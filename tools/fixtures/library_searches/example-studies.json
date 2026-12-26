@@ -3,6 +3,8 @@
  "coffee": ["load+loadStudy"],
  "tablets study": ["load+loadStudy"],
  "iris data set": ["load+loadStudy"],
+ "example tensor": ["load+loadStudy"],
+ "corn data": ["load+loadStudy"],
  "open mat file": ["readMAT"],
  "matlab": ["readMAT"],
  "import from matlab": ["readMAT"]

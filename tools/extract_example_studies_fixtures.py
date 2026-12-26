@@ -4,7 +4,7 @@
     python3 -I tools/extract_example_studies_fixtures.py /path/to/patworks
 
 Reads `+patworks/+datasets/data/studies/catalog.json` for the eight studies of
-load() and loadStudy() (file, size, SHA-256, source, citation), compares each
+load() and loadStudy() (file, size, SHA-256, source, authors, citation), compares each
 size and hash with the file itself, and takes the same of the six CSV files of
 loadCoffee(), loadFermentationTrain() and loadFermentationTest(), which no
 catalogue lists. No value of a study is written: sizes, hashes and texts only.
@@ -43,7 +43,7 @@ for study in json.loads(upstream(f"{DATA}/studies/catalog.json"))["Studies"]:
     file = known(f"{DATA}/studies/{study['File']}")
     if (file["bytes"], file["sha256"]) != (study["Bytes"], study["SHA256"]):
         sys.exit(f"{study['File']} is not the file its catalogue describes")
-    studies[study["Name"]] = {**file, "task": study["Task"], "sourceURL": study["SourceURL"], "citation": study["Citation"], "terms": study["Terms"]}
+    studies[study["Name"]] = {**file, "task": study["Task"], "authors": study["Authors"], "sourceURL": study["SourceURL"], "citation": study["Citation"], "terms": study["Terms"]}
 for name, files in CSV.items():
     first, *others = [known(f"{DATA}/{file}") for file in files]
     studies[name] = {**first, "others": [{key: other[key] for key in ("file", "bytes", "sha256")} for other in others]}

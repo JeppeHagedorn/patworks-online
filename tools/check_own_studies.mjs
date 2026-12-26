@@ -9,14 +9,17 @@
 //     gives the rows, roles, columns and axis that the same script works out
 //     from PATworks' load.m, and what its tests say of them
 //     (SpectralDataTest.m, AxisAndBugFixesTest.m, PublicStudiesTest.m); a file
-//     of another study is refused by its name.
+//     of another study is refused by its name;
+//   - pw.datasets.loadStudy(name, { file }) gives every array of the same file
+//     under its name here, and the sizes and values that PublicStudiesTest.m
+//     has; the tensor of dorrit is taken by multiwayPCA().
 // Four of these files were written by MATLAB (barley, glucose, straw, tablets).
 // Only names and "ok" are printed, never a value.
 //
 //   python3 -I tools/make_own_studies_reference.py /path/to/patworks /tmp/own.json
 //   node tools/check_own_studies.mjs /path/to/patworks /tmp/own.json
 //
-// Exits non-zero on any failure. No WebAssembly is needed.
+// Exits non-zero on any failure.
 
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -151,6 +154,87 @@ for (const [name, assayed, others, axis, repeated] of [["barley", 308, 80, range
     twice.every(({ id, sets: [a, b] }) => sets[d.ids.indexOf(id)] === Math.min(a, b)) ? "" : "a spectrum of two sets is not in the lower one",
     one && same(one.rows, [235, 254]) && Math.abs(d.row(one.id).reference - 23.85) < 1e-12 ? "" : "the mean of rows 235 and 254",
   ]);
+}
+
+console.log("\nAs arrays, against the same files and PATworks' tests\n");
+/** The name that a field of a file has in loadStudy(). */
+const HERE = Object.fromEntries(`X X, y y, XTest XTest, yTest yTest, XTest2 XTest2, XUnassayed XUnassayed, XAxis xAxis, XAxisUnits xAxisUnits, Blocks blocks, m5 m5, mp5 mp5, mp6 mp6,
+  Calibrate1 calibrate1, Calibrate2 calibrate2, Validate1 validate1, Validate2 validate2, Test1 test1, Test2 test2, Responses responses, TestResponses testResponses,
+  ResponseNames responseNames, ResponseUnits responseUnits, ReferenceUncertainty referenceUncertainty, NominalAssay nominalAssay, TransferStandards transferStandards, Primary primary,
+  Secondary secondary, CalibrationRowsInX calibrationRowsInX, SampleIDs sampleIds, TestSampleIDs testSampleIds, OriginalRows originalRows, GrowthLocation growthLocation, BatchID batchId,
+  VisibleRangeNm visibleRangeNm, NIRRangeNm nirRangeNm, DroppedNaNWavelengthsNm droppedNaNWavelengthsNm, Tensor tensor, SampleMode sampleMode, Axes axes, ModeNames modeNames,
+  AxisUnits axisUnits, ClassValues classValues, ClassNames classNames, FeatureNames featureNames, FeatureUnits featureUnits`.split(/,\s+/).map((pair) => pair.split(" ")));
+/** Every number and text of a value, in order. */
+const values = (value) => (value === null || typeof value !== "object" ? [value] : Array.isArray(value) || ArrayBuffer.isView(value) ? [...value].flatMap(values) : values(value.data ?? value.cells));
+/** What in a struct of a file is not in the object of loadStudy(). */
+const lacking = (here, there, where = "") => Object.entries(there).flatMap(([field, value]) => {
+  const [name, found] = [`${where}${HERE[field]}`, here[HERE[field]]];
+  if (value && typeof value === "object" && !value.shape) return found ? lacking(found, value, `${name}.`) : [`no ${name}`];
+  if (found === undefined || !same(values(found), values(value))) return [`${name} differs`];
+  const large = value?.shape?.length > 0 && value.shape.filter((size) => size > 1).length > 1;
+  return large === Boolean(found.shape) && (!large || same(found.shape, value.shape)) ? [] : [`${name} has another shape`];
+});
+const near = (list, want) => want.every((value, i) => Math.abs(list[i] - value) < 1e-10);
+const WHAT = ["name", "task", "description", "splitDescription", "authors", "citation", "sourceURL", "terms", "sha256"];
+const ALWAYS = ["X", "y", "XTest", "yTest", "xAxis", "classValues", "classNames"];
+const said = { // sizes, and a few values, by PublicStudiesTest.m
+  barley: (s) => [same(s.X.shape, [308, 700]) && same(s.XUnassayed.shape, [80, 700]), same(s.xAxis, range(1100, 2, 700)), ["Greenhouse", "Outdoor", "Field"].every((place) => s.growthLocation.includes(place))],
+  corn: (s) => {
+    const { m5, mp5, mp6 } = s.blocks;
+    return [
+      [s.X, m5, mp5, mp6].every(({ shape }) => same(shape, [80, 700])) && same(s.X.data, m5.data) && same(s.xAxis, range(1100, 2, 700)),
+      near(m5.data, [0.0444948, 0.0443834, 0.0442581, 0.0442124, 0.0441836]) && near(mp5.data, [-0.0124404, -0.0125138, -0.0125496, -0.0125191, -0.0124683]) && near(mp6.data, [-0.0227014, -0.0228025, -0.0228795, -0.0229137, -0.0229022]),
+      near([m5, mp5, mp6].map(({ data }) => data.at(-1)), [0.728245, 0.712129, 0.702071]),
+      same(s.responses.shape, [80, 4]) && near(s.responses.data, [10.448, 3.687, 8.746, 64.838]) && near(s.responses.data.slice(-4), [10.977, 3.328, 8.428, 64.853]) && s.y.every((value, i) => value === s.responses.data[4 * i]),
+      same(s.responseNames, ["moisture", "oil", "protein", "starch"]) && s.responseUnits.length === 4 && same(s.originalRows, range(1, 1, 80)) && same(s.sampleIds, [...range(1, 1, 80)].map(String)),
+    ];
+  },
+  dorrit: (s) => {
+    const at = (i, j, k) => s.tensor.data[((i - 1) * 116 + j - 1) * 18 + k - 1];
+    const rows = [1, 4, 6, 7, 8, 9, ...range(11, 1, 17)];
+    return [
+      s.task === "multiway" && s.X === null && s.y === null && same(s.tensor.shape, [23, 116, 18]) && s.sampleMode === 1,
+      same(s.modeNames, ["sample", "emission", "excitation"]) && same(s.axisUnits, ["sample code", "nm", "nm"]),
+      same(s.axes[0], [10, 4, 13, 14, 15, 16, 6, 2, 3, 11, 8, 5, ...range(17, 1, 11)]) && same(s.axes[1], range(251, 2, 116)) && same(s.axes[2], range(230, 5, 18)),
+      same(s.originalRows, rows) && same(s.sampleIds, rows.map(String)),
+      near([at(1, 1, 1), at(1, 1, 5), at(8, 53, 10), at(23, 116, 18)], [3.119, 28.929, 246.583, 0.379]),
+      same(s.responses.shape, [23, 4]) && same(s.responses.data.slice(0, 4), [0, 0, 0, 55]) && same(s.responses.data.slice(-4), [3.5, 2, 700, 80]),
+    ];
+  },
+  glucose: (s) => [same(s.X.shape, [786, 2729]), same([...new Set(s.batchId)].sort(), [1, 2, 3, 4, 5]), [1, 2, 3, 4, 5].map((set) => s.batchId.filter((one) => one === set).length).join() === "333,171,122,129,31"],
+  iris: (s) => {
+    const row = (i) => s.X.data.slice(4 * (i - 1), 4 * i);
+    return [s.task === "classification" && same(s.X.shape, [150, 4]) && same(s.xAxis, [1, 2, 3, 4]), same(row(1), [5.1, 3.5, 1.4, 0.2]) && same(row(35), [4.9, 3.1, 1.5, 0.2]) && same(row(38), [4.9, 3.6, 1.4, 0.1]) && same(row(150), [5.9, 3, 5.1, 1.8]), s.y.every((value, i) => value === 1 + Math.floor(i / 50)), same(s.classValues, [1, 2, 3]) && s.classNames.length === 3];
+  },
+  straw: (s) => [same(s.X.shape, [909, 1049]) && same(s.XUnassayed.shape, [203, 1049]), same(s.xAxis, range(400, 2, 1049)), s.droppedNaNWavelengthsNm === 2498],
+  tablets: (s) => [
+    same(s.X.shape, [195, 650]) && s.y.length === 195 && same(s.XTest.shape, [460, 650]) && s.yTest.length === 460 && same(s.XTest2.shape, [460, 650]) && same(s.transferStandards.primary.shape, [40, 650]) && same(s.transferStandards.secondary.shape, [40, 650]),
+    same(s.xAxis, range(600, 2, 650)), s.referenceUncertainty === 1.3, same(s.responseNames, ["weight", "hardness", "assay"]),
+    same(s.blocks.calibrate1.data, s.X.data.subarray(0, 155 * 650)) && same(s.transferStandards.primary.data, s.X.data.subarray(155 * 650)), // (as splitDescription has it)
+  ],
+};
+for (const name of Object.keys(said)) {
+  const s = await pw.datasets.loadStudy(name, { file: bytesOf(name) });
+  const { study } = await pw.datasets.readMAT(bytesOf(name));
+  if (name === "iris") study.XAxis.data = study.XAxis.data.map((k) => k + 1); // (the file counts from 0; loadStudy.m does the same)
+  const names = [...WHAT, ...Object.keys(study).map((field) => HERE[field])];
+  check(`${name}: ${Object.keys(study).length} fields of the file, and no other`, [
+    ...lacking(s, study),
+    ...Object.keys(s).filter((key) => !names.includes(key) && !(ALWAYS.includes(key) && s[key] === null)).map((key) => `${key} is not in the file`),
+    ...[...WHAT, ...ALWAYS].filter((key) => s[key] === undefined || s[key] === "").map((key) => `no ${key}`),
+  ]);
+  check(`${name}: what PATworks' tests say`, said[name](s).map((held, k) => (held ? "" : `number ${k + 1} of its list in this script`)));
+  if (name === "dorrit") {
+    await pw.load({ module: readFileSync(`${root}web/pkg/patworks_wasm_bg.wasm`) });
+    const model = await pw.multiwayPCA({ numComponents: 3 }).fit(s.tensor);
+    check("dorrit: multiwayPCA() takes its tensor, 23 samples of 116 x 18 channels", model.numSamples === 23 && same(model.featureShape, [116, 18]) ? "" : `${model.numSamples} x ${model.featureShape}`);
+    model.dispose();
+  }
+}
+{
+  const s = await pw.datasets.loadStudy("beer", { fetch: async (url) => new Response(readFileSync(url)) });
+  const { study } = await pw.datasets.readMAT(bytesOf("beer"));
+  check("beer, from the page's own file: the arrays of beer.mat", ["X", "y", "XTest", "yTest", "XAxis", "XAxisUnits"].flatMap((field) => lacking(s, { [field]: study[field] })));
 }
 
 console.log(failures ? `\n${failures} check(s) FAILED.` : "\nYour own copies are read as they are.");

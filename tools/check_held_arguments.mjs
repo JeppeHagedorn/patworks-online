@@ -197,6 +197,8 @@ await held("datasets.load", "datasets.load()", () => ["Beer", { fetch: async (ur
 const tablets = () => ["Tablets", { file: { name: "tablets.mat", bytes: new Uint8Array(readFileSync(root + "tools/fixtures/mat/made_up_tablets_v7.mat")) } }];
 STUDIES.tablets.sha256 = createHash("sha256").update(tablets()[1].file.bytes).digest("hex");
 await held("datasets.load", "datasets.load() with a file", tablets, (...args) => pw.datasets.load(...args));
+await held("datasets.loadStudy", "datasets.loadStudy()", () => ["Beer", { fetch: async (url) => new Response(readFileSync(url)) }], (...args) => pw.datasets.loadStudy(...args));
+await held("datasets.loadStudy", "datasets.loadStudy() with a file", tablets, (...args) => pw.datasets.loadStudy(...args));
 await held("datasets.readMAT", "datasets.readMAT()", () => [{ name: "a.mat", bytes: new Uint8Array(readFileSync(root + "tools/fixtures/mat/scipy_v7.mat")) }], (...args) => pw.datasets.readMAT(...args));
 await held("datasets.fromXLSX", "datasets.fromXLSX()", () => [{ name: "tidy.xlsx", bytes: new Uint8Array(readFileSync(root + "tools/fixtures/xlsx/pw_tidy.xlsx")) }, { response: "Moisture" }], (...args) => pw.datasets.fromXLSX(...args));
 const csv = "id,1000,1010,1020\na,1,2,3\nb,2,3,5\n";
@@ -225,6 +227,7 @@ console.log("\nThe first call, which loads the file of the function\n");
   await first("removeCosmicRays() with onProgress", (fresh) => [scans(fresh), { ...noise, onProgress: () => {} }], (fresh) => fresh.removeCosmicRays);
   await first("datasets.readMAT()", () => [{ name: "a.mat", bytes: new Uint8Array(readFileSync(root + "tools/fixtures/mat/scipy_v7.mat")) }], (fresh) => fresh.datasets.readMAT);
   await first("datasets.load() with a file", tablets, (fresh) => fresh.datasets.load);
+  await first("datasets.loadStudy() with a file", tablets, (fresh) => fresh.datasets.loadStudy);
   await first("estimateDetectorNoise()", (fresh) => [scans(fresh), { threshold: 4 }], (fresh) => fresh.estimateDetectorNoise);
   await first("hampelDespike()", (fresh) => [scans(fresh), { window: 5, threshold: 1 }], (fresh) => fresh.hampelDespike);
   const schema = (fresh) => fresh.doe.factorSchema(["T", "pH"], { bounds: [[20, 60], [3, 7]] });

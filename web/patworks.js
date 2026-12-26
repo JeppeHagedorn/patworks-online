@@ -981,7 +981,7 @@ export async function curation() {
   return new Curation({ Dataset, PatworksError });
 }
 
-const exampleStudies = laterPart("The file for example studies and MAT files", () => import("./example-studies.js"), () => ({ Dataset, PatworksError, isPlainObject, sha256Hex, viewOf }));
+const exampleStudies = laterPart("The file for example studies and MAT files", () => import("./example-studies.js"), () => ({ Dataset, PatworksError, datasets, isPlainObject, sha256Hex, viewOf }));
 
 export const datasets = {
   /**
@@ -999,7 +999,18 @@ export const datasets = {
     if (!response.ok) throw new PatworksError("LOAD_FAILED", `./data/beer.json answered HTTP ${response.status}.`);
     return Dataset.fromStudy(await response.json());
   },
-  /** The same, from JSON already read (Node, tests). */
+  /**
+   * A study as plain arrays in the layout of PATworks' file: "beer", and from
+   * your own copy ({ file }, as in load) every study that PATworks has as a
+   * .mat file; "dorrit" is a tensor and opens only here. A matrix or tensor is
+   * { data, shape }, the last index running fastest; rows count from 1 in
+   * originalRows, as in the file. What a study has not is null.
+   */
+  async loadStudy(name, options = {}) {
+    onlyOptions("datasets.loadStudy()", options, ["file", "fetch"]);
+    return viaPart(exampleStudies, "loadStudy", [name, options], false);
+  },
+  /** The same as load("beer"), from JSON already read (Node, tests). */
   fromJSON(json) {
     return Dataset.fromStudy(json);
   },

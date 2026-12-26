@@ -1,13 +1,17 @@
 #!/usr/bin/env node
-// PATworks' example studies by name (pw.datasets.load; web/example-studies.js):
+// PATworks' example studies by name (pw.datasets.load and loadStudy;
+// web/example-studies.js):
 //   - "beer" opens in any case, and no other name does; every study of PATworks
 //     has the answer that is right for it (which file, how large, where, why it
 //     is not on the page), and anything else is refused with the names;
-//   - the tablets open from a file: with the SHA-256 of a made-up one in the
-//     catalogue (tools/fixtures/mat/made_up_tablets_v7.mat, a few numbers in the
-//     layout of PATworks'), every row, role, id and column against what load.m
-//     says of it, written out here; any other file is refused, by name where it
-//     is that of another study (the real file: tools/check_own_studies.mjs);
+//   - the tablets, barley, straw and glucose open from a file: with the SHA-256
+//     of a made-up one in the catalogue (tools/fixtures/mat/made_up_tablets_v7.mat,
+//     or written here: a few numbers in the layout of PATworks'), every row, role,
+//     id and column against what load.m says of it, written out here; any other
+//     file is refused, by name where it is that of another study (the real files:
+//     tools/check_own_studies.mjs);
+//   - loadStudy() gives the arrays of beer with the numbers of PublicStudiesTest.m,
+//     and those of made-up files, a tensor among them, value for value;
 //   - the catalogue has the files, sizes, SHA-256, sources and citations of
 //     PATworks (tools/fixtures/example_studies_patworks.json, taken from its
 //     catalog.json and from the files by tools/extract_example_studies_fixtures.py);
@@ -23,7 +27,7 @@ import { createHash } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import * as pw from "../web/patworks.js";
-import { ROWS, STUDIES } from "../web/example-studies.js";
+import { ARRAYS, ROWS, STUDIES } from "../web/example-studies.js";
 import { atStart, laterParts, saidBy, without } from "./later_parts.mjs";
 import { matFile } from "./mat_writer.mjs";
 
@@ -53,33 +57,34 @@ asked = 0;
 for (const [name, study] of Object.entries(others)) {
   const faults = [];
   const texts = new Set();
-  for (const spelled of [name, name.toLowerCase(), name.toUpperCase()]) {
-    const { code, message, details } = await refusal(() => pw.datasets.load(spelled, disk));
-    texts.add(message);
-    if (code !== (name === "dorrit" ? "MULTIWAY" : "STUDY_NOT_HOSTED")) faults.push(`${spelled}: ${code} ${message}`);
+  for (const [asked, spelled] of ["load", "loadStudy"].flatMap((asked) => [name, name.toLowerCase(), name.toUpperCase()].map((spelled) => [asked, spelled]))) {
+    const { code, message, details } = await refusal(() => pw.datasets[asked](spelled, disk));
+    texts.add(`${asked}: ${message}`);
+    if (code !== (name === "dorrit" && asked === "load" ? "MULTIWAY" : "STUDY_NOT_HOSTED")) faults.push(`${asked}, ${spelled}: ${code} ${message}`);
     else {
       for (const said of [name, study.file, study.folder, study.bytes < 1e6 ? `${Math.round(study.bytes / 1e3)} kB` : `${(study.bytes / 1e6).toFixed(1)} MB`, ...(study.others ?? []).map((other) => other.file)]) if (!message.includes(said)) faults.push(`it does not say ${said}: ${message}`);
       for (const key of ["file", "folder", "bytes", "sha256", "others"]) if (JSON.stringify(details[key]) !== JSON.stringify(study[key])) faults.push(`details.${key} is ${JSON.stringify(details[key])}`);
-      const how = name in ROWS ? `await pw.datasets.load("${name}", { file: files["${study.file}"] }) opens it` : study.file.endsWith(".mat") ? `await pw.datasets.readMAT(files["${study.file}"]) reads its spectra and values` : `pw.datasets.fromCSV(files["${study.file}"]) reads the spectra`;
+      const [rows, call] = [asked === "load" && name in ROWS, `("${name}", { file: files["${study.file}"] })`];
+      const how = !study.file.endsWith(".mat") ? `pw.datasets.fromCSV(files["${study.file}"]) reads the spectra` : rows ? `await pw.datasets.load${call} opens it` : `await pw.datasets.loadStudy${call} gives its arrays`;
       if (!message.endsWith(`Attach your own copy: ${how}.`)) faults.push(`it does not say how to read a copy: ${message}`);
       if (details.study !== name || !details.credit || !details.citation || !details.terms || !details.sourceURL) faults.push(`details: ${JSON.stringify(details)}`);
     }
   }
-  if (texts.size !== 1) faults.push("another answer in another case");
+  if (texts.size !== 2) faults.push("another answer in another case");
   check(`"${name}": which file, how large, where, and why it is not here`, faults);
 }
 check("dorrit has PATworks' identifier", (await refusal(() => pw.datasets.load("dorrit"))).details?.id === "patworks:datasets:Multiway" ? "" : "another one");
 check("the studies whose terms allow it are said to be undecided, the others not", Object.keys(others).filter((name) => /not decided/.test(STUDIES[name].why) !== ["coffee", "fermentationTest", "fermentationTrain", "iris"].includes(name)));
 const names = Object.keys(others).sort();
 for (const name of ["unknown", "", " beer", "constructor", "__proto__", "toString", "granules"]) {
-  const { code, message, details } = await refusal(() => pw.datasets.load(name, disk));
-  check(`"${name}" is no study, and the refusal names those there are`, code === "UNKNOWN_STUDY" && details.id === "patworks:datasets:UnknownStudy" && ["beer", ...names].every((known) => message.includes(known)) && JSON.stringify(details.names) === JSON.stringify(["beer", ...names]) ? "" : `${code} ${message}`);
+  const refused = await Promise.all(["load", "loadStudy"].map((asked) => refusal(() => pw.datasets[asked](name, disk))));
+  check(`"${name}" is no study, and the refusal names those there are`, refused.map(({ code, message, details }) => (code === "UNKNOWN_STUDY" && details.id === "patworks:datasets:UnknownStudy" && ["beer", ...names].every((known) => message.includes(known)) && JSON.stringify(details.names) === JSON.stringify(["beer", ...names]) ? "" : `${code} ${message}`)));
 }
 for (const [name, said] of [[1, "number"], [null, "null"], [undefined, "undefined"], [["iris"], "a list"], [{ name: "iris" }, "object"]]) {
-  const { code, message } = await refusal(() => pw.datasets.load(name));
-  check(`a name that is no text (${said}) is refused as such`, code === "INVALID_OPTION" && message.includes(said) ? "" : `${code} ${message}`);
+  const refused = await Promise.all(["load", "loadStudy"].map((asked) => refusal(() => pw.datasets[asked](name))));
+  check(`a name that is no text (${said}) is refused as such`, refused.map(({ code, message }, k) => (code === "INVALID_OPTION" && message.includes(said) && message.startsWith(["load()", "loadStudy()"][k]) ? "" : `${code} ${message}`)));
 }
-for (const name of ["beer", "iris"]) check(`${name}: "output" is no option`, (await refusal(() => pw.datasets.load(name, { output: "matrix" }))).code === "INVALID_OPTION" ? "" : "taken");
+for (const name of ["beer", "iris"]) check(`${name}: "output" is no option`, (await Promise.all(["load", "loadStudy"].map((asked) => refusal(() => pw.datasets[asked](name, { output: "matrix" }))))).map(({ code }) => (code === "INVALID_OPTION" ? "" : "taken")));
 check("nothing is fetched for a refusal", asked ? `${asked} files` : "");
 check("the list waits for the first of these names, and a page without it says so", [
   laterParts.includes("example-studies.js") && !atStart().has("example-studies.js") ? "" : "it loads at the start",
@@ -222,10 +227,104 @@ console.log("\nFrom a file of your own\n");
     });
     check("glucose: both reference values of each mean, their rows in the file and their sets", JSON.stringify(d.source.averagedReferences) === JSON.stringify([{ id: "bio8001_20190227-1", rows: [1, 4], references: [1, 4], sets: [2, 1] }, { id: "Bio8125 ny_20200111-1", rows: [2, 6], references: [5, 5], sets: [3, 3] }]) ? "" : JSON.stringify(d.source.averagedReferences));
   }
+  {
+    const corn = { X: [[1, 2], [3, 4]], y: [10, 11] };
+    const { code, message, details } = await inPlaceOf("corn", matFile({ study: corn }), () => refusal(() => pw.datasets.load("corn", { file: matFile({ study: corn }) })));
+    check("corn is no dataset yet: it has four responses, and the refusal says what gives its arrays", code === "SEVERAL_RESPONSES" && details.responses.length === 4 && message.includes("moisture, oil, protein and starch") && message.includes('await pw.datasets.loadStudy("corn", { file: files["corn.mat"] })') ? "" : `${code} ${message}`);
+  }
+
+  // As arrays: a list for a row or a column, { data, shape } row by row for more, the names with a small first letter, and what the study is.
+  const lists = (value) => (ArrayBuffer.isView(value) ? [value.constructor.name, ...value] : Array.isArray(value) ? value.map(lists) : value && typeof value === "object" ? Object.fromEntries(Object.entries(value).map(([key, inside]) => [key, lists(inside)])) : value);
+  const row = (...values) => ["Float64Array", ...values];
+  const none = { X: null, y: null, XTest: null, yTest: null, xAxis: null, classValues: null, classNames: null };
+  const arrays = async (name, bytes, want) => {
+    const s = await inPlaceOf(name, bytes, () => pw.datasets.loadStudy(name.toUpperCase(), { file: { name: "a.mat", bytes }, ...disk }));
+    const { description, splitDescription, authors, citation, sourceURL, terms, sha256: hash, ...here } = lists(s);
+    const all = { name, ...want };
+    check(`${name}, as arrays: ${Object.keys(all).length} fields`, [...new Set([...Object.keys(here), ...Object.keys(all)])].filter((key) => JSON.stringify(here[key]) !== JSON.stringify(all[key])).map((key) => `${key}: ${JSON.stringify(here[key])}, not ${JSON.stringify(all[key])}`));
+    const study = STUDIES[name];
+    check(`${name}, as arrays: what it is, which rows are which, and whose it is`, JSON.stringify([description, authors, citation, sourceURL, terms, hash]) === JSON.stringify([study.what, ARRAYS[name].authors, study.citation, study.sourceURL, study.terms, sha256(bytes)]) && splitDescription === ARRAYS[name].split && splitDescription ? "" : JSON.stringify([description, splitDescription, authors, citation, sourceURL, terms, hash]));
+    return s;
+  };
+  const matrix = (values, ...shape) => ({ data: row(...values), shape });
+  {
+    const text = [11, 12, 13, 21, 22, 23, 31, 32, 33, 41, 42, 43];
+    await arrays("tablets", madeUp(), {
+      task: "regression",
+      ...none,
+      X: matrix(text, 4, 3), y: row(101, 102, 103, 104), XTest: matrix(text.slice(0, 9).map((v) => v + 100), 3, 3), yTest: row(201, 202, 203), xAxis: row(600, 602, 604),
+      XTest2: matrix(text.slice(0, 9).map((v) => v + 200), 3, 3), xAxisUnits: "nm",
+      responses: matrix([301, 1, 101, 302, 2, 102, 303, 3, 103, 304, 4, 104], 4, 3), testResponses: matrix([401, 11, 201, 402, 12, 202, 403, 13, 203], 3, 3),
+      responseNames: ["weight", "hardness", "assay"], responseUnits: ["mg", "kp", "mg"], referenceUncertainty: 0.5, nominalAssay: 150,
+      transferStandards: { primary: matrix([21, 22, 23, 41, 42, 43], 2, 3), secondary: matrix([21.5, 22.5, 23.5, 41.5, 42.5, 43.5], 2, 3), y: row(102, 104), calibrationRowsInX: row(2, 4) },
+      sampleIds: ["Cal_1", "Cal_2", "Cal_3", "Cal_4"], testSampleIds: ["Test_1", "Test_2", "Test_3"],
+    });
+    const across = (...cells) => ({ cells, shape: [1, cells.length] });
+    const [m5, mp5, mp6] = [0, 10, 20].map((k) => [[1 + k, 2 + k, 3 + k], [4 + k, 5 + k, 6 + k]]);
+    const flat = (block) => matrix(block.flat(), 2, 3);
+    const corn = await arrays("corn", matFile({ study: {
+      X: m5, XAxis: [[1100, 1102, 1104]], Blocks: { m5, mp5, mp6 }, Responses: [[10, 3, 8, 64], [11, 4, 9, 65]], ResponseNames: across("moisture", "oil", "protein", "starch"), ResponseUnits: across(...Array(4).fill("dataset units")),
+      OriginalRows: [1, 2], SampleIDs: list("1", "2"), y: [10, 11], XAxisUnits: "nm",
+    } }), {
+      task: "regression",
+      ...none,
+      X: flat(m5), y: row(10, 11), xAxis: row(1100, 1102, 1104), blocks: { m5: flat(m5), mp5: flat(mp5), mp6: flat(mp6) }, responses: matrix([10, 3, 8, 64, 11, 4, 9, 65], 2, 4),
+      responseNames: ["moisture", "oil", "protein", "starch"], responseUnits: Array(4).fill("dataset units"), originalRows: row(1, 2), sampleIds: ["1", "2"], xAxisUnits: "nm",
+    });
+    // One response of one instrument as a dataset, as the README has it.
+    const { data, shape: [rows, width] } = corn.responses;
+    const oil = new pw.Dataset({
+      name: "corn, mp6", X: corn.blocks.mp6.data, axis: corn.xAxis, axisName: "Wavelength", axisUnit: corn.xAxisUnits, y: Float64Array.from({ length: rows }, (_, i) => data[i * width + 1]), responseName: corn.responseNames[1], responseUnit: "",
+      ids: corn.sampleIds, roles: corn.sampleIds.map(() => "calibration"), sourceRows: corn.sampleIds.map((_, i) => i), source: { citation: corn.citation },
+    });
+    check("corn: one instrument and one response make a dataset", [...oil.take([1]).X].join() === "24,25,26" && [...oil.y].join() === "3,4" ? "" : JSON.stringify(oil));
+    // A tensor of 2 x 3 x 2, the last index fastest.
+    await arrays("dorrit", matFile({ study: {
+      Tensor: { data: [111, 112, 121, 122, 131, 132, 211, 212, 221, 222, 231, 232], shape: [2, 3, 2] }, SampleMode: 1, Axes: across([[10, 4]], [[251, 253, 255]], [[230, 235]]), ModeNames: across("sample", "emission", "excitation"),
+      AxisUnits: across("sample code", "nm", "nm"), OriginalRows: [1, 4], SampleIDs: list("1", "4"), Responses: [[0, 0, 0, 55], [1, 2, 3, 4]],
+    } }), {
+      task: "multiway",
+      ...none,
+      tensor: matrix([111, 112, 121, 122, 131, 132, 211, 212, 221, 222, 231, 232], 2, 3, 2), sampleMode: 1, axes: [row(10, 4), row(251, 253, 255), row(230, 235)], modeNames: ["sample", "emission", "excitation"],
+      axisUnits: ["sample code", "nm", "nm"], originalRows: row(1, 4), sampleIds: ["1", "4"], responses: matrix([0, 0, 0, 55, 1, 2, 3, 4], 2, 4),
+    });
+    await arrays("iris", matFile({ study: {
+      X: [[5, 3, 1, 0.5], [6, 2, 4, 1.5]], y: [1, 2], XAxis: [[0, 1, 2, 3]], ClassValues: [1, 2], ClassNames: list("setosa", "versicolor"), FeatureNames: across("Sepal Length", "Sepal Width", "Petal Length", "Petal Width"), FeatureUnits: across("cm", "cm", "cm", "cm"), OriginalRows: [1, 2], SampleIDs: list("1", "2"),
+    } }), {
+      task: "classification",
+      ...none,
+      X: matrix([5, 3, 1, 0.5, 6, 2, 4, 1.5], 2, 4), y: row(1, 2), xAxis: row(1, 2, 3, 4), classValues: row(1, 2), classNames: ["setosa", "versicolor"],
+      featureNames: ["Sepal Length", "Sepal Width", "Petal Length", "Petal Width"], featureUnits: ["cm", "cm", "cm", "cm"], originalRows: row(1, 2), sampleIds: ["1", "2"],
+    });
+    const { X, y, XUnassayed: _, ...rest } = await inPlaceOf("barley", matFile({ study: barley }), () => pw.datasets.loadStudy("barley", { file: matFile({ study: barley }) }));
+    check("one name or unit of a response is a list too, as in loadStudy.m; the unit of the axis is a text", JSON.stringify([rest.responseNames, rest.responseUnits, rest.xAxisUnits, rest.growthLocation]) === JSON.stringify([["protein"], ["%"], "nm", ["Greenhouse", "Field", "Greenhouse"]]) ? "" : JSON.stringify(rest));
+  }
   check("nothing is fetched for it", asked ? `${asked} files` : "");
+  {
+    // The numbers of PublicStudiesTest.m, beerRetainsSuppliedCalibrationAndTestSplit, here all within 1e-9.
+    const s = await pw.datasets.loadStudy("Beer", disk);
+    const near = (values, want) => want.every((value, i) => Math.abs(values[i] - value) < 1e-9);
+    check("beer, as arrays: the sizes and values of PATworks' test", [
+      s.name === "beer" && s.task === "regression" ? "" : "name and task",
+      JSON.stringify([s.X.shape, s.y.length, s.XTest.shape, s.yTest.length]) === "[[40,926],40,[20,926],20]" ? "" : "sizes",
+      s.xAxis.length === 926 && s.xAxis.every((value, k) => value === 400 + 2 * k) ? "" : "xAxis",
+      near(s.X.data, [0.809228, 0.839166, 0.857076, 0.874258, 0.884267]) && near(s.XTest.data, [0.819094, 0.846816, 0.864817, 0.886129, 0.899723]) && near([s.X.data.at(-1), s.XTest.data.at(-1)], [3.618264, 3.6110899]) ? "" : "X and XTest",
+      near(s.y, [4.23, 6.02, 6.4899998, 8.9200001, 8.9799995]) && near(s.yTest, [4.2399998, 7.1399999, 10.0699997, 10.3900003, 10.5100002]) && near([s.y.at(-1), s.yTest.at(-1)], [18.7600002, 16.1700001]) ? "" : "y and yTest",
+      s.classValues === null && s.classNames === null ? "" : "classes",
+      s.sha256 === ours.sha256 && s.citation && s.sourceURL === ours.sourceURL && s.terms && s.splitDescription && s.description ? "" : "what it is",
+      asked === 1 ? "" : `${asked} files are fetched`,
+    ]);
+    s.X.data.fill(0);
+    s.authors.length = 0;
+    const again = await pw.datasets.loadStudy("beer", disk);
+    check("changing a result changes no later one", near(again.X.data, [0.809228]) && again.authors.length === 3 ? "" : "it does");
+    const gone = await refusal(() => pw.datasets.loadStudy("beer", { fetch: async () => new Response("", { status: 404 }) }));
+    check("beer that does not come is said to be missing", gone.code === "LOAD_FAILED" ? "" : gone.message);
+    asked = 0;
+  }
 
   const page = new TextEncoder().encode("\n\n<!DOCTYPE html>\n<html lang=\"en\">");
-  for (const [what, name, file, code, ...said] of [
+  for (const [what, call, file, code, ...said] of [
     ["a file that is not PATworks'", "tablets", { name: "mine.mat", bytes: madeUp() }, "STUDY_FILE", "mine.mat is not PATworks' tablets.mat", `${madeUp().length} bytes`, sha256(madeUp()).slice(0, 12), "893860d8ce64", "readMAT"],
     ["the same without a name", "tablets", madeUp(), "STUDY_FILE", "The file is not PATworks' tablets.mat"],
     ["the page about the file, saved in its place", "tablets", { name: "tablets.mat", bytes: page }, "STUDY_FILE", "is a web page", "Download raw file"],
@@ -236,11 +335,16 @@ console.log("\nFrom a file of your own\n");
     ["an empty name", "tablets", { name: "", bytes: madeUp() }, "INVALID_OPTION", "non-empty"],
     ["the study of this page", "beer", madeUp(), "STUDY_FILE", "is on this page"],
     ["one that is no table", "dorrit", madeUp(), "MULTIWAY", "three dimensions"],
-    ["one that load() does not open from a file", "iris", madeUp(), "STUDY_FILE", 'readMAT(files["iris.mat"])'],
+    ["one that load() does not open from a file", "iris", madeUp(), "STUDY_FILE", 'loadStudy("iris", { file: files["iris.mat"] })'],
     ["one of CSV files", "coffee", madeUp(), "STUDY_FILE", 'fromCSV(files["coffee_spectra.csv"])'],
+    ["as arrays, a file that is not PATworks'", "loadStudy corn", madeUp(), "STUDY_FILE", "is not PATworks' corn.mat"],
+    ["as arrays, a name of no attached file", "loadStudy dorrit", undefined, "NO_BYTES", 'loadStudy("dorrit") needs the bytes', "is the file attached"],
+    ["as arrays, the study of this page", "loadStudy beer", madeUp(), "STUDY_FILE", 'so loadStudy("beer") takes no file'],
+    ["as arrays, one of CSV files", "loadStudy fermentationTest", madeUp(), "STUDY_FILE", 'fromCSV(files["fermentation_spectra.csv"])'],
     ["a name of no study", "unknown", madeUp(), "UNKNOWN_STUDY", "no study called"],
   ]) {
-    const error = await refusal(() => pw.datasets.load(name, { file }));
+    const [name, asked = "load"] = call.split(" ").reverse();
+    const error = await refusal(() => pw.datasets[asked](name, { file }));
     check(`${what}: ${code}`, [error.code === code && error instanceof pw.PatworksError ? "" : `${error.code}`, ...said.map((part) => (error.message.includes(part) ? "" : `it does not say ${part}: ${error.message}`))]);
   }
   const { details } = await refusal(() => pw.datasets.load("tablets", { file: { name: "mine.mat", bytes: madeUp() } }));
@@ -256,15 +360,19 @@ console.log("\nFrom a file of your own\n");
 }
 
 console.log(`\nThe catalogue against PATworks' (${upstream.patworksCommit.slice(0, 7)})\n`);
+const sameTexts = (texts, upstreams) => texts.length === upstreams.length && upstreams.every((text, k) => text.length === texts[k].length && [...text].every((letter, i) => letter === "?" || letter === texts[k][i]));
 check(`the ${names.length} studies beside beer`, JSON.stringify(Object.keys(STUDIES).sort()) === JSON.stringify(names) ? "" : Object.keys(STUDIES).join(", "));
 for (const [name, study] of Object.entries(others)) {
   const [here, faults] = [STUDIES[name] ?? {}, []];
   for (const key of ["folder", "file", "bytes", "sha256", "others", "sourceURL"]) if (key in study && JSON.stringify(here[key]) !== JSON.stringify(study[key])) faults.push(`${key}: ${JSON.stringify(here[key])}, PATworks ${JSON.stringify(study[key])}`);
   // (A letter that is damaged in PATworks' catalogue stands there as "?".)
-  if (study.citation && (here.citation?.length !== study.citation.length || [...study.citation].some((letter, i) => letter !== "?" && letter !== here.citation[i]))) faults.push(`citation: ${here.citation}`);
+  if (study.citation && !sameTexts([here.citation ?? ""], [study.citation])) faults.push(`citation: ${here.citation}`);
   if (study.task && (study.task === "multiway") !== Boolean(here.multiway)) faults.push(`it is ${study.task}`);
+  if (study.authors && !sameTexts(ARRAYS[name].authors, study.authors)) faults.push(`authors: ${ARRAYS[name].authors}`);
   check(`${name}: file, size, SHA-256${study.citation ? ", source and citation" : ""}`, faults);
 }
+
+check("beer: source and authors", ARRAYS.beer.sourceURL === ours.sourceURL && sameTexts(ARRAYS.beer.authors, ours.authors) ? "" : JSON.stringify(ARRAYS.beer));
 
 console.log("\nThe repository\n");
 const large = new Map(Object.values(others).flatMap((study) => [study, ...(study.others ?? [])]).map(({ bytes, sha256, file }) => [bytes, { sha256, file }]));

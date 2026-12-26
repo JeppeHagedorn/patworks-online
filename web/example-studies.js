@@ -1,7 +1,7 @@
-// PATworks' example studies by name (pw.datasets.load), and MAT files
-// (pw.datasets.readMAT, which reads your own copy of most of them; the reader
-// is mat.js). patworks.js loads this file with the first name that is not
-// "beer", or the first MAT file. No DOM.
+// PATworks' example studies by name, as datasets (pw.datasets.load) and as plain
+// arrays (pw.datasets.loadStudy), and MAT files (pw.datasets.readMAT; the reader
+// is mat.js). patworks.js loads this file with the first of these calls, but not
+// for load("beer"). No DOM.
 //
 // None of these studies is on the page, and nothing of them is here but their
 // names, sizes, SHA-256 and terms: a file of data is added only once it is
@@ -9,9 +9,12 @@
 // one on the page: its file in web/data/, a loader that load() below calls for
 // that name, its notice in third_party/NOTICE.md, and its `why` goes.
 //
-// Those in ROWS open from a file of the user's own, which has to be PATworks'
-// file, bit for bit (its SHA-256): with it, what is said of a study here is
-// true of what was read, and none of PATworks' checks of the content can fail.
+// A .mat file of the user's own opens as arrays, and those in ROWS as datasets.
+// It has to be PATworks' file, bit for bit (its SHA-256): with it, what is said
+// of a study here is true of what was read, and none of PATworks' checks of the
+// content can fail. Corn is not in ROWS because a dataset has one response and
+// corn has four: once a dataset can hold several, its rows are blocks.m5, mp5
+// and mp6 under each other, with `responses` three times (load.m, 97 to 106).
 //
 // The files are those of PATworks (commit 004e1f4); its catalog.json has the
 // sizes and hashes of the .mat files, tools/check_example_studies.mjs compares
@@ -111,6 +114,51 @@ export const STUDIES = {
     terms: "none stated for passing it on",
   },
 };
+
+/**
+ * What loadStudy() says of a study beside its arrays: its authors, as PATworks'
+ * catalogue lists them, and which rows are which, by the names that the arrays
+ * have there. Beer, which is not among the STUDIES, has the rest here too.
+ */
+const COPENHAGEN = "University of Copenhagen Chemometrics";
+export const ARRAYS = {
+  barley: { authors: ["Lars Munck", "Birthe Møller Jespersen", COPENHAGEN], split: "X, y: 308 spectra with their protein, 10 samples twice (see sampleIds); XUnassayed: 80 others, without" },
+  beer: {
+    authors: ["Lars Nørgaard", `${COPENHAGEN} (formerly KVL)`, "Carlsberg A/S"],
+    split: "X, y: 40 samples for calibration; XTest, yTest: 20 others for test, as the authors chose them",
+    what: "visible and near-infrared spectra of 60 beers, with their original extract",
+    sourceURL: "https://ucphchemometrics.com/186-2/algorithms/",
+    terms: "public use as is, with the credit and the citation",
+  },
+  corn: { authors: ["Cargill", "Mike Blackburn", "Eigenvector Research"], split: "none in the file. blocks: the same 80 samples, in the same order, on the instruments m5, mp5 and mp6; X is blocks.m5, and y is the moisture, the first column of responses" },
+  dorrit: { authors: ["Dorrit Baunsgaard", "Rasmus Bro", COPENHAGEN], split: "none in the file. The first index of tensor is the sample; originalRows are the samples of the source that it has" },
+  glucose: { authors: ["JeppeHagedorn (PATworks author)"], split: "none in the file. A sample id begins with its batch, 37 in all; batchId numbers five sets of batches, and the sets 1 and 2 hold the same ones. 58 spectra are there twice: load() gives each once, and the batches as groups" },
+  iris: { authors: ["R. A. Fisher", "Edgar Anderson"], split: "none in the file: 50 flowers of one species, then 50 of the next" },
+  straw: { authors: ["Jane Lindedam", COPENHAGEN], split: "X, y: 909 spectra with their sugar release; XUnassayed: 203 others, without. The channel at 2498 nm had gaps and is left out (droppedNaNWavelengthsNm)" },
+  tablets: {
+    authors: ["Foss NIRSystems (Silver Spring, MD)", "IDRC 2002 Chambersburg Shootout Organizers", "Eigenvector Research (archive distribution)"],
+    split: "X, y: 195 tablets for calibration, on instrument 1; XTest, yTest: 460 others for test, on instrument 1; XTest2: the same 460 on instrument 2; transferStandards: the rows 156 to 195 of X on both. blocks: the spectra by their first names; calibrate2, the rows 1 to 155 of X on instrument 2, is only there",
+  },
+};
+
+/** The names of fields in loadStudy(), where a small first letter is not all. */
+const NAMES = { X: "X", XTest: "XTest", XTest2: "XTest2", XUnassayed: "XUnassayed", SampleIDs: "sampleIds", TestSampleIDs: "testSampleIds", BatchID: "batchId", NIRRangeNm: "nirRangeNm" };
+/** Fields that are a list also when they have one text (loadStudy.m, 77 to 82). */
+const LISTS = ["ClassNames", "SampleIDs", "TestSampleIDs", "GrowthLocation", "FeatureNames", "FeatureUnits", "ResponseNames", "ResponseUnits", "ModeNames", "AxisUnits"];
+
+/**
+ * A value of readMAT() as loadStudy() gives it: one number as that, a row or a
+ * column as a list (numbers in a Float64Array), a larger array as { data, shape },
+ * a struct as an object whose fields have the names they have here.
+ */
+function plainOf(value) {
+  if (typeof value === "string") return value;
+  const { data, cells, shape } = value;
+  if (data?.length === 1) return data[0];
+  const items = data ?? cells?.map(plainOf);
+  if (items) return shape.filter((size) => size !== 1).length > 1 ? { data: items, shape } : items;
+  return Object.fromEntries(Object.entries(value).map(([field, inside]) => [NAMES[field] ?? field[0].toLowerCase() + field.slice(1), LISTS.includes(field) ? [plainOf(inside)].flat() : plainOf(inside)]));
+}
 
 /** Ids that repeat, told apart as { repeatedIds: "number" } of a table does: S1 twice is S1#1 and S1#2. */
 function numbered(ids) {
@@ -279,47 +327,85 @@ export const ROWS = {
 const size = (bytes) => (bytes < 1e6 ? `${Math.max(1, Math.round(bytes / 1000))} kB` : `${(bytes / 1e6).toFixed(1)} MB`);
 
 /** The functions, made with what they take from patworks.js, which is the caller. */
-export function functions({ Dataset, PatworksError, isPlainObject, sha256Hex, viewOf }) {
-  /** What opens a copy of a study's file, for the end of a refusal. */
-  function howToRead(name) {
+export function functions({ Dataset, PatworksError, datasets, isPlainObject, sha256Hex, viewOf }) {
+  /** What opens a copy of a study's file, for the end of a refusal of `asked`: load or loadStudy. */
+  function howToRead(name, asked) {
     const { file } = STUDIES[name];
-    if (name in ROWS) return `await pw.datasets.load("${name}", { file: files["${file}"] }) opens it`;
-    return file.endsWith(".csv") ? `pw.datasets.fromCSV(files["${file}"]) reads the spectra` : `await pw.datasets.readMAT(files["${file}"]) reads its spectra and values`;
+    if (file.endsWith(".csv")) return `pw.datasets.fromCSV(files["${file}"]) reads the spectra`;
+    const rows = asked === "load" && name in ROWS;
+    return `await pw.datasets.${rows ? "load" : "loadStudy"}("${name}", { file: files["${file}"] }) ${rows ? "opens it" : "gives its arrays"}`;
   }
 
   /** Why a study is not here, and which file it is. */
-  function notHere(name) {
+  function notHere(name, asked) {
     const { what, why, multiway, ...study } = STUDIES[name];
     const { file, bytes, others = [] } = study;
     const files = [`${file} (${size(bytes)})`, ...others.map((other) => other.file)].join(" with ");
     const where = `PATworks has it as ${files}, in the folder ${study.folder} of its repository.`;
-    const own = ` Attach your own copy: ${howToRead(name)}.`;
-    if (multiway) {
+    const own = ` Attach your own copy: ${howToRead(name, asked)}.`;
+    if (multiway && asked === "load") {
       return new PatworksError("MULTIWAY", `The ${name} study (${what}) is an array of three dimensions, not a table of spectra, so load() cannot give it. It is not on this page either: ${why}. ${where}${own}`, { id: "patworks:datasets:Multiway", study: name, ...study });
     }
     return new PatworksError("STUDY_NOT_HOSTED", `The ${name} study (${what}) is not on this page: ${why}. ${where}${own}`, { study: name, ...study });
   }
 
-  /** pw.datasets.load() for every name but "beer", which patworks.js opens itself unless it is given a file. */
-  async function load(given, options = {}) {
-    if (typeof given !== "string") throw new PatworksError("INVALID_OPTION", `load() takes the name of a study as text, such as "beer"; it was given ${given == null ? given : Array.isArray(given) ? "a list" : `a value of type ${typeof given}`}.`);
+  /** The study that `asked` (load or loadStudy) was given the name of, in any case, as it is written here. */
+  function named(given, asked) {
+    if (typeof given !== "string") throw new PatworksError("INVALID_OPTION", `${asked}() takes the name of a study as text, such as "beer"; it was given ${given == null ? given : Array.isArray(given) ? "a list" : `a value of type ${typeof given}`}.`);
     const names = Object.keys(STUDIES);
     const name = ["beer", ...names].find((known) => known.toLowerCase() === given.toLowerCase());
     if (!name) {
-      throw new PatworksError("UNKNOWN_STUDY", `There is no study called "${given}". The one on this page is "beer". For these load() says why they are not, and where they are: ${names.join(", ")}.`, { id: "patworks:datasets:UnknownStudy", names: ["beer", ...names] });
+      throw new PatworksError("UNKNOWN_STUDY", `There is no study called "${given}". The one on this page is "beer". For these ${asked}() says why they are not, and where they are: ${names.join(", ")}.`, { id: "patworks:datasets:UnknownStudy", names: ["beer", ...names] });
     }
-    // (A file that is not there is named as such below: files["tablets.mat"] of a file with another name is undefined.)
-    if (name === "beer") throw new PatworksError("STUDY_FILE", 'The beer study is on this page, so load("beer") takes no file.', { study: name });
-    if (!("file" in options) || STUDIES[name].multiway) throw notHere(name);
-    if (!(name in ROWS)) throw new PatworksError("STUDY_FILE", `load() does not open the ${name} study from a file: ${howToRead(name)}.`, { study: name });
-    return ownCopy(name, options.file);
+    return name;
   }
 
-  /** A study from a file of the user's own, which must be PATworks'. */
-  async function ownCopy(name, given) {
-    const { what, why, folder, ...study } = STUDIES[name];
-    const { file, bytes, sha256 } = study;
-    const { name: called, held } = bytesOf(given, `load("${name}")`);
+  /** The variable `study` of the file in `options`; a refusal when there is no file, or when the study takes none. */
+  async function studyOf(name, options, asked) {
+    // (A file that is not there is named as such by bytesOf: files["tablets.mat"] of a file with another name is undefined.)
+    if (name === "beer") throw new PatworksError("STUDY_FILE", `The beer study is on this page, so ${asked}("beer") takes no file.`, { study: name });
+    if (!("file" in options) || (asked === "load" && STUDIES[name].multiway)) throw notHere(name, asked);
+    if (asked === "load" && name === "corn") {
+      throw new PatworksError("SEVERAL_RESPONSES", `The corn study has four responses (moisture, oil, protein and starch), and a dataset here has one. ${howToRead(name, asked)}: the spectra of the three instruments (blocks), and the responses in the columns of one array, from which you choose.`, { study: name, responses: ["moisture", "oil", "protein", "starch"] });
+    }
+    if (STUDIES[name].file.endsWith(".csv") || (asked === "load" && !(name in ROWS))) throw new PatworksError("STUDY_FILE", `${asked}() does not open the ${name} study from a file: ${howToRead(name, asked)}.`, { study: name });
+    return ownCopy(name, options.file, asked);
+  }
+
+  /** pw.datasets.load() for every name but "beer", which patworks.js opens itself unless it is given a file. */
+  async function load(given, options = {}) {
+    const name = named(given, "load");
+    const { source, ...fields } = ROWS[name](await studyOf(name, options, "load"), Dataset);
+    const { file, sha256, credit, citation, sourceURL, terms, what } = STUDIES[name];
+    return new Dataset({ name, ...fields, source: { file, sha256, credit, citation, sourceURL, terms, description: what, ...source } });
+  }
+
+  /** pw.datasets.loadStudy(): a study as the arrays of its file. */
+  async function loadStudy(given, options = {}) {
+    const name = named(given, "loadStudy");
+    const { authors, split, ...rest } = ARRAYS[name] ?? {};
+    let fields;
+    let about;
+    if (name === "beer" && !("file" in options)) {
+      const beer = await datasets.load(name, options);
+      const [cal, test] = ["calibration", "test"].map((role) => beer.role(role));
+      const spectra = ({ X, rows, cols }) => ({ data: X, shape: [rows, cols] });
+      fields = { X: spectra(cal), y: cal.y, XTest: spectra(test), yTest: test.y, xAxis: beer.axis, xAxisUnits: beer.axisUnit, responseNames: [beer.responseName], responseUnits: [beer.responseUnit] };
+      about = { ...rest, ...beer.source };
+    } else {
+      fields = plainOf(await studyOf(name, options, "loadStudy"));
+      about = STUDIES[name];
+      if (name === "iris") fields.xAxis = fields.xAxis.map((_, k) => k + 1); // (the file counts the four measures from 0)
+    }
+    const { what, citation, sourceURL, terms, sha256 } = about;
+    const none = { X: null, y: null, XTest: null, yTest: null, xAxis: null, classValues: null, classNames: null };
+    return { name, task: about.multiway ? "multiway" : fields.classValues ? "classification" : "regression", ...none, ...fields, description: what, splitDescription: split, authors: [...authors], citation, sourceURL, terms, sha256 };
+  }
+
+  /** The study in a file of the user's own, which must be PATworks'. */
+  async function ownCopy(name, given, asked) {
+    const { file, bytes, sha256, folder } = STUDIES[name];
+    const { name: called, held } = bytesOf(given, `${asked}("${name}")`);
     const hash = await sha256Hex(held);
     const refuse = (message) => {
       throw new PatworksError("STUDY_FILE", message, { study: name, file, bytes, sha256, folder, given: { file: called, bytes: held.length, sha256: hash } });
@@ -328,13 +414,11 @@ export function functions({ Dataset, PatworksError, isPlainObject, sha256Hex, vi
     if (hash === null) refuse(`Whether ${called ?? "the file"} is PATworks' ${file} cannot be checked here, because this page was not opened over https. ${READ_AS_IT_IS}`);
     if (hash !== sha256) {
       const other = Object.keys(STUDIES).find((one) => STUDIES[one].sha256 === hash);
-      if (other) refuse(`${it} holds the ${other} study; the ${name} study is in ${file}. ${howToRead(other)}.`);
+      if (other) refuse(`${it} holds the ${other} study; the ${name} study is in ${file}. ${howToRead(other, asked)}.`);
       if (/^\s*<(!doctype|html)/i.test(new TextDecoder().decode(held.subarray(0, 200)))) refuse(`${it} is a web page and not ${file} itself. On the page of the file at GitHub, take "Download raw file".`);
       refuse(`${it} is not PATworks' ${file}: it has ${held.length} bytes and the SHA-256 ${hash.slice(0, 12)}..., that file has ${bytes} and ${sha256.slice(0, 12)}... What is known of the study here holds for that file alone, which is in the folder ${folder} of PATworks' repository. ${READ_AS_IT_IS}`);
     }
-    const { source, ...fields } = ROWS[name]((await variablesOf(it, held)).study, Dataset);
-    const { credit, citation, sourceURL, terms } = study;
-    return new Dataset({ name, ...fields, source: { file, sha256, credit, citation, sourceURL, terms, description: what, ...source } });
+    return (await variablesOf(it, held)).study;
   }
 
   /** The bytes of a file that `asked` was given, as they are now, and its name (null when it has none). */
@@ -367,5 +451,5 @@ export function functions({ Dataset, PatworksError, isPlainObject, sha256Hex, vi
     }
   }
 
-  return { load, readMAT };
+  return { load, loadStudy, readMAT };
 }
