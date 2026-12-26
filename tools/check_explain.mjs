@@ -789,9 +789,10 @@ console.log("\nEvery model of the contract through all five functions\n");
     knnRegression: pw.knnRegression({ neighbors: 3 }), cls: pw.cls({ algorithm: "ls" }), pacls: pw.pacls(), "cls(library)": pw.cls({ ...mixture, algorithm: "ls" }), "pacls(library)": pw.pacls(mixture),
     huberPls: pw.huberPls({ components: 2 }), kernelPls: pw.kernelPls({ components: 2 }), lwpls: pw.locallyWeightedPls({ components: 2, numNeighbors: 12 }), lssvm: pw.lssvm(), sport: pw.sport({ views: [[pw.snv()], []], components: [1, 1] }),
   };
-  // Of the later families each with its defaults (PredictorEnvelope, RobustPLS and so on).
+  // Of the later families each with its defaults (PredictorEnvelope, RobustPLS and so on) and what it cannot do without: NPLS reads a row as 8 x 5.
+  const needed = { NPLS: { featureShape: [8, 5] } };
   const later = Object.keys(MODELS).filter((op) => declaredModel({ op }).module === "more");
-  for (const op of later) models[op] = { op, version: 1 };
+  for (const op of later) models[op] = { op, version: 1, ...needed[op] };
   const seen = new Set(["PredictionEnsemble"]);
   for (const [name, step] of Object.entries(models)) {
     seen.add(step.op);
