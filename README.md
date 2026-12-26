@@ -3685,7 +3685,8 @@ items in `supervised_pipeline.rs`; all in the extras module):
   the deletion refit and `batchMonitor`. `bootstrapPLS` and `bootstrapPCA`
   refuse the step.
   Infinite values are still
-  refused (`InvalidMissingData`), and so are missing reference values. The
+  refused (`InvalidMissingData`), and so are missing reference values (but see
+  [missingY](#several-responses)). The
   diagnostics whose PATworks functions take finite matrices only
   (`sampleDiagnostics`, `studentizedResiduals`, `regressionInfluence`, `cooksDistance`, `modelContributions`,
   `plsInnerRelations`, `limitOfDetection`) refuse NaN spectra
@@ -5730,6 +5731,29 @@ const lab = pw.datasets.withReferences(spectra, files["lab.csv"], { response: ["
   `cooksDistance()` do not refit (`method: "refit"`) after steps that learned
   from more rows than the model. Where no reference is missing the option changes
   nothing, to the last bit.
+- **Cross-validation.** `crossValidate` and `imputedCrossValidate` take several
+  too, with every split design, scoring, aggregation and weights:
+
+  ```js
+  const cv = await pw.crossValidate(pw.pipeline(pw.snv(), pw.pls({ components: 8, missingY: "omit" })), study, { folds: 5, scoring: "r2" });
+  cv.score; cv.scores; cv.bestComponents;                     // the mean R² of the responses, its curve, and the count with the best
+  cv.rmsecvPerResponse[1];                                    // Protein's RMSECV with 1, 2, … components
+  cv.bestComponentsPerResponse;                               // the count with the lowest, for each
+  cv.predictions.response("Fat"); cv.outOfFold[3];            // held-out predictions; all of them with 4 components, row by row
+  cv.unscoredIds;                                             // rows that lack a reference: predicted, not scored
+  ```
+
+  A score is the plain mean over the responses, as in PATworks, and so are
+  `rmse`, `rmsecv` and `rmsec`. Where the units differ and no `scoring` is
+  asked for, `warnings` says that the response with the largest numbers decides
+  that mean and `bestComponents`; "r2" and "rpd" let each count alike. A scoring
+  function is given lists of rows, `truth[i][j]` for row i and response j, once
+  for each fold and once for all. Rows that lack a reference need
+  `missingY: "omit"`, with one response too: every fold learns from the rows
+  that have all, and predicts those that do not. They have no part in a score, a
+  fold with such rows alone has none (NaN in `foldScores`), and the mean of the
+  folds is that of the others. Each fold is fitted here, once for all numbers of
+  components, with the algorithm asked for.
 - **What takes it so far.** Everything that uses no reference values gives what
   it gives with one response: preprocessing and `fitSteps`, PCA, classifiers,
   `sbc`, mixtures with `pureSpectra`, splits, transfer, `mcr`, and a model fitted
@@ -5756,8 +5780,8 @@ const lab = pw.datasets.withReferences(spectra, files["lab.csv"], { response: ["
 
 `tools/check_responses.mjs` holds the values of PATworks' own tests of
 `SpectralData`, with those of stacking and averaging, reads such files, gives
-such a dataset to every function of the module, and fits `pls()` on several;
-`tools/check_readers.mjs` has the tables of `fromTable`.
+such a dataset to every function of the module, and fits `pls()` on several and
+cross-validates it; `tools/check_readers.mjs` has the tables of `fromTable`.
 
 ## Information about the samples
 
@@ -8207,7 +8231,10 @@ node tools/check_glucose.mjs
   (`tools/make_responses_reference.py`) to 1e-12. Then rows without a reference:
   PATworks' tests of `MissingY`, NumPy with a scaler before the model that sees
   all rows, and what reads such a model (the report on its steps, detection
-  limits, influence, export, a recipe).
+  limits, influence, export, a recipe). Then their cross-validation: PATworks'
+  test of it, the held-out predictions, curves and fold scores of NumPy (a fold
+  without a complete row, a constant response, weights, a scoring function),
+  and every split design by a fit and a prediction of each fold, to the last bit.
 - `tools/check_compose.mjs` runs `columnTransformer`, `featureUnion`, `pca()`
   and band features as steps against `compose_patworks.json` (PATworks' tests)
   and `compose_reference.json` (NumPy): every fold against its parts fitted by

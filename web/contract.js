@@ -776,8 +776,8 @@ const INTERVALS = ["laterInEngine", "fittedInIntervals", "featuresInIntervals", 
 export const ROUTES = {
   build: { refuse: BUILD, where: "a pipeline" },
   fit: { missing: true, responses: "several", refuse: FIT },
-  crossValidate: { refits: true, responses: SO_FAR, missing: true, refuse: ["fittedInFolds", "fittedInRefit", ...FIT], where: refitWhere, loop: crossValidateLoop },
-  "crossValidate(splits)": { refits: true, responses: SO_FAR, missing: true, refuse: ["fittedInRefit", ...FIT], where: "crossValidate()", loop: crossValidateLoop },
+  crossValidate: { refits: true, responses: "several", missing: true, refuse: ["fittedInFolds", "fittedInRefit", ...FIT], where: refitWhere, loop: crossValidateLoop },
+  "crossValidate(splits)": { refits: true, responses: "several", missing: true, refuse: ["fittedInRefit", ...FIT], where: "crossValidate()", loop: crossValidateLoop },
   gridSearch: {
     refits: true,
     responses: SO_FAR,

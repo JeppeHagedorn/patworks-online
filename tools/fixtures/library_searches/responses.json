@@ -11,5 +11,7 @@
  "pls several responses": ["PLS"],
  "one model for all responses": ["PLS"],
  "missingY omit": ["PLS"],
- "samples without a reference value": ["PLS"]
+ "samples without a reference value": ["PLS"],
+ "cross-validation several responses": ["crossValidate"],
+ "rmsecv of each response": ["crossValidate"]
 }

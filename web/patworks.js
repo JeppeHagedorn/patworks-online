@@ -3104,7 +3104,7 @@ class Predictions {
 }
 
 /** Several responses predicted together: the class of their predictions, and how evaluate() scores them. */
-const severalPart = laterPart("The functions for several responses", () => import("./responses.js"), () => ({ ClassifierPipeline, Dataset, FittedPipeline, MODELS, PatworksError, Predictions, checkAxis, checkComponents, checkDataset, checkInput, checkModelData, core, cvCode, cvScorer, declared, emLog, emStages, engineCall, errorOption, estimatorRows, evaluate, exportsWaiting, extraPart, filterWarnings, fitPreprocessing, frozenCopy, gappedModels, imputationOf, keepsGaps, laterFiles, leakWarnings, METRIC_NAMES, missingFitOptions, modelError, modelsCall, modelWithGaps, onceHere, oneBeside, onlyOptions, planOf, predictedValues, recordCalibrationDigest, refitFolds, resolvePlan, responsePositions, rowBlock, rowsApart, setLayout, SPLIT_KEYS, splitDesign, splitError, unstable, withGaps, xengine }));
+const severalPart = laterPart("The functions for several responses", () => import("./responses.js"), () => ({ ClassifierPipeline, Dataset, FittedPipeline, MODELS, PatworksError, Predictions, checkAxis, checkComponents, checkDataset, checkInput, checkModelData, core, crossValidateOptions, cvCode, cvScorer, declared, emLog, emStages, engineCall, errorOption, estimatorRows, evaluate, exportsWaiting, extraPart, filterWarnings, fitPreprocessing, foldDesign, frozenCopy, gappedModels, groupSpellingWarnings, heldOutRows, imputationOf, keepsGaps, laterFiles, leakWarnings, METRIC_NAMES, missingFitOptions, modelError, modelsCall, modelWithGaps, NO_CURVE, onceHere, oneBeside, onlyOptions, pipeline, planOf, pooledRMSE, predictedValues, recordCalibrationDigest, refitFailure, refitFolds, resolvePlan, responsePositions, rowBlock, rowsApart, scoredCV, scoreResponse, setLayout, SPLIT_KEYS, splitDesign, splitError, splitOnly, unstable, viaCopies, withGaps, workflowFolds, xengine }));
 
 /** The predictions of the responses of `source`, a fitted model. */
 const predictionsOf = (ids, values, source, warnings) => (source.responseNames ? severalPart.now.predictionsOf(ids, values, source, warnings) : new Predictions(ids, values, source.responseName, source.responseUnit, warnings));
@@ -4232,6 +4232,12 @@ function refittedTemplate(given, what) {
  * per fold with such a model); a fold that stopped at maxIterations gives a
  * warning. Each count of components needs its own imputation, so there is no
  * curve over them (null, with `curveNote`): compare counts by gridSearch.
+ *
+ * Several responses are cross-validated together: `rmse`, `rmsecv` and `rmsec`
+ * are their means, rmsePerResponse, rmsecvPerResponse, rmsecPerResponse and
+ * bestComponentsPerResponse those of each; a scoring function gets lists of
+ * rows. With pls({ missingY: "omit" }) rows may lack references: they are
+ * predicted, not scored, and unscoredIds names them.
  */
 export function crossValidate(...args) {
   try {
@@ -4323,7 +4329,10 @@ export function crossValidate(...args) {
     if (!scorer) return result;
     return await scoredCV(result, dataset, scorer, result.outOfFold);
   };
-  return planOf(args[0], "crossValidate").module === "extra" ? viaCopies(run, this, args) : run.apply(this, args.map((value) => stable(value)));
+  const { responseNames: responses, Y } = args[1] ?? {};
+  const { several, omits, module } = planOf(args[0], "crossValidate", { responses, missingResponses: Y?.some(Number.isNaN) });
+  if (several || omits) return viaPart(severalPart, "crossValidate", args, false);
+  return module === "extra" ? viaCopies(run, this, args) : run.apply(this, args.map((value) => stable(value)));
 }
 
 // ------------------------------------------------------------------ metrics
@@ -10673,9 +10682,10 @@ function crossValidateOptions(options, what = "crossValidate", more = []) {
  * the kind of `template`, or null when no scoring option is given (the
  * route's own result is then returned as it is). `score(rows, predicted,
  * allowNaN)` scores the rows at those positions; `extended` says that more
- * than a metric name was given.
+ * than a metric name was given. `several`: how responses.js scores several
+ * responses, or rows that lack one, { pick, value, omits }.
  */
-function cvScorer(template, dataset, o, always = false) {
+function cvScorer(template, dataset, o, always = false, several = null) {
   if (!always && o.scoring === undefined && o.aggregation === undefined && o.weights === undefined) return null;
   if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "crossValidate needs a dataset.");
   const aggregation = oneOf(o.aggregation ?? "auto", "aggregation of crossValidate", ["auto", "pooled", "mean-fold"]) === "mean-fold" ? "mean-fold" : "pooled";
@@ -10695,12 +10705,13 @@ function cvScorer(template, dataset, o, always = false) {
     if (definition.task !== "regression") throw new PatworksError("INVALID_OPTION", `Scoring ${definition.name} is a classification metric; this pipeline is scored as a regression.`);
     metric = definition.name;
   }
-  const pick = classifier ? (values, rows) => Array.from(rows, (i) => values[i]) : (values, rows) => Float64Array.from(rows, (i) => values[i]);
-  const reference = classifier ? requireClasses(dataset, "crossValidate of a classifier") : dataset.y;
+  const pick = several?.pick ?? (classifier ? (values, rows) => Array.from(rows, (i) => values[i]) : (values, rows) => Float64Array.from(rows, (i) => values[i]));
+  const reference = classifier ? requireClasses(dataset, "crossValidate of a classifier") : several ? dataset.Y : dataset.y;
   // scoreFold of runCVFolds: a split without positive weight is NaN when
   // pooled and an error under mean-fold; a score must be finite (NaN allowed
   // for a pooled run's folds).
   const score = async (rows, predicted, allowNaN, name = metric) => {
+    if (several?.omits && !rows.length) return NaN;
     const truth = pick(reference, rows);
     const w = weights && Float64Array.from(rows, (i) => weights[i]);
     if (w && !w.some((v) => v > 0)) {
@@ -10708,7 +10719,7 @@ function cvScorer(template, dataset, o, always = false) {
       return NaN;
     }
     if (name === null) return callScore(fn, truth, predicted, w, allowNaN);
-    const value = classifier ? nativeScore(truth, predicted, name, w) : scoreResponse(truth, predicted, w)[name];
+    const value = classifier ? nativeScore(truth, predicted, name, w) : (several?.value ?? scoreResponse)(truth, predicted, w)[name];
     if (!(Number.isFinite(value) || (allowNaN && Number.isNaN(value)))) throw invalidScore(name, value, "Scoring must return a finite real numeric scalar.");
     return value;
   };
@@ -10717,7 +10728,8 @@ function cvScorer(template, dataset, o, always = false) {
     const pooled = aggregation === "pooled";
     const pooledScore = pooled || metric ? await score(rows, predicted, !pooled) : null;
     if (pooled && !Number.isFinite(pooledScore)) throw invalidScore(metric, pooledScore, "The pooled scoring rule must produce one finite real scalar.");
-    const meanScore = foldScores.reduce((t, v) => t + v, 0) / foldScores.length;
+    const counted = several?.omits ? foldScores.filter((v) => !Number.isNaN(v)) : foldScores;
+    const meanScore = counted.reduce((t, v) => t + v, 0) / counted.length;
     return { scoring: metric ?? "custom", aggregation, score: pooled ? pooledScore : meanScore, pooledScore, meanScore, foldScores };
   };
   /** Every score of one prediction per row (`predicted`, in row order) over the folds. */

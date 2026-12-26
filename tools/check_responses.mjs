@@ -35,7 +35,11 @@
 //    PATworks' tests of them (MissingDataTest, MissingDataFitTest), a step
 //    before the model that learns from all rows against the same NumPy, and
 //    what reads such a model.
-// 5. The contract: what every model, step and route says of several responses,
+// 5. crossValidate() of several, and of rows without a reference: PATworks'
+//    test of it, folds, scores and weights against NumPy, every design by a loop
+//    of fit() and predict() to the last bit, one response given three times, and
+//    the numbers that evaluate() gives of the predictions.
+// 6. The contract: what every model, step and route says of several responses,
 //    in the words a script reads (check_contract.mjs holds the table).
 //
 //   node tools/check_responses.mjs
@@ -410,11 +414,8 @@ const REFUSES = {
   "featureUnion (a branch that learns them)": ({ cal }) => P(pw.featureUnion([["all", "passthrough"], ["picked", pw.covSelSelector({ topK: 3 })]]), pw.pls({ components: 2 })).fit(cal),
   "fitStep (eisc)": ({ cal }) => pw.fitStep(pw.eisc(), cal),
   // ---- routes
-  crossValidate: ({ cal }) => pw.crossValidate(pls, cal, folds),
-  "crossValidate (splits)": ({ cal }) => pw.crossValidate(pls, cal, { splits }),
   "crossValidate (refitted here)": ({ cal }) => pw.crossValidate(P(pw.lssvm()), cal, folds),
   "crossValidate (pure spectra, whose score needs them)": ({ cal }) => pw.crossValidate(P(pw.cls({ pureSpectra: pure, component: 0, algorithm: "ls" })), cal, folds),
-  imputedCrossValidate: ({ cal }) => pw.imputedCrossValidate(pls, cal, folds),
   gridSearch: ({ cal }) => search(cal),
   randomSearch: ({ cal }) => pw.randomSearch(({ k }) => P(pw.pls({ components: k })), { k: [1, 2, 3] }, cal, { numCandidates: 2, seed: 4, ...folds }),
   plsPathSearch: ({ cal }) => pw.plsPathSearch([[]], [1, 2], cal, folds),
@@ -505,8 +506,8 @@ const SEVERAL = {
   "augmentation.augment": [({ cal }) => pw.augmentation.augment(cal, [pw.augmentation.addNoise({ scale: 0.001, seed: 3 })], { copies: 2 })],
 };
 
-/** What learns all the responses at once: a model of several is another than those of each (see "A pls() of several responses"). */
-const TOGETHER = ["pls", "pipeline"];
+/** What learns all the responses at once: a model of several is another than those of each (see "A pls() of several responses" and "Cross-validation"). */
+const TOGETHER = ["pls", "pipeline", "crossValidate", "imputedCrossValidate"];
 
 /** Not given a dataset with references: factories of steps and models that need no fit to be known, designs, names, numbers and results of other functions. */
 const NO_DATA = `
@@ -646,7 +647,7 @@ check(`${Object.keys(SPECTRA).length} calls that use no references give what the
 }
 
 /** The refusals the contract words, with the function that takes one response in front: every model and step, and these routes. The others are those of the dataset's own y. */
-const WORDED = ["crossValidate", "imputedCrossValidate", "bootstrapPLS", "screenPLS", "intervalPLSSearch", "multiIntervalPLSSearch", "splitConformal", "predictionEnsemble"];
+const WORDED = ["crossValidate", "bootstrapPLS", "screenPLS", "intervalPLSSearch", "multiIntervalPLSSearch", "splitConformal", "predictionEnsemble"];
 const learners = [...Object.entries(contract.STEPS), ...Object.entries(contract.MODELS)].map(([op]) => (op === "pls1" ? "pls" : op.toLowerCase()));
 const wrong = [];
 for (const [name, run] of Object.entries(REFUSES)) {
@@ -1020,6 +1021,175 @@ const [oneY, twoY] = [lowRank.y.map((v) => [v]), lowRank.y.map((v, i) => [v, 2 *
   check("a recipe keeps it", same(opened.template.describe(), P(pw.snv(), step).describe()) && opened.template.steps[1].missingY === "omit", JSON.stringify(opened.template.describe()));
 }
 
+// ------------------------------------------------------------ cross-validation
+
+console.log("\nCross-validation of several responses\n");
+{
+  const cv = (d, options, model = {}, ...before) => pw.crossValidate(P(...before, pw.pls({ components: 2, ...model })), d, options);
+  /** The held-out predictions of `design` ([training rows, held-out rows] each) by a fit() and a predict() of each. */
+  const byHand = async (template, d, design, path = false) => {
+    const out = [];
+    for (const [train, test] of design) {
+      const model = await template.fit(d.take(train));
+      out.push(path ? (await model.predictPath(d.take(test))).values.map(list) : list((await model.predict(d.take(test))).values));
+      model.dispose();
+    }
+    return out;
+  };
+  const rowsOf = (d) => d.ids.map((_, i) => i);
+  const partition = (foldIds) => [...new Set(foldIds)].sort((a, b) => a - b).map((k) => [foldIds.flatMap((f, i) => (f === k ? [] : [i])), foldIds.flatMap((f, i) => (f === k ? [i] : []))]);
+  /** `parts` of each fold in the order of the rows. */
+  const inOrder = (parts, design, q) => {
+    const out = [];
+    design.forEach(([, test], k) => test.forEach((row, i) => { for (let j = 0; j < q; j++) out[row * q + j] = parts[k][i * q + j]; }));
+    return out;
+  };
+  const near = (a, b, tolerance = 1e-12) => a.length === b.length && Array.from(a).every((v, i) => (b[i] === null || Number.isNaN(b[i]) ? Number.isNaN(v) : Math.abs(v - b[i]) <= tolerance * Math.max(1, Math.abs(b[i]))));
+  const meanOf = (values) => values.reduce((sum, v) => sum + v, 0) / values.length;
+  const rmseOf = (a, b) => Math.sqrt(meanOf(a.map((v, i) => (v - b[i]) ** 2)));
+
+  // MissingDataTest.m, crossValidateWorksWithOmittedResponses; and the same with two responses
+  const foldIds = lowRank.y.map((_, i) => (i % 4) + 1);
+  for (const [what, Y] of [["", oneY], [", of two responses", twoY]]) {
+    const q = Y[0].length;
+    const missing = [[2, 1], [9, q], [15, 1]];
+    const d = lowRankData(Y, missing);
+    const known = rowsOf(d).filter((i) => !missing.some(([row]) => row === i + 1));
+    const expected = inOrder(await byHand(P(pw.pls({ components: 2 })), d, partition(foldIds).map(([train, test]) => [train.filter((i) => known.includes(i)), test])), partition(foldIds), q);
+    const result = await cv(d, { foldIds, scoring: "rmse" }, { missingY: "omit" });
+    const rmsecv = meanOf(Y[0].map((_, j) => rmseOf(known.map((i) => Y[i][j]), known.map((i) => expected[i * q + j]))));
+    check(`crossValidateWorksWithOmittedResponses${what}`, within(result.predictions.values, expected, 1e-12) && list(result.predictions.values).every(Number.isFinite) && within([result.score, result.rmse], [rmsecv, rmsecv], 1e-12), `${result.score} ${rmsecv}`);
+    check("... which names the rows that have no part in the score", same(result.unscoredIds, ["s2", "s9", "s15"]) && result.predictions.ids.length === 30);
+    await refused("... and refuses them without the option", () => cv(d, { foldIds }), "NON_FINITE", undefined, "MATLAB:validators:mustBeFinite");
+  }
+
+  // NumPy: the scaler of every training row, the model of the complete ones
+  const reference = numbers.crossValidation;
+  const gappy = new pw.Dataset({ ...cal3, Y: cal3.Y.map((v, k) => (numbers.missingReferences.some(([row, j]) => k === 3 * row + j) ? NaN : v)) });
+  const scaled = await cv(gappy, { foldIds: reference.foldIds }, { components: 5, missingY: "omit" }, pw.standardScale());
+  let largest = 0;
+  const relative = (got, wanted, q) => {
+    for (let j = 0; j < q; j++) {
+      const at = wanted.map((_, k) => k).filter((k) => k % q === j);
+      const size = Math.max(...at.map((k) => Math.abs(wanted[k])));
+      largest = Math.max(largest, ...at.map((k) => Math.abs(got[k] - wanted[k]) / size));
+    }
+  };
+  scaled.outOfFold.forEach((v, a) => relative(v, reference.path[a], 3));
+  scaled.rmsecvPerResponse.forEach((v, j) => relative(v, reference.rmsePerResponse[j], 1));
+  relative(scaled.rmsecv, reference.rmsePerResponse[0].map((_, a) => meanOf(reference.rmsePerResponse.map((curve) => curve[a]))), 1);
+  check(`held-out predictions with 1 to 5 components and their RMSECV, of each response and their mean: NumPy, relative difference ${largest.toExponential(1)} (limit ${numbers.tolerance})`, scaled.outOfFold.length === 5 && scaled.rmsecv.length === 5 && largest <= numbers.tolerance);
+
+  const { hard } = reference;
+  const hardY = cal3.Y.map((v, k) => (hard.missing.some(([row, j]) => k === 3 * row + j) ? NaN : k % 3 === hard.constant.response && reference.foldIds[(k - (k % 3)) / 3] === hard.constant.fold ? hard.constant.value : v));
+  const hardData = new pw.Dataset({ ...cal3, Y: hardY });
+  const together = (truth, predicted, w) => {
+    const errors = truth.map((row, i) => row.reduce((sum, v, j) => sum + Math.abs(v - predicted[i][j]), 0));
+    return w ? errors.reduce((sum, v, i) => sum + v * w[i], 0) / w.reduce((sum, v) => sum + v, 0) : meanOf(errors);
+  };
+  const wrong = [];
+  for (const [name, both] of Object.entries(hard.scores)) {
+    for (const [kind, wanted] of Object.entries(both)) {
+      for (const aggregation of ["pooled", "mean-fold"]) {
+        const got = await cv(hardData, { foldIds: reference.foldIds, scoring: name === "function" ? together : name, aggregation, ...(kind === "weighted" ? { weights: hard.weights } : {}) }, { components: hard.components, missingY: "omit" }, pw.standardScale());
+        const [fold, mean_, pooled] = [got.foldScores, got.meanScore, got.pooledScore];
+        const expectedPooled = name === "function" && aggregation === "mean-fold" ? null : wanted.pooledScore;
+        if (!near(fold, wanted.foldScores, 1e-11) || !near([mean_, got.score], [wanted.meanScore, aggregation === "pooled" ? wanted.pooledScore : wanted.meanScore], 1e-11) || (expectedPooled !== null && !near([pooled], [expectedPooled], 1e-11))) wrong.push(`${name}, ${kind}, ${aggregation}: ${JSON.stringify([list(fold), mean_, pooled, got.score])}`);
+      }
+    }
+  }
+  check("a fold without a complete row has no score, a constant response has R² 0, and each score is of a fold's responses first, then of the folds: rmse, mae, r2 and a function, plain and weighted, against NumPy (1e-11)", !wrong.length, wrong.join("\n         "));
+
+  // Every design by a loop of fits, to the last bit
+  const groups = cal3.ids.map((_, i) => `G${Math.floor(i / 6)}`);
+  const grouped = new pw.Dataset({ ...gappy, groups, groupName: "Batch" });
+  const omit = { components: 3, missingY: "omit" };
+  const template = P(pw.msc(), pw.pls(omit));
+  const designs = { "3 venetian folds": [{ folds: 3 }, grouped], "blocks of 2": [{ folds: 4, blockSize: 2 }, grouped], "shuffled folds": [{ method: "kfold", folds: 4, seed: 5 }, grouped], "one group left out": [{ method: "groups" }, grouped], "one row left out": [{ folds: grouped.rows }, grouped] };
+  const different = [];
+  for (const [name, [options, d]] of Object.entries(designs)) {
+    const result = await pw.crossValidate(template, d, options);
+    const design = partition(result.foldIds);
+    const parts = await byHand(template, d, design, true);
+    if (!result.outOfFold.every((v, a) => same(list(v), inOrder(parts.map((p) => p[a]), design, 3))) || !same(list(result.predictions.values), list(result.outOfFold[2]))) different.push(name);
+    const one = await pw.crossValidate(P(pw.msc(), pw.pls({ components: 3 })), new pw.Dataset({ ...cal3, groups, groupName: "Batch" }).response("Glucose"), options);
+    if (!same([one.foldIds, one.foldNames, one.numFolds, one.warnings], [result.foldIds, result.foldNames, result.numFolds, result.warnings.filter((text) => !text.startsWith("rmse is the mean"))])) different.push(`${name}: ${JSON.stringify([one.warnings, result.warnings])}`);
+  }
+  check(`${Object.keys(designs).length} designs: every held-out prediction is that of a fit() of its fold, with each number of components, to the last bit; folds and warnings are those of one response`, !different.length, different.join("\n         "));
+
+  const overlapping = [[[0, 1, 2, 3, 5, 6, 7, 8, 9, 10], [11, 17, 12]], [[8, 9, 10, 11, 12, 13, 14, 15, 16], [17, 3, 20, 21]]];
+  const given = overlapping.map(([trainIndices, testIndices]) => ({ trainIndices, testIndices }));
+  const splitted = await pw.crossValidate(template, gappy, { splits: given });
+  const own = await byHand(template, gappy, overlapping);
+  const pooledRows = overlapping.flatMap(([, test]) => test);
+  const complete = pooledRows.map((row, k) => [row, k]).filter(([row]) => ![3, 17].includes(row));
+  const ofEach = [0, 1, 2].map((j) => rmseOf(complete.map(([row]) => gappy.Y[3 * row + j]), complete.map(([, k]) => own.flat()[3 * k + j])));
+  check("splits that are no partition: the predictions of each, and the score of the complete rows of all", same(splitted.splitPredictions.map((p) => list(p.values)), own) && same(list(splitted.pooledPredictions.values), own.flat()) && same(splitted.pooledSampleIndices, pooledRows) && splitted.predictions === null && near(splitted.rmsePerResponse, ofEach) && near([splitted.rmse], [meanOf(ofEach)]) && same(splitted.unscoredIds, ["C4", "C18"]), JSON.stringify([splitted.rmse, ofEach]));
+  const quarters = partition(gappy.ids.map((_, i) => i % 4)).map(([trainIndices, testIndices]) => ({ trainIndices, testIndices }));
+  const [asSplits, asFolds] = [await pw.crossValidate(template, gappy, { splits: quarters, scoring: "mae" }), await pw.crossValidate(template, gappy, { folds: 4, scoring: "mae" })];
+  check("splits that are one are those folds", inWords([asSplits.predictions, asSplits.score, asSplits.scores, asSplits.rmsecvPerResponse, asSplits.foldScores]) === inWords([asFolds.predictions, asFolds.score, asFolds.scores, asFolds.rmsecvPerResponse, asFolds.foldScores]) && asSplits.splitPredictions.length === 4 && same(list(asSplits.splitPredictions[1].values), [...quarters[1].testIndices].flatMap((i) => list(asSplits.predictions.values.subarray(3 * i, 3 * i + 3)))) && asSplits.pooledPredictions.ids.length === 26);
+
+  // What the fields are
+  const plain = await cv(cal3, { folds: 5 }, { components: 4 }, pw.snv());
+  const scores = await pw.evaluate(cal3, plain.predictions);
+  const model = await P(pw.snv(), pw.pls({ components: 4 })).fit(cal3);
+  const calibration = await pw.evaluate(cal3, await model.predict(cal3));
+  check("rmse, and that of each response, are what evaluate() says of the predictions", near([plain.rmse, ...plain.rmsePerResponse], [scores.rmse, ...scores.perResponse.map((r) => r.rmse)]) && same(plain.predictions.responseNames, cal3.responseNames) && !("unscoredIds" in plain));
+  const heavy = cal3.ids.map((_, i) => i % 4);
+  const [weighted, byWeight] = [await cv(cal3, { folds: 5, weights: heavy }, { components: 4 }, pw.snv()), await pw.evaluate(cal3, plain.predictions, { weights: heavy })];
+  check("... with weights as without", near([weighted.rmse, weighted.score, ...weighted.rmsePerResponse], [byWeight.rmse, byWeight.rmse, ...byWeight.perResponse.map((r) => r.rmse)]) && near(weighted.rmsecv, weighted.rmsecv.map((_, a) => meanOf(weighted.rmsecvPerResponse.map((curve) => curve[a])))) && Math.abs(weighted.rmse / plain.rmse - 1) > 1e-3);
+  check("rmsec is that of the fit of all rows", near([plain.rmsec[3], ...plain.rmsecPerResponse.map((curve) => curve[3])], [calibration.rmse, ...calibration.perResponse.map((r) => r.rmse)]));
+  const lowest = (curve) => curve.indexOf(Math.min(...curve)) + 1;
+  check("each curve is the mean of those of the responses, and each has its own number of components", near(plain.rmsecv, plain.rmsecv.map((_, a) => meanOf(plain.rmsecvPerResponse.map((curve) => curve[a])))) && plain.bestComponents === lowest(plain.rmsecv) && same(plain.bestComponentsPerResponse, plain.rmsecvPerResponse.map(lowest)));
+  const units = "rmse is the mean over responses in different units, so the one with the largest numbers decides it and bestComponents.";
+  const alike = new pw.Dataset({ ...cal3, responseUnits: ["%", "", "%"] });
+  check("responses in different units are warned of, where the RMSE is taken without being asked for", plain.warnings.some((text) => text.startsWith(units)) && splitted.warnings.some((text) => text.startsWith("rmse is the mean")) && ![...(await cv(cal3, { folds: 5, scoring: "r2" })).warnings, ...(await cv(cal3, { folds: 5, scoring: "rmse" })).warnings, ...(await cv(alike, { folds: 5 })).warnings].some((text) => text.startsWith("rmse is")));
+
+  // One response three times, and in another order
+  const glucose = cal3.response("Glucose");
+  const thrice = new pw.Dataset({ ...cal3, Y: cal3.Y.map((_, k) => cal3.Y[k - (k % 3)]), responseNames: ["a", "b", "c"], responseUnits: ["", "", ""] });
+  const asked = { folds: 5, scoring: "r2", weights: cal3.ids.map((_, i) => 1 + (i % 2)) };
+  const [one, three_] = [await cv(glucose, asked, { components: 4 }), await cv(thrice, asked, { components: 4 })];
+  const fields = ["rmse", "rmsecv", "rmsec", "score", "pooledScore", "meanScore", "foldScores", "scores", "bestComponents"];
+  const apart = fields.filter((key) => !near([one[key]].flat().flatMap((v) => (typeof v === "number" ? [v] : list(v))), [three_[key]].flat().flatMap((v) => (typeof v === "number" ? [v] : list(v)))));
+  check("one response three times has the scores of one, which the engine cross-validates", !apart.length && [0, 1, 2].every((j) => near(one.predictions.values, list(three_.predictions.values).filter((_, k) => k % 3 === j))), apart.join(", "));
+  const turned = new pw.Dataset({ ...cal3, Y: cal3.Y.map((_, k) => cal3.Y[k - (k % 3) + (((k % 3) + 1) % 3)]), responseNames: [1, 2, 0].map((j) => cal3.responseNames[j]), responseUnits: [1, 2, 0].map((j) => cal3.responseUnits[j]) });
+  const other = await cv(turned, { folds: 5 }, { components: 4 }, pw.snv());
+  check("the order of the responses changes only their order", near(other.rmsePerResponse, [1, 2, 0].map((j) => plain.rmsePerResponse[j]), 1e-9) && near(other.rmsecv, plain.rmsecv, 1e-9));
+
+  // Models of one response that omit rows
+  const lacking = new pw.Dataset({ ...glucose, y: glucose.y.map((v, i) => ([3, 17].includes(i) ? NaN : v)) });
+  const fifths = partition(cal3.ids.map((_, i) => i % 5));
+  const algorithms = [];
+  for (const algorithm of ["ikpls1", "ikpls2", "simpls", "dspls"]) {
+    const model_ = P(pw.snv(), pw.pls({ ...omit, algorithm }));
+    const result = await pw.crossValidate(model_, lacking, { folds: 5 });
+    const parts = await byHand(model_, lacking, fifths, true);
+    const known = rowsOf(lacking).filter((i) => ![3, 17].includes(i));
+    if (!result.outOfFold.every((v, a) => same(list(v), inOrder(parts.map((p) => p[a]), fifths, 1)) && near([result.rmsecv[a]], [rmseOf(known.map((i) => lacking.y[i]), known.map((i) => v[i]))])) || result.predictions.constructor !== one.predictions.constructor || "rmsePerResponse" in result || result.rmsecv.length !== 3) algorithms.push(algorithm);
+  }
+  check("one response with rows left out: the fits of each fold with every algorithm, and the curve", !algorithms.length, algorithms.join(", "));
+
+  // Spectra with gaps
+  const holed = new pw.Dataset({ ...gappy, X: gappy.X.map((v, k) => (k % 97 === 5 ? NaN : v)) });
+  const em = await cv(holed, { folds: 5 }, { ...omit, missingX: "em" });
+  check('missingX: "em": each fold fills its own gaps, and there is no curve', same(list(em.predictions.values), inOrder(await byHand(P(pw.pls({ ...omit, missingX: "em" })), holed, fifths), fifths, 3)) && same([em.rmsecv, em.rmsec, em.bestComponents, "outOfFold" in em, em.emConverged.length, em.emConvergence.length], [null, null, null, false, 5, 5]) && em.curveNote.length > 0 && em.rmsePerResponse.length === 3, JSON.stringify([em.rmsecv, em.emConverged]));
+  const { imputer, ...imputed } = await pw.imputedCrossValidate(P(pw.snv(), pw.pls(omit)), holed, { folds: 5 });
+  check("imputedCrossValidate() is that of the imputer as the first step", inWords(imputed) === inWords(await pw.crossValidate(P(pw.fittedImputerStep(), pw.snv(), pw.pls(omit)), holed, { folds: 5 })) && imputer !== undefined);
+
+  // The refusals
+  const zero = cal3.ids.map((_, i) => (i % 5 === 2 ? 0 : 1));
+  const weightless = await cv(cal3, { folds: 5, weights: zero });
+  check("a fold whose weights are all 0 has no score of its own in the pooled one", near([weightless.foldScores[2]], [NaN]) && Number.isFinite(weightless.score));
+  await refused("... and is refused where the scores of the folds count", () => cv(cal3, { folds: 5, weights: zero, aggregation: "mean-fold" }), "INVALID_OPTION", undefined, "patworks:modelSelection:InvalidWeights");
+  await refused("a function gives one finite number", () => cv(cal3, { folds: 5, scoring: () => Infinity }), "INVALID_SCORE", undefined, "patworks:modelSelection:InvalidScore");
+  await refused("an infinite reference", () => cv(new pw.Dataset({ ...cal3, Y: cal3.Y.map((v, k) => (k === 7 ? Infinity : v)) }), { folds: 5 }, omit), "NON_FINITE");
+  const few = await errorOf(() => cv(new pw.Dataset({ ...cal3, Y: cal3.Y.map((v, k) => (k > 8 ? NaN : v)) }), { folds: 5 }, omit));
+  check("too few complete rows in a fold are said with the fold", /fold/i.test(few?.message ?? "") && few.code === "COMPONENTS_UNAVAILABLE", `${few?.code}: ${few?.message}`);
+  await refused("a step that takes one response", () => pw.crossValidate(P(pw.osc(), pw.pls({ components: 2 })), cal3, { folds: 5 }), "SEVERAL_RESPONSES");
+  await refused("a step that learns the references of all rows", () => pw.crossValidate(P(pw.osc(), pw.pls(omit)), lacking, { folds: 5 }), "NON_FINITE");
+}
+
 // ------------------------------------------------------------ the contract
 
 console.log("\nWhat the contract says of three responses\n");
@@ -1068,7 +1238,7 @@ console.log("\nWhat the contract says of three responses\n");
   const steps = (...ops) => ({ steps: ops.map((op) => ({ op })) });
   check("what takes one response in PATworks too is named before what does so here", said(steps("OSC", "CARSSelector", "pls1"), "crossValidate").message.startsWith("carsSelector() takes one response"));
   check("... also in a member of an ensemble", said({ members: [steps("pls1"), steps("HuberPLS")] }, "crossValidate").message.startsWith("huberPls() takes one response"));
-  check("... else the route, then the first step", said(steps("OSC", "pls1"), "crossValidate").message.startsWith("crossValidate() works with one response so far") && said(steps("OSC", "pls1"), "fit").message.startsWith("osc() works with one"));
+  check("... else the route, then the first step", said(steps("OSC", "pls1"), "permutationTest").message.startsWith("permutationTest() works with one response so far") && ["fit", "crossValidate", "crossValidate(splits)"].every((route) => said(steps("OSC", "pls1"), route).message.startsWith("osc() works with one")));
   check("a refusal of the route on other grounds comes before", said(steps("VIPSelector", "pls1"), "crossValidate").reason === "fitted-model");
   check("a classifier, and one response, are not refused", said(steps("plsda"), "crossValidate") === null && said(steps("OSC", "pls1"), "crossValidate", ["Moisture"]) === null && said(steps("OSC", "pls1"), "crossValidate", null) === null);
   const plan = (names, more) => contract.planOf({ steps: [{ op: "pls1", ...more }] }, "crossValidate", { responses: names, missingResponses: 1 });

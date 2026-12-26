@@ -30,6 +30,15 @@ And for calibration rows that lack a reference (PATworks' MissingY="omit",
 after a standard scaler): the scaler has the means and the standard deviations
 of all rows, the model learns from those with every reference. The two orders
 give other predictions, and the generator says by how much.
+
+Last a cross-validation in five folds, with the scaler fitted in each: the
+held-out predictions of every row with 1 to 5 components, with the references
+above missing, and their RMSE per response over the rows that have all. And its
+scores where the third fold has no row with every reference and one response is
+constant in the first (its R² is 0 there, 1 for exact predictions, by the rule
+of regressionMetric.m): of each fold, averaged over the responses and then over
+the folds that have a number, and of all held-out rows, plain and weighted; and the mean absolute error of all responses together, which
+a scoring function gives.
 """
 import json
 import pathlib
@@ -126,6 +135,83 @@ def omitted(X, Y, XT, missing):
     return paths[0], float(np.abs(paths[0] / paths[1] - 1).max())
 
 
+def held_out(X, Y, folds, components):
+    """The held-out predictions, components x rows x responses: the scaler from every training row, the model from those with every reference."""
+    known = ~np.isnan(Y).any(1)
+    out = np.empty((components, *Y.shape))
+    for k in np.unique(folds):
+        train, test = folds != k, folds == k
+        scale = scaler(X[train])
+        out[:, test] = PLS2(scale(X[train & known]), Y[train & known], False).path(scale(X[test]))[:components]
+    return out
+
+
+def together(y, p, w):
+    return float(w @ np.abs(y - p).sum(1) / w.sum())
+
+
+def r2(y, p, w):
+    """Of each response; a constant one has 1 where every prediction is exact, else 0, and a single row none."""
+    if len(y) < 2:
+        return np.full(y.shape[1], np.nan)
+    constant = np.ptp(y, axis=0) == 0
+    spread = np.where(constant, 1.0, w @ (y - w @ y / w.sum()) ** 2)
+    return np.where(constant, (y == p).all(0).astype(float), 1 - w @ (y - p) ** 2 / spread)
+
+
+METRICS = {
+    "rmse": lambda y, p, w: np.sqrt(w @ (y - p) ** 2 / w.sum()),
+    "mae": lambda y, p, w: w @ np.abs(y - p) / w.sum(),
+    "r2": r2,
+}
+
+
+def mean_of_responses(metric):
+    return lambda y, p, w: float(METRICS[metric](y, p, w).mean())
+
+
+def scores(score, Y, P, folds, weights):
+    """PATworks' order: the rows of a fold with every reference, the mean over the responses, then the mean over the folds with a number."""
+    known = ~np.isnan(Y).any(1)
+    rows = [np.flatnonzero((folds == k) & known) for k in np.unique(folds)]
+    each = [score(Y[r], P[r], weights[r]) if len(r) else np.nan for r in rows]
+    order = np.concatenate(rows)
+    number = lambda v: None if np.isnan(v) else v
+    return {"foldScores": [number(v) for v in each], "meanScore": float(np.nanmean(each)), "pooledScore": score(Y[order], P[order], weights[order])}
+
+
+def cross_validation(X, Y, missing):
+    folds = np.arange(len(X)) % 5
+    lacking = Y.copy()
+    for row, response in missing:
+        lacking[row, response] = np.nan
+    path = held_out(X, lacking, folds, 5)
+    known = ~np.isnan(lacking).any(1)
+    # A fold without a row that has every reference, and a response that is constant in another.
+    gone = [[2, 0], [7, 1], [12, 2], [17, 0], [22, 1], [9, 1]]
+    hard = Y.copy()
+    hard[folds == 0, 1] = 0.03
+    for row, response in gone:
+        hard[row, response] = np.nan
+    P = held_out(X, hard, folds, 3)[-1]
+    weights = 1.0 + np.arange(len(X)) % 3
+    ones = np.ones(len(X))
+    rules = {**{metric: mean_of_responses(metric) for metric in METRICS}, "function": together}
+    return {
+        "foldIds": folds.tolist(),
+        "path": [Z.ravel().tolist() for Z in path],
+        "rmsePerResponse": np.sqrt(((path[:, known] - lacking[known]) ** 2).mean(1)).T.tolist(),  # responses x components
+        "hard": {
+            "components": 3,
+            "missing": gone,
+            "constant": {"fold": 0, "response": 1, "value": 0.03},
+            "predictions": P.ravel().tolist(),
+            "weights": weights.tolist(),
+            "scores": {name: {"plain": scores(rule, hard, P, folds, ones), "weighted": scores(rule, hard, P, folds, weights)} for name, rule in rules.items()},
+        },
+    }
+
+
 def main():
     rng = np.random.default_rng(20261226)
     X, Y = draw(rng, 26, 34)
@@ -178,6 +264,7 @@ def main():
         "cases": cases,
         "missingReferences": missing,
         "omitted": [P.ravel().tolist() for P in path],
+        "crossValidation": cross_validation(X, Y, missing),
     }
     OUT.write_text(json.dumps(out, separators=(",", ":")) + "\n", encoding="utf-8")
     print(f"wrote {OUT.name}: {len(cases)} models of {len(NAMES)} responses, {len(gaps)} gaps; a scaler of the complete rows alone would give predictions other by {other:.1e}")

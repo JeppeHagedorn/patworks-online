@@ -201,7 +201,8 @@ const byHand = async (make, d, folds) => {
     const fitted = await make().fit(d.take(rows.filter((i) => folds[i] !== f)));
     const predicted = outputs(await fitted.predict(d.take(test)));
     fitted.dispose?.();
-    test.forEach((i, j) => (out[i] = predicted[j]));
+    const q = predicted.length / test.length; // (of several responses a row of values for each)
+    predicted.forEach((v, k) => (out[test[Math.floor(k / q)] * q + (k % q)] = v));
   }
   return out;
 };
@@ -643,13 +644,19 @@ for (const [kind, f] of Object.entries(FAILING)) {
 for (const [name, run] of Object.entries(DOUBLE)) put("two reasons", name, "answer", await cell(run));
 const otherwise = [];
 const together = [];
-/** One cell on the dataset of two responses. What runs there and learns none gives what it gives with one; a fit that learns them predicts both. */
+/** The routes that take a model which learns several: how the folds of a cross-validation go. */
+const LEARN_SEVERAL = { fit: null, cv: foldIds, splits: Array.from(kfold.foldIds) };
+/** One cell on the dataset of two responses. What runs there and learns none gives what it gives with one; what learns them predicts both, a cross-validation as the refit of every fold by hand. */
 const withSeveral = async (section, row, column, route, make) => {
   const c = put(section, row, column, await cell(() => ROUTES[route](make, several)));
   if (!c.ok) return;
-  if (route === "fit" && contract.planOf(make(), route, { responses: several.responseNames }).several) {
+  if (route in LEARN_SEVERAL && contract.planOf(make(), "fit", { responses: several.responseNames }).several) {
     together.push(`${row}, ${column}`);
-    if (c.value[0].length !== 2 * n || !c.value[0].every(Number.isFinite)) otherwise.push(`${row}, ${column}: ${c.value[0].length} predictions of ${n} rows`);
+    const predicted = c.value.predicted ?? c.value[0];
+    if (predicted.length !== 2 * n || !predicted.every(Number.isFinite)) otherwise.push(`${row}, ${column}: ${predicted.length} predictions of ${n} rows`);
+    const folds = LEARN_SEVERAL[route];
+    const verdict = folds ? agreement({ ok: true, value: { predicted } }, await cell(() => byHand(make, several, folds))) : "bits";
+    if (verdict !== "bits") otherwise.push(`${row}, ${column}: ${verdict}`);
   } else if (c.token !== (await cell(() => ROUTES[route](make, full))).token) otherwise.push(`${row}, ${column}`);
 };
 for (const model of Object.keys(MODELS)) for (const route of Object.keys(ROUTES)) if (route !== "build") await withSeveral("several responses", model, route, route, () => template(NONE, model));
@@ -845,7 +852,7 @@ for (const [route, { limit }] of Object.entries(REFITS)) {
   const { runs, refused: not, worst, wrong: off } = refits[route];
   check(`${route} gives the numbers of the refit by hand with ${runs} steps, to ${worst.toExponential(1)} (limit ${limit}); refused: ${not.join(", ")}`, runs > 0 && !off.length, `${off.length}: ${off.slice(0, 20).join("\n         ")}`);
 }
-check(`on a dataset with several responses, what learns none of them gives what it gives with one, and ${together.length} fits that learn them predict all`, together.length > 0 && !otherwise.length, `${otherwise.length}: ${otherwise.slice(0, 20).join("\n         ")}`);
+check(`on a dataset with several responses, what learns none of them gives what it gives with one, and the ${together.length} cells that learn them predict all, a cross-validation as the refit of every fold by hand, bit for bit`, together.length > 0 && !otherwise.length, `${otherwise.length}: ${otherwise.slice(0, 20).join("\n         ")}`);
 check(`screenPLSDA's out-of-fold labels are those of the pipeline refitted by hand on every fold (${screens.counts} counts)`, screens.counts > 0 && !screens.wrong.length, `${screens.wrong.length}: ${screens.wrong.slice(0, 20).join("\n         ")}`);
 check(`plsdaPathSearch scores every count as the pipeline refitted by hand on every fold (${paths.counts} counts)`, !paths.wrong.length, `${paths.wrong.length}: ${paths.wrong.slice(0, 20).join("\n         ")}`);
 check(`a step in a view of sport() is that step before sport() (${Object.values(unrecorded.sportView).filter((c) => c.ok).length} steps)`, !wrongViews.length, `${wrongViews.length}: ${wrongViews.slice(0, 20).join("\n         ")}`);

@@ -193,7 +193,11 @@ const SHORT = {
   "recipe-fit.js": { "p.classes.map((_, j) => (j === k ? -Infinity : at(p.probabilities, j)))": "a value per class" },
   "recipe-views.js": { nodes: "what a line held, as written in the page" },
   "records.js": { curations: "the stored logs of a study" },
-  "responses.js": { 'emStages(this, model).flatMap((stage) => stage.warning(""))': "a warning per step" },
+  "responses.js": {
+    'emStages(this, model).flatMap((stage) => stage.warning(""))': "a warning per step",
+    "[truth, predicted].map((list) => Float64Array.from(list, (row) => row[j]))": "references and predictions: two lists", "pair.map((matrix) => column(matrix, q, j))": "references and predictions: two lists",
+    given: "the arguments of a call", partition: "the arguments of a call", list: "a value per number of components",
+  },
   "script-worker.js": { "NAMES.map((name) => cell[name])": "the names a script can use" },
   "split-card.js": { children: "the parts of the card, as written there", "apply: { blind, reason, confirmSeen, file, said }": "a method of the page, not Function.apply" },
   "validation-studies.js": { engineArgs: "the arguments of a call", reads: "the arguments of a call" },
