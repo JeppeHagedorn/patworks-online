@@ -1,9 +1,10 @@
 // Spectra against a library of target spectra (pw.spectralSimilarity()), the
 // pure pixels of an image (pw.unmixSuccessiveProjection()), and the pixels that
 // hold a known material (pw.iterativeTargetDetection(), and with its model
-// pw.applyTargetDetection() and pw.scoreTargetTiles()). patworks.js loads this
-// file with the first call; the engine (spectral_similarity.rs, unmixing.rs and
-// target_detection.rs, in the module of the later families) has the arithmetic.
+// pw.applyTargetDetection() and pw.scoreTargetTiles()), and what stands out in
+// the lines of a line-scan camera (pw.streamingRx()). patworks.js loads this
+// file with the first call; the engine (spectral_similarity.rs, unmixing.rs,
+// target_detection.rs and streaming_rx.rs, in the module of the later families) has the arithmetic.
 // No DOM.
 //
 // An image is given as rows of spectra, one per pixel, in the order in which
@@ -11,7 +12,7 @@
 // column of the image, then down the second, and so on. Results per pixel are
 // in that order too, and rows are counted from 0.
 
-export function functions({ Dataset, PatworksError, choice, engine, matrixInput, number, regressorError, regressorFailure, requireFiniteSpectra, sameAxis, shown, wave7Options, whole }) {
+export function functions({ Dataset, PatworksError, choice, engine, fromInfinity, matrixInput, number, regressorError, regressorFailure, requireFiniteSpectra, sameAxis, shown, wave7Options, whole }) {
   const codes = {
     "patworks:detection:SimilarityWidth": "SHAPE_MISMATCH",
     "patworks:detection:SimilarityClutter": "INVALID_OPTION",
@@ -21,6 +22,9 @@ export function functions({ Dataset, PatworksError, choice, engine, matrixInput,
     "patworks:detection:Rank": "COMPONENTS_UNAVAILABLE",
     "patworks:detection:ZeroSpectrum": "ZERO_SPECTRUM",
     "patworks:detection:Sink": "INVALID_OPTION",
+    "patworks:detection:Line": "SHAPE_MISMATCH",
+    "patworks:detection:Bands": "SHAPE_MISMATCH",
+    "MATLAB:posdef": "SINGULAR",
     "patworks:detection:InvalidThresholds": "INVALID_OPTION",
     "patworks:detection:InvalidMask": "SHAPE_MISMATCH",
     "patworks:detection:InvalidNames": "INVALID_OPTION",
@@ -190,8 +194,43 @@ export function functions({ Dataset, PatworksError, choice, engine, matrixInput,
     confidence: [0.999],
     maxIterations: [10, whole(1)],
   };
+  const STREAM = { numProjections: [8, whole(1)], momentum: [0.1, number({ positive: true })], warmupLines: [10, whole(1)], regularization: [1e-6, number({ positive: true })], seed: [380, whole(0)], updateLimit: [Infinity] };
   const SIMILARITY = { method: ["sam", choice("sam", "gsam", "ace")], clutter: [null], regularization: [0.01, number({ nonNegative: true })] };
   const UNMIXING = { imageSize: [null], mask: [null], maxIterations: [500, whole(1)], tolerance: [1e-8, number({ positive: true })], tileSize: [8192, whole(1)] };
+
+  /** The state of a streamingRx(): what the lines so far have left. Never changed: score() gives the next one. */
+  class StreamingRxDetector {
+    constructor(options, { projection = null, mean = null, covariance = null, linesSeen = 0, axis = null, axisUnit = "" } = {}) {
+      Object.assign(this, { options, projection, mean, covariance, linesSeen, axis, axisUnit });
+      Object.freeze(this);
+    }
+
+    /** The distances of the pixels of some lines (a list of rows is one line; imageSize [lines, pixels] for more, down each column) and the detector after them. */
+    score(lines, given = {}) {
+      const name = "score() of streamingRx()";
+      const { imageSize } = checked(name, given, { imageSize: [null] });
+      const { X, rows, cols, ids, axis, axisUnit = "" } = spectraOf(lines, `The lines of ${name}`);
+      const size = imageSizeOf(imageSize, rows, name) ?? [1, rows];
+      if (size[1] < 2) throw refuse("Line", `${name} needs at least two pixels in a line; got ${size[1]}${imageSize === null ? " (for more lines at once give imageSize)" : ""}`);
+      const { options: o, projection, mean, covariance, linesSeen } = this;
+      if (projection && projection.rows !== cols) throw refuse("Bands", `The lines before had ${projection.rows} variables, these have ${cols}: another camera or range needs a new streamingRx()`);
+      if (this.axis && axis && !(sameAxis(this.axis, axis) && this.axisUnit === axisUnit)) throw new PatworksError("AXIS_MISMATCH", `The lines of ${name} are at other positions of the axis than those before: another camera or range needs a new streamingRx().`);
+      const none = new Float64Array(0);
+      const found = call(() => engine().StreamingResult.of(X, rows, cols, size[0], o.numProjections, o.momentum, o.warmupLines, o.regularization, o.seed, o.updateLimit, projection?.X ?? none, mean ?? none, covariance?.X ?? none, linesSeen));
+      try {
+        const next = found.mean();
+        const square = (list, rows) => ({ X: Float64Array.from(list), rows, cols: next.length });
+        return {
+          distances: Float64Array.from(found.distances()),
+          ids,
+          imageSize: size,
+          detector: new StreamingRxDetector(o, { projection: square(found.projection(), cols), mean: Float64Array.from(next), covariance: square(found.covariance(), next.length), linesSeen: found.lines_seen(), axis: this.axis ?? (axis && Float64Array.from(axis)), axisUnit: this.axis ? this.axisUnit : axisUnit }),
+        };
+      } finally {
+        found.free();
+      }
+    }
+  }
 
   return {
     codes,
@@ -321,6 +360,16 @@ export function functions({ Dataset, PatworksError, choice, engine, matrixInput,
         return {};
       }
       return { imageSize: x.imageSize, ids: x.ids, targetNames: m.targetNames.slice(), ...all, qLimit: m.qLimit };
+    },
+
+    async streamingRx(options = {}) {
+      const name = "streamingRx()";
+      const o = checked(name, options, STREAM);
+      o.updateLimit = fromInfinity(o.updateLimit);
+      if (!(typeof o.updateLimit === "number" && o.updateLimit > 0)) throw new PatworksError("INVALID_OPTION", `updateLimit of ${name} must be a number above 0, or Infinity for none; got ${shown(o.updateLimit)}.`);
+      if (o.momentum > 1) throw new PatworksError("INVALID_OPTION", `momentum of ${name} must be at most 1; got ${o.momentum}.`);
+      if (o.seed > 4294967295) throw new PatworksError("INVALID_OPTION", `seed of ${name} must be below 2^32; got ${o.seed}.`);
+      return new StreamingRxDetector(Object.freeze(o));
     },
   };
 }

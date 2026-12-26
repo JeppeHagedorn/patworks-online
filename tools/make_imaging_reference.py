@@ -65,6 +65,13 @@ here shares code with the Rust port.
                         bands than spectra.
               Calls are one text per target, a figure per pixel: 0 clutter,
               1 possible, 2 detected, 3 no-call. Numbers have 12 digits.
+  streaming   16 made-up lines of 12 pixels and 24 bands, whose level drifts from
+              line to line; 2 pixels hold something, one of them for 3 lines.
+                projection  NumPy's own Mersenne Twister, RandomState(seed)
+                background  not updated line by line: the mean and covariance
+                            (numpy.cov) of every line that counts, summed with
+                            the weight that the later ones leave it
+                distance    scipy.spatial.distance.mahalanobis with the inverse
 """
 import itertools
 import json
@@ -72,6 +79,7 @@ import pathlib
 
 import numpy as np
 import scipy.linalg
+import scipy.spatial.distance
 import scipy.stats
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -348,11 +356,76 @@ def target_detection():
     return {"targets": targets.tolist(), "height": 10, "width": 14, "first": named(images[0]), "second": named(images[1]), "planted": planted}, cases
 
 
+def sparse_projection(bands, count, seed):
+    if count >= bands:
+        return np.eye(bands)
+    stream = np.random.RandomState(seed)
+    density = 1 / np.sqrt(bands)
+    draw = stream.random_sample((count, bands)).T
+    signs = np.where(draw < density / 2, 1.0, np.where(draw >= 1 - density / 2, -1.0, 0.0))
+    for column in range(count):
+        if not signs[:, column].any():
+            signs[int(np.ceil(bands * stream.random_sample())) - 1, column] = 1
+    return signs / np.sqrt(count * density)
+
+
+def stream_of(lines, projections=8, warmup=10, momentum=0.1, ridge=1e-6, seed=380, limit=np.inf):
+    R = sparse_projection(lines.shape[2], projections, seed)
+    learned, distances = [], np.full(lines.shape[:2], np.nan)
+
+    def background():
+        weights = np.array([(1 if k == 0 else momentum) * (1 - momentum) ** (len(learned) - 1 - k) for k in range(len(learned))])
+        return sum(w * z.mean(axis=0) for w, z in zip(weights, learned)), sum(w * np.cov(z, rowvar=False) for w, z in zip(weights, learned)).reshape(R.shape[1], -1)
+
+    for number, line in enumerate(lines):
+        z = line @ R
+        if number >= warmup:
+            mean, covariance = background()
+            inverse = np.linalg.inv(covariance + ridge * np.eye(len(covariance)))
+            distances[number] = [scipy.spatial.distance.mahalanobis(row, mean, inverse) for row in z]
+            z = z[distances[number] <= limit]
+        if len(z) > 1:
+            learned.append(z)
+    mean, covariance = background()
+    return {"projection": R.tolist(), "distances": [[None if np.isnan(v) else v for v in row] for row in distances], "mean": mean.tolist(), "covariance": covariance.tolist(), "learnedLines": len(learned)}
+
+
+def streaming():
+    rng = np.random.default_rng(1990)
+    bands = np.linspace(0, 1, 24)
+    shapes = np.array([0.6 + 0.3 * bands, np.exp(-(((bands - 0.4) / 0.2) ** 2))])
+    amounts = np.stack([1 + 0.01 * np.arange(16)[:, None] + rng.normal(0, 0.03, (16, 12)), rng.normal(0.5, 0.05, (16, 12))], axis=2)
+    lines = amounts @ shapes + rng.normal(0, 0.01, (16, 12, 24))
+    odd = 0.4 * np.exp(-(((bands - 0.75) / 0.06) ** 2))
+    planted = [[7, 2], [11, 8], [12, 8], [13, 8]]
+    for line, pixel in planted:
+        lines[line, pixel] += odd
+    lines = np.round(lines, 4)
+    cases = []
+    for name, count, options in [
+        ("8 projections", 24, {"warmup": 5}),
+        ("every band, a ridge", 24, {"projections": 100, "warmup": 6, "ridge": 1e-4}),
+        ("what lies far is not learned from", 24, {"warmup": 5, "limit": 5, "momentum": 0.3}),
+        ("lines that are left out whole", 24, {"projections": 4, "warmup": 3, "limit": 1.2, "momentum": 0.5}),
+        ("only the last line counts", 24, {"projections": 3, "warmup": 1, "momentum": 1, "seed": 7}),
+        ("5 bands, a projection without any at first", 5, {"projections": 3, "warmup": 4, "seed": 13}),
+    ]:
+        found = stream_of(lines[:, :, :count], **options)
+        given = {key: value for key, value in options.items() if value != np.inf}
+        cases.append({"name": name, "bands": count, "options": given, **found})
+        at = np.array(found["distances"], dtype=float)
+        rest = at.copy()
+        rest[tuple(np.transpose(planted))] = np.nan
+        print(f"  {name}: planted {[round(at[tuple(p)], 1) for p in planted]}, others {np.nanmax(rest):.1f} at most, {found['learnedLines']} of 16 lines learned from")
+    return {"lines": lines.tolist(), "planted": planted}, cases
+
+
 def main():
     scene, cases = similarity()
     image, unmixed = unmixing()
     images, detection = target_detection()
-    out = {"note": "Made by tools/make_imaging_reference.py with NumPy and SciPy; no PATworks or port code.", "scene": scene, "similarity": cases, "image": image, "unmixing": unmixed, "images": images, "targetDetection": detection}
+    lines, streams = streaming()
+    out = {"note": "Made by tools/make_imaging_reference.py with NumPy and SciPy; no PATworks or port code.", "scene": scene, "similarity": cases, "image": image, "unmixing": unmixed, "images": images, "targetDetection": detection, "scan": lines, "streaming": streams}
     target = ROOT / "crates/patworks-core/tests/fixtures/imaging_reference.json"
     target.write_text(json.dumps(out) + "\n")
     print(f"wrote {target.name}: {target.stat().st_size} bytes")

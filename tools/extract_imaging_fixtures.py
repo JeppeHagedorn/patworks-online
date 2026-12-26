@@ -209,6 +209,25 @@ def tiles(root):
             "mask": [k % 6 not in (1, 2) for k in range(60)], "tileHeight": 2, "tolerances": {"q": 1e-8}}
 
 
+def streaming(root):
+    """The lines of the tests of StreamingRX, one row per pixel, down the first column of each strip."""
+    src = Source(root, "Hyperspectral016Test.m")
+    wave = [math.sin(k * 0.7) + math.cos(k * 0.13) for k in range(1, 121)]
+    spike = [[1.0] * 3 for _ in range(8 * 12)]
+    spike[7 + 8 * 3][1] = 12.0
+    persistent = [[1.0, 3.0 if k % 10 >= 3 and k // 10 in (2, 3) else 1.0, 1.0] for k in range(10 * 8)]
+    return {
+        "chunks": {"source": src.pin("streamingInvariantToChunkBoundaries", "cube=reshape(sin((1:120)*.7)+cos((1:120)*.13),[8 5 3]);", "m=patworks.detection.StreamingRX(NumProjections=2,WarmupLines=2);",
+                                     "[top,b]=m.score(cube(1:3,:,:)); [bottom,b]=b.score(cube(4:end,:,:));", "t.verifyEqual([top;bottom],full,AbsTol=1e-12);", "t.verifyTrue(all(isnan(full(1:2,:)),'all'));", "t.verifyTrue(all(isfinite(full(3:end,:)),'all'));"),
+                   "X": [[wave[k + 40 * j] for j in range(3)] for k in range(40)], "imageSize": [8, 5], "options": {"numProjections": 2, "warmupLines": 2}, "first": 3, "tolerance": 1e-12},
+        "spike": {"source": src.pin("singlePixelAnomalyOutranksBackground", "cube=ones(8,12,3); cube(8,4,2)=12;", "m=patworks.detection.StreamingRX(NumProjections=3,WarmupLines=3);", "map(8,4),max(map(8,[1:3 5:12]))"),
+                  "X": spike, "imageSize": [8, 12], "options": {"numProjections": 3, "warmupLines": 3}, "line": 7, "pixel": 3},
+        "persistent": {"source": src.pin("gatedBackgroundPreservesPersistentMaterial", "x=ones(10,8,3); x(4:end,3:4,2)=3;", "m=patworks.detection.StreamingRX(NumProjections=3,WarmupLines=2,UpdateLimit=5);",
+                                         "t.verifyEqual(scores(end,3),scores(4,3),RelTol=1e-10);", "t.verifyEqual(state.Mean,[1 1 1],AbsTol=1e-10);"),
+                       "X": persistent, "imageSize": [10, 8], "options": {"numProjections": 3, "warmupLines": 2, "updateLimit": 5}, "first": 3, "pixel": 2, "relativeTolerance": 1e-10, "mean": [1, 1, 1], "meanTolerance": 1e-10},
+    }
+
+
 def main() -> None:
     root = pathlib.Path(sys.argv[1])
     commit = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
@@ -220,6 +239,7 @@ def main() -> None:
         "unmixing": unmixing(root),
         "targetDetection": target_detection(root),
         "tiles": tiles(root),
+        "streaming": streaming(root),
     }
     target = pathlib.Path(__file__).resolve().parents[1] / "crates/patworks-core/tests/fixtures/imaging_patworks.json"
     target.write_text(json.dumps(out, indent=1) + "\n")

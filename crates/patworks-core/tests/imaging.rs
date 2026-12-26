@@ -5,13 +5,15 @@
 //! - an independent calculation in NumPy and SciPy (`imaging_reference.json`,
 //!   tools/make_imaging_reference.py; for the similarities on the dense
 //!   covariance of the clutter, for the fractions of pixels by trying every
-//!   set of materials, for the target detection by both);
+//!   set of materials, for the target detection by both, for the streaming
+//!   detector with NumPy's own random numbers and every line weighed at once);
 //! - what must hold whatever the numbers are.
 
 mod common;
 
 use common::{assert_close, flat, load, load_beer, matrix, max_abs_diff};
 use patworks_core::spectral_similarity::{spectral_similarity, Similarity};
+use patworks_core::streaming_rx::{Background, RxOptions, StreamingRx};
 use patworks_core::target_detection::{
     apply_target_detection, iterative_target_detection, Scene, StopReason, TargetOptions, CLUTTER,
     DETECTED, EXCLUDED, NO_CALL,
@@ -678,4 +680,170 @@ fn detection_refuses() {
         ..defaults.clone()
     };
     assert_eq!(id(&alike, &wide, None, &both), of("ClutterRank"));
+}
+
+/// Strips of lines: the rows that `lines` (from 0) of an image of `height` lines are, column by column.
+fn strip(x: &Mat, height: usize, lines: std::ops::Range<usize>) -> Mat {
+    let width = x.rows / height;
+    let rows: Vec<usize> = (0..width)
+        .flat_map(|pixel| lines.clone().map(move |line| line + height * pixel))
+        .collect();
+    x.select_rows(&rows)
+}
+
+#[test]
+fn streaming_of_every_line_at_once() {
+    let fixture = load("imaging_reference.json");
+    let lines = fixture["scan"]["lines"].as_array().unwrap();
+    for case in fixture["streaming"].as_array().unwrap() {
+        let name = case["name"].as_str().unwrap();
+        let given = &case["options"];
+        let number = |key: &str, default: f64| given[key].as_f64().unwrap_or(default);
+        let options = RxOptions {
+            num_projections: number("projections", 8.0) as usize,
+            momentum: number("momentum", 0.1),
+            warmup_lines: number("warmup", 10.0) as usize,
+            regularization: number("ridge", 1e-6),
+            seed: number("seed", 380.0) as u32,
+            update_limit: number("limit", f64::INFINITY),
+        };
+        let bands = case["bands"].as_u64().unwrap() as usize;
+        // The fixture has a line after the other; an image goes down its columns.
+        let mut x = Mat::zeros(lines.len() * 12, bands);
+        for (line, pixels) in lines.iter().enumerate() {
+            let pixels = matrix(pixels);
+            for pixel in 0..12 {
+                let row = x.row_mut(line + lines.len() * pixel);
+                row.copy_from_slice(&pixels.row(pixel)[..bands]);
+            }
+        }
+        let mut detector = StreamingRx::new(options.clone()).unwrap();
+        let distances = detector.score(&x, lines.len()).unwrap();
+        let expected = matrix(&case["distances"]);
+        let by_column: Vec<f64> = (0..12).flat_map(|pixel| expected.column(pixel)).collect();
+        let largest = by_column.iter().fold(0.0f64, |m, v| m.max(*v));
+        let gap = max_abs_diff(&distances, &by_column) / largest;
+        let Background {
+            projection,
+            mean,
+            covariance,
+        } = detector.background().unwrap();
+        let state = [
+            max_abs_diff(&projection.data, &flat(&case["projection"])),
+            max_abs_diff(mean, &flat(&case["mean"])),
+            max_abs_diff(&covariance.data, &flat(&case["covariance"])),
+        ];
+        println!(
+            "{name}: distances {gap:.1e}, projection, mean and covariance {:.1e} {:.1e} {:.1e}",
+            state[0], state[1], state[2]
+        );
+        assert!(gap < 1e-9, "{name}: {gap:e}");
+        assert!(state.iter().all(|gap| *gap < 1e-12), "{name}: {state:?}");
+        assert_eq!(detector.lines_seen(), lines.len());
+
+        // In strips, with the detector put together anew from its parts between them.
+        let mut detector = StreamingRx::new(options.clone()).unwrap();
+        for lines in [0..1, 1..4, 4..11, 11..16] {
+            let given = strip(&x, 16, lines.clone());
+            let found = detector.score(&given, lines.len()).unwrap();
+            for (k, row) in found.iter().enumerate() {
+                let (line, pixel) = (lines.start + k % lines.len(), k / lines.len());
+                let whole = distances[line + 16 * pixel];
+                assert!(*row == whole || (row.is_nan() && whole.is_nan()), "{name}");
+            }
+            let background = detector.background().cloned();
+            let seen = detector.lines_seen();
+            detector = StreamingRx::resume(options.clone(), background, seen).unwrap();
+        }
+    }
+}
+
+#[test]
+fn streaming_by_hand_calculation() {
+    // One line of three pixels: mean (1, 2), covariance ((1, 0.5), (0.5, 1)), of which 1 is added to the variances.
+    let line = Mat::new(3, 2, vec![0.0, 1.0, 1.0, 3.0, 2.0, 2.0]).unwrap();
+    let options = RxOptions {
+        warmup_lines: 1,
+        momentum: 0.25,
+        regularization: 1.0,
+        update_limit: 1.0,
+        ..RxOptions::default()
+    };
+    let mut detector = StreamingRx::new(options).unwrap();
+    assert!(detector.score(&line, 1).unwrap().iter().all(|v| v.is_nan()));
+    let Background {
+        mean, covariance, ..
+    } = detector.background().unwrap();
+    assert_close("mean", mean, &[1.0, 2.0], 1e-15, 0.0);
+    assert_close(
+        "covariance",
+        &covariance.data,
+        &[1.0, 0.5, 0.5, 1.0],
+        1e-15,
+        0.0,
+    );
+    // The inverse of ((2, 0.5), (0.5, 2)) is ((2, -0.5), (-0.5, 2)) / 3.75.
+    let next = Mat::new(3, 2, vec![1.0, 2.0, 2.0, 2.0, 4.0, 2.0]).unwrap();
+    let found = detector.score(&next, 1).unwrap();
+    let expected = [0.0, (2.0f64 / 3.75).sqrt(), (18.0f64 / 3.75).sqrt()];
+    assert_close("distances", &found, &expected, 1e-15, 1e-14);
+    // The third pixel is farther than 1; the two others have mean (1.5, 2) and covariance ((0.5, 0), (0, 0)).
+    let Background {
+        mean, covariance, ..
+    } = detector.background().unwrap();
+    assert_close("mean", mean, &[1.125, 2.0], 1e-15, 0.0);
+    assert_close(
+        "covariance",
+        &covariance.data,
+        &[0.875, 0.375, 0.375, 0.75],
+        1e-15,
+        0.0,
+    );
+    // Two far pixels change nothing but the count of the lines.
+    let far = Mat::new(3, 2, vec![90.0, 2.0, 1.0, 90.0, 1.0, 2.0]).unwrap();
+    detector.score(&far, 1).unwrap();
+    assert_eq!(detector.background().unwrap().mean, [1.125, 2.0]);
+    assert_eq!(detector.lines_seen(), 3);
+}
+
+#[test]
+fn streaming_refuses() {
+    let id = |detector: &mut StreamingRx, x: &Mat, height| {
+        detector.score(x, height).unwrap_err().id.to_string()
+    };
+    let new = || StreamingRx::new(RxOptions::default()).unwrap();
+    let x = Mat::new(4, 2, vec![1.0, 2.0, 2.0, 1.0, 3.0, 5.0, 4.0, 4.0]).unwrap();
+    assert_eq!(id(&mut new(), &x, 4), "patworks:detection:Line");
+    assert_eq!(id(&mut new(), &x, 3), "patworks:detection:Line");
+    let mut detector = new();
+    detector.score(&x, 1).unwrap();
+    assert_eq!(
+        id(&mut detector, &Mat::zeros(4, 3), 1),
+        "patworks:detection:Bands"
+    );
+    assert_eq!(detector.lines_seen(), 1);
+    // A regularization that is lost beside the variances: no inverse, and the detector stays as it was.
+    // (Two bands that say the same: their covariance is 2^80 everywhere.)
+    let c = 2f64.powi(40);
+    let large = Mat::new(3, 2, vec![c, c, -c, -c, 0.0, 0.0]).unwrap();
+    let mut detector = StreamingRx::new(RxOptions {
+        warmup_lines: 1,
+        ..RxOptions::default()
+    })
+    .unwrap();
+    detector.score(&large, 1).unwrap();
+    assert_eq!(id(&mut detector, &large, 1), "MATLAB:posdef");
+    assert_eq!(detector.lines_seen(), 1);
+    for options in [
+        RxOptions {
+            momentum: 1.5,
+            ..RxOptions::default()
+        },
+        RxOptions {
+            update_limit: f64::NAN,
+            ..RxOptions::default()
+        },
+    ] {
+        assert!(StreamingRx::new(options).is_err());
+    }
 }

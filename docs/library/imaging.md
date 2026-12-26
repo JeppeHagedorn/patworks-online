@@ -109,7 +109,7 @@ await show("no pixel pure", mixed, measured(mixed));
 - Not when: The target fills much of the image: it is then taken for background. Too many background directions hide a target without a word: in the example four find none of the ten. Too few miss other materials. Try 1, 2 and 3 on pixels you know. The limits of 2.5 and 5 are for screening: count false alarms on images without the target. Dark pixels, whose noise counts for more, become no-calls. The amounts are shares of the signal, not of mass; for those see CLS and PLS.
 - Also called: target detection, itd, els, gls, extended least squares, generalized least squares, hyperspectral, imaging, contaminant, foreign matter, microplastic, find material, identify material, chemical image, anomaly, no-call
 - Needs: pure spectra
-- Compare with: applyTargetDetection, spectralSimilarity, unmixSuccessiveProjection, detectionPerformance, CLS
+- Compare with: applyTargetDetection, spectralSimilarity, StreamingRX, unmixSuccessiveProjection, detectionPerformance, CLS
 - Evidence: imaging_patworks.json#targetDetection.tests[targetLikeAndUnmodeledPixelsTakeDifferentRoutes]; imaging_reference.json#targetDetection
 
 | Option | What it does | Unit | Default | Start with |
@@ -262,4 +262,56 @@ await pw.scoreTargetTiles(model, spectra, {
 });
 const atOnce = await pw.applyTargetDetection(model, spectra, { imageSize });
 print(`${detected} in the strips, ${atOnce.pixelClass.filter((call) => call === "detected").length} in the whole image, ${spectra.filter((_, i) => holds(i % height, Math.floor(i / height))).length} hold it`);
+```
+
+## StreamingRX
+
+- Title: What stands out in the lines of a camera (RX)
+- Stage: predict
+- Purpose: Gives every pixel of a line-scan image, line by line as they arrive, its distance to the background of the lines before; what is unusual lies far, whatever it is.
+- Use it when: Goods pass under a line-scan camera, you do not know what might be wrong with them, and the background drifts slowly. The distance counts in standard deviations of the background, all directions together. Each score() gives the detector for the next lines. Set updateLimit when something odd may stay in view: without it the detector learns it as background after a few lines.
+- Not when: You have spectra of what you look for: iterativeTargetDetection finds smaller amounts and says what it found. No limit comes with it: good pixels reach about 6 with 8 projections and 10 with 50, so choose one on lines you know to be good. A small feature counts for less in 8 random projections, in the example 10 instead of 54: take all variables when the lines have pixels enough. regularization is in squared units of the spectra: the default suits absorbance, not counts.
+- Also called: rx, reed xiaoli, anomaly detection, line scan, pushbroom, inline, conveyor, streaming, real time, foreign matter, unknown material, hyperspectral, imaging, mahalanobis
+- Needs: order of time
+- Compare with: iterativeTargetDetection, HotellingT2, PCA
+- Evidence: imaging_patworks.json#streaming.spike; imaging_reference.json#streaming[8 projections]
+
+| Option | What it does | Unit | Default | Start with |
+| --- | --- | --- | --- | --- |
+| numProjections | Random sums of a few variables each that take the place of the spectrum. All variables are used as they are when there are no more than this | | | the number of variables when the lines it looks back on have many times as many pixels; else 8 to 20 |
+| warmupLines | Lines at the start that are only learned from; their distances are NaN | lines | | as many as show the background as it is |
+| momentum | Weight of each new line in the background, above 0 and at most 1: 0.1 looks back about 10 lines, 0.01 about 100 | | | 0.1 when lines are wide, less for narrow ones |
+| updateLimit | Pixels farther than this are not learned from; without it all are | distance | | twice the largest distance of good lines |
+| regularization | Added to every variance, so that the distance stays finite where nothing varies | squared units of the spectra | | about the variance of the noise |
+| seed | Start of the random projections; the same gives the same | | | 380 |
+
+<!-- expect: ^without a limit: good pixels up to (9|1\d)\.\d; the unknown from 5\d\.\d in its first line, \d\.\d in the 6th -->
+<!-- expect: updateLimit 20: .* 5\d\.\d in the last -->
+```js
+// 60 made-up lines of 40 pixels on a slowly changing background. From line 30 on something unknown lies in pixels 11 to 13, for 20 lines.
+let state = 3;
+const random = () => (state = (state * 48271) % 2147483647) / 2147483647;
+const noise = () => Array.from({ length: 12 }, random).reduce((a, b) => a + b, -6);
+const channels = Array.from({ length: 50 }, (_, j) => j);
+const material = (centre, width) => channels.map((j) => Math.exp(-(((j - centre) / width) ** 2)));
+const [background, unknown] = [material(20, 14), material(36, 4)];
+const there = (line, pixel) => line >= 30 && line < 50 && pixel >= 11 && pixel <= 13;
+const lines = Array.from({ length: 60 }, (_, line) =>
+  Array.from({ length: 40 }, (_, pixel) => {
+    const level = 1 + 0.002 * line + 0.03 * noise();
+    return channels.map((j) => level * background[j] + (there(line, pixel) ? 0.1 * unknown[j] : 0) + 0.004 * noise());
+  }),
+);
+for (const updateLimit of [Infinity, 20]) {
+  let detector = await pw.streamingRx({ numProjections: 50, momentum: 0.05, updateLimit });
+  const largest = { good: 0 }; // the largest distance of a good pixel; and of the unknown in some of its lines, the smallest
+  lines.forEach((line, k) => {
+    const found = detector.score(line); // a line as it comes from the camera
+    detector = found.detector; // for the next one
+    const [odd, good] = [true, false].map((what) => Array.from(found.distances).filter((v, pixel) => there(k, pixel) === what && !Number.isNaN(v)));
+    largest.good = Math.max(largest.good, ...good);
+    if (odd.length) largest[k] = Math.min(...odd);
+  });
+  print(`${updateLimit === Infinity ? "without a limit" : "updateLimit 20"}: good pixels up to ${largest.good.toFixed(1)}; the unknown from ${largest[30].toFixed(1)} in its first line, ${largest[35].toFixed(1)} in the 6th, ${largest[49].toFixed(1)} in the last`);
+}
 ```

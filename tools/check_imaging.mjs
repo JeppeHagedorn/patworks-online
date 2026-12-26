@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// The detection functions (web/imaging.js; spectral_similarity.rs, unmixing.rs
-// and target_detection.rs in the engine's third module) through the public API.
+// The detection functions (web/imaging.js; spectral_similarity.rs, unmixing.rs,
+// target_detection.rs and streaming_rx.rs in the engine's third module) through
+// the public API.
 //
 //   node tools/check_imaging.mjs
 //
@@ -521,6 +522,103 @@ console.log("\n... and the whole of the second made-up image\n");
     check(what, said.startsWith(code) && said.includes(says), said);
   }
   check("... it was not", calls === 0);
+}
+
+console.log(`\nstreamingRx(): PATworks' own tests (${upstream.patworksCommit.slice(0, 7)})\n`);
+/** The rows of some lines of an image of `height` lines, column by column. */
+const strip = (X, height, lines) => Array.from({ length: X.length / height }, (_, pixel) => lines.map((line) => X[line + height * pixel])).flat();
+const range = (from, to) => Array.from({ length: to - from }, (_, k) => from + k);
+{
+  const { chunks, spike, persistent } = upstream.streaming;
+  {
+    const { X, imageSize: [height, width], options, first, tolerance } = chunks;
+    const start = await pw.streamingRx(options);
+    const whole = start.score(X, { imageSize: [height, width] });
+    const top = start.score(strip(X, height, range(0, first)), { imageSize: [first, width] });
+    const bottom = top.detector.score(strip(X, height, range(first, height)), { imageSize: [height - first, width] });
+    const parts = Array.from({ length: X.length }, (_, k) => {
+      const [line, pixel] = [k % height, Math.floor(k / height)];
+      return line < first ? top.distances[line + first * pixel] : bottom.distances[line - first + (height - first) * pixel];
+    });
+    within("3 lines and then 5 as all 8 at once", apart(parts, Array.from(whole.distances, (v) => (Number.isNaN(v) ? null : v))), tolerance);
+    check("... as many lines seen; the 2 it learns from are NaN, the others are not", whole.detector.linesSeen === 8 && bottom.detector.linesSeen === 8 && whole.distances.every((v, k) => Number.isNaN(v) === (k % height < 2)));
+    check("... and the detector they began with has seen none", start.linesSeen === 0 && start.mean === null);
+  }
+  {
+    const { X, imageSize, options, line, pixel } = spike;
+    const { distances } = (await pw.streamingRx(options)).score(X, { imageSize });
+    const last = range(0, imageSize[1]).map((k) => distances[line + imageSize[0] * k]);
+    check("one odd pixel lies farther than the others of its line", last.every((v, k) => k === pixel || v < last[pixel]), last.join());
+  }
+  {
+    const { X, imageSize, options, first, pixel, relativeTolerance, mean, meanTolerance } = persistent;
+    const { distances, detector } = (await pw.streamingRx(options)).score(X, { imageSize });
+    const of = (line) => distances[line + imageSize[0] * pixel];
+    within("what stays in view for 7 lines is as odd in the last as in the first", Math.abs(of(imageSize[0] - 1) / of(first) - 1), relativeTolerance);
+    within("... and the mean is that of the others", apart(Array.from(detector.mean), mean), meanTolerance);
+  }
+}
+
+console.log("\n... and every line weighed at once, with NumPy's own random numbers\n");
+const { scan } = reference;
+/** The lines as an image: down its columns. */
+const scanned = (bands = scan.lines[0][0].length) => scan.lines[0].flatMap((_, pixel) => scan.lines.map((line) => line[pixel].slice(0, bands)));
+const across = (map) => map[0].flatMap((_, pixel) => map.map((line) => line[pixel]));
+const imageSize = [scan.lines.length, scan.lines[0].length];
+for (const { name, bands, options, projection, distances, mean, covariance, learnedLines } of reference.streaming) {
+  const names = { projections: "numProjections", warmup: "warmupLines", momentum: "momentum", ridge: "regularization", seed: "seed", limit: "updateLimit" };
+  const start = await pw.streamingRx(Object.fromEntries(Object.entries(options).map(([key, value]) => [names[key], value])));
+  const found = start.score(scanned(bands), { imageSize });
+  const expected = across(distances);
+  within(`${name}: the distances`, apart(Array.from(found.distances), expected) / Math.max(...expected), 1e-9);
+  const { detector } = found;
+  within("... the projection, the mean and the covariance", Math.max(apart(flatOf(detector.projection), projection.flat()), apart(Array.from(detector.mean), mean), apart(flatOf(detector.covariance), covariance.flat())), 1e-12);
+  check(`... ${learnedLines} of the ${imageSize[0]} lines learned from, all counted`, detector.linesSeen === imageSize[0] && detector.projection.rows === bands && detector.projection.cols === mean.length);
+}
+{
+  const start = await pw.streamingRx({ warmupLines: 5 });
+  const lines = datasetOf("line", scanned());
+  const { distances, ids, detector } = start.score(lines, { imageSize });
+  const at = ([line, pixel]) => distances[line + imageSize[0] * pixel];
+  const planted = scan.planted.map(at);
+  const others = Array.from(distances).filter((v, k) => !Number.isNaN(v) && !scan.planted.some(([line, pixel]) => k === line + imageSize[0] * pixel));
+  check("the pixels that hold something lie farther than all others", Math.min(...planted) > Math.max(...others), `${planted} / ${Math.max(...others)}`);
+  check("a dataset's ids stand with the distances", ids.join() === lines.ids.join());
+  // One line at a time, each a list of its pixels, as it comes from the camera.
+  let now = start;
+  const live = scan.lines.map((line) => {
+    const step = now.score(line);
+    now = step.detector;
+    return Array.from(step.distances);
+  });
+  check("line by line as all at once, to the last digit", JSON.stringify(across(live)) === JSON.stringify(Array.from(distances)) && JSON.stringify(now.covariance) === JSON.stringify(detector.covariance));
+  const other = await pw.streamingRx({ warmupLines: 5, seed: 381 });
+  check("another seed draws another projection, the same seed the same", other.score(lines, { imageSize }).distances.join() !== distances.join() && (await pw.streamingRx({ WarmupLines: 5, Seed: 380, NumProjections: 8, Momentum: 0.1, Regularization: 1e-6, UpdateLimit: "Inf" })).score(lines, { imageSize }).distances.join() === distances.join());
+  check("the options are the detector's", JSON.stringify(start.options) === '{"numProjections":8,"momentum":0.1,"warmupLines":5,"regularization":0.000001,"seed":380,"updateLimit":null}' && start.options.updateLimit === Infinity, JSON.stringify(start.options));
+
+  console.log("\nWhat is refused\n");
+  const shifted = new pw.Dataset({ ...lines, axis: Float64Array.from(lines.axis, (v) => v + 1) });
+  const gap = lines.take(range(0, 12));
+  gap.X[30] = NaN;
+  const huge = [[2 ** 40, 2 ** 40], [-(2 ** 40), -(2 ** 40)], [0, 0]]; // two bands that say the same
+  for (const [what, run, code, says] of [
+    ["a momentum above 1", () => pw.streamingRx({ momentum: 1.5 }), "INVALID_OPTION", "at most 1"],
+    ["no warm-up", () => pw.streamingRx({ warmupLines: 0 }), "INVALID_OPTION", "warmupLines"],
+    ["a regularization of 0", () => pw.streamingRx({ regularization: 0 }), "INVALID_OPTION", "regularization"],
+    ["a limit of 0", () => pw.streamingRx({ updateLimit: 0 }), "INVALID_OPTION", "updateLimit"],
+    ["a seed below 0", () => pw.streamingRx({ seed: -1 }), "INVALID_OPTION", "seed"],
+    ["a seed of more than 32 bits", () => pw.streamingRx({ seed: 2 ** 32 }), "INVALID_OPTION", "2^32"],
+    ["a line of one pixel", () => start.score([[1, 2, 3]]), "SHAPE_MISMATCH patworks:detection:Line", "two pixels"],
+    ["lines that are not full", () => start.score(lines, { imageSize: [16, 11] }), "SHAPE_MISMATCH patworks:detection:Cube", "192"],
+    ["another number of variables later", () => detector.score(scan.lines[0].map((row) => row.slice(1))), "SHAPE_MISMATCH patworks:detection:Bands", "24 variables, these have 23"],
+    ["another axis later", () => detector.score(shifted), "AXIS_MISMATCH", "streamingRx()"],
+    ["a pixel with a gap, by its id", () => detector.score(gap), "NON_FINITE", "line1"],
+    ["a regularization that is lost beside the variances", async () => (await pw.streamingRx({ warmupLines: 1 })).score(huge).detector.score(huge), "SINGULAR MATLAB:posdef", "larger one"],
+    ["an option score() does not have", () => start.score(lines, { sink: 1 }), "INVALID_OPTION", "sink"],
+  ]) {
+    const said = await refusal(run);
+    check(what, said.startsWith(code) && said.includes(says), said);
+  }
 }
 
 finish("Detection checks passed.");

@@ -11,5 +11,8 @@
  "apply target detection": ["applyTargetDetection"],
  "calibrated detector": ["applyTargetDetection"],
  "large image": ["scoreTargetTiles"],
- "image strips": ["scoreTargetTiles"]
+ "image strips": ["scoreTargetTiles"],
+ "line scan camera": ["StreamingRX"],
+ "reed xiaoli": ["StreamingRX"],
+ "anomaly detection": ["StreamingRX"]
 }

@@ -4902,6 +4902,29 @@ the last digit. New here: a tile names its pixels (`pixelIndices`), the results 
 pixel stay in the order of the spectra instead of maps, and all spectra are checked
 before the first strip is given away. `node tools/check_imaging.mjs`.
 
+### What stands out in the lines of a camera
+
+```js
+let detector = await pw.streamingRx({ warmupLines: 20, updateLimit: 8 });
+for (const line of lines) {           // the spectra of one line, one row per pixel; or several with imageSize: [lines, pixels]
+  const found = detector.score(line); // found.distances: per pixel, from the background of the lines before
+  detector = found.detector;          // for the next line; the one before stays as it was
+}
+```
+
+`detection.StreamingRX`, complete: Mahalanobis distances (Reed and Yu 1990) to a
+mean and covariance that follow the lines with exponential weights, after sparse
+random projections. It holds what PATworks' own tests state, at their tolerances.
+On 16 made-up lines it agrees to 10⁻⁹ with NumPy and SciPy, which weigh every line
+at once and draw the projections with NumPy's own Mersenne Twister; lines given
+one by one or together give the same to the last digit. PATworks' random numbers
+are drawn here as MATLAB documents them; that the projection of a seed is MATLAB's
+has not been compared.
+
+New here: a dataset brings its axis, and later lines on another are refused; and a
+`regularization` that is lost beside large variances is refused with advice instead
+of a failed factorization. `node tools/check_imaging.mjs`.
+
 <!-- ---- trees -->
 <!-- ---- regression -->
 <!-- ---- plots -->

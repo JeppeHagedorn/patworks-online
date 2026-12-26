@@ -1,9 +1,11 @@
-//! Bindings for `patworks_core::{spectral_similarity, target_detection, unmixing}`.
+//! Bindings for `patworks_core::{spectral_similarity, streaming_rx,
+//! target_detection, unmixing}`.
 
 use super::{num, numbers, object, rows_of};
 use crate::{js_error, matrix_of, whole, JsError};
 use patworks_core::json::Value;
 use patworks_core::spectral_similarity::{spectral_similarity, Similarity, SpectralSimilarity};
+use patworks_core::streaming_rx::{Background, RxOptions, StreamingRx};
 use patworks_core::target_detection::{
     apply_target_detection, iterative_target_detection, Scene, StopReason, TargetDetection,
     TargetModel, TargetOptions,
@@ -281,6 +283,96 @@ fn fitted(found: &TargetDetection) -> String {
         ("stopReason", Value::String(reason.to_string())),
         ("finalRefit", Value::Bool(found.final_refit)),
     ])
+}
+
+/// The distances of the pixels of some lines to the background of the lines
+/// before, and the background after them: what `score()` of a `streamingRx()`
+/// takes and leaves.
+#[wasm_bindgen]
+pub struct StreamingResult {
+    distances: Vec<f64>,
+    detector: StreamingRx,
+}
+
+#[wasm_bindgen]
+impl StreamingResult {
+    /// `height` lines of rows x cols spectra. `projection` (cols x mean.len()),
+    /// `mean` and `covariance` as the lines before left them; empty, with
+    /// `lines_seen` 0, for the first ones.
+    #[allow(clippy::too_many_arguments)]
+    pub fn of(
+        x: &[f64],
+        rows: f64,
+        cols: f64,
+        height: f64,
+        num_projections: f64,
+        momentum: f64,
+        warmup_lines: f64,
+        regularization: f64,
+        seed: f64,
+        update_limit: f64,
+        projection: &[f64],
+        mean: &[f64],
+        covariance: &[f64],
+        lines_seen: f64,
+    ) -> Result<StreamingResult, JsError> {
+        let options = RxOptions {
+            num_projections: whole("numProjections", num_projections, 1)?,
+            momentum,
+            warmup_lines: whole("warmupLines", warmup_lines, 1)?,
+            regularization,
+            seed: whole("seed", seed, 0)? as u32,
+            update_limit,
+        };
+        let count = mean.len() as f64;
+        let background = if mean.is_empty() {
+            None
+        } else {
+            Some(Background {
+                projection: matrix_of(projection, (projection.len() / mean.len()) as f64, count)?,
+                mean: mean.to_vec(),
+                covariance: matrix_of(covariance, count, count)?,
+            })
+        };
+        let seen = whole("linesSeen", lines_seen, 0)?;
+        let mut detector = StreamingRx::resume(options, background, seen).map_err(js_error)?;
+        let distances = detector
+            .score(&matrix_of(x, rows, cols)?, whole("height", height, 1)?)
+            .map_err(js_error)?;
+        Ok(StreamingResult {
+            distances,
+            detector,
+        })
+    }
+
+    pub fn distances(&self) -> Vec<f64> {
+        self.distances.clone()
+    }
+
+    /// Row-major bands x projections.
+    pub fn projection(&self) -> Vec<f64> {
+        self.of_background(|b| &b.projection.data)
+    }
+
+    pub fn mean(&self) -> Vec<f64> {
+        self.of_background(|b| &b.mean)
+    }
+
+    pub fn covariance(&self) -> Vec<f64> {
+        self.of_background(|b| &b.covariance.data)
+    }
+
+    pub fn lines_seen(&self) -> f64 {
+        self.detector.lines_seen() as f64
+    }
+}
+
+impl StreamingResult {
+    fn of_background(&self, what: impl Fn(&Background) -> &Vec<f64>) -> Vec<f64> {
+        self.detector
+            .background()
+            .map_or(Vec::new(), |b| what(b).clone())
+    }
 }
 
 /// A mask of one byte per pixel; None when it is empty.

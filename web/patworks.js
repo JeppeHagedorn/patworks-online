@@ -21211,7 +21211,7 @@ export const predictorEnvelope = later(envelopePart, "predictorEnvelope()", "Pre
 // ---- multiway
 
 // ---- imaging
-const imagingPart = familyPart("Spectral similarity and unmixing", () => import("./imaging.js"), () => ({ choice, matrixInput, number, sameAxis, wave7Options, whole }));
+const imagingPart = familyPart("The functions for spectral images", () => import("./imaging.js"), () => ({ choice, fromInfinity, matrixInput, number, sameAxis, wave7Options, whole }));
 /**
  * The cosine of the angle between every spectrum and every target spectrum
  * (patworks.detection.spectralSimilarity): 1 the same shape, 0 unrelated, -1
@@ -21276,6 +21276,18 @@ export async function applyTargetDetection(...args) {
  */
 export async function scoreTargetTiles(...args) {
   return viaPart(imagingPart, "scoreTargetTiles", args, false);
+}
+/**
+ * What stands out in the lines of a line-scan camera while they arrive, with no
+ * target known (patworks.detection.StreamingRX): a detector whose score(lines,
+ * { imageSize }) gives { distances, ids, imageSize, detector }, every pixel's
+ * Mahalanobis distance to the background of the lines before, and the detector
+ * for the next lines; the one it is called on stays as it is. Options:
+ * numProjections (8), warmupLines (10; their distances are NaN), momentum (0.1),
+ * updateLimit (Infinity), regularization (1e-6), seed (380).
+ */
+export async function streamingRx(...args) {
+  return viaPart(imagingPart, "streamingRx", args, false);
 }
 
 // ---- trees
