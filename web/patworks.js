@@ -21052,7 +21052,7 @@ export async function accumulatedLocalEffects(...args) {
 // ---- svm
 
 // ---- projection
-const projectionPart = familyPart("Rotated, sparse and kernel PCA", () => import("./projection.js"), () => ({ FittedClassifier, FittedPca, FittedPipeline, FittedSteps, layoutOf, matrixInput, modelInput, readContributions, rotationRules, sameAxis, wave7Options, withExtrasModel }));
+const projectionPart = familyPart("Rotated, sparse and kernel PCA", () => import("./projection.js"), () => ({ FittedClassifier, FittedPca, FittedPipeline, FittedSteps, layoutOf, matrixInput, modelInput, oneResponseModel, readContributions, rotationRules, sameAxis, wave7Options, withExtrasModel }));
 const rotationRules = {
   method: ["varimax", choice("varimax", "quartimax", "equamax", "parsimax")],
   gamma: [null, (f, name, value) => {

@@ -1526,7 +1526,7 @@ section("one run shows every failure, and only one without any is published", ()
   // What was played holds only if a check that fails is a step that fails: none is let through, and nothing after a command takes its place.
   const letThrough = (workflow) => [
     ...(workflow.match(/continue-on-error:.*/g) ?? []),
-    ...[...workflow.matchAll(/^ *(?:- )?(?:run: )?(.*\bnode (?:tools|examples)\/.*)$/gm)].map(([, command]) => command).filter((command) => !/^node [\w/]+\.mjs(?: --[\w-]+(?:=(?:"[^"]*"|[\w-]+))?)*$/.test(command)),
+    ...[...workflow.matchAll(/^ *(?:- )?(?:run: )?(.*\bnode (?:tools|examples)\/.*)$/gm)].map(([, command]) => command).filter((command) => !/^node [\w/]+\.mjs(?: --[\w-]+(?:=(?:"[^"]*"|[\w-]+))?| "[^"`]*")*$/.test(command)),
   ];
   const core = "        run: node tools/check_page_core.mjs\n";
   check("a check that fails is a step that fails: no step goes on after an error, and no command has another after it", [

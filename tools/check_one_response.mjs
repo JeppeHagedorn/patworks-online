@@ -48,6 +48,8 @@ for (const arg of args) if (arg !== "--write" && !arg.startsWith("--show=")) thr
 
 /** The public API; while `omit` holds, every pls() has missingY: "omit" (the second round). */
 let omit = false;
+/** An entry of now as the file has it: since the figures, a dataset's source also names the steps that changed its values. */
+const asRecorded = (path, text) => (/(^|\.)source$/.test(path) ? text?.replace(/,"preprocessing":\[(?:"[^"]*",?)*\]/, "") : text);
 const pw = { ...api, pls: (options) => api.pls(omit ? { ...options, missingY: "omit" } : options) };
 const wasm = (name) => readFileSync(`${root}web/pkg/${name}_bg.wasm`);
 const { engine: VERSION } = await pw.load({ module: wasm("patworks_wasm"), extra: wasm("patworks_extra"), more: wasm("patworks_more") });
@@ -485,7 +487,7 @@ for (const [name, run] of Object.entries(RESULTS)) {
   }
   const then = held.results[name];
   const paths = [...new Set([...Object.keys(then), ...Object.keys(now)])];
-  const other = paths.filter((path) => then[path] !== now[path]);
+  const other = paths.filter((path) => then[path] !== asRecorded(path, now[path]));
   compared += paths.length;
   if (other.length) {
     failures++;
@@ -503,7 +505,7 @@ for (const [name, run] of Object.entries(RESULTS)) {
     count++;
     const now = await (async () => run())().then((value) => Object.fromEntries(lines(value)), (error) => ({ "(all)": `it throws ${error?.message}` }));
     const then = held.results[name];
-    other.push(...[...new Set([...Object.keys(then), ...Object.keys(now)])].filter((path) => then[path] !== now[path]).map((path) => `${name}, ${path}\n           then ${then[path] ?? "(not there)"}\n           now  ${now[path] ?? "(not there)"}`));
+    other.push(...[...new Set([...Object.keys(then), ...Object.keys(now)])].filter((path) => then[path] !== asRecorded(path, now[path])).map((path) => `${name}, ${path}\n           then ${then[path] ?? "(not there)"}\n           now  ${now[path] ?? "(not there)"}`));
   }
   omit = false;
   if (other.length) failures++;
