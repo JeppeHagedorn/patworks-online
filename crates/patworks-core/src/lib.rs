@@ -230,6 +230,7 @@ pub mod predictor_envelope;
 // ---- imaging
 
 // ---- trees
+pub mod trees;
 
 // ---- regression
 
