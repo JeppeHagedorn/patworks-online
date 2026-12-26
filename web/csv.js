@@ -133,7 +133,7 @@ const MISSING = /^(|na|nan|n\/a)$/i;
 const INFINITE = /^[+-]?inf(inity)?$/i;
 
 /** A number parser for one decimal mark; undefined for text that is not a number. */
-function numberParser(mark) {
+export function numberParser(mark) {
   return (raw) => {
     const text = raw.trim();
     if (MISSING.test(text)) return NaN;
@@ -142,6 +142,12 @@ function numberParser(mark) {
     if (mark === "," ? COMMA_DECIMAL.test(text) : DOT_DECIMAL.test(text)) return Number(text.replace(",", "."));
     return undefined;
   };
+}
+
+/** The decimal mark that columns of cells show: a comma when some cell has one and none has a point. */
+export function markOfColumns(columns) {
+  const has = (pattern) => columns.some(({ cells }) => cells.some((cell) => pattern.test(cell.trim())));
+  return has(COMMA_DECIMAL) && !has(DOT_DECIMAL) ? "," : ".";
 }
 
 /** True when a header could be a number with either decimal mark. */
@@ -673,10 +679,7 @@ export function freeName(name, taken) {
  * called id or role, which every row has of its own, gets another name.
  */
 export function sampleColumns(columns, mark) {
-  if (mark === null) {
-    const has = (pattern) => columns.some(({ cells }) => cells.some((cell) => pattern.test(cell.trim())));
-    mark = has(COMMA_DECIMAL) && !has(DOT_DECIMAL) ? "," : ".";
-  }
+  if (mark === null) mark = markOfColumns(columns);
   const taken = new Set(["id", "role"]);
   for (const { name } of columns) if (name !== "id" && name !== "role") taken.add(name.normalize("NFC"));
   const seen = new Set();

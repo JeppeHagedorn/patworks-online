@@ -18,7 +18,9 @@
 // 5. The module of the later families (docs/ADDING_A_FAMILY.md) comes with the
 //    first call of one of them and not before, once however many calls wait
 //    for it, needs no extras, is tried again after a failed download, says
-//    what is missing offline, and is refused from another build.
+//    what is missing offline, and is refused from another build. README.md
+//    gives its size to within a tenth (it grows with every family;
+//    tools/build.sh writes it there, by module_size.mjs).
 //
 // Every case runs on a fresh copy of patworks.js (its own extras state), so
 // the first call of each finds the extras module not yet loaded.
@@ -27,6 +29,7 @@
 
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
+import { SIZE_LINE, sized } from "./module_size.mjs";
 
 const root = new URL("..", import.meta.url);
 const startBytes = readFileSync(new URL("web/pkg/patworks_wasm_bg.wasm", root));
@@ -425,6 +428,16 @@ globalThis.fetch = async () => { throw new TypeError("Failed to fetch"); };`);
   } finally {
     rmSync(folder, { recursive: true });
   }
+}
+
+{
+  const bytes = readFileSync(new URL("web/pkg/patworks_more_bg.wasm", root));
+  const readme = readFileSync(new URL("README.md", root), "utf8");
+  const inIt = (text) => Number(SIZE_LINE.exec(text)?.[1]);
+  check("README.md gives its size to within a tenth", Math.abs(inIt(readme) * 1000 - bytes.length) <= bytes.length / 10, `it says ${inIt(readme)} kB; it is ${Math.round(bytes.length / 1000)} kB. tools/build.sh writes the line, or node tools/module_size.mjs; commit README.md with web/pkg`);
+  const grown = sized(readme, { module: 3 * bytes.length, gzipped: 98765, bindings: 43210 });
+  const others = (text) => text.split("\n").filter((line) => !SIZE_LINE.test(line)).join("\n");
+  check("tools/build.sh writes the size of a module that grew, and nothing else in README.md", inIt(grown) === Math.round((3 * bytes.length) / 1000) && /\(99 kB gzipped\) and 43 kB of bindings/.test(SIZE_LINE.exec(grown)[0]) && others(grown) === others(readme) && /^node tools\/module_size\.mjs$/m.test(readFileSync(new URL("tools/build.sh", root), "utf8")), SIZE_LINE.exec(grown)[0]);
 }
 
 console.log(failures ? `\n${failures} check(s) failed.` : "\nSplit checks passed.");

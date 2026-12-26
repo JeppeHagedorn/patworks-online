@@ -53,7 +53,8 @@ const EARLIER = "patworks-online:copy:";
 // 20: the Library (library.js, library.css, its two files built from docs/library, and example-setup.js),
 // and the export of a model as Python, out of patworks.js (model-export.js).
 // 21: studies.js, families.js and the module of the later families (pkg/patworks_more), with their files, each under the name of its family below.
-const PROTOCOL = 21;
+// 22: files of later families: the performance of a method (method-performance.js) and reports (reports.js).
+const PROTOCOL = 22;
 const COMPLETE = "__complete__";
 const STALL_MS = 4000;
 // Every file the app can load (tools/check_page.mjs checks this against web/).
@@ -113,6 +114,10 @@ const ASSETS = [
   // ---- trees
   // ---- regression
   // ---- plots
+  // ---- performance
+  "method-performance.js",
+  // ---- reports
+  "reports.js",
   // ----
   "engine-worker.js",
   "script-cell.js",

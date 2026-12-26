@@ -11,8 +11,10 @@
 //   docs/PORTING.md           its two lines that count, and the table of what a
 //                             route refuses: conflict marks around those alone
 //                             are taken out (any other is yours to settle)
+//   README.md                 the same for the line with the size of the third
+//                             module, which build.sh writes
 //   new_protocol.mjs          the list of offline files, as web/sw.js now has it
-//   build.sh                  web/pkg
+//   build.sh                  web/pkg, and that size
 //   check_porting.mjs --write   the counts
 //   check_contract.mjs --write  the golden table and the reasons (two minutes:
 //                             it prints every cell that changed; look at them)
@@ -22,12 +24,13 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { SIZE_LINE } from "./module_size.mjs";
 
 export const WRITTEN = ["web/pkg/", "web/library-list.json", "web/library-data.json", "tools/fixtures/contract_golden.json", "tools/fixtures/sw_protocols.json"];
 const MARK = /^(<{7}|\|{7}|>{7}) /m;
 const COUNTS = /^(Summary: \d+ |The \d+ rows name \d+ of the )/;
 
-/** docs/PORTING.md without the conflict marks around what the tools write: this branch's lines are kept, the tools write them anew. */
+/** docs/PORTING.md or README.md without the conflict marks around what the tools write: this branch's lines are kept, the tools write them anew. */
 export function settled(text) {
   const out = [];
   let inTable = false;
@@ -44,7 +47,7 @@ export function settled(text) {
     const middle = block.findIndex((line) => line === "=======");
     const base = block.findIndex((line) => line.startsWith("||||||| "));
     const ours = block.slice(0, base < 0 ? middle : base);
-    const ofTools = inTable || block.every((line, k) => k === middle || k === base || COUNTS.test(line));
+    const ofTools = inTable || block.every((line, k) => k === middle || k === base || line === "" || COUNTS.test(line) || SIZE_LINE.test(line));
     out.push(...(ofTools ? ours : lines.slice(i, end + 1)));
     i = end;
   }
@@ -60,9 +63,10 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     process.exit(1);
   };
   if (unknown.length) stop(`There is no option ${unknown.join(" ")}: only --no-build.`);
-  const porting = `${root}docs/PORTING.md`;
-  const before = readFileSync(porting, "utf8");
-  if (settled(before) !== before) writeFileSync(porting, settled(before));
+  for (const path of ["docs/PORTING.md", "README.md"]) {
+    const before = readFileSync(root + path, "utf8");
+    if (settled(before) !== before) writeFileSync(root + path, settled(before));
+  }
   const open = git("diff", "--name-only", "--diff-filter=U").filter((path) => !WRITTEN.some((own) => path.startsWith(own)) && MARK.test(readFileSync(root + path, "utf8")));
   if (open.length) stop(`These files still have conflict marks, and what stands between them was written by people: settle them first.\n  ${open.join("\n  ")}`);
   const steps = [
@@ -76,5 +80,5 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     console.log(`\n== ${args.join(" ")}`);
     if (spawnSync(command, args, { cwd: root, stdio: "inherit" }).status !== 0) stop(`\n${args.join(" ")} failed: put that right and start again.`);
   }
-  console.log(`\nWritten. git add ${[...WRITTEN, "docs/PORTING.md", "web/sw.js", "web/app.js", "web/monitor.js"].join(" ")}\nThen the checks of both families, tools/check_families.mjs and tools/check_library.mjs.`);
+  console.log(`\nWritten. git add ${[...WRITTEN, "docs/PORTING.md", "README.md", "web/sw.js", "web/app.js", "web/monitor.js"].join(" ")}\nThen the checks of both families, tools/check_families.mjs and tools/check_library.mjs.`);
 }

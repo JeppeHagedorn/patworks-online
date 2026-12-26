@@ -110,7 +110,7 @@
  "open excel": ["readTable","fromCSV"],
  "export model": ["exportModel"],
  "save method": ["recipe"],
- "report": ["writeValidationReport","summarizeWorkflow"],
+ "report": ["writePairedModelReport","summarizeWorkflow"],
  "wavenumber to nm": ["XAxisInterpolator"],
  "reflectance to absorbance": ["IntensityConverter"],
  "log 1/R": ["IntensityConverter"],

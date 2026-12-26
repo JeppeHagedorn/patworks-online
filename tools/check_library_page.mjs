@@ -366,7 +366,7 @@ const inCell = async (page, entry) => {
   return { code, mine, why, status: await page.textContent("#script-status"), text: (await printed(page)).join("\n") };
 };
 /** One of each kind: model and folds on screen, batches, new spectra, classes, a file saved, data of its own, no negative values. */
-const IN_CELL = ["writeValidationReport", "exportModel", "removeCosmicRays", "PQN", "SIMCA", "GroupCenter", "challengeModel", "EPO", "SNIPBaseline", "kernelTwoSampleTest"];
+const IN_CELL = ["writePairedModelReport", "exportModel", "removeCosmicRays", "PQN", "SIMCA", "GroupCenter", "challengeModel", "EPO", "SNIPBaseline", "kernelTwoSampleTest"];
 
 section("an example in the Script cell", async () => {
   const all = entries();

@@ -14,9 +14,9 @@ What each status means:
 
 A page view reproduces the question a PATworks plot answers, not its options or its look. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser; rows added in wave 10 were not judged (–). No status claims equality with MATLAB, which has not been run.
 
-Summary: 175 ported, 46 partly ported, 0 in progress, 22 planned, 12 waiting for a real need, 21 excluded, 24 page view, 38 page view in part, 43 no page view yet (of 381).
+Summary: 176 ported, 48 partly ported, 0 in progress, 23 planned, 12 waiting for a real need, 21 excluded, 24 page view, 38 page view in part, 43 no page view yet (of 385).
 
-The 381 rows name 405 of the 410 public functions and classes; the other 5 are old names kept for compatibility, noted at the row of the current name.
+The 385 rows name 405 of the 410 public functions and classes; the other 5 are old names kept for compatibility, noted at the row of the current name.
 
 **Changed in b882c28 (release 1.2.0) and not taken over yet.** The port was held to 432f9a3 before; 004e1f4, which it is held to now, differs from b882c28 in three dates and a status note alone. What b882c28 changed, one line per piece of work; a line goes with the commit that takes it over:
 
@@ -206,15 +206,19 @@ The 381 rows name 405 of the 410 public functions and classes; the other 5 are o
 
 | Capability | Status | Value | Browser | Note |
 |---|---|---|---|---|
-| `assessMethodPerformance` | planned, wave 13 | high | moderate | package A11: accuracy, precision and range with intervals (ICH Q2 style) |
+| `assessMethodPerformance` | ported | high | moderate | JS `pw.assessMethodPerformance` (study as columns, rows or the text of a CSV file, decimal commas too; ColumnMap; every limit, table and refusal); a workbook is saved as CSV first; IDs of a file stay as written ("01" is not "1"; MATLAB's `readtable` may take such a column for numbers), and `warnings` points two such out, and a column that is not read because its name differs in a capital; the precision does not depend on the unit (PATworks' `lsqnonneg` has a fixed tolerance and finds no variance in results of about 1e-6 and below); the intervals of the precision come from mt19937ar `rand` through the inverse normal (other draws than MATLAB's `randn` for the same seed); no InterruptFcn, no Version in the options |
 | `assessSpectralPrecision` | ported | high | moderate | JS `pw.assessSpectralPrecision` (study as columns or rows, ColumnMap, join on dataset ids; a fitted pipeline or coefficients as Model; ByMaterial, SpectralIntervals); bootstrap normals as the inverse CDF of mt19937ar `rand` (other draws than MATLAB's `randn`); no study file names, Samples table or plotSpectralPrecision |
 | `challengeModel` | ported | high | easy | JS `pw.challengeModel` (any fitted pipeline or correction with predict; T² and Q alarms with the model's own calibration rows); noise from mt19937ar blocks instead of mrg32k3a substreams (other draws than PATworks); no Metadata |
 | `compareChallenges` | ported | medium | easy | JS `pw.compareChallenges` |
 | `propagateSpectralUncertainty` | ported | medium | easy | JS `pw.propagateSpectralUncertainty` (any model with predict); one mt19937ar stream instead of mrg32k3a substreams (other draws; independent of MaxBatchRows); no Metadata |
-| `writeValidationReport / writeModelReport / writePairedModelReport / writeMethodPerformanceReport / writeSpectralPrecisionReport` | partly ported | low | easy | `writeSpectralPrecisionReport` and `writePairedModelReport` as content (JS `pw.writeSpectralPrecisionReport`: index.html, settings.json, the CSV tables; `pw.writePairedModelReport` (wave 8): comparison.html and the CSV tables with PATworks' column names; no PNG plots or .mat); `writeValidationReport` and `writeModelReport` come in wave 13, package A12 (crossValidate results without PATworks' FoldScores/Splits fields, model description and PNG diagnostics); `writeMethodPerformanceReport` waits for its input, assessMethodPerformance (wave 13) |
-| `methodPerformanceApp` | no page view yet | – | – | its numbers, `assessMethodPerformance`, come in wave 13 |
+| `writeMethodPerformanceReport` | partly ported | low | easy | JS `pw.writeMethodPerformanceReport` (`web/reports.js`): one page that holds everything, with PATworks' 14 CSV tables and settings.json inside it and beside it, as content to save; `title` is the port's own; no pictures yet (then `IncludePlots`), no .mat file |
+| `writeModelReport` | planned, wave 13 | low | easy | package A12: the model's description, its diagnostics and the evidence of its cross-validation |
+| `writePairedModelReport` | partly ported | low | easy | JS `pw.writePairedModelReport`: comparison.html and the CSV tables with PATworks' column names, as content; no PNG plots or .mat |
+| `writeSpectralPrecisionReport` | partly ported | low | easy | JS `pw.writeSpectralPrecisionReport`: index.html, settings.json and the CSV tables, as content; no PNG plots or .mat |
+| `writeValidationReport` | planned, wave 13 | low | easy | package A12: `pw.crossValidate` results have no FoldScores and Splits fields as PATworks' do |
+| `methodPerformanceApp` | no page view yet | – | – | the numbers: `pw.assessMethodPerformance` |
 | `plotChallenge` | no page view yet | – | – | the numbers: `pw.challengeModel` |
-| `plotMethodPerformance` | no page view yet | – | – | its numbers, `assessMethodPerformance`, come in wave 13 |
+| `plotMethodPerformance` | no page view yet | – | – | the numbers: `pw.assessMethodPerformance` |
 | `plotSpectralPrecision` | no page view yet | – | – | the numbers: `pw.assessSpectralPrecision` |
 
 ## metrics

@@ -21370,4 +21370,18 @@ export async function streamingRx(...args) {
 
 // ---- regression
 
+// ---- performance
+const performancePart = familyPart("The assessment of a method's performance", () => import("./method-performance.js"), () => ({ sprintfG }));
+/** Accuracy, precision and range of an analytical method against the limits you give: (study, { units, independentUnit, scope, biasLimit, ... }) => { conclusion, criteria, levels, precision, ... }. See method-performance.js. */
+export function assessMethodPerformance(...args) {
+  return viaPart(performancePart, "assessMethodPerformance", args, false);
+}
+
+// ---- reports
+const reportPart = laterPart("The reports", () => import("./reports.js"), () => ({ PatworksError, REPORT_STYLE, escapeHTML, onlyOptions, shown, sprintfG }));
+/** The result of assessMethodPerformance() as one page to save, its tables inside it as CSV files: (assessment, { title }) => { name, html, files, tables, notShown, ... }. See reports.js. */
+export function writeMethodPerformanceReport(...args) {
+  return viaPart(reportPart, "writeMethodPerformanceReport", args, false);
+}
+
 // ============================================================ end of later families

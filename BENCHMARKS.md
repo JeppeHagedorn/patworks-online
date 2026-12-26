@@ -310,12 +310,13 @@ had before it (the extras 8 bytes more, of alignment):
 | extras | 2,938,871 | 1,023,849 | 606,972 | 52,817 |
 | later families | 105,941 | 42,435 | 12,083 | 2,672 |
 | later families, with the functions for spectral images and the explanations of a model | 257,829 | 100,260 | 46,270 | 5,961 |
+| later families, with these two and the performance of a method | 361,933 | 143,805 | 53,096 | 6,870 |
 
 The functions for spectral images take two formulas for the limit of Q from
 `outliers.rs`, which the other modules use too. Their code came out a little
 different for it: the start module is 103 bytes larger (689,156, or 256,410
 gzipped). The extras differ by about 100 bytes from one build to the next
-(2,938,989, or 1,024,030 gzipped, with both).
+(2,938,989, or 1,024,030 gzipped, with both; 2,939,039 with the performance of a method).
 
 First results in fresh Chromium (gzip, 40 ms round trip, no offline copy
 yet; medians of 4 interleaved loads; ms), measured on 2026-12-17 with the

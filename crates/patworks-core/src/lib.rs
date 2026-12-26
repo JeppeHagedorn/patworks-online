@@ -238,6 +238,9 @@ pub mod unmixing;
 
 // ---- regression
 
+// ---- performance
+pub mod method_performance;
+
 pub use cv::{cross_validate, cross_validate_pls, CvModel, CvResult};
 pub use error::{Error, Result};
 pub use feature_selection::{FeatureSelection, SrSelector, VipSelector};
