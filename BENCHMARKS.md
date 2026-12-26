@@ -319,6 +319,8 @@ The functions for spectral images take two formulas for the limit of Q from
 different for it: the start module is 103 bytes larger (689,156, or 256,410
 gzipped). The extras differ by about 100 bytes from one build to the next
 (2,938,989, or 1,024,030 gzipped, with both; 2,939,039 with the performance of a method).
+With several responses they are 2,949,210 (1,027,157 gzipped), and the start
+module 689,398 (256,526).
 
 First results in fresh Chromium (gzip, 40 ms round trip, no offline copy
 yet; medians of 4 interleaved loads; ms), measured on 2026-12-17 with the

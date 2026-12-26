@@ -982,11 +982,11 @@ write `(truth, predicted, weights) => pw.balancedAccuracy(truth, predicted,
 { weights })`.
 
 PLS with several responses (`patworks_core::Pls2`, IKPLS algorithms 1 and 2)
-is a raw binding only, `Pls2Model` in `web/pkg/patworks_extra.js`: `fit(X, Y,
-rows, cols, responses, components, scale, algorithm)` with Y a row-major
-rows × q matrix, then `predict`, `predictAll`, `coef` (q × p), `intercept`,
-`scores`, `weights`, `loadings`, `yLoadings`, `transform` and `outliers`.
-A dataset carries one response, so `pipeline()` has no PLS2 model.
+is `pls()` on a dataset that has several (see
+[Several responses](#several-responses)). Its raw binding, `Pls2Model` in
+`web/pkg/patworks_extra.js`, has the `weights`, `loadings` and `yLoadings` too:
+`fit(X, Y, rows, cols, responses, components, scale, algorithm)` with Y a
+row-major rows × q matrix.
 
 Two calls for many predictions at once:
 
@@ -1085,7 +1085,7 @@ your own, a progress callback) or `evaluation` by name; leave it out and say in
 
 | Code | PATworks' id | When |
 |---|---|---|
-| `RECIPE_FILE` | `patworks:app:RecipeFile` | no recipe; over 20 million characters, 2 million values, 64 levels, 10,000 fields in one object or 50 steps in one list; a key given twice; folds, window or exclusions that cannot be read; settings of folds (or weights, a scoring) without a method; an excluded sample without its id |
+| `RECIPE_FILE` | `patworks:app:RecipeFile` | no recipe; a list of responses with fewer than two, with one twice, or with a single `response` beside it; over 20 million characters, 2 million values, 64 levels, 10,000 fields in one object or 50 steps in one list; a key given twice; folds, window or exclusions that cannot be read; settings of folds (or weights, a scoring) without a method; an excluded sample without its id |
 | `RECIPE_VERSION` | `patworks:app:WorkflowFormat` | written by a newer version |
 | `RECIPE_EMPTY` | `patworks:app:EmptyRecipe` | no steps |
 | `RECIPE_TYPE` | `patworks:app:RecipeType` | no model at the end, or one before it |
@@ -2252,8 +2252,8 @@ are `{ X, rows, cols }` (row-major) or arrays of rows; results use
   `ResidualShapesNoEffect` is in `warnings`). `predict(X, { augmentation })`
   adds shapes for that call. An augmented library whose singular-value ratio
   is at most `conditionTolerance` (1e-8) is refused.
-- **Pipelines.** A dataset carries one response per row, so `cls()` and
-  `pacls()` end a pipeline in two forms: with `pureSpectra` (in the space of
+- **Pipelines.** A pipeline takes one response per row so far, so `cls()` and
+  `pacls()` end it in two forms: with `pureSpectra` (in the space of
   the preprocessed spectra) the library is fixed, the reference values are
   not used to fit (PATworks' `usesResponses` false), and `component`
   (0-based) is the prediction; without it one analyte's spectrum is estimated
@@ -3154,7 +3154,7 @@ means before a PLS that predicts by "tsr", and 0.935 with complete spectra.
 column means of the training rows too, gives 0.857: the lowest here, from 40
 beers and one set of folds.
 
-Checked by `tools/check_missing.mjs` (118 checks) against
+Checked by `tools/check_missing.mjs` (121 checks) against
 `missing_reference.json` (`tools/make_missing_reference.py`: NIPALS with
 deflation and the normal equations of TSR, no route shared with the engine;
 18 cases, four algorithms: the same iteration counts, imputed values to
@@ -3685,7 +3685,8 @@ items in `supervised_pipeline.rs`; all in the extras module):
   the deletion refit and `batchMonitor`. `bootstrapPLS` and `bootstrapPCA`
   refuse the step.
   Infinite values are still
-  refused (`InvalidMissingData`), and so are missing reference values. The
+  refused (`InvalidMissingData`), and so are missing reference values (but see
+  [missingY](#several-responses)). The
   diagnostics whose PATworks functions take finite matrices only
   (`sampleDiagnostics`, `studentizedResiduals`, `regressionInfluence`, `cooksDistance`, `modelContributions`,
   `plsInnerRelations`, `limitOfDetection`) refuse NaN spectra
@@ -5732,7 +5733,8 @@ T1,test,4.24,0.1786,0.1772,0.1763,…
   training; test, validation, val, prediction). A column with an empty
   header, such as the row index pandas or R write, is ignored. The response
   header can carry its unit as `name (unit)` or `name [unit]`. With more than
-  one candidate response column, name it: `fromCSV(text, { response: "glucose" })`;
+  one candidate response column, name it: `fromCSV(text, { response: "glucose" })`,
+  or several with a list (see [Several responses](#several-responses));
   a candidate that merely counts the rows (1, 2, 3, …) is refused as a
   likely sample number. `{ ignore: ["Time", "Temp"] }` leaves columns out by
   their headers, whatever they hold. Of `Moisture (%)` and `Moisture`, the
@@ -5980,8 +5982,8 @@ files together:
   in `error.details.ids`); rows without a spectrum are ignored and listed in
   `dataset.source.references.ignored` (spectra matched by file name in
   `byFileName`). `{ response: "…" }` names the response column when there
-  are several; `{ group: "…" }` the group column, `{ classes: "…" }` the
-  classes; `{ ignore: ["…"] }` leaves columns out and `{ samples: ["…"] }`
+  are several, or a list of them those to read; `{ group: "…" }` the group
+  column, `{ classes: "…" }` the classes; `{ ignore: ["…"] }` leaves columns out and `{ samples: ["…"] }`
   keeps them with the spectra, as for `fromCSV`. A column headed exactly as
   named is taken before one that is so called but for its unit.
 - `pw.datasets.stack([a, b, …], { name })` puts the rows of datasets on one
@@ -6314,7 +6316,8 @@ cal.source.spectra[cal.sourceRows[0]].samples;  // { Batch: "lot1", Day: 1 }
   some name of the header can only be a decimal comma). Ids come from the
   `SampleID` column (`{ sampleId: "Code" }` names another, `""` numbers the
   rows 1, 2, ...); the response only from `{ response }` (with
-  `{ responseUnit }`); roles only from the column `{ role: "Role" }` names
+  `{ responseUnit }`), or several from a list of columns, with one unit for
+  all or a list of one for each; roles only from the column `{ role: "Role" }` names
   (values as in a spectra CSV; without it every row is calibration and a
   `Role` column is a sample column like any other, as in PATworks); groups
   from `{ group }`. Every other column (`{ metadata: [...] }` to choose) is kept
@@ -6342,6 +6345,274 @@ linear in the input. `node tools/check_readers.mjs` reads the fixtures
 formats and PATworks' documentation, compares every value and every
 per-row detail, and tries every truncated prefix and thousands of mutated
 copies.
+
+## Several responses
+
+A dataset can hold several reference values per row, some of them missing.
+`Y` has them row by row, NaN where nothing was measured:
+
+```js
+const { y, responseName, responseUnit, ...rest } = spectra;   // a dataset with one response, or none
+const study = new pw.Dataset({ ...rest,
+  Y: Float64Array.from(table.flat()),                         // rows × 3 numbers
+  responseNames: ["Moisture", "Protein", "Fat"],              // "y1", "y2", … when left out
+  responseUnits: ["%", "%", "g/kg"] });                       // one text is the unit of all
+
+study.hasReference("Fat");                                    // [true, false, …], one per row
+const fat = study.response("Fat").whereReferences();          // that response, and the rows that have it
+const model = await template.fit(fat.role("calibration"));
+
+// From files: the columns named, in that order, an empty cell where nothing was measured
+const read = pw.datasets.fromCSV(files["spectra.csv"], { response: ["Moisture", "Fat"] });
+const lab = pw.datasets.withReferences(spectra, files["lab.csv"], { response: ["Moisture", "Fat"] });
+```
+
+- **Choose.** `response(which)` gives a dataset with that response, its unit and
+  everything else: a name, a position from 0, or a list of them for several in
+  its order. `hasReference(which)` says of every row whether it has a finite
+  value of that response, or of each in a list, or of all when nothing is given;
+  `whereReferences(which)` keeps those rows (`EMPTY` when there is none). An
+  unknown name or position is `UNKNOWN_RESPONSE`, and the message lists the
+  names. With one response all three work too.
+- **What a dataset with several has.** Its fields `Y`, `responseNames` and
+  `responseUnits`; `y`, `responseName` and `responseUnit` throw
+  `SEVERAL_RESPONSES`, so that no script goes on with the first response without
+  knowing. A dataset with one response keeps those three as its fields and
+  answers `Y`, `responseNames` and `responseUnits` too. `Y` with one column
+  gives such a dataset.
+- **What stays with the rows.** `take`, `select`, `role`, `where`, `sortBy`,
+  `window`, `join`, `withSamples` and `withGroups`, preprocessing, transfer and
+  `new pw.Dataset({ ...study, X })` keep every response.
+- **From files.** `fromCSV`, `withReferences`, `fromTable` and `fromXLSX` take a
+  list as `{ response }`. In a CSV file and in a table of references the units
+  are those of the headers (`Fat (g/kg)`), `fromTable` and `fromXLSX` take
+  `{ responseUnit }`, one for all or a list. The decimal mark is found in all of
+  these columns; a cell that is no number is refused with its line and column.
+  Nothing is guessed: a file with several candidates and no name is
+  `AMBIGUOUS_RESPONSE`. `withReferences` puts the table's responses
+  in the place of all that the spectra had. `toCSV()` and
+  `fromCSV(text, { response: study.responseNames })` give the same values back,
+  to the last bit. A name that is a number, or has a blank at an end, does not
+  come back as a column: `UNKNOWN_COLUMN` says so.
+- **Together, averaged, written.** `average()` takes the mean of the values that
+  are there, each response by itself, and NaN where a sample has none. `stack()`
+  matches responses by name, with NaN where a dataset lacks one: the first
+  dataset gives the order, an empty unit agrees with any, two units of one
+  response are `UNIT_MISMATCH`, and a dataset without references adds NaN and no
+  name. `toCSV()` writes a column for each response, with its unit.
+  `augment()` repeats the values of a row for its copies. `row()` has
+  `references: { Moisture: 12.1, Protein: 9.8, Fat: NaN }`, and so has the row
+  that a function of `withClasses()` is given; its `reference` throws as `y`
+  does.
+- **Scores.** `evaluate(data, predictions)` matches the responses of both by
+  name. It gives the mean of each metric over them, as PATworks
+  does, and in `perResponse` all that it gives for one, with its `response` and
+  `unit`:
+
+  ```js
+  const predictions = { ids, values, responseNames: ["Moisture", "Protein", "Fat"] };  // values row by row
+  const s = await pw.evaluate(test, predictions);
+  s.rmse;                                                     // the mean of the three RMSEs
+  s.perResponse[1].rmse; s.perResponse[1].rows;               // Protein's
+  ```
+
+  A mean over responses in different units is ruled by the one with the largest
+  numbers: compare models by `r2` or `rpd`, or look at each response. It is NaN
+  when one response has none, as with a missing reference; choose the rows with
+  `whereReferences()`, or let `regressionStatistics()` leave out the pairs that
+  lack a value, for each response by itself. `bias` and `referenceSD`, which
+  PATworks does not average, are in `perResponse` alone. `evaluateMetric()` and
+  `rpd()` give a number for each in `perOutput`, in the order of the dataset's
+  names; `regressionStatistics()` and `pairedModelComparison()` a row for each in
+  every table, under its name; `randomizationTest()` a `perResponse` list, all
+  under the same patterns of signs. One response beside several is
+  `SEVERAL_RESPONSES`, a name that the data do not have `UNKNOWN_RESPONSE`.
+- **One model of all.** `pls()` fits the responses of a dataset together
+  (PATworks' `PLS` with a response matrix, PLS2), alone or after steps that
+  learn no reference values:
+
+  ```js
+  const complete = study.whereReferences();                   // the rows that have all of them
+  const all = await pw.pipeline(pw.snv(), pw.pls({ components: 4 })).fit(complete.role("calibration"));
+  const p = await all.predict(complete.role("test"));         // { ids, values, rows, cols, responseNames, responseUnits }
+  p.values[i * p.cols + j];                                   // row i, response j
+  p.response("Fat");                                          // one of them, as a model of one predicts it
+  await pw.evaluate(complete.role("test"), p);
+  (await all.predictPath(complete.role("test"))).values[1];   // all of them with 2 components
+  ```
+
+  The responses share their latent variables. That helps when they vary
+  together; one that goes its own way needs more components than a model of it
+  alone, `template.fit(complete.response("Fat").role("calibration"))`, so compare
+  the two. Without `scale: true`, which divides each response (and each
+  wavelength) by its SD, the one with the largest numbers decides the first
+  components. The model has `responseNames` and `responseUnits`, in `coef` a row
+  of coefficients for each response, one after the other, an `intercept` for
+  each, and in `explainedY` the share of all together. `predict`, `predictPath`,
+  `transform`, `diagnostics` (T², Q and DModX are of the spectra), `missingX` and
+  `onError` work as with one. `score()` is the mean of the R² of the responses;
+  `predictionDiagnostics()` gives `residuals` row by row, the `squaredResiduals`
+  of a row summed over the responses, and `metrics` for each. Both find the
+  references by name. `vip()`, `latentVariables()`,
+  `sampleDiagnostics()` and what else a fitted pipeline has say
+  `UNSUPPORTED_MODEL` so far, and `pls({ algorithm: "simpls" })` and "dspls"
+  `SEVERAL_RESPONSES`.
+- **Rows without a reference.** A calibration row that lacks a value is refused
+  (`NON_FINITE`, with its id), unless `pls()` is told to leave it out, with one
+  response too (PATworks' `MissingY`):
+
+  ```js
+  const template = pw.pipeline(pw.msc(), pw.pls({ components: 4, missingY: "omit" }));
+  const some = await template.fit(study.role("calibration")); // some rows lack a value
+  some.omittedIds; some.numOmittedRows;                       // those the model did not learn from
+  ```
+
+  The steps before it learn from these rows too: a spectrum needs no reference
+  to say what scatter looks like. So `trainIds` has every row given, and
+  `calibration` those of the model, from which its limits come. One missing
+  value leaves out the whole row, for every response: where one response was
+  measured in few rows, a model of it alone, and one of the others, keep more.
+  With fewer than two rows left it is `TOO_FEW_SAMPLES`. An infinite reference is
+  refused, and so are such rows before a step that learns the references
+  (`osc()`, `covSelSelector()`): there, and for every other model,
+  `whereReferences()` leaves them out of all. `regressionInfluence()` and
+  `cooksDistance()` do not refit (`method: "refit"`) after steps that learned
+  from more rows than the model. Where no reference is missing the option changes
+  nothing, to the last bit.
+
+  What reads the calibration rows again, with their references, is given those
+  the model learned from; with a row that it left out it is refused, and the
+  message says what to write:
+
+  ```js
+  const fatData = study.response("Fat").role("calibration");  // some rows lack a value
+  const m = await template.fit(fatData);
+  await m.sampleDiagnostics(fatData, { trainingRows: m.calibration.ids });
+  await m.studentizedResiduals(fatData.whereReferences());    // so too score, regressionInfluence, cooksDistance,
+  await pw.limitOfDetection(m, fatData.whereReferences());    // plsInnerRelations and summarizeWorkflow
+  ```
+- **Cross-validation.** `crossValidate` and `imputedCrossValidate` take several
+  too, with every split design, scoring, aggregation and weights:
+
+  ```js
+  const cv = await pw.crossValidate(pw.pipeline(pw.snv(), pw.pls({ components: 8, missingY: "omit" })), study, { folds: 5, scoring: "r2" });
+  cv.score; cv.scores; cv.bestComponents;                     // the mean R² of the responses, its curve, and the count with the best
+  cv.rmsecvPerResponse[1];                                    // Protein's RMSECV with 1, 2, … components
+  cv.bestComponentsPerResponse;                               // the count with the lowest, for each
+  cv.predictions.response("Fat"); cv.outOfFold[3];            // held-out predictions; all of them with 4 components, row by row
+  cv.unscoredIds;                                             // rows that lack a reference: predicted, not scored
+  ```
+
+  A score is the plain mean over the responses, as in PATworks, and so are
+  `rmse`, `rmsecv` and `rmsec`. Where the units differ and no `scoring` is
+  asked for, `warnings` says that the response with the largest numbers decides
+  that mean and `bestComponents`; "r2" and "rpd" let each count alike. A scoring
+  function is given lists of rows, `truth[i][j]` for row i and response j, once
+  for each fold and once for all. Rows that lack a reference need
+  `missingY: "omit"`, with one response too: every fold learns from the rows
+  that have all, and predicts those that do not. They have no part in a score, a
+  fold with such rows alone has none (NaN in `foldScores`), and the mean of the
+  folds is that of the others. Each fold is fitted here, once for all numbers of
+  components, with the algorithm asked for.
+
+  `cv.outOfFold[k]` is one list, row by row. To compare two numbers of
+  components, say so:
+
+  ```js
+  const full = await pw.crossValidate(template, complete, { folds: 5 });
+  const held = (k) => ({ values: full.outOfFold[k - 1], rows: complete.rows, cols: complete.responseNames.length });
+  await pw.randomizationTest(complete, held(3), held(4));
+  await pw.evaluateMetric("rmse", complete, held(4));
+  ```
+
+  In a scoring function that calls `evaluateMetric()`, a fold of one row looks
+  like one response with several rows; `{ vectorAsSamples: false }` says that it
+  is not.
+- **Searches.** `gridSearch`, `randomSearch` and `plsPathSearch` rank candidates
+  by that score and refit the best on every row:
+
+  ```js
+  const search = await pw.plsPathSearch([[], [pw.snv()], [pw.msc()]], [1, 2, 3, 4, 5, 6], complete, { folds: 5, scoring: "r2" });
+  search.bestEstimator.responseNames;                         // one model of all
+  await pw.evaluate(complete, search.bestCV.predictions);     // its held-out predictions, response by response
+  ```
+
+  `gridSearch` and `randomSearch` take rows without a reference where the
+  candidate's `pls()` has `missingY: "omit"`, with one response too, and
+  `bestCV.unscoredIds` names them; a candidate that needs every reference, or a
+  model that takes one response, fails alone. `plsPathSearch` needs all
+  references, as in PATworks. Candidates alike but for the number of components
+  share one fit per fold, with the algorithm asked for.
+- **Nested validation and permutations.** `nestedValidate` runs such a search
+  again in every training set and scores the predictions of all responses, by
+  the mean over them or by a function of lists of rows. `permutationTest`
+  shuffles whole rows of references, so that what belongs to one sample stays
+  together, and refits every fold:
+
+  ```js
+  const search = (train, inner) => pw.gridSearch(({ k }) => pw.pipeline(pw.snv(), pw.pls({ components: k })), { k: [1, 2, 3, 4, 5, 6] }, train, { ...inner, scoring: "r2" });
+  const nested = await pw.nestedValidate(search, complete, { folds: 5 });
+  (await pw.evaluate(complete, nested.predictions)).perResponse;   // the honest error of each
+  const chance = await pw.permutationTest(pw.pipeline(pw.snv(), pw.pls({ components: 4 })), complete, { cv: { folds: 5, scoring: "r2" } });
+  chance.pValue;                                              // of all together; complete.response("Fat") tests one
+  ```
+
+  Both need every reference, as in PATworks. A search whose model predicts
+  other responses than the data have is refused, and the message names both
+  (`SHAPE_MISMATCH`).
+- **Recipes and export.** `recipe()` writes the responses with their units
+  (`input.responses`, and `response` null), and `openRecipe()` reads them; the
+  recipe says that it needs a version which knows them
+  (`requires: ["several-responses"]`), so an older one refuses it instead of
+  fitting one response. `exportModel()` and `exportBundle()` write the model as
+  Python: `predict(row)` returns a list with a number for each response, in the
+  order of `report.responseNames`, and `verify.py` compares every one:
+
+  ```js
+  const opened = pw.openRecipe(JSON.stringify(pw.recipe({ study: complete, window: [1100, 2498], template })));
+  const cal = complete.window(...opened.window).role("calibration");
+  const again = await opened.template.fit(cal.response(opened.recipe.input.responses.map((r) => r.name)));
+  const { files, report } = await pw.exportBundle(again, complete.window(...opened.window).role("test"));
+  report.numOutputs; report.responseNames;                    // 3, ["Moisture", "Protein", "Fat"]
+  ```
+
+  The names are in the report alone, not in the files: tell them to whoever gets
+  the folder. The page does not show a model of several responses, nor one with
+  `missingY: "omit"`, and says so when it is given such a recipe.
+- **What takes it so far.** Everything that uses no reference values gives what
+  it gives with one response: preprocessing and `fitSteps`, PCA, classifiers,
+  `sbc`, mixtures with `pureSpectra`, splits, transfer, `mcr`, and a model fitted
+  on one response when it predicts such rows. A model of several is taken by
+  `normalizationReport`, `propagateSpectralUncertainty`,
+  `assessSpectralPrecision` (these two give the names and units of its
+  responses with the results), a transfer's `withModel` and the explanations
+  (`pw.permutationImportance()` and its neighbours: say which with `response`). `fitCLS()` and
+  `fitPACLS()` take the responses of a dataset as the concentrations of as many
+  components, under their names (with `pureSpectra` in the order of that library:
+  `data.response([...])` puts them so); `cls()` and `pacls()` in a pipeline take one.
+  All else says
+  `SEVERAL_RESPONSES` and what to write: `pcr() works with one response so far,
+  and this dataset has 3 ("Moisture", "Protein", "Fat"): give it
+  data.response("Moisture"). PATworks takes several.` Methods that take one
+  response in PATworks too (`huberPls`, `sport`, `predictorEnvelope`, `oplec`,
+  `carsSelector`, `recursivePLSSelector`) name no such limit. The page reads one
+  response, and asks which. The readers of instrument files take one too
+  (`{ y, responseName }`); join a table to what they give.
+- **Differences from PATworks.** Positions count from 0. The names must differ
+  from each other and not be empty: PATworks lets two equal names in, gives the
+  first of them, and refuses them only when datasets are put together. Its
+  `withReferences(D, R)` is `whereReferences(R)` here, as `withReferences` was
+  taken, and gives a dataset without rows where this one says `EMPTY`.
+  Datasets of one response each that differ in its name or unit are still
+  `RESPONSE_MISMATCH` in `stack()`, where PATworks matches them by name too: a
+  wrong name in one file would otherwise leave half of every response empty.
+  A CSV file or a table of references with two columns of one name in two units
+  (`Fat (%)`, `Fat (g)`) is refused when both are named: rename one.
+
+`tools/check_responses.mjs` holds the values of PATworks' own tests of
+`SpectralData`, with those of stacking and averaging, reads such files, gives
+such a dataset to every function of the module, and fits `pls()` on several and
+cross-validates it; `tools/check_readers.mjs` has the tables of `fromTable`.
 
 ## Information about the samples
 
@@ -6511,7 +6782,7 @@ const more = data.withSamples([{ name: "Site", values: ["north", "south", "north
   No row is `EMPTY`: a dataset has at least one.
 - **`data.average({ by, statistic })`** makes one row of the rows with the same
   entry: the mean or median per channel (a gap stays a gap), and of the
-  reference values that are there. `by` is `"SampleID"` unless given. The rest
+  reference values that are there, each response by itself. `by` is `"SampleID"` unless given. The rest
   is the first row's, and `NumReplicates` counts the rows. Calibration
   and test rows under one entry are `MIXED_ROLES`: their average would carry
   test data into the calibration.
@@ -6726,8 +6997,9 @@ console.log(scored.rmseByGroup);
 
 ## Validation statistics: metrics and regressionStatistics
 
-`pw.evaluate(data, predictions)` scores one response with every regression
-metric of PATworks' `metrics.evaluate`, by the same formulas: `rmse`, `mse`,
+`pw.evaluate(data, predictions)` scores a response with every regression
+metric of PATworks' `metrics.evaluate`, by the same formulas (several: each by
+itself, and their mean, see [Several responses](#several-responses)): `rmse`, `mse`,
 `mae`, `bias`, `r2`, `sep`, `slope`, `syx`, `rpd` and `rpdsep`, with
 `referenceSD`. `{ weights }` (one
 nonnegative weight per prediction, in `predictions.ids` order: PATworks'
@@ -6807,9 +7079,7 @@ not the squared correlation. Fewer than two pairs give NaN SEP, slope and
 R², fewer than three NaN Syx. A constant reference gives NaN slope and Syx;
 its R² is 1 for exact predictions and 0 otherwise in `evaluate`, but NaN in
 `regressionStatistics` (PATworks differs between the two). With several
-responses `evaluate`'s value is the mean of the per-response values
-(`pw.evaluateMetric` and the Rust `metrics::evaluate` take matrices;
-`pw.evaluate` scores one response).
+responses `evaluate`'s value is the mean of the per-response values.
 
 Checked against two references: every numeric case of PATworks' tests of
 these functions (`RegressionStatisticsTest`, `SpecimenRegressionTest`,
@@ -6929,12 +7199,13 @@ const steps = pw.stepGrid(pw.savgol, { window: [7, 11, 15], polyOrder: 2, deriva
   shuffled responses, as `crossValidate` does. Its cross-validation's
   `warnings` are returned.
 - `randomizationTest(reference, predictionsA, predictionsB, options)` ports
-  `metrics.randomizationTest` (van der Voet 1994) for one response: `loss`
+  `metrics.randomizationTest` (van der Voet 1994): `loss`
   ("squared", "absolute"), `tail` ("both", "left", "right"), `groups`
   (replicates flip together), every sign pattern when there are few units
   (`exact`), otherwise `numPermutations` (1999) random patterns on MATLAB's
-  stream from `seed`. The errors may be in any unit (1e-200 to 1e200). The
-  Rust `permutation::randomization_test` takes several responses.
+  stream from `seed`. The errors may be in any unit (1e-200 to 1e200).
+  Several responses are tested one by one under the same patterns
+  (`perResponse`).
 
 Long runs take `onProgress({ stage, done, total })`, called after each
 cross-validation, outer fold or shuffle (and awaited); in the page the API
@@ -7672,7 +7943,8 @@ r.summary[0].deltaRMSE; r.intervals;        // DeltaRMSE, DeltaMAE, DeltaBias wi
   both models' RMSE, MAE, bias (prediction − reference), SEP, Syx and slope
   and the differences B − A, `bySpecimen` and `byBatch` the same per
   `specimenIds` / `batches` (labels per row, or `true` for the dataset's
-  groups), with `weights`. `numBootstraps` with `bootstrapUnit` ("specimen"
+  groups), with `weights`; of several responses each has its rows in these
+  tables. `numBootstraps` with `bootstrapUnit` ("specimen"
   or "batch") adds percentile `intervals` of ΔRMSE, ΔMAE and Δbias from a
   bootstrap of whole units, one multiplicity vector shared by both models,
   on MATLAB's `mt19937ar` stream from `seed` (2300: PATworks' draws). On
@@ -7989,7 +8261,7 @@ Class labels live on the dataset beside the numeric response, as PATworks'
 non-empty strings or all whole numbers, one per row: the labels PATworks'
 `PLSDA` accepts) and `dataset.className`. `pw.datasets.withClasses(dataset, labels)` sets them
 from a list or a function of each row (`{ id, role, reference, group,
-position }`); they follow the rows through `role()`, `select()`, `take()`,
+position }`, or `references` by name with several responses); they follow the rows through `role()`, `select()`, `take()`,
 `window()` and `assignRoles()`; `fromCSV` and `withReferences` read them
 from a class column (see *Your own spectra (CSV)*), and `stack()` keeps them
 when every dataset has them under one name and of one kind; the
@@ -8408,16 +8680,18 @@ const { files, manifest } = await pw.exportBundle(fitted, test, { calibration: c
 ```
 
 `import beer_model; beer_model.predict(row)` takes one raw spectrum on the
-training axis and returns a list with one number; `predict_many(rows)` takes
-several. `python3 verify.py`, in the bundle's folder, repeats every probe and
-fails when a number differs by more than `absTol` + `relTol` x |expected|
-(1e-10 each by default) or a flag differs at all.
+training axis and returns a list with one number, or one for each response of a
+model of [several](#several-responses), in the order of `report.responseNames`;
+`predict_many(rows)` takes several rows. `python3 verify.py`, in the bundle's
+folder, repeats every probe and fails when a number differs by more than
+`absTol` + `relTol` x |expected| (1e-10 each by default) or a flag differs at
+all.
 
 | Option | Meaning |
 | --- | --- |
 | `filename` (exportModel) | `<identifier>.py`; names of the modules the source imports and Python keywords are refused |
 | `language` | `"python"`; `"java"` is refused as not ported |
-| `calibration` | the pipeline's own calibration rows, in order: adds `assess(row)` with T², Q, leverage, their limits, three flags and `outside_domain` (any of the three). PLS and PCR only |
+| `calibration` | the pipeline's own calibration rows, in order (after `missingY: "omit"` those with every reference, `cal.whereReferences()`): adds `assess(row)` with T², Q, leverage, their limits, three flags and `outside_domain` (any of the three). PLS and PCR only |
 | `limitMethod` | the T² and Q limits of `assess`: `"parametric"` (default), those `fitted.diagnostics()` and the page apply to a new spectrum, or `"percentile"`, from the calibration rows' own distances. Needs `calibration` |
 | `confidence` | the confidence of the three limits (0.95). Needs `calibration` |
 | `modelID` (exportBundle) | text for the manifest |
@@ -8483,7 +8757,7 @@ passes; Inf never does, and `nonfinite.tsv` lets `verify.py` prove it.
 
 **The probes.** Any rows on the training axis (a dataset or an array of
 rows). Before a bundle is returned, its arithmetic is run on every probe and
-compared as `verify.py` will: the prediction and, with `calibration`, T², Q,
+compared as `verify.py` will: every prediction and, with `calibration`, T², Q,
 leverage and their flags. A difference beyond the tolerance is refused as
 `INVALID_PROBES`, and so is a probe on a limit to rounding, whose flag could
 turn either way: within 1e-9 of the limit, for Q plus (64 x 2.2e-16)² times
@@ -8498,8 +8772,8 @@ Probes change neither the source nor the limits.
 **What leaves the device's memory.** Fitted numbers (coefficients, means,
 filter weights, the scatter reference, loadings, limits) and the probes you
 pass, whose values are written out in `reference.tsv`; use rows you may
-share. No calibration row, reference value, id, name or group is in any
-file. Names and units are data, never code: the Python is fixed text with
+share. No calibration row, reference value, id, name (also of a response) or group is
+in any file. Names and units are data, never code: the Python is fixed text with
 numbers filled in, and only `manifest.json` carries text of yours
 (`modelID`, the axis unit), JSON-quoted. A mean or a loading can still tell
 something about the calibration set; for a set of one or two rows, a lot.
@@ -8674,6 +8948,8 @@ node tools/check_raman.mjs
 node tools/check_scalers.mjs
 node tools/check_grid.mjs
 node tools/check_contract.mjs
+node tools/check_one_response.mjs
+node tools/check_responses.mjs
 node tools/check_first_steps.mjs
 node tools/check_open_recipe.mjs
 node tools/check_predict_path.mjs
@@ -8764,6 +9040,35 @@ node tools/check_glucose.mjs
   the models a filter is said to work in are all that take it); `--write` also
   writes the reasons into `docs/PORTING.md`. `--pairs` tries every pair of
   steps, `--time` prints timings on beer.
+- `tools/check_one_response.mjs` holds 135 results of datasets with one response
+  as they were before a dataset could have several
+  (`tools/fixtures/one_response_frozen.json`): the dataset and its tables, every
+  model and every step that learns from the references, what a fitted pipeline
+  tells, every route that refits, scores, recipes, exported Python and the words
+  of the refusals, each number by its bits, and most of it once more with
+  `missingY: "omit"`, which leaves out nothing there. `--write` only adds results.
+- `tools/check_responses.mjs` makes datasets with several responses: the values
+  and refusals of PATworks' own tests of `SpectralData`, what stays with the
+  rows and the variables, what averaging, stacking and `toCSV` make of them by
+  hand, what the readers read (several columns, units, decimal commas, empty
+  cells) and what is refused; the values of PATworks' tests of the scores of
+  several (`MetricsTest`, `RandomizationTestTest`, `PairedModelComparisonTest`),
+  one row of several among them. Then it gives one to every
+  function of `web/patworks.js`: what uses the spectra, the classes or the
+  samples alone gives what it gives with one response, to the last bit; what
+  takes several gives of each what it gives of that one alone, also with other
+  rows missing in each; and what needs the references and takes one says
+  `SEVERAL_RESPONSES`. A new function fails there
+  until it is put in one of the lists. Last it fits `pls()` on several: every
+  case of PATworks' `ModelsReferenceTest` with that test's tolerances, the
+  assertions of `PLSModelTest`, and a NumPy PLS2 with gaps in new rows
+  (`tools/make_responses_reference.py`) to 1e-12. Then rows without a reference:
+  PATworks' tests of `MissingY`, NumPy with a scaler before the model that sees
+  all rows, and what reads such a model (the report on its steps, detection
+  limits, influence, export, a recipe). Then their cross-validation: PATworks'
+  test of it, the held-out predictions, curves and fold scores of NumPy (a fold
+  without a complete row, a constant response, weights, a scoring function),
+  and every split design by a fit and a prediction of each fold, to the last bit.
 - `tools/check_compose.mjs` runs `columnTransformer`, `featureUnion`, `pca()`
   and band features as steps against `compose_patworks.json` (PATworks' tests)
   and `compose_reference.json` (NumPy): every fold against its parts fitted by
@@ -9251,7 +9556,7 @@ node tools/check_glucose.mjs
 | --- | --- |
 | `crates/patworks-core` | The port. Pure Rust, no dependencies, testable natively. |
 | `crates/patworks-wasm` | `wasm-bindgen` bindings: flat `Float64Array` matrices in, typed arrays out. |
-| `web/` | The page (also `sw.js`, the offline copy, and `manifest.webmanifest` with `icons/`): `patworks.js` (public API), `contract.js` (what each step and model needs, and what each fitting function takes), `csv.js` (CSV reading), `sample-table.js` (information about the samples), `curation-plan.js` (what to leave out by hand), `workbook.js` (Excel workbooks), `scans.js` (repeat scans), `doe-design.js` (plans of experiments and the design space), `validation-studies.js` (challenges and spectral precision), `process-runs.js` (the replay of a run, and scans matched to samples), `studies.js` (surveys, screening and what to assay next), `families.js` (what the families from wave 12 on share), a file for each of them (`envelope.js`, `explain.js`, `imaging.js`, `method-performance.js`, `projection.js`, `maps.js`, `multiway.js`), `reports.js` (reports as one page) and `model-export.js` (a fitted model as Python source), each loaded on first use, `jcamp.js` and `spc.js` (JCAMP-DX and SPC reading), `fit-core.js` (the fit both the page and the public API use), `analysis.js` (the page's pipeline), `batches.js` (batch labels, whole-batch folds and scores), `batch-card.js` (the split map), `engine-worker.js` (runs it off the page thread), `diagnostics-card.js`, `sample-diagnostics.js` and `diagnostics-worker.js` (the Sample diagnostics card), `plot.js` (canvas charts), `press.js` (what waits while a control is pressed), `app.js` (controls, linked plots, selection, blind mode, code panel, save/open), `page-state.js` (what the parts of the page share), `log-entries.js` (the entries of the two logs), `records.js` (a study's record in the browser's storage), `locked-model.js` (models shown or locked here, and what an opened file may show), `log-views.js` (the log lists and the storage warning), `curation.js` (exclusions), `stages.js` (the page in stages: list, bar and addresses, loaded with the first stage) and `stages.css` (which parts of the page each stage shows), `script-cell.js` and `script-worker.js` (the script cell), `model-checks.js` and `model-checks-worker.js` (the Model checks card), `transfer-card.js` and `transfer-worker.js` (the Calibration transfer card), `recipe-card.js` (a recipe opened in the page, loaded with the first one), `recipe-fit.js` (steps and models the controls cannot show), `recipe-views.js` (what the page shows of such a model), `library.js` with `library.css` (the drawer of the Library, loaded with the first press), `library-list.json` and `library-data.json` (what it shows, built from `docs/library`), `example-setup.js` (an example as a script on the study on screen), `classify.js` (the view of PLS-DA and other classifiers, loaded on first use), `boot.js` (one page or stages, before anything is drawn; start-up diagnostic), `bench.html` with `bench.js`, `bench-worker.js` and `bench-core.js` (benchmarks on the device), `pkg/` (built modules: `patworks_wasm` at start, `patworks_extra` and `patworks_more` on first use), `data/beer.json`, `data/bench-reference.json`. |
+| `web/` | The page (also `sw.js`, the offline copy, and `manifest.webmanifest` with `icons/`): `patworks.js` (public API), `contract.js` (what each step and model needs, and what each fitting function takes), `csv.js` (CSV reading), `sample-table.js` (information about the samples), `curation-plan.js` (what to leave out by hand), `workbook.js` (Excel workbooks), `scans.js` (repeat scans), `doe-design.js` (plans of experiments and the design space), `validation-studies.js` (challenges and spectral precision), `process-runs.js` (the replay of a run, and scans matched to samples), `studies.js` (surveys, screening and what to assay next), `responses.js` (several responses), `families.js` (what the families from wave 12 on share), a file for each of them (`envelope.js`, `explain.js`, `imaging.js`, `method-performance.js`, `projection.js`, `maps.js`, `multiway.js`), `reports.js` (reports as one page) and `model-export.js` (a fitted model as Python source), each loaded on first use, `jcamp.js` and `spc.js` (JCAMP-DX and SPC reading), `fit-core.js` (the fit both the page and the public API use), `analysis.js` (the page's pipeline), `batches.js` (batch labels, whole-batch folds and scores), `batch-card.js` (the split map), `engine-worker.js` (runs it off the page thread), `diagnostics-card.js`, `sample-diagnostics.js` and `diagnostics-worker.js` (the Sample diagnostics card), `plot.js` (canvas charts), `press.js` (what waits while a control is pressed), `app.js` (controls, linked plots, selection, blind mode, code panel, save/open), `page-state.js` (what the parts of the page share), `log-entries.js` (the entries of the two logs), `records.js` (a study's record in the browser's storage), `locked-model.js` (models shown or locked here, and what an opened file may show), `log-views.js` (the log lists and the storage warning), `curation.js` (exclusions), `stages.js` (the page in stages: list, bar and addresses, loaded with the first stage) and `stages.css` (which parts of the page each stage shows), `script-cell.js` and `script-worker.js` (the script cell), `model-checks.js` and `model-checks-worker.js` (the Model checks card), `transfer-card.js` and `transfer-worker.js` (the Calibration transfer card), `recipe-card.js` (a recipe opened in the page, loaded with the first one), `recipe-fit.js` (steps and models the controls cannot show), `recipe-views.js` (what the page shows of such a model), `library.js` with `library.css` (the drawer of the Library, loaded with the first press), `library-list.json` and `library-data.json` (what it shows, built from `docs/library`), `example-setup.js` (an example as a script on the study on screen), `classify.js` (the view of PLS-DA and other classifiers, loaded on first use), `boot.js` (one page or stages, before anything is drawn; start-up diagnostic), `bench.html` with `bench.js`, `bench-worker.js` and `bench-core.js` (benchmarks on the device), `pkg/` (built modules: `patworks_wasm` at start, `patworks_extra` and `patworks_more` on first use), `data/beer.json`, `data/bench-reference.json`. |
 | `examples/` | Scripts against the public API. |
 | `docs/` | `PORTING.md` (every public PATworks function and where it stands), `INTEGRATION_PLAN.md` (the waves and packages), `SCRIPT_RECIPES.md` (tested examples), `ADDING_A_FAMILY.md` (how a family of methods is added), `library/` (one entry per method, and the two files built from them; `library/README.md` says how to write one). |
 | `tools/` | Build script, data conversion, reference generation, checks and benchmark. |
@@ -9267,10 +9572,10 @@ node tools/check_glucose.mjs
 | `baselines`, `banded` | `+preprocessing/+internal` (`ReweightedWhittaker`, `solveWhittaker`, `bandedSelectedInverse`, `searchSmoothingLambda`, `lowerConvexBaseline`) | The kernels of the baseline and Raman steps, and the two factorisations of the Whittaker system `W + lambda D'D` that PATworks' `Solver` chooses: "banded", a band `L D L'` that fails with `SingularSystem` where MATLAB's `chol` does (a pivot that is not positive), and "sparse", a pivoted band LU with no check, as MATLAB's `\` (a singular or nearly singular system gives whatever numbers the elimination produces: non-finite only on an exactly zero pivot, otherwise arbitrary finite numbers that differ between LU codes); both O(p) per solve with no p × p matrix. The band of the inverse gives the hat-matrix diagonal for GCV and CV; a lambda chosen on the calibration rows is searched once per cross-validation and chosen per fold from the summed criteria. |
 | `pipeline` | `Pipeline` (transformer steps) | A chain of steps, fitted in turn; selectors carry the axis and kept columns. Cross-validation fits the leading row-wise steps once and every step that learns from the data (MSC, EMSC, scaling, a Whittaker lambda chosen on the calibration rows) inside each training fold. |
 | `pls` | `regression.PLS`, `fitIKPLS.m` | IKPLS algorithm 1, one response, `Scale` option, PATworks' stopping rule and `MaxStableComponents`, explained variance from scores and loadings. |
-| `pls2` | `regression.PLS`, `fitIKPLS.m`, `relativePinv.m` | `Pls2`: q ≥ 1 responses, IKPLS algorithms 1 and 2, `Scale` (X and Y), the same stopping rule; coefficients, intercept, component coefficients, Y loadings and rotations, response scores, inverse transform, R² `score` with sample weights. Raw WebAssembly binding `Pls2Model` (no JS pipeline: datasets carry one response). |
+| `pls2` | `regression.PLS`, `fitIKPLS.m`, `relativePinv.m` | `Pls2`: q ≥ 1 responses, IKPLS algorithms 1 and 2, `Scale` (X and Y), the same stopping rule; coefficients, intercept, component coefficients, Y loadings and rotations, response scores, inverse transform, R² `score` with sample weights. JS: `pls()` on a dataset of several responses; raw binding `Pls2Model`. |
 | `pca` | `decomposition.PCA` | `Solver="full"`; sign convention, `n − 1` variances, noise variance, Hotelling T² and Q residuals. |
 | `pca_model`, `missing` | `decomposition.PCA` (all deterministic options), `+internal/missingStart.m`, `covarianceFactor.m`, `missingScores.m` | Fraction counts, whitening, "covariance_eigh", the covariance factor, EM imputation, TSR and PMP. JS: `pw.pca()`. |
-| `em`, `pls_missing` | `MissingX`, `MaxIterations` and `Tolerance` of `regression.PLS` and `classification.PLSDA`, `StoreCovariance` of PLS; `+internal/emNotConvergedMessage.m` | EM imputation in the fit (all four algorithms, several responses), TSR and PMP for new rows with gaps; complete spectra give the bits of the plain models. JS: `pls({ missingX, maxIterations, tolerance, storeCovariance })`, `plsda({ missingX, maxIterations, tolerance })`, `fitted.imputation`, `predict(data, { missingX })`; several responses only in the raw binding `GappedPls2`. |
+| `em`, `pls_missing` | `MissingX`, `MaxIterations` and `Tolerance` of `regression.PLS` and `classification.PLSDA`, `StoreCovariance` of PLS; `+internal/emNotConvergedMessage.m` | EM imputation in the fit (all four algorithms, several responses), TSR and PMP for new rows with gaps; complete spectra give the bits of the plain models. JS: `pls({ missingX, maxIterations, tolerance, storeCovariance })`, `plsda({ missingX, maxIterations, tolerance })`, `fitted.imputation`, `predict(data, { missingX })`. |
 | `pls_algorithms` | `regression.PLS` `Algorithm`, `fitSIMPLS.m` | "ikpls2", "simpls", "dspls" for one response. JS: `pls({ algorithm })`. |
 | `model_completions` | `diagnostics.sampleDiagnostics` (`plsdaStatistics`, `kernelStatistics`), `modelContributions` (`Class=`), `LinearRegressor.diagnostics`, `predictionMetrics.m`, `score` | JS: `fitted.sampleDiagnostics()` of plsda() and kernelPls(), `fitted.modelContributions({ class })` of simca(), `fitted.predictionDiagnostics()`, `fitted.score()`. |
 | `svd` | MATLAB `svd(X, "econ")` | One-sided Jacobi, written for this port. |
@@ -9478,9 +9783,7 @@ identifiers. Indices and fold numbers are 0-based.
   index error), and the limits above on dimensions, label length and
   nesting depth have no PATworks counterpart. Tidy tables: CSV, TSV and TXT text (`fromTable`)
   and `.xlsx`/`.xlsm` workbooks (`fromXLSX`), no legacy `.xls` and no MATLAB
-  `table` input, one response (`response` with
-  several names is `INVALID_OPTION`: read the table once per response),
-  unique non-empty ids (PATworks allows repeated `SampleID`s; here
+  `table` input, unique non-empty ids (PATworks allows repeated `SampleID`s; here
   `DUPLICATE_ID`), `{ role }` and `{ group }` name columns that become the
   dataset's roles (calibration/test, `UNKNOWN_ROLE` otherwise) and groups
   (PATworks has no such options: `d.role` reads `Samples.Role`), columns with an empty header are ignored
@@ -9580,8 +9883,7 @@ identifiers. Indices and fold numbers are 0-based.
   (InnerSplitsFcn) and the inner `labels` / `foldIds` are taken, but inner
   designs must be partitions (`NESTED_INNER_DESIGN`).
   `permutationTest` refuses more than 100000 shuffles, and its workflow
-  calls have no global random stream to seed. `randomizationTest` in
-  JavaScript takes one response.
+  calls have no global random stream to seed.
 - **The page's comparison and van der Voet rule** (PATworks' Compare and
   Model windows):
   - *Use candidate* sets the rule that chose the count, not a fixed number
@@ -9650,8 +9952,7 @@ identifiers. Indices and fold numbers are 0-based.
     it the edges and counts would not fit in a browser's memory.
   - Option names and table column names ignore case, so two names that
     differ only in case are refused rather than one silently winning.
-- **Not ported:** single precision, missing reference values
-  (`MissingY="omit"`),
+- **Not ported:** single precision,
   `ScoreTolerance` outside the path searches (`plsPathSearch`,
   `plsdaPathSearch`), and the PATworks methods docs/PORTING.md lists as not
   ported.
@@ -10147,8 +10448,8 @@ identifiers. Indices and fold numbers are 0-based.
   two parts while `groups` is false) is not in PATworks. The Rust `conformal` module scores
   several responses (marginal and joint); the JavaScript pipelines have one.
   A fitted model is kept by `describe()` and refitted, not saved.
-- **limitOfDetection and pairedModelComparison take one response.**
-  `limitOfDetection`'s `Response` can only be 1; `Metadata`,
+- **limitOfDetection and pairedModelComparison.** `limitOfDetection` takes
+  one response so far (`Response` can only be 1); `Metadata`,
   `BlankMetadata`, `TestMetadata` have no counterpart: the only
   transform-time metadata a pipeline step of the port reads is the rows'
   groups (the GroupCenter step), which the datasets carry (in PATworks they
@@ -10472,8 +10773,7 @@ identifiers. Indices and fold numbers are 0-based.
     minimum-norm estimate is the exact 1-norm one of the small triangular
     factor; MATLAB's `rcond` estimates it, which can differ near 1e-12.
   - Missing values (`MissingX`, `StoreCovariance`) reach the API for PCA,
-    `pls()` and `plsda()` (wave 10); the Rust core has them for PLS2 too
-    (`pls_missing`), which has no pipeline step. The recipes of PATworks' two
+    `pls()`, of several responses too, and `plsda()`. The recipes of PATworks' two
     missing-data lessons, written before, compute PLS's TSR and PMP
     predictions from their definitions, on `latentVariables()`.
   - The warning of an EM imputation that stops at `maxIterations` is
@@ -10493,7 +10793,7 @@ identifiers. Indices and fold numbers are 0-based.
 <!-- wave 8 models: end -->
 <!-- wave 9 export: start -->
 - `exportModel` / `exportBundle`:
-  - Python only, PLS, PCR and MLR only, one response. Java, PCA, SVR, SVM,
+  - Python only, PLS, PCR and MLR only (several responses for PLS). Java, PCA, SVR, SVM,
     LS-SVM, EMSC, EISC, PQN and the other row steps PATworks exports are
     refused by name.
   - The source is returned as text and the bundle as a map of file names to
@@ -10599,7 +10899,7 @@ identifiers. Indices and fold numbers are 0-based.
   by `tools/extract_pls2_fixtures.py`: every regression case of
   `ModelsReferenceTest` (17 of 22; the five PLS-DA cases are in
   `plsda_patworks.json`), run by `tests/pls2_reference.rs` with that test's
-  checks and tolerances.
+  checks and tolerances, and through `pls()` by `tools/check_responses.mjs`.
 - `crates/patworks-core/tests/fixtures/plsda_patworks.json` is copied and
   transcribed by `tools/extract_plsda_fixtures.py`: the five PLS-DA cases of
   `ModelsReferenceTest`, the MCC fixture of `ClassificationMetricsTest`, and
@@ -10631,6 +10931,11 @@ identifiers. Indices and fold numbers are 0-based.
   scikit-learn `PLSRegression`): beer with three responses, and synthetic sets
   with 3, 6 and 2 responses (the second with more responses than variables),
   plus the same fits with X and Y in units 10⁴⁰ times larger.
+- `crates/patworks-core/tests/fixtures/responses_reference.json` is written by
+  `tools/make_responses_reference.py` (NumPy: PLS2 with the spectra deflated
+  by every score, PMP and TSR from their definitions) on synthetic spectra with
+  three responses whose sizes differ by five decades, read by
+  `tools/check_responses.mjs`.
 - `crates/patworks-core/tests/fixtures/upstream_preprocessing.json` is copied
   by the same script: every case of the ported preprocessing classes from
   PATworks' `upstream_reference.json` (chemotools and scikit-learn oracles).

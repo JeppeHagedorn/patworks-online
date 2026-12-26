@@ -4,7 +4,7 @@
 // file and the engine's third module (pkg/patworks_more). No DOM.
 // docs/ADDING_A_FAMILY.md says how a family uses it.
 
-export function functions({ ClassPredictions, Dataset, FittedNativeClassifier, LATER, PatworksError, declared, errorOption, fitPreprocessing, laterInput, onlyOptions, preparedRows, regressorError, resolvedLater, rowsApart, stepName }) {
+export function functions({ ClassPredictions, Dataset, FittedNativeClassifier, LATER, PatworksError, declared, errorOption, fitPreprocessing, laterInput, onlyOptions, preparedRows, regressorError, resolvedLater, rowsApart, stepName, withY }) {
   // ------------------------------------------------------------- steps
   //
   // The engine fits and applies a whole chain of its own steps at once. A step
@@ -29,10 +29,11 @@ export function functions({ ClassPredictions, Dataset, FittedNativeClassifier, L
   /**
    * The rows of a call as a step of a family sees them: `X` and `axis` as they
    * reach it, with the groups and the columns of samples they have. What is to
-   * be predicted is there only when a fit gives it: `y` (else NaN), where
-   * contract.js says that the step learns from it, and `classes`.
+   * be predicted is there only when a fit gives it: `y` (else NaN, one per row
+   * however many responses the dataset has), where contract.js says that the
+   * step learns from it, and `classes`.
    */
-  const asSeen = (dataset, X, axis, { y = null, classes = null } = {}) => new Dataset({ ...dataset, X, axis, y: y ?? new Float64Array(dataset.ids.length).fill(NaN), classes });
+  const asSeen = (dataset, X, axis, { y = null, classes = null } = {}) => new Dataset({ ...withY(dataset, y ?? new Float64Array(dataset.ids.length).fill(NaN)), X, axis, classes });
 
   /** Refuse what a model of a family gives for the rows of `dataset` unless it is one value a row, each of them `right`. */
   function requirePredicted(op, values, dataset, right) {

@@ -1,14 +1,15 @@
 //! Bindings of the model export (extras module): Python source, limits and
-//! verifier of a fitted PLS, PCR or MLR pipeline
+//! verifier of a fitted PLS (of one response or several), PCR or MLR pipeline
 //! (`patworks_core::export_model`). The preprocessing arrives as the numbers
 //! of `Preprocessor.portable()` or `SupervisedPreprocessor.portable()`;
 //! `web/patworks.js` checks the arguments and writes the manifest.
 
-use super::{js_error, matrix_of, JsError, MlrModel, PcrModel, PlsModel};
+use super::{js_error, matrix_of, JsError, MlrModel, PcrModel, Pls2Model, PlsModel};
 use patworks_core::export_model::{model_stages, verifier, Domain, Final, LimitMethod, Program};
 use patworks_core::json::Value;
 use patworks_core::outliers::Latent;
 use patworks_core::preprocess::portable::decode;
+use patworks_core::Mat;
 use wasm_bindgen::prelude::*;
 
 /// An exportable calibration and, once `setDomain` has run, its limits.
@@ -20,7 +21,7 @@ pub struct ExportProgram {
 }
 
 macro_rules! export_methods {
-    ($model:ident, $variant:ident) => {
+    ($model:ident, $variant:ident, $numbers:expr) => {
         #[wasm_bindgen]
         impl $model {
             /// This model behind the fitted preprocessing `stages` (empty:
@@ -54,7 +55,8 @@ macro_rules! export_methods {
                 rel_tol: f64,
             ) -> Result<(), JsError> {
                 let input = matrix_of(input, rows, self.0.x_mean.len() as f64)?;
-                let engine = self.0.predict(&input).map_err(js_error)?;
+                let numbers: fn(_) -> Vec<f64> = $numbers;
+                let engine = numbers(self.0.predict(&input).map_err(js_error)?);
                 let inner = &program.program;
                 let raw = matrix_of(raw, rows, inner.width as f64)?;
                 let domain = program.domain.as_ref();
@@ -66,9 +68,10 @@ macro_rules! export_methods {
     };
 }
 
-export_methods!(PlsModel, Pls);
-export_methods!(PcrModel, Pcr);
-export_methods!(MlrModel, Mlr);
+export_methods!(PlsModel, Pls, |v| v);
+export_methods!(PcrModel, Pcr, |v| v);
+export_methods!(MlrModel, Mlr, |v| v);
+export_methods!(Pls2Model, Pls2, |m: Mat| m.data);
 
 macro_rules! domain_methods {
     ($model:ident, $variant:ident) => {
@@ -113,6 +116,7 @@ macro_rules! domain_methods {
 
 domain_methods!(PlsModel, Pls);
 domain_methods!(PcrModel, Pcr);
+domain_methods!(Pls2Model, Pls2);
 
 #[wasm_bindgen]
 impl ExportProgram {
@@ -126,19 +130,26 @@ impl ExportProgram {
         self.program.python(self.domain.as_ref())
     }
 
-    /// The exported arithmetic on each row; NaN where it refuses the row.
+    /// The outputs of the exported arithmetic on each row, one for each
+    /// response; NaN where it refuses the row.
     pub fn run(&self, x: &[f64]) -> Vec<f64> {
+        let refused = || vec![f64::NAN; self.program.outputs()];
         x.chunks(self.program.width)
-            .map(|row| self.program.run(row).unwrap_or(f64::NAN))
+            .flat_map(|row| self.program.run(row).unwrap_or_else(refused))
             .collect()
     }
 
-    /// The exported output, T², Q and leverage of each row; NaN where the
+    /// The exported outputs, T², Q and leverage of each row; NaN where the
     /// program refuses the row. Empty without limits.
     pub fn assess(&self, x: &[f64]) -> Vec<f64> {
+        let refused = || (vec![f64::NAN; self.program.outputs()], [f64::NAN; 3]);
         self.domain.as_ref().map_or(vec![], |d| {
             x.chunks(self.program.width)
-                .flat_map(|row| self.program.assess(row, d).unwrap_or([f64::NAN; 4]))
+                .flat_map(|row| {
+                    let (mut out, metrics) = self.program.assess(row, d).unwrap_or_else(refused);
+                    out.extend(metrics);
+                    out
+                })
                 .collect()
         })
     }
@@ -162,6 +173,7 @@ impl ExportProgram {
     pub fn verifier(&self, rows: usize, abs_tol: f64, rel_tol: f64) -> Result<String, JsError> {
         verifier(
             self.program.width,
+            self.program.outputs(),
             self.domain.as_ref(),
             self.program.accepts_missing(),
             rows,

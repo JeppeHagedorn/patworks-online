@@ -156,8 +156,11 @@ export function functions({ Dataset, PatworksError, checkDataset, declared, engi
       this.predictionType = predictionType;
       this.axis = isFunction ? null : (model.axis ?? fitted.axis ?? null);
       this.numFeaturesIn = this.axis?.length ?? null;
-      this.responseName = isFunction || classes ? null : (fitted.responseName ?? null);
-      this.responseUnit = isFunction || classes ? null : (fitted.responseUnit ?? null);
+      const several = !isFunction && !classes && fitted.responseNames?.length > 1; // (of the one that is explained)
+      if (several && response === null) throw fail("INVALID_OPTION", "TargetRequired", `The model predicts ${fitted.responseNames.length} responses: say which one to explain in response, 0 to ${fitted.responseNames.length - 1}.`);
+      if (several && response >= fitted.responseNames.length) throw fail("INVALID_OPTION", "TargetIndex", `The model predicts ${fitted.responseNames.length} responses, 0 to ${fitted.responseNames.length - 1}; got response ${response}.`);
+      this.responseName = isFunction || classes ? null : ((several ? fitted.responseNames[response] : fitted.responseName) ?? null);
+      this.responseUnit = isFunction || classes ? null : ((several ? fitted.responseUnits?.[response] : fitted.responseUnit) ?? null);
       const { outputKind, scoreDefinition } = this;
       this.provenance = Object.freeze({ modelClass: kind, fullPipeline: Array.isArray(fitted.steps), outputKind, response, classLabel, scoreDefinition });
       Object.freeze(this);
@@ -299,7 +302,9 @@ export function functions({ Dataset, PatworksError, checkDataset, declared, engi
     if (reference === null && gateway.outputKind === "class-score") {
       throw fail("INVALID_OPTION", "Response", 'The score of a class has no reference values: give in reference what it should be, one number per row, with a scoring that suits it. Or explain the predicted classes: predictionType: "labels".');
     }
-    const given = reference ?? (labels ? dataset.classes : dataset.y);
+    // (of a dataset with several responses the one that is explained, by its name)
+    const own = () => (dataset.responseNames.length > 1 && gateway.response !== null && gateway.responseName ? dataset.response(gateway.responseName) : dataset).y;
+    const given = reference ?? (labels ? dataset.classes : own());
     if (given === null) throw fail("INVALID_LABELS", "Response", "Labels are scored against the class of each row: give a dataset with classes (pw.datasets.withClasses), or one label per row in reference.");
     if (!isList(given) || given.length !== rows) throw fail(labels ? "INVALID_LABELS" : "SHAPE_MISMATCH", "Response", `reference must hold one ${labels ? "label" : "number"} per row (${rows})${isList(given) ? `; got ${given.length}` : ""}.`);
     const values = Array.from(given);

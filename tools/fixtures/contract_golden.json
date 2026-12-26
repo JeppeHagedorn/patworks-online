@@ -2283,6 +2283,134 @@
     "a scoring function that fails on split 1, a fit that fails on split 2": "!2d668c3e"
    }
   },
+  "several responses": {
+   "columns": [
+    "fit",
+    "cv",
+    "splits",
+    "grid",
+    "perm",
+    "nested",
+    "conformal",
+    "ensemble",
+    "ensemble(cvWeighting)"
+   ],
+   "rows": {
+    "pls": "c4f46e5b 3a5aca0a 3ba681e5 a4828fbd 41a275f4 7690c46d !040b5d99 !c93c756c !c93c756c",
+    "pls(em)": "c4f46e5b 82c04c28 2de2b9c3 a4828fbd 41a275f4 7690c46d !040b5d99 !c93c756c !c93c756c",
+    "pls(simpls)": "!437202c0 !437202c0 !437202c0 !437202c0 !437202c0 !4413b156 !040b5d99 !c93c756c !c93c756c",
+    "pls(dspls)": "!3757e67a !3757e67a !3757e67a !3757e67a !3757e67a !b9377fa8 !040b5d99 !c93c756c !c93c756c",
+    "pcr": "!f628fee5 !f628fee5 !f628fee5 !f628fee5 !f628fee5 !ba123489 !040b5d99 !c93c756c !c93c756c",
+    "mlr": "!0fb5a5cd !0fb5a5cd !0fb5a5cd !0fb5a5cd !0fb5a5cd !2d42c9e1 !040b5d99 !c93c756c !c93c756c",
+    "plsda": "b52698e0 3b36bfe1 640f8b6b !aa7633a4 !9079ca94 !e279fafa !4f208271 !4b03ce15 !4b03ce15",
+    "plsda(em)": "b52698e0 cab06c3a 42dff106 !aa7633a4 !9079ca94 !e279fafa !4f208271 !4b03ce15 !4b03ce15",
+    "simca": "3040de91 4a7adfa3 d0a1d257 !9f65ad39 !cb8ad37f !6ab3dc5d !4f208271 !4b03ce15 !4b03ce15",
+    "knn": "6bc6fa7e 02d8de03 4d73afa5 !c60c6db3 !7f93df71 !6cc358d7 !4f208271 !4b03ce15 !4b03ce15",
+    "discriminantAnalysis": "46b3df91 8adc92d7 5b052467 !719bb983 !1fd0d60b !b4b15167 !4f208271 !4b03ce15 !4b03ce15",
+    "knnRegression": "!99c15238 !99c15238 !99c15238 !99c15238 !99c15238 !fee7803e !040b5d99 !c93c756c !c93c756c",
+    "cls": "!dcd0dc44 !dcd0dc44 !dcd0dc44 !dcd0dc44 !dcd0dc44 !14b07482 !040b5d99 !c93c756c !c93c756c",
+    "pacls": "!54e5661a !54e5661a !54e5661a !54e5661a !54e5661a !b5928bc8 !040b5d99 !c93c756c !c93c756c",
+    "cls(library)": "5ee429ae !3c18da73 !3c18da73 !3c18da73 !3c18da73 !93e98b1f !3c18da73 !c93c756c !c93c756c",
+    "pacls(library)": "5ee429ae !3c18da73 !3c18da73 !3c18da73 !3c18da73 !93e98b1f !3c18da73 !c93c756c !c93c756c",
+    "huberPls": "!caa8d865 !caa8d865 !caa8d865 !caa8d865 !caa8d865 !a93cc209 !caa8d865 !caa8d865 !caa8d865",
+    "kernelPls": "!5d874cf6 !5d874cf6 !5d874cf6 !5d874cf6 !5d874cf6 !907bf7cc !040b5d99 !c93c756c !c93c756c",
+    "lwpls": "!242f7290 !242f7290 !242f7290 !242f7290 !242f7290 !287460c6 !040b5d99 !c93c756c !c93c756c",
+    "lssvm": "!f264e683 !f264e683 !f264e683 !f264e683 !f264e683 !eaae1a4f !040b5d99 !c93c756c !c93c756c",
+    "sport": "!8b5846d4 !8b5846d4 !8b5846d4 !8b5846d4 !8b5846d4 !d11261f2 !8b5846d4 !8b5846d4 !8b5846d4",
+    "predictorEnvelope": "!b8f8f2fa !b8f8f2fa !b8f8f2fa !b8f8f2fa !b8f8f2fa !2892a428 !b8f8f2fa !b8f8f2fa !b8f8f2fa",
+    "ensemble": "!c93c756c !f628fee5 !f628fee5 !f628fee5 !f628fee5 !ba123489 !84cb7f47 !4b03ce15 !4b03ce15"
+   }
+  },
+  "a step, several responses": {
+   "columns": [
+    "pls fit",
+    "plsda fit"
+   ],
+   "rows": {
+    "SNV": "9eaf66c2 678f8495",
+    "MSC": "6d5bc836 c5d1aaa5",
+    "SavGol": "7341abd8 0043dece",
+    "SavGol(samples)": "dfc93ef7 5bef306f",
+    "NorrisWilliamsDerivative": "d8f4ba76 ef4ac300",
+    "PolynomialBaseline": "431196f6 c5ca60d6",
+    "LinearBaseline": "bfc8c278 f405f41d",
+    "VectorNormalizer": "ad9d0461 16aed7d6",
+    "RangeNormalizer": "9490081f 575e8dff",
+    "StandardScaler": "7de238af 80eb8ebe",
+    "ParetoScaler": "75dce7d1 4af0c650",
+    "MeanCenter": "1c9d6fca 4246ee31",
+    "NonNegativeClip": "c4f46e5b b52698e0",
+    "MeanFilter": "160a43b8 c3c358f3",
+    "MedianFilter": "800e6d40 813f1d37",
+    "IntensityConverter": "fba236e7 8828bc80",
+    "RangeSelector": "4e4c7f76 33679cd7",
+    "IndexSelector": "9a5132b4 7e5faab1",
+    "AsLS": "297a07b4 b6da3627",
+    "ArPLS": "bc1f3803 70318d61",
+    "AirPLS": "23f290bf 9173b5ff",
+    "WhittakerFilter": "673b8d94 1d1f663f",
+    "WhittakerFilter(gcv,calibration)": "761d6b26 a412b6ba",
+    "EMSC": "f5d3367b e740e955",
+    "RNV": "5d26297a ce0fe56c",
+    "RubberbandBaseline": "388cb3f6 216619f8",
+    "HampelFilter": "d1557422 1640bc5b",
+    "BandNormalizer": "6c3e76aa 7d880ea8",
+    "PeakNormalizer": "be1556c4 c2f773ac",
+    "MinMaxScaler": "b9c1e847 442d7360",
+    "VastScaler": "a43cce81 7a564de5",
+    "PoissonScaler": "e9c5c05d 7242ec6e",
+    "BlockScaler": "835a0c72 5801f8db",
+    "FeatureModeScaler": "36430d1a 21e4c225",
+    "PQN": "c833a893 9ab385dd",
+    "SubsetSNV": "b858624f bcc4bcff",
+    "CenteredVectorNormalizer": "5f39a094 962e2ec5",
+    "ConstantBaseline": "d543d16e df851fdc",
+    "ReferenceBaseline": "c4f46e5b b52698e0",
+    "SplineBaseline": "bfc8c278 f405f41d",
+    "IModPolyBaseline": "df6496d7 607571d5",
+    "SNIPBaseline": "eeae3bf0 c225b37a",
+    "TopHatBaseline": "926bdfc4 76a47af7",
+    "GaussianSmoother": "cbdc0bb3 9548e95e",
+    "LOWESSSmoother": "da5e983a a85e03d3",
+    "PSplineSmoother": "90bd5686 58a43059",
+    "ModifiedSincFilter": "c4f46e5b b52698e0",
+    "WaveletDenoiser": "e3688f98 e9af6ebd",
+    "SIMCADerivative": "c272d08b 532c7bac",
+    "EISC": "!60f0ca42 !5da134c2",
+    "EISC(constituents)": "1925be69 1fc94614",
+    "OPLEC": "!8079f4e5 !84ed1787",
+    "SpectralBandFeatures": "a2940c99 ad35f7c9",
+    "BackgroundFit": "de9bbcd9 f2ca858d",
+    "BEADS": "49d9c2f3 9d4bced8",
+    "VSN": "7592c8d6 43a8abed",
+    "FoldPLSSelector": "!28cb2841 !6828d413",
+    "IntervalPLSSelector": "!470757b7 !8b11ca89",
+    "CARSSelector": "!1c25218c !165ffaac",
+    "CARSSelector(groups)": "!1c25218c !165ffaac",
+    "MCUVESelector": "!f05d1c9b !0a3cbae5",
+    "SPASelector": "77793310 0e7351c8",
+    "CovSelSelector": "!a17b4a13 !1e3dbad7",
+    "RecursivePLSSelector": "!85dd8712 !7d216e1a",
+    "VIPSelector": "4b44242b 1607a6fd",
+    "SRSelector": "da934fbe e2939fb3",
+    "OSC": "!522b564f !45e1d27b",
+    "OPLSFilter": "!5971bcc6 !7d2f6408",
+    "DirectOrthogonalization": "!5f494242 !0bb2546e",
+    "EPO": "040ff7a2 1fe27757",
+    "GLSW": "58b82a5d b5bc7b3b",
+    "GLSW(grouped)": "82804e9b 1f2c2cb4",
+    "GroupCenter(within)": "e787a56e 50c352b7",
+    "GroupCenter(centroid)": "1c9d6fca 4246ee31",
+    "FittedImputer": "c4f46e5b b52698e0",
+    "PCA": "09ffbe60 4e4613b2",
+    "PCA(em)": "!ab9bcef8 !ab9bcef8",
+    "ColumnTransformer": "482984dd af36fd87",
+    "FeatureUnion": "c2bfc571 018db469",
+    "FeatureUnion(y)": "!1c25218c !80e7e7ec",
+    "FeatureUnion(VIPSelector)": "4b44242b 1607a6fd",
+    "Augment": "!224bc951 !224bc951"
+   }
+  },
   "pairs before pls": {
    "columns": [
     "SNV",
@@ -2486,6 +2614,11 @@
    "id": "patworks:modelSelection:NoSuccessfulCandidates",
    "message": "All 1 candidates failed. First failure [UNSUPPORTED_PIPELINE]: OPLSFilter is not available in simca(): it learns its directions from a numeric response, and a simca() pipeline is fitted on class labels. EPO and GLSW (which learn no response) may stay; OSC, OPLSFilter and DirectOrthogonalization work in pipelines ending with pls(), pcr(), mlr(), knnRegression(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm(), sport(), cls(), pacls() or another regression model of the Library, with fit, predict, crossValidate, gridSearch, permutationTest and nestedValidate. (patworks:modelSelection:NoSuccessfulCandidates)"
   },
+  "040b5d99": {
+   "code": "SEVERAL_RESPONSES",
+   "id": null,
+   "message": "splitConformal() works with one response so far, and this dataset has 2 (\"first\", \"second\"): give it data.response(\"first\"). PATworks takes several."
+  },
   "05d19e21": {
    "code": "FLAT_SPECTRUM",
    "id": null,
@@ -2621,6 +2754,11 @@
    "id": null,
    "message": "IntervalPLSSelector is not available in a knn() pipeline: it learns which variables to keep from a numeric response, and a knn() pipeline is fitted on class labels (PATworks refuses text labels as its response), so here it would select from the dataset's reference values, which the classifier never sees. Use spaSelector (it learns no response), or select the variables first (carsSelect, mcuveSelect, covSel or recursivePLS on a response you choose) and keep them with selectFeatures."
   },
+  "0fb5a5cd": {
+   "code": "SEVERAL_RESPONSES",
+   "id": null,
+   "message": "mlr() works with one response so far, and this dataset has 2 (\"first\", \"second\"): give it data.response(\"first\"). PATworks takes several."
+  },
   "117664aa": {
    "code": "COMPONENTS_UNAVAILABLE",
    "id": "patworks:preprocessing:TooManyComponents",
@@ -2681,6 +2819,11 @@
    "id": "patworks:modelSelection:FeatureIdentity",
    "message": "RecursivePLSSelector selects variables from the data, so it chooses different variables in each replicate; the bootstrap needs the same variables in every replicate (fix the variables first, e.g. selectFeatures with the columns it chose). (patworks:modelSelection:FeatureIdentity)"
   },
+  "14b07482": {
+   "code": "NO_SUCCESSFUL_CANDIDATES",
+   "id": "patworks:modelSelection:NoSuccessfulCandidates",
+   "message": "All 1 candidates failed. First failure [SEVERAL_RESPONSES]: cls() works with one response so far, and this dataset has 2 (\"first\", \"second\"): give it data.response(\"first\"). PATworks takes several, and so does fitCLS() here. (patworks:modelSelection:NoSuccessfulCandidates)"
+  },
   "14fea376": {
    "code": "NON_FINITE",
    "id": "MATLAB:validators:mustBeFinite",
@@ -2725,6 +2868,11 @@
    "code": "INVALID_OPTION",
    "id": null,
    "message": "selectSamples measures the spectra alone, but RecursivePLSSelector learns from the reference values: fitted on every candidate row, the references of the rows that end up as test rows would shape the split. Leave it out of steps (EPO, GLSW and SPASelector, which learn no references, may stay)."
+  },
+  "1c25218c": {
+   "code": "SEVERAL_RESPONSES",
+   "id": null,
+   "message": "carsSelector() takes one response, and this dataset has 2 (\"first\", \"second\"): give it data.response(\"first\")."
   },
   "1c4450ee": {
    "code": "NO_SUCCESSFUL_CANDIDATES",
@@ -2806,10 +2954,30 @@
    "id": "patworks:modelSelection:NoSuccessfulCandidates",
    "message": "All 1 candidates failed. First failure [UNSUPPORTED_PIPELINE]: MCUVESelector is not available in a knn() pipeline: it learns which variables to keep from a numeric response, and a knn() pipeline is fitted on class labels (PATworks refuses text labels as its response), so here it would select from the dataset's reference values, which the classifier never sees. Use spaSelector (it learns no response), or select the variables first (carsSelect, mcuveSelect, covSel or recursivePLS on a response you choose) and keep them with selectFeatures. (patworks:modelSelection:NoSuccessfulCandidates)"
   },
+  "242f7290": {
+   "code": "SEVERAL_RESPONSES",
+   "id": null,
+   "message": "locallyWeightedPls() works with one response so far, and this dataset has 2 (\"first\", \"second\"): give it data.response(\"first\"). PATworks takes several."
+  },
   "25ceb949": {
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
    "message": "OSC is not available in knn(): it learns its directions from a numeric response, and a knn() pipeline is fitted on class labels. EPO and GLSW (which learn no response) may stay; OSC, OPLSFilter and DirectOrthogonalization work in pipelines ending with pls(), pcr(), mlr(), knnRegression(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm(), sport(), cls(), pacls() or another regression model of the Library, with fit, predict, crossValidate, gridSearch, permutationTest and nestedValidate."
+  },
+  "287460c6": {
+   "code": "NO_SUCCESSFUL_CANDIDATES",
+   "id": "patworks:modelSelection:NoSuccessfulCandidates",
+   "message": "All 1 candidates failed. First failure [SEVERAL_RESPONSES]: locallyWeightedPls() works with one response so far, and this dataset has 2 (\"first\", \"second\"): give it data.response(\"first\"). PATworks takes several. (patworks:modelSelection:NoSuccessfulCandidates)"
+  },
+  "2892a428": {
+   "code": "NO_SUCCESSFUL_CANDIDATES",
+   "id": "patworks:modelSelection:NoSuccessfulCandidates",
+   "message": "All 1 candidates failed. First failure [SEVERAL_RESPONSES]: predictorEnvelope() takes one response, and this dataset has 2 (\"first\", \"second\"). Fit one model for each: template.fit(data.response(\"first\")). (patworks:modelSelection:NoSuccessfulCandidates)"
+  },
+  "28cb2841": {
+   "code": "SEVERAL_RESPONSES",
+   "id": null,
+   "message": "foldPLSSelector() works with one response so far, and this dataset has 2 (\"first\", \"second\"): give it data.response(\"first\"). PATworks takes several."
   },
   "299a584a": {
    "code": "UNSUPPORTED_PIPELINE",
@@ -2835,6 +3003,11 @@
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
    "message": "intervalPLSSearch() searches intervals of wavelengths, and SpectralBandFeatures gives computed features, which stand at none. Leave it out, or put the interval in one of its branches (intervalPLSSelector, selectRange)."
+  },
+  "2d42c9e1": {
+   "code": "NO_SUCCESSFUL_CANDIDATES",
+   "id": "patworks:modelSelection:NoSuccessfulCandidates",
+   "message": "All 1 candidates failed. First failure [SEVERAL_RESPONSES]: mlr() works with one response so far, and this dataset has 2 (\"first\", \"second\"): give it data.response(\"first\"). PATworks takes several. (patworks:modelSelection:NoSuccessfulCandidates)"
   },
   "2d668c3e": {
    "code": "Error",
@@ -2936,6 +3109,11 @@
    "id": null,
    "message": "Branch \"held\": Every model and pipeline step must be unfitted before cross-validation: VIPSelector holds a PLS model fitted on all its data, so its selection would see the held-out rows. Use FoldPLSSelector, which is refitted on each training fold. (patworks:modelSelection:FittedTemplate)"
   },
+  "3757e67a": {
+   "code": "SEVERAL_RESPONSES",
+   "id": null,
+   "message": "pls({ algorithm: \"dspls\" }), unlike pls(), works with one response so far, and this dataset has 2 (\"first\", \"second\"): give it data.response(\"first\"). PATworks takes several."
+  },
   "37fa3212": {
    "code": "INVALID_STEP",
    "id": null,
@@ -2960,6 +3138,11 @@
    "code": "CV_FAILED",
    "id": "patworks:modelSelection:FittedTemplate",
    "message": "Every model and pipeline step must be unfitted in crossValidate(): patworks.featureSelection.SRSelector holds a PLS model fitted on all its data, so its selection would see the held-out or calibration rows. Use foldPLSSelector, which is refitted on each training fold. (patworks:modelSelection:FittedTemplate)"
+  },
+  "3c18da73": {
+   "code": "SEVERAL_RESPONSES",
+   "id": null,
+   "message": "This dataset has 2 responses (\"first\", \"second\"), and y is that of one: choose it with data.response(\"first\")."
   },
   "3c345800": {
    "code": "CV_FAILED",
@@ -3021,6 +3204,11 @@
    "id": null,
    "message": "DirectOrthogonalization is not available in discriminantAnalysis(): it learns its directions from a numeric response, and a discriminantAnalysis() pipeline is fitted on class labels. EPO and GLSW (which learn no response) may stay; OSC, OPLSFilter and DirectOrthogonalization work in pipelines ending with pls(), pcr(), mlr(), knnRegression(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm(), sport(), cls(), pacls() or another regression model of the Library, with fit, predict, crossValidate, gridSearch, permutationTest and nestedValidate."
   },
+  "437202c0": {
+   "code": "SEVERAL_RESPONSES",
+   "id": null,
+   "message": "pls({ algorithm: \"simpls\" }), unlike pls(), works with one response so far, and this dataset has 2 (\"first\", \"second\"): give it data.response(\"first\"). PATworks takes several."
+  },
   "43b85ce9": {
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
@@ -3030,6 +3218,11 @@
    "code": "INVALID_OPTION",
    "id": null,
    "message": "Branch \"picked__inner\": preprocess takes steps that do not need reference values; FoldPLSSelector, IntervalPLSSelector, CARSSelector, MCUVESelector, CovSelSelector and RecursivePLSSelector do: put them in a pipeline, or run carsSelect / mcuveSelect / covSel / recursivePLS on their own."
+  },
+  "4413b156": {
+   "code": "NO_SUCCESSFUL_CANDIDATES",
+   "id": "patworks:modelSelection:NoSuccessfulCandidates",
+   "message": "All 1 candidates failed. First failure [SEVERAL_RESPONSES]: pls({ algorithm: \"simpls\" }), unlike pls(), works with one response so far, and this dataset has 2 (\"first\", \"second\"): give it data.response(\"first\"). PATworks takes several. (patworks:modelSelection:NoSuccessfulCandidates)"
   },
   "44b9a42f": {
    "code": "UNSUPPORTED_PIPELINE",
@@ -3050,6 +3243,11 @@
    "code": "NO_SUCCESSFUL_CANDIDATES",
    "id": "patworks:modelSelection:NoSuccessfulCandidates",
    "message": "All 1 candidates failed. First failure [UNSUPPORTED_PIPELINE]: IntervalPLSSelector is not available in a discriminantAnalysis() pipeline: it learns which variables to keep from a numeric response, and a discriminantAnalysis() pipeline is fitted on class labels (PATworks refuses text labels as its response), so here it would select from the dataset's reference values, which the classifier never sees. Use spaSelector (it learns no response), or select the variables first (carsSelect, mcuveSelect, covSel or recursivePLS on a response you choose) and keep them with selectFeatures. (patworks:modelSelection:NoSuccessfulCandidates)"
+  },
+  "470757b7": {
+   "code": "SEVERAL_RESPONSES",
+   "id": null,
+   "message": "intervalPLSSelector() works with one response so far, and this dataset has 2 (\"first\", \"second\"): give it data.response(\"first\"). PATworks takes several."
   },
   "486ae723": {
    "code": "UNSUPPORTED_PIPELINE",
@@ -3151,6 +3349,11 @@
    "id": null,
    "message": "selectSamples measures the spectra alone, but CARSSelector learns from the reference values: fitted on every candidate row, the references of the rows that end up as test rows would shape the split. Leave it out of steps (EPO, GLSW and SPASelector, which learn no references, may stay)."
   },
+  "522b564f": {
+   "code": "SEVERAL_RESPONSES",
+   "id": null,
+   "message": "osc() works with one response so far, and this dataset has 2 (\"first\", \"second\"): give it data.response(\"first\"). PATworks takes several."
+  },
   "527b5eee": {
    "code": "INVALID_STEP",
    "id": null,
@@ -3175,6 +3378,11 @@
    "code": "CV_FAILED",
    "id": null,
    "message": "Branch \"b__held\": Every model and pipeline step must be unfitted before cross-validation: VIPSelector holds a PLS model fitted on all its data, so its selection would see the held-out rows. Use FoldPLSSelector, which is refitted on each training fold. (patworks:modelSelection:FittedTemplate)"
+  },
+  "54e5661a": {
+   "code": "SEVERAL_RESPONSES",
+   "id": null,
+   "message": "pacls() works with one response so far, and this dataset has 2 (\"first\", \"second\"): give it data.response(\"first\"). PATworks takes several, and so does fitPACLS() here."
   },
   "552bdf56": {
    "code": "UNSUPPORTED_PIPELINE",
@@ -3211,6 +3419,11 @@
    "id": "patworks:modelSelection:FittedTemplate",
    "message": "Branch \"b\": Every model and pipeline step must be unfitted in crossValidate(): SRSelector holds a PLS model fitted on all its data, so its selection would see the held-out or calibration rows. Use spaSelector, which learns no response and is refitted on each training fold. (patworks:modelSelection:FittedTemplate)"
   },
+  "5971bcc6": {
+   "code": "SEVERAL_RESPONSES",
+   "id": null,
+   "message": "oplsFilter() works with one response so far, and this dataset has 2 (\"first\", \"second\"): give it data.response(\"first\"). PATworks takes several."
+  },
   "5c86cb5e": {
    "code": "FLAT_SPECTRUM",
    "id": null,
@@ -3220,6 +3433,11 @@
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
    "message": "AddNoise is an augmenter, not a step of batchMonitor(): augment the calibration data first with await pw.augmentation.augment(dataset, augmenters), then fit or cross-validate on it."
+  },
+  "5d874cf6": {
+   "code": "SEVERAL_RESPONSES",
+   "id": null,
+   "message": "kernelPls() works with one response so far, and this dataset has 2 (\"first\", \"second\"): give it data.response(\"first\"). PATworks takes several."
   },
   "5da134c2": {
    "code": "INVALID_STEP",
@@ -3235,6 +3453,11 @@
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
    "message": "OSC is not available in discriminantAnalysis(): it learns its directions from a numeric response, and a discriminantAnalysis() pipeline is fitted on class labels. EPO and GLSW (which learn no response) may stay; OSC, OPLSFilter and DirectOrthogonalization work in pipelines ending with pls(), pcr(), mlr(), knnRegression(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm(), sport(), cls(), pacls() or another regression model of the Library, with fit, predict, crossValidate, gridSearch, permutationTest and nestedValidate."
+  },
+  "5f494242": {
+   "code": "SEVERAL_RESPONSES",
+   "id": null,
+   "message": "directOrthogonalization() works with one response so far, and this dataset has 2 (\"first\", \"second\"): give it data.response(\"first\"). PATworks takes several."
   },
   "5f81f156": {
    "code": "UNSUPPORTED_PIPELINE",
@@ -3255,6 +3478,11 @@
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
    "message": "AddNoise is an augmenter, not a step of plsdaPathSearch: augment the calibration data first with await pw.augmentation.augment(dataset, augmenters), then fit or cross-validate on it."
+  },
+  "60f0ca42": {
+   "code": "SEVERAL_RESPONSES",
+   "id": null,
+   "message": "eisc() works with one response so far, and this dataset has 2 (\"first\", \"second\"): give it data.response(\"first\"). PATworks takes several."
   },
   "63e1ec71": {
    "code": "UNSUPPORTED_PIPELINE",
@@ -3546,6 +3774,11 @@
    "id": null,
    "message": "patworks.preprocessing.OSC is not available in plsdaPathSearch: it learns its directions from a numeric response, and a plsda() pipeline is fitted on class labels. EPO and GLSW (which learn no response) may stay; OSC, OPLSFilter and DirectOrthogonalization work in pipelines ending with pls(), pcr(), mlr(), knnRegression(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm(), sport(), cls(), pacls() or another regression model of the Library, with fit, predict, crossValidate, gridSearch, permutationTest and nestedValidate."
   },
+  "8079f4e5": {
+   "code": "SEVERAL_RESPONSES",
+   "id": null,
+   "message": "oplec() takes one response, and this dataset has 2 (\"first\", \"second\"): give it data.response(\"first\")."
+  },
   "80e7e7ec": {
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
@@ -3610,6 +3843,11 @@
    "code": "NO_SUCCESSFUL_CANDIDATES",
    "id": "patworks:modelSelection:NoSuccessfulCandidates",
    "message": "All 1 candidates failed. First failure [CV_FAILED]: Branch \"held\": Every model and pipeline step must be unfitted in a cross-validation: VIPSelector holds a PLS model fitted on all its data, so its selection would see the held-out or calibration rows. Use foldPLSSelector, which is refitted on each training fold. (patworks:modelSelection:FittedTemplate) (patworks:modelSelection:NoSuccessfulCandidates)"
+  },
+  "85dd8712": {
+   "code": "SEVERAL_RESPONSES",
+   "id": null,
+   "message": "recursivePLSSelector() takes one response, and this dataset has 2 (\"first\", \"second\"): give it data.response(\"first\")."
   },
   "866b2a9c": {
    "code": "INVALID_STEP",
@@ -3681,6 +3919,11 @@
    "id": null,
    "message": "IntervalPLSSelector is not available in plsda(): it learns which variables to keep from a numeric response, and a plsda() pipeline is fitted on class labels (PATworks refuses text labels as its response), so here it would select from the dataset's reference values, which the classifier never sees. Use spaSelector (it learns no response), or select the variables first (carsSelect, mcuveSelect, covSel or recursivePLS on a response you choose) and keep them with selectFeatures."
   },
+  "8b5846d4": {
+   "code": "SEVERAL_RESPONSES",
+   "id": null,
+   "message": "sport() takes one response, and this dataset has 2 (\"first\", \"second\"). Fit one model for each: template.fit(data.response(\"first\"))."
+  },
   "8b6a9adc": {
    "code": "INVALID_OPTION",
    "id": null,
@@ -3726,6 +3969,11 @@
    "id": null,
    "message": "permutationTest needs a workflow: a regression pipeline template (ending with pls(), pcr(), mlr(), knnRegression(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm(), sport(), cls(), pacls() or another regression model of the Library), a predictionEnsemble(), or (dataset) => number | { score, scoring }; got a classification pipeline (plsda()) (it permutes the reference values; classification pipelines are not taken)."
   },
+  "907bf7cc": {
+   "code": "NO_SUCCESSFUL_CANDIDATES",
+   "id": "patworks:modelSelection:NoSuccessfulCandidates",
+   "message": "All 1 candidates failed. First failure [SEVERAL_RESPONSES]: kernelPls() works with one response so far, and this dataset has 2 (\"first\", \"second\"): give it data.response(\"first\"). PATworks takes several. (patworks:modelSelection:NoSuccessfulCandidates)"
+  },
   "9136f53d": {
    "code": "INVALID_STEP",
    "id": "patworks:preprocessing:UnseenGroup",
@@ -3745,6 +3993,11 @@
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
    "message": "pacls() with pureSpectra cannot follow columnTransformer(): the pure spectra stand at the wavelengths of the data, and columnTransformer() gives computed features. Leave pureSpectra out (the library is then learned from the references), or the step."
+  },
+  "93e98b1f": {
+   "code": "NO_SUCCESSFUL_CANDIDATES",
+   "id": "patworks:modelSelection:NoSuccessfulCandidates",
+   "message": "All 1 candidates failed. First failure [SEVERAL_RESPONSES]: This dataset has 2 responses (\"first\", \"second\"), and y is that of one: choose it with data.response(\"first\"). (patworks:modelSelection:NoSuccessfulCandidates)"
   },
   "946b5eac": {
    "code": "CV_FAILED",
@@ -3801,6 +4054,11 @@
    "id": "patworks:modelSelection:NoSuccessfulCandidates",
    "message": "All 1 candidates failed. First failure [UNSUPPORTED_PIPELINE]: cls() with pureSpectra cannot follow pca(): the pure spectra stand at the wavelengths of the data, and pca() gives computed features. Leave pureSpectra out (the library is then learned from the references), or the step. (patworks:modelSelection:NoSuccessfulCandidates)"
   },
+  "99c15238": {
+   "code": "SEVERAL_RESPONSES",
+   "id": null,
+   "message": "knnRegression() works with one response so far, and this dataset has 2 (\"first\", \"second\"): give it data.response(\"first\"). PATworks takes several."
+  },
   "9a879c31": {
    "code": "NO_SUCCESSFUL_CANDIDATES",
    "id": "patworks:modelSelection:NoSuccessfulCandidates",
@@ -3851,6 +4109,11 @@
    "id": null,
    "message": "Each spectrum needs a finite, positive median quotient on the selected reference bands; row r2 has -10.91068530846735. (patworks:preprocessing:InvalidDilution)"
   },
+  "a17b4a13": {
+   "code": "SEVERAL_RESPONSES",
+   "id": null,
+   "message": "covSelSelector() works with one response so far, and this dataset has 2 (\"first\", \"second\"): give it data.response(\"first\"). PATworks takes several."
+  },
   "a5829998": {
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
@@ -3870,6 +4133,11 @@
    "code": "NON_FINITE_OUTPUT",
    "id": "patworks:preprocessing:NonFiniteOutput",
    "message": "OPLEC gave NaN or infinite values in row r21: 2 calibration spectra have a non-positive path-length factor. (patworks:preprocessing:NonPositivePathLength) (patworks:preprocessing:NonFiniteOutput)"
+  },
+  "a93cc209": {
+   "code": "NO_SUCCESSFUL_CANDIDATES",
+   "id": "patworks:modelSelection:NoSuccessfulCandidates",
+   "message": "All 1 candidates failed. First failure [SEVERAL_RESPONSES]: huberPls() takes one response, and this dataset has 2 (\"first\", \"second\"). Fit one model for each: template.fit(data.response(\"first\")). (patworks:modelSelection:NoSuccessfulCandidates)"
   },
   "aa7633a4": {
    "code": "INVALID_ESTIMATOR",
@@ -3991,6 +4259,11 @@
    "id": "patworks:modelSelection:FittedTemplate",
    "message": "Every model and pipeline step must be unfitted in crossValidate(): VIPSelector holds a PLS model fitted on all its data, so its selection would see the held-out or calibration rows. Use foldPLSSelector, which is refitted on each training fold. (patworks:modelSelection:FittedTemplate)"
   },
+  "b5928bc8": {
+   "code": "NO_SUCCESSFUL_CANDIDATES",
+   "id": "patworks:modelSelection:NoSuccessfulCandidates",
+   "message": "All 1 candidates failed. First failure [SEVERAL_RESPONSES]: pacls() works with one response so far, and this dataset has 2 (\"first\", \"second\"): give it data.response(\"first\"). PATworks takes several, and so does fitPACLS() here. (patworks:modelSelection:NoSuccessfulCandidates)"
+  },
   "b5e0b351": {
    "code": "INVALID_STEP",
    "id": null,
@@ -4026,6 +4299,11 @@
    "id": "patworks:modelSelection:IntervalPreprocessingWidth",
    "message": "Interval preprocessing must preserve the original variable count. (patworks:modelSelection:IntervalPreprocessingWidth)"
   },
+  "b8f8f2fa": {
+   "code": "SEVERAL_RESPONSES",
+   "id": null,
+   "message": "predictorEnvelope() takes one response, and this dataset has 2 (\"first\", \"second\"). Fit one model for each: template.fit(data.response(\"first\"))."
+  },
   "b90f05e0": {
    "code": "NO_SUCCESSFUL_CANDIDATES",
    "id": "patworks:modelSelection:NoSuccessfulCandidates",
@@ -4036,6 +4314,11 @@
    "id": null,
    "message": "RecursivePLSSelector is not available in batchMonitor(): it learns from the reference values, and a monitor is fitted on the spectra alone, in PATworks too. SPASelector learns no reference values."
   },
+  "b9377fa8": {
+   "code": "NO_SUCCESSFUL_CANDIDATES",
+   "id": "patworks:modelSelection:NoSuccessfulCandidates",
+   "message": "All 1 candidates failed. First failure [SEVERAL_RESPONSES]: pls({ algorithm: \"dspls\" }), unlike pls(), works with one response so far, and this dataset has 2 (\"first\", \"second\"): give it data.response(\"first\"). PATworks takes several. (patworks:modelSelection:NoSuccessfulCandidates)"
+  },
   "b9dd4501": {
    "code": "INVALID_STEP",
    "id": null,
@@ -4045,6 +4328,11 @@
    "code": "NO_SUCCESSFUL_CANDIDATES",
    "id": "patworks:modelSelection:NoSuccessfulCandidates",
    "message": "All 1 candidates failed. First failure [UNSUPPORTED_PIPELINE]: CARSSelector is not available in plsda(): it learns which variables to keep from a numeric response, and a plsda() pipeline is fitted on class labels (PATworks refuses text labels as its response), so here it would select from the dataset's reference values, which the classifier never sees. Use spaSelector (it learns no response), or select the variables first (carsSelect, mcuveSelect, covSel or recursivePLS on a response you choose) and keep them with selectFeatures. (patworks:modelSelection:NoSuccessfulCandidates)"
+  },
+  "ba123489": {
+   "code": "NO_SUCCESSFUL_CANDIDATES",
+   "id": "patworks:modelSelection:NoSuccessfulCandidates",
+   "message": "All 1 candidates failed. First failure [SEVERAL_RESPONSES]: pcr() works with one response so far, and this dataset has 2 (\"first\", \"second\"): give it data.response(\"first\"). PATworks takes several. (patworks:modelSelection:NoSuccessfulCandidates)"
   },
   "ba3ae61e": {
    "code": "UNSUPPORTED_PIPELINE",
@@ -4156,6 +4444,16 @@
    "id": "patworks:modelSelection:FittedTemplate",
    "message": "Every model and pipeline step must be unfitted in plsdaPathSearch: vipselector holds a PLS model fitted on all its data, so its selection would see the held-out or calibration rows. Use spaSelector, which learns no response and is refitted on each training fold. (patworks:modelSelection:FittedTemplate)"
   },
+  "c93c756c": {
+   "code": "SEVERAL_RESPONSES",
+   "id": null,
+   "message": "predictionEnsemble() works with one response so far, and this dataset has 2 (\"first\", \"second\"): give it data.response(\"first\"). PATworks takes several."
+  },
+  "caa8d865": {
+   "code": "SEVERAL_RESPONSES",
+   "id": null,
+   "message": "huberPls() takes one response, and this dataset has 2 (\"first\", \"second\"). Fit one model for each: template.fit(data.response(\"first\"))."
+  },
   "cb8ad37f": {
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
@@ -4210,6 +4508,11 @@
    "code": "UNSUPPORTED_PIPELINE",
    "id": "patworks:modelSelection:FittedTemplate",
    "message": "Every model and pipeline step must be unfitted in plsdaPathSearch: SRSelector holds a PLS model fitted on all its data, so its selection would see the held-out or calibration rows. Use spaSelector, which learns no response and is refitted on each training fold. (patworks:modelSelection:FittedTemplate)"
+  },
+  "d11261f2": {
+   "code": "NO_SUCCESSFUL_CANDIDATES",
+   "id": "patworks:modelSelection:NoSuccessfulCandidates",
+   "message": "All 1 candidates failed. First failure [SEVERAL_RESPONSES]: sport() takes one response, and this dataset has 2 (\"first\", \"second\"). Fit one model for each: template.fit(data.response(\"first\")). (patworks:modelSelection:NoSuccessfulCandidates)"
   },
   "d11fc451": {
    "code": "FLAT_SPECTRUM",
@@ -4305,6 +4608,11 @@
    "code": "INVALID_OPTION",
    "id": null,
    "message": "selectSamples measures the spectra alone, but FoldPLSSelector learns from the reference values: fitted on every candidate row, the references of the rows that end up as test rows would shape the split. Leave it out of steps (EPO, GLSW and SPASelector, which learn no references, may stay)."
+  },
+  "dcd0dc44": {
+   "code": "SEVERAL_RESPONSES",
+   "id": null,
+   "message": "cls() works with one response so far, and this dataset has 2 (\"first\", \"second\"): give it data.response(\"first\"). PATworks takes several, and so does fitCLS() here."
   },
   "dcd860e0": {
    "code": "FITTED_TEMPLATE",
@@ -4481,6 +4789,11 @@
    "id": null,
    "message": "Training rows of fold 1 of 3 (without r0, r1, r2, … 12 rows): OPLEC gave NaN or infinite values in row r10: 6 calibration spectra have a non-positive path-length factor. (patworks:preprocessing:NonPositivePathLength) (patworks:preprocessing:NonFiniteOutput)"
   },
+  "eaae1a4f": {
+   "code": "NO_SUCCESSFUL_CANDIDATES",
+   "id": "patworks:modelSelection:NoSuccessfulCandidates",
+   "message": "All 1 candidates failed. First failure [SEVERAL_RESPONSES]: lssvm() works with one response so far, and this dataset has 2 (\"first\", \"second\"): give it data.response(\"first\"). PATworks takes several. (patworks:modelSelection:NoSuccessfulCandidates)"
+  },
   "ebc5da2a": {
    "code": "NO_SUCCESSFUL_CANDIDATES",
    "id": "patworks:modelSelection:NoSuccessfulCandidates",
@@ -4521,6 +4834,11 @@
    "id": null,
    "message": "EISC learns from a numeric response, and a knn() pipeline is fitted on class labels (PATworks refuses text labels as EISC's and OPLEC's response); use it in a regression pipeline, or give EISC constituentSpectra."
   },
+  "f05d1c9b": {
+   "code": "SEVERAL_RESPONSES",
+   "id": null,
+   "message": "mcuveSelector() works with one response so far, and this dataset has 2 (\"first\", \"second\"): give it data.response(\"first\"). PATworks takes several."
+  },
   "f0719754": {
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
@@ -4541,6 +4859,11 @@
    "id": "patworks:modelSelection:NoSuccessfulCandidates",
    "message": "All 1 candidates failed. First failure [UNSUPPORTED_PIPELINE]: OSC is not available in knn(): it learns its directions from a numeric response, and a knn() pipeline is fitted on class labels. EPO and GLSW (which learn no response) may stay; OSC, OPLSFilter and DirectOrthogonalization work in pipelines ending with pls(), pcr(), mlr(), knnRegression(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm(), sport(), cls(), pacls() or another regression model of the Library, with fit, predict, crossValidate, gridSearch, permutationTest and nestedValidate. (patworks:modelSelection:NoSuccessfulCandidates)"
   },
+  "f264e683": {
+   "code": "SEVERAL_RESPONSES",
+   "id": null,
+   "message": "lssvm() works with one response so far, and this dataset has 2 (\"first\", \"second\"): give it data.response(\"first\"). PATworks takes several."
+  },
   "f2cdc74c": {
    "code": "NON_FINITE_OUTPUT",
    "id": null,
@@ -4555,6 +4878,11 @@
    "code": "NON_FINITE_OUTPUT",
    "id": null,
    "message": "OPLEC gave NaN or infinite values in row r1: 20 calibration spectra have a non-positive path-length factor. (patworks:preprocessing:NonPositivePathLength) (patworks:preprocessing:NonFiniteOutput)"
+  },
+  "f628fee5": {
+   "code": "SEVERAL_RESPONSES",
+   "id": null,
+   "message": "pcr() works with one response so far, and this dataset has 2 (\"first\", \"second\"): give it data.response(\"first\"). PATworks takes several."
   },
   "f7215ce8": {
    "code": "COMPONENTS_UNAVAILABLE",
@@ -4630,6 +4958,11 @@
    "code": "AXIS_MISMATCH",
    "id": "patworks:estimator:FeatureMismatch",
    "message": "Split 1 of 5: Pure spectra must match the measured variable width. (patworks:estimator:FeatureMismatch) {\"id\":\"patworks:estimator:FeatureMismatch\",\"split\":0}"
+  },
+  "fee7803e": {
+   "code": "NO_SUCCESSFUL_CANDIDATES",
+   "id": "patworks:modelSelection:NoSuccessfulCandidates",
+   "message": "All 1 candidates failed. First failure [SEVERAL_RESPONSES]: knnRegression() works with one response so far, and this dataset has 2 (\"first\", \"second\"): give it data.response(\"first\"). PATworks takes several. (patworks:modelSelection:NoSuccessfulCandidates)"
   },
   "ff22d849": {
    "code": "FLAT_SPECTRUM",

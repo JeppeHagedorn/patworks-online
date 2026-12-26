@@ -479,7 +479,12 @@ async function callFaults(entry, given, done) {
     return Boolean(onScreen && foldIds?.length === onScreen.length) && Array.from(foldIds).every((fold, i) => (place.has(onScreen[i]) || place.set(onScreen[i], fold)) && place.get(onScreen[i]) === fold);
   };
   // Scans of one sample have one reference value, also when the references are changed or dealt out on purpose. (Made-up spectra have an axis of their own.)
-  const steady = ({ y, groups }) => y && groups.every((name, i) => y[i] === y[groups.indexOf(name)]);
+  // (A scan may lack a value that another has: pls() leaves such rows out with missingY: "omit".)
+  const steady = ({ responseNames: names, Y, groups }) => Y && names.every((_, j) => {
+    const values = groups.map((name, i) => [name, Y[i * names.length + j]]).filter(([, v]) => !Number.isNaN(v));
+    const found = new Map(values);
+    return values.length > 0 && values.every(([name, v]) => found.get(name) === v);
+  });
   if (whole && steady(cal)) {
     for (const { name, args } of done.seen) for (const rows of args.filter((arg) => arg instanceof pw.Dataset && arg.groups && arg.rows === cal.rows && arg.cols === cal.cols)) if (!steady(rows)) faults.add(`pw.${name}() is given references that differ between the scans of one batch, which are one sample`);
   }
@@ -659,6 +664,7 @@ const ON_BEER = {
   kernelTwoSampleTest: ["two halves of the calibration: p = 0.635", "moved by one point: p = 0.075 (20 against 20 samples", "the new spectra: p = 0.950 (40 against 20 samples"],
   MLR: ["4: 1.1864, 0.4234, 0.5409", "6 wavelengths: chosen in every fold 3.5956, once with all samples 2.1977; their SD 2.4383"],
   HuberPLS: ["4 of 40 samples given a wrong reference", "2 components, references as they are: PLS 3.0764, Huber PLS 4.0032; with the wrong ones: PLS 3.0961, Huber PLS 4.2694", "4 components, references as they are: PLS 1.1864, Huber PLS 1.3446; with the wrong ones: PLS 1.5977, Huber PLS 1.3124", "weight below 0.5: 3 of the 4 spectra with a wrong reference, 2 of the 36 others"],
+  PLS: ["Original extract: RMSECV 0.5707 SD with 8 components in one model of both, from 28 of 40 samples; 0.5189 SD with 7 in one of its own, from 34", "made up: RMSECV 0.0974 SD with 1 component in one model of both, from 28 of 40 samples; 0.0976 SD with 1 in one of its own, from 33"],
   KernelPLS: ["PLS: RMSECV 1.0892 with 7 components; references bent on purpose 1.9229", "rbf, automatic width: RMSECV 1.2753", "rbf, 10 times as wide: RMSECV 0.6744 with 6; bent 1.1538"],
   "KNN regression": ["PLS: RMSECV 1.0892", "3 nearest: RMSECV 2.0394; predictions from 9.22 to 14.17", "references from 4.23 to 18.76"],
   LocallyWeightedPLS: ["references bent on purpose 1.9229", "localization 3: RMSECV 1.1091 with 4", "localization 0.3: RMSECV 1.2537 with 4; bent 1.5138"],
@@ -1153,6 +1159,30 @@ const fourMethods = async (turned) => {
   return (await spread(false)) < 1e-6 && (await spread(true)) > 0.01;
 };
 const SAYS = {
+  PLS: [
+    {
+      says: /Where samples lack a reference value, missingY "omit" leaves them out of the model, not out of the steps before it/,
+      was: ["out of the model, not out of the steps before it", "out of the model and of the steps before it"],
+      shown: async () => {
+        const { cal } = setting(pw, all.beer);
+        const some = new pw.Dataset({ ...cal, y: cal.y.map((v, i) => (i % 5 === 2 ? NaN : v)) });
+        const [omitted, dropped] = await Promise.all([[some, { missingY: "omit" }], [some.whereReferences(), {}]].map(([rows, more]) => pw.pipeline(pw.msc(), pw.pls({ components: 2, ...more })).fit(rows)));
+        // By hand: MSC learns from all 40, PLS from the 32 of them that have a value.
+        const byHand = await pw.pipeline(pw.pls({ components: 2 })).fit(await (await pw.fitSteps([pw.msc()], some)).transform(some.whereReferences()));
+        const apart = (a, b) => Math.max(...a.coef.map((v, j) => Math.abs(v - b.coef[j]))) / Math.max(...b.coef.map(Math.abs));
+        return omitted.calibration.ids.length === 32 && omitted.trainIds.length === 40 && apart(omitted, byHand) < 1e-9 && apart(omitted, dropped) > 1e-6;
+      },
+    },
+    {
+      says: /It fits several responses with shared components: compare a model of each/,
+      was: ["compare a model of each", "it is always as good as a model of each"],
+      shown: async () => {
+        const text = await printed("PLS", "beer");
+        const [both, alone] = [/Original extract: RMSECV (\S+) SD with \d+ components in one model of both/, /28 of 40 samples; (\S+) SD/].map((words) => Number(words.exec(text)[1]));
+        return both > alone; // here a model of each is better
+      },
+    },
+  ],
   SpectralData: [
     {
       says: /withGroups\("SampleID"\) for the data and \{ method: "groups" \} for the folds/,
@@ -3204,6 +3234,7 @@ const planted = {
   "a gain that misses what the detector was made with": async () => (await studyFaults(await entryFrom("estimateDetectorNoise", "scale: 1, seed: 10", "scale: 1, seed: 1"))).faults,
   "the chance of a curve counted by scans": async () => onBatches("plsInnerRelations", "whole ? cal.groups : cal.ids).size", "cal.ids).size"),
   ...Object.fromEntries(["MLR", "FoldPLSSelector", "plsSelectionWorkflow", "selectionStability", "bootstrapPLS"].map((name) => [`references dealt out scan by scan (${name})`, async () => onBatches(name, /whole \? (?:cal|some)\.groups : (?=(?:cal|some)\.ids; \/\/ the scans)/, "")])),
+  "a second response that differs between the scans of one sample": async () => (await onBatches("PLS", "cal.X[scan(i) * cal.cols", "cal.X[i * cal.cols")).filter((fault) => /differ between the scans of one batch/.test(fault)),
   "references of 4 batches dealt out": async () => onBatches("MLR", "units.length < 5", "units.length < 2"),
   "references of 4 batches dealt out for a bootstrap": async () => onBatches("bootstrapPLS", "units.length < 5", "units.length < 2"),
   "one of many batches left out at a time inside a search": async () => onBatches("screenPLS", "whole ? five(train.groups) : inner", "inner"),

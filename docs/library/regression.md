@@ -18,13 +18,43 @@
 - Title: PLS
 - Stage: model
 - Purpose: The standard linear calibration for spectra.
-- Use it when: You predict a content or a property from spectra: many wavelengths that overlap, few samples. Take it first, and let every other model beat it under the same folds. Choose the number of components by cross-validation, with all scans of a sample or batch in one fold; where the curve is flat, take fewer.
+- Use it when: You predict a content or a property from spectra: many wavelengths that overlap, few samples. Take it first, and let every other model beat it under the same folds. Choose the number of components by cross-validation, with all scans of a sample or batch in one fold; where the curve is flat, take fewer. It fits several responses with shared components: compare a model of each. Where samples lack a reference value, missingY "omit" leaves them out of the model, not out of the steps before it.
 - Not when: The relation is curved (look at the inner relation, then try locally weighted or kernel PLS), or some reference values may be wrong (Huber PLS). RMSEC falls with every component and cannot choose their number. A spectrum unlike the calibration still gets a value, so look at its T² and Q. The coefficients are not the spectrum of the analyte.
-- Also called: partial least squares, pls1, projection to latent structures, calibration, latent variables, regression, simpls, ikpls, lv, factors, pls regression, regression coefficients, quantification, predict content of new samples
+- Also called: partial least squares, pls1, pls2, one model for all responses, samples without a reference value, missingY, unlabelled samples, projection to latent structures, calibration, latent variables, regression, simpls, ikpls, lv, factors, pls regression, regression coefficients, quantification, predict content of new samples
 - Needs: response
 - On the page: model
 - Compare with: PCR, MLR, LocallyWeightedPLS, HuberPLS
-- Evidence: patworks_reference.json#pls.cases[univariate_alg1_centered]; beer_reference.json#cases[SNV, 1100-1328 nm]
+- Evidence: patworks_reference.json#pls.cases[univariate_alg1_centered]; beer_reference.json#cases[SNV, 1100-1328 nm]; pls2_patworks_reference.json#cases[multivariate_alg1_centered]; responses_reference.json#cases[scaled]
+
+<!-- expect: .+: RMSECV \d+\.\d{4} SD with \d+ components? in one model of both, from \d+ of \d+ samples; \d+\.\d{4} SD with \d+ in one of its own, from \d+ -->
+<!-- expect: made up: RMSECV \d+\.\d{4} SD with \d+ components? in one model of both, from \d+ of \d+ samples; \d+\.\d{4} SD with \d+ in one of its own, from \d+ -->
+```js
+// One model of two responses, beside a model of each. The second is made up: half your reference values, half one wavelength.
+const inSD = (values) => {
+  const mean = values.reduce((sum, v) => sum + v, 0) / values.length;
+  const sd = Math.sqrt(values.reduce((sum, v) => sum + (v - mean) ** 2, 0) / (values.length - 1)) || 1;
+  return values.map((v) => (v - mean) / sd);
+};
+const scan = (i) => (whole ? cal.groups.indexOf(cal.groups[i]) : i); // the scans of one batch are one sample, with one value
+const first = inSD(cal.ids.map((_, i) => cal.y[scan(i)]));
+const channel = inSD(cal.ids.map((_, i) => cal.X[scan(i) * cal.cols + Math.floor(cal.cols / 2)]));
+const { foldIds } = await pw.crossValidate(pw.pipeline(pw.pls({ components: 1 })), cal, folds);
+const left = (rows) => Math.min(...foldIds.map((fold) => foldIds.filter((other, i) => other !== fold && rows[i]).length)); // to learn from, in the smallest training set
+const gap = (i, k) => left(cal.ids) > 5 && i % k === 1; // some values of both are taken away, where enough are left
+const { y, responseName, responseUnit, ...rest } = cal;
+const responseNames = [responseName || "reference value", "made up"];
+const Y = Float64Array.from(cal.ids.flatMap((_, i) => [gap(i, 7) ? NaN : first[i], gap(i, 6) ? NaN : (first[i] + channel[i]) / 2]));
+const both = new pw.Dataset({ ...rest, Y, responseNames });
+const model = pw.pipeline(pw.snv(), pw.pls({ components: Math.max(1, Math.min(10, cal.cols - 1, left(both.hasReference()) - 1)), missingY: "omit" }));
+const together = await pw.crossValidate(model, both, { ...folds, scoring: "r2" });
+const count = (which) => both.hasReference(which).filter(Boolean).length;
+for (const [j, name] of responseNames.entries()) {
+  const alone = await pw.crossValidate(model, both.response(name), folds);
+  const best = together.bestComponentsPerResponse[j];
+  const shared = `${together.rmsecvPerResponse[j][best - 1].toFixed(4)} SD with ${best} component${best > 1 ? "s" : ""}`;
+  print(`${name}: RMSECV ${shared} in one model of both, from ${count()} of ${cal.rows} samples; ${Math.min(...alone.rmsecv).toFixed(4)} SD with ${alone.bestComponents} in one of its own, from ${count(name)}`);
+}
+```
 
 ## MLR
 

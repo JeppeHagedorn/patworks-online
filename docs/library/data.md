@@ -17,14 +17,14 @@
 
 - Title: Dataset
 - Stage: data
-- Purpose: Holds spectra, axis, response, ids, roles, batches, classes and any other column about the samples, and cuts, joins, sorts and averages them together.
-- Use it when: In a script you need part of a study, or more about its samples: one range, one instrument, from cold to warm, or repeat scans averaged. Reference values, batches, classes and other columns stay with their spectra.
+- Purpose: Holds spectra, axis, one or several responses, ids, roles, batches, classes and any other column about the samples, and cuts, joins, sorts and averages them together.
+- Use it when: In a script you need part of a study, or more about its samples: one range, one instrument, from cold to warm, or repeat scans averaged. Reference values, batches, classes and other columns stay with their spectra. With several responses, Y and responseNames hold them; pls() fits them together, other models take response("Fat"), the dataset of one, and whereReferences("Fat") keeps the samples that have a value. average() takes the mean of the values there are, for each response by itself.
 - Not when: You average rows that are not scans of one sample: average() goes by the name alone. Take out bad scans and cosmic rays before you average. Averaging makes noise smaller, not a difference between days or fillings. Scans you do not average must stay together in the cross-validation: withGroups("SampleID") for the data and { method: "groups" } for the folds. Words such as low and high have no order, so sortBy() refuses them.
-- Also called: spectraldata, container, table, rows, subset, window, select, ids, column, metadata, temperature, operator, time, join, sort, order, average, replicates, withSamples, withGroups, where, average scans
+- Also called: spectraldata, container, table, rows, subset, window, select, ids, column, metadata, temperature, operator, time, join, sort, order, average, replicates, withSamples, withGroups, where, average scans, several responses, multiple responses, multiresponse, missing reference values, whereReferences, hasReference
 - Needs: nothing
 - Script name: Dataset
 - Compare with: stack, readTable, removeCosmicRays, makeSplits
-- Evidence: samples_patworks.json#average; samples_patworks.json#join; samples_reference.json#average; samples_reference.json#order
+- Evidence: samples_patworks.json#average; samples_patworks.json#join; samples_reference.json#average; samples_reference.json#order; check_responses.mjs[A dataset with several responses] what PATworks' tests give and refuse; check_responses.mjs[Its rows averaged, stacked and written] its replicates with gaps
 
 <!-- expect: \d+ scans of \d+ samples, averaged to \d+ spectra; noise \d\.\d\d % of the range of the data before, \d\.\d\d % after -->
 ```js
@@ -203,7 +203,7 @@ print("off by: the largest error, in % of the range of the data");
 - Stage: predict
 - Purpose: Writes a fitted model as a small Python program with its limits.
 - Use it when: The model must predict on a computer without this page. For a colleague who should be able to check it there, use exportBundle(model, spectra), which adds test spectra with their answers and a program that compares.
-- Not when: Others may not see the numbers of the model: they show the mean of your calibration spectra and how these vary. Nor for steps it cannot write, such as EMSC or a baseline that is fitted to each spectrum; it says which one.
+- Not when: Others may not see the numbers of the model: they show the mean of your calibration spectra and how these vary. Nor for steps it cannot write, such as EMSC or a baseline that is fitted to each spectrum; it says which one. A model of several substances gives a list of numbers, in the order of report.responseNames: the names are not in the file.
 - Also called: export, deploy, python, hand over, numpy, code, deployment, code generation
 - Needs: response
 - Model: pls, pcr
@@ -271,14 +271,14 @@ print(`In Python: import my_model; my_model.predict(spectrum)${d ? ", or my_mode
 - Title: Read a table or workbook
 - Stage: data
 - Purpose: Reads CSV, TSV and Excel files with one spectrum per row, repeat scans of one sample too, and keeps every other column with its sample.
-- Use it when: In a script: the data are in an Excel workbook (datasets.fromXLSX), a table has several reference values, or a sample was scanned several times under one id. repeatedIds: "number" keeps the scans apart as S1#1 and S1#2, with S1 in the column SampleID to average or to keep them together by.
+- Use it when: In a script: the data are in an Excel workbook (datasets.fromXLSX), a table has several reference values (name them in a list: response: ["Fat", "Moisture"]), or a sample was scanned several times under one id. repeatedIds: "number" keeps the scans apart as S1#1 and S1#2, with S1 in the column SampleID to average or to keep them together by.
 - Not when: You want to open the file in the page: Open spectra takes no workbook and no repeated ids. Save the sheet as CSV with one row for each spectrum. Nothing is guessed here: without response: "Fat" there are no reference values, and without role or group no test samples and no batches. The first row must hold the wavelengths as numbers, not as "1100 nm".
-- Also called: import, open, file, csv, xlsx, excel, text, metadata, column, repeated ids, replicates, duplicate samples
+- Also called: import, open, file, csv, xlsx, excel, text, metadata, column, repeated ids, replicates, duplicate samples, several responses, several reference columns
 - Needs: files
 - On the page: spectra-open
 - Script name: datasets.fromTable
 - Compare with: fromCSV, SpectralData, withReferences
-- Evidence: check_xlsx.mjs[PATworks' own tests of readTable and importSpectra] the tables of its tests, as CSV and as workbook; check_readers.mjs[x ${d.cols}, every value)] tables written by another program
+- Evidence: check_xlsx.mjs[PATworks' own tests of readTable and importSpectra] the tables of its tests, as CSV and as workbook; check_readers.mjs[x ${d.cols}, every value)] tables written by another program, some with several responses
 
 ## fromCSV
 
@@ -286,25 +286,25 @@ print(`In Python: import my_model; my_model.predict(spectrum)${d ? ", or my_mode
 - Stage: data
 - Purpose: Reads one row per sample with wavelengths as column names, and keeps other columns with their samples when you ask for them.
 - Use it when: Your spectra are in one table: a row for each spectrum, the wavelengths as column names, and a column with the reference value. Add a column "role" with calibration or test, and "batch" when samples belong together. This is the shortest way into the page.
-- Not when: The table has scans of one sample and no batch column: the cross-validation then tests on samples it has seen. Without "role" every row is calibration, and there is no test. Reference values of several substances: the page asks which one to use, a script names it with response; one model takes one. Workbooks: save the sheet as CSV first. Each id may occur once.
+- Not when: The table has scans of one sample and no batch column: the cross-validation then tests on samples it has seen. Without "role" every row is calibration, and there is no test. Reference values of several substances: the page asks which one to use, a script names one with response, or several in a list, which pls() fits together. Workbooks: save the sheet as CSV first. Each id may occur once.
 - Also called: import, open, file, csv, excel, text, own data, metadata, column, temperature, operator
 - Needs: files
 - On the page: spectra-open
 - Compare with: readTable, withReferences, makeSplits
-- Evidence: check_io.mjs[SPC -> toCSV -> fromCSV keeps ids, roles, axis, X and y bit for bit] nothing changes on the way out and in; check_samples.mjs[Which columns the readers keep] the other columns
+- Evidence: check_io.mjs[SPC -> toCSV -> fromCSV keeps ids, roles, axis, X and y bit for bit] nothing changes on the way out and in; check_samples.mjs[Which columns the readers keep] the other columns; check_responses.mjs[Its references read from files] several responses
 
 ## withReferences
 
 - Title: Join a reference table
 - Stage: data
 - Purpose: Adds responses, roles, batches, classes and other columns to spectra by id.
-- Use it when: The spectra come from the instrument and the reference values from the laboratory. The table has an id column and a column of reference values; "role" and "batch" are optional. In the page, pick the table together with the spectra; with more columns, it asks what each one is. In a script, name them with response, group and samples, or leave some out with ignore.
+- Use it when: The spectra come from the instrument and the reference values from the laboratory. The table has an id column and a column of reference values; "role" and "batch" are optional. In the page, pick the table together with the spectra; with more columns, it asks what each one is. In a script, name them with response (a list for several), group and samples, or leave some out with ignore.
 - Not when: The ids of the two do not match exactly: "s1" is not "S1". A spectrum without a row stops everything. A row without a spectrum is left out, and the page says so: check that number, for it can be a measurement you forgot to open. Repeat scans of a sample need a row each and one batch.
-- Also called: lab values, reference, merge, metadata, column
+- Also called: lab values, reference, merge, metadata, column, several responses
 - Needs: files
 - On the page: spectra-open
 - Compare with: fromCSV, SpectralData, stack
-- Evidence: check_io.mjs[withReferences: a one-spectrum file matches by file name with or without extension] and what is refused; check_samples.mjs[Joining, choosing, ordering and averaging rows] other columns
+- Evidence: check_io.mjs[withReferences: a one-spectrum file matches by file name with or without extension] and what is refused; check_samples.mjs[Joining, choosing, ordering and averaging rows] other columns; check_responses.mjs[Its references read from files] several responses
 
 ## withClasses
 
@@ -324,12 +324,12 @@ print(`In Python: import my_model; my_model.predict(spectrum)${d ? ", or my_mode
 - Title: Join data sets
 - Stage: data
 - Purpose: Puts the spectra of several files, instruments or days under one another.
-- Use it when: Spectra of several days, instruments or kinds of file must go into one model. A model that has seen the differences between days copes better with a new day.
-- Not when: The days or instruments differ and you only join them: this corrects nothing. Look with kernelTwoSampleTest, correct with a transfer, and test by leaving out a whole day. Batches with one name in two files become one batch, so "batch 1" of Monday and of Tuesday have to get other names first. The axes must agree in every point; the example shows how to bring them together.
-- Also called: merge, concatenate, append, combine
+- Use it when: Spectra of several days, instruments or kinds of file must go into one model. A model that has seen the differences between days copes better with a new day. Where a file has several reference values, they are matched by name, with a gap where another file lacks one.
+- Not when: The days or instruments differ and you only join them: this corrects nothing. Look with kernelTwoSampleTest, correct with a transfer, and test by leaving out a whole day. Batches with one name in two files become one batch, so "batch 1" of Monday and of Tuesday have to get other names first. Files with one reference value each must have the same one, name and unit. The axes must agree in every point; the example shows how to bring them together.
+- Also called: merge, concatenate, append, combine, several responses
 - Needs: files
 - Compare with: SpectralData, XAxisInterpolator, kernelTwoSampleTest, withReferences
-- Evidence: samples_patworks.json#stacking; check_io.mjs[stack: another axis is AXIS_MISMATCH] what is refused
+- Evidence: samples_patworks.json#stacking; check_io.mjs[stack: another axis is AXIS_MISMATCH] what is refused; check_responses.mjs[Its rows averaged, stacked and written] several responses
 
 | Option | What it does | Unit | Default | Start with |
 | --- | --- | --- | --- | --- |

@@ -3,13 +3,13 @@
 // file with the first call of one of them. No DOM.
 //
 // Port (first cut) of patworks.io.exportModel and patworks.io.exportBundle for
-// a fitted pls(), pcr() or mlr() pipeline. The source is generated in the
+// a fitted pls() (of one response or several), pcr() or mlr() pipeline. The source is generated in the
 // extras module (patworks_core::export_model) from the fitted numbers alone:
 // no name, unit or label of the data reaches it. Nothing is written or
 // sent: both functions return texts.
 
 /** The two functions, made with what they take from patworks.js, which is the caller. */
-export function functions({ Dataset, FittedPipeline, PatworksError, Pipeline, checkConfidence, emStages, emWarnings, engine, exportRows, matrixInput, modelInput, onlyOptions, rowsMark, sameAxis, shown, stable, startsWithImputer, withExtrasModel }) {
+export function functions({ Dataset, FittedPipeline, PatworksError, Pipeline, checkConfidence, emStages, emWarnings, engine, exportRows, matrixInput, modelInput, onlyOptions, rowsMark, sameAxis, severalPart, shown, stable, startsWithImputer, withExtrasModel }) {
   /** PATworks' names of the steps that can be exported, by op in lower case. */
   const EXPORT_CLASSES = Object.fromEntries(
     [
@@ -87,6 +87,10 @@ export function functions({ Dataset, FittedPipeline, PatworksError, Pipeline, ch
     });
   }
 
+  /** Whether `fitted` is a pipeline of several responses (responses.js), and how many outputs its program has: one for each, in their order. */
+  const isSeveral = (fitted) => Boolean(severalPart.now?.isFitted(fitted));
+  const outputsOf = (fitted) => (isSeveral(fitted) ? fitted.responseNames.length : 1);
+
   /**
    * exportPlan, requireDisclosure and exportEMCheck: the numbers of the fitted
    * preprocessing, or the refusal. Read when the export is called.
@@ -95,7 +99,7 @@ export function functions({ Dataset, FittedPipeline, PatworksError, Pipeline, ch
     if (fitted instanceof Pipeline || (fitted && typeof fitted === "object" && Array.isArray(fitted.steps) && typeof fitted.fit === "function" && typeof fitted.predict !== "function")) {
       throw exportFail("UnfittedExport", "Fit the model before exporting it.");
     }
-    if (!(fitted instanceof FittedPipeline)) {
+    if (!(fitted instanceof FittedPipeline || isSeveral(fitted))) {
       const last = Array.isArray(fitted?.steps) ? fitted.steps[fitted.steps.length - 1] : null;
       if (last?.op === "LSSVM" && last.kernel !== "linear" && !allowTrainingData) {
         throw exportFail(
@@ -143,11 +147,12 @@ export function functions({ Dataset, FittedPipeline, PatworksError, Pipeline, ch
   /** The calibration rows of a bare model fitted with missingX: "em", their gaps imputed; it has no step, so they are its input too. */
   const completedRows = ({ calibration }) => ({ raw: calibration.X, X: calibration.X, rows: calibration.rows });
 
-  /** Whether NaN stands in `dataset` exactly where the fit of a bare model with missingX: "em" imputed. */
+  /** Whether NaN stands in `dataset`, the rows of the model in its order, exactly where the fit of a bare model with missingX: "em" imputed. */
   function sameGaps(fitted, dataset) {
     const entries = fitted.imputation?.missingEntries ?? [];
     if (!entries.length || dataset.rows !== fitted.calibration.rows) return false;
-    const gaps = new Set(entries.map(({ row, column }) => row * dataset.cols + column));
+    const rows = new Map(fitted.calibration.ids.map((id, i) => [id, i])); // (`row` counts those that missingY: "omit" left out)
+    const gaps = new Set(entries.map(({ id, column }) => rows.get(id) * dataset.cols + column));
     return dataset.X.every((v, i) => Number.isNaN(v) === gaps.has(i));
   }
 
@@ -155,6 +160,8 @@ export function functions({ Dataset, FittedPipeline, PatworksError, Pipeline, ch
   function exportCalibration(fitted, calibration) {
     if (fitted.modelType === "mlr") throw exportFail("ExportDomain", "Domain checks require terminal PLS or PCR.");
     if (!sameAxis(calibration.axis, fitted.axis)) throw new PatworksError("AXIS_MISMATCH", "The calibration rows are not on the model's axis.");
+    const left = fitted.numOmittedRows;
+    if (left && calibration.rows !== fitted.calibration.rows) throw exportFail("ExportCalibration", `The model left out ${left} of the ${fitted.trainIds.length} rows it was fitted on, for want of a reference value (fitted.omittedIds), and its limits come from the others: give those alone as calibration, data.whereReferences().`);
     let gaps = false;
     for (const v of calibration.X) {
       if (v === Infinity || v === -Infinity) throw exportFail("ExportCalibration", "The calibration rows must not contain Inf.");
@@ -197,7 +204,8 @@ export function functions({ Dataset, FittedPipeline, PatworksError, Pipeline, ch
       language: "Python",
       operation: "predict",
       numFeaturesIn: fitted.axis.length,
-      numOutputs: 1,
+      numOutputs: outputsOf(fitted),
+      ...(isSeveral(fitted) ? { responseNames: fitted.responseNames.slice() } : {}), // (here alone: the source and the manifest hold no name)
       sourceVersion: engine.version(),
       svm: null,
       domain: domain && Object.fromEntries(Object.entries(domain).map(([key, value]) => [key[0].toLowerCase() + key.slice(1), value])),
@@ -210,6 +218,13 @@ export function functions({ Dataset, FittedPipeline, PatworksError, Pipeline, ch
   /** How closely (absolute and relative) the exported arithmetic has to follow the engine on the calibration rows, whatever tolerance verify.py is given. */
   const EXPORT_TOLERANCE = 1e-10;
 
+  /** `use` the model of `fitted` as the extras module has it: one of several responses is there already. */
+  function withModel(fitted, use) {
+    if (!isSeveral(fitted)) return withExtrasModel(fitted, use);
+    if (!fitted.model) throw new PatworksError("STALE_HANDLE", "This fitted pipeline was disposed.");
+    return use(fitted.model);
+  }
+
   /**
    * Build the program in the extras module, check that it computes what the
    * engine computes on the calibration rows (the whole program, from the
@@ -217,7 +232,7 @@ export function functions({ Dataset, FittedPipeline, PatworksError, Pipeline, ch
    * free it.
    */
   function withExportProgram(fitted, stages, calibration, own, limits, probes, use) {
-    return withExtrasModel(fitted, (model) => {
+    return withModel(fitted, (model) => {
       let program;
       try {
         program = model.exportProgram(stages, fitted.axis.length);
@@ -268,6 +283,9 @@ export function functions({ Dataset, FittedPipeline, PatworksError, Pipeline, ch
    * (NONCONVERGED_EM) unless allowNonconvergedEM is true; report.em says how it
    * went. Its `calibration` rows keep their NaN exactly where the fit imputed.
    *
+   * A pls() of several responses gives predict() a number for each, in the
+   * order of report.responseNames; neither the source nor a bundle names them.
+   *
    * The source holds every fitted parameter as plain numbers. These can
    * reveal the mean and spread of the calibration spectra: share it only with
    * recipients allowed to see them.
@@ -305,6 +323,7 @@ export function functions({ Dataset, FittedPipeline, PatworksError, Pipeline, ch
   /** exportBundle's instructions(): fixed text and numbers only. */
   function exportReadme(manifest) {
     const inputs = manifest.MissingInputs ? "inputs (finite, or NaN for a missing channel, which the fitted imputer fills)" : "finite inputs";
+    const outputs = manifest.NumOutputs === 1 ? "1 output" : `${manifest.NumOutputs} outputs`;
     const note = manifest.Domain
       ? `Call Calibration.assess with the same raw input for the output and domain flags. Review high T2 or leverage for extrapolation and high Q for an unusual residual. Q uses the final estimator input after preprocessing and selection. ${EXPORT_LIMIT_NOTES[manifest.Domain.LimitMethod]} Accepted TSV rows append the diagnostic columns named in manifest.json.`
       : "This export has no domain limits. Export with calibration to enable assess on latent models.";
@@ -323,7 +342,8 @@ export function functions({ Dataset, FittedPipeline, PatworksError, Pipeline, ch
       "",
       "## Use the model",
       "",
-      `Call Calibration.predict with ${manifest.NumFeaturesIn} ${inputs} for ${manifest.NumOutputs} output.`,
+      `Call Calibration.predict with ${manifest.NumFeaturesIn} ${inputs} for ${outputs}.`,
+      ...(manifest.NumOutputs === 1 ? [] : ["The outputs are in the order of the responses of the model, which this folder does not name: ask the sender for it."]),
       "See verify.py for a complete calling example. Preserve the fitted channel units.",
       "This positional model cannot check channel identity. Verify order and units upstream against Axis and AxisUnit in manifest.json.",
       note,
@@ -410,6 +430,7 @@ export function functions({ Dataset, FittedPipeline, PatworksError, Pipeline, ch
     }
     const { values } = await fitted.predict(probeSet);
     if (values.some((v) => !Number.isFinite(v))) throw exportFail("ExportProbes", "Verification requires one finite result per row and output.");
+    const q = outputsOf(fitted);
     return withExportProgram(fitted, stages, rows, own, limits, probeInput, (program) => {
       // What verify.py will do, run here with the exported arithmetic before anything is returned.
       const refuse = (i, what, got, expected) => {
@@ -417,21 +438,21 @@ export function functions({ Dataset, FittedPipeline, PatworksError, Pipeline, ch
       };
       const near = (got, expected) => Math.abs(got - expected) <= absTol + relTol * Math.abs(expected);
       const assessed = rows ? program.assess(input.X) : null;
-      const own = assessed ? values.map((_, i) => assessed[4 * i]) : program.run(input.X);
-      values.forEach((expected, i) => {
-        if (!near(own[i], expected)) refuse(i, "the prediction of", own[i], expected);
-        if (!assessed) return;
+      const own = assessed ? values.map((_, k) => assessed[(q + 3) * Math.floor(k / q) + (k % q)]) : program.run(input.X);
+      for (let i = 0; i < input.rows; i++) {
+        for (let k = i * q; k < (i + 1) * q; k++) if (!near(own[k], values[k])) refuse(i, q === 1 ? "the prediction of" : `response ${k % q} (0-based) of`, own[k], values[k]);
+        if (!assessed) continue;
         const wanted = program.reference.subarray(10 * i, 10 * i + 10);
         for (let k = 0; k < 3; k++) {
-          const got = assessed[4 * i + 1 + k];
+          const got = assessed[(q + 3) * i + q + k];
           if (!near(got, wanted[k])) refuse(i, `the ${EXPORT_DOMAIN_COLUMNS[k]} of`, got, wanted[k]);
           if (Number(got > wanted[3 + k]) !== wanted[6 + k]) refuse(i, `the ${EXPORT_DOMAIN_COLUMNS[k]} flag of`, Number(got > wanted[3 + k]), wanted[6 + k]);
         }
-      });
+      }
       const report = exportReport(program, fitted, "Calibration.py");
       const domain = JSON.parse(program.domain);
       const reference = program.reference;
-      const expected = Array.from(values, (v, i) => [v, ...(domain ? reference.subarray(i * 10, (i + 1) * 10) : [])]);
+      const expected = Array.from({ length: input.rows }, (_, i) => [...values.subarray(i * q, (i + 1) * q), ...(domain ? reference.subarray(i * 10, (i + 1) * 10) : [])]);
       const files = {
         "Calibration.py": program.python(),
         "verify.py": program.verifier(input.rows, absTol, relTol),
@@ -445,7 +466,7 @@ export function functions({ Dataset, FittedPipeline, PatworksError, Pipeline, ch
       const manifest = {
         Operation: "predict",
         NumFeaturesIn: p,
-        NumOutputs: 1,
+        NumOutputs: q,
         SourceVersion: engine.version(),
         SVM: null,
         Domain: domain,

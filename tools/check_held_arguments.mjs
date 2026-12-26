@@ -126,6 +126,18 @@ await held("crossValidate", "crossValidate() of plsda()", () => [pw.pipeline(pw.
 await held("crossValidate", "crossValidate() of knn()", () => [pw.pipeline(pw.snv(), pw.knn({ neighbors: 3 })), study(), { foldIds: folds() }], pw.crossValidate);
 await held("crossValidate", "crossValidate() of cls()", () => [pw.pipeline(pw.cls({ algorithm: "ls" })), study(), { foldIds: folds() }], pw.crossValidate);
 await held("crossValidate", "crossValidate() with splits", () => [pls(2), study(), { splits: [{ trainIndices: rest(4, 0), testIndices: every(4, 0) }, { trainIndices: rest(4, 1), testIndices: every(4, 1) }] }], pw.crossValidate);
+/** `scans` with two responses, and rows without one of them. */
+const twoResponses = (scans = study()) => {
+  const { y, responseName, responseUnit, ...others } = scans;
+  return new scans.constructor({ ...others, Y: Float64Array.from(y).reduce((Y, v, i) => Y.fill(i === 7 ? NaN : v, 2 * i, 2 * i + 1).fill(i === 9 ? NaN : v ** 2 + i / 10, 2 * i + 1), new Float64Array(2 * y.length)), responseNames: ["y", "z"], responseUnits: ["%", "g"] });
+};
+/** The mean absolute error of all responses together. */
+const ofAll = (truth, predicted, w) => truth.reduce((sum, row, i) => sum + w[i] * row.reduce((t, v, j) => t + Math.abs(v - predicted[i][j]), 0), 0);
+const omitting = (from = pw) => from.pipeline(from.msc(), from.pls({ components: 2, missingY: "omit" }));
+await held("crossValidate", "crossValidate() of several responses", () => [omitting(), twoResponses(), { foldIds: folds(), scoring: ofAll, weights: weights() }], pw.crossValidate);
+await held("crossValidate", "crossValidate() of several responses with splits", () => [omitting(), twoResponses(), { splits: [{ trainIndices: rest(4, 0), testIndices: every(4, 0) }, { trainIndices: rest(4, 1), testIndices: every(4, 1) }] }], pw.crossValidate);
+await held("crossValidate", "crossValidate() of rows without a reference", () => [omitting(), twoResponses().response("z"), { foldIds: folds() }], pw.crossValidate);
+await held([], "fit() of several responses", () => [omitting(), twoResponses()], async (template, scans) => (await template.fit(scans)).predict(probe));
 const factory = ({ k, step }) => pls(k, ...(step ? [pw[step]()] : []));
 await held("searchGrid", "gridSearch()", () => [factory, [{ k: 1 }, { k: 2, step: "snv" }], study(), { foldIds: folds(), scoring: worst, direction: "minimize", weights: weights() }], pw.gridSearch, { probe });
 await held(["randomSearch", "searchGrid"], "randomSearch()", () => [factory, { k: [1, 2, 3], step: [null, "snv"] }, study(), { numCandidates: 3, seed: 5, foldIds: folds() }], pw.randomSearch, { probe });
@@ -233,6 +245,10 @@ console.log("\nThe first call, which loads the file of the function\n");
     model.coefficients.cols = 2;
     change(args);
   });
+  // responses.js
+  await first("crossValidate() of several responses", (fresh) => [omitting(fresh), twoResponses(scans(fresh)), { foldIds: folds() }], (fresh) => fresh.crossValidate);
+  await first("crossValidate() with splits", (fresh) => [fresh.pipeline(fresh.pls({ components: 2 })), scans(fresh), { splits: [{ trainIndices: rest(4, 0), testIndices: every(4, 0) }, { trainIndices: rest(4, 1), testIndices: every(4, 1) }] }], (fresh) => fresh.crossValidate);
+  await first("fit() of several responses", (fresh) => [omitting(fresh), twoResponses(scans(fresh))], () => async (template, given) => (await template.fit(given)).predict(scans(pw)));
   const fitted = (fresh) => fresh.pipeline(fresh.pls({ components: 2 })).fit(scans(fresh));
   await first("challengeModel()", async (fresh) => [await fitted(fresh), scans(fresh), "noise", [0, 0.01], { limit: 1, seed: 3, y: Float64Array.from(source.y), calibration: scans(fresh) }], (fresh) => fresh.challengeModel);
   await first("compareChallenges()", async () => [...structuredClone(await Promise.all([plain, model].map((one) => pw.challengeModel(one, study(), "offset", [0, 0.01], { limit: 1 })))), { names: ["PLS", "SNV + PLS"] }], (fresh) => fresh.compareChallenges);
@@ -262,11 +278,17 @@ console.log("\nThe first call, which loads the file of the function\n");
     });
     await first(`exportBundle()${what}`, async (fresh) => [await exported(fresh), scans(fresh).take(every(4, 1)), { modelID: "a", ...more(fresh) }], (fresh) => fresh.exportBundle, refit);
   }
+  const together = (fresh) => omitting(fresh).fit((fitOn = twoResponses(scans(fresh))));
+  await first("exportBundle() of several responses", async (fresh) => [await together(fresh), scans(fresh).take(every(4, 1)), { calibration: fitOn.whereReferences() }], (fresh) => fresh.exportBundle, (args) => {
+    Object.assign(args[0], { responseNames: ["changed", "too"] });
+    refit(args);
+  });
   // studies.js
   const wave = source.y.map((v, i) => v + Math.sin(i));
   await first("screenPLS()", (fresh) => [{ scatter: [null, fresh.snv()] }, [1, 2], scans(fresh), { foldIds: folds() }], (fresh) => fresh.screenPLS);
   await first("screenPLSDA()", (fresh) => [{ scatter: [null, fresh.snv()] }, [1, 2], scans(fresh), { foldIds: folds() }], (fresh) => fresh.screenPLSDA);
   await first("selectionStability()", (fresh) => [(train) => [train.rows % 7, Math.round(Math.abs(train.y[0])) % 5], scans(fresh), { numResamples: 5 }], (fresh) => fresh.selectionStability);
+  await first("permutationTest()", (fresh) => [fresh.pipeline(fresh.snv(), fresh.pls({ components: 2 })), scans(fresh), { numPermutations: 5, cv: { foldIds: folds() }, returnPermutations: true }], (fresh) => fresh.permutationTest);
   await first("sampleParameters()", () => [{ gamma: { type: "uniform", lower: 1, upper: 3 }, kernel: { type: "categorical", values: ["a", "b"] } }, { numCandidates: 5, seed: 3 }], (fresh) => fresh.sampleParameters);
   await first("nextReferenceSample()", (fresh) => [scans(fresh).take(every(4, 0)), source.y.filter((_, i) => i % 4 === 0), scans(fresh).take(rest(4, 0)), source.y.filter((_, i) => i % 4), { method: "igs" }], (fresh) => fresh.nextReferenceSample);
   await first("selectAssayBatch()", (fresh) => [scans(fresh).take(every(4, 0)), scans(fresh).take(rest(4, 0)), rest(4, 0).map((i) => `p${i}`), { batchSize: 3 }], (fresh) => fresh.selectAssayBatch);

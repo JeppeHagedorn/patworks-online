@@ -192,6 +192,11 @@ jobs:
       # wave 10: one contract for steps and models
       - name: Every step before every model on every route, against the manual refit and the recorded behaviour
         run: node tools/check_contract.mjs
+      # wave 12: several responses. This one was written before the first change for them
+      - name: Results of datasets with one response, bit for bit and word for word as before a dataset could have several
+        run: node tools/check_one_response.mjs
+      - name: Datasets with several responses, given to every function of the module; none goes on with the first in silence
+        run: node tools/check_responses.mjs
       # wave 12: the families of methods in the engine's third module (docs/ADDING_A_FAMILY.md), each under its line
       - name: What a family registers works on every route, tried with one made for this check
         run: node tools/check_families.mjs

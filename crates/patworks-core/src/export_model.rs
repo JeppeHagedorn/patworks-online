@@ -27,6 +27,7 @@ use crate::lstsq::Qr;
 use crate::matrix::Mat;
 use crate::outliers::{check_confidence, linear_percentile, HotellingT2, Latent, QResiduals};
 use crate::pls::Pls;
+use crate::pls2::Pls2;
 use crate::preprocess::portable::{invalid, Stage};
 use crate::snv::constant_to_rounding;
 use crate::svd::svd_econ;
@@ -35,6 +36,8 @@ use crate::svd::svd_econ;
 #[derive(Clone, Copy)]
 pub enum Final<'a> {
     Pls(&'a Pls),
+    /// Several responses, one output for each in their order.
+    Pls2(&'a Pls2),
     Pcr(&'a crate::pcr::Pcr),
     Mlr(&'a crate::mlr::Mlr),
 }
@@ -46,17 +49,31 @@ pub fn model_stages(model: Final) -> Result<[Stage; 2]> {
             m.x_mean.clone(),
             m.x_std.clone(),
             Stage::Linear {
-                bias: m.y_mean,
-                gain: m.y_std,
+                bias: vec![m.y_mean],
+                gain: vec![m.y_std],
                 coef: m.component_coefficients.row(m.num_components - 1).to_vec(),
             },
         ),
+        Final::Pls2(m) => {
+            let coefficients = &m.component_coefficients[m.num_components - 1];
+            (
+                m.x_mean.clone(),
+                m.x_std.clone(),
+                Stage::Linear {
+                    bias: m.y_mean.clone(),
+                    gain: m.y_std.clone(),
+                    coef: (0..coefficients.cols)
+                        .flat_map(|k| coefficients.column(k))
+                        .collect(),
+                },
+            )
+        }
         Final::Pcr(m) => (
             m.x_mean.clone(),
             vec![1.0; m.x_mean.len()],
             Stage::Linear {
-                bias: m.y_mean,
-                gain: 1.0,
+                bias: vec![m.y_mean],
+                gain: vec![1.0],
                 coef: m.coef.clone(),
             },
         ),
@@ -64,8 +81,8 @@ pub fn model_stages(model: Final) -> Result<[Stage; 2]> {
             m.x_mean.clone(),
             vec![1.0; m.x_mean.len()],
             Stage::Linear {
-                bias: m.y_mean,
-                gain: 1.0,
+                bias: vec![m.y_mean],
+                gain: vec![1.0],
                 coef: m.coef.clone(),
             },
         ),
@@ -189,7 +206,7 @@ impl Domain {
     ) -> Result<(Domain, Vec<[f64; 10]>)> {
         check_confidence(confidence)?;
         let (stored, definition) = match model {
-            Latent::Pls(m) => (&m.x_scores, "Native PLS raw score squares divided by fitted training-score variances (N-1 divisor, as HotellingT2), at the model origin."),
+            Latent::Pls(Pls { x_scores, .. }) | Latent::Pls2(Pls2 { x_scores, .. }) => (x_scores, "Native PLS raw score squares divided by fitted training-score variances (N-1 divisor, as HotellingT2), at the model origin."),
             Latent::Pcr(m) if m.options.fit_intercept => (&m.x_scores, "Fitted PCA score sample eigenvalues about the fitted predictor origin."),
             Latent::Pcr(m) => (&m.x_scores, "Quadratic zero-origin score distance using fitted uncentered singular-value second moments /(n-1); not centered-covariance Hotelling inference."),
             _ => return Err(Error::new("patworks:io:ExportDomain", "Domain checks require terminal PLS or PCR.")),
@@ -582,9 +599,11 @@ fn apply_one(stage: &Stage, x: &[f64], noise: &mut Option<Noise>) -> Option<Vec<
             }
             x.iter().map(|v| (v - offset) / slope).collect()
         }
-        Stage::Linear { bias, gain, coef } => {
-            vec![total(x.iter().zip(coef).map(|(v, c)| v * c), noise) * gain + bias]
-        }
+        Stage::Linear { bias, gain, coef } => coef
+            .chunks(p)
+            .zip(gain.iter().zip(bias))
+            .map(|(coef, (g, b))| total(x.iter().zip(coef).map(|(v, c)| v * c), noise) * g + b)
+            .collect(),
     };
     if let Some(noise) = noise {
         out.iter_mut().for_each(|v| *v += noise.one(*v));
@@ -601,7 +620,7 @@ fn apply(stages: &[Stage], x: Vec<f64>, noise: &mut Option<Noise>) -> Option<Vec
 
 impl Program {
     pub fn new(width: usize, stages: Vec<Stage>) -> Result<Program> {
-        // The widths have to chain from the raw row to the one output.
+        // The widths have to chain from the raw row to the outputs.
         let mut p = width;
         let count = stages.len();
         for (k, stage) in stages.iter().enumerate() {
@@ -623,7 +642,12 @@ impl Program {
                         && (edges.is_empty() || p >= w)
                 }
                 Stage::Scatter { weights, basis } => weights.len() == p && basis.len() == 4 * p,
-                Stage::Linear { coef, .. } => coef.len() == p && k + 1 == count,
+                Stage::Linear { bias, gain, coef } => {
+                    !bias.is_empty()
+                        && gain.len() == bias.len()
+                        && coef.len() == bias.len() * p
+                        && k + 1 == count
+                }
             };
             if !fits || p == 0 {
                 return Err(invalid(&format!("Stage {} does not fit its input.", k + 1)));
@@ -646,14 +670,23 @@ impl Program {
         matches!(self.stages.first(), Some(Stage::Impute(_)))
     }
 
-    /// The exported program's own arithmetic on one row; `None` where it
-    /// refuses the row.
-    pub fn run(&self, row: &[f64]) -> Option<f64> {
-        Some(apply(&self.stages, self.accepted(row)?, &mut None)?[0])
+    /// How many outputs a row has: one for each response.
+    pub fn outputs(&self) -> usize {
+        match self.stages.last() {
+            Some(Stage::Linear { bias, .. }) => bias.len(),
+            _ => 0,
+        }
     }
 
-    /// The exported `assess`: the output, T², Q and leverage of one row.
-    pub fn assess(&self, row: &[f64], d: &Domain) -> Option<[f64; 4]> {
+    /// The exported program's own arithmetic on one row: its outputs; `None`
+    /// where it refuses the row.
+    pub fn run(&self, row: &[f64]) -> Option<Vec<f64>> {
+        apply(&self.stages, self.accepted(row)?, &mut None)
+    }
+
+    /// The exported `assess`: the outputs of one row, and its T², Q and
+    /// leverage.
+    pub fn assess(&self, row: &[f64], d: &Domain) -> Option<(Vec<f64>, [f64; 3])> {
         let (prefix, model) = self.stages.split_at(self.stages.len() - 2);
         let x = apply(prefix, self.accepted(row)?, &mut None)?;
         let (p, a) = (x.len(), d.components);
@@ -686,8 +719,12 @@ impl Program {
                 let centred = scores.iter().zip(&d.center).map(|(t, c)| t - c);
                 square(sum(centred.zip(map).map(|(t, w)| t * w)))
             }));
-        let out = [apply(model, x, &mut None)?[0], t2, q, h];
-        out.iter().all(|v| v.is_finite()).then_some(out)
+        let metrics = [t2, q, h];
+        let out = apply(model, x, &mut None)?;
+        metrics
+            .iter()
+            .all(|v| v.is_finite())
+            .then_some((out, metrics))
     }
 
     fn accepted(&self, row: &[f64]) -> Option<Vec<f64>> {
@@ -699,7 +736,8 @@ impl Program {
     /// Refuse a program that does not compute what the engine computes.
     ///
     /// `raw` holds the calibration rows unprocessed, `input` what the engine
-    /// makes of them as model input, and `engine` its predictions. The whole
+    /// makes of them as model input, and `engine` its predictions, those of
+    /// several responses row by row. The whole
     /// program runs on every row, `assess` included when there are limits.
     /// Every value has to agree within `abs_tol + rel_tol * largest`,
     /// `largest` being the largest value of its kind: the engine's own
@@ -722,18 +760,25 @@ impl Program {
         rel_tol: f64,
     ) -> Result<()> {
         let (_, model) = self.stages.split_at(self.stages.len() - 2);
-        let [Stage::Scale { .. }, Stage::Linear { coef, .. }] = model else {
+        let [Stage::Scale { .. }, Stage::Linear { bias, coef, .. }] = model else {
             return Err(invalid("The last two stages must be the model's."));
         };
-        let rows = engine.len();
+        let outputs = bias.len();
+        let rows = engine.len() / outputs;
         if rows == 0
+            || engine.len() != rows * outputs
             || (raw.rows, raw.cols) != (rows, self.width)
-            || (input.rows, input.cols) != (rows, coef.len())
+            || (input.rows, input.cols) != (rows, coef.len() / outputs)
             || domain.is_some_and(|d| d.calibration.len() != rows)
         {
             return Err(invalid("The calibration rows do not fit the model."));
         }
-        let tolerance = (abs_tol + rel_tol * largest(engine.iter().copied())) / 4.0;
+        let tolerances: Vec<f64> = (0..outputs)
+            .map(|k| {
+                let own = engine.iter().skip(k).step_by(outputs);
+                (abs_tol + rel_tol * largest(own.copied())) / 4.0
+            })
+            .collect();
         let metric = |k: usize| {
             domain.map_or(0.0, |d| {
                 abs_tol + rel_tol * largest(d.calibration.iter().map(|m| m[k]))
@@ -743,28 +788,41 @@ impl Program {
         // At least 64 trials, so that the largest is near the extreme.
         let trials = 64usize.div_ceil(rows);
         let mut noise = Some(Noise(0x9e37_79b9_7f4a_7c15));
-        for (i, &expected) in engine.iter().enumerate() {
-            let (output, metrics) = match domain {
+        for (i, expected) in engine.chunks(outputs).enumerate() {
+            let refused = || vec![f64::NAN; outputs];
+            let (own, metrics) = match domain {
                 Some(d) => match self.assess(raw.row(i), d) {
-                    Some([y, t2, q, h]) => (y, Some(([t2, q, h], d.calibration[i]))),
-                    None => (f64::NAN, None),
+                    Some((own, metrics)) => (own, Some((metrics, d.calibration[i]))),
+                    None => (refused(), None),
                 },
-                None => (self.run(raw.row(i)).unwrap_or(f64::NAN), None),
+                None => (self.run(raw.row(i)).unwrap_or_else(refused), None),
             };
-            let mut rounding = 0.0f64;
+            let mut roundings = vec![0.0f64; outputs];
             for _ in 0..trials {
                 let moved = apply(&self.stages, raw.row(i).to_vec(), &mut noise);
-                rounding = rounding.max(moved.map_or(f64::INFINITY, |v| (v[0] - output).abs()));
+                for (k, rounding) in roundings.iter_mut().enumerate() {
+                    let by = |v: &Vec<f64>| (v[k] - own[k]).abs();
+                    *rounding = rounding.max(moved.as_ref().map_or(f64::INFINITY, by));
+                }
             }
-            let error = (output - expected).abs();
-            if error.is_nan() || error > tolerance || rounding.is_nan() || rounding > tolerance {
-                return Err(Error::new(
-                    "patworks:io:UnsupportedExport",
-                    format!(
-                        "The model is too ill-conditioned to export: on calibration row {i} (0-based) the exported arithmetic gives {output} and the engine {expected}, and rounding alone can move such a prediction by about {rounding:.1e} (at most {tolerance:.1e} is accepted). {} Nothing was exported.",
-                        self.cause(raw.row(i), input.row(i), tolerance)
-                    ),
-                ));
+            for (k, (&output, &expected)) in own.iter().zip(expected).enumerate() {
+                let (rounding, tolerance) = (roundings[k], tolerances[k]);
+                let error = (output - expected).abs();
+                if error.is_nan() || error > tolerance || rounding.is_nan() || rounding > tolerance
+                {
+                    let which = if outputs == 1 {
+                        String::new()
+                    } else {
+                        format!(" and response {k} (0-based)")
+                    };
+                    return Err(Error::new(
+                        "patworks:io:UnsupportedExport",
+                        format!(
+                            "The model is too ill-conditioned to export: on calibration row {i} (0-based){which} the exported arithmetic gives {output} and the engine {expected}, and rounding alone can move such a prediction by about {rounding:.1e} (at most {tolerance:.1e} is accepted). {} Nothing was exported.",
+                            self.cause(raw.row(i), input.row(i), k, tolerance)
+                        ),
+                    ));
+                }
             }
             if let Some((own, engine)) = metrics {
                 for k in 0..3 {
@@ -783,9 +841,9 @@ impl Program {
         Ok(())
     }
 
-    /// Where the rounding that [`Program::check`] refused comes from, and
-    /// what to do about it.
-    fn cause(&self, raw: &[f64], input: &[f64], tolerance: f64) -> String {
+    /// Where the rounding that [`Program::check`] refused in the output
+    /// `which` comes from, and what to do about it.
+    fn cause(&self, raw: &[f64], input: &[f64], which: usize, tolerance: f64) -> String {
         // A divisor that is itself rounding: the program against itself with
         // noise, up to each scaling.
         let count = self.stages.len();
@@ -842,6 +900,8 @@ impl Program {
         else {
             return String::new();
         };
+        let gain = gain[which];
+        let coef = &coef[which * input.len()..(which + 1) * input.len()];
         let carried = input
             .iter()
             .zip(center)
@@ -934,9 +994,11 @@ impl Program {
                     format!("    x = _scatter(x, {tag}_A, {tag}_B, {tag}_C)\n")
                 }
                 Stage::Linear { bias, gain, coef } => {
-                    constant("COEF", format!("[\n    {},\n]", list(coef)));
-                    constant("GAIN", list(&[*gain]));
-                    constant("BIAS", list(&[*bias]));
+                    let each: Vec<String> =
+                        coef.chunks(coef.len() / bias.len()).map(list).collect();
+                    constant("COEF", format!("[\n    {},\n]", each.join(",\n    ")));
+                    constant("GAIN", list(gain));
+                    constant("BIAS", list(bias));
                     format!(
                         "    x = _checked([math.fsum(v*w for v,w in zip(x,col))*g+b\n                  for col,g,b in zip({tag}_COEF,{tag}_GAIN,{tag}_BIAS)])\n"
                     )
@@ -1004,11 +1066,12 @@ fn whole_list(values: &[usize]) -> String {
 /// The error text of every nonfinite refusal of the generated source.
 pub const NONFINITE: &str = "Nonfinite input or intermediate result";
 
-/// A bundle's `verify.py` (PATworks `bundleVerifier`): `reference_rows`
-/// check rows, the refusal rows when the model accepts gaps, the limit rule
+/// A bundle's `verify.py` (PATworks `bundleVerifier`) for a model of
+/// `outputs` responses: `reference_rows` check rows, the refusal rows when the model accepts gaps, the limit rule
 /// of `domain`, and the tolerances, which live here and not in the manifest.
 pub fn verifier(
     width: usize,
+    outputs: usize,
     domain: Option<&Domain>,
     gaps: bool,
     reference_rows: usize,
@@ -1026,7 +1089,7 @@ pub fn verifier(
     }
     let mut others = "lambda: model.predict_many([row])".to_string();
     let mut extra = "";
-    let mut outputs = 1;
+    let mut outputs = outputs;
     let mut checks = String::new();
     if let Some(d) = domain {
         // The source must carry the limit rule it was exported with.

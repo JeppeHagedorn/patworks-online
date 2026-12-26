@@ -6,8 +6,8 @@
 // accepts, what it refuses and in which order it checks the columns.
 //
 // What it adds to fromCSV (csv.js): nothing is guessed but the spectrum
-// columns. The response is the column named by `response` (none by
-// default), the ids the "SampleID" column (or the one named), and every
+// columns. The response is the column named by `response`, or the columns
+// that it lists (none by default), the ids the "SampleID" column (or the one named), and every
 // other column is kept, per row, as sample information: in `samples` (the
 // table of sample-table.js, with the types csv.js tells) and in the source
 // record of each row (strings, or numbers when the whole column is numeric). Spectrum columns may be anywhere and
@@ -181,13 +181,12 @@ export function tidyTable(rows, delimiter, options = {}, fixedMark = null, boole
   }
   const idColumns = idName === "" ? [] : [idName];
   const responses = options.response === undefined ? [] : columnList(options.response, nameSet, "response");
-  if (responses.length > 1) fail("INVALID_OPTION", `response names ${responses.length} columns; a dataset carries one response: read the table once per response.`);
-  if (!responses.length && options.responseUnit !== undefined && options.responseUnit !== "") {
+  if (!responses.length && [options.responseUnit].flat().some(Boolean)) {
     fail("TABLE_RESPONSES", "responseUnit was given but no response: name the reference column with { response }, or leave responseUnit out for a table of spectra only.");
   }
   const used = [...spectra, ...idColumns, ...responses];
   const usedSet = new Set(used);
-  if (usedSet.size < used.length) fail("TABLE_COLUMNS", "A column cannot be both a spectrum column, the SampleID and the response.");
+  if (usedSet.size < used.length) fail("TABLE_COLUMNS", "A column cannot be both a spectrum column, the SampleID and the response, or be named twice.");
   let metadata;
   if (options.metadata === undefined) metadata = names.filter((name) => !usedSet.has(name));
   else {
@@ -250,7 +249,7 @@ export function tidyTable(rows, delimiter, options = {}, fixedMark = null, boole
   const badResponses = responses.map((name) => [name, notNumeric(name)]).filter(([, bad]) => bad);
   if (badResponses.length) {
     const [name, { line, cell }] = badResponses[0];
-    fail("TABLE_RESPONSES", `The response column must be numeric (line ${line}, column "${name}": "${cell}").`, { columns: badResponses.map(([column]) => column), line });
+    fail("TABLE_RESPONSES", `${responses.length > 1 ? `Response columns must be numeric; not numeric: ${quoted(badResponses.map(([column]) => column))}` : "The response column must be numeric"} (line ${line}, column "${name}": "${cell}").`, { columns: badResponses.map(([column]) => column), line });
   }
 
   const n = body.length;
@@ -261,11 +260,10 @@ export function tidyTable(rows, delimiter, options = {}, fixedMark = null, boole
     for (let k = 0; k < p; k++) X[i * p + k] = cellNumber(cells[spectraAt[k]], mark);
   });
   const axis = spectra.every((name) => numericName.get(name)) ? Float64Array.from(spectra, (name) => valueOf.get(name)) : Float64Array.from({ length: p }, (_, k) => k + 1);
-  const y = new Float64Array(n).fill(NaN);
-  if (responses.length) {
-    const j = position.get(responses[0]);
-    body.forEach(({ cells }, i) => (y[i] = cellNumber(cells[j], mark)));
-  }
+  const q = responses.length;
+  const y = q ? Float64Array.from(body.flatMap(({ cells }) => responses.map((name) => cellNumber(cells[position.get(name)], mark)))) : new Float64Array(n).fill(NaN);
+  // Several responses, or units in a list, are for the Dataset to fit together.
+  const several = q > 1 || (q && Array.isArray(options.responseUnit));
   const lines = body.map(({ line }) => line);
   let ids;
   if (idColumns.length) {
@@ -326,10 +324,9 @@ export function tidyTable(rows, delimiter, options = {}, fixedMark = null, boole
     axis,
     axisName: options.axisName ?? "Variable",
     axisUnit: options.axisUnit ?? "",
-    responseName: responses.length ? responses[0] : "",
-    responseUnit: responses.length ? (options.responseUnit ?? "") : "",
+    ...(several ? { responseNames: responses, responseUnits: options.responseUnit } : { responseName: q ? responses[0] : "", responseUnit: q ? (options.responseUnit ?? "") : "" }),
     X,
-    y,
+    ...(several ? { Y: y } : { y }),
     ids,
     roles,
     groups,
@@ -343,7 +340,8 @@ export function tidyTable(rows, delimiter, options = {}, fixedMark = null, boole
       decimalMark: mark,
       spectraColumns: spectra,
       sampleIdColumn: idName || null,
-      responseColumn: responses[0] ?? null,
+      responseColumn: q > 1 ? null : (responses[0] ?? null),
+      ...(q > 1 ? { responseColumns: responses } : {}),
       roleColumn: roleName,
       groupColumn: groupName,
       sampleColumns,

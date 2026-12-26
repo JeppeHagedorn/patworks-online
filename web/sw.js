@@ -99,6 +99,7 @@ const ASSETS = [
   "model-export.js",
   "studies.js",
   "families.js",
+  "responses.js",
   // ---- envelope
   "envelope.js",
   // ---- robust

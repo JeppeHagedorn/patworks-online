@@ -37,10 +37,11 @@ pub enum Stage {
     /// least-squares operator (slope, offset), then the basis without the
     /// reference (zeros, ones).
     Scatter { weights: Vec<f64>, basis: Vec<f64> },
-    /// One output: `(row . coef) * gain + bias`.
+    /// One output for each value of `bias`: `(row . coef_k) * gain_k +
+    /// bias_k`, the coefficients of one output after those of another.
     Linear {
-        bias: f64,
-        gain: f64,
+        bias: Vec<f64>,
+        gain: Vec<f64>,
         coef: Vec<f64>,
     },
 }
@@ -78,9 +79,7 @@ impl Stage {
             Stage::Impute(fill) => finite(fill),
             Stage::Window { kernel, edges, .. } => finite(kernel) && finite(edges),
             Stage::Scatter { weights, basis } => finite(weights) && finite(basis),
-            Stage::Linear { bias, gain, coef } => {
-                bias.is_finite() && gain.is_finite() && finite(coef)
-            }
+            Stage::Linear { bias, gain, coef } => finite(bias) && finite(gain) && finite(coef),
         };
         if ok {
             Ok(self)
@@ -106,7 +105,9 @@ impl Stage {
                 edges,
             } => (4.0, [whole(indices), kernel.clone(), edges.clone()]),
             Stage::Scatter { weights, basis } => (5.0, [weights.clone(), basis.clone(), vec![]]),
-            Stage::Linear { bias, gain, coef } => (6.0, [vec![*bias, *gain], coef.clone(), vec![]]),
+            Stage::Linear { bias, gain, coef } => {
+                (6.0, [[&bias[..], gain].concat(), coef.clone(), vec![]])
+            }
             Stage::Zero(columns) => (7.0, [whole(columns), vec![], vec![]]),
         };
         out.push(kind);
@@ -163,9 +164,9 @@ pub fn decode(data: &[f64]) -> Result<Vec<Stage>> {
                 weights: a,
                 basis: b,
             },
-            6 if a.len() == 2 => Stage::Linear {
-                bias: a[0],
-                gain: a[1],
+            6 if a.len() >= 2 && a.len().is_multiple_of(2) => Stage::Linear {
+                bias: a[..a.len() / 2].to_vec(),
+                gain: a[a.len() / 2..].to_vec(),
                 coef: b,
             },
             7 => Stage::Zero(whole(a)),
