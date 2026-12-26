@@ -216,6 +216,7 @@ pub mod predictor_envelope;
 // ---- robust
 
 // ---- explain
+pub mod explain;
 
 // ---- impute
 

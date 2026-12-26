@@ -19,6 +19,7 @@
 mod envelope;
 // ---- robust: RobustPCA, RobustPLS
 // ---- explain: partial dependence, accumulated local effects, permutation importance, Shapley values
+mod explain;
 // ---- impute: PCAImputer and column steps
 // ---- svm: SVR, SVMDA, OneClassSVM
 // ---- projection: orthomax, RotatedPCA, RotatedPredictor, SparsePCA, KernelPCA

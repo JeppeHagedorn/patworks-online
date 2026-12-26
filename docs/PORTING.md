@@ -14,7 +14,7 @@ What each status means:
 
 A page view reproduces the question a PATworks plot answers, not its options or its look. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser; rows added in wave 10 were not judged (–). No status claims equality with MATLAB, which has not been run.
 
-Summary: 157 ported, 54 partly ported, 0 in progress, 26 planned, 17 waiting for a real need, 21 excluded, 24 page view, 38 page view in part, 43 no page view yet (of 380).
+Summary: 158 ported, 54 partly ported, 0 in progress, 25 planned, 17 waiting for a real need, 21 excluded, 24 page view, 38 page view in part, 43 no page view yet (of 380).
 
 The 380 rows name 405 of the 410 public functions and classes; the other 5 are old names kept for compatibility, noted at the row of the current name.
 
@@ -385,9 +385,9 @@ The 380 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `mathworksAvailable` | excluded | – | – | asks whether MATLAB's own explainers are installed |
 | `mathworksExplain` | excluded | – | – | calls MATLAB's own `shapley` and `lime` explainers; PATworks' `permutationShapley` is planned |
 | `partialDependence` | planned, wave 12 | – | – | package A10 |
-| `permutationImportance` | planned, wave 12 | – | – | package A10 |
+| `permutationImportance` | ported | – | – | `pw.permutationImportance(model, dataset, { variableGroups, numRepeats, seed, ... })`: every option but Metadata; columns count from 0, and a group may be a range `{ start, end }` on the axis; the reference values are those of the dataset, or `reference`; `onProgress`; the row orders are MATLAB's documented method on the same stream, compared with published output for up to 10 rows only |
 | `permutationShapley` | planned, wave 12 | – | – | package A10 |
-| `plotImportance` | no page view yet | – | – | its numbers, `permutationImportance` and `permutationShapley`, come in wave 12 |
+| `plotImportance` | no page view yet | – | – | the numbers of `pw.permutationImportance()` are there; `permutationShapley` comes in wave 12 |
 | `PredictionGateway` | ported | – | – | `pw.predictionGateway(model, { response, classLabel, predictionType })`: the one output to explain, of any fitted model or a function of a dataset; `response` counts from 0; Metadata is not there, as a dataset carries its axis, groups and columns; discriminantAnalysis() has a class score too, its posterior, where PATworks asks for a function |
 
 ## report

@@ -4801,6 +4801,11 @@ then fits any response exactly. `node tools/check_envelope.mjs`.
 const gateway = await pw.predictionGateway(classifier, { classLabel: "alpha" }); // the one number to explain
 gateway.scoreDefinition;       // what that number is
 await gateway.predict(test);   // { ids, values }
+
+// Which bands does it need? Shuffle each between the samples and score again.
+const bands = [{ start: 1100, end: 1398 }, { start: 1400, end: 1698 }]; // on the axis, or lists of columns from 0
+const needed = await pw.permutationImportance(fitted, test, { variableGroups: bands, numRepeats: 10, onProgress });
+needed.meanImportance;         // per band, how much larger the error gets; standardDeviation over the repeats
 ```
 
 `explain.PredictionGateway` takes every fitted model of this engine (a
@@ -4811,6 +4816,22 @@ them. A score of a class is the one PATworks takes: the signed margin or the
 distance to the centroid of `plsda()`, the reduced distance to the class model
 of `simca()`, the share of the votes of `knn()`. They agree with independent
 calculations in Python to 10⁻¹² on iris and a made-up set.
+
+`explain.permutationImportance` (Breiman 2001; Fisher, Rudin and Dominici
+2019) with all its options but Metadata: groups of variables or every variable
+by itself, blocks of rows, the metrics by name or a function, weights, labels.
+The values of a group change places between the spectra, all together, in the
+same orders for every group; every changed copy goes through the whole model.
+The orders come from `mt19937ar` as MATLAB's documentation describes
+`randperm`; published output confirms that for up to 10 rows, not beyond. On
+beer (SNV and PLS, 20 bands, 5 repeats) orders are equal, and scores and means
+agree to 10⁻¹² with a NumPy calculation written from the definition. `onProgress({
+stage: "permutations", done, total })` is awaited after every changed copy; an
+error thrown in it ends the run. MaxEvaluations refuses a run that asks for
+too many predictions before the first. 40 spectra of 926 wavelengths, SNV and
+PLS, 10 repeats: 20 bands take 0.4 s of a desktop processor (8040
+predictions), every wavelength by itself 13 s (370,440, with maxEvaluations
+raised); three quarters of that is the engine's own arithmetic.
 
 Differences from PATworks: the axis, groups and columns come with the dataset,
 so there is no Metadata; `discriminantAnalysis()` has a score too, its

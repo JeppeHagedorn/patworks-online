@@ -90,6 +90,52 @@ def gateway(root):
     ]
 
 
+def importance(root):
+    """permutationImportance: each case a model, spectra, reference values and options (columns counted from 0 here), and what must come out: a statement that check_explain.mjs knows by its name (`holds`), work, or an error."""
+    test = Source(root, "ExplainPermutationTest.m")
+    boundary = Source(root, "ExplainBoundaryTest.m")
+    callback = Source(root, "ExplainCallbackBoundaryTest.m")
+    determinism = Source(root, "ExplainDeterminismTest.m")
+    classification = Source(root, "ExplainClassificationTest.m")
+    first = {"coef": [[1], [0]], "offset": 0}
+    linear = [[k, float(np.cos(k))] for k in range(1, 9)]
+    groups = test.pin("overlappingGroupsAndUnspecifiedCallbackDirectionAreRejected", "@(X) X(:,1),X,ones(4,1),VariableGroups={[1 2],[2 3]}), ...", "'patworks:explain:Groups'", "@(X) X(:,1),X,ones(4,1),Scoring=@(truth,prediction) mean(truth-prediction)), ...", "'patworks:explain:Direction'")
+    malformed = test.pin("malformedGroupsNamesAndFeaturesAreRejected", "f,X,y,VariableGroups=[1 2]),'patworks:explain:Groups');", 'f,X,y,VariableGroups={1,[2 3]},VariableGroupNames="only one"), ...', 'f,X,y,VariableGroups={1,[2 3]},VariableGroupNames=["peak",""]), ...')
+    flat = {"model": {"coef": [[1], [0], [0]], "offset": 0}, "as": "function", "X": [[1, 1, 1]] * 4, "y": [1] * 4}
+    four = {"model": {"coef": [[1]], "offset": 0}, "as": "function", "X": [[1], [2], [3], [4]], "y": [1, 2, 3, 4]}
+    weights = callback.pin("callbackWeightsUseTheSharedValidationContract", "Direction=\"minimize\",SampleWeights=invalidWeights), ...", "'patworks:metrics:InvalidWeights'")
+    signs = {"model": {"coef": [[-1, 1]], "offset": 0, "classes": ["low", "high"]}, "X": [[-1], [1]]}
+    return [
+        {"name": "a linear model: the squared error of the exchanged values, and nothing for a variable it does not use", "source": test.pin("knownLinearAndNullFeatureHaveHandCalculatedLosses", "X=[(1:8).',cos((1:8).')]; y=2*X(:,1);", "explaintest.PredictionModel([2;0]),X,y,Scoring=\"mse\",NumRepeats=3,Seed=19);", "expected=mean((2*reshape(X(result.RowPermutations,1),8,3)-y).^2,1);", "testCase.verifyEqual(result.Importance(1,:),expected,AbsTol=1e-12);", "testCase.verifyEqual(result.Importance(2,:),zeros(1,3));", "testCase.verifyEqual(result.BaselineScore,0);", "testCase.verifyEqual(result.Work.PredictionRows,8*(1+2*3));"),
+         "model": {"coef": [[2], [0]], "offset": 0}, "X": linear, "y": [2 * row[0] for row in linear], "options": {"scoring": "mse", "numRepeats": 3, "seed": 19}, "holds": "squared error of the first column", "tol": 1e-12, "predictionRows": 8 * (1 + 2 * 3)},
+        {"name": "two equal variables shuffled together: four times one of them", "source": test.pin("duplicatePredictorsMoveJointlyWithinDeclaredGroup", "X=repmat((1:8).',1,2); y=sum(X,2);", "Scoring=\"mse\",NumRepeats=3,Seed=7);", "VariableGroups={[1 2]},Scoring=\"mse\",NumRepeats=3,Seed=7);", "testCase.verifyEqual(grouped.Importance,4*separate.Importance(1,:),AbsTol=1e-12);"),
+         "model": {"coef": [[1], [1]], "offset": 0}, "as": "function", "X": [[k, k] for k in range(1, 9)], "y": [2 * k for k in range(1, 9)], "options": {"scoring": "mse", "numRepeats": 3, "seed": 7}, "grouped": [[0, 1]], "holds": "four times", "tol": 1e-12},
+        {"name": "rows change places within their block", "source": test.pin("rowBlocksConstrainExchangesAndPreserveCallerRNG", "X=[(1:9).',zeros(9,1)]; blocks=repelem((1:3).',3);", "RowBlocks=blocks,NumRepeats=4,Seed=91);", "testCase.verifyEqual(reshape(blocks(result.RowPermutations),9,4),repmat(blocks,1,4));"),
+         "model": first, "as": "function", "X": [[k, 0] for k in range(1, 10)], "y": list(range(1, 10)), "options": {"rowBlocks": [1, 1, 1, 2, 2, 2, 3, 3, 3], "numRepeats": 4, "seed": 91}, "holds": "blocks"},
+        {"name": "a score that is good when high has the sign of a loss", "source": test.pin("largerAndSmallerMetricsHaveTheSameDegradationSign", "X=(1:8).'; y=X;", "Scoring=\"mse\",NumRepeats=2,Seed=4);", "Scoring=@(truth,prediction) -mean((truth-prediction).^2), ...", "Direction=\"maximize\",NumRepeats=2,Seed=4);", "testCase.verifyEqual(score.Importance,loss.Importance,AbsTol=1e-12);", "testCase.verifyGreaterThan(score.MeanImportance,0);"),
+         "model": {"coef": [[1]], "offset": 0}, "as": "function", "X": [[k] for k in range(1, 9)], "y": list(range(1, 9)), "options": {"scoring": "mse", "numRepeats": 2, "seed": 4}, "holds": "same as minus mse", "tol": 1e-12},
+        {"name": "more predictions than allowed: refused before the first", "source": test.pin("budgetRejectsBeforeTheFirstPrediction", "f,ones(5,2),ones(5,1),NumRepeats=3,MaxEvaluations=34), ...", "'patworks:explain:Budget'", "testCase.verifyEqual(readCount(),0);"),
+         "model": first, "as": "function", "X": [[1, 1]] * 5, "y": [1] * 5, "options": {"numRepeats": 3, "maxEvaluations": 34}, "error": "patworks:explain:Budget", "calls": 0},
+        {"name": "one prediction more than allowed", "source": determinism.pin("integerRepeatCountsCannotSaturateThePreflightBudget", "predictor,reshape(1:200,100,2),(1:100).', ...", "NumRepeats=uint8(3),MaxEvaluations=699), ...", "'patworks:explain:Budget'", "testCase.verifyEqual(readCount(),0);"),
+         "model": first, "as": "function", "X": [[k, k + 100] for k in range(1, 101)], "y": list(range(1, 101)), "options": {"numRepeats": 3, "maxEvaluations": 699}, "error": "patworks:explain:Budget", "calls": 0},
+        {"name": "groups that overlap", "source": groups, **flat, "options": {"variableGroups": [[0, 1], [1, 2]]}, "error": "patworks:explain:Groups"},
+        {"name": "a scoring function without a direction", "source": groups, **flat, "scoring": "mean difference", "error": "patworks:explain:Direction"},
+        {"name": "groups that are no list of lists", "source": malformed, **flat, "options": {"variableGroups": [0, 1]}, "error": "patworks:explain:Groups"},
+        {"name": "one name for two groups", "source": malformed, **flat, "options": {"variableGroups": [[0], [1, 2]], "variableGroupNames": ["only one"]}, "error": "patworks:explain:Groups"},
+        {"name": "an empty name", "source": malformed, **flat, "options": {"variableGroups": [[0], [1, 2]], "variableGroupNames": ["peak", ""]}, "error": "patworks:explain:Groups"},
+        {"name": "a scoring function that gives NaN", "source": boundary.pin("aMetricCallbackMustReturnOneFiniteRealScalar", "@(X) X,(1:4).',(1:4).',Scoring=@(~,~) NaN,Direction=\"minimize\"), ...", "'patworks:explain:Metric'"), **four, "scoring": "NaN", "options": {"direction": "minimize"}, "error": "patworks:explain:Metric"},
+        {"name": "an error of the scoring function reaches the caller", "source": callback.pin("metricErrorsAlsoRestoreTheExactCallerStream", "@(X) X,(1:4).',(1:4).',Scoring=@failingMetric,Direction=\"minimize\"), ...", "'explaintest:MetricFailure'"), **four, "scoring": "failing", "options": {"direction": "minimize"}, "error": "explaintest:MetricFailure"},
+        *({"name": f"weights {json.dumps(w)}", "source": weights, **four, "scoring": "zero", "options": {"direction": "minimize", "weights": w}, "error": "patworks:metrics:InvalidWeights"} for w in [[1, 1, 1], [-1, 1, 1, 1], [0, 0, 0, 0]]),
+        {"name": "a scoring function gets the weights", "source": callback.pin("callbackWeightsAreValidatedColumnVectors", "X=(1:4).'; weights=[1;2;3;4];", "Scoring=@weightedMetric,Direction=\"minimize\",SampleWeights=weights.',NumRepeats=2);", "expected=sum(weights.*reshape(X(result.RowPermutations),4,2).^2,1)/sum(weights);", "testCase.verifyEqual(result.BaselineScore,sum(weights.*X.^2)/sum(weights),AbsTol=1e-12);", "testCase.verifyEqual(result.PermutedScores,expected,AbsTol=1e-12);"),
+         **four, "y": [0] * 4, "scoring": "weighted", "options": {"direction": "minimize", "weights": [1, 2, 3, 4], "numRepeats": 2}, "holds": "weighted squares", "baselineScore": 10, "tol": 1e-12},
+        {"name": "labels: the share of them that changes", "source": classification.pin("labelPermutationMeasuresActualStringClassificationAccuracy", "X=[[-3;-2;-1;1;2;3],cos((1:6).')];", "model=explaintest.PredictionModel([-1 1;0 0],Classes=[\"zeta\";\"alpha\"]);", "PredictionType=\"labels\",Scoring=\"accuracy\",NumRepeats=4,Seed=29);", "expected=mean(reshape(labels(result.RowPermutations),6,4)~=labels,1);", "testCase.verifyEqual(result.Importance(1,:),expected,AbsTol=1e-12);", "testCase.verifyEqual(result.Importance(2,:),zeros(1,4));", "testCase.verifyEqual(result.BaselineScore,1);", "testCase.verifyEqual(result.Direction,\"maximize\");"),
+         "model": {"coef": [[-1, 1], [0, 0]], "offset": 0, "classes": ["zeta", "alpha"]}, "X": [[v, float(np.cos(k + 1))] for k, v in enumerate([-3, -2, -1, 1, 2, 3])], "labels": ["zeta"] * 3 + ["alpha"] * 3, "options": {"predictionType": "labels", "scoring": "accuracy", "numRepeats": 4, "seed": 29}, "holds": "labels changed", "baselineScore": 1, "direction": "maximize", "tol": 1e-12},
+        {"name": "labels that are numbers, through a gateway: accuracy", "source": classification.pin("explicitLabelGatewayRetainsNumericLabelsAndDefaultsToAccuracy", "patworks.explain.permutationImportance(gateway,[-1;2],[10;80],NumRepeats=2);", "testCase.verifyEqual(result.Metric,\"accuracy\");", "testCase.verifyEqual(result.Provenance.OutputKind,\"class-label\");"),
+         "model": {"coef": [[-1, 1]], "offset": 0, "classes": [10, 80]}, "gateway": {"predictionType": "labels"}, "X": [[-1], [2]], "labels": [10, 80], "options": {"numRepeats": 2}, "metric": "accuracy", "outputKind": "class-label"},
+        {"name": "the score of a class is no label", "source": classification.pin("continuousClassScoresCannotMasqueradeAsAccuracyLabels", "model,[-1;1],[0;1],ClassLabel=\"high\",Scoring=\"accuracy\"), ...", "'patworks:explain:Metric'"), **signs, "options": {"classLabel": "high", "scoring": "accuracy", "reference": [0, 1]}, "error": "patworks:explain:Metric"},
+    ]
+
+
 def main() -> None:
     root = pathlib.Path(sys.argv[1])
     commit = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
@@ -98,6 +144,7 @@ def main() -> None:
         "patworksCommit": commit,
         "note": "Transcribed from the MATLAB tests named in each case's source.",
         "gateway": gateway(root),
+        "importance": importance(root),
     }
     target = pathlib.Path(__file__).resolve().parents[1] / "crates/patworks-core/tests/fixtures/explain_patworks.json"
     target.write_text(json.dumps(out, indent=1) + "\n")

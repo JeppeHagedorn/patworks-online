@@ -30,3 +30,58 @@ const { ids, values } = await gateway.predict(cal);
 const own = ids.map((id, i) => [id, values[i]]).filter((_, i) => cal.classes[i] === classLabel).sort((a, b) => a[1] - b[1]);
 print(`least like ${classLabel} among its own samples: ${own.slice(0, 3).map(([id, score]) => `${id} (${score.toPrecision(3)})`).join(", ")}`);
 ```
+
+## permutationImportance
+
+- Title: Which bands does the model need?
+- Stage: model
+- Purpose: Shuffles a band between the spectra and tells how much worse the fitted model then predicts.
+- Use it when: You want to know what a fitted model rests on: the band you expect, or a region that only noise or another substance can explain. Any model will do, also one without coefficients. Shuffle bands and not single wavelengths: neighbours say the same, so one of them alone is hardly missed. Take samples with reference values that the model has not seen, as the example does.
+- Not when: You look for the wavelengths of a new model: what this one needs, another band may replace. After SNV or MSC every band counts a little, because it takes part in the scaling of all others. Shuffled spectra are mixtures that nobody measured, and with few samples the numbers jump: a band whose value is less than twice its standard deviation may be nothing. A band that is important need not be the cause.
+- Also called: variable importance, feature importance, important wavelengths, which wavelengths matter, breiman, shuffle, explain model, interpret, explainability, black box
+- Needs: response
+- Model: crossValidate
+- Compare with: VIPSelector, PredictionGateway, permutationTest
+- Evidence: explain_patworks.json#importance; explain_reference.json#importance
+- Time: 9 s
+
+| Option | What it does | Unit | Default | Start with |
+| --- | --- | --- | --- | --- |
+| variableGroups | The bands: a list with for each the places of its variables, counted from 0, or a range on the axis such as { start: 1200, end: 1300 }. No variable in two of them; they need not hold all. Left out, every variable is one by itself | | none | 10 to 20 bands |
+| variableGroupNames | A name for each band; without them "group_1", "group_2" and so on | | none | the range of each band |
+| numRepeats | Shuffles of each band; more of them give a steadier mean | | 10 | 10 |
+| rowBlocks | Samples change places only within a block: one label per sample, the name of a column, or true for the batches. For samples that are alike only within a day or a batch | | none | leave out |
+| scoring | What is compared: the name of a metric, or a function (reference, predicted, weights) => number. "auto" is "rmse", or "accuracy" for labels | | "auto" | leave out |
+| direction | "minimize" when a low score is good, "maximize" when a high one is; "auto" knows it of a metric by name, and a function of yours needs it | | "auto" | leave out |
+| weights | One number per sample: how much it counts in the score | | none | leave out |
+| sampleWeights | The same, by its name in PATworks | | none | leave out |
+| reference | The true values, one per sample, in place of those of the data; for the score of a class they must be given | | none | leave out |
+| response | Which response, for a model that predicts several: 0 is the first | | none | leave out |
+| classLabel | The class whose score is explained, of a classifier | | none | leave out |
+| predictionType | "labels" explains the predicted classes of a classifier, scored by the share that is right | | "numeric" | "labels" for a classifier |
+| maxEvaluations | Most predictions the run may ask for; one that needs more is refused before it starts | | 100000 | leave out |
+
+<!-- expect: (?:error of .* as measured: \d+\.\d{3}|nothing to shuffle: .*) -->
+<!-- expect: (?:needed most: \S+ to \S+ .*, error \+?-?\d+\.\d{3} ± \d+\.\d{3}|nothing to shuffle: .*) -->
+```js
+// The model is fitted on every second sample (or batch, where batches are kept whole); in the others each of 10 bands is shuffled. How much larger does the error get?
+const batches = whole ? cal.groups : cal.ids;
+const turn = [...new Set(batches)];
+const [half, others] = [0, 1].map((k) => cal.take(cal.ids.map((_, i) => i).filter((i) => turn.indexOf(batches[i]) % 2 === k)));
+const [model, before] = [template.steps.at(-1), template.steps.slice(0, -1)];
+const fewer = Number.isInteger(model.components) && { components: Math.min(model.components, Math.max(1, half.rows - 2), cal.cols) }; // half the samples may be few
+if (new Set(half.y).size < 2 || others.rows < 2) print("nothing to shuffle: one of the halves has a single sample or a single reference value");
+else {
+  const fitted = await pw.pipeline(...before, { ...model, ...fewer }).fit(half);
+  const count = Math.min(10, cal.cols);
+  const edge = (k) => Math.round((k * cal.cols) / count);
+  const bands = Array.from({ length: count }, (_, k) => Array.from({ length: edge(k + 1) - edge(k) }, (_, j) => edge(k) + j));
+  const { baselineScore, meanImportance, standardDeviation, groupRanges } = await pw.permutationImportance(fitted, others, { variableGroups: bands });
+  print(`error of ${others.rows} spectra as measured: ${baselineScore.toFixed(3)}`);
+  const rows = groupRanges.map(({ start, end }, k) => ({ band: `${+start.toFixed(1)} to ${+end.toFixed(1)}`, more: meanImportance[k], sd: standardDeviation[k] })).sort((a, b) => b.more - a.more);
+  const said = ({ band, more, sd }) => `${band} ${cal.axisUnit}, error ${more < 0 ? "" : "+"}${more.toFixed(3)} ± ${sd.toFixed(3)}`;
+  print(`needed most: ${said(rows[0])}`);
+  print(`needed least: ${said(rows.at(-1))}`);
+  table(rows.map(({ band, more, sd }) => ({ band, "larger error": +more.toFixed(3), "standard deviation": +sd.toFixed(3) })));
+}
+```

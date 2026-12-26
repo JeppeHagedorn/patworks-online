@@ -1,3 +1,6 @@
 {
- "class score": ["PredictionGateway"]
+ "class score": ["PredictionGateway"],
+ "important wavelengths": ["permutationImportance"],
+ "feature importance": ["permutationImportance"],
+ "black box": ["permutationImportance", "PredictionGateway"]
 }

@@ -156,6 +156,7 @@ await held("FittedBiasCorrected.predict", "predict() of a bias correction", () =
 await held("rowsApart", "predict() with onError \"row\"", () => [study(null, { X: Float64Array.from(source.X.flat(), (v, i) => (i === 3 ? NaN : v)) }), { onError: "row" }], (...args) => model.predict(...args));
 const gateway = await pw.predictionGateway(model);
 await held("PredictionGateway.predict", "predict() of a gateway", () => [study()], (d) => gateway.predict(d));
+await held("permutationImportance", "permutationImportance()", () => [model, study(), { variableGroups: [[0, 1], { start: study().axis[4], end: study().axis[6] }], variableGroupNames: ["a", "b"], numRepeats: 2, weights: weights(), reference: Float64Array.from(source.y) }], (...args) => pw.permutationImportance(...args));
 for (const [name, more] of [["fitCLS", {}], ["fitPACLS", { numResidualComponents: 1 }]]) {
   const mixture = await pw[name](study(), undefined, more);
   await held("FittedMixtureModel.diagnostics", `diagnostics() of ${mixture.method}`, () => [study()], (...args) => mixture.diagnostics(...args));
@@ -271,6 +272,7 @@ console.log("\nThe first call, which loads the file of the function\n");
   await first("variogram()", () => [wave.slice(), { maxLag: 8, mass: source.y.map(() => 1) }], (fresh) => fresh.variogram);
   // explain.js
   await first("predictionGateway()", async (fresh) => [await fitted(fresh), { response: 0 }], (fresh) => (...args) => fresh.predictionGateway(...args).then(({ provenance }) => provenance));
+  await first("permutationImportance()", async (fresh) => [await fitted(fresh), scans(fresh), { variableGroups: [[0, 1], [4]], numRepeats: 2 }], (fresh) => fresh.permutationImportance);
   // (change() leaves a Date as it is: the clocks are set on here.)
   const day = (hour) => new Date(Date.UTC(2026, 0, 31, hour));
   const later = (args) => {

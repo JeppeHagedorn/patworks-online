@@ -21199,7 +21199,7 @@ export const predictorEnvelope = later(envelopePart, "predictorEnvelope()", "Pre
 // ---- robust
 
 // ---- explain
-const explainPart = familyPart("The functions that explain a model", () => import("./explain.js"), () => ({ declared, matlabNumberLabel, sameAxis }));
+const explainPart = familyPart("The functions that explain a model", () => import("./explain.js"), () => ({ declared, isPlainObject, labelsOf, matlabNumberLabel, metricDefinition, nativeScore, rowWeights, sameAxis, scoreResponse, sortedCodes, wholeAtLeast, wholeNumber }));
 /**
  * The one output of a fitted model that is explained
  * (patworks.explain.PredictionGateway): a response, or the score of the class
@@ -21213,6 +21213,22 @@ const explainPart = familyPart("The functions that explain a model", () => impor
  */
 export async function predictionGateway(...args) {
   return viaPart(explainPart, "predictionGateway", args, false);
+}
+/**
+ * How much worse a fitted model predicts `dataset` when the values of a group
+ * of variables change places between the spectra
+ * (patworks.explain.permutationImportance): permutationImportance(model,
+ * dataset, { variableGroups: [[0, 1, 2], { start: 1200, end: 1300 }],
+ * numRepeats, seed }). Without variableGroups every variable is a group of its
+ * own. `scoring` (a metric's name or (reference, predicted, weights) =>
+ * number, then with `direction`), `reference`, `weights`, `rowBlocks`,
+ * `maxEvaluations` and what predictionGateway() takes: README. onProgress({
+ * stage: "permutations", done, total }) is awaited, and an error thrown there
+ * ends the run. Gives meanImportance and standardDeviation per group, and
+ * all behind them.
+ */
+export async function permutationImportance(...args) {
+  return viaPart(explainPart, "permutationImportance", args, false);
 }
 
 // ---- impute

@@ -19,12 +19,18 @@ const GENERAL_SCORE = "unmodified model class score; not assumed calibrated prob
 
 const isList = (value) => Array.isArray(value) || (ArrayBuffer.isView(value) && !(value instanceof DataView));
 
-export function functions({ PatworksError, checkDataset, declared, matlabNumberLabel, onlyOptions, sameAxis, shown, stable }) {
+export function functions({ Dataset, PatworksError, checkDataset, declared, engine, isPlainObject, labelsOf: labelsGiven, matlabNumberLabel, metricDefinition, nativeScore, onlyOptions, requireFiniteSpectra, rowWeights, sameAxis, scoreResponse, shown, sortedCodes, stable, wholeAtLeast, wholeNumber }) {
   /** A refusal with PATworks' identifier. */
   const fail = (code, id, message, details = {}) => new PatworksError(code, `${message} (patworks:explain:${id})`, { ...details, id: `patworks:explain:${id}` });
 
   /** A model and those it is made of: the members of an ensemble, the one below an interval, a bias correction or a transfer. */
   const inside = (model) => [model, ...[...(model.members ?? []), ...(typeof model.model?.predict === "function" && model.model.axis ? [model.model] : [])].flatMap(inside)];
+
+  /** Every step before the models of it, those in branches too. */
+  const stepsOf = (model) => inside(model).flatMap((m) => m.steps ?? []).flatMap((step) => [step, ...(step.views ?? []).flat()]);
+
+  /** An axis in a message. */
+  const axisWords = (axis, unit) => `${axis.length} variables, ${axis[0]} to ${axis[axis.length - 1]} ${unit ?? ""}`.trim();
 
   /** Refuse what cannot be explained: no fitted model, a disposed one, one that takes no dataset, one whose rows depend on each other. */
   function checkModel(model) {
@@ -35,7 +41,7 @@ export function functions({ PatworksError, checkDataset, declared, matlabNumberL
     }
     const models = inside(model);
     if (models.some((m) => ("model" in m && !m.model) || ("handle" in m && !m.handle) || m.disposed)) throw new PatworksError("STALE_HANDLE", "This fitted model was disposed.");
-    const mixing = models.flatMap((m) => m.steps ?? []).flatMap((step) => [step, ...(step.views ?? []).flat()]).find((step) => declared(step).mixesRows);
+    const mixing = stepsOf(model).find((step) => declared(step).mixesRows);
     if (mixing) throw new PatworksError("UNSUPPORTED_MODEL", `An explanation needs a model that predicts each spectrum on its own; ${mixing.op} works across the rows, so a prediction depends on the spectra beside it.`);
   }
 
@@ -150,8 +156,7 @@ export function functions({ PatworksError, checkDataset, declared, matlabNumberL
     async predicted(dataset) {
       const { rows } = dataset;
       if (this.axis && !sameAxis(this.axis, dataset.axis)) {
-        const ends = (axis, unit) => `${axis.length} variables, ${axis[0]} to ${axis[axis.length - 1]} ${unit ?? ""}`.trim();
-        throw fail("AXIS_MISMATCH", "FeatureWidth", `The model was fitted on ${ends(this.axis, this.model.axisUnit)}; these data have ${ends(dataset.axis, dataset.axisUnit)}.`);
+        throw fail("AXIS_MISMATCH", "FeatureWidth", `The model was fitted on ${axisWords(this.axis, this.model.axisUnit)}; these data have ${axisWords(dataset.axis, dataset.axisUnit)}.`);
       }
       const output = await (typeof this.model === "function" ? this.model(dataset) : this.model.predict(dataset));
       if (this.outputKind === "class-label") return labelsOf(output, rows);
@@ -167,7 +172,203 @@ export function functions({ PatworksError, checkDataset, declared, matlabNumberL
     }
   }
 
+  /** The gateway of what an explanation is given: a gateway, or the model with the options that make one. */
+  function gatewayOf(model, { response = null, classLabel = null, predictionType = "numeric" }) {
+    if (!(model instanceof PredictionGateway)) return new PredictionGateway(model, { response, classLabel, predictionType });
+    const fixed = (what) => fail("INVALID_OPTION", "GatewayOptions", `The gateway has fixed what is explained (${model.outputKind}): ${what}`);
+    if (response !== null || classLabel !== null) throw fixed(`leave out ${response === null ? "classLabel" : "response"}, or give the model instead of the gateway.`);
+    if (predictionType !== "numeric" && predictionType !== model.predictionType) throw fixed(`predictionType ${shown(predictionType)} needs a gateway made with it.`);
+    return model;
+  }
+
+  /** The columns of `dataset` whose place on the axis is in the range { start, end }, both ends in. */
+  function columnsWithin(range, { axis, axisUnit }, wrong) {
+    const { start, end, ...rest } = range;
+    if (!Number.isFinite(start) || !Number.isFinite(end) || Object.keys(rest).length) throw wrong(`a range is { start, end }, two numbers on the axis; got ${JSON.stringify(range)}.`);
+    const columns = Array.from(axis.keys()).filter((c) => axis[c] >= Math.min(start, end) && axis[c] <= Math.max(start, end));
+    if (!columns.length) throw wrong(`no variable lies from ${start} to ${end}; the axis has ${axisWords(axis, axisUnit)}.`);
+    return columns;
+  }
+
+  /** variableGroups as lists of columns, each column in one group at most (`complete`: in exactly one), with their names and where each lies on the axis. */
+  function columnGroups(given, givenNames, dataset, complete) {
+    const { axis, cols } = dataset;
+    const wrong = (message) => fail("INVALID_OPTION", "Groups", message);
+    const all = given === null || (isList(given) && !given.length);
+    if (!all && !(Array.isArray(given) && given.every((group) => isList(group) || isPlainObject(group)))) {
+      throw wrong("variableGroups must be a list of groups, each a list of columns counted from 0 or a range on the axis: [[0, 1, 2], { start: 1200, end: 1300 }].");
+    }
+    const owner = new Uint32Array(cols);
+    const groups = all
+      ? Array.from({ length: cols }, (_, c) => [c])
+      : given.map((group, k) => {
+          const here = (message) => wrong(`Group ${k + 1} of variableGroups: ${message}`);
+          const columns = isList(group) ? Array.from(group) : columnsWithin(group, dataset, here);
+          if (!columns.length) throw here("it holds no variable.");
+          for (const c of columns) {
+            if (!Number.isInteger(c) || c < 0 || c >= cols) throw here(`columns are whole numbers from 0 to ${cols - 1}; got ${shown(c)}.`);
+            if (owner[c]) throw here(`column ${c} (${axis[c]}) is ${owner[c] === k + 1 ? "in it twice" : `in group ${owner[c]} too`}; a variable belongs to one group at most.`);
+            owner[c] = k + 1;
+          }
+          return columns;
+        });
+    if (complete && !all) {
+      const left = Array.from(owner.keys()).filter((c) => !owner[c]);
+      if (left.length) throw fail("INVALID_OPTION", "GroupPartition", `The groups must hold every variable once, as the parts add up to the whole prediction; ${left.length} of ${cols} are in none, the first is column ${left[0]} (${axis[left[0]]}). Put the rest in a group of its own.`);
+    }
+    const names = givenNames === null || (isList(givenNames) && !givenNames.length) ? groups.map((_, k) => `group_${k + 1}`) : givenNames;
+    if (!Array.isArray(names) || names.length !== groups.length || !names.every((name) => typeof name === "string" && name.length)) {
+      throw wrong(`variableGroupNames must be a list of ${groups.length} texts, one per group and none empty.`);
+    }
+    const ranges = groups.map((columns) => {
+      const [first, last] = columns.reduce(([a, b], c) => [Math.min(a, c), Math.max(b, c)], [cols, 0]);
+      return { start: axis[first], end: axis[last] };
+    });
+    return { groups, names: names.slice(), ranges };
+  }
+
+  /** What a result says of its groups, under both of PATworks' names. */
+  const groupFields = ({ groups, names, ranges }, { axisName, axisUnit }) => ({ groups, groupNames: names, variableGroups: groups, variableGroupNames: names, groupRanges: ranges, axisName, axisUnit });
+
+  /** Predictions through `gateway`, counted; refused before the first of them when `required` rows are more than `maximum` allows. `sum`: how they come about. */
+  function evaluator(gateway, maximum, required, sum, less) {
+    if (!Number.isInteger(maximum) || maximum < 1) throw fail("INVALID_OPTION", "Budget", `maxEvaluations must be a whole number of at least 1; got ${shown(maximum)}.`);
+    if (required > maximum) throw fail("TOO_LARGE", "Budget", `This asks the model for ${required} predictions (${sum}), and maxEvaluations allows ${maximum}. ${less}, or raise maxEvaluations.`);
+    const work = { predictionRows: 0, predictionCalls: 0, maxEvaluations: maximum, fits: 0 };
+    const predict = (dataset) => {
+      work.predictionRows += dataset.rows;
+      work.predictionCalls++;
+      return gateway.predicted(dataset);
+    };
+    return { predict, work };
+  }
+
+  /** One true value per row, to score the predictions with: numbers, or labels where labels are explained. */
+  function truthOf(reference, gateway, dataset) {
+    const { rows, ids } = dataset;
+    const labels = gateway.outputKind === "class-label";
+    if (reference === null && gateway.outputKind === "class-score") {
+      throw fail("INVALID_OPTION", "Response", 'The score of a class has no reference values: give in reference what it should be, one number per row, with a scoring that suits it. Or explain the predicted classes: predictionType: "labels".');
+    }
+    const given = reference ?? (labels ? dataset.classes : dataset.y);
+    if (given === null) throw fail("INVALID_LABELS", "Response", "Labels are scored against the class of each row: give a dataset with classes (pw.datasets.withClasses), or one label per row in reference.");
+    if (!isList(given) || given.length !== rows) throw fail(labels ? "INVALID_LABELS" : "SHAPE_MISMATCH", "Response", `reference must hold one ${labels ? "label" : "number"} per row (${rows})${isList(given) ? `; got ${given.length}` : ""}.`);
+    const values = Array.from(given);
+    const good = labels ? (v) => (typeof v === "string" && v !== "") || typeof v === "boolean" || Number.isFinite(v) : Number.isFinite;
+    const bad = values.flatMap((v, i) => (good(v) ? [] : [ids[i]]));
+    if (bad.length) throw fail(labels ? "INVALID_LABELS" : "NON_FINITE", "Response", `These rows have no ${labels ? "class" : "reference value"}: ${bad.join(", ")}. Leave them out.`, { ids: bad });
+    return labels ? values : Float64Array.from(values);
+  }
+
+  /** How predictions are scored against `truth`: { name, direction, score(predicted, of what) }. */
+  function scorer(scoring, direction, labels, truth, weights) {
+    if (!["auto", "minimize", "maximize"].includes(direction)) throw new PatworksError("INVALID_OPTION", `direction must be "auto", "minimize" or "maximize"; got ${shown(direction)}.`);
+    const own = typeof scoring === "function";
+    let name = "callback";
+    if (own) {
+      if (direction === "auto") throw fail("MISSING_DIRECTION", "Direction", 'A scoring function needs direction: "minimize" when a low value is good (an error), "maximize" when a high one is.');
+    } else {
+      const metric = metricDefinition(scoring === "auto" ? (labels ? "accuracy" : "rmse") : scoring);
+      name = metric.name;
+      if ((metric.task === "classification") !== labels) {
+        throw fail("INVALID_OPTION", "Metric", labels ? `${name} compares numbers, and labels are explained: use "accuracy", "balancedAccuracy", "mcc" or a function.` : `${name} compares labels, and a number is explained: use a metric of numbers such as "rmse", or explain the labels with predictionType: "labels".`);
+      }
+      if (direction === "auto") direction = metric.direction;
+      if (direction === "none") throw fail("MISSING_DIRECTION", "Direction", `${name} has a value to reach and no better direction: use a scoring function with a direction, such as its distance from that value.`);
+    }
+    const value = (predicted) => {
+      if (own) return weights ? scoring(truth.slice(), predicted, weights.slice()) : scoring(truth.slice(), predicted);
+      return labels ? nativeScore(truth, predicted, name, weights) : scoreResponse(truth, predicted, weights)[name];
+    };
+    const score = async (predicted, what) => {
+      const found = await value(predicted);
+      if (!Number.isFinite(found)) throw fail("INVALID_SCORE", "Metric", `A score must be one finite number; ${own ? "the scoring function" : name} gives ${shown(found)} for ${what}.`);
+      return found;
+    };
+    return { name, direction, score };
+  }
+
+  /** The block of each row as a code from 0, in the order of the labels. */
+  function blockCodes(given, dataset) {
+    const labels = labelsGiven(dataset, given, "rowBlocks");
+    if (labels === null || (isList(labels) && !labels.length)) return new Uint32Array(dataset.rows);
+    const good = (v) => (typeof v === "string" && v !== "") || typeof v === "boolean" || Number.isFinite(v);
+    if (!isList(labels) || labels.length !== dataset.rows || !Array.from(labels).every(good)) {
+      throw fail("INVALID_LABELS", "RowBlocks", `rowBlocks must hold one label per row (${dataset.rows}) and none missing, or be the name of a column, or true for the groups of the dataset.`);
+    }
+    return sortedCodes(Array.from(labels)).codes;
+  }
+
+  /** The two options that every drawn explanation has. */
+  function checkRun(seed, onProgress) {
+    wholeNumber(seed, "seed", 0, 4294967295);
+    if (onProgress !== null && typeof onProgress !== "function") throw new PatworksError("INVALID_OPTION", "onProgress must be a function.");
+  }
+
+  /** `flat` as lists of `size`. */
+  const listsOf = (flat, size) => Array.from({ length: flat.length / size }, (_, k) => flat.slice(k * size, (k + 1) * size));
+
+  /** How much worse a model scores when a group of variables changes places between the spectra: see permutationImportance() in patworks.js. */
+  async function permutationImportance(model, dataset, options = {}) {
+    const f = "permutationImportance()";
+    onlyOptions(f, options, ["variableGroups", "variableGroupNames", "numRepeats", "seed", "rowBlocks", "scoring", "direction", "weights", "sampleWeights", "reference", "response", "classLabel", "predictionType", "maxEvaluations", "onProgress"]);
+    checkDataset(dataset, `What ${f} is given beside the model`);
+    [dataset, options] = stable([dataset, options]);
+    const { variableGroups = null, variableGroupNames = null, numRepeats = 10, seed = 2300, rowBlocks = null, scoring = "auto", direction = "auto", weights = null, sampleWeights = null, reference = null, maxEvaluations = 100000, onProgress = null } = options;
+    wholeAtLeast(f, "numRepeats", numRepeats, 1);
+    checkRun(seed, onProgress);
+    if (weights !== null && sampleWeights !== null) throw new PatworksError("INVALID_OPTION", "Give the weights once, not as weights and sampleWeights.");
+    requireFiniteSpectra(dataset, f);
+    const { X, rows, cols, ids } = dataset;
+    const columns = columnGroups(variableGroups, variableGroupNames, dataset, false);
+    const { groups, names } = columns;
+    const gateway = gatewayOf(model, options);
+    const truth = truthOf(reference, gateway, dataset);
+    const w = rowWeights(weights ?? sampleWeights, rows, "patworks:metrics:InvalidWeights");
+    const total = groups.length * numRepeats;
+    const { predict, work } = evaluator(gateway, maxEvaluations, rows * (1 + total), `${rows} spectra, as they are and with ${groups.length} groups shuffled ${numRepeats} times`, "Join variables in fewer variableGroups, take fewer numRepeats");
+    const metric = scorer(scoring, direction, gateway.outputKind === "class-label", truth, w);
+    const orders = listsOf(engine().explainRowOrders(blockCodes(rowBlocks, dataset), numRepeats, seed), rows);
+
+    // (The model does not see what it is scored against.)
+    const withX = (values) => new Dataset({ ...dataset, X: values, y: new Float64Array(rows).fill(NaN), classes: null });
+    const baseline = await metric.score(await predict(withX(X.slice())), "the spectra as they are");
+    const permuted = new Float64Array(total);
+    let done = 0;
+    for (const [g, group] of groups.entries()) {
+      for (const [r, order] of orders.entries()) {
+        const changed = X.slice();
+        for (let i = 0; i < rows; i++) for (const c of group) changed[i * cols + c] = X[order[i] * cols + c];
+        permuted[done] = await metric.score(await predict(withX(changed)), `the spectra with ${names[g]} shuffled (repeat ${r + 1})`);
+        done++;
+        if (onProgress) await onProgress({ stage: "permutations", done, total });
+      }
+    }
+    const summary = listsOf(engine().explainImportance(baseline, permuted, groups.length, numRepeats, metric.direction === "maximize"), numRepeats + 2);
+    return {
+      method: "group-predictor-permutation",
+      ...groupFields(columns, dataset),
+      baselineScore: baseline,
+      permutedScores: listsOf(permuted, numRepeats),
+      importance: summary.map((row) => row.slice(0, numRepeats)),
+      meanImportance: Float64Array.from(summary, (row) => row[numRepeats]),
+      standardDeviation: Float64Array.from(summary, (row) => row[numRepeats + 1]),
+      variabilityKind: "repeat-standard-deviation",
+      metric: metric.name,
+      scoring: metric.name,
+      direction: metric.direction,
+      ids: ids.slice(),
+      rowPermutations: orders,
+      seed,
+      responseName: gateway.responseName,
+      responseUnit: gateway.responseUnit,
+      work,
+      provenance: gateway.provenance,
+    };
+  }
+
   return {
+    permutationImportance,
     predictionGateway: async (model, options = {}) => new PredictionGateway(model, options),
   };
 }

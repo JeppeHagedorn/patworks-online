@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Explaining a fitted model (pw.predictionGateway(); web/explain.js) through
-// the public API.
+// Explaining a fitted model (pw.predictionGateway(), pw.permutationImportance();
+// web/explain.js) through the public API.
 //
 //   node tools/check_explain.mjs
 //
@@ -9,9 +9,12 @@
 // tolerances). The score of a class against the limits, distances, votes and
 // centroids that independent NumPy calculations gave for the same models
 // (classifiers_reference.json, plsda_reference.json; the limits are those of
-// check_classifiers.mjs and check_plsda.mjs for the same numbers). Then what a caller sees:
-// every kind of fitted model is taken, and what cannot be explained is refused
-// with what to do.
+// check_classifiers.mjs and check_plsda.mjs for the same numbers).
+// permutationImportance() of SNV and PLS on beer against an independent NumPy
+// calculation that draws the same orders (explain_reference.json,
+// tools/make_explain_reference.py). Then what a caller sees: every kind of
+// fitted model is taken, and what cannot be explained is refused with what to
+// do.
 
 import { readFileSync } from "node:fs";
 import { familyChecks, loadEngine } from "./family_checks.mjs";
@@ -31,7 +34,6 @@ const datasetOf = (X, y = X.map(() => NaN)) => {
 };
 const apart = (a, b) => (a.length === b.length ? a.reduce((worst, v, i) => Math.max(worst, Math.abs(v - b[i])), 0) : Infinity);
 const alike = (a, b) => a.length === b.length && Array.from(a).every((v, i) => Object.is(v, b[i]));
-const ascending = (list) => [...new Set(list)].sort();
 
 /** The scores X * coef + offset of the rows of a dataset, a list per row: the model of PATworks' tests. */
 const scores = ({ coef, offset }, d) => Array.from({ length: d.rows }, (_, i) => coef[0].map((_, k) => coef.reduce((sum, row, j) => sum + d.X[i * d.cols + j] * row[k], offset)));
@@ -203,5 +205,137 @@ const fitted = await pw.pipeline(pw.snv(), pw.pls({ components: 4 })).fit(cal);
 }
 const ready = await pw.predictionGateway(fitted);
 await called("predict() of a gateway", (d) => ready.predict(d), { data: test });
+
+// ------------------------------------------------------- permutationImportance
+
+console.log("\npermutationImportance: PATworks' own tests\n");
+/** The scoring functions of those tests. */
+const failing = Object.assign(new Error("Deliberate metric failure."), { id: "explaintest:MetricFailure" });
+const SCORING = {
+  "mean difference": (y, p) => y.reduce((sum, v, i) => sum + (v - p[i]) / y.length, 0),
+  "minus mse": (y, p) => -y.reduce((sum, v, i) => sum + (v - p[i]) ** 2 / y.length, 0),
+  weighted: (y, p, w) => y.reduce((sum, v, i) => sum + w[i] * (v - p[i]) ** 2, 0) / w.reduce((sum, v) => sum + v, 0),
+  NaN: () => NaN,
+  zero: () => 0,
+  failing: () => {
+    throw failing;
+  },
+};
+/** The mean over the rows of `of(row, the row its values came from)`, for every repeat. */
+const perRepeat = (found, of) => found.rowPermutations.map((order) => order.reduce((sum, from, row) => sum + of(row, from), 0) / order.length);
+/** What must hold, by its name in the fixture: { found: wanted } as lists of numbers. */
+const HOLDS = {
+  "squared error of the first column": (c, found) => [[found.importance[0], perRepeat(found, (row, from) => (2 * c.X[from][0] - c.y[row]) ** 2)], [found.importance[1], [0, 0, 0]], [[found.baselineScore], [0]]],
+  "four times": async (c, found, run) => [[(await run({ ...c.options, variableGroups: c.grouped })).importance[0], found.importance[0].map((v) => 4 * v)]],
+  blocks: (c, found) => found.rowPermutations.map((order) => [Array.from(order, (from) => c.options.rowBlocks[from]), c.options.rowBlocks]),
+  "same as minus mse": async (c, found, run) => {
+    const high = await run({ ...c.options, scoring: SCORING["minus mse"], direction: "maximize" });
+    check(`${c.name}: above 0, by a function of the caller's`, high.meanImportance[0] > 0 && high.scoring === "callback" && high.metric === "callback");
+    return [[high.importance[0], found.importance[0]]];
+  },
+  "weighted squares": (c, found) => [[found.permutedScores[0], perRepeat(found, (row, from) => (4 * c.options.weights[row] * c.X[from][0] ** 2) / 10)]],
+  "labels changed": (c, found) => [[found.importance[0], perRepeat(found, (row, from) => +(c.labels[row] !== c.labels[from]))], [found.importance[1], [0, 0, 0, 0]]],
+};
+for (const c of upstream.importance) {
+  let calls = 0;
+  const inner = made(c);
+  const model = c.as === "function" ? (d) => (calls++, inner(d)) : inner;
+  const data = datasetOf(c.X, c.y);
+  const set = c.labels ? new pw.Dataset({ ...data, classes: c.labels, className: "class" }) : data;
+  const run = async (options) => pw.permutationImportance(c.gateway ? await pw.predictionGateway(model, c.gateway) : model, set, options);
+  const options = { ...c.options, ...(c.scoring ? { scoring: SCORING[c.scoring] } : {}) };
+  if (c.error) {
+    const error = await run(options).then(() => null, (e) => e);
+    const id = error?.id ?? error?.details?.id;
+    check(`${c.name}: refused, ${c.error}`, id === c.error && (c.calls === undefined || calls === c.calls), `${id}, ${calls} calls: ${error?.message}`);
+    continue;
+  }
+  const found = await run(options);
+  for (const [field, name] of [["baselineScore", "baselineScore"], ["direction", "direction"], ["metric", "metric"]]) if (c[field] !== undefined) check(`${c.name}: ${name} ${c[field]}`, found[name] === c[field], found[name]);
+  if (c.predictionRows) check(`${c.name}: ${c.predictionRows} predictions`, found.work.predictionRows === c.predictionRows && found.work.fits === 0);
+  if (c.outputKind) check(`${c.name}: ${c.outputKind}`, found.provenance.outputKind === c.outputKind);
+  if (c.holds) {
+    const pairs = await HOLDS[c.holds](c, found, run);
+    within(c.name, Math.max(...pairs.map(([a, b]) => apart(a, b))), c.tol ?? 0);
+  }
+}
+
+console.log("\npermutationImportance: SNV and PLS on beer, against an independent calculation\n");
+const reference = json(`${fixtures}explain_reference.json`);
+const listed = ([first, end]) => Array.from({ length: end - first }, (_, k) => first + k);
+const bandNames = (groups) => groups.map(([first, end]) => `${beer.axis[first]} to ${beer.axis[end - 1]}`);
+for (const c of reference.importance) {
+  const found = await pw.permutationImportance(fitted, test, {
+    variableGroups: c.groups.map(listed),
+    variableGroupNames: bandNames(c.groups),
+    ...Object.fromEntries(["numRepeats", "seed", "scoring", "rowBlocks", "weights"].map((name) => [name, c[name]])),
+  });
+  check(`${c.name}: the same orders`, JSON.stringify(found.rowPermutations.map((order) => Array.from(order))) === JSON.stringify(c.rowPermutations) && found.direction === c.direction);
+  const flat = (rows) => rows.flatMap((row) => Array.from(row));
+  const gaps = [[[found.baselineScore], [c.baselineScore]], [flat(found.permutedScores), c.permutedScores.flat()], [flat(found.importance), c.importance.flat()], [found.meanImportance, c.meanImportance], [found.standardDeviation, c.standardDeviation]].map(([a, b]) => apart(a, b));
+  // (Both models come from doubles through other algorithms: the predictions, about 10, agree to about 1e-11.)
+  within(`${c.name}: scores, changes, means and standard deviations`, Math.max(...gaps), 1e-10);
+}
+
+console.log("\npermutationImportance: what a caller sees\n");
+{
+  const bands = [{ start: 1100, end: 1398 }, { start: 1500, end: 1400 }, [0, 1, 2]];
+  const events = [];
+  const found = await pw.permutationImportance(fitted, test, { variableGroups: bands, numRepeats: 2, onProgress: (event) => events.push(event) });
+  check("ranges on the axis, both ends in, in either order, beside columns", alike([found.groups[0].length, found.groups[1].length, found.groups[2].length], [150, 51, 3]) && found.groupRanges[1].start === 1400 && found.groupRanges[1].end === 1500);
+  check("names, places and ids for a plot", found.groupNames.join() === "group_1,group_2,group_3" && found.variableGroupNames === found.groupNames && found.axisUnit === "nm" && alike(found.ids, test.ids) && found.responseName === beer.responseName);
+  check("one report per shuffle, with what is done and what there is", alike(events.map(({ done }) => done), [1, 2, 3, 4, 5, 6]) && events.every(({ stage, total }) => stage === "permutations" && total === 6));
+  check("a result is plain data", JSON.stringify(structuredClone(found)) === JSON.stringify(found));
+  const again = await pw.permutationImportance(await pw.predictionGateway(fitted), test, { variableGroups: bands, numRepeats: 2 });
+  check("a gateway gives what its model gives, and every run the same", JSON.stringify(again) === JSON.stringify(found));
+  check("another seed gives other shuffles", JSON.stringify((await pw.permutationImportance(fitted, test, { variableGroups: bands, numRepeats: 2, seed: 1 })).importance) !== JSON.stringify(found.importance));
+  let made = 0;
+  const stopped = await pw.permutationImportance((d) => (made++, d.ids.map(() => 1)), test, { variableGroups: bands, onProgress: ({ done }) => { if (done === 4) throw new Error("enough"); } }).catch((e) => e.message);
+  check("an error in onProgress ends the run", stopped === "enough" && made === 5, `${stopped}, ${made} predictions`);
+  let seen = null;
+  await pw.permutationImportance((d) => ((seen = d), d.ids.map(() => 1)), inClasses([11]), { variableGroups: [[0]], numRepeats: 1 });
+  check("a function sees no reference values and no classes", seen.classes === null && seen.y.every(Number.isNaN) && alike(seen.ids, cal.ids));
+
+  const classed = inClasses([11]);
+  const classifier = await pw.pipeline(pw.simca({ components: 1 })).fit(classed);
+  const labels = await pw.permutationImportance(classifier, classed, { predictionType: "labels", variableGroups: [[0, 1, 2]], numRepeats: 2 });
+  const own = (await classifier.predict(classed)).labels;
+  check("labels of simca(): a row of no class counts as wrong", own.includes(null) && labels.baselineScore === own.filter((v, i) => v === classed.classes[i]).length / classed.rows && labels.scoring === "accuracy", `${labels.baselineScore}`);
+  const batches = new pw.Dataset({ ...test, groups: test.ids.map((_, i) => (i % 2 ? "b" : "a")), groupName: "batch" });
+  const [byGroups, byName, byList] = await Promise.all([true, "batch", batches.groups].map((rowBlocks) => pw.permutationImportance(fitted, batches, { variableGroups: [[0]], numRepeats: 2, rowBlocks })));
+  check("rowBlocks: the groups of the dataset, a column by its name or a list", JSON.stringify(byGroups) === JSON.stringify(byList) && JSON.stringify(byName) === JSON.stringify(byList) && byList.rowPermutations.every((order) => order.every((from, row) => (from - row) % 2 === 0)));
+
+  const refused = async (what, options, words, { model = fitted, data = test } = {}) => {
+    const text = await refusal(() => pw.permutationImportance(model, data, options));
+    check(`refused: ${what}`, words.every((word) => text.includes(word)), text);
+  };
+  await refused("every variable by itself with the default budget, and what to do", {}, ["TOO_LARGE", "185220 predictions", "20 spectra", "926 groups shuffled 10 times", "allows 100000", "raise maxEvaluations"]);
+  await refused("a range where no variable is", { variableGroups: [[0], { start: 100, end: 200 }] }, ["patworks:explain:Groups", "Group 2", "from 100 to 200", "926 variables, 400 to 2250"]);
+  await refused("a range with a missing end", { variableGroups: [{ start: 1200 }] }, ["patworks:explain:Groups", '{"start":1200}']);
+  await refused("a column beyond the last", { variableGroups: [[926]] }, ["whole numbers from 0 to 925"]);
+  await refused("a column twice", { variableGroups: [[4, 4]] }, ["column 4", "in it twice"]);
+  await refused("a column in two groups, by its place on the axis", { variableGroups: [[0], { start: 400, end: 402 }] }, ["column 0 (400)", "in group 1 too"]);
+  await refused("an empty group", { variableGroups: [[]] }, ["it holds no variable"]);
+  for (const numRepeats of [0, 1.5, "3", NaN]) await refused(`numRepeats ${numRepeats}`, { variableGroups: [[0]], numRepeats }, ["INVALID_OPTION", "numRepeats"]);
+  for (const seed of [-1, 4294967296, 0.5]) await refused(`seed ${seed}`, { variableGroups: [[0]], seed }, ["INVALID_OPTION", "seed"]);
+  for (const maxEvaluations of [0, 10.5, Infinity]) await refused(`maxEvaluations ${maxEvaluations}`, { variableGroups: [[0]], maxEvaluations }, ["INVALID_OPTION patworks:explain:Budget"]);
+  await refused("a metric without a better direction", { variableGroups: [[0]], scoring: "slope" }, ["patworks:explain:Direction", "a scoring function"]);
+  await refused("a metric of labels for a number", { variableGroups: [[0]], scoring: "mcc" }, ["patworks:explain:Metric", 'predictionType: "labels"']);
+  await refused("an unknown metric", { variableGroups: [[0]], scoring: "best" }, ["UNKNOWN_METRIC"]);
+  await refused("another direction", { variableGroups: [[0]], direction: "up" }, ["INVALID_OPTION", '"maximize"']);
+  await refused("weights under both names", { variableGroups: [[0]], weights: test.y, sampleWeights: test.y }, ["once"]);
+  await refused("block labels for some rows", { variableGroups: [[0]], rowBlocks: ["a", "b"] }, ["INVALID_LABELS patworks:explain:RowBlocks", "(20)"]);
+  await refused("a missing block label", { variableGroups: [[0]], rowBlocks: test.ids.map((id, i) => (i ? id : null)) }, ["patworks:explain:RowBlocks"]);
+  await refused("too few reference values", { variableGroups: [[0]], reference: [1, 2] }, ["SHAPE_MISMATCH patworks:explain:Response", "got 2"]);
+  await refused("a row without a reference value, by its name", { variableGroups: [[0]] }, ["NON_FINITE patworks:explain:Response", test.ids[3]], { data: new pw.Dataset({ ...test, y: test.y.map((v, i) => (i === 3 ? NaN : v)) }) });
+  await refused("the score of a class with nothing to compare it with", { variableGroups: [[0]], classLabel: "alpha" }, ["patworks:explain:Response", "reference"], { model: classifier, data: classed });
+  await refused("labels without classes to compare them with", { variableGroups: [[0]], predictionType: "labels" }, ["INVALID_LABELS", "withClasses"], { model: (d) => d.ids, data: test });
+  await refused("a gap in a spectrum", { variableGroups: [[0]] }, ["NON_FINITE", test.ids[0]], { data: new pw.Dataset({ ...test, X: test.X.map((v, k) => (k === 7 ? NaN : v)) }) });
+  await refused("options of a gateway given again", { variableGroups: [[0]], response: 0 }, ["patworks:explain:GatewayOptions"], { model: again && (await pw.predictionGateway(fitted)) });
+  await refused("labels asked of a gateway of numbers", { variableGroups: [[0]], predictionType: "labels" }, ["patworks:explain:GatewayOptions"], { model: await pw.predictionGateway(fitted) });
+  await refused("a score that does not exist, and for which spectra", { variableGroups: [[0]], scoring: "syx", reference: test.y.map(() => 1) }, ["INVALID_SCORE patworks:explain:Metric", "the spectra as they are"]);
+  await refused("an option of another name", { groups: [[0]] }, ["INVALID_OPTION", "variableGroups"]);
+}
+await called("permutationImportance()", (d) => pw.permutationImportance(fitted, d, { variableGroups: [[0, 1], { start: 1400, end: 1500 }], numRepeats: 2 }), { data: test });
 
 finish("Checks of the explanations passed.");
