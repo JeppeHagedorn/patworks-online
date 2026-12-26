@@ -260,6 +260,7 @@ console.log("\nThe first call, which loads the file of the function\n");
   await first("screenPLS()", (fresh) => [{ scatter: [null, fresh.snv()] }, [1, 2], scans(fresh), { foldIds: folds() }], (fresh) => fresh.screenPLS);
   await first("screenPLSDA()", (fresh) => [{ scatter: [null, fresh.snv()] }, [1, 2], scans(fresh), { foldIds: folds() }], (fresh) => fresh.screenPLSDA);
   await first("selectionStability()", (fresh) => [(train) => [train.rows % 7, Math.round(Math.abs(train.y[0])) % 5], scans(fresh), { numResamples: 5 }], (fresh) => fresh.selectionStability);
+  await first("permutationTest()", (fresh) => [fresh.pipeline(fresh.snv(), fresh.pls({ components: 2 })), scans(fresh), { numPermutations: 5, cv: { foldIds: folds() }, returnPermutations: true }], (fresh) => fresh.permutationTest);
   await first("sampleParameters()", () => [{ gamma: { type: "uniform", lower: 1, upper: 3 }, kernel: { type: "categorical", values: ["a", "b"] } }, { numCandidates: 5, seed: 3 }], (fresh) => fresh.sampleParameters);
   await first("nextReferenceSample()", (fresh) => [scans(fresh).take(every(4, 0)), source.y.filter((_, i) => i % 4 === 0), scans(fresh).take(rest(4, 0)), source.y.filter((_, i) => i % 4), { method: "igs" }], (fresh) => fresh.nextReferenceSample);
   await first("selectAssayBatch()", (fresh) => [scans(fresh).take(every(4, 0)), scans(fresh).take(rest(4, 0)), rest(4, 0).map((i) => `p${i}`), { batchSize: 3 }], (fresh) => fresh.selectAssayBatch);
