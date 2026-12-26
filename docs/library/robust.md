@@ -11,6 +11,7 @@
 - Needs: nothing
 - Compare with: PCA, RobustPLS, mccvOutlierMap, HotellingT2, QResiduals
 - Evidence: robust_patworks.json#models[partial coverage finds an exact plane and leaves out the rows off it]; robust_patworks.json#mcd; robust_reference.json#cases; robust_reference.json#seeds
+- Time: 5 s
 
 | Option | What it does | Unit | Start with |
 | --- | --- | --- | --- |
@@ -25,7 +26,8 @@
 <!-- expect: robust PCA: \d+ of \d+ samples outside with each of 3 seeds: .+; \d+ more with some -->
 ```js
 // After SNV: which samples lie outside the plane of 2 components that most samples share? And with other seeds?
-const spectra = pw.preprocess(cal, [pw.snv()]);
+const every = cal.cols > 1000 ? Math.ceil(cal.cols / 500) : 1; // above 1000 channels only some, evenly spread: this method is slow
+const spectra = pw.preprocess(cal, [pw.snv(), pw.selectFeatures({ features: Array.from(cal.axis, (_, j) => j).filter((j) => j % every === 0) })]);
 const numComponents = Math.max(1, Math.min(2, cal.cols - 1, Math.floor(cal.rows / 4)));
 const numTrials = Math.min(1000, Math.max(250, (cal.rows * (cal.rows - 1)) / 2)); // every pair, up to 45 samples
 const outside = async (options) => (await pw.robustPca({ numComponents, numTrials, ...options }).fit(spectra)).outliers;
@@ -47,6 +49,7 @@ print(`robust PCA: ${always.length} of ${cal.rows} samples outside with each of 
 - Needs: response
 - Compare with: PLS, HuberPLS, RobustPCA, mccvOutlierMap
 - Evidence: robust_patworks.json#regressions[full coverage is least squares]; robust_patworks.json#regressions[partial coverage finds an exact plane and leaves out the rows off it]; robust_pls_reference.json#cases; robust_pls_reference.json#seeds
+- Time: 10 s
 
 | Option | What it does | Unit | Start with |
 | --- | --- | --- | --- |
@@ -65,7 +68,9 @@ print(`robust PCA: ${always.length} of ${cal.rows} samples outside with each of 
 // After SNV: which samples disagree with what most of them share, with each of 3 seeds, and in what?
 const numComponents = Math.max(1, Math.min(3, cal.cols - 1, Math.floor(cal.rows / 6)));
 const numTrials = Math.min(1000, Math.max(250, (cal.rows * (cal.rows - 1)) / 2)); // every pair, up to 45 samples
-const fit = (options) => pw.pipeline(pw.snv(), pw.robustPls({ numComponents, numTrials, ...options })).fit(cal);
+const every = cal.cols > 1000 ? Math.ceil(cal.cols / 500) : 1; // above 1000 channels only some, evenly spread: this method is slow
+const thin = pw.selectFeatures({ features: Array.from(cal.axis, (_, j) => j).filter((j) => j % every === 0) });
+const fit = (options) => pw.pipeline(pw.snv(), thin, pw.robustPls({ numComponents, numTrials, ...options })).fit(cal);
 const plain = await fit({ alpha: 1 }); // nothing left out: PLS, with limits of the same kind
 const runs = [await fit({ seed: 0 }), await fit({ seed: 1 }), await fit({ seed: 2 })];
 const always = runs[0].outliers.filter((id) => runs.every((run) => run.outliers.includes(id)));

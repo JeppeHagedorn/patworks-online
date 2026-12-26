@@ -4888,7 +4888,13 @@ believe the model. Of simulated good samples about 13 % lie outside with 20,
 measured, seeds 0 to 9 moved single predictions by up to 3 % extract; after SNV
 by up to 0.35, at 1100 to 1328 nm by up to 0.14. With `numTrials` of
 n(n − 1)/2 (780 for 40 samples) every pair of samples is looked at: 0.5, 0.09
-and 0.0000. `node tools/check_robust.mjs`.
+and 0.0000.
+
+**Time**: a fit of the 40 beers takes about 50 ms, or 90 ms with every pair of
+samples. At 786 × 2729 (synthetic, 3 components) one fit took 7 to 24 s in
+WebAssembly under Node on a busy machine, robust PCA 9 s and `pw.pls()` 0.4 s,
+so cross-validation at that size takes minutes; the Library's examples use
+every sixth channel there. `node tools/check_robust.mjs`.
 
 <!-- ---- explain -->
 <!-- ---- impute -->
