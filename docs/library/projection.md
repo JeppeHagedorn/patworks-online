@@ -9,7 +9,7 @@
 - Not when: You want the spectra of the constituents: the turned loadings are still at right angles to one another, with negative parts; MCR looks for spectra. The first component no longer holds the most. Another number of components gives other loadings, so choose it first, and leave the noisy ones out. The methods differ only where loadings differ in length: a PCA's do not, and all four give the same.
 - Also called: varimax, quartimax, equamax, parsimax, factor rotation, rotate loadings, simple structure, interpretable loadings, turn factors, kaiser
 - Needs: nothing
-- Compare with: PCA, RotatedPCA, RotatedPredictor, MCR
+- Compare with: PCA, RotatedPCA, RotatedPredictor, SparsePCA, MCR
 - Evidence: projection_patworks.json#rotations[two factors under quartimax reach the best of all angles]; projection_reference.json#rotations
 
 | Option | What it does | Unit | Default | Start with |
@@ -47,10 +47,10 @@ print(`together they hold ${(100 * shares.reduce((a, b) => a + b)).toFixed(2)} %
 - Stage: explore
 - Purpose: PCA with its components turned so that each has large loadings at few wavelengths. Residuals, T² and Q stay the same.
 - Use it when: You want to say what a component is, or to give a model scores that each stand for a region of the spectrum. It is PCA and orthomax in one step, and works in a pipeline. A PCA that is fitted already is turned by pw.orthomax(fitted), or by a rotation of your own with pw.rotatedPca.fromPca(fitted, rotation).
-- Not when: You look for groups in a score plot: the first two components no longer hold the most variation, and turned scores are correlated, so the plot shows a slanted cloud. (T² takes that into account.) You want fewer wavelengths: small loadings are not zero. Behind mlr() or another linear model it changes no prediction. Other numbers of components give other components, not one more.
+- Not when: You look for groups in a score plot: the first two components no longer hold the most variation, and turned scores are correlated, so the plot shows a slanted cloud. (T² takes that into account.) You want fewer wavelengths: small loadings are not zero, SparsePCA makes zeros. Behind mlr() or another linear model it changes no prediction. Other numbers of components give other components, not one more.
 - Also called: varimax PCA, rotated principal components, rotated scores, simple structure, factor rotation, interpretable components
 - Needs: nothing
-- Compare with: PCA, orthomax, MCR
+- Compare with: PCA, orthomax, SparsePCA, MCR
 - Evidence: projection_patworks.json#turned; projection_reference.json#rotatedPca
 
 | Option | What it does | Unit | Start with |
@@ -115,5 +115,48 @@ for (let c = 0; c < k; c++) {
   let best = 0;
   for (let j = 1; j < cal.cols; j++) if (Math.abs(rotated.weights[j * k + c]) > Math.abs(rotated.weights[best * k + c])) best = j;
   print(`turned component ${c + 1}: largest weight at ${cal.axis[best]} ${cal.axisUnit}; ${(100 * rotated.explainedYVarianceRatio[c]).toFixed(1)} % of the variation of ${cal.responseName}`);
+}
+```
+
+## SparsePCA
+
+- Title: sparse PCA
+- Stage: explore
+- Purpose: PCA whose loadings are exactly zero at most wavelengths, so that each component points at a few.
+- Use it when: You want to know which few wavelengths carry the variation, as for a sensor with some channels, or components that are easy to name. l1Bound sets how few: a component explains less the tighter it is. Lower it while the share of the variation hardly falls.
+- Not when: You want to predict or to choose wavelengths for a calibration: it never sees the response; use a selector for PLS. Neighbouring wavelengths say nearly the same, and which of them stay is partly chance: read a region, not a single wavelength. The components are not at right angles, their scores are correlated, and what one explains counts only beyond the earlier ones. For simple loadings without zeros take RotatedPCA.
+- Also called: spca, sparse principal components, lasso PCA, l1, penalized PCA, witten, nonnegative PCA, sparse loadings, variable selection
+- Needs: nothing
+- Compare with: PCA, RotatedPCA, MCR, CovSelSelector
+- Evidence: projection_patworks.json#sparse; projection_reference.json#sparse
+
+| Option | What it does | Unit | Start with |
+| --- | --- | --- | --- |
+| numComponents | Components that are kept, fewer than samples | | 2 or 3 |
+| l1Bound | Largest sum of the absolute loadings of a component, from 1 (one wavelength) to the square root of their number (PCA). One number, or one for each component. null: half that root, or 1 | | null, then lower in steps |
+| algorithm | "deflation" finds one component after the other. "als" fits them together: it is no published method, may explain a little more, and may stop early; it says so | | "deflation" |
+| nonnegative | Lets no loading fall below zero, as for spectra that add up. A loading that needs both signs is then lost | | false |
+| orthogonalScores | Keeps the scores of the search apart. Those of transform() are fitted anew and stay correlated | | false |
+| center | Takes the mean spectrum off. Without it the first component mostly describes the mean | | true |
+| scale | Divides every variable by its spread. For variables of different kinds; in spectra it raises noise | | false for spectra |
+| initialLoadings | Where the search starts, one row for each wavelength. null: the loadings of PCA | | null |
+| tolerance | The search ends when a round moves the loadings less than this | | 0.00000001 |
+| maxIterations | Most rounds for each component; a warning says when they were too few | rounds | 1000 |
+
+<!-- expect: PCA: \d+ of \d+ wavelengths, \d+\.\d % of the variation -->
+<!-- expect: l1Bound \d+\.\d\d: \d+ of \d+ wavelengths, \d+\.\d % of the variation -->
+```js
+// After SNV: with how few wavelengths do two components still hold most of the variation?
+const spectra = pw.preprocess(cal, [pw.snv()]);
+const pca = await pw.pca({ numComponents: Math.min(2, cal.rows - 1, cal.cols) }).fit(spectra);
+const numComponents = pca.explainedVariance.filter((v) => v > 1e-12 * pca.explainedVariance[0]).length;
+const total = (shares) => `${(100 * shares.reduce((a, b) => a + b)).toFixed(1)} % of the variation`;
+print(`PCA: ${cal.cols} of ${cal.cols} wavelengths, ${total(pca.explainedVarianceRatio)}`);
+const root = Math.sqrt(cal.cols);
+for (const part of [0.8, 0.5, 0.25, 0.1]) {
+  const l1Bound = Math.max(1, part * root);
+  const model = await pw.sparsePca({ numComponents, l1Bound }).fit(spectra);
+  const used = cal.axis.filter((_, j) => Array.from({ length: numComponents }, (_, c) => model.loadings[j * numComponents + c]).some((v) => v !== 0));
+  print(`l1Bound ${l1Bound.toFixed(2)}: ${used.length} of ${cal.cols} wavelengths, ${total(model.explainedVarianceRatio)}; from ${used[0]} to ${used[used.length - 1]} ${cal.axisUnit}`);
 }
 ```

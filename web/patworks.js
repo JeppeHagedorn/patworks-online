@@ -21205,7 +21205,7 @@ export const predictorEnvelope = later(envelopePart, "predictorEnvelope()", "Pre
 // ---- svm
 
 // ---- projection
-const projectionPart = familyPart("Rotated models", () => import("./projection.js"), () => ({ FittedClassifier, FittedPca, FittedPipeline, FittedSteps, layoutOf, matrixInput, modelInput, readContributions, rotationRules, sameAxis, wave7Options, withExtrasModel }));
+const projectionPart = familyPart("Rotated and sparse PCA", () => import("./projection.js"), () => ({ FittedClassifier, FittedPca, FittedPipeline, FittedSteps, layoutOf, matrixInput, modelInput, readContributions, rotationRules, sameAxis, wave7Options, withExtrasModel }));
 const rotationRules = {
   method: ["varimax", choice("varimax", "quartimax", "equamax", "parsimax")],
   gamma: [null, (f, name, value) => {
@@ -21251,6 +21251,32 @@ export const rotatedPca = Object.assign(orAlone(later(projectionPart, "rotatedPc
 export async function rotatedPredictor(...args) {
   return viaPart(projectionPart, "rotatedPredictor", args, false);
 }
+/**
+ * PCA whose loadings are zero outside a few variables
+ * (patworks.decomposition.SparsePCA; Witten, Tibshirani and Hastie 2009): the
+ * absolute loadings of a component add up to at most `l1Bound`, from 1 (one
+ * variable) to the square root of their number (ordinary PCA), a number or one
+ * for each; null is half that root. `algorithm` "deflation" (one component
+ * after the other) or "als" (all together); `nonnegative` loadings;
+ * `orthogonalScores` in the search; `center`, `scale`; `initialLoadings` (rows
+ * of components) to start from. A step, and with fit(dataset) a model.
+ */
+export const sparsePca = orAlone(later(projectionPart, "sparsePca()", "SparsePCA", {
+  numComponents: [2, whole(1)],
+  l1Bound: [null, (f, name, value) => {
+    if (value !== null && ![value].flat().every(Number.isFinite)) throw new PatworksError("INVALID_OPTION", `${name} of ${f} must be a number, one for each component, or null; got ${shown(value)}.`);
+  }],
+  algorithm: ["deflation", (f, name, value) => ({ defl: "deflation", asls: "als" })[value] ?? member(f, name, value, ["deflation", "als"])],
+  nonnegative: [false, yesNo],
+  orthogonalScores: [false, yesNo],
+  center: [true, yesNo],
+  scale: [false, yesNo],
+  initialLoadings: [null, (f, name, value) => {
+    if (value !== null && !(Array.isArray(value) && value.every((row) => row?.length === value[0].length && Array.from(row).every(Number.isFinite)))) throw new PatworksError("INVALID_OPTION", `${name} of ${f} must be rows of numbers, one row for each variable, or null.`);
+  }],
+  tolerance: [1e-8, number({ positive: true })],
+  maxIterations: [1000, whole(1)],
+}), "fitSparsePca");
 
 // ---- maps
 

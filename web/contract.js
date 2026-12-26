@@ -168,6 +168,7 @@ export const STEPS = {
   // ---- svm
   // ---- projection
   RotatedPCA: { ...laterStep, output: "features", axis: "gone" },
+  SparsePCA: { ...laterStep, output: "features", axis: "gone" },
   // ---- maps
   // ---- multiway
   // ---- imaging

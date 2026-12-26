@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Rotated loadings and models (pw.orthomax(), pw.rotatedPca(),
-// pw.rotatedPredictor()) through the public API: rotation.rs in the engine's
-// third module, web/projection.js.
+// pw.rotatedPredictor()) and sparse PCA (pw.sparsePca()) through the public API:
+// rotation.rs and sparse_pca.rs in the engine's third module, web/projection.js.
 //
 //   node tools/check_projection.mjs
 //
@@ -261,5 +261,94 @@ console.log("\nrotatedPredictor: on beer, and what is refused\n");
   }, { data: cal, keeps: true });
 }
 
+// ---------------------------------------------------------------- sparse PCA
 
-finish("Rotations: all checks passed.");
+console.log("\nsparsePca: PATworks' own tests\n");
+{
+  const { relaxed, bounded, algebra, nonnegative, refused } = upstream.sparse;
+  const data = datasetOf(spectra);
+  const sum = (a) => a.reduce((x, y) => x + y, 0);
+  const column = (a, j, k) => list(a).filter((_, i) => i % k === j);
+  const pca = await pw.pca({ numComponents: 2 }).fit(data);
+  const plain = await pca.diagnostics(data);
+  for (const algorithm of relaxed.algorithms) {
+    const wide = await pw.sparsePca({ ...relaxed.options, algorithm }).fit(data);
+    within(`${algorithm}: a bound that does not bind gives PCA's reconstruction`, apart((await wide.diagnostics(data)).reconstruction, plain.reconstruction), relaxed.limits.reconstruction);
+    within(`${algorithm}: ... and its share of the variance`, Math.abs(sum(wide.explainedVarianceRatio) - sum(pca.explainedVarianceRatio)), relaxed.limits.ratio);
+    const tight = await pw.sparsePca({ ...bounded.options, algorithm }).fit(data);
+    const columns = [0, 1].map((j) => column(tight.loadings, j, 2));
+    within(`${algorithm}: loadings of length 1`, Math.max(...columns.map((v) => Math.abs(sum(v.map((w) => w * w)) - 1))), bounded.limits.length);
+    within(`${algorithm}: ... and within the bound`, Math.max(0, ...columns.map((v) => sum(v.map(Math.abs)) - bounded.options.l1Bound)), bounded.limits.sum);
+  }
+  const model = await pw.sparsePca(algebra.options).fit(data);
+  const found = await model.diagnostics(probeOf(algebra.probe));
+  const covariance = model.scoreCovariance;
+  const det = covariance[0] * covariance[3] - covariance[1] * covariance[2];
+  const t2 = Array.from({ length: algebra.probe.rows }, (_, i) => {
+    const [a, b] = [0, 1].map((j) => found.scores[2 * i + j] - model.scoreMean[j]);
+    return (a * a * covariance[3] - 2 * a * b * covariance[1] + b * b * covariance[0]) / det;
+  });
+  within("T² by the inverse of the covariance of the scores", apart(found.hotellingT2, t2), algebra.limits.hotellingT2);
+  const own = await model.diagnostics(data);
+  within("... which the contributions add up to", apart((await model.modelContributions(data)).hotellingT2, own.hotellingT2), algebra.limits.hotellingT2);
+  within("the shares are what both components explain together", Math.abs(sum(model.explainedVarianceRatio) - (1 - sum(own.residuals.map((v) => v * v)) / sum(list(data.X).map((v, i) => (v - model.mean[i % 6]) ** 2)))), algebra.limits.cumulative);
+  check("no component explains less than nothing", model.explainedVarianceRatio.every((v) => v >= algebra.limits.ratioAbove));
+  const positive = await pw.sparsePca(nonnegative.options).fit(data);
+  const lengths = [0, 1].map((j) => Math.sqrt(sum(column(positive.algorithmScores, j, 2).map((v) => v * v))));
+  const normal = positive.algorithmScores.map((v, i) => v / lengths[i % 2]);
+  check("nonnegative: no loading below 0", positive.loadings.every((v) => v >= 0));
+  within("orthogonalScores: the scores of the search are", apart(times(turnedOver(normal, 2), normal, data.rows), [1, 0, 0, 1]), nonnegative.limits.orthogonal);
+  within("transform() of the calibration rows gives their scores", apart((await positive.transform(data)).scores, positive.scores), nonnegative.limits.scores);
+  const said = await refusal(() => pw.sparsePca(refused.options).fit(data));
+  check(`a bound below 1 is refused: ${refused.error}`, said.startsWith(`INVALID_OPTION ${refused.error}`), said);
+}
+
+console.log("\nsparsePca: another calculation in NumPy and SciPy\n");
+const rowsFrom = (name) => (name === "beer" ? [cal, test] : [datasetOf(reference.table.slice(0, 32)), datasetOf(reference.table.slice(32))]);
+for (const c of reference.sparse) {
+  const [data, fresh] = rowsFrom(c.data);
+  const k = c.options.numComponents;
+  const model = await pw.sparsePca({ maxIterations: 20000, ...c.options, tolerance: 1e-15 }).fit(data);
+  const found = await model.diagnostics(fresh);
+  const some = model.loadings.filter((_, i) => Math.floor(i / k) % c.every === 0);
+  const name = `${c.data}, ${c.options.algorithm}, bound ${c.options.l1Bound}${c.options.nonnegative ? ", nonnegative" : ""}${c.options.scale ? ", scaled" : ""}`;
+  check(`${name}: ${c.nonzero.join(" and ")} loadings are not 0`, model.nonzeroLoadings.join() === c.nonzero.join(), model.nonzeroLoadings.join());
+  within(`${name}: loadings, scores of the search`, Math.max(share(some, c.loadings.flat()), share(model.algorithmScores.slice(0, c.algorithmScores.length * k), c.algorithmScores.flat())), 1e-8);
+  within(`${name}: scores, T² and Q of new rows, shares`, Math.max(share(found.scores, c.scores.flat()), share(found.hotellingT2, c.t2), share(found.qResiduals, c.q), share(model.explainedVarianceRatio, c.ratio)), 1e-8);
+}
+
+await step("SparsePCA", pw.sparsePca, { data: cal, settings: [{ numComponents: 2, l1Bound: 6 }, { numComponents: 3, l1Bound: [4, 6, 8] }, { numComponents: 2, algorithm: "als", nonnegative: true, maxIterations: 20 }], steps: () => [pw.snv()], before: pw.mlr() });
+await called("sparsePca().fit()", (d) => pw.sparsePca({ numComponents: 2, l1Bound: 6 }).fit(d), { data: cal, keeps: true });
+
+console.log("\nsparsePca: what is said, and what is refused\n");
+{
+  const model = await pw.sparsePca({ numComponents: 2, l1Bound: 5 }).fit(cal);
+  const alone = await pw.fitSteps([pw.sparsePca({ numComponents: 2, l1Bound: 5 })], cal);
+  check("pw.fitSteps() with it alone gives the scores of the model", apart((await alone.transform(test)).X, (await model.transform(test)).scores) === 0);
+  const [said] = alone.stepDetails;
+  check("stepDetails has the loadings and how the search went", said.loadings.length === 2 * cal.cols && said.nonzeroLoadings.join() === model.nonzeroLoadings.join() && said.converged === model.converged, JSON.stringify(Object.keys(said)));
+  const short = await pw.sparsePca({ numComponents: 2, l1Bound: 5, maxIterations: 1 }).fit(cal);
+  check("a search stopped too soon says so", short.converged === false && short.terminationReason === "iteration-limit" && short.warnings[0].includes("maxIterations"));
+  check('"asls" and "defl" are the names of old', pw.sparsePca({ algorithm: "asls" }).algorithm === "als" && pw.sparsePca({ algorithm: "defl" }).algorithm === "deflation");
+  const start = Array.from({ length: cal.cols }, (_, j) => list(model.loadings.subarray(2 * j, 2 * j + 2)));
+  const again = await pw.sparsePca({ numComponents: 2, l1Bound: 5, initialLoadings: start }).fit(cal);
+  check("from its own loadings the search is over at once", again.numIterations.every((v) => v <= 2) && share(again.loadings, model.loadings) < 1e-6, again.numIterations.join());
+  const { rotated } = await pw.orthomax(await pw.pca({ numComponents: 2 }).fit(cal));
+  for (const [what, run, start] of [
+    ["a rotation of it", () => pw.orthomax(model), "UNSUPPORTED_MODEL patworks:decomposition:RotationModel"],
+    ["as many components as samples", () => pw.sparsePca({ numComponents: 3 }).fit(cal.take([0, 1, 2])), "COMPONENTS_UNAVAILABLE patworks:decomposition:SparseComponents"],
+    ["bounds for another number of components", () => pw.sparsePca({ l1Bound: [3, 3, 3] }).fit(cal), "INVALID_OPTION patworks:decomposition:SparseL1Bound"],
+    ["a start of another size", () => pw.sparsePca({ initialLoadings: [[1, 0], [0, 1]] }).fit(cal), "SHAPE_MISMATCH patworks:decomposition:SparseInitialLoadings"],
+    ["the same spectrum over and over", () => pw.sparsePca().fit(datasetOf(Array(4).fill(spectra[3]))), "COMPONENTS_UNAVAILABLE patworks:decomposition:SparseRank"],
+    ["a bound that is no number", () => pw.sparsePca({ l1Bound: "6" }), "INVALID_OPTION"],
+    ["a start that is no rows", () => pw.sparsePca({ initialLoadings: [[1, 0], [1]] }), "INVALID_OPTION"],
+    ["another algorithm", () => pw.sparsePca({ algorithm: "lars" }), "INVALID_OPTION"],
+  ]) {
+    const said = await refusal(run);
+    check(`${what} is refused: ${start}`, said.startsWith(start), said);
+  }
+  check("(a rotated PCA is not a sparse one)", rotated.constructor !== model.constructor);
+}
+
+
+finish("Rotations and sparse PCA: all checks passed.");

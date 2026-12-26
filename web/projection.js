@@ -1,7 +1,8 @@
-// Rotated loadings (pw.orthomax(), pw.rotatedPca(), pw.rotatedPredictor()): the
-// steps of a pipeline and the models of their own. patworks.js loads this file
-// with the first call; the engine (rotation.rs, in the module of the later
-// families) has the arithmetic. No DOM.
+// Rotated loadings (pw.orthomax(), pw.rotatedPca(), pw.rotatedPredictor()) and
+// sparse PCA (pw.sparsePca()): the steps of a pipeline and the models of their
+// own. patworks.js loads this file with the first call; the engine (rotation.rs
+// and sparse_pca.rs, in the module of the later families) has the arithmetic.
+// No DOM.
 
 export function functions({
   FittedClassifier, FittedPca, FittedPipeline, FittedSteps, PatworksError,
@@ -12,6 +13,11 @@ export function functions({
     "patworks:decomposition:LatentRank": "COMPONENTS_UNAVAILABLE",
     "patworks:decomposition:OrthomaxRange": "FIT_FAILED",
     "patworks:decomposition:RotationMatrix": "INVALID_OPTION",
+    "patworks:decomposition:SparseComponents": "COMPONENTS_UNAVAILABLE",
+    "patworks:decomposition:SparseInitialLoadings": "SHAPE_MISMATCH",
+    "patworks:decomposition:SparseL1Bound": "INVALID_OPTION",
+    "patworks:decomposition:SparseLoadingRank": "COMPONENTS_UNAVAILABLE",
+    "patworks:decomposition:SparseRank": "COMPONENTS_UNAVAILABLE",
     "patworks:decomposition:TooFewSamples": "TOO_FEW_ROWS",
     "patworks:decomposition:TooManyComponents": "COMPONENTS_UNAVAILABLE",
     "patworks:diagnostics:RankDeficientLoadings": "COMPONENTS_UNAVAILABLE",
@@ -81,7 +87,7 @@ export function functions({
   // ------------------------------------------------------------ linear models with correlated scores
 
   /**
-   * What rotated PCA and a rotated predictor share: a linear model
+   * What rotated PCA, sparse PCA and a rotated predictor share: a linear model
    * whose scores may be correlated. Its numbers are Float64Arrays: `mean`,
    * `scale`, `loadings`, `projection` (variables x components, row-major),
    * `scores` of the calibration rows (rows x components), `scoreMean`,
@@ -334,6 +340,7 @@ export function functions({
 
   /** What a value that is no model to turn is, in words. */
   function wordsOf(value) {
+    if (value instanceof FittedSparsePca) return "a sparse PCA, whose zeros a rotation would fill";
     if (value instanceof FittedRotatedPredictor) return "a rotated predictor: turn the pipeline it was made from (.base)";
     if (value instanceof FittedSteps) return "fitted preprocessing steps (a PCA among them is not turned there: use pw.rotatedPca() as the step in its place)";
     if (value instanceof FittedPipeline || value?.modelType) return `a fitted pipeline that ends with ${value.modelType === "pls1" ? "pls" : value.modelType}()`;
@@ -354,6 +361,33 @@ export function functions({
     return new FittedRotatedPredictor(base, model, factors, rotation, information);
   }
 
+  // ------------------------------------------------------------ sparse PCA
+
+  /** A sparse PCA: `loadings` with zeros, and beside the numbers all have, `l1Bound` of each component, `nonzeroLoadings`, `algorithmScores` (as the search left them) and how it went: numIterations, converged, terminationReason, objectiveHistory. */
+  class FittedSparsePca extends FittedProjection {
+    constructor(step, model, dataset) {
+      super(model, placeOf(dataset));
+      this.names = named("sparsepc", this.numComponents);
+      this.steps = [step];
+      this.explainedVarianceRatio = numbers(model.ratio());
+      this.algorithmScores = numbers(model.searchScores());
+      this.objectiveHistory = numbers(model.searchHistory());
+      Object.assign(this, JSON.parse(model.searchDetails()));
+      this.warnings = slowSearch(this);
+    }
+
+    describe() {
+      return { ...this.steps[0] };
+    }
+  }
+  const sparseFit = (o, { X, rows, cols }) => {
+    const bounds = o.l1Bound === null ? [] : [o.l1Bound].flat();
+    const start = o.initialLoadings ?? [];
+    return engine().LatentModel.sparsePca(X, rows, cols, o.numComponents, numbers(bounds), o.algorithm, o.nonnegative, o.orthogonalScores, o.center, o.scale, numbers(start.flat()), start.length, o.tolerance, o.maxIterations);
+  };
+  const slowSearch = ({ converged, terminationReason }) =>
+    converged ? [] : [terminationReason === "iteration-limit" ? "The search for sparse loadings had not settled at maxIterations and was kept as it was then: raise maxIterations." : 'The "als" search stopped at a step that would have made the fit worse, and kept the loadings before it: compare with algorithm: "deflation".'];
+
   return {
     codes,
 
@@ -361,6 +395,11 @@ export function functions({
       RotatedPCA: stepOf(ofFit, "rotatedpc", (fitted, step) => {
         const { rotated: loadings, rotation, information } = readRotation(fitted.rotation(), step);
         return { details: { loadings, rotation, explainedVarianceRatio: numbers(fitted.ratio()), information }, warnings: slowRotation(information) };
+      }),
+      SparsePCA: stepOf(sparseFit, "sparsepc", (fitted) => {
+        const found = JSON.parse(fitted.searchDetails());
+        const [, p, k] = fitted.shape();
+        return { details: { loadings: numbers(fitted.numbers().subarray(2 * p, 2 * p + p * k)), explainedVarianceRatio: numbers(fitted.ratio()), ...found }, warnings: slowSearch(found) };
       }),
     },
 
@@ -405,6 +444,10 @@ export function functions({
       const information = informationOf("rotatedPredictor()", options);
       const rotation = rotationMatrix(R, factorsOf(base, "rotatedPredictor()"));
       return turnedPredictor(base, await latentFactors(base), rotation, information);
+    },
+
+    async fitSparsePca(step, dataset) {
+      return fitAlone("sparsePca()", step, dataset, sparseFit, (model) => new FittedSparsePca(step, model, dataset));
     },
   };
 }
