@@ -160,6 +160,36 @@ console.log("\nReal materials that look alike, or one too many: what the residua
   check(`... ${more.iterations} steps settle, and change them by less than 1e-4`, more.converged && more.iterations < 1000 && apart(Array.from(more.abundances.X), Array.from(four.abundances.X)) < 1e-4, more.iterations);
   check("one of them fewer settles, and is wrong: the fractions by more than 0.5, the largest residual more than 100 times higher", three.converged && off(three) > 0.5 && most(three) > 100 * most(four), `${off(three)} ${most(three) / most(four)}`);
   check("one too many does not settle in 5000 steps either, and lowers the largest residual by less than 10 %", !five.converged && most(five) > 0.9 * most(four), most(five) / most(four));
+
+  // The largest and the median residual with three, four and five materials.
+  const residuals = async (image, mask = null) => (await Promise.all([3, 4, 5].map((count) => pw.unmixSuccessiveProjection(image, count, { mask, maxIterations: 1000 })))).map(({ residual }) => {
+    const sorted = Array.from(residual).filter(Number.isFinite).sort((a, b) => a - b);
+    return { largest: sorted.at(-1), median: sorted[sorted.length >> 1] };
+  });
+  const said = (list) => list.map(({ largest, median }) => `${largest.toFixed(3)} (${median.toFixed(3)})`).join(", ");
+  /** What the texts say of the right number: one fewer raises a residual clearly, one more lowers neither so. */
+  const tells = ([few, right, many], which) => few[which] > 5 * right[which] && many[which] > 0.9 * right[which];
+  const same = (list, which) => Math.max(...list.map((r) => r[which])) < 1.05 * Math.min(...list.map((r) => r[which]));
+  for (const [what, share, first] of [["one nearly empty pixel", 0.02, 199], ["ten edge pixels at half the signal", 0.5, 190]]) {
+    const image = X.map((row, i) => (i >= first ? row.map((v) => share * v) : row));
+    const [all, used] = [await residuals(image), await residuals(image, image.map((_, i) => i < first))];
+    check(`${what}: the largest residual is the same with three, four and five materials, and the median tells: ${said(all)}`, same(all, "largest") && tells(all, "median"));
+    check(`... left out by the mask both tell: ${said(used)}`, tells(used, "largest") && tells(used, "median"));
+    if (share === 0.02) check("... the numbers of README.md", said(all) === "4.237 (0.204), 4.237 (0.008), 4.237 (0.008)");
+  }
+  // The material that is missed when three are asked for, in five pixels only.
+  const missed = [0, 1, 2, 3].find((k) => !three.pixelIndices.includes(k));
+  const rare = await residuals(shares.map((row, i) => {
+    const kept = row.map((v, k) => (k === missed && i >= 8 ? 0 : v));
+    const total = kept.reduce((a, b) => a + b);
+    return materials[0].map((_, j) => kept.reduce((sum, share, k) => sum + (share / total) * materials[k][j], 0) + 0.001 * noise());
+  }));
+  check(`a material in five pixels: the largest tells, and the median does not: ${said(rare)}`, tells(rare, "largest") && same(rare, "median"));
+  const uneven = await residuals(X.map((row) => {
+    const thickness = 0.8 + 0.4 * random();
+    return row.map((v) => thickness * v);
+  }));
+  check(`a thickness that changes by up to 20 %: neither tells: ${said(uneven)}`, !tells(uneven, "largest") && !tells(uneven, "median"));
 }
 
 await called("unmixSuccessiveProjection()", (d) => pw.unmixSuccessiveProjection(d, 3), { data: pixels });
@@ -363,6 +393,19 @@ await called("iterativeTargetDetection()", (d) => pw.iterativeTargetDetection(d,
   const plain = { axis: Array.from(first.axis), axisUnits: "index", clutterComponents: 2 };
   check("rows with their axis take a dataset of targets on the same one, also one without a unit", (await Promise.all([targets, inUnit("")].map((t) => pw.iterativeTargetDetection(images.first.X, t, plain)))).every((one) => calls(one) === calls(found)));
 
+  // One unit in two spellings: a file of an instrument says "cm^-1", a person "cm-1".
+  const image = (axisUnit) => new pw.Dataset({ ...first, axisUnit });
+  for (const [one, ...others] of [["cm^-1", "cm-1", "cm\u207b\u00b9", "1/cm", " CM^-1 "], ["nm", "nanometers", "Nanometre"]]) {
+    const taken = await Promise.all(others.flatMap((unit) => [
+      pw.iterativeTargetDetection(image(one), inUnit(unit), { clutterComponents: 2 }).then((r) => calls(r) === calls(found)),
+      pw.iterativeTargetDetection(images.first.X, inUnit(one), { ...plain, axisUnits: unit }).then((r) => calls(r) === calls(found)),
+      pw.spectralSimilarity(image(one), inUnit(unit), { method: "gsam", clutter: image(unit) }).then(({ scores }) => scores.rows === first.rows),
+      pw.applyTargetDetection({ ...found.model, axisUnits: one }, image(unit)).then((r) => r.pixelClass.length === first.rows),
+      pw.applyTargetDetection({ ...found.model, axisUnits: unit.trim() }, images.first.X, { axis: plain.axis, axisUnits: one }).then((r) => r.pixelClass.length === first.rows),
+    ])).then((all) => all.every(Boolean), (error) => error.message);
+    check(`"${one}" is also ${others.map((unit) => `"${unit}"`).join(", ")}: between spectra, targets, clutter and model`, taken === true, taken);
+  }
+
   console.log("\nWhat is refused\n");
   const shifted = new pw.Dataset({ ...targets, axis: Float64Array.from(targets.axis, (v) => v + 1) });
   const [gap, dark] = [NaN, 0].map((value) => {
@@ -497,18 +540,23 @@ for (const one of reference.targetDetection.filter((c) => c.fresh)) {
   const taken = await Promise.all([pw.applyTargetDetection(unitless, bare), pw.applyTargetDetection(unitless, images.second.X, { axis }), pw.scoreTargetTiles(unitless, images.second.X, { axis, imageSize: [images.height, images.width] })])
     .then((all) => all.every((one) => one.scores.X.join() === found.scores.X.join()), (error) => error.message);
   check("a model of a dataset without a unit takes such a dataset, and rows with axis alone", unitless.axisUnits === "" && taken === true, taken);
+  const oneSided = await Promise.all([pw.applyTargetDetection(unitless, second), pw.applyTargetDetection(unitless, images.second.X, { axis, axisUnits: "nm" }), pw.applyTargetDetection(model, bare)])
+    .then((all) => all.every((one) => one.scores.X.join() === found.scores.X.join()), (error) => error.message);
+  check("... and a unit that only the spectra or only the model has is no difference", oneSided === true, oneSided);
 
   console.log("\nWhat is refused\n");
-  const shifted = new pw.Dataset({ ...second, axis: Float64Array.from(second.axis, (v) => v + 1) });
+  const moved = Float64Array.from(second.axis, (v) => v + 1);
+  const shifted = new pw.Dataset({ ...second, axis: moved });
   const other = new pw.Dataset({ ...second, axisUnit: "nm" });
   const changed = (fields) => () => pw.applyTargetDetection({ ...file, ...fields }, second);
   for (const [what, run, code, says] of [
     ["a dataset on another axis", () => pw.applyTargetDetection(model, shifted), "AXIS_MISMATCH patworks:detection:SpectralAxisMismatch", "0 to 13 index"],
-    ["... or in another unit", () => pw.applyTargetDetection(model, other), "AXIS_MISMATCH patworks:detection:SpectralAxisMismatch", "unit"],
+    ["... which says what to do", () => pw.applyTargetDetection(model, shifted), "AXIS_MISMATCH patworks:detection:SpectralAxisMismatch", "in its unit and order. These are at other positions, or in another order: interpolate them to it (pw.interpolateAxis()), or fit a model on theirs"],
+    ["... also where the axis of the model has no unit, and is not asked for one", () => pw.applyTargetDetection(unitless, images.second.X, { axis: moved }), "AXIS_MISMATCH patworks:detection:SpectralAxisMismatch", "(0 to 13, without a unit), in its order. These are at other positions, or in another order: interpolate"],
+    ["... or in another unit", () => pw.applyTargetDetection(model, other), "AXIS_MISMATCH patworks:detection:SpectralAxisMismatch", '(0 to 13 index), in its unit and order. The axis of these is in "nm": give both in one unit'],
     ["an axis for a model without one", () => pw.applyTargetDetection(plain, images.second.X, { axis: Array.from(second.axis), axisUnits: "index" }), "AXIS_MISMATCH patworks:detection:SpectralAxisMismatch", "leave axis and axisUnits out"],
     ["rows without an axis, where the model has one", () => pw.applyTargetDetection(model, images.second.X), "AXIS_MISMATCH patworks:detection:SpectralAxisMismatch", "(0 to 13 index), in its unit and order: give axis and axisUnits, or a dataset"],
-    ["... or where that one has no unit", () => pw.applyTargetDetection(unitless, images.second.X), "AXIS_MISMATCH patworks:detection:SpectralAxisMismatch", "(0 to 13, without a unit), in its unit and order: give axis, or a dataset"],
-    ["a unit where the model has none", () => pw.applyTargetDetection(unitless, images.second.X, { axis, axisUnits: "nm" }), "AXIS_MISMATCH patworks:detection:SpectralAxisMismatch", "leave axisUnits out"],
+    ["... or where that one has no unit", () => pw.applyTargetDetection(unitless, images.second.X), "AXIS_MISMATCH patworks:detection:SpectralAxisMismatch", "(0 to 13, without a unit), in its order: give axis, or a dataset"],
     ["axis alone where the model has a unit", () => pw.applyTargetDetection(model, images.second.X, { axis }), "INVALID_OPTION patworks:detection:SpectralAxis", "together"],
     ["no model", () => pw.applyTargetDetection(null, second), "INVALID_MODEL patworks:detection:InvalidModel", "iterativeTargetDetection()"],
     ["a model of another kind", changed({ kind: "NetAnalyteSignal" }), "INVALID_MODEL patworks:detection:InvalidModel", "NetAnalyteSignal"],
@@ -680,6 +728,16 @@ for (const { name, bands, options, projection, distances, mean, covariance, lear
   check("another seed draws another projection, the same seed the same", other.score(lines, { imageSize }).distances.join() !== distances.join() && (await pw.streamingRx({ WarmupLines: 5, Seed: 380, NumProjections: 8, Momentum: 0.1, Regularization: 1e-6, UpdateLimit: "Inf" })).score(lines, { imageSize }).distances.join() === distances.join());
   check("the options are the detector's", JSON.stringify(start.options) === '{"numProjections":8,"momentum":0.1,"warmupLines":5,"regularization":0.000001,"seed":380,"updateLimit":null}' && start.options.updateLimit === Infinity, JSON.stringify(start.options));
 
+  // The unit of the axis from one line to the next: another spelling, spaces or none are no difference, and the first one stated stays.
+  const inUnit = (axisUnit) => new pw.Dataset({ ...lines, axisUnit });
+  const kept = [];
+  const stopped = await refusal(() => ["", " cm^-1 ", "cm-1", "", "1/cm"].reduce((last, unit) => {
+    const { detector: next } = last.score(inUnit(unit));
+    kept.push(next.axisUnit);
+    return next;
+  }, start));
+  check("lines with their unit spelled otherwise, or without one, go on", kept.join() === ",cm^-1,cm^-1,cm^-1,cm^-1", `${kept.join()} ${stopped}`);
+
   console.log("\nWhat is refused\n");
   const shifted = new pw.Dataset({ ...lines, axis: Float64Array.from(lines.axis, (v) => v + 1) });
   const gap = lines.take(range(0, 12));
@@ -695,7 +753,8 @@ for (const { name, bands, options, projection, distances, mean, covariance, lear
     ["a line of one pixel", () => start.score([[1, 2, 3]]), "SHAPE_MISMATCH patworks:detection:Line", "two pixels"],
     ["lines that are not full", () => start.score(lines, { imageSize: [16, 11] }), "SHAPE_MISMATCH patworks:detection:Cube", "must be [lines, pixels], whose product is the number of spectra, 192"],
     ["another number of variables later", () => detector.score(scan.lines[0].map((row) => row.slice(1))), "SHAPE_MISMATCH patworks:detection:Bands", "24 variables, these have 23"],
-    ["another axis later", () => detector.score(shifted), "AXIS_MISMATCH", "streamingRx()"],
+    ["another axis later", () => detector.score(shifted), "AXIS_MISMATCH", "at other positions of the axis than those before: another camera or range needs a new streamingRx()"],
+    ["the same axis in another unit later", () => detector.score(inUnit("nm")), "AXIS_MISMATCH", 'have their axis in "nm", those before in "index": give all in one unit.'],
     ["a pixel with a gap, by its id", () => detector.score(gap), "NON_FINITE", "line1"],
     ["a regularization that is lost beside the variances", async () => (await pw.streamingRx({ warmupLines: 1 })).score(huge).detector.score(huge), "SINGULAR MATLAB:posdef", "larger one"],
     ["an option score() does not have", () => start.score(lines, { sink: 1 }), "INVALID_OPTION", "sink"],
@@ -712,9 +771,12 @@ console.log("\nWhat no result tells, and the texts must\n");
   const entry = (name) => entries.find((part) => part.startsWith(`${name}\n`));
   const [readme, api] = [text("README.md"), text("web/patworks.js")];
   for (const [what, ...places] of [
-    ["when the fractions do not settle: more steps, and the residual tells whether a material is too many", [entry("unmixSuccessiveProjection"), /5000 when converged is false.*only if the largest residual then hardly rises/], [readme, /the residual tells how many there are, and `converged` whether to allow more steps/]],
+    ["when the fractions do not settle: more steps, and the residuals tell whether a material is too many", [entry("unmixSuccessiveProjection"), /5000 when converged is false.*only if neither the largest nor the median residual then clearly rises, with empty and edge pixels masked/], [readme, /the residuals tell how many there are, and `converged` whether to allow more steps/]],
+    ["... once empty and edge pixels are masked, by the largest and the median", [entry("unmixSuccessiveProjection"), /empty or edge pixel keeps a high residual with any number of materials: mask both.*lowers the largest or the median clearly, one too many neither/], [entry("unmixSuccessiveProjection"), /\| mask \|.*false for the edge, empty and saturated pixels/], [readme, /Mask empty and edge pixels first.*the largest was 4\.24 with three, four and five materials.*\(0\.204, 0\.008 and 0\.008\)/]],
     ["a call of an earlier pass stays", [entry("iterativeTargetDetection"), /earlier pass called possible or no-call stays so/], [entry("applyTargetDetection"), /the fit keeps what an earlier pass called/], [readme, /earlier pass called possible or no-call stays so/], [api, /What a pass called possible or no-call stays so/]],
-    ["how long a fit takes, and what to do then", [entry("iterativeTargetDetection"), /128 x 128 pixels of 200 variables/], [entry("iterativeTargetDetection"), /fit on a part with all of its background/], [readme, /128 x 128 pixels of 200 variables/]],
+    ["how long a fit takes, and what to do then", [entry("iterativeTargetDetection"), /128 x 128 pixels of 200 variables/], [entry("iterativeTargetDetection"), /fit on a part with all of its background, 40 pixels or more for each variable/], [readme, /128 x 128 pixels of 200 variables/]],
+    ["... and that a part of 40 pixels for each variable pays for much larger images", [readme, /At 128 x 128 that part is half of the image and saves less than half of the time.*pays for images much larger, or with fewer variables/]],
+    ["how units are compared", ...["applyTargetDetection", "scoreTargetTiles"].map((name) => [entry(name), /"cm-1", "cm\^-1" and "1\/cm" are one/]), [readme, /units are compared where both sides have one, and "cm-1", "cm\^-1" and "1\/cm" are one unit/]],
     ["which spectra a model takes", [entry("applyTargetDetection"), /A model with an axis takes only spectra on the same one.*plain rows only counts/]],
     ["several lines at once: pixel 0 of every line first, and not lines.flat()", ...[entry("StreamingRX"), readme, api].map((where) => [where, /pixel 0 of every line.*lines\.flat\(\)/s])],
     ["a page draws between the strips when the sink returns a promise", [entry("scoreTargetTiles"), /returns a promise, the next strip waits/], [readme, /a strip waits for the promise/], [api, /The next strip waits for a promise that sink returns/]],

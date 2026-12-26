@@ -4820,8 +4820,9 @@ SAM does not. Not compared with MATLAB.
 As in PATworks, `"sam"` ignores `clutter`, and a spectrum without a direction
 (all zero, or for ACE equal to the mean of the clutter) scores NaN and is
 listed. New here: targets or a clutter on another axis than the spectra, or in
-another unit, are refused, and a clutter that varies by less than 10⁻¹⁶⁰ of its
-level, 0/0 in PATworks, is taken as any other. `node tools/check_imaging.mjs`.
+another unit (not another spelling of it), are refused, and a clutter that varies
+by less than 10⁻¹⁶⁰ of its level, 0/0 in PATworks, is taken as any other.
+`node tools/check_imaging.mjs`.
 
 ### Pure pixels of an image
 
@@ -4844,8 +4845,15 @@ MATLAB.
 also for real materials that look alike. Of four of these in a made-up image (each
 with a cosine of 0.88 to the next) the fractions were right to 0.005 by then, and
 settled in 722 steps. Three materials settled at once, off by 0.56 and with a
-largest residual 160 times higher; five lowered it by 3 %. So the residual tells how
+largest residual 160 times higher; five lowered it by 3 %. So the residuals tell how
 many there are, and `converged` whether to allow more steps.
+
+Mask empty and edge pixels first. The fractions sum to 1, so a pixel with less signal
+than the materials keeps a high residual whatever their number: with one nearly empty
+pixel in that image the largest was 4.24 with three, four and five materials. Compare
+the median too, which still told them apart there (0.204, 0.008 and 0.008); a material
+in a few pixels shows in the largest alone. Where the thickness changes from pixel to
+pixel, neither need tell.
 
 New here: rows instead of a cube (`imageSize` is checked and given back), rows
 counted from 0, the ids of the chosen pixels, and used pixels with a gap are
@@ -4864,9 +4872,11 @@ found.model;           // plain data: thresholds, background and scales
 A pixel that an earlier pass called possible or no-call stays so, also where its
 final score or residual is within the limits, as in PATworks. The same image called
 once more with the model (below) can therefore differ in these. A fit takes a while:
-128 x 128 pixels of 200 variables 7 to 12 s on a computer, in 5 passes. For a large
-image fit on a part that shows all of its background, with 40 pixels for each
-variable or more, and call the whole with the model, which took 1 s there. (On
+128 x 128 pixels of 200 variables 7 to 12 s on a computer, in 5 passes; calling them
+with the model took 1 to 2 s. So fit a larger image on a part that shows all of its
+background, with 40 pixels for each variable or more, and call the whole with the
+model. At 128 x 128 that part is half of the image and saves less than half of the
+time, as it took 8 passes: it pays for images much larger, or with fewer variables. (On
 made-up images a model of 10 pixels for each variable called three times as many
 background pixels of another image no-calls as one of 80.)
 
@@ -4902,7 +4912,8 @@ alone, and for the pixels in another order. A second made-up image agrees with
 NumPy and SciPy to 10⁻⁹, call by call. Not compared with MATLAB. A model of a
 dataset, or of rows with `axis` and `axisUnits`, calls only spectra on the same
 axis, as in PATworks; one of plain rows counts the variables, also of a dataset.
-The axis of a dataset may lack a unit: `axis` alone then fits its model.
+New here: units are compared where both sides have one, and "cm-1", "cm^-1" and
+"1/cm" are one unit. The axis of a dataset may lack it: `axis` alone then fits its model.
 `node tools/check_imaging.mjs`.
 
 ### A large image, strip by strip
@@ -4946,9 +4957,9 @@ one by one or together give the same to the last digit. PATworks' random numbers
 are drawn here as MATLAB documents them; that the projection of a seed is MATLAB's
 has not been compared.
 
-New here: a dataset brings its axis, and later lines on another are refused; and a
-`regularization` that is lost beside large variances is refused with advice instead
-of a failed factorization. `node tools/check_imaging.mjs`.
+New here: a dataset brings its axis, and later lines on another, or in another unit,
+are refused; and a `regularization` that is lost beside large variances is refused
+with advice instead of a failed factorization. `node tools/check_imaging.mjs`.
 
 <!-- ---- trees -->
 <!-- ---- regression -->

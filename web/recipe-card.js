@@ -19,7 +19,10 @@
 
 import { declared, planOf as contractOf } from "./contract.js";
 import { RECIPE_MODELS, capitalised as capital, canonicalClasses, isClassifier, isPreprocessToken, isRecipeModel, recipeCounts, recipeModelWords, keptRanges, nearestIndex, parseClasses, plainWords, preprocessAxisProblem, preprocessToken } from "./analysis.js";
+import { unitKey } from "./csv.js";
 import { placedText, placeOf } from "./page-state.js";
+
+export { unitKey };
 
 /** Why the page does not open a recipe that pw.openRecipe reads. `code`: RECIPE_CONTROLS, RECIPE_FIT, RECIPE_AXIS, RECIPE_CLASSES or RECIPE_ROWS. */
 export class RecipeRefusal extends Error {
@@ -209,9 +212,6 @@ export function recipeOf(r, name, here, host) {
 
 // ------------------------------------------------------------ the study
 
-/** A unit as it is compared: "cm⁻¹", "cm^-1" and "1/cm" are one, and so are "nm" and "nanometers". */
-export const unitKey = (unit) =>
-  String(unit ?? "").normalize("NFKC").toLowerCase().replace(/[\u2212\u2013]/g, "-").replace(/[\s^{}()]/g, "").replace(/^1\/cm$/, "cm-1").replace(/^nanomet(er|re)s?$/, "nm").replace(/^micromet(er|re)s?$/, "\u03bcm");
 /** A text of a file as a sentence can hold it. */
 const short = (text, most = 60) => (String(text).length > most ? `${String(text).slice(0, most - 1)}…` : String(text));
 /** A name with its unit. */

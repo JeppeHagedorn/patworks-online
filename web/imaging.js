@@ -12,6 +12,8 @@
 // column of the image, then down the second, and so on. Results per pixel are
 // in that order too, and rows are counted from 0.
 
+import { unitKey } from "./csv.js";
+
 export function functions({ Dataset, PatworksError, choice, engine, fromInfinity, matrixInput, number, regressorError, regressorFailure, requireFiniteSpectra, sameAxis, shown, wave7Options, whole }) {
   const codes = {
     "patworks:detection:SimilarityWidth": "SHAPE_MISMATCH",
@@ -85,12 +87,19 @@ export function functions({ Dataset, PatworksError, choice, engine, fromInfinity
     return size.slice();
   }
 
-  /** Refuses spectra (`what`: "The targets of ...") that are at other positions of the axis than those of `x`, or in another unit, where both have one. */
+  /** What two axes, { axis, axisUnit }, differ in: "positions", "unit" (where both have one, however it is spelled), or null. */
+  function apart(a, b) {
+    if (!sameAxis(a.axis, b.axis)) return "positions";
+    const [one, other] = [unitKey(a.axisUnit), unitKey(b.axisUnit)];
+    return one && other && one !== other ? "unit" : null;
+  }
+
+  /** Refuses spectra (`what`: "The targets of ...") that are on another axis than those of `x`, where both have one. */
   function onOneAxis(x, other, what) {
     if (!other?.axis || !x.axis || other.cols !== x.cols) return;
-    if (!sameAxis(other.axis, x.axis)) throw new PatworksError("AXIS_MISMATCH", `${what} are at other positions of the axis than the spectra: interpolate them to one axis first (pw.interpolateAxis()).`);
-    const [unit, own] = [x.axisUnit.trim(), other.axisUnit.trim()];
-    if (unit && own && unit !== own) throw new PatworksError("AXIS_MISMATCH", `${what} have their axis in ${shown(own)}, the spectra in ${shown(unit)}: give both in one unit.`);
+    const difference = apart(other, x);
+    if (difference === "positions") throw new PatworksError("AXIS_MISMATCH", `${what} are at other positions of the axis than the spectra: interpolate them to one axis first (pw.interpolateAxis()).`);
+    if (difference === "unit") throw new PatworksError("AXIS_MISMATCH", `${what} have their axis in ${shown(other.axisUnit.trim())}, the spectra in ${shown(x.axisUnit.trim())}: give both in one unit.`);
   }
 
   /** Spectra whose shape counts: as spectraOf(), and none that is used may be 0 throughout; `advice` for one that is. */
@@ -182,16 +191,18 @@ export function functions({ Dataset, PatworksError, choice, engine, fromInfinity
   /** Refuses spectra (pixelsOf()) that are not on the axis of a model. A model without one, as one of plain rows is, counts variables only. */
   function sameVariables(model, x, o, name) {
     if (x.cols !== model.cols) throw refuse("BandMismatch", `The spectra of ${name} have ${x.cols} variables, the model ${model.cols}`);
-    // (A dataset may have an axis without a unit, and so its model.)
-    const unitless = model.axis !== null && !model.axisUnits;
-    const { axis, axisUnits } = axisOf(x, o, name, unitless);
+    // (A dataset may have an axis without a unit, and so its model: rows then need none either.)
+    const { axis, axisUnits } = axisOf(x, o, name, model.axis !== null && !model.axisUnits);
     if (model.axis === null) {
       if (axis && !x.axis) throw refuse("SpectralAxisMismatch", `The model of ${name} was fitted on rows without an axis, so it cannot compare one: leave axis and axisUnits out`);
-    } else if (!axis || !sameAxis(axis, model.axis) || axisUnits !== model.axisUnits) {
-      const own = `${model.axis[0]} to ${model.axis.at(-1)}${unitless ? ", without a unit" : ` ${model.axisUnits}`}`;
-      const advice = !axis ? `: give axis${unitless ? "" : " and axisUnits"}, or a dataset` : unitless && !x.axis && axisUnits ? ": leave axisUnits out" : "";
-      throw refuse("SpectralAxisMismatch", `${name} needs spectra on the axis of the model (${own}), in its unit and order${advice}`);
+      return;
     }
+    const [range, order, options] = model.axisUnits ? [` ${model.axisUnits}`, "unit and order", "axis and axisUnits"] : [", without a unit", "order", "axis"];
+    const needs = `${name} needs spectra on the axis of the model (${model.axis[0]} to ${model.axis.at(-1)}${range}), in its ${order}`;
+    if (!axis) throw refuse("SpectralAxisMismatch", `${needs}: give ${options}, or a dataset`);
+    const difference = apart({ axis, axisUnit: axisUnits }, { axis: model.axis, axisUnit: model.axisUnits });
+    if (difference === "positions") throw refuse("SpectralAxisMismatch", `${needs}. These are at other positions, or in another order: interpolate them to it (pw.interpolateAxis()), or fit a model on theirs`);
+    if (difference === "unit") throw refuse("SpectralAxisMismatch", `${needs}. The axis of these is in ${shown(axisUnits)}: give both in one unit`);
   }
 
   const SCENE = { imageSize: [null], mask: [null], axis: [null], axisUnits: [""] };
@@ -221,12 +232,15 @@ export function functions({ Dataset, PatworksError, choice, engine, fromInfinity
     score(lines, given = {}) {
       const name = "score() of streamingRx()";
       const { imageSize } = checked(name, given, { imageSize: [null] });
-      const { X, rows, cols, ids, axis, axisUnit = "" } = spectraOf(lines, `The lines of ${name}`);
+      const { X, rows, cols, ids, axis, axisUnit: unit = "" } = spectraOf(lines, `The lines of ${name}`);
+      const axisUnit = unit.trim();
       const size = imageSizeOf(imageSize, rows, name, "[lines, pixels]") ?? [1, rows];
       if (size[1] < 2) throw refuse("Line", `${name} needs at least two pixels in a line; got ${size[1]}${imageSize === null ? " (for more lines at once give imageSize)" : ""}`);
       const { options: o, projection, mean, covariance, linesSeen } = this;
       if (projection && projection.rows !== cols) throw refuse("Bands", `The lines before had ${projection.rows} variables, these have ${cols}: another camera or range needs a new streamingRx()`);
-      if (this.axis && axis && !(sameAxis(this.axis, axis) && this.axisUnit === axisUnit)) throw new PatworksError("AXIS_MISMATCH", `The lines of ${name} are at other positions of the axis than those before: another camera or range needs a new streamingRx().`);
+      const difference = this.axis && axis && apart(this, { axis, axisUnit });
+      if (difference === "positions") throw new PatworksError("AXIS_MISMATCH", `The lines of ${name} are at other positions of the axis than those before: another camera or range needs a new streamingRx().`);
+      if (difference === "unit") throw new PatworksError("AXIS_MISMATCH", `The lines of ${name} have their axis in ${shown(axisUnit)}, those before in ${shown(this.axisUnit)}: give all in one unit.`);
       const none = new Float64Array(0);
       const found = call(() => engine().StreamingResult.of(X, rows, cols, size[0], o.numProjections, o.momentum, o.warmupLines, o.regularization, o.seed, o.updateLimit, projection?.X ?? none, mean ?? none, covariance?.X ?? none, linesSeen));
       try {
@@ -236,7 +250,7 @@ export function functions({ Dataset, PatworksError, choice, engine, fromInfinity
           distances: Float64Array.from(found.distances()),
           ids,
           imageSize: size,
-          detector: new StreamingRxDetector(o, { projection: square(found.projection(), cols), mean: Float64Array.from(next), covariance: square(found.covariance(), next.length), linesSeen: found.lines_seen(), axis: this.axis ?? (axis && Float64Array.from(axis)), axisUnit: this.axis ? this.axisUnit : axisUnit }),
+          detector: new StreamingRxDetector(o, { projection: square(found.projection(), cols), mean: Float64Array.from(next), covariance: square(found.covariance(), next.length), linesSeen: found.lines_seen(), axis: this.axis ?? (axis && Float64Array.from(axis)), axisUnit: this.axisUnit || axisUnit }),
         };
       } finally {
         found.free();
