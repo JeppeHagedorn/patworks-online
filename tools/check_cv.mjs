@@ -411,7 +411,7 @@ console.log("every kind of pipeline x every option: honoured or refused");
   check("an undefined pooled MCC with weights: patworks:modelSelection:InvalidScore, not NaN", idOf(undefinedMcc) === "patworks:modelSelection:InvalidScore", String(undefinedMcc?.message));
   const imputer = await thrown(() => pw.imputedCrossValidate(P(pls), cal, { ...split5, bogus: 1 }));
   const capital = await pw.imputedCrossValidate(P(pls), cal, { ...split5, Imputer: pw.fittedImputer({ strategy: "median" }) });
-  check("imputedCrossValidate: unknown names refused, Imputer in any case", idOf(imputer) === "INVALID_OPTION" && capital.imputer.strategy === "median");
+  check("imputedCrossValidate: unknown names refused, imputer among those it names, Imputer in any case", idOf(imputer) === "INVALID_OPTION" && /^"bogus" is not an option of imputedCrossValidate \(imputer, method, folds, /.test(imputer.message) && capital.imputer.strategy === "median", String(imputer?.message));
 }
 
 console.log("gaps in gridSearch, randomSearch and nestedValidate (beer, 1 % of the values missing)");

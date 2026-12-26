@@ -10886,13 +10886,13 @@ function oneWeightsOption({ sampleWeights, ...o }) {
   return weights === undefined || isEmptyList(weights) ? o : { ...o, weights };
 }
 
-/** crossValidate's options by their canonical names; unknown ones refused, whatever the route. */
-function crossValidateOptions(options) {
+/** crossValidate's options by their canonical names; unknown ones refused, whatever the route. `what` takes them too, and `more`. */
+function crossValidateOptions(options, what = "crossValidate", more = []) {
   for (const key of isPlainObject(options) ? Object.keys(options) : []) {
     const why = Object.hasOwn(CROSS_VALIDATE_NOT_PORTED, key.toLowerCase()) ? CROSS_VALIDATE_NOT_PORTED[key.toLowerCase()] : null;
     if (why && options[key] !== undefined) throw new PatworksError("INVALID_OPTION", `"${key}" is an option of PATworks' crossValidate that this port does not take: ${why}.`);
   }
-  return oneWeightsOption(workflowOptions("crossValidate", options ?? undefined, CROSS_VALIDATE_OPTIONS));
+  return oneWeightsOption(workflowOptions(what, options ?? undefined, [...more, ...CROSS_VALIDATE_OPTIONS]));
 }
 
 /**
@@ -20893,6 +20893,7 @@ export function imputedCrossValidate(template, dataset, options = {}) {
     if (!(imputer instanceof ImputerTemplate)) {
       throw new PatworksError("INVALID_OPTION", "imputer of imputedCrossValidate must be pw.fittedImputer(...). (patworks:modelSelection:InvalidImputer)", { id: "patworks:modelSelection:InvalidImputer" });
     }
+    crossValidateOptions(rest, "imputedCrossValidate", ["imputer"]); // (an unknown one is refused with the names of all, imputer too)
     const first = (steps) => pipeline(step("FittedImputer", imputer.options), ...steps);
     // In an ensemble every member's first step: each learns the same fill values from the same rows.
     const imputed = template instanceof EnsembleTemplate ? new EnsembleTemplate(Object.freeze(template.members.map((m) => first(m.steps))), template.options) : first(template.steps);
