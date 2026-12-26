@@ -21297,13 +21297,33 @@ export const kernelPca = orAlone(later(projectionPart, "kernelPca()", "KernelPCA
 }), "fitKernelPca");
 
 // ---- maps
-const mapsPart = familyPart("The maps of the samples", () => import("./maps.js"), () => ({ callback, matrixInput, report }));
+const seedRule = (f, name, value) => {
+  if (!(Number.isInteger(value) && value >= 0 && value < 2 ** 32)) throw new PatworksError("INVALID_OPTION", `${name} of ${f} must be a whole number from 0 to 4294967295; got ${shown(value)}.`);
+};
+const mapsPart = familyPart("The maps of the samples", () => import("./maps.js"), () => ({ callback, choice, finiteNumber, matrixInput, number, report, sameAxis, seedRule, wave7Options, whole, yesNo }));
+/**
+ * A t-SNE map of the samples (patworks.decomposition.TSNE; van der Maaten and
+ * Hinton 2008), exact, for up to some thousand samples: neighbours in the spectra lie
+ * together, distances between groups say little. `perplexity` (30): about how
+ * many neighbours count; `numComponents` (2), `maxIterations` (1000),
+ * `learningRate` (200), `earlyExaggeration` (12), `exaggerationIterations`
+ * (250), `minGradientNorm` (1e-7), `seed` (0), `initialization` "pca" (without
+ * random numbers) or "random", `standardize` (false), `maxMemoryMB` (512);
+ * onProgress({ stage, done, total }) is awaited, and ends the run when it
+ * throws. Resolves to the fitted map: `embedding` (rows x numComponents,
+ * row-major), `klDivergence`, `costHistory` and more. It cannot place new
+ * samples, so it is no step of a pipeline.
+ */
+export async function tsne(...args) {
+  return viaPart(mapsPart, "tsne", args, false);
+}
 /**
  * How far the neighbours on a map are neighbours in the data
  * (patworks.metrics.trustworthiness; Venna and Kaski 2001), from 0 to 1, about
  * 0.5 for a map at random; `continuity` is the reverse, neighbours of the data
- * that the map keeps. `data`: a dataset or rows; `map`: what a transform()
- * gave, or rows. `numNeighbors` (5), below half the samples, or a list.
+ * that the map keeps. `data`: a dataset or rows; `map`: a fitted tsne()
+ * (the data are then centred and scaled as it did), what a transform() gave, or
+ * rows. `numNeighbors` (5), below half the samples, or a list.
  * Resolves to { value, continuity, numNeighbors, numSamples }.
  */
 export async function trustworthiness(...args) {

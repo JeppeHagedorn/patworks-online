@@ -1,4 +1,8 @@
 {
+ "tsne": ["TSNE"],
+ "t-sne": ["TSNE"],
+ "find groups": ["TSNE"],
+ "map of samples": ["TSNE"],
  "neighborhood preservation": ["trustworthiness"],
  "trust the score plot": ["trustworthiness"],
  "continuity": ["trustworthiness"]
