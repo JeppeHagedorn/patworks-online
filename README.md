@@ -8107,7 +8107,8 @@ node tools/check_glucose.mjs
   every model; watches that what it calls is given the folds and the batches
   on screen; and plants faults that it must find, an entry without its advice
   among them. It also tries the search of the page's drawer with the words of
-  `tools/fixtures/library_queries.json` and `library_searches.json`. `tools/check_library_page.mjs` checks
+  `tools/fixtures/library_queries.json`, `library_searches.json` and, for the later families,
+  `library_searches/`. `tools/check_library_page.mjs` checks
   the drawer itself and, with `--only="in the real page"` (minutes; not among
   the daily checks), puts every example into the Script cell and runs it, on
   beer and on beer with classes.

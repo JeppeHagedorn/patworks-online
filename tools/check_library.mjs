@@ -29,7 +29,8 @@
 //     engine can show a sentence of it, it does;
 //   - the search of the page's drawer finds what a person types: each of the
 //     words in tools/fixtures/library_queries.json has one of its methods
-//     among the first three, each of library_searches.json (typed in the
+//     among the first three, each of library_searches.json and of the files
+//     that the later families have in library_searches/ (typed in the
 //     review of the drawer; words were added for those that missed) among
 //     the first five; and a word that no entry has does not empty the list;
 //   - an example uses the names it is given and no others: not the study
@@ -42,7 +43,7 @@
 //   node tools/check_library.mjs --time         how long each example takes on 786 spectra of 2729 points, and
 //                                               with 100 batches left out one at a time
 
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { planOf } from "../web/contract.js";
 import { searchOf } from "../web/library.js";
@@ -2939,14 +2940,16 @@ const searchFaults = (list) => {
 };
 check(`the search of the page finds what is meant among the first three, for ${queries.length} searches`, searchFaults(JSON.parse(now.list)));
 /** The same for what was typed in the review: among the first five on screen, those that have every word and then those that have the most. */
-const searches = Object.entries(JSON.parse(read("tools/fixtures/library_searches.json")));
+const typedIn = (path) => Object.entries(JSON.parse(read(`tools/fixtures/${path}`)));
+/** ... and, since wave 12, the phrases of each family in a file of its own (docs/ADDING_A_FAMILY.md). */
+const searches = [typedIn("library_searches.json"), ...readdirSync(new URL("fixtures/library_searches/", import.meta.url)).sort().map((name) => typedIn(`library_searches/${name}`))].flat();
 const shownFaults = (list, search = searchOf(list)) =>
   searches.flatMap(([typed, wanted]) => {
     const { found, close } = search(typed);
     const first = [...found, ...close].slice(0, 5).map(({ n }) => n);
     return first.some((n) => wanted.includes(n)) ? [] : [`"${typed}" shows ${first.join(", ") || "nothing"} first, not ${wanted.join(" or ")}`];
   });
-check(`... and among the first five, for ${searches.length} searches of the review`, shownFaults(JSON.parse(now.list)));
+check(`... and among the first five, for ${searches.length} searches of the review and of the later families`, shownFaults(JSON.parse(now.list)));
 /** With a word more that nothing has, a search shows what it showed without. */
 const strangerFaults = (list, search = searchOf(list)) =>
   queries.filter(([typed, wanted]) => ((all) => all.found.length || !all.close.some(({ n }) => wanted.includes(n)))(search(`${typed} xqzwv`))).map(([typed]) => `"${typed} xqzwv" shows ${search(`${typed} xqzwv`).close.map(({ n }) => n).join(", ") || "nothing"}`);
@@ -2962,7 +2965,7 @@ const elsewhereFaults = (list, search = searchOf(list)) =>
     }),
   );
 check(`... and what only PATworks has is the answer to its name, alone and with its kind, of ${theirs.length}`, elsewhereFaults(JSON.parse(now.list)));
-/** What is typed -> the first of the answers, a method that only PATworks has, and its kind. */
+/** What is typed -> the first of the answers, a method that only PATworks has, and its kind. (Once it is here, its entry must be among the first three: nothing to change in this table, which several families stand in.) */
 const KINDLY = {
   "random forest regression": "RandomForest regression",
   "random forest classification": "RandomForest classification",
@@ -2984,11 +2987,16 @@ const KINDLY = {
 };
 const kindFaults = (list, search = searchOf(list)) =>
   Object.entries(KINDLY).flatMap(([typed, wanted]) => {
-    const { elsewhere, more } = search(typed);
+    const { found, elsewhere, more } = search(typed);
+    if (!list.rest.some(({ n, m }) => `${n} ${m}` === wanted)) return found.slice(0, 3).some(({ n }) => n === wanted || wanted.startsWith(`${n} `)) ? [] : [`"${typed}" finds ${found.slice(0, 3).map(({ n }) => n).join(", ") || "nothing"} first, not ${wanted}`];
     const first = more.length ? `${more[0].n} ${more[0].m}` : "nothing";
     return elsewhere && first === wanted ? [] : [`"${typed}" ${elsewhere ? `has ${first} first` : "does not say first what PATworks has"}, not ${wanted}`];
   });
 check(`... also as these methods are usually called, for ${Object.keys(KINDLY).length} searches`, kindFaults(JSON.parse(now.list)));
+/** The list as it is once a method of that table has moved here, with its entry (or, forgotten, without one). */
+const moved = (entry = [{ n: "GradientBoosting classification", j: "gradientBoosting", s: "model", need: "classes", t: "boosted trees for classes", p: "", q: "" }]) =>
+  ((list) => ({ ...list, e: [...list.e, ...entry], rest: list.rest.filter(({ n, m }) => `${n} ${m}` !== "GradientBoosting classification") }))(JSON.parse(now.list));
+check("... and once one of them is ported, with its entry", kindFaults(moved()));
 /** A method that is here, with its kind: what is only there does not come before it. */
 const hereFaults = (search) =>
   Object.entries({ "cls regression": "CLS", "cls model": "CLS", "pca decomposition": "PCA" }).flatMap(([typed, wanted]) => ((all) => (!all.elsewhere && (all.found[0] ?? all.close[0])?.n === wanted ? [] : [`"${typed}": elsewhere ${all.elsewhere}, first ${(all.found[0] ?? all.close[0])?.n}, not ${wanted}`]))(search(typed)));
@@ -3006,6 +3014,7 @@ const planted = {
   "a search that wants every word": async () => shownFaults(JSON.parse(now.list), everyWord(JSON.parse(now.list))),
   "a method of PATworks alone behind those that share a word": async () => elsewhereFaults(JSON.parse(now.list), ((search) => (typed) => ({ ...search(typed), elsewhere: false }))(searchOf(JSON.parse(now.list)))),
   "a method of PATworks whose kind counts as no more than a note": async () => kindFaults({ ...JSON.parse(now.list), rest: JSON.parse(now.list).rest.map((row) => ({ ...row, m: "", r: `${row.m} ${row.r ?? ""}` })) }),
+  "a ported method without its entry": async () => kindFaults(moved([])),
   "a word that empties the list": async () => strangerFaults(JSON.parse(now.list), everyWord(JSON.parse(now.list))),
   "an option that does not exist": async () => (await building("permutationTest", "| numPermutations |", "| numPermutation |")).faults,
   "an option left out of the table": async () => (await building("MCR", /\| closure \|.*\n/, "")).faults,

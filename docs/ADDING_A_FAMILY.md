@@ -12,6 +12,7 @@ Since wave 12 every new family has files of its own: its engine code is in the t
 | `web/<family>.js` | `export function functions(needs)`, see below | `envelope.js` |
 | `tools/check_<family>.mjs` | The numbers through the public API, and what every model, step or function must do (`family_checks.mjs`) | `check_envelope.mjs` |
 | `docs/library/<family>.md` | One entry per function (`docs/library/README.md`); the family `regression` calls it `more-regression.md` | `envelope.md` |
+| `tools/fixtures/library_searches/<family>.json` | Phrases a person might type, with the names they must find (`{ "envelope regression": ["PredictorEnvelope"] }`); not the common `library_searches.json` | `envelope.json` |
 
 ## Registrations, each under your mark
 
@@ -51,7 +52,7 @@ Nothing else: `pipeline`, `fit`, `predict`, `crossValidate`, `gridSearch`, `nest
 - A step gives `transform`, and where the columns change `names` (new features) or `kept` (places of the columns it keeps); `transformed` when the fit has the result already; `free` for its engine object. A result of another length or with a value that is not finite is refused for you, in the fit and for new rows.
 - What is known of the rows is in `dataset`, in `fit` and in `transform`, where it is of the rows of that call: `dataset.groups`, and `dataset.column(name)` for a column about the samples (it refuses data without it, by name). Its `X` and `axis` are those that reached the step. What is to be predicted is there in the fit alone: `classes`, and `y` with `response: "numeric"` (else NaN).
 - An error whose id is in `codes` gets that code, in the fit and for new rows; another is `FIT_FAILED`, `TRANSFORM_FAILED` or `PREDICT_FAILED`. An error thrown in JavaScript ends with its id in parentheses, as the engine's do.
-- In several responses the hooks are not there yet: a dataset has one.
+- Not there yet: several responses (a dataset has one), and in the main page a recipe that ends with a later model, or with `pls()` or `pcr()` behind a later step (it shows the errors of every number of components, which their cross-validation does not give). It says so; scripts take them.
 
 ## Build and check
 
