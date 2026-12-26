@@ -360,6 +360,15 @@ console.log("\nplots.spectra(): colours\n");
     "registered": await (await pw.spectralRegistration({ maxShift: 1 }).fit(wavy)).transform(wavy),
     "by a function of one's own": pw.metadataFunction({ func: (d) => ({ X: d.X.map((v) => 2 * v), rows: d.rows, cols: d.cols }) }).fit(said).transform(said), "by one that is checked": pw.checkMetadataFunction("scaleByFactor", said, { metadata: { factor: 2 } }),
   });
+  // A step that was fitted alone; and an inverse, which takes back its own step and no other.
+  const alone = async (step) => (await pw.fitStep(step, said)).transform(said);
+  const scaled = await scaler.transform(said);
+  Object.assign(changed, {
+    "by a step fitted alone": await alone(pw.snipBaseline({ maxHalfWidth: 2 })), "its bands": await alone(pw.spectralBandFeatures({ bands: [[110, 150]], measures: ["area"] })),
+    "an inverse of another change": await scaler.inverseTransform(pw.scaleByFactor(said, 1000)), "an inverse of another step": await scaler.inverseTransform(pw.preprocess(said, [pw.snv()])), "an inverse of nothing": await scaler.inverseTransform(said),
+    "an inverse twice": await scaler.inverseTransform(await scaler.inverseTransform(said)), "an inverse by group of nothing": await centre.inverseTransform(said), "one of two taken back": await scaler.inverseTransform(await scaler.transform(pw.preprocess(said, [pw.snv()]))),
+  });
+  is("a step fitted alone is named as one fitted in a list, and an inverse of another step is one more change", [(await alone(pw.snipBaseline({ maxHalfWidth: 2 }))).source, (await scaler.inverseTransform(pw.scaleByFactor(said, 1000))).source.preprocessing, scaled.source.preprocessing, (await scaler.inverseTransform(scaled)).source.preprocessing], [(await fitted(pw.snipBaseline({ maxHalfWidth: 2 }))).source, ["scaleByFactor", "inverse of PoissonScaler"], ["PoissonScaler"], []]);
   const labelled = async (list) => Promise.all(Object.entries(list).map(async ([what, d]) => `${what}: ${await label(d)}`));
   is("the unit of the files is that of their values, not of what preprocessing made of them", [await labelled(kept), await labelled(changed)], [Object.keys(kept).map((what) => `${what}: Absorbance`), Object.keys(changed).map((what) => `${what}: Preprocessed signal`)]);
 }
@@ -950,6 +959,15 @@ console.log("\nplots.predicted(): what may predict\n");
     const known = Array.from((await model.predict(beer)).values);
     const partly = known.map((v, i) => (beer.roles[i] === "test" ? null : v));
     is("a part of a set without any prediction is named too, or said once where no set has it", [await inNote({ A: partly, B: model }), await inNote({ A: partly, B: partly })], [["The set A, test has no prediction for 20 of the samples shown.", 0], ["The 20 test samples have no reference values or no predictions, and are not shown.", 0]]);
+    // Where one set shows some of a role that another lacks whole, those that none shows are in the count alone.
+    let without = 0;
+    const most = known.map((v, i) => (beer.roles[i] === "test" && without++ < 5 ? null : v));
+    is("a sample that no set shows is told once, whichever set lacks its whole role", [await inNote({ A: partly, B: most }), await inNote({ B: most, A: partly }), await inNote({ A: partly, "cross-validation": cv })], [
+      ...Array(2).fill(["5 samples without a reference value or a prediction are left out. The set A, test has no prediction for 15 of the samples shown.", 5]),
+      ["The 20 test samples have no reference values or no predictions, and are not shown.", 0],
+    ]);
+    const single = beer.take([...beer.roles.keys()].filter((i) => beer.roles[i] !== "test" || i === beer.roles.indexOf("test")));
+    is("... and one sample is one", await inNote({ A: Array.from((await model.predict(single)).values, (v, i) => (single.roles[i] === "test" ? null : v)) }, single), ["The one test sample has no reference value or no prediction, and is not shown.", 0]);
     is("sets by name with two datasets: the refusal says that they go with one", await refusal(() => predicted({ A: model, B: model }, cal, test)).then((text) => [/Sets that are given by name are compared on one dataset, and plots\.predicted\(\) got two/.test(text), /made before/.test(text), text.endsWith("(patworks:plot:NoModel)")]), [true, false, true]);
     const corrected = async (options) => (await predicted(await pw.biasCorrected(model, options).fit(test), test)).subtitle;
     is("a corrected model says so", [await corrected({ useSlope: false }), await corrected({})], ["PLS  ·  4 LV  ·  SNV  ·  bias corrected  ·  beer (test, n = 20)", "PLS  ·  4 LV  ·  SNV  ·  slope and bias corrected  ·  beer (test, n = 20)"]);

@@ -5830,6 +5830,7 @@ class FittedStep {
       axis: Float64Array.from(this.outputAxis),
       ...(bands ? { axisName: "band feature", axisUnit: "" } : {}),
       X,
+      source: sourceAfter(dataset, [this]),
     });
   }
 
@@ -10416,8 +10417,14 @@ function splitCodes(values, n, name, id = "patworks:modelSelection:InvalidSplitS
 /** A sentence about where the rows come from, for source.notes of a dataset made from `dataset`. */
 const withNotes = (dataset, notes) => ({ ...dataset.source, notes: [...(dataset.source?.notes ?? []), ...notes] });
 
-/** The source of spectra that went through `steps`, with their names: the unit in the files is no longer that of the values (a figure reads it, plots.js). `undone`: they are taken back. */
-const sourceAfter = ({ source }, steps, undone = false) => ({ ...source, preprocessing: undone ? (source?.preprocessing ?? []).slice(0, -steps.length) : [...(source?.preprocessing ?? []), ...steps.map(({ op }) => op)] });
+/** The source of spectra that went through `steps`, with their names: the unit in the files is no longer that of the values (a figure reads it, plots.js). `undone`: they are taken back, where they are the last ones; the inverse of other steps is one more change. */
+function sourceAfter({ source }, steps, undone = false) {
+  const before = source?.preprocessing ?? [];
+  const ops = steps.map(({ op }) => op);
+  const kept = before.length - ops.length;
+  const same = undone && ops.every((op, k) => (stepName(op) ?? op) === (stepName(before[kept + k]) ?? before[kept + k]));
+  return { ...source, preprocessing: same ? before.slice(0, kept) : [...before, ...ops.map((op) => (undone ? `inverse of ${op}` : op))] };
+}
 
 /** The entry that where() compares the column with, in the column's own kind: a number, milliseconds, or text. */
 function wantedEntry(column, value) {

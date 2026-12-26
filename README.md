@@ -4853,7 +4853,8 @@ so; excluded ranges are grey. The y axis is called "Signal" unless the files
 name their unit, as a dataset does not say that it holds absorbance; and
 "Preprocessed signal" after a step that changes the values, which
 `source.preprocessing` of the dataset names, or after a function that does, such
-as `divideByReference()` or the `transform()` of a transfer or a registration.
+as `divideByReference()` or the `transform()` of a transfer or a registration. An
+`inverseTransform()` takes its own step off that list again where it is the last.
 A spectrum without any value has no part in a mean.
 
 `plot.scores`, `plotting.ScoresPlot` and `plotting.addConfidenceEllipse`: the

@@ -810,15 +810,19 @@ export function functions({ Dataset, PatworksError, formatG, onlyOptions, predic
         }
         if (!found) throw refuse("MISSING_RESPONSES", `${d.name || "The dataset"} has no sample with both a reference value and a prediction.`, "patworks:plot:NoReference");
       }
-      // Each sample that no set shows counts once; what one set shows and another has no prediction for is said of that set.
+      // Each sample that no set shows is told once: with its role where no set shows any of that role, else in the count. What one set shows and another has no prediction for is said of that set.
+      const told = new Set();
+      for (const { role, whole, rows: without } of absent) {
+        if (!whole || without.some((i) => drawn.has(i) || told.has(i))) continue;
+        for (const i of without) told.add(i);
+        const text = without.length === 1 ? `The one ${role} sample has no reference value or no prediction, and is not shown.` : `The ${without.length} ${role} samples have no reference values or no predictions, and are not shown.`;
+        if (!notes.includes(text)) notes.push(text);
+      }
       const missing = new Set();
-      for (const { set, role, whole, rows: without } of absent) {
-        const nowhere = without.filter((i) => !drawn.has(i));
-        const elsewhere = without.length - nowhere.length;
+      for (const { set, rows: without } of absent) {
+        const elsewhere = without.filter((i) => drawn.has(i)).length;
         if (elsewhere) lacking.push({ set, count: elsewhere });
-        const text = `The ${nowhere.length} ${role} samples have no reference values or no predictions, and are not shown.`;
-        if (!whole) for (const i of nowhere) missing.add(i);
-        else if (nowhere.length && !notes.includes(text)) notes.push(text);
+        for (const i of without) if (!drawn.has(i) && !told.has(i)) missing.add(i);
       }
       leftOut += missing.size;
     }
