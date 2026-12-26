@@ -5949,6 +5949,7 @@ These studies are on this page:
 | `pw.datasets.load("beer")` | visible and near-infrared, 60 beers with their original extract | public use as is, with the citation |
 | `pw.datasets.load("iris")` | 4 measures of 150 flowers of 3 species, no spectra | CC BY 4.0 |
 | `pw.datasets.loadFermentationTrain()` | infrared, 21 synthetic spectra with glucose | MIT |
+| `pw.datasets.loadCoffee()` | 60 infrared spectra, 20 of each of 3 coffees; 1 MB, needs a network | MIT |
 
 Iris is there to try a classifier on data that everybody knows:
 
@@ -5974,14 +5975,32 @@ print((await pw.crossValidate(model, train, { method: "venetian", folds: 7 })).r
 ```
 
 They are synthetic, as chemotools says, so this error is not that of a real fermentation. With the whole
-spectrum it is about ten times as large: the values fall to -147 between 600 and 800 cm^-1, and from
+spectrum it is about nine times as large: the values fall to -147 between 600 and 800 cm^-1, and from
 1799 cm^-1 on all are 0. `source.notes` warns of it too. PATworks gives two tables, or a matrix with `Output`; here a dataset
 holds the spectra, the axis and the glucose. The two files are those of chemotools, the spectra
 packed with gzip (80 kB) by `tools/convert_studies.py`; after unpacking they must have the SHA-256 of
 chemotools' own. They are in the offline copy.
 
-PATworks has eight more. None of them is here: most come without the right to pass
-them on, and coffee and the fermentation itself are not added yet. `load`
+`loadCoffee()` gives brewed coffee from Ethiopia, Brazil and Vietnam, with the country as the class and
+no response:
+
+```js
+const coffee = await pw.datasets.loadCoffee();
+const chain = await pw.fitSteps([pw.snv(), pw.savgol({ window: 21, polyOrder: 1, derivative: 1 }), pw.pca({ numComponents: 2 })], coffee);
+const scores = await chain.transform(coffee);
+plot.scatter({ x: scores.X.filter((_, i) => i % 2 === 0), y: scores.X.filter((_, i) => i % 2 === 1), labels: coffee.classes });
+```
+
+The three stand apart at once, and that says little about countries: there is one coffee from each, the
+Ethiopian and the Brazilian brewed as espresso and the Vietnamese in a moka pot, and the spectra of each stand
+together in the file. A model may tell the coffee, the brewing or the order of measuring. Folds in blocks
+leave whole countries out, and no cross-validation of these rows tells how another coffee would do; `source.notes` says so too.
+The axis is the place in the spectrum, 0 to 1840: the files give no wavenumbers. The files are those of
+chemotools again, in `web/data/on-demand/`: they are fetched when a script asks for them, and are not in the
+offline copy.
+
+PATworks has seven more. None of them is here: most come without the right to pass
+them on, and the fermentation itself is not added yet. `load`
 knows each of them all the same, and its refusal says why it is not here, which file of PATworks
 it is, how large, and in which folder of which repository (also in
 `error.details`, with the file's SHA-256, the credit, the citation and the terms):
@@ -5989,7 +6008,6 @@ it is, how large, and in which folder of which repository (also in
 | Name | What it is | Why it is not here |
 | --- | --- | --- |
 | `barley` | near-infrared, 308 spectra with protein, 80 without | no terms for passing it on |
-| `coffee` | 60 infrared spectra, 20 of each of 3 coffees | not added yet (MIT) |
 | `corn` | near-infrared, 80 samples on 3 instruments, 4 responses | no terms for passing it on |
 | `dorrit` | fluorescence, 23 mixtures x 116 x 18 wavelengths | terms in doubt |
 | `fermentationTest` | infrared, 1629 spectra of one run, 34 HPLC samples | not added yet (MIT) |
@@ -6001,7 +6019,7 @@ The code is `STUDY_NOT_HOSTED`; `dorrit` is `MULTIWAY`, as in PATworks, whose
 `load` refuses it because it is no table of spectra; another name is
 `UNKNOWN_STUDY` and lists these. A name counts in any case ("Tablets"), as in
 PATworks. PATworks' `load` does not know coffee and the fermentation runs,
-which have functions of their own there: `load("fermentationTrain")` is
+which have functions of their own there: `load("coffee")` is
 `UNKNOWN_STUDY` here too, and says which function gives it. The page never fetches a study from
 another site. `web/example-studies.js` holds the list and loads with the first
 of these names. `node tools/check_example_studies.mjs` compares it with
@@ -6092,7 +6110,7 @@ const oil = new pw.Dataset({
 `node tools/check_own_studies.mjs` compares every field with what `readMAT` reads in the
 file, and with the sizes and values in PATworks' `PublicStudiesTest.m`.
 
-The spectra of a CSV file open with `pw.datasets.fromCSV(files["coffee_spectra.csv"])`.
+The spectra of a CSV file open with `pw.datasets.fromCSV(files["fermentation_spectra.csv"])`.
 
 ### Granules at two humidities
 
@@ -8191,7 +8209,7 @@ node tools/check_library.mjs
 
 ```bash
 python3 tools/convert_glucose.py /path/to/patworks
-python3 -I tools/convert_studies.py /path/to/patworks --check iris fermentationTrain
+python3 -I tools/convert_studies.py /path/to/patworks --check iris fermentationTrain coffee
 ```
 
 ```bash
@@ -10380,8 +10398,9 @@ identifiers. Indices and fold numbers are 0-based.
   or the refusal. It guards rewrites of the pipeline code, not correctness.
 - `web/data/beer.json` is written by `tools/convert_beer.py` from PATworks'
   `beer.mat`, values unchanged; `web/data/iris.json` by
-  `tools/convert_studies.py` from its `iris.mat`, and `web/data/train_spectra.csv.gz`
-  and `train_hplc.csv` from its copies of the files of chemotools.
+  `tools/convert_studies.py` from its `iris.mat`, and `web/data/train_spectra.csv.gz`,
+  `train_hplc.csv` and the two of coffee in `web/data/on-demand/` from its copies of the
+  files of chemotools.
 
 ## Data and licences
 
@@ -10395,7 +10414,7 @@ The iris data are credited to R. A. Fisher and Edgar Anderson: Fisher (1936),
 [doi:10.24432/C56C76](https://doi.org/10.24432/C56C76), under
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), written as JSON here.
 
-The spectra made for a fermentation and their glucose are credited to Pau Cabaneros:
+The spectra of coffee, and those made for a fermentation with their glucose, are credited to Pau Cabaneros:
 [chemotools](https://github.com/paucablop/chemotools), MIT licence; the spectra are packed with gzip here.
 
 The code is MIT-licensed. The PLS kernel derives from IKPLS (Apache License

@@ -5,9 +5,10 @@
 //     has it, and the numbers of PublicStudiesTest.m; every other study of PATworks
 //     has the answer that is right for it (which file, how large, where, why it
 //     is not on the page), and anything else is refused with the names;
-//   - loadFermentationTrain() gives the files of chemotools: every value as NumPy
-//     reads it, the numbers of DatasetsTest.m, and what its notes say of them;
-//     load() and loadStudy() name that function, as PATworks' refuse the study; a
+//   - loadCoffee() and loadFermentationTrain() give the files of chemotools: every
+//     value as NumPy reads it, the numbers of DatasetsTest.m, and what their notes
+//     say of them; load() and loadStudy() refuse these names, as PATworks', and
+//     say which function gives the study; a
 //     file that does not come, is damaged or of another version is refused;
 //   - the tablets, barley, straw and glucose open from a file: with the SHA-256
 //     of a made-up one in the catalogue (tools/fixtures/mat/made_up_tablets_v7.mat,
@@ -66,7 +67,7 @@ const sha256 = (data) => createHash("sha256").update(data).digest("hex");
 console.log("\nBy name\n");
 const { beer: ours, ...others } = upstream.studies;
 /** The studies on the page beside beer. */
-const onPage = ["fermentationTrain", "iris"];
+const onPage = ["coffee", "fermentationTrain", "iris"];
 const away = Object.entries(others).filter(([name]) => !onPage.includes(name));
 const beer = pw.datasets.fromJSON(JSON.parse(readFileSync(`${root}web/data/beer.json`, "utf8")));
 for (const name of ["beer", "Beer", "BEER"]) {
@@ -103,7 +104,7 @@ for (const [name, study] of away) {
   check("barley and straw: the README counts spectra, as some samples have two", [["barley", "308 spectra with protein, 80 without"], ["straw", "909 spectra with sugar release, 203 without"]].map(([name, words]) => (row(name)?.endsWith(words) ? "" : row(name))));
 }
 check("dorrit has PATworks' identifier", (await refusal(() => pw.datasets.load("dorrit"))).details?.id === "patworks:datasets:Multiway" ? "" : "another one");
-check("the studies whose terms allow it are said to be added later, the others not", away.map(([name]) => name).filter((name) => /not added yet/.test(STUDIES[name].why) !== ["coffee", "fermentationTest"].includes(name)));
+check("the studies whose terms allow it are said to be added later, the others not", away.map(([name]) => name).filter((name) => /not added yet/.test(STUDIES[name].why) !== ["fermentationTest"].includes(name)));
 check("the studies on the page have a file and no reason to be away", Object.keys(others).filter((name) => Boolean(STUDIES[name].here) !== onPage.includes(name) || Boolean(STUDIES[name].why) === onPage.includes(name)));
 const names = Object.keys(others).sort();
 for (const name of ["unknown", "", " beer", "constructor", "__proto__", "toString", "granules"]) {
@@ -202,6 +203,19 @@ console.log("\nOn the page: iris\n");
 
 /** What each of the others on the page is: DatasetsTest.m's numbers (`tested`), the fields, and what its notes say of the numbers (`noted`). */
 const OF_CHEMOTOOLS = {
+  coffee: {
+    shape: [60, 1841],
+    tested: (d) => [
+      Math.abs(d.X[0] - 0.05037488974520657) < 1e-15 && same(d.axis, Array.from({ length: 1841 }, (_, j) => j)) && d.classes[0] === "Ethiopia" ? "" : "another number than in DatasetsTest.m",
+      same(d.classes, readFileSync(STUDIES.coffee.here[1].url, "utf8").trimEnd().split("\n").slice(1)) && d.className === "Origin" ? "" : "classes",
+      d.y.every(Number.isNaN) && d.responseName === "" && d.responseUnit === "" && d.axisName === "Variable" && d.axisUnit === "" ? "" : "names, units or a response",
+    ],
+    noted: (d) => [
+      ...["Ethiopia", "Brasil", "Vietnam"].map((country, k) => (d.classes.every((name, i) => (name === country) === (Math.floor(i / 20) === k)) && d.source.notes[1].includes(`C${20 * k + 1} to C${20 * k + 20} ${country}`) ? "" : `where ${country} stands`)),
+      d.source.notes[0].includes("espresso") && d.source.notes[0].includes("moka pot") ? "" : "how they were brewed",
+      d.source.notes[2].includes("0 to 1840") ? "" : "the axis",
+    ],
+  },
   fermentationTrain: {
     shape: [21, 1047],
     tested: (d) => [
@@ -548,7 +562,7 @@ console.log("\nFrom a file of your own\n");
     ["the study of this page", "beer", madeUp(), "STUDY_FILE", "is on this page"],
     ["one that is no table", "dorrit", madeUp(), "MULTIWAY", "three dimensions"],
     ["the other one", "iris", madeUp(), "STUDY_FILE", 'The iris study is on this page, so load("iris") takes no file'],
-    ["one of CSV files", "coffee", madeUp(), "STUDY_FILE", 'fromCSV(files["coffee_spectra.csv"])'],
+    ["one of CSV files", "fermentationTest", madeUp(), "STUDY_FILE", 'fromCSV(files["fermentation_spectra.csv"])'],
     ["as arrays, a file that is not PATworks'", "loadStudy corn", madeUp(), "STUDY_FILE", "is not PATworks' corn.mat"],
     ["as arrays, a name of no attached file", "loadStudy dorrit", undefined, "NO_BYTES", 'loadStudy("dorrit") needs the bytes', "is the file attached"],
     ["as arrays, the study of this page", "loadStudy beer", madeUp(), "STUDY_FILE", 'so loadStudy("beer") takes no file'],
@@ -785,7 +799,7 @@ check(`none of its ${files.length} files is a file of a study that is not on the
 const notices = readFileSync(`${root}third_party/NOTICE.md`, "utf8");
 /** Which files of data are not in the notices, with the SHA-256 of what they were made from (null: a licence text or our own numbers). */
 const unsaid = (paths) => paths.filter((path) => {
-  const from = { "web/data/beer.json": [ours.sha256], "web/data/iris.json": [others.iris.sha256], "web/data/train_spectra.csv.gz": [others.fermentationTrain.sha256], "web/data/train_hplc.csv": [others.fermentationTrain.others[0].sha256], "web/data/bench-reference.json": null, "web/data/on-demand/CHEMOTOOLS_LICENSE.txt": null }[path];
+  const from = { "web/data/beer.json": [ours.sha256], "web/data/iris.json": [others.iris.sha256], "web/data/train_spectra.csv.gz": [others.fermentationTrain.sha256], "web/data/train_hplc.csv": [others.fermentationTrain.others[0].sha256], "web/data/bench-reference.json": null, "web/data/on-demand/coffee_spectra.csv.gz": [others.coffee.sha256], "web/data/on-demand/coffee_labels.csv": [others.coffee.others[0].sha256], "web/data/on-demand/CHEMOTOOLS_LICENSE.txt": null }[path];
   return from !== null && !(from && notices.includes(`\`${path}\``) && from.every((hash) => notices.includes(hash)));
 });
 const data = files.filter((path) => path.startsWith("web/data/"));

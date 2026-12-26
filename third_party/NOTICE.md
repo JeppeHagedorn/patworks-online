@@ -41,7 +41,7 @@ commit `d6e26c5bd5e652722e74d242021f8b327de34599`. The licence text of that
 commit is in `CHEMOTOOLS_LICENSE.txt`, and a second copy is published with the
 page, in `web/data/on-demand/`.
 
-These files of the page are measurements that chemotools publishes in
+These files of the page hold data that chemotools publishes in
 `chemotools/datasets/data/` of that commit, by way of PATworks. Under the same
 licence:
 
@@ -49,6 +49,8 @@ licence:
 | --- | --- | --- |
 | `web/data/train_spectra.csv.gz` | `train_spectra.csv`: 21 synthetic infrared spectra, 428 to 1833 cm-1 | `895175f56e7634795baaaf016cba269fc9f8ee448f4f443126fef0b505f8ca34` |
 | `web/data/train_hplc.csv` | `train_hplc.csv`: their glucose, by HPLC | `0e3b66aa278f39607e17a4ec386167804d692b25e46fb5e6b22fb508bc6c4e71` |
+| `web/data/on-demand/coffee_spectra.csv.gz` | `coffee_spectra.csv`: 60 infrared spectra of brewed coffee | `540fac378bb4842e6200b951c71923f8af3b2f3ddbde69941c124fa035f27212` |
+| `web/data/on-demand/coffee_labels.csv` | `coffee_labels.csv`: the country of each | `6574164087fc7da2c78dd9c77d1a177f1311e7a92af50d4118f641910ca11a56` |
 
 Credit: Pau Cabaneros, chemotools.
 

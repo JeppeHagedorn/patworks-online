@@ -1,6 +1,8 @@
 {
  "example data": ["load+loadStudy"],
- "coffee": ["load+loadStudy"],
+ "coffee": ["loadCoffee"],
+ "coffee origin": ["loadCoffee"],
+ "classification example data": ["loadCoffee", "load+loadStudy"],
  "tablets study": ["load+loadStudy"],
  "iris data set": ["load+loadStudy"],
  "example tensor": ["load+loadStudy"],

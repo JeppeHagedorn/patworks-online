@@ -196,6 +196,7 @@ await held("doe.designSpaceMC", "doe.designSpaceMC()", () => [surface, [[0, 6]],
 await held("datasets.load", "datasets.load()", () => ["Beer", { fetch: async (url) => new Response(readFileSync(url)) }], (...args) => pw.datasets.load(...args));
 const iris = () => ["Iris", { fetch: async (url) => new Response(readFileSync(url)) }];
 await held("datasets.load", "datasets.load() of iris", iris, (...args) => pw.datasets.load(...args));
+await held("datasets.loadCoffee", "datasets.loadCoffee()", () => iris().slice(1), (...args) => pw.datasets.loadCoffee(...args));
 await held("datasets.loadFermentationTrain", "datasets.loadFermentationTrain()", () => iris().slice(1), (...args) => pw.datasets.loadFermentationTrain(...args));
 // (A made-up file in the place of PATworks' tablets.mat, which is not in the repository.)
 const tablets = () => ["Tablets", { file: { name: "tablets.mat", bytes: new Uint8Array(readFileSync(root + "tools/fixtures/mat/made_up_tablets_v7.mat")) } }];
@@ -238,6 +239,7 @@ console.log("\nThe first call, which loads the file of the function\n");
   await first("datasets.loadBjerringGranules()", granules, (fresh) => fresh.datasets.loadBjerringGranules);
   await first("datasets.readMAT()", () => [{ name: "a.mat", bytes: new Uint8Array(readFileSync(root + "tools/fixtures/mat/scipy_v7.mat")) }], (fresh) => fresh.datasets.readMAT);
   await first("datasets.load() of iris", iris, (fresh) => fresh.datasets.load);
+  await first("datasets.loadCoffee()", () => iris().slice(1), (fresh) => fresh.datasets.loadCoffee);
   await first("datasets.loadFermentationTrain()", () => iris().slice(1), (fresh) => fresh.datasets.loadFermentationTrain);
   await first("datasets.load() with a file", tablets, (fresh) => fresh.datasets.load);
   await first("datasets.loadStudy() with a file", tablets, (fresh) => fresh.datasets.loadStudy);

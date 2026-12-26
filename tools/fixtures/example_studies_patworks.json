@@ -129,7 +129,16 @@
      "bytes": 487,
      "sha256": "6574164087fc7da2c78dd9c77d1a177f1311e7a92af50d4118f641910ca11a56"
     }
-   ]
+   ],
+   "asNumbers": {
+    "coffee_spectra.csv": {
+     "shape": [
+      61,
+      1841
+     ],
+     "sha256": "d03e4e6610f4af7526d07ae0b8bb20adc018fd5c84a050182a10e6dc91cd918f"
+    }
+   }
   },
   "fermentationTrain": {
    "folder": "+patworks/+datasets/data",

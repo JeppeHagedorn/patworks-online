@@ -47,6 +47,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { planOf } from "../web/contract.js";
+import { STUDIES } from "../web/example-studies.js";
 import { searchOf } from "../web/library.js";
 import { MIN_GROUPS_EXCHANGED } from "../web/model-checks.js";
 import { BUILT, build, context, literal, readSources, rowsOf } from "./build_library.mjs";
@@ -410,6 +411,9 @@ function wordFaults({ name, code, fields, file }) {
   for (const line of code.split("\n")) if (line.length > LONGEST_LINE) faults.push(`a line of ${line.length} characters, more than ${LONGEST_LINE}: ${line.slice(0, 60)}...`);
   return faults;
 }
+/** Entries of a study that no offline copy has, and that do not say so. `text`: the entry of a name. */
+const networkFaults = (text) =>
+  Object.values(STUDIES).filter(({ by, here }) => HOSTED.includes(by) && here.some(({ url }) => url.pathname.includes("/on-demand/")) && !/needs a network/.test(text(by))).map(({ by }) => `${by}: its study is fetched when it is asked for, and the entry does not say that it needs a network`);
 /** What the drawer (440 px) holds without a long scroll: words of "Use it when" or "Not when", characters of a line of code. */
 const MOST_WORDS = 90;
 const LONGEST_LINE = 280;
@@ -1170,6 +1174,14 @@ const SAYS = {
       return iris.rows === 150 && iris.cols === 4 && three.every((one) => one.size === 1) && new Set(three.flatMap((one) => [...one])).size === 3 && (await score({ method: "contiguous", folds: 3 })) === 0 && (await score({ folds: 5 })) > 0.9;
     },
   }],
+  loadCoffee: {
+    says: /A model may tell the coffee, the brewing or the order of measuring: the 20 spectra of each stand together in the file/,
+    was: ["stand together", "are mixed"],
+    shown: async () => {
+      const { classes } = await pw.datasets.loadCoffee();
+      return classes.length === 60 && [0, 20, 40].every((from) => new Set(classes.slice(from, from + 20)).size === 1) && new Set(classes).size === 3;
+    },
+  },
   loadFermentationTrain: {
     says: /Between 600 and 800 cm-1 its values fall to -147, and from 1799 cm-1 on they are all 0/,
     was: ["fall to -147", "fall to -14"],
@@ -2900,6 +2912,7 @@ const behaviour = await total((entry) => behaviourFaults(entry, quick(entry)));
 check(`${behaviour.shown} written defaults and options that need another one: the default does what leaving it out does, another value does not (${Object.keys(NOT_SHOWN).length} cannot be shown)`, behaviour.faults);
 check(`${examples.length} examples use no study, file, network or folds of their own, but the study of the page that ${HOSTED.length} of them are about`, [
   ...examples.flatMap((entry) => wordFaults(entry).map((what) => `${entry.name}: ${what}`)),
+  ...networkFaults((name) => blockOf(sources, name)),
   ...HOSTED.filter((name) => !read("docs/library/README.md").includes(`\`${name}\``)).map((name) => `docs/library/README.md does not name the exception ${name}`),
 ]);
 check("every example that judges classes on the folds on screen is tried where a training set lacks one", examples.flatMap(unseenFaults));
@@ -3057,6 +3070,7 @@ const planted = {
   "an example that reads the test rows": async () => wordFaults(await entryFrom("ResidualControlChart", "= Math.floor(residuals.length / 2);", '= Math.floor(residuals.length / 2), later = data.role("test");')),
   "a study of the page in another example": async () => wordFaults(await entryFrom("ResidualControlChart", "= Math.floor(residuals.length / 2);", "= Math.floor(residuals.length / 2), other = await pw.datasets.loadFermentationTrain();")),
   "the study on screen by its name": async () => wordFaults(await entryFrom("loadFermentationTrain", "pw.datasets.loadFermentationTrain()", 'pw.datasets.load("beer")')),
+  "a study that needs a network, and an entry that does not say it": async () => networkFaults((name) => blockOf(sources, name).replace("needs a network", "is large")),
   "folds of its own": async () => wordFaults(await entryFrom("ResidualControlChart", "crossValidate(template, cal, folds)", "crossValidate(template, cal, { folds: 5 })")),
   "folds of its own beside the word `folds`": async () => onBatches("permutationTest", "cv: folds, numPermutations: 99, groups: batches });", "cv: { folds: 5 }, numPermutations: 99, groups: batches });\nfolds;"),
   "folds of its own inside another cross-validation": async () => nestedFaults("{ folds: 3 }"),

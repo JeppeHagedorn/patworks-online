@@ -52,14 +52,43 @@ table(mean.ids.map((id, i) => ({ id, temperature: column(mean, "Temperature")[i]
 - Title: Built-in studies (beer, iris)
 - Stage: data
 - Purpose: Opens an example study: beer (near-infrared, 40 calibration and 20 test samples) or iris (150 flowers).
-- Use it when: You want to try a method before you have data of your own, or show a colleague a result you can both repeat. Beer: 60 near-infrared spectra from 400 to 2250 nm, with the original extract in % Plato. Iris: four measures of 150 flowers of three species, for classifiers; in a script, datasets.load("iris"). The fermentation spectra have their own entry. datasets.load("tablets") says why others are not here and where to find them; some open from your own file. Each has warnings in .source.notes. datasets.loadStudy gives plain arrays.
+- Use it when: You want to try a method before you have data of your own, or show a colleague a result you can both repeat. Beer: 60 near-infrared spectra from 400 to 2250 nm, with the original extract in % Plato. Iris: four measures of 150 flowers of three species, for classifiers; in a script, datasets.load("iris"). Coffee and a fermentation have their own entries. datasets.load("tablets") says why others are not here and where to find them; some open from your own file. Each has warnings in .source.notes. datasets.loadStudy gives plain arrays.
 - Not when: You want to know what suits your own data. Beer is 60 samples from one instrument, without batches or repeat scans, and the test beers lie inside the range of the calibration: errors are lower than you should expect in a process. Above 1358 nm the mean absorbance is over 3, so hardly any light is left there; that is almost half of the points. Iris is no spectrum: do not smooth it or take derivatives. Its flowers stand species by species: no contiguous folds.
-- Also called: example, demo, data, sample, dataset, nir, public data, iris, flowers, coffee, corn, tablets, barley, straw, glucose, dorrit, fermentation, tensor, eem, fluorescence
+- Also called: example, demo, data, sample, dataset, nir, public data, iris, flowers, corn, tablets, barley, straw, glucose, dorrit, fermentation, tensor, eem, fluorescence
 - Needs: nothing
 - On the page: study-beer
 - Script name: datasets.load
-- Compare with: loadFermentationTrain, fromCSV, readTable, readMAT
+- Compare with: loadCoffee, loadFermentationTrain, fromCSV, readTable, readMAT
 - Evidence: beer_reference.json#cases
+
+## loadCoffee
+
+- Title: Coffee from three countries (chemotools)
+- Stage: data
+- Purpose: Opens an example study with classes: 60 infrared spectra of brewed coffee, 20 of each of three coffees, from Ethiopia, Brazil and Vietnam.
+- Use it when: You want to try a classifier or PCA on spectra with classes, or to show how easily a class can mean something else. Take SNV, then a first derivative, as the tutorial of chemotools does. The study is 1 MB and needs a network: the page fetches it when a script asks for it, and the offline copy does not have it. The notes in .source say what to beware of.
+- Not when: You want to know whether spectra tell where a coffee comes from. There is one coffee from each country; the Ethiopian and the Brazilian were brewed as espresso, the Vietnamese in a moka pot. A model may tell the coffee, the brewing or the order of measuring: the 20 spectra of each stand together in the file. No cross-validation of these rows can show that. The axis is the place in the spectrum, 0 to 1840: the files give no wavenumbers.
+- Also called: example, demo, public data, coffee, origin, authenticity, food, espresso, infrared, mid infrared, ftir, atr, chemotools, classes, classification example
+- Needs: nothing
+- Compare with: load+loadStudy, loadFermentationTrain, PLSDA, PCA
+- Evidence: check_example_studies.mjs[each as NumPy reads it] every value as NumPy reads it in the files of chemotools
+
+<!-- expect: Ethiopia, rows 1 to 20 of the file: score 1 from -?\d\.\d+ to -?\d\.\d+ -->
+<!-- expect: Vietnam, rows 41 to 60 of the file: score 1 from -?\d\.\d+ to -?\d\.\d+ -->
+```js
+// Do the three coffees stand apart in the first component?
+const coffee = await pw.datasets.loadCoffee();
+const chain = await pw.fitSteps([pw.snv(), pw.savgol({ window: 21, polyOrder: 1, derivative: 1 }), pw.pca({ numComponents: 2 })], coffee);
+const scores = await chain.transform(coffee);
+const [first, second] = [0, 1].map((k) => coffee.ids.map((_, i) => scores.X[2 * i + k]));
+plot.scatter({ x: first, y: second, labels: coffee.classes, xLabel: "score 1", yLabel: "score 2", title: "60 spectra of three coffees" });
+for (const country of new Set(coffee.classes)) {
+  const [from, to] = [coffee.classes.indexOf(country), coffee.classes.lastIndexOf(country)];
+  const own = first.slice(from, to + 1);
+  print(`${country}, rows ${from + 1} to ${to + 1} of the file: score 1 from ${Math.min(...own).toFixed(3)} to ${Math.max(...own).toFixed(3)}`);
+}
+print("They may differ by country, by brewing or by the order of measuring: with one coffee from each country these data cannot tell.");
+```
 
 ## loadFermentationTrain
 
@@ -70,7 +99,7 @@ table(mean.ids.map((id, i) => ({ id, temperature: column(mean, "Temperature")[i]
 - Not when: You want to know how good such a model is in a process. chemotools calls these spectra synthetic: they are mixtures made for the calibration and not samples of a fermentation, and their error is not that of a run. Do not use the whole range. Between 600 and 800 cm-1 its values fall to -147, and from 1799 cm-1 on they are all 0. With 21 spectra the error itself is uncertain.
 - Also called: example, demo, public data, fermentation, bioprocess, yeast, glucose, infrared, mid infrared, ir, ftir, atr, chemotools, wavenumber range
 - Needs: nothing
-- Compare with: load+loadStudy, fromCSV
+- Compare with: load+loadStudy, loadCoffee, fromCSV
 - Evidence: check_example_studies.mjs[each as NumPy reads it] every value as NumPy reads it in the files of chemotools
 
 <!-- expect: all wavenumbers, 1047 channels: error of 7 mixtures \d+\.\d g/L -->

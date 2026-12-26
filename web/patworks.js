@@ -1010,6 +1010,11 @@ export const datasets = {
     onlyOptions("datasets.loadStudy()", options, ["file", "fetch"]);
     return viaPart(exampleStudies, "loadStudy", [name, options], false);
   },
+  /** 60 infrared spectra of brewed coffee from three countries, as classes (chemotools): 1 MB, fetched by this call and in no offline copy. Its source.notes say what to beware of. */
+  async loadCoffee(options = {}) {
+    onlyOptions("datasets.loadCoffee()", options, ["fetch"]);
+    return viaPart(exampleStudies, "loadCoffee", [options], false);
+  },
   /** 21 synthetic infrared spectra with glucose, made to calibrate for a fermentation (chemotools). Its source.notes say what to beware of. */
   async loadFermentationTrain(options = {}) {
     onlyOptions("datasets.loadFermentationTrain()", options, ["fetch"]);

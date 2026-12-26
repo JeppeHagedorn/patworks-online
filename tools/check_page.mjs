@@ -4118,6 +4118,10 @@ const askLarge = () =>
   }, large[0]);
 check(`offline: until here nobody has asked for a file of ${ON_DEMAND}`, [large.length > 0, largeAsked], [true, []]);
 check(`offline: such a file comes with a network, and is not saved (${large[0]})`, await askLarge(), [statSync(join(web, large[0])).size, false]);
+await offline.fill("#script", 'const pw = await import("./patworks.js"); const coffee = await pw.datasets.loadCoffee(); print(`${coffee.rows} ${coffee.cols} ${coffee.classes.at(-1)}`);');
+await offline.locator("#script-run").tap();
+await offline.waitForFunction(() => /^(Done|Stopped)/.test(document.getElementById("script-status").textContent));
+check(`a script opens the coffee study from ${ON_DEMAND}, two files`, [await offline.locator("#script-output pre").first().textContent(), largeAsked.length], ["60 1841 Vietnam", 3]);
 await offlineContext.setOffline(true);
 await offline.reload();
 await offline.waitForFunction(() => document.getElementById("tile-rmsep").textContent !== "–", null, { timeout: 30000 });
@@ -4132,10 +4136,10 @@ await offline.fill("#script", 'const pw = await import("./patworks.js"); await p
 await offline.locator("#script-run").tap();
 await offline.waitForFunction(() => /^(Done|Stopped)/.test(document.getElementById("script-status").textContent));
 check("offline: a script runs and reads the study with no network", await offline.locator("#script-output pre").first().textContent(), "60");
-await offline.fill("#script", 'const pw = await import("./patworks.js"); const iris = await pw.datasets.load("iris"); print(`${iris.rows} ${iris.classes.at(-1)}`);');
+await offline.fill("#script", 'const pw = await import("./patworks.js"); const iris = await pw.datasets.load("iris"); const train = await pw.datasets.loadFermentationTrain(); const coffee = await pw.datasets.loadCoffee().catch((error) => error); print(`${iris.rows} ${iris.classes.at(-1)}, ${train.rows} ${train.y[0]}, ${coffee.code} ${/is the device offline/.test(coffee.message)}`);');
 await offline.locator("#script-run").tap();
 await offline.waitForFunction(() => /^(Done|Stopped)/.test(document.getElementById("script-status").textContent));
-check("offline: a script opens the iris study with no network", await offline.locator("#script-output pre").first().textContent(), "150 virginica");
+check("offline: a script opens iris and the spectra for a fermentation with no network, and coffee says that it needs one", await offline.locator("#script-output pre").first().textContent(), "150 virginica, 21 1.664707074, LOAD_FAILED true");
 check(`offline: a file of ${ON_DEMAND} has no answer without a network`, await askLarge(), ["no answer", false]);
 // regressionStatistics is in the engine's extras module, loaded on first use:
 // from the offline copy here.
@@ -9798,7 +9802,7 @@ await broken.close();
 check("every action left the page idle within 30 s", idleTimeouts, 0);
 check("console errors", errors, []);
 check("requests to other hosts", foreign, []);
-check(`nobody but the two checks above has asked for a file of ${ON_DEMAND}`, largeAsked.length, 1);
+check(`nobody but the checks above has asked for a file of ${ON_DEMAND}`, largeAsked.length, 3);
 await browser.close();
 server.close();
 if (failures) {

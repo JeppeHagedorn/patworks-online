@@ -33,7 +33,7 @@ CSV = {
 }
 
 # How many lines stand above the numbers.
-NUMBERS = {"train_spectra.csv": 0, "train_hplc.csv": 1}
+NUMBERS = {"coffee_spectra.csv": 0, "train_spectra.csv": 0, "train_hplc.csv": 1}
 
 root = pathlib.Path(sys.argv[1])
 

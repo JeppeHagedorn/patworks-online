@@ -364,7 +364,7 @@ jobs:
           python tools/convert_glucose.py "$RUNNER_TEMP/patworks"
       # (The sparse checkout has the files beside the folder too, those of chemotools.)
       - name: The example studies that are on the page beside beer are PATworks' files, value for value
-        run: python -I tools/convert_studies.py "$RUNNER_TEMP/patworks" --check iris fermentationTrain
+        run: python -I tools/convert_studies.py "$RUNNER_TEMP/patworks" --check iris fermentationTrain coffee
       - name: Glucose, each set and each batch held out, through WebAssembly
         run: node tools/check_glucose.mjs
       # Most of these files may not be added here or passed on, so nothing of them

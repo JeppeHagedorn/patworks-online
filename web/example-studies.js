@@ -1,6 +1,6 @@
 // PATworks' example studies by name, as datasets (pw.datasets.load) and as plain
-// arrays (pw.datasets.loadStudy), those of chemotools
-// (pw.datasets.loadFermentationTrain), the granules of M. Bjerring, which
+// arrays (pw.datasets.loadStudy), those of chemotools (pw.datasets.loadCoffee
+// and loadFermentationTrain), the granules of M. Bjerring, which
 // PATworks has not either (pw.datasets.loadBjerringGranules), and MAT files
 // (pw.datasets.readMAT; the reader is mat.js). patworks.js loads this file with
 // the first of these calls, but not for load("beer"). No DOM.
@@ -55,8 +55,9 @@ export const STUDIES = {
   },
   coffee: {
     ...CHEMOTOOLS,
-    why: NOT_YET,
     what: "60 infrared spectra of brewed coffee, 20 of each of three coffees: from Ethiopia, Brazil and Vietnam",
+    by: "loadCoffee",
+    here: [{ url: new URL("./data/on-demand/coffee_spectra.csv.gz", import.meta.url) }, { url: new URL("./data/on-demand/coffee_labels.csv", import.meta.url) }],
     file: "coffee_spectra.csv", bytes: 2206147, sha256: "540fac378bb4842e6200b951c71923f8af3b2f3ddbde69941c124fa035f27212",
     others: [{ file: "coffee_labels.csv", bytes: 487, sha256: "6574164087fc7da2c78dd9c77d1a177f1311e7a92af50d4118f641910ca11a56" }],
   },
@@ -367,6 +368,14 @@ export const ROWS = {
 
 /** What the files of chemotools hold beside the rows, and what to beware of. */
 const OF_CHEMOTOOLS = {
+  coffee: {
+    split: "none in the files: all 60 are for calibration",
+    notes: [
+      "There is one coffee from each country, and they were not brewed alike: the Ethiopian and the Brazilian as espresso, the Vietnamese in a moka pot (chemotools' tutorial). A model that tells them apart may tell the coffee or the brewing, and not the country.",
+      'The spectra of a country stand together: C1 to C20 Ethiopia, C21 to C40 Brasil, C41 to C60 Vietnam. If they were measured in this order, a drift of the instrument looks like a country too. { method: "contiguous", folds: 3 } would leave out a whole country, and no cross-validation of these rows tells what another coffee from there would give.',
+      "The axis is the place in the spectrum, 0 to 1840: the files give no wavenumbers. That the values are absorbances is what chemotools' tutorial says.",
+    ],
+  },
   fermentationTrain: {
     split: "none in the files: all 21 are for calibration, and the test is a real fermentation",
     notes: [
@@ -550,6 +559,13 @@ export function functions({ Dataset, PatworksError, datasets, isPlainObject, sha
     });
   }
 
+  /** pw.datasets.loadCoffee(): the spectra with their countries, in the words of the file; no response. */
+  async function loadCoffee(options = {}) {
+    const [spectra, labels] = await fromPage("coffee", options);
+    const classes = labels.trimEnd().split("\n").slice(1);
+    return ofChemotools("coffee", spectra, { y: new Float64Array(classes.length).fill(NaN), responseName: "", responseUnit: "", classes, className: "Origin", axisName: "Variable", axisUnit: "" });
+  }
+
   /** pw.datasets.loadFermentationTrain(): the spectra with their glucose. */
   async function loadFermentationTrain(options = {}) {
     const [spectra, hplc] = await fromPage("fermentationTrain", options);
@@ -708,5 +724,5 @@ export function functions({ Dataset, PatworksError, datasets, isPlainObject, sha
     }
   }
 
-  return { load, loadBjerringGranules, loadFermentationTrain, loadStudy, readMAT };
+  return { load, loadBjerringGranules, loadCoffee, loadFermentationTrain, loadStudy, readMAT };
 }
