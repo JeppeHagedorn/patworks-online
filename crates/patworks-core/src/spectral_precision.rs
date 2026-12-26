@@ -39,8 +39,9 @@ use std::cmp::Ordering;
 
 /// PATworks' canonical precision factors, in their order.
 pub const FACTORS: [&str; 5] = ["Preparation", "Day", "Analyst", "Instrument", "Lab"];
-const SCOPES: [&str; 4] = ["scan", "repeatability", "intermediate", "reproducibility"];
-const ESTIMATED: &str = "Estimated from independent random effects at a common material level.";
+pub(crate) const SCOPES: [&str; 4] = ["scan", "repeatability", "intermediate", "reproducibility"];
+pub(crate) const ESTIMATED: &str =
+    "Estimated from independent random effects at a common material level.";
 
 fn err(id: &'static str, message: impl Into<String>) -> Error {
     Error::new(id, message)
@@ -501,6 +502,22 @@ impl Design {
             .round() as usize
     }
 
+    /// `pinv(A) * A`, k by k: a combination of the components that it leaves
+    /// as it is can be estimated with this layout.
+    pub(crate) fn projector(&self) -> Vec<Vec<f64>> {
+        let k = self.k;
+        let (inverse, _) = pinv(&self.a, k);
+        let mut projector = vec![vec![0.0; k]; k];
+        for i in 0..k {
+            for j in 0..k {
+                projector[i][j] = (0..self.a.len())
+                    .map(|r| inverse[i][r] * self.a[r][j])
+                    .sum();
+            }
+        }
+        projector
+    }
+
     /// `pairMoments` of one column y (length n): the weighted targets.
     pub fn moments(&self, y: &[f64]) -> Vec<f64> {
         let masks = self.groups.len();
@@ -671,7 +688,7 @@ fn mat_vec(w: &[Vec<f64>], column: &[f64]) -> Vec<f64> {
         .collect()
 }
 
-fn row_residual_norm(w: &[f64], projector: &[Vec<f64>]) -> f64 {
+pub(crate) fn row_residual_norm(w: &[f64], projector: &[Vec<f64>]) -> f64 {
     let k = w.len();
     let mut s = 0.0;
     for j in 0..k {
@@ -751,7 +768,7 @@ fn scope_weights(
 }
 
 /// Standard normal from one `rand` (the inverse CDF; 0 read as 2^-54).
-fn normal(stream: &mut Mt19937) -> f64 {
+pub(crate) fn normal(stream: &mut Mt19937) -> f64 {
     let u = stream.rand();
     norm_ppf(if u == 0.0 { 2f64.powi(-54) } else { u })
 }
@@ -805,13 +822,7 @@ impl Estimate {
         sources.extend(factors.iter().cloned());
         let varying: Vec<bool> = groups.iter().map(|g| *g > 1).collect();
         let (w, labels, supported, mut reasons) = scope_weights(&sources, &varying, options);
-        let (pa, _) = pinv(&design.a, k);
-        let mut projector = vec![vec![0.0; k]; k];
-        for i in 0..k {
-            for j in 0..k {
-                projector[i][j] = (0..design.a.len()).map(|r| pa[i][r] * design.a[r][j]).sum();
-            }
-        }
+        let projector = design.projector();
         let component_estimable: Vec<bool> = (0..k)
             .map(|i| {
                 let e: f64 = (0..k)
@@ -1397,7 +1408,7 @@ pub fn exclusion_reasons(x: &Mat, study: &Study) -> Vec<String> {
 }
 
 /// `nestedIdentity` with PATworks' checks (Preparation in Day and Lab, Day in Lab).
-fn nested_identity(names: &[String], columns: &[Vec<String>]) -> Option<String> {
+pub(crate) fn nested_identity(names: &[String], columns: &[Vec<String>]) -> Option<String> {
     for (inner, outer) in [
         ("Preparation", "Day"),
         ("Preparation", "Lab"),

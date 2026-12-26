@@ -20,18 +20,29 @@ and takes another way to it where there is one:
               their residual sums of squares, with scipy.stats.f
   one report  scipy.stats.t and the sample SD, with the factor sqrt(1 + 1/n)
   signal      numpy.polyfit, numpy.std, numpy.diff
+  components  every pair of scans of one level written out as an equation,
+              scipy.optimize.nnls on all of them (the port groups the scans and
+              never lists a pair). What can be estimated: a combination that
+              does not raise the rank of the equations
+  their bounds  where preparations lie far apart, no component comes near 0
+              and the refitted variances have a known law: the scan variance
+              s2 chi2(f)/f on f = preparations * (scans - 1), and, with as many
+              scans per result as were made, the repeatability variance
+              v chi2(f)/f on f = preparations - 1 (scipy.stats.chi2)
 
 The studies are made by formula: PATworks' demonstration study (reports of
 three scans, four laboratories), one with levels and laboratories of unequal
 size, missing results and one level of a single report, one with independent
-reports, and one that falls instead of rising.
+reports, and one that falls instead of rising; for the precision, the
+unbalanced crossed layout of PATworks' MethodPerformanceWorkflowTest, one with
+all five factors, two levels and missing IDs, and one without repeated scans.
 """
 import json
 import math
 import pathlib
 
 import numpy as np
-from scipy import stats
+from scipy import optimize, stats
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 NAN = math.nan
@@ -185,6 +196,80 @@ def signals():
     }
 
 
+FACTORS = ("Preparation", "Day", "Analyst", "Instrument", "Lab")
+WITHIN = ("Day", "Analyst", "Instrument")
+
+
+def precision(name, result, level, factors, scans=1):
+    """Variance components and scope variances from all pairs of scans of one level."""
+    names = [f for f in FACTORS if f in factors]
+    columns = [factors[f] for f in names]
+    rows = [k for k in range(len(result)) if math.isfinite(result[k]) and level[k] is not None and all(c[k] is not None for c in columns)]
+    equations, right = [], []
+    for a, i in enumerate(rows):
+        for j in rows[a + 1:]:
+            if level[i] == level[j]:
+                equations.append([1.0] + [float(c[i] != c[j]) for c in columns])
+                right.append((result[i] - result[j])**2 / 2)
+    A = np.array(equations)
+    v = optimize.nnls(A, np.array(right), maxiter=1000)[0]
+    varies = {f: len({c[k] for k in rows}) > 1 for f, c in zip(names, columns)}
+    rank = np.linalg.matrix_rank(A)
+    known = lambda w: np.linalg.matrix_rank(np.vstack([A, w])) == rank
+    many = varies.get("Preparation", False)
+    enough = {"scan": "Preparation" in names, "repeatability": many, "intermediate": many and any(varies.get(f) for f in WITHIN), "reproducibility": many and varies.get("Lab", False)}
+    taken = {"scan": (), "repeatability": ("Preparation",), "intermediate": ("Preparation", *[f for f in WITHIN if varies.get(f)])}
+    taken["reproducibility"] = (*taken["intermediate"], "Lab")
+    scopes = []
+    for scope, needed in enough.items():
+        w = np.array([1 / scans] + [float(f in taken[scope]) for f in names])
+        scopes.append(float(w @ v) if needed and known(w) else NAN)
+    return {
+        "name": name, "result": result, "level": level, "factors": {f: factors[f] for f in names}, "scansPerResult": scans, "omitted": len(result) - len(rows),
+        "groups": [len(rows)] + [len({c[k] for k in rows}) for c in columns],
+        "variance": [float(v[k]) if known(np.eye(len(v))[k]) else NAN for k in range(len(v))], "scopes": scopes,
+    }
+
+
+def unbalanced_crossed():
+    """unbalancedCrossedDesignMatchesExplicitPairCalculation: ndgrid(1:3,1:3,1:4,1:2) less every seventh row; results by formula."""
+    grid = [(s, p, d, j) for j in range(1, 3) for d in range(1, 5) for p in range(1, 4) for s in range(1, 4)]
+    kept = [(k, *row) for k, row in enumerate(grid, 1) if k % 7 != 1]
+    result = [10 + math.sin(2.7 * k) + .8 * math.cos(1.3 * k * k) + p - d + 2 * j for k, _, p, d, j in kept]
+    return precision("the unbalanced crossed layout", result, ["10"] * len(kept),
+                     {"Preparation": [f"{p}-{d}-{j}" for _, _, p, d, j in kept], "Day": [str(d) for *_, d, _ in kept], "Analyst": [str(j) for *_, j in kept]})
+
+
+def five_factors():
+    """Two levels of 14 preparations in three laboratories, each with its own days; analyst and instrument change between the three scans. The day does nothing: its component ends at 0. A missing result and missing IDs."""
+    scans = [(p, s) for p in range(28) for s in range(3)]
+    lab, day = [p % 3 for p, _ in scans], [(p // 3) % 4 for p, _ in scans]
+    analyst = [f"A{int(3 * abs(math.sin(1.1 * p + 2 * s)))}" for p, s in scans]
+    instrument = [f"I{int(2 * abs(math.cos(.7 * p + 1.3 * s)))}" for p, s in scans]
+    result = [100.0 * (1 + p // 14) + .9 * a + .6 * math.sin(5 * p * p) + .4 * math.cos(2.9 * (3 * p + s)**2) + (.7 if b == "A1" else 0)
+              for (p, s), a, b in zip(scans, lab, analyst)]
+    preparation, level = [f"P{p}" for p, _ in scans], [f"level {1 + p // 14}" for p, _ in scans]
+    result[7], preparation[11], analyst[40], level[21] = NAN, None, None, None
+    return precision("five factors, unequal and with gaps", result, level,
+                     {"Preparation": preparation, "Day": [f"L{a}D{d}" for a, d in zip(lab, day)], "Analyst": analyst, "Instrument": instrument, "Lab": [f"L{a}" for a in lab]}, scans=3)
+
+
+def no_repeats():
+    """One scan per preparation: the scan and the preparation cannot be told apart, their sum can."""
+    result = [5 + math.sin(4 * k) + .5 * (k // 4) for k in range(12)]
+    return precision("no repeated scan", result, ["a"] * 12, {"Preparation": [f"p{k}" for k in range(12)], "Day": [f"d{k // 4}" for k in range(12)]})
+
+
+def far_apart():
+    """Ten preparations of three scans: the closed form of the simulated intervals."""
+    preparations, scans, share = 10, 3, .95
+    result = np.array([50 + 20 * math.sin(2.1 * p) + .6 * math.cos(1.7 * (3 * p + s)**2) for p in range(preparations) for s in range(scans)]).reshape(preparations, scans)
+    within, between = result.var(axis=1, ddof=1).mean(), result.mean(axis=1).var(ddof=1)
+    bounds = lambda variance, f: [math.sqrt(variance * stats.chi2.ppf(q, f) / f) for q in ((1 - share) / 2, (1 + share) / 2)]
+    return {"result": result.ravel(), "preparations": [f"p{p}" for p in range(preparations) for _ in range(scans)], "scansPerResult": scans, "confidence": share,
+            "scanVariance": within, "scanInterval": bounds(within, preparations * (scans - 1)), "repeatabilityVariance": between, "repeatabilityInterval": bounds(between, preparations - 1)}
+
+
 def plain(value):
     """JSON values; NaN is null."""
     if isinstance(value, dict):
@@ -197,13 +282,16 @@ def plain(value):
 
 
 def main():
-    out = {"_source": "tools/make_performance_reference.py", "agreement": [demonstration(), unequal(), independent(), falling()], "signals": signals()}
+    out = {"_source": "tools/make_performance_reference.py", "agreement": [demonstration(), unequal(), independent(), falling()], "signals": signals(),
+           "precision": [unbalanced_crossed(), five_factors(), no_repeats()], "bounds": far_apart()}
     target = ROOT / "crates/patworks-core/tests/fixtures/performance_reference.json"
     target.write_text(json.dumps(plain(out)) + "\n")
     print(f"wrote {target.name} ({target.stat().st_size} bytes)")
     for case in out["agreement"]:
         a = case["agreement"]
         print(f"  {case['name']}: {a['reports']} reports, slope {a['slope']:.6f} {a['slopeInterval']}, lack of fit p {a['lackOfFitP']}")
+    for case in out["precision"]:
+        print(f"  {case['name']}: groups {case['groups']}, variances {case['variance']}, scopes {case['scopes']}")
 
 
 if __name__ == "__main__":

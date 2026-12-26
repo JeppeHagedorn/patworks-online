@@ -1,16 +1,24 @@
-//! Accuracy and signal evidence of an analytical method: the numerics of
-//! `patworks.validation.assessMethodPerformance`. Port of
-//! `+validation/+internal/agreementStudy.m` and of `signalEvidence` in
-//! `+validation/assessMethodPerformance.m`.
+//! Accuracy, precision and signal evidence of an analytical method: the
+//! numerics of `patworks.validation.assessMethodPerformance`. Port of
+//! `+validation/+internal/{agreementStudy,precisionStudy}.m` and of
+//! `signalEvidence` in `+validation/assessMethodPerformance.m`.
 //!
 //! One call is one acquisition condition. The caller reads the study table,
 //! averages scans to reports, chooses the rows by role, and judges the numbers
 //! against the limits. A number that cannot be formed is NaN, as in PATworks.
+//!
+//! The pair contrasts, their nonnegative least squares and the normal draws are
+//! those of [`crate::spectral_precision`], as PATworks' two estimators share
+//! `contrastDesign.m`: one response here, many columns there.
 
 use crate::agreement::{moments, Parts};
+use crate::mt19937::Mt19937;
 use crate::sort::sort_f64;
 use crate::specfun::{beta_inc, f_quantile};
-use crate::spectral_precision::find_groups;
+use crate::spectral_precision::{
+    find_groups, lsqnonneg, matlab_quantile, nested_identity, normal, row_residual_norm, Design,
+    ESTIMATED, SCOPES,
+};
 
 fn mean(v: &[f64]) -> f64 {
     v.iter().sum::<f64>() / v.len() as f64
@@ -418,4 +426,248 @@ pub fn signal_evidence(
 /// this share of a normal distribution, for the projected error.
 pub fn coverage_factor(coverage: f64) -> f64 {
     std::f64::consts::SQRT_2 * crate::specfun::erf_inv(coverage)
+}
+
+/// The factors of one study in PATworks' order
+/// ([`crate::spectral_precision::FACTORS`]), each with one ID per row (`None`:
+/// missing).
+pub type Factors<'a> = [(&'a str, Vec<Option<&'a str>>)];
+
+/// What the precision study takes from the options of
+/// `assessMethodPerformance`.
+#[derive(Clone, Copy, Debug)]
+pub struct PrecisionOptions {
+    pub scans_per_result: usize,
+    /// Bootstrap draws; 0: no intervals. (The caller refuses 1.)
+    pub num_simulations: usize,
+    pub seed: u32,
+    pub confidence: f64,
+}
+
+/// A source of variation: the scan, then the factors.
+#[derive(Clone, Debug)]
+pub struct Component {
+    pub source: String,
+    /// Its different IDs; for the scan, the rows.
+    pub groups: usize,
+    /// NaN where the layout cannot tell it from another.
+    pub variance: f64,
+    /// Of the SD.
+    pub interval: [f64; 2],
+}
+
+/// The precision of one reported result at one scope.
+#[derive(Clone, Debug)]
+pub struct ScopePrecision {
+    pub scope: &'static str,
+    pub sd: f64,
+    pub interval: [f64; 2],
+    /// Why the SD can be estimated, or what is missing for it.
+    pub reason: &'static str,
+}
+
+#[derive(Clone, Debug)]
+pub struct Precision {
+    pub components: Vec<Component>,
+    /// Scan, repeatability, intermediate, reproducibility.
+    pub scopes: Vec<ScopePrecision>,
+    /// Rows left out and factors that cannot be separated (PATworks puts the
+    /// condition and a colon before each).
+    pub notes: Vec<String>,
+}
+
+/// `precisionStudy(DATA, FACTORS, CONDITION, OPTIONS)`: one entry per scan in
+/// `result` (NaN: missing), in `level`, the common material, and in every
+/// factor. A row that lacks one of them is left out and counted in the notes.
+///
+/// The components are the nonnegative least-squares solution of the moment
+/// equations of all pairs of one level, weighted with the number of pairs; as
+/// in `precisionStudy.m` by `lsqnonneg` for every fit, so that a component on
+/// the boundary is exactly 0 and gets no interval. The intervals are
+/// percentiles of a parametric bootstrap on the same layout; their normal
+/// draws are other ones than MATLAB's for the same seed.
+pub fn precision_study(
+    result: &[f64],
+    level: &[Option<&str>],
+    factors: &Factors,
+    options: &PrecisionOptions,
+) -> Precision {
+    let rows: Vec<usize> = (0..result.len())
+        .filter(|&i| {
+            result[i].is_finite()
+                && level[i].is_some()
+                && factors.iter().all(|(_, ids)| ids[i].is_some())
+        })
+        .collect();
+    let mut notes = Vec::new();
+    if rows.len() < result.len() {
+        notes.push(format!(
+            "{} validation rows omitted from precision (missing result, material level or factor ID).",
+            result.len() - rows.len()
+        ));
+    }
+    let (n, f) = (rows.len(), factors.len());
+    let p = f + 1;
+    let y: Vec<f64> = rows.iter().map(|&i| result[i]).collect();
+    let grouped = |labels: &[Option<&str>]| {
+        let used: Vec<&str> = rows.iter().filter_map(|&i| labels[i]).collect();
+        find_groups(&used)
+    };
+    let mut id = vec![vec![0; f]; n];
+    let mut groups = vec![n];
+    for (j, (_, ids)) in factors.iter().enumerate() {
+        let (g, count) = grouped(ids);
+        for (row, g) in id.iter_mut().zip(g) {
+            row[j] = g;
+        }
+        groups.push(count);
+    }
+    let design = Design::new(&id, &grouped(level).0, f);
+    let columns: Vec<Vec<f64>> = (0..p)
+        .map(|j| design.weighted.iter().map(|r| r[j]).collect())
+        .collect();
+    let fit = |y: &[f64]| lsqnonneg(&columns, &design.moments(y));
+    let estimate = fit(&y);
+
+    let mut sources = vec!["Scan"];
+    sources.extend(factors.iter().map(|(name, _)| *name));
+    let varying: Vec<bool> = groups.iter().map(|g| *g > 1).collect();
+    let varies = |names: &[&str]| (0..p).any(|j| varying[j] && names.contains(&sources[j]));
+    let within = ["Day", "Analyst", "Instrument"];
+    let has_preparation = sources.contains(&"Preparation");
+    let (many_preparations, has_within, has_labs) =
+        (varies(&["Preparation"]), varies(&within), varies(&["Lab"]));
+    let supported = [
+        has_preparation,
+        many_preparations,
+        many_preparations && has_within,
+        many_preparations && has_labs,
+    ];
+    // Weights on the components: each by itself, then the four scopes.
+    let mut targets: Vec<Vec<f64>> = (0..p)
+        .map(|i| (0..p).map(|j| f64::from(u8::from(i == j))).collect())
+        .collect();
+    for scope in 0..SCOPES.len() {
+        let weight = |j: usize| match sources[j] {
+            "Scan" => 1.0 / options.scans_per_result as f64,
+            "Preparation" => f64::from(u8::from(scope >= 1)),
+            "Lab" => f64::from(u8::from(scope == 3)),
+            _ => f64::from(u8::from(scope >= 2 && varying[j])),
+        };
+        targets.push((0..p).map(weight).collect());
+    }
+    // A combination can be estimated when it lies in the row space of the
+    // design, even where its single components cannot be told apart.
+    let projector = design.projector();
+    let estimable: Vec<bool> = targets
+        .iter()
+        .enumerate()
+        .map(|(r, w)| row_residual_norm(w, &projector) < 1e-8 && (r < p || supported[r - p]))
+        .collect();
+    let combined = |w: &[f64], v: &[f64]| w.iter().zip(v).map(|(w, v)| w * v).sum::<f64>();
+    let values: Vec<f64> = targets
+        .iter()
+        .zip(&estimable)
+        .map(|(w, ok)| {
+            if *ok {
+                combined(w, &estimate)
+            } else {
+                f64::NAN
+            }
+        })
+        .collect();
+    let aliased: Vec<&str> = (0..p)
+        .filter(|&j| varying[j] && !estimable[j])
+        .map(|j| sources[j])
+        .collect();
+    if !aliased.is_empty() {
+        notes.push(format!(
+            "{} cannot be separated. Repeat preparations/scans or cross the affected factors on common material.",
+            aliased.join(", ")
+        ));
+    }
+
+    let mut intervals = vec![NONE; targets.len()];
+    if options.num_simulations > 0 && values.iter().any(|v| *v > 0.0) {
+        // Normal scan errors and one normal effect per ID with the fitted
+        // variances; the level means cancel in the contrasts.
+        let mut stream = Mt19937::matlab(options.seed);
+        let root: Vec<f64> = estimate.iter().map(|v| v.sqrt()).collect();
+        let mut drawn = vec![Vec::new(); targets.len()];
+        for _ in 0..options.num_simulations {
+            let mut y: Vec<f64> = (0..n).map(|_| root[0] * normal(&mut stream)).collect();
+            for j in 0..f {
+                let effects: Vec<f64> = (0..groups[j + 1])
+                    .map(|_| root[j + 1] * normal(&mut stream))
+                    .collect();
+                for (y, ids) in y.iter_mut().zip(&id) {
+                    *y += effects[ids[j]];
+                }
+            }
+            let v = fit(&y);
+            for (list, w) in drawn.iter_mut().zip(&targets) {
+                list.push(combined(w, &v));
+            }
+        }
+        let tail = (1.0 - options.confidence) / 2.0;
+        for (r, list) in drawn.iter_mut().enumerate() {
+            if values[r] > 0.0 {
+                sort_f64(list);
+                intervals[r] = [tail, 1.0 - tail].map(|q| matlab_quantile(list, q).sqrt());
+            }
+        }
+    }
+    let reason = |s: usize| {
+        if s == 3 && !has_labs {
+            "Measure common materials in multiple independently identified laboratories."
+        } else if s == 2 && !has_within {
+            "Vary day, analyst or instrument within a laboratory."
+        } else if !has_preparation {
+            "Supply Preparation IDs to separate rescans from fresh preparations."
+        } else if !estimable[p + s] {
+            "Required contrasts are confounded or lack independent replicates."
+        } else {
+            ESTIMATED
+        }
+    };
+    Precision {
+        components: (0..p)
+            .map(|j| Component {
+                source: sources[j].to_string(),
+                groups: groups[j],
+                variance: values[j],
+                interval: intervals[j],
+            })
+            .collect(),
+        scopes: (0..SCOPES.len())
+            .map(|s| ScopePrecision {
+                scope: SCOPES[s],
+                sd: values[p + s].sqrt(),
+                interval: intervals[p + s],
+                reason: reason(s),
+            })
+            .collect(),
+        notes,
+    }
+}
+
+/// The sentence of `prepareStudy`'s warning `NestedIdentity`: the first ID of a
+/// Preparation or a Day that occurs under more than one value of the factor
+/// above it, so that different effects would be taken for one. A pair of
+/// factors is judged on the rows that have both.
+pub fn reused_identity(factors: &Factors) -> Option<String> {
+    let of = |name: &str| factors.iter().find(|(n, _)| *n == name).map(|(_, ids)| ids);
+    [
+        ("Preparation", "Day"),
+        ("Preparation", "Lab"),
+        ("Day", "Lab"),
+    ]
+    .iter()
+    .find_map(|(inner, outer)| {
+        let both = of(inner)?.iter().zip(of(outer)?);
+        let (a, b): (Vec<String>, Vec<String>) = both
+            .filter_map(|(a, b)| Some((a.as_ref()?.to_string(), b.as_ref()?.to_string())))
+            .unzip();
+        nested_identity(&[inner.to_string(), outer.to_string()], &[a, b])
+    })
 }

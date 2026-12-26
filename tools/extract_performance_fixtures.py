@@ -4,16 +4,22 @@
     python3 -I tools/extract_performance_fixtures.py /path/to/patworks
 
 PATworks states its numbers for this function in tests/MethodPerformanceTest.m,
-tests/MethodPerformanceWorkflowTest.m and one case of
-tests/MetricScaleStabilityTest.m: small studies made by formula, with values
-that can be checked by hand (a curved line, blanks with an SD of 1, a level
-that is missing). This script transcribes them. Every case quotes MATLAB lines
-that must occur verbatim in the test (their line numbers are recorded), so an
-upstream change stops the script instead of leaving a stale fixture.
+tests/MethodPerformanceWorkflowTest.m and one case each of
+tests/MetricScaleStabilityTest.m and tests/SpectralPrecisionTest.m: small
+studies made by formula, with values that can be checked by hand (a curved
+line, blanks with an SD of 1, a level that is missing, nested effects whose
+variances are 2, 7, 28 and 112). This script transcribes them. Every case
+quotes MATLAB lines that must occur verbatim in the test (their line numbers
+are recorded), so an upstream change stops the script instead of leaving a
+stale fixture.
 
 A study is written as its columns, with PATworks' names: numbers for Result,
 Reference and Signal (null: missing), text for the IDs. `expect` holds what the
 test asserts of the part named before the dot, with its absolute tolerance.
+
+Not here: unbalancedCrossedDesignMatchesExplicitPairCalculation, whose results
+are drawn by MATLAB's randn. tools/make_performance_reference.py makes the same
+calculation on the same layout with results of its own.
 
 Writes crates/patworks-core/tests/fixtures/performance_patworks.json, read by
 crates/patworks-core/tests/performance.rs.
@@ -77,6 +83,19 @@ def fixture_study():
     return {"Reference": reference, "Result": reference + np.tile([-.1, .1, 0, .2], 4), "Preparation": preparation, "ReportID": preparation}
 
 
+def nested_study(lab_two=True):
+    """nestedStudy: two scans, preparations, days and laboratories; the scan runs within the columns of ndgrid."""
+    signs = (-1.0, 1.0)
+    rows = [(scan, prep, day, lab) for lab in signs for day in signs for prep in signs for scan in signs]
+    number = {-1.0: 0, 1.0: 1}
+    study = {
+        "Reference": [50.0] * 16, "Result": [50 + scan + 2 * prep + 4 * day + 8 * lab for scan, prep, day, lab in rows],
+        "Preparation": ids(4 * number[lab] + 2 * number[day] + number[prep] + 1 for _, prep, day, lab in rows),
+        "Day": ids(2 * number[lab] + number[day] + 1 for _, _, day, lab in rows), "Lab": ids(number[lab] + 1 for *_, lab in rows),
+    }
+    return study if lab_two else {name: column[:8] for name, column in study.items()}
+
+
 def reports(study):
     """The study after averaging scans: demoMethodPerformance's report means are formed here, as the fixture would be six times as long."""
     first = {}
@@ -119,6 +138,10 @@ def cases(root):
                                  "result = reference+bias+repmat([-.06;-.02;.02;.06],5,1);")}
     pairs = {"helper": flow.pin("d = fixtureStudy()", "prep = repelem((1:8)',2);", "d = table(ref,ref+repmat([-.1;.1;0;.2],4,1),prep,prep, ...")}
     curve, fixture = curvature_study(), fixture_study()
+    effects = {"helper": main.pin("d = nestedStudy()", "[scan,prep,day,lab] = ndgrid([-1;1],[-1;1],[-1;1],[-1;1]);", "y = 50+scan+2*prep+4*day+8*lab;",
+                                  "p = findgroups(lab(:),day(:),prep(:));", "d = table(repmat(50,16,1),y(:),p,findgroups(lab(:),day(:)),findgroups(lab(:)), ...")}
+    nested = nested_study()
+    precision = Source(root, "SpectralPrecisionTest.m")
     x = np.repeat([.2, .6, 1.7, 4.1], 3)
     missing = {**fixture, "Result": np.where(fixture["Reference"] == 2, nan, fixture["Result"])}
     out = [
@@ -207,6 +230,59 @@ def cases(root):
             "source": flow.pin("demoReproducesIllustrativeCurvature", "t.verifyEqual(result.Assessment.Agreement.Slope,1,AbsTol=1e-10);",
                                "t.verifyEqual(result.Assessment.Agreement.MaxDeparture,.36,AbsTol=1e-10);"),
             "study": demo_reports(), "options": {"independentUnit": "Lab"}, "expect": {"agreement.slope": [1, 1e-10], "agreement.maxDeparture": [.36, 1e-10]},
+        },
+    ]
+    out += [
+        {
+            "name": "nested effects of known variance, four scans per result",
+            "source": main.pin("nestedComponentsHaveKnownValues", "a = assess(d,ScansPerResult=4,NumSimulations=0);", "v = [2;7;28;112];",
+                               "t.verifyEqual(a.Components.Variance,v,AbsTol=1e-9);", "t.verifyEqual(a.Precision.SD,sqrt([.5;7.5;35.5;147.5]),AbsTol=1e-8);") | effects,
+            "study": nested, "options": {"scansPerResult": 4, "numSimulations": 0},
+            "expect": {"components.variance": [[2, 7, 28, 112], 1e-9], "precision.sd": [np.sqrt([.5, 7.5, 35.5, 147.5]), 1e-8]},
+        },
+        {
+            "name": "the same with one scan per result: 1.5 more variance at every scope",
+            "source": main.pin("scanAveragingOnlyReducesScanVariance", "t.verifyEqual(a.Precision.SD.^2-b.Precision.SD.^2,repmat(1.5,4,1),AbsTol=1e-8);") | effects,
+            "study": nested, "options": {"numSimulations": 0}, "expect": {"precision.variance": [[2, 9, 37, 149], 1e-8]},
+        },
+        {
+            "name": "an analyst who changes with the day",
+            "source": main.pin("confoundedTermsAreDisclosed", "d.Analyst = d.Day;", "t.verifyTrue(all(isnan(a.Components.Variance(rows))));",
+                               "t.verifyEqual(a.Precision.SD(3),sqrt(37),AbsTol=1e-8);", 't.verifyTrue(any(contains(a.Design.Notes,"Day") & contains(a.Design.Notes,"Analyst")));') | effects,
+            "study": {**nested, "Analyst": nested["Day"]}, "options": {"numSimulations": 0},
+            "expect": {"components.variance": [[2, 7, nan, nan, 112], 1e-9], "precision.intermediate": [math.sqrt(37), 1e-8], "notes": [["Day", "Analyst"], 0]},
+        },
+        {
+            "name": "one laboratory says nothing of reproducibility",
+            "source": main.pin("singleLabCannotSupportReproducibility", 'a = assess(d(d.Lab==1,:),Scope="reproducibility",PrecisionLimit=100);', "t.verifyTrue(isnan(a.Precision.SD(4)));") | effects,
+            "study": nested_study(False), "options": {}, "expect": {"precision.reproducibility": [nan, 0]},
+        },
+        {
+            "name": "simulated intervals repeat with the seed",
+            "source": main.pin("deterministicPrecisionUncertainty", "a = assess(d,NumSimulations=80,Seed=12);", "b = assess(d,NumSimulations=80,Seed=12);",
+                               "t.verifyEqual(a.Precision.Upper,b.Precision.Upper,AbsTol=1e-10);", "t.verifyTrue(all(a.Precision.Upper>a.Precision.Lower));") | effects,
+            "study": nested, "options": {"numSimulations": 80, "seed": 12}, "expect": {"precision.upperAboveLower": [True, 0]},
+        },
+        {
+            "name": "thirty scans of one preparation",
+            "source": main.pin("repeatedDecimalTargetRetainsExactLevelAndScans", "d = table(repmat(target,30,1),result,ones(30,1),ones(30,1), ...",
+                               "t.verifyEqual(a.Reports.Reference,target);", "t.verifyEqual(a.Levels.Reference,target);", "std(result),AbsTol=1e-10);"),
+            "study": {"Reference": [.9] * 30, "Result": np.arange(1.0, 31.0), "ReportID": ["1"] * 30, "Preparation": ["1"] * 30}, "options": {"numSimulations": 0},
+            "expect": {"levels.reference": [[.9], 0], "precision.scan": [np.arange(1.0, 31.0).std(ddof=1), 1e-10]},
+        },
+        {
+            "name": "precision without a reference value",
+            "source": main.pin("userCanAssessPrecisionWithoutAssays", 'd.Level = repmat("control",height(d),1);', "d.Reference(:) = NaN;",
+                               "t.verifyEqual(a.Precision.SD(1),sqrt(2),AbsTol=1e-9);", "t.verifyEmpty(a.Levels);") | effects,
+            "study": {**nested, "Level": ["control"] * 16, "Reference": [nan] * 16}, "options": {"numSimulations": 0},
+            "expect": {"precision.scan": [math.sqrt(2), 1e-9], "levels.reference": [[], 0]},
+        },
+        {
+            "name": "preparations numbered anew on each day",
+            "source": precision.pin("reusedNestedLabelsAreRejected", "reused.Preparation = mod(study.Preparation-1,2)+1;", "scalar = table(X(:,1),study.Material,reused.Preparation,study.Day,study.Lab, ...",
+                                    "t.verifyWarning(@() patworks.validation.assessMethodPerformance(scalar,NumSimulations=0), ...", "'patworks:validation:NestedIdentity');") | effects,
+            "study": {**nested, "Preparation": ids([1, 1, 2, 2] * 4)}, "options": {"numSimulations": 0},
+            "expect": {"reusedIdentity": [["Preparation", "Day", "1"], 0]},
         },
     ]
     for shift, name in ((0, "static"), (1, "moving")):

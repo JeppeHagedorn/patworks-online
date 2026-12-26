@@ -5,9 +5,12 @@
 //! Labels come as JSON, one per row, null where one is missing.
 
 use super::{num, object};
-use crate::{js_error, JsError};
+use crate::{js_error, whole, JsError};
 use patworks_core::json::Value;
-use patworks_core::method_performance::{self as mp, Agreement, AgreementOptions, Level};
+use patworks_core::method_performance::{
+    self as mp, Agreement, AgreementOptions, Level, PrecisionOptions,
+};
+use patworks_core::spectral_precision::FACTORS;
 use patworks_core::Error;
 use wasm_bindgen::prelude::*;
 
@@ -35,6 +38,22 @@ fn units_of(text: &str) -> Result<Option<Value>, JsError> {
     (!text.is_empty())
         .then(|| Value::parse(text).map_err(js_error))
         .transpose()
+}
+
+/// The factors of a study, `{ Preparation: [...], Day: [...] }`.
+fn factors_of(
+    study: &Value,
+    rows: usize,
+) -> Result<Vec<(&'static str, Vec<Option<&str>>)>, JsError> {
+    FACTORS
+        .into_iter()
+        .filter_map(|name| Some((name, study.get_ci(name)?)))
+        .map(|(name, ids)| Ok((name, labels_of(ids, name, rows)?)))
+        .collect()
+}
+
+fn text(s: &str) -> Value {
+    Value::String(s.to_string())
 }
 
 fn table<T>(rows: &[T], row: impl Fn(&T) -> Vec<(&'static str, Value)>) -> Value {
@@ -159,6 +178,67 @@ pub fn performance_signals(
         ("sensitivity", sensitivity),
         ("signalResponse", response),
     ]))
+}
+
+/// `precisionStudy` of one row per scan: `{ components, precision, notes }`.
+/// `study`: `{ Level: [...], Preparation: [...], ... }`, the labels of the
+/// common material and of every factor there is.
+#[wasm_bindgen(js_name = performancePrecision)]
+pub fn performance_precision(
+    result: &[f64],
+    study: &str,
+    scans_per_result: f64,
+    num_simulations: f64,
+    seed: f64,
+    confidence: f64,
+) -> Result<String, JsError> {
+    let study = Value::parse(study).map_err(js_error)?;
+    let level = study.get_ci("Level").unwrap_or(&Value::Null);
+    let level = labels_of(level, "Level", result.len())?;
+    let options = PrecisionOptions {
+        scans_per_result: whole("scansPerResult", scans_per_result, 1)?,
+        num_simulations: whole("numSimulations", num_simulations, 0)?,
+        seed: whole("seed", seed, 0)? as u32,
+        confidence,
+    };
+    let factors = factors_of(&study, result.len())?;
+    let p = mp::precision_study(result, &level, &factors, &options);
+    let components = table(&p.components, |c| {
+        vec![
+            ("source", text(&c.source)),
+            ("groups", num(c.groups as f64)),
+            ("variance", num(c.variance)),
+            ("sd", num(c.variance.sqrt())),
+            ("lower", num(c.interval[0])),
+            ("upper", num(c.interval[1])),
+        ]
+    });
+    let precision = table(&p.scopes, |s| {
+        vec![
+            ("scope", text(s.scope)),
+            ("sd", num(s.sd)),
+            ("lower", num(s.interval[0])),
+            ("upper", num(s.interval[1])),
+            ("reason", text(s.reason)),
+        ]
+    });
+    Ok(object(vec![
+        ("components", components),
+        ("precision", precision),
+        (
+            "notes",
+            Value::Array(p.notes.iter().map(|n| text(n)).collect()),
+        ),
+    ]))
+}
+
+/// The sentence of the warning `patworks:validation:NestedIdentity` for the
+/// factors of a study (as in `performancePrecision`), "" for none.
+#[wasm_bindgen(js_name = performanceReusedIdentity)]
+pub fn performance_reused_identity(study: &str, rows: usize) -> Result<String, JsError> {
+    let study = Value::parse(study).map_err(js_error)?;
+    let factors = factors_of(&study, rows)?;
+    Ok(mp::reused_identity(&factors).unwrap_or_default())
 }
 
 /// The SDs on either side of a mean that hold this share of a normal
