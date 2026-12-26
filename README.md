@@ -4818,6 +4818,10 @@ const model = await pw.pipeline(pw.snv(), pw.pls({ components: 4 })).fit(cal);
 plot(await pw.plots.scores(model, beer, { colorBy: "role" }));               // LV1 and LV2 with the 95 % T² limit; those outside have their names
 plot(await pw.plots.scores(model, { components: [1, 3] }));                  // without a dataset: the samples it was fitted on
 plot(await pw.plots.scores(model, beer, { colorBy: "role", ellipse: "group", confidence: 0.9 }));
+
+plot(await pw.plots.predicted(model, beer));                                 // calibration and test, with RMSEC and RMSEP
+const cv = await pw.crossValidate(template, cal, { folds: 10 });
+plot(await pw.plots.predicted({ calibration: model, "cross-validation": cv }, cal));   // RMSEC and RMSECV
 ```
 
 PATworks' plots (`patworks.plot`, `patworks.plotting`), one after the other: the
@@ -4863,6 +4867,21 @@ write a label are refused; the radius of an ellipse is given as `confidence`,
 not as `NStd`; `plsda()` keeps no share of Y, so its axes say that of X alone;
 `huberPls()` keeps no scores of its calibration, and has no limit; of more than
 20,000 samples so many are drawn, evenly spread in each group.
+
+`plot.predicted` and `plotting.PredictedVsActualPlot`: predicted against
+reference values, on axes that are equal, with the line where both are the same,
+and under it RMSE, SEP, bias, R², slope, Syx and the ratio SD/RMSE of each set.
+The first argument is a fitted regression, what `predict()` or `crossValidate()`
+gave (its values are found by the ids of the samples), a list with one number per
+sample, or several of these by name, each a set of its own. The name of a set
+says that of its error: RMSEC, RMSECV, RMSEP, RMSEV, else RMSE; a second dataset
+may follow the first. What PATworks' tests state holds, among it what is "n/a"
+for one or two samples; the points are those of Matplotlib; and for a regression
+on three principal components of beer, predictions and errors are NumPy's to
+10⁻¹³. Not compared with MATLAB. What differs: a dataset that holds calibration
+and test samples is shown as two sets; PATworks' `Names` and `Predictions` are
+the names and the values of the object; the errors stand under the figure, not
+in it, where they would cover points; one response, as a dataset has.
 
 A figure holds at most 2.5 million values, and those of one run at most 120 MB.
 Only the figures near what is on screen hold a bitmap, as Safari allows a page

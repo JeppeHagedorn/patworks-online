@@ -27,7 +27,7 @@ const LINES = { usual: 200, most: 1000 };
 const POINTS = { most: 20000, named: 12 };
 
 /** `needs`: what they take from patworks.js. */
-export function functions({ Dataset, PatworksError, onlyOptions, scoreEllipse, shown, stable }) {
+export function functions({ Dataset, PatworksError, formatG, onlyOptions, predictionMetrics, scoreEllipse, shown, stable }) {
   /** An error with PATworks' identifier at its end, as the engine gives them. */
   const refuse = (code, message, id) => new PatworksError(code, `${message}${id ? ` (${id})` : ""}`);
 
@@ -64,8 +64,8 @@ export function functions({ Dataset, PatworksError, onlyOptions, scoreEllipse, s
     return name ? `${name} (${text})` : text;
   }
 
-  const MODEL_NAMES = { pls1: "PLS", pcr: "PCR", mlr: "MLR", plsda: "PLS-DA" };
-  const STEP_NAMES = { snv: "SNV", MeanCenter: "MC", RangeSelector: "Range" };
+  const MODEL_NAMES = { pls1: "PLS", pcr: "PCR", mlr: "MLR", plsda: "PLS-DA", knnRegression: "KNN" };
+  const STEP_NAMES = { snv: "SNV", MeanCenter: "MC", RangeSelector: "Range", IndexSelector: "Selected" };
   /** A step in as few letters as a subtitle has room for: SG15 d1. */
   function stepText({ op, window, derivative, withStd }) {
     const own = String(op).split(".").at(-1);
@@ -108,6 +108,8 @@ export function functions({ Dataset, PatworksError, onlyOptions, scoreEllipse, s
 
   const MISSING = "(missing)";
   const STANDARD = ["calibration", "train", "training", "validation", "val", "test"];
+  /** The place of a part of a study among the others: calibration first, what has no such name after them. */
+  const rankOf = (group) => (STANDARD.indexOf(group.toLowerCase()) + STANDARD.length + 1) % (STANDARD.length + 1);
   /** The colour that a part of a study has everywhere on the page. */
   const COLOUR_OF_ROLE = { calibration: 1, cal: 1, train: 1, training: 1, validation: 2, val: 2, test: 3, prediction: 3, external: 3 };
   const HOUR = 3600000;
@@ -167,8 +169,7 @@ export function functions({ Dataset, PatworksError, onlyOptions, scoreEllipse, s
     const names = values.map((value, i) => (missing[i] ? MISSING : String(value)));
     const found = [...new Set(names.filter((_, i) => !missing[i]))];
     if (numeric) found.sort((a, b) => a - b);
-    const rank = (group) => STANDARD.indexOf(group.toLowerCase());
-    const groups = [...found.filter((group) => rank(group) >= 0).sort((a, b) => rank(a) - rank(b)), ...found.filter((group) => rank(group) < 0)];
+    const groups = found.map((group) => [rankOf(group), group]).sort(([a], [b]) => a - b).map(([, group]) => group); // (a sort keeps the order of equal ones)
     return { kind: "categorical", values: names, groups: missing.includes(true) ? [...groups, MISSING] : groups, label, missing };
   }
 
@@ -585,5 +586,213 @@ export function functions({ Dataset, PatworksError, onlyOptions, scoreEllipse, s
   }
 
   // Each on copies of what it is given, taken as it is called.
-  return Object.fromEntries(Object.entries({ spectra, scores }).map(([name, make]) => [name, async (...given) => make(...given.map((value) => stable(value)))]));
+  // --------------------------------------------------------------- predicted
+
+  /** A number of a card, of three figures: 1.84, 1834, "n/a" for one that is not defined (plot.internal.formatValue). `unit` follows a number alone. */
+  function numberText(value, unit = "") {
+    if (Number.isNaN(value)) return "n/a";
+    if (!Number.isFinite(value)) return value < 0 ? "−∞" : "∞";
+    const size = Math.abs(value);
+    let text = size >= 999.5 ? value.toFixed(0) : value === 0 ? "0" : formatG(value, 3);
+    // (0.9996 is not 1: more figures until it says so.)
+    for (let figures = 4; size < 1 && Math.abs(Number(text)) === 1 && figures <= 6; figures++) text = formatG(value, figures);
+    return `${text.replaceAll("-", "−")}${unit && ` ${unit}`}`;
+  }
+
+  const isList = (value) => Array.isArray(value) || ArrayBuffer.isView(value);
+  const isPredictions = (value) => value !== null && typeof value === "object" && Array.isArray(value.ids) && isList(value.values);
+  /** The name of the error of a set, by what the set is called: RMSEC, RMSEP, RMSEV, RMSECV, else RMSE. */
+  function errorName(set) {
+    const names = { RMSEC: ["calibration", "train", "training", "cal"], RMSEP: ["test", "prediction", "external"], RMSEV: ["validation", "val"], RMSECV: ["cv", "cross-validation", "crossvalidation"] };
+    return Object.keys(names).find((name) => names[name].includes(set.toLowerCase())) ?? "RMSE";
+  }
+
+  /**
+   * The predictions of every row of `dataset` by `source`: a fitted regression
+   * model, predictions with their ids ({ ids, values }: of predict() or of a
+   * cross-validation), which are found by the ids, or a list, one per row.
+   */
+  async function predictionsOf(name, source, dataset) {
+    const { rows, ids } = dataset;
+    const sameResponse = (other) => {
+      const [a, b] = [other, dataset.responseName].map((text) => (typeof text === "string" ? text.trim().toLowerCase() : ""));
+      if (a && b && a !== b) throw refuse("RESPONSE_MISMATCH", `The predictions are of ${other}, and the reference values of ${dataset.name || "the dataset"} of ${dataset.responseName}.`, "patworks:plot:ResponseMismatch");
+    };
+    if (isList(source)) {
+      if (source.length !== rows) throw refuse("SHAPE_MISMATCH", `Got ${source.length} predictions for ${rows} samples.`, "patworks:plot:Prediction");
+      if (!Array.prototype.every.call(source, (value) => value === null || typeof value === "number")) throw refuse("INVALID_OPTION", `The predictions given to ${name} are numbers, one per sample.`, "patworks:plot:Prediction");
+      return { values: Float64Array.from(source, (value) => value ?? NaN) };
+    }
+    if (typeof source?.fit === "function") throw refuse("NOT_FITTED", `${name} takes a fitted model: const fitted = await template.fit(cal).`, "patworks:plot:Prediction");
+    if (typeof source?.predict === "function") {
+      const found = await source.predict(dataset);
+      if (!isList(found?.values)) throw refuse("UNSUPPORTED_MODEL", `${name} compares predicted numbers with reference values; ${source.modelType ?? "this model"} predicts none.`, "patworks:plot:Prediction");
+      sameResponse(source.responseName);
+      return found;
+    }
+    if (!isPredictions(source)) throw refuse("INVALID_OPTION", `${name} takes a fitted regression model, predictions, a cross-validation or a list with one number per sample; got ${source !== null && typeof source === "object" ? "an object that is none of them" : shown(source)}.`, "patworks:plot:Prediction");
+    sameResponse(source.responseName);
+    if (source.ids.length !== source.values.length) throw refuse("SHAPE_MISMATCH", `Got ${source.values.length} predictions for ${source.ids.length} ids.`, "patworks:plot:Prediction");
+    if (source.ids.length === rows && source.ids.every((id, i) => id === ids[i])) return source;
+    const place = new Map(source.ids.map((id, i) => [id, i]));
+    if (place.size < source.ids.length) throw refuse("INVALID_OPTION", `An id occurs twice among the predictions given to ${name}, and cannot say which sample each belongs to: give them as a list, in the order of the samples.`, "patworks:plot:Prediction");
+    const without = ids.filter((id) => !place.has(id));
+    if (without.length) throw refuse("SHAPE_MISMATCH", `There ${without.length === 1 ? "is no prediction" : "are no predictions"} for ${someOf(without)}: got ${source.ids.length} predictions for ${rows} samples.`, "patworks:plot:Prediction");
+    return { values: Float64Array.from(ids, (id) => source.values[place.get(id)]), warnings: source.warnings };
+  }
+
+  /**
+   * predicted(model, dataset, more, { metrics, colorBy, title, subtitle }):
+   * predicted against reference values with the 1:1 line, and the errors of
+   * each set (patworks.plot.predicted, plotting.PredictedVsActualPlot). The
+   * model is a fitted one, its predictions, a cross-validation, a list with
+   * one number per sample, or several of these by name, { calibration: fitted,
+   * "cross-validation": cv }, each a set of its own over the same samples. A
+   * dataset with calibration and test samples is two sets; `more` is another
+   * dataset. The name of a set says the name of its error: RMSEC, RMSEP,
+   * RMSECV. Samples without a reference value are left out.
+   */
+  async function predicted(model, data, more, options) {
+    const name = "plots.predicted()";
+    if (options === undefined && isPlain(more)) [more, options] = [undefined, more];
+    options ??= {};
+    onlyOptions(name, options, ["metrics", "colorBy", "title", "subtitle"]);
+    const { metrics: written = "full", colorBy } = options;
+    if (!["full", "compact", "none"].includes(written)) throw refuse("INVALID_OPTION", `metrics of ${name} must be "full", "compact" or "none"; got ${shown(written)}.`);
+    const dataset = datasetOf(name, data);
+    const datasets = [dataset, ...(more === undefined || more === null ? [] : [datasetOf(name, more)])];
+    const { title, subtitle: said } = headings(name, options, { title: "Predicted vs reference" });
+
+    // What predicts, for each dataset: { by, set } with the name of the set where that is given, not the roles of the samples.
+    const isModel = typeof model?.predict === "function" || typeof model?.fit === "function";
+    const validated = !isModel && !isPredictions(model) && isPredictions(model?.predictions); // (what crossValidate() and nestedValidate() give)
+    let sources;
+    if (validated) sources = [{ by: model.predictions, set: "cross-validation" }];
+    else if (!isModel && isPlain(model) && !isPredictions(model)) {
+      sources = Object.entries(model).map(([set, by]) => ({ by: isPredictions(by?.predictions) ? by.predictions : by, set }));
+      if (!sources.length) throw refuse("INVALID_OPTION", `${name} got no model: { calibration: fitted, "cross-validation": cv } names each.`, "patworks:plot:Prediction");
+    } else sources = [{ by: model, set: null }];
+    if (datasets.length > 1 && !isModel) throw refuse("INVALID_OPTION", `Predictions that were made before are those of one dataset: ${name} cannot show those of ${datasets[1].name ? `a second one, ${datasets[1].name},` : "a second one"} without a model.`, "patworks:plot:NoModel");
+
+    const notes = [];
+    const sets = [];
+    let leftOut = 0;
+    for (const d of datasets) {
+      const { y, ids, roles, rows } = d;
+      const known = Array.from(y, Number.isFinite);
+      if (!known.includes(true)) throw refuse("MISSING_RESPONSES", `${d.name || "The dataset"} has no reference values to compare predictions with.`, "patworks:plot:NoReference");
+      for (const { by, set } of sources) {
+        const { values, warnings = [] } = await predictionsOf(name, by, d);
+        notes.push(...warnings.filter((text) => !notes.includes(text)));
+        const parts = set === null ? [...new Set(roles)].sort((a, b) => rankOf(a) - rankOf(b)) : [set];
+        let found = 0;
+        for (const part of parts) {
+          const own = Array.from({ length: rows }, (_, i) => i).filter((i) => set !== null || roles[i] === part);
+          const kept = own.filter((i) => known[i] && Number.isFinite(values[i]));
+          if (kept.length) {
+            sets.push({ set: part, dataset: d, rows: kept, ids: kept.map((i) => ids[i]), reference: Float64Array.from(kept, (i) => y[i]), predictions: Float64Array.from(kept, (i) => values[i]) });
+            leftOut += own.length - kept.length;
+          } else if (parts.length > 1) notes.push(`The ${own.length} ${part} samples have no reference values or no predictions, and are not shown.`);
+          found += kept.length;
+        }
+        if (!found) throw refuse("MISSING_RESPONSES", `${d.name || "The dataset"} has no sample with both a reference value and a prediction.`, "patworks:plot:NoReference");
+      }
+    }
+    if (leftOut) notes.push(`${leftOut === 1 ? "1 sample" : `${leftOut} samples`} without a reference value or a prediction ${leftOut === 1 ? "is" : "are"} left out.`);
+    const errors = sets.map(({ set }) => errorName(set));
+    // Two sets of one name: all are numbered, or no one could tell them apart.
+    if (new Set(sets.map(({ set }) => set)).size < sets.length) sets.forEach((s, k) => (s.set = `${s.set} (${k + 1})`));
+
+    const metrics = [];
+    for (const [k, { set, reference, predictions }] of sets.entries()) {
+      const { numSamples: n, rmse, sep, bias, r2, slope, intercept, syx, referenceSD, rpd } = await predictionMetrics(reference, predictions);
+      metrics.push({ set, metric: errors[k], n, rmse, sep, bias, r2, slope, intercept, syx, rpdLabel: errors[k].replace("RMSE", "RPD"), referenceSD, rpd });
+    }
+    const flat = (get) => sets.flatMap((s, k) => Array.from(get(s, k)));
+    const [set, ids] = [flat((s) => s.ids.map(() => s.set)), flat((s) => s.ids)];
+    const [x, y] = [flat((s) => s.reference), flat((s) => s.predictions)].map((list) => Float64Array.from(list));
+    const rows = ids.length;
+    const from = rangeOf(x, y);
+    const room = 0.05 * (from[1] - from[0] || Math.max(Math.abs(from[0]), 1));
+    const limits = [from[0] - room, from[1] + room];
+
+    // The colours: those of the sets, or of one set by what is asked for.
+    const legend = [];
+    const points = { mark: "points", x, y, names: ids };
+    let scale;
+    let colour = { kind: "none" };
+    if (colorBy !== undefined && colorBy !== null) {
+      if (sets.length > 1) throw refuse("INVALID_OPTION", `colorBy of ${name} colours the samples of one set, and there are ${sets.length} (${sets.map((s) => s.set).join(", ")}): give one of them.`, "patworks:plot:ColorBy");
+      const asked = colouring(name, dataset, colorBy);
+      const values = sets[0].rows.map((i) => asked.values[i]);
+      colour = { ...asked, values, missing: sets[0].rows.map((i) => asked.missing[i]), groups: asked.groups.filter((group) => values.includes(group)) };
+      if (colour.kind === "continuous") {
+        points.values = Float64Array.from(values);
+        scale = { map: "sequential", domain: rangeOf(values) ?? [0, 0], label: colour.label };
+        if (colour.missing.includes(true)) legend.push({ label: MISSING, colour: "missing", shape: "circle" });
+      }
+    } else colour = { kind: "none", groups: sets.map((s) => s.set) };
+    const names = colour.kind === "categorical" ? colour.values : set;
+    const styles = stylesOf(colour.groups);
+    if (colour.kind !== "continuous") {
+      points.colour = names.map((group) => styles.get(group).colour);
+      points.shape = names.map((group) => styles.get(group).shape);
+      const count = (group) => names.reduce((sum, other) => sum + (other === group), 0);
+      legend.push(...legendOf(colour.groups, (group) => styles.get(group), colour.kind === "none" ? (group) => `${group} (n = ${count(group)})` : undefined));
+    }
+    legend.push({ label: "Predicted = reference", colour: "reference", shape: "line" });
+    if (rows > POINTS.most) {
+      const rowsOf = new Map(colour.groups.map((group) => [group, []]));
+      if (colour.kind === "continuous") rowsOf.set("", ids.map((_, i) => i));
+      else names.forEach((group, i) => rowsOf.get(group).push(i));
+      const chosen = spread([...rowsOf.values()], POINTS.most);
+      for (const field of ["x", "y", "names", "values", "colour", "shape"]) if (points[field]) points[field] = ArrayBuffer.isView(points[field]) ? Float64Array.from(chosen, (i) => points[field][i]) : chosen.map((i) => points[field][i]);
+      points.rows = chosen;
+      notes.push(`${chosen.length} of ${rows} samples are drawn, evenly spread; the table has all.`);
+    }
+
+    // The card: two lines for each of at most two sets, one for each of more.
+    const { responseUnit: unit } = dataset;
+    const largest = Math.max(...rangeOf(x).map(Math.abs));
+    const small = (bias) => (Math.abs(bias) < 1e-12 * largest ? 0 : bias); // (zero but for rounding, as of the calibration)
+    const brief = written === "compact" || metrics.length > 2;
+    const told = metrics.length < 3 && new Set(errors).size === errors.length; // (the name of the error says which set it is of)
+    const card = written === "none" ? [] : metrics.flatMap((m) => (brief
+      ? [`${m.metric} ${numberText(m.rmse, unit)}  ·  R² ${numberText(m.r2)}  ·  Bias ${numberText(small(m.bias), unit)}`]
+      : [`${m.metric} ${numberText(m.rmse, unit)}  ·  SEP ${numberText(m.sep, unit)}  ·  Bias ${numberText(small(m.bias), unit)}`, `R² ${numberText(m.r2)}  ·  Slope ${numberText(m.slope)}  ·  Syx ${numberText(m.syx, unit)}  ·  ${m.rpdLabel} (SD/RMSE) ${numberText(m.rpd)}`]
+    ).map((line) => (told ? line : `${m.set}: ${line}`)));
+    if (card.length > LIMITS.card) notes.push(`Above are the errors of the first ${LIMITS.card} of ${metrics.length} sets; the table Metrics has all.`);
+
+    // What the model is, where the figure is of one model.
+    const models = sources.map(({ by }) => by).filter((by) => typeof by?.predict === "function");
+    const one = models.length === 1 ? (models[0].modelType ? models[0] : models[0].model) : null;
+    const described = one?.modelType ? describeModel(one, one.components, one.modelType === "pcr" ? "PC" : "LV") : "";
+    const about = sets.length > 1 ? dataset.name : dataset.name ? `${dataset.name} (${sets[0].set}, n = ${rows})` : `${sets[0].set}, n = ${rows}`;
+    const response = responseLabel(dataset);
+    return {
+      figure: FORM,
+      kind: "predicted",
+      title,
+      subtitle: said ?? [described, about].filter(Boolean).join("  ·  "),
+      panels: [{
+        height: 420,
+        aspect: "equal",
+        x: { label: `Reference ${response}`, domain: limits },
+        y: { label: `Predicted ${response}`, domain: limits.slice() },
+        ...(scale && { scale }),
+        marks: [{ mark: "rule", slope: 1, intercept: 0, colour: "reference" }, points],
+      }],
+      legend,
+      card: card.slice(0, LIMITS.card),
+      ...(notes.length && { note: notes.join(" ") }),
+      says: `Predicted against reference values of ${response}, ${rows} ${rows === 1 ? "sample" : "samples"}: ${metrics.slice(0, 5).map((m) => `${m.set}, ${m.metric} ${numberText(m.rmse, unit)}, n = ${m.n}`).join("; ")}${metrics.length > 5 ? "; and others" : ""}${colour.kind === "none" ? "" : colouredBy(colour)}.`,
+      tables: [
+        { name: "Predicted", columns: [{ name: "Set", values: set }, { name: "Sample", values: ids }, { name: "Reference", values: x }, { name: "Predicted", values: y }, { name: "Residual", values: y.map((value, i) => value - x[i]) }, ...(colour.kind === "none" ? [] : colourColumns(colour))] },
+        { name: "Metrics", columns: [["Set", "set"], ["Metric", "metric"], ["N", "n"], ["RMSE", "rmse"], ["SEP", "sep"], ["Bias", "bias"], ["R2", "r2"], ["Slope", "slope"], ["Intercept", "intercept"], ["Syx", "syx"], ["Reference SD", "referenceSD"], ["RPD", "rpd"]].map(([column, field]) => ({ name: column, values: metrics.map((m) => m[field]) })) },
+      ],
+      info: { metrics, limits, numLeftOut: leftOut },
+    };
+  }
+
+  return Object.fromEntries(Object.entries({ spectra, scores, predicted }).map(([name, make]) => [name, async (...given) => make(...given.map((value) => stable(value)))]));
 }

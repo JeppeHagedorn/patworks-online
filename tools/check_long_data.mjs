@@ -110,6 +110,7 @@ await runs("... and the mean of each", () => pw.plots.spectra(rows(X, y, p), { c
 const latent = { transformLatent: () => ({ scores: X }), scores: X, numComponentsFitted: p, trainIds: all.map((i) => `r${i}`) };
 await runs("plots.scores: 150,000 samples, a group for each", () => pw.plots.scores(latent, rows(X, y, p), { colorBy: "id", components: [1, 2] }), ({ panels, tables }) => panels[0].marks.at(-1).x.length === 20000 && tables[0].columns[1].values.length === n);
 await runs("... with ellipses around two halves", () => pw.plots.scores(latent, { colorBy: all.map((i) => `half ${i % 2}`), ellipse: "group" }), ({ info }) => info.ellipses.length === 2 && info.ellipses[0].n === n / 2);
+await runs("plots.predicted: 150,000 samples of two sets", () => pw.plots.predicted(early, rows(X, y, p, { roles: all.map((i) => (i % 2 ? "test" : "calibration")) })), ({ info, tables }) => info.metrics.length === 2 && info.metrics[1].n === n / 2 && tables[0].columns[3].values.length === n);
 
 console.log("\nCalls with 150,000 variables");
 const wide = rows(Float64Array.from({ length: 4 * n }, random), Float64Array.of(1, 2, 3, 4), n);
@@ -242,6 +243,8 @@ const SHORT = {
   "plots.js": {
     quota: "a number for each of at most 1000 groups (maxLines)", "legendOf(groups, lineOf(colours), label)": "seven groups, the others and the missing", "legendOf(colour.groups, lineOf(colours))": "seven groups, the others and the missing",
     "legendOf(colour.groups, (group) => styles.get(group))": "nine groups, the others and the missing",
+    'legendOf(colour.groups, (group) => styles.get(group), colour.kind === "none" ? (group) => `${group} (n = ${count(group)})` : undefined)': "nine groups, the others and the missing",
+    "warnings.filter((text) => !notes.includes(text))": "a warning per step", "rangeOf(x).map(Math.abs)": "a range: two ends",
     center: "the two coordinates of a point", "(found.warnings ?? [])": "a warning per step",
     "curves.map((curve) => curve.x)": "an ellipse for each of nine groups", "curves.map((curve) => curve.y)": "an ellipse for each of nine groups",
     'marks.flatMap(({ mark, y, low, high }) => (mark === "lines" ? [y] : mark === "band" ? [low, high] : []))': "the lists of a few marks, not their values",

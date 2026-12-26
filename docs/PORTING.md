@@ -14,7 +14,7 @@ What each status means:
 
 A page view reproduces the question a PATworks plot answers, not its options or its look. A plot is ported when `pw.plots` answers the same question with the same numbers, from a script and in the Library; its look and MATLAB's linked windows are not. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser; rows added in wave 10 were not judged (–). No status claims equality with MATLAB, which has not been run.
 
-Summary: 161 ported, 54 partly ported, 0 in progress, 27 planned, 17 waiting for a real need, 21 excluded, 22 page view, 36 page view in part, 42 no page view yet (of 380).
+Summary: 163 ported, 54 partly ported, 0 in progress, 27 planned, 17 waiting for a real need, 21 excluded, 20 page view, 36 page view in part, 42 no page view yet (of 380).
 
 The 380 rows name 405 of the 410 public functions and classes; the other 5 are old names kept for compatibility, noted at the row of the current name.
 
@@ -449,7 +449,7 @@ The 380 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `permutation` | page view | – | – | `index.html#chart-perm`: histogram with the observed value; the p-value is in the text, the critical value is not drawn |
 | `pipeline` | no page view yet | – | – | the page describes the chain in words only |
 | `Plot` | page view | – | – | the object every PATworks plot returns; the page draws with `plot.js#Chart`. A function of `pw.plots` gives plain data in its place: `tables` (its `Data`), `info` and what to draw, which `plot(figure)` draws in the script cell. Names and units come from the data: options that only write another label or place the window (`YLabel`, `Axis`, `Labels`, `Parent`, `Visible`, …) are refused by name, `title` and `subtitle` are taken |
-| `predicted` | page view | – | – | `index.html#chart-predicted`, with RMSE, RPD, R² and bias in the tiles above, and SEP of the test set (`index.html#tile-sep`); no slope or Syx |
+| `predicted` | ported | – | – | `pw.plots.predicted`: predicted against reference values of any fitted regression, of a cross-validation, or of predictions of your own, several sets in one figure, with the line of equal values and RMSE, SEP, bias, R², slope, Syx and SD/RMSE of each. A dataset with calibration and test samples is split into its two sets; the names of sets are the keys of an object, in place of `Names` and `Predictions`; one response. In the page: `index.html#chart-predicted`, with RMSE, RPD, R² and bias in the tiles above, and SEP of the test set (`index.html#tile-sep`) |
 | `preprocessing` | page view in part | – | – | `index.html#view-raw`, `index.html#view-model` switch `index.html#chart-spectra` between the raw spectra and those after the last step; not after each step |
 | `regions` | page view in part | – | – | `index.html#chart-ipls`: the chosen intervals of interval PLS, as bars of RMSECV, not over a spectrum; other selectors are not on the page |
 | `residuals` | page view in part | – | – | `index.html#chart-residuals`: against the measured value; not against prediction, order or time |
@@ -496,7 +496,7 @@ The 380 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `plotResidualControlChart` | page view | – | – | `monitor.html#chart-ewma`, `monitor.html#chart-cusum` |
 | `plotSpectralRegistration` | no page view yet | – | – | the numbers: `pw.spectralRegistration` |
 | `plotTargetDetection` | no page view yet | – | – | target detection waits for a real need |
-| `PredictedVsActualPlot` | page view | – | – | `index.html#chart-predicted` |
+| `PredictedVsActualPlot` | ported | – | – | as `plot.predicted`: `pw.plots.predicted`, coloured by a class, a batch or a value where it shows one set. In the page: `index.html#chart-predicted` |
 | `QQPlot` | no page view yet | – | – | nor a function for its numbers |
 | `RegressionInfluencePlot` | page view in part | – | – | `index.html#chart-diagnostics`: studentized residual against leverage, with Cook's distance above 4/N marked and its values in the table; no Cook's distance plot |
 | `ResidualDistributionPlot` | no page view yet | – | – | nor a function for its numbers |

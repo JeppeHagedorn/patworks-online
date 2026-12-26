@@ -3,5 +3,7 @@
  "plot the spectra": ["spectra+SpectraPlot"],
  "figure": ["spectra+SpectraPlot", "scores+ScoresPlot+addConfidenceEllipse"],
  "score plot": ["scores+ScoresPlot+addConfidenceEllipse"],
+ "parity plot": ["predicted+PredictedVsActualPlot"],
+ "measured predicted": ["predicted+PredictedVsActualPlot"],
  "ellipse for each group": ["scores+ScoresPlot+addConfidenceEllipse"]
 }

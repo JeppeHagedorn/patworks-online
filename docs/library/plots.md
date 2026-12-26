@@ -75,3 +75,39 @@ const pairs = (grouped.info.ellipses ?? []).flatMap((a, k, all) => all.slice(k +
 const [{ a, b, apart } = {}] = pairs.sort((one, other) => other.apart - one.apart);
 if (a) print(`the centres of ${a.group} and ${b.group} are ${apart.toFixed(2)} times the length of an ellipse apart`); // under 1 the two lie over each other
 ```
+
+## predicted+PredictedVsActualPlot
+
+- Title: figure of predicted and measured values
+- Stage: validate
+- Purpose: Draws what a model predicts against the measured value of each sample, with the line where both are equal and the errors of each set.
+- Use it when: You want to see where a model errs, not only how much. Points along a line that is less steep than the grey one: high values are predicted too low and low ones too high. A set beside the line has a bias. A bend asks for another model, a single point far off for a look at the sample. Draw the calibration and the cross-validation in one figure: the further they lie apart, the more the model has learned that does not hold for others.
+- Not when: You want one number to choose a model by, or have no measured values. R² grows with the range of the samples: one high sample can make a poor model look good. A narrow cloud on the line says nothing of the model outside the range. The error of the calibration is always too small; report the one of new samples. Of measured values that are uncertain themselves, a part of the scatter is theirs.
+- Also called: parity plot, observed against predicted, measured vs predicted, rmsep, rmsecv, r2, bias, slope, figure, chart
+- Needs: response
+- Model: crossValidate
+- Compare with: crossValidate, regressionStatistics, evaluate+rmse, spectra+SpectraPlot, scores+ScoresPlot+addConfidenceEllipse
+- Evidence: plots_patworks.json#predicted.roles; plots_patworks.json#predicted.numbered; plots_patworks.json#drawn.cases[predicted_categorical]; plots_reference.json#predicted.metrics
+
+| Option | What it does | Unit | Default | Start with |
+| --- | --- | --- | --- | --- |
+| metrics | The errors under the figure: "full" has RMSE, SEP, bias, R², slope, Syx and SD/RMSE of each set, "compact" RMSE, R² and bias, "none" nothing. The tables always have all of them; more than two sets have one line each | | "full" | "full"; "compact" for a slide |
+| colorBy | Colours the samples of one set, as in the figure of the spectra: "response", "group", "class", a column of the file or a list. Two sets have the colours of the sets, and it is refused | | none | "group": is one batch off? |
+
+<!-- expect: RMSEC \S+, RMSECV \S+: \d+\.\d times as large; slopes \S+ and \S+ -->
+<!-- expect: \S.* is farthest off in cross-validation: \S+ in place of \S+ -->
+```js
+// The model on the samples it was fitted on, and on each of them left out: how far do the two lie apart?
+const fitted = await template.fit(cal);
+const cv = await pw.crossValidate(template, cal, folds);
+const figure = await pw.plots.predicted({ calibration: fitted, "cross-validation": cv }, cal, {});
+plot(figure);
+const [own, left] = figure.info.metrics;
+print(`RMSEC ${own.rmse.toPrecision(3)}, RMSECV ${left.rmse.toPrecision(3)}: ${(left.rmse / own.rmse).toFixed(1)} times as large; slopes ${own.slope.toFixed(2)} and ${left.slope.toFixed(2)}`);
+// The samples left out alone, each batch in its colour where there are some.
+const alone = await pw.plots.predicted(cv, cal, { colorBy: cal.groups ? "group" : undefined, title: "Cross-validation" });
+plot(alone);
+const [, sample, measured, found, residual] = alone.tables[0].columns.map(({ values }) => values);
+const worst = residual.reduce((k, value, i) => (Math.abs(value) > Math.abs(residual[k]) ? i : k), 0);
+print(`${sample[worst]} is farthest off in cross-validation: ${found[worst].toPrecision(3)} in place of ${measured[worst].toPrecision(3)}`);
+```

@@ -15,7 +15,8 @@ Two sources:
             available: here the noise is NumPy's, and what a test compares
             with numbers of its own data (a mean) is computed from these data
             by NumPy.
-  drawn     tests/fixtures/plotting_reference.json: the lines, the points, the
+  drawn     tests/fixtures/plotting_reference.json and
+            plotting_diagnostics_reference.json: the lines, the points, the
             ellipses and the legends that Matplotlib drew for the source PATworks was ported from,
             which PlottingReferenceTest holds PATworks to. Copied for the
             classes named in CLASSES.
@@ -31,7 +32,7 @@ import sys
 import numpy as np
 from scipy.special import betaincinv
 
-CLASSES = ["SpectraPlot", "ScoresPlot"]
+CLASSES = ["SpectraPlot", "ScoresPlot", "PredictedVsActualPlot"]
 
 
 class Source:
@@ -174,6 +175,40 @@ def scores_cases(root):
     }
 
 
+def predicted_cases(root):
+    """What the tests state of patworks.plot.predicted and of the numbers on its card. The data are those of spectra_cases."""
+    api, fixes, audit, old = (Source(root, f"{name}.m") for name in ("PlotApiTest", "PlotApiReviewFixesTest", "AuditPlotFixesTest", "PlottingDiagnosticsTest"))
+    three, never = "formatValueUsesThreeSignificantFigures", "formatValueNeverReturnsAMissingString"
+    undefined = "predictedSaysNotAvailableForUndefinedStatistics"
+    return {
+        "roles": {"source": api.pin("predictedReportsRoleNamedMetrics", "h = patworks.plot.predicted(testCase.Model, cal, test, Visible=\"off\");", 'testCase.verifyEqual(h.Info.Metrics.Metric, ["RMSEC"; "RMSEP"]);',
+                                    "sqrt(mean((yhat - test.Y).^2)), RelTol=1e-12);", "mean(yhat - test.Y), AbsTol=1e-12);", "std(residual), RelTol=1e-12);", "line(1), RelTol=1e-10);", "sqrt(sum((yhat - fitted).^2) / (numel(yhat) - 2)), RelTol=1e-10);",
+                                    "testCase.verifyEqual(numel(splitlines(string(h.Graphics.Metrics.String))), 4);", "testCase.verifyEqual(height(h.Data), d.NumSamples);", "testCase.verifyEqual(h.Axes.XLim, h.Axes.YLim);",
+                                    'testCase.verifyEqual(string(h.Axes.XLabel.String), "Reference API (mg)");', 'any(contains(card, "RMSEP")) && any(contains(card, "mg")));', 'any(contains(card, "SEP")) && any(contains(card, "Slope")) && any(contains(card, "Syx")));'),
+                  "metric": ["RMSEC", "RMSEP"], "relTol": 1e-12, "slopeTol": 1e-10, "cardLines": 4, "rows": 30, "xLabel": "Reference API (mg)", "cardHas": ["RMSEP", "mg", "SEP", "Slope", "Syx"]},
+        "card": {"source": api.pin("metricsCardIsTransparentAndOptional", "testCase.verifyEqual(numel(splitlines(string(compact.Graphics.Metrics.String))), 1);", "testCase.verifyEmpty(none.Graphics.Metrics);", "testCase.verifyEqual(height(none.Info.Metrics), 1);"), "lines": {"compact": 1, "none": 0}, "sets": 1},
+        "given": {"source": api.pin("predictedAcceptsPrecomputedPredictions", "outOfFold = cal.Y + 0.1 * (-1).^(1:cal.NumSamples).';", 'Names=["calibration" "cross-validation"]', 'testCase.verifyEqual(h.Info.Metrics.Metric, ["RMSEC"; "RMSECV"]);', "testCase.verifyEqual(h.Info.Metrics.RMSE(2), 0.1, RelTol=1e-12);",
+                                    'only = patworks.plot.predicted(outOfFold, cal, Names="cv", Visible="off");', 'testCase.verifyEqual(only.Info.Metrics.Metric, "RMSECV");', 'testCase.verifyFalse(startsWith(string(only.Axes.Subtitle.String), "  ·"));',
+                                    "'patworks:plot:NoModel');", "patworks.plot.predicted(outOfFold(1:3), cal, Visible=\"off\"), ...", "'patworks:plot:Prediction');"),
+                  "shift": 0.1, "rmse": 0.1, "relTol": 1e-12, "metric": ["RMSEC", "RMSECV"], "errors": {"two": "patworks:plot:NoModel", "short": "patworks:plot:Prediction"}},
+        "unassayed": {"source": api.pin("predictedSkipsMissingReferences", "Y = d.Y; Y(1:3) = NaN;", "testCase.verifyEqual(height(h.Data), 7);", "testCase.verifyEqual(h.Info.Metrics.N, 7);"), "missing": 3, "rows": 7},
+        "none": {"source": fixes.pin("minorConsistencyFixes", 'patworks.plot.predicted(NaN(10, 1), test, Visible="off"), ...', "'patworks:plot:NoReference');"), "error": "patworks:plot:NoReference"},
+        "response": {"source": fixes.pin("fewerResponseColumnsThanResponseErrors", "'patworks:plot:ResponseMismatch');", "testCase.verifyEqual(h.Data.Reference, test.Y(:, 1));"), "error": "patworks:plot:ResponseMismatch"},
+        "numbered": {"source": audit.pin("duplicateSetNamesAreNumbered", "reference1 = [1; 2; 3; 4; 5];", "reference2 = [2; 4; 6; 8];", "predicted1 = reference1 + [0.5; -0.5; 0.5; -0.5; 0.5];", "predicted2 = reference2 + [1; -1; 1; -1];",
+                                         'testCase.verifyEqual(h.Info.Metrics.Set, ["test (1)"; "test (2)"]);', 'testCase.verifyEqual(h.Info.Metrics.Metric, ["RMSEP"; "RMSEP"]);', "testCase.verifyEqual(h.Info.Metrics.N, [5; 4]);", "testCase.verifyEqual(h.Info.Metrics.RMSE, [0.5; 1], AbsTol=1e-12);"),
+                     "reference": [[1, 2, 3, 4, 5], [2, 4, 6, 8]], "residual": [[0.5, -0.5, 0.5, -0.5, 0.5], [1, -1, 1, -1]], "set": ["test (1)", "test (2)"], "metric": ["RMSEP", "RMSEP"], "n": [5, 4], "rmse": [0.5, 1], "absTol": 1e-12},
+        "undefined": {"source": api.pin(undefined, "sets = {test.rows(1), test.rows(1:2), constant};", 'absent = {["SEP", "R2", "Slope", "Syx"], "Syx", ["Slope", "Syx"]};', '["RMSE", "Bias", "SEP", "R2"]};', "Y=5 * ones(test.NumSamples, 1)", 'testCase.verifySubstring(card, "Syx n/a");',
+                                        'testCase.verifyFalse(contains(card, ["missing", "NaN", "n/a mg"]), ...', 'testCase.verifySubstring(card, "SEP n/a");', 'testCase.verifySubstring(card, "Slope n/a");', "testCase.verifyLessThan(alone.Axes.XLim(1), alone.Axes.XLim(2));"),
+                      "constant": 5, "sets": ["one", "two", "constant"], "absent": [["SEP", "R2", "Slope", "Syx"], ["Syx"], ["Slope", "Syx"]], "present": [["RMSE", "Bias"], ["RMSE", "Bias", "SEP", "R2", "Slope"], ["RMSE", "Bias", "SEP", "R2"]], "never": ["missing", "NaN", "n/a mg"]},
+        # Each is the bias of predictions that are off by so much; what is infinite, or not defined, comes of the predictions themselves.
+        "numbers": {"source": [api.pin(three, 'formatValue(1.8434), "1.84");', 'formatValue(1834.2), "1834");', 'formatValue(-0.0312), char(8722) + "0.0312");'), api.pin(never, 'testCase.verifyEqual(notDefined, "n/a");', "formatValue(Inf), string(char(8734)));"),
+                                   fixes.pin("minorConsistencyFixes", 'formatValue(999.7), "1000");', 'formatValue(0.9996), "0.9996");', 'formatValue(0.5), "0.5");')],
+                    "values": [[1.8434, "1.84"], [1834.2, "1834"], [-0.0312, "\u22120.0312"], [999.7, "1000"], [0.9996, "0.9996"], [0.5, "0.5"]], "infinite": "\u221e", "notDefined": "n/a"},
+        "range": {"source": old.pin("predictedRangeIncludesBothObservedAndPredictedExtremes", "[-1;1;2],[-3;0;5]);", "testCase.verifyEqual(data.IdealX,[-3;5]);"), "reference": [-1, 1, 2], "predicted": [-3, 0, 5], "extremes": [-3, 5]},
+        "shape": {"source": old.pin("rejectsMismatchedPredictorPointsAndTooFewQuantiles", "[1;2;3],[1;2]),'patworks:plotting:ShapeMismatch');"), "reference": [1, 2, 3], "predicted": [1, 2]},
+    }
+
+
 def array(value):
     """A list as MATLAB reads it: a matrix goes down its columns."""
     flat = np.array(value["data"], dtype=float)
@@ -184,14 +219,22 @@ def array(value):
 
 
 def drawn_cases(root):
-    fixture = json.loads((root / "tests/fixtures/plotting_reference.json").read_text())
+    files = ["tests/fixtures/plotting_reference.json", "tests/fixtures/plotting_diagnostics_reference.json"]
+    fixture, more = (json.loads((root / file).read_text()) for file in files)
+    if any(fixture["metadata"][key] != more["metadata"][key] for key in ("sourceCommit", "matplotlibVersion")):
+        sys.exit("the two files were drawn from another source")
+    names = {"PredictedVsActualPlot": ("X", "Y", "IdealX")}
     cases = [
         {"name": case["name"], "className": case["className"], "inputs": [array(value) for value in case["inputs"]], "options": json.loads(case["optionsJson"]),
          "renderOptions": json.loads(case["renderOptionsJson"]), "legend": case["legend"], "lines": [{"label": line["label"], "x": array(line["x"]), "y": array(line["y"])} for line in case["lineData"]],
          "points": [array(points) for points in case["scatterData"]], "ellipses": [{**ellipse, "center": array(ellipse["center"])} for ellipse in case["ellipses"]]}
         for case in fixture["cases"] if case["className"] in CLASSES
+    ] + [
+        {"name": case["name"], "className": case["className"], "inputs": [array(value) for value in case["inputs"]], "options": json.loads(case["optionsJson"]),
+         "legend": case["legend"], "data": {name: array(case["data"][name]) for name in names[case["className"]]}}
+        for case in more["cases"] if case["className"] in CLASSES
     ]
-    return {"file": "tests/fixtures/plotting_reference.json", "sourceCommit": fixture["metadata"]["sourceCommit"], "matplotlib": fixture["metadata"]["matplotlibVersion"], "cases": cases}
+    return {"files": files, "sourceCommit": fixture["metadata"]["sourceCommit"], "matplotlib": fixture["metadata"]["matplotlibVersion"], "cases": cases}
 
 
 def main() -> None:
@@ -200,11 +243,11 @@ def main() -> None:
     out = {
         "source": "https://github.com/JeppeHagedorn/patworks", "patworksCommit": commit, "licence": "MIT, Copyright (c) 2026 JeppeHagedorn",
         "note": "Written by tools/extract_plots_fixtures.py: what PATworks' tests state of its plots. The noise of the data is NumPy's in place of MATLAB's randn.",
-        "spectra": spectra_cases(root), "scores": scores_cases(root), "drawn": drawn_cases(root),
+        "spectra": spectra_cases(root), "scores": scores_cases(root), "predicted": predicted_cases(root), "drawn": drawn_cases(root),
     }
     target = pathlib.Path(__file__).resolve().parents[1] / "crates/patworks-core/tests/fixtures/plots_patworks.json"
     target.write_text(json.dumps(out, separators=(",", ":")).replace('{"name":', '\n{"name":') + "\n")
-    print(f"wrote {target.name}: {len(out['spectra']['cases'])} cases of spectra, {len(out['scores'])} of scores, {len(out['drawn']['cases'])} drawn; PATworks {commit[:7]}")
+    print(f"wrote {target.name}: {len(out['spectra']['cases'])} cases of spectra, {len(out['scores'])} of scores, {len(out['predicted'])} of predicted, {len(out['drawn']['cases'])} drawn; PATworks {commit[:7]}")
 
 
 if __name__ == "__main__":

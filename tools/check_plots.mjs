@@ -164,7 +164,7 @@ function sound(what, figure) {
   if (JSON.stringify(structuredClone(figure)) !== JSON.stringify(figure)) faults.push("it does not go through a message");
   check(`${what}: it can be drawn, and its axes hold all of it`, !faults.length, faults.join("; "));
 }
-const { scores, spectra } = pw.plots;
+const { predicted, scores, spectra } = pw.plots;
 
 console.log(`\nplots.spectra(): PATworks' own tests (${upstream.patworksCommit.slice(0, 7)})\n`);
 {
@@ -664,11 +664,251 @@ console.log("\nplots.scores(): what it says, and what it refuses\n");
   is(`${Object.keys(refusals).length} calls are refused, each with its reason`, missed, []);
 }
 
+// --------------------------------------------------------------- predicted
+
+/** The metrics of a set by their definitions, a second route beside the engine's. */
+const errorsOf = (reference, values) => {
+  const n = reference.length;
+  const mean = (list) => list.reduce((sum, v) => sum + v, 0) / n;
+  const residual = values.map((v, i) => v - reference[i]);
+  const [bias, x, y] = [residual, reference, values].map(mean);
+  const slope = reference.reduce((sum, v, i) => sum + (v - x) * (values[i] - y), 0) / reference.reduce((sum, v) => sum + (v - x) ** 2, 0);
+  return { rmse: Math.sqrt(mean(residual.map((v) => v * v))), sep: Math.sqrt(residual.reduce((sum, v) => sum + (v - bias) ** 2, 0) / (n - 1)), bias, slope, syx: Math.sqrt(values.reduce((sum, v, i) => sum + (v - y - slope * (reference[i] - x)) ** 2, 0) / (n - 2)) };
+};
+/** A dataset that has nothing but reference values. */
+const referring = (y, role = "test", more = {}) => new pw.Dataset({ name: "", axis: [1], X: new Float64Array(y.length), y: Float64Array.from(y), ids: y.map((_, i) => `s${i + 1}`), roles: y.map(() => role), sourceRows: y.map((_, i) => i), ...more });
+
+console.log(`\nplots.predicted(): PATworks' own tests (${upstream.patworksCommit.slice(0, 7)})\n`);
+{
+  const cases = upstream.predicted;
+  const d = data();
+  const [own, test] = ["calibration", "test"].map((role) => d.role(role));
+  const model = await pw.pipeline(pw.meanCenter(), pw.pls({ components: 2 })).fit(own);
+  const told = (figure) => figure.card.join(" ");
+  {
+    const { metric, relTol, slopeTol, cardLines, rows, xLabel, cardHas } = cases.roles;
+    const figure = await predicted(model, own, test);
+    sound("calibration and test", figure);
+    is("two sets, named by their roles, and so are their errors", [figure.info.metrics.map(({ set }) => set), figure.info.metrics.map((m) => m.metric)], [["calibration", "test"], metric]);
+    const { values } = await model.predict(test);
+    const wanted = errorsOf(Array.from(test.y), Array.from(values));
+    const found = figure.info.metrics[1];
+    within("RMSE and SEP of the test set, relative", Math.max(Math.abs(found.rmse / wanted.rmse - 1), Math.abs(found.sep / wanted.sep - 1)), relTol);
+    within("... its bias", Math.abs(found.bias - wanted.bias), 1e-12);
+    within("... slope and Syx of the line through it, relative", Math.max(Math.abs(found.slope / wanted.slope - 1), Math.abs(found.syx / wanted.syx - 1)), slopeTol);
+    is("the card has two lines for each set", figure.card.length, cardLines);
+    is("the card says the errors with the unit", cardHas.filter((text) => !told(figure).includes(text)), []);
+    const [panel] = figure.panels;
+    is("a row for each sample; both axes are the same, as long, and named", [column(figure.tables[0], "Reference").length, panel.x.domain, panel.aspect, panel.x.label, panel.y.label], [rows, panel.y.domain, "equal", xLabel, xLabel.replace("Reference", "Predicted")]);
+    const whole = await predicted(model, d);
+    is("one dataset with both parts of a study is the same two sets", [whole.tables, whole.info, whole.legend, whole.subtitle], [figure.tables, figure.info, figure.legend, "PLS  ·  2 LV  ·  MC  ·  synthetic"]);
+  }
+  {
+    const { lines, sets } = cases.card;
+    for (const [metrics, count] of Object.entries(lines)) {
+      const figure = await predicted(model, test, { metrics });
+      is(`metrics: "${metrics}": ${count} line${count === 1 ? "" : "s"} on the card, and the numbers of ${sets} set`, [figure.card.length, figure.info.metrics.length], [count, sets]);
+    }
+  }
+  {
+    const { shift, rmse, relTol, metric, errors } = cases.given;
+    const outOfFold = Array.from(own.y, (v, i) => v + shift * (i % 2 ? 1 : -1));
+    const figure = await predicted({ calibration: model, "cross-validation": outOfFold }, own);
+    sound("a model and predictions of its cross-validation", figure);
+    is("a set by name: its error is RMSECV", figure.info.metrics.map((m) => m.metric), metric);
+    within("... of those predictions, relative", Math.abs(figure.info.metrics[1].rmse / rmse - 1), relTol);
+    const only = await predicted({ cv: outOfFold }, own);
+    is("predictions without a model", [only.info.metrics[0].metric, only.subtitle], ["RMSECV", "synthetic (cv, n = 20)"]);
+    const said = [await refusal(() => predicted(outOfFold, own, own)), await refusal(() => predicted(outOfFold.slice(0, 3), own))];
+    check(`predictions for two datasets, and too few of them, are refused: ${Object.values(errors).join(", ")}`, said.every((text, k) => text.endsWith(`(${Object.values(errors)[k]})`)), said.join(" | "));
+  }
+  {
+    const { missing, rows } = cases.unassayed;
+    const figure = await predicted(model, new pw.Dataset({ ...test, y: test.y.map((v, i) => (i < missing ? NaN : v)) }));
+    sound("samples without a reference value", figure);
+    is("samples without a reference value are left out, and the note says how many", [column(figure.tables[0], "Sample"), figure.info.metrics[0].n, figure.info.numLeftOut, figure.note], [test.ids.slice(missing), rows, missing, "3 samples without a reference value or a prediction are left out."]);
+    const said = await refusal(() => predicted(Array(test.rows).fill(NaN), test));
+    check(`no prediction at all is refused: ${cases.none.error}`, said.endsWith(`(${cases.none.error})`), said);
+    const other = await refusal(() => predicted(model, new pw.Dataset({ ...test, responseName: "Moisture" })));
+    check(`another response is refused: ${cases.response.error}`, other.endsWith(`(${cases.response.error})`) && /of API, .* of Moisture/.test(other), other);
+  }
+  {
+    const { reference: y, residual, set, metric, n, rmse, absTol } = cases.numbered;
+    const listed = { modelType: "listed", predict: async (dataset) => ({ values: Float64Array.from(dataset.y, (v, i) => v + residual[n.indexOf(dataset.rows)][i]) }) };
+    const figure = await predicted(listed, ...y.map((values, k) => referring(values, "test", { name: `campaign ${k + 1}` })));
+    sound("two test sets", figure);
+    is("two sets of one name are numbered, and keep their error", [figure.info.metrics.map((m) => m.set), figure.info.metrics.map((m) => m.metric), figure.info.metrics.map((m) => m.n), figure.legend.slice(0, 2).map(({ label }) => label)], [set, metric, n, set.map((name, k) => `${name} (n = ${n[k]})`)]);
+    within("... each with its RMSE", apart(figure.info.metrics.map((m) => m.rmse), rmse), absTol);
+    is("... and the card says which line is whose", figure.card.map((line) => line.split(":")[0]), [set[0], set[0], set[1], set[1]]);
+  }
+  {
+    const { constant, sets, absent, present, never } = cases.undefined;
+    const others = { one: test.take([0]), two: test.take([0, 1]), constant: new pw.Dataset({ ...test, y: test.y.map(() => constant) }) };
+    const off = [];
+    for (const [k, name] of sets.entries()) {
+      const figure = await predicted(model, own, others[name]);
+      sound(`a test set of ${name}`, figure);
+      const row = (field) => column(figure.tables[1], field)[1];
+      off.push(...absent[k].filter((field) => !Number.isNaN(row(field))).map((field) => `${name}: ${field} is ${row(field)}`), ...present[k].filter((field) => !Number.isFinite(row(field))).map((field) => `${name}: ${field} is not there`));
+      if (!told(figure).includes("Syx n/a") || never.some((text) => told(figure).includes(text))) off.push(`${name}: the card reads ${told(figure)}`);
+      if (!["rmse", "sep", "r2", "slope", "syx"].every((field) => Number.isFinite(figure.info.metrics[0][field]))) off.push(`${name}: the calibration lost a number`);
+    }
+    is('what is not defined for one sample, for two and for one reference value reads "n/a"', off, []);
+    const alone = await predicted(model, others.one);
+    sound("one sample", alone);
+    check("one sample alone: SEP and slope are n/a, and it has a window around it", /SEP n\/a/.test(told(alone)) && /Slope n\/a/.test(told(alone)), told(alone));
+    const exact = await predicted(Array.from(others.one.y), others.one);
+    const [v] = others.one.y;
+    within("... also predicted without an error", apart(exact.panels[0].x.domain, [v - 0.05 * Math.max(Math.abs(v), 1), v + 0.05 * Math.max(Math.abs(v), 1)]), 1e-12);
+  }
+  {
+    const { values, infinite, notDefined } = cases.numbers;
+    const y = [1, 2, 4, 8];
+    const written = [];
+    for (const [value] of values) written.push(/Bias (\S+)$/.exec((await predicted(y.map((v) => v + value), referring(y))).card[0])[1]);
+    is("numbers on the card have three figures, and as many more as tell them from 1", written, values.map(([, text]) => text));
+    const perfect = await predicted(y, referring(y));
+    is("... without an error the ratio to it is infinite", [/\(SD\/RMSE\) (\S+)$/.exec(perfect.card[1])[1], perfect.card[0]], [infinite, "RMSEP 0  ·  SEP 0  ·  Bias 0"]);
+    check("... and what is not defined says so", (await predicted([1], referring([2]))).card[0].includes(`SEP ${notDefined}`));
+    const { reference: x, predicted: found, extremes } = cases.range;
+    const { panels } = await predicted(found, referring(x));
+    const room = 0.05 * (extremes[1] - extremes[0]);
+    within("the axes hold what is lowest and what is highest of both, and 5 % more", apart(panels[0].x.domain, [extremes[0] - room, extremes[1] + room]), 1e-12);
+    const { shape } = cases;
+    check("two predictions for three samples are refused", /^SHAPE_MISMATCH: Got 2 predictions for 3 samples/.test(await refusal(() => predicted(shape.predicted, referring(shape.reference)))));
+  }
+}
+
+console.log(`\nplots.predicted(): what Matplotlib drew (${upstream.drawn.sourceCommit.slice(0, 7)}, Matplotlib ${upstream.drawn.matplotlib})\n`);
+for (const { name, inputs, options, data: drawn, legend } of upstream.drawn.cases.filter(({ className }) => className === "PredictedVsActualPlot")) {
+  // (Of two responses the case asks for the second: here a dataset has the one that is asked for.)
+  const [y, values] = inputs.map((list) => (Array.isArray(list[0]) ? list.map((row) => row[options.Response - 1]) : list));
+  const { ColorBy: colorBy } = options;
+  const figure = await predicted(options.Label ? { [options.Label]: values } : values, referring(y), { ...(colorBy && { colorBy }) });
+  sound(name, figure);
+  const [mark] = marksOf(figure, "points");
+  const [line] = marksOf(figure, "rule");
+  const [low, high] = figure.info.limits;
+  const groups = legend.filter((label) => label !== "Ideal" && label !== options.Label);
+  is(`${name}: the same points, the line of equal values from end to end${groups.length ? ", the same groups" : ""}`, [Array.from(mark.x), Array.from(mark.y), line.slope, line.intercept, low < drawn.IdealX[0] && high > drawn.IdealX[1], ...(groups.length ? [labels(figure).slice(0, -1)] : [])], [drawn.X, drawn.Y, 1, 0, true, ...(groups.length ? [groups] : [])]);
+}
+
+console.log("\nplots.predicted(): a regression on three components of the beers, against NumPy\n");
+{
+  const { numComponents, values, metrics } = reference.predicted;
+  const model = await pw.pipeline(pw.pcr({ components: numComponents })).fit(cal);
+  const figure = await predicted(model, beer);
+  sound("principal component regression", figure);
+  within("what is predicted for all 60 samples", apart(column(figure.tables[0], "Predicted"), values), 1e-9);
+  is("each beside its reference value, bit for bit", same(column(figure.tables[0], "Reference"), beer.y), true);
+  const fields = Object.keys(metrics[0]).filter((field) => field !== "set");
+  within(`${fields.length} numbers of each set (the bias absolute, the others relative)`, Math.max(...metrics.flatMap((wanted, k) => fields.map((field) => (field === "bias" ? Math.abs(figure.info.metrics[k].bias - wanted.bias) : Math.abs(figure.info.metrics[k][field] / wanted[field] - 1))))), 1e-9);
+  is("the table has them too", same(column(figure.tables[1], "RMSE"), figure.info.metrics.map(({ rmse }) => rmse)), true);
+  within("the residual is predicted minus reference", apart(column(figure.tables[0], "Residual"), values.map((v, i) => v - beer.y[i])), 1e-9);
+}
+
+console.log("\nplots.predicted(): what may predict\n");
+{
+  const template = pw.pipeline(pw.snv(), pw.pls({ components: 4 }));
+  const model = await template.fit(cal);
+  const test = beer.role("test");
+  const cv = await pw.crossValidate(template, cal, { folds: 10 });
+  const figure = await predicted({ calibration: model, "cross-validation": cv, test: await model.predict(cal) }, cal);
+  sound("three sets", figure);
+  within("RMSECV is that of the cross-validation", Math.abs(figure.info.metrics[1].rmse - cv.rmse), 1e-12);
+  is("of three sets each has one line, with its name", figure.card.map((line) => /^([^:]+): RMSE\w* \S+ % Plato  ·  R² \S+  ·  Bias \S+ % Plato$/.exec(line)?.[1]), ["calibration", "cross-validation", "test"]);
+  is("... in the colours of the page, and the one that has none there in a third", figure.legend.slice(0, 3).map(({ colour, shape }) => `${colour} ${shape}`), ["1 circle", "2 square", "3 diamond"]);
+  const own = await predicted(cv, cal);
+  is("a cross-validation alone is its set", [own.info.metrics[0].metric, own.subtitle, same(column(own.tables[0], "Predicted"), cv.predictions.values)], ["RMSECV", "beer (cross-validation, n = 40)", true]);
+  const turned = cal.take(cal.ids.map((_, i) => cal.rows - 1 - i));
+  is("its predictions are found by the ids of the samples", same(column((await predicted(cv, turned)).tables[0], "Predicted"), Array.from(cv.predictions.values).reverse()), true);
+  const five = await predicted(Object.fromEntries(["a", "b", "c", "d", "e"].map((name) => [name, model])), cal);
+  sound("five sets", five);
+  is("the card has four lines at most, and the note says where the others are", [five.card.length, five.info.metrics.length, five.note], [4, 5, "Above are the errors of the first 4 of 5 sets; the table Metrics has all."]);
+  is("the bias of a calibration is 0 but for rounding, and reads so", [/Bias 0 % Plato$/.test((await predicted(model, cal)).card[0]), Math.abs((await predicted(model, cal)).info.metrics[0].bias) < 1e-12], [true, true]);
+  const wanted = Array.from((await model.predict(test)).values);
+  const conformal = await pw.splitConformal(template).fit(cal);
+  const others = {
+    "mlr()": [await pw.pipeline(pw.selectFeatures({ features: [10, 300, 700] }), pw.mlr()).fit(cal), "MLR  ·  Selected"],
+    "kernelPls()": [await pw.pipeline(pw.snv(), pw.kernelPls({ components: 3 })).fit(cal), "KernelPLS  ·  3 LV  ·  SNV"],
+    "knnRegression()": [await pw.pipeline(pw.knnRegression()).fit(cal), "KNN"],
+    "predictionEnsemble()": [await pw.predictionEnsemble([pw.pipeline(pw.pls({ components: 1 })), template], {}).fit(cal), "PredictionEnsemble"],
+    "splitConformal()": [conformal, "PLS  ·  4 LV  ·  SNV"],
+  };
+  for (const [name, [other, described]] of Object.entries(others)) {
+    const shownOne = await predicted(other, test);
+    sound(name, shownOne);
+    is(`${name}: its predictions, and what it is`, [same(column(shownOne.tables[0], "Predicted"), (await other.predict(test)).values), shownOne.subtitle], [true, `${described}  ·  beer (test, n = 20)`]);
+  }
+  is("a list, and what predict() gives, are the same predictions", [...new Set(await Promise.all([model, wanted, Float64Array.from(wanted), await model.predict(test)].map(async (source) => JSON.stringify((await predicted(source, test)).tables))))].length, 1);
+  const coloured = await predicted(model, test, { colorBy: "response" });
+  sound("the samples of one set by their reference", coloured);
+  is("one set can be coloured by its samples: the scale stands in for the legend", [labels(coloured), coloured.panels[0].scale.domain, column(coloured.tables[0], "Original extract (% Plato)")], [["Predicted = reference"], [Math.min(...test.y), Math.max(...test.y)], Array.from(test.y)]);
+  const grouped = await predicted(model, test, { colorBy: test.ids.map((_, i) => (i ? `batch ${(i % 3) + 1}` : null)) });
+  is("... or in groups, with those that have none", labels(grouped), ["batch 2", "batch 3", "batch 1", "(missing)", "Predicted = reference"]);
+  const uneven = new pw.Dataset({ ...beer, y: beer.y.map((v, i) => (beer.roles[i] === "test" ? NaN : v)) });
+  const half = await predicted(model, uneven);
+  is("a part of the study without reference values is not shown, and the note says so", [half.info.metrics.map(({ set }) => set), half.note], [["calibration"], "The 20 test samples have no reference values or no predictions, and are not shown."]);
+  const count = 25000;
+  const large = await predicted(Array.from({ length: count }, (_, i) => i + Math.sin(i)), referring(Array.from({ length: count }, (_, i) => i)));
+  sound("25,000 samples", large);
+  const [points] = marksOf(large, "points");
+  check("of 25,000 samples 20,000 are drawn, each in its row, and the note says so", points.x.length === 20000 && points.rows.every((row, k) => points.x[k] === row) && /^20000 of 25000 samples are drawn/.test(large.note), large.note);
+}
+
+console.log("\nplots.predicted(): what it says, and what it refuses\n");
+{
+  const template = pw.pipeline(pw.snv(), pw.pls({ components: 4 }));
+  const model = await template.fit(cal);
+  const test = beer.role("test");
+  const figure = await predicted(model, beer);
+  is("a figure of the beers", [figure.kind, figure.title, figure.subtitle, figure.legend, figure.card, figure.note], ["predicted", "Predicted vs reference", "PLS  ·  4 LV  ·  SNV  ·  beer", [{ label: "calibration (n = 40)", colour: 1, shape: "circle" }, { label: "test (n = 20)", colour: 3, shape: "diamond" }, { label: "Predicted = reference", colour: "reference", shape: "line" }],
+    ["RMSEC 0.138 % Plato  ·  SEP 0.14 % Plato  ·  Bias 0 % Plato", "R² 0.997  ·  Slope 0.997  ·  Syx 0.141 % Plato  ·  RPDC (SD/RMSE) 17.7", "RMSEP 0.792 % Plato  ·  SEP 0.813 % Plato  ·  Bias 0.00427 % Plato", "R² 0.895  ·  Slope 0.741  ·  Syx 0.503 % Plato  ·  RPDP (SD/RMSE) 3.16"], undefined]);
+  is("... in one sentence for who cannot see it", figure.says, "Predicted against reference values of Original extract (% Plato), 60 samples: calibration, RMSEC 0.138 % Plato, n = 40; test, RMSEP 0.792 % Plato, n = 20.");
+  const own = await predicted(model, test, { title: "Mine", subtitle: "for the report" });
+  is("title and subtitle take the place of its own", [own.title, own.subtitle], ["Mine", "for the report"]);
+  const classes = new pw.Dataset({ ...cal, classes: cal.ids.map((_, i) => "ab"[i % 2]) });
+  const refusals = {
+    "no model": [[undefined, test], /^INVALID_OPTION: .*got undefined\. \(patworks:plot:Prediction\)/],
+    "no dataset": [[model], /^INVALID_OPTION: .*takes a dataset/],
+    "a dataset for the model": [[test, test], /an object that is none of them/],
+    "a model that is not fitted": [[template, test], /^NOT_FITTED: .*await template\.fit/],
+    "a classifier": [[await pw.pipeline(pw.plsda({ components: 2 })).fit(classes), test], /^UNSUPPORTED_MODEL: .*plsda predicts none/],
+    "a PCA": [[await pw.pca({ numComponents: 2 }).fit(cal), test], /an object that is none of them/],
+    "text for a prediction": [[Array(20).fill("1"), test], /are numbers, one per sample/],
+    "no source by name": [[{}, test], /^INVALID_OPTION: .*got no model/],
+    "nothing under a name": [[{ calibration: null }, test], /got null/],
+    "predictions of other samples": [[await model.predict(cal), test], /^SHAPE_MISMATCH: There are no predictions for T1, T2, T3, T4, T5 and 15 more/],
+    "ids that occur twice": [[{ ids: test.ids.map(() => "T1"), values: test.y }, test], /An id occurs twice/],
+    "a dataset without reference values": [[model, new pw.Dataset({ ...test, y: new Float64Array(20).fill(NaN) })], /^MISSING_RESPONSES: beer has no reference values/],
+    "colours for two sets": [[model, beer, { colorBy: "response" }], /^INVALID_OPTION: colorBy .*there are 2 \(calibration, test\).*\(patworks:plot:ColorBy\)/],
+    "other metrics": [[model, test, { metrics: "all" }], /^INVALID_OPTION: metrics .*got "all"/],
+    "an option of PATworks that is an argument here": [[model, test, { names: ["a"] }], /^INVALID_OPTION: .*names/],
+    "a second dataset that is none": [[model, test, [1, 2]], /^INVALID_OPTION: .*takes a dataset/],
+    "spectra on another axis": [[model, test.window(500, 900)], /^AXIS_MISMATCH/],
+  };
+  const missed = [];
+  for (const [what, [given, told]] of Object.entries(refusals)) if (!told.test(await refusal(() => predicted(...given)))) missed.push(`${what}: ${await refusal(() => predicted(...given))}`);
+  is(`${Object.keys(refusals).length} calls are refused, each with its reason`, missed, []);
+}
+
 // ------------------------------------------------------ what a caller changes
 
 const ofBeer = await pw.pipeline(pw.snv(), pw.pls({ components: 3 })).fit(cal);
 await called("plots.spectra(): the arguments of a call", (d) => pw.plots.spectra(d, { colorBy: "response" }), { data: cal });
 await called("plots.scores(): the arguments of a call", (d) => pw.plots.scores(ofBeer, d, { colorBy: "response" }), { data: cal });
+await called("plots.predicted(): the arguments of a call", (d) => pw.plots.predicted(ofBeer, d, { colorBy: "response" }), { data: cal });
+{
+  // Predictions, reference and options, changed right after the call.
+  const given = () => [{ mine: Array.from(cal.y, (v) => v + 0.5), "cross-validation": Array.from(cal.y, (v) => 2 * v) }, new pw.Dataset({ ...cal, y: cal.y.slice() }), { metrics: "compact", title: "Mine" }];
+  const [changed, left] = [given(), given()];
+  const coming = pw.plots.predicted(...changed);
+  changed[0].mine.fill(0);
+  changed[0].test = changed[0].mine;
+  changed[1].y.fill(1);
+  Object.assign(changed[2], { metrics: "none", title: "" });
+  check("what plots.predicted() was given and changes right after the call does not reach its figure", JSON.stringify(await coming) === JSON.stringify(await pw.plots.predicted(...left)));
+}
 {
   // The options of the scores, changed right after the call.
   const options = { components: [1, 2], colorBy: cal.ids.map((_, i) => ["a", "b"][i % 2]), ellipse: "group" };

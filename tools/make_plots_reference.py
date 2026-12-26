@@ -26,6 +26,13 @@ shows, not from the port:
             degrees of freedom) of each part of the study and of all samples
             on components 1 and 2: its widths and angle are from
             numpy.linalg.eigh of the covariance.
+  predicted The same study: a regression of the reference on the scores of
+            three principal components of the calibration (numpy.linalg.svd,
+            lstsq), what it predicts for all 60 samples, and the errors of the
+            calibration and of the test set, each by its definition: RMSE,
+            SEP (deviation of the residuals, n - 1), bias, R2, the line of
+            numpy.polyfit through predicted over reference, Syx (n - 2) around
+            it, and the deviation of the reference over the RMSE.
 """
 import json
 import pathlib
@@ -75,6 +82,24 @@ def scores_of(X, calibration):
     return {"numComponents": 3, "largest": largest, "explained": (values[:3] ** 2 / np.sum(values**2)).tolist(), "scores": T.tolist(), "limits": limits, "ellipseConfidence": 0.9, "ellipses": ellipses}
 
 
+def predicted_of(X, y, calibration):
+    mean, level = X[calibration].mean(axis=0), y[calibration].mean()
+    _, _, vectors = np.linalg.svd(X[calibration] - mean, full_matrices=False)
+    T = (X - mean) @ vectors[:3].T
+    coefficients = np.linalg.lstsq(T[calibration], y[calibration] - level, rcond=None)[0]
+    values = level + T @ coefficients
+    metrics = []
+    for name, rows in (("calibration", calibration), ("test", ~calibration)):
+        reference, found = y[rows], values[rows]
+        residual = found - reference
+        slope, intercept = np.polyfit(reference, found, 1)
+        around = found - (slope * reference + intercept)
+        rmse = np.sqrt(np.mean(residual**2))
+        spread = np.std(reference, ddof=1)
+        metrics.append({"set": name, "n": len(reference), "rmse": rmse, "sep": np.std(residual, ddof=1), "bias": np.mean(residual), "r2": 1 - np.sum(residual**2) / np.sum((reference - reference.mean()) ** 2), "slope": slope, "intercept": intercept, "syx": np.sqrt(np.sum(around**2) / (len(reference) - 2)), "referenceSD": spread, "rpd": spread / rmse})
+    return {"model": "principal component regression, 3 components", "numComponents": 3, "values": values.tolist(), "metrics": metrics}
+
+
 def main() -> None:
     beer = json.loads((ROOT / "web/data/beer.json").read_text())
     X = np.array(beer["calibration"]["X"] + beer["test"]["X"], dtype=float)
@@ -89,6 +114,7 @@ def main() -> None:
         "note": "Numbers by NumPy and SciPy for the figures of pw.plots, written by tools/make_plots_reference.py.",
         "spectra": {"study": "web/data/beer.json", "every": EVERY, "byRole": groups_of(X, roles, ["calibration", "test"]), "byClass": groups_of(X, classes, ["low", "medium", "high"]), "gap": {"row": 2, "from": 100, "to": 105, "missing": gone}},
         "scores": scores_of(X, np.array([role == "calibration" for role in roles])),
+        "predicted": predicted_of(X, np.array(beer["calibration"]["y"] + beer["test"]["y"], dtype=float), np.array([role == "calibration" for role in roles])),
     }
     target = ROOT / "crates/patworks-core/tests/fixtures/plots_reference.json"
     target.write_text(json.dumps(out) + "\n")

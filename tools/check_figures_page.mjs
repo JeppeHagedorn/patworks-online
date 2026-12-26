@@ -6,7 +6,8 @@
 //     in the direction of the axis;
 //   - points have the colour and the shape of their group; a limit is dashed,
 //     and what lies outside has its name beside it; bars, intervals and the
-//     line of equal values stand where their numbers say;
+//     line of equal values stand where their numbers say; predicted against
+//     reference has equal axes, and the errors of each set under it;
 //   - a tap 15 px beside a line or a point names its sample and its value, also
 //     for who listens; the picture has a name, and the numbers stand in a table;
 //   - the picture (PNG, with title, legend and note) and the numbers (CSV) that
@@ -349,6 +350,31 @@ plot({ figure: 1, kind: "example", title: "Bars", says: "Bars, intervals and the
     check(`${at}: with equal axes a unit is as long on both`, Math.abs((low[1][0] - low[0][0]) / 8 - (low[0][1] - high[1]) / 3) < 0.5);
     const line = await patches(equal, colours[1], 1);
     check(`${at}: ... and the line of equal values goes through the point (1, 1), up at 45 degrees`, [line.length > 100, line.every(({ x, y }) => Math.abs(x - low[0][0] + (y - low[0][1])) < 2)], [true, true]);
+    check(`${at}: nothing makes the page wider than the screen`, await sideways(page), 0);
+    await page.context().close();
+  }
+});
+
+section("predicted against reference", async () => {
+  for (const size of SIZES) {
+    const at = `${size.viewport.width} px, ${size.colorScheme}`;
+    const colours = COLOURS[size.colorScheme];
+    const page = await go(size);
+    await run(page, `const heights = [1, 3, 5, 9];
+plot(await pw.plots.predicted({ calibration: heights, "cross-validation": [2, 2, 9, 5] }, flat(heights, { cols: 2 })));`);
+    const canvas = await canvasOf(page);
+    const [own, left] = [await patches(canvas, colours[1]), await patches(canvas, colours[2])];
+    check(`${at}: a circle for each sample of the calibration, a square for each left out`, [own.map(({ shape }) => shape), left.map(({ shape }) => shape)], [Array(4).fill("circle"), Array(4).fill("square")]);
+    // (y counts down the screen: 1 to 9 is as far to the right as it is up)
+    const [first, last] = [own[0], own.at(-1)];
+    const unit = (last.x - first.x) / 8;
+    check(`${at}: a unit is as long on both axes, and what is predicted right lies on one straight line`, [Math.abs(first.y - last.y - 8 * unit) < 1, own.every(({ x, y }) => Math.abs(x - first.x + y - first.y) < 1)], [true, true]);
+    check(`${at}: each sample left out stands where its numbers say`, left.every(({ x, y }, k) => Math.hypot(x - first.x - unit * ([1, 3, 5, 9][k] - 1), first.y - y - unit * ([2, 2, 9, 5][k] - 1)) < 1));
+    check(`${at}: the errors of both stand under it`, await page.$$eval("#script-output .figure > p", (list) => list.map((line) => line.textContent).filter((text) => /^(RMSE|R²)/.test(text))), ["RMSEC 0  ·  SEP 0  ·  Bias 0", "R² 1  ·  Slope 1  ·  Syx 0  ·  RPDC (SD/RMSE) ∞", "RMSECV 2.92  ·  SEP 3.37  ·  Bias 0", "R² 0.0286  ·  Slope 0.486  ·  Syx 3.52  ·  RPDCV (SD/RMSE) 1.17"]);
+    const box = await canvas.boundingBox();
+    await page.touchscreen.tap(box.x + left[2].x - 10, box.y + left[2].y + 10);
+    await page.waitForTimeout(60);
+    check(`${at}: a tap beside one says its set, its sample, both values and what lies between them`, (await tipOf(page))[0], ["F3", "Set", "cross-validation", "Reference", "5", "Predicted", "9", "Residual", "4"]);
     check(`${at}: nothing makes the page wider than the screen`, await sideways(page), 0);
     await page.context().close();
   }

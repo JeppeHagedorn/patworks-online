@@ -18021,6 +18021,11 @@ function undefinedLimits(fitted, limits, own) {
 }
 
 const METRIC_NAMES = ["rmse", "mae", "bias", "sep", "syx", "r2", "slope", "intercept", "referenceSD", "rpd", "numSamples"];
+/** The metrics of predictions, by name, with the extras module `x`. */
+function metricsWith(x, y, predictions) {
+  const v = modelsCall("DIAGNOSTICS_FAILED", () => x.predictionMetrics(y, predictions));
+  return Object.fromEntries(METRIC_NAMES.map((name, k) => [name, v[k]]));
+}
 
 Object.assign(FittedPipeline.prototype, {
   /**
@@ -18106,11 +18111,7 @@ Object.assign(FittedPipeline.prototype, {
     const { values: predictions, warnings } = await predictedValues(this, given);
     const residuals = y.map((v, i) => v - predictions[i]);
     const squaredResiduals = residuals.map((e) => e * e);
-    const run = (x) => {
-      const v = modelsCall("DIAGNOSTICS_FAILED", () => x.predictionMetrics(y, predictions));
-      return Object.fromEntries(METRIC_NAMES.map((name, k) => [name, v[k]]));
-    };
-    const metrics = extraPart.now ? run(extraPart.now) : await extras().then(run);
+    const metrics = metricsWith(extraPart.now || (await extras()), y, predictions);
     return { ids: given.ids, predictions, residuals, squaredResiduals, metrics, ...(warnings.length ? { warnings } : {}) };
   },
 
@@ -21219,7 +21220,7 @@ export const predictorEnvelope = later(envelopePart, "predictorEnvelope()", "Pre
 // ============================================================ end of later families
 
 // ============================================================ plots (wave 12)
-const plotPart = laterPart("The functions that make figures", () => import("./plots.js"), () => ({ Dataset, PatworksError, onlyOptions, scoreEllipse, shown, stable }));
+const plotPart = laterPart("The functions that make figures", () => import("./plots.js"), () => ({ Dataset, PatworksError, formatG, onlyOptions, predictionMetrics: async (y, predictions) => metricsWith(await extras(), y, predictions), scoreEllipse, shown, stable }));
 /**
  * PATworks' plots (patworks.plot, patworks.plotting) as figures: each
  * plots.<name>(dataset or result, options) gives a promise of plain data, with
@@ -21230,5 +21231,6 @@ const plotPart = laterPart("The functions that make figures", () => import("./pl
 export const plots = Object.freeze({
   spectra: (...args) => viaPart(plotPart, "spectra", args, false),
   scores: (...args) => viaPart(plotPart, "scores", args, false),
+  predicted: (...args) => viaPart(plotPart, "predicted", args, false),
 });
 // ============================================================ end of plots
