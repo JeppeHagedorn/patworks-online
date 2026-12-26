@@ -309,6 +309,10 @@ had before it (the extras 8 bytes more, of alignment):
 | start | 689,053 | 256,504 | 114,022 | 11,589 |
 | extras | 2,938,871 | 1,023,849 | 606,972 | 52,817 |
 | later families | 105,941 | 42,435 | 12,083 | 2,672 |
+| later families, with the performance of a method | 225,127 | 92,433 | 20,436 | 4,018 |
+
+The last row is of the same day, with the second family in it; the start module
+was the same then, and the extras 34 bytes larger.
 
 First results in fresh Chromium (gzip, 40 ms round trip, no offline copy
 yet; medians of 4 interleaved loads; ms), measured on 2026-12-17 with the

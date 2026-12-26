@@ -12,8 +12,8 @@
 //!   intervals that NumPy finds from the same draws
 //!   (`precision_reference.json`, the reference of assessSpectralPrecision);
 //! - what must hold whatever the numbers are: an offset moves the bias and the
-//!   intercept alone, other units scale every number, and the order of the
-//!   reports does nothing.
+//!   intercept alone, other units scale every number (those of the precision
+//!   from 1e-170 to 1e150), and the order of the reports does nothing.
 
 mod common;
 
@@ -617,6 +617,52 @@ fn variance_components_from_every_pair() {
         };
         let again = scopes(&mixed.precision(&o), |v| v * v);
         assert_close(name, &again, &of_scopes, 1e-12, 1e-10);
+    }
+}
+
+/// Micromoles written in mol/L are the same results as in µmol/L: every SD and
+/// interval is that number of times as large, and what is 0 in one unit is 0 in
+/// all. (PATworks gives its least squares the results as they are; their fixed
+/// tolerance then finds no variance in results of 1e-6 and below.)
+#[test]
+fn precision_in_any_unit() {
+    let fixture = load("performance_reference.json");
+    for case in fixture["precision"].as_array().unwrap() {
+        let name = case["name"].as_str().unwrap();
+        let mut study = case["factors"].clone();
+        study["Level"] = case["level"].clone();
+        study["Result"] = case["result"].clone();
+        let o = PrecisionOptions {
+            num_simulations: 40,
+            ..precision_options(case)
+        };
+        let of = |times: f64| {
+            let mut scans = Scans::new(&study);
+            scans.result.iter_mut().for_each(|v| *v *= times);
+            let p = scans.precision(&o);
+            let components = p.components.iter().map(|c| (c.sd, c.interval));
+            let scopes = p.scopes.iter().map(|s| (s.sd, s.interval));
+            let numbers = components.chain(scopes);
+            let sds: Vec<f64> = numbers.flat_map(|(sd, i)| [sd, i[0], i[1]]).collect();
+            let variance: Vec<f64> = p.components.iter().map(|c| c.variance).collect();
+            (sds, variance)
+        };
+        let (sds, variance) = of(1.0);
+        assert!(sds.iter().any(|v| *v > 0.0), "{name}: {sds:?}");
+        for times in [1e-170, 1e-12, 1e-8, 1e-6, 1e-5, 1e-3, 1e3, 1e9, 1e150] {
+            let what = format!("{name}, times {times:e}");
+            let (actual, squares) = of(times);
+            let expected: Vec<f64> = sds.iter().map(|v| v * times).collect();
+            let worst = assert_close(&what, &actual, &expected, 0.0, 1e-9);
+            println!("{what}: {:.1e}", worst / times);
+            for (a, e) in actual.iter().zip(&expected) {
+                assert_eq!(*a == 0.0, *e == 0.0, "{what}: {actual:?}");
+            }
+            if times > 1e-100 {
+                let expected: Vec<f64> = variance.iter().map(|v| v * times * times).collect();
+                assert_close(&what, &squares, &expected, 0.0, 1e-9);
+            }
+        }
     }
 }
 

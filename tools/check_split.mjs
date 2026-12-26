@@ -18,7 +18,8 @@
 // 5. The module of the later families (docs/ADDING_A_FAMILY.md) comes with the
 //    first call of one of them and not before, once however many calls wait
 //    for it, needs no extras, is tried again after a failed download, says
-//    what is missing offline, and is refused from another build.
+//    what is missing offline, and is refused from another build. README.md
+//    gives its size to within a tenth (it grows with every family).
 //
 // Every case runs on a fresh copy of patworks.js (its own extras state), so
 // the first call of each finds the extras module not yet loaded.
@@ -27,6 +28,7 @@
 
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
+import { gzipSync } from "node:zlib";
 
 const root = new URL("..", import.meta.url);
 const startBytes = readFileSync(new URL("web/pkg/patworks_wasm_bg.wasm", root));
@@ -425,6 +427,12 @@ globalThis.fetch = async () => { throw new TypeError("Failed to fetch"); };`);
   } finally {
     rmSync(folder, { recursive: true });
   }
+}
+
+{
+  const bytes = readFileSync(new URL("web/pkg/patworks_more_bg.wasm", root));
+  const said = Number(/A third module, (\d+) kB/.exec(readFileSync(new URL("README.md", root), "utf8"))?.[1]);
+  check("README.md gives its size to within a tenth", Math.abs(said * 1000 - bytes.length) <= bytes.length / 10, `it says ${said} kB; it is ${Math.round(bytes.length / 1000)} kB, ${Math.round(gzipSync(bytes, { level: 9 }).length / 1000)} kB gzipped`);
 }
 
 console.log(failures ? `\n${failures} check(s) failed.` : "\nSplit checks passed.");

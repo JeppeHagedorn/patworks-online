@@ -208,7 +208,7 @@ pub fn performance_precision(
             ("source", text(&c.source)),
             ("groups", num(c.groups as f64)),
             ("variance", num(c.variance)),
-            ("sd", num(c.variance.sqrt())),
+            ("sd", num(c.sd)),
             ("lower", num(c.interval[0])),
             ("upper", num(c.interval[1])),
         ]

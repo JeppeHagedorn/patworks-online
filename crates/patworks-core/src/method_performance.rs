@@ -11,7 +11,7 @@
 //! those of [`crate::spectral_precision`], as PATworks' two estimators share
 //! `contrastDesign.m`: one response here, many columns there.
 
-use crate::agreement::{moments, Parts};
+use crate::agreement::{exponent, moments, pow2, Parts};
 use crate::mt19937::Mt19937;
 use crate::sort::sort_f64;
 use crate::specfun::{beta_inc, f_quantile};
@@ -452,6 +452,8 @@ pub struct Component {
     pub groups: usize,
     /// NaN where the layout cannot tell it from another.
     pub variance: f64,
+    /// Its root, also where the square is too small to be written.
+    pub sd: f64,
     /// Of the SD.
     pub interval: [f64; 2],
 }
@@ -483,9 +485,12 @@ pub struct Precision {
 /// The components are the nonnegative least-squares solution of the moment
 /// equations of all pairs of one level, weighted with the number of pairs; as
 /// in `precisionStudy.m` by `lsqnonneg` for every fit, so that a component on
-/// the boundary is exactly 0 and gets no interval. The intervals are
-/// percentiles of a parametric bootstrap on the same layout; their normal
-/// draws are other ones than MATLAB's for the same seed.
+/// the boundary is exactly 0 and gets no interval. Unlike there, the results
+/// are first brought to a scale of about 1 (by a power of 2, so nothing is
+/// rounded): `lsqnonneg` takes what is below a fixed tolerance for 0, and
+/// would find no variance at all in results of micromoles written in mol/L.
+/// The intervals are percentiles of a parametric bootstrap on the same layout;
+/// their normal draws are other ones than MATLAB's for the same seed.
 pub fn precision_study(
     result: &[f64],
     level: &[Option<&str>],
@@ -508,7 +513,6 @@ pub fn precision_study(
     }
     let (n, f) = (rows.len(), factors.len());
     let p = f + 1;
-    let y: Vec<f64> = rows.iter().map(|&i| result[i]).collect();
     let grouped = |labels: &[Option<&str>]| {
         let used: Vec<&str> = rows.iter().filter_map(|&i| labels[i]).collect();
         find_groups(&used)
@@ -522,7 +526,15 @@ pub fn precision_study(
         }
         groups.push(count);
     }
-    let design = Design::new(&id, &grouped(level).0, f);
+    let (level, count) = grouped(level);
+    // The results in a unit in which the widest level spans 0.5 to 1.
+    let mut ends = vec![[f64::INFINITY, f64::NEG_INFINITY]; count];
+    for (&i, &g) in rows.iter().zip(&level) {
+        ends[g] = [ends[g][0].min(result[i]), ends[g][1].max(result[i])];
+    }
+    let unit = exponent(ends.iter().map(|e| e[1] - e[0]).fold(0.0, f64::max));
+    let y: Vec<f64> = rows.iter().map(|&i| pow2(result[i], -unit)).collect();
+    let design = Design::new(&id, &level, f);
     let columns: Vec<Vec<f64>> = (0..p)
         .map(|j| design.weighted.iter().map(|r| r[j]).collect())
         .collect();
@@ -613,7 +625,8 @@ pub fn precision_study(
         for (r, list) in drawn.iter_mut().enumerate() {
             if values[r] > 0.0 {
                 sort_f64(list);
-                intervals[r] = [tail, 1.0 - tail].map(|q| matlab_quantile(list, q).sqrt());
+                intervals[r] =
+                    [tail, 1.0 - tail].map(|q| pow2(matlab_quantile(list, q).sqrt(), unit));
             }
         }
     }
@@ -635,14 +648,15 @@ pub fn precision_study(
             .map(|j| Component {
                 source: sources[j].to_string(),
                 groups: groups[j],
-                variance: values[j],
+                variance: pow2(values[j], 2 * unit),
+                sd: pow2(values[j].sqrt(), unit),
                 interval: intervals[j],
             })
             .collect(),
         scopes: (0..SCOPES.len())
             .map(|s| ScopePrecision {
                 scope: SCOPES[s],
-                sd: values[p + s].sqrt(),
+                sd: pow2(values[p + s].sqrt(), unit),
                 interval: intervals[p + s],
                 reason: reason(s),
             })
