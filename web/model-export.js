@@ -130,7 +130,14 @@ export function functions({ Dataset, FittedPipeline, PatworksError, Pipeline, ch
     }
     // The exported program of a model fitted with missingX: "em" takes no gaps: it is checked on the completed rows.
     if (fitted.imputation?.numMissing) return completedRows(fitted);
-    return { raw: Float64Array.from(own.X), X: modelInput(fitted, own.dataset, "The export", { missing: true }), rows: own.dataset.rows };
+    return exportInput(fitted, own.dataset);
+  }
+
+  /** The rows of `dataset`, unprocessed and as model input, both copies: the caller may change the spectra before the export is done. */
+  function exportInput(fitted, dataset) {
+    const raw = Float64Array.from(dataset.X);
+    const X = modelInput(fitted, dataset, "The export", { missing: true });
+    return { raw, X: X === dataset.X ? raw : X, rows: dataset.rows }; // (without a step the input is the spectra themselves)
   }
 
   /** The calibration rows of a bare model fitted with missingX: "em", their gaps imputed; it has no step, so they are its input too. */
@@ -165,7 +172,7 @@ export function functions({ Dataset, FittedPipeline, PatworksError, Pipeline, ch
       const raw = calibration.X.map((v, i) => (Number.isNaN(v) ? own.X[i] : v));
       return { raw, X: raw, rows: calibration.rows };
     }
-    return { raw: Float64Array.from(calibration.X), X: modelInput(fitted, calibration, "The export", { missing: true }), rows: calibration.rows };
+    return exportInput(fitted, calibration);
   }
 
   /** exportEMCheck's report: how the imputation of missingX: "em" went, one entry per model that has it. */
