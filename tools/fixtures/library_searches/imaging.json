@@ -4,5 +4,8 @@
  "identify material": ["spectralSimilarity"],
  "endmember extraction": ["unmixSuccessiveProjection"],
  "pure pixels": ["unmixSuccessiveProjection"],
- "fraction map": ["unmixSuccessiveProjection"]
+ "fraction map": ["unmixSuccessiveProjection"],
+ "target detection": ["iterativeTargetDetection"],
+ "microplastic": ["iterativeTargetDetection"],
+ "foreign matter image": ["iterativeTargetDetection"]
 }

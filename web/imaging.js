@@ -1,7 +1,9 @@
-// Spectra against a library of target spectra (pw.spectralSimilarity()), and
-// the pure pixels of an image (pw.unmixSuccessiveProjection()). patworks.js
-// loads this file with the first call; the engine (spectral_similarity.rs and
-// unmixing.rs, in the module of the later families) has the arithmetic. No DOM.
+// Spectra against a library of target spectra (pw.spectralSimilarity()), the
+// pure pixels of an image (pw.unmixSuccessiveProjection()), and the pixels that
+// hold a known material (pw.iterativeTargetDetection()). patworks.js loads this
+// file with the first call; the engine (spectral_similarity.rs, unmixing.rs and
+// target_detection.rs, in the module of the later families) has the arithmetic.
+// No DOM.
 //
 // An image is given as rows of spectra, one per pixel, in the order in which
 // PATworks (MATLAB) unfolds a height x width x bands cube: down the first
@@ -16,7 +18,17 @@ export function functions({ Dataset, PatworksError, choice, engine, matrixInput,
     "patworks:detection:Cube": "SHAPE_MISMATCH",
     "patworks:detection:Mask": "SHAPE_MISMATCH",
     "patworks:detection:Rank": "COMPONENTS_UNAVAILABLE",
+    "patworks:detection:ZeroSpectrum": "ZERO_SPECTRUM",
+    "patworks:detection:InvalidThresholds": "INVALID_OPTION",
+    "patworks:detection:InvalidMask": "SHAPE_MISMATCH",
+    "patworks:detection:InvalidNames": "INVALID_OPTION",
+    "patworks:detection:BandMismatch": "SHAPE_MISMATCH",
+    "patworks:detection:InsufficientData": "TOO_FEW_ROWS",
+    "patworks:detection:SpectralAxis": "INVALID_OPTION",
+    "patworks:detection:ClutterRank": "COMPONENTS_UNAVAILABLE",
+    "patworks:detection:UnidentifiableTargets": "UNIDENTIFIABLE",
   };
+  const refuse = (id, message) => regressorFailure(`patworks:detection:${id}`, message, codes[`patworks:detection:${id}`]);
   const call = (run) => {
     try {
       return run();
@@ -32,10 +44,10 @@ export function functions({ Dataset, PatworksError, choice, engine, matrixInput,
     return o;
   }
 
-  /** Spectra given as a dataset, { X, rows, cols } or an array of rows; `ids` and `axis` of a dataset. Rows that `used` (one flag per row) leaves out may hold anything. */
+  /** Spectra given as a dataset, { X, rows, cols } or an array of rows; `ids`, `axis` and `axisUnit` of a dataset. Rows that `used` (one flag per row) leaves out may hold anything. */
   function spectraOf(value, what, used = null) {
     if (value instanceof Dataset && !used) requireFiniteSpectra(value, what);
-    const m = value instanceof Dataset ? { X: value.X, rows: value.rows, cols: value.cols, ids: value.ids.slice(), axis: value.axis } : { ...matrixInput(value, what), ids: null, axis: null };
+    const m = value instanceof Dataset ? { X: value.X, rows: value.rows, cols: value.cols, ids: value.ids.slice(), axis: value.axis, axisUnit: value.axisUnit ?? "" } : { ...matrixInput(value, what), ids: null, axis: null };
     if (!m.rows || !m.cols) throw new PatworksError("EMPTY", `${what} has no spectra.`);
     const bad = m.X.findIndex((v, k) => !Number.isFinite(v) && (used?.[Math.floor(k / m.cols)] ?? true));
     if (bad >= 0) {
@@ -64,6 +76,75 @@ export function functions({ Dataset, PatworksError, choice, engine, matrixInput,
     return size.slice();
   }
 
+  /** Spectra whose shape counts: as spectraOf(), and none that is used may be 0 throughout. */
+  function shapesOf(value, what, used = null) {
+    const m = spectraOf(value, what, used);
+    for (let i = 0; i < m.rows; i++) {
+      if ((used?.[i] ?? true) && m.X.subarray(i * m.cols, (i + 1) * m.cols).every((v) => v === 0)) {
+        throw refuse("ZeroSpectrum", `${what}: ${m.ids ? `the row ${m.ids[i]}` : `row ${i} (from 0)`} is 0 throughout, so it has no shape to compare; leave it out${used ? "" : " (mask)"}`);
+      }
+    }
+    return m;
+  }
+
+  /** The pixels of an image and which of them to use, by the options imageSize and mask. */
+  function pixelsOf(spectra, o, name) {
+    const used = maskOf(o.mask, name);
+    const m = shapesOf(spectra, `The spectra of ${name}`, o.mask === null ? null : used);
+    if (o.mask !== null && used.length !== m.rows) throw refuse("InvalidMask", `mask of ${name} must have one entry per pixel, ${m.rows}; it has ${used.length}`);
+    return { ...m, used, imageSize: imageSizeOf(o.imageSize, m.rows, name) };
+  }
+
+  /** The positions of the variables and their unit: those of a dataset, or the options axis and axisUnits; null and "" for none. */
+  function axisOf(m, o, name) {
+    if (m.axis) {
+      if (o.axis !== null || o.axisUnits !== "") throw refuse("SpectralAxis", `${name} takes the axis from the dataset; axis and axisUnits are for spectra given as rows`);
+      return { axis: Array.from(m.axis), axisUnits: m.axisUnit };
+    }
+    const axisUnits = typeof o.axisUnits === "string" ? o.axisUnits.trim() : null;
+    if (axisUnits === null || (o.axis === null) !== (axisUnits === "")) throw refuse("SpectralAxis", `${name} needs axis and axisUnits together: a number per variable, and their unit as text`);
+    if (o.axis === null) return { axis: null, axisUnits };
+    const axis = ArrayBuffer.isView(o.axis) || Array.isArray(o.axis) ? Array.from(o.axis) : [];
+    const rises = axis[1] > axis[0];
+    if (axis.length !== m.cols || !axis.every((v, j) => Number.isFinite(v) && (j === 0 || (v !== axis[j - 1] && v > axis[j - 1] === rises)))) {
+      throw refuse("SpectralAxis", `axis of ${name} must hold ${m.cols} numbers, one per variable, that only rise or only fall`);
+    }
+    return { axis, axisUnits };
+  }
+
+  /** What is called what: the numbers of target_detection.rs. */
+  const CALLS = ["clutter", "possible", "detected", "no-call", "excluded"];
+
+  /** What a TargetResult says of its pixels; frees it. */
+  function callsOf(found, rows, targets) {
+    try {
+      const classes = Array.from(found.classes(), (k) => CALLS[k]);
+      const pixelClass = Array.from(found.pixel_class(), (k) => CALLS[k]);
+      return {
+        pixelClass,
+        classifications: pixelClass.map((_, i) => classes.slice(i * targets, (i + 1) * targets)),
+        contributions: { X: Float64Array.from(found.contributions()), rows, cols: targets },
+        scores: { X: Float64Array.from(found.scores()), rows, cols: targets },
+        qResiduals: Float64Array.from(found.q()),
+        clutterMask: pixelClass.map((call) => call === "clutter"),
+      };
+    } finally {
+      found.free();
+    }
+  }
+
+  const SCENE = { imageSize: [null], mask: [null], axis: [null], axisUnits: [""] };
+  const DETECTION = {
+    ...SCENE,
+    targetNames: [null],
+    clutterComponents: [1, whole(1)],
+    method: ["els-gls", choice("els", "els-gls")],
+    maxCondition: [10, number()],
+    lowThreshold: [2.5, number({ positive: true })],
+    highThreshold: [5, number({ positive: true })],
+    confidence: [0.999],
+    maxIterations: [10, whole(1)],
+  };
   const SIMILARITY = { method: ["sam", choice("sam", "gsam", "ace")], clutter: [null], regularization: [0.01, number({ nonNegative: true })] };
   const UNMIXING = { imageSize: [null], mask: [null], maxIterations: [500, whole(1)], tolerance: [1e-8, number({ positive: true })], tileSize: [8192, whole(1)] };
 
@@ -116,6 +197,39 @@ export function functions({ Dataset, PatworksError, choice, engine, matrixInput,
       } finally {
         found.free();
       }
+    },
+
+    async iterativeTargetDetection(spectra, targets, options = {}) {
+      const name = "iterativeTargetDetection()";
+      const o = checked(name, options, DETECTION);
+      const { clutterComponents, method, maxCondition, lowThreshold, highThreshold, confidence, maxIterations } = o;
+      if (!(typeof confidence === "number" && confidence > 0.5 && confidence < 1)) throw new PatworksError("INVALID_OPTION", `confidence of ${name} must be a number between 0.5 and 1; got ${shown(confidence)}.`);
+      if (maxCondition < 1) throw new PatworksError("INVALID_OPTION", `maxCondition of ${name} must be at least 1; got ${maxCondition}.`);
+      if (highThreshold <= lowThreshold) throw refuse("InvalidThresholds", `highThreshold of ${name} must be above lowThreshold; got ${highThreshold} and ${lowThreshold}`);
+      const x = pixelsOf(spectra, o, name);
+      const t = shapesOf(targets, `The targets of ${name}`);
+      if (t.cols !== x.cols) throw refuse("BandMismatch", `The spectra of ${name} have ${x.cols} variables and the targets ${t.cols}: they must be on the same axis`);
+      if (t.axis && x.axis && !sameAxis(t.axis, x.axis)) throw new PatworksError("AXIS_MISMATCH", `The targets of ${name} are at other positions of the axis than the spectra: interpolate them to one axis first (pw.interpolateAxis()).`);
+      const targetNames = o.targetNames === null ? (t.ids ?? Array.from({ length: t.rows }, (_, j) => `Target ${j + 1}`)) : Array.isArray(o.targetNames) ? o.targetNames.slice() : [o.targetNames];
+      if (targetNames.length !== t.rows || !targetNames.every((v) => typeof v === "string" && v.trim()) || new Set(targetNames).size !== t.rows) {
+        throw refuse("InvalidNames", `targetNames of ${name} must be ${t.rows} different texts, one per target; got ${targetNames.map(shown).join(", ")}`);
+      }
+      const where = axisOf(x, o, name);
+      const found = call(() => engine().TargetResult.of(x.X, x.rows, x.cols, t.X, t.rows, t.cols, x.used, clutterComponents, method === "els-gls", maxCondition, lowThreshold, highThreshold, confidence, maxIterations));
+      const { model, modelClutterMask, history, ...end } = JSON.parse(found.fitted());
+      return {
+        decisionMode: "iterative-scene",
+        imageSize: x.imageSize,
+        ids: x.ids,
+        targetNames,
+        ...callsOf(found, x.rows, t.rows),
+        qLimit: model.qLimit,
+        model: Object.freeze({ kind: "TargetDetection", version: 1, targetNames: targetNames.slice(), ...where, ...model, nullEstimator: "signed-joint-ls" }),
+        modelClutterMask,
+        history: history.map(([fittedClutter, retainedClutter, noCalls, qLimit]) => ({ fittedClutter, retainedClutter, noCalls, qLimit })),
+        ...end,
+        settings: { clutterComponents, method, maxCondition, lowThreshold, highThreshold, confidence, maxIterations },
+      };
     },
   };
 }

@@ -143,6 +143,53 @@ def unmixing(root):
     ]
 
 
+def mixture_scene(src):
+    """The spectra of the tests' mixtureScene(), which its formulas give: 188 of background, two targets, a mixture of both, and another material."""
+    source = src.pin("[X,T] = mixtureScene()", "background = ones(1,10)/10;", "T = [1 2 8 5 1 1 2 2 1 1; 1 2 5 7 2 1 1 2 1 1];", "T = T./sum(T,2);", "unknown = [1 1 1 1 1 1 1 1 7 14];", "unknown = unknown/sum(unknown);",
+                     "baseRows = (1:188)';", "a = 0.012*sin(baseRows*0.67);", "b = 0.009*cos(baseRows*0.41);", "noise = 0.0007*sin(baseRows*0.21)*(unknown-background);",
+                     "X = background + a.*(T(1,:)-background) + b.*(T(2,:)-background) + noise;", "X = [X;0.54*background+0.46*T(1,:);0.59*background+0.41*T(2,:); ...",
+                     "0.49*background+0.29*T(1,:)+0.22*T(2,:);0.48*background+0.52*unknown];")
+    level = 1 / 10
+    targets = [[1, 2, 8, 5, 1, 1, 2, 2, 1, 1], [1, 2, 5, 7, 2, 1, 1, 2, 1, 1]]
+    targets = [[v / sum(row) for v in row] for row in targets]
+    unknown = [v / 21 for v in [1, 1, 1, 1, 1, 1, 1, 1, 7, 14]]
+    spectra = []
+    for r in range(1, 189):
+        a, b, noise = 0.012 * math.sin(r * 0.67), 0.009 * math.cos(r * 0.41), 0.0007 * math.sin(r * 0.21)
+        spectra.append([level + a * (s - level) + b * (t - level) + noise * (u - level) for s, t, u in zip(*targets, unknown)])
+    for own, first, second, other in [(0.54, 0.46, 0, 0), (0.59, 0, 0.41, 0), (0.49, 0.29, 0.22, 0), (0.48, 0, 0, 0.52)]:
+        spectra.append([own * level + first * s + second * t + other * u for s, t, u in zip(*targets, unknown)])
+    return {"source": source, "X": spectra, "targets": targets}
+
+
+def target_detection(root):
+    """What the tests of iterativeTargetDetection state of that scene. tools/check_imaging.mjs has the calls, by these names; the tolerances are the tests'."""
+    src = Source(root, "IterativeTargetDetectionTest.m")
+    tests = [
+        ("jointContributionsMatchIndependentActiveSetOracle", {"contributions": 2e-8, "q": 5e-11}, "ClutterComponents=1,Method=method,MaxCondition=10,MaxIterations=1);",
+         "testCase.verifyEqual(result.Contributions,expected,AbsTol=2e-8);", "testCase.verifyEqual(result.QResiduals,bestResidual,AbsTol=5e-11);"),
+        ("scoreAndConcentrationAreInvariantToRowIntensity", {"contributions": 5e-10, "scores": 2e-7}, "scaled = X.*linspace(0.18,3.4,size(X,1))';", "targets.*[3.1;0.27],ClutterComponents=1,Method=\"els\");",
+         "testCase.verifyEqual(rescaled.Contributions,original.Contributions,AbsTol=5e-10);", "testCase.verifyEqual(rescaled.Scores,original.Scores,AbsTol=2e-7);",
+         "testCase.verifyEqual(rescaled.Classifications,original.Classifications);", "testCase.verifyEqual(rescaled.ModelClutterMask,original.ModelClutterMask);"),
+        ("rectangularCubeAndRegionPreserveOriginalRows", {"contributions": 3e-10, "scores": 2e-7}, "cube = reshape(X,12,16,[]);", "mask(2:3:10,2:4:14) = false;",
+         "testCase.verifyEqual(image.Contributions(rows,:),subset.Contributions,AbsTol=3e-10);", "testCase.verifyEqual(image.Scores(rows,:),subset.Scores,AbsTol=2e-7);"),
+        ("targetLikeAndUnmodeledPixelsTakeDifferentRoutes", {}, "firstTarget = size(X,1)-3;", "testCase.verifyTrue(all(result.Classifications(anomaly,:)==\"no-call\"));",
+         "testCase.verifyGreaterThan(nnz(all(result.Classifications==\"clutter\",2)),100);", "testCase.verifyEqual(conservative.ModelClutterMask,result.ModelClutterMask);"),
+        ("iterationBudgetBoundsTheReportedHistory", {}, "testCase.verifyEqual(height(one.History),1);", "testCase.verifyFalse(any(two.ModelClutterMask & ~one.ModelClutterMask));"),
+        ("collinearTargetLibraryIsRejected", {}, "[targets(1,:);2*targets(1,:)],ClutterComponents=1);", "testCase.verifyError(call,'patworks:detection:UnidentifiableTargets');"),
+        ("wrongSpatialMaskIsRejected", {}, "targets,Mask=true(15,12),ClutterComponents=1);", "testCase.verifyError(call,'patworks:detection:InvalidMask');"),
+        ("highThresholdBelowLowIsRejected", {}, "LowThreshold=5,HighThreshold=2.5,ClutterComponents=1);", "testCase.verifyError(call,'patworks:detection:InvalidThresholds');"),
+        ("exactBlankHasFiniteScoresAndPositiveResidualTolerance", {}, "X = repmat([1 2 3 4 5 6],12,1);", "result = patworks.detection.iterativeTargetDetection(X,[6 1 3 2 1 3]);",
+         "testCase.verifyTrue(all(result.ClutterMask));", "testCase.verifyGreaterThan(result.QLimit,0);"),
+        ("nullScaleRetainsNegativeBlankVariation", {"all": 2e-12}, "design = [target(:)/norm(target,1),result.Model.ClutterBasis];", "testCase.verifyEqual(result.Model.ClutterSD,std(null),AbsTol=2e-12);",
+         "testCase.verifyEqual(result.Contributions,max(0,signed(:,1)),AbsTol=2e-12);"),
+        ("GLSWithUnitConditionAgreesWithOrdinaryELS", {"contributions": 1e-13}, "identity = patworks.detection.iterativeTargetDetection(X,targets,MaxCondition=1);", "testCase.verifyEqual(identity.Contributions,ordinary.Contributions,AbsTol=1e-13);"),
+        ("rejectFlatLibraryInClutterSubspace", {}, "X = repmat([1 2 3 4 5],10,1);", "testCase.verifyError(call,'patworks:detection:UnidentifiableTargets');"),
+        ("maskAllowsInvalidPixelsOutsideTheAnalysis", {}, "mask([1 3]) = false;", "X(3,:) = 0;", "testCase.verifyEqual(result.PixelClass(~mask),[\"excluded\";\"excluded\"]);"),
+    ]
+    return {"scene": mixture_scene(src), "tests": [{"name": name, "tolerances": tolerances, "source": src.pin(name, *lines)} for name, tolerances, *lines in tests]}
+
+
 def main() -> None:
     root = pathlib.Path(sys.argv[1])
     commit = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
@@ -152,6 +199,7 @@ def main() -> None:
         "note": "Transcribed from the MATLAB tests named in each case's source.",
         "similarity": similarity(root),
         "unmixing": unmixing(root),
+        "targetDetection": target_detection(root),
     }
     target = pathlib.Path(__file__).resolve().parents[1] / "crates/patworks-core/tests/fixtures/imaging_patworks.json"
     target.write_text(json.dumps(out, indent=1) + "\n")

@@ -99,3 +99,60 @@ await show("... left out by the mask", known, broken, { mask: broken.map((row) =
 const mixed = image(0.8);
 await show("no pixel pure", mixed, measured(mixed));
 ```
+
+## iterativeTargetDetection
+
+- Title: Known materials in an image (target detection)
+- Stage: explore
+- Purpose: Finds the pixels of a spectral image that hold a material of which you have a reference spectrum, also as a small part of the pixel, and calls each one detected, possible, no-call or clutter.
+- Use it when: You look for a contaminant, a polymer or an active substance in an image, most of which holds none of it. The background is learned from the image itself. Scores count in standard deviations of it, so one limit serves every target; a cosine of spectralSimilarity needs one for each. A "no-call" is a pixel that neither the background nor your targets explain: look at its spectrum. Keep the model of a good image and call later ones with it.
+- Not when: The target fills much of the image: it is then taken for background. Too many background directions hide a target without a word: in the example four find none of the ten. Too few miss other materials. Try 1, 2 and 3 on pixels you know. The limits of 2.5 and 5 are for screening: count false alarms on images without the target. Dark pixels, whose noise counts for more, become no-calls. The amounts are shares of the signal, not of mass; for those see CLS and PLS.
+- Also called: target detection, itd, els, gls, extended least squares, generalized least squares, hyperspectral, imaging, contaminant, foreign matter, microplastic, find material, identify material, chemical image, anomaly, no-call
+- Needs: pure spectra
+- Compare with: spectralSimilarity, unmixSuccessiveProjection, fitNetAnalyteSignal, detectionPerformance, CLS
+- Evidence: imaging_patworks.json#targetDetection.tests[targetLikeAndUnmodeledPixelsTakeDifferentRoutes]; imaging_reference.json#targetDetection
+
+| Option | What it does | Unit | Default | Start with |
+| --- | --- | --- | --- | --- |
+| imageSize | [height, width] of the image, whose pixels are given column by column: checked against the number of spectra and kept with the result | pixels | none | the size of your image |
+| mask | One true or false per pixel: false leaves it out of the fit, and it is called "excluded" | | none | false for the edge, empty and saturated pixels |
+| targetNames | A name for each target. Without them: the ids of a dataset of targets, or Target 1, Target 2 and so on | | none | the materials |
+| axis | Position of each variable, for spectra given as rows (a dataset has its own). The model keeps it, and calls only images on the same one | that of axisUnits | none | give it when you keep the model |
+| axisUnits | Unit of axis, given together with it | | "" | "nm" or "cm-1" |
+| clutterComponents | Directions of the background: about one for every material or effect that varies in it. Too many hide the target; with too few the limit of the residual is high, and other materials pass for background | | 1 | 1, then 2 and 3: the target should stay |
+| method | "els-gls": a difference counts for less where the background varies beside its directions. "els": all variables count alike | | "els-gls" | "els-gls" |
+| maxCondition | The most that these weights may differ, as a ratio of variances; 1 is "els" | | 10 | 10 |
+| lowThreshold | Score above which a pixel is "possible" and leaves the background | SD of the background | 2.5 | 2.5 |
+| highThreshold | Score above which it is "detected" | SD of the background | 5 | 5 |
+| confidence | Share of the background's residuals that the limit for "no-call" is to hold | | 0.999 | 0.999, as every pixel is judged |
+| maxIterations | Most times that pixels leave the background and it is fitted anew | passes | 10 | 10 |
+
+<!-- expect: ^1 background direction, stable -->
+<!-- expect: target: (9|10) detected, 0 possible, [01] no-call, 0 clutter -->
+<!-- expect: other: 0 detected, 0 possible, 4 no-call, 0 clutter -->
+<!-- expect: target: 0 detected, 0 possible, 0 no-call, 10 clutter -->
+<!-- expect: without the target, 2 background directions -->
+```js
+// A made-up image of 24 x 24 pixels: two background materials in changing amounts, 10 pixels with 3 to 10 % of a target, 4 with another material. What is each pixel called?
+let state = 11;
+const random = () => (state = (state * 48271) % 2147483647) / 2147483647;
+const noise = () => Array.from({ length: 12 }, random).reduce((a, b) => a + b, -6);
+const channels = Array.from({ length: 60 }, (_, j) => j);
+const material = (centre, width) => channels.map((j) => 0.3 + Math.exp(-(((j - centre) / width) ** 2)));
+const [first, second, target, other] = [material(20, 14), material(42, 12), material(31, 4), material(50, 3)];
+const pixel = (share, unknown) => {
+  const [a, level] = [random(), 0.9 + 0.2 * random()];
+  return channels.map((j) => level * ((1 - share - unknown) * (a * first[j] + (1 - a) * second[j]) + share * target[j] + unknown * other[j]) + 0.002 * noise());
+};
+const holds = (i) => (i % 58 === 5 ? "target" : i % 140 === 90 ? "other" : "nothing");
+const image = (blank) => Array.from({ length: 24 * 24 }, (_, i) => pixel(!blank && holds(i) === "target" ? 0.03 + (0.07 * i) / 576 : 0, !blank && holds(i) === "other" ? 0.1 : 0));
+const count = (list) => ["detected", "possible", "no-call", "clutter"].map((call) => `${list.filter((v) => v === call).length} ${call}`).join(", ");
+const spectra = image(false);
+for (const clutterComponents of [1, 2, 4]) {
+  const { pixelClass, stopReason } = await pw.iterativeTargetDetection(spectra, [target], { imageSize: [24, 24], clutterComponents });
+  print(`${clutterComponents} background direction${clutterComponents > 1 ? "s" : ""}, ${stopReason}`);
+  for (const what of ["target", "other", "nothing"]) print(`  ${what}: ${count(pixelClass.filter((_, i) => holds(i) === what))}`);
+}
+const { pixelClass } = await pw.iterativeTargetDetection(image(true), [target], { imageSize: [24, 24], clutterComponents: 2 });
+print(`an image without the target, 2 background directions\n  ${count(pixelClass)}`);
+```

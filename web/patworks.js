@@ -21240,6 +21240,23 @@ export async function spectralSimilarity(...args) {
 export async function unmixSuccessiveProjection(...args) {
   return viaPart(imagingPart, "unmixSuccessiveProjection", args, false);
 }
+/**
+ * The pixels of an image that hold a known material
+ * (patworks.detection.iterativeTargetDetection): every spectrum as
+ * clutterComponents (1) directions of the image's own background plus `targets`
+ * in amounts of at least 0, refitted without the pixels that stand out until
+ * none does. `spectra` as for unmixSuccessiveProjection(); every spectrum counts
+ * by its shape alone. Options: imageSize, mask, targetNames, axis and axisUnits
+ * (for rows; a dataset has its own), method ("els-gls" or "els"), maxCondition
+ * (10), lowThreshold (2.5) and highThreshold (5) in SDs of the background,
+ * confidence (0.999) of the residual's limit, maxIterations (10). Returns {
+ * pixelClass and classifications ("clutter", "possible", "detected", "no-call",
+ * "excluded"), scores, contributions, qResiduals, qLimit, clutterMask, model,
+ * history, converged, stopReason, ... }: see docs/library/imaging.md.
+ */
+export async function iterativeTargetDetection(...args) {
+  return viaPart(imagingPart, "iterativeTargetDetection", args, false);
+}
 
 // ---- trees
 

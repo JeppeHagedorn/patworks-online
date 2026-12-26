@@ -5,13 +5,17 @@
 //! - an independent calculation in NumPy and SciPy (`imaging_reference.json`,
 //!   tools/make_imaging_reference.py; for the similarities on the dense
 //!   covariance of the clutter, for the fractions of pixels by trying every
-//!   set of materials);
+//!   set of materials, for the target detection by both);
 //! - what must hold whatever the numbers are.
 
 mod common;
 
 use common::{assert_close, flat, load, load_beer, matrix, max_abs_diff};
 use patworks_core::spectral_similarity::{spectral_similarity, Similarity};
+use patworks_core::target_detection::{
+    apply_target_detection, iterative_target_detection, Scene, StopReason, TargetOptions, CLUTTER,
+    DETECTED, EXCLUDED, NO_CALL,
+};
 use patworks_core::unmixing::{unmix_successive_projection, Unmixing, UnmixingOptions};
 use patworks_core::Mat;
 use serde_json::Value;
@@ -368,4 +372,310 @@ fn unmixing_refuses() {
         id(&large, 1, None, &defaults),
         "MATLAB:validators:mustBeFinite"
     );
+}
+
+/// Spectra (and those of a second image) and targets of a case of the reference.
+fn detection_data(case: &Value, fixture: &Value) -> (Mat, Option<Mat>, Mat) {
+    let count = case["targets"].as_u64().unwrap() as usize;
+    let first = |m: Mat| m.select_rows(&(0..count).collect::<Vec<_>>());
+    match case["data"].as_str().unwrap() {
+        "patworks" => {
+            let scene = &load("imaging_patworks.json")["targetDetection"]["scene"];
+            (matrix(&scene["X"]), None, first(matrix(&scene["targets"])))
+        }
+        "image" => {
+            let images = &fixture["images"];
+            (
+                matrix(&images["first"]["X"]),
+                Some(matrix(&images["second"]["X"])),
+                first(matrix(&images["targets"])),
+            )
+        }
+        _ => {
+            let beer = matrix(&load_beer()["calibration"]["X"]);
+            let bands = beer.cols.div_ceil(8);
+            let narrow: Vec<f64> = (0..bands)
+                .map(|j| {
+                    let position = -1.0 + 2.0 * j as f64 / (bands - 1) as f64;
+                    (-((position - 0.2) / 0.03).powi(2)).exp()
+                })
+                .collect();
+            let mut x = Mat::zeros(beer.rows, bands);
+            for i in 0..beer.rows {
+                for j in 0..bands {
+                    x.data[i * bands + j] = beer.get(i, 8 * j);
+                }
+            }
+            for i in flat(&fixture["images"]["planted"]) {
+                let row = x.row_mut(i as usize);
+                let share = 0.04 * row.iter().sum::<f64>() / narrow.iter().sum::<f64>();
+                row.iter_mut()
+                    .zip(&narrow)
+                    .for_each(|(v, b)| *v += share * b);
+            }
+            (x, None, Mat::new(1, bands, narrow).unwrap())
+        }
+    }
+}
+
+fn detection_options(given: &Value) -> TargetOptions {
+    let mut o = TargetOptions::default();
+    for (name, value) in given.as_object().unwrap() {
+        let v = value.as_f64().unwrap_or(f64::NAN);
+        match name.as_str() {
+            "k" => o.clutter_components = v as usize,
+            "weighted" => o.weighted = value.as_bool().unwrap(),
+            "condition" => o.max_condition = v,
+            "low" => o.low_threshold = v,
+            "high" => o.high_threshold = v,
+            "confidence" => o.confidence = v,
+            "limit" => o.max_iterations = v as usize,
+            other => panic!("{other}"),
+        }
+    }
+    o
+}
+
+/// The calls and numbers of one image against the reference's; gives the largest gaps.
+fn assert_scene(name: &str, found: &Scene, expected: &Value) -> [f64; 3] {
+    let targets = found.scores.cols;
+    for (j, calls) in expected["calls"].as_array().unwrap().iter().enumerate() {
+        let text: String = (0..found.q.len())
+            .map(|i| char::from(b'0' + found.classes[i * targets + j]))
+            .collect();
+        assert_eq!(text, calls.as_str().unwrap(), "{name}, target {j}");
+    }
+    for (i, class) in found.pixel_class.iter().enumerate() {
+        let row = &found.classes[i * targets..(i + 1) * targets];
+        assert_eq!(class, row.iter().max().unwrap(), "{name}, pixel {i}");
+    }
+    let score = flat(&expected["scores"]);
+    let largest = score.iter().fold(1.0f64, |m, v| m.max(v.abs()));
+    let limit = found.q.iter().fold(0.0f64, |m, v| m.max(*v));
+    [
+        max_abs_diff(&found.contributions.data, &flat(&expected["contributions"])),
+        max_abs_diff(&found.scores.data, &score) / largest,
+        max_abs_diff(&found.q, &flat(&expected["q"])) / limit,
+    ]
+}
+
+#[test]
+fn detection_of_the_dense_covariance() {
+    let fixture = load("imaging_reference.json");
+    for case in fixture["targetDetection"].as_array().unwrap() {
+        let name = format!("{}, {}", case["data"], case["name"]);
+        let (x, fresh, targets) = detection_data(case, &fixture);
+        let options = detection_options(&case["options"]);
+        let found = iterative_target_detection(x, &targets, None, &options).unwrap();
+        let mut worst = assert_scene(&name, &found.scene, case);
+        if let Some(expected) = case.get("fresh") {
+            let scored = apply_target_detection(&found.model, fresh.unwrap(), None).unwrap();
+            let other = assert_scene(&name, &scored, expected);
+            worst = std::array::from_fn(|k| worst[k].max(other[k]));
+        }
+        let limit = case["qLimit"].as_f64().unwrap();
+        let relative = |found: f64, expected: f64| (found - expected).abs() / expected.abs();
+        let model = &found.model;
+        let sd = flat(&case["clutterSD"]);
+        let mean = max_abs_diff(&model.clutter_mean, &flat(&case["clutterMean"]));
+        println!(
+            "{name}: amounts {:.1e}, scores {:.1e}, Q {:.1e}, its limit {:.1e}, blanks {:.1e}",
+            worst[0],
+            worst[1],
+            worst[2],
+            relative(model.q_limit, limit),
+            mean / sd[0]
+        );
+        assert!(worst.iter().all(|gap| *gap < 1e-9), "{name}: {worst:?}");
+        assert!(relative(model.q_limit, limit) < 1e-9, "{name}");
+        for (j, sd) in sd.iter().enumerate() {
+            assert!(relative(model.clutter_sd[j], *sd) < 1e-9, "{name}");
+            assert!(mean < 1e-9 * sd, "{name}");
+            assert_eq!(model.score_scale[j], model.clutter_sd[j], "{name}");
+        }
+        let clutter: Vec<f64> = (0..found.model_clutter.len())
+            .filter(|i| found.model_clutter[*i])
+            .map(|i| i as f64)
+            .collect();
+        assert_eq!(clutter, flat(&case["clutter"]), "{name}");
+        let history = case["history"].as_array().unwrap();
+        assert_eq!(found.history.len(), history.len(), "{name}");
+        for (pass, expected) in found.history.iter().zip(history) {
+            let expected = flat(expected);
+            let counts = [pass.fitted_clutter, pass.retained_clutter, pass.no_calls];
+            assert_eq!(counts.map(|v| v as f64), expected[..3], "{name}");
+            assert!(relative(pass.q_limit, expected[3]) < 1e-9, "{name}");
+        }
+        // The reference says why the passes ended; that a last fit makes the calls agree is "stable" too.
+        let reason = case["stopReason"].as_str().unwrap();
+        assert_eq!(found.final_refit, reason == "iteration-limit", "{name}");
+        let same = (0..found.model_clutter.len())
+            .all(|i| found.model_clutter[i] == (found.scene.pixel_class[i] == CLUTTER));
+        assert_eq!(found.converged, same, "{name}");
+        let expected = match reason {
+            _ if same => StopReason::Stable,
+            "insufficient-clutter" => StopReason::InsufficientClutter,
+            _ => StopReason::IterationLimit,
+        };
+        assert_eq!(found.stop_reason, expected, "{name}");
+    }
+}
+
+/// Background (1, 0, 0) that varies by d in the second band, or in the third.
+fn detection_by_hand(d: f64) -> (Mat, Mat) {
+    let e = 1.0 - d;
+    let x = vec![e, d, 0.0, e, -d, 0.0, e, 0.0, d, e, 0.0, -d];
+    (
+        Mat::new(4, 3, x).unwrap(),
+        // (Divided by the sum of its values it is 1/2, 1/2, 0.)
+        Mat::new(1, 3, vec![3.0, 3.0, 0.0]).unwrap(),
+    )
+}
+
+#[test]
+fn detection_by_hand_calculation() {
+    let d = 0.01;
+    let (x, target) = detection_by_hand(d);
+    // The background direction is the first band, by symmetry. Beside it the target is 1/2 in the
+    // second, so a pixel's amount is twice its second value: 2d, -2d, 0, 0, whose SD is 2d sqrt(2/3).
+    // Left over: 0, d2, d2, d2. Second moments d2 and 2 d2: theta = 3, 5, 9 and h0 = 1 - 54/75.
+    let sd = 2.0 * d * (2.0f64 / 3.0).sqrt();
+    let (z, h) = (3.090232306167813, 1.0 - 54.0 / 75.0);
+    let limit =
+        3.0 * (1.0 + z * h * 10f64.sqrt() / 3.0 + 5.0 * h * (h - 1.0) / 9.0f64).powf(1.0 / h);
+    // Both directions vary alike, so els-gls gives both the weight 1/sqrt(10), and Q is a tenth.
+    for (weighted, tenth) in [(false, 1.0), (true, 0.1)] {
+        let options = TargetOptions {
+            weighted,
+            ..TargetOptions::default()
+        };
+        let found = iterative_target_detection(x.clone(), &target, None, &options).unwrap();
+        let near = |a: &[f64], b: &[f64]| assert_close("by hand", a, b, 1e-14, 1e-12);
+        near(&found.scene.contributions.data, &[2.0 * d, 0.0, 0.0, 0.0]);
+        near(&found.model.clutter_mean, &[0.0]);
+        near(&found.model.clutter_sd, &[sd]);
+        near(&found.scene.scores.data, &[2.0 * d / sd, 0.0, 0.0, 0.0]);
+        let q = tenth * d * d;
+        for (a, b) in found.scene.q.iter().zip([0.0, q, q, q]) {
+            assert!((a - b).abs() < 1e-12 * q, "{a} and {b}");
+        }
+        near(&[found.model.q_limit / (tenth * d * d)], &[limit / 4.0]);
+        assert_eq!(found.scene.pixel_class, [CLUTTER; 4]);
+        assert!(found.converged && !found.final_refit && found.history.len() == 1);
+
+        // The target itself, in any intensity, has the amount 1; its negative none, and all of it is left.
+        let image = Mat::new(2, 3, vec![7.0, 7.0, 0.0, 0.5, -0.5, 0.0]).unwrap();
+        let scored = apply_target_detection(&found.model, image, None).unwrap();
+        near(&scored.contributions.data, &[1.0, 0.0]);
+        near(&scored.scores.data, &[1.0 / sd, 0.0]);
+        near(&[scored.q[1]], &[tenth / 4.0]);
+        assert_eq!(scored.pixel_class, [DETECTED, NO_CALL]);
+    }
+}
+
+#[test]
+fn detection_keeps_what_does_not_matter() {
+    let fixture = load("imaging_reference.json");
+    let images = &fixture["images"];
+    let (x, targets) = (matrix(&images["first"]["X"]), matrix(&images["targets"]));
+    let options = TargetOptions {
+        clutter_components: 2,
+        ..TargetOptions::default()
+    };
+    let of = |x: &Mat, mask: Option<&[bool]>| {
+        iterative_target_detection(x.clone(), &targets, mask, &options).unwrap()
+    };
+    let plain = of(&x, None);
+    // Every pixel by its own power of ten, also where a sum of the values would overflow.
+    let mut units = x.clone();
+    for i in 0..x.rows {
+        let by = 10f64.powi(if i == 0 { 308 } else { (i % 9) as i32 - 200 });
+        units.row_mut(i).iter_mut().for_each(|v| *v *= by);
+    }
+    let other = of(&units, None);
+    assert_eq!(other.scene.classes, plain.scene.classes);
+    assert!(
+        max_abs_diff(
+            &other.scene.contributions.data,
+            &plain.scene.contributions.data
+        ) < 1e-12
+    );
+    // A pixel that is left out may hold anything, and the others are as if it were not there.
+    let mask: Vec<bool> = (0..x.rows).map(|i| i % 7 != 3).collect();
+    let mut damaged = x.clone();
+    for i in (3..x.rows).step_by(7) {
+        damaged
+            .row_mut(i)
+            .fill(if i % 2 == 0 { f64::NAN } else { 0.0 });
+    }
+    let used: Vec<usize> = (0..x.rows).filter(|i| mask[*i]).collect();
+    let (masked, alone) = (of(&damaged, Some(&mask)), of(&x.select_rows(&used), None));
+    assert_eq!(
+        masked.scene.scores.select_rows(&used).data,
+        alone.scene.scores.data
+    );
+    assert_eq!(masked.model.q_limit, alone.model.q_limit);
+    for i in (0..x.rows).filter(|i| !mask[*i]) {
+        assert_eq!(masked.scene.classes[2 * i..2 * i + 2], [EXCLUDED; 2]);
+        assert_eq!(masked.scene.pixel_class[i], EXCLUDED);
+        assert!(masked.scene.q[i].is_nan() && masked.scene.scores.get(i, 1).is_nan());
+        assert!(!masked.model_clutter[i]);
+    }
+    // With the model of the image, its pixels get the same numbers; the calls are those of the last pass alone.
+    let scored = apply_target_detection(&plain.model, x.clone(), None).unwrap();
+    assert_eq!(scored.scores.data, plain.scene.scores.data);
+    assert_eq!(scored.q, plain.scene.q);
+    for (now, all) in scored.pixel_class.iter().zip(&plain.scene.pixel_class) {
+        assert!(now <= all);
+    }
+    // An image without a pixel in use has nothing to call.
+    let nothing =
+        apply_target_detection(&plain.model, damaged, Some(&vec![false; x.rows])).unwrap();
+    assert!(nothing.pixel_class.iter().all(|c| *c == EXCLUDED));
+}
+
+#[test]
+fn detection_refuses() {
+    let (x, target) = detection_by_hand(0.01);
+    let defaults = TargetOptions::default();
+    let id = |x: &Mat, targets: &Mat, mask: Option<&[bool]>, options: &TargetOptions| {
+        iterative_target_detection(x.clone(), targets, mask, options)
+            .unwrap_err()
+            .id
+            .to_string()
+    };
+    let of = |id: &str| format!("patworks:detection:{id}");
+    assert_eq!(
+        id(&x, &Mat::zeros(1, 2), None, &defaults),
+        of("BandMismatch")
+    );
+    assert_eq!(
+        id(&x, &Mat::zeros(1, 3), None, &defaults),
+        of("ZeroSpectrum")
+    );
+    assert_eq!(
+        id(&x, &target, Some(&[true; 3]), &defaults),
+        of("InvalidMask")
+    );
+    let two = [true, true, false, false];
+    assert_eq!(
+        id(&x, &target, Some(&two), &defaults),
+        of("InsufficientData")
+    );
+    let crossed = TargetOptions {
+        high_threshold: 2.5,
+        ..defaults.clone()
+    };
+    assert_eq!(id(&x, &target, None, &crossed), of("InvalidThresholds"));
+    // The background itself as the target.
+    let same = Mat::new(1, 3, vec![2.0, 0.0, 0.0]).unwrap();
+    assert_eq!(id(&x, &same, None, &defaults), of("UnidentifiableTargets"));
+    // Pixels that are all alike have one direction, not two.
+    let alike = Mat::new(5, 4, [1.0, 2.0, 3.0, 4.0].repeat(5)).unwrap();
+    let wide = Mat::new(1, 4, vec![4.0, 1.0, 1.0, 1.0]).unwrap();
+    let both = TargetOptions {
+        clutter_components: 2,
+        ..defaults.clone()
+    };
+    assert_eq!(id(&alike, &wide, None, &both), of("ClutterRank"));
 }

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// The detection functions (web/imaging.js; spectral_similarity.rs and
-// unmixing.rs in the engine's third module) through the public API.
+// The detection functions (web/imaging.js; spectral_similarity.rs, unmixing.rs
+// and target_detection.rs in the engine's third module) through the public API.
 //
 //   node tools/check_imaging.mjs
 //
@@ -162,6 +162,203 @@ await called("unmixSuccessiveProjection()", (d) => pw.unmixSuccessiveProjection(
     ["... also beside a mask", () => pw.unmixSuccessiveProjection(damaged, 3, { mask: mask.map((_, i) => i !== 1) }), "NON_FINITE", "pixel0"],
   ]) {
     const said = await refusal(run);
+    check(what, said.startsWith(code) && said.includes(says), said);
+  }
+}
+
+console.log(`\niterativeTargetDetection(): PATworks' own tests (${upstream.patworksCommit.slice(0, 7)})\n`);
+const blend = upstream.targetDetection.scene; // 192 made-up pixels; the last four hold target 1, target 2, both, and another material
+const LABELS = ["clutter", "possible", "detected", "no-call"];
+const calls = (found) => found.classifications.map((row) => row.join()).join(";");
+const flatOf = ({ X }) => Array.from(X);
+/** Row by row, the labels of the reference's texts (one per target). */
+const labelled = (texts) => Array.from(texts[0], (_, i) => texts.map((text) => LABELS[text[i]]).join()).join(";");
+const byName = (cases, data, name) => cases.find((c) => c.data === data && c.name === name);
+{
+  const { X, targets } = blend;
+  const run = (options = {}, x = X, t = targets) => pw.iterativeTargetDetection(x, t, options);
+  const els = await run({ method: "els" });
+  const gls = await run();
+  const size = [12, 16];
+  // MATLAB's mask(2:3:10, 2:4:14) = false of 12 x 16 pixels, column by column.
+  const mask = X.map((_, i) => !([1, 4, 7].includes(i % 12) && [1, 5, 9, 13].includes(Math.floor(i / 12))));
+  const TESTS = {
+    async jointContributionsMatchIndependentActiveSetOracle({ contributions, q }) {
+      for (const [method, name] of [["els-gls", "one pass"], ["els", "one pass, equal weights"]]) {
+        const found = await run({ clutterComponents: 1, method, maxCondition: 10, maxIterations: 1 });
+        const oracle = byName(reference.targetDetection, "patworks", name);
+        within(`${method}: the amounts of every set of targets`, apart(flatOf(found.contributions), oracle.contributions.flat()), contributions);
+        within("... and what they leave", apart(Array.from(found.qResiduals), oracle.q), q);
+        const alone = await Promise.all(targets.map((t) => run({ method, maxIterations: 1 }, X, [t])));
+        const gap = Math.hypot(...alone.flatMap((one, j) => flatOf(one.contributions).map((c, i) => c - oracle.contributions[i][j])));
+        check("... none below 0, and not those of each target by itself", Math.min(...flatOf(found.contributions)) >= 0 && gap > 0.05, gap);
+      }
+    },
+    async scoreAndConcentrationAreInvariantToRowIntensity({ contributions, scores }) {
+      const other = await run({ method: "els" }, X.map((row, i) => row.map((v) => v * (0.18 + ((3.4 - 0.18) * i) / 191))), targets.map((row, j) => row.map((v) => v * [3.1, 0.27][j])));
+      within("every spectrum brighter or darker: the amounts", apart(flatOf(other.contributions), flatOf(els.contributions)), contributions);
+      within("... and the scores", apart(flatOf(other.scores), flatOf(els.scores)), scores);
+      check("... and the same calls and clutter", calls(other) === calls(els) && other.modelClutterMask.join() === els.modelClutterMask.join());
+    },
+    async rectangularCubeAndRegionPreserveOriginalRows({ contributions, scores }) {
+      const targetNames = ["polymer A", "polymer B"];
+      const image = await run({ imageSize: size, mask, targetNames });
+      const used = (list) => list.filter((_, i) => mask[i]);
+      const alone = await run({ targetNames }, used(X));
+      within("a region of an image, as if the rest were not there: the amounts", apart(used(rowsOf(image.contributions)).flat(), flatOf(alone.contributions)), contributions);
+      within("... and the scores", apart(used(rowsOf(image.scores)).flat(), flatOf(alone.scores)), scores);
+      check("... the calls, the size and the names", used(image.classifications).join() === alone.classifications.join() && image.imageSize.join() === "12,16" && image.targetNames.join() === targetNames.join() && image.classifications.length === 192);
+      check("... and the rest is excluded", mask.every((yes, i) => yes || (image.classifications[i].join() === "excluded,excluded" && image.pixelClass[i] === "excluded" && !image.modelClutterMask[i] && !image.clutterMask[i])));
+    },
+    async targetLikeAndUnmodeledPixelsTakeDifferentRoutes() {
+      const strict = await run({ method: "els", highThreshold: Math.max(...flatOf(els.scores)) + 1 });
+      check("a target is detected, another material is a no-call", els.classifications[188][0] === "detected" && els.classifications[189][1] === "detected" && els.classifications[191].join() === "no-call,no-call" && els.qResiduals[191] > els.qLimit);
+      check("... and more than 100 pixels are clutter", els.classifications.filter((row) => row.join() === "clutter,clutter").length > 100);
+      check("a higher high threshold: possible, and the same clutter", strict.classifications[188][0] === "possible" && strict.classifications[189][1] === "possible" && strict.modelClutterMask.join() === els.modelClutterMask.join());
+    },
+    async iterationBudgetBoundsTheReportedHistory() {
+      const [one, two] = [await run({ method: "els", maxIterations: 1 }), await run({ method: "els", maxIterations: 2 })];
+      check("no more passes than maxIterations, and none takes a pixel back", one.history.length === 1 && [1, 2].includes(two.history.length) && two.modelClutterMask.every((yes, i) => !yes || one.modelClutterMask[i]));
+    },
+    async collinearTargetLibraryIsRejected() {
+      const said = await refusal(() => run({}, X, [targets[0], targets[0].map((v) => 2 * v)]));
+      check("the same target twice is refused", said.startsWith("UNIDENTIFIABLE patworks:detection:UnidentifiableTargets: ") && said.includes("other targets"), said);
+    },
+    async wrongSpatialMaskIsRejected() {
+      const said = await refusal(() => run({ imageSize: size, mask: Array(15 * 12).fill(true) }));
+      check("a mask of another image is refused", said.startsWith("SHAPE_MISMATCH patworks:detection:InvalidMask: ") && said.includes("192; it has 180"), said);
+    },
+    async highThresholdBelowLowIsRejected() {
+      const said = await refusal(() => run({ lowThreshold: 5, highThreshold: 2.5 }));
+      check("a high threshold below the low one is refused", said.startsWith("INVALID_OPTION patworks:detection:InvalidThresholds: ") && said.includes("2.5 and 5"), said);
+    },
+    async exactBlankHasFiniteScoresAndPositiveResidualTolerance() {
+      const found = await run({}, Array(12).fill([1, 2, 3, 4, 5, 6]), [[6, 1, 3, 2, 1, 3]]);
+      check("12 times the same spectrum: all clutter, finite scores, a limit above 0", found.clutterMask.every(Boolean) && flatOf(found.scores).every(Number.isFinite) && found.qLimit > 0 && found.converged, JSON.stringify(found.scores));
+    },
+    async nullScaleRetainsNegativeBlankVariation({ all }) {
+      const [target] = targets;
+      const found = await run({ method: "els" }, X, [target]);
+      const unit = (row) => row.map((v) => v / row.reduce((sum, w) => sum + Math.abs(w), 0));
+      const [t, [b], dot] = [unit(target), found.model.clutterBasis, (u, v) => u.reduce((sum, w, j) => sum + w * v[j], 0)];
+      // Least squares of a spectrum on the target and the background direction (of length 1).
+      const signed = X.map(unit).map((row) => (dot(t, row) - dot(t, b) * dot(b, row)) / (dot(t, t) - dot(t, b) ** 2));
+      const blank = signed.filter((_, i) => found.modelClutterMask[i]);
+      const mean = blank.reduce((a, v) => a + v) / blank.length;
+      const sd = Math.sqrt(blank.reduce((sum, v) => sum + (v - mean) ** 2, 0) / (blank.length - 1));
+      within("the SD and mean of the background are those of the amounts without a bound", Math.max(Math.abs(found.model.clutterSD[0] - sd), Math.abs(found.model.clutterMeanContribution[0] - mean)), all);
+      within("... and an amount below 0 is 0", apart(flatOf(found.contributions), signed.map((v) => Math.max(0, v))), all);
+      check("... some of the background's are below 0", Math.min(...blank) < 0);
+    },
+    async GLSWithUnitConditionAgreesWithOrdinaryELS({ contributions }) {
+      const found = await run({ maxCondition: 1 });
+      within("els-gls with maxCondition 1 is els: the amounts", apart(flatOf(found.contributions), flatOf(els.contributions)), contributions);
+      check("... and the calls", calls(found) === calls(els));
+    },
+    async rejectFlatLibraryInClutterSubspace() {
+      const said = await refusal(() => run({}, Array(10).fill([1, 2, 3, 4, 5]), [[2, 4, 6, 8, 10]]));
+      check("a target that is the background is refused", said.startsWith("UNIDENTIFIABLE patworks:detection:UnidentifiableTargets: "), said);
+    },
+    async maskAllowsInvalidPixelsOutsideTheAnalysis() {
+      const mask = X.map((_, i) => i !== 0 && i !== 2);
+      const found = await run({ mask }, X.map((row, i) => (i === 0 ? row.map(() => NaN) : i === 2 ? row.map(() => 0) : row)));
+      check("a pixel that is left out may have a gap or be 0 throughout", mask.every((yes, i) => (yes ? Number.isFinite(found.qResiduals[i]) : found.pixelClass[i] === "excluded" && Number.isNaN(found.qResiduals[i]))));
+    },
+  };
+  for (const { name, tolerances } of upstream.targetDetection.tests) await TESTS[name](tolerances);
+  check("the default is els-gls, which weighs what the background varies in", gls.settings.method === "els-gls" && gls.model.whiteningFactors.length > 0 && els.model.whiteningFactors.length === 0);
+}
+
+console.log("\n... and the whole iteration with dense weights and every set of targets, NumPy and SciPy\n");
+const { images } = reference;
+const [first, second] = [datasetOf("first", images.first.X), datasetOf("second", images.second.X)];
+/** Spectra, targets and options of a case of the reference. */
+function detectionCase({ data, targets: count, options }) {
+  const names = { k: "clutterComponents", condition: "maxCondition", low: "lowThreshold", high: "highThreshold", confidence: "confidence", limit: "maxIterations" };
+  const given = Object.fromEntries(Object.entries(options).map(([key, value]) => (key === "weighted" ? ["method", value ? "els-gls" : "els"] : [names[key], value])));
+  if (data === "patworks") return [blend.X, blend.targets.slice(0, count), given];
+  if (data === "image") return [first, images.targets.slice(0, count), given];
+  const X = Array.from({ length: cal.rows }, (_, i) => Array.from({ length: Math.ceil(cal.cols / 8) }, (_, j) => cal.X[i * cal.cols + 8 * j]));
+  const narrow = X[0].map((_, j) => Math.exp(-(((-1 + (2 * j) / (X[0].length - 1) - 0.2) / 0.03) ** 2)));
+  const sum = (row) => row.reduce((a, b) => a + b);
+  for (const i of images.planted) {
+    const share = (0.04 * sum(X[i])) / sum(narrow);
+    X[i] = X[i].map((v, j) => v + share * narrow[j]);
+  }
+  return [X, [narrow], given];
+}
+/** The largest gaps of amounts, scores (relative to the largest) and Q (likewise). */
+const gaps = (found, expected) => {
+  const top = (list) => Math.max(...list.map(Math.abs));
+  const scores = expected.scores.flat();
+  return Math.max(apart(flatOf(found.contributions), expected.contributions.flat()), apart(flatOf(found.scores), scores) / top(scores), apart(Array.from(found.qResiduals), expected.q) / top(expected.q));
+};
+for (const one of reference.targetDetection) {
+  const [x, targets, options] = detectionCase(one);
+  const found = await pw.iterativeTargetDetection(x, targets, options);
+  within(`${one.data}, ${one.name}: amounts, scores and Q`, gaps(found, one), 1e-9);
+  within("... the limit of Q in every pass, the background's SD", Math.max(...found.history.map((pass, i) => Math.abs(pass.qLimit / one.history[i][3] - 1)), Math.abs(found.qLimit / one.qLimit - 1), ...one.clutterSD.map((sd, j) => Math.abs(found.model.clutterSD[j] / sd - 1))), 1e-9);
+  const passes = JSON.stringify(found.history.map(({ fittedClutter, retainedClutter, noCalls }) => [fittedClutter, retainedClutter, noCalls]));
+  const stopped = found.converged ? "stable" : one.stopReason;
+  check(`... the same calls in ${one.history.length} pass${one.history.length > 1 ? "es" : ""}, then "${stopped}"`, calls(found) === labelled(one.calls) && passes === JSON.stringify(one.history.map((pass) => pass.slice(0, 3))) && found.modelClutterMask.flatMap((yes, i) => (yes ? [i] : [])).join() === one.clutter.join() && found.stopReason === stopped && found.finalRefit === (one.stopReason === "iteration-limit"), `${passes} ${found.stopReason} ${JSON.stringify(one.history)}`);
+}
+{
+  // (A target in 10 % of a pixel or more: none is missed, and nothing else is taken for one.)
+  const found = await pw.iterativeTargetDetection(first, images.targets, { clutterComponents: 2, imageSize: [images.height, images.width], targetNames: ["A", "B"] });
+  const holds = (i) => images.first.A.includes(i) || images.first.B.includes(i);
+  const called = found.pixelClass.flatMap((call, i) => (call === "detected" || call === "no-call" ? [i] : []));
+  const planted = first.ids.flatMap((_, i) => (holds(i) || images.first.other.includes(i) ? [i] : []));
+  check(`the made-up image: the ${planted.length} pixels that hold something, and no other, are detected or no-calls`, called.join() === planted.join(), `${called} / ${planted}`);
+  check("... those of the other material are no-calls", images.first.other.every((i) => found.pixelClass[i] === "no-call"));
+}
+
+await called("iterativeTargetDetection()", (d) => pw.iterativeTargetDetection(d, images.targets, { clutterComponents: 2 }), { data: first });
+{
+  const targets = datasetOf("target", images.targets);
+  const found = await pw.iterativeTargetDetection(first, targets, { clutterComponents: 2 });
+  check("a dataset's ids stand with the pixels, and those of the targets are their names", found.ids.join() === first.ids.join() && found.targetNames.join() === "target0,target1" && found.model.targetNames.join() === "target0,target1");
+  check("... and its axis in the model", found.model.axis.join() === Array.from(first.axis).join() && found.model.axisUnits === "index");
+  check("rows are named Target 1 and so on, without an axis", (await pw.iterativeTargetDetection(blend.X, blend.targets)).targetNames.join() === "Target 1,Target 2");
+  const named = await pw.iterativeTargetDetection(blend.X, blend.targets, { TargetNames: ["a", "b"], ClutterComponents: 1, Method: "ELS", MaxCondition: 5, LowThreshold: 2, HighThreshold: 4, Confidence: 0.99, MaxIterations: 3, Mask: null, Axis: [9, 8, 7, 6, 5, 4, 3, 2, 1, 0], AxisUnits: " nm " });
+  check("PATworks' names of the options are taken", JSON.stringify(named.settings) === '{"clutterComponents":1,"method":"els","maxCondition":5,"lowThreshold":2,"highThreshold":4,"confidence":0.99,"maxIterations":3}' && named.model.axisUnits === "nm" && named.model.axis[0] === 9, JSON.stringify(named.settings));
+  check("the model is plain data that JSON keeps", JSON.stringify(JSON.parse(JSON.stringify(found.model))) === JSON.stringify(found.model) && Object.isFrozen(found.model));
+
+  console.log("\nWhat is refused\n");
+  const shifted = new pw.Dataset({ ...targets, axis: Float64Array.from(targets.axis, (v) => v + 1) });
+  const [gap, dark] = [NaN, 0].map((value) => {
+    const damaged = first.take(first.ids.map((_, i) => i));
+    damaged.X.fill(value, 0, damaged.cols);
+    return damaged;
+  });
+  const run = (options = {}, x = blend.X, t = blend.targets) => () => pw.iterativeTargetDetection(x, t, options);
+  for (const [what, call, code, says] of [
+    ["a method it does not have", run({ method: "gls" }), "INVALID_OPTION", '"els", "els-gls"'],
+    ["an option it does not have", run({ sink: 1 }), "INVALID_OPTION", "sink"],
+    ["a condition below 1", run({ maxCondition: 0.5 }), "INVALID_OPTION", "at least 1; got 0.5"],
+    ["an infinite condition", run({ maxCondition: Infinity }), "INVALID_OPTION", "maxCondition"],
+    ["a confidence of 0.5", run({ confidence: 0.5 }), "INVALID_OPTION", "between 0.5 and 1"],
+    ["a threshold of 0", run({ lowThreshold: 0 }), "INVALID_OPTION", "lowThreshold"],
+    ["half a background direction", run({ clutterComponents: 1.5 }), "INVALID_OPTION", "clutterComponents"],
+    ["no pass", run({ maxIterations: 0 }), "INVALID_OPTION", "maxIterations"],
+    ["more directions than there are bands for", run({ clutterComponents: 8 }), "TOO_FEW_ROWS patworks:detection:InsufficientData", "11 bands"],
+    ["two pixels", run({}, blend.X.slice(0, 2)), "TOO_FEW_ROWS patworks:detection:InsufficientData", "at least 3 pixels"],
+    ["no pixel to use", run({ mask: blend.X.map(() => false) }), "TOO_FEW_ROWS patworks:detection:InsufficientData", "0"],
+    ["more directions than the background has", run({ clutterComponents: 2 }, Array(5).fill([1, 2, 3, 4]), [[4, 1, 1, 1]]), "COMPONENTS_UNAVAILABLE patworks:detection:ClutterRank", "fewer than 2"],
+    ["an empty mask", run({ mask: [] }), "SHAPE_MISMATCH patworks:detection:InvalidMask", "192; it has 0"],
+    ["an image of another size", run({ imageSize: [12, 15] }), "SHAPE_MISMATCH patworks:detection:Cube", "[12,15]"],
+    ["targets of another width", run({}, blend.X, [[1, 2, 3]]), "SHAPE_MISMATCH patworks:detection:BandMismatch", "10 variables and the targets 3"],
+    ["targets on another axis", run({}, first, shifted), "AXIS_MISMATCH", "The targets"],
+    ["one name for two targets", run({ targetNames: ["a"] }), "INVALID_OPTION patworks:detection:InvalidNames", "2 different texts"],
+    ["the same name twice", run({ targetNames: ["a", "a"] }), "INVALID_OPTION patworks:detection:InvalidNames", 'got "a", "a"'],
+    ["an empty name", run({ targetNames: ["a", " "] }), "INVALID_OPTION patworks:detection:InvalidNames", "targetNames"],
+    ["an axis without its unit", run({ axis: blend.X[0].map((_, j) => j) }), "INVALID_OPTION patworks:detection:SpectralAxis", "together"],
+    ["an axis that turns", run({ axis: [0, 1, 2, 3, 4, 5, 6, 7, 8, 8], axisUnits: "nm" }), "INVALID_OPTION patworks:detection:SpectralAxis", "10 numbers"],
+    ["an axis beside a dataset, which has one", run({ axis: Array.from(first.axis), axisUnits: "nm" }, first, targets), "INVALID_OPTION patworks:detection:SpectralAxis", "from the dataset"],
+    ["a pixel with a gap, by its id", run({}, gap, targets), "NON_FINITE", "first0"],
+    ["a pixel that is 0 throughout, by its id", run({}, dark, targets), "ZERO_SPECTRUM patworks:detection:ZeroSpectrum", "first0"],
+    ["a target that is 0 throughout", run({}, blend.X, [blend.targets[0], Array(10).fill(0)]), "ZERO_SPECTRUM patworks:detection:ZeroSpectrum", "The targets"],
+  ]) {
+    const said = await refusal(call);
     check(what, said.startsWith(code) && said.includes(says), said);
   }
 }

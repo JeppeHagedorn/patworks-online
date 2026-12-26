@@ -4845,6 +4845,33 @@ New here: rows instead of a cube (`imageSize` is checked and given back), rows
 counted from 0, the ids of the chosen pixels, and used pixels with a gap are
 refused by name. `node tools/check_imaging.mjs`.
 
+### Known materials in an image
+
+```js
+// Each pixel: directions of the image's own background, plus the targets in amounts of at least 0.
+const found = await pw.iterativeTargetDetection(spectra, library, { imageSize: [height, width], clutterComponents: 2 });
+found.pixelClass;      // per pixel: "clutter", "possible", "detected", "no-call" (explained by neither) or "excluded" (mask)
+found.classifications; // the same per pixel and target; found.scores: { X, rows, cols }, in SDs of the background
+found.model;           // plain data: thresholds, background and scales
+```
+
+`detection.iterativeTargetDetection`, complete: the background's directions
+(uncentred) and the targets fitted together (ELS), by default weighted with the
+covariance of what the background varies in beside them (GLS); scores from the
+signed amounts in the background; a limit of the residual after Jackson and
+Mudholkar, or a scaled chi-square where their formula has none; and refits
+without the pixels that stood out until none does (Gallagher and Watson; Forland,
+Gallagher and Johnson 2025). It holds what PATworks' own tests of it state, at
+their tolerances. On their scene, on 140 made-up pixels and on beer at every 8th
+wavelength it gives the calls and passes of a calculation in NumPy and SciPy with
+dense weights and every set of targets, and its numbers to 10⁻⁹. A case of four
+pixels is checked by hand. Not compared with MATLAB.
+
+New here: rows instead of a cube; names from the ids of a dataset of targets; a
+dataset brings its axis, which the model keeps; and refusals name the pixel. Left
+out: the deprecated names of options and result fields.
+`node tools/check_imaging.mjs`.
+
 <!-- ---- trees -->
 <!-- ---- regression -->
 <!-- ---- plots -->

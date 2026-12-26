@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Independent reference for the detection functions, with NumPy and SciPy.
 
-    python3 -I tools/make_imaging_reference.py      (a few seconds)
+    python3 -I tools/make_imaging_reference.py      (half a minute)
 
 Writes crates/patworks-core/tests/fixtures/imaging_reference.json, read by
 crates/patworks-core/tests/imaging.rs and tools/check_imaging.mjs. Nothing
@@ -40,6 +40,31 @@ here shares code with the Rust port.
                            Four materials in the noisy image: the fourth is
                            noise, the steps do not settle, and the fractions are
                            those of the last step.
+  targetDetection  the whole iteration, from its description in PATworks'
+              docs/TARGET_DETECTION.md:
+                weights    the covariance of the clutter without its leading
+                           directions, from numpy.linalg.eigh, its eigenvalues
+                           relative to the largest and not below 1 / MaxCondition,
+                           as one bands x bands matrix (the port keeps
+                           directions and factors)
+                amounts    every set of targets in use, with the background free,
+                           by least squares; the best without a negative one
+                           (the port projects the background away and takes an
+                           active set)
+                blanks     the same least squares without the bound
+                limit      eigenvalues of the residuals' second moment by SVD,
+                           normal and chi-square quantiles of SciPy
+              patworks  the scene of PATworks' own tests (imaging_patworks.json).
+              image     10 x 14 made-up pixels of 14 bands: two background
+                        materials, a sensor band that varies, noise; target A in
+                        10 pixels, B in 8, both in 3 of these, another material
+                        in 3. A second image, with other pixels, is scored with
+                        the model of the first.
+              beer      the 40 calibration spectra of web/data/beer.json at every
+                        8th wavelength, 5 of them with 4 % of a narrow band: more
+                        bands than spectra.
+              Calls are one text per target, a figure per pixel: 0 clutter,
+              1 possible, 2 detected, 3 no-call. Numbers have 12 digits.
 """
 import itertools
 import json
@@ -47,6 +72,7 @@ import pathlib
 
 import numpy as np
 import scipy.linalg
+import scipy.stats
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
@@ -185,10 +211,148 @@ def unmixing():
     return {"height": 6, "width": 8, "exact": exact.tolist(), "noisy": noisy.tolist(), "shares": shares.tolist(), "pure": pure.tolist(), "purePixels": [11, 23, 38]}, cases
 
 
+def digits(values):
+    """Lists of numbers of 12 digits."""
+    return [digits(v) for v in values] if np.ndim(values) else float(f"{values:.12g}")
+
+
+def limit_of(residual, confidence):
+    """(upper limit of the squared length, its Jackson-Mudholkar shape) of residual spectra with mean 0."""
+    variances = np.linalg.svd(residual, compute_uv=False) ** 2 / len(residual)
+    t1, t2, t3 = (np.sum(variances**power) for power in (1, 2, 3))
+    shape = 1 - 2 * t1 * t3 / (3 * t2**2)
+    if shape > 0:
+        z = scipy.stats.norm.ppf(confidence)
+        return t1 * (1 + z * shape * np.sqrt(2 * t2) / t1 + t2 * shape * (shape - 1) / t1**2) ** (1 / shape), shape
+    return t2 / t1 * scipy.stats.chi2.ppf(confidence, t1**2 / t2), shape
+
+
+def amounts(X, T, P, W):
+    """(amounts of at least 0, squared length of what is left, amounts without the bound) in the weighted spectra; the background is free."""
+    Y, S, B = X @ W, T @ W, P @ W
+    free = np.linalg.lstsq(np.vstack([S, B]).T, Y.T, rcond=None)[0][: len(T)].T
+    best, out = np.sum((Y - (np.linalg.lstsq(B.T, Y.T, rcond=None)[0]).T @ B) ** 2, axis=1), np.zeros((len(X), len(T)))
+    for size in range(1, len(T) + 1):
+        for use in map(list, itertools.combinations(range(len(T)), size)):
+            design = np.vstack([S[use], B])
+            share = np.linalg.lstsq(design.T, Y.T, rcond=None)[0].T
+            left = np.sum((Y - share @ design) ** 2, axis=1)
+            better = (share[:, :size] >= 0).all(axis=1) & (left < best)
+            best[better], out[better] = left[better], 0
+            out[np.ix_(better, use)] = share[better, :size]
+    return out, best, free
+
+
+def detected(X, T, k=1, weighted=True, condition=10, low=2.5, high=5, confidence=0.999, limit=10, fresh=None):
+    unit = lambda rows: rows / np.abs(rows).sum(axis=1)[:, None]
+    X, T = unit(X), unit(T)
+
+    def pass_over(clutter):
+        C = X[clutter]
+        P = np.linalg.svd(C, full_matrices=False)[2][:k]
+        W = np.eye(X.shape[1])
+        if weighted:
+            beside = C - C @ P.T @ P
+            values, vectors = np.linalg.eigh(beside.T @ beside)
+            W = vectors @ np.diag(1 / np.sqrt(condition * np.maximum(values / values[-1], 1 / condition))) @ vectors.T
+        c, q, free = amounts(X, T, P, W)
+        left = X @ W - np.linalg.lstsq((P @ W).T, (X @ W).T, rcond=None)[0].T @ (P @ W)
+        S = T @ W - np.linalg.lstsq((P @ W).T, (T @ W).T, rcond=None)[0].T @ (P @ W)
+        q_limit, shape = limit_of((left - c @ S)[clutter], confidence)
+        mean, sd = free[clutter].mean(axis=0), free[clutter].std(axis=0, ddof=1)
+        return {"P": P, "W": W, "mean": mean, "sd": sd, "q": q, "limit": q_limit, "shape": shape, "amounts": c, "scores": (c - mean) / sd}
+
+    clutter = np.ones(len(X), bool)
+    possible, no_call = np.zeros((len(X), len(T)), bool), np.zeros(len(X), bool)
+    history, shapes, reason = [], [], "iteration-limit"
+    for step in range(limit + 1):
+        found = pass_over(clutter)
+        possible |= (found["amounts"] > 0) & (found["scores"] > low)
+        no_call |= found["q"] > found["limit"]
+        shapes.append(found["shape"])
+        if step == limit:
+            break
+        stays = ~no_call & ~possible.any(axis=1)
+        history.append([int(clutter.sum()), int(stays.sum()), int(no_call.sum()), found["limit"]])
+        if (stays == clutter).all():
+            reason = "stable"
+            break
+        if stays.sum() < k + 2:
+            reason = "insufficient-clutter"
+            break
+        clutter = stays
+
+    def called(amounts, scores, possible, no_call):
+        calls = possible.astype(int)
+        calls[(amounts > 0) & (scores > high)] = 2
+        calls[no_call] = 3
+        return ["".join(map(str, column)) for column in calls.T]
+
+    out = {"calls": called(found["amounts"], found["scores"], possible, no_call), "contributions": digits(found["amounts"]), "scores": digits(found["scores"]), "q": digits(found["q"]), "qLimit": found["limit"],
+           "clutterMean": found["mean"].tolist(), "clutterSD": found["sd"].tolist(), "clutter": np.flatnonzero(clutter).tolist(), "history": history, "stopReason": reason, "shapes": digits(shapes)}
+    if fresh is not None:
+        c, q, _ = amounts(unit(fresh), T, found["P"], found["W"])
+        scores = (c - found["mean"]) / found["sd"]
+        out["fresh"] = {"calls": called(c, scores, (c > 0) & (scores > low), q > found["limit"]), "contributions": digits(c), "scores": digits(scores), "q": digits(q)}
+    return out
+
+
+def target_images():
+    """Two made-up images of 10 x 14 pixels, and the pixels of each that hold something."""
+    rng = np.random.default_rng(61)
+    bands = np.linspace(0, 1, 14)
+    band = lambda centre, width: np.exp(-(((bands - centre) / width) ** 2))
+    background = np.array([0.7 - 0.3 * bands, 0.5 + 0.25 * band(0.7, 0.3)])
+    targets = np.array([0.3 + 0.6 * band(0.3, 0.07), 0.3 + 0.6 * band(0.42, 0.08)])
+    other = 0.3 + 0.7 * band(0.85, 0.05)
+    images = []
+    for _ in range(2):
+        places = rng.permutation(140)
+        A, B, unknown = np.sort(places[:10]), np.sort(places[7:15]), np.sort(places[15:18])
+        share = np.zeros((140, 3))
+        share[A, 0], share[B, 1], share[unknown, 2] = rng.uniform(0.1, 0.35, 10), rng.uniform(0.1, 0.35, 8), rng.uniform(0.2, 0.4, 3)
+        mix = rng.uniform(0.3, 0.7, 140)[:, None]
+        spectra = (1 - share.sum(axis=1))[:, None] * (mix * background[0] + (1 - mix) * background[1]) + share @ np.vstack([targets, other])
+        spectra = spectra + 0.008 * rng.normal(size=140)[:, None] * band(0.55, 0.04) + rng.normal(0, 0.003, spectra.shape)
+        images.append({"X": np.round(rng.uniform(0.8, 1.2, 140)[:, None] * spectra, 5), "A": A, "B": B, "other": unknown})
+    return np.round(targets, 5), images
+
+
+def target_detection():
+    scene = json.loads((ROOT / "crates/patworks-core/tests/fixtures/imaging_patworks.json").read_text())["targetDetection"]["scene"]
+    X, T = np.array(scene["X"]), np.array(scene["targets"])
+    targets, images = target_images()
+    beer = np.array(json.loads((ROOT / "web/data/beer.json").read_text())["calibration"]["X"])[:, ::8]
+    position = np.linspace(-1, 1, beer.shape[1])
+    narrow = np.exp(-(((position - 0.2) / 0.03) ** 2))
+    planted = [3, 11, 18, 26, 37]
+    # (The checks make the same: a share of the total of each of these spectra, in the shape of the band.)
+    beer[planted] += 0.04 * beer[planted].sum(axis=1)[:, None] * narrow / narrow.sum()
+    cases = []
+    for data, name, x, t, options in [
+        ("patworks", "one pass", X, T, {"limit": 1}),
+        ("patworks", "one pass, equal weights", X, T, {"limit": 1, "weighted": False}),
+        ("patworks", "until it is stable", X, T, {}),
+        ("patworks", "a limit that keeps losing pixels", X, T, {"confidence": 0.51, "low": 0.5, "limit": 200, "weighted": False}),
+        ("image", "two background directions", images[0]["X"], targets, {"k": 2, "fresh": images[1]["X"]}),
+        ("image", "... with equal weights, two passes", images[0]["X"], targets, {"k": 2, "weighted": False, "limit": 2}),
+        ("image", "one target, condition 1000", images[0]["X"], targets[:1], {"k": 2, "condition": 1000, "low": 3, "high": 8, "confidence": 0.99, "fresh": images[1]["X"]}),
+        ("beer", "more bands than spectra", beer, narrow[None], {}),
+    ]:
+        found = detected(x, t, **options)
+        given = {key: value for key, value in options.items() if key != "fresh"}
+        cases.append({"data": data, "name": name, "targets": len(t), "options": given, **found})
+        counts = {what: sum(calls.count(str(k)) for calls in found["calls"]) for k, what in enumerate(("clutter", "possible", "detected", "no-call"))}
+        print(f"  {data}, {name}: {len(found['history'])} passes, {found['stopReason']}, {len(found['clutter'])} pixels of clutter, calls {counts}, shapes {min(found['shapes']):.2f} to {max(found['shapes']):.2f}")
+    named = lambda image: {key: value.tolist() for key, value in image.items()}
+    return {"targets": targets.tolist(), "height": 10, "width": 14, "first": named(images[0]), "second": named(images[1]), "planted": planted}, cases
+
+
 def main():
     scene, cases = similarity()
     image, unmixed = unmixing()
-    out = {"note": "Made by tools/make_imaging_reference.py with NumPy and SciPy; no PATworks or port code.", "scene": scene, "similarity": cases, "image": image, "unmixing": unmixed}
+    images, detection = target_detection()
+    out = {"note": "Made by tools/make_imaging_reference.py with NumPy and SciPy; no PATworks or port code.", "scene": scene, "similarity": cases, "image": image, "unmixing": unmixed, "images": images, "targetDetection": detection}
     target = ROOT / "crates/patworks-core/tests/fixtures/imaging_reference.json"
     target.write_text(json.dumps(out) + "\n")
     print(f"wrote {target.name}: {target.stat().st_size} bytes")
