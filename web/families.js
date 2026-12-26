@@ -4,7 +4,7 @@
 // file and the engine's third module (pkg/patworks_more). No DOM.
 // docs/ADDING_A_FAMILY.md says how a family uses it.
 
-export function functions({ ClassPredictions, Dataset, FittedNativeClassifier, LATER, PatworksError, declared, errorOption, fitPreprocessing, laterInput, onlyOptions, preparedRows, regressorError, resolvedLater, rowsApart, stepName }) {
+export function functions({ ClassPredictions, Dataset, FittedNativeClassifier, LATER, PatworksError, declared, errorOption, fitPreprocessing, laterEntry, laterInput, onlyOptions, preparedRows, regressorError, resolvedLater, rowsApart }) {
   // ------------------------------------------------------------- steps
   //
   // The engine fits and applies a whole chain of its own steps at once. A step
@@ -13,13 +13,11 @@ export function functions({ ClassPredictions, Dataset, FittedNativeClassifier, L
   // by its part file. FittedChain has what patworks.js reads of the engine's
   // chain, so that every fitted pipeline can hold it in its place.
 
-  const laterOf = (step) => LATER[stepName(step.op)];
-
   /** The steps as parts: { at, steps } of the engine, or { at, step } of a family; `at` is the place of the first. */
   function partsOf(steps) {
     const parts = [];
     steps.forEach((step, at) => {
-      if (laterOf(step)) parts.push({ at, step });
+      if (laterEntry(step)) parts.push({ at, step });
       else if (parts.at(-1)?.steps) parts.at(-1).steps.push(step);
       else parts.push({ at, steps: [step] });
     });
@@ -63,7 +61,7 @@ export function functions({ ClassPredictions, Dataset, FittedNativeClassifier, L
   function fitStep(written, dataset, measured) {
     const step = resolvedLater(written); // (a script may have written it by hand: checked, and its defaults filled in)
     const { op } = step;
-    const { steps, codes } = laterOf(step).part.now;
+    const { steps, codes } = laterEntry(step).part.now;
     const { cols } = dataset;
     const learnsY = declared(step).response === "numeric";
     const data = asSeen(dataset, dataset.X, dataset.axis, { y: learnsY ? dataset.y : null, classes: dataset.classes });

@@ -1,10 +1,11 @@
 // Steps that read columns about the samples, of the rows they are fitted on and
 // of the rows they are applied to (pw.loadingSpaceStandardizationStep(),
-// pw.metadataFunctionStep()): what patworks.js needs of a fitted one. It loads
-// this file with the first fit. The arithmetic of LSS is the engine's (lss.rs,
-// in the extras module). No DOM.
+// pw.metadataFunctionStep(), pw.groupCenterStep() with a groupField): what
+// patworks.js needs of a fitted one. It loads this file with the first fit.
+// The arithmetic of LSS and GroupCenter is the engine's, in the extras module.
+// No DOM.
 
-export function functions({ Dataset, PatworksError, adaptationCall, adaptationFail, advised, columnNumbers, columnSamples, findColumn, metadataColumns, metadataOutput, nuisanceValues, resolveMetadataFunction, sameAxis, sampleCodes, someOf, xengine }) {
+export function functions({ Dataset, PatworksError, adaptationCall, adaptationFail, advised, applySteps, centredGroups, columnNumbers, columnSamples, findColumn, fitPreprocessing, metadataColumns, metadataOutput, nuisanceValues, resolveMetadataFunction, sameAxis, sampleCodes, someOf, xengine }) {
   // -------------------------------------- loading space standardization
 
   const LSS = "loadingSpaceStandardizationStep()";
@@ -150,8 +151,34 @@ export function functions({ Dataset, PatworksError, adaptationCall, adaptationFa
     };
   }
 
+  // -------------------------------- group centres, by a column of its own
+
+  /** `data` with the column `groupField` as its groups. */
+  function groupedBy(data, groupField) {
+    try {
+      return data.withGroups(groupField);
+    } catch (error) {
+      const id = { NO_COLUMN: "patworks:preprocessing:MissingGroupLabels", MISSING_LABEL: "patworks:classification:InvalidLabels" }[error.code];
+      throw id ? new PatworksError("INVALID_STEP", `groupCenterStep() needs the ${groupField} of every row. ${error.message} (${id})`, { ...error.details, id }) : error;
+    }
+  }
+
+  /** The engine's step, for which the column is the groups of the rows: at fit, and where new rows are centred by their own group. */
+  function fitGroupCenter({ groupField, ...step }, { dataset }) {
+    const engines = [step];
+    const { X, handle } = fitPreprocessing(engines, groupedBy(dataset, groupField), "none");
+    const [learned] = JSON.parse(handle.prepSteps);
+    return {
+      transformed: X,
+      details: { groupField, ...centredGroups(learned, handle.prepGroupNames) },
+      transform: (_, __, data) => applySteps(handle, engines, step.mode === "within" ? groupedBy(data, groupField) : data),
+      free: () => handle.free(),
+    };
+  }
+
   return {
     steps: {
+      GroupCenter: { fit: fitGroupCenter, notExported: 'reads a column about the samples, which the exported program does not take. A pipeline with groupCenterStep({ mode: "centroid" }) can be exported, whose groups are the dataset\'s (withGroups()); else centre the spectra with fitSteps() first, and export a pipeline that is fitted on what it gives.' },
       MetadataFunctionTransformer: { fit: fitMetadataFunction, notExported: "reads columns about the samples, which the exported program does not take. Apply it with fitSteps() first, and export a pipeline that is fitted on what it gives." },
       LoadingSpaceStandardization: { fit: fitLss, notExported: "reads the temperature of every spectrum, which the exported program does not take. Correct the spectra with fitSteps() first, and export a pipeline that is fitted on the corrected ones." },
     },

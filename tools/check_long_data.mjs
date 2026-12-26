@@ -211,6 +211,7 @@ const SHORT = {
     "texts.map((text) => `Cross-validation fold ${k + 1} of ${numFolds}: ${text}`)": "the warnings of one prediction",
     "groupSpellingWarnings(dataset, names)": "warnings about names", "groupSpellingWarnings(dataset, plan.names)": "warnings about names",
     window: "a range: two ends", pair: "a range: two ends",
+    "GROUP_CENTER_CHOICES.mode": "the values of an option", "GROUP_CENTER_CHOICES.unseenGroup": "the values of an option",
     components: "numbers of components", "this.appliedRegularization": "a number per class",
     links: "the files of a report", w: "a weight per member of an ensemble", cvErrors: "an error per member of an ensemble",
   },

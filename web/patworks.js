@@ -1820,7 +1820,7 @@ export function step(name, options = {}) {
   for (const key of ["op", "version", "step", "kind"]) {
     if (key in options) throw new PatworksError("INVALID_OPTION", `"${key}" is not an option of ${name}.`);
   }
-  const { item } = declared({ op: name });
+  const { item } = declared({ ...options, op: name });
   if (item === "composite") return compositeStep(stepName(name), options);
   if (item === "later") return LATER[stepName(name)].factory(options);
   // Typed arrays (an axis, a reference spectrum) as plain lists, nested too.
@@ -2678,8 +2678,9 @@ function mapSteps(steps, map) {
 }
 
 /** A step as the engine reads it. snv() records ddof: 0 for the recipe; the engine's SNV takes no options. */
-function engineStep({ op, version, ...options }) {
-  if (LATER[stepName(op)]) throw new PatworksError("UNSUPPORTED_PIPELINE", `${op} is not one of the steps that run inside the engine, which this function needs.`);
+function engineStep(step) {
+  const { op, version, ...options } = step;
+  if (laterStep(step)) throw new PatworksError("UNSUPPORTED_PIPELINE", `${op} is not one of the steps that run inside the engine, which this function needs.`);
   if (op === "snv" && options.ddof === 0) delete options.ddof;
   return { step: op, ...options };
 }
@@ -2689,7 +2690,7 @@ const engineSteps = (steps) => JSON.stringify(mapSteps(steps, engineStep));
 
 /** Every option of `steps` resolved (defaults filled in), as a recipe records them. */
 export function resolveSteps(steps) {
-  if (steps.some((s) => LATER[stepName(s.op)])) return steps.flatMap((s) => (LATER[stepName(s.op)] ? [resolvedLater(s)] : resolveSteps([s])));
+  if (steps.some(laterStep)) return steps.flatMap((s) => (laterStep(s) ? [resolvedLater(s)] : resolveSteps([s])));
   const resolve = steps.some((s) => declared(s).item !== "plain") ? engine.resolveChainSteps : engine.resolveSteps;
   // Orthogonal filters: their nuisance matrices stay here (see withoutNuisance).
   const matrices = [];
@@ -3663,7 +3664,7 @@ function columnsDrawnBy(template) {
   const names = [];
   walkSteps([template], (step) => {
     const { groupField } = canonicalStep(step);
-    if (groupField) names.push(groupField);
+    if (groupField && declared(step).item === "selector") names.push(groupField);
   });
   return names;
 }
@@ -19523,8 +19524,11 @@ async function stepsFactors(fitted, handle, dataset, what) {
 /**
  * GroupCenter as a pipeline step (patworks.preprocessing.GroupCenter in a
  * Pipeline): { mode: "within" | "centroid", pooledScale: false,
- * unseenGroup: "error" | "centroid" }, as groupCenter(). The groups are the
- * dataset's (dataset.groups): the group means are learned from the
+ * unseenGroup: "error" | "centroid", groupField: null }, as groupCenter().
+ * The groups are the dataset's (dataset.groups), or with `groupField`
+ * (PATworks' MetadataField) those that a column about the samples says, which
+ * leaves the dataset's groups to the folds: groupField "Instrument" centres as
+ * withGroups("Instrument") would. The group means are learned from the
  * calibration rows (in crossValidate from each training fold's rows), and
  * in mode "within" every row is centred by its own group's mean, at
  * predict too (a group absent from the fit is refused, INVALID_STEP with the
@@ -19532,7 +19536,9 @@ async function stepsFactors(fitted, handle, dataset, what) {
  * unseenGroup is "centroid"). Works before every model.
  */
 export function groupCenterStep(options = {}) {
-  return step("GroupCenter", scalerOptions("groupCenterStep()", options, GROUP_CENTER_DEFAULTS, GROUP_CENTER_CHOICES));
+  if (declared({ ...options, op: "GroupCenter" }).item === "later") return groupCenterByColumn(options);
+  const { groupField, ...own } = scalerOptions("groupCenterStep()", options, { ...GROUP_CENTER_DEFAULTS, groupField: null }, GROUP_CENTER_CHOICES);
+  return step("GroupCenter", own);
 }
 
 /**
@@ -19645,11 +19651,26 @@ export function srSelector(model, options = {}) {
   return Object.freeze({ op: "SRSelector", version: 1, threshold, center, coef: Array.from(m.coef) });
 }
 
+/** What a GroupCenter of the engine's chain learned, `names` those of its codes. */
+function centredGroups({ groupNames, groupCounts, groupMeans, centroid, scale }, names) {
+  // The engine's groups are codes (first appearance); sorted by name here, as PATworks' unique.
+  const named = groupNames.map((code) => names[code] ?? String(code));
+  const order = named.map((_, k) => k).sort((a, b) => (named[a] < named[b] ? -1 : named[a] > named[b] ? 1 : 0));
+  return {
+    groupNames: order.map((k) => named[k]),
+    groupCounts: order.map((k) => groupCounts[k]),
+    groupMeans: order.map((k) => Float64Array.from(groupMeans[k])),
+    centroid: Float64Array.from(centroid),
+    scale: Float64Array.from(scale),
+  };
+}
+
 // What the GroupCenter, FittedImputer, VIPSelector and SRSelector steps of a
 // fitted pipeline learned, in order: { kind, ... } with GroupCenter's
 // groupNames (the dataset's group names), groupCounts, groupMeans (one
 // Float64Array per group), centroid and scale; FittedImputer's statistics
-// and missingCounts; the selectors' scores (their choice is in selectors).
+// and missingCounts; the selectors' scores (their choice is in selectors). A
+// GroupCenter with a groupField says the same in stepDetails.
 Object.defineProperty(FittedPipeline.prototype, "prepSteps", {
   configurable: true,
   get() {
@@ -19658,19 +19679,7 @@ Object.defineProperty(FittedPipeline.prototype, "prepSteps", {
     if (!p || typeof p.prepSteps !== "string") return [];
     const names = p.prepGroupNames ?? [];
     return JSON.parse(p.prepSteps).map((s) => {
-      if (s.kind === "GroupCenter") {
-        // The engine's groups are codes (first appearance); sorted by name here, as PATworks' unique.
-        const named = s.groupNames.map((code) => names[code] ?? String(code));
-        const order = named.map((_, k) => k).sort((a, b) => (named[a] < named[b] ? -1 : named[a] > named[b] ? 1 : 0));
-        return {
-          kind: s.kind,
-          groupNames: order.map((k) => named[k]),
-          groupCounts: order.map((k) => s.groupCounts[k]),
-          groupMeans: order.map((k) => Float64Array.from(s.groupMeans[k])),
-          centroid: Float64Array.from(s.centroid),
-          scale: Float64Array.from(s.scale),
-        };
-      }
+      if (s.kind === "GroupCenter") return { kind: s.kind, ...centredGroups(s, names) };
       if (s.kind === "FittedImputer") return { kind: s.kind, statistics: Float64Array.from(s.statistics), missingCounts: s.missingCounts.slice() };
       return { kind: s.kind, scores: Float64Array.from(s.scores, (v) => (v === null ? NaN : v)) };
     });
@@ -21163,15 +21172,20 @@ const familyNeeds = () => ({
 });
 
 /** The machinery that the families share: the chain of steps with one of theirs in it, and their fitted classifier. */
-const familiesPart = laterPart("The later families", () => import("./families.js"), () => ({ ClassPredictions, Dataset, FittedNativeClassifier, LATER, PatworksError, declared, errorOption, fitPreprocessing, laterInput, onlyOptions, preparedRows, regressorError, resolvedLater, rowsApart, stepName }));
+const familiesPart = laterPart("The later families", () => import("./families.js"), () => ({ ClassPredictions, Dataset, FittedNativeClassifier, LATER, PatworksError, declared, errorOption, fitPreprocessing, laterEntry, laterInput, onlyOptions, preparedRows, regressorError, resolvedLater, rowsApart }));
 
 /** laterPart() of a family: its file, with the engine's third module and families.js. */
 const familyPart = (what, load, needs) => laterPart(what, () => Promise.all([load(), morePart.get(), familiesPart.get()]).then(([file]) => file), () => ({ ...familyNeeds(), ...needs?.() }));
 
 /** The models and steps of the later families, by their op: { part, factory }. */
 const LATER = Object.create(null);
-/** The entry of a model or step of theirs, whatever spelling it has; undefined for any other. */
-const laterEntry = (step) => LATER[step?.op] ?? LATER[stepName(step?.op)];
+/** The entry of a step of theirs, whatever spelling it has; undefined for any other (a GroupCenter without a groupField is the engine's), and for a model. */
+function laterStep(step) {
+  const name = stepName(step?.op);
+  return name !== null && declared(step).item === "later" ? LATER[name] : undefined;
+}
+/** The same of a model or a step. */
+const laterEntry = (step) => (stepName(step?.op) === null ? LATER[step?.op] : laterStep(step));
 /** The part files that `steps` (a model at their end or not) need. */
 const laterFiles = (steps) => [...new Set(steps.map(laterEntry).filter(Boolean))].map((entry) => entry.part);
 /** A model or step of theirs, however it was written, as its factory makes it. */
@@ -21258,10 +21272,10 @@ const imputePart = familyPart("The imputer of gaps from a PCA", () => import("./
 export const pcaImputerStep = later(imputePart, "pcaImputerStep()", "PCAImputer", { numComponents: [2, whole(1)], maxIterations: [500, whole(1)], tolerance: [1e-8, number({ positive: true })] });
 
 // (The steps that read columns about the samples. What contract.js says of a step brings the extras module that LSS needs.)
-const columnsPart = laterPart("The steps that read columns about the samples", () => Promise.all([import("./column-steps.js"), familiesPart.get()]).then(([file]) => file), () => ({ Dataset, PatworksError, adaptationCall, adaptationFail, advised, columnNumbers, columnSamples, findColumn, metadataColumns, metadataOutput, nuisanceValues, resolveMetadataFunction, sameAxis, sampleCodes, someOf, xengine }));
+const columnsPart = laterPart("The steps that read columns about the samples", () => Promise.all([import("./column-steps.js"), familiesPart.get()]).then(([file]) => file), () => ({ Dataset, PatworksError, adaptationCall, adaptationFail, advised, applySteps, centredGroups, columnNumbers, columnSamples, findColumn, fitPreprocessing, metadataColumns, metadataOutput, nuisanceValues, resolveMetadataFunction, sameAxis, sampleCodes, someOf, xengine }));
 
-const columnName = (f, name, value) => {
-  if (typeof value !== "string" || !value.trim()) throw new PatworksError("INVALID_OPTION", `${name} of ${f} must be the name of a column about the samples; got ${shown(value)}.`);
+const columnName = (f, name, value, id) => {
+  if (typeof value !== "string" || !value.trim()) throw new PatworksError("INVALID_OPTION", `${name} of ${f} must be the name of a column about the samples; got ${shown(value)}.${id ? ` (${id})` : ""}`, id && { id });
 };
 
 /** An error with `advice` at the end of its text, before PATworks' id. */
@@ -21374,6 +21388,9 @@ function metadataStep(o) {
  * way. A recipe holds a helper, not a function of your own.
  */
 export const metadataFunctionStep = later(columnsPart, "metadataFunctionStep()", "MetadataFunctionTransformer", { func: [null], metadataFields: [[]], validate: [true, yesNo], preserveFeatures: [true, yesNo] }, metadataStep);
+
+/** groupCenterStep() with a groupField. */
+const groupCenterByColumn = later(columnsPart, "groupCenterStep()", "GroupCenter", { mode: ["within", choice(...GROUP_CENTER_CHOICES.mode)], pooledScale: [false, yesNo], unseenGroup: ["error", choice(...GROUP_CENTER_CHOICES.unseenGroup)], groupField: [null, (f, name, value) => columnName(f, name, value, "patworks:preprocessing:InvalidMetadataField"), "metadataField"] });
 
 // ---- svm
 

@@ -3660,7 +3660,7 @@ items in `supervised_pipeline.rs`; all in the extras module):
   dimension "samples"), **dilutionFactors** (per row; a non-positive or
   non-finite one is `InvalidDilution`) and **fiberCenters** (a Float64Array
   per row: the location of each scaled fiber, in MATLAB's unfolding order).
-- **groupCenterStep({ mode, pooledScale, unseenGroup })** is GroupCenter in
+- **groupCenterStep({ mode, pooledScale, unseenGroup, groupField })** is GroupCenter in
   a pipeline: the group means (and pooled scale) are learned from the rows
   it is fitted on, in `crossValidate` and `gridSearch` from each training
   fold's rows with their `dataset.groups`; mode "within" centres every row by
@@ -3668,6 +3668,8 @@ items in `supervised_pipeline.rs`; all in the extras module):
   `UnseenGroup` unless `unseenGroup: "centroid"`; no groups,
   `MissingGroupLabels`). It goes before every model. In mode "within" a
   cross-validation that holds out whole groups therefore stops, and says so.
+  With `groupField` the groups are a column about the samples
+  (see "Steps that read columns about the samples").
 - **fittedImputerStep({ strategy, allMissing, fillValue })** is FittedImputer
   in a pipeline: as the first step before any model it lets `fit`, `predict`
   and `crossValidate`, and a fitted `pls()`, `pcr()` or `mlr()` pipeline's
@@ -4859,6 +4861,9 @@ await pw.crossValidate(pw.pipeline(pw.loadingSpaceStandardizationStep(), pw.pls(
 pw.metadataFunctionStep({ func: "scaleByFactor", metadataFields: { factor: "Dilution factor" } });   // the helper reads "factor", the column is called otherwise
 const perPath = (x, { path }) => ({ rows: x.rows, cols: x.cols, X: x.X.map((v, k) => v / path[Math.floor(k / x.cols)]) });
 await pw.pipeline(pw.metadataFunctionStep({ func: perPath, metadataFields: ["path"] }), pw.pls({ components: 3 })).fit(cal);
+
+// Each instrument about its own mean, while whole lots are held out:
+await pw.crossValidate(pw.pipeline(pw.groupCenterStep({ groupField: "Instrument" }), pw.pls({ components: 3 })), cal.withGroups("Lot"), { method: "groups" });
 ```
 
 `adaptation.LoadingSpaceStandardization` (Chen, Morris and Martin 2005) as a
@@ -4896,13 +4901,24 @@ the function. `validate` is taken and has no effect, since a pipeline checks its
 spectra. A recipe holds a helper and refuses a function of yours, which text cannot
 hold; for the page and the exported program see above.
 
+`preprocessing.GroupCenter` takes its groups from a column with **`groupField`**
+(PATworks' `MetadataField`) of `groupCenterStep`, and gives then, bit for bit, what
+`withGroups()` of that column and the step without it give; the dataset's groups
+stay free for the folds. What it learned (`groupNames`, `groupCounts`, `groupMeans`,
+`centroid`, `scale`) is in `fitted.stepDetails`. Labels are compared as they are
+written, so numbers in one file and text in another are no error by themselves, as
+PATworks' GroupLabelType is. A route that runs its steps inside the engine
+(`screenPLS`, a branch of `featureUnion`, ...) refuses the option and names
+`withGroups()`, and so do the page and the exported program in their words.
+
 `propagateSpectralUncertainty` gives every simulated copy of a spectrum the group
-and the columns of that spectrum, so both steps work in it.
+and the columns of that spectrum, so these steps work in it.
 
 PATworks' own tests of the steps are held on their spectra at their tolerances
 (LSS: predictions of new rows to 10⁻⁶, found 2·10⁻¹⁶; the function in a
-search to 10⁻¹⁰, found 4·10⁻¹⁵), and disturbed spectra agree with an
-independent calculation in NumPy, fold by fold, to 2·10⁻¹⁵. Not compared
+search to 10⁻¹⁰, found 4·10⁻¹⁵; group centres exactly), and disturbed
+spectra agree with an independent calculation in NumPy, fold by fold, to
+4·10⁻¹⁵. Not compared
 with MATLAB. `node tools/check_columns.mjs`.
 
 <!-- ---- svm -->
@@ -9649,7 +9665,8 @@ identifiers. Indices and fold numbers are 0-based.
     `pw.fittedImputerStep()` (or `pw.step("GroupCenter", ...)`);
     `pw.groupCenter()` and `pw.fittedImputer()` stay fitted objects of their
     own and are refused in a pipeline as before. The groups are the
-    dataset's (`dataset.groups`, PATworks' `SampleMetadata.GroupLabels`),
+    dataset's (`dataset.groups`, PATworks' `SampleMetadata.GroupLabels`), or
+    with `groupField` (PATworks' `MetadataField`) a column about the samples,
     sliced per fold; the engine codes them by first appearance, and the
     fitted pipeline's `prepSteps` lists them sorted as MATLAB's `unique`.
     Both steps go before every model (since wave 10), refitted per fold.
@@ -9705,8 +9722,8 @@ identifiers. Indices and fold numbers are 0-based.
     FittedImputer's is: `pw.preprocess` with one of the twelve always returns
     a promise, also once that module is loaded (with other steps: a dataset).
   - Not ported: the fitted properties of the scalers as JS values (they are
-    in the Rust `Fit`), GroupCenter's `MetadataField` (groups are passed as
-    `dataset.groups` or `{ groups }`). The inverse
+    in the Rust `Fit`), and `MetadataField` for `pw.groupCenter()` (its groups are
+    `dataset.groups` or `{ groups: "Batch" }`; the step has `groupField`). The inverse
     transforms and factor methods are methods of `pw.fitSteps([step])`, and
     GroupCenter and FittedImputer are pipeline steps too (see the wave-8
     completions above).

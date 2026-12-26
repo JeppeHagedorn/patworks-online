@@ -154,6 +154,39 @@ def metadata_cases(root):
     }
 
 
+def group_cases(root):
+    c = Source(root, "CenteringScalingTest.m")
+    labels = "patworks:preprocessing:MissingGroupLabels"
+    return {
+        "within": {
+            "source": c.pin("withinGroupCenterPreservesKnownOffsets", "X = [1 3;3 1;5 11;7 13];", "labels = struct('Batch',[1;1;3;3]);", 'GroupCenter(MetadataField="Batch").fit(X,Metadata=labels);',
+                            "testMetadata = struct('Batch',[3;1]);", "Y = f.transform([7 13;4 1],Metadata=testMetadata);", "t.verifyEqual(Y,[1 1;2 -1]);", "Metadata=struct('Batch',2)),'patworks:preprocessing:UnseenGroup');",
+                            "t.verifyError(@() f.transform([8 8]),'patworks:preprocessing:MissingGroupLabels');"),
+            "column": "Batch", "X": [[1, 3], [3, 1], [5, 11], [7, 13]], "groups": [1, 1, 3, 3], "new": [[7, 13], [4, 1]], "newGroups": [3, 1], "expected": [[1, 1], [2, -1]],
+            "unseen": {"X": [[8, 8]], "groups": [2], "identifier": "patworks:preprocessing:UnseenGroup"}, "missing": labels,
+        },
+        "unseen": {
+            "source": c.pin("unseenGroupCanUseAnExplicitCalibrationCentroid", 'GroupCenter(UnseenGroup="centroid").fit([1 3;3 1;10 10], ...', "Metadata=struct('GroupLabels',[1;1;3]));", "t.verifyEqual(f.transform([8 9],Metadata=struct('GroupLabels',2)),[2 3]);"),
+            "X": [[1, 3], [3, 1], [10, 10]], "groups": [1, 1, 3], "new": [[8, 9]], "newGroups": [2], "expected": [[2, 3]],
+        },
+        "centroid": {
+            "source": c.pin("centroidWeightsClassesAndPoolsWithinClassVariation", "X = [1 3;3 1;9 5;12 5;15 5];", '["a";"a";"b";"b";"b"]', 'GroupCenter(Mode="centroid",PooledScale=true)', "expectedScale = sqrt([20 2]/3);", "t.verifyEqual(f.Centroid,[7 3.5]);",
+                            "t.verifyEqual(f.Scale,expectedScale,AbsTol=1e-13);", "t.verifyEqual(f.transform([8 2]),[1 -1.5]./expectedScale,AbsTol=1e-12);"),
+            "X": [[1, 3], [3, 1], [9, 5], [12, 5], [15, 5]], "groups": ["a", "a", "b", "b", "b"], "centroid": [7, 3.5], "scaleSquared": [20 / 3, 2 / 3], "new": [[8, 2]], "expectedTimesScale": [[1, -1.5]], "scaleTolerance": 1e-13, "tolerance": 1e-12,
+        },
+        "crossValidation": {
+            "source": c.pin("crossValidationSlicesGroupMetadataInTrainAndPrediction", 'instruments = ["A";"B";"A";"B";"A";"B";"A";"B"];', "X = [(1:8)',mod((1:8)',3)+2];", "patworks.regression.PLS(NumComponents=1,Scale=false)});", "FoldIDs=[1;1;1;1;2;2;2;2]",
+                            "Steps{1}.GroupMeans,[mean(X([5 7],:));mean(X([6 8],:))]);", "Steps{1}.GroupMeans,[mean(X([1 3],:));mean(X([2 4],:))]);", "t.verifyTrue(all(isfinite(r.OutOfFoldPredictions)));"),
+            "column": "Instrument", "X": [[k, k % 3 + 2] for k in range(1, 9)], "groups": list("ABABABAB"), "folds": [1, 1, 1, 1, 2, 2, 2, 2],
+            "meansOf": [[[5, 7], [6, 8]], [[1, 3], [2, 4]]],
+        },
+        "refusals": {
+            "source": {"file": "+patworks/+preprocessing/GroupCenter.m", "note": "InvalidMetadataField: a MetadataField that names no field"},
+            "invalidField": "patworks:preprocessing:InvalidMetadataField",
+        },
+    }
+
+
 def main() -> None:
     root = pathlib.Path(sys.argv[1])
     commit = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
@@ -165,6 +198,7 @@ def main() -> None:
         "note": "Transcribed from the MATLAB tests named in each case's source.",
         "lss": lss_cases(root),
         "metadata": metadata_cases(root),
+        "groups": group_cases(root),
     }
     target = pathlib.Path(__file__).resolve().parents[1] / "crates/patworks-core/tests/fixtures/columns_patworks.json"
     target.write_text(json.dumps(out, indent=1) + "\n")

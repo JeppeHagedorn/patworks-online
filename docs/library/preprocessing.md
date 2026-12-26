@@ -834,17 +834,19 @@ for (const alpha of [0.1, 0.02, 0.005]) await measure(`alpha ${alpha}`, await pw
 - Stage: preprocess
 - Purpose: Subtracts from each spectrum the mean spectrum of its own batch, day or instrument.
 - Use it when: Batches differ by a constant shape that has nothing to do with the response.
-- Not when: The batches differ in the response itself; the step then removes what you want to predict. A new batch has no mean yet: such rows are refused, or centred by the mean of the batch means.
+- Not when: The batches differ in the response itself; the step then removes what you want to predict. A new batch has no mean yet: such rows are refused, or centred by the mean of the batch means. With whole batches left out in cross-validation, and one mean for each instrument, name the column of the instruments in groupField.
 - Also called: batch effect, lot, day, instrument difference, drift, centring
 - Needs: batches, response
+- Script name: groupCenterStep
 - Compare with: GLSW, EPO, MeanCenter
-- Evidence: scalers_reference.json#groupCenter[GroupCenter within pooled=False unseen=centroid]; prep_patworks.json#pipelines[GroupCenter in a Pipeline: fold-local group means]
+- Evidence: scalers_reference.json#groupCenter[GroupCenter within pooled=False unseen=centroid]; prep_patworks.json#pipelines[GroupCenter in a Pipeline: fold-local group means]; columns_patworks.json#groups.within; columns_reference.json#groups.cases
 
-| Option | What it does | Unit | Start with |
-| --- | --- | --- | --- |
-| mode | "within": the mean of the row's own group. "centroid": one mean for all, each group with equal weight | | "within" |
-| pooledScale | Also divides by the standard deviation within groups | | false |
-| unseenGroup | What to do with a group the calibration has not seen: refuse, or use the mean of the group means | | "centroid" to predict new batches |
+| Option | What it does | Unit | Default | Start with |
+| --- | --- | --- | --- | --- |
+| mode | "within": the mean of the row's own group. "centroid": one mean for all, each group with equal weight | | | "within" |
+| pooledScale | Also divides by the standard deviation within groups | | | false |
+| unseenGroup | What to do with a group the calibration has not seen: refuse, or use the mean of the group means | | | "centroid" to predict new batches |
+| groupField | Column about the samples that says the groups, in place of the batches of the data | | none | the batches |
 
 <!-- expect: leaving whole batches out: RMSECV \d+\.\d{4} without, \d+\.\d{4} with|all samples are of one batch, \S.*: no other is there to leave out -->
 ```js

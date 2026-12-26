@@ -441,7 +441,8 @@ const onlyRounding = (row) => row.errorSD < 1e-9 * row.meanAbsError;
  *     or leaves whole batches out; one of other rows (inside another, as
  *     nestedValidate asks for) must not split batches that are kept whole;
  *   - with batches kept whole, a function that has a `groups` or `groupField`
- *     of its own, because it draws or shuffles samples, is given the batches.
+ *     of its own, because it draws or shuffles samples, is given the batches
+ *     (groupCenterStep() draws none: without groupField it reads the batches).
  *     Without them only where the engine refuses them for this study, or
  *     where so few batches are shuffled that no low p can come out; then the
  *     example must print that it took samples "one by one". A permutation
@@ -495,7 +496,7 @@ async function callFaults(entry, given, done) {
       }
       if (name !== "permutationTest") continue;
     }
-    if (!(name === "permutationTest" ? inBatches : whole) || name.startsWith("datasets.")) continue;
+    if (!(name === "permutationTest" ? inBatches : whole) || name.startsWith("datasets.") || name === "groupCenterStep") continue;
     const key = (await optionsOf(entry, given, name)).find((option) => option === "groups" || option === "groupField");
     if (!key) continue;
     const value = options[key];

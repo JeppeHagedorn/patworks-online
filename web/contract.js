@@ -24,8 +24,9 @@
  *   item        how the engine's chain holds it: "plain", "selector",
  *               "filter", "smoother", "prep", "pca", "composite" (a
  *               ColumnTransformer or FeatureUnion: branches of steps),
- *               "later" for a step of a later family, which patworks.js
- *               fits between the engine's chains (families.js), or
+ *               "later" for a step of a later family (and a GroupCenter with
+ *               a groupField), which patworks.js fits between the engine's
+ *               chains (families.js), or
  *               "augmenter" for an augmenter of pw.augmentation, which no
  *               chain holds
  *   module      "start", "extra" or "more": where its fitting code is
@@ -62,6 +63,8 @@ const acrossRows = (s) => s.dimension === 1;
 const tuned = (s) => ((is(s.lambda, "gcv") || is(s.lambda, "cv")) && is(s.lambdaScope, "calibration") ? "x" : "none");
 const group = (at) => [{ field: "group", at }];
 const byGroupField = (s) => (given(s.groupField) && s.groupField !== "" ? group("fit") : []);
+/** The column that a GroupCenter reads instead of the dataset's groups; undefined or null for none. */
+const centredBy = (s) => s.groupField ?? s.metadataField;
 
 const rowwise = {};
 const learned = { learns: "x" };
@@ -152,7 +155,8 @@ export const STEPS = {
     rows: (s) => (is(s.mode, "grouped") && !given(s.xExternal) ? group("fit") : []),
     nuisance: ["xExternal", "xReference"],
   },
-  GroupCenter: { item: "prep", module: "extra", learns: "x", rows: (s) => group(is(s.mode, "centroid") ? "fit" : "fit+predict") },
+  // With a column of its own (groupField) it is fitted as the steps of the later families are, which see the columns about the samples.
+  GroupCenter: { item: (s) => (given(centredBy(s)) ? "later" : "prep"), module: "extra", learns: "x", rows: (s) => (given(centredBy(s)) ? [] : group(is(s.mode, "centroid") ? "fit" : "fit+predict")), columns: (s) => (given(centredBy(s)) ? [centredBy(s)] : []) },
   FittedImputer: { item: "prep", module: "extra", learns: "x", missing: "accepts" },
   // The VIP of a fitted PLS, its variables fixed; SR computes its ratios on the rows it is fitted on.
   VIPSelector: { item: "prep", module: "extra", holdsFittedModel: true, output: "subset" },
@@ -203,7 +207,7 @@ export function stepName(op) {
   return name && (!area || homes(name).includes(area)) ? name : null;
 }
 
-const OPTION_NAMES = new Map(["branches", "constituentSpectra", "dimension", "groupField", "lambda", "lambdaScope", "missingX", "mode", "paddingMode", "reference", "scaling", "xExternal", "xReference"].map((key) => [key.toLowerCase(), key]));
+const OPTION_NAMES = new Map(["branches", "constituentSpectra", "dimension", "groupField", "lambda", "lambdaScope", "metadataField", "metadataFields", "missingX", "mode", "paddingMode", "preserveFeatures", "reference", "sampleIDField", "scaling", "temperatureField", "xExternal", "xReference"].map((key) => [key.toLowerCase(), key]));
 
 /**
  * `step` with the table's name and option names, whatever spelling it has:
@@ -311,6 +315,8 @@ const isFeatures = (s) => s.output === "features";
 /** PCA and the composites (band features are a smoother). */
 const isCompound = (s) => s.item === "pca" || s.item === "composite";
 const shownName = (s) => (s.item === "pca" ? "pca()" : s.op === "ColumnTransformer" ? "columnTransformer()" : s.op === "FeatureUnion" ? "featureUnion()" : s.op);
+/** What makes a GroupCenter with a groupField one of the engine's steps, for the end of a refusal. */
+const asEngines = (s) => (s.op === "GroupCenter" ? " Without groupField it is one of the engine's steps, and reads the dataset's groups, which withGroups() makes of a column." : "");
 const onlyPlain = (s) => (isSmoother(s) ? s.op : s.as);
 const bare = (s) => s.as.replace(/^patworks\.(preprocessing|featureSelection)\./, "");
 
@@ -714,7 +720,7 @@ export const REFUSALS = {
     ...unsupported,
     reason: "family",
     applies: isLater,
-    message: (s, _, where) => `${where} runs its steps inside the engine, where ${s.as} is not: fit it first with fitSteps(), and give ${where} the spectra it transforms. A search that must refit it is gridSearch() over a pipeline.`,
+    message: (s, _, where) => `${where} runs its steps inside the engine, where ${s.as} is not: fit it first with fitSteps(), and give ${where} the spectra it transforms. A search that must refit it is gridSearch() over a pipeline.${asEngines(s)}`,
     upstream: false,
     opens: null,
   },
@@ -722,7 +728,7 @@ export const REFUSALS = {
     ...unsupported,
     reason: "family",
     applies: (s, _, branch) => isLater(s) && branch !== "",
-    message: (s) => `${s.as} does not run in a branch of columnTransformer() or featureUnion() yet: put it before or after that step.`,
+    message: (s) => `${s.as} does not run in a branch of columnTransformer() or featureUnion() yet: put it before or after that step.${asEngines(s)}`,
     upstream: false,
     opens: null,
   },

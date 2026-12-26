@@ -29,6 +29,9 @@ Cases of a function of one's own (MetadataFunctionTransformer), on the same
 spectra with a gain, an optical path and one of two cells per row:
   corrected  (spectrum - blank of its cell) / path
   bands      the ratios of three band means to a fourth, which no path changes
+Cases of GroupCenter with a column of its own: the spectra of four instruments,
+the fourth seen in new rows only, centred by the mean of each instrument's
+training rows, or by the mean of those means.
 
 Writes crates/patworks-core/tests/fixtures/columns_reference.json, read by
 tools/check_columns.mjs.
@@ -187,14 +190,47 @@ def metadata_cases():
     return out
 
 
+def group_cases():
+    C = scores(24, 0)
+    pure, y = spectra(C, np.full(24, 40.0), 2e-3), C[:, 0]
+    clean = spectra(scores(12, 0.4), np.full(12, 40.0), 2e-3)
+    offset = np.array([0.0 * W, 0.3 + 0.2 * W, 0.5 * np.exp(-(((W - 0.4) / 0.3) ** 2)), -0.2 + 0.3 * W**2])
+    of, new_of = np.arange(24) // 2 % 3, np.arange(12) % 3  # A, A, B, B, C, C, A, ...
+    X, new = pure + offset[of], clean + offset[new_of]
+    strange = clean[:4] + offset[3]
+    folds, out = np.tile(np.arange(4), 6), {"disturbed": 2e-3, "cases": []}
+
+    def centre(A, groups, mode, pooled):
+        means = {g: A[groups == g].mean(axis=0) for g in np.unique(groups)}
+        centroid = np.mean(list(means.values()), axis=0)
+        scale = np.ones(A.shape[1])
+        if pooled:
+            scale = np.sqrt(((A - np.array([means[g] for g in groups])) ** 2).sum(axis=0) / (len(A) - len(means)))
+        return lambda Z, gs: (Z - np.array([means.get(g, centroid) if mode == "within" else centroid for g in gs])) / scale, centroid, scale
+
+    for mode, pooled in [("within", False), ("within", True), ("centroid", True)]:
+        def fold(train, test):
+            f = centre(X[train], of[train], mode, pooled)[0]
+            return pls(f(X[train], of[train]), y[train], 3)(f(X[test], of[test]))
+
+        cv = crossvalidate(24, folds, fold)
+        f, centroid, scale = centre(X, of, mode, pooled)
+        model = pls(f(X, of), y, 3)
+        out["cases"].append({"mode": mode, "pooledScale": pooled, "crossValidated": cv.tolist(), "rmsecv": rmse(cv, y), "predicted": model(f(new, new_of)).tolist(),
+                             "ofAFourth": model(f(strange, np.full(4, 9))).tolist(), "centroid": centroid.tolist(), "scale": scale.tolist()})
+    out["uncorrected"] = rmse(crossvalidate(24, folds, lambda train, test: pls(X[train], y[train], 3)(X[test])), y)
+    return out
+
+
 def main() -> None:
-    out = {"note": "Independent NumPy calculation; tools/make_columns_reference.py", "lss": lss_cases(), "metadata": metadata_cases()}
+    out = {"note": "Independent NumPy calculation; tools/make_columns_reference.py", "lss": lss_cases(), "metadata": metadata_cases(), "groups": group_cases()}
     target = ROOT / "crates/patworks-core/tests/fixtures/columns_reference.json"
     target.write_text(json.dumps(out, indent=1) + "\n")
     for c in out["lss"]["cases"]:
         print(c["name"], c["rmsecv"], c["rmsep"])
     print("uncorrected", out["lss"]["uncorrected"], "own", out["lss"]["own"]["rmsecv"], out["lss"]["own"]["uncorrected"])
     print({c["name"]: c["rmsecv"] for c in out["metadata"]["cases"]}, out["metadata"]["uncorrected"])
+    print([c["rmsecv"] for c in out["groups"]["cases"]], out["groups"]["uncorrected"])
 
 
 if __name__ == "__main__":
