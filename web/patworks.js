@@ -3058,15 +3058,16 @@ function applySteps(handle, steps, dataset) {
 /**
  * Refuse rows with NaN or infinite values, naming them. With `missing`, NaN in
  * the spectra stands for a missing value (PATworks' missingMatrix), which an
- * imputer or the model ("em") fills. `advice` ends the refusal of NaN. Returns
- * whether it passed such a NaN.
+ * imputer or the model ("em") fills. `response`: the references too, or whether
+ * each row has its own. `advice` ends the refusal of NaN. Returns whether it
+ * passed such a NaN.
  */
 function requireFinite(dataset, { response = false, missing = false, advice = "" } = {}) {
   const { X, rows, cols } = dataset;
   const bad = [];
   let gapped = false;
   for (let i = 0; i < rows; i++) {
-    let finite = !response || Number.isFinite(dataset.y[i]);
+    let finite = !response || (response === true ? Number.isFinite(dataset.y[i]) : response[i]);
     // Called for every fold: a test chosen beforehand and called per value costs twice as much.
     for (let j = i * cols; finite && j < (i + 1) * cols; j++) if (!Number.isFinite(X[j])) finite = gapped = missing && Number.isNaN(X[j]);
     if (!finite) bad.push(dataset.ids[i]);
@@ -3104,7 +3105,10 @@ class Predictions {
 }
 
 /** Several responses predicted together: the class of their predictions, and how evaluate() scores them. */
-const severalPart = laterPart("The functions for several responses", () => import("./responses.js"), () => ({ ClassifierPipeline, Dataset, FittedPipeline, MODELS, PatworksError, Predictions, checkAxis, checkComponents, checkDataset, checkInput, checkModelData, core, crossValidateOptions, cvCode, cvScorer, declared, emLog, emStages, engineCall, errorOption, estimatorRows, evaluate, exportsWaiting, extraPart, filterWarnings, fitPreprocessing, foldDesign, frozenCopy, gappedModels, groupSpellingWarnings, heldOutRows, imputationOf, keepsGaps, laterFiles, leakWarnings, METRIC_NAMES, missingFitOptions, modelError, modelsCall, modelWithGaps, NO_CURVE, onceHere, oneBeside, onlyOptions, pipeline, planOf, pooledRMSE, predictedValues, recordCalibrationDigest, refitFailure, refitFolds, resolvePlan, responsePositions, rowBlock, rowsApart, scoredCV, scoreResponse, setLayout, SPLIT_KEYS, splitDesign, splitError, splitOnly, unstable, viaCopies, withGaps, workflowFolds, xengine }));
+const severalPart = laterPart("The functions for several responses", () => import("./responses.js"), () => ({ ClassifierPipeline, Dataset, FittedPipeline, MODELS, PatworksError, Predictions, checkAxis, checkComponents, checkDataset, checkInput, checkModelData, core, crossValidateOptions, cvCode, cvScorer, declared, emLog, emStages, engineCall, errorOption, estimatorRows, evaluate, exportsWaiting, extraPart, filterWarnings, fitPreprocessing, foldDesign, frozenCopy, gappedModels, groupSpellingWarnings, heldOut, heldOutRows, imputationOf, keepsGaps, laterFiles, leakWarnings, METRIC_NAMES, missingFitOptions, modelError, modelsCall, modelWithGaps, NO_CURVE, onceHere, oneBeside, onlyOptions, pipeline, planOf, pooledRMSE, predictedValues, recordCalibrationDigest, refitFailure, refitFolds, resolvePlan, responsePositions, rowBlock, rowsApart, scoredCV, scoreResponse, setLayout, SPLIT_KEYS, splitDesign, splitError, splitOnly, unstable, viaCopies, withGaps, workflowFolds, xengine }));
+
+/** Predictions of the rows `ids` of `dataset` by a model that was fitted without them: of its response, or of its several (whose part is then here). */
+const heldOut = (ids, values, dataset) => (dataset.responseNames.length > 1 ? severalPart.now.predictionsOf(ids, values, dataset) : new Predictions(ids, values, dataset.responseName, dataset.responseUnit));
 
 /** The predictions of the responses of `source`, a fitted model. */
 const predictionsOf = (ids, values, source, warnings) => (source.responseNames ? severalPart.now.predictionsOf(ids, values, source, warnings) : new Predictions(ids, values, source.responseName, source.responseUnit, warnings));
@@ -4145,10 +4149,11 @@ const rethrow = (error) => {
 /** The code of a failing fold: that a fit or a prediction failed says no more than that the cross-validation did. */
 const cvCode = (code) => (code === "FIT_FAILED" || code === "PREDICT_FAILED" ? "CV_FAILED" : code);
 
-/** The out-of-fold predictions of a regression `template` for every row, refitted on every fold of `foldIds` (refitFolds). */
+/** The out-of-fold predictions of a regression `template` for every row (of several responses a row of them), refitted on every fold of `foldIds` (refitFolds). */
 async function outOfFold(template, dataset, foldIds, onError, em) {
-  const values = new Float64Array(dataset.rows).fill(NaN);
-  await refitFolds(template, dataset, foldDesign(foldIds), (p, rows) => rows.forEach((row, j) => (values[row] = p.values[j])), onError, null, em);
+  const q = dataset.responseNames.length;
+  const values = new Float64Array(dataset.rows * q).fill(NaN);
+  await refitFolds(template, dataset, foldDesign(foldIds), (p, rows) => p.values.forEach((v, j) => (values[rows[Math.floor(j / q)] * q + (j % q)] = v)), onError, null, em);
   return values;
 }
 
@@ -9703,7 +9708,10 @@ const GRID_SEARCH_OPTIONS = [...SPLIT_KEYS, "scoring", "direction", "aggregation
  * crossValidate evaluates it (the gaps filled from each training fold
  * alone); any other candidate fails with NON_FINITE
  * (MATLAB:validators:mustBeFinite), recorded or thrown as errorAction says.
- * Infinite spectra and missing reference values are refused up front.
+ * Several responses are scored together, as crossValidate scores them; rows
+ * without a reference value need pls({ missingY: "omit" }), and other
+ * candidates fail there. Infinite spectra, and missing references that no
+ * candidate leaves out, are refused.
  * More than MAX_GRID_CANDIDATES candidates are refused (GRID_TOO_LARGE).
  * bestScore is optimistic, since it was used to choose: validate the whole
  * search with nestedValidate.
@@ -9733,12 +9741,11 @@ function chainPredictionsOf(steps, last, dataset, plan, y) {
   }
 }
 
-/** Whether a search's spectra have gaps (NaN); infinite spectra and missing references are refused. */
-function searchInput(dataset) {
-  const gapped = dataset.X.some(Number.isNaN);
-  if (gapped) requireFinite(dataset, { response: true, missing: true });
-  else requireFinite(dataset, { response: true });
-  return gapped;
+/** Whether a search's spectra have gaps (NaN); infinite spectra and missing references (requireFinite's `response`) are refused. */
+function searchInput(dataset, response = true) {
+  const missing = dataset.X.some(Number.isNaN);
+  requireFinite(dataset, { response, missing });
+  return missing;
 }
 
 /** The failure of a candidate that cannot fit spectra with gaps (PATworks' internal.matrix); `plan` is the candidate's. */
@@ -9779,7 +9786,12 @@ function searchGrid(route, args) {
     checkAllowNonconvergedEM(o.allowNonconvergedEM);
     const onProgress = callback(o.onProgress, "onProgress");
     const scoring = searchScoring("gridSearch", o);
-    const gapped = searchInput(dataset);
+    // Several responses, or rows without a reference, which only a pls() with missingY: "omit" leaves out: scored in responses.js.
+    const { responseNames: responses, Y } = dataset;
+    const known = dataset.hasReference();
+    const missingResponses = Y.some(Number.isNaN) && !Y.some((v) => Math.abs(v) === Infinity);
+    const apart = responses.length > 1 || missingResponses ? await severalPart.get() : null;
+    const gapped = searchInput(dataset, missingResponses ? false : known);
     const plan = workflowFolds(dataset, o);
     const weights = rowWeights(o.weights, dataset.rows);
     const total = grid.length;
@@ -9799,11 +9811,13 @@ function searchGrid(route, args) {
     for (let k = 0; k < total; k++) {
       try {
         const template = await factory(plainCopy(grid[k]));
-        const how = resolvePlan(isPipelineTemplate(template) ? template : null, "gridSearch", { k, got: describeWorkflow(template) });
+        const how = resolvePlan(isPipelineTemplate(template) ? template : null, "gridSearch", { k, got: describeWorkflow(template), responses, missingResponses });
         const pre = template.steps?.slice(0, -1) ?? [];
         if (pre.length) resolveSteps(pre);
+        if (responses.length > 1 && !how.several) checkInput(how, dataset, { response: true }); // (a model of pure spectra learns none of them, but its score needs one)
         // predictorMatrix: gaps only for a candidate that fits with missing values.
         if (gapped && !how.missing) throw missingPredictors(dataset, route === "gridSearch" ? how : planOf(pre, route));
+        if (missingResponses && !how.omits) searchInput(dataset, known);
         // Plain steps share their work between the candidates; a chain with
         // steps refitted in every fold runs alone, and so does a template
         // the engine's loops do not take (another model, an orthogonal
@@ -9815,13 +9829,14 @@ function searchGrid(route, args) {
         outcomes[k].error = asPatworksError(error, "FACTORY_FAILED");
       }
     }
+    if (missingResponses && !refitted.length) searchInput(dataset, known);
     // Candidates that begin with the same row-wise steps follow each other: those steps then run once for all of them.
     for (const list of [chained, refitted]) {
       const keys = new Map(list.map((k) => [k, templates[k].steps ? leadKey(templates[k].steps.slice(0, -1)) : ""]));
       const order = [...new Set(keys.values())];
       list.sort((a, b) => order.indexOf(keys.get(a)) - order.indexOf(keys.get(b)) || a - b);
     }
-    const warnings = leakWarnings(dataset, plan, templates);
+    const warnings = [...leakWarnings(dataset, plan, templates), ...(apart?.mixedSearch(dataset, o) ?? [])];
     let numCrossValidations = 0;
     if (built.length) {
       let run;
@@ -9853,16 +9868,19 @@ function searchGrid(route, args) {
       numCrossValidations++;
       await report(onProgress, { stage: "cross-validation", done: total - chained.length - refitted.length + j + 1, total });
     }
+    const shared = apart?.sharedFits(refitted.map((k) => templates[k]), dataset, plan);
     for (const [j, k] of refitted.entries()) {
+      let fits = 1;
       try {
         const em = emLog(plan.numFolds);
-        const predictions = await outOfFold(templates[k], dataset, plan.foldIds, refitFailure(dataset, plan), em);
-        if (!o.allowNonconvergedEM) em.requireConvergence();
-        Object.assign(outcomes[k], { predictions, em });
+        const held = shared ? await shared(templates[k]) : { em, predictions: await outOfFold(templates[k], dataset, plan.foldIds, refitFailure(dataset, plan), em) };
+        fits = held.fits ?? 1;
+        if (!o.allowNonconvergedEM) held.em.requireConvergence();
+        Object.assign(outcomes[k], held);
       } catch (error) {
         outcomes[k].error = asPatworksError(error, "CV_FAILED");
       }
-      numCrossValidations += 1;
+      numCrossValidations += fits;
       await report(onProgress, { stage: "cross-validation", done: total - refitted.length + j + 1, total });
     }
     outcomes.forEach(({ em }, k) => em && warnings.push(...em.warnings.map((text) => `Candidate ${k}: ${text}`)));
@@ -9874,7 +9892,7 @@ function searchGrid(route, args) {
       let s = null;
       if (outcome.predictions) {
         try {
-          s = await cvScores(scoring, dataset.y, outcome.predictions, plan.foldIds, weights);
+          s = await (apart ? apart.searchScores(templates[k], dataset, scoring, outcome.predictions, plan.foldIds, weights) : cvScores(scoring, dataset.y, outcome.predictions, plan.foldIds, weights));
           if (!Number.isFinite(s.score)) throw workflowError("patworks:modelSelection:InvalidScore", "Candidate selection score is undefined or nonfinite and cannot be ranked.");
           scores[k] = s.score;
         } catch (error) {
@@ -9919,11 +9937,12 @@ function searchGrid(route, args) {
       bestParameters: parameters[best],
       bestScore: bestRow.score,
       bestCV: {
-        predictions: new Predictions(dataset.ids.slice(), Float64Array.from(outcomes[best].predictions), dataset.responseName, dataset.responseUnit),
+        predictions: heldOut(dataset.ids.slice(), Float64Array.from(outcomes[best].predictions), dataset),
         score: bestRow.score,
         pooledScore: bestRow.pooledScore,
         meanScore: bestRow.meanScore,
         foldScores: bestRow.foldScores,
+        ...apart?.unscored(dataset),
         ...(outcomes[best].em ?? emLog(plan.numFolds)).fields(),
       },
       bestEstimator,
@@ -10888,6 +10907,7 @@ const PLS_PATH_OPTIONS = [...SPLIT_KEYS, "scoring", "scoreTolerance", "direction
  * foldScores, rank, status, error), bestIndex, bestCandidate,
  * bestNumComponents, bestScore, bestCV, bestEstimator, optimalIndex,
  * optimalNumComponents, optimalScore, atUpperComponentLimit, and the split.
+ * Several responses are predicted and scored together.
  */
 export function plsPathSearch(...args) {
   const run = async (candidates, components, dataset, options = {}) => {

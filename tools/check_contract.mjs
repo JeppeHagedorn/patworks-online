@@ -644,17 +644,17 @@ for (const [kind, f] of Object.entries(FAILING)) {
 for (const [name, run] of Object.entries(DOUBLE)) put("two reasons", name, "answer", await cell(run));
 const otherwise = [];
 const together = [];
-/** The routes that take a model which learns several: how the folds of a cross-validation go. */
-const LEARN_SEVERAL = { fit: null, cv: foldIds, splits: Array.from(kfold.foldIds) };
+/** The routes that take a model which learns several: how the folds of a cross-validation go, and its predictions in what the route gives. */
+const LEARN_SEVERAL = { fit: [null, ([predicted]) => predicted], cv: [foldIds, ({ predicted }) => predicted], splits: [Array.from(kfold.foldIds), ([predicted]) => predicted], grid: [foldIds, ([, predicted]) => predicted] };
 /** One cell on the dataset of two responses. What runs there and learns none gives what it gives with one; what learns them predicts both, a cross-validation as the refit of every fold by hand. */
 const withSeveral = async (section, row, column, route, make) => {
   const c = put(section, row, column, await cell(() => ROUTES[route](make, several)));
   if (!c.ok) return;
   if (route in LEARN_SEVERAL && contract.planOf(make(), "fit", { responses: several.responseNames }).several) {
     together.push(`${row}, ${column}`);
-    const predicted = c.value.predicted ?? c.value[0];
+    const [folds, predictedOf] = LEARN_SEVERAL[route];
+    const predicted = predictedOf(c.value);
     if (predicted.length !== 2 * n || !predicted.every(Number.isFinite)) otherwise.push(`${row}, ${column}: ${predicted.length} predictions of ${n} rows`);
-    const folds = LEARN_SEVERAL[route];
     const verdict = folds ? agreement({ ok: true, value: { predicted } }, await cell(() => byHand(make, several, folds))) : "bits";
     if (verdict !== "bits") otherwise.push(`${row}, ${column}: ${verdict}`);
   } else if (c.token !== (await cell(() => ROUTES[route](make, full))).token) otherwise.push(`${row}, ${column}`);

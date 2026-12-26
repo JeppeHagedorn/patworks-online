@@ -13,5 +13,8 @@
  "missingY omit": ["PLS"],
  "samples without a reference value": ["PLS"],
  "cross-validation several responses": ["crossValidate"],
- "rmsecv of each response": ["crossValidate"]
+ "rmsecv of each response": ["crossValidate"],
+ "grid search several responses": ["gridSearch"],
+ "tune with missing reference values": ["gridSearch"],
+ "compare preprocessing several responses": ["plsPathSearch"]
 }

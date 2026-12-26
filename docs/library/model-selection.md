@@ -31,7 +31,7 @@
 - Title: Compare preprocessings over components
 - Stage: compare
 - Purpose: Scores several recipes at every component count on the same folds.
-- Use it when: You hesitate between a few preprocessings. Take a few with a physical reason, and one without any: SNV or MSC for scatter, a derivative for a baseline or bands that overlap. All meet the same folds. Look at the whole curve: where two are nearly as good, take the simpler, and the fewest components at which the curve is flat. The van der Voet rule on the page takes few components; in a script scoreTolerance does, in the units of the reference values.
+- Use it when: You hesitate between a few preprocessings. Take a few with a physical reason, and one without any: SNV or MSC for scatter, a derivative for a baseline or bands that overlap. All meet the same folds. Look at the whole curve: where two are nearly as good, take the simpler, and the fewest components at which the curve is flat. Several responses count by their mean. The van der Voet rule on the page takes few components; in a script scoreTolerance does, in the units of the reference values.
 - Not when: You need the error of new samples. The lowest of many RMSECV is too good, since the same samples chose it; nested validation judges the whole search. The best stands at the largest number of components: let the search go further first. Other settings, such as a window, vary too: grid search. A recipe holds wavelengths chosen with all samples: choose them again in every fold.
 - Also called: which preprocessing, best, grid search, optimise, optimize, how many components, number of components, number of factors, latent variables, lv
 - Needs: response
@@ -57,9 +57,9 @@
 - Title: Grid search
 - Stage: compare
 - Purpose: Scores every combination of settings by cross-validation.
-- Use it when: Several settings depend on each other, such as the window of a derivative, its order and the number of components, and you can name a few values of each. Every combination is judged on the same folds, and the best is fitted on all samples. Begin with wide steps, then look closer around the best. If the best value stands at the end of its list, make the list longer. The page compares ten fixed recipes; your own values need a script.
+- Use it when: Several settings depend on each other, such as the window of a derivative, its order and the number of components, and you can name a few values of each. Every combination is judged on the same folds, and the best is fitted on all samples. Begin with wide steps, then look closer around the best. If the best value stands at the end of its list, make the list longer. The page compares ten fixed recipes; your own values need a script. Several responses count by their mean.
 - Not when: You need the error of new samples: the lowest of many is too good, and the more combinations, the more so. Nested validation judges the search as a whole. Only the number of components varies: comparing over components does all of them in one fit. There are more than 1000 combinations: it refuses; draw random settings instead. The model is a classifier: take the search for PLS-DA.
-- Also called: optimise, optimize, tune, hyperparameter, settings, best window
+- Also called: optimise, optimize, tune, hyperparameter, settings, best window, missing reference values
 - Needs: response
 - On the page: check-grid
 - Compare with: plsPathSearch, randomSearch, parameterGrid, nestedValidate

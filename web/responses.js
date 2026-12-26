@@ -9,7 +9,7 @@
 // one response are in contract.js.
 
 /** The functions, made with what they take from patworks.js, which is the caller. */
-export function functions({ ClassifierPipeline, Dataset, FittedPipeline, MODELS, PatworksError, Predictions, checkAxis, checkComponents, checkDataset, checkInput, checkModelData, core, crossValidateOptions, cvCode, cvScorer, declared, emLog, emStages, engineCall, errorOption, estimatorRows, evaluate, exportsWaiting, extraPart, filterWarnings, fitPreprocessing, foldDesign, frozenCopy, gappedModels, groupSpellingWarnings, heldOutRows, imputationOf, keepsGaps, laterFiles, leakWarnings, METRIC_NAMES, missingFitOptions, modelError, modelsCall, modelWithGaps, NO_CURVE, onceHere, oneBeside, onlyOptions, pipeline, planOf, pooledRMSE, predictedValues, recordCalibrationDigest, refitFailure, refitFolds, resolvePlan, responsePositions, rowBlock, rowsApart, scoredCV, scoreResponse, setLayout, SPLIT_KEYS, splitDesign, splitError, splitOnly, unstable, viaCopies, withGaps, workflowFolds, xengine }) {
+export function functions({ ClassifierPipeline, Dataset, FittedPipeline, MODELS, PatworksError, Predictions, checkAxis, checkComponents, checkDataset, checkInput, checkModelData, core, crossValidateOptions, cvCode, cvScorer, declared, emLog, emStages, engineCall, errorOption, estimatorRows, evaluate, exportsWaiting, extraPart, filterWarnings, fitPreprocessing, foldDesign, frozenCopy, gappedModels, groupSpellingWarnings, heldOut, heldOutRows, imputationOf, keepsGaps, laterFiles, leakWarnings, METRIC_NAMES, missingFitOptions, modelError, modelsCall, modelWithGaps, NO_CURVE, onceHere, oneBeside, onlyOptions, pipeline, planOf, pooledRMSE, predictedValues, recordCalibrationDigest, refitFailure, refitFolds, resolvePlan, responsePositions, rowBlock, rowsApart, scoredCV, scoreResponse, setLayout, SPLIT_KEYS, splitDesign, splitError, splitOnly, unstable, viaCopies, withGaps, workflowFolds, xengine }) {
   /** What predictions of several responses can do. (It inherits from Predictions, so that a copy of an argument keeps it.) */
   const severalPredictions = Object.create(Predictions.prototype, {
     response: {
@@ -292,11 +292,10 @@ export function functions({ ClassifierPipeline, Dataset, FittedPipeline, MODELS,
       const scores = responseNames.map((_, j) => scoreResponse(...[truth, predicted].map((list) => Float64Array.from(list, (row) => row[j])), weights));
       return Object.fromEntries(Object.keys(scores[0]).map((key) => [key, mean(scores.map((score) => score[key]))]));
     };
-    const unscoredIds = ids.filter((_, i) => !known.has(i));
     return {
       scored: (at) => at.filter((i) => known.has(i)),
-      unscored: unscoredIds.length ? { unscoredIds } : {},
-      scorer: { ...(q > 1 ? { pick: (matrix, at) => Array.from(at, (i) => matrix.slice(i * q, (i + 1) * q)), value } : {}), omits: unscoredIds.length > 0 },
+      unscored: unscored(dataset),
+      scorer: { ...(q > 1 ? { pick: (matrix, at) => Array.from(at, (i) => matrix.slice(i * q, (i + 1) * q)), value } : {}), omits: known.size < ids.length },
     };
   }
 
@@ -306,9 +305,6 @@ export function functions({ ClassifierPipeline, Dataset, FittedPipeline, MODELS,
     return Float64Array.from({ length: q }, (_, j) => rmse(...pair.map((matrix) => column(matrix, q, j)), weights && Float64Array.from(at, (i) => weights[i])));
   };
   const weightedRMSE = (...given) => scoreResponse(...given).rmse;
-
-  /** Predictions of the rows `ids`, of the class that those of `dataset` have. */
-  const heldOut = (ids, values, dataset) => (dataset.responseNames.length > 1 ? predictionsOf(ids, values, dataset) : new Predictions(ids, values, dataset.responseName, dataset.responseUnit));
 
   /** The warning that the RMSE of these responses adds up different units; `curve`: it chooses the number of components too. */
   const mixedUnits = ({ responseUnits }, { scoring }, curve) =>
@@ -335,7 +331,7 @@ export function functions({ ClassifierPipeline, Dataset, FittedPipeline, MODELS,
         checkDataset(dataset, "crossValidate()");
         const o = crossValidateOptions(options);
         if (o.splits !== undefined) return crossValidateSplits(template, dataset, o, (...partition) => crossValidate(template, ...partition));
-        const { ids, rows, Y, responseNames: names } = dataset;
+        const { ids, Y, responseNames: names } = dataset;
         const q = names.length;
         const plan = resolvePlan(template, "crossValidate", { responses: names, missingResponses: Y.some(Number.isNaN) });
         const { scored, unscored, scorer: how } = scoringOf(template, dataset);
@@ -346,12 +342,9 @@ export function functions({ ClassifierPipeline, Dataset, FittedPipeline, MODELS,
         if (scorer) scorer.folds = held;
 
         const last = template.steps[template.steps.length - 1];
-        const imputes = last.missingX === "em"; // (then each number of components has gaps filled for it alone, and no curve)
-        const path = Array.from({ length: imputes ? 1 : last.components }, () => new Float64Array(rows * q));
+        const imputes = last.missingX === "em"; // (no curve then)
         const em = emLog(design.numFolds);
-        const put = ({ values }, at) => (imputes ? [values] : values).forEach((v, a) => at.forEach((row, i) => path[a].set(v.subarray(i * q, (i + 1) * q), row * q)));
-        await refitFolds(imputes ? template : withPaths(template), dataset, foldDesign(design.foldIds), put, refitFailure(dataset, design), null, em);
-
+        const path = await heldOutPath(template, dataset, design, em);
         const known = scored([...ids.keys()]);
         const weights = scorer?.weights;
         const cross = path.map((v) => (weights ? ofResponses(weightedRMSE, Y, q, v, weights, held.flat()) : ofResponses(pooledRMSE, Y, q, v, null, known)));
@@ -394,6 +387,18 @@ export function functions({ ClassifierPipeline, Dataset, FittedPipeline, MODELS,
       args,
     );
 
+  /** The held-out predictions of every row with 1, 2, ... components, every fold of `design` fitted once; with missingX: "em", which fills the gaps for each number anew, those with the template's own number alone. */
+  async function heldOutPath(template, dataset, design, em) {
+    const { rows, responseNames: names } = dataset;
+    const q = names.length;
+    const { components, missingX } = template.steps[template.steps.length - 1];
+    const imputes = missingX === "em";
+    const path = Array.from({ length: imputes ? 1 : components }, () => new Float64Array(rows * q));
+    const put = ({ values }, at) => (imputes ? [values] : values).forEach((v, a) => at.forEach((row, i) => path[a].set(v.subarray(i * q, (i + 1) * q), row * q)));
+    await refitFolds(imputes ? template : withPaths(template), dataset, foldDesign(design.foldIds), put, refitFailure(dataset, design), null, em);
+    return path;
+  }
+
   /** `template` with fitted pipelines whose predict() gives the predictions with every number of components, for refitFolds. */
   const withPaths = (template) =>
     Object.create(template, {
@@ -405,6 +410,66 @@ export function functions({ ClassifierPipeline, Dataset, FittedPipeline, MODELS,
       },
       withSteps: { value: (steps) => withPaths(pipeline(...steps)) },
     });
+
+  // ---- searches: gridSearch and what goes through it, permutationTest
+
+  /**
+   * The held-out predictions of a search's `templates`, one after the other:
+   * { predictions, em, fits: cross-validations run }. Those alike but for the
+   * number of components of their pls() share one fit per fold, with the largest
+   * (PATworks' crossValidateCandidates); where that one fails, each is fitted by
+   * itself. With missingX: "em" none are alike.
+   */
+  function sharedFits(templates, dataset, plan) {
+    const alike = new Map();
+    const lastOf = ({ steps }) => steps[steps.length - 1];
+    const keyOf = (template) => (lastOf(template).missingX === "em" ? template : JSON.stringify([...template.steps.slice(0, -1), { ...lastOf(template), components: 0 }]));
+    for (const template of templates) {
+      const group = alike.get(keyOf(template)) ?? { most: 0, path: null };
+      group.most = Math.max(group.most, lastOf(template).components);
+      alike.set(keyOf(template), group);
+    }
+    const run = async (template) => {
+      const em = emLog(plan.numFolds);
+      return { path: await heldOutPath(template, dataset, plan, em), em };
+    };
+    return async (template) => {
+      const group = alike.get(keyOf(template));
+      const { components } = lastOf(template);
+      let fits = 0;
+      if (!group.path && components < group.most) {
+        try {
+          fits = 1;
+          Object.assign(group, await run(pipeline(...template.steps.slice(0, -1), Object.freeze({ ...lastOf(template), components: group.most }))));
+        } catch {
+          group.most = 0; // (this one and those after it by themselves, which says what fails in which)
+        }
+      }
+      if (group.path) return { predictions: group.path[components - 1], em: group.em, fits };
+      const own = await run(template);
+      if (components === group.most) Object.assign(group, own);
+      return { predictions: own.path[own.path.length - 1], em: own.em, fits: fits + 1 };
+    };
+  }
+
+  /** cvScores() of the `predicted` rows of `dataset` as crossValidate scores them here (scoringOf), to the bit. */
+  async function searchScores(template, dataset, { metric, fn, aggregation }, predicted, foldIds, weights) {
+    const { scored, scorer: how } = scoringOf(template, dataset);
+    const { Y, ids, responseNames: names } = dataset;
+    const scorer = cvScorer(template, dataset, { scoring: fn ?? metric, aggregation, weights: weights ?? undefined }, true, how);
+    const { score, pooledScore, meanScore, foldScores } = await scorer.all(predicted, heldOutRows(foldIds).map(scored));
+    const pooled = metric === "rmse" && aggregation === "pooled" && !weights ? mean(ofResponses(pooledRMSE, Y, names.length, predicted, null, scored([...ids.keys()]))) : null;
+    return { score: pooled ?? score, pooledScore: pooled ?? pooledScore ?? NaN, meanScore, foldScores };
+  }
+
+  /** The ids of the rows without every reference, which are predicted and not scored, as a field; none when every row has them. */
+  const unscored = (dataset) => (lacking(dataset).length ? { unscoredIds: lacking(dataset) } : {});
+
+  /** The warning that a search which nobody told how to score ranks by a mean over different units. */
+  const mixedSearch = ({ responseUnits, responseNames }, { scoring }) =>
+    scoring === undefined && new Set(responseUnits.filter(Boolean)).size > 1
+      ? [`The score is the mean RMSE over responses in different units, so the one with the largest numbers decides which candidate is best. With { scoring: "r2" } each counts alike; data.response(${JSON.stringify(responseNames[0])}) searches for one alone.`]
+      : [];
 
   /**
    * crossValidate with `splits` (a makeSplits result or a list of { trainIndices,
@@ -497,5 +562,5 @@ export function functions({ ClassifierPipeline, Dataset, FittedPipeline, MODELS,
     };
   }
 
-  return { crossValidate, crossValidateSplits, evaluate: evaluateSeveral, fit, isFitted: (model) => model instanceof FittedSeveralPipeline, predictionsOf };
+  return { crossValidate, crossValidateSplits, evaluate: evaluateSeveral, fit, isFitted: (model) => model instanceof FittedSeveralPipeline, mixedSearch, predictionsOf, searchScores, sharedFits, unscored };
 }

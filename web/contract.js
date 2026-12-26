@@ -780,7 +780,7 @@ export const ROUTES = {
   "crossValidate(splits)": { refits: true, responses: "several", missing: true, refuse: ["fittedInRefit", ...FIT], where: "crossValidate()", loop: crossValidateLoop },
   gridSearch: {
     refits: true,
-    responses: SO_FAR,
+    responses: "several",
     missing: true,
     kinds: REGRESSORS,
     notTaken: { code: "INVALID_ESTIMATOR", id: null, opens: classSearch, message: (_, { k, got }) => `The factory must return a regression pipeline template (pw.pipeline(...) ending with ${REGRESSION_MODELS}) or pw.predictionEnsemble(...); for candidate ${k} it returned ${got}.` },

@@ -5754,6 +5754,21 @@ const lab = pw.datasets.withReferences(spectra, files["lab.csv"], { response: ["
   fold with such rows alone has none (NaN in `foldScores`), and the mean of the
   folds is that of the others. Each fold is fitted here, once for all numbers of
   components, with the algorithm asked for.
+- **Searches.** `gridSearch`, `randomSearch` and `plsPathSearch` rank candidates
+  by that score and refit the best on every row:
+
+  ```js
+  const search = await pw.plsPathSearch([[], [pw.snv()], [pw.msc()]], [1, 2, 3, 4, 5, 6], complete, { folds: 5, scoring: "r2" });
+  search.bestEstimator.responseNames;                         // one model of all
+  await pw.evaluate(complete, search.bestCV.predictions);     // its held-out predictions, response by response
+  ```
+
+  `gridSearch` and `randomSearch` take rows without a reference where the
+  candidate's `pls()` has `missingY: "omit"`, with one response too, and
+  `bestCV.unscoredIds` names them; a candidate that needs every reference, or a
+  model that takes one response, fails alone. `plsPathSearch` needs all
+  references, as in PATworks. Candidates alike but for the number of components
+  share one fit per fold, with the algorithm asked for.
 - **What takes it so far.** Everything that uses no reference values gives what
   it gives with one response: preprocessing and `fitSteps`, PCA, classifiers,
   `sbc`, mixtures with `pureSpectra`, splits, transfer, `mcr`, and a model fitted
