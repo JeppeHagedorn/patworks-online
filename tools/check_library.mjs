@@ -336,15 +336,17 @@ async function valueFaults(name, js, code, options, given) {
   if (!options.some(({ c, low }) => c || low)) return { ...count, faults };
   const ask = asker(pw, js, code, given);
   for (const { n, c, low, d } of options) {
-    // What the engine says of a value, alone or as a list of one or two ("one per view", "one or two", the sizes of a sample),
+    // What the engine says of a value, alone or as a list of one ("one per view", "one or two"), or of two where it asks for so many,
     // or as a list as long as the default where that is one (BEADS: three weights).
     const wrong = async (value) => {
       const told = await ask({ [n]: value });
       if (told === null || !about(told, n)) return {};
       const listed = await ask({ [n]: [value] });
       if (listed === null || !about(listed, n)) return {};
-      const paired = await ask({ [n]: [value, value] });
-      if (paired === null || !about(paired, n)) return {};
+      if (/list of two or more/.test(told.message ?? told)) {
+        const paired = await ask({ [n]: [value, value] });
+        if (paired === null || !about(paired, n)) return {};
+      }
       if (Array.isArray(d) && d.length > 1) {
         const filled = await ask({ [n]: d.map(() => value) });
         if (filled === null || !about(filled, n)) return {};
