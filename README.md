@@ -5110,7 +5110,10 @@ nothing. The question names the longest gap (over 10 points, a straight line
 may hide a peak) and ranges without a value in any spectrum, or in any
 calibration spectrum (a model learns them from filled values alone, and is
 tested on measured ones), which are filled
-too: exclude them under *Curation* if the model should not use them. Points at
+too: exclude them (*Drag: Exclude* in *Spectra*, or *Exclude by id or range*)
+if the model should not use them. A recipe takes no exclusions, so with one in
+use the line under the title names what works then: a narrower window, or the
+controls instead of the recipe. Points at
 the ends of the axis that no spectrum has are left out, like a smaller window.
 The status line, the line of the study under the title and the generated code
 repeat what was filled; the raw view breaks the line at a gap (a value alone
