@@ -1820,7 +1820,8 @@ export function snv(options = {}) {
 }
 
 /**
- * PLS1 by Improved Kernel PLS, algorithm 1; mean-centred, scaling optional.
+ * PLS by Improved Kernel PLS, algorithm 1, of one response or of several
+ * together (PLS2); mean-centred, scaling optional.
  * missingX: "em" fits spectra with gaps (NaN), when no step comes before the
  * model: the gaps start at the column means and are replaced by the PLS
  * reconstruction until their relative change is at most `tolerance` (1e-8),
@@ -2207,7 +2208,8 @@ function fittedSource(source) {
     source instanceof FittedMixturePipeline ||
     source instanceof FittedNeighborRegression ||
     source instanceof FittedRegressor ||
-    source instanceof FittedSteps
+    source instanceof FittedSteps ||
+    isSeveral(source)
     ? source
     : null;
 }
@@ -3098,7 +3100,19 @@ class Predictions {
 }
 
 /** Several responses predicted together: the class of their predictions, and how evaluate() scores them. */
-const severalPart = laterPart("The functions for several responses", () => import("./responses.js"), () => ({ PatworksError, Predictions, evaluate, oneBeside, responsePositions }));
+const severalPart = laterPart("The functions for several responses", () => import("./responses.js"), () => ({ FittedPipeline, PatworksError, Predictions, checkAxis, checkComponents, checkDataset, checkInput, checkModelData, core, emStages, engineCall, errorOption, estimatorRows, evaluate, exportsWaiting, extraPart, filterWarnings, fitPreprocessing, gappedModels, imputationOf, keepsGaps, laterFiles, METRIC_NAMES, missingFitOptions, modelError, modelsCall, modelWithGaps, onceHere, oneBeside, onlyOptions, planOf, predictedValues, recordCalibrationDigest, responsePositions, rowsApart, setLayout, unstable, withGaps, xengine }));
+
+/** The predictions of the responses of `source`, a fitted model. */
+const predictionsOf = (ids, values, source, warnings) => (source.responseNames ? severalPart.now.predictionsOf(ids, values, source, warnings) : new Predictions(ids, values, source.responseName, source.responseUnit, warnings));
+
+/** Whether `model` is a fitted pipeline of several responses, whose class is in responses.js. */
+const isSeveral = (model) => severalPart.now?.isFitted(model) ?? false;
+
+/** Refuse a model of several responses where `what` works with one so far. */
+function oneResponseModel(model, what) {
+  const names = isSeveral(model) && model.responseNames;
+  if (names) throw new PatworksError("SEVERAL_RESPONSES", `${what} works with a model of one response so far, and this one has ${countedResponses(names)}: give it one fitted on data.response(${JSON.stringify(names[0])}). PATworks takes several.`, { responses: names });
+}
 
 /** predict()'s option onError taken off its other options: [whether it is "row", the others]. */
 function errorOption(what, options) {
@@ -3110,7 +3124,7 @@ function errorOption(what, options) {
 
 /** What a prediction holds per row: the field and its number of values per row. */
 const ROW_VALUES = {
-  values: () => 1, labels: () => 1, strict: () => 1, nearest: () => 1, membership: () => 1, rejected: () => 1, ambiguous: () => 1, scores: (r) => r.components, decision: (r) => r.decisionColumns,
+  values: (r) => r.cols ?? 1, labels: () => 1, strict: () => 1, nearest: () => 1, membership: () => 1, rejected: () => 1, ambiguous: () => 1, scores: (r) => r.components, decision: (r) => r.decisionColumns,
   probabilities: (r) => r.classes.length, squaredMahalanobis: (r) => r.classes.length, q: (r) => r.classes.length, t2: (r) => r.classes.length, reducedQ: (r) => r.classes.length, reducedT2: (r) => r.classes.length,
 };
 
@@ -3166,7 +3180,7 @@ async function rowsApart(fitted, dataset, what, run) {
   const { result } = parts[0];
   const wide = Object.entries(ROW_VALUES).filter(([field]) => field in result);
   const warnings = [...new Set(parts.flatMap((part) => part.result.warnings ?? []))];
-  return done({ __proto__: Object.getPrototypeOf(result), ...result, ...(warnings.length ? { warnings } : {}), ids: data.ids, ...Object.fromEntries(wide.map(([field, width]) => [field, path ? result[field].map((_, k) => spread((r) => r[field][k], 1)) : spread((r) => r[field], width(result))])) }, failed);
+  return done({ __proto__: Object.getPrototypeOf(result), ...result, ...(warnings.length ? { warnings } : {}), ids: data.ids, ...(result.cols ? { rows: data.rows } : {}), ...Object.fromEntries(wide.map(([field, width]) => [field, path ? result[field].map((_, k) => spread((r) => r[field][k], width(result))) : spread((r) => r[field], width(result))])) }, failed);
 }
 
 /**
@@ -3269,6 +3283,33 @@ function withExtrasModel(fitted, use) {
   return extraPart.now ? run(extraPart.now) : extras().then(run);
 }
 
+/** Refuse a disposed model, and data on another axis than its calibration rows. */
+function checkAxis({ model, axis, axisUnit }, dataset) {
+  if (!model) throw new PatworksError("STALE_HANDLE", "This fitted pipeline was disposed.");
+  if (sameAxis(dataset.axis, axis)) return;
+  throw new PatworksError(
+    "AXIS_MISMATCH",
+    `The model was fitted on ${axis.length} variables, ${axis[0]}–${axis[axis.length - 1]} ${axisUnit}; these data have ${dataset.cols}, ${dataset.axis[0]}–${dataset.axis[dataset.cols - 1]} ${dataset.axisUnit}.`,
+  );
+}
+
+/** The warning of a pls() whose data support fewer components: PATworks keeps the count asked for and repeats the last stable coefficients. */
+function unstable(stable, components) {
+  if (stable === 0) return ["No component could be extracted (for example a constant response); the model predicts the training mean."];
+  return stable < components ? [`Only ${stable} of ${components} components are numerically stable; later ones repeat the coefficients.`] : [];
+}
+
+/**
+ * Refuse more components than pls() can have: here, so that the message names
+ * the count asked for (the engine's PLS names only the limit; PCR's engine
+ * refuses a count above the rank and names it).
+ */
+function checkComponents({ op, components }, rows, cols) {
+  const limit = Math.min(rows, cols);
+  if (op !== "pls1" || components <= limit) return;
+  throw new PatworksError("COMPONENTS_UNAVAILABLE", `${MODELS[op].name} with ${components} components needs at least that many calibration rows and variables; these give min(${rows}, ${cols}) = ${limit}.`);
+}
+
 class FittedPipeline {
   constructor(steps, model, dataset, prepared) {
     if (steps instanceof FittedPipeline) {
@@ -3301,17 +3342,11 @@ class FittedPipeline {
     // Warnings of the orthogonal filters (convergence, singleton groups).
     this.warnings = filterWarnings(prepared.handle);
     if (last.op === "pls1") {
-      // PATworks keeps the requested count when the data support fewer
-      // components and repeats the last stable coefficients; say so.
       this.maxStableComponents = model.maxStableComponents;
       // Share of the X and y variance of the calibration rows, per component.
       this.explainedX = Float64Array.from(model.explainedX);
       this.explainedY = Float64Array.from(model.explainedY);
-      if (this.maxStableComponents === 0) {
-        this.warnings.push("No component could be extracted (for example a constant response); the model predicts the training mean.");
-      } else if (this.maxStableComponents < components) {
-        this.warnings.push(`Only ${this.maxStableComponents} of ${components} components are numerically stable; later ones repeat the coefficients.`);
-      }
+      this.warnings.push(...unstable(this.maxStableComponents, components));
     } else if (last.op === "pcr") {
       // PCR refuses components above the rank, so all of them are stable.
       this.maxStableComponents = components;
@@ -3412,7 +3447,7 @@ class FittedPipeline {
         }
       } else if (given.gaps !== null) {
         // The model as it is now: it may be disposed while the statistics wait for the extras module.
-        state = this.model.state();
+        state = this.model.state?.(); // (one of several responses is kept until they are here)
         gapped = await gappedStatistics(this, given);
         X = gapped.X;
       }
@@ -3462,10 +3497,10 @@ class FittedPipeline {
   async predict(dataset, options = {}) {
     const [apart, others] = errorOption("predict()", options);
     if (apart) return rowsApart(this, dataset, "predict()", (data) => this.predict(data, others));
-    this.#checkAxis(dataset);
+    checkAxis(this, dataset);
     const given = estimatorRows(this, dataset, "predict()", others);
     const { values, warnings } = await predictedValues(this, given);
-    return new Predictions(given.ids, values, this.responseName, this.responseUnit, warnings);
+    return predictionsOf(given.ids, values, this, warnings);
   }
 
   /**
@@ -3481,24 +3516,13 @@ class FittedPipeline {
     const [apart, others] = errorOption("predictPath()", options);
     if (this.modelType === "mlr") throw new PatworksError("UNSUPPORTED_MODEL", "predictPath() needs a model with components, pls() or pcr(); mlr() has none.");
     if (apart) return rowsApart(this, dataset, "predictPath()", (data) => this.predictPath(data, others));
-    this.#checkAxis(dataset);
+    checkAxis(this, dataset);
     const given = estimatorRows(this, dataset, "predictPath()", others);
     const { X, ids, gaps } = given;
     const { components, responseName, responseUnit } = this;
     const { values, warnings } = gaps === null ? { values: null, warnings: [] } : await withGaps(this, given, (handle) => handle.predictAll(X, ids.length, gaps));
     const path = values ? core.perCount(values, components, ids.length) : engineCall("PREDICT_FAILED", () => core.predictCounts(this.model, X, ids.length, components));
     return Object.freeze({ ids, components, values: path.map((v) => v.slice()), responseName, responseUnit, ...(warnings.length ? { warnings } : {}) });
-  }
-
-  #checkAxis(dataset) {
-    if (!this.model) throw new PatworksError("STALE_HANDLE", "This fitted pipeline was disposed.");
-    if (!sameAxis(dataset.axis, this.axis)) {
-      throw new PatworksError(
-        "AXIS_MISMATCH",
-        `The model was fitted on ${this.axis.length} variables, ${this.axis[0]}–${this.axis[this.axis.length - 1]} ${this.axisUnit}; ` +
-          `these data have ${dataset.cols}, ${dataset.axis[0]}–${dataset.axis[dataset.cols - 1]} ${dataset.axisUnit}.`,
-      );
-    }
   }
 
   /**
@@ -3658,25 +3682,18 @@ class Pipeline {
     Object.freeze(this);
   }
 
-  /** Fit on the rows of `dataset` alone and return a new fitted pipeline. */
+  /** Fit on the rows of `dataset` alone and return a new fitted pipeline (of several responses: the class of responses.js, with their names). */
   fit(...args) {
     const plan = resolvePlan(this, "fit");
+    const responses = args[0]?.responseNames;
+    if (responses?.length > 1 && !responsesRefusal(plan, responses)) return viaPart(severalPart, "fit", [this, ...args], false);
     const run = async function (dataset) {
       const last = this.steps[this.steps.length - 1];
       checkInput(plan, dataset);
       const prepared = fitPreprocessing(this.steps.slice(0, -1), dataset, plan.response);
       let model;
       try {
-        const limit = Math.min(dataset.rows, prepared.cols);
-        // Refused here so that the message names the count asked for (the
-        // engine's PLS names only the limit); PCR's engine refuses a count
-        // above the rank and names it.
-        if (last.op === "pls1" && last.components > limit) {
-          throw new PatworksError(
-            "COMPONENTS_UNAVAILABLE",
-            `${MODELS[last.op].name} with ${last.components} components needs at least that many calibration rows and variables; these give min(${dataset.rows}, ${prepared.cols}) = ${limit}.`,
-          );
-        }
+        checkComponents(last, dataset.rows, prepared.cols);
         model = MODELS[last.op].fit(last, prepared.X, dataset.y, dataset.rows, prepared.cols);
       } catch (error) {
         prepared.handle?.free();
@@ -7424,7 +7441,7 @@ export function checkMetadataFunction(func, input, { metadata = {}, preserveFeat
 
 // ------------------------------------------------------------ variogram
 
-const surveyPart = laterPart("The functions that screen pipelines and judge a selection or a workflow", () => import("./studies.js"), () => ({ adaptationCall, adaptationFail, adaptationLabelCodes, adaptationOptions, adaptationWhole, alignedResponses, applySteps, buildPlan, callback, chainPayload, chainPredictions, checkFlat, checkInput, checkSplitGroups, checkStageNames, classMetric, computedFeatures, core, countList, cvScores, Dataset, declared, describeScreeningStep, describeWorkflow, engineCall, engineFailure, engineSteps, FittedClassifier, FittedPipeline, flag, foldSplits, formatG, frozenCopy, groupCodes, isPipelineTemplate, isPlainObject, isRefitFitted, labelCodes, labelJSON, labelsOf, labelsTogether, leakWarnings, makeSplits, MAX_PERMUTATIONS, METRIC_NAMES, metricDefinition, missingPredictors, MODELS, namedLabels, namingSplitSeed, nanOf, oneOf, onlyOptions, outOfFold, PatworksError, pipeline, plainCopy, planOf, pls, plsda, positive, positiveFinite, Predictions, probability, refitFailure, report, requireBoolean, requireClasses, requireEngine, requireFinite, requireWhole, resolvePlan, resolveSplit, resolveSteps, responseMatrix, rowWeights, sameAxis, SCREEN_RESERVED, searching, searchInput, searchScoring, selectionEngineError, selectionError, selectorGroupCodes, shown, spectraOf, SPLIT_KEYS, splitCodes, splitRecord, StepChain, uncertaintyError, uncertaintyFailure, unpackResult, viaCopies, viaExtras, wholeNumber, withExtrasModel, workflowError, workflowFolds, workflowOptions, xengine }));
+const surveyPart = laterPart("The functions that screen pipelines and judge a selection or a workflow", () => import("./studies.js"), () => ({ adaptationCall, adaptationFail, adaptationLabelCodes, adaptationOptions, adaptationWhole, alignedResponses, applySteps, buildPlan, callback, chainPayload, chainPredictions, checkFlat, checkInput, checkSplitGroups, checkStageNames, classMetric, computedFeatures, core, countList, cvScores, Dataset, declared, describeScreeningStep, describeWorkflow, engineCall, engineFailure, engineSteps, FittedClassifier, FittedPipeline, flag, foldSplits, formatG, frozenCopy, groupCodes, isPipelineTemplate, isPlainObject, isRefitFitted, labelCodes, labelJSON, labelsOf, labelsTogether, leakWarnings, makeSplits, MAX_PERMUTATIONS, METRIC_NAMES, metricDefinition, missingPredictors, MODELS, namedLabels, namingSplitSeed, nanOf, oneOf, oneResponseModel, onlyOptions, outOfFold, PatworksError, pipeline, plainCopy, planOf, pls, plsda, positive, positiveFinite, Predictions, probability, refitFailure, report, requireBoolean, requireClasses, requireEngine, requireFinite, requireWhole, resolvePlan, resolveSplit, resolveSteps, responseMatrix, rowWeights, sameAxis, SCREEN_RESERVED, searching, searchInput, searchScoring, selectionEngineError, selectionError, selectorGroupCodes, shown, spectraOf, SPLIT_KEYS, splitCodes, splitRecord, StepChain, uncertaintyError, uncertaintyFailure, unpackResult, viaCopies, viaExtras, wholeNumber, withExtrasModel, workflowError, workflowFolds, workflowOptions, xengine }));
 /** The variogram of a series measured at equal intervals, and Gy's sampling-error variances: (series, { maxLag: null, relative: true, mass: null, ... }). See studies.js. */
 export async function variogram(...args) {
   return viaPart(surveyPart, "variogram", args);
@@ -13909,7 +13926,7 @@ export function mccvOutlierMap(...args) {
 // validation-studies.js, which loads with the first call; what the methods of a
 // fitted pipeline and the precision report take too is here.
 
-const studyPart = laterPart("The functions that challenge and compare models", () => import("./validation-studies.js"), () => ({ Dataset, FittedPipeline, MODELS, PatworksError, STEP_ERROR, alignedResponses, chainPayloadWithGroups, checkConfidence, core, engineJSON, extras, fitChain, frozenCopy, isPipelineTemplate, labelsOf, matlabNumberLabel, matrixInput, namedLabels, oneOf, onlyOptions, pfail, pooledRMSE, precisionCall, preprocessError, probability, refuseClassifierModel, requireFinite, resolvePlan, rowLabels, rowsOf2, sameAxis, shown, sortedCodes, sprintfG, stableCodes, uncertaintyError, uncertaintyFailure, unpack, validationCall, validationError, validationJSON, vfail, viaCopies, viaExtras, wholeNumber, withY, workflowOptions, xengine }));
+const studyPart = laterPart("The functions that challenge and compare models", () => import("./validation-studies.js"), () => ({ Dataset, FittedPipeline, MODELS, PatworksError, STEP_ERROR, alignedResponses, chainPayloadWithGroups, checkConfidence, core, engineJSON, extras, fitChain, frozenCopy, isPipelineTemplate, labelsOf, matlabNumberLabel, matrixInput, namedLabels, oneOf, oneResponseModel, onlyOptions, pfail, pooledRMSE, precisionCall, preprocessError, probability, refuseClassifierModel, requireFinite, resolvePlan, rowLabels, rowsOf2, sameAxis, shown, sortedCodes, sprintfG, stableCodes, uncertaintyError, uncertaintyFailure, unpack, validationCall, validationError, validationJSON, vfail, viaCopies, viaExtras, wholeNumber, withY, workflowOptions, xengine }));
 
 // MATLAB's sprintf("%.<precision>g", x).
 const sprintfG = (x, precision = 6) => (Number.isNaN(x) ? "NaN" : !Number.isFinite(x) ? (x > 0 ? "Inf" : "-Inf") : x === 0 ? "0" : formatG(x, precision));
@@ -14320,6 +14337,7 @@ function biasOptions(options) {
 
 /** A fitted model whose predictions a correction can wrap. */
 function requireFittedModel(model) {
+  oneResponseModel(model, "A slope and bias correction");
   if (isRefitFitted(model)) return; // wave-7 regressors (their section)
   const fitted = model instanceof FittedPipeline || model instanceof FittedBiasCorrected;
   if (!fitted || (model instanceof FittedPipeline && !model.model) || (model instanceof FittedBiasCorrected && !model.handle)) {
@@ -16908,7 +16926,7 @@ class RegressorPipeline {
 
 /** A fitted model of this section that predicts a dataset and was not disposed (for correctBias, nestedValidate). */
 const isRefitFitted = (model) =>
-  ((model instanceof FittedRegressor || model instanceof FittedStandalone || model instanceof FittedNeighborRegression || model instanceof FittedMixturePipeline) && Boolean(model.model)) ||
+  ((model instanceof FittedRegressor || model instanceof FittedStandalone || model instanceof FittedNeighborRegression || model instanceof FittedMixturePipeline || isSeveral(model)) && Boolean(model.model)) ||
   (model instanceof FittedEnsemble && !model.disposed);
 
 /** What the routes of this section say of a failing fold: what was done, for which rows; `details.fold` is its number (0-based). */
@@ -17797,6 +17815,7 @@ function withGaps(fitted, given, run) {
       handle.free();
     }
   };
+  if (fitted.responseNames) return once(xengine().GappedPls2.of(fitted.model));
   return fitted.modelType === "plsda" ? once(xengine().GappedPlsda.of(fitted.model)) : withExtrasModel(fitted, (model) => once(xengine().GappedPls.of(model)));
 }
 
@@ -19401,6 +19420,7 @@ export function imputedCrossValidate(template, dataset, options = {}) {
 
 /** The fitted pls() pipeline a selector step is built from (PATworks fittedPLS). */
 function fittedPls(model, what) {
+  oneResponseModel(model, what);
   if (!(model instanceof FittedPipeline)) {
     throw new PatworksError("INVALID_OPTION", `${what} needs a fitted pls() pipeline (await pw.pipeline(..., pw.pls(...)).fit(dataset)); got ${describeWorkflow(model)}. (patworks:featureSelection:InvalidModel)`, {
       id: "patworks:featureSelection:InvalidModel",
@@ -20842,7 +20862,7 @@ Object.assign(datasets, {
 // exportModel and exportBundle are in model-export.js, which loads with the
 // first call; what a fit and its dispose() do for them is here.
 
-const exportPart = laterPart("The functions that export a model", () => import("./model-export.js"), () => ({ Dataset, FittedPipeline, PatworksError, Pipeline, checkConfidence, emStages, emWarnings, engine, exportRows, matrixInput, modelInput, onlyOptions, rowsMark, sameAxis, shown, stable, startsWithImputer, withExtrasModel }));
+const exportPart = laterPart("The functions that export a model", () => import("./model-export.js"), () => ({ Dataset, FittedPipeline, PatworksError, Pipeline, checkConfidence, emStages, emWarnings, engine, exportRows, matrixInput, modelInput, oneResponseModel, onlyOptions, rowsMark, sameAxis, shown, stable, startsWithImputer, withExtrasModel }));
 
 /**
  * The dataset each live FittedPipeline was fitted on, for the export's check

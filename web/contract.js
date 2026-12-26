@@ -34,7 +34,8 @@
  *               reference), never the reverse
  *   response    "none" or "numeric" (a step that learns y)
  *   responses   how many it then takes together: 1, SO_FAR (several in
- *               PATworks, one here) or "several"
+ *               PATworks, one here) or "several"; `script` is what the
+ *               refusal calls it where its name alone does not say which
  *   rows        whether it reads the rows' groups: [{ field: "group", at:
  *               "fit" or "fit+predict" }]. (A later step that reads a column
  *               of samples says so itself, when the data do not have it)
@@ -357,7 +358,7 @@ const manyModel = { ...extraModel, responses: SO_FAR };
 const mixture = { ...manyModel, response: (m) => (m.pureSpectra ? "none" : "numeric"), library: (m) => Boolean(m.pureSpectra) };
 
 export const MODELS = {
-  pls1: { kind: "regression", module: (m) => (m.algorithm || m.storeCovariance || imputes(m) ? "extra" : "start"), response: "numeric", responses: SO_FAR, ...imputing("pls") },
+  pls1: { kind: "regression", module: (m) => (m.algorithm || m.storeCovariance || imputes(m) ? "extra" : "start"), response: "numeric", responses: (m) => (["simpls", "dspls"].includes(m.algorithm) ? SO_FAR : "several"), script: (m) => `pls({ algorithm: "${m.algorithm}" }), unlike pls(),`, ...imputing("pls") },
   pcr: { kind: "regression", module: "start", response: "numeric", responses: SO_FAR, path: "components", engine: "pcr" },
   mlr: { kind: "regression", module: "start", response: "numeric", responses: SO_FAR, engine: "mlr" },
   plsda: { ...classifier, ...imputing("plsda") },
@@ -896,7 +897,7 @@ function refusalOf(route, steps, m) {
 export const countedResponses = (names, noun = "") => `${names.length}${noun} (${names.slice(0, 8).map((name) => JSON.stringify(name)).join(", ")}${names.length > 8 ? ", …" : ""})`;
 
 /** What a script writes for a step or a model: "HuberPLS" is huberPls(), "CARSSelector" carsSelector(). */
-const factory = (op) => `${op === "pls1" ? "pls" : op.replace(/^[A-Z]+(?![a-z])|^[A-Z]/, (start) => start.toLowerCase()).replace(/PLS$/, "Pls")}()`;
+const factory = (op) => `${op.replace(/^[A-Z]+(?![a-z])|^[A-Z]/, (start) => start.toLowerCase()).replace(/PLS$/, "Pls")}()`;
 
 /**
  * Why `plan` does not take a dataset with the responses `names`, or null: the
@@ -908,7 +909,7 @@ export function responsesRefusal(plan, names) {
   if (!(names?.length > 1) || response !== "numeric") return null;
   const inMembers = (members ?? []).map((p) => responsesRefusal(p, names)).filter(Boolean);
   if (inMembers.length) return inMembers.find((refusal) => refusal.upstream) ?? inMembers[0];
-  const parts = [...everyStep(steps), { s: model, fits: true }].filter(({ s }) => s.response === "numeric").map(({ s, ...at }) => ({ takes: s.responses, name: factory(s.op), ...at }));
+  const parts = [...everyStep(steps), { s: model, fits: true }].filter(({ s }) => s.response === "numeric").map(({ s, ...at }) => ({ takes: s.responses, name: s.script ?? factory(s.op), ...at }));
   parts.unshift({ takes: ROUTES[ROUTES[route].through ?? route].responses ?? 1, name: route.replace(/(\(.*)?$/, "()") });
   const found = parts.find(({ takes }) => takes === 1) ?? parts.find(({ takes }) => takes === SO_FAR);
   if (!found) return null;

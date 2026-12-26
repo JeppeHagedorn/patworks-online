@@ -6,5 +6,8 @@
  "join lab values several responses": ["withReferences"],
  "stack files several responses": ["stack"],
  "error of each response": ["evaluate+rmse"],
- "rmse several responses": ["evaluate+rmse"]
+ "rmse several responses": ["evaluate+rmse"],
+ "pls2": ["PLS"],
+ "pls several responses": ["PLS"],
+ "one model for all responses": ["PLS"]
 }

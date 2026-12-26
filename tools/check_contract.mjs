@@ -642,13 +642,18 @@ for (const [kind, f] of Object.entries(FAILING)) {
 }
 for (const [name, run] of Object.entries(DOUBLE)) put("two reasons", name, "answer", await cell(run));
 const otherwise = [];
-/** One cell on the dataset of two responses. What runs there and learns none gives what it gives with one. */
-const withSeveral = async (section, row, column, run) => {
-  const c = put(section, row, column, await cell(() => run(several)));
-  if (c.ok && c.token !== (await cell(() => run(full))).token) otherwise.push(`${row}, ${column}`);
+const together = [];
+/** One cell on the dataset of two responses. What runs there and learns none gives what it gives with one; a fit that learns them predicts both. */
+const withSeveral = async (section, row, column, route, make) => {
+  const c = put(section, row, column, await cell(() => ROUTES[route](make, several)));
+  if (!c.ok) return;
+  if (route === "fit" && contract.planOf(make(), route, { responses: several.responseNames }).several) {
+    together.push(`${row}, ${column}`);
+    if (c.value[0].length !== 2 * n || !c.value[0].every(Number.isFinite)) otherwise.push(`${row}, ${column}: ${c.value[0].length} predictions of ${n} rows`);
+  } else if (c.token !== (await cell(() => ROUTES[route](make, full))).token) otherwise.push(`${row}, ${column}`);
 };
-for (const model of Object.keys(MODELS)) for (const route of Object.keys(ROUTES)) if (route !== "build") await withSeveral("several responses", model, route, (d) => ROUTES[route](() => template(NONE, model), d));
-for (const step of Object.keys(STEPS)) for (const model of ["pls", "plsda"]) if (step !== NONE) await withSeveral("a step, several responses", step, `${model} fit`, (d) => ROUTES.fit(() => template(step, model), d));
+for (const model of Object.keys(MODELS)) for (const route of Object.keys(ROUTES)) if (route !== "build") await withSeveral("several responses", model, route, route, () => template(NONE, model));
+for (const step of Object.keys(STEPS)) for (const model of ["pls", "plsda"]) if (step !== NONE) await withSeveral("a step, several responses", step, `${model} fit`, "fit", () => template(step, model));
 
 const pairs = { bits: 0, refused: 0 };
 const wrongPairs = [];
@@ -840,7 +845,7 @@ for (const [route, { limit }] of Object.entries(REFITS)) {
   const { runs, refused: not, worst, wrong: off } = refits[route];
   check(`${route} gives the numbers of the refit by hand with ${runs} steps, to ${worst.toExponential(1)} (limit ${limit}); refused: ${not.join(", ")}`, runs > 0 && !off.length, `${off.length}: ${off.slice(0, 20).join("\n         ")}`);
 }
-check("on a dataset with several responses, what learns none of them gives what it gives with one", !otherwise.length, `${otherwise.length}: ${otherwise.slice(0, 20).join("\n         ")}`);
+check(`on a dataset with several responses, what learns none of them gives what it gives with one, and ${together.length} fits that learn them predict all`, together.length > 0 && !otherwise.length, `${otherwise.length}: ${otherwise.slice(0, 20).join("\n         ")}`);
 check(`screenPLSDA's out-of-fold labels are those of the pipeline refitted by hand on every fold (${screens.counts} counts)`, screens.counts > 0 && !screens.wrong.length, `${screens.wrong.length}: ${screens.wrong.slice(0, 20).join("\n         ")}`);
 check(`plsdaPathSearch scores every count as the pipeline refitted by hand on every fold (${paths.counts} counts)`, !paths.wrong.length, `${paths.wrong.length}: ${paths.wrong.slice(0, 20).join("\n         ")}`);
 check(`a step in a view of sport() is that step before sport() (${Object.values(unrecorded.sportView).filter((c) => c.ok).length} steps)`, !wrongViews.length, `${wrongViews.length}: ${wrongViews.slice(0, 20).join("\n         ")}`);

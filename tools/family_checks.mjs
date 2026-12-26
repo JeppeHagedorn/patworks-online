@@ -16,7 +16,8 @@
 // fitSteps() to refuse it. One that says nothing does not get them.
 // A dataset with several responses is tried too, by called() as well: what
 // learns none of them gives the same, what learns one says so (contract.js:
-// `responses`, 1 if not said).
+// `responses`, 1 if not said), what learns all of them, as a step before pls(),
+// predicts all.
 //
 // Results are compared number for number (Object.is), not within a limit: a
 // refit in a fold, a grid search and a reopened recipe run the same code on the
@@ -88,11 +89,12 @@ export function familyChecks(pw, at = web) {
     process.exit(failures ? 1 : 0);
   };
 
-  /** The same rows with two responses, the first theirs. */
+  /** The same rows with two responses, the first theirs, the second twice as large. */
   const twoResponses = ({ y, responseName: _, responseUnit: __, ...rest }) => new pw.Dataset({ ...rest, Y: Float64Array.from({ length: 2 * y.length }, (_, k) => (1 + (k % 2)) * y[k >> 1]), responseNames: ["first", "second"] });
 
   /** What holds for a pipeline, given by `make(settings, own)`, `own` the step or model itself (by its factory if not said): used by model() and step(). */
   async function pipelineHolds(name, make, { data, settings, classes, gaps }) {
+    const contract = await import(new URL("contract.js", at).href);
     const template = () => make(settings[0]);
     const asGiven = [data.X, data.y].map((list) => Float64Array.from(list));
     const foldIds = Array.from({ length: data.rows }, (_, i) => i % 4);
@@ -162,6 +164,14 @@ export function familyChecks(pw, at = web) {
     if (classes) {
       const several = await template().fit(twoResponses(data));
       check("a dataset with several responses gives the same: none is read", alike(said(await several.predict(twoResponses(data))), all));
+      several.dispose();
+    } else if (!contract.responsesRefusal(contract.planOf(template(), "fit"), ["first", "second"])) {
+      // The second is twice the first, so one model of both is that of the first.
+      const several = await template().fit(twoResponses(data));
+      const { values, cols } = await several.predict(twoResponses(data));
+      const size = Math.max(...all.map(Math.abs));
+      const off = values.length === 2 * data.rows && cols === 2 ? Math.max(...Array.from(values, (v, k) => Math.abs(v / (1 + (k % 2)) - all[k >> 1]))) / size : NaN;
+      check("two responses, one twice the other, are fitted together: each is predicted as alone (limit 1e-9)", off <= 1e-9, `${off}`);
       several.dispose();
     } else {
       const answer = await refusal(() => template().fit(twoResponses(data)));

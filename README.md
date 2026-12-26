@@ -982,12 +982,11 @@ write `(truth, predicted, weights) => pw.balancedAccuracy(truth, predicted,
 { weights })`.
 
 PLS with several responses (`patworks_core::Pls2`, IKPLS algorithms 1 and 2)
-is a raw binding only, `Pls2Model` in `web/pkg/patworks_extra.js`: `fit(X, Y,
-rows, cols, responses, components, scale, algorithm)` with Y a row-major
-rows × q matrix, then `predict`, `predictAll`, `coef` (q × p), `intercept`,
-`scores`, `weights`, `loadings`, `yLoadings`, `transform` and `outliers`.
-The pipelines take one response so far, also of a dataset that has several (see
-"Several responses").
+is `pls()` on a dataset that has several (see
+[Several responses](#several-responses)). Its raw binding, `Pls2Model` in
+`web/pkg/patworks_extra.js`, has the `weights`, `loadings` and `yLoadings` too:
+`fit(X, Y, rows, cols, responses, components, scale, algorithm)` with Y a
+row-major rows × q matrix.
 
 Two calls for many predictions at once:
 
@@ -3155,7 +3154,7 @@ means before a PLS that predicts by "tsr", and 0.935 with complete spectra.
 column means of the training rows too, gives 0.857: the lowest here, from 40
 beers and one set of folds.
 
-Checked by `tools/check_missing.mjs` (118 checks) against
+Checked by `tools/check_missing.mjs` (121 checks) against
 `missing_reference.json` (`tools/make_missing_reference.py`: NIPALS with
 deflation and the normal equations of TSR, no route shared with the engine;
 18 cases, four algorithms: the same iteration counts, imputed values to
@@ -5679,11 +5678,44 @@ const lab = pw.datasets.withReferences(spectra, files["lab.csv"], { response: ["
   every table, under its name; `randomizationTest()` a `perResponse` list, all
   under the same patterns of signs. One response beside several is
   `SEVERAL_RESPONSES`, a name that the data do not have `UNKNOWN_RESPONSE`.
+- **One model of all.** `pls()` fits the responses of a dataset together
+  (PATworks' `PLS` with a response matrix, PLS2), alone or after steps that
+  learn no reference values:
+
+  ```js
+  const complete = study.whereReferences();                   // the rows that have all of them
+  const all = await pw.pipeline(pw.snv(), pw.pls({ components: 4 })).fit(complete.role("calibration"));
+  const p = await all.predict(complete.role("test"));         // { ids, values, rows, cols, responseNames, responseUnits }
+  p.values[i * p.cols + j];                                   // row i, response j
+  p.response("Fat");                                          // one of them, as a model of one predicts it
+  await pw.evaluate(complete.role("test"), p);
+  (await all.predictPath(complete.role("test"))).values[1];   // all of them with 2 components
+  ```
+
+  The responses share their latent variables. That helps when they vary
+  together; one that goes its own way needs more components than a model of it
+  alone, `template.fit(complete.response("Fat").role("calibration"))`, so compare
+  the two. Without `scale: true`, which divides each response (and each
+  wavelength) by its SD, the one with the largest numbers decides the first
+  components. The model has `responseNames` and `responseUnits`, in `coef` a row
+  of coefficients for each response, one after the other, an `intercept` for
+  each, and in `explainedY` the share of all together. `predict`, `predictPath`,
+  `transform`, `diagnostics` (T², Q and DModX are of the spectra), `missingX` and
+  `onError` work as with one. `score()` is the mean of the R² of the responses;
+  `predictionDiagnostics()` gives `residuals` row by row, the `squaredResiduals`
+  of a row summed over the responses, and `metrics` for each. Both find the
+  references by name. A calibration row without one of the values is refused
+  (`NON_FINITE`, with its id). `vip()`, `latentVariables()`,
+  `sampleDiagnostics()` and what else a fitted pipeline has say
+  `UNSUPPORTED_MODEL` so far, and `pls({ algorithm: "simpls" })` and "dspls"
+  `SEVERAL_RESPONSES`.
 - **What takes it so far.** Everything that uses no reference values gives what
   it gives with one response: preprocessing and `fitSteps`, PCA, classifiers,
   `sbc`, mixtures with `pureSpectra`, splits, transfer, `mcr`, and a model fitted
-  on one response when it predicts such rows. All else says
-  `SEVERAL_RESPONSES` and what to write: `pls() works with one response so far,
+  on one response when it predicts such rows. A model of several is taken by
+  `normalizationReport`, `propagateSpectralUncertainty`,
+  `assessSpectralPrecision` and a transfer's `withModel`. All else says
+  `SEVERAL_RESPONSES` and what to write: `pcr() works with one response so far,
   and this dataset has 3 ("Moisture", "Protein", "Fat"): give it
   data.response("Moisture"). PATworks takes several.` Methods that take one
   response in PATworks too (`huberPls`, `sport`, `predictorEnvelope`, `oplec`,
@@ -5702,9 +5734,9 @@ const lab = pw.datasets.withReferences(spectra, files["lab.csv"], { response: ["
   (`Fat (%)`, `Fat (g)`) is refused when both are named: rename one.
 
 `tools/check_responses.mjs` holds the values of PATworks' own tests of
-`SpectralData`, with those of stacking and averaging, reads such files, and gives
-such a dataset to every function of the module; `tools/check_readers.mjs` has the
-tables of `fromTable`.
+`SpectralData`, with those of stacking and averaging, reads such files, gives
+such a dataset to every function of the module, and fits `pls()` on several;
+`tools/check_readers.mjs` has the tables of `fromTable`.
 
 ## Information about the samples
 
@@ -8147,7 +8179,10 @@ node tools/check_glucose.mjs
   takes several gives of each what it gives of that one alone, also with other
   rows missing in each; and what needs the references and takes one says
   `SEVERAL_RESPONSES`. A new function fails there
-  until it is put in one of the lists.
+  until it is put in one of the lists. Last it fits `pls()` on several: every
+  case of PATworks' `ModelsReferenceTest` with that test's tolerances, the
+  assertions of `PLSModelTest`, and a NumPy PLS2 with gaps in new rows
+  (`tools/make_responses_reference.py`) to 1e-12.
 - `tools/check_compose.mjs` runs `columnTransformer`, `featureUnion`, `pca()`
   and band features as steps against `compose_patworks.json` (PATworks' tests)
   and `compose_reference.json` (NumPy): every fold against its parts fitted by
@@ -8651,10 +8686,10 @@ node tools/check_glucose.mjs
 | `baselines`, `banded` | `+preprocessing/+internal` (`ReweightedWhittaker`, `solveWhittaker`, `bandedSelectedInverse`, `searchSmoothingLambda`, `lowerConvexBaseline`) | The kernels of the baseline and Raman steps, and the two factorisations of the Whittaker system `W + lambda D'D` that PATworks' `Solver` chooses: "banded", a band `L D L'` that fails with `SingularSystem` where MATLAB's `chol` does (a pivot that is not positive), and "sparse", a pivoted band LU with no check, as MATLAB's `\` (a singular or nearly singular system gives whatever numbers the elimination produces: non-finite only on an exactly zero pivot, otherwise arbitrary finite numbers that differ between LU codes); both O(p) per solve with no p × p matrix. The band of the inverse gives the hat-matrix diagonal for GCV and CV; a lambda chosen on the calibration rows is searched once per cross-validation and chosen per fold from the summed criteria. |
 | `pipeline` | `Pipeline` (transformer steps) | A chain of steps, fitted in turn; selectors carry the axis and kept columns. Cross-validation fits the leading row-wise steps once and every step that learns from the data (MSC, EMSC, scaling, a Whittaker lambda chosen on the calibration rows) inside each training fold. |
 | `pls` | `regression.PLS`, `fitIKPLS.m` | IKPLS algorithm 1, one response, `Scale` option, PATworks' stopping rule and `MaxStableComponents`, explained variance from scores and loadings. |
-| `pls2` | `regression.PLS`, `fitIKPLS.m`, `relativePinv.m` | `Pls2`: q ≥ 1 responses, IKPLS algorithms 1 and 2, `Scale` (X and Y), the same stopping rule; coefficients, intercept, component coefficients, Y loadings and rotations, response scores, inverse transform, R² `score` with sample weights. Raw WebAssembly binding `Pls2Model` (no JS pipeline: datasets carry one response). |
+| `pls2` | `regression.PLS`, `fitIKPLS.m`, `relativePinv.m` | `Pls2`: q ≥ 1 responses, IKPLS algorithms 1 and 2, `Scale` (X and Y), the same stopping rule; coefficients, intercept, component coefficients, Y loadings and rotations, response scores, inverse transform, R² `score` with sample weights. JS: `pls()` on a dataset of several responses; raw binding `Pls2Model`. |
 | `pca` | `decomposition.PCA` | `Solver="full"`; sign convention, `n − 1` variances, noise variance, Hotelling T² and Q residuals. |
 | `pca_model`, `missing` | `decomposition.PCA` (all deterministic options), `+internal/missingStart.m`, `covarianceFactor.m`, `missingScores.m` | Fraction counts, whitening, "covariance_eigh", the covariance factor, EM imputation, TSR and PMP. JS: `pw.pca()`. |
-| `em`, `pls_missing` | `MissingX`, `MaxIterations` and `Tolerance` of `regression.PLS` and `classification.PLSDA`, `StoreCovariance` of PLS; `+internal/emNotConvergedMessage.m` | EM imputation in the fit (all four algorithms, several responses), TSR and PMP for new rows with gaps; complete spectra give the bits of the plain models. JS: `pls({ missingX, maxIterations, tolerance, storeCovariance })`, `plsda({ missingX, maxIterations, tolerance })`, `fitted.imputation`, `predict(data, { missingX })`; several responses only in the raw binding `GappedPls2`. |
+| `em`, `pls_missing` | `MissingX`, `MaxIterations` and `Tolerance` of `regression.PLS` and `classification.PLSDA`, `StoreCovariance` of PLS; `+internal/emNotConvergedMessage.m` | EM imputation in the fit (all four algorithms, several responses), TSR and PMP for new rows with gaps; complete spectra give the bits of the plain models. JS: `pls({ missingX, maxIterations, tolerance, storeCovariance })`, `plsda({ missingX, maxIterations, tolerance })`, `fitted.imputation`, `predict(data, { missingX })`. |
 | `pls_algorithms` | `regression.PLS` `Algorithm`, `fitSIMPLS.m` | "ikpls2", "simpls", "dspls" for one response. JS: `pls({ algorithm })`. |
 | `model_completions` | `diagnostics.sampleDiagnostics` (`plsdaStatistics`, `kernelStatistics`), `modelContributions` (`Class=`), `LinearRegressor.diagnostics`, `predictionMetrics.m`, `score` | JS: `fitted.sampleDiagnostics()` of plsda() and kernelPls(), `fitted.modelContributions({ class })` of simca(), `fitted.predictionDiagnostics()`, `fitted.score()`. |
 | `svd` | MATLAB `svd(X, "econ")` | One-sided Jacobi, written for this port. |
@@ -9851,8 +9886,7 @@ identifiers. Indices and fold numbers are 0-based.
     minimum-norm estimate is the exact 1-norm one of the small triangular
     factor; MATLAB's `rcond` estimates it, which can differ near 1e-12.
   - Missing values (`MissingX`, `StoreCovariance`) reach the API for PCA,
-    `pls()` and `plsda()` (wave 10); the Rust core has them for PLS2 too
-    (`pls_missing`), which has no pipeline step. The recipes of PATworks' two
+    `pls()`, of several responses too, and `plsda()`. The recipes of PATworks' two
     missing-data lessons, written before, compute PLS's TSR and PMP
     predictions from their definitions, on `latentVariables()`.
   - The warning of an EM imputation that stops at `maxIterations` is
@@ -9978,7 +10012,7 @@ identifiers. Indices and fold numbers are 0-based.
   by `tools/extract_pls2_fixtures.py`: every regression case of
   `ModelsReferenceTest` (17 of 22; the five PLS-DA cases are in
   `plsda_patworks.json`), run by `tests/pls2_reference.rs` with that test's
-  checks and tolerances.
+  checks and tolerances, and through `pls()` by `tools/check_responses.mjs`.
 - `crates/patworks-core/tests/fixtures/plsda_patworks.json` is copied and
   transcribed by `tools/extract_plsda_fixtures.py`: the five PLS-DA cases of
   `ModelsReferenceTest`, the MCC fixture of `ClassificationMetricsTest`, and
@@ -10010,6 +10044,11 @@ identifiers. Indices and fold numbers are 0-based.
   scikit-learn `PLSRegression`): beer with three responses, and synthetic sets
   with 3, 6 and 2 responses (the second with more responses than variables),
   plus the same fits with X and Y in units 10⁴⁰ times larger.
+- `crates/patworks-core/tests/fixtures/responses_reference.json` is written by
+  `tools/make_responses_reference.py` (NumPy: PLS2 with the spectra deflated
+  by every score, PMP and TSR from their definitions) on synthetic spectra with
+  three responses whose sizes differ by five decades, read by
+  `tools/check_responses.mjs`.
 - `crates/patworks-core/tests/fixtures/upstream_preprocessing.json` is copied
   by the same script: every case of the ported preprocessing classes from
   PATworks' `upstream_reference.json` (chemotools and scikit-learn oracles).

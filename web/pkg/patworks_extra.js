@@ -5760,8 +5760,7 @@ const GappedPls2Finalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_gappedpls2_free(ptr >>> 0, 1));
 /**
- * r" `patworks.regression.PLS` of several responses with its missing values
- * r" (a raw binding, as `Pls2Model`: datasets carry one response).
+ * r" `patworks.regression.PLS` of several responses with its missing values.
  */
 export class GappedPls2 {
 
@@ -5783,6 +5782,43 @@ export class GappedPls2 {
     free() {
         const ptr = this.__destroy_into_raw();
         wasm.__wbg_gappedpls2_free(ptr, 0);
+    }
+    /**
+     * A blocks of rows x responses predictions, block `a` with `a + 1`
+     * components, as `GappedPls.predictAll`.
+     * @param {Float64Array} x
+     * @param {number} rows
+     * @param {string} missing
+     * @returns {ModelsOutput}
+     */
+    predictAll(x, rows, missing) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passArrayF64ToWasm0(x, wasm.__wbindgen_export_0);
+            const len0 = WASM_VECTOR_LEN;
+            const ptr1 = passStringToWasm0(missing, wasm.__wbindgen_export_0, wasm.__wbindgen_export_2);
+            const len1 = WASM_VECTOR_LEN;
+            wasm.gappedpls2_predictAll(retptr, this.__wbg_ptr, ptr0, len0, rows, ptr1, len1);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            return ModelsOutput.__wrap(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * A model fitted without these options, as `GappedPls.of`.
+     * @param {Pls2Model} model
+     * @returns {GappedPls2}
+     */
+    static of(model) {
+        _assertClass(model, Pls2Model);
+        const ret = wasm.gappedpls2_of(model.__wbg_ptr);
+        return GappedPls2.__wrap(ret);
     }
     /**
      * Fit the rows x `responses` matrix `y` (row-major); `algorithm` is 1 or 2.

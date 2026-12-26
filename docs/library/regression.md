@@ -18,13 +18,13 @@
 - Title: PLS
 - Stage: model
 - Purpose: The standard linear calibration for spectra.
-- Use it when: You predict a content or a property from spectra: many wavelengths that overlap, few samples. Take it first, and let every other model beat it under the same folds. Choose the number of components by cross-validation, with all scans of a sample or batch in one fold; where the curve is flat, take fewer.
+- Use it when: You predict a content or a property from spectra: many wavelengths that overlap, few samples. Take it first, and let every other model beat it under the same folds. Choose the number of components by cross-validation, with all scans of a sample or batch in one fold; where the curve is flat, take fewer. Of several responses in one dataset it fits one model with shared components: compare it with a model of each.
 - Not when: The relation is curved (look at the inner relation, then try locally weighted or kernel PLS), or some reference values may be wrong (Huber PLS). RMSEC falls with every component and cannot choose their number. A spectrum unlike the calibration still gets a value, so look at its T² and Q. The coefficients are not the spectrum of the analyte.
-- Also called: partial least squares, pls1, projection to latent structures, calibration, latent variables, regression, simpls, ikpls, lv, factors, pls regression, regression coefficients, quantification, predict content of new samples
+- Also called: partial least squares, pls1, pls2, one model for all responses, projection to latent structures, calibration, latent variables, regression, simpls, ikpls, lv, factors, pls regression, regression coefficients, quantification, predict content of new samples
 - Needs: response
 - On the page: model
 - Compare with: PCR, MLR, LocallyWeightedPLS, HuberPLS
-- Evidence: patworks_reference.json#pls.cases[univariate_alg1_centered]; beer_reference.json#cases[SNV, 1100-1328 nm]
+- Evidence: patworks_reference.json#pls.cases[univariate_alg1_centered]; beer_reference.json#cases[SNV, 1100-1328 nm]; pls2_patworks_reference.json#cases[multivariate_alg1_centered]; responses_reference.json#cases[scaled]
 
 ## MLR
 

@@ -9,7 +9,7 @@
 // sent: both functions return texts.
 
 /** The two functions, made with what they take from patworks.js, which is the caller. */
-export function functions({ Dataset, FittedPipeline, PatworksError, Pipeline, checkConfidence, emStages, emWarnings, engine, exportRows, matrixInput, modelInput, onlyOptions, rowsMark, sameAxis, shown, stable, startsWithImputer, withExtrasModel }) {
+export function functions({ Dataset, FittedPipeline, PatworksError, Pipeline, checkConfidence, emStages, emWarnings, engine, exportRows, matrixInput, modelInput, oneResponseModel, onlyOptions, rowsMark, sameAxis, shown, stable, startsWithImputer, withExtrasModel }) {
   /** PATworks' names of the steps that can be exported, by op in lower case. */
   const EXPORT_CLASSES = Object.fromEntries(
     [
@@ -95,6 +95,7 @@ export function functions({ Dataset, FittedPipeline, PatworksError, Pipeline, ch
     if (fitted instanceof Pipeline || (fitted && typeof fitted === "object" && Array.isArray(fitted.steps) && typeof fitted.fit === "function" && typeof fitted.predict !== "function")) {
       throw exportFail("UnfittedExport", "Fit the model before exporting it.");
     }
+    oneResponseModel(fitted, what);
     if (!(fitted instanceof FittedPipeline)) {
       const last = Array.isArray(fitted?.steps) ? fitted.steps[fitted.steps.length - 1] : null;
       if (last?.op === "LSSVM" && last.kernel !== "linear" && !allowTrainingData) {
