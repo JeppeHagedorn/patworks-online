@@ -23,16 +23,19 @@
  *
  *   item        how the engine's chain holds it: "plain", "selector",
  *               "filter", "smoother", "prep", "pca", "composite" (a
- *               ColumnTransformer or FeatureUnion: branches of steps) or
+ *               ColumnTransformer or FeatureUnion: branches of steps),
+ *               "later" for a step of a later family, which patworks.js
+ *               fits between the engine's chains (families.js), or
  *               "augmenter" for an augmenter of pw.augmentation, which no
  *               chain holds
- *   module      "start" or "extra": where its fitting code is
+ *   module      "start", "extra" or "more": where its fitting code is
  *   learns      from the rows it is fitted on: "none", "x", or "y" (the
  *               spectra and the response). "x" may be cautious (MSC with a
  *               reference), never the reverse
  *   response    "none" or "numeric" (a step that learns y)
- *   rows        per-row fields it reads: [{ field: "group", at: "fit" or
- *               "fit+predict" }]
+ *   rows        whether it reads the rows' groups: [{ field: "group", at:
+ *               "fit" or "fit+predict" }]. (A later step that reads a column
+ *               of samples says so itself, when the data do not have it)
  *   missing     "refuses" or "accepts" spectra with NaN, as the first step;
  *               "em" for a pca() that imputes, which no route takes yet
  *   holdsFittedModel  it carries a model fitted before, on all its rows
@@ -66,6 +69,13 @@ const smoother = { item: "smoother", module: "extra" };
 const selector = { item: "selector", module: "extra", learns: "y", response: "numeric", output: "chosen" };
 const responseFilter = { item: "filter", module: "extra", learns: "y", response: "numeric" };
 const composite = { item: "composite", module: "extra", output: "features" };
+/**
+ * A step of a later family that keeps the columns and learns from the spectra;
+ * what differs is said beside it. One that learns from the reference values
+ * says both `learns: "y"` and `response: "numeric"`: without the second it
+ * would be let into a route that has none, and it does not get them.
+ */
+const laterStep = { item: "later", module: "more", learns: "x" };
 const ifEmpty = (option, yes, no) => (s) => (given(s[option]) ? no : yes);
 
 export const STEPS = {
@@ -150,6 +160,18 @@ export const STEPS = {
   PCA: { item: "pca", module: "extra", learns: "x", missing: (s) => (is(s.missingX, "em") ? "em" : "refuses"), output: "features", axis: "gone" },
   ColumnTransformer: composite,
   FeatureUnion: composite,
+  // The steps of the later families (docs/ADDING_A_FAMILY.md), e.g. `Name: { ...laterStep, output: "features", axis: "gone" },`,
+  // each under the line of its family:
+  // ---- robust
+  // ---- explain
+  // ---- impute
+  // ---- svm
+  // ---- projection
+  // ---- maps
+  // ---- multiway
+  // ---- imaging
+  // ---- trees
+  // ---- regression
 };
 
 /** Other names the engine reads. */
@@ -164,7 +186,7 @@ const ALIASES = {
 };
 const names = new Map([...Object.entries(ALIASES), ...Object.keys(STEPS).map((name) => [name.toLowerCase(), name])]);
 /** PATworks' package of a step (the engine reads VIPSelector and SRSelector under either of the first two). */
-const HOMES = { selector: ["featureSelection"], composite: ["compose"], pca: ["decomposition"] };
+const HOMES = { selector: ["featureSelection"], composite: ["compose"], pca: ["decomposition"], later: ["preprocessing", "featureSelection", "decomposition", "compose"] };
 const homes = (name) => (STEPS[name].holdsFittedModel ? ["preprocessing", "featureSelection"] : (HOMES[STEPS[name].item] ?? ["preprocessing"]));
 
 /** The table's name of a step's `op` in any spelling the engine reads (alias, case, PATworks' package), or null. */
@@ -276,6 +298,7 @@ const isFilter = (s) => s.item === "filter";
 const isSmoother = (s) => s.item === "smoother";
 const isPrep = (s) => s.item === "prep" && !s.holdsFittedModel;
 const isChained = (s) => s.item !== "plain";
+const isLater = (s) => s.item === "later";
 /** A step whose outputs stand at no wavelength of the data. */
 const isFeatures = (s) => s.output === "features";
 /** PCA and the composites (band features are a smoother). */
@@ -305,7 +328,7 @@ export function leadingSteps(steps) {
  * One entry per model.
  *
  *   kind       "regression" or "classifier"
- *   module     where its fitting code is
+ *   module     where its fitting code is: "start", "extra" or "more"
  *   response   "numeric", "labels" or "none" (a mixture model with a fixed library)
  *   responses  how many response columns it takes
  *   missing    "accepts" when it fits spectra with NaN itself, as the first
@@ -318,6 +341,9 @@ export function leadingSteps(steps) {
  */
 const extraModel = { kind: "regression", module: "extra", response: "numeric", responses: 1 };
 const classifier = { kind: "classifier", module: "extra", response: "labels", responses: 1 };
+/** The models of the later families: refitted in every fold. */
+const laterRegressor = { ...extraModel, module: "more" };
+const laterClassifier = { ...classifier, module: "more" };
 const imputes = (m) => m.missingX === "em";
 /** `value` of a model that does not impute. */
 const unlessImputing = (value) => (m) => (imputes(m) ? null : value);
@@ -341,11 +367,24 @@ export const MODELS = {
   LocallyWeightedPLS: extraModel,
   LSSVM: extraModel,
   SPORT: extraModel,
+  // The models of the later families (docs/ADDING_A_FAMILY.md), each under the line of its family:
+  // ---- envelope
+  PredictorEnvelope: laterRegressor,
+  // ---- robust
+  // ---- explain
+  // ---- impute
+  // ---- svm
+  // ---- projection
+  // ---- maps
+  // ---- multiway
+  // ---- imaging
+  // ---- trees
+  // ---- regression
 };
 
-/** The models a pipeline may end with, and those the refitting workflows take, for messages. */
-export const REGRESSION_MODELS = "pls(), pcr(), mlr(), knnRegression(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm(), sport(), cls() or pacls()";
-export const PIPELINE_MODELS = "pls(), pcr(), mlr(), knnRegression(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm(), sport(), plsda(), simca(), knn(), discriminantAnalysis(), cls() or pacls()";
+/** The models a pipeline may end with, and those the refitting workflows take, for messages. (Those of the later families are too many to name: the Library has them all.) */
+export const REGRESSION_MODELS = "pls(), pcr(), mlr(), knnRegression(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm(), sport(), cls(), pacls() or another regression model of the Library";
+export const PIPELINE_MODELS = "pls(), pcr(), mlr(), knnRegression(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm(), sport(), plsda(), simca(), knn(), discriminantAnalysis(), cls(), pacls() or another model of the Library";
 
 const LATENT = ["pls1", "pcr", "mlr"];
 const CALIBRATED = ["knnRegression", "cls", "pacls"];
@@ -403,7 +442,7 @@ const inPreprocess = (s) => (s.response === "numeric" ? "no-response" : "chain")
  *
  *   reason    what kind of reason, for the user: "fitted-model", "labels",
  *             "no-response", "columns", "rows", "samples", "keeps-model", "missing",
- *             "features", "chain", "augmenter"
+ *             "features", "chain", "family", "augmenter"
  *   applies   (step, model, branch) => boolean, on declarations; branch is ""
  *             outside a composite
  *   code, id  of the PatworksError
@@ -663,6 +702,23 @@ export const REFUSALS = {
     upstream: false,
     opens: null,
   },
+  /** The later families' steps are fitted between the engine's chains (families.js), so a route that hands the whole chain to the engine cannot hold one. */
+  laterInEngine: {
+    ...unsupported,
+    reason: "family",
+    applies: isLater,
+    message: (s, _, where) => `${where} runs its steps inside the engine, where ${s.as} is not: fit it first with fitSteps(), and give ${where} the spectra it transforms. A search that must refit it is gridSearch() over a pipeline.`,
+    upstream: false,
+    opens: null,
+  },
+  laterInBranch: {
+    ...unsupported,
+    reason: "family",
+    applies: (s, _, branch) => isLater(s) && branch !== "",
+    message: (s) => `${s.as} does not run in a branch of columnTransformer() or featureUnion() yet: put it before or after that step.`,
+    upstream: false,
+    opens: null,
+  },
   chainInReport: { ...invalid, reason: "chain", applies: isChained, message: (s, _, where) => `${where} takes plain preprocessing steps; ${onlyPlain(s)} (a selector, orthogonal filter or a baseline/smoother of pw.fitStep) is not one: report a step before it.`, upstream: false, opens: null },
 };
 
@@ -671,11 +727,11 @@ export const REFUSALS = {
 /** Whether the engine's loops fit the model: they know no imputation. */
 const inEngine = (m) => isLatent(m) && m.missing !== "accepts";
 /** The loop of a model the engine cross-validates: by the kinds of its steps, else one refit per fold. */
-const chainLoop = (steps, m) => (!inEngine(m) ? "refit" : steps.some((s) => s.module === "extra") ? "engine-chain" : "engine-plain");
+const chainLoop = (steps, m) => (!inEngine(m) || steps.some(isLater) ? "refit" : steps.some((s) => s.module === "extra") ? "engine-chain" : "engine-plain");
 // The engine's loop for plsda() takes the plain steps alone.
 const crossValidateLoop = (steps, m) => (m.op === "plsda" ? (m.missing === "accepts" || steps.some(isChained) ? "refit" : "engine-plain") : chainLoop(steps, m));
 // The searches' engine loops fit the scaler steps too, but take no nuisance matrices.
-const searchLoop = (steps, m) => (!inEngine(m) || steps.some(isFilter) ? "refit" : steps.some(isChained) ? "engine-chain" : "engine-plain");
+const searchLoop = (steps, m) => (!inEngine(m) || steps.some((s) => isFilter(s) || isLater(s)) ? "refit" : steps.some(isChained) ? "engine-chain" : "engine-plain");
 const bootstrapLoop = (steps) => (steps.some((s) => isFilter(s) || isSmoother(s) || isCompound(s)) ? "engine-chain" : "engine-plain");
 
 const BUILD = ["filterOnLabels", "selectorOnLabels", "smootherOnLabels"];
@@ -688,7 +744,7 @@ const REGRESSORS = ["regression", "ensemble"];
 /** The wave-7 regressors and the ensembles are refitted by the workflows' loop, which says so. */
 const refitWhere = (m) => (CALIBRATED.includes(m.op) || isClass(m) ? "crossValidate()" : "a cross-validation");
 /** The searches cut windows of the wavelengths after the steps. */
-const INTERVALS = ["fittedInIntervals", "featuresInIntervals", "selectorInIntervals", "widthInIntervals"];
+const INTERVALS = ["laterInEngine", "fittedInIntervals", "featuresInIntervals", "selectorInIntervals", "widthInIntervals"];
 
 /**
  * One entry per public function that fits or refits steps.
@@ -767,11 +823,11 @@ export const ROUTES = {
     refits: true,
     models: ["pls1"],
     notTaken: { code: "UNSUPPORTED_MODEL", id: "patworks:modelSelection:Template", message: () => "The template must end in the corresponding native PCA or PLS class: a pipeline ending with pls(), or a number of components. (patworks:modelSelection:Template)" },
-    refuse: ["rowsInBootstrap", "fittedInBootstrap", "selectorInBootstrap", "pcaInBootstrap"],
+    refuse: ["laterInEngine", "rowsInBootstrap", "fittedInBootstrap", "selectorInBootstrap", "pcaInBootstrap"],
     where: "bootstrapPLS",
     loop: bootstrapLoop,
   },
-  bootstrapPCA: { refits: true, model: null, refuse: ["rowsInBootstrap", "fittedInBootstrap", "selectorInBootstrap", "pcaInBootstrap", "noResponseInPca"], where: "bootstrapPCA", loop: bootstrapLoop },
+  bootstrapPCA: { refits: true, model: null, refuse: ["laterInEngine", "rowsInBootstrap", "fittedInBootstrap", "selectorInBootstrap", "pcaInBootstrap", "noResponseInPca"], where: "bootstrapPCA", loop: bootstrapLoop },
   plsdaPathSearch: {
     refits: true,
     missing: "step",
@@ -780,27 +836,27 @@ export const ROUTES = {
     where: "plsdaPathSearch",
     loop: crossValidateLoop,
   },
-  screenPLS: { refits: true, missing: "step", model: "pls1", refuse: ["fittedInScreen"], where: "screenPLS", loop: () => "engine-chain" },
+  screenPLS: { refits: true, missing: "step", model: "pls1", refuse: ["laterInEngine", "fittedInScreen"], where: "screenPLS", loop: () => "engine-chain" },
   screenPLSDA: {
     refits: true,
     missing: "step",
     model: "plsda",
-    refuse: ["fittedInScreen", "filterOnLabels", "selectorInPlsdaSearch", "smootherOnLabels"],
+    refuse: ["laterInEngine", "fittedInScreen", "filterOnLabels", "selectorInPlsdaSearch", "smootherOnLabels"],
     where: "screenPLSDA",
     loop: () => "engine-chain",
   },
   intervalPLSSearch: { refits: true, model: "pls1", refuse: INTERVALS, where: "intervalPLSSearch()", loop: chainLoop },
   multiIntervalPLSSearch: { refits: true, model: "pls1", refuse: INTERVALS, where: "multiIntervalPLSSearch()", loop: chainLoop },
-  mccvOutlierMap: { refits: true, models: LATENT, notTaken: { code: "INVALID_ESTIMATOR", id: null, message: () => "template must be a number of PLS components or a pipeline ending with pls(), pcr() or mlr()." }, refuse: ["fittedInMccv"], where: "mccvOutlierMap()", loop: chainLoop },
-  deletionRefit: { refits: true, models: LATENT, notTaken: { code: "UNSUPPORTED_MODEL", id: null, message: () => 'method "refit" refits a fitted pls(), pcr() or mlr() pipeline.' }, refuse: ["modelInDeletion"], where: 'the deletion refit (method: "refit")', loop: chainLoop },
-  batchMonitor: { refits: true, model: null, refuse: ["fittedInMonitor", "responseInMonitor"], where: "batchMonitor()", loop: chainLoop },
+  mccvOutlierMap: { refits: true, models: LATENT, notTaken: { code: "INVALID_ESTIMATOR", id: null, message: () => "template must be a number of PLS components or a pipeline ending with pls(), pcr() or mlr()." }, refuse: ["laterInEngine", "fittedInMccv"], where: "mccvOutlierMap()", loop: chainLoop },
+  deletionRefit: { refits: true, models: LATENT, notTaken: { code: "UNSUPPORTED_MODEL", id: null, message: () => 'method "refit" refits a fitted pls(), pcr() or mlr() pipeline.' }, refuse: ["laterInEngine", "modelInDeletion"], where: 'the deletion refit (method: "refit")', loop: chainLoop },
+  batchMonitor: { refits: true, model: null, refuse: ["laterInEngine", "fittedInMonitor", "responseInMonitor"], where: "batchMonitor()", loop: chainLoop },
   selectSamples: { missing: "step", model: null, refuse: ["selectedReferences", "smoothedReferences"], where: "selectSamples()" },
-  preprocess: { model: null, refuse: ["filterInPreprocess", "learnerInPreprocess", "selectorInPreprocess", "smootherInPreprocess", "compoundInPreprocess"], where: "preprocess()" },
+  preprocess: { model: null, refuse: ["laterInEngine", "filterInPreprocess", "learnerInPreprocess", "selectorInPreprocess", "smootherInPreprocess", "compoundInPreprocess"], where: "preprocess()" },
   fitSteps: { missing: "step", model: null, refuse: ["chainInFitSteps"], where: "fitSteps()" },
   sportView: { model: null, refuse: ["samplesInView", "fittedInView", "chainInView"], where: "a sport() view" },
   normalizationReport: { model: null, refuse: ["chainInReport"], where: "normalizationReport" },
-  multiBlockRegressor: { model: null, refuse: ["groupsInBlocks"], where: "multiBlockRegressor()", kinds: ["regression"], notTaken: invalidTemplate },
-  domainInvariantPls: { model: null, refuse: ["samplesInView", "fittedInView", "groupsInTarget"], where: "domainInvariantPls()" },
+  multiBlockRegressor: { model: null, refuse: ["laterInEngine", "groupsInBlocks"], where: "multiBlockRegressor()", kinds: ["regression"], notTaken: invalidTemplate },
+  domainInvariantPls: { model: null, refuse: ["laterInEngine", "samplesInView", "fittedInView", "groupsInTarget"], where: "domainInvariantPls()" },
 };
 
 /** The models with missingX: "em". */
@@ -815,7 +871,7 @@ const valueOf = (v, ...of) => (typeof v === "function" ? v(...of) : v);
 function refusalOf(route, steps, m) {
   const r = ROUTES[route];
   const all = everyStep(steps);
-  for (const name of ["augmenter", "gapsInPca", ...(r.refuse ?? [])]) {
+  for (const name of ["augmenter", "gapsInPca", "laterInBranch", ...(r.refuse ?? [])]) {
     const rule = REFUSALS[name];
     const found = all.find(({ s, branch }) => rule.applies(s, m, branch));
     if (!found) continue;
@@ -841,7 +897,8 @@ function refusalOf(route, steps, m) {
  *   steps     the declaration of each step ([] for an ensemble: see members)
  *   members   an ensemble's plans
  *   model     the declaration of the model
- *   module    "start", or "extra" when a step or the model needs it. The
+ *   module    "start", "extra" when a step or the model needs that module, or
+ *             "more" when they need only that of the later families. The
  *             engine's loops fit pls1, pcr and mlr themselves, by IKPLS 1
  *             whatever the algorithm: there the model needs no module
  *   missing   whether the spectra may hold NaN: the first step fills them (of an
@@ -876,7 +933,7 @@ export function planOf(template, route, about = {}) {
     steps,
     members,
     model: m,
-    module: (m.module === "extra" && !(isLatent(m) && loop?.startsWith("engine"))) || steps.some((s) => s.module === "extra") ? "extra" : "start",
+    module: (m.module === "extra" && !(isLatent(m) && loop?.startsWith("engine"))) || steps.some((s) => s.module === "extra") ? "extra" : [m, ...steps].some((s) => s.module === "more") ? "more" : "start",
     missing: r.missing !== undefined && (members ? members.length > 0 && members.every((p) => p.missing && p.steps.length > 0) : (steps[0] ?? (r.missing === true ? m : null))?.missing === "accepts"),
     gaps: r.missing ? { models: r.missing === true ? IMPUTING.filter(({ op, kind }) => (!r.kinds || r.kinds.includes(kind)) && (!r.models || r.models.includes(op))).map(({ name }) => name) : [] } : null,
     response: m.response === "labels" ? "labels" : m.response === "numeric" || steps.some((s) => s.response === "numeric") ? "numeric" : "none",

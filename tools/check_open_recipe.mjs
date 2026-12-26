@@ -137,9 +137,12 @@ const LAST = {
   knnRegression: () => [pw.knnRegression({ neighbors: 3 })], cls: () => [pw.cls({ algorithm: "ls" }), pw.cls({ pureSpectra: data.pure, component: 0, algorithm: "ls" })], pacls: () => [pw.pacls(), pw.pacls({ pureSpectra: data.pure, component: 0 })],
   HuberPLS: () => [pw.huberPls({ components: 2 })], KernelPLS: () => [pw.kernelPls({ components: 2 })], LocallyWeightedPLS: () => [pw.locallyWeightedPls({ components: 2, numNeighbors: 12 })], LSSVM: () => [pw.lssvm()],
   SPORT: () => [pw.sport({ views: [[pw.savgol({ window: 7, polyOrder: 2 })], [pw.step("SNV"), pw.meanCenter()], [], [pw.snv()]], components: [1, 1, 1, 1] })],
+  PredictorEnvelope: () => [pw.predictorEnvelope(), pw.predictorEnvelope({ dimension: 1, numBasis: 9, maxIterations: 7 })],
 };
-check("every step of web/contract.js is here", same(Object.keys(CASES).sort(), Object.keys(STEPS).sort()));
-check("every model too, but the ensemble, which is no pipeline", same([...Object.keys(LAST), "PredictionEnsemble"].sort(), Object.keys(MODELS).sort()));
+// (The steps and models of the later families do the same in the check of each: tools/family_checks.mjs; check_contract.mjs holds that each is tried.)
+const mustBeHere = (table, here) => Object.keys(table).filter((op) => table[op].module !== "more" || Object.hasOwn(here, op)).sort();
+check("every step of web/contract.js is here", same(Object.keys(CASES).sort(), mustBeHere(STEPS, CASES)));
+check("every model too, but the ensemble, which is no pipeline", same([...Object.keys(LAST), "PredictionEnsemble"].sort(), mustBeHere(MODELS, LAST)));
 const texts = [];
 {
   const count = { pairs: 0, fits: 0, fails: 0 };

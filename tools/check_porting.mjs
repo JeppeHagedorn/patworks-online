@@ -26,14 +26,18 @@
 // tools/check_contract.mjs; here only its form is checked, so that no row of
 // a function can hide in it.
 //
-//   node tools/check_porting.mjs
+//   node tools/check_porting.mjs           compare
+//   node tools/check_porting.mjs --write   first write the two lines that count
+//       the rows (after a row changed, and after a merge of two branches that
+//       each changed some: neither branch's numbers are right then)
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { laterParts } from "./later_parts.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const read = (path) => readFileSync(`${root}${path}`, "utf8");
-const doc = read("docs/PORTING.md");
+let doc = read("docs/PORTING.md");
 const api = read("web/patworks.js");
 const upstream = JSON.parse(read("tools/fixtures/upstream_functions.json"));
 
@@ -108,9 +112,11 @@ function readTables(text) {
 const placesOf = (note) => [...note.matchAll(/`([\w.-]+\.(?:html|js))#([^`]+)`/g)].map((m) => [m[1], m[2]]);
 const pwNames = (note) => [...note.matchAll(/(?<![\w$.])pw\.([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)/g)].map((m) => m[1]);
 const fittedNames = (note) => [...note.matchAll(/(?<![\w$.])fitted\.([A-Za-z_$][\w$]*)/g)].map((m) => m[1]);
-/** Methods of the fitted objects: in the body of a class Fitted…, or added to its prototype. */
+/** Methods of the fitted objects: in the body of a class Fitted…, or added to its prototype; in patworks.js, and in the files it loads later (there inside one function too). */
+const sources = [api, ...laterParts.map((file) => read(`web/${file}`)).flatMap((text) => [text, text.replace(/^ {2}/gm, "")])];
 const fittedMethods = new Set(
-  [...api.matchAll(/^(?:export )?class Fitted\w* [^\n]*\{\n([\s\S]*?)^\}/gm), ...api.matchAll(/^Object\.assign\(Fitted\w*\.prototype, \{\n([\s\S]*?)^\}\);/gm)]
+  sources
+    .flatMap((text) => [...text.matchAll(/^(?:export )?class Fitted\w* [^\n]*\{\n([\s\S]*?)^\}/gm), ...text.matchAll(/^Object\.assign\(Fitted\w*\.prototype, \{\n([\s\S]*?)^\}\);/gm)])
     .flatMap((m) => [...m[1].matchAll(/^  (?:async )?([A-Za-z_$][\w$]*)\(/gm)].map((k) => k[1])),
 );
 /** Names callable here, in lower case: exports, their members in pw.augmentation, pw.doe and pw.datasets, and the preprocessing steps. */
@@ -141,15 +147,24 @@ function coverage(text) {
     notFindable: rows.filter((row) => ["ported", "partly ported"].includes(row.status) && !findable(row)).map((row) => row.names[0]),
     noSuchExport: [...new Set(rows.flatMap((row) => pwNames(row.note)))].filter((name) => !resolves(name)),
     noSuchMethod: [...new Set(rows.flatMap((row) => fittedNames(row.note)))].filter((name) => !fittedMethods.has(name)),
+    counted: [summary, sentence],
     summary: text.split("\n").filter((line) => line.startsWith("Summary: ")).every((line) => line === summary) && text.includes(`\n${summary}\n`) ? "right" : `should be "${summary}"`,
     sentence: text.includes(`\n${sentence}`) ? "right" : `should be "${sentence} ..."`,
     commit: text.includes(`commit ${upstream.patworksCommit.slice(0, 7)})`) ? "right" : `should name ${upstream.patworksCommit.slice(0, 7)}`,
   };
 }
 
+if (process.argv.includes("--write")) {
+  const [summary, sentence] = coverage(doc).counted;
+  const written = doc.replace(/^Summary: .*$/m, () => summary).replace(/^The \d+ rows name \d+ of the \d+ public functions and classes; the other \d+ are old names/m, () => sentence);
+  if (written !== doc) writeFileSync(`${root}docs/PORTING.md`, written);
+  console.log(written === doc ? "docs/PORTING.md: its counts are right." : `docs/PORTING.md: counts written. ${summary}`);
+  doc = written;
+}
+
 // 0. The files that the documentation names in code marks.
 const missingFiles = [];
-for (const file of ["README.md", "docs/PORTING.md", "docs/SCRIPT_RECIPES.md"]) {
+for (const file of ["README.md", "docs/PORTING.md", "docs/SCRIPT_RECIPES.md", "docs/ADDING_A_FAMILY.md"].filter((file) => existsSync(root + file))) {
   for (const [, path] of read(file).matchAll(/`((?:tools|web|crates|docs)\/[\w./-]+)`/g)) if (!existsSync(root + path)) missingFiles.push(`${file}: ${path}`);
 }
 check("every file under tools/, web/, crates/ and docs/ that README and docs/ name exists", missingFiles, []);
@@ -178,7 +193,6 @@ check("the document names the commit of the list", found.commit, "right");
 const line = (name) => doc.split("\n").find((text) => text.startsWith(`| \`${name}\` |`));
 const savgol = line("SavGol");
 const autoencoder = line("Autoencoder");
-const tsne = line("TSNE");
 const after = (row) => (text) => text.replace(savgol, () => `${savgol}\n${row}`);
 const unicorns = {
   "without backticks": "| UnicornFilter | ported | – | – | x |",
@@ -200,7 +214,7 @@ const faults = {
   "a function's row among the refused steps": [(text) => text.replace(`\n${REFUSALS.end}`, () => `| \`UnicornFilter\` | ported | – | – | x |\n\n${REFUSALS.end}`), (f) => f.notInPatworks, ["Steps a route refuses, and why.UnicornFilter"]],
   "a refusal outside its markers": [(text) => `${text}\n${REFUSALS.header}\n`, (f) => f.unreadable, [REFUSALS.header.slice(0, 80)]],
   "an exclusion without its reason": [(text) => text.replace(autoencoder, "| `Autoencoder` | excluded | low | hard |  |"), (f) => f.withoutNote, ["decomposition.Autoencoder: excluded"]],
-  "a planned row that lost its wave": [(text) => text.replace(tsne, tsne.replace("| planned, wave 14 |", "| planned |")), (f) => f.withoutWave, ["decomposition.TSNE"]],
+  "a planned row that lost its wave": [(text) => text.replace(savgol, savgol.replace("| ported |", "| planned |")), (f) => f.withoutWave, ["preprocessing.SavGol"]],
   "a function called ported that is nowhere": [(text) => text.replace(autoencoder, autoencoder.replace("| excluded |", "| ported |")), (f) => f.notFindable, ["decomposition.Autoencoder"]],
   "a pw name that does not exist, after await": [(text) => text.replace(autoencoder, autoencoder.replace(/ \|$/, "; `await pw.nope()` |")), (f) => f.noSuchExport, ["nope"]],
   "a member that does not exist": [(text) => text.replace(autoencoder, autoencoder.replace(/ \|$/, "; `pw.datasets.fromUnicorns` |")), (f) => f.noSuchExport, ["datasets.fromUnicorns"]],

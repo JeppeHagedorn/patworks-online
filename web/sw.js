@@ -52,7 +52,8 @@ const EARLIER = "patworks-online:copy:";
 // 19: what the columns of a file are (columns-card.js), and what they say of the samples (samples-card.js).
 // 20: the Library (library.js, library.css, its two files built from docs/library, and example-setup.js),
 // and the export of a model as Python, out of patworks.js (model-export.js).
-const PROTOCOL = 20;
+// 21: studies.js, families.js and the module of the later families (pkg/patworks_more), with their files, each under the name of its family below.
+const PROTOCOL = 21;
 const COMPLETE = "__complete__";
 const STALL_MS = 4000;
 // Every file the app can load (tools/check_page.mjs checks this against web/).
@@ -95,6 +96,22 @@ const ASSETS = [
   "validation-studies.js",
   "process-runs.js",
   "model-export.js",
+  "studies.js",
+  "families.js",
+  // ---- envelope
+  "envelope.js",
+  // ---- robust
+  // ---- explain
+  // ---- impute
+  // ---- svm
+  // ---- projection
+  // ---- maps
+  // ---- multiway
+  // ---- imaging
+  // ---- trees
+  // ---- regression
+  // ---- plots
+  // ----
   "engine-worker.js",
   "script-cell.js",
   "script-worker.js",
@@ -119,6 +136,8 @@ const ASSETS = [
   "pkg/patworks_wasm_bg.wasm",
   "pkg/patworks_extra.js",
   "pkg/patworks_extra_bg.wasm",
+  "pkg/patworks_more.js",
+  "pkg/patworks_more_bg.wasm",
   "pkg/build.json",
   "data/beer.json",
   "data/bench-reference.json",

@@ -35,7 +35,8 @@ function datasetOf(study, part, role, rows, [first, last], classes) {
  * The fitted preprocessing as analyze() uses a chain of the engine: its
  * transformed calibration rows, and transform(X, rows, groups) for others. A
  * step that reads batches gets their codes as at the fit, and a batch not seen
- * there one of its own (as patworks.js does it).
+ * there one of its own (as patworks.js does it); a step of a later family gets
+ * the rows as a dataset.
  */
 function chainOf(fitted, features, kept) {
   const handle = fitted.preprocessor;
@@ -48,10 +49,13 @@ function chainOf(fitted, features, kept) {
     kept,
     axis: features ? [] : fitted.outputAxis,
     transform(X, rows, groups) {
-      if (!grouped) return handle.transform(X, rows);
+      const places = Array.from({ length: rows }, (_, i) => i);
+      // (An error names a row as the engine does: analyze() puts the sample's name there.)
+      const known = handle.laterSteps && new pw.Dataset({ name: "study", axis: fitted.axis, X, y: new Float64Array(rows).fill(NaN), ids: places.map((i) => `row ${i} (0-based)`), roles: places.map(() => "test"), sourceRows: places, groups: groups ? Array.from(groups, String) : null });
+      if (!grouped) return handle.transform(X, rows, known);
       const codes = new Map(names.map((name, k) => [name, k]));
       const code = (name) => codes.get(name) ?? (codes.set(name, codes.size), codes.size - 1);
-      return handle.transformGrouped(X, rows, Uint32Array.from(groups ?? [], (name) => code(String(name))));
+      return handle.transformGrouped(X, rows, Uint32Array.from(groups ?? [], (name) => code(String(name))), known);
     },
     free() {}, // (the fitted pipeline's own: analyzeRecipe disposes of it)
   };

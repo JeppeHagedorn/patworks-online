@@ -1,6 +1,6 @@
 # PATworks capabilities in the port
 
-Every public function and class of PATworks (the MATLAB toolbox, commit b882c28) and where it stands in this port. The list of names comes from the source itself (`tools/list_upstream_functions.py` writes `tools/fixtures/upstream_functions.json`), and `tools/check_porting.mjs` fails when one has no row here, when a row names one that does not exist, or when a count below is off. What a method that works here is for, when to use it and when not is in the [Library](library/README.md), with its options and a tested example where the page has no control for it; `tools/check_library.mjs` fails when a row that is ported or partly ported has no entry there.
+Every public function and class of PATworks (the MATLAB toolbox, commit 004e1f4) and where it stands in this port. The list of names comes from the source itself (`tools/list_upstream_functions.py` writes `tools/fixtures/upstream_functions.json`), and `tools/check_porting.mjs` fails when one has no row here, when a row names one that does not exist, or when a count below is off. What a method that works here is for, when to use it and when not is in the [Library](library/README.md), with its options and a tested example where the page has no control for it; `tools/check_library.mjs` fails when a row that is ported or partly ported has no entry there.
 
 What each status means:
 
@@ -14,11 +14,11 @@ What each status means:
 
 A page view reproduces the question a PATworks plot answers, not its options or its look. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser; rows added in wave 10 were not judged (–). No status claims equality with MATLAB, which has not been run.
 
-Summary: 155 ported, 54 partly ported, 0 in progress, 27 planned, 18 waiting for a real need, 21 excluded, 24 page view, 38 page view in part, 43 no page view yet (of 380).
+Summary: 156 ported, 54 partly ported, 0 in progress, 27 planned, 17 waiting for a real need, 21 excluded, 24 page view, 38 page view in part, 43 no page view yet (of 380).
 
 The 380 rows name 405 of the 410 public functions and classes; the other 5 are old names kept for compatibility, noted at the row of the current name.
 
-**Changed in b882c28 (release 1.2.0) and not taken over yet.** The port was held to 432f9a3 before. What b882c28 changed, one line per piece of work; a line goes with the commit that takes it over:
+**Changed in b882c28 (release 1.2.0) and not taken over yet.** The port was held to 432f9a3 before; 004e1f4, which it is held to now, differs from b882c28 in three dates and a status note alone. What b882c28 changed, one line per piece of work; a line goes with the commit that takes it over:
 
 - `PCAImputer`, a new step (wave 12).
 
@@ -148,7 +148,7 @@ The 380 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `PACLS` | ported | medium | easy | `pw.fitPACLS` (supplied, reduced, residual and prediction-time shapes), `pw.pacls()` in pipelines (fixed library or one analyte) |
 | `PairedBarlowRegressor` | waiting for a real need | low | hard | needs spectra paired between two instruments or states. Gradient descent without random numbers |
 | `PredictionEnsemble` | partly ported | low | easy | `pw.predictionEnsemble(members, { method, weights, cvWeighting, numWeightFolds, seed, groups })`; mean, fixed weights, CV weights (1/MSE; `groups` true or the name of a column), median; crossValidate, gridSearch and permutationTest refit it per fold; CV-weight folds are this port's shuffled k-fold (not MATLAB's stream); missing: several responses (PATworks' fit takes a response matrix; datasets carry one) |
-| `PredictorEnvelope` | waiting for a real need | low | hard | an alternative to PLS for one response, by gradient descent without random numbers |
+| `PredictorEnvelope` | ported | low | hard | pipeline model `pw.predictorEnvelope()`: Dimension, NumBasis, MaxIterations; one response, as PATworks. `fitted.transform()` gives the envelope scores; ObjectivePath, TrainingRank and Basis are fields. Whether the descent converged is said too, with a warning when it did not (PATworks does not say) |
 | `RandomForest` | waiting for a real need | low | hard | could be ported. Meant for a moderate number of variables: PATworks' own help recommends PLS for full spectra with a linear response. The draws of a seed (`mrg32k3a`) would not be MATLAB's |
 | `RobustPLS` | planned, wave 12 | medium | hard | package A9. Its search starts from random subsets on `mt19937ar`, so another seed can keep other samples; with Alpha = 1 nothing is trimmed and it equals classical PLS |
 | `SBC` | ported | medium | easy | `pw.sbc({ analyteSpectrum, numNoiseComponents, regularization, center, scale, concentrationOffset }).fit(noise)`; coefficients, unit response, noise SD, noise eigenvalues and rank in `details`; fit takes no responses, so `NoiseCalibrationOnly` cannot arise; no `diagnostics`/`score` (use `pw.evaluate`) |
@@ -554,6 +554,7 @@ Refused pairs of a step and a route, from `web/contract.js`. "build" is `pw.pipe
 - features: the step's output is a table of features, not spectra
 - missing: the step fills missing values, which the steps around it do not take
 - chain: the route runs the start module's plain steps, and this one is fitted in the engine's chain
+- family: the route hands its steps to the engine in one piece, and a step of a later family is fitted between the engine's
 
 | Where | Steps | Before | Reason | In PATworks | Opens with |
 |---|---|---|---|---|---|
@@ -565,7 +566,7 @@ Refused pairs of a step and a route, from `web/contract.js`. "build" is `pw.pipe
 | crossValidate, crossValidate(splits), gridSearch, permutationTest, splitConformal, predictionEnsemble | RangeSelector, IndexSelector, SIMCADerivative, FoldPLSSelector, IntervalPLSSelector, CARSSelector, CARSSelector(groups), MCUVESelector, SPASelector, CovSelSelector, RecursivePLSSelector | cls(library), pacls(library) | columns | refused too | stays refused |
 | crossValidate, crossValidate(splits) | VIPSelector, SRSelector, FeatureUnion(VIPSelector) | any model it reaches | fitted-model | refused too | stays refused |
 | crossValidate, crossValidate(splits), gridSearch, permutationTest, splitConformal, predictionEnsemble | ColumnTransformer, FeatureUnion, FeatureUnion(y) | cls(library), pacls(library) | features | runs | stays refused |
-| gridSearch, permutationTest, splitConformal, predictionEnsemble | VIPSelector, SRSelector, FeatureUnion(VIPSelector) | pls, pcr, mlr, knnRegression, cls, pacls, cls(library), pacls(library), huberPls, kernelPls, lwpls, lssvm, sport | fitted-model | refused too | stays refused |
+| gridSearch, permutationTest, splitConformal, predictionEnsemble | VIPSelector, SRSelector, FeatureUnion(VIPSelector) | pls, pcr, mlr, knnRegression, cls, pacls, cls(library), pacls(library), huberPls, kernelPls, lwpls, lssvm, sport, predictorEnvelope | fitted-model | refused too | stays refused |
 | bootstrapPLS | FoldPLSSelector, IntervalPLSSelector, CARSSelector, CARSSelector(groups), MCUVESelector, SPASelector, CovSelSelector, RecursivePLSSelector, PCA, FeatureUnion, FeatureUnion(y) | pls | columns | refused too | stays refused |
 | bootstrapPLS | VIPSelector, FeatureUnion(VIPSelector) | pls | fitted-model | runs | stays refused |
 | bootstrapPLS | SRSelector | pls | fitted-model | refused too | stays refused |

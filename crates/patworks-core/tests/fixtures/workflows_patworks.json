@@ -1,6 +1,6 @@
 {
  "source": "https://github.com/JeppeHagedorn/patworks",
- "patworksCommit": "b882c28c4bdbc2720f884bc47a6e920eae158eff",
+ "patworksCommit": "004e1f45ea3ed8004a0a8410982dfc1739e4fd75",
  "note": "Transcribed from the MATLAB tests named in each case's source; NaN is null; row positions 0-based.",
  "randomizationTest": [
   {

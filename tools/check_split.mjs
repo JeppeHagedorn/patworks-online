@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// The engine's two modules (start, and extras loaded on first use) behave as
-// one module did:
+// The engine's modules (start, and extras and the module of the later
+// families, each loaded on first use) behave as one module did:
 //
 // 1. Diagnostics describe the fitted model, whatever the caller changes
 //    afterwards (the steps it fitted from, fitted.calibration.X): the
@@ -15,6 +15,10 @@
 // 4. What the start module computes needs no extras: crossValidate of pls()
 //    with any algorithm (the engine's loop fits IKPLS 1), pcr() and mlr() runs
 //    where the extras cannot load.
+// 5. The module of the later families (docs/ADDING_A_FAMILY.md) comes with the
+//    first call of one of them and not before, once however many calls wait
+//    for it, needs no extras, is tried again after a failed download, says
+//    what is missing offline, and is refused from another build.
 //
 // Every case runs on a fresh copy of patworks.js (its own extras state), so
 // the first call of each finds the extras module not yet loaded.
@@ -345,6 +349,81 @@ console.log(JSON.stringify(out));`;
   for (const [name, got] of Object.entries(ran)) {
     const same = name.startsWith("pls(") ? got === ran["pls(), foldIds"] : true;
     check(`crossValidate of ${name} runs${name.startsWith("pls(") ? ", with the numbers of pls()" : ""}`, /^[\d.]+,/.test(got) && same, got.slice(0, 120));
+  }
+}
+
+// ---------------------------------------------------------------- 5
+console.log("\nThe module of the later families:");
+{
+  const { execFileSync } = await import("node:child_process");
+  const { mkdtempSync, rmSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  /** `code` in a process of its own, with pw loaded by `given`, the data in `cal` and what it reads and fetches counted; what `out` holds at the end. */
+  const alone = (given, code, before = "") =>
+    JSON.parse(
+      execFileSync(process.execPath, ["--input-type=module", "-e", `import { readFileSync } from "node:fs";
+const web = ${JSON.stringify(new URL("web/", root).pathname)};
+const bytes = (name) => readFileSync(web + "pkg/" + name + "_bg.wasm");
+const instances = [];
+const { instantiate } = WebAssembly;
+WebAssembly.instantiate = (source, ...rest) => (instances.push(source.byteLength ?? "module"), instantiate(source, ...rest));
+const { Instance } = WebAssembly;
+WebAssembly.Instance = class extends Instance { constructor(module, imports) { super(module, imports); instances.push(WebAssembly.Module.exports(module).length); } };
+${before}
+const pw = await import(web + "patworks.js");
+await pw.load(${given});
+const cal = pw.datasets.fromJSON(JSON.parse(readFileSync(web + "data/beer.json", "utf8"))).role("calibration");
+const out = {};
+const envelope = () => pw.pipeline(pw.predictorEnvelope({ numBasis: 5 })).fit(cal);
+const said = (promise) => promise.then(() => "done", (error) => error.code + ": " + error.message);
+${code}
+console.log(JSON.stringify(out));`], { encoding: "utf8" }),
+    );
+  const ours = '{ module: bytes("patworks_wasm"), extra: Uint8Array.of(0, 1, 2), more: bytes("patworks_more") }';
+  const once = alone(ours, `const refused = said(pw.pipeline(pw.minMaxScale(), pw.pls({ components: 1 })).fit(cal));
+await pw.pipeline(pw.snv(), pw.pls({ components: 2 })).fit(cal);
+out.before = instances.length;
+const three = await Promise.all([envelope(), envelope(), envelope()]);
+out.after = instances.length;
+await envelope();
+out.again = instances.length;
+out.same = three.every((f) => f.details.coef.length === cal.cols && String(f.details.coef) === String(three[0].details.coef));
+out.extras = await refused;`);
+  check("it starts with the first call of one of its families, not before", once.before === 1 && once.after === 2, `instances: ${once.before}, then ${once.after}`);
+  check("three calls at once and one after them share it", once.again === once.after && once.same, String(once.again));
+  check("it needs no extras (these cannot load here)", once.extras.startsWith("ENGINE_FAILED: The engine's extras module did not load"), once.extras);
+
+  // In Node the bytes are read from beside patworks.js where load() was not given them.
+  const beside = alone('{ module: bytes("patworks_wasm") }', "out.said = await said(envelope());");
+  check("without its bytes, Node reads them from beside patworks.js", beside.said === "done", beside.said);
+
+  // As in a browser (a window, no Node files): the download fails once, then answers.
+  const browser = `globalThis.window = globalThis;
+let answers = 0;
+globalThis.fetch = async (url) => {
+  if (!/patworks_more_bg/.test(url)) return new Response(null, { status: 404 });
+  if (++answers === 1) return new Response(null, { status: 503 });
+  return new Response(bytes("patworks_more"), { headers: { "content-type": "application/wasm" } });
+};`;
+  const retried = alone('{ module: bytes("patworks_wasm"), prefetch: false }', "out.first = await said(envelope()); out.second = await said(envelope()); out.answers = answers;", browser);
+  check("a failed download is said, and the next call tries again", /^ENGINE_FAILED: The engine's module of the later families did not load \(.*HTTP 503\)\.$/.test(retried.first) && retried.second === "done" && retried.answers === 2, `${retried.first} / ${retried.second}`);
+  const offline = alone('{ module: bytes("patworks_wasm"), prefetch: false }', "out.said = await said(envelope());", `globalThis.window = globalThis;
+Object.defineProperty(globalThis, "navigator", { value: { onLine: false }, configurable: true });
+globalThis.fetch = async () => { throw new TypeError("Failed to fetch"); };`);
+  check("offline, without it in the copy, the message says so and what to do", /^ENGINE_FAILED: The engine's module of the later families is not available offline here: .*Open the page once with a network to update the copy; until then their models and steps do not work offline/.test(offline.said), offline.said);
+
+  const sourceId = (await import(new URL("web/pkg/patworks_wasm.js", root))).sourceId();
+  const other = readFileSync(new URL("web/pkg/patworks_more_bg.wasm", root));
+  const at = other.indexOf(Buffer.from(sourceId));
+  check("it carries the start module's source id", at >= 0);
+  other.write("fedcba9876543210", at, "latin1");
+  const folder = mkdtempSync(`${tmpdir()}/patworks-split-`);
+  try {
+    writeFileSync(`${folder}/more.wasm`, other);
+    const mixed = alone(`{ module: bytes("patworks_wasm"), more: readFileSync(${JSON.stringify(`${folder}/more.wasm`)}) }`, "out.said = await said(envelope()); out.pls = await said(pw.pipeline(pw.pls({ components: 2 })).fit(cal));");
+    check("one of another build is refused, saying to reload while online; the start module keeps working", /^ENGINE_FAILED: .*another build.*Reload the page while online/.test(mixed.said) && mixed.pls === "done", mixed.said);
+  } finally {
+    rmSync(folder, { recursive: true });
   }
 }
 

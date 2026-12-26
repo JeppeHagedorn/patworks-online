@@ -42,7 +42,7 @@ import sys
 
 import numpy as np
 
-COMMIT = "b882c28"
+COMMIT = "004e1f4"
 SOURCE = "https://github.com/JeppeHagedorn/patworks"
 OUT = pathlib.Path(__file__).resolve().parents[1] / "crates/patworks-core/tests/fixtures/raman_patworks.json"
 

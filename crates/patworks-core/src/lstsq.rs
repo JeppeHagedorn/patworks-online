@@ -95,7 +95,8 @@ impl Qr {
         }
     }
 
-    /// b <- Q b.
+    /// b <- Q b. (Inlined, so that the modules with one caller hold no function more.)
+    #[inline(always)]
     fn apply_q(&self, b: &mut [f64]) {
         for (j, (v, beta)) in self.vectors.iter().zip(&self.betas).enumerate().rev() {
             let tail = &mut b[j..];
@@ -104,6 +105,19 @@ impl Qr {
                 *t -= projection * vi;
             }
         }
+    }
+
+    /// The columns of the economy Q (m x k), which are orthonormal also where
+    /// the design has less than full rank.
+    pub fn q_columns(&self) -> Vec<Vec<f64>> {
+        (0..self.k)
+            .map(|j| {
+                let mut column = vec![0.0; self.m];
+                column[j] = 1.0;
+                self.apply_q(&mut column);
+                column
+            })
+            .collect()
     }
 
     /// Least-squares coefficients (length k) of the right-hand side `b` (length m).
@@ -157,6 +171,26 @@ mod tests {
             1
         );
         assert_eq!(Qr::new(&[vec![0.1; 8], vec![1.0; 8]]).rank(), 1);
+    }
+
+    #[test]
+    fn q_is_orthonormal_and_q_times_r_is_the_design() {
+        let columns = [vec![1.0, 2.0, 2.0, 0.5], vec![3.0, -1.0, 4.0, 1.5]];
+        let qr = Qr::new(&columns);
+        let (q, r) = (qr.q_columns(), qr.r_by_rows());
+        for a in 0..2 {
+            for b in 0..2 {
+                let want = if a == b { 1.0 } else { 0.0 };
+                assert!((dot(&q[a], &q[b]) - want).abs() < 1e-15);
+            }
+            for i in 0..4 {
+                let value: f64 = (0..=a).map(|k| q[k][i] * r[k * 2 + a]).sum();
+                assert!((value - columns[a][i]).abs() < 4e-15);
+            }
+        }
+        // Two columns in one direction: the second is orthonormal all the same.
+        let q = Qr::new(&[vec![1.0, 0.0, 0.0], vec![2.0, 0.0, 0.0]]).q_columns();
+        assert!(dot(&q[0], &q[1]).abs() < 1e-15 && (dot(&q[1], &q[1]) - 1.0).abs() < 1e-15);
     }
 
     #[test]

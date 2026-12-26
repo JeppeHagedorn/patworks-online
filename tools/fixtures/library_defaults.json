@@ -1,6 +1,6 @@
 {
  "source": "https://github.com/JeppeHagedorn/patworks",
- "patworksCommit": "b882c28c4bdbc2720f884bc47a6e920eae158eff",
+ "patworksCommit": "004e1f45ea3ed8004a0a8410982dfc1739e4fd75",
  "note": "Defaults in the arguments blocks of PATworks' public functions and constructors, as MATLAB writes them (null: the option has none), written by tools/extract_library_defaults.py.",
  "functions": {
   "SpectralData": {"Axis": "[]", "AxisName": "\"Variable\"", "AxisUnits": "\"\"", "Y": "[]", "ResponseNames": "[]", "ResponseUnits": "[]", "Samples": "[]", "SampleIDs": "[]", "SampleID": "[]", "ClassColumn": "\"\"", "Name": "\"\"", "Info": "struct()", "Provenance": "struct()"},
@@ -292,6 +292,7 @@
   "preprocessing.OPLEC": {"NumComponents": "3"},
   "preprocessing.OPLSFilter": {"NumComponents": "1"},
   "preprocessing.OSC": {"NumComponents": "2", "Method": "\"wold\"", "MaxIterations": "500", "Tolerance": "1e-6"},
+  "preprocessing.PCAImputer": {"NumComponents": "2", "MaxIterations": "500", "Tolerance": "1e-8"},
   "preprocessing.PQN": {"InitialNormalization": "\"l1\"", "Variables": "[]", "Reference": "[]", "RelativeTolerance": "sqrt(eps)"},
   "preprocessing.PSplineSmoother": {"NumKnots": "101", "Degree": "3", "Order": "2", "Lambda": "1", "LambdaGrid": "10.^(-4:0.25:6)", "LambdaScope": "\"spectrum\"", "PositionUnits": "\"auto\"", "Axis": "[]"},
   "preprocessing.ParetoScaler": {"P": "0.5", "WithMean": "true"},

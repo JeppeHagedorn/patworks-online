@@ -1,0 +1,7 @@
+# Files that tools write whole: a merge keeps the one that is there, without conflict marks in it, and calls it
+# unmerged; node tools/after_merge.mjs writes them anew (docs/ADDING_A_FAMILY.md).
+web/pkg/** -merge
+web/library-list.json -merge
+web/library-data.json -merge
+tools/fixtures/contract_golden.json -merge
+tools/fixtures/sw_protocols.json -merge

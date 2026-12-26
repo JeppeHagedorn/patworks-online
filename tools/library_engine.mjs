@@ -12,10 +12,10 @@ import { readFileSync } from "node:fs";
 
 const web = new URL("../web/", import.meta.url);
 
-/** patworks.js with both modules of the engine. */
+/** patworks.js with every module of the engine. */
 export async function loadEngine() {
   const pw = await import(new URL("patworks.js", web).href);
-  await pw.load({ module: readFileSync(new URL("pkg/patworks_wasm_bg.wasm", web)), extra: readFileSync(new URL("pkg/patworks_extra_bg.wasm", web)) });
+  await pw.load({ module: readFileSync(new URL("pkg/patworks_wasm_bg.wasm", web)), extra: readFileSync(new URL("pkg/patworks_extra_bg.wasm", web)), more: readFileSync(new URL("pkg/patworks_more_bg.wasm", web)) });
   await pw.loadExtras();
   return pw;
 }

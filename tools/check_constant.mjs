@@ -10,7 +10,7 @@
 // differs there by 1e-9 came out near 1e4 (PATworks before 1.2.0 and this port
 // before it followed).
 //
-// 1. PATworks b882c28 (constant_patworks.json, tools/extract_constant_fixtures.py:
+// 1. PATworks 004e1f4 (constant_patworks.json, tools/extract_constant_fixtures.py:
 //    ConstantChannelScalingTest and PLSModelTest): every scaled model with 17
 //    and with 150 constant channels equals the model without them, also when
 //    they move by 1e-9 in new rows; ranks; constant responses; SIMPLS units.

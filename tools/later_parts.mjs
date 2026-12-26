@@ -1,8 +1,8 @@
 // The files of web/ that load with the first call of a function that needs
-// them (workbook.js, scans.js, doe-design.js, validation-studies.js,
-// process-runs.js, model-export.js): what patworks.js starts with, and
-// patworks.js where such a file is missing. Used by the checks of those
-// functions.
+// them (scans.js, studies.js, families.js, envelope.js and so on: what
+// patworks.js gives to laterPart() or familyPart()): what patworks.js starts
+// with, and patworks.js where such a file is missing. Used by the checks of
+// those functions.
 
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -22,8 +22,8 @@ export function atStart() {
   return files;
 }
 
-/** The files whose functions patworks.js hands on (its laterPart()): their source is that of the API too. */
-export const laterParts = [...readFileSync(`${web}patworks.js`, "utf8").matchAll(/^const \w+ = laterPart\(.*?import\("\.\/([^"]+)"\)/gm)].map(([, file]) => file);
+/** The files whose functions patworks.js hands on (its laterPart() and familyPart()): their source is that of the API too. */
+export const laterParts = [...readFileSync(`${web}patworks.js`, "utf8").matchAll(/^const \w+ = (?:laterPart|familyPart)\(.*?import\("\.\/([^"]+)"\)/gm)].map(([, file]) => file);
 
 /** What `use` gives for a patworks.js that finds no file called `missing`, with its engine loaded. */
 export async function without(missing, use) {
@@ -32,7 +32,7 @@ export async function without(missing, use) {
     cpSync(web, folder, { recursive: true, filter: (path) => !path.endsWith(`/${missing}`) });
     writeFileSync(`${folder}/package.json`, `{ "type": "module" }`);
     const pw = await import(pathToFileURL(`${folder}/patworks.js`));
-    await pw.load({ module: readFileSync(`${web}pkg/patworks_wasm_bg.wasm`), extra: readFileSync(`${web}pkg/patworks_extra_bg.wasm`) });
+    await pw.load({ module: readFileSync(`${web}pkg/patworks_wasm_bg.wasm`), extra: readFileSync(`${web}pkg/patworks_extra_bg.wasm`), more: readFileSync(`${web}pkg/patworks_more_bg.wasm`) });
     return await use(pw);
   } finally {
     rmSync(folder, { recursive: true });
