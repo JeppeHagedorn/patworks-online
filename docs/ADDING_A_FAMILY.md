@@ -61,6 +61,7 @@ Nothing else: `pipeline`, `fit`, `predict`, `crossValidate`, `gridSearch`, `nest
     node tools/check_<family>.mjs
     node tools/check_families.mjs               # the hooks and the marks
     node tools/check_contract.mjs               # two minutes; a new model or step changes no cell of its table (your check tries it)
+    node tools/check_explain.mjs                # explains every model and step with its defaults: options that it needs, or a refusal, go into its last two sections
     node tools/build_library.mjs && node tools/check_library.mjs <Name>
     node tools/check_porting.mjs; node tools/check_offline.mjs; node tools/check_split.mjs; node tools/check_held_arguments.mjs
 

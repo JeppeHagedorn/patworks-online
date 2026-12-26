@@ -689,6 +689,15 @@ async function allFive(model) {
   for (const [name, run] of Object.entries(runs)) found[name] = await run().then((good) => good || "another result", (error) => `${error.code ?? error.name}${error.details?.id ? ` ${error.details.id}` : ""}`);
   return found;
 }
+/** `template` fitted on the study; null, with the check failed, for a model or step of a family that is not told apart here and needs more than its defaults. */
+async function fittedOn(name, template) {
+  try {
+    return await template.fit(study);
+  } catch (error) {
+    check(`${name}: is fitted as it is written here (its options go into check_explain.mjs)`, false, `${error.code}: ${error.message}`);
+    return null;
+  }
+}
 /** Say how the five took a model, against `refused`: the functions that must refuse it, each with the code. `why`, when it is not the model that they refuse. */
 function told(name, found, refused = {}, why = "") {
   const wrong = Object.entries(found).filter(([f, how]) => how !== (refused[f] ?? true));
@@ -711,7 +720,8 @@ console.log("\nEvery model of the contract through all five functions\n");
   const seen = new Set(["PredictionEnsemble"]);
   for (const [name, step] of Object.entries(models)) {
     seen.add(step.op);
-    const fitted = await pw.pipeline(step).fit(study);
+    const fitted = await fittedOn(name, pw.pipeline(step));
+    if (!fitted) continue;
     told(name, await allFive(fitted));
     if (fitted.classes?.length) {
       const { baselineScore } = await pw.permutationImportance(fitted, study, { predictionType: "labels", variableGroups: quarters, numRepeats: 1 });
@@ -762,7 +772,8 @@ console.log("\nEvery step of the contract before pls(), through all five functio
       const said = Object.entries(options).filter(([key, value]) => (key === "dimension" || key === "mode") && value !== undefined).map(([key, value]) => `${key}: ${value}`);
       const refused = mixesRows ? functions : rows.some(({ at }) => at !== "fit") ? ["permutationShapley"] : [];
       count++;
-      const fitted = await pw.pipeline(step, pw.pls({ components: 2 })).fit(study);
+      const fitted = await fittedOn(op, pw.pipeline(step, pw.pls({ components: 2 })));
+      if (!fitted) continue;
       told(`${op}${said.length ? ` (${said.join(", ")})` : ""}`, await allFive(fitted), CANNOT[op] ?? Object.fromEntries(refused.map((f) => [f, "UNSUPPORTED_MODEL"])), CANNOT[op] && ": the step cannot take a spectrum put together from two");
       if (!CANNOT[op]) continue;
       const text = await refusal(() => pw.permutationImportance(fitted, study, { variableGroups: quarters, numRepeats: 2 }));
