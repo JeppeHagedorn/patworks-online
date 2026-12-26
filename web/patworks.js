@@ -3104,7 +3104,7 @@ class Predictions {
 }
 
 /** Several responses predicted together: the class of their predictions, and how evaluate() scores them. */
-const severalPart = laterPart("The functions for several responses", () => import("./responses.js"), () => ({ FittedPipeline, PatworksError, Predictions, checkAxis, checkComponents, checkDataset, checkInput, checkModelData, core, declared, emStages, engineCall, errorOption, estimatorRows, evaluate, exportsWaiting, extraPart, filterWarnings, fitPreprocessing, gappedModels, imputationOf, keepsGaps, laterFiles, METRIC_NAMES, missingFitOptions, MODELS, modelError, modelsCall, modelWithGaps, onceHere, oneBeside, onlyOptions, planOf, predictedValues, recordCalibrationDigest, responsePositions, rowBlock, rowsApart, setLayout, unstable, withGaps, xengine }));
+const severalPart = laterPart("The functions for several responses", () => import("./responses.js"), () => ({ ClassifierPipeline, Dataset, FittedPipeline, MODELS, PatworksError, Predictions, checkAxis, checkComponents, checkDataset, checkInput, checkModelData, core, cvCode, cvScorer, declared, emLog, emStages, engineCall, errorOption, estimatorRows, evaluate, exportsWaiting, extraPart, filterWarnings, fitPreprocessing, frozenCopy, gappedModels, imputationOf, keepsGaps, laterFiles, leakWarnings, METRIC_NAMES, missingFitOptions, modelError, modelsCall, modelWithGaps, onceHere, oneBeside, onlyOptions, planOf, predictedValues, recordCalibrationDigest, refitFolds, resolvePlan, responsePositions, rowBlock, rowsApart, setLayout, SPLIT_KEYS, splitDesign, splitError, unstable, withGaps, xengine }));
 
 /** The predictions of the responses of `source`, a fitted model. */
 const predictionsOf = (ids, values, source, warnings) => (source.responseNames ? severalPart.now.predictionsOf(ids, values, source, warnings) : new Predictions(ids, values, source.responseName, source.responseUnit, warnings));
@@ -4221,8 +4221,9 @@ function refittedTemplate(given, what) {
  * fields (no aggregation or pooledScore; `scores` for plsda() only, foldScores
  * and meanScore for the others only), and `splits` that are not a
  * partition trained on all other rows return the split loop's result
- * (crossValidateSplits: no `scores`, bestComponents or rmsecv; `rmse` for
- * the pooled RMSE only; `predictions` only when every row is tested once).
+ * (crossValidateSplits in responses.js: no `scores`, bestComponents or
+ * rmsecv; `rmse` for the pooled RMSE only; `predictions` only when every row
+ * is tested once).
  *
  * pls() and plsda() with missingX: "em" and no step before them take spectra
  * with gaps: every fold imputes the gaps of its training rows alone, and its
@@ -4245,7 +4246,7 @@ export function crossValidate(...args) {
     // and weights are applied to whatever the route predicts (scoredCV).
     const o = crossValidateOptions(options);
     // Any makeSplits design (model-selection completions section).
-    if (o.splits !== undefined) return crossValidateSplits(template, dataset, o, (copy, partition, rows) => run(template, copy, partition, rows));
+    if (o.splits !== undefined) return (await severalPart.get()).crossValidateSplits(template, dataset, o, (copy, partition, rows) => run(template, copy, partition, rows));
     const plan = resolvePlan(template, "crossValidate");
     const scorer = cvScorer(template, dataset, o);
     if (scorer) scorer.folds = folds;
@@ -10798,86 +10799,6 @@ async function scoredClassCV(result, dataset, scorer) {
     scores,
     curve: Object.fromEntries(SCORINGS.map((m) => [m, Float64Array.from(result.outOfFold, (labels) => weighted(labels, m))])),
     bestComponents: best === null ? null : best + 1,
-  };
-}
-
-/**
- * crossValidate with `splits` (a makeSplits result or a list of { trainIndices,
- * testIndices }): a partition (every row tested once, trained on all others)
- * runs as { foldIds }, with the split and pooled predictions added when a
- * regression is given a scoring option; any other design (holdout, repeats,
- * time windows, partial, or every row tested once but not trained on all
- * others) refits the template on each split's training rows
- * and predicts its test rows, as PATworks' runCVFolds does. Returns the scores (pooled
- * over all held-out appearances in split order, and per split), the split
- * predictions, the pooled predictions with their rows, testCounts and
- * isPartition (every row tested once: `predictions` then has them in row
- * order, as PATworks' OutOfFoldPredictions; else it is null).
- */
-async function crossValidateSplits(template, dataset, o, runPartition) {
-  for (const key of SPLIT_KEYS) {
-    if (o[key] !== undefined) throw splitError("patworks:modelSelection:AmbiguousSplits", `Supply Splits or FoldIDs and the split options (${key}), not both.`);
-  }
-  if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "crossValidate needs a dataset.");
-  const design = splitDesign(o.splits, dataset.rows);
-  const plan = resolvePlan(template, "crossValidate(splits)");
-  // cls() / pacls() pipelines predict one value per row: regression templates here.
-  const classifier = template instanceof ClassifierPipeline;
-  if (design.foldIds) {
-    const { splits: _, ...rest } = o;
-    const rows = design.splits.map((split) => split.testIndices);
-    const out = await runPartition(dataset, { ...rest, foldIds: design.foldIds }, rows);
-    const result = { ...out, testCounts: design.testCounts, isPartition: true, splits: frozenCopy(design.splits) };
-    if (classifier || out.score === undefined) return result;
-    const held = (list) => new Predictions(list.map((i) => dataset.ids[i]), Float64Array.from(list, (i) => out.predictions.values[i]), dataset.responseName, dataset.responseUnit);
-    const order = rows.flat();
-    return { ...result, numSplits: rows.length, splitPredictions: rows.map(held), pooledPredictions: held(order), pooledSampleIndices: order };
-  }
-  if (classifier) {
-    throw new PatworksError("INVALID_SPLIT", "Splits that do not test every row exactly once with all other rows in training are cross-validated for regression models and ensembles only, not for classifiers; give a partition, or { foldIds }.");
-  }
-  checkInput(plan, dataset, { response: true });
-  const { metric, aggregation, score, finish } = cvScorer(template, dataset, o, true);
-  const splitPredictions = [];
-  const foldScores = [];
-  const pooledRows = [];
-  const pooledValues = [];
-  const onSplit = async (p, testIndices) => {
-    const values = Float64Array.from(p.values);
-    splitPredictions.push(new Predictions(testIndices.map((i) => dataset.ids[i]), values, dataset.responseName, dataset.responseUnit));
-    foldScores.push(await score(testIndices, values, aggregation === "pooled"));
-    for (const i of testIndices) pooledRows.push(i);
-    for (const v of values) pooledValues.push(v);
-  };
-  const em = emLog(design.splits.length);
-  const onError = (error, _, k) => {
-    const e = error instanceof PatworksError ? error : new PatworksError("CV_FAILED", error?.message ?? String(error));
-    throw new PatworksError(cvCode(e.code), `Split ${k + 1} of ${design.splits.length}: ${e.message}`, { ...(e.details ?? {}), split: k });
-  };
-  await refitFolds(template, dataset, design.splits, onSplit, onError, null, em);
-  const scores = await finish(foldScores, pooledRows, Float64Array.from(pooledValues));
-  // assembleCVResult: out-of-fold predictions whenever every row is tested once.
-  let predictions = null;
-  if (design.isPartition) {
-    const inOrder = new Float64Array(dataset.rows);
-    pooledRows.forEach((i, j) => (inOrder[i] = pooledValues[j]));
-    predictions = new Predictions(dataset.ids.slice(), inOrder, dataset.responseName, dataset.responseUnit);
-  }
-  return {
-    method: "splits",
-    numSplits: design.splits.length,
-    splits: frozenCopy(design.splits),
-    testCounts: design.testCounts,
-    isPartition: design.isPartition,
-    foldIds: null,
-    ...scores,
-    rmse: metric === "rmse" && aggregation === "pooled" ? scores.pooledScore : undefined,
-    predictions,
-    splitPredictions,
-    pooledPredictions: new Predictions(pooledRows.map((i) => dataset.ids[i]), Float64Array.from(pooledValues), dataset.responseName, dataset.responseUnit),
-    pooledSampleIndices: pooledRows,
-    ...em.fields(),
-    warnings: [...leakWarnings(dataset, design, template), ...em.warnings],
   };
 }
 
