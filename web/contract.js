@@ -380,6 +380,7 @@ export const MODELS = {
   // ---- imaging
   // ---- trees
   // ---- regression
+  GaussianProcess: laterRegressor,
 };
 
 /** The models a pipeline may end with, and those the refitting workflows take, for messages. (Those of the later families are too many to name: the Library has them all.) */

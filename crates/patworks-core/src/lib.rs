@@ -232,6 +232,7 @@ pub mod predictor_envelope;
 // ---- trees
 
 // ---- regression
+pub mod gaussian_process;
 
 pub use cv::{cross_validate, cross_validate_pls, CvModel, CvResult};
 pub use error::{Error, Result};

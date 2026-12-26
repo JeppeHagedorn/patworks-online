@@ -4802,6 +4802,42 @@ then fits any response exactly. `node tools/check_envelope.mjs`.
 <!-- ---- imaging -->
 <!-- ---- trees -->
 <!-- ---- regression -->
+### Gaussian process regression
+
+```js
+// Four scores of the spectra; the kernel settings are searched, a length scale for each score
+const fitted = await pw.pipeline(pw.snv(), pw.pca({ numComponents: 4 }), pw.gaussianProcess({ ard: true })).fit(cal);
+await fitted.predict(test);                                // also in crossValidate, gridSearch, nestedValidate, recipe
+await fitted.predictInterval(test, { coverage: 0.95 });    // { ids, values, sd, lower, upper, quantile, ... }
+await fitted.predictInterval(test, { includeNoise: false }); // of the mean of many repeated references, not of one
+await fitted.diagnostics(test);                            // residuals, also over their SDs, metrics, settings
+fitted.details;                                            // lengthScale, signalSD, noiseSD, logMarginalLikelihood, optimization, ...
+fitted.warnings;                                           // a search that did not settle, noise at its lower limit, too many length scales
+```
+
+`regression.GaussianProcess` (Rasmussen and Williams 2006) for one response:
+three kernels, one length scale or one for each variable, settings that make
+the calibration most likely, PATworks' projected L-BFGS search with its bounds
+and stopping rules.
+
+What its numbers were compared with: PATworks' own tests hold at their
+tolerances (those on random data with data of our own). With given settings the
+predictions, SDs and likelihood agree with NumPy, and with scikit-learn, to
+2·10⁻¹³ (limit 10⁻¹¹); the likelihood and its gradient with central differences
+in 60-digit arithmetic to 1·10⁻¹⁴. In six searches SciPy's optimisers, from the
+same three starts, ended nowhere better (within 10⁻⁸). Not compared with
+MATLAB: the random starts are other draws than MATLAB's for the same seed, so
+where the likelihood has several maxima the settings can differ. The search
+from the starting values has no random part; `numRestarts: 0` leaves only that.
+
+**The intervals assume that the model is right.** On beer (SNV, 4 components,
+5 folds) 31 of the 40 left-out samples lie in their 95 % interval, not 38, and
+17 of the 20 test samples. With 6 components and `ard: true` on spectra without
+SNV it was 13 of 20. `pw.splitConformal()` around the pipeline sets its width
+from samples set aside and needs no such assumption. Each of the three searches
+took 0.1 s with 100 samples, 1 s with 400 and 6 s with 800, under Node on a
+shared server: a fit takes three times that. `node tools/check_regression.mjs`.
+
 <!-- ---- plots -->
 <!-- ---- -->
 

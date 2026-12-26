@@ -21215,5 +21215,34 @@ export const predictorEnvelope = later(envelopePart, "predictorEnvelope()", "Pre
 // ---- trees
 
 // ---- regression
+const regressionPart = familyPart("The later regressors", () => import("./regression.js"), () => ({ scoreResponse }));
+/** Where the search of gaussianProcess() begins: "auto" or a positive number (a length scale: or a list of them). */
+const kernelStart = (f, name, value) => {
+  if (typeof value === "string" && value.toLowerCase() === "auto") return "auto";
+  const list = name === "lengthScale" && Array.isArray(value) ? value : [value];
+  if (!list.length || !list.every((v) => Number.isFinite(v) && v > 0)) throw regressorFailure("patworks:regression:InvalidHyperparameter", `${name} of ${f} must be "auto" or a positive number${name === "lengthScale" ? ", with ard: true also a list of one for each variable" : ""}; got ${shown(value)}.`);
+};
+/**
+ * Gaussian process regression (patworks.regression.GaussianProcess), for a
+ * smooth relation of any shape with a standard deviation for every
+ * prediction: small near the calibration samples, large away from them.
+ * Meant for a few variables: put pca() in front of spectra. `kernel`:
+ * "squaredexponential", or for rougher relations "matern52" and "matern32";
+ * `ard` (false): a length scale for each variable. The length scale, the
+ * signal SD and the noise SD make the calibration data most likely, searched
+ * from `lengthScale`, `signalSD` and `noiseSD` ("auto"; in SDs of the
+ * spectra and of the response) and from `numRestarts` (2) random points of
+ * `seed` (2300) around them; `optimize` false takes them as they are. The
+ * noise SD stays above `minNoiseSD` (1e-4). A fitted one has
+ * predictInterval(dataset, { coverage, includeNoise }), diagnostics(dataset)
+ * and, in `details`, what was found and every search. The time goes with the
+ * cube of the number of samples: a few hundred at most.
+ */
+export const gaussianProcess = later(regressionPart, "gaussianProcess()", "GaussianProcess", {
+  kernel: ["squaredexponential", choice("squaredexponential", "matern32", "matern52")], ard: [false, yesNo], lengthScale: ["auto", kernelStart], signalSD: ["auto", kernelStart], noiseSD: ["auto", kernelStart],
+  optimize: [true, yesNo], minNoiseSD: [1e-4, number({ positive: true })], numRestarts: [2, whole(0)], seed: [2300, (f, name, value) => void wholeNumber(value, name, 0, 4294967295)], scale: [true, yesNo], maxIterations: [200, whole(1)], tolerance: [1e-5, number({ positive: true })],
+}, (o) => {
+  if (Array.isArray(o.lengthScale) && !o.ard && o.lengthScale.length !== 1) throw regressorFailure("patworks:regression:InvalidHyperparameter", `lengthScale of gaussianProcess() is one number without ard: true; got ${o.lengthScale.length} of them.`);
+});
 
 // ============================================================ end of later families

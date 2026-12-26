@@ -208,6 +208,8 @@ jobs:
       # ---- imaging
       # ---- trees
       # ---- regression
+      - name: The later regressors against PATworks' tests, NumPy and SciPy
+        run: node tools/check_regression.mjs
       # ---- plots
       # wave 10: composite steps, and the screen for classes
       - name: PCA, ColumnTransformer, FeatureUnion and band features as steps, against PATworks, NumPy and every fold by hand

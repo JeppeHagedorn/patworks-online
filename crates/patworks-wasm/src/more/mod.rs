@@ -27,6 +27,7 @@ mod envelope;
 // ---- imaging: spectral similarity, target detection, streaming RX, pure pixels
 // ---- trees: RandomForest, GradientBoosting
 // ---- regression: GaussianProcess, ConsistencyRegressor, PairedBarlowRegressor, bayesianCLS
+mod regression;
 
 use crate::{js_error, JsError};
 use patworks_core::json::Value;

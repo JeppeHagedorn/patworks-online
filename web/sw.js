@@ -110,6 +110,7 @@ const ASSETS = [
   // ---- imaging
   // ---- trees
   // ---- regression
+  "regression.js",
   // ---- plots
   // ----
   "engine-worker.js",
