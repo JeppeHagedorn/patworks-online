@@ -87,7 +87,7 @@ export function functions({
       return { ids: dataset.ids.slice(), scores, columns: this.numComponents, names: this.names.slice() };
     }
 
-    /** The options, as its factory takes them. */
+    /** The step that it was fitted from: pipeline() takes it. */
     describe() {
       return { ...this.steps[0] };
     }
@@ -136,12 +136,26 @@ export function functions({
       this.costHistory = take(said.numIterations);
       Object.assign(this, said);
       this.achievedPerplexity = this.conditionalEntropy.map(Math.exp);
-      const far = this.trainIds.filter((_, i) => !said.entropyConverged[i]);
-      this.warnings = far.length ? [`The perplexity ${step.perplexity} was not reached for ${far.length} of ${n} samples (${listed(far)}): as many or more others are equally near to them. achievedPerplexity says what they have.`] : [];
+      const { perplexity } = step;
+      const missed = (why, those) => {
+        const far = this.trainIds.filter((_, i) => !said.entropyConverged[i] && those(this.achievedPerplexity[i]));
+        return far.length ? [`The perplexity ${perplexity} was not reached for ${far.length} of ${n} samples (${listed(far)}): ${why}. achievedPerplexity says what they have.`] : [];
+      };
+      this.warnings =
+        perplexity > n - 1
+          ? missed(`it counts neighbours, and a sample has only ${n - 1} others here. Take fewer, about a third of the samples`, () => true)
+          : [...missed("as many or more others are equally near to them", (reached) => reached > perplexity), ...missed("too few others are near enough to them to count at all", (reached) => reached < perplexity)];
+    }
+
+    /** The options, as tsne() takes them. */
+    describe() {
+      const { op, version, ...options } = this.steps[0];
+      return options;
     }
 
     /** The map, for the training spectra as they were; t-SNE has no place for others. */
-    async transform(dataset) {
+    async transform(dataset, options = {}) {
+      onlyOptions("transform()", options, []);
       const { X } = this._rows(dataset);
       if (X.length !== this.#training.length || !X.every((v, i) => v === this.#training[i])) {
         throw regressorFailure("patworks:decomposition:TransductiveEmbedding", "t-SNE cannot place new samples on a map: it moves the training samples only. Take umap() or a PCA, which can, or fit t-SNE on all samples together.", "UNSUPPORTED_MODEL");
@@ -174,6 +188,31 @@ export function functions({
     return { curveA: curve[0], curveB: curve[1], ...said, terminationReason: "fixed-epochs-completed" };
   };
 
+  /**
+   * Whose neighbours' weights do not add up as they should, and why: with
+   * localConnectivity 1, the default, only others that are equally near (or
+   * nearly so: a width is at least a thousandth of the mean distance) keep the
+   * sum above log2(numNeighbors); larger, it gives so many of them full weight.
+   */
+  function unevenWeights({ numNeighbors: k, localConnectivity }, distances, converged, ids) {
+    const byTies = (i) => {
+      const own = distances.subarray(k * i, k * (i + 1));
+      const nearest = own.find((d) => d > 0) ?? 0;
+      const least = Math.max((1e-3 * own.reduce((sum, d) => sum + d, 0)) / k, Number.MIN_VALUE);
+      return own.reduce((sum, d) => sum + Math.exp(-Math.max(d - nearest, 0) / least), 0) > Math.log2(k) + 1e-4;
+    };
+    const tied = [];
+    const joined = [];
+    ids.forEach((id, i) => {
+      if (!converged[i]) (localConnectivity <= 1 || byTies(i) ? tied : joined).push(id);
+    });
+    const said = (list, why) => (list.length ? [`The weights of the neighbours of ${list.length} of ${ids.length} samples (${listed(list)}) do not add up to log2(numNeighbors): ${why}`] : []);
+    return [
+      ...said(tied, "too many of their neighbours are equally near."),
+      ...said(joined, `localConnectivity ${localConnectivity} gives too many of the ${k} neighbours full weight. Take a smaller one, or more neighbours.`),
+    ];
+  }
+
   class FittedUmap extends FittedMap {
     constructor(model, step, dataset) {
       super(model, step, "umap", dataset);
@@ -192,12 +231,12 @@ export function functions({
       /** The entries of the symmetric graph that are not zero. */
       this.graph = { rows: places.slice(0, places.length / 2), columns: places.slice(places.length / 2), weights: model.graphWeights() };
       Object.assign(this, umapDetails(model));
-      const apart = this.trainIds.filter((_, i) => !this.membershipConverged[i]);
-      this.warnings = apart.length ? [`The weights of the neighbours of ${apart.length} of ${n} samples (${listed(apart)}) do not add up to log2(numNeighbors): too many of their neighbours are equally near.`] : [];
+      this.warnings = unevenWeights(step, this.neighborDistances, this.membershipConverged, this.trainIds);
     }
 
     /** The places of the rows of `dataset` on the map: { ids, scores (rows x columns, row-major), columns, names }. */
-    async transform(dataset) {
+    async transform(dataset, options = {}) {
+      onlyOptions("transform()", options, []);
       const { X, rows } = this._rows(dataset);
       return this._places(dataset, call("PREDICT_FAILED", dataset, () => this._live().transform(X, rows)));
     }
@@ -206,12 +245,19 @@ export function functions({
   // ------------------------------------------------------------ trustworthiness
 
   const what = "trustworthiness()";
+  /** Refuse a promise, and a model in the place of the scores that it gives. */
+  function refuseModels(given, name) {
+    if (typeof given?.then === "function") throw new PatworksError("INVALID_OPTION", `${name} is a promise: write await before the call that makes it.`);
+    if (typeof given?.transform === "function") throw new PatworksError("INVALID_OPTION", `${name} is a fitted model, not what it gives: write await model.transform(data) in its place.`);
+    if (typeof given?.fit === "function") throw regressorFailure("patworks:metrics:TrustworthinessUnfitted", `${name} is a model that is not fitted: fit it, and give what it makes of the data, as in const model = await pw.pca({ numComponents: 2 }).fit(data) and then await model.transform(data).`, "NOT_FITTED");
+  }
   /** A matrix of rows with their names, where it has some. */
   function rowsOf(given, name) {
     if (given instanceof Dataset) {
       requireFiniteSpectra(given, what);
       return given;
     }
+    refuseModels(given, name);
     // (what transform() of a map, a pca() or the like gives)
     const scores = given?.scores !== undefined && Number.isInteger(given.columns);
     const { X, rows } = matrixInput(scores ? { X: given.scores, rows: given.scores.length / given.columns } : given, name);
@@ -222,7 +268,6 @@ export function functions({
   /** The coordinates of a map: of a fitted one with the mean and scale that it saw the data through. */
   function mapOf(given) {
     if (given instanceof FittedMap) return { X: given.embedding, rows: given.numSamples, ids: given.trainIds, mean: given.mean, scale: given.scale };
-    if (typeof given?.then === "function") throw new PatworksError("INVALID_OPTION", `The map of ${what} is a promise: write await before the call that makes it.`);
     if (given?.op === "UMAP") throw regressorFailure("patworks:metrics:TrustworthinessUnfitted", `The map of ${what} is a umap() that is not fitted: give await umap(...).fit(dataset).`, "NOT_FITTED");
     return rowsOf(given, `The map of ${what}`);
   }
@@ -240,11 +285,13 @@ export function functions({
             throw error;
           }
           const embedding = model.embedding();
+          const said = umapDetails(model);
           return {
             transformed: embedding,
             transform: (X, rows, data) => call("TRANSFORM_FAILED", data, () => model.transform(X, rows)),
             names: named("umap", step.numComponents),
-            details: { ...umapDetails(model), embedding, trainIds: input.dataset.ids.slice() },
+            details: { ...said, embedding, trainIds: input.dataset.ids.slice() },
+            warnings: said.membershipConverged.every(Boolean) ? [] : unevenWeights(step, model.numbers().slice(-input.rows * step.numNeighbors), said.membershipConverged, input.dataset.ids),
             free: () => model.free(),
           };
         },
@@ -282,7 +329,7 @@ export function functions({
       const onProgress = callback(options.onProgress, `onProgress of ${what}`);
       const one = typeof numNeighbors === "number";
       const list = one ? [numNeighbors] : Array.isArray(numNeighbors) || ArrayBuffer.isView(numNeighbors) ? Array.from(numNeighbors) : [];
-      if (!list.length || !list.every((k) => Number.isInteger(k) && k > 0)) throw regressorFailure("patworks:metrics:TrustworthinessNeighbors", `numNeighbors of ${what} must be a whole number of at least 1, or a list of them; got ${shown(numNeighbors)}.`, "INVALID_OPTION");
+      if (!list.length || !list.every((k) => Number.isInteger(k) && k > 0)) throw regressorFailure("patworks:metrics:TrustworthinessNeighbors", `numNeighbors of ${what} must be a whole number of at least 1, or a list of them; got ${list.length || !Array.isArray(numNeighbors) ? shown(numNeighbors) : "an empty list"}.`, "INVALID_OPTION");
       const places = mapOf(map);
       const { X, rows, ids } = rowsOf(data, `The data of ${what}`);
       if (ids && places.ids && ids.length === places.ids.length) {

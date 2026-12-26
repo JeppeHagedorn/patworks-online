@@ -163,9 +163,18 @@ console.log("\nt-SNE: whatever the numbers\n");
   check("the map kept is the best after the exaggeration", fitted.klDivergence === Math.min(...fitted.costHistory.slice(100)) && Math.abs(fitted.objective({ X: fitted.embedding, rows: small.rows }).cost - fitted.klDivergence) < 1e-13);
   check("it says how it went", fitted.numIterations === 300 && fitted.costHistory.length === 300 && fitted.terminationReason === "maximum-iterations" && fitted.trainIds.join() === small.ids.join() && fitted.mean.length === small.cols && fitted.scale.every((v) => v === 1) && fitted.estimatedMemoryMB > 0 && fitted.achievedPerplexity.every((v) => Math.abs(v - 8) < 1e-3));
   const said = fitted.describe();
-  check("describe() has every option, and gives the same map", said.op === "TSNE" && said.perplexity === 8 && said.initialization === "pca" && said.maxMemoryMB === 512, JSON.stringify(said));
-  const { op, version, ...own } = said;
-  check("... again", same((await pw.tsne(small, own)).embedding, fitted.embedding));
+  check("describe() has every option, and no more", Object.keys(said).length === 11 && said.perplexity === 8 && said.initialization === "pca" && said.maxMemoryMB === 512, JSON.stringify(said));
+  let again = [];
+  const answer = await refusal(async () => (again = (await pw.tsne(small, said)).embedding));
+  check("... and pw.tsne() with it gives the same map", same(again, fitted.embedding), answer);
+  const beyond = await pw.tsne(small, { ...options, perplexity: 35.5, maxIterations: 20, exaggerationIterations: 5 });
+  check("a perplexity above the number of others is said to be out of reach", beyond.warnings.length === 1 && beyond.warnings[0].includes("36 of 36") && beyond.warnings[0].includes("only 35 others") && !beyond.warnings[0].includes("equally near"), beyond.warnings.join(" / "));
+  for (const [route, make] of [["pipeline()", () => pw.pipeline({ op: "TSNE", version: 1 }, pw.mlr())], ["fitSteps()", () => pw.fitSteps([{ op: "TSNE", version: 1 }], small)]]) {
+    const answer = await refusal(make);
+    check(`it is refused as a step of ${route}, and why`, answer.startsWith("UNSUPPORTED_PIPELINE patworks:decomposition:TransductiveEmbedding: ") && answer.includes("cannot place new samples") && answer.includes("pw.umap()"), answer);
+  }
+  const more = await refusal(() => fitted.transform(small, { perplexity: 5 }));
+  check("an option of transform() is refused", more.startsWith('INVALID_OPTION: "perplexity"'), more);
   check("PATworks' names of the options are taken", same((await pw.tsne(small, { Perplexity: 8, MaxIterations: 300, ExaggerationIterations: 100, LearningRate: 50, Initialization: "PCA" })).embedding, fitted.embedding));
   const seeded = async (seed, initialization) => (await pw.tsne(small, { ...options, maxIterations: 60, exaggerationIterations: 20, seed, initialization })).embedding;
   check("the seed is for the random start alone", same(await seeded(1, "pca"), await seeded(2, "pca")) && !same(await seeded(1, "random"), await seeded(2, "random")) && same(await seeded(1, "random"), await seeded(1, "random")));
@@ -265,6 +274,18 @@ console.log("\nUMAP: whatever the numbers\n");
   const inside = await chain.transform(small);
   check("in a chain of steps it is the same map, and stepDetails has it too", same(inside.X, fitted.embedding) && inside.cols === 2 && same(chain.stepDetails[0].embedding, fitted.embedding) && chain.stepDetails[0].curveA === fitted.curveA);
   chain.dispose();
+  const more = await refusal(() => fitted.transform(small, { transformEpochs: 5 }));
+  check("an option of transform() is refused", more.startsWith('INVALID_OPTION: "transformEpochs"'), more);
+  for (const localConnectivity of [4, 6]) {
+    const tight = await pw.umap({ ...options, localConnectivity }).fit(small);
+    const [text] = tight.warnings;
+    check(`localConnectivity ${localConnectivity} of 6 neighbours: the warning names it, not equal samples`, tight.warnings.length === 1 && text.includes("36 of 36") && text.includes(`localConnectivity ${localConnectivity} `) && text.includes("smaller") && !text.includes("equally near"), tight.warnings.join(" / "));
+  }
+  const equal = datasetOf(upstream.tsne.duplicates.rows);
+  const [duplicated, asStep] = [await pw.umap(upstream.umap.duplicates.options).fit(equal), await pw.fitSteps([pw.umap(upstream.umap.duplicates.options)], equal)];
+  check("as a step it warns as the lone model does", duplicated.warnings.length === 1 && duplicated.warnings[0].includes("equally near") && asStep.warnings.some((w) => w.includes(duplicated.warnings[0])), JSON.stringify(asStep.warnings));
+  const piped = await pw.pipeline(pw.umap({ ...options, localConnectivity: 5 }), pw.mlr()).fit(new pw.Dataset({ ...small, y: small.X.slice(0, small.rows) }));
+  check("... in a pipeline too", piped.warnings.some((w) => w.includes("localConnectivity 5 ")), JSON.stringify(piped.warnings));
   fitted.dispose();
   check("dispose() ends it, and the map stays", (await refusal(() => fitted.transform(small))).startsWith("STALE_HANDLE") && fitted.embedding.length === 72);
   for (const [name, given, expected] of [
@@ -313,7 +334,12 @@ console.log("\nTrustworthiness: PATworks' own tests\n");
     ["neighbours of half the samples", () => pw.trustworthiness(d.X, d.map, { numNeighbors: 20 }), `INVALID_OPTION ${t.errors.neighbors}`],
     ["half a neighbour", () => pw.trustworthiness(d.X, d.map, { numNeighbors: 2.5 }), `INVALID_OPTION ${t.errors.neighbors}`],
     ["a map that is not fitted", () => pw.trustworthiness(data, pw.umap()), `NOT_FITTED ${t.errors.unfitted}`],
-    ["a map without await", () => pw.trustworthiness(data, pw.umap(t.scaled.options).fit(data)), "INVALID_OPTION: "],
+    ["a map without await", () => pw.trustworthiness(data, pw.umap(t.scaled.options).fit(data)), "INVALID_OPTION: The map of trustworthiness() is a promise: write await"],
+    ["data without await", () => pw.trustworthiness(Promise.resolve(data), fitted), "INVALID_OPTION: The data of trustworthiness() is a promise: write await"],
+    ["a fitted pca() as the map", async () => pw.trustworthiness(data, await pw.pca({ numComponents: 2 }).fit(data)), "INVALID_OPTION: The map of trustworthiness() is a fitted model"],
+    ["a fitted kernelPca() as the map", async () => pw.trustworthiness(data, await pw.kernelPca().fit(data)), "INVALID_OPTION: The map of trustworthiness() is a fitted model"],
+    ["a pca() that is not fitted as the map", () => pw.trustworthiness(data, pw.pca({ numComponents: 2 })), `NOT_FITTED ${t.errors.unfitted}: The map of trustworthiness() is a model that is not fitted`],
+    ["no number of neighbours", () => pw.trustworthiness(data, fitted, { numNeighbors: [] }), `INVALID_OPTION ${t.errors.neighbors}: numNeighbors of trustworthiness() must be a whole number of at least 1, or a list of them; got an empty list`],
     ["data of another width than the map's", () => pw.trustworthiness(d.X.concat(d.X.slice(0, 20)), fitted), "SHAPE_MISMATCH patworks:metrics:TrustworthinessWidth"],
     ["samples in another order", () => pw.trustworthiness(data.take(data.ids.map((_, i) => 59 - i)), fitted), `SHAPE_MISMATCH ${t.errors.rows}`],
     ["a value that is no number", () => pw.trustworthiness([[1], [NaN], [2]], [[1], [2], [3]], { numNeighbors: 1 }), "NON_FINITE"],
