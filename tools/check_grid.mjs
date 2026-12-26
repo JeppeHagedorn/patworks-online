@@ -8,13 +8,14 @@
 // crates/patworks-core/tests/fixtures/grid_patworks.json
 // (tools/extract_grid_fixtures.py, pinned to PATworks 004e1f4).
 //
-// - IndependentGridTest: 49 of its 51 checks per regime, at its tolerances,
+// - IndependentGridTest: 50 of its 51 checks per regime, at its tolerances,
 //   relative to the infinity norm of each reference (a zero reference
 //   exactly): Savitzky-Golay (5 padding modes x 5 derivatives),
 //   Norris-Williams, SNV, MSC, linear detrending, autoscaling and the
-//   weighted metrics 1e-12; PCA reconstruction, PCR, PLS (four algorithms),
-//   the T² and Q limits 1e-10. Not run: RobustPCA and RobustPLS at Alpha=1
-//   and the MCD set (robust estimators are not ported).
+//   weighted metrics 1e-12; PCA reconstruction (robust PCA at Alpha=1 too),
+//   PCR, PLS (four algorithms), the T² and Q limits 1e-10. Not run:
+//   RobustPLS at Alpha=1 (not ported); the MCD set is in the tests in
+//   Rust (crates/patworks-core/tests/robust.rs).
 // - LatentGeometryTest: three components on two responses, IKPLS 1 and 2
 //   (raw Pls2Model) against NIPALS PLS2, 1e-10 of the largest entry. Its
 //   SIMPLS and DSPLS cases need several responses, which the port has only
@@ -113,6 +114,12 @@ for (const c of grid.cases) {
     model.dispose();
     return back.X;
   }, c.pca, latent);
+  await check("robust PCA with nothing trimmed, the same reconstruction", "RobustPCA-alpha1", async () => {
+    const model = await pw.robustPca({ numComponents: 2, alpha: 1 }).fit(x);
+    const back = await model.reconstruct(z);
+    model.dispose();
+    return back.X;
+  }, c.pca, latent);
   const predicted = async (model) => {
     const fitted = await pw.pipeline(model).fit(x);
     const p = await fitted.predict(z);
@@ -136,9 +143,9 @@ for (const c of grid.cases) {
   for (const [i, metric] of ["accuracy", "balancedAccuracy", "mcc"].entries()) {
     await check("weighted accuracy, balanced accuracy, MCC", metric, () => pw.classificationScore(c.truth, c.labels, { metric, weights: c.w }).value, c.classification[i], direct);
   }
-  if (count !== grid.checksPerCase - 2) {
+  if (count !== grid.checksPerCase - 1) {
     failures++;
-    console.log(`    FAIL ${c.name}: ${count} checks run, expected ${grid.checksPerCase - 2}`);
+    console.log(`    FAIL ${c.name}: ${count} checks run, expected ${grid.checksPerCase - 1}`);
   }
   for (const algorithm of [1, 2]) {
     await check("PLS2 of two responses, 3 components, IKPLS 1 and 2", `PLS2-ikpls${algorithm}`, () => {

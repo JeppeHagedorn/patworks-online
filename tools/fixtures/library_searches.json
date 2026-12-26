@@ -174,5 +174,6 @@
  "reproduce analysis": ["recipe","summarizeWorkflow"],
  "audit trail": ["summarizeWorkflow","Curation","recipe"],
  "augment data": ["Augmenter","AddNoise"],
- "envelope regression": ["PredictorEnvelope"]
+ "envelope regression": ["PredictorEnvelope"],
+ "robust pca": ["RobustPCA"]
 }

@@ -23,7 +23,7 @@ Sources in the PATworks repository (tests/):
                                      IKPLS cases; tolerance 1e-10 of the
                                      largest reference entry
 
-Left out: the contaminated MCD set (FAST-MCD is not ported).
+Left out: the contaminated MCD set, which extract_robust_fixtures.py takes.
 
 Writes crates/patworks-core/tests/fixtures/grid_patworks.json, read by
 tools/check_grid.mjs.
@@ -47,6 +47,8 @@ GRID_LINES = [
     'check("detrend",@() transform(fit(patworks.preprocessing.PolynomialBaseline(Order=1),x),z),c.detrend,1e-12)',
     'check("autoscale",@() transform(fit(patworks.preprocessing.StandardScaler(),x),z),c.autoscale,1e-12)',
     'check("PCA",@() reconstruct(x,z),c.pca,1e-10)',
+    'check("RobustPCA-alpha1",@() robustReconstruction(x,z),c.pca,1e-10)',
+    'model = fit(patworks.decomposition.RobustPCA(NumComponents=2,Alpha=1),x);',
     'check("PCR",@() predict(fit(patworks.regression.PCR(NumComponents=2),x,y),z),c.pcr,1e-10)',
     'for alg = {1,2,"simpls","dspls"}',
     'Algorithm=alg{1},NumComponents=2),x,y),z),c.pls,1e-10)',

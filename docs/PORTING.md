@@ -14,7 +14,7 @@ What each status means:
 
 A page view reproduces the question a PATworks plot answers, not its options or its look. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser; rows added in wave 10 were not judged (–). No status claims equality with MATLAB, which has not been run.
 
-Summary: 156 ported, 54 partly ported, 0 in progress, 27 planned, 17 waiting for a real need, 21 excluded, 24 page view, 38 page view in part, 43 no page view yet (of 380).
+Summary: 157 ported, 54 partly ported, 0 in progress, 26 planned, 17 waiting for a real need, 21 excluded, 24 page view, 38 page view in part, 43 no page view yet (of 380).
 
 The 380 rows name 405 of the 410 public functions and classes; the other 5 are old names kept for compatibility, noted at the row of the current name.
 
@@ -115,7 +115,7 @@ The 380 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `KernelPCA` | planned, wave 14 | low | moderate | package A16. An eigenproblem of the n × n kernel matrix, no random numbers |
 | `MCR` | ported | high | moderate | `pw.mcr`: masks, closure, known and initial spectra, MATLAB-stream random starts, history, predict, score; no NJobs (one thread) or Execution records |
 | `orthomax` | planned, wave 14 | low | easy | package A16. Plane rotations of the loadings, no random numbers |
-| `RobustPCA` | planned, wave 12 | medium | hard | package A9. Its search starts from random subsets on `mt19937ar`, so another seed can keep other samples; with Alpha = 1 nothing is trimmed and it equals classical PCA |
+| `RobustPCA` | ported | medium | hard | `pw.robustPca()`, on its own (`.fit(dataset)`: distances, limits, outliers, diagnostics of other rows, `inverseTransform`) and as a pipeline step, every option (Cutoff and RandomState too). Its random subsets (`mt19937ar`, `randperm(n,k)`) are other draws than MATLAB for the same seed; with Alpha = 1 nothing is trimmed and it equals `pw.pca()`. The rounding of orthogonal distances is that of PATworks now; the rule kept there for models saved by its 1.0.0 is left out. Not in a branch of `columnTransformer()` or `featureUnion()`, as every step of a later family |
 | `RotatedPCA` | planned, wave 14 | low | easy | package A16. A PCA whose loadings `orthomax` rotates, no random numbers |
 | `RotatedPredictor` | planned, wave 14 | low | easy | package A16. Rotates the latent variables of a fitted PLS, PCR or PLS-DA model; its predictions do not change |
 | `SparsePCA` | planned, wave 14 | low | easy | package A16. No random numbers |
@@ -268,7 +268,7 @@ The 380 rows name 405 of the 410 public functions and classes; the other 5 are o
 
 | Capability | Status | Value | Browser | Note |
 |---|---|---|---|---|
-| `latentDiagnostics` | ported | high | easy | PCA, PLS, PCR (robust models not ported); JS `fitted.latentDiagnostics()`, raw `PcaModel.latentDiagnostics`; NaN in any cohort behind a leading FittedImputer, as PATworks; old name in PATworks: `inspector.latentDiagnostics` |
+| `latentDiagnostics` | ported | high | easy | PCA, PLS, PCR (not of robust models: `robustPca().fit()` has the distances and limits of its own; RobustPLS is not ported); JS `fitted.latentDiagnostics()`, raw `PcaModel.latentDiagnostics`; NaN in any cohort behind a leading FittedImputer, as PATworks; old name in PATworks: `inspector.latentDiagnostics` |
 | `modelContributions` | ported | high | easy | JS `fitted.modelContributions()` of pls() and pcr() (with intercept) pipelines, of `pw.pca()` models and of one class of a simca() pipeline (`{ class }`, ClassRequired / UnknownClass); a class given to a pls() or pcr() pipeline or a `pw.pca()` model is INVALID_OPTION with PATworks' ClassOption id; old name in PATworks: `inspector.modelContributions` |
 | `plsInnerRelations` | partly ported | medium | easy | JS `fitted.plsInnerRelations()`, all four YScoreMode, every PLS Algorithm; PLS1 only (no several responses); old name in PATworks: `inspector.plsInnerRelations` |
 | `regressionInfluence` | ported | high | easy | conditional and refit with RefitRows; MLR, PCR, PLS; no NJobs or metadata; JS `fitted.regressionInfluence()`; old name in PATworks: `inspector.regressionInfluence` |
@@ -561,7 +561,7 @@ Refused pairs of a step and a route, from `web/contract.js`. "build" is `pw.pipe
 | build | EISC, OPLEC, FoldPLSSelector, IntervalPLSSelector, CARSSelector, CARSSelector(groups), MCUVESelector, CovSelSelector, RecursivePLSSelector, OSC, OPLSFilter, DirectOrthogonalization, FeatureUnion(y) | plsda, simca, knn, discriminantAnalysis | labels | refused too | stays refused |
 | build | PCA(em) | any model it reaches | missing | runs | A3 |
 | fit | RangeSelector, IndexSelector, SIMCADerivative, FoldPLSSelector, IntervalPLSSelector, CARSSelector, CARSSelector(groups), MCUVESelector, SPASelector, CovSelSelector, RecursivePLSSelector, VIPSelector, SRSelector | cls(library), pacls(library) | columns | refused too | stays refused |
-| fit, crossValidate, crossValidate(splits), gridSearch, permutationTest, splitConformal, predictionEnsemble | SpectralBandFeatures, PCA | cls(library), pacls(library) | features | refused too | stays refused |
+| fit, crossValidate, crossValidate(splits), gridSearch, permutationTest, splitConformal, predictionEnsemble | SpectralBandFeatures, PCA, RobustPCA | cls(library), pacls(library) | features | refused too | stays refused |
 | fit | ColumnTransformer, FeatureUnion, FeatureUnion(y), FeatureUnion(VIPSelector) | cls(library), pacls(library) | features | runs | stays refused |
 | crossValidate, crossValidate(splits), gridSearch, permutationTest, splitConformal, predictionEnsemble | RangeSelector, IndexSelector, SIMCADerivative, FoldPLSSelector, IntervalPLSSelector, CARSSelector, CARSSelector(groups), MCUVESelector, SPASelector, CovSelSelector, RecursivePLSSelector | cls(library), pacls(library) | columns | refused too | stays refused |
 | crossValidate, crossValidate(splits) | VIPSelector, SRSelector, FeatureUnion(VIPSelector) | any model it reaches | fitted-model | refused too | stays refused |
@@ -571,12 +571,14 @@ Refused pairs of a step and a route, from `web/contract.js`. "build" is `pw.pipe
 | bootstrapPLS | VIPSelector, FeatureUnion(VIPSelector) | pls | fitted-model | runs | stays refused |
 | bootstrapPLS | SRSelector | pls | fitted-model | refused too | stays refused |
 | bootstrapPLS | GroupCenter(within), GroupCenter(centroid), FittedImputer | pls | rows | runs | A3 |
+| bootstrapPLS | every step of a later family | pls | family | runs | stays refused |
 | bootstrapPCA | EISC, OPLEC, OSC, OPLSFilter, DirectOrthogonalization | its own model or none | no-response | refused too | stays refused |
 | bootstrapPCA | FoldPLSSelector, IntervalPLSSelector, CARSSelector, CARSSelector(groups), MCUVESelector, SPASelector, CovSelSelector, RecursivePLSSelector, PCA, FeatureUnion, FeatureUnion(y) | its own model or none | columns | refused too | stays refused |
 | bootstrapPCA | VIPSelector, FeatureUnion(VIPSelector) | its own model or none | fitted-model | runs | stays refused |
 | bootstrapPCA | SRSelector | its own model or none | fitted-model | refused too | stays refused |
 | bootstrapPCA | GroupCenter(within), GroupCenter(centroid), FittedImputer | its own model or none | rows | runs | A3 |
 | bootstrapPCA, plsdaPathSearch, screenPLS, screenPLSDA, intervalPLSSearch, multiIntervalPLSSearch, batchMonitor, selectSamples, preprocess, fitSteps, sportView, normalizationReport, multiBlockRegressor, domainInvariantPls | PCA(em) | its own model or none | missing | runs | A3 |
+| bootstrapPCA, screenPLS, screenPLSDA, intervalPLSSearch, multiIntervalPLSSearch, batchMonitor, preprocess, multiBlockRegressor, domainInvariantPls | every step of a later family | its own model or none | family | runs | stays refused |
 | plsdaPathSearch, screenPLSDA | EISC, OPLEC, FoldPLSSelector, IntervalPLSSelector, CARSSelector, CARSSelector(groups), MCUVESelector, CovSelSelector, RecursivePLSSelector, OSC, OPLSFilter, DirectOrthogonalization, FeatureUnion(y) | its own model or none | labels | refused too | stays refused |
 | plsdaPathSearch, intervalPLSSearch, multiIntervalPLSSearch, sportView, domainInvariantPls | VIPSelector, SRSelector, FeatureUnion(VIPSelector) | its own model or none | fitted-model | refused too | stays refused |
 | screenPLS, screenPLSDA, batchMonitor | VIPSelector, SRSelector, FeatureUnion(VIPSelector) | its own model or none | fitted-model | runs | stays refused |
@@ -584,6 +586,7 @@ Refused pairs of a step and a route, from `web/contract.js`. "build" is `pw.pipe
 | intervalPLSSearch, multiIntervalPLSSearch | SpectralBandFeatures, PCA | its own model or none | features | refused too | stays refused |
 | intervalPLSSearch, multiIntervalPLSSearch | ColumnTransformer, FeatureUnion, FeatureUnion(y) | its own model or none | features | runs | stays refused |
 | mccvOutlierMap | VIPSelector, SRSelector, FeatureUnion(VIPSelector) | pls, pcr, mlr | fitted-model | refused too | stays refused |
+| mccvOutlierMap, deletionRefit | every step of a later family | pls, pcr, mlr | family | runs | stays refused |
 | deletionRefit | FoldPLSSelector | pls, pcr, mlr | keeps-model | refused too | stays refused |
 | deletionRefit | VIPSelector, SRSelector | pls, pcr, mlr | fitted-model | refused too | stays refused |
 | deletionRefit | FeatureUnion(VIPSelector) | pls, pcr, mlr | fitted-model | runs | stays refused |
@@ -591,8 +594,8 @@ Refused pairs of a step and a route, from `web/contract.js`. "build" is `pw.pipe
 | preprocess | SplineBaseline, IModPolyBaseline, SNIPBaseline, TopHatBaseline, GaussianSmoother, LOWESSSmoother, PSplineSmoother, ModifiedSincFilter, WaveletDenoiser, SIMCADerivative, EISC(constituents), SpectralBandFeatures, BackgroundFit, BEADS, VSN, SPASelector, VIPSelector, SRSelector, EPO, GLSW, GLSW(grouped), FeatureUnion(VIPSelector) | its own model or none | chain | runs | stays refused |
 | preprocess | PCA, ColumnTransformer, FeatureUnion | its own model or none | features | runs | stays refused |
 | sportView, domainInvariantPls | SavGol(samples) | its own model or none | samples | refused too | stays refused |
-| sportView | SplineBaseline, IModPolyBaseline, SNIPBaseline, TopHatBaseline, GaussianSmoother, LOWESSSmoother, PSplineSmoother, ModifiedSincFilter, WaveletDenoiser, SIMCADerivative, EISC, EISC(constituents), OPLEC, SpectralBandFeatures, BackgroundFit, BEADS, VSN, FoldPLSSelector, IntervalPLSSelector, CARSSelector, CARSSelector(groups), MCUVESelector, SPASelector, CovSelSelector, RecursivePLSSelector, OSC, OPLSFilter, DirectOrthogonalization, EPO, GLSW, GLSW(grouped), GroupCenter(within), GroupCenter(centroid), FittedImputer, PCA, ColumnTransformer, FeatureUnion, FeatureUnion(y) | its own model or none | chain | runs | stays refused |
-| normalizationReport | SplineBaseline, IModPolyBaseline, SNIPBaseline, TopHatBaseline, GaussianSmoother, LOWESSSmoother, PSplineSmoother, ModifiedSincFilter, WaveletDenoiser, SIMCADerivative, EISC, EISC(constituents), OPLEC, SpectralBandFeatures, BackgroundFit, BEADS, VSN, FoldPLSSelector, IntervalPLSSelector, CARSSelector, CARSSelector(groups), MCUVESelector, SPASelector, CovSelSelector, RecursivePLSSelector, VIPSelector, SRSelector, OSC, OPLSFilter, DirectOrthogonalization, EPO, GLSW, GLSW(grouped), GroupCenter(within), GroupCenter(centroid), FittedImputer, PCA, ColumnTransformer, FeatureUnion, FeatureUnion(y), FeatureUnion(VIPSelector) | its own model or none | chain | runs | stays refused |
+| sportView | SplineBaseline, IModPolyBaseline, SNIPBaseline, TopHatBaseline, GaussianSmoother, LOWESSSmoother, PSplineSmoother, ModifiedSincFilter, WaveletDenoiser, SIMCADerivative, EISC, EISC(constituents), OPLEC, SpectralBandFeatures, BackgroundFit, BEADS, VSN, FoldPLSSelector, IntervalPLSSelector, CARSSelector, CARSSelector(groups), MCUVESelector, SPASelector, CovSelSelector, RecursivePLSSelector, OSC, OPLSFilter, DirectOrthogonalization, EPO, GLSW, GLSW(grouped), GroupCenter(within), GroupCenter(centroid), FittedImputer, PCA, ColumnTransformer, FeatureUnion, FeatureUnion(y), RobustPCA | its own model or none | chain | runs | stays refused |
+| normalizationReport | SplineBaseline, IModPolyBaseline, SNIPBaseline, TopHatBaseline, GaussianSmoother, LOWESSSmoother, PSplineSmoother, ModifiedSincFilter, WaveletDenoiser, SIMCADerivative, EISC, EISC(constituents), OPLEC, SpectralBandFeatures, BackgroundFit, BEADS, VSN, FoldPLSSelector, IntervalPLSSelector, CARSSelector, CARSSelector(groups), MCUVESelector, SPASelector, CovSelSelector, RecursivePLSSelector, VIPSelector, SRSelector, OSC, OPLSFilter, DirectOrthogonalization, EPO, GLSW, GLSW(grouped), GroupCenter(within), GroupCenter(centroid), FittedImputer, PCA, ColumnTransformer, FeatureUnion, FeatureUnion(y), FeatureUnion(VIPSelector), RobustPCA | its own model or none | chain | runs | stays refused |
 | multiBlockRegressor | CARSSelector(groups), GLSW(grouped), GroupCenter(within), GroupCenter(centroid) | its own model or none | rows | runs | A5 |
 | domainInvariantPls | GroupCenter(within) | its own model or none | rows | runs | A5 |
 

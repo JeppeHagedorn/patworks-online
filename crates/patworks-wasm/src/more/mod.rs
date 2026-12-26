@@ -18,6 +18,7 @@
 // ---- envelope: PredictorEnvelope
 mod envelope;
 // ---- robust: RobustPCA, RobustPLS
+mod robust;
 // ---- explain: partial dependence, accumulated local effects, permutation importance, Shapley values
 // ---- impute: PCAImputer and column steps
 // ---- svm: SVR, SVMDA, OneClassSVM

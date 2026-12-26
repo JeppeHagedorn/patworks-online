@@ -101,6 +101,7 @@ const ASSETS = [
   // ---- envelope
   "envelope.js",
   // ---- robust
+  "robust.js",
   // ---- explain
   // ---- impute
   // ---- svm
