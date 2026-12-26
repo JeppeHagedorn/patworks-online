@@ -283,6 +283,7 @@ console.log("\nThe first call, which loads the file of the function\n");
   // reports.js
   const assessed = await pw.assessMethodPerformance(tested(), { biasLimit: 1 });
   await first("writeMethodPerformanceReport()", () => [structuredClone(assessed), { title: "a" }], (fresh) => fresh.writeMethodPerformanceReport);
+  await first("report.create()", () => ["a", { subtitle: "b", author: "c" }], (fresh) => async (...args) => (await fresh.report.create(...args)).content().html.replace(/Created \S+/, ""));
   // (Not in the API yet: called in a copy of web/ that gives it. A change to the confirmation, too, comes too late.)
   const { pw: inside, folder, handed } = await opened("reportPart");
   const { calibrationEvidence } = (await import(`${folder}/reports.js`)).functions(handed());

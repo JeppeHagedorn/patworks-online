@@ -179,6 +179,7 @@ export const CALLS = {
   writePairedModelReport: "pw.writePairedModelReport({}, {})",
   writeSpectralPrecisionReport: "pw.writeSpectralPrecisionReport({}, {})",
   writeMethodPerformanceReport: "await pw.writeMethodPerformanceReport({}, {})",
+  "report.create": 'await pw.report.create("a", {})',
   classificationScore: "pw.classificationScore(cal.classes, cal.classes, { metric: \"accuracy\" })",
   classificationReport: "pw.classificationReport(cal.classes, cal.classes, {})",
   detectionPerformance: "await pw.detectionPerformance(cal.classes.map((c) => c === cal.classes[0]), Array.from(cal.y), {})",

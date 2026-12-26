@@ -4887,6 +4887,25 @@ faults. The page was looked at in Chromium at 390, 768 and 1180 points and as a
 printed page, not in Safari: whether a link to a table saves it there from a
 file that is open in the Files app was not tried.
 
+```js
+const mine = await pw.report.create("Stability of the probe", { subtitle: "Five weeks", author: "QC lab" });
+mine.addSection("Result").addText("The bias stays **below 0.1**.").addTable(rows, { caption: "Bias per week", maxRows: 20 });
+save("stability.html", mine.content().html);  // content(): { name, html, files, tables, notShown, ... }
+```
+
+`report.Report` is `pw.report.create`, a builder whose methods give it back, so
+that they can be written in a row: `addSection` (`level` 1 or 2), `addText`
+(paragraphs, `- ` lists, `**bold**`, `` `code` ``; `style: "note"`), `addTable`,
+`addMetrics` (one object as tiles, or rows as a table), `addKeyValue` and
+`addNotShown`. Each takes a copy. `files` has the page as `report.html`,
+`report.json` with PATworks' fields and `table-01.csv` and so on, each also a link
+in the page. Numbers have four digits on the page; none is a dash, with a line that
+says so once per table, NaN in the CSV and null in the JSON. Differences: rows are a
+list of objects; the reasons of `addNotShown` are plain text, so that a name with
+marks in it stays a name; an object in a cell is refused, where PATworks writes its
+class and leaves out the CSV; no `addFigure`, Markdown, PDF or folder. The builder
+does not know whether the page hides the test results.
+
 The report of a calibration (`report.calibration`) is not there yet. What it will
 say is worked out, as data, in `calibrationEvidence()` of `web/reports.js`, which
 the API does not give: errors per set, checks, groups and repeats, T² and Q.

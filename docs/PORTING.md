@@ -14,7 +14,7 @@ What each status means:
 
 A page view reproduces the question a PATworks plot answers, not its options or its look. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser; rows added in wave 10 were not judged (–). No status claims equality with MATLAB, which has not been run.
 
-Summary: 157 ported, 56 partly ported, 0 in progress, 28 planned, 17 waiting for a real need, 21 excluded, 24 page view, 38 page view in part, 43 no page view yet (of 384).
+Summary: 157 ported, 57 partly ported, 0 in progress, 27 planned, 17 waiting for a real need, 21 excluded, 24 page view, 38 page view in part, 43 no page view yet (of 384).
 
 The 384 rows name 405 of the 410 public functions and classes; the other 5 are old names kept for compatibility, noted at the row of the current name.
 
@@ -400,7 +400,7 @@ The 384 rows name 405 of the 410 public functions and classes; the other 5 are o
 |---|---|---|---|---|
 | `calibration` | planned, wave 13 | – | – | package A12: no report yet; the numbers and checks behind it are worked out (`calibrationEvidence()` in `web/reports.js`), with no call in the API; the page exports tables only (`index.html#export-panel`) |
 | `classification` | planned, wave 13 | – | – | package A12 |
-| `Report` | planned, wave 13 | – | – | package A12 |
+| `Report` | partly ported | medium | easy | JS `pw.report.create(title, { subtitle, author })` (`web/reports.js`): a builder with `addSection`, `addText`, `addTable`, `addMetrics`, `addKeyValue`, `addNotShown`; `content()` gives one page that holds everything, `report.json` and a CSV file per table, to save from the page. missing: figures (`addFigure`), Markdown and PDF, writing to a folder, the option `Resolution` and a `Provenance` of one's own in the JSON. Checked against what `ReportTest.m` and `ReportRobustnessTest.m` look for (`check_reports.mjs`) |
 
 ## datasets
 

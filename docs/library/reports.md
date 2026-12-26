@@ -34,3 +34,45 @@ const parts = report["files"]; // the same page and its tables, each by itself
 print(`${report.name}, ${Math.round(report.html.length / 1000)} kB, with ${Object.keys(parts).length - 1} files in it`);
 print(parts["testedlevels.csv"]);
 ```
+
+## Report
+
+- Title: A report you put together yourself
+- Script name: report.create
+- Stage: validate
+- Purpose: Puts your own text, tables and numbers together as one page to send, with a CSV file for every table.
+- Use it when: What you want to hand over is not one of the ready reports: a comparison of five models, a stability study, the reasons for a choice. Add things in reading order: addSection, addText, addTable (a list of rows), addMetrics (a few numbers as tiles), addKeyValue (names with their values), addNotShown (what is missing, and why). content() gives the page. It is one file that loads nothing, and each table is in it with all its digits, as a link.
+- Not when: The report is of one fitted model or of a method's performance: the ready reports check for flaws that you may overlook. A report of your own says only what you put in it: say how many samples each error is from, whether they were new to the model, and what you tried and left out. There are no pictures in it yet. If a table is above 2 MB, the page only names it: save it from report.files. While you keep the test results hidden, nothing here knows it: do not add them yourself.
+- Also called: report, own report, custom report, builder, html, document, summary, export, text, table, note
+- Needs: nothing
+- Compare with: writeMethodPerformanceReport, summarizeWorkflow, exportModel
+- Evidence: check_reports.mjs[PATworks' smallReport] the page, its files and report.json against what PATworks' own test looks for
+
+| Option | What it does | Unit | Default | Start with |
+| --- | --- | --- | --- | --- |
+| subtitle | A muted line under the heading | | "" | the data and the question |
+| author | Your name, in front of the time | | "" | who answers questions about it |
+
+<!-- expect: components \d+: RMSECV \d+(\.\d+)?(e[+-]?\d+)? -->
+<!-- expect: report\.html, \d+ kB, with 1 table -->
+```js
+// Two sizes of one model, compared by cross-validation, as a page to send.
+const rows = [];
+for (const components of [1, 2]) {
+  const cv = await pw.crossValidate(pw.pipeline(pw.snv(), pw.pls({ components })), cal, folds);
+  rows.push({ Components: components, Samples: cal.rows, RMSECV: cv.rmse });
+}
+const best = rows.reduce((a, b) => (b.RMSECV < a.RMSECV ? b : a));
+const mine = await pw.report.create(`One component or two for ${cal.name}?`, { subtitle: "PLS after SNV, cross-validated" });
+mine
+  .addSection("Result")
+  .addText(["RMSECV is the error on samples that were left out. The smaller of two is a little too good.", "", "- The test set was **not** used."])
+  .addMetrics({ Components: best.Components, RMSECV: best.RMSECV }, { caption: "The smaller error" })
+  .addTable(rows, { caption: `Error per number of components${cal.responseUnit ? ` (${cal.responseUnit})` : ""}` })
+  .addKeyValue(["Data", "Samples from"], [cal.name, whole ? "whole batches left out" : "samples left out one by one or in folds"])
+  .addNotShown("Curve of the error", "pictures are not drawn yet");
+const page = mine.content();
+save(page.name, page.html);
+for (const row of rows) print(`components ${row.Components}: RMSECV ${row.RMSECV.toPrecision(3)}`);
+print(`${page.name}, ${Math.round(page.html.length / 1000)} kB, with ${page.tables.length} table`);
+```

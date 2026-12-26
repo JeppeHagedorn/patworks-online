@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Reports as one file (web/reports.js): that of a method's performance
-// (pw.writeMethodPerformanceReport), and the evidence of a calibration's
+// (pw.writeMethodPerformanceReport), those that a script builds
+// (pw.report.create), and the evidence of a calibration's
 // (pw.report.calibration of PATworks), so far as data without a page.
 //
 //   node tools/check_reports.mjs
@@ -16,6 +17,8 @@
 // - What PATworks' own test of the report states (MethodPerformanceTest.m,
 //   reportAndPlotUseStoredEstimates: the page and levels.csv are there, and the
 //   page names the unit) is in these.
+// - A built report is held to what ReportTest.m and ReportRobustnessTest.m of
+//   PATworks look for in theirs, block by block, and read back by its captions.
 // - The evidence of a calibration is held to NumPy and SciPy
 //   (tools/make_reports_reference.py: errors, T2, Q, limits, binomial chance),
 //   its sentences to those that ReportRobustnessTest.m and
@@ -126,7 +129,7 @@ function reportFaults(a, report) {
 /** All that the page would ask a browser to fetch or run: whatever is in its tags, and in its style. */
 function reaches(html) {
   const policy = html.includes(`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'">`);
-  const ours = ["html", "head", "meta", "title", "style", "body", "h1", "h2", "p", "div", "table", "thead", "tbody", "tr", "th", "td", "wbr", "ul", "li", "a"];
+  const ours = ["html", "head", "meta", "title", "style", "body", "h1", "h2", "p", "div", "table", "thead", "tbody", "tr", "th", "td", "wbr", "ul", "ol", "li", "a", "header", "nav", "section", "footer", "h3", "code", "strong"];
   const inside = [];
   for (const [tag, name, attributes] of html.matchAll(/<([a-z][a-z0-9]*)([^>]*)>/gi)) {
     if (!ours.includes(name.toLowerCase())) inside.push(tag);
@@ -226,6 +229,133 @@ console.log("\nDeliberate faults\n");
   };
   for (const [what, list] of Object.entries(found)) check(`found: ${what}`, list.length > 0);
   check("the result that is compared has verdicts of more than one kind", new Set(full.criteria.map((row) => row.status)).size > 1, JSON.stringify(full.criteria.map((row) => row.status)));
+}
+
+// ---------------------------------------------------- a report that is built
+
+/** What stands under each caption of a built page, in its order: { caption, kind, names, rows, note }. */
+function blocksOf(html) {
+  return html.split('<p class="pw-caption">').slice(1).map((piece) => {
+    const [caption] = piece.split("</p>");
+    const rest = piece.slice(caption.length + 4).split(/<\/section>|<h[23]>/)[0];
+    const cells = (row) => [...row.matchAll(/<t[dh][^>]*>([\s\S]*?)<\/t[dh]>/g)].map(([, cell]) => seen(cell));
+    const tiles = [...rest.matchAll(/<div class="pw-name">([\s\S]*?)<\/div><div class="pw-value">([\s\S]*?)<\/div>/g)].map((tile) => tile.slice(1).map(seen));
+    const [head, body] = rest.includes("<thead>") ? rest.split("<tbody>") : ["", rest.split("<tbody>")[1] ?? ""];
+    const rows = [...body.split("</tbody>")[0].matchAll(/<tr>([\s\S]*?)<\/tr>/g)].map(([, row]) => cells(row));
+    return { caption: seen(caption), kind: tiles.length ? "card" : head ? "table" : "pairs", names: cells(head), rows: tiles.length ? tiles : rows, note: seen(rest) };
+  });
+}
+const blockOf = (html, caption) => blocksOf(html).find((block) => block.caption.startsWith(caption));
+const GAP = "– = not available (too few values, or not defined here).";
+const times = (text, part) => text.split(part).length - 1;
+
+console.log("\nA report that is built\n");
+{
+  // smallReport of ReportTest.m, without its figure.
+  const small = await pw.report.create("Builder test", { subtitle: "Every block once", author: "Tester" });
+  small
+    .addSection("Text and figure")
+    .addText("How to read this.", { style: "note" })
+    .addText(["A paragraph with **bold** and `x < 1`.", "", "- first item", "- second item"])
+    .addSection("Numbers", { level: 2 })
+    .addTable([{ Name: "alpha", Value: 1 }, { Name: "beta", Value: 2.5 }, { Name: "gamma", Value: 1 / 3 }], { caption: "A small table", maxRows: 2 })
+    .addMetrics({ RMSE: 0.25, R2: 0.875 }, { caption: "Metrics" })
+    .addKeyValue(["Owner", "Batches"], ["QC lab", 3], { caption: "Facts" });
+  const report = small.content();
+  const { html, files } = report;
+  const has = (...parts) => parts.filter((part) => !html.includes(part));
+  check("PATworks' smallReport: every block as its test looks for it (builderWritesOneSelfContainedHtml)", !has("<h1>Builder test</h1>", "Every block once", "Tester", "<strong>bold</strong>", "<code>x &lt; 1</code>", "<li>first item</li>", '<div class="pw-name">R²</div>', '<th scope="row">Owner</th><td>QC lab</td>', '<td class="t">beta</td>', "Showing 2 of 3 rows.", '<p class="pw-note">How to read this.</p>').length && !seen(html).includes("gamma"));
+  check("the contents lead to the sections, in their order, one below another by its level", /<nav class="pw-toc"><h2>Contents<\/h2><ol>\n<li class="pw-level-1"><a href="#section-1">Text and figure<\/a><\/li>\n<li class="pw-level-2"><a href="#section-2">Numbers<\/a><\/li>/.test(html) && html.includes('<section id="section-1"><h2>Text and figure</h2>') && html.includes('<section id="section-2"><h3>Numbers</h3>'));
+  check("the page asks for nothing from elsewhere, and its style is closed", !reaches(html).length && times(html, "<style>") === 3, reaches(html).join(" "));
+  check("the files: the page, report.json and a CSV file per table, which is in the page as a link", Object.keys(files).join() === "report.html,report.json,table-01.csv" && files["report.html"] === html && report.name === "report.html" && report.tables.join() === "table-01.csv" && html.includes(`href="data:text/csv;charset=utf-8,${encodeURIComponent(files["table-01.csv"])}"`) && files["table-01.csv"] === "Name,Value\nalpha,1\nbeta,2.5\ngamma,0.333333333333333\n", files["table-01.csv"]);
+  const json = JSON.parse(files["report.json"]);
+  const [text, numbers] = json.Sections;
+  check("report.json has PATworks' names and the values (jsonRoundTrips)", json.Title === "Builder test" && json.Author === "Tester" && json.Created === /Created (\S+Z)</.exec(html)[1] && text.Text.length === 2 && text.Text[1].endsWith("- second item") && numbers.Level === 2 && numbers.Metrics[0].Values.RMSE === 0.25 && numbers.Metrics[0].Values.R2 === 0.875 && JSON.stringify(numbers.KeyValues[0].Items) === '[{"Name":"Owner","Value":"QC lab"},{"Name":"Batches","Value":"3"}]' && numbers.Tables[0].NumRows === 3 && numbers.Tables[0].File === "table-01.csv" && json.NotShown.length === 0, files["report.json"].slice(0, 300));
+  check("content() gives the same again, and what is added later comes after it", small.content().html === html && small.addText("more").content().html.includes("<p>more</p>") && !html.includes("<p>more</p>"));
+
+  const rows = [{ x: 1, tags: ["a", "b"] }];
+  const values = { RMSE: 1 };
+  const facts = [new Float64Array([1, 2])];
+  const copied = (await pw.report.create("Copies")).addSection("One").addTable(rows, { caption: "T" }).addMetrics(values, { caption: "M" }).addKeyValue(["v"], facts, { caption: "K" });
+  [rows[0].x, rows[0].tags[0], values.RMSE, facts[0][0]] = [7654, "7654", 7654, 7654];
+  rows.push({ x: 7654 });
+  check("what a script changes after it was added does not reach the report", !/7654/.test(Object.values(copied.content().files).join("")));
+}
+{
+  // missingValuesAreShownAsADash of ReportRobustnessTest.m, and what a cell can hold.
+  const made = await pw.report.create("Gaps");
+  made
+    .addSection("One")
+    .addTable([{ Name: "a", Value: NaN, Count: 1 }, { Name: null, Value: 2, Count: null }], { caption: "Gaps in a table" })
+    .addMetrics({ RMSE: NaN, N: 3 }, { caption: "A gap in a card" })
+    .addMetrics([{ Set: "test", RMSE: 0.5 }], { caption: "None here" })
+    .addTable([{ v: 1 }, { v: NaN }], { caption: "A gap in a row that is not shown", maxRows: 1 })
+    .addKeyValue(["Lot", "Yield"], [null, NaN], { caption: "No values" })
+    .addTable([{ whole: 123456789, small: 0.000123456, large: Infinity, low: -Infinity, yes: true, when: new Date(Date.UTC(2026, 0, 31)), few: [1, 0.5], many: new Float64Array(9), words: ["a", "b"], big: 12n }], { caption: "Kinds" });
+  const { html, files } = made.content();
+  const kinds = blockOf(html, "Kinds").rows[0].join(" | ");
+  check("no value is a dash, explained once under the table or the card that has one on the page", times(html, GAP) === 2 && blockOf(html, "Gaps in").rows.join("/") === "a,–,1/,2,–" && blockOf(html, "A gap in a card").rows.join("/") === "RMSE,–/N,3" && blockOf(html, "No values").rows.join("/") === "Lot,–/Yield,–" && !/NaN|null|undefined/.test(seen(html.replace(/<a [^>]*>/g, ""))), `${times(html, GAP)} ${blockOf(html, "Gaps in").rows.join("/")}`);
+  check("... NaN in the CSV file, null in report.json", files["table-01.csv"] === "Name,Value,Count\na,NaN,1\n,2,NaN\n" && JSON.parse(files["report.json"]).Sections[0].Metrics[0].Values.RMSE === null, files["table-01.csv"]);
+  check("four digits to read, a whole number in full, lists in short", kinds === "123456789 | 0.0001235 | ∞ | −∞ | true | 2026-01-31T00:00:00.000Z | [1 0.5] | [0 0 0 0 0 0 …] | a, b | 12", kinds);
+  check("... and all of it in the CSV file", files["table-04.csv"].split("\n")[1] === '123456789,0.000123456,Inf,-Inf,1,2026-01-31T00:00:00.000Z,[1 0.5],[0 0 0 0 0 0 0 0 0],"a, b",12', files["table-04.csv"]);
+  const empty = (await pw.report.create()).addSection("None").addTable([], { caption: "Nothing" }).content();
+  check("a table without rows says so and has no file; without a title it is PATworks' own", empty.html.includes('Nothing</p>\n<p class="pw-meta">No rows.</p>') && empty.tables.length === 0 && empty.html.includes("<h1>PATworks report</h1>"));
+}
+{
+  const made = await pw.report.create("Left out");
+  made.addSection("One").addNotShown("Loadings", "the model has none").addNotShown(["First", "Second"], ["reason one", "reason two"], { expected: false, identifier: ["a:b", "c:d"] }).addNotShown([], []);
+  const { html, files, notShown } = made.content();
+  check("what is not shown is one line, or a list, and a record (NotShown of Report.m)", html.includes('<p class="pw-note">Not shown (Loadings): the model has none</p>') && html.includes('<p class="pw-note">Not shown:</p>\n<ul class="pw-note"><li>First: reason one</li><li>Second: reason two</li></ul>') && JSON.stringify(notShown) === JSON.stringify([["Loadings", "", "the model has none", true], ["First", "a:b", "reason one", false], ["Second", "c:d", "reason two", false]].map(([item, identifier, reason, expected]) => ({ section: "One", item, identifier, reason, expected }))) && JSON.parse(files["report.json"]).NotShown[1].Identifier === "a:b", JSON.stringify(notShown));
+}
+{
+  const evil = `</td></section><script>alert(1)</script><img src=x onerror=alert(1)> "'&amp;`;
+  const cells = [evil, "=1+1", "-3", "@SUM(A1)", "two\nlines", "\u{1f9ea} \ud83e"];
+  const made = await pw.report.create(evil, { subtitle: evil, author: evil });
+  made
+    .addSection(evil).addText(evil).addText(`- ${evil}\n- **${evil}** and \`${evil}\``, { style: "note" })
+    .addTable(cells.map((text) => ({ [evil]: text, "=1+2": 1 })), { caption: evil })
+    .addMetrics({ [evil]: evil }, { caption: "card", labels: [evil] }).addMetrics([{ ["__proto__"]: 1, a: evil }], { caption: "metrics" })
+    .addKeyValue([evil], [evil], { caption: "pairs" }).addNotShown(`**${evil}**`, `- \`${evil}\``);
+  const { html, files } = made.content();
+  const text = seen(html.split("</head>")[1]);
+  check("hostile text in every place is shown as it is written, and nothing of it runs", !reaches(html).length && times(text, evil) === 19 && !/<(?:script|img|b)\b/i.test(html), `${times(text, evil)} times; ${reaches(html).join(" ")}`);
+  check("a name with marks in what is not shown keeps them", html.includes("Not shown (**&lt;/td&gt;"));
+  const csv = csvRows(files["table-01.csv"]);
+  check("... and in the CSV file a formula has an apostrophe in front, in the names too", csv.names.join("|") === `${evil}|'=1+2` && csv.rows.map(([cell]) => cell).join("|") === [evil, "'=1+1", "-3", "'@SUM(A1)", "two\nlines", "\u{1f9ea} \ufffd"].join("|") && !/\p{Surrogate}/u.test(Object.values(files).join("")), JSON.stringify(csv));
+  JSON.parse(files["report.json"]);
+  const marks = (await pw.report.create("Marks")).addSection("One").addText("`a ** b` and `c ** d`, **`x`: y**, ** and *one*").content().html;
+  check("marks that cross each other leave the page in order", marks.includes("<p><code>a ** b</code> and <code>c ** d</code>, <strong><code>x</code>: y</strong>, ** and *one*</p>"), /<p><code>.*/.exec(marks)?.[0]);
+  const start = performance.now();
+  (await pw.report.create("Long")).addSection("One").addText(`**${"`a`".repeat(20000)}`).addText("**".repeat(20001)).addText("`".repeat(20001)).content();
+  check("a text made to keep the marks busy takes no time", performance.now() - start < 2000, `${Math.round(performance.now() - start)} ms`);
+  const long = (await pw.report.create("Long")).addSection("One").addTable(Array.from({ length: 60000 }, (_, i) => ({ id: `sample number ${i}`, note: "a long remark about this one" }))).content();
+  check("a table above 2 MB is named in the page and whole beside it", long.html.length < 2e5 && /Showing 50 of 60000 rows\. All rows are in table-01\.csv, too long for this page \(\d\.\d million characters\); it is a file of its own/.test(long.html) && csvRows(long.files["table-01.csv"]).rows.length === 60000);
+}
+{
+  const made = async () => (await pw.report.create("Refused")).addSection("One");
+  for (const [what, run, words] of [
+    ["content before the first section (NoSection)", async () => (await pw.report.create("a")).addText("b"), /INVALID_INPUT patworks:report:NoSection/],
+    ["a name without a value (KeyValue)", async () => (await made()).addKeyValue(["a", "b"], [1]), /INVALID_INPUT patworks:report:KeyValue.*2 name\(s\), 1 value\(s\)/],
+    ["labels that are too few (Metrics)", async () => (await made()).addMetrics({ a: 1, b: 2 }, { labels: ["a"] }), /patworks:report:Metrics.*\(2\)/],
+    ["labels for a table", async () => (await made()).addMetrics([{ a: 1 }], { labels: ["a"] }), /patworks:report:Metrics/],
+    ["a number for metrics", async () => (await made()).addMetrics(3), /patworks:report:Metrics/],
+    ["an item without a reason (NotShown)", async () => (await made()).addNotShown(["a", "b"], "c"), /patworks:report:NotShown.*\(2\)/],
+    ["a dataset as rows", async () => (await made()).addTable(new pw.Dataset({ name: "a", axis: [1], X: [1], y: [1], ids: ["a"], roles: ["test"], sourceRows: [0] })), /INVALID_INPUT: addTable\(\) takes a list of rows/],
+    ["a row that is none", async () => (await made()).addTable([{ a: 1 }, 3]), /row 2 is none/],
+    ["an object in a cell", async () => (await made()).addTable([{ a: { b: 1 } }]), /INVALID_INPUT: .*column "a" holds an object/],
+    ["maxRows of none", async () => (await made()).addTable([{ a: 1 }], { maxRows: 0 }), /INVALID_OPTION: maxRows/],
+    ["a number as text", async () => (await made()).addText(3), /INVALID_INPUT: addText/],
+    ["another style", async () => (await made()).addText("a", { style: "bold" }), /INVALID_OPTION: style/],
+    ["a third level", async () => (await made()).addSection("a", { level: 3 }), /INVALID_OPTION: level/],
+    ["a section without a heading", async () => (await made()).addSection(" "), /INVALID_OPTION: .*heading/],
+    ["an option that is none", async () => (await made()).addTable([], { maxrows: 3 }), /INVALID_OPTION: "maxrows"/],
+    ["an empty title", () => pw.report.create(" "), /INVALID_OPTION: title/],
+    ["a number as author", () => pw.report.create("a", { author: 3 }), /INVALID_OPTION: author/],
+    ["a format, as nothing is written here", () => pw.report.create("a", { format: "pdf" }), /INVALID_OPTION/],
+  ]) {
+    const said = await refusal(run);
+    check(`${what}: refused`, words.test(said), said);
+  }
 }
 
 // ---------------------------------------------- the evidence of a calibration

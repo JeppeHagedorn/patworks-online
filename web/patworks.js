@@ -21224,10 +21224,16 @@ export function assessMethodPerformance(...args) {
 }
 
 // ---- reports
-const reportPart = laterPart("The reports", () => import("./reports.js"), () => ({ Dataset, PatworksError, REPORT_STYLE, escapeHTML, findColumn, numbersOf, onlyOptions, scoreResponse, shown, sprintfG, stable, writtenApart }));
+const reportPart = laterPart("The reports", () => import("./reports.js"), () => ({ API_VERSION, Dataset, PatworksError, REPORT_STYLE, escapeHTML, findColumn, numbersOf, onlyOptions, scoreResponse, shown, sprintfG, stable, writtenApart }));
 /** The result of assessMethodPerformance() as one page to save, its tables inside it as CSV files: (assessment, { title }) => { name, html, files, tables, notShown, ... }. See reports.js. */
 export function writeMethodPerformanceReport(...args) {
   return viaPart(reportPart, "writeMethodPerformanceReport", args, false);
 }
+/** Reports as one page to save (patworks.report). See reports.js. */
+const reports = {
+  /** An empty report to fill: (title, { subtitle, author }) => a builder with addSection, addText, addTable, addMetrics, addKeyValue, addNotShown, and content(), which gives { name, html, files, ... }. */
+  create: (...args) => viaPart(reportPart, "create", args, false),
+};
+export { reports as report };
 
 // ============================================================ end of later families

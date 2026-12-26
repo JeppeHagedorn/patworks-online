@@ -1,13 +1,14 @@
-// Reports as one file to save (pw.writeMethodPerformanceReport): a page that
-// holds its tables and asks for nothing from elsewhere, and the same tables as
-// files. patworks.js loads this file with the first call. The report of a result
+// Reports as one file to save (pw.writeMethodPerformanceReport, and those that
+// you build with pw.report.create): a page that holds its tables and asks for
+// nothing from elsewhere, and the same tables as files. patworks.js loads this file with the first call. The report of a result
 // computes nothing: it shows what the result it is given holds. That of a model
 // first works out its evidence from the model's predictions, as data. No DOM.
 //
 // The first part is what every report shares. A report is a content:
 //   { name       what to call the page when it is saved
 //     html       the page
-//     files      { name: text }: the page as index.html, settings.json, the CSV files
+//     files      { name: text }: the page (index.html, or report.html of a built
+//                one), what it holds as JSON (settings.json, report.json), the CSV files
 //     tables     the names of the CSV files, in PATworks' order
 //     figures    []: pictures are not drawn yet
 //     notShown   [{ item, reason, expected }]: what the reader should know is not in it
@@ -48,7 +49,29 @@ export function csvText(value) {
   return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 
-export function functions({ Dataset, PatworksError, REPORT_STYLE, escapeHTML, findColumn, numbersOf, onlyOptions, scoreResponse, shown, sprintfG, stable, writtenApart }) {
+/** The style of what a built report has besides (extraStyle in PATworks' Report.m). */
+const BUILT_STYLE = `<style>
+body{font-family:system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif;overflow-wrap:anywhere}
+td,th{overflow-wrap:normal}table.pw-kv td,table.pw-kv th{overflow-wrap:anywhere;white-space:normal}
+h1,h2,h3{text-align:left}
+h3{font-size:1.05rem;margin:1.3rem 0 .5rem;color:var(--pw-ink)}
+.pw-subtitle{color:var(--pw-muted);font-size:1.08rem;margin:.2rem 0 .3rem}
+.pw-meta,.pw-caption{color:var(--pw-muted);font-size:.9rem}
+.pw-note{color:var(--pw-muted);font-style:italic}
+nav.pw-toc{background:var(--pw-card);border:1px solid var(--pw-border);border-radius:6px;padding:.4rem 1.2rem;margin:1rem 0 1.5rem}
+nav.pw-toc h2{font-size:1rem;margin:.5rem 0;color:var(--pw-ink)}
+nav.pw-toc ol{margin:.2rem 0 .6rem;padding-left:1.4rem}nav.pw-toc li.pw-level-2{margin-left:1.2rem;list-style:circle}
+.pw-cards{display:flex;flex-wrap:wrap;gap:.6rem;margin:.6rem 0 1rem}
+.pw-card{background:var(--pw-card);border:1px solid var(--pw-border);border-radius:6px;padding:.45rem .8rem;min-width:7rem;max-width:100%}
+.pw-name{font-size:.8rem;color:var(--pw-muted)}.pw-value{font-size:1.2rem;font-weight:600;font-variant-numeric:tabular-nums}
+table.pw-kv{width:auto;max-width:100%}table.pw-kv th{text-align:left;font-weight:600;padding:.35rem .8rem;border-bottom:1px solid #e6edf3;background:none}
+table.pw-kv td{text-align:left}
+table.pw-metrics{width:auto}
+footer{margin-top:2.5rem;border-top:1px solid var(--pw-border);padding-top:.6rem}
+@media print{.pw-cards,.pw-card,table.pw-kv tr{break-inside:avoid}h3,.pw-caption{break-after:avoid}.pw-data{display:none}}
+</style>`;
+
+export function functions({ API_VERSION, Dataset, PatworksError, REPORT_STYLE, escapeHTML, findColumn, numbersOf, onlyOptions, scoreResponse, shown, sprintfG, stable, writtenApart }) {
   // ------------------------------------------------------- what reports share
 
   /** A table: `columns` [{ key, name, text, long, none }], `text` true for a column of words, `long` for one of sentences, `none` what the page writes for no number instead of N/E. A number that JSON wrote as null is one that cannot be given. */
@@ -63,34 +86,43 @@ export function functions({ Dataset, PatworksError, REPORT_STYLE, escapeHTML, fi
   /** A number on the page: five digits, a whole one in full. */
   const numberText = (v) => (Number.isSafeInteger(v) ? String(v) : sprintfG(v, 5));
 
-  function tableHTML({ columns, rows }) {
+  /** `say`: what the page writes for a value, instead of the rules of a method's report. */
+  function tableHTML({ columns, rows }, say = null, className = "") {
     const kind = ({ text, long }) => (long ? ' class="t long"' : text ? ' class="t"' : "");
     // (A long name may break before a capital.)
     const head = columns.map(({ name, ...column }) => `<th scope="col"${kind(column)}>${escapeHTML(name).replace(/([a-z])(?=[A-Z])/g, "$1<wbr>")}</th>`).join("");
     const cell = (row, column) => {
       const value = valueOf(row, column);
+      if (say) return `<td${kind(column)}>${escapeHTML(say(value))}</td>`;
       return `<td${kind(column)}>${typeof value !== "number" ? escapeHTML(dated(value)) : Number.isNaN(value) ? (column.none ?? "N/E") : numberText(value)}</td>`;
     };
-    return [`<div class="scroll" tabindex="0"><table><thead><tr>${head}</tr></thead><tbody>`, ...rows.map((row) => `<tr>${columns.map((column) => cell(row, column)).join("")}</tr>`), "</tbody></table></div>"];
+    return [`<div class="scroll" tabindex="0"><table${className && ` class="${className}"`}><thead><tr>${head}</tr></thead><tbody>`, ...rows.map((row) => `<tr>${columns.map((column) => cell(row, column)).join("")}</tr>`), "</tbody></table></div>"];
   }
 
-  /** The files of a report as links that hold them; one too long for that is named. */
-  function fileList(files) {
-    return Object.entries(files).map(([name, text]) => {
-      const data = encodeURIComponent(text);
-      if (data.length > MAX_LINK) return `<li>${escapeHTML(name)}: too long for this page (${(text.length / 1e6).toFixed(1)} million characters); it is a file of its own</li>`;
-      return `<li><a download="${escapeHTML(name)}" href="data:text/${name.endsWith(".json") ? "plain" : "csv"};charset=utf-8,${data}">${escapeHTML(name)}</a></li>`;
-    });
+  /** A link that holds a file, called `words`; null for one too long for that. */
+  function linkTo(name, text, words = name, attributes = "") {
+    const data = encodeURIComponent(text);
+    return data.length > MAX_LINK ? null : `<a${attributes} download="${escapeHTML(name)}" href="data:text/${name.endsWith(".json") ? "plain" : "csv"};charset=utf-8,${data}">${escapeHTML(words)}</a>`;
   }
+  const tooLong = (text) => `too long for this page (${(text.length / 1e6).toFixed(1)} million characters); it is a file of its own`;
+
+  /** The files of a report as links; one too long for that is named. */
+  const fileList = (files) => Object.entries(files).map(([name, text]) => `<li>${linkTo(name, text) ?? `${escapeHTML(name)}: ${tooLong(text)}`}</li>`);
+
+  /** The top of a page, up to its body. */
+  const headOf = (title, ...more) => [
+    `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${POLICY}"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escapeHTML(title)}</title>`,
+    REPORT_STYLE,
+    MORE_STYLE,
+    ...more,
+    "</head><body>",
+  ];
 
   /** A content: `body` is a list of lines, already escaped; `files` without the page. */
   function contentOf({ name, title, body, files, tables, notShown, heldBack = false }) {
     const html = whole(
       [
-        `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${POLICY}"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escapeHTML(title)}</title>`,
-        REPORT_STYLE,
-        MORE_STYLE,
-        "</head><body>",
+        ...headOf(title),
         `<h1>${escapeHTML(title)}</h1>`,
         ...body,
         ...(notShown.length ? ["<h2>Not shown</h2>", "<ul>", ...notShown.map(({ item, reason }) => `<li>${escapeHTML(item)}: ${escapeHTML(reason)}</li>`), "</ul>"] : []),
@@ -108,6 +140,259 @@ export function functions({ Dataset, PatworksError, REPORT_STYLE, escapeHTML, fi
     if (title === undefined) return usual;
     if (typeof title !== "string" || !title.trim()) throw new PatworksError("INVALID_OPTION", `title of ${name} must be a text; got ${shown(title)}.`);
     return title;
+  }
+
+  // ------------------------------------------------- a report that you build
+
+  const REPORT_CODES = { NoSection: "INVALID_INPUT", Metrics: "INVALID_INPUT", KeyValue: "INVALID_INPUT", NotShown: "INVALID_INPUT", Model: "INVALID_INPUT", NotFitted: "INVALID_INPUT", NotRegression: "UNSUPPORTED_MODEL", Data: "INVALID_INPUT", NoResponse: "MISSING_RESPONSE", CrossValidation: "INVALID_INPUT", GroupColumn: "NO_COLUMN" };
+  const reportError = (name, message) => new PatworksError(REPORT_CODES[name], `${message} (patworks:report:${name})`, { id: `patworks:report:${name}` });
+  const badOption = (message) => new PatworksError("INVALID_OPTION", message);
+  const isRecord = (value) => value !== null && typeof value === "object" && [Object.prototype, null].includes(Object.getPrototypeOf(value));
+  /** A text that was given, or `usual` for none. */
+  function textGiven(what, value, usual = "") {
+    if (value === undefined) return usual;
+    if (typeof value !== "string") throw badOption(`${what} must be a text; got ${shown(value)}.`);
+    return value;
+  }
+
+  /** A value of a table, a card or a list as the report keeps it: a number, a text, true or false, null for none, or a list of these. */
+  function kept(name, what, value) {
+    if (value === undefined || value === null) return null;
+    if (typeof value === "number" || typeof value === "string" || typeof value === "boolean") return value;
+    if (typeof value === "bigint") return String(value);
+    if (value instanceof Date) return dated(value) || null;
+    if (ArrayBuffer.isView(value) && !(value instanceof DataView)) return Array.from(value, (v) => (typeof v === "bigint" ? String(v) : v));
+    if (Array.isArray(value) && !value.some(Array.isArray)) return Array.from(value, (v) => kept(name, what, v));
+    throw new PatworksError("INVALID_INPUT", `${name}: ${what} holds ${typeof value === "object" ? "an object" : `a ${typeof value}`}; give a number, a text, true or false, a date, or a list of these.`);
+  }
+
+  /** A number to read: four digits, a whole one in full; none as a dash, which a line under the table explains (numberText in Report.m). */
+  const readable = (v) => (Number.isNaN(v) ? "–" : v === Infinity ? "∞" : v === -Infinity ? "−∞" : Number.isInteger(v) && Math.abs(v) < 1e15 ? String(v) : sprintfG(v, 4));
+  /** A kept value to read (valueText in Report.m). */
+  function valueText(value) {
+    if (value === null) return "";
+    if (typeof value === "number") return readable(value);
+    if (!Array.isArray(value)) return String(value);
+    const numbers = value.some((v) => typeof v === "number") && value.every((v) => v === null || typeof v === "number");
+    return numbers ? `[${value.slice(0, 6).map((v) => readable(v ?? NaN)).join(" ")}${value.length > 6 ? " …" : ""}]` : value.map(valueText).join(", ");
+  }
+  const isGap = (value) => (Array.isArray(value) ? value.some(isGap) : Number.isNaN(value));
+
+  /** Rows that were given, as a table: { columns, rows (a list of kept values each) }. A column of numbers has NaN where there is none. */
+  function tableGiven(name, rows) {
+    if (!Array.isArray(rows) || !rows.every(isRecord)) throw new PatworksError("INVALID_INPUT", `${name} takes a list of rows, each an object with a value per column: [{ Sample: "A", Moisture: 12.1 }, ...]${Array.isArray(rows) ? `; row ${rows.findIndex((row) => !isRecord(row)) + 1} is none` : `; got ${shown(rows)}`}.`);
+    const names = [...rows.reduce((all, row) => Object.keys(row).reduce((set, key) => set.add(key), all), new Set())];
+    const cells = rows.map((row) => names.map((key) => (Object.hasOwn(row, key) ? kept(name, `column ${shown(key)}`, row[key]) : null)));
+    const columns = names.map((key, k) => {
+      const some = cells.filter((row) => row[k] !== null);
+      return { key: k, name: key, text: !some.length || some.some((row) => typeof row[k] !== "number") };
+    });
+    for (const { key } of columns.filter(({ text }) => !text)) for (const row of cells) row[key] ??= NaN;
+    return { columns, rows: cells };
+  }
+  /** Its CSV file: a list in one cell, with all its digits. */
+  const tableFile = ({ columns, rows }) =>
+    csvFile({ columns, rows: rows.map((row) => row.map((value) => (Array.isArray(value) ? (value.every((v) => v === null || typeof v === "number") ? `[${value.map((v) => sprintfG(v ?? NaN, 15)).join(" ")}]` : value.map((v) => v ?? "").join(", ")) : value))) });
+
+  const inlineHTML = (text) =>
+    escapeHTML(text)
+      .replace(/`([^`]+)`/g, "<code>$1</code>")
+      .replace(/<code>[^<]*<\/code>|\*\*((?:<code>[^<]*<\/code>|(?!<\/?code>).)+?)\*\*/g, (all, bold) => (bold === undefined ? all : `<strong>${bold}</strong>`));
+  /** Paragraphs, "- " lists, **bold** and `code` (textHTML in Report.m). */
+  function textHTML(text, style) {
+    const kind = style === "note" ? ' class="pw-note"' : "";
+    const html = [];
+    let [paragraph, items] = [[], []];
+    const flush = () => {
+      if (paragraph.length) html.push(`<p${kind}>${inlineHTML(paragraph.join(" "))}</p>`);
+      if (items.length) html.push(`<ul${kind}>${items.map((item) => `<li>${inlineHTML(item)}</li>`).join("")}</ul>`);
+      [paragraph, items] = [[], []];
+    };
+    for (const line of text.split(/\r\n|\n|\r/)) {
+      const bullet = /^\s*[-*]\s+(.*)$/.exec(line);
+      if (bullet ? paragraph.length : items.length || !line.trim()) flush();
+      if (bullet) items.push(bullet[1]);
+      else if (line.trim()) paragraph.push(line.trim());
+    }
+    flush();
+    return html;
+  }
+
+  const captionHTML = (caption) => (caption ? [`<p class="pw-caption">${escapeHTML(caption)}</p>`] : []);
+  const gapNote = (gap) => (gap ? [`<p class="pw-meta">– = not available (too few values, or not defined here).</p>`] : []);
+  /** What a block of a report is on the page; `file`: { name, text } of its table. */
+  const BLOCKS = {
+    text: ({ text, style }) => textHTML(text, style),
+    // Sentences that may hold a name: nothing in them is a mark, a name with ** in it stays as it is.
+    sentences: ({ lead, items, style }) => {
+      const kind = style === "note" ? ' class="pw-note"' : "";
+      return [...(lead ? [`<p${kind}>${escapeHTML(lead)}</p>`] : []), ...(items.length ? [`<ul${kind}>${items.map(({ flagged, sentence }) => `<li>${flagged ? "<strong>Flag:</strong> " : ""}${escapeHTML(sentence)}</li>`).join("")}</ul>`] : [])];
+    },
+    table: ({ caption, table, maxRows, metrics }, file) => {
+      if (!file) return [...captionHTML(caption), `<p class="pw-meta">No rows.</p>`];
+      const part = { columns: table.columns, rows: table.rows.slice(0, maxRows) };
+      const link = linkTo(file.name, file.text, "All rows (CSV)", ' class="pw-data"');
+      const count = table.rows.length > maxRows ? `Showing ${maxRows} of ${table.rows.length} rows. ` : "";
+      return [...captionHTML(caption), ...tableHTML(part, valueText, metrics ? "pw-metrics" : ""), ...gapNote(part.rows.some((row) => row.some(isGap))), `<p class="pw-meta">${count}${link ?? `All rows are in ${escapeHTML(file.name)}, ${tooLong(file.text)}`}</p>`];
+    },
+    card: ({ caption, names, values }) => [
+      ...captionHTML(caption),
+      `<div class="pw-cards">${names.map((name, k) => `<div class="pw-card"><div class="pw-name">${escapeHTML(name)}</div><div class="pw-value">${escapeHTML(valueText(values[k][1]))}</div></div>`).join("")}</div>`,
+      ...gapNote(values.some(([, value]) => isGap(value))),
+    ],
+    pairs: ({ caption, names, values }) => [...captionHTML(caption), `<table class="pw-kv"><tbody>`, ...names.map((name, k) => `<tr><th scope="row">${escapeHTML(name)}</th><td>${escapeHTML(values[k])}</td></tr>`), "</tbody></table>"],
+  };
+
+  /** A section as report.json has it (summaryStruct in Report.m); `files`: the name of each block's file, or "". */
+  function sectionJSON({ title, level, blocks }, files) {
+    const of = (...kinds) => blocks.map((block, k) => ({ ...block, file: files[k] })).filter(({ kind }) => kinds.includes(kind));
+    const record = (names, values) => Object.fromEntries(names.map((name, k) => [name, values[k]]));
+    return {
+      Title: title,
+      Level: level,
+      Text: of("text", "sentences").map(({ kind, text, lead, items }) => (kind === "text" ? text : [...(lead ? [lead] : []), ...items.map(({ flagged, sentence }) => `- ${flagged ? "Flag: " : ""}${sentence}`)].join("\n"))),
+      Metrics: blocks.flatMap((block, k) => {
+        if (block.kind === "card") return [{ Caption: block.caption, Values: Object.fromEntries(block.values), File: "" }];
+        if (!block.metrics) return [];
+        return [{ Caption: block.caption, Values: block.table.rows.map((row) => record(block.table.columns.map(({ name }) => name), row)), File: files[k] }];
+      }),
+      KeyValues: of("pairs").map(({ caption, names, values }) => ({ Caption: caption, Items: names.map((name, k) => ({ Name: name, Value: values[k] })) })),
+      Tables: of("table").filter(({ metrics }) => !metrics).map(({ caption, table, file }) => ({ Caption: caption, NumRows: table.rows.length, Columns: table.columns.map(({ name }) => name), File: file })),
+      Figures: [],
+    };
+  }
+
+  /**
+   * A report under construction: { builder, what a script gets; put(block), for
+   * a block that a script cannot make; content(more), the content, `more` over
+   * it }.
+   */
+  function draft({ title, subtitle, author }) {
+    const created = new Date().toISOString().replace(/\.\d+Z$/, "Z");
+    const generator = `PATworks Online, API version ${API_VERSION}`;
+    const sections = [];
+    const notShown = [];
+    const put = (block) => {
+      if (!sections.length) throw reportError("NoSection", "Call addSection() before you add something to a report.");
+      sections.at(-1).blocks.push(block);
+    };
+
+    const builder = {
+      /** A section, or with { level: 2 } one below the last. */
+      addSection(heading, options = {}) {
+        onlyOptions("addSection()", options, ["level"]);
+        const { level = 1 } = options;
+        if (typeof heading !== "string" || !heading.trim()) throw badOption(`addSection() takes the heading of the section, a text; got ${shown(heading)}.`);
+        if (level !== 1 && level !== 2) throw badOption(`level of addSection() must be 1, or 2 for a section below another; got ${shown(level)}.`);
+        sections.push({ title: heading, level, blocks: [] });
+        return builder;
+      },
+      /** A text, or a list of its lines: an empty line starts a paragraph, "- " an item of a list; **bold** and `code`. { style: "note" }: how to read what follows. */
+      addText(text, options = {}) {
+        onlyOptions("addText()", options, ["style"]);
+        const { style = "normal" } = options;
+        const lines = Array.isArray(text) ? text : [text];
+        if (!lines.every((line) => typeof line === "string")) throw new PatworksError("INVALID_INPUT", `addText() takes a text or a list of lines; got ${shown(lines.find((line) => typeof line !== "string"))}.`);
+        if (style !== "normal" && style !== "note") throw badOption(`style of addText() must be "normal" or "note"; got ${shown(style)}.`);
+        put({ kind: "text", text: lines.join("\n"), style });
+        return builder;
+      },
+      /** A table: a list of rows { column: value }. { caption, maxRows: 50 }: how many the page shows; the CSV file has all. */
+      addTable(rows, options = {}) {
+        onlyOptions("addTable()", options, ["caption", "maxRows"]);
+        const { maxRows = 50 } = options;
+        if (!Number.isSafeInteger(maxRows) || maxRows < 1) throw badOption(`maxRows of addTable() must be a whole number of at least 1; got ${shown(maxRows)}.`);
+        put({ kind: "table", table: tableGiven("addTable()", rows), maxRows, caption: textGiven("caption of addTable()", options.caption) });
+        return builder;
+      },
+      /** Numbers that matter: an object { name: value } as tiles, or a list of rows as a table, all of it shown. { caption, labels }: a label per tile. */
+      addMetrics(values, options = {}) {
+        onlyOptions("addMetrics()", options, ["caption", "labels"]);
+        const caption = textGiven("caption of addMetrics()", options.caption);
+        const { labels } = options;
+        if (Array.isArray(values)) {
+          if (labels !== undefined) throw reportError("Metrics", "addMetrics(): labels are for the tiles of one object; a table has the names of its columns.");
+          put({ kind: "table", metrics: true, table: tableGiven("addMetrics()", values), maxRows: Math.max(1, values.length), caption });
+          return builder;
+        }
+        if (!isRecord(values) || !Object.keys(values).length) throw reportError("Metrics", `addMetrics() takes one object with a value per metric, { RMSEP: 0.41 }, or a list of rows; got ${isRecord(values) ? "an empty object" : shown(values)}.`);
+        const own = Object.entries(values).map(([name, value]) => [name, kept("addMetrics()", shown(name), value)]);
+        if (labels !== undefined && !(Array.isArray(labels) && labels.length === own.length && labels.every((label) => typeof label === "string"))) throw reportError("Metrics", `labels of addMetrics() needs one text per metric (${own.length}).`);
+        put({ kind: "card", caption, values: own, names: labels ? [...labels] : own.map(([name]) => (/^r2$/i.test(name) ? "R²" : name)) });
+        return builder;
+      },
+      /** A list of names with their values, as text: (["Owner", "Batches"], ["QC lab", 3]). { caption } */
+      addKeyValue(names, values, options = {}) {
+        onlyOptions("addKeyValue()", options, ["caption"]);
+        const caption = textGiven("caption of addKeyValue()", options.caption);
+        const [left, right] = [names, values].map((given) => (ArrayBuffer.isView(given) ? Array.from(given) : Array.isArray(given) ? given : [given]));
+        if (!left.every((name) => typeof name === "string")) throw reportError("KeyValue", `addKeyValue() takes the names as texts; got ${shown(left.find((name) => typeof name !== "string"))}.`);
+        if (left.length !== right.length) throw reportError("KeyValue", `addKeyValue() needs one value per name: ${left.length} name(s), ${right.length} value(s).`);
+        put({ kind: "pairs", caption, names: [...left], values: right.map((value, k) => valueText(kept("addKeyValue()", shown(left[k]), value) ?? NaN)) });
+        return builder;
+      },
+      /** What is not in the report, and why; also in `notShown` of the content. Lists of the same length for several. { expected: true (false for a fault), identifier: "" } */
+      addNotShown(item, reason, options = {}) {
+        onlyOptions("addNotShown()", options, ["expected", "identifier"]);
+        const { expected = true, identifier = "" } = options;
+        const items = Array.isArray(item) ? item : [item];
+        const all = (value) => (Array.isArray(value) ? value : Array(items.length).fill(value));
+        const [reasons, asExpected, identifiers] = [Array.isArray(reason) ? reason : [reason], all(expected), all(identifier)];
+        if ([reasons, asExpected, identifiers].some((list) => list.length !== items.length)) throw reportError("NotShown", `addNotShown() needs one reason per item (${items.length}), and one expected and identifier for all or for each.`);
+        if (![items, reasons, identifiers].flat().every((text) => typeof text === "string")) throw reportError("NotShown", "addNotShown() takes the item, the reason and the identifier as texts.");
+        if (!asExpected.every((value) => typeof value === "boolean")) throw badOption(`expected of addNotShown() must be true or false; got ${shown(asExpected.find((value) => typeof value !== "boolean"))}.`);
+        if (!items.length) return builder;
+        put(items.length === 1 ? { kind: "sentences", style: "note", lead: `Not shown (${items[0]}): ${reasons[0]}`, items: [] } : { kind: "sentences", style: "note", lead: "Not shown:", items: items.map((name, k) => ({ flagged: false, sentence: `${name}: ${reasons[k]}` })) });
+        items.forEach((name, k) => notShown.push({ section: sections.at(-1).title, item: name, identifier: identifiers[k], reason: reasons[k], expected: asExpected[k] }));
+        return builder;
+      },
+      /** The report as it is now: { name, html, files, tables, figures, notShown, heldBack }. */
+      content: () => content(),
+    };
+
+    function content({ name = "report.html", heldBack = false, ...more } = {}) {
+      const files = {};
+      const ofBlocks = sections.map(({ blocks }) =>
+        blocks.map(({ kind, table }) => {
+          if (kind !== "table" || !table.columns.length) return null;
+          const file = { name: `table-${String(Object.keys(files).length + 1).padStart(2, "0")}.csv`, text: tableFile(table) };
+          files[file.name] = file.text;
+          return file;
+        }),
+      );
+      const html = whole(
+        [
+          ...headOf(title, BUILT_STYLE),
+          `<header><h1>${escapeHTML(title)}</h1>`,
+          ...(subtitle ? [`<p class="pw-subtitle">${escapeHTML(subtitle)}</p>`] : []),
+          `<p class="pw-meta">${author ? `${escapeHTML(author)}  ·  ` : ""}Created ${created}</p></header>`,
+          ...(sections.length ? [`<nav class="pw-toc"><h2>Contents</h2><ol>`, ...sections.map(({ title: heading, level }, k) => `<li class="pw-level-${level}"><a href="#section-${k + 1}">${escapeHTML(heading)}</a></li>`), "</ol></nav>"] : []),
+          ...sections.flatMap(({ title: heading, level, blocks }, k) => [`<section id="section-${k + 1}"><h${level + 1}>${escapeHTML(heading)}</h${level + 1}>`, ...blocks.flatMap((block, j) => BLOCKS[block.kind](block, ofBlocks[k][j])), "</section>"]),
+          `<footer class="pw-meta">Generated by ${escapeHTML(generator)}.</footer></body></html>`,
+        ].join("\n") + "\n",
+      );
+      const summary = {
+        Title: title, Subtitle: subtitle, Author: author, Created: created, Generator: generator,
+        Sections: sections.map((section, k) => sectionJSON(section, ofBlocks[k].map((file) => file?.name ?? ""))),
+        NotShown: notShown.map(({ section, item, identifier, reason, expected }) => ({ Section: section, Item: item, Identifier: identifier, Reason: reason, Expected: expected })),
+      };
+      return { name, html, files: { "report.html": html, "report.json": settingsFile(summary), ...files }, tables: Object.keys(files), figures: [], notShown: notShown.map((entry) => ({ ...entry })), heldBack, ...more };
+    }
+    return { builder, put, content };
+  }
+
+  /**
+   * An empty report to fill (patworks.report.Report): title ("PATworks
+   * report"), options subtitle and author. Gives a builder: addSection(),
+   * addText(), addTable(), addMetrics(), addKeyValue(), addNotShown(), each of
+   * which takes a copy of what it is given, puts it at the end and gives the
+   * builder back; content() gives the report (see the top of this file): one
+   * page, report.json and a CSV file per table. Nothing is written to a folder.
+   */
+  async function create(title = "PATworks report", options = {}) {
+    const NAME = "report.create()";
+    onlyOptions(NAME, options, ["subtitle", "author"]);
+    return draft({ title: titleOf(NAME, { title }, title), subtitle: textGiven(`subtitle of ${NAME}`, options.subtitle), author: textGiven(`author of ${NAME}`, options.author) }).builder;
   }
 
   // ------------------------------------------- the performance of a method
@@ -192,8 +477,6 @@ export function functions({ Dataset, PatworksError, REPORT_STYLE, escapeHTML, fi
 
   // -------------------------------- the evidence of a calibration, as data
 
-  const REPORT_CODES = { Model: "INVALID_INPUT", NotFitted: "INVALID_INPUT", NotRegression: "UNSUPPORTED_MODEL", Data: "INVALID_INPUT", NoResponse: "MISSING_RESPONSE", CrossValidation: "INVALID_INPUT", GroupColumn: "NO_COLUMN" };
-  const reportError = (name, message) => new PatworksError(REPORT_CODES[name], `${message} (patworks:report:${name})`, { id: `patworks:report:${name}` });
   const mismatch = (message) => new PatworksError("RESPONSE_MISMATCH", `${message} (patworks:plot:ResponseMismatch)`, { id: "patworks:plot:ResponseMismatch" });
 
   /** A count with the noun that fits it: "1 sample", "3 samples". */
@@ -710,5 +993,5 @@ export function functions({ Dataset, PatworksError, REPORT_STYLE, escapeHTML, fi
     };
   }
 
-  return { calibrationEvidence, writeMethodPerformanceReport };
+  return { calibrationEvidence, create, writeMethodPerformanceReport };
 }
