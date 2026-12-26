@@ -4797,7 +4797,7 @@ then fits any response exactly. `node tools/check_envelope.mjs`.
 <!-- ---- impute -->
 <!-- ---- svm -->
 <!-- ---- projection -->
-### Rotated loadings and rotated PCA
+### Rotated loadings and models
 
 ```js
 // Turn loadings so that each is large at few wavelengths ("varimax", "quartimax", "equamax", "parsimax", or a weight gamma)
@@ -4830,6 +4830,18 @@ wavelength of the PCA it turns (PATworks' own tests, at their tolerances 10⁻¹
 to 10⁻¹²); on beer T², Q, covariance and shares agree with a NumPy calculation
 that turns the loadings by the other method and inverts `numpy.cov`, to
 5·10⁻¹⁴ (limit 10⁻⁸). `mlr()` on the turned scores predicts what `pcr()` does.
+
+```js
+// A fitted pls(), pcr() or plsda() pipeline in turned components: the same predictions
+const { rotated } = await pw.orthomax(await pw.pipeline(pw.snv(), pw.pls({ components: 4 })).fit(cal));
+rotated.weights;                  // also loadings, rotations, yLoadings, scores, explainedYVarianceRatio
+await rotated.predict(test);      // the fitted pipeline's own: dispose of that one last
+await rotated.transform(test, { yScores: true });
+```
+
+`decomposition.RotatedPredictor`: predictions, coefficients and classes are
+those of the pipeline to the last bit, T² and Q to 10⁻¹⁰ and 10⁻¹² in PATworks'
+tests. Evidence is these identities; no other program computes it here.
 
 <!-- ---- maps -->
 <!-- ---- multiway -->

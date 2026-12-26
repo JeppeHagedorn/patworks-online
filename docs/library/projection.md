@@ -4,12 +4,12 @@
 
 - Title: varimax rotation of loadings
 - Stage: explore
-- Purpose: Turns the components of a model so that each has large loadings at few wavelengths and small ones elsewhere.
-- Use it when: You want to name components. PCA mixes the bands of several constituents into one loading, because it looks for the largest variation; a rotation deals the same variation out so that each component keeps to its own region. Nothing is lost: the components together describe the spectra as before.
+- Purpose: Turns the components of a PCA, PLS, PCR or PLS-DA so that each has large loadings at few wavelengths and small ones elsewhere.
+- Use it when: You want to name components. PCA mixes the bands of several constituents into one loading, because it looks for the largest variation; a rotation deals the same variation out so that each component keeps to its own region. Nothing is lost: the components together describe the spectra as before, and a model predicts as before.
 - Not when: You want the spectra of the constituents: the turned loadings are still at right angles to one another, with negative parts; MCR looks for spectra. The first component no longer holds the most. Another number of components gives other loadings, so choose it first, and leave the noisy ones out. The methods differ only where loadings differ in length: a PCA's do not, and all four give the same.
 - Also called: varimax, quartimax, equamax, parsimax, factor rotation, rotate loadings, simple structure, interpretable loadings, turn factors, kaiser
 - Needs: nothing
-- Compare with: PCA, RotatedPCA, MCR
+- Compare with: PCA, RotatedPCA, RotatedPredictor, MCR
 - Evidence: projection_patworks.json#rotations[two factors under quartimax reach the best of all angles]; projection_reference.json#rotations
 
 | Option | What it does | Unit | Default | Start with |
@@ -81,5 +81,39 @@ const peak = (loadings, c) => {
 for (let c = 0; c < numComponents; c++) {
   const share = (model) => `${(100 * model.explainedVarianceRatio[c]).toFixed(1)} %`;
   print(`component ${c + 1}: largest at ${peak(turned.loadings, c)}, before the rotation at ${peak(pca.loadings, c)}; it holds ${share(turned)}, before ${share(pca)}`);
+}
+```
+
+## RotatedPredictor
+
+- Title: rotated PLS, PCR or PLS-DA
+- Stage: model
+- Purpose: A fitted PLS, PCR or PLS-DA in turned components: other scores, loadings and weights, the same predictions.
+- Use it when: You want to explain a model you already trust. Its later components are corrections of the earlier ones and seldom show one band each; turned ones often do. pw.orthomax(fitted) finds the rotation and gives this; pw.rotatedPredictor(fitted, rotation) takes a rotation of your own. T² and Q stay as they were, and explainedYVarianceRatio says how much of the response each turned component carries.
+- Not when: You want better predictions: they are the same to the last digit, and so is the error. You want to know whether fewer components would do: the turned ones have no order, and the shares are those of the old ones dealt out anew, not what a smaller model explains. Choose the number of components first. For which wavelengths matter as a whole, VIP and the coefficients need no rotation.
+- Also called: rotated PLS, varimax PLS, rotated latent variables, rotated PCR, interpretable PLS, rotated weights
+- Needs: response
+- Compare with: orthomax, PLS, VIPSelector, RotatedPCA
+- Evidence: projection_patworks.json#turned
+
+| Option | What it does | Unit | Default | Start with |
+| --- | --- | --- | --- | --- |
+| rotationInformation | Whatever you want to keep beside a rotation of your own, as an object. orthomax fills it in with how its search went | | {} | leave it out |
+
+<!-- expect: largest difference between the predictions of the \d+ samples: 0 -->
+<!-- expect: turned component 1: largest weight at .+; \d+\.\d % of the variation of .+ -->
+```js
+// PLS after SNV with up to 3 components, and the same model in turned ones: where does each have its largest weight?
+let fitted = await pw.pipeline(pw.snv(), pw.pls({ components: Math.min(3, cal.rows - 2, cal.cols) })).fit(cal);
+if (fitted.maxStableComponents < fitted.components) fitted = await pw.pipeline(pw.snv(), pw.pls({ components: fitted.maxStableComponents })).fit(cal);
+const { rotation } = await pw.orthomax(fitted);
+const rotated = await pw.rotatedPredictor(fitted, rotation);
+const [one, other] = [await fitted.predict(cal), await rotated.predict(cal)];
+print(`largest difference between the predictions of the ${cal.rows} samples: ${Math.max(...one.values.map((v, i) => Math.abs(v - other.values[i])))}`);
+const k = rotated.numComponents;
+for (let c = 0; c < k; c++) {
+  let best = 0;
+  for (let j = 1; j < cal.cols; j++) if (Math.abs(rotated.weights[j * k + c]) > Math.abs(rotated.weights[best * k + c])) best = j;
+  print(`turned component ${c + 1}: largest weight at ${cal.axis[best]} ${cal.axisUnit}; ${(100 * rotated.explainedYVarianceRatio[c]).toFixed(1)} % of the variation of ${cal.responseName}`);
 }
 ```

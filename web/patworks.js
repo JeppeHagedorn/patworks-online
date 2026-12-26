@@ -21205,7 +21205,7 @@ export const predictorEnvelope = later(envelopePart, "predictorEnvelope()", "Pre
 // ---- svm
 
 // ---- projection
-const projectionPart = familyPart("Rotated PCA", () => import("./projection.js"), () => ({ FittedPca, FittedPipeline, FittedSteps, matrixInput, readContributions, rotationRules, sameAxis, wave7Options }));
+const projectionPart = familyPart("Rotated models", () => import("./projection.js"), () => ({ FittedClassifier, FittedPca, FittedPipeline, FittedSteps, layoutOf, matrixInput, modelInput, readContributions, rotationRules, sameAxis, wave7Options, withExtrasModel }));
 const rotationRules = {
   method: ["varimax", choice("varimax", "quartimax", "equamax", "parsimax")],
   gamma: [null, (f, name, value) => {
@@ -21225,8 +21225,8 @@ const orAlone = (make, fit) => (options) => {
  * (patworks.decomposition.orthomax): `method` "varimax", "quartimax",
  * "equamax" or "parsimax", or its weight `gamma`; `normalize` (false) looks at
  * every variable at the same length. Of loadings (variables x components,
- * { X, rows } or rows) or of a fitted pca() or rotatedPca(), whose fit stays
- * what it is.
+ * { X, rows } or rows), a fitted pca() or rotatedPca(), or a fitted pls(),
+ * pcr() or plsda() pipeline, whose fit and predictions stay what they are.
  * Returns { rotated (the loadings, or a model), rotation (both row-major),
  * columns, history (the criterion after each round), information }.
  */
@@ -21242,6 +21242,15 @@ export async function orthomax(...args) {
 export const rotatedPca = Object.assign(orAlone(later(projectionPart, "rotatedPca()", "RotatedPCA", { numComponents: [2, whole(1)], ...rotationRules }), "fitRotatedPca"), {
   fromPca: async (...args) => viaPart(projectionPart, "rotatedFromPca", args, false),
 });
+/**
+ * A fitted pls(), pcr() or plsda() pipeline with its components turned by
+ * `rotation`, components x components (patworks.decomposition.RotatedPredictor;
+ * orthomax() finds one): scores, loadings and weights in the new coordinates,
+ * the predictions as they were. It uses the pipeline: dispose of that one last.
+ */
+export async function rotatedPredictor(...args) {
+  return viaPart(projectionPart, "rotatedPredictor", args, false);
+}
 
 // ---- maps
 

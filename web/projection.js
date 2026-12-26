@@ -1,11 +1,11 @@
-// Rotated loadings (pw.orthomax(), pw.rotatedPca()): the steps of a pipeline and
-// the models of their own. patworks.js loads this file with the first call; the
-// engine (rotation.rs, in the module of the later families) has the arithmetic.
-// No DOM.
+// Rotated loadings (pw.orthomax(), pw.rotatedPca(), pw.rotatedPredictor()): the
+// steps of a pipeline and the models of their own. patworks.js loads this file
+// with the first call; the engine (rotation.rs, in the module of the later
+// families) has the arithmetic. No DOM.
 
 export function functions({
-  FittedPca, FittedPipeline, FittedSteps, PatworksError,
-  checkDataset, engine, matrixInput, onlyOptions, readContributions, regressorError, regressorFailure, requireFiniteSpectra, rotationRules, sameAxis, shown, wave7Options,
+  FittedClassifier, FittedPca, FittedPipeline, FittedSteps, PatworksError,
+  checkDataset, engine, layoutOf, matrixInput, modelInput, onlyOptions, readContributions, regressorError, regressorFailure, requireFiniteSpectra, rotationRules, sameAxis, shown, wave7Options, withExtrasModel,
 }) {
   const codes = {
     "patworks:decomposition:LatentRange": "FIT_FAILED",
@@ -81,7 +81,7 @@ export function functions({
   // ------------------------------------------------------------ linear models with correlated scores
 
   /**
-   * A linear model
+   * What rotated PCA and a rotated predictor share: a linear model
    * whose scores may be correlated. Its numbers are Float64Arrays: `mean`,
    * `scale`, `loadings`, `projection` (variables x components, row-major),
    * `scores` of the calibration rows (rows x components), `scoreMean`,
@@ -137,7 +137,7 @@ export function functions({
       return { ids: dataset.ids.slice(), scores, columns: this.numComponents, names: this.names.slice() };
     }
 
-    /** Spectra from scores, all components (a list of rows, or the numbers row by row): { X, rows, cols, axis }. */
+    /** Spectra from scores, all components (a list of rows, or the numbers row by row): { X, rows, cols, axis }. Of a rotated predictor they are the preprocessed spectra that its model sees. */
     async inverseTransform(scores) {
       const nested = Array.isArray(scores) && typeof scores[0] === "object";
       const flat = numbers(nested ? scores.flatMap((row) => Array.from(row)) : (scores ?? []));
@@ -221,16 +221,6 @@ export function functions({
     return new FittedRotatedPca(step, model, { ids: base.trainIds, axis: base.axis, axisUnit: base.axisUnit }, rotation, information);
   }
 
-  /** What a value that is no model to turn is, in words. */
-  function wordsOf(value) {
-    if (value instanceof FittedSteps) return "fitted preprocessing steps (a PCA among them is not turned there: use pw.rotatedPca() as the step in its place)";
-    if (value instanceof FittedPipeline || value?.modelType) return `a fitted pipeline that ends with ${value.modelType === "pls1" ? "pls" : value.modelType}()`;
-    return value?.constructor?.name && ![Object, Array].includes(value.constructor) ? `a ${value.constructor.name}` : shown(value);
-  }
-  /** A pipeline or a model before its fit: it has one. */
-  const unfitted = (value) => typeof value?.fit === "function" && !(value instanceof FittedProjection);
-
-
   /** The components of a fitted PCA that can be turned; anything else is refused. */
   function componentsOf(base, what) {
     if (unfitted(base)) throw regressorFailure("patworks:estimator:NotFitted", `${what} needs a fitted PCA: fit it first, as in await pw.pca({ numComponents: 3 }).fit(dataset).`, "NOT_FITTED");
@@ -238,6 +228,130 @@ export function functions({
     if (!(base instanceof FittedPca)) throw regressorFailure("patworks:decomposition:RotationModel", `${what} needs a PCA that pca().fit() or rotatedPca().fit() gave; got ${wordsOf(base)}.`, "UNSUPPORTED_MODEL");
     if (base.whiten) throw regressorFailure("patworks:decomposition:RotationWhitening", `${what} cannot turn a whitened PCA: its scores were brought to one length, and no longer belong to its loadings. Fit it with whiten: false.`, "UNSUPPORTED_MODEL");
     return base.numComponentsFitted;
+  }
+
+  // ------------------------------------------------------------ rotated predictor
+
+  /**
+   * A fitted pls(), pcr() or plsda() pipeline with its latent variables
+   * turned. Its predictions are those of `base`, which it uses: dispose of
+   * that one last. Beside the numbers of a rotated PCA it has, with PLS,
+   * `weights`, `rotations` (variables x components) and `yLoadings` (responses
+   * or classes x components), and `explainedXVarianceRatio` and
+   * `explainedYVarianceRatio`: the shares of the base's components dealt out by
+   * the squares of the rotation, not those of models with fewer components.
+   */
+  class FittedRotatedPredictor extends FittedProjection {
+    constructor(base, model, factors, rotation, information) {
+      super(model, { ids: base.trainIds, axis: base.axis, axisUnit: base.axisUnit });
+      this.base = base;
+      this.baseKind = KINDS[base.modelType];
+      this.names = named(this.baseKind === "pcr" ? "rotatedpc" : "rotatedlv", this.numComponents);
+      this.steps = base.steps;
+      this.rotation = rotation;
+      this.rotationInformation = information;
+      const turned = (list) => numbers(engine().turnRows(list, rotation));
+      const dealt = (ratio) => numbers(engine().dealShares(ratio, rotation));
+      this.explainedXVarianceRatio = dealt(factors.explainedX);
+      this.explainedVarianceRatio = this.explainedXVarianceRatio;
+      if (this.baseKind !== "pcr") {
+        this.weights = turned(factors.weights);
+        this.rotations = this.projection;
+        this.yLoadings = turned(factors.yLoadings);
+        this.explainedYVarianceRatio = dealt(factors.explainedY);
+      }
+      if (base.coef) {
+        this.coef = base.coef.slice();
+        this.intercept = base.intercept;
+      }
+      if (base.classes) this.classes = base.classes.slice();
+    }
+
+    _rows(dataset, what) {
+      this._live();
+      return modelInput(this.base, dataset, what, { missing: true });
+    }
+
+    _layout() {
+      return layoutOf(this.base);
+    }
+
+    /** The predictions of the model that was turned, to the last bit. */
+    async predict(dataset, options = {}) {
+      this._live();
+      return this.base.predict(dataset, options);
+    }
+
+    /** score() of the model that was turned. */
+    async score(dataset, options = {}) {
+      this._live();
+      if (!this.base.score) throw new PatworksError("UNSUPPORTED_MODEL", "score() is for a rotated pls() or pcr() model: this one gives classes. Compare the labels of predict() with the known ones in pw.confusionMatrix().");
+      return this.base.score(dataset, options);
+    }
+
+    /** As of a rotated PCA; with { yScores: true } also `yScores`, the turned response scores of a pls() (rows x columns), from the reference values of `dataset`. */
+    async transform(dataset, options = {}) {
+      onlyOptions("transform()", options, ["yScores"]);
+      const { yScores = false } = options;
+      if (typeof yScores !== "boolean") throw new PatworksError("INVALID_OPTION", `yScores of transform() must be true or false; got ${shown(yScores)}.`);
+      if (yScores && this.baseKind !== "pls") throw new PatworksError("UNSUPPORTED_MODEL", `yScores are for a rotated pls(); this one is of ${this.baseKind}().`);
+      this._live();
+      const relations = yScores ? this.base.plsInnerRelations(dataset, { yScoreMode: "projection" }) : null;
+      const out = await super.transform(dataset);
+      if (!relations) return out;
+      const { yScores: own } = await relations;
+      return { ...out, yScores: numbers(engine().turnRows(numbers(own.flatMap((row) => Array.from(row))), this.rotation)) };
+    }
+
+    async plsInnerRelations() {
+      throw regressorFailure("patworks:diagnostics:RotatedInnerRelations", "Inner relations follow one component after the other, and turned components have no such order: call plsInnerRelations() of the model before the rotation (.base).", "UNSUPPORTED_MODEL");
+    }
+
+    async fit() {
+      throw regressorFailure("patworks:decomposition:RotatedRefit", "A rotated model is not fitted again: fit the pipeline it was made from, and turn that.", "UNSUPPORTED_MODEL");
+    }
+
+    describe() {
+      return this.base.describe?.() ?? { steps: this.steps.map((step) => ({ ...step })) };
+    }
+  }
+  const KINDS = { pls1: "pls", pcr: "pcr", plsda: "plsda" };
+
+  /** The latent variables of a fitted pls(), pcr() or plsda() pipeline, by name. */
+  async function latentFactors(base) {
+    if (!base.model) throw new PatworksError("STALE_HANDLE", "This fitted pipeline was disposed.");
+    if (base.modelType === "pcr") {
+      const { model } = base;
+      return { mean: model.xMean, scale: model.xScale, loadings: model.loadings, projection: model.loadings, scores: model.scores, explainedX: numbers(model.explainedVarianceRatio) };
+    }
+    const flat = base.modelType === "plsda" ? base.model.latentState() : await withExtrasModel(base, (model) => model.latentState());
+    const [n, p, k] = flat;
+    const take = reader(flat.subarray(3));
+    const responses = base.classes?.length ?? 1;
+    const [weights, projection, loadings, yLoadings, scores, explainedX, explainedY, mean, scale] = [p * k, p * k, p * k, responses * k, n * k, k, k, p, p].map(take);
+    return { mean, scale, loadings, projection, scores, weights, yLoadings, explainedX, explainedY };
+  }
+
+  /** What a value that is no model to turn is, in words. */
+  function wordsOf(value) {
+    if (value instanceof FittedRotatedPredictor) return "a rotated predictor: turn the pipeline it was made from (.base)";
+    if (value instanceof FittedSteps) return "fitted preprocessing steps (a PCA among them is not turned there: use pw.rotatedPca() as the step in its place)";
+    if (value instanceof FittedPipeline || value?.modelType) return `a fitted pipeline that ends with ${value.modelType === "pls1" ? "pls" : value.modelType}()`;
+    return value?.constructor?.name && ![Object, Array].includes(value.constructor) ? `a ${value.constructor.name}` : shown(value);
+  }
+  /** A pipeline or a model before its fit: it has one. */
+  const unfitted = (value) => typeof value?.fit === "function" && !(value instanceof FittedProjection);
+
+  /** The components of a fitted pls(), pcr() or plsda() pipeline; anything else is refused. */
+  function factorsOf(base, what) {
+    if (unfitted(base)) throw regressorFailure("patworks:estimator:NotFitted", `${what} needs a fitted model: fit it first, as in await pw.pipeline(pw.snv(), pw.pls({ components: 3 })).fit(dataset).`, "NOT_FITTED");
+    if ((base instanceof FittedPipeline || base instanceof FittedClassifier) && KINDS[base.modelType]) return base.components;
+    throw regressorFailure("patworks:decomposition:RotationModel", base?.modelType === "mlr" ? `${what} turns the components of a model, and mlr() has none: it regresses on the variables themselves.` : `${what} takes a fitted pls(), pcr() or plsda() pipeline; got ${wordsOf(base)}.`, "UNSUPPORTED_MODEL");
+  }
+
+  function turnedPredictor(base, factors, rotation, information) {
+    const model = call("FIT_FAILED", null, () => engine().LatentModel.turned(factors.mean, factors.scale, factors.loadings, factors.projection, factors.scores, rotation));
+    return new FittedRotatedPredictor(base, model, factors, rotation, information);
   }
 
   return {
@@ -260,9 +374,15 @@ export function functions({
         const step = { op: "RotatedPCA", version: 1, numComponents: k, ...o };
         return { rotated: turnedPca(given, rotation, information, step), rotation, columns, history, information };
       }
-      if (unfitted(given)) componentsOf(given, what);
+      if (given instanceof FittedPipeline || given instanceof FittedClassifier) {
+        const k = factorsOf(given, what);
+        const factors = await latentFactors(given);
+        const { rotation, columns, history, information } = turn(factors.loadings, factors.loadings.length / k, k, o);
+        return { rotated: turnedPredictor(given, factors, rotation, information), rotation, columns, history, information };
+      }
+      if (unfitted(given)) factorsOf(given, what);
       if (given instanceof FittedProjection || given instanceof FittedSteps || given?.modelType) {
-        throw regressorFailure("patworks:decomposition:RotationModel", `orthomax() turns loadings and a fitted pca() or rotatedPca(); got ${wordsOf(given)}.`, "UNSUPPORTED_MODEL");
+        throw regressorFailure("patworks:decomposition:RotationModel", `orthomax() turns loadings, a fitted pca() or rotatedPca(), or a fitted pls(), pcr() or plsda() pipeline; got ${wordsOf(given)}.`, "UNSUPPORTED_MODEL");
       }
       const { X, rows, cols } = matrixInput(given, "The loadings of orthomax()");
       return turn(X, rows, cols, o);
@@ -279,6 +399,12 @@ export function functions({
       const information = informationOf("rotatedPca.fromPca()", options);
       const k = componentsOf(base, "rotatedPca.fromPca()");
       return turnedPca(base, rotationMatrix(R, k), information, { op: "RotatedPCA", version: 1, numComponents: k });
+    },
+
+    async rotatedPredictor(base, R, options = {}) {
+      const information = informationOf("rotatedPredictor()", options);
+      const rotation = rotationMatrix(R, factorsOf(base, "rotatedPredictor()"));
+      return turnedPredictor(base, await latentFactors(base), rotation, information);
     },
   };
 }

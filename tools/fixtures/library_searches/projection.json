@@ -1,5 +1,6 @@
 {
  "varimax": ["orthomax", "RotatedPCA"],
  "rotate loadings": ["orthomax"],
- "varimax pca": ["RotatedPCA"]
+ "varimax pca": ["RotatedPCA"],
+ "rotated pls": ["RotatedPredictor"]
 }

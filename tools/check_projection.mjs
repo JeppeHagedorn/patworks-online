@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// Rotated loadings and models (pw.orthomax(), pw.rotatedPca()) through the
-// public API: rotation.rs in the engine's third module, web/projection.js.
+// Rotated loadings and models (pw.orthomax(), pw.rotatedPca(),
+// pw.rotatedPredictor()) through the public API: rotation.rs in the engine's
+// third module, web/projection.js.
 //
 //   node tools/check_projection.mjs
 //
@@ -178,5 +179,87 @@ console.log("\nrotatedPca: a rotation changes no prediction, and what is refused
   check("dispose() ends it, and the PCA goes on", (await refusal(() => rotated.transform(cal))).startsWith("STALE_HANDLE") && (await pca.transform(cal)).scores.length === 80);
 }
 
+// ---------------------------------------------------------------- rotated predictor
 
-finish("Rotations of loadings and of a PCA: all checks passed.");
+console.log("\nrotatedPredictor: PATworks' own tests\n");
+{
+  const { components, response, probe: how, limits, names } = upstream.turned.predictor;
+  const y = spectra.map((row) => row.reduce((sum, v, j) => sum + v * response[j], 0));
+  const middle = spectra.map((row) => row[0]).sort((a, b) => a - b)[22];
+  const data = datasetOf(spectra, { y, classes: spectra.map((row) => (row[0] > middle ? "violet" : "amber")) });
+  const probe = probeOf(how);
+  const same = (a, b) => a.length === b.length && a.length > 0 && a.every((v, i) => Object.is(v, b[i]));
+  const flat = (angles) => Float64Array.from(angles.flat());
+  for (const [name, model] of [["pls", pw.pls({ components })], ["pcr", pw.pcr({ components })], ["plsda", pw.plsda({ components })]]) {
+    const base = await pw.pipeline(model).fit(data);
+    const { rotated, rotation } = await pw.orthomax(base);
+    const [own, theirs] = [await rotated.predict(probe), await base.predict(probe)];
+    check(`${name}: the predictions are those of the model, to the last bit`, name === "plsda" ? same(own.labels, theirs.labels) && same(own.probabilities, theirs.probabilities) : same(own.values, theirs.values) && same(rotated.coef, base.coef) && rotated.intercept === base.intercept);
+    if (name === "plsda") check("plsda: the classes, too", same(rotated.classes, base.classes) && rotated.baseKind === "plsda");
+    else {
+      const { rows } = await base.diagnostics(probe);
+      const { hotellingT2, qResiduals } = await rotated.diagnostics(probe);
+      within(`${name}: T² is that of the model`, apart(hotellingT2, rows.map((row) => row.t2)), limits.hotellingT2);
+      within(`${name}: Q is that of the model`, apart(qResiduals, rows.map((row) => row.q)), 1e-12);
+    }
+    const scores = name === "plsda" ? theirs.scores : null;
+    if (scores) within("plsda: the scores are the model's x rotation", apart((await rotated.transform(probe)).scores, times(scores, rotation, components)), limits.scores);
+    if (name === "pcr") {
+      const [turnedBack, before] = [(await rotated.inverseTransform((await rotated.transform(probe)).scores)).X, (await (await pw.pca({ numComponents: components }).fit(data)).diagnostics(probe)).reconstruction];
+      within("pcr: the reconstruction is that of the components before", apart(turnedBack, before), limits.reconstruction);
+    }
+  }
+  const base = await pw.pipeline(pw.standardScale(), pw.pls({ components })).fit(data);
+  const { rotated, rotation } = await pw.orthomax(base);
+  check("after standardScale(): the same predictions", same((await rotated.predict(data)).values, (await base.predict(data)).values));
+  const relations = await base.plsInnerRelations(data, { yScoreMode: "projection" });
+  const found = await rotated.transform(data, { yScores: true });
+  within("... the scores are the pipeline's x rotation", apart(found.scores, times(relations.xScores.flatMap(list), rotation, components)), limits.scores);
+  within("... and so are the response scores", apart(found.yScores, times(relations.yScores.flatMap(list), rotation, components)), limits.yScores);
+  check(`... named ${names.join(", ")}`, found.names.join() === names.join());
+  const relationsRefused = await refusal(() => rotated.plsInnerRelations(data));
+  check("inner relations are refused: patworks:diagnostics:RotatedInnerRelations", relationsRefused.startsWith("UNSUPPORTED_MODEL patworks:diagnostics:RotatedInnerRelations"), relationsRefused);
+  const byHand = await pw.rotatedPredictor(base, angle, { rotationInformation: { by: "hand" } });
+  within("rotatedPredictor() with a rotation of one's own: loadings and weights x rotation", Math.max(...(await base.latentVariables().then((v) => [["xLoadings", "loadings"], ["xWeights", "weights"], ["xRotations", "rotations"], ["yLoadings", "yLoadings"]].map(([from, to]) => apart(byHand[to], times(v[from], flat(angle), components)))))), 1e-12);
+  const squares = [0, 1].map((j) => [0, 1].reduce((sum, i) => sum + angle[i][j] ** 2 * base.explainedY[i], 0));
+  within("the shares of the response are dealt out by the squares of the rotation", apart(byHand.explainedYVarianceRatio, squares), 1e-15);
+  check("what is said of it is kept", byHand.rotationInformation.by === "hand");
+}
+
+console.log("\nrotatedPredictor: on beer, and what is refused\n");
+{
+  const base = await pw.pipeline(pw.snv(), pw.pls({ components: 4 })).fit(cal);
+  const { rotated } = await pw.orthomax(base, { method: "equamax" });
+  const [turned, plain] = [await rotated.diagnostics(test), await base.diagnostics(test)];
+  within("T² and Q of the test samples are those of the pipeline", Math.max(share(turned.hotellingT2, plain.rows.map((r) => r.t2)), share(turned.qResiduals, plain.rows.map((r) => r.q))), 1e-9);
+  check("the RMSEP is that of the pipeline", (await rotated.score(test)) === (await base.score(test)));
+  const [split, own] = [await rotated.modelContributions(test), await base.modelContributions(test)];
+  within("T² of each wavelength is that of the pipeline", Math.max(...split.t2Contributions.map((row, i) => apart(row, own.t2Contributions[i]))), 1e-8);
+  const two = new pw.Dataset({ ...cal, classes: list(cal.y).map((v) => (v > 12 ? "strong" : "light")), className: "beer" });
+  const sorted = await pw.pipeline(pw.snv(), pw.plsda({ components: 3 })).fit(two);
+  const classes = (await pw.orthomax(sorted)).rotated;
+  for (const [what, run, start] of [
+    ["mlr()", async () => pw.orthomax(await pw.pipeline(pw.mlr()).fit(cal.window(1200, 1240))), "UNSUPPORTED_MODEL patworks:decomposition:RotationModel"],
+    ["a pipeline before its fit", () => pw.orthomax(pw.pipeline(pw.pls({ components: 2 }))), "NOT_FITTED patworks:estimator:NotFitted"],
+    ["a PCA in rotatedPredictor()", async () => pw.rotatedPredictor(await pw.pca({ numComponents: 2 }).fit(cal), angle), "UNSUPPORTED_MODEL patworks:decomposition:RotationModel"],
+    ["a rotation of another size", () => pw.rotatedPredictor(base, angle), "INVALID_OPTION patworks:decomposition:RotationMatrix"],
+    ["a new fit", () => rotated.fit(cal), "UNSUPPORTED_MODEL patworks:decomposition:RotatedRefit"],
+    ["response scores of plsda()", () => classes.transform(two, { yScores: true }), "UNSUPPORTED_MODEL"],
+    ["score() of plsda()", () => classes.score(two), "UNSUPPORTED_MODEL"],
+    ["rotationInformation that is no object", () => pw.rotatedPredictor(base, angle, { rotationInformation: 3 }), "INVALID_OPTION"],
+  ]) {
+    const said = await refusal(run);
+    check(`${what} is refused: ${start}`, said.startsWith(start), said);
+  }
+  base.dispose();
+  check("it goes with the pipeline it turned", (await refusal(() => rotated.predict(test))).startsWith("STALE_HANDLE"));
+  rotated.dispose();
+  // (Without `base`, the fitted pipeline: that holds the number of its place in the engine's memory.)
+  await called("rotatedPredictor()", async (d) => {
+    const { base: pipeline, ...own } = await pw.rotatedPredictor(await pw.pipeline(pw.pls({ components: 2 })).fit(d), angle);
+    return { ...own, response: pipeline.responseName };
+  }, { data: cal, keeps: true });
+}
+
+
+finish("Rotations: all checks passed.");
