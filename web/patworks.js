@@ -21256,6 +21256,19 @@ export async function permutationShapley(...args) {
 export async function partialDependence(...args) {
   return viaPart(explainPart, "partialDependence", args, false);
 }
+/**
+ * What one variable does to the prediction, bin by bin
+ * (patworks.explain.accumulatedLocalEffects, ALE):
+ * accumulatedLocalEffects(model, dataset, { feature, numBins, edges }) moves
+ * the variable of each spectrum to both edges of its own bin only, and adds
+ * the mean changes up. Gives edges, binCenters, binCounts, localDifferences
+ * and effects, with mean 0 over the spectra (NaN in an empty bin; segment:
+ * which run of bins that such ones part, from 1). Other options as in
+ * partialDependence(); onProgress({ stage: "edges", done, total: 2 }).
+ */
+export async function accumulatedLocalEffects(...args) {
+  return viaPart(explainPart, "accumulatedLocalEffects", args, false);
+}
 
 // ---- impute
 

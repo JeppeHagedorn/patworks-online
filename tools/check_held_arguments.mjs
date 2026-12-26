@@ -160,6 +160,7 @@ await held("permutationImportance", "permutationImportance()", () => [model, stu
 const halves = () => [Array.from({ length: Math.floor(study().cols / 2) }, (_, j) => j), Array.from({ length: Math.ceil(study().cols / 2) }, (_, j) => Math.floor(study().cols / 2) + j)];
 await held("permutationShapley", "permutationShapley()", () => [model, study(every(4, 1)), study(), { variableGroups: halves(), numPermutations: 3 }], (...args) => pw.permutationShapley(...args));
 await held("partialDependence", "partialDependence()", () => [model, study(), { feature: 4, grid: Float64Array.of(0.1, 0.2, 0.3), variableGroups: [[0, 1], [4]] }], (...args) => pw.partialDependence(...args));
+await held("accumulatedLocalEffects", "accumulatedLocalEffects()", () => [model, study(), { feature: 4, edges: Float64Array.of(-9, 0.2, 9), variableGroups: [[0, 1], [4]] }], (...args) => pw.accumulatedLocalEffects(...args));
 for (const [name, more] of [["fitCLS", {}], ["fitPACLS", { numResidualComponents: 1 }]]) {
   const mixture = await pw[name](study(), undefined, more);
   await held("FittedMixtureModel.diagnostics", `diagnostics() of ${mixture.method}`, () => [study()], (...args) => mixture.diagnostics(...args));
@@ -278,6 +279,7 @@ console.log("\nThe first call, which loads the file of the function\n");
   await first("permutationImportance()", async (fresh) => [await fitted(fresh), scans(fresh), { variableGroups: [[0, 1], [4]], numRepeats: 2 }], (fresh) => fresh.permutationImportance);
   await first("permutationShapley()", async (fresh) => [await fitted(fresh), scans(fresh).take(every(4, 1)), scans(fresh), { variableGroups: halves(), numPermutations: 2 }], (fresh) => fresh.permutationShapley);
   await first("partialDependence()", async (fresh) => [await fitted(fresh), scans(fresh), { feature: 4, grid: [0.1, 0.2], variableGroups: [[0, 1], [4]] }], (fresh) => fresh.partialDependence);
+  await first("accumulatedLocalEffects()", async (fresh) => [await fitted(fresh), scans(fresh), { feature: 4, edges: [-9, 0.2, 9], variableGroups: [[0, 1], [4]] }], (fresh) => fresh.accumulatedLocalEffects);
   // (change() leaves a Date as it is: the clocks are set on here.)
   const day = (hour) => new Date(Date.UTC(2026, 0, 31, hour));
   const later = (args) => {

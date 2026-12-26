@@ -596,7 +596,64 @@ export function functions({ Dataset, PatworksError, checkDataset, declared, engi
     };
   }
 
+  /** The changes of the prediction within bins of one variable, added up: see accumulatedLocalEffects() in patworks.js. */
+  async function accumulatedLocalEffects(model, dataset, options = {}) {
+    const f = "accumulatedLocalEffects()";
+    onlyOptions(f, options, ["feature", "numBins", "edges", "variableGroups", "response", "classLabel", "maxEvaluations", "onProgress"]);
+    checkRows(dataset, `What ${f} is given beside the model`);
+    [dataset, options] = stable([dataset, options]);
+    const { feature = 0, numBins = 10, edges: given = null, variableGroups = null, maxEvaluations = 100000, onProgress = null } = options;
+    wholeAtLeast(f, "numBins", numBins, 1);
+    checkProgress(onProgress);
+    requireFiniteSpectra(dataset, f);
+    const { values } = oneVariable(feature, variableGroups, dataset);
+    const constant = values.every((v) => v === values[0]);
+    let edges;
+    if (given === null || (isList(given) && !given.length)) {
+      if (numBins > MOST) throw fail("TOO_LARGE", "Limits", `numBins can be at most ${MOST}; got ${numBins}.`);
+      edges = engine().explainQuantiles(values, numBins + 1);
+    } else {
+      const rule = `edges must be a list of 2 to ${MOST + 1} numbers, each larger than the one before, that hold every value of the variable between them`;
+      edges = rising(given, 2, MOST + 1, rule);
+      const [least, most] = values.reduce(([a, b], v) => [Math.min(a, v), Math.max(b, v)], [Infinity, -Infinity]);
+      if (edges[0] > least || edges.at(-1) < most) throw fail("INVALID_OPTION", "Grid", `${rule}; the values go from ${least} to ${most}, the edges from ${edges[0]} to ${edges.at(-1)}.`);
+    }
+    const gateway = gatewayOf(model, options);
+    requireNumber(gateway, "A label has no curve");
+    gateway.checkAxis(dataset);
+    const { rows } = dataset;
+    const { predict, work } = evaluator(gateway, maxEvaluations, constant ? 0 : 2 * rows, `${rows} spectra, each with the variable at both edges of its bin`, "Take fewer spectra");
+
+    // Of every bin the count, the centre, the local difference, the effect and the segment. (One value: one bin without a width, and nothing to ask the model.)
+    let table = [[rows], [values[0]], [0], [0], [1]].map((v) => Float64Array.from(v));
+    if (constant) edges = values.slice(0, 1);
+    else {
+      const bins = engine().explainBins(values, edges);
+      const ends = [];
+      for (const end of [0, 1]) {
+        ends.push(await predict(withSpectra(dataset, changed(dataset, feature, (row) => edges[bins[row] + end]))));
+        if (onProgress) await onProgress({ stage: "edges", done: end + 1, total: 2 });
+      }
+      table = listsOf(summed(() => engine().explainLocalEffects(edges, bins, ends[0], ends[1])), edges.length - 1);
+    }
+    const [binCounts, binCenters, localDifferences, effects, segment] = table;
+    return {
+      method: "one-dimensional-binned-ale",
+      feature,
+      edges,
+      binCenters,
+      binCounts,
+      localDifferences,
+      effects,
+      segment,
+      hasGaps: binCounts.includes(0),
+      constantFeature: constant,
+      ...effectFields(feature, dataset, gateway, work),
+    };
+  }
+
   return {
+    accumulatedLocalEffects,
     partialDependence,
     permutationImportance,
     permutationShapley,

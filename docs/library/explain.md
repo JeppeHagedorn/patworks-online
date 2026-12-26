@@ -142,7 +142,7 @@ table(rows.map(({ band, part, error }) => ({ band, part: +part.toFixed(3), "stan
 - Also called: pdp, ice, partial dependence plot, individual conditional expectation, response curve, effect of a variable, what if, sensitivity, is my model linear, explainability, black box
 - Needs: response
 - Model: crossValidate
-- Compare with: permutationImportance, permutationShapley, modelContributions
+- Compare with: accumulatedLocalEffects, permutationImportance, permutationShapley
 - Evidence: explain_patworks.json#dependence; explain_reference.json#dependence
 - Time: 6 s
 
@@ -179,4 +179,47 @@ print(`the mean prediction goes from ${first.toFixed(3)} to ${last.toFixed(3)}, 
 const changes = ice.map((curve) => curve.at(-1) - curve[0]);
 print(`between the spectra the change is ${Math.min(...changes).toFixed(3)} to ${Math.max(...changes).toFixed(3)}`);
 table(Array.from(grid, (value, k) => ({ value: +value.toPrecision(4), "mean prediction": +partialDependence[k].toFixed(3), lowest: +Math.min(...ice.map((curve) => curve[k])).toFixed(3), highest: +Math.max(...ice.map((curve) => curve[k])).toFixed(3) })));
+```
+
+## accumulatedLocalEffects
+
+- Title: What one wavelength does near the measured spectra
+- Stage: model
+- Purpose: Moves one wavelength of every spectrum only to the edges of its own bin, and adds the mean changes of the prediction up to a curve.
+- Use it when: You want the curve of partialDependence without spectra that lie far from all measured ones: no value moves further than its bin. That matters where wavelengths rise and fall together and the model is no straight line. It asks for two predictions per spectrum, so every wavelength of a study can have its turn.
+- Not when: You ask which bands matter: that is permutationImportance. Of a model of hundreds of wavelengths the curve of one is as flat here as in partialDependence. The curve is a mean: that the answer differs between spectra does not show. A bin of few spectra is uncertain, and nothing says how much; take fewer bins then. Levels on two sides of an empty bin cannot be compared.
+- Also called: ale, ale plot, accumulated effects, effect of a variable, local effect, response curve, correlated variables, sensitivity, is my model linear, explainability, black box
+- Needs: response
+- Model: crossValidate
+- Compare with: partialDependence, permutationImportance, permutationShapley
+- Evidence: explain_patworks.json#effects; explain_reference.json#effects
+
+| Option | What it does | Unit | Default | Start with |
+| --- | --- | --- | --- | --- |
+| feature | The variable, by its place among the columns, counted from 0: cal.axis.indexOf(1400) is that of 1400 nm | | 0 | a wavelength you know |
+| edges | The edges of the bins, each larger than the one before, at most 129, with every value of the spectra between them. Left out, they are quantiles, so that every bin has about as many spectra | units of the spectra | none | leave out |
+| numBins (only with edges: null) | How many bins; equal quantiles are one edge, so there can be fewer | | 10 | 5 with fewer than 50 spectra |
+| variableGroups | Bands that belong together, as in permutationImportance: a variable of one of them is then refused | | none | leave out |
+| response | Which response, for a model that predicts several: 0 is the first | | none | leave out |
+| classLabel | The class whose score is explained; a classifier needs it | | none | leave out |
+| maxEvaluations | Most predictions the run may ask for; one that needs more is refused before it starts | | 100000 | leave out |
+
+<!-- expect: most of \d+ places?: \S+ .*, in \d+ bins? of \d+( to \d+)? spectra(, and \d+ empty)? -->
+<!-- expect: the effect goes from -?\d+\.\d{3} to -?\d+\.\d{3}, with mean 0 over the spectra( of each run of bins)? -->
+```js
+// At which of 10 wavelengths do the changes from bin to bin add up to most? And what is the curve there?
+const fitted = await template.fit(cal);
+const count = Math.min(10, cal.cols);
+const found = [];
+for (let k = 0; k < count; k++) {
+  const effect = await pw.accumulatedLocalEffects(fitted, cal, { feature: Math.floor(((k + 0.5) * cal.cols) / count), numBins: 5 });
+  found.push({ ...effect, sum: effect.localDifferences.reduce((sum, change) => sum + (Math.abs(change) || 0), 0) });
+}
+const { axisValue, edges, binCounts, localDifferences, effects, segment, hasGaps } = found.reduce((a, b) => (b.sum > a.sum ? b : a));
+const filled = Array.from(binCounts).filter((n) => n > 0);
+const [least, most] = [Math.min(...filled), Math.max(...filled)];
+print(`most of ${count} place${count > 1 ? "s" : ""}: ${+axisValue.toFixed(1)} ${cal.axisUnit}, in ${filled.length} bin${filled.length > 1 ? "s" : ""} of ${least < most ? `${least} to ` : ""}${most} spectra${hasGaps ? `, and ${binCounts.length - filled.length} empty` : ""}`);
+const known = effects.filter(Number.isFinite);
+print(`the effect goes from ${Math.min(...known).toFixed(3)} to ${Math.max(...known).toFixed(3)}, with mean 0 over the spectra${hasGaps ? " of each run of bins" : ""}`);
+table(Array.from(binCounts, (spectra, k) => ({ from: +edges[k].toPrecision(4), to: +edges.at(k + 1 - edges.length).toPrecision(4), spectra, change: spectra ? +localDifferences[k].toFixed(3) : "", effect: spectra ? +effects[k].toFixed(3) : "", run: segment[k] || "" })));
 ```

@@ -14,7 +14,7 @@ What each status means:
 
 A page view reproduces the question a PATworks plot answers, not its options or its look. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser; rows added in wave 10 were not judged (–). No status claims equality with MATLAB, which has not been run.
 
-Summary: 160 ported, 54 partly ported, 0 in progress, 23 planned, 17 waiting for a real need, 21 excluded, 24 page view, 38 page view in part, 43 no page view yet (of 380).
+Summary: 161 ported, 54 partly ported, 0 in progress, 22 planned, 17 waiting for a real need, 21 excluded, 24 page view, 38 page view in part, 43 no page view yet (of 380).
 
 The 380 rows name 405 of the 410 public functions and classes; the other 5 are old names kept for compatibility, noted at the row of the current name.
 
@@ -381,7 +381,7 @@ The 380 rows name 405 of the 410 public functions and classes; the other 5 are o
 
 | Capability | Status | Value | Browser | Note |
 |---|---|---|---|---|
-| `accumulatedLocalEffects` | planned, wave 12 | – | – | package A10 |
+| `accumulatedLocalEffects` | ported | – | – | `pw.accumulatedLocalEffects(model, dataset, { feature, edges, numBins, ... })`: every option but Metadata, and its limit of 128 bins; the feature counts from 0; `onProgress`; two calls of the model in all, where PATworks makes two per bin, with as many predictions |
 | `mathworksAvailable` | excluded | – | – | asks whether MATLAB's own explainers are installed |
 | `mathworksExplain` | excluded | – | – | calls MATLAB's own `shapley` and `lime` explainers; `pw.permutationShapley()` is there |
 | `partialDependence` | ported | – | – | `pw.partialDependence(model, dataset, { feature, grid, numGridPoints, ... })`: every option but Metadata, and its limit of 128 values; the feature counts from 0; `onProgress`; as in PATworks one variable, never a group |
@@ -436,7 +436,7 @@ The 380 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `cvSchemes` | no page view yet | – | – | the designs themselves: `pw.makeSplits` |
 | `designSpace` | no page view yet | – | – | the numbers: `pw.doe.fitResponseSurface`, `pw.doe.designSpaceMC` |
 | `distances` | page view in part | – | – | T² and Q of every sample as one map (`index.html#chart-outliers`) and as columns with Cook's distance (`index.html#table-diagnostics`); per spectrum in order for a new sequence (`monitor.html#chart-tq`); no bars per calibration sample |
-| `effects` | no page view yet | – | – | those of a partial dependence are there: `pw.partialDependence()`; `accumulatedLocalEffects` comes in wave 12 |
+| `effects` | no page view yet | – | – | its numbers are there: `pw.partialDependence()` and `pw.accumulatedLocalEffects()` |
 | `embedding` | no page view yet | – | – | its maps, UMAP and TSNE, come in wave 14 |
 | `importance` | page view in part | – | – | VIP of one variable at a time, when you point at `index.html#chart-coef`, and of all in the CSV export; not drawn; no selectivity ratio (`fitted.selectivityRatio()`) |
 | `innerRelation` | no page view yet | – | – | the numbers: `fitted.plsInnerRelations()` |

@@ -4814,6 +4814,9 @@ why.values[0];                 // per band; why.baseValue + their sum = why.pred
 // How does the prediction follow one variable? Every spectrum gets each value of a grid there.
 const curve = await pw.partialDependence(fitted, cal, { feature: cal.axis.indexOf(1400), numGridPoints: 15 });
 curve.partialDependence;       // per value of curve.grid the mean over the spectra; curve.ice has one curve per spectrum
+// The same without spectra far from all measured ones: each value moves within its own bin only.
+const effect = await pw.accumulatedLocalEffects(fitted, cal, { feature: cal.axis.indexOf(1400), numBins: 5 });
+effect.effects;                // per bin (effect.binCenters, effect.binCounts), with mean 0 over the spectra
 ```
 
 `explain.PredictionGateway` takes every fitted model of this engine (a
@@ -4865,6 +4868,19 @@ lines with the coefficient as their slope, to 10⁻¹². `onProgress({ stage:
 "grid", done, total })` is awaited after each value, and an error in it ends the
 run. The 40 calibration spectra at 15 values take 0.03 s of a desktop processor,
 at 128 values 0.2 s.
+
+`explain.accumulatedLocalEffects` (Apley and Zhu 2020) with all its options but
+Metadata: the variable of each spectrum goes to the two edges of its own bin
+(own edges, or quantiles), and the mean changes per bin are added up and centred
+on the spectra. As in PATworks an empty bin has no effect (NaN) and parts the
+curve in runs that are centred each by itself (`segment`), and a variable with
+one value has effect 0 without a prediction. With SNV and PLS on beer edges,
+counts and effects agree with the NumPy calculation to 10⁻¹², an empty bin among
+them; with PLS alone the curve is a straight line with the coefficient as its
+slope, to 10⁻¹². The model is called twice, once per side, and
+`onProgress({ stage: "edges", done, total: 2 })` is awaited after each call.
+Every one of the 926 wavelengths of beer with its 40 calibration spectra (74,080
+predictions) takes 4 s of a desktop processor.
 
 Differences from PATworks: the axis, groups and columns come with the dataset,
 so there is no Metadata; `discriminantAnalysis()` has a score too, its

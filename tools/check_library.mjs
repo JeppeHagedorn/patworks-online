@@ -112,6 +112,7 @@ const DIFFERS = {
   "pairedModelComparison.responseNames": "the names Response 1, Response 2, ... are filled in, which PATworks does later",
   "plsdaPathSearch.seed": "the random folds of the port start from 0, as those of its crossValidate()",
   "partialDependence.feature": "the first variable, counted from 0",
+  "accumulatedLocalEffects.feature": "the same",
   ...Object.fromEntries(["screeningPlan", "screenPLS", "screenPLSDA"].flatMap((name) => ["maxPipelines", "numPipelines"].map((option) => [`${name}.${option}`, "filled in, which PATworks does later"]))),
 };
 /** Compare every known default with PATworks' source. Returns { same, faults }. */
@@ -190,6 +191,7 @@ const NOT_SHOWN = {
   "permutationImportance.maxEvaluations": "a limit on the number of predictions, which no small study reaches (tools/check_explain.mjs)",
   "permutationShapley.maxEvaluations": "the same",
   "partialDependence.maxEvaluations": "the same",
+  "accumulatedLocalEffects.maxEvaluations": "the same",
   "kernelTwoSampleTest.maxKernelBytes": "as for bootstrapPCA (tools/check_adaptation.mjs)",
   "challengeModel.response": "1 is the only value that is taken",
   "challengeModel.minCoverage": "a share, of which this check tries only whole numbers, and 1 is all",

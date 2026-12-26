@@ -6,5 +6,7 @@
  "explain prediction": ["permutationShapley"],
  "partial dependence plot": ["partialDependence"],
  "response curve": ["partialDependence"],
+ "ALE": ["accumulatedLocalEffects"],
+ "accumulated local effects": ["accumulatedLocalEffects"],
  "black box": ["permutationImportance", "permutationShapley", "PredictionGateway"]
 }

@@ -200,6 +200,37 @@ def dependence(root):
     ]
 
 
+def effects(root):
+    """accumulatedLocalEffects: each case a model, spectra and options, and the bins and the curve (None: an empty bin), or an error."""
+    test = Source(root, "ExplainEffectsTest.m")
+    boundary = Source(root, "ExplainALEBoundaryTest.m")
+    determinism = Source(root, "ExplainDeterminismTest.m")
+    classification = Source(root, "ExplainClassificationTest.m")
+    centers = np.array([0.5 + (k + 0.5) * 2 / 3 for k in range(3)])
+    return [
+        {"name": "a variable with one value: no effect, and the model is not asked", "source": test.pin("constantFeatureUsesOneGridAndZeroALE", "X=[ones(6,1)*7,(1:6).'];", "patworks.explain.accumulatedLocalEffects(@(X) sum(X,2),X,Feature=1);", "testCase.verifyEqual(ale.Effects,0);", "testCase.verifyEqual(ale.BinCounts,6);", "testCase.verifyTrue(ale.ConstantFeature);"),
+         "model": {"coef": [[1], [1]], "offset": 0}, "as": "function", "X": [[7, k] for k in range(1, 7)], "options": {"feature": 0}, "effects": [0], "binCounts": [6], "constantFeature": True, "calls": 0},
+        {"name": "a linear model: its slope, and mean 0 over the rows", "source": test.pin("linearALEUsesObservedBinWeightsForCentering", "X=[(.5:1:3.5).',[1;5;-2;7]];", "@(X) 2*X(:,1)+3*X(:,2),X,Feature=1,Edges=0:4);", "testCase.verifyEqual(result.Effects,[-3;-1;1;3],AbsTol=1e-12);", "testCase.verifyEqual(result.BinCounts,ones(4,1));", "testCase.verifyEqual(sum(result.BinCounts.*result.Effects),0,AbsTol=1e-12);", "testCase.verifyEqual(result.Work.PredictionRows,8);"),
+         "model": {"coef": [[2], [3]], "offset": 0}, "as": "function", "X": [[0.5, 1], [1.5, 5], [2.5, -2], [3.5, 7]], "options": {"feature": 0, "edges": [0, 1, 2, 3, 4]}, "effects": [-3, -1, 1, 3], "binCounts": [1] * 4, "predictionRows": 8, "tol": 1e-12},
+        {"name": "empty bins part the curve", "source": test.pin("emptyALEBinsAreVisibleAndDisconnectedSegmentsAreCentered", "X=[.5;3.5];", "@(X) 2*X,X,Edges=0:4);", "testCase.verifyEqual(result.BinCounts,[1;0;0;1]);", "testCase.verifyTrue(all(isnan(result.Effects(2:3))));", "testCase.verifyEqual(result.Effects([1 4]),[0;0],AbsTol=1e-12);", "testCase.verifyTrue(result.HasGaps);", "testCase.verifyEqual(result.Segment,[1;0;0;2]);"),
+         "model": {"coef": [[2]], "offset": 0}, "as": "function", "X": [[0.5], [3.5]], "options": {"edges": [0, 1, 2, 3, 4]}, "effects": [0, None, None, 0], "binCounts": [1, 0, 0, 1], "segment": [1, 0, 0, 2], "hasGaps": True, "tol": 1e-12},
+        {"name": "equal quantiles are one edge", "source": test.pin("quantileTiesCollapseWithoutInventingEmptyEstimates", "patworks.explain.accumulatedLocalEffects(@(X) X.^2, ...", "[0;0;0;1;1;2;2;2],NumBins=7);", "testCase.verifyTrue(all(diff(result.Edges)>0));", "testCase.verifyEqual(sum(result.BinCounts),8);", "testCase.verifyTrue(all(isfinite(result.Effects(result.BinCounts>0))));"),
+         "function": "square", "X": [[v] for v in [0, 0, 0, 1, 1, 2, 2, 2]], "options": {"numBins": 7}, "holds": "8 rows in bins that rise"},
+        {"name": "a variable of a group", "source": test.pin("groupedCoordinatesRequireAnExplicitJointEffectDesign", "patworks.explain.accumulatedLocalEffects( ...", "@(X) sum(X,2),X,Feature=1,VariableGroups={[1 2],3}), ...", "'patworks:explain:GroupedFeature'"),
+         "model": {"coef": [[1], [1], [1]], "offset": 0}, "as": "function", "X": [[1, 1, 1]] * 5, "options": {"feature": 0, "variableGroups": [[0, 1], [2]]}, "error": "patworks:explain:GroupedFeature"},
+        {"name": "more predictions than allowed: refused before the first", "source": test.pin("effectsHonorBudgetsBeforeCallbackAndPreserveRandomness", "@forbidden,(1:5).',MaxEvaluations=9), ...", "'patworks:explain:Budget'"),
+         "model": {"coef": [[1]], "offset": 0}, "as": "function", "X": [[k] for k in range(1, 6)], "options": {"maxEvaluations": 9}, "error": "patworks:explain:Budget", "calls": 0},
+        {"name": "another width than the model's, also with one value", "source": boundary.pin("constantFeatureStillRequiresTheFittedRawWidth", "model=explaintest.PredictionModel([1;2]);", "model,ones(4,3),Feature=1), ...", "'patworks:explain:FeatureWidth'"),
+         "model": {"coef": [[1], [2]], "offset": 0}, "X": [[1, 1, 1]] * 4, "options": {"feature": 0}, "error": "patworks:explain:FeatureWidth"},
+        {"name": "differences whose sum is too large for a number", "source": boundary.pin("finiteBinDifferencesCannotReturnOverflowedEffects", "X=[.5 1;1.5 2;2.5 3];", "model=@(Z) 1e308*(Z(:,1)-Z(:,2)+.5);", "model,X,Feature=1,Edges=0:3), ...", "'patworks:explain:Numerics'"),
+         "function": "large", "X": [[0.5, 1], [1.5, 2], [2.5, 3]], "options": {"feature": 0, "edges": [0, 1, 2, 3]}, "error": "patworks:explain:Numerics"},
+        {"name": "three bins, and as many predictions as allowed", "source": determinism.pin("integerALEBinsKeepCountCenteredLinearEffects", "patworks.explain.accumulatedLocalEffects(@(X) 2*X, ...", "[.5;1.5;2.5],NumBins=uint8(3),MaxEvaluations=uint8(6));", "2*(result.BinCenters-mean(result.BinCenters)),AbsTol=1e-12);", "testCase.verifyEqual(result.BinCounts,ones(3,1));", "testCase.verifyEqual(result.Work.PredictionRows,6);"),
+         "model": {"coef": [[2]], "offset": 0}, "as": "function", "X": [[0.5], [1.5], [2.5]], "options": {"numBins": 3, "maxEvaluations": 6}, "binCenters": centers.tolist(), "effects": (2 * (centers - centers.mean())).tolist(), "binCounts": [1] * 3, "predictionRows": 6, "tol": 1e-12},
+        {"name": "labels have no curve", "source": classification.pin("continuousEffectsRejectLabelsBeforeArithmetic", 'Classes=["low";"high"]);', "patworks.explain.accumulatedLocalEffects(gateway,[-1;1]), ...", "'patworks:explain:ContinuousRequired'"),
+         "model": {"coef": [[-1, 1]], "offset": 0, "classes": ["low", "high"]}, "gateway": {"predictionType": "labels"}, "X": [[-1], [1]], "error": "patworks:explain:ContinuousRequired"},
+    ]
+
+
 def main() -> None:
     root = pathlib.Path(sys.argv[1])
     commit = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
@@ -211,6 +242,7 @@ def main() -> None:
         "importance": importance(root),
         "shapley": shapley(root),
         "dependence": dependence(root),
+        "effects": effects(root),
     }
     target = pathlib.Path(__file__).resolve().parents[1] / "crates/patworks-core/tests/fixtures/explain_patworks.json"
     target.write_text(json.dumps(out, indent=1) + "\n")

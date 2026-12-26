@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Explaining a fitted model (pw.predictionGateway(), pw.permutationImportance(),
-// pw.permutationShapley(), pw.partialDependence(); web/explain.js) through the
-// public API.
+// pw.permutationShapley(), pw.partialDependence(),
+// pw.accumulatedLocalEffects(); web/explain.js) through the public API.
 //
 //   node tools/check_explain.mjs
 //
@@ -349,6 +349,8 @@ console.log("\npermutationShapley: PATworks' own tests\n");
 const FUNCTIONS = {
   product: (x) => x[0] * x[1],
   "product and sine": (x) => x[0] * x[1] + Math.sin(x[2]),
+  square: (x) => x[0] ** 2,
+  large: (x) => 1e308 * (x[0] - x[1] + 0.5),
   "large sign": (x) => 1e308 * Math.sign(x.reduce((a, b) => a + b, 0) - 0.5),
 };
 const rowsOf = (d) => Array.from({ length: d.rows }, (_, i) => Array.from(d.X.subarray(i * d.cols, (i + 1) * d.cols)));
@@ -567,5 +569,82 @@ async function effectHolds(call, options, reports) {
   check("refused: more predictions than allowed, and how they come about", ["TOO_LARGE patworks:explain:Budget", "300 predictions", "20 spectra with 15 values", "allows 299", "numGridPoints"].every((word) => text.includes(word)), text);
 }
 await called("partialDependence()", (d) => pw.partialDependence(fitted, d, { feature: 35, grid: [0.4, 0.6] }), { data: test });
+
+// --------------------------------------------------- accumulatedLocalEffects
+
+console.log("\naccumulatedLocalEffects: PATworks' own tests\n");
+const CURVE = ["edges", "binCenters", "binCounts", "localDifferences", "effects", "segment"];
+for (const c of upstream.effects) {
+  let calls = 0;
+  const inner = c.function ? (d) => rowsOf(d).map(FUNCTIONS[c.function]) : made(c);
+  const model = typeof inner === "function" ? (d) => (calls++, inner(d)) : inner;
+  const run = async () => pw.accumulatedLocalEffects(c.gateway ? await pw.predictionGateway(model, c.gateway) : model, datasetOf(c.X), c.options);
+  if (c.error) {
+    await refusedCase(c, run, () => calls);
+    continue;
+  }
+  const found = await run();
+  if (c.holds) {
+    const { edges, binCounts, effects } = found;
+    check(`${c.name}: ${c.holds}`, edges.every((v, k) => k === 0 || v > edges[k - 1]) && binCounts.reduce((a, b) => a + b, 0) === c.X.length && effects.every((v, k) => binCounts[k] === 0 || Number.isFinite(v)));
+    continue;
+  }
+  within(c.name, gapOf(found, c, CURVE), c.tol ?? 0);
+  for (const field of ["hasGaps", "constantFeature"]) if (c[field] !== undefined) check(`${c.name}: ${field}`, found[field] === c[field]);
+  if (c.predictionRows) check(`${c.name}: ${c.predictionRows} predictions`, found.work.predictionRows === c.predictionRows);
+  if (c.calls !== undefined) check(`${c.name}: ${c.calls} calls`, calls === c.calls && found.work.predictionRows === 0);
+}
+
+console.log("\naccumulatedLocalEffects: SNV and PLS on beer, against an independent calculation\n");
+for (const c of reference.effects) {
+  const found = await pw.accumulatedLocalEffects(fitted, cal, { feature: c.feature, ...(c.ownEdges ? { edges: c.edges } : { numBins: c.numBins }) });
+  within(`${c.name}: edges and middles of the bins`, gapOf(found, c, ["edges", "binCenters"]), 1e-15);
+  within(`${c.name}: counts and segments`, gapOf(found, c, ["binCounts", "segment"]), 0);
+  within(`${c.name}: changes and effects`, gapOf(found, c, ["localDifferences", "effects"]), 1e-10);
+  check(`${c.name}: ${c.binCounts.includes(0) ? "" : "no "}empty bins are said`, found.hasGaps === c.binCounts.includes(0));
+}
+{
+  // PLS alone is linear: a straight line with the coefficient as its slope and mean 0 over the spectra, whatever the bins.
+  let worst = 0;
+  for (const [feature, options] of [[35, {}], [400, { numBins: 3 }], [925, { numBins: 40 }]]) {
+    const { binCenters, binCounts, effects } = await pw.accumulatedLocalEffects(plain, cal, { feature, ...options });
+    const middle = binCenters.reduce((sum, v, k) => sum + v * binCounts[k], 0) / cal.rows;
+    worst = Math.max(worst, apart(effects, binCenters.map((v) => (v - middle) * plain.coef[feature])));
+  }
+  within("PLS without a step before it: a line with the slope of the coefficient", worst, 1e-9);
+}
+
+console.log("\naccumulatedLocalEffects: what a caller sees\n");
+{
+  const call = pw.accumulatedLocalEffects;
+  const found = await effectHolds(call, { feature: 35, numBins: 4 }, [1, 2].map((done) => ({ stage: "edges", done, total: 2 })));
+  check("the work: two calls, a prediction per spectrum in each", found.work.predictionRows === 40 && found.work.predictionCalls === 2 && found.work.fits === 0 && found.binCounts.length === 4, JSON.stringify(found.work));
+  // The spectra that the model is asked for: each at the edges of its own bin, and else as it was.
+  const asked = [];
+  await call((d) => (asked.push(d.X.slice()), d.ids.map(() => 1)), test, { feature: 35, numBins: 4 });
+  const [low, high] = asked;
+  const inBin = test.ids.every((_, i) => {
+    const at = i * test.cols + 35;
+    const k = found.edges.indexOf(low[at]);
+    return k >= 0 && high[at] === found.edges[k + 1] && low[at] <= test.X[at] && (test.X[at] < high[at] || (k === 3 && test.X[at] === high[at]));
+  });
+  check("every spectrum is asked for at the edges of its own bin, and is as measured elsewhere", inBin && asked.length === 2 && asked.every((X) => X.every((v, k) => k % test.cols === 35 || v === test.X[k])));
+  // 17 of 91 spectra have one value, from where the edge at 0.7 of them falls: in rounded numbers that is just before it, and an empty bin more.
+  const tied = await call((d) => Array.from(d.X), datasetOf(Array.from({ length: 91 }, (_, k) => [k < 80 ? Math.min(k, 63) : k])));
+  check("many spectra with one value make no empty bin", !tied.hasGaps && tied.binCounts.length === 9, tied.binCounts.join());
+  const ownBatch = await call(centred, inBatches, { feature: 35, numBins: 1 });
+  const at = async (value) => (await centred.predict(new pw.Dataset({ ...inBatches, X: inBatches.X.map((v, k) => (k % cal.cols === 35 ? value : v)) }))).values;
+  const [from, to] = [await at(ownBatch.edges[0]), await at(ownBatch.edges[1])];
+  within("a model that reads the batch of a sample: with its own batch", Math.abs(ownBatch.localDifferences[0] - to.reduce((sum, v, i) => sum + v - from[i], 0) / cal.rows), 1e-12);
+  await refusedEffects(call, "numBins", "edges");
+  const refused = async (what, options, words) => {
+    const text = await refusal(() => call(fitted, test, options));
+    check(`refused: ${what}`, words.every((word) => text.includes(word)), text);
+  };
+  await refused("edges that leave a value out, with the values", { feature: 35, edges: [0.5, 9] }, ["patworks:explain:Grid", "the values go from 0.4", "the edges from 0.5 to 9"]);
+  await refused("one edge", { edges: [1] }, ["patworks:explain:Grid", "2 to 129 numbers", "got 1"]);
+  await refused("more predictions than allowed, and how they come about", { maxEvaluations: 39 }, ["TOO_LARGE patworks:explain:Budget", "40 predictions", "both edges of its bin", "allows 39"]);
+}
+await called("accumulatedLocalEffects()", (d) => pw.accumulatedLocalEffects(fitted, d, { feature: 35, numBins: 3 }), { data: test });
 
 finish("Checks of the explanations passed.");
