@@ -116,7 +116,9 @@ const differing = (here, want) => [...new Set([...Object.keys(here), ...Object.k
     same(pairs.X, cal.X.subarray(155 * 650)) && same(sampleIds(pairs), sampleIds(cal).slice(155)) ? "" : "transfer rows of instrument 1 are not rows 156 to 195 of the calibration",
   ]);
   const { code, message } = await own("tablets", "barley").catch((error) => error);
-  check("tablets: the file of another study is refused by its name", code === "STUDY_FILE" && message.startsWith("barley.mat holds the barley study") ? "" : message);
+  check("tablets: the file of another study is refused by its name", code === "STUDY_FILE" && message.startsWith("barley.mat belongs to the barley study") ? "" : message);
+  const { code: again, message: said } = await own("tablets", "beer").catch((error) => error);
+  check("tablets: so is that of beer, which needs none", again === "STUDY_FILE" && said.startsWith("beer.mat belongs to the beer study") && said.includes('datasets.load("beer") takes no file') ? "" : said);
 }
 
 const labels = (d) => [d.axisName, d.axisUnit, d.responseName, d.responseUnit, d.source.signalLabel];
@@ -132,6 +134,11 @@ for (const [name, assayed, others, axis, repeated] of [["barley", 308, 80, range
     name !== "barley" || ["Greenhouse", "Outdoor", "Field"].every((place) => cal.where("GrowthLocation", place).rows > 0) ? "" : "GrowthLocation",
     assayed - cal.withGroups("SampleID").groupNames().length === repeated ? "" : `not ${repeated} samples measured twice, as a note says`,
   ]);
+  // Rows with one SampleID and one spectrum: straw has two such rows, and its note names them.
+  const [samples, row] = [cal.column("SampleID").values, (i) => cal.X.subarray(i * cal.cols, (i + 1) * cal.cols)];
+  const stored = samples.flatMap((id, i) => { const j = samples.indexOf(id, i + 1); return j > 0 && same(row(i), row(j)) ? [[i, j]] : []; });
+  const note = /rows (\d+) and (\d+), is one spectrum stored twice, with two different reference values/.exec(d.source.notes[1]);
+  check(`${name}: which spectra are stored twice, as a note says`, JSON.stringify(stored.map(([i, j]) => [i + 1, j + 1])) === JSON.stringify(note ? [[Number(note[1]), Number(note[2])]] : []) && stored.every(([i, j]) => cal.y[i] !== cal.y[j]) ? "" : `${stored.length} pairs`);
 }
 {
   const d = await own("glucose");
@@ -151,7 +158,7 @@ for (const [name, assayed, others, axis, repeated] of [["barley", 308, 80, range
     d.groupNames().length === 37 && d.groups.every((batch, i) => batch === d.ids[i].toLowerCase().slice(0, 7)) ? "" : "the batches",
     counted(d.groups, "bio8125", "bio8164", "bio8287") === "16,7,35" ? "" : "the sizes of three batches",
     counted(sets, 1, 2, 3, 4, 5) === "306,141,122,128,31" && [1, 2, 3, 4, 5].map((set) => inSets(set)).join() === "22,21,4,9,2" ? "" : "the sets",
-    inSets(1, 2) === 22 && inSets(1, 2, 3) === 26 && inSets(4, 5) === 11 ? "" : "the batches that sets share, as a note says",
+    inSets(1, 2) === 22 && inSets(1, 2, 3) === 26 && inSets(4, 5) === 11 && d.source.notes[0].includes("every batch of set 2 is also in set 1") ? "" : "the batches that sets share, as a note says",
     Math.abs(sum - 13644.2) < 1e-8 && Math.abs(Math.min(...d.y) - 0.1) < 1e-12 && Math.abs(Math.max(...d.y) - 47.8) < 1e-12 ? "" : "the sum and the range of the reference values",
     counted(d.column("NumReferences").values, 1, 2) === "670,58" && twice.length === 58 ? "" : "the averaged reference values",
     twice.filter(({ references: [a, b] }) => a !== b).length === 54 && twice.filter(({ sets: [a, b] }) => a !== b).length === 24 ? "" : "how many pairs differ",
@@ -217,6 +224,12 @@ const said = { // sizes, and a few values, by PublicStudiesTest.m
     same(s.blocks.calibrate1.data, s.X.data.subarray(0, 155 * 650)) && same(s.transferStandards.primary.data, s.X.data.subarray(155 * 650)), // (as splitDescription has it)
   ],
 };
+/** The numbers of samples or spectra that the description of a study begins with. */
+const counts = {
+  barley: (s) => [s.X.shape[0], s.XUnassayed.shape[0]], beer: (s) => [s.X.shape[0] + s.XTest.shape[0]], corn: (s) => [s.X.shape[0]], dorrit: (s) => s.tensor.shape,
+  glucose: (s) => [s.X.shape[0], new Set(s.sampleIds).size], iris: (s) => [s.X.shape[0]], straw: (s) => [s.X.shape[0], s.XUnassayed.shape[0]], tablets: (s) => [s.X.shape[0] + s.XTest.shape[0]],
+};
+const described = (name, s) => counts[name](s).map((count) => (new RegExp(`\\b${count}\\b`).test(s.description) ? "" : `"${s.description}" does not say ${count}`));
 for (const name of Object.keys(said)) {
   const s = await pw.datasets.loadStudy(name, { file: bytesOf(name) });
   const { study } = await pw.datasets.readMAT(bytesOf(name));
@@ -227,6 +240,7 @@ for (const name of Object.keys(said)) {
     ...Object.keys(s).filter((key) => !names.includes(key) && !(ALWAYS.includes(key) && s[key] === null)).map((key) => `${key} is not in the file`),
     ...[...WHAT, ...ALWAYS].filter((key) => s[key] === undefined || s[key] === "").map((key) => `no ${key}`),
   ]);
+  check(`${name}: its description has the numbers of its arrays`, described(name, s));
   check(`${name}: what PATworks' tests say`, said[name](s).map((held, k) => (held ? "" : `number ${k + 1} of its list in this script`)));
   if (name === "dorrit") {
     await pw.load({ module: readFileSync(`${root}web/pkg/patworks_wasm_bg.wasm`) });
@@ -238,7 +252,11 @@ for (const name of Object.keys(said)) {
 {
   const s = await pw.datasets.loadStudy("beer", { fetch: async (url) => new Response(readFileSync(url)) });
   const { study } = await pw.datasets.readMAT(bytesOf("beer"));
-  check("beer, from the page's own file: the arrays of beer.mat", ["X", "y", "XTest", "yTest", "XAxis", "XAxisUnits"].flatMap((field) => lacking(s, { [field]: study[field] })));
+  check(`beer, from the page's own file: the ${Object.keys(study).length} fields of beer.mat, and no other`, [
+    ...lacking(s, study),
+    ...Object.keys(s).filter((key) => ![...WHAT, ...Object.keys(study).map((field) => HERE[field])].includes(key) && s[key] !== null).map((key) => `${key} is not in the file`),
+    ...described("beer", s),
+  ]);
 }
 
 if (folder) {
@@ -248,7 +266,7 @@ if (folder) {
   const share = (values) => JSON.stringify(Object.entries(Object.groupBy(values, (value) => value)).map(([value, those]) => [value, those.length]).sort());
   for (const [state, total] of [["ambient", 117483.49238], ["controlled", 115122.27725]]) {
     const d = both[state];
-    check(`${state}: ${d.rows} vials of ${d.cols} channels, their reference values, ids, roles and humidity`, granules ? differing({ ...parts(d, ["HumidityCode"], [], []), ID: known(d.ids), labels: undefined }, granules[state]) : `${reference} was made without the granules`);
+    check(`${state}: ${d.rows} vials of ${d.cols} channels, their reference values, ids, roles and humidity`, granules ? differing({ ...parts(d, ["HumidityCode"], [], []), ID: known(d.ids), labels: undefined }, granules[state]).concat(same(d.column("SampleID").values, d.ids) ? [] : ["SampleID"]) : `${reference} was made without the granules`);
     check(`${state}: the numbers of the study`, [
       d.rows === 216 && d.cols === 1899 && scansPerVial === 3 && same(d.axis, range(11544, -4, 1899)) ? "" : "the numbers of vials and channels, or the axis",
       share(d.roles) === '[["calibration",144],["test",72]]' && share(d.column("HumidityCode").values) === '[["RH11p0",54],["RH33p0",54],["RH43p0",54],["RH62p0",54]]' ? "" : "the roles or the humidities",
@@ -256,6 +274,14 @@ if (folder) {
       Math.abs(d.X.reduce((sum, value) => sum + value, 0) - total) < 1e-5 ? "" : "the sum of the mean spectra",
     ]);
     const makes = Object.values(Object.groupBy(d.ids.map((id, i) => ({ make: id.replace(/_v\d+$/, ""), role: d.roles[i] })), ({ make }) => make));
+    if (state === "controlled") {
+      // The lines of the notes, as they stand there: both states in one dataset, with the makes as groups.
+      const [stacking] = /pw\.datasets\.stack\(.*?\}\)\)\)/.exec(d.source.notes[0]) ?? [];
+      const [grouping] = /data\.withSamples.*?\.withGroups\("Granules"\)/.exec(d.source.notes[1]) ?? [];
+      const all = new Function("pw", "ambient", "controlled", `const data = ${stacking}; return ${grouping};`)(pw, both.ambient, both.controlled);
+      const vials = Object.groupBy(all.column("SampleID").values, (vial) => vial);
+      check("both states in one dataset, as the notes make it: every vial twice, 18 makes", all.rows === 432 && Object.keys(vials).length === 216 && Object.values(vials).every(({ length }) => length === 2) && all.groupNames().length === 18 ? "" : `${all.rows} rows, ${Object.keys(vials).length} vials, ${all.groupNames().length} makes`);
+    }
     check(`${state}: 18 makes, each with 8 vials for calibration and 4 for test, as a note says`, makes.length === 18 && makes.every((vials) => share(vials.map(({ role }) => role)) === '[["calibration",8],["test",4]]') ? "" : "otherwise");
   }
 }
