@@ -599,10 +599,46 @@ fn two_rows_by_hand() {
         let model = Svmda::fit(&x, &y, &raw(Penalty::Nu(nu), SolverChoice::Auto)).unwrap();
         let machine = &model.machines[0];
         assert!((machine.margin.unwrap() - 2.0 * nu).abs() < 1e-12);
+        assert_eq!(machine.margin_found, machine.margin);
         assert!((machine.convergence.dual_objective + 0.5).abs() < 1e-12);
         assert_close("t / r", &machine.coefficients, &[0.5, -0.5], 1e-12, 0.0);
         let said = model.diagnose(&new).unwrap();
         assert_close("nu", &said.margins.data, &[3.0, 0.0, -0.5], 1e-12, 0.0);
+    }
+}
+
+/// Rows of a at -2 and 2, of b at -1 and 1: up to nu = 1 the multipliers of
+/// each class can balance around 0, so w = 0 is the best and its margin is 0.
+/// What the solver finds is of the size of its tolerance, whatever it is, and
+/// `margin_found` keeps it where `margin` is the 1 of the fallback. With
+/// b moved to 5 and 6 there is a margin, far above the tolerance.
+#[test]
+fn no_margin_where_the_classes_overlap_more_than_nu_allows() {
+    let y = text(["a", "a", "b", "b"]);
+    for tolerance in [1e-3, 1e-6, 1e-9] {
+        for nu in [0.3, 0.6, 0.8] {
+            let options = SvmdaOptions {
+                penalty: Penalty::Nu(nu),
+                machine: MachineOptions {
+                    scale: false,
+                    tolerance,
+                    ..SvmdaOptions::default().machine
+                },
+                ..SvmdaOptions::default()
+            };
+            let fit = |b: [f64; 2]| {
+                let x = Mat::new(4, 1, vec![-2.0, 2.0, b[0], b[1]]).unwrap();
+                Svmda::fit(&x, &y, &options).unwrap().machines[0].clone()
+            };
+            let machine = fit([-1.0, 1.0]);
+            assert!(machine.convergence.converged);
+            let found = machine.margin_found.unwrap();
+            assert!(found <= 2.0 * tolerance, "nu {nu}: {found}");
+            assert_eq!(machine.margin, Some(if found > 0.0 { found } else { 1.0 }));
+            let apart = fit([5.0, 6.0]);
+            assert_eq!(apart.margin_found, apart.margin);
+            assert!(apart.margin.unwrap() > 0.1, "nu {nu}");
+        }
     }
 }
 

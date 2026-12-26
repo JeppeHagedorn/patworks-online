@@ -45,6 +45,7 @@ Nothing else: `pipeline`, `fit`, `predict`, `crossValidate`, `gridSearch`, `nest
 - `fit` is synchronous and gets the rows of the fold, already preprocessed. `Fitted` is needed only for methods beyond predicting; the default is `FittedRegressor`, or `FittedLaterClassifier` of `families.js`.
 - A step gives `transform`, and where the columns change `names` (new features) or `kept` (places of the columns it keeps); `transformed` when the fit has the result already; `free` for its engine object.
 - An error without an id in `codes` is `FIT_FAILED`. An error thrown in JavaScript ends with its id in parentheses, as the engine's do.
+- `warnings` of a fitted model are seen only by who looks at it. What makes its numbers doubtful (a solver that stopped too early) goes in `doubts` too: a list of texts that follow a place, "the solver stopped ...", without the numbers of one fit. crossValidate, the searches, permutationTest, splitConformal and ensembles then say it with the folds (`svm.js`).
 - In several responses the hooks are not there yet: a dataset has one.
 
 ## Build and check

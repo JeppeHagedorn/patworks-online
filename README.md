@@ -4828,7 +4828,11 @@ Differences from PATworks: one response, as a dataset has one. A fit whose
 kernel values overflow is refused (`patworks:regression:NumericalRange`), where
 PATworks can return a model of zeros that is marked as not converged.
 `warnings` says when the solver stopped early and when the tube holds every
-sample. `node tools/check_svm.mjs`.
+sample. crossValidate, gridSearch, nestedValidate, permutationTest,
+splitConformal and ensembles say it too, with the folds, as the score of a model
+whose solver stopped early can be far off: on 6 scores of the raw beer spectra
+with the linear kernel and a penalty of 1000, RMSECV 1.61 at the usual limit of
+100 000 steps and 1.35 at two million. `node tools/check_svm.mjs`.
 
 ```js
 // A boundary around the calibration spectra: no reference values, no classes.
@@ -4846,14 +4850,19 @@ and two kernels; the optimality conditions; two samples by hand; the properties
 that PATworks' tests ask for (the shares of samples outside and on the boundary,
 far samples outside). Not compared with MATLAB.
 
-Two things to know. Samples on the boundary itself fall on either side of it by
+Three things to know. Samples on the boundary itself fall on either side of it by
 less than the tolerance, so more than nu of the calibration can count as
-outside: 7 of 40 on beer with the example above, where 2 were asked for. A wider
-kernel has fewer of them. And it predicts no value or class, so crossValidate,
+outside: 4 to 9 of 40 on beer with the example above, by the order of the
+samples, where 2 were asked for. A wider kernel has fewer of them. The kernel
+"linear" finds no boundary on centred data, which `scale: true` and `pca()`
+give: the best distance `rho` is then 0, and labels and scores would be noise of
+the solver. PATworks and libsvm say nothing; here `warnings` does wherever `rho`
+is not clear of the tolerance. And it predicts no value or class, so crossValidate,
 gridSearch, permutationTest, nestedValidate, splitConformal and ensembles refuse
 it with that reason, where PATworks scores its 1 and -1 as if they were
 predicted values. Leave samples out by hand to see how many good ones fall
-outside, as the example of its Library entry does.
+outside, as the example of its Library entry does. `evaluate()` counts them for
+samples with the classes 1 (belongs inside) and -1, as numbers.
 
 ```js
 // Classes: cal.classes holds a name for each spectrum. boxConstraint: the price of a sample on the wrong side of the margin.
@@ -4898,10 +4907,18 @@ labels and scores have no random part. There is no
 PATworks raises NoProbabilityModel. A machine in `details` names its samples
 (`supportIndices`, places in the calibration) where PATworks keeps their spectra.
 `NJobs` is not there. `warnings` says when
-the machine of a pair stopped early, and when a class with one sample makes the
-probabilities meaningless. A kernel that overflows is refused.
+the machine of a pair stopped early, when a class with one sample makes the
+probabilities meaningless, and when `type: "nu"` found no margin. A kernel that
+overflows is refused.
 
-One thing to know. With a small price every sample that draws a boundary can pay
+Two things to know. Where two classes overlap more than `nu` allows, the best
+margin of the nu form is 0. The solution is divided by the margin found, which
+is then noise of the solver (up to twice its tolerance in 400 drawn cases), or by
+1 where it is not above 0, as in PATworks and libsvm, and the labels mean
+nothing: on two scores of beer with nu 0.5, 5 to 11 of 20 test samples are right
+by the order of the calibration samples. `convergence.marginFound` keeps what
+was found, and `warnings` names the pairs where it is below three tolerances.
+And with a small price every sample that draws a boundary can pay
 all of it. Then a whole range of offsets is optimal, and the two solvers may
 stop at different ones, both right, and give a sample near the boundary
 different labels: `"wss2"` takes the middle, as libsvm does.

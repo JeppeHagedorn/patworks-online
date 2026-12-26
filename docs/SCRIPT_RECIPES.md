@@ -2287,7 +2287,7 @@ for (const [name, detector] of [["automatic width", narrow], ["three times as wi
 
 ## Support vector classification: three classes that touch
 
-The low/medium/high extract classes once more, on the scores of a PCA, where they touch each other. `pw.svmda()` draws a boundary between each two of them, straight or curved, at three prices for samples on the wrong side; each is judged on the same folds, and with them LDA and PLS-DA. The winner of so many tries need not be the best on samples kept aside: here the straight boundary at the lowest price is. Then what a fitted one gives for the test beers: the votes of the three machines, the probabilities, and the samples whose most probable class is not their label.
+The low/medium/high extract classes once more, on the scores of a PCA, where they touch each other. `pw.svmda()` draws a boundary between each two of them, straight or curved, at three prices for samples on the wrong side; each is judged on the same folds, and with them LDA and PLS-DA. The winner of so many tries need not be the best on samples kept aside: here the straight boundary at the lowest price is. Then what a fitted one gives for the test beers: the votes of the three machines, the probabilities, and the samples whose most probable class is not their label. One or two test beers lie so near a boundary that the last steps of the solver decide on them: with `tolerance: 1e-8` the winner names 13 of 20, and every label is the most probable class.
 
 <!-- expect: chosen by cross-validation: rbf, price 10: 29 of 40, then 14 of 20 test beers -->
 <!-- expect: linear, price 1: 26 of 40, then 16 of 20 -->

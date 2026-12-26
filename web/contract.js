@@ -778,7 +778,7 @@ export const ROUTES = {
     refits: true,
     missing: true,
     kinds: REGRESSORS,
-    notTaken: { code: "INVALID_ESTIMATOR", id: null, opens: classSearch, message: (m, { k, got }) => isDetector(m) ? nothingToScore(m, "gridSearch()") : `The factory must return a regression pipeline template (pw.pipeline(...) ending with ${REGRESSION_MODELS}) or pw.predictionEnsemble(...); for candidate ${k} it returned ${got}.` },
+    notTaken: { code: "INVALID_ESTIMATOR", id: null, opens: classSearch, message: (m, { k, got }) => isDetector(m) ? nothingToScore(m, "A search (gridSearch(), randomSearch())") : `The factory must return a regression pipeline template (pw.pipeline(...) ending with ${REGRESSION_MODELS}) or pw.predictionEnsemble(...); for candidate ${k} it returned ${got}.` },
     refuse: ["fittedInSearch", "fittedInRefit", ...FIT],
     where: "a cross-validation",
     loop: searchLoop,

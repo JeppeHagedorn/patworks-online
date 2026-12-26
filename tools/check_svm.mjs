@@ -15,6 +15,7 @@
 // do (tools/family_checks.mjs), and what is said when a fit is no use.
 
 import { readFileSync } from "node:fs";
+import { searchOf } from "../web/library.js";
 import { familyChecks, loadEngine } from "./family_checks.mjs";
 
 const root = new URL("..", import.meta.url);
@@ -30,6 +31,20 @@ const [cal, test] = [beer.role("calibration"), beer.role("test")];
 const datasetOf = (X, y, axis = X[0].map((_, j) => j)) =>
   new pw.Dataset({ name: "small", axis: Float64Array.from(axis), axisName: "variable", axisUnit: "index", X: Float64Array.from(X.flat()), y: Float64Array.from(y), ids: X.map((_, i) => `r${i}`), roles: Array(X.length).fill("calibration"), sourceRows: X.map((_, i) => i) });
 const apart = (a, b) => (a.length === b.length ? a.reduce((worst, v, i) => Math.max(worst, Math.abs(v - b[i])), 0) : Infinity);
+/** `data` with its rows in `count` orders, the first as they are. */
+const reordered = (data, count) => {
+  let state = 1;
+  const drawn = (below) => ((state = (state * 16807) % 2147483647), state % below);
+  return Array.from({ length: count }, (_, k) => {
+    const rows = data.ids.map((_, i) => i);
+    if (k) for (let i = rows.length - 1; i > 0; i--) {
+      const j = drawn(i + 1);
+      [rows[i], rows[j]] = [rows[j], rows[i]];
+    }
+    return data.take(rows);
+  });
+};
+const range = (values) => `${Math.min(...values)} to ${Math.max(...values)}`;
 const named = (options) => Object.entries(options).map(([k, v]) => `${k} ${v}`).join(", ");
 
 /** The multipliers of a fitted machine on every calibration row. */
@@ -137,6 +152,39 @@ console.log("\nWhat is said\n");
   check(`on 6 scores of beer its RMSECV is about a tenth lower than that of PLS (${inside.toFixed(2)} times), its error on the test samples a tenth higher (${kept.toFixed(2)} times)`, Math.abs(inside - 0.89) < 0.01 && Math.abs(kept - 1.13) < 0.01);
   const cut = await pw.pipeline(pw.svr({ maxIterations: 3 })).fit(cal);
   check("too few steps: the last one is kept, said so", !cut.details.converged && cut.details.convergence.stopReason === "iteration-limit" && /stopped at its limit of 3 steps/.test(cut.warnings[0]), cut.warnings.join(" "));
+  for (const options of [{}, { epsilon: 0 }, { type: "nu" }]) {
+    const flat = (await pw.pipeline(pw.svr(options)).fit(new pw.Dataset({ ...cal, y: cal.y.map(() => 7) }))).warnings;
+    check(`references that are all 7 (${named(options)}): that is what is said, and no epsilon is asked for`, flat.length === 1 && /^Every calibration sample has the reference value 7,/.test(flat[0]) && !/epsilon/.test(flat[0]), flat.join(" "));
+  }
+  const coarse = (await pw.pipeline(pw.svr({ type: "nu", tolerance: 10 })).fit(cal)).warnings;
+  check('type "nu" with a tube that holds every sample: no epsilon is asked for, which it does not use', coarse.length === 1 && /Choose a smaller tolerance or a larger nu/.test(coarse[0]) && !/epsilon/.test(coarse[0]), coarse.join(" "));
+
+  // A solver that stops too early in a fit that nobody sees: each route says so, and where.
+  const short = (options) => pw.pipeline(pw.pca({ numComponents: 3 }), pw.svr({ kernel: "linear", boxConstraint: 1000, maxIterations: 20, ...options }));
+  const straight = pw.pipeline(pw.pls({ components: 2 }));
+  const search = (template, data, inner) => pw.gridSearch(({ maxIterations }) => template({ maxIterations }), { maxIterations: [20, 1e6] }, data, inner);
+  const all = "In cross-validation folds 1, 2, 3, 4 and 5 of 5 ";
+  const routes = {
+    "crossValidate()": [() => pw.crossValidate(short(), cal, folds), [all]],
+    "crossValidate() with splits": [() => pw.crossValidate(short(), cal, { splits: [{ trainIndices: Array.from({ length: 30 }, (_, i) => i), testIndices: [30, 31] }] }), ["In cross-validation fold 1 of 1 "]],
+    "crossValidate() of an ensemble": [() => pw.crossValidate(pw.predictionEnsemble([straight, short()]), cal, folds), [all]],
+    "gridSearch()": [() => search(short, cal, folds), [`Candidate 0: ${all}`]],
+    "gridSearch(), its refit": [() => pw.gridSearch(() => short(), { k: [1] }, cal, folds), [`Candidate 0: ${all}`, "In the refit on all rows "]],
+    "nestedValidate()": [() => pw.nestedValidate((train, inner) => pw.gridSearch(() => short(), { k: [1] }, train, inner), cal, { ...folds, folds: 2 }), ["In outer fold 1 of 2 ", "In outer fold 2 of 2 "]],
+    "permutationTest()": [() => pw.permutationTest(short(), cal, { numPermutations: 3, cv: folds }), [all, "With the reference values shuffled, 3 times: "]],
+    "splitConformal()": [() => pw.splitConformal(short()).fit(cal), ["In the fit on the proper-training rows "]],
+    "predictionEnsemble()": [() => pw.predictionEnsemble([straight, short()]).fit(cal), ["In member 2 "]],
+    "predictionEnsemble() with weights from a cross-validation": [() => pw.predictionEnsemble([straight, short()], { cvWeighting: true }).fit(cal), ["The weight of member 2: In cross-validation folds 1, 2 and 3 of 3 ", "In member 2 "]],
+  };
+  for (const [route, [run, places]] of Object.entries(routes)) {
+    const said = (await run()).warnings;
+    check(`${route} says that the solver stopped too early, and where`, said.length === places.length && said.every((text, k) => text.startsWith(`${places[k]}the solver stopped at its limit of 20 steps`) && /Raise maxIterations; a smaller boxConstraint/.test(text)), said.join(" | "));
+  }
+  const settled = [await pw.crossValidate(short({ boxConstraint: 1, maxIterations: 1e5 }), cal, folds), await pw.permutationTest(short({ boxConstraint: 1, maxIterations: 1e5 }), cal, { numPermutations: 2, cv: folds }), await pw.predictionEnsemble([straight, short({ boxConstraint: 1, maxIterations: 1e5 })]).fit(cal)];
+  check("... and nothing where it was done", settled.every(({ warnings }) => warnings.length === 0), JSON.stringify(settled.map(({ warnings }) => warnings)));
+
+  const first = searchOf(json("web/library-list.json"))("robust regression").found[0]?.n;
+  check('the Library does not answer "robust regression" with svr()', first && first !== "SVR", first);
   const none = await (await pw.pipeline(pw.svr()).fit(cal)).diagnostics(new pw.Dataset({ ...test, y: new Float64Array(test.rows).fill(NaN) }));
   check("diagnostics() without references: predictions, and no metrics", none.metrics === null && none.predictions.every(Number.isFinite) && none.residuals.every(Number.isNaN));
   const nothing = await refusal(async () => (await pw.pipeline(pw.svr()).fit(cal)).diagnostics());
@@ -281,6 +329,30 @@ console.log("\nSVMDA: what is said, and what a fitted one gives\n");
 
   const cut = await pw.pipeline(pw.svmda({ maxIterations: 1, tolerance: 1e-9 })).fit(scores);
   check("too few steps: the last one is kept, said so, with the pair of classes", !cut.details.converged && cut.warnings.length === 1 && /^Between "(high|low)" and "(low|medium)" \(and 2 other pairs of classes\): /.test(cut.warnings[0]) && /stopped at its limit of 1 /.test(cut.warnings[0]), cut.warnings.join(" "));
+  const cutFolds = (await pw.crossValidate(pw.pipeline(pw.svmda({ maxIterations: 1, tolerance: 1e-9 })), scores, { method: "venetian", folds: 5 })).warnings;
+  check("... and in crossValidate(), with the folds", cutFolds.length === 1 && /^In cross-validation folds 1, 2, 3, 4 and 5 of 5 the solver stopped at its limit of 1 steps/.test(cutFolds[0]), cutFolds.join(" "));
+
+  // Type "nu" where the classes overlap more than nu allows: the best margin is 0, and the solver finds noise.
+  const two = await (await pw.fitSteps([pw.snv(), pw.pca({ numComponents: 2 })], extract)).transform(extract);
+  for (const data of reordered(two, 3)) {
+    const noise = await pw.pipeline(pw.svmda({ type: "nu" })).fit(data);
+    const found = noise.details.binaryModels.map(({ convergence }) => convergence.marginFound);
+    check('type "nu" on 2 scores of beer: no margin is found, said so, with the pairs', noise.details.converged && found.every((r) => r <= 2e-3) && noise.warnings.length === 1 && /^Between "\w+" and "\w+" \(and 2 other pairs of classes\) no margin was found \([\d.e-]+, and the tolerance of the solver is 0\.001\)/.test(noise.warnings[0]) && /Raise nu/.test(noise.warnings[0]), `${found} ${noise.warnings.join(" ")}`);
+  }
+  const fine = await pw.pipeline(pw.svmda({ type: "nu", tolerance: 1e-8 })).fit(two);
+  check("... at a tolerance of 1e-8 too, where the margin found is smaller still", fine.warnings.length === 1 && fine.details.binaryModels.every(({ convergence }) => convergence.marginFound <= 2e-8), fine.warnings.join(" "));
+  const noiseFolds = (await pw.crossValidate(pw.pipeline(pw.svmda({ type: "nu" })), two, { method: "venetian", folds: 5 })).warnings;
+  check("... and in crossValidate(), with the folds", noiseFolds.length === 1 && /^In cross-validation folds 1, 2, 3, 4 and 5 of 5 no margin was found/.test(noiseFolds[0]), noiseFolds.join(" "));
+  const apartEnough = await pw.pipeline(pw.svmda({ type: "nu" })).fit(scores);
+  check("... and nothing on 5 scores, where each pair has a margin", apartEnough.warnings.length === 0 && apartEnough.details.binaryModels.every(({ convergence }) => convergence.marginFound === convergence.margin && convergence.margin > 0.1), apartEnough.warnings.join(" "));
+
+  const cased = new pw.Dataset({ ...scores, classes: scores.classes.map((name) => (name === "low" ? "blank" : "Product")) });
+  const weighted = await pw.pipeline(pw.svmda({ classWeights: [10, 1] })).fit(cased);
+  check("classWeights go by fitted.classes, capitals first", String(weighted.classes) === "Product,blank" && String(weighted.details.classWeights) === "10,1", `${weighted.classes} ${weighted.details.classWeights}`);
+  const cheap = await Promise.all(["platt", "wss2"].map((solver) => pw.crossValidate(pw.pipeline(pw.svmda({ boxConstraint: 0.01, solver })), scores, { method: "venetian", folds: 5 })));
+  const other2 = cheap[0].predictions.labels.filter((label, i) => label !== cheap[1].predictions.labels[i]).length;
+  check(`at a price of 0.01 the two solvers give ${other2} of 40 samples left out another label, as the Library says can be`, other2 > 0 && other2 < 10);
+
   const lone = scores.take([0, ...scores.classes.flatMap((name, i) => (name === scores.classes[0] ? [] : [i]))]);
   const one = await pw.pipeline(pw.svmda({ probability: true })).fit(lone);
   check("a class of one sample: its probabilities mean nothing, said so", one.warnings.length === 1 && one.warnings[0].includes(scores.classes[0]) && /mean nothing/.test(one.warnings[0]), one.warnings.join(" "));
@@ -321,6 +393,16 @@ console.log("\nSVMDA: what is said, and what a fitted one gives\n");
   for (const seed of [2300, 1, 2, 3, 4]) chances.push(await (await on(five, pw.svmda({ kernel: "rbf", boxConstraint: 10, probability: true, seed })).fit(extract)).predict(judge));
   const swing = Math.max(...chances.flatMap((a) => chances.map((b) => apart(a.probabilities, b.probabilities))));
   const astray = chances.map(({ labels, probabilities }) => labels.filter((label, i) => label !== highest(probabilities, i)).length);
+  // What does not depend on where the solver stops: the order of the samples and a finer tolerance.
+  const winner = [];
+  for (const tolerance of [1e-3, 1e-8]) for (const data of reordered(extract, 6)) winner.push(right(await (await on(five, pw.svmda({ kernel: "rbf", boxConstraint: 10, tolerance })).fit(data)).predict(judge), judge));
+  check(`the winner of the cross-validation names 13 or 14 of the 20, whatever the order of the samples and the tolerance (${[...new Set(winner)]})`, winner.every((n) => n === 13 || n === 14));
+  const finer = [];
+  for (const seed of [2300, 1, 2, 3, 4]) {
+    const { labels, probabilities } = await (await on(five, pw.svmda({ kernel: "rbf", boxConstraint: 10, probability: true, seed, tolerance: 1e-8 })).fit(extract)).predict(judge);
+    finer.push(labels.filter((label, i) => label !== highest(probabilities, i)).length);
+  }
+  check(`at a tolerance of 1e-8 the most probable class is not the label of ${finer} test samples: up to two`, Math.max(...finer) <= 2 && Math.min(...finer) === 0);
   check(`its probabilities move with the seed by up to ${swing.toFixed(2)}; the most probable class is not the label of ${astray} test samples`, Math.abs(swing - 0.165) < 0.005 && Math.min(...astray) === 1 && Math.max(...astray) === 2);
 
   for (const options of [{ type: "epsilon" }, { boxConstraint: 0 }, { nu: 0 }, { nu: 1.2 }, { kernel: "gauss" }, { degree: 1.5 }, { coef0: Infinity }, { scale: 1 }, { probability: 1 }, { seed: -1 }, { seed: 1.5 }, { solver: "smo" }, { tolerance: 0 }, { maxIterations: 0 }, { cacheSizeMB: -1 }]) {
@@ -448,6 +530,21 @@ console.log("\nWhat the Library and README say of it on beer\n");
   const on = (numComponents, options) => () => pw.pipeline(pw.snv(), ...(numComponents ? [pw.pca({ numComponents })] : []), pw.oneClassSvm(options));
   const auto = (await on(4, {})().fit(cal)).details.fittedKernelScale;
   const said = [await counted(on(4, {})), await counted(on(4, { kernelScale: 3 * auto })), (await counted(on(0, {})))[1]];
+  // How many of its own samples are outside depends on where the solver stops; how many of those left out does not.
+  const spread = [];
+  for (const kernelScale of ["auto", 3 * auto]) {
+    const own = [];
+    for (const tolerance of [1e-3, 1e-8]) for (const data of reordered(cal, 6)) own.push(outside(await (await on(4, { kernelScale, tolerance })().fit(data)).predict(cal)));
+    spread.push(own);
+  }
+  check(`in other orders of the samples and at a finer tolerance ${range(spread[0])} of 40 are outside, and ${range(spread[1])} three times as wide`, range(spread[0]) === "4 to 9" && range(spread[1]) === "1 to 3", JSON.stringify(spread));
+  const finest = [await counted(on(4, { tolerance: 1e-8 })), await counted(on(4, { tolerance: 1e-8, kernelScale: 3 * auto }))].map(([, left]) => left);
+  check("... and of those left out 7 and 3 again", String(finest) === "7,3", String(finest));
+  // The score levels off at 1: samples some and very many standard deviations out in every score.
+  const ownScores = await (await pw.fitSteps([pw.snv(), pw.pca({ numComponents: 4 })], cal)).transform(cal);
+  const sd = [0, 1, 2, 3].map((j) => Math.sqrt(column(ownScores.X, 4, j).reduce((sum, v) => sum + v * v, 0) / (cal.rows - 1)));
+  const far = (await (await pw.pipeline(pw.oneClassSvm()).fit(ownScores)).predict(new pw.Dataset({ ...ownScores.take([0, 1]), X: Float64Array.from([...sd.map((v) => 5 * v), ...sd.map((v) => 1000 * v)]) }))).scores;
+  check(`the score of a sample 5 SD out is that of one 1000 SD out (${far.map((v) => v.toFixed(6))})`, far.every((v) => Math.abs(v - 1) < 1e-6), String(far));
   check("on 4 scores 7 of 40 are outside, and 7 when left out; three times as wide 2 and 3; on whole spectra 30 when left out", JSON.stringify(said) === "[[7,7],[2,3],30]", JSON.stringify(said));
   // A band that no calibration sample has.
   const strange = new pw.Dataset({ ...test, X: test.X.map((v, i) => v + 0.05 * Math.exp(-(((i % test.cols) - 300) ** 2) / 225)) });
@@ -462,6 +559,26 @@ console.log("\nOneClassSVM: what is said\n");
 {
   const cut = await pw.pipeline(pw.oneClassSvm({ nu: 0.5, maxIterations: 2 })).fit(cal);
   check("too few steps: the last one is kept, said so", !cut.details.converged && /stopped at its limit of 2 steps/.test(cut.warnings[0]) && !/boxConstraint/.test(cut.warnings[0]), cut.warnings.join(" "));
+  // Centred data and a straight boundary: the mean is 0, so the best distance is 0, and what is found is noise.
+  for (const [what, steps, options] of [["autoscaled spectra", [], { kernel: "linear" }], ["scores", [pw.pca({ numComponents: 4 })], { kernel: "linear", nu: 0.2, scale: false }], ["scores, degree 1", [pw.pca({ numComponents: 4 })], { kernel: "polynomial", degree: 1, coef0: 0 }]]) {
+    const noise = await pw.pipeline(...steps, pw.oneClassSvm(options)).fit(cal);
+    check(`a ${options.kernel} kernel on ${what}: no boundary is found, said so`, noise.details.converged && Math.abs(noise.details.rho) < 1e-3 && noise.warnings.length === 1 && /^No boundary was found: its distance rho is /.test(noise.warnings[0]) && noise.warnings[0].includes('use kernel: "rbf"'), noise.warnings.join(" "));
+  }
+  const quiet = [];
+  for (const options of [{}, { nu: 0.5 }, { kernel: "linear", scale: false }, { kernel: "polynomial" }]) quiet.push(...(await pw.pipeline(pw.oneClassSvm(options)).fit(cal)).warnings);
+  check("... and nothing where there is one", quiet.length === 0, quiet.join(" "));
+
+  const verdict = await (await pw.pipeline(pw.oneClassSvm()).fit(cal)).predict(test);
+  const with1 = (name) => new pw.Dataset({ ...test, classes: test.ids.map((_, i) => name(i)) });
+  for (const [what, data, code] of [["without classes", test, "NO_CLASSES"], ["with names", with1(() => "good"), "INVALID_LABELS"], ['with "1" and "-1"', with1((i) => (i % 2 ? "1" : "-1")), "INVALID_LABELS"]]) {
+    const said = await refusal(() => pw.evaluate(data, verdict));
+    check(`evaluate() of its predictions, samples ${what}: asks for the numbers 1 and -1`, said.startsWith(`${code}: `) && said.includes("the classes 1 (belongs inside) and -1, as numbers"), said);
+  }
+  const counted = await pw.evaluate(with1((i) => (i % 2 ? 1 : -1)), verdict);
+  check("... and counts with them", counted.accuracy === verdict.labels.filter((label, i) => label === (i % 2 ? 1 : -1)).length / test.rows, String(counted.accuracy));
+  const drawn = await refusal(() => pw.randomSearch(({ nu }) => pw.pipeline(pw.oneClassSvm({ nu })), { nu: [0.1, 0.2] }, cal, { method: "venetian", folds: 5 }));
+  check("randomSearch() refuses it by its own name", drawn.includes("randomSearch()") && /only says whether a sample is inside its boundary/.test(drawn), drawn);
+
   const huge = await refusal(() => pw.pipeline(pw.oneClassSvm({ kernel: "linear", scale: false })).fit(new pw.Dataset({ ...cal, X: cal.X.map((v) => v * 1e200) })));
   check("spectra beyond the range of numbers are refused", huge.startsWith("FIT_FAILED patworks:outliers:NumericalRange"), huge);
   const alone = await refusal(() => pw.pipeline(pw.oneClassSvm()).fit(cal.take([0])));
@@ -478,6 +595,25 @@ console.log("\nOneClassSVM: what is said\n");
   fitted.dispose();
   const gone = await Promise.all([() => fitted.predict(cal), () => fitted.decisionFunction(cal)].map(refusal));
   check("dispose() ends it", gone.every((said) => said.startsWith("STALE_HANDLE")), gone.join(" / "));
+}
+
+console.log("\nThe texts give what was found above\n");
+{
+  const texts = Object.fromEntries(["docs/library/svm.md", "README.md", "docs/SCRIPT_RECIPES.md", "web/patworks.js"].map((path) => [path, readFileSync(new URL(path, root), "utf8").replace(/\s+(?:\* )?/g, " ")]));
+  const held = {
+    "docs/library/svm.md": [
+      "4 to 9 of the 40 calibration samples of beer were outside, not 2", "three times as wide, 1 to 3 and 3", "named 13 or 14 of 20 test samples", "for up to two test samples the most probable class was not their label",
+      "with the rbf kernel it levels off at 1", "in the order of fitted.classes (capitals before small letters", "at a small price more than one boundary can be best, and a sample near it can get another label",
+      "Where the classes overlap more than it allows there is no margin", '"linear" finds none where the data are centred', '"nu" limits the share of such samples', "in a cross-validation or search too",
+    ],
+    "README.md": ["4 to 9 of 40 on beer", "the best margin of the nu form is 0", "finds no boundary on centred data"],
+    "docs/SCRIPT_RECIPES.md": ["with `tolerance: 1e-8` the winner names 13 of 20"],
+    "web/patworks.js": ["at most this share of the samples of two classes may lie there, and at least this share draws the boundary"],
+  };
+  for (const [path, phrases] of Object.entries(held)) {
+    const missing = phrases.filter((phrase) => !texts[path].includes(phrase));
+    check(`${path}: ${phrases.length} of ${phrases.length} statements`, !missing.length, missing.join(" | "));
+  }
 }
 
 finish("Support vector machine checks passed.");

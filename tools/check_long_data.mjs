@@ -203,8 +203,9 @@ const SHORT = {
     "apply: bytes.subarray(i, i + 8192)": "at most 8192 bytes", "apply: dataset.rows": "a method of the engine, not Function.apply",
     'emStages(this, model).flatMap((stage) => stage.warning(""))': "a warning per step", "em.warnings": "a warning per step and fold",
     "em.warnings.map((text) => `Candidate ${k}: ${text}`)": "a warning per step and fold",
-    'emWarnings(bestEstimator, "the refit on all rows")': "a warning per step",
-    "emWarnings(result.bestEstimator, `outer fold ${k + 1} of ${plan.numFolds}`)": "a warning per step",
+    'fitWarnings(bestEstimator, "the refit on all rows")': "a warning per step",
+    "em.warnings.map((text) => `The weight of member ${k + 1}: ${text}`)": "a warning per step and fold",
+    "fitWarnings(result.bestEstimator, `outer fold ${k + 1} of ${plan.numFolds}`)": "a warning per step",
     "warning(`cross-validation fold ${k + 1} of ${numFolds}`)": "a warning per step",
     "texts.map((text) => `Cross-validation fold ${k + 1} of ${numFolds}: ${text}`)": "the warnings of one prediction",
     "groupSpellingWarnings(dataset, names)": "warnings about names", "groupSpellingWarnings(dataset, plan.names)": "warnings about names",
@@ -222,7 +223,7 @@ const SHORT = {
   // ---- explain
   // ---- impute
   // ---- svm
-  "svm.js": { "shared(step)": "the options of a machine" },
+  "svm.js": { "shared(step)": "the options of a machine", "unfinishedDoubt(worst, options)": "one warning or none" },
   // ---- projection
   // ---- maps
   // ---- multiway

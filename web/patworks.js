@@ -9706,7 +9706,7 @@ function searchGrid(route, args) {
     if (refit) {
       await report(onProgress, { stage: "refit", done: total, total });
       bestEstimator = await templates[best].fit(dataset);
-      warnings.push(...emWarnings(bestEstimator, "the refit on all rows"));
+      warnings.push(...fitWarnings(bestEstimator, "the refit on all rows"));
     }
     return {
       results,
@@ -9853,7 +9853,7 @@ async function nestedFolds(search, dataset, options) {
     checkDrawn(train, result.bestEstimator, innerPlan.foldIds);
     if (k === 0) for (const text of innerPlan.warnings) warnings.push(`Inner folds: ${text}`);
     const predicted = (await result.bestEstimator.predict(test)).values;
-    warnings.push(...emWarnings(result.bestEstimator, `outer fold ${k + 1} of ${plan.numFolds}`));
+    warnings.push(...fitWarnings(result.bestEstimator, `outer fold ${k + 1} of ${plan.numFolds}`));
     // "auto": the metric the search optimised, when it names one.
     let foldScoring = requested;
     if (typeof requested === "string") {
@@ -11536,7 +11536,7 @@ class FittedConformal {
     // optimistic for new groups, as row-wise folds make crossValidate's
     // estimate optimistic: say so. Of two datasets, 10.0 in one and 10 in the
     // other are one group too.
-    this.warnings = warnings.slice();
+    this.warnings = [...warnings, ...fitWarnings(model, "the fit on the proper-training rows")];
     const { groups } = template.options;
     const sides = !groups && training.groups && calibration.groups ? [{ name: training.groupName ?? calibration.groupName ?? "group", parts: [training.groups, calibration.groups], ask: "true" }] : [];
     // (SampleID, and what the pipeline draws by: rowsTogether.)
@@ -12652,6 +12652,10 @@ async function evaluateClasses(dataset, predictions, options) {
   }
   if (!predictions.ids.length) throw new PatworksError("EMPTY", "There are no predictions to score.");
   requireEngine();
+  // (a boundary's labels: numbers, and no list of classes beside them)
+  if (!predictions.classes && Array.from(predictions.labels).every((label) => label === 1 || label === -1) && typeof dataset.classes?.[0] !== "number") {
+    throw new PatworksError(dataset.classes ? "INVALID_LABELS" : "NO_CLASSES", "These predictions say 1 for a sample inside a boundary and -1 for one outside. To count how many are right, give the samples the classes 1 (belongs inside) and -1, as numbers: pw.datasets.withClasses(dataset, labels).");
+  }
   const classes = requireClasses(dataset, "Scoring class predictions");
   const position = new Map(dataset.ids.map((id, i) => [id, i]));
   const truth = predictions.ids.map((id) => {
@@ -13153,9 +13157,10 @@ async function crossValidateNative(template, dataset, options, plan) {
     });
     foldScores.push(nativeScores(test.map((i) => truth[i]), test.map((i) => labels[i]))[scoring]);
   };
-  await refitFolds(template, dataset, foldDesign(foldIds), onFold, foldFailure(dataset, { split, foldIds, names }));
+  const em = emLog(core.greatest(foldIds) + 1);
+  await refitFolds(template, dataset, foldDesign(foldIds), onFold, foldFailure(dataset, { split, foldIds, names }), null, em);
   const metrics = nativeScores(truth, labels);
-  const warnings = leakWarnings(dataset, { split, foldIds, names });
+  const warnings = [...leakWarnings(dataset, { split, foldIds, names }), ...em.warnings];
   let simcaCounts = {};
   if (simcaParts) {
     const notAssigned = labels.filter((l) => l === null).length;
@@ -17090,11 +17095,21 @@ function refitPermutationEvaluator(workflow, dataset, o, requested, how) {
   checkInput(how, dataset, { response: true });
   const plan = workflowFolds(dataset, cv, workflow);
   const weights = rowWeights(cv.weights, dataset.rows);
+  const warnings = plan.warnings.slice();
+  const shuffled = new Map(); // each doubt: its place in `warnings`, and in how many shuffles
+  let shuffles = -1; // (the references as they are come first)
   const evaluate = async (y) => {
-    const predicted = await outOfFold(workflow, new Dataset({ ...dataset, y }), plan.foldIds, refitFailure(dataset, plan));
+    const em = emLog(plan.numFolds);
+    const predicted = await outOfFold(workflow, new Dataset({ ...dataset, y }), plan.foldIds, refitFailure(dataset, plan), em);
+    if (++shuffles === 0) warnings.push(...em.warnings);
+    else for (const text of em.doubts.keys()) {
+      const { at = warnings.length, count = 0 } = shuffled.get(text) ?? {};
+      shuffled.set(text, { at, count: count + 1 });
+      warnings[at] = `With the reference values shuffled, ${count + 1} ${count ? "times" : "time"}: ${text}`;
+    }
     return [(await cvScores(scoring, y, predicted, plan.foldIds, weights)).score, scoring.metric ?? ""];
   };
-  return { evaluate, warnings: plan.warnings };
+  return { evaluate, warnings };
 }
 
 /** A dataset of row-major rows with a plain index axis (blocks, joined matrices). */
@@ -17544,6 +17559,7 @@ class EnsembleTemplate {
     let memberWeights = o.weights ? o.weights.slice() : Array(count).fill(1 / count);
     let cvErrors = null;
     let weightFoldIds = null;
+    const warnings = [];
     if (o.cvWeighting) {
       const grouped = typeof o.groups === "string" ? dataset.withGroups(o.groups) : dataset;
       const names = o.groups ? grouped.groupNames() : [];
@@ -17553,8 +17569,10 @@ class EnsembleTemplate {
       const unitFolds = engineCall("INVALID_SPLIT", () => engine.makeFoldIds(units, "kfold", Math.min(o.numWeightFolds, units), 1, o.seed));
       weightFoldIds = o.groups ? Array.from(grouped.groups, (g) => unitFolds[names.indexOf(g)]) : Array.from(unitFolds);
       cvErrors = [];
-      for (const m of this.members) {
-        const values = await outOfFold(m, dataset, weightFoldIds);
+      for (const [k, m] of this.members.entries()) {
+        const em = emLog(core.greatest(weightFoldIds) + 1);
+        const values = await outOfFold(m, dataset, weightFoldIds, undefined, em);
+        warnings.push(...em.warnings.map((text) => `The weight of member ${k + 1}: ${text}`));
         let sum = 0;
         for (let i = 0; i < dataset.rows; i++) sum += (values[i] - dataset.y[i]) ** 2;
         cvErrors.push(sum / dataset.rows);
@@ -17574,12 +17592,12 @@ class EnsembleTemplate {
       fitted.forEach((m) => m.dispose());
       throw error;
     }
-    return new FittedEnsemble(this, fitted, memberWeights, cvErrors, weightFoldIds, dataset);
+    return new FittedEnsemble(this, fitted, memberWeights, cvErrors, weightFoldIds, dataset, warnings);
   }
 }
 
 class FittedEnsemble {
-  constructor(template, members, memberWeights, cvErrors, weightFoldIds, dataset) {
+  constructor(template, members, memberWeights, cvErrors, weightFoldIds, dataset, warnings = []) {
     this.modelType = "PredictionEnsemble";
     this.template = template;
     this.method = template.options.method;
@@ -17592,6 +17610,8 @@ class FittedEnsemble {
     // The training axis, as the other fitted models carry it (a transfer's withModel checks it).
     this.axis = dataset.axis.slice();
     this.axisUnit = dataset.axisUnit;
+    /** Members whose fit is in doubt, by their number from 1 (all that each says of its fit is in members[k].warnings). */
+    this.warnings = [...warnings, ...members.flatMap((m, k) => doubtsOf(m).map((text) => `In member ${k + 1} ${text}`))];
     this.disposed = false;
   }
 
@@ -17851,14 +17871,31 @@ function emStages(fitted, model = fitted.model, count = fitted.steps?.length) {
 /** The warnings of a fitted model whose imputation stopped at its limit in the fit that `place` names. */
 const emWarnings = (fitted, place) => emStages(fitted).flatMap((stage) => stage.warning(place));
 
+/**
+ * Why what a fitted model says may be far off (its solver stopped too early),
+ * for the routes whose fits nobody looks at: the `doubts` that a model of a
+ * later family has beside its `warnings`, in words that follow a place and
+ * hold for every fold. Of an ensemble those of its members.
+ */
+const doubtsOf = (fitted) => [...new Set((fitted?.members ?? [fitted]).flatMap((m) => m?.doubts ?? []))];
+/** emWarnings and doubtsOf of the fit that `place` names. */
+const fitWarnings = (fitted, place) => [...emWarnings(fitted, place), ...doubtsOf(fitted).map((text) => `In ${place} ${text}`)];
+
 /** What a cross-validation keeps of the imputations in its folds: refitFolds adds each fitted model. `fold` in a row counts from 0, as foldIds does. */
 function emLog(numFolds) {
   const emConverged = new Array(numFolds).fill(true);
   const emConvergence = [];
   const warnings = [];
+  const doubts = new Map(); // each text: the folds it holds for
   return {
-    warnings,
+    doubts,
+    /** One warning for all the folds with the same doubt, after those of the imputations. */
+    get warnings() {
+      const list = ([...folds]) => (folds.length > 1 ? `folds ${folds.slice(0, -1).join(", ")} and ${folds.at(-1)}` : `fold ${folds[0]}`);
+      return [...warnings, ...Array.from(doubts, ([text, folds]) => `In cross-validation ${list(folds)} of ${numFolds} ${text}`)];
+    },
     add(fitted, k, count) {
+      for (const text of doubtsOf(fitted)) doubts.set(text, [...(doubts.get(text) ?? []), k + 1]);
       for (const { row, warning } of emStages(fitted ?? {}, undefined, count)) {
         emConvergence.push({ fold: k, ...row });
         emConverged[k] &&= row.converged;
@@ -21218,8 +21255,9 @@ export const svr = later(svmPart, "svr()", "SVR", { type: ["epsilon", choice("ep
  * ("linear"; "rbf" bends the boundary) and the other options as in svr();
  * `boxConstraint` (1): the price of a sample on the wrong side of the margin,
  * times `classWeights` (null: 1; "balanced": the inverse of the size of the
- * class; or a number for each class, in sorted order); `type: "nu"` sets the
- * share `nu` (0.5) of such samples instead. `probability: true` adds class
+ * class; or a number for each class, in the order of fitted.classes);
+ * `type: "nu"` sets `nu` (0.5) instead: at most this share of the samples of
+ * two classes may lie there, and at least this share draws the boundary. `probability: true` adds class
  * probabilities, from inner folds drawn with `seed` (2300; other draws than
  * MATLAB's). `solver`: "auto", "platt" or "wss2". A fitted one has
  * diagnostics(dataset), with the votes and the margin of every pair.

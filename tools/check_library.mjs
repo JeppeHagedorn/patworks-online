@@ -416,7 +416,7 @@ const LONGEST_LINE = 280;
 const MARKED = ["regression", "classification", "selection", "model-selection"];
 const MOST_LINES = 25;
 /** The examples that take long with many whole batches left out one at a time, and what they say of it. --time finds another one: with 100 batches it may take 30 s without these words. */
-const SLOW_IN_BATCHES = ["permutationTest", "HuberPLS", "KernelPLS", "LSSVM", "MultiBlockRegressor", "PredictionEnsemble", "DiscriminantAnalysis", "KNN classification", "SVMDA", "MCUVESelector", "screenPLS", "screenPLSDA"];
+const SLOW_IN_BATCHES = ["permutationTest", "HuberPLS", "KernelPLS", "LSSVM", "MultiBlockRegressor", "PredictionEnsemble", "DiscriminantAnalysis", "KNN classification", "SVR", "SVMDA", "MCUVESelector", "screenPLS", "screenPLSDA"];
 const MANY_BATCHES = /^\/\/ Many batches left out one at a time can take minutes: choose 5 to 10 folds on the page first\.$/m;
 /** The search words of an entry stand apart: "drift shift new spectra" is no phrase anybody looks for. */
 const commaFaults = ({ name, fields }) => (/\s/.test(fields["Also called"] ?? "") && !fields["Also called"].includes(",") ? [`${name}: "Also called" has no commas between its words`] : []);

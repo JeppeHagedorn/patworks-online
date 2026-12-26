@@ -343,6 +343,7 @@ impl SvmdaModel {
                     report.extend(with("dualityGap", p.primal.map(|v| v.1)));
                     report.extend(with("sweeps", p.primal.map(|v| v.2 as f64)));
                     report.extend(with("margin", p.margin));
+                    report.extend(with("marginFound", p.margin_found));
                     members_of(vec![
                         ("supportIndices", places(&p.support)),
                         ("coefficients", numbers(&p.coefficients)),

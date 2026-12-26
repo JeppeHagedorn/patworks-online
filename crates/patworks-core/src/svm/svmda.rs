@@ -56,7 +56,8 @@ pub enum Penalty {
         weights: ClassWeights,
     },
     /// `Type="nu"`, in (0, 1]: at most this share of the rows of a pair on the
-    /// wrong side of the margin, at least this share support vectors.
+    /// wrong side of the margin, at least this share support vectors, where
+    /// there is a margin ([`PairMachine::margin_found`]).
     Nu(f64),
 }
 
@@ -116,6 +117,11 @@ pub struct PairMachine {
     pub primal: Option<(f64, f64, usize)>,
     /// [`Penalty::Nu`]: the margin that the solution was divided by.
     pub margin: Option<f64>,
+    /// [`Penalty::Nu`]: the margin as the solver found it. Where the classes
+    /// overlap more than nu allows, the best function is 0 and so is its margin:
+    /// what is found then is of the size of the tolerance or not above 0 (where
+    /// `margin` is 1), and the machine says nothing of the classes.
+    pub margin_found: Option<f64>,
     /// The support rows, standardised.
     support_vectors: Mat,
 }
@@ -158,6 +164,7 @@ struct Binary {
     equality_residual: f64,
     primal: Option<(f64, f64, usize)>,
     margin: Option<f64>,
+    margin_found: Option<f64>,
 }
 
 /// What every machine of a fit has in common.
@@ -213,6 +220,7 @@ impl Trainer {
             equality_residual: m.equality_residual,
             primal: Some((m.primal_objective, m.duality_gap, m.sweeps)),
             margin: None,
+            margin_found: None,
         })
     }
 
@@ -285,6 +293,7 @@ impl Trainer {
             convergence,
             primal: None,
             margin,
+            margin_found: self.nu.and(solution.r),
         })
     }
 
@@ -622,6 +631,7 @@ impl PairMachine {
             equality_residual: machine.equality_residual,
             primal: machine.primal,
             margin: machine.margin,
+            margin_found: machine.margin_found,
         }
     }
 }
