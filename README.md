@@ -4810,6 +4810,10 @@ needed.meanImportance;         // per band, how much larger the error gets; stan
 // Why does it predict this for that spectrum? Here the bands must hold every variable once.
 const why = await pw.permutationShapley(fitted, test.take([0]), cal, { variableGroups: everyBand, numPermutations: 64 });
 why.values[0];                 // per band; why.baseValue + their sum = why.prediction[0]
+
+// How does the prediction follow one variable? Every spectrum gets each value of a grid there.
+const curve = await pw.partialDependence(fitted, cal, { feature: cal.axis.indexOf(1400), numGridPoints: 15 });
+curve.partialDependence;       // per value of curve.grid the mean over the spectra; curve.ice has one curve per spectrum
 ```
 
 `explain.PredictionGateway` takes every fitted model of this engine (a
@@ -4850,6 +4854,17 @@ a time, and `onProgress({ stage: "coalitions", done, total })` is awaited
 after each such batch. 20 spectra against 40 in 20 bands with 8 permutations
 (121,660 predictions) take 6 s of a desktop processor, one spectrum with 64
 permutations 2.2 s.
+
+`explain.partialDependence` (Friedman 2001; Goldstein et al. 2015) with all its
+options but Metadata: one variable of the raw spectra gets each value of a grid
+(own values, or quantiles of what the spectra have there), and every copy goes
+through the whole model. As in PATworks it is always one variable, and one that
+`variableGroups` puts in a band is refused. With SNV and PLS on beer the curves
+agree with the NumPy calculation to 10⁻¹², and with PLS alone they are straight
+lines with the coefficient as their slope, to 10⁻¹². `onProgress({ stage:
+"grid", done, total })` is awaited after each value, and an error in it ends the
+run. The 40 calibration spectra at 15 values take 0.03 s of a desktop processor,
+at 128 values 0.2 s.
 
 Differences from PATworks: the axis, groups and columns come with the dataset,
 so there is no Metadata; `discriminantAnalysis()` has a score too, its

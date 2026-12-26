@@ -3520,5 +3520,587 @@
    ],
    "error": "patworks:explain:ContinuousRequired"
   }
+ ],
+ "dependence": [
+  {
+   "name": "a linear model: a line for every spectrum and their mean",
+   "source": {
+    "file": "tests/ExplainEffectsTest.m",
+    "test": "linearPartialDependenceAndICEHaveKnownValues",
+    "lines": [
+     11,
+     12,
+     13,
+     14,
+     15,
+     16
+    ],
+    "matlab": [
+     "X=[1 2;3 4;5 6]; grid=[0;2;7];",
+     "@(X) 2*X(:,1)+3*X(:,2), ...",
+     "X,Feature=1,Grid=grid);",
+     "testCase.verifyEqual(result.ICE,2*grid.'+3*X(:,2),AbsTol=1e-12);",
+     "testCase.verifyEqual(result.PartialDependence,2*grid+3*mean(X(:,2)),AbsTol=1e-12);",
+     "testCase.verifyEqual(result.Work.PredictionRows,9);"
+    ]
+   },
+   "model": {
+    "coef": [
+     [
+      2
+     ],
+     [
+      3
+     ]
+    ],
+    "offset": 0
+   },
+   "as": "function",
+   "X": [
+    [
+     1,
+     2
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     5,
+     6
+    ]
+   ],
+   "options": {
+    "feature": 0,
+    "grid": [
+     0,
+     2,
+     7
+    ]
+   },
+   "grid": [
+    0,
+    2,
+    7
+   ],
+   "ice": [
+    [
+     6,
+     10,
+     20
+    ],
+    [
+     12,
+     16,
+     26
+    ],
+    [
+     18,
+     22,
+     32
+    ]
+   ],
+   "partialDependence": [
+    12.0,
+    16.0,
+    26.0
+   ],
+   "predictionRows": 9,
+   "tol": 1e-12
+  },
+  {
+   "name": "the raw values change before the first step of the pipeline",
+   "source": {
+    "file": "tests/ExplainEffectsTest.m",
+    "test": "partialDependenceChangesRawCoordinatesThroughThePipeline",
+    "lines": [
+     19,
+     21,
+     23,
+     24,
+     25
+    ],
+    "matlab": [
+     "X=[(1:20).',sin((1:20).')]; y=2*X(:,1)-X(:,2);",
+     "patworks.regression.PLS(NumComponents=2,Scale=false)});",
+     "Feature=1,Grid=[1;10]);",
+     "altered=X; altered(:,1)=10;",
+     "testCase.verifyEqual(result.ICE(:,2),fitted.predict(altered),AbsTol=1e-12);"
+    ]
+   },
+   "as": "scaled pls",
+   "X": [
+    [
+     1,
+     0.8414709848078965
+    ],
+    [
+     2,
+     0.9092974268256817
+    ],
+    [
+     3,
+     0.1411200080598672
+    ],
+    [
+     4,
+     -0.7568024953079282
+    ],
+    [
+     5,
+     -0.9589242746631385
+    ],
+    [
+     6,
+     -0.27941549819892586
+    ],
+    [
+     7,
+     0.6569865987187891
+    ],
+    [
+     8,
+     0.9893582466233818
+    ],
+    [
+     9,
+     0.4121184852417566
+    ],
+    [
+     10,
+     -0.5440211108893698
+    ],
+    [
+     11,
+     -0.9999902065507035
+    ],
+    [
+     12,
+     -0.5365729180004349
+    ],
+    [
+     13,
+     0.4201670368266409
+    ],
+    [
+     14,
+     0.9906073556948704
+    ],
+    [
+     15,
+     0.6502878401571168
+    ],
+    [
+     16,
+     -0.2879033166650653
+    ],
+    [
+     17,
+     -0.9613974918795568
+    ],
+    [
+     18,
+     -0.750987246771676
+    ],
+    [
+     19,
+     0.14987720966295234
+    ],
+    [
+     20,
+     0.9129452507276277
+    ]
+   ],
+   "y": [
+    1.1585290151921035,
+    3.090702573174318,
+    5.858879991940133,
+    8.756802495307928,
+    10.958924274663138,
+    12.279415498198926,
+    13.343013401281212,
+    15.010641753376618,
+    17.587881514758244,
+    20.54402111088937,
+    22.999990206550702,
+    24.536572918000434,
+    25.57983296317336,
+    27.00939264430513,
+    29.349712159842884,
+    32.287903316665066,
+    34.96139749187956,
+    36.75098724677168,
+    37.850122790337046,
+    39.08705474927237
+   ],
+   "options": {
+    "feature": 0,
+    "grid": [
+     1,
+     10
+    ]
+   },
+   "tol": 1e-12
+  },
+  {
+   "name": "a variable with one value: a grid of one",
+   "source": {
+    "file": "tests/ExplainEffectsTest.m",
+    "test": "constantFeatureUsesOneGridAndZeroALE",
+    "lines": [
+     28,
+     29,
+     31
+    ],
+    "matlab": [
+     "X=[ones(6,1)*7,(1:6).'];",
+     "patworks.explain.partialDependence(@(X) sum(X,2),X,Feature=1);",
+     "testCase.verifyEqual(pdp.Grid,7);"
+    ]
+   },
+   "model": {
+    "coef": [
+     [
+      1
+     ],
+     [
+      1
+     ]
+    ],
+    "offset": 0
+   },
+   "as": "function",
+   "X": [
+    [
+     7,
+     1
+    ],
+    [
+     7,
+     2
+    ],
+    [
+     7,
+     3
+    ],
+    [
+     7,
+     4
+    ],
+    [
+     7,
+     5
+    ],
+    [
+     7,
+     6
+    ]
+   ],
+   "options": {
+    "feature": 0
+   },
+   "grid": [
+    7
+   ]
+  },
+  {
+   "name": "a variable of a group",
+   "source": {
+    "file": "tests/ExplainEffectsTest.m",
+    "test": "groupedCoordinatesRequireAnExplicitJointEffectDesign",
+    "lines": [
+     62,
+     64,
+     65
+    ],
+    "matlab": [
+     "X=ones(5,3);",
+     "@(X) sum(X,2),X,Feature=1,VariableGroups={[1 2],3}), ...",
+     "'patworks:explain:GroupedFeature'"
+    ]
+   },
+   "model": {
+    "coef": [
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ]
+    ],
+    "offset": 0
+   },
+   "as": "function",
+   "X": [
+    [
+     1,
+     1,
+     1
+    ],
+    [
+     1,
+     1,
+     1
+    ],
+    [
+     1,
+     1,
+     1
+    ],
+    [
+     1,
+     1,
+     1
+    ],
+    [
+     1,
+     1,
+     1
+    ]
+   ],
+   "options": {
+    "feature": 0,
+    "variableGroups": [
+     [
+      0,
+      1
+     ],
+     [
+      2
+     ]
+    ]
+   },
+   "error": "patworks:explain:GroupedFeature"
+  },
+  {
+   "name": "more predictions than allowed: refused before the first",
+   "source": {
+    "file": "tests/ExplainEffectsTest.m",
+    "test": "effectsHonorBudgetsBeforeCallbackAndPreserveRandomness",
+    "lines": [
+     73,
+     74
+    ],
+    "matlab": [
+     "@forbidden,ones(5,2),Grid=[1;2;3],MaxEvaluations=14), ...",
+     "'patworks:explain:Budget'"
+    ]
+   },
+   "model": {
+    "coef": [
+     [
+      1
+     ],
+     [
+      1
+     ]
+    ],
+    "offset": 0
+   },
+   "as": "function",
+   "X": [
+    [
+     1,
+     1
+    ],
+    [
+     1,
+     1
+    ],
+    [
+     1,
+     1
+    ],
+    [
+     1,
+     1
+    ],
+    [
+     1,
+     1
+    ]
+   ],
+   "options": {
+    "grid": [
+     1,
+     2,
+     3
+    ],
+    "maxEvaluations": 14
+   },
+   "error": "patworks:explain:Budget",
+   "calls": 0
+  },
+  {
+   "name": "the quantiles of 0 to 5, and as many predictions as allowed",
+   "source": {
+    "file": "tests/ExplainDeterminismTest.m",
+    "test": "integerGridCountsKeepExactLinearPartialDependence",
+    "lines": [
+     37,
+     38,
+     39,
+     40,
+     41
+    ],
+    "matlab": [
+     "patworks.explain.partialDependence(@(X) 2*X, ...",
+     "(0:5).',NumGridPoints=uint8(5),MaxEvaluations=uint8(30));",
+     "testCase.verifyEqual(result.Grid,linspace(0,5,5).',AbsTol=1e-12);",
+     "testCase.verifyEqual(result.PartialDependence,2*result.Grid,AbsTol=1e-12);",
+     "testCase.verifyEqual(result.Work.PredictionRows,30);"
+    ]
+   },
+   "model": {
+    "coef": [
+     [
+      2
+     ]
+    ],
+    "offset": 0
+   },
+   "as": "function",
+   "X": [
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     2
+    ],
+    [
+     3
+    ],
+    [
+     4
+    ],
+    [
+     5
+    ]
+   ],
+   "options": {
+    "numGridPoints": 5,
+    "maxEvaluations": 30
+   },
+   "grid": [
+    0.0,
+    1.25,
+    2.5,
+    3.75,
+    5.0
+   ],
+   "partialDependence": [
+    0.0,
+    2.5,
+    5.0,
+    7.5,
+    10.0
+   ],
+   "predictionRows": 30,
+   "tol": 1e-12
+  },
+  {
+   "name": "labels have no curve",
+   "source": {
+    "file": "tests/ExplainClassificationTest.m",
+    "test": "continuousEffectsRejectLabelsBeforeArithmetic",
+    "lines": [
+     42,
+     46,
+     45
+    ],
+    "matlab": [
+     "Classes=[\"low\";\"high\"]);",
+     "patworks.explain.partialDependence(gateway,[-1;1]), ...",
+     "'patworks:explain:ContinuousRequired'"
+    ]
+   },
+   "model": {
+    "coef": [
+     [
+      -1,
+      1
+     ]
+    ],
+    "offset": 0,
+    "classes": [
+     "low",
+     "high"
+    ]
+   },
+   "gateway": {
+    "predictionType": "labels"
+   },
+   "X": [
+    [
+     -1
+    ],
+    [
+     1
+    ]
+   ],
+   "error": "patworks:explain:ContinuousRequired"
+  },
+  {
+   "name": "a variable that is not there",
+   "source": {
+    "file": "tests/ExplainPermutationTest.m",
+    "test": "malformedGroupsNamesAndFeaturesAreRejected",
+    "lines": [
+     72,
+     73
+    ],
+    "matlab": [
+     "patworks.explain.partialDependence(f,X,Feature=4), ...",
+     "'patworks:explain:Feature'"
+    ]
+   },
+   "model": {
+    "coef": [
+     [
+      1
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ]
+    ],
+    "offset": 0
+   },
+   "as": "function",
+   "X": [
+    [
+     1,
+     1,
+     1
+    ],
+    [
+     1,
+     1,
+     1
+    ],
+    [
+     1,
+     1,
+     1
+    ],
+    [
+     1,
+     1,
+     1
+    ]
+   ],
+   "options": {
+    "feature": 3
+   },
+   "error": "patworks:explain:Feature"
+  }
  ]
 }

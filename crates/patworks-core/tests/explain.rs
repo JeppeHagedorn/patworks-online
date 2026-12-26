@@ -7,14 +7,17 @@
 //! - Shapley's definition: the mean over every order of the groups is the
 //!   weighted sum over the coalitions;
 //! - what must hold: the parts add up to the prediction minus the base, a row
-//!   changes places within its block, and what is too large is refused.
+//!   changes places within its block, the effects of a function of one variable
+//!   are that function at the edges, halfway, and what is too large is refused.
 //!
 //! With real models: tools/check_explain.mjs.
 
 mod common;
 
 use common::load;
-use patworks_core::explain::{group_orders, importance, row_orders, shapley};
+use patworks_core::explain::{
+    bins, group_orders, importance, local_effects, quantile_grid, row_orders, shapley,
+};
 use patworks_core::Mat;
 use serde_json::Value;
 
@@ -174,4 +177,87 @@ fn one_group_has_the_whole_difference() {
     assert_eq!(found.values.data, [7.0, -1.0]);
     assert_eq!(found.standard_deviation.data, [0.0, 0.0]);
     assert_eq!(found.mean_absolute, [4.0]);
+}
+
+#[test]
+fn quantiles_have_each_value_once() {
+    let reference = load("explain_reference.json");
+    for case in reference["quantiles"].as_array().unwrap() {
+        let values = all(&case["values"]);
+        let found = quantile_grid(&values, whole(&case["count"]));
+        close("quantiles", &found, &all(&case["quantiles"]), 1e-15);
+        assert!(found.windows(2).all(|pair| pair[0] < pair[1]));
+    }
+    // 17 of 91 rows share the value 63, from where the quantile of 0.7 falls: its place worked out
+    // in rounded numbers, 1 + 90 * 0.7, is just before it, and gives an edge and an empty bin more.
+    assert!((1.0f64 + 90.0 * 0.7).floor() == 63.0);
+    let tied = all(&reference["quantiles"][5]["values"]);
+    let edges = quantile_grid(&tied, 11);
+    let places = bins(&tied, &edges);
+    assert!((0..edges.len() - 1).all(|bin| places.contains(&bin)));
+}
+
+#[test]
+fn bins_hold_their_left_edge_and_the_last_one_both() {
+    let edges = [0.0, 1.0, 2.0, 4.0];
+    let values = [0.0, 0.999, 1.0, 2.0, 3.5, 4.0];
+    assert_eq!(bins(&values, &edges), [0, 0, 1, 2, 2, 2]);
+    assert_eq!(bins(&[5.0, 5.0], &[4.0, 6.0]), [0, 0]);
+}
+
+/// The effects, NaN as None.
+fn numbers(values: &[f64]) -> Vec<Option<f64>> {
+    let number = |v: &f64| if v.is_nan() { None } else { Some(*v) };
+    values.iter().map(number).collect()
+}
+
+#[test]
+fn local_effects_of_a_function_of_one_variable_are_that_function() {
+    // At the middle of a bin the mean of its values at both edges, less the mean over the rows.
+    let edges = [0.0, 0.5, 2.0, 2.5, 7.0];
+    let values = [0.1, 0.2, 0.4, 0.5, 1.9, 2.0, 2.1, 2.6, 6.0, 7.0];
+    let places = bins(&values, &edges);
+    let at = |shift: usize| -> Vec<f64> { places.iter().map(|b| edges[b + shift].exp()).collect() };
+    let found = local_effects(&edges, &places, &at(0), &at(1)).unwrap();
+    assert_eq!(found.counts, [3, 2, 2, 3]);
+    assert_eq!(found.segments, [1; 4]);
+    let middles: Vec<f64> = edges
+        .windows(2)
+        .map(|e| (e[0].exp() + e[1].exp()) / 2.0)
+        .collect();
+    let mean = places.iter().map(|b| middles[*b]).sum::<f64>() / 10.0;
+    let wanted: Vec<f64> = middles.iter().map(|m| m - mean).collect();
+    close("exp", &found.effects, &wanted, 1e-12 * 7f64.exp());
+}
+
+#[test]
+fn empty_bins_part_the_curve() {
+    // f = 2 x.
+    let edges = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0];
+    let places = bins(&[0.5, 3.5, 4.5, 4.6], &edges);
+    let at =
+        |shift: usize| -> Vec<f64> { places.iter().map(|b| 2.0 * (b + shift) as f64).collect() };
+    let found = local_effects(&edges, &places, &at(0), &at(1)).unwrap();
+    assert_eq!(found.counts, [1, 0, 0, 1, 2]);
+    assert_eq!(found.segments, [1, 0, 0, 2, 2]);
+    assert_eq!(found.centers, [0.5, 1.5, 2.5, 3.5, 4.5]);
+    let change = [Some(2.0), None, None, Some(2.0), Some(2.0)];
+    assert_eq!(numbers(&found.differences), change);
+    let effects = numbers(&found.effects);
+    assert_eq!(effects[..3], [Some(0.0), None, None]);
+    let last: Vec<f64> = effects[3..].iter().map(|v| v.unwrap()).collect();
+    close("after the gap", &last, &[-4.0 / 3.0, 2.0 / 3.0], 1e-15);
+}
+
+#[test]
+fn local_effects_that_are_too_large_or_do_not_fit_are_refused() {
+    let id = |lower: &[f64], upper: &[f64]| {
+        let edges = [0.0, 1.0, 2.0, 3.0];
+        let result = local_effects(&edges, &[0, 1, 2], lower, upper);
+        result.err().unwrap().id
+    };
+    let numerics = "patworks:explain:Numerics";
+    assert_eq!(id(&[-1e308; 3], &[1e308; 3]), numerics); // one difference
+    assert_eq!(id(&[0.0; 3], &[1e308; 3]), numerics); // their sum
+    assert_eq!(id(&[0.0; 2], &[1.0; 3]), "patworks:arguments:Size");
 }

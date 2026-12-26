@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Independent reference for permutationImportance and permutationShapley.
+"""Independent reference for the four functions that explain a model.
 
     python3 -I tools/make_explain_reference.py      (a few seconds)
 
@@ -23,7 +23,20 @@ functions fix; nothing here shares code with the port.
               bands of two spectra, where all 32 coalitions can be predicted:
               the Shapley values by their definition, a weighted sum over the
               coalitions, without any order drawn.
+  quantiles   type 7 of Hyndman and Fan in fractions, without rounding; also
+              for values that many rows share.
+  dependence  the same model. Every one of the 20 test spectra predicted with
+              one wavelength at each value of a grid (Friedman 2001; Goldstein
+              et al. 2015), spectrum by spectrum.
+  effects     the same model and the 40 calibration spectra. Apley and Zhu
+              (2020), section 3: within a bin the mean change of the
+              prediction between its edges, for the spectra in it, one at a
+              time; the sums of these at the edges, at the middle of a bin
+              their mean, minus the mean over the spectra. With own edges
+              that leave bins empty each run of bins has a mean of its own,
+              as PATworks has it (the paper has no empty bins).
 """
+import fractions
 import itertools
 import json
 import math
@@ -160,11 +173,66 @@ def exact(queries, background, count):
     return {"queries": queries, "background": background, "groups": groups, "rows": rows}
 
 
+def quantiles(values, count):
+    """`count` quantiles from the least to the greatest, every value once, exact until the last rounding."""
+    exact, found = [fractions.Fraction(v) for v in sorted(values)], []
+    for k in range(count):
+        place = fractions.Fraction(k * (len(exact) - 1), count - 1)
+        at = math.floor(place)
+        value = exact[at] if place == at else exact[at] + (place - at) * (exact[at + 1] - exact[at])
+        found.append(float(value))
+    return sorted(set(found))
+
+
+def with_value(row, column, value):
+    X = row.copy()
+    X[column] = value
+    return predict(X[None, :])[0]
+
+
+def dependence(name, column, grid=None, points=15):
+    grid = quantiles(TEST[:, column], points) if grid is None else grid
+    ice = np.array([[with_value(row, column, value) for value in grid] for row in TEST])
+    return {"name": name, "feature": column, "numGridPoints": points, "grid": grid, "ice": ice.tolist(), "partialDependence": ice.mean(axis=0).tolist()}
+
+
+def effects(name, column, count=10, edges=None):
+    own, values = edges is not None, CAL[:, column]
+    edges = edges if own else quantiles(values, count + 1)
+    k = len(edges) - 1
+    inside = [(values >= edges[b]) & ((values < edges[b + 1]) if b < k - 1 else (values <= edges[b + 1])) for b in range(k)]
+    counts = [int(rows.sum()) for rows in inside]
+    assert sum(counts) == len(CAL)
+    change = [np.mean([with_value(row, column, edges[b + 1]) - with_value(row, column, edges[b]) for row in CAL[inside[b]]]) if counts[b] else None for b in range(k)]
+    middle, segment, run, height = [None] * k, [0] * k, 0, 0.0
+    for b in range(k):
+        if not counts[b]:
+            continue
+        if b == 0 or not counts[b - 1]:
+            run, height = run + 1, 0.0
+        segment[b], middle[b] = run, (height + height + change[b]) / 2
+        height += change[b]
+    for r in range(1, run + 1):
+        members = [b for b in range(k) if segment[b] == r]
+        mean = np.average([middle[b] for b in members], weights=[counts[b] for b in members])
+        for b in members:
+            middle[b] -= mean
+    return {"name": name, "feature": column, "numBins": count, "ownEdges": own, "edges": edges, "binCenters": [(a + b) / 2 for a, b in zip(edges, edges[1:])], "binCounts": counts, "localDifferences": change, "effects": middle, "segment": segment}
+
+
 def main() -> None:
     weights = [float(1 + k % 3) for k in range(len(TEST))]
     blocks = [[3, 1, 2][k % 3] for k in range(len(TEST))]
     many, _ = shapley("20 bands of 20 spectra", 20, 40, 20, 8, 2300)
     few, means = shapley("5 bands of 2 spectra", 2, 10, 5, 6, 11)
+    strongest = int(np.argmax(CAL.std(axis=0)))
+    low, high = CAL[:, 400].min(), CAL[:, 400].max()
+    gaps = sorted(CAL[:, 400])
+    # Two edges in the widest gap between two spectra: an empty bin between them.
+    wide = max(range(len(gaps) - 1), key=lambda i: gaps[i + 1] - gaps[i])
+    a, b = gaps[wide], gaps[wide + 1]
+    own = [float(v) for v in [low - 0.1, (low + a) / 2, a + (b - a) / 3, b - (b - a) / 3, (b + high) / 2, high + 0.05]]
+    tied = [float(min(k, 63) if k < 80 else k) for k in range(91)]
     out = {
         "note": "Made by tools/make_explain_reference.py (NumPy). Rows, columns and groups count from 0; a band is [first, one past the last].",
         "orders": {
@@ -178,6 +246,9 @@ def main() -> None:
         ],
         "shapley": [many, {**few, "means": means.tolist()}],
         "exact": exact(2, 10, 5),
+        "quantiles": [{"values": v, "count": c, "quantiles": quantiles(v, c)} for v, c in [([3.0, 1.0, 2.0, 10.0], 4), ([3.0, 1.0, 2.0, 10.0], 8), ([0.0, 0.0, 0.0, 1.0, 1.0, 2.0, 2.0, 2.0], 8), ([7.0] * 6, 15), ([-0.5], 5), (tied, 11), (CAL[:, strongest].tolist(), 15)]],
+        "dependence": [dependence("the wavelength that varies most, 15 quantiles", strongest), dependence("own values, some beyond the data", 700, grid=[-0.5, 0.0, 0.25, 1.5], points=4)],
+        "effects": [effects("the wavelength that varies most, 10 bins", strongest), effects("40 bins, one spectrum in most", 600, count=40), effects("own edges with an empty bin", 400, edges=own)],
     }
     target = ROOT / "crates/patworks-core/tests/fixtures/explain_reference.json"
     target.write_text(json.dumps(out) + "\n")

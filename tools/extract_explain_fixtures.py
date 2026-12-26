@@ -171,6 +171,35 @@ def shapley(root):
     ]
 
 
+def dependence(root):
+    """partialDependence: each case a model, spectra and options (the feature counted from 0 here), and the grid and the curves, or an error."""
+    test = Source(root, "ExplainEffectsTest.m")
+    determinism = Source(root, "ExplainDeterminismTest.m")
+    classification = Source(root, "ExplainClassificationTest.m")
+    permutation = Source(root, "ExplainPermutationTest.m")
+    X, grid = np.array([[1, 2], [3, 4], [5, 6]]), np.array([0, 2, 7])
+    steps = np.linspace(0, 5, 5)
+    total = {"coef": [[1], [1]], "offset": 0}
+    return [
+        {"name": "a linear model: a line for every spectrum and their mean", "source": test.pin("linearPartialDependenceAndICEHaveKnownValues", "X=[1 2;3 4;5 6]; grid=[0;2;7];", "@(X) 2*X(:,1)+3*X(:,2), ...", "X,Feature=1,Grid=grid);", "testCase.verifyEqual(result.ICE,2*grid.'+3*X(:,2),AbsTol=1e-12);", "testCase.verifyEqual(result.PartialDependence,2*grid+3*mean(X(:,2)),AbsTol=1e-12);", "testCase.verifyEqual(result.Work.PredictionRows,9);"),
+         "model": {"coef": [[2], [3]], "offset": 0}, "as": "function", "X": X.tolist(), "options": {"feature": 0, "grid": grid.tolist()}, "grid": grid.tolist(), "ice": (2 * grid + 3 * X[:, 1:]).tolist(), "partialDependence": (2 * grid + 3 * X[:, 1].mean()).tolist(), "predictionRows": 9, "tol": 1e-12},
+        {"name": "the raw values change before the first step of the pipeline", "source": test.pin("partialDependenceChangesRawCoordinatesThroughThePipeline", "X=[(1:20).',sin((1:20).')]; y=2*X(:,1)-X(:,2);", "patworks.regression.PLS(NumComponents=2,Scale=false)});", "Feature=1,Grid=[1;10]);", "altered=X; altered(:,1)=10;", "testCase.verifyEqual(result.ICE(:,2),fitted.predict(altered),AbsTol=1e-12);"),
+         "as": "scaled pls", "X": [[k, float(np.sin(k))] for k in range(1, 21)], "y": [2 * k - float(np.sin(k)) for k in range(1, 21)], "options": {"feature": 0, "grid": [1, 10]}, "tol": 1e-12},
+        {"name": "a variable with one value: a grid of one", "source": test.pin("constantFeatureUsesOneGridAndZeroALE", "X=[ones(6,1)*7,(1:6).'];", "patworks.explain.partialDependence(@(X) sum(X,2),X,Feature=1);", "testCase.verifyEqual(pdp.Grid,7);"),
+         "model": total, "as": "function", "X": [[7, k] for k in range(1, 7)], "options": {"feature": 0}, "grid": [7]},
+        {"name": "a variable of a group", "source": test.pin("groupedCoordinatesRequireAnExplicitJointEffectDesign", "X=ones(5,3);", "@(X) sum(X,2),X,Feature=1,VariableGroups={[1 2],3}), ...", "'patworks:explain:GroupedFeature'"),
+         "model": {"coef": [[1], [1], [1]], "offset": 0}, "as": "function", "X": [[1, 1, 1]] * 5, "options": {"feature": 0, "variableGroups": [[0, 1], [2]]}, "error": "patworks:explain:GroupedFeature"},
+        {"name": "more predictions than allowed: refused before the first", "source": test.pin("effectsHonorBudgetsBeforeCallbackAndPreserveRandomness", "@forbidden,ones(5,2),Grid=[1;2;3],MaxEvaluations=14), ...", "'patworks:explain:Budget'"),
+         "model": total, "as": "function", "X": [[1, 1]] * 5, "options": {"grid": [1, 2, 3], "maxEvaluations": 14}, "error": "patworks:explain:Budget", "calls": 0},
+        {"name": "the quantiles of 0 to 5, and as many predictions as allowed", "source": determinism.pin("integerGridCountsKeepExactLinearPartialDependence", "patworks.explain.partialDependence(@(X) 2*X, ...", "(0:5).',NumGridPoints=uint8(5),MaxEvaluations=uint8(30));", "testCase.verifyEqual(result.Grid,linspace(0,5,5).',AbsTol=1e-12);", "testCase.verifyEqual(result.PartialDependence,2*result.Grid,AbsTol=1e-12);", "testCase.verifyEqual(result.Work.PredictionRows,30);"),
+         "model": {"coef": [[2]], "offset": 0}, "as": "function", "X": [[k] for k in range(6)], "options": {"numGridPoints": 5, "maxEvaluations": 30}, "grid": steps.tolist(), "partialDependence": (2 * steps).tolist(), "predictionRows": 30, "tol": 1e-12},
+        {"name": "labels have no curve", "source": classification.pin("continuousEffectsRejectLabelsBeforeArithmetic", 'Classes=["low";"high"]);', "patworks.explain.partialDependence(gateway,[-1;1]), ...", "'patworks:explain:ContinuousRequired'"),
+         "model": {"coef": [[-1, 1]], "offset": 0, "classes": ["low", "high"]}, "gateway": {"predictionType": "labels"}, "X": [[-1], [1]], "error": "patworks:explain:ContinuousRequired"},
+        {"name": "a variable that is not there", "source": permutation.pin("malformedGroupsNamesAndFeaturesAreRejected", "patworks.explain.partialDependence(f,X,Feature=4), ...", "'patworks:explain:Feature'"),
+         "model": {"coef": [[1], [0], [0]], "offset": 0}, "as": "function", "X": [[1, 1, 1]] * 4, "options": {"feature": 3}, "error": "patworks:explain:Feature"},
+    ]
+
+
 def main() -> None:
     root = pathlib.Path(sys.argv[1])
     commit = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
@@ -181,6 +210,7 @@ def main() -> None:
         "gateway": gateway(root),
         "importance": importance(root),
         "shapley": shapley(root),
+        "dependence": dependence(root),
     }
     target = pathlib.Path(__file__).resolve().parents[1] / "crates/patworks-core/tests/fixtures/explain_patworks.json"
     target.write_text(json.dumps(out, indent=1) + "\n")

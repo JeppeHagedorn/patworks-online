@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Explaining a fitted model (pw.predictionGateway(), pw.permutationImportance(),
-// pw.permutationShapley(); web/explain.js) through the public API.
+// pw.permutationShapley(), pw.partialDependence(); web/explain.js) through the
+// public API.
 //
 //   node tools/check_explain.mjs
 //
@@ -10,13 +11,12 @@
 // centroids that independent NumPy calculations gave for the same models
 // (classifiers_reference.json, plsda_reference.json; the limits are those of
 // check_classifiers.mjs and check_plsda.mjs for the same numbers).
-// Both permutation functions with SNV and PLS on beer against an independent
-// NumPy calculation that draws the same orders, and the Shapley values also
+// The others with SNV and PLS on beer against an independent NumPy
+// calculation, which draws the same orders, and the Shapley values also
 // against their definition (explain_reference.json,
-// tools/make_explain_reference.py), and with PLS alone against its
-// coefficients. Then what a caller sees: every kind of
-// fitted model is taken, and what cannot be explained is refused with what to
-// do.
+// tools/make_explain_reference.py); and with PLS alone against its
+// coefficients. Then what a caller sees: every kind of fitted model is taken,
+// and what cannot be explained is refused with what to do.
 
 import { readFileSync } from "node:fs";
 import { familyChecks, loadEngine } from "./family_checks.mjs";
@@ -448,5 +448,124 @@ console.log("\npermutationShapley: what a caller sees\n");
   await refused("a model that reads the batch of a sample, which a mixture does not have", {}, ["UNSUPPORTED_MODEL", "GroupCenter", "(dataset) => fitted.predict(...)"], { model: centred });
 }
 await called("permutationShapley()", (d) => pw.permutationShapley(fitted, d, upTo(cal, 4), { variableGroups: [{ start: 400, end: 1200 }, { start: 1202, end: 2250 }], numPermutations: 3 }), { data: upTo(test, 2) });
+
+// --------------------------------------------------------- partialDependence
+
+console.log("\npartialDependence: PATworks' own tests\n");
+/** The lists of a result one after another. */
+const flatOf = (rows) => rows.flatMap((row) => Array.from(row));
+/** A case that must be refused: with its error, and before the model is asked where the case says so. */
+async function refusedCase(c, run, calls) {
+  const error = await run().then(() => null, (e) => e);
+  check(`${c.name}: refused, ${c.error}`, error?.details?.id === c.error && (c.calls === undefined || calls() === c.calls), `${error?.details?.id}, ${calls()} calls: ${error?.message}`);
+}
+/** The largest gap between the fields of a result and those of a case, empty bins (NaN and null) as one number. */
+const gapOf = (found, c, fields) => Math.max(...fields.filter((field) => c[field] !== undefined).map((field) => apart(...[found[field], c[field]].map((v) => (v[0]?.length === undefined ? Array.from(v) : flatOf(v)).map((x) => (Number.isNaN(x) || x === null ? 1e300 : x))))));
+for (const c of upstream.dependence) {
+  if (c.as === "scaled pls") {
+    const data = datasetOf(c.X, c.y);
+    const whole = await pw.pipeline(pw.standardScale(), pw.pls({ components: 2, scale: false })).fit(data);
+    const { ice } = await pw.partialDependence(whole, data, c.options);
+    const altered = await Promise.all(c.options.grid.map(async (value) => (await whole.predict(datasetOf(c.X.map((row) => [value, row[1]])))).values));
+    within(c.name, Math.max(...altered.map((values, k) => apart(ice.map((row) => row[k]), values))), c.tol);
+    continue;
+  }
+  let calls = 0;
+  const inner = made(c);
+  const model = c.as === "function" ? (d) => (calls++, inner(d)) : inner;
+  const run = async () => pw.partialDependence(c.gateway ? await pw.predictionGateway(model, c.gateway) : model, datasetOf(c.X), c.options);
+  if (c.error) {
+    await refusedCase(c, run, () => calls);
+    continue;
+  }
+  const found = await run();
+  within(c.name, gapOf(found, c, ["grid", "ice", "partialDependence"]), c.tol ?? 0);
+  if (c.predictionRows) check(`${c.name}: ${c.predictionRows} predictions`, found.work.predictionRows === c.predictionRows);
+}
+
+console.log("\npartialDependence: SNV and PLS on beer, against an independent calculation\n");
+for (const c of reference.dependence) {
+  const own = c.grid.length !== c.numGridPoints || c.numGridPoints === 4;
+  const found = await pw.partialDependence(fitted, test, { feature: c.feature, ...(own ? { grid: c.grid } : { numGridPoints: c.numGridPoints }) });
+  within(`${c.name}: the grid`, gapOf(found, c, ["grid"]), 1e-15);
+  within(`${c.name}: every curve and their mean`, gapOf(found, c, ["ice", "partialDependence"]), 1e-10);
+}
+const plain = await pw.pipeline(pw.pls({ components: 4 })).fit(cal);
+{
+  // PLS alone is linear: every curve is a straight line with the coefficient as its slope, through the prediction of the spectrum itself.
+  const own = (await plain.predict(test)).values;
+  let worst = 0;
+  for (const feature of [35, 400, 925]) {
+    const { grid, ice, partialDependence } = await pw.partialDependence(plain, test, { feature, grid: [-1, 0, 0.5, 2] });
+    const line = (from, base) => Array.from(grid, (value) => base + (value - from) * plain.coef[feature]);
+    ice.forEach((curve, i) => (worst = Math.max(worst, apart(curve, line(test.X[i * test.cols + feature], own[i])))));
+    const middle = test.ids.reduce((sum, _id, i) => sum + test.X[i * test.cols + feature], 0) / test.rows;
+    worst = Math.max(worst, apart(partialDependence, line(middle, own.reduce((a, b) => a + b, 0) / test.rows)));
+  }
+  within("PLS without a step before it: lines with the slope of the coefficient", worst, 1e-9);
+}
+
+console.log("\npartialDependence: what a caller sees\n");
+/** Beer in four batches, with a column about the samples. */
+const inBatches = new pw.Dataset({ ...cal, groups: cal.ids.map((_, i) => `batch ${i % 4}`), groupName: "batch", samples: [{ name: "temperature", values: cal.ids.map((_, i) => 20 + (i % 5)), unit: "°C" }] });
+const centred = await pw.pipeline(pw.groupCenterStep(), pw.pls({ components: 2 })).fit(inBatches);
+/** What both effects refuse, by a function that calls one of them and the option that holds its values. */
+async function refusedEffects(call, count, list) {
+  const refused = async (what, options, words, { model = fitted, data = test } = {}) => {
+    const text = await refusal(() => call(model, data, options));
+    check(`refused: ${what}`, words.every((word) => text.includes(word)), text);
+  };
+  for (const feature of [926, -1, 1.5, "35", [35], null]) await refused(`feature ${JSON.stringify(feature)}`, { feature }, ["INVALID_OPTION patworks:explain:Feature", "from 0 to 925", "dataset.axis.indexOf(1326)"]);
+  await refused("a variable of a band, with the band and what to do", { feature: 401, variableGroups: [[0, 1], { start: 1200, end: 1300 }] }, ["patworks:explain:GroupedFeature", "Column 401 (1202)", "group 2", "51 variables", "permutationImportance()"]);
+  await refused("groups that overlap", { feature: 9, variableGroups: [[0, 1], [1]] }, ["patworks:explain:Groups", "in group 1 too"]);
+  await refused(`${count} above 128`, { [count]: 129 }, ["TOO_LARGE patworks:explain:Limits", `${count} can be at most 128`]);
+  for (const v of [0, 2.5, "3"]) await refused(`${count} ${JSON.stringify(v)}`, { [count]: v }, ["INVALID_OPTION", count]);
+  for (const [values, word] of [[[0, 2, 1], "number 3 is 1, after 2"], [[0, 0, 9], "number 2 is 0, after 0"], [[0, NaN], "number 2 is NaN"], [["0", 9], 'number 1 is "0"'], [7, "got 7"], [Array.from({ length: 130 }, (_, k) => k), "got 130"]]) {
+    await refused(`${list} ${JSON.stringify(values).slice(0, 20)}`, { [list]: values }, ["INVALID_OPTION patworks:explain:Grid", list, word]);
+  }
+  await refused("labels, and what to do", { feature: 0 }, ["patworks:explain:ContinuousRequired", "no curve", "classLabel"], { model: await pw.predictionGateway((d) => d.ids, { predictionType: "labels" }) });
+  await refused("a budget that is no whole number", { maxEvaluations: 0.5 }, ["INVALID_OPTION patworks:explain:Budget"]);
+  await refused("other wavelengths than those of the model", {}, ["AXIS_MISMATCH patworks:explain:FeatureWidth"], { data: test.window(400, 1000) });
+  await refused("a gap in a spectrum", {}, ["NON_FINITE", test.ids[0]], { data: new pw.Dataset({ ...test, X: test.X.map((v, k) => (k === 7 ? NaN : v)) }) });
+  await refused("no spectra", {}, ["EMPTY"], { data: test.take([]) });
+  await refused("no dataset", {}, ["INVALID_OPTION", "dataset"], { data: test.X });
+  await refused("a prediction that is no number, by the name of the spectrum", {}, ["NON_FINITE patworks:explain:Prediction", test.ids[4]], { model: (d) => d.ids.map((id) => (id === test.ids[4] ? NaN : 1)) });
+  await refused("an onProgress that is no function", { onProgress: true }, ["INVALID_OPTION", "onProgress"]);
+  await refused("a seed, as nothing is drawn", { seed: 1 }, ["INVALID_OPTION", "seed"]);
+}
+/** What holds for the results of both effects. */
+async function effectHolds(call, options, reports) {
+  const events = [];
+  const found = await call(fitted, test, { ...options, onProgress: (event) => events.push(event) });
+  check("a report per call of the model, with what is done and what there is", JSON.stringify(events) === JSON.stringify(reports), JSON.stringify(events));
+  check("the variable, its place and the ids for a plot", found.feature === 35 && found.axisValue === beer.axis[35] && found.axisUnit === "nm" && found.axisName === beer.axisName && alike(found.ids, test.ids) && found.responseName === beer.responseName && found.responseUnit === beer.responseUnit);
+  check("a result is plain data", JSON.stringify(structuredClone(found)) === JSON.stringify(found));
+  check("a gateway gives what its model gives", JSON.stringify(await call(await pw.predictionGateway(fitted), test, options)) === JSON.stringify(found));
+  const stopped = await call(fitted, test, { ...options, onProgress: async () => { throw new Error("enough"); } }).catch((e) => e.message);
+  check("an error in an onProgress that waits ends the run", stopped === "enough", stopped);
+  let seen = null;
+  await call((d) => ((seen = d), d.ids.map(() => 1)), new pw.Dataset({ ...inBatches, classes: inBatches.groups, className: "batch" }), options);
+  check("a function sees no reference values and no classes, but the batch and the columns of each sample", seen.classes === null && seen.y.every(Number.isNaN) && alike(seen.groups, inBatches.groups) && alike(seen.column("temperature").values, inBatches.column("temperature").values) && alike(seen.ids, cal.ids));
+  return found;
+}
+{
+  const call = pw.partialDependence;
+  const found = await effectHolds(call, { feature: 35, numGridPoints: 4 }, [1, 2, 3, 4].map((done) => ({ stage: "grid", done, total: 4 })));
+  check("the work: a call per value, a prediction per spectrum in it", found.work.predictionRows === 80 && found.work.predictionCalls === 4 && found.work.fits === 0 && found.referenceCount === 20, JSON.stringify(found.work));
+  const ownBatch = await call(centred, inBatches, { feature: 35, grid: [0.5] });
+  const byHand = new pw.Dataset({ ...inBatches, X: inBatches.X.map((v, k) => (k % cal.cols === 35 ? 0.5 : v)) });
+  check("a model that reads the batch of a sample: with its own batch", alike(ownBatch.ice.map((row) => row[0]), (await centred.predict(byHand)).values));
+  const classed = inClasses([10, 12.5]);
+  const classifier = await pw.pipeline(pw.snv(), pw.plsda({ components: 2 })).fit(classed);
+  const score = await call(classifier, classed, { classLabel: "alpha", feature: 3, grid: [classed.X[3]] });
+  const own = await (await pw.predictionGateway(classifier, { classLabel: "alpha" })).predict(classed);
+  check("the score of a class; a spectrum that has the value keeps its score", score.ice[0][0] === own.values[0] && score.provenance.classLabel === "alpha" && score.responseName === null);
+  const same = await Promise.all([[[35], [1, 2]], [[1, 2]], []].map((variableGroups) => call(fitted, test, { feature: 35, numGridPoints: 4, variableGroups })));
+  check("a variable in a group of its own, or in none", same.every((other) => JSON.stringify(other) === JSON.stringify(found)));
+  await refusedEffects(call, "numGridPoints", "grid");
+  const text = await refusal(() => call(fitted, test, { maxEvaluations: 299 }));
+  check("refused: more predictions than allowed, and how they come about", ["TOO_LARGE patworks:explain:Budget", "300 predictions", "20 spectra with 15 values", "allows 299", "numGridPoints"].every((word) => text.includes(word)), text);
+}
+await called("partialDependence()", (d) => pw.partialDependence(fitted, d, { feature: 35, grid: [0.4, 0.6] }), { data: test });
 
 finish("Checks of the explanations passed.");

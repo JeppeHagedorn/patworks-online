@@ -1,8 +1,8 @@
 // Explaining a fitted model (PATworks' patworks.explain): what one output of it,
 // a response or the score of one class, does with the spectra. patworks.js
 // loads this file with the first call; the engine (explain.rs, in the module of
-// the later families) draws the orders and sums up. No DOM, and nothing is
-// fitted here.
+// the later families) draws the orders, sets the grids and sums up. No DOM, and
+// nothing is fitted here.
 //
 // Every prediction goes through predicted(), the one place that reads what a
 // model or a function of the caller's gives.
@@ -158,12 +158,17 @@ export function functions({ Dataset, PatworksError, checkDataset, declared, engi
       return { ids: dataset.ids.slice(), [this.outputKind === "class-label" ? "labels" : "values"]: output };
     }
 
-    /** As predict(), of a dataset that nobody changes, and the bare list. */
-    async predicted(dataset) {
-      const { rows } = dataset;
+    /** Refuse data on another axis than that of the model. */
+    checkAxis(dataset) {
       if (this.axis && !sameAxis(this.axis, dataset.axis)) {
         throw fail("AXIS_MISMATCH", "FeatureWidth", `The model was fitted on ${axisWords(this.axis, this.model.axisUnit)}; these data have ${axisWords(dataset.axis, dataset.axisUnit)}.`);
       }
+    }
+
+    /** As predict(), of a dataset that nobody changes, and the bare list. */
+    async predicted(dataset) {
+      const { rows } = dataset;
+      this.checkAxis(dataset);
       const output = await (typeof this.model === "function" ? this.model(dataset) : this.model.predict(dataset));
       if (this.outputKind === "class-label") return labelsOf(output, rows);
       if (this.#score) {
@@ -185,6 +190,11 @@ export function functions({ Dataset, PatworksError, checkDataset, declared, engi
     if (response !== null || classLabel !== null) throw fixed(`leave out ${response === null ? "classLabel" : "response"}, or give the model instead of the gateway.`);
     if (predictionType !== "numeric" && predictionType !== model.predictionType) throw fixed(`predictionType ${shown(predictionType)} needs a gateway made with it.`);
     return model;
+  }
+
+  /** Refuse a gateway of labels: `why` it cannot be explained so. */
+  function requireNumber(gateway, why) {
+    if (gateway.outputKind === "class-label") throw fail("INVALID_OPTION", "ContinuousRequired", `${why}: explain the score of a class (classLabel), or the labels with permutationImportance().`);
   }
 
   /** The columns of `dataset` whose place on the axis is in the range { start, end }, both ends in. */
@@ -305,10 +315,34 @@ export function functions({ Dataset, PatworksError, checkDataset, declared, engi
     return sortedCodes(Array.from(labels)).codes;
   }
 
+  function checkProgress(onProgress) {
+    if (onProgress !== null && typeof onProgress !== "function") throw new PatworksError("INVALID_OPTION", "onProgress must be a function.");
+  }
+
   /** The two options that every drawn explanation has. */
   function checkRun(seed, onProgress) {
     wholeNumber(seed, "seed", 0, 4294967295);
-    if (onProgress !== null && typeof onProgress !== "function") throw new PatworksError("INVALID_OPTION", "onProgress must be a function.");
+    checkProgress(onProgress);
+  }
+
+  /** `spectra` (row-major) on the axis of `like`, with these `ids`, what else is known of the `rows`, and no reference values. */
+  function unlabelled({ name, axis, axisName, axisUnit }, spectra, ids, rows) {
+    return new Dataset({ name, axis, axisName, axisUnit, responseName: "", responseUnit: "", X: spectra, y: new Float64Array(ids.length).fill(NaN), ids, source: null, ...rows });
+  }
+
+  /** `dataset` with other values: its batches and columns stay, and the model does not see what it should say. */
+  function withSpectra(dataset, spectra) {
+    const { ids, roles, sourceRows, groups, groupName, samples, source } = dataset;
+    return unlabelled(dataset, spectra, ids, { roles, sourceRows, groups, groupName, samples, source });
+  }
+
+  /** A result that the engine finds too large for a number, in its words. */
+  function summed(run) {
+    try {
+      return run();
+    } catch (error) {
+      throw new PatworksError("NON_FINITE_OUTPUT", error?.message ?? String(error), { id: "patworks:explain:Numerics" });
+    }
   }
 
   /** The mean of `count` values from `from` on. */
@@ -343,16 +377,14 @@ export function functions({ Dataset, PatworksError, checkDataset, declared, engi
     const metric = scorer(scoring, direction, gateway.outputKind === "class-label", truth, w);
     const orders = listsOf(engine().explainRowOrders(blockCodes(rowBlocks, dataset), numRepeats, seed), rows);
 
-    // (The model does not see what it is scored against.)
-    const withX = (values) => new Dataset({ ...dataset, X: values, y: new Float64Array(rows).fill(NaN), classes: null });
-    const baseline = await metric.score(await predict(withX(X.slice())), "the spectra as they are");
+    const baseline = await metric.score(await predict(withSpectra(dataset, X.slice())), "the spectra as they are");
     const permuted = new Float64Array(total);
     let done = 0;
     for (const [g, group] of groups.entries()) {
       for (const [r, order] of orders.entries()) {
         const changed = X.slice();
         for (let i = 0; i < rows; i++) for (const c of group) changed[i * cols + c] = X[order[i] * cols + c];
-        permuted[done] = await metric.score(await predict(withX(changed)), `the spectra with ${names[g]} shuffled (repeat ${r + 1})`);
+        permuted[done] = await metric.score(await predict(withSpectra(dataset, changed)), `the spectra with ${names[g]} shuffled (repeat ${r + 1})`);
         done++;
         if (onProgress) await onProgress({ stage: "permutations", done, total });
       }
@@ -380,11 +412,8 @@ export function functions({ Dataset, PatworksError, checkDataset, declared, engi
     };
   }
 
-  /** `spectra` (row-major) on the axis of `like`, with these ids and nothing else about the rows. */
-  function bare(like, spectra, ids) {
-    const { name, axis, axisName, axisUnit, responseName, responseUnit } = like;
-    return new Dataset({ name, axis, axisName, axisUnit, responseName, responseUnit, X: spectra, y: new Float64Array(ids.length).fill(NaN), ids, roles: ids.map(() => "explained"), sourceRows: ids.map((_, i) => i), source: null });
-  }
+  /** Spectra of which nothing is known but their ids: a mixture of two belongs to neither. */
+  const bare = (like, spectra, ids) => unlabelled(like, spectra, ids, { roles: ids.map(() => "explained"), sourceRows: ids.map((_, i) => i) });
 
   /** The most rows that one call asks a model for: many coalitions together save calls, and a report comes often enough. */
   const BATCH = 256;
@@ -414,7 +443,7 @@ export function functions({ Dataset, PatworksError, checkDataset, declared, engi
     ].filter(([given, most]) => given > most);
     if (limits.length) throw fail("TOO_LARGE", "Limits", `Too much for one run: ${limits.map(([given, most, what, advice]) => `${given} ${what}, at most ${most} (${advice})`).join("; ")}.`);
     const gateway = gatewayOf(model, options);
-    if (gateway.outputKind === "class-label") throw fail("INVALID_OPTION", "ContinuousRequired", "A label has no parts that add up: explain the score of a class (classLabel), or the labels with permutationImportance().");
+    requireNumber(gateway, "A label has no parts that add up");
     const reads = typeof gateway.model === "function" ? null : stepsOf(gateway.model).find((step) => declared(step).rows?.some(({ at }) => at !== "fit"));
     if (reads) throw new PatworksError("UNSUPPORTED_MODEL", `${reads.op} reads what is known of a sample beside its spectrum, and a mixture of two spectra belongs to neither sample. Give a function that says what it is to be: (dataset) => fitted.predict(...).`);
     const m = background.rows;
@@ -456,12 +485,7 @@ export function functions({ Dataset, PatworksError, checkDataset, declared, engi
       }
     }
 
-    let sums;
-    try {
-      sums = engine().explainShapley(base, prediction, drawn, count, means);
-    } catch (error) {
-      throw new PatworksError("NON_FINITE_OUTPUT", error?.message ?? String(error), { id: "patworks:explain:Numerics" });
-    }
+    const sums = summed(() => engine().explainShapley(base, prediction, drawn, count, means));
     const size = rows * count;
     return {
       method: "empirical-interventional-group-permutation",
@@ -487,7 +511,93 @@ export function functions({ Dataset, PatworksError, checkDataset, declared, engi
     };
   }
 
+  /** The most values of a grid, and the most bins. */
+  const MOST = 128;
+
+  /** The one variable of an effect: { feature, values }, its column and what the spectra have there. One of a group is refused. */
+  function oneVariable(feature, variableGroups, dataset) {
+    const { X, axis, rows, cols } = dataset;
+    if (!Number.isInteger(feature) || feature < 0 || feature >= cols) {
+      throw fail("INVALID_OPTION", "Feature", `feature must be the column of one variable, a whole number from 0 to ${cols - 1}; got ${shown(feature)}. The column of a place on the axis: dataset.axis.indexOf(${axis[cols >> 1]}).`);
+    }
+    if (variableGroups !== null) {
+      const { groups } = columnGroups(variableGroups, null, dataset, false);
+      const at = groups.findIndex((group) => group.length > 1 && group.includes(feature));
+      if (at >= 0) throw fail("INVALID_OPTION", "GroupedFeature", `Column ${feature} (${axis[feature]}) is in group ${at + 1} of variableGroups, ${groups[at].length} variables that belong together, and an effect changes one variable alone. Take a variable of no group, or explain the group with permutationImportance() or permutationShapley().`);
+    }
+    return { feature, values: Float64Array.from({ length: rows }, (_, i) => X[i * cols + feature]) };
+  }
+
+  /** `values` as numbers, each larger than the one before, `least` to `most` of them; refused as `rule` says. */
+  function rising(values, least, most, rule) {
+    const wrong = (found) => fail("INVALID_OPTION", "Grid", `${rule}; ${found}.`);
+    if (!isList(values)) throw wrong(`got ${shown(values)}`);
+    if (values.length < least || values.length > most) throw wrong(`got ${values.length}`);
+    const at = Array.from(values).findIndex((v, k) => !(Number.isFinite(v) && (k === 0 || v > values[k - 1])));
+    if (at >= 0) throw wrong(`number ${at + 1} is ${shown(values[at])}${at ? `, after ${shown(values[at - 1])}` : ""}`);
+    return Float64Array.from(values);
+  }
+
+  /** What the results of both effects say of the variable and the output. */
+  const effectFields = (feature, dataset, gateway, work) => ({
+    axisValue: dataset.axis[feature],
+    axisName: dataset.axisName,
+    axisUnit: dataset.axisUnit,
+    ids: dataset.ids.slice(),
+    responseName: gateway.responseName,
+    responseUnit: gateway.responseUnit,
+    work,
+    provenance: gateway.provenance,
+  });
+
+  /** A copy of the spectra of `dataset` with column `feature` as `value(row)` says. */
+  function changed({ X, rows, cols }, feature, value) {
+    const out = X.slice();
+    for (let i = 0; i < rows; i++) out[i * cols + feature] = value(i);
+    return out;
+  }
+
+  /** The prediction of every spectrum with one variable at each value of a grid: see partialDependence() in patworks.js. */
+  async function partialDependence(model, dataset, options = {}) {
+    const f = "partialDependence()";
+    onlyOptions(f, options, ["feature", "grid", "numGridPoints", "variableGroups", "response", "classLabel", "maxEvaluations", "onProgress"]);
+    checkRows(dataset, `What ${f} is given beside the model`);
+    [dataset, options] = stable([dataset, options]);
+    const { feature = 0, grid: given = null, numGridPoints = 15, variableGroups = null, maxEvaluations = 100000, onProgress = null } = options;
+    wholeAtLeast(f, "numGridPoints", numGridPoints, 2);
+    checkProgress(onProgress);
+    requireFiniteSpectra(dataset, f);
+    const { values } = oneVariable(feature, variableGroups, dataset);
+    let grid;
+    if (given === null || (isList(given) && !given.length)) {
+      if (numGridPoints > MOST) throw fail("TOO_LARGE", "Limits", `numGridPoints can be at most ${MOST}; got ${numGridPoints}.`);
+      grid = engine().explainQuantiles(values, numGridPoints);
+    } else {
+      grid = rising(given, 1, MOST, `grid must be a list of at most ${MOST} numbers, each larger than the one before`);
+    }
+    const gateway = gatewayOf(model, options);
+    requireNumber(gateway, "A label has no curve");
+    const { rows } = dataset;
+    const { predict, work } = evaluator(gateway, maxEvaluations, rows * grid.length, `${rows} spectra with ${grid.length} values of the variable`, "Take fewer numGridPoints or fewer spectra");
+
+    const predicted = new Float64Array(grid.length * rows);
+    for (const [k, value] of grid.entries()) {
+      predicted.set(await predict(withSpectra(dataset, changed(dataset, feature, () => value))), k * rows);
+      if (onProgress) await onProgress({ stage: "grid", done: k + 1, total: grid.length });
+    }
+    return {
+      method: "raw-interventional-pdp-ice",
+      feature,
+      grid,
+      ice: dataset.ids.map((_, i) => Float64Array.from(grid, (_value, k) => predicted[k * rows + i])),
+      partialDependence: Float64Array.from(grid, (_value, k) => mean(predicted, k * rows, rows)),
+      referenceCount: rows,
+      ...effectFields(feature, dataset, gateway, work),
+    };
+  }
+
   return {
+    partialDependence,
     permutationImportance,
     permutationShapley,
     predictionGateway: async (model, options = {}) => new PredictionGateway(model, options),

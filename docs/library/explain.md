@@ -131,3 +131,52 @@ print(`largest part: ${rows[0].band} ${cal.axisUnit}: ${signed(rows[0].part)}`);
 print(`all parts together: ${signed(parts.reduce((sum, v) => sum + v, 0))}, the whole difference`);
 table(rows.map(({ band, part, error }) => ({ band, part: +part.toFixed(3), "standard error": +error.toFixed(3) })));
 ```
+
+## partialDependence
+
+- Title: What one wavelength does to the prediction
+- Stage: model
+- Purpose: Gives one wavelength a series of values in every spectrum and shows how the prediction follows.
+- Use it when: You want to see whether a model answers a variable with a straight line, a bend or a step, as kernelPls() or knnRegression() may. Every spectrum has a curve of its own; where these are not parallel, the answer depends on the rest of the spectrum. It suits a few channels best: a filter instrument, or chosen wavelengths.
+- Not when: You ask which bands matter: permutationImportance and permutationShapley change whole bands. Neighbouring wavelengths rise and fall together, and a spectrum with one of them changed alone is one that nobody measures. A model of hundreds of wavelengths divides its answer over all of them, so the curve of one is often nearly flat, though the band counts. It shows how the model calculates and not what the sample does.
+- Also called: pdp, ice, partial dependence plot, individual conditional expectation, response curve, effect of a variable, what if, sensitivity, is my model linear, explainability, black box
+- Needs: response
+- Model: crossValidate
+- Compare with: permutationImportance, permutationShapley, modelContributions
+- Evidence: explain_patworks.json#dependence; explain_reference.json#dependence
+- Time: 6 s
+
+| Option | What it does | Unit | Default | Start with |
+| --- | --- | --- | --- | --- |
+| feature | The variable, by its place among the columns, counted from 0: cal.axis.indexOf(1400) is that of 1400 nm | | 0 | a wavelength you know |
+| grid | The values it gets, each larger than the one before, at most 128. Left out, they are quantiles of what the spectra have there | units of the spectra | none | leave out |
+| numGridPoints (only with grid: null) | How many quantiles, from the lowest value to the highest; equal ones count once | | 15 | leave out |
+| variableGroups | Bands that belong together, as in permutationImportance: a variable of one of them is then refused | | none | leave out |
+| response | Which response, for a model that predicts several: 0 is the first | | none | leave out |
+| classLabel | The class whose score is explained; a classifier needs it | | none | leave out |
+| maxEvaluations | Most predictions the run may ask for; one that needs more is refused before it starts | | 100000 | leave out |
+
+<!-- expect: most of \d+ places?: \S+ .*, where the values go from \S+ to \S+ -->
+<!-- expect: the mean prediction goes from -?\d+\.\d{3} to -?\d+\.\d{3}, (along a straight line|with a bend) -->
+<!-- expect: between the spectra the change is -?\d+\.\d{3} to -?\d+\.\d{3} -->
+```js
+// At which of 10 wavelengths does the prediction move most, from the lowest to the highest value seen there? And how does it get there?
+const fitted = await template.fit(cal);
+const count = Math.min(10, cal.cols);
+const places = Array.from({ length: count }, (_, k) => Math.floor(((k + 0.5) * cal.cols) / count));
+const found = [];
+for (const feature of places) {
+  const { grid, partialDependence } = await pw.partialDependence(fitted, cal, { feature, numGridPoints: 2 });
+  found.push({ feature, change: Math.abs(partialDependence.at(-1) - partialDependence[0]), from: grid[0], to: grid.at(-1) });
+}
+const { feature, from, to } = found.reduce((a, b) => (b.change > a.change ? b : a));
+const { grid, ice, partialDependence, axisValue } = await pw.partialDependence(fitted, cal, { feature });
+const [first, last] = [partialDependence[0], partialDependence.at(-1)];
+print(`most of ${count} place${count > 1 ? "s" : ""}: ${+axisValue.toFixed(1)} ${cal.axisUnit}, where the values go from ${from.toPrecision(4)} to ${to.toPrecision(4)}`);
+const line = Array.from(grid, (v) => first + ((last - first) * (v - from)) / (to - from || 1));
+const bend = Math.max(...line.map((v, k) => Math.abs(partialDependence[k] - v)));
+print(`the mean prediction goes from ${first.toFixed(3)} to ${last.toFixed(3)}, ${bend > 0.05 * Math.abs(last - first) ? "with a bend" : "along a straight line"}`);
+const changes = ice.map((curve) => curve.at(-1) - curve[0]);
+print(`between the spectra the change is ${Math.min(...changes).toFixed(3)} to ${Math.max(...changes).toFixed(3)}`);
+table(Array.from(grid, (value, k) => ({ value: +value.toPrecision(4), "mean prediction": +partialDependence[k].toFixed(3), lowest: +Math.min(...ice.map((curve) => curve[k])).toFixed(3), highest: +Math.max(...ice.map((curve) => curve[k])).toFixed(3) })));
+```

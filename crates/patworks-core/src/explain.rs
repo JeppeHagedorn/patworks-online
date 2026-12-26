@@ -1,8 +1,9 @@
 //! What an explanation of a fitted model draws and sums up
 //! (`patworks.explain`): the orders of `permutationImportance` and
-//! `permutationShapley`, and their results from the scores and predictions
-//! that the caller asked of the model. A model can be a JavaScript function,
-//! so the predictions themselves are the caller's.
+//! `permutationShapley`, the values that `partialDependence` gives a variable
+//! and the bins of `accumulatedLocalEffects`, and the results from the scores
+//! and predictions that the caller asked of the model. A model can be a
+//! JavaScript function, so the predictions themselves are the caller's.
 //!
 //! The orders come from MATLAB's `RandStream('mt19937ar', 'Seed', s)`, one
 //! stream from the first repeat to the last; how `randperm` draws, and on
@@ -13,6 +14,7 @@ use crate::matrix::Mat;
 use crate::mt19937::Mt19937;
 use crate::permutation::randperm;
 use crate::regressors::linalg::std_vec;
+use crate::sort::order_by_f64_keys;
 
 /// The row orders of `permutationImportance`, one per repeat (0-based): the
 /// row whose values each row gets. Rows change places only within their block,
@@ -150,6 +152,124 @@ pub fn shapley(
         standard_deviation: of_parts(std_vec)?,
         values,
     })
+}
+
+/// `count` (at least 2) quantiles of `values` from the least to the greatest,
+/// at equal steps and each value once: the grid of `partialDependence` and the
+/// edges of `accumulatedLocalEffects`. Between two sorted values the quantile
+/// is on the line through them (type 7 of Hyndman and Fan). Where it falls is
+/// worked out in whole numbers: a rounded place just before a value that
+/// several rows share would put a second edge there, and between the two an
+/// empty bin.
+pub fn quantile_grid(values: &[f64], count: usize) -> Vec<f64> {
+    if values.is_empty() {
+        return Vec::new();
+    }
+    // (The sort that randperm uses too: one copy in the module.)
+    let order = order_by_f64_keys(values);
+    let sorted: Vec<f64> = order.into_iter().map(|k| values[k]).collect();
+    let steps = count.max(2) - 1;
+    let quantile = |k: usize| {
+        let along = k * (sorted.len() - 1);
+        let (at, rest) = (along / steps, along % steps);
+        match rest {
+            0 => sorted[at],
+            _ => sorted[at] + rest as f64 / steps as f64 * (sorted[at + 1] - sorted[at]),
+        }
+    };
+    let mut grid: Vec<f64> = (0..=steps).map(quantile).collect();
+    grid.dedup();
+    grid
+}
+
+/// The bin of each value (0-based), as MATLAB's `discretize`: from its left
+/// edge up to the right one, which only the last bin holds. The edges increase
+/// and cover the values.
+pub fn bins(values: &[f64], edges: &[f64]) -> Vec<usize> {
+    let bin = |v: &f64| edges.partition_point(|edge| edge <= v).max(1) - 1;
+    values
+        .iter()
+        .map(|v| bin(v).min(edges.len().saturating_sub(2)))
+        .collect()
+}
+
+/// The result of `accumulatedLocalEffects`, a number per bin.
+pub struct LocalEffects {
+    pub counts: Vec<usize>,
+    pub centers: Vec<f64>,
+    /// The mean change of the prediction from the left edge to the right one; NaN without rows.
+    pub differences: Vec<f64>,
+    /// At the centre of the bin, with mean 0 over the rows of its segment; NaN without rows.
+    pub effects: Vec<f64>,
+    /// Which run of bins with rows, from 1; 0 for a bin without.
+    pub segments: Vec<usize>,
+}
+
+/// The effects from the predictions of every row with the variable at the left
+/// (`lower`) and at the right (`upper`) edge of its bin. Runs of bins that
+/// empty ones part are centred each by itself.
+pub fn local_effects(
+    edges: &[f64],
+    bins: &[usize],
+    lower: &[f64],
+    upper: &[f64],
+) -> Result<LocalEffects> {
+    let count = edges.len().saturating_sub(1);
+    if lower.len() != bins.len() || upper.len() != bins.len() || bins.iter().any(|b| *b >= count) {
+        return Err(Error::new(
+            "patworks:arguments:Size",
+            format!(
+                "{} and {} predictions do not fit {} rows in {count} bins.",
+                lower.len(),
+                upper.len(),
+                bins.len()
+            ),
+        ));
+    }
+    let mut changes = vec![Vec::new(); count];
+    for (bin, (low, high)) in bins.iter().zip(lower.iter().zip(upper)) {
+        changes[*bin].push(high - low);
+    }
+    let mut found = LocalEffects {
+        counts: changes.iter().map(Vec::len).collect(),
+        centers: edges.windows(2).map(|e| e[0] / 2.0 + e[1] / 2.0).collect(),
+        // (Without rows 0 / 0, which is NaN.)
+        differences: changes.iter().map(|change| mean(change)).collect(),
+        effects: vec![f64::NAN; count],
+        segments: vec![0; count],
+    };
+    let (counts, differences) = (&found.counts, &found.differences);
+    if (0..count).any(|bin| counts[bin] > 0 && !differences[bin].is_finite()) {
+        return Err(overflow("The difference between two predictions"));
+    }
+    let (mut bin, mut segment) = (0, 0);
+    while bin < count {
+        let first = bin;
+        while bin < count && counts[bin] > 0 {
+            bin += 1;
+        }
+        if bin == first {
+            bin += 1;
+            continue;
+        }
+        segment += 1;
+        let mut sum = 0.0;
+        let mut middle = 0.0;
+        let rows = counts[first..bin].iter().sum::<usize>() as f64;
+        for k in first..bin {
+            sum += differences[k];
+            found.effects[k] = sum - 0.5 * differences[k];
+            middle += found.effects[k] * (counts[k] as f64 / rows);
+            found.segments[k] = segment;
+        }
+        for effect in &mut found.effects[first..bin] {
+            *effect -= middle;
+            if !effect.is_finite() {
+                return Err(overflow("The sum of the local effects"));
+            }
+        }
+    }
+    Ok(found)
 }
 
 fn mean(v: &[f64]) -> f64 {

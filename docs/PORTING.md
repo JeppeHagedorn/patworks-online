@@ -14,7 +14,7 @@ What each status means:
 
 A page view reproduces the question a PATworks plot answers, not its options or its look. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser; rows added in wave 10 were not judged (–). No status claims equality with MATLAB, which has not been run.
 
-Summary: 159 ported, 54 partly ported, 0 in progress, 24 planned, 17 waiting for a real need, 21 excluded, 24 page view, 38 page view in part, 43 no page view yet (of 380).
+Summary: 160 ported, 54 partly ported, 0 in progress, 23 planned, 17 waiting for a real need, 21 excluded, 24 page view, 38 page view in part, 43 no page view yet (of 380).
 
 The 380 rows name 405 of the 410 public functions and classes; the other 5 are old names kept for compatibility, noted at the row of the current name.
 
@@ -384,7 +384,7 @@ The 380 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `accumulatedLocalEffects` | planned, wave 12 | – | – | package A10 |
 | `mathworksAvailable` | excluded | – | – | asks whether MATLAB's own explainers are installed |
 | `mathworksExplain` | excluded | – | – | calls MATLAB's own `shapley` and `lime` explainers; `pw.permutationShapley()` is there |
-| `partialDependence` | planned, wave 12 | – | – | package A10 |
+| `partialDependence` | ported | – | – | `pw.partialDependence(model, dataset, { feature, grid, numGridPoints, ... })`: every option but Metadata, and its limit of 128 values; the feature counts from 0; `onProgress`; as in PATworks one variable, never a group |
 | `permutationImportance` | ported | – | – | `pw.permutationImportance(model, dataset, { variableGroups, numRepeats, seed, ... })`: every option but Metadata; columns count from 0, and a group may be a range `{ start, end }` on the axis; the reference values are those of the dataset, or `reference`; `onProgress`; the row orders are MATLAB's documented method on the same stream, compared with published output for up to 10 rows only |
 | `permutationShapley` | ported | – | – | `pw.permutationShapley(model, dataset, background, { variableGroups, numPermutations, seed, ... })`: every option but Metadata, and its limits (32 spectra, 64 of the background, 32 groups, 512 permutations); columns count from 0, and a group may be a range `{ start, end }` on the axis; `onProgress`; many coalitions go to the model in one call, so Work.PredictionCalls is smaller than in PATworks and PredictionRows the same; the group orders are MATLAB's documented method on the same stream, compared with published output for up to 10 groups only |
 | `plotImportance` | no page view yet | – | – | its numbers are there: `pw.permutationImportance()` and `pw.permutationShapley()` |
@@ -436,7 +436,7 @@ The 380 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `cvSchemes` | no page view yet | – | – | the designs themselves: `pw.makeSplits` |
 | `designSpace` | no page view yet | – | – | the numbers: `pw.doe.fitResponseSurface`, `pw.doe.designSpaceMC` |
 | `distances` | page view in part | – | – | T² and Q of every sample as one map (`index.html#chart-outliers`) and as columns with Cook's distance (`index.html#table-diagnostics`); per spectrum in order for a new sequence (`monitor.html#chart-tq`); no bars per calibration sample |
-| `effects` | no page view yet | – | – | its numbers, `partialDependence` and `accumulatedLocalEffects`, come in wave 12 |
+| `effects` | no page view yet | – | – | those of a partial dependence are there: `pw.partialDependence()`; `accumulatedLocalEffects` comes in wave 12 |
 | `embedding` | no page view yet | – | – | its maps, UMAP and TSNE, come in wave 14 |
 | `importance` | page view in part | – | – | VIP of one variable at a time, when you point at `index.html#chart-coef`, and of all in the CSV export; not drawn; no selectivity ratio (`fitted.selectivityRatio()`) |
 | `innerRelation` | no page view yet | – | – | the numbers: `fitted.plsInnerRelations()` |

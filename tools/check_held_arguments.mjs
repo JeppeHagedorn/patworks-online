@@ -159,6 +159,7 @@ await held("PredictionGateway.predict", "predict() of a gateway", () => [study()
 await held("permutationImportance", "permutationImportance()", () => [model, study(), { variableGroups: [[0, 1], { start: study().axis[4], end: study().axis[6] }], variableGroupNames: ["a", "b"], numRepeats: 2, weights: weights(), reference: Float64Array.from(source.y) }], (...args) => pw.permutationImportance(...args));
 const halves = () => [Array.from({ length: Math.floor(study().cols / 2) }, (_, j) => j), Array.from({ length: Math.ceil(study().cols / 2) }, (_, j) => Math.floor(study().cols / 2) + j)];
 await held("permutationShapley", "permutationShapley()", () => [model, study(every(4, 1)), study(), { variableGroups: halves(), numPermutations: 3 }], (...args) => pw.permutationShapley(...args));
+await held("partialDependence", "partialDependence()", () => [model, study(), { feature: 4, grid: Float64Array.of(0.1, 0.2, 0.3), variableGroups: [[0, 1], [4]] }], (...args) => pw.partialDependence(...args));
 for (const [name, more] of [["fitCLS", {}], ["fitPACLS", { numResidualComponents: 1 }]]) {
   const mixture = await pw[name](study(), undefined, more);
   await held("FittedMixtureModel.diagnostics", `diagnostics() of ${mixture.method}`, () => [study()], (...args) => mixture.diagnostics(...args));
@@ -276,6 +277,7 @@ console.log("\nThe first call, which loads the file of the function\n");
   await first("predictionGateway()", async (fresh) => [await fitted(fresh), { response: 0 }], (fresh) => (...args) => fresh.predictionGateway(...args).then(({ provenance }) => provenance));
   await first("permutationImportance()", async (fresh) => [await fitted(fresh), scans(fresh), { variableGroups: [[0, 1], [4]], numRepeats: 2 }], (fresh) => fresh.permutationImportance);
   await first("permutationShapley()", async (fresh) => [await fitted(fresh), scans(fresh).take(every(4, 1)), scans(fresh), { variableGroups: halves(), numPermutations: 2 }], (fresh) => fresh.permutationShapley);
+  await first("partialDependence()", async (fresh) => [await fitted(fresh), scans(fresh), { feature: 4, grid: [0.1, 0.2], variableGroups: [[0, 1], [4]] }], (fresh) => fresh.partialDependence);
   // (change() leaves a Date as it is: the clocks are set on here.)
   const day = (hour) => new Date(Date.UTC(2026, 0, 31, hour));
   const later = (args) => {

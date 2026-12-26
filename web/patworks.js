@@ -21207,9 +21207,8 @@ const explainPart = familyPart("The functions that explain a model", () => impor
  * preprocessing, or a function (dataset) => one number per row, which may wait.
  * `response` (from 0) for a model of several responses; predictionType:
  * "labels" for the predicted classes themselves. Gives { predict(dataset),
- * describe(), scoreDefinition, outputKind, ... }, to pass to
- * permutationImportance() and permutationShapley(); these take the model
- * itself just as well.
+ * describe(), scoreDefinition, outputKind, ... }, to pass to the functions
+ * below; these take the model itself just as well.
  */
 export async function predictionGateway(...args) {
   return viaPart(explainPart, "predictionGateway", args, false);
@@ -21243,6 +21242,19 @@ export async function permutationImportance(...args) {
  */
 export async function permutationShapley(...args) {
   return viaPart(explainPart, "permutationShapley", args, false);
+}
+/**
+ * How the prediction of every spectrum of `dataset` changes with one variable
+ * (patworks.explain.partialDependence, PDP and ICE): partialDependence(model,
+ * dataset, { feature, grid, numGridPoints }) puts each value of the grid in
+ * column `feature` (from 0) of every spectrum. Gives grid, ice (per spectrum,
+ * per value) and partialDependence, their mean. Without a grid: quantiles of
+ * what the spectra have there. variableGroups: a variable of a larger group is
+ * refused. Other options as in permutationImportance(); onProgress({ stage:
+ * "grid", done, total }).
+ */
+export async function partialDependence(...args) {
+  return viaPart(explainPart, "partialDependence", args, false);
 }
 
 // ---- impute

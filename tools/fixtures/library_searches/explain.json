@@ -4,5 +4,7 @@
  "feature importance": ["permutationImportance"],
  "SHAP": ["permutationShapley"],
  "explain prediction": ["permutationShapley"],
+ "partial dependence plot": ["partialDependence"],
+ "response curve": ["partialDependence"],
  "black box": ["permutationImportance", "permutationShapley", "PredictionGateway"]
 }
