@@ -72,7 +72,7 @@ jobs:
           command -v wasm-bindgen >/dev/null || cargo install wasm-bindgen-cli --version "$WASM_BINDGEN_VERSION" --locked
           cp -r web/pkg "$RUNNER_TEMP/committed-pkg"
           ./tools/build.sh
-          for file in patworks_wasm_bg.wasm patworks_wasm.js patworks_extra_bg.wasm patworks_extra.js build.json; do
+          for file in patworks_wasm_bg.wasm patworks_wasm.js patworks_extra_bg.wasm patworks_extra.js patworks_more_bg.wasm patworks_more.js build.json; do
             if ! cmp -s "web/pkg/$file" "$RUNNER_TEMP/committed-pkg/$file"; then
               echo "::warning file=web/pkg/$file::The committed web/pkg/$file differs from this build of the source (Rust $RUST_VERSION, wasm-bindgen $WASM_BINDGEN_VERSION). The tested build is the one deployed; rebuild with tools/build.sh and commit web/pkg."
             fi
@@ -192,6 +192,23 @@ jobs:
       # wave 10: one contract for steps and models
       - name: Every step before every model on every route, against the manual refit and the recorded behaviour
         run: node tools/check_contract.mjs
+      # wave 12: the families of methods in the engine's third module (docs/ADDING_A_FAMILY.md), each under its line
+      - name: What a family registers works on every route, tried with one made for this check
+        run: node tools/check_families.mjs
+      # ---- envelope
+      - name: The predictor envelope against PATworks' tests and a calculation in 40-digit arithmetic
+        run: node tools/check_envelope.mjs
+      # ---- robust
+      # ---- explain
+      # ---- impute
+      # ---- svm
+      # ---- projection
+      # ---- maps
+      # ---- multiway
+      # ---- imaging
+      # ---- trees
+      # ---- regression
+      # ---- plots
       # wave 10: composite steps, and the screen for classes
       - name: PCA, ColumnTransformer, FeatureUnion and band features as steps, against PATworks, NumPy and every fold by hand
         run: node tools/check_compose.mjs

@@ -3819,7 +3819,7 @@ const { readdirSync, statSync } = await import("node:fs");
 const listFiles = (dir, prefix = "") =>
   readdirSync(dir).flatMap((name) => (statSync(join(dir, name)).isDirectory() ? listFiles(join(dir, name), `${prefix}${name}/`) : [`${prefix}${name}`]));
 const swSource = readFileSync(join(web, "sw.js"), "utf8");
-const assets = JSON.parse(swSource.match(/const ASSETS = (\[[\s\S]*?\]);/)[1].replace(/,\s*\]/, "]"));
+const assets = JSON.parse(swSource.match(/const ASSETS = (\[[\s\S]*?\]);/)[1].replace(/^\s*\/\/.*\n/gm, "").replace(/,\s*\]/, "]"));
 const served = listFiles(web).filter((file) => file !== "sw.js").sort();
 check("offline: the service worker lists every file of web/", [...assets.filter((a) => a !== "./")].sort(), served);
 // A page asks only a worker of its own protocol to refresh, so a change to the
@@ -3842,7 +3842,7 @@ check("offline: the service worker lists every file of web/", [...assets.filter(
     [true, true, true, []],
   );
 }
-// A refresh that gets the engine's two modules from different builds (a
+// A refresh that gets the engine's modules from different builds (a
 // deploy in progress, a cache serving files of mixed age) is refused: the
 // files must match pkg/build.json, and no copy is marked complete.
 {
@@ -3893,12 +3893,12 @@ check("offline: the service worker lists every file of web/", [...assets.filter(
   // app.js): without them the page saved in the copy could not start
   // offline, which a real old copy (with its own, older app.js) never meets.
   // Files loaded only on demand (the cards' modules) are listed too, which
-  // changes nothing here. The extras files are left out: they are what this
-  // test is about.
+  // changes nothing here. The files of the modules after the first one are
+  // left out: they are what this test is about.
   const listedIn = (text) => [...text.matchAll(/^ {2}"([^"]+)",$/gm)].map((m) => m[1]);
   const oldText = readFileSync(join(root, "tools/fixtures/sw_before_split.js"), "utf8");
   const addedSince = listedIn(readFileSync(join(web, "sw.js"), "utf8")).filter(
-    (file) => !listedIn(oldText).includes(file) && !["pkg/patworks_extra.js", "pkg/patworks_extra_bg.wasm", "pkg/build.json"].includes(file),
+    (file) => !listedIn(oldText).includes(file) && !/^pkg\/(patworks_(extra|more)|build\.json)/.test(file),
   );
   const oldWorker = oldText.replace('  "app.js",\n', `  "app.js",\n${addedSince.map((file) => `  "${file}",\n`).join("")}`);
   // The server answers for the page's files under /sw-upgrade/ (see swPaths).

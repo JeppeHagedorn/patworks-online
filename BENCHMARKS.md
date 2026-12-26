@@ -261,16 +261,18 @@ downloads the compressed bytes).
   generics (`collect` 37 copies, 16 kB; drop glue 10 kB) are small one by
   one.
 
-### Start module and extras module
+### Start module, extras module and the module of the later families
 
 The page needs only part of the engine at start, so `tools/build.sh` builds
-the bindings crate twice: with the `start` feature (`pkg/patworks_wasm`,
+the bindings crate three times: with the `start` feature (`pkg/patworks_wasm`,
 loaded by `pw.load()`: preprocessing, PLS, PCR, MLR, PCA, cross-validation,
 outliers, VIP/SR, the metrics, and the option checks behind the API's
-synchronous functions) and with `extra` (`pkg/patworks_extra`, compiled on
+synchronous functions), with `extra` (`pkg/patworks_extra`, compiled on
 first use: diagnostics, workflows, PLS-DA, the interval searches and bias
 correction, transfer, the monitoring models, sample selection, regression
-statistics, PLS2, and every later wave's functions). Each module carries
+statistics, PLS2, and the later waves' functions up to wave 11) and with
+`more` (`pkg/patworks_more`, loaded with the first call of a family added from
+wave 12 on). Each module carries
 its own copy of the runtime, the JSON code and the preprocessing the extras
 also need. Measured on 2026-12-17 (commit a705cf9), after the merge of the
 Krylov PCA route:
@@ -295,7 +297,18 @@ scaler sections parse there for `describe()`); the extras 2.4-fold.
 Before that merge, an extras module without the monitoring models measured
 871,622 bytes against 945,458: a third module for monitoring would save its
 users 74 kB but cost another copy of the shared code (about 300 kB), so
-there is one extras module.
+monitoring stayed in the extras module.
+
+On 2026-12-26 (gzip -9), with the module of the families from wave 12 on. It
+holds one family, the predictor envelope, and little shared code, as only what
+its bindings call is linked. The start and extras modules have the code they
+had before it (the extras 8 bytes more, of alignment):
+
+| Module | raw | gzip | bindings (JS) | bindings gzip |
+|---|--:|--:|--:|--:|
+| start | 689,053 | 256,504 | 114,022 | 11,589 |
+| extras | 2,938,871 | 1,023,849 | 606,972 | 52,817 |
+| later families | 105,941 | 42,435 | 12,083 | 2,672 |
 
 First results in fresh Chromium (gzip, 40 ms round trip, no offline copy
 yet; medians of 4 interleaved loads; ms), measured on 2026-12-17 with the

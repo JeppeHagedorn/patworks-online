@@ -5,17 +5,19 @@
 //! copies its inputs into WASM memory and its outputs back out; fitted models
 //! stay in WASM memory behind a handle that JS must `free()`.
 //!
-//! The page loads two modules built from this crate (tools/build.sh): the
+//! The page loads three modules built from this crate (tools/build.sh): the
 //! `start` feature exports what the page and the synchronous parts of the
 //! public API need (preprocessing, PLS, PCR, MLR, PCA, cross-validation,
 //! outliers, VIP and SR, the metrics, the option checks of the monitoring
 //! factories); the `extra` feature exports the rest (diagnostics, workflows,
 //! PLS-DA, the PLS family's searches, transfer, monitoring models, sample
 //! selection, regression statistics, PLS2), loaded on first use. Model
-//! classes the diagnostics extend are in both. The default enables both:
-//! one module with everything, as native tests and tools use it.
+//! classes the diagnostics extend are in both. The `more` feature exports the
+//! families of methods made from wave 12 on (`more/`, one file each), a third
+//! module that loads with the first call of one of them. The default enables
+//! all: one module with everything, as native tests and tools use it.
 #![cfg_attr(
-    not(all(feature = "start", feature = "extra")),
+    not(all(feature = "start", feature = "extra", feature = "more")),
     allow(dead_code, unused_imports)
 )]
 
@@ -23,6 +25,7 @@
 mod adaptation;
 #[cfg(feature = "extra")]
 mod augment;
+#[cfg(any(feature = "start", feature = "extra"))]
 mod classification;
 #[cfg(feature = "extra")]
 mod classifiers;
@@ -45,9 +48,13 @@ mod models;
 // Model-selection completions (wave 8): makeSplits designs.
 #[cfg(feature = "extra")]
 mod modelsel;
+#[cfg(any(feature = "start", feature = "extra"))]
 mod monitoring;
+#[cfg(feature = "more")]
+mod more;
 #[cfg(feature = "extra")]
 mod orthogonal;
+#[cfg(any(feature = "start", feature = "extra"))]
 mod plsfam;
 // Validation group, part 2 (wave 7): assessSpectralPrecision, propagateSpectralUncertainty.
 #[cfg(feature = "extra")]
@@ -67,7 +74,9 @@ mod selection_workflows;
 mod selectors;
 #[cfg(feature = "extra")]
 mod smoothers;
+#[cfg(any(feature = "start", feature = "extra"))]
 mod state;
+#[cfg(any(feature = "start", feature = "extra"))]
 mod transfer;
 #[cfg(feature = "extra")]
 mod uncertainty;
@@ -355,9 +364,11 @@ pub fn regression_statistics(
 }
 
 /// Fitted PCA model. Port of `patworks.decomposition.PCA`.
+#[cfg(any(feature = "start", feature = "extra"))]
 #[wasm_bindgen]
 pub struct PcaModel(core::Pca);
 
+#[cfg(any(feature = "start", feature = "extra"))]
 #[wasm_bindgen]
 impl PcaModel {
     /// Fit `num_components` principal components to the rows of `x`.
@@ -438,9 +449,11 @@ impl PcaModel {
 }
 
 /// Fitted PLS1 model (IKPLS algorithm 1). Port of `patworks.regression.PLS`.
+#[cfg(any(feature = "start", feature = "extra"))]
 #[wasm_bindgen]
 pub struct PlsModel(core::Pls);
 
+#[cfg(any(feature = "start", feature = "extra"))]
 #[wasm_bindgen]
 impl PlsModel {
     /// Fit `num_components` latent variables of `y` on the rows of `x`.
@@ -564,9 +577,11 @@ impl PlsModel {
 }
 
 /// Cross-validation result. Port of the pooled `plsPathSearch` summary.
+#[cfg(any(feature = "start", feature = "extra"))]
 #[wasm_bindgen]
 pub struct CvOutput(core::CvResult);
 
+#[cfg(any(feature = "start", feature = "extra"))]
 #[wasm_bindgen]
 impl CvOutput {
     #[wasm_bindgen(getter, js_name = maxComponents)]
@@ -1105,6 +1120,7 @@ pub fn select_samples(
 /// model, with their limits. Port of `patworks.outliers.HotellingT2`,
 /// `QResiduals` and `DModX` (the model is fitted on the calibration rows,
 /// which are also the detectors' calibration rows).
+#[cfg(any(feature = "start", feature = "extra"))]
 #[wasm_bindgen]
 pub struct OutlierOutput {
     t2: Vec<f64>,
@@ -1116,6 +1132,7 @@ pub struct OutlierOutput {
     limits: Vec<f64>,
 }
 
+#[cfg(any(feature = "start", feature = "extra"))]
 #[wasm_bindgen]
 impl OutlierOutput {
     /// Hotelling T² of the calibration rows.
@@ -1151,6 +1168,7 @@ impl OutlierOutput {
     }
 }
 
+#[cfg(any(feature = "start", feature = "extra"))]
 fn outliers_of(
     model: core::outliers::Latent,
     x: &Mat,
@@ -1199,6 +1217,7 @@ fn outliers_of(
     })
 }
 
+#[cfg(any(feature = "start", feature = "extra"))]
 #[wasm_bindgen]
 impl PlsModel {
     /// Outlier statistics of the calibration rows `x` (those the model was
@@ -1221,6 +1240,7 @@ impl PlsModel {
     }
 }
 
+#[cfg(any(feature = "start", feature = "extra"))]
 #[wasm_bindgen]
 impl PcaModel {
     /// As `PlsModel.outliers`, for the PCA model.
@@ -1244,9 +1264,11 @@ impl PcaModel {
 
 /// Feature scores of a fitted model with the variables kept by a threshold.
 /// Port of `patworks.featureSelection.VIPSelector` and `SRSelector`.
+#[cfg(any(feature = "start", feature = "extra"))]
 #[wasm_bindgen]
 pub struct FeatureScores(core::FeatureSelection);
 
+#[cfg(any(feature = "start", feature = "extra"))]
 #[wasm_bindgen]
 impl FeatureScores {
     /// One score per variable (`FeatureScores`).
@@ -1263,6 +1285,7 @@ impl FeatureScores {
     }
 }
 
+#[cfg(any(feature = "start", feature = "extra"))]
 #[wasm_bindgen]
 impl PlsModel {
     /// Variable importance in projection of every variable, over all fitted
@@ -1296,9 +1319,11 @@ impl PlsModel {
 /// Fitted principal component regression. Port of `patworks.regression.PCR`
 /// (one response); components are nested, so any count up to the fitted one
 /// can be read from one fit.
+#[cfg(any(feature = "start", feature = "extra"))]
 #[wasm_bindgen]
 pub struct PcrModel(core::Pcr);
 
+#[cfg(any(feature = "start", feature = "extra"))]
 #[wasm_bindgen]
 impl PcrModel {
     /// Fit `num_components` principal components of the rows of `x` and
@@ -1440,9 +1465,11 @@ impl PcrModel {
 
 /// Fitted multiple linear regression (least squares, minimum-norm on the
 /// numerical rank). Port of `patworks.regression.MLR` (one response).
+#[cfg(any(feature = "start", feature = "extra"))]
 #[wasm_bindgen]
 pub struct MlrModel(core::Mlr);
 
+#[cfg(any(feature = "start", feature = "extra"))]
 #[wasm_bindgen]
 impl MlrModel {
     pub fn fit(

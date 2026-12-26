@@ -47,7 +47,7 @@
 //
 // Exits non-zero on any failure.
 
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { loadavg } from "node:os";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
@@ -57,7 +57,7 @@ import * as pw from "../web/patworks.js";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const flags = process.argv.slice(2);
 for (const flag of flags) if (!["--write", "--pairs", "--time"].includes(flag)) throw new Error(`Unknown option ${flag} (--write, --pairs, --time).`);
-await pw.load({ module: readFileSync(root + "web/pkg/patworks_wasm_bg.wasm"), extra: readFileSync(root + "web/pkg/patworks_extra_bg.wasm") });
+await pw.load({ module: readFileSync(root + "web/pkg/patworks_wasm_bg.wasm"), extra: readFileSync(root + "web/pkg/patworks_extra_bg.wasm"), more: readFileSync(root + "web/pkg/patworks_more_bg.wasm") });
 await pw.loadExtras();
 
 let failures = 0;
@@ -129,6 +129,8 @@ const MODELS = {
   knnRegression: () => pw.knnRegression({ neighbors: 3 }), cls: () => pw.cls({ algorithm: "ls" }), pacls: () => pw.pacls(),
   "cls(library)": () => pw.cls({ pureSpectra: pure, component: 0, algorithm: "ls" }), "pacls(library)": () => pw.pacls({ pureSpectra: pure, component: 0 }),
   huberPls: () => pw.huberPls({ components: 2 }), kernelPls: () => pw.kernelPls({ components: 2 }), lwpls: () => pw.locallyWeightedPls({ components: 2, numNeighbors: 12 }), lssvm: () => pw.lssvm(), sport: () => pw.sport({ views: [[pw.snv()], []], components: [1, 1] }),
+  // One model of the later families stands for all of them here, as they take the same way (docs/ADDING_A_FAMILY.md); tools/family_checks.mjs tries each of the others.
+  predictorEnvelope: () => pw.predictorEnvelope({ dimension: 2 }),
   ensemble: null, // predictionEnsemble of (the step, pls) and pcr
 };
 const CLASSIFIERS = ["plsda", "plsda(em)", "simca", "knn", "discriminantAnalysis"];
@@ -479,7 +481,7 @@ if (flags.includes("--time")) {
     console.log(`  ${name.padEnd(46)} ${times[4].toFixed(1).padStart(7)} (${times[0].toFixed(1)})`);
   }
   console.log("\nSizes, bytes (gzipped)\n");
-  for (const file of ["pkg/patworks_wasm_bg.wasm", "pkg/patworks_extra_bg.wasm", "patworks.js", "contract.js"]) {
+  for (const file of ["pkg/patworks_wasm_bg.wasm", "pkg/patworks_extra_bg.wasm", "pkg/patworks_more_bg.wasm", "patworks.js", "contract.js"]) {
     const bytes = readFileSync(`${root}web/${file}`);
     console.log(`  ${file.padEnd(46)} ${bytes.length} (${gzipSync(bytes, { level: 9 }).length})${!file.includes("/") ? `, ${bytes.toString().split("\n").length - 1} lines` : ""}`);
   }
@@ -866,7 +868,7 @@ const wrongOnes = (wrong) => `${wrong.length}: ${wrong.slice(0, 30).join("\n    
   // as wasm-bindgen makes (__wrap) and frees them.
   const classes = {};
   const undo = [];
-  for (const file of ["patworks_wasm.js", "patworks_extra.js"]) {
+  for (const file of ["patworks_wasm.js", "patworks_extra.js", "patworks_more.js"]) {
     for (const [name, c] of Object.entries(await import(`../web/pkg/${file}`))) {
       if (typeof c !== "function" || !c.prototype?.free || !c.__wrap) continue;
       const count = (classes[name] ??= { made: 0, freed: 0 });
@@ -931,14 +933,24 @@ const same = (a, b) => JSON.stringify([...a].sort()) === JSON.stringify([...b].s
 
 console.log("\nThe declaration (web/contract.js)\n");
 {
-  const steps = Object.keys(contract.STEPS);
+  // The steps and models of the later families are not the engine's to list; those not tried here are by the check of their family.
+  const familyChecks = readdirSync(root + "tools").filter((name) => /^check_\w+\.mjs$/.test(name)).map((name) => readFileSync(`${root}tools/${name}`, "utf8")).filter((text) => text.includes("family_checks.mjs"));
+  const triedByFamily = (name) => familyChecks.some((text) => text.includes(`"${name}"`));
+  const isLater = (name) => contract.STEPS[name].item === "later";
+  const steps = Object.keys(contract.STEPS).filter((name) => !isLater(name));
   const missing = facts.names.filter((name) => !steps.includes(name)).concat(steps.filter((name) => !facts.names.includes(name)));
   check(`every step of the engine has an entry in STEPS, and no other (${steps.length})`, !missing.length, missing.join(", "));
   const tried = Object.values(STEPS).filter(Boolean).map((make) => contract.canonicalStep(make()).op);
   check("every step is tried here", steps.every((name) => tried.includes(name)), steps.filter((name) => !tried.includes(name)).join(", "));
   const models = Object.values(MODELS).filter(Boolean).map((make) => make().op);
-  check("every model has an entry in MODELS, and every entry is tried here", same(new Set([...models, "PredictionEnsemble"]), Object.keys(contract.MODELS)));
-  check("the models named in messages are those", contract.PIPELINE_MODELS.split(/, | or /).length === new Set(models).size && contract.REGRESSION_MODELS.split(/, | or /).length === Object.values(contract.MODELS).filter((m) => m.kind === "regression").length);
+  const [own, later] = [[], []];
+  for (const [name, m] of Object.entries(contract.MODELS)) (m.module === "more" ? later : own).push(name);
+  check("every model has an entry in MODELS, and every entry is tried here", same(new Set([...models.filter((name) => !later.includes(name)), "PredictionEnsemble"]), own));
+  const apart = [...later.filter((name) => !models.includes(name)), ...Object.keys(contract.STEPS).filter(isLater)].filter((name) => !triedByFamily(name));
+  check(`every model and step of the later families is tried by the check of its family (${later.length} models, ${Object.keys(contract.STEPS).filter(isLater).length} steps)`, !apart.length, `without: ${apart.join(", ")}`);
+  // The messages name the models of before the later families, and for those point to the Library.
+  const [pipelineModels, regressionModels] = [contract.PIPELINE_MODELS, contract.REGRESSION_MODELS].map((text) => text.replace(/ or another (regression )?model of the Library$/, "").split(", "));
+  check("the models named in messages are those", pipelineModels.length === own.length - 1 && regressionModels.length === own.filter((name) => contract.MODELS[name].kind === "regression").length);
   // An exported function that fits steps or templates names its route, or one of these reasons not to.
   const notRoutes = NOT_ROUTES.flatMap(([, names]) => names);
   const fitting = Object.entries(pw).filter(([, f]) => typeof f === "function" && /\bresolvePlan\(|\btemplate\.fit\(|\b(fitPreprocessing|fitChain|engineSteps|crossValidate|gridSearch|asTemplate|checkPreprocessingSteps)\(/.test(String(f))).map(([name]) => name);
@@ -1197,7 +1209,8 @@ console.log("\nThe declaration (web/contract.js)\n");
         const list = / work in (.*)/.exec(message)?.[1];
         for (const [other, m] of list ? regressions : []) {
           const runs = !["build", "fit"].some((at) => contract.planOf({ steps: [STEPS[name](), m] }, at).refusal);
-          if (contract.declared(STEPS[name]()).item === "filter" && runs !== named(list, other)) not(`${other} ${runs ? "takes it, unsaid" : "refuses it"}`);
+          const said = named(list, other) || (m.op in contract.MODELS && contract.MODELS[m.op].module === "more" && /another regression model of the Library/.test(list));
+          if (contract.declared(STEPS[name]()).item === "filter" && runs !== said) not(`${other} ${runs ? "takes it, unsaid" : "refuses it"}`);
         }
       }
     }
@@ -1232,16 +1245,19 @@ console.log("\nThe declaration (web/contract.js)\n");
     features: "the step's output is a table of features, not spectra",
     missing: "the step fills missing values, which the steps around it do not take",
     chain: "the route runs the start module's plain steps, and this one is fitted in the engine's chain",
+    family: "the route hands its steps to the engine in one piece, and a step of a later family is fitted between the engine's",
   };
   const doc = `${root}docs/PORTING.md`;
   const [START, END] = ["<!-- refusals: written by tools/check_contract.mjs --write -->", "<!-- end of refusals -->"];
   const models = Object.entries(MODELS).filter(([name, make]) => make && !/\((simpls|dspls|em)\)/.test(name));
   const groups = new Map();
+  // Of a step of a later family the table needs no more than its declaration.
+  const laterSteps = Object.fromEntries(Object.keys(contract.STEPS).filter((name) => contract.STEPS[name].item === "later").map((name) => [name, () => ({ op: name })]));
   /** Every step a route refuses, once per reason: the models it is before, together. */
   for (const [route, r] of Object.entries(contract.ROUTES)) {
     if (!r.refuse) continue;
     const alone = r.model !== undefined;
-    for (const [name, make] of Object.entries(STEPS)) {
+    for (const [name, make] of Object.entries({ ...STEPS, ...laterSteps })) {
       if (name === NONE || name === "Augment") continue;
       for (const [model, last] of alone ? [["", null]] : models) {
         const t = alone ? [make()] : { steps: [make(), last()] };
@@ -1253,7 +1269,9 @@ console.log("\nThe declaration (web/contract.js)\n");
         const key = `${route} | ${why}`;
         if (!groups.has(key)) groups.set(key, { route, why, steps: new Map() });
         const { steps } = groups.get(key);
-        steps.set(name, [...(steps.get(name) ?? []), model]);
+        // (These have one reason for all of them, so that a new one changes nothing in the table.)
+        const listed = refusal.reason === "family" ? "every step of a later family" : name;
+        steps.set(listed, [...new Set([...(steps.get(listed) ?? []), model])]);
       }
     }
   }

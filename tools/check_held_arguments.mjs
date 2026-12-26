@@ -255,6 +255,18 @@ console.log("\nThe first call, which loads the file of the function\n");
     });
     await first(`exportBundle()${what}`, async (fresh) => [await exported(fresh), scans(fresh).take(every(4, 1)), { modelID: "a", ...more(fresh) }], (fresh) => fresh.exportBundle, refit);
   }
+  // studies.js
+  const wave = source.y.map((v, i) => v + Math.sin(i));
+  await first("screenPLS()", (fresh) => [{ scatter: [null, fresh.snv()] }, [1, 2], scans(fresh), { foldIds: folds() }], (fresh) => fresh.screenPLS);
+  await first("screenPLSDA()", (fresh) => [{ scatter: [null, fresh.snv()] }, [1, 2], scans(fresh), { foldIds: folds() }], (fresh) => fresh.screenPLSDA);
+  await first("selectionStability()", (fresh) => [(train) => [train.rows % 7, Math.round(Math.abs(train.y[0])) % 5], scans(fresh), { numResamples: 5 }], (fresh) => fresh.selectionStability);
+  await first("sampleParameters()", () => [{ gamma: { type: "uniform", lower: 1, upper: 3 }, kernel: { type: "categorical", values: ["a", "b"] } }, { numCandidates: 5, seed: 3 }], (fresh) => fresh.sampleParameters);
+  await first("nextReferenceSample()", (fresh) => [scans(fresh).take(every(4, 0)), source.y.filter((_, i) => i % 4 === 0), scans(fresh).take(rest(4, 0)), source.y.filter((_, i) => i % 4), { method: "igs" }], (fresh) => fresh.nextReferenceSample);
+  await first("selectAssayBatch()", (fresh) => [scans(fresh).take(every(4, 0)), scans(fresh).take(rest(4, 0)), rest(4, 0).map((i) => `p${i}`), { batchSize: 3 }], (fresh) => fresh.selectAssayBatch);
+  await first("summarizeWorkflow()", async (fresh) => [await fitted(fresh), scans(fresh), { test: scans(fresh).take(every(3, 0)) }], (fresh) => fresh.summarizeWorkflow);
+  await first("limitOfDetection()", async (fresh) => [await fitted(fresh), scans(fresh), { cvPredictions: Float64Array.from(source.y, (v) => v + 0.1) }], (fresh) => fresh.limitOfDetection);
+  await first("kernelTwoSampleTest()", (fresh) => [scans(fresh).take(every(2, 0)), scans(fresh).take(every(2, 1)), { numPermutations: 20 }], (fresh) => fresh.kernelTwoSampleTest);
+  await first("variogram()", () => [wave.slice(), { maxLag: 8, mass: source.y.map(() => 1) }], (fresh) => fresh.variogram);
   // (change() leaves a Date as it is: the clocks are set on here.)
   const day = (hour) => new Date(Date.UTC(2026, 0, 31, hour));
   const later = (args) => {
@@ -276,10 +288,10 @@ console.log("\nThe source\n");
   const waits = (line) => /\bawait\b/.test(line.replace(/\/\/.*/, "").replace(/"[^"]*"/g, ""));
   const live = [];
   for (const [i, line] of lines.entries()) {
-    if (!/^\s+.*viaExtras\(run, /.test(line)) continue;
+    if (!/^\s+.*(viaExtras|viaSteps|onceHere)\((.*, )?run, /.test(line)) continue;
     let from = i;
-    while (!/^\s*const run = /.test(lines[from])) from--;
-    if (lines.slice(from, i).some(waits)) live.push(i + 1);
+    while (from >= 0 && !/^\s*const run = |^(export )?(async )?function \w+\(/.test(lines[from])) from--;
+    if (from >= 0 && /const run = /.test(lines[from]) && lines.slice(from, i).some(waits)) live.push(i + 1);
   }
   check("a function whose body waits does not read the caller's own arguments: viaCopies(), not viaExtras()", !live.length, `lines ${live.join(", ")}`);
   // The function, or the class and its method, around every copy.
@@ -290,7 +302,7 @@ console.log("\nThe source\n");
     if (named) owner = named.slice(1).find(Boolean);
     const method = /^ {2}(?:async )?#?(\w+)\(.*\{$/.exec(line);
     if (method && !["if", "for", "while", "switch", "catch"].includes(method[1])) owner = `${owner.split(".")[0]}.${method[1]}`;
-    if (/^\s+[^\s*/].*(viaCopies\(|= stable\((\[|\w+\);))/.test(line) && !["viaExtras", "viaCopies", "stable"].includes(owner)) copying.add(owner);
+    if (/^\s+[^\s*/].*(viaCopies\(|= stable\((\[|\w+\);))/.test(line) && !["onceHere", "viaCopies", "stable"].includes(owner)) copying.add(owner);
   }
   const without = [...copying].filter((name) => !called.has(name));
   check(`each of the ${copying.size} functions that copy has a call above`, copying.size > 30 && !without.length, without.join(", "));

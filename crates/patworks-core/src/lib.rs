@@ -173,6 +173,7 @@ pub mod pls_algorithms;
 pub mod pls_missing;
 pub mod plsda;
 pub mod plsda_search;
+pub mod predictor_envelope;
 pub mod prep_completions;
 pub mod preprocess;
 pub mod recursive_pls;

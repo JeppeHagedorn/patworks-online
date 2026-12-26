@@ -10,12 +10,14 @@ repository.workspace = true
 crate-type = ["cdylib", "rlib"]
 
 [features]
-# See src/lib.rs: tools/build.sh builds `start` and `extra` as two modules.
-default = ["start", "extra"]
+# See src/lib.rs: tools/build.sh builds each of the three as a module.
+default = ["start", "extra", "more"]
 start = []
 # The extras module also fits and applies the wave-7 scaler steps
 # (patworks-core's `scaler-steps`); the start module only parses them.
 extra = ["patworks-core/scaler-steps"]
+# The families made from wave 12 on (src/more/).
+more = []
 
 [dependencies]
 patworks-core = { path = "../patworks-core", default-features = false }

@@ -25,6 +25,7 @@ import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
+import { assetsOf, protocolOf, withFiles } from "./new_protocol.mjs";
 import { stampedBuild, stampedWorker } from "./stamp_build.mjs";
 import { EARLIER, runOrder, siteOf } from "./worker_orders.mjs";
 
@@ -141,6 +142,39 @@ const planted = {
 };
 for (const [what, [find, wanted]] of Object.entries(planted)) check(`caught: ${what}`, find(), wanted);
 
+// tools/new_protocol.mjs changes every place together, and never a list that browsers have.
+{
+  const now = { sw: files.get("sw.js"), app: files.get("app.js"), monitor: files.get("monitor.js"), protocols };
+  /** The faults left with the new files there, imported by app.js. */
+  const left = ({ sw, app, monitor, protocols }, added) => {
+    const text = added.map((path) => `import("./${path}");\n`).join("");
+    const found = faults(new Map([...files, ["sw.js", sw], ["app.js", app + text], ["monitor.js", monitor], ...added.map((path) => [path, ""])]), protocols);
+    return Object.entries(found).filter(([, is]) => (Array.isArray(is) ? is.length : is)).map(([kind]) => kind);
+  };
+  const said = (...args) => {
+    try {
+      return withFiles(...args).number;
+    } catch (error) {
+      return error.message.replace(/\d+/g, "N");
+    }
+  };
+  const added = ["robust.js", "robust-view.js", "new-card.js"];
+  const next = withFiles(now, { files: added, news: "a trial", published: PROTOCOL });
+  check("new_protocol.mjs: a new number stands in every place, with nothing left to do", [next.number, protocolOf(next.sw), left(next, added)], [PROTOCOL + 1, PROTOCOL + 1, []]);
+  check("... and the published list is as it was", JSON.stringify(next.protocols[PROTOCOL]) === JSON.stringify(protocols[PROTOCOL]), true);
+  const joined = withFiles(now, { files: added, published: PROTOCOL - 1 });
+  check("... files join a number that is not published", [joined.number, left(joined, added)], [PROTOCOL, []]);
+  const list = assetsOf(joined.sw);
+  check("... those of a family under its line, another before the families", [list.indexOf("robust-view.js") - list.indexOf("robust.js"), joined.sw.includes('  // ---- robust\n  "robust.js",\n  "robust-view.js",\n'), joined.sw.includes('  "new-card.js",\n  // ---- envelope\n')], [1, true, true]);
+  check("... two families' files, added one after the other, in either order, give one list", assetsOf(withFiles(withFiles(now, { files: ["svm.js"], published: 0 }), { files: ["maps.js"], published: 0 }).sw), assetsOf(withFiles(withFiles(now, { files: ["maps.js"], published: 0 }), { files: ["svm.js"], published: 0 }).sw));
+  const other = withFiles({ ...now, sw: joined.sw }, { published: PROTOCOL - 1 }); // (as after a merge: sw.js has the lines, the record does not)
+  check("... after a merge the list of sw.js is recorded", other.protocols[PROTOCOL], assetsOf(joined.sw));
+  check("... a file for a published number is refused, and so is a new number before the last one is published", [said(now, { files: added, published: PROTOCOL }), said(now, { files: added, news: "a trial", published: PROTOCOL - 1 })], [
+    `Protocol N is published: its list of files never changes. Give the new files a new number: node tools/new_protocol.mjs --new "what is new" ${added.join(" ")}`,
+    "Protocol N is not published yet (origin/main has N), so files added now belong to it: leave out --new.",
+  ]);
+}
+
 // ---------------------------------------------------------------- the copy is never lost
 
 const RUNS = 400;
@@ -233,7 +267,7 @@ await caught("a version taken back with the sw.js of protocol 17", [mine("A"), o
 await caught("a copy named by a clock that was set back", both(swWithout("const time = at > newest ? at : new Date(Date.parse(newest) + 1).toISOString();", "const time = at;")), ["in the end not one copy of the last version"], { clock: true });
 
 if (failures) {
-  console.error(`${failures} check(s) failed. After adding or removing a file of web/: change ASSETS in web/sw.js, raise PROTOCOL there and OFFLINE_PROTOCOL in web/app.js and web/monitor.js by one, and record the new list under the new number in tools/fixtures/sw_protocols.json.`);
+  console.error(`${failures} check(s) failed. After adding a file to web/: node tools/new_protocol.mjs (its first lines say how). After removing one: take it out of ASSETS in web/sw.js, then the same.`);
   process.exit(1);
 }
 console.log("Offline list and offline copy checks passed.");
