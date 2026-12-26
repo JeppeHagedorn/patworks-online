@@ -6,7 +6,7 @@
 - Stage: model
 - Purpose: Fixes the one number that an explanation is about: a response, or the score of one class of a classifier.
 - Use it when: The model is a classifier, which has a score for each class, or it predicts several responses, or you want to know what a class score means before you explain it: scoreDefinition says so. The gateway then goes in the place of the model. A function of yours, which gets a dataset and returns one number per spectrum, is explained in the same way: a sum of two models, or the output of a model of several blocks.
-- Not when: The model has one response: give the model itself to permutationImportance or permutationShapley. No score is a calibrated probability; those of knn() are shares of a few votes and move in steps, so small effects do not show. A model that ends in a transfer or a correction is explained with it, as are all its steps, and never by its last step alone.
+- Not when: The model has one response: give the model itself to permutationImportance or permutationShapley. No score is a calibrated probability; those of knn() are shares of a few votes and move in steps, so small effects do not show. With two classes and one component plsda() gives all samples beyond their class mean the same score, and an explanation finds nothing there: take two components. A model that ends in a transfer or a correction is explained with it, as are all its steps.
 - Also called: explainability, explainable, class score, which output, target, interpret model, black box
 - Needs: classes
 - Compare with: permutationImportance, permutationShapley, PLSDA
@@ -22,7 +22,7 @@
 <!-- expect: least like .+ among its own samples: \S+ \(-?\d -->
 ```js
 // What the score of one class is, and which samples of that class have the lowest.
-const fitted = await pw.pipeline(pw.snv(), pw.plsda({ components: 1 })).fit(cal);
+const fitted = await pw.pipeline(pw.snv(), pw.plsda({ components: 2 })).fit(cal);
 const classLabel = cal.classes[0];
 const gateway = await pw.predictionGateway(fitted, { classLabel });
 print(`score of ${classLabel}: ${gateway.scoreDefinition}`);
@@ -37,7 +37,7 @@ print(`least like ${classLabel} among its own samples: ${own.slice(0, 3).map(([i
 - Stage: model
 - Purpose: Shuffles a band between the spectra and tells how much worse the fitted model then predicts.
 - Use it when: You want to know what a fitted model rests on: the band you expect, or a region that only noise or another substance can explain. Any model will do, also one without coefficients. Shuffle bands and not single wavelengths: neighbours say the same, so one of them alone is hardly missed. Take samples with reference values that the model has not seen, as the example does.
-- Not when: You look for the wavelengths of a new model: what this one needs, another band may replace. After SNV or MSC every band counts a little, because it takes part in the scaling of all others. Shuffled spectra are mixtures that nobody measured, and with few samples the numbers jump: a band whose value is less than twice its standard deviation may be nothing. A band that is important need not be the cause.
+- Not when: You look for the wavelengths of a new model: what this one needs, another band may replace. After SNV or MSC every band counts a little, because it takes part in the scaling of all others. Shuffled spectra are mixtures that nobody measured, and with few samples the numbers jump: a band whose value is less than twice its standard deviation may be nothing. A band that is important need not be the cause. Fill the gaps of spectra first (FittedImputer), also for models that do it.
 - Also called: variable importance, feature importance, important wavelengths, which wavelengths matter, breiman, shuffle, explain model, interpret, explainability, black box
 - Needs: response
 - Model: crossValidate
@@ -92,7 +92,7 @@ else {
 - Stage: model
 - Purpose: Divides the difference between one prediction and the mean prediction of a background over the bands of the spectrum.
 - Use it when: One sample has a prediction that surprises, or somebody asks where its value comes from. The parts of the bands add up to the whole difference. The answer is always "compared with what": as background take calibration samples, or those that this one should resemble.
-- Not when: You ask what the model needs in general: permutationImportance answers that. The parts describe the model and are no causes: it predicts mixtures of two spectra that nobody measured, and bands that rise and fall together divide what one of them causes. After SNV or MSC a band also gets a share of what others do, through the scaling. The standard deviation is that of the orders in which the bands are replaced, not of the prediction.
+- Not when: You ask what the model needs in general: permutationImportance answers that. The parts describe the model and are no causes: it predicts mixtures of two spectra that nobody measured, and bands that rise and fall together divide what one of them causes. After SNV or MSC a band also gets a share of what others do, through the scaling. The standard deviation is that of the orders in which the bands are replaced, not of the prediction. Fill the gaps of spectra first (FittedImputer), also for models that do it.
 - Also called: shap, shapley values, explain prediction, why this value, contribution, local explanation, feature attribution, explainability, black box
 - Needs: response
 - Model: crossValidate
@@ -138,7 +138,7 @@ table(rows.map(({ band, part, error }) => ({ band, part: +part.toFixed(3), "stan
 - Stage: model
 - Purpose: Gives one wavelength a series of values in every spectrum and shows how the prediction follows.
 - Use it when: You want to see whether a model answers a variable with a straight line, a bend or a step, as kernelPls() or knnRegression() may. Every spectrum has a curve of its own; where these are not parallel, the answer depends on the rest of the spectrum. It suits a few channels best: a filter instrument, or chosen wavelengths.
-- Not when: You ask which bands matter: permutationImportance and permutationShapley change whole bands. Neighbouring wavelengths rise and fall together, and a spectrum with one of them changed alone is one that nobody measures. A model of hundreds of wavelengths divides its answer over all of them, so the curve of one is often nearly flat, though the band counts. It shows how the model calculates and not what the sample does.
+- Not when: You ask which bands matter: permutationImportance and permutationShapley change whole bands. Neighbouring wavelengths rise and fall together, and a spectrum with one of them changed alone is one that nobody measures. A model of hundreds of wavelengths divides its answer over all of them, so the curve of one is often nearly flat, though the band counts. It shows how the model calculates and not what the sample does. Fill the gaps of spectra first (FittedImputer), also for models that do it.
 - Also called: pdp, ice, partial dependence plot, individual conditional expectation, response curve, effect of a variable, what if, sensitivity, is my model linear, explainability, black box
 - Needs: response
 - Model: crossValidate
@@ -148,7 +148,7 @@ table(rows.map(({ band, part, error }) => ({ band, part: +part.toFixed(3), "stan
 
 | Option | What it does | Unit | Default | Start with |
 | --- | --- | --- | --- | --- |
-| feature | The variable, by its place among the columns, counted from 0: cal.axis.indexOf(1400) is that of 1400 nm | | 0 | a wavelength you know |
+| feature | The variable, by its place among the columns, counted from 0: cal.axis.indexOf(1400) is that of 1400 nm. Where the axis has no value of exactly 1400 that gives -1, which is refused, and cal.axis.findIndex((v) => Math.abs(v - 1400) < 2) is the first within 2 nm | | 0 | a wavelength you know |
 | grid | The values it gets, each larger than the one before, at most 128. Left out, they are quantiles of what the spectra have there | units of the spectra | none | leave out |
 | numGridPoints (only with grid: null) | How many quantiles, from the lowest value to the highest; equal ones count once | | 15 | leave out |
 | variableGroups | Bands that belong together, as in permutationImportance: a variable of one of them is then refused | | none | leave out |
@@ -187,7 +187,7 @@ table(Array.from(grid, (value, k) => ({ value: +value.toPrecision(4), "mean pred
 - Stage: model
 - Purpose: Moves one wavelength of every spectrum only to the edges of its own bin, and adds the mean changes of the prediction up to a curve.
 - Use it when: You want the curve of partialDependence without spectra that lie far from all measured ones: no value moves further than its bin. That matters where wavelengths rise and fall together and the model is no straight line. It asks for two predictions per spectrum, so every wavelength of a study can have its turn.
-- Not when: You ask which bands matter: that is permutationImportance. Of a model of hundreds of wavelengths the curve of one is as flat here as in partialDependence. The curve is a mean: that the answer differs between spectra does not show. A bin of few spectra is uncertain, and nothing says how much; take fewer bins then. Levels on two sides of an empty bin cannot be compared.
+- Not when: You ask which bands matter: that is permutationImportance. Of a model of hundreds of wavelengths the curve of one is as flat here as in partialDependence. The curve is a mean: that the answer differs between spectra does not show. A bin of few spectra is uncertain, and nothing says how much; take fewer bins then. Levels on two sides of an empty bin cannot be compared. Fill the gaps of spectra first (FittedImputer), also for models that do it.
 - Also called: ale, ale plot, accumulated effects, effect of a variable, local effect, response curve, correlated variables, sensitivity, is my model linear, explainability, black box
 - Needs: response
 - Model: crossValidate
@@ -196,7 +196,7 @@ table(Array.from(grid, (value, k) => ({ value: +value.toPrecision(4), "mean pred
 
 | Option | What it does | Unit | Default | Start with |
 | --- | --- | --- | --- | --- |
-| feature | The variable, by its place among the columns, counted from 0: cal.axis.indexOf(1400) is that of 1400 nm | | 0 | a wavelength you know |
+| feature | The variable, by its place among the columns, counted from 0: cal.axis.indexOf(1400) is that of 1400 nm. Where the axis has no value of exactly 1400 that gives -1, which is refused, and cal.axis.findIndex((v) => Math.abs(v - 1400) < 2) is the first within 2 nm | | 0 | a wavelength you know |
 | edges | The edges of the bins, each larger than the one before, at most 129, with every value of the spectra between them. Left out, they are quantiles, so that every bin has about as many spectra | units of the spectra | none | leave out |
 | numBins (only with edges: null) | How many bins; equal quantiles are one edge, so there can be fewer | | 10 | 5 with fewer than 50 spectra |
 | variableGroups | Bands that belong together, as in permutationImportance: a variable of one of them is then refused | | none | leave out |

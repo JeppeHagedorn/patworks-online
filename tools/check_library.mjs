@@ -1165,6 +1165,17 @@ const SAYS = {
       return cal.axis[dark] === 1358 && mean.slice(dark).every((v) => v > 3) && (cal.cols - dark) / cal.cols > 0.45 && all.beer.rows === 60 && !all.beer.groups && test.y.every((v) => v > low && v < high);
     },
   },
+  PredictionGateway: {
+    says: /With two classes and one component plsda\(\) gives all samples beyond their class mean the same score, and an explanation finds nothing there: take two components/,
+    was: ["With two classes and one component plsda() gives all samples beyond their class mean the same score, and an explanation finds nothing there: take two components. ", ""],
+    // The three lowest scores that the example prints for two classes of beer: of its own model three different ones, with one component all the same.
+    shown: async () => {
+      const two = pw.datasets.withClasses(all.beer, ({ reference }) => (reference > 11 ? "high" : "low"), { name: "strength" });
+      const { code } = examples.find(({ name }) => name === "PredictionGateway");
+      const different = async (change = (text) => text) => new Set([...(await run(pw, change(code), setting(pw, two))).text.matchAll(/ \((-?\d\S*)\)/g)].map(([, score]) => score)).size;
+      return (await different()) === 3 && (await different((text) => text.replace(/plsda\(\{ components: \d+ \}\)/, "plsda({ components: 1 })"))) === 1;
+    },
+  },
   subtractReference: {
     says: /Subtracting one solvent spectrum from all absorbance spectra does not change a PLS model, unless SNV, MSC or another step/,
     was: ["does not change a PLS model, unless", "changes a PLS model, even when no"],
