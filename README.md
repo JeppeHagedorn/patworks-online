@@ -4800,7 +4800,7 @@ then fits any response exactly. `node tools/check_envelope.mjs`.
 <!-- ---- maps -->
 <!-- ---- multiway -->
 
-### Three-way data: PARAFAC and Tucker
+### Three-way data: PARAFAC, Tucker and N-PLS
 
 ```js
 // 40 samples x 25 emission x 12 excitation channels. The numbers in C order: the last index, excitation, runs fastest.
@@ -4842,6 +4842,43 @@ components follow the four analytes (r 0.97 to 1.00), core consistency is 99 %,
 and with a fifth far below zero. With the scatter left in, only two do.
 Not compared with MATLAB. `node tools/check_multiway.mjs`.
 
+N-PLS predicts reference values from such an array:
+
+```js
+const Y = { data: references, shape: [40, 2], labels: [ids, ["protein", "fat"]] };  // or a list, for one response
+const npls = pw.npls({ numComponents: 3 });
+const cv = await npls.crossValidate(cube, Y, { method: "venetian", folds: 5 });  // predictions, perResponse, score, foldScores
+const calibration = await npls.fit(cube, Y);
+await calibration.predict(newCube);            // { data, shape: [samples, 2], labels }
+await calibration.diagnostics(newCube, newY);  // scores, predictions, residuals, reconstruction, qResiduals, perResponse
+await pw.pipeline(pw.npls({ featureShape: [12, 25] })).fit(dataset);  // samples in the rows of a dataset
+```
+
+`multiway.NPLS` (Bro 1996; de Jong 1998), with every option of PATworks: one or
+several responses, three modes or more, the samples in any mode. `factors` has
+the scores and one matrix of weights per other mode, `core` the least-squares
+core of these. Samples whose array is not complete, or without a reference
+value, are refused: PATworks does so too. With `featureShape` a sample is one
+row, and `pw.npls()` is a model for every route that takes one (`pipeline`,
+`crossValidate`, `gridSearch`, `permutationTest` and so on) with the one
+response of a dataset. The first size of `featureShape` is the one that runs
+fastest, as in PATworks: rows made by flattening emission x excitation, the
+excitation fastest, have `[excitation, emission]`.
+
+`crossValidate(array, Y, ...)` of the model itself is for arrays and several
+responses. It takes the split options, `foldIds` or `splits` (any design of
+`pw.makeSplits()`: groups, repeats, a hold-out), `scoring`, `aggregation` and
+`weights`. A metric is the mean over the responses, as in PATworks; where their
+units differ, read `perResponse`.
+
+What PATworks' tests state of it holds at their tolerances (23 cases). The
+independent calculation (`tools/make_npls_reference.py`) searches for the
+weights directly, over all profiles at once, solves the core as one regression
+on the written-out product, and refits every fold; with a mode of size one it
+is PLS of several responses by NIPALS, and with one response the predictions
+of `pw.pls()`. Limits and observed differences are in
+`crates/patworks-core/tests/npls_models.rs`. Not compared with MATLAB.
+
 Differences from PATworks:
 
 - Arrays are in C order, MATLAB's are not; places of gaps (`missingIndices`)
@@ -4853,7 +4890,16 @@ Differences from PATworks:
   of iterations is not.
 - Singular vectors have no sign of their own: the bases of Tucker, and the first
   value of PARAFAC's `objectiveHistory` (before any iteration), can differ by it.
-- A fit that used up `maxIterations` says so in `warnings`.
+- A fit that used up `maxIterations` says so in `warnings`, and so does an
+  N-PLS that ended with fewer components than asked for, with the reason.
+- The random start of N-PLS, for four modes or more only, is from other draws
+  than MATLAB's; the weights found are the same where both reach the best ones.
+- `npls().crossValidate()` scores by the name of a metric, not by a function
+  of yours, and does not give the fitted models of the folds
+  (`ReturnModels`). Its result has the predictions and the fold of every
+  sample, from which any other score follows. A number of references that does
+  not fit has the identifier `patworks:multiway:Responses` in `diagnostics()`
+  too, where PATworks has one of its regression models.
 <!-- ---- imaging -->
 <!-- ---- trees -->
 <!-- ---- regression -->

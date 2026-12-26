@@ -21215,7 +21215,7 @@ export const predictorEnvelope = later(envelopePart, "predictorEnvelope()", "Pre
 // ---- maps
 
 // ---- multiway
-const multiwayPart = familyPart("The models of three-way data", () => import("./multiway.js"), () => ({ matrixInput, tensorInput }));
+const multiwayPart = familyPart("The models of three-way data", () => import("./multiway.js"), () => ({ matrixInput, metricDefinition, oneWeightsOption, resolveSplit, rowWeights, scoreResponse, splitDesign, splitFoldIds, tensorInput }));
 /** A model of an array: its options, checked at once, with fit(array), whose file loads with the first one. */
 const arrayModel = (name, op, options) => (given = {}) => {
   const f = `${name}()`;
@@ -21240,6 +21240,24 @@ const ranksRule = (f, name, value) => {
 export const parafac = arrayModel("parafac", "PARAFAC", { numComponents: [2, whole(1)], sampleMode: [1, whole(1)], center: [false, yesNo], initialization: ["svd", choice("svd", "random")], seed: [2300, seedRule], maxIterations: [200, whole(1)], tolerance: [1e-8, number({ positive: true })], missingX: ["error", choice("error", "em")] });
 /** Tucker (patworks.multiway.Tucker): the array as a small core and one basis per mode, `ranks` (needed) of them: await pw.tucker({ ranks: [3, 3, 3] }).fit(array). */
 export const tucker = arrayModel("tucker", "Tucker", { ranks: [null, ranksRule], sampleMode: [1, whole(1)], center: [true, yesNo], algorithm: ["hosvd", choice("hosvd", "hooi")], maxIterations: [100, whole(1)], tolerance: [1e-8, number({ positive: true })], missingX: ["error", choice("error", "em")] });
+const shapeRule = (f, name, value) => {
+  if (value === null) return;
+  const sizes = ArrayBuffer.isView(value) ? Array.from(value) : value;
+  if (!(Array.isArray(sizes) && sizes.length > 1 && sizes.every((v) => Number.isSafeInteger(v) && v > 0))) throw new PatworksError("INVALID_OPTION", `${name} of ${f} must be a list of two or more whole numbers of at least 1, one per dimension of a sample, such as [20, 8]; got ${shown(value)}.`);
+  return sizes;
+};
+const nplsStep = later(multiwayPart, "npls()", "NPLS", { numComponents: [2, whole(1)], sampleMode: [1, whole(1)], center: [true, yesNo], featureShape: [null, shapeRule], maxIterations: [200, whole(1)], tolerance: [1e-8, number({ positive: true, below: 1 })], seed: [2300, seedRule], maxBytes: [512 * 1024 ** 2, number({ positive: true })] });
+/**
+ * N-PLS (patworks.multiway.NPLS): PLS of one or several responses on an array,
+ * with one weight profile per mode: await pw.npls({ numComponents: 3
+ * }).fit(array, Y), and crossValidate(array, Y, options). In a pipeline() each
+ * spectrum is read as an array of `featureShape`. See multiway.js.
+ */
+export const npls = (options) => {
+  const step = nplsStep(options);
+  const run = (name) => ({ value: (...args) => viaPart(multiwayPart, name, [step, ...args], false) });
+  return Object.freeze(Object.create(Object.prototype, { ...Object.getOwnPropertyDescriptors(step), fit: run("npls"), crossValidate: run("nplsCrossValidate") }));
+};
 
 // ---- imaging
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Copy the cases of PATworks' tests of PARAFAC and Tucker into one fixture.
+"""Copy the cases of PATworks' tests of PARAFAC, Tucker and N-PLS into one fixture.
 
     python3 -I tools/extract_multiway_fixtures.py /path/to/patworks
 
@@ -18,16 +18,18 @@ them (multiwayParafacTuckerNplsAndMlpcaParity) has NumPy's.
 Sources in the PATworks repository (tests/): MultiwayCPExpansionTest.m,
 MultiwayTuckerExpansionTest.m, MultiwayTuckerDenseCoreTest.m,
 MultiwayNumericCountsExpansionTest.m, MultiwayExpansionTest.m (its two tests
-of these models), MissingDataFitTest.m (parts b, e, f, g) and
-CoreRefactorParityTest.m. Not transcribed: saving a model to a MAT-file, the
-state of MATLAB's global stream, the classes of integer options, and the
-kron oracle's sizes in bytes.
+of these models), MissingDataFitTest.m (parts b, e, f, g),
+NativeNPLSTest.m and CoreRefactorParityTest.m. Not transcribed: saving a model
+to a MAT-file, the state of MATLAB's global stream, the classes of integer
+options, and the kron oracle's sizes in bytes.
 
 Arrays are in C order, a gap is null. What a case expects:
   reconstructs    reconstruct() gives this array (a name) within reconstructTol
   queries         for each {array, tol}: inverseTransform(transform(q)) = q
   matches         the profiles of a mode are these columns, up to sign and order
   unit, orthonormal, history, converged, reason, iterations, mean, ...  by name
+The cases of N-PLS ("npls") also have responses, one row per sample, and what
+new arrays are predicted to have (predicts: {array, gives, tol}).
 Writes crates/patworks-core/tests/fixtures/multiway_patworks.json, read by
 crates/patworks-core/tests/multiway_models.rs and tools/check_multiway.mjs.
 """
@@ -359,13 +361,195 @@ def cases(root):
         case("tucker", f"{algorithm}: ranks 2 under a little noise (other draws than the test's)",
              parity.pin(test, "Ranks=[2, 2, 2], SampleMode=3, Center=true, Algorithm=alg);", "tkFit.reconstruct(), Xclean, 5e-3);"),
              data, {"ranks": [2, 2, 2], "sampleMode": 3, "center": True, "algorithm": algorithm}, reconstructs=exact, reconstructTol=5e-3, queries=[query])
-    return helpers, arrays, out
+    return helpers, arrays, out, keep
+
+
+def columns(*given):
+    return np.column_stack([np.asarray(c, float) for c in given])
+
+
+def npls_cases(root, keep):
+    """NativeNPLSTest.m, and the N-PLS part of the two tests of all models."""
+    own = Source(root, "NativeNPLSTest.m")
+    counts = Source(root, "MultiwayNumericCountsExpansionTest.m")
+    unfolding = Source(root, "MultiwayExpansionTest.m")
+    parity = Source(root, "CoreRefactorParityTest.m")
+    out = []
+
+    def case(name, source, x, y, options, **expect):
+        y = np.asarray(y, float)
+        rows = [[None if np.isnan(v) else float(v) for v in row] for row in y]
+        out.append({"name": name, "source": source, "array": x, "y": rows, "options": options, "expect": expect})
+
+    def predicts(array, gives, tol):
+        return {"array": array, "gives": np.asarray(gives, float).tolist(), "tol": tol}
+
+    # --------------------------------------------------- rankOneFixture()
+    pattern = np.outer([1, 2, -0.5, 3], [2, -0.3, 1, 4, 2])
+    t, new = np.arange(1.0, 19) / 4, np.array([1.3, 5.1, -2])
+    offset = np.cos(np.arange(1.0, 21)).reshape(4, 5, order="F")
+    one = np.einsum("ij,k->ijk", pattern, t) + offset[:, :, None]
+    query = np.einsum("ij,k->ijk", pattern, new) + offset[:, :, None]
+    y, truth = columns(2 * t + 3, -0.7 * t + 1), columns(2 * new + 3, -0.7 * new + 1)
+    fixture = ["a=[1;2;-.5;3];b=[2;-.3;1;4;2];t=(1:18)'/4;", "pattern=a*b';offset=reshape(cos(1:20),4,5);",
+               "Y=[2*t+3,-.7*t+1];query=[1.3;5.1;-2];"]
+    x1, q1, first = keep("npls one", one), keep("npls one new", query), keep("npls one sample", query[:, :, 0])
+    third = {"numComponents": 1, "sampleMode": 3}
+    case("one pattern predicts two responses, with the calibration's means",
+         own.pin("rankOneTensorPredictsMultipleResponsesWithCalibrationMeans", *fixture, "template=patworks.multiway.NPLS(NumComponents=1,SampleMode=3);",
+                 "testCase.verifyEqual(fitted.predict(Q),expected,AbsTol=2e-10);", "testCase.verifyEqual(fitted.YMean,mean(Y,1),AbsTol=1e-13);",
+                 "testCase.verifyEqual(fitted.transform(X),fitted.XScores,AbsTol=2e-11);", "testCase.verifyLessThan(norm(reconstruction(:)-X(:)),1e-9);",
+                 "testCase.verifyEqual(fitted.predict(Q(:,:,1)),expected(1,:),AbsTol=2e-10);"),
+         x1, y, third, predicts=[predicts(q1, truth, 2e-10), predicts(first, truth[:1], 2e-10)], yMeanTol=1e-13, ownScores=2e-11,
+         reconstructNorm=1e-9, components=1, converged=True)
+    for mode, to, single in ((1, [2, 0, 1], (1, 4, 5)), (2, [0, 2, 1], None)):
+        more = [predicts(keep("npls one sample first", query[:, :, 0].reshape(single)), truth[:1], 2e-10)] if single else []
+        case(f"the samples in mode {mode}",
+             own.pin("arbitrarySampleModeAndOneQueryAreEquivalent",
+                     "sampleFirst=patworks.multiway.NPLS(NumComponents=1,SampleMode=1).fit(permute(X,[3 1 2]),Y);" if mode == 1 else
+                     "sampleSecond=patworks.multiway.NPLS(NumComponents=1,SampleMode=2).fit(permute(X,[1 3 2]),Y);"),
+             keep(f"npls one, samples {mode}", np.transpose(one, to)), y, {"numComponents": 1, "sampleMode": mode},
+             predicts=[predicts(keep(f"npls one new, samples {mode}", np.transpose(query, to)), truth, 2e-10), *more],
+             **({"factorSizes": [[18, 1], [4, 1], [5, 1]]} if mode == 1 else {}))
+    rows = lambda x: np.transpose(x, [2, 0, 1]).reshape(x.shape[2], -1, order="F")
+    shaped = {"numComponents": 1, "sampleMode": 3, "featureShape": [4, 5]}
+    pins = ["estimator=patworks.multiway.NPLS(NumComponents=1,FeatureShape=[4 5],SampleMode=3);", "FoldIDs=repmat((1:3)',6,1),Scoring=\"rmse\",NJobs=1,ReturnModels=true);",
+            "testCase.verifyEqual(fitted.predict(query),expected,AbsTol=3e-10);", "testCase.verifyLessThan(max(cv.FoldScores),1e-9);", "testCase.verifyEqual(cv.OutOfFoldPredictions,Y,AbsTol=1e-9);"]
+    case("samples as rows with a feature shape, in a pipeline and cross-validated",
+         own.pin("explicitFeatureShapeAllowsNativeMatrixPipelineAndCv", *pins),
+         keep("npls one rows", rows(one)), y, shaped, predicts=[predicts(keep("npls one new rows", rows(query)), truth, 3e-10)],
+         crossValidation={"foldIds": [0, 1, 2] * 6, "scoring": "rmse", "foldScoresBelow": 1e-9, "predictionsTol": 1e-9})
+    case("another scale and offset, and one response",
+         own.pin("predictionIsCohortIndependentAndFitIsFresh", "changed=fitted.fit(2*X+5,Y(:,1)-7);", "testCase.verifyEqual(changed.predict(2*Q+5),fresh.predict(2*Q+5),AbsTol=2e-10);",
+                 "testCase.verifyEqual(changed.YMean,mean(Y(:,1))-7,AbsTol=1e-13);"),
+         keep("npls one scaled", 2 * one + 5), y[:, :1] - 7, third, yMeanTol=1e-13, predicts=[predicts(keep("npls one new scaled", 2 * query + 5), truth[:, :1] - 7, 2e-10)])
+    case("with a feature shape an array, one sample of it and its row are the same",
+         own.pin("declaredFeatureShapeAlsoAcceptsOneCompleteTensorSample", "single=Q(:,:,1);row=reshape(single,1,[]);", "testCase.verifyEqual(fitted.predict(row),expected(1,:),AbsTol=2e-10);",
+                 "testCase.verifyError(@()fitted.predict(ones(4,6)),'patworks:multiway:ShapeMismatch');"),
+         x1, y, shaped, predicts=[predicts(first, truth[:1], 2e-10), predicts(keep("npls one sample row", rows(query)[:1]), truth[:1], 2e-10), predicts(q1, truth, 2e-10)],
+         refusedQuery={"shape": [4, 6], "error": "patworks:multiway:ShapeMismatch"})
+    case("constant responses: the mean, and no component",
+         own.pin("constantResponsesBecomeAnExplicitInterceptOnlyFit", "fit(X,repmat([9 -4],18,1));", "testCase.verifyEqual(fitted.predict(Q),repmat([9 -4],3,1));",
+                 "testCase.verifyEqual(fitted.TerminationReason,\"no-response-variation\");"),
+         x1, np.tile([9.0, -4], (18, 1)), {"numComponents": 2, "sampleMode": 3}, components=0, reason="no-response-variation", predicts=[predicts(q1, np.tile([9.0, -4], (3, 1)), 0)])
+    case("no component is made up when one explains everything",
+         own.pin("exhaustedPredictiveRankIsReportedWithoutInventedFactors", "fitted=patworks.multiway.NPLS(NumComponents=3,SampleMode=3).fit(X,Y);",
+                 "testCase.verifyEqual(fitted.TerminationReason,\"response-residual-tolerance\");"),
+         x1, y, {"numComponents": 3, "sampleMode": 3}, components=1, reason="response-residual-tolerance", predicts=[predicts(q1, truth, 2e-10)])
+    case("the working memory is refused beforehand",
+         own.pin("denseWorkMemoryIsGuardedBeforeModelAllocation", "template=patworks.multiway.NPLS(NumComponents=1,MaxBytes=64,SampleMode=3);", "'patworks:multiway:MemoryLimit'"),
+         x1, y, {**third, "maxBytes": 64}, error="patworks:multiway:MemoryLimit")
+    test = "invalidInputsAndPrematurePredictionHaveSpecificErrors"
+    case("three rows of responses for eighteen samples", own.pin(test, "testCase.verifyError(@()blank.fit(X,Y(1:3,:)),'patworks:multiway:Responses');"),
+         x1, y[:3], third, error="patworks:multiway:Responses")
+    case("responses that are missing", own.pin(test, "testCase.verifyError(@()blank.fit(X,NaN(18,1)),'patworks:multiway:Responses');"),
+         x1, np.full((18, 1), np.nan), third, error="patworks:multiway:Responses")
+    case("an array without variation", own.pin(test, "testCase.verifyError(@()blank.fit(ones(size(X)),Y),'patworks:multiway:DegenerateTensor');"),
+         keep("npls ones", np.ones(one.shape)), y, third, error="patworks:multiway:DegenerateTensor")
+    case("rows without a feature shape", own.pin(test, "testCase.verifyError(@()blank.fit(ones(18,20),Y),'patworks:multiway:TensorShape');"),
+         keep("npls ones rows", np.ones((18, 20))), y, third, error="patworks:multiway:TensorShape")
+    case("new samples of another size", own.pin(test, "testCase.verifyError(@()fitted.predict(ones(4,6,2)),'patworks:multiway:ShapeMismatch');"),
+         x1, y, third, refusedQuery={"shape": [4, 6, 2], "error": "patworks:multiway:ShapeMismatch"})
+
+    # ------------------------------------------------ twoComponentFixture()
+    t = columns(np.arange(-9.5, 10), np.sin(np.arange(1.0, 21) * np.pi / 2))
+    new = np.array([[-3, 0.2], [4, -0.7], [8, 1.2]])
+    offset = (np.arange(1.0, 13) / 10).reshape(3, 4, order="F")
+    basis = np.zeros((2, 3, 4))
+    basis[0, 0, 0] = basis[1, 1, 1] = 1
+    build = lambda amounts: np.einsum("rij,kr->ijk", basis, amounts) + offset[:, :, None]
+    slopes = np.array([[2, -0.4], [0.3, 1.7]])
+    case("two orthogonal components recover new samples",
+         own.pin("twoOrthogonalTensorComponentsRecoverHeldoutTruth", "t=[(-9.5:9.5)',sin((1:20)'*pi/2)];", "query=[-3 .2;4 -.7;8 1.2];", "coefficients=[2 -.4;.3 1.7];Y=t*coefficients+[7 -3];",
+                 "testCase.verifyEqual(fitted.predict(Q),expected,AbsTol=1e-9);", "fitted.ScoreCoefficients,AbsTol=2e-10);", "testCase.verifySize(fitted.Factors{3},[20 2]);",
+                 "testCase.verifyLessThanOrEqual(max(diff(fitted.YResidualSumSquares)),1e-10);", "testCase.verifyEqual(fitted.score(Q,expected),1,AbsTol=1e-10);"),
+         keep("npls two", build(t)), t @ slopes + [7, -3], {"numComponents": 2, "sampleMode": 3}, predicts=[predicts(keep("npls two new", build(new)), new @ slopes + [7, -3], 1e-9)],
+         regressionTol=2e-10, factorSizes=[[3, 2], [4, 2], [20, 2]], yFalls=1e-10, r2Tol=1e-10)
+
+    # ------------------------------------------------------------- four modes
+    t, new = np.arange(-4.0, 6), np.array([-2.3, 6.2])
+    pattern = np.einsum("i,j,k->ijk", [1, 2, -0.5], [2, -0.2], [1, -0.4, 2, 3])
+    case("four modes keep three weight profiles apart",
+         own.pin("fourWayFitRetainsThreeSeparateFeatureFactors", "t=(-4:5)';query=[-2.3;6.2];",
+                 "pattern=reshape([1;2;-.5],3,1,1).*reshape([2;-.2],1,2,1).*reshape([1;-.4;2;3],1,1,4);", "fitted=patworks.multiway.NPLS(NumComponents=1,SampleMode=4,Seed=8).fit(X,[3*t+12,-t+4]);",
+                 "testCase.verifyEqual(fitted.predict(Q),[3*query+12,-query+4],AbsTol=1e-9);"),
+         keep("npls four", pattern[..., None] * t + 0.7), columns(3 * t + 12, -t + 4), {"numComponents": 1, "sampleMode": 4, "seed": 8}, converged=True,
+         predicts=[predicts(keep("npls four new", pattern[..., None] * new + 0.7), columns(3 * new + 12, -new + 4), 1e-9)], factorSizes=[[3, 1], [2, 1], [4, 1], [10, 1]])
+
+    # --------------------------------------------- the covariance's own SVD
+    k = np.arange(1.0, 211)
+    raw = (np.sin(k / 7) + np.cos(k / 11)).reshape(3, 5, 14, order="F")
+    s = np.arange(1.0, 15)
+    y1 = np.sin(s / 3) + 0.4 * np.cos(s / 5)
+    centered = rows(raw) - rows(raw).mean(axis=0)
+    response = y1 - y1.mean()
+    left, _, right = np.linalg.svd((centered.T @ response).reshape(3, 5, order="F"), full_matrices=False)
+    score = centered @ np.kron(right[0], left[:, 0])
+    expected = score * (score @ response) / (score @ score) + y1.mean()
+    x3 = keep("npls waves", raw)
+    case("one component is the leading singular pair of the covariances",
+         own.pin("oneComponentMatchesIndependentCovarianceMatrixSvd", "raw=reshape(sin((1:210)/7)+cos((1:210)/11),[3 5 14]);", "Y=Y(:,1)+.4*Y(:,2);", "[left,~,right]=svd(covariance,'econ');",
+                 "expected=score*(score\\response)+mean(Y,1);", "testCase.verifyEqual(fitted.predict(raw),expected,AbsTol=2e-10);"),
+         x3, y1[:, None], third, predicts=[predicts(x3, expected[:, None], 2e-10)])
+    k, s = np.arange(1.0, 337), np.arange(1.0, 15)
+    case("one iteration is not said to have settled",
+         own.pin("explicitIterationLimitDoesNotClaimConvergence", "X=reshape(sin((1:336)/5)+cos((1:336)/13),[4 6 14]);", "Y=[sin((1:14)'/3),cos((1:14)'/4)];",
+                 "fitted=patworks.multiway.NPLS(NumComponents=1,MaxIterations=1,Tolerance=1e-14,SampleMode=3).fit(X,Y);", "testCase.verifyEqual(fitted.TerminationReason,\"iteration-limit\");"),
+         keep("npls longer waves", (np.sin(k / 5) + np.cos(k / 13)).reshape(4, 6, 14, order="F")), columns(np.sin(s / 3), np.cos(s / 4)),
+         {**third, "maxIterations": 1, "tolerance": 1e-14}, converged=False, reason="iteration-limit")
+    k, s = np.arange(1.0, 241), np.arange(1.0, 21)
+    case("the core is the least-squares core of the scores and weights",
+         own.pin("interactionCoreIsTheLeastSquaresTuckerCore", "X=reshape(sin((1:240)/7)+cos((1:240).^1.1/5),[3 4 20]);", "Y=[sin((1:20)'/3),cos((1:20)'/4)+(1:20)'/10];",
+                 "normal=fitted.XScores'*residual*kron(fitted.Weights{2},fitted.Weights{1});", "testCase.verifyLessThan(max(abs(normal),[],'all'),1e-9);",
+                 "testCase.verifyEqual(fitted.XResidualSumSquares(end),sum(residual.^2,'all'),RelTol=1e-8);", "testCase.verifyLessThanOrEqual(max(diff(fitted.XResidualSumSquares)),1e-10);",
+                 "testCase.verifyEqual(unitNorms,ones(1,4),AbsTol=1e-12);"),
+         keep("npls bent waves", (np.sin(k / 7) + np.cos(k**1.1 / 5)).reshape(3, 4, 20, order="F")), columns(np.sin(s / 3), np.cos(s / 4) + s / 10),
+         {"numComponents": 2, "sampleMode": 3}, components=2, coreOrthogonal=1e-9, xResidualRelTol=1e-8, xFalls=1e-10, unit=1e-12, coreSize=[2, 2, 2])
+
+    # ------------------------------------------------------- ordinary PLS
+    r, c = np.arange(1.0, 16)[:, None], np.arange(1.0, 7)[None, :]
+    x = np.sin(r * c / 5) + np.cos(r * np.sqrt(c) / 3) + 0.05 * r
+    yp = x @ np.array([[1], [-0.5], [0.3], [0], [0.2], [-0.1]]) + 0.1 * np.cos(r**1.3)
+    r = np.arange(16.0, 20)[:, None]
+    case("with a mode of size one it is ordinary PLS",
+         own.pin("singletonSecondModeReproducesOrdinaryPLS1", "X=sin(rows*columns/5)+cos(rows*sqrt(columns)/3)+.05*rows;", "y=X*[1;-.5;.3;0;.2;-.1]+.1*cos(rows.^1.3);",
+                 "query=sin((16:19)'*columns/4)+cos((16:19)'*sqrt(columns)/2);", "reference=patworks.regression.PLS(NumComponents=3,Scale=false).fit(X,y);",
+                 "fitted=patworks.multiway.NPLS(NumComponents=3,FeatureShape=[6 1],SampleMode=3).fit(X,y);", "testCase.verifyEqual(fitted.predict(query),reference.predict(query),AbsTol=1e-8);"),
+         keep("npls matrix", x), yp, {"numComponents": 3, "sampleMode": 3, "featureShape": [6, 1]}, components=3,
+         samePls={"components": 3, "tol": 1e-8, "query": keep("npls matrix new", np.sin(r * c / 4) + np.cos(r * np.sqrt(c) / 2))})
+
+    # ------------------------------------------------- the tests of all models
+    small = keep("npls counts", outer([1, 2, 3], [2, 1, -1, 3], np.arange(-2.0, 3)))
+    line = np.arange(-2.0, 3)[:, None]
+    case("the options of the test of whole numbers",
+         counts.pin("nplsNormalizesNativeControlOptionsBeforeFitting", "MaxIterations=uint8(2),FeatureShape=uint8([3 4]));", "testCase.verifyEqual(fitted.predict(tensor()),(-2:2)',AbsTol=1e-11);"),
+         small, line, {"numComponents": 1, "sampleMode": 3, "seed": 17, "maxIterations": 2, "featureShape": [3, 4]}, components=1, predicts=[predicts(small, line, 1e-11)])
+    unfolding.pin("samplesAreInTheFirstModeByDefault", "testCase.verifyEqual(npls.SampleMode,1);")
+
+    # ------------------------------------- the parity test, other draws
+    r = np.random.RandomState(2)
+    b = columns(np.sin(np.linspace(0.2, 2.5, 7)), np.cos(np.linspace(0.1, 2.0, 7)))
+    k = np.arange(1.0, 9)
+    c = columns(np.exp(-((k - 3) ** 2) / 5), np.exp(-((k - 6) ** 2) / 5))
+    amounts, new = r.standard_normal((18, 2)), r.standard_normal((6, 2))
+    x = np.einsum("jr,kr,ir->jki", b, c, amounts) + 1e-4 * r.standard_normal((7, 8, 18))
+    query = np.einsum("jr,kr,ir->jki", b, c, new) + 1e-4 * r.standard_normal((7, 8, 6))
+    truth = lambda a: (2 * a[:, 0] - 1.5 * a[:, 1] + 3)[:, None]
+    noisy = truth(amounts) + 1e-3 * r.standard_normal((18, 1))
+    for name, change, options in (("an array", lambda a: a, {}), ("rows with a feature shape", rows, {"featureShape": [7, 8]})):
+        case(f"two components under a little noise, {name} (other draws than the test's)",
+             parity.pin("multiwayParafacTuckerNplsAndMlpcaParity", "y = 2.0 * Atrue(:, 1) - 1.5 * Atrue(:, 2) + 3.0 + 1e-3 * randn(I, 1);", "assertClose(testCase, yhatT, ytest, 2e-2);",
+                        "NumComponents=R, SampleMode=3, FeatureShape=[J, K], ..."),
+             keep(f"npls parity, {name}", change(x)), noisy, {"numComponents": 2, "sampleMode": 3, "center": True, **options},
+             predicts=[predicts(keep(f"npls parity new, {name}", change(query)), truth(new), 2e-2)])
+    return out
 
 
 def main() -> None:
     root = pathlib.Path(sys.argv[1])
     commit = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
-    helpers, arrays, listed = cases(root)
+    helpers, arrays, listed, keep = cases(root)
+    npls = npls_cases(root, keep)
     out = {
         "source": "https://github.com/JeppeHagedorn/patworks",
         "patworksCommit": commit,
@@ -373,10 +557,11 @@ def main() -> None:
         "helpers": helpers,
         "arrays": arrays,
         "cases": listed,
+        "npls": npls,
     }
     target = pathlib.Path(__file__).resolve().parents[1] / "crates/patworks-core/tests/fixtures/multiway_patworks.json"
-    target.write_text(json.dumps(out, separators=(",", ":")).replace('{"model"', '\n{"model"') + "\n")
-    print(f"wrote {target.name}: {len(listed)} cases on {len(arrays)} arrays; PATworks {commit[:7]}")
+    target.write_text(json.dumps(out, separators=(",", ":")).replace('{"model"', '\n{"model"').replace('{"name"', '\n{"name"') + "\n")
+    print(f"wrote {target.name}: {len(listed)} cases and {len(npls)} of N-PLS on {len(arrays)} arrays; PATworks {commit[:7]}")
 
 
 if __name__ == "__main__":

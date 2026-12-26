@@ -3,5 +3,8 @@
  "core consistency": ["PARAFAC"],
  "eem fluorescence": ["PARAFAC"],
  "three-way": ["PARAFAC", "Tucker", "MultiwayPCA"],
- "tucker3": ["Tucker"]
+ "tucker3": ["Tucker"],
+ "n-pls": ["NPLS"],
+ "multiway pls": ["NPLS"],
+ "three-way calibration": ["NPLS"]
 }

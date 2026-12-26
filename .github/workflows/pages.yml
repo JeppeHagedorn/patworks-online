@@ -205,7 +205,7 @@ jobs:
       # ---- projection
       # ---- maps
       # ---- multiway
-      - name: PARAFAC and Tucker against PATworks' tests and an independent calculation in NumPy and SciPy
+      - name: PARAFAC, Tucker and N-PLS against PATworks' tests and an independent calculation in NumPy and SciPy
         run: node tools/check_multiway.mjs
       # ---- imaging
       # ---- trees

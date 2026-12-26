@@ -9,7 +9,7 @@
 - Not when: Peaks move from sample to sample, or scatter runs through the landscape: that is no such pattern, so remove scatter first and set the cells to NaN with missingX "em". Amounts are relative until you calibrate them. More components always fit better, so the fit alone does not say how many. A search can end in a poor place or take thousands of iterations: try some random starts, and read the warning. No option keeps profiles above zero.
 - Also called: candecomp, cp, canonical polyadic, trilinear, three-way, tensor, cube, eem, excitation emission, fluorescence, landscape, second-order advantage, core consistency, corcondia, harshman, bro, unmixing
 - Needs: blocks
-- Compare with: Tucker, MultiwayPCA, MCR
+- Compare with: NPLS, Tucker, MultiwayPCA, MCR
 - Evidence: multiway_patworks.json#cases[two components are found as they were made]; multiway_reference.json#parafac.optima
 
 | Option | What it does | Unit | Start with |
@@ -108,4 +108,58 @@ for (const ranks of [[3, 1, 3], [3, 2, 3], [6, 2, 3]]) {
 print(`PARAFAC with 3 components: ${await left(await pw.parafac({ numComponents: 3 }).fit(cube), cube)}`);
 const model = await pw.tucker({ ranks: [6, 2, 3], center: false }).fit(cube);
 print(`a new batch as the others: ${await left(model, [batch()])}; one with a new band: ${await left(model, [batch(0.5)])}`);
+```
+
+## NPLS
+
+- Title: N-PLS
+- Stage: model
+- Purpose: Predicts reference values from a stack of landscapes or batch courses, with one short profile per dimension instead of a long unfolded spectrum.
+- Use it when: Each sample is a table, such as excitation by emission or time by wavelength, you have a reference value for each, and what matters keeps its shape in the table. Each component then has far fewer numbers to learn than PLS on the unfolded rows, so it can do with fewer samples and gives profiles that can be read. Several responses can be fitted together. Compare both by cross-validation.
+- Not when: Peaks move from sample to sample, or the pattern is no product of one profile per dimension: PLS on the unfolded rows then follows it better. New samples may hold only what the calibration samples held: a substance that is new to them disturbs the prediction, as in PLS. Dimensions are centred over the samples but never scaled. Gaps must be filled first. More components always fit better; choose their number by cross-validation.
+- Also called: n-pls, multilinear pls, trilinear pls, multiway pls, three-way calibration, second-order calibration, tensor, cube, eem, fluorescence, batch process, pls2, several responses, bro, de jong
+- Needs: blocks
+- Compare with: PLS, PARAFAC, MultiwayPCA
+- Evidence: multiway_patworks.json#npls[two orthogonal components recover new samples]; npls_reference.json#models[two responses]
+
+| Option | What it does | Unit | Start with |
+| --- | --- | --- | --- |
+| numComponents | Components, chosen by cross-validation | components | 1, then one more at a time |
+| sampleMode | Which dimension of the array holds the samples, counted from 1 | | 1 |
+| center | Subtract the mean landscape and the mean of each response, and add them again to a prediction | | true |
+| featureShape | How to read a sample that is given as one row, as in a pipeline: the sizes of its dimensions, the one that runs fastest first | | leave out for an array |
+| maxIterations | Most iterations for the profiles of a component; when they are used up there is a warning | iterations | 200 |
+| tolerance | They end when the profiles change by less than this | | 1e-8 |
+| seed | Where the search for profiles starts with four or more dimensions; with three it changes nothing | | leave out |
+| maxBytes | The most memory a fit may take; above it the fit is refused before it starts | bytes | leave out |
+
+<!-- expect: 1 component: RMSECV dye A 0\.\d{3}, dye B 0\.\d{3} -->
+<!-- expect: 3 components: RMSECV dye A 0\.0\d{2}, dye B 0\.0\d{2} -->
+<!-- expect: ten new samples: RMSEP dye A 0\.0\d{2}, dye B 0\.0\d{2} -->
+```js
+// Fluorescence landscapes of two dyes and of something else that glows: how much of each dye is in new samples?
+let state = 1;
+const random = () => (state = (state * 48271) % 2147483647) / 2147483647;
+const emission = Array.from({ length: 25 }, (_, j) => 300 + 8 * j);
+const excitation = Array.from({ length: 12 }, (_, k) => 230 + 8 * k);
+const band = (x, at, width) => Math.exp(-(((x - at) / width) ** 2));
+const parts = [[340, 35, 254, 18], [380, 40, 286, 20], [428, 40, 238, 25]]; // place and width in emission, then in excitation
+const amounts = Array.from({ length: 40 }, () => parts.map(() => random())); // dye A, dye B, the other
+const cell = (own, em, ex) => parts.reduce((sum, [a, b, c, d], r) => sum + own[r] * band(em, a, b) * band(ex, c, d), 0.04 * (random() - 0.5));
+const landscapes = (samples) => ({ data: samples.flatMap((own) => emission.flatMap((em) => excitation.map((ex) => cell(own, em, ex)))), shape: [samples.length, 25, 12], labels: [null, emission, excitation] });
+const dyes = (samples) => ({ data: samples.flatMap(([a, b]) => [a, b]), shape: [samples.length, 2], labels: [null, ["dye A", "dye B"]] });
+// Change these two to your own: the array sample by sample, and one row of reference values per sample (or a list, for one response).
+const [array, Y] = [landscapes(amounts.slice(0, 30)), dyes(amounts.slice(0, 30))];
+const errors = (perResponse) => perResponse.map(({ response, rmse }) => `${response} ${rmse.toFixed(3)}`).join(", ");
+for (const numComponents of [1, 2, 3, 4]) {
+  const { perResponse } = await pw.npls({ numComponents }).crossValidate(array, Y, { method: "kfold", folds: 6, seed: 1 });
+  print(`${numComponents} component${numComponents > 1 ? "s" : ""}: RMSECV ${errors(perResponse)}`);
+}
+const model = await pw.npls({ numComponents: 3 }).fit(array, Y);
+const { perResponse } = await model.diagnostics(landscapes(amounts.slice(30)), dyes(amounts.slice(30)));
+print(`ten new samples: RMSEP ${errors(perResponse)}`);
+model.factors.slice(1).forEach(({ X, cols, labels }, mode) => {
+  const top = Array.from({ length: cols }, (_, r) => labels.reduce((best, _, i) => (Math.abs(X[i * cols + r]) > Math.abs(X[best * cols + r]) ? i : best), 0));
+  print(`${["emission", "excitation"][mode]}: the largest weight of each component at ${top.map((i) => `${labels[i]} nm`).join(", ")}`);
+});
 ```

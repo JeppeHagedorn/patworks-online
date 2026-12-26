@@ -225,6 +225,9 @@ const SHORT = {
   // ---- projection
   // ---- maps
   // ---- multiway
+  "multiway.js": {
+    "nplsWarnings(steps[steps.length - 1], this.details)": "one or two warnings",
+  },
   // ---- imaging
   // ---- trees
   // ---- regression

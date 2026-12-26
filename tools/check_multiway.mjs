@@ -1,15 +1,16 @@
 #!/usr/bin/env node
-// Three-way data (pw.parafac(), pw.tucker(); parafac.rs, tucker.rs and
-// tensor.rs in the engine's third module, web/multiway.js) through the public
-// API.
+// Three-way data (pw.parafac(), pw.tucker(), pw.npls(); parafac.rs, tucker.rs,
+// npls.rs and tensor.rs in the engine's third module, web/multiway.js) through
+// the public API.
 //
 //   node tools/check_multiway.mjs
 //
 // The numbers against what PATworks' own tests state (multiway_patworks.json,
 // tools/extract_multiway_fixtures.py; their tolerances) and against an
-// independent calculation in NumPy and SciPy (multiway_reference.json,
-// tools/make_multiway_reference.py; the limits are those of
-// crates/patworks-core/tests/multiway_models.rs, which compares more of it in
+// independent calculation in NumPy and SciPy (multiway_reference.json and
+// npls_reference.json, tools/make_multiway_reference.py and
+// make_npls_reference.py; the limits are those of multiway_models.rs and
+// npls_models.rs in crates/patworks-core/tests, which compare more of it in
 // Rust). Then the form of the data (sizes, labels, gaps, nested lists), what a
 // fitted model gives, and what is refused.
 
@@ -19,11 +20,12 @@ import { familyChecks, loadEngine } from "./family_checks.mjs";
 const root = new URL("..", import.meta.url);
 const json = (path) => JSON.parse(readFileSync(new URL(path, root), "utf8"));
 const pw = await loadEngine();
-const { check, within, refusal, finish, called } = familyChecks(pw);
+const { check, within, refusal, finish, called, model } = familyChecks(pw);
 
 const fixtures = "crates/patworks-core/tests/fixtures/";
 const upstream = json(`${fixtures}multiway_patworks.json`);
 const reference = json(`${fixtures}multiway_reference.json`);
+const nplsReference = json(`${fixtures}npls_reference.json`);
 const arrayOf = ({ data, shape }, unit = 1) => ({ data: data.map((v) => (v === null ? NaN : v * unit)), shape });
 const apart = (a, b) => (a.length === b.length ? a.reduce((worst, v, i) => Math.max(worst, Math.abs(v - b[i])), 0) : Infinity);
 const farthest = (a, b) => a.reduce((worst, v, i) => Math.max(worst, Math.abs(v - b[i]) / Math.abs(b[i])), a.length === b.length ? 0 : Infinity);
@@ -113,6 +115,58 @@ for (const { model, name, array, options, expect: e } of upstream.cases) {
   fitted.dispose();
 }
 
+const table = (rows) => ({ data: rows.flat(), shape: [rows.length, rows[0].length] });
+for (const { name, array, y, options, expect: e } of upstream.npls) {
+  const what = `npls: ${name}`;
+  const of = (key) => arrayOf(upstream.arrays[key]);
+  const [x, Y] = [of(array), arrayOf(table(y))];
+  if (e.error) {
+    // (NaN among the responses is refused before the engine sees it, with the same identifier.)
+    const said = await refusal(() => pw.npls(options).fit(x, Y));
+    check(`${what}: ${e.error}`, said.includes(` ${e.error}: `), said);
+    continue;
+  }
+  const fitted = await pw.npls(options).fit(x, Y);
+  for (const { array: query, gives, tol } of e.predicts ?? []) {
+    const { data, shape } = await fitted.predict(of(query));
+    within(`${what}: ${query}`, String(shape) === String([gives.length, gives[0].length]) ? apart(data, gives.flat()) : Infinity, tol);
+    if (e.r2Tol) within(`${what}: R² of ${query}`, Math.abs((await fitted.score(of(query), table(gives))) - 1), e.r2Tol);
+  }
+  const q = y[0].length;
+  if (e.yMeanTol) within(`${what}: the means`, apart(fitted.yMean, y[0].map((_, j) => y.reduce((sum, row) => sum + row[j], 0) / y.length)), e.yMeanTol);
+  if (e.ownScores) within(`${what}: scores`, apart((await fitted.transform(x)).X, fitted.trainingScores.X), e.ownScores);
+  if (e.reconstructNorm) within(`${what}: the array (length of the difference)`, Math.sqrt(square((await fitted.reconstruct()).data.map((v, i) => v - x.data[i]))), e.reconstructNorm);
+  if (e.components !== undefined) check(`${what}: ${e.components} component${e.components === 1 ? "" : "s"}`, fitted.numComponentsFitted === e.components && fitted.warnings.length === (e.components < options.numComponents ? 1 : 0), JSON.stringify(fitted.warnings));
+  if (e.converged !== undefined) check(`${what}: ${e.converged ? "it settled" : "it did not settle"}`, fitted.converged === e.converged);
+  if (e.reason) check(`${what}: ${e.reason}`, fitted.terminationReason === e.reason && fitted.warnings.length === 1, JSON.stringify([fitted.terminationReason, fitted.warnings]));
+  if (e.factorSizes) check(`${what}: a matrix per mode, ${e.factorSizes.map((s) => s.join(" x ")).join(", ")}`, JSON.stringify(fitted.factors.map(({ rows, cols }) => [rows, cols])) === JSON.stringify(e.factorSizes));
+  if (e.refusedQuery) {
+    const { shape, error } = e.refusedQuery;
+    const said = await refusal(() => fitted.predict({ data: Array(shape.reduce((a, b) => a * b)).fill(1), shape }));
+    check(`${what}: ${error}`, said.startsWith(`SHAPE_MISMATCH ${error}: `), said);
+  }
+  if (e.samePls) {
+    const dataset = ({ data, shape: [rows, cols] }, own) => new pw.Dataset({ name: "matrix", axis: Float64Array.from({ length: cols }, (_, j) => j), axisName: "variable", axisUnit: "index", X: Float64Array.from(data), y: Float64Array.from(own ?? Array(rows).fill(NaN)), ids: Array.from({ length: rows }, (_, i) => `r${i}`), roles: Array(rows).fill("calibration"), sourceRows: Array.from({ length: rows }, (_, i) => i) });
+    const pls = await pw.pipeline(pw.pls({ components: e.samePls.components, scale: false })).fit(dataset(x, y.flat()));
+    const query = of(e.samePls.query);
+    within(`${what}: the predictions of pls()`, apart((await fitted.predict(query)).data, (await pls.predict(dataset(query))).values), e.samePls.tol);
+  }
+  if (e.crossValidation) {
+    const { foldIds, scoring, foldScoresBelow, predictionsTol } = e.crossValidation;
+    const cv = await pw.npls(options).crossValidate(x, Y, { foldIds, scoring });
+    within(`${what}: the RMSE of every fold`, Math.max(...cv.foldScores), foldScoresBelow);
+    within(`${what}: the predictions of the samples left out`, cv.foldScores.length === 3 ? apart(cv.predictions.data, y.flat()) : Infinity, predictionsTol);
+    // In a pipeline, behind the centering of every variable: one response of a dataset.
+    const dataset = (from, own) => new pw.Dataset({ name: "rows", axis: Float64Array.from({ length: 20 }, (_, j) => j), axisName: "variable", axisUnit: "index", X: Float64Array.from(from.data), y: Float64Array.from(own), ids: own.map((_, i) => `r${i}`), roles: own.map(() => "calibration"), sourceRows: own.map((_, i) => i) });
+    for (let j = 0; j < q; j++) {
+      const pipeline = await pw.pipeline(pw.standardScale({ withStd: false }), pw.npls(options)).fit(dataset(x, y.map((row) => row[j])));
+      const { array: query, gives, tol } = e.predicts[0];
+      within(`${what}: response ${j + 1} by a pipeline`, apart((await pipeline.predict(dataset(of(query), [0, 0, 0]))).values, gives.map((row) => row[j])), tol);
+    }
+  }
+  fitted.dispose();
+}
+
 console.log("\nThe independent calculation in NumPy and SciPy\n");
 const measured = arrayOf(reference.array);
 const [N, J, K] = measured.shape;
@@ -154,6 +208,33 @@ for (const c of reference.tucker.gaps) {
   const fitted = await pw.tucker({ ...c.options, missingX: "em" }).fit(holed);
   within(`tucker ${said(c.options)}, gaps: ${c.history.length - 1} rounds`, farthest(fitted.objectiveHistory, c.history), 1e-10);
 }
+{
+  const size = (v) => v.reduce((m, x) => Math.max(m, Math.abs(x)), 0);
+  const near = (a, b) => apart(a, b) / size(b);
+  const settled = { tolerance: 1e-14, maxIterations: 5000 };
+  const responses = (count) => nplsReference.y.map((row) => row.slice(0, count));
+  for (const { name, array, new: fresh, responses: count, options, ...e } of nplsReference.models) {
+    const limit = array === "x4" ? 1e-9 : 1e-12; // (four modes: see npls_models.rs)
+    const Y = table(array === "x4" ? nplsReference.y4 : responses(count));
+    const fitted = await pw.npls({ ...options, ...settled }).fit(nplsReference[array], Y);
+    within(`npls, ${name}: the weights of a direct search`, Math.max(...fitted.factors.slice(1).map(({ X }, m) => near(X, e.weights[m].flat()))), limit);
+    within(`npls, ${name}: the scores, and those of new samples`, Math.max(near(fitted.trainingScores.X, e.scores.flat()), near((await fitted.transform(nplsReference[fresh])).X, e.newScores.flat())), limit);
+    within(`npls, ${name}: the predictions of new samples`, near((await fitted.predict(nplsReference[fresh])).data, e.predictions.flat()), limit);
+    within(`npls, ${name}: what is left of the responses and of the array`, Math.max(near(fitted.yResidualSumSquares, e.yResidualSumSquares), near(fitted.xResidualSumSquares, e.xResidualSumSquares)), 1e-9);
+    within(`npls, ${name}: the core`, String(fitted.core.shape) === String(e.core.shape) ? near(fitted.core.data, e.core.data) : Infinity, 1e-9);
+  }
+  const { rounds, pls2, crossValidation: c } = nplsReference;
+  const plain = await pw.npls({ numComponents: rounds.numComponents }).fit(nplsReference.x, nplsReference.y);
+  check(`npls: the scores and responses take turns ${rounds.counts.join(", ")} times`, String(plain.componentIterations) === String(rounds.counts), String(plain.componentIterations));
+  for (const [count, wanted] of Object.entries(pls2.predictions)) {
+    const fitted = await pw.npls({ numComponents: Number(count), featureShape: [pls2.x.shape[1], 1], ...settled }).fit(pls2.x, nplsReference.y);
+    within(`npls with a mode of size one: PLS2 of ${count} component${count === "1" ? "" : "s"}`, near((await fitted.predict(pls2.new)).data, wanted.flat()), 1e-12);
+  }
+  const cv = await pw.npls({ numComponents: c.numComponents, ...settled }).crossValidate(nplsReference.x, nplsReference.y, { foldIds: c.foldIds });
+  within("npls().crossValidate(): the predictions by refits", near(cv.predictions.data, c.predictions.flat()), 1e-10);
+  within("npls().crossValidate(): the RMSE of each response", farthest(cv.perResponse.map(({ rmse }) => rmse), c.rmse), 1e-10);
+  within("npls().crossValidate(): the RMSE of each fold", farthest(cv.foldScores, c.foldRmse), 1e-10);
+}
 
 console.log("\nThe form of the data, and what a model gives\n");
 const labels = [Array.from({ length: N }, (_, i) => `sample ${i + 1}`), Array.from({ length: J }, (_, j) => 300 + 12 * j), null];
@@ -193,6 +274,72 @@ const named = { ...measured, labels };
   const [a, b, c] = [await fit({ seed: 1 }), await fit({ seed: 1 }), await fit({ seed: 2 })];
   check("a random start repeats with its seed, and another seed is another start", a === b && a !== c);
 }
+{
+  // N-PLS: names, the forms of the responses, the numbers of one another.
+  const { x, y, new: fresh } = nplsReference;
+  const [n, j, k] = x.shape;
+  const ids = Array.from({ length: n }, (_, i) => `batch ${i + 1}`);
+  const array = { ...x, labels: [ids, Array.from({ length: j }, (_, i) => 300 + i), null] };
+  const Y = { ...table(y), labels: [ids, ["protein", "fat"]] };
+  const fitted = await pw.npls({ numComponents: 3 }).fit(array, Y);
+  const predicted = await fitted.predict({ ...fresh, labels: [["a", "b", "c", "d", "e"], null, null] });
+  check("npls: predictions have the form of the responses, with the names of both", String(predicted.shape) === "5,2" && JSON.stringify(predicted.labels) === JSON.stringify([["a", "b", "c", "d", "e"], ["protein", "fat"]]), JSON.stringify(predicted.labels));
+  check("npls: a matrix per mode with its labels, the samples' is the scores", JSON.stringify(fitted.factors.map(({ rows, cols, labels: own }) => [rows, cols, own])) === JSON.stringify([[n, 3, ids], [j, 3, array.labels[1]], [k, 3, null]]) && fitted.factors[0] === fitted.trainingScores);
+  const d = await fitted.diagnostics(array, Y);
+  within("npls: diagnostics(): references less predictions", apart(d.residuals.data, d.predictions.data.map((v, i) => Y.data[i] - v)), 1e-15);
+  const left = d.residuals.data.reduce((sums, v, i) => ((sums[i % 2] += v * v), sums), [0, 0]);
+  within("npls: diagnostics(): the RMSE of each response", farthest(d.perResponse.map(({ rmse }) => rmse), left.map((v) => Math.sqrt(v / n))), 1e-12);
+  within("npls: diagnostics(): the residuals of the array add up to what the fit left", farthest([d.qResiduals.reduce((a, b) => a + b, 0)], [fitted.xResidualSumSquares.at(-1)]), 1e-10);
+  within("npls: score() is the mean R²", Math.abs((await fitted.score(array, Y)) - (d.perResponse[0].r2 + d.perResponse[1].r2) / 2), 1e-15);
+  within("npls: the scores stand for the reconstruction", apart((await fitted.inverseTransform(await fitted.transform(array))).data, d.reconstruction.data), 1e-12);
+  const one = y.map((row) => row[0]);
+  const forms = [one, Float64Array.from(one), one.map((v) => [v]), { data: one, shape: [n, 1] }, { data: one, shape: [1, n] }];
+  const same = [];
+  for (const form of forms) same.push(JSON.stringify(Array.from((await (await pw.npls().fit(x, form)).predict(fresh)).data)));
+  check("npls: one response as a list, a typed array, rows or an array is the same", new Set(same).size === 1);
+  // Rows of samples and featureShape: the sizes in the order in which they run, the fastest first.
+  const flipped = await pw.npls({ numComponents: 3, featureShape: [k, j] }).fit({ data: x.data, shape: [n, j * k] }, y);
+  within("npls: the same samples as rows, with featureShape", apart((await flipped.predict({ data: fresh.data, shape: [5, j * k] })).data, predicted.data), 1e-11);
+  check("npls: ... whose reconstruction is an array of the sizes given", String((await flipped.reconstruct()).shape) === String([n, k, j]));
+  const other = await refusal(() => fitted.predict({ ...fresh, labels: [null, Array.from({ length: j }, (_, i) => 301 + i), null] }));
+  check("npls: new samples at other wavelengths are refused", /^AXIS_MISMATCH: .*entry 1 of mode 2 is 301, but 300 /.test(other), other);
+  const cv = await pw.npls({ numComponents: 3 }).crossValidate(array, Y, { method: "kfold", folds: 7, seed: 5, scoring: "r2" });
+  check("npls().crossValidate(): the split, the names and one score per fold", cv.method === "kfold" && cv.folds === 7 && cv.foldScores.length === 7 && cv.numComponentsFitted.length === 7 && JSON.stringify(cv.predictions.labels) === JSON.stringify(Y.labels) && cv.perResponse[1].response === "fat");
+  within("npls().crossValidate(): R² is the mean over the responses", Math.abs(cv.score - (cv.perResponse[0].r2 + cv.perResponse[1].r2) / 2), 0);
+  const mean = await pw.npls({ numComponents: 3 }).crossValidate(array, Y, { folds: 7, aggregation: "mean-fold" });
+  within("npls().crossValidate(): aggregation mean-fold", Math.abs(mean.score - mean.foldScores.reduce((a, b) => a + b, 0) / 7), 0);
+  // Weights count in the scores alone; splits are any design of makeSplits().
+  const weights = Array.from({ length: n }, (_, i) => i % 3);
+  const weighted = await pw.npls({ numComponents: 3 }).crossValidate(array, Y, { folds: 7, weights });
+  const even = await pw.npls({ numComponents: 3 }).crossValidate(array, Y, { folds: 7 });
+  const rmseOf = (predictions, w) => [0, 1].map((r) => Math.sqrt(w.reduce((sum, v, i) => sum + v * (predictions[i * 2 + r] - Y.data[i * 2 + r]) ** 2, 0) / w.reduce((a, b) => a + b, 0)));
+  check("npls().crossValidate(): weights change no prediction", String(weighted.predictions.data) === String(even.predictions.data));
+  within("npls().crossValidate(): ... and the scores as they should", farthest(weighted.perResponse.map(({ rmse }) => rmse), rmseOf(even.predictions.data, weights)), 1e-13);
+  within("npls: score() with weights", Math.abs((await fitted.score(array, Y, { weights })) - [0, 1].reduce((sum, r) => {
+    const [total, mean] = [weights.reduce((a, b) => a + b, 0), weights.reduce((a, w, i) => a + w * Y.data[2 * i + r], 0) / weights.reduce((a, b) => a + b, 0)];
+    const about = weights.reduce((a, w, i) => a + w * (Y.data[2 * i + r] - mean) ** 2, 0);
+    return sum + (1 - (rmseOf(d.predictions.data, weights)[r] ** 2 * total) / about) / 2;
+  }, 0)), 1e-13);
+  within("npls: score() with weights of 1 is that without", Math.abs((await fitted.score(array, Y, { weights: weights.map(() => 1) })) - (await fitted.score(array, Y))), 1e-15);
+  const twice = await pw.npls({ numComponents: 3 }).crossValidate(array, Y, { splits: await pw.makeSplits(n, { method: "kfold", numFolds: 7, numRepeats: 2, seed: 5 }) });
+  const second = Array.from({ length: n }, (_, i) => twice.splits.slice(7).findIndex(({ testIndices }) => testIndices.includes(i)));
+  const alone = await pw.npls({ numComponents: 3 }).crossValidate(array, Y, { foldIds: second });
+  within("npls().crossValidate(): the second of two repeats is that split by itself", apart(alone.predictions.data, twice.pooledPredictions.data.slice(2 * n).reduce((inOrder, v, k) => ((inOrder[2 * twice.pooledSampleIndices[n + (k >> 1)] + (k % 2)] = v), inOrder), [])), 0);
+  check("npls().crossValidate(): ... with two predictions of every sample, and none in one row each", twice.numSplits === 14 && twice.foldIds === null && twice.predictions === null && twice.testCounts.every((c) => c === 2) && twice.splitPredictions[3].labels[0][0] === ids[twice.splits[3].testIndices[0]]);
+  const groups = Array.from({ length: n }, (_, i) => `lot ${i >> 1}`);
+  const whole = await pw.npls({ numComponents: 3 }).crossValidate(array, Y, { splits: await pw.makeSplits(n, { method: "group", groups, numFolds: 4 }) });
+  check("npls().crossValidate(): groups by makeSplits() stay together", whole.isPartition && groups.every((g, i) => whole.foldIds[i] === whole.foldIds[groups.indexOf(g)]) && whole.predictions.data.length === 2 * n);
+  // As many samples as a call cannot take as arguments.
+  const many = 150_000;
+  const long = { data: Float64Array.from({ length: 4 * many }, (_, i) => ((i >> 2) % 7) * (1 + (i % 4)) + ((i >> 2) % 5) * (i % 4 === 2)), shape: [many, 2, 2] };
+  const lots = await pw.npls({ numComponents: 1 }).crossValidate(long, Float64Array.from({ length: many }, (_, i) => i % 7), { method: "contiguous", folds: 2 });
+  check("npls().crossValidate(): 150,000 samples", lots.predictions.data.length === many && lots.foldScores.length === 2 && lots.score < 0.5, String(lots.score));
+  const step = pw.npls({ featureShape: [6, 4] });
+  check("npls() is a plain step besides", JSON.stringify(step) === JSON.stringify({ op: "NPLS", version: 1, numComponents: 2, sampleMode: 1, center: true, featureShape: [6, 4], maxIterations: 200, tolerance: 1e-8, seed: 2300, maxBytes: 536870912 }) && Object.isFrozen(step), JSON.stringify(step));
+  fitted.dispose();
+  const gone = await refusal(() => fitted.predict(fresh));
+  check("npls: after dispose() the methods say so", gone.startsWith("STALE_HANDLE: "), gone);
+}
 
 console.log("\nWhat is refused\n");
 const refused = async (what, run, pattern) => {
@@ -217,9 +364,45 @@ await refused("labels for two of three modes", at({}, { ...measured, labels: [nu
 await refused("too few labels", at({}, { ...measured, labels: [["a"], null, null] }), /^SHAPE_MISMATCH: .*mode 1 has 12 entries, but 1 labels/);
 await refused("labels of mixed kinds", at({}, { ...measured, labels: [null, null, Array.from({ length: K }, (_, k) => (k ? k : "a"))] }), /^INVALID_OPTION: .*labels of mode 3/);
 
+{
+  const { x, y } = nplsReference;
+  const [n] = x.shape;
+  const fit = (Y, data = x, options) => () => pw.npls(options).fit(data, Y);
+  await refused("npls: no responses", fit(undefined), /^INVALID_OPTION: npls\(\)\.fit\(\) needs the responses after the array/);
+  await refused("npls: too few of them", fit(y.slice(1)), new RegExp(`^SHAPE_MISMATCH patworks:multiway:Responses: .*${n} samples, and there are ${n - 1} rows`));
+  await refused("npls: one that is missing, by place", fit(y.map((row, i) => (i === 2 ? [row[0], NaN] : row))), /^NON_FINITE patworks:multiway:Responses: .*first at place 3, 2 .*Leave a sample without a reference value out/);
+  await refused("npls: other samples than the array's", fit({ ...table(y), labels: [y.map((_, i) => `b${i}`), null] }, { ...x, labels: [y.map((_, i) => `a${i}`), null, null] }), /^AXIS_MISMATCH: .*sample 1 is "a0" in the array and "b0" in the responses/);
+  await refused("npls: a gap in the array, with what to do", fit(y, { ...x, data: x.data.map((v, i) => (i === 5 ? NaN : v)) }), /^NON_FINITE patworks:multiway:TensorShape: .*first at place 1, 1, 6 .*parafac\(\)/);
+  await refused("npls: a table without featureShape, with what to do", fit(y, { data: x.data, shape: [n, x.data.length / n] }), /^SHAPE_MISMATCH patworks:multiway:TensorShape: .*featureShape/);
+  await refused("npls: featureShape of another size", fit(y, { data: x.data, shape: [n, x.data.length / n] }, { featureShape: [5, 5] }), /^SHAPE_MISMATCH patworks:multiway:ShapeMismatch: .*makes 25 values per sample, but the rows have 63/);
+  await refused("npls: featureShape of one size", () => pw.npls({ featureShape: [5] }), /^INVALID_OPTION: featureShape of npls\(\)/);
+  await refused("npls: tolerance 1", () => pw.npls({ tolerance: 1 }), /^INVALID_OPTION: tolerance of npls\(\) must be a positive finite number below 1/);
+  await refused("npls: too little memory, with what to do", fit(y, x, { maxBytes: 1000 }), /^INVALID_OPTION patworks:multiway:MemoryLimit: .*raise maxBytes/);
+  const cv = (options) => () => pw.npls().crossValidate(x, y, options);
+  await refused("npls().crossValidate(): a misspelt option", cv({ fold: 3 }), /^INVALID_OPTION: .*"fold"/);
+  await refused("npls().crossValidate(): a metric of classes", cv({ scoring: "accuracy" }), /^INVALID_OPTION: Scoring accuracy is for classes/);
+  await refused("npls().crossValidate(): a function to score by, with what to do", cv({ scoring: () => 1 }), /^INVALID_OPTION: .*use the predictions and foldIds/);
+  await refused("npls().crossValidate(): groups, with what to do", cv({ method: "groups" }), /^INVALID_SPLIT: .*pw\.makeSplits\(n, \{ method: "group", groups \}\)/);
+  await refused("npls().crossValidate(): splits and folds", cv({ splits: await pw.makeSplits(n), folds: 3 }), /^INVALID_SPLIT patworks:modelSelection:AmbiguousSplits: /);
+  await refused("npls().crossValidate(): too few weights", cv({ weights: [1, 2] }), new RegExp(`^INVALID_OPTION patworks:modelSelection:InvalidWeights: .*one number per row \\(${n}\\)`));
+  const fitted = await pw.npls().fit(x, y);
+  await refused("npls: score() of another number of responses", () => fitted.score(x, y.map((row) => row[0])), /^SHAPE_MISMATCH patworks:multiway:Responses: .*14 x 2 predictions, and the reference values are 14 x 1/);
+  fitted.dispose();
+  await refused("npls().crossValidate(): R² of folds of one sample", cv({ method: "loo", scoring: "r2", aggregation: "mean-fold" }), /^INVALID_SCORE patworks:modelSelection:InvalidScore: .*pooled/);
+}
+
 const small = new pw.Dataset({ name: "small", axis: Float64Array.from({ length: 24 }, (_, j) => j), axisName: "variable", axisUnit: "index", X: Float64Array.from({ length: 10 * 24 }, (_, i) => Math.sin(i * 1.7) + (i % 7)), y: Float64Array.from({ length: 10 }, (_, i) => i), ids: Array.from({ length: 10 }, (_, i) => `r${i}`), roles: Array(10).fill("calibration"), sourceRows: Array.from({ length: 10 }, (_, i) => i) });
 const folded = (d) => ({ data: d.X, shape: [d.rows, 6, 4] });
 await called("parafac()", (d) => pw.parafac({ numComponents: 2 }).fit(folded(d)), { data: small, keeps: true });
 await called("tucker()", (d) => pw.tucker({ ranks: [2, 2, 2], algorithm: "hooi" }).fit(folded(d)), { data: small, keeps: true });
+await called("npls()", (d) => pw.npls().fit(folded(d), d.y), { data: small, keeps: true });
+await model("NPLS", pw.npls, { data: small, settings: [{ numComponents: 1, featureShape: [4, 6] }, { numComponents: 3, featureShape: [4, 6] }, { featureShape: [4, 3, 2] }] });
+{
+  const fitted = await pw.pipeline(pw.npls({ featureShape: [4, 6] })).fit(small);
+  const { scores, columns } = await fitted.transform(small);
+  const own = await pw.npls({ featureShape: [4, 6] }).fit({ data: small.X, shape: [small.rows, 24] }, small.y);
+  check("a pipeline has the scores of the model by itself", columns === 2 && apart(scores, own.trainingScores.X) < 1e-12);
+  await refused("a pipeline without featureShape, with what to do", () => pw.pipeline(pw.npls()).fit(small), /^SHAPE_MISMATCH patworks:multiway:TensorShape: .*needs featureShape for it.*\(24\)/);
+}
 
 finish();

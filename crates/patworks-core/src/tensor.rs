@@ -148,7 +148,7 @@ pub(crate) fn sizes_text(shape: &[usize]) -> String {
     sizes.join(" x ")
 }
 
-fn shape_error(message: String) -> Error {
+pub(crate) fn shape_error(message: String) -> Error {
     Error::new("patworks:multiway:TensorShape", message)
 }
 
@@ -161,7 +161,7 @@ pub(crate) fn no_variation() -> Error {
 
 /// An array as `fit` and `transform` take it: as many values as its shape
 /// says, at least one, and none that is not finite (NaN when `gaps`).
-fn check_values(data: &[f64], shape: &[usize], gaps: bool) -> Result<()> {
+pub(crate) fn check_values(data: &[f64], shape: &[usize], gaps: bool) -> Result<()> {
     let count = shape.iter().try_fold(1usize, |acc, &d| acc.checked_mul(d));
     if shape.is_empty() || count != Some(data.len()) || data.is_empty() {
         return Err(shape_error(format!(
@@ -240,6 +240,16 @@ impl Prepared {
         check_values(data, shape, false)?;
         let (sizes, sample_mode) = check_modes(shape, sample_mode)?;
         let raw = unfold_mode(data, &sizes, sample_mode);
+        Self::from_rows(raw, sizes, sample_mode, center)
+    }
+
+    /// The same of samples that already stand in the rows of a matrix.
+    pub fn from_rows(
+        raw: Mat,
+        sizes: Vec<usize>,
+        sample_mode: usize,
+        center: bool,
+    ) -> Result<Self> {
         let average = mean_of(&raw, center)?;
         let matrix = if center {
             centered(&raw, &average)
@@ -420,6 +430,33 @@ fn projection_rows(basis_rows: &Mat) -> Result<Mat> {
     Ok(mul_bt(&svd.v, &left))
 }
 
+/// `TensorOps.newData`: new samples, for a model fitted on an array of
+/// `sizes`, in the rows of a matrix.
+pub(crate) fn new_samples(
+    data: &[f64],
+    shape: &[usize],
+    sizes: &[usize],
+    sample_mode: usize,
+) -> Result<Mat> {
+    check_values(data, shape, false)?;
+    let count = sizes.len();
+    let given = matlab_shape(shape, 0);
+    let padded = matlab_shape(shape, count);
+    let same = |m: &usize| padded[*m] == sizes[*m];
+    if given.len() > count || !others(sample_mode, count).iter().all(same) {
+        return Err(Error::new(
+            "patworks:multiway:ShapeMismatch",
+            format!(
+                "The model was fitted on an array of {}, with the samples in mode {}; every other size must be the same, and this array is {}.",
+                sizes_text(sizes),
+                sample_mode + 1,
+                sizes_text(shape)
+            ),
+        ));
+    }
+    Ok(unfold_mode(data, &padded, sample_mode))
+}
+
 /// A fitted PARAFAC or Tucker model.
 #[derive(Clone, Debug)]
 pub struct TensorModel {
@@ -496,33 +533,12 @@ impl TensorModel {
         })
     }
 
-    /// `TensorOps.newData`: new samples in rows.
-    fn rows_of(&self, data: &[f64], shape: &[usize]) -> Result<Mat> {
-        check_values(data, shape, false)?;
-        let count = self.sizes.len();
-        let given = matlab_shape(shape, 0);
-        let padded = matlab_shape(shape, count);
-        if given.len() > count
-            || others(self.sample_mode, count)
-                .iter()
-                .any(|&m| padded[m] != self.sizes[m])
-        {
-            return Err(Error::new(
-                "patworks:multiway:ShapeMismatch",
-                format!(
-                    "The model was fitted on an array of {}, with the samples in mode {}; every other size must be the same, and this array is {}.",
-                    sizes_text(&self.sizes),
-                    self.sample_mode + 1,
-                    sizes_text(shape)
-                ),
-            ));
-        }
-        Ok(unfold_mode(data, &padded, self.sample_mode))
-    }
-
     /// Scores of new samples: least squares on the fitted patterns.
     pub fn transform(&self, data: &[f64], shape: &[usize]) -> Result<Mat> {
-        let rows = centered(&self.rows_of(data, shape)?, &self.average);
+        let rows = centered(
+            &new_samples(data, shape, &self.sizes, self.sample_mode)?,
+            &self.average,
+        );
         Ok(mul_bt(&rows, &self.projection_rows))
     }
 

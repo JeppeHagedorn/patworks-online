@@ -226,6 +226,8 @@ pub mod predictor_envelope;
 // ---- maps
 
 // ---- multiway
+pub mod mlpca;
+pub mod npls;
 pub mod parafac;
 pub mod tensor;
 pub mod tucker;

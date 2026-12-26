@@ -1,22 +1,26 @@
-// Models of arrays with three or more dimensions (pw.parafac(), pw.tucker()):
-// the form in which a script gives such data, and what a fitted model can do.
-// patworks.js loads this file with the first fit; the engine (parafac.rs,
-// tucker.rs and tensor.rs, in the module of the later families) has the
-// arithmetic. No DOM.
+// Models of arrays with three or more dimensions (pw.parafac(), pw.tucker(),
+// pw.npls()): the form in which a script gives such data, and what a fitted
+// model can do. patworks.js loads this file with the first fit; the engine
+// (parafac.rs, tucker.rs, npls.rs and tensor.rs, in the module of the later
+// families) has the arithmetic. No DOM.
 //
 // An array is { data, shape, labels }: `data` a flat list of numbers in C
 // order (the last index runs fastest), `shape` the sizes of its modes, and
 // `labels`, which may be left out, one list per mode or null: sample names,
 // wavelengths, times. Nested lists do too, without labels. Every array that a
-// model gives has the same form and the same order of modes.
+// model gives has the same form and the same order of modes. The responses of
+// npls() are such an array of two modes, samples x responses.
 
-export function functions({ PatworksError, engine, matrixInput, regressorError, regressorFailure, shown, tensorInput }) {
+export function functions({ FittedRegressor, PatworksError, engine, engineCall, matrixInput, metricDefinition, onlyOptions, oneWeightsOption, regressorError, regressorFailure, regressorRows, resolveSplit, rowWeights, scoreResponse, shown, splitDesign, splitFoldIds, tensorInput }) {
   const CODES = {
     "patworks:multiway:TensorShape": "SHAPE_MISMATCH",
     "patworks:multiway:ShapeMismatch": "SHAPE_MISMATCH",
     "patworks:multiway:ScoreShape": "SHAPE_MISMATCH",
     "patworks:multiway:Ranks": "COMPONENTS_UNAVAILABLE",
     "patworks:multiway:DegenerateTensor": "COMPONENTS_UNAVAILABLE",
+    "patworks:multiway:TensorNumerics": "NON_FINITE",
+    "patworks:multiway:MemoryLimit": "INVALID_OPTION",
+    "patworks:multiway:Responses": "SHAPE_MISMATCH",
     "patworks:missing:AllVariablesMissing": "ALL_MISSING",
   };
   /** Run `make`; an error of the engine gets its code. */
@@ -41,45 +45,113 @@ export function functions({ PatworksError, engine, matrixInput, regressorError, 
     });
   }
 
-  /** An array as a script gives it, checked: { data, shape, labels }. `gaps`: NaN may be in it; `filling`: what to say of NaN where it may not. */
-  function arrayOf(given, what, { gaps = false, filling = "" } = {}) {
+  /** The place of the value at `index` of an array of `shape`, for a message: "2, 1, 5", counted from 1. */
+  function placeOf(index, shape) {
+    const place = shape.map(() => 0);
+    for (let k = shape.length - 1, rest = index; k >= 0; k--) [place[k], rest] = [(rest % shape[k]) + 1, Math.floor(rest / shape[k])];
+    return place.join(", ");
+  }
+
+  /** An array as a script gives it, checked: { data, shape, labels }. `gaps`: NaN may be in it; `filling`: what to say of NaN where it may not; `id`: of the refusal. */
+  function arrayOf(given, what, { gaps = false, filling = "", id = "patworks:multiway:TensorShape" } = {}) {
     const { data, shape } = tensorInput(given, what);
     const labels = labelsOf(given.labels, shape, what);
     const wrong = gaps ? (v) => v === Infinity || v === -Infinity : (v) => !Number.isFinite(v);
     const first = data.findIndex(wrong);
     if (first >= 0) {
-      const place = shape.map(() => 0);
-      for (let k = shape.length - 1, rest = first; k >= 0; k--) [place[k], rest] = [(rest % shape[k]) + 1, Math.floor(rest / shape[k])];
       const missing = Number.isNaN(data[first]);
-      throw regressorFailure("patworks:multiway:TensorShape", `${what}: ${data.filter(wrong).length} of the ${data.length} values are ${missing ? "missing (NaN) or infinite" : "not finite"}, the first at place ${place.join(", ")} (counted from 1).${missing ? filling : ""}`, "NON_FINITE");
+      throw regressorFailure(id, `${what}: ${data.filter(wrong).length} of the ${data.length} values are ${missing ? "missing (NaN) or infinite" : "not finite"}, the first at place ${placeOf(first, shape)} (counted from 1).${missing ? filling : ""}`, "NON_FINITE");
     }
     return { data, shape, labels };
   }
 
   const sizesOf = (t) => Float64Array.from(t.shape);
+  /** The first difference of two lists of labels of one length; -1 where one is null, or they are of another length. */
+  const firstOther = (own, other) => (own && other && own.length === other.length ? own.findIndex((label, k) => label !== other[k]) : -1);
 
-  class FittedArrayModel {
-    #handle;
-    #labels;
+  /** What a fitted model keeps of the array it was fitted on: its sizes, which mode the samples are, and the labels. */
+  class ArrayForm {
+    constructor(modeSizes, sampleMode, labels) {
+      this.modeSizes = modeSizes;
+      this.sample = sampleMode - 1;
+      this.labels = modeSizes.map((_, mode) => labels[mode] ?? null);
+    }
 
-    constructor(op, options, handle, { data, labels }) {
-      this.#handle = handle;
-      const { modeSizes, coreConsistency, ...ended } = JSON.parse(handle.details());
-      const modes = modeSizes.length;
-      this.#labels = labels.slice(0, modes);
+    /** The matrix of a mode, row-major: its entries x components. */
+    factor(X, mode, rows = this.modeSizes[mode]) {
+      return { X, rows, cols: X.length / rows, labels: this.labels[mode] };
+    }
+
+    /** An array of `count` samples (or components) with the features of the fit. */
+    array(data, count, samples) {
+      return { data, shape: this.modeSizes.map((n, mode) => (mode === this.sample ? count : n)), labels: this.labels.map((own, mode) => (mode === this.sample ? samples : own)) };
+    }
+
+    /** Refuse new samples whose other modes are not those of the fit by label, where both have labels. (The engine refuses other sizes.) */
+    check(t, what) {
+      this.labels.forEach((own, mode) => {
+        const at = mode === this.sample ? -1 : firstOther(own, t.labels[mode]);
+        if (at >= 0) throw new PatworksError("AXIS_MISMATCH", `${what}: entry ${at + 1} of mode ${mode + 1} is ${shown(t.labels[mode][at])}, but ${shown(own[at])} in the array the model was fitted on.`);
+      });
+    }
+
+    /** The sample names of an array, or null. */
+    names(t) {
+      return t.labels[this.sample] ?? null;
+    }
+  }
+
+  /** The engine's part of every fitted model of an array, while it has one, and the form of its array. */
+  const kept = new WeakMap();
+  const formOf = (model) => kept.get(model).form;
+  function engineOf(model) {
+    const { handle } = kept.get(model);
+    if (!handle) throw new PatworksError("STALE_HANDLE", `This fitted ${model.model} was disposed.`);
+    return handle;
+  }
+  const COMPLETE = " New samples must be complete.";
+
+  /** What every fitted model of an array can do; a model of its own adds to it. */
+  class ArrayModel {
+    constructor(op, options, handle, form) {
+      kept.set(this, { handle, form });
       this.model = op;
       Object.assign(this, options);
-      this.modeSizes = modeSizes;
-      const factor = (X, mode) => ({ X, rows: modeSizes[mode], cols: X.length / modeSizes[mode], labels: this.#labels[mode] });
-      const sample = options.sampleMode - 1;
+      this.modeSizes = form.modeSizes;
+    }
+
+    /** The array that scores stand for (as transform() gives them, or rows). */
+    async inverseTransform(scores) {
+      const { X, rows, cols } = matrixInput(scores, "inverseTransform()");
+      const data = call("TRANSFORM_FAILED", () => engineOf(this).inverseTransform(X, rows, cols));
+      return formOf(this).array(data, rows, scores.labels?.length === rows ? Array.from(scores.labels) : null);
+    }
+
+    /** The training array as the model describes it, or new samples by their scores. */
+    async reconstruct(array) {
+      return this.inverseTransform(array === undefined ? this.trainingScores : await this.transform(array));
+    }
+
+    dispose() {
+      const own = kept.get(this);
+      own.handle?.free();
+      own.handle = null;
+    }
+  }
+
+  class FittedArrayModel extends ArrayModel {
+    constructor(op, options, handle, { data, labels }) {
+      const { modeSizes, coreConsistency, ...ended } = JSON.parse(handle.details());
+      const form = new ArrayForm(modeSizes, options.sampleMode, labels);
+      super(op, options, handle, form);
       /** One matrix per mode, row-major: its entries x components, with the labels of the entries. */
-      this.factors = modeSizes.map((_, mode) => factor(handle.factor(mode), mode));
-      this.trainingScores = factor(handle.trainingScores(), sample);
+      this.factors = modeSizes.map((_, mode) => form.factor(handle.factor(mode), mode));
+      this.trainingScores = form.factor(handle.trainingScores(), form.sample);
       if (op === "Tucker") this.core = { data: handle.core(), shape: options.ranks.slice() };
       const { cols } = this.trainingScores;
       /** The pattern of each component over a sample, and the mean sample (zeros without center): arrays with the components, or one, in place of the samples. */
-      this.featureBasis = this.#arrayOf(handle.patterns(), cols, null);
-      this.mean = this.#arrayOf(handle.mean(), 1, null);
+      this.featureBasis = form.array(handle.patterns(), cols, null);
+      this.mean = form.array(handle.mean(), 1, null);
       this.objectiveHistory = handle.objectiveHistory();
       Object.assign(this, ended);
       if (coreConsistency !== undefined) this.coreConsistency = coreConsistency;
@@ -92,62 +164,38 @@ export function functions({ PatworksError, engine, matrixInput, regressorError, 
       if (ended.terminationReason === "maximum-iterations") this.warnings.push(`The fit still improved after ${ended.numIterations} iteration${ended.numIterations === 1 ? "" : "s"}, the most that maxIterations allows; a larger one lets it go on.`);
     }
 
-    #live() {
-      if (!this.#handle) throw new PatworksError("STALE_HANDLE", `This fitted ${this.model} was disposed.`);
-      return this.#handle;
-    }
-
-    /** An array of `count` samples (or components) with the features of the fit. */
-    #arrayOf(data, count, samples) {
-      const sample = this.sampleMode - 1;
-      return { data, shape: this.modeSizes.map((n, mode) => (mode === sample ? count : n)), labels: this.#labels.map((own, mode) => (mode === sample ? samples : own)) };
-    }
-
-    /** New samples: an array whose other modes are those of the fit, by size and, where both have them, by label. */
-    #samples(given, what) {
-      const t = arrayOf(given, what, { filling: " New samples must be complete." });
-      this.#labels.forEach((own, mode) => {
-        const other = t.labels[mode];
-        if (mode === this.sampleMode - 1 || !own || !other || own.length !== other.length) return; // (the engine refuses another size)
-        const at = own.findIndex((label, k) => label !== other[k]);
-        if (at >= 0) throw new PatworksError("AXIS_MISMATCH", `${what}: entry ${at + 1} of mode ${mode + 1} is ${shown(other[at])}, but ${shown(own[at])} in the array the model was fitted on.`);
-      });
+    #samples(array, what) {
+      const t = arrayOf(array, what, { filling: COMPLETE });
+      formOf(this).check(t, what);
       return t;
     }
 
     /** The scores (amounts) of new samples: { X, rows, cols, labels }, row-major samples x components. */
     async transform(array) {
       const t = this.#samples(array, "transform()");
-      const X = call("TRANSFORM_FAILED", () => this.#live().transform(t.data, sizesOf(t)));
+      const X = call("TRANSFORM_FAILED", () => engineOf(this).transform(t.data, sizesOf(t)));
       const { cols } = this.trainingScores;
-      return { X, rows: X.length / cols, cols, labels: t.labels[this.sampleMode - 1] ?? null };
+      return { X, rows: X.length / cols, cols, labels: formOf(this).names(t) };
     }
 
-    /** The array that scores stand for (as transform() gives them, or rows). */
-    async inverseTransform(scores) {
-      const { X, rows, cols } = matrixInput(scores, "inverseTransform()");
-      const data = call("TRANSFORM_FAILED", () => this.#live().inverseTransform(X, rows, cols));
-      return this.#arrayOf(data, rows, scores.labels?.length === rows ? Array.from(scores.labels) : null);
-    }
-
-    /** The training array as the model describes it, or new samples by their scores. */
+    /** The training array as the decomposition has it, or new samples by their scores. */
     async reconstruct(array) {
-      if (array !== undefined) return this.inverseTransform(await this.transform(array));
-      const sample = this.sampleMode - 1;
-      return this.#arrayOf(this.#live().reconstruct(), this.modeSizes[sample], this.#labels[sample]);
+      if (array !== undefined) return super.reconstruct(array);
+      const form = formOf(this);
+      return form.array(engineOf(this).reconstruct(), this.modeSizes[form.sample], form.labels[form.sample]);
     }
 
     /** Of new samples: { scores, reconstruction, qResiduals (the sum of squared residuals of each), relativeReconstructionError (of all together), converged, terminationReason }. */
     async diagnostics(array) {
       const t = this.#samples(array, "diagnostics()");
-      const all = call("TRANSFORM_FAILED", () => this.#live().diagnostics(t.data, sizesOf(t)));
+      const all = call("TRANSFORM_FAILED", () => engineOf(this).diagnostics(t.data, sizesOf(t)));
       const { cols } = this.trainingScores;
       const rows = (all.length - 1 - t.data.length) / (1 + cols);
-      const labels = t.labels[this.sampleMode - 1] ?? null;
+      const labels = formOf(this).names(t);
       const from = 1 + rows + rows * cols;
       return {
         scores: { X: all.slice(1 + rows, from), rows, cols, labels },
-        reconstruction: this.#arrayOf(all.slice(from), rows, labels),
+        reconstruction: formOf(this).array(all.slice(from), rows, labels),
         qResiduals: all.slice(1, 1 + rows),
         relativeReconstructionError: all[0],
         converged: this.converged,
@@ -159,11 +207,6 @@ export function functions({ PatworksError, engine, matrixInput, regressorError, 
       const { model, modeSizes, numComponents, ranks } = this;
       return { op: model, version: 1, ...(ranks ? { ranks } : { numComponents }), sampleMode: this.sampleMode, center: this.center, modeSizes };
     }
-
-    dispose() {
-      this.#handle?.free();
-      this.#handle = null;
-    }
   }
 
   const FILLING = ' Set missingX: "em" to fill missing values during the fit.';
@@ -173,7 +216,298 @@ export function functions({ PatworksError, engine, matrixInput, regressorError, 
     return new FittedArrayModel(op, options, call("FIT_FAILED", () => run(options, t)), t);
   };
 
+  // ---------------------------------------------------------------- N-PLS
+
+  /** The responses as a script gives them: a list with one number per sample, or an array of samples x responses. { data, rows, cols, ids, names }. */
+  function responsesOf(given, what, n) {
+    if (given === undefined || given === null) throw new PatworksError("INVALID_OPTION", `${what} needs the responses after the array: a list with one number per sample, or { data, shape: [samples, responses], labels }.`);
+    const list = Array.isArray(given) || ArrayBuffer.isView(given) ? Array.from(given) : null;
+    const input = list?.every((v) => typeof v === "number") ? { data: list, shape: [list.length, 1] } : given;
+    const { data, shape, labels } = arrayOf(input, `The responses of ${what}`, { id: "patworks:multiway:Responses", filling: " Leave a sample without a reference value out of the array and of the responses." });
+    if (shape.length > 2) throw regressorFailure("patworks:multiway:Responses", `The responses of ${what} are an array of ${shape.join(" x ")}; they need two dimensions, samples x responses.`, "SHAPE_MISMATCH");
+    if (shape[0] === 1 && shape[1] === n) return { data, rows: n, cols: 1, ids: labels[1], names: labels[0] }; // (one response, in a row)
+    return { data, rows: shape[0], cols: shape[1] ?? 1, ids: labels[0], names: labels[1] ?? null };
+  }
+
+  /** Whether an array has a sample in each row, for featureShape to say how to read it (as MATLAB counts dimensions). */
+  const asRows = ({ featureShape }, { shape }) => Boolean(featureShape) && shape.slice(2).every((n) => n === 1);
+  /** The names of the samples: those of the array, or else of the responses; where both have some they must agree. */
+  function sameSamples(own, { ids }, what) {
+    const k = firstOther(own, ids);
+    if (k >= 0) throw new PatworksError("AXIS_MISMATCH", `${what}: sample ${k + 1} is ${shown(own[k])} in the array and ${shown(ids[k])} in the responses.`);
+    return own ?? ids;
+  }
+  /** What a fit or a cross-validation is given, checked: the array, which of its modes the samples are, the responses and the names of the samples. */
+  function trainingData(options, array, Y, what) {
+    const t = arrayOf(array, what, { filling: ' Fill them first: parafac() with missingX: "em" does, in its reconstruct().' });
+    const sample = asRows(options, t) ? 0 : options.sampleMode - 1;
+    const y = responsesOf(Y, what, t.shape[sample] ?? 1);
+    return { t, sample, y, ids: sameSamples(t.labels[sample] ?? null, y, what) };
+  }
+
+  const nplsFit = (o, t, y) =>
+    engine().NplsModel.fit(t.data, sizesOf(t), y.data, y.rows, y.cols, o.numComponents, o.sampleMode, o.center, Float64Array.from(o.featureShape ?? []), o.seed, o.maxIterations, o.tolerance, o.maxBytes);
+
+  /** What a fit that ended early, or did not settle, has to say. */
+  function nplsWarnings({ numComponents, maxIterations }, { numComponentsFitted, terminationReason }) {
+    const only = `Only ${numComponentsFitted} of ${numComponents} component${numComponents === 1 ? "" : "s"} could be fitted`;
+    const said = {
+      "no-response-variation": "The responses are constant, so no component was fitted: the model predicts their mean.",
+      "no-predictive-covariance": `${only}: what is left of the responses has nothing to do with the array.`,
+      "response-residual-tolerance": `${only}: with ${numComponentsFitted === 1 ? "it" : "them"} nothing is left of the responses.`,
+      "dependent-scores": `${only}: the next one would repeat what ${numComponentsFitted === 1 ? "it says" : "they say"}.`,
+      "iteration-limit": `A component still changed after ${maxIterations} iteration${maxIterations === 1 ? "" : "s"}, the most that maxIterations allows; a larger one lets it go on.`,
+    }[terminationReason];
+    return said ? [said] : [];
+  }
+
+  const METRICS = ["rmse", "mae", "bias", "sep", "syx", "r2", "slope", "intercept", "referenceSD", "rpd"];
+  const meanOf = (values) => values.reduce((sum, v) => sum + v, 0) / values.length;
+  const responseNames = ({ names, cols }) => names?.slice() ?? Array.from({ length: cols }, (_, j) => (cols === 1 ? "y" : `y${j + 1}`));
+
+  class FittedNpls extends ArrayModel {
+    constructor(options, handle, { t, y, ids }) {
+      const { modeSizes, weights, yLoadings, scoreCoefficients, yMean, ...ended } = JSON.parse(handle.details());
+      // Samples given as rows have no labels of the modes that featureShape makes of them.
+      const whole = t.shape.length === modeSizes.length && t.shape.every((n, mode) => n === modeSizes[mode]);
+      const form = new ArrayForm(modeSizes, options.sampleMode, whole ? t.labels : []);
+      super("NPLS", options, handle, form);
+      form.labels[form.sample] = ids;
+      const cols = ended.numComponentsFitted;
+      const table = (rows, labels, width = cols) => ({ X: Float64Array.from(rows.flat()), rows: rows.length, cols: width, labels });
+      /** The names of the responses. */
+      this.responseNames = responseNames(y);
+      this.trainingScores = { X: handle.trainingScores(), rows: modeSizes[form.sample], cols, labels: ids };
+      /** One matrix per mode, row-major: its entries x components. That of the samples has the scores, the others the weights, each of length one. */
+      this.factors = modeSizes.map((_, mode) => (mode === form.sample ? this.trainingScores : table(weights[mode - (mode > form.sample)], form.labels[mode])));
+      /** The weight of every value of a sample in each score: an array with the components in place of the samples. */
+      this.featureWeights = form.array(handle.featureWeights(), cols, null);
+      /** The least-squares core of these factors (Bro, Smilde and de Jong 2001). */
+      this.core = { data: handle.core(), shape: modeSizes.map(() => cols) };
+      this.mean = form.array(handle.mean(), 1, null);
+      this.yMean = Float64Array.from(yMean);
+      this.yLoadings = table(yLoadings, this.responseNames);
+      /** The regression of the responses on the scores: components x responses. */
+      this.scoreCoefficients = table(scoreCoefficients, null, y.cols);
+      Object.assign(this, ended);
+      this.warnings = nplsWarnings(options, ended);
+    }
+
+    /** New samples, as an array or, with featureShape, as rows: the array, how many there are and their names. */
+    #samples(array, what) {
+      const t = arrayOf(array, what, { filling: COMPLETE });
+      const form = formOf(this);
+      const size = this.modeSizes.reduce((product, n, mode) => (mode === form.sample ? product : product * n), 1);
+      if (asRows(this, t) && (t.shape[1] ?? 1) === size) return { t, count: t.shape[0], names: t.labels[0] };
+      form.check(t, what);
+      return { t, count: t.shape[form.sample] ?? 1, names: form.names(t) };
+    }
+
+    #responses(data, count, names) {
+      return { data, shape: [count, this.numResponses], labels: [names, this.responseNames.slice()] };
+    }
+
+    /** The responses of new samples: { data, shape: [samples, responses], labels }. */
+    async predict(array) {
+      const { t, count, names } = this.#samples(array, "predict()");
+      return this.#responses(call("PREDICT_FAILED", () => engineOf(this).predictArray(t.data, sizesOf(t))), count, names);
+    }
+
+    /** The scores of new samples: { X, rows, cols, labels }, row-major samples x components. */
+    async transform(array) {
+      const { t, count, names } = this.#samples(array, "transform()");
+      const X = call("TRANSFORM_FAILED", () => engineOf(this).transformArray(t.data, sizesOf(t)));
+      return { X, rows: count, cols: this.numComponentsFitted, labels: names };
+    }
+
+    /**
+     * Of new samples: { scores, predictions, reconstruction, qResiduals (the
+     * sum of squared residuals of each, in the array) }; with their reference
+     * values also `residuals` (reference less prediction) and `perResponse`:
+     * [{ response, rmse, mae, bias, sep, syx, r2, slope, intercept,
+     * referenceSD, rpd }].
+     */
+    async diagnostics(array, Y) {
+      const { t, count, names: own } = this.#samples(array, "diagnostics()");
+      const y = Y === undefined || Y === null ? null : responsesOf(Y, "diagnostics()", count);
+      const names = y ? sameSamples(own, y, "diagnostics()") : own;
+      const all = call("DIAGNOSTICS_FAILED", () => engineOf(this).diagnostics(t.data, sizesOf(t), y?.data ?? new Float64Array(0), y?.rows ?? 0));
+      const cols = this.numComponentsFitted;
+      const values = count * this.numResponses;
+      let at = 0;
+      const take = (length) => all.slice(at, (at += length));
+      const qResiduals = take(count);
+      const scores = { X: take(count * cols), rows: count, cols, labels: names };
+      const predictions = this.#responses(take(values), count, names);
+      const out = { scores, predictions, reconstruction: formOf(this).array(take(t.data.length), count, names), qResiduals };
+      if (y) {
+        out.residuals = this.#responses(take(values), count, names);
+        out.perResponse = this.responseNames.map((response) => ({ response, ...Object.fromEntries(METRICS.map((key) => [key, all[at++]])) }));
+      }
+      return out;
+    }
+
+    /** R² of samples with reference values: the mean over the responses. `weights`: how much each sample counts. */
+    async score(array, Y, options = {}) {
+      if (Y === undefined || Y === null) throw regressorFailure("patworks:estimator:MissingResponses", "score() needs the reference values of the samples after the array.", "INVALID_OPTION");
+      onlyOptions("score()", options, ["weights", "sampleWeights"]);
+      const { count, names } = this.#samples(array, "score()");
+      const weights = rowWeights(oneWeightsOption(options).weights, count);
+      const y = responsesOf(Y, "score()", count);
+      sameSamples(names, y, "score()");
+      if (y.rows !== count || y.cols !== this.numResponses) throw regressorFailure("patworks:multiway:Responses", `score(): the model gives ${count} x ${this.numResponses} predictions, and the reference values are ${y.rows} x ${y.cols}.`, "SHAPE_MISMATCH");
+      const { data } = await this.predict(array);
+      const column = (values, j) => Float64Array.from({ length: count }, (_, i) => values[i * this.numResponses + j]);
+      return meanOf(this.responseNames.map((_, j) => scoreResponse(column(y.data, j), column(data, j), weights).r2));
+    }
+
+    describe() {
+      const { model, numComponents, sampleMode, center, featureShape, modeSizes, numResponses } = this;
+      return { op: model, version: 1, numComponents, sampleMode, center, ...(featureShape ? { featureShape } : {}), modeSizes, numResponses };
+    }
+  }
+
+  /** Samples `rows` of an array, in that order. */
+  function samplesAt({ data, shape }, sample, rows) {
+    const inner = shape.slice(sample + 1).reduce((a, b) => a * b, 1);
+    const block = inner * shape[sample];
+    const out = new Float64Array((data.length / shape[sample]) * rows.length);
+    let at = 0;
+    for (let start = 0; start < data.length; start += block) {
+      for (const row of rows) {
+        out.set(data.subarray(start + row * inner, start + (row + 1) * inner), at);
+        at += inner;
+      }
+    }
+    return { data: out, shape: shape.map((n, mode) => (mode === sample ? rows.length : n)) };
+  }
+
+  /**
+   * npls().crossValidate(array, Y, { method, folds, blockSize, seed; or
+   * foldIds; or splits (makeSplits() or a list of { trainIndices,
+   * testIndices }); scoring, aggregation, weights }): what a model fitted on
+   * the other samples predicts of each sample held out, and what it scores.
+   */
+  async function nplsCrossValidate(o, array, Y, options) {
+    const what = "npls().crossValidate()";
+    onlyOptions(what, options ?? {}, ["method", "folds", "blockSize", "seed", "foldIds", "splits", "scoring", "aggregation", "weights", "sampleWeights"]);
+    const { scoring = "auto", aggregation: how = "auto", weights: given, splits, ...asked } = oneWeightsOption(options ?? {});
+    if (typeof scoring !== "string") throw new PatworksError("INVALID_OPTION", `scoring of ${what} must be the name of a metric, such as "rmse" or "r2"; for another score use the predictions and foldIds of its result.`);
+    const metric = metricDefinition(/^auto$/i.test(scoring) ? "rmse" : scoring);
+    if (metric.task !== "regression") throw new PatworksError("INVALID_OPTION", `Scoring ${metric.name} is for classes; ${what} predicts numbers.`);
+    if (!["auto", "pooled", "mean-fold"].includes(how)) throw new PatworksError("INVALID_OPTION", `aggregation of ${what} must be "auto", "pooled" or "mean-fold"; got ${shown(how)}.`);
+    const aggregation = how === "mean-fold" ? how : "pooled";
+    if (asked.method === "groups") throw new PatworksError("INVALID_SPLIT", `${what} has no groups to read: give { splits: await pw.makeSplits(n, { method: "group", groups }) }, with a label per sample in groups.`);
+    const { t, sample, y, ids } = trainingData(o, array, Y, what);
+    const n = t.shape[sample] ?? 1;
+    if (y.rows !== n) throw regressorFailure("patworks:multiway:Responses", `${what}: the array has ${n} samples, and there are ${y.rows} rows of responses.`, "SHAPE_MISMATCH");
+    const weights = rowWeights(given, n);
+    const design = splits === undefined ? null : splitDesign(splits, n);
+    const own = Object.keys(asked).find((key) => asked[key] !== undefined);
+    if (design && own) throw regressorFailure("patworks:modelSelection:AmbiguousSplits", `Give ${what} splits or ${own}, not both.`, "INVALID_SPLIT");
+    const split = design && !design.foldIds ? { method: "splits" } : resolveSplit(n, design ? { foldIds: design.foldIds } : asked);
+    const foldIds = split.method === "splits" ? null : splitFoldIds({ rows: n }, split, []);
+    const parts = design?.splits ?? [];
+    if (!design) {
+      foldIds.forEach((fold, i) => (parts[fold] ??= { trainIndices: [], testIndices: [] }).testIndices.push(i));
+      parts.forEach((part, fold) => foldIds.forEach((own, i) => own !== fold && part.trainIndices.push(i)));
+    }
+
+    const q = y.cols;
+    const names = responseNames(y);
+    const picked = (rows) => Float64Array.from(rows.flatMap((i) => Array.from(y.data.subarray(i * q, (i + 1) * q))));
+    const column = (values, j) => Float64Array.from({ length: values.length / q }, (_, i) => values[i * q + j]);
+    const numComponentsFitted = [];
+    const warnings = [];
+    const heldOut = parts.map(({ trainIndices, testIndices }, k) => {
+      const which = `${split.method === "splits" ? "Split" : "Fold"} ${k + 1} of ${parts.length}`;
+      let model = null;
+      try {
+        model = call("FIT_FAILED", () => nplsFit(o, samplesAt(t, sample, trainIndices), { data: picked(trainIndices), rows: trainIndices.length, cols: q }));
+        const test = samplesAt(t, sample, testIndices);
+        const ended = JSON.parse(model.details());
+        numComponentsFitted.push(ended.numComponentsFitted);
+        nplsWarnings(o, ended).forEach((text) => warnings.push(`${which}: ${text}`));
+        return call("PREDICT_FAILED", () => model.predictArray(test.data, sizesOf(test)));
+      } catch (error) {
+        throw new PatworksError(error.code ?? "FIT_FAILED", `${which}: ${error.message}`, error.details);
+      } finally {
+        model?.free();
+      }
+    });
+
+    /** Every metric of each response, of the samples `rows` as `data` predicts them; null without a sample that counts. */
+    const scoresOf = (rows, data) => {
+      const w = weights && Float64Array.from(rows, (i) => weights[i]);
+      if (w && !w.some((v) => v > 0)) return null;
+      const truth = picked(rows);
+      return names.map((_, j) => scoreResponse(column(truth, j), column(data, j), w));
+    };
+    const scoreOf = (scores) => (scores ? meanOf(scores.map((s) => s[metric.name])) : NaN);
+    const foldScores = parts.map(({ testIndices }, k) => scoreOf(scoresOf(testIndices, heldOut[k])));
+    const order = parts.flatMap(({ testIndices }) => testIndices);
+    const pooled = new Float64Array(order.length * q);
+    heldOut.reduce((at, values) => (pooled.set(values, at), at + values.length), 0);
+    const all = scoresOf(order, pooled);
+    const pooledScore = scoreOf(all);
+    const meanScore = meanOf(foldScores);
+    const score = aggregation === "pooled" ? pooledScore : meanScore;
+    if (!Number.isFinite(score)) throw regressorFailure("patworks:modelSelection:InvalidScore", `The ${metric.name} of this cross-validation is not a finite number (${score})${aggregation === "mean-fold" ? `: a fold has too few samples${weights ? " that count" : ""} for it, so take aggregation "pooled"` : ""}.`, "INVALID_SCORE");
+    const held = (data, rows) => ({ data, shape: [rows.length, q], labels: [ids && rows.map((i) => ids[i]), names.slice()] });
+    const inOrder = new Float64Array(n * q);
+    order.forEach((i, k) => inOrder.set(pooled.subarray(k * q, (k + 1) * q), i * q));
+    return {
+      ...split,
+      foldIds,
+      ...(design && { numSplits: parts.length, splits: parts, testCounts: design.testCounts, isPartition: design.isPartition, splitPredictions: parts.map(({ testIndices }, k) => held(heldOut[k], testIndices)), pooledPredictions: held(pooled, order), pooledSampleIndices: order }),
+      /** One row per sample; null when a design does not hold out each of them once. */
+      predictions: !design || design.isPartition ? held(inOrder, Array.from({ length: n }, (_, i) => i)) : null,
+      rmse: meanOf(all.map((s) => s.rmse)),
+      scoring: metric.name,
+      aggregation,
+      score,
+      pooledScore,
+      meanScore,
+      foldScores,
+      perResponse: all.map(({ rmse, mae, bias, sep, syx, r2, slope, referenceSD, rpd }, j) => ({ response: names[j], rmse, mae, bias, sep, syx, r2, slope, referenceSD, rpd })),
+      numComponentsFitted,
+      warnings,
+    };
+  }
+
+  /** npls() at the end of a pipeline: every spectrum is an array of featureShape. */
+  class FittedNplsPipeline extends FittedRegressor {
+    constructor(steps, model, dataset, prepared) {
+      super(steps, model, dataset, prepared);
+      this.warnings.push(...nplsWarnings(steps[steps.length - 1], this.details));
+    }
+
+    /** The scores of `dataset`: { ids, scores (rows x columns, row-major), columns, names }. */
+    async transform(dataset) {
+      const X = regressorRows(this, dataset);
+      const columns = this.details.numComponentsFitted;
+      const scores = Float64Array.from(dataset.rows ? engineCall("PREDICT_FAILED", () => this.model.transform(X, dataset.rows)) : []);
+      return { ids: dataset.ids.slice(), scores, columns, names: Array.from({ length: columns }, (_, k) => `npls${k}`) };
+    }
+  }
+
   return {
+    codes: CODES,
+    models: {
+      NPLS: {
+        fit: (step, { X, y, rows, cols }) => {
+          if (!step.featureShape) throw regressorFailure("patworks:multiway:TensorShape", `npls() in a pipeline reads each row of the dataset as an array, and needs featureShape for it: a list of sizes whose product is the number of variables (${cols}), the first of them running fastest. An array itself goes to npls().fit(array, Y).`, "SHAPE_MISMATCH");
+          return nplsFit(step, { data: X, shape: [rows, cols] }, { data: y, rows, cols: 1 });
+        },
+        Fitted: FittedNplsPipeline,
+      },
+    },
+    /** npls().fit(array, Y). */
+    npls: async (options, array, Y) => {
+      const given = trainingData(options, array, Y, "npls().fit()");
+      return new FittedNpls(options, call("FIT_FAILED", () => nplsFit(options, given.t, given.y)), given);
+    },
+    nplsCrossValidate,
     parafac: fitOf("parafac", "PARAFAC", (o, t) => engine().MultilinearModel.parafac(t.data, sizesOf(t), o.numComponents, o.sampleMode, o.center, o.initialization === "random", o.seed, o.maxIterations, o.tolerance, o.missingX === "em")),
     tucker: fitOf("tucker", "Tucker", (o, t) => engine().MultilinearModel.tucker(t.data, sizesOf(t), Float64Array.from(o.ranks ?? []), o.sampleMode, o.center, o.algorithm === "hooi", o.maxIterations, o.tolerance, o.missingX === "em")),
   };
