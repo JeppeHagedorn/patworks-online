@@ -4,7 +4,7 @@
 // file and the engine's third module (pkg/patworks_more). No DOM.
 // docs/ADDING_A_FAMILY.md says how a family uses it.
 
-export function functions({ ClassPredictions, Dataset, FittedNativeClassifier, LATER, PatworksError, declared, errorOption, fitPreprocessing, laterEntry, laterInput, onlyOptions, preparedRows, regressorError, resolvedLater, rowsApart, withheld }) {
+export function functions({ ClassPredictions, Dataset, FittedNativeClassifier, LATER, PatworksError, declared, errorOption, fitPreprocessing, laterEntry, laterInput, onlyOptions, preparedRows, regressorError, resolvedLater, rowsApart, asksFor, withheld }) {
   // ------------------------------------------------------------- steps
   //
   // The engine fits and applies a whole chain of its own steps at once. A step
@@ -32,9 +32,9 @@ export function functions({ ClassPredictions, Dataset, FittedNativeClassifier, L
    * The rows that a step of a family (`op`) is applied to, as it sees them:
    * `X` and `axis` as they reach it, with the groups, the classes and the
    * columns of samples they have. What is to be predicted is not there: `y` is
-   * NaN, and before a classifier the column `answer` is refused by name
-   * (withheld in patworks.js), whether it is these rows' classes or in their
-   * table. (`answer` null: no classifier follows.)
+   * NaN, and before a classifier the column `answer` is refused by name, with
+   * or without its unit (withheld in patworks.js), whether it is these rows'
+   * classes or in their table. (`answer` null: no classifier follows.)
    */
   function asApplied(dataset, X, axis, { answer, op }) {
     const seen = new Dataset({ ...dataset, X, axis, y: unknown(dataset), ...(classColumn(dataset) === answer ? { classes: null } : {}) });
@@ -93,7 +93,7 @@ export function functions({ ClassPredictions, Dataset, FittedNativeClassifier, L
       const width = names?.length ?? kept?.length ?? cols;
       const asNew = asApplied(dataset, data.X, data.axis, { answer, op });
       // A step that names the answer among its columns: if it needs it of new rows, it is refused now and not at the first of them.
-      if (fitted.transformed && read.some((name) => name.normalize("NFC") === answer)) fitted.transform(data.X, data.rows, asNew);
+      if (fitted.transformed && answer !== null && read.some((name) => asksFor(asNew, name, answer))) fitted.transform(data.X, data.rows, asNew);
       const X = given({ op, codes }, data, width, "FIT_FAILED", () => fitted.transformed ?? fitted.transform(data.X, data.rows, asNew));
       const columns = names ? null : (kept ?? Array.from({ length: cols }, (_, j) => j));
       return {

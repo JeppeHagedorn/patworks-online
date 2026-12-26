@@ -546,11 +546,11 @@ console.log("\nGroupCenter with a groupField: what is refused, and what is said\
 
 console.log("\nA column that is the dataset's classes: read of new rows too, unless a classifier predicts it\n");
 const pls2 = pw.pls({ components: 2 });
-/** Rows as a file with a column Instrument, a temperature and a path length as they are written, read with `options`. */
-const fromFile = (options = {}, { written = String, delimiter = ",", mark = "." } = {}) => {
+/** Rows as a file with a column Instrument, a temperature and a path length as they are written, read with `options`; `heads`: { column: its header }, where it is another. */
+const fromFile = (options = {}, { written = String, delimiter = ",", mark = ".", heads = {} } = {}) => {
   const { X, ids, y } = seen;
   const number = (v) => String(v).replace(".", mark);
-  const text = [["id", "Instrument", "Vial", "Temperature", "path", "y", ...Array.from(AXIS, number)], ...ids.map((id, i) => [id, letters[i], `v${i >> 1}`, written([20, 40, 60][i % 3]), written(1 + (i % 4)), number(y[i]), ...Array.from(X.slice(i * 60, (i + 1) * 60), number)])];
+  const text = [["id", ...["Instrument", "Vial", "Temperature", "path"].map((name) => heads[name] ?? name), "y", ...Array.from(AXIS, number)], ...ids.map((id, i) => [id, letters[i], `v${i >> 1}`, written([20, 40, 60][i % 3]), written(1 + (i % 4)), number(y[i]), ...Array.from(X.slice(i * 60, (i + 1) * 60), number)])];
   return pw.datasets.fromCSV(text.map((row) => row.join(delimiter)).join("\n"), { samples: true, response: "y", ...options });
 };
 /** What `run` gives, or its error as the one entry of a list: equal to nothing. */
@@ -598,6 +598,28 @@ const newOf = (step, data) => tried(async () => (await (await pw.pipeline(step, 
   const centroid = pw.pipeline(pw.groupCenterStep({ groupField: "Instrument", mode: "centroid" }), pw.knn({ neighbors: 3 }));
   const bare = new pw.Dataset({ ...seen, samples: null, groups: null });
   check('GroupCenter with mode "centroid" needs it in the fit alone: before a classifier as before', same(await tried(async () => (await (await centroid.fit(table)).predict(bare)).labels), (await (await pw.pipeline(pw.groupCenterStep({ mode: "centroid" }), pw.knn({ neighbors: 3 })).fit(table.withGroups("Instrument"))).predict(bare)).labels));
+  // The header may say more than the name, and a column is found without that too: "Grade" for "Grade (A-C)".
+  const heads = { Instrument: "Instrument (A-C)", Temperature: "Temperature (°C)" };
+  const noted = [
+    ["the classes, by their bare name", fromFile({ classes: heads.Instrument }, { heads }), "Instrument"],
+    ["in the table too", pw.datasets.withClasses(fromFile({}, { heads }), "Instrument"), "Instrument"],
+    ["and the groups", pw.datasets.withClasses(fromFile({}, { heads }), "Instrument").withGroups("Instrument"), "Instrument"],
+    ["classes without the note, and the table with it", pw.datasets.withClasses(fromFile({}, { heads }), letters, { name: "Instrument" }), heads.Instrument],
+  ];
+  for (const [where, data, name] of noted) {
+    const wrong = [];
+    for (const one of [pw.groupCenterStep({ groupField: name }), own({ func: (x, { path }) => (asked.push(x.rows), x), metadataFields: { path: name } })]) {
+      for (const last of [pw.knn({ neighbors: 3 }), pw.plsda({ components: 2 })]) {
+        const said = [await refusal(() => pw.pipeline(one, last).fit(data)), await refusal(() => pw.crossValidate(pw.pipeline(one, last), data, { foldIds }))];
+        if (!said.every((text) => text.startsWith("INVALID_STEP") && text.includes("the classes that the model is to predict"))) wrong.push(...said);
+      }
+    }
+    check(`"Instrument (A-C)" before a classifier of it, ${where}: refused as well`, !wrong.length, wrong.join(" / "));
+  }
+  check("... before new rows are handed over without it", asked.every((rows) => rows > 12), asked.join());
+  await refuses('LoadingSpaceStandardization by "Temperature", where "Temperature (°C)" is to be predicted', () => pw.pipeline(lss({ numComponents: 3, xExternal: design }), pw.knn({ neighbors: 3 })).fit(pw.datasets.withClasses(fromFile({}, { heads }), "Temperature")), "INVALID_STEP", '"Temperature"');
+  const old = pw.datasets.withClasses(fromFile({}, { heads }), "Instrument").withSamples([{ name: "Instrument (old)", values: list(24, (i) => (i % 5 < 2 ? "P" : "Q")) }]);
+  check('... and "Instrument (old)", which is another column, is read as before', (await refusal(() => pw.pipeline(pw.groupCenterStep({ groupField: "Instrument (old)" }), pw.knn({ neighbors: 3 })).fit(old))) === "no error");
   // New rows read with other classes than those of the fit: what they say is known, and is not the answer.
   const graded = new pw.Dataset({ ...seen, classes: list(24, (i) => (scores(24, 0)[i][0] > 0.6 ? "high" : "low")), className: "level" });
   const model = await pw.pipeline(pw.groupCenterStep({ groupField: "Instrument" }), pw.knn({ neighbors: 3 })).fit(graded);
@@ -612,15 +634,79 @@ console.log("\nNumbers that are the groups, the classes or text\n");
     const column = name === "the temperature" ? "Temperature" : "path";
     const wanted = await cvOf(one, fromFile());
     const wrong = [];
-    for (const [how, layout] of Object.entries({ '"20"': {}, '"20.0"': { written: (v) => v.toFixed(1) }, '"2.00e1"': { written: (v) => v.toExponential(2) }, '"20,0"': semicolons((v) => v.toFixed(1)) })) {
+    for (const [how, layout] of Object.entries({ '"20"': {}, '"20.0"': { written: (v) => v.toFixed(1) }, '"20.000"': { written: (v) => v.toFixed(3) }, '"2.00e1"': { written: (v) => v.toExponential(2) }, '"20,0"': semicolons((v) => v.toFixed(1)) })) {
       const data = { "as groups": fromFile({ group: column }, layout), "as classes": fromFile({ classes: column }, layout), "with withGroups()": fromFile({}, layout).withGroups(column), "as groups before others": fromFile({ group: column }, layout).withGroups("Vial") };
       for (const [read, d] of Object.entries(data)) if (!same(await cvOf(one, d), wanted)) wrong.push(`${how} ${read}`);
     }
-    check(`${name}, written "20", "20.0", "2.00e1" or "20,0", is the same number as groups and classes`, !wrong.length, wrong.join(", "));
+    check(`${name}, written "20", "20.0", "20.000", "2.00e1" or "20,0", is the same number as groups and classes`, !wrong.length, wrong.join(", "));
   }
   const whole = await tried(() => pw.crossValidate(pw.pipeline(steps["the temperature"], pls2), fromFile({}, { written: (v) => v.toFixed(1) }).withGroups("Temperature"), { method: "groups" }));
   check("whole levels of the temperature can be held out", whole.foldNames?.join() === "20.0,40.0,60.0" && Number.isFinite(whole.rmse), String(whole));
   await refuses("a thousands separator is no decimal comma", () => pw.pipeline(steps["the temperature"], pls2).fit(fromFile({ group: "Temperature" }, { written: (v) => `"${v / 10},000"` })), "INVALID_TEMPERATURE patworks:adaptation:InvalidTemperature", 'holds text ("2,000" for s1), not numbers');
+  // In a file with decimal commas 1.013 may be 1013: its reader leaves such a column as text, and it is not guessed here either.
+  const thousands = semicolons((v) => (v === 20 || v === 1 ? "998" : `1.0${v}`.padEnd(5, "0")));
+  thousands.written = ((put) => (v) => put(v).replace(",", "."))(thousands.written);
+  const invalid = { "the temperature": "INVALID_TEMPERATURE patworks:adaptation:InvalidTemperature", "a helper's column": "INVALID_OPTION patworks:adaptation:InvalidMetadataValue" };
+  const halves = (data) => [data.take(list(12, (i) => i)), data.take(list(12, (i) => i + 12))];
+  const bare = new pw.Dataset({ ...seen, samples: null, groups: null });
+  for (const [name, one] of Object.entries(steps)) {
+    const column = name === "the temperature" ? "Temperature" : "path";
+    const point = fromFile({}, thousands);
+    const comma = (options) => fromFile(options, semicolons((v) => v.toFixed(1)));
+    const wrong = [];
+    const said = async (how, run, ...words) => {
+      const text = await refusal(run);
+      if (![`holds "1.0`, "decimal commas", "one between thousands", ...words].every((word) => text.includes(word)) || !text.startsWith(invalid[name])) wrong.push(`${how}: ${text}`);
+    };
+    const fit = (data) => () => pw.pipeline(one, pls2).fit(data);
+    await said("a column", fit(point), "the file has");
+    await said("groups", fit(fromFile({ group: column }, thousands)));
+    await said("classes", fit(fromFile({ classes: column }, thousands)));
+    await said("groups before others", fit(fromFile({ group: column }, thousands).withGroups("Vial")));
+    await said("new rows", async () => (await pw.pipeline(one, pls2).fit(comma())).predict(point.take([1, 5, 9])));
+    await said("a stack of two such files", fit(pw.datasets.stack(halves(point))), "the file has");
+    await said("a stack with a file of points", fit(pw.datasets.stack([halves(fromFile({ group: column }))[0], halves(fromFile({ group: column }, thousands))[1]])), "some of the files");
+    await said("joined to spectra of another source", fit(bare.join(point)));
+    const references = (mark) => ["id;y;load", ...seen.ids.map((id, i) => `${id};${String(seen.y[i]).replace(".", mark)};${mark === "," ? ["1.013", "998"][i % 2] : `${i + 0.5}`}`)].join("\n");
+    if (name !== "the temperature") {
+      const twice = pw.datasets.withReferences(pw.datasets.withReferences(bare, references(","), { samples: ["load"], response: "y" }).withGroups("load"), references(".").replace("load", "other"), { samples: ["other"], response: "y" });
+      await said("a table of references read before another", () => pw.fitSteps([own({ func: "divideByReference", metadataFields: { reference: "load" } })], twice));
+    }
+    check(`${name}, written "1.013" in a file with decimal commas: refused, however it came here`, !wrong.length, wrong.join("\n      "));
+
+    // What can be read in one way only is read.
+    const wanted = await cvOf(one, fromFile());
+    const read = {
+      "two files with decimal commas": pw.datasets.stack(halves(comma({ group: column }))),
+      "one with commas and one with points": pw.datasets.stack([halves(comma({ group: column }))[0], halves(fromFile({ group: column }, { written: (v) => v.toFixed(1) }))[1]]),
+      "a file with commas joined to other spectra": bare.join(comma({ group: column })),
+    };
+    const other = [];
+    for (const [how, data] of Object.entries(read)) if (!same(await cvOf(one, data), wanted)) other.push(`${how}: ${await refusal(() => pw.pipeline(one, pls2).fit(data))}`);
+    check(`${name} as groups "20,0" of ${Object.keys(read).join(", ")}: the same numbers`, !other.length, other.join(" / "));
+  }
+  await refuses("... and in the designed set", () => lss({ xExternal: fromFile({}, thousands), sampleIDField: "Vial" }), invalid["the temperature"], "decimal commas");
+  {
+    // The unit in the header may be left out, whatever the column was read as.
+    const heads = { Temperature: "Temperature (°C)", path: "path [cm]" };
+    const wrong = [];
+    for (const [name, one] of Object.entries(steps)) {
+      const column = name === "the temperature" ? "Temperature" : "path";
+      const wanted = [await cvOf(one, fromFile()), await newOf(one, fromFile())];
+      for (const [how, data] of Object.entries({ "as it is": fromFile({}, { heads }), "as groups": fromFile({ group: heads[column] }, { heads }), "as classes": fromFile({ classes: heads[column] }, { heads }), "as both": fromFile({ group: heads[column] }, { heads }).withGroups(heads[column]), "with withGroups()": fromFile({}, { heads }).withGroups(column) })) {
+        if (!same(await cvOf(one, data), wanted[0]) || !same(await newOf(one, data), wanted[1])) wrong.push(`${name} ${how}: ${await refusal(() => pw.pipeline(one, pls2).fit(data))}`);
+      }
+    }
+    check('"Temperature (°C)" read as groups or classes is found as "Temperature", as in the table', !wrong.length, wrong.join(" / "));
+    const grouped = fromFile({ group: heads.Temperature }, { heads });
+    const names = await tried(async () => [grouped.column("Temperature").name, grouped.withGroups("Temperature").groupName]);
+    check("... by column() and withGroups() too, under its whole name", names.every((name) => name === heads.Temperature), String(names));
+    const [a, b] = ["Vial", "Vial (box)"].map((Vial) => fromFile({ group: Vial, samples: ["path"] }, { heads: { Vial } }).take(list(12, (i) => 2 * i)));
+    const joined = await tried(async () => Array.from(b.withoutSamples().join(b, { key: "Vial" }).column("path").values));
+    check("... and by join(), as without a unit", same(joined, Array.from(a.withoutSamples().join(a, { key: "Vial" }).column("path").values)), String(joined));
+    const two = fromFile({ group: heads.Temperature }, { heads }).withSamples([{ name: "Temperature (in)", values: list(24, (i) => i) }, { name: "Temperature (out)", values: list(24, (i) => i) }]);
+    await refuses("... but not where several columns are called so", async () => two.column("Temperature"), "NO_COLUMN", "Temperature (in)");
+  }
   // A function gets the numbers of the table, also when withGroups() has made them the groups ("2.0" + 1 would be "2.01").
   let got;
   const spy = own({ func: (x, { path }) => ((got = path.slice(0, 3)), x), metadataFields: "path" });

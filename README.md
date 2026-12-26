@@ -4885,15 +4885,19 @@ said in the warnings (`extrapolation: "warn"`), which `predict`,
 
 What these three steps have in common about columns:
 
-- A column read as the groups or the classes counts as one too:
-  `{ group: "Temperature" }` gives the same temperatures as a column that is
-  just read. Numbers written as text (`20.0`, `2e1`, and `20,0` in a file with
-  decimal commas) are numbers for a temperature and for a helper.
+- A column read as the groups or the classes counts as one too, and its unit may
+  be left out: `{ group: "Temperature (°C)" }` gives the same temperatures as a
+  column that is just read. Numbers written as text (`20.0`, `2e1`, and `20,0`
+  in a file with decimal commas, or in a stack of such files) are numbers for a
+  temperature and for a helper. An entry whose mark may stand between thousands
+  is refused, not guessed: `1.013` in a file with decimal commas, which reading
+  leaves as text, and `2,000` in one with points.
 - **What a classifier is to predict is no such column.** New rows do not have
   their class, and in a cross-validation it would give the answer away. So a
   step before a classifier that reads the column of the classes in every row is
   refused in the fit (`INVALID_STEP`), also where that column is in the table or
-  is the groups as well. PATworks does not look at this. Before a regression, in `fitSteps`, and
+  is the groups as well, and whether or not it is named with what its header adds
+  in brackets (`Grade` for `Grade (A-C)`). PATworks does not look at this. Before a regression, in `fitSteps`, and
   for what is learned in the fit alone (`groupField` in mode `"centroid"`, the
   `sampleIDField` of a design) the column is read as any other.
 - Where the calibration set is itself the design of

@@ -263,10 +263,19 @@ console.log("\nWhat is refused, and what is said\n");
   const other = new pw.Dataset({ ...gapped, X: gapped.X.map((v) => (Number.isNaN(v) ? 0 : v)) });
   await refuses("... of other rows without a gap, without that sentence", () => fitted.diagnostics(other, { cohort: "calibration" }), "NOT_CALIBRATION", "(same ids, order and spectra).");
   const challenge = (model, calibration) => pw.challengeModel(model, full, "gain", [0.01], { limit: 1, calibration });
-  await refuses("challengeModel() with such calibration rows: the reason is the gaps", () => challenge(fitted, gapped), "NOT_CALIBRATION patworks:validation:CalibrationMismatch", "calibration has gaps (NaN)", "leave calibration out", "fittedImputerStep()");
+  await refuses("challengeModel() with such calibration rows: the reason is the gaps", () => challenge(fitted, gapped), "NOT_CALIBRATION patworks:validation:CalibrationMismatch", "calibration must be the rows the model was fitted on", "calibration has gaps (NaN)", "leave calibration out", "fittedImputerStep()");
   await refuses("... with others it is the rows", () => challenge(fitted, other), "NOT_CALIBRATION patworks:validation:CalibrationMismatch", "calibration must be the rows the model was fitted on");
   const byMeans = await pw.pipeline(pw.fittedImputerStep(), pls).fit(gapped);
   check("... and after fittedImputerStep(), which fills them alike, both take them", (await byMeans.diagnostics(gapped, { cohort: "calibration" })).rows.length === gapped.rows && (await challenge(byMeans, gapped)) !== undefined);
+  const turned = gapped.take(gapped.ids.map((_, i) => gapped.rows - 1 - i));
+  const filledOnce = await pw.pipeline(pw.pls({ components: 2, missingX: "em" })).fit(full);
+  for (const [name, model] of [["fittedImputerStep()", byMeans], ["a fit that had no gaps to fill", filledOnce]]) {
+    const said = [await refusal(() => model.diagnostics(turned, { cohort: "calibration" })), await refusal(() => challenge(model, turned))];
+    check(`... so with other rows after ${name} the reason is the rows, gaps or not`, said[0].endsWith("(same ids, order and spectra).") && said[1].startsWith("NOT_CALIBRATION") && said[1].includes("must be the rows the model was fitted on") && !said[1].includes("gaps"), said.join(" / "));
+  }
+  const byEm = await pw.pipeline(pw.pls({ components: 2, missingX: "em" })).fit(gapped);
+  await refuses('... and after missingX: "em", which fills by iteration too, it is the gaps', () => byEm.diagnostics(gapped, { cohort: "calibration" }), "NOT_CALIBRATION", "Rows with gaps are filled as new rows");
+  await refuses("... in challengeModel() too", () => challenge(byEm, gapped), "NOT_CALIBRATION", "calibration has gaps (NaN)");
   // The routes that hand their steps to the engine in one piece, or keep them in branches.
   const routes = {
     screenPLS: () => pw.screenPLS({ first: [fill()] }, [1, 2], gapped, { folds: 3 }),

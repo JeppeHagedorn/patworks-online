@@ -487,8 +487,8 @@ export class Dataset {
 
   /**
    * One column about the rows, by name: the groups or the classes (by
-   * groupName and className), a column of `samples` (its unit may be left
-   * out when only one column has that name), "id" or "role". Gives { name,
+   * groupName and className), a column of `samples` (the unit of each may be
+   * left out when only one column has that name), "id" or "role". Gives { name,
    * type ("number", "text" or "time"), unit, values (missing: NaN, or null
    * in text), text(i) (the entry of row i as it is written, "1.10" and not
    * "1.1"; "" when missing) }, and zone ("given" or "none") for times, whose
@@ -663,14 +663,15 @@ export class Dataset {
     const { key = "id" } = options;
     const own = joinKey(this, key);
     const theirs = table instanceof Dataset && (key === "id") !== Boolean(labelsNamed(table, key)) ? joinKey(table, key) : null;
+    const theirKey = (theirs?.name ?? key).normalize("NFC");
     let given = table;
     const left = [];
     if (table instanceof Dataset) {
       // Its groups and classes too: fromCSV reads a column headed Batch as the groups. Here they give way to a column of that name.
       const mine = [...labelColumns(this).map((column) => column.name.normalize("NFC")), ...(this.samples?.names ?? [])];
       const labels = labelColumns(table).map((column) => ({ ...column, name: column.name.normalize("NFC") })).filter(({ name }) => !["id", "role"].includes(name) && !tableColumn(table, name));
-      const taken = labels.filter(({ name }) => name !== key.normalize("NFC") && mine.includes(name));
-      if (!table.samples && !labels.some(({ name }) => name !== key.normalize("NFC") && !mine.includes(name))) throw new PatworksError("INVALID_OPTION", "The dataset given to join() has no information per sample (samples), so there is nothing to add.");
+      const taken = labels.filter(({ name }) => name !== theirKey && mine.includes(name));
+      if (!table.samples && !labels.some(({ name }) => name !== theirKey && !mine.includes(name))) throw new PatworksError("INVALID_OPTION", "The dataset given to join() has no information per sample (samples), so there is nothing to add.");
       // The groups "1.1" and "1.10" may stand in its samples as numbers, where they are one entry: then the labels are brought.
       const columns = (table.samples?.columns ?? []).map((column) => {
         const label = labelsNamed(table, column.name);
@@ -681,9 +682,9 @@ export class Dataset {
     }
     const { table: added, lost, notes } = samplesCall(() => joined(given, key, own, this.ids, theirs));
     if (!added) return this;
-    const out = addSamples(this, added, false, `rename it in one of the two, or leave it out here with withoutSamples()`);
+    const out = alsoReadFrom(addSamples(this, added, false, `rename it in one of the two, or leave it out here with withoutSamples()`), table.source);
     const all = [...notes, ...left, ...(lost.length ? [`${lost.length} of ${this.rows} rows are not in the table joined by ${own.name} (${someOf(lost)}).`] : [])];
-    return all.length ? new Dataset({ ...out, source: withNotes(this, all) }) : out;
+    return all.length ? new Dataset({ ...out, source: withNotes(out, all) }) : out;
   }
 
   /** The distinct groups in a stable order (natural sort), or [] without groups. */
@@ -795,11 +796,22 @@ function labelColumns(dataset) {
 /** The column that a classifier is to predict, of rows as a step of its pipeline sees them (families.js): { name, op }, `op` the step that must not read it. */
 const withheld = new WeakMap();
 
+/**
+ * Whether the column that `name` finds in a dataset is the one called
+ * `answer`: each may have the unit or note of the header ("Grade (A-C)") or be
+ * without it, and the dataset may have that column no more.
+ */
+function asksFor(dataset, name, answer) {
+  const found = (one) => (labelsNamed(dataset, one) ?? dataset.samples?.column(one))?.name.normalize("NFC");
+  const [key, there] = [name.normalize("NFC"), found(name)];
+  return key === answer || (there === undefined ? nameAndUnit(answer).name === key : there === answer || there === found(answer));
+}
+
 /** The column of a dataset called `name` (Dataset.column says where it looks), or NO_COLUMN. */
 function findColumn(dataset, name) {
   if (typeof name !== "string" || name.trim() === "") throw new PatworksError("INVALID_OPTION", `A column is asked for by its name; got ${shown(name)}.`);
   const key = name.normalize("NFC");
-  if (withheld.get(dataset)?.name === key) {
+  if (withheld.has(dataset) && asksFor(dataset, key, withheld.get(dataset).name)) {
     throw new PatworksError("INVALID_STEP", `${withheld.get(dataset).op} reads the column "${key}" of every row, and these are the classes that the model is to predict: new rows do not have them, and in a cross-validation they would give the answer away. Name another column.`);
   }
   const labels = labelsNamed(dataset, key);
@@ -834,11 +846,23 @@ function saysAlike(labels, column) {
   return labels.every((label, i) => String(label) === entryLabel(column, i) || read(String(label)) === values[i]) && (type !== "number" || new Set(labels).size === new Set(values).size);
 }
 
-/** Whether the file that a dataset was read from has decimal commas: its groups and classes are "10,0" then. */
-const decimalComma = (dataset) => [dataset.source, dataset.source?.references].some((source) => source?.decimalMark === ",");
+/** Whether the file that a dataset was read from (`source`; of a stack, each of them) has decimal commas: its groups and classes are "10,0" then. */
+const decimalComma = (source) => [source, source?.references].some((from) => from?.decimalMark === ",") || Boolean(source?.parts?.length && source.parts.every(decimalComma));
 
-/** The groups or classes of a dataset called `name`, as a column, or undefined. */
-const labelsNamed = (dataset, name) => labelColumns(dataset).find((column) => column.name.normalize("NFC") === String(name).normalize("NFC"));
+/** The decimal marks of all files that a dataset, or a column of it, was read from (`source`), as far as they are known. */
+const decimalMarks = (source) => [...new Set([source?.decimalMark, source?.references?.decimalMark, ...(source?.joinedMarks ?? []), ...(source?.parts ?? []).flatMap(decimalMarks)].filter(Boolean))];
+
+/** The groups or classes of a dataset called `name`, as a column, or undefined. As in its table, the unit may be left out ("Temperature" for "Temperature (°C)"), where the table has none of that name. */
+function labelsNamed(dataset, name) {
+  const key = String(name).normalize("NFC");
+  const labels = labelColumns(dataset);
+  const called = (column) => column.name.normalize("NFC") === key;
+  const near = (column) => nameAndUnit(column.name.normalize("NFC")).name === key;
+  const exact = labels.find(called);
+  if (exact || key === "id" || key === "role" || dataset.samples?.columns.some((column) => called(column) || near(column))) return exact;
+  const found = labels.filter(near);
+  return found.every((column) => column.name === found[0].name) ? found[0] : undefined;
+}
 
 /** The number column called `name`, also when it is the groups or classes made of it ("10.0", or "10,0" in the file); null when there is none. */
 function numbersOf(dataset, name) {
@@ -1638,7 +1662,7 @@ function joinReferences(dataset, text, options) {
   const matched = new Set(match);
   if (matched.size !== n) throw new PatworksError("INTERNAL", "withReferences gave one reference row to two spectra; please report this.");
   const ignored = table.ids.filter((_, r) => !matched.has(r));
-  const joined = new Dataset({
+  const made = new Dataset({
     ...dataset,
     responseName: table.responseName,
     responseUnit: table.responseUnit,
@@ -1664,6 +1688,7 @@ function joinReferences(dataset, text, options) {
       },
     },
   });
+  const joined = alsoReadFrom(made, dataset.source?.references); // (a table that was joined before)
   // The columns of the table kept with { samples }, each with its spectrum.
   const kept = table.samples ? samplesCall(() => sampleTable(table.samples, table.ids)) : null;
   return kept ? addSamples(joined, kept.take(match, dataset.ids), false, `leave it out with { samples: [...] }, or take the old one away with withoutSamples()`) : joined;
@@ -3275,7 +3300,7 @@ class FittedPipeline {
         // The calibration rows themselves: same ids in the same order and the same spectra.
         const same = rows === cal.rows && ids.every((id, i) => id === cal.ids[i]) && X.every((v, i) => v === cal.X[i]);
         if (!same) {
-          throw new PatworksError("NOT_CALIBRATION", `cohort "calibration" needs the exact rows the model was fitted on (same ids, order and spectra)${given.gaps === null && !dataset.X.some(Number.isNaN) ? "" : ". Rows with gaps are filled as new rows when they are given again; leave the dataset out for the calibration rows as the fit filled them"}.`);
+          throw new PatworksError("NOT_CALIBRATION", `cohort "calibration" needs the exact rows the model was fitted on (same ids, order and spectra)${filledAnew(this, dataset) ? ". Rows with gaps are filled as new rows when they are given again; leave the dataset out for the calibration rows as the fit filled them" : ""}.`);
         }
       } else if (given.gaps !== null) {
         // The model as it is now: it may be disposed while the statistics wait for the extras module.
@@ -10455,6 +10480,12 @@ function splitCodes(values, n, name, id = "patworks:modelSelection:InvalidSplitS
   });
 }
 
+/** `dataset`, which has columns read from the files of another `source` too: its decimal marks are kept, for numbers in text (columnNumbers). */
+function alsoReadFrom(dataset, source) {
+  const marks = decimalMarks(source).filter((mark) => !decimalMarks(dataset.source).includes(mark));
+  return marks.length ? new Dataset({ ...dataset, source: { ...dataset.source, joinedMarks: [...(dataset.source?.joinedMarks ?? []), ...marks] } }) : dataset;
+}
+
 /** A sentence about where the rows come from, for source.notes of a dataset made from `dataset`. */
 const withNotes = (dataset, notes) => ({ ...dataset.source, notes: [...(dataset.source?.notes ?? []), ...notes] });
 
@@ -10495,7 +10526,7 @@ function rowOrder(dataset, name, orderAs) {
   // Labels that are numbers: the table may hold their values, and the file says whether they have a decimal comma.
   const there = column.label && tableColumn(dataset, name);
   const typed = there?.type === "number" && column.values.every((value, i) => Number(String(value).replace(",", ".")) === there.values[i]) ? there : undefined;
-  const { rows, equal } = samplesCall(() => orderOf(column, orderAs, dataset.ids, { typed, comma: decimalComma(dataset) }));
+  const { rows, equal } = samplesCall(() => orderOf(column, orderAs, dataset.ids, { typed, comma: decimalComma(dataset.source) }));
   const warnings = (splits) => {
     const tied = splits.flatMap(({ trainIndices, testIndices }, k) => (equal(trainIndices.at(-1), testIndices[0]) ? [{ k, text: [...new Set([trainIndices.at(-1), testIndices[0]].map((row) => entryText(column, row)))].join(", ") }] : []));
     if (!tied.length) return [];
@@ -14094,7 +14125,7 @@ export function mccvOutlierMap(...args) {
 // validation-studies.js, which loads with the first call; what the methods of a
 // fitted pipeline and the precision report take too is here.
 
-const studyPart = laterPart("The functions that challenge and compare models", () => import("./validation-studies.js"), () => ({ Dataset, FittedPipeline, MODELS, PatworksError, STEP_ERROR, chainPayloadWithGroups, checkConfidence, core, engineJSON, extras, fitChain, frozenCopy, isPipelineTemplate, labelsOf, matlabNumberLabel, matrixInput, namedLabels, oneOf, onlyOptions, pfail, pooledRMSE, precisionCall, preprocessError, probability, refuseClassifierModel, requireFinite, resolvePlan, rowLabels, rowsOf2, sameAxis, shown, sortedCodes, sprintfG, stableCodes, uncertaintyError, uncertaintyFailure, unpack, validationCall, validationError, validationJSON, vfail, viaCopies, viaExtras, wholeNumber, workflowOptions, xengine }));
+const studyPart = laterPart("The functions that challenge and compare models", () => import("./validation-studies.js"), () => ({ Dataset, FittedPipeline, MODELS, PatworksError, STEP_ERROR, chainPayloadWithGroups, checkConfidence, core, engineJSON, extras, filledAnew, fitChain, frozenCopy, isPipelineTemplate, labelsOf, matlabNumberLabel, matrixInput, namedLabels, oneOf, onlyOptions, pfail, pooledRMSE, precisionCall, preprocessError, probability, refuseClassifierModel, requireFinite, resolvePlan, rowLabels, rowsOf2, sameAxis, shown, sortedCodes, sprintfG, stableCodes, uncertaintyError, uncertaintyFailure, unpack, validationCall, validationError, validationJSON, vfail, viaCopies, viaExtras, wholeNumber, workflowOptions, xengine }));
 
 // MATLAB's sprintf("%.<precision>g", x).
 const sprintfG = (x, precision = 6) => (Number.isNaN(x) ? "NaN" : !Number.isFinite(x) ? (x > 0 ? "Inf" : "-Inf") : x === 0 ? "0" : formatG(x, precision));
@@ -17908,6 +17939,9 @@ function emStages(fitted, model = fitted.model, before = 0, member = "") {
 /** The warnings of a fitted model whose imputation stopped at its limit in the fit that `place` names. */
 const emWarnings = (fitted, place) => emStages(fitted).flatMap((stage) => stage.warning(place));
 
+/** Whether `dataset` has gaps that a fitted model fills otherwise than those of its calibration rows, which its fit filled by iteration: given again, those rows are not the same. */
+const filledAnew = (fitted, dataset) => dataset.X.some(Number.isNaN) && emStages(fitted).some(({ row }) => row.numMissing > 0);
+
 /** What a cross-validation keeps of the imputations in its folds: refitFolds adds each fitted model. `fold` in a row counts from 0, as foldIds does. */
 function emLog(numFolds) {
   const emConverged = new Array(numFolds).fill(true);
@@ -21191,7 +21225,7 @@ const familyNeeds = () => ({
 });
 
 /** The machinery that the families share: the chain of steps with one of theirs in it, and their fitted classifier. */
-const familiesPart = laterPart("The later families", () => import("./families.js"), () => ({ ClassPredictions, Dataset, FittedNativeClassifier, LATER, PatworksError, declared, errorOption, fitPreprocessing, laterEntry, laterInput, onlyOptions, preparedRows, regressorError, resolvedLater, rowsApart, withheld }));
+const familiesPart = laterPart("The later families", () => import("./families.js"), () => ({ ClassPredictions, Dataset, FittedNativeClassifier, LATER, PatworksError, declared, errorOption, fitPreprocessing, laterEntry, laterInput, onlyOptions, preparedRows, regressorError, resolvedLater, rowsApart, asksFor, withheld }));
 
 /** laterPart() of a family: its file, with the engine's third module and families.js. */
 const familyPart = (what, load, needs) => laterPart(what, () => Promise.all([load(), morePart.get(), familiesPart.get()]).then(([file]) => file), () => ({ ...familyNeeds(), ...needs?.() }));
@@ -21310,13 +21344,29 @@ function adaptationColumn(what, ids, read) {
 }
 /** The number that a text is, NaN when it is none. */
 const numeral = (text) => (/^\s*[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?\s*$/i.test(text) ? Number(text) : NaN);
+/**
+ * How the entries of a text column are read as numbers, by the decimal marks of
+ * the files they are from: { read(entry), open(entry) }, `open` where the mark
+ * in it may as well stand between thousands. A reader leaves a column such as
+ * 1.013, 998, 1.020 of a file with decimal commas as text for that reason.
+ */
+function numbersInText(source) {
+  const marks = decimalMarks(source);
+  if (!marks.includes(",")) return { read: numeral, open: () => false };
+  const unsure = marks.length > 1 ? /^\s*[+-]?[1-9]\d{0,2}([.,]\d{3})+\s*$/ : /\./;
+  return { read: (entry) => numeral(entry.replace(",", ".")), open: (entry) => unsure.test(entry) && !Number.isNaN(numeral(entry.replace(/[.,]/g, ""))) };
+}
 /** The numbers in the column `name` of a dataset, one for every row (`ids`: those of a temperature, if not said). */
 const columnNumbers = (dataset, name, what, ids = ["patworks:adaptation:MissingTemperature", "patworks:adaptation:InvalidTemperature"]) =>
   adaptationColumn(what, ids, () => {
-    const column = findColumn(dataset, name);
+    const found = findColumn(dataset, name);
+    const column = numbersOf(dataset, name) ?? found; // (the numbers that withGroups() made groups of)
     const { type } = column;
-    // (Groups and classes are text: "20.0" for 20, or "20,0" where the file has it so.)
-    const values = type === "text" ? column.values.map((entry) => (entry === null ? NaN : numeral(decimalComma(dataset) ? entry.replace(",", ".") : entry))) : column.values.slice();
+    // (Groups and classes that were read as such are text: "20.0" for 20, or "20,0" where the file has it so.)
+    const { read, open } = numbersInText(dataset.source);
+    const unsure = type === "text" ? column.values.findIndex((entry) => entry !== null && open(entry)) : -1;
+    if (unsure >= 0) throw adaptationFail(ids[1], `${what} The column "${name}" holds ${shown(column.values[unsure])} for ${dataset.ids[unsure]}, and ${decimalMarks(dataset.source).length > 1 ? "some of the files read here have" : "the file has"} decimal commas: its mark may be one for decimals or one between thousands. Write whole numbers without it (1013), and decimals as the rest of the file (1,013).`);
+    const values = type === "text" ? column.values.map((entry) => (entry === null ? NaN : read(entry))) : column.values.slice();
     const odd = values.findIndex((v, i) => Number.isNaN(v) && type === "text" && column.values[i] !== null);
     if (type === "time" || odd >= 0) throw adaptationFail(ids[1], `${what} The column "${name}" holds ${type === "time" ? "times" : `text (${shown(column.values[odd])} for ${dataset.ids[odd]})`}, not numbers.`);
     requireEntries(dataset, column);

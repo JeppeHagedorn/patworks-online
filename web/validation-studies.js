@@ -13,7 +13,7 @@
 // starts with (codes, refusals, JSON for the engine) is there.
 
 /** The functions, made with what they take from patworks.js, which is the caller. */
-export function functions({ Dataset, FittedPipeline, MODELS, PatworksError, STEP_ERROR, chainPayloadWithGroups, checkConfidence, core, engineJSON, extras, fitChain, frozenCopy, isPipelineTemplate, labelsOf, matlabNumberLabel, matrixInput, namedLabels, oneOf, onlyOptions, pfail, pooledRMSE, precisionCall, preprocessError, probability, refuseClassifierModel, requireFinite, resolvePlan, rowLabels, rowsOf2, sameAxis, shown, sortedCodes, sprintfG, stableCodes, uncertaintyError, uncertaintyFailure, unpack, validationCall, validationError, validationJSON, vfail, viaCopies, viaExtras, wholeNumber, workflowOptions, xengine }) {
+export function functions({ Dataset, FittedPipeline, MODELS, PatworksError, STEP_ERROR, chainPayloadWithGroups, checkConfidence, core, engineJSON, extras, filledAnew, fitChain, frozenCopy, isPipelineTemplate, labelsOf, matlabNumberLabel, matrixInput, namedLabels, oneOf, onlyOptions, pfail, pooledRMSE, precisionCall, preprocessError, probability, refuseClassifierModel, requireFinite, resolvePlan, rowLabels, rowsOf2, sameAxis, shown, sortedCodes, sprintfG, stableCodes, uncertaintyError, uncertaintyFailure, unpack, validationCall, validationError, validationJSON, vfail, viaCopies, viaExtras, wholeNumber, workflowOptions, xengine }) {
   // ---- challengeModel and compareChallenges
 
   const CHALLENGE_KINDS = ["shift", "gain", "offset", "tilt", "broadening", "noise", "combined"];
@@ -256,8 +256,8 @@ export function functions({ Dataset, FittedPipeline, MODELS, PatworksError, STEP
             own = await model.diagnostics(cal, { confidence, cohort: "calibration" });
           } catch (error) {
             if (error instanceof PatworksError && error.code === "NOT_CALIBRATION") {
-              const gaps = cal.X.some(Number.isNaN);
-              throw vfail("patworks:validation:CalibrationMismatch", gaps ? "calibration has gaps (NaN), and this model fills them otherwise in rows it is given than it did in its fit, so its own rows are not recognised: leave calibration out (the challenge then gives no T² and Q), or fit the model on complete spectra or after fittedImputerStep(), which fills them alike." : "calibration must be the rows the model was fitted on (same ids, order and spectra): the T² and Q limits are the model's own.");
+              const gaps = filledAnew(model, cal) ? " This calibration has gaps (NaN), and this model fills them otherwise in rows it is given than it did in its fit, so its own rows are not recognised either: leave calibration out (the challenge then gives no T² and Q), or fit the model on complete spectra or after fittedImputerStep(), which fills them alike." : "";
+              throw vfail("patworks:validation:CalibrationMismatch", `calibration must be the rows the model was fitted on (same ids, order and spectra): the T² and Q limits are the model's own.${gaps}`);
             }
             throw error;
           }
