@@ -1,8 +1,10 @@
 {
  "tsne": ["TSNE"],
  "t-sne": ["TSNE"],
- "find groups": ["TSNE"],
- "map of samples": ["TSNE"],
+ "umap": ["UMAP"],
+ "manifold": ["UMAP"],
+ "find groups": ["TSNE", "UMAP"],
+ "map of samples": ["TSNE", "UMAP"],
  "neighborhood preservation": ["trustworthiness"],
  "trust the score plot": ["trustworthiness"],
  "continuity": ["trustworthiness"]

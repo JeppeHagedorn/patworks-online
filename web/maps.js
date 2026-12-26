@@ -1,6 +1,7 @@
-// Maps of the samples: t-SNE (pw.tsne()) and how well a map keeps the
-// neighbours of the data (pw.trustworthiness()). patworks.js loads this file with the first call; the
-// engine (tsne.rs and embedding.rs, in the module of the later
+// Maps of the samples: t-SNE (pw.tsne()), UMAP (pw.umap(), a step and a model
+// of its own) and how well a map keeps the neighbours of the data
+// (pw.trustworthiness()). patworks.js loads this file with the first call; the
+// engine (tsne.rs, umap.rs and embedding.rs, in the module of the later
 // families) has the arithmetic, and goes in portions, so that a caller can show
 // how far it is. No DOM.
 
@@ -13,7 +14,9 @@ export function functions({
     "patworks:decomposition:EmbeddingMemoryLimit": "TOO_LARGE",
     "patworks:decomposition:EmbeddingScale": "FIT_FAILED",
     "patworks:decomposition:EmbeddingSize": "SHAPE_MISMATCH",
+    "patworks:decomposition:InvalidMinDist": "INVALID_OPTION",
     "patworks:decomposition:InvalidPerplexity": "INVALID_OPTION",
+    "patworks:decomposition:LocalConnectivity": "INVALID_OPTION",
     "patworks:decomposition:TooFewSamples": "TOO_FEW_ROWS",
     "patworks:metrics:TrustworthinessNeighbors": "INVALID_OPTION",
     "patworks:metrics:TrustworthinessRows": "SHAPE_MISMATCH",
@@ -52,7 +55,7 @@ export function functions({
     }
   }
 
-  /** A fitted map: where the samples lie, and what the spectra were before. */
+  /** What the two fitted maps share: where the samples lie, and what the spectra were before. */
   class FittedMap {
     #model;
     constructor(model, step, prefix, { ids, axis, axisUnit }) {
@@ -141,7 +144,7 @@ export function functions({
     async transform(dataset) {
       const { X } = this._rows(dataset);
       if (X.length !== this.#training.length || !X.every((v, i) => v === this.#training[i])) {
-        throw regressorFailure("patworks:decomposition:TransductiveEmbedding", "t-SNE cannot place new samples on a map: it moves the training samples only. Take a PCA, which can, or fit t-SNE on all samples together.", "UNSUPPORTED_MODEL");
+        throw regressorFailure("patworks:decomposition:TransductiveEmbedding", "t-SNE cannot place new samples on a map: it moves the training samples only. Take umap() or a PCA, which can, or fit t-SNE on all samples together.", "UNSUPPORTED_MODEL");
       }
       return this._places(dataset, this.embedding.slice());
     }
@@ -158,6 +161,45 @@ export function functions({
     /** The joint probabilities of the samples (n x n, row-major), which the map is to follow. */
     probabilityMatrix() {
       return this._live().probabilities();
+    }
+  }
+
+  // ------------------------------------------------------------ UMAP
+
+  const umapRun = (o, { X, rows, cols }) =>
+    engine().UmapModel.start(X, rows, cols, o.numComponents, o.numNeighbors, o.minDist, o.spread, o.localConnectivity, o.maxIterations, o.transformEpochs, o.learningRate, o.negativeSampleRate, o.repulsionStrength, o.initialization === "random", o.standardize, o.seed, o.maxMemoryMB);
+  /** What a fitted one says of itself, in a pipeline and alone. */
+  const umapDetails = (model) => {
+    const { curve, ...said } = JSON.parse(model.details());
+    return { curveA: curve[0], curveB: curve[1], ...said, terminationReason: "fixed-epochs-completed" };
+  };
+
+  class FittedUmap extends FittedMap {
+    constructor(model, step, dataset) {
+      super(model, step, "umap", dataset);
+      const n = this.numSamples;
+      const take = reader(model.numbers());
+      this.mean = take(this.axis.length);
+      this.scale = take(this.axis.length);
+      this.rho = take(n);
+      this.sigma = take(n);
+      /** Rows x numComponents, row-major. */
+      this.embedding = take(n * this.numComponents);
+      /** Rows x numNeighbors, row-major: the nearest first; places of rows count from 0. */
+      this.neighborDistances = take(n * step.numNeighbors);
+      this.neighborIndices = model.neighbors();
+      const places = model.graphPlaces();
+      /** The entries of the symmetric graph that are not zero. */
+      this.graph = { rows: places.slice(0, places.length / 2), columns: places.slice(places.length / 2), weights: model.graphWeights() };
+      Object.assign(this, umapDetails(model));
+      const apart = this.trainIds.filter((_, i) => !this.membershipConverged[i]);
+      this.warnings = apart.length ? [`The weights of the neighbours of ${apart.length} of ${n} samples (${listed(apart)}) do not add up to log2(numNeighbors): too many of their neighbours are equally near.`] : [];
+    }
+
+    /** The places of the rows of `dataset` on the map: { ids, scores (rows x columns, row-major), columns, names }. */
+    async transform(dataset) {
+      const { X, rows } = this._rows(dataset);
+      return this._places(dataset, call("PREDICT_FAILED", dataset, () => this._live().transform(X, rows)));
     }
   }
 
@@ -181,11 +223,34 @@ export function functions({
   function mapOf(given) {
     if (given instanceof FittedMap) return { X: given.embedding, rows: given.numSamples, ids: given.trainIds, mean: given.mean, scale: given.scale };
     if (typeof given?.then === "function") throw new PatworksError("INVALID_OPTION", `The map of ${what} is a promise: write await before the call that makes it.`);
+    if (given?.op === "UMAP") throw regressorFailure("patworks:metrics:TrustworthinessUnfitted", `The map of ${what} is a umap() that is not fitted: give await umap(...).fit(dataset).`, "NOT_FITTED");
     return rowsOf(given, `The map of ${what}`);
   }
 
   return {
     codes,
+    steps: {
+      UMAP: {
+        fit: (step, input) => {
+          const model = call("FIT_FAILED", input.dataset, () => umapRun(step, input));
+          try {
+            while (!call("FIT_FAILED", input.dataset, () => model.step(Infinity)));
+          } catch (error) {
+            model.free();
+            throw error;
+          }
+          const embedding = model.embedding();
+          return {
+            transformed: embedding,
+            transform: (X, rows, data) => call("TRANSFORM_FAILED", data, () => model.transform(X, rows)),
+            names: named("umap", step.numComponents),
+            details: { ...umapDetails(model), embedding, trainIds: input.dataset.ids.slice() },
+            free: () => model.free(),
+          };
+        },
+      },
+    },
+
     async tsne(dataset, options = {}) {
       checkDataset(dataset, "The data of tsne()");
       const { onProgress: given, ...o } = wave7Options("tsne()", options, { ...Object.fromEntries(Object.entries(tsneRules).map(([key, [value]]) => [key, value])), onProgress: undefined });
@@ -199,6 +264,16 @@ export function functions({
       const held = { ids: ids.slice(), axis: axis.slice(), axisUnit };
       const training = Float64Array.from(X);
       return new FittedTsne(await toItsEnd(run, onProgress), Object.freeze({ op: "TSNE", version: 1, ...o }), held, training);
+    },
+
+    async fitUmap(step, dataset, options = {}) {
+      checkDataset(dataset, "The data of umap().fit()");
+      onlyOptions("umap().fit()", options, ["onProgress"]);
+      const onProgress = callback(options.onProgress, "onProgress of umap().fit()");
+      requireFiniteSpectra(dataset, "umap().fit()");
+      const run = call("FIT_FAILED", dataset, () => umapRun(step, dataset));
+      const held = { ids: dataset.ids.slice(), axis: dataset.axis.slice(), axisUnit: dataset.axisUnit };
+      return new FittedUmap(await toItsEnd(run, onProgress), step, held);
     },
 
     async trustworthiness(data, map, options = {}) {

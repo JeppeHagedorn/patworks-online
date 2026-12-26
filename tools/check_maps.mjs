@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// Maps of the samples: t-SNE (pw.tsne()) and pw.trustworthiness() through the
-// public API: tsne.rs and embedding.rs in the engine's third module,
-// web/maps.js.
+// Maps of the samples: t-SNE (pw.tsne()), UMAP (pw.umap()) and
+// pw.trustworthiness() through the public API: tsne.rs, umap.rs and
+// embedding.rs in the engine's third module, web/maps.js.
 //
 //   node tools/check_maps.mjs
 //
@@ -11,7 +11,7 @@
 // methods; crates/patworks-core/tests/maps.rs compares more of them in Rust).
 // Then what must hold whatever the numbers are, what is refused, and that a
 // long run says how far it is and can be ended. Last, how well the maps keep
-// the neighbours beside those of scikit-learn, five seeds each.
+// the neighbours beside those of scikit-learn and umap-learn, five seeds each.
 
 import { readFileSync } from "node:fs";
 import { familyChecks, loadEngine } from "./family_checks.mjs";
@@ -137,7 +137,7 @@ console.log("\nt-SNE: PATworks' own tests\n");
   const again = await fitted.transform(small);
   check("transform() of the training spectra is the map", same(again.scores, fitted.embedding) && again.columns === 2 && again.names.join() === "tsne0,tsne1" && again.ids.join() === small.ids.join());
   const elsewhere = await refusal(() => fitted.transform(new pw.Dataset({ ...small, X: small.X.map((v) => v + shift) })));
-  check(`... and of others refused, ${error}`, elsewhere.startsWith(`UNSUPPORTED_MODEL ${error}: `) && elsewhere.includes("a PCA"), elsewhere);
+  check(`... and of others refused, ${error}`, elsewhere.startsWith(`UNSUPPORTED_MODEL ${error}: `) && elsewhere.includes("umap()"), elsewhere);
   const memory = await refusal(() => pw.tsne(small, t.memory.options));
   check(`too much memory: ${t.memory.error}`, memory.startsWith(`TOO_LARGE ${t.memory.error}: `), memory);
 }
@@ -203,6 +203,86 @@ console.log("\nt-SNE: whatever the numbers\n");
 }
 await called("tsne()", (d) => pw.tsne(d, { perplexity: 8, maxIterations: 40, exaggerationIterations: 10 }), { data: cal, keeps: true });
 
+// ---------------------------------------------------------------- UMAP
+
+console.log("\nUMAP: PATworks' own tests\n");
+{
+  const u = upstream.umap;
+  {
+    const fitted = await pw.umap(u.graph.options).fit(small);
+    const { rows, columns, weights } = fitted.graph;
+    const at = new Map(Array.from(weights, (w, e) => [`${rows[e]},${columns[e]}`, w]));
+    within("the graph is symmetric", Math.max(...Array.from(weights, (w, e) => Math.abs(w - (at.get(`${columns[e]},${rows[e]}`) ?? Infinity)))), 1e-14);
+    check("... without a pair of one sample, with weights up to 1", rows.every((v, e) => v !== columns[e]) && weights.every((w) => w > 0 && w <= 1 + 2 ** -52));
+    check("the widths are positive", fitted.sigma.every((v) => v > 0));
+  }
+  const { options, neighbors, above, newRows, shift, limit } = u.neighborhoods;
+  const fitted = await pw.umap(options).fit(small);
+  const map = rowsOf(fitted.embedding, 2);
+  const [own, other] = [map, spreadOut(map)].map((Y) => agreement(upstream.embeddingData, Y, neighbors));
+  check(`the map keeps neighbours: ${own.toFixed(2)}, in disorder ${other.toFixed(2)}`, own > other + above);
+  check("transform() of the training spectra is the map", same((await fitted.transform(small)).scores, fitted.embedding));
+  const moved = small.take(newRows);
+  const fresh = new pw.Dataset({ ...moved, X: moved.X.map((v) => v + shift) });
+  const placed = await fitted.transform(fresh);
+  check("new samples get a place, the same again", placed.scores.length === 6 && placed.scores.every(Number.isFinite) && same((await fitted.transform(fresh)).scores, placed.scores));
+  within("... and the same alone", apart(Array.from((await fitted.transform(fresh.take([1]))).scores), Array.from(placed.scores.slice(2, 4))), limit);
+  const near = Math.max(...newRows.map((row, k) => Math.hypot(...[0, 1].map((c) => placed.scores[2 * k + c] - map[row][c]))));
+  const wide = Math.max(...fitted.embedding) - Math.min(...fitted.embedding);
+  check(`... beside the samples that they nearly are (${near.toFixed(2)} away, the map ${wide.toFixed(1)} wide)`, near < wide / 5);
+  check("the names of the coordinates", placed.names.join() === u.names.names.join() && fitted.names.join() === u.names.names.join());
+  const duplicates = await pw.umap(u.duplicates.options).fit(datasetOf(upstream.tsne.duplicates.rows));
+  check("groups of equal samples: a finite map, and it is said that weights do not add up", duplicates.embedding.every(Number.isFinite) && duplicates.warnings.length === 1 && duplicates.warnings[0].includes("18 of 18"), duplicates.warnings[0]);
+  const far = await pw.umap(u.wide.options).fit(datasetOf(upstream.tsne.wide.rows));
+  within("small distances in groups far apart", apart(Array.from(far.neighborDistances), u.wide.distances.flat()), u.wide.limit);
+  const memory = await refusal(() => pw.umap(u.memory.options).fit(small));
+  check(`too much memory: ${u.memory.error}`, memory.startsWith(`TOO_LARGE ${u.memory.error}: `), memory);
+  const width = await refusal(() => fitted.transform(datasetOf([[1, 2, 3]])));
+  check("spectra of another axis are refused", width.startsWith("AXIS_MISMATCH"), width);
+}
+
+console.log("\nUMAP: another calculation (scikit-learn's neighbours, scipy's widths and curve)\n");
+{
+  const c = reference.umap;
+  const data = datasetOf(reference.data.clusters.filter((_, i) => i % c.every === 0));
+  const fitted = await pw.umap({ numNeighbors: c.numNeighbors, maxIterations: 5 }).fit(data);
+  check("the neighbours", c.neighbors.flat().every((v, i) => v === fitted.neighborIndices[i]));
+  within("the widths of the neighbourhoods, relative", Math.max(...Array.from(fitted.sigma, (v, i) => Math.abs(v / c.widths[i] - 1))), 1e-5);
+  within("the weights of the graph", apart(Array.from(fitted.graph.weights), c.graph.weight), 1e-5);
+  within(`the curve of the map: a ${c.a.toFixed(4)}, b ${c.b.toFixed(4)}`, Math.max(Math.abs(fitted.curveA / c.a - 1), Math.abs(fitted.curveB / c.b - 1)), 1e-5);
+}
+
+console.log("\nUMAP: whatever the numbers\n");
+{
+  const options = { numNeighbors: 6, maxIterations: 40, transformEpochs: 20 };
+  const fitted = await pw.umap(options).fit(small);
+  check("it says how it went", fitted.terminationReason === "fixed-epochs-completed" && fitted.positiveUpdates > 0 && fitted.negativeUpdates > 0 && fitted.retainedPairs > 0 && fitted.membershipConverged.every(Boolean) && !fitted.warnings.length && fitted.neighborIndices.length === 6 * small.rows && fitted.rho.length === small.rows && fitted.trainIds.join() === small.ids.join());
+  check("describe() is the step", JSON.stringify(fitted.describe()) === JSON.stringify(pw.umap(options)));
+  check("maxEpochs, PATworks' older name, is maxIterations", pw.umap({ MaxEpochs: 40 }).maxIterations === 40);
+  const map = async (more) => (await pw.umap({ ...options, ...more }).fit(small)).embedding;
+  check("a seed gives its own map, from either start", same(await map({ seed: 3 }), await map({ seed: 3 })) && !same(await map({ seed: 3 }), await map({ seed: 4 })) && !same(await map({ initialization: "random" }), await map({ initialization: "random", seed: 1 })));
+  const chain = await pw.fitSteps([pw.umap(options)], small);
+  const inside = await chain.transform(small);
+  check("in a chain of steps it is the same map, and stepDetails has it too", same(inside.X, fitted.embedding) && inside.cols === 2 && same(chain.stepDetails[0].embedding, fitted.embedding) && chain.stepDetails[0].curveA === fitted.curveA);
+  chain.dispose();
+  fitted.dispose();
+  check("dispose() ends it, and the map stays", (await refusal(() => fitted.transform(small))).startsWith("STALE_HANDLE") && fitted.embedding.length === 72);
+  for (const [name, given, expected] of [
+    ["minDist above spread", { minDist: 2 }, "INVALID_OPTION patworks:decomposition:InvalidMinDist"],
+    ["one neighbour", { numNeighbors: 1 }, "INVALID_OPTION: numNeighbors"],
+    ["as many neighbours as samples", { numNeighbors: 36 }, "TOO_FEW_ROWS patworks:decomposition:TooFewSamples"],
+    ["a connectivity above the neighbours", { numNeighbors: 5, localConnectivity: 6 }, "INVALID_OPTION patworks:decomposition:LocalConnectivity"],
+    ["an unknown start", { initialization: "pca" }, "INVALID_OPTION: initialization"],
+  ]) {
+    const answer = await refusal(() => pw.umap(given).fit(small));
+    check(`${name} is refused`, answer.startsWith(expected), answer);
+  }
+  // (the neighbours of so few samples are one portion too)
+  await progressHolds("umap().fit()", "UmapModel", ["map"], (onProgress) => pw.umap(options).fit(small, { onProgress }));
+}
+await step("UMAP", pw.umap, { data: cal, settings: [{ numNeighbors: 6, maxIterations: 40, transformEpochs: 20 }, { numNeighbors: 10, maxIterations: 40, transformEpochs: 20, numComponents: 3 }, { numNeighbors: 6, maxIterations: 20, transformEpochs: 10, standardize: true, initialization: "random", seed: 5 }], steps: () => [pw.snv()], before: pw.mlr() });
+await called("umap().fit()", (d) => pw.umap({ numNeighbors: 6, maxIterations: 40 }).fit(d), { data: cal, keeps: true });
+
 // ---------------------------------------------------------------- trustworthiness
 
 console.log("\nTrustworthiness: PATworks' own tests\n");
@@ -221,7 +301,7 @@ console.log("\nTrustworthiness: PATworks' own tests\n");
   within("the definition, term by term", Math.max(apart(literal.value, d.value), apart(literal.continuity, d.continuity)), d.limit);
 
   const data = datasetOf(X.slice(0, 60).map((row) => t.scaled.factors.map((f, j) => f * row[j])));
-  const fitted = await pw.tsne(data, { perplexity: 10, maxIterations: 60, exaggerationIterations: 20, standardize: true });
+  const fitted = await pw.umap(t.scaled.options).fit(data);
   const own = await pw.trustworthiness(data, fitted, { numNeighbors: 5 });
   const byHand = await pw.trustworthiness(rowsOf(data.X.map((v, i) => (v - fitted.mean[i % 5]) / fitted.scale[i % 5]), 5), { X: fitted.embedding, rows: 60 }, { numNeighbors: 5 });
   within("a fitted map is judged by the data as it saw them", Math.max(Math.abs(own.value - byHand.value), Math.abs(own.continuity - byHand.continuity)), t.scaled.limit);
@@ -232,7 +312,8 @@ console.log("\nTrustworthiness: PATworks' own tests\n");
     ["another number of samples", () => pw.trustworthiness(d.X, d.map.slice(0, 5)), `SHAPE_MISMATCH ${t.errors.rows}`],
     ["neighbours of half the samples", () => pw.trustworthiness(d.X, d.map, { numNeighbors: 20 }), `INVALID_OPTION ${t.errors.neighbors}`],
     ["half a neighbour", () => pw.trustworthiness(d.X, d.map, { numNeighbors: 2.5 }), `INVALID_OPTION ${t.errors.neighbors}`],
-    ["a map without await", () => pw.trustworthiness(data, pw.tsne(data, { perplexity: 10, maxIterations: 2 })), "INVALID_OPTION: "],
+    ["a map that is not fitted", () => pw.trustworthiness(data, pw.umap()), `NOT_FITTED ${t.errors.unfitted}`],
+    ["a map without await", () => pw.trustworthiness(data, pw.umap(t.scaled.options).fit(data)), "INVALID_OPTION: "],
     ["data of another width than the map's", () => pw.trustworthiness(d.X.concat(d.X.slice(0, 20)), fitted), "SHAPE_MISMATCH patworks:metrics:TrustworthinessWidth"],
     ["samples in another order", () => pw.trustworthiness(data.take(data.ids.map((_, i) => 59 - i)), fitted), `SHAPE_MISMATCH ${t.errors.rows}`],
     ["a value that is no number", () => pw.trustworthiness([[1], [NaN], [2]], [[1], [2], [3]], { numNeighbors: 1 }), "NON_FINITE"],
@@ -262,13 +343,13 @@ for (const [name, data] of Object.entries(sets)) {
 const { maps } = reference;
 const median = (list) => list.slice().sort((a, b) => a - b)[Math.floor(list.length / 2)];
 const told = (list) => (Math.max(...list) > Math.min(...list) ? `${median(list).toFixed(4)} (${Math.min(...list).toFixed(4)} to ${Math.max(...list).toFixed(4)})` : median(list).toFixed(4));
-console.log(`\nThe maps beside those of scikit-learn ${maps["scikit-learn"]} (exact t-SNE)\n`);
+console.log(`\nThe maps beside those of scikit-learn ${maps["scikit-learn"]} (exact t-SNE) and umap-learn ${maps["umap-learn"]}\n`);
 console.log(`    ${maps.neighbors.join(" and ")} neighbours: median, with the lowest and highest of the seeds 0 to 4. A median must reach the lowest that the
     other program gave with either start, less 0.0002 (the maps of the curve differ by less than that). Lines without
     "ok" are told, not judged: PATworks' defaults against the other program's own, where the map of PATworks' method can
     be the worse one. scikit-learn takes a learning rate of 50 for so few samples and forgets its speed after the
-    exaggeration, PATworks carries it on. The learning rate of 20 was chosen after trying eight settings on these same
-    data.\n`);
+    exaggeration, PATworks carries it on; umap-learn makes 500 epochs, PATworks 300. The learning rate of 20 was chosen
+    after trying eight settings on these same data.\n`);
 {
   const seeds = [0, 1, 2, 3, 4];
   const made = new Map();
@@ -289,6 +370,7 @@ console.log(`    ${maps.neighbors.join(" and ")} neighbours: median, with the lo
   for (const [name, data] of Object.entries(sets)) {
     const perplexity = maps.perplexity[name];
     const { pca, random, pca200, random200 } = maps.tsne[name];
+    const umap = maps.umap[name];
     const tsne = (o) => (seed) => pw.tsne(data, { perplexity, seed, ...o });
     // [what, which maps, the map of a seed, the seeds, theirs, all of theirs whose lowest is to be reached; none: told, not judged]
     const start = { initialization: "random" };
@@ -300,6 +382,8 @@ console.log(`    ${maps.neighbors.join(" and ")} neighbours: median, with the lo
       ["t-SNE from random starts, 20 against its default", "20 random", tsne({ ...slow, ...start }), seeds, random, [...pca, ...random]],
       ["t-SNE, default against default", "200", tsne({}), [0], pca, null],
       ["t-SNE from random starts, default against default", "200 random", tsne(start), seeds, random, null],
+      ["UMAP, both 500 epochs", "500 epochs", (seed) => pw.umap({ seed, maxIterations: 500 }).fit(data), seeds, umap, umap],
+      ["UMAP, default against default", "300 epochs", (seed) => pw.umap({ seed }).fit(data), seeds, umap, null],
     ];
     for (const [way, key, make, of, theirs, all] of ways) {
       const found = await scoresOf(`${name} ${key}`, data, make, of);
@@ -316,4 +400,4 @@ console.log(`    ${maps.neighbors.join(" and ")} neighbours: median, with the lo
   }
 }
 
-finish("t-SNE and trustworthiness: all checks passed.");
+finish("t-SNE, UMAP and trustworthiness: all checks passed.");

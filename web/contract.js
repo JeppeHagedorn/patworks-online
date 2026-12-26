@@ -171,6 +171,7 @@ export const STEPS = {
   SparsePCA: { ...laterStep, output: "features", axis: "gone" },
   KernelPCA: { ...laterStep, output: "features", axis: "gone" },
   // ---- maps
+  UMAP: { ...laterStep, output: "features", axis: "gone" },
   // ---- multiway
   // ---- imaging
   // ---- trees

@@ -21215,10 +21215,10 @@ const rotationRules = {
   tolerance: [1e-6, number({ positive: true })],
   maxIterations: [1000, whole(1)],
 };
-/** The factory `make` of a step that is also a model of its own: with fit(dataset). */
-const orAlone = (make, fit) => (options) => {
+/** The factory `make` of a step that is also a model of its own: with fit(dataset), the function `fit` of the part. */
+const orAlone = (make, fit, part = projectionPart) => (options) => {
   const step = make(options);
-  return Object.freeze(Object.defineProperty({ ...step }, "fit", { value: (dataset) => viaPart(projectionPart, fit, [step, dataset], false) }));
+  return Object.freeze(Object.defineProperty({ ...step }, "fit", { value: (...args) => viaPart(part, fit, [step, ...args], false) }));
 };
 /**
  * Turn components so that each is large on few variables
@@ -21312,18 +21312,46 @@ const mapsPart = familyPart("The maps of the samples", () => import("./maps.js")
  * onProgress({ stage, done, total }) is awaited, and ends the run when it
  * throws. Resolves to the fitted map: `embedding` (rows x numComponents,
  * row-major), `klDivergence`, `costHistory` and more. It cannot place new
- * samples, so it is no step of a pipeline.
+ * samples, so it is no step of a pipeline: umap() is one.
  */
 export async function tsne(...args) {
   return viaPart(mapsPart, "tsne", args, false);
 }
 /**
+ * UMAP (patworks.decomposition.UMAP; McInnes, Healy and Melville 2018): a map
+ * of the samples from their `numNeighbors` (15) nearest, on which new samples
+ * can be placed. `minDist` (0.1, how close points may lie) up to `spread` (1),
+ * `localConnectivity` (1), `maxIterations` (300 epochs), `transformEpochs`
+ * (100, for new samples), `learningRate` (1), `negativeSampleRate` (5),
+ * `repulsionStrength` (1), `initialization` "spectral" or "random",
+ * `standardize`, `seed` (0), `maxMemoryMB` (512). A step that gives the
+ * coordinates, and with fit(dataset, { onProgress }) a model.
+ */
+export const umap = orAlone(later(mapsPart, "umap()", "UMAP", {
+  numComponents: [2, whole(1)],
+  numNeighbors: [15, whole(2)],
+  minDist: [0.1, number({ nonNegative: true })],
+  spread: [1, number({ positive: true })],
+  localConnectivity: [1, number({ nonNegative: true })],
+  maxIterations: [300, whole(1), "MaxEpochs"],
+  transformEpochs: [100, whole(1)],
+  learningRate: [1, number({ positive: true })],
+  negativeSampleRate: [5, whole(1)],
+  repulsionStrength: [1, number({ positive: true })],
+  initialization: ["spectral", choice("spectral", "random")],
+  standardize: [false, yesNo],
+  seed: [0, seedRule],
+  maxMemoryMB: [512, number({ positive: true })],
+}, (o) => {
+  if (o.minDist > o.spread) throw regressorFailure("patworks:decomposition:InvalidMinDist", `minDist of umap() must not exceed spread; got ${o.minDist} and ${o.spread}.`, "INVALID_OPTION");
+}), "fitUmap", mapsPart);
+/**
  * How far the neighbours on a map are neighbours in the data
  * (patworks.metrics.trustworthiness; Venna and Kaski 2001), from 0 to 1, about
  * 0.5 for a map at random; `continuity` is the reverse, neighbours of the data
- * that the map keeps. `data`: a dataset or rows; `map`: a fitted tsne()
- * (the data are then centred and scaled as it did), what a transform() gave, or
- * rows. `numNeighbors` (5), below half the samples, or a list.
+ * that the map keeps. `data`: a dataset or rows; `map`: a fitted tsne() or
+ * umap() (the data are then centred and scaled as it did), what a transform()
+ * gave, or rows. `numNeighbors` (5), below half the samples, or a list.
  * Resolves to { value, continuity, numNeighbors, numSamples }.
  */
 export async function trustworthiness(...args) {
