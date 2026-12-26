@@ -127,11 +127,18 @@ export const NO_OPTIONS = {
   "doe.planRunSheet": "the plan",
 };
 
-/** Run an example. Returns { error, text, tables, plots, saved, ms }; `error` is null, or what it threw. */
+/** Run an example. Returns { error, text, tables, plots, figures, saved, ms }; `error` is null, or what it threw. */
 export async function run(pw, code, given) {
-  const done = { error: null, text: "", tables: [], plots: [], saved: [], ms: 0 };
+  const done = { error: null, text: "", tables: [], plots: [], figures: [], saved: [], ms: 0 };
   const lines = [];
-  const plot = Object.fromEntries(["line", "scatter"].map((kind) => [kind, (options) => void done.plots.push({ kind, ...options })]));
+  // As in script-worker.js: plot(figure, ...), or a list of figures, and plot.line and plot.scatter.
+  const plot = (...given) => {
+    for (const figure of given.length ? given.flat() : [undefined]) {
+      if (!figure?.figure) throw new TypeError("plot() takes a figure of pw.plots: plot(await pw.plots.spectra(cal)).");
+      done.figures.push(figure);
+    }
+  };
+  for (const kind of ["line", "scatter"]) plot[kind] = (options) => void done.plots.push({ kind, ...options });
   const env = { pw, ...given, print: (...parts) => void lines.push(parts.join(" ")), table: (rows) => void done.tables.push(rows), plot, save: (name, content) => void done.saved.push([name, content]) };
   const start = performance.now();
   try {

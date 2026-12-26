@@ -47,6 +47,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { planOf } from "../web/contract.js";
+import { faultOf } from "../web/figure.js";
 import { STUDIES } from "../web/example-studies.js";
 import { searchOf } from "../web/library.js";
 import { MIN_GROUPS_EXCHANGED } from "../web/model-checks.js";
@@ -112,6 +113,7 @@ const DIFFERS = {
   "imputedCrossValidate.scoring": "left out, there is no score beside the RMSE",
   "imputedCrossValidate.aggregation": "as for scoring",
   "pairedModelComparison.responseNames": "the names Response 1, Response 2, ... are filled in, which PATworks does later",
+  ...Object.fromEntries(["spectra+SpectraPlot", "scores+ScoresPlot+addConfidenceEllipse", "predicted+PredictedVsActualPlot"].map((name) => [`${name}.title`, "none stands for the title of the figure, which is that of PATworks (tools/check_plots.mjs)"])),
   "plsdaPathSearch.seed": "the random folds of the port start from 0, as those of its crossValidate()",
   "StreamingRX.updateLimit": "none stands for no such limit, as Inf there",
   "partialDependence.feature": "the first variable, counted from 0",
@@ -141,7 +143,7 @@ function sourceFaults(built, only = null) {
 function outcome(done) {
   const seen = new Set();
   // (what a result repeats of its options, as a step or a template does, says nothing of what they do)
-  return JSON.stringify([done.text, done.tables, done.plots, done.calls.map(({ result }) => (result?.op ? null : result))], (key, value) => {
+  return JSON.stringify([done.text, done.tables, done.plots, done.figures, done.calls.map(({ result }) => (result?.op ? null : result))], (key, value) => {
     if (/ptr|handle|^_|^(?:options|seconds)$/.test(key) || typeof value === "function") return undefined;
     if (typeof value === "number") return Object.is(value, -0) ? "-0" : Number.isFinite(value) ? value : String(value);
     if (value === null || typeof value !== "object") return value;
@@ -245,6 +247,8 @@ const SHOWN_BY = {
   "scoreEllipse.components": "await pw.scoreEllipse([[1, 2, 4], [2, 1, 3], [3, 3, 1], [4, 5, 2], [1, 5, 5]]);",
   "kernelTwoSampleTest.numPermutations": "await pw.kernelTwoSampleTest([[1], [2], [3]], [[4], [5], [7]]);", // the example prints its p-value
   "pairedModelComparison.numBootstraps": "const cv = await pw.crossValidate(template, cal, folds); await pw.pairedModelComparison(cal, cv, cv, {});",
+  // A limit on the lines of a figure, which no small study reaches.
+  "spectra+SpectraPlot.maxLines": 'const rows = Array.from({ length: 500 }, (_, i) => i % cal.rows); await pw.plots.spectra(new pw.Dataset({ name: "many", axis: cal.axis.slice(0, 3), X: Float64Array.from(rows.flatMap((i) => Array.from(cal.X.subarray(i * cal.cols, i * cal.cols + 3)))), y: new Float64Array(500), ids: rows.map((_, i) => `S${i}`), roles: rows.map(() => "calibration"), sourceRows: rows.map((_, i) => i) }), {});',
   // Four runs, of which one is measured twice.
   "joinSpectra.replicates": `const plan = await pw.doe.design(pw.doe.factorSchema(["a", "b"]), {});
     const ids = pw.doe.planRunSheet(plan).runs.map(({ RunID }) => RunID);
@@ -608,6 +612,7 @@ function runFaults({ expect }, done) {
   if (NOT_A_VALUE.test(done.text)) faults.push(`it prints ${NOT_A_VALUE.exec(done.text)[0]}: ${done.text}`);
   for (const rows of done.tables) if (!rows?.length || rows.some((row) => Object.values(row).some((v) => v === undefined || Number.isNaN(v)))) faults.push("a table is empty or has an empty cell");
   for (const { x, y, ys = [y] } of done.plots) if (!x?.length || !ys.every((line) => line?.length === x.length && Array.from(line).every(Number.isFinite))) faults.push("a plot has a gap");
+  for (const figure of done.figures) if (faultOf(figure)) faults.push(`the figure "${figure.title}" cannot be drawn: ${faultOf(figure)}`);
   const texts = done.saved.map(([, content]) => content);
   if (new Set(texts).size < texts.length) faults.push(`it saves one text under two names: ${done.saved.map(([name]) => name).join(", ")}`);
   return faults;
@@ -668,6 +673,9 @@ const ON_BEER = {
   scoreEllipse: ["components 1 and 2: 2 of 40 outside: C7, C32", "components 3 and 4: 4 of 40 outside: C1, C7, C29, C40", "not in the PCA: 2 of 40 outside the ellipse of components 1 and 2; 5 % would be 2.0"],
   latentDiagnostics: ["4 components: Q above the limit for 6 % of the samples in the fit and 15 of 40 left out, T² for 2; RMSECV 1.1864; a limit from the samples left out is 4.9 x as high", "10 components: Q above the limit for 6 % of the samples in the fit and 31 of 40 left out"],
   SpectralData: ["119 scans of 40 samples, averaged to 40 spectra; noise 0.58 % of the range of the data before, 0.34 % after"],
+  "scores+ScoresPlot+addConfidenceEllipse": ["2 of 40 samples are outside the limit; 5 % would be 2.0", "the centres of lower half and upper half are 0.08 times the length of an ellipse apart"],
+  "predicted+PredictedVsActualPlot": ["RMSEC 0.138, RMSECV 1.19: 8.6 times as large; slopes 1.00 and 0.78", "C7 is farthest off in cross-validation: 5.16 in place of 10.4"],
+  "spectra+SpectraPlot": ["as measured: C7 lies farthest from the mean, 6.3 times as far as usual", "after SNV: C7 lies farthest from the mean, 6.3 times as far as usual"],
   subtractReference: ["dark forgotten, a white for each sample: absorbance off by up to 0.307, after SNV 0.113", "dark subtracted, only the first white: absorbance off by up to 0.097, after SNV 0.000"],
   FeatureSchema: ["tolerance 0.05 step refused; tolerance 0.45 step passes, spectra off by 1.8 %"],
   kernelTwoSampleTest: ["two halves of the calibration: p = 0.635", "moved by one point: p = 0.075 (20 against 20 samples", "the new spectra: p = 0.950 (40 against 20 samples"],

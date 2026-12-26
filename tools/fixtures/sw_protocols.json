@@ -1119,6 +1119,8 @@
   "multiway.js",
   "imaging.js",
   "regression.js",
+  "plots.js",
+  "figure.js",
   "method-performance.js",
   "reports.js",
   "engine-worker.js",

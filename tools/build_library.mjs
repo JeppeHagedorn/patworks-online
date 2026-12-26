@@ -234,11 +234,12 @@ export async function context() {
   const fitted = await onBatches.template.fit(onBatches.cal);
   const methods = [];
   for (let type = Object.getPrototypeOf(fitted); type && type !== Object.prototype; type = Object.getPrototypeOf(type)) methods.push(...Object.getOwnPropertyNames(type));
-  const names = Object.entries(pw).flatMap(([name, value]) => (value && typeof value === "object" ? Object.keys(value).map((key) => `${name}.${key}`) : [name]));
+  const known = Object.entries(pw).flatMap(([name, value]) => (value && typeof value === "object" ? Object.keys(value).map((key) => `${name}.${key}`) : [name]));
   return {
     pw,
     rows: portingRows(),
-    names: [...names, ...new Set(methods.filter((name) => name !== "constructor").map((name) => `FittedPipeline.${name}`))],
+    // (The figures last: one can have the name of the method that it draws, whose entry is meant by that name.)
+    names: [...known.filter((name) => !name.startsWith("plots.")), ...new Set(methods.filter((name) => name !== "constructor").map((name) => `FittedPipeline.${name}`)), ...known.filter((name) => name.startsWith("plots."))],
     pages: Object.fromEntries(["index.html", "monitor.html"].map((page) => [page, read(`web/${page}`)])),
     small: { classes: setting(pw, byClass), other: onBatches },
     facts: new Map(),

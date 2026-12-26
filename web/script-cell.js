@@ -159,6 +159,37 @@ function renderPlot(kind, spec, charts) {
 }
 
 /**
+ * A figure of pw.plots in `box`, its place in the output: empty until figure.js
+ * is here, which comes with the first one. It is drawn after Stop too, as all
+ * that a run gave stays, but not once the output was cleared. Where the file
+ * does not come, the box says so and has the numbers.
+ */
+async function renderFigure(box, figure, charts, save) {
+  let draw;
+  try {
+    const { drawFigure } = await import("./figure.js");
+    draw = () => [drawFigure(figure, { charts, save })];
+  } catch (error) {
+    draw = () => {
+      const pre = document.createElement("pre");
+      pre.className = "error";
+      pre.textContent = `This figure cannot be drawn: figure.js did not load; is the device offline? (${error.message}) Its first numbers:`;
+      const [{ columns, matrix }] = figure.tables;
+      const wide = matrix?.columns.length ?? 0;
+      const names = [...columns.map(({ name }) => name), ...Array.from(matrix?.columns.slice(0, 20) ?? [])];
+      const count = columns[0].values.length;
+      const rows = Array.from({ length: Math.min(count, 50) }, (_, i) => Object.fromEntries(names.map((name, j) => [name, j < columns.length ? columns[j].values[i] : matrix.values[i * wide + j - columns.length]])));
+      return [pre, renderTable(rows, names, count - rows.length)];
+    };
+  }
+  whenReleased(() => {
+    if (!box.isConnected) return;
+    box.replaceChildren(...draw());
+    box.style.minHeight = "";
+  });
+}
+
+/**
  * Wire up the cell. options: textarea, run, stop, status, output, kept
  * (elements; kept has a span and the button "Put my script back"), worker (URL
  * of script-worker.js), onChange(text), onSelect(id) -> error text or null,
@@ -206,13 +237,17 @@ export function attachScriptCell({ textarea, run, stop, status, output, kept, wo
       button.type = "button";
       button.addEventListener("click", () => {
         const file = fileName(name);
-        download(file, offered.get(name).text, TYPES[/\.(\w+)$/.exec(file)?.[1].toLowerCase()] ?? "text/plain");
-        if (!worker) setStatus(`${file} offered. On an iPad, Safari asks before saving it (by default to Downloads in Files).`);
+        giveFile(file, offered.get(name).text, TYPES[/\.(\w+)$/.exec(file)?.[1].toLowerCase()] ?? "text/plain");
       });
       output.append(button);
     }
     button.textContent = `Save ${fileName(name)} (${bytes < 1e6 ? `${Math.ceil(bytes / 1e3)} kB` : `${(bytes / 1e6).toFixed(1)} MB`})`;
     offered.set(name, { button, text });
+  };
+
+  const giveFile = (file, data, type) => {
+    download(file, data, type);
+    if (!worker) setStatus(`${file} offered. On an iPad, Safari asks before saving it (by default to Downloads in Files).`);
   };
 
   const print = (text, level = "log") => {
@@ -284,6 +319,13 @@ export function attachScriptCell({ textarea, run, stop, status, output, kept, wo
       case "plot":
         append(renderPlot(data.kind === "line" ? "line" : "scatter", data.spec ?? {}, charts));
         break;
+      case "figure": {
+        const box = document.createElement("div");
+        box.style.minHeight = "290px";
+        append(box);
+        if (box.isConnected) renderFigure(box, data.figure, charts, giveFile).catch((error) => print(`Could not show this figure: ${error.message}`, "error"));
+        break;
+      }
       case "save":
         offer(data);
         break;

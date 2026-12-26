@@ -234,6 +234,8 @@ jobs:
       - name: The later regressors against PATworks' tests, NumPy and SciPy
         run: node tools/check_regression.mjs
       # ---- plots
+      - name: Figures as data (PATworks' plots), against its tests, what Matplotlib drew and NumPy
+        run: node tools/check_plots.mjs
       # ---- performance
       - name: The performance of a method against PATworks' tests and NumPy, and what is refused
         run: node tools/check_performance.mjs
@@ -323,6 +325,11 @@ jobs:
         if: ${{ !cancelled() && steps.chromium.outcome == 'success' }}
         timeout-minutes: 10
         run: node tools/check_library_page.mjs --view=stages --skip="every example"
+      # wave 12: figures
+      - name: Figures in the Script cell, drawn, tapped, saved, stopped and cleared
+        if: ${{ !cancelled() && steps.chromium.outcome == 'success' }}
+        timeout-minutes: 8
+        run: node tools/check_figures_page.mjs
       - name: Batches in the page, whole-batch designs, reasons, scoring units, saved files and earlier studies
         if: ${{ !cancelled() && steps.chromium.outcome == 'success' }}
         timeout-minutes: 10

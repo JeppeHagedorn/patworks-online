@@ -124,6 +124,8 @@ const ASSETS = [
   // ---- regression
   "regression.js",
   // ---- plots
+  "plots.js",
+  "figure.js",
   // ---- performance
   "method-performance.js",
   // ---- reports

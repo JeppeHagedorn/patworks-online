@@ -5788,6 +5788,104 @@ to 11 ms with 2 to 5 components, a thousand 5 to 10 s, under Node on a shared
 server.
 
 <!-- ---- plots -->
+### Figures
+
+```js
+// In the script cell.
+plot(await pw.plots.spectra(beer, { colorBy: "role" }));                     // a line for each spectrum; a tap names it
+plot(await pw.plots.spectra(beer, { colorBy: "role", summary: "mean" }));    // the mean of each group and ± 1 standard deviation
+const figure = await pw.plots.spectra(cal, { colorBy: "response", exclude: [1400, 1500] });
+figure.panels[0].y.label = "Absorbance";    // plain data: read it, or change it before it is drawn
+figure.tables[0];                           // the numbers that are drawn; figure.info: what was computed
+plot(figure);
+
+const model = await pw.pipeline(pw.snv(), pw.pls({ components: 4 })).fit(cal);
+plot(await pw.plots.scores(model, beer, { colorBy: "role" }));               // LV1 and LV2 with the 95 % T² limit; those outside have their names
+plot(await pw.plots.scores(model, { components: [1, 3] }));                  // without a dataset: the samples it was fitted on
+plot(await pw.plots.scores(model, beer, { colorBy: "role", ellipse: "group", confidence: 0.9 }));
+
+plot(await pw.plots.predicted(model, beer));                                 // calibration and test, with RMSEC and RMSEP
+const cv = await pw.crossValidate(template, cal, { folds: 10 });
+plot(await pw.plots.predicted({ calibration: model, "cross-validation": cv }, cal));   // RMSEC and RMSECV
+```
+
+PATworks' plots (`patworks.plot`, `patworks.plotting`), one after the other: the
+functions of `pw.plots` say what to draw (`web/plots.js`), and `plot(figure)` in
+the script cell draws it (`web/figure.js`; the form of a figure stands at its
+head). Under each figure *Numbers and files* has its tables, and saves the
+picture (PNG, with title, legend and notes) and the numbers (CSV, every one).
+`colorBy` takes `"response"`, `"role"`, `"group"`, `"class"`, a column of the
+file or a list, by PATworks' rule: text and at most ten different whole numbers
+are groups, other numbers a scale, and what is missing is grey. (`ColorMode` of
+`patworks.plotting`, which asks for one or the other, is not there.) The colours
+are those of the page (calibration, validation and test each keep theirs), in
+both themes; seven groups of lines have a colour, those beyond are grey
+together. Points of two groups can lie side by side, so they have three colours
+and four shapes, for nine groups. A limit is dashed.
+
+The picture needs no figure on the page: `figurePNG(figure, { width: 800, theme:
+"light" })` of `web/figure.js` is a promise of it (a `Blob`), also in a worker.
+
+`plot.spectra` and `plotting.SpectraPlot`: what PATworks' tests state of their
+labels, legends, groups and errors holds, the lines are those that Matplotlib
+drew for the source PATworks was ported from, value for value, and mean and
+standard deviation are NumPy's on beer to 10⁻¹³. Not compared with MATLAB. What
+differs: a figure takes a dataset, not a matrix, and names and units come from
+it (options that only write a label are refused by name); of more than 200
+spectra (`maxLines`, at most 1000) so many are drawn, evenly spread, with the
+mean and lines at ± 1 standard deviation of all over them, and the figure says
+so; excluded ranges are grey. The y axis is called "Signal" unless the files
+name their unit, as a dataset does not say that it holds absorbance; and
+"Preprocessed signal" after a step that changes the values, which
+`source.preprocessing` of the dataset names, or after a function that does, such
+as `divideByReference()` or the `transform()` of a transfer or a registration. An
+`inverseTransform()` takes its own step off that list again where it is the last.
+A spectrum without any value has no part in a mean.
+
+`plot.scores`, `plotting.ScoresPlot` and `plotting.addConfidenceEllipse`: the
+samples on two components of `pls()`, `pcr()`, `plsda()`, `kernelPls()`,
+`huberPls()` or `pw.pca()`. The dashed ellipse is the T² limit for a new sample,
+k(n² − 1) / (n(n − k)) · F⁻¹(confidence; k, n − k), of the scores of the
+calibration; the names of the samples outside, at most the 12 farthest and as
+far as there is room, stand beside them, and the table says which they are.
+`ellipse: "group"` draws in its place one around each group that holds the share
+`confidence` of a normal distribution, with the name of the group at it and its
+numbers in a second table: that is no limit for a new sample. What PATworks'
+tests state holds (limit to 10⁻¹⁰, scores to 10⁻¹², a whitened PCA on the scale
+of the limit), the ellipse Matplotlib drew comes out to 10⁻¹², and on beer the
+limits at 95 and 99 %, the samples outside and the ellipses are those of SciPy.
+Not compared with MATLAB. What differs: the options `Labels`, `ColorLabel` and
+others that only write a label are refused; the radius of an ellipse is given as
+`confidence`, not as `NStd`; `plsda()` keeps no share of Y, so its axes say that
+of X alone; `huberPls()` keeps no scores of its calibration, and has no limit;
+of more than 20,000 samples so many are drawn, evenly spread in each group.
+
+`plot.predicted` and `plotting.PredictedVsActualPlot`: predicted against
+reference values, on axes that are equal, with the line where both are the same,
+and under it RMSE, SEP, bias, R², slope, Syx and the ratio SD/RMSE of each set.
+The first argument is a fitted regression, what `predict()` or `crossValidate()`
+gave (its values are found by the ids of the samples), a list with one number
+per sample, or several of these by name, each a set of its own. The name of a
+set says that of its error: RMSEC, RMSECV, RMSEP, RMSEV, else RMSE; a second
+dataset may follow a single model. Predictions alone do not say how they were
+made, and have the name of the samples: give those of samples that were left out
+by name, `{ "cross-validation": cv.predictions }`, or their error is called
+RMSEC. Where the dataset holds calibration and test samples, a set with the name
+of one part has the samples of that part, and any other is divided into both, so
+no error is of both together; a cross-validation stays whole. What PATworks'
+tests state holds, among it what is "n/a" for one or two samples; the points are
+those of Matplotlib; and for a regression on three principal components of beer,
+predictions and errors are NumPy's to 10⁻¹³. Not compared with MATLAB. What
+differs: a dataset that holds calibration and test samples is shown as two sets;
+PATworks' `Names` and `Predictions` are the names and the values of the object;
+the errors stand under the figure, not in it, where they would cover points; one
+response, as a dataset has.
+
+A figure holds at most 2.5 million values, and those of one run at most 120 MB.
+Only the figures near what is on screen hold a bitmap, as Safari allows a page
+only so many. `node tools/check_plots.mjs` checks the figures, `node
+tools/check_figures_page.mjs` their drawing in Chromium. On an iPad they have not
+been tried (step 12 of [Checking on an iPad](#checking-on-an-ipad)).
 <!-- ---- performance -->
 ### The performance of a finished method
 
@@ -5963,7 +6061,8 @@ script, and nothing carries over between runs. Inside a script:
 - `const pw = await import("./patworks.js"); await pw.load();` gives the API;
 - `console.log`, `print` and `console.table` (or `table`) write below the
   editor, numbers at full precision;
-- `plot.scatter({ x, y, labels, xLabel, yLabel, title })` and
+- `plot(await pw.plots.spectra(dataset))` draws a figure ([Figures](#figures)); for
+  numbers of your own `plot.scatter({ x, y, labels, xLabel, yLabel, title })` and
   `plot.line({ x, ys: [[...], ...], names, xLabel, yLabel, title })` draw;
 - `save("repaired.csv", pw.datasets.toCSV(dataset))` shows a button *Save
   repaired.csv (1.2 MB)*: the file is saved when it is pressed, never by the
@@ -9479,6 +9578,15 @@ Open https://jeppehagedorn.github.io/patworks-online/?lv=4 in Safari.
     and C31 are red (Cook's distance above 4/N); tap C7, then sort the table
     by tapping *Cook's distance*: C7 comes first and is highlighted. T6's
     studentized residual is +5.43.
+12. In *Script*, run
+    `const pw = await import("./patworks.js"); await pw.load(); const beer = await pw.datasets.load("beer"); for (let k = 1; k <= 40; k++) plot(await pw.plots.spectra(beer, { colorBy: "role", title: "Figure " + k }));`
+    expecting forty figures of blue and green lines. A tap on a line names its
+    beer. Scroll to the last figure and back: none is empty. *Save picture
+    (PNG)* under *Numbers and files* gives a picture with the title and the
+    legend. Then run
+    `const pw = await import("./patworks.js"); await pw.load(); const beer = await pw.datasets.load("beer"); const model = await pw.pipeline(pw.snv(), pw.pls({ components: 4 })).fit(beer.role("calibration")); plot(await pw.plots.scores(model, beer, { colorBy: "role" }));`
+    expecting blue circles and green diamonds in a dashed ellipse, with C7, C32,
+    T3 and T13 named outside of it. A tap beside a point names it.
 
 Record the device, iPadOS version, Safari or home-screen mode, the build id
 and anything that differs.
@@ -10179,7 +10287,7 @@ node tools/check_glucose.mjs
 | --- | --- |
 | `crates/patworks-core` | The port. Pure Rust, no dependencies, testable natively. |
 | `crates/patworks-wasm` | `wasm-bindgen` bindings: flat `Float64Array` matrices in, typed arrays out. |
-| `web/` | The page (also `sw.js`, the offline copy, and `manifest.webmanifest` with `icons/`): `patworks.js` (public API), `contract.js` (what each step and model needs, and what each fitting function takes), `csv.js` (CSV reading), `sample-table.js` (information about the samples), `curation-plan.js` (what to leave out by hand), `workbook.js` (Excel workbooks), `scans.js` (repeat scans), `doe-design.js` (plans of experiments and the design space), `validation-studies.js` (challenges and spectral precision), `process-runs.js` (the replay of a run, and scans matched to samples), `studies.js` (surveys, screening and what to assay next), `responses.js` (several responses), `example-studies.js` (PATworks' example studies by name, as datasets and as arrays, the granules, and `readMAT`, which loads `mat.js`, the reader of MATLAB files), `families.js` (what the families from wave 12 on share), a file for each of them (`envelope.js`, `regression.js`, `explain.js`, `imaging.js`, `method-performance.js`, `projection.js`, `maps.js`, `multiway.js`, `robust.js`), `reports.js` (reports as one page) and `model-export.js` (a fitted model as Python source), each loaded on first use, `jcamp.js` and `spc.js` (JCAMP-DX and SPC reading), `fit-core.js` (the fit both the page and the public API use), `analysis.js` (the page's pipeline), `batches.js` (batch labels, whole-batch folds and scores), `batch-card.js` (the split map), `engine-worker.js` (runs it off the page thread), `diagnostics-card.js`, `sample-diagnostics.js` and `diagnostics-worker.js` (the Sample diagnostics card), `plot.js` (canvas charts), `press.js` (what waits while a control is pressed), `app.js` (controls, linked plots, selection, blind mode, code panel, save/open), `page-state.js` (what the parts of the page share), `log-entries.js` (the entries of the two logs), `records.js` (a study's record in the browser's storage), `locked-model.js` (models shown or locked here, and what an opened file may show), `log-views.js` (the log lists and the storage warning), `curation.js` (exclusions), `stages.js` (the page in stages: list, bar and addresses, loaded with the first stage) and `stages.css` (which parts of the page each stage shows), `script-cell.js` and `script-worker.js` (the script cell), `model-checks.js` and `model-checks-worker.js` (the Model checks card), `transfer-card.js` and `transfer-worker.js` (the Calibration transfer card), `recipe-card.js` (a recipe opened in the page, loaded with the first one), `recipe-fit.js` (steps and models the controls cannot show), `recipe-views.js` (what the page shows of such a model), `library.js` with `library.css` (the drawer of the Library, loaded with the first press), `library-list.json` and `library-data.json` (what it shows, built from `docs/library`), `example-setup.js` (an example as a script on the study on screen), `classify.js` (the view of PLS-DA and other classifiers, loaded on first use), `boot.js` (one page or stages, before anything is drawn; start-up diagnostic), `bench.html` with `bench.js`, `bench-worker.js` and `bench-core.js` (benchmarks on the device), `pkg/` (built modules: `patworks_wasm` at start, `patworks_extra` and `patworks_more` on first use), `data/beer.json`, `data/iris.json`, `data/train_spectra.csv` and `data/train_hplc.csv` with `data/CHEMOTOOLS_LICENSE.txt`, `data/bench-reference.json`, `data/on-demand/` (large files that no page fetches unless a script asks for them). |
+| `web/` | The page (also `sw.js`, the offline copy, and `manifest.webmanifest` with `icons/`): `patworks.js` (public API), `contract.js` (what each step and model needs, and what each fitting function takes), `csv.js` (CSV reading), `sample-table.js` (information about the samples), `curation-plan.js` (what to leave out by hand), `workbook.js` (Excel workbooks), `scans.js` (repeat scans), `doe-design.js` (plans of experiments and the design space), `validation-studies.js` (challenges and spectral precision), `process-runs.js` (the replay of a run, and scans matched to samples), `studies.js` (surveys, screening and what to assay next), `responses.js` (several responses), `example-studies.js` (PATworks' example studies by name, as datasets and as arrays, the granules, and `readMAT`, which loads `mat.js`, the reader of MATLAB files), `families.js` (what the families from wave 12 on share), a file for each of them (`envelope.js`, `regression.js`, `explain.js`, `imaging.js`, `method-performance.js`, `projection.js`, `maps.js`, `multiway.js`, `robust.js`), `reports.js` (reports as one page), `plots.js` (the functions that make figures) with `figure.js` (which draws them, and saves the picture and the numbers) and `model-export.js` (a fitted model as Python source), each loaded on first use, `jcamp.js` and `spc.js` (JCAMP-DX and SPC reading), `fit-core.js` (the fit both the page and the public API use), `analysis.js` (the page's pipeline), `batches.js` (batch labels, whole-batch folds and scores), `batch-card.js` (the split map), `engine-worker.js` (runs it off the page thread), `diagnostics-card.js`, `sample-diagnostics.js` and `diagnostics-worker.js` (the Sample diagnostics card), `plot.js` (canvas charts), `press.js` (what waits while a control is pressed), `app.js` (controls, linked plots, selection, blind mode, code panel, save/open), `page-state.js` (what the parts of the page share), `log-entries.js` (the entries of the two logs), `records.js` (a study's record in the browser's storage), `locked-model.js` (models shown or locked here, and what an opened file may show), `log-views.js` (the log lists and the storage warning), `curation.js` (exclusions), `stages.js` (the page in stages: list, bar and addresses, loaded with the first stage) and `stages.css` (which parts of the page each stage shows), `script-cell.js` and `script-worker.js` (the script cell), `model-checks.js` and `model-checks-worker.js` (the Model checks card), `transfer-card.js` and `transfer-worker.js` (the Calibration transfer card), `recipe-card.js` (a recipe opened in the page, loaded with the first one), `recipe-fit.js` (steps and models the controls cannot show), `recipe-views.js` (what the page shows of such a model), `library.js` with `library.css` (the drawer of the Library, loaded with the first press), `library-list.json` and `library-data.json` (what it shows, built from `docs/library`), `example-setup.js` (an example as a script on the study on screen), `classify.js` (the view of PLS-DA and other classifiers, loaded on first use), `boot.js` (one page or stages, before anything is drawn; start-up diagnostic), `bench.html` with `bench.js`, `bench-worker.js` and `bench-core.js` (benchmarks on the device), `pkg/` (built modules: `patworks_wasm` at start, `patworks_extra` and `patworks_more` on first use), `data/beer.json`, `data/iris.json`, `data/train_spectra.csv` and `data/train_hplc.csv` with `data/CHEMOTOOLS_LICENSE.txt`, `data/bench-reference.json`, `data/on-demand/` (large files that no page fetches unless a script asks for them). |
 | `examples/` | Scripts against the public API. |
 | `docs/` | `PORTING.md` (every public PATworks function and where it stands), `INTEGRATION_PLAN.md` (the waves and packages), `SCRIPT_RECIPES.md` (tested examples), `ADDING_A_FAMILY.md` (how a family of methods is added), `library/` (one entry per method, and the two files built from them; `library/README.md` says how to write one). |
 | `tools/` | Build script, data conversion, reference generation, checks and benchmark. |
