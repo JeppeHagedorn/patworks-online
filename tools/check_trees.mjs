@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Random forests (pw.randomForestRegressor(), pw.randomForestClassifier()) and
-// gradient boosting (pw.gradientBoostingRegressor()) through the public API;
+// gradient boosting (pw.gradientBoostingRegressor(),
+// pw.gradientBoostingClassifier()) through the public API;
 // crates/patworks-core/src/trees in the engine's third module, web/trees.js.
 //
 //   node tools/check_trees.mjs
@@ -56,6 +57,7 @@ const outOfBag = (fitted, X, width = 1) => {
 const forest = (options) => pw.pipeline(pw.randomForestRegressor(options));
 const classForest = (options) => pw.pipeline(pw.randomForestClassifier(options));
 const boosting = (options) => pw.pipeline(pw.gradientBoostingRegressor(options));
+const classBoosting = (options) => pw.pipeline(pw.gradientBoostingClassifier(options));
 
 console.log(`\nPATworks' own tests (${patworksCommit.slice(0, 7)})\n`);
 {
@@ -132,6 +134,81 @@ console.log(`\nPATworks' own tests (${patworksCommit.slice(0, 7)})\n`);
   const small = datasetOf(score.X, { y: score.y });
   within("R² of a stump on four rows is 6/7", Math.abs((await pw.evaluate(small, await (await boosting(score.options).fit(small)).predict(small))).r2 - score.r2), score.tolerance);
 }
+{
+  const own = cases.boostedClasses;
+  const flatly = (rows) => rows.flat();
+  /** The mean of -ln(probability of the own class), at least the distance of doubles at 1. */
+  const logLoss = (p, labels, classes) => labels.reduce((sum, label, i) => sum - Math.log(Math.max(p[i * classes.length + classes.indexOf(label)], Number.EPSILON)), 0) / labels.length;
+  for (const { test, X, labels, options, tolerance, expect } of own.closedForms) {
+    const data = datasetOf(X, { classes: labels });
+    const fitted = await classBoosting(options).fit(data);
+    const p = await fitted.predict(data);
+    within(`${test}: probabilities and scores`, Math.max(apart(p.probabilities, flatly(expect.probabilities)), apart(p.decision, flatly(expect.decision)), apart(fitted.details.initialScores, expect.initialScores)), tolerance);
+    const [stage, ...more] = fitted.trees();
+    check("... the classes in order, every sample its own, one stage of the right number of trees", same(fitted.classes, expect.classes) && same(p.labels, labels) && !more.length && stage.length === (expect.tree ? 1 : 3) && p.decisionColumns === expect.classes.length);
+    if (expect.tree) check("... and that tree: its cut and what its leaves add", same(stage[0].variable, expect.tree.variable) && stage[0].threshold[0] === expect.tree.threshold && apart(stage[0].value.slice(1), expect.tree.leaves) <= tolerance && stage[0].value[0] === 0);
+  }
+  for (const { test, X, labels, new: fresh, classes, options, tolerance, expect } of [own.threeClasses, own.twoClasses]) {
+    const data = datasetOf(X, { classes: labels });
+    const fitted = await classBoosting(options).fit(data);
+    const [p, q, { details: d }] = [await fitted.predict(data), await fitted.predict(datasetOf(fresh)), fitted];
+    within(`${test}: initial scores, losses and importance`, Math.max(apart(d.initialScores, expect.initialScores), apart(d.trainLoss, expect.trainLoss), apart(d.impurityImportance, expect.impurityImportance)), tolerance);
+    within("... probabilities, of new rows too", Math.max(apart(p.probabilities, flatly(expect.probabilities)), apart(q.probabilities, flatly(expect.new))), tolerance);
+    if (expect.newScores) within("... scores of new rows", apart(q.decision, flatly(expect.newScores)), tolerance);
+    else within("... the two scores of a row add up to nothing", Math.max(...labels.map((_, i) => Math.abs(p.decision[2 * i] + p.decision[2 * i + 1]))), 1e-12);
+    check(`... ${expect.treesAStage} tree${expect.treesAStage > 1 ? "s" : ""} a stage; the class is that of the largest probability`, same(fitted.classes, classes) && fitted.trees().length === 3 && fitted.trees().every((stage) => stage.length === expect.treesAStage) && same(p.labels, expect.probabilities.map((row) => classes[top(row)])));
+    const { probabilities: stages } = await fitted.predictStages(data);
+    check("... predictStages() ends at predict()", same(stages.at(-1), p.probabilities) && stages.length === 3);
+    within("... and its probabilities have the losses", apart(stages.map((v) => logLoss(v, labels, classes)), expect.trainLoss), tolerance);
+  }
+  const { X, labels } = own.overlapping;
+  const data = datasetOf(X, { classes: labels });
+  const [first, again, other] = await Promise.all(own.seeds.seeds.map(async (seed) => (await (await classBoosting({ ...own.seeds.options, seed }).fit(data)).predict(data)).probabilities));
+  check("one seed gives one model of classes, another seed another", same(first, again) && !same(first, other));
+
+  const rare = datasetOf(own.missingClass.X, { classes: own.missingClass.labels });
+  const without = await classBoosting(own.missingClass.options).fit(rare);
+  const { probabilities, labels: predicted } = await without.predict(rare);
+  const sums = predicted.map((_, i) => probabilities[3 * i] + probabilities[3 * i + 1] + probabilities[3 * i + 2]);
+  check("a class that many subsamples miss: proper probabilities all the same", probabilities.every((v) => v >= 0 && v <= 1) && apart(sums, sums.map(() => 1)) <= 1e-12 && without.details.trainLoss.every(Number.isFinite) && same(without.classes, ["a", "b", "c"]));
+  const e = Array.from(without.details.initialScores, Math.exp);
+  within("... it starts from the shares of the classes", apart(e.map((v) => v / e.reduce((a, b) => a + b, 0)), own.missingClass.shares), own.missingClass.tolerance);
+
+  const { options, heldOfAClass, tolerance } = own.stopped;
+  const stopped = await classBoosting(options).fit(data);
+  const { numTreesFitted: kept, validationLoss, trainLoss, validationRows, impurityImportance } = stopped.details;
+  const patience = options.numIterationsNoChange;
+  check(`early stopping keeps the best of its stages (${kept} of ${trainLoss.length})`, kept < options.numTrees - patience && kept === validationLoss.indexOf(Math.min(...validationLoss)) + 1 && validationLoss.length === kept + patience && trainLoss.length === kept + patience && stopped.trees().length === kept);
+  check(`... with ${heldOfAClass} rows of every class held out`, ["a", "b", "c"].every((name) => labels.filter((label, i) => label === name && validationRows[i]).length === heldOfAClass));
+  for (const [what, held, losses] of [["held out", 1, validationLoss], ["fitted", 0, trainLoss]]) {
+    const rows = labels.map((_, i) => i).filter((i) => validationRows[i] === held);
+    const { probabilities: stages } = await stopped.predictStages(data.take(rows));
+    within(`... the losses are those of the rows ${what}`, apart(stages.map((v) => logLoss(v, rows.map((i) => labels[i]), stopped.classes)), losses.slice(0, kept)), tolerance);
+  }
+  const gains = [0, 0, 0];
+  for (const tree of stopped.trees().flat()) tree.variable.forEach((v, k) => v >= 0 && (gains[v] += tree.gain[k]));
+  within("... the importance is the sum of the gains of the trees kept", apart(impurityImportance, gains), tolerance);
+  const short = await classBoosting({ ...options, numTrees: kept }).fit(data);
+  check("... and the model is the one that was never given the others", same(short.details.validationRows, validationRows) && same(short.details.impurityImportance, impurityImportance) && same((await short.predict(data)).probabilities, (await stopped.predict(data)).probabilities));
+
+  const some = data.take(Array.from({ length: own.limits.rows }, (_, i) => i));
+  const limited = (await classBoosting(own.limits.options).fit(some)).trees().flat();
+  check("limits of splits and of samples in a leaf hold in every tree", limited.length === 12 && limited.every((t) => t.variable.filter((v) => v >= 0).length <= 3 && Math.min(...t.numSamples) >= 2));
+
+  const clusters = datasetOf(own.separable.X, { classes: own.separable.labels });
+  const pipeline = pw.pipeline(pw.standardScale(), pw.gradientBoostingClassifier(own.separable.options));
+  const cv = await pw.crossValidate(pipeline, clusters, { foldIds: own.separable.foldIds });
+  check("in a pipeline, and in its cross-validation, three clusters are parted without a fault", same((await (await pipeline.fit(clusters)).predict(clusters)).labels, own.separable.labels) && same(cv.predictions.labels, own.separable.labels) && cv.scoring === "accuracy" && cv.meanScore === 1);
+
+  for (const { rows, labels: other, options: o, error } of own.refused) {
+    const text = await refusal(() => classBoosting(o).fit(datasetOf(X.slice(0, rows), { classes: other ?? labels.slice(0, rows) })));
+    check(`${JSON.stringify(o)} on ${rows} rows is refused (${error})`, text.includes(` ${error}: `) && !text.startsWith("FIT_FAILED"), text);
+  }
+  for (const { options: o } of own.refusedOptions) {
+    const text = await refusal(() => pw.gradientBoostingClassifier(o));
+    check(`${JSON.stringify(o)} is refused for classes too`, text.startsWith("INVALID_OPTION") && text.includes(Object.keys(o)[0]), text);
+  }
+}
 for (const { options, error } of cases.refused) {
   const text = await refusal(() => pw.randomForestRegressor(options));
   check(`${JSON.stringify(options)} is refused (${error})`, text.startsWith("INVALID_OPTION") && text.includes("numPredictorsToSample") && text.includes(error), text);
@@ -197,6 +274,22 @@ for (const c of boosted.filter(({ classes }) => !classes)) {
   near("the loss after every tree, of the rows held out too", [...d.trainLoss, ...d.validationLoss], [...c.trainLoss, ...c.validationLoss]);
   near("impurity importance", d.impurityImportance, c.impurityImportance);
 }
+for (const c of boosted.filter(({ classes }) => classes)) {
+  const named = c.target.map((k) => ["high", "low", "middle"][k]);
+  const [data, fresh] = c.data === "beer" ? [new pw.Dataset({ ...cal, classes: named, className: "class" }), test] : [datasetOf(c.X, { classes: named }), datasetOf(c.new)];
+  const fitted = await classBoosting(boostingOptionsOf(c.options)).fit(data);
+  const { details: d } = fitted;
+  const near = (what, a, b) => within(`${c.name}: ${what}`, apart(a, b) / scale(b), 1e-9);
+  const [trees, wanted] = [fitted.trees().flat(), c.trees.flat()];
+  check(`${c.name}: ${c.trees.length} stages, ${wanted.length} trees, every split the same`, same(d.validationRows, c.validationRows) && trees.length === wanted.length && trees.every((t, k) => same(t.variable, wanted[k].map((node) => node[0])) && same(t.threshold, wanted[k].map((node) => node[1]))));
+  const { probabilities } = await fitted.predictStages(fresh);
+  near("probabilities after every stage", probabilities.flatMap((v) => [...v]), c.stages.flat(2));
+  const p = await fitted.predict(fresh);
+  near("probabilities", p.probabilities, c.stages.at(-1).flat());
+  check(`${c.name}: the class of the largest`, same(p.labels, c.stages.at(-1).map((row) => fitted.classes[top(row)])));
+  near("the loss after every stage, of the rows held out too", [...d.trainLoss, ...d.validationLoss], [...c.trainLoss, ...c.validationLoss]);
+  near("initial scores and impurity importance", [...d.initialScores, ...d.impurityImportance], [...c.initial, ...c.impurityImportance]);
+}
 
 console.log("\nWhat a fitted model gives\n");
 {
@@ -238,6 +331,40 @@ console.log("\nWhat a fitted model gives\n");
   check("so does predictStages()", (await refusal(() => fitted.predictStages(test))).startsWith("STALE_HANDLE"));
 }
 
+/** Calibration samples of the beer study with a class for each third of the extract. */
+const thirds = new pw.Dataset({ ...cal, classes: Array.from(cal.y, (v) => (v < 9 ? "low" : v < 13 ? "middle" : "high")), className: "third" });
+{
+  const fitted = await pw.pipeline(pw.snv(), pw.gradientBoostingClassifier({ numTrees: 4 })).fit(thirds);
+  const p = await fitted.predict(test);
+  const shares = Array.from({ length: test.rows }, (_, i) => {
+    const e = Array.from(p.decision.slice(3 * i, 3 * i + 3), Math.exp);
+    return e.map((v) => v / e.reduce((a, b) => a + b, 0));
+  }).flat();
+  within("probabilities are the softmax of the scores", apart(p.probabilities, shares), 1e-12);
+  const stages = await fitted.predictStages(test);
+  check("predictStages() of classes names the samples and the classes", same(stages.ids, test.ids) && same(stages.classes, fitted.classes) && stages.probabilities.length === 4 && stages.probabilities[0].length === 3 * test.rows);
+  check("... and gives nothing for no sample", (await fitted.predictStages(test.take([]))).probabilities.every((v) => v.length === 0));
+  check("details hold what a model of classes learned", Object.isFrozen(fitted.details) && fitted.details.initialScores.length === 3 && !("initialPrediction" in fitted.details) && fitted.details.impurityImportance.length === cal.cols);
+  check("the accuracy of evaluate() is the share of right labels", (await pw.evaluate(thirds, await fitted.predict(thirds))).accuracy === (await fitted.predict(thirds)).labels.filter((label, i) => label === thirds.classes[i]).length / thirds.rows);
+  const none = await refusal(() => fitted.diagnostics(test));
+  check("diagnostics() is refused, as for every classifier without one", none.startsWith("UNSUPPORTED_MODEL"), none);
+  fitted.dispose();
+  for (const what of ["trees", "binEdges", "predictStages"]) check(`${what}() after dispose() says that the model is gone`, (await refusal(() => fitted[what](test))).startsWith("STALE_HANDLE"));
+}
+
+console.log("\nWhat the Library says of them\n");
+{
+  // Five variables, drawn; class B lies on both sides of class A along the first.
+  let state = 7;
+  const draw = () => ((state = (Math.imul(state, 1664525) + 1013904223) >>> 0) / 4294967296);
+  const normal = () => Math.sqrt(-2 * Math.log(1 - draw())) * Math.cos(2 * Math.PI * draw());
+  const X = Array.from({ length: 90 }, (_, i) => Array.from({ length: 5 }, normal).map((v, j) => v + (j ? 0 : [-3, 0, 3][i % 3])));
+  const around = datasetOf(X, { classes: X.map((_, i) => "BAB"[i % 3]) });
+  const right = async (model) => (await pw.crossValidate(pw.pipeline(model), around, { folds: 10 })).predictions.labels.filter((label, i) => label === around.classes[i]).length;
+  const said = [await right(pw.plsda({ components: 3 })), await right(pw.randomForestClassifier()), await right(pw.gradientBoostingClassifier({ numTrees: 50, maxDepth: 2 }))];
+  check("where a class lies on both sides of another: PLS-DA 50 of 90 right, the forest 77, boosted trees 79", same(said, [50, 77, 79]), said.join());
+}
+
 console.log("\nProgress and stop\n");
 /** `make(options)`: a pipeline; `answer(fitted)`: its results to compare. */
 async function watched(make, data, answer) {
@@ -266,7 +393,7 @@ async function watched(make, data, answer) {
   check("so is another option of fit()", other.startsWith("INVALID_OPTION") && other.includes("progress"), other);
 }
 await watched((o) => pw.pipeline(pw.snv(), pw.randomForestRegressor(o)), cal, async (fitted) => (await fitted.predict(test)).values);
-const thirds = new pw.Dataset({ ...cal, classes: Array.from(cal.y, (v) => (v < 9 ? "low" : v < 13 ? "middle" : "high")), className: "third" });
+await watched((o) => pw.pipeline(pw.snv(), pw.gradientBoostingClassifier(o)), thirds, async (fitted) => (await fitted.predict(test)).probabilities);
 await watched((o) => pw.pipeline(pw.snv(), pw.gradientBoostingRegressor(o)), cal, async (fitted) => (await fitted.predict(test)).values);
 {
   const events = [];
@@ -279,6 +406,7 @@ await watched((o) => pw.pipeline(pw.snv(), pw.randomForestClassifier(o)), thirds
 await model("RandomForestClassifier", pw.randomForestClassifier, { data: thirds, settings: [{ numTrees: 12 }, { numTrees: 5, splitCriterion: "entropy", numPredictorsToSample: "all", minLeafSize: 3, seed: 9 }, { numTrees: 8, numPredictorsToSample: 20, maxDepth: 2, maxNumSplits: 2, numBins: 6, permutationImportance: true }] });
 await model("RandomForestRegressor", pw.randomForestRegressor, { data: cal, settings: [{ numTrees: 12 }, { numTrees: 5, numPredictorsToSample: "all", minLeafSize: 2, seed: 9 }, { numTrees: 8, numPredictorsToSample: 20, maxDepth: 2, maxNumSplits: 2, numBins: 6, permutationImportance: true }] });
 
+await model("GradientBoostingClassifier", pw.gradientBoostingClassifier, { data: thirds, settings: [{ numTrees: 8 }, { numTrees: 6, learningRate: 0.5, maxDepth: 1, minLeafSize: 3, seed: 9 }, { numTrees: 30, subsample: 0.6, numPredictorsToSample: 20, maxDepth: null, maxNumSplits: 2, numBins: 6, validationFraction: 0.2, numIterationsNoChange: 4 }] });
 await model("GradientBoostingRegressor", pw.gradientBoostingRegressor, { data: cal, settings: [{ numTrees: 15 }, { numTrees: 6, learningRate: 0.5, maxDepth: 1, minLeafSize: 3, seed: 9 }, { numTrees: 30, subsample: 0.6, numPredictorsToSample: 20, maxDepth: null, maxNumSplits: 2, numBins: 6, validationFraction: 0.2, numIterationsNoChange: 4 }] });
 
 console.log("\nWhat is said\n");
@@ -322,6 +450,11 @@ await refuses(pw.randomForestClassifier, [{ splitCriterion: "deviance" }, { numP
   check("a single class is taken, as in PATworks: every sample gets it", (await one.predict(test)).labels.every((v) => v === "one") && one.details.oobError === 0);
   const lost = await refusal(() => classForest().fit(cal));
   check("data without classes are refused", lost.includes("class") && !lost.startsWith("no error"), lost);
+}
+await refuses(pw.gradientBoostingClassifier, [{ learningRate: 2 }, { subsample: 0 }, { validationFraction: 1 }, { numPredictorsToSample: "auto" }, { splitCriterion: "gini" }]);
+{
+  const lost = await refusal(() => classBoosting().fit(cal));
+  check("data without classes are refused by boosting too", lost.includes("class") && !lost.startsWith("no error"), lost);
 }
 
 finish("Checks of the models of trees passed.");

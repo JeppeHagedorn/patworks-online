@@ -381,6 +381,7 @@ export const MODELS = {
   // ---- trees
   GradientBoostingRegressor: laterRegressor,
   RandomForestRegressor: laterRegressor,
+  GradientBoostingClassifier: laterClassifier,
   RandomForestClassifier: laterClassifier,
   // ---- regression
 };

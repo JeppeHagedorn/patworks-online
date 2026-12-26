@@ -1,7 +1,9 @@
 // Random forests (pw.randomForestRegressor(), pw.randomForestClassifier()) and
-// gradient boosting (pw.gradientBoostingRegressor()): what a fitted one can do
-// beside predicting. patworks.js loads this file with the first fit; the engine (crates/patworks-core/src/trees, in the module of
-// the later families) has the arithmetic. No DOM.
+// gradient boosting (pw.gradientBoostingRegressor(),
+// pw.gradientBoostingClassifier()): what a fitted one can do beside predicting.
+// patworks.js loads this file with the first fit; the engine
+// (crates/patworks-core/src/trees, in the module of the later families) has the
+// arithmetic. No DOM.
 
 /** A list of the engine's JSON, where null is NaN. */
 const listed = (values) => values && Float64Array.from(values, (v) => v ?? NaN);
@@ -99,7 +101,7 @@ function asBoosted(FittedTrees) {
   };
 }
 
-export function functions({ Dataset, FittedRegressor, PatworksError, engine, engineCall, families, regressorRows, scoreResponse }) {
+export function functions({ Dataset, FittedRegressor, PatworksError, engine, engineCall, families, preparedRows, regressorRows, scoreResponse }) {
   /** The engine's model of a step, all its trees grown at once unless `watched`: then patworks.js grows them bit by bit. */
   function planted(Model, step, { X, y, labels, rows, cols }, watched) {
     const model = Model.plant(X, labels ?? y, rows, cols, JSON.stringify(step));
@@ -153,12 +155,30 @@ export function functions({ Dataset, FittedRegressor, PatworksError, engine, eng
     }
   }
 
+  /** predict() gives `probabilities` and `decision`, the scores of the classes that they are the softmax of (PATworks' decisionFunction). */
+  class FittedBoostingClassifier extends asBoosted(withTrees(families.FittedLaterClassifier, PatworksError)) {
+    /** PATworks' Trees: for each stage kept a list of its trees, one for each class; of two classes one, whose values are the log-odds of the second. */
+    trees() {
+      const each = this.classes.length === 2 ? 1 : this.classes.length;
+      return Array.from({ length: this.details.numTreesFitted }, (_, stage) => this.treesFrom(stage * each, each));
+    }
+
+    /** PATworks' predictStages(X): `probabilities[k]` holds those of `dataset` after k + 1 stages, samples x classes, row-major. */
+    async predictStages(dataset) {
+      const X = preparedRows(this, dataset);
+      return { ids: dataset.ids.slice(), classes: this.classes.slice(), probabilities: engineCall("PREDICT_FAILED", () => this.stagesOf(X, dataset.rows)) };
+    }
+  }
+
   return {
     codes: {
+      "patworks:classification:TooFewClasses": "TOO_FEW_CLASSES",
+      "patworks:classification:ValidationFraction": "INVALID_OPTION",
       "patworks:regression:TooFewSamples": "TOO_FEW_ROWS",
       "patworks:regression:ValidationFraction": "INVALID_OPTION",
     },
     models: {
+      GradientBoostingClassifier: { fit: (step, input, watched) => planted(engine().BoostingClassifier, step, input, watched), grows: "trees", Fitted: FittedBoostingClassifier },
       GradientBoostingRegressor: { fit: (step, input, watched) => planted(engine().BoostingRegressor, step, input, watched), grows: "trees", Fitted: FittedBoostingRegressor },
       RandomForestClassifier: { fit: (step, input, watched) => planted(engine().ForestClassifier, step, input, watched), grows: "trees", Fitted: asForest(withTrees(families.FittedLaterClassifier, PatworksError)) },
       RandomForestRegressor: { fit: (step, input, watched) => planted(engine().ForestRegressor, step, input, watched), grows: "trees", Fitted: FittedForestRegressor },

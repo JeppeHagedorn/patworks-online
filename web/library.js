@@ -60,8 +60,11 @@ const CLOSEST = 12; // how many of these
  * and no entry is ("CLS regression"): that is the answer, before what is `close`.
  */
 export function searchOf({ e, rest }) {
-  // (What counts most comes first: the names and the title, the search words, the sentence.)
-  const entries = e.map((item) => ({ item, names: [item.n, item.j ?? "", item.t].map(spaced), parts: [[4, wordsOf(`${item.n.replaceAll("+", " ")} ${item.j ?? ""} ${item.t}`)], [2, wordsOf(item.q)], [1, wordsOf(item.p)]], phrases: [item.t, ...item.q.split(",")].map(spaced).join(" | ") }));
+  // (What counts most comes first: the names and the title, the search words, the sentence. Of a method that there are two of, "RandomForest regression", the kind counts as a search word: "regression" shows PLS before it.)
+  const entries = e.map((item) => {
+    const [name, ...kind] = item.n.split(" ");
+    return { item, names: [item.n, item.j ?? "", item.t].map(spaced), parts: [[4, wordsOf(`${name.replaceAll("+", " ")} ${item.j ?? ""} ${item.t}`)], [2, wordsOf(`${kind.join(" ")} ${item.q}`)], [1, wordsOf(item.p)]], phrases: [item.t, ...item.q.split(",")].map(spaced).join(" | ") };
+  });
   const others = rest.map((item) => {
     const [name, kind, note] = [item.n, `${item.m} ${KINDS[item.m] ?? ""}`, (item.r ?? "").replace(/\S+\.(?:html|js)#\S+/g, "")].map(wordsOf);
     return { item, names: [spaced(item.n)], kind, parts: [[4, [...name, ...wordsOf(ALSO[item.n] ?? "")]], [1, [...kind, ...note]]], phrases: "" };

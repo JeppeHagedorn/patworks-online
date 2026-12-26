@@ -21301,6 +21301,16 @@ const boostingOptions = (kind) => ({
  * fit(dataset, { onProgress }) tells how many trees are made.
  */
 export const gradientBoostingRegressor = later(treesPart, "gradientBoostingRegressor()", "GradientBoostingRegressor", boostingOptions("regression"), noLimit);
+/**
+ * The same for classes (patworks.classification.GradientBoosting; Friedman's
+ * multinomial deviance): each class has a score, whose softmax are the
+ * `probabilities`, and each of the `numTrees` stages a tree for every class (one
+ * for two classes). Options as above; `validationFraction` is taken from every
+ * class, the losses are the mean of -ln(probability of the own class).
+ * predict() gives `probabilities` and the scores (`decision`), `details`
+ * initialScores in place of initialPrediction; trees() has a list for each stage.
+ */
+export const gradientBoostingClassifier = later(treesPart, "gradientBoostingClassifier()", "GradientBoostingClassifier", boostingOptions("classification"), noLimit);
 
 // ---- regression
 

@@ -4814,7 +4814,7 @@ fitted.trees();                  // every tree, node by node; also inBag() and b
 
 // For classes: labels, and the share of the votes for every class.
 const forest = await pw.pipeline(pw.snv(), pw.randomForestClassifier({ splitCriterion: "gini" })).fit(classes);
-(await forest.predict(test)).probabilities; // also in crossValidate and recipe; gridSearch and permutationTest take no classifier
+(await forest.predict(test)).probabilities; // also in crossValidate and recipe; gridSearch and permutationTest take no classifier yet
 forest.details;                  // oobError (share of wrong classes), oobLabels, oobProbabilities, both importances
 ```
 
@@ -4885,20 +4885,31 @@ await bestEstimator.predictStages(cal); // values[k]: the predictions after k + 
 
 // Or let samples that no tree learns from say when to stop: the trees up to their least error are kept.
 await pw.pipeline(pw.snv(), pw.gradientBoostingRegressor({ numTrees: 500, validationFraction: 0.2 })).fit(cal, { onProgress: ({ done, total }) => print(`${done} of ${total}`) });
+
+// For classes: gridSearch and permutationTest take no classifier, so compare settings by crossValidate on the same folds.
+const forClasses = (maxDepth) => pw.pipeline(pw.snv(), pw.pca({ numComponents: 6 }), pw.gradientBoostingClassifier({ numTrees: 50, maxDepth }));
+for (const maxDepth of [1, 2, 3]) print(`depth ${maxDepth}: accuracy ${(await pw.crossValidate(forClasses(maxDepth), classes, { method: "venetian", folds: 10 })).score}`);
+const boosted = await forClasses(2).fit(classes);
+await boosted.predict(test);   // labels, probabilities and decision: the scores that they are the softmax of
+boosted.trees();               // for each stage its trees, one for each class (one in all for two classes)
 ```
 
-`regression.GradientBoosting` (Friedman 2001, 2002) with all its options and
-defaults: least squares, from the mean response on. `null` (or `Infinity`) stands
-for PATworks' `Inf`. The trees are those of the forests above, on the cuts of the
-rows that are fitted. The training loss is the mean squared error after every
-tree, also of those that early stopping drops again; the importance is that of
-the trees kept. `crossValidate`, `gridSearch`, `nestedValidate`,
-`permutationTest`, `splitConformal` and `recipe` take it as any other model.
+`regression.GradientBoosting` and `classification.GradientBoosting` (Friedman
+2001, 2002) with all their options and defaults: least squares from the mean
+response on; for classes the multinomial deviance from the shares of the classes
+on, one Newton step in every leaf. `null` (or `Infinity`) stands for PATworks'
+`Inf`. The trees are those of the forests above, on the cuts of the rows that
+are fitted. The training loss is the mean squared error after every tree, also
+of those that early stopping drops again, for classes the mean of
+-ln(probability of the own class); the importance is that of the trees kept.
+`crossValidate`, `gridSearch`, `nestedValidate`, `permutationTest`,
+`splitConformal` and `recipe` take the model of a number as any other, that of
+classes `crossValidate` and `recipe`.
 
-`validationFraction` holds out single rows, as PATworks does. Where a sample has
-several spectra, one of them can be held out while another is fitted, and
-boosting then stops too late: choose `numTrees` by a cross-validation with whole
-batches instead.
+`validationFraction` holds out single rows, of every class its share, as
+PATworks does. Where a sample has several spectra, one of them can be held out
+while another is fitted, and boosting then stops too late: choose `numTrees` by
+a cross-validation with whole batches instead.
 
 Nothing is drawn unless `subsample`, `numPredictorsToSample` or
 `validationFraction` asks for it. What is drawn is not what MATLAB draws: tree t
@@ -4908,30 +4919,42 @@ the seed and 1, where PATworks takes substreams of `mrg32k3a`.
 Evidence: with one best split at every node of every tree, on drawn data, all
 trees, losses and predictions are those of a calculation in Python from
 Friedman's algorithm with trees from the definition of CART, and scikit-learn's
-`GradientBoostingRegressor` gives the calibration samples the same values after
-every tree (to 10⁻¹⁵). With equal splits, on integers and on beer (60 trees on
-926 wavelengths, no draws), every split of every tree is that of PATworks' source
-in NumPy, and the numbers agree to 10⁻¹⁴ of their size; so they do with
-subsamples, drawn variables and early stopping from the same random numbers.
-PATworks' own tests hold. Not compared with MATLAB.
+`GradientBoostingRegressor` and `GradientBoostingClassifier` give the calibration
+samples the same values after every stage (to 10⁻¹⁵). With equal splits, on
+integers and on beer (60 trees on 926 wavelengths; 25 stages for three classes,
+40 for two; no draws), every split of every tree is that of PATworks' source in
+NumPy, and the numbers agree to 10⁻¹⁴ of their size; so they do with subsamples,
+drawn variables and early stopping from the same random numbers. PATworks' own
+tests hold, with the probabilities, losses and importances that they state for
+two small studies of classes. Not compared with MATLAB.
+
+For classes the trees learn from probabilities, and where many wavelengths part
+the rows alike the last digit of an exponential decides which one is taken. The
+exp() and log() of two machines can differ in it. Here both are rounded to the
+nearest double, so that a study gives one model everywhere.
 
 Time in Node, on a machine with other work; an iPad was not measured. It is the
 number of variables and of trees that counts.
 
-| `gradientBoostingRegressor()` | beer, 40 × 926 | 700 × 600 | 786 × 2729 |
+| | beer, 40 × 926 | 700 × 600 | 786 × 2729 |
 | --- | --- | --- | --- |
-| 100 trees of depth 3 | 0.1 s | 0.6 s | 5 s |
-| 100 trees of depth 1 | 0.02 s | 0.2 s | 2 s |
-| `subsample: 0.5`, a tenth of the variables at each split | 0.01 s | 0.1 s | 0.7 s |
-| 500 trees | 0.3 s | 3 s | 14 s |
-| 10-fold cross-validation, 100 trees | 0.8 s | 5 s | about 45 s |
+| 100 trees of depth 3, for a number | 0.1 s | 0.6 s | 3 to 5 s |
+| 100 trees of depth 1 | 0.02 s | 0.2 s | 1 to 2 s |
+| `subsample: 0.5`, a tenth of the variables at each split | 0.01 s | 0.1 s | 0.4 to 0.7 s |
+| 500 trees | 0.3 to 0.4 s | 3 s | 15 s |
+| 10-fold cross-validation, 100 trees | 0.7 s | 5 to 6 s | about 40 s |
 | the same with half of the samples and a tenth of the variables | 0.1 s | 0.9 s | about 4 s |
+| 100 stages of depth 3, for three classes | 0.3 s | 2 s | 10 s |
+| 10-fold cross-validation of them | 2 s | 16 s | about 100 s |
+| the same with half of the samples and a tenth of the variables | 0.2 s | 2 s | about 8 s |
 
-(The last two of the largest study are reckoned from fewer fits.) Progress and
-the Stop button are those of the forests; a model that early stopping ends says
-at the end that all is done. On whole spectra it predicted beer worse than PLS by
-far, as PATworks' help warns: give it scores, bands or process data.
-`node tools/check_trees.mjs`.
+Two classes take as long as a number: they share a tree. (The cross-validations
+of the largest study are reckoned from fewer fits.) Progress and the Stop button
+are those of the forests; a model that early stopping ends says at the end that
+all is done. On whole spectra it predicted beer worse than PLS by far, as
+PATworks' help warns: give it scores, bands or process data. The probabilities
+of classes go to 0 and 1 as stages are added, also of samples that it calls
+wrong. `node tools/check_trees.mjs`.
 
 <!-- ---- regression -->
 <!-- ---- plots -->
