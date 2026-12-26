@@ -169,7 +169,7 @@ async function dropEarlier() {
 }
 
 /** Whether this file was published with the hashes of every file of web/ (tools/stamp_build.mjs, which writes them, makes this true). */
-const STAMPED = true;
+const STAMPED = false;
 
 let refreshing = null;
 
