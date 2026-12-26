@@ -324,7 +324,7 @@ console.log("\nWhat the documents say of it\n");
   await new (async () => {}).constructor("pw", "cal", "print", code)(pw, study.role("calibration"), (line) => printed.push(line));
   const found = printed.map((line) => Number(line.match(/typical error (\S+?),? /)[1]));
   const [averages, one, two, three_, four_] = found;
-  check(`docs/library/impute.md: on beer ${averages} by averages and ${found.slice(1).join(", ")} with 1 to 4 components, as it says`, entry.includes(`3 components came nearest (a typical error of ${three_} against ${averages} for averages), 1 was a little nearer than averages and 2 no nearer, and 4 did not settle and were worse`) && one < averages && two === averages && three_ < one && four_ > averages && / not settled /.test(printed[4]), printed.join(" / "));
+  check(`docs/library/impute.md: on beer ${averages} by averages and ${found.slice(1).join(", ")} with 1 to 4 components, as it says`, entry.includes(`3 components came nearest (typical error ${three_} against ${averages} for averages), 1 was a little nearer, 2 no nearer, and 4 did not settle and were worse`) && one < averages && two === averages && three_ < one && four_ > averages && / not settled /.test(printed[4]), printed.join(" / "));
   const small24 = datasetOf(small.full.slice(0, 24).map((row, i) => [...row, ...row.map((v, j) => v * v + Math.sin(7 * i + 3 * j)), ...row.map((v, j) => Math.cos(5 * i + j * j)), ...row.map((v, j) => Math.sin(i * i + 11 * j))]), small.y.slice(0, 24));
   const most = cut(small24, 1, 100, [1, 2]);
   const ran = (await fit(most, { numComponents: 22, maxIterations: 1 })).stepDetails[0].numIterations === 1;

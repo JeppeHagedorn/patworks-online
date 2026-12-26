@@ -6,7 +6,7 @@
 - Stage: preprocess
 - Purpose: Fills missing readings (NaN) with what a principal component model of the calibration spectra expects there from the readings that are present.
 - Use it when: A block of neighbouring channels is missing in some spectra, or the variables have no order, so that a line between neighbours says nothing. Put it first in the pipeline: each fold then fills its own training samples, and the held-out ones from them. Compare numbers of components by cross-validation, with FittedImputer among the candidates.
-- Not when: Single readings are missing in smooth spectra: FittedImputer with "interpolate" needs no model. It cannot fill a channel that no calibration sample has. It is not always better than averages: in the example on beer 3 components came nearest (typical error 0.00758 against 0.0123 for averages), 1 and 2 hardly nearer, and 4 did not settle and were worse. You are warned of that, and searches leave such a setting out. Every round fits a model, so hundreds of spectra with thousands of channels take minutes.
+- Not when: Single readings are missing in smooth spectra: FittedImputer with "interpolate" needs no model. It cannot fill a channel that no calibration sample has. It is not always better than averages: in the example on beer 3 components came nearest (typical error 0.00758 against 0.0123 for averages), 1 was a little nearer, 2 no nearer, and 4 did not settle and were worse. You are warned, and searches leave such a setting out. Every round fits a model, so hundreds of spectra with thousands of channels take minutes.
 - Also called: nan, missing values, gaps, impute, imputation, pca imputation, em, iterative, trimmed score regression, tsr, missing block
 - Needs: nothing
 - Script name: pcaImputerStep
