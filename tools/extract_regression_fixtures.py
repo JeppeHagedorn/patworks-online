@@ -19,6 +19,8 @@ gradient by finite differences (regression_reference.json has it to 15 digits),
 several responses (this port has one), the caller's random state (there is
 none here) and saving to a MAT file.
 
+ConsistencyRegressor (tests/Calibration016Test.m): its three tests, whole.
+
 Writes crates/patworks-core/tests/fixtures/regression_patworks.json, read by
 crates/patworks-core/tests/regression.rs and tools/check_regression.mjs.
 """
@@ -119,6 +121,41 @@ def gaussian_process(root):
     }
 
 
+def consistency(root):
+    src = Source(root, "Calibration016Test.m")
+    a = np.arange(1.0, 33)
+    x = np.column_stack([np.sin(a), np.cos(2 * a), a % 5])
+    y = x @ [2, -0.4, 1] + 0.1 * np.cos(a)
+    y[1::2] = np.nan
+    k = np.isfinite(y)
+    z = x[k] - x[k].mean(0)
+    ridge = np.linalg.solve(z.T @ z / k.sum() + 0.001 * np.eye(3), z.T @ (y[k] - y[k].mean()) / k.sum())
+    shift = [0.3, -0.2, 0.5]
+    return {
+        "source": src.pin("function [x,y] = example()", "a=(1:32)'; x=[sin(a),cos(2*a),mod(a,5)]; y=x*[2;-.4;1]+.1*cos(a);"),
+        "X": x.tolist(), "y": [None if np.isnan(v) else v for v in y],
+        "supervised": {
+            "source": src.pin("consistencyHasSupervisedLimitAndUsesUnlabelledPairs", "[x,y] = example(); y(2:2:end)=NaN;", "m = patworks.regression.ConsistencyRegressor(Regularization=.001,ConsistencyWeight=0);", "t.verifyEqual(m.Coefficients,expected,AbsTol=1e-8);",
+                              "n=n.fitPaired(x,x.*[1 1 2],y);", "t.verifyLessThan(abs(n.Coefficients(3)),abs(expected(3)));", "t.verifyError(@()m.fitPaired(x,x,nan(size(y))),'patworks:regression:Labels');"),
+            "options": {"regularization": 0.001, "consistencyWeight": 0}, "expect": {"coefficients": ridge.tolist(), "tol": 1e-8},
+            "other": {"V": (x * [1, 1, 2]).tolist(), "options": {"regularization": 0.001, "consistencyWeight": 4}},
+        },
+        "teacher": {
+            "source": src.pin("teacherOffsetAppliesToTheSecondViewOnly", "shift = [0.3 -0.2 0.5];", "Regularization=1e-3,ConsistencyWeight=2,TeacherUpdates=1);", "t.verifyEqual(m.Coefficients,[1.9870076667935122;-0.3575383807226577; ...", "0.9797138275741425],AbsTol=1e-10);",
+                              "t.verifyEqual(m.ViewOffset,-1.1568660985950667,AbsTol=1e-10);", "t.verifyEqual(m.Intercept,mean(y(k)),AbsTol=1e-12);", "ConsistencyWeight=4,TeacherUpdates=50);", "t.verifyEqual(m.ViewOffset,-shift*m.Coefficients,AbsTol=1e-4);",
+                              "t.verifyEqual(m.Coefficients,[2;-0.4;1],AbsTol=0.06);", "t.verifyEqual(m.predict(v)+m.ViewOffset,m.predict(x),AbsTol=1e-4);", "t.verifyEqual(paired.ViewOffset,0);"),
+            "shift": shift, "V": (x + shift).tolist(), "options": {"method": "teacher", "regularization": 0.001, "consistencyWeight": 2, "teacherUpdates": 1},
+            "expect": {"coefficients": [1.9870076667935122, -0.3575383807226577, 0.9797138275741425], "viewOffset": -1.1568660985950667, "tol": 1e-10, "intercept": y[k].mean(), "interceptTol": 1e-12},
+            "settled": {"options": {"method": "teacher", "consistencyWeight": 4, "teacherUpdates": 50}, "tol": 1e-4, "coefficients": [2, -0.4, 1], "coefficientsTol": 0.06},
+        },
+        "synthetic": {
+            "source": src.pin("teacherAndSyntheticPairsUseLocalRandomStream", 'm=patworks.regression.ConsistencyRegressor(Method="teacher",SyntheticCount=8, ...', "GANEpochs=5,TeacherUpdates=4);", "before=rng; m=m.fitPaired(x,x+.02*sin(x),y);", "t.verifyEqual(m.SyntheticCountUsed,8);",
+                              "t.verifyTrue(all(m.PseudoLabelCounts<=nnz(isnan(y))+8));"),
+            "V": (x + 0.02 * np.sin(x)).tolist(), "options": {"method": "teacher", "syntheticCount": 8, "ganEpochs": 5, "teacherUpdates": 4}, "expect": {"syntheticCountUsed": 8, "most": int((~k).sum()) + 8},
+        },
+    }
+
+
 def main() -> None:
     root = pathlib.Path(sys.argv[1])
     commit = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
@@ -127,6 +164,7 @@ def main() -> None:
         "patworksCommit": commit,
         "note": "Transcribed from the MATLAB tests named in each case's source.",
         "gaussianProcess": gaussian_process(root),
+        "consistency": consistency(root),
     }
     target = pathlib.Path(__file__).resolve().parents[1] / "crates/patworks-core/tests/fixtures/regression_patworks.json"
     target.write_text(json.dumps(out, indent=1) + "\n")

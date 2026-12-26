@@ -1,7 +1,8 @@
-//! Bindings for `patworks_core::gaussian_process`.
+//! Bindings for `patworks_core::gaussian_process` and `patworks_core::consistency`.
 
 use super::{num, numbers, object, rows_of_x};
 use crate::{js_error, matrix_of, whole, JsError};
+use patworks_core::consistency::{Consistency, ConsistencyMethod, ConsistencyOptions};
 use patworks_core::gaussian_process::{GaussianProcess, GpKernel, GpOptions, GpSearch};
 use patworks_core::json::Value;
 use wasm_bindgen::prelude::*;
@@ -118,4 +119,70 @@ fn search(s: &GpSearch) -> Value {
     ];
     let named = members.into_iter().map(|(k, v)| (k.to_string(), v));
     Value::Object(named.collect())
+}
+
+/// A fitted ConsistencyRegressor.
+#[wasm_bindgen]
+pub struct ConsistencyModel(Consistency);
+
+#[wasm_bindgen]
+impl ConsistencyModel {
+    /// Fit on the two views, each rows x cols, and one response with NaN
+    /// where a pair has no reference value.
+    #[allow(clippy::too_many_arguments)]
+    pub fn fit(
+        first: &[f64],
+        second: &[f64],
+        y: &[f64],
+        rows: f64,
+        cols: f64,
+        teacher: bool,
+        regularization: f64,
+        consistency_weight: f64,
+        teacher_updates: f64,
+        max_disagreement: f64,
+        synthetic_count: f64,
+        gan_epochs: f64,
+        seed: u32,
+    ) -> Result<ConsistencyModel, JsError> {
+        let options = ConsistencyOptions {
+            method: if teacher {
+                ConsistencyMethod::Teacher
+            } else {
+                ConsistencyMethod::Paired
+            },
+            regularization,
+            consistency_weight,
+            teacher_updates: whole("teacherUpdates", teacher_updates, 1)?,
+            max_disagreement,
+            synthetic_count: whole("syntheticCount", synthetic_count, 0)?,
+            gan_epochs: whole("ganEpochs", gan_epochs, 1)?,
+            seed,
+        };
+        let first = matrix_of(first, rows, cols)?;
+        let second = matrix_of(second, rows, cols)?;
+        Consistency::fit(&first, &second, y, &options)
+            .map(ConsistencyModel)
+            .map_err(js_error)
+    }
+
+    pub fn predict(&self, x: &[f64], rows: usize) -> Result<Vec<f64>, JsError> {
+        self.0.predict(&rows_of_x(x, rows)?).map_err(js_error)
+    }
+
+    /// The fitted properties as JSON (PATworks' names, camelCase).
+    pub fn details(&self) -> String {
+        let m = &self.0;
+        let counts: Vec<f64> = m.pseudo_label_counts.iter().map(|c| *c as f64).collect();
+        object(vec![
+            ("coef", numbers(&m.coefficients)),
+            ("intercept", num(m.intercept)),
+            ("center", numbers(&m.center)),
+            ("viewOffset", num(m.view_offset)),
+            ("labeledCount", num(m.labeled_count as f64)),
+            ("pairCount", num(m.pair_count as f64)),
+            ("pseudoLabelCounts", numbers(&counts)),
+            ("syntheticCountUsed", num(m.synthetic_count_used as f64)),
+        ])
+    }
 }

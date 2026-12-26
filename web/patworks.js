@@ -3479,6 +3479,8 @@ function notAStep(item, last = false) {
       ? "a transfer or registration is fitted on its own: fit the pipeline on what its transform() returns (a fitted transfer also gives withModel(fittedPipeline))."
       : typeof item.fit === "function" || typeof item.transform === "function"
         ? "it is fitted and applied on its own: fit it, and fit the pipeline on what its transform() returns."
+        : typeof item.fitPaired === "function"
+          ? "it is a model of two datasets with the same samples: preprocess both, and call its fitPaired(first, second)."
         : "only preprocessing steps (pw.snv(), pw.savgol(...), a selector or a filter) may come before the model.";
   return `${name}, ${what}: ${advice}`;
 }
@@ -21215,7 +21217,7 @@ export const predictorEnvelope = later(envelopePart, "predictorEnvelope()", "Pre
 // ---- trees
 
 // ---- regression
-const regressionPart = familyPart("The later regressors", () => import("./regression.js"), () => ({ scoreResponse }));
+const regressionPart = familyPart("The later regressors", () => import("./regression.js"), () => ({ FittedStandalone, sameAxis, scoreResponse }));
 /** Where the search of gaussianProcess() begins: "auto" or a positive number (a length scale: or a list of them). */
 const kernelStart = (f, name, value) => {
   if (typeof value === "string" && value.toLowerCase() === "auto") return "auto";
@@ -21244,5 +21246,34 @@ export const gaussianProcess = later(regressionPart, "gaussianProcess()", "Gauss
 }, (o) => {
   if (Array.isArray(o.lengthScale) && !o.ard && o.lengthScale.length !== 1) throw regressorFailure("patworks:regression:InvalidHyperparameter", `lengthScale of gaussianProcess() is one number without ard: true; got ${o.lengthScale.length} of them.`);
 });
+/**
+ * A linear calibration that also learns from samples without a reference
+ * value (patworks.regression.ConsistencyRegressor): every sample is measured
+ * in two views (two instruments, two states), few of them are assayed.
+ * fitPaired(first, second, y) takes the views as datasets with the same
+ * samples row for row, and `y` (that of `first`) with NaN where there is none.
+ * `method` "paired" (default): a ridge regression (`regularization`, 1e-4)
+ * whose predictions may differ little between the views, as `consistencyWeight`
+ * (1) says; one model for both. "teacher": `teacherUpdates` (8) rounds in which
+ * the predictions of the first view stand in for the missing references of the
+ * second where both agree within `maxDisagreement` (Infinity), with a constant
+ * for the second view: predict(dataset, { view: "second" }). `syntheticCount`
+ * (0) pairs more are made up by a small network of `ganEpochs` (100) from
+ * `seed` (271). No step of a pipeline: preprocess both views first.
+ */
+export function consistencyRegressor(options = {}) {
+  const f = "consistencyRegressor()";
+  const o = wave7Options(f, options, { method: "paired", regularization: 1e-4, consistencyWeight: 1, teacherUpdates: 8, maxDisagreement: "Infinity", syntheticCount: 0, ganEpochs: 100, seed: 271 });
+  o.method = member(f, "method", o.method, ["paired", "teacher"]);
+  finiteNumber(f, "regularization", o.regularization, { positive: true });
+  finiteNumber(f, "consistencyWeight", o.consistencyWeight, { nonNegative: true });
+  if (isInfinity(o.maxDisagreement)) o.maxDisagreement = "Infinity"; // (as JSON holds it)
+  else finiteNumber(f, "maxDisagreement", o.maxDisagreement, { positive: true });
+  for (const [name, least] of [["teacherUpdates", 1], ["syntheticCount", 0], ["ganEpochs", 1]]) wholeAtLeast(f, name, o[name], least);
+  wholeNumber(o.seed, "seed", 0, 4294967295);
+  if (o.syntheticCount && o.method !== "teacher") throw regressorFailure("patworks:regression:Generator", `syntheticCount of ${f} works with method: "teacher" only.`);
+  Object.freeze(o);
+  return Object.freeze({ method: "ConsistencyRegressor", options: o, describe: () => ({ op: "ConsistencyRegressor", version: 1, ...o }), fitPaired: (...views) => viaPart(regressionPart, "fitPaired", [o, ...views], false) });
+}
 
 // ============================================================ end of later families

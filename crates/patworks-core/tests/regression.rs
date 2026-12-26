@@ -9,6 +9,9 @@
 mod common;
 
 use common::{assert_close, flat, load, load_beer, matrix, max_abs_diff};
+use patworks_core::consistency::{
+    synthetic_pairs, Consistency, ConsistencyMethod, ConsistencyOptions,
+};
 use patworks_core::gaussian_process::{GaussianProcess, GpKernel, GpOptions, Likelihood};
 use patworks_core::Mat;
 use serde_json::Value;
@@ -447,4 +450,298 @@ fn gaussian_process_does_not_depend_on_the_order_of_the_samples() {
         max_abs_diff(&of(&forward), &of(&mixed)),
         1e-10,
     );
+}
+
+// ----------------------------------------------------- ConsistencyRegressor
+
+/// Options as the fixtures write them (PATworks' names in camelCase).
+fn pair_options(o: &Value) -> ConsistencyOptions {
+    let of = |name: &str, default: f64| o[name].as_f64().unwrap_or(default);
+    let whole = |name: &str, default: usize| o[name].as_u64().map_or(default, |v| v as usize);
+    let d = ConsistencyOptions::default();
+    ConsistencyOptions {
+        method: match o["method"].as_str() {
+            Some("teacher") => ConsistencyMethod::Teacher,
+            _ => ConsistencyMethod::Paired,
+        },
+        regularization: of("regularization", d.regularization),
+        consistency_weight: of("consistencyWeight", d.consistency_weight),
+        teacher_updates: whole("teacherUpdates", d.teacher_updates),
+        max_disagreement: of("maxDisagreement", d.max_disagreement),
+        synthetic_count: whole("syntheticCount", d.synthetic_count),
+        gan_epochs: whole("ganEpochs", d.gan_epochs),
+        seed: whole("seed", d.seed as usize) as u32,
+    }
+}
+
+/// `null` is a pair without a reference value.
+fn with_gaps(y: &Value) -> Vec<f64> {
+    let values = y.as_array().unwrap().iter();
+    values.map(|v| v.as_f64().unwrap_or(f64::NAN)).collect()
+}
+
+/// The second view of the reference script: another gain, a sloping background, a shifted channel.
+fn other_instrument(x: &Mat) -> Mat {
+    let mut out = x.clone();
+    for i in 0..x.rows {
+        for j in 0..x.cols {
+            let shifted = if j > 0 {
+                0.3 * (x.get(i, j - 1) - x.get(i, j))
+            } else {
+                0.0
+            };
+            out.row_mut(i)[j] = 1.02 * x.get(i, j) + 0.01 * (j as f64 / 150.0).sin() + shifted;
+        }
+    }
+    out
+}
+
+fn offset_by(values: Vec<f64>, offset: f64) -> Vec<f64> {
+    values.iter().map(|v| v + offset).collect()
+}
+
+#[test]
+fn consistency_as_patworks_tests_state() {
+    let all = load("regression_patworks.json");
+    let all = &all["consistency"];
+    let (x, y) = (matrix(&all["X"]), with_gaps(&all["y"]));
+    let fit = |v: &Mat, o: &Value| Consistency::fit(&x, v, &y, &pair_options(o)).unwrap();
+
+    let case = &all["supervised"];
+    let ridge = flat(&case["expect"]["coefficients"]);
+    let own = fit(&x, &case["options"]);
+    assert_close("ridge", &own.coefficients, &ridge, 1e-8, 0.0);
+    assert_eq!(
+        (own.labeled_count, own.pair_count, own.view_offset),
+        (16, 32, 0.0)
+    );
+    let pulled = fit(&matrix(&case["other"]["V"]), &case["other"]["options"]);
+    assert!(pulled.coefficients[2].abs() < ridge[2].abs());
+    let gone = Consistency::fit(&x, &x, &vec![f64::NAN; 32], &pair_options(&case["options"]));
+    assert_eq!(gone.unwrap_err().id, "patworks:regression:Labels");
+
+    let case = &all["teacher"];
+    let v = matrix(&case["V"]);
+    let one = fit(&v, &case["options"]);
+    let expect = &case["expect"];
+    assert_close(
+        "teacher",
+        &one.coefficients,
+        &flat(&expect["coefficients"]),
+        1e-10,
+        0.0,
+    );
+    assert_close(
+        "offset",
+        &[one.view_offset],
+        &[expect["viewOffset"].as_f64().unwrap()],
+        1e-10,
+        0.0,
+    );
+    assert_close(
+        "intercept",
+        &[one.intercept],
+        &[expect["intercept"].as_f64().unwrap()],
+        1e-12,
+        0.0,
+    );
+    let settled = fit(&v, &case["settled"]["options"]);
+    let shift = flat(&case["shift"]);
+    let bias: f64 = shift
+        .iter()
+        .zip(&settled.coefficients)
+        .map(|(s, b)| -s * b)
+        .sum();
+    assert_close("bias", &[settled.view_offset], &[bias], 1e-4, 0.0);
+    assert_close(
+        "near the truth",
+        &settled.coefficients,
+        &[2.0, -0.4, 1.0],
+        0.06,
+        0.0,
+    );
+    let second = offset_by(settled.predict(&v).unwrap(), settled.view_offset);
+    assert_close(
+        "both views",
+        &second,
+        &settled.predict(&x).unwrap(),
+        1e-4,
+        0.0,
+    );
+
+    let case = &all["synthetic"];
+    let made = fit(&matrix(&case["V"]), &case["options"]);
+    assert!(made.predict(&x).unwrap().iter().all(|v| v.is_finite()));
+    assert_eq!(made.synthetic_count_used, 8);
+    assert!(made.pseudo_label_counts.iter().all(|c| *c <= 16 + 8));
+}
+
+#[test]
+fn consistency_against_stacked_least_squares() {
+    let all = load("regression_reference.json");
+    let all = &all["consistency"];
+    let beer = load_beer();
+    let (cal, new) = (
+        matrix(&beer["calibration"]["X"]),
+        matrix(&beer["test"]["X"]),
+    );
+    let few: Vec<f64> = flat(&beer["calibration"]["y"]);
+    let few = few
+        .iter()
+        .enumerate()
+        .map(|(i, v)| if i % 3 == 0 { *v } else { f64::NAN });
+    let few: Vec<f64> = few.collect();
+    let small = (
+        matrix(&all["small"]["X"]),
+        matrix(&all["small"]["V"]),
+        with_gaps(&all["small"]["y"]),
+    );
+    let mut most = [0.0f64; 3];
+    for case in all["cases"].as_array().unwrap() {
+        let options = pair_options(&case["options"]);
+        let (x, v, y, first, second) = if case["data"] == "small" {
+            (
+                small.0.clone(),
+                small.1.clone(),
+                &small.2,
+                small.0.clone(),
+                small.1.clone(),
+            )
+        } else {
+            let step = if case["data"] == "beer" { 1 } else { 4 };
+            let of = |m: &Mat| {
+                let rows = (0..m.rows).flat_map(|i| m.row(i).iter().step_by(step).copied());
+                let counts = |v: f64| (1e6 * v + 0.5).floor();
+                let rows = rows.map(|v| {
+                    if case["data"] == "counts" {
+                        counts(v)
+                    } else {
+                        v
+                    }
+                });
+                Mat::new(m.rows, m.cols.div_ceil(step), rows.collect()).unwrap()
+            };
+            (
+                of(&cal),
+                of(&other_instrument(&cal)),
+                &few,
+                of(&new),
+                of(&other_instrument(&new)),
+            )
+        };
+        let model = Consistency::fit(&x, &v, y, &options).unwrap();
+        let counts: Vec<f64> = model
+            .pseudo_label_counts
+            .iter()
+            .map(|c| *c as f64)
+            .collect();
+        assert_eq!(
+            counts,
+            flat(&case["pseudoLabelCounts"]),
+            "{}",
+            case["options"]
+        );
+        let norm = model.coefficients.iter().map(|b| b * b).sum::<f64>().sqrt();
+        let found = [
+            max_abs_diff(&model.predict(&first).unwrap(), &flat(&case["first"])),
+            max_abs_diff(&model.predict(&second).unwrap(), &flat(&case["second"])),
+            (model.view_offset - case["viewOffset"].as_f64().unwrap()).abs()
+                + (norm / case["norm"].as_f64().unwrap() - 1.0).abs(),
+        ];
+        println!("{} {}: {found:?}", case["data"], case["options"]);
+        for (m, f) in most.iter_mut().zip(found) {
+            *m = m.max(f);
+        }
+    }
+    for (what, found) in [
+        "first view",
+        "second view",
+        "offset and size of the coefficients",
+    ]
+    .iter()
+    .zip(most)
+    {
+        worst(what, found, 1e-7);
+    }
+    for case in all["pairs"].as_array().unwrap() {
+        let o = pair_options(&case["options"]);
+        let (first, second) =
+            synthetic_pairs(&small.0, &small.1, o.synthetic_count, o.gan_epochs, o.seed).unwrap();
+        let found = max_abs_diff(&first.data, &flat(&case["first"]))
+            .max(max_abs_diff(&second.data, &flat(&case["second"])));
+        worst(
+            "made-up pairs, trained by gradients of a complex step",
+            found,
+            1e-10,
+        );
+    }
+}
+
+#[test]
+fn consistency_edges() {
+    let x = Mat::new(4, 1, vec![1.0, 2.0, 3.0, 5.0]).unwrap();
+    let y = [1.0, f64::NAN, 3.0, 4.0];
+    let id =
+        |v: &Mat, y: &[f64], o: ConsistencyOptions| Consistency::fit(&x, v, y, &o).unwrap_err().id;
+    let defaults = ConsistencyOptions::default;
+    let labels = "patworks:regression:Labels";
+    assert_eq!(
+        id(&Mat::zeros(3, 1), &y, defaults()),
+        "patworks:regression:Pairs"
+    );
+    assert_eq!(
+        id(&Mat::zeros(4, 2), &y, defaults()),
+        "patworks:regression:Pairs"
+    );
+    assert_eq!(id(&x, &y[..3], defaults()), labels);
+    assert_eq!(
+        id(&x, &[1.0, f64::NAN, f64::NAN, f64::NAN], defaults()),
+        labels
+    );
+    assert_eq!(id(&x, &[2.0, f64::NAN, 2.0, 2.0], defaults()), labels);
+    assert_eq!(id(&x, &[1.0, f64::INFINITY, 2.0, 2.0], defaults()), labels);
+    let made = ConsistencyOptions {
+        synthetic_count: 3,
+        ..defaults()
+    };
+    assert_eq!(id(&x, &y, made.clone()), "patworks:regression:Generator");
+    let flat_x = Mat::new(4, 1, vec![2.0; 4]).unwrap();
+    let made = ConsistencyOptions {
+        method: ConsistencyMethod::Teacher,
+        ..made
+    };
+    assert_eq!(
+        Consistency::fit(&flat_x, &flat_x, &y, &made)
+            .unwrap_err()
+            .id,
+        "patworks:regression:Rank"
+    );
+
+    // Every pair has a reference: "teacher" has nothing to add, and says so by its counts.
+    let teacher = ConsistencyOptions {
+        method: ConsistencyMethod::Teacher,
+        ..defaults()
+    };
+    let full = [1.0, 2.0, 3.0, 4.0];
+    let model = Consistency::fit(&x, &x, &full, &teacher).unwrap();
+    assert_eq!(
+        (model.pseudo_label_counts, model.view_offset),
+        (vec![0; 8], 0.0)
+    );
+
+    // Counts of ten million with the default penalty: the normal equations lose
+    // it to rounding. Two equal channels predict as one that is the root of 2 larger.
+    let one: Vec<f64> = [1.0, 2.0, 3.0, 5.0, 4.0, 2.5]
+        .iter()
+        .map(|v| 1e7 * v)
+        .collect();
+    let y = [1.0, 2.2, f64::NAN, 4.9, f64::NAN, 2.4];
+    let two = Mat::new(6, 2, one.iter().flat_map(|v| [*v, *v]).collect()).unwrap();
+    let single = Mat::new(6, 1, one.iter().map(|v| v * 2f64.sqrt()).collect()).unwrap();
+    for options in [defaults(), teacher] {
+        let both = Consistency::fit(&two, &two, &y, &options).unwrap();
+        let alone = Consistency::fit(&single, &single, &y, &options).unwrap();
+        let (both, alone) = (both.predict(&two).unwrap(), alone.predict(&single).unwrap());
+        assert_close("equal channels", &both, &alone, 1e-10, 0.0);
+    }
 }

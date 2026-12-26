@@ -428,7 +428,7 @@ const BLOCK: usize = 32;
 /// The upper Cholesky factor of `a` with `shift` added to its diagonal, by
 /// rows; `None` at a pivot that is not positive (MATLAB's flag). Only the upper
 /// triangle of `a` is read.
-fn factor(a: &Mat, shift: f64) -> Option<Mat> {
+pub(crate) fn factor(a: &Mat, shift: f64) -> Option<Mat> {
     let n = a.rows;
     let mut r = Mat::zeros(n, n);
     for start in (0..n).step_by(BLOCK) {
@@ -460,7 +460,7 @@ fn factor(a: &Mat, shift: f64) -> Option<Mat> {
 }
 
 /// `b <- R' \ b`.
-fn forward(r: &Mat, b: &mut [f64]) {
+pub(crate) fn forward(r: &Mat, b: &mut [f64]) {
     for i in 0..r.rows {
         let row = &r.row(i)[i..];
         b[i] /= row[0];
@@ -470,7 +470,7 @@ fn forward(r: &Mat, b: &mut [f64]) {
 }
 
 /// `b <- R \ b`.
-fn backward(r: &Mat, b: &mut [f64]) {
+pub(crate) fn backward(r: &Mat, b: &mut [f64]) {
     for i in (0..r.rows).rev() {
         let row = &r.row(i)[i..];
         b[i] = (b[i] - dot(&row[1..], &b[i + 1..])) / row[0];

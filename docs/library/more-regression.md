@@ -53,3 +53,57 @@ for (const ard of [false, true]) {
 }
 if (!whole && new Set(cal.groups).size > 1) print("The folds divide batches: for a new batch the errors are too low and the intervals too narrow.");
 ```
+
+## ConsistencyRegressor
+
+- Title: Calibration from pairs with few references
+- Stage: studies
+- Purpose: Fits a linear calibration to pairs of spectra, few with a reference value: both spectra of a pair get the same prediction, and the pairs without one count too.
+- Use it when: Many samples were measured twice, on two instruments or wet and dry, and few of them have a reference value. The samples without one still show where the two views differ, and the model turns away from it. The example on beer from 1100 to 1328 nm, with a made-up second instrument and 11 references: ridge regression on the first instrument alone was off by 4.1 on the second, this model by 0.27. On the whole spectra there was hardly a difference, 0.93 and 0.91.
+- Not when: All samples have references: fit PLS on the spectra of both instruments together. The two views show the same difference in every sample: correctBias() or a transfer function mends that. It takes the spectra as you give them: correct both views for scatter before, where they need it. Try ten times more and less regularization: that can matter more than the pairs, which keep the views together and make neither of them right.
+- Also called: semi-supervised, unlabelled, unlabeled, co-regularisation, co-regularization, pseudo-label, self-training, two instruments, paired, few references, ridge
+- Needs: response, second instrument
+- Compare with: DomainInvariantPLS, DirectStandardization, correctBias, PLS
+- Evidence: regression_patworks.json#consistency.teacher; regression_reference.json#consistency.cases
+- Time: 37 s
+
+| Option | What it does | Unit | Start with |
+| --- | --- | --- | --- |
+| method | "paired" fits one model for both views; "teacher" fits the first view, lets it stand in for the missing references of the second, and gives the second a constant of its own | | "paired" |
+| regularization | Penalty on large coefficients, against noise and overfitting; what a number means depends on the units of the spectra | | 1e-4 for absorbance, then 10 times more and less |
+| consistencyWeight | How much the agreement of the two views counts beside the fit of the references; 0 leaves ridge regression | | 1, then 100 |
+| teacherUpdates (only with method: "teacher") | Rounds of standing in and fitting again | rounds | 8 |
+| maxDisagreement (only with method: "teacher") | A sample stands in only where the predictions of its two views differ by no more. The first round counts a constant difference in full, so a smaller number takes none | units of the response | "Infinity" |
+| syntheticCount (only with method: "teacher") | Pairs made up by a small neural network, beside the measured ones | pairs | 0; they add nothing that was measured |
+| ganEpochs (only with syntheticCount: 20) | Training steps of that network | | 100 |
+| seed (only with syntheticCount: 20) | Start of its random numbers | | 271 |
+
+<!-- expect: \d+ pairs, \d+ of them with a reference value; \d+ other samples judge -->
+<!-- expect: first instrument alone: error \d+\.\d{3} on the first, \d+\.\d{3} on the second -->
+<!-- expect: paired: error \d+\.\d{3} on the first, \d+\.\d{3} on the second -->
+```js
+// Every fourth sample judges; of the others, measured on both instruments, every third has a reference value.
+// The second instrument is made up from your own spectra: a gain that varies along the axis and an offset.
+const second = (rows) => new pw.Dataset({ ...rows, X: rows.X.map((v, k) => 0.02 + (0.98 + (0.04 * (k % rows.cols)) / rows.cols) * v) });
+const divide = (unit) => {
+  const turn = [...new Set(unit)];
+  const place = unit.map((name) => turn.indexOf(name));
+  const judge = (k) => (turn.length < 4 ? k === turn.length - 1 : k % 4 === 3);
+  const last = Math.max(...place.filter((k) => !judge(k)));
+  const [pairs, judges] = [false, true].map((side) => cal.take(place.flatMap((k, i) => (judge(k) === side ? [i] : []))));
+  return { pairs, judges, y: pairs.y.map((v, i) => ((k) => (k % 3 === 0 || k === last ? v : NaN))(place[cal.ids.indexOf(pairs.ids[i])])) };
+};
+const varies = ({ pairs, y }) => pairs.rows > 1 && new Set(y.filter(Number.isFinite)).size > 1;
+let parts = divide(whole ? cal.groups : cal.ids);
+if (whole && !varies(parts)) {
+  print("too few batches: the samples are divided one by one, which makes every error look too good");
+  parts = divide(cal.ids);
+}
+const { pairs, judges, y } = parts;
+print(`${pairs.rows} pairs, ${y.filter(Number.isFinite).length} of them with a reference value; ${judges.rows} other samples judge`);
+const error = (p) => Math.sqrt(p.values.reduce((sum, v, i) => sum + (v - judges.y[i]) ** 2, 0) / judges.rows).toFixed(3);
+for (const [name, options] of Object.entries({ "first instrument alone": { consistencyWeight: 0 }, paired: {}, "paired, weight 100": { consistencyWeight: 100 }, teacher: { method: "teacher" } })) {
+  const model = await pw.consistencyRegressor(options).fitPaired(pairs, second(pairs), y);
+  print(`${name}: error ${error(await model.predict(judges))} on the first, ${error(await model.predict(second(judges), { view: "second" }))} on the second`);
+}
+```

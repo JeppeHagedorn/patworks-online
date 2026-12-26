@@ -13,6 +13,10 @@
 // compares the same numbers in Rust, and the gradient too. Then what every
 // model of a pipeline must do (tools/family_checks.mjs), and what is said when
 // something is off.
+//
+// pw.consistencyRegressor() (consistency.rs), a model of two datasets and no
+// step of a pipeline: PATworks' own tests of it, and NumPy's solution of the
+// same least-squares problems, from the same two files.
 
 import { readFileSync } from "node:fs";
 import { familyChecks, loadEngine } from "./family_checks.mjs";
@@ -167,6 +171,111 @@ const KERNELS = ["squaredexponential", "matern32", "matern52"];
       const said = await refusal(() => pw.gaussianProcess(options));
       check(`${JSON.stringify(options)} is refused by the option's name`, said.startsWith("INVALID_OPTION") && said.includes(Object.keys(options)[0]), said);
     }
+  }
+}
+
+// ----------------------------------------------------- ConsistencyRegressor
+
+{
+  const { X, y, supervised, teacher, synthetic } = upstream.consistency;
+  const known = y.filter((v) => v !== null);
+  const first = datasetOf(X, y.map((v) => v ?? NaN));
+  const fit = (options, V, ...rest) => pw.consistencyRegressor(options).fitPaired(first, datasetOf(V), ...rest);
+  const norm = (v) => Math.sqrt(v.reduce((sum, b) => sum + b * b, 0));
+  console.log(`\nConsistencyRegressor: PATworks' own tests (${upstream.patworksCommit.slice(0, 7)})\n`);
+  {
+    const ridge = await fit(supervised.options, X);
+    const { coef, labeledCount, pairCount, viewOffset } = ridge.details;
+    within("without a weight for the agreement it is ridge regression on the assayed rows", apart(coef, supervised.expect.coefficients), supervised.expect.tol);
+    check(`it counts ${known.length} assayed of ${X.length} pairs, and has no offset`, labeledCount === known.length && pairCount === X.length && viewOffset === 0);
+    const { other } = supervised;
+    const pulled = await fit(other.options, other.V);
+    check("a channel in which the views differ gets a smaller coefficient", Math.abs(pulled.details.coef[2]) < Math.abs(coef[2]));
+    const none = await refusal(() => fit({}, X, y.map(() => NaN)));
+    check("pairs without any reference value are refused", none.startsWith("NON_FINITE patworks:regression:Labels") && /got none/.test(none), none);
+    const short = await refusal(() => pw.consistencyRegressor().fitPaired(first, datasetOf(X.slice(1))));
+    check("views with other numbers of rows are refused", short.startsWith("SHAPE_MISMATCH patworks:regression:Pairs"), short);
+  }
+  {
+    const { V, options, expect, settled, shift } = teacher;
+    const one = await fit(options, V);
+    within("one round of the teacher: coefficients", apart(one.details.coef, expect.coefficients), expect.tol);
+    within("... the offset of the second view", Math.abs(one.details.viewOffset - expect.viewOffset), expect.tol);
+    within("... and the mean of the assayed references", Math.abs(one.details.intercept - expect.intercept), expect.interceptTol);
+    const last = await fit(settled.options, V);
+    const { coef, viewOffset } = last.details;
+    within("after 50 rounds the offset is what the views differ by", Math.abs(viewOffset + shift.reduce((sum, s, j) => sum + s * coef[j], 0)), settled.tol);
+    within("... the coefficients are near those the data were made with", apart(coef, settled.coefficients), settled.coefficientsTol);
+    const [a, b] = [await last.predict(first), await last.predict(datasetOf(V), { view: "second" })];
+    within("... and predict() gives both views the same values, each told its view", apart(a.values, b.values), settled.tol);
+    const plain = await last.predict(datasetOf(V));
+    within("without that the second view is off by details.viewOffset", apart(plain.values, a.values.map((v) => v - viewOffset)), settled.tol);
+  }
+  {
+    const { V, options, expect } = synthetic;
+    const made = await fit(options, V);
+    const { syntheticCountUsed, pseudoLabelCounts } = made.details;
+    check("with made-up pairs: they are counted, and predictions are finite", syntheticCountUsed === expect.syntheticCountUsed && pseudoLabelCounts.length === options.teacherUpdates && pseudoLabelCounts.every((n) => n <= expect.most) && (await made.predict(first)).values.every(Number.isFinite));
+    const [again, other] = [await fit(options, V), await fit({ ...options, seed: 5 }, V)];
+    check("the same seed gives the same model, another seed another", apart(again.details.coef, made.details.coef) === 0 && apart(other.details.coef, made.details.coef) > 0);
+  }
+
+  console.log("\nConsistencyRegressor: calculations of our own\n");
+  const { small, cases } = reference.consistency;
+  /** The second view of the reference script: another gain, a sloping background, a shifted channel. */
+  const otherInstrument = (d) => new pw.Dataset({ ...d, X: d.X.map((v, k) => 1.02 * v + 0.01 * Math.sin((k % d.cols) / 150) + (k % d.cols ? 0.3 * (d.X[k - 1] - v) : 0)) });
+  const every = (d, step) => new pw.Dataset({ ...d, axis: d.axis.filter((_, j) => j % step === 0), X: d.X.filter((_, k) => (k % d.cols) % step === 0) });
+  const few = cal.y.map((v, i) => (i % 3 ? NaN : v));
+  for (const c of cases) {
+    const step = { beer: 1, quarter: 4, counts: 4 }[c.data];
+    const unit = (d) => (c.data === "counts" ? new pw.Dataset({ ...d, X: d.X.map((v) => Math.floor(1e6 * v + 0.5)) }) : d);
+    const [a, b, labels, freshA, freshB] = step ? [cal, otherInstrument(cal), few, test, otherInstrument(test)].map((d) => (d === few ? few : unit(every(d, step)))) : [datasetOf(small.X), datasetOf(small.V), small.y, datasetOf(small.X), datasetOf(small.V)];
+    const fitted = await pw.consistencyRegressor(c.options).fitPaired(a, b, labels);
+    const { coef, viewOffset, pseudoLabelCounts } = fitted.details;
+    const far = Math.max(apart((await fitted.predict(freshA)).values, c.first), apart((await fitted.predict(freshB)).values, c.second), Math.abs(viewOffset - c.viewOffset), Math.abs(norm(coef) / c.norm - 1));
+    within(`${{ quarter: "beer, every 4th channel", counts: "beer in counts (times 1e6)" }[c.data] ?? c.data}, ${Object.entries(c.options).map((pair) => pair.join(" ")).join(", ") || "defaults"}`, far, 1e-7);
+    check("... with as many pairs taken in every round", pseudoLabelCounts.join() === c.pseudoLabelCounts.join(), pseudoLabelCounts.join());
+  }
+
+  console.log("\nConsistencyRegressor: what is said\n");
+  {
+    const template = pw.consistencyRegressor({ Method: "Teacher", MaxDisagreement: Infinity, GANEpochs: 50 });
+    check("PATworks' names work, and describe() gives a plain copy that JSON holds", JSON.stringify(JSON.parse(JSON.stringify(template.describe()))) === JSON.stringify({ op: "ConsistencyRegressor", version: 1, method: "teacher", regularization: 1e-4, consistencyWeight: 1, teacherUpdates: 8, maxDisagreement: "Infinity", syntheticCount: 0, ganEpochs: 50, seed: 271 }), JSON.stringify(template.describe()));
+    for (const options of [{ method: "both" }, { regularization: 0 }, { consistencyWeight: -1 }, { teacherUpdates: 0 }, { maxDisagreement: 0 }, { syntheticCount: 1.5 }, { ganEpochs: 0 }, { seed: -1 }, { syntheticCount: 5 }, { components: 2 }]) {
+      const said = await refusal(() => pw.consistencyRegressor(options));
+      check(`${JSON.stringify(options)} is refused by the option's name`, said.startsWith("INVALID_OPTION") && said.includes(Object.keys(options)[0]), said);
+    }
+    const second = otherInstrument(cal);
+    const gapped = new pw.Dataset({ ...cal, y: few });
+    const own = await pw.consistencyRegressor().fitPaired(gapped, second);
+    const given = await pw.consistencyRegressor().fitPaired(cal, second, few);
+    check("y is that of the first view unless given", own.details.labeledCount === 14 && apart(own.details.coef, given.details.coef) === 0);
+    const [crossed, axis, gap, views, infinite, single, count] = [
+      await refusal(() => pw.consistencyRegressor().fitPaired(gapped, second.take([1, 0, ...cal.ids.map((_, i) => i).slice(2)]))),
+      await refusal(() => pw.consistencyRegressor().fitPaired(gapped, every(second, 2))),
+      await refusal(() => pw.consistencyRegressor().fitPaired(gapped, new pw.Dataset({ ...second, X: second.X.map((v, k) => (k === 5 ? NaN : v)) }))),
+      await refusal(() => pw.consistencyRegressor().fitPaired(gapped)),
+      await refusal(() => pw.consistencyRegressor().fitPaired(gapped, second, few.map((v, i) => (i === 1 ? Infinity : v)))),
+      await refusal(() => pw.consistencyRegressor().fitPaired(gapped, second, few.map((_, i) => (i < 2 ? 3 : NaN)))),
+      await refusal(() => pw.consistencyRegressor().fitPaired(gapped, second, [1, 2])),
+    ];
+    check("samples in another order in the second view are refused", crossed.startsWith("PAIRING_MISMATCH") && crossed.includes(cal.ids[0]), crossed);
+    check("another axis is refused", axis.startsWith("AXIS_MISMATCH"), axis);
+    check("a gap in a view is refused, and the view named", gap.startsWith("NON_FINITE") && /second view/.test(gap), gap);
+    check("a missing view is refused", /second view/.test(views), views);
+    check("an infinite reference is refused, and the sample named", infinite.startsWith("NON_FINITE") && infinite.includes(cal.ids[1]), infinite);
+    check("references that are all the same are refused", /one value only/.test(single), single);
+    check("a wrong number of references is refused", /each of the 40 pairs/.test(count), count);
+    const strict = await pw.consistencyRegressor({ method: "teacher", maxDisagreement: 1e-6 }).fitPaired(gapped, second);
+    check("a maxDisagreement below the constant difference of the views: said that no pair was used", strict.warnings.length === 1 && /round 1 .* for no pair/.test(strict.warnings[0]), strict.warnings.join(" "));
+    const full = await pw.consistencyRegressor({ method: "teacher" }).fitPaired(cal, second);
+    check("a reference for every pair: said that the teacher adds nothing", full.warnings.length === 1 && /nothing to add/.test(full.warnings[0]) && own.warnings.length === 0, full.warnings.join(" "));
+    const [step, view] = [await refusal(() => pw.pipeline(pw.snv(), pw.consistencyRegressor())), await refusal(() => own.predict(test, { view: 2 }))];
+    check("in a pipeline it is refused, with what to do instead", step.startsWith("UNSUPPORTED_PIPELINE") && step.includes("fitPaired(first, second)"), step);
+    check("a view that is neither is refused", view.startsWith("INVALID_OPTION") && /"first" or "second"/.test(view), view);
+    own.dispose();
+    const gone = await refusal(() => own.predict(test));
+    check("after dispose() it says so", gone.startsWith("STALE_HANDLE"), gone);
   }
 }
 

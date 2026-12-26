@@ -22,6 +22,17 @@ GaussianProcess
            as the port does.
   beer     web/data/beer.json: 40 calibration and 20 test rows, 926 variables;
            `scores` are the first four principal components after SNV.
+
+ConsistencyRegressor
+  cases    predictions of both views, the offset of the second and the pairs
+           taken in every round: the objectives in the help text of PATworks
+           as stacked least-squares problems in all variables, solved by QR.
+           "counts": in mpmath, the spectra times a million as whole numbers.
+           Beer, whole or every fourth channel, with the second view of
+           other_instrument(); every third of its 40 pairs has a reference.
+  pairs    the pairs made up by the network: written from the two losses of
+           Goodfellow et al. (2014), differentiated by a complex step instead
+           of by hand, with the draws of NumPy's RandomState.
 """
 import json
 import pathlib
@@ -232,8 +243,153 @@ def gaussian_process():
     return out
 
 
+# ----------------------------------------------------- ConsistencyRegressor
+
+
+def centred(x, v, y):
+    k = np.isfinite(y)
+    center = x[k].mean(0)
+    return x - center, v - center, y - y[k].mean(), k
+
+
+def stacked_ridge(parts, penalty, width):
+    """The minimiser of sum w |A b - t|^2 + penalty |b|^2 as one least-squares problem, by QR."""
+    A = np.vstack([np.sqrt(w) * a for w, a, _ in parts] + [np.sqrt(penalty) * np.eye(width)])
+    t = np.concatenate([np.sqrt(w) * t for w, _, t in parts] + [np.zeros(width)])
+    Q, R = np.linalg.qr(A)
+    return np.linalg.solve(R, Q.T @ t)
+
+
+def fit_pairs(x, v, y, method="paired", regularization=1e-4, weight=1.0, updates=8, most=np.inf, made=None):
+    """The objectives in the help text of PATworks' ConsistencyRegressor, in all variables."""
+    a, b, t, k = centred(x, v, y)
+    n, p = k.sum(), x.shape[1]
+    own = (1 / n, a[k], t[k])
+    if method == "paired":
+        coef = stacked_ridge([own, (weight / len(x), a - b, np.zeros(len(x)))], regularization, p)
+        return coef, 0.0, []
+    first, second = a[~k], b[~k]
+    if made is not None:
+        first, second = np.vstack([first, made[0] - x[k].mean(0)]), np.vstack([second, made[1] - x[k].mean(0)])
+    coef, offset, counts = stacked_ridge([own], regularization, p), 0.0, []
+    for _ in range(updates):
+        label = first @ coef
+        take = np.abs(label - (second @ coef + offset)) <= most
+        counts.append(int(take.sum()))
+        if not take.any() or weight == 0:
+            break
+        with_offset = np.hstack([second[take], np.ones((take.sum(), 1))])
+        both = stacked_ridge([(1 / n, np.hstack([a[k], np.zeros((n, 1))]), t[k]), (weight / take.sum(), with_offset, label[take])], regularization, p + 1)
+        coef, offset = both[:p], both[p]
+    return coef, float(offset), counts + [0] * (updates - len(counts))
+
+
+def exact_paired(x, v, y, fresh, regularization=1e-4):
+    """fit_pairs(x, v, y) in mpmath, from as many unknowns as rows: b = S'(S S' + l I)^-1 t."""
+    k = np.isfinite(y)
+    n, pairs = int(k.sum()), len(x)
+    mean = [mp.fsum(column) / n for column in x[k].T.tolist()]
+    level = mp.fsum(y[k].tolist()) / n
+    less = lambda rows: [[mp.mpf(value) - m for value, m in zip(row, mean)] for row in rows.tolist()]
+    S = mp.matrix([[value / mp.sqrt(n) for value in row] for row in less(x[k])] + [[mp.mpf(value) / mp.sqrt(pairs) for value in row] for row in (x - v).tolist()])
+    t = mp.matrix([(mp.mpf(value) - level) / mp.sqrt(n) for value in y[k].tolist()] + [0] * pairs)
+    b = S.T * mp.lu_solve(S * S.T + mp.mpf(regularization) * mp.eye(n + pairs), t)
+    return float(mp.norm(b)), [[float(level + mp.fsum(value * c for value, c in zip(row, b))) for row in less(rows)] for rows in fresh]
+
+
+def slope(loss, at):
+    """The gradient of `loss` for every entry of `at`, by a complex step: exact to rounding, without one line of calculus."""
+    out = np.zeros_like(at)
+    for place in np.ndindex(at.shape):
+        moved = at.astype(complex)
+        moved[place] += 1e-30j
+        out[place] = loss(moved).imag / 1e-30
+    return out
+
+
+def made_pairs(x, v, count, epochs, seed):
+    """Pairs of a generative adversarial network (Goodfellow et al. 2014) on standardised PCA
+    scores: descent on the two cross-entropies, each differentiated by a complex step."""
+    n, p = x.shape
+    draw = np.random.RandomState(seed)
+    normal = lambda rows, cols: draw.standard_normal(rows * cols).reshape((rows, cols), order="F")
+    rows_drawn = lambda k: np.ceil(n * draw.random_sample(k)).astype(int) - 1
+    center = x.mean(0)
+    u, s, w = np.linalg.svd(x - center, full_matrices=False)
+    r = min(8, int((s > max(n, p) * np.spacing(s[0])).sum()))
+    signs = np.sign(u[np.abs(u[:, :r]).argmax(0), np.arange(r)])
+    scores, decode = u[:, :r] * signs * np.sqrt(n - 1), (s[:r] * signs / np.sqrt(n - 1))[:, None] * w[:r]
+    hidden = 2 * r + 4
+    g1, g2 = normal(r, hidden) / np.sqrt(r), normal(hidden, r) / np.sqrt(hidden)
+    d1, d2 = normal(r, hidden) / np.sqrt(r), normal(hidden, 1) / np.sqrt(hidden)
+    logit = lambda z, d1, d2: np.tanh(z @ d1) @ d2
+    softplus = lambda z: np.log(1 + np.exp(z))  # -log(1 - sigmoid(z)); -log sigmoid(z) is softplus(-z)
+    batch = min(n, 64)
+    for _ in range(epochs):
+        real, noise = scores[rows_drawn(batch)], normal(batch, r)
+        fake = np.tanh(noise @ g1) @ g2
+        judge = lambda d1, d2: (softplus(-logit(real, d1, d2)).sum() + softplus(logit(fake, d1, d2)).sum()) / batch
+        step1, step2 = slope(lambda d: judge(d, d2), d1), slope(lambda d: judge(d1, d), d2)
+        d1, d2 = d1 - 0.025 * step1, d2 - 0.025 * step2
+        fool = lambda g1, g2: softplus(-logit(np.tanh(noise @ g1) @ g2, d1, d2)).sum() / batch
+        step1, step2 = slope(lambda g: fool(g, g2), g1), slope(lambda g: fool(g1, g), g2)
+        g1, g2 = g1 - 0.025 * step1, g2 - 0.025 * step2
+    first = center + np.tanh(normal(count, r) @ g1) @ g2 @ decode
+    pair = rows_drawn(count)
+    return first, first + (v - x)[pair]
+
+
+def other_instrument(X):
+    """A second view of spectra: another gain, a sloping background and a shift by part of a channel."""
+    place = np.arange(X.shape[1])
+    return 1.02 * X + 0.01 * np.sin(place / 150) + 0.3 * (np.roll(X, 1, axis=1) - X) * (place > 0)
+
+
+def consistency():
+    X, y, Xt, _ = beer()
+    few = np.where(np.arange(40) % 3 == 0, y, np.nan)
+    second, fresh = other_instrument(X), other_instrument(Xt)
+    a = np.arange(1.0, 33)
+    small = np.column_stack([np.sin(a), np.cos(2 * a), a % 5])
+    smally = np.where(np.arange(32) % 2 == 0, small @ [2, -0.4, 1] + 0.1 * np.cos(a), np.nan)
+    moved = small + 0.02 * np.sin(small) + 0.05 * np.sin(np.outer(a, [1, 2, 3]))
+    out = {"small": {"X": small.tolist(), "V": moved.tolist(), "y": [None if np.isnan(v) else v for v in smally]}, "cases": [], "pairs": []}
+    cases = [
+        ("beer", {}),
+        ("quarter", {"regularization": 0.01, "consistencyWeight": 100}),
+        ("quarter", {"method": "teacher"}),
+        ("quarter", {"method": "teacher", "regularization": 0.001, "consistencyWeight": 3, "teacherUpdates": 5, "maxDisagreement": 3.3}),
+        ("small", {"regularization": 0.01, "consistencyWeight": 5}),
+        ("small", {"method": "teacher", "maxDisagreement": 0.08}),
+        ("small", {"method": "teacher", "consistencyWeight": 0}),
+        ("small", {"method": "teacher", "syntheticCount": 8, "ganEpochs": 5, "teacherUpdates": 4}),
+        ("quarter", {"method": "teacher", "syntheticCount": 20, "ganEpochs": 12, "seed": 7}),
+    ]
+    for name, o in cases:
+        each = 4 if name == "quarter" else 1
+        x, v, t = (small, moved, smally) if name == "small" else (X[:, ::each], second[:, ::each], few)
+        made = made_pairs(x, v, o["syntheticCount"], o["ganEpochs"], o.get("seed", 271)) if "syntheticCount" in o else None
+        coef, offset, counts = fit_pairs(x, v, t, o.get("method", "paired"), o.get("regularization", 1e-4), o.get("consistencyWeight", 1), o.get("teacherUpdates", 8), o.get("maxDisagreement", np.inf), made)
+        k = np.isfinite(t)
+        level = lambda rows: (t[k].mean() + (rows - x[k].mean(0)) @ coef).tolist()
+        one, two = (small, moved) if name == "small" else (Xt[:, ::each], fresh[:, ::each])
+        out["cases"].append({"data": name, "options": o, "viewOffset": offset, "pseudoLabelCounts": counts, "norm": float(np.linalg.norm(coef)), "first": level(one), "second": level(two)})
+        print(f"consistency {name} {o}: offset {offset:.4f}, accepted {counts}")
+        if made is not None and name == "small":
+            out["pairs"].append({"options": o, "first": made[0].tolist(), "second": made[1].tolist()})
+    # Raw counts: what the penalty adds is lost beside the squares of such numbers.
+    counts = lambda rows: np.floor(1e6 * rows[:, ::4] + 0.5)
+    norm, (one, two) = exact_paired(counts(X), counts(second), few, [counts(Xt), counts(fresh)])
+    coef, _, _ = fit_pairs(counts(X), counts(second), few)
+    k = np.isfinite(few)
+    apart = np.abs(few[k].mean() + (counts(Xt) - counts(X)[k].mean(0)) @ coef - one).max()
+    print(f"consistency counts: the stacked problem within {apart:.1e} of 50 digits")
+    out["cases"].append({"data": "counts", "options": {}, "viewOffset": 0.0, "pseudoLabelCounts": [], "norm": norm, "first": one, "second": two})
+    return out
+
+
 def main() -> None:
-    out = {"note": "Written by tools/make_regression_reference.py (NumPy, SciPy, mpmath).", "gaussianProcess": gaussian_process()}
+    out = {"note": "Written by tools/make_regression_reference.py (NumPy, SciPy, mpmath).", "gaussianProcess": gaussian_process(), "consistency": consistency()}
     target = ROOT / "crates/patworks-core/tests/fixtures/regression_reference.json"
     target.write_text(json.dumps(out) + "\n")
     print(f"wrote {target.name}, {target.stat().st_size} bytes")

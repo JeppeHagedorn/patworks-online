@@ -1,9 +1,10 @@
-// The regressors made in wave 12: a Gaussian process (pw.gaussianProcess()).
-// patworks.js loads this file with the first fit; the engine
-// (gaussian_process.rs, in the module of the later families) has the
-// arithmetic. No DOM.
+// The regressors made in wave 12: a Gaussian process (pw.gaussianProcess())
+// and a linear model of two views of every sample
+// (pw.consistencyRegressor()). patworks.js loads this file with the first fit;
+// the engine (gaussian_process.rs and consistency.rs, in the module of the
+// later families) has the arithmetic. No DOM.
 
-export function functions({ Dataset, FittedRegressor, PatworksError, engine, engineCall, onlyOptions, regressorRows, requireFinite, scoreResponse, shown }) {
+export function functions({ Dataset, FittedRegressor, FittedStandalone, PatworksError, Predictions, checkDataset, engine, engineCall, onlyOptions, regressorError, regressorFailure, regressorRows, requireFinite, requireFiniteSpectra, sameAxis, scoreResponse, shown }) {
   /** "auto" as the engine takes it. */
   const start = (value) => (value === "auto" ? NaN : value);
 
@@ -73,7 +74,68 @@ export function functions({ Dataset, FittedRegressor, PatworksError, engine, eng
     }
   }
 
+  /** A fitted consistencyRegressor(): details, warnings, predict(dataset, { view }), dispose(). */
+  class FittedConsistency extends FittedStandalone {
+    constructor(model, dataset, { method, consistencyWeight, maxDisagreement }) {
+      super("ConsistencyRegressor", model, dataset, null);
+      const { labeledCount, pairCount, pseudoLabelCounts } = this.details;
+      this.warnings = [];
+      if (pairCount === labeledCount && method === "teacher") this.warnings.push(`Every pair has a reference value, so the "teacher" has nothing to add${pseudoLabelCounts[0] ? " but the made-up pairs" : ": this is the ridge regression on the first view alone"}.`);
+      else if (method === "teacher" && consistencyWeight > 0 && pseudoLabelCounts.includes(0)) {
+        const first = pseudoLabelCounts.indexOf(0);
+        this.warnings.push(`In round ${first + 1} the predictions of the two views agreed within maxDisagreement (${maxDisagreement}) for no pair, so ${first ? "it ended there" : "the pairs without a reference value were not used: this is the ridge regression on the first view alone. The first round counts a constant difference between the views in full; choose maxDisagreement larger than that"}.`);
+      }
+    }
+
+    /**
+     * Predict every row of `dataset`. `view` says which of the two views its
+     * spectra are: "first" (default), or "second", whose offset
+     * (details.viewOffset, 0 with method "paired") is then added.
+     */
+    async predict(dataset, options = {}) {
+      onlyOptions("predict()", options, ["view"]);
+      const { view = "first" } = options;
+      if (view !== "first" && view !== "second") throw new PatworksError("INVALID_OPTION", `view must be "first" or "second", the view that these spectra are of; got ${shown(view)}.`);
+      checkDataset(dataset, "predict()");
+      const X = regressorRows(this, dataset);
+      const values = Float64Array.from(dataset.rows ? engineCall("PREDICT_FAILED", () => this.model.predict(X, dataset.rows)) : []);
+      const offset = view === "second" ? this.details.viewOffset : 0;
+      return new Predictions(dataset.ids.slice(), offset ? values.map((v) => v + offset) : values, this.responseName, this.responseUnit);
+    }
+  }
+
+  /** consistencyRegressor(o).fitPaired(first, second, y). */
+  async function fitPaired(o, first, second, y = first?.y) {
+    const f = "consistencyRegressor().fitPaired(first, second, y)";
+    checkDataset(first, `the first view of ${f}`);
+    checkDataset(second, `the second view of ${f}`);
+    const pairs = (message) => regressorFailure("patworks:regression:Pairs", message, "SHAPE_MISMATCH");
+    if (first.rows !== second.rows) throw pairs(`The first view has ${first.rows} spectra and the second ${second.rows}: both need the same samples, row for row.`);
+    if (!sameAxis(first.axis, second.axis)) throw new PatworksError("AXIS_MISMATCH", "The two views are on different axes: resample one onto the other's axis with pw.interpolateAxis first.");
+    // An id in both views in different rows would pair the wrong spectra; ids that differ entirely (two naming schemes) are trusted.
+    const rowOf = new Map(first.ids.map((id, i) => [id, i]));
+    const crossed = second.ids.filter((id, i) => rowOf.has(id) && rowOf.get(id) !== i);
+    if (crossed.length) throw new PatworksError("PAIRING_MISMATCH", `The views are paired row for row, but ${crossed.slice(0, 5).join(", ")}${crossed.length > 5 ? ", ..." : ""} sit in different rows of the two; put them in the same order (second.select(first.ids)).`, { ids: crossed });
+    requireFiniteSpectra(first, "the first view");
+    requireFiniteSpectra(second, "the second view");
+    const labels = (message) => regressorFailure("patworks:regression:Labels", message, "NON_FINITE");
+    if (typeof y !== "object" || y === null || y.length !== first.rows) throw labels(`y needs one reference value for each of the ${first.rows} pairs, NaN where there is none.`);
+    const reference = Float64Array.from(y, (v) => (v === null || v === undefined ? NaN : v));
+    const infinite = first.ids.filter((_, i) => Math.abs(reference[i]) === Infinity);
+    if (infinite.length) throw labels(`The reference value of ${infinite.slice(0, 5).join(", ")} is infinite; write NaN for a pair without one.`);
+    const known = new Set(reference.filter(Number.isFinite));
+    if (known.size < 2) throw labels(`Two pairs or more need reference values that differ, NaN for the others; got ${known.size ? "one value only" : "none"}.`);
+    let model;
+    try {
+      model = engine().ConsistencyModel.fit(first.X, second.X, reference, first.rows, first.cols, o.method === "teacher", o.regularization, o.consistencyWeight, o.teacherUpdates, o.maxDisagreement === "Infinity" ? Infinity : o.maxDisagreement, o.syntheticCount, o.ganEpochs, o.seed);
+    } catch (error) {
+      throw regressorError(error, "FIT_FAILED", undefined, { "patworks:regression:Rank": "COMPONENTS_UNAVAILABLE" });
+    }
+    return new FittedConsistency(model, first, o);
+  }
+
   return {
+    fitPaired,
     codes: {
       "patworks:regression:InvalidHyperparameter": "INVALID_OPTION",
       "patworks:regression:NotPositiveDefinite": "FIT_FAILED",

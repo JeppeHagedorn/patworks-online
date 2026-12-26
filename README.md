@@ -4838,6 +4838,42 @@ from samples set aside and needs no such assumption. Each of the three searches
 took 0.1 s with 100 samples, 1 s with 400 and 6 s with 800, under Node on a
 shared server: a fit takes three times that. `node tools/check_regression.mjs`.
 
+### Two views of every sample, few with a reference
+
+```js
+// The same samples on two instruments, row for row; first.y is NaN where there is no reference value
+const both = await pw.consistencyRegressor({ consistencyWeight: 1 }).fitPaired(first, second);
+await both.predict(test);                                   // one model for either instrument
+const own = await pw.consistencyRegressor({ method: "teacher" }).fitPaired(first, second);
+await own.predict(test2, { view: "second" });               // with the constant of the second instrument
+own.details;                                                // coef, intercept, center, viewOffset, labeledCount, pseudoLabelCounts, ...
+```
+
+`regression.ConsistencyRegressor`, complete: "paired", one ridge problem with
+a penalty on the difference between the predictions of the views (Sindhwani,
+Niyogi and Belkin 2005); "teacher", rounds of pseudo-labels (Lee 2013) with a
+constant for the second view; and made-up pairs from a small generative
+adversarial network. It is a model of two datasets and so no step of
+`pw.pipeline()`, as in PATworks: preprocess both views before.
+
+PATworks' own tests hold, its stored coefficients to 10⁻¹⁰. Nine fits on beer
+with a made-up second instrument and on small data agree with the stacked
+least-squares problem that NumPy solves in all variables (3·10⁻¹¹; limit 10⁻⁷),
+the pairs taken in every round included. The network is compared with one whose
+gradients NumPy takes from the two losses by a complex step, given the same
+random numbers. Not compared with MATLAB: the made-up pairs are other ones than
+MATLAB's for the same seed; without `syntheticCount` nothing is random.
+
+Two things differ on purpose. With more than two channels per pair the problem
+is solved in coordinates from a QR factorisation where PATworks takes them from
+an SVD: the same solution. Where the penalty is lost to rounding beside the
+squares of large numbers (raw counts with the default `regularization`), the
+least-squares problem is solved without squaring them. For beer times a million
+that agrees with 50-digit arithmetic to 10⁻¹¹, where the equations that PATworks
+solves, in NumPy, are off by up to 0.18 % Plato.
+The first round of "teacher" counts the constant difference between the views in
+full, so a `maxDisagreement` below it takes no pair at all: a warning says so.
+
 <!-- ---- plots -->
 <!-- ---- -->
 
