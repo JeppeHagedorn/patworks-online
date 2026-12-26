@@ -21199,6 +21199,21 @@ export const predictorEnvelope = later(envelopePart, "predictorEnvelope()", "Pre
 // ---- robust
 
 // ---- explain
+const explainPart = familyPart("The functions that explain a model", () => import("./explain.js"), () => ({ declared, matlabNumberLabel, sameAxis }));
+/**
+ * The one output of a fitted model that is explained
+ * (patworks.explain.PredictionGateway): a response, or the score of the class
+ * `classLabel`. `model` is any fitted model of this engine, with all its
+ * preprocessing, or a function (dataset) => one number per row, which may wait.
+ * `response` (from 0) for a model of several responses; predictionType:
+ * "labels" for the predicted classes themselves. Gives { predict(dataset),
+ * describe(), scoreDefinition, outputKind, ... }, to pass to
+ * permutationImportance() and permutationShapley(); these take the model
+ * itself just as well.
+ */
+export async function predictionGateway(...args) {
+  return viaPart(explainPart, "predictionGateway", args, false);
+}
 
 // ---- impute
 

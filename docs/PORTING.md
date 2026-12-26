@@ -14,7 +14,7 @@ What each status means:
 
 A page view reproduces the question a PATworks plot answers, not its options or its look. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser; rows added in wave 10 were not judged (–). No status claims equality with MATLAB, which has not been run.
 
-Summary: 156 ported, 54 partly ported, 0 in progress, 27 planned, 17 waiting for a real need, 21 excluded, 24 page view, 38 page view in part, 43 no page view yet (of 380).
+Summary: 157 ported, 54 partly ported, 0 in progress, 26 planned, 17 waiting for a real need, 21 excluded, 24 page view, 38 page view in part, 43 no page view yet (of 380).
 
 The 380 rows name 405 of the 410 public functions and classes; the other 5 are old names kept for compatibility, noted at the row of the current name.
 
@@ -388,7 +388,7 @@ The 380 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `permutationImportance` | planned, wave 12 | – | – | package A10 |
 | `permutationShapley` | planned, wave 12 | – | – | package A10 |
 | `plotImportance` | no page view yet | – | – | its numbers, `permutationImportance` and `permutationShapley`, come in wave 12 |
-| `PredictionGateway` | planned, wave 12 | – | – | package A10: chooses the one output (response or class score) to explain |
+| `PredictionGateway` | ported | – | – | `pw.predictionGateway(model, { response, classLabel, predictionType })`: the one output to explain, of any fitted model or a function of a dataset; `response` counts from 0; Metadata is not there, as a dataset carries its axis, groups and columns; discriminantAnalysis() has a class score too, its posterior, where PATworks asks for a function |
 
 ## report
 

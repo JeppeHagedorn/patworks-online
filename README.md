@@ -4794,6 +4794,31 @@ then fits any response exactly. `node tools/check_envelope.mjs`.
 
 <!-- ---- robust -->
 <!-- ---- explain -->
+### Explaining a fitted model
+
+```js
+// What a model does with the spectra, all its steps included. Nothing is fitted.
+const gateway = await pw.predictionGateway(classifier, { classLabel: "alpha" }); // the one number to explain
+gateway.scoreDefinition;       // what that number is
+await gateway.predict(test);   // { ids, values }
+```
+
+`explain.PredictionGateway` takes every fitted model of this engine (a
+classifier needs `classLabel`, a model of several responses `response`,
+counted from 0; `predictionType: "labels"` is the predicted class itself), and
+a function that gets a dataset and returns one number per row, or a promise of
+them. A score of a class is the one PATworks takes: the signed margin or the
+distance to the centroid of `plsda()`, the reduced distance to the class model
+of `simca()`, the share of the votes of `knn()`. They agree with independent
+calculations in Python to 10⁻¹² on iris and a made-up set.
+
+Differences from PATworks: the axis, groups and columns come with the dataset,
+so there is no Metadata; `discriminantAnalysis()` has a score too, its
+posterior, where PATworks refuses and asks for a function; a model with a step
+that works across the rows (`savgol({ dimension: 1 })`) and one of several
+blocks are refused, the second with the function that does it.
+`node tools/check_explain.mjs`.
+
 <!-- ---- impute -->
 <!-- ---- svm -->
 <!-- ---- projection -->

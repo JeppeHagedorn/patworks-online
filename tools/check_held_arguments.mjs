@@ -154,6 +154,8 @@ await held("biasCorrected", "correctBias()", () => [plain, study(), { useSlope: 
 const corrected = await pw.biasCorrected(plain).fit(study());
 await held("FittedBiasCorrected.predict", "predict() of a bias correction", () => [study()], (d) => corrected.predict(d));
 await held("rowsApart", "predict() with onError \"row\"", () => [study(null, { X: Float64Array.from(source.X.flat(), (v, i) => (i === 3 ? NaN : v)) }), { onError: "row" }], (...args) => model.predict(...args));
+const gateway = await pw.predictionGateway(model);
+await held("PredictionGateway.predict", "predict() of a gateway", () => [study()], (d) => gateway.predict(d));
 for (const [name, more] of [["fitCLS", {}], ["fitPACLS", { numResidualComponents: 1 }]]) {
   const mixture = await pw[name](study(), undefined, more);
   await held("FittedMixtureModel.diagnostics", `diagnostics() of ${mixture.method}`, () => [study()], (...args) => mixture.diagnostics(...args));
@@ -267,6 +269,8 @@ console.log("\nThe first call, which loads the file of the function\n");
   await first("limitOfDetection()", async (fresh) => [await fitted(fresh), scans(fresh), { cvPredictions: Float64Array.from(source.y, (v) => v + 0.1) }], (fresh) => fresh.limitOfDetection);
   await first("kernelTwoSampleTest()", (fresh) => [scans(fresh).take(every(2, 0)), scans(fresh).take(every(2, 1)), { numPermutations: 20 }], (fresh) => fresh.kernelTwoSampleTest);
   await first("variogram()", () => [wave.slice(), { maxLag: 8, mass: source.y.map(() => 1) }], (fresh) => fresh.variogram);
+  // explain.js
+  await first("predictionGateway()", async (fresh) => [await fitted(fresh), { response: 0 }], (fresh) => (...args) => fresh.predictionGateway(...args).then(({ provenance }) => provenance));
   // (change() leaves a Date as it is: the clocks are set on here.)
   const day = (hour) => new Date(Date.UTC(2026, 0, 31, hour));
   const later = (args) => {
