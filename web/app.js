@@ -7002,20 +7002,24 @@ async function registerOffline() {
   // (It may never have one: a version can be taken back while this page is open. So the line promises only what a visit does.)
   let earlier = null;
   let refused = null;
+  let saved = false; // (whether this version has had a copy: then what could not be saved later is another version, put back in its place)
   const earlierCopy = () =>
     `${earlier.at ? `The offline copy in ${where} is of an earlier version, from ${time(earlier.at)}` : `No offline copy in ${where} yet`}; this version's ${
-      refused ? `could not be saved (${refused})` : "is not saved"
+      refused && !saved ? `could not be saved (${refused})` : "is not saved"
     }. Every visit with a network tries to save the version published then.`;
   navigator.serviceWorker.addEventListener("message", ({ data, source }) => {
     if (data?.type === "install-failed") {
       refused = data.message;
       if (earlier) status.textContent = earlierCopy();
-    } else if (data?.type === "refreshed") status.textContent = `Offline copy of this build saved in ${where}, ${time(data.at)}.`;
-    else if (data?.type === "refresh-failed") status.textContent = `The offline copy could not be updated (${data.message}); the previous one, if any, is kept.`;
+    } else if (data?.type === "refreshed") {
+      saved = true;
+      status.textContent = `Offline copy of this build saved in ${where}, ${time(data.at)}.`;
+    } else if (data?.type === "refresh-failed") status.textContent = `The offline copy could not be updated (${data.message}); the previous one, if any, is kept.`;
     else if (data?.type === "status") {
       const extrasMissing = data.missing?.some((file) => file.startsWith("pkg/patworks_extra"));
       // (`saved`: the protocol of the copy, which may be this version's while its worker still waits.)
       earlier = (data.saved ?? data.protocol) >= OFFLINE_PROTOCOL ? null : data;
+      saved ||= !earlier && Boolean(data.at);
       status.textContent = earlier && (data.at || refused)
         ? earlierCopy()
         : data.missing?.length
