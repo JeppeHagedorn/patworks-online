@@ -11,11 +11,12 @@
 - Needs: nothing
 - Compare with: UMAP, trustworthiness, PCA, KernelPCA
 - Evidence: maps_patworks.json#tsne.gradient; maps_patworks.json#tsne.neighborhoods; maps_reference.json#tsne
+- Time: 10 s
 
 | Option | What it does | Unit | Default | Start with |
 | --- | --- | --- | --- | --- |
 | numComponents | Coordinates of the map | | 2 | 2 |
-| perplexity | About how many neighbours of a sample count. Small: many little groups, some by chance. Large: the broad picture. More than 1 and fewer than the samples | samples | 30 | 30, or a third of the samples if that is fewer; then half and twice it |
+| perplexity | About how many neighbours of a sample count. Small: many little groups, some by chance. Large: the broad picture. More than 1, and at most one less than the samples | samples | 30 | 30, or a third of the samples if that is fewer; then half and twice it |
 | maxIterations | Most steps of the search | steps | 1000 | 1000; more if the last values of costHistory still fall |
 | learningRate | Length of a step. Too small: the samples stay in a ball. Too large: they are thrown about, and klDivergence stays higher | | 200 | 200 for some hundreds of samples, 20 for fewer than about 100; the lower klDivergence is the better map |
 | earlyExaggeration | How much harder neighbours are pulled together in the first steps, so that groups can form | | 12 | 12 |
@@ -39,7 +40,7 @@ print(`${cal.rows} samples, perplexity ${Number(perplexity.toFixed(1))}: KL ${ma
 map.warnings.forEach((warning) => print(warning));
 
 const numNeighbors = Math.min(5, Math.ceil(cal.rows / 2) - 1);
-const flat = await (await pw.pca({ numComponents: 2 }).fit(spectra)).transform(spectra);
+const flat = await (await pw.pca({ numComponents: 2, solver: "auto" }).fit(spectra)).transform(spectra);
 const [own, plain] = [await pw.trustworthiness(spectra, map, { numNeighbors }), await pw.trustworthiness(spectra, flat, { numNeighbors })];
 print(`of the ${numNeighbors} nearest on the map: trustworthiness ${own.value.toFixed(3)}; in the score plot of PCA ${plain.value.toFixed(3)}`);
 map.dispose();
@@ -56,6 +57,7 @@ map.dispose();
 - Needs: nothing
 - Compare with: TSNE, trustworthiness, PCA, KernelPCA
 - Evidence: maps_patworks.json#umap.neighborhoods; maps_patworks.json#umap.graph; maps_reference.json#umap; maps_reference.json#curves
+- Time: 13 s
 
 | Option | What it does | Unit | Start with |
 | --- | --- | --- | --- |
@@ -63,7 +65,7 @@ map.dispose();
 | numNeighbors | How many nearest samples each is tied to. Few: small groups, some by chance. Many: the broad picture. Fewer than the samples | samples | 15, or a quarter of the samples if that is fewer; then half and twice it |
 | minDist | How close neighbours may lie on the map; larger loosens the groups | | 0.1 |
 | spread | The size of the map; minDist cannot exceed it | | 1 |
-| localConnectivity | How many nearest samples count as fully tied, whatever their distance | samples | 1 |
+| localConnectivity | How many nearest samples count as fully tied, whatever their distance. Below the logarithm to base 2 of numNeighbors, or the ties cannot be weighed, and a warning says so | samples | 1 |
 | maxIterations | Rounds over all pairs of neighbours; all of them are done | rounds | 300; 500 for fewer than some hundreds of samples |
 | transformEpochs | Rounds for a new sample | rounds | 100 |
 | learningRate | Length of the first steps; they get shorter to the end | | 1 |
@@ -92,7 +94,7 @@ for (const seed of [0, 1, 2]) {
   await judge(`UMAP, seed ${seed}`, map);
   map.dispose();
 }
-await judge("PCA", await (await pw.pca({ numComponents: 2 }).fit(spectra)).transform(spectra));
+await judge("PCA", await (await pw.pca({ numComponents: 2, solver: "auto" }).fit(spectra)).transform(spectra));
 ```
 
 ## trustworthiness
@@ -106,6 +108,7 @@ await judge("PCA", await (await pw.pca({ numComponents: 2 }).fit(spectra)).trans
 - Needs: nothing
 - Compare with: TSNE, UMAP, PCA
 - Evidence: maps_patworks.json#trustworthiness.byHand; maps_patworks.json#trustworthiness.definition; maps_reference.json#trust
+- Time: 10 s
 
 | Option | What it does | Unit | Default | Start with |
 | --- | --- | --- | --- | --- |
@@ -117,10 +120,11 @@ await judge("PCA", await (await pw.pca({ numComponents: 2 }).fit(spectra)).trans
 const spectra = pw.preprocess(cal, [pw.snv()]);
 const numNeighbors = Math.min(5, Math.ceil(cal.rows / 2) - 1);
 const most = Math.min(4, cal.cols - 1, cal.rows - 1);
+const pca = await pw.pca({ numComponents: most, solver: "auto" }).fit(spectra);
+const { scores } = await pca.transform(spectra);
 for (let k = 1; k <= most; k++) {
-  const pca = await pw.pca({ numComponents: k }).fit(spectra);
-  const { value, continuity } = await pw.trustworthiness(spectra, await pca.transform(spectra), { numNeighbors });
+  const map = { X: scores.filter((_, i) => i % most < k), rows: cal.rows }; // the first k of each row
+  const { value, continuity } = await pw.trustworthiness(spectra, map, { numNeighbors });
   print(`${k} component${k > 1 ? "s" : ""}: trustworthiness ${value.toFixed(3)}, continuity ${continuity.toFixed(3)}`);
-  pca.dispose();
 }
 ```

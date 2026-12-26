@@ -6,7 +6,7 @@
 - Stage: explore
 - Purpose: Turns the components of a PCA, PLS, PCR or PLS-DA so that each has large loadings at few wavelengths and small ones elsewhere.
 - Use it when: You want to name components. PCA mixes the bands of several constituents into one loading, because it looks for the largest variation; a rotation deals the same variation out so that each component keeps to its own region. Nothing is lost: the components together describe the spectra as before, and a model predicts as before.
-- Not when: You want the spectra of the constituents: the turned loadings are still at right angles to one another, with negative parts; MCR looks for spectra. The first component no longer holds the most. Another number of components gives other loadings, so choose it first, and leave the noisy ones out. The methods differ only where loadings differ in length: a PCA's do not, and all four give the same.
+- Not when: You want the spectra of the constituents: the turned loadings are still at right angles to one another, with negative parts; MCR looks for spectra. The first component no longer holds the most. Another number of components gives other loadings, so choose it first, and leave the noisy ones out. The methods differ only where loadings differ in length: a PCA's do not, so all four give the same, unless normalize is true.
 - Also called: varimax, quartimax, equamax, parsimax, factor rotation, rotate loadings, simple structure, interpretable loadings, turn factors, kaiser
 - Needs: nothing
 - Compare with: PCA, RotatedPCA, RotatedPredictor, SparsePCA, MCR
@@ -16,7 +16,7 @@
 | --- | --- | --- | --- | --- |
 | method | What counts as simple. "varimax": every component large at few wavelengths. "quartimax": every wavelength on few components, so that one may gather nearly all. "equamax" and "parsimax" lie further to the other side, and even the components out | | "varimax" | "varimax" |
 | gamma | The weight behind the method, in its place: 0 is quartimax, 1 varimax, larger evens out more | | none | leave it out |
-| normalize | Looks at every wavelength as if all components together explained it equally well. Wavelengths that hold only noise then count as much as the bands | | false | false for spectra |
+| normalize | Looks at every wavelength as if all components together explained it equally well. Wavelengths that hold only noise then count as much as the bands; one that is constant does not count | | false | false for spectra |
 | tolerance | The search ends when a round over all pairs of components adds less than this share to the criterion | | 0.000001 | 0.000001 |
 | maxIterations | Most rounds; the result says whether it ended before (information.converged) | rounds | 1000 | 1000 |
 
@@ -25,9 +25,9 @@
 ```js
 // After SNV: up to 3 components, and at how many wavelengths 80 % of each loading lies, before and after the rotation.
 const spectra = pw.preprocess(cal, [pw.snv()]);
-const all = await pw.pca({ numComponents: Math.min(3, cal.rows - 1, cal.cols) }).fit(spectra);
+const all = await pw.pca({ numComponents: Math.min(3, cal.rows - 1, cal.cols), solver: "auto" }).fit(spectra); // "auto": the same, much sooner on large studies
 const k = all.explainedVariance.filter((v) => v > 1e-12 * all.explainedVariance[0]).length; // those that vary at all
-const pca = await pw.pca({ numComponents: k }).fit(spectra);
+const pca = await pw.pca({ numComponents: k, solver: "auto" }).fit(spectra);
 const { rotated, rotation } = await pw.orthomax({ X: pca.loadings, rows: cal.cols }, { method: "varimax" });
 const wavelengths = (loadings, component) => {
   const squares = Array.from({ length: cal.cols }, (_, j) => loadings[j * k + component] ** 2).sort((a, b) => b - a);
@@ -52,13 +52,14 @@ print(`together they hold ${(100 * shares.reduce((a, b) => a + b)).toFixed(2)} %
 - Needs: nothing
 - Compare with: PCA, orthomax, SparsePCA, MCR
 - Evidence: projection_patworks.json#turned; projection_reference.json#rotatedPca
+- Time: 21 s
 
 | Option | What it does | Unit | Start with |
 | --- | --- | --- | --- |
 | numComponents | Components that are kept, and turned together: noisy ones among them mix with the others | | those that show a band, often 2 to 5 |
-| method | What counts as simple. The loadings of a PCA have one length, and there all four give the same | | "varimax" |
+| method | What counts as simple. The loadings of a PCA have one length, and there all four give the same, unless normalize is true | | "varimax" |
 | gamma | The weight behind the method, in its place: 0 is quartimax, 1 varimax | | leave it out |
-| normalize | Looks at every wavelength as if all components together explained it equally well; those that hold only noise then count as much as the bands | | false for spectra |
+| normalize | Looks at every wavelength as if all components together explained it equally well; those that hold only noise then count as much as the bands, a constant one does not count | | false for spectra |
 | tolerance | The search ends when a round over all pairs of components adds less than this share | | 0.000001 |
 | maxIterations | Most rounds; a warning says when they were too few | rounds | 1000 |
 
@@ -67,9 +68,9 @@ print(`together they hold ${(100 * shares.reduce((a, b) => a + b)).toFixed(2)} %
 ```js
 // After SNV, up to 3 components: the same model, but where does each component have its largest loading?
 const spectra = pw.preprocess(cal, [pw.snv()]);
-const all = await pw.pca({ numComponents: Math.min(3, cal.rows - 1, cal.cols) }).fit(spectra);
+const all = await pw.pca({ numComponents: Math.min(3, cal.rows - 1, cal.cols), solver: "auto" }).fit(spectra); // "auto": the same, much sooner on large studies
 const numComponents = all.explainedVariance.filter((v) => v > 1e-12 * all.explainedVariance[0]).length; // those that vary at all
-const pca = await pw.pca({ numComponents }).fit(spectra);
+const pca = await pw.pca({ numComponents, solver: "auto" }).fit(spectra);
 const turned = await pw.rotatedPca({ numComponents }).fit(spectra);
 const [before, after] = [await pca.diagnostics(spectra), await turned.diagnostics(spectra)];
 print(`T² of ${cal.ids[0]}: ${before.hotellingT2[0].toFixed(2)} by PCA, ${after.hotellingT2[0].toFixed(2)} by the turned one`);
@@ -129,6 +130,7 @@ for (let c = 0; c < k; c++) {
 - Needs: nothing
 - Compare with: PCA, RotatedPCA, MCR, CovSelSelector
 - Evidence: projection_patworks.json#sparse; projection_reference.json#sparse
+- Time: 41 s
 
 | Option | What it does | Unit | Start with |
 | --- | --- | --- | --- |
@@ -148,7 +150,7 @@ for (let c = 0; c < k; c++) {
 ```js
 // After SNV: with how few wavelengths do two components still hold most of the variation?
 const spectra = pw.preprocess(cal, [pw.snv()]);
-const pca = await pw.pca({ numComponents: Math.min(2, cal.rows - 1, cal.cols) }).fit(spectra);
+const pca = await pw.pca({ numComponents: Math.min(2, cal.rows - 1, cal.cols), solver: "auto" }).fit(spectra); // "auto": the same, much sooner on large studies
 const numComponents = pca.explainedVariance.filter((v) => v > 1e-12 * pca.explainedVariance[0]).length;
 const total = (shares) => `${(100 * shares.reduce((a, b) => a + b)).toFixed(1)} % of the variation`;
 print(`PCA: ${cal.cols} of ${cal.cols} wavelengths, ${total(pca.explainedVarianceRatio)}`);
@@ -172,6 +174,7 @@ for (const part of [0.8, 0.5, 0.25, 0.1]) {
 - Needs: response
 - Compare with: PCA, KernelPLS, LSSVM, RotatedPCA
 - Evidence: projection_patworks.json#kernel; projection_reference.json#kernel
+- Time: 43 s
 
 | Option | What it does | Unit | Start with |
 | --- | --- | --- | --- |
@@ -184,13 +187,15 @@ for (const part of [0.8, 0.5, 0.25, 0.1]) {
 
 <!-- expect: \d+ components?: RMSECV .+ with PCA, .+ with kernel PCA -->
 ```js
-// Up to 4 components after SNV, then a linear model of them: straight ones (PCA) against curved ones, in the same folds.
+// Many batches left out one at a time can take minutes: choose 5 to 10 folds on the page first.
+// 2 and 4 components after SNV, then a linear model of them: straight ones (PCA) against curved ones, in the same folds.
 const { foldIds } = await pw.crossValidate(pw.pipeline(pw.pls({ components: 1 })), cal, folds);
 const training = cal.rows - Math.max(...foldIds.map((fold) => foldIds.filter((other) => other === fold).length)); // the smallest training set
 const most = Math.min(4, cal.cols, training - 1);
 const errorOf = async (step) => (await pw.crossValidate(pw.pipeline(pw.snv(), step, pw.mlr()), cal, folds)).rmse;
-for (let numComponents = 1; numComponents <= most; numComponents++) {
-  const [plain, curved] = [await errorOf(pw.pca({ numComponents })), await errorOf(pw.kernelPca({ numComponents }))];
+for (const numComponents of new Set([Math.min(2, most), most])) {
+  const plain = await errorOf(pw.pca({ numComponents, solver: "auto" })); // "auto": the same scores, much sooner on large studies
+  const curved = await errorOf(pw.kernelPca({ numComponents }));
   print(`${numComponents} component${numComponents > 1 ? "s" : ""}: RMSECV ${plain.toPrecision(3)} with PCA, ${curved.toPrecision(3)} with kernel PCA`);
 }
 ```

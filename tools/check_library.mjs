@@ -417,7 +417,7 @@ const LONGEST_LINE = 280;
 const MARKED = ["regression", "classification", "selection", "model-selection"];
 const MOST_LINES = 25;
 /** The examples that take long with many whole batches left out one at a time, and what they say of it. --time finds another one: with 100 batches it may take 30 s without these words. */
-const SLOW_IN_BATCHES = ["permutationTest", "HuberPLS", "KernelPLS", "LSSVM", "MultiBlockRegressor", "PredictionEnsemble", "DiscriminantAnalysis", "KNN classification", "MCUVESelector", "screenPLS", "screenPLSDA"];
+const SLOW_IN_BATCHES = ["permutationTest", "HuberPLS", "KernelPLS", "KernelPCA", "LSSVM", "MultiBlockRegressor", "PredictionEnsemble", "DiscriminantAnalysis", "KNN classification", "MCUVESelector", "screenPLS", "screenPLSDA"];
 const MANY_BATCHES = /^\/\/ Many batches left out one at a time can take minutes: choose 5 to 10 folds on the page first\.$/m;
 /** The search words of an entry stand apart: "drift shift new spectra" is no phrase anybody looks for. */
 const commaFaults = ({ name, fields }) => (/\s/.test(fields["Also called"] ?? "") && !fields["Also called"].includes(",") ? [`${name}: "Also called" has no commas between its words`] : []);
@@ -1129,6 +1129,15 @@ const dealtOut = (values, seed = 1) => {
 const refused = (call) => call().then(() => false, () => true);
 /** A table of three spectra and a last column, as fromCSV() reads it. */
 const threeRows = (ids, last = ["fat (%)", 4, 5.5, 6]) => pw.datasets.fromCSV([["id", 1000, 1010, 1020, last[0]], ...ids.map((id, i) => [id, i + 1, i + 2, i + 3, last[i + 1]])].join("\n"));
+/** Whether the loadings of a PCA turned by the four methods are the same, and with normalize are not. */
+const fourMethods = async (turned) => {
+  const base = await pw.pca({ numComponents: 3 }).fit(all.beer);
+  const spread = async (normalize) => {
+    const [one, ...others] = await Promise.all(["varimax", "quartimax", "equamax", "parsimax"].map((method) => turned(base, method, normalize)));
+    return Math.max(...others.map((other) => one.reduce((worst, v, i) => Math.max(worst, Math.abs(v - other[i])), 0)));
+  };
+  return (await spread(false)) < 1e-6 && (await spread(true)) > 0.01;
+};
 const SAYS = {
   SpectralData: [
     {
@@ -1150,6 +1159,32 @@ const SAYS = {
       },
     },
   ],
+  orthomax: {
+    says: /a PCA's do not, so all four give the same, unless normalize is true/,
+    was: [", unless normalize is true", ""],
+    shown: () => fourMethods((base, method, normalize) => pw.orthomax(base, { method, normalize, tolerance: 1e-14, maxIterations: 1e4 }).then(({ rotated }) => rotated.loadings)),
+  },
+  RotatedPCA: {
+    says: /there all four give the same, unless normalize is true/,
+    was: [", unless normalize is true", ""],
+    shown: () => fourMethods((_, method, normalize) => pw.rotatedPca({ numComponents: 3, method, normalize, tolerance: 1e-14, maxIterations: 1e4 }).fit(all.beer).then(({ loadings }) => loadings)),
+  },
+  TSNE: {
+    says: /More than 1, and at most one less than the samples/,
+    was: ["at most one less than the samples", "fewer than the samples"],
+    shown: async () => {
+      const warned = (perplexity) => pw.tsne(all.beer, { perplexity, maxIterations: 2, exaggerationIterations: 0 }).then(({ warnings }) => warnings.length);
+      return (await warned(all.beer.rows - 1)) === 0 && (await warned(all.beer.rows - 0.5)) === 1;
+    },
+  },
+  UMAP: {
+    says: /Below the logarithm to base 2 of numNeighbors, or the ties cannot be weighed, and a warning says so/,
+    was: ["Below the logarithm to base 2 of numNeighbors, or", "Up to numNeighbors, or"],
+    shown: async () => {
+      const warned = (localConnectivity) => pw.umap({ numNeighbors: 8, localConnectivity, maxIterations: 2 }).fit(all.beer).then(({ warnings }) => warnings.length);
+      return (await warned(2.9)) === 0 && (await warned(3.5)) === 1;
+    },
+  },
   "load+loadStudy": {
     says: /These are 60 samples .* the test beers lie inside the range of the calibration.*Above 1358 nm the mean absorbance is over 3.*almost half of the points/,
     was: ["Above 1358 nm", "Above 1700 nm"],
