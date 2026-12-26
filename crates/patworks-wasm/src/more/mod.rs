@@ -24,6 +24,7 @@ mod envelope;
 // ---- projection: orthomax, RotatedPCA, RotatedPredictor, SparsePCA, KernelPCA
 mod projection;
 // ---- maps: TSNE, UMAP, trustworthiness
+mod maps;
 // ---- multiway: PARAFAC, Tucker, NPLS, MLPCA
 // ---- imaging: spectral similarity, target detection, streaming RX, pure pixels
 // ---- trees: RandomForest, GradientBoosting

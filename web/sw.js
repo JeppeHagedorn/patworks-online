@@ -107,6 +107,7 @@ const ASSETS = [
   // ---- projection
   "projection.js",
   // ---- maps
+  "maps.js",
   // ---- multiway
   // ---- imaging
   // ---- trees

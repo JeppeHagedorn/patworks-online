@@ -21297,6 +21297,18 @@ export const kernelPca = orAlone(later(projectionPart, "kernelPca()", "KernelPCA
 }), "fitKernelPca");
 
 // ---- maps
+const mapsPart = familyPart("The maps of the samples", () => import("./maps.js"), () => ({ callback, matrixInput, report }));
+/**
+ * How far the neighbours on a map are neighbours in the data
+ * (patworks.metrics.trustworthiness; Venna and Kaski 2001), from 0 to 1, about
+ * 0.5 for a map at random; `continuity` is the reverse, neighbours of the data
+ * that the map keeps. `data`: a dataset or rows; `map`: what a transform()
+ * gave, or rows. `numNeighbors` (5), below half the samples, or a list.
+ * Resolves to { value, continuity, numNeighbors, numSamples }.
+ */
+export async function trustworthiness(...args) {
+  return viaPart(mapsPart, "trustworthiness", args, false);
+}
 
 // ---- multiway
 

@@ -206,6 +206,8 @@ jobs:
       - name: Rotated, sparse and kernel PCA against PATworks' tests and independent NumPy versions
         run: node tools/check_projection.mjs
       # ---- maps
+      - name: Trustworthiness of a map against PATworks' tests and scikit-learn's
+        run: node tools/check_maps.mjs
       # ---- multiway
       # ---- imaging
       # ---- trees

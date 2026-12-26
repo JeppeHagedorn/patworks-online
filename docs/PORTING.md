@@ -14,7 +14,7 @@ What each status means:
 
 A page view reproduces the question a PATworks plot answers, not its options or its look. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser; rows added in wave 10 were not judged (–). No status claims equality with MATLAB, which has not been run.
 
-Summary: 161 ported, 54 partly ported, 0 in progress, 22 planned, 17 waiting for a real need, 21 excluded, 24 page view, 38 page view in part, 43 no page view yet (of 380).
+Summary: 162 ported, 54 partly ported, 0 in progress, 21 planned, 17 waiting for a real need, 21 excluded, 24 page view, 38 page view in part, 43 no page view yet (of 380).
 
 The 380 rows name 405 of the 410 public functions and classes; the other 5 are old names kept for compatibility, noted at the row of the current name.
 
@@ -234,7 +234,7 @@ The 380 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `rpd` | ported | high | easy | JS `pw.rpd` (denominator "rmse" or "sep", weights, vectorAsSamples) with evaluate's details |
 | `rmse / mse / mae / r2 / sep / slope / syx (via evaluate)` | ported | core | easy | with SampleWeights; matrices in Rust and through `pw.evaluateMetric`, one response in `pw.evaluate`; from PATworks' scale- and offset-stable moments (`agreementMoments`, Rust `agreement`) |
 | `spectralDistance` | ported | medium | easy | JS `pw.spectralDistance`, all six methods |
-| `trustworthiness` | planned, wave 14 | low | easy | package A16, with the maps it judges. No random numbers |
+| `trustworthiness` | ported | low | easy | `pw.trustworthiness(data, map, { numNeighbors })`, with the continuity; the map as coordinates or as the result of a `transform()`. A fitted map is taken once there is one. Refused too when data and map name other samples. No random numbers |
 
 ## featureSelection
 

@@ -1024,6 +1024,7 @@
   "families.js",
   "envelope.js",
   "projection.js",
+  "maps.js",
   "engine-worker.js",
   "script-cell.js",
   "script-worker.js",
