@@ -8,7 +8,7 @@ Since wave 12 every new family has files of its own: its engine code is in the t
 | --- | --- | --- |
 | `crates/patworks-core/src/<name>.rs` | The numerics, without I/O. Reuse `matrix`, `svd`, `lstsq`, `regressors::linalg`, `mt19937`; sort only with `sort` (`tests/one_sort.rs`). Errors: `Error::new("patworks:family:Id", "text")` | `predictor_envelope.rs` |
 | `crates/patworks-core/tests/<family>.rs`, `tests/fixtures/<family>_*.json` | PATworks' own test numbers (`tools/extract_<family>_fixtures.py`), an independent calculation (`tools/make_<family>_reference.py`) | `envelope.rs` |
-| `crates/patworks-wasm/src/more/<family>.rs` | Bindings. A model's struct has `fit`, `predict(x, rows)`, `details()` (JSON, PATworks' names in camelCase); a classifier `classes` (a getter, JSON), `classify(x, rows)` (JSON: `labels` as places in `classes`, -1 for none, and lists of numbers) and `details()` | `envelope.rs` |
+| `crates/patworks-wasm/src/more/<family>.rs` | Bindings. A model's struct has `fit`, `predict(x, rows)`, `details()` (JSON, PATworks' names in camelCase); a classifier `classes` (a getter, JSON), `classify(x, rows)` (JSON: `labels` as places in `classes`, -1 for none, and lists of numbers) and `details()`. The score of each class that PATworks' `predict` gives second is the list `decision` (rows x classes): `pw.predictionGateway()` explains it, else `scores` of that size, else `probabilities`. Give the number of its columns beside it (`decisionColumns`; of `scores`, `components`), or `predict(dataset, { onError: "row" })` leaves it out | `envelope.rs` |
 | `web/<family>.js` | `export function functions(needs)`, see below | `envelope.js` |
 | `tools/check_<family>.mjs` | The numbers through the public API, and what every model, step or function must do (`family_checks.mjs`) | `check_envelope.mjs` |
 | `docs/library/<family>.md` | One entry per function (`docs/library/README.md`); the family `regression` calls it `more-regression.md` | `envelope.md` |
@@ -61,6 +61,7 @@ Nothing else: `pipeline`, `fit`, `predict`, `crossValidate`, `gridSearch`, `nest
     node tools/check_<family>.mjs
     node tools/check_families.mjs               # the hooks and the marks
     node tools/check_contract.mjs               # two minutes; a new model or step changes no cell of its table (your check tries it)
+    node tools/check_explain.mjs                # explains every model and step with its defaults: options that it needs, or a refusal, go into its last two sections
     node tools/build_library.mjs && node tools/check_library.mjs <Name>
     node tools/check_porting.mjs; node tools/check_offline.mjs; node tools/check_split.mjs; node tools/check_held_arguments.mjs
 

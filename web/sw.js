@@ -102,6 +102,7 @@ const ASSETS = [
   "envelope.js",
   // ---- robust
   // ---- explain
+  "explain.js",
   // ---- impute
   // ---- svm
   // ---- projection

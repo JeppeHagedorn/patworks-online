@@ -200,6 +200,8 @@ jobs:
         run: node tools/check_envelope.mjs
       # ---- robust
       # ---- explain
+      - name: Explaining a fitted model against PATworks' tests and calculations in Python
+        run: node tools/check_explain.mjs
       # ---- impute
       # ---- svm
       # ---- projection

@@ -14,7 +14,7 @@ What each status means:
 
 A page view reproduces the question a PATworks plot answers, not its options or its look. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser; rows added in wave 10 were not judged (–). No status claims equality with MATLAB, which has not been run.
 
-Summary: 170 ported, 46 partly ported, 0 in progress, 27 planned, 12 waiting for a real need, 21 excluded, 24 page view, 38 page view in part, 43 no page view yet (of 381).
+Summary: 175 ported, 46 partly ported, 0 in progress, 22 planned, 12 waiting for a real need, 21 excluded, 24 page view, 38 page view in part, 43 no page view yet (of 381).
 
 The 381 rows name 405 of the 410 public functions and classes; the other 5 are old names kept for compatibility, noted at the row of the current name.
 
@@ -382,14 +382,14 @@ The 381 rows name 405 of the 410 public functions and classes; the other 5 are o
 
 | Capability | Status | Value | Browser | Note |
 |---|---|---|---|---|
-| `accumulatedLocalEffects` | planned, wave 12 | – | – | package A10 |
+| `accumulatedLocalEffects` | ported | – | – | `pw.accumulatedLocalEffects(model, dataset, { feature, edges, numBins, ... })`: every option but Metadata, and its limit of 128 bins; the feature counts from 0; `onProgress`; two calls of the model in all, where PATworks makes two per bin, with as many predictions; where the quantiles fall is worked out in whole numbers and not rounded, so that for some numbers of rows and bins a value at an edge is in the bin after it, where PATworks' formula puts it in the one before |
 | `mathworksAvailable` | excluded | – | – | asks whether MATLAB's own explainers are installed |
-| `mathworksExplain` | excluded | – | – | calls MATLAB's own `shapley` and `lime` explainers; PATworks' `permutationShapley` is planned |
-| `partialDependence` | planned, wave 12 | – | – | package A10 |
-| `permutationImportance` | planned, wave 12 | – | – | package A10 |
-| `permutationShapley` | planned, wave 12 | – | – | package A10 |
-| `plotImportance` | no page view yet | – | – | its numbers, `permutationImportance` and `permutationShapley`, come in wave 12 |
-| `PredictionGateway` | planned, wave 12 | – | – | package A10: chooses the one output (response or class score) to explain |
+| `mathworksExplain` | excluded | – | – | calls MATLAB's own `shapley` and `lime` explainers; `pw.permutationShapley()` is there |
+| `partialDependence` | ported | – | – | `pw.partialDependence(model, dataset, { feature, grid, numGridPoints, ... })`: every option but Metadata, and its limit of 128 values; the feature counts from 0; `onProgress`; as in PATworks one variable, never a group; the places of the quantiles as in `accumulatedLocalEffects` |
+| `permutationImportance` | ported | – | – | `pw.permutationImportance(model, dataset, { variableGroups, numRepeats, seed, ... })`: every option but Metadata; columns count from 0, and a group may be a range `{ start, end }` on the axis; the reference values are those of the dataset, or `reference`; `onProgress`; the row orders are MATLAB's documented method on the same stream, compared with published output for up to 10 rows only |
+| `permutationShapley` | ported | – | – | `pw.permutationShapley(model, dataset, background, { variableGroups, numPermutations, seed, ... })`: every option but Metadata, and its limits (32 spectra, 64 of the background, 32 groups, 512 permutations); columns count from 0, and a group may be a range `{ start, end }` on the axis; `onProgress`; many coalitions go to the model in one call, so Work.PredictionCalls is smaller than in PATworks and PredictionRows the same; the group orders are MATLAB's documented method on the same stream, compared with published output for up to 10 groups only |
+| `plotImportance` | no page view yet | – | – | its numbers are there: `pw.permutationImportance()` and `pw.permutationShapley()` |
+| `PredictionGateway` | ported | – | – | `pw.predictionGateway(model, { response, classLabel, predictionType })`: the one output to explain, of any fitted model or a function of a dataset; `response` counts from 0; Metadata is not there, as a dataset carries its axis, groups and columns; discriminantAnalysis() has a class score too, its posterior, where PATworks asks for a function |
 
 ## report
 
@@ -437,7 +437,7 @@ The 381 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `cvSchemes` | no page view yet | – | – | the designs themselves: `pw.makeSplits` |
 | `designSpace` | no page view yet | – | – | the numbers: `pw.doe.fitResponseSurface`, `pw.doe.designSpaceMC` |
 | `distances` | page view in part | – | – | T² and Q of every sample as one map (`index.html#chart-outliers`) and as columns with Cook's distance (`index.html#table-diagnostics`); per spectrum in order for a new sequence (`monitor.html#chart-tq`); no bars per calibration sample |
-| `effects` | no page view yet | – | – | its numbers, `partialDependence` and `accumulatedLocalEffects`, come in wave 12 |
+| `effects` | no page view yet | – | – | its numbers are there: `pw.partialDependence()` and `pw.accumulatedLocalEffects()` |
 | `embedding` | no page view yet | – | – | its maps, UMAP and TSNE, come in wave 14 |
 | `importance` | page view in part | – | – | VIP of one variable at a time, when you point at `index.html#chart-coef`, and of all in the CSV export; not drawn; no selectivity ratio (`fitted.selectivityRatio()`) |
 | `innerRelation` | no page view yet | – | – | the numbers: `fitted.plsInnerRelations()` |
@@ -458,7 +458,7 @@ The 381 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `scree` | page view in part | – | – | `index.html#table-lv`: cumulative X and y variance of PLS and PCR, as a table; not drawn, and not for the PCA |
 | `screening` | no page view yet | – | – | the numbers: `pw.screenPLS`, `pw.screenPLSDA` |
 | `searchPath` | no page view yet | – | – | the numbers: `pw.plsPathSearch`, `pw.gridSearch`, `pw.screenPLS`, `pw.screenPLSDA` |
-| `shapley` | no page view yet | – | – | its numbers, `permutationShapley` and `permutationImportance`, come in wave 12 |
+| `shapley` | no page view yet | – | – | its numbers are there: `pw.permutationShapley()` and `pw.permutationImportance()` |
 | `spectra` | page view | – | – | `index.html#chart-spectra`: coloured by the response, the class or a column of the file (*Colour by*); no mean ± SD |
 | `splits` | page view in part | – | – | `index.html#batch-card`: for a study with batches, which batches train and which are held out in every fold, with a batch on both sides outlined; by batch, not by sample; missing: studies without batches (there the fold of each sample is a column of the predictions CSV), repeats and gaps |
 | `stability` | no page view yet | – | – | the numbers: `pw.selectionStability` |

@@ -21200,6 +21200,76 @@ export const predictorEnvelope = later(envelopePart, "predictorEnvelope()", "Pre
 // ---- robust
 
 // ---- explain
+const explainPart = familyPart("The functions that explain a model", () => import("./explain.js"), () => ({ declared, isPlainObject, labelsOf, matlabNumberLabel, metricDefinition, nativeScore, rowWeights, sameAxis, scoreResponse, sortedCodes, wholeAtLeast, wholeNumber }));
+/**
+ * The one output of a fitted model that is explained
+ * (patworks.explain.PredictionGateway): a response, or the score of the class
+ * `classLabel`. `model` is any fitted model of this engine, with all its
+ * preprocessing, or a function (dataset) => one number per row, which may wait.
+ * `response` (from 0) for a model of several responses; predictionType:
+ * "labels" for the predicted classes themselves. Gives { predict(dataset),
+ * describe(), scoreDefinition, outputKind, ... }, to pass to the functions
+ * below; these take the model itself just as well.
+ */
+export async function predictionGateway(...args) {
+  return viaPart(explainPart, "predictionGateway", args, false);
+}
+/**
+ * How much worse a fitted model predicts `dataset` when the values of a group
+ * of variables change places between the spectra
+ * (patworks.explain.permutationImportance): permutationImportance(model,
+ * dataset, { variableGroups: [[0, 1, 2], { start: 1200, end: 1300 }],
+ * numRepeats, seed }). Without variableGroups every variable is a group of its
+ * own. `scoring` (a metric's name or (reference, predicted, weights) =>
+ * number, then with `direction`), `reference`, `weights`, `rowBlocks`,
+ * `maxEvaluations` and what predictionGateway() takes: README. onProgress({
+ * stage: "permutations", done, total }) is awaited, and an error thrown there
+ * ends the run. Gives meanImportance and standardDeviation per group, and
+ * all behind them.
+ */
+export async function permutationImportance(...args) {
+  return viaPart(explainPart, "permutationImportance", args, false);
+}
+/**
+ * Why a fitted model predicts what it does for each spectrum of `dataset`
+ * (patworks.explain.permutationShapley): permutationShapley(model, dataset,
+ * background, { variableGroups, numPermutations, seed }) divides the
+ * difference from the mean prediction of the spectra `background` over the
+ * groups, which hold every variable once. Gives baseValue, prediction and
+ * values (per row, per group): baseValue + the sum of a row = its prediction.
+ * At most 32 rows, 64 background spectra, 32 groups and 512 permutations.
+ * Other options as in permutationImportance(); onProgress({ stage:
+ * "coalitions", done, total }).
+ */
+export async function permutationShapley(...args) {
+  return viaPart(explainPart, "permutationShapley", args, false);
+}
+/**
+ * How the prediction of every spectrum of `dataset` changes with one variable
+ * (patworks.explain.partialDependence, PDP and ICE): partialDependence(model,
+ * dataset, { feature, grid, numGridPoints }) puts each value of the grid in
+ * column `feature` (from 0) of every spectrum. Gives grid, ice (per spectrum,
+ * per value) and partialDependence, their mean. Without a grid: quantiles of
+ * what the spectra have there. variableGroups: a variable of a larger group is
+ * refused. Other options as in permutationImportance(); onProgress({ stage:
+ * "grid", done, total }).
+ */
+export async function partialDependence(...args) {
+  return viaPart(explainPart, "partialDependence", args, false);
+}
+/**
+ * What one variable does to the prediction, bin by bin
+ * (patworks.explain.accumulatedLocalEffects, ALE):
+ * accumulatedLocalEffects(model, dataset, { feature, numBins, edges }) moves
+ * the variable of each spectrum to both edges of its own bin only, and adds
+ * the mean changes up. Gives edges, binCenters, binCounts, localDifferences
+ * and effects, with mean 0 over the spectra (NaN in an empty bin; segment:
+ * which run of bins that such ones part, from 1). Other options as in
+ * partialDependence(); onProgress({ stage: "edges", done, total: 2 }).
+ */
+export async function accumulatedLocalEffects(...args) {
+  return viaPart(explainPart, "accumulatedLocalEffects", args, false);
+}
 
 // ---- impute
 

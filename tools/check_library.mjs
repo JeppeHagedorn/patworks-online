@@ -111,6 +111,8 @@ const DIFFERS = {
   "imputedCrossValidate.aggregation": "as for scoring",
   "pairedModelComparison.responseNames": "the names Response 1, Response 2, ... are filled in, which PATworks does later",
   "plsdaPathSearch.seed": "the random folds of the port start from 0, as those of its crossValidate()",
+  "partialDependence.feature": "the first variable, counted from 0",
+  "accumulatedLocalEffects.feature": "the same",
   ...Object.fromEntries(["screeningPlan", "screenPLS", "screenPLSDA"].flatMap((name) => ["maxPipelines", "numPipelines"].map((option) => [`${name}.${option}`, "filled in, which PATworks does later"]))),
 };
 /** Compare every known default with PATworks' source. Returns { same, faults }. */
@@ -186,6 +188,10 @@ const NOT_SHOWN = {
   "exportModel.allowTrainingData": "no model of this port needs it (tools/check_export.mjs)",
   "bootstrapPCA.maxMemoryMB": "a limit on memory, which no small study reaches (tools/check_uncertainty.mjs)",
   "bootstrapPLS.maxMemoryMB": "as for bootstrapPCA",
+  "permutationImportance.maxEvaluations": "a limit on the number of predictions, which no small study reaches (tools/check_explain.mjs)",
+  "permutationShapley.maxEvaluations": "the same",
+  "partialDependence.maxEvaluations": "the same",
+  "accumulatedLocalEffects.maxEvaluations": "the same",
   "kernelTwoSampleTest.maxKernelBytes": "as for bootstrapPCA (tools/check_adaptation.mjs)",
   "challengeModel.response": "1 is the only value that is taken",
   "challengeModel.minCoverage": "a share, of which this check tries only whole numbers, and 1 is all",
@@ -1158,6 +1164,17 @@ const SAYS = {
       const dark = mean.findIndex((v) => v > 3);
       const [low, high] = [Math.min(...cal.y), Math.max(...cal.y)];
       return cal.axis[dark] === 1358 && mean.slice(dark).every((v) => v > 3) && (cal.cols - dark) / cal.cols > 0.45 && all.beer.rows === 60 && !all.beer.groups && test.y.every((v) => v > low && v < high);
+    },
+  },
+  PredictionGateway: {
+    says: /With two classes and one component plsda\(\) gives all samples beyond their class mean the same score, and an explanation finds nothing there: take two components/,
+    was: ["With two classes and one component plsda() gives all samples beyond their class mean the same score, and an explanation finds nothing there: take two components. ", ""],
+    // The three lowest scores that the example prints for two classes of beer: of its own model three different ones, with one component all the same.
+    shown: async () => {
+      const two = pw.datasets.withClasses(all.beer, ({ reference }) => (reference > 11 ? "high" : "low"), { name: "strength" });
+      const { code } = examples.find(({ name }) => name === "PredictionGateway");
+      const different = async (change = (text) => text) => new Set([...(await run(pw, change(code), setting(pw, two))).text.matchAll(/ \((-?\d\S*)\)/g)].map(([, score]) => score)).size;
+      return (await different()) === 3 && (await different((text) => text.replace(/plsda\(\{ components: \d+ \}\)/, "plsda({ components: 1 })"))) === 1;
     },
   },
   subtractReference: {
