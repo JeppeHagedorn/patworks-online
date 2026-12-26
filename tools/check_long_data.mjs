@@ -210,7 +210,6 @@ const SHORT = {
     "em.warnings.map((text) => `Candidate ${k}: ${text}`)": "a warning per step and fold",
     "unstable(this.maxStableComponents, components)": "one warning at most",
     'emWarnings(bestEstimator, "the refit on all rows")': "a warning per step",
-    "emWarnings(result.bestEstimator, `outer fold ${k + 1} of ${plan.numFolds}`)": "a warning per step",
     "warning(`cross-validation fold ${k + 1} of ${numFolds}`)": "a warning per step",
     "texts.map((text) => `Cross-validation fold ${k + 1} of ${numFolds}: ${text}`)": "the warnings of one prediction",
     "groupSpellingWarnings(dataset, names)": "warnings about names", "groupSpellingWarnings(dataset, plan.names)": "warnings about names",
@@ -219,6 +218,7 @@ const SHORT = {
     links: "the files of a report", w: "a weight per member of an ensemble", cvErrors: "an error per member of an ensemble",
   },
   "studies.js": {
+    "emWarnings(result.bestEstimator, `outer fold ${k + 1} of ${plan.numFolds}`)": "a warning per step",
     given: "the arguments of a call", nuisance: "the arguments of a call", rule: "the arguments of a call",
     "step.steps": "the steps of a chain",
   },
