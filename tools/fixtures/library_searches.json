@@ -123,7 +123,7 @@
  "best preprocessing": ["screenPLS","gridSearch","plsPathSearch"],
  "compare preprocessing": ["screenPLS","plsPathSearch","gridSearch","pairedModelComparison"],
  "hyperparameter tuning": ["gridSearch","randomSearch"],
- "robust regression": ["HuberPLS"],
+ "robust regression": ["HuberPLS","RobustPLS"],
  "orthogonal signal correction": ["OSC","DirectOrthogonalization","OPLSFilter"],
  "robustness": ["challengeModel","compareChallenges"],
  "hotelling ellipse": ["scoreEllipse"],

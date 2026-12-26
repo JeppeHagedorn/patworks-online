@@ -1516,7 +1516,8 @@ const ellipse = await pw.scoreEllipse(path.calibration.scores, { components: [1,
   |studentized| above 2; other rows: |studentized| above 2) or
   `"inlier"`. A PLS with fewer stable components than asked is diagnosed on
   its stable ones (`limits.stableComponents`). A PCR reads T² and Q of its
-  PCA part.
+  PCA part. PLS-DA, `kernelPls()` and `robustPls()` have tables of their own:
+  see "Model completions" and "Robust PLS".
 - `latentDiagnostics(reference, { test, validation, components,
   confidence })` (`patworks.diagnostics.latentDiagnostics`): Q and T² of
   every row with the first 1, 2, …, A fitted components (no refit), with
@@ -4796,6 +4797,151 @@ second warning says that the curves are as many as the samples allow: the model
 then fits any response exactly. `node tools/check_envelope.mjs`.
 
 <!-- ---- robust -->
+### Robust PCA
+
+```js
+// Which samples lie outside the plane that most samples share?
+const model = await pw.robustPca({ numComponents: 2, alpha: 0.75, seed: 0 }).fit(pw.preprocess(cal, [pw.snv()]));
+model.outliers;                 // their names; model.inliers says it for every sample
+model.scoreDistance;            // within the plane, with model.scoreCutoff; orthogonalDistance and orthogonalCutoff: from it
+await model.diagnostics(other); // distances, scores and residuals of other spectra, by the same limits
+// As a step before any regression or classifier; also in crossValidate, gridSearch, nestedValidate, recipe
+const fitted = await pw.pipeline(pw.snv(), pw.robustPca({ numComponents: 4 }), pw.mlr()).fit(cal);
+fitted.stepDetails;             // which calibration samples lay outside
+```
+
+`decomposition.RobustPCA` (ROBPCA of Hubert, Rousseeuw and Vanden Branden 2005,
+with FAST-MCD), complete: the search over random directions, both reweightings,
+the consistency factors, distances, limits and exact fits. The other samples
+keep their place in the data and get their distances; nothing is left out of
+the pipeline's regression, which sees the scores of all samples.
+
+With `alpha: 1` it is `pw.pca()` to rounding. An independent NumPy version of
+the whole algorithm, given the same random numbers, keeps the same samples at
+every stage in 17 fits and agrees to 3·10⁻¹⁴ (limit 10⁻⁹); on small clouds the
+best of all subsets is found, and scikit-learn's FAST-MCD finds none better.
+PATworks' own tests hold at their tolerances, those on normal random data with
+normal data of our own. Not compared with MATLAB: the random subsets are other
+draws than MATLAB's for the same seed, so near the limits other samples can be
+outside.
+
+**Another seed** can keep other samples. On beer as measured, with 2
+components, seeds 0 to 9 name the same 9 samples; with 3 components 8 or 9.
+With a weak band added to 5 of the 40 spectra and 3 components, every seed
+finds all 5; with 2 components, too few for these data, the default seed misses
+2 of them and the nine others none. With `numTrials` of n(n − 1)/2 or more (780
+for 40 samples) every pair of samples is looked at, and seeds 0 to 9 agreed in
+every one of these cases. A million is the most it takes.
+
+**With few samples** many good ones lie outside, and more with more components
+(the method, not the port: the limits have no correction for few samples). Of
+simulated normal samples with as many real directions as components, at
+`alpha: 0.75`, about:
+
+| Good samples outside | 1 component | 2 | 3 | 5 |
+|---|--:|--:|--:|--:|
+| robust PCA, 20 samples | 12 % | 21 % | 25 % | 34 % |
+| robust PCA, 40 samples | 7 % | 10 % | 13 % | 20 % |
+| robust PLS, 20 samples | 12 % | 13 % | 17 % | 18 % |
+| robust PLS, 40 samples | 9 % | 8 % | 11 % | 12 % |
+
+Of 400 it is 4 to 7 %, and with nothing trimmed 2 to 5 % everywhere.
+`model.latentDiagnostics()` gives Q and T² with the first 1, 2, … components,
+as of a PLS pipeline. `node tools/check_robust.mjs`.
+
+### Robust PLS
+
+```js
+// A calibration in which some reference values or spectra may be wrong. Only the range that carries the property: see below
+const fitted = await pw.pipeline(pw.selectRange({ start: 1100, end: 1328 }), pw.robustPls({ numComponents: 2, alpha: 0.75, seed: 0 })).fit(cal);
+fitted.outliers;                  // samples outside the limits: their names
+fitted.trainingWeights;           // 1 for the samples in the last regression, 0 for the others
+const { rows, limits } = await fitted.sampleDiagnostics(beer);   // is it the spectrum or the reference value?
+rows[0].archetype;                // "inlier", "good-leverage", "spectral-residual", "vertical-outlier" or "bad-leverage"
+await fitted.diagnostics(test);   // distances, scores and residuals of any rows; also transform, inverseTransform, reconstruct
+await fitted.latentDiagnostics(undefined, { test });             // Q and T² with the first 1, 2, … components
+```
+
+`regression.RobustPLS` (RSIMPLS of Hubert and Vanden Branden 2003), complete:
+centre and covariance of spectra and response together by ROBPCA, SIMPLS on
+them, and a reweighted regression on the scores; `robustComponents` (chosen
+from the data when left out), exact fits, and the shorter model where nothing
+is left to predict. It goes wherever a model can stand at the end of a
+pipeline. A row of `sampleDiagnostics()` has `scoreDistance`,
+`orthogonalDistance` and `standardizedResidual` with their limits; T² and Q are
+the squares of the first two. Leverage, studentized residual and Cook's
+distance belong to least squares and are NaN, as in PATworks.
+
+With `alpha: 1` it predicts as `pw.pls()`, to 2·10⁻¹⁴ on beer. An independent
+NumPy version of the whole algorithm, given the same random numbers, keeps the
+same samples in 16 fits, puts every sample in the same place on the outlier
+maps and agrees to 5·10⁻¹³ (limit 10⁻⁹), with several responses too (in Rust;
+a dataset has one). The answer is the same to 3·10⁻¹⁴ for shifted or turned
+spectra, shifted references, another order of the variables, and spectra and
+references multiplied by one and the same number. PATworks' own tests hold at
+their tolerances, those on normal random data with normal data of our own. Not
+compared with MATLAB: the random subsets are other draws than MATLAB's for the
+same seed.
+
+**Another unit of the references alone gives another model.** Spectra and
+references are searched together, and what has the larger numbers weighs more
+(PATworks' manual warns of it too). On whole beer spectra with 3 components and
+every pair of samples, 11 samples lie outside with the extract in % and 10 with
+it as a fraction, 6 of them the same, and the RMSEP is 3.01 and 3.33 %;
+`pw.pls()` has 1.25 both times. So choose the unit before you compare models,
+and keep it. Another order of the samples works like another seed.
+
+**What it finds, and what it costs.** On beer at 1100 to 1328 nm with 2
+components and faults planted in the calibration samples:
+
+| Planted in 40 samples | found | good samples outside | with nothing trimmed, found | RMSEP | with nothing trimmed |
+|---|--:|--:|--:|--:|--:|
+| 4 reference values wrong by 3 % | 4 | 5 | 3 | 0.226 | 0.312 |
+| a band in 5 spectra | 5 | 6 | 0 | 0.213 | 0.421 |
+| both | 9 | 3 | 4 | 0.191 | 0.474 |
+
+`pw.pls()` without the faults has 0.164.
+
+**On whole spectra it can miss them.** The same 4 wrong values in the whole beer
+spectra:
+
+| Whole spectra, 4 wrong values | found | good samples outside | RMSEP | `pw.pls()` | `pw.huberPls()` |
+|---|--:|--:|--:|--:|--:|
+| as measured, 2 components | 0 | 6 | 5.89 | 2.22 | 2.31 |
+| as measured, 3 components | 1 | 6 | 3.04 | 1.26 | 1.29 |
+| as measured, 4 components | 1 | 7 | 3.08 | 0.75 | 0.79 |
+| after SNV, 4 components | 1 | 6 | 1.56 | 0.92 | 1.03 |
+
+With every pair of samples it finds 0 to 3 of the 4 and still predicts worse
+than both. Good samples suffer there too: on the whole spectra after SNV, with
+nothing planted and 4 components, the weakest and the strongest beers do not
+follow the line of the others and are left out, and the RMSEP is 2.33 where
+`pw.pls()` has 0.79. `pw.pls()` on the 29 samples it keeps has 2.19, so it is
+the choice of samples, not the arithmetic. So give it only the range that
+carries the property, compare it with `pw.pls()` and `pw.huberPls()` by
+cross-validation, and look at each sample outside before you believe the model.
+For the good samples that lie outside when there are few, see the table under
+"Robust PCA".
+
+A fit says in its `warnings` when a tenth of the samples or more (at least 3)
+have references beyond the range of those the final regression rests on. **It is
+refused when the samples it rests on all have one reference value**, as when
+three quarters are blanks: PATworks goes on and predicts that value for
+everything, or what the rounding makes of it. A larger `alpha` lets more of the
+others count.
+
+**Another seed** changes more here than in robust PCA. On whole beer spectra as
+measured, seeds 0 to 9 moved single predictions by up to 3 % extract; after SNV
+by up to 0.35, at 1100 to 1328 nm by up to 0.14. With `numTrials` of
+n(n − 1)/2 (780 for 40 samples) every pair of samples is looked at: 0.5, 0.09
+and 0.0000.
+
+**Time**: a fit of the 40 beers takes about 50 ms, or 90 ms with every pair of
+samples. At 786 × 2729 (synthetic, 3 components) one fit took 7 to 24 s in
+WebAssembly under Node on a busy machine, robust PCA 9 s and `pw.pls()` 0.4 s,
+so cross-validation at that size takes minutes; the Library's examples use
+every sixth channel there. `node tools/check_robust.mjs`.
+
 <!-- ---- explain -->
 ### Explaining a fitted model
 
@@ -9522,12 +9668,12 @@ node tools/check_glucose.mjs
   references (`IndependentGridTest` and the IKPLS cases of
   `LatentGeometryTest`; computed from first principles with Python's
   standard library, none of it from MATLAB): six regimes (ordinary, nearly
-  collinear, wide, weighted, 1e-9 and 1e9 scale), 306 comparisons of
+  collinear, wide, weighted, 1e-9 and 1e9 scale), 318 comparisons of
   Savitzky–Golay in every padding mode, Norris–Williams, SNV, MSC,
   detrending, autoscaling and weighted metrics (1e-12 of the largest
-  reference value; measured 4e-15) and of PCA, PCR, PLS, PLS2, T² and Q
-  limits (1e-10; measured 5e-15). The robust estimators of that test are not
-  ported.
+  reference value; measured 4e-15) and of PCA, PCR, PLS, robust PCA and
+  robust PLS with nothing trimmed, PLS2, T² and Q limits (1e-10; measured
+  5e-15).
 - `tools/check_monitor_page.mjs` opens the monitoring view in headless
   Chromium (see *Monitoring view*), desktop and emulated iPad, online and
   offline.
@@ -9556,7 +9702,7 @@ node tools/check_glucose.mjs
 | --- | --- |
 | `crates/patworks-core` | The port. Pure Rust, no dependencies, testable natively. |
 | `crates/patworks-wasm` | `wasm-bindgen` bindings: flat `Float64Array` matrices in, typed arrays out. |
-| `web/` | The page (also `sw.js`, the offline copy, and `manifest.webmanifest` with `icons/`): `patworks.js` (public API), `contract.js` (what each step and model needs, and what each fitting function takes), `csv.js` (CSV reading), `sample-table.js` (information about the samples), `curation-plan.js` (what to leave out by hand), `workbook.js` (Excel workbooks), `scans.js` (repeat scans), `doe-design.js` (plans of experiments and the design space), `validation-studies.js` (challenges and spectral precision), `process-runs.js` (the replay of a run, and scans matched to samples), `studies.js` (surveys, screening and what to assay next), `responses.js` (several responses), `families.js` (what the families from wave 12 on share), a file for each of them (`envelope.js`, `explain.js`, `imaging.js`, `method-performance.js`, `projection.js`, `maps.js`, `multiway.js`), `reports.js` (reports as one page) and `model-export.js` (a fitted model as Python source), each loaded on first use, `jcamp.js` and `spc.js` (JCAMP-DX and SPC reading), `fit-core.js` (the fit both the page and the public API use), `analysis.js` (the page's pipeline), `batches.js` (batch labels, whole-batch folds and scores), `batch-card.js` (the split map), `engine-worker.js` (runs it off the page thread), `diagnostics-card.js`, `sample-diagnostics.js` and `diagnostics-worker.js` (the Sample diagnostics card), `plot.js` (canvas charts), `press.js` (what waits while a control is pressed), `app.js` (controls, linked plots, selection, blind mode, code panel, save/open), `page-state.js` (what the parts of the page share), `log-entries.js` (the entries of the two logs), `records.js` (a study's record in the browser's storage), `locked-model.js` (models shown or locked here, and what an opened file may show), `log-views.js` (the log lists and the storage warning), `curation.js` (exclusions), `stages.js` (the page in stages: list, bar and addresses, loaded with the first stage) and `stages.css` (which parts of the page each stage shows), `script-cell.js` and `script-worker.js` (the script cell), `model-checks.js` and `model-checks-worker.js` (the Model checks card), `transfer-card.js` and `transfer-worker.js` (the Calibration transfer card), `recipe-card.js` (a recipe opened in the page, loaded with the first one), `recipe-fit.js` (steps and models the controls cannot show), `recipe-views.js` (what the page shows of such a model), `library.js` with `library.css` (the drawer of the Library, loaded with the first press), `library-list.json` and `library-data.json` (what it shows, built from `docs/library`), `example-setup.js` (an example as a script on the study on screen), `classify.js` (the view of PLS-DA and other classifiers, loaded on first use), `boot.js` (one page or stages, before anything is drawn; start-up diagnostic), `bench.html` with `bench.js`, `bench-worker.js` and `bench-core.js` (benchmarks on the device), `pkg/` (built modules: `patworks_wasm` at start, `patworks_extra` and `patworks_more` on first use), `data/beer.json`, `data/bench-reference.json`. |
+| `web/` | The page (also `sw.js`, the offline copy, and `manifest.webmanifest` with `icons/`): `patworks.js` (public API), `contract.js` (what each step and model needs, and what each fitting function takes), `csv.js` (CSV reading), `sample-table.js` (information about the samples), `curation-plan.js` (what to leave out by hand), `workbook.js` (Excel workbooks), `scans.js` (repeat scans), `doe-design.js` (plans of experiments and the design space), `validation-studies.js` (challenges and spectral precision), `process-runs.js` (the replay of a run, and scans matched to samples), `studies.js` (surveys, screening and what to assay next), `responses.js` (several responses), `families.js` (what the families from wave 12 on share), a file for each of them (`envelope.js`, `explain.js`, `imaging.js`, `method-performance.js`, `projection.js`, `maps.js`, `multiway.js`, `robust.js`), `reports.js` (reports as one page) and `model-export.js` (a fitted model as Python source), each loaded on first use, `jcamp.js` and `spc.js` (JCAMP-DX and SPC reading), `fit-core.js` (the fit both the page and the public API use), `analysis.js` (the page's pipeline), `batches.js` (batch labels, whole-batch folds and scores), `batch-card.js` (the split map), `engine-worker.js` (runs it off the page thread), `diagnostics-card.js`, `sample-diagnostics.js` and `diagnostics-worker.js` (the Sample diagnostics card), `plot.js` (canvas charts), `press.js` (what waits while a control is pressed), `app.js` (controls, linked plots, selection, blind mode, code panel, save/open), `page-state.js` (what the parts of the page share), `log-entries.js` (the entries of the two logs), `records.js` (a study's record in the browser's storage), `locked-model.js` (models shown or locked here, and what an opened file may show), `log-views.js` (the log lists and the storage warning), `curation.js` (exclusions), `stages.js` (the page in stages: list, bar and addresses, loaded with the first stage) and `stages.css` (which parts of the page each stage shows), `script-cell.js` and `script-worker.js` (the script cell), `model-checks.js` and `model-checks-worker.js` (the Model checks card), `transfer-card.js` and `transfer-worker.js` (the Calibration transfer card), `recipe-card.js` (a recipe opened in the page, loaded with the first one), `recipe-fit.js` (steps and models the controls cannot show), `recipe-views.js` (what the page shows of such a model), `library.js` with `library.css` (the drawer of the Library, loaded with the first press), `library-list.json` and `library-data.json` (what it shows, built from `docs/library`), `example-setup.js` (an example as a script on the study on screen), `classify.js` (the view of PLS-DA and other classifiers, loaded on first use), `boot.js` (one page or stages, before anything is drawn; start-up diagnostic), `bench.html` with `bench.js`, `bench-worker.js` and `bench-core.js` (benchmarks on the device), `pkg/` (built modules: `patworks_wasm` at start, `patworks_extra` and `patworks_more` on first use), `data/beer.json`, `data/bench-reference.json`. |
 | `examples/` | Scripts against the public API. |
 | `docs/` | `PORTING.md` (every public PATworks function and where it stands), `INTEGRATION_PLAN.md` (the waves and packages), `SCRIPT_RECIPES.md` (tested examples), `ADDING_A_FAMILY.md` (how a family of methods is added), `library/` (one entry per method, and the two files built from them; `library/README.md` says how to write one). |
 | `tools/` | Build script, data conversion, reference generation, checks and benchmark. |
@@ -9649,6 +9795,7 @@ node tools/check_glucose.mjs
 | `net_analyte` | `detection.fitNetAnalyteSignal`, `applyNetAnalyteSignal` | Background rank, evaluation blanks and their status, net spectra. JS: `pw.fitNetAnalyteSignal()`, `pw.applyNetAnalyteSignal()`. `MetadataFunctionTransformer` and `checkMetadataFunction` are JavaScript (`pw.metadataFunction`, `pw.checkMetadataFunction`). |
 | `reference_run` | `monitoring.replayReferenceRun`, `+internal/referenceScores.m` | Differential absorbance, the CLS least-squares projector, centred gradient (no LOESS), assay matching and eligibility, calibration versions, trailing end-point weights. JS: `pw.replayReferenceRun()` (tables and IDs in JavaScript). |
 | `augment` | `augmentation.AddNoise`, `BaselineShift`, `SpectrumScale`, `ScatterShift`, `IndexShift`, `FractionalShift`, `GaussianBroadening`, `internal.RandomState` | Every option, padding mode and error identifier; MATLAB's `mt19937ar` stream (uniform draws bit for bit; normals by the polar method, see Differences). JS: `pw.augmentation`. |
+| `robust` | `decomposition.RobustPCA`, `regression.RobustPLS`, `sampleDiagnostics` and `latentDiagnostics` of both | ROBPCA with FAST-MCD, RSIMPLS, distances, limits, exact spans, the robust outlier maps, on `mt19937ar`. In the module of the later families. JS: `pw.robustPca()`, `pw.robustPls()`. |
 | `multiway` | `multiway.MultiwayPCA` | PATworks' unfolding, a centred full-SVD PCA, transform, inverse transform, diagnostics. JS: `pw.multiwayPCA()`. |
 | `doe` | `doe.modelMatrix`, `diagnostics`, `ResponseSurfaceModel`, `desirability`, `asca` | Model matrices from coded factors, OLS with Student-t intervals, rank, aliases and leverage, desirability, ASCA. `FactorSchema`, `optimizeCandidates`, `joinSpectra`, `planRunSheet`, `exportPlan` and `featureSchema` (`io.FeatureSchema`) are JavaScript. JS: `pw.doe`, `pw.featureSchema()`. |
 | `design`, `d_optimal`, `design_space` | `doe.design`, `doe.designSpaceMC` | Seven families of plans, replicates, blocks, whole plots and run orders on `mt19937ar`; the row exchange; Monte Carlo design space of joint or separate response surfaces. JS: `pw.doe.design()`, `pw.doe.designSpaceMC()`. |
@@ -10055,10 +10202,10 @@ identifiers. Indices and fold numbers are 0-based.
   `latent_diagnostics`). The models are the port's: MLR and PCR with one
   response (PATworks allows several), PLS with one or more; the
   `sampleDiagnostics` of PLS-DA and KernelPLS are ported (wave 8, see
-  "Model completions"); RobustPLS and RobustPCA are not ported, so neither are
-  their diagnostics; rotated and sparse models have T², Q and contributions as
-  methods of their own, and no `latentDiagnostics`, which PATworks refuses for
-  them too. There is no `NJobs`, `Metadata` or
+  "Model completions"), and so are `sampleDiagnostics` and `latentDiagnostics`
+  of the robust models (wave 12, see "Robust PLS"); rotated and sparse models
+  have T², Q and contributions as methods of their own, and no
+  `latentDiagnostics`, which PATworks refuses for them too. There is no `NJobs`, `Metadata` or
   `SampleMetadata` (the rows' groups are the only metadata the port's steps
   read); refits run one
   after the other. In JavaScript the training and refit rows are given by
@@ -11136,6 +11283,15 @@ identifiers. Indices and fold numbers are 0-based.
   principles with Python's standard library, with the NIPALS PLS2
   predictions `LatentGeometryTest` defines evaluated in NumPy; read by
   `tools/check_grid.mjs`.
+- `crates/patworks-core/tests/fixtures/robust_patworks.json` is transcribed by
+  `tools/extract_robust_fixtures.py` (pinned to PATworks 004e1f4) from the
+  tests of `RobustPCA`, `RobustPLS` and FAST-MCD without random data;
+  `robust_reference.json` and `robust_pls_reference.json` are written by
+  `tools/make_robust_reference.py` (NumPy, SciPy, scikit-learn, from the
+  papers): whole fits on the beer spectra and small clouds with the same random
+  numbers, every subset of small clouds, scikit-learn's FAST-MCD and PLS, and
+  what seeds 0 to 9 change; all are read by `tests/robust.rs` and
+  `tools/check_robust.mjs`.
 - `crates/patworks-core/tests/fixtures/projection_patworks.json` is transcribed by
   `tools/extract_projection_fixtures.py` (pinned to PATworks 004e1f4) from the
   tests of its rotations, sparse and kernel PCA; `projection_reference.json` is

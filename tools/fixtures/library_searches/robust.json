@@ -1,0 +1,5 @@
+{
+ "robust pca": ["RobustPCA"],
+ "rsimpls": ["RobustPLS"],
+ "bad leverage": ["RobustPLS"]
+}

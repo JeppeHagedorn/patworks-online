@@ -168,6 +168,7 @@ export const STEPS = {
   // The steps of the later families (docs/ADDING_A_FAMILY.md), e.g. `Name: { ...laterStep, output: "features", axis: "gone" },`,
   // each under the line of its family:
   // ---- robust
+  RobustPCA: { ...laterStep, output: "features", axis: "gone" },
   // ---- explain
   // ---- impute
   // ---- svm
@@ -381,6 +382,7 @@ export const MODELS = {
   // ---- envelope
   PredictorEnvelope: laterRegressor,
   // ---- robust
+  RobustPLS: laterRegressor,
   // ---- explain
   // ---- impute
   // ---- svm
