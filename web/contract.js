@@ -169,6 +169,8 @@ export const STEPS = {
   PCAImputer: { ...laterStep, missing: "accepts" },
   // Its designed set is xExternal, or the rows it is fitted on.
   LoadingSpaceStandardization: { ...laterStep, module: "extra", learns: ifEmpty("xExternal", "x", "none"), nuisance: ["xExternal"], columns: (s) => [s.temperatureField ?? "Temperature", ...(given(s.xExternal) ? [] : [s.sampleIDField ?? "SampleID"])] },
+  // (What a function of one's own learns from the rows it gets is not known; the helpers take each row by itself.)
+  MetadataFunctionTransformer: { ...laterStep, module: "start", learns: (s) => (typeof s.func === "string" ? "none" : "x"), output: (s) => (s.preserveFeatures === false ? "features" : "same"), axis: (s) => (s.preserveFeatures === false ? "gone" : "kept"), columns: (s) => Object.values(typeof s.metadataFields === "string" ? [s.metadataFields] : (s.metadataFields ?? [])) },
   // ---- svm
   // ---- projection
   // ---- maps

@@ -1565,12 +1565,15 @@ export function functions({ Dataset, FittedPipeline, MODELS, PatworksError, STEP
         const perBatch = plan.copiesPerBatch;
         const total = copies.reduce((s, b) => s + b, 0);
         const draws = new Float64Array(total * n * q);
+        // Every copy has the group and the columns of its spectrum, which steps may read.
+        const copied = (list, rows) => list && Array.from({ length: rows }, (_, i) => list[i % n]);
+        const table = (rows) => dataset.samples && dataset.samples.columns.map((column) => ({ ...column, values: copied(column.values, rows), ...(column.text ? { text: copied(column.text, rows) } : {}) }));
         let at = 0;
         for (let s = 0; s < stages.length; s++) {
           for (let done = 0; done < copies[s]; ) {
             const m = Math.min(perBatch, copies[s] - done);
             const stacked = precisionCall("PROPAGATION_FAILED", () => plan.perturbed(s, m));
-            const batch = new Dataset({ ...dataset, X: stacked, y: new Float64Array(n * m).fill(NaN), ids: Array.from({ length: n * m }, (_, i) => `${dataset.ids[i % n]}#${Math.floor(i / n) + done + 1}`), roles: new Array(n * m).fill("test"), sourceRows: Array.from({ length: n * m }, (_, i) => i % n), groups: null, classes: null, samples: null });
+            const batch = new Dataset({ ...dataset, X: stacked, y: new Float64Array(n * m).fill(NaN), ids: Array.from({ length: n * m }, (_, i) => `${dataset.ids[i % n]}#${Math.floor(i / n) + done + 1}`), roles: new Array(n * m).fill("test"), sourceRows: Array.from({ length: n * m }, (_, i) => i % n), groups: copied(dataset.groups, n * m), classes: null, samples: table(n * m) });
             const values = await predictValues(batch);
             if (values.length !== n * m * q) throw pfail("patworks:validation:UnfittedModel", "The model must return one prediction row per spectrum.");
             draws.set(values, at);

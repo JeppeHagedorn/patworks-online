@@ -5,15 +5,20 @@ samples into one fixture.
     python3 -I tools/extract_columns_fixtures.py /path/to/patworks
 
 LoadingSpaceStandardizationTest.m is on spectra made by formulas, which
-tools/check_columns.mjs writes again; this script records their numbers, the
-settings, limits and identifiers. What those tests state of the arithmetic
-without a pipeline is in adaptation_patworks.json, held by the engine's own
+tools/check_columns.mjs writes again, and so are the pipelines with a
+MetadataFunctionTransformer; this script records their numbers, the
+settings, limits and identifiers. What the tests state of either without a
+pipeline is in adaptation_patworks.json, held by the engine's own
 functions (tools/check_adaptation.mjs). Every case quotes MATLAB lines that
 must occur verbatim in the test (their line numbers are recorded), so an
 upstream change stops the script instead of leaving a stale fixture.
 
 Not transcribed: a wrong text for TemperatureField ("not a name"): here a
-column may have any name, so only an empty one is refused.
+column may have any name, so only an empty one is refused. A reference
+spectrum among the metadata (divideByReference with [1 2 3], the static
+`reference` of the searches' tests): the step reads one value per row; a
+function of one's own holds such a spectrum itself. Validate=false on input
+that is no matrix, and transform without fit: a pipeline has neither.
 
 Samples and folds are 0-based here, 1-based in the quoted lines.
 
@@ -106,6 +111,49 @@ def lss_cases(root):
     }
 
 
+def metadata_cases(root):
+    a = Source(root, "AdaptationTest.m")
+    s = Source(root, "PipelineSearchTest.m")
+    m = Source(root, "MonteCarloSuiteTest.m")
+    return {
+        "helpers": {
+            "source": {"values": {"file": a.name, "lines": [k + 1 for k, line in enumerate(a.lines[:26]) if "'value'" in line]},
+                       "test": a.pin("predefinedMetadataFunctionsUseRawFieldNames", "actual = template.fitTransform([1 2 3; 4 5 6], Metadata=metadata);",
+                                     "testCase.verifyEqual(actual, helperCase.expected, AbsTol=1e-12);")},
+            "X": [[1, 2, 3], [4, 5, 6]], "tolerance": 1e-12,
+            "cases": [{"func": "subtractReference", "key": "reference", "values": [0.5, 1], "expected": [[0.5, 1.5, 2.5], [3, 4, 5]]},
+                      {"func": "scaleByFactor", "key": "factor", "values": [2, 3], "expected": [[2, 4, 6], [12, 15, 18]]},
+                      {"func": "addOffset", "key": "offset", "values": [2, 2], "expected": [[3, 4, 5], [6, 7, 8]]}],
+        },
+        "declaredOnly": {
+            "source": a.pin("customFunctionReceivesOnlyDeclaredMetadata", 'Func=@(X, m) X + m.offset + 100*isfield(m, \'ignored\'), MetadataFields="offset");',
+                            "Metadata=struct('offset', 2, 'ignored', 7));", "testCase.verifyEqual(actual, [3 4], AbsTol=1e-12);"),
+            "X": [[1, 2]], "offset": [2], "ignored": [7], "expected": [[3, 4]], "tolerance": 1e-12,
+        },
+        "refusals": {
+            "source": [a.pin("missingRequestedMetadataFailsDuringTransformation", "Metadata=struct('Offset', 3)), ...", "'patworks:adaptation:MissingMetadata');"),
+                       a.pin("callableMetadataDeclarationIsCheckedDuringFitting", 'Func="subtractReference", MetadataFields="offset");', "'patworks:adaptation:FunctionSignature');"),
+                       a.pin("duplicateMetadataNamesAreRejected", 'MetadataFields=["offset" "offset"]);', "'patworks:adaptation:MetadataNames');"),
+                       a.pin("reservedMetadataNamesAreRejected", 'Func=@(X, m) X, MetadataFields="X");', "'patworks:adaptation:MetadataNames');"),
+                       a.pin("referenceDivisionRejectsZeroValues", "patworks.adaptation.divideByReference([1 2], [1 0]), ...", "'patworks:adaptation:ZeroReference');")],
+            "missing": "patworks:adaptation:MissingMetadata", "signature": "patworks:adaptation:FunctionSignature", "names": "patworks:adaptation:MetadataNames", "zero": "patworks:adaptation:ZeroReference",
+        },
+        "search": {
+            "source": [s.pin("searchSlicesRowMetadataAndKeepsStaticReferencesUnchanged", "factors = 1+(1:12).'/10;", "X = base.*factors;", "testCase.verifyLessThan(result.BestScore,1e-10);", "y,AbsTol=1e-10);"),
+                       s.pin("regressionData", "x = (-5.5:5.5).';", "X = [x sin((1:12).')];", "y = 2*X(:,1)+4*X(:,2)+3;", "folds = repmat((1:3).',4,1);"),
+                       s.pin("correctMetadata", "corrected = X./metadata.factor;")],
+            "rows": 12, "folds": 3, "components": 2, "bestScoreBelow": 1e-10, "tolerance": 1e-10,
+        },
+        "propagation": {
+            "source": m.pin("propagateSpectralUncertaintyTilesPerRowMetadata", "wn = linspace(900, 1700, 60);", "c = linspace(1, 10, 20).';", "X = c * exp(-((wn - 1300)/45).^2) + 0.01*sin((1:20).' * (1:60));",
+                            "factor = 1 + 0.1*(1:20).';", 'patworks.adaptation.MetadataFunctionTransformer(Func="scaleByFactor", ...', "patworks.regression.PLS(NumComponents=2)});", "rows = 1:5;",
+                            "Axis=wn, NoiseSD=1e-9, NumSimulations=40, Seed=3, ...", "testCase.verifyEqual(rep.NominalPrediction, nominal, AbsTol=1e-10);", "testCase.verifyEqual(rep.MonteCarloMean, nominal, AbsTol=1e-6);",
+                            "X(rows, :), NoiseSD=0.01, NumSimulations=20, ...", "Metadata=struct('other', 1)), 'patworks:adaptation:MissingMetadata');"),
+            "rows": 20, "cols": 60, "predicted": 5, "options": {"noiseSD": 1e-9, "numSimulations": 40, "seed": 3}, "nominal": 1e-10, "mean": 1e-6, "missing": "patworks:adaptation:MissingMetadata",
+        },
+    }
+
+
 def main() -> None:
     root = pathlib.Path(sys.argv[1])
     commit = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
@@ -116,6 +164,7 @@ def main() -> None:
         "patworksCommit": commit,
         "note": "Transcribed from the MATLAB tests named in each case's source.",
         "lss": lss_cases(root),
+        "metadata": metadata_cases(root),
     }
     target = pathlib.Path(__file__).resolve().parents[1] / "crates/patworks-core/tests/fixtures/columns_patworks.json"
     target.write_text(json.dumps(out, indent=1) + "\n")

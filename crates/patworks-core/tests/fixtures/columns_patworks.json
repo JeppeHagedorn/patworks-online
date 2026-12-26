@@ -294,5 +294,306 @@
     }
    ]
   }
+ },
+ "metadata": {
+  "helpers": {
+   "source": {
+    "values": {
+     "file": "tests/AdaptationTest.m",
+     "lines": [
+      17,
+      19,
+      21,
+      23
+     ]
+    },
+    "test": {
+     "file": "tests/AdaptationTest.m",
+     "test": "predefinedMetadataFunctionsUseRawFieldNames",
+     "lines": [
+      304,
+      306
+     ],
+     "matlab": [
+      "actual = template.fitTransform([1 2 3; 4 5 6], Metadata=metadata);",
+      "testCase.verifyEqual(actual, helperCase.expected, AbsTol=1e-12);"
+     ]
+    }
+   },
+   "X": [
+    [
+     1,
+     2,
+     3
+    ],
+    [
+     4,
+     5,
+     6
+    ]
+   ],
+   "tolerance": 1e-12,
+   "cases": [
+    {
+     "func": "subtractReference",
+     "key": "reference",
+     "values": [
+      0.5,
+      1
+     ],
+     "expected": [
+      [
+       0.5,
+       1.5,
+       2.5
+      ],
+      [
+       3,
+       4,
+       5
+      ]
+     ]
+    },
+    {
+     "func": "scaleByFactor",
+     "key": "factor",
+     "values": [
+      2,
+      3
+     ],
+     "expected": [
+      [
+       2,
+       4,
+       6
+      ],
+      [
+       12,
+       15,
+       18
+      ]
+     ]
+    },
+    {
+     "func": "addOffset",
+     "key": "offset",
+     "values": [
+      2,
+      2
+     ],
+     "expected": [
+      [
+       3,
+       4,
+       5
+      ],
+      [
+       6,
+       7,
+       8
+      ]
+     ]
+    }
+   ]
+  },
+  "declaredOnly": {
+   "source": {
+    "file": "tests/AdaptationTest.m",
+    "test": "customFunctionReceivesOnlyDeclaredMetadata",
+    "lines": [
+     320,
+     323,
+     325
+    ],
+    "matlab": [
+     "Func=@(X, m) X + m.offset + 100*isfield(m, 'ignored'), MetadataFields=\"offset\");",
+     "Metadata=struct('offset', 2, 'ignored', 7));",
+     "testCase.verifyEqual(actual, [3 4], AbsTol=1e-12);"
+    ]
+   },
+   "X": [
+    [
+     1,
+     2
+    ]
+   ],
+   "offset": [
+    2
+   ],
+   "ignored": [
+    7
+   ],
+   "expected": [
+    [
+     3,
+     4
+    ]
+   ],
+   "tolerance": 1e-12
+  },
+  "refusals": {
+   "source": [
+    {
+     "file": "tests/AdaptationTest.m",
+     "test": "missingRequestedMetadataFailsDuringTransformation",
+     "lines": [
+      343,
+      344
+     ],
+     "matlab": [
+      "Metadata=struct('Offset', 3)), ...",
+      "'patworks:adaptation:MissingMetadata');"
+     ]
+    },
+    {
+     "file": "tests/AdaptationTest.m",
+     "test": "callableMetadataDeclarationIsCheckedDuringFitting",
+     "lines": [
+      349,
+      352
+     ],
+     "matlab": [
+      "Func=\"subtractReference\", MetadataFields=\"offset\");",
+      "'patworks:adaptation:FunctionSignature');"
+     ]
+    },
+    {
+     "file": "tests/AdaptationTest.m",
+     "test": "duplicateMetadataNamesAreRejected",
+     "lines": [
+      357,
+      360
+     ],
+     "matlab": [
+      "MetadataFields=[\"offset\" \"offset\"]);",
+      "'patworks:adaptation:MetadataNames');"
+     ]
+    },
+    {
+     "file": "tests/AdaptationTest.m",
+     "test": "reservedMetadataNamesAreRejected",
+     "lines": [
+      365,
+      368
+     ],
+     "matlab": [
+      "Func=@(X, m) X, MetadataFields=\"X\");",
+      "'patworks:adaptation:MetadataNames');"
+     ]
+    },
+    {
+     "file": "tests/AdaptationTest.m",
+     "test": "referenceDivisionRejectsZeroValues",
+     "lines": [
+      429,
+      430
+     ],
+     "matlab": [
+      "patworks.adaptation.divideByReference([1 2], [1 0]), ...",
+      "'patworks:adaptation:ZeroReference');"
+     ]
+    }
+   ],
+   "missing": "patworks:adaptation:MissingMetadata",
+   "signature": "patworks:adaptation:FunctionSignature",
+   "names": "patworks:adaptation:MetadataNames",
+   "zero": "patworks:adaptation:ZeroReference"
+  },
+  "search": {
+   "source": [
+    {
+     "file": "tests/PipelineSearchTest.m",
+     "test": "searchSlicesRowMetadataAndKeepsStaticReferencesUnchanged",
+     "lines": [
+      188,
+      189,
+      195,
+      198
+     ],
+     "matlab": [
+      "factors = 1+(1:12).'/10;",
+      "X = base.*factors;",
+      "testCase.verifyLessThan(result.BestScore,1e-10);",
+      "y,AbsTol=1e-10);"
+     ]
+    },
+    {
+     "file": "tests/PipelineSearchTest.m",
+     "test": "regressionData",
+     "lines": [
+      235,
+      236,
+      237,
+      238
+     ],
+     "matlab": [
+      "x = (-5.5:5.5).';",
+      "X = [x sin((1:12).')];",
+      "y = 2*X(:,1)+4*X(:,2)+3;",
+      "folds = repmat((1:3).',4,1);"
+     ]
+    },
+    {
+     "file": "tests/PipelineSearchTest.m",
+     "test": "correctMetadata",
+     "lines": [
+      283
+     ],
+     "matlab": [
+      "corrected = X./metadata.factor;"
+     ]
+    }
+   ],
+   "rows": 12,
+   "folds": 3,
+   "components": 2,
+   "bestScoreBelow": 1e-10,
+   "tolerance": 1e-10
+  },
+  "propagation": {
+   "source": {
+    "file": "tests/MonteCarloSuiteTest.m",
+    "test": "propagateSpectralUncertaintyTilesPerRowMetadata",
+    "lines": [
+     129,
+     130,
+     131,
+     132,
+     134,
+     136,
+     138,
+     140,
+     143,
+     144,
+     148,
+     149
+    ],
+    "matlab": [
+     "wn = linspace(900, 1700, 60);",
+     "c = linspace(1, 10, 20).';",
+     "X = c * exp(-((wn - 1300)/45).^2) + 0.01*sin((1:20).' * (1:60));",
+     "factor = 1 + 0.1*(1:20).';",
+     "patworks.adaptation.MetadataFunctionTransformer(Func=\"scaleByFactor\", ...",
+     "patworks.regression.PLS(NumComponents=2)});",
+     "rows = 1:5;",
+     "Axis=wn, NoiseSD=1e-9, NumSimulations=40, Seed=3, ...",
+     "testCase.verifyEqual(rep.NominalPrediction, nominal, AbsTol=1e-10);",
+     "testCase.verifyEqual(rep.MonteCarloMean, nominal, AbsTol=1e-6);",
+     "X(rows, :), NoiseSD=0.01, NumSimulations=20, ...",
+     "Metadata=struct('other', 1)), 'patworks:adaptation:MissingMetadata');"
+    ]
+   },
+   "rows": 20,
+   "cols": 60,
+   "predicted": 5,
+   "options": {
+    "noiseSD": 1e-09,
+    "numSimulations": 40,
+    "seed": 3
+   },
+   "nominal": 1e-10,
+   "mean": 1e-06,
+   "missing": "patworks:adaptation:MissingMetadata"
+  }
  }
 }

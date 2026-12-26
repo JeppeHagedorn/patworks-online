@@ -3482,9 +3482,9 @@ function notAStep(item, last = false) {
   const name = typeof op === "string" && op !== kind ? `${op} (${kind})` : kind;
   const model = item instanceof EnsembleTemplate || item instanceof FittedEnsemble || item instanceof ConformalTemplate || item instanceof FittedConformal || Array.isArray(item.steps) || Array.isArray(item.members);
   const transfer = item instanceof TransferTemplate || item instanceof FittedTransfer || item instanceof RegistrationTemplate || item instanceof PiecewiseRegistrationTemplate || item instanceof FittedRegistration;
-  const asStep = item instanceof LssTemplate || item instanceof FittedLss ? "loadingSpaceStandardizationStep()" : null;
+  const asStep = item instanceof LssTemplate || item instanceof FittedLss ? "loadingSpaceStandardizationStep()" : item instanceof MetadataFunctionTemplate || item instanceof FittedMetadataFunction ? "metadataFunctionStep()" : null;
   const advice = asStep
-    ? `it is fitted and applied on its own. As a step, which every fold fits again, it is ${asStep}.`
+    ? `it is fitted and applied on its own. As a step of a pipeline it is ${asStep}.`
     : model
     ? `it is a model of its own, built from whole pipelines, and cannot be a step of one; give it the pipelines it combines${last ? " (it is fitted on its own)" : ""}.`
     : transfer
@@ -5128,6 +5128,10 @@ export function recipe(options) {
   if (![Pipeline, ClassifierPipeline, MixturePipeline, NeighborRegressionPipeline, RegressorPipeline].some((kind) => template instanceof kind)) {
     throw new PatworksError("INVALID_OPTION", `template of recipe() must be a pipeline template (pw.pipeline(...), not fitted); got ${template instanceof Object ? template.constructor?.name ?? "an object" : shown(template)}.`);
   }
+  template.steps.forEach((s, k) => {
+    const [key, value] = Object.entries(s).find(([, v]) => typeof v === "function") ?? [];
+    if (key) throw new PatworksError("INVALID_OPTION", `Step ${k + 1} (${s.op}) of the template has a function${value.name && value.name !== key ? `, ${value.name},` : ""} as its ${key}, and a recipe is text: whoever opens it would not have it. Name a helper (${Object.keys(METADATA_HELPERS).join(", ")}) where one does the same, or keep the script.`, { option: `steps[${k}].${key}` });
+  });
   const classifier = template instanceof ClassifierPipeline;
   const model = template.steps[template.steps.length - 1].op;
   const scoring = classifier ? classScoring(validation.scoring ?? (model === "plsda" ? "balancedAccuracy" : "accuracy")) : null;
@@ -6474,6 +6478,8 @@ const ADAPTATION_CODES = {
   "patworks:adaptation:FunctionSignature": "INVALID_OPTION",
   "patworks:adaptation:MetadataNames": "INVALID_OPTION",
   "patworks:adaptation:MissingMetadata": "NO_METADATA",
+  "patworks:adaptation:InvalidMetadataValue": "INVALID_OPTION",
+  "patworks:adaptation:ZeroReference": "INVALID_OPTION",
   "patworks:adaptation:OutputContract": "OUTPUT_CONTRACT",
   "patworks:monitoring:VariogramLength": "TOO_FEW_ROWS",
   "patworks:monitoring:VariogramMaxLag": "INVALID_OPTION",
@@ -7118,14 +7124,11 @@ function metadataNameList(value) {
 /** PATworks' resolveFunction: the call convention, checked without calling the function. */
 function resolveMetadataFunction(func, names) {
   let helper = null;
-  if (typeof func === "string") {
-    const short = func.replace(/^patworks\.adaptation\./, "");
-    if (!Object.hasOwn(METADATA_HELPERS, short)) throw adaptationFail("patworks:adaptation:InvalidFunction", `func must be a JavaScript function or a helper name (${Object.keys(METADATA_HELPERS).join(", ")}); got ${shown(func)}.`);
-    helper = short;
-  } else if (typeof func === "function") {
+  if (typeof func === "function") {
     helper = Object.keys(METADATA_HELPERS).find((name) => helperFunction(name) === func) ?? null;
   } else {
-    throw adaptationFail("patworks:adaptation:InvalidFunction", "func must be a JavaScript function (matrix, metadata) => matrix, or a helper name.");
+    helper = typeof func === "string" ? func.replace(/^patworks\.adaptation\./, "") : "";
+    if (!Object.hasOwn(METADATA_HELPERS, helper)) throw adaptationFail("patworks:adaptation:InvalidFunction", `func must be a JavaScript function (matrix, metadata) => matrix or a helper name (${Object.keys(METADATA_HELPERS).join(", ")}); got ${shown(func)}.`);
   }
   if (helper) {
     const key = METADATA_HELPERS[helper];
@@ -21255,12 +21258,14 @@ const imputePart = familyPart("The imputer of gaps from a PCA", () => import("./
 export const pcaImputerStep = later(imputePart, "pcaImputerStep()", "PCAImputer", { numComponents: [2, whole(1)], maxIterations: [500, whole(1)], tolerance: [1e-8, number({ positive: true })] });
 
 // (The steps that read columns about the samples. What contract.js says of a step brings the extras module that LSS needs.)
-const columnsPart = laterPart("The steps that read columns about the samples", () => Promise.all([import("./column-steps.js"), familiesPart.get()]).then(([file]) => file), () => ({ PatworksError, adaptationCall, adaptationFail, columnNumbers, columnSamples, nuisanceValues, sameAxis, sampleCodes, someOf, xengine }));
+const columnsPart = laterPart("The steps that read columns about the samples", () => Promise.all([import("./column-steps.js"), familiesPart.get()]).then(([file]) => file), () => ({ Dataset, PatworksError, adaptationCall, adaptationFail, advised, columnNumbers, columnSamples, findColumn, metadataColumns, metadataOutput, nuisanceValues, resolveMetadataFunction, sameAxis, sampleCodes, someOf, xengine }));
 
 const columnName = (f, name, value) => {
   if (typeof value !== "string" || !value.trim()) throw new PatworksError("INVALID_OPTION", `${name} of ${f} must be the name of a column about the samples; got ${shown(value)}.`);
 };
 
+/** An error with `advice` at the end of its text, before PATworks' id. */
+const advised = (error, advice) => new PatworksError(error.code, error.message.replace(/(?= \(patworks:[\w:]+\)$)/, ` ${advice}`), error.details);
 /** `read()` of a column, its refusals as adaptation's: `ids` are PATworks' for no such column and for entries it does not take; `what` begins the message. */
 function adaptationColumn(what, ids, read) {
   try {
@@ -21332,6 +21337,43 @@ export const loadingSpaceStandardizationStep = later(columnsPart, "loadingSpaceS
   numComponents: [2, whole(1)], polynomialOrder: [2, whole(1)], referenceTemperature: [null, (f, name, value) => (value === null ? null : finiteNumber(f, name, value))], temperatureField: ["Temperature", columnName], extrapolation: ["error", choice("error", "warn", "allow")], levelTolerance: [0, number({ nonNegative: true })],
   sampleIDField: ["SampleID", columnName], xExternal: [null], externalSampleIDs: [null], externalTemperature: [null],
 }, designedSet);
+
+/** Which column gives each of the values that the function of metadataFunctionStep() reads: { value: column } of `metadataFields` as it was written. */
+const metadataColumns = (fields) => (Array.isArray(fields) ? Object.fromEntries(fields.map((name) => [name, name])) : { ...fields });
+
+function metadataStep(o) {
+  const f = "metadataFunctionStep()";
+  const { metadataFields: fields } = o;
+  const mapped = isPlainObject(fields);
+  if (mapped) for (const [name, column] of Object.entries(fields)) columnName(f, `metadataFields.${name}`, column);
+  try {
+    const names = metadataNameList(mapped ? Object.keys(fields) : fields);
+    const { name: helper } = resolveMetadataFunction(o.func, names);
+    return { ...o, func: helper ?? o.func, metadataFields: mapped ? fields : names };
+  } catch (error) {
+    if (mapped || !fields?.length || !/:(MetadataNames|FunctionSignature)$/.test(error.details?.id)) throw error;
+    throw advised(error, 'A column of another name is given with the one that the function reads: metadataFields: { factor: "Dilution factor" }.');
+  }
+}
+
+/**
+ * metadataFunction() as a step (patworks.adaptation.
+ * MetadataFunctionTransformer in a Pipeline): a correction by what is known of
+ * every sample, from columns about the samples of the rows at hand, in every
+ * fold and in predict(). `func`: "scaleByFactor", "addOffset",
+ * "subtractReference" or "divideByReference", which take one number for each
+ * spectrum, or your own (spectra, values) => spectra: it gets a dataset with
+ * the spectra alone and { name: list with one entry per row }, and returns the
+ * dataset with other values, { X, rows, cols } or a list of rows, each made
+ * from its own row. `metadataFields`: the columns, by name, or { factor:
+ * "Dilution factor" } where the function calls one otherwise; a helper wants
+ * "factor", "offset" or "reference". A column that new rows lack is not passed
+ * on, but refused for a helper. `preserveFeatures: false` lets your function
+ * give another number of values per spectrum, as computed features.
+ * `validate` stands for PATworks' option: a pipeline checks its spectra either
+ * way. A recipe holds a helper, not a function of your own.
+ */
+export const metadataFunctionStep = later(columnsPart, "metadataFunctionStep()", "MetadataFunctionTransformer", { func: [null], metadataFields: [[]], validate: [true, yesNo], preserveFeatures: [true, yesNo] }, metadataStep);
 
 // ---- svm
 

@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // The steps that read columns about the samples (web/column-steps.js) through
 // the public API: pw.loadingSpaceStandardizationStep(), a correction by every
-// spectrum's own temperature.
+// spectrum's own temperature, and pw.metadataFunctionStep(), one by a function
+// of the user's and what is known of each sample.
 //
 //   node tools/check_columns.mjs
 //
@@ -245,11 +246,173 @@ console.log("\nLoadingSpaceStandardization: what is refused, and what is said\n"
   check("its options are read back", Object.entries(chosen).every(([key, value]) => lss(chosen)[key] === value));
   const fitted = await fit({ xExternal: design });
   await refuses("exportModel", () => pw.exportModel(fitted), "UNSUPPORTED_EXPORT", "LoadingSpaceStandardization", "temperature");
-  await refuses("the function's own object as a step", () => pw.pipeline(pw.loadingSpaceStandardization({ numComponents: 3 }), pls), "UNSUPPORTED_PIPELINE", "which every fold fits again, it is loadingSpaceStandardizationStep()");
+  await refuses("the function's own object as a step", () => pw.pipeline(pw.loadingSpaceStandardization({ numComponents: 3 }), pls), "UNSUPPORTED_PIPELINE", "As a step of a pipeline it is loadingSpaceStandardizationStep()");
   const inside = [["bootstrapPLS", () => pw.bootstrapPLS(pw.pipeline(lss({ numComponents: 3, xExternal: design }), pls), calibration, { numBootstraps: 50 })], ["columnTransformer()", () => pw.pipeline(pw.columnTransformer([["a", lss({ numComponents: 3, xExternal: design }), "all"]]), pls).fit(calibration)]];
   for (const [name, run] of inside) {
     const said = await refusal(run);
     check(`${name} takes no step of a later family`, /^(UNSUPPORTED_PIPELINE|INVALID_OPTION|INVALID_STEP)/.test(said) && said.includes("LoadingSpaceStandardization"), said);
+  }
+}
+
+// ================================================== a function of one's own
+
+const own = (options) => pw.metadataFunctionStep(options);
+/** `data` with other spectra: what the functions here return. */
+const withX = (data, value) => ({ rows: data.rows, cols: data.cols, X: data.X.map((v, k) => value(v, Math.floor(k / data.cols), k % data.cols)) });
+
+console.log("\nMetadataFunctionTransformer: what PATworks' tests state\n");
+const M = upstream.metadata;
+{
+  const small = (X, columns) => new pw.Dataset({ name: "small", axis: Float64Array.from(X[0], (_, j) => j + 1), axisName: "channel", axisUnit: "", responseName: "", responseUnit: "", X: Float64Array.from(X.flat()), y: new Float64Array(X.length).fill(NaN), ids: X.map((_, i) => `r${i + 1}`), roles: X.map(() => "calibration"), sourceRows: X.map((_, i) => i), samples: Object.entries(columns).map(([name, values]) => ({ name, values })) });
+  const given = async (options, data) => (await pw.fitSteps([own(options)], data)).transformed.X;
+  for (const { func, key, values, expected } of M.helpers.cases) within(`predefinedMetadataFunctionsUseRawFieldNames: ${func}`, apart(await given({ func, metadataFields: key }, small(M.helpers.X, { [key]: values })), expected.flat()), M.helpers.tolerance);
+  within("... of a column that is called otherwise", apart(await given({ func: "scaleByFactor", metadataFields: { factor: "Dilution factor" } }, small(M.helpers.X, { "Dilution factor": [2, 3] })), M.helpers.cases[1].expected.flat()), M.helpers.tolerance);
+  check("metadataFunctionAcceptsQualifiedBuiltinHandle: the helper's name, PATworks' name of it and the function are one", new Set(["addOffset", "patworks.adaptation.addOffset", pw.addOffset].map((func) => JSON.stringify(own({ func, metadataFields: "offset" })))).size === 1);
+  const { X, offset, ignored, expected, tolerance } = M.declaredOnly;
+  within("customFunctionReceivesOnlyDeclaredMetadata", apart(await given({ func: (x, m) => withX(x, (v, i) => v + m.offset[i] + 100 * ("ignored" in m)), metadataFields: "offset" }, small(X, { offset, ignored })), expected.flat()), tolerance);
+  let calls = 0;
+  const counting = own({ func: (x) => (calls++, x) });
+  check("fittingDoesNotExecuteCustomFunction: nor does making the step", calls === 0);
+  const fitted = await pw.fitSteps([counting], small(M.helpers.X, {}));
+  check("... a fit with its transform calls it once, as fitTransform", calls === 1);
+  await fitted.transform(small(M.helpers.X, {}));
+  check("... and a transform once", calls === 2);
+  const { missing, signature, names, zero } = M.refusals;
+  await refuses("missingRequestedMetadataFailsDuringTransformation", () => given({ func: "addOffset", metadataFields: "offset" }, small(X, { Offset: [3] })), `NO_METADATA ${missing}`, '"offset"', "Offset");
+  await refuses("callableMetadataDeclarationIsCheckedDuringFitting", () => own({ func: "subtractReference", metadataFields: "offset" }), `INVALID_OPTION ${signature}`, "reference", '{ factor: "Dilution factor" }');
+  await refuses("duplicateMetadataNamesAreRejected", () => own({ func: "addOffset", metadataFields: ["offset", "offset"] }), `INVALID_OPTION ${names}`);
+  await refuses("reservedMetadataNamesAreRejected", () => own({ func: (x, m) => x, metadataFields: "X" }), `INVALID_OPTION ${names}`);
+  await refuses("referenceDivisionRejectsZeroValues, and the row is named", () => given({ func: "divideByReference", metadataFields: "reference" }, small(M.helpers.X, { reference: [1, 0] })), `INVALID_OPTION ${zero}`, "r2");
+}
+{
+  // searchSlicesRowMetadataAndKeepsStaticReferencesUnchanged (its static reference is a constant of the function here)
+  const { rows, folds, components, bestScoreBelow, tolerance } = M.search;
+  const base = list(rows, (i) => [i - 5.5, Math.sin(i + 1)]);
+  const factor = list(rows, (i) => 1 + (i + 1) / 10);
+  const y = base.map(([a, b]) => 2 * a + 4 * b + 3);
+  const data = new pw.Dataset({ name: "search", axis: Float64Array.of(1, 2), axisName: "channel", axisUnit: "", responseName: "y", responseUnit: "", X: Float64Array.from(base.flatMap((row, i) => row.map((v) => v * factor[i]))), y: Float64Array.from(y), ids: list(rows, (i) => `s${i + 1}`), roles: Array(rows).fill("calibration"), sourceRows: list(rows, (i) => i), samples: [{ name: "factor", values: factor }] });
+  const correct = (x, m) => {
+    if (m.factor.length !== x.rows) throw new Error("the factors must be those of the rows at hand");
+    return withX(x, (v, i) => v / m.factor[i]);
+  };
+  const result = await pw.gridSearch(({ k }) => pw.pipeline(own({ func: correct, metadataFields: "factor" }), pw.pls({ components: k, scale: false })), { k: [components] }, data, { foldIds: list(rows, (i) => i % folds) });
+  within("searchSlicesRowMetadata…: the best score", result.bestScore, bestScoreBelow);
+  within("... and the best estimator's predictions", apart((await result.bestEstimator.predict(data)).values, y), tolerance);
+}
+{
+  // propagateSpectralUncertaintyTilesPerRowMetadata
+  const { rows, cols, predicted, options, nominal, mean, missing } = M.propagation;
+  const wn = Float64Array.from({ length: cols }, (_, j) => 900 + (800 * j) / (cols - 1));
+  const c = list(rows, (i) => 1 + (9 * i) / (rows - 1));
+  const factor = list(rows, (i) => 1 + 0.1 * (i + 1));
+  const X = Float64Array.from(c.flatMap((v, i) => Array.from(wn, (w, j) => v * Math.exp(-(((w - 1300) / 45) ** 2)) + 0.01 * Math.sin((i + 1) * (j + 1)))));
+  const data = new pw.Dataset({ name: "propagation", axis: wn, axisName: "wavenumber", axisUnit: "cm-1", responseName: "c", responseUnit: "", X, y: Float64Array.from(c), ids: list(rows, (i) => `s${i + 1}`), roles: Array(rows).fill("calibration"), sourceRows: list(rows, (i) => i), samples: [{ name: "factor", values: factor }] });
+  const fitted = await pw.pipeline(own({ func: "scaleByFactor", metadataFields: "factor" }), pw.pls({ components: 2 })).fit(data);
+  const few = data.take(list(predicted, (i) => i));
+  const [report, alone] = [await pw.propagateSpectralUncertainty(fitted, few, options), (await fitted.predict(few)).values];
+  within("propagateSpectralUncertaintyTilesPerRowMetadata: the prediction", apart(report.nominalPrediction, alone), nominal);
+  within("... and the mean of the copies, each with the factor of its spectrum", apart(report.monteCarloMean, alone), mean);
+  await refuses("... without the factors", () => pw.propagateSpectralUncertainty(fitted, few.withoutSamples(), { noiseSD: 0.01, numSimulations: 20 }), `NO_METADATA ${missing}`);
+}
+
+console.log("\nMetadataFunctionTransformer against NumPy: a path length and one of two cells per row\n");
+const about = (n) => ({ path: list(n, (i) => 0.8 + 0.05 * ((i * 7) % 9)), "Cell no.": list(n, (i) => ["A", "B"][Math.floor(i / 2) % 2]) });
+const blanks = { A: W.map((w) => 0.05 + 0.1 * w), B: W.map((w) => 0.2 - 0.15 * w * w) };
+const raw = (S, prefix) => {
+  const columns = about(S.length);
+  const pure = spectra(S, S.map(() => 40), reference.metadata.disturbed);
+  return datasetOf(S, pure.map((v, k) => v * columns.path[Math.floor(k / 60)] + blanks[columns["Cell no."][Math.floor(k / 60)]][k % 60]), columns, prefix);
+};
+const [calibration, fresh] = [raw(scores(24, 0), "s"), raw(scores(12, 0.4), "n")];
+const foldIds = list(24, (i) => i % 4);
+const fields = { path: "path", cell: "Cell no." };
+const correctCell = (x, { path, cell }) => withX(x, (v, i, j) => (v - blanks[cell[i]][j]) / path[i]);
+const bandRatios = (x, m) => {
+  const { X } = correctCell(x, m);
+  const mean = (i, from, to) => X.slice(i * x.cols + from, i * x.cols + to).reduce((a, b) => a + b) / (to - from);
+  return list(x.rows, (i) => [[5, 15], [25, 35], [44, 54]].map(([from, to]) => mean(i, from, to) / mean(i, 35, 44)));
+};
+const steps = { corrected: own({ func: correctCell, metadataFields: fields }), bands: own({ func: bandRatios, metadataFields: fields, preserveFeatures: false }) };
+for (const { name, plsComponents, crossValidated, predicted } of reference.metadata.cases) {
+  const template = pw.pipeline(steps[name], pw.pls({ components: plsComponents, scale: false }));
+  within(`${name}: predictions of every fold`, apart((await pw.crossValidate(template, calibration, { foldIds })).predictions.values, crossValidated), 1e-9);
+  within("... and of new rows, by their own columns", apart((await (await template.fit(calibration)).predict(fresh)).values, predicted), 1e-9);
+}
+
+await step("MetadataFunctionTransformer", own, {
+  data: calibration,
+  settings: [{ func: "scaleByFactor", metadataFields: { factor: "path" } }, { func: "divideByReference", metadataFields: { reference: "path" }, validate: false }],
+  before: pw.pls({ components: 2 }),
+});
+
+console.log("\nMetadataFunctionTransformer: every route calls the function with the columns of the rows it has\n");
+{
+  const classed = (data) => new pw.Dataset({ ...data, classes: data.ids.map((_, i) => (scores(24, 0)[i % 24][0] > 0.6 ? "high" : "low")), className: "level" });
+  const chain = await pw.fitSteps([steps.corrected], calibration);
+  const [before, after] = [classed(await chain.transform(calibration)), await chain.transform(fresh)];
+  const labelled = classed(calibration);
+  const said = (p) => Array.from(p.labels ?? p.values);
+  for (const [name, model] of Object.entries({ "pls()": pw.pls({ components: 2 }), "knnRegression()": pw.knnRegression({ neighbors: 3 }), "lssvm()": pw.lssvm(), "plsda()": pw.plsda({ components: 2 }), "knn()": pw.knn({ neighbors: 3 }), "simca()": pw.simca({ components: 1 }) })) {
+    const [template, alone] = [pw.pipeline(steps.corrected, model), pw.pipeline(model)];
+    const [a, b] = [await template.fit(labelled), await alone.fit(before)];
+    check(`${name}: cross-validation and prediction as of spectra corrected beforehand`, same(said((await pw.crossValidate(template, labelled, { foldIds })).predictions), said((await pw.crossValidate(alone, before, { foldIds })).predictions)) && same(said(await a.predict(fresh)), said(await b.predict(after))));
+  }
+  const [template, alone] = [steps.corrected, null].map((s) => pw.pipeline(...(s ? [s] : []), pw.pls({ components: 2 })));
+  const [i, j] = [await (await pw.splitConformal(template, { coverage: 0.8 }).fit(calibration)).predict(fresh), await (await pw.splitConformal(alone, { coverage: 0.8 }).fit(before)).predict(after)];
+  check("splitConformal", same(Array.from(i.lower), Array.from(j.lower)));
+  const [e, g2] = [await pw.predictionEnsemble([template, pw.pipeline(steps.corrected, pw.pcr({ components: 3 }))]).fit(calibration), await pw.predictionEnsemble([alone, pw.pipeline(pw.pcr({ components: 3 }))]).fit(before)];
+  check("predictionEnsemble", same(said(await e.predict(fresh)), said(await g2.predict(after))));
+  const [path, flat] = [await pw.plsPathSearch([[steps.corrected]], [1, 2, 3], calibration, { foldIds }), await pw.plsPathSearch([[]], [1, 2, 3], before, { foldIds })];
+  check("plsPathSearch", same(path.results.map((r) => r.score), flat.results.map((r) => r.score)));
+  const [a, b] = [await pw.permutationTest(template, calibration, { numPermutations: 5, cv: { foldIds } }), await pw.permutationTest(alone, before, { numPermutations: 5, cv: { foldIds } })];
+  check("permutationTest", a.pValue === b.pValue && same(Array.from(a.permutedScores ?? [a.pValue]), Array.from(b.permutedScores ?? [b.pValue])));
+  const nested = await pw.nestedValidate((train, inner) => pw.gridSearch(({ k }) => pw.pipeline(steps.corrected, pw.pls({ components: k })), { k: [1, 2] }, train, inner), calibration, { method: "venetian", folds: 3 });
+  const plain = await pw.nestedValidate((train, inner) => pw.gridSearch(({ k }) => pw.pipeline(pw.pls({ components: k })), { k: [1, 2] }, train, inner), before, { method: "venetian", folds: 3 });
+  check("nestedValidate", same(said(nested.predictions), said(plain.predictions)));
+  const fitted = await template.fit(calibration);
+  check("what it was fitted with is in stepDetails, and the function in describe()", fitted.stepDetails[0].func === "correctCell" && fitted.stepDetails[0].metadataFields.cell === "Cell no." && template.describe()[0].func === correctCell, JSON.stringify(fitted.stepDetails));
+  const bands = await pw.fitSteps([steps.bands], calibration);
+  check("computed features are named, and stand at no wavelength", bands.features.length === 3 && bands.transformed.cols === 3 && bands.transformed.axisName === "feature", JSON.stringify(bands.features));
+}
+
+console.log("\nMetadataFunctionTransformer: what is refused, and what is said\n");
+{
+  const pls = pw.pls({ components: 2 });
+  const id = (name) => `patworks:adaptation:${name}`;
+  const fit = (options, data = calibration) => pw.pipeline(own(options), pls).fit(data);
+  await refuses("no function", () => own(), `INVALID_OPTION ${id("InvalidFunction")}`, "scaleByFactor");
+  await refuses("a helper that does not exist", () => own({ func: "multiply" }), `INVALID_OPTION ${id("InvalidFunction")}`, "multiply");
+  await refuses("a function of three parameters", () => own({ func: (a, b, c) => a }), `INVALID_OPTION ${id("FunctionSignature")}`);
+  await refuses("a column name that is no name for a value", () => own({ func: correctCell, metadataFields: ["path", "Cell no."] }), `INVALID_OPTION ${id("MetadataNames")}`, '{ factor: "Dilution factor" }');
+  await refuses("a mapping to no column", () => own({ func: correctCell, metadataFields: { path: "" } }), "INVALID_OPTION", "metadataFields.path");
+  for (const wrong of [{ validate: 1 }, { preserveFeatures: "yes" }]) await refuses(JSON.stringify(wrong), () => own({ func: (x) => x, ...wrong }), "INVALID_OPTION", Object.keys(wrong)[0]);
+  const none = calibration.withoutSamples();
+  await refuses("a function that fails for want of a column: said, and which", () => fit({ func: correctCell, metadataFields: fields }, none), "FUNCTION_FAILED", "The function correctCell", 'not given "path" and "Cell no."');
+  await refuses("... in the prediction of new rows", async () => (await fit({ func: correctCell, metadataFields: fields })).predict(fresh.withoutSamples("path")), "FUNCTION_FAILED", 'not given "path"');
+  await refuses("a gap in a helper's column, by its row", () => fit({ func: "scaleByFactor", metadataFields: { factor: "path" } }, changed(calibration, "path", about(24).path.map((v, i) => (i === 6 ? NaN : v)))), `INVALID_OPTION ${id("InvalidMetadataValue")}`, "s7");
+  await refuses("text for a helper", () => fit({ func: "scaleByFactor", metadataFields: { factor: "Cell no." } }), `INVALID_OPTION ${id("InvalidMetadataValue")}`, "holds text");
+  const gap = changed(fresh, "path", about(12).path.map((v, i) => (i === 2 ? NaN : v)));
+  const fitted = await fit({ func: correctCell, metadataFields: fields });
+  await refuses("a gap in a column that makes the result one, by its row", () => fitted.predict(gap), `OUTPUT_CONTRACT ${id("OutputContract")}`, "n3");
+  const rest = await fitted.predict(gap, { onError: "row" });
+  check('... and with { onError: "row" } the others are predicted', rest.failed.length === 1 && rest.failed[0].id === "n3" && rest.values.filter(Number.isFinite).length === 11, JSON.stringify(rest.failed));
+  await refuses("fewer values than wavelengths", () => fit({ func: (x) => list(x.rows, (i) => [i, 1]) }), `OUTPUT_CONTRACT ${id("OutputContract")}`, "2 values for spectra of 60", "preserveFeatures: false");
+  await refuses("fewer rows", () => fit({ func: (x) => [Array(60).fill(1)] }), `OUTPUT_CONTRACT ${id("OutputContract")}`, "1 rows for 24");
+  await refuses("another number of values than in the fit", async () => (await fit({ func: (x) => list(x.rows, () => Array(x.rows).fill(0).map((_, j) => Math.sin(j * 3 + x.X[0]))), preserveFeatures: false })).predict(fresh), `OUTPUT_CONTRACT ${id("OutputContract")}`, "24 in the fit");
+  await refuses("no spectra", () => fit({ func: () => "done" }), `OUTPUT_CONTRACT ${id("OutputContract")}`, "must return spectra");
+  await refuses("a promise", () => fit({ func: async (x) => x }), `OUTPUT_CONTRACT ${id("OutputContract")}`, "without async");
+  let seen;
+  await fit({ func: (x, m) => ((seen = [x.groups, x.samples, x.classes, x.y.every(Number.isNaN), Object.keys(m)]), (x.X[0] = 7), x), metadataFields: "path" }, calibration.withGroups("Cell no."));
+  check("the function gets the spectra and what it asked for, nothing else of the rows", JSON.stringify(seen) === '[null,null,null,true,["path"]]', JSON.stringify(seen));
+  await refuses("exportModel", () => pw.exportModel(fitted), "UNSUPPORTED_EXPORT", "MetadataFunctionTransformer", "columns about the samples");
+  const study = { study: calibration, window: [AXIS[0], AXIS[59]] };
+  await refuses("a recipe with a function of one's own, which text cannot hold", () => pw.recipe({ ...study, template: pw.pipeline(pw.snv(), steps.corrected, pls) }), "INVALID_OPTION", "Step 2 (MetadataFunctionTransformer)", "correctCell", "scaleByFactor");
+  const file = JSON.stringify(pw.recipe({ ...study, template: pw.pipeline(own({ func: "scaleByFactor", metadataFields: { factor: "path" } }), pls) }));
+  await refuses("... and a file that lost it", () => pw.openRecipe(file.replace('"func":"scaleByFactor",', "")), "RECIPE", "func");
+  await refuses("the function's own object as a step", () => pw.pipeline(pw.metadataFunction({ func: (x) => x }), pls), "UNSUPPORTED_PIPELINE", "it is metadataFunctionStep()");
+  for (const [name, run] of [["bootstrapPLS", () => pw.bootstrapPLS(pw.pipeline(steps.corrected, pls), calibration, { numBootstraps: 50 })], ["screenPLS", () => pw.screenPLS({ first: [steps.corrected] }, [1, 2], calibration, { folds: 3 })]]) {
+    const said = await refusal(run);
+    check(`${name} takes no step of a later family`, /^(UNSUPPORTED_PIPELINE|INVALID_OPTION|INVALID_STEP)/.test(said) && said.includes("MetadataFunctionTransformer"), said);
   }
 }
 

@@ -607,37 +607,40 @@ for (let numComponents = 1; numComponents <= most; numComponents++) {
 
 - Title: Your own correction function
 - Stage: studies
-- Purpose: Applies a function of yours to the spectra, with values that belong to each of them.
-- Use it when: A correction follows from something you know about each spectrum and not from the calibration: a path length, a dilution, a blank measured beside it. The function gets the spectra and the values you name, and gives back as many spectra. It learns nothing. The helpers "scaleByFactor", "addOffset", "subtractReference" and "divideByReference" are ready made.
-- Not when: The correction needs the calibration, as MSC does: use a step of the pipeline, which cross-validation fits again in each fold. This is no step: apply it before the model is fitted and before every prediction, or the two do not match. Nobody checks that the values stand in the order of the spectra; in the example the wrong order gives no message. Test the function with checkMetadataFunction first.
-- Also called: custom function, javascript, path length, dilution, blank, background, user function
+- Purpose: Applies a function of yours to the spectra, with what is known of each of them.
+- Use it when: A correction follows from something you know about each spectrum and not from the calibration: a path length, a dilution, a blank measured beside it. As a step it reads this from columns about the samples, so each row brings its own value into every fold and into new data. The function gets the spectra and the columns you name, and gives back as many spectra. It learns nothing. The helpers "scaleByFactor", "addOffset", "subtractReference" and "divideByReference" are ready made.
+- Not when: The correction needs the calibration, as MSC does: use that step, which is fitted again in each fold. A value that is one for all spectra needs no column: write it into the function. Nobody checks that a value is right; in the example one slip gives no message. Test the function with checkMetadataFunction first. A saved recipe can hold a helper, not a function of yours. Outside a pipeline metadataFunction does the same with values given by hand.
+- Also called: custom function, javascript, path length, dilution, blank, background, user function, metadata
 - Needs: own function
-- Script name: metadataFunction
+- Script name: metadataFunctionStep
 - Compare with: checkMetadataFunction, SNV, MSC
-- Evidence: adaptation_patworks.json#metadata.helpers; adaptation_patworks.json#metadata.validation
+- Evidence: columns_patworks.json#metadata.helpers; columns_patworks.json#metadata.search; columns_reference.json#metadata.cases[corrected]; adaptation_patworks.json#metadata.validation
 
-| Option | What it does | Unit | Start with |
-| --- | --- | --- | --- |
-| func | Your function, (spectra, values) => spectra, or the name of a helper; must be given | | "scaleByFactor" |
-| metadataFields | Names of the values the function gets; a helper wants "factor", "offset" or "reference" | | the names your function uses |
-| validate | true checks that the spectra are numbers and have the channels of the calibration; false hands them on unseen | | true |
+| Option | What it does | Unit | Default | Start with |
+| --- | --- | --- | --- | --- |
+| func | Your function, (spectra, values) => spectra, or the name of a helper | | must be given | "scaleByFactor" |
+| metadataFields | Columns about the samples that the function gets, or { factor: "Dilution factor" } where it calls one otherwise; a helper wants "factor", "offset" or "reference" | | none | the columns your function uses |
+| preserveFeatures | false lets the function give another number of values per spectrum, which the next step takes as computed features | | true | true |
+| validate | Taken as in PATworks and without effect: a pipeline always checks its spectra | | true | true |
 
 <!-- expect: path lengths from 0\.9 to 1\.1 mm change the spectra by \d+\.\d{4} -->
 <!-- expect: corrected to 1 mm: 0\.0000 -->
-<!-- expect: path lengths in the wrong order: \d+\.\d{4}, and no message -->
+<!-- expect: with one path length typed as 10 times what it was: \d+\.\d{4}, and no message -->
 ```js
-// Path lengths made up for your spectra; with real data `raw` is what you measured and `path` what you know.
+// Path lengths made up for your spectra; with real data `raw` is what you measured, and the path length a column of your file.
 const path = cal.ids.map((_, i) => 0.9 + 0.02 * ((i * 7) % 11));
-const raw = new pw.Dataset({ ...cal, X: cal.X.map((v, k) => v * path[Math.floor(k / cal.cols)]) });
-const perMillimetre = (rows, { path }) => {
-  if (path?.length !== rows.rows) throw new Error("one path length for each spectrum, please");
-  return { rows: rows.rows, cols: rows.cols, X: rows.X.map((v, k) => v / path[Math.floor(k / rows.cols)]) };
-};
-const correction = pw.metadataFunction({ func: perMillimetre, metadataFields: ["path"] }).fit(raw);
+const measured = new pw.Dataset({ ...cal, X: cal.X.map((v, k) => v * path[Math.floor(k / cal.cols)]) });
+const known = (values) => measured.withSamples([{ name: "path", values, unit: "mm" }], { replace: true });
+const raw = known(path);
+const perMillimetre = (rows, { path }) => ({ rows: rows.rows, cols: rows.cols, X: rows.X.map((v, k) => v / path[Math.floor(k / rows.cols)]) });
+// Before a model: pw.pipeline(correction, pw.snv(), pw.pls({ components: 3 })). New samples need the column "path" too.
+const correction = pw.metadataFunctionStep({ func: perMillimetre, metadataFields: ["path"] });
+const fitted = await pw.fitSteps([correction], raw);
 const error = (rows) => Math.sqrt(cal.X.reduce((sum, v, k) => sum + (v - rows.X[k]) ** 2, 0) / cal.X.length).toFixed(4);
 print(`path lengths from ${Math.min(...path).toFixed(1)} to ${Math.max(...path).toFixed(1)} mm change the spectra by ${error(raw)}`);
-print(`corrected to 1 mm: ${error(correction.transform(raw, { metadata: { path } }))}`);
-print(`path lengths in the wrong order: ${error(correction.transform(raw, { metadata: { path: [...path].reverse() } }))}, and no message`);
+print(`corrected to 1 mm: ${error(fitted.transformed)}`);
+const slip = path.map((mm, i) => (i === 1 ? 10 * mm : mm));
+print(`with one path length typed as 10 times what it was: ${error(await fitted.transform(known(slip)))}, and no message`);
 ```
 
 ## PiecewiseDirectStandardization

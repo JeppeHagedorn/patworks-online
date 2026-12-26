@@ -25,6 +25,11 @@ Cases of LSS, each cross-validated with LSS fitted anew in every fold:
   own        8 samples at 4 temperatures are data and designed set in one;
              folds hold out whole samples
 
+Cases of a function of one's own (MetadataFunctionTransformer), on the same
+spectra with a gain, an optical path and one of two cells per row:
+  corrected  (spectrum - blank of its cell) / path
+  bands      the ratios of three band means to a fourth, which no path changes
+
 Writes crates/patworks-core/tests/fixtures/columns_reference.json, read by
 tools/check_columns.mjs.
 """
@@ -156,13 +161,40 @@ def lss_cases():
     return out
 
 
+def metadata_cases():
+    C, t = scores(24, 0), np.full(24, 40.0)
+    pure, y = spectra(C, t, 2e-3), C[:, 0]
+    N = scores(12, 0.4)
+    clean = spectra(N, np.full(12, 40.0), 2e-3)
+    path = lambda n: 0.8 + 0.05 * ((np.arange(n) * 7) % 9)
+    cell = lambda n: np.arange(n) // 2 % 2  # A, A, B, B, A, ...
+    blank = np.array([0.05 + 0.1 * W, 0.2 - 0.15 * W**2])
+    X, new = pure * path(24)[:, None] + blank[cell(24)], clean * path(12)[:, None] + blank[cell(12)]
+    corrected = lambda Z: (Z - blank[cell(len(Z))]) / path(len(Z))[:, None]
+    bands = [slice(5, 15), slice(25, 35), slice(44, 54), slice(35, 44)]
+
+    def ratios(Z):
+        means = np.array([Z[:, b].mean(axis=1) for b in bands]).T
+        return means[:, :3] / means[:, 3:]
+
+    folds, out = np.tile(np.arange(4), 6), {"disturbed": 2e-3, "cases": []}
+    for name, A, B, k in [("corrected", corrected(X), corrected(new), 3), ("bands", ratios(corrected(X)), ratios(corrected(new)), 2)]:
+        cv = crossvalidate(24, folds, lambda train, test: pls(A[train], y[train], k)(A[test]))
+        predicted = pls(A, y, k)(B)
+        out["cases"].append({"name": name, "plsComponents": k, "crossValidated": cv.tolist(), "rmsecv": rmse(cv, y), "predicted": predicted.tolist()})
+    raw = crossvalidate(24, folds, lambda train, test: pls(X[train], y[train], 3)(X[test]))
+    out["uncorrected"] = rmse(raw, y)
+    return out
+
+
 def main() -> None:
-    out = {"note": "Independent NumPy calculation; tools/make_columns_reference.py", "lss": lss_cases()}
+    out = {"note": "Independent NumPy calculation; tools/make_columns_reference.py", "lss": lss_cases(), "metadata": metadata_cases()}
     target = ROOT / "crates/patworks-core/tests/fixtures/columns_reference.json"
     target.write_text(json.dumps(out, indent=1) + "\n")
     for c in out["lss"]["cases"]:
         print(c["name"], c["rmsecv"], c["rmsep"])
     print("uncorrected", out["lss"]["uncorrected"], "own", out["lss"]["own"]["rmsecv"], out["lss"]["own"]["uncorrected"])
+    print({c["name"]: c["rmsecv"] for c in out["metadata"]["cases"]}, out["metadata"]["uncorrected"])
 
 
 if __name__ == "__main__":

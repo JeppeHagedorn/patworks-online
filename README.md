@@ -4213,7 +4213,8 @@ run.calibrations;  // one row per calibration version: firstScanRow, slope, inte
   itself). The call convention is read from the function's parameter count
   and checked at fit without calling it; nothing is evaluated from text.
   `checkMetadataFunction` runs it once and checks the result
-  (`OUTPUT_CONTRACT`).
+  (`OUTPUT_CONTRACT`). In a pipeline it is `metadataFunctionStep`, which
+  reads columns about the samples (below).
 - **`replayReferenceRun`**: each scan's differential absorbance
   −log10(X / reference) on the library channels (`libraryVariables`,
   checked against `scanAxis` / `libraryAxis` when given), scored by
@@ -4853,6 +4854,11 @@ await fitted.predict(fresh);                    // and so has `fresh`; without i
 fitted.stepDetails[0];                          // temperatureLevels, effectiveReferenceTemperature, coefficients, ...
 // Where the calibration set is itself the designed set, hold out whole samples:
 await pw.crossValidate(pw.pipeline(pw.loadingSpaceStandardizationStep(), pw.pls({ components: 3 })), designed.withGroups("SampleID"), { method: "groups" });
+
+// A correction by a function: a helper, or your own.
+pw.metadataFunctionStep({ func: "scaleByFactor", metadataFields: { factor: "Dilution factor" } });   // the helper reads "factor", the column is called otherwise
+const perPath = (x, { path }) => ({ rows: x.rows, cols: x.cols, X: x.X.map((v, k) => v / path[Math.floor(k / x.cols)]) });
+await pw.pipeline(pw.metadataFunctionStep({ func: perPath, metadataFields: ["path"] }), pw.pls({ components: 3 })).fit(cal);
 ```
 
 `adaptation.LoadingSpaceStandardization` (Chen, Morris and Martin 2005) as a
@@ -4873,9 +4879,30 @@ set, as in PATworks: put it first. The page does not open a recipe with this
 step and says why: it gives a recipe's steps the spectra and the batches only.
 An exported program cannot contain it.
 
-PATworks' own tests of the step are held on their spectra at their tolerances
-(predictions of new rows to 10⁻⁶; found: 2·10⁻¹⁶), and disturbed spectra agree
-with an independent calculation in NumPy, fold by fold, to 2·10⁻¹⁵. Not compared
+`adaptation.MetadataFunctionTransformer` is **`metadataFunctionStep`**, which
+learns nothing: `func` is called once in every fit and once for every set of
+new rows, with a dataset of the spectra alone and an object that holds, for each
+name in `metadataFields`, the entries of that column for those rows. It returns
+one spectrum per row, made from that row. What it gives is checked: as many rows,
+finite values (else the samples are named), and as many values as came in, unless
+`preserveFeatures: false` says that they are computed features. A column that the
+data lack is refused for a helper; your own function does without it, as in
+PATworks, and where it then fails, the message says which column was missing.
+
+Compared with PATworks: its metadata can be any value, a reference spectrum say;
+here each is a column with one value per row, and what is one for all rows belongs
+in the function. `preserveFeatures` is not in PATworks, which takes any width from
+the function. `validate` is taken and has no effect, since a pipeline checks its
+spectra. A recipe holds a helper and refuses a function of yours, which text cannot
+hold; for the page and the exported program see above.
+
+`propagateSpectralUncertainty` gives every simulated copy of a spectrum the group
+and the columns of that spectrum, so both steps work in it.
+
+PATworks' own tests of the steps are held on their spectra at their tolerances
+(LSS: predictions of new rows to 10⁻⁶, found 2·10⁻¹⁶; the function in a
+search to 10⁻¹⁰, found 4·10⁻¹⁵), and disturbed spectra agree with an
+independent calculation in NumPy, fold by fold, to 2·10⁻¹⁵. Not compared
 with MATLAB. `node tools/check_columns.mjs`.
 
 <!-- ---- svm -->
@@ -8676,7 +8703,7 @@ node tools/check_glucose.mjs
 | `registration` | `adaptation.SpectralRegistration`, `PiecewiseSpectralRegistration` | MATLAB's `fminbnd`, `interp1` linear and `islocalmax` (prominence, flat regions) ported; reversed and irregular axes. JS: `pw.spectralRegistration()`, `pw.piecewiseSpectralRegistration()`. |
 | `variogram` | `monitoring.variogram` | Every option and output, one series per column. JS: `pw.variogram()`. |
 | `kernel_two_sample` | `monitoring.kernelTwoSampleTest` | MMD², bandwidth rules, specimen means, memory limit, permutation p-value (own subset draws). JS: `pw.kernelTwoSampleTest()`. |
-| `net_analyte` | `detection.fitNetAnalyteSignal`, `applyNetAnalyteSignal` | Background rank, evaluation blanks and their status, net spectra. JS: `pw.fitNetAnalyteSignal()`, `pw.applyNetAnalyteSignal()`. `MetadataFunctionTransformer` and `checkMetadataFunction` are JavaScript (`pw.metadataFunction`, `pw.checkMetadataFunction`). |
+| `net_analyte` | `detection.fitNetAnalyteSignal`, `applyNetAnalyteSignal` | Background rank, evaluation blanks and their status, net spectra. JS: `pw.fitNetAnalyteSignal()`, `pw.applyNetAnalyteSignal()`. `MetadataFunctionTransformer` and `checkMetadataFunction` are JavaScript (`pw.metadataFunctionStep`, `pw.metadataFunction`, `pw.checkMetadataFunction`). |
 | `reference_run` | `monitoring.replayReferenceRun`, `+internal/referenceScores.m` | Differential absorbance, the CLS least-squares projector, centred gradient (no LOESS), assay matching and eligibility, calibration versions, trailing end-point weights. JS: `pw.replayReferenceRun()` (tables and IDs in JavaScript). |
 | `augment` | `augmentation.AddNoise`, `BaselineShift`, `SpectrumScale`, `ScatterShift`, `IndexShift`, `FractionalShift`, `GaussianBroadening`, `internal.RandomState` | Every option, padding mode and error identifier; MATLAB's `mt19937ar` stream (uniform draws bit for bit; normals by the polar method, see Differences). JS: `pw.augmentation`. |
 | `multiway` | `multiway.MultiwayPCA` | PATworks' unfolding, a centred full-SVD PCA, transform, inverse transform, diagnostics. JS: `pw.multiwayPCA()`. |
@@ -9664,8 +9691,7 @@ identifiers. Indices and fold numbers are 0-based.
     ported. A selection that keeps no variable is an
     error (`NoFeaturesSelected`), as for the other chain selectors (PATworks
     warns).
-  - Not done: FeatureUnits / BandUnits (datasets carry no intensity units), and
-    MetadataFunctionTransformer as a pipeline step.
+  - Not done: FeatureUnits / BandUnits (datasets carry no intensity units).
 <!-- ---- wave 7: scalers, row normalisers, fixed baselines -->
 - **Scalers, PQN, normalisation reports, GroupCenter, FittedImputer**:
   - Indices are 0-based: PQN's, SubsetSNV's and CenteredVectorNormalizer's
