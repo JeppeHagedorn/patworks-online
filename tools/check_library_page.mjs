@@ -916,6 +916,13 @@ section("the cell and its output", async () => {
     await ended(page);
     if (place[1]) check(`${at}: one who has scrolled away stays there`, await page.evaluate(() => scrollY), place[0]);
     await page.focus("#script");
+    // (WebKit brings the text one has gone to into view a moment later.)
+    await page.waitForFunction(() => {
+      const { top, bottom } = document.getElementById("script").getBoundingClientRect();
+      const still = globalThis.stood === scrollY && bottom > 0 && top < innerHeight;
+      globalThis.stood = scrollY;
+      return still;
+    }, null, { polling: 100, timeout: 10000 });
     const y = await page.evaluate(() => scrollY);
     await page.keyboard.press("Control+Enter");
     await page.waitForTimeout(100);
