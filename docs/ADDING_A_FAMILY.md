@@ -31,6 +31,8 @@ Since wave 12 every new family has files of its own: its engine code is in the t
   - `TopColumns: { ...laterStep, learns: "y", response: "numeric", output: "chosen" }`: it learns from the reference values. Both fields: `learns` alone does not give it `y`, and `response` lets the routes that have no reference values (`fitSteps()`, a classifier) refuse it.
   - `rows: [{ field: "group", at: "fit+predict" }]`: it reads the groups (`at: "fit"`: only when fitted).
 
+  - `responses`: a model or a step that learns from the reference values takes one response (`responses: 1`, which need not be written), and a dataset with several is refused for you, by the name of your function: `huberPls() takes one response, and this dataset has 3 (...)`. Where PATworks takes several, write `responses: SO_FAR`: the sentence then says so. What learns none of them runs on such a dataset, and must not read `dataset.y`, which throws there.
+
   They decide about leaks: say less than the truth and a fold is fitted on its own test rows.
 - `node tools/new_protocol.mjs web/<family>.js`: the offline list.
 - `tools/check_long_data.mjs`, only where a call in your file spreads a list among its arguments: what the list holds, as it must be short (`Math.max(...values)` overflows the stack in Safari from 65,536 values).
@@ -52,7 +54,7 @@ Nothing else: `pipeline`, `fit`, `predict`, `crossValidate`, `gridSearch`, `nest
 - A step gives `transform`, and where the columns change `names` (new features) or `kept` (places of the columns it keeps); `transformed` when the fit has the result already; `free` for its engine object. A result of another length or with a value that is not finite is refused for you, in the fit and for new rows.
 - What is known of the rows is in `dataset`, in `fit` and in `transform`, where it is of the rows of that call: `dataset.groups`, and `dataset.column(name)` for a column about the samples (it refuses data without it, by name). Its `X` and `axis` are those that reached the step. What is to be predicted is there in the fit alone: `classes`, and `y` with `response: "numeric"` (else NaN).
 - An error whose id is in `codes` gets that code, in the fit and for new rows; another is `FIT_FAILED`, `TRANSFORM_FAILED` or `PREDICT_FAILED`. An error thrown in JavaScript ends with its id in parentheses, as the engine's do.
-- Not there yet: several responses (a dataset has one), and in the main page a recipe that ends with a later model, or with `pls()` or `pcr()` behind a later step (it shows the errors of every number of components, which their cross-validation does not give). It says so; scripts take them.
+- Not there yet: a later model of several responses, and in the main page a recipe that ends with a later model, or with `pls()` or `pcr()` behind a later step (it shows the errors of every number of components, which their cross-validation does not give). It says so; scripts take them.
 
 ## Build and check
 
@@ -64,7 +66,7 @@ Nothing else: `pipeline`, `fit`, `predict`, `crossValidate`, `gridSearch`, `nest
     node tools/build_library.mjs && node tools/check_library.mjs <Name>
     node tools/check_porting.mjs; node tools/check_offline.mjs; node tools/check_split.mjs; node tools/check_held_arguments.mjs
 
-`check_<family>.mjs` calls `model()`, `step()` or `called()` of `tools/family_checks.mjs` for each of its methods, by PATworks' name in quotes: `check_contract.mjs` fails for one that is registered and not tried. An engine function that both other modules also reach (a private function in `lstsq.rs`, say) grows them: compare the sizes that `tools/build.sh` prints with those in `BENCHMARKS.md`. Keep `web/patworks.js` small: what can wait goes in the part file.
+`check_<family>.mjs` calls `model()`, `step()` or `called()` of `tools/family_checks.mjs` for each of its methods, by PATworks' name in quotes: `check_contract.mjs` fails for one that is registered and not tried. They also try a dataset with several responses. A function they do not try, such as one that takes only numbers, gets a word in a list of `tools/check_responses.mjs`, which names it when it is missing. An engine function that both other modules also reach (a private function in `lstsq.rs`, say) grows them: compare the sizes that `tools/build.sh` prints with those in `BENCHMARKS.md`. Keep `web/patworks.js` small: what can wait goes in the part file.
 
 ## After a merge
 

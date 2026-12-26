@@ -1058,6 +1058,7 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
     }
     const model = task.model(modelOptions);
     const onProgress = callback(o.onProgress, "onProgress");
+    resolvePlan([], route, { responses: dataset.responseNames });
     const { gapped, classes } = task.input(dataset);
     const weights = rowWeights(o.weights, dataset.rows);
     const mode = oneOf(o.mode ?? "grid", "mode", ["grid", "random"]);

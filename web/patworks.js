@@ -29,7 +29,7 @@ import { freeName, nameAndUnit, readSpectraCsv, readReferenceTable, readTime } f
 import { ORDERS, amountOf, entriesTogether, entryLabel, entryText, isMissing, joined, orderOf, sampleTable, stackTables, withColumns, withoutColumns } from "./sample-table.js";
 import { readJcamp, LIMITS as JCAMP_LIMITS } from "./jcamp.js";
 import { readSpc, viewOf, LIMITS as SPC_LIMITS } from "./spc.js";
-import { PIPELINE_MODELS, REGRESSION_MODELS, branchesOf, canonicalStep, declared, declaredModel, leadingSteps, planOf, stepName, walkSteps } from "./contract.js";
+import { PIPELINE_MODELS, REGRESSION_MODELS, branchesOf, canonicalStep, countedResponses, declared, declaredModel, leadingSteps, planOf, responsesRefusal, stepName, walkSteps } from "./contract.js";
 import * as core from "./fit-core.js"; // the fit, its folds and its predictions, shared with the page's worker
 
 export const API_VERSION = 1;
@@ -54,10 +54,11 @@ export class PatworksError extends Error {
  */
 function resolvePlan(template, route, about) {
   const plan = planOf(template, route, about);
-  const { refusal } = plan;
-  if (refusal?.by === "contract") throw new PatworksError(refusal.code, refusal.message, refusal.id ? { id: refusal.id } : undefined);
+  if (plan.refusal?.by === "contract") throw refused(plan.refusal);
   return plan;
 }
+
+const refused = ({ code, message, id }) => new PatworksError(code, message, id ? { id } : undefined);
 
 /** What fills the gaps (NaN) of spectra a plan takes: its first step ("imputer"), its model ("em"), or false. */
 const gapFiller = (plan) => plan.missing && (plan.steps.length || plan.members ? "imputer" : "em");
@@ -69,8 +70,10 @@ function gapAdvice(plan) {
   return ` Gaps (NaN) are filled by ${first}${plan.gaps.models.length && !plan.members ? `, or by ${plan.gaps.models.join(" or ")} with missingX: "em" and no step before it` : ""}.`;
 }
 
-/** Refuse rows a plan cannot use: NaN spectra unless its first step or its model fills them, and references where a step or the model learns them. */
+/** Refuse rows a plan cannot use: NaN spectra unless its first step or its model fills them, and references where a step or the model learns them: several responses where the plan, made without them, takes one. */
 function checkInput(plan, dataset, { response = plan.response === "numeric" } = {}) {
+  const refusal = response && !plan.several && responsesRefusal(plan, dataset.responseNames);
+  if (refusal) throw refused(refusal);
   requireFinite(dataset, { response, missing: gapFiller(plan), advice: gapAdvice(plan) });
 }
 
@@ -378,18 +381,50 @@ function engineCall(code, run) {
 const STUDIES = { beer: "./data/beer.json" };
 const ROLE_PREFIX = { calibration: "C", test: "T" };
 
+/** Where a dataset holds its references: the first three with one response, the others with several. */
+const REFERENCE_FIELDS = ["y", "responseName", "responseUnit", "Y", "responseNames", "responseUnits"];
+
+/** The fields of a dataset but its references, for code that puts others in their place (`const { y, ...rest } = dataset` throws with several). */
+const withoutReferences = (dataset) => Object.fromEntries(Object.entries(dataset).filter(([key]) => !REFERENCE_FIELDS.includes(key)));
+
+/** The fields of a dataset with `y` in place of its references. Several responses, of which it is none, lose their names. */
+const withY = (dataset, y) => (dataset.responseNames.length > 1 ? { ...withoutReferences(dataset), responseName: "", responseUnit: "", y } : { ...dataset, y });
+
+/** The name and unit of what a model predicts that was fitted without references: of several responses it is none. */
+const responseOf = (dataset) => (dataset.responseNames.length > 1 ? ["", ""] : [dataset.responseName, dataset.responseUnit]);
+
+/** The values of `rows` and `columns` (positions) in Y, which has q columns. */
+const partOfY = (Y, q, rows, columns) => Float64Array.from({ length: rows.length * columns.length }, (_, k) => Y[rows[Math.floor(k / columns.length)] * q + columns[k % columns.length]]);
+
+const nameKey = (name) => String(name).normalize("NFC");
+
+/** The positions of the responses `which` (a name, a position from 0, or a list of them), of all when it is not given. */
+function responsePositions({ responseNames: names }, which = [...names.keys()]) {
+  const list = [which].flat();
+  return (list.length ? list : [undefined]).map((one) => {
+    const at = typeof one === "number" ? one : names.map(nameKey).indexOf(nameKey(one));
+    if (!(at in names)) throw new PatworksError("UNKNOWN_RESPONSE", `${typeof one === "number" ? `There is no response ${one}, counted from 0` : `No response is called ${shown(one)}`} (${names.filter(Boolean).join(", ") || "none"}).`, { id: "patworks:data:UnknownResponse", responses: names });
+    return at;
+  });
+}
+
 export class Dataset {
   /**
    * fields: name, axis (Float64Array), axisName, axisUnit, responseName,
    * responseUnit, X (Float64Array, rows x axis.length), y (Float64Array),
    * ids, roles, sourceRows (arrays, one entry per row), source (provenance);
+   * for several responses Y (Float64Array, rows x responses, NaN: missing),
+   * responseNames ("y1", "y2", ...) and responseUnits in place of y,
+   * responseName and responseUnit, which then throw SEVERAL_RESPONSES;
    * optionally groups (one string per row: batch, run, lot) and groupName;
    * samples: other columns about the rows, a list of { name, values, unit }
    * or the samples of a dataset with the same rows (sample-table.js). A
    * table made for other ids is left out: entries never move to other rows.
    */
   constructor(fields) {
-    const { samples, ...rest } = fields;
+    const { samples, ...given } = fields;
+    const { Y, responseNames, responseUnits, ...rest } = given; // own fields only: a dataset with one response has none of these
+    if ([Y, responseNames, responseUnits].some((field) => field !== undefined)) this.#respond(rest, Y, responseNames, responseUnits);
     Object.assign(this, rest);
     this.groups ??= null;
     this.groupName ??= null;
@@ -400,7 +435,7 @@ export class Dataset {
     if (this.groups !== null && (!Array.isArray(this.groups) || this.groups.length !== rows || !this.groups.every((g) => typeof g === "string" && g !== ""))) {
       throw new PatworksError("SHAPE_MISMATCH", "groups must hold one non-empty name per row.");
     }
-    if (this.X.length !== rows * this.axis.length || this.y.length !== rows) {
+    if (this.X.length !== rows * this.axis.length || (this.responseNames.length === 1 && this.y.length !== rows)) {
       throw new PatworksError("SHAPE_MISMATCH", `X has ${this.X.length} values for ${rows} rows of ${this.axis.length} variables.`);
     }
     if (new Set(this.ids).size !== rows) throw new PatworksError("DUPLICATE_ID", "Row ids must be unique.");
@@ -410,12 +445,71 @@ export class Dataset {
     Object.freeze(this);
   }
 
+  /** Take the references as Y: one column goes to `rest` as y, more become fields of this dataset, which then has no y. */
+  #respond(rest, Y, names, units = "") {
+    if (REFERENCE_FIELDS.some((key) => rest[key] !== undefined)) throw new PatworksError("SHAPE_MISMATCH", "Give the reference values once: y for one response, or Y with responseNames for several.");
+    const rows = rest.ids.length;
+    if (names !== undefined) names = [names].flat();
+    const q = names?.length ?? Y?.length / rows;
+    if (!(Y instanceof Float64Array) || Y.length !== rows * q || !(q >= 1) || q % 1) throw new PatworksError("SHAPE_MISMATCH", `Y has ${Y?.length} values for ${rows} rows of ${q} responses. It is one Float64Array, row by row.`);
+    names = Object.freeze(names ?? Array.from({ length: q }, (_, j) => (q > 1 ? `y${j + 1}` : "y")));
+    units = [units].flat();
+    units = Object.freeze(units.length === 1 ? names.map(() => units[0]) : units);
+    if (new Set(names.map(nameKey)).size < q || units.length !== q || ![...names, ...units].every((text) => typeof text === "string") || names.includes("")) {
+      throw new PatworksError("INVALID_OPTION", `responseNames needs ${q} different names, and responseUnits a text for each or one for all; got ${JSON.stringify(names)} and ${JSON.stringify(units)}.`, { id: "patworks:data:Responses" });
+    }
+    if (q === 1) return void Object.assign(rest, { y: Y, responseName: names[0], responseUnit: units[0] });
+    for (const key of REFERENCE_FIELDS.slice(0, 3)) {
+      delete rest[key];
+      const get = () => {
+        throw new PatworksError("SEVERAL_RESPONSES", `This dataset has ${countedResponses(names, " responses")}, and ${key} is that of one: choose it with data.response(${JSON.stringify(names[0])}).`, { responses: names });
+      };
+      Object.defineProperty(this, key, { get });
+    }
+    Object.entries({ Y, responseNames: names, responseUnits: units }).forEach(([key, value]) => Object.defineProperty(this, key, { value, enumerable: true }));
+  }
+
   get rows() {
     return this.ids.length;
   }
 
   get cols() {
     return this.axis.length;
+  }
+
+  // With one response, what a dataset with several has as fields.
+  get Y() {
+    return this.y;
+  }
+
+  get responseNames() {
+    return [this.responseName];
+  }
+
+  get responseUnits() {
+    return [this.responseUnit];
+  }
+
+  /** One response as a dataset of its own, by name or by position (from 0), or those of a list, in its order. All else stays. */
+  response(which = null) {
+    const { Y, responseNames, responseUnits, ids } = this;
+    const at = responsePositions(this, which);
+    if (responseNames.length === 1 && at.length === 1) return this;
+    return new Dataset({ ...withoutReferences(this), Y: partOfY(Y, responseNames.length, [...ids.keys()], at), responseNames: at.map((j) => responseNames[j]), responseUnits: at.map((j) => responseUnits[j]) });
+  }
+
+  /** Whether each row has a reference value of every response, or of those in `which` (a name, a position from 0, or a list). */
+  hasReference(which) {
+    const { Y, responseNames, ids } = this;
+    const at = responsePositions(this, which);
+    return ids.map((_, i) => at.every((j) => Number.isFinite(Y[i * responseNames.length + j])));
+  }
+
+  /** The rows with a reference value of every response, or of those in `which`; EMPTY when there is none. */
+  whereReferences(which) {
+    const rows = this.hasReference(which).flatMap((has, i) => (has ? [i] : []));
+    if (!rows.length) throw new PatworksError("EMPTY", `No row has a reference value of ${[which ?? this.responseNames].flat().map(shown).join(" and ")}.`);
+    return this.take(rows);
   }
 
   /** Build a dataset from the JSON written by tools/convert_beer.py. */
@@ -469,12 +563,13 @@ export class Dataset {
       }
     }
     const p = this.cols;
+    const q = this.responseNames.length;
     const X = new Float64Array(positions.length * p);
     positions.forEach((row, k) => X.set(this.X.subarray(row * p, (row + 1) * p), k * p));
     return new Dataset({
       ...this,
       X,
-      y: Float64Array.from(positions, (row) => this.y[row]),
+      ...(q > 1 ? { Y: partOfY(this.Y, q, positions, [...this.responseNames.keys()]) } : { y: Float64Array.from(positions, (row) => this.y[row]) }),
       ids: positions.map((row) => this.ids[row]),
       roles: positions.map((row) => this.roles[row]),
       groups: this.groups ? positions.map((row) => this.groups[row]) : null,
@@ -1629,10 +1724,9 @@ function joinReferences(dataset, text, options) {
   if (matched.size !== n) throw new PatworksError("INTERNAL", "withReferences gave one reference row to two spectra; please report this.");
   const ignored = table.ids.filter((_, r) => !matched.has(r));
   const joined = new Dataset({
-    ...dataset,
+    ...withY(dataset, Float64Array.from(match, (r) => table.y[r])),
     responseName: table.responseName,
     responseUnit: table.responseUnit,
-    y: Float64Array.from(match, (r) => table.y[r]),
     roles: table.roles ? match.map((r) => table.roles[r]) : dataset.roles,
     groups: table.groups ? match.map((r) => table.groups[r]) : dataset.groups,
     groupName: table.groups ? table.groupName : dataset.groupName,
@@ -14039,7 +14133,7 @@ export function mccvOutlierMap(...args) {
 // validation-studies.js, which loads with the first call; what the methods of a
 // fitted pipeline and the precision report take too is here.
 
-const studyPart = laterPart("The functions that challenge and compare models", () => import("./validation-studies.js"), () => ({ Dataset, FittedPipeline, MODELS, PatworksError, STEP_ERROR, chainPayloadWithGroups, checkConfidence, core, engineJSON, extras, fitChain, frozenCopy, isPipelineTemplate, labelsOf, matlabNumberLabel, matrixInput, namedLabels, oneOf, onlyOptions, pfail, pooledRMSE, precisionCall, preprocessError, probability, refuseClassifierModel, requireFinite, resolvePlan, rowLabels, rowsOf2, sameAxis, shown, sortedCodes, sprintfG, stableCodes, uncertaintyError, uncertaintyFailure, unpack, validationCall, validationError, validationJSON, vfail, viaCopies, viaExtras, wholeNumber, workflowOptions, xengine }));
+const studyPart = laterPart("The functions that challenge and compare models", () => import("./validation-studies.js"), () => ({ Dataset, FittedPipeline, MODELS, PatworksError, STEP_ERROR, chainPayloadWithGroups, checkConfidence, core, engineJSON, extras, fitChain, frozenCopy, isPipelineTemplate, labelsOf, matlabNumberLabel, matrixInput, namedLabels, oneOf, onlyOptions, pfail, pooledRMSE, precisionCall, preprocessError, probability, refuseClassifierModel, requireFinite, resolvePlan, rowLabels, rowsOf2, sameAxis, shown, sortedCodes, sprintfG, stableCodes, uncertaintyError, uncertaintyFailure, unpack, validationCall, validationError, validationJSON, vfail, viaCopies, viaExtras, wholeNumber, withY, workflowOptions, xengine }));
 
 // MATLAB's sprintf("%.<precision>g", x).
 const sprintfG = (x, precision = 6) => (Number.isNaN(x) ? "NaN" : !Number.isFinite(x) ? (x > 0 ? "Inf" : "-Inf") : x === 0 ? "0" : formatG(x, precision));
@@ -14661,6 +14755,7 @@ function searchRequest(kind, dataset, options, extra) {
 async function runIntervalSearch(kind, dataset, options, allowed, extra) {
   requireEngine();
   onlyOptions(`${kind}()`, options, allowed, ["scale", "refit", "stopOnNoImprovement"]);
+  resolvePlan([], kind, { responses: dataset.responseNames });
   requireFinite(dataset, { response: true });
   const { refit = true } = options;
   const { split, foldIds, names } = searchFolds(dataset, options);
@@ -15927,8 +16022,7 @@ class FittedMixturePipeline {
     this.component = last.component;
     this.axis = dataset.axis.slice();
     this.axisUnit = dataset.axisUnit;
-    this.responseName = dataset.responseName;
-    this.responseUnit = dataset.responseUnit;
+    [this.responseName, this.responseUnit] = responseOf(dataset);
     this.trainIds = dataset.ids.slice();
     this.model = handle;
     this.preprocessor = prepared.handle;
@@ -17167,8 +17261,7 @@ class FittedStandalone {
     this.modelType = kind;
     this.axis = dataset.axis.slice();
     this.axisUnit = dataset.axisUnit;
-    this.responseName = dataset.responseName;
-    this.responseUnit = dataset.responseUnit;
+    [this.responseName, this.responseUnit] = responseOf(dataset);
     this.details = Object.freeze(JSON.parse(model.details()));
     this.model = model;
     this.preprocessor = prepared?.handle ?? null;
@@ -21122,7 +21215,7 @@ const familyNeeds = () => ({
 });
 
 /** The machinery that the families share: the chain of steps with one of theirs in it, and their fitted classifier. */
-const familiesPart = laterPart("The later families", () => import("./families.js"), () => ({ ClassPredictions, Dataset, FittedNativeClassifier, LATER, PatworksError, declared, errorOption, fitPreprocessing, laterInput, onlyOptions, preparedRows, regressorError, resolvedLater, rowsApart, stepName }));
+const familiesPart = laterPart("The later families", () => import("./families.js"), () => ({ ClassPredictions, Dataset, FittedNativeClassifier, LATER, PatworksError, declared, errorOption, fitPreprocessing, laterInput, onlyOptions, preparedRows, regressorError, resolvedLater, rowsApart, stepName, withY }));
 
 /** laterPart() of a family: its file, with the engine's third module and families.js. */
 const familyPart = (what, load, needs) => laterPart(what, () => Promise.all([load(), morePart.get(), familiesPart.get()]).then(([file]) => file), () => ({ ...familyNeeds(), ...needs?.() }));
@@ -21141,8 +21234,8 @@ function resolvedLater(step) {
 }
 /** What the steps of theirs learned, of a fitted chain. */
 const stepDetails = (handle) => (handle?.laterSteps ?? []).map((s) => ({ ...s }));
-/** What a model or a step of theirs is fitted on. */
-const laterInput = (dataset, { X, cols, axis }) => ({ X, y: dataset.y, rows: dataset.rows, cols, axis, dataset });
+/** What a model or a step of theirs is fitted on. (`y` is null for a classifier of a dataset with several responses.) */
+const laterInput = (dataset, { X, cols, axis }) => ({ X, y: dataset.responseNames.length > 1 ? null : dataset.y, rows: dataset.rows, cols, axis, dataset });
 
 // The checks of options: each takes the function's name, the option's and the value, and gives the value to keep where it is another.
 const whole = (least) => (f, name, value) => wholeAtLeast(f, name, value, least);

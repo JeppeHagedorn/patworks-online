@@ -986,7 +986,8 @@ is a raw binding only, `Pls2Model` in `web/pkg/patworks_extra.js`: `fit(X, Y,
 rows, cols, responses, components, scale, algorithm)` with Y a row-major
 rows × q matrix, then `predict`, `predictAll`, `coef` (q × p), `intercept`,
 `scores`, `weights`, `loadings`, `yLoadings`, `transform` and `outliers`.
-A dataset carries one response, so `pipeline()` has no PLS2 model.
+The pipelines take one response so far, also of a dataset that has several (see
+"Several responses").
 
 Two calls for many predictions at once:
 
@@ -2252,8 +2253,8 @@ are `{ X, rows, cols }` (row-major) or arrays of rows; results use
   `ResidualShapesNoEffect` is in `warnings`). `predict(X, { augmentation })`
   adds shapes for that call. An augmented library whose singular-value ratio
   is at most `conditionTolerance` (1e-8) is refused.
-- **Pipelines.** A dataset carries one response per row, so `cls()` and
-  `pacls()` end a pipeline in two forms: with `pureSpectra` (in the space of
+- **Pipelines.** A pipeline takes one response per row so far, so `cls()` and
+  `pacls()` end it in two forms: with `pureSpectra` (in the space of
   the preprocessed spectra) the library is fixed, the reference values are
   not used to fit (PATworks' `usesResponses` false), and `component`
   (0-based) is the prediction; without it one analyte's spectrum is estimated
@@ -5596,6 +5597,59 @@ formats and PATworks' documentation, compares every value and every
 per-row detail, and tries every truncated prefix and thousands of mutated
 copies.
 
+## Several responses
+
+A dataset can hold several reference values per row, some of them missing.
+`Y` has them row by row, NaN where nothing was measured:
+
+```js
+const { y, responseName, responseUnit, ...rest } = spectra;   // a dataset with one response, or none
+const study = new pw.Dataset({ ...rest,
+  Y: Float64Array.from(table.flat()),                         // rows × 3 numbers
+  responseNames: ["Moisture", "Protein", "Fat"],              // "y1", "y2", … when left out
+  responseUnits: ["%", "%", "g/kg"] });                       // one text is the unit of all
+
+study.hasReference("Fat");                                    // [true, false, …], one per row
+const fat = study.response("Fat").whereReferences();          // that response, and the rows that have it
+const model = await template.fit(fat.role("calibration"));
+```
+
+- **Choose.** `response(which)` gives a dataset with that response, its unit and
+  everything else: a name, a position from 0, or a list of them for several in
+  its order. `hasReference(which)` says of every row whether it has a finite
+  value of that response, or of each in a list, or of all when nothing is given;
+  `whereReferences(which)` keeps those rows (`EMPTY` when there is none). An
+  unknown name or position is `UNKNOWN_RESPONSE`, and the message lists the
+  names. With one response all three work too.
+- **What a dataset with several has.** Its fields `Y`, `responseNames` and
+  `responseUnits`; `y`, `responseName` and `responseUnit` throw
+  `SEVERAL_RESPONSES`, so that no script goes on with the first response without
+  knowing. A dataset with one response keeps those three as its fields and
+  answers `Y`, `responseNames` and `responseUnits` too. `Y` with one column
+  gives such a dataset.
+- **What stays with the rows.** `take`, `select`, `role`, `where`, `sortBy`,
+  `window`, `join`, `withSamples` and `withGroups`, preprocessing, transfer and
+  `new pw.Dataset({ ...study, X })` keep every response.
+- **What takes it so far.** Everything that uses no reference values gives what
+  it gives with one response: preprocessing and `fitSteps`, PCA, classifiers,
+  `sbc`, mixtures with `pureSpectra`, splits, transfer, `mcr`, and a model fitted
+  on one response when it predicts such rows. All else says
+  `SEVERAL_RESPONSES` and what to write: `pls() works with one response so far,
+  and this dataset has 3 ("Moisture", "Protein", "Fat"): give it
+  data.response("Moisture"). PATworks takes several.` Methods that take one
+  response in PATworks too (`huberPls`, `sport`, `predictorEnvelope`, `oplec`,
+  `carsSelector`, `recursivePLSSelector`) name no such limit. `average`, `row`,
+  `stack` and `toCSV` are among those that wait, and the readers read one
+  response column; `withReferences` puts its one response in place of all.
+- **Differences from PATworks.** Positions count from 0. The names must differ
+  from each other and not be empty: PATworks lets two equal names in, gives the
+  first of them, and refuses them only when datasets are put together. Its
+  `withReferences(D, R)` is `whereReferences(R)` here, as `withReferences` was
+  taken, and gives a dataset without rows where this one says `EMPTY`.
+
+`tools/check_responses.mjs` holds the values of PATworks' own tests of
+`SpectralData` and gives such a dataset to every function of the module.
+
 ## Information about the samples
 
 A table often says more about a sample than its reference value: temperature,
@@ -7928,6 +7982,7 @@ node tools/check_scalers.mjs
 node tools/check_grid.mjs
 node tools/check_contract.mjs
 node tools/check_one_response.mjs
+node tools/check_responses.mjs
 node tools/check_first_steps.mjs
 node tools/check_open_recipe.mjs
 node tools/check_predict_path.mjs
@@ -8002,12 +8057,6 @@ node tools/check_glucose.mjs
   recorded in `tools/fixtures/contract_golden.json`, as is what each route says
   when a single fold cannot be fitted or predicted. A change that means to
   alter cells records them with `--write`, which prints each one.
-- `tools/check_one_response.mjs` holds 135 results of datasets with one response
-  as they were before a dataset could have several
-  (`tools/fixtures/one_response_frozen.json`): the dataset and its tables, every
-  model and every step that learns from the references, what a fitted pipeline
-  tells, every route that refits, scores, recipes, exported Python and the words
-  of the refusals, each number by its bits. `--write` only adds results.
   Independently of that record and of the table: a classifier's result does not
   change when the numeric references are shuffled, each count of
   `plsdaPathSearch` scores as the pipeline refitted by hand, a view of
@@ -8023,6 +8072,19 @@ node tools/check_glucose.mjs
   the models a filter is said to work in are all that take it); `--write` also
   writes the reasons into `docs/PORTING.md`. `--pairs` tries every pair of
   steps, `--time` prints timings on beer.
+- `tools/check_one_response.mjs` holds 135 results of datasets with one response
+  as they were before a dataset could have several
+  (`tools/fixtures/one_response_frozen.json`): the dataset and its tables, every
+  model and every step that learns from the references, what a fitted pipeline
+  tells, every route that refits, scores, recipes, exported Python and the words
+  of the refusals, each number by its bits. `--write` only adds results.
+- `tools/check_responses.mjs` makes datasets with several responses: the values
+  and refusals of PATworks' own tests of `SpectralData`, what stays with the
+  rows and the variables, and what is refused. Then it gives one to every
+  function of `web/patworks.js`: what uses the spectra, the classes or the
+  samples alone gives what it gives with one response, to the last bit, and
+  what needs the references says `SEVERAL_RESPONSES`. A new function fails there
+  until it is put in one of the lists.
 - `tools/check_compose.mjs` runs `columnTransformer`, `featureUnion`, `pca()`
   and band features as steps against `compose_patworks.json` (PATworks' tests)
   and `compose_reference.json` (NumPy): every fold against its parts fitted by

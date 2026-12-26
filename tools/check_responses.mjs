@@ -1,0 +1,481 @@
+#!/usr/bin/env node
+// Datasets with several responses (Y, responseNames, responseUnits) through
+// the public API.
+//
+// 1. The dataset: how it is made, what stays with its rows and variables, and
+//    what it refuses. The values and refusals of PATworks' own tests of
+//    SpectralData (SpectralDataTest: responsesNamesAndUnitsAreAligned,
+//    invalidShapesAreRejected, responseKeepsNamedResponsesWithTheirUnits;
+//    SpectralDataOperationsTest: referencesSelectRowsWithFiniteResponses).
+// 2. Every export of web/patworks.js on such a dataset. No function may go on
+//    with the first response in silence, so each is in one of four lists:
+//      SPECTRA   it uses the spectra, the classes or the samples alone: it
+//                gives what it gives with one response, to the last bit
+//      SEVERAL   it takes several (with the check of its numbers further down)
+//      REFUSES   it needs the references, and says SEVERAL_RESPONSES
+//      NO_DATA   it is not given a dataset
+//    An export that is in none fails: a new function says here what it does.
+//    One of a later family needs no line where the check of its family tries it:
+//    model(), step() and called() of family_checks.mjs give it such a dataset.
+// 3. The contract: what every model, step and route says of several responses,
+//    in the words a script reads (check_contract.mjs holds the table).
+//
+//   node tools/check_responses.mjs
+//
+// tools/check_one_response.mjs is the other half: one response is as it was.
+// Exits non-zero on any failure.
+
+import { readdirSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import * as contract from "../web/contract.js";
+import * as pw from "../web/patworks.js";
+
+const root = fileURLToPath(new URL("..", import.meta.url));
+const wasm = (name) => readFileSync(`${root}web/pkg/${name}_bg.wasm`);
+await pw.load({ module: wasm("patworks_wasm"), extra: wasm("patworks_extra"), more: wasm("patworks_more") });
+await pw.loadExtras();
+
+let failures = 0;
+const check = (what, ok, detail = "") => {
+  if (!ok) failures++;
+  console.log(`    ${ok ? "ok  " : "FAIL"} ${what}${!ok && detail ? `\n         ${detail}` : ""}`);
+};
+const errorOf = async (run) => {
+  try {
+    await run();
+    return null;
+  } catch (error) {
+    return error;
+  }
+};
+/** `run` is refused with this code, and these words where they are given. */
+const refused = async (what, run, code, words, id) => {
+  const error = await errorOf(run);
+  const right = error?.code === code && (words === undefined || error.message === words) && (id === undefined || error.details?.id === id);
+  check(what, right, error ? `${error.code ?? error.name}: ${error.message} (${error.details?.id ?? "no id"})` : "it is not refused");
+};
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const list = (values) => Array.from(values, (v) => (Number.isNaN(v) ? "NaN" : v));
+
+// ------------------------------------------------------------ the dataset
+
+console.log("\nA dataset with several responses\n");
+{
+  const fields = (rows, X = Float64Array.from({ length: rows * 4 }, (_, k) => k + 1)) => ({ name: "small", axis: Float64Array.of(1, 2, 3, 4), axisName: "Variable", axisUnit: "", X, ids: Array.from({ length: rows }, (_, i) => `s${i + 1}`), roles: Array(rows).fill("calibration"), sourceRows: Array.from({ length: rows }, (_, i) => i), source: {} });
+  const rowsOf = (d) => list(d.Y);
+
+  // SpectralDataTest
+  const one = new pw.Dataset({ ...fields(5), Y: Float64Array.of(1, 2, 3, 4, 5), responseNames: ["API"], responseUnits: ["mg"] });
+  check("one column of Y is an ordinary dataset", same(Object.keys(one).slice(-3), Object.keys(new pw.Dataset({ ...fields(5), y: one.y, responseName: "API", responseUnit: "mg" })).slice(-3)) || (one.responseName === "API" && one.responseUnit === "mg" && !Object.hasOwn(one, "Y")));
+  check("... whose y, name and unit are those given", same(list(one.y), [1, 2, 3, 4, 5]) && one.responseName === "API" && one.responseUnit === "mg" && one.Y === one.y && same(one.responseNames, ["API"]) && same(one.responseUnits, ["mg"]));
+  check("... and called y without a name", new pw.Dataset({ ...fields(5), Y: one.y }).responseName === "y");
+  const two = new pw.Dataset({ ...fields(5), Y: Float64Array.from({ length: 10 }, (_, k) => k) });
+  check("the names are y1, y2, ... and the units empty when none are given", same(two.responseNames, ["y1", "y2"]) && same(two.responseUnits, ["", ""]));
+  check("one unit is that of every response", same(new pw.Dataset({ ...fields(5), Y: two.Y, responseUnits: "%" }).responseUnits, ["%", "%"]));
+
+  const abc = new pw.Dataset({ ...fields(4), Y: Float64Array.of(1, 10, 100, 2, 20, 200, 3, 30, 300, 4, 40, 400), responseNames: ["A", "B", "C"], responseUnits: ["mg", "%", "g/L"] });
+  const b = abc.response("B");
+  check("response(name) keeps that response with its unit, the spectra and the ids", same(list(b.y), [10, 20, 30, 40]) && b.responseName === "B" && b.responseUnit === "%" && b.X === abc.X && same(b.ids, abc.ids) && same(Object.keys(b).sort(), Object.keys(new pw.Dataset({ ...fields(4), y: b.y, responseName: "B", responseUnit: "%" })).sort()));
+  const ca = abc.response([2, 0]);
+  check("response([positions]) keeps those in the order given, from 0", same(list(ca.Y), [100, 1, 200, 2, 300, 3, 400, 4]) && same(ca.responseNames, ["C", "A"]) && same(ca.responseUnits, ["g/L", "mg"]));
+  check("... and names and positions may be mixed", same(abc.response(["C", 0]).responseNames, ["C", "A"]));
+  check("the dataset itself is as before", abc.responseNames.length === 3 && abc.Y.length === 12);
+  check("a list of one gives an ordinary dataset", list(abc.response(["C"]).y).join() === "100,200,300,400");
+  check("of a dataset with one response its own name gives itself", b.response("B") === b && b.response(0) === b);
+  await refused("a name that is not there", () => abc.response("Nope"), "UNKNOWN_RESPONSE", 'No response is called "Nope" (A, B, C).', "patworks:data:UnknownResponse");
+  await refused("a position that is not there", () => abc.response(3), "UNKNOWN_RESPONSE", "There is no response 3, counted from 0 (A, B, C).", "patworks:data:UnknownResponse");
+  await refused("a position before the first", () => abc.response(-1), "UNKNOWN_RESPONSE");
+  await refused("no name", () => abc.response(), "UNKNOWN_RESPONSE");
+  await refused("an empty list", () => abc.response([]), "UNKNOWN_RESPONSE");
+  await refused("one name twice", () => abc.response(["A", "A"]), "INVALID_OPTION", undefined, "patworks:data:Responses");
+  check("a name with an accent is found however the accent is encoded", new pw.Dataset({ ...fields(5), Y: two.Y, responseNames: ["S\u00e4ure", "Fat"] }).response("Sa\u0308ure").responseName === "S\u00e4ure");
+
+  // SpectralDataOperationsTest
+  const gaps = new pw.Dataset({ ...fields(4), Y: Float64Array.of(1, NaN, 2, 3, NaN, 4, 5, 6), responseNames: ["a", "b"] });
+  check("hasReference(): every response, one by name, one by position", same([gaps.hasReference(), gaps.hasReference("a"), gaps.hasReference(1)], [[false, true, false, true], [true, true, false, true], [false, true, true, true]]));
+  check("whereReferences(name) keeps the rows that have that one", same(rowsOf(gaps.whereReferences("b")), [2, 3, "NaN", 4, 5, 6]) && same(gaps.whereReferences("b").ids, ["s2", "s3", "s4"]));
+  check("whereReferences() keeps the rows that have all", same(gaps.whereReferences().ids, ["s2", "s4"]) && same(gaps.whereReferences(["b", "a"]).ids, ["s2", "s4"]));
+  await refused("hasReference() of an unknown name", () => gaps.hasReference("c"), "UNKNOWN_RESPONSE");
+  await refused("hasReference() of an unknown position", () => gaps.hasReference(2), "UNKNOWN_RESPONSE");
+  const none = new pw.Dataset({ ...fields(3), y: new Float64Array(3).fill(NaN), responseName: "", responseUnit: "" });
+  check("without references no row has one", same(none.hasReference(), [false, false, false]));
+  await refused("... and none is left", () => none.whereReferences(), "EMPTY");
+  await refused("rows without one of the responses", () => gaps.take([0, 2]).whereReferences(), "EMPTY", 'No row has a reference value of "a" and "b".');
+  check("with one response hasReference() and whereReferences() are of that one", same(gaps.response("a").hasReference(), [true, true, false, true]) && same(gaps.response("a").whereReferences().ids, ["s1", "s2", "s4"]));
+  check("an infinite value is no reference", same(new pw.Dataset({ ...fields(1), Y: Float64Array.of(Infinity, 1) }).hasReference(), [false]));
+
+  // Refused when it is made
+  await refused("values for other rows", () => new pw.Dataset({ ...fields(4), Y: new Float64Array(9), responseNames: ["A", "B", "C"] }), "SHAPE_MISMATCH", "Y has 9 values for 4 rows of 3 responses. It is one Float64Array, row by row.");
+  await refused("values for no whole number of responses", () => new pw.Dataset({ ...fields(4), Y: new Float64Array(9) }), "SHAPE_MISMATCH");
+  await refused("no value", () => new pw.Dataset({ ...fields(4), Y: new Float64Array(0) }), "SHAPE_MISMATCH");
+  await refused("a list of rows", () => new pw.Dataset({ ...fields(4), Y: [[1, 2], [3, 4], [5, 6], [7, 8]], responseNames: ["A", "B"] }), "SHAPE_MISMATCH", "Y has 4 values for 4 rows of 2 responses. It is one Float64Array, row by row.");
+  await refused("a list of numbers, whose texts and gaps nobody checked", () => new pw.Dataset({ ...fields(4), Y: [1, 2, 3, 4, 5, 6, 7, 8], responseNames: ["A", "B"] }), "SHAPE_MISMATCH");
+  await refused("fewer names than columns", () => new pw.Dataset({ ...fields(4), Y: new Float64Array(8), responseNames: ["A"] }), "SHAPE_MISMATCH");
+  const badNames = (responseNames, responseUnits) => () => new pw.Dataset({ ...fields(4), Y: new Float64Array(8), responseNames, responseUnits });
+  await refused("one name twice", badNames(["A", "A"]), "INVALID_OPTION", 'responseNames needs 2 different names, and responseUnits a text for each or one for all; got ["A","A"] and ["",""].', "patworks:data:Responses");
+  await refused("an empty name", badNames(["A", ""]), "INVALID_OPTION");
+  await refused("a name that is no text", badNames(["A", 2]), "INVALID_OPTION");
+  await refused("fewer units than names", badNames(["A", "B", "C"].slice(0, 2), ["%", "%", "%"]), "INVALID_OPTION");
+  await refused("names without values", () => new pw.Dataset({ ...fields(4), responseNames: ["A", "B"] }), "SHAPE_MISMATCH");
+  const TWICE = "Give the reference values once: y for one response, or Y with responseNames for several.";
+  await refused("both forms", () => new pw.Dataset({ ...abc, y: new Float64Array(4) }), "SHAPE_MISMATCH", TWICE);
+  await refused("both forms, the other way round", () => new pw.Dataset({ ...b, Y: abc.Y, responseNames: abc.responseNames }), "SHAPE_MISMATCH", TWICE);
+  await refused("one response with a list of units", () => new pw.Dataset({ ...b, responseUnits: ["%"] }), "SHAPE_MISMATCH", TWICE);
+
+  // Its fields
+  for (const key of ["y", "responseName", "responseUnit"]) {
+    await refused(`${key} is refused`, () => abc[key], "SEVERAL_RESPONSES", `This dataset has 3 responses ("A", "B", "C"), and ${key} is that of one: choose it with data.response("A").`);
+  }
+  check("... with the names in details.responses", same((await errorOf(() => abc.y))?.details, { responses: ["A", "B", "C"] }));
+  const many = new pw.Dataset({ ...fields(1), Y: new Float64Array(12) });
+  check("of twelve names a refusal gives eight", (await errorOf(() => many.y))?.message.includes('has 12 responses ("y1", "y2", "y3", "y4", "y5", "y6", "y7", "y8", …), and'));
+  check("Y, responseNames and responseUnits are its own, and y is not among its keys", ["Y", "responseNames", "responseUnits"].every((key) => Object.keys(abc).includes(key)) && !Object.keys(abc).some((key) => ["y", "responseName", "responseUnit"].includes(key)));
+  check("nothing of it can be changed", Object.isFrozen(abc) && Object.isFrozen(abc.responseNames) && Object.isFrozen(abc.responseUnits));
+  const names = ["A", "B"];
+  const own = new pw.Dataset({ ...fields(4), Y: new Float64Array(8), responseNames: names });
+  names[0] = "Z";
+  check("the names are its own copy", own.responseNames[0] === "A" && !Object.isFrozen(names));
+  const again = new pw.Dataset(abc);
+  const spread = new pw.Dataset({ ...abc, X: abc.X.map((v) => 2 * v) });
+  check("new Dataset(dataset) and { ...dataset, X } keep the responses", same(again.responseNames, abc.responseNames) && again.Y === abc.Y && spread.Y === abc.Y && same(spread.responseUnits, abc.responseUnits));
+  check("so do JSON, structuredClone() and its fields in order", same(JSON.parse(JSON.stringify(abc)).responseNames, ["A", "B", "C"]) && same(list(new pw.Dataset(structuredClone({ ...abc })).Y), list(abc.Y)) && same(Object.keys(again), Object.keys(abc)));
+
+  // Its rows and variables
+  const study = new pw.Dataset({ ...abc, roles: ["calibration", "test", "calibration", "test"], groups: ["b", "a", "a", "b"], groupName: "Batch", samples: [{ name: "Temperature", values: [22, 20, 21, 23] }] });
+  check("take(), select(), role(), where() and sortBy() take the rows of Y along", same([study.take([3, 0]), study.select(["s2", "s1"]), study.role("test"), study.where("Batch", "a"), study.sortBy("Temperature")].map(rowsOf), [[4, 40, 400, 1, 10, 100], [2, 20, 200, 1, 10, 100], [2, 20, 200, 4, 40, 400], [2, 20, 200, 3, 30, 300], [2, 20, 200, 3, 30, 300, 1, 10, 100, 4, 40, 400]]));
+  check("a dataset of no rows keeps the names", same(study.take([]).responseNames, ["A", "B", "C"]) && study.take([]).Y.length === 0);
+  check("window(), withSamples(), withoutSamples(), withGroups(), join() and assignRoles() leave Y as it is", [study.window(2, 3), study.withSamples([{ name: "pH", values: [4, 5, 6, 7] }]), study.withoutSamples(), study.withGroups("Temperature"), study.join({ columns: [{ name: "id", values: study.ids }, { name: "pH", values: [4, 5, 6, 7] }] }), study.assignRoles({ ids: ["s2"], testIds: [] })].every((d) => d.Y === study.Y && same(d.responseNames, study.responseNames)));
+}
+
+// ------------------------------------------------------------ the study of the calls
+
+const data = JSON.parse(readFileSync(`${root}tools/fixtures/contract_data.json`, "utf8"));
+const n = data.y.length;
+const p = data.axis.length;
+const NAMES = ["Moisture", "Protein", "Fat"];
+const HAS = 'this dataset has 3 ("Moisture", "Protein", "Fat")';
+const several = new pw.Dataset({
+  name: "several responses", axis: Float64Array.from(data.axis), axisName: "Wavelength", axisUnit: "nm", X: Float64Array.from(data.X.flat()),
+  Y: Float64Array.from(data.y.flatMap((v, i) => [v, 2 * v + data.X[i][20], 1 + data.X[i][5]])), responseNames: NAMES, responseUnits: ["%", "%", "g/kg"],
+  ids: data.y.map((_, i) => (i < 24 ? `C${i + 1}` : `T${i - 23}`)), roles: data.y.map((_, i) => (i < 24 ? "calibration" : "test")), sourceRows: data.y.map((_, i) => (i < 24 ? i : i - 24)),
+  groups: data.y.map((_, i) => `g${Math.floor(i / 6)}`), groupName: "Batch", classes: data.y.map((_, i) => (i % 2 ? "b" : "a")), className: "Kind",
+  samples: [{ name: "SampleID", values: data.y.map((_, i) => `S${Math.floor(i / 2) + 1}`) }, { name: "Temperature", values: data.y.map((_, i) => 20 + (i % 7) / 4) }], source: { file: "several.csv" },
+});
+const { external, pure } = data;
+const P = (...steps) => pw.pipeline(...steps);
+const pls = P(pw.snv(), pw.pls({ components: 2 }));
+const folds = { foldIds: Array.from({ length: 24 }, (_, i) => (i % 4) + 1) };
+const splits = [0, 1].map((k) => ({ trainIndices: [...Array(24).keys()].filter((i) => i % 3 !== k), testIndices: [...Array(24).keys()].filter((i) => i % 3 === k) }));
+const search = (train, inner = folds) => pw.gridSearch(({ k }) => P(pw.pls({ components: k })), { k: [1, 2] }, train, inner);
+
+/** The study with three responses, or with the first of them: { cal, test, model }, model a PLS of the first response. */
+const givenTo = async (study) => ({ cal: study.role("calibration"), test: study.role("test"), model: await pls.fit(several.response("Moisture").role("calibration")) });
+const three = await givenTo(several);
+const first = await givenTo(several.response("Moisture"));
+
+// A result as one text: every field in order and every bit, but the fields that hold references.
+const REFERENCES = ["y", "responseName", "responseUnit", "Y", "responseNames", "responseUnits"];
+const eight = new DataView(new ArrayBuffer(8));
+const inWords = (v, seen = []) => {
+  if (typeof v === "number") return eight.setFloat64(0, v), Number.isNaN(v) ? "NaN" : eight.getBigUint64(0).toString(16);
+  if (typeof v === "function") return "(function)";
+  if (v === null || typeof v !== "object") return JSON.stringify(v) ?? "undefined";
+  if (seen.includes(v)) return "(again)";
+  if ("__wbg_ptr" in v) return "(engine)";
+  if (ArrayBuffer.isView(v)) return `[${Array.from(v, (x) => inWords(Number(x))).join()}]`;
+  const entries = v instanceof Map ? [...v] : Object.entries(v);
+  return `{${entries.filter(([key]) => !REFERENCES.includes(key) && key !== "seconds").map(([key, x]) => `${key}:${inWords(x, [...seen, v])}`).join()}}`;
+};
+/** Fitted on the calibration rows, and what it predicts of the test rows. */
+const through = async (template, { cal, test }) => {
+  const model = await template.fit(cal);
+  return { model, predictions: await model.predict(test) };
+};
+
+// ------------------------------------------------------------ every export
+
+/** The steps that learn from the spectra, the groups or nothing, each in fitSteps() and before a classifier. */
+const HOLDS = ["vipSelector", "srSelector"]; // (they hold a fitted model, which no classifier or fitSteps() takes)
+const X_STEPS = {
+  msc: () => pw.msc(), standardScale: () => pw.standardScale(), pqn: () => pw.pqn(), vsn: () => pw.vsn({ numCouples: 20, numIterations: 30 }), groupCenterStep: () => pw.groupCenterStep({ unseenGroup: "centroid" }), fittedImputerStep: () => pw.fittedImputerStep(), epo: () => pw.epo({ xExternal: external }),
+  glsw: () => pw.glsw({ mode: "grouped" }), spaSelector: () => pw.spaSelector({ numVariables: 6 }), pca: () => pw.pca({ numComponents: 4 }), eisc: () => pw.eisc({ constituentSpectra: pure }), vipSelector: () => pw.vipSelector(first.model, { threshold: 0.5 }), srSelector: () => pw.srSelector(first.model, { threshold: 1e-4 }),
+  featureUnion: () => pw.featureUnion([["all", "passthrough"], ["scores", [pw.snv(), pw.pca({ numComponents: 2 })]]]), columnTransformer: () => pw.columnTransformer([["low", pw.snv(), { start: 1050, end: 1150 }]]),
+};
+const transfer = (name, options = {}) => async ({ cal }) => (await pw[name](options).fit({ primary: cal, secondary: cal })).transform(cal);
+const values = (template) => async ({ cal, test }) => (await (await template.fit(cal)).predict(test)).labels;
+const plsda = P(pw.snv(), pw.plsda({ components: 2 }));
+
+/** What uses the spectra, the classes or the samples alone, by the name of the export (what is in brackets tells two calls of one apart). */
+const SPECTRA = {
+  // ---- models that learn no references
+  sbc: (s) => through(pw.sbc({ analyteSpectrum: pure[0] }), s),
+  plsda: (s) => through(plsda, s),
+  simca: (s) => through(P(pw.simca({ components: 2 })), s),
+  knn: (s) => through(P(pw.knn({ neighbors: 3 })), s),
+  discriminantAnalysis: (s) => through(P(pw.pca({ numComponents: 3 }), pw.discriminantAnalysis()), s),
+  "cls (pure spectra)": (s) => through(P(pw.cls({ pureSpectra: pure, component: 0, algorithm: "ls" })), s),
+  "pacls (pure spectra)": (s) => through(P(pw.pacls({ pureSpectra: pure, component: 0 })), s),
+  pca: async ({ cal, test }) => (await pw.pca({ numComponents: 3 }).fit(cal)).transform(test),
+  batchMonitor: async ({ cal }) => pw.batchMonitor({ numComponents: 2 }).fit(cal),
+  mcr: ({ cal }) => pw.mcr(cal, { numComponents: 2 }),
+  bootstrapPCA: ({ cal }) => pw.bootstrapPCA(2, cal, { numBootstraps: 50 }),
+  "crossValidate (classifiers)": async ({ cal }) => [await pw.crossValidate(plsda, cal, folds), await pw.crossValidate(plsda, cal, { splits: [0, 1, 2, 3].map((k) => ({ trainIndices: folds.foldIds.flatMap((f, i) => (f === k + 1 ? [] : [i])), testIndices: folds.foldIds.flatMap((f, i) => (f === k + 1 ? [i] : [])) })) }), await pw.crossValidate(P(pw.pca({ numComponents: 3 }), pw.plsda({ components: 2 })), cal, folds), await pw.crossValidate(P(pw.simca({ components: 1 })), cal, folds)],
+  plsdaPathSearch: ({ cal }) => pw.plsdaPathSearch([[], [pw.snv()]], [1, 2], cal, folds),
+  screenPLSDA: ({ cal }) => pw.screenPLSDA({ scatter: [pw.snv(), null] }, [1, 2], cal, folds),
+  "evaluate (classes)": async ({ cal, test }) => pw.evaluate(test, await (await plsda.fit(cal)).predict(test)),
+  "confusionMatrix, classificationReport": async (s) => [await pw.confusionMatrix(s.test, await values(plsda)(s)), await pw.classificationReport(s.test, await values(plsda)(s))],
+  // ---- a model of one response, and rows that have several
+  "pipeline (predict)": async ({ cal, test, model }) => [await model.predict(test), await model.predict(test, { onError: "row" }), await model.predictPath(test), await model.transform(test), await model.diagnostics(test), await model.latentDiagnostics(cal, { test })],
+  propagateSpectralUncertainty: ({ test, model }) => pw.propagateSpectralUncertainty(model, test, { noiseSD: 0.001, numSimulations: 100 }),
+  assessSpectralPrecision: ({ cal, model }) => pw.assessSpectralPrecision(cal, { Material: cal.ids.map(() => "A"), Preparation: cal.ids.map((_, i) => `p${Math.floor(i / 3)}`) }, { model, numSimulations: 0 }),
+  // ---- steps
+  ...Object.fromEntries(Object.entries(X_STEPS).map(([name, step]) => [`${name} (a step)`, async (s) => [HOLDS.includes(name) ? null : await (await pw.fitSteps([step()], s.cal)).transform(s.test), await through(P(HOLDS.includes(name) ? pw.snv() : step(), pw.plsda({ components: 1 })), s)]])),
+  fitSteps: async ({ cal, test }) => (await pw.fitSteps([pw.msc(), pw.standardScale()], cal)).transform(test),
+  fitStep: async ({ cal, test }) => (await pw.fitStep(pw.snipBaseline(), cal)).transform(test),
+  preprocess: ({ cal }) => pw.preprocess(cal, [pw.snv()]),
+  groupCenter: async ({ cal }) => (await pw.groupCenter().fit(cal)).transform(cal),
+  fittedImputer: async ({ cal, test }) => (await pw.fittedImputer().fit(cal)).transform(test),
+  normalizationReport: ({ cal, test }) => pw.normalizationReport([pw.snv()], test, { fitOn: cal }),
+  backgroundFit: async ({ cal, test }) => (await pw.fitStep(pw.backgroundFit({ background: test.take([0]) }), cal)).transform(cal),
+  "epo (a dataset as the external spectra)": ({ cal, test }) => through(P(pw.epo({ xExternal: test, numComponents: 1 }), pw.plsda({ components: 1 })), { cal, test }),
+  // ---- spectra and samples
+  selectSamples: ({ cal }) => pw.selectSamples(cal, { count: 5, steps: [pw.snv()] }),
+  makeSplits: ({ cal }) => pw.makeSplits(cal, { method: "kfold", numFolds: 4 }),
+  spaSelect: ({ cal }) => pw.spaSelect(cal, { numVariables: 5 }),
+  intervalSteps: ({ cal }) => pw.intervalSteps(cal, { width: 8 }),
+  movingBlockSD: ({ cal }) => pw.movingBlockSD(cal),
+  interpolateAxis: ({ cal }) => pw.interpolateAxis(cal, { commonXAxis: cal.axis.slice(2, 20) }),
+  removeCosmicRays: ({ cal }) => pw.removeCosmicRays(cal, { groups: "Batch" }),
+  hampelDespike: ({ cal }) => pw.hampelDespike(cal, { window: 5 }),
+  kernelTwoSampleTest: ({ cal, test }) => pw.kernelTwoSampleTest(cal, test, { numPermutations: 19 }),
+  spectralDistance: ({ cal, test }) => pw.spectralDistance(cal, test),
+  featureSchema: async ({ cal, test }) => (await pw.featureSchema().fit(cal)).transform(test),
+  checkMetadataFunction: ({ cal }) => pw.checkMetadataFunction((X) => X, cal),
+  metadataFunction: ({ cal }) => pw.metadataFunction({ func: (X) => X }).fit(cal).transform(cal),
+  "addOffset, scaleByFactor, subtractReference, divideByReference": ({ cal }) => [pw.addOffset(cal, 0.1), pw.scaleByFactor(cal, 2), pw.subtractReference(cal, cal.X.slice(0, p)), pw.divideByReference(cal, new Float64Array(p).fill(2))],
+  // (the calibration rows an export checks itself with are spectra)
+  exportModel: ({ cal, model }) => pw.exportModel(model, { filename: "m.py", calibration: cal }),
+  exportBundle: ({ cal, test, model }) => pw.exportBundle(model, test, { calibration: cal }),
+  curation: async ({ cal }) => (await pw.curation()).excludeSamples(cal.ids[0], { reason: "a bubble" }).apply(cal),
+  // ---- instruments
+  directStandardization: transfer("directStandardization"),
+  "directStandardization (with a model)": async ({ cal, test, model }) => (await pw.directStandardization().fit({ primary: cal, secondary: cal })).withModel(model).predict(test),
+  refitTransfer: async ({ cal }) => (await pw.refitTransfer((await pw.directStandardization().fit({ primary: cal, secondary: cal })).describe(), { primary: cal, secondary: cal })).transform(cal),
+  piecewiseDirectStandardization: transfer("piecewiseDirectStandardization"),
+  spectralSpaceTransform: transfer("spectralSpaceTransform"),
+  canonicalCorrelationTransfer: transfer("canonicalCorrelationTransfer"),
+  transferOrthogonalProjection: transfer("transferOrthogonalProjection"),
+  loadingSpaceStandardization: async ({ cal }) => (await pw.loadingSpaceStandardization({ numComponents: 1, referenceTemperature: 20 }).fit(cal, { sampleIds: cal.ids.map((_, i) => `S${Math.floor(i / 3)}`), temperature: cal.ids.map((_, i) => 20 + 10 * (i % 3)) })).describe(),
+  spectralRegistration: async ({ cal }) => (await pw.spectralRegistration().fit(cal)).transform(cal),
+  piecewiseSpectralRegistration: async ({ cal }) => {
+    const peaks = new pw.Dataset({ ...cal, X: cal.X.map((_, k) => Math.exp(-(((cal.axis[k % p] - 1100) / 30) ** 2)) + Math.exp(-(((cal.axis[k % p] - 1300) / 30) ** 2))) });
+    return (await pw.piecewiseSpectralRegistration({ anchorWindows: [[1050, 1150], [1250, 1350]] }).fit(peaks)).transform(peaks);
+  },
+  // ---- the dataset, and what gives one
+  "Dataset (its samples)": ({ cal }) => [cal.column("Temperature"), cal.groupNames(), cal.withSamples([{ name: "pH", values: cal.ids.map((_, i) => i) }]), cal.window(1050, 1100), cal.sortBy("Temperature"), cal.where("Batch", "g1")],
+  "datasets.withClasses": ({ cal }) => [pw.datasets.withClasses(cal, cal.ids.map((_, i) => (i % 3 ? "x" : "y"))), pw.datasets.withClasses(cal, "SampleID")],
+  "datasets.withReferences": ({ cal }) => pw.datasets.withReferences(cal, `id,Starch (%)\n${cal.ids.map((id, i) => `${id},${(i * 7) % 5}.5`).join("\n")}`),
+};
+
+const evaluated = async ({ test, model }) => [test, await model.predict(first.test)];
+/** What needs the references, and takes one response here so far (or in PATworks too). */
+const REFUSES = {
+  // ---- the dataset itself: step S2 of A8
+  "Dataset (row)": ({ cal }) => cal.row("C1"),
+  "Dataset (average)": ({ cal }) => cal.average({ by: "SampleID" }),
+  "datasets.toCSV": ({ cal }) => pw.datasets.toCSV(cal),
+  "datasets.stack": ({ cal, test }) => pw.datasets.stack([cal, test]),
+  "datasets.withClasses (a function, which is given the reference)": ({ cal }) => pw.datasets.withClasses(cal, (row) => (row.reference > 2 ? "a" : "b")),
+  "augmentation.augment": ({ cal }) => pw.augmentation.augment(cal, [pw.augmentation.addNoise({ scale: 0.001, seed: 3 })]),
+  // ---- models
+  ...Object.fromEntries(Object.entries({ pls: () => pw.pls({ components: 2 }), pcr: () => pw.pcr({ components: 2 }), mlr: () => pw.mlr(), knnRegression: () => pw.knnRegression({ neighbors: 3 }), cls: () => pw.cls({ algorithm: "ls" }), pacls: () => pw.pacls(), huberPls: () => pw.huberPls({ components: 2 }), kernelPls: () => pw.kernelPls({ components: 2 }), locallyWeightedPls: () => pw.locallyWeightedPls({ components: 2, numNeighbors: 12 }), lssvm: () => pw.lssvm(), sport: () => pw.sport({ views: [[pw.snv()], []], components: [1, 1] }), predictorEnvelope: () => pw.predictorEnvelope({ dimension: 2 }) })
+    .map(([name, model]) => [name, ({ cal }) => P(pw.selectFeatures({ features: [2, 9, 17, 30] }), model()).fit(cal)])),
+  // ---- steps that learn them
+  ...Object.fromEntries(Object.entries({ eisc: () => pw.eisc(), oplec: () => pw.oplec(), osc: () => pw.osc(), oplsFilter: () => pw.oplsFilter(), directOrthogonalization: () => pw.directOrthogonalization(), foldPLSSelector: () => pw.foldPLSSelector(), intervalPLSSelector: () => pw.intervalPLSSelector({ width: 10, components: 2 }), carsSelector: () => pw.carsSelector({ numIterations: 8, numComponents: 2 }), mcuveSelector: () => pw.mcuveSelector({ numResamples: 20 }), covSelSelector: () => pw.covSelSelector({ topK: 6 }), recursivePLSSelector: () => pw.recursivePLSSelector() })
+    .map(([name, step]) => [name, ({ cal }) => P(step(), pw.pls({ components: 2 })).fit(cal)])),
+  "featureUnion (a branch that learns them)": ({ cal }) => P(pw.featureUnion([["all", "passthrough"], ["picked", pw.covSelSelector({ topK: 3 })]]), pw.pls({ components: 2 })).fit(cal),
+  "fitStep (eisc)": ({ cal }) => pw.fitStep(pw.eisc(), cal),
+  // ---- routes
+  crossValidate: ({ cal }) => pw.crossValidate(pls, cal, folds),
+  "crossValidate (splits)": ({ cal }) => pw.crossValidate(pls, cal, { splits }),
+  "crossValidate (refitted here)": ({ cal }) => pw.crossValidate(P(pw.lssvm()), cal, folds),
+  "crossValidate (pure spectra, whose score needs them)": ({ cal }) => pw.crossValidate(P(pw.cls({ pureSpectra: pure, component: 0, algorithm: "ls" })), cal, folds),
+  imputedCrossValidate: ({ cal }) => pw.imputedCrossValidate(pls, cal, folds),
+  gridSearch: ({ cal }) => search(cal),
+  randomSearch: ({ cal }) => pw.randomSearch(({ k }) => P(pw.pls({ components: k })), { k: [1, 2, 3] }, cal, { numCandidates: 2, seed: 4, ...folds }),
+  plsPathSearch: ({ cal }) => pw.plsPathSearch([[]], [1, 2], cal, folds),
+  nestedValidate: ({ cal }) => pw.nestedValidate(search, new pw.Dataset({ ...cal, groups: null }), folds),
+  permutationTest: ({ cal }) => pw.permutationTest(pls, cal, { numPermutations: 3 }),
+  "permutationTest (refitted here)": ({ cal }) => pw.permutationTest(P(pw.lssvm()), cal, { numPermutations: 3 }),
+  "permutationTest (a function)": ({ cal }) => pw.permutationTest(() => 1, cal, { numPermutations: 3, direction: "maximize" }),
+  bootstrapPLS: ({ cal }) => pw.bootstrapPLS(pls, cal, { numBootstraps: 50 }),
+  screenPLS: ({ cal }) => pw.screenPLS({ scatter: [pw.snv(), null] }, [1, 2], cal, folds),
+  intervalPLSSearch: ({ cal }) => pw.intervalPLSSearch(cal, { width: 10, components: [1, 2], ...folds }),
+  multiIntervalPLSSearch: ({ cal }) => pw.multiIntervalPLSSearch(cal, { width: 20, components: [1, 2], ...folds }),
+  mccvOutlierMap: ({ cal }) => pw.mccvOutlierMap(2, cal, { numResamples: 20 }),
+  splitConformal: ({ cal }) => pw.splitConformal(pls).fit(cal),
+  predictionEnsemble: ({ cal }) => pw.predictionEnsemble([pw.pls({ components: 1 }), pw.pcr({ components: 2 })]).fit(cal),
+  multiBlockRegressor: ({ cal }) => pw.multiBlockRegressor({ estimator: pw.pls({ components: 1 }) }).fit({ a: cal, b: cal }),
+  domainInvariantPls: ({ cal, test }) => pw.domainInvariantPls({ components: 1 }).fit(cal, test),
+  dynamicOrthogonalProjection: ({ cal, test }) => pw.dynamicOrthogonalProjection().fit({ primary: cal, secondary: test }),
+  // ---- what a fitted model says of rows with references
+  "pipeline (score)": ({ test, model }) => model.score(test),
+  "pipeline (predictionDiagnostics)": ({ test, model }) => model.predictionDiagnostics(test),
+  "pipeline (sampleDiagnostics)": ({ cal, model }) => model.sampleDiagnostics(cal),
+  "pipeline (studentizedResiduals)": ({ cal, model }) => model.studentizedResiduals(cal),
+  "pipeline (regressionInfluence)": ({ cal, model }) => model.regressionInfluence(cal),
+  "pipeline (cooksDistance)": ({ cal, model }) => model.cooksDistance(cal),
+  "pipeline (plsInnerRelations)": ({ cal, model }) => model.plsInnerRelations(cal),
+  limitOfDetection: ({ cal, model }) => pw.limitOfDetection(model, cal),
+  summarizeWorkflow: ({ cal, model }) => pw.summarizeWorkflow(model, cal),
+  biasCorrected: ({ cal, model }) => pw.biasCorrected(model).fit(cal),
+  correctBias: ({ cal, model }) => pw.correctBias(model, cal),
+  challengeModel: ({ test, model }) => pw.challengeModel(model, test, "offset", [0, 0.01], { limit: 0.5 }),
+  // ---- scores
+  evaluate: async (s) => pw.evaluate(...(await evaluated(s))),
+  evaluateMetric: async (s) => pw.evaluateMetric("rmse", ...(await evaluated(s))),
+  regressionStatistics: async (s) => pw.regressionStatistics(...(await evaluated(s))),
+  rpd: async (s) => pw.rpd(...(await evaluated(s))),
+  randomizationTest: async (s) => pw.randomizationTest(...(await evaluated(s)), (await evaluated(s))[1]),
+  pairedModelComparison: async (s) => pw.pairedModelComparison(...(await evaluated(s)), (await evaluated(s))[1]),
+  // ---- variables and samples chosen by them
+  carsSelect: ({ cal }) => pw.carsSelect(cal, { numIterations: 8, numComponents: 2 }),
+  mcuveSelect: ({ cal }) => pw.mcuveSelect(cal, { numResamples: 20, numComponents: 2 }),
+  covSel: ({ cal }) => pw.covSel(cal, { topK: 4 }),
+  recursivePLS: ({ cal }) => pw.recursivePLS(cal),
+  plsSelectionWorkflow: ({ cal }) => pw.plsSelectionWorkflow({ numComponents: 2, topK: 5 })(cal, {}),
+  selectionStability: ({ cal }) => pw.selectionStability(pw.plsSelectionWorkflow({ numComponents: 2, topK: 5 }), cal, { numResamples: 5 }),
+  "selectSamples (on the references)": ({ cal }) => pw.selectSamples(cal, { count: 5, on: "y" }),
+  nextReferenceSample: ({ cal, test }) => pw.nextReferenceSample(cal, cal, test, test),
+  selectAssayBatch: ({ cal, test }) => pw.selectAssayBatch(cal, test, test.ids, { batchSize: 2 }),
+  // ---- mixtures, files
+  fitCLS: ({ cal }) => pw.fitCLS(cal),
+  fitPACLS: ({ cal }) => pw.fitPACLS(cal),
+  recipe: ({ cal }) => pw.recipe({ study: cal, window: [1000, 1390], template: pls }),
+};
+/** Which of them takes several, with the step of A8 that opened it. (None yet: S1 has the dataset and the contract.) */
+const SEVERAL = {};
+
+/** Not given a dataset with references: factories of steps and models that need no fit to be known, designs, names, numbers and results of other functions. */
+const NO_DATA = `
+  PatworksError accuracy balancedAccuracy buildId classificationScore matthewsCorrelation metricDefinition compareChallenges detectionPerformance pairedClassifierComparison
+  load loadExtras matlabNumberLabel resolveSplit resolveSteps parameterGrid sampleParameters screeningPlan stepChain stepGrid step openRecipe transferTemplate groupSpellingWarnings
+  writePairedModelReport writeSpectralPrecisionReport
+  kalmanFilter kalmanModel kalmanStream movingBlockStream residualControlChart variogram scoreEllipse replayReferenceRun multiwayPCA alignMeasurements estimateDetectorNoise fitNetAnalyteSignal applyNetAnalyteSignal
+  airpls arpls asls bandNormalize beads blockScale centeredVectorNormalize constantBaseline convertIntensity detrend emsc featureModeScale gaussianSmoother hampel imodpolyBaseline linearBaseline lowessSmoother meanCenter meanFilter medianFilter minMaxScale modifiedSincFilter nonNegative norrisWilliams paretoScale peakNormalize poissonScale psplineSmoother rangeNormalize referenceBaseline rnv rubberband savgol selectFeatures selectRange simcaDerivative snipBaseline snv spectralBandFeatures splineBaseline subsetSNV topHatBaseline vastScale vectorNormalize waveletDenoiser whittaker
+  datasets.load datasets.fromJSON datasets.fromCSV datasets.fromJCAMP datasets.fromSPC datasets.fromOPUS datasets.fromMRSpectra datasets.fromTable datasets.fromXLSX datasets.importSpectra
+  augmentation.addNoise augmentation.baselineShift augmentation.spectrumScale augmentation.scatterShift augmentation.indexShift augmentation.fractionalShift augmentation.gaussianBroadening augmentation.randomState augmentation.seedGlobalRandomState
+  ${Object.keys(pw.doe).map((name) => `doe.${name}`).join(" ")}
+`.trim().split(/\s+/);
+
+console.log("\nEvery export\n");
+{
+  const names = (key) => key.replace(/ \(.*/, "").split(", ");
+  const listed = new Map();
+  for (const [kind, keys] of Object.entries({ SPECTRA: Object.keys(SPECTRA), SEVERAL: Object.keys(SEVERAL), REFUSES: Object.keys(REFUSES), NO_DATA })) for (const name of keys.flatMap(names)) listed.set(name, [...(listed.get(name) ?? []), kind]);
+  const exported = Object.entries(pw).flatMap(([name, value]) => (typeof value === "function" ? [name] : value !== null && typeof value === "object" && !Array.isArray(value) ? Object.keys(value).map((key) => `${name}.${key}`) : []));
+  const later = new Set([...Object.entries(contract.STEPS).filter(([, s]) => s.item === "later"), ...Object.entries(contract.MODELS).filter(([, m]) => m.module === "more")].map(([op]) => op.toLowerCase()));
+  const familyChecks = readdirSync(`${root}tools`).filter((name) => /^check_\w+\.mjs$/.test(name)).map((name) => readFileSync(`${root}tools/${name}`, "utf8")).filter((text) => text.includes("family_checks.mjs"));
+  const called = familyChecks.flatMap((text) => text.split(/\bcalled\(/).slice(1)).map((call) => call.split("{ data")[0]);
+  const tried = (name) => later.has(name.toLowerCase()) || called.some((call) => call.includes(`pw.${name}(`));
+  const unknown = exported.filter((name) => !listed.has(name) && !tried(name));
+  check(`each of the ${exported.length} functions is in a list`, !unknown.length, `not known: ${unknown.join(", ")}. Add each to SPECTRA, SEVERAL, REFUSES or NO_DATA of this script, with a call on a dataset of several responses.`);
+  const gone = [...listed.keys()].filter((name) => !exported.includes(name));
+  check("the lists name no function that is not there", !gone.length, gone.join(", "));
+}
+
+const other = [];
+for (const [name, run] of Object.entries(SPECTRA)) {
+  const results = [];
+  for (const study of [three, first]) {
+    try {
+      results.push(inWords(await run(study)));
+    } catch (error) {
+      results.push(`${error?.code ?? error?.stack}: ${error?.message}`);
+      other.push(`${name} with ${study === three ? "three responses" : "one response"}: ${results.at(-1)}`);
+    }
+  }
+  if (results[0] !== results[1] && !other.some((line) => line.startsWith(`${name} with`))) {
+    const at = [...results[0]].findIndex((c, i) => c !== results[1][i]);
+    other.push(`${name}: ${results.map((text) => text.slice(Math.max(0, at - 60), at + 60)).join("\n             then: ")}`);
+  }
+}
+check(`${Object.keys(SPECTRA).length} calls that use no references give what they give with one response, to the last bit`, !other.length, other.join("\n         "));
+
+/** The refusals the contract words, with the function that takes one response in front: every model and step, and these routes. The others are those of the dataset's own y. */
+const WORDED = ["crossValidate", "imputedCrossValidate", "bootstrapPLS", "screenPLS", "intervalPLSSearch", "multiIntervalPLSSearch", "splitConformal", "predictionEnsemble"];
+const learners = [...Object.entries(contract.STEPS), ...Object.entries(contract.MODELS)].map(([op]) => (op === "pls1" ? "pls" : op.toLowerCase()));
+const wrong = [];
+for (const [name, run] of Object.entries(REFUSES)) {
+  const error = await errorOf(() => run(three));
+  const worded = (WORDED.includes(name.replace(/ \((splits|refitted here)\)$/, "")) || learners.includes(name.replace(/ \(a branch.*/, "").toLowerCase()));
+  if (worded !== /^\w+\(\) /.test(error?.message)) wrong.push(`${name}: ${worded ? "the contract words this one" : "expected the words of the dataset"}: ${error?.message}`);
+  if (error?.code !== "SEVERAL_RESPONSES" || !/^(This|[a-z]\w+\(\) (takes|works with) one response( so far)?, and this) dataset has 3 .*data\.response\("Moisture"\)/.test(error.message)) wrong.push(`${name}: ${error ? `${error.code ?? error.name}: ${error.message}` : "it runs"}`);
+  const fine = await errorOf(() => run(first));
+  if (fine) wrong.push(`${name} with one response: ${fine.code ?? fine.name}: ${fine.message}`);
+}
+check(`${Object.keys(REFUSES).length} calls that need the references say SEVERAL_RESPONSES, and run with one response`, !wrong.length, wrong.join("\n         "));
+
+{
+  const labels = async (template) => {
+    const { model, predictions } = await through(template, three);
+    return [model.responseName, model.responseUnit, predictions.responseName, predictions.responseUnit];
+  };
+  const unnamed = [await labels(pw.sbc({ analyteSpectrum: pure[0] })), await labels(P(pw.cls({ pureSpectra: pure, component: 0, algorithm: "ls" })))];
+  check("a model that learned none of several responses predicts none by name", unnamed.flat().every((text) => text === ""), JSON.stringify(unnamed));
+  const { responseName, responseUnit } = await three.model.predict(three.test);
+  check("a model fitted on one of them predicts that one, whatever the rows have", responseName === "Moisture" && responseUnit === "%", `${responseName} ${responseUnit}`);
+  const joined = SPECTRA["datasets.withReferences"](three);
+  check("datasets.withReferences() puts its one response in the place of all", same([joined.responseName, joined.responseUnit, Object.hasOwn(joined, "Y"), joined.y.length], ["Starch", "%", false, 24]), JSON.stringify(Object.keys(joined)));
+  const kept = (await pw.fitSteps([pw.msc()], three.cal)).transform(three.test);
+  check("steps leave the responses with their rows", same(list((await kept).Y), list(three.test.Y)) && same((await kept).responseNames, NAMES));
+}
+
+// ------------------------------------------------------------ the contract
+
+console.log("\nWhat the contract says of three responses\n");
+{
+  const [ONE, SO_FAR, SEVERAL_] = [1, "one so far", "several"];
+  const declarations = [...Object.entries(contract.STEPS), ...Object.entries(contract.MODELS)].map(([op, d]) => [op, d.responses]);
+  check("each step, model and route takes 1, one so far or several", [...declarations, ...Object.entries(contract.ROUTES).map(([route, r]) => [route, r.responses])].every(([, takes]) => [undefined, ONE, SO_FAR, SEVERAL_].includes(takes)));
+
+  // The sentence of each, on the route that fits it: the name in it is a function of the module, and the words are those of its kind.
+  const wrong = [];
+  let [counted, ofPatworks] = [0, 0];
+  for (const op of [...Object.keys(contract.STEPS), ...Object.keys(contract.MODELS)]) {
+    const model = op in contract.MODELS;
+    const alone = op === "PredictionEnsemble" ? { members: [{ steps: [{ op: "pls1" }] }] } : model ? { steps: [{ op }] } : [{ op }];
+    const plan = contract.planOf(alone, "fit", { responses: NAMES });
+    const refusal = contract.responsesRefusal(plan, NAMES);
+    if (plan.response !== "numeric") {
+      if (refusal || plan.several) wrong.push(`${op} learns no numbers and is refused`);
+      continue;
+    }
+    counted++;
+    const takes = (model ? contract.declaredModel({ op }) : contract.declared({ op })).responses;
+    const [, name] = refusal?.message.match(/^(\w+)\(\) /) ?? [];
+    const one = `, and ${HAS}`;
+    const wanted = takes === ONE ? `${name}() takes one response${one}${model ? ". Fit one model for each: template.fit(data.response(\"Moisture\"))." : ": give it data.response(\"Moisture\")."}` : `${name}() works with one response so far${one}: give it data.response("Moisture"). PATworks takes several.`;
+    if (takes === ONE) ofPatworks++;
+    if (typeof pw[name] !== "function" || refusal.message !== wanted || refusal.code !== "SEVERAL_RESPONSES" || refusal.upstream !== (takes === ONE) || refusal.opens !== (takes === ONE ? null : "A8")) wrong.push(`${op}: ${JSON.stringify(refusal)}`);
+  }
+  check(`the ${counted} steps and models that learn numbers say which function it is, and whether PATworks takes several (${ofPatworks} do not there either)`, counted > 20 && !wrong.length, wrong.join("\n         "));
+
+  // By name, as PATworks' help and source say it (the engine's models and steps, and the first of a later family).
+  const inPatworks = ["CARSSelector", "HuberPLS", "OPLEC", "PredictorEnvelope", "RecursivePLSSelector", "SPORT"];
+  const declaredOne = [...Object.entries(contract.STEPS).filter(([, s]) => s.item !== "later").map(([op]) => contract.declared({ op })), ...Object.entries(contract.MODELS).filter(([op, m]) => m.module !== "more" || op === "PredictorEnvelope").map(([op]) => contract.declaredModel({ op }))].filter((d) => d.response === "numeric" && d.responses === ONE).map((d) => d.op).sort();
+  check(`PATworks takes one response in ${inPatworks.join(", ")}, and several in the others`, same(declaredOne, inPatworks), declaredOne.join(", "));
+
+  const said = (template, route, names = NAMES) => contract.planOf(template, route, { responses: names }).refusal;
+  const steps = (...ops) => ({ steps: ops.map((op) => ({ op })) });
+  check("what takes one response in PATworks too is named before what does so here", said(steps("OSC", "CARSSelector", "pls1"), "crossValidate").message.startsWith("carsSelector() takes one response"));
+  check("... also in a member of an ensemble", said({ members: [steps("pls1"), steps("HuberPLS")] }, "crossValidate").message.startsWith("huberPls() takes one response"));
+  check("... else the route, then the first step", said(steps("OSC", "pls1"), "crossValidate").message.startsWith("crossValidate() works with one response so far") && said(steps("OSC", "pls1"), "fit").message.startsWith("osc() works with one"));
+  check("a refusal of the route on other grounds comes before", said(steps("VIPSelector", "pls1"), "crossValidate").reason === "fitted-model");
+  check("a classifier, and one response, are not refused", said(steps("plsda"), "crossValidate") === null && said(steps("OSC", "pls1"), "crossValidate", ["Moisture"]) === null && said(steps("OSC", "pls1"), "crossValidate", null) === null);
+  const plan = (names, more) => contract.planOf({ steps: [{ op: "pls1", ...more }] }, "crossValidate", { responses: names, missingResponses: 1 });
+  check("several responses, or a model that leaves out rows, are refitted here with the extras module; one response is not", same([plan(NAMES), plan(["Fat"], { missingY: "omit" }), plan(["Fat"])].map(({ several, omits, loop, module }) => [several, omits, loop, module]), [[true, false, "refit", "extra"], [false, true, "refit", "extra"], [false, false, "engine-plain", "start"]]));
+}
+
+console.log(failures ? `\n${failures} failed` : "\nAll checks of several responses passed");
+process.exit(failures ? 1 : 0);

@@ -17,14 +17,14 @@
 
 - Title: Dataset
 - Stage: data
-- Purpose: Holds spectra, axis, response, ids, roles, batches, classes and any other column about the samples, and cuts, joins, sorts and averages them together.
-- Use it when: In a script you need part of a study, or more about its samples: one range, one instrument, from cold to warm, or repeat scans averaged. Reference values, batches, classes and other columns stay with their spectra.
+- Purpose: Holds spectra, axis, one or several responses, ids, roles, batches, classes and any other column about the samples, and cuts, joins, sorts and averages them together.
+- Use it when: In a script you need part of a study, or more about its samples: one range, one instrument, from cold to warm, or repeat scans averaged. Reference values, batches, classes and other columns stay with their spectra. With several responses, Y and responseNames hold them; response("Fat") is the dataset of one, which a model is fitted on, and whereReferences("Fat") keeps the samples that have a value.
 - Not when: You average rows that are not scans of one sample: average() goes by the name alone. Take out bad scans and cosmic rays before you average. Averaging makes noise smaller, not a difference between days or fillings. Scans you do not average must stay together in the cross-validation: withGroups("SampleID") for the data and { method: "groups" } for the folds. Words such as low and high have no order, so sortBy() refuses them.
-- Also called: spectraldata, container, table, rows, subset, window, select, ids, column, metadata, temperature, operator, time, join, sort, order, average, replicates, withSamples, withGroups, where, average scans
+- Also called: spectraldata, container, table, rows, subset, window, select, ids, column, metadata, temperature, operator, time, join, sort, order, average, replicates, withSamples, withGroups, where, average scans, several responses, multiple responses, multiresponse, missing reference values, whereReferences, hasReference
 - Needs: nothing
 - Script name: Dataset
 - Compare with: stack, readTable, removeCosmicRays, makeSplits
-- Evidence: samples_patworks.json#average; samples_patworks.json#join; samples_reference.json#average; samples_reference.json#order
+- Evidence: samples_patworks.json#average; samples_patworks.json#join; samples_reference.json#average; samples_reference.json#order; check_responses.mjs[A dataset with several responses] what PATworks' tests give and refuse
 
 <!-- expect: \d+ scans of \d+ samples, averaged to \d+ spectra; noise \d\.\d\d % of the range of the data before, \d\.\d\d % after -->
 ```js
