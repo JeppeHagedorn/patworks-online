@@ -3360,6 +3360,85 @@
      ]
     }
    }
+  ],
+  "modelTests": [
+   {
+    "name": "calibratedModelMatchesJointOracleAndFinalPass",
+    "tolerances": {
+     "contributions": 2e-08,
+     "q": 5e-11,
+     "scores": 1e-09
+    },
+    "source": {
+     "file": "tests/IterativeTargetDetectionTest.m",
+     "test": "calibratedModelMatchesJointOracleAndFinalPass",
+     "lines": [
+      174,
+      176,
+      177,
+      178,
+      186,
+      188
+     ],
+     "matlab": [
+      "f = patworks.detection.applyTargetDetection(r.Model,X);",
+      "testCase.verifyEqual(f.Contributions,C,AbsTol=2e-8);",
+      "testCase.verifyEqual(f.QResiduals,q,AbsTol=5e-11);",
+      "testCase.verifyEqual(f.Scores,r.Scores,AbsTol=1e-9);",
+      "testCase.verifyEqual(f.DecisionMode,\"calibrated\");",
+      "testCase.verifyFalse(isfield(f,'ModelClutterMask'));"
+     ]
+    }
+   },
+   {
+    "name": "heldOutSpectraScoreIndependentlyOfCompanionRows",
+    "tolerances": {
+     "scores": 2e-09,
+     "q": 1e-13
+    },
+    "source": {
+     "file": "tests/IterativeTargetDetectionTest.m",
+     "test": "heldOutSpectraScoreIndependentlyOfCompanionRows",
+     "lines": [
+      193,
+      198,
+      203,
+      209,
+      214
+     ],
+     "matlab": [
+      "r = patworks.detection.iterativeTargetDetection(X(1:180,:),T,Method=method);",
+      "cube = reshape(holdout(order,:),3,4,[]);",
+      "testCase.verifyEqual(reordered.Scores(mask,:),f.Scores(order(mask),:),AbsTol=2e-9);",
+      "testCase.verifyEqual(point.QResiduals,f.QResiduals(row),AbsTol=1e-13);",
+      "testCase.verifyEqual(f.PixelClass(end),\"no-call\");"
+     ]
+    }
+   },
+   {
+    "name": "axisValidationAndWhollyExcludedImages",
+    "tolerances": {},
+    "source": {
+     "file": "tests/IterativeTargetDetectionTest.m",
+     "test": "axisValidationAndWhollyExcludedImages",
+     "lines": [
+      219,
+      221,
+      223,
+      227,
+      233,
+      235
+     ],
+     "matlab": [
+      "nm = 1000:-8:928;",
+      "f = patworks.detection.applyTargetDetection(r,nan(2,3,10),Mask=false(2,3), ...",
+      "testCase.verifyEqual(f.PixelClass,repmat(\"excluded\",6,1));",
+      "'patworks:detection:SpectralAxisMismatch');",
+      "'patworks:detection:BandMismatch');",
+      "'patworks:detection:SpectralAxis');"
+     ]
+    }
+   }
   ]
  }
 }

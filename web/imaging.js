@@ -1,6 +1,7 @@
 // Spectra against a library of target spectra (pw.spectralSimilarity()), the
 // pure pixels of an image (pw.unmixSuccessiveProjection()), and the pixels that
-// hold a known material (pw.iterativeTargetDetection()). patworks.js loads this
+// hold a known material (pw.iterativeTargetDetection(), and with its model
+// pw.applyTargetDetection()). patworks.js loads this
 // file with the first call; the engine (spectral_similarity.rs, unmixing.rs and
 // target_detection.rs, in the module of the later families) has the arithmetic.
 // No DOM.
@@ -25,6 +26,9 @@ export function functions({ Dataset, PatworksError, choice, engine, matrixInput,
     "patworks:detection:BandMismatch": "SHAPE_MISMATCH",
     "patworks:detection:InsufficientData": "TOO_FEW_ROWS",
     "patworks:detection:SpectralAxis": "INVALID_OPTION",
+    "patworks:detection:SpectralAxisMismatch": "AXIS_MISMATCH",
+    "patworks:detection:InvalidModel": "INVALID_MODEL",
+    "patworks:detection:ModelVersion": "INVALID_MODEL",
     "patworks:detection:ClutterRank": "COMPONENTS_UNAVAILABLE",
     "patworks:detection:UnidentifiableTargets": "UNIDENTIFIABLE",
   };
@@ -133,6 +137,46 @@ export function functions({ Dataset, PatworksError, choice, engine, matrixInput,
     }
   }
 
+  /** A list of rows of `cols` finite numbers as one array; null when it is none. (A model read from a file may hold anything.) */
+  const flatRows = (rows, cols) => {
+    const list = Array.isArray(rows) && rows.every((row) => Array.isArray(row) && row.length === cols) ? rows.flat() : [NaN];
+    return list.every(Number.isFinite) ? Float64Array.from(list) : null;
+  };
+
+  /** The model of a fit, or of its whole result, checked: what the engine takes of it. */
+  function modelOf(given, name) {
+    const m = given?.model ?? given;
+    const wrong = (what) => refuse("InvalidModel", `The model of ${name} ${what}; give the model of an iterativeTargetDetection() result`);
+    if (m?.kind !== "TargetDetection" || !Object.hasOwn(m, "version")) throw wrong(`is no target detector (got ${shown(m?.kind ?? m)})`);
+    if (m.version !== 1) throw refuse("ModelVersion", `${name} reads version 1 of a target detector; this one has version ${shown(m.version)}`);
+    const { targets, clutterBasis, whiteningDirections, whiteningFactors, clutterMeanContribution, scoreScale, coefficientResolution, lowThreshold, highThreshold, qLimit, targetNames, axis, axisUnits } = m;
+    const [count, cols] = [targets?.length, targets?.[0]?.length];
+    const matrices = [targets, clutterBasis, whiteningDirections].map((rows) => flatRows(rows, cols));
+    if (!(cols > 0) || matrices.includes(null) || !clutterBasis.length) throw wrong("needs targets, clutterBasis and whiteningDirections as rows of finite numbers, one per variable");
+    const vectors = [[whiteningFactors, whiteningDirections.length], [clutterMeanContribution, count], [scoreScale, count]].map(([list, length]) => (Array.isArray(list) ? flatRows([list], length) : null));
+    const positive = (list) => list.every((v) => v > 0);
+    if (vectors.includes(null) || !positive(vectors[0]) || !positive(vectors[2])) throw wrong("needs a factor above 0 per whitening direction, and a mean and a scale above 0 per target");
+    const limits = [coefficientResolution, lowThreshold, highThreshold, qLimit];
+    if (!limits.every((v) => Number.isFinite(v) && v >= 0) || lowThreshold === 0 || highThreshold <= lowThreshold) throw wrong("needs a resolution and a limit of Q of at least 0, and a high threshold above a low one above 0");
+    if (!namesFit(targetNames, count)) throw wrong("needs a name for each target");
+    if (typeof axisUnits !== "string" || (axis !== null && !flatRows([axis], cols))) throw wrong("needs one position per variable and their unit, or null and an empty text");
+    return { cols, targetNames, qLimit, axis, axisUnits, engine: [...matrices, ...vectors, Float64Array.from(limits)] };
+  }
+
+  /** Whether a list has a text for each of `count` targets, no two alike. */
+  const namesFit = (names, count) => Array.isArray(names) && names.length === count && names.every((v) => typeof v === "string" && v.trim()) && new Set(names).size === count;
+
+  /** Refuses spectra (pixelsOf()) that are not on the axis of a model. A model without one, as one of plain rows is, counts variables only. */
+  function sameVariables(model, x, o, name) {
+    if (x.cols !== model.cols) throw refuse("BandMismatch", `The spectra of ${name} have ${x.cols} variables, the model ${model.cols}`);
+    const { axis, axisUnits } = axisOf(x, o, name);
+    if (model.axis === null && x.axis) return;
+    if ((axis === null) !== (model.axis === null) || (axis && !sameAxis(axis, model.axis)) || axisUnits !== model.axisUnits) {
+      const own = model.axis ? `${model.axis[0]} to ${model.axis.at(-1)} ${model.axisUnits}`.trim() : "none";
+      throw refuse("SpectralAxisMismatch", `${name} needs spectra on the axis of the model (${own}), in its unit and order${axis ? "" : ": give axis and axisUnits, or a dataset"}`);
+    }
+  }
+
   const SCENE = { imageSize: [null], mask: [null], axis: [null], axisUnits: [""] };
   const DETECTION = {
     ...SCENE,
@@ -211,7 +255,7 @@ export function functions({ Dataset, PatworksError, choice, engine, matrixInput,
       if (t.cols !== x.cols) throw refuse("BandMismatch", `The spectra of ${name} have ${x.cols} variables and the targets ${t.cols}: they must be on the same axis`);
       if (t.axis && x.axis && !sameAxis(t.axis, x.axis)) throw new PatworksError("AXIS_MISMATCH", `The targets of ${name} are at other positions of the axis than the spectra: interpolate them to one axis first (pw.interpolateAxis()).`);
       const targetNames = o.targetNames === null ? (t.ids ?? Array.from({ length: t.rows }, (_, j) => `Target ${j + 1}`)) : Array.isArray(o.targetNames) ? o.targetNames.slice() : [o.targetNames];
-      if (targetNames.length !== t.rows || !targetNames.every((v) => typeof v === "string" && v.trim()) || new Set(targetNames).size !== t.rows) {
+      if (!namesFit(targetNames, t.rows)) {
         throw refuse("InvalidNames", `targetNames of ${name} must be ${t.rows} different texts, one per target; got ${targetNames.map(shown).join(", ")}`);
       }
       const where = axisOf(x, o, name);
@@ -230,6 +274,16 @@ export function functions({ Dataset, PatworksError, choice, engine, matrixInput,
         ...end,
         settings: { clutterComponents, method, maxCondition, lowThreshold, highThreshold, confidence, maxIterations },
       };
+    },
+
+    async applyTargetDetection(model, spectra, options = {}) {
+      const name = "applyTargetDetection()";
+      const o = checked(name, options, SCENE);
+      const m = modelOf(model, name);
+      const x = pixelsOf(spectra, o, name);
+      sameVariables(m, x, o, name);
+      const found = call(() => engine().TargetResult.apply(x.X, x.rows, x.cols, x.used, ...m.engine));
+      return { decisionMode: "calibrated", imageSize: x.imageSize, ids: x.ids, targetNames: m.targetNames.slice(), ...callsOf(found, x.rows, m.targetNames.length), qLimit: m.qLimit };
     },
   };
 }

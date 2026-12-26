@@ -7,5 +7,7 @@
  "fraction map": ["unmixSuccessiveProjection"],
  "target detection": ["iterativeTargetDetection"],
  "microplastic": ["iterativeTargetDetection"],
- "foreign matter image": ["iterativeTargetDetection"]
+ "foreign matter image": ["iterativeTargetDetection"],
+ "apply target detection": ["applyTargetDetection"],
+ "calibrated detector": ["applyTargetDetection"]
 }

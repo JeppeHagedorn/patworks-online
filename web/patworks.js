@@ -21257,6 +21257,16 @@ export async function unmixSuccessiveProjection(...args) {
 export async function iterativeTargetDetection(...args) {
   return viaPart(imagingPart, "iterativeTargetDetection", args, false);
 }
+/**
+ * Another image with the model of an iterativeTargetDetection() (its result,
+ * or its `model`, also read from JSON), nothing refitted
+ * (patworks.detection.applyTargetDetection): every pixel is called by itself.
+ * Options: imageSize, mask, axis and axisUnits as there; the axis must be the
+ * model's. Returns the same fields of the pixels, qLimit and targetNames.
+ */
+export async function applyTargetDetection(...args) {
+  return viaPart(imagingPart, "applyTargetDetection", args, false);
+}
 
 // ---- trees
 

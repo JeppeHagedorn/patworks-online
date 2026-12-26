@@ -163,7 +163,7 @@ def mixture_scene(src):
 
 
 def target_detection(root):
-    """What the tests of iterativeTargetDetection state of that scene. tools/check_imaging.mjs has the calls, by these names; the tolerances are the tests'."""
+    """What the tests of iterativeTargetDetection and applyTargetDetection state of that scene. tools/check_imaging.mjs has the calls, by these names; the tolerances are the tests'."""
     src = Source(root, "IterativeTargetDetectionTest.m")
     tests = [
         ("jointContributionsMatchIndependentActiveSetOracle", {"contributions": 2e-8, "q": 5e-11}, "ClutterComponents=1,Method=method,MaxCondition=10,MaxIterations=1);",
@@ -187,7 +187,17 @@ def target_detection(root):
         ("rejectFlatLibraryInClutterSubspace", {}, "X = repmat([1 2 3 4 5],10,1);", "testCase.verifyError(call,'patworks:detection:UnidentifiableTargets');"),
         ("maskAllowsInvalidPixelsOutsideTheAnalysis", {}, "mask([1 3]) = false;", "X(3,:) = 0;", "testCase.verifyEqual(result.PixelClass(~mask),[\"excluded\";\"excluded\"]);"),
     ]
-    return {"scene": mixture_scene(src), "tests": [{"name": name, "tolerances": tolerances, "source": src.pin(name, *lines)} for name, tolerances, *lines in tests]}
+    model_tests = [
+        ("calibratedModelMatchesJointOracleAndFinalPass", {"contributions": 2e-8, "q": 5e-11, "scores": 1e-9}, "f = patworks.detection.applyTargetDetection(r.Model,X);",
+         "testCase.verifyEqual(f.Contributions,C,AbsTol=2e-8);", "testCase.verifyEqual(f.QResiduals,q,AbsTol=5e-11);", "testCase.verifyEqual(f.Scores,r.Scores,AbsTol=1e-9);",
+         "testCase.verifyEqual(f.DecisionMode,\"calibrated\");", "testCase.verifyFalse(isfield(f,'ModelClutterMask'));"),
+        ("heldOutSpectraScoreIndependentlyOfCompanionRows", {"scores": 2e-9, "q": 1e-13}, "r = patworks.detection.iterativeTargetDetection(X(1:180,:),T,Method=method);", "cube = reshape(holdout(order,:),3,4,[]);",
+         "testCase.verifyEqual(reordered.Scores(mask,:),f.Scores(order(mask),:),AbsTol=2e-9);", "testCase.verifyEqual(point.QResiduals,f.QResiduals(row),AbsTol=1e-13);", "testCase.verifyEqual(f.PixelClass(end),\"no-call\");"),
+        ("axisValidationAndWhollyExcludedImages", {}, "nm = 1000:-8:928;", "f = patworks.detection.applyTargetDetection(r,nan(2,3,10),Mask=false(2,3), ...", "testCase.verifyEqual(f.PixelClass,repmat(\"excluded\",6,1));",
+         "'patworks:detection:SpectralAxisMismatch');", "'patworks:detection:BandMismatch');", "'patworks:detection:SpectralAxis');"),
+    ]
+    named = lambda tests: [{"name": name, "tolerances": tolerances, "source": src.pin(name, *lines)} for name, tolerances, *lines in tests]
+    return {"scene": mixture_scene(src), "tests": named(tests), "modelTests": named(model_tests)}
 
 
 def main() -> None:

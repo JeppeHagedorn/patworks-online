@@ -4872,6 +4872,22 @@ dataset brings its axis, which the model keeps; and refusals name the pixel. Lef
 out: the deprecated names of options and result fields.
 `node tools/check_imaging.mjs`.
 
+### The next image, with the same detector
+
+```js
+// Nothing is fitted: every pixel is called by itself, with the background, scales and limits of the first image.
+const next = await pw.applyTargetDetection(found.model, spectra2, { imageSize: [height, width] }); // or JSON.parse() of a saved model
+```
+
+`detection.applyTargetDetection`, complete but for results that PATworks itself
+saved before its models had a version. It holds what PATworks' own tests of it
+state, at their tolerances: the same numbers for the image of the fit, for a pixel
+alone, and for the pixels in another order. A second made-up image agrees with
+NumPy and SciPy to 10⁻⁹, call by call. Not compared with MATLAB. A model of a
+dataset, or of rows with `axis` and `axisUnits`, calls only spectra on the same
+axis, as in PATworks; one of plain rows counts the variables, also of a dataset.
+`node tools/check_imaging.mjs`.
+
 <!-- ---- trees -->
 <!-- ---- regression -->
 <!-- ---- plots -->

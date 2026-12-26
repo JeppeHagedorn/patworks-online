@@ -363,4 +363,111 @@ await called("iterativeTargetDetection()", (d) => pw.iterativeTargetDetection(d,
   }
 }
 
+console.log(`\napplyTargetDetection(): PATworks' own tests (${upstream.patworksCommit.slice(0, 7)})\n`);
+{
+  const { X, targets } = blend;
+  const fit = (options, x = X) => pw.iterativeTargetDetection(x, targets, options);
+  const apply = (model, x, options = {}) => pw.applyTargetDetection(model, x, options);
+  const TESTS = {
+    async calibratedModelMatchesJointOracleAndFinalPass({ contributions, q, scores }) {
+      for (const [method, name] of [["els-gls", "one pass"], ["els", "one pass, equal weights"]]) {
+        const fitted = await fit({ method, maxIterations: 1 });
+        const found = await apply(fitted.model, X);
+        const oracle = byName(reference.targetDetection, "patworks", name);
+        within(`${method}, the image itself: the amounts of every set of targets`, apart(flatOf(found.contributions), oracle.contributions.flat()), contributions);
+        within("... what they leave", apart(Array.from(found.qResiduals), oracle.q), q);
+        within("... the scores of the fit", apart(flatOf(found.scores), flatOf(fitted.scores)), scores);
+        const { coefficientResolution, lowThreshold, highThreshold, qLimit } = fitted.model;
+        const rule = oracle.contributions.map((row, i) => row.map((c, j) => (oracle.q[i] > qLimit ? "no-call" : c <= coefficientResolution || found.scores.X[2 * i + j] <= lowThreshold ? "clutter" : found.scores.X[2 * i + j] > highThreshold ? "detected" : "possible")).join()).join(";");
+        check("... the calls by the rule of one pass, and how they came about", calls(found) === rule && found.decisionMode === "calibrated" && fitted.decisionMode === "iterative-scene" && !("modelClutterMask" in found) && !("history" in found));
+      }
+    },
+    async heldOutSpectraScoreIndependentlyOfCompanionRows({ scores, q }) {
+      for (const method of ["els-gls", "els"]) {
+        const fitted = await fit({ method }, X.slice(0, 180));
+        const before = JSON.stringify(fitted.model);
+        const held = X.slice(180);
+        const found = await apply(fitted, held);
+        const mask = held.map((_, i) => i !== 1);
+        const turned = await apply(fitted.model, held.toReversed().map((row, i) => (i === 1 ? row.map(() => NaN) : row)), { imageSize: [3, 4], mask });
+        const back = (list) => list.toReversed().filter((_, i) => i !== 10);
+        const others = (list) => list.filter((_, i) => i !== 10);
+        within(`${method}, the pixels in another order and one left out: the scores`, apart(back(rowsOf(turned.scores)).flat(), others(rowsOf(found.scores)).flat()), scores);
+        check("... the calls and the size", back(turned.classifications).join() === others(found.classifications).join() && turned.pixelClass[1] === "excluded" && turned.imageSize.join() === "3,4");
+        const single = await Promise.all(held.map((row) => apply(fitted.model, [row])));
+        within("... every pixel by itself: the scores", apart(single.flatMap((one) => flatOf(one.scores)), flatOf(found.scores)), scores);
+        within("... and Q", apart(single.map((one) => one.qResiduals[0]), Array.from(found.qResiduals)), q);
+        check("... the calls; the other material is a no-call; the model stays as it was", single.map(calls).join(";") === calls(found) && found.pixelClass.at(-1) === "no-call" && found.qLimit === fitted.qLimit && JSON.stringify(fitted.model) === before);
+      }
+    },
+    async axisValidationAndWhollyExcludedImages() {
+      const nm = Array.from({ length: 10 }, (_, j) => 1000 - 8 * j);
+      const fitted = await fit({ axis: nm, axisUnits: "nm" });
+      const none = await apply(fitted, Array.from({ length: 6 }, () => Array(10).fill(NaN)), { imageSize: [2, 3], mask: Array(6).fill(false), axis: Float64Array.from(nm), axisUnits: "nm" });
+      check("an image that is left out whole: every pixel is excluded", none.pixelClass.join() === Array(6).fill("excluded").join() && none.scores.rows === 6 && none.scores.cols === 2 && none.qResiduals.every(Number.isNaN));
+      for (const [what, run, start] of [
+        ["no axis, where the model has one", () => apply(fitted, X), "AXIS_MISMATCH patworks:detection:SpectralAxisMismatch"],
+        ["the axis the other way round", () => apply(fitted, X, { axis: nm.toReversed(), axisUnits: "nm" }), "AXIS_MISMATCH patworks:detection:SpectralAxisMismatch"],
+        ["another unit", () => apply(fitted, X, { axis: nm, axisUnits: "cm-1" }), "AXIS_MISMATCH patworks:detection:SpectralAxisMismatch"],
+        ["fewer variables", () => apply(fitted, X.map((row) => row.slice(0, 9))), "SHAPE_MISMATCH patworks:detection:BandMismatch"],
+        ["an axis with a position twice, in a fit", () => fit({ axis: [...nm.slice(0, 9), nm[8]], axisUnits: "nm" }), "INVALID_OPTION patworks:detection:SpectralAxis"],
+      ]) {
+        const said = await refusal(run);
+        check(`${what}: refused`, said.startsWith(`${start}: `), said);
+      }
+    },
+  };
+  for (const { name, tolerances } of upstream.targetDetection.modelTests) await TESTS[name](tolerances);
+}
+
+console.log("\n... and a second image, NumPy and SciPy\n");
+for (const one of reference.targetDetection.filter((c) => c.fresh)) {
+  const [x, targets, options] = detectionCase(one);
+  const { model } = await pw.iterativeTargetDetection(x, targets, options);
+  const found = await pw.applyTargetDetection(model, second);
+  within(`${one.name}: amounts, scores and Q`, gaps(found, one.fresh), 1e-9);
+  check("... and the same calls", calls(found) === labelled(one.fresh.calls) && found.qLimit === model.qLimit && found.ids.join() === second.ids.join());
+}
+{
+  const { model } = await pw.iterativeTargetDetection(first, images.targets, { clutterComponents: 2, targetNames: ["A", "B"] });
+  const found = await pw.applyTargetDetection(model, second);
+  const holds = (i, name) => images.second[name].includes(i);
+  const clear = second.ids.flatMap((_, i) => (holds(i, "A") || holds(i, "B") || holds(i, "other") ? [i] : []));
+  const named = (...calls) => second.ids.flatMap((_, i) => (calls.includes(found.pixelClass[i]) ? [i] : []));
+  const beside = named("detected", "no-call").filter((i) => !clear.includes(i));
+  check(`the second made-up image: the ${clear.length} pixels that hold something are detected or no-calls`, clear.every((i) => named("detected", "no-call").includes(i)), named("detected", "no-call"));
+  check("... of the 122 others none is detected, and one is a no-call", second.rows - clear.length === 122 && beside.length === 1 && found.pixelClass[beside[0]] === "no-call", beside);
+  const file = JSON.parse(JSON.stringify(model));
+  check("a model read from JSON says the same", JSON.stringify(await pw.applyTargetDetection(file, second)) === JSON.stringify(found));
+
+  await called("applyTargetDetection()", (d) => pw.applyTargetDetection(model, d), { data: second });
+  const plain = (await pw.iterativeTargetDetection(images.first.X, images.targets, { clutterComponents: 2 })).model;
+  check("a model of plain rows takes a dataset of as many variables", plain.axis === null && (await pw.applyTargetDetection(plain, second)).scores.X.join() === found.scores.X.join());
+
+  console.log("\nWhat is refused\n");
+  const shifted = new pw.Dataset({ ...second, axis: Float64Array.from(second.axis, (v) => v + 1) });
+  const other = new pw.Dataset({ ...second, axisUnit: "nm" });
+  const changed = (fields) => () => pw.applyTargetDetection({ ...file, ...fields }, second);
+  for (const [what, run, code, says] of [
+    ["a dataset on another axis", () => pw.applyTargetDetection(model, shifted), "AXIS_MISMATCH patworks:detection:SpectralAxisMismatch", "0 to 13 index"],
+    ["... or in another unit", () => pw.applyTargetDetection(model, other), "AXIS_MISMATCH patworks:detection:SpectralAxisMismatch", "unit"],
+    ["an axis for a model without one", () => pw.applyTargetDetection(plain, images.second.X, { axis: Array.from(second.axis), axisUnits: "index" }), "AXIS_MISMATCH patworks:detection:SpectralAxisMismatch", "none"],
+    ["no model", () => pw.applyTargetDetection(null, second), "INVALID_MODEL patworks:detection:InvalidModel", "iterativeTargetDetection()"],
+    ["a model of another kind", changed({ kind: "NetAnalyteSignal" }), "INVALID_MODEL patworks:detection:InvalidModel", "NetAnalyteSignal"],
+    ["a later version of the model", changed({ version: 2 }), "INVALID_MODEL patworks:detection:ModelVersion", "version 2"],
+    ["a model without its version", changed({ version: undefined }), "INVALID_MODEL patworks:detection:ModelVersion", "undefined"],
+    ["a target with a gap", changed({ targets: [file.targets[0].with(3, null), file.targets[1]] }), "INVALID_MODEL patworks:detection:InvalidModel", "finite"],
+    ["no background", changed({ clutterBasis: [] }), "INVALID_MODEL patworks:detection:InvalidModel", "clutterBasis"],
+    ["a weight of 0", changed({ whiteningFactors: file.whiteningFactors.map(() => 0) }), "INVALID_MODEL patworks:detection:InvalidModel", "above 0 per whitening"],
+    ["one scale for two targets", changed({ scoreScale: [1] }), "INVALID_MODEL patworks:detection:InvalidModel", "per target"],
+    ["thresholds that cross", changed({ highThreshold: 1 }), "INVALID_MODEL patworks:detection:InvalidModel", "high threshold"],
+    ["one name for two targets", changed({ targetNames: ["A"] }), "INVALID_MODEL patworks:detection:InvalidModel", "name"],
+    ["an axis of another length", changed({ axis: [1, 2] }), "INVALID_MODEL patworks:detection:InvalidModel", "position"],
+    ["an option of the fit", () => pw.applyTargetDetection(model, second, { confidence: 0.99 }), "INVALID_OPTION", "confidence"],
+  ]) {
+    const said = await refusal(run);
+    check(what, said.startsWith(code) && said.includes(says), said);
+  }
+}
+
 finish("Detection checks passed.");

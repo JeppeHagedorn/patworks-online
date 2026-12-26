@@ -9,7 +9,7 @@
 - Not when: You want a yes or no without a limit of your own: some target is always the most alike, also for a material the library does not hold. Set the limit on spectra you know, and check it on others. Background spectra that hold much of the target hide it, and nothing warns you. An offset upsets "sam": preprocess spectra and targets alike first, by SNV or a derivative. A cosine is no amount; for that see CLS and PLS.
 - Also called: spectral angle mapper, sam, gsam, ace, adaptive cosine estimator, matched filter, cosine similarity, library search, spectral matching, identify material, target detection, hyperspectral, imaging, contamination, whitening
 - Needs: pure spectra
-- Compare with: unmixSuccessiveProjection, spectralDistance, fitNetAnalyteSignal, SIMCA, detectionPerformance
+- Compare with: iterativeTargetDetection, unmixSuccessiveProjection, spectralDistance, fitNetAnalyteSignal, SIMCA, detectionPerformance
 - Evidence: imaging_patworks.json#similarity[GSAM: the ridge keeps directions the clutter does not show]; imaging_reference.json#similarity
 
 | Option | What it does | Unit | Default | Start with |
@@ -109,7 +109,7 @@ await show("no pixel pure", mixed, measured(mixed));
 - Not when: The target fills much of the image: it is then taken for background. Too many background directions hide a target without a word: in the example four find none of the ten. Too few miss other materials. Try 1, 2 and 3 on pixels you know. The limits of 2.5 and 5 are for screening: count false alarms on images without the target. Dark pixels, whose noise counts for more, become no-calls. The amounts are shares of the signal, not of mass; for those see CLS and PLS.
 - Also called: target detection, itd, els, gls, extended least squares, generalized least squares, hyperspectral, imaging, contaminant, foreign matter, microplastic, find material, identify material, chemical image, anomaly, no-call
 - Needs: pure spectra
-- Compare with: spectralSimilarity, unmixSuccessiveProjection, fitNetAnalyteSignal, detectionPerformance, CLS
+- Compare with: applyTargetDetection, spectralSimilarity, unmixSuccessiveProjection, detectionPerformance, CLS
 - Evidence: imaging_patworks.json#targetDetection.tests[targetLikeAndUnmodeledPixelsTakeDifferentRoutes]; imaging_reference.json#targetDetection
 
 | Option | What it does | Unit | Default | Start with |
@@ -155,4 +155,57 @@ for (const clutterComponents of [1, 2, 4]) {
 }
 const { pixelClass } = await pw.iterativeTargetDetection(image(true), [target], { imageSize: [24, 24], clutterComponents: 2 });
 print(`an image without the target, 2 background directions\n  ${count(pixelClass)}`);
+```
+
+## applyTargetDetection
+
+- Title: Known materials in the next image, with a fitted detector
+- Stage: predict
+- Purpose: Calls every pixel of a new spectral image with the background, the targets and the limits that iterativeTargetDetection fitted on an earlier one; nothing is learned from the new image.
+- Use it when: You inspect one image after another, and the calls must not depend on what else is in the picture, or an image is too small, or too full of the target, to give a background of its own; one spectrum is enough. Fit on an image, or on several stacked, that shows the background as it comes, check the limits on images without the target, then keep the model: it is plain data, also for JSON.
+- Not when: The background changed: another product, lamp or camera. The pixels are then no-calls, or targets that are none; fit anew. Preprocess the image as the first one. The variables must be those of the fit: a dataset, or rows with axis and axisUnits, is checked, plain rows without them are only counted.
+- Also called: apply target detection, calibrated detector, itd, inspection, screening, hyperspectral, imaging, find material, contaminant, score image, inline
+- Needs: pure spectra
+- Compare with: iterativeTargetDetection, spectralSimilarity, fitNetAnalyteSignal, detectionPerformance
+- Evidence: imaging_patworks.json#targetDetection.modelTests[heldOutSpectraScoreIndependentlyOfCompanionRows]; imaging_reference.json#targetDetection
+
+| Option | What it does | Unit | Default | Start with |
+| --- | --- | --- | --- | --- |
+| imageSize | [height, width] of the image, whose pixels are given column by column: checked against the number of spectra and kept with the result | pixels | none | the size of your image |
+| mask | One true or false per pixel: false leaves it out, and it is called "excluded" | | none | false for the edge, empty and saturated pixels |
+| axis | Position of each variable, for spectra given as rows (a dataset has its own). It must be the model's, to the last digit and in its order | that of axisUnits | none | as in the fit |
+| axisUnits | Unit of axis, given together with it | | "" | as in the fit |
+
+<!-- expect: half of the pixels hold it -->
+<!-- expect: with the target: 18\d detected, 0 possible, 1\d no-call, 0 clutter -->
+<!-- expect: with the target: 0 detected, 0 possible, 0 no-call, 200 clutter -->
+<!-- expect: without: 0 detected, \d possible, 39\d no-call, 0 clutter -->
+```js
+// Three made-up images of 20 x 20 pixels with 8 % of a target in 8, 200 and 8 pixels; the background of the last one is another. How are they called with the model of the first?
+let state = 23;
+const random = () => (state = (state * 48271) % 2147483647) / 2147483647;
+const noise = () => Array.from({ length: 12 }, random).reduce((a, b) => a + b, -6);
+const channels = Array.from({ length: 60 }, (_, j) => j);
+const material = (centre, width) => channels.map((j) => 0.3 + Math.exp(-(((j - centre) / width) ** 2)));
+const target = material(31, 4);
+const image = (every, shift = 0) => {
+  const [first, second] = [material(20 + shift, 14), material(42, 12)];
+  return Array.from({ length: 20 * 20 }, (_, i) => {
+    const [a, level, share] = [random(), 0.9 + 0.2 * random(), i % every === 1 ? 0.08 : 0];
+    return channels.map((j) => level * ((1 - share) * (a * first[j] + (1 - a) * second[j]) + share * target[j]) + 0.002 * noise());
+  });
+};
+const options = { imageSize: [20, 20], axis: channels.map((j) => 900 + 10 * j), axisUnits: "nm" };
+const show = (name, { pixelClass }, every) => {
+  const count = (held) => ["detected", "possible", "no-call", "clutter"].map((call) => `${pixelClass.filter((v, i) => v === call && (i % every === 1) === held).length} ${call}`).join(", ");
+  print(`${name}\n  with the target: ${count(true)}\n  without: ${count(false)}`);
+};
+const first = image(50);
+const { model } = await pw.iterativeTargetDetection(first, [target], { ...options, clutterComponents: 2, targetNames: ["polymer"] });
+const kept = JSON.parse(JSON.stringify(model)); // as from a file
+show("the first image", await pw.applyTargetDetection(kept, first, options), 50);
+const full = image(2);
+show("half of the pixels hold it", await pw.applyTargetDetection(kept, full, options), 2);
+show("... with a model of its own", await pw.iterativeTargetDetection(full, [target], { ...options, clutterComponents: 2 }), 2);
+show("another background", await pw.applyTargetDetection(kept, image(50, 3), options), 50);
 ```
