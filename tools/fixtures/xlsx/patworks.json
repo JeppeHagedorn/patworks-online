@@ -1,6 +1,6 @@
 {
  "generator": "tools/extract_xlsx_patworks_fixtures.py",
- "patworks": "b882c28c4bdbc2720f884bc47a6e920eae158eff",
+ "patworks": "004e1f45ea3ed8004a0a8410982dfc1739e4fd75",
  "codes": {
   "patworks:io:TableNoSpectra": "TABLE_NO_SPECTRA",
   "patworks:io:TableColumn": "TABLE_COLUMN",

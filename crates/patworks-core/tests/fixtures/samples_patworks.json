@@ -2,7 +2,7 @@
  "description": "What PATworks' tests expect of the table of samples of patworks.SpectralData, and of patworks.Curation (see the generator's docstring).",
  "generator": "tools/extract_samples_fixtures.py",
  "source": "https://github.com/JeppeHagedorn/patworks",
- "patworksCommit": "b882c28c4bdbc2720f884bc47a6e920eae158eff",
+ "patworksCommit": "004e1f45ea3ed8004a0a8410982dfc1739e4fd75",
  "stacking": {
   "name": "stacking_by_name",
   "sources": [

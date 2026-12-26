@@ -25,7 +25,7 @@ import sys
 
 HERE = pathlib.Path(__file__).resolve().parent
 OUT = HERE / "fixtures" / "library_defaults.json"
-COMMIT = "b882c28"
+COMMIT = "004e1f4"
 NAMES = HERE / "fixtures" / "upstream_functions.json"
 
 

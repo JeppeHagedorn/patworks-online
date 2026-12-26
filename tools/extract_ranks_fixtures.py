@@ -3,7 +3,7 @@
 
     python3 -I tools/extract_ranks_fixtures.py /path/to/patworks
 
-Pinned to PATworks commit b882c28: the script stops when the checkout is at
+Pinned to PATworks commit 004e1f4: the script stops when the checkout is at
 another commit, and every case quotes MATLAB lines that must occur verbatim
 in the test it comes from (their line numbers are recorded), so an upstream
 change stops the script instead of leaving a stale fixture.
@@ -41,7 +41,7 @@ import sys
 import numpy as np
 from scipy.special import erfinv
 
-COMMIT = "b882c28"
+COMMIT = "004e1f4"
 
 
 class Source:

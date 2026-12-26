@@ -1,6 +1,6 @@
 # PATworks capabilities in the port
 
-Every public function and class of PATworks (the MATLAB toolbox, commit b882c28) and where it stands in this port. The list of names comes from the source itself (`tools/list_upstream_functions.py` writes `tools/fixtures/upstream_functions.json`), and `tools/check_porting.mjs` fails when one has no row here, when a row names one that does not exist, or when a count below is off. What a method that works here is for, when to use it and when not is in the [Library](library/README.md), with its options and a tested example where the page has no control for it; `tools/check_library.mjs` fails when a row that is ported or partly ported has no entry there.
+Every public function and class of PATworks (the MATLAB toolbox, commit 004e1f4) and where it stands in this port. The list of names comes from the source itself (`tools/list_upstream_functions.py` writes `tools/fixtures/upstream_functions.json`), and `tools/check_porting.mjs` fails when one has no row here, when a row names one that does not exist, or when a count below is off. What a method that works here is for, when to use it and when not is in the [Library](library/README.md), with its options and a tested example where the page has no control for it; `tools/check_library.mjs` fails when a row that is ported or partly ported has no entry there.
 
 What each status means:
 
@@ -18,7 +18,7 @@ Summary: 155 ported, 54 partly ported, 0 in progress, 27 planned, 18 waiting for
 
 The 380 rows name 405 of the 410 public functions and classes; the other 5 are old names kept for compatibility, noted at the row of the current name.
 
-**Changed in b882c28 (release 1.2.0) and not taken over yet.** The port was held to 432f9a3 before. What b882c28 changed, one line per piece of work; a line goes with the commit that takes it over:
+**Changed in b882c28 (release 1.2.0) and not taken over yet.** The port was held to 432f9a3 before; 004e1f4, which it is held to now, differs from b882c28 in three dates and a status note alone. What b882c28 changed, one line per piece of work; a line goes with the commit that takes it over:
 
 - `PCAImputer`, a new step (wave 12).
 

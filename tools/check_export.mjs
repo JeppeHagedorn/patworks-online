@@ -4,7 +4,7 @@
 //
 // 1. PATworks' own assertions (crates/patworks-core/tests/fixtures/
 //    export_patworks.json, tools/extract_export_fixtures.py, pinned to
-//    PATworks b882c28): the T2, Q, leverage and flags of
+//    PATworks 004e1f4): the T2, Q, leverage and flags of
 //    RawSpectrumExportTest (AbsTol 1e-12), the data and refusals of
 //    ExportBundleTest and ExportMissingDataTest, the limits, flags and
 //    refusals of ExportLimitTest (both limit methods), and the pipelines, data

@@ -7,7 +7,7 @@
 // 0.55 * 100 is 55.000000000000007 in a double, and its ceiling, 56, was the
 // rank before (PATworks before 1.2.0 and this port).
 //
-// 1. PATworks b882c28 (ranks_patworks.json, tools/extract_ranks_fixtures.py):
+// 1. PATworks 004e1f4 (ranks_patworks.json, tools/extract_ranks_fixtures.py):
 //    the ranks of splitConformal() and batchMonitor(), PLS-DA classes close
 //    together and far from the mean of the scores, and limitOfDetection()
 //    with error rates down to 1e-20; the neighbours of stored rows and beside
