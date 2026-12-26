@@ -200,6 +200,15 @@ def target_detection(root):
     return {"scene": mixture_scene(src), "tests": named(tests), "modelTests": named(model_tests)}
 
 
+def tiles(root):
+    """The image and the options of the test of scoreTargetTiles; it states that the strips say what the whole image does."""
+    src = Source(root, "Hyperspectral016Test.m")
+    source = src.pin("calibratedTileMatchesExistingScorer", "n=(1:60)'; x=2+.1*sin(n*(1:6))+.05*cos(n*(1:6)/3);", "library=[1 2 4 2 1 1]; cube=reshape(x,[6 10 6]); mask=true(6,10); mask(2:3,:)=false;",
+                     "a=patworks.detection.scoreTargetTiles(model,cube,Mask=mask,TileHeight=2);", "t.verifyEqual(a.PixelClass,reshape(expected.PixelClass,6,10));", "t.verifyEqual(a.QResiduals,reshape(expected.QResiduals,6,10),AbsTol=1e-8);")
+    return {"source": source, "X": [[2 + 0.1 * math.sin(n * j) + 0.05 * math.cos(n * j / 3) for j in range(1, 7)] for n in range(1, 61)], "targets": [[1, 2, 4, 2, 1, 1]], "imageSize": [6, 10],
+            "mask": [k % 6 not in (1, 2) for k in range(60)], "tileHeight": 2, "tolerances": {"q": 1e-8}}
+
+
 def main() -> None:
     root = pathlib.Path(sys.argv[1])
     commit = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
@@ -210,6 +219,7 @@ def main() -> None:
         "similarity": similarity(root),
         "unmixing": unmixing(root),
         "targetDetection": target_detection(root),
+        "tiles": tiles(root),
     }
     target = pathlib.Path(__file__).resolve().parents[1] / "crates/patworks-core/tests/fixtures/imaging_patworks.json"
     target.write_text(json.dumps(out, indent=1) + "\n")

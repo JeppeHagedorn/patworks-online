@@ -14,7 +14,7 @@ What each status means:
 
 A page view reproduces the question a PATworks plot answers, not its options or its look. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser; rows added in wave 10 were not judged (–). No status claims equality with MATLAB, which has not been run.
 
-Summary: 160 ported, 54 partly ported, 0 in progress, 27 planned, 14 waiting for a real need, 21 excluded, 24 page view, 38 page view in part, 43 no page view yet (of 381).
+Summary: 161 ported, 54 partly ported, 0 in progress, 27 planned, 13 waiting for a real need, 21 excluded, 24 page view, 38 page view in part, 43 no page view yet (of 381).
 
 The 381 rows name 405 of the 410 public functions and classes; the other 5 are old names kept for compatibility, noted at the row of the current name.
 
@@ -329,7 +329,7 @@ The 381 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `applyTargetDetection` | ported | medium | easy | JS `pw.applyTargetDetection` (`web/imaging.js`): the model or the whole result of `pw.iterativeTargetDetection`, also read from JSON; Mask, Axis and AxisUnits. Results saved by PATworks before its models had a FormatVersion are not read |
 | `fitNetAnalyteSignal / applyNetAnalyteSignal` | ported | medium | easy | JS `pw.fitNetAnalyteSignal` (a plain-data model, axis recorded from datasets), `pw.applyNetAnalyteSignal` |
 | `iterativeTargetDetection` | ported | medium | moderate | JS `pw.iterativeTargetDetection` (`web/imaging.js`): one row per pixel with imageSize; Mask, TargetNames, Axis and AxisUnits, ClutterComponents, Method, MaxCondition, LowThreshold, HighThreshold, Confidence, MaxIterations. The model is plain data. The deprecated aliases (QConfidence, XAxis, TerminationReason) are left out |
-| `scoreTargetTiles` | waiting for a real need | low | easy | imaging: `applyTargetDetection` a strip of the image at a time |
+| `scoreTargetTiles` | ported | low | easy | JS `pw.scoreTargetTiles` (`web/imaging.js`): imageSize, TileHeight, Sink (rows from 0, and a tile with the numbers of its pixels), Mask, Axis and AxisUnits. Results per pixel, in the order of the spectra, instead of maps |
 | `spectralSimilarity` | ported | medium | easy | JS `pw.spectralSimilarity` (`web/imaging.js`): SAM, GSAM and ACE of any spectra against any targets, Clutter, Regularization; Center, UndefinedSamples and UndefinedTargets in the result. `pw.spectralDistance` covers distances between spectra |
 | `StreamingRX` | waiting for a real need | low | easy | imaging: scores the lines of a line-scan camera as they arrive |
 | `unmixSuccessiveProjection` | ported | medium | moderate | JS `pw.unmixSuccessiveProjection` (`web/imaging.js`): one row per pixel, column by column of the image, with imageSize; Mask, MaxIterations, Tolerance, TileSize. Pixel numbers from 0. `pw.mcr` resolves mixtures without pure pixels |

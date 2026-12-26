@@ -166,7 +166,7 @@ print(`an image without the target, 2 background directions\n  ${count(pixelClas
 - Not when: The background changed: another product, lamp or camera. The pixels are then no-calls, or targets that are none; fit anew. Preprocess the image as the first one. The variables must be those of the fit: a dataset, or rows with axis and axisUnits, is checked, plain rows without them are only counted.
 - Also called: apply target detection, calibrated detector, itd, inspection, screening, hyperspectral, imaging, find material, contaminant, score image, inline
 - Needs: pure spectra
-- Compare with: iterativeTargetDetection, spectralSimilarity, fitNetAnalyteSignal, detectionPerformance
+- Compare with: iterativeTargetDetection, scoreTargetTiles, spectralSimilarity, fitNetAnalyteSignal, detectionPerformance
 - Evidence: imaging_patworks.json#targetDetection.modelTests[heldOutSpectraScoreIndependentlyOfCompanionRows]; imaging_reference.json#targetDetection
 
 | Option | What it does | Unit | Default | Start with |
@@ -208,4 +208,58 @@ const full = image(2);
 show("half of the pixels hold it", await pw.applyTargetDetection(kept, full, options), 2);
 show("... with a model of its own", await pw.iterativeTargetDetection(full, [target], { ...options, clutterComponents: 2 }), 2);
 show("another background", await pw.applyTargetDetection(kept, image(50, 3), options), 50);
+```
+
+## scoreTargetTiles
+
+- Title: Known materials in a large image, strip by strip
+- Stage: predict
+- Purpose: Does what applyTargetDetection does with an image, a few rows of it at a time, and can give each strip to a function of yours as soon as it is called.
+- Use it when: An image is so large that a copy of it in the engine and all results at once are more than the tablet's memory holds, or you want to draw or count while the calls come. Give a sink then: it gets the row numbers and what was found in them, and nothing is kept. The calls are the same as those of the whole image, to the last digit.
+- Not when: The image is of ordinary size: applyTargetDetection does the same and is simpler. The spectra themselves are held whole either way. A fit needs the whole image, or a part that shows all of its background: see iterativeTargetDetection.
+- Also called: tiles, blocks, strips, large image, memory, out of memory, apply target detection, hyperspectral, imaging, callback, line by line
+- Needs: pure spectra
+- Compare with: applyTargetDetection, iterativeTargetDetection
+- Evidence: imaging_patworks.json#tiles
+
+| Option | What it does | Unit | Default | Start with |
+| --- | --- | --- | --- | --- |
+| imageSize | [height, width] of the image, whose pixels are given column by column | pixels | must be given | the size of your image |
+| tileHeight | Rows of a strip. The calls are the same with any | rows of the image | 32 | 32 |
+| sink | Function (rows, tile) that is called with every strip in turn: rows are its row numbers from 0, tile has imageSize, pixelIndices (the numbers of its pixels in the image) and the results of these. Nothing is returned then. It runs at once for each strip; what it promises is waited for at the end | | none | count or draw what you need of each strip |
+| mask | One true or false per pixel of the whole image: false leaves it out, and it is called "excluded" | | none | false for the edge, empty and saturated pixels |
+| axis | Position of each variable, for spectra given as rows (a dataset has its own). It must be the model's, to the last digit and in its order | that of axisUnits | none | as in the fit |
+| axisUnits | Unit of axis, given together with it | | "" | as in the fit |
+
+<!-- expect: rows 20 to 39: 20 detected, the first in row 36, column 10 -->
+<!-- expect: rows 40 to 59: 5 detected -->
+<!-- expect: 25 in the strips, 25 in the whole image, 25 hold it -->
+```js
+// A made-up image of 60 x 40 pixels with a target in a few: count the detections of every strip as it comes.
+let state = 31;
+const random = () => (state = (state * 48271) % 2147483647) / 2147483647;
+const noise = () => Array.from({ length: 12 }, random).reduce((a, b) => a + b, -6);
+const channels = Array.from({ length: 40 }, (_, j) => j);
+const material = (centre, width) => channels.map((j) => 0.3 + Math.exp(-(((j - centre) / width) ** 2)));
+const [background, target] = [material(16, 12), material(27, 3)];
+const [height, width] = [60, 40];
+const holds = (row, column) => (row - 38) ** 2 + (column - 12) ** 2 < 9; // a speck
+const spectra = Array.from({ length: height * width }, (_, i) => {
+  const [level, share] = [0.9 + 0.2 * random(), holds(i % height, Math.floor(i / height)) ? 0.1 : 0]; // down the first column, then the second
+  return channels.map((j) => level * ((1 - share) * background[j] + share * target[j]) + 0.002 * noise());
+});
+const imageSize = [height, width];
+const { model } = await pw.iterativeTargetDetection(spectra, [target], { imageSize });
+let detected = 0;
+await pw.scoreTargetTiles(model, spectra, {
+  imageSize,
+  tileHeight: 20,
+  sink: (rows, tile) => {
+    const there = tile.pixelIndices.filter((_, k) => tile.pixelClass[k] === "detected");
+    detected += there.length;
+    print(`rows ${rows[0]} to ${rows.at(-1)}: ${there.length} detected${there.length ? `, the first in row ${there[0] % height}, column ${Math.floor(there[0] / height)}` : ""}`);
+  },
+});
+const atOnce = await pw.applyTargetDetection(model, spectra, { imageSize });
+print(`${detected} in the strips, ${atOnce.pixelClass.filter((call) => call === "detected").length} in the whole image, ${spectra.filter((_, i) => holds(i % height, Math.floor(i / height))).length} hold it`);
 ```

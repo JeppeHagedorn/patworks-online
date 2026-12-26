@@ -9,5 +9,7 @@
  "microplastic": ["iterativeTargetDetection"],
  "foreign matter image": ["iterativeTargetDetection"],
  "apply target detection": ["applyTargetDetection"],
- "calibrated detector": ["applyTargetDetection"]
+ "calibrated detector": ["applyTargetDetection"],
+ "large image": ["scoreTargetTiles"],
+ "image strips": ["scoreTargetTiles"]
 }

@@ -470,4 +470,57 @@ for (const one of reference.targetDetection.filter((c) => c.fresh)) {
   }
 }
 
+console.log(`\nscoreTargetTiles(): PATworks' own test (${upstream.patworksCommit.slice(0, 7)})\n`);
+/** What strips found, but for the ids and the way it came about: as applyTargetDetection() gives it. */
+const pixelsOnly = ({ decisionMode, ...rest }) => JSON.stringify(Object.entries(rest).sort(([a], [b]) => (a < b ? -1 : 1)));
+{
+  const { X, targets, imageSize, mask, tileHeight, tolerances } = upstream.tiles;
+  const { model } = await pw.iterativeTargetDetection(X, targets, { imageSize });
+  const [strips, all] = [await pw.scoreTargetTiles(model, X, { imageSize, mask, tileHeight }), await pw.applyTargetDetection(model, X, { imageSize, mask })];
+  within("the strips of an image with a mask: Q of the whole image", apart(Array.from(strips.qResiduals), Array.from(all.qResiduals, (v) => (Number.isNaN(v) ? null : v))), tolerances.q);
+  check("... and the same calls", strips.pixelClass.join() === all.pixelClass.join() && strips.pixelClass.filter((call) => call === "excluded").length === 20);
+}
+
+console.log("\n... and the whole of the second made-up image\n");
+{
+  const { model } = await pw.iterativeTargetDetection(first, images.targets, { clutterComponents: 2 });
+  const imageSize = [images.height, images.width];
+  const all = await pw.applyTargetDetection(model, second, { imageSize });
+  for (const tileHeight of [1, 3, 10, 64]) {
+    check(`strips of ${tileHeight}: every field to the last digit`, pixelsOnly(await pw.scoreTargetTiles(model, second, { imageSize, tileHeight })) === pixelsOnly(all));
+  }
+  const heights = [];
+  await pw.scoreTargetTiles(model, second, { imageSize: [70, 2], sink: (rows) => heights.push(rows.length) });
+  check("the strips are of 32 rows when nothing is said", heights.join() === "32,32,6", heights);
+  const seen = [];
+  let ended = 0;
+  const nothing = await pw.scoreTargetTiles(model, second, { imageSize, tileHeight: 4, sink: async (rows, tile) => {
+    seen.push([rows, tile]);
+    await new Promise((done) => setTimeout(done, 5));
+    ended++;
+  } });
+  check("with a sink it gives each strip away and returns nothing", JSON.stringify(nothing) === "{}" && seen.map(([rows]) => rows.join(" ")).join() === "0 1 2 3,4 5 6 7,8 9" && seen.map(([, tile]) => tile.imageSize.join("x")).join() === "4x14,4x14,2x14");
+  check("... and waits for what the sink does", ended === 3, ended);
+  const numbers = seen.flatMap(([, tile]) => tile.pixelIndices);
+  check("... every pixel once, by its number in the image, with its own values", numbers.toSorted((a, b) => a - b).every((v, i) => v === i) && seen.every(([rows, tile]) => tile.pixelIndices.every((pixel, k) => rows.includes(pixel % images.height) && tile.qResiduals[k] === all.qResiduals[pixel] && tile.pixelClass[k] === all.pixelClass[pixel] && tile.scores.X[2 * k + 1] === all.scores.X[2 * pixel + 1])));
+
+  await called("scoreTargetTiles()", (d) => pw.scoreTargetTiles(model, d, { imageSize: [d.rows, 1], tileHeight: 7 }), { data: second });
+  console.log("\nWhat is refused\n");
+  const broken = second.take(second.ids.map((_, i) => i));
+  broken.X[broken.X.length - 1] = NaN;
+  let calls = 0;
+  for (const [what, run, code, says] of [
+    ["no image size", () => pw.scoreTargetTiles(model, second), "SHAPE_MISMATCH patworks:detection:Cube", "[height, width]"],
+    ["half a row", () => pw.scoreTargetTiles(model, second, { imageSize, tileHeight: 0.5 }), "INVALID_OPTION", "tileHeight"],
+    ["a sink that is no function", () => pw.scoreTargetTiles(model, second, { imageSize, sink: [] }), "INVALID_OPTION patworks:detection:Sink", "function"],
+    ["a mask of another length", () => pw.scoreTargetTiles(model, second, { imageSize, mask: [true] }), "SHAPE_MISMATCH patworks:detection:Mask", "140; it has 1"],
+    ["what the sink refuses", () => pw.scoreTargetTiles(model, second, { imageSize, sink: () => { throw new pw.PatworksError("FULL", "The disk is full."); } }), "FULL", "disk"],
+    ["a gap in the last row, before the first strip is given away", () => pw.scoreTargetTiles(model, broken, { imageSize, tileHeight: 1, sink: () => calls++ }), "NON_FINITE", second.ids.at(-1)],
+  ]) {
+    const said = await refusal(run);
+    check(what, said.startsWith(code) && said.includes(says), said);
+  }
+  check("... it was not", calls === 0);
+}
+
 finish("Detection checks passed.");

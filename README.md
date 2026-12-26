@@ -4888,6 +4888,20 @@ dataset, or of rows with `axis` and `axisUnits`, calls only spectra on the same
 axis, as in PATworks; one of plain rows counts the variables, also of a dataset.
 `node tools/check_imaging.mjs`.
 
+### A large image, strip by strip
+
+```js
+await pw.scoreTargetTiles(found.model, spectra, { imageSize, tileHeight: 32,
+  sink: (rows, tile) => draw(rows, tile.pixelClass) }); // each strip as it is called; without a sink the results of the whole image
+```
+
+`detection.scoreTargetTiles`, complete: `applyTargetDetection` on a few image rows
+at a time, so that the engine holds one strip. It holds what PATworks' own test
+states, and strips of 1, 3, 10 and 64 rows give every number of the whole image to
+the last digit. New here: a tile names its pixels (`pixelIndices`), the results per
+pixel stay in the order of the spectra instead of maps, and all spectra are checked
+before the first strip is given away. `node tools/check_imaging.mjs`.
+
 <!-- ---- trees -->
 <!-- ---- regression -->
 <!-- ---- plots -->

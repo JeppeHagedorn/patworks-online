@@ -21267,6 +21267,16 @@ export async function iterativeTargetDetection(...args) {
 export async function applyTargetDetection(...args) {
   return viaPart(imagingPart, "applyTargetDetection", args, false);
 }
+/**
+ * applyTargetDetection() a strip of tileHeight (32) image rows at a time, for a
+ * large image (patworks.detection.scoreTargetTiles): the engine holds one strip.
+ * imageSize is needed. Returns the same fields; or with `sink`, a function
+ * (rows, tile) that is called with every strip, {}: tile has the fields of its
+ * pixels, imageSize, and pixelIndices in the image.
+ */
+export async function scoreTargetTiles(...args) {
+  return viaPart(imagingPart, "scoreTargetTiles", args, false);
+}
 
 // ---- trees
 

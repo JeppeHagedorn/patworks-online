@@ -1,7 +1,7 @@
 // Spectra against a library of target spectra (pw.spectralSimilarity()), the
 // pure pixels of an image (pw.unmixSuccessiveProjection()), and the pixels that
 // hold a known material (pw.iterativeTargetDetection(), and with its model
-// pw.applyTargetDetection()). patworks.js loads this
+// pw.applyTargetDetection() and pw.scoreTargetTiles()). patworks.js loads this
 // file with the first call; the engine (spectral_similarity.rs, unmixing.rs and
 // target_detection.rs, in the module of the later families) has the arithmetic.
 // No DOM.
@@ -20,6 +20,7 @@ export function functions({ Dataset, PatworksError, choice, engine, matrixInput,
     "patworks:detection:Mask": "SHAPE_MISMATCH",
     "patworks:detection:Rank": "COMPONENTS_UNAVAILABLE",
     "patworks:detection:ZeroSpectrum": "ZERO_SPECTRUM",
+    "patworks:detection:Sink": "INVALID_OPTION",
     "patworks:detection:InvalidThresholds": "INVALID_OPTION",
     "patworks:detection:InvalidMask": "SHAPE_MISMATCH",
     "patworks:detection:InvalidNames": "INVALID_OPTION",
@@ -91,11 +92,11 @@ export function functions({ Dataset, PatworksError, choice, engine, matrixInput,
     return m;
   }
 
-  /** The pixels of an image and which of them to use, by the options imageSize and mask. */
-  function pixelsOf(spectra, o, name) {
+  /** The pixels of an image and which of them to use, by the options imageSize and mask; `id` of a mask that does not fit. */
+  function pixelsOf(spectra, o, name, id = "InvalidMask") {
     const used = maskOf(o.mask, name);
     const m = shapesOf(spectra, `The spectra of ${name}`, o.mask === null ? null : used);
-    if (o.mask !== null && used.length !== m.rows) throw refuse("InvalidMask", `mask of ${name} must have one entry per pixel, ${m.rows}; it has ${used.length}`);
+    if (o.mask !== null && used.length !== m.rows) throw refuse(id, `mask of ${name} must have one entry per pixel, ${m.rows}; it has ${used.length}`);
     return { ...m, used, imageSize: imageSizeOf(o.imageSize, m.rows, name) };
   }
 
@@ -284,6 +285,42 @@ export function functions({ Dataset, PatworksError, choice, engine, matrixInput,
       sameVariables(m, x, o, name);
       const found = call(() => engine().TargetResult.apply(x.X, x.rows, x.cols, x.used, ...m.engine));
       return { decisionMode: "calibrated", imageSize: x.imageSize, ids: x.ids, targetNames: m.targetNames.slice(), ...callsOf(found, x.rows, m.targetNames.length), qLimit: m.qLimit };
+    },
+
+    async scoreTargetTiles(model, spectra, options = {}) {
+      const name = "scoreTargetTiles()";
+      const o = checked(name, options, { ...SCENE, tileHeight: [32, whole(1)], sink: [null] });
+      const { tileHeight, sink } = o;
+      if (sink !== null && typeof sink !== "function") throw refuse("Sink", `sink of ${name} must be a function of the rows of a strip and what was found in it; got ${shown(sink)}`);
+      const m = modelOf(model, name);
+      const x = pixelsOf(spectra, o, name, "Mask");
+      if (!x.imageSize) throw refuse("Cube", `${name} needs imageSize, [height, width] of the image`);
+      sameVariables(m, x, o, name);
+      const { X, rows, cols, used, imageSize: [height, width] } = x;
+      const targets = m.targetNames.length;
+      const all = sink ? null : { pixelClass: Array(rows), classifications: Array(rows), contributions: { X: new Float64Array(rows * targets), rows, cols: targets }, scores: { X: new Float64Array(rows * targets), rows, cols: targets }, qResiduals: new Float64Array(rows), clutterMask: Array(rows) };
+      const later = [];
+      for (let first = 0; first < height; first += tileHeight) {
+        const lines = Array.from({ length: Math.min(tileHeight, height - first) }, (_, k) => first + k);
+        // The pixels of the strip, down its first column, then down the second.
+        const pixels = Array.from({ length: lines.length * width }, (_, k) => first + (k % lines.length) + height * Math.floor(k / lines.length));
+        const strip = new Float64Array(pixels.length * cols);
+        pixels.forEach((pixel, k) => strip.set(X.subarray(pixel * cols, (pixel + 1) * cols), k * cols));
+        const found = callsOf(call(() => engine().TargetResult.apply(strip, pixels.length, cols, used.length ? Uint8Array.from(pixels, (pixel) => used[pixel]) : used, ...m.engine)), pixels.length, targets);
+        // (A strip is given out at once, so that nothing is read of the caller's after a wait.)
+        if (sink) later.push(sink(lines, { imageSize: [lines.length, width], pixelIndices: pixels, ...found }));
+        else {
+          pixels.forEach((pixel, k) => {
+            for (const field of ["pixelClass", "classifications", "qResiduals", "clutterMask"]) all[field][pixel] = found[field][k];
+            for (const field of ["contributions", "scores"]) all[field].X.set(found[field].X.subarray(k * targets, (k + 1) * targets), pixel * targets);
+          });
+        }
+      }
+      if (sink) {
+        await Promise.all(later);
+        return {};
+      }
+      return { imageSize: x.imageSize, ids: x.ids, targetNames: m.targetNames.slice(), ...all, qLimit: m.qLimit };
     },
   };
 }
