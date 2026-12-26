@@ -310,6 +310,7 @@ had before it (the extras 8 bytes more, of alignment):
 | extras | 2,938,871 | 1,023,849 | 606,972 | 52,817 |
 | later families | 105,941 | 42,435 | 12,083 | 2,672 |
 | later families with robust PCA | 233,509 | 90,573 | 18,830 | 3,132 |
+| later families with robust PCA and robust PLS | 354,713 | 131,769 | 36,026 | 4,289 |
 
 First results in fresh Chromium (gzip, 40 ms round trip, no offline copy
 yet; medians of 4 interleaved loads; ms), measured on 2026-12-17 with the

@@ -391,17 +391,7 @@ fn by_route(
     if let Some(span) = &span {
         // The centre goes onto the span: a change at rounding level, which
         // takes out what a mean over gross outliers left in it.
-        let shift: Vec<f64> = mean.iter().zip(&span.center).map(|(m, c)| m - c).collect();
-        let along: Vec<f64> = (0..k)
-            .map(|a| {
-                shift
-                    .iter()
-                    .enumerate()
-                    .map(|(j, d)| d * span.basis.get(j, a))
-                    .sum()
-            })
-            .collect();
-        mean = plus(&span.center, &span.basis, &along);
+        mean = span.nearest(&mean);
         rounding_level = projection_error(&span.basis, &loadings, &loadings);
     }
 
@@ -467,6 +457,33 @@ struct Coordinates {
 
 /// Fewest samples and variables for a rank without an SVD.
 const LARGE: usize = 64;
+
+/// Whether every row is the first one. (Their mean is rounded, so what is left
+/// after centring need not be 0.)
+pub(super) fn one_row(x: &Mat) -> bool {
+    (1..x.rows).all(|i| x.row(i) == x.row(0))
+}
+
+/// The numerical rank of the rows about their mean (`centeredRank`).
+pub(super) fn centered_rank(x: &Mat) -> usize {
+    if one_row(x) {
+        return 0;
+    }
+    let centered = minus(x, &x.column_means());
+    if x.rows.min(x.cols) > LARGE {
+        if let Some(rank) = certain_rank(&centered) {
+            return rank;
+        }
+    }
+    let s = svd_econ(&centered).s;
+    let largest = s.first().copied().unwrap_or(0.0);
+    let least = x.rows.max(x.cols) as f64 * spacing(largest);
+    if largest > 0.0 {
+        s.iter().filter(|s| **s > least).count()
+    } else {
+        0
+    }
+}
 
 impl Coordinates {
     fn of(x: &Mat, center: &[f64], options: &RobustPcaOptions, exact: bool) -> Coordinates {
@@ -789,12 +806,12 @@ fn mask(n: usize, rows: &[usize]) -> Vec<bool> {
 }
 
 /// The places of the rows that are in.
-fn rows_of(mask: &[bool]) -> Vec<usize> {
+pub(super) fn rows_of(mask: &[bool]) -> Vec<usize> {
     (0..mask.len()).filter(|&i| mask[i]).collect()
 }
 
 /// 1 or -1: the sign of the first value of largest magnitude.
-fn sign_of_largest(values: impl Iterator<Item = f64>) -> f64 {
+pub(super) fn sign_of_largest(values: impl Iterator<Item = f64>) -> f64 {
     let mut found = 0.0f64;
     for v in values {
         if v.abs() > found.abs() {

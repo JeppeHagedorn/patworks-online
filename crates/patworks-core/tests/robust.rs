@@ -1,4 +1,4 @@
-//! Robust PCA (ROBPCA) and FAST-MCD against
+//! Robust PCA (ROBPCA) and FAST-MCD (robust PLS is in robust/pls.rs) against
 //!
 //! - an independent version of the whole algorithm in NumPy, with the same
 //!   random subsets (`robust_reference.json`, tools/make_robust_reference.py):
@@ -14,6 +14,8 @@
 //!   reordered data, and classical PCA at `alpha = 1`.
 
 mod common;
+#[path = "robust/pls.rs"]
+mod pls;
 
 use common::{assert_close, flat, load, load_beer, matrix, max_abs_diff};
 use patworks_core::mt19937::Mt19937;
@@ -250,7 +252,12 @@ fn exact_fits_are_those_of_the_independent_version() {
     let fixture = load("robust_reference.json");
     for case in fixture["exact"].as_array().unwrap() {
         let of = |name: &str| case[name].as_u64().unwrap() as usize;
-        let found = support_of(&matrix(&case["X"]), of("h"), of("trials"), of("seed") as u32);
+        let found = support_of(
+            &matrix(&case["X"]),
+            of("h"),
+            of("trials"),
+            of("seed") as u32,
+        );
         let name = format!("{} {}", case["name"], case["seed"]);
         assert_eq!(found.exact_fit, case["exact"].as_bool().unwrap(), "{name}");
         assert_eq!(found.subset, places(&case["subset"]), "{name}");

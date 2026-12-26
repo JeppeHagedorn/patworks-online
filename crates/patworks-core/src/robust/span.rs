@@ -35,6 +35,22 @@ pub struct Span {
     pub num_rows: usize,
 }
 
+impl Span {
+    /// The place on the span nearest to `point`.
+    pub fn nearest(&self, point: &[f64]) -> Vec<f64> {
+        let shift = point.iter().zip(&self.center).map(|(m, c)| m - c);
+        let shift: Vec<f64> = shift.collect();
+        let along: Vec<f64> = (0..self.basis.cols)
+            .map(|a| {
+                let part = shift.iter().enumerate();
+                part.map(|(j, d)| d * self.basis.get(j, a)).sum()
+            })
+            .collect();
+        let row = |j| dot(self.basis.row(j), &along);
+        (0..point.len()).map(|j| self.center[j] + row(j)).collect()
+    }
+}
+
 /// The span of the rows of `x` and their numerical rank after centring, which
 /// is counted no further than `a + 1`. There is a span when the rank is `a`.
 ///

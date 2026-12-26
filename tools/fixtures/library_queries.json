@@ -47,7 +47,7 @@
  "svm": ["LSSVM"],
  "support vector": ["LSSVM"],
  "nonlinear": ["KernelPLS","LSSVM","LocallyWeightedPLS"],
- "robust pls": ["HuberPLS"],
+ "robust pls": ["RobustPLS"],
  "identity": ["SIMCA"],
  "raw material": ["SIMCA"],
  "vip": ["VIPSelector"],

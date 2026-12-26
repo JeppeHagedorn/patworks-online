@@ -886,8 +886,8 @@ node examples/beer_snv_pls4.mjs
 The engine is three WebAssembly modules: `pkg/patworks_wasm` (`pw.load()`
 starts it: preprocessing, PLS, PCR, MLR, PCA, cross-validation, outliers,
 VIP and selectivity ratio, the metrics), `pkg/patworks_more` (the families of
-methods added from wave 12 on, as `predictorEnvelope()` and `robustPca()`: loaded with the first
-call of one of them; see [docs/ADDING_A_FAMILY.md](docs/ADDING_A_FAMILY.md))
+methods added from wave 12 on, as `predictorEnvelope()`, `robustPca()` and
+`robustPls()`: loaded with the first call of one of them; see [docs/ADDING_A_FAMILY.md](docs/ADDING_A_FAMILY.md))
 and `pkg/patworks_extra` (everything else), which `pw.load()` starts
 downloading (`pw.load({ prefetch: false })`
 does not; the page does not) and `patworks.js` compiles the first time an
@@ -1516,7 +1516,8 @@ const ellipse = await pw.scoreEllipse(path.calibration.scores, { components: [1,
   |studentized| above 2; other rows: |studentized| above 2) or
   `"inlier"`. A PLS with fewer stable components than asked is diagnosed on
   its stable ones (`limits.stableComponents`). A PCR reads T² and Q of its
-  PCA part.
+  PCA part. PLS-DA, `kernelPls()` and `robustPls()` have tables of their own:
+  see "Model completions" and "Robust PLS".
 - `latentDiagnostics(reference, { test, validation, components,
   confidence })` (`patworks.diagnostics.latentDiagnostics`): Q and T² of
   every row with the first 1, 2, …, A fitted components (no refit), with
@@ -4830,7 +4831,64 @@ for 40 samples) every pair of samples is looked at, and seeds 0 to 9 agreed in
 every one of these cases. **With few samples** many good ones lie outside: about
 21 % of 20, 10 % of 40 and 5 % of 400 simulated normal samples at `alpha: 0.75`
 (the method, not the port: the limits have no correction for few samples).
-`node tools/check_robust.mjs`.
+`model.latentDiagnostics()` gives Q and T² with the first 1, 2, … components,
+as of a PLS pipeline. `node tools/check_robust.mjs`.
+
+### Robust PLS
+
+```js
+// A calibration in which some reference values or spectra may be wrong
+const fitted = await pw.pipeline(pw.robustPls({ numComponents: 2, alpha: 0.75, seed: 0 })).fit(cal);
+fitted.outliers;                  // samples outside the limits: their names
+fitted.trainingWeights;           // 1 for the samples in the last regression, 0 for the others
+const { rows, limits } = await fitted.sampleDiagnostics(beer);   // is it the spectrum or the reference value?
+rows[0].archetype;                // "inlier", "good-leverage", "spectral-residual", "vertical-outlier" or "bad-leverage"
+await fitted.diagnostics(test);   // distances, scores and residuals of any rows; also transform, inverseTransform, reconstruct
+await fitted.latentDiagnostics(undefined, { test });             // Q and T² with the first 1, 2, … components
+```
+
+`regression.RobustPLS` (RSIMPLS of Hubert and Vanden Branden 2003), complete:
+centre and covariance of spectra and response together by ROBPCA, SIMPLS on
+them, and a reweighted regression on the scores; `robustComponents` (chosen
+from the data when left out), exact fits, and the shorter model where nothing
+is left to predict. It goes wherever a model can stand at the end of a
+pipeline. A row of `sampleDiagnostics()` has `scoreDistance`,
+`orthogonalDistance` and `standardizedResidual` with their limits; T² and Q are
+the squares of the first two. Leverage, studentized residual and Cook's
+distance belong to least squares and are NaN, as in PATworks.
+
+With `alpha: 1` it predicts as `pw.pls()`, to 2·10⁻¹⁴ on beer. An independent
+NumPy version of the whole algorithm, given the same random numbers, keeps the
+same samples in 16 fits, puts every sample in the same place on the outlier
+maps and agrees to 5·10⁻¹³ (limit 10⁻⁹), with several responses too (in Rust;
+a dataset has one). Shifted, turned, rescaled and reordered data give the same
+answer to 3·10⁻¹⁴. PATworks' own tests hold at their tolerances, those on
+normal random data with normal data of our own. Not compared with MATLAB: the
+random subsets are other draws than MATLAB's for the same seed.
+
+**What it finds, and what it costs.** On beer at 1100 to 1328 nm with 2
+components and faults planted in the calibration samples:
+
+| Planted in 40 samples | found | good samples outside | with nothing trimmed, found | RMSEP | with nothing trimmed |
+|---|--:|--:|--:|--:|--:|
+| 4 reference values wrong by 3 % | 4 | 5 | 3 | 0.226 | 0.312 |
+| a band in 5 spectra | 5 | 6 | 0 | 0.213 | 0.421 |
+| both | 9 | 3 | 4 | 0.191 | 0.474 |
+
+`pw.pls()` without the faults has 0.164. On the whole spectra after SNV, with
+nothing planted and 4 components, it does harm: the weakest and the strongest
+beers do not follow the line of the others there and are left out, and the
+RMSEP is 2.33 where `pw.pls()` has 0.79. `pw.pls()` on the 29 samples it keeps
+has 2.19, so it is the choice of samples, not the arithmetic. Compare with
+`pw.pls()` by cross-validation, and look at each sample outside before you
+believe the model. Of simulated good samples about 13 % lie outside with 20,
+9 % with 40 and 5 % with 400.
+
+**Another seed** changes more here than in robust PCA. On whole beer spectra as
+measured, seeds 0 to 9 moved single predictions by up to 3 % extract; after SNV
+by up to 0.35, at 1100 to 1328 nm by up to 0.14. With `numTrials` of
+n(n − 1)/2 (780 for 40 samples) every pair of samples is looked at: 0.5, 0.09
+and 0.0000. `node tools/check_robust.mjs`.
 
 <!-- ---- explain -->
 <!-- ---- impute -->
@@ -8507,12 +8565,12 @@ node tools/check_glucose.mjs
   references (`IndependentGridTest` and the IKPLS cases of
   `LatentGeometryTest`; computed from first principles with Python's
   standard library, none of it from MATLAB): six regimes (ordinary, nearly
-  collinear, wide, weighted, 1e-9 and 1e9 scale), 312 comparisons of
+  collinear, wide, weighted, 1e-9 and 1e9 scale), 318 comparisons of
   Savitzky–Golay in every padding mode, Norris–Williams, SNV, MSC,
   detrending, autoscaling and weighted metrics (1e-12 of the largest
-  reference value; measured 4e-15) and of PCA, robust PCA with nothing
-  trimmed, PCR, PLS, PLS2, T² and Q limits (1e-10; measured 5e-15). RobustPLS,
-  the other robust estimator of that test, is not ported.
+  reference value; measured 4e-15) and of PCA, PCR, PLS, robust PCA and
+  robust PLS with nothing trimmed, PLS2, T² and Q limits (1e-10; measured
+  5e-15).
 - `tools/check_monitor_page.mjs` opens the monitoring view in headless
   Chromium (see *Monitoring view*), desktop and emulated iPad, online and
   offline.
@@ -8634,6 +8692,7 @@ node tools/check_glucose.mjs
 | `net_analyte` | `detection.fitNetAnalyteSignal`, `applyNetAnalyteSignal` | Background rank, evaluation blanks and their status, net spectra. JS: `pw.fitNetAnalyteSignal()`, `pw.applyNetAnalyteSignal()`. `MetadataFunctionTransformer` and `checkMetadataFunction` are JavaScript (`pw.metadataFunction`, `pw.checkMetadataFunction`). |
 | `reference_run` | `monitoring.replayReferenceRun`, `+internal/referenceScores.m` | Differential absorbance, the CLS least-squares projector, centred gradient (no LOESS), assay matching and eligibility, calibration versions, trailing end-point weights. JS: `pw.replayReferenceRun()` (tables and IDs in JavaScript). |
 | `augment` | `augmentation.AddNoise`, `BaselineShift`, `SpectrumScale`, `ScatterShift`, `IndexShift`, `FractionalShift`, `GaussianBroadening`, `internal.RandomState` | Every option, padding mode and error identifier; MATLAB's `mt19937ar` stream (uniform draws bit for bit; normals by the polar method, see Differences). JS: `pw.augmentation`. |
+| `robust` | `decomposition.RobustPCA`, `regression.RobustPLS`, `sampleDiagnostics` and `latentDiagnostics` of both | ROBPCA with FAST-MCD, RSIMPLS, distances, limits, exact spans, the robust outlier maps, on `mt19937ar`. In the module of the later families. JS: `pw.robustPca()`, `pw.robustPls()`. |
 | `multiway` | `multiway.MultiwayPCA` | PATworks' unfolding, a centred full-SVD PCA, transform, inverse transform, diagnostics. JS: `pw.multiwayPCA()`. |
 | `doe` | `doe.modelMatrix`, `diagnostics`, `ResponseSurfaceModel`, `desirability`, `asca` | Model matrices from coded factors, OLS with Student-t intervals, rank, aliases and leverage, desirability, ASCA. `FactorSchema`, `optimizeCandidates`, `joinSpectra`, `planRunSheet`, `exportPlan` and `featureSchema` (`io.FeatureSchema`) are JavaScript. JS: `pw.doe`, `pw.featureSchema()`. |
 | `design`, `d_optimal`, `design_space` | `doe.design`, `doe.designSpaceMC` | Seven families of plans, replicates, blocks, whole plots and run orders on `mt19937ar`; the row exchange; Monte Carlo design space of joint or separate response surfaces. JS: `pw.doe.design()`, `pw.doe.designSpaceMC()`. |
@@ -9044,9 +9103,8 @@ identifiers. Indices and fold numbers are 0-based.
   `latent_diagnostics`). The models are the port's: MLR and PCR with one
   response (PATworks allows several), PLS with one or more; the
   `sampleDiagnostics` of PLS-DA and KernelPLS are ported (wave 8, see
-  "Model completions"); RobustPLS and the rotated models are not ported, so
-  neither are their diagnostics, and `latentDiagnostics` does not take robust
-  PCA, whose own model has its distances and limits. There is no `NJobs`, `Metadata` or
+  "Model completions"), and so are `sampleDiagnostics` and `latentDiagnostics`
+  of the robust models (wave 12, see "Robust PLS"). There is no `NJobs`, `Metadata` or
   `SampleMetadata` (the rows' groups are the only metadata the port's steps
   read); refits run one
   after the other. In JavaScript the training and refit rows are given by
@@ -10122,11 +10180,12 @@ identifiers. Indices and fold numbers are 0-based.
   `tools/check_grid.mjs`.
 - `crates/patworks-core/tests/fixtures/robust_patworks.json` is transcribed by
   `tools/extract_robust_fixtures.py` (pinned to PATworks 004e1f4) from the
-  tests of `RobustPCA` and FAST-MCD without random data; `robust_reference.json`
-  is written by `tools/make_robust_reference.py` (NumPy, SciPy, from the
+  tests of `RobustPCA`, `RobustPLS` and FAST-MCD without random data;
+  `robust_reference.json` and `robust_pls_reference.json` are written by
+  `tools/make_robust_reference.py` (NumPy, SciPy, scikit-learn, from the
   papers): whole fits on the beer spectra and small clouds with the same random
-  numbers, every subset of small clouds, scikit-learn's FAST-MCD, and what
-  seeds 0 to 9 change; both are read by `tests/robust.rs` and
+  numbers, every subset of small clouds, scikit-learn's FAST-MCD and PLS, and
+  what seeds 0 to 9 change; all are read by `tests/robust.rs` and
   `tools/check_robust.mjs`.
 - `crates/patworks-core/tests/fixtures/export_patworks.json` is transcribed
   by `tools/extract_export_fixtures.py` (pinned to PATworks 004e1f4) from

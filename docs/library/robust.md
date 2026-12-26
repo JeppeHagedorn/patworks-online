@@ -9,7 +9,7 @@
 - Not when: You want a list to delete: outside means unlike most, not wrong, and 9 of the 40 good beer spectra lie outside. Samples are few: of 20 simulated good ones about 21 % were outside at alpha 0.75, of 40 about 10 %, of 400 about 5 %; ordinary PCA stayed at 2 to 6 %. Trust those most that stay outside with other seeds. When more than the share 1 - alpha is bad, it follows the bad ones. It looks at spectra only: a wrong reference value stays unseen.
 - Also called: robpca, robust principal components, hubert, rousseeuw, minimum covariance determinant, mcd, outlier, outlier detection, remove outliers, masking, bad samples, contaminated
 - Needs: nothing
-- Compare with: PCA, mccvOutlierMap, HotellingT2, QResiduals
+- Compare with: PCA, RobustPLS, mccvOutlierMap, HotellingT2, QResiduals
 - Evidence: robust_patworks.json#models[partial coverage finds an exact plane and leaves out the rows off it]; robust_patworks.json#mcd; robust_reference.json#cases; robust_reference.json#seeds
 
 | Option | What it does | Unit | Start with |
@@ -34,4 +34,47 @@ print(`ordinary PCA: ${plain.length} of ${cal.rows} samples outside: ${plain.joi
 const runs = [await outside({ seed: 0 }), await outside({ seed: 1 }), await outside({ seed: 2 })];
 const always = runs[0].filter((id) => runs.every((run) => run.includes(id)));
 print(`robust PCA: ${always.length} of ${cal.rows} samples outside with each of 3 seeds: ${always.join(", ") || "none"}; ${new Set(runs.flat()).size - always.length} more with some`);
+```
+
+## RobustPLS
+
+- Title: robust PLS
+- Stage: model
+- Purpose: PLS fitted to the samples that agree with one another, and a list of those that do not, with what is wrong with each: the spectrum, the reference value or both.
+- Use it when: Some calibration samples may have a wrong reference value, a wrong spectrum or both, and you cannot trace them. With 4 wrong values and a band in 5 other spectra of the 40 beers at 1100 to 1328 nm, 2 components put all 9 outside and predicted new samples with less than half the error of PLS. Huber PLS found the wrong values, and none of the bands.
+- Not when: The samples are good: it then only loses some. Few samples at the ends of the range may follow a line of their own and be left out: on whole beer spectra after SNV the weakest and strongest beers were, and the error with 4 components was three times that of PLS. So compare both by cross-validation, and look at each sample outside. Of simulated good samples about 13 % lay outside with 20 samples, 9 % with 40, 5 % with 400.
+- Also called: rsimpls, robust pls, robust regression, robust partial least squares, hubert, vanden branden, wrong references, outlier, outlier detection, bad leverage, outlier map, masking, contaminated
+- Needs: response
+- Compare with: PLS, HuberPLS, RobustPCA, mccvOutlierMap
+- Evidence: robust_patworks.json#regressions[full coverage is least squares]; robust_patworks.json#regressions[partial coverage finds an exact plane and leaves out the rows off it]; robust_pls_reference.json#cases; robust_pls_reference.json#seeds
+
+| Option | What it does | Unit | Start with |
+| --- | --- | --- | --- |
+| numComponents | Components of the model, at most half the number of samples | components | as many as PLS needs |
+| robustComponents | Directions of spectra and response together in which the samples that agree are searched, at least numComponents. Left out: 10, or as many as the data have | components | leave it out |
+| alpha | Share of the samples the model rests on, 0.5 to 1. It holds when at most the rest is bad; at 1 nothing is left out and it is PLS | | 0.75; 0.5 when much may be bad |
+| confidence | Level of the limits of the distances: of good, normally distributed samples about 1 - confidence exceed each | | 0.975 |
+| numTrials | Random directions that are looked at, each through two samples, and random starts of the search. From n (n - 1) / 2 of them on, every pair of samples is used, and the seed changes little | | 250; more when seeds disagree |
+| seed | Start of the random numbers: the same number gives the same result | | 0, and then others: the model changes with it, on whole beer spectra by up to 3 % extract in one prediction |
+
+<!-- expect: \d+ components?: PLS puts \d+ of \d+ samples outside, robust PLS \d+ with each of 3 seeds and \d+ more with some -->
+<!-- expect: a reference value off the line: .+ -->
+<!-- expect: off the line, and a spectrum far from the others: .+ -->
+<!-- expect: a spectrum of another shape: .+ -->
+```js
+// After SNV: which samples disagree with what most of them share, with each of 3 seeds, and in what?
+const numComponents = Math.max(1, Math.min(3, cal.cols - 1, Math.floor(cal.rows / 6)));
+const numTrials = Math.min(1000, Math.max(250, (cal.rows * (cal.rows - 1)) / 2)); // every pair, up to 45 samples
+const fit = (options) => pw.pipeline(pw.snv(), pw.robustPls({ numComponents, numTrials, ...options })).fit(cal);
+const plain = await fit({ alpha: 1 }); // nothing left out: PLS, with limits of the same kind
+const runs = [await fit({ seed: 0 }), await fit({ seed: 1 }), await fit({ seed: 2 })];
+const always = runs[0].outliers.filter((id) => runs.every((run) => run.outliers.includes(id)));
+const some = new Set(runs.flatMap((run) => run.outliers)).size - always.length;
+print(`${numComponents} component${numComponents > 1 ? "s" : ""}: PLS puts ${plain.outliers.length} of ${cal.rows} samples outside, robust PLS ${always.length} with each of 3 seeds and ${some} more with some`);
+const { rows } = await runs[0].sampleDiagnostics(cal, { confidence: 0.975, trainingRows: cal.ids });
+const kinds = { "a reference value off the line": "vertical-outlier", "off the line, and a spectrum far from the others": "bad-leverage", "a spectrum of another shape": "spectral-residual" };
+for (const [what, archetype] of Object.entries(kinds)) {
+  const those = rows.filter((row) => always.includes(row.id) && row.archetype === archetype);
+  print(`${what}: ${those.map((row) => row.id).join(", ") || "none"}`);
+}
 ```

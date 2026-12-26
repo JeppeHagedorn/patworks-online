@@ -21180,18 +21180,17 @@ const envelopePart = familyPart("The predictor envelope", () => import("./envelo
 export const predictorEnvelope = later(envelopePart, "predictorEnvelope()", "PredictorEnvelope", { dimension: [2, whole(1)], numBasis: [24, whole(1)], maxIterations: [100, whole(1)] });
 
 // ---- robust
-const robustPart = familyPart("Robust PCA", () => import("./robust.js"), () => ({ sameAxis }));
+const robustPart = familyPart("The robust models", () => import("./robust.js"), () => ({ checkConfidence, componentCounts, rowBlock, sameAxis, trainingOrder }));
 const inRange = (ok, range) => (f, name, value) => {
   if (typeof value !== "number" || !ok(value)) throw new PatworksError("INVALID_OPTION", `${name} of ${f} must be ${range}; got ${shown(value)}.`);
 };
-const robustPcaStep = later(robustPart, "robustPca()", "RobustPCA", {
-  numComponents: [2, whole(1)],
+const robustOptions = {
   alpha: [0.75, inRange((v) => v >= 0.5 && v <= 1, "from 0.5 to 1")],
   confidence: [0.975, inRange((v) => v > 0.5 && v < 1, "above 0.5 and below 1"), "Cutoff"],
   numTrials: [250, whole(1)],
   seed: [0, inRange((v) => Number.isInteger(v) && v >= 0 && v <= 4294967295, "a whole number from 0 to 4294967295"), "RandomState"],
-  useMCD: [true, yesNo],
-});
+};
+const robustPcaStep = later(robustPart, "robustPca()", "RobustPCA", { numComponents: [2, whole(1)], ...robustOptions, useMCD: [true, yesNo] });
 /**
  * Robust PCA (patworks.decomposition.RobustPCA; ROBPCA of Hubert, Rousseeuw
  * and Vanden Branden 2005): `numComponents` (2) components of the samples that
@@ -21206,6 +21205,20 @@ export const robustPca = (options) => {
   const step = robustPcaStep(options);
   return Object.freeze(Object.defineProperty({ ...step }, "fit", { value: (dataset) => viaPart(robustPart, "fitRobustPca", [step, dataset], false) }));
 };
+/**
+ * Robust PLS (patworks.regression.RobustPLS; RSIMPLS of Hubert and Vanden
+ * Branden 2003): pls() for calibration samples of which some may have a wrong
+ * reference value, a wrong spectrum or both. Centre and covariance come from
+ * the samples that agree with one another, then `numComponents` (2) components
+ * and a robust regression on their scores. `robustComponents` (null: chosen
+ * from the data): the components of spectra and response together from which
+ * the covariance comes. `alpha` (0.75): the share of samples it rests on, at
+ * least 0.5; 1 is ordinary PLS. `confidence` (0.975), `numTrials` (250) and
+ * `seed` (0) as for robustPca(). A fitted one says which samples lie outside,
+ * and has transform(), diagnostics(), sampleDiagnostics() and
+ * latentDiagnostics().
+ */
+export const robustPls = later(robustPart, "robustPls()", "RobustPLS", { numComponents: [2, whole(1)], robustComponents: [null, (f, name, value) => (value === null ? null : whole(1)(f, name, value))], ...robustOptions });
 
 // ---- explain
 

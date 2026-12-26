@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
-"""Independent reference for robust PCA (ROBPCA) and its FAST-MCD.
+"""Independent reference for robust PCA (ROBPCA), its FAST-MCD, and robust PLS (RSIMPLS).
 
-    python3 -I tools/make_robust_reference.py      (about half a minute)
+    python3 -I tools/make_robust_reference.py      (about two minutes)
 
-Writes crates/patworks-core/tests/fixtures/robust_reference.json, read by
+Writes robust_reference.json and robust_pls_reference.json in
+crates/patworks-core/tests/fixtures, read by
 crates/patworks-core/tests/robust.rs and tools/check_robust.mjs. Nothing here
 shares code with the Rust port, and it was written before it, from the papers
 (Hubert, Rousseeuw and Vanden Branden 2005; Rousseeuw and Van Driessen 1999;
-Croux and Haesbroeck 1999) and from what the help text of PATworks' RobustPCA
-fixes: sizes, limits, counts and the order of the draws.
+Croux and Haesbroeck 1999; for robust PLS Hubert and Vanden Branden 2003,
+de Jong 1993 and Rousseeuw, Van Aelst, Van Driessen and Agullo 2004) and from
+what the help text of PATworks' RobustPCA and RobustPLS fixes: sizes, limits,
+counts and the order of the draws.
 
 The two take the same random subsets, so they must end at the same samples and
 the same numbers. The draws are those of the port: NumPy's own Mersenne Twister
@@ -28,8 +31,13 @@ What is computed differently here, on purpose:
   volume      numpy.linalg.slogdet; the port the diagonal of that factor
   vectors     numpy.linalg.eigh of covariances; the port an SVD of the rows
   levels      scipy.stats.chi2 and norm
+  RSIMPLS     the whole covariance of spectra and responses, variables x
+              variables, and least squares with numpy.linalg.lstsq; the port
+              never forms that covariance. A direction is taken off the
+              earlier ones with their pseudo-inverse; the port keeps an
+              orthonormal basis
 
-Three more routes to an answer:
+Four more routes to an answer:
 
   exhaustive  of small clouds, all subsets of h samples: the one with the
               smallest determinant, which FAST-MCD is there to find
@@ -38,7 +46,10 @@ Three more routes to an answer:
               subset of a larger determinant, so the best one is what counts,
               and none may be below ours
   seeds       ROBPCA for ten seeds, on beer as it is and with five planted
-              outliers: how far another seed moves the result
+              outliers: how far another seed moves the result. RSIMPLS too,
+              with wrong reference values and wrong spectra
+  PLS         scikit-learn's PLSRegression (NIPALS), which RSIMPLS with
+              nothing trimmed has to equal for one response
 """
 import itertools
 import json
@@ -229,7 +240,7 @@ def distance_limit(od, h, confidence):
 def robpca(X, k, alpha=0.75, confidence=0.975, trials=250, seed=0, use_mcd=True):
     """For data of more than k dimensions whose kept rows span more than k too (no exact fits on a plane)."""
     n, p = X.shape
-    stream = Stream(seed)
+    stream = seed if isinstance(seed, Stream) else Stream(seed)
     mean = X.mean(axis=0)
     E = X - mean
     U, s, Vt = np.linalg.svd(E, full_matrices=False)
@@ -291,10 +302,116 @@ def robpca(X, k, alpha=0.75, confidence=0.975, trials=250, seed=0, use_mcd=True)
     return out
 
 
+# ------------------------------------------------------------------- RSIMPLS
+def rank_of(X):
+    s = np.linalg.svd(X - X.mean(axis=0), compute_uv=False)
+    return int(np.sum(s > max(X.shape) * np.spacing(s[0])))
+
+
+def coverage(n, dims, alpha):
+    """Samples of the MCD regression: from (n + dims + 1) / 2 at alpha 0.5 to all at 1 (Rousseeuw and Van Driessen)."""
+    half = (n + dims + 1) // 2
+    return min(max(int(np.floor(2 * half - n + 2 * (n - half) * alpha)), 1), n)
+
+
+def distances_of(D, C):
+    return np.sqrt(np.einsum("ij,ij->i", D, np.linalg.solve(C, D.T).T))
+
+
+def rsimpls(X, Y, a, robust=None, alpha=0.75, confidence=0.975, trials=250, seed=0):
+    """For data without exact fits: more directions than components, and responses that no plane of the scores holds."""
+    n, p = X.shape
+    q = Y.shape[1]
+    J = np.hstack([X, Y])
+    stream = Stream(seed)
+    rank, joint_rank = rank_of(X), rank_of(J)
+    out = {"rank": rank, "jointRank": joint_rank, "route": "classical", "jointH": n}
+    # Centre and covariance of spectra and responses together.
+    if alpha >= 1:
+        k, center, S = joint_rank, J.mean(axis=0), np.cov(J, rowvar=False)
+    else:
+        k = robust or max(a, min(joint_rank, max(a + q, 10), n // 2))
+        joint = robpca(J, k, alpha, confidence, trials, stream)
+        center, S = joint["center"], joint["loadings"] @ np.diag(joint["variances"]) @ joint["loadings"].T
+        out.update(route="robpca-" + joint["route"], jointH=joint["h"])
+    Sxx, Sxy = S[:p, :p], S[:p, p:]
+    # SIMPLS: each direction has the largest covariance with the responses among those whose scores are uncorrelated with the earlier ones.
+    R = np.zeros((p, 0))
+    for _ in range(a):
+        L = Sxx @ R
+        rest = Sxy - L @ (np.linalg.pinv(L) @ Sxy) if R.shape[1] else Sxy
+        w = np.linalg.svd(rest, full_matrices=False)[0][:, 0]
+        w = w / np.sqrt(w @ Sxx @ w)
+        R = np.column_stack([R, w * np.sign(w[np.argmax(np.abs(w))])])
+    L = Sxx @ R
+    middle = center[:p]
+    T = (X - middle) @ R
+    # Regression of the responses on the scores.
+    h = coverage(n, a + q, alpha)
+    if alpha >= 1:
+        kept, score_center, score_covariance, factor = np.ones(n, bool), T.mean(axis=0), np.atleast_2d(np.cov(T, rowvar=False)), 1.0
+    else:
+        mcd = fast_mcd(np.hstack([T, Y]), h, trials, stream)
+        C = mcd["covariance"]
+        score_center, score_covariance = mcd["center"][:a], C[:a, :a]
+        slopes = np.linalg.solve(score_covariance, C[:a, a:])
+        offset = mcd["center"][a:] - score_center @ slopes
+        first = Y - offset - T @ slopes
+        kept = distances_of(first, C[a:, a:] - C[a:, :a] @ slopes) ** 2 <= chi2.ppf(0.975, q)
+        factor = consistency(0.975, q)
+    solution = np.linalg.lstsq(np.column_stack([np.ones(kept.sum()), T[kept]]), Y[kept], rcond=None)[0]
+    offset, slopes = solution[0], solution[1:]
+    E = Y - offset - T @ slopes
+    residual_covariance = E[kept].T @ E[kept] / (kept.sum() - a - 1) * factor
+    B = R @ slopes
+
+    def looked_at(X, Y):
+        D = X - middle
+        T = D @ R
+        return {
+            "scores": T, "predicted": offset + D @ B, "sd": distances_of(T - score_center, score_covariance),
+            "od": np.linalg.norm(D - T @ L.T, axis=1), "rd": distances_of(Y - offset - D @ B, residual_covariance),
+        }
+
+    own = looked_at(X, Y)
+    limits = {"score": np.sqrt(chi2.ppf(confidence, a)), "orthogonal": distance_limit(own["od"], h, confidence), "response": np.sqrt(chi2.ppf(confidence, q))}
+    out.update(
+        robustComponents=k, h=h, kept=kept, center=middle, offset=offset, B=B, R=R, L=L, score_center=score_center, score_covariance=score_covariance,
+        residual_covariance=residual_covariance, limits=limits, own=own, look=looked_at,
+        inliers=(own["od"] <= limits["orthogonal"]) & (own["rd"] <= limits["response"]),
+    )
+    return out
+
+
+def outlier_map(m, looks, confidence):
+    """Hubert and Vanden Branden's outlier maps at another level, for the first response: squared distances over their squared limits, and where each sample lies."""
+    a = m["R"].shape[1]
+    sd_limit, od_limit = np.sqrt(chi2.ppf(confidence, a)), distance_limit(m["own"]["od"], m["h"], confidence)
+    r_limit = np.sqrt(chi2.ppf(confidence, 1))
+    rows = []
+    for d, y in looks:
+        for sd, od, r in zip(d["sd"], d["od"], (y[:, 0] - d["predicted"][:, 0]) / np.sqrt(m["residual_covariance"][0, 0])):
+            far, off, wrong = sd > sd_limit, od > od_limit, abs(r) > r_limit
+            place = ("bad-leverage" if far else "vertical-outlier") if wrong else "spectral-residual" if off else "good-leverage" if far else "inlier"
+            rows.append([float((sd / sd_limit) ** 2), float((od / od_limit) ** 2), float(r), place])
+    return {"confidence": confidence, "limits": [float(sd_limit), float(od_limit), float(r_limit)], "rows": rows}
+
+
+def path(m, X, confidence):
+    """Q and T2 with the first 1, 2, ... components, and the percentile of the rows."""
+    D = X - m["center"]
+    Q, T2 = [], []
+    for a in range(1, m["R"].shape[1] + 1):
+        T = D @ m["R"][:, :a]
+        Q.append(np.sum((D - T @ m["L"][:, :a].T) ** 2, axis=1))
+        T2.append(distances_of(T - m["score_center"][:a], m["score_covariance"][:a, :a]) ** 2)
+    return {"q": np.array(Q).T.tolist(), "t2": np.array(T2).T.tolist(), "qLimit": np.quantile(Q, confidence, axis=1).tolist(), "t2Limit": np.quantile(T2, confidence, axis=1).tolist()}
+
+
 # ------------------------------------------------------------------ the data
-def beer():
+def beer(what="X"):
     study = json.loads((ROOT / "web/data/beer.json").read_text())
-    return [np.array(study[role]["X"]) for role in ("calibration", "test")], np.array(study["axis"])
+    return [np.array(study[role][what]) for role in ("calibration", "test")], np.array(study["axis"])
 
 
 def planted(X, places):
@@ -407,10 +524,95 @@ def main():
         "data": {name: X.tolist() for name, (X, _) in data.items() if not name.startswith("beer")},
         "cases": cases, "exact": exact, "exhaustive": exhaustive, "sklearn": by_sklearn, "seeds": seeds,
     }
-    target = ROOT / "crates/patworks-core/tests/fixtures/robust_reference.json"
+    write("robust_reference.json", out)
+
+
+def write(name, out):
+    target = ROOT / "crates/patworks-core/tests/fixtures" / name
     target.write_text(json.dumps(out) + "\n")
-    print(f"wrote {target.name}: {target.stat().st_size} bytes, {len(cases)} cases")
+    print(f"wrote {name}: {target.stat().st_size} bytes, {len(out['cases'])} cases")
+
+
+def two_responses():
+    """80 samples of 6 variables and 2 responses; 8 with wrong responses, 6 with wrong variables too."""
+    X = cloud(41, 80, 6, [3, 2, 1, 0.3, 0.3, 0.3], 6, 5, 3)
+    rng = np.random.default_rng(42)
+    Y = X @ np.array([[1.0, -0.5], [0.5, 2], [-1, 0.3], [0.2, 0.1], [0, 1], [0.7, -1]]) + [4, -20] + rng.normal(size=(80, 2)) * [0.2, 0.4]
+    Y[60:68] += [5, -8]
+    Y[74:] -= [9, 0]
+    return X, np.round(Y, 3)
+
+
+def robust_pls():
+    (calibration, test), _ = beer()
+    (y, y_test), _ = beer("y")
+    band = [3, 11, 19, 27, 35]
+    wrong = [0, 9, 18, 30]
+    with_band = planted(calibration, band)
+    y_wrong = y.copy()
+    y_wrong[wrong] = np.round(y_wrong[wrong] + [3, -3, 3, -3], 2)
+    small, responses = two_responses()
+    long = cloud(43, 1600, 3, [2, 1, 0.5], 150, 4, 2)
+    y_long = np.round(long @ [1, -1, 0.5] + np.random.default_rng(44).normal(size=1600) * 0.3, 2)
+    y_long[-150:] += 6
+    data = {
+        "beer": (calibration, y[:, None], test, y_test[:, None]),
+        "beer with wrong values": (calibration, y_wrong[:, None], test, y_test[:, None]),
+        "beer with a band": (with_band, y[:, None], planted(test, [0, 10]), y_test[:, None]),
+        "beer with both": (with_band, y_wrong[:, None], planted(test, [0, 10]), y_test[:, None]),
+        "two responses": (small, responses, small[::7] + 0.5, responses[::7]),
+        "long": (long, y_long[:, None], long[:10] - 0.25, y_long[:10, None]),
+    }
+    from sklearn.cross_decomposition import PLSRegression
+    cases = []
+    for name, options in [
+        ("beer", {"a": 1}), ("beer", {"a": 2}), ("beer", {"a": 4}), ("beer", {"a": 3, "alpha": 0.5}), ("beer", {"a": 3, "alpha": 0.9, "seed": 7, "trials": 60}),
+        ("beer", {"a": 2, "robust": 4, "confidence": 0.9}), ("beer", {"a": 4, "alpha": 1}),
+        ("beer with wrong values", {"a": 3}), ("beer with wrong values", {"a": 3, "alpha": 1}), ("beer with a band", {"a": 3}), ("beer with both", {"a": 3}), ("beer with both", {"a": 4, "seed": 3, "alpha": 0.6}),
+        ("two responses", {"a": 3}), ("two responses", {"a": 2, "robust": 5, "alpha": 0.6, "seed": 2}), ("two responses", {"a": 3, "alpha": 1}),
+        ("long", {"a": 2}),
+    ]:
+        X, Y, fresh, y_fresh = data[name]
+        m = rsimpls(X, Y, **options)
+        some = np.unique(np.linspace(0, X.shape[1] - 1, 20).round().astype(int))
+        own, new = m["own"], m["look"](fresh, y_fresh)
+        rows = lambda flags: np.flatnonzero(flags).tolist()
+        listed = lambda d: {key: value.tolist() for key, value in d.items()}
+        case = {
+            "data": name, "options": options, **{key: m[key] for key in ("rank", "jointRank", "route", "jointH", "h", "robustComponents")},
+            "kept": rows(m["kept"]), "outliers": rows(~m["inliers"]), "limits": [float(m["limits"][key]) for key in ("score", "orthogonal", "response")],
+            "variables": some.tolist(), "center": m["center"][some].tolist(), "coef": m["B"][some].tolist(), "rotations": m["R"][some].tolist(), "loadings": m["L"][some].tolist(),
+            "offset": m["offset"].tolist(), "intercept": (m["offset"] - m["center"] @ m["B"]).tolist(), "scoreCenter": m["score_center"].tolist(), "scoreCovariance": m["score_covariance"].tolist(), "residualCovariance": m["residual_covariance"].tolist(),
+            "own": listed(own), "fresh": listed(new), "map": outlier_map(m, [(own, Y), (new, y_fresh)], 0.95), "path": {"own": path(m, X, 0.95), "fresh": path(m, fresh, 0.95)},
+        }
+        if options.get("alpha") == 1 and Y.shape[1] == 1:
+            case["byNipals"] = PLSRegression(n_components=options["a"], scale=False).fit(X, Y).predict(fresh).ravel().tolist()
+        if name == "long":
+            case["own"] = {key: value[::40] for key, value in case["own"].items()}
+            case["path"]["own"] = {key: value[::40] if key in ("q", "t2") else value for key, value in case["path"]["own"].items()}
+            case["map"]["rows"] = case["map"]["rows"][:1600:40] + case["map"]["rows"][1600:]
+        cases.append(case)
+        print(f"{name} {options}: {m['route']}, {m['robustComponents']} joint components, h {m['h']}, outliers {rows(~m['inliers'])[:12]}")
+        if name == "beer with wrong values" or name == "beer with both":
+            print("   error on the test beers", np.sqrt(np.mean((new["predicted"] - y_fresh) ** 2)))
+
+    seeds = []
+    for name, a in [("beer", 2), ("beer", 3), ("beer with wrong values", 3), ("beer with both", 3)]:
+        X, Y, fresh, _ = data[name]
+        runs = [rsimpls(X, Y, a, seed=seed) for seed in range(10)]
+        predictions = np.array([r["look"](fresh, np.zeros((len(fresh), 1)))["predicted"][:, 0] for r in runs])
+        seeds.append({"data": name, "a": a, "outliers": [np.flatnonzero(~r["inliers"]).tolist() for r in runs], "predicted": predictions.tolist()})
+        print(name, a, seeds[-1]["outliers"], "largest spread of a prediction", np.ptp(predictions, axis=0).max())
+
+    write("robust_pls_reference.json", {
+        "note": "Written by tools/make_robust_reference.py; see there. Rows and variables count from 0.",
+        "band": {"rows": {"calibration": band, "test": [0, 10]}, "center": 300, "width": 40, "height": 0.1},
+        "wrong": {"rows": wrong, "values": y_wrong[wrong].tolist()},
+        "data": {name: {"X": data[name][0].tolist(), "Y": data[name][1].tolist(), "fresh": data[name][2].tolist(), "freshY": data[name][3].tolist()} for name in ("two responses", "long")},
+        "cases": cases, "seeds": seeds,
+    })
 
 
 if __name__ == "__main__":
     main()
+    robust_pls()

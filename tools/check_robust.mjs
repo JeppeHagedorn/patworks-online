@@ -1,18 +1,20 @@
 #!/usr/bin/env node
-// Robust PCA (pw.robustPca(); robust/ in the core, in the engine's third
-// module, web/robust.js) through the public API.
+// Robust PCA (pw.robustPca()) and robust PLS (pw.robustPls(); robust/ in the
+// core, in the engine's third module, web/robust.js) through the public API.
 //
 //   node tools/check_robust.mjs
 //
-// Its numbers against what PATworks' own tests state (robust_patworks.json,
+// Their numbers against what PATworks' own tests state (robust_patworks.json,
 // tools/extract_robust_fixtures.py; their tolerances) and an independent NumPy
-// version of the whole algorithm with the same random subsets
-// (robust_reference.json, tools/make_robust_reference.py). At alpha = 1
-// against pw.pca() and pw.pcr(), which share nothing of the search. Planted
-// outliers, shifted and turned spectra, and what another seed changes. Then
-// what every step of a pipeline must do (tools/family_checks.mjs), and what is
-// said when options or data do not do. crates/patworks-core/tests/robust.rs
-// asks more of the parts (FAST-MCD, spans).
+// version of the whole algorithms with the same random subsets
+// (robust_reference.json and robust_pls_reference.json,
+// tools/make_robust_reference.py). At alpha = 1 against pw.pca(), pw.pcr() and
+// pw.pls(), which share nothing of the search. Planted outliers, shifted and
+// turned spectra, and what another seed changes. The tables of
+// sampleDiagnostics() and latentDiagnostics(). Then what every step and every
+// model of a pipeline must do (tools/family_checks.mjs), and what is said when
+// options or data do not do. crates/patworks-core/tests/robust.rs asks more of
+// the parts (FAST-MCD, spans, several responses).
 
 import { readFileSync } from "node:fs";
 import { familyChecks, loadEngine } from "./family_checks.mjs";
@@ -20,7 +22,7 @@ import { familyChecks, loadEngine } from "./family_checks.mjs";
 const root = new URL("..", import.meta.url);
 const json = (path) => JSON.parse(readFileSync(new URL(path, root), "utf8"));
 const pw = await loadEngine();
-const { check, within, refusal, finish, step, called } = familyChecks(pw);
+const { check, within, refusal, finish, model, step, called } = familyChecks(pw);
 
 const fixtures = "crates/patworks-core/tests/fixtures/";
 const upstream = json(`${fixtures}robust_patworks.json`);
@@ -195,4 +197,237 @@ console.log("\nThe step and the model, and what is refused\n");
   check("35 of 40 samples that are one: refused, and told what helps", same.startsWith("FIT_FAILED patworks:robust:DegenerateSubset") && /larger alpha/.test(same), same);
 }
 
-finish("Robust PCA checks passed.");
+// ---------------------------------------------------------------- robust PLS
+
+const plsReference = json(`${fixtures}robust_pls_reference.json`);
+const robustPls = (options) => pw.pipeline(pw.robustPls(options));
+const withY = (d, y) => new pw.Dataset({ ...d, y: Float64Array.from(y) });
+const column = (rows) => rows.map((row) => row[0]);
+const outsideOf = (f, d) => placesOf(d, f.outliers).join();
+/** Predictions of a model fitted to `data`, for `rows`. */
+const predicted = async (data, rows, ...parts) => {
+  const f = await pw.pipeline(...parts).fit(data);
+  const { values } = await f.predict(rows);
+  f.dispose();
+  return values;
+};
+
+console.log("\nRobust PLS: PATworks' own tests\n");
+for (const { name, X, Y, options, expect, error } of upstream.regressions) {
+  if (Y[0].length > 1) continue; // (a dataset has one response: tests/robust/pls.rs has these)
+  const y = column(Y);
+  const data = datasetOf(X, y);
+  if (error) {
+    const said = await refusal(() => robustPls(options).fit(data));
+    check(`${name}: refused, ${error}`, said.startsWith(`COMPONENTS_UNAVAILABLE ${error}: `), said);
+    continue;
+  }
+  if (expect.foldIds) {
+    // Each fold by itself, whatever else is fitted beside it.
+    const ids = Array.from(expect.foldIds, String);
+    const cv = await pw.crossValidate(robustPls(options), data, { foldIds: expect.foldIds });
+    const own = new Float64Array(data.rows);
+    for (const id of new Set(ids)) {
+      const [inside, held] = [true, false].map((keep) => ids.flatMap((v, i) => ((v !== id) === keep ? [i] : [])));
+      (await predicted(data.take(inside), data.take(held), pw.robustPls(options))).forEach((v, at) => (own[held[at]] = v));
+    }
+    const at = new Map(cv.predictions.ids.map((id, i) => [id, cv.predictions.values[i]]));
+    within(name, apart(data.ids.map((id) => at.get(id)), own), expect.foldTol);
+    continue;
+  }
+  const f = await robustPls(options).fit(data);
+  const { details } = f;
+  if (expect.coef) within(`${name}: coefficients and intercept`, Math.max(apart(details.coef, expect.coef.flat()), apart([details.intercept], [expect.intercept].flat())), expect.tol);
+  if (expect.outliers) {
+    check(`${name}: the samples outside`, outsideOf(f, data) === expect.outliers.join(), f.outliers.join());
+    const fresh = datasetOf(expect.queries);
+    within(`${name}: predictions`, apart((await f.predict(fresh)).values, expect.predictions.flat()), expect.tol);
+  }
+  const own = await f.diagnostics(data);
+  if (expect.distanceTol) within(name, apart(own.response.distance, own.response.residuals.map((r) => Math.abs(r) / Math.sqrt(details.residualVariance))), expect.distanceTol);
+  if (expect.divisor) within(name, Math.abs(details.residualVariance / (own.response.residuals.reduce((s, r) => s + r * r, 0) / expect.divisor) - 1), 1e-10);
+  if (expect.novelError) {
+    const novel = await f.diagnostics(withY(data, y.map((v) => v + expect.novelError)));
+    check(name, own.response.distance.every((d) => d === 0) && novel.response.distance.every((d) => d === Infinity) && !novel.response.inliers.some(Boolean));
+  }
+  if (expect.fitted) check(`${name}: ${expect.fitted} component, and said`, details.numComponentsFitted === expect.fitted && details.terminationReason === expect.termination && f.warnings.some((w) => w.startsWith(`Only ${expect.fitted} of 2 components`)), f.warnings.join(" "));
+  if (expect.companion) {
+    const queries = datasetOf(expect.companion.queries);
+    const seen = withY(queries, (await f.predict(queries)).values.map((v, i) => v + [expect.companion.errors].flat(2)[i]));
+    const [alone, together] = [await f.diagnostics(seen.take([0])), await f.diagnostics(seen)];
+    check(name, alone.response.distance[0] === Infinity && together.response.distance[0] === Infinity && alone.response.inliers[0] === false && together.response.inliers[0] === false);
+  }
+}
+
+console.log("\nRobust PLS: the NumPy version of the whole algorithm, with the same subsets\n");
+const wrongIn = (d) => withY(d, d.y.map((v, i) => { const at = plsReference.wrong.rows.indexOf(i); return at < 0 ? v : plsReference.wrong.values[at]; }));
+const plsDataOf = (name) => {
+  const { band } = plsReference;
+  if (name === "beer") return [cal, test];
+  if (name === "beer with wrong values") return [wrongIn(cal), test];
+  const [own, fresh] = [banded(cal, band.rows.calibration), banded(test, band.rows.test)];
+  return [name === "beer with both" ? wrongIn(own) : own, fresh];
+};
+const plsOptionsOf = ({ a, robust, trials, ...others }) => ({ numComponents: a, ...(robust && { robustComponents: robust }), ...(trials && { numTrials: trials }), ...others });
+const named = (options) => Object.entries(options).map(([key, value]) => `${key} ${value}`).join(", ");
+for (const c of plsReference.cases) {
+  if (!c.data.startsWith("beer")) continue; // (one response, and no 1600 rows here: tests/robust/pls.rs has them)
+  const [data, fresh] = plsDataOf(c.data);
+  const options = plsOptionsOf(c.options);
+  const f = await robustPls(options).fit(data);
+  const m = f.details;
+  const kept = Array.from(f.trainingWeights.keys()).filter((i) => f.trainingWeights[i]);
+  check(`${c.data}, ${named(options)}: ${c.route}, the same samples in the regression and ${c.outliers.length} outside`, m.route === c.route && m.rank === c.rank && m.jointRank === c.jointRank && m.robustComponentsFitted === c.robustComponents && m.robustSubsetSize === c.h && kept.join() === c.kept.join() && outsideOf(f, data) === c.outliers.join());
+  const [own, other] = [await f.diagnostics(data), await f.diagnostics(fresh)];
+  const { scores } = await f.transform(fresh);
+  const of = (d, e) => [share(d.scores, e.scores.flat()), share(d.predictions, e.predicted.flat()), share(d.scoreDistance, e.sd), share(d.orthogonalDistance, e.od), share(d.response.distance, e.rd)];
+  const pick = (rows) => c.variables.flatMap((j) => rows[j]);
+  const sds = c.scoreCovariance.map((row, k) => Math.sqrt(row[k])); // (the centre is 0 but for rounding where nothing is trimmed: measured by the scale of the scores)
+  within("... limits, coefficients, scores, predictions and distances, of new rows too", Math.max(
+    share([m.scoreCutoff, m.orthogonalCutoff, m.responseCutoff], c.limits), share(pick(m.coef.map((v) => [v])), c.coef.flat()), share(pick(m.xRotations), c.rotations.flat()), share(pick(m.xLoadings), c.loadings.flat()),
+    share([m.intercept], [c.intercept].flat()), share([...m.scoreCenter, ...sds], [...c.scoreCenter, ...sds]), share(m.scoreCovariance.flat(), c.scoreCovariance.flat()), share([m.residualVariance], c.residualCovariance.flat()),
+    share(scores, c.fresh.scores.flat()), ...of(own, c.own), ...of(other, c.fresh)), 1e-9);
+  // sampleDiagnostics() and latentDiagnostics() beside NumPy's.
+  const both = new pw.Dataset({ ...beer, X: Float64Array.from([...data.X, ...fresh.X]), y: Float64Array.from([...data.y, ...fresh.y]), ids: [...data.ids, ...fresh.ids], roles: [...data.roles, ...fresh.roles], groups: undefined, classes: undefined, sourceRows: Array.from({ length: data.rows + fresh.rows }, (_, i) => i) });
+  const table = await f.sampleDiagnostics(both, { confidence: c.map.confidence });
+  check("... sampleDiagnostics(): the same place on the outlier maps for every sample", table.rows.every((r, i) => r.archetype === c.map.rows[i][3]));
+  const path = await f.latentDiagnostics(undefined, { test: fresh });
+  const flatten = (cohort, key) => cohort[key].flatMap((row) => Array.from(row));
+  within("... its limits and numbers, and those of latentDiagnostics()", Math.max(
+    share([table.limits.scoreDistance, table.limits.orthogonalDistance, table.limits.standardizedResidual], c.map.limits),
+    ...["reducedT2", "reducedQ", "standardizedResidual"].map((key, at) => share(table.rows.map((r) => r[key]), c.map.rows.map((row) => row[at]))),
+    share(path.qLimit, c.path.own.qLimit), share(path.t2Limit, c.path.own.t2Limit),
+    ...[[path.calibration, c.path.own], [path.test, c.path.fresh]].flatMap(([cohort, e]) => [share(flatten(cohort, "q"), e.q.flat()), share(flatten(cohort, "t2"), e.t2.flat())])), 1e-9);
+}
+
+console.log("\nRobust PLS with nothing trimmed: ordinary PLS\n");
+for (const numComponents of [1, 2, 4, 6]) {
+  const plain = pw.pls({ components: numComponents });
+  within(`${numComponents} components: the predictions of pw.pls()`, apart(await predicted(cal, test, pw.robustPls({ numComponents, alpha: 1 })), await predicted(cal, test, plain)), 1e-9);
+  within("... and after SNV", apart(await predicted(cal, test, pw.snv(), pw.robustPls({ numComponents, alpha: 1 })), await predicted(cal, test, pw.snv(), plain)), 1e-8);
+}
+
+console.log("\nRobust PLS: planted samples, what it costs, shifted and reordered data, other seeds\n");
+{
+  const errorOf = (values) => Math.sqrt(values.reduce((s, v, i) => s + (v - test.y[i]) ** 2, 0) / test.rows);
+  const count = (d, rows, f) => rows.filter((i) => f.outliers.includes(d.ids[i])).length;
+  // In the part of the spectrum that carries the extract, where a wrong value of 3 stands out.
+  const part = (d) => pw.preprocess(d, [pw.selectFeatures({ features: Array.from(d.axis.keys()).filter((j) => d.axis[j] >= 1100 && d.axis[j] <= 1328) })]);
+  const [clean, fresh] = [part(cal), part(test)];
+  const { wrong: { rows: wrong }, band: { rows: { calibration: bad } } } = plsReference;
+  const misread = (d) => withY(d, d.y.map((v, i) => (wrong.includes(i) ? v + (wrong.indexOf(i) % 2 ? -3 : 3) : v)));
+  const spoilt = (d) => changed(d, (v, i, j) => (bad.includes(i) ? v + 0.05 * Math.exp(-(((d.axis[j] - 1200) / 20) ** 2)) : v));
+  const least = errorOf(await predicted(clean, fresh, pw.pls({ components: 2 })));
+  for (const [name, d, planted] of [["4 wrong reference values", misread(clean), wrong], ["a band in 5 spectra", spoilt(clean), bad], ["both", misread(spoilt(clean)), [...wrong, ...bad]]]) {
+    const [robust, plain] = [await robustPls({ numComponents: 2 }).fit(d), await robustPls({ numComponents: 2, alpha: 1 }).fit(d)];
+    const found = [robust, plain].map((f) => count(d, planted, f));
+    const errors = [errorOf((await robust.predict(fresh)).values), errorOf((await plain.predict(fresh)).values)];
+    check(`${name} at 1100 to 1328 nm, 2 components: all ${planted.length} outside and ${robust.outliers.length - found[0]} others, with nothing trimmed ${found[1]}; RMSEP ${errors[0].toFixed(3)} and ${errors[1].toFixed(3)}, ${least.toFixed(3)} by pw.pls() without them`, found[0] === planted.length && found[1] < planted.length && errors[0] < 0.8 * errors[1], `${found}; ${errors}`);
+  }
+  // What it costs: the weakest and the strongest beers do not agree with the others on whole spectra, and without them no PLS predicts such beers.
+  const f = await pw.pipeline(pw.snv(), pw.robustPls({ numComponents: 4 })).fit(cal);
+  const inside = cal.take([...cal.ids.keys()].filter((i) => f.inliers[i]));
+  const errors = [(await f.predict(test)).values, await predicted(inside, test, pw.snv(), pw.pls({ components: 4 })), await predicted(cal, test, pw.snv(), pw.pls({ components: 4 }))].map(errorOf);
+  check(`whole spectra after SNV, 4 components, nothing planted: ${f.outliers.length} outside, among them the weakest and the strongest beer; RMSEP ${errors[0].toFixed(3)}, pw.pls() on the ${inside.rows} others ${errors[1].toFixed(3)}, on all ${errors[2].toFixed(3)}`, [0, 39].every((i) => f.outliers.includes(cal.ids[i])) && Math.abs(errors[0] - errors[1]) < 0.2 && errors[0] > 2 * errors[2], errors.join(", "));
+  // Good samples only, as for robust PCA: the limits have no correction for few samples.
+  let state = 54321;
+  const uniform = () => (state = (state * 48271) % 2147483647) / 2147483647;
+  const normal = () => Math.sqrt(-2 * Math.log(uniform())) * Math.cos(2 * Math.PI * uniform());
+  for (const [rows, times, least, most] of [[20, 40, 0.1, 0.18], [40, 40, 0.06, 0.12], [400, 5, 0.03, 0.07]]) {
+    const outside = [0, 0];
+    for (let time = 0; time < times; time++) {
+      const directions = Array.from({ length: 2 }, () => Array.from({ length: 60 }, normal));
+      const places = Array.from({ length: rows }, () => [3 * normal(), 2 * normal()]);
+      const good = datasetOf(places.map(([a, b]) => directions[0].map((v, j) => a * v + b * directions[1][j] + 0.3 * normal())), places.map(([a, b]) => a + b + 0.5 * normal()));
+      for (const [at, alpha] of [0.75, 1].entries()) {
+        const model = await robustPls({ numComponents: 2, alpha, seed: time }).fit(good);
+        outside[at] += model.outliers.length / (rows * times);
+        model.dispose();
+      }
+    }
+    const said = outside.map((v) => `${(100 * v).toFixed(1)} %`);
+    check(`${times} times ${rows} good samples: ${said[0]} outside, ${said[1]} with nothing trimmed`, outside[0] > least && outside[0] < most && outside[1] < 0.07, said.join(", "));
+  }
+  const [data] = plsDataOf("beer with both");
+  const options = { numComponents: 3 };
+  const base = await robustPls(options).fit(data);
+  const p = data.cols;
+  for (const [what, other, add] of [
+    ["a line added to every spectrum and 100 to every reference", withY(changed(data, (v, i, j) => v + 0.5 - j / 300), data.y.map((v) => v + 100)), 100],
+    ["the variables in another order", changed(data, (v, i, j) => data.X[(i + 1) * p - 1 - j]), 0],
+  ]) {
+    const f = await robustPls(options).fit(other);
+    check(`${what}: the same samples outside and in the regression`, f.outliers.join() === base.outliers.join() && f.trainingWeights.join() === base.trainingWeights.join());
+    within(`${what}: the same distances, limits and predictions`, Math.max(...["scoreDistance", "orthogonalDistance", "responseDistance"].map((key) => share(f.details[key], base.details[key])), Math.abs(f.details.orthogonalCutoff / base.details.orthogonalCutoff - 1), apart((await f.predict(other)).values.map((v) => v - add), (await base.predict(data)).values)), 1e-9);
+  }
+  for (const { data: name, a, outliers, predicted: values } of plsReference.seeds) {
+    const [d, fresh] = plsDataOf(name);
+    let [same, worst] = [0, 0];
+    for (const [seed, expected] of outliers.entries()) {
+      const f = await robustPls({ numComponents: a, seed }).fit(d);
+      same += outsideOf(f, d) === expected.join();
+      worst = Math.max(worst, apart((await f.predict(fresh)).values, values[seed].flat()));
+    }
+    const spread = values[0].map((_, i) => { const at = values.map((v) => [v[i]].flat()[0]); return Math.max(...at) - Math.min(...at); });
+    check(`${name}, ${a} components, seeds 0 to 9: ${new Set(outliers.map(String)).size} sets of samples outside, predictions up to ${Math.max(...spread).toFixed(3)} apart, NumPy's for every seed`, same === outliers.length && worst < 1e-9, `${same} of ${outliers.length}, ${worst.toExponential(1)}`);
+  }
+}
+
+await model("RobustPLS", pw.robustPls, { data: cal, settings: [{ numComponents: 2 }, { numComponents: 3, alpha: 0.6, seed: 5 }, { numComponents: 1, robustComponents: 2 }] });
+
+console.log("\nWhat a fitted robust PLS gives, and what is refused\n");
+{
+  const fitted = await pw.pipeline(pw.snv(), pw.robustPls({ numComponents: 3 })).fit(cal);
+  const table = await fitted.sampleDiagnostics(beer, { confidence: 0.975 });
+  const { details } = fitted;
+  check("sampleDiagnostics() at the confidence of the model: its own limits, and its own distances of the calibration samples", Math.abs(table.limits.scoreDistance / details.scoreCutoff - 1) < 1e-12 && Math.abs(table.limits.orthogonalDistance / details.orthogonalCutoff - 1) < 1e-10 && table.rows.filter((r) => r.training).every((r, i) => Math.abs(r.scoreDistance - details.scoreDistance[i]) < 1e-9 && Math.abs(r.orthogonalDistance - details.orthogonalDistance[i]) < 1e-9 * details.orthogonalCutoff + 1e-12));
+  check("... T² and Q are the squares of the distances, and what belongs to least squares is NaN", table.modelKind === "robustpls" && table.rows.every((r) => Math.abs(r.t2 / r.scoreDistance ** 2 - 1) < 1e-12 && Math.abs(r.q / r.orthogonalDistance ** 2 - 1) < 1e-12 && [r.leverage, r.cooksDistance, r.studentizedResidual, r.normalizedCooksD, r.absStudentizedY].every(Number.isNaN)) && Number.isNaN(table.limits.cooksDistance));
+  check("... a calibration sample is outside where the fit says so", table.rows.filter((r) => r.training && (r.orthogonalDistance > table.limits.orthogonalDistance || Math.abs(r.standardizedResidual) > table.limits.standardizedResidual)).map((r) => r.id).join() === fitted.outliers.join());
+  const shuffled = beer.take(Array.from({ length: beer.rows }, (_, i) => (i % 2 ? beer.rows - 1 - ((i - 1) >> 1) : i >> 1)));
+  const again = await fitted.sampleDiagnostics(shuffled.select([...test.ids, ...cal.ids]), { trainingRows: cal.ids, confidence: 0.975 });
+  check("... rows in any place are found by their ids", again.rows.length === beer.rows && again.rows.every((r) => { const s = table.rows.find((t) => t.id === r.id); return s.t2 === r.t2 && s.q === r.q && s.archetype === r.archetype && s.training === r.training; }));
+  const unknown = await fitted.sampleDiagnostics(new pw.Dataset({ ...beer, y: beer.y.map((v, i) => (beer.roles[i] === "calibration" ? v : NaN)) }));
+  check("... a new sample without a reference is placed by its spectrum", unknown.rows.every((r) => r.training || (Number.isNaN(r.standardizedResidual) && ["inlier", "good-leverage", "spectral-residual"].includes(r.archetype))));
+  const wrongRows = await refusal(() => fitted.sampleDiagnostics(beer, { trainingRows: test.ids }));
+  check("... training rows that are not the calibration are refused", wrongRows.startsWith("NOT_CALIBRATION"), wrongRows);
+  const refit = await refusal(() => fitted.sampleDiagnostics(beer, { method: "refit" }));
+  check("... an option it does not have is refused", refit.startsWith("INVALID_OPTION"), refit);
+  const path = await fitted.latentDiagnostics(undefined, { test });
+  const d = await fitted.diagnostics(test);
+  check("latentDiagnostics() ends at the squares of the distances", path.kind === "robust-pls" && path.componentLabel === "LV" && path.components.join() === "1,2,3" && path.test.ids.join() === test.ids.join() && path.test.t2.every((row, i) => Math.abs(row[2] / d.scoreDistance[i] ** 2 - 1) < 1e-9) && path.test.q.every((row, i) => Math.abs(row[2] / d.orthogonalDistance[i] ** 2 - 1) < 1e-9) && path.validation === null);
+  const few = await fitted.latentDiagnostics(cal, { components: [2], confidence: 0.9 });
+  check("... for the counts, the reference and the confidence asked for", few.components.join() === "2" && few.calibration.q.every((row, i) => row[0] === path.calibration.q[i][1]) && few.qLimit[0] < path.qLimit[1]);
+  const partial = await fitted.diagnostics(new pw.Dataset({ ...test, y: test.y.map((v, i) => (i === 2 ? NaN : v)) }));
+  check("diagnostics() of rows without a reference: NaN and null there, metrics of the others", Number.isNaN(partial.response.distance[2]) && partial.response.inliers[2] === null && partial.response.inliers[1] === d.response.inliers[1] && partial.response.metrics.numSamples === test.rows - 1 && partial.predictions[2] === d.predictions[2]);
+  const scored = await pw.evaluate(test, await fitted.predict(test));
+  within("... its RMSE and R² are those of pw.evaluate(), and R² is score()", Math.max(Math.abs(d.response.metrics.rmse - scored.rmse), Math.abs(d.response.metrics.r2 - scored.r2), Math.abs((await fitted.score(test)) - scored.r2)), 1e-12);
+  const { scores, columns, names } = await fitted.transform(test);
+  const [back, rebuilt] = [await fitted.inverseTransform(scores), await fitted.reconstruct(test)];
+  check("transform(), inverseTransform() and reconstruct() belong together", columns === 3 && names.join() === "rsimpls0,rsimpls1,rsimpls2" && apart(back.X, rebuilt.X) === 0 && apart(rebuilt.X, d.reconstruction) < 1e-12);
+  const tooWide = await refusal(() => fitted.inverseTransform([[1, 2, 3, 4]]));
+  check("... no more scores than components", tooWide.startsWith("SHAPE_MISMATCH patworks:regression:ScoreSize"), tooWide);
+  fitted.dispose();
+  for (const [what, run] of [["predict()", () => fitted.predict(test)], ["latentDiagnostics()", () => fitted.latentDiagnostics()], ["inverseTransform()", () => fitted.inverseTransform([[1, 2, 3]])]]) {
+    const gone = await refusal(run);
+    check(`after dispose() ${what} says so`, gone.startsWith("STALE_HANDLE"), gone);
+  }
+  const robustPca = await pw.robustPca({ numComponents: 3 }).fit(cal);
+  const [along, ends] = [await robustPca.latentDiagnostics(undefined, { test }), await robustPca.diagnostics(test)];
+  check("latentDiagnostics() of robust PCA ends at the squares of its distances", along.kind === "robust-pca" && along.componentLabel === "PC" && along.test.t2.every((row, i) => Math.abs(row[2] / ends.scoreDistance[i] ** 2 - 1) < 1e-9) && along.test.q.every((row, i) => Math.abs(row[2] / ends.orthogonalDistance[i] ** 2 - 1) < 1e-9));
+  for (const options of [{ numComponents: 0 }, { robustComponents: 0 }, { robustComponents: 2.5 }, { alpha: 0.49 }, { confidence: 1 }, { numTrials: 0 }, { seed: 0.5 }, { useMCD: true }]) {
+    const text = await refusal(() => pw.robustPls(options));
+    check(`${JSON.stringify(options)} is refused by the option's name`, text.startsWith("INVALID_OPTION") && text.includes(Object.keys(options)[0]), text);
+  }
+  const given = pw.robustPls({ NumComponents: 3, RobustComponents: 4, Cutoff: 0.9, RandomState: 4 });
+  check("PATworks' names of the options, the old ones too", given.numComponents === 3 && given.robustComponents === 4 && given.confidence === 0.9 && given.seed === 4);
+  const say = async (what, code, data, options, words) => {
+    const said = await refusal(() => robustPls(options).fit(data));
+    check(`${what}: refused, and told what helps`, said.startsWith(code) && words.test(said), said);
+  };
+  await say("three samples", "TOO_FEW_ROWS patworks:robust:TooFewSamples", cal.take([0, 1, 2]), { numComponents: 1 }, /at least four/);
+  await say("four components of seven samples", "COMPONENTS_UNAVAILABLE patworks:robust:TooManyComponents", cal.take([0, 1, 2, 3, 4, 5, 6]), { numComponents: 4 }, /or fewer/);
+  await say("fewer robust components than components", "COMPONENTS_UNAVAILABLE patworks:robust:TooManyComponents", cal, { numComponents: 3, robustComponents: 2 }, /robustComponents/);
+  await say("one reference value for all", "FIT_FAILED patworks:robust:NoPredictiveCovariance", withY(cal, cal.y.map(() => 12)), { numComponents: 2 }, /./);
+}
+
+finish("Robust PCA and robust PLS checks passed.");

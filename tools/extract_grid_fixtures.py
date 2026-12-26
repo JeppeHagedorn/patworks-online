@@ -49,6 +49,8 @@ GRID_LINES = [
     'check("PCA",@() reconstruct(x,z),c.pca,1e-10)',
     'check("RobustPCA-alpha1",@() robustReconstruction(x,z),c.pca,1e-10)',
     'model = fit(patworks.decomposition.RobustPCA(NumComponents=2,Alpha=1),x);',
+    'check("RobustPLS-alpha1",@() predict(fit(patworks.regression.RobustPLS( ...',
+    'NumComponents=2,Alpha=1),x,y),z),c.pls,1e-10)',
     'check("PCR",@() predict(fit(patworks.regression.PCR(NumComponents=2),x,y),z),c.pcr,1e-10)',
     'for alg = {1,2,"simpls","dspls"}',
     'Algorithm=alg{1},NumComponents=2),x,y),z),c.pls,1e-10)',

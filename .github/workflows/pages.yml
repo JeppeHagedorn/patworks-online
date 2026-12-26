@@ -199,7 +199,7 @@ jobs:
       - name: The predictor envelope against PATworks' tests and a calculation in 40-digit arithmetic
         run: node tools/check_envelope.mjs
       # ---- robust
-      - name: Robust PCA against PATworks' tests and an independent NumPy version
+      - name: Robust PCA and PLS against PATworks' tests and an independent NumPy version
         run: node tools/check_robust.mjs
       # ---- explain
       # ---- impute

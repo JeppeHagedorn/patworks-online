@@ -546,13 +546,24 @@ fn deviations(x: &Mat, center: &[f64]) -> Mat {
 /// `sqrt(p eps max(eig))`) is infinitely far, otherwise the direction counts
 /// nothing.
 pub fn mahalanobis(deviations: &Mat, covariance: &Mat) -> Vec<f64> {
+    by_direction(deviations, covariance, None)
+}
+
+/// [`mahalanobis`] with the rounding of every row given, in the units of the
+/// deviations.
+pub fn mahalanobis_within(deviations: &Mat, covariance: &Mat, rounding: &[f64]) -> Vec<f64> {
+    by_direction(deviations, covariance, Some(rounding))
+}
+
+fn by_direction(deviations: &Mat, covariance: &Mat, rounding: Option<&[f64]>) -> Vec<f64> {
     let p = covariance.rows;
     let (values, vectors) = sym_eig(covariance);
     let values: Vec<f64> = values.iter().map(|v| v.max(0.0)).collect();
     let largest = values.iter().copied().fold(0.0, f64::max);
-    let level = (p as f64 * f64::EPSILON * largest).sqrt();
+    let own = (p as f64 * f64::EPSILON * largest).sqrt();
     (0..deviations.rows)
         .map(|i| {
+            let level = rounding.map_or(own, |levels| levels[i]);
             let mut sum = 0.0;
             for (j, value) in values.iter().enumerate() {
                 let along: f64 = (0..p)

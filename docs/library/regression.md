@@ -107,7 +107,7 @@ else {
 - Not when: The spectrum itself is odd: a sample far from the others pulls the model towards it, keeps a small residual and its full weight. Many components hide a wrong value too. Much of the spectrum is noise: on whole beer spectra with 4 of 40 references wrong it often loses to PLS at 2 components and gains about a tenth at 4; at 1100 to 1328 nm the error more than halves. With right references it can lose too, as hard samples lose weight. Judge both on references you trust.
 - Also called: robust, wrong references, outlier, irls, m-estimator, reweighted, robust regression, robust pls
 - Needs: response
-- Compare with: PLS, StudentizedResiduals, mccvOutlierMap
+- Compare with: PLS, RobustPLS, StudentizedResiduals, mccvOutlierMap
 - Evidence: regressors_patworks.json#huberPls[a response outlier is down-weighted]; regressors_reference.json#huber
 - Time: 5 s
 
