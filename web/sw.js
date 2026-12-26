@@ -145,6 +145,8 @@ const ASSETS = [
   "pkg/build.json",
   "data/beer.json",
   "data/iris.json",
+  "data/train_spectra.csv.gz",
+  "data/train_hplc.csv",
   "data/bench-reference.json",
   "bench.html",
   "bench.js",

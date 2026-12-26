@@ -142,7 +142,23 @@
      "bytes": 249,
      "sha256": "0e3b66aa278f39607e17a4ec386167804d692b25e46fb5e6b22fb508bc6c4e71"
     }
-   ]
+   ],
+   "asNumbers": {
+    "train_spectra.csv": {
+     "shape": [
+      22,
+      1047
+     ],
+     "sha256": "36bd0a8f183e539bf18e8ffaa7cfb8c597fd4eb7817540d13f19fe9977b65712"
+    },
+    "train_hplc.csv": {
+     "shape": [
+      21,
+      1
+     ],
+     "sha256": "9bb712d779d15187fd2bd41a5df9e7b3a2ed99072e135f60d929413e38adb735"
+    }
+   }
   },
   "fermentationTest": {
    "folder": "+patworks/+datasets/data",

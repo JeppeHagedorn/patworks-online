@@ -92,6 +92,8 @@ A method that is set beside plain PLS meets PLS at its best: with up to 10 compo
 
 A sentence of the advice that a run can show, such as "nothing warns you", can be held by the check: see `SAYS` in `tools/check_library.mjs`, where an entry may have several.
 
-It never reads the whole study (`data`), whose test rows hold the test results, nor a file or the network. Seeds are fixed. `expect` is a regular expression that the printed text must match on every study; write several lines if you need them.
+It never reads the whole study (`data`), whose test rows hold the test results, nor a file or the network. One exception: the entries of the functions that open an example study of the page, today `loadFermentationTrain`. Their examples may call these functions, and no others that load. Such an example leaves the study on screen alone. The folds on screen do not fit its own study: to judge a model there, it fits on some samples and predicts the others. `HOSTED` in `tools/library_engine.mjs` takes the names from `web/example-studies.js`.
+
+Seeds are fixed. `expect` is a regular expression that the printed text must match on every study; write several lines if you need them.
 
 Keep it to what the method is about, about ten lines, and choose values from the data (`Math.round(cal.cols / 30)`), so that it runs on a filter instrument with 3 channels and on raw counts as well as on beer. An example that cross-validates takes the window of a derivative from `cal.cols` too: a window that is too short decides the comparison. A line of code has at most 280 characters. In the files of the models, the selection and the searches an example of more than 25 lines has a comment that begins with "Change" above the lines a person adapts.

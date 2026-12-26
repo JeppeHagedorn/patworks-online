@@ -1,15 +1,21 @@
 // PATworks' example studies by name, as datasets (pw.datasets.load) and as plain
-// arrays (pw.datasets.loadStudy), the granules of M. Bjerring, which PATworks has
-// not either (pw.datasets.loadBjerringGranules), and MAT files
+// arrays (pw.datasets.loadStudy), those of chemotools
+// (pw.datasets.loadFermentationTrain), the granules of M. Bjerring, which
+// PATworks has not either (pw.datasets.loadBjerringGranules), and MAT files
 // (pw.datasets.readMAT; the reader is mat.js). patworks.js loads this file with
 // the first of these calls, but not for load("beer"). No DOM.
 //
-// Iris is on the page beside beer: its `here` is the file, which
-// tools/convert_studies.py makes. Of the others nothing is here but their
-// names, sizes, SHA-256 and terms: a file of data is added only once it is
-// settled that it may be. `why` is the reason, as the refusal says it. To put
-// one on the page: its file by that script, `here` in the place of `why`, and
-// its notice in third_party/NOTICE.md.
+// A study that is on the page has `here`: the address of each of its files,
+// which tools/convert_studies.py makes. The CSV files of chemotools are packed,
+// and with nothing changed in them, so their SHA-256 is that of `file` and
+// `others`; the file of iris has one of its own. `by` is the function that gives
+// the study where PATworks has one for it alone: load() and loadStudy() then
+// name it. Of the other studies nothing is here but their names, sizes, SHA-256
+// and terms: a file of data is added only once it is settled that it may be.
+// `why` is the reason, as the refusal says it. To put one on the page: its file
+// by that script, `here` in the place of `why`, and its notice in
+// third_party/NOTICE.md. Large files go to data/on-demand/, which no offline
+// copy has.
 //
 // A .mat file of the user's own opens as arrays, and those in ROWS as datasets.
 // It has to be PATworks' file, bit for bit (its SHA-256): with it, what is said
@@ -29,11 +35,10 @@ const READ_AS_IT_IS = "pw.datasets.readMAT() reads it as it is.";
 const NO_TERMS = "its source gives no terms for passing it on";
 const CHEMOTOOLS = {
   folder: CSV_FOLDER,
-  why: NOT_YET,
   credit: "Pau Cabaneros, chemotools",
   citation: "chemotools, https://github.com/paucablop/chemotools, commit d6e26c5bd5e652722e74d242021f8b327de34599",
   sourceURL: "https://github.com/paucablop/chemotools",
-  terms: "MIT licence, Copyright (c) 2026 Pau Cabaneros",
+  terms: "MIT licence, Copyright (c) 2026 Pau Cabaneros, https://github.com/paucablop/chemotools/blob/d6e26c5bd5e652722e74d242021f8b327de34599/LICENSE",
 };
 
 /** What is known of each study. `others`: files that belong to `file`. */
@@ -48,6 +53,7 @@ export const STUDIES = {
   },
   coffee: {
     ...CHEMOTOOLS,
+    why: NOT_YET,
     what: "infrared spectra of 60 brewed coffees from Ethiopia, Brazil and Vietnam",
     file: "coffee_spectra.csv", bytes: 2206147, sha256: "540fac378bb4842e6200b951c71923f8af3b2f3ddbde69941c124fa035f27212",
     others: [{ file: "coffee_labels.csv", bytes: 487, sha256: "6574164087fc7da2c78dd9c77d1a177f1311e7a92af50d4118f641910ca11a56" }],
@@ -72,6 +78,7 @@ export const STUDIES = {
   },
   fermentationTest: {
     ...CHEMOTOOLS,
+    why: NOT_YET,
     what: "1629 infrared spectra taken during one fermentation, and 34 samples analysed by HPLC at times of their own",
     file: "fermentation_spectra.csv", bytes: 15237508, sha256: "31a68d3103f49728098056c4a145f4394a9d03e89df261792e5bdffef8fdb499",
     others: [{ file: "fermentation_hplc.csv", bytes: 2140, sha256: "00c9a2150c70697ac7f1a377d74fb78756100e20eb4fc24d46fd510ef844be0e" }],
@@ -79,6 +86,8 @@ export const STUDIES = {
   fermentationTrain: {
     ...CHEMOTOOLS,
     what: "21 synthetic infrared spectra with glucose, made to calibrate for a fermentation",
+    by: "loadFermentationTrain",
+    here: [{ url: new URL("./data/train_spectra.csv.gz", import.meta.url) }, { url: new URL("./data/train_hplc.csv", import.meta.url) }],
     file: "train_spectra.csv", bytes: 203244, sha256: "895175f56e7634795baaaf016cba269fc9f8ee448f4f443126fef0b505f8ca34",
     others: [{ file: "train_hplc.csv", bytes: 249, sha256: "0e3b66aa278f39607e17a4ec386167804d692b25e46fb5e6b22fb508bc6c4e71" }],
   },
@@ -93,7 +102,7 @@ export const STUDIES = {
   },
   iris: {
     what: "four lengths and widths in cm, measured on 150 flowers of three species; no spectra",
-    here: { url: new URL("./data/iris.json", import.meta.url), sha256: "42d634055da0a787eda385b1919f024227387f8160023b601b6fb1cf18218861" },
+    here: [{ url: new URL("./data/iris.json", import.meta.url), sha256: "42d634055da0a787eda385b1919f024227387f8160023b601b6fb1cf18218861" }],
     folder: MAT_FOLDER, file: "iris.mat", bytes: 2179, sha256: "5914b182ff74bf09f88dc7f0b96ec33fb44bb558c8743644808227f2cdcc7f91",
     credit: "R. A. Fisher and Edgar Anderson",
     citation: "Fisher, R. (1936). Iris [Dataset]. UCI Machine Learning Repository. https://doi.org/10.24432/C56C76",
@@ -351,6 +360,27 @@ export const ROWS = {
   },
 };
 
+/** What the files of chemotools hold beside the rows, and what to beware of. */
+const OF_CHEMOTOOLS = {
+  fermentationTrain: {
+    split: "none in the files: all 21 are for calibration, and the test is a real fermentation",
+    notes: [
+      "chemotools calls these spectra synthetic: they were made for the calibration and are not samples of a fermentation. An error among them, cross-validated or not, is not the error in a real run.",
+      "Use 950 to 1500 cm^-1, as chemotools' tutorial does: data.window(950, 1500). Between 600 and 800 cm^-1 the values run from -147.5 to 18.3, and from 1799 cm^-1 on they are 0 in every spectrum.",
+      "The files name no unit: wavenumbers in cm^-1, glucose in g/L and absorbance are what chemotools' tutorial says.",
+    ],
+  },
+};
+
+/** The spectra in a CSV file of chemotools: the axis is its first line, and each other line a spectrum. (These files have no gap and no quotes.) */
+function spectraOf(text) {
+  const [first, ...lines] = text.trimEnd().split("\n");
+  const axis = Float64Array.from(first.split(","), Number);
+  const X = new Float64Array(lines.length * axis.length);
+  lines.forEach((line, i) => X.set(line.split(",").map(Number), i * axis.length));
+  return { X, axis, rows: lines.length };
+}
+
 /**
  * The granules: near-infrared spectra of 216 vials, three scans of each, taken
  * before and after the vials stood at a controlled humidity. Each state has two
@@ -387,8 +417,8 @@ const size = (bytes) => (bytes < 1e6 ? `${Math.max(1, Math.round(bytes / 1000))}
 export function functions({ Dataset, PatworksError, datasets, isPlainObject, sha256Hex, viewOf }) {
   /** What opens a copy of a study's file, for the end of a refusal of `asked`: load or loadStudy. */
   function howToRead(name, asked) {
-    const { file, here } = STUDIES[name];
-    if (here) return `await pw.datasets.${asked}("${name}") gives it without a file`;
+    const { file, here, by } = STUDIES[name];
+    if (here) return `await pw.datasets.${by ? `${by}()` : `${asked}("${name}")`} gives it without a file`;
     if (file.endsWith(".csv")) return `pw.datasets.fromCSV(files["${file}"]) reads the spectra`;
     const rows = asked === "load" && name in ROWS;
     return `await pw.datasets.${rows ? "load" : "loadStudy"}("${name}", { file: files["${file}"] }) ${rows ? "opens it" : "gives its arrays"}`;
@@ -407,14 +437,17 @@ export function functions({ Dataset, PatworksError, datasets, isPlainObject, sha
     return new PatworksError("STUDY_NOT_HOSTED", `The ${name} study (${what}) is not on this page: ${why}. ${where}${own}`, { study: name, ...study });
   }
 
-  /** The study that `asked` (load or loadStudy) was given the name of, in any case, as it is written here. */
+  /** The study that `asked` (load or loadStudy) was given the name of, in any case, as it is written here. One that has a function of its own is refused by that name, as PATworks refuses it. */
   function named(given, asked) {
     if (typeof given !== "string") throw new PatworksError("INVALID_OPTION", `${asked}() takes the name of a study as text, such as "beer"; it was given ${given == null ? given : Array.isArray(given) ? "a list" : `a value of type ${typeof given}`}.`);
     const names = ["beer", ...Object.keys(STUDIES)];
     const name = names.find((known) => known.toLowerCase() === given.toLowerCase());
+    const own = STUDIES[name]?.by;
+    if (own) throw new PatworksError("UNKNOWN_STUDY", `The ${name} study is on this page, with a function of its own, as in PATworks: await pw.datasets.${own}() gives it, not ${asked}().`, { id: "patworks:datasets:UnknownStudy", study: name, names });
     if (!name) {
       const [here, away] = [true, false].map((wanted) => names.filter((known) => !STUDIES[known]?.why === wanted));
-      throw new PatworksError("UNKNOWN_STUDY", `There is no study called "${given}". Those on this page: ${here.join(", ")}. For these ${asked}() says why they are not, and where they are: ${away.join(", ")}.`, { id: "patworks:datasets:UnknownStudy", names });
+      const called = here.map((known) => (STUDIES[known]?.by ? `${known} (by pw.datasets.${STUDIES[known].by}())` : known));
+      throw new PatworksError("UNKNOWN_STUDY", `There is no study called "${given}". Those on this page: ${called.join(", ")}. For these ${asked}() says why they are not, and where they are: ${away.join(", ")}.`, { id: "patworks:datasets:UnknownStudy", names });
     }
     return name;
   }
@@ -425,7 +458,8 @@ export function functions({ Dataset, PatworksError, datasets, isPlainObject, sha
     const { here } = STUDIES[name] ?? {};
     if ((here || name === "beer") && "file" in options) throw new PatworksError("STUDY_FILE", `The ${name} study is on this page, so ${asked}("${name}") takes no file.`, { study: name });
     if (here) {
-      const { study } = JSON.parse(new TextDecoder().decode(await fromPage(name, here, options)));
+      const [text] = await fromPage(name, options);
+      const { study } = JSON.parse(text);
       return Object.fromEntries(Object.entries(study).map(([field, value]) => [field, value.data ? { ...value, data: Float64Array.from(value.data) } : value]));
     }
     if (!("file" in options) || (asked === "load" && STUDIES[name].multiway)) throw notHere(name, asked);
@@ -466,20 +500,54 @@ export function functions({ Dataset, PatworksError, datasets, isPlainObject, sha
     return { name, task: about.multiway ? "multiway" : fields.classValues ? "classification" : "regression", ...none, ...fields, description: what, splitDescription: split, authors: [...authors], citation, sourceURL, terms, sha256 };
   }
 
-  /** The bytes of a file of this page, which must be the one this file was written for. */
-  async function fromPage(name, { url, sha256 }, { fetch: get = globalThis.fetch }) {
-    const failed = (why) => new PatworksError("LOAD_FAILED", `The ${name} study did not load: ${url.pathname.split("/").at(-1)} ${why}`, { study: name });
-    let bytes;
-    try {
-      const response = await get(url);
-      if (!response.ok) throw failed(`answered HTTP ${response.status}.`);
-      bytes = new Uint8Array(await response.arrayBuffer());
-    } catch (error) {
-      throw error instanceof PatworksError ? error : failed(`did not come; is the device offline? (${error.message})`);
-    }
-    const hash = await sha256Hex(bytes); // (null where the browser has no way to tell: a page that was not opened over https)
-    if (hash !== null && hash !== sha256) throw failed("is not the file that belongs to this version of the page (an update is under way; open the page again in a minute).");
-    return bytes;
+  /** The texts of the files of a study on this page. Each must be the one this file was written for; one that is packed is unpacked first, unless the server did that. */
+  function fromPage(name, { fetch: get = globalThis.fetch }) {
+    const { here, others = [], ...study } = STUDIES[name];
+    return Promise.all(here.map(async ({ url, sha256 }, k) => {
+      const failed = (why) => new PatworksError("LOAD_FAILED", `The ${name} study did not load: ${url.pathname.split("/").at(-1)} ${why}`, { study: name });
+      const another = () => failed("is not the file that belongs to this version of the page (an update is under way; open the page again in a minute).");
+      let bytes;
+      try {
+        const response = await get(url);
+        if (!response.ok) throw failed(`answered HTTP ${response.status}.`);
+        bytes = new Uint8Array(await response.arrayBuffer());
+      } catch (error) {
+        throw error instanceof PatworksError ? error : failed(`did not come; is the device offline? (${error.message})`);
+      }
+      if (bytes[0] === 0x1f && bytes[1] === 0x8b) {
+        if (typeof DecompressionStream !== "function") throw failed("is packed, and this browser cannot unpack it; Safari 16.4 or later can.");
+        const whole = new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
+        bytes = new Uint8Array(await whole.catch(() => Promise.reject(another())));
+      }
+      const hash = await sha256Hex(bytes); // (null where the browser has no way to tell: a page that was not opened over https)
+      if (hash !== null && hash !== (sha256 ?? [study, ...others][k].sha256)) throw another();
+      return new TextDecoder().decode(bytes);
+    }));
+  }
+
+  /** A study of chemotools as a dataset: every spectrum in the order of the file and for calibration, and the `fields` that differ from one study to the next. */
+  function ofChemotools(name, text, fields) {
+    const { file, sha256, others, credit, citation, sourceURL, terms, what } = STUDIES[name];
+    const { X, axis, rows } = spectraOf(text);
+    const each = (of) => Array.from({ length: rows }, (_, i) => of(i));
+    const { split, notes } = OF_CHEMOTOOLS[name];
+    return new Dataset({
+      name,
+      X,
+      axis,
+      ids: each((i) => `C${i + 1}`),
+      roles: each(() => "calibration"),
+      sourceRows: each((i) => i),
+      ...fields,
+      source: { file, sha256, referenceFile: others[0].file, credit, citation, sourceURL, terms, description: what, split, signalLabel: "Absorbance", notes: [...notes] },
+    });
+  }
+
+  /** pw.datasets.loadFermentationTrain(): the spectra with their glucose. */
+  async function loadFermentationTrain(options = {}) {
+    const [spectra, hplc] = await fromPage("fermentationTrain", options);
+    const [responseName, ...values] = hplc.trimEnd().split("\n");
+    return ofChemotools("fermentationTrain", spectra, { y: Float64Array.from(values, Number), responseName, responseUnit: "g/L", axisName: "Wavenumber", axisUnit: "cm^-1" });
   }
 
   /** The study in a file of the user's own, which must be PATworks'. */
@@ -632,5 +700,5 @@ export function functions({ Dataset, PatworksError, datasets, isPlainObject, sha
     }
   }
 
-  return { load, loadBjerringGranules, loadStudy, readMAT };
+  return { load, loadBjerringGranules, loadFermentationTrain, loadStudy, readMAT };
 }

@@ -35,7 +35,8 @@
 //     the first five; and a word that no entry has does not empty the list;
 //   - an example uses the names it is given and no others: not the study
 //     itself (`data`), whose test rows hold the test results, no file, no
-//     network, no folds of its own.
+//     network, no folds of its own. Only the entries of the functions that
+//     open a study of the page use that study (HOSTED in library_engine.mjs).
 // Deliberate faults, put into copies, must all be found.
 //
 //   node tools/check_library.mjs
@@ -49,7 +50,7 @@ import { planOf } from "../web/contract.js";
 import { searchOf } from "../web/library.js";
 import { MIN_GROUPS_EXCHANGED } from "../web/model-checks.js";
 import { BUILT, build, context, literal, readSources, rowsOf } from "./build_library.mjs";
-import { CALLS, about, asker, asNew, namesOf, nothing, optionsIn, run, runSeen, runWith, setting, studies, synthetic, toldBy } from "./library_engine.mjs";
+import { CALLS, HOSTED, about, asker, asNew, namesOf, nothing, optionsIn, run, runSeen, runWith, setting, studies, synthetic, toldBy } from "./library_engine.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const read = (path) => readFileSync(`${root}${path}`, "utf8");
@@ -393,6 +394,7 @@ function wordFaults({ name, code, fields, file }) {
   // (`data:` in an object and `.data` are a field of a matrix, not the study)
   if (/(?<![.\w$])data(?![\w$])(?!\s*:)|\?\s*data\b/.test(text)) faults.push("it uses `data`, the study with its test rows; use cal, or fresh for the test spectra");
   if (/\brole\s*\(/.test(text)) faults.push("it asks for the rows of a role; use cal, or fresh for the test spectra");
+  for (const [, called] of text.matchAll(/\bdatasets\.(load\w*)/g)) if (![name, called].every((one) => HOSTED.includes(one))) faults.push(`it calls ${called}(): only the entry of a function that opens a study of the page may use such a study (${HOSTED.join(", ")})`);
   for (const word of ["files", "import", "fetch"]) if (new RegExp(`(?<![.\\w$])${word}\\b`).test(text)) faults.push(`it uses \`${word}\`: an example needs no file and no network`);
   if (/(?<!folds )on screen/.test(code)) faults.push("it speaks of the model on screen: it can get another one, or built-in data, and the lines before it say which; say the model");
   // Whole batches left out are always fair; any other design must be the one on screen.
@@ -1168,6 +1170,14 @@ const SAYS = {
       return iris.rows === 150 && iris.cols === 4 && three.every((one) => one.size === 1) && new Set(three.flatMap((one) => [...one])).size === 3 && (await score({ method: "contiguous", folds: 3 })) === 0 && (await score({ folds: 5 })) > 0.9;
     },
   }],
+  loadFermentationTrain: {
+    says: /Between 600 and 800 cm-1 its values fall to -147, and from 1799 cm-1 on they are all 0/,
+    was: ["fall to -147", "fall to -14"],
+    shown: async () => {
+      const train = await pw.datasets.loadFermentationTrain();
+      return Math.trunc(Math.min(...train.window(600, 800).X)) === -147 && Math.trunc(Math.min(...train.X)) === -147 && train.window(1799, 1833).X.every((v) => v === 0);
+    },
+  },
   subtractReference: {
     says: /Subtracting one solvent spectrum from all absorbance spectra does not change a PLS model, unless SNV, MSC or another step/,
     was: ["does not change a PLS model, unless", "changes a PLS model, even when no"],
@@ -2888,7 +2898,10 @@ const total = async (of, ...more) => {
 };
 const behaviour = await total((entry) => behaviourFaults(entry, quick(entry)));
 check(`${behaviour.shown} written defaults and options that need another one: the default does what leaving it out does, another value does not (${Object.keys(NOT_SHOWN).length} cannot be shown)`, behaviour.faults);
-check(`${examples.length} examples use no study, file, network or folds of their own`, examples.flatMap((entry) => wordFaults(entry).map((what) => `${entry.name}: ${what}`)));
+check(`${examples.length} examples use no study, file, network or folds of their own, but the study of the page that ${HOSTED.length} of them are about`, [
+  ...examples.flatMap((entry) => wordFaults(entry).map((what) => `${entry.name}: ${what}`)),
+  ...HOSTED.filter((name) => !read("docs/library/README.md").includes(`\`${name}\``)).map((name) => `docs/library/README.md does not name the exception ${name}`),
+]);
 check("every example that judges classes on the folds on screen is tried where a training set lacks one", examples.flatMap(unseenFaults));
 check(`the advice fits the drawer: at most ${MOST_WORDS} words in "Use it when" and in "Not when"`, now.entries.flatMap(lengthFaults));
 check('the words of "Also called" stand apart, with commas', now.entries.flatMap(commaFaults));
@@ -3042,6 +3055,8 @@ const planted = {
   "a choice the engine refuses": async () => (await valueFaults("SIMCA", "simca", null, [{ n: "rule", c: ["both", "Q2"] }], beer)).faults,
   "a lowest value the engine refuses": async () => (await valueFaults("SIMCA", "simca", null, [{ n: "components", low: [0, false] }], beer)).faults,
   "an example that reads the test rows": async () => wordFaults(await entryFrom("ResidualControlChart", "= Math.floor(residuals.length / 2);", '= Math.floor(residuals.length / 2), later = data.role("test");')),
+  "a study of the page in another example": async () => wordFaults(await entryFrom("ResidualControlChart", "= Math.floor(residuals.length / 2);", "= Math.floor(residuals.length / 2), other = await pw.datasets.loadFermentationTrain();")),
+  "the study on screen by its name": async () => wordFaults(await entryFrom("loadFermentationTrain", "pw.datasets.loadFermentationTrain()", 'pw.datasets.load("beer")')),
   "folds of its own": async () => wordFaults(await entryFrom("ResidualControlChart", "crossValidate(template, cal, folds)", "crossValidate(template, cal, { folds: 5 })")),
   "folds of its own beside the word `folds`": async () => onBatches("permutationTest", "cv: folds, numPermutations: 99, groups: batches });", "cv: { folds: 5 }, numPermutations: 99, groups: batches });\nfolds;"),
   "folds of its own inside another cross-validation": async () => nestedFaults("{ folds: 3 }"),

@@ -5942,12 +5942,13 @@ row); the sheet's XML is held whole, as text, while it is read.
 
 ## Example studies
 
-`pw.datasets.load("beer")` and `load("iris")` open the studies of this page:
+These studies are on this page:
 
-| Name | What it is | Terms |
+| Call | What it is | Terms |
 | --- | --- | --- |
-| `beer` | visible and near-infrared, 60 beers with their original extract | public use as is, with the citation |
-| `iris` | 4 measures of 150 flowers of 3 species, no spectra | CC BY 4.0 |
+| `pw.datasets.load("beer")` | visible and near-infrared, 60 beers with their original extract | public use as is, with the citation |
+| `pw.datasets.load("iris")` | 4 measures of 150 flowers of 3 species, no spectra | CC BY 4.0 |
+| `pw.datasets.loadFermentationTrain()` | infrared, 21 synthetic spectra with glucose | MIT |
 
 Iris is there to try a classifier on data that everybody knows:
 
@@ -5963,8 +5964,24 @@ species by species, so `{ method: "contiguous", folds: 3 }` would leave whole sp
 `tools/convert_studies.py` makes `web/data/iris.json` from PATworks' `iris.mat`; the check compares
 every value with scikit-learn's copy and with PATworks' `PublicStudiesTest.m`. It is in the offline copy.
 
-PATworks has nine more. None of them is here: most come without the right to pass
-them on, and coffee and the two fermentation runs are not added yet. `load`
+`loadFermentationTrain()` gives the spectra that chemotools made to calibrate for a yeast fermentation,
+428 to 1833 cm^-1, with their glucose in g/L:
+
+```js
+const train = (await pw.datasets.loadFermentationTrain()).window(950, 1500);
+const model = pw.pipeline(pw.savgol({ window: 15, polyOrder: 2, derivative: 1 }), pw.pls({ components: 3 }));
+print((await pw.crossValidate(model, train, { method: "venetian", folds: 7 })).rmse); // g/L, among these mixtures
+```
+
+They are synthetic, as chemotools says, so this error is not that of a real fermentation. With the whole
+spectrum it is about ten times as large: the values fall to -147 between 600 and 800 cm^-1, and from
+1799 cm^-1 on all are 0. `source.notes` warns of it too. PATworks gives two tables, or a matrix with `Output`; here a dataset
+holds the spectra, the axis and the glucose. The two files are those of chemotools, the spectra
+packed with gzip (80 kB) by `tools/convert_studies.py`; after unpacking they must have the SHA-256 of
+chemotools' own. They are in the offline copy.
+
+PATworks has eight more. None of them is here: most come without the right to pass
+them on, and coffee and the fermentation itself are not added yet. `load`
 knows each of them all the same, and its refusal says why it is not here, which file of PATworks
 it is, how large, and in which folder (also in `error.details`, with the
 file's SHA-256, the credit, the citation and the terms):
@@ -5976,7 +5993,6 @@ file's SHA-256, the credit, the citation and the terms):
 | `corn` | near-infrared, 80 samples on 3 instruments, 4 responses | no terms for passing it on |
 | `dorrit` | fluorescence, 23 mixtures x 116 x 18 wavelengths | terms in doubt |
 | `fermentationTest` | infrared, 1629 spectra of one run, 34 HPLC samples | not added yet (MIT) |
-| `fermentationTrain` | infrared, 21 synthetic spectra with glucose | not added yet (MIT) |
 | `glucose` | Raman, 728 spectra of 37 batches | the author's own data, given out with PATworks |
 | `straw` | visible and near-infrared, 909 samples with sugar release, 203 without | no terms for passing it on |
 | `tablets` | near-infrared, 655 tablets on 2 instruments | no terms for passing it on |
@@ -5985,7 +6001,8 @@ The code is `STUDY_NOT_HOSTED`; `dorrit` is `MULTIWAY`, as in PATworks, whose
 `load` refuses it because it is no table of spectra; another name is
 `UNKNOWN_STUDY` and lists these. A name counts in any case ("Tablets"), as in
 PATworks. PATworks' `load` does not know coffee and the fermentation runs,
-which have functions of their own there. The page never fetches a study from
+which have functions of their own there: `load("fermentationTrain")` is
+`UNKNOWN_STUDY` here too, and says which function gives it. The page never fetches a study from
 another site. `web/example-studies.js` holds the list and loads with the first
 of these names. `node tools/check_example_studies.mjs` compares it with
 PATworks' catalogue (`tools/extract_example_studies_fixtures.py`: files, sizes,
@@ -8163,7 +8180,7 @@ node tools/check_library.mjs
 
 ```bash
 python3 tools/convert_glucose.py /path/to/patworks
-python3 -I tools/convert_studies.py /path/to/patworks --check iris
+python3 -I tools/convert_studies.py /path/to/patworks --check iris fermentationTrain
 ```
 
 ```bash
@@ -8344,8 +8361,9 @@ node tools/check_glucose.mjs
   and `importSpectra` and an independent openpyxl reading of the fixtures in
   `tools/fixtures/xlsx` (see *Excel workbooks and importSpectra*).
 - `tools/check_example_studies.mjs` asks for every example study of PATworks by
-  name (see *Example studies*), compares iris with scikit-learn's copy, and looks
-  for each file of `web/data/` in `third_party/NOTICE.md`.
+  name (see *Example studies*), compares iris with scikit-learn's copy and the
+  spectra of chemotools with what NumPy reads in its files, and looks for each
+  file of `web/data/` in `third_party/NOTICE.md`.
 - `tools/check_mat.mjs` reads MATLAB files with `readMAT` and compares every value
   with what SciPy reads in them, and strings with what mat-io reads; then damaged
   and harmful ones (see *MATLAB files*).
@@ -10350,8 +10368,9 @@ identifiers. Indices and fold numbers are 0-based.
   recorded (`node tools/check_contract.mjs --write`): a hash of the numbers,
   or the refusal. It guards rewrites of the pipeline code, not correctness.
 - `web/data/beer.json` is written by `tools/convert_beer.py` from PATworks'
-  `beer.mat`, values unchanged, and `web/data/iris.json` by
-  `tools/convert_studies.py` from its `iris.mat`.
+  `beer.mat`, values unchanged; `web/data/iris.json` by
+  `tools/convert_studies.py` from its `iris.mat`, and `web/data/train_spectra.csv.gz`
+  and `train_hplc.csv` from its copies of the files of chemotools.
 
 ## Data and licences
 
@@ -10364,6 +10383,9 @@ The iris data are credited to R. A. Fisher and Edgar Anderson: Fisher (1936),
 *Iris*, UCI Machine Learning Repository,
 [doi:10.24432/C56C76](https://doi.org/10.24432/C56C76), under
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), written as JSON here.
+
+The spectra made for a fermentation and their glucose are credited to Pau Cabaneros:
+[chemotools](https://github.com/paucablop/chemotools), MIT licence; the spectra are packed with gzip here.
 
 The code is MIT-licensed. The PLS kernel derives from IKPLS (Apache License
 2.0). See `third_party/NOTICE.md`. No file of PATworks' other example studies is

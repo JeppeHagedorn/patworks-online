@@ -5,6 +5,10 @@
 //     has it, and the numbers of PublicStudiesTest.m; every other study of PATworks
 //     has the answer that is right for it (which file, how large, where, why it
 //     is not on the page), and anything else is refused with the names;
+//   - loadFermentationTrain() gives the files of chemotools: every value as NumPy
+//     reads it, the numbers of DatasetsTest.m, and what its notes say of them;
+//     load() and loadStudy() name that function, as PATworks' refuse the study; a
+//     file that does not come, is damaged or of another version is refused;
 //   - the tablets, barley, straw and glucose open from a file: with the SHA-256
 //     of a made-up one in the catalogue (tools/fixtures/mat/made_up_tablets_v7.mat,
 //     or written here: a few numbers in the layout of PATworks'), every row, role,
@@ -32,7 +36,7 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { gunzipSync } from "node:zlib";
+import { gunzipSync, gzipSync } from "node:zlib";
 import * as pw from "../web/patworks.js";
 import { ARRAYS, ROWS, STUDIES } from "../web/example-studies.js";
 import { atStart, laterParts, saidBy, without } from "./later_parts.mjs";
@@ -57,7 +61,7 @@ const sha256 = (data) => createHash("sha256").update(data).digest("hex");
 console.log("\nBy name\n");
 const { beer: ours, ...others } = upstream.studies;
 /** The studies on the page beside beer. */
-const onPage = ["iris"];
+const onPage = ["fermentationTrain", "iris"];
 const away = Object.entries(others).filter(([name]) => !onPage.includes(name));
 const beer = pw.datasets.fromJSON(JSON.parse(readFileSync(`${root}web/data/beer.json`, "utf8")));
 for (const name of ["beer", "Beer", "BEER"]) {
@@ -85,12 +89,12 @@ for (const [name, study] of away) {
   check(`"${name}": which file, how large, where, and why it is not here`, faults);
 }
 check("dorrit has PATworks' identifier", (await refusal(() => pw.datasets.load("dorrit"))).details?.id === "patworks:datasets:Multiway" ? "" : "another one");
-check("the studies whose terms allow it are said to be added later, the others not", away.map(([name]) => name).filter((name) => /not added yet/.test(STUDIES[name].why) !== ["coffee", "fermentationTest", "fermentationTrain"].includes(name)));
+check("the studies whose terms allow it are said to be added later, the others not", away.map(([name]) => name).filter((name) => /not added yet/.test(STUDIES[name].why) !== ["coffee", "fermentationTest"].includes(name)));
 check("the studies on the page have a file and no reason to be away", Object.keys(others).filter((name) => Boolean(STUDIES[name].here) !== onPage.includes(name) || Boolean(STUDIES[name].why) === onPage.includes(name)));
 const names = Object.keys(others).sort();
 for (const name of ["unknown", "", " beer", "constructor", "__proto__", "toString", "granules"]) {
   const refused = await Promise.all(["load", "loadStudy"].map((asked) => refusal(() => pw.datasets[asked](name, disk))));
-  check(`"${name}" is no study, and the refusal names those there are`, refused.map(({ code, message, details }) => (code === "UNKNOWN_STUDY" && details.id === "patworks:datasets:UnknownStudy" && ["beer", ...names].every((known) => message.includes(known)) && JSON.stringify(details.names) === JSON.stringify(["beer", ...names]) ? "" : `${code} ${message}`)));
+  check(`"${name}" is no study, and the refusal names those there are`, refused.map(({ code, message, details }) => (code === "UNKNOWN_STUDY" && details.id === "patworks:datasets:UnknownStudy" && ["beer", ...names].every((known) => message.includes(known)) && onPage.every((known) => !STUDIES[known].by || message.includes(`${known} (by pw.datasets.${STUDIES[known].by}())`)) && JSON.stringify(details.names) === JSON.stringify(["beer", ...names]) ? "" : `${code} ${message}`)));
 }
 for (const [name, said] of [[1, "number"], [null, "null"], [undefined, "undefined"], [["iris"], "a list"], [{ name: "iris" }, "object"]]) {
   const refused = await Promise.all(["load", "loadStudy"].map((asked) => refusal(() => pw.datasets[asked](name))));
@@ -103,9 +107,12 @@ check("the list waits for the first of these names, and a page without it says s
   await without("example-studies.js", (alone) => saidBy(alone.datasets.load("iris"))).then((said) => (/^LOAD_FAILED: The file for example studies and MAT files did not load; is the device offline\?/.test(said) ? "" : said)),
 ]);
 
+/** Two lists with the same values. */
+const same = (a, b) => a.length === b.length && Array.from(a).every((value, i) => Object.is(value, b[i]));
+
 console.log("\nOn the page: iris\n");
 {
-  const { here, ...known } = STUDIES.iris;
+  const { here: [here], ...known } = STUDIES.iris;
   const bytes = readFileSync(here.url);
   const file = JSON.parse(bytes);
   check("iris.json is the file that the page knows, from PATworks' iris.mat, with its credit, citation and licence and what was changed", [
@@ -116,7 +123,6 @@ console.log("\nOn the page: iris\n");
     /Written as JSON/.test(file.changes) && /written as JSON here, no measurement changed/.test(known.terms) ? "" : "what was changed",
   ]);
   const { X, labels } = JSON.parse(readFileSync(`${root}crates/patworks-core/tests/fixtures/classifiers_reference.json`, "utf8")).data.iris; // (scikit-learn's copy, by make_classifiers_reference.py)
-  const same = (a, b) => a.length === b.length && Array.from(a).every((value, i) => Object.is(value, b[i]));
   const row = (data, i) => Array.from(data.slice(4 * i - 4, 4 * i));
   /** The rows of PublicStudiesTest.m, irisUsesCorrectedPublicMeasurementsAndOriginalClasses. */
   const tested = (data) => [[1, 5.1, 3.5, 1.4, 0.2], [35, 4.9, 3.1, 1.5, 0.2], [38, 4.9, 3.6, 1.4, 0.1], [150, 5.9, 3, 5.1, 1.8]].filter(([i, ...want]) => !same(row(data, i), want)).map(([i]) => `row ${i}`);
@@ -177,6 +183,108 @@ console.log("\nOn the page: iris\n");
   const unsure = await refusal(() => pw.datasets.load("iris", disk));
   Object.defineProperty(globalThis, "crypto", { value: ownCrypto, configurable: true });
   check("a page that cannot compare the hash opens its own file all the same", unsure.code === "done" ? "" : unsure.message);
+  asked = 0;
+}
+
+/** What each of the others on the page is: DatasetsTest.m's numbers (`tested`), the fields, and what its notes say of the numbers (`noted`). */
+const OF_CHEMOTOOLS = {
+  fermentationTrain: {
+    shape: [21, 1047],
+    tested: (d) => [
+      same(d.X.slice(0, 3), [0.493506, -0.383721, 0.356846]) && d.y[0] === 1.664707074 && same(d.axis.slice(0, 3), [428, 429, 431]) ? "" : "another number than in DatasetsTest.m",
+      sha256(new Uint8Array(d.y.buffer)) === others.fermentationTrain.asNumbers["train_hplc.csv"].sha256 ? "" : "another glucose than NumPy reads",
+      d.responseName === "glucose" && d.responseUnit === "g/L" && d.axisName === "Wavenumber" && d.axisUnit === "cm^-1" ? "" : "names or units",
+      d.classes === null && d.className === null ? "" : "classes",
+    ],
+    noted: (d) => {
+      const band = d.window(600, 800).X;
+      const last = d.window(1799, 1833);
+      return [
+        Math.min(...band).toFixed(1) === "-147.5" && Math.max(...band).toFixed(1) === "18.3" && d.source.notes[1].includes("Between 600 and 800 cm^-1 the values run from -147.5 to 18.3") ? "" : "600 to 800 cm^-1",
+        last.cols === 28 && last.X.every((value) => value === 0) && !d.window(428, 1798).X.slice(-1).includes(0) && d.source.notes[1].includes("from 1799 cm^-1 on they are 0 in every spectrum") ? "" : "from 1799 cm^-1 on",
+        d.window(950, 1500).X.every((value) => value > 0.4 && value < 0.7) && d.source.notes[1].includes("data.window(950, 1500)") ? "" : "950 to 1500 cm^-1",
+      ];
+    },
+  },
+};
+for (const [name, { shape, tested, noted }] of Object.entries(OF_CHEMOTOOLS)) {
+  const { by, here, ...known } = STUDIES[name];
+  console.log(`\nOn the page: ${by}()\n`);
+  const call = (options = disk) => pw.datasets[by](options);
+  const files = [known.file, ...known.others.map(({ file }) => file)];
+  const kept = here.map(({ url }) => readFileSync(url));
+  const unpacked = kept.map((bytes) => (bytes[0] === 0x1f ? gunzipSync(bytes) : bytes));
+  check(`${files.join(" and ")} are those of chemotools, byte for byte`, unpacked.map(sha256).join() === [others[name].sha256, ...others[name].others.map((other) => other.sha256)].join() ? "" : "they are not");
+  asked = 0;
+  const d = await call();
+  check("a call fetches each of its files once", asked === files.length ? "" : `${asked} files`);
+  const [rows, cols] = shape;
+  const table = new Float64Array([...d.axis, ...d.X]);
+  check(`${rows} spectra of ${cols} values, each as NumPy reads it, and the numbers of DatasetsTest.m`, [
+    d.rows === rows && d.cols === cols && same(others[name].asNumbers[files[0]].shape, [rows + 1, cols]) ? "" : `${d.rows} x ${d.cols}`,
+    sha256(new Uint8Array(table.buffer)) === others[name].asNumbers[files[0]].sha256 ? "" : "another value or axis",
+    ...tested(d),
+  ]);
+  check("every spectrum in the order of the file, for calibration, with an id of its own and no groups or columns", [
+    d.name === name && d.groups === null && d.samples === null ? "" : "name, groups or samples",
+    same(d.ids, Array.from({ length: rows }, (_, i) => `C${i + 1}`)) && same(d.sourceRows, d.ids.map((_, i) => i)) && d.roles.every((role) => role === "calibration") ? "" : "ids, rows and roles",
+  ]);
+  const { source } = d;
+  check("its source: the files, whose they are, the commit and the licence, the split, and what to beware of", [
+    source.file === files[0] && source.sha256 === others[name].sha256 && source.referenceFile === files[1] ? "" : "files",
+    source.description === known.what && source.credit === known.credit && source.sourceURL === known.sourceURL && source.citation.includes("commit d6e26c5bd5e652722e74d242021f8b327de34599") && source.terms.startsWith("MIT licence, Copyright (c) 2026 Pau Cabaneros") && source.terms.endsWith("/LICENSE") ? "" : JSON.stringify(source),
+    source.split && source.signalLabel === "Absorbance" && source.notes.length === 3 ? "" : "split, signal or notes",
+    ...noted(d),
+  ]);
+  const again = pw.datasets.fromCSV(pw.datasets.toCSV(d));
+  check("written as CSV and read again: the same", same(again.X, d.X) && same(again.y, d.y) && same(again.classes ?? [], d.classes ?? []) ? "" : JSON.stringify(again).slice(0, 200));
+  const text = JSON.stringify(d);
+  for (const list of [d.X, d.y, d.axis]) list.fill(0);
+  for (const list of [d.ids, d.source.notes]) list.length = 0;
+  check("changing a result changes no later one", JSON.stringify(await call()) === text ? "" : "it does");
+
+  asked = 0;
+  const answers = await Promise.all(["load", "loadStudy"].flatMap((way) => [name, name.toLowerCase(), name.toUpperCase()].flatMap((spelled) => [disk, { ...disk, file: kept[0] }].map(async (options) => [way, await refusal(() => pw.datasets[way](spelled, options))]))));
+  check("load() and loadStudy() refuse its name, as PATworks', and say which function gives it; nothing is fetched", [
+    asked ? `${asked} files` : "",
+    ...answers.map(([way, { code, message, details }]) => (code === "UNKNOWN_STUDY" && details.id === "patworks:datasets:UnknownStudy" && details.study === name && message === `The ${name} study is on this page, with a function of its own, as in PATworks: await pw.datasets.${by}() gives it, not ${way}().` ? "" : `${way}: ${code} ${message}`)),
+  ]);
+  const taken = await Promise.all(["output", "Output", "file"].map((option) => refusal(() => call({ ...disk, [option]: "matrix" }))));
+  check("it takes none of PATworks' options, and no file", taken.map(({ code, message }) => (code === "INVALID_OPTION" && message.includes(`datasets.${by}()`) ? "" : `${code} ${message}`)));
+  check("nothing is fetched for a wrong option", asked ? `${asked} files` : "");
+
+  /** The page's files, with another answer for one of them. */
+  const instead = (k, answer) => ({ fetch: async (url) => (url === here[k].url ? answer() : disk.fetch(url)) });
+  check("a server that has unpacked a file already is all the same", (await call({ fetch: async (url) => new Response(unpacked[here.findIndex((one) => one.url === url)]) }).then(JSON.stringify)) === text ? "" : "it is not");
+  const short = (bytes) => bytes.subarray(0, bytes.length - 9);
+  for (const [k, file] of here.map(({ url }) => url.pathname.split("/").at(-1)).entries()) {
+    const old = [`${file} is not the file that belongs to this version of the page`, "an update is under way"];
+    for (const [what, answer, ...said] of [
+      ["is not found", () => new Response("", { status: 404 }), `${file} answered HTTP 404`],
+      ["does not come", () => Promise.reject(new TypeError("Failed to fetch")), `${file} did not come`, "is the device offline?", "Failed to fetch"],
+      ["breaks off", () => ({ ok: true, arrayBuffer: async () => Promise.reject(new TypeError("network error")) }), `${file} did not come`, "network error"],
+      ["is of another version", () => new Response(gzipSync("1,2\n3,4\n")), ...old],
+      ["is a page of a server", () => new Response("<!doctype html>"), ...old],
+      ["is empty", () => new Response(""), ...old],
+      ["is cut short", () => new Response(short(kept[k])), ...old],
+    ]) {
+      const { code, message, details } = await refusal(() => call(instead(k, answer)));
+      check(`${file} ${what}: LOAD_FAILED`, code === "LOAD_FAILED" && details.study === name && said.every((part) => message.includes(part)) ? "" : `${code} ${message}`);
+    }
+  }
+  const lacking = async (global, run) => {
+    const own = Object.getOwnPropertyDescriptor(globalThis, global);
+    Object.defineProperty(globalThis, global, { value: global === "crypto" ? {} : undefined, configurable: true });
+    try {
+      return await run();
+    } finally {
+      Object.defineProperty(globalThis, global, own);
+    }
+  };
+  const old = await lacking("DecompressionStream", () => refusal(call));
+  check("a browser that cannot unpack says from which Safari on it can", old.code === "LOAD_FAILED" && old.message.includes(`${known.file}.gz is packed`) && old.message.includes("Safari 16.4 or later") ? "" : `${old.code} ${old.message}`);
+  check("a page that cannot compare the hash opens its own files all the same", (await lacking("crypto", () => refusal(call))).code === "done" ? "" : "it does not");
+  check("a page without the file of functions says so", await without("example-studies.js", (alone) => saidBy(alone.datasets[by]())).then((said) => (/^LOAD_FAILED: The file for example studies and MAT files did not load/.test(said) ? "" : said)));
   asked = 0;
 }
 
@@ -437,6 +545,8 @@ console.log("\nFrom a file of your own\n");
   check("the file of another study is named as that", other.code === "STUDY_FILE" && other.message.startsWith("a.mat holds the barley study; the tablets study is in tablets.mat.") ? "" : other.message);
   const own = await inPlaceOf("iris", madeUp(), () => refusal(() => pw.datasets.load("tablets", { file: { name: "a.mat", bytes: madeUp() } })));
   check("... and one of this page as that", own.message.endsWith('a.mat holds the iris study; the tablets study is in tablets.mat. await pw.datasets.load("iris") gives it without a file.') ? "" : own.message);
+  const train = await refusal(() => pw.datasets.load("tablets", { file: { name: "a.csv", bytes: gunzipSync(readFileSync(STUDIES.fermentationTrain.here[0].url)) } }));
+  check("... and one with a function of its own as that", train.message.endsWith("a.csv holds the fermentationTrain study; the tablets study is in tablets.mat. await pw.datasets.loadFermentationTrain() gives it without a file.") ? "" : train.message);
   const { crypto: here } = globalThis;
   Object.defineProperty(globalThis, "crypto", { value: {}, configurable: true });
   const unsure = await refusal(() => pw.datasets.load("tablets", { file: madeUp() }));
@@ -607,7 +717,7 @@ check(`none of its ${files.length} files is a file of a study that is not on the
 const notices = readFileSync(`${root}third_party/NOTICE.md`, "utf8");
 /** Which files of data are not in the notices, with the SHA-256 of what they were made from (null: a licence text or our own numbers). */
 const unsaid = (paths) => paths.filter((path) => {
-  const from = { "web/data/beer.json": [ours.sha256], "web/data/iris.json": [others.iris.sha256], "web/data/bench-reference.json": null, "web/data/on-demand/CHEMOTOOLS_LICENSE.txt": null }[path];
+  const from = { "web/data/beer.json": [ours.sha256], "web/data/iris.json": [others.iris.sha256], "web/data/train_spectra.csv.gz": [others.fermentationTrain.sha256], "web/data/train_hplc.csv": [others.fermentationTrain.others[0].sha256], "web/data/bench-reference.json": null, "web/data/on-demand/CHEMOTOOLS_LICENSE.txt": null }[path];
   return from !== null && !(from && notices.includes(`\`${path}\``) && from.every((hash) => notices.includes(hash)));
 });
 const data = files.filter((path) => path.startsWith("web/data/"));

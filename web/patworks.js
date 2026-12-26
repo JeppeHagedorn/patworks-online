@@ -1010,6 +1010,11 @@ export const datasets = {
     onlyOptions("datasets.loadStudy()", options, ["file", "fetch"]);
     return viaPart(exampleStudies, "loadStudy", [name, options], false);
   },
+  /** 21 synthetic infrared spectra with glucose, made to calibrate for a fermentation (chemotools). Its source.notes say what to beware of. */
+  async loadFermentationTrain(options = {}) {
+    onlyOptions("datasets.loadFermentationTrain()", options, ["fetch"]);
+    return viaPart(exampleStudies, "loadFermentationTrain", [options], false);
+  },
   /**
    * M. Bjerring's granules from the four files of Granules.zip, by name:
    * loadBjerringGranules(files) in the script cell. Gives { ambient,

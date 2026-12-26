@@ -41,6 +41,20 @@ commit `d6e26c5bd5e652722e74d242021f8b327de34599`. The licence text of that
 commit is in `CHEMOTOOLS_LICENSE.txt`, and a second copy is published with the
 page, in `web/data/on-demand/`.
 
+These files of the page are measurements that chemotools publishes in
+`chemotools/datasets/data/` of that commit, by way of PATworks. Under the same
+licence:
+
+| Here | What it is | SHA-256 of the file of chemotools |
+| --- | --- | --- |
+| `web/data/train_spectra.csv.gz` | `train_spectra.csv`: 21 synthetic infrared spectra, 428 to 1833 cm-1 | `895175f56e7634795baaaf016cba269fc9f8ee448f4f443126fef0b505f8ca34` |
+| `web/data/train_hplc.csv` | `train_hplc.csv`: their glucose, by HPLC | `0e3b66aa278f39607e17a4ec386167804d692b25e46fb5e6b22fb508bc6c4e71` |
+
+Credit: Pau Cabaneros, chemotools.
+
+Changes: `tools/convert_studies.py` packs the files of spectra with gzip.
+Unpacked they are those of chemotools, byte for byte.
+
 ## Beer data
 
 `web/data/beer.json` holds the beer study: visible/near-infrared spectra of 60

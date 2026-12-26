@@ -52,14 +52,41 @@ table(mean.ids.map((id, i) => ({ id, temperature: column(mean, "Temperature")[i]
 - Title: Built-in studies (beer, iris)
 - Stage: data
 - Purpose: Opens an example study: beer (near-infrared, 40 calibration and 20 test samples) or iris (150 flowers).
-- Use it when: You want to try a method before you have data of your own, or show a colleague a result you can both repeat. Beer: 60 near-infrared spectra from 400 to 2250 nm, with the original extract in % Plato. Iris: four measures of 150 flowers of three species, for classifiers; in a script, datasets.load("iris"). PATworks has nine more: datasets.load("tablets") says why that one is not here and where to find it; some open from your own file. The notes in .source say what to beware of. datasets.loadStudy gives plain arrays.
+- Use it when: You want to try a method before you have data of your own, or show a colleague a result you can both repeat. Beer: 60 near-infrared spectra from 400 to 2250 nm, with the original extract in % Plato. Iris: four measures of 150 flowers of three species, for classifiers; in a script, datasets.load("iris"). The fermentation spectra have their own entry. datasets.load("tablets") says why others are not here and where to find them; some open from your own file. Each has warnings in .source.notes. datasets.loadStudy gives plain arrays.
 - Not when: You want to know what suits your own data. Beer is 60 samples from one instrument, without batches or repeat scans, and the test beers lie inside the range of the calibration: errors are lower than you should expect in a process. Above 1358 nm the mean absorbance is over 3, so hardly any light is left there; that is almost half of the points. Iris is no spectrum: do not smooth it or take derivatives. Its flowers stand species by species: no contiguous folds.
 - Also called: example, demo, data, sample, dataset, nir, public data, iris, flowers, coffee, corn, tablets, barley, straw, glucose, dorrit, fermentation, tensor, eem, fluorescence
 - Needs: nothing
 - On the page: study-beer
 - Script name: datasets.load
-- Compare with: fromCSV, readTable, readMAT
+- Compare with: loadFermentationTrain, fromCSV, readTable, readMAT
 - Evidence: beer_reference.json#cases
+
+## loadFermentationTrain
+
+- Title: Fermentation calibration (chemotools)
+- Stage: data
+- Purpose: Opens an example study: 21 infrared spectra with glucose in g/L, made to calibrate for a yeast fermentation.
+- Use it when: You want to practise what the calibration for a process asks of you: which range, which preprocessing, how many components. Take data.window(950, 1500), then a first derivative and PLS, as the tutorial of chemotools does. The notes in .source say where the study comes from and what to beware of.
+- Not when: You want to know how good such a model is in a process. chemotools calls these spectra synthetic: they are mixtures made for the calibration and not samples of a fermentation, and their error is not that of a run. Do not use the whole range. Between 600 and 800 cm-1 its values fall to -147, and from 1799 cm-1 on they are all 0. With 21 spectra the error itself is uncertain.
+- Also called: example, demo, public data, fermentation, bioprocess, yeast, glucose, infrared, mid infrared, ir, ftir, atr, chemotools, wavenumber range
+- Needs: nothing
+- Compare with: load+loadStudy, fromCSV
+- Evidence: check_example_studies.mjs[each as NumPy reads it] every value as NumPy reads it in the files of chemotools
+
+<!-- expect: all wavenumbers, 1047 channels: error of 7 mixtures \d+\.\d g/L -->
+<!-- expect: 950 to 1500 cm-1, 410 channels: error of 7 mixtures \d\.\d g/L -->
+```js
+// Every third mixture is predicted from the others: with all wavenumbers, and with the range in which sugars absorb.
+const mixtures = await pw.datasets.loadFermentationTrain();
+const model = pw.pipeline(pw.savgol({ window: 15, polyOrder: 2, derivative: 1 }), pw.pls({ components: 3 }));
+const third = (rows, is) => rows.take(rows.ids.map((_, i) => i).filter((i) => (i % 3 === 2) === is));
+for (const [range, rows] of [["all wavenumbers", mixtures], ["950 to 1500 cm-1", mixtures.window(950, 1500)]]) {
+  const judged = third(rows, true);
+  const { rmse } = await pw.evaluate(judged, await (await model.fit(third(rows, false))).predict(judged));
+  print(`${range}, ${rows.cols} channels: error of ${judged.rows} mixtures ${rmse.toFixed(1)} ${rows.responseUnit}`);
+}
+print("They were made for the calibration: how far the model is off in a real fermentation they cannot tell.");
+```
 
 ## loadBjerringGranules
 
