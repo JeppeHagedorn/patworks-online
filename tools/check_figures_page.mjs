@@ -13,6 +13,10 @@
 //   - the picture (PNG, with title, legend and note) and the numbers (CSV) that
 //     are saved; the same picture without the figure on the page, in the other
 //     colours, and made in a worker;
+//   - among 300 lines the mean and its band are seen, in the picture too; an
+//     ellipse has the name of its group; long names keep their ends, a number is
+//     never broken or cut, on a narrow screen neither; a line of noise is drawn
+//     in parts, which a browser does faster;
 //   - outputs keep their order; a run that is stopped keeps its figures, and
 //     one whose output is cleared leaves none, also while figure.js still
 //     loads; without it the figure is a sentence and its numbers;
@@ -55,7 +59,7 @@ const COLOURS = Object.fromEntries(["light", "dark"].map((scheme, k) => {
   const css = read("style.css");
   const block = k ? css.slice(css.indexOf('[data-theme="dark"]')) : css;
   const of = (name) => new RegExp(`--${name}: (#[0-9a-f]{6});`).exec(block)[1];
-  return [scheme, { 1: of("series-1"), 2: of("series-2"), 3: of("series-3"), ...Object.fromEntries(MORE[scheme].map((hex, i) => [i + 4, hex])), missing: of("axis"), limit: of("ink-2"), ink: of("ink"), surface: of("surface") }];
+  return [scheme, { 1: of("series-1"), 2: of("series-2"), 3: of("series-3"), ...Object.fromEntries(MORE[scheme].map((hex, i) => [i + 4, hex])), missing: of("axis"), zero: of("axis"), limit: of("ink-2"), ink: of("ink"), surface: of("surface") }];
 }));
 
 /** A page at rest; `expected`: errors it may log. */
@@ -164,6 +168,49 @@ const inPicture = (page, png, colours) =>
     for (let k = 0; k < pixels.length; k += 4) counts[hex(k)] = (counts[hex(k)] ?? 0) + 1;
     return { size: [bitmap.width / 2, bitmap.height / 2], corner: hex(0), counts: Object.fromEntries(Object.entries(wanted).map(([name, value]) => [name, counts[value] ?? 0])) };
   }, [png, colours]);
+/** How many lines of a colour cross more than half of a saved picture. */
+const linesInPicture = (page, png, hex) =>
+  page.evaluate(async ([data, wanted]) => {
+    const bitmap = await createImageBitmap(await (await fetch(`data:image/png;base64,${data}`)).blob());
+    const c = Object.assign(document.createElement("canvas"), { width: bitmap.width, height: bitmap.height }).getContext("2d");
+    c.drawImage(bitmap, 0, 0);
+    let [lines, before] = [0, false];
+    for (let y = 0; y < bitmap.height; y++) {
+      const { data: row } = c.getImageData(0, y, bitmap.width, 1);
+      let own = 0;
+      for (let k = 0; k < row.length; k += 4) own += ((row[k] << 16) | (row[k + 1] << 8) | row[k + 2]) === parseInt(wanted.slice(1), 16);
+      const crosses = own > bitmap.width / 2;
+      lines += crosses && !before;
+      before = crosses;
+    }
+    return lines;
+  }, [png, hex]);
+/** Note what is written on canvases from now on ({ text, canvas width and right end in CSS px }), and how far each stroke goes up and down (in px of its canvas). */
+const listen = (page) =>
+  page.evaluate(() => {
+    const own = CanvasRenderingContext2D.prototype;
+    const { fillText, beginPath, moveTo, lineTo, stroke } = own;
+    globalThis.canvasNotes = { texts: [], strokes: [] };
+    own.fillText = function (text, x, ...rest) {
+      const { a, b, e } = this.getTransform();
+      const wide = this.measureText(text).width;
+      if (!b) globalThis.canvasNotes.texts.push({ text, right: (x + (this.textAlign === "center" ? wide / 2 : this.textAlign === "right" ? 0 : wide)) + e / a, room: this.canvas.width / a });
+      return fillText.call(this, text, x, ...rest);
+    };
+    own.beginPath = function () { this.way = 0; return beginPath.call(this); };
+    own.moveTo = function (x, y) { this.last = y; return moveTo.call(this, x, y); };
+    own.lineTo = function (x, y) { this.way += Math.abs(y - (this.last ?? y)); this.last = y; return lineTo.call(this, x, y); };
+    own.stroke = function (...given) { if (this.way) globalThis.canvasNotes.strokes.push(this.way); return stroke.apply(this, given); };
+  });
+/** What was noted, and nothing from here on. */
+const noted = (page) => page.evaluate(() => Object.fromEntries(Object.entries(globalThis.canvasNotes).map(([name, list]) => [name, list.splice(0)])));
+/** Texts of the page that stand in more lines than one, among those that a selector finds. */
+const broken = (page, selector) =>
+  page.$$eval(selector, (list) => list.filter((element) => {
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    return new Set([...range.getClientRects()].map(({ top }) => Math.round(top))).size > 1;
+  }).map((element) => element.textContent));
 const tapAt = async (page, canvas, share, y) => {
   const box = await canvas.boundingBox();
   await page.touchscreen.tap(box.x + share * box.width, box.y + y);
@@ -205,7 +252,7 @@ print("after", byRole.says);`);
     // All seven series and what is beyond them.
     await run(page, `plot(await pw.plots.spectra(flat([1, 2, 3, 4, 5, 6, 7, 8, 9, 0]), { colorBy: ["a", "b", "c", "d", "e", "f", "g", "h", "i", null] }));`);
     const ten = await canvasOf(page);
-    const all = await pixels(ten, Object.fromEntries(Object.entries(colours).filter(([name]) => !["surface", "limit"].includes(name))));
+    const all = await pixels(ten, Object.fromEntries(Object.entries(colours).filter(([name]) => !["surface", "limit", "zero"].includes(name))));
     check(`${at}: seven groups have the seven series, those beyond and those without a value their greys`, Object.entries(all).filter(([name, count]) => name !== "ink" && count < 300), []);
     // (the x axis has that grey too: the line over it is the sample's)
     check(`${at}: ... the lowest line is the sample without one`, (await heights(ten, colours.missing, 0.5)).length, 2);
@@ -231,7 +278,49 @@ plot(await pw.plots.spectra(flat([1], { cols: 20000, value: (_, j) => (j === 777
     return null;
   }, blue);
   check("a peak of one channel among 20,000 is drawn, at its height and its place", [top?.[0] < 0.12, top?.[1] > 0.4 && top?.[1] < 0.46], [true, true]);
+  await run(page, `plot(await pw.plots.spectra(flat([1], { value: (_, j) => (j === 50 ? 1 : NaN) })));`);
+  const [dot] = await patches(await canvasOf(page), blue, 4);
+  check("a value between two gaps is a dot that can be seen", [dot?.w >= 4, dot?.h >= 4, dot?.w <= 7], [true, true, true]);
+  await listen(page);
+  const ways = [];
+  for (const height of ["Math.sin(j / 40)", "Math.sin(j * j)"]) {
+    await run(page, `plot(await pw.plots.spectra(flat([1], { cols: 900, value: (_, j) => ${height} })));`);
+    await canvasOf(page);
+    ways.push(Math.max(...(await noted(page)).strokes) / (290 - 54)); // (in heights of the plot)
+  }
+  check("a smooth line is one stroke, one of noise several, none of them longer than nine times the plot", [ways[0] > 6, ways[1] > 6, ways[1] < 9], [true, true, true]);
   await page.context().close();
+});
+
+section("among many lines", async () => {
+  for (const size of SIZES) {
+    const at = `${size.viewport.width} px, ${size.colorScheme}`;
+    const { ink } = COLOURS[size.colorScheme];
+    const page = await go(size);
+    // 300 flat lines at 0, 1, ..., 299: their mean is 149.5, one standard deviation 86.7.
+    await run(page, `const figure = await pw.plots.spectra(flat(Array.from({ length: 300 }, (_, i) => i)));
+plot(figure);
+print("domain", ...figure.panels[0].y.domain);`);
+    const canvas = await canvasOf(page);
+    const [low, high] = (await page.$eval("#script-output > :last-child", (line) => line.textContent)).split(" ").slice(1).map(Number);
+    const sd = Math.sqrt((300 * 301) / 12);
+    const rows = await heights(canvas, ink, 0.6);
+    // (The plot is 12 px from the top and 42 px from the bottom of its canvas.)
+    const plot = (await canvas.evaluate((element) => element.clientHeight)) - 54;
+    const wanted = [149.5 + sd, 149.5, 149.5 - sd].map((v) => 12 + ((high - v) / (high - low)) * plot);
+    check(`${at}: the mean of 300 lines and one standard deviation on either side are seen over them, where their numbers are`, [rows.length, rows.every((y, k) => Math.abs(y - wanted[k]) < 1)], [3, true]);
+    check(`${at}: ... with a key each`, await page.$$eval("#script-output .plot-legend span", (list) => list.map((entry) => [entry.querySelector("i").className, entry.textContent])), [["key line", "Mean of all 300"], ["key band", "± 1 SD of all"]]);
+    const png = await page.evaluate(async () => {
+      const pw = await import("./patworks.js");
+      await pw.load();
+      const { figurePNG } = await import("./figure.js");
+      const flat = new pw.Dataset({ name: "flat", axis: Float64Array.of(0, 1), axisName: "place", axisUnit: "mm", X: Float64Array.from({ length: 600 }, (_, k) => k >> 1), y: new Float64Array(300), ids: Array.from({ length: 300 }, (_, i) => `F${i}`), roles: Array(300).fill("calibration"), sourceRows: Array.from({ length: 300 }, (_, i) => i), responseName: "height" });
+      const blob = await figurePNG(await pw.plots.spectra(flat), { theme: matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light" });
+      return btoa(Array.from(new Uint8Array(await blob.arrayBuffer()), (byte) => String.fromCharCode(byte)).join(""));
+    });
+    check(`${at}: ... in the picture too`, await linesInPicture(page, png, ink), 3);
+    await page.context().close();
+  }
 });
 
 // ------------------------------------------------------ points and limits
@@ -306,6 +395,117 @@ print("limit", figure.info.t2Limit, figure.info.ellipseRadii[0], ...figure.panel
   }
 });
 
+/** The width of an iPad beside another app, where little room is left. */
+const NARROW = { viewport: { width: 375, height: 812 }, colorScheme: "light" };
+const CLASSES = `const holding = (rows, more = {}) => ({ transformLatent: async () => ({ scores: Float64Array.from(rows.flat()) }), scores: Float64Array.from(rows.flat()), numComponentsFitted: rows[0].length, trainIds: rows.map((_, i) => \`P\${i + 1}\`), ...more });
+const around = (x, y, r) => Array.from({ length: 12 }, (_, i) => [x + r * Math.cos((2 * Math.PI * i) / 12), y + r * Math.sin((2 * Math.PI * i) / 12)]);
+`;
+section("ellipses with names", async () => {
+  for (const size of [SIZES[0], SIZES[1], NARROW]) {
+    const at = `${size.viewport.width} px, ${size.colorScheme}`;
+    const page = await go(size);
+    await listen(page);
+    // Five groups in three colours; around the last, a wide one, there is a sample at its ellipse.
+    await run(page, `${CLASSES}const groups = ["oats", "rye", "maize", "wheat", "barley"];
+const places = [[0, 0, 0.5], [4, 0, 0.5], [0, 4, 0.5], [4, 4, 0.5], [2, 2, 0.3]];
+const figure = await pw.plots.scores(holding(places.flatMap((place) => around(...place))), { colorBy: Array.from({ length: 60 }, (_, i) => groups[Math.floor(i / 12)]), ellipse: "group" });
+plot(figure);
+const [{ x, y }] = figure.panels;
+print("at", ...x.domain, ...y.domain, figure.info.ellipses[3].center[0], figure.info.ellipses[3].center[1], figure.info.ellipses[3].width / 2);`);
+    const canvas = await canvasOf(page);
+    const { texts } = await noted(page);
+    check(`${at}: each of five ellipses in three colours has the name of its group`, ["oats", "rye", "maize", "wheat", "barley"].filter((name) => !texts.some(({ text }) => text === name)), []);
+    const [x0, x1, y0, y1, cx, cy, radius] = (await page.$eval("#script-output > :last-child", (line) => line.textContent)).split(" ").slice(1).map(Number);
+    // Where the plot stands: from its grid lines, whose left end is the y axis.
+    const box = await canvas.boundingBox();
+    const place = await page.evaluate(async () => {
+      const { width, height } = document.querySelector("#script-output .figure canvas").getBoundingClientRect();
+      return { width, height };
+    });
+    const { left, right } = await canvas.evaluate((element) => {
+      const { data } = element.getContext("2d").getImageData(0, element.height - 2 * 42, element.width, 1);
+      const scale = element.width / element.clientWidth;
+      const drawn = Array.from({ length: element.width }, (_, x) => x).filter((x) => data[4 * x + 3] > 200 && data[4 * x] < 235);
+      return { left: drawn[0] / scale, right: (drawn.at(-1) + 1) / scale };
+    });
+    const [sx, sy] = [(v) => box.x + left + ((v - x0) / (x1 - x0)) * (right - left), (v) => box.y + 12 + ((y1 - v) / (y1 - y0)) * (place.height - 54)];
+    await page.touchscreen.tap(sx(cx - radius) - 6, sy(cy));
+    await page.waitForTimeout(60);
+    const [tip] = await tipOf(page);
+    check(`${at}: a tap on an ellipse, away from the samples, names it with the size of its group`, tip?.slice(0, 3), ["Ellipse of wheat", "N", "12"]);
+    // Above its highest sample, P40: between that and the ellipse, nearer to this and within reach of both.
+    const [sample, edge] = [sy(cy + 0.5), sy(cy + radius)];
+    await page.touchscreen.tap(sx(cx), sample + 0.65 * (edge - sample));
+    await page.waitForTimeout(60);
+    check(`${at}: ... and where a sample is within reach too, the sample, though the ellipse is nearer`, [sample - edge > 15 && sample - edge < 33, (await tipOf(page))[0]?.[0]], [true, "P40"]);
+    check(`${at}: the second table has the numbers of the ellipses`, await page.evaluate(async () => {
+      document.querySelector("#script-output .figure summary").click();
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      return [...document.querySelectorAll("#script-output .figure caption")].map((caption) => caption.textContent);
+    }), ["Scores", "Ellipses"]);
+    check(`${at}: nothing makes the page wider than the screen`, await sideways(page), 0);
+    await page.context().close();
+  }
+});
+
+section("long names and numbers", async () => {
+  const LONG = "Content of protein in the dried and milled grain by the reference method of the laboratory";
+  for (const size of [NARROW, SIZES[0]]) {
+    const at = `${size.viewport.width} px`;
+    const page = await go(size);
+    await listen(page);
+    await run(page, `const name = ${JSON.stringify(LONG)};
+const some = flat([10, 20, 30].map((v) => v + 1 / 3), { value: (i) => -1234.56 * (i + 1), axis: Float64Array.from({ length: 101 }, (_, j) => 10000 * j) });
+plot(await pw.plots.spectra(new pw.Dataset({ ...some, responseName: name, axisName: name }), { colorBy: "response" }));`);
+    const canvas = await canvasOf(page);
+    check(`${at}: the numbers at the ends of a scale stand whole beside a long name`, [await broken(page, "#script-output .plot-legend .number .number"), await page.$$eval("#script-output .plot-legend .number .number", (list) => list.map((part) => part.textContent)), await sideways(page)], [[], ["10.3333", "30.3333"], 0]);
+    check(`${at}: ... and leave the name the width of the figure`, await page.$eval("#script-output .plot-legend .scale", (entry) => entry.getBoundingClientRect().height) <= 90, true);
+    // Between the last value and the end of the axis no number is cut: all that is written lies on the canvas.
+    const cut = ({ texts }) => texts.filter(({ right, room }) => room > 200 && right > room + 0.5).map(({ text }) => text);
+    const seen = await noted(page);
+    check(`${at}: nothing that is written on the canvas is cut at its right end, the last number of the axis neither`, [cut(seen), seen.texts.some(({ text }) => text === "1000000")], [[], true]);
+    await tapAt(page, canvas, 0.35, await canvas.evaluate((element) => element.clientHeight / 2));
+    check(`${at}: a tip beside a long name writes its numbers whole`, [await broken(page, "#script-output .tooltip .number"), (await tipOf(page))[0]?.filter((_, k) => k === 2 || k === 6)], [[], ["20.3333", "−2469.12"]]);
+    // Two lines, at the bottom and at the top: the tip of the upper is short and stands to the right, where that of the lower has too little room.
+    await run(page, `plot(await pw.plots.spectra(new pw.Dataset({ ...flat([1, 3]), ids: ["Batch 7 of the north wing, second dryer", "a"] })));`);
+    const two = await canvasOf(page);
+    const high = await two.evaluate((element) => element.clientHeight - 54);
+    const measured = [];
+    for (const taps of [[[0.3, 0.95]], [[size === NARROW ? 0.5 : 0.75, 0.05], [0.3, 0.95]]]) {
+      await tapAt(page, two, 0.5, 12 + high / 2); // (nothing is there: it goes)
+      for (const [share, down] of taps) await tapAt(page, two, share, 12 + high * down);
+      measured.push(await page.$eval("#script-output .figure .tooltip", (tip) => [tip.hidden, ...["left", "top", "width", "height"].map((side) => Math.round(tip.getBoundingClientRect()[side]))]));
+    }
+    check(`${at}: a tip has the place and the size that it has without the one before it`, [measured[0][0], measured[1]], [false, measured[0]]);
+    // In a picture of the least width.
+    await page.evaluate(async (name) => {
+      const pw = await import("./patworks.js");
+      await pw.load();
+      const { figurePNG } = await import("./figure.js");
+      const d = new pw.Dataset({ name: "d", axis: Float64Array.of(0, 1000000), axisName: "place", axisUnit: "", X: Float64Array.of(1, 2, 3, 4), y: Float64Array.of(0.123456, 7.65432), ids: ["a", "b"], roles: ["test", "test"], sourceRows: [0, 1], responseName: name });
+      await figurePNG(await pw.plots.spectra(d, { colorBy: "response" }), { width: 320 });
+    }, LONG);
+    const picture = await noted(page);
+    check(`${at}: a picture 320 px wide shortens the name of the scale, and writes both of its numbers`, [picture.texts.some(({ text }) => /^Content of protein .*…$/.test(text)), picture.texts.filter(({ text }) => ["0.123456", "7.65432"].includes(text)).length, cut(picture)], [true, 2, []]);
+    check(`${at}: ... with the last number of its axis`, picture.texts.some(({ text }) => /^1.?000.?000$|^1e6$|^1000000$/.test(text)), true);
+    // Samples outside whose long names differ at their ends, or in their middle.
+    await run(page, `${SCORES}const names = { ends: (k) => \`2026-03-14 dryer 3 position A below the second window, repeat \${1001 + k}\`, middle: (k) => \`2026-03-14 dryer 3 position A, sample \${1001 + k} of the first campaign, below the second window\` };
+for (const name of Object.values(names)) plot(await pw.plots.scores(holding(ring), new pw.Dataset({ ...flat([0, 0, 0], { cols: 2 }), ids: [0, 1, 2].map(name) }), { ellipse: true }).catch((error) => error));`.replace("holding(ring)", "holding(ring, { transformLatent: async () => ({ scores: Float64Array.of(9, 0, 9, 4, 9, -4) }) })"));
+    for (const [k, what] of ["at their ends", "in their middle"].entries()) {
+      await canvasOf(page, k);
+      if (!k) await noted(page);
+    }
+    await page.evaluate(() => (document.documentElement.dataset.theme = "dark")); // (all are drawn again)
+    await page.waitForTimeout(400);
+    const { texts } = await noted(page);
+    const written = [...new Set(texts.map(({ text }) => text).filter((text) => text.includes("…")))];
+    const own = (found) => [1001, 1002, 1003].map((number) => written.filter(found(number)).length);
+    check(`${at}: names that differ at their ends keep them`, own((number) => (text) => text.endsWith(`repeat ${number}`)), [1, 1, 1]);
+    check(`${at}: ... and those that differ in their middle are told apart`, own((number) => (text) => text.includes(`${number} `)), [1, 1, 1]);
+    await page.context().close();
+  }
+});
+
 // ------------------------------------- bars, intervals and equal values
 section("bars, intervals and equal values", async () => {
   for (const size of SIZES) {
@@ -349,7 +549,7 @@ plot({ figure: 1, kind: "example", title: "Bars", says: "Bars, intervals and the
     const [low, high] = [dots.filter(([, y]) => Math.abs(y - dots[0][1]) < 2).sort((a, b) => a[0] - b[0]), dots.at(-1)];
     check(`${at}: with equal axes a unit is as long on both`, Math.abs((low[1][0] - low[0][0]) / 8 - (low[0][1] - high[1]) / 3) < 0.5);
     const line = await patches(equal, colours[1], 1);
-    check(`${at}: ... and the line of equal values goes through the point (1, 1), up at 45 degrees`, [line.length > 100, line.every(({ x, y }) => Math.abs(x - low[0][0] + (y - low[0][1])) < 2)], [true, true]);
+    check(`${at}: ... and the line of equal values goes through the point (1, 1), up at 45 degrees`, [line.reduce((sum, { w }) => sum + w, 0) > 100, line.every(({ x, y, w, h }) => Math.abs(x - low[0][0] + (y - low[0][1])) < 2 && Math.abs(w - h) < 2)], [true, true]);
     check(`${at}: nothing makes the page wider than the screen`, await sideways(page), 0);
     await page.context().close();
   }
@@ -371,6 +571,8 @@ plot(await pw.plots.predicted({ calibration: heights, "cross-validation": [2, 2,
     check(`${at}: a unit is as long on both axes, and what is predicted right lies on one straight line`, [Math.abs(first.y - last.y - 8 * unit) < 1, own.every(({ x, y }) => Math.abs(x - first.x + y - first.y) < 1)], [true, true]);
     check(`${at}: each sample left out stands where its numbers say`, left.every(({ x, y }, k) => Math.hypot(x - first.x - unit * ([1, 3, 5, 9][k] - 1), first.y - y - unit * ([2, 2, 9, 5][k] - 1)) < 1));
     check(`${at}: the errors of both stand under it`, await page.$$eval("#script-output .figure > p", (list) => list.map((line) => line.textContent).filter((text) => /^(RMSE|R²)/.test(text))), ["RMSEC 0  ·  SEP 0  ·  Bias 0", "R² 1  ·  Slope 1  ·  Syx 0  ·  RPDC (SD/RMSE) ∞", "RMSECV 2.92  ·  SEP 3.37  ·  Bias 0", "R² 0.0286  ·  Slope 0.486  ·  Syx 3.52  ·  RPDCV (SD/RMSE) 1.17"]);
+    // The colour of text, not of an axis: it is what the samples are compared with.
+    check(`${at}: the line of equal values is seen`, (await patches(canvas, colours.limit, 1)).filter(({ x, y, w, h }) => Math.abs(w - h) < 2 && Math.abs(x - first.x + y - first.y) < 1.5).reduce((sum, { w }) => sum + w, 0) > 100);
     const box = await canvas.boundingBox();
     await page.touchscreen.tap(box.x + left[2].x - 10, box.y + left[2].y + 10);
     await page.waitForTimeout(60);
@@ -378,6 +580,29 @@ plot(await pw.plots.predicted({ calibration: heights, "cross-validation": [2, 2,
     check(`${at}: nothing makes the page wider than the screen`, await sideways(page), 0);
     await page.context().close();
   }
+});
+
+section("equal axes on a narrow screen", async () => {
+  const page = await go(NARROW);
+  await run(page, `const heights = [1, 3, 5, 9];
+plot(await pw.plots.predicted(heights, flat(heights, { cols: 2 })));`);
+  const canvas = await canvasOf(page);
+  const { width, height } = await canvas.boundingBox();
+  check("equal axes are as high as they are wide, and leave no empty room over them", [Math.abs(height - width) < 1.5, await sideways(page)], [true, 0]);
+  const png = await page.evaluate(async () => {
+    const pw = await import("./patworks.js");
+    await pw.load();
+    const { figurePNG } = await import("./figure.js");
+    const d = new pw.Dataset({ name: "d", axis: Float64Array.of(0, 1), axisName: "place", axisUnit: "", X: Float64Array.of(1, 2, 3, 4), y: Float64Array.of(1, 9), ids: ["a", "b"], roles: ["test", "test"], sourceRows: [0, 1], responseName: "height" });
+    const figure = await pw.plots.predicted([1, 9], d);
+    // Twice as wide as high: half as high as the picture is wide.
+    figure.panels[0].y.domain = [0, 5];
+    figure.panels[0].x.domain = [0, 10];
+    const size = async (change) => (await createImageBitmap(await figurePNG({ ...figure, panels: [{ ...figure.panels[0], ...change }] }, { width: 432 }))).height / 2;
+    return (await size({})) - (await size({ aspect: undefined, height: 200 }));
+  });
+  check("... in a picture too, by the lengths of both axes", png, 0);
+  await page.context().close();
 });
 
 // ------------------------------------------------------------------- a tap
@@ -603,7 +828,16 @@ figure.panels[0].y.label = "Absorbance";
 figure.panels[0].marks[0].colour = "#ff0000";
 plot(figure);
 print("goes on");`);
-  check("a figure that a script changed into none is a sentence, and the script goes on", [await errorTexts(page), await page.$eval("#script-output > :last-child", (line) => line.textContent)], [['This figure cannot be drawn: a mark "lines" of panel 1 has a colour that is none (1 to 7, ink, muted, missing, limit, reference).'], "goes on"]);
+  check("a figure that a script changed into none is a sentence, and the script goes on", [await errorTexts(page), await page.$eval("#script-output > :last-child", (line) => line.textContent)], [['This figure cannot be drawn: a mark "lines" of panel 1 has a colour that is none (1 to 7, ink, muted, missing, limit, reference, zero).'], "goes on"]);
+  await run(page, `const figure = await pw.plots.spectra(flat([1, 2]));
+plot(figure, await pw.plots.spectra(flat([1, 2, 3]), { title: "Second" }), [figure]);`);
+  check("figures given one after the other are drawn one after the other", await page.$$eval("#script-output .figure .plot-title", (list) => list.map((title) => title.textContent)), ["Spectra", "Second", "Spectra"]);
+  const refused = [];
+  for (const change of ["figure.info.model = { predict: () => 1 }", "figure.tables[0].columns[0].values[1] = Symbol(\"x\")", "figure.note = pw.plots.spectra(flat([1]))"]) {
+    await run(page, `const figure = await pw.plots.spectra(flat([1, 2]));\n${change};\nplot(figure);`);
+    refused.push((await errorTexts(page)).map((text) => /, and (.*)\. \(line 7\)$/.exec(text)?.[1] ?? text).join());
+  }
+  check("what no figure can hold is named with its place", refused, ["figure.info.model.predict is a function", "figure.tables.0.columns.0.values.1 is a symbol", "figure.note is still being made: write await in front of it"]);
   await run(page, `const large = async (title) => Object.assign(await pw.plots.spectra(flat([1, 2]), { title }), { more: new Float64Array(8e6) });
 plot(await large("One"));
 plot(await large("Two"));

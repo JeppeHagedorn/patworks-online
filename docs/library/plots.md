@@ -17,7 +17,7 @@
 | colorBy | "response", "role", "group", "class", the name of a column of the file, or a list with one value per sample. Text and at most 10 different whole numbers are groups; other numbers lie on a scale; grey has no value | | none | "response" |
 | summary | "mean" draws the mean of each group and ± 1 standard deviation around it, in place of the spectra | | "none" | "none"; "mean" with many samples |
 | exclude | Ranges of the axis to shade: [1400, 1500], or a list of them. It leaves nothing out of the figure or its numbers | axis units | none | what the model does not see |
-| maxLines | Most spectra drawn, evenly spread, with the mean ± 1 standard deviation of all. The file has every one | lines | 200 | 200 |
+| maxLines | Most spectra drawn, evenly spread, with the mean of all and lines at ± 1 standard deviation from it. The file has every one | lines | 200 | 200 |
 
 <!-- expect: as measured: \S.* lies farthest from the mean, \d+\.\d times as far as usual -->
 <!-- expect: after SNV: \S.* lies farthest from the mean, \d+\.\d times as far as usual -->
@@ -40,8 +40,8 @@ for (const [title, set] of Object.entries(sets)) {
 
 - Title: figure of the scores
 - Stage: explore
-- Purpose: Draws the samples on two components of a PCA or a model, coloured by what you name, with the T² limit or an ellipse around each group.
-- Use it when: You want to see how samples lie to each other in a model of your own: on two components of a PCA, PLS, PCR or PLS-DA, or new samples on those of a calibration. Colours that run from one side to the other mean that these components follow the response. Samples outside the dashed limit have their names beside them: look at their spectra. Give new samples as the dataset, and the limit stays that of the calibration.
+- Purpose: Draws two components of a PCA or a model against each other, coloured by what you name, with the T² limit or an ellipse around each group.
+- Use it when: You want to see how samples lie to each other in a model of your own: on two components of a PCA, PLS, PCR or PLS-DA, or new samples on those of a calibration. Colours that run from one side to the other mean that these components follow the response. Samples outside the dashed limit have their names beside them (the 12 farthest; the table says which others are): look at their spectra. Give new samples as the dataset, and the limit stays that of the calibration.
 - Not when: You want a verdict on one sample. At 95 % about 1 good sample in 20 lies outside; one inside can lie far out in the next components, or in Q. PLS and PLS-DA were fitted to pull the calibration samples apart: how far apart they look here says nothing of new ones, so cross-validate. ellipse: "group" is no limit but the spread of a group, and from 3 or 4 samples it says little. The sign of a component means nothing.
 - Also called: score plot, scatter plot, pca plot, clusters, groups, t1 t2, confidence ellipse, hotelling, figure, chart
 - Needs: nothing
@@ -80,7 +80,7 @@ if (a) print(`the centres of ${a.group} and ${b.group} are ${apart.toFixed(2)} t
 
 - Title: figure of predicted and measured values
 - Stage: validate
-- Purpose: Draws what a model predicts against the measured value of each sample, with the line where both are equal and the errors of each set.
+- Purpose: Draws what a model predicts against what was measured, with the line where both are equal and the errors of each set.
 - Use it when: You want to see where a model errs, not only how much. Points along a line that is less steep than the grey one: high values are predicted too low and low ones too high. A set beside the line has a bias. A bend asks for another model, a single point far off for a look at the sample. Draw the calibration and the cross-validation in one figure: the further they lie apart, the more the model has learned that does not hold for others.
 - Not when: You want one number to choose a model by, or have no measured values. R² grows with the range of the samples: one high sample can make a poor model look good. A narrow cloud on the line says nothing of the model outside the range. The error of the calibration is always too small; report the one of new samples. Of measured values that are uncertain themselves, a part of the scatter is theirs.
 - Also called: parity plot, observed against predicted, measured vs predicted, rmsep, rmsecv, r2, bias, slope, figure, chart

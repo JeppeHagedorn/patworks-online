@@ -2323,7 +2323,7 @@ export function normalizationReport(...args) {
         coordinates: Float64Array.from(set.indices, (j) => axis[j]),
         weights: set.weights ? Float64Array.from(set.weights) : null,
       }));
-      const transformed = new Dataset({ ...dataset, axis: Float64Array.from(axis), X: Float64Array.from(handle.transformed) });
+      const transformed = new Dataset({ ...dataset, axis: Float64Array.from(axis), X: Float64Array.from(handle.transformed), source: sourceAfter(dataset, steps) });
       return {
         method: details.method,
         step,
@@ -2371,7 +2371,7 @@ class FittedSteps {
   }
 
   #output(dataset, X) {
-    return new Dataset({ ...dataset, axis: this.outputAxis.slice(), ...(this.features ? { axisName: "feature", axisUnit: "" } : {}), X: Float64Array.from(X) });
+    return new Dataset({ ...dataset, axis: this.outputAxis.slice(), ...(this.features ? { axisName: "feature", axisUnit: "" } : {}), X: Float64Array.from(X), source: sourceAfter(dataset, this.steps) });
   }
 
   /**
@@ -2540,7 +2540,7 @@ class FittedGroupCenter {
     const labels = this.options.mode === "within" ? groupLabels(dataset, groups, what) : null;
     try {
       const run = inverse ? handle.inverseTransform.bind(handle) : handle.transform.bind(handle);
-      return new Dataset({ ...dataset, X: Float64Array.from(run(dataset.X, dataset.rows, labels ? JSON.stringify(labels) : "")) });
+      return new Dataset({ ...dataset, X: Float64Array.from(run(dataset.X, dataset.rows, labels ? JSON.stringify(labels) : "")), source: sourceAfter(dataset, [{ op: "GroupCenter" }], inverse) });
     } catch (error) {
       throw scalerError(error, "TRANSFORM_FAILED");
     }
@@ -5046,7 +5046,7 @@ export function preprocess(dataset, steps) {
     checkInput(plan, data);
     const prepared = fitPreprocessing(chain, data, plan.response);
     try {
-      return new Dataset({ ...data, axis: Float64Array.from(prepared.axis), X: Float64Array.from(prepared.X) });
+      return new Dataset({ ...data, axis: Float64Array.from(prepared.axis), X: Float64Array.from(prepared.X), source: sourceAfter(data, chain) });
     } finally {
       prepared.handle?.free();
     }
@@ -10415,6 +10415,9 @@ function splitCodes(values, n, name, id = "patworks:modelSelection:InvalidSplitS
 
 /** A sentence about where the rows come from, for source.notes of a dataset made from `dataset`. */
 const withNotes = (dataset, notes) => ({ ...dataset.source, notes: [...(dataset.source?.notes ?? []), ...notes] });
+
+/** The source of spectra that went through `steps`, with their names: the unit in the files is no longer that of the values (a figure reads it, plots.js). `undone`: they are taken back. */
+const sourceAfter = ({ source }, steps, undone = false) => ({ ...source, preprocessing: undone ? (source?.preprocessing ?? []).slice(0, -steps.length) : [...(source?.preprocessing ?? []), ...steps.map(({ op }) => op)] });
 
 /** The entry that where() compares the column with, in the column's own kind: a number, milliseconds, or text. */
 function wantedEntry(column, value) {
@@ -19459,7 +19462,7 @@ async function stepsInverse(fitted, handle, dataset, options) {
   const [flatCenters, cols] = centerRows(centers);
   try {
     const X = h.inverseTransform(dataset.X, dataset.rows, list, flatCenters, cols);
-    return new Dataset({ ...dataset, axis: Float64Array.from(fitted.axis), axisUnit: fitted.axisUnit, X: Float64Array.from(X) });
+    return new Dataset({ ...dataset, axis: Float64Array.from(fitted.axis), axisUnit: fitted.axisUnit, X: Float64Array.from(X), source: sourceAfter(dataset, fitted.steps, true) });
   } catch (error) {
     throw prepError(error, "TRANSFORM_FAILED", dataset);
   }

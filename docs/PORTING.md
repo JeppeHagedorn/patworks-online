@@ -496,15 +496,15 @@ The 380 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `plotResidualControlChart` | page view | – | – | `monitor.html#chart-ewma`, `monitor.html#chart-cusum` |
 | `plotSpectralRegistration` | no page view yet | – | – | the numbers: `pw.spectralRegistration` |
 | `plotTargetDetection` | no page view yet | – | – | target detection waits for a real need |
-| `PredictedVsActualPlot` | ported | – | – | as `plot.predicted`: `pw.plots.predicted`, coloured by a class, a batch or a value where it shows one set. In the page: `index.html#chart-predicted` |
+| `PredictedVsActualPlot` | ported | – | – | as `plot.predicted`: `pw.plots.predicted`, coloured by a class, a batch or a value where it shows one set; missing: `ColorMode`: at most ten whole numbers are always groups. In the page: `index.html#chart-predicted` |
 | `QQPlot` | no page view yet | – | – | nor a function for its numbers |
 | `RegressionInfluencePlot` | page view in part | – | – | `index.html#chart-diagnostics`: studentized residual against leverage, with Cook's distance above 4/N marked and its values in the table; no Cook's distance plot |
 | `ResidualDistributionPlot` | no page view yet | – | – | nor a function for its numbers |
-| `ScoresPlot` | ported | – | – | `pw.plots.scores`, as `plot.scores`: of a fitted model, not of a matrix of scores. `ConfidenceEllipse`, an ellipse of the data, is `ellipse: "group"`; the names beside the points are those of the samples outside the limit (`Annotations`), and a tap says every other. In the page: `index.html#chart-scores`, `index.html#chart-class-scores` |
+| `ScoresPlot` | ported | – | – | `pw.plots.scores`, as `plot.scores`: of a fitted model, not of a matrix of scores. `ConfidenceEllipse`, an ellipse of the data, is `ellipse: "group"`; the names beside the points are those of the samples outside the limit (`Annotations`), and a tap says every other; missing: `ColorMode`: at most ten whole numbers are always groups. In the page: `index.html#chart-scores`, `index.html#chart-class-scores` |
 | `ScreeningRatioPlot` | no page view yet | – | – | the numbers: `pw.screenPLS`, `pw.screenPLSDA` |
 | `SelectionLink` | page view | – | – | as `plotting.linkSelections`: `index.html#selection-text` |
 | `setupFigure` | page view | – | – | the page draws with `plot.js#Chart` |
-| `SpectraPlot` | ported | – | – | `pw.plots.spectra`, as `plot.spectra`. The mean ± SD behind the lines (`ShowEnvelope`) comes by itself with more than `maxLines` spectra, else as a figure of its own (`summary: "mean"`); the axis falls where that of the data does, and `figure.panels[0].x.domain.reverse()` before `plot(figure)` turns it round (`ReverseX`). In the page: `index.html#chart-spectra` |
+| `SpectraPlot` | ported | – | – | `pw.plots.spectra`, as `plot.spectra`. The mean ± SD behind the lines (`ShowEnvelope`) comes by itself with more than `maxLines` spectra, else as a figure of its own (`summary: "mean"`); the axis falls where that of the data does, and `figure.panels[0].x.domain.reverse()` before `plot(figure)` turns it round (`ReverseX`); missing: `ColorMode`: at most ten whole numbers are always groups. In the page: `index.html#chart-spectra` |
 | `Style` | page view | – | – | colours and fonts from `web/style.css`, read by `plot.js#readTheme` |
 | `YResidualsPlot` | page view in part | – | – | as `plot.residuals`: `index.html#chart-residuals`, against the measured value only |
 

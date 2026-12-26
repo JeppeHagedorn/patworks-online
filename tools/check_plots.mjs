@@ -69,18 +69,18 @@ const whole = () => ({
     { title: "One", x: { label: "x", domain: [0, 3] }, y: { label: "y", domain: [0, 9] }, marks: [
       { mark: "span", from: [1], to: [2], colour: "muted" },
       { mark: "band", x: [0, 1, 2, 3], low: [0, 1, 2, 3], high: [1, 2, 3, NaN], colour: 1 },
-      { mark: "lines", x: [0, 1, 2, 3], y: [1, 2, 3, 4, 5, NaN, 7, 8], count: 2, colour: [1, "missing"], names: ["a", "b"], rows: [1, 0] },
+      { mark: "lines", x: [0, 1, 2, 3], y: [1, 2, 3, 4, 5, NaN, 7, 8], count: 2, colour: [1, "missing"], names: ["a", "b"], labels: ["a", ""], rows: [1, 0] },
     ] },
     { x: { label: "x", domain: [3, 0] }, y: { label: "", domain: [0, 1] }, scale: { map: "sequential", domain: [0, 1], label: "z" }, marks: [{ mark: "lines", x: [0, 3], y: [0, 1], count: 1, values: [0.5], dash: true }, { mark: "points", x: [1, 2], y: [0, NaN], values: [0, NaN] }] },
     { x: { label: "x", domain: [0, 3], whole: true }, y: { label: "y", domain: [-1, 9] }, height: 300, aspect: "equal", marks: [
       { mark: "bars", at: [1, 2], to: [3, NaN], from: [0, 1], thick: 0.5, touching: true, colour: [2, 3], names: ["a", "b"], table: 0 },
       { mark: "bars", at: [1, 2], to: [3, 4], direction: "h" },
-      { mark: "rule", axis: "y", at: 0 }, { mark: "rule", slope: 1, intercept: 0, colour: "reference" }, { mark: "rule", axis: "x", at: 2, colour: "limit", dash: true },
+      { mark: "rule", axis: "y", at: 0 }, { mark: "rule", slope: 1, intercept: 0, colour: "reference" }, { mark: "rule", axis: "x", at: 2, colour: "limit", dash: true }, { mark: "rule", axis: "x", at: 1, colour: "zero" },
       { mark: "errors", x: [1, 2], y: [2, 3], low: [1, NaN], high: [3, 4], names: ["a", "b"], rows: [1, 0] },
       { mark: "points", x: [1, 2], y: [2, 3], colour: [1, "muted"], shape: ["circle", "diamond"], labels: ["a", ""], names: ["a", "b"], rows: [1, 0] },
     ] },
   ],
-  legend: [{ label: "a", colour: 1, shape: "line" }, { label: "band", colour: "ink", shape: "area" }, { label: "limit", colour: "limit", shape: "dash" }, { label: "b", colour: 3, shape: "triangle" }],
+  legend: [{ label: "a", colour: 1, shape: "line" }, { label: "band", colour: "ink", shape: "band" }, { label: "limit", colour: "limit", shape: "dash" }, { label: "b", colour: 3, shape: "triangle" }],
   card: ["R² 0.98"], note: "One value is missing.",
   tables: [{ name: "Lines", columns: [{ name: "Name", values: ["b", "a"] }, { name: "Drawn", values: [true, false], quiet: true }], matrix: { columns: [1, 2], values: [1, NaN, -3, 1 / 3] } }],
   info: {},
@@ -110,6 +110,7 @@ is("a figure with three panels, every mark and a table has no fault", faultOf(wh
     "an eighth series": [(f) => ((lines(f).colour = [1, 8]), f), /colour that is none/],
     "a colour too few": [(f) => ((lines(f).colour = [1]), f), /1 values in colour, not 2/],
     "a name too many": [(f) => (lines(f).names.push("c"), f), /3 values in names, not 2/],
+    "a label too many": [(f) => (lines(f).labels.push("c"), f), /3 values in labels, not 2/],
     "a value too few": [(f) => (lines(f).y.pop(), f), /7 values in y, not 8/],
     "a gap in the axis": [(f) => ((lines(f).x[1] = NaN), f), /x that is no number/],
     "no number of lines": [(f) => (delete lines(f).count, f), /count/],
@@ -120,7 +121,7 @@ is("a figure with three panels, every mark and a table has no fault", faultOf(wh
     "columns of two lengths": [(f) => (f.tables[0].columns[1].values.pop(), f), /different lengths/],
     "a wide part of another length": [(f) => (f.tables[0].matrix.values.pop(), f), /2 rows/],
     "a legend without a colour": [(f) => (delete f.legend[0].colour, f), /legend/],
-    "a legend of another shape": [(f) => ((f.legend[3].shape = "star"), f), /legend .*line, dash, area, circle, square, triangle, diamond/],
+    "a legend of another shape": [(f) => ((f.legend[3].shape = "star"), f), /legend .*line, dash, area, band, circle, square, triangle, diamond/],
     "a panel that is a slit": [(f) => ((three(f).height = 20), f), /height of panel 3/],
     "another aspect": [(f) => ((three(f).aspect = 2), f), /aspect of panel 3/],
     "a bar without an end": [(f) => (three(f).marks[0].to.pop(), f), /"bars" of panel 3 has 1 values in to, not 2/],
@@ -129,14 +130,14 @@ is("a figure with three panels, every mark and a table has no fault", faultOf(wh
     "bars askew": [(f) => ((three(f).marks[1].direction = "x"), f), /direction/],
     "a rule that goes nowhere": [(f) => (delete three(f).marks[2].at, f), /"rule" of panel 3 needs an axis/],
     "a slope without an intercept": [(f) => (delete three(f).marks[3].intercept, f), /"rule" of panel 3 needs an axis/],
-    "an interval without an end": [(f) => (three(f).marks[5].high.pop(), f), /1 values in high, not 2/],
-    "an interval along no axis": [(f) => ((three(f).marks[5].axis = "z"), f), /neither x nor y/],
-    "a point without a height": [(f) => (three(f).marks[6].y.pop(), f), /1 values in y, not 2/],
-    "a shape that is none": [(f) => ((three(f).marks[6].shape[0] = "star"), f), /shape that is none \(circle, square, triangle, diamond\)/],
-    "a shape too few": [(f) => (three(f).marks[6].shape.pop(), f), /1 values in shape, not 2/],
-    "a label too few": [(f) => (three(f).marks[6].labels.pop(), f), /1 values in labels, not 2/],
-    "a point of a row that is not there": [(f) => ((three(f).marks[6].rows[0] = -1), f), /row that its table does not have/],
-    "more than one can draw": [(f) => (Object.assign(lines(f), { x: new Float64Array(2), y: new Float64Array(2 * (LIMITS.values / 2 + 1)), count: LIMITS.values / 2 + 1, colour: 1, names: undefined, rows: undefined }), f), /too many to draw/],
+    "an interval without an end": [(f) => (three(f).marks[6].high.pop(), f), /1 values in high, not 2/],
+    "an interval along no axis": [(f) => ((three(f).marks[6].axis = "z"), f), /neither x nor y/],
+    "a point without a height": [(f) => (three(f).marks[7].y.pop(), f), /1 values in y, not 2/],
+    "a shape that is none": [(f) => ((three(f).marks[7].shape[0] = "star"), f), /shape that is none \(circle, square, triangle, diamond\)/],
+    "a shape too few": [(f) => (three(f).marks[7].shape.pop(), f), /1 values in shape, not 2/],
+    "a label too few": [(f) => (three(f).marks[7].labels.pop(), f), /1 values in labels, not 2/],
+    "a point of a row that is not there": [(f) => ((three(f).marks[7].rows[0] = -1), f), /row that its table does not have/],
+    "more than one can draw": [(f) => (Object.assign(lines(f), { x: new Float64Array(2), y: new Float64Array(2 * (LIMITS.values / 2 + 1)), count: LIMITS.values / 2 + 1, colour: 1, names: undefined, labels: undefined, rows: undefined }), f), /too many to draw/],
   };
   const missed = Object.entries(faults).flatMap(([what, [spoil, told]]) => (told.test(faultOf(spoil(whole())) ?? "") ? [] : [`${what}: ${faultOf(spoil(whole()))}`]));
   is(`${Object.keys(faults).length} faults are told, each in a sentence that names it`, missed, []);
@@ -337,6 +338,31 @@ console.log("\nplots.spectra(): colours\n");
   const raman = await spectra(small(2, 3, { axisName: "Raman shift", axisUnit: "cm-1" }));
   is("over a Raman shift the signal is called intensity", raman.panels[0].y.label, "Intensity");
 }
+{
+  // Spectra whose files say that they are absorbances, and what is done to them.
+  const said = small(6, 9, { groups: ["a", "a", "a", "b", "b", "b"], groupName: "Lot", source: { format: "jcamp-dx", spectra: Array.from({ length: 6 }, () => ({ yUnits: "ABSORBANCE" })) } });
+  const label = async (d) => (await spectra(d)).panels[0].y.label;
+  const fitted = async (step, d = said) => (await pw.fitSteps([step], d)).transform(d);
+  const gappy = new pw.Dataset({ ...said, X: said.X.map((v, k) => (k === 4 ? NaN : v)) });
+  const centre = await pw.groupCenter().fit(said);
+  const scaler = await pw.fitSteps([pw.poissonScale()], said);
+  const kept = { "as read": said, "some channels": pw.preprocess(said, [pw.selectFeatures({ features: [1, 2, 5] })]), "a window": said.window(110, 150), "gaps filled": await fitted(pw.fittedImputerStep(), gappy), "no steps": pw.preprocess(said, []), "taken back": await centre.inverseTransform(await centre.transform(said)), "a scaler taken back": await scaler.inverseTransform(await scaler.transform(said)), "two joined": pw.datasets.stack([said.take([0, 1]), said.take([2, 3])]) };
+  const changed = { "after SNV": pw.preprocess(said, [pw.snv()]), "after SNV of some channels": pw.preprocess(pw.preprocess(said, [pw.snv()]), [pw.selectFeatures({ features: [1, 2, 5] })]), "some of the samples of it": pw.preprocess(said, [pw.snv()]).take([0, 1]), "by fitted steps": await fitted(pw.minMaxScale()), "what they were fitted on": (await pw.fitSteps([pw.minMaxScale()], said)).transformed, "centred by group": await centre.transform(said), "a report on it": (await pw.normalizationReport([pw.snv()], said)).transformed, "joined with the others": pw.datasets.stack([pw.preprocess(said, [pw.snv()]).take([0, 1]), said.take([2, 3])]) };
+  const labelled = async (list) => Promise.all(Object.entries(list).map(async ([what, d]) => `${what}: ${await label(d)}`));
+  is("the unit of the files is that of their values, not of what preprocessing made of them", [await labelled(kept), await labelled(changed)], [Object.keys(kept).map((what) => `${what}: Absorbance`), Object.keys(changed).map((what) => `${what}: Preprocessed signal`)]);
+}
+{
+  const one = (summary) => spectra(small(1, 3), { summary });
+  is("one spectrum is one, and its mean has no deviation", [(await one("none")).says, (await one("mean")).says, (await one("mean")).subtitle], ["1 spectrum of small over Wavelength (nm) from 100 to 120, with values from 0 to 0.2.", "The mean of 1 spectrum of small over Wavelength (nm) from 100 to 120, with values from 0 to 0.2.", "small (calibration, n = 1)  ·  mean"]);
+  const mean = await spectra(small(3, 3), { summary: "mean" });
+  is("the values that are said are those of the mean, not of its band", mean.says, "The mean of all 3 spectra, with ± 1 standard deviation, of small over Wavelength (nm) from 100 to 120, with values from 1 to 1.2.");
+  // One spectrum with a gap and one without a value.
+  const gaps = (rows) => small(rows, 5, { X: Float64Array.from({ length: rows * 5 }, (_, k) => (k === 1 || k >= 5 * (rows - 1) ? NaN : k)) });
+  const [few, many] = [await spectra(gaps(4)), await spectra(gaps(5), { maxLines: 3 })];
+  sound("spectra without a value", many);
+  is("a spectrum without a value has no line, and the note says so beside those with gaps", [few.note, many.note], ["1 spectrum has gaps, where its line breaks. 1 spectrum has no value at all, and no line.", "3 of 5 spectra are drawn, evenly spread; the table has all. maxLines draws up to 1000. 1 spectrum has gaps, where its line breaks. 1 spectrum has no value at all, and no line. Where one has a gap, the mean of all has one too."]);
+  is("... and where no mean is left there is none in the legend", [marksOf(many, "band").length, many.legend], [0, []]);
+}
 
 console.log("\nplots.spectra(): more spectra than can be told apart\n");
 {
@@ -346,8 +372,8 @@ console.log("\nplots.spectra(): more spectra than can be told apart\n");
   const many = small(rows, 5);
   const figure = await spectra(many, { colorBy: kinds });
   sound("300 spectra", figure);
-  const [line, middle] = marksOf(figure, "lines");
-  const [table] = figure.tables;
+  const [line, edges, middle] = marksOf(figure, "lines");
+  const [table, summary] = figure.tables;
   const drawn = column(table, "Drawn").flatMap((yes, i) => (yes ? [i] : []));
   is("200 are drawn, by the share of each group, and none is left out", ["a", "b", "c"].map((kind) => drawn.filter((i) => kinds[i] === kind).length), [160, 38, 2]);
   check("... the first and the last of each among them", [0, 239, 240, 296, 297, 299].every((i) => drawn.includes(i)), drawn.join());
@@ -356,6 +382,10 @@ console.log("\nplots.spectra(): more spectra than can be told apart\n");
   const sd = Math.sqrt((rows * (rows + 1)) / 12); // of 0, 1, ..., n - 1, with n - 1
   const [band] = marksOf(figure, "band");
   within("the mean of all and its band of one standard deviation, by their formulas", Math.max(apart(middle.y, mean), apart(band.low, mean.map((v) => v - sd)), apart(band.high, mean.map((v) => v + sd))), 1e-11);
+  // (Under 200 lines the band alone was not to be seen: check_figures_page.mjs looks at it.)
+  is("... whose edges are thin lines over the others, not to be tapped", [edges.count, edges.thin, edges.quiet, same(edges.y, [...band.low, ...band.high]), figure.legend.slice(-2)], [2, true, true, true, [{ label: "Mean of all 300", colour: "ink", shape: "line" }, { label: "± 1 SD of all", colour: "ink", shape: "band" }]]);
+  within("... and which are in a table of their own", Math.max(apart(rowOf(summary, 0), mean), apart(rowOf(summary, 1), mean.map(() => sd))), 1e-11);
+  is("the values that are said are those of the spectra that are drawn", figure.says, "200 of 300 spectra of small over Wavelength (nm) from 100 to 140, with values from 0 to 299.4, coloured by values that were given: a, b, c.");
   check("the table has every one", same(table.matrix.values, many.X) && column(table, "Sample").length === rows);
   is("it says so, under the title and below", [figure.subtitle, figure.note, figure.info.numDrawn], ["small (calibration, n = 300)  ·  200 of 300 drawn", "200 of 300 spectra are drawn, evenly spread over each group; the table has all. maxLines draws up to 1000.", 200]);
   const all = await spectra(many, { maxLines: 300 });
@@ -368,7 +398,7 @@ console.log("\nplots.spectra(): more spectra than can be told apart\n");
   // What a figure may hold: 1000 of 1100 spectra of 5000 channels would be twice too many.
   const large = new pw.Dataset({ ...small(1100, 5000) });
   const cut = await spectra(large, { maxLines: 1000 });
-  is("so many channels that fewer fit: as many as one figure holds", [faultOf(cut), cut.info.numDrawn, (await spectra(large, { maxLines: 1000, summary: "mean", colorBy: large.ids })).info.numDrawn], [null, 497, 500]);
+  is("so many channels that fewer fit: as many as one figure holds", [faultOf(cut), cut.info.numDrawn, (await spectra(large, { maxLines: 1000, summary: "mean", colorBy: large.ids })).info.numDrawn], [null, 495, 500]);
 }
 
 console.log("\nplots.spectra(): what it refuses\n");
@@ -550,8 +580,11 @@ console.log("\nplots.scores(): limits and ellipses of a PCA of the beers, agains
   within("the ellipse of each part of the study and of all: size, centre, widths", size, 1e-11);
   within("... and their angles, in degrees", turned, 1e-8);
   const drawn = marksOf({ panels }, "lines");
-  is("each is drawn dashed in the colour of its group, and not to be tapped", [drawn.map(({ colour, dash, quiet }) => [colour, dash, quiet]), legend], [[[1, true, true], [3, true, true]], [{ label: "calibration", colour: 1, shape: "circle" }, { label: "test", colour: 3, shape: "diamond" }, { label: "90 % ellipse of each group", colour: "limit", shape: "dash" }]]);
+  is("each is drawn dashed in the colour of its group, with its name beside it and its row of the second table", [drawn.map(({ colour, dash, quiet, labels: beside, names, table, rows }) => [colour, dash, quiet, beside, names, table, rows]), legend], [[[1, true, undefined, ["calibration"], ["Ellipse of calibration"], 1, [0]], [3, true, undefined, ["test"], ["Ellipse of test"], 1, [1]]], [{ label: "calibration", colour: 1, shape: "circle" }, { label: "test", colour: 3, shape: "diamond" }, { label: "90 % ellipse of each group", colour: "limit", shape: "dash" }]]);
   is("these ellipses are no limit: no sample is called outside", [column(tables[0], "Outside limit"), info.numOutside, note], [undefined, undefined, undefined]);
+  is("the second table has the numbers of each ellipse", tables[1].columns.map(({ name, values }) => [name, Array.from(values)]), [["Group", info.ellipses.map(({ group }) => group)], ["N", [40, 20]], ["Centre PC1", info.ellipses.map(({ center }) => center[0])], ["Centre PC2", info.ellipses.map(({ center }) => center[1])], ...["width", "height", "angle"].map((field) => [field[0].toUpperCase() + field.slice(1), info.ellipses.map((found) => found[field])])]);
+  const [around] = marksOf(all, "lines");
+  is("the ellipse of all samples needs no name beside it, and the limit is not to be tapped", [around.labels, around.names, around.colour, marksOf(await scores(fits[numComponents], beer), "lines").map(({ quiet, names }) => [quiet, names])], [undefined, ["Ellipse of the samples"], "limit", [[true, undefined]]]);
   // Every vertex of the drawn curve is as far from the centre as the confidence says.
   const k = ellipses.findIndex(({ group }) => group === "calibration");
   const { t2 } = about(pick(matrixOf(fits[numComponents].scores, numComponents), 1, 2), Array.from(drawn[0].x, (v, i) => [v, drawn[0].y[i]]));
@@ -592,6 +625,10 @@ console.log("\nplots.scores(): every model that has scores\n");
 
 console.log("\nplots.scores(): groups, names and many samples\n");
 {
+  // Names that every object has a property of.
+  const groups = ["constructor", "toString", "__proto__", "calibration"];
+  const looks = ({ legend }) => legend.map(({ label, colour, shape }) => `${label} ${colour} ${shape}`);
+  is("groups may have any name, of lines and of points", [looks(await spectra(small(4, 3), { colorBy: groups })), looks(await scores(holding([[0, 0], [1, 2], [2, 0], [3, 1]]), { colorBy: groups, ellipse: false }))], [["calibration 1 line", "constructor 4 line", "toString 5 line", "__proto__ 6 line"], ["calibration 1 circle", "constructor 2 square", "toString 3 triangle", "__proto__ 1 square"]]);
   const wave = Array.from({ length: 40 }, (_, i) => [Math.sin(i) * 3, Math.cos(1.7 * i)]);
   const kinds = wave.map((_, i) => `kind ${(i % 12) + 1}`);
   const figure = await scores(holding(wave), { colorBy: kinds, ellipse: "group" });
@@ -599,6 +636,7 @@ console.log("\nplots.scores(): groups, names and many samples\n");
   const entries = figure.legend.slice(0, 9).map(({ colour, shape }) => `${colour} ${shape}`);
   is("nine groups each have a colour and a shape of their own, of the first three colours", [new Set(entries).size, entries.every((entry) => /^[123] /.test(entry))], [9, true]);
   is("... and what is beyond them is grey, and has no ellipse, as the note says", [figure.legend[9], figure.info.ellipses.length, figure.note], [{ label: "Other (3 groups)", colour: "muted", shape: "circle" }, 9, "What is grey has no ellipse."]);
+  is("... nine ellipses in three colours: each has the name of its group", marksOf(figure, "lines").map(({ labels: beside }) => beside?.[0]), figure.info.ellipses.map(({ group }) => group));
   const roles = await scores(holding(wave.slice(0, 5)), { colorBy: ["later", "test", "validation", "calibration", "later"], ellipse: false });
   is("the parts of a study have the shapes that the page gives them", roles.legend, [["calibration", 1, "circle"], ["validation", 2, "triangle"], ["test", 3, "diamond"], ["later", 2, "square"]].map(([label, colour, shape]) => ({ label, colour, shape })));
   const uneven = await scores(holding(wave.slice(0, 5)), { colorBy: ["a", "a", "a", "b", "b"], ellipse: "group" });
@@ -615,7 +653,7 @@ console.log("\nplots.scores(): groups, names and many samples\n");
   const named = await scores({ ...holding(cloud), ...study }, small(74, 2));
   sound("samples far outside", named);
   is("of 14 samples outside the names of the 12 farthest are written", [named.info.numOutside, marksOf(named, "points")[0].labels.filter(Boolean)], [14, Array.from({ length: 12 }, (_, i) => `s${i + 63}`)]);
-  check("... what the model said of the samples is in the note, and those outside in the sentence", named.note === "One sample had gaps." && /; 14 are outside the 95 % limit: .* and 9 more\.$/.test(named.says), [named.note, named.says].join(" | "));
+  check("... what the model said of the samples is in the note, and those outside in the sentence", named.note === "One sample had gaps. The names of the 12 farthest of the 14 samples outside are written; the table has all." && /; 14 are outside the 95 % limit: .* and 9 more\.$/.test(named.says), [named.note, named.says].join(" | "));
   const count = 25000;
   const many = await scores(holding(Array.from({ length: count }, (_, i) => [Math.sin(i), Math.cos(1.3 * i)])), { colorBy: Array.from({ length: count }, (_, i) => (i < 5 ? "few" : "many")) });
   sound("25,000 samples", many);
@@ -623,6 +661,10 @@ console.log("\nplots.scores(): groups, names and many samples\n");
   const picked = column(many.tables[0], "Drawn");
   is("of 25,000 samples 20,000 are drawn, those of a small group among them; the table has all", [points.x.length, picked.filter(Boolean).length, picked.slice(0, 5).filter(Boolean).length, picked.length, many.note], [20000, 20000, 4, count, "20000 of 25000 samples are drawn, evenly spread; the table has all."]);
   check("... each in its row", points.rows.every((row, k) => points.x[k] === column(many.tables[0], "PC1")[row]));
+  // Three far away, of which an even spread of so many would leave some out.
+  const outliers = await scores(holding(Array.from({ length: count }, (_, i) => ([2, 3, 8].includes(i) ? [50 + i, 0] : [Math.sin(i), Math.cos(1.3 * i)]))), { confidence: 0.9999999 });
+  const [drawn] = marksOf(outliers, "points");
+  is("samples whose names are written are drawn, whatever is left out", [drawn.x.length, outliers.info.numOutside, drawn.labels.filter(Boolean), drawn.labels.flatMap((label, k) => (label ? [drawn.x[k]] : []))], [20000, 3, ["r3", "r4", "r9"], [52, 53, 58]]);
 }
 
 console.log("\nplots.scores(): what it says, and what it refuses\n");
@@ -740,6 +782,7 @@ console.log(`\nplots.predicted(): PATworks' own tests (${upstream.patworksCommit
     is("two sets of one name are numbered, and keep their error", [figure.info.metrics.map((m) => m.set), figure.info.metrics.map((m) => m.metric), figure.info.metrics.map((m) => m.n), figure.legend.slice(0, 2).map(({ label }) => label)], [set, metric, n, set.map((name, k) => `${name} (n = ${n[k]})`)]);
     within("... each with its RMSE", apart(figure.info.metrics.map((m) => m.rmse), rmse), absTol);
     is("... and the card says which line is whose", figure.card.map((line) => line.split(":")[0]), [set[0], set[0], set[1], set[1]]);
+    is("... and the colour of what they are, the second in another shape", figure.legend.slice(0, 2).map(({ colour, shape }) => `${colour} ${shape}`), ["3 diamond", "3 triangle"]);
   }
   {
     const { constant, sets, absent, present, never } = cases.undefined;
@@ -825,6 +868,51 @@ console.log("\nplots.predicted(): what may predict\n");
   const five = await predicted(Object.fromEntries(["a", "b", "c", "d", "e"].map((name) => [name, model])), cal);
   sound("five sets", five);
   is("the card has four lines at most, and the note says where the others are", [five.card.length, five.info.metrics.length, five.note], [4, 5, "Above are the errors of the first 4 of 5 sets; the table Metrics has all."]);
+  {
+    // The errors of the whole study by sets with names: those of each part, and never of both together.
+    const [rmsec, rmsep] = (await predicted(model, beer)).info.metrics.map(({ rmse }) => rmse);
+    const told = async (sources) => {
+      const { info, legend, note, subtitle } = await predicted(sources, beer);
+      return [info.metrics.map(({ set, metric, n, rmse }) => [set, metric, n, rmse]), legend.slice(0, -1).map(({ colour, shape }) => `${colour} ${shape}`), note, subtitle];
+    };
+    is("sets named as the parts of a study have the samples of these parts", await told({ calibration: model, prediction: model }), [[["calibration", "RMSEC", 40, rmsec], ["prediction", "RMSEP", 20, rmsep]], ["1 circle", "3 diamond"], "The sets calibration and prediction have the samples of their names alone.", "PLS  ·  4 LV  ·  SNV  ·  beer"]);
+    is("... also of predictions that were made before", (await told({ test: await model.predict(beer) }))[0], [["test", "RMSEP", 20, rmsep]]);
+    is("sets of other names are divided by the parts of the study, each part with its error and its colour", await told({ mine: model, theirs: Array.from((await model.predict(beer)).values) }), [["mine", "theirs"].flatMap((name) => [[`${name}, calibration`, "RMSEC", 40, rmsec], [`${name}, test`, "RMSEP", 20, rmsep]]), ["1 circle", "3 diamond", "1 square", "3 triangle"], undefined, "PLS  ·  4 LV  ·  SNV  ·  beer"]);
+    const both = await pw.crossValidate(template, beer, { folds: 10 });
+    const [[[set, metric, n, rmse]]] = await told({ "PLS with SNV": both });
+    is("a cross-validation of the whole study is one set: it tested every sample", [set, metric, n, Math.abs(rmse - both.rmse) < 1e-12], ["PLS with SNV", "RMSE", 60, true]);
+  }
+  {
+    // What else the library gives.
+    const splits = (options) => pw.makeSplits(cal, { method: "holdout", testFraction: 0.25, ...options });
+    const once = await pw.crossValidate(template, cal, { splits: await splits({ numRepeats: 1 }) });
+    const tested = await predicted(once, cal);
+    is("a cross-validation that tested some of the samples shows these", [once.predictions, column(tested.tables[0], "Sample").slice().sort(), Math.abs(tested.info.metrics[0].rmse - once.rmse) < 1e-12, tested.info.metrics[0].metric, tested.note], [null, once.pooledPredictions.ids.slice().sort(), true, "RMSECV", `${once.testCounts.filter((count) => !count).length} samples without a reference value or a prediction are left out.`]);
+    const twice = await pw.crossValidate(template, cal, { splits: await splits({ numRepeats: 3 }) });
+    const search = await pw.gridSearch((s) => pw.pipeline(pw.snv(), pw.pls({ components: s.components })), { components: [2, 3] }, cal, { folds: 5 });
+    const classes = new pw.Dataset({ ...cal, classes: cal.ids.map((_, i) => "ab"[i % 2]) });
+    const found = await model.predict(cal);
+    const refusals = {
+      "samples tested more than once": [twice, new RegExp(`tested ${twice.testCounts.filter((count) => count > 1).length} samples more than once.*cv\\.splitPredictions\\[0\\] with cal\\.take\\(cv\\.splits\\[0\\]\\.testIndices\\)`)],
+      "a search": [search, /result of a search: give its bestCV, .*bestEstimator/],
+      "the errors of a model": [await pw.evaluate(cal, found), /errors that evaluate\(\) gives/],
+      "values without ids": [{ values: found.values }, /have no ids/],
+      "classes": [await pw.crossValidate(pw.pipeline(pw.snv(), pw.plsda({ components: 2 })), classes, { folds: 5 }), /this cross-validation predicts classes/],
+      "some of the samples": [twice.splitPredictions[0], /There are no predictions for .*as in cal\.take\(rows\), or a list with null/],
+    };
+    const missed = [];
+    for (const [what, [source, said]] of Object.entries(refusals)) {
+      const [alone, among] = [await refusal(() => predicted(source, cal)), await refusal(() => predicted({ calibration: model, second: source }, cal))];
+      if (!said.test(alone) || /The set/.test(alone) || !said.test(among) || !/The set "second": /.test(among)) missed.push(`${what}: ${alone} | ${among}`);
+    }
+    is(`${Object.keys(refusals).length} results that are no predictions of these samples: each refusal says what to give, and of which set`, missed, []);
+    is("... which then has a figure", (await Promise.all([predicted(search.bestCV, cal), predicted(search.bestEstimator, cal), predicted(twice.splitPredictions[0], cal.take(twice.splits[0].testIndices))])).map(({ info }) => info.metrics.map(({ metric, n }) => `${metric} ${n}`).join()), ["RMSECV 40", "RMSEC 40", `RMSEC ${twice.splits[0].testIndices.length}`]);
+    const weighted = await pw.crossValidate(template, cal, { folds: 10, weights: cal.ids.map((_, i) => 1 + (i % 3)) });
+    const [plain, noted] = [await predicted(cv, cal), await predicted(weighted, cal)];
+    is("where a cross-validation has weights, the note says that its own error is another", [plain.note, noted.info.metrics[0].rmse === plain.info.metrics[0].rmse, noted.note], [undefined, true, `The cross-validation itself gives an RMSE of ${weighted.rmse.toPrecision(3)} % Plato, with its weights or for other reference values; here every sample counts once.`]);
+    const corrected = async (options) => (await predicted(await pw.biasCorrected(model, options).fit(test), test)).subtitle;
+    is("a corrected model says so", [await corrected({ useSlope: false }), await corrected({})], ["PLS  ·  4 LV  ·  SNV  ·  bias corrected  ·  beer (test, n = 20)", "PLS  ·  4 LV  ·  SNV  ·  slope and bias corrected  ·  beer (test, n = 20)"]);
+  }
   is("the bias of a calibration is 0 but for rounding, and reads so", [/Bias 0 % Plato$/.test((await predicted(model, cal)).card[0]), Math.abs((await predicted(model, cal)).info.metrics[0].bias) < 1e-12], [true, true]);
   const wanted = Array.from((await model.predict(test)).values);
   const conformal = await pw.splitConformal(template).fit(cal);
@@ -918,6 +1006,44 @@ await called("plots.predicted(): the arguments of a call", (d) => pw.plots.predi
   given.colorBy.fill("a");
   given.ellipse = false;
   check("options of plots.scores() that change right after the call do not reach its figure", JSON.stringify(await coming) === JSON.stringify(await pw.plots.scores(ofBeer, cal, left)));
+}
+{
+  // The figure is the script's: everything in it changes, and no later figure does, nor the model.
+  const pca = await pw.pca({ numComponents: 3 }).fit(cal);
+  const cv = await pw.crossValidate(pw.pipeline(pw.snv(), pw.pls({ components: 3 })), cal, { folds: 5 });
+  const spoil = (value) => {
+    if (ArrayBuffer.isView(value)) return void value.fill(7);
+    for (const [key, inner] of Object.entries(value)) {
+      if (inner !== null && typeof inner === "object") spoil(inner);
+      else value[key] = "changed";
+    }
+    if (Array.isArray(value)) value.push("more");
+  };
+  const calls = {
+    "spectra(data)": () => pw.plots.spectra(cal),
+    "spectra(data, { colorBy: \"role\", summary: \"mean\" })": () => pw.plots.spectra(beer, { colorBy: "role", summary: "mean" }),
+    "scores(model)": () => pw.plots.scores(ofBeer),
+    "scores(pca)": () => pw.plots.scores(pca),
+    "scores(model, data, { colorBy: \"role\", ellipse: \"group\" })": () => pw.plots.scores(ofBeer, beer, { colorBy: "role", ellipse: "group" }),
+    "predicted(model, data)": () => pw.plots.predicted(ofBeer, beer),
+    "predicted(cv, data)": () => pw.plots.predicted(cv, cal),
+  };
+  const held = () => JSON.stringify([cal, beer, ofBeer.trainIds, pca.trainIds, pca.scores, cv.predictions]);
+  const before = held();
+  const reached = [];
+  for (const [what, call] of Object.entries(calls)) {
+    const first = await call();
+    const left = JSON.stringify(first);
+    spoil(first);
+    if (JSON.stringify(await call()) !== left || held() !== before) reached.push(what);
+  }
+  is(`a script that changes everything in a figure changes no later one, no model and no data, ${Object.keys(calls).length} calls`, reached, []);
+}
+{
+  // An option of PATworks' plots with a class of their own that is not here: refused by name, and named where the documentation says what is missing.
+  const said = [await refusal(() => pw.plots.spectra(cal, { colorMode: "continuous" })), await refusal(() => pw.plots.scores(ofBeer, cal, { colorMode: "continuous" })), await refusal(() => pw.plots.predicted(ofBeer, cal, { colorMode: "continuous" }))];
+  const rows = text("docs/PORTING.md").split("\n").filter((line) => /\| `?(plotting\.)?(SpectraPlot|ScoresPlot|PredictedVsActualPlot)\b/.test(line));
+  is("ColorMode is refused by name, and docs/PORTING.md says that it is missing", [said.every((line) => /colorMode/.test(line)), rows.length, rows.filter((line) => line.includes("ColorMode")).length], [true, 3, 3]);
 }
 {
   /** The figure of a call whose data and options change right after it, and of one left alone. */

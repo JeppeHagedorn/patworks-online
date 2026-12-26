@@ -4831,11 +4831,12 @@ head). Under each figure *Numbers and files* has its tables, and saves the
 picture (PNG, with title, legend and notes) and the numbers (CSV, every one).
 `colorBy` takes `"response"`, `"role"`, `"group"`, `"class"`, a column of the
 file or a list, by PATworks' rule: text and at most ten different whole numbers
-are groups, other numbers a scale, and what is missing is grey. The colours are
-those of the page (calibration, validation and test each keep theirs), in both
-themes; seven groups of lines have a colour, those beyond are grey together.
-Points of two groups can lie side by side, so they have three colours and four
-shapes, for nine groups. A limit is dashed.
+are groups, other numbers a scale, and what is missing is grey. (`ColorMode` of
+`patworks.plotting`, which asks for one or the other, is not there.) The colours
+are those of the page (calibration, validation and test each keep theirs), in
+both themes; seven groups of lines have a colour, those beyond are grey
+together. Points of two groups can lie side by side, so they have three colours
+and four shapes, for nine groups. A limit is dashed.
 
 The picture needs no figure on the page: `figurePNG(figure, { width: 800, theme:
 "light" })` of `web/figure.js` is a promise of it (a `Blob`), also in a worker.
@@ -4847,9 +4848,11 @@ standard deviation are NumPy's on beer to 10⁻¹³. Not compared with MATLAB. W
 differs: a figure takes a dataset, not a matrix, and names and units come from
 it (options that only write a label are refused by name); of more than 200
 spectra (`maxLines`, at most 1000) so many are drawn, evenly spread, with the
-mean ± 1 standard deviation of all, and the figure says so; excluded ranges are
-grey. The y axis is called "Signal" unless the files name their unit, as a
-dataset does not say that it holds absorbance.
+mean and lines at ± 1 standard deviation of all over them, and the figure says
+so; excluded ranges are grey. The y axis is called "Signal" unless the files
+name their unit, as a dataset does not say that it holds absorbance; and
+"Preprocessed signal" after a step that changes the values, which
+`source.preprocessing` of the dataset names.
 
 `plot.scores`, `plotting.ScoresPlot` and `plotting.addConfidenceEllipse`: the
 samples on two components of `pls()`, `pcr()`, `plsda()`, `kernelPls()`,
@@ -4858,10 +4861,11 @@ k(n² − 1) / (n(n − k)) · F⁻¹(confidence; k, n − k), of the scores of 
 calibration; the names of the samples outside, at most the 12 farthest, stand
 beside them, and the table says which they are. `ellipse: "group"` draws in its
 place one around each group that holds the share `confidence` of a normal
-distribution: that is no limit for a new sample. What PATworks' tests state
-holds (limit to 10⁻¹⁰, scores to 10⁻¹², a whitened PCA on the scale of the limit),
-the ellipse Matplotlib drew comes out to 10⁻¹², and on beer the limits at 95 and
-99 %, the samples outside and the ellipses are those of SciPy. Not compared with
+distribution, with the name of the group at it and its numbers in a second
+table: that is no limit for a new sample. What PATworks' tests state holds
+(limit to 10⁻¹⁰, scores to 10⁻¹², a whitened PCA on the scale of the limit), the
+ellipse Matplotlib drew comes out to 10⁻¹², and on beer the limits at 95 and 99
+%, the samples outside and the ellipses are those of SciPy. Not compared with
 MATLAB. What differs: the options `Labels`, `ColorLabel` and others that only
 write a label are refused; the radius of an ellipse is given as `confidence`,
 not as `NStd`; `plsda()` keeps no share of Y, so its axes say that of X alone;
@@ -4872,16 +4876,19 @@ not as `NStd`; `plsda()` keeps no share of Y, so its axes say that of X alone;
 reference values, on axes that are equal, with the line where both are the same,
 and under it RMSE, SEP, bias, R², slope, Syx and the ratio SD/RMSE of each set.
 The first argument is a fitted regression, what `predict()` or `crossValidate()`
-gave (its values are found by the ids of the samples), a list with one number per
-sample, or several of these by name, each a set of its own. The name of a set
-says that of its error: RMSEC, RMSECV, RMSEP, RMSEV, else RMSE; a second dataset
-may follow the first. What PATworks' tests state holds, among it what is "n/a"
-for one or two samples; the points are those of Matplotlib; and for a regression
-on three principal components of beer, predictions and errors are NumPy's to
-10⁻¹³. Not compared with MATLAB. What differs: a dataset that holds calibration
-and test samples is shown as two sets; PATworks' `Names` and `Predictions` are
-the names and the values of the object; the errors stand under the figure, not
-in it, where they would cover points; one response, as a dataset has.
+gave (its values are found by the ids of the samples), a list with one number
+per sample, or several of these by name, each a set of its own. The name of a
+set says that of its error: RMSEC, RMSECV, RMSEP, RMSEV, else RMSE; a second
+dataset may follow the first. Where the dataset holds calibration and test
+samples, a set with the name of one part has the samples of that part, and any
+other is divided into both, so no error is of both together; a cross-validation
+stays whole. What PATworks' tests state holds, among it what is "n/a" for one or
+two samples; the points are those of Matplotlib; and for a regression on three
+principal components of beer, predictions and errors are NumPy's to 10⁻¹³. Not
+compared with MATLAB. What differs: a dataset that holds calibration and test
+samples is shown as two sets; PATworks' `Names` and `Predictions` are the names
+and the values of the object; the errors stand under the figure, not in it,
+where they would cover points; one response, as a dataset has.
 
 A figure holds at most 2.5 million values, and those of one run at most 120 MB.
 Only the figures near what is on screen hold a bitmap, as Safari allows a page

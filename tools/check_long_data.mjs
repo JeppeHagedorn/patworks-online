@@ -252,9 +252,9 @@ const SHORT = {
   },
   "figure.js": {
     ends: "the two ends of a line", '(Array.isArray(m.shape) ? ["shape"] : [])': "one word", "row.map(({ height }) => height)": "the panels beside each other",
-    "this.y": "a range: two ends", "ticks.map(Math.abs)": "the ticks of an axis", "ticks.map((v) => c.measureText(formatTick(v, step, extent)).width)": "the ticks of an axis",
+    "this.x": "a range: two ends", "this.y": "a range: two ends", "ticks.map(Math.abs)": "the ticks of an axis", "across.map(Math.abs)": "the ticks of an axis", over: "the ticks of an axis", "ticks.map((v) => c.measureText(formatTick(v, step, extent)).width)": "the ticks of an axis",
     '(name ? [element("div", "tip-title", name)] : [])': "one part", panels: "at most 12 panels", "tables.map((table) => tableOf(table, tables.length > 1))": "the tables of a figure",
-    'told.map(([label, value]) => { const line = element("div", "tip-row"); line.append(element("span", "", label), element("strong", "", value)); return line; })': "the columns of a table beside its wide part",
+    'told.map(([label, value, whole = true]) => { const line = element("div", "tip-row"); line.append(element("span", "", label), element("strong", whole ? "number" : "", value)); return line; })': "the columns of a table beside its wide part",
   },
   "script-cell.js": { "draw()": "a figure, or a sentence and the first of its numbers" },
   // ----
