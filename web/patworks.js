@@ -21211,6 +21211,21 @@ export const predictorEnvelope = later(envelopePart, "predictorEnvelope()", "Pre
 // ---- multiway
 
 // ---- imaging
+const imagingPart = familyPart("Spectral similarity", () => import("./imaging.js"), () => ({ choice, matrixInput, number, sameAxis, wave7Options }));
+/**
+ * The cosine of the angle between every spectrum and every target spectrum
+ * (patworks.detection.spectralSimilarity): 1 the same shape, 0 unrelated, -1
+ * opposite, whatever the intensity. `spectra` and `targets`: datasets, { X,
+ * rows, cols } or arrays of rows. method: "sam" (spectral angle mapper),
+ * "gsam" (after whitening with the covariance of the background spectra
+ * `clutter`) or "ace" (their mean subtracted too); regularization (0.01): the
+ * ridge, as a fraction of the largest variance of the clutter. Returns {
+ * method, scores { X, rows, cols } (spectra x targets), ids, targetIds, center,
+ * undefinedSamples, undefinedTargets }; one without a shape scores NaN.
+ */
+export async function spectralSimilarity(...args) {
+  return viaPart(imagingPart, "spectralSimilarity", args, false);
+}
 
 // ---- trees
 

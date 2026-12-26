@@ -1,0 +1,529 @@
+{
+ "source": "https://github.com/JeppeHagedorn/patworks",
+ "patworksCommit": "004e1f45ea3ed8004a0a8410982dfc1739e4fd75",
+ "note": "Transcribed from the MATLAB tests named in each case's source.",
+ "similarity": [
+  {
+   "name": "SAM: signed cosines, NaN without a direction",
+   "source": {
+    "file": "tests/SpectralSimilarityTest.m",
+    "test": "samReturnsSignedSampleByTargetCosines",
+    "lines": [
+     6,
+     7,
+     9,
+     10,
+     11,
+     12
+    ],
+    "matlab": [
+     "X = [1 0; -1 0; 3 4; 0 0];",
+     "targets = [1 0; 0 1; 0 0];",
+     "testCase.verifyEqual(actual,[1 0 NaN;-1 0 NaN;.6 .8 NaN;NaN NaN NaN], ...",
+     "AbsTol=1e-14);",
+     "testCase.verifyEqual(details.UndefinedSamples,[false; false; false; true]);",
+     "testCase.verifyEqual(details.UndefinedTargets,[false; false; true]);"
+    ]
+   },
+   "X": [
+    [
+     1,
+     0
+    ],
+    [
+     -1,
+     0
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     0,
+     0
+    ]
+   ],
+   "targets": [
+    [
+     1,
+     0
+    ],
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     0
+    ]
+   ],
+   "scores": [
+    [
+     1,
+     0,
+     null
+    ],
+    [
+     -1,
+     0,
+     null
+    ],
+    [
+     0.6,
+     0.8,
+     null
+    ],
+    [
+     null,
+     null,
+     null
+    ]
+   ],
+   "tolerance": 1e-14,
+   "undefinedSamples": [
+    false,
+    false,
+    false,
+    true
+   ],
+   "undefinedTargets": [
+    false,
+    false,
+    true
+   ]
+  },
+  {
+   "name": "GSAM: the covariance of the clutter, spectra through the origin",
+   "source": {
+    "file": "tests/SpectralSimilarityTest.m",
+    "test": "gsamUsesClutterCovarianceThroughOrigin",
+    "lines": [
+     16,
+     18,
+     19,
+     20
+    ],
+    "matlab": [
+     "clutter = [4 8; 0 8; 2 9; 2 7];",
+     "[1 1],[1 0],Method=\"gsam\",Clutter=clutter,Regularization=0);",
+     "testCase.verifyEqual(score,1/sqrt(5),AbsTol=1e-14);",
+     "testCase.verifyEqual(details.Center,[0 0]);"
+    ]
+   },
+   "X": [
+    [
+     1,
+     1
+    ]
+   ],
+   "targets": [
+    [
+     1,
+     0
+    ]
+   ],
+   "options": {
+    "method": "gsam",
+    "regularization": 0
+   },
+   "clutter": [
+    [
+     4,
+     8
+    ],
+    [
+     0,
+     8
+    ],
+    [
+     2,
+     9
+    ],
+    [
+     2,
+     7
+    ]
+   ],
+   "scores": [
+    [
+     0.4472135954999579
+    ]
+   ],
+   "tolerance": 1e-14,
+   "center": [
+    0,
+    0
+   ]
+  },
+  {
+   "name": "ACE: both centred on the mean of the clutter, which has no direction itself",
+   "source": {
+    "file": "tests/SpectralSimilarityTest.m",
+    "test": "aceCentersBothSpectraAndReportsMeanAsUndefined",
+    "lines": [
+     24,
+     26,
+     27,
+     28,
+     29,
+     30,
+     31,
+     32
+    ],
+    "matlab": [
+     "clutter = [6 8; 2 8; 4 9; 4 7];",
+     "[5 9; 3 7; 4 8],[5 8; 4 8], ...",
+     "Method=\"ace\",Clutter=clutter,Regularization=0);",
+     "testCase.verifyEqual(scores,[1/sqrt(5) NaN; -1/sqrt(5) NaN; NaN NaN], ...",
+     "AbsTol=1e-13);",
+     "testCase.verifyEqual(details.Center,[4 8],AbsTol=1e-14);",
+     "testCase.verifyEqual(details.UndefinedSamples,[false; false; true]);",
+     "testCase.verifyEqual(details.UndefinedTargets,[false; true]);"
+    ]
+   },
+   "X": [
+    [
+     5,
+     9
+    ],
+    [
+     3,
+     7
+    ],
+    [
+     4,
+     8
+    ]
+   ],
+   "targets": [
+    [
+     5,
+     8
+    ],
+    [
+     4,
+     8
+    ]
+   ],
+   "options": {
+    "method": "ace",
+    "regularization": 0
+   },
+   "clutter": [
+    [
+     6,
+     8
+    ],
+    [
+     2,
+     8
+    ],
+    [
+     4,
+     9
+    ],
+    [
+     4,
+     7
+    ]
+   ],
+   "scores": [
+    [
+     0.4472135954999579,
+     null
+    ],
+    [
+     -0.4472135954999579,
+     null
+    ],
+    [
+     null,
+     null
+    ]
+   ],
+   "tolerance": 1e-13,
+   "center": [
+    4,
+    8
+   ],
+   "undefinedSamples": [
+    false,
+    false,
+    true
+   ],
+   "undefinedTargets": [
+    false,
+    true
+   ]
+  },
+  {
+   "name": "GSAM: the ridge keeps directions the clutter does not show",
+   "source": {
+    "file": "tests/SpectralSimilarityTest.m",
+    "test": "regularizationRetainsUnobservedDirections",
+    "lines": [
+     36,
+     37,
+     38,
+     39,
+     40
+    ],
+    "matlab": [
+     "clutter = [-2 0 0; 2 0 0];",
+     "X = [1 0 0; 0 1 0; -1 -1 0];",
+     "score = patworks.detection.spectralSimilarity(X,[1 1 0], ...",
+     "Method=\"gsam\",Clutter=clutter,Regularization=.25);",
+     "testCase.verifyEqual(score,[sqrt(1/6);sqrt(5/6);-1],AbsTol=1e-14);"
+    ]
+   },
+   "X": [
+    [
+     1,
+     0,
+     0
+    ],
+    [
+     0,
+     1,
+     0
+    ],
+    [
+     -1,
+     -1,
+     0
+    ]
+   ],
+   "targets": [
+    [
+     1,
+     1,
+     0
+    ]
+   ],
+   "options": {
+    "method": "gsam",
+    "regularization": 0.25
+   },
+   "clutter": [
+    [
+     -2,
+     0,
+     0
+    ],
+    [
+     2,
+     0,
+     0
+    ]
+   ],
+   "scores": [
+    [
+     0.408248290463863
+    ],
+    [
+     0.9128709291752769
+    ],
+    [
+     -1
+    ]
+   ],
+   "tolerance": 1e-14
+  },
+  {
+   "name": "ACE on a clutter that does not vary: the centred cosine",
+   "source": {
+    "file": "tests/SpectralSimilarityTest.m",
+    "test": "regularizedConstantClutterGivesOrdinaryCenteredCosine",
+    "lines": [
+     44,
+     45,
+     46
+    ],
+    "matlab": [
+     "score = patworks.detection.spectralSimilarity([4 5],[3 5], ...",
+     "Method=\"ace\",Clutter=repmat([3 4],3,1));",
+     "testCase.verifyEqual(score,1/sqrt(2),AbsTol=1e-14);"
+    ]
+   },
+   "X": [
+    [
+     4,
+     5
+    ]
+   ],
+   "targets": [
+    [
+     3,
+     5
+    ]
+   ],
+   "options": {
+    "method": "ace"
+   },
+   "clutter": [
+    [
+     3,
+     4
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     3,
+     4
+    ]
+   ],
+   "scores": [
+    [
+     0.7071067811865475
+    ]
+   ],
+   "tolerance": 1e-14
+  },
+  {
+   "name": "SAM: the largest and the smallest numbers have a direction",
+   "source": {
+    "file": "tests/SpectralSimilarityTest.m",
+    "test": "largeAndSmallAmplitudesHaveTheSameDirection",
+    "lines": [
+     51,
+     52
+    ],
+    "matlab": [
+     "[realmax -realmax; realmin -realmin],[1 -1]);",
+     "testCase.verifyEqual(score,[1;1],AbsTol=1e-14);"
+    ]
+   },
+   "X": [
+    [
+     1.7976931348623157e+308,
+     -1.7976931348623157e+308
+    ],
+    [
+     2.2250738585072014e-308,
+     -2.2250738585072014e-308
+    ]
+   ],
+   "targets": [
+    [
+     1,
+     -1
+    ]
+   ],
+   "scores": [
+    [
+     1
+    ],
+    [
+     1
+    ]
+   ],
+   "tolerance": 1e-14
+  },
+  {
+   "name": "GSAM without a ridge on a clutter of too few directions",
+   "source": {
+    "file": "tests/SpectralSimilarityTest.m",
+    "test": "singularUnregularizedCovarianceIsRejected",
+    "lines": [
+     56,
+     57,
+     58
+    ],
+    "matlab": [
+     "call = @() patworks.detection.spectralSimilarity([1 1],[1 -1], ...",
+     "Method=\"gsam\",Clutter=[0 0; 2 2],Regularization=0);",
+     "testCase.verifyError(call,'patworks:detection:SingularClutter');"
+    ]
+   },
+   "X": [
+    [
+     1,
+     1
+    ]
+   ],
+   "targets": [
+    [
+     1,
+     -1
+    ]
+   ],
+   "options": {
+    "method": "gsam",
+    "regularization": 0
+   },
+   "clutter": [
+    [
+     0,
+     0
+    ],
+    [
+     2,
+     2
+    ]
+   ],
+   "error": "patworks:detection:SingularClutter"
+  },
+  {
+   "name": "ACE without a clutter",
+   "source": {
+    "file": "tests/SpectralSimilarityTest.m",
+    "test": "weightedComparisonRequiresIndependentClutterInput",
+    "lines": [
+     62,
+     63
+    ],
+    "matlab": [
+     "call = @() patworks.detection.spectralSimilarity([1 2],[2 1],Method=\"ace\");",
+     "testCase.verifyError(call,'patworks:detection:SimilarityClutter');"
+    ]
+   },
+   "X": [
+    [
+     1,
+     2
+    ]
+   ],
+   "targets": [
+    [
+     2,
+     1
+    ]
+   ],
+   "options": {
+    "method": "ace"
+   },
+   "error": "patworks:detection:SimilarityClutter"
+  },
+  {
+   "name": "targets of another width",
+   "source": {
+    "file": "tests/SpectralSimilarityTest.m",
+    "test": "mismatchedSpectralWidthIsRejected",
+    "lines": [
+     67,
+     68
+    ],
+    "matlab": [
+     "call = @() patworks.detection.spectralSimilarity([1 2],[2 1 2]);",
+     "testCase.verifyError(call,'patworks:detection:SimilarityWidth');"
+    ]
+   },
+   "X": [
+    [
+     1,
+     2
+    ]
+   ],
+   "targets": [
+    [
+     2,
+     1,
+     2
+    ]
+   ],
+   "error": "patworks:detection:SimilarityWidth"
+  }
+ ]
+}

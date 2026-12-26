@@ -4800,6 +4800,29 @@ then fits any response exactly. `node tools/check_envelope.mjs`.
 <!-- ---- maps -->
 <!-- ---- multiway -->
 <!-- ---- imaging -->
+### Similarity to target spectra
+
+```js
+// One cosine for every spectrum and every target: 1 the same shape, 0 unrelated, -1 opposite.
+const { scores, ids, targetIds } = await pw.spectralSimilarity(spectra, library);      // "sam"; scores is { X, rows, cols }
+await pw.spectralSimilarity(spectra, library, { method: "ace", clutter: background }); // the target a small part of each; or "gsam"
+```
+
+`detection.spectralSimilarity`, complete: the spectral angle mapper (Kruse et
+al. 1993), the same after whitening with the covariance of background spectra
+(GSAM), and the adaptive cosine estimator (Kraut and Scharf 1999; signed, as in
+PATworks). It holds what PATworks' own tests state, at their tolerances, and
+agrees to 10⁻¹² with the definitions on the dense covariance in NumPy and SciPy
+(limit 10⁻¹⁰): on beer, whose 926 wavelengths take a ridge, and on 72 made-up
+pixels, where GSAM and ACE put six with 6 % of a target above all others and
+SAM does not. Not compared with MATLAB.
+
+As in PATworks, `"sam"` ignores `clutter`, and a spectrum without a direction
+(all zero, or for ACE equal to the mean of the clutter) scores NaN and is
+listed. New here: spectra on another axis than the targets are refused, and a
+clutter that varies by less than 10⁻¹⁶⁰ of its level, 0/0 in PATworks, is taken
+as any other. `node tools/check_imaging.mjs`.
+
 <!-- ---- trees -->
 <!-- ---- regression -->
 <!-- ---- plots -->

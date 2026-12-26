@@ -228,6 +228,7 @@ pub mod predictor_envelope;
 // ---- multiway
 
 // ---- imaging
+pub mod spectral_similarity;
 
 // ---- trees
 
