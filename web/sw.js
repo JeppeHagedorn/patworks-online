@@ -54,7 +54,8 @@ const EARLIER = "patworks-online:copy:";
 // and the export of a model as Python, out of patworks.js (model-export.js).
 // 21: studies.js, families.js and the module of the later families (pkg/patworks_more), with their files, each under the name of its family below.
 // 22: files of the later families, each under the name of its family below, and reports (reports.js).
-const PROTOCOL = 22;
+// 23: several responses (responses.js), the example studies (example-studies.js, mat.js and their data), figures (plots.js, figure.js), and later families.
+const PROTOCOL = 23;
 const COMPLETE = "__complete__";
 const STALL_MS = 4000;
 // Every file the app can load (tools/check_page.mjs checks this against web/),
