@@ -4800,7 +4800,7 @@ then fits any response exactly. `node tools/check_envelope.mjs`.
 <!-- ---- maps -->
 <!-- ---- multiway -->
 
-### Three-way data: PARAFAC
+### Three-way data: PARAFAC and Tucker
 
 ```js
 // 40 samples x 25 emission x 12 excitation channels. The numbers in C order: the last index, excitation, runs fastest.
@@ -4810,28 +4810,30 @@ model.factors;            // one { X, rows, cols, labels } per mode: amounts, em
 model.coreConsistency;    // in %, near 100 while the components belong
 await model.transform(newCube);     // the amounts in new samples
 await model.diagnostics(newCube);   // scores, reconstruction, qResiduals, relativeReconstructionError
+await pw.tucker({ ranks: [4, 3, 2], algorithm: "hooi" }).fit(cube);
 ```
 
 An array of three or more modes is `{ data, shape, labels }`: a flat list, the
 sizes, and for each mode a list of texts or numbers, or null (`labels` may be
 left out). Nested lists do too. `pw.multiwayPCA()` takes the same object and
 leaves the labels aside. All arrays that a model gives (`mean`,
-`featureBasis`, a reconstruction) have this form and the order of
+`featureBasis`, `core`, a reconstruction) have this form and the order of
 modes of the data. New samples need the other modes of the fit, in size and,
 where both have labels, by label (`AXIS_MISMATCH`). A missing value is NaN
 (null is refused) and needs `missingX: "em"`; new samples must be complete.
 `dispose()` frees the model.
 
-`multiway.PARAFAC`, with every option of PATworks: starts from singular vectors
-or random numbers, gaps filled during the fit, the samples in any mode, four
-modes and more. PATworks' PARAFAC has no constraints (nonnegative profiles, say), so there are none here.
+`multiway.PARAFAC` and `multiway.Tucker`, with every option of PATworks: starts
+from singular vectors or random numbers, HOSVD and HOOI, gaps filled during
+the fit, the samples in any mode, four modes and more. PATworks' PARAFAC has no
+constraints (nonnegative profiles, say), so there are none here.
 
-Evidence. What PATworks' own tests state of it holds at their tolerances
-(`tools/extract_multiway_fixtures.py`). A calculation in NumPy and
+Evidence. What PATworks' own tests state of the two holds at their tolerances
+(48 cases; `tools/extract_multiway_fixtures.py`). A calculation in NumPy and
 SciPy, written from the definitions (`tools/make_multiway_reference.py`), finds
 the same: exact recovery of arrays made of profiles; on a noisy landscape the
 least sum of squares of ten random starts, with its profiles, and the same sum
-after every sweep from both starts; with 12 %
+after every sweep from both starts; the subspaces of HOSVD and HOOI; with 12 %
 of the cells missing, the least squares over the observed cells alone. Limits
 and observed differences are in `crates/patworks-core/tests/multiway_models.rs`.
 Tried once by hand on the measured fluorescence landscapes that come with
@@ -4849,8 +4851,8 @@ Differences from PATworks:
   seed (the same generator, but MATLAB's method for normal deviates is not
   known): the end is the same where the search finds the best fit, the number
   of iterations is not.
-- Singular vectors have no sign of their own: the first value of
-  `objectiveHistory` (before any iteration) can differ by it.
+- Singular vectors have no sign of their own: the bases of Tucker, and the first
+  value of PARAFAC's `objectiveHistory` (before any iteration), can differ by it.
 - A fit that used up `maxIterations` says so in `warnings`.
 <!-- ---- imaging -->
 <!-- ---- trees -->

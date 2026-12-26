@@ -21228,6 +21228,9 @@ const arrayModel = (name, op, options) => (given = {}) => {
 const seedRule = (f, name, value) => {
   if (!Number.isInteger(value) || value < 0 || value >= 2 ** 32) throw new PatworksError("INVALID_OPTION", `${name} of ${f} must be a whole number from 0 to 4294967295; got ${shown(value)}.`);
 };
+const ranksRule = (f, name, value) => {
+  if (value !== null && !(Array.isArray(value) && value.every((v) => Number.isInteger(v) && v > 0))) throw new PatworksError("INVALID_OPTION", `${name} of ${f} must be a list with one whole number of at least 1 per dimension of the array, such as [2, 2, 2]; got ${shown(value)}.`);
+};
 /**
  * PARAFAC (patworks.multiway.PARAFAC): an array { data, shape, labels } of
  * samples x emission x excitation, say, as `numComponents` (2) components with
@@ -21235,6 +21238,8 @@ const seedRule = (f, name, value) => {
  * multiway.js for the form of the array and what a fitted model has.
  */
 export const parafac = arrayModel("parafac", "PARAFAC", { numComponents: [2, whole(1)], sampleMode: [1, whole(1)], center: [false, yesNo], initialization: ["svd", choice("svd", "random")], seed: [2300, seedRule], maxIterations: [200, whole(1)], tolerance: [1e-8, number({ positive: true })], missingX: ["error", choice("error", "em")] });
+/** Tucker (patworks.multiway.Tucker): the array as a small core and one basis per mode, `ranks` (needed) of them: await pw.tucker({ ranks: [3, 3, 3] }).fit(array). */
+export const tucker = arrayModel("tucker", "Tucker", { ranks: [null, ranksRule], sampleMode: [1, whole(1)], center: [true, yesNo], algorithm: ["hosvd", choice("hosvd", "hooi")], maxIterations: [100, whole(1)], tolerance: [1e-8, number({ positive: true })], missingX: ["error", choice("error", "em")] });
 
 // ---- imaging
 

@@ -1,4 +1,4 @@
-// Models of arrays with three or more dimensions (pw.parafac()):
+// Models of arrays with three or more dimensions (pw.parafac(), pw.tucker()):
 // the form in which a script gives such data, and what a fitted model can do.
 // patworks.js loads this file with the first fit; the engine (parafac.rs,
 // tucker.rs and tensor.rs, in the module of the later families) has the
@@ -175,5 +175,6 @@ export function functions({ PatworksError, engine, matrixInput, regressorError, 
 
   return {
     parafac: fitOf("parafac", "PARAFAC", (o, t) => engine().MultilinearModel.parafac(t.data, sizesOf(t), o.numComponents, o.sampleMode, o.center, o.initialization === "random", o.seed, o.maxIterations, o.tolerance, o.missingX === "em")),
+    tucker: fitOf("tucker", "Tucker", (o, t) => engine().MultilinearModel.tucker(t.data, sizesOf(t), Float64Array.from(o.ranks ?? []), o.sampleMode, o.center, o.algorithm === "hooi", o.maxIterations, o.tolerance, o.missingX === "em")),
   };
 }

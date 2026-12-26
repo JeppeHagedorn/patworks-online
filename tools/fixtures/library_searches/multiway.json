@@ -2,5 +2,6 @@
  "excitation emission": ["PARAFAC"],
  "core consistency": ["PARAFAC"],
  "eem fluorescence": ["PARAFAC"],
- "three-way": ["PARAFAC", "MultiwayPCA"]
+ "three-way": ["PARAFAC", "Tucker", "MultiwayPCA"],
+ "tucker3": ["Tucker"]
 }

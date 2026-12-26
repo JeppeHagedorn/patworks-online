@@ -14,7 +14,7 @@ What each status means:
 
 A page view reproduces the question a PATworks plot answers, not its options or its look. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser; rows added in wave 10 were not judged (–). No status claims equality with MATLAB, which has not been run.
 
-Summary: 157 ported, 54 partly ported, 0 in progress, 27 planned, 16 waiting for a real need, 21 excluded, 24 page view, 38 page view in part, 43 no page view yet (of 380).
+Summary: 158 ported, 54 partly ported, 0 in progress, 27 planned, 15 waiting for a real need, 21 excluded, 24 page view, 38 page view in part, 43 no page view yet (of 380).
 
 The 380 rows name 405 of the 410 public functions and classes; the other 5 are old names kept for compatibility, noted at the row of the current name.
 
@@ -341,7 +341,7 @@ The 380 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `MultiwayPCA` | ported | medium | easy | `pw.multiwayPCA()`: PATworks' unfolding, centred full-SVD PCA, transform, inverseTransform, diagnostics; arrays in C order |
 | `NPLS` | waiting for a real need | low | moderate | needs three-way data (such as fluorescence EEM) with references; follows several responses (package A8, wave 12) |
 | `PARAFAC` | ported | low | moderate | `pw.parafac()`: every option of PATworks (it has no constraints), NaN by `missingX: "em"`; core consistency is added. Arrays `{ data, shape, labels }` in C order, three modes or more |
-| `Tucker` | waiting for a real need | low | moderate | needs three-way data (such as fluorescence EEM) |
+| `Tucker` | ported | low | moderate | `pw.tucker()`: HOSVD and HOOI with every option of PATworks, NaN by `missingX: "em"`; the same arrays |
 
 ## augmentation
 
@@ -444,7 +444,7 @@ The 380 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `landscape` | no page view yet | – | – | a general colour map of a matrix |
 | `loadings` | no page view yet | – | – | the PCA loadings are only a CSV export; the numbers: `pw.pca` |
 | `loadingsHeatmap` | no page view yet | – | – | the numbers: `pw.pca` |
-| `multiwayLoadings` | no page view yet | – | – | the numbers: `factors` of `pw.parafac`, one matrix per mode with its labels |
+| `multiwayLoadings` | no page view yet | – | – | the numbers: `factors` of `pw.parafac` and `pw.tucker`, one matrix per mode with its labels |
 | `outlierMap` | page view | – | – | `index.html#chart-outliers`: PLS and PCR, with both 95 % limits |
 | `permutation` | page view | – | – | `index.html#chart-perm`: histogram with the observed value; the p-value is in the text, the critical value is not drawn |
 | `pipeline` | no page view yet | – | – | the page describes the chain in words only |

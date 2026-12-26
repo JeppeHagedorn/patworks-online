@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// Three-way data (pw.parafac(); parafac.rs and tensor.rs in the engine's third module, web/multiway.js) through the public
+// Three-way data (pw.parafac(), pw.tucker(); parafac.rs, tucker.rs and
+// tensor.rs in the engine's third module, web/multiway.js) through the public
 // API.
 //
 //   node tools/check_multiway.mjs
@@ -31,7 +32,7 @@ const column = ({ X, rows, cols }, r) => Array.from({ length: rows }, (_, i) => 
 const dot = (a, b) => a.reduce((sum, v, i) => sum + v * b[i], 0);
 
 console.log(`\nPATworks' own tests (${upstream.patworksCommit.slice(0, 7)})\n`);
-for (const { model, name, array, options, expect: e } of upstream.cases.filter(({ model: own }) => own === "parafac")) {
+for (const { model, name, array, options, expect: e } of upstream.cases) {
   const what = `${model}: ${name}`;
   const of = (key) => arrayOf(upstream.arrays[key]);
   const x = of(array);
@@ -131,12 +132,27 @@ for (const c of reference.parafac.paths) {
   const from = c.options.initialization === "random" ? 0 : 1;
   within(`parafac ${said(c.options)}: ${c.history.length - 1} sweeps, one by one`, fitted.objectiveHistory.length === c.history.length ? farthest(fitted.objectiveHistory.slice(from), c.history.slice(from)) : Infinity, 1e-9);
 }
+for (const c of reference.tucker.complete) {
+  for (const algorithm of ["hosvd", "hooi"]) {
+    const fitted = await pw.tucker({ ...c.options, algorithm, ...end }).fit(c.turned ? turned : measured);
+    within(`tucker ${said(c.options)}, ${algorithm}: the sum of squares`, farthest([fitted.objectiveHistory.at(-1)], [c[algorithm].objective]), 1e-10);
+    const off = fitted.factors.map(({ X, rows, cols }, m) => {
+      const own = Array.from({ length: rows * rows }, (_, k) => dot(X.slice(Math.floor(k / rows) * cols, (Math.floor(k / rows) + 1) * cols), X.slice((k % rows) * cols, ((k % rows) + 1) * cols)));
+      return apart(own, c[algorithm].projectors[m].flat());
+    });
+    within(`tucker ${said(c.options)}, ${algorithm}: the three subspaces`, Math.max(...off), 1e-6);
+  }
+}
 const holed = { shape: measured.shape, data: measured.data.slice() };
 for (const k of reference.gaps) holed.data[k] = NaN;
 for (const c of reference.parafac.gaps) {
   const fitted = await pw.parafac({ ...c.options, ...end, missingX: "em" }).fit(holed);
   within(`parafac ${said(c.options)}, ${reference.gaps.length} gaps: the least sum of squares`, farthest([fitted.objectiveHistory.at(-1)], [c.objective]), 1e-9);
   within(`parafac ${said(c.options)}, ${reference.gaps.length} gaps: what is in them`, apart(fitted.imputedValues, c.imputed), 1e-4);
+}
+for (const c of reference.tucker.gaps) {
+  const fitted = await pw.tucker({ ...c.options, missingX: "em" }).fit(holed);
+  within(`tucker ${said(c.options)}, gaps: ${c.history.length - 1} rounds`, farthest(fitted.objectiveHistory, c.history), 1e-10);
 }
 
 console.log("\nThe form of the data, and what a model gives\n");
@@ -167,9 +183,9 @@ const named = { ...measured, labels };
   check("after dispose() the numbers stay, and the methods say so", gone.startsWith("STALE_HANDLE: ") && fitted.factors[0].X.length === 3 * N, gone);
 
   const nested = Array.from({ length: N }, (_, i) => Array.from({ length: J }, (_, j) => measured.data.slice((i * J + j) * K, (i * J + j + 1) * K)));
-  const own = await pw.parafac().fit(nested);
-  const flat = await pw.parafac().fit(named);
-  check("nested lists are the same array", JSON.stringify(own.trainingScores.X) === JSON.stringify(flat.trainingScores.X));
+  const own = await pw.tucker({ ranks: [2, 2, 2] }).fit(nested);
+  const flat = await pw.tucker({ ranks: [2, 2, 2] }).fit(named);
+  check("nested lists are the same array", JSON.stringify([own.core, own.trainingScores.X]) === JSON.stringify([flat.core, flat.trainingScores.X]));
   check("the same object goes into multiwayPCA()", (await pw.multiwayPCA({ numComponents: 2 }).fit(named).then((m) => m.transform(named))) !== undefined);
 }
 {
@@ -188,6 +204,7 @@ await refused("a misspelt option", () => pw.parafac({ components: 2 }), /^INVALI
 await refused("half a component", () => pw.parafac({ numComponents: 1.5 }), /^INVALID_OPTION: numComponents of parafac\(\)/);
 await refused("a start it does not have", () => pw.parafac({ initialization: "nndsvd" }), /^INVALID_OPTION: initialization of parafac\(\)/);
 await refused("a seed below 0", () => pw.parafac({ seed: -1 }), /^INVALID_OPTION: seed of parafac\(\)/);
+await refused("ranks that are one number", () => pw.tucker({ ranks: 2 }), /^INVALID_OPTION: ranks of tucker\(\)/);
 await refused("a mode that is not there", at({ sampleMode: 4 }), /^\w+ patworks:multiway:\w+: /);
 await refused("more components than the array has", at({ numComponents: 1000 }), /^\w+ patworks:multiway:\w+: /);
 await refused("too few numbers for the shape", at({}, { data: [1, 2, 3], shape: [2, 2, 2] }), /^SHAPE_MISMATCH patworks:arguments:Size: .*needs 8 values; it has 3/);
@@ -203,5 +220,6 @@ await refused("labels of mixed kinds", at({}, { ...measured, labels: [null, null
 const small = new pw.Dataset({ name: "small", axis: Float64Array.from({ length: 24 }, (_, j) => j), axisName: "variable", axisUnit: "index", X: Float64Array.from({ length: 10 * 24 }, (_, i) => Math.sin(i * 1.7) + (i % 7)), y: Float64Array.from({ length: 10 }, (_, i) => i), ids: Array.from({ length: 10 }, (_, i) => `r${i}`), roles: Array(10).fill("calibration"), sourceRows: Array.from({ length: 10 }, (_, i) => i) });
 const folded = (d) => ({ data: d.X, shape: [d.rows, 6, 4] });
 await called("parafac()", (d) => pw.parafac({ numComponents: 2 }).fit(folded(d)), { data: small, keeps: true });
+await called("tucker()", (d) => pw.tucker({ ranks: [2, 2, 2], algorithm: "hooi" }).fit(folded(d)), { data: small, keeps: true });
 
 finish();

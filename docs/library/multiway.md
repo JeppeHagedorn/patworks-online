@@ -9,7 +9,7 @@
 - Not when: Peaks move from sample to sample, or scatter runs through the landscape: that is no such pattern, so remove scatter first and set the cells to NaN with missingX "em". Amounts are relative until you calibrate them. More components always fit better, so the fit alone does not say how many. A search can end in a poor place or take thousands of iterations: try some random starts, and read the warning. No option keeps profiles above zero.
 - Also called: candecomp, cp, canonical polyadic, trilinear, three-way, tensor, cube, eem, excitation emission, fluorescence, landscape, second-order advantage, core consistency, corcondia, harshman, bro, unmixing
 - Needs: blocks
-- Compare with: MultiwayPCA, MCR
+- Compare with: Tucker, MultiwayPCA, MCR
 - Evidence: multiway_patworks.json#cases[two components are found as they were made]; multiway_reference.json#parafac.optima
 
 | Option | What it does | Unit | Start with |
@@ -58,4 +58,54 @@ for (const r of [0, 1, 2]) {
   const best = Math.max(...dyes.map((_, d) => correlation(column(scores, r), amounts.map((own) => own[d]))));
   print(`component ${r + 1}: emission highest at ${highest(em, r)} nm, excitation at ${highest(ex, r)} nm, r with the amounts put in ${best.toFixed(2)}`);
 }
+```
+
+## Tucker
+
+- Title: Tucker model
+- Stage: studies
+- Purpose: Squeezes a stack of tables into a small core and one set of profiles per dimension, each with its own number of them.
+- Use it when: Each sample is a table and its dimensions need different numbers of patterns, or a pattern in one dimension goes with several in another: two courses over time that share three spectra, say. It also makes a large cube small while keeping its three dimensions, with fewer numbers than PCA of the unfolded tables, and new samples can be scored and checked against it.
+- Not when: You want the substances themselves: the profiles of Tucker span the same room as theirs but are mixtures of them, at right angles to each other, with no meaning one by one. For that, PARAFAC. Nothing tells you when ranks are too high; the fit only gets better. Batches of unequal length, or variables in different units, need to be brought together first; it only centres.
+- Also called: tucker3, hosvd, hooi, higher-order svd, multilinear, compression, three-way, tensor, cube, batch process, core array, kroonenberg, lathauwer
+- Needs: blocks
+- Compare with: PARAFAC, MultiwayPCA
+- Evidence: multiway_patworks.json#cases[hosvd: a dense core, and new samples of it]; multiway_reference.json#tucker.complete
+
+| Option | What it does | Unit | Start with |
+| --- | --- | --- | --- |
+| ranks | How many profiles each dimension gets, one number per dimension in the order of the array; must be given | profiles | a few each, such as [3, 3, 3] |
+| sampleMode | Which dimension of the array holds the samples, counted from 1 | | 1 |
+| center | Subtract the mean table first | | true |
+| algorithm | "hosvd" takes the main directions of each dimension by itself, in one step; "hooi" goes on from there to the best fit | | "hosvd", then see what "hooi" gains |
+| maxIterations | Most iterations of "hooi", or of filling gaps; when they are used up there is a warning | iterations | 100 |
+| tolerance | They end when the sum of squared residuals changes by less than this part of it | | 1e-8 |
+| missingX | What to do with NaN: "error" refuses it, "em" fits the cells that are there and fills the others from the model | | "error" |
+
+<!-- expect: ranks 3 x 1 x 3: \d+\.\d % left, \d+ numbers instead of \d+ -->
+<!-- expect: ranks 6 x 2 x 3: \d\.\d % left, \d+ numbers instead of \d+ -->
+<!-- expect: PARAFAC with 3 components: \d+\.\d % left -->
+<!-- expect: a new batch as the others: \d\.\d % left; one with a new band: \d+\.\d % -->
+```js
+// Batches over time made up of three spectra that come and go in only two courses, in other proportions each time.
+let state = 1;
+const random = () => (state = (state * 48271) % 2147483647) / 2147483647;
+const [steps, channels] = [30, 40];
+const courses = [(t) => t / steps, (t) => Math.sin((3 * t) / steps)];
+const spectra = [8, 20, 31].map((at) => (j) => Math.exp(-(((j - at) / 6) ** 2)));
+const batch = (extra = 0) => {
+  const parts = courses.map(() => spectra.map(() => random()));
+  const value = (t, j) => courses.reduce((sum, course, a) => sum + spectra.reduce((s, spectrum, b) => s + parts[a][b] * spectrum(j), 0) * course(t), 0.04 * (random() - 0.5));
+  return Array.from({ length: steps }, (_, t) => Array.from({ length: channels }, (_, j) => value(t, j) + extra * Math.exp(-(((j - 14) / 2) ** 2))));
+};
+const cube = Array.from({ length: 25 }, () => batch()); // batches x times x channels, as nested lists
+const left = async (model, tables) => `${(100 * (await model.diagnostics(tables)).relativeReconstructionError).toFixed(1)} % left`;
+for (const ranks of [[3, 1, 3], [3, 2, 3], [6, 2, 3]]) {
+  const model = await pw.tucker({ ranks, algorithm: "hooi", center: false }).fit(cube);
+  const kept = [model.core.data, ...model.factors.map((f) => f.X)].reduce((sum, list) => sum + list.length, 0);
+  print(`ranks ${ranks.join(" x ")}: ${await left(model, cube)}, ${kept} numbers instead of ${25 * steps * channels}`);
+}
+print(`PARAFAC with 3 components: ${await left(await pw.parafac({ numComponents: 3 }).fit(cube), cube)}`);
+const model = await pw.tucker({ ranks: [6, 2, 3], center: false }).fit(cube);
+print(`a new batch as the others: ${await left(model, [batch()])}; one with a new band: ${await left(model, [batch(0.5)])}`);
 ```
