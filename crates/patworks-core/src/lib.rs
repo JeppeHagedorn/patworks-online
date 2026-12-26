@@ -233,6 +233,11 @@ pub mod tsne;
 pub mod umap;
 
 // ---- multiway
+pub mod mlpca;
+pub mod npls;
+pub mod parafac;
+pub mod tensor;
+pub mod tucker;
 
 // ---- imaging
 pub mod spectral_similarity;

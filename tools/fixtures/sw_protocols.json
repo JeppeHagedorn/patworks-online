@@ -1112,6 +1112,7 @@
   "explain.js",
   "projection.js",
   "maps.js",
+  "multiway.js",
   "imaging.js",
   "method-performance.js",
   "reports.js",

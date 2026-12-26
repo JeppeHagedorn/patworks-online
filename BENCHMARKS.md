@@ -312,6 +312,7 @@ had before it (the extras 8 bytes more, of alignment):
 | later families, with the functions for spectral images and the explanations of a model | 257,829 | 100,260 | 46,270 | 5,961 |
 | later families, with these two and the performance of a method | 361,933 | 143,805 | 53,096 | 6,870 |
 | later families, with these three and the rotations and maps | 534,405 | 205,497 | 101,469 | 9,951 |
+| later families, with these four and the models for three-way data | 663,305 | 250,945 | 137,831 | 11,894 |
 
 The functions for spectral images take two formulas for the limit of Q from
 `outliers.rs`, which the other modules use too. Their code came out a little

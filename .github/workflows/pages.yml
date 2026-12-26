@@ -211,6 +211,8 @@ jobs:
       - name: t-SNE, UMAP and trustworthiness against PATworks' tests, independent calculations and other programs' maps
         run: node tools/check_maps.mjs
       # ---- multiway
+      - name: PARAFAC, Tucker, N-PLS and MLPCA against PATworks' tests and an independent calculation in NumPy and SciPy
+        run: node tools/check_multiway.mjs
       # ---- imaging
       - name: Similarity to target spectra, pure pixels, target detection and line-scan anomalies against PATworks' tests, NumPy and SciPy
         run: node tools/check_imaging.mjs

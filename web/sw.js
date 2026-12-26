@@ -111,6 +111,7 @@ const ASSETS = [
   // ---- maps
   "maps.js",
   // ---- multiway
+  "multiway.js",
   // ---- imaging
   "imaging.js",
   // ---- trees

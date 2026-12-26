@@ -7898,12 +7898,18 @@ export const augmentation = Object.freeze({
 
 // ---------------------------------------------------- MultiwayPCA
 
+/** Refuse null, texts and the like in an array (a typed array would hold 0 for null). */
+function allNumbers(data) {
+  if (!data.every((v) => typeof v === "number")) throw w7Fail("patworks:multiway:InvalidTensor", "Supply a finite dense real numeric array (NaN, not null, for a missing value).");
+}
+
 /** { data (Float64Array, C order: the last index fastest), shape } of { data, shape } or nested arrays. */
 function tensorInput(value, name) {
   if (value && typeof value === "object" && !Array.isArray(value) && "shape" in value) {
     const shape = Array.from(value.shape ?? []);
     if (!shape.length || !shape.every((d) => Number.isSafeInteger(d) && d >= 0)) throw w7Fail("patworks:arguments:Size", `${name}: shape must be a list of whole numbers.`);
     const count = shape.reduce((a, b) => a * b, 1);
+    if (Array.isArray(value.data)) allNumbers(value.data);
     const data = Float64Array.from(value.data ?? []);
     if (data.length !== count) throw w7Fail("patworks:arguments:Size", `${name}: an array of shape [${shape.join(", ")}] needs ${count} values; it has ${data.length}.`);
     return { data, shape };
@@ -7921,7 +7927,7 @@ function tensorInput(value, name) {
       for (const item of node) walk(item, depth + 1);
     };
     walk(value, 0);
-    if (!data.every((v) => typeof v === "number")) throw w7Fail("patworks:multiway:InvalidTensor", "Supply a finite dense real numeric array.");
+    allNumbers(data);
     return { data: Float64Array.from(data), shape };
   }
   throw new PatworksError("INVALID_OPTION", `${name} must be { data, shape } (C order) or nested arrays.`);
@@ -21430,6 +21436,56 @@ export async function trustworthiness(...args) {
 }
 
 // ---- multiway
+const multiwayPart = familyPart("The models of three-way data", () => import("./multiway.js"), () => ({ matrixInput, metricDefinition, oneWeightsOption, resolveSplit, rowWeights, scoreResponse, splitDesign, splitFoldIds, tensorInput }));
+/** A model of an array: its options, checked at once, with fit(array), whose file loads with the first one. */
+const arrayModel = (name, op, options) => (given = {}) => {
+  const f = `${name}()`;
+  const list = Object.entries(options);
+  const o = wave7Options(f, given, Object.fromEntries(list.map(([key, [value]]) => [key, value])));
+  for (const [key, [, rule]] of list) o[key] = rule(f, key, o[key]) ?? o[key];
+  const kept = keptOption(o);
+  return Object.freeze({ ...kept, describe: () => ({ op, version: 1, ...kept }), fit: (...args) => viaPart(multiwayPart, name, [kept, ...args], false) });
+};
+const ranksRule = (f, name, value) => {
+  if (value !== null && !(Array.isArray(value) && value.every((v) => Number.isInteger(v) && v > 0))) throw new PatworksError("INVALID_OPTION", `${name} of ${f} must be a list with one whole number of at least 1 per dimension of the array, such as [2, 2, 2]; got ${shown(value)}.`);
+};
+/**
+ * PARAFAC (patworks.multiway.PARAFAC): an array { data, shape, labels } of
+ * samples x emission x excitation, say, as `numComponents` (2) components with
+ * one profile per mode: await pw.parafac({ numComponents: 3 }).fit(array). See
+ * multiway.js for the form of the array and what a fitted model has.
+ */
+export const parafac = arrayModel("parafac", "PARAFAC", { numComponents: [2, whole(1)], sampleMode: [1, whole(1)], center: [false, yesNo], initialization: ["svd", choice("svd", "random")], seed: [2300, seedRule], maxIterations: [200, whole(1)], tolerance: [1e-8, number({ positive: true })], missingX: ["error", choice("error", "em")] });
+/** Tucker (patworks.multiway.Tucker): the array as a small core and one basis per mode, `ranks` (needed) of them: await pw.tucker({ ranks: [3, 3, 3] }).fit(array). */
+export const tucker = arrayModel("tucker", "Tucker", { ranks: [null, ranksRule], sampleMode: [1, whole(1)], center: [true, yesNo], algorithm: ["hosvd", choice("hosvd", "hooi")], maxIterations: [100, whole(1)], tolerance: [1e-8, number({ positive: true })], missingX: ["error", choice("error", "em")] });
+/**
+ * Maximum likelihood PCA (patworks.multiway.MLPCA): principal components of a
+ * matrix or dataset X whose values each have a known standard deviation, given
+ * as a matrix of the same size: await pw.mlpca({ numComponents: 2 }).fit(X,
+ * standardDeviations). Nothing is centred. No pipeline step, as in PATworks:
+ * a pipeline has no place for the standard deviations.
+ */
+export const mlpca = arrayModel("mlpca", "MLPCA", { numComponents: [2, whole(1)], maxIterations: [1000, whole(1)], tolerance: [1e-10, number({ positive: true, below: 1 })] });
+const shapeRule = (f, name, value) => {
+  if (value === null) return;
+  const sizes = ArrayBuffer.isView(value) ? Array.from(value) : value;
+  if (!(Array.isArray(sizes) && sizes.length > 1 && sizes.every((v) => Number.isSafeInteger(v) && v > 0))) throw new PatworksError("INVALID_OPTION", `${name} of ${f} must be a list of two or more whole numbers of at least 1, one per dimension of a sample and the one that runs fastest first, such as [12, 25] for the rows of an array of shape [samples, 25, 12]; got ${shown(value)}.`);
+  return sizes;
+};
+const nplsStep = later(multiwayPart, "npls()", "NPLS", { numComponents: [2, whole(1)], sampleMode: [1, whole(1)], center: [true, yesNo], featureShape: [null, shapeRule], maxIterations: [200, whole(1)], tolerance: [1e-8, number({ positive: true, below: 1 })], seed: [2300, seedRule], maxBytes: [512 * 1024 ** 2, number({ positive: true })] });
+/**
+ * N-PLS (patworks.multiway.NPLS): PLS of one or several responses on an array,
+ * with one weight profile per mode: await pw.npls({ numComponents: 3
+ * }).fit(array, Y), and crossValidate(array, Y, options). In a pipeline() each
+ * spectrum is read as an array of `featureShape`: its sizes, the one that runs
+ * fastest first, so [12, 25] for the rows of an array of shape [n, 25, 12].
+ * `shape` itself has that one last. See multiway.js.
+ */
+export const npls = (options) => {
+  const step = nplsStep(options);
+  const run = (name) => ({ value: (...args) => viaPart(multiwayPart, name, [step, ...args], false) });
+  return Object.freeze(Object.create(Object.prototype, { ...Object.getOwnPropertyDescriptors(step), fit: run("npls"), crossValidate: run("nplsCrossValidate") }));
+};
 
 // ---- imaging
 const imagingPart = familyPart("The functions for spectral images", () => import("./imaging.js"), () => ({ choice, fromInfinity, matrixInput, number, sameAxis, wave7Options, whole }));

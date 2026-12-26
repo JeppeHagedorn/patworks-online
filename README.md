@@ -4765,7 +4765,7 @@ steps, a regressor and a classifier) is registered in a copy of `web/` and
 runs in `fit`, `predict`, `crossValidate`, the searches, recipes and saved
 files, with its models refitted in every fold and freed after it.
 
-The third module is 534 kB of WebAssembly (205 kB gzipped) and 101 kB of bindings (written here by `tools/build.sh`).
+The third module is 663 kB of WebAssembly (251 kB gzipped) and 138 kB of bindings (written here by `tools/build.sh`).
 
 <!-- ---- envelope -->
 ### The predictor envelope
@@ -5109,6 +5109,199 @@ neighbours (chosen after eight settings were tried on these same data), and
 None of the three was compared with MATLAB. `node tools/check_maps.mjs`.
 
 <!-- ---- multiway -->
+
+### Three-way data: PARAFAC, Tucker, N-PLS; and MLPCA
+
+```js
+// 40 samples x 25 emission x 12 excitation channels. The numbers in C order: the last index, excitation, runs fastest.
+const cube = { data, shape: [40, 25, 12], labels: [ids, emission, excitation] };
+const model = await pw.parafac({ numComponents: 3, maxIterations: 2000 }).fit(cube);
+model.factors;            // one { X, rows, cols, labels } per mode: amounts, emission profiles, excitation profiles
+model.coreConsistency;    // in %, near 100 while the components belong
+await model.transform(newCube);     // the amounts in new samples
+await model.diagnostics(newCube);   // scores, reconstruction, qResiduals, relativeReconstructionError
+await pw.tucker({ ranks: [4, 3, 2], algorithm: "hooi" }).fit(cube);
+```
+
+An array of three or more modes is `{ data, shape, labels }`: a flat list, the
+sizes, and for each mode a list of texts or numbers, or null (`labels` may be
+left out). Nested lists do too. `pw.multiwayPCA()` takes the same object and
+leaves the labels aside. All arrays that a model gives (`mean`,
+`featureBasis`, `core`, a reconstruction) have this form and the order of
+modes of the data. New samples need the other modes of the fit, in size and,
+where both have labels, by label (`AXIS_MISMATCH`). A missing value is NaN
+(null is refused) and needs `missingX: "em"`; new samples must be complete.
+`dispose()` frees the model.
+
+Two kinds of gaps cannot be filled, and a warning names them. One is a channel
+without a value in any sample: leave it out. The other, with `center: true`
+(the default of Tucker, not of PARAFAC), is a single cell that no sample has,
+as when scatter is cut out of every landscape at the same place. Its mean is
+unknown, and the fit keeps the mean of all values for it, in PATworks too; so
+`imputedValues`, `mean` and `reconstruct()` are wrong there, and so are the
+scores of new samples that have a value there. With `center: false`, and fewer components than the sizes of the
+modes allow (a Tucker model with all of them can take any shape), the model
+fills it from the other cells.
+
+`multiway.PARAFAC` and `multiway.Tucker`, with every option of PATworks: starts
+from singular vectors or random numbers, HOSVD and HOOI, gaps filled during
+the fit, the samples in any mode, four modes and more. PATworks' PARAFAC has no
+constraints (nonnegative profiles, say), so there are none here.
+
+To compare two fits: in PARAFAC every profile has length one and a positive
+largest entry, the amounts (`trainingScores`, the matrix of the samples in
+`factors`) have the size, and the components stand by the length of their
+amounts, the largest first. A profile with both signs can still come out
+mirrored in two modes. `coreConsistency` first gives every component the same
+size in all modes, as the N-way toolbox does (`corcond.m`), so it does not
+depend on which mode the samples are.
+
+Evidence. What PATworks' own tests state of the two holds at their tolerances
+(48 cases; `tools/extract_multiway_fixtures.py`). A calculation in NumPy and
+SciPy, written from the definitions (`tools/make_multiway_reference.py`), finds
+the same: exact recovery of arrays made of profiles; on a noisy landscape the
+least sum of squares of ten random starts, with its profiles, and the same sum
+after every sweep from both starts; the same core consistency, also where it
+differs by how the sizes are shared; the subspaces of HOSVD and HOOI; with 12 %
+of the cells missing, the least squares over the observed cells alone. Limits
+and observed differences are in
+`crates/patworks-core/tests/multiway_models.rs`. Tried once by hand on the
+measured fluorescence landscapes that come with PATworks (Dorrit; not copied
+here), with the scatter cut out as NaN: four components follow the four
+analytes (r 0.97 to 1.00), core consistency is above 99 %, and with a fifth far
+below zero. With the scatter left in, only two do. Not compared with MATLAB.
+`node tools/check_multiway.mjs`.
+
+N-PLS predicts reference values from such an array:
+
+```js
+const Y = { data: references, shape: [40, 2], labels: [ids, ["protein", "fat"]] };  // or a list, for one response
+const npls = pw.npls({ numComponents: 3 });
+const cv = await npls.crossValidate(cube, Y, { method: "venetian", folds: 5 });  // predictions, perResponse, score, foldScores
+const calibration = await npls.fit(cube, Y);
+await calibration.predict(newCube);            // { data, shape: [samples, 2], labels }
+await calibration.diagnostics(newCube, newY);  // scores, predictions, residuals, reconstruction, qResiduals, perResponse
+await pw.pipeline(pw.npls({ featureShape: [12, 25] })).fit(dataset);  // samples in the rows of a dataset
+```
+
+`multiway.NPLS` (Bro 1996; de Jong 1998), with every option of PATworks: one or
+several responses, three modes or more, the samples in any mode. `factors` has
+the scores and one matrix of weights per other mode, `core` the least-squares
+core of these. Samples whose array is not complete, or without a reference
+value, are refused: PATworks does so too. Fill the gaps, and only them:
+
+```js
+const filler = await pw.parafac({ numComponents: 3, missingX: "em", maxIterations: 2000 }).fit(cube);
+filler.missingIndices.forEach((at, k) => { cube.data[at] = filler.imputedValues[k]; });
+```
+
+(Samples given as rows, for `featureShape` below, go to `parafac()` as the same
+`data` with `shape: [samples, emission, excitation]`.)
+
+Its `reconstruct()` is the model at every place, so it would replace the
+measured values too, and with them whatever PARAFAC did not describe. Values
+filled before a cross-validation know the samples that it leaves out: its error
+can come out too low. The names of the responses, where both have some, must
+be those of the fit in `diagnostics()` and `score()` (`AXIS_MISMATCH`).
+
+With `featureShape` a sample is one row, and `pw.npls()` is a model for every
+route that takes one (`pipeline`, `crossValidate`, `gridSearch`,
+`permutationTest` and so on) with the one response of a dataset. The first size
+of `featureShape` is the one that runs fastest, as in PATworks: rows made by
+flattening emission x excitation, the excitation fastest, have
+`[excitation, emission]`. Rows with names of their columns in `labels` need the
+same names in new rows (`AXIS_MISMATCH`), as the spectra of a dataset need its
+axis.
+
+`crossValidate(array, Y, ...)` of the model itself is for arrays and several
+responses. It takes the split options, `foldIds` or `splits` (any design of
+`pw.makeSplits()`: groups, repeats, a hold-out), `scoring`, `aggregation` and
+`weights`. A metric is the mean over the responses, as in PATworks; where their
+units differ, read `perResponse`.
+
+What PATworks' tests state of it holds at their tolerances (23 cases). The
+independent calculation (`tools/make_npls_reference.py`) searches for the
+weights directly, over all profiles at once, solves the core as one regression
+on the written-out product, and refits every fold; with a mode of size one it
+is PLS of several responses by NIPALS, and with one response the predictions
+of `pw.pls()`. Limits and observed differences are in
+`crates/patworks-core/tests/npls_models.rs`. Not compared with MATLAB.
+
+Maximum likelihood PCA (`multiway.MLPCA`; Wentzell and others 1997) is for a
+matrix, or a dataset, whose values each have a known standard deviation:
+
+```js
+const mlpca = await pw.mlpca({ numComponents: 2 }).fit(X, standardDeviations);  // both { X, rows, cols } or rows; X also a dataset
+mlpca.loadings;  mlpca.trainingScores;  mlpca.objective;  // the weighted sum of squared residuals
+await mlpca.transform(newX, newStandardDeviations);       // each value counts by its own
+await mlpca.diagnostics(newX, newStandardDeviations);     // scores, reconstruction, weightedResiduals
+```
+
+Nothing is centred. Equal standard deviations give the uncentered singular
+value decomposition. It is not a pipeline step, in PATworks neither: a pipeline
+has no place for the standard deviations.
+
+A missing value is refused (NaN, and null as JSON writes it). A number in its
+place with a standard deviation far above the others, and above the values
+themselves, hardly counts, but it is where the search starts. So begin with the
+mean of the variable, fit one component, let the model fill the gaps, and add
+one component at a time:
+
+```js
+let model;                                      // X and standardDeviations: { X, rows, cols }; gaps: the places of the missing values in X.X
+for (let numComponents = 1; numComponents <= 3; numComponents++) {
+  model = await pw.mlpca({ numComponents }).fit(X, standardDeviations);
+  const { X: values } = await model.reconstruct();
+  gaps.forEach((at) => { X.X[at] = values[at]; });
+}
+```
+
+Tried on 1,680 made-up tables with 3 to 10 % of the values missing, most of
+them with some samples 5 to 30 times as strong as the others: none ended more
+than 5 % above the sum of squares of the fit from the right values. With the
+mean alone 112 did, with 0 154, each time about half of them without a warning.
+Where all samples are about equally strong the mean alone is nearly always
+enough.
+
+PATworks' tests of it hold at their tolerances (25 cases). In NumPy and SciPy
+(`tools/make_mlpca_reference.py`) the sum of squares is minimised directly over
+all scores and loadings; where the standard deviations are one number per row
+times one per column the optimum is known in closed form; and the sum after
+every iteration comes from a second program. The three matrices tried end at
+the least sum found, to 1e-8 of it. That is not so for every matrix. PATworks
+starts twice, from the singular vectors of the data and, if that begins lower,
+of the data over their standard deviations, and says that this does not certify
+the best model. Tried once with 16 x 7 values: with standard deviations within
+a factor of ten the best of eight random starts was reached every time (50 of
+50); spread over a factor of 300 it was missed 11 times of 25, and over a
+factor of 3000 18 times of 25. Limits and observed differences are in
+`crates/patworks-core/tests/mlpca_models.rs`. Not compared with MATLAB.
+
+Differences from PATworks:
+
+- Arrays are in C order, MATLAB's are not; places of gaps (`missingIndices`)
+  count from 0 in `data`.
+- `coreConsistency` (Bro and Kiers 2003) is not in PATworks.
+- `initialization: "random"` starts from other draws than MATLAB for the same
+  seed (the same generator, but MATLAB's method for normal deviates is not
+  known): the end is the same where the search finds the best fit, the number
+  of iterations is not.
+- Singular vectors have no sign of their own: the bases of Tucker, and the first
+  value of PARAFAC's `objectiveHistory` (before any iteration), can differ by it.
+- A fit that used up `maxIterations` says so in `warnings`, and so does an
+  N-PLS that ended with fewer components than asked for, with the reason, and
+  a fit with gaps that nothing can fill.
+- The random start of N-PLS, for four modes or more only, is from other draws
+  than MATLAB's; the weights found are the same where both reach the best ones.
+- `npls().crossValidate()` scores by the name of a metric, not by a function
+  of yours, and does not give the fitted models of the folds
+  (`ReturnModels`). Its result has the predictions and the fold of every
+  sample, from which any other score follows. A number of references that does
+  not fit has the identifier `patworks:multiway:Responses` in `diagnostics()`
+  too, where PATworks has one of its regression models.
+- MLPCA has no `NJobs`: its solves run one after the other. Where weighting
+  leaves the loadings without full rank for a row, its scores are the shortest
+  solution by singular values, with `pinv`'s tolerance and not `lsqminnorm`'s.
 <!-- ---- imaging -->
 ### Similarity to target spectra
 
@@ -9058,7 +9251,7 @@ node tools/check_glucose.mjs
 | --- | --- |
 | `crates/patworks-core` | The port. Pure Rust, no dependencies, testable natively. |
 | `crates/patworks-wasm` | `wasm-bindgen` bindings: flat `Float64Array` matrices in, typed arrays out. |
-| `web/` | The page (also `sw.js`, the offline copy, and `manifest.webmanifest` with `icons/`): `patworks.js` (public API), `contract.js` (what each step and model needs, and what each fitting function takes), `csv.js` (CSV reading), `sample-table.js` (information about the samples), `curation-plan.js` (what to leave out by hand), `workbook.js` (Excel workbooks), `scans.js` (repeat scans), `doe-design.js` (plans of experiments and the design space), `validation-studies.js` (challenges and spectral precision), `process-runs.js` (the replay of a run, and scans matched to samples), `studies.js` (surveys, screening and what to assay next), `families.js` (what the families from wave 12 on share), a file for each of them (`envelope.js`, `explain.js`, `imaging.js`, `method-performance.js`, `projection.js`, `maps.js`), `reports.js` (reports as one page) and `model-export.js` (a fitted model as Python source), each loaded on first use, `jcamp.js` and `spc.js` (JCAMP-DX and SPC reading), `fit-core.js` (the fit both the page and the public API use), `analysis.js` (the page's pipeline), `batches.js` (batch labels, whole-batch folds and scores), `batch-card.js` (the split map), `engine-worker.js` (runs it off the page thread), `diagnostics-card.js`, `sample-diagnostics.js` and `diagnostics-worker.js` (the Sample diagnostics card), `plot.js` (canvas charts), `press.js` (what waits while a control is pressed), `app.js` (controls, linked plots, selection, blind mode, code panel, save/open), `page-state.js` (what the parts of the page share), `log-entries.js` (the entries of the two logs), `records.js` (a study's record in the browser's storage), `locked-model.js` (models shown or locked here, and what an opened file may show), `log-views.js` (the log lists and the storage warning), `curation.js` (exclusions), `stages.js` (the page in stages: list, bar and addresses, loaded with the first stage) and `stages.css` (which parts of the page each stage shows), `script-cell.js` and `script-worker.js` (the script cell), `model-checks.js` and `model-checks-worker.js` (the Model checks card), `transfer-card.js` and `transfer-worker.js` (the Calibration transfer card), `recipe-card.js` (a recipe opened in the page, loaded with the first one), `recipe-fit.js` (steps and models the controls cannot show), `recipe-views.js` (what the page shows of such a model), `library.js` with `library.css` (the drawer of the Library, loaded with the first press), `library-list.json` and `library-data.json` (what it shows, built from `docs/library`), `example-setup.js` (an example as a script on the study on screen), `classify.js` (the view of PLS-DA and other classifiers, loaded on first use), `boot.js` (one page or stages, before anything is drawn; start-up diagnostic), `bench.html` with `bench.js`, `bench-worker.js` and `bench-core.js` (benchmarks on the device), `pkg/` (built modules: `patworks_wasm` at start, `patworks_extra` and `patworks_more` on first use), `data/beer.json`, `data/bench-reference.json`. |
+| `web/` | The page (also `sw.js`, the offline copy, and `manifest.webmanifest` with `icons/`): `patworks.js` (public API), `contract.js` (what each step and model needs, and what each fitting function takes), `csv.js` (CSV reading), `sample-table.js` (information about the samples), `curation-plan.js` (what to leave out by hand), `workbook.js` (Excel workbooks), `scans.js` (repeat scans), `doe-design.js` (plans of experiments and the design space), `validation-studies.js` (challenges and spectral precision), `process-runs.js` (the replay of a run, and scans matched to samples), `studies.js` (surveys, screening and what to assay next), `families.js` (what the families from wave 12 on share), a file for each of them (`envelope.js`, `explain.js`, `imaging.js`, `method-performance.js`, `projection.js`, `maps.js`, `multiway.js`), `reports.js` (reports as one page) and `model-export.js` (a fitted model as Python source), each loaded on first use, `jcamp.js` and `spc.js` (JCAMP-DX and SPC reading), `fit-core.js` (the fit both the page and the public API use), `analysis.js` (the page's pipeline), `batches.js` (batch labels, whole-batch folds and scores), `batch-card.js` (the split map), `engine-worker.js` (runs it off the page thread), `diagnostics-card.js`, `sample-diagnostics.js` and `diagnostics-worker.js` (the Sample diagnostics card), `plot.js` (canvas charts), `press.js` (what waits while a control is pressed), `app.js` (controls, linked plots, selection, blind mode, code panel, save/open), `page-state.js` (what the parts of the page share), `log-entries.js` (the entries of the two logs), `records.js` (a study's record in the browser's storage), `locked-model.js` (models shown or locked here, and what an opened file may show), `log-views.js` (the log lists and the storage warning), `curation.js` (exclusions), `stages.js` (the page in stages: list, bar and addresses, loaded with the first stage) and `stages.css` (which parts of the page each stage shows), `script-cell.js` and `script-worker.js` (the script cell), `model-checks.js` and `model-checks-worker.js` (the Model checks card), `transfer-card.js` and `transfer-worker.js` (the Calibration transfer card), `recipe-card.js` (a recipe opened in the page, loaded with the first one), `recipe-fit.js` (steps and models the controls cannot show), `recipe-views.js` (what the page shows of such a model), `library.js` with `library.css` (the drawer of the Library, loaded with the first press), `library-list.json` and `library-data.json` (what it shows, built from `docs/library`), `example-setup.js` (an example as a script on the study on screen), `classify.js` (the view of PLS-DA and other classifiers, loaded on first use), `boot.js` (one page or stages, before anything is drawn; start-up diagnostic), `bench.html` with `bench.js`, `bench-worker.js` and `bench-core.js` (benchmarks on the device), `pkg/` (built modules: `patworks_wasm` at start, `patworks_extra` and `patworks_more` on first use), `data/beer.json`, `data/bench-reference.json`. |
 | `examples/` | Scripts against the public API. |
 | `docs/` | `PORTING.md` (every public PATworks function and where it stands), `INTEGRATION_PLAN.md` (the waves and packages), `SCRIPT_RECIPES.md` (tested examples), `ADDING_A_FAMILY.md` (how a family of methods is added), `library/` (one entry per method, and the two files built from them; `library/README.md` says how to write one). |
 | `tools/` | Build script, data conversion, reference generation, checks and benchmark. |

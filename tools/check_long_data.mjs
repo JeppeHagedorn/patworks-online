@@ -225,6 +225,10 @@ const SHORT = {
   // ---- projection
   // ---- maps
   // ---- multiway
+  "multiway.js": {
+    "own.given": "the arguments of a call", given: "the arguments of a call",
+    "nplsWarnings(steps[steps.length - 1], this.details)": "one or two warnings",
+  },
   // ---- imaging
   "imaging.js": {
     "m.engine": "the matrices, vectors and limits of a target model: seven arrays",

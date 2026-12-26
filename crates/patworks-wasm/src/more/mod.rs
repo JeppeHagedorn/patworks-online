@@ -27,6 +27,7 @@ mod projection;
 // ---- maps: TSNE, UMAP, trustworthiness
 mod maps;
 // ---- multiway: PARAFAC, Tucker, NPLS, MLPCA
+mod multiway;
 // ---- imaging: spectral similarity, target detection, streaming RX, pure pixels
 mod imaging;
 // ---- trees: RandomForest, GradientBoosting

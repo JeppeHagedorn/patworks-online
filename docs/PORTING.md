@@ -14,7 +14,7 @@ What each status means:
 
 A page view reproduces the question a PATworks plot answers, not its options or its look. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser; rows added in wave 10 were not judged (–). No status claims equality with MATLAB, which has not been run.
 
-Summary: 184 ported, 48 partly ported, 0 in progress, 15 planned, 12 waiting for a real need, 21 excluded, 24 page view, 38 page view in part, 43 no page view yet (of 385).
+Summary: 188 ported, 48 partly ported, 0 in progress, 15 planned, 8 waiting for a real need, 21 excluded, 24 page view, 38 page view in part, 43 no page view yet (of 385).
 
 The 385 rows name 405 of the 410 public functions and classes; the other 5 are old names kept for compatibility, noted at the row of the current name.
 
@@ -342,11 +342,11 @@ The 385 rows name 405 of the 410 public functions and classes; the other 5 are o
 
 | Capability | Status | Value | Browser | Note |
 |---|---|---|---|---|
-| `MLPCA` | waiting for a real need | low | moderate | needs a known standard deviation for every value; no random numbers |
+| `MLPCA` | ported | low | moderate | `pw.mlpca()`: `fit(X, standardDeviations)`, transform, inverseTransform, reconstruct, diagnostics; no random numbers. No pipeline step, as in PATworks: a pipeline has no place for the standard deviations. The solves run one after the other (no `NJobs`) |
 | `MultiwayPCA` | ported | medium | easy | `pw.multiwayPCA()`: PATworks' unfolding, centred full-SVD PCA, transform, inverseTransform, diagnostics; arrays in C order |
-| `NPLS` | waiting for a real need | low | moderate | needs three-way data (such as fluorescence EEM) with references; follows several responses (package A8, wave 12) |
-| `PARAFAC` | waiting for a real need | low | moderate | needs three-way data (such as fluorescence EEM) |
-| `Tucker` | waiting for a real need | low | moderate | needs three-way data (such as fluorescence EEM) |
+| `NPLS` | ported | low | moderate | `pw.npls()`: every option of PATworks, one or several responses, three modes or more; `fit(array, Y)` and `crossValidate(array, Y, ...)` on arrays `{ data, shape, labels }`, and with `featureShape` a model of every pipeline route for one response. A gap must be filled first, as in PATworks |
+| `PARAFAC` | ported | low | moderate | `pw.parafac()`: every option of PATworks (it has no constraints), NaN by `missingX: "em"`; core consistency is added. Arrays `{ data, shape, labels }` in C order, three modes or more |
+| `Tucker` | ported | low | moderate | `pw.tucker()`: HOSVD and HOOI with every option of PATworks, NaN by `missingX: "em"`; the same arrays |
 
 ## augmentation
 
@@ -449,7 +449,7 @@ The 385 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `landscape` | no page view yet | – | – | a general colour map of a matrix |
 | `loadings` | no page view yet | – | – | the PCA loadings are only a CSV export; the numbers: `pw.pca` |
 | `loadingsHeatmap` | no page view yet | – | – | the numbers: `pw.pca` |
-| `multiwayLoadings` | no page view yet | – | – | PARAFAC and Tucker wait for a real need |
+| `multiwayLoadings` | no page view yet | – | – | the numbers: `factors` of `pw.parafac`, `pw.tucker` and `pw.npls`, one matrix per mode with its labels |
 | `outlierMap` | page view | – | – | `index.html#chart-outliers`: PLS and PCR, with both 95 % limits |
 | `permutation` | page view | – | – | `index.html#chart-perm`: histogram with the observed value; the p-value is in the text, the critical value is not drawn |
 | `pipeline` | no page view yet | – | – | the page describes the chain in words only |

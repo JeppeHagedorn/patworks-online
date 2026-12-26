@@ -381,6 +381,7 @@ export const MODELS = {
   // ---- projection
   // ---- maps
   // ---- multiway
+  NPLS: laterRegressor,
   // ---- imaging
   // ---- trees
   // ---- regression
