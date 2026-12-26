@@ -140,6 +140,11 @@ const go = async (target, query = "/") => {
   await idle(page);
   return page;
 };
+/** The recipes this browser keeps are gone before the page is opened again. From a file that is no page: the page that has the recipe may be drawn once more before it goes, and keep it again. */
+const loseRecipes = async (page) => {
+  await page.goto(`${origin}/pkg/build.json`);
+  await page.evaluate(() => Object.keys(localStorage).filter((key) => key.endsWith(":recipes:v1")).forEach((key) => localStorage.removeItem(key)));
+};
 const click = async (page, id) => {
   await page.evaluate((name) => document.getElementById(name).click(), id);
   await idle(page);
@@ -1218,7 +1223,7 @@ section("a locked recipe", async () => {
   check("... not one that was changed: the controls, then", [await tab.isVisible("#recipe-steps"), await tab.evaluate(() => globalThis.patworksPage.state().preprocess)], [false, "msc"]);
   await hot.close();
   // The steps are gone from this browser.
-  await page.evaluate(() => Object.keys(localStorage).filter((key) => key.endsWith(":recipes:v1")).forEach((key) => localStorage.removeItem(key)));
+  await loseRecipes(page);
   page = await go(page, "/");
   check("the steps are gone: the page does not show another model's test results, and says how to get it back", [await steps(), (await numbers(page)).rmsep, await log(), says(await box(), /The model locked here cannot be built again: it was made with a recipe steps\.json \(SavGol \+ SNV\), which this browser no longer has: open the recipe file again to get it back\. Test results of the model on screen were not seen here; lock it to see them\./)], [null, null, 1, true]);
   await openRecipe(page, recipe, "again.json");
@@ -1532,7 +1537,7 @@ section("the recipes kept beside the log", async () => {
   await summarise(page);
   await go(page, "/");
   check("the log summarised: the locked recipe opens", [await now(page), await numbers(page)], [["six.json", 6, 6], locked]);
-  await page.evaluate(() => Object.keys(localStorage).filter((key) => key.endsWith(":recipes:v1")).forEach((key) => localStorage.removeItem(key)));
+  await loseRecipes(page);
   await go(page, "/");
   check("... its steps gone: the page says so", [await now(page), (await numbers(page)).rmsep, says(await box(page), /The model locked here cannot be built again: it was made with a recipe, which this browser no longer has: open the recipe file again to get it back\./)], [null, null, true]);
   await context.close();

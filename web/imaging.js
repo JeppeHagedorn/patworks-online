@@ -393,7 +393,7 @@ export function functions({ Dataset, PatworksError, choice, engine, fromInfinity
       const name = "streamingRx()";
       const o = checked(name, options, STREAM);
       o.updateLimit = fromInfinity(o.updateLimit);
-      if (!(typeof o.updateLimit === "number" && o.updateLimit > 0)) throw new PatworksError("INVALID_OPTION", `updateLimit of ${name} must be a number above 0, or Infinity for none; got ${shown(o.updateLimit)}.`);
+      if (!(typeof o.updateLimit === "number" && o.updateLimit > 0)) throw new PatworksError("INVALID_OPTION", `updateLimit of ${name} must be above 0, or Infinity for none; got ${shown(o.updateLimit)}.`);
       if (o.momentum > 1) throw new PatworksError("INVALID_OPTION", `momentum of ${name} must be at most 1; got ${o.momentum}.`);
       if (o.seed > 4294967295) throw new PatworksError("INVALID_OPTION", `seed of ${name} must be below 2^32; got ${o.seed}.`);
       return new StreamingRxDetector(Object.freeze(o));

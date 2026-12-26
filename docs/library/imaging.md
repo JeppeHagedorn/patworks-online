@@ -51,7 +51,7 @@ for (const method of ["sam", "gsam", "ace"]) {
 - Stage: explore
 - Purpose: Picks the most different pixels of a spectral image as its pure materials, and gives the fractions of these in every pixel.
 - Use it when: You have an image, or many spectra of mixtures, and no reference spectra, and each material fills at least one pixel by itself. The pixels chosen come back by number: look at their spectra, and give them to spectralSimilarity or a library to learn what they are. A high residual marks a pixel that these materials do not explain. With reference spectra take spectralSimilarity or CLS instead.
-- Not when: Some material is nowhere pure: a mixture is taken for it, every fraction is off, and nothing warns you. A saturated or broken pixel is chosen among the first; an empty or edge pixel keeps a high residual with any number of materials: mask both. Then the residuals tell the number: a real material lowers the largest or the median clearly, one too many neither. Where the thickness changes, even by 1 or 2 %, one too many lowers the median as well: go by the largest there. Fractions are shares of signal, not of mass. They need signals that add up: absorbance at one thickness, without SNV or other scaling.
+- Not when: Some material is nowhere pure: a mixture is taken for it, every fraction is off, and nothing warns you. A saturated or broken pixel is chosen first; an empty or edge pixel keeps a high residual with any number of materials: mask both. Then a real material lowers the largest or the median clearly, one too many neither. Where thickness changes, even by 1 %, go by the largest only. Fractions are shares of signal, not mass. Signals must add up: absorbance at one thickness, without SNV or other scaling.
 - Also called: spa, endmember, endmember extraction, pure pixel, unmixing, fraction map, abundance, hyperspectral, imaging, fcls, spectral unmixing, nmf, chemical image
 - Needs: nothing
 - Compare with: MCR, spectralSimilarity, CLS, PCA
@@ -118,7 +118,7 @@ await show("no pixel pure", mixed, measured(mixed));
 | mask | One true or false per pixel: false leaves it out of the fit, and it is called "excluded" | | none | false for the edge, empty and saturated pixels |
 | targetNames | A name for each target. Without them: the ids of a dataset of targets, or Target 1, Target 2 and so on | | none | the materials |
 | axis | Position of each variable, for spectra given as rows (a dataset has its own). The model keeps it, and calls only images on the same one | that of axisUnits | none | give it when you keep the model |
-| axisUnits | Unit of axis, given together with it | | "" | "nm" or "cm-1" |
+| axisUnits | Unit of axis, given together with it | | none | "nm" or "cm-1" |
 | clutterComponents | Directions of the background: about one for every material or effect that varies in it. Too many hide the target; with too few the limit of the residual is high, and other materials pass for background | | 1 | 1, then 2 and 3: the target should stay |
 | method | "els-gls": a difference counts for less where the background varies beside its directions. "els": all variables count alike | | "els-gls" | "els-gls" |
 | maxCondition | The most that these weights may differ, as a ratio of variances; 1 is "els" | | 10 | 10 |
@@ -174,7 +174,7 @@ print(`an image without the target, 2 background directions\n  ${count(pixelClas
 | imageSize | [height, width] of the image, whose pixels are given column by column: checked against the number of spectra and kept with the result | pixels | none | the size of your image |
 | mask | One true or false per pixel: false leaves it out, and it is called "excluded" | | none | false for the edge, empty and saturated pixels |
 | axis | Position of each variable, for spectra given as rows (a dataset has its own). It must be the model's, to the last digit and in its order | that of axisUnits | none | as in the fit |
-| axisUnits | Unit of axis, given together with it; only where the axis of the model has none may it be left out. "cm-1", "cm^-1" and "1/cm" are one | | "" | as in the fit |
+| axisUnits | Unit of axis, given together with it; only where the axis of the model has none may it be left out. "cm-1", "cm^-1" and "1/cm" are one | | none | as in the fit |
 
 <!-- expect: half of the pixels hold it -->
 <!-- expect: with the target: 18\d detected, 0 possible, 1\d no-call, 0 clutter -->
@@ -229,7 +229,7 @@ show("another background", await pw.applyTargetDetection(kept, image(50, 3), opt
 | sink | Function (rows, tile) that is called with every strip in turn: rows are its row numbers from 0, tile has imageSize, pixelIndices (the numbers of its pixels in the image) and the results of these. Nothing is returned then. When it returns a promise, the next strip waits for that: a page of your own draws only then before the last strip is done (a dataset is copied once for it). What a script prints shows at once | | none | count or draw what you need of each strip |
 | mask | One true or false per pixel of the whole image: false leaves it out, and it is called "excluded" | | none | false for the edge, empty and saturated pixels |
 | axis | Position of each variable, for spectra given as rows (a dataset has its own). It must be the model's, to the last digit and in its order | that of axisUnits | none | as in the fit |
-| axisUnits | Unit of axis, given together with it; only where the axis of the model has none may it be left out. "cm-1", "cm^-1" and "1/cm" are one | | "" | as in the fit |
+| axisUnits | Unit of axis, given together with it; only where the axis of the model has none may it be left out. "cm-1", "cm^-1" and "1/cm" are one | | none | as in the fit |
 
 <!-- expect: rows 20 to 39: 20 detected, the first in row 36, column 10 -->
 <!-- expect: rows 40 to 59: 5 detected -->

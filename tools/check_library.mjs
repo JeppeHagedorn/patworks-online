@@ -111,6 +111,7 @@ const DIFFERS = {
   "imputedCrossValidate.aggregation": "as for scoring",
   "pairedModelComparison.responseNames": "the names Response 1, Response 2, ... are filled in, which PATworks does later",
   "plsdaPathSearch.seed": "the random folds of the port start from 0, as those of its crossValidate()",
+  "StreamingRX.updateLimit": "none stands for no such limit, as Inf there",
   "partialDependence.feature": "the first variable, counted from 0",
   "accumulatedLocalEffects.feature": "the same",
   ...Object.fromEntries(["screeningPlan", "screenPLS", "screenPLSDA"].flatMap((name) => ["maxPipelines", "numPipelines"].map((option) => [`${name}.${option}`, "filled in, which PATworks does later"]))),
@@ -197,6 +198,7 @@ const NOT_SHOWN = {
   "challengeModel.minCoverage": "a share, of which this check tries only whole numbers, and 1 is all",
   "pairedClassifierComparison.modelNames": "names, which the result gives back and uses nowhere else",
   "pairedModelComparison.modelNames": "as for pairedClassifierComparison",
+  "iterativeTargetDetection.maxIterations": "a limit on the passes, which the example stays below (tools/check_imaging.mjs tries fewer)",
   "unmixSuccessiveProjection.tileSize": "how many pixels are worked on at a time, more than an example has (tools/check_imaging.mjs tries fewer)",
   "propagateSpectralUncertainty.maxBatchRows": "how many spectra are predicted at a time, not what comes out",
   "writeValidationReport.includePlots": "no figure is drawn, as the entry says",
@@ -2849,6 +2851,16 @@ if (only) {
   const mine = now.faults.filter((fault) => fault.includes(`, ${only}: `));
   if (mine.length) console.log(mine.join("\n"));
   const entry = examples.find(({ name }) => name === only);
+  // What the whole check asks of its options and its words.
+  const written = now.entries.find(({ name }) => name === only);
+  if (written) {
+    const given = /\bclasses\b/.test(written.fields.Needs) ? ctx.small.classes : ctx.small.other;
+    const options = written.js ? await valueFaults(only, written.js, written.code ?? CALLS[written.js], JSON.parse(now.data).e[only].o ?? [], given) : { faults: [] };
+    const faults = [...sourceFaults(now, only).faults, ...options.faults, ...(entry ? (await behaviourFaults(entry, quick(entry))).faults : []), ...(entry ? unseenFaults(entry) : []), ...lengthFaults(written), ...commaFaults(written)];
+    for (const fault of faults) console.log(`FAIL ${fault}`);
+    if (!faults.length) console.log(`ok   ${only}: its defaults, choices, limits and words`);
+    failures += faults.length;
+  }
   if (!entry) console.log(`${only}: ${now.entries.some(({ name }) => name === only) ? "no example: the page has a control for it" : "no such entry"}`);
   else {
     for (const fault of wordFaults(entry)) console.log(`FAIL ${fault}`);
@@ -3076,7 +3088,7 @@ const planted = {
   "single samples taken without a word": async () => onBatches("mccvOutlierMap", "drawn one by one: ", "drawn: "),
   "an option that works only with another one": async () => (await behaviourFaults(await entryFrom("limitOfDetection", "alpha (only with multiplier: null)", "alpha"), beer)).faults,
   "the same, repeated in the result under another name": async () => (await behaviourFaults(await entryFrom("design", 'numStarts (only with family: "d-optimal")', "numStarts"), beer)).faults,
-  "the name of a work package": async () => (await build(sources, { ...ctx, rows: ctx.rows.map((row) => (row.title === "PredictionGateway" ? { ...row, note: "see package A10" } : row)) }, { only: [] })).faults,
+  "the name of a work package": async () => (await build(sources, { ...ctx, rows: ctx.rows.map((row) => (row === ctx.rows.find((one) => !one.available) ? { ...row, note: "see package A10" } : row)) }, { only: [] })).faults,
   "components of two models left unsaid": async () => (await studyFaults(await entryFrom("CARSSelector", " with ${three}, at best", ", at best"))).faults,
   "a permutation test silent about its number of components": async () => (await studyFaults(await entryFrom("permutationTest", /print\("Every shuffle keeps.*\n/, ""))).faults,
   "an example that prints something else": async () => (await studyFaults(await entryFrom("ResidualControlChart", "print(`first alarm", "print(`first alert"))).faults,
