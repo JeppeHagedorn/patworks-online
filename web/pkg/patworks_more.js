@@ -95,6 +95,11 @@ function getFloat64ArrayMemory0() {
     return cachedFloat64ArrayMemory0;
 }
 
+function getArrayF64FromWasm0(ptr, len) {
+    ptr = ptr >>> 0;
+    return getFloat64ArrayMemory0().subarray(ptr / 8, ptr / 8 + len);
+}
+
 let WASM_VECTOR_LEN = 0;
 
 function passArrayF64ToWasm0(arg, malloc) {
@@ -102,23 +107,6 @@ function passArrayF64ToWasm0(arg, malloc) {
     getFloat64ArrayMemory0().set(arg, ptr / 8);
     WASM_VECTOR_LEN = arg.length;
     return ptr;
-}
-
-function dropObject(idx) {
-    if (idx < 132) return;
-    heap[idx] = heap_next;
-    heap_next = idx;
-}
-
-function takeObject(idx) {
-    const ret = getObject(idx);
-    dropObject(idx);
-    return ret;
-}
-
-function getArrayF64FromWasm0(ptr, len) {
-    ptr = ptr >>> 0;
-    return getFloat64ArrayMemory0().subarray(ptr / 8, ptr / 8 + len);
 }
 
 const cachedTextEncoder = (typeof TextEncoder !== 'undefined' ? new TextEncoder('utf-8') : { encode: () => { throw Error('TextEncoder not available') } } );
@@ -173,6 +161,18 @@ function passStringToWasm0(arg, malloc, realloc) {
 
     WASM_VECTOR_LEN = offset;
     return ptr;
+}
+
+function dropObject(idx) {
+    if (idx < 132) return;
+    heap[idx] = heap_next;
+    heap_next = idx;
+}
+
+function takeObject(idx) {
+    const ret = getObject(idx);
+    dropObject(idx);
+    return ret;
 }
 
 const ConsistencyModelFinalization = (typeof FinalizationRegistry === 'undefined')
@@ -561,6 +561,118 @@ export class GaussianProcessModel {
             return v2;
         } finally {
             wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+}
+
+const MixturePosteriorsFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_mixtureposteriors_free(ptr >>> 0, 1));
+/**
+ * The posteriors of bayesianCLS(), one for each spectrum.
+ */
+export class MixturePosteriors {
+
+    static __wrap(ptr) {
+        ptr = ptr >>> 0;
+        const obj = Object.create(MixturePosteriors.prototype);
+        obj.__wbg_ptr = ptr;
+        MixturePosteriorsFinalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
+
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        MixturePosteriorsFinalization.unregister(this);
+        return ptr;
+    }
+
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_mixtureposteriors_free(ptr, 0);
+    }
+    /**
+     * The draws of spectrum `i`, where they are kept: draws x components.
+     * @param {number} i
+     * @returns {Float64Array}
+     */
+    draws(i) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.mixtureposteriors_draws(retptr, this.__wbg_ptr, i);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var v1 = getArrayF64FromWasm0(r0, r1).slice();
+            wasm.__wbindgen_export_0(r0, r1 * 8, 8);
+            return v1;
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * `x`: rows x cols spectra; `pure`: one spectrum of `cols` channels for
+     * each component; `prior_alpha`: one number, or one for each component.
+     * @param {Float64Array} x
+     * @param {number} rows
+     * @param {number} cols
+     * @param {Float64Array} pure
+     * @param {number} components
+     * @param {number} pure_cols
+     * @param {string} constraint
+     * @param {number} baseline_order
+     * @param {number} confidence
+     * @param {number} num_draws
+     * @param {number} num_warmup
+     * @param {number} num_chains
+     * @param {Float64Array} prior_alpha
+     * @param {number} prior_precision
+     * @param {boolean} keep_draws
+     * @param {number} seed
+     * @returns {MixturePosteriors}
+     */
+    static sample(x, rows, cols, pure, components, pure_cols, constraint, baseline_order, confidence, num_draws, num_warmup, num_chains, prior_alpha, prior_precision, keep_draws, seed) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passArrayF64ToWasm0(x, wasm.__wbindgen_export_1);
+            const len0 = WASM_VECTOR_LEN;
+            const ptr1 = passArrayF64ToWasm0(pure, wasm.__wbindgen_export_1);
+            const len1 = WASM_VECTOR_LEN;
+            const ptr2 = passStringToWasm0(constraint, wasm.__wbindgen_export_1, wasm.__wbindgen_export_2);
+            const len2 = WASM_VECTOR_LEN;
+            const ptr3 = passArrayF64ToWasm0(prior_alpha, wasm.__wbindgen_export_1);
+            const len3 = WASM_VECTOR_LEN;
+            wasm.mixtureposteriors_sample(retptr, ptr0, len0, rows, cols, ptr1, len1, components, pure_cols, ptr2, len2, baseline_order, confidence, num_draws, num_warmup, num_chains, ptr3, len3, prior_precision, keep_draws, seed);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            return MixturePosteriors.__wrap(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * What is known of spectrum `i` (0-based), but its draws, as JSON.
+     * @param {number} i
+     * @returns {string}
+     */
+    details(i) {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.mixtureposteriors_details(retptr, this.__wbg_ptr, i);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            deferred1_0 = r0;
+            deferred1_1 = r1;
+            return getStringFromWasm0(r0, r1);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+            wasm.__wbindgen_export_0(deferred1_0, deferred1_1, 1);
         }
     }
 }

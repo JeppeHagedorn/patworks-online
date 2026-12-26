@@ -4899,6 +4899,57 @@ in NumPy, the loss of every step and the predictions of both views to 10⁻¹¹
 (limits 10⁻⁹ and 10⁻⁷). Not compared with MATLAB. More variables than the
 spectra have directions are refused with both numbers, as there.
 
+### Amounts of pure spectra, with their limits
+
+```js
+const found = await pw.bayesianCLS(mixtures, pureSpectra, { constraint: "simplex", baselineOrder: 1 });
+found.posteriorMean;                                        // { X, rows, cols }: a row for each spectrum, a column for each pure spectrum
+found.credibleLower; found.credibleUpper;                   // an amount lies between them with probability `confidence` (0.95)
+found.posteriorCorrelation[0];                              // which amounts of the first spectrum trade places
+found.noiseSigmaMean; found.diagnostics; found.warnings;    // noise of a channel; { ess, splitRHat, mcse, acceptanceRate, ... }
+```
+
+`regression.bayesianCLS`: every option but NJobs, every result. It takes a
+spectrum as amounts times pure spectra, over a polynomial if asked, plus normal
+noise that is independent and alike in all channels, and samples the amounts that
+agree with it. "unconstrained" draws from their multivariate t distribution
+directly; "nonnegative" and "simplex" walk by random steps that are taken or
+refused (Metropolis), the step size set in the warm-up. Whether the chains agree
+is in `diagnostics` (R-hat of split chains, effective sample size by Geyer's
+rule, standard error of the mean); chains that have not settled are named in
+`warnings`. The limits hold what the noise leaves open. They know nothing of a
+component that is missing or of a wrong pure spectrum.
+
+Evidence. PATworks' own tests hold at their tolerances, but for one statement:
+that six 95 % intervals hold the truth depends on noise that only MATLAB draws.
+With NumPy's, one amount lies 2.00 SD off in the exact posterior too, so 3 SD
+are asked. In 13 cases the posterior can be had without sampling, as a t
+distribution or by integration on a grid in NumPy: 80,000 draws gave means and
+SDs within 2.4 standard errors, the noise to 0.06 %, with R-hat below 1.001. The
+sampler written again in NumPy from the formulas, on the same random numbers,
+gives the same chains (10⁻¹³; limit 10⁻⁹). Of 400 made-up mixtures, 90 %
+intervals held the true amounts in 87.5 to 90.5 %.
+`node tools/check_regression.mjs`, `cargo test -p patworks-core --test bayesian_cls`.
+
+Not compared with MATLAB, whose draws are others for the same seed: PATworks
+takes normal numbers from substreams of `mrg32k3a`; here every chain has a
+Mersenne Twister of its own, started from the seed and the number of the chain.
+Three things differ on purpose, so that units do not matter: the smallest
+residual that counts, the smallest amount that "nonnegative" starts from and the
+ridge of the start go with the size of the spectra, where PATworks has fixed
+numbers. With amounts in mol/L and molar absorptivities its start of 10⁻⁶ would
+be as large as the amounts. A pure spectrum that is zero, or that the baseline
+takes out whole, is refused unless the sum or `priorPrecision` settles its
+amount.
+
+Kept as PATworks has it: the noise that is expected beforehand is that of the
+starting point, the least-squares amounts moved to the nearest allowed ones.
+With a few channels and pure spectra much alike that point fits badly, and the
+limits come out far too wide (two beers in 3 channels: the noise 15 times too
+large; in 10 channels 1.3 times; in 58 and more not). More components take more
+draws: with the default ones and "simplex" the chains settled for 100 of 100
+made-up spectra of two components, 99 of three, 98 of five and none of ten.
+
 <!-- ---- plots -->
 <!-- ---- -->
 

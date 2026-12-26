@@ -97,7 +97,7 @@ for (const useSlope of flat ? [false] : [false, true]) {
 - Purpose: Finds the amounts in a mixture from the pure spectra of everything in it.
 - Use it when: The signals add up, as in solutions, gases and many blends, and you know the spectrum of everything that absorbs. Then it needs no reference values. Amounts come out as multiples of the pure spectra. "iot" gives fractions that sum to one; with pure spectra of one path length they are shares of that path, so close to % by volume, not by weight, and nothing warns. For weight multiply each by its density and divide by the sum. In a pipeline it gives one component; fitCLS gives all.
 - Not when: Something is missing from pureSpectra: a substance, a baseline, a band that moves with temperature. Its signal is then shared out among the components, and "iot" still gives fractions that sum to one. Look at Q, which rises, though only with more channels than components. SNV and MSC are wrong here: after them the signals no longer add up. Give a derivative to the pure spectra too. Without pureSpectra it learns one spectrum from the reference values and knows of nothing else that varies; use PLS.
-- Also called: classical least squares, beer lambert, indirect, iot, pure component, mixture, unmixing, k matrix, fractions
+- Also called: classical least squares, beer lambert, indirect, iot, pure component, mixture, unmixing, k matrix, fractions, cls regression model
 - Needs: pure spectra
 - Compare with: PACLS, MCR, SBC, PLS
 - Evidence: mixture_patworks.json#cases[estimateScaleRemovesAPathlengthFactor]; mixture_reference.json#cls[iot_estimateScale]

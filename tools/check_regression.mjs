@@ -18,6 +18,10 @@
 // (paired_barlow.rs), models of two datasets and no steps of a pipeline:
 // PATworks' own tests of them, and NumPy's solution of the same least-squares
 // problems and the same descent, from the same two files.
+//
+// pw.bayesianCLS() (bayesian_cls.rs), a function: PATworks' own tests of it;
+// posteriors that need no sampling and the same sampler written again with
+// NumPy (bayesian_cls_reference.json, tools/make_bayesian_cls_reference.py).
 
 import { readFileSync } from "node:fs";
 import { familyChecks, loadEngine } from "./family_checks.mjs";
@@ -30,6 +34,7 @@ const { check, within, refusal, finish, model } = familyChecks(pw);
 const fixtures = "crates/patworks-core/tests/fixtures/";
 const upstream = json(`${fixtures}regression_patworks.json`);
 const reference = json(`${fixtures}regression_reference.json`);
+const posteriors = json(`${fixtures}bayesian_cls_reference.json`);
 const beer = pw.datasets.fromJSON(json("web/data/beer.json"));
 const [cal, test] = [beer.role("calibration"), beer.role("test")];
 const datasetOf = (X, y = X.map(() => NaN), axis = X[0].map((_, j) => j)) =>
@@ -340,6 +345,97 @@ const norm = (v) => Math.sqrt(v.reduce((sum, b) => sum + b * b, 0));
     fitted.dispose();
     const gone = await refusal(() => fitted.predict(test));
     check("after dispose() it says so", gone.startsWith("STALE_HANDLE"), gone);
+  }
+}
+
+// -------------------------------------------------------------- bayesianCLS
+
+{
+  const cases = upstream.bayesianCLS;
+  const table = ({ X, rows, cols }) => Array.from({ length: rows }, (_, i) => Array.from(X.slice(i * cols, (i + 1) * cols)));
+  const relativeTo = (actual, expected) => actual.reduce((far, v, i) => Math.max(far, Math.abs(v / expected[i] - 1)), 0);
+  const run = async (name) => [await pw.bayesianCLS(cases[name].X, cases[name].S, cases[name].options), cases[name].expect];
+  console.log(`\nbayesianCLS: PATworks' own tests (${upstream.patworksCommit.slice(0, 7)})\n`);
+  {
+    const [free, conjugate] = await run("conjugate");
+    within("without limits: map is the least-squares solution", apart(free.map.X, conjugate.map.flat()), conjugate.mapAbs);
+    within("... the SDs are those of the t distribution (relative)", relativeTo(free.posteriorSD.X, conjugate.posteriorSD.flat()), conjugate.sdRel);
+    within("... and the noise SD that of the residuals (relative)", relativeTo(free.noiseSigmaMean, conjugate.noiseSigmaMean), conjugate.noiseRel);
+    const [shrunk, prior] = await run("shrinkage");
+    within("priorPrecision adds its dimensions: map (relative)", relativeTo(shrunk.map.X, prior.map.flat()), prior.mapRel);
+    within("... and SD (relative)", relativeTo(shrunk.posteriorSD.X, prior.posteriorSD.flat()), prior.sdRel);
+    const [simplex, grid] = await run("simplex");
+    within("simplex with priorPrecision: the mean is that of a grid", Math.abs(simplex.posteriorMean.X[0] - grid.mean), grid.meanAbs);
+    within("... and the SD (relative)", Math.abs(simplex.posteriorSD.X[0] / grid.sd - 1), grid.sdRel);
+    const [positive, truncated] = await run("nonnegative");
+    within("nonnegative: the mean is that of the truncated posterior (relative)", relativeTo(positive.posteriorMean.X, truncated.posteriorMean.flat()), truncated.meanRel);
+    check("... and no limit is below zero", positive.credibleLower.X.every((v) => v >= 0));
+    for (const name of ["drift", "repeats"]) {
+      const [found, expect] = await run(name);
+      const truth = expect.truth.flat();
+      const what = name === "drift" ? "three bands over a slope" : "two bands over a constant";
+      within(`${what}: the means are the amounts mixed`, apart(found.posteriorMean.X, truth), expect.meanAbs);
+      within("... they sum to one", Math.max(...table(found.posteriorMean).map((row) => Math.abs(row.reduce((a, b) => a + b) - 1))), expect.sumAbs);
+      if (name === "drift") {
+        check("... within 3 SD (another draw of the noise than in PATworks' test), the limits between 0 and 1", truth.every((v, i) => Math.abs(found.posteriorMean.X[i] - v) < expect.withinSD * found.posteriorSD.X[i] && found.credibleLower.X[i] >= 0 && found.credibleUpper.X[i] <= 1));
+        check("... and the chains agree", found.diagnostics.splitRHat.X.every((v) => v < expect.splitRHatBelow) && found.diagnostics.ess.X.every((v) => v > expect.essAbove), `R-hat to ${Math.max(...found.diagnostics.splitRHat.X).toFixed(3)}, ${Math.min(...found.diagnostics.ess.X).toFixed(0)} effective draws`);
+      }
+      const [again] = await run(name);
+      check("... the same seed gives the same numbers", apart(found.posteriorMean.X, again.posteriorMean.X) === 0);
+    }
+  }
+
+  console.log("\nbayesianCLS: calculations of our own\n");
+  for (const { X, S, options, spectra } of posteriors.draws) {
+    const found = await pw.bayesianCLS(X, S, { ...options, keepDraws: true });
+    const k = S.length;
+    const named = { posteriorMean: found.posteriorMean, posteriorMedian: found.posteriorMedian, posteriorSD: found.posteriorSD, credibleLower: found.credibleLower, credibleUpper: found.credibleUpper, map: found.map, splitRHat: found.diagnostics.splitRHat, mcse: found.diagnostics.mcse };
+    const far = Object.entries(named).map(([name, m]) => apart(m.X, spectra.flatMap((s) => s[name])));
+    far.push(relativeTo(found.diagnostics.ess.X, spectra.flatMap((s) => s.ess)), apart(found.noiseSigmaMean, spectra.map((s) => s.noiseSigmaMean)));
+    far.push(...spectra.map((s, i) => apart(found.posteriorCorrelation[i].X, s.posteriorCorrelation.flat())), ...spectra.map((s, i) => apart(found.draws[i].X.slice(-k), s.last)));
+    within(`draw for draw as NumPy: ${Object.entries(options).map((pair) => pair.join(" ")).join(", ")}`, Math.max(...far), 1e-9);
+    check("... and it accepts the same proposals", spectra.every((s, i) => s.acceptanceRate === found.diagnostics.acceptanceRate[i]));
+  }
+  for (const c of posteriors.exact.slice(0, 5).concat(posteriors.exact.slice(-2))) {
+    const found = await pw.bayesianCLS([c.x], c.S, { ...c.options, numDraws: 5000 });
+    const errors = found.diagnostics.ess.X.map((n, i) => c.posterior.sd[i] / Math.sqrt(n));
+    within(`the posterior without sampling, ${c.name}: mean and SD in standard errors`, Math.max(...errors.map((e, i) => Math.max(Math.abs(found.posteriorMean.X[i] - c.posterior.mean[i]), Math.abs(found.posteriorSD.X[i] - c.posterior.sd[i])) / e)), 5);
+  }
+
+  console.log("\nbayesianCLS: what is said\n");
+  {
+    const { X, S, truth } = { ...cases.repeats, truth: cases.repeats.expect.truth };
+    const [mixtures, pure] = [datasetOf(X), datasetOf(S)];
+    const found = await pw.bayesianCLS(mixtures, pure, { NumDraws: 100, KeepDraws: true });
+    check("datasets go in, their ids come out, and a matrix for each number", found.ids.join() === mixtures.ids.join() && found.posteriorMean.rows === 4 && found.posteriorMean.cols === 2 && found.posteriorCorrelation.length === 4 && found.draws[3].rows === 400);
+    check("... options says what was used", JSON.stringify(found.options) === JSON.stringify({ constraint: "simplex", baselineOrder: -1, confidence: 0.95, numDraws: 100, numWarmup: 400, numChains: 4, priorAlpha: 1, priorPrecision: 0, keepDraws: true, seed: 2300 }), JSON.stringify(found.options));
+    check("... and it is plain data", structuredClone(found).posteriorMean.X.length === 8);
+    check("one component on the simplex is all of the spectrum", (await pw.bayesianCLS(X, S.slice(0, 1))).posteriorMean.X.every((v) => v === 1));
+    const bare = truth.map((row) => S[0].map((v, j) => row[0] * v + row[1] * S[1][j]));
+    const settled = (await pw.bayesianCLS(X, S)).warnings;
+    check("a clean run has no warnings", settled.length === 0, settled.join(" "));
+    check("mixtures without noise are named", (await pw.bayesianCLS(bare, S)).warnings.some((w) => /all 4 spectra to the last digits/.test(w)));
+    const twice = await pw.bayesianCLS(X, [S[0], S[0], S[1]], { constraint: "unconstrained" });
+    check("pure spectra that depend on each other are named", /depend on each other/.test(twice.warnings[0]), twice.warnings.join(" "));
+    const short = await pw.bayesianCLS(mixtures, pure, { numDraws: 50, numWarmup: 0, numChains: 1 });
+    check("chains that have not settled are named, with the spectra", short.warnings.some((w) => /have not settled for/.test(w)), short.warnings.join(" "));
+    for (const [given, words] of [
+      [{ constraint: "sum" }, /constraint/], [{ baselineOrder: 5 }, /baselineOrder/], [{ confidence: 95 }, /confidence/], [{ numDraws: 49 }, /numDraws/], [{ numWarmup: -1 }, /numWarmup/], [{ numChains: 0 }, /numChains/],
+      [{ priorAlpha: [1, 0] }, /priorAlpha/], [{ priorAlpha: [1, 2, 3] }, /2 components; got 3/], [{ priorPrecision: -1 }, /priorPrecision/], [{ keepDraws: 1 }, /keepDraws/], [{ seed: -1 }, /seed/], [{ draws: 10 }, /"draws"/], [{ numDraws: 1e8 }, /fewer NumDraws/],
+    ]) {
+      const said = await refusal(() => pw.bayesianCLS(X, S, given));
+      check(`${JSON.stringify(given)} is refused by its name`, said.startsWith("INVALID_OPTION") && words.test(said), said);
+    }
+    const wide = await refusal(() => pw.bayesianCLS(X, S.map((row) => row.slice(1))));
+    check("pure spectra of another width are refused", wide.startsWith("AXIS_MISMATCH patworks:regression:FeatureMismatch"), wide);
+    const moved = await refusal(() => pw.bayesianCLS(mixtures, new pw.Dataset({ ...pure, axis: pure.axis.map((v) => v + 1) })));
+    check("... and those on another axis", moved.startsWith("AXIS_MISMATCH"), moved);
+    const few = await refusal(() => pw.bayesianCLS(X.map((row) => row.slice(0, 2)), S.map((row) => row.slice(0, 2))));
+    check("as many components as channels are refused", few.startsWith("SHAPE_MISMATCH patworks:regression:InsufficientChannels"), few);
+    const gap = await refusal(() => pw.bayesianCLS([[...X[0].slice(1), NaN]], S));
+    check("a gap in a spectrum is refused", gap.startsWith("NON_FINITE"), gap);
+    const none = await refusal(() => pw.bayesianCLS(X));
+    check("pure spectra are needed", none.startsWith("INVALID_OPTION") && none.includes("pure spectra"), none);
   }
 }
 

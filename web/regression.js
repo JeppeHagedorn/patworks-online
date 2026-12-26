@@ -1,11 +1,12 @@
-// The regressors made in wave 12: a Gaussian process (pw.gaussianProcess())
-// and two linear models of two views of every sample
-// (pw.consistencyRegressor(), pw.pairedBarlowRegressor()). patworks.js loads
-// this file with the first fit; the engine (gaussian_process.rs,
-// consistency.rs and paired_barlow.rs, in the module of the later families)
-// has the arithmetic. No DOM.
+// The regressors made in wave 12: a Gaussian process (pw.gaussianProcess()),
+// two linear models of two views of every sample (pw.consistencyRegressor(),
+// pw.pairedBarlowRegressor()) and the amounts of pure spectra with intervals
+// (pw.bayesianCLS()). patworks.js loads this file with the first of them; the
+// engine (gaussian_process.rs, consistency.rs, paired_barlow.rs and
+// bayesian_cls.rs, in the module of the later families) has the arithmetic.
+// No DOM.
 
-export function functions({ Dataset, FittedRegressor, FittedStandalone, PatworksError, Predictions, checkDataset, engine, engineCall, onlyOptions, regressorError, regressorFailure, regressorRows, requireFinite, requireFiniteSpectra, sameAxis, scoreResponse, shown }) {
+export function functions({ Dataset, FittedRegressor, FittedStandalone, PatworksError, Predictions, checkDataset, engine, engineCall, finiteNumber, matrixOf, member, mixtureMatrix, onlyOptions, regressorError, regressorFailure, regressorFlag, regressorRows, requireFinite, requireFiniteSpectra, sameAxis, scoreResponse, shown, wave7Options, wholeAtLeast, wholeNumber }) {
   /** "auto" as the engine takes it. */
   const start = (value) => (value === "auto" ? NaN : value);
 
@@ -155,7 +156,72 @@ export function functions({ Dataset, FittedRegressor, FittedStandalone, Patworks
     return op === "ConsistencyRegressor" ? new FittedConsistency(model, first, o) : new FittedPairs(op, model, first, null);
   }
 
+  const BAYESIAN_CLS = { constraint: "simplex", baselineOrder: -1, confidence: 0.95, numDraws: 1000, numWarmup: 400, numChains: 4, priorAlpha: 1, priorPrecision: 0, keepDraws: false, seed: 2300 };
+
+  /** The options of bayesianCLS() checked, defaults filled in. */
+  function bayesianOptions(f, options) {
+    const o = wave7Options(f, options, BAYESIAN_CLS);
+    o.constraint = member(f, "constraint", o.constraint, ["simplex", "nonnegative", "unconstrained"]);
+    if (![-1, 0, 1, 2, 3, 4].includes(o.baselineOrder)) throw new PatworksError("INVALID_OPTION", `baselineOrder of ${f} must be a whole number from -1 (no baseline) to 4; got ${shown(o.baselineOrder)}.`);
+    if (!(typeof o.confidence === "number" && o.confidence > 0 && o.confidence < 1)) throw new PatworksError("INVALID_OPTION", `confidence of ${f} must lie between 0 and 1, 0.95 for 95 %; got ${shown(o.confidence)}.`);
+    for (const [name, least] of [["numDraws", 50], ["numWarmup", 0], ["numChains", 1]]) wholeAtLeast(f, name, o[name], least);
+    const alphas = [o.priorAlpha].flat();
+    if (!alphas.length || !alphas.every((v) => Number.isFinite(v) && v > 0)) throw new PatworksError("INVALID_OPTION", `priorAlpha of ${f} must be a positive number, or a list of one for each component; got ${shown(o.priorAlpha)}.`);
+    finiteNumber(f, "priorPrecision", o.priorPrecision, { nonNegative: true });
+    regressorFlag(f, "keepDraws", o.keepDraws);
+    wholeNumber(o.seed, "seed", 0, 4294967295);
+    return o;
+  }
+
+  /** pw.bayesianCLS(spectra, pureSpectra, options), described in patworks.js. */
+  async function bayesianCLS(spectra, pureSpectra, options = {}) {
+    const f = "bayesianCLS()";
+    const o = bayesianOptions(f, options);
+    const [x, pure] = [mixtureMatrix(spectra, `the spectra of ${f}`), mixtureMatrix(pureSpectra, `the pure spectra of ${f}`)];
+    if (!x || !pure) throw new PatworksError("INVALID_OPTION", `${f} needs spectra and pure spectra, bayesianCLS(spectra, pureSpectra): datasets, { X, rows, cols } or arrays of rows.`);
+    if (spectra instanceof Dataset && pureSpectra instanceof Dataset && !sameAxis(spectra.axis, pureSpectra.axis)) throw new PatworksError("AXIS_MISMATCH", "The spectra and the pure spectra are on different axes: resample one onto the other's axis with pw.interpolateAxis first.");
+    const [n, k] = [x.rows, pure.rows];
+    const ids = spectra instanceof Dataset ? { ids: spectra.ids.slice() } : {};
+    let found;
+    try {
+      found = engine().MixturePosteriors.sample(x.X, n, x.cols, pure.X, k, pure.cols, o.constraint, o.baselineOrder, o.confidence, o.numDraws, o.numWarmup, o.numChains, Float64Array.from([o.priorAlpha].flat()), o.priorPrecision, o.keepDraws, o.seed);
+    } catch (error) {
+      throw regressorError(error, "FIT_FAILED", undefined, { "patworks:regression:FeatureMismatch": "AXIS_MISMATCH", "patworks:regression:InsufficientChannels": "SHAPE_MISMATCH", "patworks:regression:PriorDimension": "INVALID_OPTION", "patworks:regression:TooManyDraws": "INVALID_OPTION" });
+    }
+    try {
+      const each = Array.from({ length: n }, (_, i) => JSON.parse(found.details(i)));
+      const table = (name) => matrixOf(each.flatMap((d) => d[name]), n, k);
+      const list = (name) => Float64Array.from(each, (d) => d[name]);
+      const result = { ...ids, options: Object.freeze(o) };
+      for (const name of ["posteriorMean", "posteriorMedian", "posteriorSD", "credibleLower", "credibleUpper", "map"]) result[name] = table(name);
+      result.posteriorCorrelation = each.map((d) => matrixOf(d.posteriorCorrelation, k, k));
+      result.noiseSigmaMean = list("noiseSigmaMean");
+      // (JSON has no infinity: chains that never moved, each somewhere else.)
+      each.forEach((d) => (d.splitRHat = d.splitRHat.map((v) => v ?? Infinity)));
+      result.diagnostics = { ess: table("ess"), splitRHat: table("splitRHat"), mcse: table("mcse"), acceptanceRate: list("acceptanceRate"), numDrawsPerChain: o.numDraws, numChains: o.numChains };
+      if (o.keepDraws) result.draws = each.map((_, i) => ({ X: found.draws(i), rows: o.numDraws * o.numChains, cols: k }));
+      result.warnings = bayesianWarnings(o, each, ids.ids);
+      return result;
+    } finally {
+      found.free();
+    }
+  }
+
+  /** What the reader of these posteriors must know, the spectra it is about named. */
+  function bayesianWarnings(o, each, ids) {
+    const said = [];
+    const about = (holds, words) => {
+      const rows = each.flatMap((d, i) => (holds(d) ? [ids ? ids[i] : `row ${i + 1}`] : []));
+      if (rows.length) said.push(words(rows.length === each.length ? (rows.length > 1 ? `all ${rows.length} spectra` : "the spectrum") : `${rows.slice(0, 5).join(", ")}${rows.length > 5 ? ` and ${rows.length - 5} more` : ""}`));
+    };
+    if (each[0].dependent) said.push("The pure spectra depend on each other: one is a mixture of the others to rounding. Only some sums of the amounts are known, and the intervals of the single ones run into the thousands. Leave one out, or use constraint: \"simplex\" or \"nonnegative\".");
+    about((d) => d.noResidual, (rows) => `The pure spectra reproduce ${rows} to the last digits, as made-up spectra without noise: the intervals say how the computer rounds, not how good a measurement is.`);
+    about((d) => d.splitRHat.some((v) => v > 1.05) || d.ess.some((v) => v < 100), (rows) => `The chains have not settled for ${rows} (split R-hat above 1.05, or fewer than 100 effective draws): the limits may shift with another seed. Use more numDraws and numWarmup${o.constraint === "unconstrained" ? "" : ", or fewer or less similar pure spectra"}.`);
+    return said;
+  }
+
   return {
+    bayesianCLS,
     fitPaired,
     codes: {
       "patworks:regression:InvalidHyperparameter": "INVALID_OPTION",

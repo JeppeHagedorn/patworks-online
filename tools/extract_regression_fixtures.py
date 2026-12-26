@@ -22,10 +22,21 @@ none here) and saving to a MAT file.
 ConsistencyRegressor and PairedBarlowRegressor (tests/Calibration016Test.m):
 their tests, whole.
 
+bayesianCLS (tests/AuditModelFixesTest.m, whole; what tests/MonteCarloSuiteTest.m
+and tests/CoreRefactorParityTest.m say of it). The posteriors that the tests
+compare with are computed here as they compute them. Noise that the last two
+draw from MATLAB's generators comes from NumPy's. With it one of the six amounts
+of MonteCarloSuiteTest.m lies 2.00 SD off in the exact posterior itself, just
+outside its interval (as in 23 % of such draws at least one does), so what the
+test says of the six intervals is asked of 3 SD here, and the intervals of 400
+mixtures are counted in bayesian_cls.rs.
+
 Writes crates/patworks-core/tests/fixtures/regression_patworks.json, read by
-crates/patworks-core/tests/regression.rs and tools/check_regression.mjs.
+crates/patworks-core/tests/regression.rs and bayesian_cls.rs and
+tools/check_regression.mjs.
 """
 import json
+import math
 import pathlib
 import subprocess
 import sys
@@ -171,6 +182,94 @@ def paired_barlow(root):
     }
 
 
+def bayesian_cls(root):
+    src = Source(root, "AuditModelFixesTest.m")
+    bands = lambda p, places, widths: np.exp(-(((np.linspace(0, 1, p) - np.array(places)[:, None]) / np.array(widths)[:, None]) ** 2))
+    out = {}
+
+    channel = np.arange(1.0, 41)
+    S = bands(40, [0.25, 0.5, 0.75], [0.12, 0.15, 0.1])
+    X = np.array([[0.2, 0.5, 0.3], [0.6, 0.1, 0.3]]) @ S + [0.02 * np.sin(37 * channel**2 * 0.01 + 1), 0.05 * np.cos(11.3 * channel)]
+    C = np.linalg.solve(S @ S.T, S @ X.T).T
+    rss, dof = ((X - C @ S) ** 2).sum(1), 40 - 3 + 2
+    gamma = math.exp(math.lgamma((dof - 1) / 2) - math.lgamma(dof / 2)) / math.sqrt(2)
+    out["conjugate"] = {
+        "source": src.pin("bayesianCLSUnconstrainedPosteriorMatchesTheConjugateForm", "X = [[0.2 0.5 0.3]*S + 0.02*sin(37*channel.^2*0.01 + 1); ...", "NumDraws=4000, NumChains=4, Seed=5, NJobs=1);", "expectedSigma = sqrt(rss*dof/(P - K)) * gamma((dof - 1)/2)/(sqrt(2)*gamma(dof/2));", "testCase.verifyEqual(result.NoiseSigmaMean, expectedSigma, RelTol=0.02);"),
+        "X": X.tolist(), "S": S.tolist(), "options": {"constraint": "unconstrained", "numDraws": 4000, "numChains": 4, "seed": 5},
+        "expect": {"map": C.tolist(), "mapAbs": 1e-8, "posteriorSD": (np.sqrt(rss / 37 * dof / (dof - 2))[:, None] * np.sqrt(np.diag(np.linalg.inv(S @ S.T)))).tolist(), "sdRel": 0.05, "noiseSigmaMean": (np.sqrt(rss * dof / 37) * gamma).tolist(), "noiseRel": 0.02},
+    }
+
+    S = bands(8, [0.5], [0.3])
+    x = 0.4 * S[0] + 0.05 * np.sin(3.1 * np.arange(1.0, 9))
+    g = float(S[0] @ S[0])
+    c = float(S[0] @ x) / (g + 10)
+    rss = float(((x - c * S[0]) ** 2).sum())
+    scale = math.sqrt((2 * rss / 7 + rss + 10 * c**2) / 10 / (g + 10))
+    out["shrinkage"] = {
+        "source": src.pin("bayesianCLSShrinkagePriorAddsItsDimensions", "x = 0.4*S + 0.05*sin(3.1*(1:P));", "PriorPrecision=lambda, NumDraws=20000, NumChains=4, Seed=7, NJobs=1);", "scale = sqrt((2*s0Sq + rssLambda)/dof/(g + lambda));", "testCase.verifyEqual(result.PosteriorSD, scale*sqrt(dof/(dof - 2)), RelTol=0.02);"),
+        "X": [x.tolist()], "S": S.tolist(), "options": {"constraint": "unconstrained", "priorPrecision": 10, "numDraws": 20000, "numChains": 4, "seed": 7},
+        "expect": {"map": [[c]], "mapRel": 1e-6, "posteriorSD": [[scale * math.sqrt(10 / 8)]], "sdRel": 0.02},
+    }
+
+    S = bands(6, [0.3, 0.7], [0.3, 0.3])
+    x = 0.8 * S[0] + 0.2 * S[1] + 0.1 * np.sin(3.1 * np.arange(1.0, 7))
+    G, h = S @ S.T + 20 * np.eye(2), S @ x
+    start = np.linalg.solve(G + 1e-10 * np.trace(G) / 2 * np.eye(2), h)
+    ordered = np.sort(start)[::-1]
+    shifted = np.cumsum(ordered) - 1
+    rho = np.flatnonzero(ordered - shifted / [1, 2] > 0)[-1]
+    start = np.maximum(start - shifted[rho] / (rho + 1), 0)
+    start /= start.sum()
+    s0 = (x @ x - 2 * h @ start + start @ G @ start) / 4
+    c1 = np.linspace(0, 1, 20001)
+    grid = np.array([c1, 1 - c1])
+    density = -0.5 * 8 * np.log(2 * s0 + np.maximum(x @ x - 2 * h @ grid + (grid * (G @ grid)).sum(0), 0))
+    weight = np.exp(density - density.max())
+    mean = (weight * c1).sum() / weight.sum()
+    out["simplex"] = {
+        "source": src.pin("bayesianCLSSimplexKeepsItsPriorExponent", "x = 0.8*S(1, :) + 0.2*S(2, :) + 0.1*sin(3.1*(1:P));", "PriorPrecision=lambda, NumDraws=20000, NumWarmup=1000, NumChains=4, ...", "Seed=13, NJobs=1);", "testCase.verifyEqual(result.PosteriorSD(1), sdC1, RelTol=0.06);"),
+        "X": [x.tolist()], "S": S.tolist(), "options": {"constraint": "simplex", "priorPrecision": 20, "numDraws": 20000, "numWarmup": 1000, "numChains": 4, "seed": 13},
+        "expect": {"mean": mean, "meanAbs": 0.02, "sd": math.sqrt((weight * c1**2).sum() / weight.sum() - mean**2), "sdRel": 0.06},
+    }
+
+    S = bands(30, [0.47, 0.53], [0.15, 0.15])
+    channel = np.arange(1.0, 31)
+    x = 0.05 * np.sin(37 * channel) + 0.03 * np.cos(11 * channel)
+    G, h = S @ S.T, S @ x
+    start = np.maximum(np.linalg.solve(G, h), 1e-6)
+    s0 = ((x - start @ S) ** 2).sum() / 28
+    a, b = np.meshgrid(*[np.linspace(0, 0.4, 1601)] * 2, indexing="ij")
+    rss = x @ x - 2 * (h[0] * a + h[1] * b) + G[0, 0] * a**2 + 2 * G[0, 1] * a * b + G[1, 1] * b**2
+    density = -0.5 * 32 * np.log(2 * s0 + np.maximum(rss, 0))
+    weight = np.exp(density - density.max())
+    out["nonnegative"] = {
+        "source": src.pin("bayesianCLSNonnegativeMatchesTheTruncatedPosterior", "x = 0.05*sin(37*channel) + 0.03*cos(11*channel);", "NumDraws=20000, NumWarmup=1000, NumChains=4, Seed=11, NJobs=1);", "testCase.verifyEqual(result.PosteriorMean, expected, RelTol=0.1);"),
+        "X": [x.tolist()], "S": S.tolist(), "options": {"constraint": "nonnegative", "numDraws": 20000, "numWarmup": 1000, "numChains": 4, "seed": 11},
+        "expect": {"posteriorMean": [[float((weight * v).sum() / weight.sum()) for v in (a, b)]], "meanRel": 0.1},
+    }
+
+    grid = np.linspace(-1, 1, 400)
+    S = np.exp(-(((grid - np.array([-0.4, 0, 0.45])[:, None]) / np.array([0.18, 0.22, 0.16])[:, None]) ** 2))
+    C = np.array([[0.55, 0.3, 0.15], [0.1, 0.25, 0.65]])
+    out["drift"] = {
+        "source": Source(root, "MonteCarloSuiteTest.m").pin("bayesianCLSRecoversSimplexMixtureWithLinearBaselineDrift", "drift = [0.25 + 0.15*grid; -0.10 + 0.20*grid];", "X = trueC * S + drift + 0.008 * randn(stream, 2, p);", "BaselineOrder=1, NumDraws=600, NumWarmup=250, NumChains=3, Seed=42, NJobs=1);", "testCase.verifyEqual(res.PosteriorMean, trueC, AbsTol=0.025);", "testCase.verifyTrue(all(res.Diagnostics.SplitRHat(:) < 1.10));", "testCase.verifyTrue(all(res.Diagnostics.ESS(:) > 50));"),
+        "X": (C @ S + [0.25 + 0.15 * grid, -0.1 + 0.2 * grid] + 0.008 * np.random.RandomState(3101).standard_normal((2, 400))).tolist(), "S": S.tolist(),
+        "options": {"constraint": "simplex", "baselineOrder": 1, "numDraws": 600, "numWarmup": 250, "numChains": 3, "seed": 42},
+        "expect": {"truth": C.tolist(), "sumAbs": 1e-12, "meanAbs": 0.025, "withinSD": 3, "splitRHatBelow": 1.1, "essAbove": 50},
+    }
+
+    place = np.arange(1.0, 49)
+    S = np.array([np.exp(-((place - 14) ** 2) / 25), np.exp(-((place - 34) ** 2) / 25)])
+    C = np.array([[0.3, 0.7], [0.65, 0.35], [0.85, 0.15], [0.15, 0.85]])
+    out["repeats"] = {
+        "source": Source(root, "CoreRefactorParityTest.m").pin("regressionSolversPrecisionAndSpecializedModels", "Ctrue = [0.3, 0.7; 0.65, 0.35; 0.85, 0.15; 0.15, 0.85];", "Constraint=\"simplex\", BaselineOrder=0, NumDraws=80, ...", "NumWarmup=40, NumChains=2, Seed=20261202, NJobs=1);", "bclsA.PosteriorMean, Ctrue, 3e-2);"),
+        "X": (C @ S + 1e-3 * np.random.RandomState(5).standard_normal((4, 48))).tolist(), "S": S.tolist(),
+        "options": {"constraint": "simplex", "baselineOrder": 0, "numDraws": 80, "numWarmup": 40, "numChains": 2, "seed": 20261202},
+        "expect": {"truth": C.tolist(), "sumAbs": 1e-12, "meanAbs": 3e-2},
+    }
+    return out
+
+
 def main() -> None:
     root = pathlib.Path(sys.argv[1])
     commit = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
@@ -181,6 +280,7 @@ def main() -> None:
         "gaussianProcess": gaussian_process(root),
         "consistency": consistency(root),
         "pairedBarlow": paired_barlow(root),
+        "bayesianCLS": bayesian_cls(root),
     }
     target = pathlib.Path(__file__).resolve().parents[1] / "crates/patworks-core/tests/fixtures/regression_patworks.json"
     target.write_text(json.dumps(out, indent=1) + "\n")

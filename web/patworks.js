@@ -21217,7 +21217,7 @@ export const predictorEnvelope = later(envelopePart, "predictorEnvelope()", "Pre
 // ---- trees
 
 // ---- regression
-const regressionPart = familyPart("The later regressors", () => import("./regression.js"), () => ({ FittedStandalone, sameAxis, scoreResponse }));
+const regressionPart = familyPart("The later regressors", () => import("./regression.js"), () => ({ FittedStandalone, finiteNumber, matrixOf, member, mixtureMatrix, regressorFlag, sameAxis, scoreResponse, wave7Options, wholeAtLeast, wholeNumber }));
 /** Where the search of gaussianProcess() begins: "auto" or a positive number (a length scale: or a list of them). */
 const kernelStart = (f, name, value) => {
   if (typeof value === "string" && value.toLowerCase() === "auto") return "auto";
@@ -21294,6 +21294,27 @@ export function pairedBarlowRegressor(options = {}) {
   for (const name of ["dimension", "numBasis", "epochs"]) wholeAtLeast(f, name, o[name], 1);
   for (const name of ["redundancy", "supervisedWeight"]) finiteNumber(f, name, o[name], { nonNegative: true });
   return pairedModel("PairedBarlowRegressor", o);
+}
+/**
+ * How much of each pure spectrum is in every spectrum, with the interval that
+ * holds it at `confidence` (0.95) (patworks.regression.bayesianCLS): the
+ * spectra are taken as amounts times pure spectra plus noise that is alike in
+ * all channels, and the amounts given the spectrum are sampled by Markov
+ * chains. `spectra` and `pureSpectra` (one row for each component): a dataset,
+ * { X, rows, cols } or rows. `constraint`: "simplex" (default), fractions
+ * that sum to one; "nonnegative"; "unconstrained". `baselineOrder` (-1, none):
+ * a polynomial of the channel number, to order 4, may lie under each spectrum.
+ * `numChains` (4) chains of `numDraws` (1000) after `numWarmup` (400) steps,
+ * from `seed` (2300). `priorAlpha` (1): Dirichlet prior of the fractions, one
+ * number or one for each; `priorPrecision` (0): pulls the amounts to zero.
+ * Resolves to { posteriorMean, posteriorMedian, posteriorSD, credibleLower,
+ * credibleUpper, map } as { X, rows, cols }, posteriorCorrelation (a matrix
+ * for each spectrum), noiseSigmaMean, diagnostics { ess, splitRHat, mcse,
+ * acceptanceRate, numDrawsPerChain, numChains }, with keepDraws: true draws
+ * (for each spectrum, chain after chain), and warnings.
+ */
+export function bayesianCLS(...args) {
+  return viaPart(regressionPart, "bayesianCLS", args, false);
 }
 
 // ============================================================ end of later families

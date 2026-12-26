@@ -232,6 +232,7 @@ pub mod predictor_envelope;
 // ---- trees
 
 // ---- regression
+pub mod bayesian_cls;
 pub mod consistency;
 pub mod gaussian_process;
 pub mod paired_barlow;

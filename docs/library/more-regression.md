@@ -7,7 +7,7 @@
 - Purpose: Follows any smooth relation and gives every prediction an error bar of its own.
 - Use it when: The relation is curved, you have some tens to a few hundred samples, and it matters which predictions to trust: the interval is narrow near calibration samples and wide where there are none. Give it a few scores instead of spectra: a scatter correction, pca() with about 4 components, then this model. On whole beer spectra after SNV it predicts left-out samples better from 4 scores than PLS does with up to 10 components.
 - Not when: The relation is straight: on beer from 1100 to 1328 nm PLS is better. You take the intervals on trust: they hold only if the model is right. On whole beer spectra 31 of 40 left-out samples lie in their 95 % interval, where 38 should. Count it on your own samples, as the example does; splitConformal() around this model needs no such assumption. Far from the calibration it predicts the calibration mean. ard: true with many scores fits chance. The time grows with the cube of the number of samples: 200 take a second, 800 half a minute.
-- Also called: gp, gpr, kriging, nonlinear regression, bayesian, kernel, uncertainty, error bar, prediction interval, confidence interval, extrapolation
+- Also called: gp, gpr, kriging, nonlinear regression, bayesian, kernel, uncertainty, error bar, prediction interval, confidence interval, extrapolation, gaussian process model
 - Needs: response
 - Compare with: LSSVM, KernelPLS, PLS, SplitConformalRegressor
 - Evidence: regression_patworks.json#gaussianProcess.density; regression_reference.json#gaussianProcess.fixed; regression_reference.json#gaussianProcess.search
@@ -157,5 +157,55 @@ await judged("first instrument alone", await pw.consistencyRegressor({ consisten
 for (const dimension of [2, 3, 5, 8].filter((d) => d <= Math.min(pairs.cols, pairs.rows - 1))) {
   const model = await pw.pairedBarlowRegressor({ dimension }).fitPaired(pairs, second(pairs), y);
   await judged(`${dimension} variables`, model);
+}
+```
+
+## bayesianCLS
+
+- Title: Amounts of pure spectra, with their limits
+- Stage: studies
+- Purpose: Finds the amounts in a mixture from the pure spectra of everything in it, and the limits between which each of them lies.
+- Use it when: You would use cls() and must also say how sure each amount is. The limits follow from the noise of the spectrum itself and from how alike the pure spectra are; posteriorCorrelation shows which two amounts trade places. No reference values are needed. In mixtures of two beers made up with a little noise, 18 of 19 shares lay between their limits of 95 %, 0.006 apart.
+- Not when: Something is missing from the pure spectra: a substance, a baseline, a band that moves. The limits know nothing of it: with 5 % of something else in the same mixtures 4 of 19 shares lay between theirs, though the noise found was 8 times that added. SNV and MSC are wrong here. Smoothed spectra share noise between channels: limits too narrow. A few channels and pure spectra much alike: far too wide. With many components the chains need more draws; warnings names the spectra.
+- Also called: Bayesian CLS, MCMC, Markov chain Monte Carlo, credible interval, posterior, Metropolis, Dirichlet, unmixing, fractions, uncertainty of amounts
+- Needs: pure spectra
+- Compare with: CLS, PACLS, MCR, propagateSpectralUncertainty
+- Evidence: regression_patworks.json#bayesianCLS.conjugate; bayesian_cls_reference.json#exact[three on the simplex]
+
+| Option | What it does | Unit | Start with |
+| --- | --- | --- | --- |
+| constraint | "simplex": shares that are not negative and sum to one; "nonnegative": amounts of any size above zero; "unconstrained": also below zero | | "simplex" for whole mixtures, else "nonnegative" |
+| baselineOrder | A polynomial of this order may lie under every spectrum and says nothing about the amounts: 0 an offset, 1 a slope too; -1 none | | -1; 1 where the baseline drifts |
+| confidence | How sure it is that an amount lies between its limits | | 0.95 |
+| numDraws | Draws kept from each chain; four times as many make the limits twice as steady | draws | 1000 |
+| numWarmup | Steps before them in which each chain finds its way and its step size | steps | 400 |
+| numChains | Chains, each from its own start; only from several can be told whether they agree | chains | 4 |
+| priorAlpha (only with constraint: "simplex") | What is thought of the shares before the spectrum is seen, one number or one for each: 1 nothing, below 1 that many are absent, above 1 that all are present | | 1 |
+| priorPrecision | Pulls the amounts to zero, or to equal shares, against pure spectra that are much alike | | 0 |
+| keepDraws | Also gives every draw, for limits of a sum or a ratio of amounts | | false |
+| seed | Start of the random numbers; another one shows how steady the limits are | | leave out |
+
+<!-- expect: mixtures of the two: \d+ of 19 shares lie between their limits, \d\.\d{4} apart; noise found \d\.\d x that added -->
+<!-- expect: 5 % of something else in them: \d+ of 19 shares lie between their limits, \d\.\d{4} apart; noise found \d+\.\d x that added -->
+<!-- expect: the chains agree \(split R-hat up to 1\.\d{3}\) -->
+```js
+// Two of your spectra, the first and the one least like it, count as pure materials. The mixtures of them are made up, with a little noise.
+const p = cal.cols;
+const row = (i) => Array.from(cal.X.slice(i * p, (i + 1) * p));
+const far = (i) => row(i).reduce((sum, v, j) => sum + (v - cal.X[j]) ** 2, 0);
+const pureSpectra = [row(0), row(cal.ids.map((_, i) => i).reduce((a, b) => (far(b) > far(a) ? b : a)))];
+const apart = Math.sqrt(pureSpectra[0].reduce((sum, v, j) => sum + (v - pureSpectra[1][j]) ** 2, 0) / p); // how much the two differ in a channel
+const other = pureSpectra[0].map((_, j) => 5 * apart * Math.exp(-(((j - 0.6 * p) / Math.max(1, p / 20)) ** 2))); // a band of something else
+const share = Array.from({ length: 19 }, (_, i) => (i + 1) / 20); // of the second material
+const noise = apart / 20;
+for (const [name, more] of [["mixtures of the two", 0], ["5 % of something else in them", 0.05]]) {
+  const X = Float64Array.from(share.flatMap((b) => other.map((v, j) => (1 - more) * ((1 - b) * pureSpectra[0][j] + b * pureSpectra[1][j]) + more * v)));
+  const about = { name: "mixtures", axis: cal.axis, y: Float64Array.from(share), ids: share.map(String), roles: share.map(() => "calibration"), sourceRows: share.map((_, i) => i) };
+  const rows = await pw.augmentation.addNoise({ scale: noise, seed: 1 }).fitTransform(new pw.Dataset({ ...about, X }));
+  const found = await pw.bayesianCLS(rows, pureSpectra);
+  const [lower, upper] = [found.credibleLower, found.credibleUpper].map(({ X }) => share.map((_, i) => X[2 * i + 1]));
+  const mean = (values) => values.reduce((a, b) => a + b, 0) / values.length;
+  print(`${name}: ${share.filter((b, i) => lower[i] <= b && b <= upper[i]).length} of 19 shares lie between their limits, ${mean(upper.map((v, i) => v - lower[i])).toFixed(4)} apart; noise found ${(mean(found.noiseSigmaMean) / noise).toFixed(1)} x that added`);
+  print(`the chains agree (split R-hat up to ${found.diagnostics.splitRHat.X.reduce((a, b) => Math.max(a, b)).toFixed(3)})`);
 }
 ```

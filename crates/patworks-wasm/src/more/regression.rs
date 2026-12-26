@@ -1,8 +1,9 @@
-//! Bindings for `patworks_core::gaussian_process`, `patworks_core::consistency`
-//! and `patworks_core::paired_barlow`.
+//! Bindings for `patworks_core::gaussian_process`, `patworks_core::consistency`,
+//! `patworks_core::paired_barlow` and `patworks_core::bayesian_cls`.
 
 use super::{num, numbers, object, rows_of, rows_of_x};
 use crate::{js_error, matrix_of, whole, JsError};
+use patworks_core::bayesian_cls::{bayesian_cls, BayesOptions, Constraint, Posterior};
 use patworks_core::consistency::{Consistency, ConsistencyMethod, ConsistencyOptions};
 use patworks_core::gaussian_process::{GaussianProcess, GpKernel, GpOptions, GpSearch};
 use patworks_core::json::Value;
@@ -241,5 +242,82 @@ impl PairedBarlowModel {
             ("labeledCount", num(m.labeled_count as f64)),
             ("pairCount", num(m.pair_count as f64)),
         ])
+    }
+}
+
+/// The posteriors of bayesianCLS(), one for each spectrum.
+#[wasm_bindgen]
+pub struct MixturePosteriors(Vec<Posterior>);
+
+#[wasm_bindgen]
+impl MixturePosteriors {
+    /// `x`: rows x cols spectra; `pure`: one spectrum of `cols` channels for
+    /// each component; `prior_alpha`: one number, or one for each component.
+    #[allow(clippy::too_many_arguments)]
+    pub fn sample(
+        x: &[f64],
+        rows: f64,
+        cols: f64,
+        pure: &[f64],
+        components: f64,
+        pure_cols: f64,
+        constraint: &str,
+        baseline_order: i32,
+        confidence: f64,
+        num_draws: f64,
+        num_warmup: f64,
+        num_chains: f64,
+        prior_alpha: &[f64],
+        prior_precision: f64,
+        keep_draws: bool,
+        seed: u32,
+    ) -> Result<MixturePosteriors, JsError> {
+        let options = BayesOptions {
+            constraint: match constraint {
+                "unconstrained" => Constraint::Unconstrained,
+                "nonnegative" => Constraint::Nonnegative,
+                _ => Constraint::Simplex,
+            },
+            baseline_order,
+            confidence,
+            num_draws: whole("numDraws", num_draws, 50)?,
+            num_warmup: whole("numWarmup", num_warmup, 0)?,
+            num_chains: whole("numChains", num_chains, 1)?,
+            prior_alpha: prior_alpha.to_vec(),
+            prior_precision,
+            keep_draws,
+            seed,
+        };
+        let x = matrix_of(x, rows, cols)?;
+        let pure = matrix_of(pure, components, pure_cols)?;
+        bayesian_cls(&x, &pure, &options)
+            .map(MixturePosteriors)
+            .map_err(js_error)
+    }
+
+    /// What is known of spectrum `i` (0-based), but its draws, as JSON.
+    pub fn details(&self, i: usize) -> String {
+        let p = &self.0[i];
+        object(vec![
+            ("posteriorMean", numbers(&p.mean)),
+            ("posteriorMedian", numbers(&p.median)),
+            ("posteriorSD", numbers(&p.sd)),
+            ("credibleLower", numbers(&p.lower)),
+            ("credibleUpper", numbers(&p.upper)),
+            ("map", numbers(&p.map)),
+            ("posteriorCorrelation", numbers(&p.correlation)),
+            ("noiseSigmaMean", num(p.noise)),
+            ("ess", numbers(&p.convergence.ess)),
+            ("splitRHat", numbers(&p.convergence.split_r_hat)),
+            ("mcse", numbers(&p.convergence.mcse)),
+            ("acceptanceRate", num(p.acceptance)),
+            ("noResidual", Value::Bool(p.no_residual)),
+            ("dependent", Value::Bool(p.dependent)),
+        ])
+    }
+
+    /// The draws of spectrum `i`, where they are kept: draws x components.
+    pub fn draws(&self, i: usize) -> Vec<f64> {
+        self.0[i].draws.clone()
     }
 }
