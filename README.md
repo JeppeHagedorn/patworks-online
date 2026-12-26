@@ -7927,6 +7927,7 @@ node tools/check_raman.mjs
 node tools/check_scalers.mjs
 node tools/check_grid.mjs
 node tools/check_contract.mjs
+node tools/check_one_response.mjs
 node tools/check_first_steps.mjs
 node tools/check_open_recipe.mjs
 node tools/check_predict_path.mjs
@@ -8001,6 +8002,12 @@ node tools/check_glucose.mjs
   recorded in `tools/fixtures/contract_golden.json`, as is what each route says
   when a single fold cannot be fitted or predicted. A change that means to
   alter cells records them with `--write`, which prints each one.
+- `tools/check_one_response.mjs` holds 135 results of datasets with one response
+  as they were before a dataset could have several
+  (`tools/fixtures/one_response_frozen.json`): the dataset and its tables, every
+  model and every step that learns from the references, what a fitted pipeline
+  tells, every route that refits, scores, recipes, exported Python and the words
+  of the refusals, each number by its bits. `--write` only adds results.
   Independently of that record and of the table: a classifier's result does not
   change when the numeric references are shuffled, each count of
   `plsdaPathSearch` scores as the pipeline refitted by hand, a view of
