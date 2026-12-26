@@ -225,6 +225,8 @@ console.log("\nWhat a step says of new rows\n");
   const all = complete.withSamples([{ name: "Temperature", values: temperature.map((t, i) => (i === 1 ? 70 : t)) }], { replace: true });
   const cv = await pw.crossValidate(wide, all, { foldIds: folds });
   check("... and of crossValidate(), with the fold", cv.warnings.some((text) => text.startsWith("Cross-validation fold 2 of 3: ") && text.includes("s2")), cv.warnings.join(" / "));
+  const nested = await pw.nestedValidate((train, inner) => pw.gridSearch(({ components }) => pw.pipeline(byHeat({ extrapolation: "warn" }), pw.pls({ components })), { components: [1, 2] }, train, inner), new pw.Dataset({ ...all, groups: null }), { foldIds: folds, numInnerFolds: 2 });
+  check("... and of nestedValidate(), with the outer fold", outside(nested.warnings) && nested.warnings.some((text) => text.startsWith("Outer fold 2 of 3: ") && text.includes("s2")), nested.warnings.join(" / "));
   const cold = await refusal(async () => (await chain(byHeat()).fit(complete)).predict(hot.withoutSamples()));
   check("new rows without the column are refused by its name", cold.startsWith("MISSING_TEMPERATURE") && cold.includes('"Temperature"'), cold);
   const leaky = await pw.crossValidate(pw.pipeline(pw.loadingSpaceStandardizationStep(), pw.pls({ components: 2 })), itself, { foldIds: folds }).then(({ warnings }) => warnings, (error) => [error.message]);

@@ -112,6 +112,8 @@ export function functions({ Dataset, PatworksError, adaptationCall, adaptationFa
           values[name] = Array.from((numbersOf(data, column) ?? found).values); // (numbers stay numbers when withGroups() has made them the groups)
         } catch (error) {
           if (error.code !== "NO_COLUMN") throw error;
+          // (Of a column that is there twice the function would think that it is not there.)
+          if (error.details.several) throw adaptationFail("patworks:adaptation:MissingMetadata", `${said} asks for the column "${column}" of every row. ${error.details.several}`);
           missing.push(column);
         }
       }

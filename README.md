@@ -5162,8 +5162,14 @@ step before any model, in `fitSteps` and in saved recipes. The column is that of
 the rows at hand: of each fold's training rows, of its held-out rows, of the
 new rows. `temperatureField` names it, and it may hold any measured quantity.
 A temperature outside the designed range is refused with the sample's id, or
-said in the warnings (`extrapolation: "warn"`), which `predict`,
-`crossValidate` and a fitted step's `rowWarnings` pass on.
+said in the warnings (`extrapolation: "warn"`): in those of `predict` of every
+model, also of an ensemble, a conformal model (`predict` and its fit) and a bias
+correction, with the fold in those of `crossValidate`, `nestedValidate`, the
+searches and `permutationTest`, and in a fitted step's `rowWarnings`. What gives
+only a number or a study of its own does not say it: `score`, the explanations
+(`permutationImportance` and the others), `summarizeWorkflow`,
+`limitOfDetection`, `challengeModel`, `assessSpectralPrecision` and
+`propagateSpectralUncertainty`; ask `predict` about the same rows.
 
 What these three steps have in common about columns:
 
@@ -5212,7 +5218,9 @@ one spectrum per row, made from that row. What it gives is checked: as many rows
 finite values (else the samples are named), and as many values as came in, unless
 `preserveFeatures: false` says that they are computed features. A column that the
 data lack is refused for a helper; your own function does without it, as in
-PATworks, and where it then fails, the message says which column was missing.
+PATworks, and where it then fails, the message says which column was missing. A
+short name that fits two columns (`Path` for `Path (mm)` and `Path (cm)`) is
+refused with both names: that column is not missing.
 Your function gets the numbers of a column of numbers, text of any other, and of
 a column of times the milliseconds since 1970, the time as it is written taken as
 UTC. A column that was read as the groups or classes, and never stood in the

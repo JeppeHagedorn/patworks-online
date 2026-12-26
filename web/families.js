@@ -176,6 +176,8 @@ export function functions({ ClassPredictions, Dataset, FittedNativeClassifier, L
       /** What the families' steps learned: [{ step (its place), op, ...details }]. */
       this.laterSteps = parts.filter(({ op }) => op).map(({ at, op, handle }) => ({ step: at, op, ...handle.details }));
       this.laterWarnings = parts.flatMap(({ op, handle }) => (op ? (handle.warnings ?? []) : []));
+      /** Those about the rows of the fit alone, without how filling by iteration went (`imputations`). */
+      this.fitRowWarnings = parts.flatMap(({ op, handle }) => (op && !handle.imputation ? (handle.warnings ?? []) : []));
       /** How the steps that fill gaps by iteration fared: [{ step (its place), ... }] as emStages of patworks.js reads it. */
       this.imputations = parts.filter(({ handle }) => handle.imputation).map(({ at, handle }) => ({ step: at, ...handle.imputation }));
     }

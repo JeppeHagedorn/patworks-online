@@ -208,6 +208,39 @@ console.log("\nLoadingSpaceStandardization: every route takes the temperature of
   check('"error" with { onError: "row" }: the others are predicted', rows.failed.length === 1 && rows.failed[0].id === "n3" && rows.failed[0].code === "OUT_OF_RANGE" && rows.values.filter(Number.isFinite).length === 11, JSON.stringify(rows.failed));
   const cv = await pw.crossValidate(pw.pipeline(lss({ numComponents: 3, xExternal: design, extrapolation: "warn" }), pw.pls({ components: 2 })), changed(calibration, "Temperature", calibrationAt.map((t, i) => (i === 5 ? 18 : t))), { foldIds });
   check("... crossValidate says it of the row in its fold", cv.warnings.some((w) => w.includes("s6") && w.includes("fold 2")), cv.warnings.join(" / "));
+
+  // Every other route that predicts or estimates an error says it too, once for each time the row is predicted.
+  const step = lss({ numComponents: 3, xExternal: design, extrapolation: "warn" });
+  const wide = pw.pipeline(step, pw.pls({ components: 2 }));
+  const odd = (data) => changed(data, "Temperature", calibrationAt.map((t, i) => (i === 5 ? 18 : t)));
+  const about = (warnings, id) => (warnings ?? []).filter((text) => text.includes("outside the designed range") && text.includes(`: ${id};`));
+  const once = (what, warnings, id, start = "") => check(`... ${what}`, about(warnings, id).length === 1 && about(warnings, id)[0].startsWith(start), (warnings ?? []).join(" / "));
+  const members = [wide, pw.pipeline(step, pw.pcr({ components: 3 }))];
+  const mean = await pw.predictionEnsemble(members).fit(calibration);
+  once("predict() of an ensemble, once though both members say it", (await mean.predict(hot)).warnings, "n3");
+  const interval = await pw.splitConformal(wide, { coverage: 0.8 }).fit(calibration);
+  once("of a conformal model", (await interval.predict(hot)).warnings, "n3");
+  once("of a bias correction", (await (await pw.biasCorrected(lenient).fit(calibration)).predict(hot)).warnings, "n3");
+  once("of a bias correction of an ensemble", (await (await pw.biasCorrected(mean).fit(calibration)).predict(hot)).warnings, "n3");
+  const silent = { ensemble: await mean.predict(fresh), conformal: await interval.predict(fresh) };
+  check("... and nothing of rows in the range", Object.values(silent).every((p) => !("warnings" in p)) && !mean.warnings.length, JSON.stringify(Object.keys(silent)));
+  // The rows that such a model was fitted on.
+  for (const [k, name] of ["Member 1: ", "Member 2: "].entries()) check(`the fit of an ensemble says it of its calibration rows, ${name.trim()}`, about((await pw.predictionEnsemble(members).fit(odd(calibration))).warnings, "s6").filter((text) => text.startsWith(name)).length === 1, String(k));
+  const weighted = (await pw.predictionEnsemble(members, { cvWeighting: true }).fit(odd(calibration))).warnings;
+  check("... and of the rows its weights are from", [1, 2].every((k) => about(weighted, "s6").filter((text) => text.startsWith(`Weight of member ${k}: Cross-validation fold `)).length === 1), weighted.join(" / "));
+  const parts = [calibration.take(list(12, (i) => i + 12)), odd(calibration).take(list(12, (i) => i))];
+  once("fitCalibration() of a conformal model, of its calibration rows", (await pw.splitConformal(wide, { coverage: 0.8 }).fitCalibration(...parts)).warnings, "s6", "The calibration rows: ");
+  once("of its training rows", (await pw.splitConformal(wide, { coverage: 0.8 }).fitCalibration(...parts.toReversed())).warnings, "s6", "The proper-training rows: ");
+  once("the fit of a bias correction", (await pw.biasCorrected(lenient).fit(odd(calibration))).warnings, "s6", "The reference rows: ");
+  const place = "Cross-validation fold 2 of 4: ";
+  const graded = odd(labelled);
+  const kinds = pw.pipeline(step, pw.plsda({ components: 2 }));
+  once("crossValidate of plsda(), once for all its numbers of components", (await pw.crossValidate(kinds, graded, { foldIds })).warnings, "s6", place);
+  once("by splits", (await pw.crossValidate(kinds, graded, { splits: list(4, (k) => ({ trainIndices: list(24, (i) => i).filter((i) => i % 4 !== k), testIndices: list(24, (i) => i).filter((i) => i % 4 === k) })) })).warnings, "s6", place);
+  once("of an ensemble", (await pw.crossValidate(pw.predictionEnsemble(members), odd(calibration), { foldIds })).warnings, "s6", place);
+  once("plsdaPathSearch", (await pw.plsdaPathSearch([[step]], [1, 2], graded, { foldIds })).warnings, "s6", `Candidate 0: ${place}`);
+  const nested = await pw.nestedValidate((train, inner) => pw.gridSearch(({ components }) => pw.pipeline(step, pw.pls({ components })), { components: [1, 2] }, train, inner), odd(calibration), { foldIds, numInnerFolds: 2 });
+  once("nestedValidate, of its outer fold", nested.warnings, "s6", "Outer fold 2 of 4: ");
 }
 
 console.log("\nLoadingSpaceStandardization: what is refused, and what is said\n");
@@ -390,6 +423,16 @@ console.log("\nMetadataFunctionTransformer: what is refused, and what is said\n"
   for (const wrong of [{ validate: 1 }, { preserveFeatures: "yes" }]) await refuses(JSON.stringify(wrong), () => own({ func: (x) => x, ...wrong }), "INVALID_OPTION", Object.keys(wrong)[0]);
   const none = calibration.withoutSamples();
   await refuses("a function that fails for want of a column: said, and which", () => fit({ func: correctCell, metadataFields: fields }, none), "FUNCTION_FAILED", "The function correctCell", 'not given "path" and "Cell no."');
+  // A name that fits two columns is not one that the data lack, also where the function has something to put in its place.
+  {
+    const two = fresh.withoutSamples("path").withSamples(["mm", "cm"].map((unit) => ({ name: `path (${unit})`, values: list(fresh.rows, () => 1) })));
+    const lenient = await fit({ func: (x, { path = list(x.rows, () => 1) }) => withX(x, (v, i) => v / path[i]), metadataFields: "path" });
+    const reason = 'The name fits 2 columns here, "path (mm)" and "path (cm)": give the whole name';
+    await refuses("a function that could do without a column, whose name fits two", () => lenient.predict(two), "NO_METADATA patworks:adaptation:MissingMetadata", 'asks for the column "path"', reason);
+    const rest = await refusal(() => fit({ func: correctCell, metadataFields: fields }).then((model) => model.predict(two)));
+    check("... and one that would fail is not told that there is no such column", rest.includes(reason) && !rest.includes("no such column"), rest);
+    check("... one that is lacking it still does without", (await lenient.predict(fresh.withoutSamples("path"))).values.every(Number.isFinite));
+  }
   await refuses("... in the prediction of new rows", async () => (await fit({ func: correctCell, metadataFields: fields })).predict(fresh.withoutSamples("path")), "FUNCTION_FAILED", 'not given "path"');
   await refuses("a gap in a helper's column, by its row", () => fit({ func: "scaleByFactor", metadataFields: { factor: "path" } }, changed(calibration, "path", about(24).path.map((v, i) => (i === 6 ? NaN : v)))), `INVALID_OPTION ${id("InvalidMetadataValue")}`, "s7");
   await refuses("text for a helper", () => fit({ func: "scaleByFactor", metadataFields: { factor: "Cell no." } }), `INVALID_OPTION ${id("InvalidMetadataValue")}`, "holds text");

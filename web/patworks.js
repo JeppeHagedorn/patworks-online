@@ -1008,10 +1008,11 @@ function severalCalled(dataset, name) {
 function noColumn(dataset, name) {
   const columns = [...new Set(["id", "role", ...labelColumns(dataset).map((column) => column.name), ...(dataset.samples?.names ?? [])])];
   const more = columns.length > 20 ? `, and ${columns.length - 20} more` : "";
+  const several = severalCalled(dataset, name);
   return new PatworksError(
     "NO_COLUMN",
-    `There is no column ${shown(name)}.${severalCalled(dataset, name)} The columns are ${columns.slice(0, 20).join(", ")}${more}.${dataset.samples ? "" : " This dataset has no information per sample. Read it with { samples: true } or add it with withSamples(); take(), select() and sortBy() keep it, a new Dataset with other ids does not."}`,
-    { columns, id: "patworks:data:NoColumn" },
+    `There is no column ${shown(name)}.${several} The columns are ${columns.slice(0, 20).join(", ")}${more}.${dataset.samples ? "" : " This dataset has no information per sample. Read it with { samples: true } or add it with withSamples(); take(), select() and sortBy() keep it, a new Dataset with other ids does not."}`,
+    { columns, id: "patworks:data:NoColumn", ...(several ? { several: several.trim() } : {}) },
   );
 }
 
@@ -3155,6 +3156,9 @@ function applySteps(handle, steps, dataset) {
 /** What the steps of the later families say of the rows they were last applied to. */
 const rowWarnings = (handle) => handle?.rowWarnings ?? [];
 
+/** What they said of the rows that `fitted` was fitted on, `of` which part; not how filling by iteration went, which is emWarnings'. */
+const fitWarnings = (fitted, of) => (fitted.preprocessor?.fitRowWarnings ?? []).map((text) => `${of}: ${text}`);
+
 /**
  * Refuse rows with NaN or infinite values, naming them. With `missing`, NaN in
  * the spectra stands for a missing value (PATworks' missingMatrix), which an
@@ -4161,6 +4165,7 @@ function prepareFold(template, trainSet, testSet, labelPath) {
     };
     return {
       steps: { steps, preprocessor: prepared.handle },
+      warnings: rowWarnings(prepared.handle), // (of the held-out rows, the same for every count)
       rows: trainSet.rows,
       cols: prepared.cols,
       fit(count) {
@@ -4219,6 +4224,7 @@ async function refitFolds(template, dataset, design, onFold, onError = rethrow, 
     }
     try {
       em?.add(fold.steps, k, before);
+      em?.predicted(fold.warnings, k);
       for (const count of labelPath ? labelPath.counts(k) : [undefined]) {
         let fitted = null;
         let predictions;
@@ -10897,6 +10903,7 @@ async function plsdaPathByRefit(dataset, candidates, plans, components, splits, 
   });
   const rows = [];
   const labelsOf = [];
+  const warnings = new Set(); // (a candidate that failed on the way is fitted twice, see refitFolds)
   for (let g = 0; g < candidates.length; g++) {
     const steps = candidates[g];
     // Per count: the labels of each split, or its first failure.
@@ -10915,6 +10922,7 @@ async function plsdaPathByRefit(dataset, candidates, plans, components, splits, 
         if (count > limit) throw workflowError("patworks:regression:TooManyComponents", `NumComponents (${count}) exceeds the ${limit} supported by split ${k + 1} (min(training rows, variables)).`);
       },
     }, em);
+    for (const text of em.warnings) warnings.add(`Candidate ${g}: ${text}`);
     try {
       em.requireConvergence("Fewer components of the imputer may settle, or another way to fill the gaps.");
     } catch (error) {
@@ -10975,6 +10983,7 @@ async function plsdaPathByRefit(dataset, candidates, plans, components, splits, 
     splits.forEach((s, k) => s.testIndices.forEach((i, j) => (bestLabels[i] = bestSplitLabels[k][j])));
   }
   return {
+    warnings: [...warnings],
     summary: {
       rows,
       classes,
@@ -11277,14 +11286,16 @@ class ConformalTemplate {
     await extras();
     const model = await this.template.fit(training);
     let handle;
+    let told;
     try {
       const predicted = await model.predict(calibration);
+      told = (predicted.warnings ?? []).map((text) => `The calibration rows: ${text}`);
       handle = new (xengine().ConformalCalibration)(this.options.method, training.y, calibration.y, predicted.values, 1, calGroups ? stableCodes(calGroups) : new Uint32Array(0));
     } catch (error) {
       model.dispose();
       throw uncertaintyFailure(error, "FIT_FAILED");
     }
-    return new FittedConformal(this, model, handle, training, calibration, twoWays, oneDataset);
+    return new FittedConformal(this, model, handle, training, calibration, [...twoWays, ...told], oneDataset);
   }
 
   /** The template and every option resolved, for a recipe. */
@@ -11320,7 +11331,7 @@ class FittedConformal {
     // optimistic for new groups, as row-wise folds make crossValidate's
     // estimate optimistic: say so. Of two datasets, 10.0 in one and 10 in the
     // other are one group too.
-    this.warnings = [...warnings, ...emWarnings(model, "the fit on the proper-training rows")];
+    this.warnings = [...warnings, ...fitWarnings(model, "The proper-training rows"), ...emWarnings(model, "the fit on the proper-training rows")];
     const { groups } = template.options;
     const sides = !groups && training.groups && calibration.groups ? [{ name: training.groupName ?? calibration.groupName ?? "group", parts: [training.groups, calibration.groups], ask: "true" }] : [];
     // (SampleID, and what the pipeline draws by: rowsTogether.)
@@ -11371,8 +11382,8 @@ class FittedConformal {
   /**
    * Point predictions of `dataset` with their interval: { ids, values,
    * lower, upper, coverage, method, quantileRank, quantile, width,
-   * unbounded, calibrationCount, calibrationUnit }. evaluate() scores it as
-   * any predictions. options: coverage (default: the template's).
+   * unbounded, calibrationCount, calibrationUnit }, and `warnings` as the
+   * predict() of its pipeline. evaluate() scores it as any predictions. options: coverage (default: the template's).
    */
   async predict(dataset, options = {}) {
     const o = workflowOptions("predict", options, ["coverage"]);
@@ -11391,6 +11402,7 @@ class FittedConformal {
       ...info,
       calibrationCount: this.calibrationCount,
       calibrationUnit: this.calibrationUnit,
+      ...(point.warnings?.length ? { warnings: point.warnings.slice() } : {}),
     });
   }
 
@@ -12232,6 +12244,7 @@ export function plsdaPathSearch(...args) {
     let summary;
     let bestLabels;
     let splitPredictions = null;
+    let told = [];
     if (resolved && foldIds && plans.every((plan) => plan.loop === "engine-plain")) {
       const search = runClassSearch(dataset, candidates, components, foldIds, model, { scoring: resolved, direction, aggregation, scoreTolerance, weights: w, errorAction }, plans[0]);
       try {
@@ -12241,7 +12254,7 @@ export function plsdaPathSearch(...args) {
         search.free();
       }
     } else {
-      ({ summary, bestLabels, splitPredictions } = await plsdaPathByRefit(dataset, candidates, plans, components, design ? design.splits : foldSplits(foldIds), model, {
+      ({ summary, bestLabels, splitPredictions, warnings: told } = await plsdaPathByRefit(dataset, candidates, plans, components, design ? design.splits : foldSplits(foldIds), model, {
         scoring: resolved ?? scoring,
         direction: direction === "auto" ? "maximize" : direction,
         aggregation: aggregation === "auto" ? "pooled" : aggregation,
@@ -12268,7 +12281,7 @@ export function plsdaPathSearch(...args) {
     return {
       ...split,
       ...(split.method === "groups" ? { foldNames: names } : {}),
-      warnings: foldIds ? leakWarnings(dataset, { split, foldIds, names }, candidates) : [],
+      warnings: [...(foldIds ? leakWarnings(dataset, { split, foldIds, names }, candidates) : []), ...told],
       numFolds: summary.numFolds,
       foldIds: foldIds ? Array.from(foldIds) : null,
       scoring: summary.scoring,
@@ -14259,11 +14272,11 @@ function requireFittedModel(model) {
   }
 }
 
-/** Predictions of the reference rows: the model's, or given (input: "predictions"). */
+/** Predictions of the reference rows, { values, warnings? }: the model's, or given (input: "predictions"). */
 async function referencePredictions(model, dataset, input, predictions) {
   if (input === "predictors") {
     if (predictions !== undefined) throw new PatworksError("INVALID_OPTION", 'predictions are given only with input: "predictions".');
-    return (await model.predict(dataset)).values;
+    return model.predict(dataset);
   }
   if (input !== "predictions") throw new PatworksError("INVALID_OPTION", `input must be "predictors" or "predictions"; got ${shown(input)}.`);
   onePredicted(predictions, "predictions", "the model predicts", model.responseName);
@@ -14271,12 +14284,12 @@ async function referencePredictions(model, dataset, input, predictions) {
     if (predictions.ids.length !== dataset.rows || predictions.ids.some((id, i) => id !== dataset.ids[i])) {
       throw new PatworksError("SHAPE_MISMATCH", "The predictions must be of the dataset's rows, in its order (same ids).");
     }
-    return Float64Array.from(predictions.values);
+    return { values: Float64Array.from(predictions.values), warnings: predictions.warnings };
   }
   if (!(Array.isArray(predictions) || ArrayBuffer.isView(predictions)) || predictions.length !== dataset.rows) {
     throw new PatworksError("SHAPE_MISMATCH", `input: "predictions" needs predictions: one value per row of the dataset (${dataset.rows}).`);
   }
-  return Float64Array.from(predictions);
+  return { values: Float64Array.from(predictions) };
 }
 
 /**
@@ -14304,7 +14317,7 @@ export function biasCorrected(model, options = {}) {
       checkReferences(model, dataset);
       requireFinite(dataset, { response: true });
       [dataset, predictions] = stable([dataset, predictions]); // read again after an await: as they are at the call
-      const predicted = await referencePredictions(model, dataset, input, predictions);
+      const { values: predicted, warnings = [] } = await referencePredictions(model, dataset, input, predictions);
       await extras();
       let handle;
       try {
@@ -14312,7 +14325,7 @@ export function biasCorrected(model, options = {}) {
       } catch (error) {
         throw plsFamilyError(error, "FIT_FAILED");
       }
-      return new FittedBiasCorrected(model, resolved, handle, dataset, input);
+      return new FittedBiasCorrected(model, resolved, handle, dataset, input, warnings);
     },
   });
 }
@@ -14329,7 +14342,7 @@ export async function correctBias(model, dataset, options = {}) {
 }
 
 class FittedBiasCorrected {
-  constructor(model, options, handle, dataset, input) {
+  constructor(model, options, handle, dataset, input, warnings) {
     this.model = model;
     this.options = options;
     this.handle = handle;
@@ -14357,6 +14370,7 @@ class FittedBiasCorrected {
       converged: fit.converged[0],
     });
     this.warnings = fit.fewSamples ? [`The slope rests on ${dataset.rows} samples (fewer than minSamples = ${options.minSamples}).`] : [];
+    this.warnings.push(...warnings.map((text) => `The reference rows: ${text}`));
   }
 
   /** Corrected predictions of every row of `dataset`: (model prediction - intercept) / slope. */
@@ -14370,7 +14384,7 @@ class FittedBiasCorrected {
     } catch (error) {
       throw plsFamilyError(error, "PREDICT_FAILED");
     }
-    return new Predictions(dataset.ids.slice(), Float64Array.from(values), this.responseName, this.responseUnit);
+    return new Predictions(dataset.ids.slice(), Float64Array.from(values), this.responseName, this.responseUnit, raw.warnings);
   }
 
   /** R² of the corrected predictions of `dataset` (patworks.metrics.r2). */
@@ -17340,6 +17354,7 @@ class EnsembleTemplate {
     let memberWeights = o.weights ? o.weights.slice() : Array(count).fill(1 / count);
     let cvErrors = null;
     let weightFoldIds = null;
+    const warnings = [];
     if (o.cvWeighting) {
       const grouped = typeof o.groups === "string" ? dataset.withGroups(o.groups) : dataset;
       const names = o.groups ? grouped.groupNames() : [];
@@ -17349,8 +17364,10 @@ class EnsembleTemplate {
       const unitFolds = engineCall("INVALID_SPLIT", () => engine.makeFoldIds(units, "kfold", Math.min(o.numWeightFolds, units), 1, o.seed));
       weightFoldIds = o.groups ? Array.from(grouped.groups, (g) => unitFolds[names.indexOf(g)]) : Array.from(unitFolds);
       cvErrors = [];
-      for (const m of this.members) {
-        const values = await outOfFold(m, dataset, weightFoldIds);
+      for (const [k, m] of this.members.entries()) {
+        const em = emLog(core.greatest(weightFoldIds) + 1);
+        const values = await outOfFold(m, dataset, weightFoldIds, undefined, em);
+        warnings.push(...em.warnings.map((text) => `Weight of member ${k + 1}: ${text}`));
         let sum = 0;
         for (let i = 0; i < dataset.rows; i++) sum += (values[i] - dataset.y[i]) ** 2;
         cvErrors.push(sum / dataset.rows);
@@ -17370,12 +17387,12 @@ class EnsembleTemplate {
       fitted.forEach((m) => m.dispose());
       throw error;
     }
-    return new FittedEnsemble(this, fitted, memberWeights, cvErrors, weightFoldIds, dataset);
+    return new FittedEnsemble(this, fitted, memberWeights, cvErrors, weightFoldIds, dataset, warnings);
   }
 }
 
 class FittedEnsemble {
-  constructor(template, members, memberWeights, cvErrors, weightFoldIds, dataset) {
+  constructor(template, members, memberWeights, cvErrors, weightFoldIds, dataset, warnings) {
     this.modelType = "PredictionEnsemble";
     this.template = template;
     this.method = template.options.method;
@@ -17388,12 +17405,16 @@ class FittedEnsemble {
     // The training axis, as the other fitted models carry it (a transfer's withModel checks it).
     this.axis = dataset.axis.slice();
     this.axisUnit = dataset.axisUnit;
-    this.warnings = emWarnings(this, "");
+    this.warnings = [...members.flatMap((m, k) => fitWarnings(m, `Member ${k + 1}`)), ...emWarnings(this, ""), ...warnings];
     this.disposed = false;
   }
 
   /** Each member's predictions of `dataset`: one Float64Array per member. */
   async predictMembers(dataset) {
+    return (await this.#members(dataset)).map((p) => p.values);
+  }
+
+  async #members(dataset) {
     if (this.disposed) throw new PatworksError("STALE_HANDLE", "This fitted ensemble was disposed.");
     checkDataset(dataset, "This ensemble");
     // Gaps only when every member's first step fills them, as at fit.
@@ -17403,16 +17424,17 @@ class FittedEnsemble {
     for (const m of this.members) {
       const p = await m.predict(dataset);
       if (!p.values.every(Number.isFinite)) throw regressorFailure("patworks:regression:EnsemblePrediction", "Each member must return aligned finite numeric responses.");
-      out.push(p.values);
+      out.push(p);
     }
     return out;
   }
 
-  /** The mean (weighted with memberWeights) or median of the members' predictions. */
+  /** The mean (weighted with memberWeights) or median of the members' predictions; `warnings` what the members' predict() says of the rows, once where several say the same. */
   async predict(dataset) {
-    const members = this.predictMembers(dataset);
+    const members = this.#members(dataset);
     const ids = dataset?.ids?.slice(); // before the await, as the members read the rows
-    const parts = await members;
+    const predicted = await members;
+    const parts = predicted.map((p) => p.values);
     const values = new Float64Array(ids.length);
     for (let i = 0; i < values.length; i++) {
       if (this.method === "median") {
@@ -17425,7 +17447,7 @@ class FittedEnsemble {
         values[i] = total;
       }
     }
-    return new Predictions(ids, values, this.responseName, this.responseUnit);
+    return new Predictions(ids, values, this.responseName, this.responseUnit, [...new Set(predicted.flatMap((p) => p.warnings ?? []))]);
   }
 
   dispose() {

@@ -1624,7 +1624,9 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
       // (And one it only names, a designed set's samples: known now too.)
       for (const text of leakWarnings(dataset, plan, result.bestEstimator.template ?? result.bestEstimator)) if (!warnings.includes(text)) warnings.push(text);
       if (k === 0) for (const text of innerPlan.warnings) warnings.push(`Inner folds: ${text}`);
-      const predicted = predictedBy(await result.bestEstimator.predict(test));
+      const predictions = await result.bestEstimator.predict(test);
+      const predicted = predictedBy(predictions);
+      warnings.push(...(predictions.warnings ?? []).map((text) => `Outer fold ${k + 1} of ${plan.numFolds}: ${text}`));
       warnings.push(...emWarnings(result.bestEstimator, `outer fold ${k + 1} of ${plan.numFolds}`));
       // "auto": the metric the search optimised, when it names one.
       let foldScoring = requested;
