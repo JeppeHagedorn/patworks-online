@@ -279,7 +279,7 @@
 {"n":"permutationShapley","s":"planned, wave 12","m":"explain"},
 {"n":"plotImportance","s":"no page view yet","m":"explain","r":"its numbers, permutationImportance and permutationShapley, come in wave 12"},
 {"n":"PredictionGateway","s":"planned, wave 12","m":"explain","r":"chooses the one output (response or class score) to explain"},
-{"n":"calibration","s":"planned, wave 13","m":"report","r":"the page exports tables only (index.html#export-panel)"},
+{"n":"calibration","s":"planned, wave 13","m":"report","r":"no report yet; the numbers and checks behind it are worked out (calibrationEvidence() in web/reports.js), with no call in the API; the page exports tables only (index.html#export-panel)"},
 {"n":"classification","s":"planned, wave 13","m":"report"},
 {"n":"Report","s":"planned, wave 13","m":"report"},
 {"n":"loadBjerringGranules","s":"planned, wave 13","m":"datasets","r":"reads your own copy, four MAT files, so it needs a MAT reader"},

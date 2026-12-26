@@ -39,5 +39,23 @@ export async function without(missing, use) {
   }
 }
 
+/**
+ * A copy of web/ whose patworks.js also exports `handed()`, what it hands to
+ * the part called `part`: { pw, folder, handed }, with its engine loaded. For a
+ * function of a part file that is not in the API yet. The copy goes with the process.
+ */
+export async function opened(part) {
+  const folder = mkdtempSync(`${tmpdir()}/patworks-`);
+  process.on("exit", () => rmSync(folder, { recursive: true, force: true }));
+  cpSync(web, folder, { recursive: true });
+  writeFileSync(`${folder}/package.json`, `{ "type": "module" }`);
+  const source = readFileSync(`${folder}/patworks.js`, "utf8");
+  const [, needs] = new RegExp(`^const ${part} = laterPart\\(.*?, (\\(\\) => \\(\\{.*\\}\\))\\);$`, "m").exec(source);
+  writeFileSync(`${folder}/patworks.js`, `${source}\nexport const handed = ${needs};\n`);
+  const pw = await import(pathToFileURL(`${folder}/patworks.js`));
+  await pw.load({ module: readFileSync(`${web}pkg/patworks_wasm_bg.wasm`), extra: readFileSync(`${web}pkg/patworks_extra_bg.wasm`), prefetch: false });
+  return { pw, folder, handed: pw.handed };
+}
+
 /** How a promise ends, in words: "done", or the code and message of its refusal. */
 export const saidBy = (promise) => promise.then(() => "done", (error) => `${error.code}: ${error.message}`);

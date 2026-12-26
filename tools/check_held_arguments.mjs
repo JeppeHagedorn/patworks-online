@@ -19,7 +19,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import * as pw from "../web/patworks.js";
-import { laterParts } from "./later_parts.mjs";
+import { laterParts, opened } from "./later_parts.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const json = (path) => JSON.parse(readFileSync(root + path, "utf8"));
@@ -283,6 +283,16 @@ console.log("\nThe first call, which loads the file of the function\n");
   // reports.js
   const assessed = await pw.assessMethodPerformance(tested(), { biasLimit: 1 });
   await first("writeMethodPerformanceReport()", () => [structuredClone(assessed), { title: "a" }], (fresh) => fresh.writeMethodPerformanceReport);
+  // (Not in the API yet: called in a copy of web/ that gives it. A change to the confirmation, too, comes too late.)
+  const { pw: inside, folder, handed } = await opened("reportPart");
+  const { calibrationEvidence } = (await import(`${folder}/reports.js`)).functions(handed());
+  const there = inside.pipeline(inside.snv(), inside.pls({ components: 2 }));
+  const fittedThere = await there.fit(scans(inside));
+  const cv = await inside.crossValidate(there, scans(inside), { folds: 4 });
+  const newer = () => new inside.Dataset({ ...study(), X: Float64Array.from(source.X.flat(), (v, i) => v * (1 + 1e-3 * (i % 7))) });
+  for (const testResultsShown of [true, false]) {
+    await held("calibrationEvidence", `calibrationEvidence(), test results ${testResultsShown ? "shown" : "held back"}`, () => [fittedThere, scans(inside), newer(), { crossValidation: structuredClone(cv), units: "%", confirmation: { testResultsShown, exposures: [{ how: "script" }] } }], calibrationEvidence);
+  }
   await first("alignMeasurements()", () => [taken(), [2, 4].map(assay), 7200, { lag: 60, causal: true, values: hours.map((hour) => [hour, hour ** 2]) }], (fresh) => fresh.alignMeasurements, later);
 }
 

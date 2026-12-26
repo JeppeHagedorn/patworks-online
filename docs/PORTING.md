@@ -398,7 +398,7 @@ The 384 rows name 405 of the 410 public functions and classes; the other 5 are o
 
 | Capability | Status | Value | Browser | Note |
 |---|---|---|---|---|
-| `calibration` | planned, wave 13 | – | – | package A12; the page exports tables only (`index.html#export-panel`) |
+| `calibration` | planned, wave 13 | – | – | package A12: no report yet; the numbers and checks behind it are worked out (`calibrationEvidence()` in `web/reports.js`), with no call in the API; the page exports tables only (`index.html#export-panel`) |
 | `classification` | planned, wave 13 | – | – | package A12 |
 | `Report` | planned, wave 13 | – | – | package A12 |
 

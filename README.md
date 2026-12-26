@@ -4887,6 +4887,23 @@ faults. The page was looked at in Chromium at 390, 768 and 1180 points and as a
 printed page, not in Safari: whether a link to a table saves it there from a
 file that is open in the Files app was not tried.
 
+The report of a calibration (`report.calibration`) is not there yet. What it will
+say is worked out, as data, in `calibrationEvidence()` of `web/reports.js`, which
+the API does not give: errors per set, checks, groups and repeats, T² and Q.
+Errors, T², Q and limits of beer and the binomial chance of samples outside are
+held to NumPy and SciPy (`tools/make_reports_reference.py`), the sentences on
+batches, repeats and small test sets to those PATworks' tests look for. With
+`confirmation: { testResultsShown: false }` the references, classes and columns of
+the test set are dropped before anything is computed from them; of its groups or
+sample IDs only how many are in the calibration set too is said. A model that was
+fitted on test samples, and test spectra among those of the calibration, are
+refused then, as both would tell the results. Two test sets
+that differ only in these give the same evidence, letter for letter. Differences
+from PATworks: folds are checked for divided groups in repeated cross-validation
+too; a warning for calibration rows that are not those of the fit, for a test
+spectrum that is in the calibration set or in the fit, for another unit in the test set and for
+a cross-validation of another number of components; one response; no maps.
+
 <!-- ---- -->
 
 ## Where the work happens
