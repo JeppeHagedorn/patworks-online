@@ -2448,6 +2448,27 @@ for (const asked of ["summarise this study's logs", "Save the history of beer, t
 }
 // 7: opening this browser's own large file after a summary stays under a second.
 {
+  /**
+   * openIn(), and how long the page took: from its own event that a file was chosen until it says what became of it and is idle.
+   * (Not from this script's call: to hand a file of some MB over to the browser takes nearly as long, and longer while the machine is busy.)
+   */
+  const openTimed = async (target, name, json) => {
+    await target.evaluate(() => {
+      globalThis.openTook = null;
+      document.getElementById("analysis-open").addEventListener("change", () => {
+        const from = performance.now();
+        const status = document.getElementById("file-status");
+        new MutationObserver((_, seen) => {
+          if (status.textContent === "" || document.body.dataset.busy) return;
+          globalThis.openTook = Math.round(performance.now() - from);
+          seen.disconnect();
+        }).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["data-busy"] });
+      }, { capture: true, once: true });
+    });
+    const status = await openIn(target, name, json);
+    await target.waitForFunction(() => globalThis.openTook !== null, null, { timeout: 30000 });
+    return [status, await target.evaluate(() => globalThis.openTook)];
+  };
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, hasTouch: true });
   const tab = await context.newPage();
   await tab.goto(`${origin}/sw.js`);
@@ -2461,18 +2482,14 @@ for (const asked of ["summarise this study's logs", "Save the history of beer, t
   await ready(tab, `${origin}/?lv=4`);
   const own7 = await saveFrom(tab);
   check("review6 7: the seeded entries are this browser's own (signed as the page signs them)", (await storedOf(tab, "curation")).curation.filter((e) => !e.imported).length >= 7000, true);
-  const start7 = Date.now();
-  const status7b = await openIn(tab, "own-7000.json", own7);
-  const openTime = Date.now() - start7;
+  const [status7b, openTime] = await openTimed(tab, "own-7000.json", own7);
   check(`review6 7: opening this browser's own file with 7,000 entries per log took ${openTime} ms (under 1 s)`, [/^Opened own-7000\.json/.test(status7b), openTime < 1000], [true, true]);
   // The stored logs lost (the secret kept): every entry of the file is checked, with WebCrypto, and comes back as this browser's own.
   await tab.evaluate(() => localStorage.removeItem("patworks-online:beer:logs:v4"));
   await tab.reload();
   await tab.waitForFunction(() => globalThis.patworksPage && document.getElementById("tile-rmsecv").textContent !== "–");
   await idle(tab);
-  const start7c = Date.now();
-  await openIn(tab, "own-7000-again.json", own7);
-  const verifyTime = Date.now() - start7c;
+  const [, verifyTime] = await openTimed(tab, "own-7000-again.json", own7);
   const back7 = await storedOf(tab, "curation");
   check(
     `review6 7: …and with the stored logs lost, verifying all 14,000 signatures and opening took ${verifyTime} ms (under 2 s); they are own again`,
