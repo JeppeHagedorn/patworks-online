@@ -205,6 +205,8 @@ jobs:
       # ---- projection
       # ---- maps
       # ---- multiway
+      - name: PARAFAC against PATworks' tests and an independent calculation in NumPy and SciPy
+        run: node tools/check_multiway.mjs
       # ---- imaging
       # ---- trees
       # ---- regression

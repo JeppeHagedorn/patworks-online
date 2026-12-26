@@ -7898,12 +7898,18 @@ export const augmentation = Object.freeze({
 
 // ---------------------------------------------------- MultiwayPCA
 
+/** Refuse null, texts and the like in an array (a typed array would hold 0 for null). */
+function allNumbers(data) {
+  if (!data.every((v) => typeof v === "number")) throw w7Fail("patworks:multiway:InvalidTensor", "Supply a finite dense real numeric array (NaN, not null, for a missing value).");
+}
+
 /** { data (Float64Array, C order: the last index fastest), shape } of { data, shape } or nested arrays. */
 function tensorInput(value, name) {
   if (value && typeof value === "object" && !Array.isArray(value) && "shape" in value) {
     const shape = Array.from(value.shape ?? []);
     if (!shape.length || !shape.every((d) => Number.isSafeInteger(d) && d >= 0)) throw w7Fail("patworks:arguments:Size", `${name}: shape must be a list of whole numbers.`);
     const count = shape.reduce((a, b) => a * b, 1);
+    if (Array.isArray(value.data)) allNumbers(value.data);
     const data = Float64Array.from(value.data ?? []);
     if (data.length !== count) throw w7Fail("patworks:arguments:Size", `${name}: an array of shape [${shape.join(", ")}] needs ${count} values; it has ${data.length}.`);
     return { data, shape };
@@ -7921,7 +7927,7 @@ function tensorInput(value, name) {
       for (const item of node) walk(item, depth + 1);
     };
     walk(value, 0);
-    if (!data.every((v) => typeof v === "number")) throw w7Fail("patworks:multiway:InvalidTensor", "Supply a finite dense real numeric array.");
+    allNumbers(data);
     return { data: Float64Array.from(data), shape };
   }
   throw new PatworksError("INVALID_OPTION", `${name} must be { data, shape } (C order) or nested arrays.`);
@@ -21209,6 +21215,26 @@ export const predictorEnvelope = later(envelopePart, "predictorEnvelope()", "Pre
 // ---- maps
 
 // ---- multiway
+const multiwayPart = familyPart("The models of three-way data", () => import("./multiway.js"), () => ({ matrixInput, tensorInput }));
+/** A model of an array: its options, checked at once, with fit(array), whose file loads with the first one. */
+const arrayModel = (name, op, options) => (given = {}) => {
+  const f = `${name}()`;
+  const list = Object.entries(options);
+  const o = wave7Options(f, given, Object.fromEntries(list.map(([key, [value]]) => [key, value])));
+  for (const [key, [, rule]] of list) o[key] = rule(f, key, o[key]) ?? o[key];
+  const kept = keptOption(o);
+  return Object.freeze({ ...kept, describe: () => ({ op, version: 1, ...kept }), fit: (...args) => viaPart(multiwayPart, name, [kept, ...args], false) });
+};
+const seedRule = (f, name, value) => {
+  if (!Number.isInteger(value) || value < 0 || value >= 2 ** 32) throw new PatworksError("INVALID_OPTION", `${name} of ${f} must be a whole number from 0 to 4294967295; got ${shown(value)}.`);
+};
+/**
+ * PARAFAC (patworks.multiway.PARAFAC): an array { data, shape, labels } of
+ * samples x emission x excitation, say, as `numComponents` (2) components with
+ * one profile per mode: await pw.parafac({ numComponents: 3 }).fit(array). See
+ * multiway.js for the form of the array and what a fitted model has.
+ */
+export const parafac = arrayModel("parafac", "PARAFAC", { numComponents: [2, whole(1)], sampleMode: [1, whole(1)], center: [false, yesNo], initialization: ["svd", choice("svd", "random")], seed: [2300, seedRule], maxIterations: [200, whole(1)], tolerance: [1e-8, number({ positive: true })], missingX: ["error", choice("error", "em")] });
 
 // ---- imaging
 
