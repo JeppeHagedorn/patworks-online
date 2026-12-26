@@ -19,7 +19,8 @@ no file and no value of a study is among them. Four kinds of file:
   without any content, function handles, objects of today's MATLAB (string,
   table) with their subsystem, variables packed and not in one file;
 - written by mat-io: MATLAB's strings, which SciPy neither writes nor reads,
-  alone, in structs and in cells, and beside a table and dates; one that mat-io
+  alone, in structs and in cells, and beside a table and dates, and a study with
+  made-up numbers in the layout of PATworks' tablets.mat; one file that mat-io
   cannot write, of no texts at all, is put together here and read by mat-io;
 - PATworks' own fixture tests/fixtures/granule_legacy_objects.mat (MIT licence;
   two synthetic objects of class `dataset`, made by the script beside it).
@@ -280,9 +281,21 @@ objects = {
     "times": np.array([["2026-01-31", "2026-02-01"]], dtype="datetime64[ms]"), "study": {"t": pd.DataFrame({"c": [3.0]}), "ids": string(["S1", "S2"])},
     "after": string(["read", "too"]), "x": np.array([[1.0, 2.0]]),
 }
+spectra = np.array([[11.0, 12, 13], [21, 22, 23], [31, 32, 33], [41, 42, 43]])
+tablets = {"study": {  # as PATworks' tablets.mat, with 4 tablets for calibration, 3 for test and 2 on both instruments
+    "X": spectra, "y": np.array([[101.0], [102], [103], [104]]),
+    "XTest": 100 + spectra[:3], "yTest": np.array([[201.0], [202], [203]]), "XTest2": 200 + spectra[:3],
+    "XAxis": np.array([[600.0, 602, 604]]), "XAxisUnits": string(["nm"]),
+    "Responses": np.array([[301.0, 1, 101], [302, 2, 102], [303, 3, 103], [304, 4, 104]]), "TestResponses": np.array([[401.0, 11, 201], [402, 12, 202], [403, 13, 203]]),
+    "ResponseNames": string(["weight", "hardness", "assay"]), "ResponseUnits": string(["mg", "kp", "mg"]),
+    "ReferenceUncertainty": np.array([[0.5]]), "NominalAssay": np.array([[150]], dtype=np.uint8),
+    "TransferStandards": {"Primary": spectra[[1, 3]], "Secondary": 0.5 + spectra[[1, 3]], "y": np.array([[102.0], [104]]), "CalibrationRowsInX": np.array([[2.0], [4]])},
+    "SampleIDs": string(["Cal_1"], ["Cal_2"], ["Cal_3"], ["Cal_4"]), "TestSampleIDs": string(["Test_1"], ["Test_2"], ["Test_3"]),
+}}
 for name, made, is_packed, how in (
     ("strings_v7.mat", strings, True, "strings, by mat-io, packed"), ("strings_v6.mat", strings, False, "strings, by mat-io, not packed"),
     ("tables_v7.mat", objects, True, "strings beside tables and dates, by mat-io"),
+    ("made_up_tablets_v7.mat", tablets, True, "a study in the layout of PATworks' tablets, by mat-io"),
 ):
     matio.save_to_mat(str(OUT / name), made, version="v7", do_compression=is_packed)
     data = (OUT / name).read_bytes()

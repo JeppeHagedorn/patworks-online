@@ -981,17 +981,19 @@ export async function curation() {
   return new Curation({ Dataset, PatworksError });
 }
 
-const exampleStudies = laterPart("The file for example studies and MAT files", () => import("./example-studies.js"), () => ({ PatworksError, isPlainObject, viewOf }));
+const exampleStudies = laterPart("The file for example studies and MAT files", () => import("./example-studies.js"), () => ({ Dataset, PatworksError, isPlainObject, sha256Hex, viewOf }));
 
 export const datasets = {
   /**
-   * The study on this page: "beer", in any case. For the other studies of
-   * PATworks the refusal says why they are not here and which files they are
+   * The study on this page: "beer", in any case. The tablets open from your
+   * own copy of PATworks' file: load("tablets", { file }), its bytes or
+   * { name, bytes } (STUDY_FILE for another file). For the other studies the
+   * refusal says why they are not here and which files they are
    * (STUDY_NOT_HOSTED, MULTIWAY; also in `details`): see example-studies.js.
    */
   async load(name, options = {}) {
-    onlyOptions("datasets.load()", options, ["fetch"]);
-    if (typeof name !== "string" || name.toLowerCase() !== "beer") return viaPart(exampleStudies, "load", [name], false);
+    onlyOptions("datasets.load()", options, ["file", "fetch"]);
+    if (typeof name !== "string" || name.toLowerCase() !== "beer" || "file" in options) return viaPart(exampleStudies, "load", [name, options], false);
     const { fetch: get = globalThis.fetch } = options;
     const response = await get(new URL("./data/beer.json", import.meta.url));
     if (!response.ok) throw new PatworksError("LOAD_FAILED", `./data/beer.json answered HTTP ${response.status}.`);

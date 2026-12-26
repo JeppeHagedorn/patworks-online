@@ -16,8 +16,10 @@
 //
 // Exits non-zero on any failure.
 
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { STUDIES } from "../web/example-studies.js";
 import * as pw from "../web/patworks.js";
 import { laterParts } from "./later_parts.mjs";
 
@@ -191,6 +193,10 @@ const surface = await pw.doe.fitResponseSurface(factors(), runs, runs.map((r, i)
 await held("doe.optimizeCandidates", "doe.optimizeCandidates()", () => [surface, runs.map((r) => ({ ...r })), { goals: ["maximize"], bounds: [[0, 6]], topK: 2 }], (...args) => pw.doe.optimizeCandidates(...args));
 await held("doe.designSpaceMC", "doe.designSpaceMC()", () => [surface, [[0, 6]], { numSimulations: 100, seed: 3 }], (...args) => pw.doe.designSpaceMC(...args));
 await held("datasets.load", "datasets.load()", () => ["Beer", { fetch: async (url) => new Response(readFileSync(url)) }], (...args) => pw.datasets.load(...args));
+// (A made-up file in the place of PATworks' tablets.mat, which is not in the repository.)
+const tablets = () => ["Tablets", { file: { name: "tablets.mat", bytes: new Uint8Array(readFileSync(root + "tools/fixtures/mat/made_up_tablets_v7.mat")) } }];
+STUDIES.tablets.sha256 = createHash("sha256").update(tablets()[1].file.bytes).digest("hex");
+await held("datasets.load", "datasets.load() with a file", tablets, (...args) => pw.datasets.load(...args));
 await held("datasets.readMAT", "datasets.readMAT()", () => [{ name: "a.mat", bytes: new Uint8Array(readFileSync(root + "tools/fixtures/mat/scipy_v7.mat")) }], (...args) => pw.datasets.readMAT(...args));
 await held("datasets.fromXLSX", "datasets.fromXLSX()", () => [{ name: "tidy.xlsx", bytes: new Uint8Array(readFileSync(root + "tools/fixtures/xlsx/pw_tidy.xlsx")) }, { response: "Moisture" }], (...args) => pw.datasets.fromXLSX(...args));
 const csv = "id,1000,1010,1020\na,1,2,3\nb,2,3,5\n";
@@ -218,6 +224,7 @@ console.log("\nThe first call, which loads the file of the function\n");
   await first("removeCosmicRays()", (fresh) => [scans(fresh), { ...noise }], (fresh) => fresh.removeCosmicRays);
   await first("removeCosmicRays() with onProgress", (fresh) => [scans(fresh), { ...noise, onProgress: () => {} }], (fresh) => fresh.removeCosmicRays);
   await first("datasets.readMAT()", () => [{ name: "a.mat", bytes: new Uint8Array(readFileSync(root + "tools/fixtures/mat/scipy_v7.mat")) }], (fresh) => fresh.datasets.readMAT);
+  await first("datasets.load() with a file", tablets, (fresh) => fresh.datasets.load);
   await first("estimateDetectorNoise()", (fresh) => [scans(fresh), { threshold: 4 }], (fresh) => fresh.estimateDetectorNoise);
   await first("hampelDespike()", (fresh) => [scans(fresh), { window: 5, threshold: 1 }], (fresh) => fresh.hampelDespike);
   const schema = (fresh) => fresh.doe.factorSchema(["T", "pH"], { bounds: [[20, 60], [3, 7]] });

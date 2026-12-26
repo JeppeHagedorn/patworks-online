@@ -4,7 +4,11 @@
 //     web/data/beer.json), by its SHA-256;
 //   - pw.datasets.readMAT() gives every array and text in them as SciPy reads
 //     it, and every string as it was looked up in Python
-//     (tools/make_own_studies_reference.py, from the same copy).
+//     (tools/make_own_studies_reference.py, from the same copy);
+//   - pw.datasets.load("tablets", { file }) gives the rows, roles, columns and
+//     axis that the same script works out from PATworks' load.m, and what its
+//     tests say of them (SpectralDataTest.m, AxisAndBugFixesTest.m,
+//     PublicStudiesTest.m); a file of another study is refused by its name.
 // Four of these files were written by MATLAB (barley, glucose, straw, tablets).
 // Only names and "ok" are printed, never a value.
 //
@@ -25,7 +29,7 @@ if (!reference) {
   process.exit(2);
 }
 const root = fileURLToPath(new URL("..", import.meta.url));
-const { files } = JSON.parse(readFileSync(reference, "utf8"));
+const { files, datasets } = JSON.parse(readFileSync(reference, "utf8"));
 const bytesOf = (name) => new Uint8Array(readFileSync(`${patworks}/+patworks/+datasets/data/studies/${name}.mat`));
 
 let failures = 0;
@@ -36,9 +40,9 @@ const check = (what, faults) => {
 };
 const sha256 = (data) => createHash("sha256").update(data).digest("hex");
 
-/** An array or a list of texts as the reference has it: its size and a hash. */
+/** Numbers or texts as the reference has them: their size and a hash. */
 function known(values, shape = [values.length]) {
-  if (!ArrayBuffer.isView(values)) return { shape, sha256: sha256(values.map((text) => text ?? "\u0001").join("\0")) };
+  if (typeof values[0] !== "number") return { shape, sha256: sha256(values.map((text) => text ?? "\u0001").join("\0")) };
   const same = Float64Array.from(values, (value) => (Number.isNaN(value) ? NaN : value));
   return { shape, sha256: sha256(new Uint8Array(same.buffer)) };
 }
@@ -71,6 +75,39 @@ for (const [name, { sha256: hash, strings, values }] of Object.entries(files)) {
   }
   const count = Object.keys(values).length;
   check(`${name}.mat: ${count - strings} arrays and texts${strings ? `, and ${strings} string arrays of MATLAB` : ""}`, faults);
+}
+
+console.log("\nAs datasets, against load.m in Python and PATworks' tests\n");
+const own = (name, file = name) => pw.datasets.load(name, { file: { name: `${file}.mat`, bytes: bytesOf(file) } });
+/** The parts of a dataset under the names of the reference, each as its size and hash. */
+const parts = (d, texts, numbers, labels, info) => ({
+  X: known(d.X, [d.rows, d.cols]),
+  Y: known(d.y),
+  Axis: known(d.axis),
+  Role: known(d.roles),
+  ...Object.fromEntries([...texts, ...numbers].map((name) => [name, known(d.column(name).values)])),
+  labels: known(labels),
+  Info: known(Float64Array.from(info)),
+});
+const differing = (here, want) => [...new Set([...Object.keys(here), ...Object.keys(want)])].filter((key) => JSON.stringify(here[key]) !== JSON.stringify(want[key])).map((key) => `${key} differs`);
+{
+  const d = await own("tablets");
+  const unit = (name) => d.column(name).unit;
+  check(`tablets: ${d.rows} rows of ${d.cols} channels, their reference values, SampleID, Role, Instrument, Weight and Hardness`, differing(parts(d, ["SampleID"], ["Instrument", "Weight", "Hardness"], [d.axisName, d.axisUnit, d.responseName, d.responseUnit, unit("Weight"), unit("Hardness"), d.source.signalLabel], [d.source.referenceUncertainty, d.source.nominalAssay]), datasets.tablets));
+  const [cal, test, transfer] = ["calibration", "test", "transfer"].map((role) => d.role(role));
+  const [first, second] = [1, 2].map((instrument) => test.where("Instrument", instrument));
+  const pairs = transfer.where("Instrument", 1);
+  const same = (a, b) => a.length === b.length && a.every((value, i) => value === b[i]);
+  const sampleIds = (rows) => rows.column("SampleID").values;
+  check("tablets: what PATworks' tests say", [
+    d.rows === 195 + 2 * 460 + 2 * 40 && cal.rows === 195 && second.rows === 460 && transfer.rows === 80 ? "" : "the numbers of rows",
+    same(d.axis, Float64Array.from({ length: 650 }, (_, k) => 600 + 2 * k)) ? "" : "the axis is not 600:2:1898",
+    d.source.referenceUncertainty === 1.3 && d.source.signalLabel === "Absorbance" ? "" : "Info",
+    same(sampleIds(first), sampleIds(second)) ? "" : "the test tablets of the two instruments",
+    same(pairs.X, cal.X.subarray(155 * 650)) && same(sampleIds(pairs), sampleIds(cal).slice(155)) ? "" : "transfer rows of instrument 1 are not rows 156 to 195 of the calibration",
+  ]);
+  const { code, message } = await own("tablets", "barley").catch((error) => error);
+  check("tablets: the file of another study is refused by its name", code === "STUDY_FILE" && message.startsWith("barley.mat holds the barley study") ? "" : message);
 }
 
 console.log(failures ? `\n${failures} check(s) FAILED.` : "\nYour own copies are read as they are.");

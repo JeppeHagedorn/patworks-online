@@ -402,7 +402,7 @@ The 380 rows name 405 of the 410 public functions and classes; the other 5 are o
 
 | Capability | Status | Value | Browser | Note |
 |---|---|---|---|---|
-| `load` | partly ported | – | – | `pw.datasets.load("beer")`, the name in any case; for every other study it says why that is not on this page and which file of PATworks it is (`web/example-studies.js`). `tools/check_glucose.mjs` runs glucose as b882c28 loads it, 728 spectra of 37 batches; missing: the other studies as datasets, from your own copy (package A13); `pw.datasets.readMAT` reads what is in their files |
+| `load` | partly ported | – | – | `pw.datasets.load("beer")`, the name in any case; for every other study it says why that is not on this page and which file of PATworks it is (`web/example-studies.js`). `load("tablets", { file })` makes the dataset of your own copy, which must have the SHA-256 of PATworks' file; `tools/check_own_studies.mjs` compares it with load.m written in Python and with PATworks' tests. `tools/check_glucose.mjs` runs glucose as b882c28 loads it, 728 spectra of 37 batches; missing as datasets: glucose, barley, straw and corn from your own copy (package A13), and iris, for which it is not decided yet whether its data will be on this page; `pw.datasets.readMAT` reads what is in their files |
 | `loadBjerringGranules` | planned, wave 13 | – | – | package A13: reads your own copy, four MAT files; `pw.datasets.readMAT` reads such files, objects of class `dataset` too |
 | `loadCoffee` | planned, wave 13 | – | – | package A13: it is not decided yet whether its data will be on this page; `pw.datasets.load("coffee")` says which files they are |
 | `loadFermentationTest` | planned, wave 13 | – | – | package A13: as `loadCoffee`; `pw.datasets.load("fermentationTest")` |

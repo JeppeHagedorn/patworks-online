@@ -15,6 +15,9 @@ what SciPy reads; it does give the part of the file that holds them
 as well, and the strings are looked up in it here. Where the package mat-io is
 installed (PyPI, 1.0.2), what it reads is compared with that too, and the last
 line says so.
+
+`datasets`: the tablets as PATworks' patworks.datasets.load gives them, written
+from load.m and not from the code of this repository.
 """
 import hashlib
 import importlib.util
@@ -100,7 +103,34 @@ def walk(v, path, strings, into):
         into[path] = of_numbers(v)
 
 
+def tablets(s, strings):
+    """load("tablets") of load.m, lines 73-96: the rows, the columns of Samples, the axis and Info."""
+    def text(field):
+        return strings[int(s[field].ravel()[0]["_ObjectMetadata"].ravel()[4])][0].ravel(order="F")
+
+    transfer = s["TransferStandards"][0, 0]
+    rows = transfer["CalibrationRowsInX"].ravel().astype(int) - 1
+    blocks = [s["X"], s["XTest"], s["XTest2"], transfer["Primary"], transfer["Secondary"]]
+    counts = [len(block) for block in blocks]
+    responses = [s["y"], s["yTest"], s["yTest"], transfer["y"], transfer["y"]]
+    own, test = text("SampleIDs"), text("TestSampleIDs")
+    measured = [s["Responses"], s["TestResponses"], s["TestResponses"], s["Responses"][rows], s["Responses"][rows]]
+    return {
+        "X": of_numbers(np.vstack(blocks)),
+        "Y": of_numbers(np.concatenate([np.ravel(y) for y in responses])),
+        "Axis": of_numbers(s["XAxis"].ravel()),
+        "SampleID": of_texts(list(np.concatenate([own, test, test, own[rows], own[rows]]))),
+        "Role": of_texts(list(np.repeat(["calibration", "test", "test", "transfer", "transfer"], counts))),
+        "Instrument": of_numbers(np.repeat([1, 1, 2, 1, 2], counts)),
+        "Weight": of_numbers(np.concatenate([m[:, 0] for m in measured])),
+        "Hardness": of_numbers(np.concatenate([m[:, 1] for m in measured])),
+        "labels": of_texts(["Wavelength", text("XAxisUnits")[0], "API", "mg", "mg", "kp", "Absorbance"]),
+        "Info": of_numbers(np.array([s["ReferenceUncertainty"].item(), float(s["NominalAssay"].item())])),
+    }
+
+
 files = {}
+datasets = {}
 matio = importlib.util.find_spec("matio") and __import__("matio")
 agree = total = 0
 for name in NAMES:
@@ -111,6 +141,8 @@ for name in NAMES:
     for key, v in read.items():
         if not key.startswith("__"):
             walk(v, key, strings, values)
+    if name == "tablets":
+        datasets[name] = tablets(read["study"][0, 0], strings)
     files[name] = {"sha256": hashlib.sha256(raw).hexdigest(), "strings": len(strings), "values": values}
     if matio and strings:
         other = matio.load_from_mat(str(FOLDER / f"{name}.mat"))["study"][0, 0]
@@ -120,5 +152,5 @@ for name in NAMES:
                 agree += of_texts([None if isinstance(text, float) else str(text) for text in other[key].ravel(order="C")], other[key].shape) == values[f"study.{key}"]
 assert agree == total, f"mat-io reads {total - agree} of {total} string arrays otherwise"
 
-pathlib.Path(sys.argv[2]).write_text(json.dumps({"files": files}) + "\n")
+pathlib.Path(sys.argv[2]).write_text(json.dumps({"files": files, "datasets": datasets}) + "\n")
 print(f"{len(files)} files with {sum(len(f['values']) for f in files.values())} arrays and texts, {sum(f['strings'] for f in files.values())} of them strings; " + (f"mat-io reads the same {total} string arrays" if matio else "mat-io is not installed, so the strings were not compared with it"))

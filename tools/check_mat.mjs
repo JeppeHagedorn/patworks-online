@@ -147,7 +147,7 @@ for (const name of Object.keys(manifest.files)) {
     between.add(at);
   }
   const names = Object.keys(manifest.files[name].variables);
-  const subsystem = /^(objects|strings|tables)_/.test(name) ? word(bytes, 116) : 0;
+  const subsystem = /^(objects|strings|tables|made_up_tablets)_/.test(name) ? word(bytes, 116) : 0;
   const faults = [];
   let fewer = 0;
   for (let length = 0; length < bytes.length; length++) {

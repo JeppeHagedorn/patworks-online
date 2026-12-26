@@ -5972,9 +5972,33 @@ PATworks' catalogue (`tools/extract_example_studies_fixtures.py`: files, sizes,
 SHA-256, sources, citations), tries every name, and finds none of the files in
 this repository.
 
-A copy of your own opens in the script cell: attach the file, then
-`await pw.datasets.readMAT(files["tablets.mat"])` for a `.mat` file (below), or
-`pw.datasets.fromCSV(files["coffee_spectra.csv"])` for the spectra of a CSV file.
+The tablets open from your own copy of PATworks' `tablets.mat`, with the rows, roles
+and columns that its `load.m` gives them. Attach the file to the script cell:
+
+```js
+const d = await pw.datasets.load("tablets", { file: files["tablets.mat"] });
+const cal = d.role("calibration");                        // 195 tablets, instrument 1
+const second = d.role("test").where("Instrument", 2);     // 460 other tablets, instrument 2
+const pairs = d.role("transfer");                         // 40 tablets on both instruments
+```
+
+It has 1195 rows, API in mg as the response, and the columns `SampleID`, `Instrument`,
+`Weight` and `Hardness`. Ids are unique here, so a tablet with several rows has
+`Test_1#1` and `Test_1#2`; `SampleID` has `Test_1` for both. The transfer spectra of
+instrument 1 are calibration spectra once more: use one role at a time, or validate by
+tablet, with `withGroups("SampleID")` and `{ method: "groups" }`. `d.source` has the
+citation, the uncertainty of the reference values and these notes.
+
+The file has to be PATworks', bit for bit: its SHA-256 is compared, in place of
+PATworks' checks of the content. Any other file is `STUDY_FILE`, which says if it is
+the file of another study, or the web page about the file. The code was written from
+`load.m`; the check runs on a small made-up file of the same layout, and
+`node tools/check_own_studies.mjs` compares all rows of the real one with a
+Python version of `load.m` and with what PATworks' tests say of it.
+
+The other files open as they are: `await pw.datasets.readMAT(files["barley.mat"])`
+for a `.mat` file (below), or `pw.datasets.fromCSV(files["coffee_spectra.csv"])` for
+the spectra of a CSV file.
 
 ## MATLAB files
 
@@ -8217,7 +8241,8 @@ node tools/check_glucose.mjs
   with what SciPy reads in them, and strings with what mat-io reads; then damaged
   and harmful ones (see *MATLAB files*).
 - `tools/check_own_studies.mjs` reads PATworks' eight `.mat` files from a copy of
-  PATworks, which it is given: none of them is needed for the other checks.
+  PATworks, which it is given, and opens the tablets as a dataset: none of these
+  files is needed for the other checks.
 - `tools/check_samples.mjs` follows the information about the samples
   (`dataset.samples`) through the readers, `stack`, `toCSV` and every function
   that gives a dataset back, row by row, and holds `stack` to PATworks' own

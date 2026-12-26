@@ -9,6 +9,10 @@
 // one on the page: its file in web/data/, a loader that load() below calls for
 // that name, its notice in third_party/NOTICE.md, and its `why` goes.
 //
+// Those in ROWS open from a file of the user's own, which has to be PATworks'
+// file, bit for bit (its SHA-256): with it, what is said of a study here is
+// true of what was read, and none of PATworks' checks of the content can fail.
+//
 // The files are those of PATworks (commit 004e1f4); its catalog.json has the
 // sizes and hashes of the .mat files, tools/check_example_studies.mjs compares
 // them. (One name has a damaged letter there and is written out here.)
@@ -16,6 +20,7 @@
 const MAT_FOLDER = "+patworks/+datasets/data/studies";
 const CSV_FOLDER = "+patworks/+datasets/data";
 const UNDECIDED = "its terms allow it, but it is not decided yet whether it will be added";
+const READ_AS_IT_IS = "pw.datasets.readMAT() reads it as it is.";
 const NO_TERMS = "its source gives no terms for passing it on";
 const CHEMOTOOLS = {
   folder: CSV_FOLDER,
@@ -107,51 +112,180 @@ export const STUDIES = {
   },
 };
 
+/** Ids that repeat, told apart as { repeatedIds: "number" } of a table does: S1 twice is S1#1 and S1#2. */
+function numbered(ids) {
+  const [total, met] = [new Map(), new Map()];
+  for (const id of ids) total.set(id, (total.get(id) ?? 0) + 1);
+  return ids.map((id) => {
+    if (total.get(id) === 1) return id;
+    met.set(id, (met.get(id) ?? 0) + 1);
+    return `${id}#${met.get(id)}`;
+  });
+}
+
+/** Blocks of rows under each other, as the X, y, ids, roles and rows (from 0, each in its block) of a dataset. A block: { X, y, ids, role }. */
+function stacked(blocks) {
+  const X = new Float64Array(blocks.reduce((sum, block) => sum + block.X.data.length, 0));
+  let at = 0;
+  for (const block of blocks) {
+    X.set(block.X.data, at);
+    at += block.X.data.length;
+  }
+  const names = blocks.flatMap((block) => block.ids);
+  return {
+    X,
+    y: Float64Array.from(blocks.flatMap((block) => Array.from(block.y))),
+    ids: numbered(names),
+    roles: blocks.flatMap((block) => block.ids.map(() => block.role)),
+    sourceRows: blocks.flatMap((block) => block.ids.map((_, i) => i)),
+    names,
+  };
+}
+
+/** Column k of a matrix of readMAT(), at all its rows or at some (from 0). */
+const columnOf = ({ data, shape: [rows, cols] }, k, at = Array.from({ length: rows }, (_, i) => i)) => at.map((i) => data[i * cols + k]);
+
+/**
+ * The studies as datasets: from the variable `study` of their file, as
+ * readMAT() gives it, the fields of the Dataset, in the order of rows and with
+ * the roles and columns of PATworks' load.m. `source`: what is known of the
+ * study beside its file.
+ */
+export const ROWS = {
+  tablets(study) {
+    const { TransferStandards: pairs } = study;
+    const standards = Array.from(pairs.CalibrationRowsInX.data, (row) => row - 1);
+    const [ids, testIds] = [study.SampleIDs.data, study.TestSampleIDs.data];
+    const pairIds = standards.map((row) => ids[row]);
+    const blocks = [
+      { X: study.X, y: study.y.data, ids, role: "calibration", instrument: 1 },
+      { X: study.XTest, y: study.yTest.data, ids: testIds, role: "test", instrument: 1 },
+      { X: study.XTest2, y: study.yTest.data, ids: testIds, role: "test", instrument: 2 },
+      { X: pairs.Primary, y: pairs.y.data, ids: pairIds, role: "transfer", instrument: 1 },
+      { X: pairs.Secondary, y: pairs.y.data, ids: pairIds, role: "transfer", instrument: 2 },
+    ];
+    const { names, ...rows } = stacked(blocks);
+    /** Column k of the reference values (weight, hardness, assay), for the rows of each block. */
+    const measured = (k) => {
+      const [own, test, pair] = [columnOf(study.Responses, k), columnOf(study.TestResponses, k), columnOf(study.Responses, k, standards)];
+      return [...own, ...test, ...test, ...pair, ...pair];
+    };
+    return {
+      ...rows,
+      axis: Float64Array.from(study.XAxis.data),
+      axisName: "Wavelength",
+      axisUnit: study.XAxisUnits,
+      responseName: "API",
+      responseUnit: "mg",
+      samples: [
+        { name: "SampleID", values: names },
+        { name: "Instrument", values: blocks.flatMap((block) => block.ids.map(() => block.instrument)) },
+        { name: "Weight", unit: "mg", values: measured(0) },
+        { name: "Hardness", unit: "kp", values: measured(1) },
+      ],
+      source: {
+        split: "calibration: 195 tablets on instrument 1; test: 460 other tablets on instrument 1 and again on instrument 2; transfer: 40 tablets on both",
+        signalLabel: "Absorbance",
+        referenceUncertainty: study.ReferenceUncertainty.data[0], // mg, as the reference values
+        nominalAssay: study.NominalAssay.data[0], // mg
+        notes: [
+          'The transfer spectra of instrument 1 are those of rows 156 to 195 of the calibration, not measured again: use one role at a time, or validate by tablet, with withGroups("SampleID").',
+          "A test tablet has two rows, one for each instrument, with the same reference value.",
+          'Only scripts know the role "transfer": a CSV file and the page have calibration and test.',
+        ],
+      },
+    };
+  },
+};
+
 const size = (bytes) => (bytes < 1e6 ? `${Math.max(1, Math.round(bytes / 1000))} kB` : `${(bytes / 1e6).toFixed(1)} MB`);
 
 /** The functions, made with what they take from patworks.js, which is the caller. */
-export function functions({ PatworksError, isPlainObject, viewOf }) {
+export function functions({ Dataset, PatworksError, isPlainObject, sha256Hex, viewOf }) {
+  /** What opens a copy of a study's file, for the end of a refusal. */
+  function howToRead(name) {
+    const { file } = STUDIES[name];
+    if (name in ROWS) return `await pw.datasets.load("${name}", { file: files["${file}"] }) opens it`;
+    return file.endsWith(".csv") ? `pw.datasets.fromCSV(files["${file}"]) reads the spectra` : `await pw.datasets.readMAT(files["${file}"]) reads its spectra and values`;
+  }
+
   /** Why a study is not here, and which file it is. */
   function notHere(name) {
     const { what, why, multiway, ...study } = STUDIES[name];
     const { file, bytes, others = [] } = study;
     const files = [`${file} (${size(bytes)})`, ...others.map((other) => other.file)].join(" with ");
     const where = `PATworks has it as ${files}, in the folder ${study.folder} of its repository.`;
-    const own = ` Attach your own copy: ${file.endsWith(".csv") ? `pw.datasets.fromCSV(files["${file}"]) reads the spectra` : `await pw.datasets.readMAT(files["${file}"]) reads its spectra and values`}.`;
+    const own = ` Attach your own copy: ${howToRead(name)}.`;
     if (multiway) {
       return new PatworksError("MULTIWAY", `The ${name} study (${what}) is an array of three dimensions, not a table of spectra, so load() cannot give it. It is not on this page either: ${why}. ${where}${own}`, { id: "patworks:datasets:Multiway", study: name, ...study });
     }
     return new PatworksError("STUDY_NOT_HOSTED", `The ${name} study (${what}) is not on this page: ${why}. ${where}${own}`, { study: name, ...study });
   }
 
-  /** pw.datasets.load() for every name but "beer", which patworks.js opens itself. */
-  async function load(given) {
+  /** pw.datasets.load() for every name but "beer", which patworks.js opens itself unless it is given a file. */
+  async function load(given, options = {}) {
     if (typeof given !== "string") throw new PatworksError("INVALID_OPTION", `load() takes the name of a study as text, such as "beer"; it was given ${given == null ? given : Array.isArray(given) ? "a list" : `a value of type ${typeof given}`}.`);
     const names = Object.keys(STUDIES);
-    const name = names.find((known) => known.toLowerCase() === given.toLowerCase());
+    const name = ["beer", ...names].find((known) => known.toLowerCase() === given.toLowerCase());
     if (!name) {
       throw new PatworksError("UNKNOWN_STUDY", `There is no study called "${given}". The one on this page is "beer". For these load() says why they are not, and where they are: ${names.join(", ")}.`, { id: "patworks:datasets:UnknownStudy", names: ["beer", ...names] });
     }
-    throw notHere(name);
+    // (A file that is not there is named as such below: files["tablets.mat"] of a file with another name is undefined.)
+    if (name === "beer") throw new PatworksError("STUDY_FILE", 'The beer study is on this page, so load("beer") takes no file.', { study: name });
+    if (!("file" in options) || STUDIES[name].multiway) throw notHere(name);
+    if (!(name in ROWS)) throw new PatworksError("STUDY_FILE", `load() does not open the ${name} study from a file: ${howToRead(name)}.`, { study: name });
+    return ownCopy(name, options.file);
+  }
+
+  /** A study from a file of the user's own, which must be PATworks'. */
+  async function ownCopy(name, given) {
+    const { what, why, folder, ...study } = STUDIES[name];
+    const { file, bytes, sha256 } = study;
+    const { name: called, held } = bytesOf(given, `load("${name}")`);
+    const hash = await sha256Hex(held);
+    const refuse = (message) => {
+      throw new PatworksError("STUDY_FILE", message, { study: name, file, bytes, sha256, folder, given: { file: called, bytes: held.length, sha256: hash } });
+    };
+    const it = called ?? "The file";
+    if (hash === null) refuse(`Whether ${called ?? "the file"} is PATworks' ${file} cannot be checked here, because this page was not opened over https. ${READ_AS_IT_IS}`);
+    if (hash !== sha256) {
+      const other = Object.keys(STUDIES).find((one) => STUDIES[one].sha256 === hash);
+      if (other) refuse(`${it} holds the ${other} study; the ${name} study is in ${file}. ${howToRead(other)}.`);
+      if (/^\s*<(!doctype|html)/i.test(new TextDecoder().decode(held.subarray(0, 200)))) refuse(`${it} is a web page and not ${file} itself. On the page of the file at GitHub, take "Download raw file".`);
+      refuse(`${it} is not PATworks' ${file}: it has ${held.length} bytes and the SHA-256 ${hash.slice(0, 12)}..., that file has ${bytes} and ${sha256.slice(0, 12)}... What is known of the study here holds for that file alone, which is in the folder ${folder} of PATworks' repository. ${READ_AS_IT_IS}`);
+    }
+    const { source, ...fields } = ROWS[name]((await variablesOf(it, held)).study);
+    const { credit, citation, sourceURL, terms } = study;
+    return new Dataset({ name, ...fields, source: { file, sha256, credit, citation, sourceURL, terms, description: what, ...source } });
+  }
+
+  /** The bytes of a file that `asked` was given, as they are now, and its name (null when it has none). */
+  function bytesOf(file, asked) {
+    const { name = null, bytes } = isPlainObject(file) ? file : { bytes: file };
+    if (name !== null && (typeof name !== "string" || name.trim() === "")) throw new PatworksError("INVALID_OPTION", "A file's name must be a non-empty string.");
+    if (typeof bytes === "string") throw new PatworksError("NO_BYTES", `${asked} needs the bytes of a .mat file (a Uint8Array; under Node, readFileSync without an encoding); it was given text. The script cell gives a file as bytes when its name ends in .mat.`);
+    const view = bytes === undefined || bytes === null ? null : viewOf(bytes);
+    if (!view) throw new PatworksError("NO_BYTES", `${asked} needs the bytes of a .mat file (ArrayBuffer or Uint8Array) or { name, bytes }; it was given ${bytes === undefined ? "undefined (is the file attached, under that exact name?)" : bytes === null ? "null" : Array.isArray(bytes) ? "a list" : `a value of type ${typeof bytes}`}.`);
+    return { name, held: new Uint8Array(new Uint8Array(view.buffer, view.byteOffset, view.byteLength)) }; // (a copy: reading waits between two variables)
   }
 
   /** pw.datasets.readMAT(): what a MAT file holds, as mat.js gives it. */
   async function readMAT(file) {
-    const { name = null, bytes } = isPlainObject(file) ? file : { bytes: file };
-    if (name !== null && (typeof name !== "string" || name.trim() === "")) throw new PatworksError("INVALID_OPTION", "A file's name must be a non-empty string.");
-    if (typeof bytes === "string") throw new PatworksError("NO_BYTES", "readMAT needs the bytes of a .mat file (a Uint8Array; under Node, readFileSync without an encoding); it was given text. The script cell gives a file as bytes when its name ends in .mat.");
-    const view = bytes === undefined || bytes === null ? null : viewOf(bytes);
-    if (!view) throw new PatworksError("NO_BYTES", `readMAT needs the bytes of a .mat file (ArrayBuffer or Uint8Array) or { name, bytes }; it was given ${bytes === undefined ? "undefined (is the file attached, under that exact name?)" : bytes === null ? "null" : Array.isArray(bytes) ? "a list" : `a value of type ${typeof bytes}`}.`);
-    const held = new Uint8Array(new Uint8Array(view.buffer, view.byteOffset, view.byteLength)); // (a copy: reading waits between two variables)
+    const { name, held } = bytesOf(file, "readMAT");
+    return variablesOf(name ?? "The file", held, name === null ? undefined : { file: name });
+  }
+
+  /** The variables of the MAT file `it`, from bytes that nobody else holds. */
+  async function variablesOf(it, held, details) {
     const { MatError, readMat } = await import("./mat.js").catch((error) => {
       throw new PatworksError("LOAD_FAILED", `The reader of MAT files did not load; is the device offline? (${error.message})`);
     });
     try {
       return await readMat(held);
     } catch (error) {
-      if (error instanceof RangeError) throw new PatworksError("TOO_LARGE", `${name ?? "The file"} needs more memory than there is; save fewer variables in it, or fewer rows.`);
+      if (error instanceof RangeError) throw new PatworksError("TOO_LARGE", `${it} needs more memory than there is; save fewer variables in it, or fewer rows.`);
       if (!(error instanceof MatError)) throw error;
-      throw new PatworksError(error.code, `${name ?? "The file"} ${error.message}.`, name === null ? undefined : { file: name });
+      throw new PatworksError(error.code, `${it} ${error.message}.`, details);
     }
   }
 
