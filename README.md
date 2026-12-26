@@ -4806,6 +4806,10 @@ await gateway.predict(test);   // { ids, values }
 const bands = [{ start: 1100, end: 1398 }, { start: 1400, end: 1698 }]; // on the axis, or lists of columns from 0
 const needed = await pw.permutationImportance(fitted, test, { variableGroups: bands, numRepeats: 10, onProgress });
 needed.meanImportance;         // per band, how much larger the error gets; standardDeviation over the repeats
+
+// Why does it predict this for that spectrum? Here the bands must hold every variable once.
+const why = await pw.permutationShapley(fitted, test.take([0]), cal, { variableGroups: everyBand, numPermutations: 64 });
+why.values[0];                 // per band; why.baseValue + their sum = why.prediction[0]
 ```
 
 `explain.PredictionGateway` takes every fitted model of this engine (a
@@ -4833,11 +4837,32 @@ PLS, 10 repeats: 20 bands take 0.4 s of a desktop processor (8040
 predictions), every wavelength by itself 13 s (370,440, with maxEvaluations
 raised); three quarters of that is the engine's own arithmetic.
 
+`explain.permutationShapley` (Shapley 1953; Strumbelj and Kononenko 2014) with
+all its options but Metadata and PATworks' limits: the groups of a spectrum
+replace those of the background one after another, in random orders; the part
+of a group is the mean change of the mean prediction. With SNV and PLS on beer
+the parts agree with the NumPy calculation to 10⁻¹², and add up to the
+prediction minus the base; 512 orders come within one standard error of the
+exact values, which that calculation takes from all 32 coalitions of 5 bands.
+With PLS alone they are the coefficients times the distance from the mean
+background, to 10⁻¹³. The model is asked for about 256 mixtures of spectra at
+a time, and `onProgress({ stage: "coalitions", done, total })` is awaited
+after each such batch. 20 spectra against 40 in 20 bands with 8 permutations
+(121,660 predictions) take 6 s of a desktop processor, one spectrum with 64
+permutations 2.2 s.
+
 Differences from PATworks: the axis, groups and columns come with the dataset,
 so there is no Metadata; `discriminantAnalysis()` has a score too, its
 posterior, where PATworks refuses and asks for a function; a model with a step
 that works across the rows (`savgol({ dimension: 1 })`) and one of several
-blocks are refused, the second with the function that does it.
+blocks are refused, the second with the function that does it; so is, by
+`permutationShapley`, one that reads the batch of a sample, which a mixture of
+two spectra does not have. Columns, rows and responses count from 0, a group
+may be a range on the axis, and the results also have the ids and the places
+of the groups on the axis. In `permutationImportance` a spectrum keeps its own
+batch and columns while its values change, and the reference values and
+classes are hidden from the model. A class score needs `reference`,
+as PATworks needs Y; a row without a class (`simca()`) counts as wrong.
 `node tools/check_explain.mjs`.
 
 <!-- ---- impute -->

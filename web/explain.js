@@ -32,6 +32,12 @@ export function functions({ Dataset, PatworksError, checkDataset, declared, engi
   /** An axis in a message. */
   const axisWords = (axis, unit) => `${axis.length} variables, ${axis[0]} to ${axis[axis.length - 1]} ${unit ?? ""}`.trim();
 
+  /** Refuse what is no dataset or has no spectra; `what` names it. */
+  function checkRows(dataset, what) {
+    checkDataset(dataset, what);
+    if (!dataset.rows) throw new PatworksError("EMPTY", `${what} has no spectra.`);
+  }
+
   /** Refuse what cannot be explained: no fitted model, a disposed one, one that takes no dataset, one whose rows depend on each other. */
   function checkModel(model) {
     if (typeof model === "function") return;
@@ -146,7 +152,7 @@ export function functions({ Dataset, PatworksError, checkDataset, declared, engi
 
     /** The chosen output for every row of `dataset`: { ids, values }, or { ids, labels } with predictionType: "labels". */
     async predict(dataset) {
-      checkDataset(dataset, "What predict() is given");
+      checkRows(dataset, "What predict() is given");
       dataset = stable(dataset);
       const output = await this.predicted(dataset);
       return { ids: dataset.ids.slice(), [this.outputKind === "class-label" ? "labels" : "values"]: output };
@@ -305,6 +311,13 @@ export function functions({ Dataset, PatworksError, checkDataset, declared, engi
     if (onProgress !== null && typeof onProgress !== "function") throw new PatworksError("INVALID_OPTION", "onProgress must be a function.");
   }
 
+  /** The mean of `count` values from `from` on. */
+  function mean(values, from, count) {
+    let sum = 0;
+    for (let k = from; k < from + count; k++) sum += values[k];
+    return sum / count;
+  }
+
   /** `flat` as lists of `size`. */
   const listsOf = (flat, size) => Array.from({ length: flat.length / size }, (_, k) => flat.slice(k * size, (k + 1) * size));
 
@@ -312,7 +325,7 @@ export function functions({ Dataset, PatworksError, checkDataset, declared, engi
   async function permutationImportance(model, dataset, options = {}) {
     const f = "permutationImportance()";
     onlyOptions(f, options, ["variableGroups", "variableGroupNames", "numRepeats", "seed", "rowBlocks", "scoring", "direction", "weights", "sampleWeights", "reference", "response", "classLabel", "predictionType", "maxEvaluations", "onProgress"]);
-    checkDataset(dataset, `What ${f} is given beside the model`);
+    checkRows(dataset, `What ${f} is given beside the model`);
     [dataset, options] = stable([dataset, options]);
     const { variableGroups = null, variableGroupNames = null, numRepeats = 10, seed = 2300, rowBlocks = null, scoring = "auto", direction = "auto", weights = null, sampleWeights = null, reference = null, maxEvaluations = 100000, onProgress = null } = options;
     wholeAtLeast(f, "numRepeats", numRepeats, 1);
@@ -367,8 +380,116 @@ export function functions({ Dataset, PatworksError, checkDataset, declared, engi
     };
   }
 
+  /** `spectra` (row-major) on the axis of `like`, with these ids and nothing else about the rows. */
+  function bare(like, spectra, ids) {
+    const { name, axis, axisName, axisUnit, responseName, responseUnit } = like;
+    return new Dataset({ name, axis, axisName, axisUnit, responseName, responseUnit, X: spectra, y: new Float64Array(ids.length).fill(NaN), ids, roles: ids.map(() => "explained"), sourceRows: ids.map((_, i) => i), source: null });
+  }
+
+  /** The most rows that one call asks a model for: many coalitions together save calls, and a report comes often enough. */
+  const BATCH = 256;
+
+  /** The parts of single predictions that groups of variables are answerable for: see permutationShapley() in patworks.js. */
+  async function permutationShapley(model, dataset, background, options = {}) {
+    const f = "permutationShapley()";
+    onlyOptions(f, options, ["variableGroups", "variableGroupNames", "numPermutations", "seed", "response", "classLabel", "maxEvaluations", "onProgress"]);
+    checkRows(dataset, `What ${f} explains the predictions of`);
+    checkRows(background, `The background of ${f}`);
+    [dataset, background, options] = stable([dataset, background, options]);
+    const { variableGroups = null, variableGroupNames = null, numPermutations = 64, seed = 2300, maxEvaluations = 200000, onProgress = null } = options;
+    wholeAtLeast(f, "numPermutations", numPermutations, 1);
+    checkRun(seed, onProgress);
+    requireFiniteSpectra(dataset, `${f}, the spectra to explain`);
+    requireFiniteSpectra(background, `${f}, the background`);
+    const { X, rows, cols, ids } = dataset;
+    if (!sameAxis(dataset.axis, background.axis)) throw fail("AXIS_MISMATCH", "FeatureWidth", `The spectra to explain have ${axisWords(dataset.axis, dataset.axisUnit)}, the background has ${axisWords(background.axis, background.axisUnit)}; both must have the same axis.`);
+    const columns = columnGroups(variableGroups, variableGroupNames, dataset, true);
+    const { groups } = columns;
+    const count = groups.length;
+    const limits = [
+      [rows, 32, "spectra to explain", "explain some of them: dataset.take([0, 1, 2])"],
+      [background.rows, 64, "spectra in the background", "take some that stand for all: pw.selectSamples()"],
+      [count, 32, "groups of variables", "join neighbours to bands in variableGroups"],
+      [numPermutations, 512, "permutations", "lower numPermutations"],
+    ].filter(([given, most]) => given > most);
+    if (limits.length) throw fail("TOO_LARGE", "Limits", `Too much for one run: ${limits.map(([given, most, what, advice]) => `${given} ${what}, at most ${most} (${advice})`).join("; ")}.`);
+    const gateway = gatewayOf(model, options);
+    if (gateway.outputKind === "class-label") throw fail("INVALID_OPTION", "ContinuousRequired", "A label has no parts that add up: explain the score of a class (classLabel), or the labels with permutationImportance().");
+    const reads = typeof gateway.model === "function" ? null : stepsOf(gateway.model).find((step) => declared(step).rows?.some(({ at }) => at !== "fit"));
+    if (reads) throw new PatworksError("UNSUPPORTED_MODEL", `${reads.op} reads what is known of a sample beside its spectrum, and a mixture of two spectra belongs to neither sample. Give a function that says what it is to be: (dataset) => fitted.predict(...).`);
+    const m = background.rows;
+    const total = rows * numPermutations * (count - 1);
+    const { predict, work } = evaluator(gateway, maxEvaluations, m + rows + total * m, `${rows} spectra × ${numPermutations} permutations × ${count - 1} steps × ${m} spectra of the background, and ${m + rows} as they are`, "Take fewer groups, fewer numPermutations or fewer spectra");
+
+    const base = mean(await predict(bare(background, background.X.slice(), background.ids.slice())), 0, m);
+    const prediction = await predict(bare(dataset, X.slice(), ids.slice()));
+    const drawn = engine().explainGroupOrders(count, numPermutations, seed);
+    const orders = listsOf(drawn, count);
+    // One coalition: the background with the values of the row in the groups replaced so far.
+    const means = new Float64Array(total);
+    const most = Math.max(1, Math.floor(BATCH / m));
+    let done = 0;
+    let batch = null; // the coalitions of the next call: { spectra, names, size }
+    const place = (coalition, what) => {
+      batch ??= { spectra: new Float64Array(Math.min(most, total - done) * m * cols), names: [], size: 0 };
+      batch.spectra.set(coalition, batch.size * m * cols);
+      for (const id of background.ids) batch.names.push(what(id));
+      batch.size++;
+    };
+    const finish = async () => {
+      const { spectra, names, size } = batch;
+      batch = null;
+      const predicted = await predict(bare(dataset, spectra, names));
+      for (let k = 0; k < size; k++) means[done + k] = mean(predicted, k * m, m);
+      done += size;
+      if (onProgress) await onProgress({ stage: "coalitions", done, total });
+    };
+    const coalition = new Float64Array(m * cols);
+    for (const [o, order] of orders.entries()) {
+      for (let row = 0; row < rows; row++) {
+        coalition.set(background.X);
+        for (let step = 0; step < count - 1; step++) {
+          for (const c of groups[order[step]]) for (let k = 0; k < m; k++) coalition[k * cols + c] = X[row * cols + c];
+          place(coalition, (id) => `${ids[row]} in ${id} (permutation ${o + 1}, step ${step + 1})`);
+          if (batch.size === most || done + batch.size === total) await finish();
+        }
+      }
+    }
+
+    let sums;
+    try {
+      sums = engine().explainShapley(base, prediction, drawn, count, means);
+    } catch (error) {
+      throw new PatworksError("NON_FINITE_OUTPUT", error?.message ?? String(error), { id: "patworks:explain:Numerics" });
+    }
+    const size = rows * count;
+    return {
+      method: "empirical-interventional-group-permutation",
+      conditional: false,
+      ...groupFields(columns, dataset),
+      baseValue: base,
+      prediction,
+      values: listsOf(sums.slice(0, size), count),
+      meanAbsoluteValue: sums.slice(2 * size),
+      standardDeviation: listsOf(sums.slice(size, 2 * size), count),
+      variabilityKind: "permutation-path-standard-deviation",
+      numPermutations,
+      backgroundCount: m,
+      queryCount: rows,
+      groupOrders: orders,
+      ids: ids.slice(),
+      backgroundIds: background.ids.slice(),
+      seed,
+      responseName: gateway.responseName,
+      responseUnit: gateway.responseUnit,
+      work,
+      provenance: gateway.provenance,
+    };
+  }
+
   return {
     permutationImportance,
+    permutationShapley,
     predictionGateway: async (model, options = {}) => new PredictionGateway(model, options),
   };
 }

@@ -136,6 +136,41 @@ def importance(root):
     ]
 
 
+def shapley(root):
+    """permutationShapley: each case a model (or a `function` that check_explain.mjs knows by its name), the spectra, the background and options, and the parts, or an error."""
+    test = Source(root, "ExplainShapleyTest.m")
+    boundary = Source(root, "ExplainBoundaryTest.m")
+    determinism = Source(root, "ExplainDeterminismTest.m")
+    classification = Source(root, "ExplainClassificationTest.m")
+    background, query, beta = np.array([[0, 1, 2], [2, 3, 4], [4, 5, 6]]), np.array([[5, 4, 3], [1, 2, 7]]), np.array([2, -3, 0])
+    total = {"model": {"coef": [[1], [1], [1]], "offset": 0}, "as": "function", "X": [[1, 1, 1]] * 2, "background": [[0, 0, 0]] * 4}
+    one = {"model": {"coef": [[1]], "offset": 0}, "as": "function"}
+    partition = test.pin("completeFeaturePartitionAndHardBudgetsAreRequired", "@(X) sum(X,2),ones(2,3),zeros(4,3),VariableGroups={[1 2]}), ...", "'patworks:explain:GroupPartition'", "@(X) sum(X,2),ones(2,3),zeros(4,3),NumPermutations=5,MaxEvaluations=85), ...", "'patworks:explain:Budget'")
+    limits = test.pin("queryAndBackgroundLimitsAreExplicitErrors", "@(X) X,ones(33,1),zeros(2,1)), 'patworks:explain:Limits');", "@(X) X,ones(1,1),zeros(65,1)), 'patworks:explain:Limits');")
+    return [
+        {"name": "a linear model: the distance from the mean background times the coefficient, in every order", "source": test.pin("linearModelHasExactAnalyticalGroupValues", "background=[0 1 2;2 3 4;4 5 6]; query=[5 4 3;1 2 7]; beta=[2;-3;0];", "explaintest.PredictionModel(beta,Offset=7),query,background,NumPermutations=5,Seed=8);", "testCase.verifyEqual(result.BaseValue,7+mean(background,1)*beta,AbsTol=1e-12);", "testCase.verifyEqual(result.Values,(query-mean(background,1)).*beta.',AbsTol=1e-12);", "testCase.verifyEqual(result.BaseValue+sum(result.Values,2),result.Prediction,AbsTol=1e-12);", "testCase.verifyEqual(result.StandardDeviation,zeros(2,3),AbsTol=1e-12);"),
+         "model": {"coef": [[2], [-3], [0]], "offset": 7}, "X": query.tolist(), "background": background.tolist(), "options": {"numPermutations": 5, "seed": 8}, "baseValue": float(7 + background.mean(axis=0) @ beta), "values": ((query - background.mean(axis=0)) * beta).tolist(), "standardDeviation": [[0] * 3] * 2, "tol": 1e-12},
+        {"name": "two variables as one group", "source": test.pin("duplicateChannelsCanBeExplainedAsOneCoherentGroup", "@(X) X(:,1).*X(:,2), ...", "[3 3],[0 0;2 2],VariableGroups={[1 2]},NumPermutations=3);", "testCase.verifyEqual(result.BaseValue,2); testCase.verifyEqual(result.Values,7);", "testCase.verifyEqual(result.Prediction,9);"),
+         "function": "product", "X": [[3, 3]], "background": [[0, 0], [2, 2]], "options": {"variableGroups": [[0, 1]], "numPermutations": 3}, "baseValue": 2, "values": [[7]], "prediction": [9]},
+        {"name": "a model that is not linear: the parts add up for every spectrum", "source": test.pin("nonlinearEfficiencyHoldsForEveryQuery", "@(X) X(:,1).*X(:,2)+sin(X(:,3)),[1 2 3;3 4 5], ...", "[0 0 0;2 1 3],NumPermutations=7,Seed=5);", "result.Prediction,AbsTol=2e-12);", '"empirical-interventional-group-permutation"', "testCase.verifyFalse(result.Conditional);"),
+         "function": "product and sine", "X": [[1, 2, 3], [3, 4, 5]], "background": [[0, 0, 0], [2, 1, 3]], "options": {"numPermutations": 7, "seed": 5}, "repeatable": True, "tol": 2e-12},
+        {"name": "one seed, one result", "source": test.pin("seededPathsAreRepeatableWithoutGlobalRNGChanges", "@(X) X(:,1).*X(:,2),[3 4],[0 0;1 2],NumPermutations=9,Seed=17);", "testCase.verifyEqual(second.Values,first.Values);"),
+         "function": "product", "X": [[3, 4]], "background": [[0, 0], [1, 2]], "options": {"numPermutations": 9, "seed": 17}, "repeatable": True, "tol": 2e-12},
+        {"name": "groups that leave a variable out", "source": partition, **total, "options": {"variableGroups": [[0, 1]]}, "error": "patworks:explain:GroupPartition"},
+        {"name": "one prediction more than allowed", "source": partition, **total, "options": {"numPermutations": 5, "maxEvaluations": 85}, "error": "patworks:explain:Budget"},
+        {"name": "33 spectra to explain", "source": limits, **one, "X": [[1]] * 33, "background": [[0]] * 2, "error": "patworks:explain:Limits"},
+        {"name": "65 spectra in the background", "source": limits, **one, "X": [[1]], "background": [[0]] * 65, "error": "patworks:explain:Limits"},
+        {"name": "whole numbers have a mean that is none", "source": boundary.pin("integerPredictionsArePromotedBeforeFractionalAveraging", "@(X) int32(X(:,1)), ...", "2,[0;1],NumPermutations=2);", "testCase.verifyEqual(result.BaseValue,.5);", "testCase.verifyEqual(result.Values,1.5);"),
+         **one, "X": [[2]], "background": [[0], [1]], "options": {"numPermutations": 2}, "baseValue": 0.5, "values": [[1.5]]},
+        {"name": "differences that are too large for a number", "source": boundary.pin("finitePointPredictionsCannotReturnOverflowedShapleyValues", "f=@(X) 1e308*sign(sum(X,2)-.5);", "f,[1 1],[0 0],NumPermutations=3), ...", "'patworks:explain:Numerics'"),
+         "function": "large sign", "X": [[1, 1]], "background": [[0, 0]], "options": {"numPermutations": 3}, "error": "patworks:explain:Numerics"},
+        {"name": "as many predictions as allowed", "source": determinism.pin("integerShapleyCountsKeepTheirExactWorkAndLinearTruth", "@(X) X(:,1)+2*X(:,2),[1 2],[0 0;1 1], ...", "NumPermutations=uint8(3),MaxEvaluations=uint8(9));", "testCase.verifyEqual(result.Values,[.5 3],AbsTol=1e-12);", "testCase.verifyEqual(result.Work.PredictionRows,9);"),
+         "model": {"coef": [[1], [2]], "offset": 0}, "as": "function", "X": [[1, 2]], "background": [[0, 0], [1, 1]], "options": {"numPermutations": 3, "maxEvaluations": 9}, "values": [[0.5, 3]], "predictionRows": 9, "tol": 1e-12},
+        {"name": "labels have no parts", "source": classification.pin("continuousEffectsRejectLabelsBeforeArithmetic", 'Classes=["low";"high"]);', "patworks.explain.permutationShapley(gateway,[2],[-1;1]), ...", "'patworks:explain:ContinuousRequired'"),
+         "model": {"coef": [[-1, 1]], "offset": 0, "classes": ["low", "high"]}, "gateway": {"predictionType": "labels"}, "X": [[2]], "background": [[-1], [1]], "error": "patworks:explain:ContinuousRequired"},
+    ]
+
+
 def main() -> None:
     root = pathlib.Path(sys.argv[1])
     commit = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
@@ -145,6 +180,7 @@ def main() -> None:
         "note": "Transcribed from the MATLAB tests named in each case's source.",
         "gateway": gateway(root),
         "importance": importance(root),
+        "shapley": shapley(root),
     }
     target = pathlib.Path(__file__).resolve().parents[1] / "crates/patworks-core/tests/fixtures/explain_patworks.json"
     target.write_text(json.dumps(out, indent=1) + "\n")

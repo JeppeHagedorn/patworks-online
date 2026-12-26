@@ -2,5 +2,7 @@
  "class score": ["PredictionGateway"],
  "important wavelengths": ["permutationImportance"],
  "feature importance": ["permutationImportance"],
- "black box": ["permutationImportance", "PredictionGateway"]
+ "SHAP": ["permutationShapley"],
+ "explain prediction": ["permutationShapley"],
+ "black box": ["permutationImportance", "permutationShapley", "PredictionGateway"]
 }

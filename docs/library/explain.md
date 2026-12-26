@@ -9,7 +9,7 @@
 - Not when: The model has one response: give the model itself to permutationImportance or permutationShapley. No score is a calibrated probability; those of knn() are shares of a few votes and move in steps, so small effects do not show. A model that ends in a transfer or a correction is explained with it, as are all its steps, and never by its last step alone.
 - Also called: explainability, explainable, class score, which output, target, interpret model, black box
 - Needs: classes
-- Compare with: PLSDA, SIMCA, KNN classification
+- Compare with: permutationImportance, permutationShapley, PLSDA
 - Evidence: explain_patworks.json#gateway[the score of a class, in the order of the model's classes]; check_explain.mjs[the score of a class against independent calculations] the class scores are those that independent calculations in Python give for the same models
 
 | Option | What it does | Unit | Default | Start with |
@@ -41,7 +41,7 @@ print(`least like ${classLabel} among its own samples: ${own.slice(0, 3).map(([i
 - Also called: variable importance, feature importance, important wavelengths, which wavelengths matter, breiman, shuffle, explain model, interpret, explainability, black box
 - Needs: response
 - Model: crossValidate
-- Compare with: VIPSelector, PredictionGateway, permutationTest
+- Compare with: permutationShapley, VIPSelector, PredictionGateway
 - Evidence: explain_patworks.json#importance; explain_reference.json#importance
 - Time: 9 s
 
@@ -84,4 +84,50 @@ else {
   print(`needed least: ${said(rows.at(-1))}`);
   table(rows.map(({ band, more, sd }) => ({ band, "larger error": +more.toFixed(3), "standard deviation": +sd.toFixed(3) })));
 }
+```
+
+## permutationShapley
+
+- Title: Why this prediction?
+- Stage: model
+- Purpose: Divides the difference between one prediction and the mean prediction of a background over the bands of the spectrum.
+- Use it when: One sample has a prediction that surprises, or somebody asks where its value comes from. The parts of the bands add up to the whole difference. The answer is always "compared with what": as background take calibration samples, or those that this one should resemble.
+- Not when: You ask what the model needs in general: permutationImportance answers that. The parts describe the model and are no causes: it predicts mixtures of two spectra that nobody measured, and bands that rise and fall together divide what one of them causes. After SNV or MSC a band also gets a share of what others do, through the scaling. The standard deviation is that of the orders in which the bands are replaced, not of the prediction.
+- Also called: shap, shapley values, explain prediction, why this value, contribution, local explanation, feature attribution, explainability, black box
+- Needs: response
+- Model: crossValidate
+- Compare with: permutationImportance, modelContributions, PredictionGateway
+- Evidence: explain_patworks.json#shapley; explain_reference.json#shapley; explain_reference.json#exact
+- Time: 5 s
+
+| Option | What it does | Unit | Default | Start with |
+| --- | --- | --- | --- | --- |
+| variableGroups | The bands: a list with for each the places of its variables, counted from 0, or a range on the axis such as { start: 1200, end: 1300 }. Together they hold every variable once; at most 32. Left out, every variable is one by itself | | none | 10 to 20 bands |
+| variableGroupNames | A name for each band; without them "group_1", "group_2" and so on | | none | the range of each band |
+| numPermutations | Orders in which the bands are replaced, 512 at most. More of them bring the parts nearer to the exact values | | 64 | 64 |
+| response | Which response, for a model that predicts several: 0 is the first | | none | leave out |
+| classLabel | The class whose score is explained; a classifier needs it | | none | leave out |
+| maxEvaluations | Most predictions the run may ask for; one that needs more is refused before it starts | | 200000 | leave out |
+
+<!-- expect: \S.*: predicted -?\d+\.\d{3}, the others -?\d+\.\d{3} on average -->
+<!-- expect: largest part: \S+ to \S+ .*: [+-]\d+\.\d{3} -->
+<!-- expect: all parts together: [+-]\d+\.\d{3}, the whole difference -->
+```js
+// Why does the model predict most for this sample? The difference from up to 40 others, divided over 10 bands.
+const fitted = await template.fit(cal);
+const predicted = Array.from((await fitted.predict(cal)).values);
+const highest = predicted.indexOf(Math.max(...predicted)); // or the place of the sample you want to know about
+const others = predicted.map((_, i) => i).filter((i) => i !== highest);
+const background = cal.take(others.filter((_, i) => i % Math.ceil(others.length / 40) === 0));
+const count = Math.min(10, cal.cols);
+const edge = (k) => Math.round((k * cal.cols) / count);
+const bands = Array.from({ length: count }, (_, k) => Array.from({ length: edge(k + 1) - edge(k) }, (_, j) => edge(k) + j));
+const found = await pw.permutationShapley(fitted, cal.take([highest]), background, { variableGroups: bands });
+const [parts, spread] = [found.values[0], found.standardDeviation[0]];
+const signed = (v) => `${v < 0 ? "-" : "+"}${Math.abs(v).toFixed(3)}`;
+print(`${cal.ids[highest]}: predicted ${found.prediction[0].toFixed(3)}, the others ${found.baseValue.toFixed(3)} on average`);
+const rows = found.groupRanges.map(({ start, end }, k) => ({ band: `${+start.toFixed(1)} to ${+end.toFixed(1)}`, part: parts[k], error: spread[k] / Math.sqrt(found.numPermutations) })).sort((a, b) => Math.abs(b.part) - Math.abs(a.part));
+print(`largest part: ${rows[0].band} ${cal.axisUnit}: ${signed(rows[0].part)}`);
+print(`all parts together: ${signed(parts.reduce((sum, v) => sum + v, 0))}, the whole difference`);
+table(rows.map(({ band, part, error }) => ({ band, part: +part.toFixed(3), "standard error": +error.toFixed(3) })));
 ```

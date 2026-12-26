@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Explaining a fitted model (pw.predictionGateway(), pw.permutationImportance();
-// web/explain.js) through the public API.
+// Explaining a fitted model (pw.predictionGateway(), pw.permutationImportance(),
+// pw.permutationShapley(); web/explain.js) through the public API.
 //
 //   node tools/check_explain.mjs
 //
@@ -10,9 +10,11 @@
 // centroids that independent NumPy calculations gave for the same models
 // (classifiers_reference.json, plsda_reference.json; the limits are those of
 // check_classifiers.mjs and check_plsda.mjs for the same numbers).
-// permutationImportance() of SNV and PLS on beer against an independent NumPy
-// calculation that draws the same orders (explain_reference.json,
-// tools/make_explain_reference.py). Then what a caller sees: every kind of
+// Both permutation functions with SNV and PLS on beer against an independent
+// NumPy calculation that draws the same orders, and the Shapley values also
+// against their definition (explain_reference.json,
+// tools/make_explain_reference.py), and with PLS alone against its
+// coefficients. Then what a caller sees: every kind of
 // fitted model is taken, and what cannot be explained is refused with what to
 // do.
 
@@ -200,6 +202,7 @@ const fitted = await pw.pipeline(pw.snv(), pw.pls({ components: 4 })).fit(cal);
   await refused("an option of another name", () => pw.predictionGateway(fitted, { metadata: {} }), "INVALID_OPTION", "metadata");
   await refused("other wavelengths", () => values(fitted, {}, test.window(400, 1000)), "AXIS_MISMATCH patworks:explain:FeatureWidth", "926 variables");
   await refused("spectra that are no dataset", () => values(fitted, {}, test.X), "INVALID_OPTION", "dataset");
+  await refused("no spectra", () => values(fitted, {}, test.take([])), "EMPTY");
   await refused("a prediction that is no number, by the name of the spectrum", () => values((d) => d.ids.map((_, i) => (i === 2 ? NaN : i))), "NON_FINITE patworks:explain:Prediction", test.ids[2]);
   await refused("rows of different length", () => values((d) => d.ids.map((_, i) => (i ? [1] : [1, 2]))), "SHAPE_MISMATCH patworks:explain:Prediction");
 }
@@ -334,8 +337,116 @@ console.log("\npermutationImportance: what a caller sees\n");
   await refused("options of a gateway given again", { variableGroups: [[0]], response: 0 }, ["patworks:explain:GatewayOptions"], { model: again && (await pw.predictionGateway(fitted)) });
   await refused("labels asked of a gateway of numbers", { variableGroups: [[0]], predictionType: "labels" }, ["patworks:explain:GatewayOptions"], { model: await pw.predictionGateway(fitted) });
   await refused("a score that does not exist, and for which spectra", { variableGroups: [[0]], scoring: "syx", reference: test.y.map(() => 1) }, ["INVALID_SCORE patworks:explain:Metric", "the spectra as they are"]);
+  await refused("no spectra", { variableGroups: [[0]] }, ["EMPTY"], { data: test.take([]) });
   await refused("an option of another name", { groups: [[0]] }, ["INVALID_OPTION", "variableGroups"]);
 }
 await called("permutationImportance()", (d) => pw.permutationImportance(fitted, d, { variableGroups: [[0, 1], { start: 1400, end: 1500 }], numRepeats: 2 }), { data: test });
+
+// --------------------------------------------------------- permutationShapley
+
+console.log("\npermutationShapley: PATworks' own tests\n");
+/** The functions of those tests that are no linear model. */
+const FUNCTIONS = {
+  product: (x) => x[0] * x[1],
+  "product and sine": (x) => x[0] * x[1] + Math.sin(x[2]),
+  "large sign": (x) => 1e308 * Math.sign(x.reduce((a, b) => a + b, 0) - 0.5),
+};
+const rowsOf = (d) => Array.from({ length: d.rows }, (_, i) => Array.from(d.X.subarray(i * d.cols, (i + 1) * d.cols)));
+/** The largest gap between the parts of every row and its prediction minus the base. */
+const unexplained = (found) => Math.max(...found.values.map((row, i) => Math.abs(found.baseValue + row.reduce((a, b) => a + b, 0) - found.prediction[i])));
+for (const c of upstream.shapley) {
+  const model = c.function ? (d) => rowsOf(d).map(FUNCTIONS[c.function]) : made(c);
+  const run = async () => pw.permutationShapley(c.gateway ? await pw.predictionGateway(model, c.gateway) : model, datasetOf(c.X), datasetOf(c.background), c.options);
+  if (c.error) {
+    const error = await run().then(() => null, (e) => e);
+    check(`${c.name}: refused, ${c.error}`, error?.details?.id === c.error, `${error?.details?.id}: ${error?.message}`);
+    continue;
+  }
+  const found = await run();
+  const gaps = [];
+  for (const field of ["values", "standardDeviation"]) if (c[field]) gaps.push(apart(found[field].flatMap((row) => Array.from(row)), c[field].flat()));
+  if (c.baseValue !== undefined) gaps.push(Math.abs(found.baseValue - c.baseValue));
+  if (c.prediction) gaps.push(apart(found.prediction, c.prediction));
+  within(c.name, Math.max(unexplained(found), ...gaps), c.tol ?? 0);
+  if (c.predictionRows) check(`${c.name}: ${c.predictionRows} predictions`, found.work.predictionRows === c.predictionRows);
+  if (c.repeatable) check(`${c.name}: a second run gives the same`, JSON.stringify(await run()) === JSON.stringify(found) && found.conditional === false && found.method === "empirical-interventional-group-permutation");
+}
+
+console.log("\npermutationShapley: SNV and PLS on beer, against an independent calculation\n");
+const upTo = (d, n) => d.take(Array.from({ length: n }, (_, i) => i));
+for (const c of reference.shapley) {
+  const found = await pw.permutationShapley(fitted, upTo(test, c.queries), upTo(cal, c.background), { variableGroups: c.groups.map(listed), numPermutations: c.numPermutations, seed: c.seed });
+  check(`${c.name}: the same orders`, JSON.stringify(found.groupOrders.map((order) => Array.from(order))) === JSON.stringify(c.groupOrders));
+  const flat = (rows) => rows.flatMap((row) => Array.from(row));
+  const gaps = [[[found.baseValue], [c.baseValue]], [found.prediction, c.prediction], [flat(found.values), c.values.flat()], [flat(found.standardDeviation), c.standardDeviation.flat()], [found.meanAbsoluteValue, c.meanAbsoluteValue]].map(([a, b]) => apart(a, b));
+  within(`${c.name}: base, predictions, parts and standard deviations`, Math.max(...gaps), 1e-10);
+  within(`${c.name}: the parts add up to the prediction`, unexplained(found), 1e-10);
+}
+{
+  // The exact values, a weighted sum over all 32 coalitions: the mean over 512 random orders is within 5 standard errors of them.
+  const c = reference.exact;
+  const found = await pw.permutationShapley(fitted, upTo(test, c.queries), upTo(cal, c.background), { variableGroups: c.groups.map(listed), numPermutations: 512, maxEvaluations: 1e6 });
+  const off = c.rows.flatMap(({ values }, i) => values.map((v, g) => Math.abs(found.values[i][g] - v) / (found.standardDeviation[i][g] / Math.sqrt(512))));
+  within("512 orders: the exact Shapley values, in standard errors", Math.max(...off), 5);
+}
+{
+  // PLS alone is linear: the part of a band is what its coefficients make of the spectrum minus the mean background, whatever the order. (A test of PATworks, on 20 bands of the same study.)
+  const linear = await pw.pipeline(pw.pls({ components: 4 })).fit(cal);
+  const groups = reference.shapley[0].groups;
+  const found = await pw.permutationShapley(linear, test, cal, { variableGroups: groups.map(listed), numPermutations: 8 });
+  const middle = Array.from({ length: cal.cols }, (_, j) => cal.ids.reduce((sum, _id, i) => sum + cal.X[i * cal.cols + j], 0) / cal.rows);
+  const b = linear.coef;
+  const wanted = test.ids.flatMap((_, i) => groups.map((group) => listed(group).reduce((sum, j) => sum + (test.X[i * test.cols + j] - middle[j]) * b[j], 0)));
+  within("PLS without a step before it: x minus the mean background, times the coefficients", apart(found.values.flatMap((row) => Array.from(row)), wanted), 1e-9);
+  within("... and no order differs from another", Math.max(...found.standardDeviation.flatMap((row) => Array.from(row))), 1e-9);
+  within("... and the base is the mean reference value of the calibration", Math.abs(found.baseValue - cal.y.reduce((a, b) => a + b, 0) / cal.rows), 1e-9);
+}
+
+console.log("\npermutationShapley: what a caller sees\n");
+{
+  const bands = [{ start: 400, end: 1098 }, { start: 1100, end: 1698 }, { start: 1700, end: 2250 }];
+  const [some, base] = [upTo(test, 3), upTo(cal, 10)];
+  const events = [];
+  const found = await pw.permutationShapley(fitted, some, base, { variableGroups: bands, numPermutations: 20, onProgress: (event) => events.push(event) });
+  check("a report per batch of coalitions, up to all of them", events.every(({ stage, total }) => stage === "coalitions" && total === 3 * 20 * 2) && events.at(-1).done === 120 && events.length === Math.ceil(120 / 25), JSON.stringify(events));
+  check("names, places and ids for a plot", found.groupNames.join() === "group_1,group_2,group_3" && found.groupRanges[2].start === 1700 && alike(found.ids, some.ids) && alike(found.backgroundIds, base.ids) && found.responseUnit === beer.responseUnit && found.values.length === 3 && found.values[0].length === 3);
+  check("the work: predictions asked for, and in how many calls", found.work.predictionRows === 10 + 3 + 120 * 10 && found.work.predictionCalls === 2 + events.length && found.work.fits === 0, JSON.stringify(found.work));
+  check("a result is plain data", JSON.stringify(structuredClone(found)) === JSON.stringify(found));
+  const again = await pw.permutationShapley(await pw.predictionGateway(fitted), some, base, { variableGroups: bands, numPermutations: 20 });
+  check("a gateway gives what its model gives, and every run the same", JSON.stringify(again) === JSON.stringify(found));
+  const stopped = await pw.permutationShapley(fitted, some, base, { variableGroups: bands, onProgress: async ({ done }) => { if (done >= 50) throw new Error("enough"); } }).catch((e) => e.message);
+  check("an error in an onProgress that waits ends the run too", stopped === "enough", stopped);
+  const whole = await pw.permutationShapley(fitted, some, base, { variableGroups: [{ start: 400, end: 2250 }], numPermutations: 2 });
+  check("one group has the whole difference, without a coalition", unexplained(whole) < 1e-12 && whole.work.predictionRows === 13);
+  const classed = inClasses([10, 12.5]);
+  const classifier = await pw.pipeline(pw.snv(), pw.plsda({ components: 2 })).fit(classed);
+  const score = await pw.permutationShapley(classifier, classed.take([0, 1]), classed.take([2, 3, 4]), { classLabel: "alpha", variableGroups: [Array.from({ length: 15 }, (_, k) => k), Array.from({ length: 15 }, (_, k) => 15 + k)], numPermutations: 4 });
+  const own = await (await pw.predictionGateway(classifier, { classLabel: "alpha" })).predict(classed.take([0, 1]));
+  check("the score of a class: its parts add up", unexplained(score) < 1e-12 && alike(score.prediction, own.values) && score.provenance.classLabel === "alpha" && score.responseName === null);
+  let seen = null;
+  await pw.permutationShapley((d) => ((seen = d), d.ids.map(() => 1)), some, base, { variableGroups: bands, numPermutations: 1 });
+  check("a function sees spectra, the axis and what each row is made of", seen.groups === null && seen.y.every(Number.isNaN) && seen.axisUnit === "nm" && /^T3 in C10 \(permutation 1, step 2\)$/.test(seen.ids.at(-1)), seen.ids.at(-1));
+
+  const refused = async (what, options, words, { model = fitted, data = some, background = base } = {}) => {
+    const text = await refusal(() => pw.permutationShapley(model, data, background, { variableGroups: bands, ...options }));
+    check(`refused: ${what}`, words.every((word) => text.includes(word)), text);
+  };
+  await refused("every variable by itself, and what to do", { variableGroups: undefined }, ["TOO_LARGE patworks:explain:Limits", "926 groups of variables, at most 32", "variableGroups"]);
+  await refused("all that is too much at once", { numPermutations: 513 }, ["40 spectra to explain, at most 32", "80 spectra in the background, at most 64", "513 permutations, at most 512"], { data: cal, background: new pw.Dataset({ ...cal, X: Float64Array.from([...cal.X, ...cal.X]), y: Float64Array.from([...cal.y, ...cal.y]), ids: [...cal.ids, ...cal.ids.map((id) => `${id}b`)], roles: [...cal.roles, ...cal.roles], sourceRows: [...cal.sourceRows, ...cal.sourceRows] }) });
+  await refused("groups that leave variables out: how many and which first", { variableGroups: bands.slice(1) }, ["patworks:explain:GroupPartition", "350 of 926", "column 0 (400)"]);
+  await refused("more predictions than allowed, and how they come about", { maxEvaluations: 100 }, ["TOO_LARGE patworks:explain:Budget", "3853 predictions", "3 spectra × 64 permutations × 2 steps × 10 spectra of the background", "allows 100"]);
+  await refused("a background on another axis", {}, ["AXIS_MISMATCH patworks:explain:FeatureWidth", "the background has 301 variables, 400 to 1000 nm"], { background: base.window(400, 1000) });
+  await refused("no background", {}, ["INVALID_OPTION", "background"], { background: null });
+  await refused("a background without spectra", {}, ["EMPTY", "background"], { background: cal.take([]) });
+  await refused("labels, and what to do", { variableGroups: [Array.from({ length: 30 }, (_, k) => k)] }, ["patworks:explain:ContinuousRequired", "classLabel"], { model: await pw.predictionGateway(classifier, { predictionType: "labels" }), data: classed.take([0]), background: classed.take([1]) });
+  await refused("a classifier without a class", {}, ["patworks:explain:ClassRequired"], { model: classifier });
+  for (const numPermutations of [0, 2.5]) await refused(`numPermutations ${numPermutations}`, { numPermutations }, ["INVALID_OPTION", "numPermutations"]);
+  await refused("a gap in the background", {}, ["NON_FINITE", "the background", "C1"], { background: new pw.Dataset({ ...base, X: base.X.map((v, k) => (k === 7 ? NaN : v)) }) });
+  await refused("a mixture that the model cannot take, by what it is made of", {}, ["NON_FINITE patworks:explain:Prediction", "T1 in C2 (permutation 1, step 1)"], { model: (d) => d.ids.map((id) => (id === "T1 in C2 (permutation 1, step 1)" ? NaN : 1)) });
+  const byBatch = new pw.Dataset({ ...cal, groups: cal.ids.map((_, i) => `batch ${i % 4}`), groupName: "batch" });
+  const centred = await pw.pipeline(pw.groupCenterStep(), pw.pls({ components: 2 })).fit(byBatch);
+  await refused("a model that reads the batch of a sample, which a mixture does not have", {}, ["UNSUPPORTED_MODEL", "GroupCenter", "(dataset) => fitted.predict(...)"], { model: centred });
+}
+await called("permutationShapley()", (d) => pw.permutationShapley(fitted, d, upTo(cal, 4), { variableGroups: [{ start: 400, end: 1200 }, { start: 1202, end: 2250 }], numPermutations: 3 }), { data: upTo(test, 2) });
 
 finish("Checks of the explanations passed.");

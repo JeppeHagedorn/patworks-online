@@ -21230,6 +21230,20 @@ export async function predictionGateway(...args) {
 export async function permutationImportance(...args) {
   return viaPart(explainPart, "permutationImportance", args, false);
 }
+/**
+ * Why a fitted model predicts what it does for each spectrum of `dataset`
+ * (patworks.explain.permutationShapley): permutationShapley(model, dataset,
+ * background, { variableGroups, numPermutations, seed }) divides the
+ * difference from the mean prediction of the spectra `background` over the
+ * groups, which hold every variable once. Gives baseValue, prediction and
+ * values (per row, per group): baseValue + the sum of a row = its prediction.
+ * At most 32 rows, 64 background spectra, 32 groups and 512 permutations.
+ * Other options as in permutationImportance(); onProgress({ stage:
+ * "coalitions", done, total }).
+ */
+export async function permutationShapley(...args) {
+  return viaPart(explainPart, "permutationShapley", args, false);
+}
 
 // ---- impute
 

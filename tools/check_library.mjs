@@ -187,6 +187,7 @@ const NOT_SHOWN = {
   "bootstrapPCA.maxMemoryMB": "a limit on memory, which no small study reaches (tools/check_uncertainty.mjs)",
   "bootstrapPLS.maxMemoryMB": "as for bootstrapPCA",
   "permutationImportance.maxEvaluations": "a limit on the number of predictions, which no small study reaches (tools/check_explain.mjs)",
+  "permutationShapley.maxEvaluations": "the same",
   "kernelTwoSampleTest.maxKernelBytes": "as for bootstrapPCA (tools/check_adaptation.mjs)",
   "challengeModel.response": "1 is the only value that is taken",
   "challengeModel.minCoverage": "a share, of which this check tries only whole numbers, and 1 is all",
