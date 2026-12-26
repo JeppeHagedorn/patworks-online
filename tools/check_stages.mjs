@@ -1140,6 +1140,33 @@ section("a message, and the red words of a split", async () => {
   await page.context().close();
 });
 
+section("a message that comes while the browser tells of sizes", async () => {
+  // Seen in WebKit once in twelve runs: a file is read, and what the page says of it comes between two observers of one frame.
+  const page = await opened("/#stage=data");
+  const before = errors.length;
+  const got = await page.evaluate(async () => {
+    const [message, probe] = [document.getElementById("file-status"), document.createElement("div")];
+    let deep = document.querySelector("main");
+    for (let k = 0; k < 12; k++) deep = deep.appendChild(document.createElement("div")); // (told of its size after all that the page watches)
+    deep.append(probe);
+    const frames = async (count) => { for (let k = 0; k < count; k++) await new Promise(requestAnimationFrame); };
+    const said = [];
+    let words = "";
+    new ResizeObserver(() => (message.textContent = words)).observe(probe);
+    await frames(3);
+    for (const text of ["Opened a file.", "Opened a file, with a few words about it, and then some more, so that it takes more than one line of the page.", ""]) {
+      words = text;
+      probe.style.height = `${text.length + 1}px`;
+      await frames(3);
+      said.push(["message" in document.documentElement.dataset, document.documentElement.style.getPropertyValue("--said") === (text ? `${message.offsetHeight + 8}px` : "0px")]);
+    }
+    return said;
+  });
+  await page.waitForTimeout(100);
+  check("shown and hidden, with room for it under the page, and no error", [got, errors.slice(before)], [[[true, true], [true, true], [false, true]], []]);
+  await page.context().close();
+});
+
 section("a message that makes the page need a scroll bar", async () => {
   // Where a scroll bar takes its width from the page, nothing gets narrower with it, and nothing that the page watches changes twice in a frame.
   const barred = await launchBrowser({ bars: true });
