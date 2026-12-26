@@ -26,7 +26,7 @@
 
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { answers, launchBrowser, leftLoaded, loadedAll, root, servePage, web } from "./page_browser.mjs";
+import { answers, browserName, launchBrowser, leftLoaded, loadedAll, root, servePage, web } from "./page_browser.mjs";
 import { applySplitCard, idle, openSpectra } from "./saved_analyses.mjs";
 import { placeOf } from "../web/page-state.js";
 import { CHANGES, movedByResults, pressWhile, underHeader, WIDE_LETTERS } from "./presses.mjs";
@@ -1138,6 +1138,39 @@ section("a message, and the red words of a split", async () => {
   await at(page, null);
   check("a split chosen after test results were seen: said in red in every stage (as in one page, once), and not before", [none, each.filter((count) => count !== 1).length, await red()], [0, 0, 1]);
   await page.context().close();
+});
+
+section("a message that makes the page need a scroll bar", async () => {
+  // Where a scroll bar takes its width from the page, all that the page watches gets narrower with it: not in the frame that measured the message.
+  const barred = await launchBrowser({ bars: true });
+  for (const size of [...SIZES, { width: 375, height: 700 }]) {
+    const context = await barred.newContext({ viewport: size, hasTouch: true, serviceWorkers: "block" });
+    const page = leftLoaded(await context.newPage());
+    const own = [];
+    page.on("pageerror", (error) => own.push(error.message));
+    await page.goto(`${origin}/#stage=data`);
+    await loadedPage(page);
+    await idle(page);
+    const came = [];
+    for (const stage of ["data", "compare", "predict"]) {
+      await page.evaluate((id) => (location.hash = `stage=${id}`), stage);
+      await at(page, stage);
+      const say = (words) => page.evaluate(async (text) => {
+        document.getElementById("file-status").textContent = text;
+        for (let frame = 0; frame < 5; frame++) await new Promise(requestAnimationFrame);
+        return innerWidth - document.documentElement.clientWidth;
+      }, words);
+      await say("");
+      await page.setViewportSize({ width: size.width, height: 6000 });
+      const height = (await page.evaluate(() => document.body.offsetHeight)) + 10; // (the window in which the stage just fits)
+      await page.setViewportSize({ width: size.width, height });
+      const [before, after] = [await say(""), await say("Opened a file, with a few words about it.")];
+      came.push(browserName !== "chromium" || (before === 0 && after > 0));
+    }
+    check(`${size.width} px wide: it comes with the message in three stages, and no page logs an error`, [came, own], [[true, true, true], []]);
+    await context.close();
+  }
+  await barred.close();
 });
 
 section("a message from one page whose advice was followed, or that sends nowhere", async () => {

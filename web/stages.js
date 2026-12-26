@@ -394,8 +394,9 @@ export function attachStages(host, late) {
     });
   told = new MutationObserver(tell);
   told.observe(message, { childList: true, characterData: true, subtree: true });
-  // (The page gets as much longer as it is high: what stands last can be scrolled above it.)
-  new ResizeObserver(() => root.style.setProperty("--said", "message" in root.dataset ? `${message.offsetHeight + 8}px` : "0px")).observe(message);
+  // (The page gets as much longer as it is high: what stands last can be scrolled above it. In the next frame: a page that no
+  // longer fits gets a scroll bar, which on most computers makes what other observers watch narrower, this line too.)
+  new ResizeObserver(() => requestAnimationFrame(() => root.style.setProperty("--said", "message" in root.dataset ? `${message.offsetHeight + 8}px` : "0px"))).observe(message);
   if (now === null && !late) tell(); // (written while this was loading)
   close.addEventListener("click", () => {
     sends.clear();

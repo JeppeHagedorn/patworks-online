@@ -79,10 +79,14 @@ function asError() {
   });
 }
 
-/** Start the browser asked for, with the font asked for; with --view=stages every page of the app opens in stages (page_stages.mjs). */
-export async function launchBrowser() {
+/**
+ * Start the browser asked for, with the font asked for; with --view=stages every page of the app opens in stages (page_stages.mjs).
+ * `bars`: with scroll bars that take their width from the page, as most computers have them, and Playwright's WebKit. (Playwright
+ * hides Chromium's; an iPad draws its own over the page.)
+ */
+export async function launchBrowser({ bars = false } = {}) {
   const playwright = createRequire(import.meta.url)("playwright");
-  const browser = await playwright[browserName].launch(font ? { env: withFont(font) } : {});
+  const browser = await playwright[browserName].launch({ ...(font && { env: withFont(font) }), ...(bars && browserName === "chromium" && { ignoreDefaultArgs: ["--hide-scrollbars"] }) });
   if (font) {
     // Is it what the page's letters are drawn in?
     const page = await browser.newPage();
