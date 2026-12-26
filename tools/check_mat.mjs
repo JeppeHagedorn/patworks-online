@@ -2,8 +2,9 @@
 // Check MATLAB's .mat files (pw.datasets.readMAT; web/mat.js, handed on by
 // web/example-studies.js):
 //   1. every value of the files in tools/fixtures/mat, against what SciPy's
-//      loadmat() reads in them (expected.json, by tools/make_mat_fixtures.py):
-//      bit for bit, with nothing more and nothing less in the result;
+//      loadmat() reads in them, and for MATLAB's strings the package mat-io
+//      (expected.json, by tools/make_mat_fixtures.py): bit for bit, with
+//      nothing more and nothing less in the result;
 //   2. PATworks' two synthetic `dataset` objects, against the numbers of its
 //      GranuleViewsTest.m (exact, as there);
 //   3. files that are damaged: cut at every byte, a typed error unless the cut
@@ -13,7 +14,8 @@
 //   5. what is refused, and that the message says what to do;
 //   6. that the reader waits for the first file, and that the page takes .mat
 //      files into the script cell as bytes.
-// No MATLAB has read or written any of these files here.
+// No MATLAB has read or written any of these files here. The four files of
+// PATworks' studies that MATLAB wrote are read by tools/check_own_studies.mjs.
 //
 //   node tools/check_mat.mjs
 //
@@ -49,13 +51,18 @@ const NAMED = { NaN: NaN, Infinity: Infinity, "-Infinity": -Infinity, "-0": -0 }
 /** The first difference of a value of readMAT() from what SciPy reads, or "". */
 function differ(here, want, path) {
   const keys = (value) => Object.keys(value).sort().join(", ");
-  if (typeof want === "string") return here === want ? "" : `${path} is ${JSON.stringify(here)}, not ${JSON.stringify(want)}`;
+  if (want === null || typeof want === "string") return here === want ? "" : `${path} is ${JSON.stringify(here)}, not ${JSON.stringify(want)}`;
   if (here === null || typeof here !== "object") return `${path} is ${JSON.stringify(here)}`;
   if (Array.isArray(want)) return Array.isArray(here) && here.length === want.length ? (want.map((item, i) => differ(here[i], item, `${path}[${i}]`)).find(Boolean) ?? "") : `${path} is no list of ${want.length}`;
   if (want.struct) {
     if (Object.getPrototypeOf(here) !== null) return `${path} has a prototype`;
     if (Object.keys(here).join() !== Object.keys(want.struct).join()) return `${path} has the fields ${keys(here)}`;
     return Object.keys(want.struct).map((key) => differ(here[key], want.struct[key], `${path}.${key}`)).find(Boolean) ?? "";
+  }
+  if (want.texts) {
+    // A string array of MATLAB: a plain list, a missing text null.
+    if (keys(here) !== "data, shape" || JSON.stringify(here) !== JSON.stringify({ data: want.texts, shape: want.shape })) return `${path} is ${JSON.stringify(here)}, not ${JSON.stringify(want)}`;
+    return "";
   }
   if (keys(here) !== keys(want)) return `${path} has ${keys(here)}, not ${keys(want)}`;
   for (const [key, value] of Object.entries(want)) {
@@ -75,7 +82,7 @@ function differ(here, want, path) {
   return "";
 }
 
-console.log(`\n1. Every value, against SciPy ${manifest.scipy}\n`);
+console.log(`\n1. Every value, against SciPy ${manifest.scipy} and mat-io ${manifest.matio}\n`);
 const whole = {};
 for (const [name, { how, variables }] of Object.entries(manifest.files)) {
   const { value, message } = await outcome(bytesOf(name));
@@ -83,11 +90,14 @@ for (const [name, { how, variables }] of Object.entries(manifest.files)) {
   check(`${name} (${how}): ${Object.keys(variables).length} variables`, value ? [Object.getPrototypeOf(value) === null ? "" : "the result has a prototype", Object.keys(value).join() === Object.keys(variables).join() ? "" : `it has ${Object.keys(value)}`, ...Object.entries(variables).map(([key, want]) => (key in value ? differ(value[key], want, key) : `no ${key}`))] : message);
 }
 {
-  const [first, second] = ["scipy_v6.mat", "scipy_v7.mat"].map((name) => JSON.stringify(manifest.files[name].variables));
-  check("the same variables, packed and not packed", first === second ? "" : "SciPy reads the two files differently");
+  for (const kind of ["scipy", "strings"]) {
+    const [first, second] = [`${kind}_v6.mat`, `${kind}_v7.mat`].map((name) => JSON.stringify(manifest.files[name].variables));
+    check(`${kind}: the same variables, packed and not packed`, first === second ? "" : "the two files are expected to differ");
+  }
   const kinds = new Set();
   const walk = (value) => {
-    if (typeof value === "string") kinds.add("text");
+    if (value === null) kinds.add("missing");
+    else if (typeof value === "string") kinds.add("text");
     else if (Array.isArray(value)) kinds.add("texts"), value.forEach(walk);
     else if (value.struct) kinds.add("struct"), Object.values(value.struct).forEach(walk);
     else {
@@ -97,7 +107,7 @@ for (const [name, { how, variables }] of Object.entries(manifest.files)) {
     }
   };
   Object.values(manifest.files).forEach(({ variables }) => Object.values(variables).forEach(walk));
-  check("the files hold every kind of value that readMAT gives", ["text", "texts", "struct", "unsupported", "data", "cells", "items", "class"].filter((kind) => !kinds.has(kind)));
+  check("the files hold every kind of value that readMAT gives", ["text", "missing", "texts", "struct", "unsupported", "data", "cells", "items", "class"].filter((kind) => !kinds.has(kind)));
 }
 
 // --------------------------------------------------- 2. PATworks' objects
@@ -137,7 +147,7 @@ for (const name of Object.keys(manifest.files)) {
     between.add(at);
   }
   const names = Object.keys(manifest.files[name].variables);
-  const subsystem = name.startsWith("objects_") ? word(bytes, 116) : 0;
+  const subsystem = /^(objects|strings|tables)_/.test(name) ? word(bytes, 116) : 0;
   const faults = [];
   let fewer = 0;
   for (let length = 0; length < bytes.length; length++) {
@@ -156,8 +166,8 @@ for (const name of Object.keys(manifest.files)) {
   const codes = {};
   const faults = [];
   let slowest = 0;
-  const names = Object.keys(manifest.files).filter((name) => name !== "scipy_v7.mat" && name !== "objects_v7.mat");
-  for (let trial = 0; trial < 6000; trial++) {
+  const names = Object.keys(manifest.files).filter((name) => !name.endsWith("_v7.mat"));
+  for (let trial = 0; trial < 9000; trial++) {
     const name = names[trial % names.length];
     const bytes = bytesOf(name);
     // Mostly in the tags and sizes: small numbers, all ones, and any byte.
@@ -168,7 +178,7 @@ for (const name of Object.keys(manifest.files)) {
     codes[result.code] = (codes[result.code] ?? 0) + 1;
     if (!result.value && !typed(result)) faults.push(`trial ${trial}, ${name}: ${result.error?.stack}`);
   }
-  check(`6000 files with one to three bytes changed: ${Object.entries(codes).map(([code, n]) => `${code} ${n}`).join(", ")}`, faults);
+  check(`9000 files with one to three bytes changed: ${Object.entries(codes).map(([code, n]) => `${code} ${n}`).join(", ")}`, faults);
   check("each of them in less than 2 s", slowest < 2000 ? "" : `${slowest.toFixed(0)} ms`);
 }
 
@@ -257,6 +267,100 @@ await harm("a subsystem in the middle of a variable", join(header(undefined, 136
   await harm("three times 11 MB of zeros: counted over the whole file", file(...Array(3).fill(million(11))), "TOO_LARGE", "256 MB", { mb: 700, ms: 20000 });
   await harm("257 MB that are only unpacked, never made into anything", file(packed(matrix(5, [1, 1], "z", element(2, new Uint8Array(257e6))))), "TOO_LARGE", "256 MB", { mb: 700, ms: 20000 });
 }
+// Strings: a file with the variables given, an x, and the part where MATLAB keeps what its objects hold.
+const u32 = (...values) => element(6, raw(new Uint32Array(values)));
+const words = (...values) => matrix(15, [1, values.length], "", element(13, raw(new BigUint64Array(values.map(BigInt)))));
+const opaque = (name, ids = [0xdd000000, 2, 1, 1, 1, 1], { type = "string", system = "MCOS" } = {}) => element(14, join(u32(17, 0), element(1, ascii(name)), element(1, ascii(system)), element(1, ascii(type)), matrix(13, [ids.length, 1], "", u32(...ids))));
+const NO_OBJECT = [0, 0, 0, 0, 0, 0];
+/** The table of objects: one string, whose property "any" is the first value. */
+function objectTable({ version = 4, names = ["any", "string"], count = names.length, classes = [0, 0, 0, 0, 0, 2, 0, 0], saved = [0, 0, 1, 1, 1, 0], objects = [...NO_OBJECT, 1, 0, 0, 1, 0, 1] } = {}) {
+  const text = ascii(names.map((name) => `${name}\0`).join(""));
+  const listed = join(text, new Uint8Array(-text.length & 7));
+  const lists = [classes, saved, objects, [0, 0], [], [], [0, 0]];
+  const places = lists.reduce((all, list) => [...all, all.at(-1) + 4 * list.length], [40 + listed.length]);
+  return join(raw(new Uint32Array([version, count, ...places])), listed, ...lists.map((list) => raw(new Uint32Array(list))));
+}
+/** That part as a matrix. `values`: the matrices of the properties. */
+function objectPart({ values = [words(1, 2, 1, 1, 2, 0x620061)], field = "MCOS", cells = undefined, first = undefined, wrapper = "FileWrapper__", held = undefined, order = "IM", structs = [1, 1], ...table } = {}) {
+  const bytes = objectTable(table);
+  const all = [first ?? matrix(UINT8, [bytes.length, 1], "", element(2, bytes)), EMPTY, ...values];
+  const object = held ?? element(14, join(u32(17, 0), element(1, new Uint8Array(0)), element(1, ascii("MCOS")), element(1, ascii(wrapper)), matrix(CELL, [cells ?? all.length, 1], "", ...(cells === 0 ? [] : all))));
+  const inside = join(new Uint8Array([0, 1, ...ascii(order), 0, 0, 0, 0]), matrix(STRUCT, structs, "", element(5, raw(new Int32Array([5]))), element(1, ascii(`${field}\0`)), object));
+  return matrix(UINT8, [1, inside.length], "", element(2, inside));
+}
+const objectFile = (part, ...variables) => {
+  const before = join(...variables, one);
+  return join(header(undefined, BigInt(128 + before.length)), before, part);
+};
+const isText = (want) => ({ s, x }) => (s === want && x.data[0] === 1 ? "" : JSON.stringify(s));
+const isUnsupported = ({ s, x }) => (s?.unsupported === "string" && x.data[0] === 1 ? "" : JSON.stringify(s));
+await harm("a string made here", objectFile(objectPart(), opaque("s")), "read", isText("ab"));
+await harm("a string that begins with a byte order mark keeps it", objectFile(objectPart({ values: [words(1, 2, 1, 1, 2, 0x61feff)] }), opaque("s")), "read", isText("\ufeffa"));
+await harm("35 MB of other objects beside a string are not read", objectFile(objectPart({ values: [words(1, 2, 1, 1, 2, 0x620061), matrix(UINT8, [35e6, 1], "", element(2, new Uint8Array(35e6)))] }), opaque("s")), "read", isText("ab"));
+await harm("a first variable that is none, in a file with strings", objectFile(objectPart(), element(5, new Uint8Array(8))), "INVALID_MAT", "the first variable has an element of type 5");
+for (const [what, part, reference] of [
+  ["a table of objects of version 3", { version: 3 }],
+  ["one of version 5", { version: 5 }],
+  ["a class called string in a package", { names: ["any", "string", "my"], classes: [0, 0, 0, 0, 3, 2, 0, 0] }],
+  ["an object of another class", { names: ["any", "strings"] }],
+  ["a property of another name", { names: ["all", "string"] }],
+  ["a property that is no value", { saved: [0, 0, 1, 1, 2, 0] }],
+  ["two properties", { saved: [0, 0, 2, 1, 1, 0, 1, 1, 0, 0] }],
+  ["no saved property", { objects: [...NO_OBJECT, 1, 0, 0, 0, 1, 1] }],
+  ["a value that is no list of 64-bit numbers", { values: [matrix(DOUBLE, [1, 5], "", doubles([1, 2, 1, 1, 0]))] }],
+  ["a value without content", { values: [EMPTY] }],
+  ["a value without numbers", { values: [matrix(15, [0, 0], "")] }],
+  ["a value of signed numbers", { values: [matrix(15, [1, 5], "", element(12, raw(new BigInt64Array([1n, 2n, 1n, 1n, 0n]))))] }],
+  ["texts of version 2", { values: [words(2, 2, 1, 1, 1, 97)] }],
+  ["a part for Java alone", { field: "java" }],
+  ["a part with nothing for objects", { held: EMPTY }],
+  ["a part of another class", { wrapper: "FileWrapper2_" }],
+  ["a part in reverse byte order", { order: "MI" }],
+  ["two parts", { structs: [1, 2] }],
+  ["a part of no cells", { cells: 0 }],
+  ["a part without a table", { first: EMPTY }],
+  ["an array of objects", {}, opaque("s", [0xdd000000, 2, 1, 2, 1, 1, 1])],
+  ["another mark", {}, opaque("s", [0xdd000001, 2, 1, 1, 1, 1])],
+  ["another system", {}, opaque("s", undefined, { system: "java" })],
+]) await harm(`a string kept in a way that is not known (${what}): it says so, and the rest opens`, objectFile(objectPart(part), reference ?? opaque("s")), "read", isUnsupported);
+await harm("a string without the part that holds its text", file(opaque("s"), one), "read", isUnsupported);
+await harm("a part that is no MAT file", objectFile(matrix(UINT8, [1, 16], "", element(2, new Uint8Array(16))), opaque("s")), "read", isUnsupported);
+await harm("a part that is no list of bytes", objectFile(matrix(DOUBLE, [1, 1], "", doubles([1])), opaque("s")), "read", isUnsupported);
+for (const [what, part, said, reference] of [
+  ["an object beyond the list", {}, "not in the list of objects", opaque("s", [0xdd000000, 2, 1, 1, 7, 1])],
+  ["the object 0", {}, "not in the list of objects", opaque("s", [0xdd000000, 2, 1, 1, 0, 1])],
+  ["a value that is not there", { saved: [0, 0, 1, 1, 1, 9] }, "whose text is not there"],
+  ["a list of names that is cut off", { count: 9e8 }, "list of names that ends early"],
+  ["a list of properties that is cut off", { saved: [0, 0, 4294967295, 0], objects: [], classes: [] }, "not in the list of objects"],
+  ["2,147,483,647 cells that are not there", { cells: 2147483647 }, "ends before"],
+  ["more texts than there are", { values: [words(1, 2, 1000, 1000, 1, 97)] }, "fewer texts than its size, 1000 x 1000"],
+  ["a size of many factors", { values: [words(1, 32, ...Array(32).fill(2147483647))] }, "fewer texts than its size"],
+  ["a text longer than its letters", { values: [words(1, 2, 1, 1, 5, 97)] }, "a string that ends early"],
+  ["lengths that go beyond any number", { values: [words(1, 2, 1, 2, 0xfffffffffffffffen, 1, 97)] }, "a string that ends early"],
+  ["one dimension", { values: [words(1, 1, 1, 1, 97)] }, "no size that can be"],
+  ["33 dimensions", { values: [words(1, 33, ...Array(33).fill(1), 1, 97)] }, "no size that can be"],
+  ["a size that is cut off", { values: [words(1, 3, 0, 5)] }, "fewer texts than its size"],
+]) await harm(`a string with ${what}`, objectFile(objectPart(part), reference ?? opaque("s")), "INVALID_MAT", said);
+{
+  const many = 100000;
+  const texts = words(1, 2, many, 1, ...Array(many).fill(0));
+  await harm("one array of 100,000 texts, named once", objectFile(objectPart({ values: [texts] }), opaque("s")), "read", ({ s }) => (s.data.length === many && s.data.every((text) => text === "") ? "" : "other texts"));
+  await harm("the same, named 20 times: 2,000,000 texts", objectFile(objectPart({ values: [texts] }), matrix(CELL, [20, 1], "s", ...Array(20).fill(opaque("")))), "TOO_LARGE", "256 MB", { mb: 400, ms: 20000 });
+  const each = 30000;
+  // As a column of strings in a struct array is saved: an object for each.
+  const objects = objectPart({
+    saved: [0, 0, ...Array.from({ length: each }, (_, k) => [1, 1, 1, k]).flat()],
+    objects: [...NO_OBJECT, ...Array.from({ length: each }, (_, k) => [1, 0, 0, k + 1, 0, k + 1]).flat()],
+    values: Array.from({ length: each }, (_, k) => words(1, 2, 1, 1, 1, 65 + (k % 26))),
+  });
+  await harm("30,000 strings of one text each", objectFile(objects, matrix(CELL, [each, 1], "s", ...Array.from({ length: each }, (_, k) => opaque("", [0xdd000000, 2, 1, 1, k + 1, 1])))), "read", ({ s }) => (s.cells.every((text, k) => text === String.fromCharCode(65 + (k % 26))) ? "" : "other texts"), { mb: 700, ms: 20000 });
+}
+const deepString = (depth) => (depth ? matrix(CELL, [1, 1], "", deepString(depth - 1)) : opaque(""));
+await harm(`a string ${MAT_LIMITS.depth} deep`, objectFile(objectPart(), oneCell("s", deepString(MAT_LIMITS.depth - 1))), "read", ({ s }) => {
+  let at = s;
+  for (let k = 0; k < MAT_LIMITS.depth; k++) at = at.cells[0];
+  return at === "ab" ? "" : "another value";
+});
 {
   const most = new Uint8Array(MAT_LIMITS.bytes + 1);
   most.set(file(one));
@@ -334,5 +438,5 @@ check("without mat.js the refusal says so, and the names of the studies still an
   check("the script cell takes .mat files, and gives them as bytes", [/\bmat\b/.test(binary) ? "" : `BINARY_NAME is ${binary}`, accept.includes(".mat") ? "" : `its input accepts ${accept}`]);
 }
 
-console.log(failures ? `\n${failures} check(s) FAILED.` : "\nMAT files are read as SciPy reads them, and nothing else gets through.");
+console.log(failures ? `\n${failures} check(s) FAILED.` : "\nMAT files are read as SciPy and mat-io read them, and nothing else gets through.");
 process.exit(failures ? 1 : 0);

@@ -5992,8 +5992,13 @@ print(X.shape); // [60, 926]: X.data has row after row
 | `'text'` (char) | a text; several rows are a list of texts, each with its blanks at the end |
 | cell | `{ cells, shape }`, in the same order |
 | struct | an object; an array of them is `{ items, shape }` |
+| `"text"` (string) | a text; several are `{ data: [texts], shape }`, row by row; a missing one is `null` |
 | object of the old kind, such as PLS_Toolbox's `dataset` | `{ class, fields }`: its data, nothing of it is run |
-| string (`"text"`), table, datetime, categorical, function handle, sparse, complex, 64-bit integers that a number here cannot hold | `{ unsupported: "string" }` and so on, so that the rest of the file opens |
+| table, datetime, categorical, function handle, sparse, complex, 64-bit integers that a number here cannot hold | `{ unsupported: "table" }` and so on, so that the rest of the file opens |
+
+MathWorks' description of the format does not say how strings are kept. They are looked up
+as MATLAB is seen to write them today, in the part of the file for objects; a string
+kept in another way is `{ unsupported: "string" }`.
 
 Files of versions 6 and 7 are read, packed or not. `MAT_UNSUPPORTED` refuses version 7.3
 (HDF5), version 4 and files with their bytes in reverse, and says how to save
@@ -6008,12 +6013,17 @@ the reference is an independent one: `node tools/check_mat.mjs` compares every v
 files that SciPy's `savemat` wrote, or that were put together byte by byte from
 MathWorks' description of the format (`tools/make_mat_fixtures.py`; made-up numbers), with
 what SciPy's `loadmat` reads in them, and the two synthetic `dataset` objects of
-PATworks' tests with the numbers of `GranuleViewsTest.m`. No file that MATLAB itself
-wrote is among them. The eight of PATworks' studies were compared with SciPy by
-hand when this was built, 346 arrays and texts, all the same; by their headers MATLAB
-wrote four of them (barley, glucose, straw, tablets) and SciPy the others. The check then
-cuts each file at every byte, changes bytes in 6000 copies, and tries files made to do
-harm and every limit.
+PATworks' tests with the numbers of `GranuleViewsTest.m`. SciPy does not read strings:
+those are in files that the package [mat-io](https://github.com/foreverallama/matio) 1.0.2
+wrote, and are compared with what it reads. The check then cuts each file at every byte,
+changes bytes in 9000 copies, and tries files made to do harm and every limit. None of
+these files was written by MATLAB itself. By their headers four of the eight files of
+PATworks' studies were (barley, glucose, straw, tablets; SciPy wrote the others), and those may
+not be added here. `node tools/check_own_studies.mjs` reads all eight from a copy of
+PATworks, in the job of the glucose study, which holds up no publication: 346 arrays and
+texts are compared with SciPy, and 18 string arrays with a second reading in Python
+(`tools/make_own_studies_reference.py`). mat-io, run by hand when this was built, reads
+the same 18.
 
 ## Batches: grouped validation and scoring
 
@@ -8204,7 +8214,10 @@ node tools/check_glucose.mjs
 - `tools/check_example_studies.mjs` asks for every example study of PATworks by
   name (see *Example studies*).
 - `tools/check_mat.mjs` reads MATLAB files with `readMAT` and compares every value
-  with what SciPy reads in them; then damaged and harmful ones (see *MATLAB files*).
+  with what SciPy reads in them, and strings with what mat-io reads; then damaged
+  and harmful ones (see *MATLAB files*).
+- `tools/check_own_studies.mjs` reads PATworks' eight `.mat` files from a copy of
+  PATworks, which it is given: none of them is needed for the other checks.
 - `tools/check_samples.mjs` follows the information about the samples
   (`dataset.samples`) through the readers, `stack`, `toCSV` and every function
   that gives a dataset back, row by row, and holds `stack` to PATworks' own

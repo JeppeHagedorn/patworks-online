@@ -145,12 +145,12 @@ show("dark subtracted, a white for each sample", pw.divideByReference(light, net
 - Title: Read a MATLAB file
 - Stage: data
 - Purpose: Reads the variables of a .mat file: numbers, texts, cells and structs, by name.
-- Use it when: The spectra were saved in MATLAB or Octave, or come from a public data set as .mat. Attach the file to the script cell. The result has every variable by name: the numbers of a matrix are in .data, row after row, and its size is in .shape. Look at that first, then say which matrix holds the spectra, which the wavelengths and which the reference values.
-- Not when: The file is of version 7.3, which MATLAB needs above 2 GB and some people have as their default: save it again with "-v7". Text in double quotes, tables and dates of MATLAB are not read; they come as { unsupported: "string" }, and the rest of the file opens. In MATLAB, cellstr(ids) turns such ids into a cell, which is read. Nothing tells spectra in columns from spectra in rows: with as many samples as wavelengths, draw one before you go on.
+- Use it when: The spectra were saved in MATLAB or Octave, or come from a public data set as .mat. Attach the file to the script cell. The result has every variable by name: the numbers of a matrix are in .data, row after row, and its size is in .shape; the ids of samples, if they are strings, are in .data too. Look at that first, then say which matrix holds the spectra, which the wavelengths and which the reference values.
+- Not when: The file is of version 7.3, which MATLAB needs above 2 GB and some people have as their default: save it again with "-v7". Tables, dates and categories of MATLAB are not read; they come as { unsupported: "table" }, and the rest of the file opens. In MATLAB, table2array(T) and string(c) turn them into what is read. Nothing tells spectra in columns from spectra in rows: with as many samples as wavelengths, draw one before you go on.
 - Also called: import, open, file, mat, matlab, matlab file, octave, scipy, workspace, eigenvector, pls toolbox, dataset object, struct
 - Needs: files
 - Compare with: load+loadStudy, readTable, SpectralData, withReferences
-- Evidence: check_mat.mjs[1. Every value, against SciPy] files with every kind of value, read as another program reads them; check_mat.mjs[2. PATworks' objects of class dataset] the numbers of PATworks' own test
+- Evidence: check_mat.mjs[1. Every value, against SciPy] files with every kind of value, read as other programs read them; check_mat.mjs[2. PATworks' objects of class dataset] the numbers of PATworks' own test
 
 <!-- expect: X is \d+ x \d+, axis is 1 x \d+; every value as it was: yes -->
 ```js

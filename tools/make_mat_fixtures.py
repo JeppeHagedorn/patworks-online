@@ -3,8 +3,12 @@
 
     python3 -I tools/make_mat_fixtures.py /path/to/patworks
 
+Needs SciPy, and for the strings of MATLAB the package mat-io 1.0.2 (PyPI,
+BSD-3-Clause, https://github.com/foreverallama/matio) with h5py and pandas; to
+check the files (tools/check_mat.mjs) none of them is needed.
+
 Writes tools/fixtures/mat/*.mat and expected.json. All numbers are made up here;
-no file and no value of a study is among them. Three kinds of file:
+no file and no value of a study is among them. Four kinds of file:
 
 - written by SciPy's savemat(): every class it can write, packed and not, with
   awkward doubles, arrays of three and four dimensions, empty ones, cells and
@@ -14,13 +18,18 @@ no file and no value of a study is among them. Three kinds of file:
   class, elements that fit in their own tag, text in 16 bits, empty cells
   without any content, function handles, objects of today's MATLAB (string,
   table) with their subsystem, variables packed and not in one file;
+- written by mat-io: MATLAB's strings, which SciPy neither writes nor reads,
+  alone, in structs and in cells, and beside a table and dates; one that mat-io
+  cannot write, of no texts at all, is put together here and read by mat-io;
 - PATworks' own fixture tests/fixtures/granule_legacy_objects.mat (MIT licence;
   two synthetic objects of class `dataset`, made by the script beside it).
 
 What a file holds is what SciPy's loadmat() reads in it, an independent reader,
-written down in the form that readMAT() documents. For the files made here it is
-also compared with what they were made from.
+written down in the form that readMAT() documents; for strings it is what mat-io
+reads. For the files made here it is also compared with what they were made from.
 """
+import importlib.metadata
+import itertools
 import json
 import math
 import pathlib
@@ -30,7 +39,9 @@ import sys
 import warnings
 import zlib
 
+import matio
 import numpy as np
+import pandas as pd
 import scipy
 import scipy.io
 import scipy.sparse
@@ -38,6 +49,7 @@ from scipy.io.matlab import MatlabFunction, MatlabObject, MatlabOpaque
 
 COMMIT = "004e1f45ea3ed8004a0a8410982dfc1739e4fd75"
 OUT = pathlib.Path(__file__).resolve().parent / "fixtures" / "mat"
+MATIO = importlib.metadata.version("mat-io")
 HEAD = b"MATLAB 5.0 MAT-file, made by tools/make_mat_fixtures.py"
 OUT.mkdir(exist_ok=True)
 expected = {}
@@ -55,27 +67,35 @@ def number(v):
     return "-0" if v == 0 and math.copysign(1, v) < 0 else v
 
 
-def tree(v, typed):
+def texts(v):
+    """A string array of mat-io in the form of readMAT(), its texts under `texts`; a missing one is None."""
+    each = [None if isinstance(text, float) else str(text) for text in v.ravel(order="C")]
+    return each[0] if len(each) == 1 else {"texts": each, "shape": list(v.shape)}
+
+
+def tree(v, typed, other=None):
     """
     A value of loadmat() in the form of readMAT(); a struct is { struct: its
     fields }. `typed` is the same value read with mat_dtype=True, which alone
-    says what is logical (and drops the second part of complex numbers).
+    says what is logical (and drops the second part of complex numbers), and
+    `other` what mat-io reads, for the strings.
     """
     if isinstance(v, MatlabOpaque):
         name = v.ravel()[0]["_Class"]
-        return {"unsupported": name.decode() if isinstance(name, bytes) else str(name)}
+        name = name.decode() if isinstance(name, bytes) else str(name)
+        return texts(other) if name == "string" and other is not None else {"unsupported": name}
     if isinstance(v, MatlabFunction):
         return {"unsupported": "function_handle"}
     if scipy.sparse.issparse(v):
         return {"unsupported": "sparse"}
     if v.dtype.names:
-        items = [{"struct": {name: tree(item[name], other[name]) for name in v.dtype.names}} for item, other in zip(v.ravel(order="C"), typed.ravel(order="C"))]
+        items = [{"struct": {name: tree(item[name], same[name], None if third is None else third[name]) for name in v.dtype.names}} for item, same, third in together(v, typed, other)]
         value = items[0] if v.size == 1 else {"items": items, "shape": list(v.shape)}
         return {"class": v.classname, "fields": value} if isinstance(v, MatlabObject) else value
     if v.dtype == object and v.size and all(item is None for item in v.ravel()):
         return {"struct": {}}  # (a struct without fields)
     if v.dtype == object:
-        return {"cells": [tree(item, other) for item, other in zip(v.ravel(order="C"), typed.ravel(order="C"))], "shape": list(v.shape)}
+        return {"cells": [tree(*items) for items in together(v, typed, other)], "shape": list(v.shape)}
     if v.dtype.kind == "U":
         rows = [str(row) for row in v.ravel()]
         return "" if not rows else rows[0] if len(rows) == 1 else rows
@@ -88,15 +108,20 @@ def tree(v, typed):
     return {"data": [number(x) for x in v.ravel(order="C")], "shape": shape, **({"logical": True} if typed.dtype.kind == "b" else {})}
 
 
-def record(name, made=None, how=""):
-    """The expected values of a file, held to what it was made from where that is numbers."""
+def together(v, typed, other):
+    return zip(v.ravel(order="C"), typed.ravel(order="C"), itertools.repeat(None) if other is None else other.ravel(order="C"))
+
+
+def record(name, made=None, how="", strings=False):
+    """The expected values of a file, held to what it was made from where that is numbers. `strings`: with those that mat-io reads."""
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")  # (complex numbers with mat_dtype; how sparse ones will be given)
         read, typed = [{key: v for key, v in scipy.io.loadmat(OUT / name, mat_dtype=mat_dtype, uint16_codec="utf-16-le").items() if not key.startswith("__")} for mat_dtype in (False, True)]
     for key, v in (made or {}).items():
         if isinstance(v, np.ndarray) and v.dtype.kind in "fiub" and not np.array_equal(read[key], v, equal_nan=v.dtype.kind == "f"):
             sys.exit(f"{name}, {key}: SciPy reads {read[key]!r}, not {v!r}")
-    expected[name] = {"how": how, "variables": {key: tree(v, typed[key]) for key, v in read.items()}}
+    other = matio.load_from_mat(str(OUT / name)) if strings else {}
+    expected[name] = {"how": how, "variables": {key: tree(v, typed[key], other.get(key)) for key, v in read.items()}}
 
 
 # ------------------------------------------------------- written by SciPy
@@ -232,6 +257,65 @@ for name, wrap in (("objects_v7.mat", packed), ("objects_v6.mat", lambda v: v)):
     (OUT / name).write_bytes(header(128 + len(body)) + body + wrap(subsystem) + wrap(back))
     record(name, how="byte by byte: objects of today's MATLAB, whose content is in the subsystem")
 
+# ------------------------------------------------- MATLAB's strings, by mat-io
+
+TEXT = np.dtypes.StringDType(na_object=np.nan)
+
+
+def string(*rows):
+    return np.array(rows, dtype=TEXT)
+
+
+several = string(["Å 1", "", "a longer text \U0001F600"], ["x", np.nan, "z"])
+cube = np.array([[["a", "bb"], ["ccc", ""]], [["吸光度", "e"], ["f", "g\0h"]]], dtype=TEXT)
+strings = {
+    "one": string(["nm"]), "several": several, "row": string(["m5", "mp5", "mp6"]), "column": string(["S1"], ["S1"], ["S2"], ["S10"]),
+    "empty": string([""]), "missing": string([np.nan]), "cube": cube, "number": big[0],
+    "study": {"X": big[0], "ids": string(["S1"], ["S1"], ["S2"]), "unit": string(["cm^-1"]), "inner": {"names": string(["weight", "hardness"])}},
+    "cell": cells((1, 3), string(["in a cell"]), np.array([[7.0]]), several),
+    "last": string(["the last"]),
+}
+objects = {
+    "before": string(["read"]), "table": pd.DataFrame({"a": [1.0, 2.0], "b": np.array(["x", "y"], dtype=TEXT)}),
+    "times": np.array([["2026-01-31", "2026-02-01"]], dtype="datetime64[ms]"), "study": {"t": pd.DataFrame({"c": [3.0]}), "ids": string(["S1", "S2"])},
+    "after": string(["read", "too"]), "x": np.array([[1.0, 2.0]]),
+}
+for name, made, is_packed, how in (
+    ("strings_v7.mat", strings, True, "strings, by mat-io, packed"), ("strings_v6.mat", strings, False, "strings, by mat-io, not packed"),
+    ("tables_v7.mat", objects, True, "strings beside tables and dates, by mat-io"),
+):
+    matio.save_to_mat(str(OUT / name), made, version="v7", do_compression=is_packed)
+    data = (OUT / name).read_bytes()
+    (OUT / name).write_bytes(HEAD.ljust(116) + data[116:])  # (without the date)
+    record(name, how=how, strings=True)
+    for key, v in made.items():
+        if isinstance(v, np.ndarray) and v.dtype == TEXT and expected[name]["variables"][key] != texts(v):
+            sys.exit(f"{name}, {key}: mat-io reads {expected[name]['variables'][key]!r}, not {v!r}")
+
+
+def wrapper(*values):
+    """A subsystem with these string arrays, each given as its numbers of 64 bits."""
+    count = len(values)
+    names = b"any\0string\0".ljust(16, b"\0")
+    tables = [
+        [0, 0, 0, 0, 0, 2, 0, 0],  # classes: none, then "string"
+        [0, 0] + [n for k in range(count) for n in (1, 1, 1, k)],  # saved properties: none, then "any" with the value k
+        [0] * 6 + [n for k in range(count) for n in (1, 0, 0, k + 1, 0, k + 1)],  # objects
+        [0, 0], [], [], [0, 0],
+    ]
+    places = list(itertools.accumulate((4 * len(t) for t in tables), initial=40 + len(names)))
+    table = struct.pack("<10I", 4, 2, *places) + names + b"".join(struct.pack(f"<{len(t)}I", *t) for t in tables)
+    defaults = matrix("cell", [2, 1], "", *[matrix("struct", [1, 0], "", fields([]))] * 2)  # for each class: none
+    cell = [matrix("uint8", [len(table), 1], "", element(UINT8, table)), EMPTY, *[matrix("uint64", [1, len(v)], "", stored(UINT64, v)) for v in values], defaults, matrix("int32", [2, 1], "", stored(INT32, [0, 0])), defaults]
+    held = matrix("opaque", None, "", element(INT8, b"MCOS"), element(INT8, b"FileWrapper__"), matrix("cell", [len(cell), 1], "", *cell))
+    content = b"\0\1IM\0\0\0\0" + matrix("struct", [1, 1], "", fields(["MCOS"], held, width=5))
+    return matrix("uint8", [1, len(content)], "", element(UINT8, content))
+
+
+front = opaque("noTexts", "string", 1, 1) + opaque("noRows", "string", 2, 1) + matrix("double", [1, 1], "x", stored(UINT8, [1])) + opaque("word", "string", 3, 1)
+(OUT / "strings_none.mat").write_bytes(header(128 + len(front)) + front + wrapper([1, 2, 0, 0], [1, 2, 0, 3], [1, 2, 1, 1, 2, ord("n") | ord("m") << 16]))
+record("strings_none.mat", how="byte by byte: string arrays of no texts", strings=True)
+
 legacy = subprocess.run(["git", "-C", sys.argv[1], "show", f"{COMMIT}:tests/fixtures/granule_legacy_objects.mat"], check=True, capture_output=True).stdout
 (OUT / "patworks_legacy_objects.mat").write_bytes(legacy)
 record("patworks_legacy_objects.mat", how="PATworks' tests/fixtures/granule_legacy_objects.mat")
@@ -251,5 +335,5 @@ refused["version4.mat"] = "MAT_UNSUPPORTED"
 refuse("bigendian.mat", header(order=">") + matrix("double", [1, 2], "x", stored(DOUBLE, [1.0, 2.0], ">"), order=">"), "MAT_UNSUPPORTED")
 refuse("version73.mat", (b"MATLAB 7.3 MAT-file, made by tools/make_mat_fixtures.py".ljust(116) + b"\0" * 8 + b"\0\2IM").ljust(512, b"\0") + b"\x89HDF\r\n\x1a\n" + b"\0" * 88, "MAT_UNSUPPORTED")
 
-(OUT / "expected.json").write_text(json.dumps({"generator": "tools/make_mat_fixtures.py", "scipy": scipy.__version__, "numpy": np.__version__, "patworks": COMMIT, "files": expected, "refused": refused}, ensure_ascii=False, allow_nan=False).replace('"files": {', '"files": {\n').replace('}}, "', '}},\n"') + "\n")
-print(f"{len(expected)} files with {sum(len(f['variables']) for f in expected.values())} variables, {len(refused)} refused, by SciPy {scipy.__version__}")
+(OUT / "expected.json").write_text(json.dumps({"generator": "tools/make_mat_fixtures.py", "scipy": scipy.__version__, "matio": MATIO, "numpy": np.__version__, "patworks": COMMIT, "files": expected, "refused": refused}, ensure_ascii=False, allow_nan=False).replace('"files": {', '"files": {\n').replace('}}, "', '}},\n"') + "\n")
+print(f"{len(expected)} files with {sum(len(f['variables']) for f in expected.values())} variables, {len(refused)} refused, by SciPy {scipy.__version__} and mat-io {MATIO}")
