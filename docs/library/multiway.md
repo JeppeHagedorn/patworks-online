@@ -21,7 +21,7 @@
 | seed (only with initialization: "random") | Another seed is another start | | any whole number |
 | maxIterations | Most iterations of the search; when they are used up there is a warning | iterations | 200, for overlapping bands thousands |
 | tolerance | The search ends when the sum of squared residuals changes by less than this part of it | | 1e-8 |
-| missingX | What to do with NaN: "error" refuses it, "em" fits the cells that are there and fills the others from the model. A channel without a single value cannot be filled: leave it out of the array (there is a warning) | | "em" for cut-out scatter |
+| missingX | What to do with NaN: "error" refuses it, "em" fits the cells that are there and fills the others from the model. A channel without a single value cannot be filled: leave it out of the array. With center: true neither can a cell that no sample has, as when scatter is cut out at the same place everywhere (a warning says so) | | "em" for cut-out scatter, with center: false |
 
 <!-- expect: 1 component: \d+\.\d % left, core consistency 100 % -->
 <!-- expect: 3 components: \d\.\d % left, core consistency (9\d|100) % -->
@@ -80,7 +80,7 @@ for (const r of [0, 1, 2]) {
 | algorithm | "hosvd" takes the main directions of each dimension by itself, in one step; "hooi" goes on from there to the best fit | | "hosvd", then see what "hooi" gains |
 | maxIterations | Most iterations of "hooi", or of filling gaps; when they are used up there is a warning | iterations | 100 |
 | tolerance | They end when the sum of squared residuals changes by less than this part of it | | 1e-8 |
-| missingX | What to do with NaN: "error" refuses it, "em" fits the cells that are there and fills the others from the model | | "error" |
+| missingX | What to do with NaN: "error" refuses it, "em" fits the cells that are there and fills the others from the model. A cell that no sample has, as when scatter is cut out at the same place everywhere, can be filled only with center: false, and a channel without a single value not at all (a warning says so) | | "error" |
 
 <!-- expect: ranks 3 x 1 x 3: \d+\.\d % left, \d+ numbers instead of \d+ -->
 <!-- expect: ranks 6 x 2 x 3: \d\.\d % left, \d+ numbers instead of \d+ -->
@@ -169,8 +169,8 @@ model.factors.slice(1).forEach(({ X, cols, labels }, mode) => {
 - Title: Maximum likelihood PCA
 - Stage: explore
 - Purpose: PCA in which every single value counts by how precise it is, so noisy channels and doubtful values pull less.
-- Use it when: The noise differs strongly between values and you know how much: it grows with the signal, a detector is weak at its edge, or some spectra are averages of fewer scans. Standard deviations come from repeat scans or from what is known of the detector. New spectra are projected by their own precision. A value to be ignored, or a missing one, gets the mean of its variable and a very large standard deviation; another number there, such as 0 or -999, can end in a wrong model.
-- Not when: The noise is about the same everywhere: that is ordinary PCA without centring, only slower. Guessed standard deviations can do harm. It never centres: subtract the mean yourself, if at all. Where many standard deviations differ more than about tenfold it can end in a poorer model than the best there is, and nothing warns you; compare with fewer components, or limit the smallest and largest ones.
+- Use it when: The noise differs strongly between values and you know how much: it grows with the signal, a detector is weak at its edge, or some spectra are averages of fewer scans. Standard deviations come from repeat scans or from what is known of the detector. New spectra are projected by their own precision. A missing value, or one to be ignored, gets a very large standard deviation and at first the mean of its variable; fit one component, put its reconstruct() there, and add one component at a time.
+- Not when: The noise is about the same everywhere: that is ordinary PCA without centring, only slower. Guessed standard deviations can do harm. It never centres: subtract the mean yourself, if at all. Where standard deviations differ more than about tenfold, be it only for a few values, it can end in a poorer model than the best there is, and nothing warns you; compare with fewer components, or limit the smallest and largest ones.
 - Also called: mlpca, weighted pca, wentzell, heteroscedastic noise, measurement errors, uncertainty, known noise, weights, signal dependent noise
 - Needs: repeats
 - Compare with: PCA

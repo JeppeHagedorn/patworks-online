@@ -58,7 +58,7 @@ export function functions({ FittedRegressor, PatworksError, engine, engineCall, 
     return place.join(", ");
   }
 
-  /** An array as a script gives it, checked: { data, shape, labels }. `gaps`: NaN may be in it; `filling`: what to say of NaN where it may not; `id`: of the refusal. */
+  /** An array as a script gives it, checked: { data, shape, labels }. `gaps`: NaN may be in it; `filling`: what to say of NaN where it may not, or a function of the array for it; `id`: of the refusal. */
   function arrayOf(given, what, { gaps = false, filling = "", id = "patworks:multiway:TensorShape" } = {}) {
     const { data, shape } = tensorInput(given, what);
     const labels = labelsOf(given.labels, shape, what);
@@ -66,7 +66,7 @@ export function functions({ FittedRegressor, PatworksError, engine, engineCall, 
     const first = data.findIndex(wrong);
     if (first >= 0) {
       const missing = Number.isNaN(data[first]);
-      throw regressorFailure(id, `${what}: ${data.filter(wrong).length} of the ${data.length} values are ${missing ? "missing (NaN) or infinite" : "not finite"}, the first at place ${placeOf(first, shape)} (counted from 1).${missing ? filling : ""}`, "NON_FINITE");
+      throw regressorFailure(id, `${what}: ${data.filter(wrong).length} of the ${data.length} values are ${missing ? "missing (NaN) or infinite" : "not finite"}, the first at place ${placeOf(first, shape)} (counted from 1).${!missing ? "" : typeof filling === "function" ? filling({ shape }) : filling}`, "NON_FINITE");
     }
     return { data, shape, labels };
   }
@@ -87,6 +87,8 @@ export function functions({ FittedRegressor, PatworksError, engine, engineCall, 
       this.modeSizes = modeSizes;
       this.sample = sampleMode - 1;
       this.labels = modeSizes.map((_, mode) => labels[mode] ?? null);
+      /** The names of the columns, of samples given as rows (featureShape). */
+      this.columns = null;
     }
 
     /** The matrix of a mode, row-major: its entries x components. */
@@ -107,6 +109,12 @@ export function functions({ FittedRegressor, PatworksError, engine, engineCall, 
       });
     }
 
+    /** The same of new samples given as rows, by the names of their columns. */
+    checkRows(t, what) {
+      const at = firstOther(this.columns, t.labels[1]);
+      if (at >= 0) throw new PatworksError("AXIS_MISMATCH", `${what}: column ${at + 1} is ${shown(t.labels[1][at])}, but ${shown(this.columns[at])} in the rows the model was fitted on.`);
+    }
+
     /** The sample names of an array, or null. */
     names(t) {
       return t.labels[this.sample] ?? null;
@@ -122,24 +130,56 @@ export function functions({ FittedRegressor, PatworksError, engine, engineCall, 
     return handle;
   }
   const COMPLETE = " New samples must be complete.";
+  /** The places of the zeros in a list. */
+  const zerosOf = (list) => Array.from(list.keys()).filter((k) => !list[k]);
 
-  /** A warning for each mode that has entries without any value, in no sample: a model cannot fill these. */
-  function neverSeen(data, { modeSizes, labels }) {
+  /**
+   * What no sample has and a fit cannot fill, a warning each: the entries of a
+   * mode without any value and, with `center`, single cells. The mean of such a
+   * cell stays where the search starts, at the mean of all values: the scores
+   * have the mean zero, so what the model puts there does not move it.
+   */
+  function neverSeen(data, { modeSizes, labels, sample }, center) {
     const seen = modeSizes.map((n) => new Uint8Array(n));
+    const cells = new Uint8Array(data.length / modeSizes[sample]);
     data.forEach((v, index) => {
       if (Number.isNaN(v)) return;
-      for (let mode = modeSizes.length - 1, rest = index; mode >= 0; mode--) {
-        seen[mode][rest % modeSizes[mode]] = 1;
-        rest = Math.floor(rest / modeSizes[mode]);
+      let [rest, cell, step] = [index, 0, 1];
+      for (let mode = modeSizes.length - 1; mode >= 0; mode--) {
+        const entry = rest % modeSizes[mode];
+        rest = (rest - entry) / modeSizes[mode];
+        seen[mode][entry] = 1;
+        if (mode === sample) continue;
+        cell += entry * step;
+        step *= modeSizes[mode];
       }
+      cells[cell] = 1;
     });
-    return seen.flatMap((own, mode) => {
-      const empty = Array.from(own.keys()).filter((k) => !own[k]);
+    /** The entry of every other mode at which the cell with this number stands. */
+    const placeIn = (cell) => {
+      const place = [];
+      for (let mode = modeSizes.length - 1; mode >= 0; mode--) {
+        if (mode === sample) continue;
+        place.unshift({ mode, entry: cell % modeSizes[mode] });
+        cell = Math.floor(cell / modeSizes[mode]);
+      }
+      return place;
+    };
+    const named = (mode, entry) => `entry ${entry + 1}${labels[mode] ? ` (${shown(labels[mode][entry])})` : ""}`;
+    const warnings = seen.flatMap((own, mode) => {
+      const empty = zerosOf(own);
       if (!empty.length) return [];
-      const [one, first] = [empty.length === 1, empty[0]];
-      const label = labels[mode] ? ` (${shown(labels[mode][first])})` : "";
-      return [`Mode ${mode + 1} has ${one ? `no value at all at entry ${first + 1}${label}` : `${empty.length} entries without any value, the first of them entry ${first + 1}${label}`}. Nothing says what belongs there: what the model gives is left over from the start of the search. Leave ${one ? "it" : "them"} out of the array.`];
+      const one = empty.length === 1;
+      return [`Mode ${mode + 1} has ${one ? `no value at all at ${named(mode, empty[0])}` : `${empty.length} entries without any value, the first of them ${named(mode, empty[0])}`}. Nothing says what belongs there: what the model gives is left over from the start of the search. Leave ${one ? "it" : "them"} out of the array.`];
     });
+    if (!center) return warnings;
+    const places = zerosOf(cells).map(placeIn).filter((place) => place.every(({ mode, entry }) => seen[mode][entry]));
+    if (places.length) {
+      const one = places.length === 1;
+      const first = places[0].map(({ mode, entry }) => `${named(mode, entry)} of mode ${mode + 1}`).join(", ");
+      warnings.push(`${one ? `One cell has no value in any sample (${first})` : `${places.length} cells have no value in any sample, the first of them at ${first}`}. With center: true ${one ? "its mean" : "their mean"} is unknown and that of all values stands in for it, so what the model gives there is wrong, and so are the scores of new samples that have a value there. With center: false the model fills ${one ? "it" : "them"} from the other cells.`);
+    }
+    return warnings;
   }
 
   /** What every fitted model of an array can do; a model of its own adds to it. */
@@ -196,7 +236,7 @@ export function functions({ FittedRegressor, PatworksError, engine, engineCall, 
       this.numMissing = this.missingIndices.length;
       this.missingFraction = this.numMissing / data.length;
       /** What to know of the fit, in words. */
-      this.warnings = this.numMissing ? neverSeen(data, form) : [];
+      this.warnings = this.numMissing ? neverSeen(data, form, options.center) : [];
       if (ended.terminationReason === "maximum-iterations") this.warnings.push(`The fit still improved after ${ended.numIterations} iteration${ended.numIterations === 1 ? "" : "s"}, the most that maxIterations allows; a larger one lets it go on.`);
     }
 
@@ -261,7 +301,7 @@ export function functions({ FittedRegressor, PatworksError, engine, engineCall, 
     const input = list?.every((v) => typeof v === "number") ? { data: list, shape: [list.length, 1] } : given;
     const { data, shape, labels } = arrayOf(input, `The responses of ${what}`, { id: "patworks:multiway:Responses", filling: " Leave a sample without a reference value out of the array and of the responses." });
     if (shape.length > 2) throw regressorFailure("patworks:multiway:Responses", `The responses of ${what} are an array of ${shape.join(" x ")}; they need two dimensions, samples x responses.`, "SHAPE_MISMATCH");
-    if (shape[0] === 1 && shape[1] === n) return { data, rows: n, cols: 1, ids: labels[1], names: labels[0] }; // (one response, in a row)
+    if (n > 1 && shape[0] === 1 && shape[1] === n) return { data, rows: n, cols: 1, ids: labels[1], names: labels[0] }; // (one response, in a row; 1 x 1 is one sample)
     return { data, rows: shape[0], cols: shape[1] ?? 1, ids: labels[0], names: labels[1] ?? null };
   }
 
@@ -273,10 +313,14 @@ export function functions({ FittedRegressor, PatworksError, engine, engineCall, 
     if (k >= 0) throw new PatworksError("AXIS_MISMATCH", `${what}: sample ${k + 1} is ${shown(own[k])} in the array and ${shown(ids[k])} in the responses.`);
     return own ?? ids;
   }
-  const FILL_FIRST = ' Fill the gaps, and only them: fit pw.parafac({ numComponents, missingX: "em" }) to the array and put its imputedValues[k] at place missingIndices[k] of data. Its reconstruct() would replace the measured values too. In a cross-validation the filled values know the samples left out, so its error can come out too low.';
+  /** How to fill the gaps of an array, or of rows that featureShape makes one of: parafac() needs its shape. */
+  const fillFirst = (options) => (t) => {
+    const whole = asRows(options, t) ? `the same data with shape: [${[t.shape[0], ...options.featureShape.slice().reverse()].join(", ")}]` : "the array";
+    return ` Fill the gaps, and only them: fit pw.parafac({ numComponents, missingX: "em" }) to ${whole} and put its imputedValues[k] at place missingIndices[k] of data. Its reconstruct() would replace the measured values too. In a cross-validation the filled values know the samples left out, so its error can come out too low.`;
+  };
   /** What a fit or a cross-validation is given, checked: the array, which of its modes the samples are, the responses and the names of the samples. */
   function trainingData(options, array, Y, what) {
-    const t = arrayOf(array, what, { filling: FILL_FIRST });
+    const t = arrayOf(array, what, { filling: fillFirst(options) });
     const sample = asRows(options, t) ? 0 : options.sampleMode - 1;
     const y = responsesOf(Y, what, t.shape[sample] ?? 1);
     return { t, sample, y, ids: sameSamples(t.labels[sample] ?? null, y, what) };
@@ -307,9 +351,10 @@ export function functions({ FittedRegressor, PatworksError, engine, engineCall, 
     #given;
     constructor(options, handle, { t, y, ids }) {
       const { modeSizes, weights, yLoadings, scoreCoefficients, yMean, ...ended } = JSON.parse(handle.details());
-      // Samples given as rows have no labels of the modes that featureShape makes of them. (Sizes of 1 at the end do not count.)
-      const whole = t.shape.length >= modeSizes.length && t.shape.every((n, mode) => n === (modeSizes[mode] ?? 1));
-      const form = new ArrayForm(modeSizes, options.sampleMode, whole ? t.labels : []);
+      // Samples given as rows have names of their columns, not of the modes that featureShape makes of them, unless one mode has them all.
+      const rows = asRows(options, t);
+      const form = new ArrayForm(modeSizes, options.sampleMode, rows ? modeSizes.map((n) => (n === t.shape[1] ? t.labels[1] : null)) : t.labels);
+      if (rows) form.columns = t.labels[1] ?? null;
       super("NPLS", options, handle, form);
       form.labels[form.sample] = ids;
       const cols = ended.numComponentsFitted;
@@ -338,7 +383,10 @@ export function functions({ FittedRegressor, PatworksError, engine, engineCall, 
       const t = arrayOf(array, what, { filling: COMPLETE });
       const form = formOf(this);
       const size = this.modeSizes.reduce((product, n, mode) => (mode === form.sample ? product : product * n), 1);
-      if (asRows(this, t) && (t.shape[1] ?? 1) === size) return { t, count: t.shape[0], names: t.labels[0] };
+      if (asRows(this, t) && (t.shape[1] ?? 1) === size) {
+        form.checkRows(t, what);
+        return { t, count: t.shape[0], names: t.labels[0] };
+      }
       form.check(t, what);
       return { t, count: t.shape[form.sample] ?? 1, names: form.names(t) };
     }

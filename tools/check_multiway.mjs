@@ -372,6 +372,38 @@ const named = { ...measured, labels };
   check("... and gaps that others fill have none", some === "", some);
 }
 {
+  // Cells that no sample has, as when scatter is cut out of every landscape at the same place: of an array made of three profiles, so what belongs there is known.
+  const bump = (at, place, width) => Math.exp(-(((at - place) / width) ** 2));
+  const shape = [12, 9, 8];
+  const [n, j, k] = shape;
+  const parts = [[2, 2, 1.5, 2], [4.5, 2.5, 5, 2], [7, 2, 3, 1.5]];
+  const full = Array.from({ length: n * j * k }, (_, at) => parts.reduce((sum, [a, b, c, d], r) => sum + (1 + ((Math.floor(at / (j * k)) * (r + 2)) % 5)) * bump(Math.floor(at / k) % j, a, b) * bump(at % k, c, d), 0));
+  const top = Math.max(...full);
+  const wavelengths = Array.from({ length: j }, (_, i) => 300 + 10 * i);
+  const cut = (at) => Math.abs((Math.floor(at / k) % j) - (at % k)) < 1; // the diagonal: one cell of each of the 8 columns
+  const without = (test) => ({ data: full.map((v, at) => (test(at) ? NaN : v)), shape, labels: [null, wavelengths, null] });
+  const off = (fitted) => fitted.missingIndices.reduce((worst, at, i) => Math.max(worst, Math.abs(fitted.imputedValues[i] - full[at])), 0) / top;
+  const long = { missingX: "em", maxIterations: 5000, tolerance: 1e-13 };
+  const models = { "parafac()": (options) => pw.parafac({ numComponents: 3, ...long, ...options }), "tucker()": (options) => pw.tucker({ ranks: [3, 3, 3], ...long, ...options }) };
+  for (const [name, make] of Object.entries(models)) {
+    const kept = await make({ center: false }).fit(without(cut));
+    within(`${name} with center: false fills cells that no sample has (part of the largest value)`, off(kept), 1e-6);
+    check(`... without a warning`, kept.converged && kept.warnings.length === 0, kept.warnings.join(" | "));
+    const centred = await make(name === "tucker()" ? {} : { center: true }).fit(without(cut)); // (tucker() centres when nothing is said)
+    check(`${name} with center: true cannot, and says so, with the way out`, off(centred) > 0.1 && centred.converged && centred.warnings.length === 1 && /^8 cells have no value in any sample, the first of them at entry 1 \(300\) of mode 2, entry 1 of mode 3\. With center: true .* With center: false the model fills them/.test(centred.warnings[0]), centred.warnings.join(" | "));
+  }
+  const one = await models["tucker()"]().fit(without((at) => at % (j * k) === 4 * k + 6));
+  check("... of a single cell too", /^One cell has no value in any sample \(entry 5 \(340\) of mode 2, entry 7 of mode 3\)\. .*fills it from the other cells\.$/.test(one.warnings.join(" | ")), one.warnings.join(" | "));
+  const some = await models["tucker()"]().fit(without((at) => at % (j * k) === 4 * k + 6 && at > j * k));
+  check("... and has none for a cell that one sample has", some.warnings.length === 0, some.warnings.join(" | "));
+  // The samples in another mode; and a channel without a value, whose cells are not counted again.
+  const other = { data: Float64Array.from({ length: j * n * k }, (_, at) => (Math.floor(at / (n * k)) === 4 && at % k === 6 ? NaN : full[(Math.floor(at / k) % n) * j * k + Math.floor(at / (n * k)) * k + (at % k)])), shape: [j, n, k], labels: [wavelengths, null, null] };
+  const moved = await models["tucker()"]({ sampleMode: 2 }).fit(other);
+  check("... with the samples in mode 2", /^One cell has no value in any sample \(entry 5 \(340\) of mode 1, entry 7 of mode 3\)\. /.test(moved.warnings.join(" | ")), moved.warnings.join(" | "));
+  const both = await models["tucker()"]().fit(without((at) => at % k === 0 || at % (j * k) === 4 * k + 6));
+  check("... beside a channel without a value, a warning each", both.warnings.length === 2 && /^Mode 3 has no value at all at entry 1\. /.test(both.warnings[0]) && /^One cell has no value in any sample \(entry 5 \(340\) of mode 2, entry 7 of mode 3\)/.test(both.warnings[1]), both.warnings.join(" | "));
+}
+{
   const fit = (options) => pw.parafac({ numComponents: 2, initialization: "random", ...options }).fit(measured).then((m) => JSON.stringify(m.objectiveHistory));
   const [a, b, c] = [await fit({ seed: 1 }), await fit({ seed: 1 }), await fit({ seed: 2 })];
   check("a random start repeats with its seed, and another seed is another start", a === b && a !== c);
@@ -411,6 +443,43 @@ const named = { ...measured, labels };
   check("npls: an array with a size of 1 at the end keeps its labels", JSON.stringify(last.factors.map(({ labels: own }) => own)) === JSON.stringify([ids, array.labels[1], null]));
   const shifted = await refusal(() => last.predict({ data: fresh.data, shape: [5, j, k, 1], labels: [null, array.labels[1].map((v) => v + 50), null, null] }));
   check("npls: ... and refuses new samples at other wavelengths", /^AXIS_MISMATCH: .*entry 1 of mode 2 is 350, but 300 /.test(shifted), shifted);
+  // Rows with names of their columns: they are compared as those of an array are. A mode that has all the columns has their names.
+  const columns = Array.from({ length: j * k }, (_, i) => 1000 + i);
+  const asRows = (own, values = x.data) => ({ data: values, shape: [values.length / (j * k), j * k], labels: [null, own] });
+  const byRows = await pw.npls({ numComponents: 3, featureShape: [k, j] }).fit(asRows(columns), y);
+  const back = columns.slice().reverse();
+  for (const method of ["predict", "transform", "diagnostics", "score"]) {
+    const said = await refusal(() => byRows[method](asRows(back), ...(method === "score" ? [y] : [])));
+    check(`npls: ${method}() refuses rows whose columns have other names than in the fit`, new RegExp(`^AXIS_MISMATCH: ${method}\\(\\): column 1 is ${back[0]}, but 1000 in the rows the model was fitted on`).test(said), said);
+  }
+  check("npls: ... and takes those with the same names, or without", String((await byRows.predict(asRows(columns, fresh.data))).data) === String((await byRows.predict(asRows(null, fresh.data))).data));
+  const flat1 = await pw.npls({ featureShape: [j * k, 1] }).fit(asRows(columns), y);
+  check("npls: with a mode of size one the other has the names of the columns", String(flat1.factors[1].labels) === String(columns) && flat1.factors[2].labels === null);
+  const flat2 = await refusal(() => flat1.predict({ ...asRows(null), shape: [n, j * k, 1], labels: [null, back, null] }));
+  check("npls: ... which an array must have too", /^(AXIS_MISMATCH): predict\(\): .* 1 .*, but 1000 in the /.test(flat2), flat2);
+  // One new sample: its reference values are 1 x 1, or 1 x 2, samples x responses, never a response in a row.
+  {
+    const own = { ...table(y.map((row) => [row[0]])), labels: [ids, ["protein"]] };
+    const single = await pw.npls({ numComponents: 3 }).fit(array, own);
+    const [plain, named] = [null, [["new 1"], null, null]].map((labels) => ({ data: fresh.data.slice(0, j * k), shape: [1, j, k], ...(labels && { labels }) }));
+    const predicted = await single.predict(named);
+    const value = { data: [predicted.data[0] + 0.5], shape: [1, 1] };
+    for (const [what, given, reference, name] of [
+      ["both named", named, { ...value, labels: [["new 1"], ["protein"]] }, "new 1"],
+      ["the reference value named", plain, { ...value, labels: [["new 1"], ["protein"]] }, "new 1"],
+      ["only the response named", plain, { ...value, labels: [null, ["protein"]] }, undefined],
+      ["what predict() gave", named, { ...predicted, data: value.data }, "new 1"],
+      ["a list", named, value.data, "new 1"],
+    ]) {
+      const d = await single.diagnostics(given, reference).catch((error) => ({ error: error.message }));
+      check(`npls: one new sample and its reference value, ${what}`, !d.error && Math.abs(d.residuals.data[0] - 0.5) < 1e-12 && Math.abs(d.perResponse[0].rmse - 0.5) < 1e-12 && d.predictions.labels[0]?.[0] === name && String(d.predictions.labels[1]) === "protein", d.error ?? JSON.stringify(d.predictions.labels));
+    }
+    check("npls: ... by score() too, where R² of one value is no number", Number.isNaN(await single.score(named, { ...value, labels: [["new 1"], ["protein"]] }).catch((error) => error.message)));
+    const wrong = await refusal(() => single.diagnostics(named, { ...value, labels: [["new 1"], ["fat"]] }));
+    check("npls: ... and another response is still refused", /^AXIS_MISMATCH: diagnostics\(\): response 1 is "fat", but "protein" in the fit/.test(wrong), wrong);
+    const row = await pw.npls({ numComponents: 3 }).fit(array, { data: own.data, shape: [1, n], labels: [["protein"], ids] });
+    check("npls: ... while several samples can have theirs in a row, with its names", String(row.trainingScores.labels) === String(ids) && String(row.responseNames) === "protein" && String(row.trainingScores.X) === String(single.trainingScores.X));
+  }
   // The reference values under other names than in the fit, or in another order.
   const swapped = { data: Y.data.map((_, i) => Y.data[i ^ 1]), shape: Y.shape, labels: [ids, ["fat", "protein"]] };
   for (const method of ["diagnostics", "score"]) {
@@ -465,6 +534,19 @@ const named = { ...measured, labels };
     filler.missingIndices.forEach((at, i) => (filled[at] = filler.imputedValues[i]));
     const errors = [];
     for (const given of [full, filled, (await filler.reconstruct()).data]) errors.push((await pw.npls({ numComponents: 3 }).crossValidate({ data: given, shape }, third, { method: "venetian", folds: 5 })).rmse);
+    {
+      // Rows: parafac() needs the shape that the refusal names, and the places of the gaps stay.
+      const model = pw.npls({ numComponents: 3, featureShape: [shape[2], shape[1]] });
+      const rows = { data, shape: [shape[0], shape[1] * shape[2]] };
+      for (const [name, run] of [["fit", () => model.fit(rows, third)], ["crossValidate", () => model.crossValidate(rows, third)]]) {
+        const said = await refusal(run);
+        const named = JSON.parse(/ to the same data with shape: (\[[\d, ]+\]) and put its imputedValues\[k\] at place missingIndices\[k\] of data/.exec(said)?.[1] ?? "null");
+        const again = named && (await pw.parafac({ missingX: "em", maxIterations: 2000 }).fit({ data, shape: named }));
+        check(`npls().${name}(): rows with a gap are refused with the shape that parafac() needs`, String(named) === String(shape) && String(again.missingIndices) === String(filler.missingIndices) && String(again.imputedValues) === String(filler.imputedValues), said);
+      }
+      const [a, b] = [await model.fit({ ...rows, data: filled }, third), await pw.npls({ numComponents: 3 }).fit({ data: filled, shape }, third)];
+      within("npls: ... and filled so they give the model of the array", apart((await a.predict({ ...rows, data: filled })).data, (await b.predict({ data: filled, shape })).data), 1e-11);
+    }
     check("npls: with the gaps alone filled the error stays small, with reconstruct() it does not", filled.every((v, i) => Number.isFinite(v) && (Number.isNaN(data[i]) || v === data[i])) && errors[1] < 0.1 * errors[2], errors.map((v) => v.toExponential(1)).join(", "));
   }
   check("npls() is a plain step besides", JSON.stringify(step) === JSON.stringify({ op: "NPLS", version: 1, numComponents: 2, sampleMode: 1, center: true, featureShape: [6, 4], maxIterations: 200, tolerance: 1e-8, seed: 2300, maxBytes: 536870912 }) && Object.isFrozen(step), JSON.stringify(step));
@@ -598,7 +680,45 @@ await model("NPLS", pw.npls, { data: small, settings: [{ numComponents: 1, featu
     within("mlpca: the mean of its variable for a missing value: 40 tables, the most that the sum of squares of the others grows by", worst.mean, 0.01);
     check("mlpca: ... with 0 it more than doubles in one of them", worst.zero > 1, worst.zero.toFixed(2));
   }
-  await refused("mlpca: a gap, with what to do", () => pw.mlpca().fit({ X: small.X.map((v, i) => (i === 3 ? NaN : v)), rows: 10, cols: 24 }, errors), /^NON_FINITE patworks:multiway:MLPCAData: .*row 1, column 4 .*put the mean of its variable in its place, with a standard deviation far above the others and above the values themselves/);
+  {
+    // One sample ten times as strong as the others: from the means alone the search ends in a poor model now and then. As the refusal goes on, one component at a time, it does not.
+    let state = 7;
+    const random = () => (state = (state * 48271) % 2147483647) / 2147483647;
+    const noise = () => Math.sqrt(-2 * Math.log(random())) * Math.cos(2 * Math.PI * random());
+    const [rows, cols, components] = [16, 9, 3];
+    const worst = { mean: 0, steps: 0 };
+    let poor = 0;
+    for (let k = 0; k < 40; k++) {
+      const amounts = Array.from({ length: rows }, (_, i) => [1 + random(), random(), random()].map((v) => (i === 4 ? 10 : 1) * v));
+      const profiles = Array.from({ length: cols }, () => [random(), random(), random()]);
+      const X = Float64Array.from({ length: rows * cols }, (_, at) => dot(amounts[Math.floor(at / cols)], profiles[at % cols]) + 0.01 * noise());
+      const gaps = Array.from(X.keys()).filter(() => random() < 0.05);
+      const missing = new Set(gaps);
+      const S = { X: X.map((_, at) => (missing.has(at) ? 300 : 0.01)), rows, cols };
+      const means = Array.from({ length: cols }, (_, j) => {
+        const own = Array.from({ length: rows }, (_, i) => i * cols + j).filter((at) => !missing.has(at));
+        return own.reduce((sum, at) => sum + X[at], 0) / own.length;
+      });
+      const given = () => ({ X: X.map((v, at) => (missing.has(at) ? means[at % cols] : v)), rows, cols });
+      const modelOf = async (numComponents, x) => (await (await pw.mlpca({ numComponents }).fit(x, S)).reconstruct()).X;
+      const left = (values) => X.reduce((sum, v, at) => sum + (missing.has(at) ? 0 : (v - values[at]) ** 2), 0);
+      const right = left(await modelOf(components, { X, rows, cols }));
+      const alone = left(await modelOf(components, given())) / right - 1;
+      const x = given();
+      let values;
+      for (let count = 1; count <= components; count++) {
+        values = await modelOf(count, x);
+        for (const at of gaps) x.X[at] = values[at];
+      }
+      worst.steps = Math.max(worst.steps, left(values) / right - 1);
+      worst.mean = Math.max(worst.mean, alone);
+      if (alone > 0.05) poor++;
+    }
+    within("mlpca: one strong sample, one component more at a time: 40 tables, the most that the sum of squares of the others grows by", worst.steps, 0.01);
+    check("mlpca: ... from the means alone it more than doubles in one of them", worst.mean > 1 && poor > 0, `${poor} tables, ${worst.mean.toFixed(2)}`);
+  }
+  await refused("mlpca: a gap, with what to do", () => pw.mlpca().fit({ X: small.X.map((v, i) => (i === 3 ? NaN : v)), rows: 10, cols: 24 }, errors), /^NON_FINITE patworks:multiway:MLPCAData: .*row 1, column 4 .*put the mean of its variable in its place, with a standard deviation far above the others and above the values themselves: then it hardly counts\. The fit starts from the number there.*: fit one component first, put the values of its reconstruct\(\) in the gaps, and go on with one component more at a time\./);
+  await refused("mlpca: ... in new rows, which are not searched for", () => fitted.transform({ X: small.X.map((v, i) => (i === 3 ? NaN : v)), rows: 10, cols: 24 }, errors), /^NON_FINITE patworks:multiway:MLPCAData: .*above the values themselves: then it hardly counts\. \(patworks/);
   await refused("mlpca: too many components, with the most", () => pw.mlpca({ numComponents: 10 }).fit(small, errors), /^COMPONENTS_UNAVAILABLE patworks:multiway:Ranks: .*allows at most 9/);
   await refused("mlpca: tolerance 1", () => pw.mlpca({ tolerance: 1 }), /^INVALID_OPTION: tolerance of mlpca\(\) must be a positive finite number below 1/);
   await refused("mlpca: another axis", () => fitted.transform(new pw.Dataset({ ...small, axis: small.axis.map((v) => v + 1) }), errors), /^AXIS_MISMATCH: .*variable 1 is 1, but 0/);
@@ -617,7 +737,9 @@ console.log("\nWhat the Library says of it\n");
   says("PARAFAC", "the scale and the order of the components", /every profile has length one and a positive largest value, and the component with the largest amounts comes first/);
   says("PARAFAC", "a channel without a value cannot be filled", /A channel without a single value cannot be filled/);
   says("NPLS", "how gaps are filled", /Gaps must be filled first, and only they: with imputedValues of parafac\(\), not with its reconstruct\(\)/);
-  says("MLPCA", "what stands for a missing value", /a missing one, gets the mean of its variable and a very large standard deviation/);
+  for (const name of ["PARAFAC", "Tucker"]) says(name, "a cell that no sample has needs center: false", /missingX \|[^\n]*a cell that no sample has, as when scatter is cut out at the same place everywhere[^\n]*center: false/i);
+  says("MLPCA", "what stands for a missing value, and how to go on", /A missing value, or one to be ignored, gets a very large standard deviation and at first the mean of its variable; fit one component, put its reconstruct\(\) there, and add one component at a time/);
+  says("MLPCA", "a few large standard deviations are enough for a poor model", /differ more than about tenfold, be it only for a few values/);
 }
 
 finish();

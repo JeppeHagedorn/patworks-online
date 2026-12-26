@@ -98,8 +98,13 @@ fn smallest(values: &[f64]) -> f64 {
     values.iter().fold(f64::INFINITY, |m, v| v.min(m))
 }
 
-/// `checkUncertainMatrix`.
-fn check(x: &Mat, s: &Mat) -> Result<()> {
+/// What else to do with a missing value in a fit: the number in its place is
+/// where the search starts, and one strong sample is enough to make the means
+/// a poor start.
+const GAPS_OF_A_FIT: &str = " The fit starts from the number there, and where some samples are far stronger than others the mean can lead it to a poor model: fit one component first, put the values of its reconstruct() in the gaps, and go on with one component more at a time.";
+
+/// `checkUncertainMatrix`. `advice`: what else to say of a missing value.
+fn check(x: &Mat, s: &Mat, advice: &str) -> Result<()> {
     let data = |message| Err(Error::new("patworks:multiway:MLPCAData", message));
     let errors = |message| Err(Error::new("patworks:multiway:Uncertainties", message));
     if x.data.is_empty() {
@@ -107,7 +112,7 @@ fn check(x: &Mat, s: &Mat) -> Result<()> {
     }
     if let Some(k) = x.data.iter().position(|v| !v.is_finite()) {
         return data(format!(
-            "The value in row {}, column {} is not a finite number. If it is missing, put the mean of its variable in its place, with a standard deviation far above the others and above the values themselves: then it hardly counts. Another number, such as 0 or -999, can lead the search to a poor model.",
+            "The value in row {}, column {} is not a finite number. If it is missing, put the mean of its variable in its place, with a standard deviation far above the others and above the values themselves: then it hardly counts.{advice}",
             k / x.cols + 1,
             k % x.cols + 1
         ));
@@ -381,7 +386,7 @@ impl Problem<'_> {
 
 /// `fit(MLPCA(...), X, StandardDeviations=S)`.
 pub fn fit_mlpca(x: &Mat, s: &Mat, options: &MlpcaOptions) -> Result<MlpcaModel> {
-    check(x, s)?;
+    check(x, s, GAPS_OF_A_FIT)?;
     let count = options.num_components;
     if count >= x.rows.min(x.cols) {
         return Err(Error::new(
@@ -512,7 +517,7 @@ impl MlpcaModel {
     /// The scores of new rows with their own standard deviations, and how
     /// many different patterns these have.
     pub fn transform(&self, x: &Mat, s: &Mat) -> Result<(Mat, usize)> {
-        check(x, s)?;
+        check(x, s, "")?;
         if x.cols != self.loadings.rows {
             return Err(Error::new(
                 "patworks:multiway:ShapeMismatch",

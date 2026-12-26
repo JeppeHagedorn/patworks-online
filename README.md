@@ -4820,9 +4820,17 @@ leaves the labels aside. All arrays that a model gives (`mean`,
 `featureBasis`, `core`, a reconstruction) have this form and the order of
 modes of the data. New samples need the other modes of the fit, in size and,
 where both have labels, by label (`AXIS_MISMATCH`). A missing value is NaN
-(null is refused) and needs `missingX: "em"`; new samples must be complete. A
-channel without a value in any sample cannot be filled from the others: a
-warning names it. `dispose()` frees the model.
+(null is refused) and needs `missingX: "em"`; new samples must be complete.
+`dispose()` frees the model.
+
+Two kinds of gaps cannot be filled, and a warning names them. One is a channel
+without a value in any sample: leave it out. The other, with `center: true`
+(the default of Tucker, not of PARAFAC), is a single cell that no sample has,
+as when scatter is cut out of every landscape at the same place. Its mean is
+unknown, and the fit keeps the mean of all values for it, in PATworks too; so
+`imputedValues`, `mean` and `reconstruct()` are wrong there, and so are the
+scores of new samples that have a value there. With `center: false` the model
+fills it from the other cells.
 
 `multiway.PARAFAC` and `multiway.Tucker`, with every option of PATworks: starts
 from singular vectors or random numbers, HOSVD and HOOI, gaps filled during
@@ -4876,6 +4884,9 @@ const filler = await pw.parafac({ numComponents: 3, missingX: "em", maxIteration
 filler.missingIndices.forEach((at, k) => { cube.data[at] = filler.imputedValues[k]; });
 ```
 
+(Samples given as rows, for `featureShape` below, go to `parafac()` as the same
+`data` with `shape: [samples, emission, excitation]`.)
+
 Its `reconstruct()` is the model at every place, so it would replace the
 measured values too, and with them whatever PARAFAC did not describe. Values
 filled before a cross-validation know the samples that it leaves out: its error
@@ -4887,7 +4898,9 @@ route that takes one (`pipeline`, `crossValidate`, `gridSearch`,
 `permutationTest` and so on) with the one response of a dataset. The first size
 of `featureShape` is the one that runs fastest, as in PATworks: rows made by
 flattening emission x excitation, the excitation fastest, have
-`[excitation, emission]`.
+`[excitation, emission]`. Rows with names of their columns in `labels` need the
+same names in new rows (`AXIS_MISMATCH`), as the spectra of a dataset need its
+axis.
 
 `crossValidate(array, Y, ...)` of the model itself is for arrays and several
 responses. It takes the split options, `foldIds` or `splits` (any design of
@@ -4917,12 +4930,27 @@ Nothing is centred. Equal standard deviations give the uncentered singular
 value decomposition. It is not a pipeline step, in PATworks neither: a pipeline
 has no place for the standard deviations.
 
-A missing value is refused (NaN, and null as JSON writes it). Put the mean of
-its variable in its place, with a standard deviation far above the others and
-above the values themselves. The number is where the search starts, and it
-counts by its distance from the model over that standard deviation: with 0 or
--999 some of the tables tried ended in a poor model, without a warning; with
-the mean none did.
+A missing value is refused (NaN, and null as JSON writes it). A number in its
+place with a standard deviation far above the others, and above the values
+themselves, hardly counts, but it is where the search starts. So begin with the
+mean of the variable, fit one component, let the model fill the gaps, and add
+one component at a time:
+
+```js
+let model;                                      // X and standardDeviations: { X, rows, cols }; gaps: the places of the missing values in X.X
+for (let numComponents = 1; numComponents <= 3; numComponents++) {
+  model = await pw.mlpca({ numComponents }).fit(X, standardDeviations);
+  const { X: values } = await model.reconstruct();
+  gaps.forEach((at) => { X.X[at] = values[at]; });
+}
+```
+
+Tried on 1,680 made-up tables with 3 to 10 % of the values missing, most of
+them with some samples 5 to 30 times as strong as the others: none ended more
+than 5 % above the sum of squares of the fit from the right values. With the
+mean alone 112 did, with 0 154, each time about half of them without a warning.
+Where all samples are about equally strong the mean alone is nearly always
+enough.
 
 PATworks' tests of it hold at their tolerances (25 cases). In NumPy and SciPy
 (`tools/make_mlpca_reference.py`) the sum of squares is minimised directly over
@@ -4950,7 +4978,8 @@ Differences from PATworks:
 - Singular vectors have no sign of their own: the bases of Tucker, and the first
   value of PARAFAC's `objectiveHistory` (before any iteration), can differ by it.
 - A fit that used up `maxIterations` says so in `warnings`, and so does an
-  N-PLS that ended with fewer components than asked for, with the reason.
+  N-PLS that ended with fewer components than asked for, with the reason, and
+  a fit with gaps that nothing can fill.
 - The random start of N-PLS, for four modes or more only, is from other draws
   than MATLAB's; the weights found are the same where both reach the best ones.
 - `npls().crossValidate()` scores by the name of a metric, not by a function
