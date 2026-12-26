@@ -3055,9 +3055,10 @@ channel was a predictor made of rounding (beer, 5 latent variables: RMSEP
 by a band, a peak, a vector norm, the maximum or the range between the two
 (the range only where spectra lie above their baseline, as absorbance and Raman
 bands do: the 0 of the ends is then their minimum and stays 0). One more chain
-changes, without a reason on the page: a Savitzky-Golay filter that changes
-nothing (order 4, window 5, no derivative) between the two. No other chain of
-the controls is known to. A saved analysis from before opens
+changes: a Savitzky-Golay filter that changes nothing (order 4, window 5, no
+derivative) between the two leaves a last channel that is constant but for
+about 1e-20, which the new rule no longer scales; the page says that this rule
+can be the reason. No other chain of the controls is known to. A saved analysis from before opens
 and says why its predictions differ, or why the lowest RMSECV or the van der
 Voet rule now chooses another number of components; it says nothing of it when they
 match. The Monitoring view gives the same reason

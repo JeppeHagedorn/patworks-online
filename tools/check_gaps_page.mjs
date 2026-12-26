@@ -251,6 +251,7 @@ section("reasons, without a page", async () => {
   const seven = ["", "band(1100,1300)", "peak(1200)", "vector(1)", "vector(2)", "range(minmax)", "range(max)"].map((s) => ["linear", s, "autoscale"].filter(Boolean).join(">"));
   check("the chains of the controls that the correction changes, and no others", chains.filter((token) => changedNumbers(token) !== ""), seven);
   check("... also after a spike filter", changedNumbers("hampel(7,3)>linear>autoscale"), NOISE);
+  check("... and with a smoothing that changes nothing (order 4 in a window of 5), in words that hold there: no other smoothing, and only where the baseline's 0 reaches Autoscale", ["linear>sg(5,4,0)>autoscale", "linear>vector(1)>sg(5,4,0)>autoscale", "linear>sg(7,4,0)>autoscale", "linear>snv>sg(5,4,0)>autoscale", "linear>sg(5,4,0)", "sg(5,4,0)>autoscale"].map((token) => changedNumbers(token)), [CONSTANT, CONSTANT, "", "", "", ""]);
   const pls = { op: "pls1", components: 3, scale: false };
   const scaler = { op: "StandardScaler", WithMean: true, WithStd: true };
   const mirrored = { op: "SavGol", Window: 15, PolyOrder: 2, Derivative: 1, PaddingMode: "mirror" };
@@ -371,6 +372,10 @@ section("files of the page before the correction", async () => {
   });
   check("a linear baseline and Autoscale without the last variable, saved before", lastOut.settings.excludedRanges, [[2248, 2250]]);
   check("... matches, and no reason is given", await said(lastOut, "last-out.json"), ["all", false, true, false, false]);
+
+  // A smoothing that changes nothing: the last point is as good as constant, not exactly 0.
+  const smoothed = await savedBefore(`?lv=5&pre=${encodeURIComponent("linear>sg(5,4,0)>autoscale")}`);
+  check("a linear baseline, a smoothing that changes nothing and Autoscale: the page says what can be the reason", await said(smoothed, "smoothed.json"), ["the predictions differ from the saved ones by up to", true, false, false, true]);
 
   // The correction makes the lowest RMSECV choose another number of components.
   const counted = await savedBefore(`?lv=auto&from=400&to=2250&pre=${encodeURIComponent("linear>range(max)>autoscale")}`);
@@ -601,9 +606,10 @@ section("gaps, without a page", async () => {
   const ranges = [of({ nowhere: [[1200, 1258]] }), { rows: 60, unit: "nm", untaught: [[1300, 1300], [1310, 1320]] }];
   const [both, withRecipe] = [gapWords(...ranges), gapWords(ranges[0], { ...ranges[1], recipe: true })];
   const NAMED = ` 1200 to 1258 nm has no value in any spectrum; exclude that range ${BY} if the model should not use it. 1300 nm, 1310 to 1320 nm have no value in any calibration spectrum; exclude those ranges ${BY} if the model should not use them.`;
-  const ONLY = "; with a model of the controls, not a recipe)";
   check("ranges that only test spectra have are named, in the question and in both lines of what became of the gaps", [both.question, both.filled, both.own].map((said) => said.endsWith(NAMED)), [true, true, true]);
-  check("... and with a recipe in use, whether it fills them itself or not, that only the controls can exclude a range", [withRecipe.filled, withRecipe.own].map((said) => [said.split(ONLY).length - 1, said.replaceAll(ONLY, ")").endsWith(NAMED)]), [[2, true], [2, true]]);
+  const WAY = (those, them) => `; this recipe has its own choice of variables: if the model should not use ${those}, narrow the window, or use the controls instead (under Preprocessing) and exclude ${them} there.`;
+  const INSTEAD = ` 1200 to 1258 nm has no value in any spectrum${WAY("that range", "it")} 1300 nm, 1310 to 1320 nm have no value in any calibration spectrum${WAY("those ranges", "them")}`;
+  check("... and with a recipe in use, whether it fills them itself or not, what works then: no control that would refuse", [withRecipe.filled, withRecipe.own].map((said) => [said.endsWith(INSTEAD), said.includes(BY)]), [[true, false], [true, false]]);
 });
 
 section("beer with gaps", async () => {
@@ -889,12 +895,12 @@ section("the texts where they stand", async () => {
     await page.evaluate(() => (document.getElementById("file-status").textContent = ""));
     const opened = await during(() => page.setInputFiles("#recipe-open", asFile(JSON.stringify(own), "mean.json")), () => /^Opened mean\.json/.test(document.getElementById("file-status").textContent));
     const left = await during(() => page.evaluate(() => document.getElementById("recipe-leave").click()), () => globalThis.patworksPage.state().recipe === null && !document.body.dataset.busy);
-    // A recipe that does not, but takes no exclusions: the line says so.
+    // A recipe that does not, but takes no exclusions: the line names what works then.
     const other = { ...own, steps: pw.recipe({ study: beer, window: [1110, 1470], template: pw.pipeline(pw.snv(), pw.snv(), pw.pls({ components: 4, scale: false })), validation: { method: "venetian", folds: 5, blockSize: 1 } }).steps };
     const only = await during(() => page.setInputFiles("#recipe-open", asFile(JSON.stringify(other), "other.json")), () => /^Opened other\.json/.test(document.getElementById("file-status").textContent));
-    const said = (await page.textContent("#lede")).split("; with a model of the controls, not a recipe)").length - 1;
+    const said = await page.textContent("#lede").then((line) => [line.split(`or use the controls instead (under Preprocessing${inStages ? " in stage 4 Preprocess" : ""}) and exclude them there`).length - 1, line.includes(BY)]);
     const back = await during(() => page.evaluate(() => document.getElementById("recipe-leave").click()), () => globalThis.patworksPage.state().recipe === null && !document.body.dataset.busy);
-    check(`${of}: a recipe that leaves them filled: the line of the study says that a range is excluded only with the controls, and nothing under it moves`, [only, said, back], [[true, true, 0], 2, [true, true, 0]]);
+    check(`${of}: a recipe that leaves them filled: the line of the study names what works with a recipe in use (the window, or the controls instead), and nothing under it moves`, [only, said, back], [[true, true, 0], [2, false], [true, true, 0]]);
     check(`${of}: a recipe that fills the gaps itself, opened and left: the line of the study changes with the result, and nothing under it moves`, [opened, left], [[true, true, 0], [true, true, 0]]);
     // A result without a Q limit, and one with it.
     await openCsv(page, twoBands, "two bands.csv");
