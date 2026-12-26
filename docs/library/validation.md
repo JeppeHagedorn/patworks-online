@@ -564,6 +564,7 @@ const options = { units: "mg", scope: "intermediate", scansPerResult: 2, ...limi
 const byLab = await pw.assessMethodPerformance(study, { ...options, independentUnit: "Lab" });
 const byReport = await pw.assessMethodPerformance(study, { ...options, independentUnit: "ReportID" });
 const said = ({ conclusion, levels }) => `${conclusion}; bias at 120 mg between ${levels.at(-1).biasLower.toFixed(2)} and ${levels.at(-1).biasUpper.toFixed(2)}`;
+for (const warning of byLab.warnings) print(warning); // what may have been read otherwise than you meant
 print(`laboratories as independent: ${said(byLab)}`);
 print(`every preparation as independent: ${said(byReport)}, too narrow: the laboratories differ`);
 print(`SD of a result: ${byLab.precision.slice(1).map(({ scope, sd }) => `${scope} ${sd.toFixed(2)}`).join(", ")} mg`);

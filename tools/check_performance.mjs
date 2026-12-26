@@ -18,8 +18,8 @@
 // - The rules of the verdicts at their edges, by hand; the same study in units
 //   a million million times larger, with the same verdicts.
 // - The study as columns, as rows and as a CSV file, decimal commas, names of
-//   one's own, IDs of every kind; and what is refused, with PATworks'
-//   identifier and the row.
+//   one's own, IDs of every kind, numbers that may be marked thousands; and
+//   what is refused, with PATworks' identifier and the row.
 // - The advice of the Library and the README, where it depends on a rule: which
 //   unit to name with two laboratories (by simulated studies), and which
 //   interval may cross its limit.
@@ -305,6 +305,30 @@ console.log("\nHow a study is given\n");
   check("so a role in small letters, which would count the system checks as results", lower.systemChecks.length === 0 && lower.levels[0].reports === 3 && lower.warnings.length === 2 && ["Role", "Lab"].every((name) => lower.warnings.some((w) => w.includes(`columnMap: { ${name}: "${name.toLowerCase()}" }`))), text(lower.warnings));
   const mappedRole = await headed("Reference,Result,Lab,batch,role", { columnMap: { Role: "role" } });
   check("and with that columnMap it is read, without a word", mappedRole.systemChecks.length === 1 && !mappedRole.warnings.length, text(mappedRole.warnings));
+
+  // 1200 and 2400, all found about 100 too high; German and Danish spreadsheets write them "1.200" between semicolons, others "1,200" between tabs.
+  const high = [["1.200", "1.290", "a"], ["1.200", "1.300", "b"], ["1.200", "1.310", "c"], ["2.400", "2.490", "d"], ["2.400", "2.500", "e"], ["2.400", "2.510", "f"]];
+  const marked = (mark) => high.map(([reference, result, id]) => [reference.replace(".", mark), result.replace(".", mark), id]);
+  const table = (separator, rows) => [["Reference", "Result", "ReportID"].slice(0, rows[0].length), ...rows].map((row) => row.join(separator)).join("\n");
+  const judged = (separator, rows) => assess(table(separator, rows), { biasLimit: 5, independentUnit: "ReportID" });
+  const saidOf = (cell, read, meant) => [`Result has "${cell}", which is read as ${read}. If the mark stands for thousands, write the numbers of this file without it: ${meant}.`];
+  const points = await judged(";", high);
+  const plain = await judged(";", marked(""));
+  check('thousands with a point between semicolons are read as decimals, which turns the verdict: that is said', points.conclusion === "within supplied criteria at tested levels" && plain.conclusion === "outside criterion" && text(points.warnings) === text(saidOf("1.290", 1.29, 1290)) && !plain.warnings.length, text([points.conclusion, points.warnings, plain.conclusion, plain.warnings]));
+  const commas = await judged("\t", [...marked(","), ["980", "981", "g"]]);
+  check("with a comma between tabs too", text(commas.warnings) === text(saidOf("1,290", 1.29, 1290)), text(commas.warnings));
+  const warned = async (separator, ...rows) => (await assess(table(separator, rows))).warnings.length;
+  const doubted = {
+    "references without marks": await warned(";", ["1200", "1.290"], ["980", "981"]), "results without marks": await warned("\t", ["1,200", "998"]), "both below and above 1000 in one report": await warned("\t", ["980", "1.010"], ["20", "19"]),
+    "commas between semicolons, beside 980": await warned(";", ["980", "981"], ["1,200", "1,201"]), "points between commas, beside 980": await warned(",", ["980", "981"], ["1.200", "1.201"]), "negative ones": await warned(";", ["-1.200", "-1.290"]), "low levels beside them": await warned(";", ["10", "11"], ["1.200", "1.290"]),
+  };
+  check("so wherever such numbers may be thousands", Object.values(doubted).every((count) => count === 1), text(doubted));
+  const sure = {
+    "a number below 1": await warned(";", ["0.980", "1.200"], ["1.200", "1.290"]), "one with another number of digits": await warned("\t", ["1.25", "1.200"]), "whole references near them": await warned(";", ["100", "99.874"], ["0", "1.001"], ["120", "119.200"]), "the same between tabs": await warned("\t", ["100", "99,874"]),
+    "a decimal comma between semicolons": await warned(";", ["10,000", "10,211"], ["12,500", "12,488"]), "a decimal point between commas": await warned(",", ["10.000", "10.211"], ["12.500", "12.488"]), "no mark at all": await warned(";", ["1200", "1290"]),
+  };
+  check("and nothing is said of a file that shows its decimals", Object.values(sure).every((count) => count === 0), text(sure));
+  check("the Library's example prints such warnings, so that they are seen when a file of one's own is put there", entry.c.includes("for (const warning of byLab.warnings) print(warning);"));
   const own = await assess(JSON.parse('{ "Result": [1, 2], "result": ["a", "b"], "constructor": ["c", "d"], "__proto__": [1, 2], "Note": [null, "n"] }'));
   check("any other column is kept, also one named as one of the results", text(Object.keys(own.observations[0])) === text(["result", "result_1", "constructor", "__proto__", "Note", "reference", "signal", "scanId", "reportId", "condition", "role", "level", "independentId"]) && own.observations[1].result_1 === "b", text(Object.keys(own.observations[0])));
   check("a missing Level comes from the reference", text(own.observations[0].level) === "null" && (await assess({ Result: [1], Reference: [0.1] })).observations[0].level === "0.10000000000000001");

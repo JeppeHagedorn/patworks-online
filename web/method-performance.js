@@ -77,7 +77,7 @@ export function functions({ Dataset, PatworksError, engine, onlyOptions, shown, 
 
   // -------------------------------------------------------------------- study
 
-  /** A study as Map(column => one entry per row): from an object of columns, a list of rows, or the text of a CSV file (then every entry is text, null where there is none; `absent` has the word, "NA" or the like, that a column writes for none, and `commas` says whether commas separate the columns). */
+  /** A study as Map(column => one entry per row): from an object of columns, a list of rows, or the text of a CSV file (then every entry is text, null where there is none; `absent` has the word, "NA" or the like, that a column writes for none, and `separator` is what stands between the columns). */
   function columnsOf(study) {
     const wanted = "Give the study as columns ({ Result: [...], Reference: [...] }), as a list of rows, or as the text of a CSV file";
     const refuse = (why) => fail("Input", `${wanted}${why}.`);
@@ -90,7 +90,7 @@ export function functions({ Dataset, PatworksError, engine, onlyOptions, shown, 
           columns.set(name, values);
           absent.set(values, cells.find((cell) => isMissing(cell) && cell.trim()));
         }
-        return { columns, text: true, absent, commas: detectDelimiter(study) === "," };
+        return { columns, text: true, absent, separator: detectDelimiter(study) };
       } catch (error) {
         if (!error.code) throw error;
         throw new PatworksError(error.code, error.message, { ...error.details, id: "patworks:validation:Input" });
@@ -151,6 +151,38 @@ export function functions({ Dataset, PatworksError, engine, onlyOptions, shown, 
     });
   }
 
+  /**
+   * "1.200" is 1.2 or twelve hundred: what is said of a file where every number with a mark has that form and was read as a decimal.
+   * `columns`: { name, cells (text or null), values (as read) } of Result, Reference and Signal. Nothing is said where the other
+   * number of a report, a whole one, is nearer to the decimal ("100;99.874"). The mark that is a decimal one between such separators
+   * (a comma between semicolons, a point between commas) is doubted only where whole numbers are nearer to the thousands.
+   */
+  function maybeThousands(columns, separator) {
+    const isMarked = (cell) => /[.,]/.test(cell ?? "");
+    const marked = columns.flatMap(({ name, cells, values }) => cells.flatMap((cell, i) => (isMarked(cell) ? [{ name, cell, value: values[i] }] : [])));
+    if (!marked.length || !marked.every(({ cell }) => /^[+-]?[1-9]\d{0,2}[.,]\d{3}$/.test(cell))) return [];
+    const [{ name, cell, value }] = marked;
+    /** 1 when a number with a mark is nearer to a whole one as thousands, -1 when as it was read; 0 without one. */
+    const nearer = (number, whole) => Math.sign(Math.abs(Math.log(number / whole)) - Math.abs(Math.log((1000 * number) / whole))) || 0;
+    const [result, reference] = columns;
+    const reports = result.cells.reduce((sum, own, i) => {
+      if (isMarked(own) === isMarked(reference.cells[i])) return sum;
+      return sum + (isMarked(own) ? nearer(result.values[i], reference.values[i]) : nearer(reference.values[i], result.values[i]));
+    }, 0);
+    /** Whether the largest whole number of a column is nearer to the thousands of its smallest one with a mark. */
+    const beside = ({ cells, values }) => {
+      let [least, most] = [Infinity, 0];
+      values.forEach((v, i) => {
+        if (isMarked(cells[i])) least = Math.min(least, Math.abs(v));
+        else if (v) most = Math.max(most, Math.abs(v));
+      });
+      return nearer(least, most) > 0;
+    };
+    const usual = cell.includes(".") ? separator === "," : separator === ";";
+    if (reports < 0 || (reports === 0 && usual && !columns.some(beside))) return [];
+    return [`${name} has "${cell}", which is read as ${value}. If the mark stands for thousands, write the numbers of this file without it: ${cell.replace(/[.,]/, "")}.`];
+  }
+
   const digits17 = new Map();
   /** A number as text with 17 digits, as PATworks names an ID that is one. */
   function numberLabel(v) {
@@ -194,7 +226,7 @@ export function functions({ Dataset, PatworksError, engine, onlyOptions, shown, 
 
   /** The study as `data` (Map of columns, one entry per row) and its `reports` (one row each, in the order of their first scan), as PATworks' prepareStudy. */
   function prepareStudy(study, o) {
-    const { columns: given, text, absent = new Map(), commas } = columnsOf(study);
+    const { columns: given, text, absent = new Map(), separator } = columnsOf(study);
     const data = renamed(given, o.columnMap);
     const n = data.values().next().value?.length ?? 0;
     const supplied = new Set(data.keys());
@@ -206,8 +238,10 @@ export function functions({ Dataset, PatworksError, engine, onlyOptions, shown, 
     const unread = COLUMNS.filter((name) => !supplied.has(name) && nearly(name)).map((name) => `The column "${nearly(name)}" is not read as ${name}, as names must agree in every letter and capital. If it is meant, give columnMap: { ${name}: ${shown(nearly(name))} }.`);
     const factors = FACTORS.filter((name) => supplied.has(name));
     // (Between commas "1,200" is no decimal: a spreadsheet writes twelve hundred so.)
-    const parse = text && numberParser(commas ? "." : markOfColumns(NUMBERS.filter((name) => supplied.has(name)).map((name) => ({ cells: data.get(name).map((cell) => cell ?? "") }))));
-    for (const name of NUMBERS) data.set(name, supplied.has(name) ? numbersOf(data.get(name), name, parse, commas) : Array(n).fill(NaN));
+    const written = NUMBERS.map((name) => ({ name, cells: supplied.has(name) ? data.get(name) : Array(n).fill(null) }));
+    const parse = text && numberParser(separator === "," ? "." : markOfColumns(written.map(({ cells }) => ({ cells: cells.map((cell) => cell ?? "") }))));
+    for (const column of written) data.set(column.name, (column.values = numbersOf(column.cells, column.name, parse, separator === ",")));
+    const thousands = text ? maybeThousands(written, separator) : [];
     if (!supplied.has("ScanID")) data.set("ScanID", Array.from({ length: n }, (_, i) => i + 1));
     if (!supplied.has("ReportID")) data.set("ReportID", data.get("ScanID"));
     if (!supplied.has("Condition")) data.set("Condition", Array(n).fill("all"));
@@ -231,7 +265,7 @@ export function functions({ Dataset, PatworksError, engine, onlyOptions, shown, 
     if (odd >= 0) throw fail("Role", `Role must be ${ROLES.map((r) => `"${r}"`).join(", ")}; row ${odd + 1} has ${shown(data.get("Role")[odd])}.`, { row: odd + 1 });
     data.set("Level", supplied.has("Level") ? labelsOf(data.get("Level"), "Level") : data.get("Reference").map((v) => (Number.isNaN(v) ? null : numberLabel(v))));
 
-    const warnings = unread.concat(absences, writtenTwice(new Map([...(supplied.has("Level") ? ["Level"] : []), "Condition", "ReportID", ...factors, ...(unit === "" ? [] : [unit])].map((name) => [name, data.get(name)]))));
+    const warnings = thousands.concat(unread, absences, writtenTwice(new Map([...(supplied.has("Level") ? ["Level"] : []), "Condition", "ReportID", ...factors, ...(unit === "" ? [] : [unit])].map((name) => [name, data.get(name)]))));
     const factorLabels = Object.fromEntries(factors.map((name) => [name, data.get(name)]));
     const reused = engine().performanceReusedIdentity(JSON.stringify(factorLabels), n);
     if (reused) warnings.unshift(reused);

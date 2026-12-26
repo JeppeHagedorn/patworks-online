@@ -4842,7 +4842,13 @@ MATLAB.
 
 Differences: a file is given as its text, and a workbook is saved as CSV first.
 A file may have decimal commas where semicolons or tabs separate its columns;
-where commas do, "1,200" is refused, as it may be twelve hundred. IDs of a file
+where commas do, "1,200" is refused, as it may be twelve hundred. Between
+semicolons "1.200", and between tabs that or "1,200", is read as 1.2, and
+`warnings` says that it may be thousands, unless the file shows decimals: a
+number of another form (0.98, 12.5), or whole numbers near it (a reference of
+100 beside 99.874). "1,200" between semicolons and "1.200" between commas are the
+usual decimals; there it takes a whole number that is nearer to the thousands,
+such as 980, for the warning. IDs of a file
 stay as they are written, so "01" is not "1"; `warnings` names two such, and a
 column such as `role` or "Report ID" that is not read because a name must agree
 in every letter. The precision does not depend on the unit: PATworks' least
