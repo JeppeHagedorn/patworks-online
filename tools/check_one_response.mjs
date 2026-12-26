@@ -5,7 +5,9 @@
 // which was written before the first change for several responses.
 //
 // The rule it holds: a script with one response does not change in any field,
-// word or digit. Each later step of A8 passes it as it is. It covers the
+// word or digit. Each later step of A8 passes it as it is. A second round has
+// missingY: "omit" in every pls(), which leaves out the rows without a
+// reference: where every row has one it changes nothing either. It covers the
 // dataset itself (its own fields, JSON, copies, tables), every model and every
 // step that learns from the reference values, what a fitted pipeline can tell,
 // every route that refits (cross-validation by each kind of split, searches,
@@ -30,7 +32,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import * as pw from "../web/patworks.js";
+import * as api from "../web/patworks.js";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const FROZEN = `${root}tools/fixtures/one_response_frozen.json`;
@@ -39,6 +41,9 @@ const show = args.find((arg) => arg.startsWith("--show="))?.slice(7);
 const write = args.includes("--write");
 for (const arg of args) if (arg !== "--write" && !arg.startsWith("--show=")) throw new Error(`Unknown option ${arg} (--write, --show=<result>).`);
 
+/** The public API; while `omit` holds, every pls() has missingY: "omit" (the second round). */
+let omit = false;
+const pw = { ...api, pls: (options) => api.pls(omit ? { ...options, missingY: "omit" } : options) };
 const wasm = (name) => readFileSync(`${root}web/pkg/${name}_bg.wasm`);
 const { engine: VERSION } = await pw.load({ module: wasm("patworks_wasm"), extra: wasm("patworks_extra"), more: wasm("patworks_more") });
 await pw.loadExtras();
@@ -384,11 +389,11 @@ const bits = (v) => {
 };
 const number = (v) => (Number.isSafeInteger(v) && !Object.is(v, -0) ? String(v) : Number.isFinite(v) ? `${bits(v)} (${Number(v.toPrecision(6))})` : String(v));
 const kindOf = (v) => (Array.isArray(v) ? "" : v.constructor === Object || !v.constructor ? "" : `${v.constructor.name} `);
-const entries = (v) => (Array.isArray(v) ? v.map((x, i) => [i, x]) : v instanceof Map ? [...v].map(([k, x]) => [`Map ${k}`, x]) : v instanceof Set ? [...v].map((x, i) => [`Set ${i}`, x]) : Object.entries(v).map(([key, x]) => [key, key === "seconds" ? "(time)" : x]));
+const entries = (v) => (Array.isArray(v) ? v.map((x, i) => [i, x]) : v instanceof Map ? [...v].map(([k, x]) => [`Map ${k}`, x]) : v instanceof Set ? [...v].map((x, i) => [`Set ${i}`, x]) : Object.entries(v).filter(([key]) => !(omit && key === "missingY")).map(([key, x]) => [key, key === "seconds" ? "(time)" : x]));
 /** A value in full, as one text: its kinds, its own fields in their order, and every bit. */
 function inFull(v, seen = []) {
   if (typeof v === "number") return Number.isSafeInteger(v) && !Object.is(v, -0) ? String(v) : bits(v);
-  if (typeof v === "string") return JSON.stringify(v === VERSION ? "(version)" : v); // a release changes it
+  if (typeof v === "string") return JSON.stringify(v === VERSION ? "(version)" : omit ? v.replace(/,\s*"missingY": ?"omit"/g, "") : v); // a release changes it
   if (typeof v === "function") return "(function)";
   if (v === null || typeof v !== "object") return String(v);
   if (seen.includes(v)) return "(again)";
@@ -406,6 +411,7 @@ function lines(v, path = "", depth = 0) {
   if (typeof v === "number") return [[at, number(v)]];
   const text = inFull(v);
   if (text.length <= SHORT) return [[at, text]];
+  if (typeof v === "string" && omit) v = JSON.parse(text);
   if (typeof v === "string") return [[at, `text of ${v.length} characters, sha256 ${sha(v)}: ${JSON.stringify(v.slice(0, 60))}`]];
   if (ArrayBuffer.isView(v)) return [[at, `${v.constructor.name} of ${v.length}, sha256 ${sha(text)}: ${Array.from(v.subarray(0, 2), (x) => number(Number(x))).join(", ")}`]];
   const inside = entries(v);
@@ -457,6 +463,22 @@ for (const [name, run] of Object.entries(RESULTS)) {
     console.log(`    FAIL ${name}: ${other.length} of ${paths.length} entries differ`);
     for (const path of other.slice(0, 6)) console.log(`         ${path}\n           then ${then[path] ?? "(not there)"}\n           now  ${now[path] ?? "(not there)"}`);
   } else console.log(`    ok   ${name} (${paths.length})`);
+}
+// The same with missingY: "omit" in every pls(), which changes nothing where no reference is missing: one line for all.
+{
+  omit = true;
+  const other = [];
+  let count = 0;
+  for (const [name, run] of Object.entries(RESULTS)) {
+    if (name.endsWith(", refused") || !Object.hasOwn(held.results, name)) continue; // (some of the refusals are of a missing reference)
+    count++;
+    const now = await (async () => run())().then((value) => Object.fromEntries(lines(value)), (error) => ({ "(all)": `it throws ${error?.message}` }));
+    const then = held.results[name];
+    other.push(...[...new Set([...Object.keys(then), ...Object.keys(now)])].filter((path) => then[path] !== now[path]).map((path) => `${name}, ${path}\n           then ${then[path] ?? "(not there)"}\n           now  ${now[path] ?? "(not there)"}`));
+  }
+  omit = false;
+  if (other.length) failures++;
+  console.log(`    ${other.length ? "FAIL" : "ok  "} ${count} of them with missingY: "omit" in every pls(), which leaves out no row here, are the same${other.length ? `; not:\n         ${other.slice(0, 12).join("\n         ")}` : ""}`);
 }
 // The comparison itself: a last bit, a word, a field and an order of fields are each found.
 {

@@ -144,11 +144,12 @@ export function functions({ Dataset, FittedPipeline, PatworksError, Pipeline, ch
   /** The calibration rows of a bare model fitted with missingX: "em", their gaps imputed; it has no step, so they are its input too. */
   const completedRows = ({ calibration }) => ({ raw: calibration.X, X: calibration.X, rows: calibration.rows });
 
-  /** Whether NaN stands in `dataset` exactly where the fit of a bare model with missingX: "em" imputed. */
+  /** Whether NaN stands in `dataset`, the rows of the model in its order, exactly where the fit of a bare model with missingX: "em" imputed. */
   function sameGaps(fitted, dataset) {
     const entries = fitted.imputation?.missingEntries ?? [];
     if (!entries.length || dataset.rows !== fitted.calibration.rows) return false;
-    const gaps = new Set(entries.map(({ row, column }) => row * dataset.cols + column));
+    const rows = new Map(fitted.calibration.ids.map((id, i) => [id, i])); // (`row` counts those that missingY: "omit" left out)
+    const gaps = new Set(entries.map(({ id, column }) => rows.get(id) * dataset.cols + column));
     return dataset.X.every((v, i) => Number.isNaN(v) === gaps.has(i));
   }
 

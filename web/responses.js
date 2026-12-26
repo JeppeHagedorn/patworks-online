@@ -7,7 +7,7 @@
 // refusals of what takes one response are in contract.js.
 
 /** The functions, made with what they take from patworks.js, which is the caller. */
-export function functions({ FittedPipeline, PatworksError, Predictions, checkAxis, checkComponents, checkDataset, checkInput, checkModelData, core, emStages, engineCall, errorOption, estimatorRows, evaluate, exportsWaiting, extraPart, filterWarnings, fitPreprocessing, gappedModels, imputationOf, keepsGaps, laterFiles, METRIC_NAMES, missingFitOptions, modelError, modelsCall, modelWithGaps, onceHere, oneBeside, onlyOptions, planOf, predictedValues, recordCalibrationDigest, responsePositions, rowsApart, setLayout, unstable, withGaps, xengine }) {
+export function functions({ FittedPipeline, PatworksError, Predictions, checkAxis, checkComponents, checkDataset, checkInput, checkModelData, core, declared, emStages, engineCall, errorOption, estimatorRows, evaluate, exportsWaiting, extraPart, filterWarnings, fitPreprocessing, gappedModels, imputationOf, keepsGaps, laterFiles, METRIC_NAMES, missingFitOptions, MODELS, modelError, modelsCall, modelWithGaps, onceHere, oneBeside, onlyOptions, planOf, predictedValues, recordCalibrationDigest, responsePositions, rowBlock, rowsApart, setLayout, unstable, withGaps, xengine }) {
   /** What predictions of several responses can do. (It inherits from Predictions, so that a copy of an argument keeps it.) */
   const severalPredictions = Object.create(Predictions.prototype, {
     response: {
@@ -201,7 +201,36 @@ export function functions({ FittedPipeline, PatworksError, Predictions, checkAxi
     Object.defineProperty(FittedSeveralPipeline.prototype, name, property.get || name === "transform" || name === "dispose" ? property : { ...property, value: later });
   }
 
-  /** Pipeline.fit() of a dataset with several responses, for a template whose steps and model take them together (responsesRefusal in contract.js). */
+  /**
+   * The places of the rows of `dataset` that the model at the end of `steps`
+   * learns from: those with a reference of every response where it is a pls()
+   * with missingY: "omit" (PATworks' MissingY), else all of them. Refused are
+   * an infinite reference, and a missing one without that option or where a
+   * step before the model learns the references.
+   */
+  const modelRows = (steps, dataset) => {
+    const { ids, Y, responseNames } = dataset;
+    const has = dataset.hasReference();
+    const without = lacking(dataset);
+    const refuse = (message, rows = without) => {
+      throw new PatworksError("NON_FINITE", message.replace("$", () => rows.join(", ")), { ids: rows, id: NOT_FINITE });
+    };
+    const infinite = [...new Set(Array.from(Y.keys()).filter((k) => Math.abs(Y[k]) === Infinity).map((k) => ids[Math.floor(k / responseNames.length)]))];
+    if (infinite.length) refuse("These rows have infinite reference values: $. A missing one is NaN.", infinite);
+    if (without.length && steps[steps.length - 1].missingY !== "omit") refuse('pls() needs a finite reference value of every response, and these rows lack one: $. Leave them out with data.whereReferences(), or with missingY: "omit" of pls().');
+    const learner = without.length && steps.slice(0, -1).map(declared).find((step) => step.response === "numeric");
+    if (learner) refuse(`${learner.as} learns from the reference values, and these rows lack one: $. missingY: "omit" leaves them out of the pls() after it alone: leave them out of both with data.whereReferences().`);
+    return has.flatMap((all, i) => (all ? [i] : []));
+  };
+
+  /**
+   * Pipeline.fit() of a dataset with several responses, for a template whose
+   * steps and model take them together (responsesRefusal in contract.js), or
+   * with a missing reference that pls() leaves out (missingY: "omit"), then of
+   * one response too. The steps learn from every row, as in PATworks, and the
+   * model from those of modelRows, which are its calibration rows: with one
+   * response it is a fitted pipeline as any other.
+   */
   const fit = (template, dataset) =>
     onceHere(
       [extraPart, ...laterFiles(template.steps)],
@@ -209,16 +238,28 @@ export function functions({ FittedPipeline, PatworksError, Predictions, checkAxi
         checkDataset(rows, "fit()");
         const { responseNames: names } = rows;
         const last = this.steps[this.steps.length - 1];
-        const ids = lacking(rows);
-        if (ids.length) throw new PatworksError("NON_FINITE", `pls() needs a finite reference value of every response, and these rows lack one: ${ids.join(", ")}. Leave them out with data.whereReferences().`, { ids, id: NOT_FINITE });
+        const at = modelRows(this.steps, rows);
         checkInput(planOf(this, "fit", { responses: names }), rows, { response: false });
-        const prepared = fitPreprocessing(this.steps.slice(0, -1), rows, "none"); // (no step here learns the references)
+        const omits = at.length < rows.rows;
+        if (omits && at.length < 2) throw new PatworksError("TOO_FEW_SAMPLES", `pls() needs at least two calibration rows with a reference value of every response; ${at.length} of these ${rows.rows} ${at.length ? "has" : "have"} one.`, { id: "patworks:regression:TooFewSamples" });
+        const every = fitPreprocessing(this.steps.slice(0, -1), rows, "none"); // (no step here learns the references)
+        const { cols } = every;
+        const data = omits ? rows.take(at) : rows;
+        const prepared = omits ? { ...every, X: rowBlock(every.X, cols, at) } : every;
         try {
-          checkComponents(last, rows.rows, prepared.cols);
-          return new FittedSeveralPipeline(this.steps, fitPls2(last, prepared.X, rows.Y, rows.rows, prepared.cols, names.length), rows, prepared);
+          checkComponents(last, data.rows, cols);
+          const fitted = names.length > 1
+            ? new FittedSeveralPipeline(this.steps, fitPls2(last, prepared.X, data.Y, data.rows, cols, names.length), data, prepared)
+            : new FittedPipeline(this.steps, MODELS[last.op].fit(last, prepared.X, data.y, data.rows, cols), data, prepared);
+          if (!omits) return fitted;
+          // What the steps learned from, and the places of the gaps, are those of the rows given.
+          fitted.trainIds = rows.ids.slice();
+          recordCalibrationDigest(fitted, this.steps, rows);
+          if (fitted.imputation) fitted.imputation = Object.freeze({ ...fitted.imputation, missingEntries: fitted.imputation.missingEntries.map((entry) => ({ ...entry, row: at[entry.row] })) });
+          return fitted;
         } catch (error) {
-          prepared.handle?.free();
-          throw modelError(error, "FIT_FAILED", rows, prepared.axis);
+          every.handle?.free();
+          throw modelError(error, "FIT_FAILED", data, every.axis);
         }
       },
       template,

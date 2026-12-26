@@ -1827,20 +1827,24 @@ export function snv(options = {}) {
  * reconstruction until their relative change is at most `tolerance` (1e-8),
  * at most maxIterations (500) times. `fitted.imputation` tells how that went.
  * storeCovariance: true lets a model of complete spectra predict rows with
- * gaps by "tsr" too. Options at their defaults are left out of the step.
+ * gaps by "tsr" too. missingY: "omit" leaves the rows without a reference value
+ * (NaN) of every response out of the model, and of the model alone: the steps
+ * before it learn from them too. `fitted.omittedIds` names them, and
+ * crossValidate predicts them. Options at their defaults are left out of the step.
  */
 export function pls(options = {}) {
   // center: true is accepted (it is what pls() records), so that a step
   // from describe() or a recipe round-trips through pls().
-  onlyOptions("pls()", options, ["components", "scale", "center", "algorithm", ...Object.keys(MISSING_FIT)], ["scale", "center"]);
-  const { components, scale = false, center = true } = options;
+  onlyOptions("pls()", options, ["components", "scale", "center", "algorithm", "missingY", ...Object.keys(MISSING_FIT)], ["scale", "center"]);
+  const { components, scale = false, center = true, missingY = "error" } = options;
   if (center !== true) throw new PatworksError("INVALID_OPTION", "PLS is always mean-centred: center must be true.");
   if (!Number.isInteger(components) || components < 1) {
     throw new PatworksError("INVALID_OPTION", "pls() needs a whole number of components, at least 1.");
   }
+  if (missingY !== "error" && missingY !== "omit") throw modelsFail("MATLAB:validators:mustBeMember", `missingY of pls() must be "error" or "omit"; got ${shown(missingY)}.`);
   // wave 8: PATworks' Algorithm (see the model completions section); "ikpls1" is the default and is not recorded.
   const algorithm = options.algorithm === undefined ? "ikpls1" : plsAlgorithmName(options.algorithm);
-  return Object.freeze({ op: "pls1", version: 1, components, center: true, scale, ...(algorithm === "ikpls1" ? {} : { algorithm }), ...missingFitOptions("pls()", options) });
+  return Object.freeze({ op: "pls1", version: 1, components, center: true, scale, ...(algorithm === "ikpls1" ? {} : { algorithm }), ...missingFitOptions("pls()", options), ...(missingY === "omit" ? { missingY } : {}) });
 }
 
 /** A value as an error message shows it: strings quoted, so "1" is not 1. */
@@ -3100,7 +3104,7 @@ class Predictions {
 }
 
 /** Several responses predicted together: the class of their predictions, and how evaluate() scores them. */
-const severalPart = laterPart("The functions for several responses", () => import("./responses.js"), () => ({ FittedPipeline, PatworksError, Predictions, checkAxis, checkComponents, checkDataset, checkInput, checkModelData, core, emStages, engineCall, errorOption, estimatorRows, evaluate, exportsWaiting, extraPart, filterWarnings, fitPreprocessing, gappedModels, imputationOf, keepsGaps, laterFiles, METRIC_NAMES, missingFitOptions, modelError, modelsCall, modelWithGaps, onceHere, oneBeside, onlyOptions, planOf, predictedValues, recordCalibrationDigest, responsePositions, rowsApart, setLayout, unstable, withGaps, xengine }));
+const severalPart = laterPart("The functions for several responses", () => import("./responses.js"), () => ({ FittedPipeline, PatworksError, Predictions, checkAxis, checkComponents, checkDataset, checkInput, checkModelData, core, declared, emStages, engineCall, errorOption, estimatorRows, evaluate, exportsWaiting, extraPart, filterWarnings, fitPreprocessing, gappedModels, imputationOf, keepsGaps, laterFiles, METRIC_NAMES, missingFitOptions, MODELS, modelError, modelsCall, modelWithGaps, onceHere, oneBeside, onlyOptions, planOf, predictedValues, recordCalibrationDigest, responsePositions, rowBlock, rowsApart, setLayout, unstable, withGaps, xengine }));
 
 /** The predictions of the responses of `source`, a fitted model. */
 const predictionsOf = (ids, values, source, warnings) => (source.responseNames ? severalPart.now.predictionsOf(ids, values, source, warnings) : new Predictions(ids, values, source.responseName, source.responseUnit, warnings));
@@ -3378,6 +3382,16 @@ class FittedPipeline {
     this.calibration = { X: this.imputation?.numMissing ? gappedModels.get(model).completed : Float64Array.from(prepared.X), rows: dataset.rows, ids: dataset.ids.slice() };
     recordCalibrationDigest(this, steps, dataset); // normalizationReport's fitOn check
     exportRows.set(this, { dataset, X: dataset.X, mark: rowsMark(dataset.X) }); // exportModel's check of the whole pipeline
+  }
+
+  /** The rows given to fit() that the model left out for want of a reference value (missingY: "omit"): those of trainIds that calibration lacks. */
+  get omittedIds() {
+    const kept = new Set(this.calibration.ids);
+    return this.trainIds.filter((id) => !kept.has(id));
+  }
+
+  get numOmittedRows() {
+    return this.omittedIds.length;
   }
 
   /**
@@ -3685,8 +3699,9 @@ class Pipeline {
   /** Fit on the rows of `dataset` alone and return a new fitted pipeline (of several responses: the class of responses.js, with their names). */
   fit(...args) {
     const plan = resolvePlan(this, "fit");
-    const responses = args[0]?.responseNames;
-    if (responses?.length > 1 && !responsesRefusal(plan, responses)) return viaPart(severalPart, "fit", [this, ...args], false);
+    const { responseNames: responses, Y } = args[0] ?? {};
+    const omits = this.steps[this.steps.length - 1].missingY && Y?.some(Number.isNaN);
+    if ((omits || responses?.length > 1) && !responsesRefusal(plan, responses)) return viaPart(severalPart, "fit", [this, ...args], false);
     const run = async function (dataset) {
       const last = this.steps[this.steps.length - 1];
       checkInput(plan, dataset);
@@ -13297,7 +13312,11 @@ function refitArguments(fitted, dataset, method) {
   const none = new Float64Array(0);
   if (method !== "refit") return [[false, "[]", none, 0, none], [new Uint32Array(0), none, new Uint32Array(0)]];
   resolvePlan(fitted, "deletionRefit");
-  const { json, data, shapes, codes } = chainPayloadWithGroups(fitted.steps.slice(0, -1), dataset);
+  const pre = fitted.steps.slice(0, -1);
+  if (fitted.numOmittedRows && leadingSteps(pre) < pre.length) {
+    throw new PatworksError("UNSUPPORTED_MODEL", `method "refit" fits the steps on the rows given, and those of this model learned from ${fitted.numOmittedRows} more, which have no reference value (missingY: "omit"). Use method "conditional", or fit on data.whereReferences().`);
+  }
+  const { json, data, shapes, codes } = chainPayloadWithGroups(pre, dataset);
   return [[true, json, dataset.X, dataset.cols, Float64Array.from(dataset.axis)], [codes, data, shapes]];
 }
 

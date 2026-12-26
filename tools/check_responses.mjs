@@ -31,7 +31,11 @@
 //    c) properties: a path holds what a fit with each count predicts, a
 //       response given twice is the model of one, rows apart are as together.
 //    The other functions take such a model, or say that they do not yet.
-// 4. The contract: what every model, step and route says of several responses,
+// 4. Rows without a reference, which pls({ missingY: "omit" }) leaves out:
+//    PATworks' tests of them (MissingDataTest, MissingDataFitTest), a step
+//    before the model that learns from all rows against the same NumPy, and
+//    what reads such a model.
+// 5. The contract: what every model, step and route says of several responses,
 //    in the words a script reads (check_contract.mjs holds the table).
 //
 //   node tools/check_responses.mjs
@@ -826,7 +830,8 @@ const q3 = numbers.responseNames.length;
   check("rows without references are predicted", same(list((await model.predict(lacking)).values), list(predicted.values)));
 
   // The fit
-  await refused("a fit needs every reference value", () => fitted({ components: 2 }, new pw.Dataset({ ...cal3, Y: cal3.Y.map((v, k) => (k === 4 ? NaN : k === 9 ? Infinity : v)) })), "NON_FINITE", "pls() needs a finite reference value of every response, and these rows lack one: C2, C4. Leave them out with data.whereReferences().", "MATLAB:validators:mustBeFinite");
+  const without = (...places) => new pw.Dataset({ ...cal3, Y: cal3.Y.map((v, k) => (places.includes(k) ? NaN : v)) });
+  await refused("a fit needs every reference value", () => fitted({ components: 2 }, without(4, 9)), "NON_FINITE", 'pls() needs a finite reference value of every response, and these rows lack one: C2, C4. Leave them out with data.whereReferences(), or with missingY: "omit" of pls().', "MATLAB:validators:mustBeFinite");
   await refused("... finite spectra", () => fitted({ components: 2 }, new pw.Dataset({ ...cal3, X: cal3.X.map((v, k) => (k === 40 ? NaN : v)) })), "NON_FINITE");
   await refused("... and as many rows as components", () => fitted({ components: 27 }, cal3), "COMPONENTS_UNAVAILABLE", "pls() with 27 components needs at least that many calibration rows and variables; these give min(26, 34) = 26.");
   const twice = new pw.Dataset({ ...cal3, Y: cal3.Y.map((_, k) => cal3.Y[k - (k % 3)]) });
@@ -904,6 +909,115 @@ const q3 = numbers.responseNames.length;
     "exportBundle()": () => pw.exportBundle(model, three.test), "vipSelector()": () => pw.vipSelector(model), "srSelector()": () => pw.srSelector(model), "A slope and bias correction": () => pw.biasCorrected(model).fit(three.cal),
   })) await refused(`${what} says which models it takes`, run, "SEVERAL_RESPONSES", words(what));
   await refused("... also correctBias()", () => pw.correctBias(model, three.cal), "SEVERAL_RESPONSES", words("A slope and bias correction"));
+}
+
+// ------------------------------------------------------------ rows without a reference
+
+console.log("\nRows without a reference: missingY\n");
+/** A generator of normal numbers with a seed (mulberry32, Box-Muller). */
+const normals = (seed) => {
+  const uniform = () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return (((t ^ (t >>> 14)) >>> 0) + 0.5) / 4294967296;
+  };
+  return () => Math.sqrt(-2 * Math.log(uniform())) * Math.cos(2 * Math.PI * uniform());
+};
+/** The data of MissingDataTest.m, lowRankData(0.05): 30 rows of rank 3 on 12 variables with an offset and noise, made as there from other random numbers. */
+const lowRank = (() => {
+  const draw = normals(42);
+  const rows = (n, make) => Array.from({ length: n }, make);
+  const loadings = rows(12, () => [draw(), draw(), draw()]);
+  const offset = rows(12, () => 10 + draw());
+  const T = rows(30, () => [5 * draw(), 3 * draw(), 2 * draw()]);
+  const X = T.map((t) => loadings.map((l, j) => t[0] * l[0] + t[1] * l[1] + t[2] * l[2] + offset[j] + 0.05 * draw()));
+  return { X, y: T.map((t) => t[0] - 0.5 * t[1] + 0.25 * t[2] + 0.05 * draw()) };
+})();
+/** Those data with the references `Y` of rows of one or several, and NaN at `missing` ([row, response], from 1 as in MATLAB). */
+const lowRankData = (Y, missing, X = lowRank.X) => matrixData(X, Y.map((row, i) => row.map((v, j) => (missing.some(([r, c]) => r === i + 1 && c === j + 1) ? NaN : v))));
+const [oneY, twoY] = [lowRank.y.map((v) => [v]), lowRank.y.map((v, i) => [v, 2 * v + lowRank.X[i][0]])];
+{
+  const d = lowRankData(oneY, [[3, 1], [8, 1]]);
+  await refused("missingResponsesErrorByDefault", () => fitted({ components: 2 }, d), "NON_FINITE", undefined, "MATLAB:validators:mustBeFinite");
+  const [omitted, reference] = [await fitted({ components: 2, missingY: "omit" }, d), await fitted({ components: 2 }, d.whereReferences())];
+  const equal = async (a, b, rows) => within(a.coef, list(b.coef), 1e-12) && within([a.intercept].flat().flatMap((v) => (typeof v === "number" ? [v] : list(v))), [b.intercept].flat().flatMap((v) => (typeof v === "number" ? [v] : list(v))), 1e-12) && within((await a.predict(rows)).values, list((await b.predict(rows)).values), 1e-12);
+  check("omitEqualsFittingOnCompleteRows", (await equal(omitted, reference, d)) && same([omitted.numOmittedRows, reference.numOmittedRows, omitted.omittedIds, reference.omittedIds], [2, 0, ["s3", "s8"], []]));
+  const both = lowRankData(twoY, [[3, 1], [9, 2]]);
+  const [several, ofKept] = [await fitted({ components: 2, missingY: "omit" }, both), await fitted({ components: 2 }, both.whereReferences())];
+  check("omitDropsRowsWithAnyMissingResponse", (await equal(several, ofKept, both)) && same([several.numOmittedRows, several.omittedIds], [2, ["s3", "s9"]]));
+  const none = (count) => lowRankData(oneY, oneY.map((_, i) => [i + 1, 1]).slice(count));
+  await refused("... and no row without them all", () => fitted({ components: 2, missingY: "omit" }, none(0)), "TOO_FEW_SAMPLES", "pls() needs at least two calibration rows with a reference value of every response; 0 of these 30 have one.", "patworks:regression:TooFewSamples");
+  await refused("... nor with one row", () => fitted({ components: 1, missingY: "omit" }, none(1)), "TOO_FEW_SAMPLES", "pls() needs at least two calibration rows with a reference value of every response; 1 of these 30 has one.");
+  await refused("... and the components are counted against the rows that are left", () => fitted({ components: 4, missingY: "omit" }, none(3)), "COMPONENTS_UNAVAILABLE", "pls() with 4 components needs at least that many calibration rows and variables; these give min(3, 12) = 3.");
+  // MissingDataFitTest.m
+  const gaps = [[10, 1], [2, 3], [10, 6]]; // in the order of MATLAB's find()
+  const gapped = lowRank.X.map((row, i) => row.map((v, j) => (gaps.some(([r, c]) => r === i + 1 && c === j + 1) ? NaN : v)));
+  for (const [what, Y] of [["", oneY], [", of two responses", twoY]]) {
+    const model = await fitted({ components: 2, missingX: "em", missingY: "omit" }, lowRankData(Y, [[4, 1], [9, 1]], gapped));
+    check(`emPlsMapsIndicesThroughOmittedResponses${what}`, model.numOmittedRows === 2 && same(model.imputation.missingEntries, gaps.map(([r, c]) => ({ id: `s${r}`, row: r - 1, column: c - 1, axis: c }))) && model.imputation.imputedValues.length === 3, JSON.stringify(model.imputation?.missingEntries));
+  }
+}
+{
+  // The steps before the model learn from every row, the model from the complete ones: NumPy, relative to the largest value of a response.
+  const gappy = new pw.Dataset({ ...cal3, Y: cal3.Y.map((v, k) => (numbers.missingReferences.some(([row, j]) => k === 3 * row + j) ? NaN : v)) });
+  let largest = 0;
+  for (const algorithm of ["ikpls1", "ikpls2"]) {
+    const model = await fitted({ components: A, algorithm, missingY: "omit" }, gappy, pw.standardScale());
+    (await model.predictPath(test3)).values.forEach((v, a) => {
+      for (let j = 0; j < 3; j++) {
+        const size = Math.max(...numbers.omitted[a].filter((_, k) => k % 3 === j).map(Math.abs));
+        largest = Math.max(largest, ...Array.from(v).flatMap((x, k) => (k % 3 === j ? [Math.abs(x - numbers.omitted[a][k]) / size] : [])));
+      }
+    });
+  }
+  check(`a scaler before it sees every row, as in PATworks: NumPy, relative difference ${largest.toExponential(1)} (limit ${numbers.tolerance})`, largest <= numbers.tolerance);
+
+  // One response, with two rows left out
+  const d = new pw.Dataset({ ...gappy.response("Glucose"), y: cal3.response("Glucose").y.map((v, i) => (i === 3 || i === 17 ? NaN : v)), roles: cal3.ids.map(() => "calibration") });
+  const keptRows = d.whereReferences();
+  const step = pw.pls({ components: 3, missingY: "omit" });
+  const model = await P(pw.msc(), step).fit(d);
+  const steps = await pw.fitSteps([pw.msc()], d);
+  const by = await fitted({ components: 3 }, (await steps.transform(d)).whereReferences());
+  check("one response: the fitted pipeline as any other, with the bits of a pls() of the complete rows that the step gives", model.constructor === by.constructor && same([model.coef, model.explainedX, model.calibration.X].map(list), [by.coef, by.explainedX, by.calibration.X].map(list)) && same([model.trainIds, model.calibration.ids, model.calibration.rows, model.omittedIds], [d.ids, keptRows.ids, 24, ["C4", "C18"]]));
+  check("... and its statistics are of those rows", same(await model.diagnostics(), await by.diagnostics()) && same((await model.sampleDiagnostics(keptRows)).rows, (await by.sampleDiagnostics((await steps.transform(d)).whereReferences())).rows));
+  const complete = (options) => fitted({ components: 3, ...options }, cal3, pw.snv());
+  const [plain, asked] = [await complete({}), await complete({ missingY: "omit" })];
+  check("where no reference is missing, several responses are fitted as without the option, to the last bit", same([plain.coef, plain.intercept].map(list), [asked.coef, asked.intercept].map(list)) && same([asked.omittedIds, asked.numOmittedRows], [[], 0]));
+
+  const scans = await pw.normalizationReport(model, test3, { fitOn: d });
+  check("normalizationReport() takes the rows the steps learned from", inWords(scans) === inWords(await pw.normalizationReport([pw.msc()], test3, { fitOn: d })));
+  await refused("... and not those of the model alone", () => pw.normalizationReport(model, test3, { fitOn: keptRows }), "INVALID_OPTION");
+  const limits = await pw.limitOfDetection(model, keptRows);
+  check("limitOfDetection() knows the rows of the model", limits.calibrationMatchesFit === true && !limits.warnings.length, JSON.stringify(limits.warnings));
+  for (const method of ["regressionInfluence", "cooksDistance"]) await refused(`${method}() cannot refit steps that learned from more rows than it is given`, () => model[method](keptRows, { method: "refit" }), "UNSUPPORTED_MODEL", 'method "refit" fits the steps on the rows given, and those of this model learned from 2 more, which have no reference value (missingY: "omit"). Use method "conditional", or fit on data.whereReferences().');
+  await refused("... nor can sampleDiagnostics()", () => model.sampleDiagnostics(keptRows, { method: "refit" }), "UNSUPPORTED_MODEL");
+  const [rowwise, ofKept] = [await P(pw.snv(), step).fit(d), await P(pw.snv(), pw.pls({ components: 3 })).fit(keptRows)];
+  check("... with steps that learn nothing it is that of the complete rows", same(await rowwise.regressionInfluence(keptRows, { method: "refit" }), await ofKept.regressionInfluence(keptRows, { method: "refit" })) && same(await model.cooksDistance(keptRows), await by.cooksDistance((await steps.transform(d)).whereReferences())));
+
+  // The export, from the rows of the model
+  const numbersOf = async (m, options) => {
+    const { source, report } = await pw.exportModel(m, options);
+    return source.includes("def predict") ? `${source}${JSON.stringify(report)}` : NaN; // (NaN: like nothing)
+  };
+  check("exportModel() is that of the fit of the complete rows", (await numbersOf(rowwise)) === (await numbersOf(ofKept)) && (await numbersOf(rowwise, { calibration: keptRows })) === (await numbersOf(ofKept, { calibration: keptRows })));
+  const holed = (rows) => new pw.Dataset({ ...rows, X: rows.X.map((v, k) => (k % 97 === 5 ? NaN : v)) });
+  const em = await fitted({ components: 3, missingX: "em", missingY: "omit" }, holed(d));
+  const emKept = await fitted({ components: 3, missingX: "em" }, holed(d).whereReferences());
+  check('... also with missingX: "em", whose calibration rows keep their gaps', (await numbersOf(em, { calibration: holed(d).whereReferences() })) === (await numbersOf(emKept, { calibration: holed(d).whereReferences() })) && (await numbersOf(em)) === (await numbersOf(emKept)));
+
+  // The refusals
+  await refused("a step that learns the references needs them all", () => P(pw.osc(), step).fit(d), "NON_FINITE", 'OSC learns from the reference values, and these rows lack one: C4, C18. missingY: "omit" leaves them out of the pls() after it alone: leave them out of both with data.whereReferences().', "MATLAB:validators:mustBeFinite");
+  await refused("an infinite reference is none that is missing", () => P(step).fit(new pw.Dataset({ ...d, y: d.y.map((v, i) => (i === 5 ? -Infinity : v)) })), "NON_FINITE", "These rows have infinite reference values: C6. A missing one is NaN.", "MATLAB:validators:mustBeFinite");
+  await refused("a value it does not have", () => pw.pls({ components: 2, missingY: "drop" }), "INVALID_OPTION", 'missingY of pls() must be "error" or "omit"; got "drop".', "MATLAB:validators:mustBeMember");
+  for (const [what, run] of Object.entries({ "splitConformal()": () => pw.splitConformal(P(step)).fit(d), "predictionEnsemble()": () => pw.predictionEnsemble([P(step), P(pw.pcr({ components: 2 }))]).fit(d), "gridSearch()": () => pw.gridSearch(() => P(step), { k: [1] }, d, { folds: 3 }), "permutationTest()": () => pw.permutationTest(P(step), d, { cv: { folds: 3 }, numPermutations: 2 }), "bootstrapPLS()": () => pw.bootstrapPLS(P(step), d, { numBootstraps: 4 }) })) await refused(`${what} still needs every reference`, run, "NON_FINITE");
+
+  // The step and a recipe of it
+  check("the step says it only where it is asked for", same([pw.pls({ components: 2, missingY: "error" }), step.missingY], [pw.pls({ components: 2 }), "omit"]));
+  const recipe = pw.recipe({ study: keptRows, window: [keptRows.axis[0], keptRows.axis[keptRows.cols - 1]], template: P(pw.snv(), step), validation: { folds: 3 } });
+  const opened = await pw.openRecipe(JSON.stringify(recipe));
+  check("a recipe keeps it", same(opened.template.describe(), P(pw.snv(), step).describe()) && opened.template.steps[1].missingY === "omit", JSON.stringify(opened.template.describe()));
 }
 
 // ------------------------------------------------------------ the contract

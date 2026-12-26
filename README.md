@@ -5704,11 +5704,32 @@ const lab = pw.datasets.withReferences(spectra, files["lab.csv"], { response: ["
   `onError` work as with one. `score()` is the mean of the R² of the responses;
   `predictionDiagnostics()` gives `residuals` row by row, the `squaredResiduals`
   of a row summed over the responses, and `metrics` for each. Both find the
-  references by name. A calibration row without one of the values is refused
-  (`NON_FINITE`, with its id). `vip()`, `latentVariables()`,
+  references by name. `vip()`, `latentVariables()`,
   `sampleDiagnostics()` and what else a fitted pipeline has say
   `UNSUPPORTED_MODEL` so far, and `pls({ algorithm: "simpls" })` and "dspls"
   `SEVERAL_RESPONSES`.
+- **Rows without a reference.** A calibration row that lacks a value is refused
+  (`NON_FINITE`, with its id), unless `pls()` is told to leave it out, with one
+  response too (PATworks' `MissingY`):
+
+  ```js
+  const template = pw.pipeline(pw.msc(), pw.pls({ components: 4, missingY: "omit" }));
+  const some = await template.fit(study.role("calibration")); // some rows lack a value
+  some.omittedIds; some.numOmittedRows;                       // those the model did not learn from
+  ```
+
+  The steps before it learn from these rows too: a spectrum needs no reference
+  to say what scatter looks like. So `trainIds` has every row given, and
+  `calibration` those of the model, from which its limits come. One missing
+  value leaves out the whole row, for every response: where one response was
+  measured in few rows, a model of it alone, and one of the others, keep more.
+  With fewer than two rows left it is `TOO_FEW_SAMPLES`. An infinite reference is
+  refused, and so are such rows before a step that learns the references
+  (`osc()`, `covSelSelector()`): there, and for every other model,
+  `whereReferences()` leaves them out of all. `regressionInfluence()` and
+  `cooksDistance()` do not refit (`method: "refit"`) after steps that learned
+  from more rows than the model. Where no reference is missing the option changes
+  nothing, to the last bit.
 - **What takes it so far.** Everything that uses no reference values gives what
   it gives with one response: preprocessing and `fitSteps`, PCA, classifiers,
   `sbc`, mixtures with `pureSpectra`, splits, transfer, `mcr`, and a model fitted
@@ -8166,7 +8187,8 @@ node tools/check_glucose.mjs
   (`tools/fixtures/one_response_frozen.json`): the dataset and its tables, every
   model and every step that learns from the references, what a fitted pipeline
   tells, every route that refits, scores, recipes, exported Python and the words
-  of the refusals, each number by its bits. `--write` only adds results.
+  of the refusals, each number by its bits, and most of it once more with
+  `missingY: "omit"`, which leaves out nothing there. `--write` only adds results.
 - `tools/check_responses.mjs` makes datasets with several responses: the values
   and refusals of PATworks' own tests of `SpectralData`, what stays with the
   rows and the variables, what averaging, stacking and `toCSV` make of them by
@@ -8182,7 +8204,10 @@ node tools/check_glucose.mjs
   until it is put in one of the lists. Last it fits `pls()` on several: every
   case of PATworks' `ModelsReferenceTest` with that test's tolerances, the
   assertions of `PLSModelTest`, and a NumPy PLS2 with gaps in new rows
-  (`tools/make_responses_reference.py`) to 1e-12.
+  (`tools/make_responses_reference.py`) to 1e-12. Then rows without a reference:
+  PATworks' tests of `MissingY`, NumPy with a scaler before the model that sees
+  all rows, and what reads such a model (the report on its steps, detection
+  limits, influence, export, a recipe).
 - `tools/check_compose.mjs` runs `columnTransformer`, `featureUnion`, `pca()`
   and band features as steps against `compose_patworks.json` (PATworks' tests)
   and `compose_reference.json` (NumPy): every fold against its parts fitted by
@@ -9066,8 +9091,7 @@ identifiers. Indices and fold numbers are 0-based.
     it the edges and counts would not fit in a browser's memory.
   - Option names and table column names ignore case, so two names that
     differ only in case are refused rather than one silently winning.
-- **Not ported:** single precision, missing reference values
-  (`MissingY="omit"`),
+- **Not ported:** single precision,
   `ScoreTolerance` outside the path searches (`plsPathSearch`,
   `plsdaPathSearch`), and the PATworks methods docs/PORTING.md lists as not
   ported.

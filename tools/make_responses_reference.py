@@ -25,6 +25,11 @@ scaled model: PMP (Nelson et al. 1996), the scores by least squares on the
 observed loadings, and TSR (Arteaga & Ferrer 2002) from its normal equations
 with the covariance S of the calibration spectra,
 t = R'S(:,O)R* (R*'S(O,O)R*)^-1 R*'x*.
+
+And for calibration rows that lack a reference (PATworks' MissingY="omit",
+after a standard scaler): the scaler has the means and the standard deviations
+of all rows, the model learns from those with every reference. The two orders
+give other predictions, and the generator says by how much.
 """
 import json
 import pathlib
@@ -104,6 +109,23 @@ def mean_r2(Y, P, weights):
     return float(np.mean(1 - (w @ (Y - P) ** 2) / (w @ (Y - w @ Y) ** 2)))
 
 
+def scaler(X):
+    """StandardScaler: the mean and the population standard deviation of its rows."""
+    m, s = X.mean(0), X.std(0)
+    return lambda Z: (Z - m) / s
+
+
+def omitted(X, Y, XT, missing):
+    """The path of XT by the model of the rows with every reference, after a scaler that saw all rows, and of only those."""
+    known = np.ones(len(X), bool)
+    known[[row for row, _ in missing]] = False
+    paths = []
+    for seen in (X, X[known]):
+        scale = scaler(seen)
+        paths.append(np.array(PLS2(scale(X[known]), Y[known], False).path(scale(XT))))
+    return paths[0], float(np.abs(paths[0] / paths[1] - 1).max())
+
+
 def main():
     rng = np.random.default_rng(20261226)
     X, Y = draw(rng, 26, 34)
@@ -136,6 +158,9 @@ def main():
                 for method in ("pmp", "tsr")
             }
         cases.append(case)
+    missing = [[3, 1], [17, 0], [17, 2]]
+    path, other = omitted(X, Y, XT, missing)
+    assert other > 1e-3, "the check could not tell the two orders apart"
     out = {
         "description": "Spectra and three responses drawn with a fixed seed, and what textbook PLS2 gives for them (see the generator's docstring).",
         "generator": "tools/make_responses_reference.py",
@@ -151,9 +176,11 @@ def main():
         "sampleWeights": weights.tolist(),
         "gaps": gaps,
         "cases": cases,
+        "missingReferences": missing,
+        "omitted": [P.ravel().tolist() for P in path],
     }
     OUT.write_text(json.dumps(out, separators=(",", ":")) + "\n", encoding="utf-8")
-    print(f"wrote {OUT.name}: {len(cases)} models of {len(NAMES)} responses, {len(gaps)} gaps")
+    print(f"wrote {OUT.name}: {len(cases)} models of {len(NAMES)} responses, {len(gaps)} gaps; a scaler of the complete rows alone would give predictions other by {other:.1e}")
 
 
 if __name__ == "__main__":

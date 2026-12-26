@@ -568,7 +568,7 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
       // PATworks takes X and Y and cannot tell; here the ids can: limits from
       // rows other than the model's own calibration rows describe another set.
       // The same rows in any order give the same limits: compare the ids as sets.
-      const fittedIds = new Set(model.trainIds);
+      const fittedIds = new Set(model.calibration.ids);
       const foreign = dataset.ids.filter((id) => !fittedIds.has(id)).length;
       const calibrationMatchesFit = dataset.rows === fittedIds.size && foreign === 0;
       const warnings = calibrationMatchesFit
