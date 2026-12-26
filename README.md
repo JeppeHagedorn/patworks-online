@@ -4891,14 +4891,19 @@ What these three steps have in common about columns:
   in a file with decimal commas, or in a stack of such files) are numbers for a
   temperature and for a helper. An entry whose mark may stand between thousands
   is refused, not guessed: `1.013` in a file with decimal commas, which reading
-  leaves as text, and `2,000` in one with points.
+  leaves as text, and `2,000` in one with points. `20.5` can be read in one way
+  only, and is read. A dataset knows the decimal marks of its own file and of
+  datasets given to `join(other)`, not those of columns that a script hands on
+  (`withSamples(other.samples)`, `join({ ids, columns })`): text in these is read
+  with the marks of the dataset that takes them, so make numbers of it first.
 - **What a classifier is to predict is no such column.** New rows do not have
   their class, and in a cross-validation it would give the answer away. So a
   step before a classifier that reads the column of the classes in every row is
   refused in the fit (`INVALID_STEP`), also where that column is in the table or
   is the groups as well, and whether or not it is named with what its header adds
-  in brackets (`Grade` for `Grade (A-C)`). PATworks does not look at this. Before a regression, in `fitSteps`, and
-  for what is learned in the fit alone (`groupField` in mode `"centroid"`, the
+  in brackets (`Grade` for `Grade (A-C)`). Another column, `Grade (old)` beside
+  the classes `Grade`, is read, also of new rows that have no `Grade`. PATworks
+  does not look at this. Before a regression, in `fitSteps`, and for what is learned in the fit alone (`groupField` in mode `"centroid"`, the
   `sampleIDField` of a design) the column is read as any other.
 - Where the calibration set is itself the design of
   `loadingSpaceStandardizationStep()`, a cross-validation warns of samples

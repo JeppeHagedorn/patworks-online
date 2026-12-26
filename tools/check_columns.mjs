@@ -620,6 +620,42 @@ const newOf = (step, data) => tried(async () => (await (await pw.pipeline(step, 
   await refuses('LoadingSpaceStandardization by "Temperature", where "Temperature (°C)" is to be predicted', () => pw.pipeline(lss({ numComponents: 3, xExternal: design }), pw.knn({ neighbors: 3 })).fit(pw.datasets.withClasses(fromFile({}, { heads }), "Temperature")), "INVALID_STEP", '"Temperature"');
   const old = pw.datasets.withClasses(fromFile({}, { heads }), "Instrument").withSamples([{ name: "Instrument (old)", values: list(24, (i) => (i % 5 < 2 ? "P" : "Q")) }]);
   check('... and "Instrument (old)", which is another column, is read as before', (await refusal(() => pw.pipeline(pw.groupCenterStep({ groupField: "Instrument (old)" }), pw.knn({ neighbors: 3 })).fit(old))) === "no error");
+  // Without the exact column too: new rows have none, and { classes } takes it out of the table.
+  {
+    const both = (options, without = []) => {
+      const made = fromFile(options, { heads: { Temperature: "Temperature (cell)" } }).withSamples([
+        { name: "Instrument (old)", values: list(24, (i) => (i % 5 < 2 ? "P" : "Q")) },
+      ]);
+      return without.length ? made.withoutSamples(without) : made;
+    };
+    const ways = {
+      "GroupCenter by \"Instrument (old)\"": [pw.groupCenterStep({ groupField: "Instrument (old)" }), both({ classes: "Instrument" }), pw.datasets.withClasses(both({}), "Instrument"), both({}, ["Instrument"])],
+      "LoadingSpaceStandardization by \"Temperature (cell)\"": [lss({ numComponents: 3, xExternal: design, temperatureField: "Temperature (cell)", externalTemperature: design.column("Temperature").values, externalSampleIDs: design.column("SampleID").values }), pw.datasets.withClasses(both({}), letters, { name: "Temperature" }), null, both({})],
+    };
+    const wrong = [];
+    for (const [what, [one, taken, there, fresh]] of Object.entries(ways)) {
+      for (const last of [pw.knn({ neighbors: 3 }), pw.plsda({ components: 2 })]) {
+        for (const data of [taken, there].filter(Boolean)) {
+          const text = await refusal(async () => {
+            await pw.crossValidate(pw.pipeline(one, last), data, { foldIds });
+            await (await pw.pipeline(one, last).fit(data)).predict(fresh);
+          });
+          if (text !== "no error") wrong.push(`${what}: ${text}`);
+        }
+      }
+    }
+    check("... also where the classes are not in the table, and of new rows without them", !wrong.length, wrong.join("\n      "));
+    // The classes themselves under the other name: as the groups alone, and beside a third column of the name.
+    const grouped = pw.datasets.withClasses(fromFile({ group: heads.Instrument }, { heads }), letters, { name: "Instrument" });
+    const third = pw.datasets.withClasses(fromFile({}, { heads }), letters, { name: "Instrument" }).withSamples([{ name: "Instrument (old)", values: list(24, (i) => (i % 5 < 2 ? "P" : "Q")) }]);
+    const plain = pw.datasets.withClasses(fromFile(), letters, { name: heads.Instrument });
+    for (const [where, data, name] of [["as the groups alone", grouped, heads.Instrument], ["beside a third column of that name", third, heads.Instrument], ["with the note in the name of the classes only", plain, "Instrument"]]) {
+      await refuses(`the classes under their other name, ${where}`, () => pw.pipeline(pw.groupCenterStep({ groupField: name }), pw.knn({ neighbors: 3 })).fit(data), "INVALID_STEP", "the classes that the model is to predict");
+    }
+    const digits = letters.map((letter) => "ABC".indexOf(letter) + 1);
+    const written = pw.datasets.withClasses(fromFile().withSamples([{ name: "Lot (kind)", values: digits.map((v) => `${v}.0`), type: "text" }]), digits, { name: "Lot" });
+    await refuses('the classes 1, 2, 3, written "1.0", "2.0", "3.0" in a column with a note', () => pw.pipeline(pw.groupCenterStep({ groupField: "Lot (kind)" }), pw.knn({ neighbors: 3 })).fit(written), "INVALID_STEP", "the classes that the model is to predict");
+  }
   // New rows read with other classes than those of the fit: what they say is known, and is not the answer.
   const graded = new pw.Dataset({ ...seen, classes: list(24, (i) => (scores(24, 0)[i][0] > 0.6 ? "high" : "low")), className: "level" });
   const model = await pw.pipeline(pw.groupCenterStep({ groupField: "Instrument" }), pw.knn({ neighbors: 3 })).fit(graded);
@@ -677,6 +713,8 @@ console.log("\nNumbers that are the groups, the classes or text\n");
     // What can be read in one way only is read.
     const wanted = await cvOf(one, fromFile());
     const read = {
+      "a file with decimal commas, and points that are none between thousands": fromFile({ group: column }, { ...semicolons(String), written: (v) => v.toFixed(1) }),
+      "a file with decimal commas, and 2.0e+1": fromFile({ group: column }, { ...semicolons(String), written: (v) => v.toExponential(1) }),
       "two files with decimal commas": pw.datasets.stack(halves(comma({ group: column }))),
       "one with commas and one with points": pw.datasets.stack([halves(comma({ group: column }))[0], halves(fromFile({ group: column }, { written: (v) => v.toFixed(1) }))[1]]),
       "a file with commas joined to other spectra": bare.join(comma({ group: column })),

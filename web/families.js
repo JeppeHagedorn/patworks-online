@@ -4,7 +4,7 @@
 // file and the engine's third module (pkg/patworks_more). No DOM.
 // docs/ADDING_A_FAMILY.md says how a family uses it.
 
-export function functions({ ClassPredictions, Dataset, FittedNativeClassifier, LATER, PatworksError, declared, errorOption, fitPreprocessing, laterEntry, laterInput, onlyOptions, preparedRows, regressorError, resolvedLater, rowsApart, asksFor, withheld }) {
+export function functions({ ClassPredictions, Dataset, FittedNativeClassifier, LATER, PatworksError, declared, errorOption, fitPreprocessing, laterEntry, laterInput, onlyOptions, preparedRows, regressorError, resolvedLater, rowsApart, answerNames, asksFor, withheld }) {
   // ------------------------------------------------------------- steps
   //
   // The engine fits and applies a whole chain of its own steps at once. A step
@@ -24,21 +24,19 @@ export function functions({ ClassPredictions, Dataset, FittedNativeClassifier, L
     return parts;
   }
 
-  /** The name of the classes of a dataset, as a column. */
-  const classColumn = ({ className }) => (className ?? "class").normalize("NFC");
   const unknown = (dataset) => new Float64Array(dataset.ids.length).fill(NaN);
 
   /**
    * The rows that a step of a family (`op`) is applied to, as it sees them:
    * `X` and `axis` as they reach it, with the groups, the classes and the
    * columns of samples they have. What is to be predicted is not there: `y` is
-   * NaN, and before a classifier the column `answer` is refused by name, with
-   * or without its unit (withheld in patworks.js), whether it is these rows'
-   * classes or in their table. (`answer` null: no classifier follows.)
+   * NaN, and before a classifier the column called `answer` (answerNames of the rows
+   * it was fitted to) is refused, whether it is these rows' classes or in
+   * their table. (`answer` null: no classifier follows.)
    */
   function asApplied(dataset, X, axis, { answer, op }) {
-    const seen = new Dataset({ ...dataset, X, axis, y: unknown(dataset), ...(classColumn(dataset) === answer ? { classes: null } : {}) });
-    if (answer !== null) withheld.set(seen, { name: answer, op });
+    const seen = new Dataset({ ...dataset, X, axis, y: unknown(dataset), ...(answer?.includes((dataset.className ?? "class").normalize("NFC")) ? { classes: null } : {}) });
+    if (answer !== null) withheld.set(seen, { names: answer, op });
     return seen;
   }
 
@@ -66,8 +64,8 @@ export function functions({ ClassPredictions, Dataset, FittedNativeClassifier, L
    * Fit a step of a family: what its fit() gives, with what came out of it as
    * fitPreprocessing says it. `measured`: the axis of the chain's data, and
    * `kept`, the places there of the columns that reach the step (null for
-   * computed ones). `answer`: the column that a classifier behind the step is
-   * to predict, or null.
+   * computed ones). `answer`: the names of the column that a classifier behind
+   * the step is to predict, or null.
    */
   function fitStep(written, dataset, measured, answer) {
     const step = resolvedLater(written); // (a script may have written it by hand: checked, and its defaults filled in)
@@ -129,7 +127,7 @@ export function functions({ ClassPredictions, Dataset, FittedNativeClassifier, L
   /** patworks.js fitPreprocessing() of steps with one of a family among them. */
   function fitChain(steps, dataset, response) {
     const parts = [];
-    const answer = response === "labels" ? classColumn(dataset) : null;
+    const answer = response === "labels" ? answerNames(dataset) : null;
     let data = dataset;
     let layout = { kept: Array.from(dataset.axis, (_, j) => j), axis: Array.from(dataset.axis), features: null };
     try {

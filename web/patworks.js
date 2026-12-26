@@ -793,25 +793,40 @@ function labelColumns(dataset) {
   ];
 }
 
-/** The column that a classifier is to predict, of rows as a step of its pipeline sees them (families.js): { name, op }, `op` the step that must not read it. */
+/** The column that a classifier is to predict, of rows as a step of its pipeline sees them (families.js): { names, op }, `op` the step that must not read it. */
 const withheld = new WeakMap();
 
 /**
- * Whether the column that `name` finds in a dataset is the one called
- * `answer`: each may have the unit or note of the header ("Grade (A-C)") or be
- * without it, and the dataset may have that column no more.
+ * The names of the column that a classifier fitted to `dataset` is to predict:
+ * that of its classes and, where no column of the table is called just that,
+ * those of the groups or columns that hold these classes under the same name
+ * with or without a unit or note ("Grade" for "Grade (A-C)"). One that says
+ * something else, "Grade (old)", is another column.
  */
-function asksFor(dataset, name, answer) {
-  const found = (one) => (labelsNamed(dataset, one) ?? dataset.samples?.column(one))?.name.normalize("NFC");
-  const [key, there] = [name.normalize("NFC"), found(name)];
-  return key === answer || (there === undefined ? nameAndUnit(answer).name === key : there === answer || there === found(answer));
+function answerNames(dataset) {
+  const name = (dataset.className ?? "class").normalize("NFC");
+  const bare = (one) => nameAndUnit(one).name;
+  const number = (label) => numeral(String(label).replace(",", ".")); // ("2.0" is the class 2)
+  if (!dataset.classes || tableColumn(dataset, name)) return [name];
+  const others = [...labelColumns({ groups: dataset.groups, groupName: dataset.groupName }), ...(dataset.samples?.columns ?? [])];
+  const same = others.filter((column) => {
+    const other = column.name.normalize("NFC");
+    return (bare(other) === name || other === bare(name)) && (saysAlike(dataset.classes, column) || dataset.classes.every((label, i) => number(label) === number(entryText(column, i))));
+  });
+  return [name, ...same.map((column) => column.name.normalize("NFC"))];
+}
+
+/** Whether `name` asks a dataset for the column called `names` (answerNames): the one it finds is compared, and where it finds none, its name without the unit. */
+function asksFor(dataset, name, names) {
+  const [key, there] = [name.normalize("NFC"), (labelsNamed(dataset, name) ?? dataset.samples?.column(name))?.name.normalize("NFC")];
+  return names.includes(key) || (there === undefined ? names.some((answer) => nameAndUnit(answer).name === key) : names.includes(there));
 }
 
 /** The column of a dataset called `name` (Dataset.column says where it looks), or NO_COLUMN. */
 function findColumn(dataset, name) {
   if (typeof name !== "string" || name.trim() === "") throw new PatworksError("INVALID_OPTION", `A column is asked for by its name; got ${shown(name)}.`);
   const key = name.normalize("NFC");
-  if (withheld.has(dataset) && asksFor(dataset, key, withheld.get(dataset).name)) {
+  if (withheld.has(dataset) && asksFor(dataset, key, withheld.get(dataset).names)) {
     throw new PatworksError("INVALID_STEP", `${withheld.get(dataset).op} reads the column "${key}" of every row, and these are the classes that the model is to predict: new rows do not have them, and in a cross-validation they would give the answer away. Name another column.`);
   }
   const labels = labelsNamed(dataset, key);
@@ -21225,7 +21240,7 @@ const familyNeeds = () => ({
 });
 
 /** The machinery that the families share: the chain of steps with one of theirs in it, and their fitted classifier. */
-const familiesPart = laterPart("The later families", () => import("./families.js"), () => ({ ClassPredictions, Dataset, FittedNativeClassifier, LATER, PatworksError, declared, errorOption, fitPreprocessing, laterEntry, laterInput, onlyOptions, preparedRows, regressorError, resolvedLater, rowsApart, asksFor, withheld }));
+const familiesPart = laterPart("The later families", () => import("./families.js"), () => ({ ClassPredictions, Dataset, FittedNativeClassifier, LATER, PatworksError, declared, errorOption, fitPreprocessing, laterEntry, laterInput, onlyOptions, preparedRows, regressorError, resolvedLater, rowsApart, answerNames, asksFor, withheld }));
 
 /** laterPart() of a family: its file, with the engine's third module and families.js. */
 const familyPart = (what, load, needs) => laterPart(what, () => Promise.all([load(), morePart.get(), familiesPart.get()]).then(([file]) => file), () => ({ ...familyNeeds(), ...needs?.() }));
@@ -21353,8 +21368,9 @@ const numeral = (text) => (/^\s*[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?\s*$/i.test(te
 function numbersInText(source) {
   const marks = decimalMarks(source);
   if (!marks.includes(",")) return { read: numeral, open: () => false };
-  const unsure = marks.length > 1 ? /^\s*[+-]?[1-9]\d{0,2}([.,]\d{3})+\s*$/ : /\./;
-  return { read: (entry) => numeral(entry.replace(",", ".")), open: (entry) => unsure.test(entry) && !Number.isNaN(numeral(entry.replace(/[.,]/g, ""))) };
+  // (Not 20.5 or 0.125: these can be read in one way only. In a file with commas alone 1,013 can be, too.)
+  const unsure = marks.length > 1 ? /^\s*[+-]?[1-9]\d{0,2}([.,]\d{3})+\s*$/ : /^\s*[+-]?[1-9]\d{0,2}(\.\d{3})+\s*$/;
+  return { read: (entry) => numeral(entry.replace(",", ".")), open: (entry) => unsure.test(entry) };
 }
 /** The numbers in the column `name` of a dataset, one for every row (`ids`: those of a temperature, if not said). */
 const columnNumbers = (dataset, name, what, ids = ["patworks:adaptation:MissingTemperature", "patworks:adaptation:InvalidTemperature"]) =>
