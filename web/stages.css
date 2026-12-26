@@ -121,7 +121,7 @@
 /* Upright: the header goes with the page, the stages stay on top of it in two rows (the groups, then the stages of one),
    and the settings follow the plot. */
 @media screen and (max-width: 900px) {
-[data-view="stages"][data-stage] { --edge: 16px; --left: 16px; --right: 16px; scroll-padding-top: 124px; }
+[data-view="stages"][data-stage] { --edge: 16px; --left: 16px; --right: 16px; scroll-padding-top: calc(var(--list, 112px) + 12px); }
 [data-view="stages"] body { padding-top: 0; }
 [data-view="stages"] .masthead { position: static; margin: 0 calc(-1 * var(--edge)); flex-wrap: wrap; }
 #stage-nav { position: sticky; top: 0; bottom: auto; width: auto; display: flex; flex-direction: column; gap: 6px; margin: 0 calc(-1 * var(--edge)); padding: 8px var(--edge); background: var(--page); border-bottom: 1px solid var(--border); overflow: visible; }

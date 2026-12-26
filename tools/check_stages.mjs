@@ -677,6 +677,7 @@ section("in every stage: widths, heights, dialogs", async () => {
   check("7 widths, 11 stages: nothing scrolls sideways, all that can be pressed is 44 px high, the edges cover nothing", [wrong.length, wrong.slice(0, 12)], [0, []]);
   // The names in the list, also those of the groups, at every width an iPad gives the page and in wider letters: by the text itself, whatever box it is in.
   const cut = [];
+  const low = [];
   for (const wider of [false, true]) {
     const style = wider ? await page.addStyleTag({ content: WIDE_LETTERS }) : null;
     for (const stage of ["data", "model", "validate"]) { // (one of each group that has more than one)
@@ -691,11 +692,19 @@ section("in every stage: widths, heights, dialogs", async () => {
           const beside = mark.width && mark.top < text.bottom && innerWidth > 600 ? mark.left : box.right; // (in half a window the mark is in the corner, over the name)
           return text.width > 10 && text.left >= box.left && text.right <= beside && text.top >= box.top && text.bottom <= box.bottom && box.left >= 0 && box.right <= innerWidth ? [] : [`${range} at ${innerWidth}`];
         }))).map((words) => (wider ? `${words}, wide letters` : words)));
+        // (The page measures the list in the frame after it changed.)
+        low.push(...(await page.evaluate(async () => {
+          const [nav, root] = [document.getElementById("stage-nav"), document.documentElement];
+          const kept = () => getComputedStyle(nav).position !== "sticky" || parseFloat(getComputedStyle(root).scrollPaddingTop) >= nav.offsetHeight;
+          for (let frame = 0; frame < 5 && !kept(); frame++) await new Promise((next) => requestAnimationFrame(next));
+          return kept() ? [] : [`${innerWidth}: ${getComputedStyle(root).scrollPaddingTop} for a list ${nav.offsetHeight} px high`];
+        })));
       }
     }
     await style?.evaluate((node) => node.remove());
   }
   check("18 widths, also with wider letters: each name in the list of stages is in its place, and not under its mark", cut, []);
+  check("... and what the browser scrolls to stops under the list, also where that takes two rows", low, []);
   for (const size of SIZES) {
     await page.setViewportSize(size);
     await page.evaluate(() => (location.hash = "stage=data"));
