@@ -13,7 +13,7 @@
 // starts with (codes, refusals, JSON for the engine) is there.
 
 /** The functions, made with what they take from patworks.js, which is the caller. */
-export function functions({ Dataset, FittedPipeline, MODELS, PatworksError, STEP_ERROR, alignedResponses, chainPayloadWithGroups, checkConfidence, checkReferences, core, engineJSON, extras, fitChain, frozenCopy, isPipelineTemplate, labelsOf, matlabNumberLabel, matrixInput, namedLabels, oneOf, oneResponseModel, onlyOptions, pfail, pooledRMSE, precisionCall, preprocessError, probability, refuseClassifierModel, requireFinite, resolvePlan, rowLabels, rowsOf2, sameAxis, shown, sortedCodes, sprintfG, stableCodes, uncertaintyError, uncertaintyFailure, unpack, validationCall, validationError, validationJSON, vfail, viaCopies, viaExtras, wholeNumber, withY, workflowOptions, xengine }) {
+export function functions({ Dataset, FittedPipeline, MODELS, PatworksError, STEP_ERROR, alignedResponses, chainPayloadWithGroups, checkConfidence, checkReferences, core, engineJSON, extras, filledAnew, fitChain, frozenCopy, isPipelineTemplate, labelsOf, matlabNumberLabel, matrixInput, namedLabels, oneOf, oneResponseModel, onlyOptions, pfail, pooledRMSE, precisionCall, preprocessError, probability, refuseClassifierModel, requireFinite, resolvePlan, rowLabels, rowsOf2, sameAxis, shown, sortedCodes, sprintfG, stableCodes, uncertaintyError, uncertaintyFailure, unpack, validationCall, validationError, validationJSON, vfail, viaCopies, viaExtras, wholeNumber, withY, workflowOptions, xengine }) {
   // ---- challengeModel and compareChallenges
 
   const CHALLENGE_KINDS = ["shift", "gain", "offset", "tilt", "broadening", "noise", "combined"];
@@ -260,7 +260,8 @@ export function functions({ Dataset, FittedPipeline, MODELS, PatworksError, STEP
             own = await model.diagnostics(cal, { confidence, cohort: "calibration" });
           } catch (error) {
             if (error instanceof PatworksError && error.code === "NOT_CALIBRATION") {
-              throw vfail("patworks:validation:CalibrationMismatch", "calibration must be the rows the model was fitted on (same ids, order and spectra): the T² and Q limits are the model's own.");
+              const gaps = filledAnew(model, cal) ? " This calibration has gaps (NaN), and this model fills them otherwise in rows it is given than it did in its fit, so its own rows are not recognised either: leave calibration out (the challenge then gives no T² and Q), or fit the model on complete spectra or after fittedImputerStep(), which fills them alike." : "";
+              throw vfail("patworks:validation:CalibrationMismatch", `calibration must be the rows the model was fitted on (same ids, order and spectra): the T² and Q limits are the model's own.${gaps}`);
             }
             throw error;
           }
@@ -1589,12 +1590,15 @@ export function functions({ Dataset, FittedPipeline, MODELS, PatworksError, STEP
         const perBatch = plan.copiesPerBatch;
         const total = copies.reduce((s, b) => s + b, 0);
         const draws = new Float64Array(total * n * q);
+        // Every copy has the group, the class and the columns of its spectrum, which steps may read.
+        const copied = (list, rows) => list && Array.from({ length: rows }, (_, i) => list[i % n]);
+        const table = (rows) => dataset.samples && dataset.samples.columns.map((column) => ({ ...column, values: copied(column.values, rows), ...(column.text ? { text: copied(column.text, rows) } : {}) }));
         let at = 0;
         for (let s = 0; s < stages.length; s++) {
           for (let done = 0; done < copies[s]; ) {
             const m = Math.min(perBatch, copies[s] - done);
             const stacked = precisionCall("PROPAGATION_FAILED", () => plan.perturbed(s, m));
-            const batch = new Dataset({ ...withY(dataset, new Float64Array(n * m).fill(NaN)), X: stacked, ids: Array.from({ length: n * m }, (_, i) => `${dataset.ids[i % n]}#${Math.floor(i / n) + done + 1}`), roles: new Array(n * m).fill("test"), sourceRows: Array.from({ length: n * m }, (_, i) => i % n), groups: null, classes: null, samples: null });
+            const batch = new Dataset({ ...withY(dataset, new Float64Array(n * m).fill(NaN)), X: stacked, ids: Array.from({ length: n * m }, (_, i) => `${dataset.ids[i % n]}#${Math.floor(i / n) + done + 1}`), roles: new Array(n * m).fill("test"), sourceRows: Array.from({ length: n * m }, (_, i) => i % n), groups: copied(dataset.groups, n * m), classes: copied(dataset.classes, n * m), samples: table(n * m) });
             const values = await predictValues(batch);
             if (values.length !== n * m * q) throw pfail("patworks:validation:UnfittedModel", "The model must return one prediction row per spectrum.");
             draws.set(values, at);

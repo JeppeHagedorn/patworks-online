@@ -10,7 +10,9 @@
 // the details they had: a file with several columns ({ response: [...] }), the
 // check of { response } of withReferences() ("or a list of them"), a table
 // column asked for ("or be named twice"), and the options of pls() (missingY).
-// The first is held here up to its end. A second round has
+// The first is held here up to its end. A fitted predictionEnsemble() has had
+// one field more since pcaImputerStep(), `warnings`, where members can say that
+// the filling of gaps did not settle; its entry was recorded again with it. A second round has
 // missingY: "omit" in every pls(), which leaves out the rows without a
 // reference: where every row has one it changes nothing either. It covers the
 // dataset itself (its own fields, JSON, copies, tables), every model and every

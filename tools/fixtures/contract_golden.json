@@ -2044,29 +2044,29 @@
     "ensemble(cvWeighting)"
    ],
    "rows": {
-    "(none) | pls": "!8be083a4 !8be083a4 !8be083a4 !00830b4b !6e8b14f6 !e75d8de1 !6e8b14f6 !01aee166 !01aee166",
-    "(none) | pls(em)": "a215e6a9 ebb1db09 846be505 c95c23cc !6e8b14f6 a78f34dd !6e8b14f6 !01aee166 !01aee166",
-    "(none) | pls(simpls)": "!8be083a4 !8be083a4 !8be083a4 !00830b4b !6e8b14f6 !e75d8de1 !6e8b14f6 !01aee166 !01aee166",
-    "(none) | pls(dspls)": "!8be083a4 !8be083a4 !8be083a4 !00830b4b !6e8b14f6 !e75d8de1 !6e8b14f6 !01aee166 !01aee166",
-    "(none) | pcr": "!8be083a4 !8be083a4 !8be083a4 !00830b4b !6e8b14f6 !e75d8de1 !6e8b14f6 !01aee166 !01aee166",
-    "(none) | mlr": "!8be083a4 !8be083a4 !8be083a4 !00830b4b !6e8b14f6 !e75d8de1 !6e8b14f6 !01aee166 !01aee166",
-    "(none) | plsda": "!14fea376 !14fea376 !14fea376 !aa7633a4 !9079ca94 !e279fafa !4f208271 !4b03ce15 !4b03ce15",
+    "(none) | pls": "!9844e1ba !9844e1ba !9844e1ba !4390a459 !c1c0c728 !d43b81c7 !c1c0c728 !bfffc978 !bfffc978",
+    "(none) | pls(em)": "a215e6a9 ebb1db09 846be505 c95c23cc !c1c0c728 a78f34dd !c1c0c728 !bfffc978 !bfffc978",
+    "(none) | pls(simpls)": "!9844e1ba !9844e1ba !9844e1ba !4390a459 !c1c0c728 !d43b81c7 !c1c0c728 !bfffc978 !bfffc978",
+    "(none) | pls(dspls)": "!9844e1ba !9844e1ba !9844e1ba !4390a459 !c1c0c728 !d43b81c7 !c1c0c728 !bfffc978 !bfffc978",
+    "(none) | pcr": "!9844e1ba !9844e1ba !9844e1ba !4390a459 !c1c0c728 !d43b81c7 !c1c0c728 !bfffc978 !bfffc978",
+    "(none) | mlr": "!9844e1ba !9844e1ba !9844e1ba !4390a459 !c1c0c728 !d43b81c7 !c1c0c728 !bfffc978 !bfffc978",
+    "(none) | plsda": "!8a5e0fd8 !8a5e0fd8 !8a5e0fd8 !aa7633a4 !9079ca94 !e279fafa !4f208271 !4b03ce15 !4b03ce15",
     "(none) | plsda(em)": "bd057e86 cab06c3a 42dff106 !aa7633a4 !9079ca94 !e279fafa !4f208271 !4b03ce15 !4b03ce15",
-    "(none) | simca": "!14fea376 !14fea376 !14fea376 !9f65ad39 !cb8ad37f !6ab3dc5d !4f208271 !4b03ce15 !4b03ce15",
-    "(none) | knn": "!14fea376 !14fea376 !14fea376 !c60c6db3 !7f93df71 !6cc358d7 !4f208271 !4b03ce15 !4b03ce15",
-    "(none) | discriminantAnalysis": "!14fea376 !14fea376 !14fea376 !719bb983 !1fd0d60b !b4b15167 !4f208271 !4b03ce15 !4b03ce15",
-    "(none) | knnRegression": "!8be083a4 !8be083a4 !8be083a4 !00830b4b !6e8b14f6 !e75d8de1 !6e8b14f6 !01aee166 !01aee166",
-    "(none) | cls": "!8be083a4 !8be083a4 !8be083a4 !00830b4b !6e8b14f6 !e75d8de1 !6e8b14f6 !01aee166 !01aee166",
-    "(none) | pacls": "!8be083a4 !8be083a4 !8be083a4 !00830b4b !6e8b14f6 !e75d8de1 !6e8b14f6 !01aee166 !01aee166",
-    "(none) | cls(library)": "!14fea376 !8be083a4 !8be083a4 !00830b4b !6e8b14f6 !e75d8de1 !6e8b14f6 !01aee166 !01aee166",
-    "(none) | pacls(library)": "!14fea376 !8be083a4 !8be083a4 !00830b4b !6e8b14f6 !e75d8de1 !6e8b14f6 !01aee166 !01aee166",
-    "(none) | huberPls": "!8be083a4 !8be083a4 !8be083a4 !00830b4b !6e8b14f6 !e75d8de1 !6e8b14f6 !01aee166 !01aee166",
-    "(none) | kernelPls": "!8be083a4 !8be083a4 !8be083a4 !00830b4b !6e8b14f6 !e75d8de1 !6e8b14f6 !01aee166 !01aee166",
-    "(none) | lwpls": "!8be083a4 !8be083a4 !8be083a4 !00830b4b !6e8b14f6 !e75d8de1 !6e8b14f6 !01aee166 !01aee166",
-    "(none) | lssvm": "!8be083a4 !8be083a4 !8be083a4 !00830b4b !6e8b14f6 !e75d8de1 !6e8b14f6 !01aee166 !01aee166",
-    "(none) | sport": "!8be083a4 !8be083a4 !8be083a4 !00830b4b !6e8b14f6 !e75d8de1 !6e8b14f6 !01aee166 !01aee166",
-    "(none) | predictorEnvelope": "!8be083a4 !8be083a4 !8be083a4 !00830b4b !6e8b14f6 !e75d8de1 !6e8b14f6 !01aee166 !01aee166",
-    "(none) | ensemble": "!01aee166 !01aee166 !01aee166 !f76ae3af !01aee166 !dde7828d !84cb7f47 !4b03ce15 !4b03ce15",
+    "(none) | simca": "!8a5e0fd8 !8a5e0fd8 !8a5e0fd8 !9f65ad39 !cb8ad37f !6ab3dc5d !4f208271 !4b03ce15 !4b03ce15",
+    "(none) | knn": "!8a5e0fd8 !8a5e0fd8 !8a5e0fd8 !c60c6db3 !7f93df71 !6cc358d7 !4f208271 !4b03ce15 !4b03ce15",
+    "(none) | discriminantAnalysis": "!8a5e0fd8 !8a5e0fd8 !8a5e0fd8 !719bb983 !1fd0d60b !b4b15167 !4f208271 !4b03ce15 !4b03ce15",
+    "(none) | knnRegression": "!9844e1ba !9844e1ba !9844e1ba !4390a459 !c1c0c728 !d43b81c7 !c1c0c728 !bfffc978 !bfffc978",
+    "(none) | cls": "!9844e1ba !9844e1ba !9844e1ba !4390a459 !c1c0c728 !d43b81c7 !c1c0c728 !bfffc978 !bfffc978",
+    "(none) | pacls": "!9844e1ba !9844e1ba !9844e1ba !4390a459 !c1c0c728 !d43b81c7 !c1c0c728 !bfffc978 !bfffc978",
+    "(none) | cls(library)": "!8a5e0fd8 !9844e1ba !9844e1ba !4390a459 !c1c0c728 !d43b81c7 !c1c0c728 !bfffc978 !bfffc978",
+    "(none) | pacls(library)": "!8a5e0fd8 !9844e1ba !9844e1ba !4390a459 !c1c0c728 !d43b81c7 !c1c0c728 !bfffc978 !bfffc978",
+    "(none) | huberPls": "!9844e1ba !9844e1ba !9844e1ba !4390a459 !c1c0c728 !d43b81c7 !c1c0c728 !bfffc978 !bfffc978",
+    "(none) | kernelPls": "!9844e1ba !9844e1ba !9844e1ba !4390a459 !c1c0c728 !d43b81c7 !c1c0c728 !bfffc978 !bfffc978",
+    "(none) | lwpls": "!9844e1ba !9844e1ba !9844e1ba !4390a459 !c1c0c728 !d43b81c7 !c1c0c728 !bfffc978 !bfffc978",
+    "(none) | lssvm": "!9844e1ba !9844e1ba !9844e1ba !4390a459 !c1c0c728 !d43b81c7 !c1c0c728 !bfffc978 !bfffc978",
+    "(none) | sport": "!9844e1ba !9844e1ba !9844e1ba !4390a459 !c1c0c728 !d43b81c7 !c1c0c728 !bfffc978 !bfffc978",
+    "(none) | predictorEnvelope": "!9844e1ba !9844e1ba !9844e1ba !4390a459 !c1c0c728 !d43b81c7 !c1c0c728 !bfffc978 !bfffc978",
+    "(none) | ensemble": "!bfffc978 !bfffc978 !bfffc978 !b63e8fa1 !bfffc978 !0de688c7 !84cb7f47 !4b03ce15 !4b03ce15",
     "FittedImputer | pls": "35e7e385 68c05a15 0c6d5f20 7506d9a3 10689f26 0aa9276e a028c933 eedd8d62 a7589ec1",
     "FittedImputer | pls(em)": "35e7e385 4b3114c7 f4bad145 7506d9a3 10689f26 0aa9276e a028c933 eedd8d62 a7589ec1",
     "FittedImputer | pls(simpls)": "7ec9c773 68c05a15 0c6d5f20 7506d9a3 10689f26 3cd161cb ff34b528 69455aab b6772cbc",
@@ -2594,20 +2594,10 @@
    "id": "patworks:estimator:FeatureMismatch",
    "message": "Training rows of fold 1 of 3 (without r0, r1, r2, … 12 rows): Pure spectra must match the measured variable width. (patworks:estimator:FeatureMismatch)"
   },
-  "00830b4b": {
-   "code": "NON_FINITE",
-   "id": "MATLAB:validators:mustBeFinite",
-   "message": "This candidate does not fit spectra with missing values. Gaps (NaN) are filled by fittedImputerStep() as the first step, or by pls() with missingX: \"em\" and no step before it. Rows with NaN: r0, r7, r20. (MATLAB:validators:mustBeFinite)"
-  },
   "00bf5f8a": {
    "code": "INVALID_OPTION",
    "id": null,
    "message": "selectSamples measures the spectra alone, but DirectOrthogonalization learns from the reference values: fitted on every candidate row, the references of the rows that end up as test rows would shape the split. Leave it out of steps (EPO, GLSW and SPASelector, which learn no references, may stay)."
-  },
-  "01aee166": {
-   "code": "NON_FINITE",
-   "id": "MATLAB:validators:mustBeFinite",
-   "message": "These rows have missing or infinite spectra or reference values: r0, r7, r20. Gaps (NaN) are filled by fittedImputerStep() as the first step of every member."
   },
   "03e0e2c8": {
    "code": "NO_SUCCESSFUL_CANDIDATES",
@@ -2739,6 +2729,11 @@
    "id": null,
    "message": "CARSSelector is not available in batchMonitor(): it learns from the reference values, and a monitor is fitted on the spectra alone, in PATworks too. SPASelector learns no reference values."
   },
+  "0de688c7": {
+   "code": "NO_SUCCESSFUL_CANDIDATES",
+   "id": "patworks:modelSelection:NoSuccessfulCandidates",
+   "message": "All 1 candidates failed. First failure [NON_FINITE]: This candidate does not fit spectra with missing values. Gaps (NaN) are filled by pcaImputerStep() or fittedImputerStep() as the first step of every member. Rows with NaN: r7. (MATLAB:validators:mustBeFinite) (patworks:modelSelection:NoSuccessfulCandidates)"
+  },
   "0e608fe3": {
    "code": "INVALID_OPTION",
    "id": null,
@@ -2823,11 +2818,6 @@
    "code": "NO_SUCCESSFUL_CANDIDATES",
    "id": "patworks:modelSelection:NoSuccessfulCandidates",
    "message": "All 1 candidates failed. First failure [SEVERAL_RESPONSES]: cls() works with one response so far, and this dataset has 2 (\"first\", \"second\"): give it data.response(\"first\"). PATworks takes several, and so does fitCLS() here. (patworks:modelSelection:NoSuccessfulCandidates)"
-  },
-  "14fea376": {
-   "code": "NON_FINITE",
-   "id": "MATLAB:validators:mustBeFinite",
-   "message": "These rows have missing or infinite spectra: r0, r7, r20. Gaps (NaN) are filled by fittedImputerStep() as the first step, or by pls() or plsda() with missingX: \"em\" and no step before it."
   },
   "165ffaac": {
    "code": "UNSUPPORTED_PIPELINE",
@@ -3209,6 +3199,11 @@
    "id": null,
    "message": "pls({ algorithm: \"simpls\" }), unlike pls(), works with one response so far, and this dataset has 2 (\"first\", \"second\"): give it data.response(\"first\"). PATworks takes several."
   },
+  "4390a459": {
+   "code": "NON_FINITE",
+   "id": "MATLAB:validators:mustBeFinite",
+   "message": "This candidate does not fit spectra with missing values. Gaps (NaN) are filled by pcaImputerStep() or fittedImputerStep() as the first step, or by pls() with missingX: \"em\" and no step before it. Rows with NaN: r0, r7, r20. (MATLAB:validators:mustBeFinite)"
+  },
   "43b85ce9": {
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
@@ -3589,11 +3584,6 @@
    "id": "patworks:regression:TooManyComponents",
    "message": "Split 1 of 3: NumComponents must not exceed min(samples-1, variables) = 4. (patworks:regression:TooManyComponents) {\"id\":\"patworks:regression:TooManyComponents\",\"split\":0}"
   },
-  "6e8b14f6": {
-   "code": "NON_FINITE",
-   "id": "MATLAB:validators:mustBeFinite",
-   "message": "These rows have missing or infinite spectra or reference values: r0, r7, r20. Gaps (NaN) are filled by fittedImputerStep() as the first step."
-  },
   "6f02c221": {
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
@@ -3904,6 +3894,11 @@
    "id": "patworks:modelSelection:FeatureIdentity",
    "message": "Branch \"picked__inner\": CARSSelector selects variables from the data, so it chooses different variables in each replicate; the bootstrap needs the same variables in every replicate (fix the variables first, e.g. selectFeatures with the columns it chose). (patworks:modelSelection:FeatureIdentity)"
   },
+  "8a5e0fd8": {
+   "code": "NON_FINITE",
+   "id": "MATLAB:validators:mustBeFinite",
+   "message": "These rows have missing or infinite spectra: r0, r7, r20. Gaps (NaN) are filled by pcaImputerStep() or fittedImputerStep() as the first step, or by pls() or plsda() with missingX: \"em\" and no step before it."
+  },
   "8aa7e9dd": {
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
@@ -3928,11 +3923,6 @@
    "code": "INVALID_OPTION",
    "id": null,
    "message": "fitSteps takes steps that do not need reference values, and OSC learns from them: use it in a pipeline."
-  },
-  "8be083a4": {
-   "code": "NON_FINITE",
-   "id": "MATLAB:validators:mustBeFinite",
-   "message": "These rows have missing or infinite spectra or reference values: r0, r7, r20. Gaps (NaN) are filled by fittedImputerStep() as the first step, or by pls() or plsda() with missingX: \"em\" and no step before it."
   },
   "8e6779c0": {
    "code": "NO_SUCCESSFUL_CANDIDATES",
@@ -4028,6 +4018,11 @@
    "code": "INVALID_OPTION",
    "id": null,
    "message": "Branch \"held\": preprocess takes steps that do not need reference values; FoldPLSSelector, IntervalPLSSelector, CARSSelector, MCUVESelector, CovSelSelector and RecursivePLSSelector do: put them in a pipeline, or run carsSelect / mcuveSelect / covSel / recursivePLS on their own."
+  },
+  "9844e1ba": {
+   "code": "NON_FINITE",
+   "id": "MATLAB:validators:mustBeFinite",
+   "message": "These rows have missing or infinite spectra or reference values: r0, r7, r20. Gaps (NaN) are filled by pcaImputerStep() or fittedImputerStep() as the first step, or by pls() or plsda() with missingX: \"em\" and no step before it."
   },
   "98c9f2ce": {
    "code": "UNSUPPORTED_PIPELINE",
@@ -4274,6 +4269,11 @@
    "id": "patworks:modelSelection:FittedTemplate",
    "message": "Every model and pipeline step must be unfitted in batchMonitor(): SRSelector holds a PLS model fitted on all its data, so its selection would see the held-out or calibration rows. Use spaSelector, which learns no response and is refitted on each training fold. (patworks:modelSelection:FittedTemplate)"
   },
+  "b63e8fa1": {
+   "code": "NON_FINITE",
+   "id": "MATLAB:validators:mustBeFinite",
+   "message": "This candidate does not fit spectra with missing values. Gaps (NaN) are filled by pcaImputerStep() or fittedImputerStep() as the first step of every member. Rows with NaN: r0, r7, r20. (MATLAB:validators:mustBeFinite)"
+  },
   "b63ecfe7": {
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
@@ -4379,6 +4379,11 @@
    "id": null,
    "message": "\"splits\" is not an option of nestedValidate (method, folds, blockSize, seed, foldIds, inner, innerSplits, numInnerFolds, innerSeed, scoring, aggregation, weights, sampleWeights, onProgress)."
   },
+  "bfffc978": {
+   "code": "NON_FINITE",
+   "id": "MATLAB:validators:mustBeFinite",
+   "message": "These rows have missing or infinite spectra or reference values: r0, r7, r20. Gaps (NaN) are filled by pcaImputerStep() or fittedImputerStep() as the first step of every member."
+  },
   "c06d60c6": {
    "code": "INVALID_OPTION",
    "id": null,
@@ -4388,6 +4393,11 @@
    "code": "COMPONENTS_UNAVAILABLE",
    "id": null,
    "message": "Split 1 of 3: NumComponents (8) exceeds min(samples, features) = 5. (patworks:regression:TooManyComponents) {\"split\":0}"
+  },
+  "c1c0c728": {
+   "code": "NON_FINITE",
+   "id": "MATLAB:validators:mustBeFinite",
+   "message": "These rows have missing or infinite spectra or reference values: r0, r7, r20. Gaps (NaN) are filled by pcaImputerStep() or fittedImputerStep() as the first step."
   },
   "c263acee": {
    "code": "INVALID_OPTION",
@@ -4559,6 +4569,11 @@
    "id": null,
    "message": "fitSteps takes steps that do not need reference values, and EISC learns from them: use it in a pipeline, or fit it on its own with await pw.fitStep(step, dataset), or give it constituentSpectra."
   },
+  "d43b81c7": {
+   "code": "NO_SUCCESSFUL_CANDIDATES",
+   "id": "patworks:modelSelection:NoSuccessfulCandidates",
+   "message": "All 1 candidates failed. First failure [NON_FINITE]: This candidate does not fit spectra with missing values. Gaps (NaN) are filled by pcaImputerStep() or fittedImputerStep() as the first step, or by pls() with missingX: \"em\" and no step before it. Rows with NaN: r7. (MATLAB:validators:mustBeFinite) (patworks:modelSelection:NoSuccessfulCandidates)"
+  },
   "d4ed45a9": {
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
@@ -4623,11 +4638,6 @@
    "code": "COMPONENTS_UNAVAILABLE",
    "id": "patworks:regression:TooManyComponents",
    "message": "NumComponents (8) exceeds the 5 supported by split 1 (min(training rows, variables)). (patworks:regression:TooManyComponents) {\"id\":\"patworks:regression:TooManyComponents\"}"
-  },
-  "dde7828d": {
-   "code": "NO_SUCCESSFUL_CANDIDATES",
-   "id": "patworks:modelSelection:NoSuccessfulCandidates",
-   "message": "All 1 candidates failed. First failure [NON_FINITE]: This candidate does not fit spectra with missing values. Gaps (NaN) are filled by fittedImputerStep() as the first step of every member. Rows with NaN: r7. (MATLAB:validators:mustBeFinite) (patworks:modelSelection:NoSuccessfulCandidates)"
   },
   "ddefd249": {
    "code": "CV_FAILED",
@@ -4759,11 +4769,6 @@
    "id": "patworks:preprocessing:BandPeak",
    "message": "Row r5, band \"Band2\" has no unique peak. Inspect with extract. (patworks:preprocessing:BandPeak)"
   },
-  "e75d8de1": {
-   "code": "NO_SUCCESSFUL_CANDIDATES",
-   "id": "patworks:modelSelection:NoSuccessfulCandidates",
-   "message": "All 1 candidates failed. First failure [NON_FINITE]: This candidate does not fit spectra with missing values. Gaps (NaN) are filled by fittedImputerStep() as the first step, or by pls() with missingX: \"em\" and no step before it. Rows with NaN: r7. (MATLAB:validators:mustBeFinite) (patworks:modelSelection:NoSuccessfulCandidates)"
-  },
   "e79cfef3": {
    "code": "INVALID_STEP",
    "id": "patworks:compose:InvalidColumns",
@@ -4888,11 +4893,6 @@
    "code": "COMPONENTS_UNAVAILABLE",
    "id": "patworks:regression:TooManyComponents",
    "message": "NumComponents must not exceed min(samples,features) in every training split: with these folds the smallest training set has 5 samples and the data reaching PLS-DA 26 variables; choose at most 5 components. (patworks:regression:TooManyComponents) {\"id\":\"patworks:regression:TooManyComponents\"}"
-  },
-  "f76ae3af": {
-   "code": "NON_FINITE",
-   "id": "MATLAB:validators:mustBeFinite",
-   "message": "This candidate does not fit spectra with missing values. Gaps (NaN) are filled by fittedImputerStep() as the first step of every member. Rows with NaN: r0, r7, r20. (MATLAB:validators:mustBeFinite)"
   },
   "f7c46934": {
    "code": "INVALID_OPTION",

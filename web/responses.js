@@ -140,7 +140,7 @@ export function functions({ ClassifierPipeline, Dataset, FittedPipeline, MODELS,
       const { X, ids, gaps } = given;
       const { components, responseNames, responseUnits } = this;
       const [rows, cols] = [ids.length, responseNames.length];
-      const { values, warnings } = gaps === null ? { values: engineCall("PREDICT_FAILED", () => this.model.predictAll(X, rows)), warnings: [] } : withGaps(this, given, (handle) => handle.predictAll(X, rows, gaps));
+      const { values, warnings } = gaps === null ? { values: engineCall("PREDICT_FAILED", () => this.model.predictAll(X, rows)), warnings: given.warnings } : withGaps(this, given, (handle) => handle.predictAll(X, rows, gaps));
       const path = core.perCount(values, components, rows * cols).map((v) => v.slice());
       return Object.freeze({ ids, components, values: path, rows, cols, responseNames, responseUnits, ...(warnings.length ? { warnings } : {}) });
     }
@@ -434,7 +434,9 @@ export function functions({ ClassifierPipeline, Dataset, FittedPipeline, MODELS,
   function sharedFits(templates, dataset, plan) {
     const alike = new Map();
     const lastOf = ({ steps }) => steps[steps.length - 1];
-    const keyOf = (template) => (lastOf(template).missingX === "em" ? template : JSON.stringify([...template.steps.slice(0, -1), { ...lastOf(template), components: 0 }]));
+    const functions = []; // (JSON has none: two steps with functions of the user's are alike only where it is the same one)
+    const known = (_, value) => (typeof value !== "function" ? value : `function ${functions.includes(value) ? functions.indexOf(value) : functions.push(value) - 1}`);
+    const keyOf = (template) => (lastOf(template).missingX === "em" ? template : JSON.stringify([...template.steps.slice(0, -1), { ...lastOf(template), components: 0 }], known));
     for (const template of templates) {
       const group = alike.get(keyOf(template)) ?? { most: 0, path: null };
       group.most = Math.max(group.most, lastOf(template).components);

@@ -538,12 +538,13 @@ for (let numComponents = 1; numComponents <= Math.min(3, few.rows, cal.cols - 2)
 - Title: LSS: temperature correction
 - Stage: studies
 - Purpose: Turns a spectrum measured at any known temperature into the one at a reference temperature.
-- Use it when: The temperature of every spectrum is known, and bands move or widen with it. It learns how the components change with temperature from a designed set: a few samples, each measured at every one of three or more temperatures. It uses no reference values. Any other measured quantity will do in place of temperature: pressure, flow, moisture. EPO and GLSW need no thermometer for new spectra but only remove fixed directions.
-- Not when: The calibration samples can be measured over the temperatures of use: one model for all is simpler, needs no thermometer and can be as good. The temperature is not measured, or not that of the sample: the example shows what an error of 5 degrees costs. The design must show everything that varies later, at all temperatures of use; outside them the curve is a guess. Keep solutions closed: evaporation would be learned as temperature. Correct the calibration spectra too, unless taken at the reference temperature.
+- Use it when: The temperature of every spectrum is known, and bands move or widen with it. It learns how the components change from a designed set: a few samples, each at every one of three or more temperatures; no reference values. Put it first in the pipeline: it reads the temperature of every sample from a column, in every fold and for new ones; the designed set stays whole. Any other measured quantity will do: pressure, flow, moisture. EPO and GLSW need no thermometer but only remove fixed directions.
+- Not when: The calibration samples can be measured over the temperatures of use: one model for all is simpler, needs no thermometer and can be as good. The temperature is not measured, or not that of the sample: the example shows what an error of 5 degrees costs. The design must show everything that varies later, at all temperatures of use. Keep solutions closed: evaporation would be learned as temperature. If the calibration is itself the design, leave out whole samples in cross-validation. Steps before it do not reach the designed set.
 - Also called: loading space standardization, temperature, pressure, moisture, external influence, chen, morris, martin
 - Needs: temperatures
+- Script name: loadingSpaceStandardizationStep
 - Compare with: EPO, GLSW, DynamicOrthogonalProjection
-- Evidence: adaptation_patworks.json#lss[correctionRemovesTheTemperatureBiasOfAPLSModel]; adaptation_reference.json#lss.expected
+- Evidence: columns_patworks.json#lss.pipeline; columns_reference.json#lss.cases[external]; adaptation_patworks.json#lss[correctionRemovesTheTemperatureBiasOfAPLSModel]; adaptation_reference.json#lss.expected
 
 | Option | What it does | Unit | Start with |
 | --- | --- | --- | --- |
@@ -551,6 +552,11 @@ for (let numComponents = 1; numComponents <= Math.min(3, few.rows, cal.cols - 2)
 | polynomialOrder | Curve of each loading over the temperature: 1 straight, 2 bent; needs one more temperature than this | | 2 |
 | referenceTemperature | Temperature the spectra are turned into; none stands for the middle one of the design | temperature | that of your calibration spectra |
 | extrapolation | Outside the temperatures of the design: "error" refuses, "warn" and "allow" go on along the curve | | "error" |
+| temperatureField | Column about the samples that holds the temperature, or what stands in its place; not the classes that a model is to predict | | "Temperature" |
+| xExternal | The designed set: a dataset with the temperature and the sample as columns, or a list of spectra. None: the calibration samples are the design | | a designed set |
+| sampleIDField | Column that says which spectra of the design are the same sample | | "SampleID" |
+| externalTemperature | The temperatures of the design, where xExternal is a list of spectra | temperature | none: the column of xExternal |
+| externalSampleIDs | The samples of the design, where xExternal is a list of spectra | | none: the column of xExternal |
 | levelTolerance | Temperatures of the design closer than this count as one | temperature | 0, or the scatter of your thermostat |
 
 <!-- expect: 45 degrees change the other samples by \d+\.\d{4} against 30 degrees; corrected with -->
@@ -578,18 +584,22 @@ if (whole && (few.rows < 3 || !others.rows)) {
   [few, others] = divide(cal.ids);
 }
 const levels = [20, 30, 40, 50];
-const sampleIds = levels.flatMap(() => few.ids);
-const temperature = levels.flatMap((degrees) => few.ids.map(() => degrees));
-const about = { name: "design", axis: cal.axis, roles: sampleIds.map(() => "calibration"), sourceRows: sampleIds.map((_, i) => i), y: new Float64Array(sampleIds.length).fill(NaN) };
-const design = new pw.Dataset({ ...about, X: Float64Array.from(levels.flatMap((degrees) => Array.from(at(few, degrees)))), ids: sampleIds.map((id, i) => `${id}, ${temperature[i]} degrees`) });
-const warm = new pw.Dataset({ ...others, X: at(others, 45) });
+const set = (spectra, ids, SampleID, Temperature) => {
+  const blank = { name: "at known temperatures", axis: cal.axis, roles: ids.map(() => "calibration"), sourceRows: ids.map((_, i) => i), y: new Float64Array(ids.length).fill(NaN) };
+  return new pw.Dataset({ ...blank, X: spectra, ids, samples: [{ name: "SampleID", values: SampleID }, { name: "Temperature", values: Temperature, unit: "degrees" }] });
+};
+const turns = levels.flatMap((degrees) => few.ids.map((id) => [id, degrees]));
+const design = set(Float64Array.from(levels.flatMap((degrees) => Array.from(at(few, degrees)))), turns.map(([id, degrees]) => `${id}, ${degrees} degrees`), turns.map(([id]) => id), turns.map(([, degrees]) => degrees));
+const warm = (reading) => set(at(others, 45), others.ids, others.ids, others.ids.map(() => reading)); // at 45 degrees, whatever the thermometer reads
 const error = (rows) => Math.sqrt(others.X.reduce((sum, v, k) => sum + (v - rows.X[k]) ** 2, 0) / others.X.length).toFixed(4);
-print(`45 degrees change the other samples by ${error(warm)} against 30 degrees; corrected with`);
+print(`45 degrees change the other samples by ${error(warm(45))} against 30 degrees; corrected with`);
 const most = Math.min(3, few.rows, p);
 for (let numComponents = 1; numComponents <= most; numComponents++) {
-  const lss = await pw.loadingSpaceStandardization({ numComponents, referenceTemperature: 30 }).fit(design, { sampleIds, temperature });
-  const wrong = numComponents === most ? `; if the thermometer reads 5 degrees too low, ${error(await lss.transform(warm, { temperature: 40 }))}` : "";
-  print(`${numComponents} component${numComponents > 1 ? "s" : ""}: ${error(await lss.transform(warm, { temperature: 45 }))}${wrong}`);
+  // Before a model: pw.pipeline(step, pw.snv(), pw.pls({ components: 3 })). Each row is corrected by its own temperature.
+  const step = pw.loadingSpaceStandardizationStep({ numComponents, referenceTemperature: 30, xExternal: design });
+  const lss = await pw.fitSteps([step], warm(45));
+  const wrong = numComponents === most ? `; if the thermometer reads 5 degrees too low, ${error(await lss.transform(warm(40)))}` : "";
+  print(`${numComponents} component${numComponents > 1 ? "s" : ""}: ${error(lss.transformed)}${wrong}`);
 }
 ```
 
@@ -597,37 +607,40 @@ for (let numComponents = 1; numComponents <= most; numComponents++) {
 
 - Title: Your own correction function
 - Stage: studies
-- Purpose: Applies a function of yours to the spectra, with values that belong to each of them.
-- Use it when: A correction follows from something you know about each spectrum and not from the calibration: a path length, a dilution, a blank measured beside it. The function gets the spectra and the values you name, and gives back as many spectra. It learns nothing. The helpers "scaleByFactor", "addOffset", "subtractReference" and "divideByReference" are ready made.
-- Not when: The correction needs the calibration, as MSC does: use a step of the pipeline, which cross-validation fits again in each fold. This is no step: apply it before the model is fitted and before every prediction, or the two do not match. Nobody checks that the values stand in the order of the spectra; in the example the wrong order gives no message. Test the function with checkMetadataFunction first.
-- Also called: custom function, javascript, path length, dilution, blank, background, user function
+- Purpose: Applies a function of yours to the spectra, with what is known of each of them.
+- Use it when: A correction follows from something you know about each spectrum and not from the calibration: a path length, a dilution, a blank measured beside it. As a step it reads this from columns about the samples, so each row brings its own value into every fold and into new data. The function gets the spectra and the columns you name, times as milliseconds since 1970, and gives back as many spectra. It learns nothing. The helpers "scaleByFactor", "addOffset", "subtractReference" and "divideByReference" are ready made.
+- Not when: The correction needs the calibration, as MSC does: use that step, which is fitted again in each fold. The value may not be the class that a model behind the step is to predict. One value for all spectra needs no column: write it into the function. Nobody checks that a value is right; in the example one slip gives no message. Test the function with checkMetadataFunction first. A saved recipe can hold a helper, not a function of yours. Outside a pipeline metadataFunction does the same.
+- Also called: custom function, javascript, path length, dilution, blank, background, user function, metadata
 - Needs: own function
-- Script name: metadataFunction
+- Script name: metadataFunctionStep
 - Compare with: checkMetadataFunction, SNV, MSC
-- Evidence: adaptation_patworks.json#metadata.helpers; adaptation_patworks.json#metadata.validation
+- Evidence: columns_patworks.json#metadata.helpers; columns_patworks.json#metadata.search; columns_reference.json#metadata.cases[corrected]; adaptation_patworks.json#metadata.validation
 
-| Option | What it does | Unit | Start with |
-| --- | --- | --- | --- |
-| func | Your function, (spectra, values) => spectra, or the name of a helper; must be given | | "scaleByFactor" |
-| metadataFields | Names of the values the function gets; a helper wants "factor", "offset" or "reference" | | the names your function uses |
-| validate | true checks that the spectra are numbers and have the channels of the calibration; false hands them on unseen | | true |
+| Option | What it does | Unit | Default | Start with |
+| --- | --- | --- | --- | --- |
+| func | Your function, (spectra, values) => spectra, or the name of a helper | | must be given | "scaleByFactor" |
+| metadataFields | Columns about the samples that the function gets, or { factor: "Dilution factor" } where it calls one otherwise; a helper wants "factor", "offset" or "reference" | | none | the columns your function uses |
+| preserveFeatures | false lets the function give another number of values per spectrum, which the next step takes as computed features | | true | true |
+| validate | Taken as in PATworks and without effect: a pipeline always checks its spectra | | true | true |
 
 <!-- expect: path lengths from 0\.9 to 1\.1 mm change the spectra by \d+\.\d{4} -->
 <!-- expect: corrected to 1 mm: 0\.0000 -->
-<!-- expect: path lengths in the wrong order: \d+\.\d{4}, and no message -->
+<!-- expect: with one path length typed as 10 times what it was: \d+\.\d{4}, and no message -->
 ```js
-// Path lengths made up for your spectra; with real data `raw` is what you measured and `path` what you know.
+// Path lengths made up for your spectra; with real data `raw` is what you measured, and the path length a column of your file.
 const path = cal.ids.map((_, i) => 0.9 + 0.02 * ((i * 7) % 11));
-const raw = new pw.Dataset({ ...cal, X: cal.X.map((v, k) => v * path[Math.floor(k / cal.cols)]) });
-const perMillimetre = (rows, { path }) => {
-  if (path?.length !== rows.rows) throw new Error("one path length for each spectrum, please");
-  return { rows: rows.rows, cols: rows.cols, X: rows.X.map((v, k) => v / path[Math.floor(k / rows.cols)]) };
-};
-const correction = pw.metadataFunction({ func: perMillimetre, metadataFields: ["path"] }).fit(raw);
+const measured = new pw.Dataset({ ...cal, X: cal.X.map((v, k) => v * path[Math.floor(k / cal.cols)]) });
+const known = (values) => measured.withSamples([{ name: "path", values, unit: "mm" }], { replace: true });
+const raw = known(path);
+const perMillimetre = (rows, { path }) => ({ rows: rows.rows, cols: rows.cols, X: rows.X.map((v, k) => v / path[Math.floor(k / rows.cols)]) });
+// Before a model: pw.pipeline(correction, pw.snv(), pw.pls({ components: 3 })). New samples need the column "path" too.
+const correction = pw.metadataFunctionStep({ func: perMillimetre, metadataFields: ["path"] });
+const fitted = await pw.fitSteps([correction], raw);
 const error = (rows) => Math.sqrt(cal.X.reduce((sum, v, k) => sum + (v - rows.X[k]) ** 2, 0) / cal.X.length).toFixed(4);
 print(`path lengths from ${Math.min(...path).toFixed(1)} to ${Math.max(...path).toFixed(1)} mm change the spectra by ${error(raw)}`);
-print(`corrected to 1 mm: ${error(correction.transform(raw, { metadata: { path } }))}`);
-print(`path lengths in the wrong order: ${error(correction.transform(raw, { metadata: { path: [...path].reverse() } }))}, and no message`);
+print(`corrected to 1 mm: ${error(fitted.transformed)}`);
+const slip = path.map((mm, i) => (i === 1 ? 10 * mm : mm));
+print(`with one path length typed as 10 times what it was: ${error(await fitted.transform(known(slip)))}, and no message`);
 ```
 
 ## PiecewiseDirectStandardization

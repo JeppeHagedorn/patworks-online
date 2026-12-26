@@ -217,8 +217,17 @@ console.log("\nWhat a step learns from, and what it sees of the rows\n");
   const p = await lifted.predict(some);
   const [atFit, , atPredict] = lifted.stepDetails[0].seen;
   const own = warm.X[4 * 60 + 10] - Array.from({ length: warm.rows }, (_, i) => warm.X[i * 60 + 10]).reduce((sum, v) => sum + v, 0) / warm.rows;
-  check("it sees the rows of the call as they reach it: values, axis, groups and columns, no reference values, and no classes of rows that are predicted",
-    atFit.rows === warm.rows && atPredict.rows === 3 && atPredict.axis === warm.axis[10] && Math.abs(atPredict.x - own) < 1e-12 && JSON.stringify(atPredict.groups) === JSON.stringify(some.groups) && !atFit.references && !atPredict.references && atFit.classes && !atPredict.classes, JSON.stringify([atFit, atPredict]));
+  check("it sees the rows of the call as they reach it: values, axis, groups, classes and columns, and no reference values",
+    atFit.rows === warm.rows && atPredict.rows === 3 && atPredict.axis === warm.axis[10] && Math.abs(atPredict.x - own) < 1e-12 && JSON.stringify(atPredict.groups) === JSON.stringify(some.groups) && !atFit.references && !atPredict.references && atFit.classes && atPredict.classes, JSON.stringify([atFit, atPredict]));
+  // Before a classifier the classes are what is predicted: they are there in the fit alone, also under their name in the table of the samples.
+  const labelled = warm.withSamples([{ name: "strength", values: warm.classes }]);
+  const sorts = await pw.pipeline(...chain(), pw.knn({ neighbors: 3 })).fit(labelled);
+  await sorts.predict(some);
+  check("before a classifier the classes reach the fit, and neither the rows it is applied to there nor new ones", JSON.stringify(sorts.stepDetails[0].seen.map((s) => s.classes)) === "[true,false,false]", JSON.stringify(sorts.stepDetails[0].seen));
+  for (const [what, d] of Object.entries({ "as classes": warm, "and in the table too": labelled, "and as groups": warm.withGroups("strength") })) {
+    const said = await refusal(() => pw.pipeline(pw.trialLift({ column: "strength" }), pw.knn({ neighbors: 3 })).fit(d));
+    check(`a step that asks for them by name then is refused in the fit (${what})`, /^INVALID_STEP: TrialLift reads the column "strength" of every row, and these are the classes that the model is to predict/.test(said), said);
+  }
   const t = warm.column("temperature").values;
   const moved = (d, at) => new pw.Dataset({ ...d, X: d.X.map((v, k) => v + 0.01 * (t[at[Math.floor(k / 60)]] - t.reduce((sum, x) => sum + x, 0) / t.length)) });
   const cut = [pw.selectRange({ ranges: [[data.axis[10], data.axis[49]]] }), pw.meanCenter()];

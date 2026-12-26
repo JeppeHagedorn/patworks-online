@@ -32,6 +32,9 @@ export function functions({ Dataset, PatworksError, checkDataset, declared, engi
   /** Every step before the models of it, those in branches too. */
   const stepsOf = (model) => inside(model).flatMap((m) => m.steps ?? []).flatMap((step) => [step, ...(step.views ?? []).flat()]);
 
+  /** Whether a step (its declaration) reads more of the rows it is applied to than their spectra: their group, or a column about the samples. */
+  const readsNewRows = ({ rows, columns, columnsAt }) => rows?.some(({ at }) => at !== "fit") || (columns?.length > 0 && columnsAt !== "fit");
+
   /** An axis in a message. */
   const axisWords = (axis, unit) => `${axis.length} variables, ${axis[0]} to ${axis[axis.length - 1]} ${unit ?? ""}`.trim();
 
@@ -493,7 +496,7 @@ export function functions({ Dataset, PatworksError, checkDataset, declared, engi
     if (limits.length) throw fail("TOO_LARGE", "Limits", `Too much for one run: ${limits.map(([given, most, what, advice]) => `${given} ${what}, at most ${most} (${advice})`).join("; ")}.`);
     const gateway = gatewayOf(model, dataset, options);
     requireNumber(gateway, "A label has no parts that add up");
-    const reads = typeof gateway.model === "function" ? null : stepsOf(gateway.model).find((step) => declared(step).rows?.some(({ at }) => at !== "fit"));
+    const reads = typeof gateway.model === "function" ? null : stepsOf(gateway.model).find((step) => readsNewRows(declared(step)));
     if (reads) throw new PatworksError("UNSUPPORTED_MODEL", `${reads.op} reads what is known of a sample beside its spectrum, and a mixture of two spectra belongs to neither sample. Give a function that says what it is to be: (dataset) => fitted.predict(...).`);
     const m = background.rows;
     const total = rows * numPermutations * (count - 1);

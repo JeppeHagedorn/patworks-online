@@ -339,6 +339,8 @@ const X_STEPS = {
   msc: () => pw.msc(), standardScale: () => pw.standardScale(), pqn: () => pw.pqn(), vsn: () => pw.vsn({ numCouples: 20, numIterations: 30 }), groupCenterStep: () => pw.groupCenterStep({ unseenGroup: "centroid" }), fittedImputerStep: () => pw.fittedImputerStep(), epo: () => pw.epo({ xExternal: external }),
   glsw: () => pw.glsw({ mode: "grouped" }), spaSelector: () => pw.spaSelector({ numVariables: 6 }), pca: () => pw.pca({ numComponents: 4 }), eisc: () => pw.eisc({ constituentSpectra: pure }), vipSelector: () => pw.vipSelector(first.model, { threshold: 0.5 }), srSelector: () => pw.srSelector(first.model, { threshold: 1e-4 }),
   featureUnion: () => pw.featureUnion([["all", "passthrough"], ["scores", [pw.snv(), pw.pca({ numComponents: 2 })]]]), columnTransformer: () => pw.columnTransformer([["low", pw.snv(), { start: 1050, end: 1150 }]]),
+  pcaImputerStep: () => pw.pcaImputerStep(), metadataFunctionStep: () => pw.metadataFunctionStep({ func: "scaleByFactor", metadataFields: { factor: "Temperature" } }),
+  loadingSpaceStandardizationStep: () => pw.loadingSpaceStandardizationStep({ xExternal: data.X.slice(0, 9), externalTemperature: data.X.slice(0, 9).map((_, i) => 20 + (i % 3)), externalSampleIDs: data.X.slice(0, 9).map((_, i) => i - (i % 3)) }),
 };
 const transfer = (name, options = {}) => async ({ cal }) => (await pw[name](options).fit({ primary: cal, secondary: cal })).transform(cal);
 const values = (template) => async ({ cal, test }) => (await (await template.fit(cal)).predict(test)).labels;
@@ -356,6 +358,7 @@ const SPECTRA = {
   "pacls (pure spectra)": (s) => through(P(pw.pacls({ pureSpectra: pure, component: 0 })), s),
   pca: async ({ cal, test }) => (await pw.pca({ numComponents: 3 }).fit(cal)).transform(test),
   batchMonitor: async ({ cal }) => pw.batchMonitor({ numComponents: 2 }).fit(cal),
+  bayesianCLS: ({ cal }) => pw.bayesianCLS(cal.take([0, 1]), pure, { numDraws: 50, numWarmup: 50 }),
   mcr: ({ cal }) => pw.mcr(cal, { numComponents: 2 }),
   bootstrapPCA: ({ cal }) => pw.bootstrapPCA(2, cal, { numBootstraps: 50 }),
   "crossValidate (classifiers)": async ({ cal }) => [await pw.crossValidate(plsda, cal, folds), await pw.crossValidate(plsda, cal, { splits: [0, 1, 2, 3].map((k) => ({ trainIndices: folds.foldIds.flatMap((f, i) => (f === k + 1 ? [] : [i])), testIndices: folds.foldIds.flatMap((f, i) => (f === k + 1 ? [i] : [])) })) }), await pw.crossValidate(P(pw.pca({ numComponents: 3 }), pw.plsda({ components: 2 })), cal, folds), await pw.crossValidate(P(pw.simca({ components: 1 })), cal, folds)],
@@ -438,6 +441,8 @@ const REFUSES = {
   splitConformal: ({ cal }) => pw.splitConformal(pls).fit(cal),
   predictionEnsemble: ({ cal }) => pw.predictionEnsemble([pw.pls({ components: 1 }), pw.pcr({ components: 2 })]).fit(cal),
   multiBlockRegressor: ({ cal }) => pw.multiBlockRegressor({ estimator: pw.pls({ components: 1 }) }).fit({ a: cal, b: cal }),
+  "consistencyRegressor (its references left out)": ({ cal }) => pw.consistencyRegressor().fitPaired(cal, cal),
+  "pairedBarlowRegressor (its references left out)": ({ cal }) => pw.pairedBarlowRegressor({ dimension: 2, numBasis: 5 }).fitPaired(cal, cal),
   domainInvariantPls: ({ cal, test }) => pw.domainInvariantPls({ components: 1 }).fit(cal, test),
   dynamicOrthogonalProjection: ({ cal, test }) => pw.dynamicOrthogonalProjection().fit({ primary: cal, secondary: test }),
   // ---- what a fitted model says of rows with references

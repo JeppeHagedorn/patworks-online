@@ -140,7 +140,7 @@ const LAST = {
   PredictorEnvelope: () => [pw.predictorEnvelope(), pw.predictorEnvelope({ dimension: 1, numBasis: 9, maxIterations: 7 })],
 };
 // (The steps and models of the later families do the same in the check of each: tools/family_checks.mjs; check_contract.mjs holds that each is tried.)
-const mustBeHere = (table, here) => Object.keys(table).filter((op) => table[op].module !== "more" || Object.hasOwn(here, op)).sort();
+const mustBeHere = (table, here) => Object.keys(table).filter((op) => (table[op].item !== "later" && table[op].module !== "more") || Object.hasOwn(here, op)).sort();
 check("every step of web/contract.js is here", same(Object.keys(CASES).sort(), mustBeHere(STEPS, CASES)));
 check("every model too, but the ensemble, which is no pipeline", same([...Object.keys(LAST), "PredictionEnsemble"].sort(), mustBeHere(MODELS, LAST)));
 const texts = [];

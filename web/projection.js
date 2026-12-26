@@ -6,7 +6,7 @@
 
 export function functions({
   Dataset, FittedClassifier, FittedPca, FittedPipeline, FittedSteps, PatworksError,
-  checkDataset, engine, layoutOf, matrixInput, modelInput, onlyOptions, readContributions, regressorError, regressorFailure, requireFiniteSpectra, rotationRules, sameAxis, shown, wave7Options, withExtrasModel,
+  checkDataset, engine, layoutOf, matrixInput, modelInput, oneResponseModel, onlyOptions, readContributions, regressorError, regressorFailure, requireFiniteSpectra, rotationRules, sameAxis, shown, wave7Options, withExtrasModel,
 }) {
   const codes = {
     "patworks:decomposition:LatentRange": "FIT_FAILED",
@@ -366,6 +366,7 @@ export function functions({
   function factorsOf(base, what) {
     refusePromise(base, what);
     if (unfitted(base)) throw regressorFailure("patworks:estimator:NotFitted", `${what} needs a fitted model: fit it first, as in await pw.pipeline(pw.snv(), pw.pls({ components: 3 })).fit(dataset).`, "NOT_FITTED");
+    oneResponseModel(base, what);
     if ((base instanceof FittedPipeline || base instanceof FittedClassifier) && KINDS[base.modelType]) return base.components;
     throw regressorFailure("patworks:decomposition:RotationModel", base?.modelType === "mlr" ? `${what} turns the components of a model, and mlr() has none: it regresses on the variables themselves.` : `${what} takes a fitted pls(), pcr() or plsda() pipeline; got ${wordsOf(base)}.`, "UNSUPPORTED_MODEL");
   }
@@ -493,6 +494,7 @@ export function functions({
       if (["SparsePCA", "KernelPCA"].includes(given?.op)) throw regressorFailure("patworks:decomposition:RotationModel", `orthomax() cannot turn ${given.op === "SparsePCA" ? "a sparse PCA, whose zeros a rotation would fill" : "a kernel PCA, which has no loadings"}; take pca() or rotatedPca().`, "UNSUPPORTED_MODEL");
       if (unfitted(given)) factorsOf(given, what);
       if (given instanceof Dataset) throw regressorFailure("patworks:decomposition:RotationModel", "orthomax() turns loadings, and this is a dataset: fit a PCA in turned components with await pw.rotatedPca({ numComponents: 3 }).fit(dataset), or give the loadings of a fitted model.", "UNSUPPORTED_MODEL");
+      oneResponseModel(given, what);
       if (given instanceof FittedProjection || given instanceof FittedKernelPca || given instanceof FittedSteps || given?.modelType) {
         throw regressorFailure("patworks:decomposition:RotationModel", `orthomax() turns loadings, a fitted pca() or rotatedPca(), or a fitted pls(), pcr() or plsda() pipeline; got ${wordsOf(given)}.`, "UNSUPPORTED_MODEL");
       }

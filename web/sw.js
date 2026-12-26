@@ -107,6 +107,8 @@ const ASSETS = [
   // ---- explain
   "explain.js",
   // ---- impute
+  "impute.js",
+  "column-steps.js",
   // ---- svm
   // ---- projection
   "projection.js",

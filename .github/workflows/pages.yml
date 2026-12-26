@@ -210,6 +210,10 @@ jobs:
       - name: Explaining a fitted model against PATworks' tests and calculations in Python
         run: node tools/check_explain.mjs
       # ---- impute
+      - name: The imputer of gaps from a PCA against PATworks' tests, NumPy and every fold by hand
+        run: node tools/check_impute.mjs
+      - name: The steps that read columns about the samples against PATworks' tests, NumPy and every fold by hand
+        run: node tools/check_columns.mjs
       # ---- svm
       # ---- projection
       - name: Rotated, sparse and kernel PCA against PATworks' tests and independent NumPy versions

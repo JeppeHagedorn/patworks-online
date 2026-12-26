@@ -221,6 +221,7 @@ pub mod predictor_envelope;
 pub mod explain;
 
 // ---- impute
+pub mod pca_imputer;
 
 // ---- svm
 

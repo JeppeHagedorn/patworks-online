@@ -202,12 +202,14 @@ const SHORT = {
   "script-worker.js": { "NAMES.map((name) => cell[name])": "the names a script can use" },
   "split-card.js": { children: "the parts of the card, as written there", "apply: { blind, reason, confirmSeen, file, said }": "a method of the page, not Function.apply" },
   "validation-studies.js": { engineArgs: "the arguments of a call", reads: "the arguments of a call" },
+  "families.js": { "(handle.rowWarnings ?? [])": "a warning per step" },
+  "impute.js": { where: "a place and a fold" },
   "patworks.js": {
     copies: "the arguments of a call", held: "the arguments of a call",
     given: "the arguments of a call", args: "the arguments of a call", rest: "the arguments of a call", "apply: args": "the arguments of a call", "apply: copies": "the arguments of a call",
     "apply: args.map((value) => stable(value))": "the arguments of a call", refit: "the arguments of a call", reads: "the arguments of a call",
     "apply: bytes.subarray(i, i + 8192)": "at most 8192 bytes", "apply: dataset.rows": "a method of the engine, not Function.apply",
-    'emStages(this, model).flatMap((stage) => stage.warning(""))': "a warning per step", "em.warnings": "a warning per step and fold",
+    'emStages(this, model).flatMap((stage) => stage.warning(""))': "a warning per step", "em.warnings": "a warning per step and fold", told: "a warning per step", where: "a place and a fold",
     "em.warnings.map((text) => `Candidate ${k}: ${text}`)": "a warning per step and fold",
     "unstable(this.maxStableComponents, components)": "one warning at most",
     'emWarnings(bestEstimator, "the refit on all rows")': "a warning per step",
@@ -215,6 +217,7 @@ const SHORT = {
     "texts.map((text) => `Cross-validation fold ${k + 1} of ${numFolds}: ${text}`)": "the warnings of one prediction",
     "groupSpellingWarnings(dataset, names)": "warnings about names", "groupSpellingWarnings(dataset, plan.names)": "warnings about names",
     window: "a range: two ends", pair: "a range: two ends",
+    "GROUP_CENTER_CHOICES.mode": "the values of an option", "GROUP_CENTER_CHOICES.unseenGroup": "the values of an option",
     components: "numbers of components", "this.appliedRegularization": "a number per class",
     links: "the files of a report", w: "a weight per member of an ensemble", cvErrors: "an error per member of an ensemble",
   },
@@ -222,7 +225,7 @@ const SHORT = {
     "emWarnings(result.bestEstimator, `outer fold ${k + 1} of ${plan.numFolds}`)": "a warning per step",
     '(apart?.mixedUnits(dataset, o, "The score is the mean RMSE", "it", "pw.evaluate(data, nested.predictions) has each by itself") ?? [])': "one text",
     given: "the arguments of a call", nuisance: "the arguments of a call", rule: "the arguments of a call",
-    "step.steps": "the steps of a chain",
+    "step.steps": "the steps of a chain", "em.warnings": "a warning per step and fold",
   },
   // The part files of the later families (docs/ADDING_A_FAMILY.md), each under its name.
   // ---- envelope

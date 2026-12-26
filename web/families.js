@@ -4,7 +4,7 @@
 // file and the engine's third module (pkg/patworks_more). No DOM.
 // docs/ADDING_A_FAMILY.md says how a family uses it.
 
-export function functions({ ClassPredictions, Dataset, FittedNativeClassifier, LATER, PatworksError, declared, errorOption, fitPreprocessing, laterInput, onlyOptions, preparedRows, regressorError, resolvedLater, rowsApart, stepName, withY }) {
+export function functions({ ClassPredictions, Dataset, FittedNativeClassifier, LATER, PatworksError, declared, errorOption, fitPreprocessing, laterEntry, laterInput, onlyOptions, preparedRows, regressorError, resolvedLater, rowsApart, answerNames, asksFor, withheld, withY }) {
   // ------------------------------------------------------------- steps
   //
   // The engine fits and applies a whole chain of its own steps at once. A step
@@ -13,27 +13,32 @@ export function functions({ ClassPredictions, Dataset, FittedNativeClassifier, L
   // by its part file. FittedChain has what patworks.js reads of the engine's
   // chain, so that every fitted pipeline can hold it in its place.
 
-  const laterOf = (step) => LATER[stepName(step.op)];
-
   /** The steps as parts: { at, steps } of the engine, or { at, step } of a family; `at` is the place of the first. */
   function partsOf(steps) {
     const parts = [];
     steps.forEach((step, at) => {
-      if (laterOf(step)) parts.push({ at, step });
+      if (laterEntry(step)) parts.push({ at, step });
       else if (parts.at(-1)?.steps) parts.at(-1).steps.push(step);
       else parts.push({ at, steps: [step] });
     });
     return parts;
   }
 
+  const unknown = (dataset) => new Float64Array(dataset.ids.length).fill(NaN);
+
   /**
-   * The rows of a call as a step of a family sees them: `X` and `axis` as they
-   * reach it, with the groups and the columns of samples they have. What is to
-   * be predicted is there only when a fit gives it: `y` (else NaN, one per row
-   * however many responses the dataset has), where contract.js says that the
-   * step learns from it, and `classes`.
+   * The rows that a step of a family (`op`) is applied to, as it sees them:
+   * `X` and `axis` as they reach it, with the groups, the classes and the
+   * columns of samples they have. What is to be predicted is not there: `y` is
+   * NaN, one per row however many responses the dataset has, and before a classifier the column called `answer` (answerNames of the rows
+   * it was fitted to) is refused, whether it is these rows' classes or in
+   * their table. (`answer` null: no classifier follows.)
    */
-  const asSeen = (dataset, X, axis, { y = null, classes = null } = {}) => new Dataset({ ...withY(dataset, y ?? new Float64Array(dataset.ids.length).fill(NaN)), X, axis, classes });
+  function asApplied(dataset, X, axis, { answer, op }) {
+    const seen = new Dataset({ ...withY(dataset, unknown(dataset)), X, axis, ...(answer?.includes((dataset.className ?? "class").normalize("NFC")) ? { classes: null } : {}) });
+    if (answer !== null) withheld.set(seen, { names: answer, op });
+    return seen;
+  }
 
   /** Refuse what a model of a family gives for the rows of `dataset` unless it is one value a row, each of them `right`. */
   function requirePredicted(op, values, dataset, right) {
@@ -62,15 +67,23 @@ export function functions({ ClassPredictions, Dataset, FittedNativeClassifier, L
     }
   }
 
-  /** Fit a step of a family: what its fit() gives, with what came out of it as fitPreprocessing says it. */
-  function fitStep(written, dataset) {
+  /**
+   * Fit a step of a family: what its fit() gives, with what came out of it as
+   * fitPreprocessing says it. `measured`: the axis of the chain's data, and
+   * `kept`, the places there of the columns that reach the step (null for
+   * computed ones). `answer`: the names of the column that a classifier behind
+   * the step is to predict, or null.
+   */
+  function fitStep(written, dataset, measured, answer) {
     const step = resolvedLater(written); // (a script may have written it by hand: checked, and its defaults filled in)
     const { op } = step;
-    const { steps, codes } = laterOf(step).part.now;
+    const { steps, codes } = laterEntry(step).part.now;
     const { cols } = dataset;
-    const learnsY = declared(step).response === "numeric";
-    const data = asSeen(dataset, dataset.X, dataset.axis, { y: learnsY ? dataset.y : null, classes: dataset.classes });
-    const input = laterInput(data, { X: data.X, cols, axis: data.axis });
+    const { response, columns: read } = declared(step);
+    const learnsY = response === "numeric";
+    // The fit alone sees what is to be predicted: the classes, and the reference values where contract.js says that the step learns from them.
+    const data = new Dataset(withY(dataset, learnsY ? dataset.y : unknown(dataset)));
+    const input = { ...laterInput(data, { X: data.X, cols, axis: data.axis }), measured };
     if (!learnsY) {
       Object.defineProperty(input, "y", {
         get() {
@@ -83,7 +96,10 @@ export function functions({ ClassPredictions, Dataset, FittedNativeClassifier, L
       fitted = steps[op].fit(step, input);
       const { names = null, kept = null } = fitted;
       const width = names?.length ?? kept?.length ?? cols;
-      const X = given({ op, codes }, data, width, "FIT_FAILED", () => fitted.transformed ?? fitted.transform(data.X, data.rows, asSeen(dataset, data.X, data.axis)));
+      const asNew = asApplied(dataset, data.X, data.axis, { answer, op });
+      // A step that names the answer among its columns: if it needs it of new rows, it is refused now and not at the first of them.
+      if (fitted.transformed && answer !== null && read.some((name) => asksFor(asNew, name, answer))) fitted.transform(data.X, data.rows, asNew);
+      const X = given({ op, codes }, data, width, "FIT_FAILED", () => fitted.transformed ?? fitted.transform(data.X, data.rows, asNew));
       const columns = names ? null : (kept ?? Array.from({ length: cols }, (_, j) => j));
       return {
         X,
@@ -118,6 +134,7 @@ export function functions({ ClassPredictions, Dataset, FittedNativeClassifier, L
   /** patworks.js fitPreprocessing() of steps with one of a family among them. */
   function fitChain(steps, dataset, response) {
     const parts = [];
+    const answer = response === "labels" ? answerNames(dataset) : null;
     let data = dataset;
     let layout = { kept: Array.from(dataset.axis, (_, j) => j), axis: Array.from(dataset.axis), features: null };
     try {
@@ -125,7 +142,7 @@ export function functions({ ClassPredictions, Dataset, FittedNativeClassifier, L
         const { axis } = data;
         let made;
         try {
-          made = engines ? fitPreprocessing(engines, data, response) : fitStep(step, data);
+          made = engines ? fitPreprocessing(engines, data, response) : fitStep(step, data, { axis: dataset.axis, kept: layout.kept }, answer);
         } catch (error) {
           // The columns have no wavelength any more, and the engine says only that it needs one.
           if (layout.axis || !/patworks:(data:SpectralAxis|preprocessing:NoAxis)/.test(error?.message)) throw error;
@@ -139,15 +156,17 @@ export function functions({ ClassPredictions, Dataset, FittedNativeClassifier, L
       for (const { handle } of parts) handle.free?.();
       throw error;
     }
-    const handle = new FittedChain(parts, layout, data);
+    const handle = new FittedChain(parts, layout, data, answer);
     return { X: data.X, cols: data.cols, handle, ...layout, features: layout.features && Object.freeze(layout.features.map(Object.freeze)) };
   }
 
   /** The fitted parts, with what patworks.js reads of the engine's fitted chain. */
   class FittedChain {
     #parts;
-    constructor(parts, { kept, axis, features }, { X, cols, groups }) {
+    #answer;
+    constructor(parts, { kept, axis, features }, { X, cols, groups }, answer) {
       this.#parts = parts;
+      this.#answer = answer;
       this.transformed = X;
       this.outputColumns = cols;
       this.kept = kept;
@@ -157,15 +176,19 @@ export function functions({ ClassPredictions, Dataset, FittedNativeClassifier, L
       /** What the families' steps learned: [{ step (its place), op, ...details }]. */
       this.laterSteps = parts.filter(({ op }) => op).map(({ at, op, handle }) => ({ step: at, op, ...handle.details }));
       this.laterWarnings = parts.flatMap(({ op, handle }) => (op ? (handle.warnings ?? []) : []));
+      /** How the steps that fill gaps by iteration fared: [{ step (its place), ... }] as emStages of patworks.js reads it. */
+      this.imputations = parts.filter(({ handle }) => handle.imputation).map(({ at, handle }) => ({ step: at, ...handle.imputation }));
     }
 
     /** `dataset`: the rows that X holds, for what is known of each (its own X is as it was before the first step). */
     #through(X, rows, codes, dataset) {
+      const warnings = (this.rowWarnings = []); // what the families' steps say of these rows
       for (const part of this.#parts) {
         const { op, handle, width, axis } = part;
         if (op) {
-          const data = asSeen(dataset, X, axis);
+          const data = asApplied(dataset, X, axis, { answer: this.#answer, op });
           X = given(part, data, width, "TRANSFORM_FAILED", () => handle.transform(data.X, rows, data));
+          warnings.push(...(handle.rowWarnings ?? []));
         } else X = codes && typeof handle.transformGrouped === "function" ? handle.transformGrouped(X, rows, codes) : handle.transform(X, rows);
       }
       return X;
@@ -205,8 +228,9 @@ export function functions({ ClassPredictions, Dataset, FittedNativeClassifier, L
 
     /** For the export of a model as a program, which knows the engine's steps alone. */
     portable() {
-      const { op } = this.#parts.find((part) => part.op);
-      throw new PatworksError("UNSUPPORTED_EXPORT", `A pipeline with ${op} cannot be exported as a program yet.`);
+      const { op, at } = this.#parts.find((part) => part.op);
+      const why = LATER[op].part.now.steps[op].notExported;
+      throw new PatworksError("UNSUPPORTED_EXPORT", why ? `Step ${at + 1} (${op}) ${why} (patworks:io:UnsupportedExport)` : `A pipeline with ${op} cannot be exported as a program yet.`, why && { id: "patworks:io:UnsupportedExport" });
     }
 
     free() {

@@ -3661,7 +3661,7 @@ items in `supervised_pipeline.rs`; all in the extras module):
   dimension "samples"), **dilutionFactors** (per row; a non-positive or
   non-finite one is `InvalidDilution`) and **fiberCenters** (a Float64Array
   per row: the location of each scaled fiber, in MATLAB's unfolding order).
-- **groupCenterStep({ mode, pooledScale, unseenGroup })** is GroupCenter in
+- **groupCenterStep({ mode, pooledScale, unseenGroup, groupField })** is GroupCenter in
   a pipeline: the group means (and pooled scale) are learned from the rows
   it is fitted on, in `crossValidate` and `gridSearch` from each training
   fold's rows with their `dataset.groups`; mode "within" centres every row by
@@ -3669,6 +3669,8 @@ items in `supervised_pipeline.rs`; all in the extras module):
   `UnseenGroup` unless `unseenGroup: "centroid"`; no groups,
   `MissingGroupLabels`). It goes before every model. In mode "within" a
   cross-validation that holds out whole groups therefore stops, and says so.
+  With `groupField` the groups are a column about the samples
+  (see "Steps that read columns about the samples").
 - **fittedImputerStep({ strategy, allMissing, fillValue })** is FittedImputer
   in a pipeline: as the first step before any model it lets `fit`, `predict`
   and `crossValidate`, and a fitted `pls()`, `pcr()` or `mlr()` pipeline's
@@ -4215,7 +4217,8 @@ run.calibrations;  // one row per calibration version: firstScanRow, slope, inte
   itself). The call convention is read from the function's parameter count
   and checked at fit without calling it; nothing is evaluated from text.
   `checkMetadataFunction` runs it once and checks the result
-  (`OUTPUT_CONTRACT`).
+  (`OUTPUT_CONTRACT`). In a pipeline it is `metadataFunctionStep`, which
+  reads columns about the samples (below).
 - **`replayReferenceRun`**: each scan's differential absorbance
   −log10(X / reference) on the library channels (`libraryVariables`,
   checked against `scanAxis` / `libraryAxis` when given), scored by
@@ -4767,7 +4770,7 @@ steps, a regressor and a classifier) is registered in a copy of `web/` and
 runs in `fit`, `predict`, `crossValidate`, the searches, recipes and saved
 files, with its models refitted in every fold and freed after it.
 
-The third module is 663 kB of WebAssembly (251 kB gzipped) and 138 kB of bindings (written here by `tools/build.sh`).
+The third module is 975 kB of WebAssembly (358 kB gzipped) and 187 kB of bindings (written here by `tools/build.sh`).
 
 <!-- ---- envelope -->
 ### The predictor envelope
@@ -5077,6 +5080,172 @@ spectra and bins do this, not with every set of values, and the default 10 bins 
 `node tools/check_explain.mjs`.
 
 <!-- ---- impute -->
+### Gaps filled from a PCA
+
+```js
+// NaN is a gap. First in the pipeline; every fold fills its own calibration rows, and the held-out ones from them.
+const template = pw.pipeline(pw.pcaImputerStep({ numComponents: 4 }), pw.snv(), pw.pls({ components: 4 }));
+const fitted = await template.fit(gappyCal);
+await fitted.predict(gappyNew);          // new rows by trimmed score regression, each on its own
+fitted.stepDetails[0];                   // numIterations, converged, lastRelativeChange, missingEntries, imputedValues
+const cv = await pw.crossValidate(template, gappyCal, { folds: 5 });
+cv.emConverged; cv.emConvergence;        // per fold: did the filling settle, after how many rounds
+await pw.gridSearch(({ k }) => pw.pipeline(pw.pcaImputerStep({ numComponents: k }), pw.pls({ components: 4 })), { k: [1, 2, 3] }, gappyCal, { folds: 5 });
+(await pw.fitSteps([pw.pcaImputerStep()], gappyCal)).transformed; // the filled spectra, without a model
+```
+
+`preprocessing.PCAImputer`, complete, with PATworks' defaults (2 components,
+at most 500 iterations, tolerance 10⁻⁸). The calibration rows are filled by
+EM: column means first, then the PCA of the filled rows and its values in the
+gaps, until these change by less than the tolerance (Walczak and Massart 2001).
+New rows, and calibration rows that are given again, are filled by trimmed score
+regression (Arteaga and Ferrer 2002). Readings that are there stay bit for bit.
+So calibration rows with gaps, given again, are not known as those of the fit:
+`fitted.diagnostics()` without a dataset is of these, `cohort: "calibration"`
+with them is refused and says so, and `challengeModel` wants no `calibration`.
+
+As behind `fittedImputerStep()`, some methods take complete spectra only
+(`NON_FINITE`): `sampleDiagnostics`, `studentizedResiduals`,
+`regressionInfluence`, `cooksDistance`, `modelContributions`,
+`plsInnerRelations`, `limitOfDetection`, `summarizeWorkflow` and
+`propagateSpectralUncertainty`.
+
+An imputation that stopped at its limit is told, never hidden: a warning in the
+fit, per fold in every cross-validation, and per member in an ensemble. A
+search leaves such a setting out (`EM_NOT_CONVERGED`) unless
+`allowNonconvergedEM: true`. It is refused, with the sample or the channel,
+where a row has no reading or a channel none in the calibration; `Infinity` is
+not a gap. `imputedCrossValidate` does not take it, as in PATworks: it is the
+first step of the pipeline instead. Nor can such a pipeline be exported.
+
+PATworks' own tests are held on data of the same make (their matrices come
+from MATLAB's `randn`), each at the tolerance the test states. Iteration
+counts, filled values, predictions and cross-validated errors agree with an
+independent calculation in NumPy, on beer to 4·10⁻¹⁴ in the filled values. Not
+compared with MATLAB. Two things differ. PATworks takes complete singular
+value decompositions; here the leading components come from a certified partial
+one where that is quicker (from 64 rows on; filled values 2·10⁻¹³ apart on
+786 × 2729), and new rows need none. An iteration still takes about 2 s of
+that size, so a fit can take minutes. And more routes take gaps than in
+PATworks (`docs/PORTING.md`).
+
+Does it help? On beer with 100 of the 926 channels cut out of every third calibration
+spectrum, RMSECV after SNV and PLS with 4 components was 1.381, 1.497, 1.508
+and 1.179 with 1 to 4 components of the imputer, 1.233 with column means and
+1.186 before anything was cut out: compare numbers of components by
+cross-validation, and with `fittedImputerStep()`. `node tools/check_impute.mjs`.
+
+### Steps that read columns about the samples
+
+```js
+// `designed`: a few samples, each at every one of three or more temperatures; columns "Temperature" and "SampleID".
+const lss = pw.loadingSpaceStandardizationStep({ numComponents: 3, referenceTemperature: 30, xExternal: designed });
+const template = pw.pipeline(lss, pw.snv(), pw.pls({ components: 3 }));
+await pw.crossValidate(template, cal);          // cal has the column "Temperature": each row is corrected by its own
+const fitted = await template.fit(cal);
+await fitted.predict(fresh);                    // and so has `fresh`; without it, or with a gap in it, refused by name
+fitted.stepDetails[0];                          // temperatureLevels, effectiveReferenceTemperature, coefficients, ...
+// Where the calibration set is itself the designed set, hold out whole samples:
+await pw.crossValidate(pw.pipeline(pw.loadingSpaceStandardizationStep(), pw.pls({ components: 3 })), designed.withGroups("SampleID"), { method: "groups" });
+
+// A correction by a function: a helper, or your own.
+pw.metadataFunctionStep({ func: "scaleByFactor", metadataFields: { factor: "Dilution factor" } });   // the helper reads "factor", the column is called otherwise
+const perPath = (x, { path }) => ({ rows: x.rows, cols: x.cols, X: x.X.map((v, k) => v / path[Math.floor(k / x.cols)]) });
+await pw.pipeline(pw.metadataFunctionStep({ func: perPath, metadataFields: ["path"] }), pw.pls({ components: 3 })).fit(cal);
+
+// Each instrument about its own mean, while whole lots are held out:
+await pw.crossValidate(pw.pipeline(pw.groupCenterStep({ groupField: "Instrument" }), pw.pls({ components: 3 })), cal.withGroups("Lot"), { method: "groups" });
+```
+
+`adaptation.LoadingSpaceStandardization` (Chen, Morris and Martin 2005) as a
+step before any model, in `fitSteps` and in saved recipes. The column is that of
+the rows at hand: of each fold's training rows, of its held-out rows, of the
+new rows. `temperatureField` names it, and it may hold any measured quantity.
+A temperature outside the designed range is refused with the sample's id, or
+said in the warnings (`extrapolation: "warn"`), which `predict`,
+`crossValidate` and a fitted step's `rowWarnings` pass on.
+
+What these three steps have in common about columns:
+
+- A column read as the groups or the classes counts as one too, and its unit may
+  be left out: `{ group: "Temperature (°C)" }` gives the same temperatures as a
+  column that is just read. Numbers written as text (`20.0`, `2e1`, and `20,0`
+  in a file with decimal commas, or in a stack of such files) are numbers for a
+  temperature and for a helper. An entry whose mark may stand between thousands
+  is refused, not guessed: `1.013` in a file with decimal commas, which reading
+  leaves as text, and `2,000` in one with points. `20.5` can be read in one way
+  only, and is read. A dataset knows the decimal marks of its own file and of
+  datasets given to `join(other)`, not those of columns that a script hands on
+  (`withSamples(other.samples)`, `join({ ids, columns })`): text in these is read
+  with the marks of the dataset that takes them, so make numbers of it first.
+- **What a classifier is to predict is no such column.** New rows do not have
+  their class, and in a cross-validation it would give the answer away. So a
+  step before a classifier that reads the column of the classes in every row is
+  refused in the fit (`INVALID_STEP`), also where that column is in the table or
+  is the groups as well, and whether or not it is named with what its header adds
+  in brackets (`Grade` for `Grade (A-C)`). Another column, `Grade (old)` beside
+  the classes `Grade`, is read, also of new rows that have no `Grade`. PATworks
+  does not look at this. Before a regression, in `fitSteps`, and for what is learned in the fit alone (`groupField` in mode `"centroid"`, the
+  `sampleIDField` of a design) the column is read as any other.
+- Where the calibration set is itself the design of
+  `loadingSpaceStandardizationStep()`, a cross-validation warns of samples
+  (`sampleIDField`) with rows in more than one fold.
+
+Compared with PATworks: its metadata fields `XExternal`,
+`ExternalTemperature` and `ExternalSampleIDs` are options here, so a recipe
+holds the designed set; the labels of a design that is the calibration itself
+are in a column (`sampleIDField`), where PATworks takes the ids of a
+SpectralData. Variables chosen before the step are chosen in the designed set
+as well, where it has the data's axis; other steps before it do not reach that
+set, as in PATworks: put it first. The page does not open a recipe with this
+step and says why: it gives a recipe's steps the spectra and the batches only.
+An exported program cannot contain it.
+
+`adaptation.MetadataFunctionTransformer` is **`metadataFunctionStep`**, which
+learns nothing: `func` is called once in every fit and once for every set of
+new rows, with a dataset of the spectra alone and an object that holds, for each
+name in `metadataFields`, the entries of that column for those rows. It returns
+one spectrum per row, made from that row. What it gives is checked: as many rows,
+finite values (else the samples are named), and as many values as came in, unless
+`preserveFeatures: false` says that they are computed features. A column that the
+data lack is refused for a helper; your own function does without it, as in
+PATworks, and where it then fails, the message says which column was missing.
+Your function gets the numbers of a column of numbers, text of any other, and of
+a column of times the milliseconds since 1970, the time as it is written taken as
+UTC. A column that was read as the groups or classes, and never stood in the
+table, comes as text, `"20"`: take `Number()` of it. A parameter with a default
+value, `(x, values = {}) => ...`, does not count as one that takes columns.
+
+Compared with PATworks: its metadata can be any value, a reference spectrum say;
+here each is a column with one value per row, and what is one for all rows belongs
+in the function. `preserveFeatures` is not in PATworks, which takes any width from
+the function. `validate` is taken and has no effect, since a pipeline checks its
+spectra. A recipe holds a helper and refuses a function of yours, which text cannot
+hold; for the page and the exported program see above.
+
+`preprocessing.GroupCenter` takes its groups from a column with **`groupField`**
+(PATworks' `MetadataField`) of `groupCenterStep`, and gives then what
+`withGroups()` of that column and the step without it give: bit for bit in the
+fitted step and the predictions of a fitted model; a cross-validation goes
+another way through the engine and can differ in the last digit (2·10⁻¹⁵ at
+most in our trials). The dataset's groups stay free for the folds. What it
+learned (`groupNames`, `groupCounts`, `groupMeans`, `centroid`, `scale`) is in
+`fitted.stepDetails`. Labels are compared as they are written, so numbers in one
+file and text in another are no error by themselves, as PATworks' GroupLabelType
+is. A route that runs its steps inside the engine (`screenPLS`, a branch of
+`featureUnion`, ...) refuses the option, and names `withGroups()` where it takes
+the step without it; so do the page and the exported program in their words.
+
+`propagateSpectralUncertainty` gives every simulated copy of a spectrum the group,
+the class and the columns of that spectrum, so these steps work in it.
+
+PATworks' own tests of the steps are held on their spectra at their tolerances
+(LSS: predictions of new rows to 10⁻⁶, found 2·10⁻¹⁶; the function in a
+search to 10⁻¹⁰, found 4·10⁻¹⁵; group centres exactly), and disturbed
+spectra agree with an independent calculation in NumPy, fold by fold, to
+4·10⁻¹⁵. Not compared
+with MATLAB. `node tools/check_columns.mjs`.
+
 <!-- ---- svm -->
 <!-- ---- projection -->
 ### Rotated, sparse and kernel PCA
@@ -7033,12 +7202,13 @@ const more = data.withSamples([{ name: "Site", values: ["north", "south", "north
 - **Rows that belong together** and lie on both sides of a split are said in
   `warnings`: rows of one group, of one `SampleID` (repeat scans), and of one
   entry of a column that the pipeline itself names (`groupField` of the
-  selectors, `groups` of `predictionEnsemble`). `crossValidate`, the searches,
-  `splitConformal` and `bootstrapPLS` say so (`fitCalibration` of two datasets
-  counts `10.0` in one and `10` in the other as one group, and names both);
-  `nestedValidate` refuses a
-  column that the chosen model names (`NESTED_GROUP_LEAKAGE`), as it refuses
-  split groups.
+  selectors, `groups` of `predictionEnsemble`, `sampleIDField` of
+  `loadingSpaceStandardizationStep` where the calibration set is its design).
+  `crossValidate`, the searches, `splitConformal` and `bootstrapPLS` say so
+  (`fitCalibration` of two datasets counts `10.0` in one and `10` in the other
+  as one group, and names both); `nestedValidate` refuses a column by which the
+  chosen model draws whole groups (`NESTED_GROUP_LEAKAGE`), as it refuses split
+  groups, and says the others.
 - **`makeSplits(data, { method: "time", orderBy: "Time" })`** (`"group-time"`
   too) puts the rows in the order of a column first; without it they count as
   they stand in the file. The splits are still positions in `data`. Equal
@@ -9961,11 +10131,11 @@ node tools/check_glucose.mjs
 | `spectral_precision` | `validation.assessSpectralPrecision` | Pair-contrast design (subset grouping, Moebius inversion), signed and nonnegative components, scopes, averaging check, contrasts, planning and recommendation, ByMaterial, the bootstrap. JS: `pw.assessSpectralPrecision`, `pw.writeSpectralPrecisionReport`. |
 | `uncertainty_propagation` | `validation.propagateSpectralUncertainty` | The perturbations, their draws and the summary. JS: `pw.propagateSpectralUncertainty`. |
 | `transfer_projection` | `adaptation.TransferOrthogonalProjection`, `DynamicOrthogonalProjection`, `CanonicalCorrelationTransfer`, `+internal/differenceBasis.m` | TOP (means or differences basis), DOP (kernel scale or Silverman's rule), CCA (`NumComponents`, `NumCanonical`, rank-deficiency warning). JS: `pw.transferOrthogonalProjection()` and the like, transfer methods. |
-| `lss` | `adaptation.LoadingSpaceStandardization`, `+internal/lssFit.m`, `lssLoadings.m`, `lssApply.m` | Levels with `LevelTolerance`, replicates averaged, every option but `TemperatureField`, PATworks' design checks and identifiers. JS: `pw.loadingSpaceStandardization()`. |
+| `lss` | `adaptation.LoadingSpaceStandardization`, `+internal/lssFit.m`, `lssLoadings.m`, `lssApply.m` | Levels with `LevelTolerance`, replicates averaged, every option but `TemperatureField`, which is one of the pipeline step, PATworks' design checks and identifiers. JS: `pw.loadingSpaceStandardizationStep()`, `pw.loadingSpaceStandardization()`. |
 | `registration` | `adaptation.SpectralRegistration`, `PiecewiseSpectralRegistration` | MATLAB's `fminbnd`, `interp1` linear and `islocalmax` (prominence, flat regions) ported; reversed and irregular axes. JS: `pw.spectralRegistration()`, `pw.piecewiseSpectralRegistration()`. |
 | `variogram` | `monitoring.variogram` | Every option and output, one series per column. JS: `pw.variogram()`. |
 | `kernel_two_sample` | `monitoring.kernelTwoSampleTest` | MMD², bandwidth rules, specimen means, memory limit, permutation p-value (own subset draws). JS: `pw.kernelTwoSampleTest()`. |
-| `net_analyte` | `detection.fitNetAnalyteSignal`, `applyNetAnalyteSignal` | Background rank, evaluation blanks and their status, net spectra. JS: `pw.fitNetAnalyteSignal()`, `pw.applyNetAnalyteSignal()`. `MetadataFunctionTransformer` and `checkMetadataFunction` are JavaScript (`pw.metadataFunction`, `pw.checkMetadataFunction`). |
+| `net_analyte` | `detection.fitNetAnalyteSignal`, `applyNetAnalyteSignal` | Background rank, evaluation blanks and their status, net spectra. JS: `pw.fitNetAnalyteSignal()`, `pw.applyNetAnalyteSignal()`. `MetadataFunctionTransformer` and `checkMetadataFunction` are JavaScript (`pw.metadataFunctionStep`, `pw.metadataFunction`, `pw.checkMetadataFunction`). |
 | `reference_run` | `monitoring.replayReferenceRun`, `+internal/referenceScores.m` | Differential absorbance, the CLS least-squares projector, centred gradient (no LOESS), assay matching and eligibility, calibration versions, trailing end-point weights. JS: `pw.replayReferenceRun()` (tables and IDs in JavaScript). |
 | `augment` | `augmentation.AddNoise`, `BaselineShift`, `SpectrumScale`, `ScatterShift`, `IndexShift`, `FractionalShift`, `GaussianBroadening`, `internal.RandomState` | Every option, padding mode and error identifier; MATLAB's `mt19937ar` stream (uniform draws bit for bit; normals by the polar method, see Differences). JS: `pw.augmentation`. |
 | `robust` | `decomposition.RobustPCA`, `regression.RobustPLS`, `sampleDiagnostics` and `latentDiagnostics` of both | ROBPCA with FAST-MCD, RSIMPLS, distances, limits, exact spans, the robust outlier maps, on `mt19937ar`. In the module of the later families. JS: `pw.robustPca()`, `pw.robustPls()`. |
@@ -10910,7 +11080,8 @@ identifiers. Indices and fold numbers are 0-based.
     `pw.fittedImputerStep()` (or `pw.step("GroupCenter", ...)`);
     `pw.groupCenter()` and `pw.fittedImputer()` stay fitted objects of their
     own and are refused in a pipeline as before. The groups are the
-    dataset's (`dataset.groups`, PATworks' `SampleMetadata.GroupLabels`),
+    dataset's (`dataset.groups`, PATworks' `SampleMetadata.GroupLabels`), or
+    with `groupField` (PATworks' `MetadataField`) a column about the samples,
     sliced per fold; the engine codes them by first appearance, and the
     fitted pipeline's `prepSteps` lists them sorted as MATLAB's `unique`.
     Both steps go before every model (since wave 10), refitted per fold.
@@ -10952,9 +11123,7 @@ identifiers. Indices and fold numbers are 0-based.
     ported. A selection that keeps no variable is an
     error (`NoFeaturesSelected`), as for the other chain selectors (PATworks
     warns).
-  - Not done: FeatureUnits / BandUnits (datasets carry no intensity units), and
-    LoadingSpaceStandardization / MetadataFunctionTransformer as pipeline
-    steps (a Dataset carries no per-row metadata such as temperatures).
+  - Not done: FeatureUnits / BandUnits (datasets carry no intensity units).
 <!-- ---- wave 7: scalers, row normalisers, fixed baselines -->
 - **Scalers, PQN, normalisation reports, GroupCenter, FittedImputer**:
   - Indices are 0-based: PQN's, SubsetSNV's and CenteredVectorNormalizer's
@@ -10968,8 +11137,8 @@ identifiers. Indices and fold numbers are 0-based.
     FittedImputer's is: `pw.preprocess` with one of the twelve always returns
     a promise, also once that module is loaded (with other steps: a dataset).
   - Not ported: the fitted properties of the scalers as JS values (they are
-    in the Rust `Fit`), GroupCenter's `MetadataField` (groups are passed as
-    `dataset.groups` or `{ groups }`). The inverse
+    in the Rust `Fit`), and `MetadataField` for `pw.groupCenter()` (its groups are
+    `dataset.groups` or `{ groups: "Batch" }`; the step has `groupField`). The inverse
     transforms and factor methods are methods of `pw.fitSteps([step])`, and
     GroupCenter and FittedImputer are pipeline steps too (see the wave-8
     completions above).

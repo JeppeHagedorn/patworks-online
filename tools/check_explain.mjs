@@ -728,7 +728,8 @@ await called("accumulatedLocalEffects()", (d) => pw.accumulatedLocalEffects(fitt
 
 /** The data of check_contract.mjs: 36 rows of 40 variables, 6 groups, 2 classes. */
 const small = json("tools/fixtures/contract_data.json");
-const study = new pw.Dataset({ ...datasetOf(small.X, small.y), axis: Float64Array.from(small.axis), groups: small.y.map((_, i) => `g${Math.floor(i / 6)}`), groupName: "GroupLabels", classes: small.y.map((_, i) => (i % 2 ? "b" : "a")), className: "class" });
+const study = new pw.Dataset({ ...datasetOf(small.X, small.y), axis: Float64Array.from(small.axis), groups: small.y.map((_, i) => `g${Math.floor(i / 6)}`), groupName: "GroupLabels", classes: small.y.map((_, i) => (i % 2 ? "b" : "a")), className: "class",
+  samples: [{ name: "SampleID", values: small.y.map((_, i) => `S${Math.floor(i / 3)}`) }, { name: "Temperature", values: small.y.map((_, i) => 20 + 10 * (i % 3)) }, { name: "factor", values: small.y.map((_, i) => 1 + (i % 4) / 10) }] });
 const quarters = [0, 1, 2, 3].map((k) => listed([10 * k, 10 * (k + 1)]));
 
 /** All five functions on a fitted model: of each true when it gives what it must, else how it is refused or what is wrong. */
@@ -831,7 +832,7 @@ console.log("\nEvery step of the contract before pls(), through all five functio
     ModifiedSincFilter: [{ window: 9 }, { window: 9, dimension: 1 }],
     IntensityConverter: [{ inputUnit: "transmittance", outputUnit: "absorbance" }], RangeSelector: [between(1050, 1300)], IndexSelector: [{ features: [2, 5, 7, 8, 11, 25] }], BandNormalizer: [between(1050, 1150)], PeakNormalizer: [{ point: 1120 }],
     GaussianSmoother: [{ sigma: 15 }], LOWESSSmoother: [{ span: 0.3 }], PSplineSmoother: [{ numKnots: 12 }], BEADS: [{ cutoff: 0.05, maxIterations: 5 }], BackgroundFit: [{ background: small.pure[0] }], VSN: [{ numCouples: 20, numIterations: 30 }],
-    SpectralBandFeatures: [{ bands: [[1050, 1150], [1200, 1300]] }], EISC: [{}, { constituentSpectra: small.pure }], EPO: [{ xExternal: small.external }], GLSW: [{ xExternal: small.external }, { mode: "grouped" }], GroupCenter: [{ mode: "within" }, { mode: "centroid" }],
+    SpectralBandFeatures: [{ bands: [[1050, 1150], [1200, 1300]] }], EISC: [{}, { constituentSpectra: small.pure }], EPO: [{ xExternal: small.external }], GLSW: [{ xExternal: small.external }, { mode: "grouped" }], GroupCenter: [{ mode: "within" }, { mode: "centroid" }, { mode: "within", groupField: "SampleID" }, { mode: "centroid", groupField: "SampleID" }], MetadataFunctionTransformer: [{ func: "scaleByFactor", metadataFields: ["factor"] }, { func: (x) => x }],
     IntervalPLSSelector: [{ width: 10, components: 2 }], CARSSelector: [{ numIterations: 8, numComponents: 2 }], MCUVESelector: [{ numResamples: 20, numComponents: 2 }], SPASelector: [{ numVariables: 6 }], CovSelSelector: [{ topK: 6 }], PCA: [{ numComponents: 4 }],
     ColumnTransformer: [{ branches: pw.columnTransformer([["low", pw.snv(), between(1050, 1150)], ["high", pw.meanCenter(), between(1200, 1300)]]).branches }],
     FeatureUnion: [{ branches: pw.featureUnion([["spectra", pw.snv()], ["scores", pw.pca({ numComponents: 3 })]]).branches }, { branches: pw.featureUnion([["all", "passthrough"], ["batches", pw.groupCenterStep()]]).branches }],
@@ -844,9 +845,9 @@ console.log("\nEvery step of the contract before pls(), through all five functio
   for (const op of Object.keys(STEPS)) {
     for (const options of OPTIONS[op] ?? [{}]) {
       const step = { version: 1, ...options, op };
-      const { mixesRows, rows } = declared(step);
-      const said = Object.entries(options).filter(([key, value]) => (key === "dimension" || key === "mode") && value !== undefined).map(([key, value]) => `${key}: ${value}`);
-      const refused = mixesRows ? functions : rows.some(({ at }) => at !== "fit") ? ["permutationShapley"] : [];
+      const { mixesRows, rows, columns, columnsAt } = declared(step);
+      const said = Object.entries(options).filter(([key, value]) => ["dimension", "mode", "groupField", "metadataFields"].includes(key) && value !== undefined).map(([key, value]) => `${key}: ${value}`);
+      const refused = mixesRows ? functions : rows.some(({ at }) => at !== "fit") || (columns.length && columnsAt !== "fit") ? ["permutationShapley"] : [];
       count++;
       const fitted = await fittedOn(op, pw.pipeline(step, pw.pls({ components: 2 })));
       if (!fitted) continue;

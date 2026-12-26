@@ -11,7 +11,7 @@
 // first call of one of them. No DOM.
 
 /** The functions, made with what they take from patworks.js, which is the caller. */
-export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes, adaptationOptions, adaptationWhole, alignedResponses, applySteps, buildPlan, callback, chainPayload, chainPredictions, checkFlat, checkInput, checkReferences, checkSplitGroups, checkStageNames, classMetric, computedFeatures, core, countedResponses, countList, cvScores, Dataset, declared, describeScreeningStep, describeWorkflow, emWarnings, engineCall, engineFailure, engineSteps, FittedClassifier, FittedPipeline, flag, foldIdCodes, foldSplits, formatG, frozenCopy, groupCodes, groupsAcrossFolds, heldOut, inPlace, isPipelineTemplate, isPlainObject, isRefitFitted, labelCodes, labelJSON, labelsOf, labelsTogether, leakWarnings, makeSplits, MAX_PERMUTATIONS, METRIC_NAMES, metricDefinition, missingPredictors, MODELS, namedLabels, namingSplitSeed, nanOf, oneOf, onePredicted, oneResponseModel, oneWeightsOption, onlyOptions, outOfFold, partOfY, PatworksError, pipeline, plainCopy, planOf, pls, plsda, positive, positiveFinite, Predictions, probability, refitFailure, report, requireBoolean, requireClasses, requireEngine, requireFinite, requireWhole, resolvePlan, resolveSplit, resolveSteps, responseMatrix, rowsTogether, rowWeights, sameAxis, scoreResponse, SCREEN_RESERVED, searching, searchInput, searchScoring, selectionEngineError, selectionError, selectorGroupCodes, severalPart, shown, spectraOf, SPLIT_KEYS, splitCodes, splitDesign, splitRecord, stable, StepChain, uncertaintyError, uncertaintyFailure, unpackResult, viaCopies, viaExtras, wholeNumber, withExtrasModel, workflowError, workflowFolds, workflowOptions, xengine }) {
+export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes, adaptationOptions, adaptationWhole, alignedResponses, applySteps, buildPlan, callback, chainPayload, chainPredictions, checkFlat, checkInput, checkReferences, checkSplitGroups, checkStageNames, classMetric, computedFeatures, core, countedResponses, countList, cvScores, Dataset, declared, describeScreeningStep, describeWorkflow, emLog, emWarnings, engineCall, engineFailure, engineSteps, FittedClassifier, FittedPipeline, flag, foldIdCodes, foldSplits, formatG, frozenCopy, groupCodes, groupsAcrossFolds, heldOut, inPlace, isPipelineTemplate, isPlainObject, isRefitFitted, labelCodes, labelJSON, labelsOf, labelsTogether, leakWarnings, makeSplits, MAX_PERMUTATIONS, METRIC_NAMES, metricDefinition, missingPredictors, MODELS, namedLabels, namingSplitSeed, nanOf, oneOf, onePredicted, oneResponseModel, oneWeightsOption, onlyOptions, outOfFold, partOfY, PatworksError, pipeline, plainCopy, planOf, pls, plsda, positive, positiveFinite, Predictions, probability, refitFailure, report, requireBoolean, requireClasses, requireEngine, requireFinite, requireWhole, resolvePlan, resolveSplit, resolveSteps, responseMatrix, rowsTogether, rowWeights, sameAxis, scoreResponse, SCREEN_RESERVED, searching, searchInput, searchScoring, selectionEngineError, selectionError, selectorGroupCodes, severalPart, shown, spectraOf, SPLIT_KEYS, splitCodes, splitDesign, splitRecord, stable, StepChain, uncertaintyError, uncertaintyFailure, unpackResult, viaCopies, viaExtras, wholeNumber, withExtrasModel, workflowError, workflowFolds, workflowOptions, xengine }) {
   /** The ids to give back for `labels` that labelsTogether() may have written otherwise: a list keeps its own. */
   const idsGiven = (given, labels) => (typeof given === "string" ? labels : [...new Set(given)]);
 
@@ -1621,6 +1621,8 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
       }
       checkDrawn(dataset, result.bestEstimator, plan.foldIds);
       checkDrawn(train, result.bestEstimator, innerPlan.foldIds);
+      // (And one it only names, a designed set's samples: known now too.)
+      for (const text of leakWarnings(dataset, plan, result.bestEstimator.template ?? result.bestEstimator)) if (!warnings.includes(text)) warnings.push(text);
       if (k === 0) for (const text of innerPlan.warnings) warnings.push(`Inner folds: ${text}`);
       const predicted = predictedBy(await result.bestEstimator.predict(test));
       warnings.push(...emWarnings(result.bestEstimator, `outer fold ${k + 1} of ${plan.numFolds}`));
@@ -2001,15 +2003,18 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
     const plan = workflowFolds(dataset, cv, workflow);
     const weights = rowWeights(cv.weights, dataset.rows);
     const apart = how.several ? await severalPart.get() : null;
+    const warnings = [...plan.warnings, ...(apart?.mixedUnits(dataset, cv, "The statistic is the mean RMSE", "the p-value", `data.response(${JSON.stringify(dataset.responseNames[0])}) tests one alone`, 'cv: { scoring: "r2" }') ?? [])];
+    let first = true; // (the references as they are: no shuffle changes how the gaps are filled)
     const evaluate = async (y) => {
       const shuffled = new Dataset({ ...dataset, ...inPlace(dataset, y) });
-      const { score } = apart
-        ? await apart.searchScores(workflow, shuffled, scoring, (await apart.sharedFits([workflow], shuffled, plan)(workflow)).predictions, plan.foldIds, weights)
-        : await cvScores(scoring, y, await outOfFold(workflow, shuffled, plan.foldIds, refitFailure(dataset, plan)), plan.foldIds, weights);
+      const own = emLog(plan.numFolds);
+      const { predictions, em } = apart ? await apart.sharedFits([workflow], shuffled, plan)(workflow) : { predictions: await outOfFold(workflow, shuffled, plan.foldIds, refitFailure(dataset, plan), own), em: own };
+      if (first) warnings.push(...em.warnings);
+      first = false;
+      const { score } = await (apart ? apart.searchScores(workflow, shuffled, scoring, predictions, plan.foldIds, weights) : cvScores(scoring, y, predictions, plan.foldIds, weights));
       return [score, scoring.metric ?? ""];
     };
-    const warnings = apart?.mixedUnits(dataset, cv, "The statistic is the mean RMSE", "the p-value", `data.response(${JSON.stringify(dataset.responseNames[0])}) tests one alone`, 'cv: { scoring: "r2" }') ?? [];
-    return { evaluate, warnings: [...plan.warnings, ...warnings] };
+    return { evaluate, warnings };
   }
 
   // ---- randomizationTest

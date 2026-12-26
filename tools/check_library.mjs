@@ -205,6 +205,7 @@ const NOT_SHOWN = {
   "propagateSpectralUncertainty.maxBatchRows": "how many spectra are predicted at a time, not what comes out",
   "writePairedModelReport.includePlots": "no figure is drawn, as the entry says",
   "writeSpectralPrecisionReport.includePlots": "no figure is drawn, as the entry says",
+  "MetadataFunctionTransformer.validate": "it has no effect in a pipeline, as the entry says",
   "exportModel.allowNonconvergedEM": "needs a model whose gaps were filled and did not converge (tools/check_missing.mjs)",
   "randomSearch.allowNonconvergedEM": "the same",
   "screenPLS.maxPipelines": "shown for screeningPlan; so many models take hours",
@@ -230,6 +231,7 @@ const SHOWN_BY = {
     ),
   ),
   // The example prints what every start comes to.
+  "MetadataFunctionTransformer.preserveFeatures": "const fitted = await pw.fitSteps([pw.metadataFunctionStep({ func: (spectra) => spectra })], cal); print(fitted.features ? `${fitted.features.length} computed features` : `the channels of ${fitted.axis[0]} to ${fitted.axis.at(-1)}`);",
   "PARAFAC.seed": "const fitted = await pw.parafac({ numComponents: 2, maxIterations: 3 }).fit({ data: Float64Array.from({ length: 120 }, (_, i) => Math.sin(i * i)), shape: [5, 6, 4] }); print(JSON.stringify(fitted.factors));",
   "estimateDetectorNoise.method": "await pw.estimateDetectorNoise(cal);",
   // The model of the example loses no channel in a shift, and gets no noise.
@@ -457,7 +459,8 @@ const onlyRounding = (row) => row.errorSD < 1e-9 * row.meanAbsError;
  *     or leaves whole batches out; one of other rows (inside another, as
  *     nestedValidate asks for) must not split batches that are kept whole;
  *   - with batches kept whole, a function that has a `groups` or `groupField`
- *     of its own, because it draws or shuffles samples, is given the batches.
+ *     of its own, because it draws or shuffles samples, is given the batches
+ *     (groupCenterStep() draws none: without groupField it reads the batches).
  *     Without them only where the engine refuses them for this study, or
  *     where so few batches are shuffled that no low p can come out; then the
  *     example must print that it took samples "one by one". A permutation
@@ -516,7 +519,7 @@ async function callFaults(entry, given, done) {
       }
       if (name !== "permutationTest") continue;
     }
-    if (!(name === "permutationTest" ? inBatches : whole) || name.startsWith("datasets.")) continue;
+    if (!(name === "permutationTest" ? inBatches : whole) || name.startsWith("datasets.") || name === "groupCenterStep") continue;
     const key = (await optionsOf(entry, given, name)).find((option) => option === "groups" || option === "groupField");
     if (!key) continue;
     const value = options[key];
