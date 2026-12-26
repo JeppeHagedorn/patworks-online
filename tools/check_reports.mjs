@@ -185,6 +185,9 @@ console.log("\nLong tables, and what is refused\n");
   const long = { ...full, observations: Array.from({ length: n }, (_, i) => ({ ...full.observations[i % 57], scanId: `scan number ${i}`, note: "a long remark about this scan" })) };
   const written = await pw.writeMethodPerformanceReport(long, {});
   check("a file above 2 MB is not in the page, which says so; it is beside it whole", linked(written.html, "observations.csv") === null && /observations\.csv: too long for this page \(\d\.\d million characters\)/.test(written.html) && written.html.length < 2e5 && csvRows(written.files["observations.csv"]).rows.length === n, String(written.html.length));
+  const entry = JSON.parse(readFileSync(new URL("web/library-data.json", root), "utf8")).e.writeMethodPerformanceReport;
+  const readme = readFileSync(new URL("README.md", root), "utf8").split("### Reports as one file")[1].split("\n<!-- ")[0].replace(/\s+/g, " ");
+  check("the Library says that too, and what was not tried with the links, as the README does", /a table above 2 MB is not in the page/.test(entry.x) && /links save a table on an iPad was not tried/.test(entry.x) && !/anywhere/.test(entry.w) && /one above 2 MB is only in `files`/.test(readme) && /whether a link to a table saves it there .* was not tried/.test(readme), entry.x);
   for (const [what, run, words] of [
     ["the result without await", () => pw.writeMethodPerformanceReport(pw.assessMethodPerformance(study, options), {}), /INVALID_INPUT: .*write await in front of assessMethodPerformance\(\)/],
     ["another result", () => pw.writeMethodPerformanceReport({ conclusion: "good" }, {}), /INVALID_INPUT: .*it has no observations/],

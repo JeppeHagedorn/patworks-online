@@ -511,7 +511,7 @@ print(`predictions scatter by ${total.toFixed(4)}: noise ${noiseRMSD.toFixed(4)}
 - Title: Performance of a finished method
 - Stage: validate
 - Purpose: Judges accuracy, precision, straight line and detection limits of an analytical method from a study with repeats, each against the limit you set.
-- Use it when: A method is finished and you must show what its results are worth over their range, as ICH Q2 asks. Give one row per scan with Result and Reference, by Lab, Day and Preparation, and all scans that make one result the same ReportID. A label means one thing in the whole study: "Day 1" of two laboratories is two days, so call them A1 and B1. "insufficient evidence" is no failure: the interval is wider than the limits, and more laboratories, days or preparations would narrow it.
+- Use it when: A method is finished and you must show what its results are worth over their range, as ICH Q2 asks. Give one row per scan with Result and Reference, by Lab, Day and Preparation, and all scans that make one result the same ReportID. A label means one thing throughout: "Day 1" of two laboratories is two days, so call them A1 and B1. "insufficient evidence" is no failure: an interval crosses a limit, and more laboratories, days or preparations narrow it, or there is none, as without independentUnit.
 - Not when: The results come from samples that made the model, or that chose it: take new ones. No limit is proposed; one that is set after the numbers were seen proves nothing. Say in independentUnit what repeats independently: with "ReportID" while laboratories differ, the interval of the bias is several times too narrow. The verdict holds at the levels that were tested, and a slope of 1 can hide a curve: look at the bias of each level.
 - Also called: ich q2, q2(r2), method validation, analytical procedure, accuracy, precision, linearity, range, repeatability, intermediate precision, reproducibility, recovery, gage r&r, gauge r&r, round robin, ring trial, laboratories, system suitability, acceptance criteria, deming regression, anova
 - Needs: repeats
@@ -523,12 +523,12 @@ print(`predictions scatter by ${total.toFixed(4)}: noise ${noiseRMSD.toFixed(4)}
 | units | The unit of Result and Reference, for the tables | | your unit |
 | signalUnits | The unit of the column Signal | | leave out, or "AU" |
 | columnMap | Which of your columns is which, such as { Result: "PAT", Reference: "HPLC" } | | the names of your file |
-| independentUnit | The column that says which results are independent: the highest thing that repeats. Without it no interval of the bias is given | | "Lab" with three or more, else "Day" |
+| independentUnit | The column that says which results are independent: the highest thing that repeats. Without it no interval of the bias is given; it takes 2 of them, those of slope and intercept take 3 | | "Lab" when there is more than one, else "Day" |
 | scope | The precision that is judged, of a result under the same conditions ("repeatability"), on another day ("intermediate") or in another laboratory ("reproducibility"); "scan" leaves the preparation out | | "intermediate" |
 | scansPerResult | How many scans of one preparation make one result in routine use | scans | as in your procedure |
 | biasLimit | How far the mean of a level may lie from the reference; its interval must be inside | result | what the use of the result allows |
-| errorLimit | How far a single new report may be off; needs independent reports | result | leave out |
-| projectedErrorLimit | The same from the bias and the SD at the scope; both are taken as known, so few repeats make it look too good | result | what the use of the result allows |
+| errorLimit | How far a single new report may be off; needs independent reports. An interval that only reaches past it is already "outside criterion" | result | leave out |
+| projectedErrorLimit | The same from the bias and the SD at the scope, judged alike; both are taken as known, so few repeats make it look too good | result | what the use of the result allows |
 | precisionLimit | The largest SD at the scope; the upper end of its interval must be below | result | a third of the error that is allowed |
 | linearityLimit | How far the mean of a level may lie from the straight line | result | half of biasLimit |
 | slopeLimits | Lowest and highest slope | | leave out |

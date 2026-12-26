@@ -5,7 +5,7 @@
 // arithmetic. Port of PATworks' +validation/assessMethodPerformance.m and
 // prepareStudy.m. No DOM.
 
-import { isMissing, markOfColumns, numberParser, textColumns } from "./csv.js";
+import { detectDelimiter, isMissing, markOfColumns, numberParser, textColumns } from "./csv.js";
 
 const NUMBERS = ["Result", "Reference", "Signal"];
 const FACTORS = ["Preparation", "Day", "Analyst", "Instrument", "Lab"];
@@ -13,6 +13,10 @@ const ROLES = ["validation", "low-level", "blank", "system-check"];
 const SCOPES = ["scan", "repeatability", "intermediate", "reproducibility"];
 /** The columns that a study may have; every other one is only kept. */
 const COLUMNS = [...NUMBERS, "Role", "Condition", "ReportID", "ScanID", "Level", "Lab", "Day", "Analyst", "Instrument", "Preparation"];
+/** Columns that say what was measured, not which results are independent of each other. */
+const NO_UNIT = ["Result", "Reference", "Signal", "Role", "Level", "Condition"];
+/** A heading as it is said aloud: "report_id" and "Report ID" are nearly ReportID. */
+const spoken = (name) => name.toLowerCase().replace(/[\s_-]+/g, "");
 /** What a column is called in the results. */
 const field = (name) => name[0].toLowerCase() + name.slice(1).replace(/ID$/, "Id");
 const FIELDS = new Map([...COLUMNS, "IndependentID"].map((name) => [name, field(name)]));
@@ -73,7 +77,7 @@ export function functions({ Dataset, PatworksError, engine, onlyOptions, shown, 
 
   // -------------------------------------------------------------------- study
 
-  /** A study as Map(column => one entry per row): from an object of columns, a list of rows, or the text of a CSV file (then every entry is text, null where there is none, and `absent` has the word, "NA" or the like, that a column writes for none). */
+  /** A study as Map(column => one entry per row): from an object of columns, a list of rows, or the text of a CSV file (then every entry is text, null where there is none; `absent` has the word, "NA" or the like, that a column writes for none, and `commas` says whether commas separate the columns). */
   function columnsOf(study) {
     const wanted = "Give the study as columns ({ Result: [...], Reference: [...] }), as a list of rows, or as the text of a CSV file";
     const refuse = (why) => fail("Input", `${wanted}${why}.`);
@@ -86,7 +90,7 @@ export function functions({ Dataset, PatworksError, engine, onlyOptions, shown, 
           columns.set(name, values);
           absent.set(values, cells.find((cell) => isMissing(cell) && cell.trim()));
         }
-        return { columns, text: true, absent };
+        return { columns, text: true, absent, commas: detectDelimiter(study) === "," };
       } catch (error) {
         if (!error.code) throw error;
         throw new PatworksError(error.code, error.message, { ...error.details, id: "patworks:validation:Input" });
@@ -133,13 +137,14 @@ export function functions({ Dataset, PatworksError, engine, onlyOptions, shown, 
     return out;
   }
 
-  /** A column of numbers; NaN where there is none. */
-  function numbersOf(values, name, parse) {
+  /** A column of numbers; NaN where there is none. `commas`: they separate the columns of the file. */
+  function numbersOf(values, name, parse, commas) {
     return values.map((value, i) => {
       if (value === null || value === undefined) return NaN;
       const number = parse && typeof value === "string" ? parse(value) : value;
       if (typeof number !== "number" || Math.abs(number) === Infinity) {
-        const mark = parse && typeof number !== "number" && /\d[.,]\d/.test(value) ? " (some cells have a decimal point and some a decimal comma, or thousands are marked: write all alike)" : "";
+        const why = commas ? "commas separate the columns of this file, so its decimal mark is the point; write thousands without a mark: 1200, not 1,200" : "some cells have a decimal point and some a decimal comma, or thousands are marked: write all alike";
+        const mark = parse && typeof number !== "number" && /\d[.,]\d/.test(value) ? ` (${why})` : "";
         throw fail("Numeric", `${name} must hold one finite number in every row, or NaN where it is missing; row ${i + 1} has ${shown(value)}${mark}.`, { row: i + 1 });
       }
       return number;
@@ -189,17 +194,20 @@ export function functions({ Dataset, PatworksError, engine, onlyOptions, shown, 
 
   /** The study as `data` (Map of columns, one entry per row) and its `reports` (one row each, in the order of their first scan), as PATworks' prepareStudy. */
   function prepareStudy(study, o) {
-    const { columns: given, text, absent = new Map() } = columnsOf(study);
+    const { columns: given, text, absent = new Map(), commas } = columnsOf(study);
     const data = renamed(given, o.columnMap);
     const n = data.values().next().value?.length ?? 0;
+    const supplied = new Set(data.keys());
+    const nearly = (wanted) => [...supplied].find((name) => !COLUMNS.includes(name) && spoken(name) === spoken(wanted));
     if (!n || !data.has("Result")) {
-      const near = [...data.keys()].find((name) => name.toLowerCase() === "result");
+      const near = nearly("Result");
       throw fail("Result", `The study needs at least one row and a column Result with the results of the method. ${n ? `It has ${listed(data.keys())}; name yours with columnMap: { Result: ${shown(near ?? "...")} }.` : "It has no rows."}`);
     }
-    const supplied = new Set(data.keys());
+    const unread = COLUMNS.filter((name) => !supplied.has(name) && nearly(name)).map((name) => `The column "${nearly(name)}" is not read as ${name}, as names must agree in every letter and capital. If it is meant, give columnMap: { ${name}: ${shown(nearly(name))} }.`);
     const factors = FACTORS.filter((name) => supplied.has(name));
-    const parse = text && numberParser(markOfColumns(NUMBERS.filter((name) => supplied.has(name)).map((name) => ({ cells: data.get(name).map((cell) => cell ?? "") }))));
-    for (const name of NUMBERS) data.set(name, supplied.has(name) ? numbersOf(data.get(name), name, parse) : Array(n).fill(NaN));
+    // (Between commas "1,200" is no decimal: a spreadsheet writes twelve hundred so.)
+    const parse = text && numberParser(commas ? "." : markOfColumns(NUMBERS.filter((name) => supplied.has(name)).map((name) => ({ cells: data.get(name).map((cell) => cell ?? "") }))));
+    for (const name of NUMBERS) data.set(name, supplied.has(name) ? numbersOf(data.get(name), name, parse, commas) : Array(n).fill(NaN));
     if (!supplied.has("ScanID")) data.set("ScanID", Array.from({ length: n }, (_, i) => i + 1));
     if (!supplied.has("ReportID")) data.set("ReportID", data.get("ScanID"));
     if (!supplied.has("Condition")) data.set("Condition", Array(n).fill("all"));
@@ -207,8 +215,10 @@ export function functions({ Dataset, PatworksError, engine, onlyOptions, shown, 
     const absences = factors.flatMap((name) => absent.get(data.get(name)) ? [`${name} has "${absent.get(data.get(name)).trim()}", which counts as none given. If that is a label, write another.`] : []);
     const unit = o.independentUnit;
     if (unit !== "") {
-      if (!data.has(unit)) throw fail("Unit", `independentUnit of ${NAME}: the study has no column "${unit}". It has ${listed(supplied)}.`);
-      if (["Result", "Reference", "Signal", "Role", "Level", "Condition"].includes(unit)) throw fail("Unit", `independentUnit of ${NAME} must name a column that says which results are independent of each other (specimens, preparations, batches or laboratories); ${unit} does not.`);
+      const name = data.has(unit) ? unit : Object.entries(o.columnMap).find(([, own]) => own === unit)?.[0];
+      if (name === undefined) throw fail("Unit", `independentUnit of ${NAME}: the study has no column "${unit}". It has ${listed(supplied)}.`);
+      if (NO_UNIT.includes(name)) throw fail("Unit", `independentUnit of ${NAME} must name a column that says which results are independent of each other (specimens, preparations, batches or laboratories); ${unit} does not.`);
+      if (name !== unit) throw fail("Unit", `independentUnit of ${NAME}: columnMap gives your column "${unit}" the name ${name}; write independentUnit: "${name}".`);
     }
     for (const name of new Set(["ScanID", "ReportID", "Condition", "Role", ...factors, ...(unit === "" ? [] : [unit])])) data.set(name, labelsOf(data.get(name), name, factors.includes(name)));
     const ids = data.get("ScanID");
@@ -221,7 +231,7 @@ export function functions({ Dataset, PatworksError, engine, onlyOptions, shown, 
     if (odd >= 0) throw fail("Role", `Role must be ${ROLES.map((r) => `"${r}"`).join(", ")}; row ${odd + 1} has ${shown(data.get("Role")[odd])}.`, { row: odd + 1 });
     data.set("Level", supplied.has("Level") ? labelsOf(data.get("Level"), "Level") : data.get("Reference").map((v) => (Number.isNaN(v) ? null : numberLabel(v))));
 
-    const warnings = absences.concat(writtenTwice(new Map([...(supplied.has("Level") ? ["Level"] : []), "Condition", "ReportID", ...factors, ...(unit === "" ? [] : [unit])].map((name) => [name, data.get(name)]))));
+    const warnings = unread.concat(absences, writtenTwice(new Map([...(supplied.has("Level") ? ["Level"] : []), "Condition", "ReportID", ...factors, ...(unit === "" ? [] : [unit])].map((name) => [name, data.get(name)]))));
     const factorLabels = Object.fromEntries(factors.map((name) => [name, data.get(name)]));
     const reused = engine().performanceReusedIdentity(JSON.stringify(factorLabels), n);
     if (reused) warnings.unshift(reused);

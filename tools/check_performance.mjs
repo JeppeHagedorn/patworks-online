@@ -15,10 +15,14 @@
 //   tools/make_performance_reference.py): every number a criterion rests on,
 //   and the verdicts for four sets of limits. Limit: 1e-9 of the value, or
 //   1e-12 of the study's largest number where it may be 0.
-// - The rules of the verdicts at their edges, by hand.
+// - The rules of the verdicts at their edges, by hand; the same study in units
+//   a million million times larger, with the same verdicts.
 // - The study as columns, as rows and as a CSV file, decimal commas, names of
 //   one's own, IDs of every kind; and what is refused, with PATworks'
 //   identifier and the row.
+// - The advice of the Library and the README, where it depends on a rule: which
+//   unit to name with two laboratories (by simulated studies), and which
+//   interval may cross its limit.
 
 import { readFileSync } from "node:fs";
 import { familyChecks, loadEngine } from "./family_checks.mjs";
@@ -31,6 +35,9 @@ const { check, within, refusal, finish } = familyChecks(pw);
 const upstream = json("crates/patworks-core/tests/fixtures/performance_patworks.json");
 const reference = json("crates/patworks-core/tests/fixtures/performance_reference.json").assessment;
 const assess = (study, options) => pw.assessMethodPerformance(study, options);
+/** The entry of the Library, as the drawer shows it. */
+const entry = json("web/library-data.json").e.assessMethodPerformance;
+const readme = readFileSync(new URL("README.md", root), "utf8").split("### The performance of a finished method")[1].split("\n### ")[0].replace(/\s+/g, " ");
 const text = (value) => JSON.stringify(value, (_, v) => (Number.isNaN(v) ? "NaN" : v));
 
 /** The study that demoMethodPerformance.m makes, as columns. */
@@ -171,6 +178,14 @@ console.log("\nThe verdicts at their edges\n");
   const line = async (linearityLimit) => (await assess(bent, { linearityLimit })).conclusion;
   check("a departure from the line that is the limit is within it; one above it is outside", maxDeparture > 0 && (await line(maxDeparture)) === "within supplied criteria at tested levels" && (await line(maxDeparture * (1 - 1e-12))) === "outside criterion", String(maxDeparture));
   check("an interval of a single report that crosses its limit is outside, that of a mean undecided", text(await status({ errorLimit: 0.3, biasLimit: 0.3 })) === text(["insufficient evidence", "insufficient evidence", "outside criterion", "outside criterion"]), text(await status({ errorLimit: 0.3, biasLimit: 0.3 })));
+  // (Three scans, 10, 10.2 and 10.4: their SD is 0.2, so 95 % of single ones lie between -0.192 and 0.592.)
+  const single = await assess({ Reference: [10, 10, 10], Result: [10, 10.2, 10.4], Preparation: ["a", "a", "a"] }, { scope: "scan", numSimulations: 0, projectedErrorLimit: 0.5 });
+  check("the projected error is that of a single result too: outside as soon as it reaches past the limit", single.conclusion === "outside criterion" && allNear([single.criteria[0].evidenceLower, single.criteria[0].evidenceUpper], [0.2 - 0.2 * 1.959963984540054, 0.2 + 0.2 * 1.959963984540054], 1e-12), text(single.criteria));
+  const option = (name) => entry.o.find(({ n }) => n === name);
+  check("the README and the Library say which limits an interval may not cross at all", /That of a single result, which `errorLimit` and `projectedErrorLimit` judge, must be inside whole/.test(readme) && !/not all inside its limits and not all outside decides nothing/.test(readme) && /only reaches past it is already "outside criterion"/.test(option("errorLimit").h) && /judged alike/.test(option("projectedErrorLimit").h));
+  const narrow = await assess({ Reference: [10, 10, 10], Result: [10.95, 11, 11.05], ReportID: [1, 2, 3] }, { biasLimit: 1, independentUnit: "ReportID", numSimulations: 0 });
+  const [{ evidenceLower, evidenceUpper, status: undecided }] = narrow.criteria;
+  check('"insufficient evidence" is an interval across a limit, however narrow, or none; so says the Library', undecided === "insufficient evidence" && evidenceUpper - evidenceLower < 0.3 && evidenceLower < 1 && evidenceUpper > 1 && (await assess(study, { biasLimit: 9 })).conclusion === "insufficient evidence" && /an interval crosses a limit, .* or there is none, as without independentUnit/.test(entry.w) && !/wider than the limits/.test(entry.w), text(narrow.criteria));
   check("the slope and the intercept have limits of their own", text(await status({ slopeLimits: [2, 3], interceptLimits: [-100, 100] })) === text(["outside criterion", "within criterion"]));
   const levels = await assess({ Reference: [1, 1, 1, 2, 2, 2], Result: [1, 1.01, 0.99, 5, 5.01, 4.99], ReportID: ["a", "b", "c", "d", "e", "f"] }, { independentUnit: "ReportID", numSimulations: 0, biasLimit: 1, precisionLimit: 1 });
   check("a level is as bad as its worst criterion; those of no level count for all, and they are named", text(at(levels, "testedLevels.status")) === text(["insufficient evidence", "outside criterion"]) && text(at(levels, "testedLevels.limitingCharacteristics")) === text(["Precision", "Bias, Precision"]), text(levels.testedLevels));
@@ -202,6 +217,52 @@ console.log("\nWhat the options reach\n");
   const byLevel = await assess(uneven, { precisionByLevel: true, scope: "scan", numSimulations: 0 });
   // The SD of two values is their distance by the root of 2.
   check("precisionByLevel: the SD of each level from its own scans, and its projected interval with it", allNear(at(byLevel, "precisionByLevel[scope=scan].sd"), [0.2 / Math.SQRT2, 2 / Math.SQRT2], 1e-12) && near(byLevel.levels[1].projectedUpper - byLevel.levels[1].bias, 1.959963984540054 * Math.SQRT2, 1e-12) && near(byLevel.precision[0].sd, Math.sqrt((0.02 + 2) / 2), 1e-12), text(byLevel.precisionByLevel));
+}
+
+console.log("\nThe same study in other units\n");
+{
+  // Twelve results of one level, two of each of 6 preparations, two preparations of each of 3 days; errors in % of the value.
+  const errors = [0.9, 1.1, -0.4, -0.1, 1.8, 2.1, 1.2, 0.8, -2, -1.7, -0.6, -0.9];
+  const inUnit = (k) => assess({ Reference: errors.map(() => k), Result: errors.map((e) => (1 + e / 100) * k), Preparation: errors.map((_, i) => i >> 1), Day: errors.map((_, i) => i >> 2) }, { scope: "intermediate", projectedErrorLimit: 0.02 * k, precisionLimit: 0.05 * k });
+  const plain = await inUnit(1);
+  const numbersOf = ({ precision, components, criteria }, k) => [...precision, ...components].flatMap(({ sd, lower, upper }) => [sd / k, lower / k, upper / k]).concat(criteria.flatMap(({ evidenceLower, evidenceUpper }) => [evidenceLower / k, evidenceUpper / k]));
+  // By hand, in %²: half the mean square of the differences between scans; between preparations of a day, less half of that; between days, less half of the one before.
+  const scan = 0.56 / 12;
+  const ofPreparations = (1.25 ** 2 + 0.95 ** 2 + 1.1 ** 2) / 6;
+  const ofDays = [0.375, 1.475, -1.3].reduce((sum, mean) => sum + (mean - 0.55 / 3) ** 2, 0) / 2;
+  const byHand = [scan, ofPreparations - scan / 2, ofDays - ofPreparations / 2];
+  check("the variances of scans, preparations and days, by hand; the projected error reaches past 2 %", allNear(plain.components.map(({ variance }) => variance * 1e4), byHand, 1e-10) && allNear(plain.precision.slice(0, 3).map(({ sd }) => sd ** 2 * 1e4), [byHand[0], byHand[0] + byHand[1], byHand[0] + byHand[1] + byHand[2]], 1e-10) && plain.conclusion === "outside criterion", text([plain.components, byHand]));
+  for (const k of [1e-12, 1e-9, 1e-6, 1e-5, 1e-3, 1e3, 1e9]) {
+    const other = await inUnit(k);
+    check(`values of about ${k}: the same SDs, intervals and verdicts`, allNear(numbersOf(other, k), numbersOf(plain, 1), 1e-10) && text(other.criteria.map((row) => row.status)) === text(plain.criteria.map((row) => row.status)) && other.conclusion === plain.conclusion, `${other.conclusion}; ${text(other.precision.map(({ sd }) => sd / k))}`);
+  }
+}
+
+console.log("\nWhich unit to name with two laboratories\n");
+{
+  // Studies without any bias, 2 laboratories of 6 days: how often its 95 % interval holds 0.
+  let state = 12345;
+  const uniform = () => (state = (state * 48271) % 2147483647) / 2147483647;
+  const normal = (sd) => sd * Math.sqrt(-2 * Math.log(uniform())) * Math.cos(2 * Math.PI * uniform());
+  const held = { Lab: 0, Day: 0 };
+  const count = 400;
+  for (let k = 0; k < count; k++) {
+    const study = [];
+    for (const lab of ["A", "B"]) {
+      const ofLab = normal(0.4);
+      for (let day = 1; day <= 6; day++) {
+        const ofDay = normal(0.3);
+        for (let p = 0; p < 2; p++) study.push({ Reference: 100, Result: 100 + ofLab + ofDay + normal(0.3), Lab: lab, Day: lab + day });
+      }
+    }
+    for (const unit of ["Lab", "Day"]) {
+      const [level] = (await assess(study, { independentUnit: unit, numSimulations: 0 })).levels;
+      if (level.biasLower <= 0 && level.biasUpper >= 0) held[unit]++;
+    }
+  }
+  // (The share of 400 studies is within 0.04 of 0.95 but for one time in 4000.)
+  check("the interval by laboratory holds the bias as often as it says, that by day far too seldom", held.Lab / count > 0.91 && held.Day / count < 0.75, text(held));
+  check("so the Library advises the laboratory as soon as there are two", entry.o.find(({ n }) => n === "independentUnit").s === '"Lab" when there is more than one, else "Day"', entry.o.find(({ n }) => n === "independentUnit").s);
 }
 
 console.log("\nHow a study is given\n");
@@ -237,6 +298,13 @@ console.log("\nHow a study is given\n");
   const named = await assess("Result,Reference,Lab,Day\n1,1,EU,1\n2,2,NA,\n");
   check("NA for a laboratory is none, as in every file of the page, and that is said; an empty cell needs no word", text(named.observations.map((row) => [row.lab, row.day])) === text([["EU", "1"], [null, null]]) && text(named.warnings) === text(['Lab has "NA", which counts as none given. If that is a label, write another.']), text(named.warnings));
   check("missing results and references are counted", csv.design.missingResults === 1 && csv.design.missingReferences === 1 && csv.design.rows === 5 && csv.design.reports === 4);
+  const headed = async (header, options) => assess(`${header}\n10,10.1,A,1,validation\n10,9.9,B,1,validation\n10,12,A,2,system-check\n`, options);
+  const asWritten = await headed("Reference,Result,Lab,Report ID,Role");
+  check("a column that is nearly one of the names is not read, and that is said, with what to write", text(asWritten.warnings) === text(['The column "Report ID" is not read as ReportID, as names must agree in every letter and capital. If it is meant, give columnMap: { ReportID: "Report ID" }.']) && asWritten.systemChecks.length === 1, text(asWritten.warnings));
+  const lower = await headed("Reference,Result,lab,batch,role");
+  check("so a role in small letters, which would count the system checks as results", lower.systemChecks.length === 0 && lower.levels[0].reports === 3 && lower.warnings.length === 2 && ["Role", "Lab"].every((name) => lower.warnings.some((w) => w.includes(`columnMap: { ${name}: "${name.toLowerCase()}" }`))), text(lower.warnings));
+  const mappedRole = await headed("Reference,Result,Lab,batch,role", { columnMap: { Role: "role" } });
+  check("and with that columnMap it is read, without a word", mappedRole.systemChecks.length === 1 && !mappedRole.warnings.length, text(mappedRole.warnings));
   const own = await assess(JSON.parse('{ "Result": [1, 2], "result": ["a", "b"], "constructor": ["c", "d"], "__proto__": [1, 2], "Note": [null, "n"] }'));
   check("any other column is kept, also one named as one of the results", text(Object.keys(own.observations[0])) === text(["result", "result_1", "constructor", "__proto__", "Note", "reference", "signal", "scanId", "reportId", "condition", "role", "level", "independentId"]) && own.observations[1].result_1 === "b", text(Object.keys(own.observations[0])));
   check("a missing Level comes from the reference", text(own.observations[0].level) === "null" && (await assess({ Result: [1], Reference: [0.1] })).observations[0].level === "0.10000000000000001");
@@ -249,6 +317,7 @@ console.log("\nWhat is refused, and how\n");
   const good = { Result: [1, 2, 3], Reference: [1, 2, 3] };
   const cases = [
     ["a study of no rows", {}, {}, "INVALID_STUDY patworks:validation:Result", /no rows/],
+    ["results headed in small letters", { "result ": [1], HPLC: [1] }, {}, "INVALID_STUDY patworks:validation:Result", /columnMap: \{ Result: "result " \}/],
     ["no column Result", { PAT: [1], HPLC: [1] }, {}, "INVALID_STUDY patworks:validation:Result", /It has PAT, HPLC.*columnMap/],
     ["a dataset of spectra", new pw.Dataset({ name: "s", axis: Float64Array.of(1, 2), axisName: "a", axisUnit: "", X: new Float64Array(4), y: new Float64Array(2), ids: ["a", "b"], roles: ["calibration", "calibration"], sourceRows: [0, 1] }), {}, "INVALID_INPUT patworks:validation:Input", /dataset of spectra/],
     ["a workbook", new Uint8Array(4), {}, "INVALID_INPUT patworks:validation:Input", /save a workbook as CSV/],
@@ -260,6 +329,8 @@ console.log("\nWhat is refused, and how\n");
     ["text among the results", { ...good, Result: [1, "2", 3] }, {}, "INVALID_STUDY patworks:validation:Numeric", /row 2 has "2"/],
     ["an infinite reference", { ...good, Reference: [1, 2, Infinity] }, {}, "INVALID_STUDY patworks:validation:Numeric", /Reference.*row 3/],
     ["both decimal marks in one file", 'Result;Reference\n1,5;1.5\n2,5;2,5\n', {}, "INVALID_STUDY patworks:validation:Numeric", /row 1 has "1,5" \(some cells have a decimal point/],
+    ["thousands marked with a comma, between commas", 'Reference,Result,ReportID\n"1,200","1,290",0\n"2,400","2,510",1\n', { biasLimit: 5, independentUnit: "ReportID" }, "INVALID_STUDY patworks:validation:Numeric", /Result .*row 1 has "1,290" \(commas separate the columns.*1200, not 1,200\)/],
+    ["such a cell beside whole numbers", 'Reference,Result\n980,981\n1200,"1,201"\n', {}, "INVALID_STUDY patworks:validation:Numeric", /Result .*row 2 has "1,201"/],
     ["one ScanID twice", { ...good, ScanID: ["a", "b", "a"] }, {}, "DUPLICATE_ID patworks:validation:ScanID", /"a" is in rows 1 and 3/],
     ["a scan without its ID", { ...good, ScanID: ["a", null, "c"] }, {}, "INVALID_STUDY patworks:validation:Identity", /ScanID.*row 2 has none/],
     ["an empty text as a laboratory", { ...good, Lab: ["a", " ", "c"] }, {}, "INVALID_STUDY patworks:validation:Identity", /Lab.*row 2 has an empty text/],
@@ -270,6 +341,8 @@ console.log("\nWhat is refused, and how\n");
     ["a report half of whose scans have a laboratory", { Result: [1, 2], Lab: ["A", null], ReportID: [1, 1] }, {}, "INVALID_STUDY patworks:validation:MixedReport", /same Lab; "1" has A in row 1 and none in row 2/],
     ["a report of two units", { Result: [1, 2], Batch: ["A", "B"], ReportID: [1, 1] }, { independentUnit: "Batch" }, "INVALID_STUDY patworks:validation:MixedReport", /same Batch/],
     ["a unit that is no column", good, { independentUnit: "Batch" }, "INVALID_OPTION patworks:validation:Unit", /no column "Batch"/],
+    ["a unit by the heading that columnMap changes", { PAT: [1, 2], HPLC: [1, 2], Batch: ["a", "b"] }, { columnMap: { Result: "PAT", Reference: "HPLC", Preparation: "Batch" }, independentUnit: "Batch" }, "INVALID_OPTION patworks:validation:Unit", /columnMap gives your column "Batch" the name Preparation; write independentUnit: "Preparation"/],
+    ["the results as unit, by their own heading", { PAT: [1, 2] }, { columnMap: { Result: "PAT" }, independentUnit: "PAT" }, "INVALID_OPTION patworks:validation:Unit", /independent of each other.*; PAT does not/],
     ["the reference as unit", good, { independentUnit: "Reference" }, "INVALID_OPTION patworks:validation:Unit", /independent of each other/],
     ["a map to a name that is not read", good, { columnMap: { Results: "Result" } }, "INVALID_STUDY patworks:validation:Mapping", /"Results" is no column/],
     ["a map from a column that is not there", good, { columnMap: { Result: "PAT" } }, "INVALID_STUDY patworks:validation:Mapping", /"PAT".*columns are Result, Reference/],

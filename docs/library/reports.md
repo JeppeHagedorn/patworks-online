@@ -5,8 +5,8 @@
 - Title: Report of a method's performance
 - Stage: validate
 - Purpose: Writes accuracy, precision and range of a method, with your limits and the verdict, as one page to send, its tables inside it.
-- Use it when: You have done assessMethodPerformance, and others must see and check the evidence. The page is one file that loads nothing: it opens anywhere, also without a network, and prints on A4. Every table of the result is a link in it that gives a CSV file with all digits, the rows of your study among them, so that a reader can do the sums again; settings.json has the limits and the seed.
-- Not when: You want to hide a level or a limit that failed: all of them are in it, and in settings.json. It does not say how the samples were chosen or when the limits were set: write that beside it, or a reader takes the verdict for more than it is. There are no pictures in it yet. It holds every row of your study, with your own columns: look before you send it.
+- Use it when: You have done assessMethodPerformance, and others must see and check the evidence. The page is one file that loads nothing: a browser shows it without a network, and prints it on A4. It has the tables of the result as links, each a CSV file with all digits, the rows of your study among them, so that a reader can do the sums again; settings.json has the limits and the seed.
+- Not when: You want to hide a level or a limit that failed: all of them are in it, and in settings.json. It does not say how the samples were chosen or when the limits were set: write that beside it. There are no pictures in it yet. Whether its links save a table on an iPad was not tried, and a table above 2 MB is not in the page: save those of report.files too. It holds every row of your study, with your own columns: look before you send it.
 - Also called: report, validation report, ich q2, html, csv, print, pdf, document, export, record
 - Needs: repeats
 - Compare with: assessMethodPerformance, writeSpectralPrecisionReport, writePairedModelReport, exportModel

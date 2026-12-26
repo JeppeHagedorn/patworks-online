@@ -4825,8 +4825,11 @@ result; accuracy with intervals that follow the independent unit (a sandwich
 estimate by laboratories, say, with t on their number less one); a Deming line; lack of fit; variance components of Lab, Instrument,
 Analyst, Day and Preparation from every pair of scans, and the SD of a result
 at each scope with bootstrap intervals; detection limits from blanks; system
-checks; and the verdict of every criterion. An interval that is not all inside
-its limits and not all outside decides nothing ("insufficient evidence").
+checks; and the verdict of every criterion. An interval of a mean, an SD, the
+slope or the intercept that lies across a limit decides nothing ("insufficient
+evidence"). That of a single result, which `errorLimit` and
+`projectedErrorLimit` judge, must be inside whole: one that only reaches past the
+limit is "outside criterion".
 
 What its numbers hold: every number and verdict that PATworks' own tests of it
 state, at their tolerances, but for the one that MATLAB's `randn` draws; and an
@@ -4836,11 +4839,17 @@ limits among its studies, to 1.2·10⁻¹³ (limit 10⁻⁹). Nothing was compar
 MATLAB.
 
 Differences: a file is given as its text, and a workbook is saved as CSV first.
-A file may have decimal commas. IDs of a file stay as they are written, so "01"
-is not "1"; `warnings` names two such. The bootstrap draws other numbers than
-MATLAB for the same seed. There is no `InterruptFcn` and no `Version`. The
-study is any table: the program cannot tell whether its samples also made the
-model. `node tools/check_performance.mjs`.
+A file may have decimal commas where semicolons or tabs separate its columns;
+where commas do, "1,200" is refused, as it may be twelve hundred. IDs of a file
+stay as they are written, so "01" is not "1"; `warnings` names two such, and a
+column such as `role` or "Report ID" that is not read because a name must agree
+in every letter. The precision does not depend on the unit: PATworks' least
+squares have a fixed tolerance, so that micromoles written in mol/L have no
+scatter there and pass a limit they should fail; here the results are brought to
+a scale of 1 first. The bootstrap draws other numbers than MATLAB for the same
+seed. There is no `InterruptFcn` and no `Version`. The study is any table: the
+program cannot tell whether its samples also made the model.
+`node tools/check_performance.mjs`.
 
 <!-- ---- reports -->
 ### Reports as one file
