@@ -4813,6 +4813,11 @@ const figure = await pw.plots.spectra(cal, { colorBy: "response", exclude: [1400
 figure.panels[0].y.label = "Absorbance";    // plain data: read it, or change it before it is drawn
 figure.tables[0];                           // the numbers that are drawn; figure.info: what was computed
 plot(figure);
+
+const model = await pw.pipeline(pw.snv(), pw.pls({ components: 4 })).fit(cal);
+plot(await pw.plots.scores(model, beer, { colorBy: "role" }));               // LV1 and LV2 with the 95 % T² limit; those outside have their names
+plot(await pw.plots.scores(model, { components: [1, 3] }));                  // without a dataset: the samples it was fitted on
+plot(await pw.plots.scores(model, beer, { colorBy: "role", ellipse: "group", confidence: 0.9 }));
 ```
 
 PATworks' plots (`patworks.plot`, `patworks.plotting`), one after the other: the
@@ -4824,7 +4829,12 @@ picture (PNG, with title, legend and notes) and the numbers (CSV, every one).
 file or a list, by PATworks' rule: text and at most ten different whole numbers
 are groups, other numbers a scale, and what is missing is grey. The colours are
 those of the page (calibration, validation and test each keep theirs), in both
-themes; seven groups have a colour, those beyond are grey together.
+themes; seven groups of lines have a colour, those beyond are grey together.
+Points of two groups can lie side by side, so they have three colours and four
+shapes, for nine groups. A limit is dashed.
+
+The picture needs no figure on the page: `figurePNG(figure, { width: 800, theme:
+"light" })` of `web/figure.js` is a promise of it (a `Blob`), also in a worker.
 
 `plot.spectra` and `plotting.SpectraPlot`: what PATworks' tests state of their
 labels, legends, groups and errors holds, the lines are those that Matplotlib
@@ -4836,6 +4846,23 @@ spectra (`maxLines`, at most 1000) so many are drawn, evenly spread, with the
 mean ± 1 standard deviation of all, and the figure says so; excluded ranges are
 grey. The y axis is called "Signal" unless the files name their unit, as a
 dataset does not say that it holds absorbance.
+
+`plot.scores`, `plotting.ScoresPlot` and `plotting.addConfidenceEllipse`: the
+samples on two components of `pls()`, `pcr()`, `plsda()`, `kernelPls()`,
+`huberPls()` or `pw.pca()`. The dashed ellipse is the T² limit for a new sample,
+k(n² − 1) / (n(n − k)) · F⁻¹(confidence; k, n − k), of the scores of the
+calibration; the names of the samples outside, at most the 12 farthest, stand
+beside them, and the table says which they are. `ellipse: "group"` draws in its
+place one around each group that holds the share `confidence` of a normal
+distribution: that is no limit for a new sample. What PATworks' tests state
+holds (limit to 10⁻¹⁰, scores to 10⁻¹², a whitened PCA on the scale of the limit),
+the ellipse Matplotlib drew comes out to 10⁻¹², and on beer the limits at 95 and
+99 %, the samples outside and the ellipses are those of SciPy. Not compared with
+MATLAB. What differs: the options `Labels`, `ColorLabel` and others that only
+write a label are refused; the radius of an ellipse is given as `confidence`,
+not as `NStd`; `plsda()` keeps no share of Y, so its axes say that of X alone;
+`huberPls()` keeps no scores of its calibration, and has no limit; of more than
+20,000 samples so many are drawn, evenly spread in each group.
 
 A figure holds at most 2.5 million values, and those of one run at most 120 MB.
 Only the figures near what is on screen hold a bitmap, as Safari allows a page
@@ -7897,7 +7924,10 @@ Open https://jeppehagedorn.github.io/patworks-online/?lv=4 in Safari.
     expecting forty figures of blue and green lines. A tap on a line names its
     beer. Scroll to the last figure and back: none is empty. *Save picture
     (PNG)* under *Numbers and files* gives a picture with the title and the
-    legend.
+    legend. Then run
+    `const pw = await import("./patworks.js"); await pw.load(); const beer = await pw.datasets.load("beer"); const model = await pw.pipeline(pw.snv(), pw.pls({ components: 4 })).fit(beer.role("calibration")); plot(await pw.plots.scores(model, beer, { colorBy: "role" }));`
+    expecting blue circles and green diamonds in a dashed ellipse, with C7, C32,
+    T3 and T13 named outside of it. A tap beside a point names it.
 
 Record the device, iPadOS version, Safari or home-screen mode, the build id
 and anything that differs.

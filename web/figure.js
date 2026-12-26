@@ -5,10 +5,10 @@
 // A figure is plain data:
 //
 //   { figure: 1,                  the number of this form
-//     kind,                       "spectra": also the name of its files
+//     kind,                       "spectra", "scores": also the name of its files
 //     title, subtitle,
 //     panels: [panel, ...],       1 to 12
-//     legend: [{ label, colour, shape: "line" or "area" }, ...],
+//     legend: [{ label, colour, shape: "line", "dash", "area", or that of a point }, ...],
 //     card: [line, ...],          at most 4
 //     note,                       what the drawing leaves out or cannot show
 //     says,                       one sentence for who cannot see it
@@ -16,8 +16,12 @@
 //     info }                      what else was computed
 //   panel  { title, x: { label, domain: [from, to] }, y: the same,
 //            scale: { map: "sequential", domain: [low, high], label },
+//            height,              in px, 290 if not said
+//            aspect: "equal",     a unit is as long on both axes; the panel is
+//                                 made smaller for it, its domains stay
 //            marks: [mark, ...] }
-//   table  { name, columns: [{ name, values }, ...],
+//            (x may be `whole`: an axis that counts, with whole numbers alone)
+//   table  { name, columns: [{ name, values, quiet }, ...],   quiet: a tap does not say it
 //            matrix: { columns, values } }   a wide part, flat by row; an array
 //                                 that a mark has too is sent only once
 //
@@ -26,18 +30,29 @@
 //
 //   span   { from, to }           regions of the x axis, two lists
 //   band   { x, low, high }       between two lines
-//   lines  { x, y, count }        y: count lines of x.length values, flat; a
+//   bars   { at, to, from (0), thick (0.8), direction: "v" or "h", touching }
+//                                 thick: of the axis they stand on, drawn at
+//                                 most 24 px wide unless they are `touching`
+//   rule   { axis, at } or { slope, intercept }, dash
+//   errors { x, y, low, high, axis }    from low to high along `axis` ("y")
+//   lines  { x, y, count, dash }  y: count lines of x.length values, flat; a
 //                                 value that is not finite breaks its line
+//   points { x, y, shape, labels }      circle, square, triangle or diamond, one
+//                                 for all or a list; labels: what is written
+//                                 beside each, "" for nothing
 //
 // and for each: `colour`, one of the seven series (1 to 7) or "ink", "muted"
-// (what stands behind the others), "missing" (no value to colour it by), never
-// a colour itself, so that a figure is right in both themes. Of lines also a
-// list of colours, one each, or `values`, one number each on the panel's
-// scale; `names`, what a tap calls each; `rows`, the row of `table` (0) that
-// belongs to each, if not its own number; `quiet`, not to be tapped.
+// (what stands behind the others), "missing" (no value to colour it by),
+// "limit" (dashed, as a rule or a line) or "reference" (zero, 1:1), never a
+// colour itself, so that a figure is right in both themes. Of bars, errors,
+// lines and points also a list of colours, one each; `names`, what a tap calls
+// each; `rows`, the row of `table` (0) that belongs to each, if not its own
+// number; `quiet`, not to be tapped. Lines and points may have `values` for a
+// colour, one number each on the panel's scale.
 //
-// faultOf(figure) says what is wrong with one, in Node too. A mark that a new
-// function needs is one entry of MARKS.
+// faultOf(figure) says what is wrong with one, in Node too. figurePNG(figure,
+// { width, theme }) is its picture, with nothing of it on the page, in a worker
+// too. A mark that a new function needs is one entry of MARKS.
 
 import { Chart, formatTick, marker, niceTicks, rampColor, rampGradient, readTheme } from "./plot.js";
 
@@ -51,14 +66,27 @@ const SHOWN = { rows: 500, wideRows: 50, wideColumns: 12 };
 
 /** Series 4 to 7 (1 to 3 are the page's, style.css); the seven in this order were tried for contrast and colour-blind sight on both surfaces. */
 export const MORE = { light: ["#f2a600", "#ee7fac", "#008a17", "#6a4ce2"], dark: ["#d28e05", "#e24d8b", "#0aac23", "#9887ef"] };
-const ROLES = { ink: "--ink", muted: "--ink-2", missing: "--axis" };
+/** The page's colours (style.css), for a picture that is not made from what is on screen; check_plots.mjs holds them to that file. */
+export const THEMES = {
+  light: { "--surface": "#ffffff", "--ink": "#191919", "--ink-2": "#666666", "--grid": "#e7e7e7", "--axis": "#c2c2c2", "--series-1": "#257de0", "--series-2": "#f47230", "--series-3": "#00b894" },
+  dark: { "--surface": "#191919", "--ink": "#efefef", "--ink-2": "#9c9c9c", "--grid": "#303030", "--axis": "#474747", "--series-1": "#338ced", "--series-2": "#e76624", "--series-3": "#00a888" },
+};
+const ROLES = { ink: "--ink", muted: "--ink-2", missing: "--axis", limit: "--ink-2", reference: "--axis" };
 const isColour = (colour) => Object.hasOwn(ROLES, colour) || (Number.isInteger(colour) && colour >= 1 && colour <= 7);
 /** The custom property that holds a colour: it follows the theme by itself. */
 const variable = (colour) => ROLES[colour] ?? `--series-${colour}`;
+/** Every colour a mark may name, as `read` gives the value of a custom property. */
+const coloursBy = (read) => Object.fromEntries([...Object.keys(ROLES), 1, 2, 3, 4, 5, 6, 7].map((colour) => [colour, read(variable(colour)).trim()]));
 const coloursOf = (element) => {
   const css = getComputedStyle(element);
-  return Object.fromEntries([...Object.keys(ROLES), 1, 2, 3, 4, 5, 6, 7].map((colour) => [colour, css.getPropertyValue(variable(colour)).trim()]));
+  return coloursBy((name) => css.getPropertyValue(name));
 };
+/** What a picture is drawn with: { theme (as readTheme), colours }. */
+function lookOf(name) {
+  const css = { ...THEMES[name], ...Object.fromEntries(MORE[name].map((hex, k) => [`--series-${k + 4}`, hex])) };
+  const font = typeof document === "undefined" ? 'system-ui, -apple-system, "Segoe UI", sans-serif' : getComputedStyle(document.body).fontFamily;
+  return { theme: { dark: name === "dark", surface: css["--surface"], ink: css["--ink"], ink2: css["--ink-2"], grid: css["--grid"], axis: css["--axis"], font }, colours: coloursBy((property) => css[property]) };
+}
 const one = (value, i) => (Array.isArray(value) ? value[i] : value);
 /** The colour of the i-th of a mark: by its value on the panel's scale, or as it is given. */
 function colourOf(panel, mark, i) {
@@ -76,6 +104,9 @@ const STYLE = `
 .figure .panels canvas { min-width: 0; }
 .figure .plot-legend span { display: inline-flex; align-items: center; gap: 6px; min-width: 0; overflow-wrap: anywhere; }
 .figure .key.area { opacity: 0.35; }
+.figure .key.circle { border-radius: 50%; }
+.figure .key.square { border-radius: 0; width: 9px; height: 9px; }
+.figure .key.triangle { border-radius: 0; width: 12px; clip-path: polygon(50% 0, 100% 100%, 0 100%); }
 .figure .ramp { width: 120px; height: 10px; border-radius: 2px; background: var(--ramp); flex: none; }
 .figure .tooltip { position: absolute; }
 .figure .tooltip :is(.tip-title, .tip-row) { overflow-wrap: anywhere; }
@@ -132,7 +163,69 @@ function trace(c, chart, x, y, at) {
   }
 }
 
-/** The order in which lines are drawn: the grey ones first, under the others; and those of several colours in turns, each group spread over the whole order and the last of the smallest on top, so that none covers the rest. */
+const DASH = [6, 4];
+/** Shapes of a point, all as large as a circle of the radius r: what each traces around (x, y). */
+const SHAPES = {
+  circle: (c, x, y, r) => c.arc(x, y, r, 0, 2 * Math.PI),
+  square: (c, x, y, r) => c.rect(x - 0.886 * r, y - 0.886 * r, 1.772 * r, 1.772 * r),
+  triangle: (c, x, y, r) => polygon(c, [[x, y - 1.5 * r], [x + 1.3 * r, y + 0.8 * r], [x - 1.3 * r, y + 0.8 * r]]),
+  diamond: (c, x, y, r) => polygon(c, [[x, y - 1.3 * r], [x + 1.3 * r, y], [x, y + 1.3 * r], [x - 1.3 * r, y]]),
+};
+function polygon(c, corners) {
+  corners.forEach(([x, y], k) => (k ? c.lineTo(x, y) : c.moveTo(x, y)));
+  c.closePath();
+}
+function shapeAt(c, shape, x, y, r) {
+  c.beginPath();
+  SHAPES[shape](c, x, y, r);
+}
+/** The radius of a point among so many. */
+const radiusOf = (count) => (count > 2000 ? 2.5 : count > 500 ? 3.5 : 4.5);
+
+/** What is wrong with the lists of a mark that has one value for each of `count`: colours, names, rows and its `own`. */
+function eachFault(m, count, panel, figure, ...own) {
+  const each = [...(Array.isArray(m.colour) ? ["colour"] : []), ...["values", "names", "rows", "labels", ...own].filter((name) => m[name] !== undefined)];
+  const wrong = lists(m, each, count);
+  if (wrong) return wrong;
+  if (m.values && !panel.scale) return "is coloured by values, and its panel has no scale";
+  const table = figure.tables?.[m.table ?? 0];
+  if ((m.rows || m.table !== undefined) && !table) return "names rows of a table that is not there";
+  if (m.rows && !Array.prototype.every.call(m.rows, (row) => Number.isInteger(row) && row >= 0 && row < rowsOf(table))) return "names a row that its table does not have";
+  return null;
+}
+
+/** How far a place is from the straight piece between two others. */
+function distanceTo([x0, y0], [x1, y1], px, py) {
+  const length = (x1 - x0) ** 2 + (y1 - y0) ** 2;
+  const part = length ? Math.min(1, Math.max(0, ((px - x0) * (x1 - x0) + (py - y0) * (y1 - y0)) / length)) : 0;
+  return Math.hypot(x0 + part * (x1 - x0) - px, y0 + part * (y1 - y0) - py);
+}
+
+/** What `draw` draws, within the axes alone. */
+function within(c, { x, y, w, h }, draw) {
+  c.save();
+  c.beginPath();
+  c.rect(x, y, w, h);
+  c.clip();
+  draw();
+  c.restore();
+}
+
+/** Where a bar stands on a panel, or null: at most 24 px thick, or 2 px from the next where they touch. */
+function barOf(chart, m, i) {
+  const [from, to] = [one(m.from ?? 0, i), m.to[i]];
+  if (![from, to, m.at[i]].every(Number.isFinite)) return null;
+  const flat = m.direction === "h";
+  const [across, along] = flat ? [(v) => chart.sy(v), (v) => chart.sx(v)] : [(v) => chart.sx(v), (v) => chart.sy(v)];
+  const half = (m.thick ?? 0.8) / 2;
+  const room = Math.abs(across(m.at[i] + half) - across(m.at[i] - half));
+  const thick = Math.max(1, m.touching ? room - 2 : Math.min(24, room));
+  const [low, high] = [along(from), along(to)].sort((a, b) => a - b);
+  const side = across(m.at[i]) - thick / 2;
+  return flat ? { x: low, y: side, w: high - low, h: thick } : { x: side, y: low, w: thick, h: high - low };
+}
+
+/** The order in which lines and points are drawn: the grey ones first, under the others; and those of several colours in turns, each group spread over the whole order and the last of the smallest on top, so that none covers the rest. */
 function turns({ count, colour, values }) {
   const kinds = Array.from({ length: count }, (_, i) => (values ? (Number.isFinite(values[i]) ? 1 : "missing") : one(colour ?? 1, i)));
   const size = new Map();
@@ -173,23 +266,109 @@ const MARKS = {
       }
     },
   },
+  bars: {
+    size: (m) => m.to.length,
+    fault: (m, panel, figure) =>
+      lists(m, ["at", "to"], m.at?.length) ?? finite(m.at, "at") ?? (isList(m.from) ? lists(m, ["from"], m.at.length) : null) ?? ([undefined, "v", "h"].includes(m.direction) ? null : 'has a direction that is neither "v" nor "h"') ?? eachFault(m, m.at.length, panel, figure),
+    draw(c, chart, m) {
+      for (let i = 0; i < m.to.length; i++) {
+        const box = barOf(chart, m, i);
+        if (!box) continue;
+        c.fillStyle = colourOf(chart, m, i);
+        c.fillRect(box.x, box.y, box.w, box.h);
+      }
+    },
+    /** The bar in whose lane a place is, however short it is. */
+    find(chart, m, px, py, reach) {
+      let best = null;
+      for (let i = 0; i < m.to.length; i++) {
+        const box = barOf(chart, m, i);
+        if (!box) continue;
+        const near = m.direction === "h" ? Math.max(0, box.y - py, py - box.y - box.h) : Math.max(0, box.x - px, px - box.x - box.w);
+        if (near <= reach && (!best || near < best.near)) best = { near, i, ...(m.direction === "h" ? { x: m.to[i], y: m.at[i] } : { x: m.at[i], y: m.to[i] }) };
+      }
+      return best;
+    },
+    show(c, chart, { mark: m, i }) {
+      const { x, y, w, h } = barOf(chart, m, i);
+      c.strokeStyle = chart.colours.ink;
+      c.lineWidth = 2;
+      within(c, chart.plot, () => c.strokeRect(x, y, w, h));
+    },
+    tip: placed,
+  },
+  rule: {
+    size: () => 1,
+    fault: (m) => ((m.slope === undefined ? ["x", "y"].includes(m.axis) && Number.isFinite(m.at) : Number.isFinite(m.slope) && Number.isFinite(m.intercept)) ? null : "needs an axis (x or y) and a number at, or a slope and an intercept"),
+    draw(c, chart, m) {
+      const { x, y, w, h } = chart.plot;
+      c.strokeStyle = chart.colours[m.colour ?? "reference"];
+      c.lineWidth = m.dash ? 1.5 : 1;
+      c.beginPath();
+      if (m.slope !== undefined) for (const end of chart.x) c.lineTo(chart.sx(end), chart.sy(m.intercept + m.slope * end));
+      else if (m.axis === "x") for (const end of [y + h, y]) c.lineTo(chart.sx(m.at), end);
+      else for (const end of [x, x + w]) c.lineTo(end, chart.sy(m.at));
+      if (m.dash && chart.panel.marks.some(({ mark }) => mark === "bars")) {
+        // (On a bar the grey of a limit is hard to see: there it has the ground of the page on both sides.)
+        c.save();
+        Object.assign(c, { strokeStyle: chart.theme.surface, lineWidth: 5 });
+        c.stroke();
+        c.restore();
+      }
+      if (m.dash) c.setLineDash(DASH);
+      c.stroke();
+    },
+  },
+  errors: {
+    size: (m) => 2 * m.x.length,
+    fault: (m, panel, figure) => lists(m, ["x", "y", "low", "high"], m.x?.length) ?? ([undefined, "x", "y"].includes(m.axis) ? null : "has an axis that is neither x nor y") ?? eachFault(m, m.x.length, panel, figure),
+    /** The two ends of one, or null. */
+    ends: (chart, m, i) => {
+      const ends = m.axis === "x" ? [m.low[i], m.high[i]].map((v) => [chart.sx(v), chart.sy(m.y[i])]) : [m.low[i], m.high[i]].map((v) => [chart.sx(m.x[i]), chart.sy(v)]);
+      return ends.flat().every(Number.isFinite) ? ends : null;
+    },
+    draw(c, chart, m) {
+      c.lineWidth = 1.5;
+      for (let i = 0; i < m.x.length; i++) {
+        const ends = MARKS.errors.ends(chart, m, i);
+        if (!ends) continue;
+        c.strokeStyle = colourOf(chart, m, i);
+        c.beginPath();
+        for (const [x, y] of ends) c.lineTo(x, y);
+        c.stroke();
+      }
+    },
+    find(chart, m, px, py, reach) {
+      let best = null;
+      for (let i = 0; i < m.x.length; i++) {
+        const ends = MARKS.errors.ends(chart, m, i);
+        const near = ends ? distanceTo(...ends, px, py) : Infinity;
+        if (near <= reach && (!best || near < best.near)) best = { near, i, x: m.x[i], y: m.y[i] };
+      }
+      return best;
+    },
+    show(c, chart, { mark: m, i }) {
+      c.strokeStyle = chart.colours.ink;
+      c.lineWidth = 3;
+      within(c, chart.plot, () => {
+        c.beginPath();
+        for (const [x, y] of MARKS.errors.ends(chart, m, i)) c.lineTo(x, y);
+        c.stroke();
+      });
+    },
+    tip: placed,
+  },
   lines: {
     size: (m) => m.y.length,
     fault(m, panel, figure) {
       if (!Number.isInteger(m.count) || m.count < 1) return "says no number of lines (count)";
-      const each = [...(Array.isArray(m.colour) ? ["colour"] : []), ...["values", "names", "rows"].filter((name) => m[name] !== undefined)];
-      const wrong = lists(m, ["x"], m.x?.length) ?? finite(m.x, "x") ?? lists(m, ["y"], m.count * m.x.length) ?? lists(m, each, m.count);
-      if (wrong) return wrong;
-      if (m.values && !panel.scale) return "is coloured by values, and its panel has no scale";
-      const table = figure.tables?.[m.table ?? 0];
-      if ((m.rows || m.table !== undefined) && !table) return "names rows of a table that is not there";
-      if (m.rows && !Array.prototype.every.call(m.rows, (row) => Number.isInteger(row) && row >= 0 && row < rowsOf(table))) return "names a row that its table does not have";
-      return null;
+      return lists(m, ["x"], m.x?.length) ?? finite(m.x, "x") ?? lists(m, ["y"], m.count * m.x.length) ?? eachFault(m, m.count, panel, figure);
     },
     draw(c, chart, m) {
       const all = linesIn(chart.panel);
+      if (m.dash) c.setLineDash(DASH);
       c.lineJoin = c.lineCap = "round";
-      c.lineWidth = all > FEW[0] && m.count > 1 ? 1.25 : 2;
+      c.lineWidth = m.dash ? 1.5 : all > FEW[0] && m.count > 1 ? 1.25 : 2;
       c.globalAlpha = all > FEW[1] && m.count > 1 ? 0.6 : 1;
       for (const i of turns(m)) {
         c.strokeStyle = colourOf(chart, m, i);
@@ -214,27 +393,70 @@ const MARKS = {
           if (!Number.isFinite(y)) continue;
           if (at < 0 || Math.abs(xs[j] - px) < Math.abs(xs[at] - px)) at = j;
           const before = j > first ? sy(m.y[i * n + j - 1]) : NaN;
-          const [x0, y0] = Number.isFinite(before) ? [xs[j - 1], before] : [xs[j], y];
-          const length = (xs[j] - x0) ** 2 + (y - y0) ** 2;
-          const part = length ? Math.min(1, Math.max(0, ((px - x0) * (xs[j] - x0) + (py - y0) * (y - y0)) / length)) : 0;
-          near = Math.min(near, Math.hypot(x0 + part * (xs[j] - x0) - px, y0 + part * (y - y0) - py));
+          near = Math.min(near, distanceTo(Number.isFinite(before) ? [xs[j - 1], before] : [xs[j], y], [xs[j], y], px, py));
         }
         if (near <= reach && (!best || near < best.near)) best = { near, i, j: at, x: m.x[at], y: m.y[i * n + at] };
       }
       return best;
     },
-    show(c, chart, { mark: m, i }) {
+    show(c, chart, { mark: m, i, x, y }) {
       c.lineJoin = c.lineCap = "round";
       c.lineWidth = 2.5;
       c.strokeStyle = chart.colours.ink;
-      c.beginPath();
-      trace(c, chart, m.x, m.y, i * m.x.length);
+      within(c, chart.plot, () => {
+        c.beginPath();
+        trace(c, chart, m.x, m.y, i * m.x.length);
+        c.stroke();
+      });
+      marker(c, "circle", chart.sx(x), chart.sy(y), 5, chart.colours.ink, chart.theme.surface);
+    },
+    // (Its row of the table is one of a whole spectrum: where along it the finger was, only the mark knows.)
+    tip: (hit, chart) => placed(hit, chart, false),
+  },
+  points: {
+    size: (m) => 2 * m.x.length,
+    fault: (m, panel, figure) => lists(m, ["x", "y"], m.x?.length) ?? eachFault(m, m.x.length, panel, figure, ...(Array.isArray(m.shape) ? ["shape"] : [])) ?? ([m.shape ?? "circle"].flat().every((shape) => Object.hasOwn(SHAPES, shape)) ? null : `has a shape that is none (${Object.keys(SHAPES).join(", ")})`),
+    draw(c, chart, m) {
+      const n = m.x.length;
+      const { sx, sy } = placesOf(chart);
+      const [r, many] = [radiusOf(n), n > 2000];
+      c.globalAlpha = many ? 0.6 : 1;
+      c.lineWidth = 1.5;
+      c.strokeStyle = chart.theme.surface;
+      for (const i of turns({ ...m, count: n })) {
+        const [x, y] = [sx(m.x[i]), sy(m.y[i])];
+        if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+        shapeAt(c, one(m.shape ?? "circle", i), x, y, r);
+        c.fillStyle = colourOf(chart, m, i);
+        c.fill();
+        if (!many) c.stroke();
+      }
+    },
+    find(chart, m, px, py, reach) {
+      const { sx, sy } = placesOf(chart);
+      let best = null;
+      for (let i = 0; i < m.x.length; i++) {
+        const near = Math.hypot(sx(m.x[i]) - px, sy(m.y[i]) - py);
+        if (near <= reach && (!best || near < best.near)) best = { near, i, x: m.x[i], y: m.y[i] };
+      }
+      return best;
+    },
+    show(c, chart, { mark: m, i, x, y }) {
+      shapeAt(c, one(m.shape ?? "circle", i), chart.sx(x), chart.sy(y), radiusOf(m.x.length) + 2.5);
+      c.lineWidth = 2;
+      c.strokeStyle = chart.colours.ink;
       c.stroke();
     },
-    tip: ({ x, y }, { panel }) => [[panel.x.label, words(x)], [panel.y.label, words(y)]],
+    tip: placed,
   },
 };
+/** Where a mark stands, for its tip: nothing when its row of the table has said it (`told`). */
+function placed({ x, y }, { panel }, told) {
+  return told ? [] : [[panel.x.label, words(x)], [panel.y.label, words(y)]];
+}
 const ORDER = Object.keys(MARKS);
+/** What an entry of the legend may look like. */
+const KEYS = ["line", "dash", "area", ...Object.keys(SHAPES)];
 
 // ------------------------------------------------------------------- form
 
@@ -267,6 +489,8 @@ export function faultOf(figure) {
       if (!isDomain(panel[axis].domain) || panel[axis].domain[0] === panel[axis].domain[1]) return `the ${axis} axis of ${where} needs a domain of two different numbers`;
     }
     if (!isText(panel.title)) return `the title of ${where} is text`;
+    if (panel.height !== undefined && !(panel.height >= 120 && panel.height <= 1200)) return `the height of ${where} is a number of px from 120 to 1200`;
+    if (![undefined, "equal"].includes(panel.aspect)) return `the aspect of ${where} is "equal" or left out`;
     if (panel.scale && (panel.scale.map !== "sequential" || !isDomain(panel.scale.domain) || typeof panel.scale.label !== "string")) return `the scale of ${where} needs map "sequential", a domain and a label`;
     if (!Array.isArray(panel.marks) || !panel.marks.length) return `${where} has no marks`;
     for (const mark of panel.marks) {
@@ -276,7 +500,7 @@ export function faultOf(figure) {
       size += MARKS[mark.mark].size(mark);
     }
   }
-  if (!Array.isArray(legend) || !legend.every((entry) => typeof entry?.label === "string" && isColour(entry.colour) && ["line", "area"].includes(entry.shape))) return "each entry of the legend has a label, a colour and a shape (line or area)";
+  if (!Array.isArray(legend) || !legend.every((entry) => typeof entry?.label === "string" && isColour(entry.colour) && KEYS.includes(entry.shape))) return `each entry of the legend has a label, a colour and a shape (${KEYS.join(", ")})`;
   return size > LIMITS.values ? `${size} values are too many to draw (at most ${LIMITS.values})` : null;
 }
 
@@ -288,6 +512,11 @@ function shorten(c, text, room) {
   while (cut.length > 1 && c.measureText(`${cut.join("")}…`).width > room) cut = cut.slice(0, -1);
   return `${cut.join("")}…`;
 }
+
+/** Names written beside points in one panel. */
+const LABELS = 80;
+/** The height of a panel, in px. */
+const heightOf = ({ height = 290 }) => height;
 
 /** One panel: drawn when it is near what one sees (approach), and what a finger finds on it. */
 class Panel extends Chart {
@@ -344,12 +573,20 @@ class Panel extends Chart {
   /** The room that the numbers and the names of the axes take, and these cut to their room. */
   settle(c) {
     c.font = `12px ${this.theme.font}`;
-    const { title, x, y } = this.panel;
+    const { title, x, y, aspect } = this.panel;
+    this.options.integerX = Boolean(x.whole) && Math.abs(this.x[1] - this.x[0]) <= 24; // (a longer axis has steps of whole numbers by itself)
     this.options.margin = { left: 58, right: 16, top: title ? 28 : 12, bottom: x.label ? 42 : 24 };
     const { ticks, step } = niceTicks(...this.y, Math.max(3, Math.floor(this.plot.h / 48)));
     const extent = Math.max(0, ...ticks.map(Math.abs));
     const widest = Math.max(0, ...ticks.map((v) => c.measureText(formatTick(v, step, extent)).width));
     this.options.margin.left = Math.min(0.4 * this.width, widest + (y.label ? 32 : 14));
+    if (aspect === "equal") {
+      const { w, h } = this.plot;
+      const [wide, high] = [this.x, this.y].map(([from, to]) => Math.abs(to - from));
+      const unit = Math.min(w / wide, h / high);
+      this.options.margin.right += w - unit * wide;
+      this.options.margin.top += h - unit * high;
+    }
     this.options.xLabel = shorten(c, x.label, this.plot.w);
     this.options.yLabel = shorten(c, y.label, this.plot.h + 20);
   }
@@ -360,7 +597,7 @@ class Panel extends Chart {
     c.font = `600 12px ${this.theme.font}`;
     c.textAlign = "left";
     c.fillStyle = this.theme.ink;
-    c.fillText(shorten(c, this.panel.title, this.plot.w), this.plot.x, 16);
+    c.fillText(shorten(c, this.panel.title, this.width - this.plot.x - 16), this.plot.x, this.plot.y - 12);
   }
 
   marks(c) {
@@ -369,20 +606,46 @@ class Panel extends Chart {
       MARKS[mark.mark].draw(c, this, mark);
       c.restore();
     }
+    this.write(c);
   }
 
-  /** The same panel at (x, y) of another canvas, for a picture: also one that is far now, or was never near. */
-  into(c, { scale, theme, colours }, x, y, width, height) {
-    const copy = Object.assign(Object.create(this), { width, height, scale, theme, colours, options: { ...this.options } });
+  /** The names beside points, the first ones first: none over another, over a point only where there is no other room, and at most LABELS; a tap names the others. */
+  write(c) {
+    const { x, y, w, h } = this.plot;
+    const named = this.panel.marks.filter(({ mark, labels }) => mark === "points" && labels);
+    if (!named.length) return;
+    const taken = [];
+    const points = this.panel.marks.filter(({ mark, x: xs }) => mark === "points" && xs.length <= 500).flatMap((m) => Array.from(m.x, (v, i) => [this.sx(v), this.sy(m.y[i])]));
+    c.save();
+    c.font = `12px ${this.theme.font}`;
+    Object.assign(c, { textAlign: "left", textBaseline: "middle", lineJoin: "round", lineWidth: 3, strokeStyle: this.theme.surface, fillStyle: this.theme.ink2 });
+    for (const m of named) {
+      for (let i = 0; i < m.x.length && taken.length < LABELS; i++) {
+        if (!m.labels[i]) continue;
+        const text = shorten(c, String(m.labels[i]), 160);
+        const wide = c.measureText(text).width;
+        const [px, py] = [this.sx(m.x[i]), this.sy(m.y[i])];
+        const free = [[9, 0], [-9 - wide, 0], [-wide / 2, -14], [-wide / 2, 14]]
+          .map(([dx, dy]) => ({ left: px + dx, right: px + dx + wide, top: py + dy - 7, bottom: py + dy + 7 }))
+          .filter((box) => box.left >= x && box.right <= x + w && box.top >= y && box.bottom <= y + h && !taken.some((other) => other.left < box.right + 3 && other.right > box.left - 3 && other.top < box.bottom && other.bottom > box.top));
+        const box = free.find((place) => !points.some(([a, b]) => a > place.left - 4 && a < place.right + 4 && b > place.top - 2 && b < place.bottom + 2)) ?? free[0];
+        if (!box) continue;
+        taken.push(box);
+        c.strokeText(text, box.left, box.top + 7);
+        c.fillText(text, box.left, box.top + 7);
+      }
+    }
+    c.restore();
+  }
+
+  /** A panel in a picture, at (x, y) of its canvas: `look` is { width, height, scale, theme, colours }. */
+  static into(c, panel, look, x, y) {
+    const still = Object.assign(Object.create(Panel.prototype), { panel, x: panel.x.domain, y: panel.y.domain, options: {}, ...look });
     c.save();
     c.translate(x, y);
-    copy.settle(c);
-    copy.frame(c);
-    const p = copy.plot;
-    c.beginPath();
-    c.rect(p.x, p.y, p.w, p.h);
-    c.clip();
-    copy.marks(c);
+    still.settle(c);
+    still.frame(c);
+    within(c, still.plot, () => still.marks(c));
     c.restore();
   }
 
@@ -407,15 +670,9 @@ class Panel extends Chart {
 
   mark(c) {
     if (!this.chosen) return;
-    const { mark, x, y } = this.chosen;
-    const p = this.plot;
     c.save();
-    c.beginPath();
-    c.rect(p.x, p.y, p.w, p.h);
-    c.clip();
-    MARKS[mark.mark].show(c, this, this.chosen);
+    MARKS[this.chosen.mark.mark].show(c, this, this.chosen);
     c.restore();
-    marker(c, "circle", this.sx(x), this.sy(y), 5, this.colours.ink, this.theme.surface);
   }
 }
 
@@ -495,15 +752,17 @@ const EDGE = 16;
 /** Safari draws nothing on a larger canvas. */
 const MOST_PIXELS = 16777216;
 
-/** The whole figure on one canvas, twice as large as on screen: what a report needs beside the panels goes with them. */
-function pictureOf(figure, panels, grid) {
-  const canvas = element("canvas");
-  const c = canvas.getContext("2d");
-  const [theme, colours] = [readTheme(grid), coloursOf(grid)];
-  const from = grid.getBoundingClientRect();
-  const width = Math.max(from.width, 320) + 2 * EDGE;
+const newCanvas = (width, height) => (typeof document === "undefined" ? new OffscreenCanvas(width, height) : Object.assign(element("canvas"), { width, height }));
+
+/** The whole figure on one canvas, `width` px wide and twice as sharp: what a report needs beside the panels goes with them. */
+function pictureOf(figure, width, { theme, colours }) {
+  let canvas = newCanvas(1, 1);
+  let c = canvas.getContext("2d");
   const room = width - 2 * EDGE;
   let scale = 2;
+  // As the page puts them (STYLE): two in a row where there is room for that.
+  const columns = figure.panels.length > 1 && room >= 900 ? 2 : 1;
+  const wide = (room - 8 * (columns - 1)) / columns;
   const write = (draw) => {
     let y = EDGE;
     const text = (value, font, height, ink) => {
@@ -540,7 +799,9 @@ function pictureOf(figure, panels, grid) {
         c.fillStyle = colours[colour];
         c.globalAlpha = shape === "area" ? 0.35 : 1;
         if (shape === "area") c.fillRect(at + 2, middle - 5, 10, 10);
-        else c.fillRect(at, middle - 1, 14, 2);
+        else if (shape === "line") c.fillRect(at, middle - 1, 14, 2);
+        else if (shape === "dash") for (const k of [0, 5, 10]) c.fillRect(at + k, middle - 1, 4, 2);
+        else shapeAt(c, shape, at + 7, middle, 5), c.fill();
         c.globalAlpha = 1;
         say(shown, at + 20, middle);
       });
@@ -559,24 +820,41 @@ function pictureOf(figure, panels, grid) {
       });
     }
     y += (x > EDGE ? 18 : 0) + 6;
-    for (const panel of panels) {
-      const box = panel.canvas.getBoundingClientRect();
-      if (draw) panel.into(c, { scale, theme, colours }, EDGE + box.left - from.left, y + box.top - from.top, box.width, box.height);
+    for (let k = 0; k < figure.panels.length; k += columns) {
+      const row = figure.panels.slice(k, k + columns).map((panel) => ({ panel, height: panel.aspect ? Math.min(wide, heightOf(panel)) : heightOf(panel) }));
+      if (draw) row.forEach(({ panel, height }, j) => Panel.into(c, panel, { width: wide, height, scale, theme, colours }, EDGE + j * (wide + 8), y));
+      y += Math.max(...row.map(({ height }) => height)) + 8;
     }
-    y += from.height + 8;
     for (const line of figure.card ?? []) text(line, "12px", 17, theme.ink);
     text(figure.note, "12px", 17, theme.ink2);
     return y + EDGE - 4;
   };
   const height = Math.ceil(write(false));
   scale = Math.min(2, Math.sqrt(MOST_PIXELS / (width * height)));
-  canvas.width = Math.floor(width * scale);
-  canvas.height = Math.floor(height * scale);
+  canvas = newCanvas(Math.floor(width * scale), Math.floor(height * scale));
+  c = canvas.getContext("2d");
   c.scale(scale, scale);
   c.fillStyle = theme.surface;
   c.fillRect(0, 0, width, height);
   write(true);
   return canvas;
+}
+
+/**
+ * The picture of a figure: a promise of a PNG (a Blob), with its title, legend,
+ * panels, card and note. It needs nothing of the figure on the page, and works
+ * in a worker too. `width`: that of the picture in px, 320 to 4000, of which
+ * the file has twice as many each way (fewer of a picture that is very long);
+ * `theme`: "light" or "dark".
+ */
+export async function figurePNG(figure, { width = 800, theme = "light" } = {}) {
+  const fault = faultOf(figure);
+  if (fault) throw new Error(`This figure cannot be drawn: ${fault}.`);
+  if (!(width >= 320 && width <= 4000)) throw new Error(`The width of a picture is 320 to 4000 px, not ${width}.`);
+  if (!Object.hasOwn(THEMES, theme)) throw new Error(`The theme of a picture is "light" or "dark", not ${theme}.`);
+  const canvas = pictureOf(figure, Math.round(width), lookOf(theme));
+  if (canvas.convertToBlob) return canvas.convertToBlob({ type: "image/png" });
+  return new Promise((done, fail) => canvas.toBlob((picture) => (picture ? done(picture) : fail(new Error("The browser made no picture: it may be short of memory."))), "image/png"));
 }
 
 /** The panels whose colour bars are shown: each scale once. */
@@ -600,7 +878,7 @@ export function drawFigure(figure, { charts = [], save }) {
   const legend = element("div", "plot-legend");
   for (const { label, colour, shape } of figure.legend ?? []) {
     const [entry, key] = [element("span"), element("i", `key ${shape}`)];
-    key.style.background = `var(${variable(colour)})`;
+    key.style.background = key.style.color = `var(${variable(colour)})`;
     entry.append(key, label);
     legend.append(entry);
   }
@@ -625,7 +903,8 @@ export function drawFigure(figure, { charts = [], save }) {
     const table = figure.tables?.[mark.table ?? 0];
     const row = mark.rows?.[i] ?? i;
     // Its row of the table, without what the name says already, and what the mark itself says.
-    const told = [...(table && mark.names ? table.columns.filter(({ values }) => typeof values[row] !== "boolean" && words(values[row]) !== name).map((column) => [column.name, words(column.values[row])]) : []), ...MARKS[mark.mark].tip(hit, panel)];
+    const known = Boolean(table && mark.names);
+    const told = [...(known ? table.columns.filter(({ values, quiet }) => !quiet && words(values[row]) !== name).map((column) => [column.name, words(column.values[row])]) : []), ...MARKS[mark.mark].tip(hit, panel, known)];
     tip.replaceChildren(...(name ? [element("div", "tip-title", name)] : []), ...told.map(([label, value]) => {
       const line = element("div", "tip-row");
       line.append(element("span", "", label), element("strong", "", value));
@@ -641,6 +920,7 @@ export function drawFigure(figure, { charts = [], save }) {
     const canvas = element("canvas", "chart");
     canvas.setAttribute("role", "img");
     canvas.setAttribute("aria-label", [panel.title, figure.says].filter(Boolean).join(". "));
+    if (panel.height || panel.aspect) canvas.style.height = panel.aspect ? `min(${heightOf(panel)}px, 100vw)` : `${heightOf(panel)}px`;
     grid.append(canvas);
     return new Panel(canvas, panel, tell);
   });
@@ -662,7 +942,7 @@ export function drawFigure(figure, { charts = [], save }) {
   };
   more.addEventListener("toggle", () => {
     if (more.childElementCount > 1) return;
-    give("Save picture (PNG)", () => pictureOf(figure, panels, grid).toBlob((picture) => picture && save(`${kind}.png`, picture, "image/png"), "image/png"));
+    give("Save picture (PNG)", async () => save(`${kind}.png`, await figurePNG(figure, { width: Math.max(320, grid.clientWidth) + 2 * EDGE, theme: readTheme(grid).dark ? "dark" : "light" }), "image/png"));
     for (const table of tables) {
       const several = tables.length > 1;
       give(`Save numbers${several ? `: ${table.name}` : ""} (CSV)`, () => save(`${kind}${several ? `-${table.name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}` : ""}.csv`, new Blob(csvOf(table)), "text/csv"));

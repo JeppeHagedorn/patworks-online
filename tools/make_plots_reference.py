@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Independent numbers for the figures of pw.plots, by NumPy.
+"""Independent numbers for the figures of pw.plots, by NumPy and SciPy.
 
     python3 -I tools/make_plots_reference.py
 
@@ -14,11 +14,24 @@ shows, not from the port:
             and the sum over all of them, which holds the others too.
             With a gap in one spectrum of a group, the mean and the deviation
             of that group are missing there and nowhere else.
+  scores    The same study: the principal components of the calibration by
+            numpy.linalg.svd, and all 60 samples on them. For components 1 and
+            2, 1 and 3, and for a PCA of one component: the limit for a new
+            sample at 95 and 99 %, k(n^2 - 1) / (n(n - k)) F^-1(confidence; k,
+            n - k) with scipy.stats.f, the half width of its ellipse along
+            each axis, and the rows (from 0) outside of it, by the T2 of each.
+            The sign of a component is free: here the largest loading of each
+            is positive, and `largest` says which it is. And the ellipse that
+            holds 90 % of a normal distribution (scipy.stats.chi2 with 2
+            degrees of freedom) of each part of the study and of all samples
+            on components 1 and 2: its widths and angle are from
+            numpy.linalg.eigh of the covariance.
 """
 import json
 import pathlib
 
 import numpy as np
+from scipy import stats
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 EVERY = 25
@@ -33,6 +46,35 @@ def groups_of(X, labels, names):
     return out
 
 
+def scores_of(X, calibration):
+    mean = X[calibration].mean(axis=0)
+    _, values, vectors = np.linalg.svd(X[calibration] - mean, full_matrices=False)
+    vectors = vectors[:3]
+    # The largest loading of each component points up.
+    largest = [int(np.argmax(np.abs(v))) for v in vectors]
+    vectors = vectors * np.sign([[v[k]] for v, k in zip(vectors, largest)])
+    T = (X - mean) @ vectors.T
+    n = int(np.sum(calibration))
+    limits = []
+    for components in ([1, 2], [1, 3], [1]):
+        at = [c - 1 for c in components]
+        k = len(at)
+        about = T[calibration][:, at]
+        covariance = np.atleast_2d(np.cov(about.T))
+        apart = T[:, at] - about.mean(axis=0)
+        t2 = np.sum(apart @ np.linalg.inv(covariance) * apart, axis=1)
+        for confidence in (0.95, 0.99):
+            limit = k * (n**2 - 1) / (n * (n - k)) * stats.f.ppf(confidence, k, n - k)
+            limits.append({"components": components, "confidence": confidence, "limit": limit, "radii": np.sqrt(limit * np.diag(covariance)).tolist(), "outside": np.flatnonzero(t2 > limit).tolist()})
+    ellipses = []
+    for group, rows in (("All", np.ones(len(X), bool)), ("calibration", calibration), ("test", ~calibration)):
+        points = T[rows][:, :2]
+        lengths, axes = np.linalg.eigh(np.cov(points.T))
+        radius = np.sqrt(stats.chi2.ppf(0.9, 2))
+        ellipses.append({"group": group, "n": len(points), "center": points.mean(axis=0).tolist(), "width": 2 * radius * np.sqrt(lengths[1]), "height": 2 * radius * np.sqrt(lengths[0]), "angle": float(np.degrees(np.arctan2(axes[1, 1], axes[0, 1])) % 180)})
+    return {"numComponents": 3, "largest": largest, "explained": (values[:3] ** 2 / np.sum(values**2)).tolist(), "scores": T.tolist(), "limits": limits, "ellipseConfidence": 0.9, "ellipses": ellipses}
+
+
 def main() -> None:
     beer = json.loads((ROOT / "web/data/beer.json").read_text())
     X = np.array(beer["calibration"]["X"] + beer["test"]["X"], dtype=float)
@@ -44,8 +86,9 @@ def main() -> None:
     broken[2, 100:105] = np.nan
     gone = {name: np.flatnonzero(np.isnan(np.mean(broken[[label == name for label in roles]], axis=0))).tolist() for name in ("calibration", "test")}
     out = {
-        "note": "NumPy's numbers for the figures of pw.plots, written by tools/make_plots_reference.py.",
+        "note": "Numbers by NumPy and SciPy for the figures of pw.plots, written by tools/make_plots_reference.py.",
         "spectra": {"study": "web/data/beer.json", "every": EVERY, "byRole": groups_of(X, roles, ["calibration", "test"]), "byClass": groups_of(X, classes, ["low", "medium", "high"]), "gap": {"row": 2, "from": 100, "to": 105, "missing": gone}},
+        "scores": scores_of(X, np.array([role == "calibration" for role in roles])),
     }
     target = ROOT / "crates/patworks-core/tests/fixtures/plots_reference.json"
     target.write_text(json.dumps(out) + "\n")

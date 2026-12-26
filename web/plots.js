@@ -23,9 +23,11 @@ const FORM = 1;
 export const LIMITS = { panels: 12, values: 2500000, card: 4 };
 /** Lines in a panel, unless `maxLines` says otherwise, and the most it may say. */
 const LINES = { usual: 200, most: 1000 };
+/** Points drawn in a panel, and those outside a limit whose names are written beside them. */
+const POINTS = { most: 20000, named: 12 };
 
 /** `needs`: what they take from patworks.js. */
-export function functions({ Dataset, PatworksError, onlyOptions, shown, stable }) {
+export function functions({ Dataset, PatworksError, onlyOptions, scoreEllipse, shown, stable }) {
   /** An error with PATworks' identifier at its end, as the engine gives them. */
   const refuse = (code, message, id) => new PatworksError(code, `${message}${id ? ` (${id})` : ""}`);
 
@@ -61,6 +63,26 @@ export function functions({ Dataset, PatworksError, onlyOptions, shown, stable }
     const text = [...(new Set(roles).size === 1 ? [roles[0]] : []), `n = ${rows}`].join(", ");
     return name ? `${name} (${text})` : text;
   }
+
+  const MODEL_NAMES = { pls1: "PLS", pcr: "PCR", mlr: "MLR", plsda: "PLS-DA" };
+  const STEP_NAMES = { snv: "SNV", MeanCenter: "MC", RangeSelector: "Range" };
+  /** A step in as few letters as a subtitle has room for: SG15 d1. */
+  function stepText({ op, window, derivative, withStd }) {
+    const own = String(op).split(".").at(-1);
+    if (own === "SavGol") return `SG${window ?? ""}${derivative > 0 ? ` d${derivative}` : ""}`;
+    if (own === "StandardScaler") return withStd === false ? "MC" : "Autoscale";
+    return STEP_NAMES[own] ?? own;
+  }
+  /** What a fitted model is: "PLS  ·  4 LV  ·  SNV + SG15 d1". `count`: its components, of the kind `unit`. */
+  function describeModel({ modelType, steps = [] }, count, unit = "LV") {
+    const before = steps.slice(0, -1).map(stepText);
+    return [MODEL_NAMES[modelType] ?? modelType, ...(Number.isInteger(count) ? [`${count} ${unit}`] : []), ...(before.length ? [before.join(" + ")] : [])].join("  ·  ");
+  }
+
+  const isPlain = (value) => value !== null && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype;
+  /** "T3, T9 and 4 more". */
+  const someOf = (list, count = 5) => (list.length > count + 1 ? `${list.slice(0, count).join(", ")} and ${list.length - count} more` : list.length > 1 ? `${list.slice(0, -1).join(", ")} and ${list.at(-1)}` : list.join(""));
+  const percent = (share) => `${+(100 * share).toPrecision(6)} %`;
 
   /** The lowest and the highest finite value of several lists; null when there is none. */
   function rangeOf(...lists) {
@@ -167,16 +189,43 @@ export function functions({ Dataset, PatworksError, onlyOptions, shown, stable }
     }));
   }
 
-  /** The entries of the legend for groups drawn as lines: none for a single group; those without a colour of their own are one. */
-  function legendOf(groups, colours, label = (group) => group) {
+  /**
+   * The colour and the shape of each group of points, as a Map. Points of any
+   * two groups may lie side by side, where only the first three colours stay
+   * apart for everyone: so those three with four shapes, for nine groups.
+   * Calibration, validation and test have theirs everywhere on the page; what
+   * is beyond the ninth stands together in grey.
+   */
+  function stylesOf(groups) {
+    const shapes = ["circle", "square", "triangle", "diamond"];
+    const own = { 1: "circle", 2: "triangle", 3: "diamond" };
+    const all = Array.from({ length: 9 }, (_, k) => ({ colour: (k % 3) + 1, shape: shapes[((k % 3) + Math.floor(k / 3)) % 4] }));
+    const taken = new Set();
+    const key = ({ colour, shape }) => `${colour} ${shape}`;
+    const styles = new Map();
+    for (const group of groups) {
+      const colour = COLOUR_OF_ROLE[group.toLowerCase()];
+      if (!colour || taken.has(key({ colour, shape: own[colour] }))) continue;
+      styles.set(group, { colour, shape: own[colour] });
+      taken.add(key(styles.get(group)));
+    }
+    const free = all.filter((style) => !taken.has(key(style)));
+    for (const group of groups) if (!styles.has(group)) styles.set(group, group === MISSING ? { colour: "missing", shape: "circle" } : free.shift() ?? { colour: "muted", shape: "circle" });
+    return styles;
+  }
+
+  /** The entries of the legend for groups, `look` giving the colour and the shape of each: none for a single group; those without a colour of their own are one. */
+  function legendOf(groups, look, label = (group) => group) {
     if (groups.length < 2) return [];
-    const others = groups.filter((group) => colours.get(group) === "muted");
-    const entry = (group) => ({ label: label(group), colour: colours.get(group), shape: "line" });
-    return [...groups.filter((group) => colours.get(group) !== "muted" && group !== MISSING).map(entry), ...(others.length ? [{ label: others.length > 1 ? `Other (${others.length} groups)` : label(others[0]), colour: "muted", shape: "line" }] : []), ...(groups.includes(MISSING) ? [entry(MISSING)] : [])];
+    const others = groups.filter((group) => look(group).colour === "muted");
+    const entry = (group) => ({ label: label(group), ...look(group) });
+    return [...groups.filter((group) => look(group).colour !== "muted" && group !== MISSING).map(entry), ...(others.length ? [{ label: others.length > 1 ? `Other (${others.length} groups)` : label(others[0]), ...look(others[0]) }] : []), ...(groups.includes(MISSING) ? [entry(MISSING)] : [])];
   }
 
   /** What a table says of the colours: the value and whether it is missing, with `colorBy`. */
-  const colourColumns = ({ kind, values, label, missing }) => (kind === "none" ? [] : [{ name: label && label !== "Sample" ? label : "Colour", values }, { name: "Missing", values: missing }]);
+  const colourColumns = ({ kind, values, label, missing }) => (kind === "none" ? [] : [{ name: label && label !== "Sample" ? label : "Colour", values }, { name: "Missing", values: missing, quiet: true }]);
+  /** The words of `says` for the colours. */
+  const colouredBy = ({ kind, label, groups }) => (kind === "none" ? "" : `, coloured by ${label || "values that were given"}${kind === "categorical" ? `: ${groups.slice(0, 7).join(", ")}${groups.length > 7 ? " and others" : ""}` : ""}`);
 
   // ----------------------------------------------------------------- spectra
 
@@ -188,6 +237,8 @@ export function functions({ Dataset, PatworksError, onlyOptions, shown, stable }
     if (!pairs?.every((pair) => pair?.length === 2 && Array.from(pair).every(Number.isFinite))) throw refuse("INVALID_OPTION", `exclude of ${name} is a range of the axis, [1720, 1898], or a list of ranges.`);
     return pairs.map(([a, b]) => [Math.min(a, b), Math.max(a, b)]);
   }
+
+  const lineOf = (colours) => (group) => ({ colour: colours.get(group), shape: "line" });
 
   /** The mean and the standard deviation (n - 1; 0 for a single row) of some rows, column by column. A gap in one of them is a gap in both. */
   function meanAndSD(X, cols, rows) {
@@ -274,7 +325,7 @@ export function functions({ Dataset, PatworksError, onlyOptions, shown, stable }
       const shownGroups = groups.map((group, k) => k).slice(0, Math.max(1, Math.min(maxLines, Math.floor(LIMITS.values / cols) - 2 * banded.length)));
       for (const k of banded) marks.push({ mark: "band", x: axis, low: Float64Array.from({ length: cols }, (_, j) => means[k * cols + j] - sds[k * cols + j]), high: Float64Array.from({ length: cols }, (_, j) => means[k * cols + j] + sds[k * cols + j]), colour: colours.get(groups[k]) });
       marks.push(lines(shownGroups.length === groups.length ? means : means.slice(0, shownGroups.length * cols), shownGroups.length, { colour: shownGroups.map((k) => colours.get(groups[k])), names: shownGroups.map((k) => label(groups[k])) }));
-      legend.push(...legendOf(groups, colours, label));
+      legend.push(...legendOf(groups, lineOf(colours), label));
       const columns = [{ name: "Group", values: groups }, { name: "N", values: counts }];
       tables = [{ name: "Mean", columns, matrix: { columns: axis, values: means } }, { name: "SD", columns, matrix: { columns: axis, values: sds } }];
       own.push("mean ± 1 SD");
@@ -292,7 +343,7 @@ export function functions({ Dataset, PatworksError, onlyOptions, shown, stable }
       const more = { names: chosen.map((i) => ids[i]), rows: chosen };
       if (colour.kind === "categorical") {
         more.colour = chosen.map((i) => colours.get(colour.values[i]));
-        legend.push(...legendOf(colour.groups, colours));
+        legend.push(...legendOf(colour.groups, lineOf(colours)));
       } else if (colour.kind === "continuous") {
         more.values = Float64Array.from(chosen, (i) => colour.values[i]);
         scale = { map: "sequential", domain: rangeOf(colour.values) ?? [0, 0], label: colour.label };
@@ -308,7 +359,7 @@ export function functions({ Dataset, PatworksError, onlyOptions, shown, stable }
         notes.push(`${drawn} of ${rows} spectra are drawn, evenly spread${colour.kind === "categorical" && colour.groups.length > 1 ? " over each group" : ""}; the table has all.${drawn === maxLines && maxLines < LINES.most ? ` maxLines draws up to ${LINES.most}.` : ""}`);
       }
       if (broken.length) notes.push(`${broken.length === 1 ? "1 spectrum has" : `${broken.length} spectra have`} gaps, where ${broken.length === 1 ? "its line breaks" : "their lines break"}.`);
-      tables = [{ name: "Spectra", columns: [{ name: "Sample", values: ids }, ...colourColumns(colour), ...(drawn < rows ? [{ name: "Drawn", values: ids.map((_, i) => picked.has(i)) }] : [])], matrix: { columns: axis, values: X } }];
+      tables = [{ name: "Spectra", columns: [{ name: "Sample", values: ids }, ...colourColumns(colour), ...(drawn < rows ? [{ name: "Drawn", values: ids.map((_, i) => picked.has(i)), quiet: true }] : [])], matrix: { columns: axis, values: X } }];
     }
     if (colour.kind === "continuous" && summary === "mean") notes.push("These values are no groups, so all spectra are in one mean.");
     if (colour.missing?.every(Boolean)) notes.push("No sample has a value to colour it by.");
@@ -316,7 +367,7 @@ export function functions({ Dataset, PatworksError, onlyOptions, shown, stable }
 
     const extent = rangeOf(...marks.flatMap(({ mark, y, low, high }) => (mark === "lines" ? [y] : mark === "band" ? [low, high] : [])));
     const what = summary === "mean" ? `The mean of ${drawn === 1 ? "all" : `${drawn} groups of`} ${rows} spectra, with ± 1 standard deviation,` : `${drawn < rows ? `${drawn} of ${rows}` : rows} ${rows === 1 ? "spectrum" : "spectra"}`;
-    const by = colour.kind === "none" || (summary === "mean" && drawn === 1) ? "" : `, coloured by ${colour.label || "values that were given"}${colour.kind === "categorical" ? `: ${colour.groups.slice(0, 7).join(", ")}${colour.groups.length > 7 ? " and others" : ""}` : ""}`;
+    const by = summary === "mean" && drawn === 1 ? "" : colouredBy(colour);
     return {
       figure: FORM,
       kind: "spectra",
@@ -336,6 +387,203 @@ export function functions({ Dataset, PatworksError, onlyOptions, shown, stable }
     };
   }
 
+  // ------------------------------------------------------------------ scores
+
+  /**
+   * The scores that a fitted model has: { text, unit ("LV" or "PC"), cols,
+   * calibration (those of the samples it was fitted on, flat by row; null of
+   * huberPls(), which does not keep them), ids, explainedX, explainedY, of:
+   * what gives those of a dataset, unscaled as the calibration's are }.
+   */
+  async function latentOf(name, model) {
+    if (typeof model?.fit === "function") throw refuse("NOT_FITTED", `${name} takes a fitted model: const fitted = await template.fit(cal).`, "patworks:plot:NoScores");
+    const ids = model?.trainIds;
+    if (typeof model?.transformLatent === "function") return { text: describeModel({ modelType: "PCA" }, model.numComponentsFitted, "PC"), unit: "PC", cols: model.numComponentsFitted, calibration: model.scores, ids, explainedX: model.explainedVarianceRatio, of: (data) => model.transformLatent(data) };
+    const type = model?.modelType;
+    if (type === "pls1" || type === "pcr") {
+      const { numComponents: cols, xScores: calibration, explainedXVarianceRatio, explainedVarianceRatio, explainedYVarianceRatio: explainedY } = await model.latentVariables();
+      const unit = type === "pcr" ? "PC" : "LV";
+      return { text: describeModel(model, cols, unit), unit, cols, calibration, ids, explainedX: explainedXVarianceRatio ?? explainedVarianceRatio, explainedY, of: (data) => model.transform(data) };
+    }
+    if (type === "plsda") return { text: describeModel(model, model.components), unit: "LV", cols: model.components, calibration: model.scores, ids, explainedX: model.explainedX, of: async (data) => { const { scores: found, components: columns, warnings } = await model.predict(data); return { scores: found, columns, warnings }; } };
+    if (type === "KernelPLS" || type === "HuberPLS") {
+      const { numComponentsFitted: cols, xScores } = model.details;
+      return { text: describeModel(model, cols), unit: "LV", cols, calibration: xScores ? Float64Array.from(xScores.flat()) : null, ids, of: (data) => model.transform(data) };
+    }
+    throw refuse("UNSUPPORTED_MODEL", `${name} shows the scores of pls(), pcr(), plsda(), kernelPls(), huberPls() and pw.pca(); ${type ? `${type} has none` : `got ${model !== null && typeof model === "object" ? "an object that is none of them" : shown(model)}`}.`, "patworks:plot:NoScores");
+  }
+
+  /**
+   * The ellipse that holds the share `confidence` of a normal distribution with
+   * the mean and the covariance of some points (plotting.addConfidenceEllipse:
+   * chi-square with two degrees of freedom, sqrt(-2 ln(1 - confidence))). Its
+   * axes come from the covariance in closed form.
+   */
+  function dataEllipse(x, y, rows, confidence) {
+    const n = rows.length;
+    const mean = (list) => rows.reduce((sum, i) => sum + list[i], 0) / n;
+    const center = [mean(x), mean(y)];
+    const about = (u, v, a, b) => rows.reduce((sum, i) => sum + (u[i] - a) * (v[i] - b), 0) / (n - 1);
+    const [sxx, sxy, syy] = [about(x, x, center[0], center[0]), about(x, y, ...center), about(y, y, center[1], center[1])];
+    const half = Math.hypot((sxx - syy) / 2, sxy);
+    const [long, short] = [half, -half].map((part) => Math.sqrt(Math.max(0, (sxx + syy) / 2 + part)));
+    const angle = Math.atan2(2 * sxy, sxx - syy) / 2;
+    const radius = Math.sqrt(-2 * Math.log(1 - confidence));
+    const at = Array.from({ length: 257 }, (_, k) => (2 * Math.PI * k) / 256);
+    const [cos, sin] = [Math.cos(angle), Math.sin(angle)];
+    return {
+      n,
+      center,
+      width: 2 * radius * long,
+      height: 2 * radius * short,
+      angle: ((angle * 180) / Math.PI + 180) % 180,
+      covariance: [[sxx, sxy], [sxy, syy]],
+      curve: { x: Float64Array.from(at, (t) => center[0] + radius * (long * Math.cos(t) * cos - short * Math.sin(t) * sin)), y: Float64Array.from(at, (t) => center[1] + radius * (long * Math.cos(t) * sin + short * Math.sin(t) * cos)) },
+    };
+  }
+
+  /**
+   * scores(model, dataset, { components, colorBy, ellipse, confidence, title,
+   * subtitle }): the samples on two components of a fitted model, with the
+   * Hotelling T2 limit for new samples (patworks.plot.scores), or with an
+   * ellipse around each group (plotting.ScoresPlot, addConfidenceEllipse).
+   * Without a dataset, scores(model, { ... }), those it was fitted on. A model
+   * with one component is drawn over the number of the sample, whatever
+   * `components` says.
+   */
+  async function scores(model, data, options) {
+    const name = "plots.scores()";
+    if (options === undefined && isPlain(data)) [data, options] = [undefined, data];
+    options ??= {};
+    onlyOptions(name, options, ["components", "colorBy", "ellipse", "confidence", "title", "subtitle"]);
+    const { components = [1, 2], colorBy, ellipse = true, confidence = 0.95 } = options;
+    if (![true, false, "group"].includes(ellipse)) throw refuse("INVALID_OPTION", `ellipse of ${name} is true (the limit of the model), "group" (an ellipse around each group) or false; got ${shown(ellipse)}.`);
+    if (!(typeof confidence === "number" && confidence > 0 && confidence < 1)) throw refuse("INVALID_OPTION", `confidence of ${name} is a number between 0 and 1; got ${shown(confidence)}.`);
+    const wanted = Array.isArray(components) || ArrayBuffer.isView(components) ? Array.from(components) : [];
+    if (wanted.length !== 2 || !wanted.every((c) => Number.isInteger(c) && c >= 1)) throw refuse("INVALID_OPTION", `components of ${name} are two whole numbers from 1, [1, 2]; got ${shown(ArrayBuffer.isView(components) ? wanted : components)}.`);
+    const dataset = data === undefined || data === null ? null : datasetOf(name, data);
+    const { title, subtitle: said } = headings(name, options, { title: "Scores" });
+    const latent = await latentOf(name, model);
+    const { unit, cols, calibration, explainedX, explainedY } = latent;
+    const single = cols === 1;
+    if (!single && wanted.some((c) => c > cols)) throw refuse("INVALID_OPTION", `The model has ${cols} components; ${name} was asked for ${wanted.join(" and ")}.`, "patworks:plot:Components");
+    if (!single && wanted[0] === wanted[1]) throw refuse("INVALID_OPTION", `components of ${name} are two different ones; got ${wanted.join(" and ")}.`, "patworks:plotting:InvalidComponents");
+    const shownOnes = single ? [1] : wanted;
+    if (!calibration && (ellipse === true || !dataset)) throw refuse("UNSUPPORTED_MODEL", `huberPls() does not keep the scores of its calibration samples, from which their figure and the limit are made: give ${name} the samples, and ellipse: "group" or false.`, "patworks:plot:NoScores");
+
+    let T = calibration;
+    let ids = latent.ids;
+    const notes = [];
+    if (dataset) {
+      if (!dataset.rows) throw refuse("EMPTY", `${name} needs at least one sample; this dataset has none.`, "patworks:plot:Data");
+      const found = await latent.of(dataset);
+      T = found.scores;
+      ids = dataset.ids;
+      notes.push(...(found.warnings ?? []));
+    } else if (typeof colorBy === "string") throw refuse("INVALID_OPTION", `colorBy: ${shown(colorBy)} of ${name} is a column of the samples: give them as the second argument, scores(fitted, cal, { colorBy }).`, "patworks:plot:ColorBy");
+    const rows = ids.length;
+    const colour = colouring(name, dataset ?? { rows }, colorBy);
+    const column = (c) => Float64Array.from({ length: rows }, (_, i) => T[i * cols + c - 1]);
+    const [x, y] = single ? [Float64Array.from({ length: rows }, (_, i) => i + 1), column(1)] : shownOnes.map(column);
+    const share = (list, c) => (Number.isFinite(list?.[c - 1]) ? `${(100 * list[c - 1]).toFixed(1)} %` : "");
+    const axisOf = (c) => {
+      const [ofX, ofY] = [share(explainedX, c), share(explainedY, c)];
+      return `${unit}${c}${ofX ? ` (${ofY ? `${ofX} X, ${ofY} Y` : ofX})` : ""}`;
+    };
+    const labels = single ? ["Sample number", axisOf(1)] : shownOnes.map(axisOf);
+
+    const marks = [...(single ? [] : [{ mark: "rule", axis: "x", at: 0 }]), { mark: "rule", axis: "y", at: 0 }];
+    const legend = [];
+    const styles = stylesOf(colour.groups);
+    const rowsOf = new Map(colour.groups.map((group) => [group, []]));
+    if (colour.kind === "categorical") colour.values.forEach((group, i) => rowsOf.get(group).push(i));
+    const all = ids.map((_, i) => i);
+    const info = { components: shownOnes, numSamples: rows };
+    let outside = null;
+    const curves = [];
+    if (ellipse === true) {
+      const n = calibration.length / cols;
+      if (n <= shownOnes.length) throw refuse("TOO_FEW_ROWS", `The limit needs more calibration samples (${n}) than components (${shownOnes.length}); ellipse: false leaves it out.`, "patworks:plot:TooFewSamples");
+      const limit = await scoreEllipse({ X: calibration, rows: n, cols }, { components: shownOnes, confidence, points: { X: T, rows, cols } });
+      outside = limit.outside;
+      Object.assign(info, { confidence, t2Limit: limit.limit, ellipseRadii: limit.radii, ellipseCenter: limit.center, covariance: limit.covariance, numOutside: outside.filter(Boolean).length });
+      if (single) for (const at of limit.curve) marks.push({ mark: "rule", axis: "y", at, colour: "limit", dash: true });
+      curves.push(single ? { x: [], y: limit.curve } : { x: Float64Array.from(limit.curve, ([v]) => v), y: Float64Array.from(limit.curve, ([, v]) => v), colour: "limit" });
+    } else if (ellipse === "group") {
+      if (single) throw refuse("INVALID_OPTION", `An ellipse needs two components, and the model has one: ellipse of ${name} is true or false here.`, "patworks:plotting:InvalidEllipse");
+      const groups = colour.kind === "categorical" ? colour.groups.filter((group) => typeof styles.get(group).colour === "number") : ["All"];
+      const large = groups.filter((group) => (rowsOf.get(group) ?? all).length >= 3);
+      if (!large.length) throw refuse("TOO_FEW_ROWS", `An ellipse needs at least three samples, and ${groups.length > 1 ? "no group has so many" : `there ${rows === 1 ? "is" : "are"} ${rows}`}; ellipse: false leaves it out.`, "patworks:plotting:InvalidEllipse");
+      info.confidence = confidence;
+      info.ellipses = large.map((group) => {
+        const { curve, ...found } = dataEllipse(x, y, rowsOf.get(group) ?? all, confidence);
+        curves.push({ ...curve, colour: groups[0] === "All" ? "limit" : styles.get(group).colour });
+        return { group, ...found };
+      });
+      const small = groups.filter((group) => !large.includes(group));
+      if (small.length) notes.push(`${someOf(small)} ${small.length > 1 ? "have" : "has"} fewer than three samples, and no ellipse.`);
+      if (groups.length < colour.groups.length) notes.push("What is grey has no ellipse.");
+    }
+    if (!single) for (const { x: cx, y: cy, colour: of } of curves) marks.push({ mark: "lines", x: cx, y: cy, count: 1, colour: of, dash: true, quiet: true });
+
+    // The samples outside: the names of the farthest are written beside them.
+    const beyond = outside ? all.filter((i) => outside[i]) : [];
+    if (beyond.length > POINTS.named) {
+      const { ellipseCenter: [cx, cy], covariance: [[a, b], [, d] = []] } = info;
+      const far = (i) => (single ? Math.abs(y[i] - cx) : (d * (x[i] - cx) ** 2 - 2 * b * (x[i] - cx) * (y[i] - cy) + a * (y[i] - cy) ** 2) / (a * d - b * b));
+      beyond.sort((i, j) => far(j) - far(i));
+    }
+    const named = new Set(beyond.slice(0, POINTS.named));
+
+    const chosen = spread(colour.kind === "categorical" ? [...rowsOf.values()] : [all], POINTS.most);
+    const picked = new Set(chosen);
+    const pick = (list) => (chosen.length === rows ? list : Float64Array.from(chosen, (i) => list[i]));
+    const points = { mark: "points", x: pick(x), y: pick(y), names: chosen.map((i) => ids[i]), rows: chosen };
+    let scale;
+    if (colour.kind === "categorical") {
+      points.colour = chosen.map((i) => styles.get(colour.values[i]).colour);
+      points.shape = chosen.map((i) => styles.get(colour.values[i]).shape);
+      legend.push(...legendOf(colour.groups, (group) => styles.get(group)));
+    } else if (colour.kind === "continuous") {
+      points.values = Float64Array.from(chosen, (i) => colour.values[i]);
+      scale = { map: "sequential", domain: rangeOf(colour.values) ?? [0, 0], label: colour.label };
+      if (colour.missing.includes(true)) legend.push({ label: MISSING, colour: "missing", shape: "circle" });
+    }
+    if (named.size) points.labels = chosen.map((i) => (named.has(i) ? ids[i] : ""));
+    marks.push(points);
+    if (ellipse === true) legend.push({ label: `${percent(confidence)} T² limit`, colour: "limit", shape: "dash" });
+    if (ellipse === "group") legend.push({ label: `${percent(confidence)} ellipse of ${info.ellipses.length > 1 ? "each group" : "the samples"}`, colour: "limit", shape: "dash" });
+    if (chosen.length < rows) notes.push(`${chosen.length} of ${rows} samples are drawn, evenly spread; the table has all.`);
+    if (colour.missing?.every(Boolean)) notes.push("No sample has a value to colour it by.");
+
+    const names = beyond.map((i) => ids[i]);
+    return {
+      figure: FORM,
+      kind: "scores",
+      title,
+      subtitle: said ?? [latent.text, dataset ? describeData(dataset) : `calibration, n = ${rows}`].join("  ·  "),
+      panels: [{
+        height: 380,
+        x: { label: labels[0], domain: single ? [0, rows + 1] : roomy(rangeOf(x, ...curves.map((curve) => curve.x))), ...(single && { whole: true }) },
+        y: { label: labels[1], domain: roomy(rangeOf(y, ...curves.map((curve) => curve.y))) },
+        ...(scale && { scale }),
+        marks,
+      }],
+      legend,
+      ...(notes.length && { note: notes.join(" ") }),
+      says: `The scores of ${rows} ${rows === 1 ? "sample" : "samples"} on ${single ? labels[1] : labels.join(" and ")}${colouredBy(colour)}${outside ? `; ${names.length ? `${names.length} ${names.length === 1 ? "is" : "are"} outside the ${percent(confidence)} limit: ${someOf(names)}` : `none is outside the ${percent(confidence)} limit`}` : ""}.`,
+      tables: [{ name: "Scores", columns: [
+        { name: "Sample", values: ids },
+        ...(single ? [{ name: labels[0], values: x, quiet: true }] : []),
+        ...shownOnes.map((c, k) => ({ name: `${unit}${c}`, values: single ? y : [x, y][k] })),
+        ...(outside ? [{ name: "Outside limit", values: outside }] : []),
+        ...colourColumns(colour),
+        ...(chosen.length < rows ? [{ name: "Drawn", values: all.map((i) => picked.has(i)), quiet: true }] : []),
+      ] }],
+      info: { ...info, colorKind: colour.kind },
+    };
+  }
+
   // Each on copies of what it is given, taken as it is called.
-  return Object.fromEntries(Object.entries({ spectra }).map(([name, make]) => [name, async (...given) => make(...given.map((value) => stable(value)))]));
+  return Object.fromEntries(Object.entries({ spectra, scores }).map(([name, make]) => [name, async (...given) => make(...given.map((value) => stable(value)))]));
 }

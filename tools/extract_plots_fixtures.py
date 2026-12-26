@@ -7,15 +7,16 @@ Two sources:
 
   tests     PlotApiTest, PlotApiReviewFixesTest, AuditPlotFixesTest and
             PlottingTest: labels, legends, the numbers of a plot's Data and
-            Info, errors. Every case quotes MATLAB lines that must occur
+            Info, errors; ScoreEllipseTest is with the diagnostics
+            (extract_diagnostics_fixtures.py). Every case quotes MATLAB lines that must occur
             verbatim (their line numbers are recorded), so an upstream change
             stops this script instead of leaving a stale fixture. Their
             spectra are a formula plus MATLAB's randn, which is not
             available: here the noise is NumPy's, and what a test compares
             with numbers of its own data (a mean) is computed from these data
             by NumPy.
-  drawn     tests/fixtures/plotting_reference.json: the lines and the legends
-            that Matplotlib drew for the source PATworks was ported from,
+  drawn     tests/fixtures/plotting_reference.json: the lines, the points, the
+            ellipses and the legends that Matplotlib drew for the source PATworks was ported from,
             which PlottingReferenceTest holds PATworks to. Copied for the
             classes named in CLASSES.
 
@@ -28,8 +29,9 @@ import subprocess
 import sys
 
 import numpy as np
+from scipy.special import betaincinv
 
-CLASSES = ["SpectraPlot"]
+CLASSES = ["SpectraPlot", "ScoresPlot"]
 
 
 class Source:
@@ -122,6 +124,56 @@ def spectra_cases(root):
     return {"data": data, "cases": cases, "refused": refused}
 
 
+def new_limit(n, k, confidence=0.95):
+    """The T2 limit of a new sample as the tests write it: with betaincinv, not with an F distribution."""
+    x = betaincinv(k / 2, (n - k) / 2, confidence)
+    return k * (n**2 - 1) / (n * (n - k)) * ((n - k) / k) * x / (1 - x)
+
+
+def scores_cases(root):
+    """What the tests state of patworks.plot.scores, ScoresPlot and addConfidenceEllipse. The data are those of spectra_cases."""
+    api, fixes, audit, old = (Source(root, f"{name}.m") for name in ("PlotApiTest", "PlotApiReviewFixesTest", "AuditPlotFixesTest", "PlottingTest"))
+    model = api.pin("function setup", "pipe = patworks.Pipeline({patworks.preprocessing.MeanCenter(), ...", "patworks.regression.PLS(NumComponents=2)});", 'testCase.Model = pipe.fit(testCase.Data.role("calibration"));')
+    first, whitened = "scoresUseTheModelAndMarkTheLimit", "scoresOfAWhitenedPCAAreOnTheScaleOfTheLimit"
+    limit = new_limit(20, 2)
+    # The spectra of the whitened test are a formula, so all of it can be computed.
+    t = np.arange(1.0, 21.0)
+    X = np.column_stack([10 * np.sin(0.7 * t), 8 * np.cos(1.3 * t), 3 * np.sin(2.1 * t + 1), t / 4])
+    X[6] += [40, 30, 0, 0]
+    centred = X - X.mean(axis=0)
+    T = centred @ np.linalg.svd(centred, full_matrices=False)[2][:2].T
+    closed = (20**2 - 1) / 20 * ((1 - 0.95) ** (-2 / 18) - 1)
+    outside = np.einsum("ij,ij->i", T @ np.linalg.inv(np.cov(T.T)), T) > closed
+    if np.flatnonzero(outside).tolist() != [6]:
+        sys.exit("the seventh sample alone should be outside, as the test asserts")
+    return {
+        "model": model,
+        "limit": {
+            "source": api.pin(first, "testCase.verifyEqual(height(h.Data), d.NumSamples);", "testCase.verifyEqual(h.Data.LV1, T(:, 1), AbsTol=1e-12);", 'testCase.verifyTrue(startsWith(string(h.Axes.XLabel.String), "LV1 ("));',
+                              'testCase.verifyTrue(contains(string(h.Axes.XLabel.String), "% Y"));', "x = betaincinv(0.95, 1, (n - 2)/2);", "limit = 2*(n^2 - 1)/(n*(n - 2)) * ((n - 2)/2) * x/(1 - x);",
+                              "testCase.verifyEqual(h.Info.T2Limit, limit, RelTol=1e-10);", "testCase.verifyEqual(h.Info.EllipseRadii(1), expected, RelTol=1e-10);", "testCase.verifyEqual(h.Info.NumOutside, nnz(h.Data.OutsideLimit));",
+                              'testCase.verifyTrue(contains(string(h.Axes.Subtitle.String), "PLS  ·  2 LV  ·  MC"));'),
+            "t2Limit": limit, "relTol": 1e-10, "scoreTol": 1e-12, "subtitleHas": "PLS  ·  2 LV  ·  MC", "xLabelStarts": "LV1 (", "xLabelHas": "% Y"},
+        "calibration": {"source": api.pin("scoresWithoutDataShowCalibration", 'h = patworks.plot.scores(testCase.Model, Visible="off", Ellipse=false);', "testCase.verifyEqual(height(h.Data), 20);", "testCase.verifyEmpty(h.Graphics.Ellipse);"), "rows": 20},
+        "pca": {"source": api.pin("pcaScoresReportExplainedVariance", "model = patworks.decomposition.PCA(NumComponents=3).fit(testCase.Data);", "Components=[1 3]", 'testCase.verifyEqual(string(h.Axes.YLabel.String), sprintf("PC3 (%.1f %%)", ratio(3)));'), "components": [1, 3]},
+        "covariance": {"source": fixes.pin("scoresEllipseUsesTheScoreCovarianceAndFLimit", "S = cov(T);", "projected = transform(testCase.PLS2, testCase.Data) - mean(T, 1);", "outside = sum((projected / S) .* projected, 2) > limit;",
+                                           "testCase.verifyEqual(h.Data.OutsideLimit, outside);", "testCase.verifyEqual(h.Info.Covariance, S, AbsTol=1e-12);"), "tol": 1e-12},
+        "missing": {"source": fixes.pin("missingContinuousColorByIsGreyNotTheMinimum", "Y = d.Y; Y([3 8], 1) = NaN;", 'map = patworks.plot.scores(testCase.PLS2, d, ColorBy=values, Visible="off");', "testCase.verifyEqual(sum(drawn), d.NumSamples);"), "rows": [3, 8]},
+        "single": {"source": fixes.pin("oneComponentModelsPlot", "one = fit(patworks.regression.PLS(NumComponents=1), cal);", "testCase.verifyEqual(h.Data.SampleIndex, (1:cal.NumSamples).');", "testCase.verifyEqual(h.Data.LV1, transform(one, cal), AbsTol=1e-12);",
+                                       "x = betaincinv(0.95, 0.5, (n - 1)/2);", "limit = (n^2 - 1)/(n*(n - 1)) * (n - 1) * x/(1 - x);", "testCase.verifyEqual(h.Info.T2Limit, limit, RelTol=1e-10);"),
+                   "t2Limit": new_limit(20, 1), "relTol": 1e-10},
+        "whitened": {"source": audit.pin(whitened, "X = [10*sin(0.7*t), 8*cos(1.3*t), 3*sin(2.1*t + 1), t/4];", "X(7, :) = X(7, :) + [40 30 0 0];", "PCA(NumComponents=2, Whiten=true)", "t2Limit = (n^2 - 1)/n * ((1 - 0.95)^(-2/(n - 2)) - 1);",
+                                         "testCase.assertEqual(find(expectedOutside), 7);", "testCase.verifyEqual(abs(h.Data.PC1), abs(T(:, 1)), AbsTol=1e-9);", "testCase.verifyEqual(h.Info.T2Limit, t2Limit, RelTol=1e-8);", "testCase.verifyEqual(h.Info.NumOutside, 1);"),
+                     "X": X.tolist(), "absScores": np.abs(T).tolist(), "tol": 1e-9, "t2Limit": closed, "relTol": 1e-8, "outside": [7]},
+        "ellipse": {"source": old.pin("ellipseMatchesKnownSampleCovariance", "ax,[-1 0 1 0],[0 -1 0 1],NStd=2,Alpha=0.4);", "testCase.verifyEqual(geometry.Center,[0 0]);", "testCase.verifyEqual(geometry.Covariance,eye(2)*2/3,AbsTol=1e-15);",
+                                      "testCase.verifyEqual(geometry.Width,4*sqrt(2/3),AbsTol=1e-14);", "testCase.verifyEqual(geometry.Height,geometry.Width,AbsTol=1e-14);", "ax,[1 2],[3 4]),'patworks:plotting:InvalidEllipse');"),
+                    "x": [-1, 0, 1, 0], "y": [0, -1, 0, 1], "numStd": 2, "center": [0, 0], "covariance": [[2 / 3, 0], [0, 2 / 3]], "width": 4 * np.sqrt(2 / 3), "tol": 1e-14, "tooFew": {"x": [1, 2], "y": [3, 4], "error": "patworks:plotting:InvalidEllipse"}},
+        "components": {"source": old.pin("rejectsInvalidComponentsAndDimensions", "'patworks:plotting:InvalidComponents');"), "error": "patworks:plotting:InvalidComponents"},
+        "variance": {"source": old.pin("scoresAndParityPlotsAnnotateVarianceAndModelSpecs", "ExplainedVariance=[0.584 0.193], ...", "ExplainedYVariance=[0.712 0.165]);", 'testCase.verifyEqual(string(sAx.XLabel.String),"LV1 (58.4% X, 71.2% Y)");',
+                                       'testCase.verifyEqual(string(sAx.YLabel.String),"LV2 (19.3% X, 16.5% Y)");'), "x": [0.584, 0.193], "y": [0.712, 0.165], "labels": ["LV1 (58.4% X, 71.2% Y)", "LV2 (19.3% X, 16.5% Y)"]},
+    }
+
+
 def array(value):
     """A list as MATLAB reads it: a matrix goes down its columns."""
     flat = np.array(value["data"], dtype=float)
@@ -135,7 +187,8 @@ def drawn_cases(root):
     fixture = json.loads((root / "tests/fixtures/plotting_reference.json").read_text())
     cases = [
         {"name": case["name"], "className": case["className"], "inputs": [array(value) for value in case["inputs"]], "options": json.loads(case["optionsJson"]),
-         "renderOptions": json.loads(case["renderOptionsJson"]), "legend": case["legend"], "lines": [{"label": line["label"], "x": array(line["x"]), "y": array(line["y"])} for line in case["lineData"]]}
+         "renderOptions": json.loads(case["renderOptionsJson"]), "legend": case["legend"], "lines": [{"label": line["label"], "x": array(line["x"]), "y": array(line["y"])} for line in case["lineData"]],
+         "points": [array(points) for points in case["scatterData"]], "ellipses": [{**ellipse, "center": array(ellipse["center"])} for ellipse in case["ellipses"]]}
         for case in fixture["cases"] if case["className"] in CLASSES
     ]
     return {"file": "tests/fixtures/plotting_reference.json", "sourceCommit": fixture["metadata"]["sourceCommit"], "matplotlib": fixture["metadata"]["matplotlibVersion"], "cases": cases}
@@ -147,11 +200,11 @@ def main() -> None:
     out = {
         "source": "https://github.com/JeppeHagedorn/patworks", "patworksCommit": commit, "licence": "MIT, Copyright (c) 2026 JeppeHagedorn",
         "note": "Written by tools/extract_plots_fixtures.py: what PATworks' tests state of its plots. The noise of the data is NumPy's in place of MATLAB's randn.",
-        "spectra": spectra_cases(root), "drawn": drawn_cases(root),
+        "spectra": spectra_cases(root), "scores": scores_cases(root), "drawn": drawn_cases(root),
     }
     target = pathlib.Path(__file__).resolve().parents[1] / "crates/patworks-core/tests/fixtures/plots_patworks.json"
     target.write_text(json.dumps(out, separators=(",", ":")).replace('{"name":', '\n{"name":') + "\n")
-    print(f"wrote {target.name}: {len(out['spectra']['cases'])} cases of spectra, {len(out['drawn']['cases'])} drawn; PATworks {commit[:7]}")
+    print(f"wrote {target.name}: {len(out['spectra']['cases'])} cases of spectra, {len(out['scores'])} of scores, {len(out['drawn']['cases'])} drawn; PATworks {commit[:7]}")
 
 
 if __name__ == "__main__":

@@ -1,5 +1,7 @@
 {
  "mean spectrum": ["spectra+SpectraPlot"],
  "plot the spectra": ["spectra+SpectraPlot"],
- "figure": ["spectra+SpectraPlot"]
+ "figure": ["spectra+SpectraPlot", "scores+ScoresPlot+addConfidenceEllipse"],
+ "score plot": ["scores+ScoresPlot+addConfidenceEllipse"],
+ "ellipse for each group": ["scores+ScoresPlot+addConfidenceEllipse"]
 }

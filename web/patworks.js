@@ -21219,7 +21219,7 @@ export const predictorEnvelope = later(envelopePart, "predictorEnvelope()", "Pre
 // ============================================================ end of later families
 
 // ============================================================ plots (wave 12)
-const plotPart = laterPart("The functions that make figures", () => import("./plots.js"), () => ({ Dataset, PatworksError, onlyOptions, shown, stable }));
+const plotPart = laterPart("The functions that make figures", () => import("./plots.js"), () => ({ Dataset, PatworksError, onlyOptions, scoreEllipse, shown, stable }));
 /**
  * PATworks' plots (patworks.plot, patworks.plotting) as figures: each
  * plots.<name>(dataset or result, options) gives a promise of plain data, with
@@ -21229,5 +21229,6 @@ const plotPart = laterPart("The functions that make figures", () => import("./pl
  */
 export const plots = Object.freeze({
   spectra: (...args) => viaPart(plotPart, "spectra", args, false),
+  scores: (...args) => viaPart(plotPart, "scores", args, false),
 });
 // ============================================================ end of plots
