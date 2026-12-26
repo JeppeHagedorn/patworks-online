@@ -310,7 +310,7 @@ had before it (the extras 8 bytes more, of alignment):
 | extras | 2,938,871 | 1,023,849 | 606,972 | 52,817 |
 | later families | 105,941 | 42,435 | 12,083 | 2,672 |
 | later families with rotated, sparse and kernel PCA | 229,443 | 89,051 | 41,509 | 5,022 |
-| later families with the maps of the samples too | 295,060 | 112,846 | 62,373 | 6,281 |
+| later families with the maps of the samples too | 301,438 | 115,227 | 62,627 | 6,343 |
 
 First results in fresh Chromium (gzip, 40 ms round trip, no offline copy
 yet; medians of 4 interleaved loads; ms), measured on 2026-12-17 with the

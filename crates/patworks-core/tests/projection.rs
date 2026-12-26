@@ -19,12 +19,13 @@ mod common;
 use common::{flat, load, load_beer, matrix, max_abs_diff, transpose};
 use patworks_core::kernel_pca::{KernelPca, KernelPcaOptions};
 use patworks_core::pca::{Pca, Solver};
-use patworks_core::regressors::kernel::KernelKind;
+use patworks_core::regressors::kernel::{center_kernel, kernel_matrix_pls, KernelKind};
 use patworks_core::rotation::{
     check_rotation, orthomax, rotated_pca, shares_by_squares, LatentProjection, OrthomaxMethod,
     OrthomaxOptions,
 };
 use patworks_core::sparse_pca::{sparse_loading, SparseAlgorithm, SparsePca, SparsePcaOptions};
+use patworks_core::svd::svd_partial;
 use patworks_core::Mat;
 use serde_json::Value;
 
@@ -255,6 +256,64 @@ fn orthomax_at_its_edges() {
             .gamma,
         0.0
     );
+}
+
+#[test]
+fn a_constant_variable_does_not_turn_normalised_components() {
+    // Wide, tall and small sets of three directions, the second and third ever
+    // weaker, with five constant variables among the first and in the middle.
+    // The truth: the PCA of the other variables, its loadings with rows of zero.
+    let mut state = 7u64;
+    let mut next = || {
+        state = state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (state >> 11) as f64 / (1u64 << 53) as f64 - 0.5
+    };
+    let options = OrthomaxOptions {
+        normalize: true,
+        tolerance: 1e-14,
+        ..Default::default()
+    };
+    for (n, p) in [(40, 200), (200, 40), (30, 2000), (6, 12_usize)] {
+        for step in [1.0, 0.1, 0.01, 0.001] {
+            let (a, b): (Vec<f64>, Vec<f64>) = (
+                (0..3 * n)
+                    .map(|at| next() * [1.0, step, step * step][at % 3])
+                    .collect(),
+                (0..3 * p).map(|_| next()).collect(),
+            );
+            let mut x = times(&Mat::new(n, 3, a).unwrap(), &Mat::new(3, p, b).unwrap());
+            let constant = |j: usize| j < 3 || j == p / 2 || j == p / 2 + 1;
+            let others: Vec<usize> = (0..p).filter(|j| !constant(*j)).collect();
+            let rows = transpose(&x).select_rows(&others);
+            let pca = Pca::fit_with(&transpose(&rows), Some(3), Solver::Full).unwrap();
+            let mut padded = Mat::zeros(p, 3);
+            for (row, j) in others.iter().enumerate() {
+                for a in 0..3 {
+                    padded.data[3 * j + a] = pca.components.get(a, row);
+                }
+            }
+            let truth = orthomax(&padded, &options).unwrap().rotated;
+            let mut seen = Vec::new();
+            for value in [0.0, 0.1, 0.3, 123.456] {
+                for i in 0..n {
+                    for j in (0..p).filter(|j| constant(*j)) {
+                        x.data[p * i + j] = value;
+                    }
+                }
+                let model = rotated_pca(&x, 3, &options).unwrap().0;
+                seen.push(max_abs_diff(&model.loadings.data, &truth.data));
+            }
+            println!(
+                "normalised, constant variables, {n} x {p}, directions {step} apart: {}",
+                said(&seen)
+            );
+            // (The search ends when the criterion, flat at its top, changes by
+            // 1e-14: an angle of 1e-7. Turned by rounding they are 0.01 to 1 off.)
+            assert!(seen.iter().all(|v| *v <= 1e-6), "{}", said(&seen));
+        }
+    }
 }
 
 #[test]
@@ -851,6 +910,55 @@ fn kernel_pca_against_scikit_learn() {
             said(&seen)
         );
         assert!(seen.iter().all(|v| *v <= 1e-8), "{}", said(&seen));
+    }
+}
+
+#[test]
+fn kernel_pca_by_another_method_for_the_eigenvalues() {
+    // All components there are, against the one-sided Jacobi method on the
+    // same centred kernel: the values, the shares, and that the scores give
+    // the kernel back.
+    let x = matrix(&load_beer()["calibration"]["X"]);
+    let cases = [
+        (KernelKind::Rbf, None),
+        (KernelKind::Rbf, Some(1e-9)),
+        (KernelKind::Polynomial, None),
+        (KernelKind::Linear, None),
+    ];
+    for (kernel, kernel_scale) in cases {
+        let options = |num_components| KernelPcaOptions {
+            num_components,
+            kernel,
+            kernel_scale,
+            ..Default::default()
+        };
+        let most = x.rows - 1;
+        let model = KernelPca::fit(&x, &options(most)).unwrap();
+        let (k, _, _) = center_kernel(&kernel_matrix_pls(
+            &model.training,
+            &model.training,
+            &model.kernel,
+        ));
+        let svd = svd_partial(&k, most);
+        let largest = svd.s[0];
+        let values = max_abs_diff(&model.eigenvalues, &svd.s[..most]) / largest;
+        let all: f64 = svd.s[..most].iter().sum();
+        let shares = (model.eigenvalues[0] / all - model.explained_variance_ratio[0]).abs();
+        let back = times(&model.scores, &transpose(&model.scores));
+        let kernels = max_abs_diff(&back.data, &k.data) / largest;
+        let few = KernelPca::fit(&x, &options(2)).unwrap();
+        let first = few.eigenvalues == model.eigenvalues[..2]
+            && (0..x.rows).all(|i| few.scores.row(i) == &model.scores.row(i)[..2]);
+        println!(
+            "kernel PCA {}, {kernel_scale:?}, {most} components: values, share, kernel {}",
+            kernel.name(),
+            said(&[values, shares, kernels])
+        );
+        assert!(values <= 1e-13 && shares <= 1e-13 && kernels <= 1e-12);
+        assert!(
+            first,
+            "the first two do not depend on how many are asked for"
+        );
     }
 }
 

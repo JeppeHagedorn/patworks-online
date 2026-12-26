@@ -4,9 +4,9 @@
 //! The kernel matrix of the n centred training rows, centred in the feature
 //! space, is taken apart into its eigenvectors v and eigenvalues l; the scores
 //! are v sqrt(l), and a new row gets its centred kernel against the training
-//! rows times v / sqrt(l). That matrix has no negative eigenvalue beyond
-//! rounding, so the singular values of the one-sided Jacobi method (`svd`) are
-//! its eigenvalues.
+//! rows times v / sqrt(l). The eigenvalues come from its tridiagonal form, and
+//! of the vectors only those that are kept (`topsvd::symmetric_top`): MATLAB's
+//! `eig` finds them all.
 
 use crate::error::{Error, Result};
 use crate::linear::spacing;
@@ -15,7 +15,7 @@ use crate::regressors::kernel::{
     center_kernel, center_test_kernel, kernel_matrix_pls, kernel_scale, KernelKind, KernelSpec,
 };
 use crate::regressors::linalg::{matmul, standardize};
-use crate::svd::svd_partial;
+use crate::topsvd::symmetric_top;
 
 #[derive(Clone, Debug)]
 pub struct KernelPcaOptions {
@@ -63,6 +63,48 @@ pub struct KernelPca {
     pub dual_coefficients: Mat,
 }
 
+/// A width as it is told: three digits.
+fn told(width: f64) -> String {
+    if (1e-3..1e5).contains(&width) {
+        let digits = (2 - width.log10().floor() as i32).max(0) as usize;
+        format!("{width:.digits$}")
+    } else {
+        format!("{width:.2e}")
+    }
+}
+
+/// How to come to a kernel with enough components, for the refusal of `count`.
+fn advice(x: &Mat, training: &Mat, count: usize, positive: usize, o: &KernelPcaOptions) -> String {
+    let n = training.rows;
+    let given = o.kernel_scale.filter(|_| o.kernel != KernelKind::Linear);
+    if training.data.iter().all(|v| *v == 0.0) || (positive == 0 && given.is_none()) {
+        return format!(". These {n} spectra do not differ.");
+    }
+    if count >= n {
+        return format!(
+            "; {n} samples have {} at most, so take fewer components.",
+            n - 1
+        );
+    }
+    // A width that is far too large, if the kernel's own does better.
+    let own = given.and_then(|_| {
+        let options = KernelPcaOptions {
+            kernel_scale: None,
+            ..o.clone()
+        };
+        KernelPca::fit(x, &options).ok()
+    });
+    if let (Some(width), Some(own)) = (given, own) {
+        let own = own.kernel.scale;
+        return format!(". With KernelScale {} the kernel hardly tells these spectra apart: \"auto\" gives {}, so take a width nearer to that.", told(width), told(own));
+    }
+    match positive {
+        0 => ". Take a smaller KernelScale and fewer components.".into(),
+        1 => "; take 1 component.".into(),
+        _ => format!("; take {positive} components or fewer."),
+    }
+}
+
 impl KernelPca {
     pub fn fit(x: &Mat, o: &KernelPcaOptions) -> Result<Self> {
         let n = x.rows;
@@ -102,21 +144,30 @@ impl KernelPca {
                 "The kernel of these spectra exceeds numeric range; take a larger KernelScale or a lower Degree.",
             ));
         }
-        let svd = svd_partial(&k, count.min(n));
-        let cut = (n as f64 * spacing(svd.s[0])).max(f64::MIN_POSITIVE);
-        let positive = svd.s.iter().filter(|v| **v > cut).count();
+        // At a power of two near its largest value, so that no square leaves the
+        // range of numbers.
+        let largest = k.data.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+        let unit = if largest > 0.0 {
+            2f64.powi((largest.log2().round() as i32).clamp(-1000, 1000))
+        } else {
+            1.0
+        };
+        let scaled = k.data.iter().map(|v| v / unit).collect();
+        let top = symmetric_top(scaled, n, count, |first| {
+            (n as f64 * spacing(first)).max(f64::MIN_POSITIVE / unit)
+        });
+        let positive = if largest > 0.0 { top.above } else { 0 };
         if count == 0 || count > positive {
             return Err(Error::new(
                 "patworks:decomposition:TooManyComponents",
-                format!("The centred kernel has {positive} positive eigenvalue{}, one for each component there can be; NumComponents is {count}.", if positive == 1 { "" } else { "s" }),
+                format!("The centred kernel has {positive} positive eigenvalue{}, one for each component there can be; NumComponents is {count}{}", if positive == 1 { "" } else { "s" }, advice(x, &training, count, positive, o)),
             ));
         }
-        let total: f64 = svd.s[..positive].iter().sum();
-        let eigenvalues = svd.s[..count].to_vec();
+        let total = top.sum_above * unit;
+        let eigenvalues: Vec<f64> = top.values.iter().map(|v| v * unit).collect();
         let mut scores = Mat::zeros(n, count);
         let mut dual_coefficients = Mat::zeros(n, count);
-        for (a, value) in eigenvalues.iter().enumerate() {
-            let vector = svd.v.column(a);
+        for (a, (value, vector)) in eigenvalues.iter().zip(&top.vectors).enumerate() {
             // Sign: the largest score, the first of equal ones, is positive.
             let mut best = 0;
             for (i, v) in vector.iter().enumerate() {

@@ -71,6 +71,8 @@ pub struct OrthomaxOptions {
     /// Takes the place of the method's own weight.
     pub gamma: Option<f64>,
     /// Kaiser normalisation: every variable at unit length during the search.
+    /// One that the model holds nothing of but rounding stays as it is
+    /// (`held`), where PATworks leaves out only lengths of exactly zero.
     pub normalize: bool,
     pub tolerance: f64,
     pub max_iterations: usize,
@@ -153,8 +155,52 @@ fn columns_of(m: &Mat) -> Vec<Vec<f64>> {
     (0..m.cols).map(|j| m.column(j)).collect()
 }
 
+/// Which variables a model with these loadings (p x k) and scores (n x k; if
+/// none, of unit covariance) holds more of than rounding. A constant variable
+/// has loadings of zero, but those that a PCA computes are rounding of the
+/// largest component, about `eps s_1 / s_a` on component a: far above the
+/// rounding of the loadings themselves on the last ones. At unit length they
+/// would turn the components by many degrees. What the model holds of a
+/// variable, `|| T p_j ||`, is then `eps s_1` or so, and that much of the
+/// whole is no variation: the limit is `p eps`, as in the rank of a matrix.
+fn held(loadings: &Mat, scores: Option<&Mat>) -> Vec<bool> {
+    let near_one = |m: &Mat| {
+        let largest = m.data.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+        let mut m = m.clone();
+        if largest > 0.0 {
+            m.data.iter_mut().for_each(|v| *v /= largest);
+        }
+        m
+    };
+    let loadings = near_one(loadings);
+    let spread = match scores {
+        Some(t) => {
+            let t = near_one(t);
+            matmul(&transpose(&t), &t)
+        }
+        None => identity(loadings.cols),
+    };
+    let part = matmul(&loadings, &spread);
+    let squares: Vec<f64> = (0..loadings.rows)
+        .map(|j| dot(part.row(j), loadings.row(j)).max(0.0))
+        .collect();
+    let whole = squares.iter().sum::<f64>().sqrt();
+    let rounding = loadings.rows as f64 * f64::EPSILON * whole;
+    squares.iter().map(|v| v.sqrt() > rounding).collect()
+}
+
 /// Rotate the p x k `loadings` towards a simple structure.
 pub fn orthomax(loadings: &Mat, options: &OrthomaxOptions) -> Result<Orthomax> {
+    orthomax_of(loadings, None, options)
+}
+
+/// [`orthomax`] of the loadings of a model with these scores (n x k), which
+/// tell the constant variables from the others (`held`).
+pub fn orthomax_of(
+    loadings: &Mat,
+    scores: Option<&Mat>,
+    options: &OrthomaxOptions,
+) -> Result<Orthomax> {
     let (n, k) = (loadings.rows, loadings.cols);
     if n == 0 || k == 0 {
         return Err(Error::new(
@@ -184,9 +230,10 @@ pub fn orthomax(loadings: &Mat, options: &OrthomaxOptions) -> Result<Orthomax> {
     a.iter_mut().flatten().for_each(|v| *v /= scale);
     let mut criterion_scale = scale;
     if options.normalize {
+        let held = held(loadings, scores);
         for i in 0..n {
             let length = a.iter().map(|c| c[i] * c[i]).sum::<f64>().sqrt();
-            if length > 0.0 {
+            if length > 0.0 && held[i] {
                 a.iter_mut().for_each(|c| c[i] /= length);
             }
         }
@@ -401,17 +448,25 @@ impl LatentProjection {
             1.0
         };
         centered.data.iter_mut().for_each(|v| *v /= unit);
-        let independent = |s: &[f64]| {
-            let cut = n.max(k) as f64 * spacing(s[0]);
-            s.len() == k && s.iter().all(|v| *v > cut)
-        };
-        let svd = (n > k && k > 0).then(|| svd_econ(&centered));
-        let Some(svd) = svd.filter(|d| independent(&d.s)) else {
-            return Err(Error::new(
+        let short = |found: String| {
+            Err(Error::new(
                 "patworks:decomposition:LatentRank",
-                format!("Retained latent scores must have independent positive-variance columns: the {k} components are more than {n} samples of these data determine; take fewer."),
-            ));
+                format!("Retained latent scores must have independent positive-variance columns: {found}"),
+            ))
         };
+        if n <= k || k == 0 {
+            return short(format!("{n} samples can determine {} components at most, not {k}; take fewer components, or more samples.", n.saturating_sub(1)));
+        }
+        let svd = svd_econ(&centered);
+        let cut = n as f64 * spacing(svd.s[0]);
+        let vary = svd.s.iter().filter(|v| **v > cut).count();
+        if vary < k {
+            return short(match vary {
+                0 => format!("the scores of these {n} samples do not differ."),
+                1 => format!("in these {n} samples the scores of the {k} components vary in 1 direction only; take 1 component."),
+                _ => format!("in these {n} samples the scores of the {k} components vary in {vary} directions only; take {vary} components or fewer."),
+            });
+        }
         let dof = (n - 1) as f64;
         let s: Vec<f64> = svd.s.iter().map(|v| v * unit).collect();
         let variance: Vec<f64> = s.iter().map(|v| v * v / dof).collect();
@@ -560,7 +615,7 @@ pub fn rotated_pca(
 ) -> Result<(LatentProjection, Orthomax, Vec<f64>)> {
     let base = Pca::fit_with(x, Some(num_components), Solver::Full)?;
     let loadings = transpose(&base.components);
-    let found = orthomax(&loadings, options)?;
+    let found = orthomax_of(&loadings, Some(&base.x_scores), options)?;
     let latent = LatentProjection::rotated(
         base.mean.clone(),
         vec![1.0; base.mean.len()],

@@ -102,6 +102,13 @@ console.log("\northomax: what is said\n");
   check("loadings with a gap are refused", gap.startsWith("NON_FINITE") && /finite/.test(gap), gap);
   const beyond = await refusal(() => pw.orthomax([[1.7e308, 1.7e308]], { method: "quartimax" }));
   check("a result beyond the largest number is refused", beyond.startsWith("FIT_FAILED patworks:decomposition:OrthomaxRange"), beyond);
+  const turned = async (given, methods, more) => Promise.all(methods.map(async (method) => (await pw.orthomax(given, { method, tolerance: 1e-14, maxIterations: 1e4, ...more })).rotated));
+  const ofPca = await pw.pca({ numComponents: 3 }).fit(cal);
+  const loadingsOf = (models) => models.map((model) => model.loadings);
+  const alike = loadingsOf(await turned(ofPca, ["varimax", "quartimax", "equamax", "parsimax"]));
+  within("of a PCA's loadings the four methods give the same", Math.max(...alike.map((l) => apart(l, alike[0]))), 1e-7);
+  const other = loadingsOf(await turned(ofPca, ["varimax", "quartimax"], { normalize: true }));
+  check("... but not with normalize", apart(other[0], other[1]) > 0.01, String(apart(other[0], other[1])));
 }
 
 // ---------------------------------------------------------------- rotated PCA
@@ -175,7 +182,66 @@ console.log("\nrotatedPca: a rotation changes no prediction, and what is refused
     const said = await refusal(run);
     check(`${what} is refused: ${start}`, said.startsWith(start), said);
   }
+  // Constant wavelengths, among the first and elsewhere: the loadings are those of the PCA of the others, with rows of 0.
+  const flatAt = (at) => at < 0.3 * cal.cols || at === 500;
+  const others = Array.from(cal.axis.keys()).filter((at) => !flatAt(at));
+  const partial = await pw.pca({ numComponents: 3 }).fit(new pw.Dataset({ ...cal, axis: others.map((at) => cal.axis[at]), X: cal.X.filter((_, at) => !flatAt(at % cal.cols)) }));
+  const padded = new Float64Array(3 * cal.cols);
+  others.forEach((at, row) => padded.set(partial.loadings.subarray(3 * row, 3 * row + 3), 3 * at));
+  const tight = { normalize: true, tolerance: 1e-14, maxIterations: 1e4 };
+  const truth = (await pw.orthomax({ X: padded, rows: cal.cols }, tight)).rotated;
+  const off = { fit: 0, turned: 0, again: 0, pls: 0 };
+  let ofPls = null;
+  for (const value of [0, 0.1, 0.3, 123.456]) {
+    const data = new pw.Dataset({ ...cal, X: cal.X.map((v, at) => (flatAt(at % cal.cols) ? value : v)) });
+    const base = await pw.pca({ numComponents: 3 }).fit(data);
+    const plain = (await pw.orthomax(base)).rotated;
+    const worse = (key, { loadings }, expected = truth) => (off[key] = Math.max(off[key], share(loadings, expected)));
+    worse("fit", await pw.rotatedPca({ numComponents: 3, ...tight }).fit(data));
+    worse("turned", (await pw.orthomax(base, tight)).rotated);
+    // (from other coordinates the same three components, perhaps in another order)
+    const inOrder = (loadings) => [0, 1, 2].map((a) => list(loadings).filter((_, at) => at % 3 === a)).sort((a, b) => Math.max(...b) - Math.max(...a)).flat();
+    off.again = Math.max(off.again, share(inOrder((await pw.orthomax(plain, tight)).rotated.loadings), inOrder(truth)));
+    const { rotated: predictor } = await pw.orthomax(await pw.pipeline(pw.pls({ components: 3 })).fit(data), tight);
+    ofPls ??= predictor.loadings;
+    worse("pls", predictor, ofPls);
+  }
+  // (The search ends when the criterion, flat at its top, changes by 1e-14: an angle of 1e-7. Turned by rounding they are 0.1 to 1 off.)
+  within("with normalize, constant wavelengths do not turn the components: rotatedPca()", off.fit, 1e-5);
+  within("... orthomax() of a fitted pca()", off.turned, 1e-5);
+  within("... of a rotated PCA", off.again, 1e-5);
+  within("... of a fitted pls() pipeline", off.pls, 1e-5);
   const { rotated } = await pw.orthomax(pca);
+  // What a refusal must say to be of use.
+  const line = datasetOf(spectra.map((_, i) => [i, 2 * i, 3 * i, -i]));
+  const flat = datasetOf(Array(6).fill([1, 2, 3, 4]));
+  for (const [what, run, start, words] of [
+    ["a template of orthomax()", () => pw.orthomax(pw.pca()), "NOT_FITTED", ["await pw.pca({", ".fit(dataset)"]],
+    ["the template of rotatedPca()", () => pw.orthomax(pw.rotatedPca()), "NOT_FITTED", ["await pw.pca({"]],
+    ["the template of sparsePca()", () => pw.orthomax(pw.sparsePca()), "UNSUPPORTED_MODEL", ["zeros", "take pca()"]],
+    ["the template of kernelPca()", () => pw.orthomax(pw.kernelPca()), "UNSUPPORTED_MODEL", ["no loadings", "take pca()"]],
+    ["orthomax() of a promise", () => pw.orthomax(pw.pca({ numComponents: 2 }).fit(cal)), "INVALID_OPTION", ["promise", "await"]],
+    ["fromPca() of a promise", () => pw.rotatedPca.fromPca(pw.pca({ numComponents: 2 }).fit(cal), angle), "INVALID_OPTION", ["promise", "await"]],
+    ["rotatedPredictor() of a promise", () => pw.rotatedPredictor(pw.pipeline(pw.pls({ components: 2 })).fit(cal), angle), "INVALID_OPTION", ["promise", "await"]],
+    ["orthomax() of a dataset", () => pw.orthomax(cal), "UNSUPPORTED_MODEL", ["dataset", "pw.rotatedPca("]],
+    ["rows of 1 and 3 numbers as a rotation", () => pw.rotatedPca.fromPca(pca, [[1], [0, 0, 1]]), "INVALID_OPTION patworks:decomposition:RotationMatrix", ["2 by 2", "1, 3 numbers"]],
+    ["spectra on one line", () => pw.rotatedPca({ numComponents: 3 }).fit(line), "COMPONENTS_UNAVAILABLE patworks:decomposition:LatentRank", ["1 direction only", "take 1 component"]],
+    ["equal spectra", () => pw.rotatedPca({ numComponents: 2 }).fit(flat), "COMPONENTS_UNAVAILABLE patworks:decomposition:LatentRank", ["do not differ"]],
+    ["three samples for three components", () => pw.rotatedPca({ numComponents: 3 }).fit(cal.take([0, 1, 2])), "COMPONENTS_UNAVAILABLE patworks:decomposition:LatentRank", ["2 components at most, not 3"]],
+    ["what transform() gave, as scores", async () => rotated.inverseTransform(await rotated.transform(test)), "INVALID_OPTION", [".scores"]],
+    ["an option of rotatedPca().fit()", () => pw.rotatedPca().fit(cal, { numComponents: 3 }), "INVALID_OPTION", ['"numComponents"', "rotatedPca().fit()"]],
+    ["an option of transform()", () => rotated.transform(cal, { missingX: "em" }), "INVALID_OPTION", ['"missingX"', "transform()"]],
+    ["an option of diagnostics()", () => rotated.diagnostics(cal, { limits: true }), "INVALID_OPTION", ['"limits"', "diagnostics()"]],
+    ["an option of modelContributions()", () => rotated.modelContributions(cal, { convention: "native" }), "INVALID_OPTION", ['"convention"', "modelContributions()"]],
+  ]) {
+    const said = await refusal(run);
+    check(`${what}: refused, and told what to do`, said.startsWith(start) && words.every((word) => said.includes(word)), said);
+  }
+  const gap = new pw.Dataset({ ...cal, X: cal.X.map((v, at) => (at === 5 ? NaN : v)) });
+  const filled = await pw.pca({ numComponents: 2, missingX: "em" }).fit(gap);
+  const ofFilled = (await pw.orthomax(filled)).rotated;
+  const refusedGap = await refusal(() => ofFilled.transform(gap));
+  check("a PCA fitted on spectra with a gap can be turned; the turned one takes complete spectra only", refusedGap.startsWith("NON_FINITE") && (await filled.transform(gap)).scores.every(Number.isFinite) && (await ofFilled.transform(test)).scores.length === 2 * test.rows, refusedGap);
   rotated.dispose();
   check("dispose() ends it, and the PCA goes on", (await refusal(() => rotated.transform(cal))).startsWith("STALE_HANDLE") && (await pca.transform(cal)).scores.length === 80);
 }
@@ -342,6 +408,7 @@ console.log("\nsparsePca: what is said, and what is refused\n");
     ["a start of another size", () => pw.sparsePca({ initialLoadings: [[1, 0], [0, 1]] }).fit(cal), "SHAPE_MISMATCH patworks:decomposition:SparseInitialLoadings"],
     ["the same spectrum over and over", () => pw.sparsePca().fit(datasetOf(Array(4).fill(spectra[3]))), "COMPONENTS_UNAVAILABLE patworks:decomposition:SparseRank"],
     ["a bound that is no number", () => pw.sparsePca({ l1Bound: "6" }), "INVALID_OPTION"],
+    ["an option of its fit()", () => pw.sparsePca().fit(cal, { l1Bound: 5 }), 'INVALID_OPTION: "l1Bound"'],
     ["a start that is no rows", () => pw.sparsePca({ initialLoadings: [[1, 0], [1]] }), "INVALID_OPTION"],
     ["another algorithm", () => pw.sparsePca({ algorithm: "lars" }), "INVALID_OPTION"],
   ]) {
@@ -397,9 +464,23 @@ console.log("\nkernelPca: what is refused\n");
     ["a kernel beyond the largest number", () => pw.kernelPca({ kernel: "polynomial", kernelScale: 1e-9, degree: 300 }).fit(cal), "FIT_FAILED MATLAB:eig:matrixWithNaNInf"],
     ["a rotation of it", () => pw.orthomax(model), "UNSUPPORTED_MODEL patworks:decomposition:RotationModel"],
     ["other wavelengths", () => model.transform(cal.window(1200, 1400)), "AXIS_MISMATCH"],
+    ["an option of its fit()", () => pw.kernelPca().fit(cal, { kernelScale: 5 }), 'INVALID_OPTION: "kernelScale"'],
+    ["an option of transform()", () => model.transform(cal, { kernelScale: 5 }), 'INVALID_OPTION: "kernelScale"'],
   ]) {
     const said = await refusal(run);
     check(`${what} is refused: ${start}`, said.startsWith(start), said);
+  }
+  const few = "COMPONENTS_UNAVAILABLE patworks:decomposition:TooManyComponents: ";
+  for (const [what, options, data, words] of [
+    ["a width far too large", { kernelScale: 1e9 }, cal, ["KernelScale 1.00e9", '"auto" gives', "nearer"]],
+    ["... of the polynomial kernel", { kernel: "polynomial", kernelScale: 1e9 }, cal, ["KernelScale 1.00e9", '"auto" gives']],
+    ["a good width, but three different spectra only", { kernelScale: 1, numComponents: 3 }, datasetOf([0, 1, 2, 0, 1, 2].map((i) => spectra[i])), ["2 positive eigenvalues", "take 2 components or fewer"]],
+    ["as many components as samples", { numComponents: 40 }, cal, ["39 positive eigenvalues", "40 samples have 39 at most"]],
+    ["more straight components than there are variables", { kernel: "linear", numComponents: 5 }, datasetOf(spectra.map((row) => row.slice(0, 3))), ["take 3 components or fewer"]],
+    ["equal spectra", {}, datasetOf(Array(6).fill([1, 2, 3])), ["do not differ"]],
+  ]) {
+    const answer = await refusal(() => pw.kernelPca(options).fit(data));
+    check(`${what}: refused, and told what to do`, answer.startsWith(few) && words.every((word) => answer.includes(word)), answer);
   }
   model.dispose();
   check("dispose() ends it", (await refusal(() => model.transform(cal))).startsWith("STALE_HANDLE"));

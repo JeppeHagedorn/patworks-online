@@ -925,10 +925,12 @@ export class Rotation {
         }
     }
     /**
-     * Rotate rows x cols loadings (variables x components).
+     * Rotate rows x cols loadings (variables x components), of a model with
+     * these scores (samples x cols) unless there are none.
      * @param {Float64Array} loadings
      * @param {number} rows
      * @param {number} cols
+     * @param {Float64Array} scores
      * @param {string} method
      * @param {number} gamma
      * @param {boolean} normalize
@@ -936,14 +938,16 @@ export class Rotation {
      * @param {number} max_iterations
      * @returns {Rotation}
      */
-    static of(loadings, rows, cols, method, gamma, normalize, tolerance, max_iterations) {
+    static of(loadings, rows, cols, scores, method, gamma, normalize, tolerance, max_iterations) {
         try {
             const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
             const ptr0 = passArrayF64ToWasm0(loadings, wasm.__wbindgen_export_1);
             const len0 = WASM_VECTOR_LEN;
-            const ptr1 = passStringToWasm0(method, wasm.__wbindgen_export_1, wasm.__wbindgen_export_2);
+            const ptr1 = passArrayF64ToWasm0(scores, wasm.__wbindgen_export_1);
             const len1 = WASM_VECTOR_LEN;
-            wasm.rotation_of(retptr, ptr0, len0, rows, cols, ptr1, len1, gamma, normalize, tolerance, max_iterations);
+            const ptr2 = passStringToWasm0(method, wasm.__wbindgen_export_1, wasm.__wbindgen_export_2);
+            const len2 = WASM_VECTOR_LEN;
+            wasm.rotation_of(retptr, ptr0, len0, rows, cols, ptr1, len1, ptr2, len2, gamma, normalize, tolerance, max_iterations);
             var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
             var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
             var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);

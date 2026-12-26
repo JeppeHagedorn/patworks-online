@@ -6,7 +6,7 @@ use patworks_core::json::Value;
 use patworks_core::kernel_pca::{KernelPca, KernelPcaOptions};
 use patworks_core::regressors::kernel::KernelKind;
 use patworks_core::rotation::{
-    self, orthomax, LatentProjection, Orthomax, OrthomaxMethod, OrthomaxOptions,
+    self, orthomax_of, LatentProjection, Orthomax, OrthomaxMethod, OrthomaxOptions,
 };
 use patworks_core::sparse_pca::{SparseAlgorithm, SparsePca, SparsePcaOptions};
 use patworks_core::Mat;
@@ -35,12 +35,14 @@ pub struct Rotation(Orthomax);
 
 #[wasm_bindgen]
 impl Rotation {
-    /// Rotate rows x cols loadings (variables x components).
+    /// Rotate rows x cols loadings (variables x components), of a model with
+    /// these scores (samples x cols) unless there are none.
     #[allow(clippy::too_many_arguments)]
     pub fn of(
         loadings: &[f64],
         rows: f64,
         cols: f64,
+        scores: &[f64],
         method: &str,
         gamma: f64,
         normalize: bool,
@@ -48,7 +50,12 @@ impl Rotation {
         max_iterations: f64,
     ) -> Result<Rotation, JsError> {
         let options = rotation_options(method, gamma, normalize, tolerance, max_iterations)?;
-        orthomax(&matrix_of(loadings, rows, cols)?, &options)
+        let loadings = matrix_of(loadings, rows, cols)?;
+        let scores = match scores {
+            [] => None,
+            given => Some(columns_matrix(given, loadings.cols)?),
+        };
+        orthomax_of(&loadings, scores.as_ref(), &options)
             .map(Rotation)
             .map_err(js_error)
     }
