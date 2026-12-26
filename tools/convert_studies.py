@@ -9,14 +9,16 @@ nothing and compares those that are there. Beer is made by convert_beer.py. No
 other study may be added here: see "Example studies" in the README.
 
   iris               web/data/iris.json
-  fermentationTrain  web/data/train_spectra.csv.gz, train_hplc.csv
+  fermentationTrain  web/data/train_spectra.csv, train_hplc.csv
   coffee             web/data/on-demand/coffee_spectra.csv.gz, coffee_labels.csv
   fermentationTest   web/data/on-demand/fermentation_spectra.csv.gz, fermentation_hplc.csv
 
 iris.json holds the variable `study` of iris.mat as pw.datasets.readMAT() gives
 it (row by row; every number survives unchanged), under the credit, the licence
 and what was changed. The CSV files stay what chemotools published, byte for
-byte; those of spectra are packed with gzip, without a name or a time.
+byte; the large ones of spectra, in on-demand/, are packed with gzip, without a
+name or a time. Those of the offline copy are not packed (web/example-studies.js
+says why).
 
 The SHA-256 of each source is compared before anything is written, and then what
 the written file holds, read from the disk again: the CSV file once more, or
@@ -39,7 +41,7 @@ IRIS = ("studies/iris.mat", "5914b182ff74bf09f88dc7f0b96ec33fb44bb558c8743644808
 # Study: its files, each with the SHA-256 at chemotools (commit d6e26c5bd5e652722e74d242021f8b327de34599) and its place here.
 CSV = {
     "fermentationTrain": {
-        "train_spectra.csv": ("895175f56e7634795baaaf016cba269fc9f8ee448f4f443126fef0b505f8ca34", "train_spectra.csv.gz"),
+        "train_spectra.csv": ("895175f56e7634795baaaf016cba269fc9f8ee448f4f443126fef0b505f8ca34", "train_spectra.csv"),
         "train_hplc.csv": ("0e3b66aa278f39607e17a4ec386167804d692b25e46fb5e6b22fb508bc6c4e71", "train_hplc.csv"),
     },
     "coffee": {

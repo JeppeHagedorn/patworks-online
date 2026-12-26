@@ -31,7 +31,7 @@ DATA = ROOT / "web" / "data"
 
 
 def spectra(name):
-    with gzip.open(DATA / name, "rt") as file:
+    with (gzip.open if name.endswith(".gz") else open)(DATA / name, "rt") as file:
         table = np.loadtxt(file, delimiter=",")
     return table[0], table[1:]
 
@@ -63,7 +63,7 @@ def rms(errors):
     return float(np.sqrt(np.mean(np.square(errors))))
 
 
-axis, X = spectra("train_spectra.csv.gz")
+axis, X = spectra("train_spectra.csv")
 X, y = prepared(axis, X), np.loadtxt(DATA / "train_hplc.csv", skiprows=1)
 judged = np.arange(len(y)) % 3 == 2
 axis, run = spectra("on-demand/fermentation_spectra.csv.gz")

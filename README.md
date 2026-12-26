@@ -5975,12 +5975,14 @@ const model = pw.pipeline(pw.savgol({ window: 15, polyOrder: 2, derivative: 1 })
 print((await pw.crossValidate(model, train, { method: "venetian", folds: 7 })).rmse); // g/L, among these mixtures
 ```
 
-They are synthetic, as chemotools says, so this error is not that of a real fermentation. With the whole
+chemotools calls them synthetic, measured off-line, and in its tutorial spiked: samples made for the
+calibration, it seems, and none taken during a run. So this error is not that of a real fermentation. With the whole
 spectrum it is about nine times as large: the values fall to -147 between 600 and 800 cm^-1, and from
 1799 cm^-1 on all are 0. `source.notes` warns of it too. PATworks gives two tables, or a matrix with `Output`; here a dataset
-holds the spectra, the axis and the glucose. The two files are those of chemotools, the spectra
-packed with gzip (80 kB) by `tools/convert_studies.py`; after unpacking they must have the SHA-256 of
-chemotools' own. They are in the offline copy.
+holds the spectra, the axis and the glucose. The two files are those of chemotools, not packed
+(203 kB), and must have the SHA-256 of its own. They are in the offline copy, with its licence.
+`source.citation` has the article that chemotools names for the fermentation, and the notes two more; the
+data in the article differ from these, says its tutorial.
 
 `loadFermentationTest()` gives the fermentation itself: `spectra`, a dataset without a response, and
 `hplc`, a table of 34 samples with glucose, xylose, acetic acid, ethanol and furfural
@@ -8493,6 +8495,7 @@ node tools/check_glucose.mjs
   published, or makes a new one with `--new`, in every place that names it. A name is found in any quotes, but one put
   together while the page runs cannot be found in the text; such a file is still caught by being in `web/`.
   A file of `web/data/on-demand/` must not be in the list, and only a module loaded on first use may name it.
+  A packed file (`.gz`) must not be in it either: a server may send it unpacked, and then its hash is another.
   It also runs `web/sw.js` itself (`tools/worker_orders.mjs`) through 8,000
   orders of refresh, install, activate, two pages, a version published in
   between, a file renamed or gone, a version taken back, a server that still
@@ -10422,7 +10425,7 @@ identifiers. Indices and fold numbers are 0-based.
   or the refusal. It guards rewrites of the pipeline code, not correctness.
 - `web/data/beer.json` is written by `tools/convert_beer.py` from PATworks'
   `beer.mat`, values unchanged; `web/data/iris.json` by
-  `tools/convert_studies.py` from its `iris.mat`, and `web/data/train_spectra.csv.gz`,
+  `tools/convert_studies.py` from its `iris.mat`, and `web/data/train_spectra.csv`,
   `train_hplc.csv` and the four files of data in `web/data/on-demand/` from its copies of the
   files of chemotools.
 
@@ -10439,7 +10442,9 @@ The iris data are credited to R. A. Fisher and Edgar Anderson: Fisher (1936),
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), written as JSON here.
 
 The spectra of coffee, those of a fermentation with its HPLC samples, and those made for it with their glucose, are credited to Pau Cabaneros:
-[chemotools](https://github.com/paucablop/chemotools), MIT licence; the spectra are packed with gzip here.
+[chemotools](https://github.com/paucablop/chemotools), MIT licence; the larger files of spectra are
+packed with gzip here. For the fermentation cite also Cabaneros Lopez et al. (2021), *Biotechnology and
+Bioengineering* 118(2), 579–591, [doi:10.1002/bit.27586](https://doi.org/10.1002/bit.27586).
 
 The code is MIT-licensed. The PLS kernel derives from IKPLS (Apache License
 2.0). See `third_party/NOTICE.md`. No file of PATworks' other example studies is

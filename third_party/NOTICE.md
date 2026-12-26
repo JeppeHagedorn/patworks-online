@@ -39,7 +39,8 @@ PATworks began as a MATLAB port of
 Copyright (c) 2026 Pau Cabaneros). The SNV reference case comes from chemotools at
 commit `d6e26c5bd5e652722e74d242021f8b327de34599`. The licence text of that
 commit is in `CHEMOTOOLS_LICENSE.txt`, and a second copy is published with the
-page, in `web/data/on-demand/`.
+page, as `web/data/CHEMOTOOLS_LICENSE.txt`; the offline copy has it too, beside
+the training files.
 
 These files of the page hold data that chemotools publishes in
 `chemotools/datasets/data/` of that commit, by way of PATworks. Under the same
@@ -47,7 +48,7 @@ licence:
 
 | Here | What it is | SHA-256 of the file of chemotools |
 | --- | --- | --- |
-| `web/data/train_spectra.csv.gz` | `train_spectra.csv`: 21 synthetic infrared spectra, 428 to 1833 cm-1 | `895175f56e7634795baaaf016cba269fc9f8ee448f4f443126fef0b505f8ca34` |
+| `web/data/train_spectra.csv` | `train_spectra.csv`: 21 synthetic infrared spectra, 428 to 1833 cm-1 | `895175f56e7634795baaaf016cba269fc9f8ee448f4f443126fef0b505f8ca34` |
 | `web/data/train_hplc.csv` | `train_hplc.csv`: their glucose, by HPLC | `0e3b66aa278f39607e17a4ec386167804d692b25e46fb5e6b22fb508bc6c4e71` |
 | `web/data/on-demand/coffee_spectra.csv.gz` | `coffee_spectra.csv`: 60 infrared spectra of brewed coffee | `540fac378bb4842e6200b951c71923f8af3b2f3ddbde69941c124fa035f27212` |
 | `web/data/on-demand/coffee_labels.csv` | `coffee_labels.csv`: the country of each | `6574164087fc7da2c78dd9c77d1a177f1311e7a92af50d4118f641910ca11a56` |
@@ -56,8 +57,26 @@ licence:
 
 Credit: Pau Cabaneros, chemotools.
 
-Changes: `tools/convert_studies.py` packs the files of spectra with gzip.
-Unpacked they are those of chemotools, byte for byte.
+For the four files of the fermentation chemotools names these articles. Its
+tutorial says that the data in the first differ from those it gives out:
+
+- P. Cabaneros Lopez, I. A. Udugama, S. T. Thomsen, C. Roslander, H. Junicke,
+  M. M. Iglesias and K. V. Gernaey (2021). Transforming data to information: A
+  parallel hybrid model for real-time state estimation in lignocellulosic
+  ethanol fermentation. *Biotechnology and Bioengineering* 118(2), 579–591.
+  <https://doi.org/10.1002/bit.27586>
+- P. Cabaneros Lopez et al. (2020). Towards a digital twin: a hybrid data-driven
+  and mechanistic digital shadow to forecast the evolution of lignocellulosic
+  fermentation. *Biofuels, Bioproducts and Biorefining* 14(5), 1046–1060.
+  <https://doi.org/10.1002/bbb.2108>
+- P. Cabaneros Lopez et al. (2020). Promoting the co-utilisation of glucose and
+  xylose in lignocellulosic ethanol fermentations using a data-driven feed-back
+  controller. *Biotechnology for Biofuels* 13, 190.
+  <https://doi.org/10.1186/s13068-020-01829-2>
+
+Changes: `tools/convert_studies.py` packs the files of spectra in
+`web/data/on-demand/` with gzip. Unpacked they are those of chemotools, byte for
+byte, as the others are.
 
 ## Beer data
 

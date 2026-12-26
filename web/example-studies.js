@@ -15,7 +15,9 @@
 // `why` is the reason, as the refusal says it. To put one on the page: its file
 // by that script, `here` in the place of `why`, and its notice in
 // third_party/NOTICE.md. Large files go to data/on-demand/, which no offline
-// copy has.
+// copy has. A file of the offline copy is not packed: where a server says that
+// a .gz file is packed for the way, the service worker gets it unpacked, and
+// refuses the whole version, whose hashes are of the files as they are.
 //
 // A .mat file of the user's own opens as arrays, and those in ROWS as datasets.
 // It has to be PATworks' file, bit for bit (its SHA-256): with it, what is said
@@ -39,8 +41,10 @@ const CHEMOTOOLS = {
   credit: "Pau Cabaneros, chemotools",
   citation: "chemotools, https://github.com/paucablop/chemotools, commit d6e26c5bd5e652722e74d242021f8b327de34599",
   sourceURL: "https://github.com/paucablop/chemotools",
-  terms: "MIT licence, Copyright (c) 2026 Pau Cabaneros, https://github.com/paucablop/chemotools/blob/d6e26c5bd5e652722e74d242021f8b327de34599/LICENSE",
+  terms: "MIT licence, Copyright (c) 2026 Pau Cabaneros, https://github.com/paucablop/chemotools/blob/d6e26c5bd5e652722e74d242021f8b327de34599/LICENSE; its text is on this page too, in data/CHEMOTOOLS_LICENSE.txt",
 };
+/** The article that chemotools names beside the data of the fermentation; the other two are in PUBLISHED. */
+const FERMENTATION = { ...CHEMOTOOLS, citation: `${CHEMOTOOLS.citation}; P. Cabaneros Lopez, I. A. Udugama, S. T. Thomsen, C. Roslander, H. Junicke, M. M. Iglesias, K. V. Gernaey (2021), Transforming data to information: A parallel hybrid model for real-time state estimation in lignocellulosic ethanol fermentation, Biotechnology and Bioengineering 118(2), 579-591, https://doi.org/10.1002/bit.27586` };
 
 /** What is known of each study. `others`: files that belong to `file`. */
 export const STUDIES = {
@@ -79,7 +83,7 @@ export const STUDIES = {
     terms: "public use as is, says the site; Copyright 1996-2002 Rasmus Bro, all rights reserved, says the text with the data",
   },
   fermentationTest: {
-    ...CHEMOTOOLS,
+    ...FERMENTATION,
     what: "1629 infrared spectra taken during one fermentation, and 34 samples analysed by HPLC at times of their own",
     by: "loadFermentationTest",
     here: [{ url: new URL("./data/on-demand/fermentation_spectra.csv.gz", import.meta.url) }, { url: new URL("./data/on-demand/fermentation_hplc.csv", import.meta.url) }],
@@ -87,10 +91,10 @@ export const STUDIES = {
     others: [{ file: "fermentation_hplc.csv", bytes: 2140, sha256: "00c9a2150c70697ac7f1a377d74fb78756100e20eb4fc24d46fd510ef844be0e" }],
   },
   fermentationTrain: {
-    ...CHEMOTOOLS,
+    ...FERMENTATION,
     what: "21 synthetic infrared spectra with glucose, made to calibrate for a fermentation",
     by: "loadFermentationTrain",
-    here: [{ url: new URL("./data/train_spectra.csv.gz", import.meta.url) }, { url: new URL("./data/train_hplc.csv", import.meta.url) }],
+    here: [{ url: new URL("./data/train_spectra.csv", import.meta.url) }, { url: new URL("./data/train_hplc.csv", import.meta.url) }],
     file: "train_spectra.csv", bytes: 203244, sha256: "895175f56e7634795baaaf016cba269fc9f8ee448f4f443126fef0b505f8ca34",
     others: [{ file: "train_hplc.csv", bytes: 249, sha256: "0e3b66aa278f39607e17a4ec386167804d692b25e46fb5e6b22fb508bc6c4e71" }],
   },
@@ -105,7 +109,7 @@ export const STUDIES = {
   },
   iris: {
     what: "four lengths and widths in cm, measured on 150 flowers of three species; no spectra",
-    here: [{ url: new URL("./data/iris.json", import.meta.url), sha256: "42d634055da0a787eda385b1919f024227387f8160023b601b6fb1cf18218861" }],
+    here: [{ url: new URL("./data/iris.json", import.meta.url), bytes: 5286, sha256: "42d634055da0a787eda385b1919f024227387f8160023b601b6fb1cf18218861" }],
     folder: MAT_FOLDER, file: "iris.mat", bytes: 2179, sha256: "5914b182ff74bf09f88dc7f0b96ec33fb44bb558c8743644808227f2cdcc7f91",
     credit: "R. A. Fisher and Edgar Anderson",
     citation: "Fisher, R. (1936). Iris [Dataset]. UCI Machine Learning Repository. https://doi.org/10.24432/C56C76",
@@ -366,6 +370,8 @@ export const ROWS = {
   },
 };
 
+const PUBLISHED = "For more about the fermentation chemotools names the article in the citation and two others: https://doi.org/10.1002/bbb.2108 and https://doi.org/10.1186/s13068-020-01829-2. Its tutorial says that the data in the first differ from these.";
+
 /** What the files of chemotools hold beside the rows, and what to beware of. */
 const OF_CHEMOTOOLS = {
   coffee: {
@@ -384,14 +390,16 @@ const OF_CHEMOTOOLS = {
       "The glucose of the samples falls to 4.00004 g/L and is exactly 4 in the last 10, from 23.9 hours on, as if 4 had been added to every value. The files do not say so, and chemotools' tutorial adds another 4 before it draws them: what a model is off by may not all be its own error.",
       "Use 950 to 1500 cm^-1, as that tutorial does: spectra.window(950, 1500). Between 600 and 800 cm^-1 the values run from -4064 to 2401. Also in the range to use the run lies higher (0.62 to 1.02) than the spectra of loadFermentationTrain() (0.44 to 0.64), so a model of these needs a baseline step or a derivative.",
       "The files name no unit: wavenumbers in cm^-1, absorbance, hours and glucose in g/L are what that tutorial says. It gives none for the other four substances.",
+      PUBLISHED,
     ],
   },
   fermentationTrain: {
     split: "none in the files: all 21 are for calibration, and loadFermentationTest() has a real fermentation for test",
     notes: [
-      "chemotools calls these spectra synthetic: they were made for the calibration and are not samples of a fermentation. An error among them, cross-validated or not, is not the error in a real run.",
+      "chemotools calls these spectra synthetic and says that they were measured off-line; its tutorial calls them spiked. That reads as measurements of samples made for the calibration, perhaps with glucose added, and not as computed spectra; what was in the samples it does not say. None was taken during a run, so an error among them, cross-validated or not, is not the error in a real one.",
       "Use 950 to 1500 cm^-1, as chemotools' tutorial does: data.window(950, 1500). Between 600 and 800 cm^-1 the values run from -147.5 to 18.3, and from 1799 cm^-1 on they are 0 in every spectrum.",
       "The files name no unit: wavenumbers in cm^-1, glucose in g/L and absorbance are what chemotools' tutorial says.",
+      PUBLISHED,
     ],
   },
 };
@@ -527,7 +535,8 @@ export function functions({ Dataset, PatworksError, datasets, isPlainObject, sha
   /** The texts of the files of a study on this page. Each must be the one this file was written for; one that is packed is unpacked first, unless the server did that. */
   function fromPage(name, { fetch: get = globalThis.fetch }) {
     const { here, others = [], ...study } = STUDIES[name];
-    return Promise.all(here.map(async ({ url, sha256 }, k) => {
+    return Promise.all(here.map(async ({ url, ...own }, k) => {
+      const known = own.sha256 ? own : [study, ...others][k];
       const failed = (why) => new PatworksError("LOAD_FAILED", `The ${name} study did not load: ${url.pathname.split("/").at(-1)} ${why}`, { study: name });
       const another = () => failed("is not the file that belongs to this version of the page (an update is under way; open the page again in a minute).");
       let bytes;
@@ -544,7 +553,8 @@ export function functions({ Dataset, PatworksError, datasets, isPlainObject, sha
         bytes = new Uint8Array(await whole.catch(() => Promise.reject(another())));
       }
       const hash = await sha256Hex(bytes); // (null where the browser has no way to tell: a page that was not opened over https)
-      if (hash !== null && hash !== (sha256 ?? [study, ...others][k].sha256)) throw another();
+      // (Then the size tells the page of a sign-in, or of an error, from the file.)
+      if (hash === null ? bytes.length !== known.bytes : hash !== known.sha256) throw another();
       return new TextDecoder().decode(bytes);
     }));
   }

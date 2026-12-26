@@ -198,10 +198,19 @@ console.log("\nOn the page: iris\n");
   const { crypto: ownCrypto } = globalThis;
   Object.defineProperty(globalThis, "crypto", { value: {}, configurable: true });
   const unsure = await refusal(() => pw.datasets.load("iris", disk));
+  const signIn = await refusal(() => pw.datasets.load("iris", { fetch: async () => new Response("<!doctype html><p>Sign in") }));
   Object.defineProperty(globalThis, "crypto", { value: ownCrypto, configurable: true });
   check("a page that cannot compare the hash opens its own file all the same", unsure.code === "done" ? "" : unsure.message);
+  check("... and refuses the page of a sign-in in its place, by the size", here.bytes === bytes.length && signIn.code === "LOAD_FAILED" && signIn.message.includes("is not the file that belongs to this version of the page") ? "" : `${here.bytes} bytes; ${signIn.code} ${signIn.message}`);
   asked = 0;
 }
+
+/** The three articles that chemotools names for the fermentation: the first cited, the others in a note, which says how the data of the first differ; all in the notices too. */
+const credited = (citation, note) => {
+  const [first, ...more] = ["10.1002/bit.27586", "10.1002/bbb.2108", "10.1186/s13068-020-01829-2"].map((doi) => `https://doi.org/${doi}`);
+  const notice = readFileSync(`${root}third_party/NOTICE.md`, "utf8");
+  return citation.includes("Transforming data to information") && citation.endsWith(first) && more.every((doi) => note.includes(doi)) && note.includes("differ from these") && [first, ...more].every((doi) => notice.includes(doi)) ? "" : "the articles about the fermentation";
+};
 
 /**
  * What each of the others on the page is: DatasetsTest.m's numbers (`tested`),
@@ -238,7 +247,7 @@ const OF_CHEMOTOOLS = {
       ];
     },
     noted: (d, { hplc }) => {
-      const [paired, empty, glucose, range, units] = d.source.notes;
+      const [paired, empty, glucose, range, units, published] = d.source.notes;
       const { time, glucose: measured } = hplc.columns;
       // The two lines, as they stand in the notes.
       const line = (note, pattern) => new Function("spectra", `return ${pattern.exec(note)?.[0]}`)(d);
@@ -255,6 +264,7 @@ const OF_CHEMOTOOLS = {
         used.map((value) => value.toFixed(2)).join(" to ") === "0.62 to 1.02" && range.includes("(0.62 to 1.02)") ? "" : `950 to 1500 cm^-1: ${used}`,
         range.includes(`(${extent(mixtures.window(950, 1500)).map((value) => value.toFixed(2)).join(" to ")})`) ? "" : "the spectra for calibration",
         units.includes("glucose in g/L") ? "" : "the units",
+        credited(d.source.citation, published),
       ];
     },
   },
@@ -267,12 +277,15 @@ const OF_CHEMOTOOLS = {
       d.classes === null && d.className === null ? "" : "classes",
     ],
     noted: (d) => {
+      const [made, , , published] = d.source.notes;
       const band = d.window(600, 800).X;
       const last = d.window(1799, 1833);
       return [
         Math.min(...band).toFixed(1) === "-147.5" && Math.max(...band).toFixed(1) === "18.3" && d.source.notes[1].includes("Between 600 and 800 cm^-1 the values run from -147.5 to 18.3") ? "" : "600 to 800 cm^-1",
         last.cols === 28 && last.X.every((value) => value === 0) && !d.window(428, 1798).X.slice(-1).includes(0) && d.source.notes[1].includes("from 1799 cm^-1 on they are 0 in every spectrum") ? "" : "from 1799 cm^-1 on",
         d.window(950, 1500).X.every((value) => value > 0.4 && value < 0.7) && d.source.notes[1].includes("data.window(950, 1500)") ? "" : "950 to 1500 cm^-1",
+        credited(d.source.citation, published),
+        ["synthetic", "measured off-line", "spiked", "what was in the samples it does not say"].every((words) => made.includes(words)) && !made.includes("not samples of a fermentation") ? "" : `how they were made: ${made}`,
       ];
     },
   },
@@ -304,8 +317,8 @@ for (const [name, { shape, role = "calibration", tested, noted }] of Object.entr
   const { source } = d;
   check("its source: the files, whose they are, the commit and the licence, the split, and what to beware of", [
     source.file === files[0] && source.sha256 === others[name].sha256 && source.referenceFile === files[1] ? "" : "files",
-    source.description === known.what && source.credit === known.credit && source.sourceURL === known.sourceURL && source.citation.includes("commit d6e26c5bd5e652722e74d242021f8b327de34599") && source.terms.startsWith("MIT licence, Copyright (c) 2026 Pau Cabaneros") && source.terms.endsWith("/LICENSE") ? "" : JSON.stringify(source),
-    source.split && source.signalLabel === "Absorbance" && source.notes.length === (role === "test" ? 5 : 3) ? "" : "split, signal or notes",
+    source.description === known.what && source.credit === known.credit && source.sourceURL === known.sourceURL && source.citation.includes("commit d6e26c5bd5e652722e74d242021f8b327de34599") && source.terms.startsWith("MIT licence, Copyright (c) 2026 Pau Cabaneros") && source.terms.includes("/LICENSE; ") && source.terms.endsWith("data/CHEMOTOOLS_LICENSE.txt") ? "" : JSON.stringify(source),
+    source.split && source.signalLabel === "Absorbance" && source.notes.length === { coffee: 3, fermentationTest: 6, fermentationTrain: 4 }[name] ? "" : "split, signal or notes",
     ...noted(d, whole),
   ]);
   const again = pw.datasets.fromCSV(pw.datasets.toCSV(d));
@@ -354,8 +367,13 @@ for (const [name, { shape, role = "calibration", tested, noted }] of Object.entr
     }
   };
   const old = await lacking("DecompressionStream", () => refusal(call));
-  check("a browser that cannot unpack says from which Safari on it can", old.code === "LOAD_FAILED" && old.message.includes(`${known.file}.gz is packed`) && old.message.includes("Safari 16.4 or later") ? "" : `${old.code} ${old.message}`);
+  if (name === "fermentationTrain") check("a browser that cannot unpack opens it: its files are not packed", old.code === "done" ? "" : `${old.code} ${old.message}`);
+  else check("a browser that cannot unpack says from which Safari on it can", old.code === "LOAD_FAILED" && old.message.includes(`${known.file}.gz is packed`) && old.message.includes("Safari 16.4 or later") ? "" : `${old.code} ${old.message}`);
   check("a page that cannot compare the hash opens its own files all the same", (await lacking("crypto", () => refusal(call))).code === "done" ? "" : "it does not");
+  for (const k of here.keys()) {
+    const { code, message } = await lacking("crypto", () => refusal(() => call(instead(k, () => new Response("<!doctype html><p>Sign in")))));
+    check(`... and refuses the page of a sign-in in the place of ${files[k]}, by the size`, code === "LOAD_FAILED" && message.includes("is not the file that belongs to this version of the page") ? "" : `${code} ${message}`);
+  }
   check("a page without the file of functions says so", await without("example-studies.js", (alone) => saidBy(alone.datasets[by]())).then((said) => (/^LOAD_FAILED: The file for example studies and MAT files did not load/.test(said) ? "" : said)));
   asked = 0;
 }
@@ -867,13 +885,13 @@ check(`none of its ${files.length} files is a file of a study that is not on the
 const notices = readFileSync(`${root}third_party/NOTICE.md`, "utf8");
 /** Which files of data are not in the notices, with the SHA-256 of what they were made from (null: a licence text or our own numbers). */
 const unsaid = (paths) => paths.filter((path) => {
-  const from = { "web/data/beer.json": [ours.sha256], "web/data/iris.json": [others.iris.sha256], "web/data/train_spectra.csv.gz": [others.fermentationTrain.sha256], "web/data/train_hplc.csv": [others.fermentationTrain.others[0].sha256], "web/data/bench-reference.json": null, "web/data/on-demand/coffee_spectra.csv.gz": [others.coffee.sha256], "web/data/on-demand/coffee_labels.csv": [others.coffee.others[0].sha256], "web/data/on-demand/fermentation_spectra.csv.gz": [others.fermentationTest.sha256], "web/data/on-demand/fermentation_hplc.csv": [others.fermentationTest.others[0].sha256], "web/data/on-demand/CHEMOTOOLS_LICENSE.txt": null }[path];
+  const from = { "web/data/beer.json": [ours.sha256], "web/data/iris.json": [others.iris.sha256], "web/data/train_spectra.csv": [others.fermentationTrain.sha256], "web/data/train_hplc.csv": [others.fermentationTrain.others[0].sha256], "web/data/bench-reference.json": null, "web/data/on-demand/coffee_spectra.csv.gz": [others.coffee.sha256], "web/data/on-demand/coffee_labels.csv": [others.coffee.others[0].sha256], "web/data/on-demand/fermentation_spectra.csv.gz": [others.fermentationTest.sha256], "web/data/on-demand/fermentation_hplc.csv": [others.fermentationTest.others[0].sha256], "web/data/CHEMOTOOLS_LICENSE.txt": null }[path];
   return from !== null && !(from && notices.includes(`\`${path}\``) && from.every((hash) => notices.includes(hash)));
 });
 const data = files.filter((path) => path.startsWith("web/data/"));
 check(`each of the ${data.length} files of web/data/ is in third_party/NOTICE.md with the SHA-256 of its source, or is no data of others`, data.length > 2 ? unsaid(data) : "there are none");
 check("... a new one that is not is found", unsaid([...data, "web/data/on-demand/new.csv"]).join() === "web/data/on-demand/new.csv" ? "" : "it is not");
-check("the licence of chemotools, here and on the page, is that of its commit d6e26c5", ["third_party", "web/data/on-demand"].filter((folder) => sha256(readFileSync(`${root}${folder}/CHEMOTOOLS_LICENSE.txt`)) !== "e12935d2ccb7541b0c9ded4fdf5789f9473f07c337d0c06b0edea6e0d4b58a04"));
+check("the licence of chemotools, here and on the page, is that of its commit d6e26c5", ["third_party", "web/data"].filter((folder) => sha256(readFileSync(`${root}${folder}/CHEMOTOOLS_LICENSE.txt`)) !== "e12935d2ccb7541b0c9ded4fdf5789f9473f07c337d0c06b0edea6e0d4b58a04"));
 
 console.log(failures ? `\n${failures} check(s) FAILED.` : "\nEvery example study has its answer, and no file of those that are not on the page is here.");
 process.exit(failures ? 1 : 0);

@@ -3,11 +3,15 @@
 //   - what web/ holds is what sw.js lists (ASSETS), sw.js itself left out, and
 //     the large files of data/on-demand/, which are fetched when a script asks
 //     for one: never listed, never in a page or in what it starts with, and
-//     each named by a file that patworks.js loads later (or a licence text);
+//     each named by a file that patworks.js loads later;
+//   - no listed file has a name for which a server may say Content-Encoding
+//     (.gz and the like): the worker would get it unpacked, find another hash than
+//     the published one, and never save a copy;
 //   - what the pages, modules, workers and style sheets of web/ name (script,
 //     link, import, new Worker, new URL, fetch, url(), the manifest's icons)
 //     exists and is listed, and every listed file is a page or something a
-//     page leads to (or sw.js reads), so nothing is saved for no reason;
+//     page leads to (or sw.js reads), or a licence text whose place such a file
+//     tells, so nothing is saved for no reason;
 //   - the list is the one recorded for its protocol (sw.js PROTOCOL,
 //     tools/fixtures/sw_protocols.json), the protocol is the newest recorded,
 //     each protocol's list differs from the one before, and every page that
@@ -89,12 +93,13 @@ function faults(files, protocols) {
   return {
     unlisted: [...files.keys()].filter((path) => path !== "sw.js" && !assets.has(path) && !onDemand(path)),
     listedOnDemand: listed.filter(onDemand),
-    unasked: [...files.keys()].filter((path) => onDemand(path) && !asked.has(path) && !path.endsWith("_LICENSE.txt")),
+    unasked: [...files.keys()].filter((path) => onDemand(path) && !asked.has(path)),
+    packed: listed.filter((path) => /\.(?:t?gz|svgz|br|zst|z|bz2|xz)$/i.test(path)),
     gone: [...assets].filter((path) => !files.has(path)),
     twice: listed.filter((path, k) => listed.indexOf(path) !== k),
     dangling: [...names].flatMap(([path, list]) => list.filter((name) => !files.has(name)).map((name) => `${path} names ${name}`)),
     namedUnlisted: [...names].flatMap(([path, list]) => list.filter((name) => files.has(name) && name !== "sw.js" && !assets.has(name) && !(onDemand(name) && laterParts.includes(path))).map((name) => `${path} names ${name}`)),
-    unused: [...assets].filter((path) => !reached.has(path)),
+    unused: [...assets].filter((path) => !reached.has(path) && !(path.endsWith("_LICENSE.txt") && [...reached].some((other) => files.get(other).includes(path)))),
     otherList: JSON.stringify(protocols[protocol]) !== JSON.stringify(listed),
     notNewest: protocol !== recorded.at(-1),
     sameAsBefore: recorded.filter((n, k) => k > 0 && same(n, recorded[k - 1])),
@@ -116,8 +121,9 @@ const check = (what, actual, wanted) => {
 const found = faults(files, protocols);
 const large = [...files.keys()].filter((path) => path.startsWith(ON_DEMAND)).length;
 check(`every file of web/ is in the offline list (${files.size - 1 - large} files), but those of ${ON_DEMAND} (${large})`, [found.unlisted, found.listedOnDemand], [[], []]);
-check(`every file of ${ON_DEMAND} is one that a later part of patworks.js names, or a licence text`, found.unasked, []);
+check(`every file of ${ON_DEMAND} is one that a later part of patworks.js names`, found.unasked, []);
 check("every file of the list is in web/, once", [found.gone, found.twice], [[], []]);
+check("no file of the list has a name that servers send as packed", found.packed, []);
 check("every file a page, module, worker or style sheet names exists", found.dangling, []);
 check(`... and is in the list, or of ${ON_DEMAND} and named by such a part`, found.namedUnlisted, []);
 check("every file of the list is a page, or one that a page leads to", found.unused, []);
@@ -155,6 +161,8 @@ const planted = {
     () => faults(new Map(spoil("index.html", (t) => t.replace("</head>", '<script type="module" src="late.js"></script></head>'))).set("late.js", ""), protocols).namedUnlisted,
     ["index.html names late.js"],
   ],
+  "a listed file that is packed": [() => faults(listing("data/new.csv.gz").set("data/new.csv.gz", ""), protocols).packed, ["data/new.csv.gz"]],
+  "a licence text whose place no file tells": [() => faults(spoil("example-studies.js", (t) => t.replaceAll("CHEMOTOOLS_LICENSE.txt", "")), protocols).unused, ["data/CHEMOTOOLS_LICENSE.txt"]],
   "a listed file nothing leads to": [() => faults(listing("orphan.js").set("orphan.js", ""), protocols).unused, ["orphan.js"]],
   "a new list under the old protocol": [() => faults(listing("new-card.js").set("new-card.js", ""), protocols).otherList, true],
   "a new protocol that is not recorded": [() => faults(spoil("sw.js", (t) => t.replace(`const PROTOCOL = ${PROTOCOL};`, `const PROTOCOL = ${PROTOCOL + 1};`)), protocols).otherList, true],

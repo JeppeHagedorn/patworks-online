@@ -96,7 +96,7 @@ print("They may differ by country, by brewing or by the order of measuring: with
 - Stage: data
 - Purpose: Opens an example study: 21 infrared spectra with glucose in g/L, made to calibrate for a yeast fermentation.
 - Use it when: You want to practise what the calibration for a process asks of you: which range, which preprocessing, how many components. Take data.window(950, 1500), then a first derivative and PLS, as the tutorial of chemotools does. The notes in .source say where the study comes from and what to beware of.
-- Not when: You want to know how good such a model is in a process. chemotools calls these spectra synthetic: they are mixtures made for the calibration and not samples of a fermentation, and their error is not that of a run. Do not use the whole range. Between 600 and 800 cm-1 its values fall to -147, and from 1799 cm-1 on they are all 0. With 21 spectra the error itself is uncertain.
+- Not when: You want to know how good such a model is in a process. chemotools calls these spectra synthetic, and also spiked: measured on samples made for the calibration, it seems, and not taken during a run, so their error is not that of one. Do not use the whole range. Between 600 and 800 cm-1 its values fall to -147, and from 1799 cm-1 on they are all 0. With 21 spectra the error itself is uncertain.
 - Also called: example, demo, public data, fermentation, bioprocess, yeast, glucose, infrared, mid infrared, ir, ftir, atr, chemotools, wavenumber range
 - Needs: nothing
 - Compare with: loadFermentationTest, load+loadStudy, loadCoffee, fromCSV
