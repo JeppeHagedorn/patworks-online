@@ -440,6 +440,7 @@ const NOT_ROUTES = [
   ["it makes a model step (its views are the route \"sportView\")", ["sport"]],
   ["it names the options of steps and fits nothing", ["resolveSteps"]],
   ["it runs one FoldPLSSelector, which it makes itself", ["plsSelectionWorkflow"]],
+  ["it writes the template down, which is then fitted by the route \"fit\"", ["recipe"]],
   ["it fits an object of its own, not a pipeline or its steps", ["refitTransfer", "checkMetadataFunction"]],
 ];
 

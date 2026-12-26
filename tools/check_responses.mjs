@@ -452,7 +452,6 @@ const REFUSES = {
   // ---- mixtures, files
   fitCLS: ({ cal }) => pw.fitCLS(cal),
   fitPACLS: ({ cal }) => pw.fitPACLS(cal),
-  recipe: ({ cal }) => pw.recipe({ study: cal, window: [1000, 1390], template: pls }),
 };
 /** Predictions of each response of `d`, as a model of several gives them; of one, as a model of one does. */
 const guess = (d, by = 1) => ({
@@ -499,8 +498,8 @@ const SEVERAL = {
   "augmentation.augment": [({ cal }) => pw.augmentation.augment(cal, [pw.augmentation.addNoise({ scale: 0.001, seed: 3 })], { copies: 2 })],
 };
 
-/** What learns all the responses at once: a model of several is another than those of each (see "A pls() of several responses", "Cross-validation" and "Searches"). */
-const TOGETHER = ["pls", "pipeline", "crossValidate", "imputedCrossValidate", "gridSearch", "randomSearch", "plsPathSearch", "nestedValidate", "permutationTest"];
+/** What learns all the responses at once: a model of several is another than those of each (see "A pls() of several responses", "Cross-validation" and what follows it). */
+const TOGETHER = ["pls", "pipeline", "crossValidate", "imputedCrossValidate", "gridSearch", "randomSearch", "plsPathSearch", "nestedValidate", "permutationTest", "recipe"];
 
 /** Not given a dataset with references: factories of steps and models that need no fit to be known, designs, names, numbers and results of other functions. */
 const NO_DATA = `
@@ -1376,6 +1375,46 @@ console.log("\nA permutation test of several responses\n");
   await refused("a model that takes one response says so", () => pw.permutationTest(P(pw.pcr({ components: 2 })), cal3, { numPermutations: 2 }), "SEVERAL_RESPONSES", 'pcr() works with one response so far, and this dataset has 3 ("Glucose", "Lactate", "Cells"): give it data.response("Glucose"). PATworks takes several.');
   const units = 'The statistic is the mean RMSE over responses in different units, so the one with the largest numbers decides the p-value. With cv: { scoring: "r2" } each counts alike; data.response("Glucose") tests one alone.';
   check("a mean RMSE over different units is warned of, where it was not asked for", result.warnings.includes(units) && !(await pw.permutationTest(template, cal3, { cv: { ...cv, scoring: "rmse" }, numPermutations: 1 })).warnings.includes(units), JSON.stringify(result.warnings));
+}
+
+// ------------------------------------------------------------ recipes
+
+console.log("\nA recipe of several responses\n");
+{
+  const study = new pw.Dataset({ ...cal3, roles: cal3.ids.map(() => "calibration") });
+  const window = [study.axis[0], study.axis.at(-1)];
+  const template = P(pw.standardScale(), pw.pls({ components: 3, missingY: "omit" }));
+  const recipe = pw.recipe({ study, window, template, validation: { method: "kfold", folds: 4, seed: 5, scoring: "r2" } });
+  const text = JSON.stringify(recipe);
+  check("it names them with their units, says that it needs an engine that knows them, and names no single one", same(recipe.input.responses, [{ name: "Glucose", unit: "g/L" }, { name: "Lactate", unit: "mM" }, { name: "Cells", unit: "1/mL" }]) && same(recipe.requires, ["several-responses"]) && recipe.input.response === null && recipe.input.responseUnit === null, text.slice(0, 600));
+  const opened = pw.openRecipe(text);
+  check("openRecipe() reads all of it", same([opened.recipe.input, opened.recipe.requires, opened.template.describe(), opened.notes], [recipe.input, recipe.requires, template.describe(), []]), JSON.stringify([opened.recipe.input, opened.notes]));
+  const again = cal3.response(opened.recipe.input.responses.map(({ name }) => name));
+  const [ours, theirs] = [await template.fit(cal3), await opened.template.fit(again)];
+  check("... as a pipeline that fits and predicts them, to the last bit", same(list((await theirs.predict(test3)).values), list((await ours.predict(test3)).values)));
+  const [cv, wanted] = [await pw.crossValidate(opened.template, again, opened.cv), await pw.crossValidate(template, cal3, { method: "kfold", folds: 4, seed: 5, scoring: "r2" })];
+  check("... and is cross-validated as before", same([cv.score, list(cv.foldIds), list(cv.predictions.values)], [wanted.score, list(wanted.foldIds), list(wanted.predictions.values)]));
+
+  const one = pw.recipe({ study: study.response("Lactate"), window, template });
+  check("a recipe of one response has neither", !("requires" in one) && !("responses" in one.input) && one.input.response === "Lactate" && one.input.responseUnit === "mM");
+  const kinds = [three, first].map(({ cal }) => JSON.stringify(pw.recipe({ study: cal, window: [1000, 1390], template: plsda })));
+  check("one of a classifier is that of the data with one response", kinds[0] === kinds[1] && !kinds[0].includes("Protein"));
+  const mixture = pw.recipe({ study: three.cal, window: [1000, 1390], template: P(pw.cls({ pureSpectra: pure, component: 0, algorithm: "ls" })) });
+  check("one of a model that learns no number names none", mixture.input.response === null && !("responses" in mixture.input) && !("requires" in mixture));
+  await refused("a model that takes one response says so", () => pw.recipe({ study: three.cal, window: [1000, 1390], template: P(pw.pcr({ components: 2 })) }), "SEVERAL_RESPONSES", 'pcr() works with one response so far, and this dataset has 3 ("Moisture", "Protein", "Fat"): give it data.response("Moisture"). PATworks takes several.');
+
+  const edited = (change) => {
+    const file = JSON.parse(text);
+    change(file);
+    return () => pw.openRecipe(JSON.stringify(file));
+  };
+  const said = (names, response = "null") => `input.responses of a recipe must name two or more responses, each once, with response null; this one has ${names}, and response ${response}. (patworks:app:RecipeFile)`;
+  await refused("one in the list", edited(({ input }) => input.responses.splice(1)), "RECIPE_FILE", said('["Glucose"]'));
+  await refused("one twice", edited(({ input }) => (input.responses[2].name = "Glucose")), "RECIPE_FILE", said('["Glucose","Lactate","Glucose"]'));
+  await refused("a single one beside them", edited(({ input }) => (input.response = "Lactate")), "RECIPE_FILE", said('["Glucose","Lactate","Cells"]', '"Lactate"'));
+  await refused("one without a name", edited(({ input }) => delete input.responses[1].name), "RECIPE_FILE");
+  await refused("a unit that is no text", edited(({ input }) => (input.responses[1].unit = 3)), "RECIPE_FILE");
+  await refused("a feature of a later version beside it", edited((file) => file.requires.push("later")), "RECIPE_VERSION", 'This recipe needs ["later"], which this version of PATworks Online does not know. Reload the page while online for a newer one. (patworks:app:WorkflowFormat)');
 }
 
 // ------------------------------------------------------------ the contract

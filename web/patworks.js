@@ -5289,6 +5289,8 @@ function refuseFunctions(where, value) {
  * cannot silently change an old analysis. It names the study and its source
  * digest but is not itself the data. A function in `validation` (a scoring of
  * your own) or `evaluation` is refused: say in `validation.selection` what it does.
+ * A model of several responses names them in input.responses, and the recipe
+ * says in `requires` that an engine must know such.
  */
 export function recipe(options) {
   if (!isPlainObject(options)) throw new PatworksError("INVALID_OPTION", "recipe() takes one options object: { study, window, template, validation, evaluation }.");
@@ -5323,9 +5325,13 @@ export function recipe(options) {
   const classes = classifier
     ? { response: null, responseUnit: null, classes: { name: fitting.className, order: classMetric(requireClasses(fitting, `A ${model}() recipe`), fitting.classes, "accuracy").classOrder } }
     : null;
+  // Several responses: named where the model learns them, none where it learns no number.
+  const names = study.responseNames.length > 1 ? study.responseNames : null;
+  const several = names && resolvePlan(template, "fit", { responses: names }).several;
   return {
     schema: "patworks.recipe",
     version: 1,
+    ...(several ? { requires: [SEVERAL_FEATURE] } : {}),
     api: API_VERSION,
     engine: engine.version(),
     study: { name: study.name, sha256: study.source?.sha256 },
@@ -5334,8 +5340,9 @@ export function recipe(options) {
       axisUnit: study.axisUnit,
       window: { from: window[0], to: window[1] },
       channels: study.cols,
-      response: study.responseName,
-      responseUnit: study.responseUnit,
+      response: names ? null : study.responseName,
+      responseUnit: names ? null : study.responseUnit,
+      ...(several ? { responses: names.map((name, j) => ({ name, unit: study.responseUnits[j] })) } : {}),
       ...classes,
     },
     selection: { fitRole: "calibration", externalRole: "test" },
@@ -5364,8 +5371,10 @@ export function recipe(options) {
 
 /** The most a recipe's text may hold. Every step of a branch (columnTransformer, featureUnion) stands four levels deeper than the composite. */
 const RECIPE_LIMITS = { characters: 20e6, levels: 64, values: 2e6, fields: 10000, steps: 50 };
-/** What a recipe's `requires` may name: none yet. */
-const RECIPE_FEATURES = [];
+/** What `requires` says of a recipe of several responses: an engine that does not know them refuses it. */
+const SEVERAL_FEATURE = "several-responses";
+/** What a recipe's `requires` may name. */
+const RECIPE_FEATURES = [SEVERAL_FEATURE];
 /** PATworks' ids of the refusals (+app/Preprocessing.m, +app/WorkflowState.m). */
 const RECIPE_IDS = {
   RECIPE_FILE: "patworks:app:RecipeFile",
@@ -5457,6 +5466,7 @@ const RECIPE_FIELDS = {
       channels: recipeCount,
       response: needed(recipeText),
       responseUnit: needed(recipeText),
+      responses: needed(listOf({ fields: { name: required({ what: "the name of a response, a text", test: (v) => v !== null && recipeText.test(v) }), unit: needed(recipeText) } })),
       classes: needed({ fields: { name: recipeText, order: needed(listOf(recipeLabel)) } }),
       excludedRanges: needed(listOf(recipeRange)),
     },
@@ -5785,6 +5795,8 @@ export function openRecipe(text, options = {}) {
   recipe.steps = made;
   const { input = {}, selection = {}, validation = {}, evaluation = {}, study = {} } = recipe;
   const window = input.window ? [input.window.from, input.window.to] : null;
+  const names = input.responses?.map(({ name }) => name);
+  if (names && (names.length < 2 || new Set(names).size < names.length || (input.response ?? null) !== null)) throw file(`input.responses of a recipe must name two or more responses, each once, with response null; this one has ${brief(names)}, and response ${brief(input.response ?? null)}.`);
   if (!window) notes.push("It names no window: what part of the spectrum it is for is not known.");
   if (input.excludedRanges && rangesDisagree(made, input.excludedRanges, window)) notes.push("input.excludedRanges does not name the ranges that the steps leave out: the steps are what runs.");
   const cv = recipeFolds(validation, notes);

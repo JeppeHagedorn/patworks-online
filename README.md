@@ -1085,7 +1085,7 @@ your own, a progress callback) or `evaluation` by name; leave it out and say in
 
 | Code | PATworks' id | When |
 |---|---|---|
-| `RECIPE_FILE` | `patworks:app:RecipeFile` | no recipe; over 20 million characters, 2 million values, 64 levels, 10,000 fields in one object or 50 steps in one list; a key given twice; folds, window or exclusions that cannot be read; settings of folds (or weights, a scoring) without a method; an excluded sample without its id |
+| `RECIPE_FILE` | `patworks:app:RecipeFile` | no recipe; a list of responses with fewer than two, with one twice, or with a single `response` beside it; over 20 million characters, 2 million values, 64 levels, 10,000 fields in one object or 50 steps in one list; a key given twice; folds, window or exclusions that cannot be read; settings of folds (or weights, a scoring) without a method; an excluded sample without its id |
 | `RECIPE_VERSION` | `patworks:app:WorkflowFormat` | written by a newer version |
 | `RECIPE_EMPTY` | `patworks:app:EmptyRecipe` | no steps |
 | `RECIPE_TYPE` | `patworks:app:RecipeType` | no model at the end, or one before it |
@@ -5785,6 +5785,20 @@ const lab = pw.datasets.withReferences(spectra, files["lab.csv"], { response: ["
 
   Both need every reference, as in PATworks. A search whose model predicts
   other responses than the data have is refused.
+- **Recipes.** `recipe()` writes the responses with their units
+  (`input.responses`, and `response` null), and `openRecipe()` reads them; the
+  recipe says that it needs a version which knows them
+  (`requires: ["several-responses"]`), so an older one refuses it instead of
+  fitting one response:
+
+  ```js
+  const opened = pw.openRecipe(JSON.stringify(pw.recipe({ study: complete, window: [1100, 2498], template })));
+  const cal = complete.window(...opened.window).role("calibration");
+  const again = await opened.template.fit(cal.response(opened.recipe.input.responses.map((r) => r.name)));
+  ```
+
+  The page does not show a model of several responses, nor one with
+  `missingY: "omit"`, and says so when it is given such a recipe.
 - **What takes it so far.** Everything that uses no reference values gives what
   it gives with one response: preprocessing and `fitSteps`, PCA, classifiers,
   `sbc`, mixtures with `pureSpectra`, splits, transfer, `mcr`, and a model fitted

@@ -906,7 +906,7 @@ Object.entries(samples).forEach(([name, spectrum], i) => print(`${name}: signal 
 - Title: Open a recipe file
 - Stage: validate
 - Purpose: Reads a recipe back as a pipeline, and refuses one that would not run exactly as written.
-- Use it when: A colleague sent a method, or you want last year's on new data. On the page it sets the controls, fits the model and says in notes what differs: other spectra, another window, another response. In a script you get the unfitted template with the window, the exclusions and the folds beside it; apply the window first, or it is another model.
+- Use it when: A colleague sent a method, or you want last year's on new data. On the page it sets the controls, fits the model and says in notes what differs: other spectra, another window, another response. The page does not show a recipe of several responses; a script takes it. In a script you get the unfitted template with the window, the exclusions and the folds beside it; apply the window first, or it is another model.
 - Not when: You expect the old numbers from other data: only the method is taken over. Its number of components and its window were chosen for its own spectra, so validate again. A window of 15 points covers another width on an axis with other steps; the page says so. Folds and samples left out belong to the study they were made on. A fingerprint tells whether it is the same file; without one, check it yourself.
 - Also called: load, json, method, settings, reuse, transfer a method
 - Needs: files
