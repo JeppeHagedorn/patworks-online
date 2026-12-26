@@ -84,20 +84,53 @@ impl PlsModel {
     /// The model's X weights (p x A), rotations (p x A), Y loadings (A) and
     /// calibration scores (n x A), and its explained variance ratios:
     /// numbers `[n, p, A]` then those blocks in that order, then A X and A Y
-    /// ratios.
+    /// ratios, and the p means and scales of X.
     #[wasm_bindgen(js_name = latentState)]
     pub fn latent_state(&self) -> Vec<f64> {
         let m = &self.0;
-        let (n, p, a) = (m.x_scores.rows, m.x_mean.len(), m.num_components);
-        let mut v = vec![n as f64, p as f64, a as f64];
-        v.extend(&m.x_weights.data);
-        v.extend(&m.x_rotations.data);
-        v.extend(&m.x_loadings.data);
-        v.extend(&m.y_loadings);
-        v.extend(&m.x_scores.data);
-        v.extend(&m.explained_x_variance_ratio);
-        v.extend(&m.explained_y_variance_ratio);
-        v
+        latent_blocks(
+            [m.x_scores.rows, m.x_mean.len(), m.num_components],
+            [
+                &m.x_weights.data,
+                &m.x_rotations.data,
+                &m.x_loadings.data,
+                &m.y_loadings,
+                &m.x_scores.data,
+                &m.explained_x_variance_ratio,
+                &m.explained_y_variance_ratio,
+                &m.x_mean,
+                &m.x_std,
+            ],
+        )
+    }
+}
+
+/// `[n, p, A]` and the blocks after it.
+fn latent_blocks(shape: [usize; 3], blocks: [&[f64]; 9]) -> Vec<f64> {
+    let head = shape.map(|v| v as f64);
+    [&head[..], &blocks.concat()].concat()
+}
+
+#[wasm_bindgen]
+impl PlsdaModel {
+    /// As that of `PlsModel`; the Y loadings are classes x A.
+    #[wasm_bindgen(js_name = latentState)]
+    pub fn latent_state(&self) -> Vec<f64> {
+        let m = &self.0.pls;
+        latent_blocks(
+            [m.x_scores.rows, m.x_mean.len(), m.num_components],
+            [
+                &m.x_weights.data,
+                &m.x_rotations.data,
+                &m.x_loadings.data,
+                &m.y_loadings.data,
+                &m.x_scores.data,
+                &m.explained_x_variance_ratio,
+                &m.explained_y_variance_ratio,
+                &m.x_mean,
+                &m.x_std,
+            ],
+        )
     }
 }
 

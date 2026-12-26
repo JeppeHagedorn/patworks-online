@@ -167,7 +167,11 @@ export const STEPS = {
   // ---- impute
   // ---- svm
   // ---- projection
+  RotatedPCA: { ...laterStep, output: "features", axis: "gone" },
+  SparsePCA: { ...laterStep, output: "features", axis: "gone" },
+  KernelPCA: { ...laterStep, output: "features", axis: "gone" },
   // ---- maps
+  UMAP: { ...laterStep, output: "features", axis: "gone" },
   // ---- multiway
   // ---- imaging
   // ---- trees
@@ -442,7 +446,7 @@ const inPreprocess = (s) => (s.response === "numeric" ? "no-response" : "chain")
  *
  *   reason    what kind of reason, for the user: "fitted-model", "labels",
  *             "no-response", "columns", "rows", "samples", "keeps-model", "missing",
- *             "features", "chain", "family", "augmenter"
+ *             "features", "chain", "family", "augmenter", "map"
  *   applies   (step, model, branch) => boolean, on declarations; branch is ""
  *             outside a composite
  *   code, id  of the PatworksError
@@ -461,6 +465,17 @@ export const REFUSALS = {
     applies: (s) => s.item === "augmenter",
     message: (s, _, where) => `${s.as} is an augmenter, not a step of ${where}: augment the calibration data first with await pw.augmentation.augment(dataset, augmenters), then fit or cross-validate on it.`,
     upstream: false,
+    opens: null,
+  },
+
+  /** A t-SNE map moves the samples it is made of, so there is nothing to apply to the rows of a prediction or a fold. */
+  mapInSteps: {
+    ...unsupported,
+    id: "patworks:decomposition:TransductiveEmbedding",
+    reason: "map",
+    applies: (s) => /(^|\.)TSNE$/i.test(s.as),
+    message: (_, __, where) => `t-SNE is no step of ${where}: it cannot place new samples on its map. Call await pw.tsne(dataset) for the map alone, or take the step pw.umap(), which can. (patworks:decomposition:TransductiveEmbedding)`,
+    upstream: true,
     opens: null,
   },
 
@@ -871,7 +886,7 @@ const valueOf = (v, ...of) => (typeof v === "function" ? v(...of) : v);
 function refusalOf(route, steps, m) {
   const r = ROUTES[route];
   const all = everyStep(steps);
-  for (const name of ["augmenter", "gapsInPca", "laterInBranch", ...(r.refuse ?? [])]) {
+  for (const name of ["augmenter", "mapInSteps", "gapsInPca", "laterInBranch", ...(r.refuse ?? [])]) {
     const rule = REFUSALS[name];
     const found = all.find(({ s, branch }) => rule.applies(s, m, branch));
     if (!found) continue;

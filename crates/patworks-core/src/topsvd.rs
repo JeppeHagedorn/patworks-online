@@ -99,23 +99,8 @@ pub fn svd_top(a: &Mat, keep: usize) -> TopSvd {
     if keep < k {
         gram_values.push(kth_eigenvalue(&tri.d, &tri.e, k - 1 - keep, norm));
     }
-    // Re-orthonormalise in G's basis (modified Gram-Schmidt, twice).
-    for _ in 0..2 {
-        for c in 0..basis.len() {
-            let (done, rest) = basis.split_at_mut(c);
-            let x = &mut rest[0];
-            for q in done.iter() {
-                let projection = dot(q, x);
-                for (xi, qi) in x.iter_mut().zip(q) {
-                    *xi -= projection * qi;
-                }
-            }
-            let length = dot(x, x).sqrt();
-            if length > 0.0 {
-                x.iter_mut().for_each(|xi| *xi /= length);
-            }
-        }
-    }
+    // Re-orthonormalise in G's basis.
+    orthonormalise(&mut basis);
 
     // 4. Rayleigh-Ritz on A. wide: W = A' U (n x keep) = V_w S Z', so
     // A ~ (U Z) S V_w'. tall: W = A V (m x keep) = U_w S Z', so A ~ U_w S (V Z)'.
@@ -215,6 +200,88 @@ pub(crate) fn eigenvalue_power_sums_above(g: Vec<f64>, k: usize, cutoff: f64) ->
         sums[2] -= lambda * lambda * lambda;
     }
     (k - excluded, sums)
+}
+
+/// The leading eigenpairs of a symmetric matrix, with what is to be known of
+/// its other eigenvalues.
+pub struct SymmetricTop {
+    /// The `keep` largest eigenvalues, descending.
+    pub values: Vec<f64>,
+    /// Their eigenvectors, orthonormal.
+    pub vectors: Vec<Vec<f64>>,
+    /// How many eigenvalues exceed the cutoff, and their sum.
+    pub above: usize,
+    pub sum_above: f64,
+}
+
+/// The `keep` leading eigenpairs of the symmetric k x k matrix `g` (row-major,
+/// k >= 1; only its lower triangle is read), and the number and sum of all
+/// eigenvalues above `cutoff(largest eigenvalue)`. None of the pairs is found
+/// when there are fewer than `keep` of those. By the tridiagonal form, as
+/// `svd_top`, about `4 k^3 / 3 + 2 k^2 keep` operations; the vectors of
+/// eigenvalues that lie close together are an orthonormal basis of their space.
+/// Entries near 1, please: their squares are formed.
+pub fn symmetric_top(
+    g: Vec<f64>,
+    k: usize,
+    keep: usize,
+    cutoff: impl Fn(f64) -> f64,
+) -> SymmetricTop {
+    let tri = tridiagonalize(g, k);
+    let (d, e) = (&tri.d, &tri.e);
+    let norm = tridiagonal_norm(d, e);
+    let largest = kth_eigenvalue(d, e, k - 1, norm);
+    let beyond = cutoff(largest).next_up();
+    let scale = norm.max(f64::MIN_POSITIVE);
+    let pivmin = f64::MIN_POSITIVE * scale.max(1.0);
+    let excluded = count_below(d, e, beyond, pivmin);
+    // The sum of all is the trace; those not above the cutoff come off it.
+    let low = -scale * 1.01 - pivmin;
+    let rest: f64 = (0..excluded)
+        .map(|index| bisect(d, e, index, low, beyond, pivmin, f64::EPSILON * scale))
+        .sum();
+    let mut out = SymmetricTop {
+        values: Vec::new(),
+        vectors: Vec::new(),
+        above: k - excluded,
+        sum_above: d.iter().sum::<f64>() - rest,
+    };
+    if keep > out.above {
+        return out;
+    }
+    let mut found: Vec<(f64, Vec<f64>)> = Vec::with_capacity(keep);
+    for index in 0..keep {
+        let lambda = kth_eigenvalue(d, e, k - 1 - index, norm);
+        let x = inverse_iteration(d, e, lambda, norm, index as u64, &found);
+        found.push((lambda, x));
+    }
+    for (value, mut x) in found {
+        tri.apply_q(&mut x);
+        out.values.push(value);
+        out.vectors.push(x);
+    }
+    orthonormalise(&mut out.vectors);
+    out
+}
+
+/// Modified Gram-Schmidt, twice.
+fn orthonormalise(basis: &mut [Vec<f64>]) {
+    for _ in 0..2 {
+        for c in 0..basis.len() {
+            let (done, rest) = basis.split_at_mut(c);
+            let x = &mut rest[0];
+            for q in done.iter() {
+                let projection = dot(q, x);
+                for (xi, qi) in x.iter_mut().zip(q) {
+                    *xi -= projection * qi;
+                }
+            }
+            let length = dot(x, x).sqrt();
+            if length > 0.0 {
+                x.iter_mut().for_each(|xi| *xi /= length);
+            }
+        }
+    }
 }
 
 /// Largest absolute row sum of the tridiagonal (d, e).
@@ -655,5 +722,79 @@ mod tests {
         // Exactly tridiagonal input: reflections are skipped.
         let a = Mat::new(3, 3, vec![2.0, 1.0, 0.0, 1.0, 3.0, 1.0, 0.0, 1.0, 4.0]).unwrap();
         agrees(&a, 3);
+    }
+
+    /// Residuals, orthogonality, order, and the count and sum above the cutoff
+    /// of symmetric_top(); returns the eigenvalues.
+    fn holds(g: &[f64], k: usize, keep: usize, expected: &[f64]) -> Vec<f64> {
+        let largest = expected.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+        let cut = |first: f64| k as f64 * f64::EPSILON * first.abs().max(f64::MIN_POSITIVE);
+        let top = symmetric_top(g.to_vec(), k, keep, cut);
+        let mut falling: Vec<f64> = expected.to_vec();
+        crate::sort::sort_f64(&mut falling);
+        falling.reverse();
+        let above: Vec<f64> = falling
+            .iter()
+            .copied()
+            .filter(|v| *v > 1e-10 * largest)
+            .collect();
+        assert_eq!(top.above, above.len());
+        assert!((top.sum_above - above.iter().sum::<f64>()).abs() <= 1e-13 * k as f64 * largest);
+        assert_eq!(top.values.len(), keep);
+        for (a, (value, x)) in top.values.iter().zip(&top.vectors).enumerate() {
+            assert!(
+                (value - falling[a]).abs() <= 1e-13 * largest,
+                "value {a}: {value}"
+            );
+            for i in 0..k {
+                let image: f64 = dot(&g[i * k..(i + 1) * k], x);
+                assert!(
+                    (image - value * x[i]).abs() <= 1e-12 * largest,
+                    "residual of vector {a}"
+                );
+            }
+            for (b, y) in top.vectors.iter().enumerate() {
+                let one = if a == b { 1.0 } else { 0.0 };
+                assert!((dot(x, y) - one).abs() <= 1e-13, "vectors {a} and {b}");
+            }
+        }
+        top.values
+    }
+
+    #[test]
+    fn symmetric_top_gives_the_eigenpairs_however_they_lie() {
+        // Apart, negative, repeated, nearly equal, and far below the largest.
+        let spread: Vec<f64> = (0..40).map(|i| 0.8f64.powi(i)).collect();
+        holds(&with_eigenvalues(&spread, 3), 40, 40, &spread);
+        let mut mixed = vec![-3.0, -1.0, 0.0, 0.0, 0.0, 2.0, 2.0, 2.0, 1.0, 1.0];
+        mixed.extend((0..20).map(|i| 0.5 + 1e-9 * i as f64));
+        holds(&with_eigenvalues(&mixed, 5), 30, 25, &mixed);
+        let low = [7.0, 3.0, 1e-6]
+            .into_iter()
+            .chain([0.0; 57])
+            .collect::<Vec<_>>();
+        holds(&with_eigenvalues(&low, 9), 60, 3, &low);
+        // The centred kernel of samples that all stand alone: I - 1/n, one value n - 1 times.
+        let n = 50;
+        let alone: Vec<f64> = (0..n * n)
+            .map(|at| f64::from(u8::from(at % (n + 1) == 0)) - 1.0 / n as f64)
+            .collect();
+        let mut ones = vec![1.0; n];
+        ones[0] = 0.0;
+        holds(&alone, n, n - 1, &ones);
+        // Small ones, a diagonal, and nothing at all.
+        holds(&[2.5], 1, 1, &[2.5]);
+        holds(&[1.0, 2.0, 2.0, 1.0], 2, 1, &[3.0, -1.0]);
+        holds(
+            &[3.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 2.0],
+            3,
+            3,
+            &[3.0, 1.0, 2.0],
+        );
+        let none = symmetric_top(vec![0.0; 9], 3, 1, |_| f64::MIN_POSITIVE);
+        assert_eq!((none.above, none.values.len()), (0, 0));
+        // More than there are above the cutoff: none.
+        let few = symmetric_top(with_eigenvalues(&low, 9), 60, 4, |first| 1e-12 * first);
+        assert_eq!((few.above, few.vectors.len()), (3, 0));
     }
 }

@@ -1110,6 +1110,8 @@
   "families.js",
   "envelope.js",
   "explain.js",
+  "projection.js",
+  "maps.js",
   "imaging.js",
   "method-performance.js",
   "reports.js",

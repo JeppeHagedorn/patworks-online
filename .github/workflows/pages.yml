@@ -205,7 +205,11 @@ jobs:
       # ---- impute
       # ---- svm
       # ---- projection
+      - name: Rotated, sparse and kernel PCA against PATworks' tests and independent NumPy versions
+        run: node tools/check_projection.mjs
       # ---- maps
+      - name: t-SNE, UMAP and trustworthiness against PATworks' tests, independent calculations and other programs' maps
+        run: node tools/check_maps.mjs
       # ---- multiway
       # ---- imaging
       - name: Similarity to target spectra, pure pixels, target detection and line-scan anomalies against PATworks' tests, NumPy and SciPy

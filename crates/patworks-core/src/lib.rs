@@ -223,8 +223,14 @@ pub mod explain;
 // ---- svm
 
 // ---- projection
+pub mod kernel_pca;
+pub mod rotation;
+pub mod sparse_pca;
 
 // ---- maps
+pub mod embedding;
+pub mod tsne;
+pub mod umap;
 
 // ---- multiway
 

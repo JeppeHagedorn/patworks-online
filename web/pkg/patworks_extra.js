@@ -10310,24 +10310,6 @@ export class PcrModel {
         }
     }
     /**
-     * PATworks' `ScoreCoefficients`: A values, the regression of the
-     * centred response on the scores.
-     * @returns {Float64Array}
-     */
-    scoreCoefficients() {
-        try {
-            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
-            wasm.pcrmodel_scoreCoefficients(retptr, this.__wbg_ptr);
-            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
-            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
-            var v1 = getArrayF64FromWasm0(r0, r1).slice();
-            wasm.__wbindgen_export_1(r0, r1 * 8, 8);
-            return v1;
-        } finally {
-            wasm.__wbindgen_add_to_stack_pointer(16);
-        }
-    }
-    /**
      * regressionInfluence (or, with `detector`, CooksDistance with
      * `threshold`, NaN for 4/N) of the calibration rows `x` (model
      * input) and their responses `y` (rows x q). `components`:
@@ -10382,6 +10364,24 @@ export class PcrModel {
                 throw takeObject(r1);
             }
             return Diagnostics.__wrap(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * PATworks' `ScoreCoefficients`: A values, the regression of the
+     * centred response on the scores.
+     * @returns {Float64Array}
+     */
+    scoreCoefficients() {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.pcrmodel_scoreCoefficients(retptr, this.__wbg_ptr);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var v1 = getArrayF64FromWasm0(r0, r1).slice();
+            wasm.__wbindgen_export_1(r0, r1 * 8, 8);
+            return v1;
         } finally {
             wasm.__wbindgen_add_to_stack_pointer(16);
         }
@@ -11652,7 +11652,7 @@ export class PlsModel {
      * The model's X weights (p x A), rotations (p x A), Y loadings (A) and
      * calibration scores (n x A), and its explained variance ratios:
      * numbers `[n, p, A]` then those blocks in that order, then A X and A Y
-     * ratios.
+     * ratios, and the p means and scales of X.
      * @returns {Float64Array}
      */
     latentState() {
@@ -12461,6 +12461,23 @@ export class PlsdaModel {
             var v2 = getArrayF64FromWasm0(r0, r1).slice();
             wasm.__wbindgen_export_1(r0, r1 * 8, 8);
             return v2;
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * As that of `PlsModel`; the Y loadings are classes x A.
+     * @returns {Float64Array}
+     */
+    latentState() {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.plsdamodel_latentState(retptr, this.__wbg_ptr);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var v1 = getArrayF64FromWasm0(r0, r1).slice();
+            wasm.__wbindgen_export_1(r0, r1 * 8, 8);
+            return v1;
         } finally {
             wasm.__wbindgen_add_to_stack_pointer(16);
         }

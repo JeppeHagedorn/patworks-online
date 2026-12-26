@@ -32,6 +32,19 @@ only by the tools under `tools/`: `make_beer_reference.py` and
 `make_pls2_reference.py` to produce independent reference values, and
 `bench_python.py` as the benchmark reference.
 
+## Rotations of loadings and sparse PCA
+
+`crates/patworks-core/src/rotation.rs` (orthomax, rotated PCA and rotated
+predictors) and `crates/patworks-core/src/sparse_pca.rs` are ports of
+PATworks' versions, which it adapted from the MATLAB algorithms of the
+Chemometrics group at the University of Copenhagen (Rasmus Bro et al.),
+<https://ucphchemometrics.com/algorithms/>. The page states: "All downloadable
+material listed on these pages is available for public use. Please note that
+while great care has been taken, the software, code and data are provided "as
+is" and that Q&T, LIFE, KU does not accept any responsibility or liability."
+PATworks keeps this in its `third_party/KU_PROVENANCE_NOTICE.md` and in the
+information `orthomax` returns.
+
 ## chemotools
 
 PATworks began as a MATLAB port of

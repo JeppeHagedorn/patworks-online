@@ -21276,8 +21276,158 @@ export async function accumulatedLocalEffects(...args) {
 // ---- svm
 
 // ---- projection
+const projectionPart = familyPart("Rotated, sparse and kernel PCA", () => import("./projection.js"), () => ({ FittedClassifier, FittedPca, FittedPipeline, FittedSteps, layoutOf, matrixInput, modelInput, readContributions, rotationRules, sameAxis, wave7Options, withExtrasModel }));
+const rotationRules = {
+  method: ["varimax", choice("varimax", "quartimax", "equamax", "parsimax")],
+  gamma: [null, (f, name, value) => {
+    if (value !== null && !(typeof value === "number" && Number.isFinite(value) && value >= 0)) throw regressorFailure("patworks:decomposition:OrthomaxGamma", `gamma of ${f} must be a finite number of at least 0, or null for the method's own; got ${shown(value)}.`);
+  }],
+  normalize: [false, yesNo],
+  tolerance: [1e-6, number({ positive: true })],
+  maxIterations: [1000, whole(1)],
+};
+/** The factory `make` of a step that is also a model of its own: with fit(dataset), the function `fit` of the part. */
+const orAlone = (make, fit, part = projectionPart) => (options) => {
+  const step = make(options);
+  return Object.freeze(Object.defineProperty({ ...step }, "fit", { value: (...args) => viaPart(part, fit, [step, ...args], false) }));
+};
+/**
+ * Turn components so that each is large on few variables
+ * (patworks.decomposition.orthomax): `method` "varimax", "quartimax",
+ * "equamax" or "parsimax", or its weight `gamma`; `normalize` (false) looks at
+ * every variable at the same length. Of loadings (variables x components,
+ * { X, rows } or rows), a fitted pca() or rotatedPca(), or a fitted pls(),
+ * pcr() or plsda() pipeline, whose fit and predictions stay what they are.
+ * Returns { rotated (the loadings, or a model), rotation (both row-major),
+ * columns, history (the criterion after each round), information }.
+ */
+export async function orthomax(...args) {
+  return viaPart(projectionPart, "orthomax", args, false);
+}
+/**
+ * PCA with its loadings turned as orthomax() does
+ * (patworks.decomposition.RotatedPCA): a step that gives the scores, and with
+ * fit(dataset) a model. `rotatedPca.fromPca(fitted, rotation)` turns a fitted
+ * pca() by a rotation of your own.
+ */
+export const rotatedPca = Object.assign(orAlone(later(projectionPart, "rotatedPca()", "RotatedPCA", { numComponents: [2, whole(1)], ...rotationRules }), "fitRotatedPca"), {
+  fromPca: async (...args) => viaPart(projectionPart, "rotatedFromPca", args, false),
+});
+/**
+ * A fitted pls(), pcr() or plsda() pipeline with its components turned by
+ * `rotation`, components x components (patworks.decomposition.RotatedPredictor;
+ * orthomax() finds one): scores, loadings and weights in the new coordinates,
+ * the predictions as they were. It uses the pipeline: dispose of that one last.
+ */
+export async function rotatedPredictor(...args) {
+  return viaPart(projectionPart, "rotatedPredictor", args, false);
+}
+/**
+ * PCA whose loadings are zero outside a few variables
+ * (patworks.decomposition.SparsePCA; Witten, Tibshirani and Hastie 2009): the
+ * absolute loadings of a component add up to at most `l1Bound`, from 1 (one
+ * variable) to the square root of their number (ordinary PCA), a number or one
+ * for each; null is half that root. `algorithm` "deflation" (one component
+ * after the other) or "als" (all together); `nonnegative` loadings;
+ * `orthogonalScores` in the search; `center`, `scale`; `initialLoadings` (rows
+ * of components) to start from. A step, and with fit(dataset) a model.
+ */
+export const sparsePca = orAlone(later(projectionPart, "sparsePca()", "SparsePCA", {
+  numComponents: [2, whole(1)],
+  l1Bound: [null, (f, name, value) => {
+    if (value !== null && ![value].flat().every(Number.isFinite)) throw new PatworksError("INVALID_OPTION", `${name} of ${f} must be a number, one for each component, or null; got ${shown(value)}.`);
+  }],
+  algorithm: ["deflation", (f, name, value) => ({ defl: "deflation", asls: "als" })[value] ?? member(f, name, value, ["deflation", "als"])],
+  nonnegative: [false, yesNo],
+  orthogonalScores: [false, yesNo],
+  center: [true, yesNo],
+  scale: [false, yesNo],
+  initialLoadings: [null, (f, name, value) => {
+    if (value !== null && !(Array.isArray(value) && value.every((row) => row?.length === value[0].length && Array.from(row).every(Number.isFinite)))) throw new PatworksError("INVALID_OPTION", `${name} of ${f} must be rows of numbers, one row for each variable, or null.`);
+  }],
+  tolerance: [1e-8, number({ positive: true })],
+  maxIterations: [1000, whole(1)],
+}), "fitSparsePca");
+/**
+ * Kernel PCA (patworks.decomposition.KernelPCA; Schoelkopf, Smola and Mueller
+ * 1998): components of curved structure, from how alike the spectra are.
+ * `kernel` "rbf", "polynomial" (`degree` 2, `offset` 1) or "linear" (PCA's
+ * scores); `kernelScale` "auto" (from the spectra) or its width;
+ * `scale`. A step, and with fit(dataset) a model.
+ */
+export const kernelPca = orAlone(later(projectionPart, "kernelPca()", "KernelPCA", {
+  numComponents: [2, whole(1)],
+  kernel: ["rbf", choice("rbf", "polynomial", "linear")],
+  kernelScale: ["auto", (f, name, value) => {
+    if (/^auto$/i.test(value)) return "auto";
+    if (!(Number.isFinite(value) && value > 0)) throw regressorFailure("patworks:decomposition:KernelScale", `${name} of ${f} must be "auto" or a positive number; got ${shown(value)}.`);
+  }],
+  degree: [2, whole(1)],
+  offset: [1, number({ nonNegative: true })],
+  scale: [false, yesNo],
+}), "fitKernelPca");
 
 // ---- maps
+const seedRule = (f, name, value) => {
+  if (!(Number.isInteger(value) && value >= 0 && value < 2 ** 32)) throw new PatworksError("INVALID_OPTION", `${name} of ${f} must be a whole number from 0 to 4294967295; got ${shown(value)}.`);
+};
+const mapsPart = familyPart("The maps of the samples", () => import("./maps.js"), () => ({ callback, choice, finiteNumber, matrixInput, number, report, sameAxis, seedRule, wave7Options, whole, yesNo }));
+/**
+ * A t-SNE map of the samples (patworks.decomposition.TSNE; van der Maaten and
+ * Hinton 2008), exact, for up to some thousand samples: neighbours in the spectra lie
+ * together, distances between groups say little. `perplexity` (30): about how
+ * many neighbours count; `numComponents` (2), `maxIterations` (1000),
+ * `learningRate` (200), `earlyExaggeration` (12), `exaggerationIterations`
+ * (250), `minGradientNorm` (1e-7), `seed` (0), `initialization` "pca" (without
+ * random numbers) or "random", `standardize` (false), `maxMemoryMB` (512);
+ * onProgress({ stage, done, total }) is awaited, and ends the run when it
+ * throws. Resolves to the fitted map: `embedding` (rows x numComponents,
+ * row-major), `klDivergence`, `costHistory` and more. It cannot place new
+ * samples, so it is no step of a pipeline: umap() is one.
+ */
+export async function tsne(...args) {
+  return viaPart(mapsPart, "tsne", args, false);
+}
+/**
+ * UMAP (patworks.decomposition.UMAP; McInnes, Healy and Melville 2018): a map
+ * of the samples from their `numNeighbors` (15) nearest, on which new samples
+ * can be placed. `minDist` (0.1, how close points may lie) up to `spread` (1),
+ * `localConnectivity` (1), `maxIterations` (300 epochs), `transformEpochs`
+ * (100, for new samples), `learningRate` (1), `negativeSampleRate` (5),
+ * `repulsionStrength` (1), `initialization` "spectral" or "random",
+ * `standardize`, `seed` (0), `maxMemoryMB` (512). A step that gives the
+ * coordinates, and with fit(dataset, { onProgress }) a model.
+ */
+export const umap = orAlone(later(mapsPart, "umap()", "UMAP", {
+  numComponents: [2, whole(1)],
+  numNeighbors: [15, whole(2)],
+  minDist: [0.1, number({ nonNegative: true })],
+  spread: [1, number({ positive: true })],
+  localConnectivity: [1, number({ nonNegative: true })],
+  maxIterations: [300, whole(1), "MaxEpochs"],
+  transformEpochs: [100, whole(1)],
+  learningRate: [1, number({ positive: true })],
+  negativeSampleRate: [5, whole(1)],
+  repulsionStrength: [1, number({ positive: true })],
+  initialization: ["spectral", choice("spectral", "random")],
+  standardize: [false, yesNo],
+  seed: [0, seedRule],
+  maxMemoryMB: [512, number({ positive: true })],
+}, (o) => {
+  if (o.minDist > o.spread) throw regressorFailure("patworks:decomposition:InvalidMinDist", `minDist of umap() must not exceed spread; got ${o.minDist} and ${o.spread}.`, "INVALID_OPTION");
+}), "fitUmap", mapsPart);
+/**
+ * How far the neighbours on a map are neighbours in the data
+ * (patworks.metrics.trustworthiness; Venna and Kaski 2001), from 0 to 1, about
+ * 0.5 for a map at random; `continuity` is the reverse, neighbours of the data
+ * that the map keeps. `data`: a dataset or rows; `map`: a fitted tsne() or
+ * umap() (the data are then centred and scaled as it did), what a transform()
+ * gave, or rows. `numNeighbors` (5), below half the samples, or a list.
+ * Resolves to { value, continuity, numNeighbors, numSamples }.
+ */
+export async function trustworthiness(...args) {
+  return viaPart(mapsPart, "trustworthiness", args, false);
+}
 
 // ---- multiway
 

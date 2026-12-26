@@ -1,0 +1,9 @@
+{
+ "varimax": ["orthomax", "RotatedPCA"],
+ "rotate loadings": ["orthomax"],
+ "varimax pca": ["RotatedPCA"],
+ "rotated pls": ["RotatedPredictor"],
+ "sparse loadings": ["SparsePCA"],
+ "nonlinear pca": ["KernelPCA"],
+ "kernel trick": ["KernelPCA"]
+}

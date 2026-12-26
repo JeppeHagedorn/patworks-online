@@ -886,8 +886,8 @@ node examples/beer_snv_pls4.mjs
 The engine is three WebAssembly modules: `pkg/patworks_wasm` (`pw.load()`
 starts it: preprocessing, PLS, PCR, MLR, PCA, cross-validation, outliers,
 VIP and selectivity ratio, the metrics), `pkg/patworks_more` (the families of
-methods added from wave 12 on, as `predictorEnvelope()`: loaded with the first
-call of one of them; see [docs/ADDING_A_FAMILY.md](docs/ADDING_A_FAMILY.md))
+methods added from wave 12 on, as `predictorEnvelope()` and `rotatedPca()`: loaded
+with the first call of one of them; see [docs/ADDING_A_FAMILY.md](docs/ADDING_A_FAMILY.md))
 and `pkg/patworks_extra` (everything else), which `pw.load()` starts
 downloading (`pw.load({ prefetch: false })`
 does not; the page does not) and `patworks.js` compiles the first time an
@@ -4765,7 +4765,7 @@ steps, a regressor and a classifier) is registered in a copy of `web/` and
 runs in `fit`, `predict`, `crossValidate`, the searches, recipes and saved
 files, with its models refitted in every fold and freed after it.
 
-The third module is 362 kB of WebAssembly (144 kB gzipped) and 53 kB of bindings (written here by `tools/build.sh`).
+The third module is 534 kB of WebAssembly (205 kB gzipped) and 101 kB of bindings (written here by `tools/build.sh`).
 
 <!-- ---- envelope -->
 ### The predictor envelope
@@ -4932,7 +4932,182 @@ spectra and bins do this, not with every set of values, and the default 10 bins 
 <!-- ---- impute -->
 <!-- ---- svm -->
 <!-- ---- projection -->
+### Rotated, sparse and kernel PCA
+
+```js
+// Turn loadings so that each is large at few wavelengths ("varimax", "quartimax", "equamax", "parsimax", or a weight gamma)
+const pca = await pw.pca({ numComponents: 3 }).fit(cal);
+const { rotated, rotation, history, information } = await pw.orthomax({ X: pca.loadings, rows: cal.cols }, { method: "varimax" });
+```
+
+`decomposition.orthomax` turns pairs of columns in closed form (Kaiser 1958;
+Clarkson and Jennrich 1988) until a round adds nothing. PATworks' own tests hold
+at their tolerances. Another method, gradient projection of the whole rotation
+from 12 starts (NumPy), ends at the same loadings on the beer spectra and on an
+artificial table of 5 factors, to 2·10⁻¹¹ (limit 10⁻⁹), under all four criteria
+and with `normalize`, and no start found a higher criterion. Not compared with
+MATLAB. The loadings of a PCA have length 1, and so has every rotation of them:
+then the four methods are one (without `normalize`), and PATworks' sort of the
+columns by length goes by the last bits. Here such columns keep their order.
+With `normalize` PATworks scales every wavelength whose loadings are not exactly
+zero. Those of a constant one are rounding, and with the first 30 % of the beer
+wavelengths constant they turned the components by 10°. Here a wavelength
+is left as it is when what the model holds of it is within rounding of the whole.
+That takes the fitted model: loadings given alone do not tell it as well, so give
+`orthomax()` the model when wavelengths are constant.
+`node tools/check_projection.mjs`.
+
+```js
+// The same for a whole model: orthomax() of a fitted PCA, or PCA and rotation in one step
+const turned = (await pw.orthomax(pca)).rotated;              // or pw.rotatedPca.fromPca(pca, rotation)
+const model = await pw.rotatedPca({ numComponents: 3 }).fit(cal);
+await model.diagnostics(test);                                // Q, and T² with the whole covariance of the scores
+await model.modelContributions(test);                         // both over the wavelengths
+await pw.pipeline(pw.snv(), pw.rotatedPca({ numComponents: 3 }), pw.discriminantAnalysis()).fit(classed);
+```
+
+`decomposition.RotatedPCA` keeps the reconstruction, Q, T² and the T² of each
+wavelength of the PCA it turns (PATworks' own tests, at their tolerances 10⁻¹⁰
+to 10⁻¹²); on beer T², Q, covariance and shares agree with a NumPy calculation
+that turns the loadings by the other method and inverts `numpy.cov`, to
+5·10⁻¹⁴ (limit 10⁻⁸). `mlr()` on the turned scores predicts what `pcr()` does.
+T² and Q of the rotated and sparse models come without limits: PATworks'
+`HotellingT2`, `QResiduals` and `DModX` take these models too, here only a
+`pca()` and the regression models have them. (`pw.scoreEllipse` takes scores, so
+also theirs.) `transform` refuses spectra with gaps, as PATworks does, also where
+the PCA that was turned can fill them (`missingX`): fill them first.
+
+```js
+// A fitted pls(), pcr() or plsda() pipeline in turned components: the same predictions
+const { rotated } = await pw.orthomax(await pw.pipeline(pw.snv(), pw.pls({ components: 4 })).fit(cal));
+rotated.weights;                  // also loadings, rotations, yLoadings, scores, explainedYVarianceRatio
+await rotated.predict(test);      // the fitted pipeline's own: dispose of that one last
+await rotated.transform(test, { yScores: true });
+```
+
+`decomposition.RotatedPredictor`: predictions, coefficients and classes are
+those of the pipeline to the last bit, T² and Q to 10⁻¹⁰ and 10⁻¹² in PATworks'
+tests. Evidence is these identities; no other program computes it here.
+
+```js
+// PCA with loadings that are zero at most wavelengths: their absolute values add up to at most l1Bound
+const sparse = await pw.sparsePca({ numComponents: 2, l1Bound: 6 }).fit(cal);
+sparse.nonzeroLoadings;           // how many wavelengths each component uses
+sparse.explainedVarianceRatio;    // what each adds to the earlier ones
+```
+
+`decomposition.SparsePCA`: the rank-one components of Witten, Tibshirani and
+Hastie (2009) one after the other, or all together ("als", PATworks' own
+heuristic). Where the bound does not bind it is PCA; six fits on beer and on the
+table, nonnegative and scaled ones too, agree with a NumPy version that finds
+the threshold with SciPy's `brentq`, to 7·10⁻¹³ (limit 10⁻⁸). With
+`nonnegative: true` the search starts from PCA's sign (its largest loading is
+positive); PATworks starts from the sign LAPACK gives, so there it can end
+elsewhere.
+
+```js
+// Components of curved structure, from a kernel
+const curved = await pw.kernelPca({ numComponents: 2, kernel: "rbf" }).fit(cal);
+await curved.transform(test);     // scores; there are no loadings and no way back to spectra
+```
+
+`decomposition.KernelPCA`: with a linear kernel the scores are PCA's; with the
+rbf and polynomial kernels eigenvalues and scores agree with scikit-learn's
+`KernelPCA` on beer, and the automatic widths with NumPy and SciPy, to
+2·10⁻¹⁴ (limit 10⁻⁸). The eigenvalues come from a tridiagonal form, and of the
+vectors only those that are kept; with all 39 components of beer they are those
+of the one-sided Jacobi method. None of these four was compared with MATLAB. All three
+PCAs are steps too, refitted in every fold.
+
 <!-- ---- maps -->
+### Maps of the samples: t-SNE, UMAP and how far to trust them
+
+```js
+// How many of the neighbours on a map are neighbours in the spectra (value), and how many of those the map keeps (continuity)
+const pca = await pw.pca({ numComponents: 2 }).fit(cal);
+const { value, continuity } = await pw.trustworthiness(cal, await pca.transform(cal), { numNeighbors: 5 }); // or [5, 10]: lists
+```
+
+`metrics.trustworthiness` (Venna and Kaski 2001, 2006): 1 for a perfect map,
+about 0.5 for one drawn at random. PATworks' own tests hold at their tolerances
+(four points by hand, the definition term by term to 10⁻¹²), and on three data
+sets both scores are those of scikit-learn's `trustworthiness`, to 10⁻¹⁶ (limit
+10⁻¹²). Data and map that name other samples are refused, which PATworks does
+not see.
+
+```js
+// Exact t-SNE of up to some thousand samples; it tells how far it is, and what onProgress throws ends it
+const map = await pw.tsne(cal, { perplexity: 13, onProgress: ({ stage, done, total }) => show(stage, done / total) });
+map.embedding;                    // rows x numComponents, row-major; also klDivergence, costHistory, achievedPerplexity, warnings
+map.objective({ X: map.embedding, rows: cal.rows }); // { cost, gradient } of any coordinates of these samples
+await pw.trustworthiness(cal, map);
+```
+
+`decomposition.TSNE` (van der Maaten and Hinton 2008). PATworks' own tests hold
+at their tolerances, among them its gradient against finite differences
+(2·10⁻⁹, limit 2·10⁻⁶). On five groups in 10 variables and on the beer
+spectra the widths agree with SciPy's `brentq`, the divergence and its gradient
+with scikit-learn's, to 2·10⁻⁷ (limit 10⁻⁶; the search for a width stops at
+10⁻⁷), and 300 steps with a NumPy version to 3·10⁻⁷ (limit 10⁻⁶), at learning
+rates of 20 and 5: at the default of 200 the samples are thrown about at first,
+rounding grows to the first digit within a hundred steps, and a whole map can
+only be judged by its neighbours, see below. Stages of the progress:
+"distances", "neighbours", "map". `transform` gives the map for the training
+spectra and refuses others, as PATworks, so it is no step of a pipeline. The
+memory is counted as PATworks does (512 MB: about 2300 samples); this version
+uses about a twelfth of it. 1000 spectra of 500 wavelengths take about 12 s, 250
+take 1 s (Node on the test machine).
+
+```js
+// UMAP: a step of a pipeline, and a model on which new samples can be placed
+const umap = await pw.umap({ numNeighbors: 10 }).fit(cal, { onProgress });
+umap.embedding; umap.graph; umap.neighborIndices;       // and rho, sigma, curveA, curveB, trainIds
+await umap.transform(test);       // { ids, scores, columns, names }; each row by itself
+```
+
+`decomposition.UMAP` (McInnes, Healy and Melville 2018). PATworks' own tests
+hold. The neighbours are scikit-learn's, widths and graph agree with `brentq`
+and the curve of the map with SciPy's `curve_fit`, to 8·10⁻⁷ (limit 10⁻⁵);
+the descent on given weights and the place of new samples, both rewritten in
+NumPy with its own mt19937, agree number for number (4·10⁻¹³, limit 10⁻⁸). Its
+seeds do not give MATLAB's maps: normal numbers and eigenvectors come by other
+methods. Stages of the progress: "neighbours", "map". 1000 spectra of 500
+wavelengths take about 2 s, 3000 take 12 s.
+
+How well the maps keep neighbours, beside scikit-learn's exact t-SNE and
+umap-learn on the same data with seeds 0 to 4 (trustworthiness of the 5 nearest;
+medians, lowest to highest in brackets, t-SNE from random starts; the PCA start,
+continuity and 10 neighbours are in the check):
+
+| Data | Maps | here | the other program |
+| --- | --- | --- | --- |
+| five groups, 10 variables | t-SNE, both with learning rate 200 | 0.9741 (0.9733 to 0.9748) | 0.9742 (0.9736 to 0.9746) |
+|  | t-SNE, each with its default (200, 50) | 0.9741 (0.9733 to 0.9748) | 0.9741 (0.9737 to 0.9745) |
+|  | t-SNE, here 20, there its default | 0.9742 (0.9736 to 0.9749) | 0.9741 (0.9737 to 0.9745) |
+|  | UMAP, both 500 rounds | 0.9661 (0.9643 to 0.9685) | 0.9660 (0.9643 to 0.9681) |
+|  | UMAP, each with its default (300, 500) | 0.9633 (0.9614 to 0.9637) | 0.9660 (0.9643 to 0.9681) |
+| a curve in 6 variables | t-SNE, both with learning rate 200 | 0.9993 (0.9993 to 0.9994) | 0.9994 (0.9993 to 0.9994) |
+|  | t-SNE, each with its default (200, 50) | 0.9993 (0.9993 to 0.9994) | 0.9994 (0.9993 to 0.9994) |
+|  | t-SNE, here 20, there its default | 0.9994 (0.9993 to 0.9994) | 0.9994 (0.9993 to 0.9994) |
+|  | UMAP, both 500 rounds | 0.9992 (0.9991 to 0.9992) | 0.9991 (0.9990 to 0.9993) |
+|  | UMAP, each with its default (300, 500) | 0.9990 (0.9989 to 0.9991) | 0.9991 (0.9990 to 0.9993) |
+| 60 beer spectra after SNV | t-SNE, both with learning rate 200 | 0.9728 (0.9724 to 0.9744) | 0.9714 (0.9686 to 0.9758) |
+|  | t-SNE, each with its default (200, 50) | 0.9728 (0.9724 to 0.9744) | 0.9815 (0.9791 to 0.9819) |
+|  | t-SNE, here 20, there its default | 0.9815 (0.9805 to 0.9832) | 0.9815 (0.9791 to 0.9819) |
+|  | UMAP, both 500 rounds | 0.9683 (0.9644 to 0.9699) | 0.9684 (0.9628 to 0.9733) |
+|  | UMAP, each with its default (300, 500) | 0.9669 (0.9621 to 0.9687) | 0.9684 (0.9628 to 0.9733) |
+
+With the same learning rate or rounds the maps are as good. With PATworks'
+defaults they are worse, by more than the seeds of the other program differ, in
+two places: t-SNE of the beer spectra (scikit-learn takes a smaller learning rate for few samples and
+forgets its speed after the exaggeration, PATworks carries it on) and UMAP of the
+five groups (300 rounds instead of 500). The defaults here are PATworks'; for
+some tens of samples `learningRate: 20` gave the lower divergence and the better
+neighbours (chosen after eight settings were tried on these same data), and
+`maxIterations: 500` helped UMAP a little.
+
+None of the three was compared with MATLAB. `node tools/check_maps.mjs`.
+
 <!-- ---- multiway -->
 <!-- ---- imaging -->
 ### Similarity to target spectra
@@ -8883,7 +9058,7 @@ node tools/check_glucose.mjs
 | --- | --- |
 | `crates/patworks-core` | The port. Pure Rust, no dependencies, testable natively. |
 | `crates/patworks-wasm` | `wasm-bindgen` bindings: flat `Float64Array` matrices in, typed arrays out. |
-| `web/` | The page (also `sw.js`, the offline copy, and `manifest.webmanifest` with `icons/`): `patworks.js` (public API), `contract.js` (what each step and model needs, and what each fitting function takes), `csv.js` (CSV reading), `sample-table.js` (information about the samples), `curation-plan.js` (what to leave out by hand), `workbook.js` (Excel workbooks), `scans.js` (repeat scans), `doe-design.js` (plans of experiments and the design space), `validation-studies.js` (challenges and spectral precision), `process-runs.js` (the replay of a run, and scans matched to samples), `studies.js` (surveys, screening and what to assay next), `families.js` (what the families from wave 12 on share), a file for each of them (`envelope.js`, `explain.js`, `imaging.js`, `method-performance.js`), `reports.js` (reports as one page) and `model-export.js` (a fitted model as Python source), each loaded on first use, `jcamp.js` and `spc.js` (JCAMP-DX and SPC reading), `fit-core.js` (the fit both the page and the public API use), `analysis.js` (the page's pipeline), `batches.js` (batch labels, whole-batch folds and scores), `batch-card.js` (the split map), `engine-worker.js` (runs it off the page thread), `diagnostics-card.js`, `sample-diagnostics.js` and `diagnostics-worker.js` (the Sample diagnostics card), `plot.js` (canvas charts), `press.js` (what waits while a control is pressed), `app.js` (controls, linked plots, selection, blind mode, code panel, save/open), `page-state.js` (what the parts of the page share), `log-entries.js` (the entries of the two logs), `records.js` (a study's record in the browser's storage), `locked-model.js` (models shown or locked here, and what an opened file may show), `log-views.js` (the log lists and the storage warning), `curation.js` (exclusions), `stages.js` (the page in stages: list, bar and addresses, loaded with the first stage) and `stages.css` (which parts of the page each stage shows), `script-cell.js` and `script-worker.js` (the script cell), `model-checks.js` and `model-checks-worker.js` (the Model checks card), `transfer-card.js` and `transfer-worker.js` (the Calibration transfer card), `recipe-card.js` (a recipe opened in the page, loaded with the first one), `recipe-fit.js` (steps and models the controls cannot show), `recipe-views.js` (what the page shows of such a model), `library.js` with `library.css` (the drawer of the Library, loaded with the first press), `library-list.json` and `library-data.json` (what it shows, built from `docs/library`), `example-setup.js` (an example as a script on the study on screen), `classify.js` (the view of PLS-DA and other classifiers, loaded on first use), `boot.js` (one page or stages, before anything is drawn; start-up diagnostic), `bench.html` with `bench.js`, `bench-worker.js` and `bench-core.js` (benchmarks on the device), `pkg/` (built modules: `patworks_wasm` at start, `patworks_extra` and `patworks_more` on first use), `data/beer.json`, `data/bench-reference.json`. |
+| `web/` | The page (also `sw.js`, the offline copy, and `manifest.webmanifest` with `icons/`): `patworks.js` (public API), `contract.js` (what each step and model needs, and what each fitting function takes), `csv.js` (CSV reading), `sample-table.js` (information about the samples), `curation-plan.js` (what to leave out by hand), `workbook.js` (Excel workbooks), `scans.js` (repeat scans), `doe-design.js` (plans of experiments and the design space), `validation-studies.js` (challenges and spectral precision), `process-runs.js` (the replay of a run, and scans matched to samples), `studies.js` (surveys, screening and what to assay next), `families.js` (what the families from wave 12 on share), a file for each of them (`envelope.js`, `explain.js`, `imaging.js`, `method-performance.js`, `projection.js`, `maps.js`), `reports.js` (reports as one page) and `model-export.js` (a fitted model as Python source), each loaded on first use, `jcamp.js` and `spc.js` (JCAMP-DX and SPC reading), `fit-core.js` (the fit both the page and the public API use), `analysis.js` (the page's pipeline), `batches.js` (batch labels, whole-batch folds and scores), `batch-card.js` (the split map), `engine-worker.js` (runs it off the page thread), `diagnostics-card.js`, `sample-diagnostics.js` and `diagnostics-worker.js` (the Sample diagnostics card), `plot.js` (canvas charts), `press.js` (what waits while a control is pressed), `app.js` (controls, linked plots, selection, blind mode, code panel, save/open), `page-state.js` (what the parts of the page share), `log-entries.js` (the entries of the two logs), `records.js` (a study's record in the browser's storage), `locked-model.js` (models shown or locked here, and what an opened file may show), `log-views.js` (the log lists and the storage warning), `curation.js` (exclusions), `stages.js` (the page in stages: list, bar and addresses, loaded with the first stage) and `stages.css` (which parts of the page each stage shows), `script-cell.js` and `script-worker.js` (the script cell), `model-checks.js` and `model-checks-worker.js` (the Model checks card), `transfer-card.js` and `transfer-worker.js` (the Calibration transfer card), `recipe-card.js` (a recipe opened in the page, loaded with the first one), `recipe-fit.js` (steps and models the controls cannot show), `recipe-views.js` (what the page shows of such a model), `library.js` with `library.css` (the drawer of the Library, loaded with the first press), `library-list.json` and `library-data.json` (what it shows, built from `docs/library`), `example-setup.js` (an example as a script on the study on screen), `classify.js` (the view of PLS-DA and other classifiers, loaded on first use), `boot.js` (one page or stages, before anything is drawn; start-up diagnostic), `bench.html` with `bench.js`, `bench-worker.js` and `bench-core.js` (benchmarks on the device), `pkg/` (built modules: `patworks_wasm` at start, `patworks_extra` and `patworks_more` on first use), `data/beer.json`, `data/bench-reference.json`. |
 | `examples/` | Scripts against the public API. |
 | `docs/` | `PORTING.md` (every public PATworks function and where it stands), `INTEGRATION_PLAN.md` (the waves and packages), `SCRIPT_RECIPES.md` (tested examples), `ADDING_A_FAMILY.md` (how a family of methods is added), `library/` (one entry per method, and the two files built from them; `library/README.md` says how to write one). |
 | `tools/` | Build script, data conversion, reference generation, checks and benchmark. |
@@ -9386,8 +9561,10 @@ identifiers. Indices and fold numbers are 0-based.
   `latent_diagnostics`). The models are the port's: MLR and PCR with one
   response (PATworks allows several), PLS with one or more; the
   `sampleDiagnostics` of PLS-DA and KernelPLS are ported (wave 8, see
-  "Model completions"); RobustPLS, RobustPCA and the rotated models are not
-  ported, so neither are their diagnostics. There is no `NJobs`, `Metadata` or
+  "Model completions"); RobustPLS and RobustPCA are not ported, so neither are
+  their diagnostics; rotated and sparse models have T², Q and contributions as
+  methods of their own, and no `latentDiagnostics`, which PATworks refuses for
+  them too. There is no `NJobs`, `Metadata` or
   `SampleMetadata` (the rows' groups are the only metadata the port's steps
   read); refits run one
   after the other. In JavaScript the training and refit rows are given by
@@ -10461,6 +10638,18 @@ identifiers. Indices and fold numbers are 0-based.
   principles with Python's standard library, with the NIPALS PLS2
   predictions `LatentGeometryTest` defines evaluated in NumPy; read by
   `tools/check_grid.mjs`.
+- `crates/patworks-core/tests/fixtures/projection_patworks.json` is transcribed by
+  `tools/extract_projection_fixtures.py` (pinned to PATworks 004e1f4) from the
+  tests of its rotations, sparse and kernel PCA; `projection_reference.json` is
+  written by `tools/make_projection_reference.py` (NumPy, SciPy and scikit-learn,
+  by other methods than the port's); both are read by `tests/projection.rs` and
+  `tools/check_projection.mjs`.
+- `crates/patworks-core/tests/fixtures/maps_patworks.json` is transcribed by
+  `tools/extract_maps_fixtures.py` (pinned to PATworks 004e1f4) from the tests of
+  t-SNE, UMAP and trustworthiness; `maps_reference.json` is written by
+  `tools/make_maps_reference.py` (NumPy, SciPy, scikit-learn and, for the scores
+  of its maps, umap-learn); both are read by `tests/maps.rs` and
+  `tools/check_maps.mjs`.
 - `crates/patworks-core/tests/fixtures/export_patworks.json` is transcribed
   by `tools/extract_export_fixtures.py` (pinned to PATworks 004e1f4) from
   its export tests, each case quoting its MATLAB lines;

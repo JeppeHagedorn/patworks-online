@@ -23,7 +23,9 @@ mod explain;
 // ---- impute: PCAImputer and column steps
 // ---- svm: SVR, SVMDA, OneClassSVM
 // ---- projection: orthomax, RotatedPCA, RotatedPredictor, SparsePCA, KernelPCA
+mod projection;
 // ---- maps: TSNE, UMAP, trustworthiness
+mod maps;
 // ---- multiway: PARAFAC, Tucker, NPLS, MLPCA
 // ---- imaging: spectral similarity, target detection, streaming RX, pure pixels
 mod imaging;
