@@ -2,7 +2,9 @@
 // Writes into web/pkg/build.json which files the published version consists
 // of: `site`, the SHA-256 of every file of web/ but sw.js and build.json
 // itself. The service worker holds each offline copy to it (sw.js,
-// checkBuild), so files of two versions are never one copy. It is written
+// checkBuild), so files of two versions are never one copy. The files of
+// ON_DEMAND are not in it: no offline copy has them, and one that lacks a file
+// of `site` is refused. (What loads such a file knows its SHA-256.) It is written
 // where the page is tested and published (.github/workflows/pages.yml), not
 // in the repository: there every change to web/ would change it too, and two
 // branches would never merge. Without it only the engine's files are held to
@@ -20,12 +22,14 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const BUILD = "pkg/build.json";
+/** The folder of web/ for large files that are published, and fetched only when a script asks for one; the offline copy never has them. */
+export const ON_DEMAND = "data/on-demand/";
 
 /** The text of build.json with `site`, for the files of a version (a map: path in web/ -> its bytes). */
 export function stampedBuild(files) {
   const site = Object.fromEntries(
     [...files.keys()]
-      .filter((path) => path !== "sw.js" && path !== BUILD)
+      .filter((path) => path !== "sw.js" && path !== BUILD && !path.startsWith(ON_DEMAND))
       .sort()
       .map((path) => [path, createHash("sha256").update(files.get(path)).digest("hex")]),
   );
@@ -54,5 +58,5 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     console.error("web/pkg/build.json does not name the files of web/ as they are, or web/sw.js does not say that it does (STAMPED): run node tools/stamp_build.mjs, and publish web/ as it is then.");
     process.exit(1);
   }
-  console.log(`${files.size - 2} files of web/ ${process.argv.includes("--check") ? "are as" : "written into"} web/${BUILD}${process.argv.includes("--check") ? " says" : ""}.`);
+  console.log(`${Object.keys(JSON.parse(wanted[BUILD]).site).length} files of web/ ${process.argv.includes("--check") ? "are as" : "written into"} web/${BUILD}${process.argv.includes("--check") ? " says" : ""}.`);
 }

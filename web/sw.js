@@ -56,7 +56,9 @@ const EARLIER = "patworks-online:copy:";
 const PROTOCOL = 21;
 const COMPLETE = "__complete__";
 const STALL_MS = 4000;
-// Every file the app can load (tools/check_page.mjs checks this against web/).
+// Every file the app can load (tools/check_page.mjs checks this against web/),
+// but those of data/on-demand/: large example data, fetched when a script asks
+// for it, and never saved here (tools/stamp_build.mjs leaves them out too).
 const ASSETS = [
   "./",
   "index.html",

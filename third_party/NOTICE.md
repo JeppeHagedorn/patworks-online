@@ -36,8 +36,10 @@ only by the tools under `tools/`: `make_beer_reference.py` and
 
 PATworks began as a MATLAB port of
 [chemotools](https://github.com/paucablop/chemotools) (MIT licence,
-Copyright (c) Pau Cabaneros). The SNV reference case comes from chemotools at
-commit `d6e26c5bd5e652722e74d242021f8b327de34599`.
+Copyright (c) 2026 Pau Cabaneros). The SNV reference case comes from chemotools at
+commit `d6e26c5bd5e652722e74d242021f8b327de34599`. The licence text of that
+commit is in `CHEMOTOOLS_LICENSE.txt`, and a second copy is published with the
+page, in `web/data/on-demand/`.
 
 ## Beer data
 

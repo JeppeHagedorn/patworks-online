@@ -19,6 +19,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
 import { launchBrowser } from "./page_browser.mjs";
+import { ON_DEMAND } from "./stamp_build.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const web = join(root, "web");
@@ -63,7 +64,9 @@ const swPaths = new Map([
   ["/sw-mixed/", new Map()],
   ["/sw-upgrade/", new Map()],
 ]);
+const largeAsked = []; // what is asked for of web/data/on-demand/, by whom ever: the page, a worker, the offline copy
 const server = createServer(async (request, response) => {
+  if (request.url.includes(`/${ON_DEMAND}`)) largeAsked.push(request.url);
   if (serverDown) return response.writeHead(503).end("Service unavailable");
   let path = normalize(decodeURIComponent(new URL(request.url, "http://x").pathname));
   if (path.startsWith("/old-page/")) {
@@ -3824,15 +3827,16 @@ check(
 );
 await benchContext.close();
 
-// Offline: every file of web/ is in the service worker's list; after one
-// online visit, the page reloads, computes and runs scripts with no network.
+// Offline: every file of web/ is in the service worker's list, but the large
+// ones of data/on-demand/; after one online visit, the page reloads, computes
+// and runs scripts with no network.
 const { readdirSync, statSync } = await import("node:fs");
 const listFiles = (dir, prefix = "") =>
   readdirSync(dir).flatMap((name) => (statSync(join(dir, name)).isDirectory() ? listFiles(join(dir, name), `${prefix}${name}/`) : [`${prefix}${name}`]));
 const swSource = readFileSync(join(web, "sw.js"), "utf8");
 const assets = JSON.parse(swSource.match(/const ASSETS = (\[[\s\S]*?\]);/)[1].replace(/^\s*\/\/.*\n/gm, "").replace(/,\s*\]/, "]"));
-const served = listFiles(web).filter((file) => file !== "sw.js").sort();
-check("offline: the service worker lists every file of web/", [...assets.filter((a) => a !== "./")].sort(), served);
+const served = listFiles(web).filter((file) => file !== "sw.js" && !file.startsWith(ON_DEMAND)).sort();
+check(`offline: the service worker lists every file of web/ but those of ${ON_DEMAND}`, [...assets.filter((a) => a !== "./")].sort(), served);
 // A page asks only a worker of its own protocol to refresh, so a change to the
 // file list needs a new protocol (an older worker, still active during the
 // upgrade, would save a copy without the new files): sw.js PROTOCOL, app.js
@@ -4105,6 +4109,15 @@ check(
 await offline.evaluate(() =>
   caches.open("patworks-online:copy:9999-12-31T00:00:00.000Z").then((cache) => cache.put("app.js", new Response("throw new Error('half a copy')"))),
 );
+// A large file comes when it is asked for, and is not saved: without a network there is an error, and no page in its place.
+const large = listFiles(join(web, ON_DEMAND)).map((file) => ON_DEMAND + file);
+const askLarge = () =>
+  offline.evaluate(async (path) => {
+    const answer = await fetch(path).then(async (response) => (response.ok ? (await response.arrayBuffer()).byteLength : response.status), () => "no answer");
+    return [answer, Boolean(await caches.match(new URL(path, location.href), { ignoreSearch: true }))];
+  }, large[0]);
+check(`offline: until here nobody has asked for a file of ${ON_DEMAND}`, [large.length > 0, largeAsked], [true, []]);
+check(`offline: such a file comes with a network, and is not saved (${large[0]})`, await askLarge(), [statSync(join(web, large[0])).size, false]);
 await offlineContext.setOffline(true);
 await offline.reload();
 await offline.waitForFunction(() => document.getElementById("tile-rmsep").textContent !== "–", null, { timeout: 30000 });
@@ -4119,6 +4132,7 @@ await offline.fill("#script", 'const pw = await import("./patworks.js"); await p
 await offline.locator("#script-run").tap();
 await offline.waitForFunction(() => /^(Done|Stopped)/.test(document.getElementById("script-status").textContent));
 check("offline: a script runs and reads the study with no network", await offline.locator("#script-output pre").first().textContent(), "60");
+check(`offline: a file of ${ON_DEMAND} has no answer without a network`, await askLarge(), ["no answer", false]);
 // regressionStatistics is in the engine's extras module, loaded on first use:
 // from the offline copy here.
 await offline.fill("#script", 'const pw = await import("./patworks.js"); await pw.load(); print((await pw.regressionStatistics([1, 2, 3, 4], [1.5, 1.8, 3.3, 4.6])).summary.length);');
@@ -9780,6 +9794,7 @@ await broken.close();
 check("every action left the page idle within 30 s", idleTimeouts, 0);
 check("console errors", errors, []);
 check("requests to other hosts", foreign, []);
+check(`nobody but the two checks above has asked for a file of ${ON_DEMAND}`, largeAsked.length, 1);
 await browser.close();
 server.close();
 if (failures) {
