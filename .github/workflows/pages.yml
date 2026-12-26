@@ -207,6 +207,8 @@ jobs:
       # ---- multiway
       # ---- imaging
       # ---- trees
+      - name: Random forests against PATworks' tests, trees and forests made in Python, and scikit-learn's error
+        run: node tools/check_trees.mjs
       # ---- regression
       # ---- plots
       # wave 10: composite steps, and the screen for classes

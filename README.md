@@ -4801,6 +4801,63 @@ then fits any response exactly. `node tools/check_envelope.mjs`.
 <!-- ---- multiway -->
 <!-- ---- imaging -->
 <!-- ---- trees -->
+### Random forests
+
+```js
+// Trees on six scores. Each tree leaves out about a third of the samples, and predicts them.
+const pipeline = pw.pipeline(pw.snv(), pw.pca({ numComponents: 6 }), pw.randomForestRegressor({ numTrees: 300, permutationImportance: true }));
+const fitted = await pipeline.fit(cal, { onProgress: ({ done, total }) => print(`${done} of ${total} trees`) }); // an error thrown here stops it
+await fitted.predict(test);      // also in crossValidate, gridSearch, nestedValidate, permutationTest, splitConformal, recipe
+fitted.details;                  // oobError (RMSE), oobR2, oobPredictions, impurityImportance, oobPermutationImportance (in the order of outputAxis or features)
+await fitted.diagnostics(test);  // predictions, treeStd (how far apart the trees are), residuals, metrics
+fitted.trees();                  // every tree, node by node; also inBag() and binEdges()
+```
+
+`regression.RandomForest` (Breiman 2001) with all its options but `NJobs`: there
+is one thread. PATworks refuses several responses too. `null` (or `Infinity`)
+stands for its `Inf`.
+
+How a tree grows is PATworks' (`+internal/+trees`), rule by rule: at most
+`numBins` cuts for each variable, at the ranks of its values; node after node in
+the order they are made; the largest fall of the squared error, and of equal
+ones the variable tried first and then the lower cut. That last rule matters for
+spectra, where many wavelengths part a few samples in the same way.
+
+The draws are not MATLAB's: PATworks takes a substream of `mrg32k3a` for each
+tree, and how MATLAB seeds it is not published. Here tree t has the Mersenne
+Twister started from the seed and t. So the forest of a seed is another one than
+in MATLAB. As in PATworks, a tree depends on the seed and its number alone: a
+longer forest begins with the same trees, and asking for the permutation
+importance changes none.
+
+Evidence: one tree is the same, split for split, as that of a grower written in
+Python from the definition of CART, on drawn data where no two splits are equally
+good; there scikit-learn's tree parts the samples in the same way. (Its
+thresholds are the middle of the gap between two samples of a node; PATworks'
+the middle between the lower one and the next value of any calibration sample. A
+new sample in between can go another way.) With equal splits, on integers and on
+beer, the trees are those of PATworks' source line by line in NumPy. Whole
+forests with the same draws in NumPy (`RandomState([seed, t])`) have the same
+trees, and their predictions, out-of-bag results and importances agree to 10⁻¹⁵
+of their size. Over 8 seeds the mean error, out of bag and on new samples, is
+within the scatter of 20 forests of scikit-learn's trees (beer: 1.51 and 1.46 out
+of bag, 1.10 and 1.10 on the test samples). PATworks' own tests hold. Not compared
+with MATLAB.
+
+Time in Node, on a machine that was busy (an iPad was not measured):
+
+| | beer, 40 × 926 | 700 × 600 |
+| --- | --- | --- |
+| 100 trees | 0.1 s | 1 s |
+| with the permutation importance | 0.1 s | 2 s |
+| each split chosen among all variables | 0.2 s | 4 s |
+| 500 trees | 0.4 s | 6 s |
+| 10-fold cross-validation, 100 trees | 0.6 s | 11 s |
+
+`fit(dataset, { onProgress })` is called ten times a second with
+`{ stage: "trees", done, total }`; the Stop button of the Script cell ends a run
+at any time. `node tools/check_trees.mjs`.
+
 <!-- ---- regression -->
 <!-- ---- plots -->
 <!-- ---- -->
@@ -4950,8 +5007,8 @@ method has every word that was typed, those with some of them are shown, the clo
 first, and a line says so. *Put in
 Script* writes its example into the Script cell, where *Run* runs it; one of
 your own that was there is kept, as above. What PATworks has and this page has
-not is found too, with its status; where only PATworks has what was typed ("random
-forest", "random forest regression"), that is said first, before the methods here with some of the words. The drawer (`web/library.js`) loads with the
+not is found too, with its status; where only PATworks has what was typed ("neural
+network", "neural network regression"), that is said first, before the methods here with some of the words. The drawer (`web/library.js`) loads with the
 first press, and works offline.
 
 A method with a control, a plot or a number on the page has *Show it on the page*:
@@ -9389,7 +9446,7 @@ identifiers. Indices and fold numbers are 0-based.
   OPLSFilter, DO, EISC without `constituentSpectra`, OPLEC) is refused up
   front with `patworks:preprocessing:MissingResponse`, the error PATworks'
   first fit raises.
-- **splitConformal wraps pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm(), sport(), cls(), pacls(), knnRegression() and predictorEnvelope() pipelines, one response** (a `predictionEnsemble()` is refused; PATworks wraps any regressor). `GroupField` is `groups:
+- **splitConformal wraps pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm(), sport(), cls(), pacls(), knnRegression(), predictorEnvelope() and randomForestRegressor() pipelines, one response** (a `predictionEnsemble()` is refused; PATworks wraps any regressor). `GroupField` is `groups:
   true` (the dataset's groups); `SampleMetadataFields` and arbitrary MATLAB
   estimators are not ported; `predict` returns the intervals with the point
   predictions (`predictInterval` is the same call; the point predictions

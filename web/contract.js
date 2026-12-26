@@ -379,6 +379,7 @@ export const MODELS = {
   // ---- multiway
   // ---- imaging
   // ---- trees
+  RandomForestRegressor: laterRegressor,
   // ---- regression
 };
 

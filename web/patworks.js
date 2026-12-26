@@ -17009,20 +17009,24 @@ class RegressorPipeline {
   /** Fit on the rows of `dataset` alone and return a fitted model. */
   fit(...args) {
     const plan = resolvePlan(this, "fit");
-    const run = async function (dataset) {
+    const run = async function (dataset, options) {
       checkDataset(dataset, "fit()");
       const last = this.steps[this.steps.length - 1];
       checkInput(plan, dataset);
+      const later = LATER[last.op]?.part.now;
+      const watch = watchedFit(later, last, options);
+      const steps = watch ? stable(this.steps) : this.steps;
+      if (watch) dataset = stable(dataset);
       const prepared = fitPreprocessing(this.steps.slice(0, -1), dataset, plan.response);
       let model;
-      const later = LATER[last.op]?.part.now;
       try {
-        model = later ? later.models[last.op].fit(last, laterInput(dataset, prepared)) : fitRegressorModel(last, prepared.X, dataset.y, dataset.rows, prepared.cols, prepared.axis ?? []);
+        model = later ? later.models[last.op].fit(last, laterInput(dataset, prepared), watch) : fitRegressorModel(last, prepared.X, dataset.y, dataset.rows, prepared.cols, prepared.axis ?? []);
       } catch (error) {
         prepared.handle?.free();
         throw regressorError(error, "FIT_FAILED", dataset, later?.codes);
       }
-      return new (later?.models[last.op].Fitted ?? FittedRegressor)(this.steps, model, dataset, prepared);
+      const fitted = () => new (later?.models[last.op].Fitted ?? FittedRegressor)(steps, model, dataset, prepared);
+      return watch ? watch(model, prepared.handle, fitted) : fitted();
     };
     return viaSteps(this.steps, run, this, args);
   }
@@ -21141,6 +21145,8 @@ function resolvedLater(step) {
 }
 /** What the steps of theirs learned, of a fitted chain. */
 const stepDetails = (handle) => (handle?.laterSteps ?? []).map((s) => ({ ...s }));
+/** fit(dataset, { onProgress }) of a model that grows bit by bit (families.js, grown()): what grows it; null: it is fitted at once. */
+const watchedFit = (later, { op }, options) => (later?.models[op].grows && options !== undefined ? familiesPart.now.grown(later.models[op].grows, options) : null);
 /** What a model or a step of theirs is fitted on. */
 const laterInput = (dataset, { X, cols, axis }) => ({ X, y: dataset.y, rows: dataset.rows, cols, axis, dataset });
 
@@ -21213,6 +21219,38 @@ export const predictorEnvelope = later(envelopePart, "predictorEnvelope()", "Pre
 // ---- imaging
 
 // ---- trees
+const treesPart = familyPart("Random forests", () => import("./trees.js"), () => ({ scoreResponse }));
+/** A limit on trees or bins: a whole number, or null for none, as which a step keeps Infinity and "inf" too. */
+const limit = (least) => (f, name, value) => (value === null || isInfinity(value) ? value : wholeAtLeast(f, name, value, least));
+const noLimit = (o) => Object.fromEntries(Object.entries(o).map(([key, value]) => [key, isInfinity(value) ? null : value]));
+const forestOptions = (minLeafSize, kind) => ({
+  numTrees: [100, whole(1)],
+  numPredictorsToSample: ["auto", (f, name, value) => {
+    if (value !== "auto" && value !== "all" && !(Number.isInteger(value) && value > 0)) throw new PatworksError("INVALID_OPTION", `${name} of ${f} must be "auto", "all" or a whole number of at least 1; got ${shown(value)}. (patworks:${kind}:NumPredictorsToSample)`);
+  }],
+  minLeafSize: [minLeafSize, whole(1)],
+  maxDepth: [null, limit(0)],
+  maxNumSplits: [null, limit(0)],
+  numBins: [256, limit(2)],
+  bootstrap: [true, yesNo],
+  permutationImportance: [false, yesNo],
+  seed: [2300, (f, name, value) => wholeNumber(value, `${name} of ${f}`, 0, 4294967295)],
+});
+/**
+ * A random forest for a number (patworks.regression.RandomForest; Breiman
+ * 2001): the mean of `numTrees` (100) regression trees, each grown on a
+ * bootstrap sample of the rows (`bootstrap`), each split chosen among
+ * `numPredictorsToSample` variables drawn at random ("auto": a third; "all";
+ * a number). For tens of variables, scores for example. `minLeafSize` (5),
+ * `maxDepth` and `maxNumSplits` (null: no limit) keep the trees small;
+ * `numBins` (256; null: every midpoint) is how finely variables are cut;
+ * `permutationImportance: true` also measures the variables on the samples
+ * that each tree left out. `seed` (2300): other draws than MATLAB's. A fitted
+ * one has the out-of-bag error and predictions and the importances in
+ * `details`, and trees(), inBag(), binEdges() and diagnostics(dataset).
+ * fit(dataset, { onProgress }) tells how many trees are grown.
+ */
+export const randomForestRegressor = later(treesPart, "randomForestRegressor()", "RandomForestRegressor", forestOptions(5, "regression"), noLimit);
 
 // ---- regression
 

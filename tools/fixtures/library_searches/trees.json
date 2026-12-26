@@ -1,0 +1,6 @@
+{
+ "random forest": ["RandomForest regression"],
+ "decision tree": ["RandomForest regression"],
+ "variable importance": ["RandomForest regression"],
+ "out of bag error": ["RandomForest regression"]
+}

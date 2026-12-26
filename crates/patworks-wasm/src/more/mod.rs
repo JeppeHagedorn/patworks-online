@@ -26,6 +26,7 @@ mod envelope;
 // ---- multiway: PARAFAC, Tucker, NPLS, MLPCA
 // ---- imaging: spectral similarity, target detection, streaming RX, pure pixels
 // ---- trees: RandomForest, GradientBoosting
+mod trees;
 // ---- regression: GaussianProcess, ConsistencyRegressor, PairedBarlowRegressor, bayesianCLS
 
 use crate::{js_error, JsError};
