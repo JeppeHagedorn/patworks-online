@@ -366,7 +366,7 @@ const listed = (fix) => Array.from(fix.changes.row, (row, k) => [row, fix.change
   const level = [new Array(40).fill(1000), new Array(40).fill(1000)];
   level[0][9] = 1500;
   const flat = await pw.removeCosmicRays(scans(level), { groups: ["a", "a"] });
-  check("a flat scan: repaired through zero, and a warning says so", flat.scans.every((v) => !v.offsetFitted && v.replaced === (v.row ? 0 : 3)) && /^Group a: the offset .* the line goes through zero\.$/.test(flat.warnings[0]) && flat.warnings.length === 1, flat.warnings.join(" | "));
+  check("a flat scan: repaired through zero, and a warning says so", flat.scans.every((v) => !v.offsetFitted && v.replaced === (v.row ? 0 : 3)) && /^Group a: the offset .* the line goes through zero\. If .* a strong narrow band can be taken for a cosmic ray: look at the events there\.$/.test(flat.warnings[0]) && flat.warnings.length === 1, flat.warnings.join(" | "));
   const unasked = await pw.removeCosmicRays(scans(level), { groups: ["a", "a"], offset: false });
   check("no such warning when no offset was asked for", !unasked.warnings.length);
 }
