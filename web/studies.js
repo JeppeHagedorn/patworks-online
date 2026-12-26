@@ -11,7 +11,7 @@
 // first call of one of them. No DOM.
 
 /** The functions, made with what they take from patworks.js, which is the caller. */
-export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes, adaptationOptions, adaptationWhole, alignedResponses, applySteps, buildPlan, callback, chainPayload, chainPredictions, checkFlat, checkInput, checkSplitGroups, checkStageNames, classMetric, computedFeatures, core, countList, cvScores, Dataset, declared, describeScreeningStep, describeWorkflow, emWarnings, engineCall, engineFailure, engineSteps, FittedClassifier, FittedPipeline, flag, foldIdCodes, foldSplits, formatG, frozenCopy, groupCodes, groupsAcrossFolds, heldOut, inPlace, isPipelineTemplate, isPlainObject, isRefitFitted, labelCodes, labelJSON, labelsOf, labelsTogether, leakWarnings, makeSplits, MAX_PERMUTATIONS, METRIC_NAMES, metricDefinition, missingPredictors, MODELS, namedLabels, namingSplitSeed, nanOf, oneOf, oneResponseModel, oneWeightsOption, onlyOptions, outOfFold, partOfY, PatworksError, pipeline, plainCopy, planOf, pls, plsda, positive, positiveFinite, Predictions, probability, refitFailure, report, requireBoolean, requireClasses, requireEngine, requireFinite, requireWhole, resolvePlan, resolveSplit, resolveSteps, responseMatrix, rowsTogether, rowWeights, sameAxis, scoreResponse, SCREEN_RESERVED, searching, searchInput, searchScoring, selectionEngineError, selectionError, selectorGroupCodes, severalPart, shown, spectraOf, SPLIT_KEYS, splitCodes, splitDesign, splitRecord, stable, StepChain, uncertaintyError, uncertaintyFailure, unpackResult, viaCopies, viaExtras, wholeNumber, withExtrasModel, workflowError, workflowFolds, workflowOptions, xengine }) {
+export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes, adaptationOptions, adaptationWhole, alignedResponses, applySteps, buildPlan, callback, chainPayload, chainPredictions, checkFlat, checkInput, checkReferences, checkSplitGroups, checkStageNames, classMetric, computedFeatures, core, countedResponses, countList, cvScores, Dataset, declared, describeScreeningStep, describeWorkflow, emWarnings, engineCall, engineFailure, engineSteps, FittedClassifier, FittedPipeline, flag, foldIdCodes, foldSplits, formatG, frozenCopy, groupCodes, groupsAcrossFolds, heldOut, inPlace, isPipelineTemplate, isPlainObject, isRefitFitted, labelCodes, labelJSON, labelsOf, labelsTogether, leakWarnings, makeSplits, MAX_PERMUTATIONS, METRIC_NAMES, metricDefinition, missingPredictors, MODELS, namedLabels, namingSplitSeed, nanOf, oneOf, onePredicted, oneResponseModel, oneWeightsOption, onlyOptions, outOfFold, partOfY, PatworksError, pipeline, plainCopy, planOf, pls, plsda, positive, positiveFinite, Predictions, probability, refitFailure, report, requireBoolean, requireClasses, requireEngine, requireFinite, requireWhole, resolvePlan, resolveSplit, resolveSteps, responseMatrix, rowsTogether, rowWeights, sameAxis, scoreResponse, SCREEN_RESERVED, searching, searchInput, searchScoring, selectionEngineError, selectionError, selectorGroupCodes, severalPart, shown, spectraOf, SPLIT_KEYS, splitCodes, splitDesign, splitRecord, stable, StepChain, uncertaintyError, uncertaintyFailure, unpackResult, viaCopies, viaExtras, wholeNumber, withExtrasModel, workflowError, workflowFolds, workflowOptions, xengine }) {
   /** The ids to give back for `labels` that labelsTogether() may have written otherwise: a list keeps its own. */
   const idsGiven = (given, labels) => (typeof given === "string" ? labels : [...new Set(given)]);
 
@@ -332,10 +332,16 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
       if (cv !== undefined && (cv === null || typeof cv !== "object" || Array.isArray(cv))) {
         throw workflowError("patworks:diagnostics:InvalidCrossValidation", "CrossValidation must be a crossValidate result.");
       }
+      const crossed = cv?.pooledPredictions?.responseNames ?? cv?.predictions?.responseNames;
+      if (!classifier && crossed?.length > 1) throw new PatworksError("SEVERAL_RESPONSES", `crossValidation is of ${countedResponses(crossed, " responses")}, its scores the means over them, and the model predicts only ${fitted.responseName ? JSON.stringify(fitted.responseName) : "one"}: give the crossValidate() of the data it was fitted on.`, { responses: crossed });
       const confidence = o.confidence ?? 0.95;
       if (typeof confidence !== "number" || !(confidence > 0 && confidence < 1)) throw new PatworksError("INVALID_OPTION", `confidence must lie between 0 and 1; got ${shown(confidence)}.`);
       const test = o.test;
       if (test !== undefined && !(test instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "test must be a dataset.");
+      if (!classifier) {
+        checkReferences(fitted, calibration, "calibration");
+        if (test) checkReferences(fitted, test, "test");
+      }
       const nCal = calibration.rows;
       const pRaw = calibration.cols;
       const steps = fitted.steps;
@@ -372,7 +378,7 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
         distinctCalibrationGroups: numGroups,
         xAxisSpan: axis.length ? [core.least(axis), core.greatest(axis)] : [],
         xAxisUnits: o.axisUnits ?? calibration.axisUnit ?? "",
-        responseUnits: o.responseUnits ?? calibration.responseUnit ?? "",
+        responseUnits: o.responseUnits ?? (calibration.responseNames.length > 1 ? "" : calibration.responseUnit) ?? "", // (of several, where the model predicts classes, none)
       };
       const performance = { calibration: {}, crossValidation: {}, externalTest: {} };
       const warnings = [];
@@ -513,6 +519,7 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
         throw uncertaintyError("patworks:metrics:LODModel", model instanceof FittedPipeline ? "This fitted pipeline was disposed." : "Use a fitted pls(), pcr() or mlr() pipeline (after fit()).");
       }
       if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "limitOfDetection needs the calibration rows as a dataset.");
+      checkReferences(model, dataset);
       requireFinite(dataset, { response: true });
       const z = estimatorInput(model, dataset, "The calibration dataset");
       if (o.response !== undefined && !(o.response === 1 || (Array.isArray(o.response) && o.response.length === 1 && o.response[0] === 1))) {
@@ -536,7 +543,8 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
       let cv = new Float64Array(0);
       if (o.cvPredictions !== undefined) {
         const given = o.cvPredictions;
-        if (given && Array.isArray(given.ids) && given.values) {
+        onePredicted(given, "cvPredictions", "the model predicts", model.responseName);
+        if (given && Array.isArray(given.ids) && given.values && !(given.cols > 1)) {
           const position = new Map(given.ids.map((id, k) => [id, k]));
           cv = Float64Array.from(dataset.ids, (id) => {
             if (!position.has(id)) throw uncertaintyError("patworks:metrics:LODCVPredictions", `CVPredictions must match calibration responses: no prediction for "${id}".`);
@@ -554,6 +562,7 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
       const hasTest = o.test !== undefined;
       if (hasTest) {
         if (!(o.test instanceof Dataset)) throw uncertaintyError("patworks:metrics:LODTestResponses", "test must be a dataset with reference values.");
+        checkReferences(model, o.test, "test");
         requireFinite(o.test, { response: true });
         testY = Float64Array.from(o.test.y);
         testPred = Float64Array.from((await model.predict(o.test)).values);
@@ -624,6 +633,7 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
 
   /** One number per row: a list, a Dataset (its y) or a Predictions object (its values). */
   function numericVector(input, what) {
+    onePredicted(input, what, "this function takes");
     if (input instanceof Dataset) return Float64Array.from(input.y);
     if (input instanceof Predictions) return Float64Array.from(input.values);
     if (!input || typeof input.length !== "number" || !Array.from(input).every((v) => typeof v === "number")) {
@@ -1550,9 +1560,15 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
     /** The values of what a search's model predicts, the responses in the order of the dataset. */
     const predictedBy = (predictions) => {
       if (q === 1 && !predictions.responseNames) return predictions.values;
-      const [, { values, cols }] = alignedResponses(Object.fromEntries(Object.entries({ data: dataset, predictions }).map(([what, given]) => [what, responseMatrix(given, what)])));
-      if (cols !== q) throw workflowError("patworks:modelSelection:PredictionSize", `Outer predictions must match the held-out response shape: the data have ${q} responses, and the model of the search predicts ${cols}.`);
-      return values;
+      const [data, predicted] = [dataset, predictions].map((given, k) => responseMatrix(given, ["data", "predictions"][k]));
+      const cols = predicted.names?.length ?? predicted.cols;
+      if (cols !== q) {
+        const names = [predictions.responseNames ?? predictions.responseName].flat().filter(Boolean);
+        const alone = JSON.stringify(names.length > 1 ? names : names[0]);
+        const go = names.length && names.length < q ? ` The search must fit all it is given: for ${alone} alone, validate on data.response(${alone}).` : "";
+        throw workflowError("patworks:modelSelection:PredictionSize", `Outer predictions must match the held-out response shape: the data have ${countedResponses(responseNames, q > 1 ? " responses" : " response")}, and the model of the search predicts ${names.length ? countedResponses(names) : cols}.${go}`);
+      }
+      return alignedResponses({ data, predictions: predicted })[1].values;
     };
     // nestedValidate checks its weights as the metrics do (metrics.internal.weights).
     const weights = rowWeights(o.weights, dataset.rows, "patworks:metrics:InvalidWeights");
@@ -1787,7 +1803,11 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
       const onProgress = callback(o.onProgress, "onProgress");
       const { Y, responseNames } = dataset;
       const columns = [...responseNames.keys()];
-      if (!Y.every(Number.isFinite)) throw workflowError("patworks:modelSelection:ResponseSize", "Y must contain finite responses or labels in sample rows.");
+      if (!Y.every(Number.isFinite)) {
+        const has = dataset.hasReference();
+        const go = responseNames.length > 1 ? ` These rows lack one: ${dataset.ids.filter((_, i) => !has[i]).join(", ")}. Leave them out with data.whereReferences().` : "";
+        throw workflowError("patworks:modelSelection:ResponseSize", `Y must contain finite responses or labels in sample rows.${go}`);
+      }
       const exchangeId = "patworks:modelSelection:PermutationExchangeability";
       const labelMessage = "Group/block labels must contain one finite nonmissing label per row.";
       const blocks = labelCodes(namedLabels(dataset, o.exchangeabilityBlocks, "exchangeabilityBlocks"), n, "exchangeabilityBlocks", exchangeId, labelMessage);

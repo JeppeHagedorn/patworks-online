@@ -128,7 +128,7 @@ console.log("\nA dataset with several responses\n");
 
   // Refused when it is made
   await refused("values for other rows", () => new pw.Dataset({ ...fields(4), Y: new Float64Array(9), responseNames: ["A", "B", "C"] }), "SHAPE_MISMATCH", "Y has 9 values for 4 rows of 3 responses. It is one Float64Array, row by row.");
-  await refused("values for no whole number of responses", () => new pw.Dataset({ ...fields(4), Y: new Float64Array(9) }), "SHAPE_MISMATCH");
+  await refused("values for no whole number of responses", () => new pw.Dataset({ ...fields(4), Y: new Float64Array(9) }), "SHAPE_MISMATCH", "Y has 9 values for 4 rows, which is no whole number of responses. It is one Float64Array, row by row.");
   await refused("no value", () => new pw.Dataset({ ...fields(4), Y: new Float64Array(0) }), "SHAPE_MISMATCH");
   await refused("a list of rows", () => new pw.Dataset({ ...fields(4), Y: [[1, 2], [3, 4], [5, 6], [7, 8]], responseNames: ["A", "B"] }), "SHAPE_MISMATCH", "Y has 4 values for 4 rows of 2 responses. It is one Float64Array, row by row.");
   await refused("a list of numbers, whose texts and gaps nobody checked", () => new pw.Dataset({ ...fields(4), Y: [1, 2, 3, 4, 5, 6, 7, 8], responseNames: ["A", "B"] }), "SHAPE_MISMATCH");
@@ -138,7 +138,7 @@ console.log("\nA dataset with several responses\n");
   await refused("an empty name", badNames(["A", ""]), "INVALID_OPTION");
   await refused("a name that is no text", badNames(["A", 2]), "INVALID_OPTION");
   await refused("fewer units than names", badNames(["A", "B", "C"].slice(0, 2), ["%", "%", "%"]), "INVALID_OPTION");
-  await refused("names without values", () => new pw.Dataset({ ...fields(4), responseNames: ["A", "B"] }), "SHAPE_MISMATCH");
+  await refused("names without values", () => new pw.Dataset({ ...fields(4), responseNames: ["A", "B"] }), "SHAPE_MISMATCH", "responseNames and responseUnits are of the columns of Y, which is not given. It is one Float64Array, row by row.");
   const TWICE = "Give the reference values once: y for one response, or Y with responseNames for several.";
   await refused("both forms", () => new pw.Dataset({ ...abc, y: new Float64Array(4) }), "SHAPE_MISMATCH", TWICE);
   await refused("both forms, the other way round", () => new pw.Dataset({ ...b, Y: abc.Y, responseNames: abc.responseNames }), "SHAPE_MISMATCH", TWICE);
@@ -271,6 +271,20 @@ console.log("\nIts references read from files\n");
   const odd = new pw.Dataset({ name: "odd", axis: Float64Array.of(900.5, 1000.25), axisName: "x", axisUnit: "", X, Y: Float64Array.of(0.1, NaN, 1e-300, Infinity, -0.3, 2 / 3, NaN, 1, 5, 6, 7, 8, NaN, NaN, NaN, NaN), responseNames: ["Fat", "Class", "API (mg)", "Water, total"], responseUnits: ["% (w/w)", "", "", "g/kg"], ids: ["1", "2", "3", "4"], roles: ["test", "calibration", "calibration", "test"], groups: ["a", "b", "b", "a"], groupName: "Lot", classes: ["x", "y", "x", "x"], className: "kind", samples: [{ name: "Fat", values: [1, 2, 3, 4] }, { name: "Day", values: ["2026-01-31", "2026-02-01", null, "2026-02-02"], type: "time" }], sourceRows: [0, 1, 2, 3], source: {} });
   const back = fromCSV(toCSV(odd, { samples: true }), { response: odd.responseNames, samples: ["Fat_1", "Day"] });
   check("toCSV() -> fromCSV({ response: data.responseNames }): every bit, name and unit", ["Y", "X", "axis"].every((key) => back[key].length === odd[key].length && odd[key].every((v, k) => Object.is(v, back[key][k]))) && same([back.responseNames, back.responseUnits, back.ids, back.roles, back.groups, back.classes, list(back.column("Fat_1").values)], [odd.responseNames, odd.responseUnits, odd.ids, odd.roles, odd.groups, odd.classes, [1, 2, 3, 4]]), toCSV(odd, { samples: true }));
+  const pairs = [[["A (x)", "A"], ["", "x"]], [["A", "A (x)"], ["x", ""]], [["A (x)", "A", "B"], ["y", "x", ""]]];
+  const read_ = pairs.map(([responseNames, responseUnits]) => {
+    const { y, responseName, responseUnit, ...rest } = new pw.Dataset({ ...odd.response("Fat") });
+    const d = new pw.Dataset({ ...rest, Y: Float64Array.from({ length: 4 * responseNames.length }, (_, k) => k / 7), responseNames, responseUnits });
+    const again = fromCSV(toCSV(d), { response: responseNames });
+    return same([again.responseNames, again.responseUnits, list(again.Y)], [responseNames, responseUnits, list(d.Y)]);
+  });
+  check("... also where the header of one is the name of another", read_.every(Boolean), String(read_));
+  // (what does not come back is said: README, "Several responses")
+  for (const [what, name] of Object.entries({ "is a number": "12", "begins with a blank": " B", "ends with one": "B " })) {
+    const { y, responseName, responseUnit, ...rest } = new pw.Dataset({ ...odd.response("Fat") });
+    const d = new pw.Dataset({ ...rest, Y: Float64Array.from({ length: 8 }, (_, k) => k), responseNames: ["A", name] });
+    await refused(`... not a name that ${what}, which is refused by name`, () => fromCSV(toCSV(d), { response: d.responseNames }), "UNKNOWN_COLUMN", `No column is called ${JSON.stringify(name)}.`);
+  }
 }
 
 // ------------------------------------------------------------ the study of the calls
@@ -449,10 +463,9 @@ const REFUSES = {
   "selectSamples (on the references)": ({ cal }) => pw.selectSamples(cal, { count: 5, on: "y" }),
   nextReferenceSample: ({ cal, test }) => pw.nextReferenceSample(cal, cal, test, test),
   selectAssayBatch: ({ cal, test }) => pw.selectAssayBatch(cal, test, test.ids, { batchSize: 2 }),
-  // ---- mixtures, files
-  fitCLS: ({ cal }) => pw.fitCLS(cal),
-  fitPACLS: ({ cal }) => pw.fitPACLS(cal),
 };
+/** What asks for the references that a fitted model of one response predicts. */
+const OF_MODEL = Object.keys(REFUSES).filter((name) => /^(pipeline \(|limitOfDetection|summarizeWorkflow|biasCorrected|correctBias|challengeModel)/.test(name));
 /** Predictions of each response of `d`, as a model of several gives them; of one, as a model of one does. */
 const guess = (d, by = 1) => ({
   ids: d.ids, values: Float64Array.from(d.ids.flatMap((_, i) => d.responseNames.map((name) => 1 + by * d.X[i * p + 5] + Math.sin(i + 2 * by + NAMES.indexOf(name))))),
@@ -499,7 +512,7 @@ const SEVERAL = {
 };
 
 /** What learns all the responses at once: a model of several is another than those of each (see "A pls() of several responses", "Cross-validation" and what follows it). */
-const TOGETHER = ["pls", "pipeline", "crossValidate", "imputedCrossValidate", "gridSearch", "randomSearch", "plsPathSearch", "nestedValidate", "permutationTest", "recipe"];
+const TOGETHER = ["pls", "pipeline", "crossValidate", "imputedCrossValidate", "gridSearch", "randomSearch", "plsPathSearch", "nestedValidate", "permutationTest", "recipe", "fitCLS", "fitPACLS"];
 
 /** Not given a dataset with references: factories of steps and models that need no fit to be known, designs, names, numbers and results of other functions. */
 const NO_DATA = `
@@ -625,15 +638,28 @@ check(`${Object.keys(SPECTRA).length} calls that use no references give what the
   const three_ = '3 responses ("Moisture", "Protein", "Fat")';
   const [of3, of1] = [guess(several), guess(several.response("Fat"))];
   const alone = several.response("Fat");
-  await refused("predictions of one response beside several", () => pw.evaluate(several, of1), "SEVERAL_RESPONSES", `data has ${three_}, and predictions has one: choose it with data.response("Moisture").`);
-  await refused("... and of several beside one", () => pw.evaluate(alone, of3), "SEVERAL_RESPONSES", `predictions has ${three_}, and data has one: choose it with predictions.response("Moisture").`);
-  await refused("... of a model that learned none of them", async () => pw.evaluate(three.test, await (await P(pw.cls({ pureSpectra: pure, component: 0, algorithm: "ls" })).fit(three.cal)).predict(three.test)), "SEVERAL_RESPONSES", `data has ${three_}, and predictions has one: choose it with data.response("Moisture").`);
+  await refused("predictions of one response beside several", () => pw.evaluate(several, of1), "SEVERAL_RESPONSES", `data has ${three_}, and predictions only one: choose the one that is meant, as in data.response("Moisture").`);
+  await refused("... and of several beside one", () => pw.evaluate(alone, of3), "SEVERAL_RESPONSES", `predictions has ${three_}, and data only "Fat": choose it with predictions.response("Fat").`);
+  await refused("... of a model that learned none of them", async () => pw.evaluate(three.test, await (await P(pw.cls({ pureSpectra: pure, component: 0, algorithm: "ls" })).fit(three.cal)).predict(three.test)), "SEVERAL_RESPONSES", `data has ${three_}, and predictions only one: choose the one that is meant, as in data.response("Moisture").`);
   for (const [name, run] of Object.entries({ evaluateMetric: (d, g) => pw.evaluateMetric("rmse", d, g), regressionStatistics: pw.regressionStatistics })) {
-    await refused(`${name}(): one beside several`, () => run(several, of1), "SEVERAL_RESPONSES", `reference has ${three_}, and predicted has one: choose it with reference.response("Moisture").`);
-    await refused("... and several beside one", () => run(alone, of3), "SEVERAL_RESPONSES", `predicted has ${three_}, and reference has one: choose it with predicted.response("Moisture").`);
+    await refused(`${name}(): one beside several`, () => run(several, of1), "SEVERAL_RESPONSES", `reference has ${three_}, and predicted only one: choose the one that is meant, as in reference.response("Moisture").`);
+    await refused("... and several beside one", () => run(alone, of3), "SEVERAL_RESPONSES", `predicted has ${three_}, and reference only "Fat": choose it with predicted.response("Fat").`);
   }
-  await refused("randomizationTest(): one beside several", () => pw.randomizationTest(several, of3, of1), "SEVERAL_RESPONSES", `reference has ${three_}, and predictionsB has one: choose it with reference.response("Moisture").`);
-  await refused("pairedModelComparison(): one beside several", () => pw.pairedModelComparison(several, of3, of1), "SEVERAL_RESPONSES", `dataset has ${three_}, and b has one: choose it with dataset.response("Moisture").`);
+  await refused("randomizationTest(): one beside several", () => pw.randomizationTest(several, of3, of1), "SEVERAL_RESPONSES", `reference has ${three_}, and predictionsB only one: choose the one that is meant, as in reference.response("Moisture").`);
+  await refused("pairedModelComparison(): one beside several", () => pw.pairedModelComparison(several, of3, of1), "SEVERAL_RESPONSES", `dataset has ${three_}, and b only one: choose the one that is meant, as in dataset.response("Moisture").`);
+  // ... which it is, where the one says its name
+  const ofFat = { ...of1, responseName: "Fat" };
+  const calls = {
+    data: [() => pw.evaluate(several, ofFat), "predictions"], reference: [() => pw.regressionStatistics(several, ofFat), "predicted"], "reference ": [() => pw.rpd(several, ofFat), "predicted"],
+    "reference  ": [() => pw.randomizationTest(several, of3, ofFat), "predictionsB"], dataset: [() => pw.pairedModelComparison(several, of3, ofFat), "b"],
+  };
+  const unnamed = [];
+  for (const [what, [run, other_]] of Object.entries(calls)) {
+    const { message } = (await errorOf(run)) ?? {};
+    if (message !== `${what.trim()} has ${three_}, and ${other_} only "Fat": choose it with ${what.trim()}.response("Fat").`) unnamed.push(message);
+  }
+  check("predictions that say which response they are of: the refusal names that one", !unnamed.length, unnamed.join("; "));
+  await refused("... and where the data do not have it, none", () => pw.evaluate(several, { ...of1, responseName: "Water" }), "SEVERAL_RESPONSES", `data has ${three_}, and predictions only "Water": if it has another name there, choose it with data.response(name).`);
   await refused("predictions of a response that the data do not have", () => pw.evaluate(several, { ...of3, responseNames: ["Moisture", "Starch", "Fat"] }), "UNKNOWN_RESPONSE", "No response is called \"Starch\" (Moisture, Protein, Fat).");
   await refused("values without the names of their responses", () => pw.evaluate(several, { ids: of3.ids, values: of3.values }), "SHAPE_MISMATCH", "The predictions have 108 values for 36 ids. Those of several responses have their responseNames, and values row by row.");
 }
@@ -642,15 +668,89 @@ check(`${Object.keys(SPECTRA).length} calls that use no references give what the
 const WORDED = ["crossValidate", "permutationTest", "bootstrapPLS", "screenPLS", "intervalPLSSearch", "multiIntervalPLSSearch", "splitConformal", "predictionEnsemble"];
 const learners = [...Object.entries(contract.STEPS), ...Object.entries(contract.MODELS)].map(([op]) => (op === "pls1" ? "pls" : op.toLowerCase()));
 const wrong = [];
+const ofFat = { ...three, model: await P(pw.snv(), pw.pls({ components: 2 })).fit(three.cal.response("Fat")) };
 for (const [name, run] of Object.entries(REFUSES)) {
+  if (OF_MODEL.includes(name)) {
+    // (the one to choose is the model's, not the first)
+    const error = await errorOf(() => run(ofFat));
+    if (error?.code !== "SEVERAL_RESPONSES" || !/^(data|calibration) has 3 responses \("Moisture", "Protein", "Fat"\), and the model predicts only "Fat": choose it with \1\.response\("Fat"\)\.$/.test(error.message)) wrong.push(`${name}: ${error ? `${error.code ?? error.name}: ${error.message}` : "it runs"}`);
+    const fine = await errorOf(() => run(first));
+    if (fine) wrong.push(`${name} with one response: ${fine.code ?? fine.name}: ${fine.message}`);
+    continue;
+  }
   const error = await errorOf(() => run(three));
+  if (name === "nextReferenceSample") {
+    // (its arguments are lists, datasets or predictions)
+    if (error?.message !== 'yCal has 3 responses ("Moisture", "Protein", "Fat"), and this function takes only one: choose the one that is meant, as in yCal.response("Moisture").' || (await errorOf(() => run(first)))) wrong.push(`${name}: ${error?.message ?? "it runs"}`);
+    continue;
+  }
   const worded = (WORDED.includes(name.replace(/ \((splits|refitted here)\)$/, "")) || learners.includes(name.replace(/ \(.*/, "").toLowerCase()));
   if (worded !== (/^\w+\(/.test(error?.message))) wrong.push(`${name}: ${worded ? "the contract words this one" : "expected the words of the dataset"}: ${error?.message}`);
   if (error?.code !== "SEVERAL_RESPONSES" || !/^(This|[a-z]\w+\((\{ algorithm: "\w+" \}\), unlike pls\(\),|\)) (takes|works with) one response( so far)?, and this) dataset has 3 .*data\.response\("Moisture"\)/.test(error.message)) wrong.push(`${name}: ${error ? `${error.code ?? error.name}: ${error.message}` : "it runs"}`);
   const fine = await errorOf(() => run(first));
   if (fine) wrong.push(`${name} with one response: ${fine.code ?? fine.name}: ${fine.message}`);
 }
-check(`${Object.keys(REFUSES).length} calls that need the references say SEVERAL_RESPONSES, and run with one response`, !wrong.length, wrong.join("\n         "));
+check(`${Object.keys(REFUSES).length} calls that need the references say SEVERAL_RESPONSES, and run with one response; ${OF_MODEL.length} name the one that their model predicts`, !wrong.length && OF_MODEL.length === 12, wrong.join("\n         "));
+
+{
+  // Others that meet the predictions, or a dataset, of several where they read one value for each row
+  const three_ = '3 responses ("Moisture", "Protein", "Fat")';
+  const { cal, test, model } = ofFat;
+  const [fatCal, fatTest] = [cal, test].map((d) => d.response("Fat"));
+  const says = (what, name = "Fat") => `${what} has ${three_}, and the model predicts only "${name}": choose it with ${what}.response("${name}").`;
+  const of3 = await (await P(pw.snv(), pw.pls({ components: 2 })).fit(cal)).predict(test);
+  await refused("correctBias(): given predictions of several", () => pw.correctBias(model, fatTest, { input: "predictions", predictions: of3 }), "SEVERAL_RESPONSES", says("predictions"));
+  const corrected = (await pw.correctBias(model, fatTest)).model;
+  await refused("... and score() of what it gives", () => corrected.score(test), "SEVERAL_RESPONSES", says("data"));
+  await refused("splitConformal(): score()", async () => (await pw.splitConformal(P(pw.pls({ components: 1 }))).fit(fatCal)).score(test), "SEVERAL_RESPONSES", says("data"));
+  await refused("kernelPls(): sampleDiagnostics()", async () => (await P(pw.kernelPls({ components: 2 })).fit(fatCal)).sampleDiagnostics(cal), "SEVERAL_RESPONSES", says("data"));
+  const cv = await pw.crossValidate(P(pw.snv(), pw.pls({ components: 2 })), cal, folds);
+  const cvOfFat = await pw.crossValidate(P(pw.snv(), pw.pls({ components: 2 })), fatCal, folds);
+  await refused("limitOfDetection(): cvPredictions of several", () => pw.limitOfDetection(model, fatCal, { cvPredictions: cv.predictions }), "SEVERAL_RESPONSES", says("cvPredictions"));
+  await refused("... also without their names", () => pw.limitOfDetection(model, fatCal, { cvPredictions: { ids: cv.predictions.ids, values: cv.predictions.values, cols: 3 } }), "SHAPE_MISMATCH", undefined, "patworks:metrics:LODCVPredictions");
+  const [lod, lodByHand] = await Promise.all([cv.predictions.response("Fat"), Array.from(cv.predictions.values).filter((_, k) => k % 3 === 2)].map((cvPredictions) => pw.limitOfDetection(model, fatCal, { cvPredictions })));
+  check("... and of one of them they are read row by row", Number.isFinite(lod.lodMin) && lod.lodMin === lodByHand.lodMin && lod.responseVariance === lodByHand.responseVariance, `${lod.lodMin} ${lodByHand.lodMin}`);
+  await refused("... a test set of several", () => pw.limitOfDetection(model, fatCal, { test }), "SEVERAL_RESPONSES", says("test"));
+  await refused("summarizeWorkflow(): a test set of several", () => pw.summarizeWorkflow(model, fatCal, { test }), "SEVERAL_RESPONSES", says("test"));
+  await refused("... a cross-validation of several", () => pw.summarizeWorkflow(model, fatCal, { crossValidation: cv }), "SEVERAL_RESPONSES", `crossValidation is of ${three_}, its scores the means over them, and the model predicts only "Fat": give the crossValidate() of the data it was fitted on.`);
+  check("... and that of the one response is taken", (await pw.summarizeWorkflow(model, fatCal, { crossValidation: cvOfFat })).summary.performance.crossValidation.rmse > 0);
+  const classes = await Promise.all([three, first].map(async (study) => pw.summarizeWorkflow(await plsda.fit(study.cal), study.cal, { test: study.test, responseUnits: "" })));
+  check("... a classifier's summary needs none of the references", inWords(classes[0]) === inWords(classes[1]) && (await pw.summarizeWorkflow(await plsda.fit(three.cal), three.cal)).summary.data.responseUnits === "");
+  await refused("a function that takes one number for each row", () => pw.nextReferenceSample(fatCal, fatCal, test, of3), "SEVERAL_RESPONSES", `predictedPool has ${three_}, and this function takes only one: choose the one that is meant, as in predictedPool.response("Moisture").`);
+  await refused("pairedModelComparison(): cross-validations of several beside data of one", () => pw.pairedModelComparison(fatCal, cv, cv), "SEVERAL_RESPONSES", `a.predictions has ${three_}, and dataset only "Fat": choose it with a.predictions.response("Fat").`);
+
+  // outOfFold holds the numbers alone, row by row
+  const flat = [cv.outOfFold[0], cv.outOfFold[1]];
+  await refused("randomizationTest(): the numbers of several in one list", () => pw.randomizationTest(cal, ...flat), "SHAPE_MISMATCH", "predictionsA has 72 values in one list, as many as 24 rows of 3 responses: if it holds them row by row, give { values, rows: 24, cols: 3 }.");
+  const shaped = await pw.randomizationTest(cal, ...flat.map((values) => ({ values, rows: 24, cols: 3 })), { numPermutations: 99 });
+  const byName = await pw.randomizationTest(cal, { ...cv.predictions, values: flat[0] }, { ...cv.predictions, values: flat[1] }, { numPermutations: 99 });
+  check("... as rows and columns they are those of their names", inWords(shaped) === inWords(byName) && same(shaped.responseNames, NAMES));
+}
+
+{
+  // fitCLS() and fitPACLS(): the responses of a dataset are the concentrations of the components
+  const spectra = three.cal;
+  const { rows, Y } = spectra;
+  const concentrations = { X: Y, rows, cols: 3 };
+  const turned = (d) => d.response(["Fat", "Moisture", "Protein"]);
+  const wrong = [];
+  for (const [name, fit, options] of [["fitCLS", pw.fitCLS, { algorithm: "ls" }], ["fitPACLS", pw.fitPACLS, { numResidualComponents: 1 }]]) {
+    const [ofData, ofMatrix] = [await fit(spectra, undefined, options), await fit(spectra, concentrations, options)];
+    if (!same(ofData.responseNames, NAMES) || "responseNames" in ofMatrix) wrong.push(`${name}: the names ${ofData.responseNames}, ${ofMatrix.responseNames}`);
+    const without = ({ responseNames, ...rest }) => inWords(rest);
+    if (without(ofData) !== without(ofMatrix)) wrong.push(`${name}: another model than of the matrix`);
+    const test = three.test;
+    const reference = { X: test.Y, rows: test.rows, cols: 3 };
+    if ((await ofData.score(test)) !== (await ofMatrix.score(test, reference)) || (await ofData.score(turned(test))) !== (await ofData.score(test)) || (await ofMatrix.score(test)) !== (await ofData.score(test))) wrong.push(`${name}: score()`);
+    if (inWords(await ofData.diagnostics(turned(test))) !== inWords(await ofMatrix.diagnostics(test, reference))) wrong.push(`${name}: diagnostics()`);
+    const one = await errorOf(() => ofData.score(test.response("Fat")));
+    if (one?.code !== "UNKNOWN_RESPONSE") wrong.push(`${name}: a dataset of one of them: ${one?.message ?? "it runs"}`);
+    const lacking = new pw.Dataset({ ...spectra, Y: Y.map((v, k) => (k === 7 ? NaN : v)) });
+    const missing = await errorOf(() => fit(lacking, undefined, options));
+    if (missing?.code !== "NON_FINITE" || !same(missing.details.ids, [spectra.ids[2]])) wrong.push(`${name}: a missing value: ${missing?.message ?? "it runs"}`);
+  }
+  check("fitCLS() and fitPACLS() take the responses as concentrations: as of their matrix, to the last bit, and score by name", !wrong.length, wrong.join("\n         "));
+}
 
 {
   const labels = async (template) => {
@@ -817,9 +917,10 @@ const q3 = numbers.responseNames.length;
   check("score(): the mean of the R² of the responses, as evaluate()'s", Math.abs((await model.score(test3)) - scores.r2) <= 1e-14, `${await model.score(test3)} ${scores.r2}`);
   const turned = new pw.Dataset({ ...test3, Y: test3.Y.map((_, k) => test3.Y[3 * Math.floor(k / 3) + [2, 0, 1][k % 3]]), responseNames: ["Cells", "Glucose", "Lactate"], responseUnits: ["1/mL", "g/L", "mM"] });
   check("... with the references found by their names", (await model.score(turned)) === (await model.score(test3)) && same(list((await model.predictionDiagnostics(turned)).residuals), list(d.residuals)));
-  await refused("... which must be there", () => model.score(test3.response("Lactate")), "UNKNOWN_RESPONSE");
+  await refused("... which must be there", () => model.score(test3.response("Lactate")), "UNKNOWN_RESPONSE", 'score() needs the references of all that the model predicts, 3 ("Glucose", "Lactate", "Cells"), and data has "Lactate". For some of them: pw.evaluate(data.response("Lactate"), predictions.response("Lactate")).', "patworks:data:UnknownResponse");
+  await refused("... also where the data have others", () => model.predictionDiagnostics(new pw.Dataset({ ...test3, responseNames: ["Glucose", "Lactat", "Zellen"] })), "UNKNOWN_RESPONSE", 'predictionDiagnostics() needs the references of all that the model predicts, 3 ("Glucose", "Lactate", "Cells"), and data has "Glucose", "Lactat", "Zellen". For some of them: pw.evaluate(data.response("Glucose"), predictions.response("Glucose")).');
   const lacking = new pw.Dataset({ ...test3, Y: test3.Y.map((v, k) => (k === 7 || k === 12 ? NaN : v)) });
-  await refused("... for every response of every row", () => model.predictionDiagnostics(lacking), "NON_FINITE", "These rows have missing or infinite reference values: T3, T5.");
+  await refused("... for every response of every row", () => model.predictionDiagnostics(lacking), "NON_FINITE", "These rows have missing or infinite reference values: T3, T5. Leave them out with data.whereReferences().");
   check("rows without references are predicted", same(list((await model.predict(lacking)).values), list(predicted.values)));
 
   // The fit
@@ -890,9 +991,11 @@ const q3 = numbers.responseNames.length;
   const materials = { Material: cal3.ids.map(() => "A"), Preparation: cal3.ids.map((_, i) => `p${i >> 1}`) };
   const alike = (many, one_) => many.length === one_.length && many.every((row, i) => row.length === 3 && row.every((v) => Math.abs(v - one_[i]) <= 1e-9 * Math.abs(one_[i])));
   const [noise, noiseOfOne] = await Promise.all([pair, single].map((m) => pw.propagateSpectralUncertainty(m, test3, { noiseSD: 0.01, numSimulations: 100 })));
-  check("propagateSpectralUncertainty() takes it: a row of values for each spectrum, a line for each response", ["nominalPrediction", "monteCarloMean", "totalAnalyticalSD", "intervalLower", "intervalUpper"].every((key) => alike(noise[key], noiseOfOne[key])) && same(noise.summaryTable.map((r) => r.response), [1, 2, 3]), JSON.stringify([noise.totalAnalyticalSD.slice(0, 2), noiseOfOne.totalAnalyticalSD.slice(0, 2)]));
+  check("propagateSpectralUncertainty() takes it: a row of values for each spectrum, a line for each response", ["nominalPrediction", "monteCarloMean", "totalAnalyticalSD", "intervalLower", "intervalUpper"].every((key) => alike(noise[key], noiseOfOne[key])) && same([noise.summaryTable.map((r) => r.response), noise.responseNames, noise.responseUnits], [pair.responseNames, pair.responseNames, pair.responseUnits]) && same(noiseOfOne.summaryTable.map((r) => r.response), [1]) && !("responseNames" in noiseOfOne), JSON.stringify([noise.totalAnalyticalSD.slice(0, 2), noiseOfOne.totalAnalyticalSD.slice(0, 2)]));
   const [precision, precisionOfOne] = await Promise.all([pair, single].map((m) => pw.assessSpectralPrecision(cal3, materials, { model: m, numSimulations: 0 })));
-  check("assessSpectralPrecision() takes it", same(precision.responseNames, ["Prediction 1", "Prediction 2", "Prediction 3"]) && precisionOfOne.responseNames.length === 1, JSON.stringify(precision.responseNames));
+  check("assessSpectralPrecision() takes it, with its names and units", same([precision.responseNames, precision.responseUnits], [["Glucose", "Lactate", "Cells"], "g/L, mM, 1/mL"]) && same([precisionOfOne.responseNames, precisionOfOne.responseUnits], [["Prediction"], "result units"]), JSON.stringify([precision.responseNames, precision.responseUnits, precisionOfOne.responseNames, precisionOfOne.responseUnits]));
+  const said = await pw.assessSpectralPrecision(cal3, materials, { model: pair, numSimulations: 0, responseNames: ["a", "b", "c"], responseUnits: "g" });
+  check("... unless others are given", same([said.responseNames, said.responseUnits], [["a", "b", "c"], "g"]));
 
   // ... those that take one of one response so far
   const words = (what, name = "Moisture") => `${what} works with a model of one response so far, and this one has 3 ("Moisture", "Protein", "Fat"): give it one fitted on data.response("${name}"). PATworks takes several.`;
@@ -999,8 +1102,36 @@ const [oneY, twoY] = [lowRank.y.map((v) => [v]), lowRank.y.map((v, i) => [v, 2 *
   const emKept = await fitted({ components: 3, missingX: "em" }, holed(d).whereReferences());
   check('... also with missingX: "em", whose calibration rows keep their gaps', (await numbersOf(em, { calibration: holed(d).whereReferences() })) === (await numbersOf(emKept, { calibration: holed(d).whereReferences() })) && (await numbersOf(em)) === (await numbersOf(emKept)));
 
+  // What reads the rows a model learned from: which rows are too many, and how they are left out
+  {
+    const plain = P(step);
+    const model = await plain.fit(d);
+    const learned = d.whereReferences();
+    const go = 'The model learned without such rows (missingY: "omit"): ';
+    const leave = (what = "data") => `These rows have missing or infinite reference values: C4, C18. ${go}leave them out here too, with ${what}.whereReferences().`;
+    const calls = {
+      "score()": (data) => model.score(data), "predictionDiagnostics()": (data) => model.predictionDiagnostics(data), "studentizedResiduals()": (data) => model.studentizedResiduals(data), "regressionInfluence()": (data) => model.regressionInfluence(data),
+      "cooksDistance()": (data) => model.cooksDistance(data), "plsInnerRelations()": (data) => model.plsInnerRelations(data), "limitOfDetection()": (data) => pw.limitOfDetection(model, data), "correctBias()": (data) => pw.correctBias(model, data),
+    };
+    const wrong = [];
+    for (const [what, run] of Object.entries(calls)) {
+      const [error, fine] = [await errorOf(() => run(d)), await errorOf(() => run(learned))];
+      if (error?.code !== "NON_FINITE" || error.message !== leave() || error.details.id !== "MATLAB:validators:mustBeFinite") wrong.push(`${what}: ${error?.message ?? "it runs"}`);
+      if (fine) wrong.push(`${what} of the rows that are left: ${fine.message}`);
+    }
+    check(`${Object.keys(calls).length} calls on the rows given to fit() say that the model learned without some, and how to go on`, !wrong.length, wrong.join("\n         "));
+    await refused("... and summarizeWorkflow()", () => pw.summarizeWorkflow(model, d), "NON_FINITE", leave("calibration"));
+    await refused("... and sampleDiagnostics(), which takes them beside the training rows", () => model.sampleDiagnostics(d), "NON_FINITE", `Every training row needs a finite reference value: C4, C18. ${go}give those it learned from, { trainingRows: model.calibration.ids }.`);
+    const [beside, alone] = [await model.sampleDiagnostics(d, { trainingRows: model.calibration.ids }), await model.sampleDiagnostics(learned)];
+    check("... as it does with those named", beside.rows.length === d.rows && same(beside.rows.filter((r) => r.training).map((r) => [r.id, r.t2, r.studentizedResidual]), alone.rows.map((r) => [r.id, r.t2, r.studentizedResidual])));
+    const whole = await plain.fit(learned);
+    const said = await errorOf(() => whole.score(d));
+    check("... a model that left none out says what it said", said?.message === "These rows have missing or infinite reference values: C4, C18.", said?.message);
+  }
+
   // The refusals
-  await refused("a step that learns the references needs them all", () => P(pw.osc(), step).fit(d), "NON_FINITE", 'OSC learns from the reference values, and these rows lack one: C4, C18. missingY: "omit" leaves them out of the pls() after it alone: leave them out of both with data.whereReferences().', "MATLAB:validators:mustBeFinite");
+  await refused("a step that learns the references needs them all", () => P(pw.osc(), step).fit(d), "NON_FINITE", 'osc() learns from the reference values, and these rows lack one: C4, C18. missingY: "omit" leaves them out of the pls() after it alone: leave them out of both with data.whereReferences().', "MATLAB:validators:mustBeFinite");
+  await refused("... which is named as a script writes it", () => P(pw.covSelSelector({ topK: 5 }), step).fit(d), "NON_FINITE", 'covSelSelector() learns from the reference values, and these rows lack one: C4, C18. missingY: "omit" leaves them out of the pls() after it alone: leave them out of both with data.whereReferences().');
   await refused("an infinite reference is none that is missing", () => P(step).fit(new pw.Dataset({ ...d, y: d.y.map((v, i) => (i === 5 ? -Infinity : v)) })), "NON_FINITE", "These rows have infinite reference values: C6. A missing one is NaN.", "MATLAB:validators:mustBeFinite");
   await refused("a value it does not have", () => pw.pls({ components: 2, missingY: "drop" }), "INVALID_OPTION", 'missingY of pls() must be "error" or "omit"; got "drop".', "MATLAB:validators:mustBeMember");
   for (const [what, run] of Object.entries({ "splitConformal()": () => pw.splitConformal(P(step)).fit(d), "predictionEnsemble()": () => pw.predictionEnsemble([P(step), P(pw.pcr({ components: 2 }))]).fit(d), "permutationTest()": () => pw.permutationTest(P(step), d, { cv: { folds: 3 }, numPermutations: 2 }), "bootstrapPLS()": () => pw.bootstrapPLS(P(step), d, { numBootstraps: 4 }) })) await refused(`${what} still needs every reference`, run, "NON_FINITE");
@@ -1266,9 +1397,16 @@ console.log("\nSearches with several responses, and with rows without a referenc
   await refused("a model of pure spectra, which learns none: its score needs one", () => pw.gridSearch(({ algorithm }) => P(pw.cls({ pureSpectra: pure, component: 0, algorithm })), { algorithm: ["ls"] }, three.cal, { folds: 4 }), "NO_SUCCESSFUL_CANDIDATES", 'All 1 candidates failed. First failure [SEVERAL_RESPONSES]: This dataset has 3 responses ("Moisture", "Protein", "Fat"), and y is that of one: choose it with data.response("Moisture"). (patworks:modelSelection:NoSuccessfulCandidates)');
   const needs = await pw.gridSearch(({ missingY }) => P(pw.pls({ components: 2, missingY })), { missingY: ["error", "omit"] }, gappy, { folds: 4 });
   check("a pls() that needs every reference fails where rows lack one, beside one that leaves them out", same(needs.results.map((r) => [r.status, r.errorCode]), [["failed", "NON_FINITE"], ["passed", null]]), JSON.stringify(needs.results.map((r) => r.errorMessage)));
-  for (const [what, d] of [["several responses", gappy], ["one", gappy.response(gappy.responseNames[missing[0][1]])]]) {
-    await refused(`rows without a reference are refused where no candidate leaves them out (${what})`, () => pw.gridSearch(ofPls(), { k: [1, 2] }, d, { folds: 4 }), "NON_FINITE", undefined, "MATLAB:validators:mustBeFinite");
-    await refused("... and by plsPathSearch(), whose models leave none out", () => pw.plsPathSearch([[]], [1, 2], d, { folds: 4 }), "NON_FINITE", undefined, "MATLAB:validators:mustBeFinite");
+  // (one response has the words it had; of several they say what to do)
+  const rows = gappy.ids.filter((_, i) => !gappy.hasReference()[i]).join(", ");
+  const leave = (or = "") => `These rows have a missing or infinite reference value: ${rows}. Leave them out with data.whereReferences()${or}.`;
+  const omits = ', or with missingY: "omit" of pls()';
+  check("... and that one says both ways out", needs.results[0].errorMessage === leave(omits), needs.results[0].errorMessage);
+  for (const [what, d, words] of [["several responses", gappy, leave], ["one", gappy.response(gappy.responseNames[missing[0][1]]), () => undefined]]) {
+    await refused(`rows without a reference are refused where no candidate leaves them out (${what})`, () => pw.gridSearch(ofPls(), { k: [1, 2] }, d, { folds: 4 }), "NON_FINITE", words(omits), "MATLAB:validators:mustBeFinite");
+    await refused("... and by randomSearch()", () => pw.randomSearch(ofPls(), { k: [1, 2] }, d, { folds: 4, numCandidates: 1 }), "NON_FINITE", words(omits), "MATLAB:validators:mustBeFinite");
+    await refused("... and by plsPathSearch(), whose models leave none out", () => pw.plsPathSearch([[]], [1, 2], d, { folds: 4 }), "NON_FINITE", words(), "MATLAB:validators:mustBeFinite");
+    await refused("... and folds that cannot be, where one does", () => pw.gridSearch(ofPls({ missingY: "omit" }), { k: [1, 2] }, d, { folds: 4, foldIds: d.ids.map((_, i) => i % 4) }), "INVALID_SPLIT");
   }
   await refused("an infinite reference is refused at once", () => pw.gridSearch(() => { throw new Error("not reached"); }, { k: [1] }, new pw.Dataset({ ...cal3, Y: cal3.Y.map((v, k) => (k === 7 ? Infinity : v)) }), { folds: 4 }), "NON_FINITE");
 
@@ -1323,11 +1461,11 @@ console.log("\nA nested validation of several responses\n");
   // What the model of a search predicts
   const turned = await pw.nestedValidate((train, inner) => tuned({ scoring: "r2" })(train.response(["Cells", "Glucose", "Lactate"]), inner), cal3, { folds: 4 });
   check("a search whose model has the responses in another order is read by their names", near(turned.predictions.values, list(nested.predictions.values), 1e-9) && near([turned.score], [nested.score], 1e-9));
-  await refused("one of two responses is refused", () => pw.nestedValidate((train, inner) => tuned()(train.response(["Glucose", "Cells"]), inner), cal3, { folds: 4 }), "SHAPE_MISMATCH", "Outer predictions must match the held-out response shape: the data have 3 responses, and the model of the search predicts 2. (patworks:modelSelection:PredictionSize)", "patworks:modelSelection:PredictionSize");
-  await refused("... and one of one", () => pw.nestedValidate((train, inner) => tuned()(train.response("Glucose"), inner), cal3, { folds: 4 }), "SEVERAL_RESPONSES", 'data has 3 responses ("Glucose", "Lactate", "Cells"), and predictions has one: choose it with data.response("Glucose").');
-  await refused("... and several of data with one", () => pw.nestedValidate(async (train, inner) => tuned()(cal3.take(cal3.ids.flatMap((id, i) => (train.ids.includes(id) ? [i] : []))), inner), cal3.response("Glucose"), { folds: 4 }), "SEVERAL_RESPONSES", 'predictions has 3 responses ("Glucose", "Lactate", "Cells"), and data has one: choose it with predictions.response("Glucose").');
+  await refused("one of two responses is refused", () => pw.nestedValidate((train, inner) => tuned()(train.response(["Glucose", "Cells"]), inner), cal3, { folds: 4 }), "SHAPE_MISMATCH", 'Outer predictions must match the held-out response shape: the data have 3 responses ("Glucose", "Lactate", "Cells"), and the model of the search predicts 2 ("Glucose", "Cells"). The search must fit all it is given: for ["Glucose","Cells"] alone, validate on data.response(["Glucose","Cells"]). (patworks:modelSelection:PredictionSize)', "patworks:modelSelection:PredictionSize");
+  await refused("... and one of one", () => pw.nestedValidate((train, inner) => tuned()(train.response("Glucose"), inner), cal3, { folds: 4 }), "SHAPE_MISMATCH", 'Outer predictions must match the held-out response shape: the data have 3 responses ("Glucose", "Lactate", "Cells"), and the model of the search predicts 1 ("Glucose"). The search must fit all it is given: for "Glucose" alone, validate on data.response("Glucose"). (patworks:modelSelection:PredictionSize)', "patworks:modelSelection:PredictionSize");
+  await refused("... and several of data with one", () => pw.nestedValidate(async (train, inner) => tuned()(cal3.take(cal3.ids.flatMap((id, i) => (train.ids.includes(id) ? [i] : []))), inner), cal3.response("Glucose"), { folds: 4 }), "SHAPE_MISMATCH", 'Outer predictions must match the held-out response shape: the data have 1 response ("Glucose"), and the model of the search predicts 3 ("Glucose", "Lactate", "Cells"). (patworks:modelSelection:PredictionSize)', "patworks:modelSelection:PredictionSize");
   const gappy = new pw.Dataset({ ...cal3, Y: cal3.Y.map((v, k) => (k === 10 ? NaN : v)) });
-  await refused("every row needs its references, as the outer score is of all", () => pw.nestedValidate(() => { throw new Error("not reached"); }, gappy, { folds: 4 }), "NON_FINITE", undefined, "MATLAB:validators:mustBeFinite");
+  await refused("every row needs its references, as the outer score is of all", () => pw.nestedValidate(() => { throw new Error("not reached"); }, gappy, { folds: 4 }), "NON_FINITE", `These rows have a missing or infinite reference value: ${cal3.ids[3]}. Leave them out with data.whereReferences().`, "MATLAB:validators:mustBeFinite");
 
   const units = 'The score is the mean RMSE over responses in different units, so the one with the largest numbers decides it. With { scoring: "r2" } each counts alike; pw.evaluate(data, nested.predictions) has each by itself.';
   const says = async (options, inner) => (await pw.nestedValidate(tuned(inner), cal3, { folds: 4, ...options })).warnings.includes(units);
@@ -1370,7 +1508,7 @@ console.log("\nA permutation test of several responses\n");
   const whole = await pw.permutationTest((d) => pw.nestedValidate((train, inner) => pw.gridSearch(({ k }) => P(pw.pls({ components: k })), { k: [1, 2] }, train, inner), d, { folds: 3 }), cal3, { numPermutations: 1 });
   check("... and give back a nested validation as it is", whole.scoring === "rmse" && whole.nullStatistics.length === 1);
 
-  await refused("every reference is needed", () => pw.permutationTest(P(pw.pls({ components: 2, missingY: "omit" })), new pw.Dataset({ ...cal3, Y: cal3.Y.map((v, k) => (k === 10 ? NaN : v)) }), { numPermutations: 2 }), "NON_FINITE", undefined, "patworks:modelSelection:ResponseSize");
+  await refused("every reference is needed", () => pw.permutationTest(P(pw.pls({ components: 2, missingY: "omit" })), new pw.Dataset({ ...cal3, Y: cal3.Y.map((v, k) => (k === 10 ? NaN : v)) }), { numPermutations: 2 }), "NON_FINITE", `Y must contain finite responses or labels in sample rows. These rows lack one: ${cal3.ids[3]}. Leave them out with data.whereReferences(). (patworks:modelSelection:ResponseSize)`, "patworks:modelSelection:ResponseSize");
   await refused("a model that takes one response says so", () => pw.permutationTest(P(pw.pcr({ components: 2 })), cal3, { numPermutations: 2 }), "SEVERAL_RESPONSES", 'pcr() works with one response so far, and this dataset has 3 ("Glucose", "Lactate", "Cells"): give it data.response("Glucose"). PATworks takes several.');
   const units = 'The statistic is the mean RMSE over responses in different units, so the one with the largest numbers decides the p-value. With cv: { scoring: "r2" } each counts alike; data.response("Glucose") tests one alone.';
   check("a mean RMSE over different units is warned of, where it was not asked for", result.warnings.includes(units) && !(await pw.permutationTest(template, cal3, { cv: { ...cv, scoring: "rmse" }, numPermutations: 1 })).warnings.includes(units), JSON.stringify(result.warnings));
@@ -1407,10 +1545,13 @@ console.log("\nA recipe of several responses\n");
     change(file);
     return () => pw.openRecipe(JSON.stringify(file));
   };
-  const said = (names, response = "null") => `input.responses of a recipe must name two or more responses, each once, with response null; this one has ${names}, and response ${response}. (patworks:app:RecipeFile)`;
+  const said = (names, response = "null", unit = "null") => `input.responses of a recipe must name two or more responses, each once, with response and responseUnit null; this one has ${names}, response ${response} and responseUnit ${unit}. (patworks:app:RecipeFile)`;
   await refused("one in the list", edited(({ input }) => input.responses.splice(1)), "RECIPE_FILE", said('["Glucose"]'));
   await refused("one twice", edited(({ input }) => (input.responses[2].name = "Glucose")), "RECIPE_FILE", said('["Glucose","Lactate","Glucose"]'));
   await refused("a single one beside them", edited(({ input }) => (input.response = "Lactate")), "RECIPE_FILE", said('["Glucose","Lactate","Cells"]', '"Lactate"'));
+  await refused("a unit of one beside them", edited(({ input }) => (input.responseUnit = "mM")), "RECIPE_FILE", said('["Glucose","Lactate","Cells"]', "null", '"mM"'));
+  await refused("one with an empty name, which no dataset has", edited(({ input }) => (input.responses[1].name = "")), "RECIPE_FILE", said('["Glucose","","Cells"]'));
+  await refused("none, where the recipe requires them", edited(({ input }) => delete input.responses), "RECIPE_FILE", 'requires of this recipe has "several-responses", and its input.responses names none. (patworks:app:RecipeFile)');
   await refused("one without a name", edited(({ input }) => delete input.responses[1].name), "RECIPE_FILE");
   await refused("a unit that is no text", edited(({ input }) => (input.responses[1].unit = 3)), "RECIPE_FILE");
   await refused("a feature of a later version beside it", edited((file) => file.requires.push("later")), "RECIPE_VERSION", 'This recipe needs ["later"], which this version of PATworks Online does not know. Reload the page while online for a newer one. (patworks:app:WorkflowFormat)');
@@ -1446,7 +1587,7 @@ console.log("\nWhat the contract says of three responses\n");
     counted++;
     const [, name] = refusal?.message.match(/^(\w+)\(\) /) ?? [];
     const one = `, and ${HAS}`;
-    const wanted = takes === ONE ? `${name}() takes one response${one}${model ? ". Fit one model for each: template.fit(data.response(\"Moisture\"))." : ": give it data.response(\"Moisture\")."}` : `${name}() works with one response so far${one}: give it data.response("Moisture"). PATworks takes several.`;
+    const wanted = takes === ONE ? `${name}() takes one response${one}${model ? ". Fit one model for each: template.fit(data.response(\"Moisture\"))." : ": give it data.response(\"Moisture\")."}` : `${name}() works with one response so far${one}: give it data.response("Moisture"). PATworks takes several${{ cls: ", and so does fitCLS() here", pacls: ", and so does fitPACLS() here" }[op] ?? ""}.`;
     if (takes === ONE) ofPatworks++;
     if (typeof pw[name] !== "function" || refusal.message !== wanted || refusal.code !== "SEVERAL_RESPONSES" || refusal.upstream !== (takes === ONE) || refusal.opens !== (takes === ONE ? null : "A8")) wrong.push(`${op}: ${JSON.stringify(refusal)}`);
   }

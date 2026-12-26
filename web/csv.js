@@ -238,12 +238,19 @@ function checkBoth({ classes, response }) {
 /** The positions among `columns` of the responses that { response } names, a header or a list of them; none when it is not given. */
 function namedResponses({ response }, columns, header, named) {
   if (response === undefined) return [];
-  const found = [response].flat().map((name) => {
+  const names = [response].flat();
+  let found = names.map((name) => {
     const j = calledSo(columns, header, named, name);
     if (j === undefined) throw new CsvError("UNKNOWN_COLUMN", `No column is called "${name}".`);
     return j;
   });
-  const twice = found.find((j, k) => found.indexOf(j) < k);
+  const again = () => found.find((j, k) => found.indexOf(j) < k);
+  // "A (x)" beside "A" in x: their columns "A (x) ()" and "A (x)", as toCSV() heads them, are told apart by the name before the unit.
+  if (again() !== undefined && new Set(names).size === names.length) {
+    const apart = names.map((name) => columns.filter((j) => nameAndUnit(header[j]).name === name));
+    if (apart.every(({ length }) => length === 1)) found = apart.flat();
+  }
+  const twice = again();
   if (!found.length || twice !== undefined) throw new CsvError("INVALID_OPTION", twice === undefined ? "response names no column." : `response names the column "${header[twice]}" twice.`);
   return found;
 }

@@ -2308,8 +2308,8 @@
     "knn": "6bc6fa7e 02d8de03 4d73afa5 !c60c6db3 !7f93df71 !6cc358d7 !4f208271 !4b03ce15 !4b03ce15",
     "discriminantAnalysis": "46b3df91 8adc92d7 5b052467 !719bb983 !1fd0d60b !b4b15167 !4f208271 !4b03ce15 !4b03ce15",
     "knnRegression": "!99c15238 !99c15238 !99c15238 !99c15238 !99c15238 !fee7803e !040b5d99 !c93c756c !c93c756c",
-    "cls": "!9817aa94 !9817aa94 !9817aa94 !9817aa94 !9817aa94 !bb59bc32 !040b5d99 !c93c756c !c93c756c",
-    "pacls": "!2389ee95 !2389ee95 !2389ee95 !2389ee95 !2389ee95 !9ad3e8d9 !040b5d99 !c93c756c !c93c756c",
+    "cls": "!dcd0dc44 !dcd0dc44 !dcd0dc44 !dcd0dc44 !dcd0dc44 !14b07482 !040b5d99 !c93c756c !c93c756c",
+    "pacls": "!54e5661a !54e5661a !54e5661a !54e5661a !54e5661a !b5928bc8 !040b5d99 !c93c756c !c93c756c",
     "cls(library)": "5ee429ae !3c18da73 !3c18da73 !3c18da73 !3c18da73 !93e98b1f !3c18da73 !c93c756c !c93c756c",
     "pacls(library)": "5ee429ae !3c18da73 !3c18da73 !3c18da73 !3c18da73 !93e98b1f !3c18da73 !c93c756c !c93c756c",
     "huberPls": "!caa8d865 !caa8d865 !caa8d865 !caa8d865 !caa8d865 !a93cc209 !caa8d865 !caa8d865 !caa8d865",
@@ -2819,6 +2819,11 @@
    "id": "patworks:modelSelection:FeatureIdentity",
    "message": "RecursivePLSSelector selects variables from the data, so it chooses different variables in each replicate; the bootstrap needs the same variables in every replicate (fix the variables first, e.g. selectFeatures with the columns it chose). (patworks:modelSelection:FeatureIdentity)"
   },
+  "14b07482": {
+   "code": "NO_SUCCESSFUL_CANDIDATES",
+   "id": "patworks:modelSelection:NoSuccessfulCandidates",
+   "message": "All 1 candidates failed. First failure [SEVERAL_RESPONSES]: cls() works with one response so far, and this dataset has 2 (\"first\", \"second\"): give it data.response(\"first\"). PATworks takes several, and so does fitCLS() here. (patworks:modelSelection:NoSuccessfulCandidates)"
+  },
   "14fea376": {
    "code": "NON_FINITE",
    "id": "MATLAB:validators:mustBeFinite",
@@ -2948,11 +2953,6 @@
    "code": "NO_SUCCESSFUL_CANDIDATES",
    "id": "patworks:modelSelection:NoSuccessfulCandidates",
    "message": "All 1 candidates failed. First failure [UNSUPPORTED_PIPELINE]: MCUVESelector is not available in a knn() pipeline: it learns which variables to keep from a numeric response, and a knn() pipeline is fitted on class labels (PATworks refuses text labels as its response), so here it would select from the dataset's reference values, which the classifier never sees. Use spaSelector (it learns no response), or select the variables first (carsSelect, mcuveSelect, covSel or recursivePLS on a response you choose) and keep them with selectFeatures. (patworks:modelSelection:NoSuccessfulCandidates)"
-  },
-  "2389ee95": {
-   "code": "SEVERAL_RESPONSES",
-   "id": null,
-   "message": "pacls() works with one response so far, and this dataset has 2 (\"first\", \"second\"): give it data.response(\"first\"). PATworks takes several."
   },
   "242f7290": {
    "code": "SEVERAL_RESPONSES",
@@ -3378,6 +3378,11 @@
    "code": "CV_FAILED",
    "id": null,
    "message": "Branch \"b__held\": Every model and pipeline step must be unfitted before cross-validation: VIPSelector holds a PLS model fitted on all its data, so its selection would see the held-out rows. Use FoldPLSSelector, which is refitted on each training fold. (patworks:modelSelection:FittedTemplate)"
+  },
+  "54e5661a": {
+   "code": "SEVERAL_RESPONSES",
+   "id": null,
+   "message": "pacls() works with one response so far, and this dataset has 2 (\"first\", \"second\"): give it data.response(\"first\"). PATworks takes several, and so does fitPACLS() here."
   },
   "552bdf56": {
    "code": "UNSUPPORTED_PIPELINE",
@@ -4019,11 +4024,6 @@
    "id": null,
    "message": "selectSamples measures the spectra alone, but OSC learns from the reference values: fitted on every candidate row, the references of the rows that end up as test rows would shape the split. Leave it out of steps (EPO, GLSW and SPASelector, which learn no references, may stay)."
   },
-  "9817aa94": {
-   "code": "SEVERAL_RESPONSES",
-   "id": null,
-   "message": "cls() works with one response so far, and this dataset has 2 (\"first\", \"second\"): give it data.response(\"first\"). PATworks takes several."
-  },
   "98416b76": {
    "code": "INVALID_OPTION",
    "id": null,
@@ -4073,11 +4073,6 @@
    "code": "NO_SUCCESSFUL_CANDIDATES",
    "id": "patworks:modelSelection:NoSuccessfulCandidates",
    "message": "All 1 candidates failed. First failure [AXIS_MISMATCH]: Fitting without GroupLabels \"g1\": Pure spectra must match the measured variable width. (patworks:estimator:FeatureMismatch) (patworks:modelSelection:NoSuccessfulCandidates)"
-  },
-  "9ad3e8d9": {
-   "code": "NO_SUCCESSFUL_CANDIDATES",
-   "id": "patworks:modelSelection:NoSuccessfulCandidates",
-   "message": "All 1 candidates failed. First failure [SEVERAL_RESPONSES]: pacls() works with one response so far, and this dataset has 2 (\"first\", \"second\"): give it data.response(\"first\"). PATworks takes several. (patworks:modelSelection:NoSuccessfulCandidates)"
   },
   "9d287b2f": {
    "code": "UNSUPPORTED_PIPELINE",
@@ -4264,6 +4259,11 @@
    "id": "patworks:modelSelection:FittedTemplate",
    "message": "Every model and pipeline step must be unfitted in crossValidate(): VIPSelector holds a PLS model fitted on all its data, so its selection would see the held-out or calibration rows. Use foldPLSSelector, which is refitted on each training fold. (patworks:modelSelection:FittedTemplate)"
   },
+  "b5928bc8": {
+   "code": "NO_SUCCESSFUL_CANDIDATES",
+   "id": "patworks:modelSelection:NoSuccessfulCandidates",
+   "message": "All 1 candidates failed. First failure [SEVERAL_RESPONSES]: pacls() works with one response so far, and this dataset has 2 (\"first\", \"second\"): give it data.response(\"first\"). PATworks takes several, and so does fitPACLS() here. (patworks:modelSelection:NoSuccessfulCandidates)"
+  },
   "b5e0b351": {
    "code": "INVALID_STEP",
    "id": null,
@@ -4343,11 +4343,6 @@
    "code": "FLAT_SPECTRUM",
    "id": null,
    "message": "Training rows without GroupLabels \"g0\": SNV is undefined for flat spectra: r 35. {\"ids\":[\"r 35\"]}"
-  },
-  "bb59bc32": {
-   "code": "NO_SUCCESSFUL_CANDIDATES",
-   "id": "patworks:modelSelection:NoSuccessfulCandidates",
-   "message": "All 1 candidates failed. First failure [SEVERAL_RESPONSES]: cls() works with one response so far, and this dataset has 2 (\"first\", \"second\"): give it data.response(\"first\"). PATworks takes several. (patworks:modelSelection:NoSuccessfulCandidates)"
   },
   "bca4ad29": {
    "code": "UNSUPPORTED_PIPELINE",
@@ -4613,6 +4608,11 @@
    "code": "INVALID_OPTION",
    "id": null,
    "message": "selectSamples measures the spectra alone, but FoldPLSSelector learns from the reference values: fitted on every candidate row, the references of the rows that end up as test rows would shape the split. Leave it out of steps (EPO, GLSW and SPASelector, which learn no references, may stay)."
+  },
+  "dcd0dc44": {
+   "code": "SEVERAL_RESPONSES",
+   "id": null,
+   "message": "cls() works with one response so far, and this dataset has 2 (\"first\", \"second\"): give it data.response(\"first\"). PATworks takes several, and so does fitCLS() here."
   },
   "dcd860e0": {
    "code": "FITTED_TEMPLATE",

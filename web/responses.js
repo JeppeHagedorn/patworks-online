@@ -9,7 +9,7 @@
 // one response are in contract.js.
 
 /** The functions, made with what they take from patworks.js, which is the caller. */
-export function functions({ ClassifierPipeline, Dataset, FittedPipeline, MODELS, PatworksError, Predictions, checkAxis, checkComponents, checkDataset, checkInput, checkModelData, core, crossValidateOptions, cvCode, cvScorer, declared, emLog, emStages, engineCall, errorOption, estimatorRows, evaluate, exportsWaiting, extraPart, filterWarnings, fitPreprocessing, foldDesign, frozenCopy, gappedModels, groupSpellingWarnings, heldOut, heldOutRows, imputationOf, keepRows, keepsGaps, laterFiles, leakWarnings, METRIC_NAMES, missingFitOptions, modelError, modelsCall, modelWithGaps, NO_CURVE, onceHere, oneBeside, onlyOptions, pipeline, planOf, pooledRMSE, predictedValues, recordCalibrationDigest, refitFailure, refitFolds, resolvePlan, responsePositions, rowBlock, rowsApart, scoredCV, scoreResponse, setLayout, SPLIT_KEYS, splitDesign, splitError, splitOnly, unstable, viaCopies, withGaps, workflowFolds, xengine }) {
+export function functions({ ClassifierPipeline, Dataset, FittedPipeline, MODELS, PatworksError, Predictions, checkAxis, checkComponents, checkDataset, checkInput, checkModelData, core, countedResponses, crossValidateOptions, cvCode, cvScorer, declared, emLog, emStages, engineCall, errorOption, estimatorRows, evaluate, exportsWaiting, extraPart, filterWarnings, fitPreprocessing, foldDesign, frozenCopy, gappedModels, groupSpellingWarnings, heldOut, heldOutRows, imputationOf, keepRows, keepsGaps, laterFiles, leakWarnings, METRIC_NAMES, missingFitOptions, modelError, modelsCall, modelWithGaps, NO_CURVE, onceHere, oneBeside, onlyOptions, pipeline, planOf, pooledRMSE, predictedValues, recordCalibrationDigest, refitFailure, refitFolds, resolvePlan, responsePositions, rowBlock, rowsApart, scoredCV, scoreResponse, scriptName, setLayout, SPLIT_KEYS, splitDesign, splitError, splitOnly, unstable, viaCopies, withGaps, workflowFolds, xengine }) {
   /** What predictions of several responses can do. (It inherits from Predictions, so that a copy of an argument keeps it.) */
   const severalPredictions = Object.create(Predictions.prototype, {
     response: {
@@ -34,9 +34,9 @@ export function functions({ ClassifierPipeline, Dataset, FittedPipeline, MODELS,
   async function evaluateSeveral(dataset, predictions, options) {
     const { ids, values, responseNames: names = [] } = predictions;
     const { Y, responseNames, responseUnits, groups } = dataset;
-    if (!(responseNames?.length > 1)) throw oneBeside("predictions", names, "data");
+    if (!(responseNames?.length > 1)) throw oneBeside("predictions", names, "data", dataset.responseName);
     if (values.length !== ids.length * (names.length || 1)) throw new PatworksError("SHAPE_MISMATCH", `The predictions have ${values.length} values for ${ids.length} ids${names.length > 1 ? ` of ${names.length} responses` : ""}. Those of several responses have their responseNames, and values row by row.`);
-    if (names.length < 2) throw oneBeside("data", responseNames, "predictions");
+    if (names.length < 2) throw oneBeside("data", responseNames, "predictions", predictions.responseName ?? names[0]);
     // (evaluate() reads all it is given before it returns: nothing here is read after a wait.)
     const perResponse = await Promise.all(
       responsePositions(dataset, names).map((at, j) => {
@@ -62,9 +62,14 @@ export function functions({ ClassifierPipeline, Dataset, FittedPipeline, MODELS,
   const referencesOf = (fitted, dataset, what) => {
     checkModelData(fitted, dataset, what);
     const { responseNames: names } = fitted;
+    const known = names.filter((name) => dataset.responseNames.some((other) => other.normalize("NFC") === name.normalize("NFC")));
+    if (known.length < names.length) {
+      const some = JSON.stringify(known[0] ?? "...");
+      throw new PatworksError("UNKNOWN_RESPONSE", `${what} needs the references of all that the model predicts, ${countedResponses(names)}, and data has ${dataset.responseNames.filter(Boolean).map((name) => JSON.stringify(name)).join(", ") || "none"}. For some of them: pw.evaluate(data.response(${some}), predictions.response(${some})).`, { id: "patworks:data:UnknownResponse", responses: dataset.responseNames });
+    }
     const at = responsePositions(dataset, names);
     const ids = lacking(dataset, names);
-    if (ids.length) throw new PatworksError("NON_FINITE", `These rows have missing or infinite reference values: ${ids.join(", ")}.`, { ids, id: NOT_FINITE });
+    if (ids.length) throw new PatworksError("NON_FINITE", `These rows have missing or infinite reference values: ${ids.join(", ")}. Leave them out with data.whereReferences(${names.length < dataset.responseNames.length ? "model.responseNames" : ""}).`, { ids, id: NOT_FINITE });
     const { Y, rows, responseNames } = dataset;
     return Float64Array.from({ length: rows * names.length }, (_, k) => Y[Math.floor(k / names.length) * responseNames.length + at[k % names.length]]);
   };
@@ -221,8 +226,8 @@ export function functions({ ClassifierPipeline, Dataset, FittedPipeline, MODELS,
     const infinite = [...new Set(Array.from(Y.keys()).filter((k) => Math.abs(Y[k]) === Infinity).map((k) => ids[Math.floor(k / responseNames.length)]))];
     if (infinite.length) refuse("These rows have infinite reference values: $. A missing one is NaN.", infinite);
     if (without.length && steps[steps.length - 1].missingY !== "omit") refuse('pls() needs a finite reference value of every response, and these rows lack one: $. Leave them out with data.whereReferences(), or with missingY: "omit" of pls().');
-    const learner = without.length && steps.slice(0, -1).map(declared).find((step) => step.response === "numeric");
-    if (learner) refuse(`${learner.as} learns from the reference values, and these rows lack one: $. missingY: "omit" leaves them out of the pls() after it alone: leave them out of both with data.whereReferences().`);
+    const learner = without.length && steps.slice(0, -1).find((step) => declared(step).response === "numeric");
+    if (learner) refuse(`${scriptName(declared(learner).op)} learns from the reference values, and these rows lack one: $. missingY: "omit" leaves them out of the pls() after it alone: leave them out of both with data.whereReferences().`);
     return has.flatMap((all, i) => (all ? [i] : []));
   };
 

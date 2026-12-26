@@ -5,7 +5,12 @@
 // which was written before the first change for several responses.
 //
 // The rule it holds: a script with one response does not change in any field,
-// word or digit. Each later step of A8 passes it as it is. A second round has
+// word or digit. Each later step of A8 passes it as it is. Four refusals say
+// more at their end than before, for what can be asked now, with the code and
+// the details they had: a file with several columns ({ response: [...] }), the
+// check of { response } of withReferences() ("or a list of them"), a table
+// column asked for ("or be named twice"), and the options of pls() (missingY).
+// The first is held here up to its end. A second round has
 // missingY: "omit" in every pls(), which leaves out the rows without a
 // reference: where every row has one it changes nothing either. It covers the
 // dataset itself (its own fields, JSON, copies, tables), every model and every
@@ -91,6 +96,8 @@ const P = (...steps) => pw.pipeline(...steps);
 const pls = (options) => pw.pls({ components: 3, ...options });
 const plain = () => P(pw.snv(), pls());
 const search = (cvOptions = {}) => (train, inner = folds) => pw.gridSearch(({ k }) => P(pw.snv(), pw.pls({ components: k })), { k: [1, 2, 3] }, train, { ...inner, ...cvOptions });
+/** What a script can put together itself: the fields of a dataset without its methods. */
+const fieldsOf = (dataset) => ({ ...dataset, rows: dataset.rows, cols: dataset.cols });
 const mae = (y, predicted) => y.reduce((sum, v, i) => sum - Math.abs(v - predicted[i]), 0) / y.length;
 
 // ------------------------------------------------------------ the results
@@ -209,6 +216,12 @@ const RESULTS = {
   fromXLSX: () => pw.datasets.fromXLSX(readFileSync(`${root}tools/fixtures/xlsx/pw_tidy.xlsx`), { response: "Moisture" }),
   "JCAMP-DX with y": () => pw.datasets.fromJCAMP([1, 2].map((k) => ({ name: `s${k}.jdx`, text: `##TITLE=s${k}\n##JCAMP-DX=4.24\n##DATA TYPE=INFRARED SPECTRUM\n##XUNITS=1/CM\n##YUNITS=ABSORBANCE\n##FIRSTX=100\n##LASTX=104\n##NPOINTS=3\n##XFACTOR=1\n##YFACTOR=1\n##XYDATA=(X++(Y..Y))\n100 ${k} 2 3\n##END=\n` })), { y: [1.5, null], responseName: "Fat", responseUnit: "%" }),
   withClasses: () => pw.datasets.withClasses(study, (row) => (row.reference > 2 ? "high" : "low"), { name: "Level" }),
+  "withClasses, the row that a function is given": () => {
+    const rows = [];
+    pw.datasets.withClasses(study, (row) => (rows.push({ row, json: JSON.stringify(row) }), "one"));
+    return { first: rows[0], last: rows.at(-1), none: (pw.datasets.withClasses(new pw.Dataset({ ...lacking, groups: null, groupName: null }), (row) => (rows.push(row), "one")), rows[study.rows + 3]) };
+  },
+  "fields of a dataset, not a Dataset": async () => ({ csv: pw.datasets.toCSV(fieldsOf(study)), cls: await fitted(P(pw.snv(), pw.cls({ algorithm: "ls" })), fieldsOf(cal)) }),
   augment: () => pw.augmentation.augment(cal, [pw.augmentation.addNoise({ scale: 0.001, seed: 3 }), pw.augmentation.spectrumScale({ seed: 5 })], { copies: 2 }),
 
   // ---- every model, every step that learns y
@@ -267,6 +280,22 @@ const RESULTS = {
   "gridSearch, a scoring function": () => search({ scoring: mae, direction: "maximize" })(cal),
   "gridSearch, models refitted here": () => pw.gridSearch(({ model }) => P(pw.snv(), MODELS[model]()), { model: ["lssvm", "knnRegression", "cls", "predictorEnvelope"] }, cal, folds),
   "gridSearch, refused": () => refusals({ "references missing": () => search()(lacking) }),
+  // Of two faults a missing reference is named first, as before a pls() could leave its row out.
+  "searches, a reference missing beside another fault, refused": () => {
+    const bad = { method: "groups", folds: 9 };
+    const infinite = new pw.Dataset({ ...lacking, X: lacking.X.map((v, k) => (k === 45 ? Infinity : v)) });
+    const one = ({ k }) => P(pw.pls({ components: k }));
+    return refusals({
+      "gridSearch, folds that cannot be": () => search(bad)(lacking),
+      "gridSearch, weights that cannot be": () => search({ weights: [1, 2] })(lacking),
+      "gridSearch, spectra infinite too": () => search()(infinite),
+      "gridSearch, a factory that throws": () => pw.gridSearch(() => { throw new Error("no"); }, { k: [1] }, lacking, folds),
+      "randomSearch, folds that cannot be": () => pw.randomSearch(one, { k: [1, 2, 3] }, lacking, { numCandidates: 2, ...bad }),
+      "plsPathSearch, folds that cannot be": () => pw.plsPathSearch([[]], [1, 2], lacking, bad),
+      "nestedValidate, folds that cannot be": () => pw.nestedValidate(search(), lacking, bad),
+      "permutationTest, folds that cannot be": () => pw.permutationTest(plain(), lacking, { cv: bad, numPermutations: 3 }),
+    });
+  },
   randomSearch: () => pw.randomSearch(({ k }) => P(pw.pls({ components: k })), { k: [1, 2, 3, 4] }, cal, { numCandidates: 2, seed: 4, ...folds }),
   plsPathSearch: () => pw.plsPathSearch([[], [pw.snv()]], [1, 2, 3], cal, folds),
   plsdaPathSearch: () => pw.plsdaPathSearch([[], [pw.snv()]], [1, 2], cal, folds),

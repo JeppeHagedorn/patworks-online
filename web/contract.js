@@ -366,8 +366,8 @@ export const MODELS = {
   knn: classifier,
   discriminantAnalysis: classifier,
   knnRegression: manyModel,
-  cls: mixture,
-  pacls: mixture,
+  cls: { ...mixture, besides: "fitCLS()" },
+  pacls: { ...mixture, besides: "fitPACLS()" },
   HuberPLS: extraModel,
   KernelPLS: manyModel,
   LocallyWeightedPLS: manyModel,
@@ -897,7 +897,7 @@ function refusalOf(route, steps, m) {
 export const countedResponses = (names, noun = "") => `${names.length}${noun} (${names.slice(0, 8).map((name) => JSON.stringify(name)).join(", ")}${names.length > 8 ? ", …" : ""})`;
 
 /** What a script writes for a step or a model: "HuberPLS" is huberPls(), "CARSSelector" carsSelector(). */
-const factory = (op) => `${op.replace(/^[A-Z]+(?![a-z])|^[A-Z]/, (start) => start.toLowerCase()).replace(/PLS$/, "Pls")}()`;
+export const scriptName = (op) => `${op.replace(/^[A-Z]+(?![a-z])|^[A-Z]/, (start) => start.toLowerCase()).replace(/PLS$/, "Pls")}()`;
 
 /**
  * Why `plan` does not take a dataset with the responses `names`, or null: the
@@ -909,13 +909,13 @@ export function responsesRefusal(plan, names) {
   if (!(names?.length > 1) || response !== "numeric") return null;
   const inMembers = (members ?? []).map((p) => responsesRefusal(p, names)).filter(Boolean);
   if (inMembers.length) return inMembers.find((refusal) => refusal.upstream) ?? inMembers[0];
-  const parts = [...everyStep(steps), { s: model, fits: true }].filter(({ s }) => s.response === "numeric").map(({ s, ...at }) => ({ takes: s.responses, name: s.script ?? factory(s.op), ...at }));
+  const parts = [...everyStep(steps), { s: model, fits: true }].filter(({ s }) => s.response === "numeric").map(({ s, ...at }) => ({ takes: s.responses, name: s.script ?? scriptName(s.op), besides: s.besides, ...at }));
   parts.unshift({ takes: ROUTES[ROUTES[route].through ?? route].responses ?? 1, name: route.replace(/(\(.*)?$/, "()") });
   const found = parts.find(({ takes }) => takes === 1) ?? parts.find(({ takes }) => takes === SO_FAR);
   if (!found) return null;
   const upstream = found.takes === 1;
   const one = `data.response(${JSON.stringify(names[0])})`;
-  const message = `${found.name} ${upstream ? "takes one response" : "works with one response so far"}, and this dataset has ${countedResponses(names)}${upstream && found.fits ? `. Fit one model for each: template.fit(${one}).` : `: give it ${one}.`}${upstream ? "" : " PATworks takes several."}`;
+  const message = `${found.name} ${upstream ? "takes one response" : "works with one response so far"}, and this dataset has ${countedResponses(names)}${upstream && found.fits ? `. Fit one model for each: template.fit(${one}).` : `: give it ${one}.`}${upstream ? "" : ` PATworks takes several${found.besides ? `, and so does ${found.besides} here` : ""}.`}`;
   return { reason: "responses", code: "SEVERAL_RESPONSES", id: null, message, upstream, opens: upstream ? null : "A8", by: "contract", step: found.at ?? null, branch: found.branch || null };
 }
 

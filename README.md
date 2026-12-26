@@ -5645,7 +5645,8 @@ const lab = pw.datasets.withReferences(spectra, files["lab.csv"], { response: ["
   `AMBIGUOUS_RESPONSE`. `withReferences` puts the table's responses
   in the place of all that the spectra had. `toCSV()` and
   `fromCSV(text, { response: study.responseNames })` give the same values back,
-  to the last bit.
+  to the last bit. A name that is a number, or has a blank at an end, does not
+  come back as a column: `UNKNOWN_COLUMN` says so.
 - **Together, averaged, written.** `average()` takes the mean of the values that
   are there, each response by itself, and NaN where a sample has none. `stack()`
   matches responses by name, with NaN where a dataset lacks one: the first
@@ -5731,6 +5732,18 @@ const lab = pw.datasets.withReferences(spectra, files["lab.csv"], { response: ["
   `cooksDistance()` do not refit (`method: "refit"`) after steps that learned
   from more rows than the model. Where no reference is missing the option changes
   nothing, to the last bit.
+
+  What reads the calibration rows again, with their references, is given those
+  the model learned from; with a row that it left out it is refused, and the
+  message says what to write:
+
+  ```js
+  const fatData = study.response("Fat").role("calibration");  // some rows lack a value
+  const m = await template.fit(fatData);
+  await m.sampleDiagnostics(fatData, { trainingRows: m.calibration.ids });
+  await m.studentizedResiduals(fatData.whereReferences());    // so too score, regressionInfluence, cooksDistance,
+  await pw.limitOfDetection(m, fatData.whereReferences());    // plsInnerRelations and summarizeWorkflow
+  ```
 - **Cross-validation.** `crossValidate` and `imputedCrossValidate` take several
   too, with every split design, scoring, aggregation and weights:
 
@@ -5754,6 +5767,20 @@ const lab = pw.datasets.withReferences(spectra, files["lab.csv"], { response: ["
   fold with such rows alone has none (NaN in `foldScores`), and the mean of the
   folds is that of the others. Each fold is fitted here, once for all numbers of
   components, with the algorithm asked for.
+
+  `cv.outOfFold[k]` is one list, row by row. To compare two numbers of
+  components, say so:
+
+  ```js
+  const full = await pw.crossValidate(template, complete, { folds: 5 });
+  const held = (k) => ({ values: full.outOfFold[k - 1], rows: complete.rows, cols: complete.responseNames.length });
+  await pw.randomizationTest(complete, held(3), held(4));
+  await pw.evaluateMetric("rmse", complete, held(4));
+  ```
+
+  In a scoring function that calls `evaluateMetric()`, a fold of one row looks
+  like one response with several rows; `{ vectorAsSamples: false }` says that it
+  is not.
 - **Searches.** `gridSearch`, `randomSearch` and `plsPathSearch` rank candidates
   by that score and refit the best on every row:
 
@@ -5784,7 +5811,8 @@ const lab = pw.datasets.withReferences(spectra, files["lab.csv"], { response: ["
   ```
 
   Both need every reference, as in PATworks. A search whose model predicts
-  other responses than the data have is refused.
+  other responses than the data have is refused, and the message names both
+  (`SHAPE_MISMATCH`).
 - **Recipes and export.** `recipe()` writes the responses with their units
   (`input.responses`, and `response` null), and `openRecipe()` reads them; the
   recipe says that it needs a version which knows them
@@ -5809,7 +5837,11 @@ const lab = pw.datasets.withReferences(spectra, files["lab.csv"], { response: ["
   `sbc`, mixtures with `pureSpectra`, splits, transfer, `mcr`, and a model fitted
   on one response when it predicts such rows. A model of several is taken by
   `normalizationReport`, `propagateSpectralUncertainty`,
-  `assessSpectralPrecision` and a transfer's `withModel`. All else says
+  `assessSpectralPrecision` (these two give the names and units of its
+  responses with the results) and a transfer's `withModel`. `fitCLS()` and
+  `fitPACLS()` take the responses of a dataset as the concentrations of as many
+  components, under their names; `cls()` and `pacls()` in a pipeline take one.
+  All else says
   `SEVERAL_RESPONSES` and what to write: `pcr() works with one response so far,
   and this dataset has 3 ("Moisture", "Protein", "Fat"): give it
   data.response("Moisture"). PATworks takes several.` Methods that take one
