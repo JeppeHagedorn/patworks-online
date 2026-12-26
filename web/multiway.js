@@ -1,7 +1,8 @@
 // Models of arrays with three or more dimensions (pw.parafac(), pw.tucker(),
-// pw.npls()): the form in which a script gives such data, and what a fitted
-// model can do. patworks.js loads this file with the first fit; the engine
-// (parafac.rs, tucker.rs, npls.rs and tensor.rs, in the module of the later
+// pw.npls()), and of a matrix with an error for every value (pw.mlpca()): the
+// form in which a script gives such data, and what a fitted model can do.
+// patworks.js loads this file with the first fit; the engine (parafac.rs,
+// tucker.rs, npls.rs, mlpca.rs and tensor.rs, in the module of the later
 // families) has the arithmetic. No DOM.
 //
 // An array is { data, shape, labels }: `data` a flat list of numbers in C
@@ -22,6 +23,11 @@ export function functions({ FittedRegressor, PatworksError, engine, engineCall, 
     "patworks:multiway:MemoryLimit": "INVALID_OPTION",
     "patworks:multiway:Responses": "SHAPE_MISMATCH",
     "patworks:missing:AllVariablesMissing": "ALL_MISSING",
+    "patworks:multiway:MLPCAData": "NON_FINITE",
+    "patworks:multiway:Uncertainties": "INVALID_OPTION",
+    "patworks:multiway:MLPCARank": "COMPONENTS_UNAVAILABLE",
+    "patworks:multiway:MLPCARange": "NON_FINITE",
+    "patworks:multiway:Scores": "SHAPE_MISMATCH",
   };
   /** Run `make`; an error of the engine gets its code. */
   function call(failed, make) {
@@ -491,6 +497,91 @@ export function functions({ FittedRegressor, PatworksError, engine, engineCall, 
     }
   }
 
+  // ---------------------------------------------------------------- MLPCA
+
+  /** A matrix and the standard deviation of each of its values, as a script gives them, with the names that a dataset has. */
+  function uncertain(X, errors, what) {
+    if (errors === undefined || errors === null) throw regressorFailure("patworks:multiway:Uncertainties", `${what} needs the standard deviation of every value after the matrix: a matrix of the same size.`, "INVALID_OPTION");
+    const x = matrixInput(X, `The matrix of ${what}`);
+    const s = matrixInput(errors, `The standard deviations of ${what}`);
+    const names = (list, n) => (list?.length === n ? Array.from(list) : null);
+    return { given: [x.X, Float64Array.of(x.rows, x.cols), s.X, Float64Array.of(s.rows, s.cols)], rows: x.rows, cols: x.cols, ids: names(X.ids, x.rows), axis: names(X.axis, x.cols) };
+  }
+
+  class FittedMlpca {
+    #handle;
+    constructor(options, handle, { rows, cols, ids, axis }) {
+      this.#handle = handle;
+      this.model = "MLPCA";
+      Object.assign(this, options);
+      const count = options.numComponents;
+      /** Variables x components, row-major, with the axis of a dataset; and rows x components, with its sample ids. */
+      this.loadings = { X: handle.loadings(), rows: cols, cols: count, labels: axis };
+      this.trainingScores = { X: handle.trainingScores(), rows, cols: count, labels: ids };
+      Object.assign(this, JSON.parse(handle.details()));
+      /** What to know of the fit, in words. */
+      this.warnings = [];
+      if (this.terminationReason === "maximum-iterations") this.warnings.push(`The fit still improved after ${this.numIterations} iteration${this.numIterations === 1 ? "" : "s"}, the most that maxIterations allows; a larger one lets it go on.`);
+      if (this.terminationReason === "nonmonotone-update") this.warnings.push("The fit stopped before it settled, because rounding made the next step worse: either next to nothing is left to explain, or the standard deviations are too far apart.");
+    }
+
+    get #engine() {
+      if (!this.#handle) throw new PatworksError("STALE_HANDLE", "This fitted MLPCA was disposed.");
+      return this.#handle;
+    }
+
+    #rows(X, errors, what) {
+      const own = uncertain(X, errors, what);
+      const at = firstOther(this.loadings.labels, own.axis);
+      if (at >= 0) throw new PatworksError("AXIS_MISMATCH", `${what}: variable ${at + 1} is ${shown(own.axis[at])}, but ${shown(this.loadings.labels[at])} in the data the model was fitted on.`);
+      return own;
+    }
+
+    /** The scores of new rows, each value counting by its own standard deviation: { X, rows, cols, labels, patternCount }. */
+    async transform(X, standardDeviations) {
+      const own = this.#rows(X, standardDeviations, "transform()");
+      const all = call("TRANSFORM_FAILED", () => this.#engine.transform(...own.given));
+      return { X: all.slice(1), rows: own.rows, cols: this.numComponents, labels: own.ids, patternCount: all[0] };
+    }
+
+    /** The rows that scores stand for: { X, rows, cols }. */
+    async inverseTransform(scores) {
+      const { X, rows, cols } = matrixInput(scores, "inverseTransform()");
+      return { X: call("TRANSFORM_FAILED", () => this.#engine.inverseTransform(X, rows, cols)), rows, cols: this.loadings.rows };
+    }
+
+    /** The training rows as the model describes them, or new rows by their scores. */
+    async reconstruct(X, standardDeviations) {
+      if (X === undefined && standardDeviations !== undefined) throw regressorFailure("patworks:multiway:Uncertainties", "reconstruct() was given standard deviations without the matrix they belong to.", "INVALID_OPTION");
+      return this.inverseTransform(X === undefined ? this.trainingScores : await this.transform(X, standardDeviations));
+    }
+
+    /** Of new rows: { scores, reconstruction, weightedResiduals (per row the sum of squares of its residuals over their standard deviations), patternCount, converged, terminationReason }. */
+    async diagnostics(X, standardDeviations) {
+      const { given, rows, cols, ids } = this.#rows(X, standardDeviations, "diagnostics()");
+      const all = call("DIAGNOSTICS_FAILED", () => this.#engine.diagnostics(...given));
+      const from = 1 + rows * (1 + this.numComponents);
+      return {
+        scores: { X: all.slice(1 + rows, from), rows, cols: this.numComponents, labels: ids },
+        reconstruction: { X: all.slice(from), rows, cols },
+        weightedResiduals: all.slice(1, 1 + rows),
+        patternCount: all[0],
+        converged: this.converged,
+        terminationReason: this.terminationReason,
+      };
+    }
+
+    describe() {
+      const { model, numComponents, maxIterations, tolerance } = this;
+      return { op: model, version: 1, numComponents, maxIterations, tolerance };
+    }
+
+    dispose() {
+      this.#handle?.free();
+      this.#handle = null;
+    }
+  }
+
   return {
     codes: CODES,
     models: {
@@ -508,6 +599,12 @@ export function functions({ FittedRegressor, PatworksError, engine, engineCall, 
       return new FittedNpls(options, call("FIT_FAILED", () => nplsFit(options, given.t, given.y)), given);
     },
     nplsCrossValidate,
+    /** mlpca().fit(X, standardDeviations). */
+    mlpca: async (options, X, standardDeviations) => {
+      const own = uncertain(X, standardDeviations, "mlpca().fit()");
+      const { numComponents, maxIterations, tolerance } = options;
+      return new FittedMlpca(options, call("FIT_FAILED", () => engine().MlpcaModel.fit(...own.given, numComponents, maxIterations, tolerance)), own);
+    },
     parafac: fitOf("parafac", "PARAFAC", (o, t) => engine().MultilinearModel.parafac(t.data, sizesOf(t), o.numComponents, o.sampleMode, o.center, o.initialization === "random", o.seed, o.maxIterations, o.tolerance, o.missingX === "em")),
     tucker: fitOf("tucker", "Tucker", (o, t) => engine().MultilinearModel.tucker(t.data, sizesOf(t), Float64Array.from(o.ranks ?? []), o.sampleMode, o.center, o.algorithm === "hooi", o.maxIterations, o.tolerance, o.missingX === "em")),
   };

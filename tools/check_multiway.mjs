@@ -1,17 +1,19 @@
 #!/usr/bin/env node
-// Three-way data (pw.parafac(), pw.tucker(), pw.npls(); parafac.rs, tucker.rs,
-// npls.rs and tensor.rs in the engine's third module, web/multiway.js) through
-// the public API.
+// Three-way data (pw.parafac(), pw.tucker(), pw.npls()) and a matrix with an
+// error for every value (pw.mlpca()): parafac.rs, tucker.rs, npls.rs, mlpca.rs
+// and tensor.rs in the engine's third module, web/multiway.js, through the
+// public API.
 //
 //   node tools/check_multiway.mjs
 //
 // The numbers against what PATworks' own tests state (multiway_patworks.json,
 // tools/extract_multiway_fixtures.py; their tolerances) and against an
-// independent calculation in NumPy and SciPy (multiway_reference.json and
-// npls_reference.json, tools/make_multiway_reference.py and
-// make_npls_reference.py; the limits are those of multiway_models.rs and
-// npls_models.rs in crates/patworks-core/tests, which compare more of it in
-// Rust). Then the form of the data (sizes, labels, gaps, nested lists), what a
+// independent calculation in NumPy and SciPy (multiway_reference.json,
+// npls_reference.json and mlpca_reference.json, made by
+// tools/make_multiway_reference.py, make_npls_reference.py and
+// make_mlpca_reference.py; the limits are those of multiway_models.rs,
+// npls_models.rs and mlpca_models.rs in crates/patworks-core/tests, which
+// compare more of it in Rust). Then the form of the data (sizes, labels, gaps, nested lists), what a
 // fitted model gives, and what is refused.
 
 import { readFileSync } from "node:fs";
@@ -26,6 +28,7 @@ const fixtures = "crates/patworks-core/tests/fixtures/";
 const upstream = json(`${fixtures}multiway_patworks.json`);
 const reference = json(`${fixtures}multiway_reference.json`);
 const nplsReference = json(`${fixtures}npls_reference.json`);
+const mlpcaReference = json(`${fixtures}mlpca_reference.json`);
 const arrayOf = ({ data, shape }, unit = 1) => ({ data: data.map((v) => (v === null ? NaN : v * unit)), shape });
 const apart = (a, b) => (a.length === b.length ? a.reduce((worst, v, i) => Math.max(worst, Math.abs(v - b[i])), 0) : Infinity);
 const farthest = (a, b) => a.reduce((worst, v, i) => Math.max(worst, Math.abs(v - b[i]) / Math.abs(b[i])), a.length === b.length ? 0 : Infinity);
@@ -236,6 +239,81 @@ for (const c of reference.tucker.gaps) {
   within("npls().crossValidate(): the RMSE of each fold", farthest(cv.foldScores, c.foldRmse), 1e-10);
 }
 
+{
+  // MLPCA: a matrix with the standard deviation of every value.
+  const { matrices, cases } = upstream.mlpca;
+  const flat = (rows) => rows.flat();
+  const times = (rows, scale = 1) => rows?.map((row) => row.map((v) => v * scale));
+  const absolute = (v) => v.map(Math.abs);
+  const relative = (a, b) => apart(a, b) / Math.max(...absolute(b));
+  /** The weighted regression of each row of `x` on the columns of `v`, by the normal equations of one or two. */
+  const weighted = (x, s, { X: v, cols }) => x.flatMap((row, i) => {
+    const along = (a, b) => row.reduce((sum, _, j) => sum + (a(j) * b(j)) / s[i][j] ** 2, 0);
+    const [one, two, own] = [(j) => v[j * cols], (j) => v[j * cols + 1], (j) => row[j]];
+    if (cols === 1) return [along(one, own) / along(one, one)];
+    const [aa, ab, bb, ax, bx] = [along(one, one), along(one, two), along(two, two), along(one, own), along(two, own)];
+    return [(ax * bb - bx * ab) / (aa * bb - ab * ab), (bx * aa - ax * ab) / (aa * bb - ab * ab)];
+  });
+  for (const { name, x: data, s: errors, xScale, sScale, options, expect: e } of cases) {
+    const what = `mlpca: ${name}`;
+    const of = (key) => (key === null ? undefined : matrices[key]);
+    const [x, s] = [times(of(data), xScale), times(of(errors), sScale)];
+    if (e.error) {
+      const said = await refusal(() => pw.mlpca(options).fit(x, s));
+      check(`${what}: ${e.error}`, said.includes(` ${e.error}: `), said);
+      continue;
+    }
+    const fitted = await pw.mlpca(options).fit(x, s);
+    const rebuilt = (await fitted.reconstruct()).X;
+    const history = fitted.objectiveHistory;
+    const rise = Math.max(...history.slice(1).map((v, i) => v - history[i]));
+    const { loadings, trainingScores: scores } = fitted;
+    if (e.reconstructs) within(`${what}: the rows`, apart(rebuilt, flat(of(e.reconstructs.gives))), e.reconstructs.tol);
+    if (e.objective) within(`${what}: the sum of squares`, Math.abs(fitted.objective - e.objective.value), e.objective.tol);
+    if (e.logObjective) within(`${what}: its logarithm`, Math.abs(fitted.logObjective - e.logObjective.value), e.logObjective.tol);
+    if (e.converged !== undefined) check(`${what}: ${e.converged ? "it settled" : "it did not settle"}`, fitted.converged === e.converged && fitted.warnings.length === (e.converged ? 0 : 1), JSON.stringify(fitted.warnings));
+    if (e.reason) check(`${what}: ${e.reason}`, fitted.terminationReason === e.reason && (e.iterations === undefined || fitted.numIterations === e.iterations));
+    if (e.iterationsAbove) check(`${what}: more than ${e.iterationsAbove} iteration`, fitted.numIterations > e.iterationsAbove);
+    if (e.historyRise !== undefined) check(`${what}: ${history.length} sums of squares, none above the one before`, rise <= e.historyRise, String(rise));
+    if (e.endRelTol) within(`${what}: the last of them is the sum of the model`, Math.abs(history.at(-1) / fitted.objective - 1), e.endRelTol);
+    for (const { x: query, s: noise, tol } of e.projections ?? []) within(`${what}`, apart((await fitted.transform(of(query), of(noise))).X, weighted(of(query), of(noise), loadings)), tol);
+    if (e.ownScores) {
+      const d = await fitted.diagnostics(x, s);
+      const wanted = weighted(x, s, loadings);
+      within(what, Math.max(apart(scores.X, wanted), apart(d.scores.X, wanted)), e.ownScores);
+      if (e.residualSum) within(`${what}: they add up to the sum of squares`, Math.abs(d.weightedResiduals.reduce((a, b) => a + b, 0) - fitted.objective), e.residualSum);
+      if (e.patternCount) check(`${what}: patternCount ${e.patternCount}`, d.patternCount === e.patternCount);
+    }
+    if (e.sameFit) {
+      const base = await pw.mlpca(options).fit(of(data), of(errors));
+      within(`${what}: the rows`, apart(rebuilt.map((v) => v / xScale), (await base.reconstruct()).X), e.sameFit.tol);
+      within(`${what}: the sum of squares`, Math.abs((fitted.objective * (sScale / xScale) ** 2) / base.objective - 1), e.sameFit.objectiveRelTol);
+    }
+    for (const { x: query, s: noise, row, tol } of e.sameScores ?? []) {
+      const found = (await fitted.transform(of(query), of(noise))).X;
+      within(`${what}: ${query} with ${noise}`, apart(found, scores.X.slice(row * scores.cols, row * scores.cols + found.length)), tol);
+    }
+    if (e.sizes) within(what, farthest(absolute((await fitted.transform(of(e.sizes.x), of(e.sizes.s))).X), e.sizes.gives), e.sizes.relTol);
+    if (e.startAtMost) check(what, fitted.objective <= e.startAtMost && history[0] <= e.startAtMost);
+    if (e.stationary) within(what, apart(weighted(x[0].map((_, j) => x.map((row) => row[j])), s[0].map((_, j) => s.map((row) => row[j])), scores), loadings.X), e.stationary);
+    for (const { x: query, s: noise, error } of e.refused ?? []) {
+      const said = await refusal(() => fitted.transform(of(query), of(noise)));
+      check(`${what}: ${error}`, said.includes(` ${error}: `), said);
+    }
+    fitted.dispose();
+  }
+  for (const { name, x, s, numComponents, ...e } of mlpcaReference.problems) {
+    const what = `mlpca, ${name}`;
+    const fitted = await pw.mlpca({ numComponents }).fit(x, s);
+    within(`${what}: ${fitted.numIterations} iterations, the sum after each`, relative(fitted.objectiveHistory, e.secondStart ?? e.firstStart), 1e-9);
+    check(`${what}: no further than 1e-8 of it above the least sum that a direct search finds`, fitted.objective <= e.objective * (1 + 1e-8) && fitted.objective < e.pcaLoadings, String(fitted.objective / e.objective - 1));
+    const settled = await pw.mlpca({ numComponents, tolerance: 1e-15, maxIterations: 20000 }).fit(x, s);
+    within(`${what}: that sum, run to the end`, Math.abs(settled.objective / e.objective - 1), 1e-12);
+    within(`${what}: the loadings and singular values`, Math.max(relative(settled.loadings.X, flat(e.loadings)), relative(settled.singularValues, e.singularValues)), 1e-6);
+    within(`${what}: the rows, and scores of new ones`, Math.max(relative((await settled.reconstruct()).X, flat(e.model)), relative((await settled.transform(e.new, e.newS)).X, flat(e.newScores))), 1e-6);
+  }
+}
+
 console.log("\nThe form of the data, and what a model gives\n");
 const labels = [Array.from({ length: N }, (_, i) => `sample ${i + 1}`), Array.from({ length: J }, (_, j) => 300 + 12 * j), null];
 const named = { ...measured, labels };
@@ -404,5 +482,37 @@ await model("NPLS", pw.npls, { data: small, settings: [{ numComponents: 1, featu
   check("a pipeline has the scores of the model by itself", columns === 2 && apart(scores, own.trainingScores.X) < 1e-12);
   await refused("a pipeline without featureShape, with what to do", () => pw.pipeline(pw.npls()).fit(small), /^SHAPE_MISMATCH patworks:multiway:TensorShape: .*needs featureShape for it.*\(24\)/);
 }
+
+{
+  // MLPCA: a dataset in, its names out; what is refused; equal errors are PCA.
+  const equal = { X: new Float64Array(240).fill(0.5), rows: 10, cols: 24 };
+  const errors = { X: Float64Array.from({ length: 240 }, (_, i) => 0.1 + (i % 5) / 10), rows: 10, cols: 24 };
+  const fitted = await pw.mlpca().fit(small, errors);
+  check("mlpca: the names of a dataset", JSON.stringify(fitted.trainingScores.labels) === JSON.stringify(small.ids) && JSON.stringify(fitted.loadings.labels) === JSON.stringify(Array.from(small.axis)) && fitted.loadings.rows === 24 && fitted.loadings.cols === 2);
+  const d = await fitted.diagnostics(small, errors);
+  within("mlpca: diagnostics() of the training rows", Math.abs(d.weightedResiduals.reduce((a, b) => a + b, 0) / fitted.objective - 1), 1e-12);
+  check("mlpca: a matrix as rows is the same", apart((await pw.mlpca().fit(Array.from({ length: 10 }, (_, i) => Array.from(small.X.slice(i * 24, i * 24 + 24))), errors)).loadings.X, fitted.loadings.X) === 0);
+  // PCA is centred; so the matrix is, for MLPCA with equal errors to be the same.
+  const pca = await pw.pca({ numComponents: 3 }).fit(small);
+  const means = Array.from({ length: 24 }, (_, j) => Array.from({ length: 10 }, (_, i) => small.X[i * 24 + j]).reduce((a, b) => a + b, 0) / 10);
+  const plain = await pw.mlpca({ numComponents: 3 }).fit({ X: small.X.map((v, i) => v - means[i % 24]), rows: 10, cols: 24 }, equal);
+  const unsigned = (v) => Array.from(v, Math.abs);
+  within("mlpca: with equal errors the scores of pca()", apart(unsigned(plain.trainingScores.X), unsigned(pca.scores)), 1e-12);
+  const step = pw.mlpca();
+  check("mlpca(): PATworks' defaults, frozen", JSON.stringify(step) === JSON.stringify({ numComponents: 2, maxIterations: 1000, tolerance: 1e-10 }) && step.describe().op === "MLPCA" && Object.isFrozen(step));
+  await refused("mlpca: without standard deviations", () => pw.mlpca().fit(small), /^INVALID_OPTION patworks:multiway:Uncertainties: mlpca\(\)\.fit\(\) needs the standard deviation of every value/);
+  await refused("mlpca: of another size, with both", () => pw.mlpca().fit(small, [[1, 2]]), /^INVALID_OPTION patworks:multiway:Uncertainties: .*10 x 24, and the standard deviations are 1 x 2/);
+  await refused("mlpca: one of them zero, by place", () => pw.mlpca().fit(small, { ...errors, X: errors.X.map((v, i) => (i === 25 ? 0 : v)) }), /^INVALID_OPTION patworks:multiway:Uncertainties: .*row 2, column 2 is 0/);
+  await refused("mlpca: a gap, with what to do", () => pw.mlpca().fit({ X: small.X.map((v, i) => (i === 3 ? NaN : v)), rows: 10, cols: 24 }, errors), /^NON_FINITE patworks:multiway:MLPCAData: .*row 1, column 4 .*standard deviation far above/);
+  await refused("mlpca: too many components, with the most", () => pw.mlpca({ numComponents: 10 }).fit(small, errors), /^COMPONENTS_UNAVAILABLE patworks:multiway:Ranks: .*allows at most 9/);
+  await refused("mlpca: tolerance 1", () => pw.mlpca({ tolerance: 1 }), /^INVALID_OPTION: tolerance of mlpca\(\) must be a positive finite number below 1/);
+  await refused("mlpca: another axis", () => fitted.transform(new pw.Dataset({ ...small, axis: small.axis.map((v) => v + 1) }), errors), /^AXIS_MISMATCH: .*variable 1 is 1, but 0/);
+  await refused("mlpca: scores of another number of components", () => fitted.inverseTransform([[1, 2, 3]]), /^SHAPE_MISMATCH patworks:multiway:Scores: /);
+  await refused("mlpca: standard deviations alone", () => fitted.reconstruct(undefined, errors), /^INVALID_OPTION patworks:multiway:Uncertainties: /);
+  await refused("mlpca: as a pipeline step", () => pw.pipeline(pw.mlpca(), pw.pls({ components: 1 })), /^UNSUPPORTED_PIPELINE: .*MLPCA .*fitted and applied on its own/);
+  fitted.dispose();
+  await refused("mlpca: after dispose()", () => fitted.transform(small, errors), /^STALE_HANDLE: /);
+}
+await called("mlpca()", (d) => pw.mlpca().fit(d, { X: Float64Array.from({ length: 240 }, (_, i) => 0.1 + (i % 5) / 10), rows: 10, cols: 24 }), { data: small, keeps: true });
 
 finish();

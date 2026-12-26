@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Copy the cases of PATworks' tests of PARAFAC, Tucker and N-PLS into one fixture.
+"""Copy the cases of PATworks' tests of PARAFAC, Tucker, N-PLS and MLPCA into one fixture.
 
     python3 -I tools/extract_multiway_fixtures.py /path/to/patworks
 
@@ -19,9 +19,9 @@ Sources in the PATworks repository (tests/): MultiwayCPExpansionTest.m,
 MultiwayTuckerExpansionTest.m, MultiwayTuckerDenseCoreTest.m,
 MultiwayNumericCountsExpansionTest.m, MultiwayExpansionTest.m (its two tests
 of these models), MissingDataFitTest.m (parts b, e, f, g),
-NativeNPLSTest.m and CoreRefactorParityTest.m. Not transcribed: saving a model
+NativeNPLSTest.m, NativeMLPCATest.m and CoreRefactorParityTest.m. Not transcribed: saving a model
 to a MAT-file, the state of MATLAB's global stream, the classes of integer
-options, and the kron oracle's sizes in bytes.
+options, the workers of MLPCA, and the kron oracle's sizes in bytes.
 
 Arrays are in C order, a gap is null. What a case expects:
   reconstructs    reconstruct() gives this array (a name) within reconstructTol
@@ -30,8 +30,11 @@ Arrays are in C order, a gap is null. What a case expects:
   unit, orthonormal, history, converged, reason, iterations, mean, ...  by name
 The cases of N-PLS ("npls") also have responses, one row per sample, and what
 new arrays are predicted to have (predicts: {array, gives, tol}).
+The cases of MLPCA ("mlpca") name matrices of their own: the data, their standard
+deviations, and what comes out.
 Writes crates/patworks-core/tests/fixtures/multiway_patworks.json, read by
-crates/patworks-core/tests/multiway_models.rs and tools/check_multiway.mjs.
+multiway_models.rs, npls_models.rs and mlpca_models.rs in
+crates/patworks-core/tests and by tools/check_multiway.mjs.
 """
 import json
 import pathlib
@@ -545,11 +548,138 @@ def npls_cases(root, keep):
     return out
 
 
+def mlpca_cases(root):
+    """NativeMLPCATest.m, and the MLPCA part of the two tests of all models."""
+    own = Source(root, "NativeMLPCATest.m")
+    counts = Source(root, "MultiwayNumericCountsExpansionTest.m")
+    parity = Source(root, "CoreRefactorParityTest.m")
+    matrices, out = {}, []
+
+    def case(name, source, x, s, options, scales=(1, 1), **expect):
+        for given in (x, s):
+            assert given is None or given in matrices, given
+        scaled = {} if scales == (1, 1) else {"xScale": scales[0], "sScale": scales[1]}
+        out.append({"name": name, "source": source, "x": x, "s": s, **scaled, "options": options, "expect": expect})
+
+    def keep(name, x):
+        matrices[name] = np.asarray(x, float).tolist()
+        return name
+
+    # ------------------------------------------ fixture(), twoVariableFixture()
+    row, channel = np.arange(1.0, 15)[:, None], np.arange(1.0, 6)[None]
+    first = np.sin(row * channel / 13) + np.cos(row * channel / 7) + 0.01 * np.cos(row**2 * channel)
+    x, s = keep("x", first), keep("s", 0.4 + 0.03 * row + 0.1 * channel)
+    two = np.array([[3, 2], [4, 2], [2, 1], [1, 0.2], [-3, -1.9], [-2, -1], [0.2, 1], [1.5, -0.2]])
+    errors = np.array([[0.2, 1], [0.3, 2], [0.4, 0.3], [0.1, 0.7], [0.6, 0.2], [0.5, 0.3], [2, 0.1], [0.5, 1]])
+    x2, s2 = keep("x two", two), keep("s two", errors)
+    pins = ["row=(1:14).';X=sin(row*(1:5)/13)+cos(row*(1:5)/7)+.01*cos(row.^2*(1:5));", "S=.4+.03*row+.1*(1:5);"]
+    pins2 = ["X=[3 2;4 2;2 1;1 .2;-3 -1.9;-2 -1;.2 1;1.5 -.2];", "S=[.2 1;.3 2;.4 .3;.1 .7;.6 .2;.5 .3;2 .1;.5 1];"]
+    both = {"numComponents": 2}
+
+    u, d, v = np.linalg.svd(first, full_matrices=False)
+    best = (u[:, :2] * d[:2]) @ v[:2]
+    case("equal errors are the uncentered singular value decomposition",
+         own.pin("equalUncertaintiesMatchTheUncenteredSvdOptimum", "fit(X,StandardDeviations=2*ones(size(X)));", "testCase.verifyEqual(model.reconstruct(),expected,AbsTol=2e-12);",
+                 "testCase.verifyEqual(model.Loadings*model.Loadings.',V(:,1:2)*V(:,1:2).',AbsTol=2e-12);", "testCase.verifyEqual(model.Objective,sum((X-expected).^2,'all')/4,AbsTol=2e-12);", "testCase.verifyEqual(model.NumIterations,0);", *pins),
+         x, keep("two everywhere", np.full((14, 5), 2.0)), both, reconstructs={"gives": keep("x of rank two", best), "tol": 2e-12}, projector={"gives": keep("its projector", v[:2].T @ v[:2]), "tol": 2e-12},
+         objective={"value": float(((first - best) ** 2).sum() / 4), "tol": 2e-12}, iterations=0, converged=True, reason="uniform-uncertainty-SVD")
+
+    angles = np.linspace(0, np.pi, 50001)
+    directions, weights = np.array([np.cos(angles), np.sin(angles)]), 1 / errors**2
+    scores = ((two * weights) @ directions) / (weights @ directions**2)
+    oracle = ((two[:, :1] - scores * directions[0]) ** 2 * weights[:, :1] + (two[:, 1:] - scores * directions[1]) ** 2 * weights[:, 1:]).sum(axis=0).min()
+    case("one component of two variables is the best of 50001 angles",
+         own.pin("heteroscedasticRankOneMatchesIndependentAngleOracle", "NumComponents=1,Tolerance=1e-12,NJobs=1).fit(X,StandardDeviations=S);", "testCase.verifyEqual(model.Objective,optimum,AbsTol=1e-8);",
+                 "testCase.verifyGreaterThan(model.NumIterations,1);", "testCase.verifyLessThanOrEqual(max(diff(model.ObjectiveHistory)),1e-10);", *pins2, "angles=linspace(0,pi,50001);v=[cos(angles);sin(angles)];weights=1./S.^2;"),
+         x2, s2, {"numComponents": 1, "tolerance": 1e-12}, objective={"value": float(oracle), "tol": 1e-8}, converged=True, iterationsAbove=1, historyRise=1e-10)
+
+    query, noise = keep("one new row", [[1, -3, 4, 2, 5]]), keep("its errors", [[0.1, 4, 0.2, 3, 0.5]])
+    case("a new row counts by its own errors",
+         own.pin("newRowsUseTheirOwnEntrywiseUncertainty", "query=[1 -3 4 2 5];noise=[.1 4 .2 3 .5];v=model.Loadings;", "testCase.verifyEqual(actual,expected,AbsTol=2e-11);", "testCase.verifyGreaterThan(abs(actual-query*v),1e-3);",
+                 "testCase.verifyEqual(model.inverseTransform(actual),expected*v.',AbsTol=2e-11);"),
+         x, s, {"numComponents": 1}, projections=[{"x": query, "s": noise, "tol": 2e-11, "plainFurther": 1e-3}])
+    case("the scores and residuals are those of a weighted regression of each row",
+         own.pin("trainingScoresAndDiagnosticsMatchIndependentWeightedSolves", "testCase.verifyEqual(model.TrainingScores,expected,AbsTol=2e-10);", "testCase.verifyEqual(data.WeightedResiduals,sum(((X-data.Reconstruction)./S).^2,2),AbsTol=2e-10);",
+                 "testCase.verifyEqual(sum(data.WeightedResiduals),model.Objective,AbsTol=2e-9);", "testCase.verifyEqual(model.Loadings.'*model.Loadings,eye(2),AbsTol=2e-12);", "testCase.verifyEqual(model.NumFeaturesOut,2);"),
+         x, s, both, ownScores=2e-10, residualSum=2e-9, orthonormal=2e-12)
+    for scale in (1e-90, 1e90):
+        case(f"errors in other units, times {scale:g}",
+             own.pin("globalUncertaintyUnitsPreserveTheFit", "StandardDeviations=UncertaintyScale*S);", "testCase.verifyEqual(changed.reconstruct(),base.reconstruct(),AbsTol=2e-8);", "testCase.verifyEqual(changed.Objective*UncertaintyScale^2,base.Objective,RelTol=2e-7);"),
+             x, s, both, scales=(1, scale), sameFit={"tol": 2e-8, "objectiveRelTol": 2e-7})
+    case("data and errors in other units, times 1e70",
+         own.pin("consistentDataAndNoiseUnitsPreserveWeightedObjective", "fit(1e70*X,StandardDeviations=1e70*S);", "testCase.verifyEqual(changed.reconstruct()/1e70,base.reconstruct(),AbsTol=2e-8);", "testCase.verifyEqual(changed.Objective,base.Objective,RelTol=2e-7);"),
+         x, s, both, scales=(1e70, 1e70), sameFit={"tol": 2e-8, "objectiveRelTol": 2e-7})
+    case("values and errors 200 powers of ten apart",
+         own.pin("objectiveRetainsPhysicalUnitsAfterTinyNormalizedResidual", "X=1e200*eye(2);S=[1 1e200;1e200 1e200];", "testCase.verifyEqual(independent,1,AbsTol=1e-12);", "testCase.verifyEqual(model.LogObjective,0,AbsTol=1e-12);"),
+         keep("1e200 on the diagonal", 1e200 * np.eye(2)), keep("one small error", [[1, 1e200], [1e200, 1e200]]), {"numComponents": 1},
+         objective={"value": 1, "tol": 1e-12}, sumOfSquares=1e-12, logObjective={"value": 0, "tol": 1e-12})
+    huge = np.zeros((3, 4))
+    huge[0] = 1e308
+    case("scores too large for a number",
+         own.pin("unrepresentablePhysicalScoresFailExplicitly", "X=zeros(3,4);X(1,:)=1e308;", "'patworks:multiway:MLPCARange');"),
+         keep("1e308 in a row", huge), keep("ones 3 x 4", np.ones((3, 4))), {"numComponents": 1}, error="patworks:multiway:MLPCARange")
+    case("one iteration is not said to have settled",
+         own.pin("iterationLimitIsReportedWithoutFalseConvergence", "NumComponents=1,MaxIterations=1,Tolerance=1e-14,NJobs=1).fit(X,StandardDeviations=S);", 'testCase.verifyEqual(model.TerminationReason,"maximum-iterations");', "testCase.verifyNumElements(model.ObjectiveHistory,2);"),
+         x2, s2, {"numComponents": 1, "maxIterations": 1, "tolerance": 1e-14}, converged=False, iterations=1, reason="maximum-iterations")
+    fourth = keep("row 4", first[3:4]), keep("its errors in s", (0.4 + 0.03 * row + 0.1 * channel)[3:4])
+    case("a row projects as in company, and with errors in proportion",
+         own.pin("calibratedProjectionIsIndependentOfQueryCohort", "one=model.transform(X(4,:),StandardDeviations=S(4,:));", "changed=model.transform(X,StandardDeviations=(1:size(X,1)).'.*S);", "testCase.verifyEqual(one,batch(4,:),AbsTol=2e-11);", "testCase.verifyEqual(changed,batch,AbsTol=2e-10);"),
+         x, s, both, sameScores=[{"x": fourth[0], "s": fourth[1], "row": 3, "tol": 2e-11}, {"x": x, "s": keep("s times the row number", row * (0.4 + 0.03 * row + 0.1 * channel)), "row": 0, "tol": 2e-10}])
+    case("a tiny row beside a huge one",
+         own.pin("projectionScalesEachRowIndependently", "X=[1 0;2 0;3 0];", "batch=model.transform([1e-200 0;1e200 0],StandardDeviations=ones(2));", "testCase.verifyEqual(abs(separate),1e-200,RelTol=1e-12);", "testCase.verifyEqual(abs(batch(2,:)),1e200,RelTol=1e-12);"),
+         keep("one direction", [[1, 0], [2, 0], [3, 0]]), keep("ones 3 x 2", np.ones((3, 2))), {"numComponents": 1},
+         sizes={"x": keep("tiny and huge", [[1e-200, 0], [1e200, 0]]), "s": keep("ones 2 x 2", np.ones((2, 2))), "gives": [1e-200, 1e200], "relTol": 1e-12})
+    case("the same errors in every row are one pattern",
+         own.pin("repeatedNoisePatternsUseEquivalentProjection", "S=repmat([.2 1 .4 2 .5],size(X,1),1);", "testCase.verifyEqual(actual,expected,AbsTol=2e-10);", "testCase.verifyEqual(details.PatternCount,1);"),
+         x, keep("one pattern", np.tile([0.2, 1, 0.4, 2, 0.5], (14, 1))), both, ownScores=2e-10, patternCount=1)
+    case("the sum of squares never rises",
+         own.pin("objectiveHistoryNeverIncreases", "NumComponents=2,Tolerance=1e-13,NJobs=1).fit(X,StandardDeviations=S);", "testCase.verifyTrue(all(diff(history)<=0));", "testCase.verifyEqual(model.LogObjectiveHistory,log(history),AbsTol=1e-10);",
+                 "testCase.verifyEqual(history(end),model.Objective,RelTol=1e-9);", "testCase.verifyEqual(model.LogObjective,log(model.Objective),AbsTol=1e-12);"),
+         x, s, {"numComponents": 2, "tolerance": 1e-13}, historyRise=0, logTol=1e-10, endRelTol=1e-9)
+    w = v[:2].T
+    start = np.array([np.linalg.solve(w.T @ (w / e[:, None] ** 2), w.T @ (r / e**2)) for r, e in zip(first, 0.4 + 0.03 * row + 0.1 * channel)]) @ w.T
+    case("it is better than the start from the singular vectors",
+         own.pin("weightedFitImprovesOnTheSvdStart", "startObjective=sum(((X-start)./S).^2,'all');", "testCase.verifyLessThanOrEqual(model.Objective,startObjective*(1+1e-12));", "testCase.verifyLessThanOrEqual(model.ObjectiveHistory(1),startObjective*(1+1e-12));"),
+         x, s, both, startAtMost=float((((first - start) / (0.4 + 0.03 * row + 0.1 * channel)) ** 2).sum() * (1 + 1e-12)))
+    case("the loadings are the weighted regression of the columns on the scores",
+         own.pin("convergedLoadingsSolveTheWeightedColumnProblem", "NumComponents=1,Tolerance=1e-14,MaxIterations=20000,NJobs=1).fit(X,StandardDeviations=S);", "testCase.verifyEqual(columns,model.Loadings,AbsTol=1e-5);"),
+         x2, s2, {"numComponents": 1, "tolerance": 1e-14, "maxIterations": 20000}, converged=True, stationary=1e-5)
+    case("new rows of another size, or without errors",
+         own.pin("newRowsNeedTheFittedFeatureCount", "testCase.verifyError(@()model.transform(X(:,1:4),StandardDeviations=S(:,1:4)), ...", "testCase.verifyError(@()model.transform(X),'patworks:multiway:Uncertainties');"),
+         x, s, {"numComponents": 1}, refused=[{"x": keep("four columns of x", first[:, :4]), "s": keep("four columns of s", (0.4 + 0.03 * row + 0.1 * channel)[:, :4]), "error": "patworks:multiway:ShapeMismatch"}, {"x": x, "s": None, "error": "patworks:multiway:Uncertainties"}])
+    failures = lambda *lines: own.pin("uncertaintyAndRankFailuresAreRejected", *lines)
+    case("errors of zero", failures("fit(X,StandardDeviations=zeros(size(S))),'patworks:multiway:Uncertainties');"), x, keep("zeros", np.zeros((14, 5))), both, error="patworks:multiway:Uncertainties")
+    case("errors of one row for a whole matrix", failures("fit(X,StandardDeviations=S(1,:)),'patworks:multiway:Uncertainties');"), x, keep("row 1 of s", (0.4 + 0.03 * row + 0.1 * channel)[:1]), both, error="patworks:multiway:Uncertainties")
+    case("a matrix of rank one", failures("fit(ones(size(X)),StandardDeviations=S),'patworks:multiway:MLPCARank');"), keep("ones 14 x 5", np.ones((14, 5))), s, both, error="patworks:multiway:MLPCARank")
+    case("as many components as columns", failures("NumComponents=5).fit(X,StandardDeviations=S),'patworks:multiway:Ranks');"), x, s, {"numComponents": 5}, error="patworks:multiway:Ranks")
+    case("no errors given", own.pin("unfittedAndMissingUncertaintyContractsAreExplicit", "testCase.verifyError(@()model.fit(reshape(1:12,4,3)), ...", "'patworks:multiway:Uncertainties');"),
+         keep("1 to 12", np.arange(1.0, 13).reshape(4, 3, order="F")), None, {"numComponents": 1}, error="patworks:multiway:Uncertainties")
+    line = np.arange(1.0, 7)[:, None] * [1, 2, -3]
+    case("the options of the test of whole numbers",
+         counts.pin("mlpcaNormalizesNativeControlOptionsBeforeFitting", "MLPCA(NumComponents=uint8(1),MaxIterations=uint8(2),NJobs=1);", "X=[(1:6)' 2*(1:6)' -3*(1:6)'];", "testCase.verifyEqual(fitted.reconstruct(),X,AbsTol=1e-11);"),
+         keep("a line", line), keep("ones 6 x 3", np.ones((6, 3))), {"numComponents": 1, "maxIterations": 2}, reconstructs={"gives": "a line", "tol": 1e-11})
+
+    # ---------------------------------------------------- CoreRefactorParityTest
+    draws = np.random.RandomState(20)
+    flat = draws.standard_normal((20, 2)) @ np.linalg.qr(draws.standard_normal((10, 2)))[0].T + 1e-3 * draws.standard_normal((20, 10))
+    u, d, v = np.linalg.svd(flat, full_matrices=False)
+    said = ["V0 = orth(randn(10, 2));", "Xml = U0 * V0.' + 1e-3 * randn(20, 10);"]
+    parity_options = {"numComponents": 2, "maxIterations": 200, "tolerance": 1e-10}
+    noisy = keep("two components and noise", flat)
+    test = "multiwayParafacTuckerNplsAndMlpcaParity"
+    case("equal errors of 0.05 (other draws than the test's)", parity.pin(test, *said, "Suni = 0.05 * ones(size(Xml));", "mlUni.reconstruct(), Xsvd2, 1e-11);"),
+         noisy, keep("0.05 everywhere", np.full((20, 10), 0.05)), parity_options, reconstructs={"gives": keep("its best of rank two", (u[:, :2] * d[:2]) @ v[:2]), "tol": 1e-11})
+    case("errors of 0.01 to 0.09 (other draws than the test's)", parity.pin(test, *said, "Shet = 0.01 + 0.08 * rand(size(Xml));", "testCase.verifyTrue(all(diff(mlHet.ObjectiveHistory) <= 1e-10));", "mlHet.transform(Xml, StandardDeviations=Shet), Tml, 1e-11);"),
+         noisy, keep("0.01 to 0.09", 0.01 + 0.08 * draws.random_sample((20, 10))), parity_options, historyRise=1e-10, sameScores=[{"x": noisy, "s": "0.01 to 0.09", "row": 0, "tol": 1e-11}])
+    return {"matrices": matrices, "cases": out}
+
+
 def main() -> None:
     root = pathlib.Path(sys.argv[1])
     commit = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
     helpers, arrays, listed, keep = cases(root)
     npls = npls_cases(root, keep)
+    mlpca = mlpca_cases(root)
     out = {
         "source": "https://github.com/JeppeHagedorn/patworks",
         "patworksCommit": commit,
@@ -558,10 +688,11 @@ def main() -> None:
         "arrays": arrays,
         "cases": listed,
         "npls": npls,
+        "mlpca": mlpca,
     }
     target = pathlib.Path(__file__).resolve().parents[1] / "crates/patworks-core/tests/fixtures/multiway_patworks.json"
     target.write_text(json.dumps(out, separators=(",", ":")).replace('{"model"', '\n{"model"').replace('{"name"', '\n{"name"') + "\n")
-    print(f"wrote {target.name}: {len(listed)} cases and {len(npls)} of N-PLS on {len(arrays)} arrays; PATworks {commit[:7]}")
+    print(f"wrote {target.name}: {len(listed)} cases and {len(npls)} of N-PLS on {len(arrays)} arrays, {len(mlpca['cases'])} of MLPCA; PATworks {commit[:7]}")
 
 
 if __name__ == "__main__":

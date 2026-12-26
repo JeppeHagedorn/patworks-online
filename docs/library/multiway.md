@@ -163,3 +163,60 @@ model.factors.slice(1).forEach(({ X, cols, labels }, mode) => {
   print(`${["emission", "excitation"][mode]}: the largest weight of each component at ${top.map((i) => `${labels[i]} nm`).join(", ")}`);
 });
 ```
+
+## MLPCA
+
+- Title: Maximum likelihood PCA
+- Stage: explore
+- Purpose: PCA in which every single value counts by how precise it is, so noisy channels and doubtful values pull less.
+- Use it when: The noise differs strongly between values and you know how much: it grows with the signal, a detector is weak at its edge, or some spectra are averages of fewer scans. Standard deviations come from repeat scans or from what is known of the detector. New spectra are projected by their own precision, and a value to be ignored gets a very large standard deviation.
+- Not when: The noise is about the same everywhere: that is ordinary PCA without centring, only slower. Guessed standard deviations can do harm. It never centres: subtract the mean yourself, if at all. From standard deviations that differ more than about tenfold it can end in a poorer model than the best there is, and nothing warns you; compare with fewer components, or limit the smallest and largest ones.
+- Also called: mlpca, weighted pca, wentzell, heteroscedastic noise, measurement errors, uncertainty, known noise, weights, signal dependent noise
+- Needs: repeats
+- Compare with: PCA
+- Evidence: multiway_patworks.json#mlpca.cases[one component of two variables is the best of 50001 angles]; mlpca_reference.json#problems[errors that grow with the signal]
+
+| Option | What it does | Unit | Start with |
+| --- | --- | --- | --- |
+| numComponents | Components, fewer than samples and fewer than variables | components | as many as substances that vary, plus one for the mean |
+| maxIterations | Most iterations; when they are used up there is a warning | iterations | 1000 |
+| tolerance | They end when the weighted sum of squared residuals falls by less than this part of it | | 1e-10 |
+
+<!-- expect: PCA: \d+\.\d % from the spectra without noise -->
+<!-- expect: MLPCA: \d+\.\d % from the spectra without noise -->
+<!-- expect: a new spectrum with a spike: -?\d\.\d\d and -?\d\.\d\d off by PCA, -?\d\.\d\d and -?\d\.\d\d by MLPCA -->
+```js
+// Spectra of two substances on a detector that is weak at its edge: does PCA find them better when it knows the noise?
+let state = 1;
+const random = () => (state = (state * 48271) % 2147483647) / 2147483647;
+const noise = () => Math.sqrt(-2 * Math.log(random())) * Math.cos(2 * Math.PI * random());
+const [samples, channels] = [30, 60];
+const bands = [22, 40].map((at) => (j) => Math.exp(-(((j - at) / 9) ** 2)));
+const amounts = Array.from({ length: samples }, () => [0.5 + random(), 0.5 + random()]);
+const clean = amounts.map((own) => Array.from({ length: channels }, (_, j) => own[0] * bands[0](j) + own[1] * bands[1](j)));
+const weak = (j) => 0.01 + 0.5 * Math.exp(-j / 5); // the noise of the detector at each channel
+const scan = (spectrum) => spectrum.map((v, j) => v + weak(j) * noise());
+// Change these two to your own: the spectra as rows, and the standard deviation of every value, here from 10 repeats of one sample.
+const X = clean.map(scan);
+const repeats = Array.from({ length: 10 }, () => scan(clean[0]));
+const spread = clean[0].map((_, j) => { const mean = repeats.reduce((s, r) => s + r[j], 0) / 10; return Math.sqrt(repeats.reduce((s, r) => s + (r[j] - mean) ** 2, 0) / 9); });
+const known = X.map(() => spread);
+const same = X.map(() => spread.map(() => 1)); // equal ones: ordinary PCA, not centred
+const off = async (model) => {
+  const { X: values } = await model.reconstruct();
+  const size = (list) => Math.hypot(...list);
+  return `${((100 * size(clean.flat().map((v, i) => v - values[i]))) / size(clean.flat())).toFixed(1)} % from the spectra without noise`;
+};
+const pca = await pw.mlpca({ numComponents: 2 }).fit(X, same);
+const mlpca = await pw.mlpca({ numComponents: 2 }).fit(X, known);
+print(`PCA: ${await off(pca)}`);
+print(`MLPCA: ${await off(mlpca)}`);
+// A spike at one channel of a new spectrum: a very large standard deviation takes it out.
+const spiked = clean[1].map((v, j) => (j === 30 ? v + 3 : v));
+const errors = spread.map((s, j) => (j === 30 ? 1000 : s));
+const shift = async (model, s) => {
+  const [a, b] = [await model.transform([clean[1]], [spread.map(() => 1)]), await model.transform([spiked], [s])];
+  return Array.from(b.X, (v, r) => (v - a.X[r]).toFixed(2)).join(" and ");
+};
+print(`a new spectrum with a spike: ${await shift(pca, spread.map(() => 1))} off by PCA, ${await shift(mlpca, errors)} by MLPCA`);
+```

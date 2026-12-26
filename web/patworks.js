@@ -21240,6 +21240,14 @@ const ranksRule = (f, name, value) => {
 export const parafac = arrayModel("parafac", "PARAFAC", { numComponents: [2, whole(1)], sampleMode: [1, whole(1)], center: [false, yesNo], initialization: ["svd", choice("svd", "random")], seed: [2300, seedRule], maxIterations: [200, whole(1)], tolerance: [1e-8, number({ positive: true })], missingX: ["error", choice("error", "em")] });
 /** Tucker (patworks.multiway.Tucker): the array as a small core and one basis per mode, `ranks` (needed) of them: await pw.tucker({ ranks: [3, 3, 3] }).fit(array). */
 export const tucker = arrayModel("tucker", "Tucker", { ranks: [null, ranksRule], sampleMode: [1, whole(1)], center: [true, yesNo], algorithm: ["hosvd", choice("hosvd", "hooi")], maxIterations: [100, whole(1)], tolerance: [1e-8, number({ positive: true })], missingX: ["error", choice("error", "em")] });
+/**
+ * Maximum likelihood PCA (patworks.multiway.MLPCA): principal components of a
+ * matrix or dataset X whose values each have a known standard deviation, given
+ * as a matrix of the same size: await pw.mlpca({ numComponents: 2 }).fit(X,
+ * standardDeviations). Nothing is centred. No pipeline step, as in PATworks:
+ * a pipeline has no place for the standard deviations.
+ */
+export const mlpca = arrayModel("mlpca", "MLPCA", { numComponents: [2, whole(1)], maxIterations: [1000, whole(1)], tolerance: [1e-10, number({ positive: true, below: 1 })] });
 const shapeRule = (f, name, value) => {
   if (value === null) return;
   const sizes = ArrayBuffer.isView(value) ? Array.from(value) : value;

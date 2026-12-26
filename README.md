@@ -4800,7 +4800,7 @@ then fits any response exactly. `node tools/check_envelope.mjs`.
 <!-- ---- maps -->
 <!-- ---- multiway -->
 
-### Three-way data: PARAFAC, Tucker and N-PLS
+### Three-way data: PARAFAC, Tucker, N-PLS; and MLPCA
 
 ```js
 // 40 samples x 25 emission x 12 excitation channels. The numbers in C order: the last index, excitation, runs fastest.
@@ -4879,6 +4879,33 @@ is PLS of several responses by NIPALS, and with one response the predictions
 of `pw.pls()`. Limits and observed differences are in
 `crates/patworks-core/tests/npls_models.rs`. Not compared with MATLAB.
 
+Maximum likelihood PCA (`multiway.MLPCA`; Wentzell and others 1997) is for a
+matrix, or a dataset, whose values each have a known standard deviation:
+
+```js
+const mlpca = await pw.mlpca({ numComponents: 2 }).fit(X, standardDeviations);  // both { X, rows, cols } or rows; X also a dataset
+mlpca.loadings;  mlpca.trainingScores;  mlpca.objective;  // the weighted sum of squared residuals
+await mlpca.transform(newX, newStandardDeviations);       // each value counts by its own
+await mlpca.diagnostics(newX, newStandardDeviations);     // scores, reconstruction, weightedResiduals
+```
+
+Nothing is centred. Equal standard deviations give the uncentered singular
+value decomposition. It is not a pipeline step, in PATworks neither: a pipeline
+has no place for the standard deviations. PATworks' tests of it hold at their
+tolerances (25 cases). In NumPy and SciPy (`tools/make_mlpca_reference.py`) the
+sum of squares is minimised directly over all scores and loadings; where the
+standard deviations are one number per row times one per column the optimum is
+known in closed form; and the sum after every iteration comes from a second
+program. The three matrices tried end at the least sum found, to 1e-8 of it.
+That is not so for every matrix. PATworks starts twice, from the singular
+vectors of the data and, if that begins lower, of the data over their standard
+deviations, and says that this does not certify the best model. Tried once with
+16 x 7 values: with standard deviations within a factor of ten the best of
+eight random starts was reached every time (50 of 50); spread over a factor of
+300 it was missed 11 times of 25, and over a factor of 3000 18 times of 25.
+Limits and observed differences are in
+`crates/patworks-core/tests/mlpca_models.rs`. Not compared with MATLAB.
+
 Differences from PATworks:
 
 - Arrays are in C order, MATLAB's are not; places of gaps (`missingIndices`)
@@ -4900,6 +4927,9 @@ Differences from PATworks:
   sample, from which any other score follows. A number of references that does
   not fit has the identifier `patworks:multiway:Responses` in `diagnostics()`
   too, where PATworks has one of its regression models.
+- MLPCA has no `NJobs`: its solves run one after the other. Where weighting
+  leaves the loadings without full rank for a row, its scores are the shortest
+  solution by singular values, with `pinv`'s tolerance and not `lsqminnorm`'s.
 <!-- ---- imaging -->
 <!-- ---- trees -->
 <!-- ---- regression -->

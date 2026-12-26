@@ -14,7 +14,7 @@ What each status means:
 
 A page view reproduces the question a PATworks plot answers, not its options or its look. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser; rows added in wave 10 were not judged (–). No status claims equality with MATLAB, which has not been run.
 
-Summary: 159 ported, 54 partly ported, 0 in progress, 27 planned, 14 waiting for a real need, 21 excluded, 24 page view, 38 page view in part, 43 no page view yet (of 380).
+Summary: 160 ported, 54 partly ported, 0 in progress, 27 planned, 13 waiting for a real need, 21 excluded, 24 page view, 38 page view in part, 43 no page view yet (of 380).
 
 The 380 rows name 405 of the 410 public functions and classes; the other 5 are old names kept for compatibility, noted at the row of the current name.
 
@@ -337,7 +337,7 @@ The 380 rows name 405 of the 410 public functions and classes; the other 5 are o
 
 | Capability | Status | Value | Browser | Note |
 |---|---|---|---|---|
-| `MLPCA` | waiting for a real need | low | moderate | needs a known standard deviation for every value; no random numbers |
+| `MLPCA` | ported | low | moderate | `pw.mlpca()`: `fit(X, standardDeviations)`, transform, inverseTransform, reconstruct, diagnostics; no random numbers. No pipeline step, as in PATworks: a pipeline has no place for the standard deviations. The solves run one after the other (no `NJobs`) |
 | `MultiwayPCA` | ported | medium | easy | `pw.multiwayPCA()`: PATworks' unfolding, centred full-SVD PCA, transform, inverseTransform, diagnostics; arrays in C order |
 | `NPLS` | ported | low | moderate | `pw.npls()`: every option of PATworks, one or several responses, three modes or more; `fit(array, Y)` and `crossValidate(array, Y, ...)` on arrays `{ data, shape, labels }`, and with `featureShape` a model of every pipeline route for one response. A gap must be filled first, as in PATworks |
 | `PARAFAC` | ported | low | moderate | `pw.parafac()`: every option of PATworks (it has no constraints), NaN by `missingX: "em"`; core consistency is added. Arrays `{ data, shape, labels }` in C order, three modes or more |

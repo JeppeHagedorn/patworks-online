@@ -6,5 +6,8 @@
  "tucker3": ["Tucker"],
  "n-pls": ["NPLS"],
  "multiway pls": ["NPLS"],
- "three-way calibration": ["NPLS"]
+ "three-way calibration": ["NPLS"],
+ "weighted pca": ["MLPCA"],
+ "known noise": ["MLPCA"],
+ "measurement errors": ["MLPCA"]
 }
