@@ -5769,6 +5769,22 @@ const lab = pw.datasets.withReferences(spectra, files["lab.csv"], { response: ["
   model that takes one response, fails alone. `plsPathSearch` needs all
   references, as in PATworks. Candidates alike but for the number of components
   share one fit per fold, with the algorithm asked for.
+- **Nested validation and permutations.** `nestedValidate` runs such a search
+  again in every training set and scores the predictions of all responses, by
+  the mean over them or by a function of lists of rows. `permutationTest`
+  shuffles whole rows of references, so that what belongs to one sample stays
+  together, and refits every fold:
+
+  ```js
+  const search = (train, inner) => pw.gridSearch(({ k }) => pw.pipeline(pw.snv(), pw.pls({ components: k })), { k: [1, 2, 3, 4, 5, 6] }, train, { ...inner, scoring: "r2" });
+  const nested = await pw.nestedValidate(search, complete, { folds: 5 });
+  (await pw.evaluate(complete, nested.predictions)).perResponse;   // the honest error of each
+  const chance = await pw.permutationTest(pw.pipeline(pw.snv(), pw.pls({ components: 4 })), complete, { cv: { folds: 5, scoring: "r2" } });
+  chance.pValue;                                              // of all together; complete.response("Fat") tests one
+  ```
+
+  Both need every reference, as in PATworks. A search whose model predicts
+  other responses than the data have is refused.
 - **What takes it so far.** Everything that uses no reference values gives what
   it gives with one response: preprocessing and `fitSteps`, PCA, classifiers,
   `sbc`, mixtures with `pureSpectra`, splits, transfer, `mcr`, and a model fitted

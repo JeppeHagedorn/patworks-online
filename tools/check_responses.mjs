@@ -292,7 +292,6 @@ const P = (...steps) => pw.pipeline(...steps);
 const pls = P(pw.snv(), pw.pls({ components: 2 }));
 const folds = { foldIds: Array.from({ length: 24 }, (_, i) => (i % 4) + 1) };
 const splits = [0, 1].map((k) => ({ trainIndices: [...Array(24).keys()].filter((i) => i % 3 !== k), testIndices: [...Array(24).keys()].filter((i) => i % 3 === k) }));
-const search = (train, inner = folds) => pw.gridSearch(({ k }) => P(pw.pls({ components: k })), { k: [1, 2] }, train, inner);
 
 /** The study with three responses, or with the first of them: { cal, test, model }, model a PLS of the first response. */
 const givenTo = async (study) => ({ cal: study.role("calibration"), test: study.role("test"), model: await pls.fit(several.response("Moisture").role("calibration")) });
@@ -416,10 +415,7 @@ const REFUSES = {
   // ---- routes
   "crossValidate (refitted here)": ({ cal }) => pw.crossValidate(P(pw.lssvm()), cal, folds),
   "crossValidate (pure spectra, whose score needs them)": ({ cal }) => pw.crossValidate(P(pw.cls({ pureSpectra: pure, component: 0, algorithm: "ls" })), cal, folds),
-  nestedValidate: ({ cal }) => pw.nestedValidate(search, new pw.Dataset({ ...cal, groups: null }), folds),
-  permutationTest: ({ cal }) => pw.permutationTest(pls, cal, { numPermutations: 3 }),
   "permutationTest (refitted here)": ({ cal }) => pw.permutationTest(P(pw.lssvm()), cal, { numPermutations: 3 }),
-  "permutationTest (a function)": ({ cal }) => pw.permutationTest(() => 1, cal, { numPermutations: 3, direction: "maximize" }),
   bootstrapPLS: ({ cal }) => pw.bootstrapPLS(pls, cal, { numBootstraps: 50 }),
   screenPLS: ({ cal }) => pw.screenPLS({ scatter: [pw.snv(), null] }, [1, 2], cal, folds),
   intervalPLSSearch: ({ cal }) => pw.intervalPLSSearch(cal, { width: 10, components: [1, 2], ...folds }),
@@ -504,7 +500,7 @@ const SEVERAL = {
 };
 
 /** What learns all the responses at once: a model of several is another than those of each (see "A pls() of several responses", "Cross-validation" and "Searches"). */
-const TOGETHER = ["pls", "pipeline", "crossValidate", "imputedCrossValidate", "gridSearch", "randomSearch", "plsPathSearch"];
+const TOGETHER = ["pls", "pipeline", "crossValidate", "imputedCrossValidate", "gridSearch", "randomSearch", "plsPathSearch", "nestedValidate", "permutationTest"];
 
 /** Not given a dataset with references: factories of steps and models that need no fit to be known, designs, names, numbers and results of other functions. */
 const NO_DATA = `
@@ -644,7 +640,7 @@ check(`${Object.keys(SPECTRA).length} calls that use no references give what the
 }
 
 /** The refusals the contract words, with the function that takes one response in front: every model and step, and these routes. The others are those of the dataset's own y. */
-const WORDED = ["crossValidate", "bootstrapPLS", "screenPLS", "intervalPLSSearch", "multiIntervalPLSSearch", "splitConformal", "predictionEnsemble"];
+const WORDED = ["crossValidate", "permutationTest", "bootstrapPLS", "screenPLS", "intervalPLSSearch", "multiIntervalPLSSearch", "splitConformal", "predictionEnsemble"];
 const learners = [...Object.entries(contract.STEPS), ...Object.entries(contract.MODELS)].map(([op]) => (op === "pls1" ? "pls" : op.toLowerCase()));
 const wrong = [];
 for (const [name, run] of Object.entries(REFUSES)) {
@@ -1298,6 +1294,90 @@ console.log("\nSearches with several responses, and with rows without a referenc
   check("responses in different units are warned of, where the RMSE is taken without being asked for", same(warned, [true, false, false]), JSON.stringify(warned));
 }
 
+// ------------------------------------------------------------ nested validation
+
+console.log("\nA nested validation of several responses\n");
+{
+  const tuned = (options = {}) => (train, inner) => pw.gridSearch(({ k }) => P(pw.standardScale(), pw.pls({ components: k })), { k: [1, 2, 3, 4, 5] }, train, { ...inner, ...options });
+  // NumPy: the counts chosen inside each outer fold, and the outer predictions by them
+  for (const [scoring, expected] of Object.entries(numbers.nested)) {
+    const nested = await pw.nestedValidate((train) => tuned({ foldIds: train.ids.map((_, i) => i % 3), scoring })(train, {}), cal3, { folds: 4 });
+    const sizes = [0, 1, 2].map((j) => Math.max(...expected.predictions.filter((_, k) => k % 3 === j).map(Math.abs)));
+    check(`by ${scoring}: the choices of the inner folds, the outer predictions and their scores: NumPy (${numbers.tolerance})`, same(nested.outerFolds.map((fold) => fold.bestParameters.k), expected.chosen) && new Set(expected.chosen).size > 1 && expected.predictions.every((v, k) => Math.abs(nested.predictions.values[k] - v) <= numbers.tolerance * sizes[k % 3]) && near([nested.score, nested.meanScore, ...nested.foldScores], [expected.pooledScore, expected.meanScore, ...expected.foldScores], 1e-11) && nested.scoring === scoring, JSON.stringify([nested.outerFolds.map((fold) => fold.bestParameters.k), nested.score, nested.foldScores]));
+  }
+  const nested = await pw.nestedValidate(tuned({ scoring: "r2" }), cal3, { folds: 4 });
+  const each = await pw.evaluate(cal3, nested.predictions);
+  check('the score is the mean of what evaluate() says of each response, and "auto" the metric of the search', near([nested.score], [meanOf(each.perResponse.map((r) => r.r2))], 1e-11) && nested.scoring === "r2" && same(nested.predictions.responseNames, cal3.responseNames) && same(nested.predictions.ids, cal3.ids));
+  const alone = await pw.nestedValidate((train, inner) => pw.gridSearch(() => P(pw.snv(), pw.pls({ components: 3 })), [{}], train, inner), cal3, { folds: 4, weights: cal3.ids.map((_, i) => 1 + (i % 3)) });
+  const plain = await pw.crossValidate(P(pw.snv(), pw.pls({ components: 3 })), cal3, { folds: 4, weights: cal3.ids.map((_, i) => 1 + (i % 3)) });
+  check("a search with nothing to choose is that cross-validation", near(alone.predictions.values, list(plain.predictions.values)) && near([alone.score, alone.meanScore, ...alone.foldScores], [plain.score, plain.meanScore, ...plain.foldScores]));
+  const seen = [];
+  const worst = (truth, predicted) => seen.push([truth.length, truth[0].length, predicted.length, predicted[0].length]) && Math.max(...truth.map((row, i) => Math.max(...row.map((v, j) => Math.abs(v - predicted[i][j])))));
+  const byFunction = await pw.nestedValidate(tuned(), cal3, { folds: 4, scoring: worst, aggregation: "mean-fold" });
+  const errors = cal3.Y.map((v, k) => Math.abs(v - byFunction.predictions.values[k]));
+  check("a scoring function gets lists of rows, of each outer fold and then of all", same(seen, [7, 7, 6, 6, 26].map((n_) => [n_, 3, n_, 3])) && same(byFunction.foldScores, [0, 1, 2, 3].map((f) => Math.max(...errors.filter((_, k) => Math.floor(k / 3) % 4 === f)))) && near([byFunction.score, byFunction.pooledScore], [meanOf(byFunction.foldScores), Math.max(...errors)]), JSON.stringify([seen, byFunction.foldScores]));
+
+  // One response three times
+  const thrice = new pw.Dataset({ ...cal3, Y: cal3.Y.map((_, k) => cal3.Y[k - (k % 3)]), responseNames: ["a", "b", "c"], responseUnits: ["%", "%", "%"] });
+  const [of1, of3] = [await pw.nestedValidate(tuned(), cal3.response("Glucose"), { folds: 4 }), await pw.nestedValidate(tuned(), thrice, { folds: 4 })];
+  check("one response three times has the nested validation of one", near([of3.score, of3.meanScore, ...of3.foldScores], [of1.score, of1.meanScore, ...of1.foldScores], 1e-10) && same(of3.outerFolds.map((fold) => fold.bestIndex), of1.outerFolds.map((fold) => fold.bestIndex)) && same(of3.warnings, of1.warnings));
+
+  // What the model of a search predicts
+  const turned = await pw.nestedValidate((train, inner) => tuned({ scoring: "r2" })(train.response(["Cells", "Glucose", "Lactate"]), inner), cal3, { folds: 4 });
+  check("a search whose model has the responses in another order is read by their names", near(turned.predictions.values, list(nested.predictions.values), 1e-9) && near([turned.score], [nested.score], 1e-9));
+  await refused("one of two responses is refused", () => pw.nestedValidate((train, inner) => tuned()(train.response(["Glucose", "Cells"]), inner), cal3, { folds: 4 }), "SHAPE_MISMATCH", "Outer predictions must match the held-out response shape: the data have 3 responses, and the model of the search predicts 2. (patworks:modelSelection:PredictionSize)", "patworks:modelSelection:PredictionSize");
+  await refused("... and one of one", () => pw.nestedValidate((train, inner) => tuned()(train.response("Glucose"), inner), cal3, { folds: 4 }), "SEVERAL_RESPONSES", 'data has 3 responses ("Glucose", "Lactate", "Cells"), and predictions has one: choose it with data.response("Glucose").');
+  await refused("... and several of data with one", () => pw.nestedValidate(async (train, inner) => tuned()(cal3.take(cal3.ids.flatMap((id, i) => (train.ids.includes(id) ? [i] : []))), inner), cal3.response("Glucose"), { folds: 4 }), "SEVERAL_RESPONSES", 'predictions has 3 responses ("Glucose", "Lactate", "Cells"), and data has one: choose it with predictions.response("Glucose").');
+  const gappy = new pw.Dataset({ ...cal3, Y: cal3.Y.map((v, k) => (k === 10 ? NaN : v)) });
+  await refused("every row needs its references, as the outer score is of all", () => pw.nestedValidate(() => { throw new Error("not reached"); }, gappy, { folds: 4 }), "NON_FINITE", undefined, "MATLAB:validators:mustBeFinite");
+
+  const units = 'The score is the mean RMSE over responses in different units, so the one with the largest numbers decides it. With { scoring: "r2" } each counts alike; pw.evaluate(data, nested.predictions) has each by itself.';
+  const says = async (options, inner) => (await pw.nestedValidate(tuned(inner), cal3, { folds: 4, ...options })).warnings.includes(units);
+  check("a mean RMSE over different units is warned of, where it was not asked for", same([await says({}), await says({ scoring: "rmse" }), await says({}, { scoring: "r2" })], [true, false, false]));
+}
+
+// ------------------------------------------------------------ permutations
+
+console.log("\nA permutation test of several responses\n");
+{
+  const { orders, components, rmse, r2 } = numbers.permutations;
+  const template = P(pw.standardScale(), pw.pls({ components }));
+  for (const [scoring, expected] of Object.entries({ rmse, r2 })) {
+    const result = await pw.permutationTest(template, cal3, { permutations: orders, cv: { folds: 5, scoring } });
+    check(`by ${scoring}: the statistic of the data and of four orders of their rows: NumPy (${numbers.tolerance})`, near([result.observedStatistic, ...result.nullStatistics], expected, 1e-11) && result.pValue === 1 / 5 && result.scoring === scoring, JSON.stringify([result.observedStatistic, list(result.nullStatistics)]));
+  }
+  // PermutationExpansionTest.m, multiresponseRowsMoveTogether
+  const four = matrixData([[1], [2], [3], [4]], [[1, 2], [2, 4], [3, 6], [4, 8]]);
+  let [broken, calls] = [0, 0];
+  const paired = (d) => {
+    calls++;
+    if (![0, 1, 2, 3].every((i) => d.Y[2 * i + 1] === 2 * d.Y[2 * i])) broken++;
+    return d.X.reduce((sum, v, i) => sum + v * d.Y[2 * i], 0);
+  };
+  const moved = await pw.permutationTest(paired, four, { numPermutations: 7, seed: 11, returnPermutations: true, direction: "maximize" });
+  check("the responses of a row move together (multiresponseRowsMoveTogether)", broken === 0 && calls === 8 && moved.numEvaluations === 8 && moved.permutations.length === 7 && moved.permutations.every((rows) => rows.length === 4) && same(list(moved.nullStatistics), moved.permutations.map((rows) => rows.reduce((sum, row, i) => sum + (i + 1) * (row + 1), 0))));
+
+  const cv = { folds: 5 };
+  const result = await pw.permutationTest(template, cal3, { cv, numPermutations: 5, seed: 3, returnPermutations: true });
+  const direct = async (rows) => (await pw.crossValidate(template, new pw.Dataset({ ...cal3, Y: Float64Array.from(rows.flatMap((row) => list(cal3.Y.slice(3 * row, 3 * row + 3)))) }), cv)).rmse;
+  check("each statistic is the RMSECV of crossValidate(), to the last bit", same([result.observedStatistic, ...result.nullStatistics], await Promise.all([rowsOf(cal3), ...result.permutations].map(direct))));
+  const one = await pw.permutationTest(template, cal3.response("Glucose"), { cv, numPermutations: 5, seed: 3, returnPermutations: true });
+  const thrice = await pw.permutationTest(template, new pw.Dataset({ ...cal3, Y: cal3.Y.map((_, k) => cal3.Y[k - (k % 3)]), responseNames: ["a", "b", "c"], responseUnits: ["", "", ""] }), { cv, numPermutations: 5, seed: 3 });
+  check("a seed draws the orders it draws for one response, and one response three times has its statistics", same(one.permutations, result.permutations) && near(thrice.nullStatistics, list(one.nullStatistics), 1e-10) && near([thrice.observedStatistic, thrice.pValue], [one.observedStatistic, one.pValue], 1e-10) && same(thrice.warnings, one.warnings));
+  const search = await pw.permutationTest(async (d) => {
+    const { bestScore: score, scoring } = await pw.gridSearch(({ k }) => P(pw.pls({ components: k })), { k: [1, 2] }, d, { folds: 4, scoring: "r2", refit: false });
+    return { score, scoring };
+  }, cal3, { numPermutations: 4 });
+  check("a function may choose again in every shuffle", search.direction === "maximize" && search.pValue === 1 / 5 && search.nullStatistics.length === 4);
+  const whole = await pw.permutationTest((d) => pw.nestedValidate((train, inner) => pw.gridSearch(({ k }) => P(pw.pls({ components: k })), { k: [1, 2] }, train, inner), d, { folds: 3 }), cal3, { numPermutations: 1 });
+  check("... and give back a nested validation as it is", whole.scoring === "rmse" && whole.nullStatistics.length === 1);
+
+  await refused("every reference is needed", () => pw.permutationTest(P(pw.pls({ components: 2, missingY: "omit" })), new pw.Dataset({ ...cal3, Y: cal3.Y.map((v, k) => (k === 10 ? NaN : v)) }), { numPermutations: 2 }), "NON_FINITE", undefined, "patworks:modelSelection:ResponseSize");
+  await refused("a model that takes one response says so", () => pw.permutationTest(P(pw.pcr({ components: 2 })), cal3, { numPermutations: 2 }), "SEVERAL_RESPONSES", 'pcr() works with one response so far, and this dataset has 3 ("Glucose", "Lactate", "Cells"): give it data.response("Glucose"). PATworks takes several.');
+  const units = 'The statistic is the mean RMSE over responses in different units, so the one with the largest numbers decides the p-value. With cv: { scoring: "r2" } each counts alike; data.response("Glucose") tests one alone.';
+  check("a mean RMSE over different units is warned of, where it was not asked for", result.warnings.includes(units) && !(await pw.permutationTest(template, cal3, { cv: { ...cv, scoring: "rmse" }, numPermutations: 1 })).warnings.includes(units), JSON.stringify(result.warnings));
+}
+
 // ------------------------------------------------------------ the contract
 
 console.log("\nWhat the contract says of three responses\n");
@@ -1346,7 +1426,7 @@ console.log("\nWhat the contract says of three responses\n");
   const steps = (...ops) => ({ steps: ops.map((op) => ({ op })) });
   check("what takes one response in PATworks too is named before what does so here", said(steps("OSC", "CARSSelector", "pls1"), "crossValidate").message.startsWith("carsSelector() takes one response"));
   check("... also in a member of an ensemble", said({ members: [steps("pls1"), steps("HuberPLS")] }, "crossValidate").message.startsWith("huberPls() takes one response"));
-  check("... else the route, then the first step", said(steps("OSC", "pls1"), "permutationTest").message.startsWith("permutationTest() works with one response so far") && ["fit", "crossValidate", "crossValidate(splits)"].every((route) => said(steps("OSC", "pls1"), route).message.startsWith("osc() works with one")));
+  check("... else the route, then the first step", said(steps("OSC", "pls1"), "screenPLS").message.startsWith("screenPLS() works with one response so far") && ["fit", "crossValidate", "crossValidate(splits)"].every((route) => said(steps("OSC", "pls1"), route).message.startsWith("osc() works with one")));
   check("a refusal of the route on other grounds comes before", said(steps("VIPSelector", "pls1"), "crossValidate").reason === "fitted-model");
   check("a classifier, and one response, are not refused", said(steps("plsda"), "crossValidate") === null && said(steps("OSC", "pls1"), "crossValidate", ["Moisture"]) === null && said(steps("OSC", "pls1"), "crossValidate", null) === null);
   const plan = (names, more) => contract.planOf({ steps: [{ op: "pls1", ...more }] }, "crossValidate", { responses: names, missingResponses: 1 });

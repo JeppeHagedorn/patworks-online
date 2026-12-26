@@ -272,6 +272,15 @@ export function functions({ ClassifierPipeline, Dataset, FittedPipeline, MODELS,
 
   const mean = (values) => values.reduce((sum, v) => sum + v, 0) / values.length;
 
+  /** How `q` responses are scored together: pick(matrix, rows) gives a list of rows, and value(truth, predicted, weights) every metric of two such lists, the mean over the responses. */
+  const byRows = (q) => ({
+    pick: (matrix, at) => Array.from(at, (i) => matrix.slice(i * q, (i + 1) * q)),
+    value: (truth, predicted, weights) => {
+      const scores = Array.from({ length: q }, (_, j) => scoreResponse(...[truth, predicted].map((list) => Float64Array.from(list, (row) => row[j])), weights));
+      return Object.fromEntries(Object.keys(scores[0]).map((key) => [key, mean(scores.map((score) => score[key]))]));
+    },
+  });
+
   /**
    * How the held-out predictions of `dataset` are scored (runCVFolds and
    * finalizeCVScore in PATworks), for several responses and for rows that lack
@@ -288,14 +297,10 @@ export function functions({ ClassifierPipeline, Dataset, FittedPipeline, MODELS,
     const { ids, responseNames } = dataset;
     const q = responseNames.length;
     const known = new Set(modelRows(template.steps, dataset));
-    const value = (truth, predicted, weights) => {
-      const scores = responseNames.map((_, j) => scoreResponse(...[truth, predicted].map((list) => Float64Array.from(list, (row) => row[j])), weights));
-      return Object.fromEntries(Object.keys(scores[0]).map((key) => [key, mean(scores.map((score) => score[key]))]));
-    };
     return {
       scored: (at) => at.filter((i) => known.has(i)),
       unscored: unscored(dataset),
-      scorer: { ...(q > 1 ? { pick: (matrix, at) => Array.from(at, (i) => matrix.slice(i * q, (i + 1) * q)), value } : {}), omits: known.size < ids.length },
+      scorer: { ...(q > 1 ? byRows(q) : {}), omits: known.size < ids.length },
     };
   }
 
@@ -306,10 +311,10 @@ export function functions({ ClassifierPipeline, Dataset, FittedPipeline, MODELS,
   };
   const weightedRMSE = (...given) => scoreResponse(...given).rmse;
 
-  /** The warning that the RMSE of these responses adds up different units; `curve`: it chooses the number of components too. */
-  const mixedUnits = ({ responseUnits }, { scoring }, curve) =>
+  /** The warning that a mean RMSE which nobody asked for adds up different units: `what` it is, what it `decides`, what has the responses apart, and how to `ask` for another. */
+  const mixedUnits = ({ responseUnits }, { scoring }, what, decides, apart, ask = '{ scoring: "r2" }') =>
     scoring === undefined && new Set(responseUnits.filter(Boolean)).size > 1
-      ? [`rmse is the mean over responses in different units, so the one with the largest numbers decides it${curve ? " and bestComponents" : ""}. With { scoring: "r2" } each counts alike; rmsePerResponse${curve ? " and bestComponentsPerResponse have" : " has"} each by itself.`]
+      ? [`${what} over responses in different units, so the one with the largest numbers decides ${decides}. With ${ask} each counts alike; ${apart}.`]
       : [];
 
   /**
@@ -365,7 +370,7 @@ export function functions({ ClassifierPipeline, Dataset, FittedPipeline, MODELS,
         const result = {
           ...design.split,
           ...(design.split.method === "groups" ? { foldNames: design.names } : {}),
-          warnings: [...design.warnings, ...groupSpellingWarnings(dataset, design.names), ...mixedUnits(dataset, o, !imputes), ...em.warnings],
+          warnings: [...design.warnings, ...groupSpellingWarnings(dataset, design.names), ...mixedUnits(dataset, o, "rmse is the mean", ...(imputes ? ["it", "rmsePerResponse has each by itself"] : ["it and bestComponents", "rmsePerResponse and bestComponentsPerResponse have each by itself"])), ...em.warnings],
           numFolds: design.numFolds,
           foldIds: Array.from(design.foldIds),
           predictions: heldOut(ids.slice(), path[path.length - 1].slice(), dataset),
@@ -465,12 +470,6 @@ export function functions({ ClassifierPipeline, Dataset, FittedPipeline, MODELS,
   /** The ids of the rows without every reference, which are predicted and not scored, as a field; none when every row has them. */
   const unscored = (dataset) => (lacking(dataset).length ? { unscoredIds: lacking(dataset) } : {});
 
-  /** The warning that a search which nobody told how to score ranks by a mean over different units. */
-  const mixedSearch = ({ responseUnits, responseNames }, { scoring }) =>
-    scoring === undefined && new Set(responseUnits.filter(Boolean)).size > 1
-      ? [`The score is the mean RMSE over responses in different units, so the one with the largest numbers decides which candidate is best. With { scoring: "r2" } each counts alike; data.response(${JSON.stringify(responseNames[0])}) searches for one alone.`]
-      : [];
-
   /**
    * crossValidate with `splits` (a makeSplits result or a list of { trainIndices,
    * testIndices }): a partition (every row tested once, trained on all others)
@@ -558,9 +557,9 @@ export function functions({ ClassifierPipeline, Dataset, FittedPipeline, MODELS,
       pooledSampleIndices: pooledRows,
       ...apart?.unscored,
       ...em.fields(),
-      warnings: [...leakWarnings(dataset, design, template), ...mixedUnits(dataset, o), ...em.warnings],
+      warnings: [...leakWarnings(dataset, design, template), ...mixedUnits(dataset, o, "rmse is the mean", "it", "rmsePerResponse has each by itself"), ...em.warnings],
     };
   }
 
-  return { crossValidate, crossValidateSplits, evaluate: evaluateSeveral, fit, isFitted: (model) => model instanceof FittedSeveralPipeline, mixedSearch, predictionsOf, searchScores, sharedFits, unscored };
+  return { byRows, crossValidate, crossValidateSplits, evaluate: evaluateSeveral, fit, isFitted: (model) => model instanceof FittedSeveralPipeline, mixedUnits, predictionsOf, searchScores, sharedFits, unscored };
 }

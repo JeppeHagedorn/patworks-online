@@ -792,7 +792,7 @@ export const ROUTES = {
   plsPathSearch: { refits: true, missing: "step", through: "gridSearch", model: "pls1" },
   permutationTest: {
     refits: true,
-    responses: SO_FAR,
+    responses: "several",
     missing: "step",
     kinds: REGRESSORS,
     notTaken: {

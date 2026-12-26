@@ -39,6 +39,13 @@ constant in the first (its R² is 0 there, 1 for exact predictions, by the rule
 of regressionMetric.m): of each fold, averaged over the responses and then over
 the folds that have a number, and of all held-out rows, plain and weighted; and the mean absolute error of all responses together, which
 a scoring function gives.
+
+And two procedures around it, on the complete references. A nested validation:
+in each of four outer folds, 1 to 5 components are compared in three folds of
+the training rows, by the RMSE or the R² of all their held-out predictions, the
+mean over the responses, and the best predicts the outer rows. And a permutation
+test: that RMSE and R² in five folds for whole rows of references in four given
+orders.
 """
 import json
 import pathlib
@@ -212,6 +219,36 @@ def cross_validation(X, Y, missing):
     }
 
 
+def nested(X, Y, name):
+    """The counts that the inner folds choose, the predictions of the outer rows by them, and the scores of these."""
+    outer = np.arange(len(X)) % 4
+    rule = mean_of_responses(name)
+    P = np.empty_like(Y)
+    chosen = []
+    for k in range(4):
+        train, test = outer != k, outer == k
+        n = train.sum()
+        curve = [rule(Y[train], Z, np.ones(n)) for Z in held_out(X[train], Y[train], np.arange(n) % 3, 5)]
+        chosen.append(int(np.argmax(curve) if name == "r2" else np.argmin(curve)) + 1)
+        scale = scaler(X[train])
+        P[test] = PLS2(scale(X[train]), Y[train], False).path(scale(X[test]))[chosen[-1] - 1]
+    return {"chosen": chosen, "predictions": P.ravel().tolist(), **scores(rule, Y, P, outer, np.ones(len(X)))}
+
+
+def permutations(X, Y):
+    """The scores of a cross-validation with whole rows of references in other orders; the first is the given one."""
+    rng = np.random.default_rng(7)
+    orders = [rng.permutation(len(X)) for _ in range(4)]
+    folds = np.arange(len(X)) % 5
+    shuffled = [Y, *(Y[order] for order in orders)]
+    path = [held_out(X, Z, folds, 3)[-1] for Z in shuffled]
+    return {
+        "components": 3,
+        "orders": [order.tolist() for order in orders],
+        **{name: [mean_of_responses(name)(Z, P, np.ones(len(X))) for Z, P in zip(shuffled, path)] for name in ("rmse", "r2")},
+    }
+
+
 def main():
     rng = np.random.default_rng(20261226)
     X, Y = draw(rng, 26, 34)
@@ -265,6 +302,8 @@ def main():
         "missingReferences": missing,
         "omitted": [P.ravel().tolist() for P in path],
         "crossValidation": cross_validation(X, Y, missing),
+        "nested": {name: nested(X, Y, name) for name in ("rmse", "r2")},
+        "permutations": permutations(X, Y),
     }
     OUT.write_text(json.dumps(out, separators=(",", ":")) + "\n", encoding="utf-8")
     print(f"wrote {OUT.name}: {len(cases)} models of {len(NAMES)} responses, {len(gaps)} gaps; a scaler of the complete rows alone would give predictions other by {other:.1e}")

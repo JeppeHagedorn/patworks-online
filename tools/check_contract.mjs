@@ -645,12 +645,17 @@ for (const [name, run] of Object.entries(DOUBLE)) put("two reasons", name, "answ
 const otherwise = [];
 const together = [];
 /** The routes that take a model which learns several: how the folds of a cross-validation go, and its predictions in what the route gives. */
-const LEARN_SEVERAL = { fit: [null, ([predicted]) => predicted], cv: [foldIds, ({ predicted }) => predicted], splits: [Array.from(kfold.foldIds), ([predicted]) => predicted], grid: [foldIds, ([, predicted]) => predicted] };
+const LEARN_SEVERAL = { fit: [null, ([predicted]) => predicted], cv: [foldIds, ({ predicted }) => predicted], splits: [Array.from(kfold.foldIds), ([predicted]) => predicted], grid: [foldIds, ([, predicted]) => predicted], nested: [foldIds, ([, , predicted]) => predicted] };
 /** One cell on the dataset of two responses. What runs there and learns none gives what it gives with one; what learns them predicts both, a cross-validation as the refit of every fold by hand. */
 const withSeveral = async (section, row, column, route, make) => {
   const c = put(section, row, column, await cell(() => ROUTES[route](make, several)));
   if (!c.ok) return;
-  if (route in LEARN_SEVERAL && contract.planOf(make(), "fit", { responses: several.responseNames }).several) {
+  const learns = contract.planOf(make(), "fit", { responses: several.responseNames }).several;
+  if (learns && route === "perm") {
+    together.push(`${row}, ${column}`);
+    const { rmse } = await pw.crossValidate(make(), several, { foldIds });
+    if (!Object.is(c.value[0], rmse) || c.value[1].length !== 2 || !c.value[1].every(Number.isFinite)) otherwise.push(`${row}, ${column}: the statistic ${c.value[0]} is not the RMSECV, ${rmse}`);
+  } else if (learns && route in LEARN_SEVERAL) {
     together.push(`${row}, ${column}`);
     const [folds, predictedOf] = LEARN_SEVERAL[route];
     const predicted = predictedOf(c.value);
@@ -852,7 +857,7 @@ for (const [route, { limit }] of Object.entries(REFITS)) {
   const { runs, refused: not, worst, wrong: off } = refits[route];
   check(`${route} gives the numbers of the refit by hand with ${runs} steps, to ${worst.toExponential(1)} (limit ${limit}); refused: ${not.join(", ")}`, runs > 0 && !off.length, `${off.length}: ${off.slice(0, 20).join("\n         ")}`);
 }
-check(`on a dataset with several responses, what learns none of them gives what it gives with one, and the ${together.length} cells that learn them predict all, a cross-validation as the refit of every fold by hand, bit for bit`, together.length > 0 && !otherwise.length, `${otherwise.length}: ${otherwise.slice(0, 20).join("\n         ")}`);
+check(`on a dataset with several responses, what learns none of them gives what it gives with one, and the ${together.length} cells that learn them predict all, a cross-validation as the refit of every fold by hand, a permutation test with the RMSECV of those folds, bit for bit`, together.length > 0 && !otherwise.length, `${otherwise.length}: ${otherwise.slice(0, 20).join("\n         ")}`);
 check(`screenPLSDA's out-of-fold labels are those of the pipeline refitted by hand on every fold (${screens.counts} counts)`, screens.counts > 0 && !screens.wrong.length, `${screens.wrong.length}: ${screens.wrong.slice(0, 20).join("\n         ")}`);
 check(`plsdaPathSearch scores every count as the pipeline refitted by hand on every fold (${paths.counts} counts)`, !paths.wrong.length, `${paths.wrong.length}: ${paths.wrong.slice(0, 20).join("\n         ")}`);
 check(`a step in a view of sport() is that step before sport() (${Object.values(unrecorded.sportView).filter((c) => c.ok).length} steps)`, !wrongViews.length, `${wrongViews.length}: ${wrongViews.slice(0, 20).join("\n         ")}`);

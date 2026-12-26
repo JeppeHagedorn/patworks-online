@@ -11,7 +11,7 @@
 // first call of one of them. No DOM.
 
 /** The functions, made with what they take from patworks.js, which is the caller. */
-export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes, adaptationOptions, adaptationWhole, alignedResponses, applySteps, buildPlan, callback, chainPayload, chainPredictions, checkFlat, checkInput, checkSplitGroups, checkStageNames, classMetric, computedFeatures, core, countList, cvScores, Dataset, declared, describeScreeningStep, describeWorkflow, emWarnings, engineCall, engineFailure, engineSteps, FittedClassifier, FittedPipeline, flag, foldIdCodes, foldSplits, formatG, frozenCopy, groupCodes, groupsAcrossFolds, isPipelineTemplate, isPlainObject, isRefitFitted, labelCodes, labelJSON, labelsOf, labelsTogether, leakWarnings, makeSplits, MAX_PERMUTATIONS, METRIC_NAMES, metricDefinition, missingPredictors, MODELS, namedLabels, namingSplitSeed, nanOf, oneOf, oneResponseModel, oneWeightsOption, onlyOptions, outOfFold, PatworksError, pipeline, plainCopy, planOf, pls, plsda, positive, positiveFinite, Predictions, probability, refitFailure, report, requireBoolean, requireClasses, requireEngine, requireFinite, requireWhole, resolvePlan, resolveSplit, resolveSteps, responseMatrix, rowsTogether, rowWeights, sameAxis, scoreResponse, SCREEN_RESERVED, searching, searchInput, searchScoring, selectionEngineError, selectionError, selectorGroupCodes, shown, spectraOf, SPLIT_KEYS, splitCodes, splitDesign, splitRecord, stable, StepChain, uncertaintyError, uncertaintyFailure, unpackResult, viaCopies, viaExtras, wholeNumber, withExtrasModel, workflowError, workflowFolds, workflowOptions, xengine }) {
+export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes, adaptationOptions, adaptationWhole, alignedResponses, applySteps, buildPlan, callback, chainPayload, chainPredictions, checkFlat, checkInput, checkSplitGroups, checkStageNames, classMetric, computedFeatures, core, countList, cvScores, Dataset, declared, describeScreeningStep, describeWorkflow, emWarnings, engineCall, engineFailure, engineSteps, FittedClassifier, FittedPipeline, flag, foldIdCodes, foldSplits, formatG, frozenCopy, groupCodes, groupsAcrossFolds, heldOut, inPlace, isPipelineTemplate, isPlainObject, isRefitFitted, labelCodes, labelJSON, labelsOf, labelsTogether, leakWarnings, makeSplits, MAX_PERMUTATIONS, METRIC_NAMES, metricDefinition, missingPredictors, MODELS, namedLabels, namingSplitSeed, nanOf, oneOf, oneResponseModel, oneWeightsOption, onlyOptions, outOfFold, partOfY, PatworksError, pipeline, plainCopy, planOf, pls, plsda, positive, positiveFinite, Predictions, probability, refitFailure, report, requireBoolean, requireClasses, requireEngine, requireFinite, requireWhole, resolvePlan, resolveSplit, resolveSteps, responseMatrix, rowsTogether, rowWeights, sameAxis, scoreResponse, SCREEN_RESERVED, searching, searchInput, searchScoring, selectionEngineError, selectionError, selectorGroupCodes, severalPart, shown, spectraOf, SPLIT_KEYS, splitCodes, splitDesign, splitRecord, stable, StepChain, uncertaintyError, uncertaintyFailure, unpackResult, viaCopies, viaExtras, wholeNumber, withExtrasModel, workflowError, workflowFolds, workflowOptions, xengine }) {
   /** The ids to give back for `labels` that labelsTogether() may have written otherwise: a list keeps its own. */
   const idsGiven = (given, labels) => (typeof given === "string" ? labels : [...new Set(given)]);
 
@@ -1512,6 +1512,8 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
    * no step before it; a design made from the spectra (Kennard-Stone, duplex)
    * must handle or refuse them. The model an inner search chose is kept, with a
    * warning, when its imputation stopped at the limit in the outer fit.
+   * Several responses are predicted together: a metric is the mean over them,
+   * and a scoring function gets lists of rows. Every row needs its references.
    */
   async function nestedValidate(search, dataset, options = {}) {
     [dataset, options] = stable([dataset, options]); // read again after an await
@@ -1540,7 +1542,18 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
     // InnerSplitsFcn and inner Labels / FoldIDs (model-selection completions section).
     const innerDesign = nestedInnerDesign(o, inner, dataset.rows);
     // Gaps (NaN) reach the search and innerSplits, which accept or refuse them.
-    searchInput(dataset);
+    searchInput(dataset, dataset.hasReference());
+    const { Y, responseNames } = dataset;
+    const q = responseNames.length;
+    const apart = q > 1 ? await severalPart.get() : null;
+    const { pick, value: valuesOf } = apart?.byRows(q) ?? { pick: (values, rows) => Float64Array.from(rows, (i) => values[i]), value: scoreResponse };
+    /** The values of what a search's model predicts, the responses in the order of the dataset. */
+    const predictedBy = (predictions) => {
+      if (q === 1 && !predictions.responseNames) return predictions.values;
+      const [, { values, cols }] = alignedResponses(Object.fromEntries(Object.entries({ data: dataset, predictions }).map(([what, given]) => [what, responseMatrix(given, what)])));
+      if (cols !== q) throw workflowError("patworks:modelSelection:PredictionSize", `Outer predictions must match the held-out response shape: the data have ${q} responses, and the model of the search predicts ${cols}.`);
+      return values;
+    };
     // nestedValidate checks its weights as the metrics do (metrics.internal.weights).
     const weights = rowWeights(o.weights, dataset.rows, "patworks:metrics:InvalidWeights");
     const plan = workflowFolds(dataset, o);
@@ -1555,7 +1568,7 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
     // A metric's value for one set of rows (allowNaN: an undefined fold
     // score is accepted when pooled, as PATworks' scoreOuter does).
     const scoreRows = async (scoring, truth, predicted, w, allowNaN) => {
-      const value = typeof scoring === "function" ? await (w ? scoring(truth, predicted, w) : scoring(truth, predicted)) : scoreResponse(truth, predicted, w)[scoring];
+      const value = typeof scoring === "function" ? await (w ? scoring(truth, predicted, w) : scoring(truth, predicted)) : valuesOf(truth, predicted, w)[scoring];
       if (typeof value !== "number" || !(Number.isFinite(value) || (allowNaN && Number.isNaN(value)))) {
         throw workflowError("patworks:modelSelection:InvalidScore", "Outer scoring must return one finite real numeric scalar.");
       }
@@ -1563,7 +1576,7 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
     };
     const folds = [];
     const warnings = plan.warnings.slice();
-    const oof = new Float64Array(dataset.rows);
+    const oof = new Float64Array(dataset.rows * q);
     const order = [];
     let scoring = null;
     for (let k = 0; k < plan.numFolds; k++) {
@@ -1593,7 +1606,7 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
       checkDrawn(dataset, result.bestEstimator, plan.foldIds);
       checkDrawn(train, result.bestEstimator, innerPlan.foldIds);
       if (k === 0) for (const text of innerPlan.warnings) warnings.push(`Inner folds: ${text}`);
-      const predicted = (await result.bestEstimator.predict(test)).values;
+      const predicted = predictedBy(await result.bestEstimator.predict(test));
       warnings.push(...emWarnings(result.bestEstimator, `outer fold ${k + 1} of ${plan.numFolds}`));
       // "auto": the metric the search optimised, when it names one.
       let foldScoring = requested;
@@ -1610,9 +1623,8 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
       }
       scoring ??= foldScoring;
       const w = weights && Float64Array.from(testRows, (i) => weights[i]);
-      const truth = Float64Array.from(testRows, (i) => dataset.y[i]);
-      const score = aggregation === "pooled" && w && !w.some((v) => v > 0) ? NaN : await scoreRows(foldScoring, truth, predicted, w, aggregation === "pooled");
-      testRows.forEach((i, j) => (oof[i] = predicted[j]));
+      const score = aggregation === "pooled" && w && !w.some((v) => v > 0) ? NaN : await scoreRows(foldScoring, pick(Y, testRows), q > 1 ? pick(predicted, [...testRows.keys()]) : predicted, w, aggregation === "pooled");
+      testRows.forEach((i, j) => oof.set(predicted.slice(j * q, (j + 1) * q), i * q));
       for (const i of testRows) order.push(i);
       folds.push({
         fold: k,
@@ -1630,11 +1642,12 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
     }
     const pooledScore = await scoreRows(
       scoring,
-      Float64Array.from(order, (i) => dataset.y[i]),
-      Float64Array.from(order, (i) => oof[i]),
+      pick(Y, order),
+      pick(oof, order),
       weights && Float64Array.from(order, (i) => weights[i]),
       false,
     );
+    if (scoring === "rmse") warnings.push(...(apart?.mixedUnits(dataset, o, "The score is the mean RMSE", "it", "pw.evaluate(data, nested.predictions) has each by itself") ?? []));
     const foldScores = folds.map((f) => f.score);
     const meanScore = foldScores.reduce((t, v) => t + v, 0) / foldScores.length;
     return {
@@ -1644,7 +1657,7 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
       foldScores,
       scoring: typeof scoring === "function" ? "custom" : scoring,
       aggregation,
-      predictions: new Predictions(dataset.ids.slice(), oof, dataset.responseName, dataset.responseUnit),
+      predictions: heldOut(dataset.ids.slice(), oof, dataset),
       outerFolds: folds,
       ...splitRecord(plan),
       warnings,
@@ -1732,10 +1745,11 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
    * weights }, default: 5 venetian folds, pooled RMSE), or a function
    * (dataset) => number | { score, scoring } that does everything that learns
    * from the data itself (it gets the dataset with its responses shuffled; a
-   * gridSearch or nestedValidate result can be returned as it is: its fitted
-   * pipelines are disposed once its score is read, since only the score is
-   * kept). A scoring function (scoring "custom") names no metric, so
-   * direction must then be given. options:
+   * crossValidate or nestedValidate result can be returned as it is, its fitted
+   * pipelines are disposed once its score is read; of a gridSearch result, with
+   * refit: false, return { score: search.bestScore, scoring: search.scoring }).
+   * A scoring function (scoring "custom") names no metric, so direction must
+   * then be given. Several responses stay together in their rows. options:
    *   numPermutations        default 199 (at most MAX_PERMUTATIONS)
    *   direction              "auto" (from the returned scoring), "minimize"
    *                          or "maximize" (required for a bare number)
@@ -1771,7 +1785,9 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
       const keep = o.returnPermutations ?? false;
       if (typeof keep !== "boolean") throw new PatworksError("INVALID_OPTION", "returnPermutations must be true or false.");
       const onProgress = callback(o.onProgress, "onProgress");
-      if (!dataset.y.every(Number.isFinite)) throw workflowError("patworks:modelSelection:ResponseSize", "Y must contain finite responses or labels in sample rows.");
+      const { Y, responseNames } = dataset;
+      const columns = [...responseNames.keys()];
+      if (!Y.every(Number.isFinite)) throw workflowError("patworks:modelSelection:ResponseSize", "Y must contain finite responses or labels in sample rows.");
       const exchangeId = "patworks:modelSelection:PermutationExchangeability";
       const labelMessage = "Group/block labels must contain one finite nonmissing label per row.";
       const blocks = labelCodes(namedLabels(dataset, o.exchangeabilityBlocks, "exchangeabilityBlocks"), n, "exchangeabilityBlocks", exchangeId, labelMessage);
@@ -1815,15 +1831,15 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
             }
           }
         }
-        // The statistic of the workflow for responses `y`: [value, scoring],
+        // The statistic of the workflow for the references `y` (of several responses row by row): [value, scoring],
         // scoring "" when the workflow names no metric (a number, or a scoring
         // function: "custom").
         let evaluate;
         let warnings = [];
-        const how = typeof workflow === "function" ? null : resolvePlan(isPipelineTemplate(workflow) ? workflow : null, "permutationTest", { got: describeWorkflow(workflow) });
+        const how = typeof workflow === "function" ? null : resolvePlan(isPipelineTemplate(workflow) ? workflow : null, "permutationTest", { got: describeWorkflow(workflow), responses: responseNames });
         if (how?.loop === "refit") {
           // Every fold refitted per shuffle: the engine's loops do not take this model, or its filters, which learn from the shuffled responses.
-          ({ evaluate, warnings } = refitPermutationEvaluator(workflow, dataset, o, requested, how));
+          ({ evaluate, warnings } = await refitPermutationEvaluator(workflow, dataset, o, requested, how));
         } else if (how) {
           const cv = workflowOptions("permutationTest's cv", o.cv, [...SPLIT_KEYS, "scoring", "aggregation", "weights"]);
           // A scoring function names no metric: permutationTest's direction
@@ -1867,7 +1883,7 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
           }
         } else {
           evaluate = async (y) => {
-            const result = await workflow(new Dataset({ ...dataset, y }));
+            const result = await workflow(new Dataset({ ...dataset, ...inPlace(dataset, y) }));
             let value = result;
             let scoring = "";
             if (value && typeof value === "object" && "score" in value) {
@@ -1885,7 +1901,7 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
           };
         }
 
-        const y = Float64Array.from(dataset.y);
+        const y = Float64Array.from(Y);
         const [observed, scoring] = await evaluate(y);
         // Direction: an explicit one must agree with a named metric; "auto"
         // follows the metric the workflow reports.
@@ -1911,7 +1927,7 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
         const permutations = keep ? [] : null;
         for (let d = 0; d < drawCount; d++) {
           const rows = supplied ? supplied[d] : draws.next();
-          nullStatistics[d] = (await evaluate(Float64Array.from(rows, (r) => y[r])))[0];
+          nullStatistics[d] = (await evaluate(partOfY(y, columns.length, rows, columns)))[0];
           if (keep) permutations.push(Array.from(rows));
           await report(onProgress, { stage: "permutations", done: d + 1, total: drawCount });
         }
@@ -1954,20 +1970,26 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
   /**
    * permutationTest's statistic for a template that is refitted on every fold: the
    * cross-validated score with the options in `o.cv`, every fold refitted on
-   * the shuffled responses (leading row-wise steps are shared, see searching).
+   * the shuffled responses (leading row-wise steps are shared, see searching);
+   * several responses are fitted and scored together in responses.js.
    */
-  function refitPermutationEvaluator(workflow, dataset, o, requested, how) {
+  async function refitPermutationEvaluator(workflow, dataset, o, requested, how) {
     const cv = workflowOptions("permutationTest's cv", o.cv, [...SPLIT_KEYS, "scoring", "aggregation", "weights"]);
     const custom = typeof cv.scoring === "function";
     const scoring = searchScoring("permutationTest", { ...cv, direction: custom ? requested : "auto", scoring: cv.scoring ?? "auto" });
-    checkInput(how, dataset, { response: true });
+    checkInput(how, dataset, { response: !how.several });
     const plan = workflowFolds(dataset, cv, workflow);
     const weights = rowWeights(cv.weights, dataset.rows);
+    const apart = how.several ? await severalPart.get() : null;
     const evaluate = async (y) => {
-      const predicted = await outOfFold(workflow, new Dataset({ ...dataset, y }), plan.foldIds, refitFailure(dataset, plan));
-      return [(await cvScores(scoring, y, predicted, plan.foldIds, weights)).score, scoring.metric ?? ""];
+      const shuffled = new Dataset({ ...dataset, ...inPlace(dataset, y) });
+      const { score } = apart
+        ? await apart.searchScores(workflow, shuffled, scoring, (await apart.sharedFits([workflow], shuffled, plan)(workflow)).predictions, plan.foldIds, weights)
+        : await cvScores(scoring, y, await outOfFold(workflow, shuffled, plan.foldIds, refitFailure(dataset, plan)), plan.foldIds, weights);
+      return [score, scoring.metric ?? ""];
     };
-    return { evaluate, warnings: plan.warnings };
+    const warnings = apart?.mixedUnits(dataset, cv, "The statistic is the mean RMSE", "the p-value", `data.response(${JSON.stringify(dataset.responseNames[0])}) tests one alone`, 'cv: { scoring: "r2" }') ?? [];
+    return { evaluate, warnings: [...plan.warnings, ...warnings] };
   }
 
   // ---- randomizationTest

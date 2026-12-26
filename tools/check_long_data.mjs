@@ -196,6 +196,7 @@ const SHORT = {
   "responses.js": {
     'emStages(this, model).flatMap((stage) => stage.warning(""))': "a warning per step",
     "[truth, predicted].map((list) => Float64Array.from(list, (row) => row[j]))": "references and predictions: two lists", "pair.map((matrix) => column(matrix, q, j))": "references and predictions: two lists",
+    '(imputes ? ["it", "rmsePerResponse has each by itself"] : ["it and bestComponents", "rmsePerResponse and bestComponentsPerResponse have each by itself"])': "two texts",
     given: "the arguments of a call", partition: "the arguments of a call", list: "a value per number of components",
   },
   "script-worker.js": { "NAMES.map((name) => cell[name])": "the names a script can use" },
@@ -219,6 +220,7 @@ const SHORT = {
   },
   "studies.js": {
     "emWarnings(result.bestEstimator, `outer fold ${k + 1} of ${plan.numFolds}`)": "a warning per step",
+    '(apart?.mixedUnits(dataset, o, "The score is the mean RMSE", "it", "pw.evaluate(data, nested.predictions) has each by itself") ?? [])': "one text",
     given: "the arguments of a call", nuisance: "the arguments of a call", rule: "the arguments of a call",
     "step.steps": "the steps of a chain",
   },
