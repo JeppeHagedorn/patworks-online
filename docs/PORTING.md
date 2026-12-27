@@ -14,7 +14,7 @@ What each status means:
 
 A page view reproduces the question a PATworks plot answers, not its options or its look. A plot is ported when `pw.plots` answers the same question with the same numbers, from a script and in the Library; its look and MATLAB's linked windows are not. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser; rows added in wave 10 were not judged (–). No status claims equality with MATLAB, which has not been run.
 
-Summary: 216 ported, 46 partly ported, 0 in progress, 5 planned, 4 waiting for a real need, 21 excluded, 19 page view, 34 page view in part, 40 no page view yet (of 385).
+Summary: 217 ported, 46 partly ported, 0 in progress, 5 planned, 4 waiting for a real need, 21 excluded, 19 page view, 34 page view in part, 39 no page view yet (of 385).
 
 The 385 rows name 405 of the 410 public functions and classes; the other 5 are old names kept for compatibility, noted at the row of the current name.
 
@@ -502,7 +502,7 @@ The 385 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `PredictedVsActualPlot` | ported | – | – | as `plot.predicted`: `pw.plots.predicted`, coloured by a class, a batch or a value where it shows one set; missing: `ColorMode`: at most ten whole numbers are always groups. In the page: `index.html#chart-predicted` |
 | `QQPlot` | ported | – | – | `pw.plots.qq`: of a list of residuals, or of a model and samples; Filliben's places, the least-squares line, r and the pointwise band (`addConfidenceBand`); one response; the line is always drawn, and the names beside points are those outside the band |
 | `RegressionInfluencePlot` | page view in part | – | – | `index.html#chart-diagnostics`: studentized residual against leverage, with Cook's distance above 4/N marked and its values in the table; no Cook's distance plot |
-| `ResidualDistributionPlot` | no page view yet | – | – | nor a function for its numbers |
+| `ResidualDistributionPlot` | ported | – | – | `pw.plots.residualDistribution`: of a list of residuals, or of a model and samples; the rules for `bins` (and "stone"), a number of bins (at most 10,000) or edges, `density`, mean, SD, skewness and kurtosis; one response; the normal curve and the numbers are always there |
 | `ScoresPlot` | ported | – | – | `pw.plots.scores`, as `plot.scores`: of a fitted model, not of a matrix of scores. `ConfidenceEllipse`, an ellipse of the data, is `ellipse: "group"`; the names beside the points are those of the samples outside the limit (`Annotations`), and a tap says every other; missing: `ColorMode`: at most ten whole numbers are always groups. In the page: `index.html#chart-scores`, `index.html#chart-class-scores` |
 | `ScreeningRatioPlot` | no page view yet | – | – | the numbers: `pw.screenPLS`, `pw.screenPLSDA` |
 | `SelectionLink` | page view | – | – | as `plotting.linkSelections`: `index.html#selection-text` |

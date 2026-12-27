@@ -31,8 +31,9 @@
 //   span   { from, to }           regions of the x axis, two lists
 //   band   { x, low, high }       between two lines
 //   bars   { at, to, from (0), thick (0.8), direction: "v" or "h", touching }
-//                                 thick: of the axis they stand on, drawn at
-//                                 most 24 px wide unless they are `touching`
+//                                 thick: of the axis they stand on, one for all
+//                                 or a list, drawn at most 24 px wide unless
+//                                 they are `touching`
 //   rule   { axis, at } or { slope, intercept }, dash
 //   errors { x, y, low, high, axis }    from low to high along `axis` ("y")
 //   lines  { x, y, count, dash, thin }  y: count lines of x.length values, flat;
@@ -257,7 +258,7 @@ function barOf(chart, m, i) {
   if (![from, to, m.at[i]].every(Number.isFinite)) return null;
   const flat = m.direction === "h";
   const [across, along] = flat ? [(v) => chart.sy(v), (v) => chart.sx(v)] : [(v) => chart.sx(v), (v) => chart.sy(v)];
-  const half = (m.thick ?? 0.8) / 2;
+  const half = one(m.thick ?? 0.8, i) / 2;
   const room = Math.abs(across(m.at[i] + half) - across(m.at[i] - half));
   const thick = Math.max(1, m.touching ? room - 2 : Math.min(24, room));
   const [low, high] = [along(from), along(to)].sort((a, b) => a - b);
@@ -309,7 +310,7 @@ const MARKS = {
   bars: {
     size: (m) => m.to.length,
     fault: (m, panel, figure) =>
-      lists(m, ["at", "to"], m.at?.length) ?? finite(m.at, "at") ?? (isList(m.from) ? lists(m, ["from"], m.at.length) : null) ?? ([undefined, "v", "h"].includes(m.direction) ? null : 'has a direction that is neither "v" nor "h"') ?? eachFault(m, m.at.length, panel, figure),
+      lists(m, ["at", "to"], m.at?.length) ?? finite(m.at, "at") ?? lists(m, ["from", "thick"].filter((name) => isList(m[name])), m.at.length) ?? ([undefined, "v", "h"].includes(m.direction) ? null : 'has a direction that is neither "v" nor "h"') ?? eachFault(m, m.at.length, panel, figure),
     draw(c, chart, m) {
       for (let i = 0; i < m.to.length; i++) {
         const box = barOf(chart, m, i);

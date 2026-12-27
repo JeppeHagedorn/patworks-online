@@ -1357,6 +1357,64 @@ console.log("\nplots.qq(): PATworks' own tests, what Matplotlib drew, SciPy on t
   }), []);
 }
 
+// -------------------------------------------------------- distribution
+
+const { residualDistribution } = pw.plots;
+console.log("\nplots.residualDistribution(): PATworks' own tests, what Matplotlib drew, NumPy and SciPy on the beers, and what it refuses\n");
+{
+  const { residuals: r, bins, counts, mean, sd, skewness, kurtosis, tol } = upstream.distribution.moments;
+  const figure = await residualDistribution(r, { bins, density: false });
+  sound("counts between three edges", figure);
+  is("a value on an edge belongs to the bin on its right, the last edge to the last bin", [column(figure.tables[0], "Count"), marksOf(figure, "bars")[0].to.join()], [counts, counts.join()]);
+  within("mean, deviation (n - 1), skewness and kurtosis", Math.max(Math.abs(figure.info.mean - mean), Math.abs(figure.info.sd - sd), Math.abs(figure.info.skewness - skewness), Math.abs(figure.info.kurtosis - kurtosis)), tol);
+  is("counts have no normal curve", [marksOf(figure, "lines"), figure.legend, figure.panels[0].y.label], [[], [], "Count"]);
+  for (const { name, inputs: [list], options, renderOptions, data: drawn } of upstream.drawn.cases.filter(({ className }) => className === "ResidualDistributionPlot")) {
+    const values = Array.isArray(list[0]) ? list.map((row) => row.at(options.Response > 0 ? options.Response - 1 : options.Response)) : list;
+    const own = await residualDistribution(values, { bins: renderOptions.Bins ?? options.Bins, density: options.Density });
+    sound(name, own);
+    const { info } = own;
+    const [mark] = marksOf(own, "bars");
+    const number = (found, wanted) => (wanted === null ? (Number.isNaN(found) ? 0 : 1) : Math.abs(found - wanted));
+    within(`${name}: ${drawn.Counts.length} bins, their heights and the moments`, Math.max(apart(info.edges, drawn.Edges), apart(mark.to, drawn.Counts), number(info.mean, drawn.Mean), number(info.sd, drawn.Std), number(info.skewness, drawn.Skewness), number(info.kurtosis, drawn.Kurtosis)), 2e-12);
+    // (Matplotlib's curve of residuals that are all the same has no height; here there is none.)
+    const [curve] = marksOf(own, "lines");
+    if (drawn.NormalY.length && drawn.NormalY[0] !== null) within(`${name}: the normal curve`, Math.max(apart(curve.x, drawn.NormalX), apart(curve.y, drawn.NormalY)), 2e-12);
+  }
+  const wanted = reference.distribution;
+  let [edges, off] = [0, []];
+  for (const [rule, by] of Object.entries(wanted.bins)) {
+    const beers = await residualDistribution(byNumPy, beer, { bins: rule });
+    sound(`the beers, ${rule}`, beers);
+    edges = Math.max(edges, apart(beers.info.edges, by.edges), apart(column(beers.tables[0], "Density"), by.density));
+    if (column(beers.tables[0], "Count").join() !== by.counts.join()) off.push(rule);
+  }
+  within("edges and densities by each of eight rules are NumPy's", edges, 1e-12);
+  is("... and so are the counts", off, []);
+  const { info } = await residualDistribution(byNumPy, beer);
+  within("the moments are SciPy's", Math.max(...["mean", "sd", "skewness", "kurtosis"].map((field) => Math.abs(info[field] - wanted[field]))), 1e-12);
+  // What each bar is, in the table and at its place.
+  const uneven = await residualDistribution([-3, -1, 0, 0.5, 1, 9], { bins: [-2, 0, 0, 1, 5] });
+  sound("bins of different widths", uneven);
+  const [bars] = marksOf(uneven, "bars");
+  is("bins of different widths: bars as wide as they are, one without a width has none", [bars.at, bars.thick, column(uneven.tables[0], "Count")], [[-1, 0, 0.5, 3], [2, 0, 1, 4], [1, 0, 2, 1]]);
+  is("... what lies outside of the edges is in no bar, and the note says so", [uneven.note, uneven.info.numOutside], ["2 samples lie outside the edges that were given, and in no bar.", 2]);
+  is("whole numbers have no bin narrower than 1", [(await residualDistribution(Int32Array.of(0, 1, 1, 2, 2, 2, 3, 3, 4), { bins: "scott" })).info.numBins <= 4, (await residualDistribution(Int32Array.from({ length: 900 }, (_, i) => i % 3))).info.edges], [true, [0, 1, 2]]);
+  const same = await residualDistribution([2, 2, 2]);
+  sound("residuals that are all the same", same);
+  is("residuals that are all the same: one bar of width 1, no curve", [same.info.edges, same.info.skewness, marksOf(same, "lines").length], [[1.5, 2.5], NaN, 0]);
+  is("calls are refused, each with its reason", await unrefused(residualDistribution, {
+    "two residuals": [[[1, 2]], /^TOO_FEW_ROWS.*\(patworks:plotting:TooFewSamples\)/],
+    "a rule that is none": [[[1, 2, 3], { bins: "best" }], /auto, fd, .*got "best".*\(patworks:plotting:InvalidBins\)/],
+    "no bins": [[[1, 2, 3], { bins: 0 }], /\(patworks:plotting:InvalidBins\)/],
+    "half a bin": [[[1, 2, 3], { bins: 2.5 }], /got 2\.5/],
+    "edges that go back": [[[1, 2, 3], { bins: [0, 2, 1] }], /\(patworks:plotting:InvalidBins\)/],
+    "too many bins": [[[1, 2, 3], { bins: 1e9 }], /at most 10000/],
+    "a rule that asks for too many": [[[...Array.from({ length: 50 }, (_, i) => i), 1e9], { bins: "fd" }], /The rule "fd" asks for \d+ bins.*"auto"/],
+    "bins between two numbers that touch": [[[1, 1 + Number.EPSILON, 1], { bins: 50 }], /their edges fall together/],
+    "a density that is a word": [[[1, 2, 3], { density: "yes" }], /true or false/],
+  }), []);
+}
+
 // --------------------------------------------------------- several responses
 
 {
@@ -1381,7 +1439,7 @@ console.log("\nplots.qq(): PATworks' own tests, what Matplotlib drew, SciPy on t
   for (const [what, by] of Object.entries({ "a model": model, "its predictions": await model.predict(one), "a cross-validation": cv, "a model by name": { mine: model } })) {
     await told(`${what} of several against one is refused`, () => pw.plots.predicted(by, one), /^SEVERAL_RESPONSES.*are of 2 \("Fat", "Water"\)/);
   }
-  for (const name of ["residuals", "blandAltman", "qq"]) {
+  for (const name of ["residuals", "blandAltman", "qq", "residualDistribution"]) {
     await told(`plots.${name}() of a model of several asks which`, () => pw.plots[name](model, one), /^SEVERAL_RESPONSES.*data\.response\("Fat"\)/);
     await told("... and of data of several", () => pw.plots[name](Array.from(water), both), /^SEVERAL_RESPONSES.*data\.response\("Fat"\)/);
   }
@@ -1397,6 +1455,7 @@ await called("plots.predicted(): the arguments of a call", (d) => pw.plots.predi
 await called("plots.residuals(): the arguments of a call", (d) => pw.plots.residuals(ofBeer, d, { limits: true, colorBy: "response" }), { data: cal });
 await called("plots.blandAltman(): the arguments of a call", (d) => pw.plots.blandAltman(ofBeer, d, { colorBy: "response" }), { data: cal });
 await called("plots.qq(): the arguments of a call", (d) => pw.plots.qq(ofBeer, d, { addConfidenceBand: true }), { data: cal });
+await called("plots.residualDistribution(): the arguments of a call", (d) => pw.plots.residualDistribution(ofBeer, d), { data: cal });
 {
   // Predictions, reference and options, changed right after the call.
   const given = () => [{ mine: Array.from(cal.y, (v) => v + 0.5), "cross-validation": Array.from(cal.y, (v) => 2 * v) }, new pw.Dataset({ ...cal, y: cal.y.slice() }), { metrics: "compact", title: "Mine" }];
@@ -1441,6 +1500,7 @@ await called("plots.qq(): the arguments of a call", (d) => pw.plots.qq(ofBeer, d
     "residuals(cv, data)": () => pw.plots.residuals(cv, cal, { limits: true, addConfidenceBand: true }),
     "blandAltman(model, data)": () => pw.plots.blandAltman(ofBeer, cal),
     "qq(model, data)": () => pw.plots.qq(ofBeer, cal, { addConfidenceBand: true }),
+    "residualDistribution(model, data)": () => pw.plots.residualDistribution(ofBeer, cal),
   };
   const held = () => JSON.stringify([cal, beer, ofBeer.trainIds, pca.trainIds, pca.scores, cv.predictions]);
   const before = held();

@@ -1414,5 +1414,148 @@ export function functions({ Dataset, PatworksError, formatG, onlyOptions, predic
     };
   }
 
-  return Object.fromEntries(Object.entries({ spectra, scores, predicted, residuals, blandAltman, qq }).map(([name, make]) => [name, async (...given) => make(...given.map((value) => stable(value)))]));
+  const BIN_RULES = ["auto", "fd", "doane", "scott", "rice", "sturges", "sqrt", "stone"];
+  /** Bars in a histogram: more than a figure can show, and a rule for a width can ask for millions. */
+  const MOST_BINS = 10000;
+
+  /** How many of the numbers in order lie below `edge`, or at it too. */
+  function countBelow(sorted, edge, at = false) {
+    let [low, high] = [0, sorted.length];
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (sorted[middle] < edge || (at && sorted[middle] === edge)) low = middle + 1;
+      else high = middle;
+    }
+    return low;
+  }
+  /** How many lie in each bin; the last one has its right edge too. */
+  function countsIn(sorted, edges) {
+    const below = Array.from(edges, (edge, i) => countBelow(sorted, edge, i === edges.length - 1));
+    return below.slice(1).map((count, i) => count - below[i]);
+  }
+  /** `count` equal bins from `first` to `last`: the last edge is the largest value itself, or rounding would leave that out. */
+  const evenEdges = (first, last, count) => Array.from({ length: count + 1 }, (_, i) => (i === count ? last : i * ((last - first) / count) + first));
+
+  /** The width of the bins by a rule of NumPy's names (plotting.internal.histogramCounts); 0 where it gives none. */
+  function binWidth(sorted, rule, { mean, second, third }) {
+    const n = sorted.length;
+    const range = sorted[n - 1] - sorted[0];
+    const quantile = (share) => {
+      const at = (n - 1) * share;
+      const [left, right] = [sorted[Math.floor(at)], sorted[Math.ceil(at)]];
+      const part = at - Math.floor(at);
+      return part < 0.5 ? left + (right - left) * part : right - (right - left) * (1 - part);
+    };
+    const widths = {
+      sqrt: () => range / Math.sqrt(n),
+      sturges: () => range / (Math.log2(n) + 1),
+      rice: () => range / (2 * n ** (1 / 3)),
+      scott: () => ((24 * Math.sqrt(Math.PI)) / n) ** (1 / 3) * Math.sqrt(second),
+      doane: () => (n > 2 && second > 0 ? range / (1 + Math.log2(n) + Math.log2(1 + Math.abs(third / second ** 1.5) / Math.sqrt((6 * (n - 2)) / ((n + 1) * (n + 3))))) : 0),
+      fd: () => 2 * (quantile(0.75) - quantile(0.25)) * n ** (-1 / 3),
+      auto: () => Math.min(Math.max(widths.fd(), widths.sqrt() / 2), widths.sturges()),
+      // The number of bins with the least error by cross-validation (Rudemo 1982, Stone 1984).
+      stone: () => {
+        if (!range) return 0;
+        let best = [Infinity, 1];
+        for (let m = 1; m <= Math.max(100, Math.floor(Math.sqrt(n))); m++) {
+          const squares = countsIn(sorted, evenEdges(sorted[0], sorted[n - 1], m)).reduce((sum, count) => sum + (count / n) ** 2, 0);
+          const risk = (2 - (n + 1) * squares) / ((n - 1) * (range / m));
+          if (risk < best[0]) best = [risk, m];
+        }
+        return range / best[1];
+      },
+    };
+    return widths[rule]();
+  }
+
+  /** The edges of the bins that `bins` asks for: a rule, their number, or the edges themselves. */
+  function edgesOf(name, sorted, bins, moments, whole) {
+    const invalid = (text) => refuse("INVALID_OPTION", text, "patworks:plotting:InvalidBins");
+    if (isList(bins)) {
+      const edges = Array.from(bins);
+      if (edges.length < 2 || edges.length > MOST_BINS + 1 || !edges.every(Number.isFinite) || edges.some((edge, i) => i && edge < edges[i - 1])) throw invalid(`bins of ${name}, as a list, are 2 to ${MOST_BINS + 1} edges, each at least as large as the one before; got ${shown(edges.length > 20 ? `${edges.length} numbers` : edges)}.`);
+      return edges;
+    }
+    let [first, last] = [sorted[0], sorted.at(-1)];
+    const known = typeof bins === "string" && BIN_RULES.includes(bins);
+    if (!known && !(Number.isInteger(bins) && bins >= 1)) throw invalid(`bins of ${name} is a rule (${BIN_RULES.join(", ")}), a whole number of bins from 1, or a list of edges; got ${shown(bins)}.`);
+    let count = bins;
+    if (known) {
+      let width = binWidth(sorted, bins, moments);
+      if (whole && width && width < 1) width = 1; // (no bin of whole numbers is narrower than they lie apart)
+      count = width ? Math.ceil((last - first || 1) / width) : 1;
+    }
+    if (first === last) [first, last] = [first - 0.5, last + 0.5];
+    if (!(count <= MOST_BINS)) throw invalid(`${known ? `The rule ${shown(bins)} asks for ${count}` : `Got ${bins}`} bins, and ${name} draws at most ${MOST_BINS}: ${known ? "a few values lie very far from the others; give" : "give"} fewer as a number, or "auto".`);
+    const edges = evenEdges(first, last, count);
+    if (edges.some((edge, i) => i && edge <= edges[i - 1])) throw invalid(`${count} bins are too many for residuals from ${sorted[0]} to ${sorted.at(-1)}: their edges fall together.`);
+    return edges;
+  }
+
+  /**
+   * residualDistribution(residuals, { bins, density, title, subtitle }), or
+   * residualDistribution(model, dataset, { ... }) with `model` as in
+   * predicted(), one set: how the residuals are spread, as a histogram with
+   * the normal curve of their mean and standard deviation (n - 1), and their
+   * skewness and excess kurtosis, both without correction for n
+   * (plotting.ResidualDistributionPlot). `bins`: a rule ("auto", "fd",
+   * "doane", "scott", "rice", "sturges", "sqrt", "stone"), a number of bins or
+   * their edges. `density: false`: the bars are counts, and there is no curve.
+   */
+  async function residualDistribution(model, data, options) {
+    const name = "plots.residualDistribution()";
+    if (options === undefined && isPlain(data)) [data, options] = [undefined, data];
+    options ??= {};
+    onlyOptions(name, options, ["bins", "density", "title", "subtitle"]);
+    const { bins = "auto", density = true } = options;
+    if (typeof density !== "boolean") throw refuse("INVALID_OPTION", `density of ${name} is true or false; got ${shown(density)}.`);
+    const { values, ids, label, notes, subtitle: about, whole } = await residualsGiven(name, model, data);
+    const { title, subtitle } = headings(name, options, { title: "Residual distribution", subtitle: about });
+    const n = values.length;
+    const sorted = values.slice().sort();
+    const same = sorted[0] === sorted[n - 1];
+    const mean = same ? sorted[0] : values.reduce((sum, value) => sum + value, 0) / n;
+    const moment = (power) => values.reduce((sum, value) => sum + (value - mean) ** power, 0) / n;
+    const [second, third, fourth] = [2, 3, 4].map(moment);
+    const sd = Math.sqrt((second * n) / (n - 1));
+    const flat = second <= (Number.EPSILON * mean) ** 2;
+    const [skewness, kurtosis] = flat ? [NaN, NaN] : [third / second ** 1.5, fourth / second ** 2 - 3];
+    const edges = edgesOf(name, sorted, bins, { mean, second, third }, whole);
+    const counts = countsIn(sorted, edges);
+    const inside = counts.reduce((sum, count) => sum + count, 0);
+    const heights = Float64Array.from(counts, (count, i) => (density ? count / (edges[i + 1] - edges[i]) / inside : count));
+    if (inside < n) notes.push(`${samplesOf(n - inside)} ${n - inside === 1 ? "lies" : "lie"} outside the edges that were given, and in no bar.`);
+    const names = counts.map((_, i) => `${numberText(edges[i])} to ${numberText(edges[i + 1])}`);
+
+    const marks = [{ mark: "bars", at: counts.map((_, i) => (edges[i] + edges[i + 1]) / 2), to: heights, thick: counts.map((_, i) => edges[i + 1] - edges[i]), touching: true, colour: 1, names }, { mark: "rule", axis: "x", at: 0 }];
+    const legend = [];
+    let curve = null;
+    if (density && sd > 0) {
+      const x = Float64Array.from({ length: 200 }, (_, i) => (i === 199 ? sorted[n - 1] : i * ((sorted[n - 1] - sorted[0]) / 199) + sorted[0]));
+      curve = { x, y: x.map((at) => Math.exp(-0.5 * ((at - mean) / sd) ** 2) / (Math.sqrt(2 * Math.PI) * sd)) };
+      marks.push({ mark: "lines", ...curve, count: 1, colour: 2, names: ["Normal curve"] });
+      legend.push({ label: "Residuals", colour: 1, shape: "square" }, { label: `Normal (mean ${numberText(mean)}, SD ${numberText(sd)})`, colour: 2, shape: "line" });
+    }
+    const top = rangeOf(heights, curve?.y ?? [])?.[1] || 1;
+    return {
+      figure: FORM,
+      kind: "residualDistribution",
+      title,
+      subtitle,
+      panels: [{ x: { label, domain: roomy(rangeOf(edges, curve?.x ?? [])) }, y: { label: density ? "Probability density" : "Count", domain: [0, 1.05 * top] }, marks }],
+      legend,
+      card: [`n = ${n}  ·  Mean ${numberText(mean)}  ·  SD ${numberText(sd)}`, `Skewness ${numberText(skewness)}  ·  Kurtosis ${numberText(kurtosis)}`],
+      ...withNote(notes),
+      says: `How the residuals of ${samplesOf(n)} are spread, from ${fromTo(values)}, in ${counts.length} ${counts.length === 1 ? "bar" : "bars"}${curve ? " with the normal curve" : ""}: mean ${numberText(mean)}, standard deviation ${numberText(sd)}, skewness ${numberText(skewness)}, kurtosis ${numberText(kurtosis)}.`,
+      tables: [
+        { name: "Bins", columns: [{ name: "From", values: edges.slice(0, -1) }, { name: "To", values: edges.slice(1) }, { name: "Count", values: counts }, ...(density ? [{ name: "Density", values: heights }] : [])] },
+        ...(curve ? [{ name: "Normal curve", columns: [{ name: "Residual", values: curve.x }, { name: "Density", values: curve.y }] }] : []),
+        { name: "Residuals", columns: [{ name: "Sample", values: ids }, { name: "Residual", values }] },
+      ],
+      info: { n, mean, sd, skewness, kurtosis, numBins: counts.length, edges, numOutside: n - inside },
+    };
+  }
+
+  return Object.fromEntries(Object.entries({ spectra, scores, predicted, residuals, blandAltman, qq, residualDistribution }).map(([name, make]) => [name, async (...given) => make(...given.map((value) => stable(value)))]));
 }

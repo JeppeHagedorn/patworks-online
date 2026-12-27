@@ -6134,6 +6134,7 @@ plot(await pw.plots.predicted({ calibration: model, "cross-validation": cv }, ca
 plot(await pw.plots.residuals(cv, cal, { limits: true }));                   // bias ± 2 SD; versus: "order", "time", "reference"
 plot(await pw.plots.blandAltman(cv, cal));                                   // or two lists of numbers: two methods
 plot(await pw.plots.qq(cv, cal, { addConfidenceBand: true }));               // or a list of residuals
+plot(await pw.plots.residualDistribution(cv, cal, { bins: "fd" }));
 ```
 
 PATworks' plots (`patworks.plot`, `patworks.plotting`), one after the other: the
@@ -6234,6 +6235,14 @@ that PATworks' tests pin (SciPy's) hold to 10⁻¹², points and line are those 
 Matplotlib, and all of it is SciPy's on beer. What differs: residuals that are
 all the same have r "n/a" whatever rounding makes of their mean, and a level
 outside 0 to 1 is refused where PATworks draws nothing.
+
+`plotting.ResidualDistributionPlot` (`pw.plots.residualDistribution`): the
+histogram, the normal curve, and mean, deviation (n − 1), skewness and excess
+kurtosis without correction for n. Edges, heights, moments and curve of the 14
+cases drawn by Matplotlib come out to 2·10⁻¹², and on beer each of the eight
+rules gives the edges and counts of NumPy. What differs: at most 10,000 bins, as
+a rule can ask for millions where one value lies far off; values outside of
+edges you give are counted in a note; no curve where all values are the same.
 
 A figure holds at most 2.5 million values, and those of one run at most 120 MB.
 Only the figures near what is on screen hold a bitmap, as Safari allows a page

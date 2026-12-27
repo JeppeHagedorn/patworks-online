@@ -189,7 +189,7 @@ print(`a prediction lies between ${(-low).toPrecision(3)} below and ${high.toPre
 - Also called: normality, normal probability plot, quantile plot, gaussian errors, heavy tails, qq plot, figure, chart
 - Needs: response
 - Model: crossValidate
-- Compare with: residuals+YResidualsPlot+plotRegressionResiduals, SplitConformalRegressor
+- Compare with: ResidualDistributionPlot, residuals+YResidualsPlot+plotRegressionResiduals, SplitConformalRegressor
 - Evidence: plots_patworks.json#qq.band; plots_patworks.json#drawn.cases[qq_default]; plots_reference.json#qq
 
 | Option | What it does | Unit | Default | Start with |
@@ -204,4 +204,33 @@ const figure = await pw.plots.qq(cv, cal, { addConfidenceBand: true });
 plot(figure);
 const { n, rValue, numOutside } = figure.info;
 print(`R² of the line ${(rValue ** 2).toFixed(3)}; ${numOutside} of ${n} residuals are outside the band`); // a few may be
+```
+
+## ResidualDistributionPlot
+
+- Title: histogram of the residuals
+- Script name: plots.residualDistribution
+- Stage: validate
+- Purpose: Draws how the residuals are spread, as a histogram with the normal curve of the same mean and standard deviation.
+- Use it when: You want to show at a glance how large the errors are and on which side. A histogram beside 0 is a bias; two humps are often two groups of samples, such as batches or instruments; a long tail on one side (skewness far from 0) is a few samples that err alike. Kurtosis above 0 means more very small and very large errors than normal. Give a model and samples, or your own list of residuals.
+- Not when: You have fewer than about 30 samples: the bars depend on where the bins begin, so try another number of bins before you believe a hump. To judge whether errors are normal the Q-Q figure is sharper. The histogram does not say at which level or when the errors arise. The residuals of a calibration are too small.
+- Also called: histogram, error distribution, skewness, kurtosis, bell curve, bins, figure, chart
+- Needs: response
+- Model: crossValidate
+- Compare with: QQPlot, residuals+YResidualsPlot+plotRegressionResiduals
+- Evidence: plots_patworks.json#distribution.moments; plots_patworks.json#drawn.cases[distribution_default]; plots_reference.json#distribution
+
+| Option | What it does | Unit | Default | Start with |
+| --- | --- | --- | --- | --- |
+| bins | A number of bars, their edges as a list, or a rule for the width: "auto", "fd", "doane", "scott", "rice", "sturges", "sqrt" or "stone" | | "auto" | "auto", then a number |
+| density | true draws bars whose areas add up to 1, with the normal curve; false how many samples each holds, without it | | true | true |
+
+<!-- expect: \d+ residuals: mean -?\d\S*, SD \d\S*, skewness -?\d\S* -->
+```js
+// How large are the errors of cross-validation, and are they alike on both sides?
+const cv = await pw.crossValidate(template, cal, folds);
+const figure = await pw.plots.residualDistribution(cv, cal, {});
+plot(figure);
+const { n, mean, sd, skewness } = figure.info;
+print(`${n} residuals: mean ${mean.toPrecision(2)}, SD ${sd.toPrecision(3)}, skewness ${skewness.toFixed(2)}`);
 ```
