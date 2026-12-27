@@ -2931,6 +2931,66 @@ console.log("\nplots.classScores(): PATworks' own tests, and NumPy\n");
   }), []);
 }
 
+const { confusion } = pw.plots;
+console.log("\nplots.confusion(): PATworks' own tests, and confusionMatrix()\n");
+{
+  const { xLabel, scaleLabel, last, outlier, error } = upstream.classes.confusion;
+  const d = threeKinds();
+  // Classes that are harder to tell apart: some errors to count.
+  const mixed = threeKinds((X) => X.map((row, i) => row.map((v, j) => v + (i % 7 === 0 ? 1.4 * X[(i + 11) % 30][j] : 0))));
+  const model = ofKinds.plsda;
+  const figure = await confusion(model, mixed);
+  sound("PLS-DA of three classes", figure);
+  const { labels: given } = await model.predict(mixed);
+  const expected = ["a", "b", "c"].map((truth) => ["a", "b", "c"].map((other) => mixed.classes.filter((one, i) => one === truth && given[i] === other).length));
+  is("how many of each class were given to each", [figure.info.counts, figure.info.counts.flat().filter(Boolean).length > 3], [expected, true]);
+  is("... as confusionMatrix() counts them", figure.info.counts, pw.confusionMatrix(mixed.classes, given).counts.map((row) => Array.from(row)));
+  within("the share that is right", Math.abs(figure.info.accuracy - pw.accuracy(mixed.classes, given)), 1e-15);
+  const [table] = figure.tables;
+  is("a row of the table for each cell", [table.columns[0].values.length, column(table, "Share of true class (%)")[0]], [9, (100 * expected[0][0]) / 10]);
+  const [cells] = marksOf(figure, "cells");
+  is("a cell for each, with the count and the share in it", [cells.text[0], cells.names[1], Array.from(cells.values, (v) => (Number.isNaN(v) ? 0 : v)).every((v, i) => v === column(table, "Share of true class (%)")[i])], [`${expected[0][0]}\n${(10 * expected[0][0]).toFixed(0)} %`, "a, predicted b", true]);
+  is("the true classes down from the top, the predicted ones across", [figure.panels[0].x.label, figure.panels[0].y.domain, figure.panels[0].x.categories, figure.panels[0].scale.label, figure.panels[0].scale.domain], [xLabel, [3.5, 0.5], ["a", "b", "c"], scaleLabel, [0, 100]]);
+
+  const only = await confusion(model, d.take([0, 1, 2]));
+  sound("samples of one class", only);
+  is("a class without a sample keeps its column, and has no row", [only.info.trueClasses, only.info.predictedClasses, only.info.counts, only.info.accuracy], [["a"], ["a", "b", "c"], [[3, 0, 0]], 1]);
+
+  const strange = threeKinds((X) => [...X, X[0].map(() => outlier)], { ids: [...upstream.classes.ids, "OUT"], classes: [...upstream.classes.classes, "a"] });
+  const strict = await confusion(ofKinds.simca, strange);
+  sound("SIMCA with a sample of none", strict);
+  is("what no class takes has a column of its own", [strict.info.numNotAssigned >= 1, strict.info.predictedClasses.at(-1), strict.info.counts.map((row) => row.length), strict.info.counts.flat().reduce((a, b) => a + b, 0)], [true, last, [4, 4, 4], 31]);
+
+  const cv = await pw.crossValidate(pw.pipeline(pw.snv(), pw.knn({ neighbors: 3 })), mixed, { folds: 5 });
+  const crossed = await confusion(cv, mixed);
+  sound("a cross-validation", crossed);
+  is("... and its predictions, are counted by their ids", [crossed.info.accuracy, (await confusion({ ids: cv.predictions.ids.slice().reverse(), labels: Array.from(cv.predictions.labels).reverse() }, mixed)).info.accuracy], [pw.accuracy(mixed.classes, cv.predictions.labels), crossed.info.accuracy]);
+  const table2 = pw.confusionMatrix(mixed.classes, given);
+  is("what confusionMatrix() gives draws the same cells", (await confusion(table2, {})).info.counts, expected);
+  const weighted = await confusion(pw.confusionMatrix(mixed.classes, given, { weights: mixed.ids.map((_, i) => 0.25 + (i % 2)) }), { title: "Weighted" });
+  sound("counts with weights", weighted);
+  is("... and one of weights is drawn as it is", [weighted.title, weighted.tables[0].columns[2].values.some((v) => !Number.isInteger(v))], ["Weighted", true]);
+
+  is("classes in another order, with those left out after them", (await confusion(model, mixed, { classes: ["c", "a"] })).info.predictedClasses, ["c", "a", "b"]);
+  const numbers = threeKinds(undefined, { classes: d.classes.map((name) => ({ a: 1, b: 2, c: 10 })[name]) });
+  is("classes that are numbers", (await confusion(await pw.pipeline(pw.plsda({ components: 2 })).fit(numbers), numbers)).info.trueClasses, ["1", "2", "10"]);
+  const some = await confusion(model, d, { truth: d.classes.map((name, i) => (i === 4 ? null : name)) });
+  is("a sample without a true class is left out, and said", [some.info.numSamples, some.note], [29, "1 sample without a true class or a prediction is left out."]);
+  is("calls are refused, each with its reason", await unrefused(confusion, {
+    "no true classes": [[model, threeKinds(undefined, { classes: null, className: null })], new RegExp(`^NO_CLASSES.*\\(${error}\\)`)],
+    "a regression": [[ofTests, d], /^UNSUPPORTED_MODEL.*pls1 predicts none.*\(patworks:plot:Classifier\)/],
+    "predicted numbers": [[{ ids: d.ids, values: new Float64Array(30) }, d], /predicted numbers, not classes/],
+    "what is not fitted": [[pw.pipeline(pw.plsda({ components: 2 })), d], /^NOT_FITTED/],
+    "other samples": [[{ ids: ["x"], labels: ["a"] }, d], /^UNKNOWN_ID/],
+    "a sample twice": [[{ ids: ["K1", "K1"], labels: ["a", "b"] }, d], /^DUPLICATE_IDS/],
+    "a table that is not square": [[{ counts: [[1, 2]], classes: ["a", "b"] }], /^SHAPE_MISMATCH/],
+    "classes twice": [[model, d, { classes: ["a", "a"] }], /each once/],
+    "a truth beside a table": [[table2, { truth: ["a"] }], /truth/],
+  }), []);
+  const lettered = (text) => faultOf({ figure: 1, kind: "cells", says: "s", panels: [{ x: { label: "", domain: [0, 3] }, y: { label: "", domain: [0, 2] }, marks: [{ mark: "cells", x: [1, 2], y: [1], colour: [1, 2], text }] }] });
+  is("a text for each cell, or none", [lettered(["a", "b"]), /1 values in text, not 2/.test(lettered(["a"]))], [null, true]);
+}
+
 // --------------------------------------------------------- several responses
 
 {
@@ -2989,6 +3049,7 @@ console.log("\nplots.classScores(): PATworks' own tests, and NumPy\n");
   const kindsOf = (d) => pw.datasets.withClasses(d, Array.from(fat, (v) => (v > 11 ? "high" : "low")), { name: "Level" });
   const classifier = await pw.pipeline(pw.plsda({ components: 2 })).fit(kindsOf(both));
   await same("the distances to two classes", (d) => pw.plots.classScores(classifier, kindsOf(d)));
+  await same("a confusion matrix", (d) => pw.plots.confusion(classifier, kindsOf(d)));
   await told("the scores of a model of several", () => pw.plots.scores(model, both), /^UNSUPPORTED_MODEL.*data\.response\("Fat"\)/);
 }
 
@@ -3036,6 +3097,7 @@ const runs = await Promise.all([2, 4].map((components) => pw.crossValidate(pw.pi
 const compared = await pw.pairedModelComparison(cal, ...runs);
 const shuffled = await pw.permutationTest(pw.pipeline(pw.pls({ components: 2 })), cal, { numPermutations: 19 });
 await called("plots.classScores(): the arguments of a call", (d) => pw.plots.classScores(kindsOfBeer, d, { truth: Array.from(cal.y, (v) => (v > 11 ? "high" : "low")) }), { data: cal });
+await called("plots.confusion(): the arguments of a call", (d) => pw.plots.confusion(kindsOfBeer, d, { truth: thirds(cal).classes.slice() }), { data: cal });
 {
   // Predictions, reference and options, changed right after the call.
   const given = () => [{ mine: Array.from(cal.y, (v) => v + 0.5), "cross-validation": Array.from(cal.y, (v) => 2 * v) }, new pw.Dataset({ ...cal, y: cal.y.slice() }), { metrics: "compact", title: "Mine" }];
@@ -3117,8 +3179,9 @@ await called("plots.classScores(): the arguments of a call", (d) => pw.plots.cla
     "permutation(result)": () => pw.plots.permutation(shuffled),
     "classScores(pls-da, data)": () => pw.plots.classScores(kindsOfBeer, thirds(cal)),
     "classScores(simca, data)": () => pw.plots.classScores(ofKinds.simca, threeKinds()),
+    "confusion(simca, data)": () => pw.plots.confusion(ofKinds.simca, threeKinds()),
   };
-  const held = () => JSON.stringify([cal, beer, ofBeer.trainIds, pca.trainIds, pca.scores, cv.predictions, ofBeer.keptColumns, ofBeer.outputAxis, ofBeer.calibration.ids, kindsOfBeer.scores, kindsOfBeer.outputAxis, chosen, search.supportMask, search.intervals, resampled, ofBeer.coef, pca.axis, pca.components, pca.explainedVarianceRatio, carlo, compared, shuffled, kindsOfBeer.centroids, kindsOfBeer.classes]);
+  const held = () => JSON.stringify([cal, beer, ofBeer.trainIds, pca.trainIds, pca.scores, cv.predictions, ofBeer.keptColumns, ofBeer.outputAxis, ofBeer.calibration.ids, kindsOfBeer.scores, kindsOfBeer.outputAxis, chosen, search.supportMask, search.intervals, resampled, ofBeer.coef, pca.axis, pca.components, pca.explainedVarianceRatio, carlo, compared, shuffled, kindsOfBeer.centroids, kindsOfBeer.classes, ofKinds.simca.classes]);
   const before = held();
   const reached = [];
   for (const [what, call] of Object.entries(calls)) {

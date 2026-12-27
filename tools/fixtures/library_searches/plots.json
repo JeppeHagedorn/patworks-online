@@ -36,5 +36,6 @@
  "figure monte carlo": ["plotMCCVOutliers"],
  "paired errors": ["comparison+plotPairedModelComparison"],
  "null distribution": ["permutation"],
- "coomans plot": ["classScores"]
+ "coomans plot": ["classScores"],
+ "error matrix": ["confusion"]
 }

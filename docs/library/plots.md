@@ -1014,7 +1014,7 @@ print("Every shuffle keeps the settings of the model. If you picked its number o
 - Not when: You count errors: draw the confusion matrix. The samples the model was fitted on lie closer to their class than new ones, so judge with others. PLS-DA has no limits: a sample of neither class is still on one side of the line. Samples of a third class are drawn too, and are nobody's error.
 - Also called: coomans plot, class distances, class membership, between two classes, figure, chart
 - Needs: classes
-- Compare with: SIMCA, PLSDA, outlierMap
+- Compare with: SIMCA, PLSDA, confusion, outlierMap
 - Evidence: plots_patworks.json#classes.simca; plots_patworks.json#classes.plsda; classifiers_reference.json#simca[beer SNV, 2 PCs]; plsda_reference.json#models[beer SNV, centred, 5 LV]
 
 | Option | What it does | Unit | Default | Start with |
@@ -1034,4 +1034,33 @@ plot(figure);
 const { info } = figure;
 print(enough ? `${info.numOnlyA} of ${cal.rows} samples fit only ${info.classes[0]}, ${info.numBoth} fit both` : `${info.numNearerA} of ${cal.rows} samples are nearer to ${info.classes[0]}`);
 print("These are the samples the model was fitted on: new ones lie farther away.");
+```
+
+## confusion
+
+- Title: figure of a confusion matrix
+- Stage: validate
+- Purpose: Draws how many samples of each true class were given to each class.
+- Use it when: You want to see which classes are mistaken for which: read along a row, from the true class to what was predicted. The colour is the share of that row, so a small class counts as much as a large one. Give a cross-validation and the data, a fitted classifier with samples it has not seen, or what confusionMatrix gives. Samples that a strict SIMCA gives to no class or to several have a column of their own.
+- Not when: The samples are those the model was fitted on: their errors are too few. A share of a class with few samples says little: 5 of 5 right still allows one in three wrong. A single accuracy hides a class that is never found; look at every row.
+- Also called: classification errors, misclassified, error matrix, contingency table, figure, chart
+- Needs: classes
+- Compare with: accuracy, classificationReport, classScores
+- Evidence: plots_patworks.json#classes.confusion
+
+| Option | What it does | Unit | Default | Start with |
+| --- | --- | --- | --- | --- |
+| truth | The true class of each sample in place of that of the data | | none | leave out |
+| classes | The order of the classes; left out, that of the model | | none | from low to high, where they have an order |
+
+<!-- expect: \d+ of \d+ samples in the right class -->
+```js
+// Which classes are mistaken for which, when each sample is judged by a model that did not see it?
+const cv = await pw.crossValidate(pw.pipeline(pw.plsda({ components: 1 })), cal, folds);
+const figure = await pw.plots.confusion(cv, cal, {});
+plot(figure);
+const { accuracy, numSamples } = figure.info;
+print(`${Math.round(accuracy * numSamples)} of ${numSamples} samples in the right class`);
+const lacking = [...new Set(cal.classes)].filter((name) => new Set(cv.foldIds.filter((_, i) => cal.classes[i] === name)).size < 2); // classes that lie whole in one fold
+if (lacking.length) print(`${lacking.join(", ")}: all spectra of such a class lie in one fold, and the model that judges them has never seen it, so none can be right. It takes at least two ${whole ? "batches" : "samples"} of a class, in different folds.`);
 ```

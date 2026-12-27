@@ -40,7 +40,9 @@
 //                                 is left open. In place of values: `colour`, a
 //                                 list. Of cells smaller than a pixel the one
 //                                 farthest from the middle of the scale is seen
-//                                 (sequential: the highest)
+//                                 (sequential: the highest). `text`, a list:
+//                                 what is written in each cell, in lines, as far
+//                                 as it has room; the cells then stand apart
 //   band   { x, low, high }       between two lines
 //   bars   { at, to, from (0), thick (0.8), direction: "v" or "h", touching }
 //                                 thick: of the axis they stand on, one for all
@@ -355,13 +357,34 @@ function boxOf(chart, m, i) {
   return { x: left, y: top, w: right - left, h: bottom - top };
 }
 
+/** How light a colour is, from 0 to 1 (the relative luminance of WCAG). */
+const lightnessOf = (colour) => rgbOf(colour).map((v) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4)).reduce((sum, v, k) => sum + v * [0.2126, 0.7152, 0.0722][k], 0);
+
+/** What is written in the cells of a map, in black or white, whichever is easier to read on each. All cells alike: every line, or where one has no room for that the first line, or that in small letters, or nothing: a map with some of its numbers would say that the others are missing. */
+function writeCells(c, chart, m) {
+  Object.assign(c, { textAlign: "center", textBaseline: "middle", strokeStyle: chart.theme.surface, lineWidth: 2 });
+  const boxes = m.text.map((_, i) => boxOf(chart, m, i));
+  const all = m.text.map((text) => text.split("\n"));
+  const font = (k, size) => (c.font = `${k ? "12px" : `600 ${size}px`} ${chart.theme.font}`);
+  const fits = ([count, size]) => all.every((lines, i) => lines.slice(0, count).length * 17 <= boxes[i].h - 2 && lines.slice(0, count).every((line, k) => (font(k, size), c.measureText(line).width <= boxes[i].w - 4)));
+  const [count, size] = [[Infinity, 14], [1, 14], [1, 11]].find(fits) ?? [0, 0];
+  all.forEach((texts, i) => {
+    const { x, y, w, h } = boxes[i];
+    c.strokeRect(x, y, w, h);
+    const open = m.values && !Number.isFinite(m.values[i]);
+    c.fillStyle = open ? chart.theme.ink : lightnessOf(colourOf(chart, m, i)) > 0.179 ? "#000000" : "#ffffff";
+    const lines = texts.slice(0, count);
+    lines.forEach((line, k) => (font(k, size), c.fillText(line, x + w / 2, y + h / 2 + 17 * (k - (lines.length - 1) / 2))));
+  });
+}
+
 const steady = (list, name) => (list.length && Array.prototype.every.call(list, (v, k) => k === 0 || (v - list[k - 1]) * (list[list.length - 1] - list[0]) > 0) ? null : `has places in ${name} that neither rise nor fall`);
 
 const MARKS = {
   cells: {
     size: (m) => m.x.length * m.y.length,
     fault: (m, panel, figure) =>
-      lists(m, ["x"], m.x?.length) ?? lists(m, ["y"], m.y?.length) ?? finite(m.x, "x") ?? finite(m.y, "y") ?? steady(m.x, "x") ?? steady(m.y, "y") ?? (m.values || Array.isArray(m.colour) ? null : "has neither values nor a list of colours") ?? eachFault(m, m.x.length * m.y.length, panel, figure),
+      lists(m, ["x"], m.x?.length) ?? lists(m, ["y"], m.y?.length) ?? finite(m.x, "x") ?? finite(m.y, "y") ?? steady(m.x, "x") ?? steady(m.y, "y") ?? (m.values || Array.isArray(m.colour) ? null : "has neither values nor a list of colours") ?? eachFault(m, m.x.length * m.y.length, panel, figure, "text"),
     /** Through an image as fine as the screen: as fast for a million cells as for ten. */
     draw(c, chart, m) {
       const { x, y, w, h } = chart.plot;
@@ -403,6 +426,7 @@ const MARKS = {
       c.imageSmoothingEnabled = false;
       c.drawImage(canvas, x, y, w, h);
       canvas.width = canvas.height = 0; // (Safari counts every bitmap of a page)
+      if (m.text) writeCells(c, chart, m);
     },
     /** The cell that a place is in. */
     find(chart, m, px, py) {
@@ -411,7 +435,7 @@ const MARKS = {
       const at = (edges, place, to) => edges.findIndex((v, k) => k < edges.length - 1 && (to(v) - place) * (to(edges[k + 1]) - place) <= 0);
       const [column, row] = [at(edgesOf(m.x), px, (v) => chart.sx(v)), at(edgesOf(m.y), py, (v) => chart.sy(v))];
       const i = row * m.x.length + column;
-      return column < 0 || row < 0 || (m.values && !Number.isFinite(m.values[i])) ? null : { near: 0, i, x: m.x[column], y: m.y[row] };
+      return column < 0 || row < 0 || (m.values && !m.text && !Number.isFinite(m.values[i])) ? null : { near: 0, i, x: m.x[column], y: m.y[row] };
     },
     show(c, chart, { mark: m, i }) {
       const { x, y, w, h } = boxOf(chart, m, i);
@@ -954,7 +978,7 @@ class Panel extends Chart {
     c.lineWidth = 1;
     if (!up.categories) line(t.grid, ys.map(({ at }) => this.sy(at)));
     line(t.axis, [p.y + p.h]);
-    const cut = ({ categories }, text, room) => (categories ? shorten(c, text, room) : text);
+    const cut = ({ categories }, text, room) => (categories ? middle(c, text, room) : text); // (names that are alike differ at their ends)
     c.fillStyle = t.ink2;
     c.textAlign = "center";
     c.textBaseline = "top";

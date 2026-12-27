@@ -668,7 +668,7 @@ print(parts["components.csv"]);
 - Also called: sensitivity, specificity, false positive, false negative, f1, support, positive predictive value
 - Needs: classes
 - On the page: class-report-cv
-- Compare with: accuracy, matthewsCorrelation, detectionPerformance
+- Compare with: accuracy, matthewsCorrelation, detectionPerformance, confusion
 - Evidence: plsda_patworks.json#reports
 
 ## detectionPerformance

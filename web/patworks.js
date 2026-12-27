@@ -20799,5 +20799,6 @@ export const plots = Object.freeze({
   comparison: (...args) => viaPart(plotPart, "comparison", args, false),
   permutation: (...args) => viaPart(plotPart, "permutation", args, false),
   classScores: (...args) => viaPart(plotPart, "classScores", args, false),
+  confusion: (...args) => viaPart(plotPart, "confusion", args, false),
 });
 // ============================================================ end of plots

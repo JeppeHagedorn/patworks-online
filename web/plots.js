@@ -3922,6 +3922,109 @@ export function functions({ Dataset, PatworksError, engineCall, fitSteps, format
     };
   }
 
+  /**
+   * The class that `source` gives each sample of a dataset, as text: { labels
+   * ("" for one it gives no class, null for one it does not have), classes (its
+   * own, in order, or null), text, warnings }. `source`: a fitted classifier, a
+   * cross-validation of one, or predictions with their ids ({ ids, labels }).
+   */
+  async function classesBy(name, source, dataset) {
+    const id = "patworks:plot:Classifier";
+    mustBeFitted(name, source, id);
+    const fitted = typeof source?.predict === "function";
+    if (fitted && !source.classes?.length) throw refuse("UNSUPPORTED_MODEL", `${name} counts the classes that a fitted classifier gives, as plsda(), simca() or knn(); ${source.modelType ? `${source.modelType} predicts none` : whatIs(source)}.`, id);
+    const validated = !fitted && isList(source?.predictions?.labels);
+    const found = fitted ? await source.predict(dataset) : validated ? source.predictions : source;
+    if (!isList(found?.labels) || !isList(found.ids) || found.labels.length !== found.ids.length) {
+      const numbers = isList(source?.predictions?.values) || isList(source?.values);
+      throw refuse("INVALID_OPTION", `${name} takes a fitted classifier, a cross-validation of one, predictions { ids, labels }, or what pw.confusionMatrix() gives; ${numbers ? "these are predicted numbers, not classes" : isList(source?.splitPredictions) ? "this cross-validation has no one class for each sample: give one of its splitPredictions" : whatWas(source)}.`, id);
+    }
+    const at = new Map(found.ids.map((one, i) => [one, i]));
+    if (at.size !== found.ids.length) throw refuse("DUPLICATE_IDS", `The predictions given to ${name} have a sample more than once: each sample has one class here.`, id);
+    const labels = dataset.ids.map((one) => {
+      const label = at.has(one) ? found.labels[at.get(one)] : null;
+      return !at.has(one) ? null : label === null || label === undefined || Number.isNaN(label) ? "" : String(label);
+    });
+    if (labels.every((label) => label === null)) throw refuse("UNKNOWN_ID", `None of the samples of ${dataset.name || "the dataset"} has a prediction among those given to ${name}: they are matched by their ids.`, id);
+    const about = describeData(dataset);
+    return { labels, classes: isList(found.classes) ? Array.from(found.classes, String) : null, text: fitted ? aboutClassifier(source, dataset) : validated ? `cross-validation  ·  ${about}` : about, warnings: found.warnings ?? [] };
+  }
+
+  /**
+   * confusion(model, dataset, { truth, classes, title, subtitle }): how many
+   * samples of each class were given to each (patworks.plot.confusion), the true
+   * class down and the predicted one across, coloured by the share of the true
+   * class; where there is none the cell is open. `model`: any fitted classifier, a cross-validation of one, or
+   * predictions { ids, labels }; or, without a dataset, what confusionMatrix()
+   * gives. `truth`: the true class of each sample in place of the dataset's.
+   * `classes`: their order, that of the model if not said; what is not among them
+   * comes after. What a strict simca() gives to no class or to several has a
+   * column of its own, "Not assigned".
+   */
+  async function confusion(model, data, options) {
+    const name = "plots.confusion()";
+    const counted = isPlain(model) && isList(model.counts) && isList(model.classes);
+    if (counted) [data, options] = dataFirst(data, options);
+    options ??= {};
+    onlyOptions(name, options, counted ? ["title", "subtitle"] : ["truth", "classes", "title", "subtitle"]);
+    let order; // the classes, first of the rows and then of the columns
+    let table; // of each true class, how many were given to each, those not assigned last
+    let [missed, left] = [0, 0];
+    let [about, warnings] = ["", []];
+    if (counted) {
+      order = Array.from(model.classes, String);
+      if (model.counts.length !== order.length || !model.counts.every((row) => isList(row) && row.length === order.length && Array.prototype.every.call(row, (v) => Number.isFinite(v) && v >= 0))) throw refuse("SHAPE_MISMATCH", `counts given to ${name} is a list for each of the ${order.length} classes, with one count for each.`, "patworks:plot:Classifier");
+      table = model.counts.map((row) => [...row, 0]);
+    } else {
+      const dataset = datasetOf(name, data);
+      const truth = truthOf(name, dataset, options.truth);
+      if (!truth) throw refuse("NO_CLASSES", `${name} needs the true classes: the option truth, or a dataset that has them (pw.datasets.withClasses(dataset, labels)).`, "patworks:plot:NoClass");
+      const found = await classesBy(name, model, dataset);
+      ({ text: about, warnings } = found);
+      if (options.classes !== undefined && options.classes !== null && (!isList(options.classes) || !options.classes.length || new Set(Array.from(options.classes, String)).size !== options.classes.length)) throw refuse("INVALID_OPTION", `classes of ${name} is a list of classes, each once; got ${shown(options.classes)}.`, "patworks:plot:Classes");
+      const rows = dataset.ids.map((_, i) => i).filter((i) => truth[i] !== "" && found.labels[i] !== null);
+      left = dataset.rows - rows.length;
+      if (!rows.length) throw refuse("NO_CLASSES", `No sample has both a true class and a prediction.`, "patworks:plot:NoClass");
+      order = [...new Set([...Array.from(options.classes ?? found.classes ?? [], String), ...rows.map((i) => truth[i]), ...rows.map((i) => found.labels[i]).filter(Boolean)])];
+      const place = new Map(order.map((one, k) => [one, k]));
+      table = order.map(() => new Array(order.length + 1).fill(0));
+      for (const i of rows) table[place.get(truth[i])][place.get(found.labels[i]) ?? order.length]++;
+      missed = rows.filter((i) => found.labels[i] === "").length;
+    }
+    const trueClasses = order.filter((_, k) => table[k].some((count) => count > 0));
+    if (!trueClasses.length) throw refuse("INVALID_OPTION", `The table given to ${name} counts nothing.`, "patworks:plot:Classifier");
+    const predictedClasses = missed ? [...order, "Not assigned"] : order;
+    const counts = trueClasses.map((one) => table[order.indexOf(one)].slice(0, predictedClasses.length));
+    const totals = counts.map((row) => row.reduce((sum, count) => sum + count, 0));
+    const total = totals.reduce((sum, count) => sum + count, 0);
+    const right = trueClasses.reduce((sum, one, k) => sum + counts[k][order.indexOf(one)], 0);
+    const accuracy = right / total;
+    const percents = Float64Array.from(counts.flatMap((row, k) => row.map((count) => (100 * count) / totals[k])));
+    const [nRows, nCols] = [trueClasses.length, predictedClasses.length];
+    const cells = counts.flatMap((row, k) => row.map((count, j) => ({ truth: trueClasses[k], given: predictedClasses[j], count, wrong: trueClasses[k] !== predictedClasses[j] })));
+    const worst = cells.reduce((most, cell) => (cell.wrong && cell.count > (most?.count ?? 0) ? cell : most), null);
+    const { title, subtitle } = headings(name, options, { title: "Confusion matrix", subtitle: about || `n = ${numberText(total)}` });
+    return {
+      figure: FORM,
+      kind: "confusion",
+      title,
+      subtitle,
+      panels: [{
+        height: Math.min(1200, Math.max(230, 60 + (nRows > 6 ? 44 : 60) * nRows)),
+        x: { label: "Predicted class", domain: [0.5, nCols + 0.5], categories: predictedClasses },
+        y: { label: "True class", domain: [nRows + 0.5, 0.5], categories: trueClasses },
+        scale: { map: "sequential", domain: [0, 100], label: "Share of true class (%)" },
+        marks: [{ mark: "cells", x: predictedClasses.map((_, j) => j + 1), y: trueClasses.map((_, k) => k + 1), values: percents.map((share) => share || NaN), text: cells.map(({ count }, i) => `${Number.isInteger(count) ? count : numberText(count)}\n${percents[i].toFixed(0)} %`), names: cells.map(({ truth, given }) => `${truth}, predicted ${given}`) }],
+      }],
+      legend: [],
+      card: [`Accuracy ${numberText(accuracy)}  ·  ${numberText(right)} of ${numberText(total)} right`, ...(missed ? [`Not assigned ${missed}`] : [])],
+      ...withNote([...warnings, ...(left ? [`${samplesOf(left)} without a true class or a prediction ${left === 1 ? "is" : "are"} left out.`] : [])]),
+      says: `How many samples of each true class were given to each class: ${numberText(right)} of ${numberText(total)} are right, an accuracy of ${numberText(accuracy)}${worst ? `; the most frequent error is ${worst.truth} predicted as ${worst.given}, ${numberText(worst.count)}` : ""}${missed ? `; ${missed} ${missed === 1 ? "was" : "were"} not assigned` : ""}.`,
+      tables: [{ name: "Counts", columns: [{ name: "True class", values: cells.map(({ truth }) => truth), quiet: true }, { name: "Predicted class", values: cells.map(({ given }) => given), quiet: true }, { name: "Count", values: cells.map(({ count }) => count) }, { name: "Share of true class (%)", values: percents }] }],
+      info: { counts, trueClasses, predictedClasses, accuracy, numNotAssigned: missed, numSamples: total },
+    };
+  }
+
   // Each on copies of what it is given, taken as it is called.
   return Object.fromEntries(Object.entries({
     spectra, scores, predicted,
@@ -3929,6 +4032,6 @@ export function functions({ Dataset, PatworksError, engineCall, fitSteps, format
     coefficients, importance, contributions, stability, regions, bootstrap,
     residuals, blandAltman, qq, residualDistribution, intervals, innerRelation,
     outlierMap, distances, latentDiagnostics, regressionInfluence, outlierTriage, influence, mccvOutliers,
-    comparison, permutation, classScores,
+    comparison, permutation, classScores, confusion,
   }).map(([name, make]) => [name, async (...given) => make(...given.map((value) => stable(value)))]));
 }
