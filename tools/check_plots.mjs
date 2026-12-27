@@ -15,7 +15,7 @@
 // figure. The options are tried with their defaults in tools/check_library.mjs.
 
 import { readFileSync } from "node:fs";
-import { LIMITS, THEMES, csvCell, csvOf, faultOf, words } from "../web/figure.js";
+import { LIMITS, THEMES, csvCell, csvOf, divergingColor, faultOf, words } from "../web/figure.js";
 import { LIMITS as KEPT } from "../web/plots.js";
 import { familyChecks, loadEngine } from "./family_checks.mjs";
 import { run } from "./library_engine.mjs";
@@ -65,7 +65,7 @@ is("one figure holds as much for the functions as for the drawing", KEPT, LIMITS
 console.log("\nThe form of a figure\n");
 /** A figure with everything a mark can have. */
 const whole = () => ({
-  figure: 1, kind: "example", title: "Example", subtitle: "three panels", says: "Three lines and a band, points, bars and intervals.",
+  figure: 1, kind: "example", title: "Example", subtitle: "four panels", says: "Three lines and a band, points, bars and intervals.",
   panels: [
     { title: "One", x: { label: "x", domain: [0, 3] }, y: { label: "y", domain: [0, 9] }, marks: [
       { mark: "span", from: [1], to: [2], colour: "muted" },
@@ -80,15 +80,19 @@ const whole = () => ({
       { mark: "errors", x: [1, 2], y: [2, 3], low: [1, NaN], high: [3, 4], names: ["a", "b"], rows: [1, 0] },
       { mark: "points", x: [1, 2], y: [2, 3], colour: [1, "muted"], shape: ["circle", "diamond"], labels: ["a", ""], names: ["a", "b"], rows: [1, 0] },
     ] },
+    { x: { label: "x", domain: [2.5, 0.5] }, y: { label: "y", domain: [3.5, 0.5], categories: ["one", "two", "three"] }, scale: { map: "diverging", domain: [-1, 1], label: "r" }, marks: [
+      { mark: "cells", x: [2, 1], y: [1, 2, 3], values: [0, 1, -1, 0.5, NaN, 0] },
+      { mark: "cells", x: [1], y: [1, 2], colour: [1, "muted"], names: ["a", "b"], rows: [1, 0] },
+    ] },
   ],
   legend: [{ label: "a", colour: 1, shape: "line" }, { label: "band", colour: "ink", shape: "band" }, { label: "limit", colour: "limit", shape: "dash" }, { label: "b", colour: 3, shape: "triangle" }],
   card: ["R² 0.98"], note: "One value is missing.",
   tables: [{ name: "Lines", columns: [{ name: "Name", values: ["b", "a"] }, { name: "Drawn", values: [true, false], quiet: true }], matrix: { columns: [1, 2], values: [1, NaN, -3, 1 / 3] } }],
   info: {},
 });
-is("a figure with three panels, every mark and a table has no fault", faultOf(whole()), null);
+is("a figure with four panels, every mark and a table has no fault", faultOf(whole()), null);
 {
-  const [one, two, three] = [0, 1, 2].map((k) => (figure) => figure.panels[k]);
+  const [one, two, three, four] = [0, 1, 2, 3].map((k) => (figure) => figure.panels[k]);
   const lines = (figure) => one(figure).marks[2];
   const faults = {
     "no figure": [() => "text", /no figure/],
@@ -138,6 +142,12 @@ is("a figure with three panels, every mark and a table has no fault", faultOf(wh
     "a shape too few": [(f) => (three(f).marks[7].shape.pop(), f), /1 values in shape, not 2/],
     "a label too few": [(f) => (three(f).marks[7].labels.pop(), f), /1 values in labels, not 2/],
     "a point of a row that is not there": [(f) => ((three(f).marks[7].rows[0] = -1), f), /row that its table does not have/],
+    "a cell too few": [(f) => (four(f).marks[0].values.pop(), f), /"cells" of panel 4 has 5 values in values, not 6/],
+    "a colour too few for the cells": [(f) => (four(f).marks[1].colour.pop(), f), /1 values in colour, not 2/],
+    "cells without a colour": [(f) => (delete four(f).marks[0].values, f), /neither values nor a list of colours/],
+    "cells that stand in no order": [(f) => ((four(f).marks[0].y = [1, 3, 2]), f), /places in y that neither rise nor fall/],
+    "two columns of cells at one place": [(f) => ((four(f).marks[0].x = [1, 1]), f), /places in x that neither rise nor fall/],
+    "a category without a name": [(f) => ((four(f).y.categories[1] = 2), f), /categories of the y axis of panel 4/],
     "more than one can draw": [(f) => (Object.assign(lines(f), { x: new Float64Array(2), y: new Float64Array(2 * (LIMITS.values / 2 + 1)), count: LIMITS.values / 2 + 1, colour: 1, names: undefined, labels: undefined, rows: undefined }), f), /too many to draw/],
   };
   const missed = Object.entries(faults).flatMap(([what, [spoil, told]]) => (told.test(faultOf(spoil(whole())) ?? "") ? [] : [`${what}: ${faultOf(spoil(whole()))}`]));
@@ -152,6 +162,23 @@ is("... and to read: six figures, a true minus sign", [1 / 3, -1234567.8, 2e-7, 
   const of = (block, name) => new RegExp(`${name}: (#[0-9a-f]{6});`).exec(block)[1];
   const blocks = { light: css, dark: css.slice(css.indexOf('[data-theme="dark"]')) };
   is("the colours of a picture are those of the page, in both themes", THEMES, Object.fromEntries(Object.entries(THEMES).map(([name, colours]) => [name, Object.fromEntries(Object.keys(colours).map((key) => [key, of(blocks[name], key)]))])));
+}
+
+{
+  // The colours of a scale with a middle: grey there, blue below and red above it, and no share is darker than one farther out (lighter on a dark ground).
+  // (its lightness in OKLab)
+  const light = (colour) => (([r, g, b]) => 0.2104542553 * Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b) + 0.793617785 * Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b) - 0.0040720468 * Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b))(colour.match(/\d+/g).map((v) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4)));
+  const wrong = [];
+  for (const dark of [false, true]) {
+    const shares = Array.from({ length: 57 }, (_, k) => k / 56);
+    const seen = shares.map((share) => divergingColor(share, dark));
+    const [r, g, b] = seen[28].match(/\d+/g).map(Number);
+    if (r !== g || g !== b) wrong.push(`the middle is ${seen[28]}`);
+    const way = dark ? 1 : -1;
+    for (const side of [1, -1]) for (let k = 4; k <= 28; k += 4) if (way * (light(seen[28 + side * k]) - light(seen[28 + side * (k - 4)])) <= 0.02) wrong.push(`${dark ? "dark" : "light"} at ${side * k}`);
+    for (const [k, index] of [[0, 2], [56, 0]]) { const parts = seen[k].match(/\d+/g).map(Number); if (!parts.every((v, i) => i === index || v < parts[index])) wrong.push(`${seen[k]} at the end`); }
+  }
+  is("a diverging scale is grey in the middle, and each of the seven steps from it is farther from the ground, blue below and red above", wrong, []);
 }
 
 // ----------------------------------------------------------------- spectra
