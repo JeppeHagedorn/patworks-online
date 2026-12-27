@@ -15,5 +15,6 @@
  "correlation circle": ["correlationLoadings"],
  "regression vector": ["coefficients"],
  "vip plot": ["importance"],
- "contribution plot": ["contributions"]
+ "contribution plot": ["contributions"],
+ "selection frequency": ["stability"]
 }

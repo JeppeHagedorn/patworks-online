@@ -6138,6 +6138,8 @@ plot(await pw.plots.correlationLoadings(model, cal, { highlight: [1160, 1330] })
 plot(await pw.plots.coefficients(model, cal));                               // the regression vector
 plot(await pw.plots.importance(model, cal, { method: "sr" }));               // selectivity ratio; without the option VIP with its line at 1
 plot(await pw.plots.contributions(model, beer, { row: "T3" }));              // where in the spectrum the Q of a sample comes from; or statistic: "t2"
+const choose = await pw.plsSelectionWorkflow({ topK: 40 });                  // the 40 with the highest VIP
+plot(await pw.plots.stability(await pw.selectionStability(choose, cal), cal));   // how often each was chosen in parts of the samples
 
 plot(await pw.plots.predicted(model, beer));                                 // calibration and test, with RMSEC and RMSEP
 const cv = await pw.crossValidate(template, cal, { folds: 10 });

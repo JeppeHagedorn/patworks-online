@@ -1762,10 +1762,115 @@ export function functions({ Dataset, PatworksError, engineCall, fitSteps, format
     };
   }
 
+  /**
+   * The variables of a result that names them itself, for variablesOf():
+   * `axis`, a value for each column, or `kept`, the columns that are in it,
+   * with their places `at`, or `features`, the names of computed ones. The
+   * dataset is the one the result was made from: of the same axis there.
+   */
+  function variablesOfResult(name, { axis, kept, at, features, label }, dataset) {
+    let full = axis;
+    if (kept) {
+      // (Without the dataset the places of the columns that were left out lie evenly between their neighbours.)
+      const places = Array(kept.reduce((most, j) => Math.max(most, j), 0) + 1).fill(NaN);
+      kept.forEach((j, k) => {
+        const [before, way] = k ? [kept[k - 1], Math.sign(j - kept[k - 1])] : [j, 1];
+        for (let i = before + way; k && i !== j; i += way) places[i] = at[k - 1] + ((at[k] - at[k - 1]) * (i - before)) / (j - before);
+        places[j] = at[k];
+      });
+      full = places;
+    }
+    const lacks = dataset && (axis ? !sameAxis(dataset.axis, axis) : kept?.some((j, k) => dataset.axis[j] !== at[k]));
+    if (lacks) throw refuse("AXIS_MISMATCH", `The dataset given to ${name} is not the one this result was made from: it has ${counted(dataset.cols, "variable")}${dataset.cols === (axis ?? kept).length ? ", at other places of the axis" : `, and the result is of ${(axis ?? kept).length}`}.`, "patworks:plot:Axis");
+    const model = { axis: dataset && !features ? dataset.axis : full, ...(features ? { keptColumns: null, outputAxis: null, features: features.map((one) => ({ name: one })) } : kept ? { keptColumns: kept } : {}) };
+    const variables = variablesOf(name, model, features ? null : dataset);
+    if (!dataset && !variables.numbered) variables.axis.label = variables.column.name = label;
+    return variables;
+  }
+
+  /** Variables of which stability() draws bars; of more an area. */
+  const BARS = 150;
+
+  /**
+   * stability(result, dataset, { threshold, meanSpectrum, title, subtitle }):
+   * in how large a share of the resamples a selection chose each variable
+   * (patworks.plot.stability): a result of pw.selectionStability(), or a list
+   * of such shares, 0 to 1. `threshold`: a line, and which variables reach it;
+   * that of the result unless it says otherwise, null for none. The dataset,
+   * the one the selection ran on, names the axis, and its mean spectrum stands
+   * behind, scaled from 0 to 1, unless `meanSpectrum` is false.
+   */
+  function stability(result, data, given) {
+    const name = "plots.stability()";
+    const [rows, options] = dataFirst(data, given);
+    onlyOptions(name, options, ["threshold", "meanSpectrum", "title", "subtitle"]);
+    const id = "patworks:plot:StabilityResult";
+    if (typeof result?.then === "function") throw refuse("INVALID_OPTION", `The result given to ${name} is a promise: write await before the call that makes it.`, id);
+    const ofRun = !isList(result);
+    const frequency = ofRun ? result?.selectionFrequency : result;
+    if (!isList(frequency) || !frequency.length || !Array.prototype.every.call(frequency, (v) => typeof v === "number")) throw refuse("INVALID_OPTION", `${name} takes the result of pw.selectionStability(), or a list with the share of the resamples that chose each variable; got ${result === null || typeof result !== "object" ? shown(result) : isList(result) ? "a list that is not of numbers" : "an object that is none"}.`, id);
+    if (!Array.prototype.every.call(frequency, (v) => v >= 0 && v <= 1)) throw refuse("INVALID_OPTION", `The shares given to ${name} are not all from 0 to 1.`, id);
+    const { threshold = (ofRun ? result.threshold : null) ?? null, meanSpectrum = true } = options;
+    if (threshold !== null && !(typeof threshold === "number" && threshold >= 0 && threshold <= 1)) throw refuse("INVALID_OPTION", `threshold of ${name} is a share of the resamples, from 0 to 1, or null for no line; got ${shown(threshold)}.`);
+    if (typeof meanSpectrum !== "boolean") throw refuse("INVALID_OPTION", `meanSpectrum of ${name} must be true or false; got ${shown(meanSpectrum)}.`);
+    const dataset = optionalData(name, rows);
+    const heading = headings(name, options, { title: "Selection frequency" });
+    const values = Float64Array.from(frequency);
+    const p = values.length;
+    if (dataset && dataset.cols !== p) throw refuse("AXIS_MISMATCH", `The dataset given to ${name} has ${dataset.cols} variables, and the result is of ${p}.`, "patworks:plot:Axis");
+    const own = ofRun ? result.axis ?? result.xAxis : null;
+    const variables = variablesOfResult(name, { axis: own?.length === p ? own : dataset?.axis ?? values.map((_, j) => j + 1), label: "Variable" }, dataset);
+    const stable = Array.from(values, (v) => threshold !== null && v >= threshold);
+    const numStable = stable.filter(Boolean).length;
+
+    // The mean spectrum, of the values that are there, from its lowest (0) to its highest (1).
+    let spectrum = null;
+    if (dataset && meanSpectrum) {
+      const mean = values.map((_, j) => {
+        let [sum, n] = [0, 0];
+        for (let i = 0; i < dataset.rows; i++) if (Number.isFinite(dataset.X[i * p + j])) (sum += dataset.X[i * p + j]), n++;
+        return n ? sum / n : NaN;
+      });
+      const [low, high] = rangeOf(mean) ?? [0, 0];
+      if (high > low) spectrum = mean.map((v) => (v - low) / (high - low));
+    }
+    const bars = p <= BARS;
+    const { at } = variables;
+    const step = at.reduce((least, v, j) => (j ? Math.min(least, Math.abs(v - at[j - 1])) : least), p > 1 ? Infinity : 1);
+    const marks = bars
+      ? [{ mark: "bars", at, to: values, thick: step, touching: true, colour: 1, names: variables.names.slice(), rows: Array.from(values.keys()) }]
+      : [{ mark: "band", x: at, low: new Float64Array(p), high: values, colour: 1 }, { mark: "lines", x: at.slice(), y: values.slice(), count: 1, colour: 1 }];
+    if (spectrum) marks.push({ mark: "lines", x: at.slice(), y: spectrum, count: 1, colour: "muted", thin: true, quiet: true });
+    if (threshold !== null) marks.push({ mark: "rule", axis: "y", at: threshold, colour: "limit", dash: true });
+    const { successfulResamples, failedResamples, meanPairwiseJaccard, chanceAdjustedStability } = ofRun ? result : {};
+    const top = highest(values);
+    return {
+      figure: FORM,
+      kind: "stability",
+      title: heading.title,
+      subtitle: heading.subtitle ?? [...(successfulResamples === undefined ? [] : [`${counted(successfulResamples, "resample")}${failedResamples > 0 ? ` (${failedResamples} failed)` : ""}`]), counted(p, "variable"), ...(dataset ? [describeData(dataset)] : [])].join("  ·  "),
+      panels: [{
+        x: bars ? { ...variables.axis, domain: variables.wide } : variables.axis,
+        y: { label: "Share of the resamples", domain: [0, 1.05] },
+        marks,
+      }],
+      legend: spectrum || threshold !== null ? [{ label: "Selection frequency", colour: 1, shape: bars ? "square" : "band" }, ...(spectrum ? [{ label: "Mean spectrum (scaled)", colour: "muted", shape: "line" }] : []), ...(threshold === null ? [] : [{ label: `Threshold ${numberText(threshold)}`, colour: "limit", shape: "dash" }])] : [],
+      card: [
+        ...(threshold === null ? [] : [`${numStable} of ${counted(p, "variable")} chosen in at least ${numberText(threshold)} of the resamples`]),
+        ...(Number.isFinite(meanPairwiseJaccard) ? [`Mean Jaccard index of two resamples ${numberText(meanPairwiseJaccard)}`] : []),
+        ...(Number.isFinite(chanceAdjustedStability) ? [`Stability, adjusted for chance ${numberText(chanceAdjustedStability)}`] : []),
+      ],
+      ...(isNumbered(variables) && { note: NUMBERED }),
+      says: `How often each of ${counted(p, "variable")} was chosen; most often ${variables.names[top]}, in ${percent(rounded(values[top], 4))} of the resamples${threshold === null ? "" : `; ${numStable} in at least ${percent(threshold)}`}.`,
+      tables: [{ name: "Selection frequency", columns: [variables.column, { name: "Frequency", values: values.slice() }, ...(threshold === null ? [] : [{ name: "Stable", values: stable }]), ...(spectrum ? [{ name: "Mean spectrum (scaled)", values: spectrum.slice(), quiet: true }] : [])] }],
+      info: { threshold, numStable, stableIndices: stable.flatMap((yes, j) => (yes ? [j] : [])), numVariables: p, ...(successfulResamples === undefined ? {} : { numResamples: successfulResamples }), ...(meanPairwiseJaccard === undefined ? {} : { meanPairwiseJaccard }), ...(chanceAdjustedStability === undefined ? {} : { chanceAdjustedStability }) },
+    };
+  }
+
   // Each on copies of what it is given, taken as it is called.
   return Object.fromEntries(Object.entries({
     spectra, scores, predicted,
     loadings, loadingsHeatmap, scree, correlation, biplot, correlationLoadings,
-    coefficients, importance, contributions,
+    coefficients, importance, contributions, stability,
   }).map(([name, make]) => [name, async (...given) => make(...given.map((value) => stable(value)))]));
 }

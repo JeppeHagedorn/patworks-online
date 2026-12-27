@@ -379,6 +379,35 @@ const { total: own, averageTotal, top5 } = figure.info;
 print(`${worst.id} has the highest ${statistic === "q" ? "Q" : "T²"}, ${(own / averageTotal).toFixed(1)} times the average; most of it comes from ${+top5[0].toPrecision(6)}`);
 ```
 
+## stability
+
+- Title: figure of how stable a selection is
+- Stage: select
+- Purpose: Draws in how large a share of the resamples a selection chose each variable, over the axis, with the mean spectrum behind.
+- Use it when: You have run selectionStability and want to see where along the spectrum the choice comes back. High and narrow: the same variables each time. A low broad hill: neighbours take each other's place, and the band is what you can trust, not the wavelength. Peaks at bands of the mean spectrum that you know are worth more than peaks on a flat, noisy part.
+- Not when: You take the threshold for a test: a share of 0.8 is no p-value, and with reference values dealt out at random some variables come back often too; selectionStability shows how to compare. Stable is not good: whether the model predicts takes a cross-validation with the choice in every fold. Several scans of one sample make every choice look stable, unless whole batches are drawn.
+- Also called: selection frequency, stability selection, how often chosen, reproducible wavelengths, figure, chart
+- Needs: response
+- Compare with: selectionStability, importance
+- Evidence: plots_patworks.json#uses.stability
+
+| Option | What it does | Unit | Default | Start with |
+| --- | --- | --- | --- | --- |
+| threshold | A share of the resamples: a dashed line, and which variables reach it. Without it that of the result; a list of shares has none; null draws none | share, 0 to 1 | none | leave out |
+| meanSpectrum | Whether the mean spectrum of the data stands behind, scaled from its lowest value, 0, to its highest, 1 | | true | true |
+
+<!-- expect: \d+ of \d+ variables were chosen in at least 80 % of \d+ resamples, most often \S+ -->
+```js
+// The tenth of the variables with the highest VIP, chosen anew on twenty parts of the samples: which come back?
+const units = new Set(whole ? cal.groups : cal.ids).size;
+const choose = await pw.plsSelectionWorkflow({ topK: Math.ceil(cal.cols / 10), numComponents: Math.max(1, Math.min(2, cal.cols, Math.floor(units / 2) - 1)) });
+const result = await pw.selectionStability(choose, cal, { numResamples: 20, groups: whole }); // whole batches when they are kept whole
+const figure = await pw.plots.stability(result, cal, {});
+plot(figure);
+const often = Array.from(result.selectionFrequency);
+print(`${figure.info.numStable} of ${cal.cols} variables were chosen in at least 80 % of ${figure.info.numResamples} resamples, most often ${+cal.axis[often.indexOf(Math.max(...often))].toPrecision(6)}`);
+```
+
 ## predicted+PredictedVsActualPlot
 
 - Title: figure of predicted and measured values

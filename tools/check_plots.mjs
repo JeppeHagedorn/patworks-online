@@ -1608,6 +1608,43 @@ console.log(`\nplots.contributions(): PATworks' own tests, and NumPy\n`);
   check("a model of several responses is refused, with what to do", /^UNSUPPORTED_MODEL.*modelContributions\(\).*data\.response\("Fat"\)/.test(several), several);
 }
 
+console.log(`\nplots.stability(): PATworks' own tests\n`);
+{
+  const { stability: whole } = uses;
+  const d = data();
+  const covariance = (train) => {
+    const [n, p] = [train.rows, train.cols];
+    const m = train.y.reduce((a, b) => a + b, 0) / n;
+    const c = Array.from({ length: p }, (_, j) => Math.abs(train.y.reduce((sum, v, i) => sum + (v - m) * train.X[i * p + j], 0)));
+    return c.map((v) => v >= Math.max(...c) / 2);
+  };
+  const result = await pw.selectionStability(covariance, d, { numResamples: whole.resamples, seed: whole.seed });
+  const figure = await stability(result, d);
+  sound("a result of selectionStability()", figure);
+  const [bars] = marksOf(figure, "bars");
+  is("a bar for each variable with the share it was chosen in, the threshold and the stable ones of the result", [same(bars.to, result.selectionFrequency), same(col(figure.tables[0], "Frequency"), result.selectionFrequency), same(bars.at, d.axis), figure.info.threshold, marksOf(figure, "rule")[0].at, figure.info.stableIndices, figure.info.numStable, figure.info.numResamples], [true, true, true, result.threshold, result.threshold, result.stableIndices, result.stableIndices.length, result.successfulResamples]);
+  is("... from 0 to a little more than 1, on the axis of the data", [figure.panels[0].y.domain, figure.panels[0].x.label, figure.panels[0].x.domain, labels(figure)], [whole.limits, "Wavelength (nm)", [995, 1495], ["Selection frequency", "Mean spectrum (scaled)", "Threshold 0.8"]]);
+  const spectrum = marksOf(figure, "lines")[0].y;
+  const mean = Array.from({ length: 50 }, (_, j) => d.ids.reduce((sum, _, i) => sum + d.X[i * 50 + j], 0) / 30);
+  const [low, high] = [Math.min(...mean), Math.max(...mean)];
+  within("... the mean spectrum from 0 to 1 behind it", apart(spectrum, mean.map((v) => (v - low) / (high - low))), 1e-12);
+  is("without the data: at the same places; without the spectrum, or a line", [Array.from(marksOf(await stability(result), "bars")[0].at), marksOf(await stability(result, d, { meanSpectrum: false }), "lines").length, marksOf(await stability(result, { threshold: null }), "rule").length], [Array.from(d.axis), 0, 0]);
+  const list = await stability(whole.frequency);
+  sound("a list of shares", list);
+  is("a list has no threshold of its own, and its variables are counted", [marksOf(list, "rule").length, list.panels[0].x.label, col(list.tables[0], "Variable"), list.legend], [0, "Variable", [1, 2, 3, 4, 5, 6], []]);
+  is("... but may be given one", (await stability(whole.frequency, { threshold: whole.threshold })).info.stableIndices.map((j) => j + 1), whole.stable);
+  const wideOne = await stability(await pw.selectionStability(covariance, cal, { numResamples: 5 }), cal);
+  sound("926 variables", wideOne);
+  is("more than 150 variables are an area", [marksOf(wideOne, "bars").length, marksOf(wideOne, "band").length, wideOne.panels[0].x.domain], [0, 1, [400, 2250]]);
+  const gap = d.X.slice();
+  gap[3] = NaN;
+  within("a gap leaves its spectrum out of the mean there", Math.abs(marksOf(await stability(result, data({ X: gap })), "lines")[0].y[3] - (() => { const m = mean.slice(); m[3] = (mean[3] * 30 - d.X[3]) / 29; const [a, b] = [Math.min(...m), Math.max(...m)]; return (m[3] - a) / (b - a); })()), 1e-12);
+  const names = plain([[1, 2, 3], [2, 3, 5]], { source: { featureNames: ["width", "height", "weight"] } });
+  is("measures have their names", (await stability([0.2, 1, 0.5], names)).panels[0].x.categories, ["width", "height", "weight"]);
+  await refusedAs("what is no result", [[() => stability(whole.beyond), whole.error], [() => stability({ x: 1 }), whole.error], [() => stability([0.5, NaN]), whole.error], [() => stability(), whole.error], [() => stability([]), whole.error], [() => stability(whole.frequency, d), "patworks:plot:Axis", /50.*6/], [() => stability(result, data({ axis: d.axis.map((v) => v + 1) })), "patworks:plot:Axis", /other places/]]);
+  is("a threshold in per cent is refused", /^INVALID_OPTION: threshold.*got 80/.test(await refusal(() => stability(result, { threshold: 80 }))), true);
+}
+
 // --------------------------------------------------------- several responses
 
 {
@@ -1634,6 +1671,7 @@ console.log(`\nplots.contributions(): PATworks' own tests, and NumPy\n`);
   }
   await same("the loadings of a PCA as with one", (d) => pw.plots.loadings(pca, d));
   await same("the biplot of a PCA, coloured by the name of a response", (d) => pw.plots.biplot(pca, d, { colorBy: "Water" }));
+  await same("the shares of a selection", (d) => pw.plots.stability(Array.from(d.axis, () => 0.5), d));
   await same("the contributions of a PCA", (d) => pw.plots.contributions(pca, d, { row: 1 }));
   await same("the correlation with the one that is named", (d) => pw.plots.correlation(d, { y: "Water" }));
   await told("a correlation asks with which", () => pw.plots.correlation(both), /^SEVERAL_RESPONSES.*data\.response\("Fat"\)/);
@@ -1665,6 +1703,7 @@ await called("plots.coefficients(): the arguments of a call", (d) => pw.plots.co
 await called("plots.importance(): the arguments of a call", (d) => pw.plots.importance(ofBeer, d, { method: "sr" }), { data: cal });
 await called("plots.contributions(): the arguments of a call", (d) => pw.plots.contributions(ofBeer, d, { row: 7 }), { data: cal });
 const shares = Array.from(cal.axis, (_, j) => (j % 11) / 10);
+await called("plots.stability(): the arguments of a call", (d) => pw.plots.stability(shares, d, { threshold: 0.7 }), { data: cal });
 const resampled = await pw.bootstrapPLS(2, cal, { numBootstraps: 50, method: "percentile", quantities: ["reg", "vip", "scores"] });
 {
   // Predictions, reference and options, changed right after the call.
@@ -1723,6 +1762,7 @@ const resampled = await pw.bootstrapPLS(2, cal, { numBootstraps: 50, method: "pe
     "coefficients(model)": () => pw.plots.coefficients(ofBeer),
     "importance(model, data)": () => pw.plots.importance(ofBeer, cal),
     "contributions(pca, data, { row })": () => pw.plots.contributions(pca, cal, { row: 3 }),
+    "stability(result, data)": () => pw.plots.stability(chosen, cal),
   };
   const held = () => JSON.stringify([cal, beer, ofBeer.trainIds, pca.trainIds, pca.scores, cv.predictions, ofBeer.keptColumns, ofBeer.outputAxis, ofBeer.calibration.ids, kindsOfBeer.scores, kindsOfBeer.outputAxis, chosen, search.supportMask, search.intervals, resampled, ofBeer.coef, pca.axis, pca.components, pca.explainedVarianceRatio]);
   const before = held();
