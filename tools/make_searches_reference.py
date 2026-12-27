@@ -23,6 +23,11 @@ tools/check_searches.mjs. Data: tools/fixtures/contract_data.json (36 rows of
               SNV (or MSC) and PLSRegression(scale=False): the mean over the
               splits of each candidate's RMSE, and its choice. This is the
               "mean-fold" score.
+  classifierGrids  GridSearchCV again, on the same lists, for the three
+              classifiers below, each with four settings (settings): the mean
+              over the splits of the accuracy and of the balanced accuracy
+  iris        MCC of the PLS-DA below without SNV, 1 to 3 components, the rows
+              of scikit-learn's iris dealt to 5 folds one by one
   classes     the rows in three classes by the third of the references they are
               in; on each list the held-out labels of three classifiers behind
               SNV, one split after the other:
@@ -42,8 +47,9 @@ import pathlib
 import warnings
 
 import numpy as np
-from sklearn.base import BaseEstimator, TransformerMixin
+from sklearn.base import BaseEstimator, ClassifierMixin, TransformerMixin
 from sklearn.cross_decomposition import PLSRegression
+from sklearn.datasets import load_iris
 from sklearn.metrics import accuracy_score, balanced_accuracy_score, matthews_corrcoef
 from sklearn.model_selection import GridSearchCV
 from sklearn.neighbors import KNeighborsClassifier
@@ -124,16 +130,16 @@ def pls1(X, y, count):
 CLASSES = np.array(["a", "b", "c"])[np.minimum(2, 3 * np.array([np.sum(Y < v) for v in Y]) // N)]
 
 
-def knn(X, c, seen):
-    return KNeighborsClassifier(5, weights="distance").fit(X, c).predict(seen)
+def knn(X, c, seen, neighbors=5):
+    return KNeighborsClassifier(neighbors, weights="distance").fit(X, c).predict(seen)
 
 
-def lda(X, c, seen):
+def lda(X, c, seen, regularization=0.1):
     names, n = np.unique(c), len(c)
     means = np.array([X[c == k].mean(axis=0) for k in names])
     within = sum((X[c == k] - m).T @ (X[c == k] - m) for k, m in zip(names, means)) / (n - len(names))
     p = X.shape[1]
-    S = 0.9 * within + 0.1 * np.trace(within) / p * np.eye(p)
+    S = (1 - regularization) * within + regularization * np.trace(within) / p * np.eye(p)
     scores = []
     for k, m in zip(names, means):
         d = seen - m
@@ -141,12 +147,30 @@ def lda(X, c, seen):
     return names[np.argmax(scores, axis=0)]
 
 
-def plsda(X, c, seen):
+def plsda(X, c, seen, components=3):
     names = np.unique(c)
-    fitted = PLSRegression(3, scale=False, tol=1e-14, max_iter=100000).fit(X, (c[:, None] == names).astype(float))
+    fitted = PLSRegression(components, scale=False, tol=1e-14, max_iter=100000).fit(X, (c[:, None] == names).astype(float))
     T, S = fitted.transform(X), fitted.transform(seen)
     means = np.array([T[c == k].mean(axis=0) for k in names])
     return names[np.argmin(np.linalg.norm(S[:, None] - means, axis=2), axis=1)]
+
+
+class Labelling(ClassifierMixin, BaseEstimator):
+    """One of the three above as an estimator of scikit-learn."""
+
+    def __init__(self, how="lda", setting=None):
+        self.how, self.setting = how, setting
+
+    def fit(self, X, y):
+        self.seen_, self.classes_ = (X, y), np.unique(y)
+        return self
+
+    def predict(self, X):
+        return CLASSIFIERS[self.how](*self.seen_, X, self.setting)
+
+
+CLASSIFIERS = {"knn": knn, "lda": lda, "plsda": plsda}
+SETTINGS = {"knn": [1, 3, 5, 7], "lda": [0.05, 0.1, 0.5, 0.9], "plsda": [1, 2, 3, 4]}
 
 
 def rmse(y, p, w=None):
@@ -193,6 +217,19 @@ def main():
         ).fit(X, Y)
         entry["gridSearchCV"] = {"mean": (-search.cv_results_["mean_test_score"]).tolist(), "bestIndex": int(np.argmax(search.cv_results_["mean_test_score"]))}
         entry["classifiers"] = {}
+        entry["classifierGrids"] = {}
+        for how, settings in SETTINGS.items():
+            search = GridSearchCV(
+                Pipeline([("step", SNV()), ("model", Labelling(how))]),
+                {"model__setting": settings},
+                cv=[(train, test) for train, test in splits],
+                scoring={"accuracy": "accuracy", "balancedAccuracy": "balanced_accuracy"},
+                refit=False,
+            )
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                search.fit(X, CLASSES)
+            entry["classifierGrids"][how] = {key: search.cv_results_[f"mean_test_{key}"].tolist() for key in ("accuracy", "balancedAccuracy")}
         for classify in (knn, lda, plsda):
             parts = [classify(SNV().fit(X[train]).transform(X[train]), CLASSES[train], SNV().fit(X[train]).transform(X[test])) for train, test in splits]
             pooled = np.concatenate(parts)
@@ -208,6 +245,17 @@ def main():
         apart = max(abs(row["rmse"]["mean"] - m) for row, m in zip(entry["candidates"], entry["gridSearchCV"]["mean"]))
         print(f"{name}: {len(splits)} splits; formulas and scikit-learn differ by {apart:.1e}")
         out["designs"][name] = entry
+    out["settings"] = SETTINGS
+    flowers = load_iris()
+    kinds = flowers.target_names[flowers.target]
+    fold = np.arange(len(kinds)) % 5
+    mcc = []
+    for components in (1, 2, 3):
+        held = np.empty_like(kinds)
+        for k in range(5):
+            held[fold == k] = plsda(flowers.data[fold != k], kinds[fold != k], flowers.data[fold == k], components)
+        mcc.append(matthews_corrcoef(kinds, held))
+    out["iris"] = {"components": [1, 2, 3], "numFolds": 5, "mcc": mcc}
     path = ROOT / "crates/patworks-core/tests/fixtures/searches_reference.json"
     path.write_text(json.dumps(out, separators=(",", ":")) + "\n")
     print(f"wrote {path.relative_to(ROOT)}")

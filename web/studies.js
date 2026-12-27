@@ -1617,7 +1617,7 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
           : { method: innerPlan.split.method, folds: innerPlan.split.folds, blockSize: innerPlan.split.blockSize, seed: innerPlan.split.seed };
       const result = await search(train, { ...innerOptions }, context);
       if (!result || typeof result !== "object" || !(result.bestEstimator instanceof FittedPipeline || isRefitFitted(result.bestEstimator))) {
-        throw workflowError("patworks:modelSelection:NestedSearchResult", "The search must return an object whose bestEstimator is a fitted pipeline (gridSearch with refit: true).");
+        throw workflowError("patworks:modelSelection:NestedSearchResult", "The search must return an object whose bestEstimator is a fitted regression pipeline (gridSearch with refit: true); nestedValidate takes no classifier yet.");
       }
       checkDrawn(dataset, result.bestEstimator, plan.foldIds);
       checkDrawn(train, result.bestEstimator, innerPlan.foldIds);

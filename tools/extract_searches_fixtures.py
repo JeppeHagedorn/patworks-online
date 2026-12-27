@@ -21,6 +21,13 @@ Sources in the PATworks repository (tests/):
                          mean of two absolute errors; a split without weight.
   ChemometricCVTest.m    leave-one-out by pooled R2, whose mean over the folds
                          is not defined; and groups cut by a design.
+  ParallelSearchTest.m   PLS-DA with 1 to 3 components by the balanced
+                         accuracy. Every third row is of the class and in the
+                         fold of the same number, so no fold has learned the
+                         class it is to predict: every score is 0.
+  ClassificationMetricsTest.m  PLS-DA on iris by MCC, which is maximized.
+  SVMFamilyTest.m        SVMDA over nu and the kernel scale, accuracy. (Its
+                         data come from MATLAB's mrg32k3a: not transcribed.)
   CoreReviewFixesTest.m  a direction against the metric that "auto" chose.
 
 Writes crates/patworks-core/tests/fixtures/searches_patworks.json, read by
@@ -116,6 +123,24 @@ def main():
             "source": pin(root, "ChemometricCVTest.m", "function groupLeakageRejectedEvenForExplicitPlans", "x=(1:8)'; g=repelem((1:4)',2);", "s=patworks.modelSelection.makeSplits(8,Method=\"venetian\",NumFolds=2);",
                           "Splits=s,Groups=g,Scoring=\"rmse\"),'patworks:modelSelection:GroupLeakage');"),
             "X": [[v] for v in range(1, 9)], "y": list(range(1, 9)), "groups": [1, 1, 2, 2, 3, 3, 4, 4], "design": {"method": "venetian", "numFolds": 2}, "error": "patworks:modelSelection:GroupLeakage",
+        },
+        "classesByFold": {
+            "source": [
+                pin(root, "ParallelSearchTest.m", "function classificationScoresAndPredictionsMatchSerial", 'y = repmat(["a";"b";"c"],6,1);', "candidates = struct('Components',{1,2,3});", 'FoldIDs=folds,Scoring="balancedAccuracy",NJobs=1);'),
+                pin(root, "ParallelSearchTest.m", "function [X,y,folds] = data()", "t = (1:18).';", "X = [sin(t/3),cos(t/4),sin(t/5),cos(t/7)];", "folds = repmat((1:3).',6,1);"),
+            ],
+            "X": np.column_stack([np.sin(np.arange(1, 19) / 3), np.cos(np.arange(1, 19) / 4), np.sin(np.arange(1, 19) / 5), np.cos(np.arange(1, 19) / 7)]).tolist(),
+            "classes": ["a", "b", "c"] * 6, "foldIds": [1, 2, 3] * 6, "components": [1, 2, 3], "scoring": "balancedAccuracy", "score": 0,
+        },
+        "irisByMcc": {
+            "source": pin(root, "ClassificationMetricsTest.m", "function mccIsAScoringAndTuningMetric", "grid = patworks.modelSelection.parameterGrid(struct('NumComponents', [1 2 3]));", 'FoldIDs=folds, Scoring="mcc", NJobs=1);',
+                          'testCase.verifyEqual(string(search.Direction), "maximize");', "testCase.verifyEqual(search.BestScore, max(search.Results.SelectionScore));", "folds = mod((0:numel(y)-1).', 5) + 1;"),
+            "components": [1, 2, 3], "numFolds": 5, "scoring": "mcc", "direction": "maximize",
+        },
+        "svmda": {
+            "source": pin(root, "SVMFamilyTest.m", "function svmdaNewOptionsTuneInGridSearch", "grid = patworks.modelSelection.parameterGrid(struct('Nu', [0.2 0.5], 'KernelScale', [0.5 2]));", 'factory = @(p) patworks.classification.SVMDA(Type="nu", Nu=p.Nu, Kernel="rbf", ...',
+                          'FoldIDs=repmat((1:3).\', 10, 1), Scoring="accuracy", NJobs=1, ErrorAction="error");', "testCase.verifyEqual(height(result.Results), 4);"),
+            "grid": {"nu": [0.2, 0.5], "kernelScale": [0.5, 2]}, "options": {"type": "nu", "kernel": "rbf"}, "numFolds": 3, "scoring": "accuracy", "candidates": 4,
         },
         "direction": {
             "source": pin(root, "CoreReviewFixesTest.m", "function directionMustAgreeWithTheAutoMetric", "splits = patworks.modelSelection.makeSplits(d.NumSamples, NumFolds=4);", "Direction=\"maximize\", NJobs=1), 'patworks:modelSelection:DirectionConflict');",

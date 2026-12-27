@@ -6,7 +6,7 @@
 // with the first call of one of them. No DOM.
 
 /** The functions, made with what they take from patworks.js, which is the caller. */
-export function functions({ asPatworksError, callback, callScore, chainPayload, chainPayloadWithGroups, chainPredictions, checkFlat, checkInput, checkSplitGroups, classMetric, ClassPredictions, classScoring, core, countList, cvCode, cvScores, Dataset, describeWorkflow, emLog, emWarnings, engineFailure, engineSteps, FittedPipeline, fitWarnings, flag, foldSplits, frozenCopy, groupCodes, heldOut, isAnyModel, isClassifier, isModel, isPipelineTemplate, isPlainObject, isRefitFitted, labelsOf, leadKey, leakWarnings, MAX_BOOTSTRAP_MEMORY_MB, MAX_GRID_CANDIDATES, metricDefinition, missingPredictors, MODELS, namingSplitSeed, oneOf, oneWeightsOption, onlyOptions, outOfFold, parameterGrid, partOfY, PatworksError, pipeline, plainCopy, planOf, pls, plsda, plsFamilyError, positive, predefinedSplit, Predictions, probability, refitFailure, refitFolds, report, requireClasses, requireEngine, requireFinite, resolvePlan, resolveSplit, resolveSteps, rowsTogether, rowWeights, runClassSearch, sameAxis, searching, searchInput, searchScoring, selectFeatures, selectionEngineError, selectionError, severalPart, shown, sortedCodes, SPLIT_KEYS, splitDesign, splitError, splitFoldIds, splitOnly, splitRecord, strictJSON, uncertaintyError, uncertaintyFailure, unpackResult, viaCopies, viaExtras, wholeNumber, workflowError, workflowFolds, workflowOptions, xengine }) {
+export function functions({ asPatworksError, callback, callScore, chainPayload, chainPayloadWithGroups, chainPredictions, checkFlat, checkInput, checkSplitGroups, classMetric, ClassPredictions, classScoring, core, countList, cvCode, cvScores, Dataset, describeWorkflow, emLog, emWarnings, engineFailure, engineSteps, FittedPipeline, fitWarnings, flag, foldDesign, foldSplits, frozenCopy, groupCodes, heldOut, isAnyModel, isClassifier, isModel, isPipelineTemplate, isPlainObject, isRefitFitted, labelsOf, leadKey, leakWarnings, MAX_BOOTSTRAP_MEMORY_MB, MAX_GRID_CANDIDATES, metricDefinition, missingPredictors, MODELS, namingSplitSeed, oneOf, oneWeightsOption, onlyOptions, outOfFold, parameterGrid, partOfY, PatworksError, pipeline, plainCopy, planOf, pls, plsda, plsFamilyError, positive, predefinedSplit, Predictions, probability, refitFailure, refitFolds, report, requireClasses, requireEngine, requireFinite, resolvePlan, resolveSplit, resolveSteps, rowsTogether, rowWeights, runClassSearch, sameAxis, searching, searchInput, searchScoring, selectFeatures, selectionEngineError, selectionError, severalPart, shown, sortedCodes, SPLIT_KEYS, splitDesign, splitError, splitFoldIds, splitOnly, splitRecord, strictJSON, uncertaintyError, uncertaintyFailure, unpackResult, viaCopies, viaExtras, wholeNumber, workflowError, workflowFolds, workflowOptions, xengine }) {
   /** A pipeline template as the engine's grid candidate. */
   function candidateSpec(template) {
     const last = template.steps[template.steps.length - 1];
@@ -67,8 +67,18 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
     return engineFailure(new Error(message), "CV_FAILED", dataset);
   }
 
-  /** The held-out predictions of a regression `template` fitted for every fold or split of `plan`: in row order, or one split after the other. */
-  async function refittedHeld(template, dataset, plan, em) {
+  /** The held-out predictions of `template` fitted for every fold or split of `plan`: in row order, or one split after the other. Of a classifier (`classed`: responses.js' classified) its lists. */
+  async function refittedHeld(template, dataset, plan, em, classed = null) {
+    if (classed) {
+      const lists = {};
+      let done = 0;
+      const put = (p, rows) => {
+        for (const [key, list] of Object.entries(classed.held(p))) rows.forEach((row, j) => ((lists[key] ??= [])[plan.splits ? done + j : row] = list[j]));
+        done += rows.length;
+      };
+      await refitFolds(template, dataset, plan.splits ?? foldDesign(plan.foldIds), put, plan.splits ? splitFailure(plan) : refitFailure(dataset, plan), null, em);
+      return lists;
+    }
     if (!plan.splits) return outOfFold(template, dataset, plan.foldIds, refitFailure(dataset, plan), em);
     const values = new Float64Array(plan.rows.length);
     let at = 0;
@@ -80,7 +90,7 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
     return values;
   }
 
-  /** The scores of the held-out `predictions` on `plan`: with splits every appearance of a row counts. `apart`: responses.js, for several responses or missing references. */
+  /** The scores of the held-out `predictions` on `plan`: with splits every appearance of a row counts. `apart`: responses.js, for several responses, missing references or labels. */
   async function scoreHeld(template, dataset, scoring, predictions, plan, weights, apart) {
     if (!apart && !plan.splits) return cvScores(scoring, dataset.y, predictions, plan.foldIds, weights);
     if (apart || scoring.fn) return (apart ?? (await severalPart.get())).searchScores(template, dataset, scoring, predictions, plan, weights);
@@ -102,24 +112,24 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
    * order where every row was held out once, else null; of a list of splits
    * also those of each split, and all of them one split after the other
    * (pooledPredictions) with their rows (pooledSampleIndices), and the design.
+   * `classed`: of a classifier, whose `held` are lists.
    */
-  function heldFields(plan, values, dataset) {
+  function heldFields(plan, held, dataset, classed = null) {
     const { design } = plan;
-    const whole = (list) => heldOut(dataset.ids.slice(), list, dataset);
-    if (!design) return { predictions: whole(Float64Array.from(values)) };
     const q = dataset.responseNames.length;
-    const of = (rows, list) => heldOut(rows.map((i) => dataset.ids[i]), list, dataset);
+    const { pick, of } = classed ?? {
+      pick: (values, places) => partOfY(values, q, places, [...Array(q).keys()]),
+      of: (rows, values) => heldOut(rows.map((i) => dataset.ids[i]), values, dataset),
+    };
+    const rows = [...dataset.ids.keys()];
+    if (!design) return { predictions: of(rows, pick(held, rows)) };
     const order = design.splits.flatMap((s) => s.testIndices);
-    const pooled = plan.splits ? Float64Array.from(values) : partOfY(values, q, order, [...Array(q).keys()]);
-    let predictions = null;
-    if (design.isPartition) {
-      const inOrder = new Float64Array(pooled.length);
-      order.forEach((i, k) => inOrder.set(pooled.subarray(k * q, (k + 1) * q), i * q));
-      predictions = whole(inOrder);
-    }
+    const pooled = plan.splits ? held : pick(held, order);
+    const places = new Map(order.map((row, k) => [row, k]));
+    const predictions = design.isPartition ? of(rows, pick(pooled, rows.map((row) => places.get(row)))) : null;
     let at = 0;
-    const splitPredictions = design.splits.map(({ testIndices: rows }) => of(rows, pooled.slice(at, (at += rows.length * q))));
-    return { predictions, splitPredictions, pooledPredictions: of(order, pooled), pooledSampleIndices: order, ...designFields(plan) };
+    const splitPredictions = design.splits.map(({ testIndices }) => of(testIndices, pick(pooled, testIndices.map(() => at++))));
+    return { predictions, splitPredictions, pooledPredictions: of(order, pick(pooled, order.map((_, k) => k))), pooledSampleIndices: order, ...designFields(plan) };
   }
 
   const GRID_SEARCH_OPTIONS = [...SPLIT_KEYS, "splits", "groups", "scoring", "direction", "aggregation", "refit", "errorAction", "weights", "sampleWeights", "allowNonconvergedEM", "onProgress"];
@@ -146,8 +156,9 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
    *   groups       labels, the name of a column, or true for the dataset's
    *                groups: refuse folds or splits that put one group in
    *                training and test (GROUP_LEAKAGE). It draws none
-   *   scoring      "auto" (the RMSE), a metric name ("rmse", "r2", "sep",
-   *                ...) or (truth, predictions[, weights]) => number
+   *   scoring      "auto" (the RMSE; of classifiers the accuracy), a metric
+   *                name ("rmse", "r2", "sep", ...; "balancedAccuracy", "mcc")
+   *                or (truth, predictions[, weights]) => number
    *   direction    "auto" (the metric's), "minimize" or "maximize"; required
    *                with a scoring function
    *   aggregation  "auto" or "pooled" (one score of all held-out predictions)
@@ -174,6 +185,14 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
    * predictionEnsemble(), is cross-validated by refitting it on every
    * training fold (as crossValidate does), whatever its steps. Ties keep the
    * earlier candidate.
+   * A classification pipeline is refitted in every fold too, and scored by its
+   * labels against the dataset's classes; reference values are then not
+   * needed. bestCV has labels for predictions, and the pooled accuracy,
+   * balanced accuracy and MCC (metrics). plsda() with "auto" is scored by the
+   * accuracy here, as in PATworks, where crossValidate takes the balanced
+   * accuracy. A grid with classifiers and regressions is refused (MIXED_SCORING)
+   * unless `scoring` names a metric: the classifiers fail one of values, and
+   * the values of a regression have next to no accuracy.
    * Spectra may contain NaN (missing values): a candidate whose first step is
    * fittedImputerStep(), with any model or in every member of an ensemble, or
    * a pls() with missingX: "em" and no step before it, is then evaluated as
@@ -214,14 +233,19 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
       if (typeof refit !== "boolean") throw new PatworksError("INVALID_OPTION", `refit must be true or false; got ${shown(refit)}.`);
       checkAllowNonconvergedEM(o.allowNonconvergedEM);
       const onProgress = callback(o.onProgress, "onProgress");
-      const scoring = searchScoring("gridSearch", o);
+      // What "auto" is, and whether a direction agrees with it, is known with the candidates.
+      const auto = o.scoring === undefined || /^auto$/i.test(o.scoring);
+      if (auto) oneOf(o.direction ?? "auto", "direction of gridSearch", ["auto", "minimize", "maximize"]);
+      let scoring = searchScoring("gridSearch", auto ? { ...o, direction: "auto" } : o);
       // Several responses, or rows without a reference, which only a pls() with missingY: "omit" leaves out: scored in responses.js.
       const { responseNames: responses, Y } = dataset;
       const known = dataset.hasReference();
       const infinite = (values) => values.some((v) => Math.abs(v) === Infinity);
       const missingResponses = Y.some(Number.isNaN) && !infinite(Y) && !infinite(dataset.X);
-      const apart = responses.length > 1 || missingResponses ? await severalPart.get() : null;
-      const gapped = searchInput(dataset, missingResponses ? false : known);
+      let apart = responses.length > 1 || missingResponses ? await severalPart.get() : null;
+      // (Classifiers read none: whether they matter is then known with the candidates. Of two faults the missing reference is named first, unless there is none at all.)
+      const unsure = missingResponses || (dataset.classes !== null && !Y.every(Number.isFinite) && !(infinite(dataset.X) && known.includes(true)));
+      const gapped = searchInput(dataset, unsure ? false : known);
       const needsAll = () => searchInput(dataset, known, route === "gridSearch" ? ', or with missingY: "omit" of pls()' : "");
       let plan;
       let weights;
@@ -229,7 +253,7 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
         plan = searchPlan(dataset, o);
         weights = rowWeights(o.weights, dataset.rows);
       };
-      if (!missingResponses) design(); // (else once a candidate leaves such rows out: without one they are the first fault)
+      if (!unsure) design(); // (else once a candidate leaves such rows out: without one they are the first fault)
       const total = grid.length;
 
       // Build every candidate and check its options, as PATworks' constructors
@@ -242,18 +266,25 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
       const specs = [];
       const built = [];
       const chained = [];
-      // Wave-7 regressors and ensembles: cross-validated by refitting every fold (their section).
+      // Wave-7 regressors, ensembles and classifiers: cross-validated by refitting every fold (their section).
       const refitted = [];
+      const classed = []; // of a classifier what its held-out labels are (responses.js)
+      const kinds = new Set();
       for (let k = 0; k < total; k++) {
         try {
           const template = await factory(plainCopy(grid[k]));
           const how = resolvePlan(isPipelineTemplate(template) ? template : null, "gridSearch", { k, got: describeWorkflow(template), responses, missingResponses });
           const pre = template.steps?.slice(0, -1) ?? [];
           if (pre.length) resolveSteps(pre);
-          if (responses.length > 1 && !how.several) checkInput(how, dataset, { response: true }); // (a model of pure spectra learns none of them, but its score needs one)
+          const labels = how.model.kind === "classifier";
+          kinds.add(labels);
+          if (labels) {
+            classed[k] = (await severalPart.get()).classified(template, dataset, "A classifier");
+            if (scoring.metric && !auto) classScoring(scoring.metric);
+          } else if (responses.length > 1 && !how.several) checkInput(how, dataset, { response: true }); // (a model of pure spectra learns none of them, but its score needs one)
           // predictorMatrix: gaps only for a candidate that fits with missing values.
           if (gapped && !how.missing) throw missingPredictors(dataset, route === "gridSearch" ? how : planOf(pre, route));
-          if (missingResponses && !how.omits) needsAll();
+          if (unsure && !labels && !how.omits) needsAll();
           // Plain steps share their work between the candidates; a chain with
           // steps refitted in every fold runs alone, and so does a template
           // the engine's loops do not take (another model, an orthogonal
@@ -267,10 +298,14 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
           outcomes[k].error = asPatworksError(error, "FACTORY_FAILED");
         }
       }
-      if (missingResponses) {
-        if (!refitted.length) needsAll();
+      if (kinds.size > 1 && !scoring.metric) throw workflowError("patworks:modelSelection:MixedScoring", "A scoring function would compare values of some candidates (regressions) with classes of others (classifiers): search them apart.");
+      if (kinds.size > 1 && auto) throw workflowError("patworks:modelSelection:MixedScoring", 'Scoring="auto" chose different metrics for different candidates (regressions: "rmse", classifiers: "accuracy"): search them apart, or set scoring explicitly.');
+      if (auto && kinds.size) scoring = searchScoring("gridSearch", o, kinds.has(true) ? "accuracy" : "rmse");
+      if (unsure) {
+        if (!refitted.length && !kinds.has(true)) needsAll();
         design();
       }
+      if (!kinds.has(false)) apart = null; // (labels, whatever the responses are)
       // Candidates that begin with the same row-wise steps follow each other: those steps then run once for all of them.
       for (const list of [chained, refitted]) {
         const keys = new Map(list.map((k) => [k, templates[k].steps ? leadKey(templates[k].steps.slice(0, -1)) : ""]));
@@ -315,12 +350,12 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
         numCrossValidations++;
         await report(onProgress, { stage: "cross-validation", done: total - chained.length - refitted.length + j + 1, total });
       }
-      const shared = apart?.sharedFits(refitted.map((k) => templates[k]), dataset, plan, plan.splits && splitFailure(plan));
+      const shared = apart?.sharedFits(refitted.filter((k) => !classed[k]).map((k) => templates[k]), dataset, plan, plan.splits && splitFailure(plan));
       for (const [j, k] of refitted.entries()) {
         let fits = 1;
         try {
           const em = emLog(plan.numFolds);
-          const held = shared ? await shared(templates[k]) : { em, predictions: await refittedHeld(templates[k], dataset, plan, em) };
+          const held = shared && !classed[k] ? await shared(templates[k]) : { em, predictions: await refittedHeld(templates[k], dataset, plan, em, classed[k]) };
           fits = held.fits ?? 1;
           if (!o.allowNonconvergedEM) held.em.requireConvergence(route === "plsPathSearch" ? "gridSearch ranks it with allowNonconvergedEM: true." : undefined);
           Object.assign(outcomes[k], held);
@@ -339,7 +374,7 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
         let s = null;
         if (outcome.predictions) {
           try {
-            s = await scoreHeld(templates[k], dataset, scoring, outcome.predictions, plan, weights, apart);
+            s = await (classed[k] ? scoreHeld(templates[k], dataset, scoring, outcome.predictions.labels, plan, weights, severalPart.now) : scoreHeld(templates[k], dataset, scoring, outcome.predictions, plan, weights, apart));
             if (!Number.isFinite(s.score)) throw workflowError("patworks:modelSelection:InvalidScore", "Candidate selection score is undefined or nonfinite and cannot be ranked.");
             scores[k] = s.score;
           } catch (error) {
@@ -378,18 +413,21 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
         bestEstimator = await templates[best].fit(dataset);
         warnings.push(...fitWarnings(bestEstimator, "the refit on all rows"));
       }
+      const said = classed[best]?.said(outcomes[best].predictions, plan.rows ?? [...dataset.ids.keys()], weights);
+      if (said) for (const text of [...(plan.splits ? severalPart.now.unlearned(dataset, plan.splits) : []), ...said.warnings.map((text) => `Candidate ${best}: ${text}`)]) warnings.push(text);
       return {
         results,
         bestIndex: best,
         bestParameters: parameters[best],
         bestScore: bestRow.score,
         bestCV: {
-          ...heldFields(plan, outcomes[best].predictions, dataset),
+          ...heldFields(plan, outcomes[best].predictions, dataset, classed[best]),
+          ...said?.fields,
           score: bestRow.score,
           pooledScore: bestRow.pooledScore,
           meanScore: bestRow.meanScore,
           foldScores: bestRow.foldScores,
-          ...apart?.unscored(dataset),
+          ...(classed[best] ? {} : apart?.unscored(dataset)),
           ...(outcomes[best].em ?? emLog(plan.numFolds)).fields(),
         },
         bestEstimator,

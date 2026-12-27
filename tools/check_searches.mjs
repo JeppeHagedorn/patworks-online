@@ -661,6 +661,143 @@ console.log("\nplsPathSearch on splits\n");
   }
 }
 
+console.log("\ngridSearch and randomSearch of classifiers\n");
+{
+  const labels = (r) => (r.bestCV ?? r).pooledPredictions.labels;
+  const lists = (p) => JSON.stringify(["ids", "labels", "strict", "nearest", "membership", "rejected", "ambiguous", "classes", "className", "components", "model"].map((key) => p?.[key] ?? null));
+  const bare = new pw.Dataset({ ...study, y: study.y.map(() => NaN) });
+  const factories = {
+    knn: (neighbors) => P(pw.snv(), pw.knn({ neighbors, distanceWeight: "inverse" })),
+    lda: (regularization) => P(pw.snv(), pw.discriminantAnalysis({ regularization })),
+    plsda: (components) => P(pw.snv(), pw.plsda({ components })),
+  };
+  // Four settings each, on the four lists, against GridSearchCV; and the first of the highest is chosen.
+  for (const [name, make] of Object.entries(factories)) {
+    let [worst, chosen, others] = [0, true, 0];
+    for (const { splits, classifierGrids } of Object.values(reference.designs)) {
+      for (const scoring of ["accuracy", "balancedAccuracy"]) {
+        const expected = classifierGrids[name][scoring];
+        const found = await pw.gridSearch(({ s }) => make(s), { s: reference.settings[name] }, study, { splits, scoring, aggregation: "mean-fold", refit: false });
+        worst = Math.max(worst, apart(found.results.map((r) => r.score), expected));
+        const highest = Math.max(...expected);
+        chosen &&= found.bestIndex === expected.findIndex((v) => highest - v < 1e-12) && found.results[found.bestIndex].rank === 1 && found.direction === "maximize";
+        others += found.bestIndex > 0;
+      }
+    }
+    within(`${name}: accuracy and balanced accuracy of four settings on four lists, by GridSearchCV`, worst, 1e-12);
+    check(`${name}: the first of the highest is chosen${others ? `, which is another than the first of all ${others} times of 8` : ""}`, chosen);
+  }
+
+  // One candidate against crossValidate(), which for plsda() on folds is another way: one fit for all counts, in the engine.
+  for (const [name, make] of Object.entries(LABELLING)) {
+    const wrong = [];
+    for (const [design, options] of Object.entries({ ...Object.fromEntries(Object.entries(DESIGNS).map(([key, splits]) => [key, { splits }])), folds, "folds by name": named, "folds as splits": { splits: await pw.makeSplits(study, { numFolds: 4, seed: 11 }) } })) {
+      for (const scoring of [{ scoring: "accuracy" }, { scoring: "balancedAccuracy", weights }, { scoring: "accuracy", aggregation: "mean-fold" }, { scoring: (truth, said, w) => truth.reduce((sum, c, i) => sum + (c !== said[i]) * (w?.[i] ?? 1), 0), direction: "minimize", weights }]) {
+        const one = await pw.gridSearch(() => make(), [{}], study, { ...options, ...scoring, refit: false });
+        const { direction: _, ...asked } = scoring;
+        const cv = await pw.crossValidate(make(), study, { ...options, ...asked });
+        const own = one.bestCV;
+        const same =
+          one.bestScore === cv.score && one.scoring === cv.scoring && (cv.pooledScore === undefined || Object.is(own.pooledScore, cv.pooledScore ?? NaN)) && (!cv.foldScores || alike([own.meanScore, ...own.foldScores], [cv.meanScore, ...cv.foldScores])) && lists(own.predictions) === lists(cv.predictions) &&
+          (!options.splits || (lists(own.pooledPredictions) === lists(cv.pooledPredictions) && own.splitPredictions.every((part, k) => lists(part) === lists(cv.splitPredictions[k])) && alike(own.pooledSampleIndices, cv.pooledSampleIndices))) &&
+          ["accuracy", "balancedAccuracy", "mcc"].every((key) => !cv.metrics || Object.is(own.metrics[key], cv.metrics[key])) && ["notAssigned", "rejected", "ambiguous", "model"].every((key) => own[key] === cv[key]) &&
+          JSON.stringify(one.foldIds) === JSON.stringify(cv.foldIds) && one.numFolds === (cv.numFolds ?? cv.numSplits) && one.method === cv.method;
+        if (!same) wrong.push(`${design}, ${scoring.scoring}: ${one.bestScore} and ${cv.score}`);
+      }
+    }
+    check(`${name}: one candidate is crossValidate() of it, its labels, scores and counts, on four lists and three kinds of folds`, !wrong.length, wrong.slice(0, 3).join("\n         "));
+  }
+
+  // The fit on all rows, the default measure, the draw, and that no reference value is read.
+  for (const [name, make] of Object.entries(LABELLING)) {
+    const search = await pw.gridSearch(({ k }) => [make, factories.knn][k](k ? 3 : undefined), { k: [0, 1] }, study, folds);
+    const best = await [make, () => factories.knn(3)][search.bestIndex]().fit(study);
+    const text = lists(await best.predict(study));
+    const without = await pw.gridSearch(({ k }) => [make, factories.knn][k](k ? 3 : undefined), { k: [0, 1] }, bare, folds);
+    check(`${name} and knn(): the accuracy by default, the best fitted on all rows, the same without reference values`, search.scoring === "accuracy" && search.direction === "maximize" && lists(await search.bestEstimator.predict(study)) === text && lists(await without.bestEstimator.predict(study)) === text && alike(without.results.map((r) => r.score), search.results.map((r) => r.score)));
+    for (const fitted of [best, search.bestEstimator, without.bestEstimator]) fitted.dispose();
+  }
+  const { bestIndex } = await pw.gridSearch(({ k }) => factories.plsda([2, 2, 1][k]), { k: [0, 1, 2] }, study, { ...folds, scoring: "accuracy", refit: false });
+  check("of two alike the earlier", bestIndex !== 1);
+  const drawn = await pw.randomSearch(({ s }) => factories.knn(s), { s: [1, 3, 5, 7, 9] }, study, { splits: DESIGNS.repeats, numCandidates: 5, refit: false });
+  const listed = await pw.gridSearch(({ s }) => factories.knn(s), { s: [1, 3, 5, 7, 9] }, study, { splits: DESIGNS.repeats, refit: false });
+  check("randomSearch() of every candidate is the grid", drawn.results.every((row) => Object.is(row.score, listed.results[drawn.candidateIndices[row.candidate]].score)) && drawn.bestScore === listed.bestScore && drawn.scoring === "accuracy" && drawn.bestCV.metrics.accuracy === drawn.bestScore);
+  const pair = new pw.Dataset({ ...two, classes: study.classes, className: "Kind" });
+  const several = await pw.gridSearch(({ s }) => factories.knn(s), { s: [1, 3, 5] }, pair, { ...folds, refit: false });
+  check("data with two responses: labels all the same, and no word of units", several.bestCV.predictions.labels.length === n && !several.warnings.length && several.bestScore === (await pw.gridSearch(({ s }) => factories.knn(s), { s: [1, 3, 5] }, study, { ...folds, refit: false })).bestScore);
+  const filled = await pw.gridSearch(({ em }) => (em ? P(pw.plsda({ components: 2, missingX: "em" })) : P(pw.fittedImputerStep(), pw.plsda({ components: 2 }))), { em: [true, false] }, new pw.Dataset({ ...gapped, classes: study.classes }), { ...folds, refit: false });
+  check("spectra with gaps, filled in every fold by a step or by plsda() itself", filled.results.every((r) => r.status === "passed"), filled.results.map((r) => r.errorMessage).join());
+
+  // Nothing of a row reaches a split whose lists do not have it, nor the class of a held-out row its label; each repeat is that repeat alone.
+  for (const [name, make] of Object.entries(LABELLING)) {
+    const run = (d, options) => pw.gridSearch(() => make(), [{}], d, { ...options, scoring: () => 1, direction: "maximize", refit: false });
+    let still = true;
+    for (const design of ["time", "own lists"]) {
+      const splits = DESIGNS[design];
+      const { splitPredictions: before } = (await run(study, { splits })).bestCV;
+      for (const [k, { trainIndices, testIndices }] of splits.entries()) {
+        const X = Float64Array.from(study.X, (v, at) => (trainIndices.includes(Math.floor(at / p)) || testIndices.includes(Math.floor(at / p)) ? v : 1 + ((7 * at) % 11)));
+        const changed = new pw.Dataset({ ...study, X, classes: study.classes.map((c, i) => (trainIndices.includes(i) ? c : "abc"[("abc".indexOf(c) + 1 + (i % 2)) % 3])) });
+        still &&= alike((await run(changed, { splits })).bestCV.splitPredictions[k].labels, before[k].labels);
+      }
+    }
+    const { repeats } = DESIGNS;
+    const together = labels(await run(study, { splits: repeats }));
+    let alone = true;
+    for (let r = 0; r < 5; r++) {
+      const own = repeats.slice(5 * r, 5 * r + 5);
+      const { predictions } = (await run(study, { foldIds: all.map((i) => own.findIndex((s) => s.testIndices.includes(i))) })).bestCV;
+      alone &&= alike(own.flatMap((s) => s.testIndices).map((i) => predictions.labels[i]), together.slice(r * n, (r + 1) * n));
+    }
+    check(`${name}: a split's labels depend on its own lists alone, and each of five repeats is that repeat alone`, still && alone, `${still} ${alone}`);
+  }
+
+  // PATworks' tests.
+  const { classesByFold: byFold, irisByMcc, svmda } = upstream;
+  const own = (X, classes) => small(X, { y: new Float64Array(X.length).fill(NaN), classes, className: "class" });
+  const unseen = await pw.gridSearch(({ k }) => P(pw.plsda({ components: k })), { k: byFold.components }, own(byFold.X, byFold.classes), { foldIds: byFold.foldIds, scoring: byFold.scoring });
+  check("ParallelSearchTest: every fold holds out the class that it did not learn: score 0 for every count, the first is taken and fitted", unseen.results.every((r) => r.score === byFold.score && r.status === "passed") && unseen.bestIndex === 0 && (await unseen.bestEstimator.predict(own(byFold.X, byFold.classes))).labels.length === 18);
+  const { iris } = fixture("plsda_reference");
+  const flowers = own(iris.X, iris.labels);
+  const mcc = await pw.gridSearch(({ k }) => P(pw.plsda({ components: k })), { k: irisByMcc.components }, flowers, { foldIds: iris.labels.map((_, i) => 1 + (i % irisByMcc.numFolds)), scoring: "MCC", refit: false });
+  check("ClassificationMetricsTest: MCC is maximized, and the best score is the highest", mcc.direction === irisByMcc.direction && mcc.scoring === "mcc" && mcc.bestScore === Math.max(...mcc.results.map((r) => r.score)));
+  within("... of iris with 1 to 3 components, by scikit-learn", apart(mcc.results.map((r) => r.score), reference.iris.mcc), 1e-12);
+  const blobs = own(all.slice(0, 30).map((i) => [(i < 15 ? -1 : 1) + Math.round(6 * Math.sin(5 * i)) / 10, (i < 15 ? -0.5 : 0.5) + Math.round(6 * Math.sin(3 * i + 1)) / 10]), all.slice(0, 30).map((i) => (i < 15 ? "a" : "b")));
+  const machines = await pw.gridSearch((s) => P(pw.svmda({ ...svmda.options, ...s })), svmda.grid, blobs, { foldIds: blobs.ids.map((_, i) => i % svmda.numFolds), scoring: svmda.scoring, errorAction: "error" });
+  check("SVMFamilyTest: nu and the kernel scale of svmda(), four candidates (on two clouds of our own)", machines.results.length === svmda.candidates && machines.results.every((r) => r.score > 0.8) && "nu" in machines.bestParameters, machines.results.map((r) => r.score).join());
+
+  // What fails, and what is refused.
+  const mixed = ({ k }) => (k ? factories.knn(k) : P(pw.pls({ components: 2 })));
+  const grid = (make, k, d, options = {}) => pw.gridSearch(make, { k }, d, { ...folds, ...options });
+  const says = {
+    "values and classes by \"auto\"": [() => grid(mixed, [0, 3], study), 'MIXED_SCORING patworks:modelSelection:MixedScoring: Scoring="auto" chose different metrics'],
+    "values and classes by a function": [() => grid(mixed, [0, 3], study, { scoring: () => 1, direction: "minimize" }), "MIXED_SCORING patworks:modelSelection:MixedScoring: A scoring function would"],
+    "the accuracy to be minimized": [() => grid(mixed, [3], study, { direction: "minimize" }), 'DIRECTION_CONFLICT patworks:modelSelection:DirectionConflict: Scoring="auto" chose "accuracy"'],
+    "a direction of no name": [() => grid(mixed, [3], study, { direction: "up" }), "INVALID_OPTION : direction of gridSearch"],
+    "no classes": [() => grid(mixed, [3], new pw.Dataset({ ...study, classes: null })), "NO_SUCCESSFUL_CANDIDATES patworks:modelSelection:NoSuccessfulCandidates: All 1 candidates failed. First failure [NO_CLASSES]: A classifier needs"],
+    "a measure of values": [() => grid(mixed, [3], study, { scoring: "rmse" }), "NO_SUCCESSFUL_CANDIDATES patworks:modelSelection:NoSuccessfulCandidates: All 1 candidates failed. First failure [INVALID_OPTION]: scoring must be a classification metric"],
+    "no reference values, for a regression": [() => grid(mixed, [0], bare), "NON_FINITE MATLAB:validators:mustBeFinite: "],
+    "classes for a one-class model": [() => grid(() => P(pw.oneClassSvm()), [1], study), "NO_SUCCESSFUL_CANDIDATES patworks:modelSelection:NoSuccessfulCandidates: All 1 candidates failed. First failure [INVALID_ESTIMATOR]: A search"],
+  };
+  for (const [name, [run, words]] of Object.entries(says)) {
+    const said = await refusal(run);
+    check(`${name}: refused`, said.startsWith(words), said);
+  }
+  const values = await grid(mixed, [0, 3], study, { scoring: "rmse", refit: false });
+  check("with a measure of values named, the classifier among regressions fails alone", values.results.map((r) => r.status).join() === "passed,failed" && values.bestCV.predictions.values.length === n);
+  const constant = own(blobs.ids.map((_, i) => [i % 3, (i * 7) % 5]), blobs.classes.map((_, i) => (i % 5 ? "many" : "few")));
+  const undefinedMcc = await grid(({ k }) => P(pw.knn({ neighbors: k })), [1, 19], constant, { foldIds: blobs.ids.map((_, i) => i % 3), scoring: "mcc", refit: false });
+  check("one class for every row has no MCC: such a candidate fails alone", undefinedMcc.results[1].status === "failed" && undefinedMcc.results[1].errorId === "patworks:modelSelection:InvalidScore" && undefinedMcc.results[0].status === "passed", JSON.stringify(undefinedMcc.results.map((r) => [r.score, r.errorMessage])));
+  const byClass = all.slice().sort((a, b) => study.classes[a].localeCompare(study.classes[b]));
+  const early = await pw.gridSearch(() => factories.knn(3), [{}], study, { splits: [{ trainIndices: byClass.slice(0, 20), testIndices: byClass.slice(20, 28) }] });
+  check("a split that never saw a class of its test rows is said", early.warnings.join().includes("1 of 1 splits test samples of a class that is not among their training samples (split 1: c)"), early.warnings.join());
+  const loose = await grid(() => LABELLING["simca, strict"](), [1], study, { refit: false });
+  const plain = await pw.crossValidate(LABELLING["simca, strict"](), study, folds);
+  check("what crossValidate() warns of is said of the best candidate", plain.warnings.every((text) => loose.warnings.some((said) => said.endsWith(text))) && loose.warnings.length === plain.warnings.length, loose.warnings.join());
+  const lotted = await refusal(() => grid(mixed, [3], grouped, { groups: true }));
+  check("folds that cut groups are refused for a classifier too", lotted.startsWith("GROUP_LEAKAGE "), lotted);
+}
+
 console.log(`\n(${((performance.now() - t0) / 1000).toFixed(1)} s)`);
 console.log(failures ? `\n${failures} check(s) FAILED` : "\nall checks of the searches passed");
 process.exit(failures ? 1 : 0);

@@ -9041,6 +9041,7 @@ const WORKFLOW_CODES = {
   "patworks:modelSelection:InvalidStepFilter": "INVALID_OPTION",
   "patworks:modelSelection:NoSuccessfulCandidates": "NO_SUCCESSFUL_CANDIDATES",
   "patworks:modelSelection:MissingDirection": "MISSING_DIRECTION",
+  "patworks:modelSelection:MixedScoring": "MIXED_SCORING",
   "patworks:modelSelection:DirectionConflict": "DIRECTION_CONFLICT",
   "patworks:modelSelection:InvalidScore": "INVALID_SCORE",
   "patworks:modelSelection:InvalidWeights": "INVALID_OPTION",
@@ -9199,11 +9200,11 @@ function labelCodes(values, rows, name, id, message) {
 
 /**
  * Scoring, direction and aggregation of a search (gridSearch's
- * resolveSearchDirection and resolveAggregation): "auto" scores by the
- * pooled RMSE, a metric name ranks in its own direction, a function needs
- * an explicit direction. Checked before any candidate is built.
+ * resolveSearchDirection and resolveAggregation): "auto" scores by `usual`,
+ * the pooled RMSE if not said, a metric name ranks in its own direction, a
+ * function needs an explicit direction.
  */
-function searchScoring(name, { scoring = "auto", direction = "auto", aggregation = "auto" }) {
+function searchScoring(name, { scoring = "auto", direction = "auto", aggregation = "auto" }, usual = "rmse") {
   oneOf(direction, `direction of ${name}`, ["auto", "minimize", "maximize"]);
   oneOf(aggregation, `aggregation of ${name}`, ["auto", "pooled", "mean-fold"]);
   const resolvedAggregation = aggregation === "auto" ? "pooled" : aggregation;
@@ -9216,7 +9217,7 @@ function searchScoring(name, { scoring = "auto", direction = "auto", aggregation
   if (typeof scoring !== "string") throw new PatworksError("INVALID_OPTION", `scoring of ${name} must be a metric name or a function (truth, predictions[, weights]) => number.`);
   if (/^model$/i.test(scoring)) throw new PatworksError("INVALID_OPTION", 'Scoring "model" (the estimator\'s own score) is not ported; use "r2".');
   const auto = /^auto$/i.test(scoring);
-  const metric = auto ? "rmse" : metricDefinition(scoring).name;
+  const metric = auto ? usual : metricDefinition(scoring).name;
   let resolved = direction;
   if (direction === "auto" || auto) {
     const natural = metricDefinition(metric).direction;
@@ -9446,7 +9447,7 @@ function missingPredictors(dataset, plan) {
   );
 }
 
-/** Cross-validate every candidate on the same folds, rank them and refit the best: (factory, candidates, dataset, { method, folds, foldIds, splits, groups, scoring: "auto", direction, aggregation, weights, refit: true, errorAction: "record", onProgress }) => { results, bestParameters, bestScore, bestCV, bestEstimator, ... }, where factory(settings) gives a pipeline and candidates are parameterGrid()'s. See refits.js. */
+/** Cross-validate every candidate, a regression or a classification pipeline, on the same folds, rank them and refit the best: (factory, candidates, dataset, { method, folds, foldIds, splits, groups, scoring: "auto", direction, aggregation, weights, refit: true, errorAction: "record", onProgress }) => { results, bestParameters, bestScore, bestCV, bestEstimator, ... }, where factory(settings) gives a pipeline and candidates are parameterGrid()'s. See refits.js. */
 export async function gridSearch(...args) {
   return viaPart(refitPart, "gridSearch", args);
 }
@@ -10254,7 +10255,7 @@ export async function summarizeWorkflow(...args) {
 // The searches of settings, recipes and windows and the bootstraps are in
 // refits.js, which loads with the first call.
 
-const refitPart = laterPart("The searches and the bootstraps", () => import("./refits.js"), () => ({ asPatworksError, callback, callScore, chainPayload, chainPayloadWithGroups, chainPredictions, checkFlat, checkInput, checkSplitGroups, classMetric, ClassPredictions, classScoring, core, countList, cvCode, cvScores, Dataset, describeWorkflow, emLog, emWarnings, engineFailure, engineSteps, FittedPipeline, fitWarnings, flag, foldSplits, frozenCopy, groupCodes, heldOut, isAnyModel, isClassifier, isModel, isPipelineTemplate, isPlainObject, isRefitFitted, labelsOf, leadKey, leakWarnings, MAX_BOOTSTRAP_MEMORY_MB, MAX_GRID_CANDIDATES, metricDefinition, missingPredictors, MODELS, namingSplitSeed, oneOf, oneWeightsOption, onlyOptions, outOfFold, parameterGrid, partOfY, PatworksError, pipeline, plainCopy, planOf, pls, plsda, plsFamilyError, positive, predefinedSplit, Predictions, probability, refitFailure, refitFolds, report, requireClasses, requireEngine, requireFinite, resolvePlan, resolveSplit, resolveSteps, rowsTogether, rowWeights, runClassSearch, sameAxis, searching, searchInput, searchScoring, selectFeatures, selectionEngineError, selectionError, severalPart, shown, sortedCodes, SPLIT_KEYS, splitDesign, splitError, splitFoldIds, splitOnly, splitRecord, strictJSON, uncertaintyError, uncertaintyFailure, unpackResult, viaCopies, viaExtras, wholeNumber, workflowError, workflowFolds, workflowOptions, xengine }));
+const refitPart = laterPart("The searches and the bootstraps", () => import("./refits.js"), () => ({ asPatworksError, callback, callScore, chainPayload, chainPayloadWithGroups, chainPredictions, checkFlat, checkInput, checkSplitGroups, classMetric, ClassPredictions, classScoring, core, countList, cvCode, cvScores, Dataset, describeWorkflow, emLog, emWarnings, engineFailure, engineSteps, FittedPipeline, fitWarnings, flag, foldDesign, foldSplits, frozenCopy, groupCodes, heldOut, isAnyModel, isClassifier, isModel, isPipelineTemplate, isPlainObject, isRefitFitted, labelsOf, leadKey, leakWarnings, MAX_BOOTSTRAP_MEMORY_MB, MAX_GRID_CANDIDATES, metricDefinition, missingPredictors, MODELS, namingSplitSeed, oneOf, oneWeightsOption, onlyOptions, outOfFold, parameterGrid, partOfY, PatworksError, pipeline, plainCopy, planOf, pls, plsda, plsFamilyError, positive, predefinedSplit, Predictions, probability, refitFailure, refitFolds, report, requireClasses, requireEngine, requireFinite, resolvePlan, resolveSplit, resolveSteps, rowsTogether, rowWeights, runClassSearch, sameAxis, searching, searchInput, searchScoring, selectFeatures, selectionEngineError, selectionError, severalPart, shown, sortedCodes, SPLIT_KEYS, splitDesign, splitError, splitFoldIds, splitOnly, splitRecord, strictJSON, uncertaintyError, uncertaintyFailure, unpackResult, viaCopies, viaExtras, wholeNumber, workflowError, workflowFolds, workflowOptions, xengine }));
 
 /** Which preprocessing and how many components, by one cross-validation: (candidates, components, dataset, { foldIds or splits, scoring, scoreTolerance, refit, ... }) => gridSearch()'s result and more. See refits.js. */
 export function plsPathSearch(...args) {

@@ -57,13 +57,13 @@
 - Title: Grid search
 - Stage: compare
 - Purpose: Scores every combination of settings by cross-validation.
-- Use it when: Several settings depend on each other, such as the window of a derivative, its order and the number of components, and you can name a few values of each. All are judged on the same folds, and the best is fitted on all samples. If the best value ends its list, make the list longer. The page compares ten fixed recipes; your own values need a script. With few samples, give splits that repeat the folds (makeSplits); for a drifting process, time windows. Several responses count by their mean.
-- Not when: You need the error of new samples: the lowest of many is too good, and the more combinations, the more so. Nested validation judges the search as a whole. Only the number of components varies: comparing over components does all of them in one fit. There are more than 1000 combinations: it refuses; draw random settings instead. The model is a classifier: take the search for PLS-DA.
+- Use it when: Several settings depend on each other, such as the window of a derivative and the number of components, and you can name a few values of each. All are judged on the same folds, and the best is fitted on all samples. If the best value ends its list, lengthen it. The page compares ten fixed recipes; your own values need a script. With few samples, give splits that repeat the folds (makeSplits); for a drifting process, time windows. Several responses count by their mean, classifiers by right classes.
+- Not when: You need the error of new samples: the lowest of many is too good, and the more combinations, the more so. Nested validation judges the search as a whole. Only the number of components varies: comparing over components does all of them in one fit, and so does the search for PLS-DA. There are more than 1000 combinations: it refuses; draw random settings instead. One class is rare: compare by the balanced accuracy or MCC, as the accuracy hardly counts it.
 - Also called: optimise, optimize, tune, hyperparameter, settings, best window, missing reference values
 - Needs: response
 - On the page: check-grid
 - Compare with: plsPathSearch, randomSearch, parameterGrid, nestedValidate
-- Evidence: workflows_reference.json#gridSearch[snvSavgolPls]; workflows_patworks.json#gridSearch.cases; searches_reference.json#designs.repeats; searches_patworks.json#repeatedRows
+- Evidence: workflows_reference.json#gridSearch[snvSavgolPls]; workflows_patworks.json#gridSearch.cases; searches_reference.json#designs.repeats; searches_patworks.json#repeatedRows; searches_reference.json#designs.repeats.classifierGrids
 
 ## nextReferenceSample
 
@@ -268,7 +268,7 @@ try {
 | foldIds | The fold of each row, in place of method | | none | from makeSplits |
 | splits | Any design of makeSplits, instead of method: repeats, hold-outs or time windows. A sample left out more than once counts each time | | none | leave out |
 | groups | Refuses folds that split a batch: true for the batches of the data, or the name of another column of the samples | | none | true, when batches are kept whole |
-| scoring | What is compared: "auto" is the RMSE; the name of another measure, such as "mae" or "r2"; or a function of yours, which needs direction | | "auto" | "auto" |
+| scoring | What is compared: "auto" is the RMSE, of classifiers the share of right classes; the name of another measure, such as "mae", "r2" or "mcc"; or a function of yours, which needs direction | | "auto" | "auto" |
 | direction | Whether a high or a low score is good | | "auto" | leave out |
 | aggregation | "auto" and "pooled" give one error over all samples left out; "mean-fold" the mean of the errors of the folds | | "auto" | "auto" |
 | weights | A weight for each row, used in the score only | | none | leave out |

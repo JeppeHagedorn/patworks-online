@@ -8148,6 +8148,11 @@ const search = await pw.gridSearch(factory, grid, cal, { method: "venetian", fol
 console.table(search.results);   // candidate, parameters, score, meanScore, pooledScore, foldScores, rank, status
 search.bestParameters;           // { window: 15, components: 4 }; bestEstimator is it refitted on all rows
 
+// Classifiers, by the share of right labels (or scoring: "mcc", "balancedAccuracy").
+const kinds = pw.datasets.withClasses(cal, Array.from(cal.y, (v) => (v < 11.5 ? "low" : "high")), { name: "Extract" });
+const vote = await pw.gridSearch(({ k }) => pw.pipeline(pw.snv(), pw.knn({ neighbors: k })), { k: [1, 3, 5] }, kinds, { method: "venetian", folds: 5 });
+vote.bestScore; vote.bestCV.predictions.labels;
+
 // On any design: here 5 folds, drawn 5 times. Every held-out appearance of a row counts in the score.
 const design = await pw.makeSplits(cal, { method: "kfold", numFolds: 5, numRepeats: 5 });
 const steady = await pw.gridSearch(factory, grid, cal, { splits: design });
@@ -8202,6 +8207,17 @@ const steps = pw.stepGrid(pw.savgol, { window: [7, 11, 15], polyOrder: 2, deriva
   `errorMessage`) unless `errorAction: "error"`; all failing is
   `NO_SUCCESSFUL_CANDIDATES`. The factory gets a copy of its settings, and
   `results[].parameters` keep a frozen one.
+  Classification pipelines (`plsda()`, `simca()`, `knn()`,
+  `discriminantAnalysis()`, `svmda()` and those of later families) are
+  candidates too: refitted in every fold, their labels scored against the
+  dataset's classes. "auto" is then the accuracy, as in PATworks, also of a
+  `plsda()`, for which `crossValidate` takes the balanced accuracy; "mcc",
+  "balancedAccuracy" or a function of labels can be asked for. No reference
+  value is read. `bestCV.predictions` are labels, `bestCV.metrics` the three
+  measures. Classifiers and regressions in one grid are refused before
+  anything is fitted unless a metric is named (`MIXED_SCORING`; PATworks
+  refuses it after the fits, if some of both passed). For the number of
+  components of one `plsda()`, `plsdaPathSearch` fits once for all.
   Candidates sharing their leading row-wise steps (SNV, derivatives,
   selectors) compute them once, and candidates differing only in the
   component count share one fit per fold, as `plsPathSearch` does: 15
@@ -8293,7 +8309,11 @@ split whose lists do not have it. `crossValidate` of classifiers on the same
 designs gives the labels of scikit-learn's k-NN, of a linear discriminant
 analysis written in NumPy and of PLS-DA on scikit-learn's `PLSRegression`, with
 scikit-learn's accuracy, balanced accuracy and MCC; and for seven pipelines
-(`simca()` and `svmda()` too) those of fits by hand on each split. `tests/searches.rs` holds folds given as
+(`simca()` and `svmda()` too) those of fits by hand on each split.
+`gridSearch` of k-NN, discriminant analysis and PLS-DA with four settings each
+gives the accuracies and balanced accuracies of `GridSearchCV` on these lists
+(1e-12) and its choice, MCC of PLS-DA on iris those of scikit-learn, and one
+candidate `crossValidate` of it for the seven pipelines, on lists and folds. `tests/searches.rs` holds folds given as
 splits to the bits of the fold ids. The same script holds 49 results of all
 searches with folds, bit for bit, as they were before.
 On beer (40 x 926) 50 candidates take 0.1 s on 5 folds and 0.3 s on 5 x 5.

@@ -133,17 +133,18 @@ export function familyChecks(pw, at = web) {
     // (A method without options has one setting.)
     const search = () => pw.gridSearch(({ k }) => make(settings[k]), { k: settings.map((_, k) => k) }, data, { foldIds });
     const trial = () => pw.permutationTest(template(), data, { numPermutations: 3, cv: { foldIds } });
+    const { results, bestParameters, bestEstimator } = await search();
+    const scores = [];
+    for (const s of settings) scores.push((await pw.crossValidate(make(s), data, { foldIds, scoring: classes ? "accuracy" : "rmse" })).score);
+    const best = scores.indexOf(classes ? Math.max(...scores) : Math.min(...scores));
+    // (Two settings of a classifier can be right as often.)
+    check(`gridSearch chooses among ${settings.length} settings as their cross-validations say`, (classes || new Set(scores).size > 1 || settings.length === 1) && bestParameters.k === best && results.every(({ score }, k) => Math.abs(score - scores[k]) <= 1e-12 * scores[k]), `${JSON.stringify(bestParameters)}, scores ${scores}`);
+    check("... and its bestEstimator is that pipeline, fitted on all rows", alike(said(await bestEstimator.predict(data)), said(await (await make(settings[best]).fit(data)).predict(data))));
     if (classes) {
-      // (These two routes take regression models; a classifier is told so.)
-      const [a, b] = [await refusal(search), await refusal(trial)];
-      check("gridSearch and permutationTest refuse a classifier and say why", [a, b].every((text) => /classifi|regression/.test(text)), `${a} / ${b}`);
+      // (It takes regression models; a classifier is told so.)
+      const answer = await refusal(trial);
+      check("permutationTest refuses a classifier and says why", /classifi|regression/.test(answer), answer);
     } else {
-      const { bestParameters, bestEstimator } = await search();
-      const scores = [];
-      for (const s of settings) scores.push((await pw.crossValidate(make(s), data, { foldIds })).rmse);
-      const best = scores.indexOf(Math.min(...scores));
-      check(`gridSearch chooses among ${settings.length} settings as their cross-validations say`, (new Set(scores).size > 1 || settings.length === 1) && bestParameters.k === best, `${JSON.stringify(bestParameters)}, scores ${scores}`);
-      check("... and its bestEstimator is that pipeline, fitted on all rows", alike(said(await bestEstimator.predict(data)), said(await (await make(settings[best]).fit(data)).predict(data))));
       const { pValue } = await trial();
       check("permutationTest runs", pValue > 0 && pValue <= 1, String(pValue));
       const nested = await pw.nestedValidate((train, inner) => pw.gridSearch(({ k }) => make(settings[k]), { k: settings.map((_, k) => k) }, train, inner), data, { method: data.groups ? "groups" : "venetian", folds: 3 });
@@ -201,7 +202,7 @@ export function familyChecks(pw, at = web) {
     check("dispose() ends it", (await refusal(() => fitted.predict(data))).startsWith("STALE_HANDLE"), await refusal(() => fitted.predict(data)));
     const objects = await counted(async () => {
       await pw.crossValidate(template(), data, { foldIds });
-      if (!classes) await pw.gridSearch(({ k }) => make(settings[k]), { k: [0] }, data, { foldIds, refit: false });
+      await pw.gridSearch(({ k }) => make(settings[k]), { k: [0] }, data, { foldIds, refit: false });
     }, at);
     check(`the engine's objects made in the folds are freed (${objects.map(([n, { made }]) => `${n} ${made}`).join(", ") || "none"})`, objects.every(([, { made, freed }]) => made === freed), JSON.stringify(objects));
     check("the data are left as they were", alike(Array.from(data.X), Array.from(asGiven[0])) && alike(Array.from(data.y), Array.from(asGiven[1])));

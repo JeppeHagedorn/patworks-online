@@ -283,11 +283,10 @@ console.log("\nPATworks' own tests of SVMDA\n");
   const three = classedOf(threeClasses.X, threeClasses.labels);
   const cv = await pw.crossValidate(pw.pipeline(pw.svmda()), three, { foldIds: three.ids.map((_, i) => i % 3) });
   check("three classes far apart: all right in cross-validation, in every fold", cv.score === 1 && cv.foldScores.every((v) => v === 1) && String(cv.predictions.labels) === String(three.classes), `${cv.score} ${cv.foldScores}`);
-  // The search of its test, setting by setting: gridSearch() does not take classifiers yet.
   const two = classedOf(search.X, search.labels);
-  const found = [];
-  for (const boxConstraint of search.costs) found.push((await pw.crossValidate(pw.pipeline(pw.standardScale(), pw.svmda({ boxConstraint })), two, { foldIds: two.ids.map((_, i) => i % search.folds) })).score);
-  check("prices 0.1 and 1 behind standardScale(): both name every sample left out", String(found) === "1,1", String(found));
+  const found = await pw.gridSearch(({ boxConstraint }) => pw.pipeline(pw.standardScale(), pw.svmda({ boxConstraint })), { boxConstraint: search.costs }, two, { foldIds: two.ids.map((_, i) => i % search.folds) });
+  const scores = String(found.results.map((r) => r.score));
+  check("the search of its test, prices 0.1 and 1 behind standardScale(): both name every sample left out, and the best, fitted on all, every sample", scores === "1,1" && String((await found.bestEstimator.predict(two)).labels) === String(search.labels), scores);
   const uneven = classedOf(Array.from({ length: refused.sizes[0] + refused.sizes[1] }, (_, i) => [i, i % 3]), Array.from({ length: refused.sizes[0] + refused.sizes[1] }, (_, i) => (i < refused.sizes[0] ? "a" : "b")));
   const many = await refusal(() => pw.pipeline(pw.svmda({ type: "nu", nu: refused.nu })).fit(uneven));
   check(`nu ${refused.nu} for classes of ${refused.sizes}: refused, with the most that can be`, many.startsWith("INVALID_OPTION patworks:classification:InfeasibleNu") && many.includes(String(refused.limit)), many);

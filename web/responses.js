@@ -474,10 +474,11 @@ export function functions({ checkFoldGroups, checkSplitGroups, classMetric, Clas
     };
   }
 
-  /** cvScores() of the `predicted` rows of `dataset` as crossValidate scores them here (scoringOf), to the bit; where `plan` has splits, `predicted` has one after the other. */
+  /** cvScores() of the `predicted` rows of `dataset` as crossValidate scores them here (scoringOf; of a classifier the labels), to the bit; where `plan` has splits, `predicted` has one after the other. */
   async function searchScores(template, dataset, { metric, fn, aggregation }, predicted, { foldIds, splits, rows }, weights) {
     const { Y, ids, responseNames: names } = dataset;
-    const { scored, scorer: how } = names.length > 1 || Y.some(Number.isNaN) ? scoringOf(template, dataset) : { scored: (at) => at, scorer: null };
+    const labels = template instanceof ClassifierPipeline; // (then `predicted` is a list of them)
+    const { scored, scorer: how } = !labels && (names.length > 1 || Y.some(Number.isNaN)) ? scoringOf(template, dataset) : { scored: (at) => at, scorer: null };
     const scorer = cvScorer(template, dataset, { scoring: fn ?? metric, aggregation, weights: weights ?? undefined }, true, how);
     if (splits) {
       const known = new Set(scored([...ids.keys()]));
@@ -613,15 +614,16 @@ export function functions({ checkFoldGroups, checkSplitGroups, classMetric, Clas
    * rows of `dataset`: held(predictions) their lists, of(rows, lists) a result
    * of these rows, said(lists, rows, weights) the `fields` that a cross-validation
    * adds for all of them (metrics, and of simca() the rows without a label)
-   * and its `warnings`.
+   * and its `warnings`. pick(lists, places) are the lists of some of the rows.
    */
-  function classified(template, dataset) {
+  function classified(template, dataset, what = "crossValidate of a classifier") {
     const { ids, classes: truth, className } = dataset;
-    const classes = classMetric(requireClasses(dataset, "crossValidate of a classifier"), truth, "accuracy").classOrder;
+    const classes = classMetric(requireClasses(dataset, what), truth, "accuracy").classOrder;
     const last = template.steps[template.steps.length - 1];
     const own = last.op === "plsda" ? { components: last.components } : { model: last.op };
     return {
       held: (p) => heldLabels(p, classes),
+      pick: rowsOf,
       of: (rows, lists) => new ClassPredictions({ ids: rows.map((i) => ids[i]), labels: lists.labels, classes: classes.slice(), className, ...own, ...lists }),
       said(lists, rows, weights) {
         const { counts, warnings } = unassignedHeld(template, lists);
@@ -643,5 +645,5 @@ export function functions({ checkFoldGroups, checkSplitGroups, classMetric, Clas
     return [`${lacking.length} of ${splits.length} splits test samples of a class that is not among their training samples (${lacking.slice(0, 5).join("; ")}${more}), which no model can predict.`];
   }
 
-  return { byRows, crossValidate, crossValidateSplits, evaluate: evaluateSeveral, fit, isFitted: (model) => model instanceof FittedSeveralPipeline, mixedUnits, predictionsOf, searchScores, sharedFits, unscored };
+  return { byRows, classified, crossValidate, crossValidateSplits, evaluate: evaluateSeveral, fit, isFitted: (model) => model instanceof FittedSeveralPipeline, mixedUnits, predictionsOf, searchScores, sharedFits, unlearned, unscored };
 }
