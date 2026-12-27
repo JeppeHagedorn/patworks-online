@@ -490,6 +490,92 @@ console.log("The remaining steps: every selector and scaler on the beer spectra"
   }
 }
 
+/**
+ * What a program does with rows that are no spectra: it refuses those that the
+ * engine refuses, and gives what the engine gives of the others. `stricter`
+ * names the rows that the program alone may refuse.
+ */
+async function asEngine(name, fitted, source, given, stricter = []) {
+  const { axis, axisUnit } = fitted;
+  const out = call(source, Object.values(given).map((r) => ["predict", list(r)]));
+  for (const [k, [what, row]] of Object.entries(given).entries()) {
+    const engine = await fitted.predict(dataset([row], null, axis, { axisUnit })).then((p) => p.values[0], (e) => e.code);
+    const own = out[k].value?.[0] ?? out[k].error;
+    const same = typeof engine === "number" ? worst([own], [engine]) <= 1 || (stricter.includes(what) && own === "ValueError") : own === "ValueError";
+    check(`${name}, ${what}: ${typeof own === "number" ? "the engine's prediction" : "refused"}`, same, `${engine} ${own}`);
+  }
+}
+/** No value of a row the model was fitted on, or of its references, stands in the texts of a bundle. */
+function keepsRows(name, files, cal, probes) {
+  const numbers = new Set(Object.values(files).join("\n").match(/-?\d+(?:\.\d+)?(?:e[+-]?\d+)?/g));
+  const shown = new Set(probes);
+  const leaked = cal.X.filter((v) => !Number.isInteger(v) && !shown.has(v) && numbers.has(String(v)));
+  check(`${name}: no value of a calibration spectrum is in the bundle`, leaked.length === 0, Array.from(leaked.slice(0, 5)).join());
+}
+
+console.log("Steps whose numbers come from fitting them again");
+{
+  const cal = beer.role("calibration");
+  const test = beer.role("test");
+  const spectra = Array.from({ length: test.rows }, (_, i) => test.X.subarray(i * test.cols, (i + 1) * test.cols));
+  const p = cal.cols;
+  const t = Array.from({ length: p }, (_, j) => (2 * j) / (p - 1) - 1);
+  const odd = {
+    "a flat scan": Array(p).fill(0.1),
+    "all zeros": Array(p).fill(0),
+    "a parabola": t.map((v) => 1 + 0.2 * v + 0.1 * v * v),
+    "a band of zeros": Array.from(spectra[0], (v, j) => (j >= 400 && j < 500 ? 0 : v)),
+    "a dead half": Array.from(spectra[0], (v, j) => (j >= 463 ? 0.05 : v)),
+    "a spectrum 1000 times weaker": Array.from(spectra[1], (v) => v / 1000),
+    "a negative spectrum": Array.from(spectra[2], (v) => -v),
+  };
+  for (const [name, stricter] of [["BeerEMSC"], ["BeerEMSCFull"]]) {
+    const { steps, ...expected } = reference.cases[name];
+    const fitted = await pw.pipeline(...steps.map(make)).fit(cal);
+    const { files, manifest } = await pw.exportBundle(fitted, test, { calibration: cal, alignment: "strict" });
+    passes(name, files, ["PASS reference.tsv (20 rows)"]);
+    check(`${name}: the manifest names the steps`, manifest.Steps.length === steps.length && manifest.Steps.slice(0, -1).every((s, k) => s === `patworks.preprocessing.${steps[k].op}`), manifest.Steps.join());
+    const { source } = await pw.exportModel(fitted, { calibration: cal });
+    independent(name, source, spectra, expected);
+    keepsRows(name, files, cal, test.X);
+    await asEngine(name, fitted, source, odd, stricter);
+    // A step by another spelling is the same step.
+    const { op, ...options } = steps[0];
+    const lower = await pw.pipeline(pw.step(op.toLowerCase(), options), ...steps.slice(1).map(make)).fit(cal);
+    check(`${name}: a step named in small letters`, (await pw.exportBundle(lower, test)).manifest.Steps[0] === `patworks.preprocessing.${op}`);
+  }
+
+  // The rows they are fitted on again: those of the fit, or, when these were edited since, the calibration given.
+  const steps = () => [pw.emsc(), pw.standardScale(), pw.pls({ components: 3 })];
+  const copy = (data) => new pw.Dataset({ ...data, X: data.X.slice() });
+  const edited = copy(cal);
+  const fitted = await pw.pipeline(...steps()).fit(edited);
+  const before = [await pw.exportModel(fitted), await pw.exportModel(fitted, { calibration: cal })];
+  edited.X[5] += 1;
+  await refused("spectra edited after the fit", () => pw.exportModel(fitted), "NOT_CALIBRATION", "patworks:io:ExportCalibration");
+  check("... the calibration given serves instead: the same program", (await pw.exportModel(fitted, { calibration: cal })).source === before[1].source);
+  // exportModel() works on the data as they are when it is called.
+  const later = copy(cal);
+  const again = await pw.pipeline(...steps()).fit(later);
+  const waiting = [pw.exportModel(again), pw.exportModel(again, { calibration: later })];
+  later.X.fill(0);
+  check("rows edited while the export runs change nothing", (await Promise.all(waiting)).every(({ source }, k) => source === before[k].source));
+  // References that are missing: the steps learned from more rows than the model.
+  const { y, responseName, responseUnit, ...rest } = cal;
+  const Y = Float64Array.from({ length: 2 * cal.rows }, (_, k) => (k % 2 ? Math.sin(k) : y[k / 2]));
+  Y[7] = NaN;
+  const lacking = new pw.Dataset({ ...rest, X: cal.X.slice(), Y, responseNames: ["a", "b"], responseUnits: ["", ""] });
+  const kept = copy(lacking.whereReferences());
+  const omit = pw.pls({ components: 3, missingY: "omit" });
+  const some = await pw.pipeline(pw.emsc(), omit).fit(lacking);
+  const values = (await some.predict(test)).values;
+  const { source } = await pw.exportModel(some, { calibration: kept });
+  const without = (await pw.exportModel(some)).source;
+  close("a model of fewer rows than its steps", call(source, spectra.map((r) => ["predict", list(r)])).flatMap((o) => o.value), values);
+  lacking.X[3] += 1;
+  check("... and the same program after the spectra were edited", (await pw.exportModel(some, { calibration: kept })).source === source && (await pw.exportModel(some)).source === without);
+}
+
 // ---------------------------------------------------- 3: the contract
 
 console.log("Missing and infinite values (ExportMissingDataTest, PortableExportRuntimeTest)");
@@ -559,7 +645,7 @@ console.log("Refusals");
   const cal = dataset(rows(raw.cal), raw.y, raw.axis);
   const fit = (...steps) => pw.pipeline(...steps, pw.pls({ components: 2 })).fit(cal);
   for (const [name, step] of [
-    ["EMSC", pw.emsc()], ["RNV", pw.rnv()], ["PolynomialBaseline", pw.detrend({ order: 1 })], ["AsLS", pw.asls()], ["MedianFilter", pw.medianFilter({ window: 3 })],
+    ["RNV", pw.rnv()], ["PolynomialBaseline", pw.detrend({ order: 1 })], ["AsLS", pw.asls()], ["MedianFilter", pw.medianFilter({ window: 3 })],
     ["VectorNormalizer", pw.vectorNormalize()], ["MinMaxScaler", pw.step("MinMaxScaler")], ["PQN", pw.step("PQN")], ["WhittakerFilter", pw.whittaker({ lambda: 10 })],
     ["SIMCADerivative", pw.step("SIMCADerivative", { window: 7 })],
   ]) {

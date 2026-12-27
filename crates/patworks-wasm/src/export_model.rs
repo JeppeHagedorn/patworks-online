@@ -1,7 +1,7 @@
 //! Bindings of the model export (extras module): Python source, limits and
 //! verifier of a fitted PLS (of one response or several), PCR or MLR pipeline
 //! (`patworks_core::export_model`). The preprocessing arrives as the numbers
-//! of `Preprocessor.portable()` or `SupervisedPreprocessor.portable()`;
+//! of `SupervisedPreprocessor.portable()`;
 //! `web/patworks.js` checks the arguments and writes the manifest.
 
 use super::{js_error, matrix_of, JsError, MlrModel, PcrModel, Pls2Model, PlsModel};

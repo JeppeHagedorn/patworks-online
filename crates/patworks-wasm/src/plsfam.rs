@@ -139,7 +139,8 @@ impl SupervisedPreprocessor {
         self.transformed.clone()
     }
 
-    /// As `Preprocessor.portable`.
+    /// The steps as the stages of an exported model (see
+    /// `preprocess::portable`); a step that cannot be exported is refused.
     pub fn portable(&self) -> Result<Vec<f64>, JsError> {
         let stages = self.fitted.portable_stages().map_err(js_error)?;
         Ok(core::preprocess::portable::encode(&stages))

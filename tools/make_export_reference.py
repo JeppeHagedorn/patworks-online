@@ -4,7 +4,7 @@
     python3 -I tools/make_export_reference.py
 
 An independent NumPy/SciPy implementation that shares no code with the
-engine or the generated source: MSC by numpy.linalg.lstsq, Savitzky-Golay by
+engine or the generated source: MSC and EMSC by numpy.linalg.lstsq, Savitzky-Golay by
 scipy.signal.savgol_filter, the gap derivative and the moving mean by
 scipy.ndimage.correlate1d, PLS1 by NIPALS with deflation, PCR by the SVD,
 leverage from the hat matrix of the centred scores (pinv), limits by
@@ -50,6 +50,18 @@ def fit_step(step, X, axis):
             slope, offset = np.linalg.lstsq(design, (Z * w).T, rcond=None)[0]
             return (Z - offset[:, None]) / slope[:, None]
         return msc, axis
+    if op == "EMSC":
+        reference = np.median(X, axis=0) if step.get("method") == "median" else X.mean(0)
+        w = np.array(step.get("weights", np.ones(X.shape[1])))
+        terms = [np.linspace(-1, 1, X.shape[1]) ** k for k in range(step["order"] + 1)] + [np.array(v) for v in step.get("interferences", [])]
+        if "interferentSamples" in step:
+            terms += list(np.linalg.svd(np.array(step["interferentSamples"]))[2][:step.get("numInterferentComponents", 1)])
+        terms = np.array(terms)
+
+        def emsc(Z):
+            c = np.linalg.lstsq(np.vstack([reference, terms]).T * w[:, None], (Z * w).T, rcond=None)[0]
+            return (Z - c[1:].T @ terms) / c[0][:, None]
+        return emsc, axis
     if op == "SavGol":
         return (lambda Z: savgol_filter(Z, step["window"], step["polyOrder"], deriv=step["derivative"], mode=step["paddingMode"], axis=1)), axis
     if op == "NorrisWilliamsDerivative":
@@ -198,6 +210,16 @@ def main():
     beer = json.loads((ROOT / "web/data/beer.json").read_text(encoding="utf-8"))
     cases["BeerPLS"] = evaluate(raw["beer"]["steps"], np.array(beer["calibration"]["X"]), np.array(beer["calibration"]["y"], dtype=float),
                                 beer["axis"], np.array(beer["test"]["X"]), True)
+    # EMSC on the beers: the default, and with everything it can hold. The last
+    # is stored with its steps, as the made-up spectra are options of it.
+    calibration, axis = np.array(beer["calibration"]["X"]), np.array(beer["axis"])
+    bands = [np.exp(-((axis - centre) / 40) ** 2) for centre in (1450, 1930)]
+    full = {"op": "EMSC", "order": 1, "method": "median", "interferences": [bands[0].tolist()],
+            "interferentSamples": np.outer([1, 2, -1], bands[1]).tolist(), "numInterferentComponents": 1,
+            "weights": np.where(axis < 1150, 0, 1 + (axis > 1800)).tolist()}
+    for name, step in (("BeerEMSC", {"op": "EMSC", "order": 2}), ("BeerEMSCFull", full)):
+        steps = [step, {"op": "pls", "components": 3, "scale": False}]
+        cases[name] = {"steps": steps, **evaluate(steps, calibration, np.array(beer["calibration"]["y"], dtype=float), beer["axis"], np.array(beer["test"]["X"]), True)}
     width = patworks["rawWidth"]
     cases["rawWidth"] = evaluate(
         [{"op": "MSC"}, {"op": "SavGol", "window": 7, "polyOrder": 2, "derivative": 1, "paddingMode": "interp"},

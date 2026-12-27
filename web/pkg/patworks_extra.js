@@ -15034,7 +15034,8 @@ export class SupervisedPreprocessor {
         }
     }
     /**
-     * As `Preprocessor.portable`.
+     * The steps as the stages of an exported model (see
+     * `preprocess::portable`); a step that cannot be exported is refused.
      * @returns {Float64Array}
      */
     portable() {

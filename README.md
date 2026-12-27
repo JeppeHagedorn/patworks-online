@@ -9916,12 +9916,13 @@ converge, the export is refused (`NONCONVERGED_EM`) unless
 went. `calibration` rows may keep NaN exactly where the fit imputed.
 
 **What can be exported.** `pls` (every algorithm), `pcr` and `mlr` after any
-of: SNV, MSC (mean or median, weights), Savitzky–Golay, Norris–Williams,
+of: SNV, MSC (mean or median, weights), EMSC (with every option),
+Savitzky–Golay, Norris–Williams,
 MeanFilter, MeanCenter, StandardScaler, ParetoScaler, VastScaler,
 BlockScaler, GroupCenter in "centroid" mode, RangeSelector, IndexSelector,
 every fitted variable selector, and a FittedImputer as the first step.
 Any other step is refused by name and position (`UNSUPPORTED_EXPORT`, "Step 2
-(EMSC) cannot be exported. No steps have been skipped."), as are
+(MedianFilter) cannot be exported. No steps have been skipped."), as are
 Savitzky–Golay across samples, GroupCenter within groups (it needs the
 batch's other rows) and an imputer that is not first. A model is exported
 whole or not at all.
@@ -9952,7 +9953,11 @@ cause it:
 
 The rows are those of the fit, which the fitted pipeline refers to (not a
 copy) until `dispose()`; if their values were edited in place since, the
-export is refused (`NOT_CALIBRATION`). This holds for MLR too. It is a test,
+export is refused (`NOT_CALIBRATION`) unless `calibration` brings them. The
+numbers of the steps come from those rows too: the module that starts the page
+does not know what a program needs of a step, so the export fits the steps once
+more in the extras module, which is the same code and gives the same bits, and
+the comparison above is with the model as it was fitted. This holds for MLR too. It is a test,
 not a proof: a new row far from the calibration rows, such as one whose MSC
 slope is nearly zero, can still round further apart, and only `exportBundle`
 checks the rows you give it. In 14,643 random pipelines of up to three steps
@@ -12030,7 +12035,7 @@ identifiers. Indices and fold numbers are 0-based.
 <!-- wave 9 export: start -->
 - `exportModel` / `exportBundle`:
   - Python only, PLS, PCR and MLR only (several responses for PLS). Java, PCA, SVR, SVM,
-    LS-SVM, EMSC, EISC, PQN and the other row steps PATworks exports are
+    LS-SVM, EISC, PQN and the other row steps PATworks exports are
     refused by name.
   - The source is returned as text and the bundle as a map of file names to
     texts; PATworks writes files and refuses an existing destination

@@ -662,7 +662,11 @@ fn apply_one(stage: &Stage, x: &[f64], noise: &mut Option<Noise>) -> Option<Vec<
                 })
                 .collect()
         }
-        Stage::Scatter { weights, basis } => {
+        Stage::Scatter {
+            weights,
+            reference,
+            basis,
+        } => {
             let used = x.iter().zip(weights).filter(|(_, w)| **w != 0.0);
             for values in [x, &used.map(|(v, _)| *v).collect::<Vec<f64>>()] {
                 let mean = sum(values.iter().map(|v| v / values.len() as f64));
@@ -672,13 +676,35 @@ fn apply_one(stage: &Stage, x: &[f64], noise: &mut Option<Noise>) -> Option<Vec<
                 )?;
             }
             let z: Vec<f64> = x.iter().zip(weights).map(|(v, w)| v * w).collect();
-            let slope = total(z.iter().zip(&basis[..p]).map(|(a, b)| a * b), noise);
-            let offset = total(z.iter().zip(&basis[p..2 * p]).map(|(a, b)| a * b), noise);
-            let size = sum(z.iter().zip(&basis[..p]).map(|(a, b)| (a * b).abs()));
+            let (operator, terms) = basis.split_at(basis.len() / 2);
+            let products =
+                |of: &'_ [f64]| z.iter().zip(of).map(|(a, b)| a * b).collect::<Vec<f64>>();
+            let coefficients: Vec<f64> = operator
+                .chunks(p)
+                .map(|of| total(products(of).into_iter(), noise))
+                .collect();
+            let slope = coefficients[*reference];
+            let own = &operator[reference * p..(reference + 1) * p];
+            let size = sum(products(own).into_iter().map(f64::abs));
             if slope.abs() <= p as f64 * f64::EPSILON * size {
                 return None;
             }
-            x.iter().map(|v| (v - offset) / slope).collect()
+            let at = |j: usize| {
+                coefficients
+                    .iter()
+                    .enumerate()
+                    .map(move |(k, c)| c * terms[k * p + j])
+            };
+            (0..p)
+                .map(|j| {
+                    // (MSC has one term beside the reference, which is 1: no rounding)
+                    let baseline = match coefficients.len() {
+                        2 => sum(at(j)),
+                        _ => total(at(j), noise),
+                    };
+                    (x[j] - baseline) / slope
+                })
+                .collect()
         }
         Stage::Linear { bias, gain, coef } => coef
             .chunks(p)
@@ -722,7 +748,15 @@ impl Program {
                         && edges.len().is_multiple_of(2 * w)
                         && (edges.is_empty() || p >= w)
                 }
-                Stage::Scatter { weights, basis } => weights.len() == p && basis.len() == 4 * p,
+                Stage::Scatter {
+                    weights,
+                    reference,
+                    basis,
+                } => {
+                    weights.len() == p
+                        && basis.len().is_multiple_of(2 * p)
+                        && *reference < basis.len() / (2 * p)
+                }
                 Stage::Linear { bias, gain, coef } => {
                     !bias.is_empty()
                         && gain.len() == bias.len()
@@ -1083,9 +1117,13 @@ impl Program {
                     constant("C", list(edges));
                     format!("    x = _window(x, {tag}_A, {tag}_B, {tag}_C)\n")
                 }
-                Stage::Scatter { weights, basis } => {
+                Stage::Scatter {
+                    weights,
+                    reference,
+                    basis,
+                } => {
                     constant("A", list(weights));
-                    constant("B", "0".into());
+                    constant("B", reference.to_string());
                     constant("C", list(basis));
                     format!("    x = _scatter(x, {tag}_A, {tag}_B, {tag}_C)\n")
                 }

@@ -10,11 +10,11 @@
 // written or sent: both functions return texts.
 
 /** The two functions, made with what they take from patworks.js, which is the caller. */
-export function functions({ Dataset, FittedFeatureSchema, FittedPipeline, PatworksError, Pipeline, checkConfidence, emStages, emWarnings, engine, exportRows, matrixInput, modelInput, onlyOptions, readFeatureSchema, rowsMark, sameAxis, severalPart, shown, stable, startsWithImputer, withExtrasModel }) {
+export function functions({ Dataset, FittedFeatureSchema, FittedPipeline, PatworksError, Pipeline, checkConfidence, emStages, emWarnings, engine, engineSteps, exportRows, matrixInput, modelInput, onlyOptions, readFeatureSchema, rowsMark, sameAxis, severalPart, shown, stable, startsWithImputer, withExtrasModel, xengine }) {
   /** PATworks' names of the steps that can be exported, by op in lower case. */
   const EXPORT_CLASSES = Object.fromEntries(
     [
-      ...["SNV", "MSC", "SavGol", "NorrisWilliamsDerivative", "MeanFilter", "MeanCenter", "StandardScaler", "ParetoScaler", "VastScaler", "BlockScaler", "GroupCenter", "FittedImputer", "IndexSelector", "RangeSelector"].map((name) => [name.toLowerCase(), `patworks.preprocessing.${name}`]),
+      ...["SNV", "MSC", "EMSC", "SavGol", "NorrisWilliamsDerivative", "MeanFilter", "MeanCenter", "StandardScaler", "ParetoScaler", "VastScaler", "BlockScaler", "GroupCenter", "FittedImputer", "IndexSelector", "RangeSelector"].map((name) => [name.toLowerCase(), `patworks.preprocessing.${name}`]),
       ["pls1", "patworks.regression.PLS"],
       ["pcr", "patworks.regression.PCR"],
       ["mlr", "patworks.regression.MLR"],
@@ -97,9 +97,13 @@ export function functions({ Dataset, FittedFeatureSchema, FittedPipeline, Patwor
   const isSeveral = (fitted) => Boolean(severalPart.now?.isFitted(fitted));
   const outputsOf = (fitted) => (isSeveral(fitted) ? fitted.responseNames.length : 1);
 
+  /** Whether the steps of `fitted` are the start module's, which does not know the stages of a program: they are fitted again (refitStages). */
+  const isRefitted = ({ preprocessor }) => Boolean(preprocessor) && typeof preprocessor.portable !== "function";
+
   /**
    * exportPlan, requireDisclosure and exportEMCheck: the numbers of the fitted
-   * preprocessing, or the refusal. Read when the export is called.
+   * preprocessing (null where refitStages gives them later), or the refusal.
+   * Read when the export is called.
    */
   function exportStages(fitted, what, { allowTrainingData, allowNonconvergedEM }) {
     if (fitted instanceof Pipeline || (fitted && typeof fitted === "object" && Array.isArray(fitted.steps) && typeof fitted.fit === "function" && typeof fitted.predict !== "function")) {
@@ -117,9 +121,9 @@ export function functions({ Dataset, FittedFeatureSchema, FittedPipeline, Patwor
       throw exportFail("UnsupportedExport", `${what} takes a fitted pls(), pcr() or mlr() pipeline; ${name} cannot be exported.`);
     }
     if (!fitted.model) throw new PatworksError("STALE_HANDLE", "This fitted pipeline was disposed.");
-    let stages = new Float64Array(0);
+    let stages = isRefitted(fitted) ? null : new Float64Array(0);
     try {
-      if (fitted.preprocessor) stages = fitted.preprocessor.portable();
+      if (stages && fitted.preprocessor) stages = fitted.preprocessor.portable();
     } catch (error) {
       throw exportError(error);
     }
@@ -133,10 +137,38 @@ export function functions({ Dataset, FittedFeatureSchema, FittedPipeline, Patwor
     return stages;
   }
 
+  /** Whether the spectra of the fit are still those it read. */
+  const isIntact = (own) => own.dataset.X === own.X && rowsMark(own.X) === own.mark;
+
+  /**
+   * The rows to fit the steps of the start module again on (null for other
+   * steps), a copy: those the steps learned from where the model learned from
+   * fewer, else those of the fit; if these were edited since, the
+   * `calibration` that was given. `read` is what the export reads of either.
+   */
+  function refitRows(fitted, calibration, read) {
+    if (!isRefitted(fitted)) return null;
+    const own = exportRows.get(fitted);
+    if (own.learned) return own.learned;
+    if (calibration && isIntact(own)) return { X: Float64Array.from(own.X), rows: own.dataset.rows };
+    return { X: read.raw, rows: read.rows };
+  }
+
+  /** The stages of the steps of `fitted`, fitted again in the extras module: the same code on the same rows gives the same bits, and exportCheck compares the whole with the model. */
+  function refitStages(fitted, { X, rows }) {
+    const none = new Uint32Array(0);
+    const steps = xengine().SupervisedPreprocessor.fitGrouped(engineSteps(fitted.steps.slice(0, -1)), X, new Float64Array(rows).fill(NaN), rows, fitted.axis.length, Float64Array.from(fitted.axis), none, new Float64Array(0), none);
+    try {
+      return steps.portable();
+    } finally {
+      steps.free();
+    }
+  }
+
   /** The rows of the fit, unprocessed and as model input, when the caller gives none. */
   function exportFitRows(fitted) {
     const own = exportRows.get(fitted);
-    if (own.dataset.X !== own.X || rowsMark(own.X) !== own.mark) {
+    if (!isIntact(own)) {
       throw exportFail("ExportCalibration", "The spectra this pipeline was fitted on were changed after the fit, so the export cannot be checked on them. Fit the pipeline again, on a copy if the spectra are edited in place.");
     }
     // The exported program of a model fitted with missingX: "em" takes no gaps: it is checked on the completed rows.
@@ -253,13 +285,13 @@ export function functions({ Dataset, FittedFeatureSchema, FittedPipeline, Patwor
    * Build the program in the extras module, check that it computes what the
    * engine computes on the calibration rows (the whole program, from the
    * unprocessed rows: those given, or those of the fit), give it to `use`, and
-   * free it.
+   * free it. Without `stages` the steps are fitted on the rows `refit` first.
    */
-  function withExportProgram(fitted, stages, schema, calibration, own, limits, probes, use) {
+  function withExportProgram(fitted, stages, refit, schema, calibration, own, limits, probes, use) {
     return withModel(fitted, (model) => {
       let program;
       try {
-        program = model.exportProgram(stages, fitted.axis.length);
+        program = model.exportProgram(stages ?? refitStages(fitted, refit), fitted.axis.length);
         if (calibration) model.exportDomain(program, calibration.X, calibration.rows, limits.confidence, limits.percentile, probes.X, probes.rows);
         if (schema) program.align(Float64Array.from(schema.schema.xAxis), schema.schema.xAxisUnits, schema.axisTolerance, schema.alignment === "reorder");
         model.exportCheck(program, own.X, own.raw, own.rows, EXPORT_TOLERANCE, EXPORT_TOLERANCE);
@@ -290,7 +322,7 @@ export function functions({ Dataset, FittedFeatureSchema, FittedPipeline, Patwor
    * (UNSUPPORTED_MODEL, patworks:io:ExportLimit). report.domain names each
    * limit and its rule.
    *
-   * Steps that can be exported: snv, msc, savgol, norrisWilliams, meanFilter,
+   * Steps that can be exported: snv, msc, emsc, savgol, norrisWilliams, meanFilter,
    * meanCenter, standardScale, paretoScale, vastScaler, blockScaler, a
    * groupCenterStep of mode "centroid", every variable selector, and a mean,
    * median or constant fittedImputerStep first. Any other step is refused by
@@ -332,8 +364,9 @@ export function functions({ Dataset, FittedFeatureSchema, FittedPipeline, Patwor
     const filename = exportFilename(options.filename ?? "Calibration.py");
     const stages = exportStages(fitted, what, allowed);
     const rows = calibration ? exportCalibration(fitted, calibration) : null;
+    const own = rows ?? exportFitRows(fitted);
     const schema = exportSchema(fitted, allowed);
-    return withExportProgram(fitted, stages, schema, rows, rows ?? exportFitRows(fitted), limits, { X: new Float64Array(0), rows: 0 }, (program) => ({
+    return withExportProgram(fitted, stages, refitRows(fitted, calibration, own), schema, rows, own, limits, { X: new Float64Array(0), rows: 0 }, (program) => ({
       source: program.python(),
       report: exportReport(program, fitted, filename, schema),
     }));
@@ -488,6 +521,7 @@ export function functions({ Dataset, FittedFeatureSchema, FittedPipeline, Patwor
     // The calibration rows and the probes as the model sees them, before the first wait.
     const rows = calibration ? exportCalibration(fitted, calibration) : null;
     const own = rows ?? exportFitRows(fitted);
+    const refit = refitRows(fitted, calibration, own);
     const probeSet = asDataset(input.X, input.rows);
     const probeInput = rows ? { X: modelInput(fitted, probeSet, what, { missing: true }), rows: input.rows } : null;
     const steps = exportStepNames(fitted.steps);
@@ -511,7 +545,7 @@ export function functions({ Dataset, FittedFeatureSchema, FittedPipeline, Patwor
     const { values } = await fitted.predict(probeSet);
     if (values.some((v) => !Number.isFinite(v))) throw exportFail("ExportProbes", "Verification requires one finite result per row and output.");
     const q = outputsOf(fitted);
-    return withExportProgram(fitted, stages, schema, rows, own, limits, probeInput, (program) => {
+    return withExportProgram(fitted, stages, refit, schema, rows, own, limits, probeInput, (program) => {
       // What verify.py will do, run here with the exported arithmetic before anything is returned.
       const refuse = (i, what, got, expected) => {
         throw exportFail("ExportProbes", `The exported arithmetic gives ${got} for ${what} probe row ${i} (0-based) and the engine ${expected}: not within absTol and relTol. Nothing was exported.`);

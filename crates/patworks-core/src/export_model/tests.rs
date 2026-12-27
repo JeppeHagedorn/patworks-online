@@ -40,7 +40,7 @@ fn program(chain: &FittedChain, model: Final) -> Program {
 
 const PARAMETRIC: LimitMethod = LimitMethod::Parametric;
 
-const CHAINS: [&str; 19] = [
+const CHAINS: [&str; 23] = [
     "[]",
     r#"[{"step":"SNV"}]"#,
     r#"[{"step":"MSC"}]"#,
@@ -58,6 +58,10 @@ const CHAINS: [&str; 19] = [
     r#"[{"step":"SavGol","window":9,"polyOrder":2,"derivative":1,"paddingMode":"mirror"},{"step":"StandardScaler"}]"#,
     r#"[{"step":"NorrisWilliamsDerivative","window":4,"gapSize":5,"derivative":1,"paddingMode":"reflect"},{"step":"SNV"},{"step":"StandardScaler"}]"#,
     r#"[{"step":"MeanFilter","window":4,"paddingMode":"reflect"},{"step":"MSC"}]"#,
+    r#"[{"step":"EMSC"}]"#,
+    r#"[{"step":"EMSC","Order":0,"Method":"median"},{"step":"StandardScaler"}]"#,
+    r#"[{"step":"IndexSelector","features":[3,4,5,6,7,8,20,21,22,23,30,31]},{"step":"EMSC","Order":1,"Weights":[0,1,1,2,1,1,0.5,1,1,1,1,0]}]"#,
+    r#"[{"step":"IndexSelector","features":[3,4,5,6,7,8,20,21,22,23,30,31]},{"step":"EMSC","Order":1,"Interferences":[[1,2,0,0,1,0,3,0,0,1,0,2]],"InterferentSamples":[[0,1,0,2,0,0,1,0,0,3,1,0],[1,1,0,0,0,2,0,0,1,0,0,1]]}]"#,
     r#"[{"step":"IndexSelector","features":[3,4,5,6,20,21,-1]},{"step":"SNV"}]"#,
     r#"[{"step":"FittedImputer","Strategy":"median"},{"step":"RangeSelector","start":920,"end":1050},{"step":"SNV"}]"#,
 ];
@@ -79,6 +83,10 @@ fn the_exported_arithmetic_reproduces_every_supported_pipeline() {
             (Final::Pcr(&pcr), pcr.predict(&z).unwrap()),
             (Final::Mlr(&mlr), mlr.predict(&z).unwrap()),
         ] {
+            // Four terms taken from twelve channels leave them collinear.
+            if json.contains("Interferences") && matches!(model, Final::Mlr(_)) {
+                continue;
+            }
             let exported = program(&chain, model);
             for (i, e) in expected.iter().enumerate() {
                 let got = exported.run(x.row(i)).unwrap()[0];
@@ -129,7 +137,6 @@ fn a_leading_imputer_takes_nan_and_never_inf() {
 fn unsupported_steps_are_refused_by_name_and_position() {
     let (x, y, groups) = data();
     for (json, name) in [
-        (r#"[{"step":"SNV"},{"step":"EMSC"}]"#, "Step 2 (EMSC)"),
         (r#"[{"step":"RNV"}]"#, "Step 1 (RNV)"),
         (r#"[{"step":"AsLS"}]"#, "Step 1 (AsLS)"),
         (
@@ -171,6 +178,25 @@ fn unsupported_steps_are_refused_by_name_and_position() {
     );
     assert!(Stage::Impute(vec![f64::NAN]).checked().is_err());
     assert!(decode(&[2.0, 5.0, 1.0]).is_err());
+    // A scatter correction whose reference is none of its terms.
+    let scatter = |reference| Stage::Scatter {
+        weights: vec![1.0; 3],
+        reference,
+        basis: vec![1.0; 12],
+    };
+    let ends = [
+        Stage::Scale {
+            center: vec![0.0; 3],
+            scale: vec![1.0; 3],
+        },
+        Stage::Linear {
+            bias: vec![0.0],
+            gain: vec![1.0],
+            coef: vec![1.0; 3],
+        },
+    ];
+    let whole = |first: Stage| Program::new(3, [&[first], &ends[..]].concat());
+    assert!(whole(scatter(1)).is_ok() && whole(scatter(2)).is_err());
     assert!(Program::new(3, vec![Stage::Snv]).is_err());
 }
 

@@ -33,10 +33,16 @@ pub enum Stage {
     /// These columns (0-based) set to exactly 0: the ends of a derivative
     /// that the [`Stage::Window`] before it leaves at rounding.
     Zero(Vec<usize>),
-    /// MSC: `weights`, and 4 p numbers: the two rows of the fitted
-    /// least-squares operator (slope, offset), then the basis without the
-    /// reference (zeros, ones).
-    Scatter { weights: Vec<f64>, basis: Vec<f64> },
+    /// MSC and EMSC: the row's coefficients on the terms of the correction,
+    /// from the row times `weights`; then the row minus every term but the
+    /// `reference`, divided by the coefficient of that one. `basis`: the
+    /// fitted least-squares operator, p numbers for each term, then the terms
+    /// themselves in the same order, zeros for the reference.
+    Scatter {
+        weights: Vec<f64>,
+        reference: usize,
+        basis: Vec<f64>,
+    },
     /// One output for each value of `bias`: `(row . coef_k) * gain_k +
     /// bias_k`, the coefficients of one output after those of another.
     Linear {
@@ -78,7 +84,7 @@ impl Stage {
             }
             Stage::Impute(fill) => finite(fill),
             Stage::Window { kernel, edges, .. } => finite(kernel) && finite(edges),
-            Stage::Scatter { weights, basis } => finite(weights) && finite(basis),
+            Stage::Scatter { weights, basis, .. } => finite(weights) && finite(basis),
             Stage::Linear { bias, gain, coef } => finite(bias) && finite(gain) && finite(coef),
         };
         if ok {
@@ -91,7 +97,7 @@ impl Stage {
     }
 
     /// Append `[kind, count, values, count, values, count, values]`: how a
-    /// stage crosses from the start module to the extras module.
+    /// stage crosses from the object of the steps to that of the model.
     fn encode(&self, out: &mut Vec<f64>) {
         let whole = |v: &[usize]| v.iter().map(|&i| i as f64).collect::<Vec<f64>>();
         let (kind, parts): (f64, [Vec<f64>; 3]) = match self {
@@ -104,7 +110,14 @@ impl Stage {
                 kernel,
                 edges,
             } => (4.0, [whole(indices), kernel.clone(), edges.clone()]),
-            Stage::Scatter { weights, basis } => (5.0, [weights.clone(), basis.clone(), vec![]]),
+            Stage::Scatter {
+                weights,
+                reference,
+                basis,
+            } => (
+                5.0,
+                [weights.clone(), basis.clone(), vec![*reference as f64]],
+            ),
             Stage::Linear { bias, gain, coef } => {
                 (6.0, [[&bias[..], gain].concat(), coef.clone(), vec![]])
             }
@@ -160,8 +173,9 @@ pub fn decode(data: &[f64]) -> Result<Vec<Stage>> {
                 kernel: b,
                 edges: c,
             },
-            5 => Stage::Scatter {
+            5 if c.len() == 1 => Stage::Scatter {
                 weights: a,
+                reference: c[0] as usize,
                 basis: b,
             },
             6 if a.len() >= 2 && a.len().is_multiple_of(2) => Stage::Linear {
@@ -211,6 +225,22 @@ impl Fitted {
                 basis.extend(std::iter::repeat_n(1.0, p));
                 Stage::Scatter {
                     weights: weights.clone(),
+                    reference: 0,
+                    basis,
+                }
+            }
+            (Step::Emsc { .. }, State::Emsc(model)) => {
+                let mut basis = model.operator.data.clone();
+                for term in 0..model.design.cols {
+                    if term == model.reference_term {
+                        basis.extend(std::iter::repeat_n(0.0, p));
+                    } else {
+                        basis.extend(model.design.column(term));
+                    }
+                }
+                Stage::Scatter {
+                    weights: model.weights.clone(),
+                    reference: model.reference_term,
                     basis,
                 }
             }

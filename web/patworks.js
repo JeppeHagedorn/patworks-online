@@ -19809,7 +19809,7 @@ Object.assign(datasets, {
 // exportModel and exportBundle are in model-export.js, which loads with the
 // first call; what a fit and its dispose() do for them is here.
 
-const exportPart = laterPart("The functions that export a model", () => import("./model-export.js"), () => ({ Dataset, FittedFeatureSchema, FittedPipeline, PatworksError, Pipeline, checkConfidence, emStages, emWarnings, engine, exportRows, matrixInput, modelInput, onlyOptions, readFeatureSchema, rowsMark, sameAxis, severalPart, shown, stable, startsWithImputer, withExtrasModel }));
+const exportPart = laterPart("The functions that export a model", () => import("./model-export.js"), () => ({ Dataset, FittedFeatureSchema, FittedPipeline, PatworksError, Pipeline, checkConfidence, emStages, emWarnings, engine, engineSteps, exportRows, matrixInput, modelInput, onlyOptions, readFeatureSchema, rowsMark, sameAxis, severalPart, shown, stable, startsWithImputer, withExtrasModel, xengine }));
 
 /**
  * The dataset each live FittedPipeline, or that of several responses, was fitted on, for the export's check
@@ -19820,7 +19820,8 @@ const exportPart = laterPart("The functions that export a model", () => import("
  * for a fit of SNV, a derivative and 10 LV).
  */
 const exportRows = new WeakMap();
-const keepRows = (fitted, dataset) => exportRows.set(fitted, { dataset, X: dataset.X, mark: rowsMark(dataset.X) });
+/** `learned`, { X, rows }: the rows the steps learned from, a copy, where the model learned from those of `dataset` alone. */
+const keepRows = (fitted, dataset, learned) => exportRows.set(fitted, { dataset, X: dataset.X, mark: rowsMark(dataset.X), learned });
 
 function rowsMark(X) {
   let [sum, squares, gaps] = [0, 0, 0];
@@ -19848,7 +19849,7 @@ function exportCopy(fitted) {
   const own = exportRows.get(fitted);
   if (own) {
     const dataset = stable(own.dataset);
-    exportRows.set(copy, { dataset, X: dataset.X, mark: own.mark });
+    exportRows.set(copy, { ...own, dataset, X: dataset.X });
   }
   const waiting = exportsWaiting.get(fitted) ?? { exports: 0, free: () => {} };
   waiting.exports++;
