@@ -838,16 +838,22 @@ section("Timings");
   }
 }
 
-section("The file of these two functions");
+section("The file of these functions");
 check("web/doe-design.js is not among the files that patworks.js starts with", atStart().has("fit-core.js") && !atStart().has("doe-design.js"), [...atStart()].join(", "));
 {
   const said = await without("doe-design.js", async ({ doe }) => {
     const s = doe.factorSchema(["x1", "x2"]);
     const runs = [[-1, -1], [-1, 1], [1, -1], [1, 1], [0, 0]].map(([x1, x2]) => ({ x1, x2 }));
-    return Promise.all([saidBy(doe.design(s)), saidBy(doe.fitResponseSurface(s, runs, [1, 2, 3, 5, 4]).then((model) => doe.designSpaceMC(model, [0, 6]))), saidBy(doe.fitResponseSurface(s, runs, [1, 2, 3, 5, 4]))]);
+    const plan = { schema: s, physicalRuns: runs, runIds: ["a", "b", "c", "d", "e"], model: "linear" };
+    const calls = {
+      design: [s], designSpaceMC: [null, [0, 6]], modelMatrix: [s, runs], diagnostics: [plan], fitResponseSurface: [s, runs, [1, 2, 3, 5, 4]], desirability: [[[1]], { bounds: [[0, 2]] }],
+      optimizeCandidates: [null, runs], asca: [[[1, 2]], [{ x1: 1 }]], joinSpectra: [plan, plan.runIds, runs.map(() => [1, 2])], exportPlan: [plan, "csv"],
+    };
+    const answers = Object.keys(doe).filter((name) => !(name in calls)).join();
+    return [answers, doe.planRunSheet(plan).runs.length, await Promise.all(Object.entries(calls).map(([name, args]) => saidBy(doe[name](...args))))];
   });
-  check("where it does not load that is LOAD_FAILED", said.slice(0, 2).every((words) => words.startsWith("LOAD_FAILED: The functions that plan experiments did not load; is the device offline?")), said.join(" | "));
-  check("... and a response surface does not need it", said[2] === "done", said[2]);
+  check("where it does not load that is LOAD_FAILED", said[2].length === 10 && said[2].every((words) => words.startsWith("LOAD_FAILED: The functions that plan experiments did not load; is the device offline?")), said[2].join(" | "));
+  check("... and factorSchema() and planRunSheet(), which answer at once, do not need it", said[0] === "factorSchema,planRunSheet" && said[1] === 5, said.slice(0, 2).join(" | "));
 }
 
 console.log(`\n${checks - failures} of ${checks} checks passed${failures ? `, ${failures} FAILED` : ""}.`);
