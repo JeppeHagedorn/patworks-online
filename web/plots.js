@@ -1615,10 +1615,73 @@ export function functions({ Dataset, PatworksError, engineCall, fitSteps, format
     };
   }
 
+  /**
+   * importance(model, dataset, { method, threshold, exclude, title, subtitle }):
+   * how much a fitted pls() relies on each variable, over the axis
+   * (patworks.plot.importance). `method: "vip"`, its VIP (model.vip()), with a
+   * dashed line at 1, the average; or "sr", the selectivity ratio
+   * (model.selectivityRatio()), without a line: of the samples in the dataset,
+   * without one of those the model was fitted on. `threshold`: another line,
+   * and how many variables are above it; null for none.
+   */
+  async function importance(model, data, given) {
+    const name = "plots.importance()";
+    const [rows, options] = dataFirst(data, given);
+    onlyOptions(name, options, ["method", "threshold", "exclude", "title", "subtitle"]);
+    const { method = "vip", threshold = method === "vip" ? 1 : null } = options;
+    if (!["vip", "sr"].includes(method)) throw refuse("INVALID_OPTION", `method of ${name} must be "vip" or "sr" (the selectivity ratio); got ${shown(method)}.`);
+    if (threshold !== null && !Number.isFinite(threshold)) throw refuse("INVALID_OPTION", `threshold of ${name} is a number, or null for no line; got ${shown(threshold)}.`);
+    const dataset = optionalData(name, rows);
+    const vip = method === "vip";
+    const heading = headings(name, options, { title: vip ? "Variable importance (VIP)" : "Selectivity ratio" });
+    const ranges = rangesOf(name, options.exclude);
+    const id = "patworks:plot:NotFitted";
+    fittedOne(name, model, id);
+    const how = vip ? "vip" : "selectivityRatio";
+    if (typeof model[how] !== "function") throw refuse("UNSUPPORTED_MODEL", `${name} is for pls(); ${model.modelType ?? "this model"} has no ${vip ? "VIP" : "selectivity ratio"}.`, id);
+    const variables = variablesOf(name, model, dataset);
+    let { scores: values } = await model[how]();
+    const notes = [];
+    if (!vip && dataset) {
+      const X = preparedRows(model, dataset);
+      const out = engineCall("SELECTION_FAILED", () => model.model.selectivityRatio(X, dataset.rows, 1, true));
+      values = Float64Array.from(out.scores);
+      out.free();
+      const { ids } = model.calibration;
+      if (ids.length !== dataset.rows || ids.some((own, i) => own !== dataset.ids[i])) notes.push(`The ratio is that of the ${counted(dataset.rows, "sample")} given, not of the ${ids.length} the model was fitted on.`);
+    }
+    const what = vip ? "VIP" : "Selectivity ratio";
+    const lacking = values.reduce((sum, v) => sum + !Number.isFinite(v), 0);
+    if (lacking) notes.push(`${counted(lacking, "variable")} ${lacking === 1 ? "has" : "have"} no finite value, and ${lacking === 1 ? "is" : "are"} not drawn.`);
+    if (isNumbered(variables)) notes.push(NUMBERED);
+    const above = Array.from(values, (v) => threshold !== null && v > threshold);
+    const numAbove = above.filter(Boolean).length;
+    const [least, most] = rangeOf(values.map((v) => (Number.isFinite(v) ? v : 0)), [0, Number.EPSILON, threshold ?? 0]);
+    const { marks: spans, legend: excluded } = shaded(ranges, variables.axis.domain);
+    const { x, values: y } = variables.spaced(values, 1);
+    const top = highest(values);
+    return {
+      figure: FORM,
+      kind: "importance",
+      title: heading.title,
+      subtitle: heading.subtitle ?? [modelText(model), ...(dataset ? [describeData(dataset)] : []), ...(threshold === null ? [] : [`${numAbove} of ${values.length} above ${numberText(threshold)}`])].join("  ·  "),
+      panels: [{
+        x: variables.axis,
+        y: { label: `${what}${hasSteps(model) ? PREPROCESSED : ""}`, domain: [1.08 * least, 1.08 * most] },
+        marks: [...spans, { mark: "lines", x, y, count: 1, colour: 1 }, ...(threshold === null ? [] : [{ mark: "rule", axis: "y", at: threshold, colour: "limit", dash: true }])],
+      }],
+      legend: [...(threshold === null ? [] : [{ label: what, colour: 1, shape: "line" }, { label: `Threshold ${numberText(threshold)}`, colour: "limit", shape: "dash" }]), ...excluded],
+      ...(notes.length && { note: notes.join(" ") }),
+      says: `${vip ? "The VIP" : "The selectivity ratio"} of ${counted(values.length, "variable")}; the largest is ${rounded(values[top], 3)} at ${variables.names[top]}${threshold === null ? "" : `, and ${numAbove} are above ${numberText(threshold)}`}.`,
+      tables: [{ name: what, columns: [variables.column, { name: what, values }, ...(threshold === null ? [] : [{ name: "Above", values: above }])] }],
+      info: { method, threshold, numAbove, preprocessed: hasSteps(model), exclude: ranges },
+    };
+  }
+
   // Each on copies of what it is given, taken as it is called.
   return Object.fromEntries(Object.entries({
     spectra, scores, predicted,
     loadings, loadingsHeatmap, scree, correlation, biplot, correlationLoadings,
-    coefficients,
+    coefficients, importance,
   }).map(([name, make]) => [name, async (...given) => make(...given.map((value) => stable(value)))]));
 }

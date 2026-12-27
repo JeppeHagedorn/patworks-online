@@ -123,6 +123,8 @@ await runs("plots.loadings and the map: 150,000 variables", async () => [await p
 await runs("... every second of them", async () => pw.plots.loadings({ ...long, loadings: shape.slice(0, n), outputAxis: wide.axis.filter((_, j) => j % 2 === 0), keptColumns: all.filter((j) => j % 2 === 0) }, wide), ({ panels }) => panels[0].marks.at(-1).x.length === n - 1);
 await runs("plots.correlation, correlationLoadings and biplot", async () => [await pw.plots.correlation(wide), await pw.plots.correlationLoadings(long, wide), await pw.plots.biplot(long, wide, { maxVariables: "all" })], ([a, b, c]) => a.tables[0].columns[1].values.length === n && b.info.numOuter > 0 && c.info.selected.length === n);
 
+const line = { ...long, coef: shape.slice(0, n), intercept: 1, steps: [{ op: "pls1" }], modelType: "pls1", components: 1, vip: async () => ({ scores: shape.slice(n) }) };
+await runs("plots.coefficients and importance", async () => [await pw.plots.coefficients(line, wide), await pw.plots.importance(line, wide)], ([a, b]) => a.panels[0].marks.at(-1).y.length === n && b.tables[0].columns[1].values.length === n);
 
 console.log("\nThe page");
 await runs("the component limit of 150,000 folds of a row each", () => componentLimit(all, p), (limit) => limit === p);

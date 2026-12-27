@@ -290,7 +290,7 @@ print(`LV1 and LV2 explain more than half of ${numOuter} of ${figure.tables[0].c
 - Also called: regression coefficients, b vector, beta, b-coefficients, weights of the wavelengths, figure, chart
 - Needs: response
 - Model: pls, pcr
-- Compare with: loadings+LoadingsPlot, PLS
+- Compare with: importance, loadings+LoadingsPlot, PLS
 - Evidence: plots_patworks.json#uses.coefficients; plots_reference.json#uses.coefficients
 
 | Option | What it does | Unit | Default | Start with |
@@ -312,6 +312,36 @@ for (const components of new Set([1, last.components])) {
   const jumps = Math.round((100 * sum(b.slice(1).map((v, j) => v - b[j]))) / sum(b));
   print(`${components} component${components > 1 ? "s" : ""}: the largest coefficient is at ${+places[largest].toPrecision(6)}, and from one variable to the next they change by ${jumps} % of their size`);
 }
+```
+
+## importance
+
+- Title: figure of VIP or the selectivity ratio
+- Stage: select
+- Purpose: Draws how much a PLS model leans on each variable, over the axis: the VIP with a line at 1, or the selectivity ratio.
+- Use it when: You want to know which parts of the spectrum a PLS model leans on, and compare them with the bands you know. The two answer different questions. VIP: where do the components that explain the response have their weight? The mean of its square is 1. Selectivity ratio: how much of what varies at a wavelength goes with the prediction? A wavelength high in both is a good candidate for a filter.
+- Not when: You take 1 for a test: with reference values dealt out at random many wavelengths lie above it too. How sure a VIP is, plots.bootstrap shows. If you leave out what is below the line and cross-validate afterwards, the error is too good; FoldPLSSelector chooses again in every fold. Other models than pls() have neither: look at plots.coefficients.
+- Also called: vip plot, variable importance in projection, selectivity ratio, important wavelengths, target projection, figure, chart
+- Needs: response
+- Model: pls
+- Compare with: VIPSelector, SRSelector, coefficients
+- Evidence: plots_patworks.json#uses.importance; plots_reference.json#uses.vip; plots_reference.json#uses.sr
+
+| Option | What it does | Unit | Default | Start with |
+| --- | --- | --- | --- | --- |
+| method | "vip", or "sr" for the selectivity ratio: that of the samples in the dataset, and without a dataset that of the samples the model was fitted on | | "vip" | "vip", then "sr" |
+| threshold | Where the dashed line stands, and what counts as above it. Without it 1 for the VIP and no line for the ratio; null draws none | | none | leave out |
+| exclude | Ranges of the axis to shade: [1400, 1500], or a list of them. It leaves nothing out of the figure or its numbers | axis units | none | leave out |
+
+<!-- expect: \d+ of \d+ variables have a VIP above 1, most of all \S+; the selectivity ratio is largest at \S+ -->
+```js
+// Which part of the spectrum does the model lean on, by VIP and by the selectivity ratio?
+const fitted = await template.fit(cal);
+const vip = await pw.plots.importance(fitted, cal, {});
+const ratio = await pw.plots.importance(fitted, cal, { method: "sr" });
+plot(vip, ratio);
+const [first, second] = [vip, ratio].map(({ tables: [{ columns: [{ values: places }, { values }] }] }) => +places[Array.from(values).indexOf(Math.max(...values))].toPrecision(6));
+print(`${vip.info.numAbove} of ${vip.tables[0].columns[1].values.length} variables have a VIP above 1, most of all ${first}; the selectivity ratio is largest at ${second}`);
 ```
 
 ## predicted+PredictedVsActualPlot

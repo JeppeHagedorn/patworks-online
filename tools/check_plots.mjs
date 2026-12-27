@@ -1516,6 +1516,41 @@ console.log(`\nplots.coefficients(): PATworks' own tests, and NumPy\n`);
   await refusedAs("what has no regression vector", [[async () => coefficients(await pw.pipeline(pw.knnRegression({ neighbors: 3 })).fit(cal)), none, /^UNSUPPORTED_MODEL.*knnRegression has none/], [async () => coefficients(await pw.pipeline(pw.svr()).fit(bands)), none, /kernel: "linear"/], [() => coefficients(ofBands), none], [() => coefficients(pw.pipeline(pw.pls({ components: 2 }))), none, /^NOT_FITTED/], [() => coefficients(cal), none], [() => coefficients(pw.pipeline(pw.pls({ components: 2 })).fit(cal)), none, /await/]]);
 }
 
+console.log(`\nplots.importance(): PATworks' own tests, and NumPy\n`);
+{
+  const { importance: whole } = uses;
+  const d = data();
+  const model = await twoLV(d, pw.meanCenter());
+  const figure = await importance(model, d);
+  sound("VIP", figure);
+  const vip = col(figure.tables[0], "VIP");
+  within("the textbook formula, by a NIPALS in NumPy, relative", relative(vip, whole.vip), whole.vipRelTol);
+  within("... whose squares have the mean 1", Math.abs(vip.reduce((sum, v) => sum + v * v, 0) / vip.length - 1), whole.vipRelTol);
+  is("a dashed line at 1, and how many are above it", [marksOf(figure, "rule").map(({ at, dash }) => [at, dash]), figure.info.numAbove, col(figure.tables[0], "Above").filter(Boolean).length, figure.subtitle.endsWith(`${whole.numAbove} of 50 above 1`), figure.panels[0].x.label], [[[whole.threshold, true]], whole.numAbove, whole.numAbove, true, "Wavelength (nm)"]);
+  const half = d.role("calibration");
+  const ratio = await importance(model, half, { method: "sr" });
+  sound("the selectivity ratio", ratio);
+  within("the selectivity ratio of the calibration, by NumPy, relative", relative(col(ratio.tables[0], "Selectivity ratio"), whole.sr), whole.srRelTol);
+  is("... without a line; the model keeps its calibration, so without the samples it is the same", [marksOf(ratio, "rule").length, ratio.legend, same(col((await importance(model, { method: "sr" })).tables[0], "Selectivity ratio"), col(ratio.tables[0], "Selectivity ratio"))], [0, [], true]);
+  const others = await importance(model, d.role("test"), { method: "sr", threshold: 2 });
+  sound("the ratio of other samples, with a line", others);
+  is("the ratio of other samples is theirs, and the note says so", [/^The ratio is that of the 10 samples given, not of the 20/.test(others.note), others.info.numAbove, others.legend.length], [true, col(others.tables[0], "Selectivity ratio").filter((v) => v > 2).length, 2]);
+  is("threshold: null draws none, another one counts anew", [(await importance(model, { threshold: null })).tables[0].columns.length, (await importance(model, { threshold: 1.5 })).info.numAbove], [2, whole.vip.filter((v) => v > 1.5).length]);
+  const [a, b] = [await importance(beerPls, cal), await importance(beerPls, cal, { method: "sr", exclude: [[1400, 1500]] })];
+  sound("beer, VIP", a);
+  sound("beer, the ratio", b);
+  within("beer, PLS after SNV: VIP and selectivity ratio are NumPy's, relative", Math.max(asNumPy(col(a.tables[0], "VIP"), reference.uses.vip), asNumPy(col(b.tables[0], "Selectivity ratio"), reference.uses.sr)), 1e-8);
+  is("... as many above 1", a.info.numAbove, reference.uses.above);
+  const chosen = await importance(await twoLV(bands, pw.selectFeatures({ features: [3, 4, 5, 20, 30] })), bands);
+  sound("of chosen variables", chosen);
+  is("where variables were left out the line has a gap", [chosen.tables[0].columns[1].values.length, Array.from(marksOf(chosen, "lines")[0].y).filter(Number.isNaN).length], [5, 4]);
+  const id = "patworks:plot:NotFitted";
+  await refusedAs("an unfitted model", [[() => importance(pw.pipeline(pw.pls({ components: 2 }))), id]]);
+  const missed = [];
+  for (const [call, told] of [[async () => importance(await pw.pipeline(pw.pcr({ components: 2 })).fit(cal)), /^UNSUPPORTED_MODEL.*pls\(\).*pcr/], [() => importance(ofBands), /^UNSUPPORTED_MODEL/], [() => importance(classesOfBands), /^UNSUPPORTED_MODEL.*plsda/], [async () => importance(await pw.pipeline(pw.pls({ components: 2 })).fit(bothOf)), /^UNSUPPORTED_MODEL.*data\.response\("Fat"\)/], [() => importance(model, { method: "coefficients" }), /^INVALID_OPTION: method/], [() => importance(model, { threshold: "1" }), /^INVALID_OPTION: threshold/], [() => importance(model, bands), /^AXIS_MISMATCH/]]) { const said = await refusal(call); if (!told.test(said)) missed.push(said); }
+  is("other models, methods and axes are refused, each with its reason", missed, []);
+}
+
 // --------------------------------------------------------- several responses
 
 {
@@ -1569,6 +1604,7 @@ await called("plots.biplot(): the arguments of a call", (d) => pw.plots.biplot(o
 // (Of a dataset with several responses all are among the correlation loadings.)
 await called("plots.correlationLoadings(): the arguments of a call", (d) => pw.plots.correlationLoadings(ofBeer, d, { highlight: [1450], showResponses: false }), { data: cal });
 await called("plots.coefficients(): the arguments of a call", (d) => pw.plots.coefficients(ofBeer, d, { exclude: [1400, 1500] }), { data: cal });
+await called("plots.importance(): the arguments of a call", (d) => pw.plots.importance(ofBeer, d, { method: "sr" }), { data: cal });
 const shares = Array.from(cal.axis, (_, j) => (j % 11) / 10);
 const resampled = await pw.bootstrapPLS(2, cal, { numBootstraps: 50, method: "percentile", quantities: ["reg", "vip", "scores"] });
 {
@@ -1626,6 +1662,7 @@ const resampled = await pw.bootstrapPLS(2, cal, { numBootstraps: 50, method: "pe
     "correlationLoadings(model, data)": () => pw.plots.correlationLoadings(ofBeer, cal),
     "correlationLoadings(pca, data)": () => pw.plots.correlationLoadings(pca, cal),
     "coefficients(model)": () => pw.plots.coefficients(ofBeer),
+    "importance(model, data)": () => pw.plots.importance(ofBeer, cal),
   };
   const held = () => JSON.stringify([cal, beer, ofBeer.trainIds, pca.trainIds, pca.scores, cv.predictions, ofBeer.keptColumns, ofBeer.outputAxis, ofBeer.calibration.ids, kindsOfBeer.scores, kindsOfBeer.outputAxis, chosen, search.supportMask, search.intervals, resampled, ofBeer.coef, pca.axis, pca.components, pca.explainedVarianceRatio]);
   const before = held();

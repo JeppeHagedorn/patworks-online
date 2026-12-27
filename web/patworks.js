@@ -20778,5 +20778,6 @@ export const plots = Object.freeze({
   biplot: (...args) => viaPart(plotPart, "biplot", args, false),
   correlationLoadings: (...args) => viaPart(plotPart, "correlationLoadings", args, false),
   coefficients: (...args) => viaPart(plotPart, "coefficients", args, false),
+  importance: (...args) => viaPart(plotPart, "importance", args, false),
 });
 // ============================================================ end of plots
