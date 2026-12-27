@@ -75,7 +75,7 @@ body {
 /* Headings alone are in Wouh Sans (SIL Open Font License: fonts/WouhSans_LICENSE.txt).
    At 106 % they are as wide and high as in the system's font; a letter it lacks comes from --font. */
 @font-face { font-family: "Wouh Sans"; src: url("fonts/WouhSans-0.4.woff2") format("woff2"); font-weight: 400 700; size-adjust: 106%; font-display: swap; }
-h1, h2, h3 { font-family: "Wouh Sans", var(--font); font-feature-settings: "ss02"; }
+h1, h2, h3, .room.title { font-family: "Wouh Sans", var(--font); font-feature-settings: "ss02"; }
 h1 { font-size: 22px; line-height: 1.2; margin: 0; letter-spacing: -0.01em; text-wrap: balance; }
 h2 { font-size: 15px; line-height: 1.3; margin: 0; text-wrap: balance; }
 p { margin: 0; }
