@@ -130,12 +130,13 @@ const heights = (canvas, hex, at) =>
     return found.map(([a, b]) => (a + b) / 2 / scale);
   }, [hex, at]);
 /** The patches of a colour on a canvas, from left to right: where each stands in CSS px, and which shape it has, by how much of its box is filled and where. */
-const patches = (canvas, hex, least = 40) =>
-  canvas.evaluate((element, [wanted, smallest]) => {
+/** `near`: how far each channel may be from the colour, for a thin line that lies between two pixels. */
+const patches = (canvas, hex, least = 40, near = 0) =>
+  canvas.evaluate((element, [wanted, smallest, off]) => {
     const { width: w, height: h } = element;
     const { data } = element.getContext("2d").getImageData(0, 0, w, h);
     const colour = parseInt(wanted.slice(1), 16);
-    const there = Uint8Array.from({ length: w * h }, (_, k) => ((data[4 * k] << 16) | (data[4 * k + 1] << 8) | data[4 * k + 2]) === colour);
+    const there = Uint8Array.from({ length: w * h }, (_, k) => data[4 * k + 3] > 0 && [16, 8, 0].every((shift, c) => Math.abs(data[4 * k + c] - ((colour >> shift) & 255)) <= off));
     const scale = w / element.clientWidth;
     const found = [];
     for (let start = 0; start < w * h; start++) {
@@ -155,7 +156,7 @@ const patches = (canvas, hex, least = 40) =>
       found.push({ x: (left + right + 1) / 2 / scale, y: (top + bottom + 1) / 2 / scale, w: (right - left + 1) / scale, h: (bottom - top + 1) / scale, shape: filled > 0.9 ? "square" : filled > 0.7 ? "circle" : upper < 0.4 ? "triangle" : "diamond" });
     }
     return found.sort((a, b) => a.x - b.x);
-  }, [hex, least]);
+  }, [hex, least, near]);
 /** A saved picture as pixels: its size in CSS px, its corner, and how many of each colour it has. */
 const inPicture = (page, png, colours) =>
   page.evaluate(async ([data, wanted]) => {
@@ -364,7 +365,7 @@ print("limit", figure.info.t2Limit, figure.info.ellipseRadii[0], ...figure.panel
     // (9 - 0.02 between the two in the data)
     const unit = (far.x - middle.x) / 8.98;
     const dashes = await patches(limited, colours.limit, 6);
-    const edge = dashes.filter(({ y }) => Math.abs(y - far.y) < 12).map(({ x }) => (x - middle.x) / unit + 0.02);
+    const edge = (await patches(limited, colours.limit, 6, 60)).filter(({ y }) => Math.abs(y - far.y) < 12).map(({ x }) => (x - middle.x) / unit + 0.02);
     check(`${at}: the limit crosses their row at its radius on either side, within a pixel`, [edge.some((v) => Math.abs(v - radius) < 1.5 / unit), edge.some((v) => Math.abs(v + radius) < 1.5 / unit), from < -radius && to > 9], [true, true, true]);
     check(`${at}: ... in dashes`, dashes.filter(({ x, w }) => Math.abs(x - middle.x) < 1.4 * radius * unit && w < 12).length > 10);
     const beside = (await patches(limited, colours.limit, 4)).filter(({ x, y }) => Math.abs(y - far.y) < 9 && Math.abs(x - far.x) < 36 && Math.abs(x - far.x) > 6);
@@ -429,7 +430,7 @@ print("at", ...x.domain, ...y.domain, figure.info.ellipses[3].center[0], figure.
       return { left: drawn[0] / scale, right: (drawn.at(-1) + 1) / scale };
     });
     const [sx, sy] = [(v) => box.x + left + ((v - x0) / (x1 - x0)) * (right - left), (v) => box.y + 12 + ((y1 - v) / (y1 - y0)) * (place.height - 54)];
-    await page.touchscreen.tap(sx(cx - radius) - 6, sy(cy));
+    await page.touchscreen.tap(sx(cx - radius) - 14, sy(cy)); // (within 22 px of the ellipse, and not of the sample inside it, also where wide letters leave the plot less room)
     await page.waitForTimeout(60);
     const [tip] = await tipOf(page);
     check(`${at}: a tap on an ellipse, away from the samples, names it with the size of its group`, tip?.slice(0, 3), ["Ellipse of wheat", "N", "12"]);
@@ -815,10 +816,12 @@ section("stopped, cleared, or without its file", async () => {
 });
 
 // --------------------------------------------------------- what is refused
+/** Safari's engine does not always say in which line of a script an error arose (lineOf in web/script-worker.js): the sentence then goes without. */
+const NO_LINE = process.argv.includes("--browser=webkit");
 section("what plot() takes", async () => {
   const page = await go();
   await run(page, `const figure = pw.plots.spectra(flat([1, 2]));\nplot(figure);\nprint("not reached");`);
-  check("a figure that is still being made: the script stops at that line, and says what to write", [await errorTexts(page), await status(page)].flat().map((text) => /with await\. \(line 6\)$|^Stopped with an error after .*, at line 6\.$/.test(text)), [true, true]);
+  check("a figure that is still being made: the script stops at that line, and says what to write", [await errorTexts(page), await status(page)].flat().map((text) => (NO_LINE ? /with await\.(?: \(line 6\))?$|^Stopped with an error after [\d.]+ ms(?:, at line 6)?\.$/ : /with await\. \(line 6\)$|^Stopped with an error after .*, at line 6\.$/).test(text)), [true, true]);
   await run(page, `plot({ x: [1, 2], y: [3, 4] });`);
   check("... lists of one's own: what draws them", (await errorTexts(page)).map((text) => /takes a figure that pw\.plots makes.*plot\.line\(\{ x, ys \}\).*plot\.scatter/.test(text)), [true]);
   await run(page, `plot([]);\nplot.line({ x: [1, 2], ys: [[1, 2]] });\nplot.scatter({ x: [1, 2], y: [2, 1] });\nprint("done");`);
@@ -835,7 +838,7 @@ plot(figure, await pw.plots.spectra(flat([1, 2, 3]), { title: "Second" }), [figu
   const refused = [];
   for (const change of ["figure.info.model = { predict: () => 1 }", "figure.tables[0].columns[0].values[1] = Symbol(\"x\")", "figure.note = pw.plots.spectra(flat([1]))"]) {
     await run(page, `const figure = await pw.plots.spectra(flat([1, 2]));\n${change};\nplot(figure);`);
-    refused.push((await errorTexts(page)).map((text) => /, and (.*)\. \(line 7\)$/.exec(text)?.[1] ?? text).join());
+    refused.push((await errorTexts(page)).map((text) => (NO_LINE ? /, and (.*)\.(?: \(line 7\))?$/ : /, and (.*)\. \(line 7\)$/).exec(text)?.[1] ?? text).join());
   }
   check("what no figure can hold is named with its place", refused, ["figure.info.model.predict is a function", "figure.tables.0.columns.0.values.1 is a symbol", "figure.note is still being made: write await in front of it"]);
   await run(page, `const large = async (title) => Object.assign(await pw.plots.spectra(flat([1, 2]), { title }), { more: new Float64Array(8e6) });
