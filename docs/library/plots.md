@@ -344,6 +344,41 @@ const [first, second] = [vip, ratio].map(({ tables: [{ columns: [{ values: place
 print(`${vip.info.numAbove} of ${vip.tables[0].columns[1].values.length} variables have a VIP above 1, most of all ${first}; the selectivity ratio is largest at ${second}`);
 ```
 
+## contributions
+
+- Title: figure of why a sample is unusual
+- Stage: model
+- Purpose: Draws what each variable adds to the Q or the T² of one sample, beside what it adds on average.
+- Use it when: A sample lies outside a limit and you want to know where in the spectrum. For Q, a high narrow place is a new band or a spike; a part everywhere is a baseline, scatter or noise. For T², it is where the sample has more or less than usual of what the model knows. Read the line against the grey one: noisy regions always add much, so only what stands out from the average counts. Then look at the spectrum itself there.
+- Not when: You take the largest wavelength for the cause: the model fits what it can of a new band with its own loadings, so a part of it shows elsewhere, or in T² instead of Q. A sample within both limits has nothing to explain. After a derivative one band gives several peaks. plsda() has no such numbers here.
+- Also called: contribution plot, why, outlier, fault diagnosis, alarm, q residual, hotelling, spe, figure, chart
+- Needs: response
+- Model: pls, pcr
+- Compare with: modelContributions, QResiduals, HotellingT2, scores+ScoresPlot+addConfidenceEllipse
+- Evidence: plots_patworks.json#uses.contributions; plots_reference.json#uses.contributions
+
+| Option | What it does | Unit | Default | Start with |
+| --- | --- | --- | --- | --- |
+| row | The sample: its name as text, or its number, counted from 1. A number that is also the name of another sample is refused | | must be given | the name of the sample |
+| statistic | "q", what the model leaves over of the spectrum, or "t2", how far it lies from the centre within the model | | "q" | the one that raised the alarm |
+| calibration | A dataset for the grey line. Without it the calibration samples among the data, and without those all of them | | none | cal, when you draw a new sample |
+| exclude | Ranges of the axis to shade: [1400, 1500], or a list of them. It leaves nothing out of the figure or its numbers | axis units | none | leave out |
+
+<!-- expect: \S.* has the highest (Q|T²), \d+\.\d times the average; most of it comes from \S+ -->
+```js
+// The calibration sample that fits the model worst, and where in its spectrum.
+const fitted = await template.fit(cal);
+const { rows } = await fitted.diagnostics(cal);
+const total = rows.reduce((sum, { q }) => sum + q, 0);
+const signal = cal.X.reduce((sum, v) => sum + v * v, 0);
+const statistic = total > 1e-20 * signal ? "q" : "t2"; // with as many components as the spectra have directions nothing is left over
+const worst = rows.reduce((most, row) => (row[statistic] > most[statistic] ? row : most));
+const figure = await pw.plots.contributions(fitted, cal, { row: worst.id, statistic });
+plot(figure);
+const { total: own, averageTotal, top5 } = figure.info;
+print(`${worst.id} has the highest ${statistic === "q" ? "Q" : "T²"}, ${(own / averageTotal).toFixed(1)} times the average; most of it comes from ${+top5[0].toPrecision(6)}`);
+```
+
 ## predicted+PredictedVsActualPlot
 
 - Title: figure of predicted and measured values

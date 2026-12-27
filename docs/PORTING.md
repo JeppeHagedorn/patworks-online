@@ -14,7 +14,7 @@ What each status means:
 
 A page view reproduces the question a PATworks plot answers, not its options or its look. A plot is ported when `pw.plots` answers the same question with the same numbers, from a script and in the Library; its look and MATLAB's linked windows are not. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser; rows added in wave 10 were not judged (–). No status claims equality with MATLAB, which has not been run.
 
-Summary: 221 ported, 46 partly ported, 0 in progress, 5 planned, 4 waiting for a real need, 21 excluded, 19 page view, 33 page view in part, 36 no page view yet (of 385).
+Summary: 222 ported, 46 partly ported, 0 in progress, 5 planned, 4 waiting for a real need, 21 excluded, 19 page view, 33 page view in part, 35 no page view yet (of 385).
 
 The 385 rows name 405 of the 410 public functions and classes; the other 5 are old names kept for compatibility, noted at the row of the current name.
 
@@ -432,7 +432,7 @@ The 385 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `coefficients` | ported | – | – | `pw.plots.coefficients`: `pls()`, `pcr()`, `mlr()`, `robustPls()`, `huberPls()`, `predictorEnvelope()`, a rotated PLS, and `svr()` and `lssvm()` with a linear kernel; of several responses the one that `response` names (never the first without a word, which PATworks draws). In the page: `index.html#chart-coef` (PLS and PCR) |
 | `comparison` | no page view yet | – | – | the numbers: `pw.pairedModelComparison` |
 | `confusion` | page view | – | – | `index.html#class-confusion-cv`, `index.html#class-confusion-test`: PLS-DA, counts |
-| `contributions` | no page view yet | – | – | the numbers: `fitted.modelContributions()` |
+| `contributions` | ported | – | – | `pw.plots.contributions`: Q or T² of one sample of `pls()`, `pcr()`, `pw.pca()`, a rotated or a sparse PCA or a rotated PLS (`fitted.modelContributions()`); SAMPLE and Row are one option, `row`: a name as text, or a number, refused where it is the number of one sample and the name of another |
 | `correlation` | ported | – | – | `pw.plots.correlation`: r of each variable with the response, a column of the file or values of your own (`y`), over the samples that have both; with a fitted pipeline, of the spectra as its model sees them. `Response` is the name of one, as `y` |
 | `correlationLoadings` | ported | – | – | `pw.plots.correlationLoadings`: r of each variable with the scores of two components of `pls()`, `pcr()`, `plsda()` or `pw.pca()`, with the response or the classes; `highlight` takes names or places on the axis, not indices |
 | `cvCurve` | page view | – | – | `index.html#chart-rmse` (RMSEC and RMSECV), `index.html#chart-class-cv` (PLS-DA) |

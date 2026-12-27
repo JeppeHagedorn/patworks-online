@@ -1678,10 +1678,94 @@ export function functions({ Dataset, PatworksError, engineCall, fitSteps, format
     };
   }
 
+  /** The place of the one sample that `row` names: text is its id; a number its place, counted from 1, unless it is the id of another one. */
+  function sampleOf(name, { ids, rows }, row) {
+    const no = (text) => refuse("INVALID_OPTION", text, "patworks:plot:Sample");
+    if (typeof row === "string") {
+      const hits = ids.flatMap((id, i) => (id === row ? [i] : []));
+      if (hits.length > 1) throw no(`row of ${name}: ${shown(row)} is the name of ${hits.length} samples, those at ${someOf(hits.map((i) => i + 1))}: give the number of one.`);
+      if (!hits.length) throw no(`row of ${name}: no sample is called ${shown(row)} (${someOf(ids, 4)}).`);
+      return hits[0];
+    }
+    if (typeof row !== "number") throw no(`${name} draws one sample: give row, its name as in { row: ${JSON.stringify(ids[0] ?? "S1")} }, or its number, counted from 1${row === undefined ? "" : `; got ${shown(row)}`}.`);
+    const isPlace = Number.isInteger(row) && row >= 1 && row <= rows;
+    const hits = ids.flatMap((id, i) => (id.trim() !== "" && Number(id) === row ? [i] : []));
+    if (hits.length === 1 && isPlace && hits[0] !== row - 1) throw refuse("INVALID_OPTION", `row of ${name}: ${row} is the name of the sample at ${hits[0] + 1}, and also the number of ${JSON.stringify(ids[row - 1])}: give the name as text, { row: ${JSON.stringify(ids[hits[0]])} } or { row: ${JSON.stringify(ids[row - 1])} }.`, "patworks:plot:AmbiguousSample");
+    if (hits.length > 1) throw no(`row of ${name}: ${row} is the name of ${hits.length} samples, those at ${someOf(hits.map((i) => i + 1))}.`);
+    if (hits.length) return hits[0];
+    if (!isPlace) throw no(`row of ${name}: ${row} is neither the name of a sample nor a number from 1 to ${rows}.`);
+    return row - 1;
+  }
+
+  /**
+   * contributions(model, dataset, { row, statistic, calibration, exclude, title,
+   * subtitle }): what each variable adds to the Q residual of one sample, or to
+   * its T2, beside what it adds on average (patworks.plot.contributions; the
+   * numbers of model.modelContributions()). `row`: the name of the sample, or
+   * its number, counted from 1. The average is that of the dataset
+   * `calibration`, without it of the calibration samples among the data, and
+   * without those of all of them. The numbers are those of the spectra as they
+   * reach the model.
+   */
+  async function contributions(model, data, options = {}) {
+    const name = "plots.contributions()";
+    onlyOptions(name, options, ["row", "statistic", "calibration", "exclude", "title", "subtitle"]);
+    const { row, statistic = "q", calibration, exclude } = options;
+    if (!["q", "t2"].includes(statistic)) throw refuse("INVALID_OPTION", `statistic of ${name} must be "q" or "t2"; got ${shown(statistic)}.`);
+    const dataset = datasetOf(name, data);
+    const ofQ = statistic === "q";
+    const symbol = ofQ ? "Q" : "T²";
+    const heading = headings(name, options, { title: `${symbol} contributions` });
+    const ranges = rangesOf(name, exclude);
+    const at = sampleOf(name, dataset, row);
+    const sample = dataset.ids[at];
+    const given = calibration === undefined || calibration === null ? null : datasetOf(name, calibration);
+    const own = dataset.roles.flatMap((role, i) => (role.toLowerCase() === "calibration" ? [i] : []));
+    const reference = given ?? (own.length ? dataset.take(own) : dataset);
+    if (!reference.rows) throw refuse("EMPTY", `calibration of ${name} has no sample.`, "patworks:plot:Data");
+    const average = `Mean of ${given ? `the ${counted(reference.rows, "sample")} given for it` : own.length ? `the calibration (n = ${reference.rows})` : `all ${counted(reference.rows, "sample")}`}`;
+
+    const id = "patworks:plot:UnsupportedModel";
+    fittedOne(name, model, id);
+    if (typeof model.modelContributions !== "function" || model.modelType === "simca") throw refuse("UNSUPPORTED_MODEL", `${name} is for pls(), pcr(), pw.pca() and what rotatedPca(), sparsePca() and rotatedPredictor() give; ${model.modelType ?? "this model"} ${model.modelType === "simca" ? "has a PCA for each class: model.modelContributions(data, { class }) has the numbers of one" : "is none of them"}.`, id);
+    const one = await model.modelContributions(dataset.take([at]));
+    if (!ofQ && !one.definedT2) throw refuse("UNSUPPORTED_MODEL", "T² contributions are undefined for this model: the scores of one of its components do not vary.", "patworks:plot:UndefinedT2");
+    const all = await model.modelContributions(reference);
+    const { text } = await latentOf(name, model, { turned: true, what: "contributions", id });
+    const [amplitude, contribution, several, total, totals] = ofQ ? [one.qAmplitude[0], one.qContributions[0], all.qContributions, one.qResiduals[0], all.qResiduals] : [one.t2Amplitude[0], one.t2Contributions[0], all.t2Contributions, one.hotellingT2[0], all.hotellingT2];
+    const values = Float64Array.from(contribution);
+    const mean = new Float64Array(values.length);
+    for (const each of several) for (let j = 0; j < mean.length; j++) mean[j] += each[j] / several.length;
+    const averageTotal = totals.reduce((sum, v) => sum + v, 0) / totals.length;
+
+    const variables = variablesOf(name, model, dataset);
+    const top = Array.from(values.keys()).sort((a, b) => values[b] - values[a] || a - b).slice(0, 5);
+    const places = top.map((j) => variables.column.values[j]);
+    const { marks: spans, legend: excluded } = shaded(ranges, variables.axis.domain);
+    const { x, values: y } = variables.spaced(joined(mean, values), 2);
+    return {
+      figure: FORM,
+      kind: "contributions",
+      title: heading.title,
+      subtitle: heading.subtitle ?? [`Sample ${sample}`, text, describeData(dataset)].join("  ·  "),
+      panels: [{
+        x: variables.axis,
+        y: { label: `${symbol} contribution`, domain: roomy(rangeOf(values, mean, [0])) },
+        marks: [...spans, { mark: "lines", x, y, count: 2, colour: ["reference", 1], names: [average, `Sample ${sample}`], table: 1 }, { mark: "points", x: [variables.at[top[0]]], y: [values[top[0]]], colour: 1, names: [`Largest: ${variables.names[top[0]]}`], labels: [variables.names[top[0]]], rows: [top[0]] }],
+      }],
+      legend: [{ label: `Sample ${sample}`, colour: 1, shape: "line" }, { label: average, colour: "reference", shape: "line" }, ...excluded],
+      card: [`${symbol} ${numberText(total)}  ·  on average ${numberText(averageTotal)}`],
+      ...(isNumbered(variables) && { note: NUMBERED }),
+      says: `What each of ${counted(values.length, "variable")} adds to the ${symbol} of sample ${sample}, ${numberText(total)} in all, where it is ${numberText(averageTotal)} on average; most at ${someOf(top.map((j) => variables.names[j]))}.`,
+      tables: [{ name: `${symbol} contributions`, columns: [variables.column, { name: "Contribution", values }, { name: "Amplitude", values: Float64Array.from(amplitude) }, { name: average, values: mean }] }, { name: "Totals", columns: [{ name: "Of", values: [average, `Sample ${sample}`] }, { name: symbol, values: [averageTotal, total] }] }],
+      info: { sample, row: at + 1, statistic, total, averageTotal, top5: places, average, exclude: ranges },
+    };
+  }
+
   // Each on copies of what it is given, taken as it is called.
   return Object.fromEntries(Object.entries({
     spectra, scores, predicted,
     loadings, loadingsHeatmap, scree, correlation, biplot, correlationLoadings,
-    coefficients, importance,
+    coefficients, importance, contributions,
   }).map(([name, make]) => [name, async (...given) => make(...given.map((value) => stable(value)))]));
 }

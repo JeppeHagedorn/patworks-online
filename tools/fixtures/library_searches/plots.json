@@ -14,5 +14,6 @@
  "scores and loadings": ["biplot"],
  "correlation circle": ["correlationLoadings"],
  "regression vector": ["coefficients"],
- "vip plot": ["importance"]
+ "vip plot": ["importance"],
+ "contribution plot": ["contributions"]
 }

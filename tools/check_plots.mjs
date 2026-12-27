@@ -1551,6 +1551,63 @@ console.log(`\nplots.importance(): PATworks' own tests, and NumPy\n`);
   is("other models, methods and axes are refused, each with its reason", missed, []);
 }
 
+console.log(`\nplots.contributions(): PATworks' own tests, and NumPy\n`);
+{
+  const { contributions: whole } = uses;
+  const plainOne = data();
+  const [centre, width, height] = whole.band;
+  const X = plainOne.X.slice();
+  for (let j = 0; j < 50; j++) X[(whole.row - 1) * 50 + j] += height * Math.exp(-(((plainOne.axis[j] - centre) / width) ** 2));
+  const spiked = data({ X });
+  const model = await twoLV(plainOne, pw.meanCenter());
+  const figure = await contributions(model, spiked, { row: whole.sample });
+  sound("a band that the model has never seen", figure);
+  const [table] = figure.tables;
+  const own = col(table, "Contribution");
+  const average = col(table, table.columns[3].name);
+  within("what each variable adds to Q, by NumPy", apart(own, whole.contributions), 1e-10);
+  within("... adds up to it, relative", Math.max(Math.abs(own.reduce((a, b) => a + b, 0) / whole.q - 1), Math.abs(figure.info.total / whole.q - 1)), whole.relTol);
+  within("... the squares of the amplitudes", apart(own, col(table, "Amplitude").map((v) => v * v)), whole.absTol);
+  within("... and what the calibration has on average", apart(average, whole.average), whole.absTol);
+  const spike = spiked.axis.map((v) => Math.abs(v - centre) <= width);
+  const mean = (list) => list.filter((_, j) => spike[j]).reduce((a, b) => a + b, 0) / spike.filter(Boolean).length;
+  check(`at the band it is more than ${whole.times} times the average`, mean(own) > whole.times * mean(average));
+  is("the sample and the average are named, the five largest told", [figure.info.row, labels(figure), figure.info.top5.length, figure.info.top5[0], figure.panels[0].x.label, figure.title], [whole.row, [`Sample ${whole.sample}`, "Mean of the calibration (n = 20)"], 5, spiked.axis[own.indexOf(Math.max(...own))], "Wavelength (nm)", "Q contributions"]);
+  const byNumber = await contributions(model, spiked, { row: whole.row, statistic: "t2" });
+  sound("T²", byNumber);
+  within("by its number, of T²: what the variables add is T², relative", Math.abs(col(byNumber.tables[0], "Contribution").reduce((a, b) => a + b, 0) / whole.t2 - 1), whole.t2RelTol);
+  const numbers = data({ ids: plainOne.ids.map((_, i) => String(i + 1)) });
+  const even = numbers.take(numbers.ids.flatMap((_, i) => ((i + 1) % whole.numbered.every ? [] : [i])));
+  const [id, at] = [30, 15];
+  is(`names that are numbers: ${id} is the name of the one at ${at}, 3 is the third, "4" is a name`, [(await contributions(model, even, { row: id })).info.row, (await contributions(model, even, { row: whole.numbered.row })).info, (await contributions(model, even, { row: "4" })).info.row].map((v) => v.row ?? v), [at, whole.numbered.row, 2]);
+  await refusedAs("a sample that is not one", [[() => contributions(model, even, { row: whole.numbered.ambiguous }), whole.errors.ambiguous, /"4".*"8"/], [() => contributions(model, spiked, { row: "nope" }), whole.errors.sample, /nope/], [() => contributions(model, spiked), whole.errors.sample, /row: "S1"/], [() => contributions(model, spiked, { row: 0 }), whole.errors.sample], [() => contributions(model, spiked, { row: 31 }), whole.errors.sample, /1 to 30/], [() => contributions(model, spiked, { row: 2.5 }), whole.errors.sample]]);
+  const test = spiked.role("test");
+  is("without calibration samples among the data the average is that of all of them, and the legend says so; another dataset may give it", [(await contributions(model, test, { row: "S25" })).legend[1].label, (await contributions(model, test, { row: "S25", calibration: plainOne.role("calibration") })).tables[0].columns[3].name, same(col((await contributions(model, test, { row: "S25", calibration: spiked.role("calibration") })).tables[0], "Mean of the 20 samples given for it"), average)], ["Mean of all 10 samples", "Mean of the 20 samples given for it", true]);
+}
+{
+  const { row, q, t2 } = reference.uses.contributions;
+  for (const [statistic, wanted] of [["q", q], ["t2", t2]]) {
+    const figure = await contributions(beerPls, cal, { row: cal.ids[row], statistic, exclude: [1400, 1500] });
+    sound(`beer, ${statistic}`, figure);
+    const [table] = figure.tables;
+    within(`beer, PLS after SNV: the ${statistic === "q" ? "Q" : "T²"} of one spectrum over 926 wavelengths, and the average, NumPy, relative`, Math.max(asNumPy(col(table, "Contribution"), wanted), asNumPy(col(table, table.columns[3].name), wanted.average)), 1e-7);
+  }
+  const rotated = await pw.rotatedPca({ numComponents: 2 }).fit(bands);
+  const sparse = await pw.sparsePca({ numComponents: 2 }).fit(bands);
+  const turned = await pw.rotatedPredictor(await twoLV(bands), [[0.6, -0.8], [0.8, 0.6]]);
+  const pcr = await pw.pipeline(pw.pcr({ components: 2 })).fit(bands);
+  for (const [what, model] of Object.entries({ "a PCA": ofBands, "a PCR": pcr, "a rotated PCA": rotated, "a sparse PCA": sparse, "a rotated PLS": turned })) {
+    const figure = await contributions(model, bands, { row: "r3" });
+    sound(what, figure);
+    is(`${what}: its own numbers`, same(col(figure.tables[0], "Contribution"), (await model.modelContributions(bands)).qContributions[2]), true);
+  }
+  const classes = thirds(cal);
+  const id = "patworks:plot:UnsupportedModel";
+  await refusedAs("other models", [[async () => contributions(await pw.pipeline(pw.simca({ components: 2 })).fit(classes), classes, { row: 1 }), id, /class/], [async () => contributions(await pw.pipeline(pw.knnRegression({ neighbors: 3 })).fit(cal), cal, { row: 1 }), id], [() => contributions(classesOfBands, thirds(bands), { row: 1 }), id], [() => contributions(pw.pca({ numComponents: 2 }), bands, { row: 1 }), id, /^NOT_FITTED/]]);
+  const several = await refusal(async () => contributions(await pw.pipeline(pw.pls({ components: 2 })).fit(bothOf), bothOf, { row: 1 }));
+  check("a model of several responses is refused, with what to do", /^UNSUPPORTED_MODEL.*modelContributions\(\).*data\.response\("Fat"\)/.test(several), several);
+}
+
 // --------------------------------------------------------- several responses
 
 {
@@ -1577,6 +1634,7 @@ console.log(`\nplots.importance(): PATworks' own tests, and NumPy\n`);
   }
   await same("the loadings of a PCA as with one", (d) => pw.plots.loadings(pca, d));
   await same("the biplot of a PCA, coloured by the name of a response", (d) => pw.plots.biplot(pca, d, { colorBy: "Water" }));
+  await same("the contributions of a PCA", (d) => pw.plots.contributions(pca, d, { row: 1 }));
   await same("the correlation with the one that is named", (d) => pw.plots.correlation(d, { y: "Water" }));
   await told("a correlation asks with which", () => pw.plots.correlation(both), /^SEVERAL_RESPONSES.*data\.response\("Fat"\)/);
   is("several responses: each stands among the correlation loadings of a model of one", (await pw.plots.correlationLoadings(await pw.pipeline(pw.pls({ components: 2 })).fit(one), both)).info.responseNames, ["Fat", "Water"]);
@@ -1605,6 +1663,7 @@ await called("plots.biplot(): the arguments of a call", (d) => pw.plots.biplot(o
 await called("plots.correlationLoadings(): the arguments of a call", (d) => pw.plots.correlationLoadings(ofBeer, d, { highlight: [1450], showResponses: false }), { data: cal });
 await called("plots.coefficients(): the arguments of a call", (d) => pw.plots.coefficients(ofBeer, d, { exclude: [1400, 1500] }), { data: cal });
 await called("plots.importance(): the arguments of a call", (d) => pw.plots.importance(ofBeer, d, { method: "sr" }), { data: cal });
+await called("plots.contributions(): the arguments of a call", (d) => pw.plots.contributions(ofBeer, d, { row: 7 }), { data: cal });
 const shares = Array.from(cal.axis, (_, j) => (j % 11) / 10);
 const resampled = await pw.bootstrapPLS(2, cal, { numBootstraps: 50, method: "percentile", quantities: ["reg", "vip", "scores"] });
 {
@@ -1663,6 +1722,7 @@ const resampled = await pw.bootstrapPLS(2, cal, { numBootstraps: 50, method: "pe
     "correlationLoadings(pca, data)": () => pw.plots.correlationLoadings(pca, cal),
     "coefficients(model)": () => pw.plots.coefficients(ofBeer),
     "importance(model, data)": () => pw.plots.importance(ofBeer, cal),
+    "contributions(pca, data, { row })": () => pw.plots.contributions(pca, cal, { row: 3 }),
   };
   const held = () => JSON.stringify([cal, beer, ofBeer.trainIds, pca.trainIds, pca.scores, cv.predictions, ofBeer.keptColumns, ofBeer.outputAxis, ofBeer.calibration.ids, kindsOfBeer.scores, kindsOfBeer.outputAxis, chosen, search.supportMask, search.intervals, resampled, ofBeer.coef, pca.axis, pca.components, pca.explainedVarianceRatio]);
   const before = held();
