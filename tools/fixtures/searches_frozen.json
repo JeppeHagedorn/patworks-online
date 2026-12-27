@@ -1,0 +1,492 @@
+{
+ "about": "What the searches of the public API give with folds, as it was before they moved to web/refits.js and took a list of splits. Written by node tools/check_searches.mjs --write, which adds results and never changes one; the script says how to read it.",
+ "results": {
+  "grid, plain": {
+   "bestScore": [
+    "3fd8aebc1ad61d90",
+    0.3856649648737056
+   ],
+   "bestIndex": [
+    "4018000000000000",
+    6
+   ],
+   "sha256": "5ec841da8314a1b39e40602fb159d985edef87574337fe446e38f1d258631155"
+  },
+  "grid, steps that learn": {
+   "bestScore": [
+    "3fdbd09d46612a43",
+    0.4346078097629837
+   ],
+   "bestIndex": [
+    "0000000000000000",
+    0
+   ],
+   "sha256": "c39dc018bf3da592f878ed698f7ee7ab2e2c925250a8f2d012e896405884a726"
+  },
+  "grid, shuffled folds": {
+   "bestScore": [
+    "3fdb315264dfda7f",
+    0.4248853669263681
+   ],
+   "bestIndex": [
+    "0000000000000000",
+    0
+   ],
+   "sha256": "da0abd6a7b253d30bde869bcf1aa3bb09c3a800bd8da13ba3c451bc58553ce89"
+  },
+  "grid, blocks": {
+   "bestScore": [
+    "3fdf38442acea09d",
+    0.4878092210806331
+   ],
+   "bestIndex": [
+    "0000000000000000",
+    0
+   ],
+   "sha256": "2769158bbcdd2ef79f0af1cfdfd4117fb91564f1a715fe71e84c2c615fbc3921"
+  },
+  "grid, folds by name": {
+   "bestScore": [
+    "3fdbd09d46612a43",
+    0.4346078097629837
+   ],
+   "bestIndex": [
+    "0000000000000000",
+    0
+   ],
+   "sha256": "e427e1f49063883f0ed440f8116d94c0b9c0b9ff9dd7e873dd296e64b7a7f55a"
+  },
+  "grid, whole groups": {
+   "bestScore": [
+    "3fdb8e3c7ffd1c73",
+    0.430556416501026
+   ],
+   "bestIndex": [
+    "0000000000000000",
+    0
+   ],
+   "sha256": "ecba35e4ca706621c6fe853bcb0c1cbad1fb643631d21b4d216145a83591b6bc"
+  },
+  "grid, groups cut": {
+   "bestScore": [
+    "3fe1af89db0915e4",
+    0.5526780393635673
+   ],
+   "bestIndex": [
+    "0000000000000000",
+    0
+   ],
+   "sha256": "16f239e3618a921e55728e4d3a1a3ee4ce4e9e53891867816fa429c64a2a31b9"
+  },
+  "grid, a count too many": {
+   "bestScore": [
+    "3ff7819743d560fb",
+    1.469138398146298
+   ],
+   "bestIndex": [
+    "0000000000000000",
+    0
+   ],
+   "sha256": "694e66223c119865b267f4f2854113bdf82d41c3234ad8dcd67c90e3853fea81"
+  },
+  "grid, r2": {
+   "bestScore": [
+    "3fe089f2b27f29dd",
+    0.5168393598808582
+   ],
+   "bestIndex": [
+    "4018000000000000",
+    6
+   ],
+   "sha256": "a3e640ddafecce9ff040b705aca37de8f58a1fff349d696fc6efc98a8684b79e"
+  },
+  "grid, mean of folds": {
+   "bestScore": [
+    "3fd7426d6e1e5b6b",
+    0.36342941049354377
+   ],
+   "bestIndex": [
+    "4018000000000000",
+    6
+   ],
+   "sha256": "30e6d9eee1aee305843f996dcf2d84e4042e01e6c46696012c6ad5ae64893ba1"
+  },
+  "grid, weights": {
+   "bestScore": [
+    "3fe22a47c685987f",
+    0.5676611783390085
+   ],
+   "bestIndex": [
+    "0000000000000000",
+    0
+   ],
+   "sha256": "060d61f96b085181f518331954dbc0e4789b8b3a85838ac3c75db59f369a35d7"
+  },
+  "grid, a function": {
+   "bestScore": [
+    "3fdf0252d38739a2",
+    0.4845168176369957
+   ],
+   "bestIndex": [
+    "0000000000000000",
+    0
+   ],
+   "sha256": "6dd2fd9fa4c54ec4141b36ccd6f07f2c93885ba396b4bb6164b7d51a051d9d8d"
+  },
+  "grid, pcr and mlr": {
+   "bestScore": [
+    "3fb00ac67be2159a",
+    0.06266441845408224
+   ],
+   "bestIndex": [
+    "0000000000000000",
+    0
+   ],
+   "sha256": "fccbd9acf45645718266e97c3fec10812e81843a608373fb0efaea7f7f66bbbf"
+  },
+  "grid, a selector": {
+   "bestScore": [
+    "3fafc7610ab9e6bf",
+    0.06206801658568172
+   ],
+   "bestIndex": [
+    "0000000000000000",
+    0
+   ],
+   "sha256": "9e7e6c52f0c6c337b74fba32916825f7ab172de506f8a6799c1d0e047bae10c2"
+  },
+  "grid, a refitted model": {
+   "bestScore": [
+    "3fdb3df216f8f743",
+    0.42565586322222176
+   ],
+   "bestIndex": [
+    "0000000000000000",
+    0
+   ],
+   "sha256": "ca03cc51ea27692e3e99c66a1cbb973574e2aac4435494de24e6393295c0739a"
+  },
+  "grid, an imputer": {
+   "bestScore": [
+    "3fb3383ed664698a",
+    0.07507698759255824
+   ],
+   "bestIndex": [
+    "3ff0000000000000",
+    1
+   ],
+   "sha256": "b426213d1abdf3562b21a55e6ae593ffa0a01ec2bf412479a82ac32c2b7b7267"
+  },
+  "grid, two responses": {
+   "bestScore": [
+    "3fd6c7c465d05e72",
+    0.3559428209568757
+   ],
+   "bestIndex": [
+    "0000000000000000",
+    0
+   ],
+   "sha256": "ea294b33aed47b932fa2e0fbbc3a96be87e826ba9b615e2a9306c8e388cea066"
+  },
+  "grid, references left out": {
+   "bestScore": [
+    "3fdd95ae83675def",
+    0.46226084549331764
+   ],
+   "bestIndex": [
+    "0000000000000000",
+    0
+   ],
+   "sha256": "55a86043d8d9ad424517377db34516f0dced28334f7f37cfe95bb4a3bd6ecb04"
+  },
+  "random": {
+   "bestScore": [
+    "3fda6d3e34d37ccc",
+    0.4129176631813152
+   ],
+   "bestIndex": [
+    "0000000000000000",
+    0
+   ],
+   "sha256": "28ba9fd000423f3a2a67b396e7d6fb459bf60430c09e5b797f37afc5498b45e2"
+  },
+  "random, folds drawn": {
+   "bestScore": [
+    "3fd7c97a9a9bad00",
+    0.3716722974629221
+   ],
+   "bestIndex": [
+    "0000000000000000",
+    0
+   ],
+   "sha256": "b58ccb9fd87b5b0e33dac6ba4cd0f0a9f2991fb058cbf4abbfd8b0b6b621f1d0"
+  },
+  "PLS path": {
+   "bestScore": [
+    "3fb0331de598ada4",
+    0.06327998023396347
+   ],
+   "bestIndex": [
+    "4000000000000000",
+    2
+   ],
+   "sha256": "12c32dd9bd8a5b641d91cff467a6eef4a85cc95b6cafe74597f25ca79ae6cc88"
+  },
+  "PLS path, a tolerance": {
+   "bestScore": [
+    "3fb419516cdf2886",
+    0.07851132305146011
+   ],
+   "bestIndex": [
+    "0000000000000000",
+    0
+   ],
+   "sha256": "bf6a1e6d10a9b2ea9b8f2c3a49613589613cf07563b924e0c301271ec27e7643"
+  },
+  "PLS path, groups": {
+   "bestScore": [
+    "3fb04dbd996dff4f",
+    0.06368622775880549
+   ],
+   "bestIndex": [
+    "4000000000000000",
+    2
+   ],
+   "sha256": "1a384a8ceeb720cd9f642e51b3dffc140dbc1aa8349ceab7fcd3371201978a18"
+  },
+  "PLS path, two responses": {
+   "bestScore": [
+    "3fa0f9eefdfd78e8",
+    0.033156841759351796
+   ],
+   "bestIndex": [
+    "4000000000000000",
+    2
+   ],
+   "sha256": "27a50dc46269d681fc521a485266e4d0a5e9759e13ab888615ceba9f92d73e03"
+  },
+  "PLS-DA path": {
+   "bestScore": [
+    "3fed555555555555",
+    0.9166666666666666
+   ],
+   "bestIndex": [
+    "0000000000000000",
+    0
+   ],
+   "sha256": "760085a8bd484f14002e1a773489ea7f528ac775d711f7597dd06552a8606ba7"
+  },
+  "PLS-DA path, blocks in time": {
+   "bestScore": [
+    "3fec71c71c71c71d",
+    0.888888888888889
+   ],
+   "bestIndex": [
+    "3ff0000000000000",
+    1
+   ],
+   "sha256": "85ecd402f4e9925662cf1b38a102aee8ed8e5cfdeada00c37a25868b28431508"
+  },
+  "crossValidate, repeats": {
+   "score": [
+    "3fec845b8c359895",
+    0.8911569345916798
+   ],
+   "rmse": [
+    "3fec845b8c359895",
+    0.8911569345916798
+   ],
+   "sha256": "b659e7418050345f42764dfc7ab7805222ebc7a64ad2fc9befb0137e09606c16"
+  },
+  "crossValidate, hold-outs": {
+   "score": [
+    "3fa1c10f414f41d0",
+    0.03467605278240493
+   ],
+   "sha256": "393ed30b0ca50ac25b8cb88b306a02adee251e86d168193e6d35b89feb0f712a"
+  },
+  "crossValidate, a partition of classes": {
+   "score": [
+    "3fe0e38e38e38e39",
+    0.5277777777777778
+   ],
+   "sha256": "7dd3e30726002081d608e37359a834ce3dc9d6ea8754b14123b5aa6bb4251e25"
+  },
+  "crossValidate, neighbours": {
+   "score": [
+    "3fe0000000000000",
+    0.5
+   ],
+   "sha256": "ae32ef21e9d6a2819869b7eb422743eb303c15d31f37241c935192d7ea739c1d"
+  },
+  "permutation, plain": {
+   "pValue": [
+    "3fb999999999999a",
+    0.1
+   ],
+   "observedStatistic": [
+    "3fdca7a6b3f8a2ce",
+    0.44773261618915405
+   ],
+   "sha256": "5afd3ef2f7a611e7f12d0ab4d378a574afa1b903861c7459455c9ae3e888694d"
+  },
+  "permutation, steps that learn": {
+   "pValue": [
+    "3ff0000000000000",
+    1
+   ],
+   "observedStatistic": [
+    "c0180b89f09a2700",
+    -6.0112683862769245
+   ],
+   "sha256": "83f222f67d820f6e9d1e87b4ed363b40fc34fe9864f822465cf7fee1b620d949"
+  },
+  "permutation, a selector": {
+   "pValue": [
+    "3fc5555555555555",
+    0.16666666666666666
+   ],
+   "observedStatistic": [
+    "3fafc7610ab9e6bf",
+    0.06206801658568172
+   ],
+   "sha256": "cc7da118b40ef9fb69f6749eab04c886239eb1948f6f29301aedfb8efe0b8f0f"
+  },
+  "permutation, a refitted model": {
+   "pValue": [
+    "3fd0000000000000",
+    0.25
+   ],
+   "observedStatistic": [
+    "3fdbcb4086692971",
+    0.4342805206876142
+   ],
+   "sha256": "0550a081c06d619cc4c7a3674749fb5f8ced1f297cca7b05f375aa9d1f546eee"
+  },
+  "permutation, a function with a regression score": {
+   "pValue": [
+    "3fe999999999999a",
+    0.8
+   ],
+   "observedStatistic": [
+    "3ff7819743d560fb",
+    1.469138398146298
+   ],
+   "sha256": "5c63ee2cbd49df71ac8a4f97605c92a8b770e64f2fc73c1fe19ac1715b7aa577"
+  },
+  "permutation, a function with a bare number": {
+   "pValue": [
+    "3fb999999999999a",
+    0.1
+   ],
+   "observedStatistic": [
+    "0000000000000000",
+    0
+   ],
+   "sha256": "63d027619711a4ab69a9cdb714f236f3dfa2678e21e6f6ee871d70b0ada9d943"
+  },
+  "permutation, classes made from y": {
+   "pValue": [
+    "3fb999999999999a",
+    0.1
+   ],
+   "observedStatistic": [
+    "3feb8e38e38e38e4",
+    0.8611111111111112
+   ],
+   "sha256": "6c6d2e311c4bc870126b8937c496ebd884c938c08b74143254973c43dec9a05c"
+  },
+  "nested": {
+   "score": [
+    "3fe1af89db0915e4",
+    0.5526780393635673
+   ],
+   "sha256": "9df17fc3ed93fa24e660e274b326a9176137038399180d1ec51bf4ad451db3c3"
+  },
+  "nested, blocks inside": {
+   "score": [
+    "3fecedc92e23663e",
+    0.9040265942705401
+   ],
+   "sha256": "5557c50936978d181987e2831ada7fcaa071825a2049e3ebc12c63339e966e03"
+  },
+  "nested, whole groups": {
+   "score": [
+    "3fdb8e3c7ffd1c73",
+    0.430556416501026
+   ],
+   "sha256": "174bfdf0ecce6212e56abcf3049a9787a73681fd805f5f51e7b7155dd34b524b"
+  },
+  "nested, two responses": {
+   "score": [
+    "3fd6c7c465d05e72",
+    0.3559428209568757
+   ],
+   "sha256": "72bf9106384b67271e023823c07fb95ecafa83ef4a8dab57672f68aeeffb7f46"
+  },
+  "nested, own inner folds": {
+   "score": [
+    "3fe1af89db0915e4",
+    0.5526780393635673
+   ],
+   "sha256": "27fd0bb0bf74af467efecfffadb8b692e54701ebae7c97c0dc677a9fe2bcebf8"
+  },
+  "intervals": {
+   "bestScore": [
+    "3faf7e69dc3442bf",
+    0.06151133358992444
+   ],
+   "sha256": "dd8e7b2bd16b6894da62bd7f781dca9c65aa36a8d9db5404054787e777c9de6d"
+  },
+  "intervals, two recipes": {
+   "bestScore": [
+    "bffafef3d2b61e91",
+    -1.6872442465700355
+   ],
+   "sha256": "8308030a33d41cb2532779999a1a649b50fb43b6b08f1904e39da3d7c9f978f8"
+  },
+  "intervals together, forward": {
+   "bestScore": [
+    "3faf7e69dc3442bf",
+    0.06151133358992444
+   ],
+   "sha256": "241d72bde0f66b2b7182ce349ad0de8d72d544898833ddd72f8705b25aaae669"
+  },
+  "intervals together, backward": {
+   "bestScore": [
+    "3fb024146babacc2",
+    0.06305053356816173
+   ],
+   "sha256": "982e3f6f21fbbc0d45be5cf88e8af7d5248a19bf3c750d5e51b46f465e65f0a0"
+  },
+  "intervals together, all": {
+   "bestScore": [
+    "3fb024146babacc2",
+    0.06305053356816173
+   ],
+   "sha256": "27b5ea3d25989a78f58b2532b2a3dd331f5cc23f1516a09b402cd9ca3d0e2efe"
+  },
+  "screen": {
+   "bestScore": [
+    "3fae59fc407db5d7",
+    0.05928028380626998
+   ],
+   "bestIndex": [
+    "4024000000000000",
+    10
+   ],
+   "sha256": "25f0a1dd240004f834e097c506df770dc82b147b8efcda89bbd15f45a2bfa7da"
+  },
+  "screen, classes": {
+   "bestScore": [
+    "3fb5555555555558",
+    0.08333333333333337
+   ],
+   "bestIndex": [
+    "0000000000000000",
+    0
+   ],
+   "sha256": "416ddc493e027127a340299f1d9defadd02213c4bb6c2e9a8d8dcd108fc187ce"
+  }
+ }
+}

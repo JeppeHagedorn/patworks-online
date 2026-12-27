@@ -561,10 +561,10 @@ console.log("wave-8 merge: GroupCenter, fitted selectors and the algorithm acros
 }
 
 {
-  console.log("\nThe file of the path searches and the bootstraps\n");
+  console.log("\nThe file of the searches and the bootstraps\n");
   check("web/refits.js is not among the files that patworks.js starts with", atStart().has("fit-core.js") && !atStart().has("refits.js"), [...atStart()].join(", "));
-  const said = await without("refits.js", (away) => Promise.all([away.plsPathSearch([[]], [1], null), away.plsdaPathSearch([[]], [1], null), away.bootstrapPLS(null, null), away.bootstrapPCA(1, null)].map(saidBy)));
-  check("where it does not load, each of its four functions is LOAD_FAILED", said.length === 4 && said.every((words) => words.startsWith("LOAD_FAILED: The searches of several recipes and the bootstraps did not load; is the device offline?")), said.join(" | "));
+  const said = await without("refits.js", (away) => Promise.all([away.gridSearch(null, [], null), away.randomSearch(null, [], null), away.intervalPLSSearch(null), away.multiIntervalPLSSearch(null), away.plsPathSearch([[]], [1], null), away.plsdaPathSearch([[]], [1], null), away.bootstrapPLS(null, null), away.bootstrapPCA(1, null)].map(saidBy)));
+  check("where it does not load, each of its eight functions is LOAD_FAILED", said.length === 8 && said.every((words) => words.startsWith("LOAD_FAILED: The searches and the bootstraps did not load; is the device offline?")), said.join(" | "));
 }
 
 console.log(`\n(${((performance.now() - t0) / 1000).toFixed(1)} s)`);

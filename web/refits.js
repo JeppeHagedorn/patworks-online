@@ -1,11 +1,559 @@
-// What fits a model many times over to choose or to judge it, and only scripts
-// run: which preprocessing and how many components (pw.plsPathSearch,
-// pw.plsdaPathSearch), and bootstrap intervals (pw.bootstrapPLS,
-// pw.bootstrapPCA). patworks.js loads this file with the first call of one of
-// them. No DOM.
+// The searches, and what fits a model many times over to judge it: which
+// settings (pw.gridSearch, pw.randomSearch), which preprocessing and how many
+// components (pw.plsPathSearch, pw.plsdaPathSearch), which windows of the
+// spectrum (pw.intervalPLSSearch, pw.multiIntervalPLSSearch), and bootstrap
+// intervals (pw.bootstrapPLS, pw.bootstrapPCA). patworks.js loads this file
+// with the first call of one of them. No DOM.
 
 /** The functions, made with what they take from patworks.js, which is the caller. */
-export function functions({ callScore, chainPayloadWithGroups, checkFlat, checkInput, checkSplitGroups, classMetric, ClassPredictions, classScoring, core, crossValidate, Dataset, emLog, emWarnings, engineSteps, FittedPipeline, flag, foldSplits, frozenCopy, isAnyModel, isClassifier, isModel, isPipelineTemplate, isPlainObject, isRefitFitted, labelsOf, leakWarnings, MAX_BOOTSTRAP_MEMORY_MB, metricDefinition, missingPredictors, oneOf, onlyOptions, PatworksError, pipeline, pls, plsda, positive, predefinedSplit, probability, refitFolds, requireClasses, requireFinite, resolvePlan, resolveSplit, rowsTogether, runClassSearch, sameAxis, searchGrid, searching, searchScoring, shown, sortedCodes, SPLIT_KEYS, splitDesign, splitError, splitFoldIds, splitOnly, uncertaintyError, uncertaintyFailure, unpackResult, viaCopies, viaExtras, wholeNumber, workflowError, workflowFolds, workflowOptions, xengine }) {
+export function functions({ asPatworksError, callback, callScore, chainPayload, chainPayloadWithGroups, chainPredictions, checkFlat, checkInput, checkSplitGroups, classMetric, ClassPredictions, classScoring, core, countList, crossValidate, cvScores, Dataset, describeWorkflow, emLog, emWarnings, engineFailure, engineSteps, FittedPipeline, fitWarnings, flag, foldSplits, frozenCopy, groupCodes, heldOut, isAnyModel, isClassifier, isModel, isPipelineTemplate, isPlainObject, isRefitFitted, labelsOf, leadKey, leakWarnings, MAX_BOOTSTRAP_MEMORY_MB, MAX_GRID_CANDIDATES, metricDefinition, missingPredictors, MODELS, namingSplitSeed, oneOf, oneWeightsOption, onlyOptions, outOfFold, parameterGrid, PatworksError, pipeline, plainCopy, planOf, pls, plsda, plsFamilyError, positive, predefinedSplit, Predictions, probability, refitFailure, refitFolds, report, requireClasses, requireEngine, requireFinite, resolvePlan, resolveSplit, resolveSteps, rowsTogether, rowWeights, runClassSearch, sameAxis, searching, searchInput, searchScoring, selectFeatures, selectionEngineError, selectionError, severalPart, shown, sortedCodes, SPLIT_KEYS, splitDesign, splitError, splitFoldIds, splitOnly, splitRecord, strictJSON, uncertaintyError, uncertaintyFailure, unpackResult, viaCopies, viaExtras, wholeNumber, workflowError, workflowFolds, workflowOptions, xengine }) {
+  /** A pipeline template as the engine's grid candidate. */
+  function candidateSpec(template) {
+    const last = template.steps[template.steps.length - 1];
+    return {
+      steps: JSON.parse(engineSteps(template.steps.slice(0, -1))),
+      model: MODELS[last.op].engine,
+      components: last.components ?? 1,
+      fitIntercept: last.fitIntercept ?? true,
+      scale: last.scale,
+    };
+  }
+
+  const GRID_SEARCH_OPTIONS = [...SPLIT_KEYS, "scoring", "direction", "aggregation", "refit", "errorAction", "weights", "sampleWeights", "allowNonconvergedEM", "onProgress"];
+
+  /** PATworks' AllowNonconvergedEM of the searches: whether a candidate is ranked when the imputation of missingX: "em" stopped at its limit in a fold. */
+  function checkAllowNonconvergedEM(value) {
+    if (value !== undefined && typeof value !== "boolean") throw new PatworksError("INVALID_OPTION", `allowNonconvergedEM must be true or false; got ${shown(value)}.`);
+  }
+
+  /**
+   * Port of patworks.modelSelection.gridSearch: cross-validate a pipeline for
+   * every candidate on the same folds, rank them and refit the best on all
+   * rows.
+   *   const grid = pw.parameterGrid({ window: [7, 11, 15], components: [2, 3, 4, 5] });
+   *   const factory = (p) => pw.pipeline(pw.savgol({ window: p.window, polyOrder: 2, derivative: 1 }), pw.pls({ components: p.components }));
+   *   const search = await pw.gridSearch(factory, grid, cal, { method: "venetian", folds: 5 });
+   * `factory(settings)` returns a pipeline template; `candidates` is a list of
+   * settings (parameterGrid) or a grid object. options:
+   *   method, folds, blockSize, seed   the folds, as crossValidate's
+   *   scoring      "auto" (the RMSE), a metric name ("rmse", "r2", "sep",
+   *                ...) or (truth, predictions[, weights]) => number
+   *   direction    "auto" (the metric's), "minimize" or "maximize"; required
+   *                with a scoring function
+   *   aggregation  "auto" or "pooled" (one score of all held-out predictions)
+   *                or "mean-fold" (the mean of the fold scores)
+   *   weights      one nonnegative weight per row, used in scoring (also
+   *                accepted as sampleWeights)
+   *   allowNonconvergedEM  true or false (default): a candidate with
+   *                missingX: "em" whose imputation did not converge in a fold
+   *                is failed (EM_NOT_CONVERGED); with true it is ranked, with
+   *                a warning
+   *   refit        refit the best on all rows (default true): bestEstimator
+   *   errorAction  "record" (default: a failing candidate is marked failed)
+   *                or "error" (the first failing candidate's error is thrown)
+   *   onProgress   ({ stage, done, total }) after each cross-validation
+   * Candidates that share their leading row-wise steps (SNV, derivatives,
+   * selectors) compute them once, and candidates that differ only in the
+   * component count share one fit per fold; everything that learns from the
+   * data is fitted in each training fold. Templates with selector steps
+   * (foldPLSSelector, carsSelector, covSelSelector, ... ; e.g. a grid over carsSelector's
+   * stopIteration or spaSelector's numVariables) run crossValidate's chain
+   * cross-validation, one per candidate, which refits the selectors on every
+   * training fold with the dataset's groups. A pipeline ending with
+   * huberPls(), kernelPls(), locallyWeightedPls(), lssvm() or sport(), or a
+   * predictionEnsemble(), is cross-validated by refitting it on every
+   * training fold (as crossValidate does), whatever its steps. Ties keep the
+   * earlier candidate.
+   * Spectra may contain NaN (missing values): a candidate whose first step is
+   * fittedImputerStep(), with any model or in every member of an ensemble, or
+   * a pls() with missingX: "em" and no step before it, is then evaluated as
+   * crossValidate evaluates it (the gaps filled from each training fold
+   * alone); any other candidate fails with NON_FINITE
+   * (MATLAB:validators:mustBeFinite), recorded or thrown as errorAction says.
+   * Several responses are scored together, as crossValidate scores them; rows
+   * without a reference value need pls({ missingY: "omit" }), and other
+   * candidates fail there. Infinite spectra, and missing references that no
+   * candidate leaves out, are refused.
+   * More than MAX_GRID_CANDIDATES candidates are refused (GRID_TOO_LARGE).
+   * bestScore is optimistic, since it was used to choose: validate the whole
+   * search with nestedValidate.
+   */
+  function gridSearch(...args) {
+    return searchGrid("gridSearch", args);
+  }
+
+  /** gridSearch for `route`, which may be another that searches through it (plsPathSearch): what can fill gaps there is that route's. */
+  function searchGrid(route, args) {
+    const run = async (factory, candidates, dataset, options = {}) => {
+      const o = oneWeightsOption(workflowOptions("gridSearch", options, GRID_SEARCH_OPTIONS));
+      if (typeof factory !== "function") throw new PatworksError("INVALID_OPTION", "gridSearch needs a factory: (settings) => pw.pipeline(...).");
+      const grid = isPlainObject(candidates) ? parameterGrid(candidates) : candidates;
+      if (!Array.isArray(grid) || !grid.length) {
+        throw workflowError("patworks:modelSelection:InvalidGrid", "candidates must be a nonempty list of settings (parameterGrid's) or a grid object.");
+      }
+      if (grid.length > MAX_GRID_CANDIDATES) {
+        throw workflowError("patworks:modelSelection:GridTooLarge", `${grid.length} candidates are more than the ${MAX_GRID_CANDIDATES} a grid search may hold.`);
+      }
+      if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "gridSearch needs a dataset.");
+      const errorAction = oneOf(o.errorAction ?? "record", "errorAction", ["record", "error"]);
+      const refit = o.refit ?? true;
+      if (typeof refit !== "boolean") throw new PatworksError("INVALID_OPTION", `refit must be true or false; got ${shown(refit)}.`);
+      checkAllowNonconvergedEM(o.allowNonconvergedEM);
+      const onProgress = callback(o.onProgress, "onProgress");
+      const scoring = searchScoring("gridSearch", o);
+      // Several responses, or rows without a reference, which only a pls() with missingY: "omit" leaves out: scored in responses.js.
+      const { responseNames: responses, Y } = dataset;
+      const known = dataset.hasReference();
+      const infinite = (values) => values.some((v) => Math.abs(v) === Infinity);
+      const missingResponses = Y.some(Number.isNaN) && !infinite(Y) && !infinite(dataset.X);
+      const apart = responses.length > 1 || missingResponses ? await severalPart.get() : null;
+      const gapped = searchInput(dataset, missingResponses ? false : known);
+      const needsAll = () => searchInput(dataset, known, route === "gridSearch" ? ', or with missingY: "omit" of pls()' : "");
+      let plan;
+      let weights;
+      const design = () => {
+        plan = workflowFolds(dataset, o);
+        weights = rowWeights(o.weights, dataset.rows);
+      };
+      if (!missingResponses) design(); // (else once a candidate leaves such rows out: without one they are the first fault)
+      const total = grid.length;
+
+      // Build every candidate and check its options, as PATworks' constructors
+      // do inside the factory: a candidate that fails fails alone. The factory
+      // gets a copy of its settings, and the results keep another, so a
+      // factory that changes its argument cannot rewrite what is reported.
+      const parameters = grid.map((settings) => frozenCopy(settings));
+      const outcomes = grid.map(() => ({}));
+      const templates = [];
+      const specs = [];
+      const built = [];
+      const chained = [];
+      // Wave-7 regressors and ensembles: cross-validated by refitting every fold (their section).
+      const refitted = [];
+      for (let k = 0; k < total; k++) {
+        try {
+          const template = await factory(plainCopy(grid[k]));
+          const how = resolvePlan(isPipelineTemplate(template) ? template : null, "gridSearch", { k, got: describeWorkflow(template), responses, missingResponses });
+          const pre = template.steps?.slice(0, -1) ?? [];
+          if (pre.length) resolveSteps(pre);
+          if (responses.length > 1 && !how.several) checkInput(how, dataset, { response: true }); // (a model of pure spectra learns none of them, but its score needs one)
+          // predictorMatrix: gaps only for a candidate that fits with missing values.
+          if (gapped && !how.missing) throw missingPredictors(dataset, route === "gridSearch" ? how : planOf(pre, route));
+          if (missingResponses && !how.omits) needsAll();
+          // Plain steps share their work between the candidates; a chain with
+          // steps refitted in every fold runs alone, and so does a template
+          // the engine's loops do not take (another model, an orthogonal
+          // filter, an ensemble), refitted through template.fit.
+          if (how.loop === "engine-plain") specs.push(candidateSpec(template));
+          templates[k] = template;
+          ({ "engine-plain": built, "engine-chain": chained, refit: refitted })[how.loop].push(k);
+        } catch (error) {
+          outcomes[k].error = asPatworksError(error, "FACTORY_FAILED");
+        }
+      }
+      if (missingResponses) {
+        if (!refitted.length) needsAll();
+        design();
+      }
+      // Candidates that begin with the same row-wise steps follow each other: those steps then run once for all of them.
+      for (const list of [chained, refitted]) {
+        const keys = new Map(list.map((k) => [k, templates[k].steps ? leadKey(templates[k].steps.slice(0, -1)) : ""]));
+        const order = [...new Set(keys.values())];
+        list.sort((a, b) => order.indexOf(keys.get(a)) - order.indexOf(keys.get(b)) || a - b);
+      }
+      const warnings = [...leakWarnings(dataset, plan, templates), ...(apart?.mixedUnits(dataset, o, "The score is the mean RMSE", "which candidate is best", `data.response(${JSON.stringify(responses[0])}) searches for one alone`) ?? [])];
+      let numCrossValidations = 0;
+      if (built.length) {
+        let run;
+        try {
+          run = new (xengine().GridSearchRun)(JSON.stringify(specs), dataset.X, dataset.y, dataset.rows, dataset.cols, Float64Array.from(dataset.axis), plan.foldIds);
+        } catch (error) {
+          run?.free();
+          throw engineFailure(error, "GRID_SEARCH_FAILED", dataset, plan);
+        }
+        try {
+          numCrossValidations = run.numUnits;
+          const failed = total - built.length - chained.length - refitted.length;
+          while (run.step()) await report(onProgress, { stage: "cross-validation", done: failed + run.numEvaluated, total });
+          built.forEach((k, j) => {
+            const message = run.error(j);
+            if (message) outcomes[k].error = engineFailure(new Error(message), "CV_FAILED", dataset, plan);
+            else outcomes[k].predictions = run.predictions(j);
+          });
+        } finally {
+          run.free();
+        }
+      }
+      for (const [j, k] of chained.entries()) {
+        try {
+          outcomes[k].predictions = chainPredictions(templates[k], dataset, plan, dataset.y);
+        } catch (error) {
+          outcomes[k].error = engineFailure(error, "CV_FAILED", dataset, plan);
+        }
+        numCrossValidations++;
+        await report(onProgress, { stage: "cross-validation", done: total - chained.length - refitted.length + j + 1, total });
+      }
+      const shared = apart?.sharedFits(refitted.map((k) => templates[k]), dataset, plan);
+      for (const [j, k] of refitted.entries()) {
+        let fits = 1;
+        try {
+          const em = emLog(plan.numFolds);
+          const held = shared ? await shared(templates[k]) : { em, predictions: await outOfFold(templates[k], dataset, plan.foldIds, refitFailure(dataset, plan), em) };
+          fits = held.fits ?? 1;
+          if (!o.allowNonconvergedEM) held.em.requireConvergence(route === "plsPathSearch" ? "gridSearch ranks it with allowNonconvergedEM: true." : undefined);
+          Object.assign(outcomes[k], held);
+        } catch (error) {
+          outcomes[k].error = asPatworksError(error, "CV_FAILED");
+        }
+        numCrossValidations += fits;
+        await report(onProgress, { stage: "cross-validation", done: total - refitted.length + j + 1, total });
+      }
+      outcomes.forEach(({ em }, k) => em && warnings.push(...em.warnings.map((text) => `Candidate ${k}: ${text}`)));
+
+      const scores = new Float64Array(total).fill(NaN);
+      const results = [];
+      for (let k = 0; k < total; k++) {
+        const outcome = outcomes[k];
+        let s = null;
+        if (outcome.predictions) {
+          try {
+            s = await (apart ? apart.searchScores(templates[k], dataset, scoring, outcome.predictions, plan.foldIds, weights) : cvScores(scoring, dataset.y, outcome.predictions, plan.foldIds, weights));
+            if (!Number.isFinite(s.score)) throw workflowError("patworks:modelSelection:InvalidScore", "Candidate selection score is undefined or nonfinite and cannot be ranked.");
+            scores[k] = s.score;
+          } catch (error) {
+            outcome.error = asPatworksError(error, "INVALID_SCORE");
+            s = null;
+          }
+        }
+        results.push({
+          candidate: k,
+          parameters: parameters[k],
+          score: s ? s.score : NaN,
+          meanScore: s ? s.meanScore : NaN,
+          pooledScore: s ? s.pooledScore : NaN,
+          foldScores: s ? s.foldScores : [],
+          rank: null,
+          status: s ? "passed" : "failed",
+          errorCode: s ? null : outcome.error.code,
+          errorId: s ? null : (outcome.error.details?.id ?? null),
+          errorMessage: s ? null : outcome.error.message,
+        });
+      }
+      if (errorAction === "error") {
+        const first = outcomes.find((outcome) => outcome.error);
+        if (first) throw first.error;
+      }
+      const ranked = xengine().rankScores(scores, scoring.maximize);
+      if (!ranked.length) {
+        throw workflowError("patworks:modelSelection:NoSuccessfulCandidates", `All ${total} candidates failed. First failure [${results[0].errorCode}]: ${results[0].errorMessage}`);
+      }
+      results.forEach((row, k) => (row.rank = ranked[k] || null));
+      const best = ranked[total];
+      const bestRow = results[best];
+      let bestEstimator = null;
+      if (refit) {
+        await report(onProgress, { stage: "refit", done: total, total });
+        bestEstimator = await templates[best].fit(dataset);
+        warnings.push(...fitWarnings(bestEstimator, "the refit on all rows"));
+      }
+      return {
+        results,
+        bestIndex: best,
+        bestParameters: parameters[best],
+        bestScore: bestRow.score,
+        bestCV: {
+          predictions: heldOut(dataset.ids.slice(), Float64Array.from(outcomes[best].predictions), dataset),
+          score: bestRow.score,
+          pooledScore: bestRow.pooledScore,
+          meanScore: bestRow.meanScore,
+          foldScores: bestRow.foldScores,
+          ...apart?.unscored(dataset),
+          ...(outcomes[best].em ?? emLog(plan.numFolds)).fields(),
+        },
+        bestEstimator,
+        scoring: scoring.label,
+        direction: scoring.direction,
+        aggregation: scoring.aggregation,
+        ...splitRecord(plan),
+        numCandidates: total,
+        numCrossValidations,
+        warnings,
+      };
+    };
+    return viaCopies((...given) => searching(given[2], () => run(...given)), this, args);
+  }
+
+  const RANDOM_SEARCH_OPTIONS = [...GRID_SEARCH_OPTIONS.filter((k) => k !== "seed"), "numCandidates", "seed", "splitSeed"];
+
+  /**
+   * Port of patworks.modelSelection.randomSearch: `numCandidates` (default
+   * min(10, candidates)) settings drawn without replacement from
+   * `candidates` (a list, or a grid object as parameterGrid takes) with
+   * `seed` (2300), evaluated exactly as gridSearch does (its options; the
+   * kfold split seed is `splitSeed` here, since `seed` is the draw's). Adds
+   * candidateIndices (0-based in `candidates`), bestOriginalIndex and seed;
+   * bestIndex counts within the drawn subset. The draw is on MATLAB's
+   * mt19937ar stream but is not MATLAB's randperm(n, k), which this port
+   * cannot reproduce: the subset differs from PATworks'.
+   */
+  function randomSearch(...args) {
+    const run = async (factory, candidates, dataset, options = {}) => {
+      const o = oneWeightsOption(workflowOptions("randomSearch", options, RANDOM_SEARCH_OPTIONS));
+      checkAllowNonconvergedEM(o.allowNonconvergedEM);
+      const list = isPlainObject(candidates) ? parameterGrid(candidates) : candidates;
+      if (!Array.isArray(list) || !list.length) throw workflowError("patworks:modelSelection:InvalidGrid", "candidates must be a nonempty list of settings or a grid object.");
+      const k = o.numCandidates ?? Math.min(10, list.length);
+      wholeNumber(k, "numCandidates", 1, 1e9);
+      if (k > list.length) throw selectionError("patworks:modelSelection:InvalidCandidateCount", "numCandidates exceeds the finite candidate list.");
+      const seed = wholeNumber(o.seed ?? 2300, "seed", 0, 4294967295);
+      let drawn;
+      try {
+        drawn = Array.from(xengine().randomSearchIndices(list.length, k, seed));
+      } catch (error) {
+        throw selectionEngineError(error, "INVALID_OPTION");
+      }
+      const { numCandidates, seed: _drawSeed, splitSeed, ...search } = o;
+      if (splitSeed !== undefined) search.seed = splitSeed;
+      const result = await namingSplitSeed(() => gridSearch(factory, drawn.map((i) => list[i]), dataset, search), splitSeed);
+      return { ...result, candidateIndices: drawn, bestOriginalIndex: drawn[result.bestIndex], seed };
+    };
+    return viaCopies(run, this, args);
+  }
+
+  // ---- interval PLS
+
+  const SEARCH_OPTIONS = [
+    "width", "step", "physicalIntervals", "mandatoryFeatures", "excludedFeatures", "components", "scale",
+    "scoring", "direction", "aggregation", "errorAction", "refit", "steps", "preprocessingCandidates",
+    "method", "folds", "blockSize", "seed", "foldIds",
+  ];
+  const MULTI_OPTIONS = ["strategy", "minIntervals", "maxIntervals", "maxCandidates", "stopOnNoImprovement", "improvementTolerance"];
+
+  /** Fold ids of a search: `foldIds` as given, or the split options of crossValidate. */
+  function searchFolds(dataset, options) {
+    const names = dataset.groupNames();
+    if (options.foldIds !== undefined) {
+      for (const key of ["method", "folds", "blockSize", "seed"]) {
+        if (options[key] !== undefined) throw new PatworksError("INVALID_SPLIT", `Give foldIds or the split options (${key}), not both.`);
+      }
+      const ids = options.foldIds;
+      if (!(Array.isArray(ids) || ArrayBuffer.isView(ids)) || ids.length !== dataset.rows || !Array.from(ids).every((v) => Number.isInteger(v) && v >= 0 && v < 2 ** 32)) {
+        throw new PatworksError("INVALID_SPLIT", `foldIds must hold one whole number of at least 0 per row (${dataset.rows}).`);
+      }
+      return { split: { method: "foldIds" }, foldIds: Uint32Array.from(ids), names };
+    }
+    const { method, folds, blockSize, seed } = options;
+    const split = resolveSplit(dataset.rows, { method, folds, blockSize, seed }, names.length);
+    const foldIds = splitFoldIds(dataset, split, names);
+    return { split, foldIds, names };
+  }
+
+  /** The engine's options JSON of a search, the recipes as step lists, and what their steps read besides: [groups, nuisance matrices, shapes]. */
+  function searchRequest(kind, dataset, options, extra) {
+    const { steps, preprocessingCandidates, components = [1, 2, 3, 4, 5], physicalIntervals, ...rest } = options;
+    if (steps !== undefined && preprocessingCandidates !== undefined) {
+      throw new PatworksError("INVALID_OPTION", "Give steps (one preprocessing recipe) or preprocessingCandidates (several), not both.");
+    }
+    const recipes = preprocessingCandidates ?? (steps === undefined ? [[]] : [steps]);
+    if (!Array.isArray(recipes) || !recipes.length || !recipes.every(Array.isArray)) {
+      throw new PatworksError("INVALID_OPTION", "preprocessingCandidates must be a nonempty list of step lists.");
+    }
+    for (const recipe of recipes) {
+      resolvePlan(recipe, kind);
+      if (recipe.some(isAnyModel)) {
+        throw new PatworksError("INVALID_OPTION", "The preprocessing of an interval search holds preprocessing steps only (no model, no selector).");
+      }
+    }
+    const counts = countList(`${kind}()`, components);
+    const { json, data, shapes } = chainPayload(recipes, dataset, true);
+    const plain = (value) => (ArrayBuffer.isView(value) ? Array.from(value) : value);
+    const request = {
+      width: rest.width,
+      step: rest.step,
+      ranges: physicalIntervals?.map((r) => Array.from(r)),
+      mandatoryFeatures: plain(rest.mandatoryFeatures),
+      excludedFeatures: plain(rest.excludedFeatures),
+      components: counts,
+      scale: rest.scale,
+      scoring: rest.scoring,
+      direction: rest.direction,
+      aggregation: rest.aggregation,
+      errorAction: rest.errorAction,
+      recipes: JSON.parse(json),
+      ...extra,
+    };
+    return { request: strictJSON(kind, request), recipes, counts, reads: [groupCodes(dataset), data, shapes] };
+  }
+
+  /** Run one engine search and the parts of the result both searches share. */
+  async function runIntervalSearch(kind, dataset, options, allowed, extra) {
+    requireEngine();
+    onlyOptions(`${kind}()`, options, allowed, ["scale", "refit", "stopOnNoImprovement"]);
+    resolvePlan([], kind, { responses: dataset.responseNames });
+    requireFinite(dataset, { response: true });
+    const { refit = true } = options;
+    const { split, foldIds, names } = searchFolds(dataset, options);
+    const { request, recipes, counts, reads } = searchRequest(kind, dataset, options, extra);
+    for (const recipe of recipes) checkFlat(recipe, dataset);
+    const run = kind === "intervalPLSSearch" ? xengine().intervalPlsSearch : xengine().multiIntervalPlsSearch;
+    let out;
+    try {
+      out = JSON.parse(run(request, dataset.X, dataset.y, dataset.rows, dataset.cols, Float64Array.from(dataset.axis), dataset.axisUnit ?? "", foldIds, ...reads));
+    } catch (error) {
+      throw plsFamilyError(error, "SEARCH_FAILED", dataset);
+    }
+    const num = (v) => v ?? NaN;
+    const intervals = out.intervals.map((columns, index) => ({
+      index,
+      start: out.starts[index],
+      columns,
+      axis: columns.length ? [dataset.axis[columns[0]], dataset.axis[columns[columns.length - 1]]] : null,
+    }));
+    const selected = { columns: out.selected, axis: Float64Array.from(out.selected, (j) => dataset.axis[j]) };
+    const supportMask = Array.from({ length: dataset.cols }, () => false);
+    for (const j of out.selected) supportMask[j] = true;
+    const pipelineOf = (recipe, columns, components) =>
+      pipeline(...recipes[recipe], selectFeatures({ features: columns }), pls({ components, scale: options.scale ?? false }));
+    const common = {
+      ...split,
+      foldIds: Array.from(foldIds),
+      numFolds: new Set(foldIds).size,
+      warnings: leakWarnings(dataset, { split, foldIds, names }, recipes, "the search"),
+      width: out.width,
+      step: out.step,
+      physicalIntervals: options.physicalIntervals?.map((r) => Array.from(r)) ?? null,
+      components: counts,
+      scoring: out.scoring,
+      direction: out.direction,
+      aggregation: options.aggregation === "mean-fold" ? "mean-fold" : "pooled",
+      intervals,
+      selected,
+      supportMask,
+      bestScore: num(out.bestScore),
+      bestComponents: out.bestComponents,
+      bestRecipe: out.bestRecipe,
+    };
+    const bestCV = {
+      predictions: new Predictions(dataset.ids.slice(), Float64Array.from(out.bestPredictions, num), dataset.responseName, dataset.responseUnit),
+      foldScores: Float64Array.from(out.bestFoldScores, num),
+    };
+    const row = (r) => ({
+      components: r.components,
+      score: num(r.selectionScore),
+      meanScore: num(r.meanScore),
+      pooledScore: num(r.pooledScore),
+      rank: r.rank,
+      status: r.status,
+      ...(r.status === "failed" ? { errorId: r.errorId, errorMessage: r.errorMessage } : {}),
+    });
+    return { out, common, bestCV, row, num, refit, pipelineOf };
+  }
+
+  /**
+   * Interval PLS (patworks.modelSelection.intervalPLSSearch; Nørgaard et al.
+   * 2000): cut the spectrum into windows of `width` variables (or the axis
+   * ranges `physicalIntervals: [[low, high], ...]`, inclusive), cross-validate
+   * PLS on each window with every count in `components` (the counts to try,
+   * default [1, 2, 3, 4, 5]; one number is that count alone, as PATworks'
+   * Components), and return the best window and count, refitted on
+   * all rows (`refit`, default true).
+   *
+   * Options: width (50), step (default width: windows do not overlap; the last
+   * can be shorter), mandatoryFeatures / excludedFeatures (0-based columns or a
+   * mask, added to / removed from every window), steps (preprocessing fitted on
+   * the FULL spectrum, and the references of the same rows, inside every
+   * training fold before the window is cut: any step that keeps every variable,
+   * so also the orthogonal filters, smoothers, groupCenterStep and
+   * fittedImputerStep) or preprocessingCandidates (several such recipes,
+   * searched too), scale (PLS autoscaling), scoring ("rmse"; any regression metric), direction ("auto"),
+   * aggregation ("pooled": one score of all held-out rows; or "mean-fold"),
+   * errorAction ("record": a failing window or count is recorded and skipped;
+   * "error"), and the split options of crossValidate (method, folds,
+   * blockSize, seed) or foldIds.
+   *
+   * Returns { intervals: [{ index, start, columns, axis: [first, last] }],
+   * scores: per window the score of every count with the chosen recipe (NaN
+   * where it failed or the window is empty; the RMSECV curves with the default
+   * scoring, also as `rmsecv`), results (one
+   * row per window, recipe and count), bestInterval, bestComponents,
+   * bestScore, bestRecipe, selected: { columns, axis }, supportMask, bestCV:
+   * { predictions, foldScores } (out-of-fold), bestEstimator (a fitted
+   * pipeline: the recipe, selectFeatures, pls) or null, and the resolved
+   * split, foldIds, warnings }. bestScore is optimistic after choosing among
+   * many windows: validate on other rows.
+   */
+  function intervalPLSSearch(...args) {
+    const run = async (dataset, options = {}) => {
+      const { out, common, bestCV, row, num, refit, pipelineOf } = await runIntervalSearch("intervalPLSSearch", dataset, options, SEARCH_OPTIONS, {});
+      const counts = common.components;
+      const scores = common.intervals.map(() => Float64Array.from(counts, () => NaN));
+      for (const r of out.rows) if (r.recipe === out.bestRecipe) scores[r.interval][counts.indexOf(r.components)] = num(r.selectionScore);
+      const results = out.rows.map((r) => ({ interval: r.interval, recipe: r.recipe, ...row(r) }));
+      const bestEstimator = refit ? await pipelineOf(out.bestRecipe, out.selected, out.bestComponents).fit(dataset) : null;
+      return {
+        ...common,
+        scores,
+        ...(out.scoring === "rmse" ? { rmsecv: scores } : {}),
+        results,
+        bestInterval: out.bestInterval,
+        bestCV,
+        bestEstimator,
+      };
+    };
+    return viaCopies(run, this, args);
+  }
+
+  /**
+   * Combinations of windows (patworks.modelSelection.multiIntervalPLSSearch):
+   * as intervalPLSSearch, but searching combinations of minIntervals (1) to
+   * maxIntervals (default min(3, windows)) windows. strategy "forward"
+   * (default: the best window, then add one at a time while the score improves
+   * by more than improvementTolerance, 1e-12; stopOnNoImprovement: false goes
+   * on to maxIntervals), "backward" (all windows, removing one at a time) or
+   * "exhaustive" (every combination). maxCandidates (200) bounds the
+   * combinations evaluated; a first stage over it is BUDGET_EXCEEDED. Within
+   * the tolerance the combination with fewer windows wins. "genetic" is not
+   * ported (NOT_PORTED).
+   *
+   * Returns { selectedIntervals, selected: { columns, axis }, supportMask,
+   * bestScore, bestComponents, bestRecipe, subsets: one per evaluated
+   * combination ({ intervals, score, components, recipe, stage, status }),
+   * results (every row of every stage), evaluatedCandidates, searchTruncated,
+   * intervals, bestCV and bestEstimator (with refit, as PATworks; else null),
+   * and the resolved split }.
+   */
+  function multiIntervalPLSSearch(...args) {
+    const run = async (dataset, options = {}) => {
+      const multi = Object.fromEntries(MULTI_OPTIONS.filter((k) => options[k] !== undefined).map((k) => [k, options[k]]));
+      const { out, common, bestCV, row, num, refit, pipelineOf } = await runIntervalSearch("multiIntervalPLSSearch", dataset, options, [...SEARCH_OPTIONS, ...MULTI_OPTIONS], multi);
+      const subsets = out.records.map((r) => ({
+        intervals: r.intervals,
+        score: num(r.bestScore),
+        components: r.bestComponents,
+        recipe: r.bestRecipe,
+        stage: r.stage,
+        status: r.status,
+        ...(r.status === "failed" ? { errorId: r.errorId, errorMessage: r.errorMessage } : {}),
+      }));
+      const results = out.rows.map((r) => ({ subset: r.subset, intervals: out.records[r.subset].intervals, recipe: r.recipe, stage: r.stage, ...row(r) }));
+      return {
+        ...common,
+        strategy: out.strategy,
+        minIntervals: out.minIntervals,
+        maxIntervals: out.maxIntervals,
+        maxCandidates: out.maxCandidates,
+        selectedIntervals: out.selectedIntervals,
+        subsets,
+        results,
+        evaluatedCandidates: subsets.length,
+        searchTruncated: out.truncated,
+        bestCV: refit ? bestCV : null,
+        bestEstimator: refit ? await pipelineOf(out.bestRecipe, out.selected, out.bestComponents).fit(dataset) : null,
+      };
+    };
+    return viaCopies(run, this, args);
+  }
+
   // plsdaPathSearch: scoring callbacks, any makeSplits design, Groups, smoother candidates.
   const PLSDA_PATH_KEYS = ["foldIds", "splits", "groups"];
 
@@ -681,5 +1229,5 @@ export function functions({ callScore, chainPayloadWithGroups, checkFlat, checkI
     );
   }
 
-  return { plsPathSearch, plsdaPathSearch, bootstrapPLS, bootstrapPCA };
+  return { gridSearch, randomSearch, plsPathSearch, plsdaPathSearch, intervalPLSSearch, multiIntervalPLSSearch, bootstrapPLS, bootstrapPCA };
 }
