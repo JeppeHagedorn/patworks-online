@@ -376,7 +376,7 @@ const inRange = (...more) => [() => pw.selectRange({ start: 1050, end: 1300 }), 
 /** A route's failing fold: every model at 2 components or at the failing count. */
 const FAILS = {
   ...Object.fromEntries(Object.keys(MODELS).map((m) => [`cv, ${m}`, (f, part, of) => pw.crossValidate(failingTemplate(m, f), f.data, foldsAs(part, of))])),
-  ...Object.fromEntries(Object.keys(MODELS).filter((m) => !CLASSIFIERS.includes(m)).map((m) => [`splits, ${m}`, (f, _, of) => pw.crossValidate(failingTemplate(m, f), f.data, splitsAs(of))])),
+  ...Object.fromEntries(Object.keys(MODELS).map((m) => [`splits, ${m}`, (f, _, of) => pw.crossValidate(failingTemplate(m, f), f.data, splitsAs(of))])),
   "cv, SNIPBaseline | plsda": (f, part, of) => pw.crossValidate(failingTemplate("plsda", f, STEPS.SNIPBaseline), f.data, foldsAs(part, of)),
   "cv, OSC | pls": (f, part, of) => pw.crossValidate(failingTemplate("pls", f, STEPS.OSC), f.data, foldsAs(part, of)),
   ...Object.fromEntries(["pls", "kernelPls", "cls", "ensemble"].flatMap((m) => [
@@ -923,9 +923,9 @@ const wrongOnes = (wrong) => `${wrong.length}: ${wrong.slice(0, 30).join("\n    
   try {
     for (const model of Object.keys(MODELS)) {
       const make = () => template("SNIPBaseline", model);
-      // Splits that are no partition: every regression model is refitted here, none in the engine's own loop.
+      // Splits that are no partition: every model is refitted here, none in the engine's own loop.
       if (CLASSIFIERS.includes(model)) await balanced(`crossValidate of ${model}, 3 folds`, () => ROUTES.cv(make, full), 3);
-      else await balanced(`crossValidate of ${model}, 6 splits`, () => pw.crossValidate(make(), full, { splits: overlapping }), 6);
+      await balanced(`crossValidate of ${model}, 6 splits`, () => pw.crossValidate(make(), full, { splits: overlapping }), 6);
     }
     await balanced("plsdaPathSearch", () => FIXED["plsdaPathSearch(second candidate)"]("SNIPBaseline"), 3);
     await balanced("permutationTest", () => ROUTES.perm(() => template("SNIPBaseline", "kernelPls"), full), 3);

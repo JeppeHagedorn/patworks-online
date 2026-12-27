@@ -8289,7 +8289,11 @@ is counted by hand on them; the designs of `PipelineSearchTest`,
 one candidate against `crossValidate({ splits })` for every way a search
 cross-validates (the engine's loop or a refit of every split: within 1e-12);
 each repeat against that repeat alone, to the bit; and that no row reaches a
-split whose lists do not have it. `tests/searches.rs` holds folds given as
+split whose lists do not have it. `crossValidate` of classifiers on the same
+designs gives the labels of scikit-learn's k-NN, of a linear discriminant
+analysis written in NumPy and of PLS-DA on scikit-learn's `PLSRegression`, with
+scikit-learn's accuracy, balanced accuracy and MCC; and for seven pipelines
+(`simca()` and `svmda()` too) those of fits by hand on each split. `tests/searches.rs` holds folds given as
 splits to the bits of the fold ids. The same script holds 49 results of all
 searches with folds, bit for bit, as they were before.
 On beer (40 x 926) 50 candidates take 0.1 s on 5 folds and 0.3 s on 5 x 5.
@@ -8635,6 +8639,9 @@ await pw.crossValidate(template, cls, { foldIds: strat.foldIds });          // a
 const time = await pw.makeSplits(cal.rows, { method: "time", numFolds: 3 });
 const fwd = await pw.crossValidate(template, cal, { splits: time });        // any design: refit per split
 fwd.pooledScore; fwd.foldScores; fwd.testCounts; fwd.isPartition;           // false: no out-of-fold column
+const often = await pw.makeSplits(cls, { method: "stratified", labels: true, numFolds: 5, numRepeats: 5 });
+const judged = await pw.crossValidate(pw.pipeline(pw.snv(), pw.knn({ neighbors: 3 })), cls, { splits: often, groups: "Lot" });   // classifiers too; refused where a lot is cut
+judged.metrics.balancedAccuracy; judged.splitPredictions[0].labels;
 
 // Several recipes x component counts; the fewest components within 0.1 of the best RMSECV.
 const path = await pw.plsPathSearch([[], [pw.snv()]], [1, 2, 3, 4, 5, 6], cal, { method: "venetian", folds: 5, scoreTolerance: 0.1 });
@@ -8680,19 +8687,26 @@ summary.warnings.map((w) => w.code);   // e.g. patworks:diagnostics:InfluentialA
   `crossValidate(template, dataset, { splits })` takes any design: a
   partition runs as its fold ids (every template kind), with
   crossValidate's usual result; `scoring`, `aggregation` and `weights`
-  add to it what they add to the folds (wave 9, below), and for a
-  regression pipeline also `splitPredictions`, `pooledPredictions` and
+  add to it what they add to the folds (wave 9, below), and also
+  `splitPredictions`, `pooledPredictions` and
   `pooledSampleIndices`; any other design (holdout, repeats, time
-  windows, partial masks) refits a regression pipeline (`cls()` and
-  `pacls()` included: one value per row) on each split's training rows and
+  windows, partial masks) refits the pipeline, of a regression model or a
+  classifier, on each split's training rows and
   predicts its test rows, as
-  runCVFolds does, with `scoring` (a regression metric or a function),
+  runCVFolds does, with `scoring` (a metric or a function),
   `aggregation` and `weights`: `score`, `pooledScore` (all held-out
   appearances in split order), `meanScore`, `foldScores`,
   `splitPredictions`, `pooledPredictions`, `testCounts`, `isPartition`,
   `predictions` only when every row is tested once (PATworks'
   OutOfFoldPredictions, else empty), no `scores`,
-  `bestComponents` or `rmsecv`, and `rmse` for the pooled RMSE only. As
+  `bestComponents` or `rmsecv`, and `rmse` for the pooled RMSE only. Of a
+  classifier the predictions are labels (of `simca()` with `membership` and
+  the counts `notAssigned`, `rejected` and `ambiguous`), `metrics` has the
+  pooled accuracy, balanced accuracy and MCC, and a split whose training rows
+  lack a class of its test rows is named in `warnings`: no model can predict
+  that class. `groups` (labels, a column's name, or `true`) on folds and
+  splits alike refuses one that puts a group in training and test
+  (`GROUP_LEAKAGE`); it draws none, and without it a cut group is a warning. As
   runCVFolds, a split with no positive weight is
   `InvalidWeights` under "mean-fold", and a non-finite score
   `InvalidScore`. On every route a pipeline holding a VIPSelector or
@@ -8818,7 +8832,7 @@ await pw.gridSearch(factory, pw.parameterGrid({ strategy: ["mean", "median"], co
   `scoring`, `aggregation`, `weights` and misspelt names without a word.
   Now every route honours the three, and an unknown name is
   `INVALID_OPTION` before anything is fitted; so are PATworks' options with
-  no counterpart here (`Groups`, `Metadata`, `SampleMetadata`,
+  no counterpart here (`Metadata`, `SampleMetadata`,
   `ReturnModels`, `ReturnIndices`, `NJobs`), with what to use instead.
   Names ignore case; `sampleWeights` is `weights`, and both together are
   refused. Without these options every result is what it was, to the bit.
@@ -10516,7 +10530,8 @@ node tools/check_glucose.mjs
   reference, with their refusals and progress callbacks.
 - `tools/check_searches.mjs` holds what the searches gave with folds before
   they took lists of splits, bit for bit, and runs `gridSearch`,
-  `randomSearch` and `plsPathSearch` on such lists against both references of the searches.
+  `randomSearch`, `plsPathSearch` and `crossValidate` of classifiers on such
+  lists against both references of the searches.
 - `tools/check_selection_workflows.mjs` runs `screenPLS`, `screeningPlan`,
   CovSel and rPLS (on their own and as steps refitted per fold),
   `plsSelectionWorkflow`, `selectionStability`, `sampleParameters`,
@@ -11669,9 +11684,8 @@ identifiers. Indices and fold numbers are 0-based.
     follows it (PATworks scores the template's own count only). `rmse` and
     `rmsecv` stay the pooled RMSE whatever the metric; `rmsec` (calibration)
     is never weighted.
-  - No `Scoring="model"`, `Groups`, `Metadata`, `SampleMetadata`,
+  - No `Scoring="model"`, `Metadata`, `SampleMetadata`,
     `ReturnModels`, `ReturnIndices` or `NJobs`: refused with a message.
-    Classifiers take partitions only.
   - A search row's `errorId` is PATworks' `ErrorIdentifier`, null where the
     port has only a code.
 <!-- ---- wave 8: preprocessing completions -->
@@ -11712,7 +11726,7 @@ identifiers. Indices and fold numbers are 0-based.
   - `imputedCrossValidate` is crossValidate of the template with the imputer
     as its first step (PATworks fits the imputer and the template per fold:
     the same computation), for every model of crossValidate, with its
-    options (no Groups or ReturnModels;
+    options (no ReturnModels;
     Scoring, Aggregation and SampleWeights on every design; `splits` takes any
     makeSplits design as `crossValidate({ splits })` does, the imputer
     refitted on each split's training rows); the result adds `imputer`.
@@ -11788,15 +11802,15 @@ identifiers. Indices and fold numbers are 0-based.
     split option of crossValidate and the searches takes whole numbers from
     0 (PATworks' resolveSplits: from 1), coded by sorted value as there.
   - Designs that are not partitions (holdout, repeats, time windows) are
-    taken as `splits` by `crossValidate` of regression pipelines (cls and
-    pacls included), `gridSearch`, `randomSearch`, `plsPathSearch` and
+    taken as `splits` by `crossValidate`, `gridSearch`, `randomSearch`, `plsPathSearch` and
     `plsdaPathSearch` only; `screenPLS`, `nestedValidate` (outer
     and inner) and `pairedModelComparison` refuse them. `gridSearch` refuses
     a design that cuts one of its `groups` before it fits anything (PATworks:
     every candidate fails). `screenPLS` has no
     repeated designs.
-  - `crossValidate` has no `groups` refusal (it warns, as before), no
-    Metadata, ReturnModels or per-fold seeds; `plsdaPathSearch`,
+  - `crossValidate` without `groups` warns of the dataset's groups that a
+    design cuts, which PATworks cannot know of; a class that a split tests and
+    did not learn is a warning too. It has no Metadata, ReturnModels or per-fold seeds; `plsdaPathSearch`,
     `plsPathSearch`, `screenPLS` and `nestedValidate` no Metadata.
   - `plsdaPathSearch` with a callback, a design that is not a partition or a
     smoother candidate fits one PLS-DA model per count and split (PATworks:

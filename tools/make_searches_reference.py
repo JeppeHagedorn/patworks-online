@@ -23,14 +23,30 @@ tools/check_searches.mjs. Data: tools/fixtures/contract_data.json (36 rows of
               SNV (or MSC) and PLSRegression(scale=False): the mean over the
               splits of each candidate's RMSE, and its choice. This is the
               "mean-fold" score.
+  classes     the rows in three classes by the third of the references they are
+              in; on each list the held-out labels of three classifiers behind
+              SNV, one split after the other:
+                knn    the 5 nearest, by 1/distance: scikit-learn's
+                       KNeighborsClassifier
+                lda    class means, the covariance about them over n - K, a
+                       tenth of it moved to trace/p on the diagonal, class
+                       shares of the training rows as priors: NumPy
+                plsda  scikit-learn's PLSRegression(scale=False) on 0/1 columns
+                       of the classes with 3 components, and the nearest mean of
+                       the scores
+              and scikit-learn's accuracy (of every split and pooled), balanced
+              accuracy and Matthews correlation (pooled) of these labels.
 """
 import json
 import pathlib
+import warnings
 
 import numpy as np
 from sklearn.base import BaseEstimator, TransformerMixin
 from sklearn.cross_decomposition import PLSRegression
+from sklearn.metrics import accuracy_score, balanced_accuracy_score, matthews_corrcoef
 from sklearn.model_selection import GridSearchCV
+from sklearn.neighbors import KNeighborsClassifier
 from sklearn.pipeline import Pipeline
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -105,6 +121,34 @@ def pls1(X, y, count):
     return fits
 
 
+CLASSES = np.array(["a", "b", "c"])[np.minimum(2, 3 * np.array([np.sum(Y < v) for v in Y]) // N)]
+
+
+def knn(X, c, seen):
+    return KNeighborsClassifier(5, weights="distance").fit(X, c).predict(seen)
+
+
+def lda(X, c, seen):
+    names, n = np.unique(c), len(c)
+    means = np.array([X[c == k].mean(axis=0) for k in names])
+    within = sum((X[c == k] - m).T @ (X[c == k] - m) for k, m in zip(names, means)) / (n - len(names))
+    p = X.shape[1]
+    S = 0.9 * within + 0.1 * np.trace(within) / p * np.eye(p)
+    scores = []
+    for k, m in zip(names, means):
+        d = seen - m
+        scores.append(np.log(np.mean(c == k)) - 0.5 * np.sum(d * np.linalg.solve(S, d.T).T, axis=1))
+    return names[np.argmax(scores, axis=0)]
+
+
+def plsda(X, c, seen):
+    names = np.unique(c)
+    fitted = PLSRegression(3, scale=False, tol=1e-14, max_iter=100000).fit(X, (c[:, None] == names).astype(float))
+    T, S = fitted.transform(X), fitted.transform(seen)
+    means = np.array([T[c == k].mean(axis=0) for k in names])
+    return names[np.argmin(np.linalg.norm(S[:, None] - means, axis=2), axis=1)]
+
+
 def rmse(y, p, w=None):
     return float(np.sqrt(np.average((y - p) ** 2, weights=w)))
 
@@ -114,7 +158,7 @@ def r2(y, p, w=None):
 
 
 def main():
-    out = {"weights": WEIGHTS.tolist(), "components": COMPONENTS, "designs": {}}
+    out = {"weights": WEIGHTS.tolist(), "components": COMPONENTS, "classes": CLASSES.tolist(), "designs": {}}
     for name, splits in designs().items():
         order = np.concatenate([test for _, test in splits])
         entry = {
@@ -148,6 +192,19 @@ def main():
             refit=False,
         ).fit(X, Y)
         entry["gridSearchCV"] = {"mean": (-search.cv_results_["mean_test_score"]).tolist(), "bestIndex": int(np.argmax(search.cv_results_["mean_test_score"]))}
+        entry["classifiers"] = {}
+        for classify in (knn, lda, plsda):
+            parts = [classify(SNV().fit(X[train]).transform(X[train]), CLASSES[train], SNV().fit(X[train]).transform(X[test])) for train, test in splits]
+            pooled = np.concatenate(parts)
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")  # (a label that no row of a split has)
+                entry["classifiers"][classify.__name__] = {
+                    "labels": pooled.tolist(),
+                    "folds": [accuracy_score(CLASSES[test], p) for (_, test), p in zip(splits, parts)],
+                    "accuracy": accuracy_score(CLASSES[order], pooled),
+                    "balancedAccuracy": balanced_accuracy_score(CLASSES[order], pooled),
+                    "mcc": matthews_corrcoef(CLASSES[order], pooled),
+                }
         apart = max(abs(row["rmse"]["mean"] - m) for row, m in zip(entry["candidates"], entry["gridSearchCV"]["mean"]))
         print(f"{name}: {len(splits)} splits; formulas and scikit-learn differ by {apart:.1e}")
         out["designs"][name] = entry

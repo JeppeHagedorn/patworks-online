@@ -5,13 +5,13 @@
 - Title: Cross-validation
 - Stage: compare
 - Purpose: Predicts every calibration sample by a model that has not seen it.
-- Use it when: You compare models or choose the number of components. Every sample is predicted by a model fitted without it, and all that learns, such as MSC, scaling or a selector of wavelengths, learns again in every fold. Divide the samples as the model will be used: whole batches out, if new batches will come. Otherwise venetian blinds spread every fold over the whole set, contiguous blocks keep neighbours in time together, and one at a time suits very few samples. Of several responses, rmsecvPerResponse judges each.
+- Use it when: You compare models or choose the number of components. All that learns, such as MSC, scaling or a selector of wavelengths, learns again in every fold. Divide the samples as the model will be used: whole batches out, if new batches will come. Otherwise venetian blinds spread every fold over the whole set, contiguous blocks keep neighbours in time together, and one at a time suits very few samples. Of several responses, rmsecvPerResponse judges each. splits takes folds that repeat, of classes too; groups refuses folds that cut a batch.
 - Not when: Scans of one sample or batch lie in different folds: the model has then seen what it predicts, and the error is far too low. Keep batches whole. You chose the lowest of many errors: it is too good, because the same samples chose it. Nested validation, or test samples that chose nothing, give an honest one. Wavelengths chosen beforehand with all samples spoil it in the same way. A new instrument or season needs samples of its own.
 - Also called: cv, rmsecv, rmsep, validation, venetian blinds, leave one out, folds, k-fold, leave batch out, leave group out, number of components, how many components, latent variables
 - Needs: response
 - On the page: cv-method
 - Compare with: makeSplits, nestedValidate, permutationTest
-- Evidence: cv_patworks.json#cases[the default score is the pooled RMSECV]; beer_reference.json#cases[SNV, 1100-1328 nm]
+- Evidence: cv_patworks.json#cases[the default score is the pooled RMSECV]; beer_reference.json#cases[SNV, 1100-1328 nm]; searches_reference.json#designs.repeats.classifiers
 
 ## makeSplits
 
@@ -31,7 +31,7 @@
 - Title: Compare preprocessings over components
 - Stage: compare
 - Purpose: Scores several recipes at every component count on the same folds.
-- Use it when: You hesitate between a few preprocessings. Take a few with a physical reason, and one without any: SNV or MSC for scatter, a derivative for a baseline or bands that overlap. All meet the same folds. Look at the whole curve: where two are nearly as good, take the simpler, and the fewest components at which the curve is flat. Several responses count by their mean. The van der Voet rule on the page takes few components; in a script scoreTolerance does, in the units of the reference values, and splits takes folds that repeat.
+- Use it when: You hesitate between a few preprocessings. Take a few with a physical reason, and one without any: SNV or MSC for scatter, a derivative for a baseline or bands that overlap. All meet the same folds. Look at the whole curve: where two are nearly as good, take the simpler, and the fewest components at which the curve is flat. Several responses count by their mean. The van der Voet rule on the page takes few; in a script scoreTolerance does, in reference units, and splits takes folds that repeat.
 - Not when: You need the error of new samples. The lowest of many RMSECV is too good, since the same samples chose it; nested validation judges the whole search. The best stands at the largest number of components: let the search go further first. Other settings, such as a window, vary too: grid search. A recipe holds wavelengths chosen with all samples: choose them again in every fold.
 - Also called: which preprocessing, best, grid search, optimise, optimize, how many components, number of components, number of factors, latent variables, lv
 - Needs: response

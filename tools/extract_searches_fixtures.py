@@ -20,7 +20,7 @@ Sources in the PATworks repository (tests/):
                          One held-out row of two responses, whose score is the
                          mean of two absolute errors; a split without weight.
   ChemometricCVTest.m    leave-one-out by pooled R2, whose mean over the folds
-                         is not defined.
+                         is not defined; and groups cut by a design.
   CoreReviewFixesTest.m  a direction against the metric that "auto" chose.
 
 Writes crates/patworks-core/tests/fixtures/searches_patworks.json, read by
@@ -111,6 +111,11 @@ def main():
                           "tc.verifyEqual(path.BestScore,1,AbsTol=1e-11);", "tc.verifyEqual(path.BestNumComponents,2);"),
             "X": np.column_stack([np.arange(1, 13), np.sin(np.arange(1, 13))]).tolist(), "y": (np.arange(1, 13) + np.sin(np.arange(1, 13)) / 2).tolist(),
             "components": [1, 2], "bestScore": 1, "within": 1e-11, "bestNumComponents": 2,
+        },
+        "groups": {
+            "source": pin(root, "ChemometricCVTest.m", "function groupLeakageRejectedEvenForExplicitPlans", "x=(1:8)'; g=repelem((1:4)',2);", "s=patworks.modelSelection.makeSplits(8,Method=\"venetian\",NumFolds=2);",
+                          "Splits=s,Groups=g,Scoring=\"rmse\"),'patworks:modelSelection:GroupLeakage');"),
+            "X": [[v] for v in range(1, 9)], "y": list(range(1, 9)), "groups": [1, 1, 2, 2, 3, 3, 4, 4], "design": {"method": "venetian", "numFolds": 2}, "error": "patworks:modelSelection:GroupLeakage",
         },
         "direction": {
             "source": pin(root, "CoreReviewFixesTest.m", "function directionMustAgreeWithTheAutoMetric", "splits = patworks.modelSelection.makeSplits(d.NumSamples, NumFolds=4);", "Direction=\"maximize\", NJobs=1), 'patworks:modelSelection:DirectionConflict');",

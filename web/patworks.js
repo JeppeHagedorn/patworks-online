@@ -3262,7 +3262,7 @@ class Predictions {
 }
 
 /** Several responses predicted together: the class of their predictions, and how evaluate() scores them. */
-const severalPart = laterPart("The functions for several responses", () => import("./responses.js"), () => ({ ClassifierPipeline, Dataset, FittedPipeline, MODELS, PatworksError, Predictions, checkAxis, checkComponents, checkDataset, checkInput, checkModelData, core, countedResponses, crossValidateOptions, cvCode, cvScorer, declared, emLog, emStages, engineCall, errorOption, estimatorRows, evaluate, exportsWaiting, extraPart, filterWarnings, fitPreprocessing, foldDesign, frozenCopy, gappedModels, groupSpellingWarnings, heldOut, heldOutRows, imputationOf, keepRows, keepsGaps, laterFiles, leakWarnings, METRIC_NAMES, missingFitOptions, modelError, modelsCall, modelWithGaps, NO_CURVE, onceHere, oneBeside, onlyOptions, pipeline, planOf, pooledRMSE, predictedValues, recordCalibrationDigest, refitFailure, refitFolds, resolvePlan, responsePositions, rowBlock, rowsApart, scoredCV, scoreResponse, scriptName, setLayout, SPLIT_KEYS, splitDesign, splitError, splitOnly, unstable, viaCopies, withGaps, workflowFolds, xengine }));
+const severalPart = laterPart("The functions for several responses", () => import("./responses.js"), () => ({ checkFoldGroups, checkSplitGroups, classMetric, ClassPredictions, heldLabels, nativeScore, requireClasses, SCORINGS, unassignedHeld, ClassifierPipeline, Dataset, FittedPipeline, MODELS, PatworksError, Predictions, checkAxis, checkComponents, checkDataset, checkInput, checkModelData, core, countedResponses, crossValidateOptions, cvCode, cvScorer, declared, emLog, emStages, engineCall, errorOption, estimatorRows, evaluate, exportsWaiting, extraPart, filterWarnings, fitPreprocessing, foldDesign, frozenCopy, gappedModels, groupSpellingWarnings, heldOut, heldOutRows, imputationOf, keepRows, keepsGaps, laterFiles, leakWarnings, METRIC_NAMES, missingFitOptions, modelError, modelsCall, modelWithGaps, NO_CURVE, onceHere, oneBeside, onlyOptions, pipeline, planOf, pooledRMSE, predictedValues, recordCalibrationDigest, refitFailure, refitFolds, resolvePlan, responsePositions, rowBlock, rowsApart, scoredCV, scoreResponse, scriptName, setLayout, SPLIT_KEYS, splitDesign, splitError, splitOnly, unstable, viaCopies, withGaps, workflowFolds, xengine }));
 
 /** Predictions of the rows `ids` of `dataset` by a model that was fitted without them: of its response, or of its several (whose part is then here). */
 const heldOut = (ids, values, dataset) => (dataset.responseNames.length > 1 ? severalPart.now.predictionsOf(ids, values, dataset) : new Predictions(ids, values, dataset.responseName, dataset.responseUnit));
@@ -4376,8 +4376,10 @@ function refittedTemplate(given, what) {
  * refitted in every fold; the fitted model itself is not used.
  *
  * options: the split options (method, folds, blockSize, seed; or foldIds;
- * or splits, any makeSplits design), and PATworks' scoring options, for
- * every kind of pipeline:
+ * or splits, any makeSplits design); groups (labels, the name of a column, or
+ * true for the dataset's), which draws no folds and refuses those that put one
+ * group in training and test (GROUP_LEAKAGE; without it that is a warning);
+ * and PATworks' scoring options, for every kind of pipeline:
  *   scoring      a metric name ("rmse", "mae", "r2", "sep", "rpd", ...; for a
  *                classifier "accuracy", "balancedAccuracy", "mcc"), "auto"
  *                (the default: RMSE, or the classifier's own) or a function
@@ -4398,8 +4400,8 @@ function refittedTemplate(given, what) {
  * and meanScore for the others only), and `splits` that are not a
  * partition trained on all other rows return the split loop's result
  * (crossValidateSplits in responses.js: no `scores`, bestComponents or
- * rmsecv; `rmse` for the pooled RMSE only; `predictions` only when every row
- * is tested once).
+ * rmsecv; `rmse` for the pooled RMSE only, of a classifier `metrics`;
+ * `predictions` only when every row is tested once).
  *
  * pls() and plsda() with missingX: "em" and no step before them take spectra
  * with gaps: every fold imputes the gaps of its training rows alone, and its
@@ -4432,6 +4434,7 @@ export function crossValidate(...args) {
     const plan = resolvePlan(template, "crossValidate");
     const scorer = cvScorer(template, dataset, o);
     if (scorer) scorer.folds = folds;
+    checkFoldGroups(dataset, o);
     options = splitOnly(o);
     if (template instanceof ClassifierPipeline) {
       const isPlsda = template.steps[template.steps.length - 1].op === "plsda";
@@ -10001,10 +10004,9 @@ function predefinedSplit(rows, options) {
   return { method: "foldIds", folds: codes.reduce((most, code) => Math.max(most, code), 0) + 1, blockSize: 1, seed: 0, foldIds: Array.from(codes) };
 }
 
-const CROSS_VALIDATE_OPTIONS = [...SPLIT_KEYS, "splits", "scoring", "aggregation", "weights", "sampleWeights"];
+const CROSS_VALIDATE_OPTIONS = [...SPLIT_KEYS, "splits", "groups", "scoring", "aggregation", "weights", "sampleWeights"];
 // PATworks' crossValidate options without a counterpart here.
 const CROSS_VALIDATE_NOT_PORTED = {
-  groups: 'crossValidate warns when a fold splits a group of the dataset; hold out whole groups with { method: "groups" }, or make the folds with pw.makeSplits(dataset, { method: "group", groups: true })',
   metadata: "the port's steps read the dataset's groups only",
   samplemetadata: "the port's steps read the dataset's groups only",
   returnmodels: "fit the template on each fold's rows (makeSplits gives them) to keep the models",
@@ -10175,16 +10177,23 @@ function checkSplitGroups(dataset, groups, splits, takes = "foldIds or splits") 
   if (groups === undefined || groups === null || groups === false) return;
   const labels = labelsOf(dataset, groups, "groups", "INVALID_OPTION");
   const codes = groups === true ? labels : Array.from(splitCodes(labels, dataset.rows, "Groups") ?? []);
-  splits.forEach((s, k) => {
-    const test = new Set(s.testIndices.map((i) => codes[i]));
-    if (s.trainIndices.some((i) => test.has(codes[i]))) {
+  let k = -1;
+  for (const { trainIndices, testIndices } of splits) {
+    k++;
+    const test = new Set(testIndices.map((i) => codes[i]));
+    if (trainIndices.some((i) => test.has(codes[i]))) {
       throw new PatworksError(
         "GROUP_LEAKAGE",
         `Split ${k + 1} places observations from the same group in training and test. Build group folds with makeSplits(n, { method: "group", groups }) and pass them as ${takes}. (patworks:modelSelection:GroupLeakage)`,
         { id: "patworks:modelSelection:GroupLeakage", split: k },
       );
     }
-  });
+  }
+}
+
+/** crossValidate's option `groups` on the folds of its other options. (On a list of splits it is checked in responses.js.) */
+function checkFoldGroups(dataset, o) {
+  if ((o.groups ?? false) !== false) checkSplitGroups(dataset, o.groups, foldDesign(workflowFolds(dataset, splitOnly(o)).foldIds));
 }
 
 // screeningPlan and screenPLS: a chain of several steps as one stage option.
@@ -11631,6 +11640,35 @@ function nativeScores(truth, labels) {
 }
 
 /**
+ * What a classifier says of held-out rows, as lists over them: the labels, and
+ * of simca() also strict, nearest, membership, rejected and ambiguous.
+ * `membership` is in `classes`, those of all rows: a class that the training
+ * rows lacked accepts nothing.
+ */
+function heldLabels(p, classes) {
+  if (p.model !== "simca") return { labels: Array.from(p.labels) };
+  const at = classes.map((c) => p.classes.indexOf(c));
+  const [labels, strict, nearest, rejected, ambiguous] = [p.labels, p.strict, p.nearest, p.rejected, p.ambiguous].map((list) => Array.from(list));
+  return { labels, strict, nearest, membership: p.membership.map((row) => at.map((k) => k >= 0 && row[k])), rejected, ambiguous };
+}
+
+/** How many of the held-out rows of a simca() pipeline (`held`, heldLabels' lists) got no label, no class and several, and the warning when most got no label. Of another classifier nothing. */
+function unassignedHeld(template, { labels, rejected: none, ambiguous: several }) {
+  if (!none) return { counts: {}, warnings: [] };
+  const notAssigned = labels.filter((l) => l === null).length;
+  const [rejected, ambiguous] = [none, several].map((list) => list.filter(Boolean).length);
+  const most = template.steps[template.steps.length - 1].predictionRule === "strict" && notAssigned > labels.length / 2;
+  return {
+    counts: { notAssigned, rejected, ambiguous },
+    warnings: most
+      ? [
+          `${notAssigned} of ${labels.length} rows are not assigned out of fold (${ambiguous} accepted by several class models, ${rejected} by none), and a strict SIMCA label that is not assigned counts as wrong. predictionRule: "mostprobable" gives the nearest class instead; evaluate(...).membershipReport, or pw.classificationReport(truth, predictions.membership, { classes }), judges every class model on its own.`,
+        ]
+      : [],
+  };
+}
+
+/**
  * crossValidate for a simca(), knn() or discriminantAnalysis() pipeline,
  * as PATworks' crossValidate: the whole pipeline refitted on the training
  * rows of every fold, the held-out rows predicted. options: the split
@@ -11653,53 +11691,27 @@ async function crossValidateNative(template, dataset, options, plan) {
   checkInput(plan, dataset);
   const foldIds = splitFoldIds(dataset, split, names);
   const classes = classMetric(truth, truth, "accuracy").classOrder;
-  const labels = new Array(dataset.rows).fill(null);
-  const simcaParts = template.steps[template.steps.length - 1].op === "simca" ? { strict: [], nearest: [], membership: [], rejected: [], ambiguous: [] } : null;
-  for (const key of Object.keys(simcaParts ?? {})) simcaParts[key] = new Array(dataset.rows).fill(null);
+  const held = {};
   const foldScores = [];
   const onFold = (p, test) => {
-    test.forEach((row, j) => {
-      labels[row] = p.labels[j];
-      if (simcaParts) {
-        simcaParts.strict[row] = p.strict[j];
-        simcaParts.nearest[row] = p.nearest[j];
-        // In the classes of all rows: a class the fold did not model accepts nothing.
-        simcaParts.membership[row] = classes.map((c) => {
-          const k = p.classes.indexOf(c);
-          return k >= 0 && p.membership[j][k];
-        });
-        simcaParts.rejected[row] = p.rejected[j];
-        simcaParts.ambiguous[row] = p.ambiguous[j];
-      }
-    });
-    foldScores.push(nativeScores(test.map((i) => truth[i]), test.map((i) => labels[i]))[scoring]);
+    const parts = heldLabels(p, classes);
+    for (const [key, list] of Object.entries(parts)) test.forEach((row, j) => ((held[key] ??= new Array(dataset.rows).fill(null))[row] = list[j]));
+    foldScores.push(nativeScores(test.map((i) => truth[i]), parts.labels)[scoring]);
   };
   const em = emLog(core.greatest(foldIds) + 1);
   await refitFolds(template, dataset, foldDesign(foldIds), onFold, foldFailure(dataset, { split, foldIds, names }), null, em);
-  const metrics = nativeScores(truth, labels);
-  const warnings = [...leakWarnings(dataset, { split, foldIds, names }, template), ...em.warnings];
-  let simcaCounts = {};
-  if (simcaParts) {
-    const notAssigned = labels.filter((l) => l === null).length;
-    const rejected = simcaParts.rejected.filter(Boolean).length;
-    const ambiguous = simcaParts.ambiguous.filter(Boolean).length;
-    simcaCounts = { notAssigned, rejected, ambiguous };
-    if (template.steps[template.steps.length - 1].predictionRule === "strict" && notAssigned > dataset.rows / 2) {
-      warnings.push(
-        `${notAssigned} of ${dataset.rows} rows are not assigned out of fold (${ambiguous} accepted by several class models, ${rejected} by none), and a strict SIMCA label that is not assigned counts as wrong. predictionRule: "mostprobable" gives the nearest class instead; evaluate(...).membershipReport, or pw.classificationReport(truth, predictions.membership, { classes }), judges every class model on its own.`,
-      );
-    }
-  }
+  const metrics = nativeScores(truth, held.labels);
+  const { counts, warnings } = unassignedHeld(template, held);
   return {
     ...split,
     ...(split.method === "groups" ? { foldNames: names } : {}),
-    warnings,
+    warnings: [...leakWarnings(dataset, { split, foldIds, names }, template), ...em.warnings, ...warnings],
     numFolds: core.greatest(foldIds) + 1,
     foldIds: Array.from(foldIds),
     scoring,
     model: template.steps[template.steps.length - 1].op,
-    ...simcaCounts,
-    predictions: new ClassPredictions({ ids: dataset.ids.slice(), labels, classes, className: dataset.className, model: template.steps[template.steps.length - 1].op, ...simcaParts }),
+    ...counts,
+    predictions: new ClassPredictions({ ids: dataset.ids.slice(), labels: held.labels, classes, className: dataset.className, model: template.steps[template.steps.length - 1].op, ...held }),
     score: metrics[scoring],
     foldScores: Float64Array.from(foldScores),
     meanScore: foldScores.reduce((s, v) => s + v, 0) / foldScores.length,

@@ -2141,11 +2141,11 @@
     "crossValidate, (none) | pls(dspls)": "4bcd905c 1d4770d4 a9821750",
     "crossValidate, (none) | pcr": "4bcd905c 1d4770d4 a9821750",
     "crossValidate, (none) | mlr": "f05a72bd c5834367 a9821750",
-    "crossValidate, (none) | plsda": "51239661 2a720cab !d0002a6f",
-    "crossValidate, (none) | plsda(em)": "51239661 2a720cab !d0002a6f",
-    "crossValidate, (none) | simca": "51239661 2a720cab !d0002a6f",
-    "crossValidate, (none) | knn": "51239661 2a720cab !d0002a6f",
-    "crossValidate, (none) | discriminantAnalysis": "51239661 2a720cab !d0002a6f",
+    "crossValidate, (none) | plsda": "51239661 2a720cab a9821750",
+    "crossValidate, (none) | plsda(em)": "51239661 2a720cab a9821750",
+    "crossValidate, (none) | simca": "51239661 2a720cab a9821750",
+    "crossValidate, (none) | knn": "51239661 2a720cab a9821750",
+    "crossValidate, (none) | discriminantAnalysis": "51239661 2a720cab a9821750",
     "crossValidate, (none) | knnRegression": "4bcd905c 1d4770d4 a9821750",
     "crossValidate, (none) | cls": "51239661 2a720cab a9821750",
     "crossValidate, (none) | pacls": "51239661 2a720cab a9821750",
@@ -2164,11 +2164,11 @@
     "crossValidate, SNIPBaseline | pls(dspls)": "4bcd905c 1d4770d4 a9821750",
     "crossValidate, SNIPBaseline | pcr": "4bcd905c 1d4770d4 a9821750",
     "crossValidate, SNIPBaseline | mlr": "4bcd905c 1d4770d4 a9821750",
-    "crossValidate, SNIPBaseline | plsda": "51239661 2a720cab !d0002a6f",
-    "crossValidate, SNIPBaseline | plsda(em)": "51239661 2a720cab !d0002a6f",
-    "crossValidate, SNIPBaseline | simca": "9b6787af 2a720cab !d0002a6f",
-    "crossValidate, SNIPBaseline | knn": "51239661 2a720cab !d0002a6f",
-    "crossValidate, SNIPBaseline | discriminantAnalysis": "51239661 2a720cab !d0002a6f",
+    "crossValidate, SNIPBaseline | plsda": "51239661 2a720cab a9821750",
+    "crossValidate, SNIPBaseline | plsda(em)": "51239661 2a720cab a9821750",
+    "crossValidate, SNIPBaseline | simca": "9b6787af 2a720cab a9821750",
+    "crossValidate, SNIPBaseline | knn": "51239661 2a720cab a9821750",
+    "crossValidate, SNIPBaseline | discriminantAnalysis": "51239661 2a720cab a9821750",
     "crossValidate, SNIPBaseline | knnRegression": "4bcd905c 1d4770d4 a9821750",
     "crossValidate, SNIPBaseline | cls": "51239661 2a720cab a9821750",
     "crossValidate, SNIPBaseline | pacls": "51239661 2a720cab a9821750",
@@ -2230,6 +2230,11 @@
     "splits, pls(dspls)": "!4d08f41e !ff22d849 !34771cb8 !fc03e8e2 !30a87121 !4da035bc !e371416e",
     "splits, pcr": "!4d08f41e !ff22d849 !34771cb8 !fc03e8e2 !30a87121 !4da035bc !c14b8fb8",
     "splits, mlr": "!4d08f41e !ff22d849 !34771cb8 !fc03e8e2 !30a87121 !4da035bc ef331b54",
+    "splits, plsda": "!4d08f41e !ff22d849 !34771cb8 !fc03e8e2 !30a87121 !4da035bc !1c07dc85",
+    "splits, plsda(em)": "!4d08f41e !ff22d849 !34771cb8 !fc03e8e2 !30a87121 !4da035bc !1c07dc85",
+    "splits, simca": "!4d08f41e !ff22d849 !34771cb8 !fc03e8e2 !30a87121 !4da035bc !1c9dddc8",
+    "splits, knn": "!4d08f41e !ff22d849 !34771cb8 !fc03e8e2 !30a87121 !4da035bc e2aca1d0",
+    "splits, discriminantAnalysis": "!4d08f41e !ff22d849 !34771cb8 !fc03e8e2 !30a87121 !4da035bc 5ec78cb2",
     "splits, knnRegression": "!4d08f41e !ff22d849 !34771cb8 !fc03e8e2 !30a87121 !4da035bc cc3c59da",
     "splits, cls": "!4d08f41e !ff22d849 !34771cb8 !fc03e8e2 !30a87121 !4da035bc ab2f1673",
     "splits, pacls": "!4d08f41e !ff22d849 !34771cb8 !fc03e8e2 !30a87121 !4da035bc ab2f1673",
@@ -2859,6 +2864,11 @@
    "id": null,
    "message": "selectSamples measures the spectra alone, but RecursivePLSSelector learns from the reference values: fitted on every candidate row, the references of the rows that end up as test rows would shape the split. Leave it out of steps (EPO, GLSW and SPASelector, which learn no references, may stay)."
   },
+  "1c07dc85": {
+   "code": "COMPONENTS_UNAVAILABLE",
+   "id": null,
+   "message": "Split 1 of 3: plsda() with 8 components needs at least that many calibration rows and variables; these give min(5, 26) = 5. {\"split\":0}"
+  },
   "1c25218c": {
    "code": "SEVERAL_RESPONSES",
    "id": null,
@@ -2873,6 +2883,11 @@
    "code": "INVALID_STEP",
    "id": null,
    "message": "Branch \"b\": OPLEC learns from a numeric response, and a plsda() pipeline is fitted on class labels (PATworks refuses text labels as EISC's and OPLEC's response); use it in a regression pipeline."
+  },
+  "1c9dddc8": {
+   "code": "TOO_FEW_SAMPLES",
+   "id": "patworks:classification:ClassSamples",
+   "message": "Split 1 of 3: Every modeled class requires at least three training rows. (patworks:classification:ClassSamples) {\"id\":\"patworks:classification:ClassSamples\",\"split\":0}"
   },
   "1e3dbad7": {
    "code": "UNSUPPORTED_PIPELINE",
@@ -4493,11 +4508,6 @@
    "code": "COMPONENTS_UNAVAILABLE",
    "id": "patworks:regression:TooManyComponents",
    "message": "Fitting without fold 1 of 2 (r 5, r 6, r 7, … 31 rows): NumComponents must not exceed samples-1 = 4. (patworks:regression:TooManyComponents) {\"id\":\"patworks:regression:TooManyComponents\",\"fold\":0}"
-  },
-  "d0002a6f": {
-   "code": "INVALID_SPLIT",
-   "id": null,
-   "message": "Splits that do not test every row exactly once with all other rows in training are cross-validated for regression models and ensembles only, not for classifiers; give a partition, or { foldIds }."
   },
   "d011c545": {
    "code": "INVALID_OPTION",

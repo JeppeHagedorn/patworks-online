@@ -125,15 +125,10 @@ export function familyChecks(pw, at = web) {
     const cv = await pw.crossValidate(template(), data, { foldIds });
     const byHand = await held(settings[0]);
     check("crossValidate = a fit by hand on the rows of the other folds, in every fold", alike(said(cv.predictions).slice(0, data.rows), byHand));
-    // Splits that are no partition: one alone. (For a classifier a partition, given as splits.)
+    // Splits that are no partition: one alone.
     const splitOf = (fold) => ({ trainIndices: rows((i) => foldIds[i] !== fold), testIndices: rows((i) => foldIds[i] === fold) });
-    if (classes) {
-      const parts = await pw.crossValidate(template(), data, { splits: [0, 1, 2, 3].map(splitOf) });
-      check("... and with splits", alike(said(parts.predictions).slice(0, data.rows), byHand));
-    } else {
-      const one = await pw.crossValidate(template(), data, { splits: [splitOf(1)] });
-      check("... and with splits", alike(said(one.splitPredictions[0]), splitOf(1).testIndices.map((i) => byHand[i])));
-    }
+    const one = await pw.crossValidate(template(), data, { splits: [splitOf(1)] });
+    check("... and with splits", alike(said(one.splitPredictions[0]).slice(0, splitOf(1).testIndices.length), splitOf(1).testIndices.map((i) => byHand[i])));
 
     // (A method without options has one setting.)
     const search = () => pw.gridSearch(({ k }) => make(settings[k]), { k: settings.map((_, k) => k) }, data, { foldIds });

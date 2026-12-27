@@ -714,6 +714,72 @@
   "within": 1e-11,
   "bestNumComponents": 2
  },
+ "groups": {
+  "source": {
+   "file": "tests/ChemometricCVTest.m",
+   "lines": [
+    92,
+    93,
+    96
+   ],
+   "matlab": [
+    "x=(1:8)'; g=repelem((1:4)',2);",
+    "s=patworks.modelSelection.makeSplits(8,Method=\"venetian\",NumFolds=2);",
+    "Splits=s,Groups=g,Scoring=\"rmse\"),'patworks:modelSelection:GroupLeakage');"
+   ]
+  },
+  "X": [
+   [
+    1
+   ],
+   [
+    2
+   ],
+   [
+    3
+   ],
+   [
+    4
+   ],
+   [
+    5
+   ],
+   [
+    6
+   ],
+   [
+    7
+   ],
+   [
+    8
+   ]
+  ],
+  "y": [
+   1,
+   2,
+   3,
+   4,
+   5,
+   6,
+   7,
+   8
+  ],
+  "groups": [
+   1,
+   1,
+   2,
+   2,
+   3,
+   3,
+   4,
+   4
+  ],
+  "design": {
+   "method": "venetian",
+   "numFolds": 2
+  },
+  "error": "patworks:modelSelection:GroupLeakage"
+ },
  "direction": {
   "source": {
    "file": "tests/CoreReviewFixesTest.m",

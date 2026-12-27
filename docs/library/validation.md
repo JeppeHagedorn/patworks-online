@@ -185,6 +185,7 @@ if (fits.length) {
 | blockSize | Neighbours that stay together with "venetian", such as 2 for duplicates | samples | 1 | scans per sample |
 | foldIds | Your own folds: a number for each sample, instead of method | | none | leave out |
 | splits | Any design of makeSplits, instead of method | | none | leave out |
+| groups | Checks that batches stay whole: true for the batches of the data, or the name of another column of the samples. Folds that split one are refused | | none | true, when batches are kept together |
 | scoring | The number in score: "rmse", "mae", "r2", ..., or a function of yours. "auto" is the RMSE, or for classes the score of the classifier. rmse stays the RMSE | | none | leave out |
 | aggregation | Of a scoring: "pooled", one score of all predictions, which "auto" is too, or "mean-fold", the mean of the scores of the folds | | none | leave out |
 | weights | One weight for each sample, in the score only | | none | leave out |

@@ -446,6 +446,182 @@ console.log("\ngridSearch on splits: folds, time, groups and edges\n");
   check("randomSearch() with splits and splitSeed: refused by that name", /AmbiguousSplits: .*split options \(splitSeed\)/.test(both), both);
 }
 
+console.log("\ncrossValidate of classifiers on splits\n");
+/** Classifiers for each way their steps and models are fitted, with the names they have in the reference. */
+const LABELLING = {
+  plsda: () => P(pw.snv(), pw.plsda({ components: 3 })),
+  knn: () => P(pw.snv(), pw.knn({ neighbors: 5, distanceWeight: "inverse" })),
+  lda: () => P(pw.snv(), pw.discriminantAnalysis({ regularization: 0.1 })),
+  "plsda, steps that learn": () => P(pw.msc(), pw.plsda({ components: 2 })),
+  "simca, strict": () => P(pw.snv(), pw.simca({ components: 1 })),
+  "simca, the nearest": () => P(pw.msc(), pw.simca({ components: 1, predictionRule: "mostprobable" })),
+  svmda: () => P(pw.snv(), pw.standardScale(), pw.svmda()),
+};
+{
+  check("the classes of the reference", alike(study.classes, reference.classes));
+  for (const name of ["knn", "lda", "plsda"]) {
+    let [labels, worst] = [true, 0];
+    for (const { splits, classifiers } of Object.values(reference.designs)) {
+      const expected = classifiers[name];
+      const accuracy = await pw.crossValidate(LABELLING[name](), study, { splits, scoring: "accuracy" });
+      const { pooledScore: balanced } = await pw.crossValidate(LABELLING[name](), study, { splits, scoring: "balancedAccuracy", aggregation: "mean-fold" });
+      labels &&= alike(accuracy.pooledPredictions.labels, expected.labels);
+      const { metrics } = accuracy;
+      worst = Math.max(worst, Math.abs(accuracy.score - expected.accuracy), Math.abs(balanced - expected.balancedAccuracy), Math.abs(metrics.balancedAccuracy - expected.balancedAccuracy), Math.abs(metrics.mcc - expected.mcc), apart(accuracy.foldScores, expected.folds), Math.abs(accuracy.meanScore - expected.folds.reduce((a, b) => a + b) / splits.length));
+    }
+    check(`${name}: the held-out labels of four designs, in Python`, labels);
+    within(`${name}: accuracy, balanced accuracy and MCC of scikit-learn`, worst, 1e-12);
+  }
+  const lists = (p) => ["labels", "strict", "nearest", "membership", "rejected", "ambiguous"].map((key) => p[key] ?? null);
+  const text = (p, at = [...p.labels.keys()]) => JSON.stringify(lists(p).map((list) => list && at.map((k) => list[k])));
+  for (const [name, make] of Object.entries(LABELLING)) {
+    // By hand: the training rows of each split fitted, its test rows predicted. membership in the classes of all rows.
+    let same = true;
+    for (const splits of Object.values(DESIGNS)) {
+      const cv = await pw.crossValidate(make(), study, { splits });
+      const { classes } = cv.pooledPredictions;
+      for (const [k, { trainIndices, testIndices }] of splits.entries()) {
+        const fitted = await make().fit(study.take(trainIndices));
+        const said = await fitted.predict(study.take(testIndices));
+        const membership = said.membership?.map((row) => classes.map((c) => said.classes.includes(c) && row[said.classes.indexOf(c)]));
+        same &&= text(cv.splitPredictions[k]) === text({ ...said, membership }) && alike(cv.splitPredictions[k].ids, testIndices.map((i) => study.ids[i]));
+        fitted.dispose();
+      }
+      const whole = cv.splitPredictions.flatMap((part) => part.labels);
+      same &&= alike(cv.pooledPredictions.labels, whole) && alike(cv.pooledSampleIndices, splits.flatMap((s) => s.testIndices)) && cv.predictions === null && cv.foldIds === null;
+      const truth = cv.pooledSampleIndices.map((i) => study.classes[i]);
+      const share = whole.filter((label, k) => label === truth[k]).length / whole.length;
+      const recalls = [...new Set(truth)].map((c) => whole.filter((label, k) => truth[k] === c && label === c).length / truth.filter((t) => t === c).length);
+      const balanced = recalls.reduce((a, b) => a + b) / recalls.length;
+      same &&= Math.abs(cv.metrics.accuracy - share) < 1e-15 && Math.abs(cv.metrics.balancedAccuracy - balanced) < 1e-15 && cv.score === cv.metrics[name.startsWith("plsda") ? "balancedAccuracy" : "accuracy"] && cv.score === cv.pooledScore;
+      if (name.startsWith("simca")) same &&= cv.notAssigned === whole.filter((label) => label === null).length && cv.rejected === cv.pooledPredictions.rejected.filter(Boolean).length && cv.ambiguous === cv.pooledPredictions.ambiguous.filter(Boolean).length;
+    }
+    check(`${name}: every split is a fit by hand on its training rows, on four lists, and the scores are counted from the labels`, same);
+
+    // Each repeat by itself, as fold ids.
+    const repeats = DESIGNS.repeats;
+    const together = (await pw.crossValidate(make(), study, { splits: repeats })).pooledPredictions;
+    let alone = true;
+    for (let r = 0; r < 5; r++) {
+      const own = repeats.slice(5 * r, 5 * r + 5);
+      const { predictions } = await pw.crossValidate(make(), study, { foldIds: all.map((i) => own.findIndex((s) => s.testIndices.includes(i))) });
+      alone &&= text(predictions, own.flatMap((s) => s.testIndices)) === text(together, all.map((k) => r * n + k));
+    }
+    check(`${name}: each of five repeats is that repeat alone`, alone);
+
+    // Nothing of a row reaches the splits whose lists do not have it, nor the class of a held-out row its prediction.
+    let still = true;
+    for (const design of ["time", "own lists"]) {
+      const splits = DESIGNS[design];
+      const before = await pw.crossValidate(make(), study, { splits });
+      for (const [k, { trainIndices, testIndices }] of splits.entries()) {
+        const X = Float64Array.from(study.X, (v, at) => {
+          const i = Math.floor(at / p);
+          return trainIndices.includes(i) || testIndices.includes(i) ? v : 1 + ((7 * i + 5 * (at % p)) % 11);
+        });
+        const changed = new pw.Dataset({ ...study, X, classes: study.classes.map((c, i) => (trainIndices.includes(i) ? c : "abc"[("abc".indexOf(c) + 1 + (i % 2)) % 3])) });
+        still &&= text((await pw.crossValidate(make(), changed, { splits })).splitPredictions[k]) === text(before.splitPredictions[k]);
+      }
+    }
+    check(`${name}: a split's labels do not change with the rows outside it, nor with the classes it holds out`, still);
+  }
+
+  // Folds given as splits; every row once, trained on part of the others.
+  const design = await pw.makeSplits(study, { method: "stratified", labels: true, numFolds: 4, seed: 11 });
+  let same = true;
+  for (const make of Object.values(LABELLING)) {
+    for (const scoring of [{}, { scoring: "accuracy" }, { aggregation: "mean-fold", weights }]) {
+      const ids = await pw.crossValidate(make(), study, { foldIds: design.foldIds, ...scoring });
+      const { splits, testCounts, isPartition, numSplits, splitPredictions, pooledPredictions, pooledSampleIndices, ...rest } = await pw.crossValidate(make(), study, { splits: design, ...scoring });
+      same &&= textOf(rest) === textOf(ids) && isPartition && testCounts.every((c) => c === 1);
+      if (Object.keys(scoring).length) same &&= numSplits === 4 && splitPredictions.every((part, k) => text(part) === text(ids.predictions, splits[k].testIndices)) && text(pooledPredictions) === text(ids.predictions, pooledSampleIndices);
+    }
+  }
+  check("folds given as splits give what their fold ids give, and with a scoring option the labels of each split", same);
+  const parts = [0, 1, 2].map((k) => ({ trainIndices: all.filter((i) => Math.floor(i / 12) !== k && i % 12 !== 0), testIndices: all.filter((i) => Math.floor(i / 12) === k).reverse() }));
+  const once = await pw.crossValidate(LABELLING["simca, strict"](), study, { splits: parts });
+  check("every row held out once, trained on part of the others: labels by row", once.isPartition && once.method === "splits" && alike(once.predictions.ids, study.ids) && parts.every(({ testIndices }, k) => text(once.predictions, testIndices) === text(once.splitPredictions[k])));
+
+  // Weights, a function, one split, a class that a split did not learn.
+  const { splits } = await pw.makeSplits(study, { method: "holdout", numRepeats: 3, labels: true });
+  const weighed = await pw.crossValidate(LABELLING.knn(), study, { splits, weights });
+  const at = weighed.pooledSampleIndices;
+  const right = weighed.pooledPredictions.labels.map((label, k) => Number(label === study.classes[at[k]]) * weights[at[k]]);
+  within("weights count in the accuracy of all that was held out", Math.abs(weighed.score - right.reduce((a, b) => a + b) / at.reduce((sum, i) => sum + weights[i], 0)), 1e-15);
+  const wrong = await pw.crossValidate(LABELLING.knn(), study, { splits, scoring: (truth, labels) => truth.filter((c, k) => c !== labels[k]).length });
+  check("a function counts the wrong labels of every split and of all", wrong.scoring === "custom" && wrong.score === wrong.foldScores.reduce((a, b) => a + b) && wrong.score === Math.round(at.length * (1 - wrong.metrics.accuracy)));
+  const byClass = all.slice().sort((a, b) => study.classes[a].localeCompare(study.classes[b]));
+  const early = [{ trainIndices: byClass.slice(0, 20), testIndices: byClass.slice(20, 28) }, { trainIndices: byClass.slice(4), testIndices: byClass.slice(0, 4) }];
+  const unseen = await pw.crossValidate(LABELLING.knn(), study, { splits: early });
+  check("a split that never saw a class of its test rows: predicted by the others, counted as wrong, and said", unseen.warnings.join().includes("1 of 2 splits test samples of a class that is not among their training samples (split 1: c), which no model can predict.") && unseen.splitPredictions[0].labels.every((label) => label !== "c"), unseen.warnings.join(" "));
+  const lone = await refusal(() => pw.crossValidate(LABELLING.lda(), study, { splits: [splits[0], { trainIndices: byClass.slice(0, 9), testIndices: [byClass[20]] }] }));
+  check("a split of one class, for a model that needs two: refused, the split named", /Split 2 of 2: /.test(lone), lone);
+  const none = await refusal(() => pw.crossValidate(LABELLING.knn(), study, { splits, weights: all.map((i) => Number(!splits[0].testIndices.includes(i))), aggregation: "mean-fold" }));
+  check("a split without weight has no mean", none.includes("patworks:modelSelection:InvalidWeights"), none);
+  const plain = await refusal(() => pw.crossValidate(LABELLING.knn(), new pw.Dataset({ ...study, classes: null }), { splits }));
+  check("a dataset without classes is refused", plain.startsWith("NO_CLASSES "), plain);
+  const values = await refusal(() => pw.crossValidate(LABELLING.knn(), study, { splits, scoring: "rmse" }));
+  check("a metric of values is refused", values.startsWith("INVALID_OPTION "), values);
+  const paired = await refusal(() => pw.pairedClassifierComparison(weighed, weighed, { dataset: study }));
+  check("pairedClassifierComparison() says that hold-outs have no fold for each row", /PairEvidence: .*holdout, repeated or time splits/.test(paired), paired);
+  check("no reference values are needed", (await pw.crossValidate(LABELLING.plsda(), new pw.Dataset({ ...study, y: study.y.map(() => NaN) }), { splits })).numSplits === 3);
+
+  // PATworks' default score of a classifier, on its folds as splits.
+  const accuracy = fixture("cv_patworks").cases.find((c) => c.name === "the default score of a classifier is the pooled accuracy");
+  const ids = accuracy.foldIds;
+  const own = small(accuracy.X, { y: new Float64Array(ids.length), classes: accuracy.classes, className: "class" });
+  const thirds = [...new Set(ids)].map((id) => ({ trainIndices: ids.flatMap((v, i) => (v === id ? [] : [i])), testIndices: ids.flatMap((v, i) => (v === id ? [i] : [])) }));
+  const scored = await pw.crossValidate(P(pw.standardScale(), pw.plsda({ components: accuracy.components })), own, { splits: [...thirds, thirds[0]], scoring: "accuracy" });
+  check(`${accuracy.name}, with one of the splits twice`, scored.score === scored.pooledPredictions.labels.filter((label, k) => label === own.classes[scored.pooledSampleIndices[k]]).length / (ids.length + thirds[0].testIndices.length) && scored.testCounts[thirds[0].testIndices[0]] === 2, String(scored.score));
+
+  // Gaps, filled from the training rows of each split.
+  const blank = new pw.Dataset({ ...gapped, classes: study.classes, className: "Kind" });
+  const filled = await pw.imputedCrossValidate(LABELLING.plsda(), blank, { splits });
+  const first = await pw.crossValidate(P(pw.fittedImputerStep(), ...LABELLING.plsda().steps), blank, { splits });
+  const byHand = [];
+  for (const { trainIndices, testIndices } of splits) {
+    const [train, test] = [blank.take(trainIndices), blank.take(testIndices)];
+    const mean = [...Array(p).keys()].map((j) => {
+      const column = trainIndices.map((i) => blank.X[i * p + j]).filter((v) => !Number.isNaN(v));
+      return column.reduce((a, b) => a + b) / column.length;
+    });
+    const fill = (d) => new pw.Dataset({ ...d, X: d.X.map((v, k) => (Number.isNaN(v) ? mean[k % p] : v)) });
+    byHand.push(...(await (await LABELLING.plsda().fit(fill(train))).predict(fill(test))).labels);
+  }
+  check("imputedCrossValidate: the labels of gaps filled by hand with the means of the training rows", alike(filled.pooledPredictions.labels, byHand) && alike(first.pooledPredictions.labels, byHand) && filled.imputer.strategy === "mean");
+}
+
+console.log("\ngroups of crossValidate\n");
+{
+  const { X, y, groups, design, error } = upstream.groups;
+  const d = small(X, { y: Float64Array.from(y) });
+  const said = await refusal(async () => pw.crossValidate(P(pw.pls({ components: 1 })), d, { splits: await pw.makeSplits(d, design), groups }));
+  check("PATworks' test: groups cut by a design are refused", said.startsWith(`GROUP_LEAKAGE ${error}: Split 1 `), said);
+  const routes = { ...Object.fromEntries(Object.entries(LOOPS).map(([name, [make, data]]) => [name, [make, data]])), plsda: [LABELLING.plsda, study], knn: [LABELLING.knn, study], "cls()": [() => P(pw.cls()), study], "neighbours' mean": [() => P(pw.knnRegression({ neighbors: 3 })), study] };
+  const wrong = [];
+  for (const [name, [make, data]] of Object.entries(routes)) {
+    const lotted = new pw.Dataset({ ...data, ...(data.responseNames.length > 1 ? { y: undefined, responseName: undefined, responseUnit: undefined } : {}), groups: lots, groupName: "Lot" });
+    const whole = all.map((i) => Math.floor(i / 4) % 3);
+    for (const [cut, kept] of [[folds, { foldIds: whole }], [{ splits: DESIGNS.repeats }, { splits: await pw.makeSplits(lotted, { method: "group", groups: true, numFolds: 3, numRepeats: 2 }) }], [{ splits: await pw.makeSplits(n, { numFolds: 4 }) }, { method: "groups" }]]) {
+      for (const g of [true, lots]) {
+        const refused = await refusal(() => pw.crossValidate(make(), lotted, { ...cut, groups: g }));
+        if (!refused.startsWith("GROUP_LEAKAGE patworks:modelSelection:GroupLeakage: ")) wrong.push(`${name}: ${refused}`);
+      }
+      if (textOf(await pw.crossValidate(make(), lotted, { ...kept, groups: true })) !== textOf(await pw.crossValidate(make(), lotted, kept))) wrong.push(`${name}: ${Object.keys(kept)} changes with groups`);
+    }
+  }
+  check(`${Object.keys(routes).length} kinds of templates, fold ids and lists: groups that are cut are refused, whole ones change nothing`, !wrong.length, wrong.slice(0, 4).join("\n         "));
+  const nobody = await refusal(() => pw.crossValidate(scatter({ components: 2 }), study, { ...folds, groups: true }));
+  check("groups: true without groups in the dataset: refused", nobody.startsWith("INVALID_OPTION "), nobody);
+  const loo = fixture("cv_patworks").cases.find((c) => c.kind === "imputedLoo");
+  const holes = small(loo.X.map((row) => row.map((v) => v ?? NaN)), { y: Float64Array.from(loo.y) });
+  const ids = loo.y.map((_, i) => `sample-${i + 1}`);
+  const both = [{}, { groups: ids }].map((more) => pw.imputedCrossValidate(P(pw.pls({ components: loo.components })), holes, { foldIds: loo.foldIds, ...loo.options, ...more }));
+  check("imputedCrossValidate: every row its own group, as in PATworks' test, changes nothing", textOf(await both[0]) === textOf(await both[1]));
+  const cut = await refusal(() => pw.imputedCrossValidate(P(pw.pls({ components: 1 })), holes, { method: "venetian", folds: 3, groups: ids.map((_, i) => i % 5) }));
+  check("... and one that cuts groups is refused", cut.startsWith("GROUP_LEAKAGE "), cut);
+}
+
 console.log("\nplsPathSearch on splits\n");
 {
   const recipes = [[pw.snv()], [pw.msc()]];

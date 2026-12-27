@@ -9,7 +9,7 @@
 // one response are in contract.js.
 
 /** The functions, made with what they take from patworks.js, which is the caller. */
-export function functions({ ClassifierPipeline, Dataset, FittedPipeline, MODELS, PatworksError, Predictions, checkAxis, checkComponents, checkDataset, checkInput, checkModelData, core, countedResponses, crossValidateOptions, cvCode, cvScorer, declared, emLog, emStages, engineCall, errorOption, estimatorRows, evaluate, exportsWaiting, extraPart, filterWarnings, fitPreprocessing, foldDesign, frozenCopy, gappedModels, groupSpellingWarnings, heldOut, heldOutRows, imputationOf, keepRows, keepsGaps, laterFiles, leakWarnings, METRIC_NAMES, missingFitOptions, modelError, modelsCall, modelWithGaps, NO_CURVE, onceHere, oneBeside, onlyOptions, pipeline, planOf, pooledRMSE, predictedValues, recordCalibrationDigest, refitFailure, refitFolds, resolvePlan, responsePositions, rowBlock, rowsApart, scoredCV, scoreResponse, scriptName, setLayout, SPLIT_KEYS, splitDesign, splitError, splitOnly, unstable, viaCopies, withGaps, workflowFolds, xengine }) {
+export function functions({ checkFoldGroups, checkSplitGroups, classMetric, ClassPredictions, heldLabels, nativeScore, requireClasses, SCORINGS, unassignedHeld, ClassifierPipeline, Dataset, FittedPipeline, MODELS, PatworksError, Predictions, checkAxis, checkComponents, checkDataset, checkInput, checkModelData, core, countedResponses, crossValidateOptions, cvCode, cvScorer, declared, emLog, emStages, engineCall, errorOption, estimatorRows, evaluate, exportsWaiting, extraPart, filterWarnings, fitPreprocessing, foldDesign, frozenCopy, gappedModels, groupSpellingWarnings, heldOut, heldOutRows, imputationOf, keepRows, keepsGaps, laterFiles, leakWarnings, METRIC_NAMES, missingFitOptions, modelError, modelsCall, modelWithGaps, NO_CURVE, onceHere, oneBeside, onlyOptions, pipeline, planOf, pooledRMSE, predictedValues, recordCalibrationDigest, refitFailure, refitFolds, resolvePlan, responsePositions, rowBlock, rowsApart, scoredCV, scoreResponse, scriptName, setLayout, SPLIT_KEYS, splitDesign, splitError, splitOnly, unstable, viaCopies, withGaps, workflowFolds, xengine }) {
   /** What predictions of several responses can do. (It inherits from Predictions, so that a copy of an argument keeps it.) */
   const severalPredictions = Object.create(Predictions.prototype, {
     response: {
@@ -347,6 +347,7 @@ export function functions({ ClassifierPipeline, Dataset, FittedPipeline, MODELS,
         const plan = resolvePlan(template, "crossValidate", { responses: names, missingResponses: Y.some(Number.isNaN) });
         const { scored, unscored, scorer: how } = scoringOf(template, dataset);
         const scorer = cvScorer(template, dataset, o, false, how);
+        checkFoldGroups(dataset, o);
         const design = workflowFolds(dataset, splitOnly(o), template);
         checkInput(plan, dataset, { response: false });
         const held = (folds ?? heldOutRows(design.foldIds)).map(scored);
@@ -505,14 +506,16 @@ export function functions({ ClassifierPipeline, Dataset, FittedPipeline, MODELS,
    * crossValidate with `splits` (a makeSplits result or a list of { trainIndices,
    * testIndices }): a partition (every row tested once, trained on all others)
    * runs as { foldIds }, with the split and pooled predictions added when a
-   * regression is given a scoring option; any other design (holdout, repeats,
+   * scoring option is given; any other design (holdout, repeats,
    * time windows, partial, or every row tested once but not trained on all
    * others) refits the template on each split's training rows
    * and predicts its test rows, as PATworks' runCVFolds does. Returns the scores (pooled
    * over all held-out appearances in split order, and per split), the split
    * predictions, the pooled predictions with their rows, testCounts and
    * isPartition (every row tested once: `predictions` then has them in row
-   * order, as PATworks' OutOfFoldPredictions; else it is null).
+   * order, as PATworks' OutOfFoldPredictions; else it is null). Of a classifier
+   * the predictions are labels, and `metrics` has the pooled accuracy,
+   * balancedAccuracy and mcc.
    */
   async function crossValidateSplits(template, dataset, o, runPartition) {
     for (const key of SPLIT_KEYS) {
@@ -524,32 +527,31 @@ export function functions({ ClassifierPipeline, Dataset, FittedPipeline, MODELS,
     const q = names.length;
     const plan = resolvePlan(template, "crossValidate(splits)", { responses: names, missingResponses: Y.some(Number.isNaN) });
     const apart = plan.several || plan.omits ? scoringOf(template, dataset) : null; // (else one response, complete)
-    // cls() / pacls() pipelines predict one value per row: regression templates here.
-    const classifier = template instanceof ClassifierPipeline;
+    // (cls() / pacls() pipelines predict one value per row: regression templates here.)
+    const classifier = template instanceof ClassifierPipeline ? classified(template, dataset) : null;
+    const { splits: _, groups, ...rest } = o;
+    checkSplitGroups(dataset, groups, design.splits);
     if (design.foldIds) {
-      const { splits: _, ...rest } = o;
       const rows = design.splits.map((split) => split.testIndices);
       const out = await runPartition(dataset, { ...rest, foldIds: design.foldIds }, rows);
       const result = { ...out, testCounts: design.testCounts, isPartition: true, splits: frozenCopy(design.splits) };
-      if (classifier || out.score === undefined) return result;
-      const held = (list) => heldOut(list.map((i) => ids[i]), rowBlock(out.predictions.values, q, list), dataset);
+      if (["scoring", "aggregation", "weights"].every((key) => o[key] === undefined)) return result;
+      const held = (list) => (classifier ? classifier.of(list, rowsOf(out.predictions, list)) : heldOut(list.map((i) => ids[i]), rowBlock(out.predictions.values, q, list), dataset));
       const order = rows.flat();
       return { ...result, numSplits: rows.length, splitPredictions: rows.map(held), pooledPredictions: held(order), pooledSampleIndices: order };
     }
-    if (classifier) {
-      throw new PatworksError("INVALID_SPLIT", "Splits that do not test every row exactly once with all other rows in training are cross-validated for regression models and ensembles only, not for classifiers; give a partition, or { foldIds }.");
-    }
-    checkInput(plan, dataset, { response: !apart });
+    checkInput(plan, dataset, classifier ? {} : { response: !apart });
     const { metric, aggregation, weights, score, finish, pick } = cvScorer(template, dataset, o, true, apart?.scorer);
     /** The places in a list of rows of those that are scored. */
     const placesOf = (list) => [...list.keys()].filter((k) => !apart || apart.scored([list[k]]).length);
     const splitPredictions = [];
     const foldScores = [];
     const pooledRows = [];
-    const pooledValues = [];
+    const pooledValues = []; // (of a classifier the labels)
     const onSplit = async (p, testIndices) => {
-      const values = Float64Array.from(p.values);
-      splitPredictions.push(heldOut(testIndices.map((i) => ids[i]), values, dataset));
+      const lists = classifier?.held(p);
+      const values = lists?.labels ?? Float64Array.from(p.values);
+      splitPredictions.push(classifier ? classifier.of(testIndices, lists) : heldOut(testIndices.map((i) => ids[i]), values, dataset));
       const at = placesOf(testIndices);
       foldScores.push(await score(at.map((k) => testIndices[k]), pick(values, at), aggregation === "pooled"));
       for (const i of testIndices) pooledRows.push(i);
@@ -561,13 +563,19 @@ export function functions({ ClassifierPipeline, Dataset, FittedPipeline, MODELS,
       throw new PatworksError(cvCode(e.code), `Split ${k + 1} of ${design.splits.length}: ${e.message}`, { ...(e.details ?? {}), split: k });
     };
     await refitFolds(template, dataset, design.splits, onSplit, onError, null, em);
-    const pooled = Float64Array.from(pooledValues);
+    const pooled = classifier ? pooledValues : Float64Array.from(pooledValues);
     const at = placesOf(pooledRows);
     const order = at.map((k) => pooledRows[k]);
     const scores = await finish(foldScores, order, pick(pooled, at));
+    const all = classifier && together(splitPredictions);
+    const said = classifier?.said(all, pooledRows, weights);
     // assembleCVResult: out-of-fold predictions whenever every row is tested once.
     let predictions = null;
-    if (design.isPartition) {
+    if (design.isPartition && classifier) {
+      const placeOf = new Map(pooledRows.map((row, k) => [row, k]));
+      const inOrder = [...ids.keys()];
+      predictions = classifier.of(inOrder, rowsOf(all, inOrder.map((row) => placeOf.get(row))));
+    } else if (design.isPartition) {
       const inOrder = new Float64Array(pooled.length);
       pooledRows.forEach((i, k) => inOrder.set(pooled.subarray(k * q, (k + 1) * q), i * q));
       predictions = heldOut(ids.slice(), inOrder, dataset);
@@ -580,16 +588,59 @@ export function functions({ ClassifierPipeline, Dataset, FittedPipeline, MODELS,
       isPartition: design.isPartition,
       foldIds: null,
       ...scores,
+      ...said?.fields,
       rmse: metric === "rmse" && aggregation === "pooled" ? scores.pooledScore : undefined,
       ...(q > 1 ? { rmsePerResponse: ofResponses(weightedRMSE, Y, q, pooled, weights, order, at) } : {}),
       predictions,
       splitPredictions,
-      pooledPredictions: heldOut(pooledRows.map((i) => ids[i]), pooled, dataset),
+      pooledPredictions: classifier ? classifier.of(pooledRows, all) : heldOut(pooledRows.map((i) => ids[i]), pooled, dataset),
       pooledSampleIndices: pooledRows,
       ...apart?.unscored,
       ...em.fields(),
-      warnings: [...leakWarnings(dataset, design, template), ...mixedUnits(dataset, o, "rmse is the mean", "it", "rmsePerResponse has each by itself"), ...em.warnings],
+      warnings: [...leakWarnings(dataset, design, template), ...mixedUnits(dataset, o, "rmse is the mean", "it", "rmsePerResponse has each by itself"), ...em.warnings, ...(classifier ? [...unlearned(dataset, design.splits), ...said.warnings] : [])],
     };
+  }
+
+  // What a classifier says of held-out rows, as lists over them (heldLabels).
+  const LISTS = ["labels", "strict", "nearest", "membership", "rejected", "ambiguous"];
+  /** The entries at `places` of every list that `lists` has. */
+  const rowsOf = (lists, places) => Object.fromEntries(LISTS.filter((key) => lists[key]).map((key) => [key, places.map((k) => lists[key][k])]));
+  /** The lists of several, one after the other. */
+  const together = (parts) => Object.fromEntries(LISTS.filter((key) => parts[0][key]).map((key) => [key, parts.flatMap((part) => part[key])]));
+
+  /**
+   * The held-out predictions of a classifier `template`, in the classes of all
+   * rows of `dataset`: held(predictions) their lists, of(rows, lists) a result
+   * of these rows, said(lists, rows, weights) the `fields` that a cross-validation
+   * adds for all of them (metrics, and of simca() the rows without a label)
+   * and its `warnings`.
+   */
+  function classified(template, dataset) {
+    const { ids, classes: truth, className } = dataset;
+    const classes = classMetric(requireClasses(dataset, "crossValidate of a classifier"), truth, "accuracy").classOrder;
+    const last = template.steps[template.steps.length - 1];
+    const own = last.op === "plsda" ? { components: last.components } : { model: last.op };
+    return {
+      held: (p) => heldLabels(p, classes),
+      of: (rows, lists) => new ClassPredictions({ ids: rows.map((i) => ids[i]), labels: lists.labels, classes: classes.slice(), className, ...own, ...lists }),
+      said(lists, rows, weights) {
+        const { counts, warnings } = unassignedHeld(template, lists);
+        const metrics = Object.fromEntries(SCORINGS.map((m) => [m, nativeScore(rows.map((i) => truth[i]), lists.labels, m, weights && Float64Array.from(rows, (i) => weights[i]))]));
+        return { fields: { ...own, ...counts, metrics }, warnings };
+      },
+    };
+  }
+
+  /** The warning that splits test a class which none of their training rows has: a design in time can. */
+  function unlearned({ classes }, splits) {
+    const lacking = splits.flatMap(({ trainIndices, testIndices }, k) => {
+      const learned = new Set(trainIndices.map((i) => classes[i]));
+      const names = [...new Set(testIndices.map((i) => classes[i]))].filter((name) => !learned.has(name));
+      return names.length ? [`split ${k + 1}: ${names.join(", ")}`] : [];
+    });
+    if (!lacking.length) return [];
+    const more = lacking.length > 5 ? `; and ${lacking.length - 5} more` : "";
+    return [`${lacking.length} of ${splits.length} splits test samples of a class that is not among their training samples (${lacking.slice(0, 5).join("; ")}${more}), which no model can predict.`];
   }
 
   return { byRows, crossValidate, crossValidateSplits, evaluate: evaluateSeveral, fit, isFitted: (model) => model instanceof FittedSeveralPipeline, mixedUnits, predictionsOf, searchScores, sharedFits, unscored };
