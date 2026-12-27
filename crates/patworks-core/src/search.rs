@@ -4,7 +4,7 @@
 //! `crossValidate` (`Scoring`, `Aggregation`, `SampleWeights`) and the
 //! ranking of `gridSearch`. The searches themselves (factories, refits,
 //! nested and permutation loops) are driven by the caller; see
-//! `web/patworks.js`.
+//! `web/refits.js`.
 //!
 //! What is shared, and why it gives PATworks' numbers:
 //!
@@ -44,21 +44,36 @@ pub const MAX_CANDIDATES: usize = 1000;
 /// (2^23, 64 MiB); larger data are preprocessed again for every model.
 const FOLD_CACHE_VALUES: usize = 1 << 23;
 
-/// The training and held-out rows of every fold, from one 0-based fold id per
-/// row (rows in ascending order within each).
+/// The training and held-out rows of a cross-validation's splits: one
+/// 0-based fold id per row (rows in ascending order within each fold), or any
+/// list of splits (`patworks.modelSelection.makeSplits`: repeats, hold-outs,
+/// time windows; rows in the order the list gives them), where a row is held
+/// out never, once or several times.
+///
+/// A held-out prediction is stored at its *place*: the row for fold ids, the
+/// running number of the held-out appearance for a list. `rows[place]` is the
+/// row it is of.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Folds {
-    pub ids: Vec<usize>,
     pub train: Vec<Vec<usize>>,
     pub test: Vec<Vec<usize>>,
+    /// The fold of each row; `None` for a list of splits.
+    ids: Option<Vec<usize>>,
+    /// Rows of the data.
+    samples: usize,
+    /// The row at every place.
+    pub rows: Vec<usize>,
+}
+
+fn invalid_splits(message: impl Into<String>) -> Error {
+    Error::new("patworks:modelSelection:InvalidSplits", message.into())
 }
 
 impl Folds {
     pub fn new(fold_ids: &[usize]) -> Result<Self> {
         let n = fold_ids.len();
-        let invalid = |message: &str| Error::new("patworks:modelSelection:InvalidSplits", message);
         if fold_ids.iter().any(|id| *id >= n) {
-            return Err(invalid(
+            return Err(invalid_splits(
                 "Fold ids must be smaller than the number of samples.",
             ));
         }
@@ -67,7 +82,7 @@ impl Folds {
             .map(|f| (0..n).filter(|i| fold_ids[*i] == f).collect())
             .collect();
         if count < 2 || test.iter().any(Vec::is_empty) {
-            return Err(invalid(
+            return Err(invalid_splits(
                 "At least two folds are required and every fold must hold out a sample.",
             ));
         }
@@ -75,14 +90,114 @@ impl Folds {
             .map(|f| (0..n).filter(|i| fold_ids[*i] != f).collect())
             .collect();
         Ok(Self {
-            ids: fold_ids.to_vec(),
             train,
             test,
+            ids: Some(fold_ids.to_vec()),
+            samples: n,
+            rows: (0..n).collect(),
         })
     }
 
+    /// The splits `(train, test)` of a design on `samples` rows
+    /// (`validateSplits.m`): at least one, each with distinct training rows
+    /// and distinct test rows that do not overlap. One is enough, rows may be
+    /// left out, and the order within a list is kept.
+    pub fn of_splits(splits: Vec<(Vec<usize>, Vec<usize>)>, samples: usize) -> Result<Self> {
+        if splits.is_empty() {
+            return Err(invalid_splits("Splits must be a nonempty list."));
+        }
+        // The split and side that a row was seen in last.
+        let mut seen = vec![0usize; samples];
+        for (k, (train, test)) in splits.iter().enumerate() {
+            for (side, rows) in [train, test].into_iter().enumerate() {
+                if rows.iter().any(|i| *i >= samples) {
+                    return Err(invalid_splits(
+                        "Split indices must be smaller than the number of samples.",
+                    ));
+                }
+                let mark = 2 * k + side + 1;
+                for i in rows {
+                    if seen[*i] == mark {
+                        return Err(invalid_splits(
+                            "Each split requires nonempty, distinct training and validation indices.",
+                        ));
+                    }
+                    if side == 1 && seen[*i] == mark - 1 {
+                        return Err(invalid_splits(
+                            "Training and validation indices must not overlap within a split.",
+                        ));
+                    }
+                    seen[*i] = mark;
+                }
+                if rows.is_empty() {
+                    return Err(invalid_splits(
+                        "Each split requires nonempty, distinct training and validation indices.",
+                    ));
+                }
+            }
+        }
+        let rows = splits.iter().flat_map(|(_, test)| test).copied().collect();
+        let (train, test) = splits.into_iter().unzip();
+        Ok(Self {
+            train,
+            test,
+            ids: None,
+            samples,
+            rows,
+        })
+    }
+
+    /// The splits of folds.
     pub fn count(&self) -> usize {
         self.test.len()
+    }
+
+    /// The rows of the data.
+    pub fn samples(&self) -> usize {
+        self.samples
+    }
+
+    /// The held-out predictions there are: one per place.
+    pub fn places(&self) -> usize {
+        self.rows.len()
+    }
+
+    /// The places of every fold's held-out rows, in the order of `test`.
+    pub fn places_by_fold(&self) -> Vec<Vec<usize>> {
+        if self.ids.is_some() {
+            return self.test.clone();
+        }
+        let mut next = 0;
+        self.test
+            .iter()
+            .map(|rows| {
+                next += rows.len();
+                (next - rows.len()..next).collect()
+            })
+            .collect()
+    }
+
+    /// Refuse a component count that some training set of `cols` variables
+    /// cannot support, and responses of another length.
+    fn check(&self, cols: usize, y_len: usize, components: usize) -> Result<()> {
+        if let Some(ids) = &self.ids {
+            return check_folds(self.samples, cols, y_len, ids, components).map(|_| ());
+        }
+        if y_len != self.samples {
+            return Err(invalid_splits("Responses must have one value per sample."));
+        }
+        let smallest = self.train.iter().map(Vec::len).min().unwrap_or(0);
+        if components < 1 || components > smallest.min(cols) {
+            return Err(Error::new(
+                "patworks:regression:TooManyComponents",
+                format!(
+                    "With these splits the smallest training set has {smallest} samples; \
+                     choose at most {} components.",
+                    smallest.min(cols)
+                ),
+            ));
+        }
+        Ok(())
     }
 }
 
@@ -95,6 +210,7 @@ pub struct PreparedCv {
     axis: Option<Vec<f64>>,
     rest: Preprocessing,
     folds: Folds,
+    places: Vec<Vec<usize>>,
     cached: Option<Vec<(Mat, Mat)>>,
 }
 
@@ -106,12 +222,23 @@ impl PreparedCv {
         fold_ids: &[usize],
     ) -> Result<Self> {
         if fold_ids.len() != x.rows {
-            return Err(Error::new(
-                "patworks:modelSelection:InvalidSplits",
+            return Err(invalid_splits(
                 "Fold ids and responses must have one value per sample.",
             ));
         }
-        let folds = Folds::new(fold_ids)?;
+        Self::on(x, axis, preprocessing, Folds::new(fold_ids)?)
+    }
+
+    /// `new` on any splits of the rows of `x`.
+    pub fn on(
+        x: &Mat,
+        axis: Option<&[f64]>,
+        preprocessing: &Preprocessing,
+        folds: Folds,
+    ) -> Result<Self> {
+        if folds.samples() != x.rows {
+            return Err(invalid_splits("The splits are of another number of rows."));
+        }
         let split = preprocessing.rowwise_prefix();
         let prefix = Preprocessing::new(preprocessing.steps[..split].to_vec());
         let (fit, prefixed) = prefix.fit_transform(x, axis)?;
@@ -120,14 +247,18 @@ impl PreparedCv {
     }
 
     fn prefixed(x: Mat, axis: Option<Vec<f64>>, rest: Preprocessing, folds: Folds) -> Result<Self> {
+        let places = folds.places_by_fold();
         let mut prepared = Self {
             x,
             axis,
             rest,
             folds,
+            places,
             cached: None,
         };
-        let values = prepared.folds.count() * prepared.x.rows * prepared.x.cols;
+        let sizes = |lists: &[Vec<usize>]| lists.iter().map(Vec::len).sum::<usize>();
+        let rows = sizes(&prepared.folds.train) + sizes(&prepared.folds.test);
+        let values = rows * prepared.x.cols;
         if !prepared.rest.steps.is_empty() && values <= FOLD_CACHE_VALUES {
             let folds = (0..prepared.folds.count())
                 .map(|f| prepared.prepare(f))
@@ -157,12 +288,12 @@ impl PreparedCv {
         &self.folds
     }
 
-    /// Out-of-fold predictions of `model` with 1..`components` components
-    /// (one row each; one row for MLR), every fold fitted on its training
-    /// rows of `y`.
+    /// Held-out predictions of `model` with 1..`components` components (one
+    /// row each, by place; one row for MLR), every fold fitted on its
+    /// training rows of `y`.
     pub fn run(&self, y: &[f64], model: &CvModel, components: usize) -> Result<Mat> {
         model.check_components(components)?;
-        let n = self.x.rows;
+        let n = self.folds.places();
         let mut out = Mat::zeros(components, n);
         for f in 0..self.folds.count() {
             let owned;
@@ -174,15 +305,15 @@ impl PreparedCv {
                 }
             };
             if f == 0 {
-                check_folds(n, train.cols, y.len(), &self.folds.ids, components)?;
+                self.folds.check(train.cols, y.len(), components)?;
             }
             let y_train: Vec<f64> = self.folds.train[f].iter().map(|i| y[*i]).collect();
             let predictions = model
                 .fit_predict_all(train, &y_train, components, test)
                 .map_err(|e| in_fold(e, f))?;
             for a in 0..components {
-                for (k, i) in self.folds.test[f].iter().enumerate() {
-                    out.data[a * n + i] = predictions.get(a, k);
+                for (k, place) in self.places[f].iter().enumerate() {
+                    out.data[a * n + place] = predictions.get(a, k);
                 }
             }
         }
@@ -249,13 +380,13 @@ impl PrefixStack {
 }
 
 /// The cross-validations of a grid, one unit at a time (so that a caller
-/// can report progress): out-of-fold predictions of every candidate, or the
+/// can report progress): held-out predictions of every candidate, or the
 /// error that stopped it (`ErrorAction = "record"`).
 pub struct GridSearch {
     x: Mat,
     y: Vec<f64>,
     axis: Option<Vec<f64>>,
-    fold_ids: Vec<usize>,
+    folds: Folds,
     candidates: Vec<Candidate>,
     units: Vec<Unit>,
     next: usize,
@@ -270,6 +401,23 @@ impl GridSearch {
         y: Vec<f64>,
         axis: Option<Vec<f64>>,
         fold_ids: Vec<usize>,
+        candidates: Vec<Candidate>,
+    ) -> Result<Self> {
+        if y.len() != x.rows || fold_ids.len() != x.rows {
+            return Err(Error::new(
+                "patworks:modelSelection:ResponseSize",
+                "Y and the fold ids must have one row per sample.",
+            ));
+        }
+        Self::on(x, y, axis, Folds::new(&fold_ids)?, candidates)
+    }
+
+    /// `new` on any splits of the rows of `x`.
+    pub fn on(
+        x: Mat,
+        y: Vec<f64>,
+        axis: Option<Vec<f64>>,
+        folds: Folds,
         candidates: Vec<Candidate>,
     ) -> Result<Self> {
         if candidates.is_empty() {
@@ -287,10 +435,10 @@ impl GridSearch {
                 ),
             ));
         }
-        if y.len() != x.rows || fold_ids.len() != x.rows {
+        if y.len() != x.rows || folds.samples() != x.rows {
             return Err(Error::new(
                 "patworks:modelSelection:ResponseSize",
-                "Y and the fold ids must have one row per sample.",
+                "Y and the splits must have one row per sample.",
             ));
         }
         if let Some(a) = &axis {
@@ -301,7 +449,6 @@ impl GridSearch {
                 ));
             }
         }
-        Folds::new(&fold_ids)?;
         // Units: same preprocessing and model, in order of first appearance.
         let mut units: Vec<Unit> = Vec::new();
         for (k, c) in candidates.iter().enumerate() {
@@ -349,7 +496,7 @@ impl GridSearch {
             x,
             y,
             axis,
-            fold_ids,
+            folds,
             candidates,
             units,
             next: 0,
@@ -387,7 +534,7 @@ impl GridSearch {
                         x,
                         axis,
                         Preprocessing::new(pre.steps[split..].to_vec()),
-                        Folds::new(&self.fold_ids)?,
+                        self.folds.clone(),
                     )
                 });
             self.prepared = Some((unit.prep, prepared));
@@ -446,7 +593,7 @@ impl GridSearch {
         while self.step() {}
     }
 
-    /// Candidate `k`'s out-of-fold predictions (row order), or its error;
+    /// Candidate `k`'s held-out predictions (by place), or its error;
     /// `None` until its unit has run.
     pub fn outcome(&self, k: usize) -> Option<&Result<Vec<f64>>> {
         self.outcomes.get(k).and_then(Option::as_ref)
@@ -523,7 +670,9 @@ pub fn invalid_score(metric: &str, value: f64, message: &str) -> Error {
 /// The score of a cross-validation with a named metric, as `runCVFolds`
 /// (`scoreFold`) and `finalizeCVScore` compute it: each fold's metric (NaN
 /// for a fold whose weights are all 0, allowed only when pooled), their mean,
-/// and the metric of all held-out predictions in fold order. A fold score
+/// and the metric of all held-out predictions in fold order, every appearance
+/// of a row counting. `predictions` are by place (`Folds`), `y` and `weights`
+/// by row. A fold score
 /// that is not finite is `InvalidScore` unless it is NaN under pooled
 /// aggregation; the pooled score must be finite when it is the score.
 pub fn cv_score(
@@ -534,8 +683,8 @@ pub fn cv_score(
     aggregation: Aggregation,
     weights: Option<&[f64]>,
 ) -> Result<CvScore> {
-    let n = folds.ids.len();
-    if y.len() != n || predictions.len() != n {
+    let n = folds.samples();
+    if y.len() != n || predictions.len() != folds.places() {
         return Err(Error::new(
             "patworks:modelSelection:PredictionSize",
             "Each prediction must have one row per test sample.",
@@ -548,7 +697,8 @@ pub fn cv_score(
     let pick =
         |rows: &[usize], values: &[f64]| -> Vec<f64> { rows.iter().map(|i| values[*i]).collect() };
     let mut fold_scores = Vec::with_capacity(folds.count());
-    for rows in &folds.test {
+    let places = folds.places_by_fold();
+    for (rows, at) in folds.test.iter().zip(&places) {
         let fold_weights = weights.map(|w| pick(rows, w));
         let zero = fold_weights
             .as_ref()
@@ -564,7 +714,7 @@ pub fn cv_score(
         } else {
             evaluate(
                 &pick(rows, y),
-                &pick(rows, predictions),
+                &pick(at, predictions),
                 metric,
                 fold_weights.as_deref(),
             )?
@@ -582,7 +732,7 @@ pub fn cv_score(
     let order: Vec<usize> = folds.test.iter().flatten().copied().collect();
     let pooled = evaluate(
         &pick(&order, y),
-        &pick(&order, predictions),
+        &pick(&places.concat(), predictions),
         metric,
         weights.map(|w| pick(&order, w)).as_deref(),
     )?;

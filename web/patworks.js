@@ -9251,7 +9251,7 @@ async function cvScores(scoring, y, predicted, foldIds, weights) {
   if (scoring.metric) {
     let out;
     try {
-      out = xengine().cvScore(scoring.metric, scoring.aggregation, y, predicted, foldIds, weights ?? new Float64Array(0));
+      out = xengine().cvScore(scoring.metric, scoring.aggregation, y, predicted, foldIds, weights ?? new Float64Array(0), new Uint32Array(0));
     } catch (error) {
       throw engineFailure(error, "INVALID_SCORE");
     }

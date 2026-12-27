@@ -1891,7 +1891,7 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
             };
           } else {
             try {
-              runner = new (xengine().PreparedCvRun)(engineSteps(pre), MODELS[last.op].engine, dataset.X, n, dataset.cols, Float64Array.from(dataset.axis), plan.foldIds, last.components ?? 1, last.fitIntercept ?? true, last.scale);
+              runner = new (xengine().PreparedCvRun)(engineSteps(pre), MODELS[last.op].engine, dataset.X, n, dataset.cols, Float64Array.from(dataset.axis), plan.foldIds, last.components ?? 1, last.fitIntercept ?? true, last.scale, new Uint32Array(0));
             } catch (error) {
               throw engineFailure(error, "CV_FAILED", dataset, plan);
             }

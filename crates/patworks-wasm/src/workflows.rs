@@ -2,7 +2,7 @@
 //! cross-validations of a grid one unit at a time, a pipeline prepared for
 //! repeated cross-validation (permutation tests), cross-validation scores,
 //! ranks, permutation row orders and the randomization test. The searches'
-//! loops, factories and callbacks live in `web/patworks.js`.
+//! loops, factories and callbacks live in `web/refits.js`.
 
 use crate::{js_error, matrix_of, parse_steps, regression_options, whole, JsError};
 use patworks_core as core;
@@ -14,6 +14,31 @@ use wasm_bindgen::prelude::*;
 
 fn ids(fold_ids: &[u32]) -> Vec<usize> {
     fold_ids.iter().map(|id| *id as usize).collect()
+}
+
+/// The folds of a call: from `fold_ids`, or, where `splits` is not empty, the
+/// list of splits it holds for `samples` rows: of each split the numbers of its
+/// training and test rows, then these rows.
+fn folds_of(fold_ids: &[u32], splits: &[u32], samples: usize) -> Result<Folds, core::Error> {
+    if splits.is_empty() {
+        return Folds::new(&ids(fold_ids));
+    }
+    let cut = || {
+        core::Error::new(
+            "patworks:modelSelection:InvalidSplits",
+            "The list of splits ends within a split.",
+        )
+    };
+    let mut rest = splits;
+    let mut list = Vec::new();
+    while !rest.is_empty() {
+        let (sizes, after) = rest.split_at_checked(2).ok_or_else(cut)?;
+        let (train, after) = after.split_at_checked(sizes[0] as usize).ok_or_else(cut)?;
+        let (test, after) = after.split_at_checked(sizes[1] as usize).ok_or_else(cut)?;
+        list.push((ids(train), ids(test)));
+        rest = after;
+    }
+    Folds::of_splits(list, samples)
 }
 
 fn axis_of(axis: &[f64]) -> Option<Vec<f64>> {
@@ -78,7 +103,8 @@ pub struct GridSearchRun(GridSearch);
 
 #[wasm_bindgen]
 impl GridSearchRun {
-    /// `candidates_json`: a JSON array of candidates (see `candidate`).
+    /// `candidates_json`: a JSON array of candidates (see `candidate`);
+    /// `splits`: a list of splits (see `folds_of`), empty for `fold_ids`.
     #[wasm_bindgen(constructor)]
     #[allow(clippy::too_many_arguments)]
     pub fn new(
@@ -89,6 +115,7 @@ impl GridSearchRun {
         cols: f64,
         axis: &[f64],
         fold_ids: &[u32],
+        splits: &[u32],
     ) -> Result<GridSearchRun, JsError> {
         let value = Value::parse(candidates_json).map_err(js_error)?;
         let list = value.as_array().ok_or_else(|| {
@@ -102,15 +129,11 @@ impl GridSearchRun {
             .map(candidate)
             .collect::<Result<Vec<_>, _>>()
             .map_err(js_error)?;
-        GridSearch::new(
-            matrix_of(x, rows, cols)?,
-            y.to_vec(),
-            axis_of(axis),
-            ids(fold_ids),
-            candidates,
-        )
-        .map(GridSearchRun)
-        .map_err(js_error)
+        let x = matrix_of(x, rows, cols)?;
+        let folds = folds_of(fold_ids, splits, x.rows).map_err(js_error)?;
+        GridSearch::on(x, y.to_vec(), axis_of(axis), folds, candidates)
+            .map(GridSearchRun)
+            .map_err(js_error)
     }
 
     #[wasm_bindgen(getter, js_name = numUnits)]
@@ -128,7 +151,8 @@ impl GridSearchRun {
         self.0.step()
     }
 
-    /// Candidate `k`'s out-of-fold predictions (empty when it failed).
+    /// Candidate `k`'s held-out predictions (empty when it failed): in row
+    /// order, or split after split for a list of splits.
     pub fn predictions(&self, k: usize) -> Vec<f64> {
         match self.0.outcome(k) {
             Some(Ok(p)) => p.clone(),
@@ -170,18 +194,16 @@ impl PreparedCvRun {
         components: f64,
         fit_intercept: bool,
         scale: bool,
+        splits: &[u32],
     ) -> Result<PreparedCvRun, JsError> {
         let model = cv_model(model, fit_intercept, scale).map_err(js_error)?;
         let components = whole("components", components, 1)?;
         let steps = parse_steps(steps_json)?;
         let axis = axis_of(axis);
-        let prepared = PreparedCv::new(
-            &matrix_of(x, rows, cols)?,
-            axis.as_deref(),
-            &steps,
-            &ids(fold_ids),
-        )
-        .map_err(js_error)?;
+        let x = matrix_of(x, rows, cols)?;
+        let prepared = folds_of(fold_ids, splits, x.rows)
+            .and_then(|folds| PreparedCv::on(&x, axis.as_deref(), &steps, folds))
+            .map_err(js_error)?;
         Ok(PreparedCvRun {
             prepared,
             model,
@@ -189,7 +211,8 @@ impl PreparedCvRun {
         })
     }
 
-    /// Out-of-fold predictions of `y` with the model's components.
+    /// Held-out predictions of `y` with the model's components, as
+    /// `GridSearchRun.predictions` orders them.
     pub fn run(&self, y: &[f64]) -> Result<Vec<f64>, JsError> {
         let out = self
             .prepared
@@ -199,9 +222,10 @@ impl PreparedCvRun {
     }
 }
 
-/// `[score, pooled, mean, fold scores...]` of out-of-fold predictions with
-/// a named metric (`search::cv_score`); `aggregation` "pooled" or
-/// "mean-fold"; empty `weights` for none.
+/// `[score, pooled, mean, fold scores...]` of held-out predictions (as
+/// `GridSearchRun.predictions` orders them) with a named metric
+/// (`search::cv_score`); `aggregation` "pooled" or "mean-fold"; empty
+/// `weights` for none.
 #[wasm_bindgen(js_name = cvScore)]
 pub fn cv_score(
     metric: &str,
@@ -210,6 +234,7 @@ pub fn cv_score(
     predictions: &[f64],
     fold_ids: &[u32],
     weights: &[f64],
+    splits: &[u32],
 ) -> Result<Vec<f64>, JsError> {
     let aggregation = match aggregation {
         "pooled" => Aggregation::Pooled,
@@ -220,7 +245,7 @@ pub fn cv_score(
             )))
         }
     };
-    let folds = Folds::new(&ids(fold_ids)).map_err(js_error)?;
+    let folds = folds_of(fold_ids, splits, y.len()).map_err(js_error)?;
     let weights = (!weights.is_empty()).then_some(weights);
     let s =
         search::cv_score(y, predictions, &folds, metric, aggregation, weights).map_err(js_error)?;

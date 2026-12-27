@@ -166,7 +166,7 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
       if (built.length) {
         let run;
         try {
-          run = new (xengine().GridSearchRun)(JSON.stringify(specs), dataset.X, dataset.y, dataset.rows, dataset.cols, Float64Array.from(dataset.axis), plan.foldIds);
+          run = new (xengine().GridSearchRun)(JSON.stringify(specs), dataset.X, dataset.y, dataset.rows, dataset.cols, Float64Array.from(dataset.axis), plan.foldIds, new Uint32Array(0));
         } catch (error) {
           run?.free();
           throw engineFailure(error, "GRID_SEARCH_FAILED", dataset, plan);
