@@ -407,3 +407,34 @@ for (const figure of half < all.info.component ? [await pw.plots.latentDiagnosti
   print(`with ${component} component${component > 1 ? "s" : ""} ${numOutside} of ${cal.rows} samples ${numOutside === 1 ? "is" : "are"} outside a limit`);
 }
 ```
+
+## RegressionInfluencePlot
+
+- Title: figure of the influence of each sample
+- Stage: model
+- Purpose: Draws how far a regression would move without each of its samples, and the residual of each over its leverage.
+- Use it when: You ask which samples the model leans on. Look at both panels: a high bar with a large residual is a sample that pulls the model to itself, so check its reference value; high leverage with a small residual is an end of the range that fits. It takes pls(), pcr() and mlr(). With "refit" everything, the preprocessing too, is fitted again without each.
+- Not when: You judge new samples: they have no influence, and are left out here. The line 4/n is a habit, not a limit. Two wrong samples together can hide each other; repeated splitting, mccvOutlierMap(), finds those. Do not leave a sample out because it stands out: find the cause first.
+- Also called: cook, leverage, outlier, williams plot, residual against leverage, jackknife, figure, chart
+- Needs: response
+- Model: pls, pcr
+- Script name: plots.regressionInfluence
+- Compare with: regressionInfluence, CooksDistance
+- Evidence: plots_patworks.json#outliers.influence; plots_reference.json#outliers.refitted
+
+| Option | What it does | Unit | Default | Start with |
+| --- | --- | --- | --- | --- |
+| components | How many, from the first on, are taken together; not for mlr() | components | none | leave out: all |
+| method | "conditional" keeps the scores and the preprocessing; "refit" fits everything again without each sample, slower and closer to the truth | | "conditional" | "conditional" |
+
+<!-- expect: the model leans most on .+: Cook's distance \S+, leverage \S+ -->
+```js
+// Which samples does the model lean on, and do these fit?
+const model = await template.fit(cal);
+const figure = await pw.plots.regressionInfluence(model, cal, {});
+plot(figure);
+const [names, cook, leverage, residual] = ["Sample", "Cook's distance", "Leverage", "Residual"].map((name) => figure.tables[0].columns.find((column) => column.name === name).values);
+const most = cook.reduce((best, v, i) => (v > (cook[best] || 0) ? i : best), 0);
+print(`the model leans most on ${names[most]}: Cook's distance ${cook[most].toPrecision(3)}, leverage ${leverage[most].toPrecision(3)}, measured − fitted ${residual[most].toPrecision(3)}`);
+print(`${figure.info.numAbove} of ${cal.rows} samples are above 4/n = ${figure.info.threshold.toFixed(3)}`);
+```

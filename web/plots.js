@@ -2122,5 +2122,71 @@ export function functions({ Dataset, PatworksError, engineCall, formatG, modelIn
     };
   }
 
-  return Object.fromEntries(Object.entries({ spectra, scores, predicted, residuals, blandAltman, qq, residualDistribution, intervals, innerRelation, outlierMap, distances, latentDiagnostics }).map(([name, make]) => [name, async (...given) => make(...given.map((value) => stable(value)))]));
+  /**
+   * regressionInfluence(model, dataset, { components, method, title, subtitle }):
+   * Cook's distance of each sample that a fitted pls(), pcr() or mlr() learned
+   * from, with the line at 4/n, and its residual (measured minus fitted)
+   * against its leverage (plotting.RegressionInfluencePlot). `components`: with
+   * the first so many, all unless said. `method`: "conditional" keeps the
+   * scores and the preprocessing as they are; "refit" fits everything again
+   * without each sample. Other samples have no influence, and are left out.
+   */
+  async function regressionInfluence(model, data, options) {
+    const name = "plots.regressionInfluence()";
+    options ??= {};
+    onlyOptions(name, options, ["components", "method", "title", "subtitle"]);
+    const { components, method = "conditional" } = options;
+    if (components !== undefined && !(Number.isInteger(components) && components >= 1)) throw refuse("INVALID_OPTION", `components of ${name} is one whole number from 1: the first so many are taken together; got ${shown(isList(components) ? Array.from(components) : components)}.`, "patworks:plotting:DiagnosticComponent");
+    if (!["conditional", "refit"].includes(method)) throw refuse("INVALID_OPTION", `method of ${name} must be "conditional" or "refit"; got ${shown(method)}.`);
+    const whole = datasetOf(name, data);
+    mustBeFitted(name, model, "patworks:diagnostics:InvalidModel");
+    if (typeof model?.regressionInfluence !== "function") throw refuse("UNSUPPORTED_MODEL", `${name} takes a fitted pls(), pcr() or mlr(): ${whatIs(model)}.`, "patworks:diagnostics:InvalidModel");
+    const latent = model.modelType !== "mlr";
+    if (!latent && components !== undefined) throw refuse("INVALID_OPTION", `components of ${name} is for pls() and pcr(): mlr() has none.`, "patworks:plotting:DiagnosticComponent");
+    if (components > model.components) throw refuse("INVALID_OPTION", `The model has ${model.components} components; ${name} was asked for ${components}.`, "patworks:plotting:DiagnosticComponent");
+    const own = calibrationAmong(model, whole);
+    needsReference(name, own.data);
+    const { paths, threshold, refitFailures } = await model.regressionInfluence(own.data, { method, ...(components !== undefined && { components: [components] }) });
+    // The count asked for, or the last that has values.
+    const path = paths.findLast(({ rows }) => rows.some((row) => row.defined)) ?? paths.at(-1);
+    const order = own.rows.map((_, k) => k).sort((a, b) => own.rows[a] - own.rows[b]);
+    const rows = order.map((k) => own.rows[k]);
+    const each = order.map((k) => path.rows[k]);
+    const ids = rows.map((i) => whole.ids[i]);
+    const n = ids.length;
+    const of = (field) => Float64Array.from(each, (row) => row[field]);
+    const [cook, leverage, residual, fittedValues] = ["cooksDistance", "leverage", "residual", "fitted"].map(of);
+    const notes = [];
+    const undefinedOnes = each.filter((row) => !row.defined).length;
+    if (undefinedOnes === n) notes.push(`Cook's distance is not defined: ${path.residualDf <= 0 ? "the model has as many terms as there are samples" : path.perfectFit ? "the model fits every sample exactly" : each.every((row) => row.highLeverage) ? "every sample has the leverage 1" : method === "refit" ? "no model without a sample could be compared" : "the component is not stable"}.`);
+    else if (undefinedOnes) notes.push(`${samplesOf(undefinedOnes)} ${undefinedOnes === 1 ? "has" : "have"} no Cook's distance.`);
+    if (refitFailures.length) notes.push(`Without ${someOf(refitFailures.map(({ id }) => id))} no model could be fitted: ${refitFailures[0].message}`);
+    if (n < whole.rows) notes.push(`Only the ${n} samples that the model was fitted on have an influence; the others are left out.`);
+    const above = Array.from(cook, (v) => v > threshold);
+    const beyond = farthest(above, cook);
+    const colour = { kind: "none", groups: [] };
+    const [left, right] = [[rows.map((i) => i + 1), cook], [leverage, residual]].map(([x, y]) => pointsAt({ x, y, ids, colour, beyond }));
+    notes.push(...left.notes);
+    const text = latent ? describeModel(model, path.components, `${model.modelType === "pcr" ? "PC" : "LV"}${path.components < model.components ? ` of ${model.components}` : ""}`) : describePredictor(model);
+    const { title, subtitle } = headings(name, options, { title: "Influence of each sample", subtitle: `${text}  ·  ${describeData(own.data)}` });
+    const names = beyond.map((i) => ids[i]);
+    return {
+      figure: FORM,
+      kind: "regressionInfluence",
+      title,
+      subtitle,
+      panels: [
+        { title: method === "refit" ? "Cook's distance (refit)" : "Cook's distance (conditional)", x: { label: "Sample (row order)", domain: [0, rows.at(-1) + 2], whole: true }, y: { label: "Cook's distance", domain: aboveZero(cook, threshold) }, marks: [{ mark: "rule", axis: "y", at: threshold, colour: "limit", dash: true }, left.points] },
+        { title: "Residual against leverage", x: { label: "Leverage", domain: roomy(rangeOf(leverage)) }, y: { label: withUnit("Measured − fitted", own.data.responseUnit), domain: roomy(rangeOf(residual, [0])) }, marks: [{ mark: "rule", axis: "y", at: 0 }, right.points] },
+      ],
+      legend: [{ label: `4/n = ${numberText(threshold)}, a line to look from, not a limit`, colour: "limit", shape: "dash" }],
+      card: [`Above 4/n ${names.length} of ${n}`],
+      ...withNote(notes),
+      says: `Cook's distance of ${samplesOf(n)}, and the residual of each over its leverage: ${names.length ? `${names.length} ${names.length === 1 ? "is" : "are"} above 4/n: ${someOf(names)}` : "none is above 4/n"}.`,
+      tables: [{ name: "Influence", columns: [{ name: "Sample", values: ids }, { name: "Row", values: rows.map((i) => i + 1), quiet: true }, { name: "Cook's distance", values: cook }, { name: "Leverage", values: leverage }, { name: "Residual", values: residual }, { name: "Fitted", values: fittedValues }, { name: "Above 4/n", values: above }] }],
+      info: { method, component: latent ? path.components : null, components: latent ? paths.map((one) => one.components) : [], threshold, numAbove: names.length, numUndefined: undefinedOnes, residualDf: path.residualDf },
+    };
+  }
+
+  return Object.fromEntries(Object.entries({ spectra, scores, predicted, residuals, blandAltman, qq, residualDistribution, intervals, innerRelation, outlierMap, distances, latentDiagnostics, regressionInfluence }).map(([name, make]) => [name, async (...given) => make(...given.map((value) => stable(value)))]));
 }

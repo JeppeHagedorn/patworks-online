@@ -1786,6 +1786,68 @@ console.log("\nplots.latentDiagnostics(): PATworks' own tests, NumPy on the beer
   }), []);
 }
 
+const { regressionInfluence } = pw.plots;
+console.log("\nplots.regressionInfluence(): PATworks' own tests, NumPy on the beers, and what it refuses\n");
+{
+  const { X, y, exact, tol, leverageTol } = cases.influence;
+  const set = madeUp({ X, y });
+  const figure = await regressionInfluence(await pw.pipeline(pw.mlr()).fit(set), set);
+  sound("the mlr() of the tests", figure);
+  // By the normal equations of the design with an intercept.
+  const design = X.map((row) => [1, ...row]);
+  const k = 4;
+  const S = Array.from({ length: k }, (_, a) => [...Array.from({ length: k }, (__, b) => design.reduce((sum, row) => sum + row[a] * row[b], 0)), ...Array.from({ length: k }, (__, b) => Number(a === b))]);
+  for (let a = 0; a < k; a++) {
+    const pivot = S[a][a];
+    S[a] = S[a].map((v) => v / pivot);
+    for (let b = 0; b < k; b++) if (b !== a) { const by = S[b][a]; S[b] = S[b].map((v, c) => v - by * S[a][c]); }
+  }
+  const inverse = S.map((row) => row.slice(k));
+  const times = (row) => inverse.map((line) => line.reduce((sum, v, b) => sum + v * row[b], 0));
+  const leverage = design.map((row) => times(row).reduce((sum, v, a) => sum + v * row[a], 0));
+  const slope = times(Array.from({ length: k }, (_, a) => design.reduce((sum, row, i) => sum + row[a] * y[i], 0)));
+  const residual = design.map((row, i) => y[i] - row.reduce((sum, v, a) => sum + v * slope[a], 0));
+  const variance = residual.reduce((sum, v) => sum + v * v, 0) / (X.length - k);
+  const cook = residual.map((e, i) => (e ** 2 * leverage[i]) / (k * variance * (1 - leverage[i]) ** 2));
+  const [table] = figure.tables;
+  within("Cook's distance by its equation", apart(column(table, "Cook's distance"), cook), tol);
+  within("the leverage", apart(column(table, "Leverage"), leverage), leverageTol);
+  within("the residual, measured minus fitted", apart(column(table, "Residual"), residual), tol);
+  is("the line at 4/n, on the panel of Cook's distance alone; the zero of the residuals on the other", figure.panels.map(({ marks }) => marks.filter(({ mark }) => mark === "rule").map(({ at }) => at)), [[4 / 24], [0]]);
+  const perfect = madeUp({ X, y: exact });
+  const none = await regressionInfluence(await pw.pipeline(pw.mlr()).fit(perfect), perfect);
+  sound("an exact fit", none);
+  check("an exact fit has no Cook's distance, and the note says why", column(none.tables[0], "Cook's distance").every(Number.isNaN) && /not defined: the model fits every sample exactly/.test(none.note), none.note);
+}
+{
+  const figure = await regressionInfluence(plain, beer);
+  sound("the beers", figure);
+  const [table] = figure.tables;
+  within("Cook's distance and the leverage of the beers are NumPy's, relative", Math.max(relative(column(table, "Cook's distance"), byHand.cook), relative(column(table, "Leverage"), byHand.leverage)), 1e-8);
+  within("... and the residuals", apart(column(table, "Residual"), byHand.residual), 1e-9);
+  const again = await regressionInfluence(plain, cal, { method: "refit" });
+  sound("fitted again without each", again);
+  within("method: \"refit\": how far the predictions move without each, by 40 fits in NumPy, relative", relative(column(again.tables[0], "Cook's distance"), byHand.refitted), 1e-7);
+  is("the panel says which it is", [figure.panels[0].title, again.panels[0].title], ["Cook's distance (conditional)", "Cook's distance (refit)"]);
+  check("samples that the model does not know are left out, and the note says so", figure.info.component === 3 && column(table, "Sample").length === 40 && /Only the 40 samples/.test(figure.note), figure.note);
+  const two = await regressionInfluence(plain, cal, { components: 2 });
+  is("with fewer components: those of regressionInfluence()", [Array.from(column(two.tables[0], "Cook's distance")), two.info.component, two.subtitle.startsWith("PLS  ·  2 LV of 3  ·  ")], [(await plain.regressionInfluence(cal)).paths[1].rows.map((row) => row.cooksDistance), 2, true]);
+  const tiny = cal.take([0, 7, 15]);
+  const full = await regressionInfluence(await pw.pipeline(pw.pls({ components: 2 })).fit(tiny), tiny, { components: 2 });
+  sound("as many terms as samples", full);
+  check("as many terms as samples: the note says why there is no distance", /not defined: /.test(full.note), full.note);
+  is("calls are refused, each with its reason", await unrefused(regressionInfluence, {
+    "a fourth component of three": [[plain, cal, { components: 4 }], /has 3 components.*asked for 4.*\(patworks:plotting:DiagnosticComponent\)/],
+    "components of mlr()": [[await pw.pipeline(pw.mlr()).fit(madeUp({ X: cases.influence.X, y: cases.influence.y })), madeUp({ X: cases.influence.X, y: cases.influence.y }), { components: 1 }], /mlr\(\) has none/],
+    "a method that is none": [[plain, cal, { method: "jackknife" }], /must be "conditional" or "refit"; got "?jackknife/],
+    "new samples": [[plain, beer.role("test")], /^NOT_CALIBRATION/],
+    "a PCA": [[await pw.pca({ numComponents: 2 }).fit(cal), cal], /^UNSUPPORTED_MODEL.*\(patworks:diagnostics:InvalidModel\)/],
+    "robustPls()": [[await pw.pipeline(pw.robustPls({ numComponents: 2 })).fit(cal), cal], /^UNSUPPORTED_MODEL/],
+    "no reference values": [[plain, new pw.Dataset({ ...cal, y: cal.y.map(() => NaN) })], /^MISSING_RESPONSES/],
+    "a model that is not fitted": [[pw.pipeline(pw.pls({ components: 2 })), cal], /^NOT_FITTED/],
+  }), []);
+}
+
 // --------------------------------------------------------- several responses
 
 {
@@ -1825,6 +1887,8 @@ console.log("\nplots.latentDiagnostics(): PATworks' own tests, NumPy on the beer
   await told("Cook's distance of data of several asks which", () => pw.plots.distances(ofBoth, both, { statistic: "cooks" }), /^SEVERAL_RESPONSES.*data\.response\("Fat"\)/);
   await same("T² and Q with a number of components", (d) => pw.plots.latentDiagnostics(ofBoth, d, { components: 1 }));
   await told("... of a model of several asks which", () => pw.plots.latentDiagnostics(model, one), /data\.response\("Fat"\)/);
+  await told("the influence in a model of several asks which", () => pw.plots.regressionInfluence(model, one), /data\.response\("Fat"\)/);
+  await told("... and in data of several", () => pw.plots.regressionInfluence(ofBoth, both), /^SEVERAL_RESPONSES.*data\.response\("Fat"\)/);
   await told("the scores of a model of several", () => pw.plots.scores(model, both), /^UNSUPPORTED_MODEL.*data\.response\("Fat"\)/);
 }
 
@@ -1844,6 +1908,7 @@ await called("plots.innerRelation(): the arguments of a call", (d) => pw.plots.i
 await called("plots.outlierMap(): the arguments of a call", (d) => pw.plots.outlierMap(ofBeer, d, { colorBy: "response", calibration: d }), { data: cal });
 await called("plots.distances(): the arguments of a call", (d) => pw.plots.distances(ofBeer, d, { statistic: "cooks", colorBy: "response" }), { data: cal });
 await called("plots.latentDiagnostics(): the arguments of a call", (d) => pw.plots.latentDiagnostics(ofBeer, d, { components: 2 }), { data: cal });
+await called("plots.regressionInfluence(): the arguments of a call", (d) => pw.plots.regressionInfluence(ofBeer, d), { data: cal });
 {
   // Predictions, reference and options, changed right after the call.
   const given = () => [{ mine: Array.from(cal.y, (v) => v + 0.5), "cross-validation": Array.from(cal.y, (v) => 2 * v) }, new pw.Dataset({ ...cal, y: cal.y.slice() }), { metrics: "compact", title: "Mine" }];
@@ -1895,6 +1960,7 @@ await called("plots.latentDiagnostics(): the arguments of a call", (d) => pw.plo
     "outlierMap(pca, data)": () => pw.plots.outlierMap(pca, beer),
     "distances(model, data)": () => pw.plots.distances(ofBeer, beer, { statistic: "cooks" }),
     "latentDiagnostics(model, data)": () => pw.plots.latentDiagnostics(ofBeer, beer),
+    "regressionInfluence(model, data)": () => pw.plots.regressionInfluence(ofBeer, beer),
   };
   const held = () => JSON.stringify([cal, beer, ofBeer.trainIds, pca.trainIds, pca.scores, cv.predictions]);
   const before = held();

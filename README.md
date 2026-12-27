@@ -6140,6 +6140,7 @@ plot(await pw.plots.innerRelation(model, beer, { components: [1, 2] }));     // 
 plot(await pw.plots.outlierMap(model, beer, { colorBy: "role" }));            // T² against Q with their limits
 plot(await pw.plots.distances(model, beer, { statistic: "q" }));              // a bar for each sample; or "t2", "cooks"
 plot(await pw.plots.latentDiagnostics(model, beer, { components: 2 }));      // with the first two alone
+plot(await pw.plots.regressionInfluence(model, cal, { method: "refit" }));   // Cook's distance; residual over leverage
 ```
 
 PATworks' plots (`patworks.plot`, `patworks.plotting`), one after the other: the
@@ -6281,6 +6282,11 @@ fitted on, with 4/n; NumPy's on beer to 10⁻⁸.
 first so many components, whose limits are percentiles of the samples that the model
 was fitted on (`latentDiagnostics()`). PATworks' buttons are the option
 `components`. Its own test data have no noise and are repeated here, to 2 · 10⁻¹².
+
+`plotting.RegressionInfluencePlot` (`pw.plots.regressionInfluence`): Cook's distance
+of each calibration sample, and measured minus fitted over the leverage. The test
+data of PATworks against the equation of Cook, to 2 · 10⁻¹¹; "refit" against 40
+fits of a PLS in NumPy, to 10⁻⁷.
 
 A figure holds at most 2.5 million values, and those of one run at most 120 MB.
 Only the figures near what is on screen hold a bitmap, as Safari allows a page

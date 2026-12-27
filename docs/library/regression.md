@@ -569,7 +569,7 @@ print(`predictions vary by ${spread(0)} (SD) through SNV and by ${spread(1)} thr
 - Also called: influence plot, outlier, williams plot, leverage, cook, table
 - Needs: response
 - On the page: diagnostics-panel
-- Compare with: Leverage, CooksDistance, StudentizedResiduals, sampleDiagnostics
+- Compare with: Leverage, CooksDistance, StudentizedResiduals, sampleDiagnostics, RegressionInfluencePlot
 - Evidence: diagnostics_patworks.json#regressionInfluence[ordinaryLeastSquaresMatchesActualDeletedCaseRefits]; diagnostics_independent.json#cases[mlr_snv]
 
 ## sampleDiagnostics
