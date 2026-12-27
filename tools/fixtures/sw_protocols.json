@@ -1202,6 +1202,7 @@
   "responses.js",
   "example-studies.js",
   "mat.js",
+  "refits.js",
   "envelope.js",
   "robust.js",
   "explain.js",

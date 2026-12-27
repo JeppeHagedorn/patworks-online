@@ -30,6 +30,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import * as pw from "../web/patworks.js";
+import { atStart, saidBy, without } from "./later_parts.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 await pw.load({ module: readFileSync(root + "web/pkg/patworks_wasm_bg.wasm") });
@@ -557,6 +558,13 @@ console.log("wave-8 merge: GroupCenter, fitted selectors and the algorithm acros
   const sel = await thrown(() => pw.plsdaPathSearch([[pw.foldPLSSelector({ method: "vip", threshold: 1 })]], [1, 2], cls2, { folds: 4 }));
   const smooth = await thrown(() => pw.plsdaPathSearch([[pw.gaussianSmoother({})]], [1, 2], cls2, { folds: 4 }));
   check("plsdaPathSearch selector refusal: class labels, not \"plain preprocessing only\" (smoothers run there)", sel?.code === "UNSUPPORTED_PIPELINE" && /class labels/.test(sel.message) && !/plain preprocessing/.test(sel.message) && smooth === null, sel?.message);
+}
+
+{
+  console.log("\nThe file of the path searches and the bootstraps\n");
+  check("web/refits.js is not among the files that patworks.js starts with", atStart().has("fit-core.js") && !atStart().has("refits.js"), [...atStart()].join(", "));
+  const said = await without("refits.js", (away) => Promise.all([away.plsPathSearch([[]], [1], null), away.plsdaPathSearch([[]], [1], null), away.bootstrapPLS(null, null), away.bootstrapPCA(1, null)].map(saidBy)));
+  check("where it does not load, each of its four functions is LOAD_FAILED", said.length === 4 && said.every((words) => words.startsWith("LOAD_FAILED: The searches of several recipes and the bootstraps did not load; is the device offline?")), said.join(" | "));
 }
 
 console.log(`\n(${((performance.now() - t0) / 1000).toFixed(1)} s)`);

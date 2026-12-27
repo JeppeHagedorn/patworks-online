@@ -105,6 +105,7 @@ const ASSETS = [
   "responses.js",
   "example-studies.js",
   "mat.js",
+  "refits.js",
   // ---- envelope
   "envelope.js",
   // ---- robust

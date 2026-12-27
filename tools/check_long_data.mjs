@@ -231,7 +231,7 @@ const SHORT = {
     "groupSpellingWarnings(dataset, names)": "warnings about names", "groupSpellingWarnings(dataset, plan.names)": "warnings about names",
     window: "a range: two ends", pair: "a range: two ends",
     "GROUP_CENTER_CHOICES.mode": "the values of an option", "GROUP_CENTER_CHOICES.unseenGroup": "the values of an option",
-    components: "numbers of components", "this.appliedRegularization": "a number per class",
+    "this.appliedRegularization": "a number per class",
     links: "the files of a report", w: "a weight per member of an ensemble", cvErrors: "an error per member of an ensemble",
   },
   "studies.js": {
@@ -241,6 +241,7 @@ const SHORT = {
     "step.steps": "the steps of a chain", "em.warnings": "a warning per step and fold",
     "(predictions.warnings ?? []).map((text) => `Outer fold ${k + 1} of ${plan.numFolds}: ${text}`)": "the warnings of one prediction",
   },
+  "refits.js": { components: "numbers of components", 'emWarnings(bestEstimator, "the refit on all rows")': "a warning per step", given: "the arguments of a call" },
   // The part files of the later families (docs/ADDING_A_FAMILY.md), each under its name.
   // ---- envelope
   // ---- robust

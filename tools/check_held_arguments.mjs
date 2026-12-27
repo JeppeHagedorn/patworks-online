@@ -337,6 +337,11 @@ console.log("\nThe first call, which loads the file of the function\n");
   await first("limitOfDetection()", async (fresh) => [await fitted(fresh), scans(fresh), { cvPredictions: Float64Array.from(source.y, (v) => v + 0.1) }], (fresh) => fresh.limitOfDetection);
   await first("kernelTwoSampleTest()", (fresh) => [scans(fresh).take(every(2, 0)), scans(fresh).take(every(2, 1)), { numPermutations: 20 }], (fresh) => fresh.kernelTwoSampleTest);
   await first("variogram()", () => [wave.slice(), { maxLag: 8, mass: source.y.map(() => 1) }], (fresh) => fresh.variogram);
+  // refits.js
+  await first("plsPathSearch()", (fresh) => [[[], [fresh.snv()]], [1, 2], scans(fresh), { foldIds: folds(), modelOptions: { scale: true } }], (fresh) => fresh.plsPathSearch);
+  await first("plsdaPathSearch()", (fresh) => [[[], [fresh.snv()]], [1, 2], scans(fresh), { foldIds: folds() }], (fresh) => fresh.plsdaPathSearch);
+  await first("bootstrapPLS()", (fresh) => [fresh.pipeline(fresh.snv(), fresh.pls({ components: 2 })), scans(fresh), { numBootstraps: 50, seed: 3 }], (fresh) => (...args) => fresh.bootstrapPLS(...args).then(({ seconds: _, ...result }) => result));
+  await first("bootstrapPCA()", (fresh) => [{ components: 2, steps: [fresh.snv()] }, scans(fresh), { numBootstraps: 50, seed: 3 }], (fresh) => (...args) => fresh.bootstrapPCA(...args).then(({ seconds: _, ...result }) => result));
   // explain.js
   await first("predictionGateway()", async (fresh) => [await fitted(fresh), { response: 0 }], (fresh) => (...args) => fresh.predictionGateway(...args).then(({ provenance }) => provenance));
   await first("permutationImportance()", async (fresh) => [await fitted(fresh), scans(fresh), { variableGroups: [[0, 1], [4]], numRepeats: 2 }], (fresh) => fresh.permutationImportance);
