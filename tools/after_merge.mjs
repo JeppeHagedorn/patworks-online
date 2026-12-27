@@ -47,7 +47,7 @@ export function settled(text) {
     const middle = block.findIndex((line) => line === "=======");
     const base = block.findIndex((line) => line.startsWith("||||||| "));
     const ours = block.slice(0, base < 0 ? middle : base);
-    const ofTools = inTable || block.every((line, k) => k === middle || k === base || COUNTS.test(line) || SIZE_LINE.test(line));
+    const ofTools = inTable || block.every((line, k) => k === middle || k === base || line === "" || COUNTS.test(line) || SIZE_LINE.test(line));
     out.push(...(ofTools ? ours : lines.slice(i, end + 1)));
     i = end;
   }

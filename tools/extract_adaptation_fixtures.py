@@ -499,9 +499,9 @@ def lss_cases(root):
     ]
     skipped = [
         {"case": "LoadingSpaceStandardizationTest/externalBlockGivesTheSameModel, invalidDesigns ExternalWidth",
-         "reason": "the port's fit takes the designed set itself (PATworks' X or Metadata.XExternal: the same model), so there is no second block to compare widths with; TemperatureField is not an option (temperatures are passed explicitly)"},
+         "reason": "the port's fit takes the designed set itself (PATworks' X or Metadata.XExternal: the same model), so there is no second block to compare widths with, and temperatures are passed explicitly; the pipeline step has both: columns_patworks.json"},
         {"case": "LoadingSpaceStandardizationTest/pipelineStepIsFittedInsideEveryFold, spectralDataDesignIsCrossValidatedBySample (CV part)",
-         "reason": "LSS is not a pipeline step in the port: it is fitted and applied by itself"},
+         "reason": "about the pipeline step: columns_patworks.json"},
         {"case": "LoadingSpaceStandardizationTest/fitReturnsANewObject, invalidTransformInputs NotFitted, constructor TemperatureField",
          "reason": "API shape: templates and fitted objects are separate classes, and fit never changes a template"},
     ]

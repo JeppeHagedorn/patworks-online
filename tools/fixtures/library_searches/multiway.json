@@ -1,0 +1,13 @@
+{
+ "excitation emission": ["PARAFAC"],
+ "core consistency": ["PARAFAC"],
+ "eem fluorescence": ["PARAFAC"],
+ "three-way": ["PARAFAC", "Tucker", "MultiwayPCA"],
+ "tucker3": ["Tucker"],
+ "n-pls": ["NPLS"],
+ "multiway pls": ["NPLS"],
+ "three-way calibration": ["NPLS"],
+ "weighted pca": ["MLPCA"],
+ "known noise": ["MLPCA"],
+ "measurement errors": ["MLPCA"]
+}

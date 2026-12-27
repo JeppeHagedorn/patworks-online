@@ -5,7 +5,7 @@
 - Title: Cross-validation
 - Stage: compare
 - Purpose: Predicts every calibration sample by a model that has not seen it.
-- Use it when: You compare models or choose the number of components. Every sample is predicted by a model fitted without it, and all that learns, such as MSC, scaling or a selector of wavelengths, learns again in every fold. Divide the samples as the model will be used: whole batches out, if new batches will come. Otherwise venetian blinds spread every fold over the whole set, contiguous blocks keep neighbours in time together, and one at a time suits very few samples.
+- Use it when: You compare models or choose the number of components. Every sample is predicted by a model fitted without it, and all that learns, such as MSC, scaling or a selector of wavelengths, learns again in every fold. Divide the samples as the model will be used: whole batches out, if new batches will come. Otherwise venetian blinds spread every fold over the whole set, contiguous blocks keep neighbours in time together, and one at a time suits very few samples. Of several responses, rmsecvPerResponse judges each.
 - Not when: Scans of one sample or batch lie in different folds: the model has then seen what it predicts, and the error is far too low. Keep batches whole. You chose the lowest of many errors: it is too good, because the same samples chose it. Nested validation, or test samples that chose nothing, give an honest one. Wavelengths chosen beforehand with all samples spoil it in the same way. A new instrument or season needs samples of its own.
 - Also called: cv, rmsecv, rmsep, validation, venetian blinds, leave one out, folds, k-fold, leave batch out, leave group out, number of components, how many components, latent variables
 - Needs: response
@@ -31,7 +31,7 @@
 - Title: Compare preprocessings over components
 - Stage: compare
 - Purpose: Scores several recipes at every component count on the same folds.
-- Use it when: You hesitate between a few preprocessings. Take a few with a physical reason, and one without any: SNV or MSC for scatter, a derivative for a baseline or bands that overlap. All meet the same folds. Look at the whole curve: where two are nearly as good, take the simpler, and the fewest components at which the curve is flat. The van der Voet rule on the page takes few components; in a script scoreTolerance does, in the units of the reference values.
+- Use it when: You hesitate between a few preprocessings. Take a few with a physical reason, and one without any: SNV or MSC for scatter, a derivative for a baseline or bands that overlap. All meet the same folds. Look at the whole curve: where two are nearly as good, take the simpler, and the fewest components at which the curve is flat. Several responses count by their mean. The van der Voet rule on the page takes few components; in a script scoreTolerance does, in the units of the reference values.
 - Not when: You need the error of new samples. The lowest of many RMSECV is too good, since the same samples chose it; nested validation judges the whole search. The best stands at the largest number of components: let the search go further first. Other settings, such as a window, vary too: grid search. A recipe holds wavelengths chosen with all samples: choose them again in every fold.
 - Also called: which preprocessing, best, grid search, optimise, optimize, how many components, number of components, number of factors, latent variables, lv
 - Needs: response
@@ -46,7 +46,7 @@
 - Purpose: Chooses samples that cover the spectra evenly.
 - Use it when: You divide one set into calibration and test, or choose from many spectra the samples that go to the laboratory. Kennard-Stone takes the two spectra farthest apart, then always the one farthest from all chosen, so the calibration reaches the edges. DUPLEX chooses for calibration and test in turn, so both reach them. Neither needs reference values. Preprocess first: what varies most decides who is far. Keep the scans of a sample or batch together.
 - Not when: You want to know the error of new samples from a Kennard-Stone division. The calibration took the extremes, so the test samples lie inside and are easy: with 26 of the 40 beer samples and 3 components after SNV, RMSEP is 0.38, at random 1.2 on average. DUPLEX is fairer; samples measured later, or a whole new batch, are best. Odd spectra are far from all others and are chosen first, so look for outliers before.
-- Also called: sample selection, calibration test split, design, representative, train test split, training set, validation set, test set, hold-out, representative samples, ks
+- Also called: sample selection, calibration test split, design, representative, train test split, training set, validation set, test set, hold-out, representative samples, sample size, ks
 - Needs: nothing
 - On the page: split-card
 - Compare with: makeSplits, selectAssayBatch, nextReferenceSample
@@ -57,9 +57,9 @@
 - Title: Grid search
 - Stage: compare
 - Purpose: Scores every combination of settings by cross-validation.
-- Use it when: Several settings depend on each other, such as the window of a derivative, its order and the number of components, and you can name a few values of each. Every combination is judged on the same folds, and the best is fitted on all samples. Begin with wide steps, then look closer around the best. If the best value stands at the end of its list, make the list longer. The page compares ten fixed recipes; your own values need a script.
+- Use it when: Several settings depend on each other, such as the window of a derivative, its order and the number of components, and you can name a few values of each. Every combination is judged on the same folds, and the best is fitted on all samples. Begin with wide steps, then look closer around the best. If the best value stands at the end of its list, make the list longer. The page compares ten fixed recipes; your own values need a script. Several responses count by their mean.
 - Not when: You need the error of new samples: the lowest of many is too good, and the more combinations, the more so. Nested validation judges the search as a whole. Only the number of components varies: comparing over components does all of them in one fit. There are more than 1000 combinations: it refuses; draw random settings instead. The model is a classifier: take the search for PLS-DA.
-- Also called: optimise, optimize, tune, hyperparameter, settings, best window
+- Also called: optimise, optimize, tune, hyperparameter, settings, best window, missing reference values
 - Needs: response
 - On the page: check-grid
 - Compare with: plsPathSearch, randomSearch, parameterGrid, nestedValidate

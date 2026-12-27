@@ -140,8 +140,7 @@ gapped!(
     core::Pls
 );
 gapped!(
-    /// `patworks.regression.PLS` of several responses with its missing values
-    /// (a raw binding, as `Pls2Model`: datasets carry one response).
+    /// `patworks.regression.PLS` of several responses with its missing values.
     GappedPls2,
     core::Pls2
 );
@@ -224,6 +223,11 @@ impl GappedPls2 {
             .map_err(js_error)
     }
 
+    /// A model fitted without these options, as `GappedPls.of`.
+    pub fn of(model: &Pls2Model) -> GappedPls2 {
+        GappedPls2(Gapped::of(model.0.clone()))
+    }
+
     /// The plain model.
     pub fn plain(&self) -> Pls2Model {
         Pls2Model(self.0.model.clone())
@@ -232,6 +236,14 @@ impl GappedPls2 {
     /// Rows x responses predictions with all components.
     pub fn predict(&self, x: &[f64], rows: f64, missing: &str) -> Result<ModelsOutput, JsError> {
         self.0.predict(&self.input(x, rows)?, missing_of(missing)?).map(matrix).map_err(js_error)
+    }
+
+    /// A blocks of rows x responses predictions, block `a` with `a + 1`
+    /// components, as `GappedPls.predictAll`.
+    #[wasm_bindgen(js_name = predictAll)]
+    pub fn predict_all(&self, x: &[f64], rows: f64, missing: &str) -> Result<ModelsOutput, JsError> {
+        let e = self.0.predict_all_components(&self.input(x, rows)?, missing_of(missing)?).map_err(js_error)?;
+        Ok(out(e.value.iter().flat_map(|m| &m.data).copied().collect(), Vec::new(), rows_json(&e.ill_conditioned)))
     }
 }
 

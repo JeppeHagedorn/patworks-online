@@ -1,0 +1,254 @@
+#!/usr/bin/env python3
+"""Copy what PATworks' tests state of its plots into one fixture.
+
+    python3 -I tools/extract_plots_fixtures.py /path/to/patworks
+
+Two sources:
+
+  tests     PlotApiTest, PlotApiReviewFixesTest, AuditPlotFixesTest and
+            PlottingTest: labels, legends, the numbers of a plot's Data and
+            Info, errors; ScoreEllipseTest is with the diagnostics
+            (extract_diagnostics_fixtures.py). Every case quotes MATLAB lines that must occur
+            verbatim (their line numbers are recorded), so an upstream change
+            stops this script instead of leaving a stale fixture. Their
+            spectra are a formula plus MATLAB's randn, which is not
+            available: here the noise is NumPy's, and what a test compares
+            with numbers of its own data (a mean) is computed from these data
+            by NumPy.
+  drawn     tests/fixtures/plotting_reference.json and
+            plotting_diagnostics_reference.json: the lines, the points, the
+            ellipses and the legends that Matplotlib drew for the source PATworks was ported from,
+            which PlottingReferenceTest holds PATworks to. Copied for the
+            classes named in CLASSES.
+
+Writes crates/patworks-core/tests/fixtures/plots_patworks.json, read by
+tools/check_plots.mjs. PATworks is under the MIT licence.
+"""
+import json
+import pathlib
+import subprocess
+import sys
+
+import numpy as np
+from scipy.special import betaincinv
+
+CLASSES = ["SpectraPlot", "ScoresPlot", "PredictedVsActualPlot"]
+
+
+class Source:
+    """A MATLAB test file whose lines a case must quote verbatim."""
+
+    def __init__(self, root, name):
+        self.name = f"tests/{name}"
+        self.lines = (root / "tests" / name).read_text().splitlines()
+
+    def pin(self, test, *snippets):
+        start = next((k for k, line in enumerate(self.lines) if test in line and "function" in line), None)
+        if start is None:
+            sys.exit(f"{self.name}: test {test} not found")
+        found = []
+        for snippet in snippets:
+            hits = [k for k in range(start, len(self.lines)) if snippet in self.lines[k]]
+            if not hits:
+                sys.exit(f"{self.name}:{test}: line not found: {snippet}")
+            found.append(hits[0] + 1)
+        return {"file": self.name, "test": test, "lines": found, "matlab": list(snippets)}
+
+
+def spectra_cases(root):
+    """Data, and what the tests of patworks.plot.spectra state about them."""
+    api, fixes, audit, old = (Source(root, f"{name}.m") for name in ("PlotApiTest", "PlotApiReviewFixesTest", "AuditPlotFixesTest", "PlottingTest"))
+    made = api.pin("function setup", "n = 30; axis = 1000:10:1490;", "concentration = linspace(1, 10, n).' + 0.2*randn(stream, n, 1);",
+                   "peak = exp(-((axis - 1250)/40).^2);", "X = concentration * peak + 0.5 + 0.05*randn(stream, n, numel(axis));",
+                   'role = repmat("calibration", n, 1); role(21:end) = "test";', 'samples = table("S" + string(1:n).\', role, mod((1:n).\', 3) + 1, ...',
+                   'AxisUnits="nm", Y=concentration, ResponseNames="API", ResponseUnits="mg", ...', 'Samples=samples, Name="synthetic");')
+    noise = np.random.default_rng(3)
+    n = 30
+    axis = np.arange(1000.0, 1491.0, 10.0)
+    y = np.linspace(1, 10, n) + 0.2 * noise.standard_normal(n)
+    X = np.round(np.outer(y, np.exp(-(((axis - 1250) / 40) ** 2))) + 0.5 + 0.05 * noise.standard_normal((n, len(axis))), 6)
+    data = {
+        "source": made, "name": "synthetic", "axis": axis.tolist(), "axisName": "Wavelength", "axisUnit": "nm", "responseName": "API", "responseUnit": "mg",
+        "y": y.tolist(), "ids": [f"S{k}" for k in range(1, n + 1)], "roles": ["calibration"] * 20 + ["test"] * 10, "Batch": [k % 3 + 1 for k in range(1, n + 1)], "X": X.tolist(),
+    }
+    first = "spectraReturnTheStandardPlot"
+    colours = "spectraColourByResponseRoleAndColumn"
+    constant = [2.5] * n
+    constant[3] = constant[21] = None
+    cases = [
+        {"name": "every spectrum over the axis", "options": {},
+         "source": api.pin(first, "testCase.verifyEqual(height(h.Data), d.NumSamples);", "testCase.verifyEqual(h.Data.SampleID, d.SampleID);",
+                           'testCase.verifyEqual(string(h.Axes.XLabel.String), "Wavelength (nm)");', "testCase.verifyEqual(numel(h.Graphics.Lines), d.NumSamples);",
+                           'testCase.verifyEqual(string(h.Axes.Title.String), "Spectra");', 'testCase.verifyTrue(contains(string(h.Axes.Subtitle.String), "synthetic"));',
+                           "testCase.verifyEqual(h.Info.AxisRange, [1000 1490]);"),
+         "expect": {"samples": data["ids"], "xLabel": "Wavelength (nm)", "lines": 30, "title": "Spectra", "subtitleHas": "synthetic", "axisRange": [1000, 1490]}},
+        {"name": "coloured by the response", "options": {"colorBy": "API"},
+         "source": api.pin(colours, 'testCase.verifyEqual(byResponse.Info.ColorKind, "continuous");', 'testCase.verifyEqual(string(byResponse.Graphics.Colorbar.Label.String), "API (mg)");'),
+         "expect": {"colorKind": "continuous", "scaleLabel": "API (mg)"}},
+        {"name": "coloured by role", "options": {"colorBy": "role"},
+         "source": api.pin(colours, 'testCase.verifyEqual(byRole.Info.ColorKind, "categorical");', 'testCase.verifyEqual(string(byRole.Graphics.Legend.String), ["calibration" "test"]);',
+                           "blue = patworks.plotting.internal.colorRgb(patworks.plotting.Style.DatasetColors.train);", "testCase.verifyEqual(byRole.Graphics.Lines(1).Color(1:3), blue, AbsTol=1e-12);"),
+         "expect": {"colorKind": "categorical", "legend": ["calibration", "test"], "firstLineIs": "calibration"}},
+        {"name": "coloured by a column of whole numbers", "options": {"colorBy": "Batch"},
+         "source": api.pin(colours, 'byBatch = patworks.plot.spectra(d, ColorBy="Batch", Visible="off");', "testCase.verifyEqual(numel(byBatch.Graphics.Legend.String), 3);"),
+         "expect": {"legendCount": 3}},
+        {"name": "a name that is nowhere", "options": {"colorBy": "Nope"},
+         "source": api.pin(colours, 'testCase.verifyError(@() patworks.plot.spectra(d, ColorBy="Nope", Visible="off"), ...', "'patworks:plot:ColorBy');"),
+         "error": "patworks:plot:ColorBy"},
+        {"name": "the mean of each group, and a shaded range", "options": {"colorBy": "role", "summary": "mean", "exclude": [1400, 1490]},
+         "source": api.pin("spectraMeanSummaryAndExcludedRegions", 'testCase.verifyEqual(h.Data.Group, ["calibration"; "test"]);', "testCase.verifyEqual(h.Data.N, [20; 10]);",
+                           'testCase.verifyEqual(h.Data.Mean(1, :), mean(d.role("calibration").X, 1), AbsTol=1e-12);', "testCase.verifyEqual(numel(h.Graphics.Excluded), 1);",
+                           'testCase.verifyTrue(contains(string(h.Axes.Subtitle.String), "mean"));'),
+         "expect": {"groups": ["calibration", "test"], "n": [20, 10], "firstMean": X[:20].mean(axis=0).tolist(), "meanTol": 1e-12, "regions": 1, "subtitleHas": "mean"}},
+        {"name": "samples without an entry are a grey group of their own", "options": {"colorBy": "Batch"}, "change": {"Batch": {"rows": [5, 7], "text": True}},
+         "source": fixes.pin("missingCategoricalColorByIsDrawnGrey", 'samples.Batch(5) = "";', "samples.Batch(7) = missing;", "testCase.verifyEqual(find(h.Data.ColorMissing), [5; 7]);",
+                             'testCase.verifyEqual(h.Data.Color([5 7]), ["(missing)"; "(missing)"]);', 'lines = patworks.plot.spectra(d, ColorBy="Batch", Visible="off");',
+                             'testCase.verifyTrue(any(string(lines.Graphics.Legend.String) == "(missing)"));'),
+         "expect": {"missing": [5, 7], "missingGroup": "(missing)", "legendHas": "(missing)"}},
+        {"name": "samples without a value are grey, not the lowest on the scale", "options": {"colorBy": "API"}, "change": {"y": {"rows": [3, 8]}},
+         "source": fixes.pin("missingContinuousColorByIsGreyNotTheMinimum", "Y = d.Y; Y([3 8], 1) = NaN;", "testCase.verifyEqual(h.Graphics.Lines(3).Color(1:3), grey, AbsTol=1e-12);",
+                             "testCase.verifyGreaterThan(norm(h.Graphics.Lines(3).Color(1:3) - viridis(1, :)), 0.1);", "testCase.verifyEqual(find(h.Data.ColorMissing), [3; 8]);"),
+         "expect": {"missing": [3, 8], "grey": [3, 8]}},
+        {"name": "... also where all the others are equal, which are then the lowest", "options": {"colorBy": constant},
+         "source": audit.pin("missingValuesOfAConstantColorByAreGrey", "colorBy = repmat(2.5, d.NumSamples, 1);", "colorBy([4 22]) = NaN;", "testCase.verifyEqual(rgb(1:3), grey, AbsTol=1e-12);",
+                             "testCase.verifyEqual(rgb(1:3), viridisMap(1, :), AbsTol=1e-12);", "testCase.verifyEqual(find(h.Data.ColorMissing), [4; 22]);"),
+         "expect": {"missing": [4, 22], "grey": [4, 22], "lowest": [1]}},
+        {"name": "the signal has no name where the data give none", "options": {},
+         "source": fixes.pin("minorConsistencyFixes", 'testCase.verifyEqual(string(plain.Axes.YLabel.String), "Signal");'),
+         "expect": {"yLabel": "Signal"}},
+        {"name": "... and theirs where they do", "options": {}, "signal": "absorbance",
+         "source": fixes.pin("minorConsistencyFixes", "Info=struct('Signal', \"absorbance\"));", 'testCase.verifyEqual(string(labelled.Axes.YLabel.String), "Absorbance");'),
+         "expect": {"yLabel": "Absorbance"}},
+    ]
+    refused = {"axis": [1, 2, 3], "X": [[1] * 4] * 2, "error": "patworks:plotting:InvalidDimensions",
+               "source": old.pin("rejectsInvalidComponentsAndDimensions", "testCase.verifyError(@() patworks.plotting.SpectraPlot( ...", "1:3,ones(2,4)),'patworks:plotting:InvalidDimensions');")}
+    return {"data": data, "cases": cases, "refused": refused}
+
+
+def new_limit(n, k, confidence=0.95):
+    """The T2 limit of a new sample as the tests write it: with betaincinv, not with an F distribution."""
+    x = betaincinv(k / 2, (n - k) / 2, confidence)
+    return k * (n**2 - 1) / (n * (n - k)) * ((n - k) / k) * x / (1 - x)
+
+
+def scores_cases(root):
+    """What the tests state of patworks.plot.scores, ScoresPlot and addConfidenceEllipse. The data are those of spectra_cases."""
+    api, fixes, audit, old = (Source(root, f"{name}.m") for name in ("PlotApiTest", "PlotApiReviewFixesTest", "AuditPlotFixesTest", "PlottingTest"))
+    model = api.pin("function setup", "pipe = patworks.Pipeline({patworks.preprocessing.MeanCenter(), ...", "patworks.regression.PLS(NumComponents=2)});", 'testCase.Model = pipe.fit(testCase.Data.role("calibration"));')
+    first, whitened = "scoresUseTheModelAndMarkTheLimit", "scoresOfAWhitenedPCAAreOnTheScaleOfTheLimit"
+    limit = new_limit(20, 2)
+    # The spectra of the whitened test are a formula, so all of it can be computed.
+    t = np.arange(1.0, 21.0)
+    X = np.column_stack([10 * np.sin(0.7 * t), 8 * np.cos(1.3 * t), 3 * np.sin(2.1 * t + 1), t / 4])
+    X[6] += [40, 30, 0, 0]
+    centred = X - X.mean(axis=0)
+    T = centred @ np.linalg.svd(centred, full_matrices=False)[2][:2].T
+    closed = (20**2 - 1) / 20 * ((1 - 0.95) ** (-2 / 18) - 1)
+    outside = np.einsum("ij,ij->i", T @ np.linalg.inv(np.cov(T.T)), T) > closed
+    if np.flatnonzero(outside).tolist() != [6]:
+        sys.exit("the seventh sample alone should be outside, as the test asserts")
+    return {
+        "model": model,
+        "limit": {
+            "source": api.pin(first, "testCase.verifyEqual(height(h.Data), d.NumSamples);", "testCase.verifyEqual(h.Data.LV1, T(:, 1), AbsTol=1e-12);", 'testCase.verifyTrue(startsWith(string(h.Axes.XLabel.String), "LV1 ("));',
+                              'testCase.verifyTrue(contains(string(h.Axes.XLabel.String), "% Y"));', "x = betaincinv(0.95, 1, (n - 2)/2);", "limit = 2*(n^2 - 1)/(n*(n - 2)) * ((n - 2)/2) * x/(1 - x);",
+                              "testCase.verifyEqual(h.Info.T2Limit, limit, RelTol=1e-10);", "testCase.verifyEqual(h.Info.EllipseRadii(1), expected, RelTol=1e-10);", "testCase.verifyEqual(h.Info.NumOutside, nnz(h.Data.OutsideLimit));",
+                              'testCase.verifyTrue(contains(string(h.Axes.Subtitle.String), "PLS  ·  2 LV  ·  MC"));'),
+            "t2Limit": limit, "relTol": 1e-10, "scoreTol": 1e-12, "subtitleHas": "PLS  ·  2 LV  ·  MC", "xLabelStarts": "LV1 (", "xLabelHas": "% Y"},
+        "calibration": {"source": api.pin("scoresWithoutDataShowCalibration", 'h = patworks.plot.scores(testCase.Model, Visible="off", Ellipse=false);', "testCase.verifyEqual(height(h.Data), 20);", "testCase.verifyEmpty(h.Graphics.Ellipse);"), "rows": 20},
+        "pca": {"source": api.pin("pcaScoresReportExplainedVariance", "model = patworks.decomposition.PCA(NumComponents=3).fit(testCase.Data);", "Components=[1 3]", 'testCase.verifyEqual(string(h.Axes.YLabel.String), sprintf("PC3 (%.1f %%)", ratio(3)));'), "components": [1, 3]},
+        "covariance": {"source": fixes.pin("scoresEllipseUsesTheScoreCovarianceAndFLimit", "S = cov(T);", "projected = transform(testCase.PLS2, testCase.Data) - mean(T, 1);", "outside = sum((projected / S) .* projected, 2) > limit;",
+                                           "testCase.verifyEqual(h.Data.OutsideLimit, outside);", "testCase.verifyEqual(h.Info.Covariance, S, AbsTol=1e-12);"), "tol": 1e-12},
+        "missing": {"source": fixes.pin("missingContinuousColorByIsGreyNotTheMinimum", "Y = d.Y; Y([3 8], 1) = NaN;", 'map = patworks.plot.scores(testCase.PLS2, d, ColorBy=values, Visible="off");', "testCase.verifyEqual(sum(drawn), d.NumSamples);"), "rows": [3, 8]},
+        "single": {"source": fixes.pin("oneComponentModelsPlot", "one = fit(patworks.regression.PLS(NumComponents=1), cal);", "testCase.verifyEqual(h.Data.SampleIndex, (1:cal.NumSamples).');", "testCase.verifyEqual(h.Data.LV1, transform(one, cal), AbsTol=1e-12);",
+                                       "x = betaincinv(0.95, 0.5, (n - 1)/2);", "limit = (n^2 - 1)/(n*(n - 1)) * (n - 1) * x/(1 - x);", "testCase.verifyEqual(h.Info.T2Limit, limit, RelTol=1e-10);"),
+                   "t2Limit": new_limit(20, 1), "relTol": 1e-10},
+        "whitened": {"source": audit.pin(whitened, "X = [10*sin(0.7*t), 8*cos(1.3*t), 3*sin(2.1*t + 1), t/4];", "X(7, :) = X(7, :) + [40 30 0 0];", "PCA(NumComponents=2, Whiten=true)", "t2Limit = (n^2 - 1)/n * ((1 - 0.95)^(-2/(n - 2)) - 1);",
+                                         "testCase.assertEqual(find(expectedOutside), 7);", "testCase.verifyEqual(abs(h.Data.PC1), abs(T(:, 1)), AbsTol=1e-9);", "testCase.verifyEqual(h.Info.T2Limit, t2Limit, RelTol=1e-8);", "testCase.verifyEqual(h.Info.NumOutside, 1);"),
+                     "X": X.tolist(), "absScores": np.abs(T).tolist(), "tol": 1e-9, "t2Limit": closed, "relTol": 1e-8, "outside": [7]},
+        "ellipse": {"source": old.pin("ellipseMatchesKnownSampleCovariance", "ax,[-1 0 1 0],[0 -1 0 1],NStd=2,Alpha=0.4);", "testCase.verifyEqual(geometry.Center,[0 0]);", "testCase.verifyEqual(geometry.Covariance,eye(2)*2/3,AbsTol=1e-15);",
+                                      "testCase.verifyEqual(geometry.Width,4*sqrt(2/3),AbsTol=1e-14);", "testCase.verifyEqual(geometry.Height,geometry.Width,AbsTol=1e-14);", "ax,[1 2],[3 4]),'patworks:plotting:InvalidEllipse');"),
+                    "x": [-1, 0, 1, 0], "y": [0, -1, 0, 1], "numStd": 2, "center": [0, 0], "covariance": [[2 / 3, 0], [0, 2 / 3]], "width": 4 * np.sqrt(2 / 3), "tol": 1e-14, "tooFew": {"x": [1, 2], "y": [3, 4], "error": "patworks:plotting:InvalidEllipse"}},
+        "components": {"source": old.pin("rejectsInvalidComponentsAndDimensions", "'patworks:plotting:InvalidComponents');"), "error": "patworks:plotting:InvalidComponents"},
+        "variance": {"source": old.pin("scoresAndParityPlotsAnnotateVarianceAndModelSpecs", "ExplainedVariance=[0.584 0.193], ...", "ExplainedYVariance=[0.712 0.165]);", 'testCase.verifyEqual(string(sAx.XLabel.String),"LV1 (58.4% X, 71.2% Y)");',
+                                       'testCase.verifyEqual(string(sAx.YLabel.String),"LV2 (19.3% X, 16.5% Y)");'), "x": [0.584, 0.193], "y": [0.712, 0.165], "labels": ["LV1 (58.4% X, 71.2% Y)", "LV2 (19.3% X, 16.5% Y)"]},
+    }
+
+
+def predicted_cases(root):
+    """What the tests state of patworks.plot.predicted and of the numbers on its card. The data are those of spectra_cases."""
+    api, fixes, audit, old = (Source(root, f"{name}.m") for name in ("PlotApiTest", "PlotApiReviewFixesTest", "AuditPlotFixesTest", "PlottingDiagnosticsTest"))
+    three, never = "formatValueUsesThreeSignificantFigures", "formatValueNeverReturnsAMissingString"
+    undefined = "predictedSaysNotAvailableForUndefinedStatistics"
+    return {
+        "roles": {"source": api.pin("predictedReportsRoleNamedMetrics", "h = patworks.plot.predicted(testCase.Model, cal, test, Visible=\"off\");", 'testCase.verifyEqual(h.Info.Metrics.Metric, ["RMSEC"; "RMSEP"]);',
+                                    "sqrt(mean((yhat - test.Y).^2)), RelTol=1e-12);", "mean(yhat - test.Y), AbsTol=1e-12);", "std(residual), RelTol=1e-12);", "line(1), RelTol=1e-10);", "sqrt(sum((yhat - fitted).^2) / (numel(yhat) - 2)), RelTol=1e-10);",
+                                    "testCase.verifyEqual(numel(splitlines(string(h.Graphics.Metrics.String))), 4);", "testCase.verifyEqual(height(h.Data), d.NumSamples);", "testCase.verifyEqual(h.Axes.XLim, h.Axes.YLim);",
+                                    'testCase.verifyEqual(string(h.Axes.XLabel.String), "Reference API (mg)");', 'any(contains(card, "RMSEP")) && any(contains(card, "mg")));', 'any(contains(card, "SEP")) && any(contains(card, "Slope")) && any(contains(card, "Syx")));'),
+                  "metric": ["RMSEC", "RMSEP"], "relTol": 1e-12, "slopeTol": 1e-10, "cardLines": 4, "rows": 30, "xLabel": "Reference API (mg)", "cardHas": ["RMSEP", "mg", "SEP", "Slope", "Syx"]},
+        "card": {"source": api.pin("metricsCardIsTransparentAndOptional", "testCase.verifyEqual(numel(splitlines(string(compact.Graphics.Metrics.String))), 1);", "testCase.verifyEmpty(none.Graphics.Metrics);", "testCase.verifyEqual(height(none.Info.Metrics), 1);"), "lines": {"compact": 1, "none": 0}, "sets": 1},
+        "given": {"source": api.pin("predictedAcceptsPrecomputedPredictions", "outOfFold = cal.Y + 0.1 * (-1).^(1:cal.NumSamples).';", 'Names=["calibration" "cross-validation"]', 'testCase.verifyEqual(h.Info.Metrics.Metric, ["RMSEC"; "RMSECV"]);', "testCase.verifyEqual(h.Info.Metrics.RMSE(2), 0.1, RelTol=1e-12);",
+                                    'only = patworks.plot.predicted(outOfFold, cal, Names="cv", Visible="off");', 'testCase.verifyEqual(only.Info.Metrics.Metric, "RMSECV");', 'testCase.verifyFalse(startsWith(string(only.Axes.Subtitle.String), "  ·"));',
+                                    "'patworks:plot:NoModel');", "patworks.plot.predicted(outOfFold(1:3), cal, Visible=\"off\"), ...", "'patworks:plot:Prediction');"),
+                  "shift": 0.1, "rmse": 0.1, "relTol": 1e-12, "metric": ["RMSEC", "RMSECV"], "errors": {"two": "patworks:plot:NoModel", "short": "patworks:plot:Prediction"}},
+        "unassayed": {"source": api.pin("predictedSkipsMissingReferences", "Y = d.Y; Y(1:3) = NaN;", "testCase.verifyEqual(height(h.Data), 7);", "testCase.verifyEqual(h.Info.Metrics.N, 7);"), "missing": 3, "rows": 7},
+        "none": {"source": fixes.pin("minorConsistencyFixes", 'patworks.plot.predicted(NaN(10, 1), test, Visible="off"), ...', "'patworks:plot:NoReference');"), "error": "patworks:plot:NoReference"},
+        "response": {"source": fixes.pin("fewerResponseColumnsThanResponseErrors", "'patworks:plot:ResponseMismatch');", "testCase.verifyEqual(h.Data.Reference, test.Y(:, 1));"), "error": "patworks:plot:ResponseMismatch"},
+        "numbered": {"source": audit.pin("duplicateSetNamesAreNumbered", "reference1 = [1; 2; 3; 4; 5];", "reference2 = [2; 4; 6; 8];", "predicted1 = reference1 + [0.5; -0.5; 0.5; -0.5; 0.5];", "predicted2 = reference2 + [1; -1; 1; -1];",
+                                         'testCase.verifyEqual(h.Info.Metrics.Set, ["test (1)"; "test (2)"]);', 'testCase.verifyEqual(h.Info.Metrics.Metric, ["RMSEP"; "RMSEP"]);', "testCase.verifyEqual(h.Info.Metrics.N, [5; 4]);", "testCase.verifyEqual(h.Info.Metrics.RMSE, [0.5; 1], AbsTol=1e-12);"),
+                     "reference": [[1, 2, 3, 4, 5], [2, 4, 6, 8]], "residual": [[0.5, -0.5, 0.5, -0.5, 0.5], [1, -1, 1, -1]], "set": ["test (1)", "test (2)"], "metric": ["RMSEP", "RMSEP"], "n": [5, 4], "rmse": [0.5, 1], "absTol": 1e-12},
+        "undefined": {"source": api.pin(undefined, "sets = {test.rows(1), test.rows(1:2), constant};", 'absent = {["SEP", "R2", "Slope", "Syx"], "Syx", ["Slope", "Syx"]};', '["RMSE", "Bias", "SEP", "R2"]};', "Y=5 * ones(test.NumSamples, 1)", 'testCase.verifySubstring(card, "Syx n/a");',
+                                        'testCase.verifyFalse(contains(card, ["missing", "NaN", "n/a mg"]), ...', 'testCase.verifySubstring(card, "SEP n/a");', 'testCase.verifySubstring(card, "Slope n/a");', "testCase.verifyLessThan(alone.Axes.XLim(1), alone.Axes.XLim(2));"),
+                      "constant": 5, "sets": ["one", "two", "constant"], "absent": [["SEP", "R2", "Slope", "Syx"], ["Syx"], ["Slope", "Syx"]], "present": [["RMSE", "Bias"], ["RMSE", "Bias", "SEP", "R2", "Slope"], ["RMSE", "Bias", "SEP", "R2"]], "never": ["missing", "NaN", "n/a mg"]},
+        # Each is the bias of predictions that are off by so much; what is infinite, or not defined, comes of the predictions themselves.
+        "numbers": {"source": [api.pin(three, 'formatValue(1.8434), "1.84");', 'formatValue(1834.2), "1834");', 'formatValue(-0.0312), char(8722) + "0.0312");'), api.pin(never, 'testCase.verifyEqual(notDefined, "n/a");', "formatValue(Inf), string(char(8734)));"),
+                                   fixes.pin("minorConsistencyFixes", 'formatValue(999.7), "1000");', 'formatValue(0.9996), "0.9996");', 'formatValue(0.5), "0.5");')],
+                    "values": [[1.8434, "1.84"], [1834.2, "1834"], [-0.0312, "\u22120.0312"], [999.7, "1000"], [0.9996, "0.9996"], [0.5, "0.5"]], "infinite": "\u221e", "notDefined": "n/a"},
+        "range": {"source": old.pin("predictedRangeIncludesBothObservedAndPredictedExtremes", "[-1;1;2],[-3;0;5]);", "testCase.verifyEqual(data.IdealX,[-3;5]);"), "reference": [-1, 1, 2], "predicted": [-3, 0, 5], "extremes": [-3, 5]},
+        "shape": {"source": old.pin("rejectsMismatchedPredictorPointsAndTooFewQuantiles", "[1;2;3],[1;2]),'patworks:plotting:ShapeMismatch');"), "reference": [1, 2, 3], "predicted": [1, 2]},
+    }
+
+
+def array(value):
+    """A list as MATLAB reads it: a matrix goes down its columns."""
+    flat = np.array(value["data"], dtype=float)
+    for key, number in (("nanIndices", np.nan), ("positiveInfIndices", np.inf), ("negativeInfIndices", -np.inf)):
+        if value[key]:
+            sys.exit(f"{key} in the drawn cases: give them a form here ({number})")
+    return flat.reshape(value["shape"], order="F").tolist()
+
+
+def drawn_cases(root):
+    files = ["tests/fixtures/plotting_reference.json", "tests/fixtures/plotting_diagnostics_reference.json"]
+    fixture, more = (json.loads((root / file).read_text()) for file in files)
+    if any(fixture["metadata"][key] != more["metadata"][key] for key in ("sourceCommit", "matplotlibVersion")):
+        sys.exit("the two files were drawn from another source")
+    names = {"PredictedVsActualPlot": ("X", "Y", "IdealX")}
+    cases = [
+        {"name": case["name"], "className": case["className"], "inputs": [array(value) for value in case["inputs"]], "options": json.loads(case["optionsJson"]),
+         "renderOptions": json.loads(case["renderOptionsJson"]), "legend": case["legend"], "lines": [{"label": line["label"], "x": array(line["x"]), "y": array(line["y"])} for line in case["lineData"]],
+         "points": [array(points) for points in case["scatterData"]], "ellipses": [{**ellipse, "center": array(ellipse["center"])} for ellipse in case["ellipses"]]}
+        for case in fixture["cases"] if case["className"] in CLASSES
+    ] + [
+        {"name": case["name"], "className": case["className"], "inputs": [array(value) for value in case["inputs"]], "options": json.loads(case["optionsJson"]),
+         "legend": case["legend"], "data": {name: array(case["data"][name]) for name in names[case["className"]]}}
+        for case in more["cases"] if case["className"] in CLASSES
+    ]
+    return {"files": files, "sourceCommit": fixture["metadata"]["sourceCommit"], "matplotlib": fixture["metadata"]["matplotlibVersion"], "cases": cases}
+
+
+def main() -> None:
+    root = pathlib.Path(sys.argv[1])
+    commit = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+    out = {
+        "source": "https://github.com/JeppeHagedorn/patworks", "patworksCommit": commit, "licence": "MIT, Copyright (c) 2026 JeppeHagedorn",
+        "note": "Written by tools/extract_plots_fixtures.py: what PATworks' tests state of its plots. The noise of the data is NumPy's in place of MATLAB's randn.",
+        "spectra": spectra_cases(root), "scores": scores_cases(root), "predicted": predicted_cases(root), "drawn": drawn_cases(root),
+    }
+    target = pathlib.Path(__file__).resolve().parents[1] / "crates/patworks-core/tests/fixtures/plots_patworks.json"
+    target.write_text(json.dumps(out, separators=(",", ":")).replace('{"name":', '\n{"name":') + "\n")
+    print(f"wrote {target.name}: {len(out['spectra']['cases'])} cases of spectra, {len(out['scores'])} of scores, {len(out['predicted'])} of predicted, {len(out['drawn']['cases'])} drawn; PATworks {commit[:7]}")
+
+
+if __name__ == "__main__":
+    main()

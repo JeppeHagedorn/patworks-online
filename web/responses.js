@@ -1,0 +1,573 @@
+// Several responses together (a dataset with Y and responseNames): a pls()
+// fitted on them (PATworks' PLS2), what predictions of them are, how
+// pw.evaluate() scores them, and their cross-validation. patworks.js loads this
+// file when it first meets several. No DOM.
+//
+// One response keeps the code it had in patworks.js. It comes here with a
+// reference that is missing (missingY: "omit"), and for a cross-validation over
+// given splits, which waits for every fold anyway. The refusals of what takes
+// one response are in contract.js.
+
+/** The functions, made with what they take from patworks.js, which is the caller. */
+export function functions({ ClassifierPipeline, Dataset, FittedPipeline, MODELS, PatworksError, Predictions, checkAxis, checkComponents, checkDataset, checkInput, checkModelData, core, countedResponses, crossValidateOptions, cvCode, cvScorer, declared, emLog, emStages, engineCall, errorOption, estimatorRows, evaluate, exportsWaiting, extraPart, filterWarnings, fitPreprocessing, foldDesign, frozenCopy, gappedModels, groupSpellingWarnings, heldOut, heldOutRows, imputationOf, keepRows, keepsGaps, laterFiles, leakWarnings, METRIC_NAMES, missingFitOptions, modelError, modelsCall, modelWithGaps, NO_CURVE, onceHere, oneBeside, onlyOptions, pipeline, planOf, pooledRMSE, predictedValues, recordCalibrationDigest, refitFailure, refitFolds, resolvePlan, responsePositions, rowBlock, rowsApart, scoredCV, scoreResponse, scriptName, setLayout, SPLIT_KEYS, splitDesign, splitError, splitOnly, unstable, viaCopies, withGaps, workflowFolds, xengine }) {
+  /** What predictions of several responses can do. (It inherits from Predictions, so that a copy of an argument keeps it.) */
+  const severalPredictions = Object.create(Predictions.prototype, {
+    response: {
+      /** The predictions of one response (its name, or its place from 0), as a model of that one gives them: { ids, values, responseName, responseUnit }. */
+      value(which) {
+        const [j] = responsePositions(this, which);
+        const { ids, values, cols, responseNames, responseUnits, warnings, failed } = this;
+        const one = new Predictions(ids.slice(), values.filter((_, k) => k % cols === j), responseNames[j], responseUnits[j], warnings);
+        return failed ? Object.freeze(Object.assign(Object.create(Predictions.prototype), one, { failed })) : one;
+      },
+    },
+  });
+
+  /** Predictions of the responses of `source` (a dataset, a model): `values` holds a row for each of `ids`, `cols` responses wide. */
+  const predictionsOf = (ids, values, { responseNames, responseUnits }, warnings = []) =>
+    Object.freeze(Object.assign(Object.create(severalPredictions), { ids, values, rows: ids.length, cols: responseNames.length, responseNames, responseUnits, ...(warnings.length ? { warnings } : {}) }));
+
+  /** The metrics of patworks.metrics.evaluate, which are averaged over the responses. */
+  const AVERAGED = ["rmse", "mse", "mae", "r2", "rpd", "rpdsep", "sep", "syx", "slope"];
+
+  /** pw.evaluate() where the dataset or the predictions have several responses: each by itself, and the plain mean of each metric. */
+  async function evaluateSeveral(dataset, predictions, options) {
+    const { ids, values, responseNames: names = [] } = predictions;
+    const { Y, responseNames, responseUnits, groups } = dataset;
+    if (!(responseNames?.length > 1)) throw oneBeside("predictions", names, "data", dataset.responseName);
+    if (values.length !== ids.length * (names.length || 1)) throw new PatworksError("SHAPE_MISMATCH", `The predictions have ${values.length} values for ${ids.length} ids${names.length > 1 ? ` of ${names.length} responses` : ""}. Those of several responses have their responseNames, and values row by row.`);
+    if (names.length < 2) throw oneBeside("data", responseNames, "predictions", predictions.responseName ?? names[0]);
+    // (evaluate() reads all it is given before it returns: nothing here is read after a wait.)
+    const perResponse = await Promise.all(
+      responsePositions(dataset, names).map((at, j) => {
+        const one = { ids: dataset.ids, groups, y: column(Y, responseNames.length, at), responseUnit: responseUnits[at] };
+        return evaluate(one, { ids, values: column(values, names.length, j) }, options).then((scored) => ({ response: responseNames[at], ...scored }));
+      }),
+    );
+    const mean = (key) => perResponse.reduce((sum, scored) => sum + scored[key], 0) / names.length;
+    return { n: ids.length, responseNames: perResponse.map(({ response }) => response), ...Object.fromEntries(AVERAGED.map((key) => [key, mean(key)])), perResponse };
+  }
+
+  /** Column `j` of the row-major `matrix`, `cols` wide. */
+  const column = (matrix, cols, j) => Float64Array.from({ length: matrix.length / cols }, (_, i) => matrix[i * cols + j]);
+
+  /** The rows of `dataset` that lack a finite reference of one of the responses `names`. */
+  const lacking = (dataset, names) => {
+    const has = dataset.hasReference(names);
+    return dataset.ids.filter((_, i) => !has[i]);
+  };
+  const NOT_FINITE = "MATLAB:validators:mustBeFinite";
+
+  /** The references of `dataset` for `fitted`, row by row in the order of its responses, which are found by name. */
+  const referencesOf = (fitted, dataset, what) => {
+    checkModelData(fitted, dataset, what);
+    const { responseNames: names } = fitted;
+    const known = names.filter((name) => dataset.responseNames.some((other) => other.normalize("NFC") === name.normalize("NFC")));
+    if (known.length < names.length) {
+      const some = JSON.stringify(known[0] ?? "...");
+      throw new PatworksError("UNKNOWN_RESPONSE", `${what} needs the references of all that the model predicts, ${countedResponses(names)}, and data has ${dataset.responseNames.filter(Boolean).map((name) => JSON.stringify(name)).join(", ") || "none"}. For some of them: pw.evaluate(data.response(${some}), predictions.response(${some})).`, { id: "patworks:data:UnknownResponse", responses: dataset.responseNames });
+    }
+    const at = responsePositions(dataset, names);
+    const ids = lacking(dataset, names);
+    if (ids.length) throw new PatworksError("NON_FINITE", `These rows have missing or infinite reference values: ${ids.join(", ")}. Leave them out with data.whereReferences(${names.length < dataset.responseNames.length ? "model.responseNames" : ""}).`, { ids, id: NOT_FINITE });
+    const { Y, rows, responseNames } = dataset;
+    return Float64Array.from({ length: rows * names.length }, (_, k) => Y[Math.floor(k / names.length) * responseNames.length + at[k % names.length]]);
+  };
+
+  /** The engine's model of a pls() step on the prepared rows `X`: one set of latent variables for all the responses of `Y`. */
+  const fitPls2 = (step, X, Y, rows, cols, q) => {
+    const algorithm = step.algorithm === "ikpls2" ? 2 : 1;
+    if (!keepsGaps(step)) return xengine().Pls2Model.fit(X, Y, rows, cols, q, step.components, step.scale, algorithm);
+    return modelWithGaps(xengine().GappedPls2.fit(X, rows, cols, Y, q, step.components, step.scale, algorithm, JSON.stringify(missingFitOptions("pls()", step))), (handle) => handle.plain());
+  };
+
+  /**
+   * A fitted pipeline of several responses that ends with pls() (PATworks'
+   * PLS with a matrix Y): what the fitted pipeline of one tells and does
+   * (patworks.js), with responseNames and responseUnits for the name and the
+   * unit. `coef` has a row of coefficients for each response (responses x
+   * variables, row by row) and `intercept` a value; explainedY is that of all
+   * the responses together. It is no FittedPipeline: what reads one of those
+   * expects one response.
+   */
+  class FittedSeveralPipeline {
+    constructor(steps, model, dataset, prepared) {
+      const last = steps[steps.length - 1];
+      this.steps = steps;
+      this.modelType = last.op;
+      this.components = last.components;
+      this.axis = dataset.axis.slice();
+      this.axisUnit = dataset.axisUnit;
+      this.responseNames = dataset.responseNames;
+      this.responseUnits = dataset.responseUnits;
+      this.trainIds = dataset.ids.slice();
+      this.coef = Float64Array.from(model.coef(last.components));
+      this.intercept = Float64Array.from(model.intercept(last.components));
+      this.xMean = Float64Array.from(model.xMean);
+      this.maxStableComponents = model.maxStableComponents;
+      this.explainedX = Float64Array.from(model.explainedX);
+      this.explainedY = Float64Array.from(model.explainedY);
+      this.warnings = [...filterWarnings(prepared.handle), ...unstable(this.maxStableComponents, last.components)];
+      this.imputation = imputationOf(model, dataset, prepared);
+      this.warnings.push(...emStages(this, model).flatMap((stage) => stage.warning("")));
+      this.model = model;
+      this.preprocessor = prepared.handle;
+      setLayout(this, prepared);
+      this.calibration = { X: this.imputation?.numMissing ? gappedModels.get(model).completed : Float64Array.from(prepared.X), rows: dataset.rows, ids: dataset.ids.slice() };
+      recordCalibrationDigest(this, steps, dataset); // normalizationReport's fitOn check
+      keepRows(this, dataset); // exportModel's check of the whole pipeline
+    }
+
+    /**
+     * Every response of every row of `dataset`, options as with one response:
+     * { ids, values, rows, cols, responseNames, responseUnits }, values row by
+     * row. `.response("Fat")` gives those of one.
+     */
+    predict(dataset, options = {}) {
+      return FittedPipeline.prototype.predict.call(this, dataset, options);
+    }
+
+    /**
+     * The predictions with every number of components, 1 to the model's, from
+     * this one fit (PATworks' predictAllComponents): values[k] holds those of
+     * k + 1 components, rows x responses. Otherwise as with one response.
+     */
+    async predictPath(dataset, options = {}) {
+      const [apart, others] = errorOption("predictPath()", options);
+      if (apart) return rowsApart(this, dataset, "predictPath()", (data) => this.predictPath(data, others));
+      checkAxis(this, dataset);
+      const given = estimatorRows(this, dataset, "predictPath()", others);
+      const { X, ids, gaps } = given;
+      const { components, responseNames, responseUnits } = this;
+      const [rows, cols] = [ids.length, responseNames.length];
+      const { values, warnings } = gaps === null ? { values: engineCall("PREDICT_FAILED", () => this.model.predictAll(X, rows)), warnings: given.warnings } : withGaps(this, given, (handle) => handle.predictAll(X, rows, gaps));
+      const path = core.perCount(values, components, rows * cols).map((v) => v.slice());
+      return Object.freeze({ ids, components, values: path, rows, cols, responseNames, responseUnits, ...(warnings.length ? { warnings } : {}) });
+    }
+
+    /** T², Q and DModX of rows, with their limits, as with one response: they are of the spectra. */
+    async diagnostics(dataset, options = {}) {
+      // The statistics of rows with gaps wait, and need the model after it: dispose() frees it when they have ended.
+      const held = Object.create(this, { model: { value: this.model } });
+      const waiting = exportsWaiting.get(this) ?? { exports: 0, free: () => {} };
+      waiting.exports++;
+      exportsWaiting.set(this, waiting);
+      try {
+        return await FittedPipeline.prototype.diagnostics.call(held, dataset, options);
+      } finally {
+        if (!--waiting.exports) {
+          exportsWaiting.delete(this);
+          waiting.free();
+        }
+      }
+    }
+
+    /**
+     * The predictions of `dataset` against its references (PATworks'
+     * PLS.diagnostics), which are found by name: { ids, predictions,
+     * residuals (reference - prediction), both rows x responses, rows, cols,
+     * responseNames, responseUnits, squaredResiduals (a row's, summed over the
+     * responses), metrics: [{ response, rmse, mae, ... }] }.
+     */
+    async predictionDiagnostics(dataset, options = {}) {
+      const references = referencesOf(this, dataset, "predictionDiagnostics()");
+      const given = estimatorRows(this, dataset, "predictionDiagnostics()", options);
+      const { values: predictions, warnings } = predictedValues(this, given);
+      const { responseNames, responseUnits } = this;
+      const cols = responseNames.length;
+      const residuals = references.map((v, k) => v - predictions[k]);
+      const squaredResiduals = Float64Array.from(given.ids, (_, i) => residuals.subarray(i * cols, (i + 1) * cols).reduce((sum, e) => sum + e * e, 0));
+      const metrics = responseNames.map((response, j) => {
+        const v = modelsCall("DIAGNOSTICS_FAILED", () => xengine().predictionMetrics(column(references, cols, j), column(predictions, cols, j)));
+        return { response, ...Object.fromEntries(METRIC_NAMES.map((name, k) => [name, v[k]])) };
+      });
+      return { ids: given.ids, predictions, residuals, squaredResiduals, metrics, rows: given.ids.length, cols, responseNames, responseUnits, ...(warnings.length ? { warnings } : {}) };
+    }
+
+    /**
+     * R² of the predictions of `dataset`, the mean over the responses
+     * (PATworks' PLS.score), which are found by name; options and what is
+     * undefined as with one response.
+     */
+    async score(dataset, options = {}) {
+      onlyOptions("score()", options, ["sampleWeights"]);
+      const references = referencesOf(this, dataset, "score()");
+      const weights = options.sampleWeights === undefined ? new Float64Array(0) : Float64Array.from(options.sampleWeights);
+      const { values } = predictedValues(this, estimatorRows(this, dataset, "score()", {}));
+      const cols = this.responseNames.length;
+      const each = this.responseNames.map((_, j) => modelsCall("DIAGNOSTICS_FAILED", () => xengine().r2Score(column(references, cols, j), column(values, cols, j), weights, true)));
+      return each.reduce((sum, v) => sum + v, 0) / cols;
+    }
+  }
+
+  // What else a fitted pipeline of one response has: what it tells of its steps, its scores and dispose() hold here too, the rest is still to come.
+  for (const [name, property] of Object.entries(Object.getOwnPropertyDescriptors(FittedPipeline.prototype))) {
+    if (Object.hasOwn(FittedSeveralPipeline.prototype, name)) continue;
+    const later = async function () {
+      throw new PatworksError("UNSUPPORTED_MODEL", `${name}() of a model of several responses is not here yet. PATworks has it; here fit one on data.response(${JSON.stringify(this.responseNames[0])}) for it.`);
+    };
+    Object.defineProperty(FittedSeveralPipeline.prototype, name, property.get || name === "transform" || name === "dispose" ? property : { ...property, value: later });
+  }
+
+  /**
+   * The places of the rows of `dataset` that the model at the end of `steps`
+   * learns from: those with a reference of every response where it is a pls()
+   * with missingY: "omit" (PATworks' MissingY), else all of them. Refused are
+   * an infinite reference, and a missing one without that option or where a
+   * step before the model learns the references.
+   */
+  const modelRows = (steps, dataset) => {
+    const { ids, Y, responseNames } = dataset;
+    const has = dataset.hasReference();
+    const without = lacking(dataset);
+    const refuse = (message, rows = without) => {
+      throw new PatworksError("NON_FINITE", message.replace("$", () => rows.join(", ")), { ids: rows, id: NOT_FINITE });
+    };
+    const infinite = [...new Set(Array.from(Y.keys()).filter((k) => Math.abs(Y[k]) === Infinity).map((k) => ids[Math.floor(k / responseNames.length)]))];
+    if (infinite.length) refuse("These rows have infinite reference values: $. A missing one is NaN.", infinite);
+    if (without.length && steps[steps.length - 1].missingY !== "omit") refuse('pls() needs a finite reference value of every response, and these rows lack one: $. Leave them out with data.whereReferences(), or with missingY: "omit" of pls().');
+    const learner = without.length && steps.slice(0, -1).find((step) => declared(step).response === "numeric");
+    if (learner) refuse(`${scriptName(declared(learner).op)} learns from the reference values, and these rows lack one: $. missingY: "omit" leaves them out of the pls() after it alone: leave them out of both with data.whereReferences().`);
+    return has.flatMap((all, i) => (all ? [i] : []));
+  };
+
+  /**
+   * Pipeline.fit() of a dataset with several responses, for a template whose
+   * steps and model take them together (responsesRefusal in contract.js), or
+   * with a missing reference that pls() leaves out (missingY: "omit"), then of
+   * one response too. The steps learn from every row, as in PATworks, and the
+   * model from those of modelRows, which are its calibration rows: with one
+   * response it is a fitted pipeline as any other.
+   */
+  const fit = (template, dataset) =>
+    onceHere(
+      [extraPart, ...laterFiles(template.steps)],
+      async function (rows) {
+        checkDataset(rows, "fit()");
+        const { responseNames: names } = rows;
+        const last = this.steps[this.steps.length - 1];
+        const at = modelRows(this.steps, rows);
+        checkInput(planOf(this, "fit", { responses: names }), rows, { response: false });
+        const omits = at.length < rows.rows;
+        if (omits && at.length < 2) throw new PatworksError("TOO_FEW_SAMPLES", `pls() needs at least two calibration rows with a reference value of every response; ${at.length} of these ${rows.rows} ${at.length ? "has" : "have"} one.`, { id: "patworks:regression:TooFewSamples" });
+        const every = fitPreprocessing(this.steps.slice(0, -1), rows, "none"); // (no step here learns the references)
+        const { cols } = every;
+        const data = omits ? rows.take(at) : rows;
+        const prepared = omits ? { ...every, X: rowBlock(every.X, cols, at) } : every;
+        try {
+          checkComponents(last, data.rows, cols);
+          const fitted = names.length > 1
+            ? new FittedSeveralPipeline(this.steps, fitPls2(last, prepared.X, data.Y, data.rows, cols, names.length), data, prepared)
+            : new FittedPipeline(this.steps, MODELS[last.op].fit(last, prepared.X, data.y, data.rows, cols), data, prepared);
+          if (!omits) return fitted;
+          // What the steps learned from, and the places of the gaps, are those of the rows given.
+          fitted.trainIds = rows.ids.slice();
+          recordCalibrationDigest(fitted, this.steps, rows);
+          if (fitted.imputation) fitted.imputation = Object.freeze({ ...fitted.imputation, missingEntries: fitted.imputation.missingEntries.map((entry) => ({ ...entry, row: at[entry.row] })) });
+          return fitted;
+        } catch (error) {
+          every.handle?.free();
+          throw modelError(error, "FIT_FAILED", data, every.axis);
+        }
+      },
+      template,
+      [dataset],
+    );
+
+  // ------------------------------------------------ cross-validation
+
+  const mean = (values) => values.reduce((sum, v) => sum + v, 0) / values.length;
+
+  /** How `q` responses are scored together: pick(matrix, rows) gives a list of rows, and value(truth, predicted, weights) every metric of two such lists, the mean over the responses. */
+  const byRows = (q) => ({
+    pick: (matrix, at) => Array.from(at, (i) => matrix.slice(i * q, (i + 1) * q)),
+    value: (truth, predicted, weights) => {
+      const scores = Array.from({ length: q }, (_, j) => scoreResponse(...[truth, predicted].map((list) => Float64Array.from(list, (row) => row[j])), weights));
+      return Object.fromEntries(Object.keys(scores[0]).map((key) => [key, mean(scores.map((score) => score[key]))]));
+    },
+  });
+
+  /**
+   * How the held-out predictions of `dataset` are scored (runCVFolds and
+   * finalizeCVScore in PATworks), for several responses and for rows that lack
+   * one (missingY: "omit"):
+   *   scored(rows)  those of them with every reference. The others are
+   *                 predicted and have no part in a score
+   *   unscored      the ids of the others, as a field of the result
+   *   scorer        what cvScorer needs for it. A metric is the mean over the
+   *                 responses in each fold, then over the folds, without those
+   *                 where no row has a reference; a function gets a list of rows
+   *                 (with one response its values)
+   */
+  function scoringOf(template, dataset) {
+    const { ids, responseNames } = dataset;
+    const q = responseNames.length;
+    const known = new Set(modelRows(template.steps, dataset));
+    return {
+      scored: (at) => at.filter((i) => known.has(i)),
+      unscored: unscored(dataset),
+      scorer: { ...(q > 1 ? byRows(q) : {}), omits: known.size < ids.length },
+    };
+  }
+
+  /** `rmse(y, predicted, weights)` of each response, from the rows `at` of the references `Y` (q wide) and `places` of `predicted`. */
+  const ofResponses = (rmse, Y, q, predicted, weights, at, places = at) => {
+    const pair = [rowBlock(Y, q, at), rowBlock(predicted, q, places)];
+    return Float64Array.from({ length: q }, (_, j) => rmse(...pair.map((matrix) => column(matrix, q, j)), weights && Float64Array.from(at, (i) => weights[i])));
+  };
+  const weightedRMSE = (...given) => scoreResponse(...given).rmse;
+
+  /** The warning that a mean RMSE which nobody asked for adds up different units: `what` it is, what it `decides`, what has the responses apart, and how to `ask` for another. */
+  const mixedUnits = ({ responseUnits }, { scoring }, what, decides, apart, ask = '{ scoring: "r2" }') =>
+    scoring === undefined && new Set(responseUnits.filter(Boolean)).size > 1
+      ? [`${what} over responses in different units, so the one with the largest numbers decides ${decides}. With ${ask} each counts alike; ${apart}.`]
+      : [];
+
+  /**
+   * crossValidate() of a dataset with several responses, or in which a row
+   * lacks the reference of a pls() with missingY: "omit": the results of one
+   * response, with every fold fitted here (refitFolds), once for all numbers of
+   * components. Every row is predicted; those without every reference have no
+   * part in a score, and unscoredIds names them. Of several responses
+   * predictions.values and outOfFold[k] hold a row for each spectrum; rmse,
+   * rmsecv and rmsec are the means over the responses and bestComponents is the
+   * count with the lowest of them, or the best of `scores` where another
+   * scoring is asked for. rmsePerResponse, rmsecvPerResponse, rmsecPerResponse
+   * and bestComponentsPerResponse (its lowest RMSECV, whatever the scoring) have
+   * those of each response, in the order of the dataset. `folds`: the held-out rows of a partition given as splits.
+   */
+  const crossValidate = (...args) =>
+    viaCopies(
+      async (template, dataset, options = {}, folds = null) => {
+        checkDataset(dataset, "crossValidate()");
+        const o = crossValidateOptions(options);
+        if (o.splits !== undefined) return crossValidateSplits(template, dataset, o, (...partition) => crossValidate(template, ...partition));
+        const { ids, Y, responseNames: names } = dataset;
+        const q = names.length;
+        const plan = resolvePlan(template, "crossValidate", { responses: names, missingResponses: Y.some(Number.isNaN) });
+        const { scored, unscored, scorer: how } = scoringOf(template, dataset);
+        const scorer = cvScorer(template, dataset, o, false, how);
+        const design = workflowFolds(dataset, splitOnly(o), template);
+        checkInput(plan, dataset, { response: false });
+        const held = (folds ?? heldOutRows(design.foldIds)).map(scored);
+        if (scorer) scorer.folds = held;
+
+        const last = template.steps[template.steps.length - 1];
+        const imputes = last.missingX === "em"; // (no curve then)
+        const em = emLog(design.numFolds);
+        const path = await heldOutPath(template, dataset, design, em);
+        const known = scored([...ids.keys()]);
+        const weights = scorer?.weights;
+        const cross = path.map((v) => (weights ? ofResponses(weightedRMSE, Y, q, v, weights, held.flat()) : ofResponses(pooledRMSE, Y, q, v, null, known)));
+        let fitted = null;
+        if (!imputes) {
+          const model = await template.fit(dataset);
+          try {
+            fitted = (await model.predictPath(dataset)).values.map((v) => ofResponses(pooledRMSE, Y, q, v, null, known));
+          } finally {
+            model.dispose();
+          }
+        }
+        const means = (list) => list && Float64Array.from(list, mean);
+        const ofEach = (list) => names.map((_, j) => Float64Array.from(list, (row) => row[j]));
+        const lowest = (list) => list.indexOf(Math.min(...list)) + 1; // (of equal ones the fewest components)
+        const rmsecv = imputes ? null : means(cross);
+        const own = cross[cross.length - 1];
+        const result = {
+          ...design.split,
+          ...(design.split.method === "groups" ? { foldNames: design.names } : {}),
+          warnings: [...design.warnings, ...groupSpellingWarnings(dataset, design.names), ...mixedUnits(dataset, o, "rmse is the mean", ...(imputes ? ["it", "rmsePerResponse has each by itself"] : ["it and bestComponents", "rmsePerResponse and bestComponentsPerResponse have each by itself"])), ...em.warnings],
+          numFolds: design.numFolds,
+          foldIds: Array.from(design.foldIds),
+          predictions: heldOut(ids.slice(), path[path.length - 1].slice(), dataset),
+          ...(imputes ? {} : { outOfFold: path }),
+          rmse: mean(own),
+          components: last.components,
+          rmsecv,
+          rmsec: means(fitted),
+          bestComponents: rmsecv && lowest(rmsecv),
+          ...(q > 1 ? { rmsePerResponse: own } : {}),
+          ...(q > 1 && !imputes ? { rmsecvPerResponse: ofEach(cross), rmsecPerResponse: ofEach(fitted), bestComponentsPerResponse: ofEach(cross).map(lowest) } : {}),
+          ...unscored,
+          ...(imputes ? { curveNote: NO_CURVE } : {}),
+          ...em.fields(),
+        };
+        return scoredCV(result, dataset, scorer, imputes ? null : path);
+      },
+      null,
+      args,
+    );
+
+  /** The held-out predictions of every row with 1, 2, ... components, every fold of `design` fitted once; with missingX: "em", which fills the gaps for each number anew, those with the template's own number alone. */
+  async function heldOutPath(template, dataset, design, em) {
+    const { rows, responseNames: names } = dataset;
+    const q = names.length;
+    const { components, missingX } = template.steps[template.steps.length - 1];
+    const imputes = missingX === "em";
+    const path = Array.from({ length: imputes ? 1 : components }, () => new Float64Array(rows * q));
+    const put = ({ values }, at) => (imputes ? [values] : values).forEach((v, a) => at.forEach((row, i) => path[a].set(v.subarray(i * q, (i + 1) * q), row * q)));
+    await refitFolds(imputes ? template : withPaths(template), dataset, foldDesign(design.foldIds), put, refitFailure(dataset, design), null, em);
+    return path;
+  }
+
+  /** `template` with fitted pipelines whose predict() gives the predictions with every number of components, for refitFolds. */
+  const withPaths = (template) =>
+    Object.create(template, {
+      fit: {
+        value: async (rows) => {
+          const fitted = await template.fit(rows);
+          return Object.create(fitted, { predict: { value: (held) => fitted.predictPath(held) }, dispose: { value: () => fitted.dispose() } });
+        },
+      },
+      withSteps: { value: (steps) => withPaths(pipeline(...steps)) },
+    });
+
+  // ---- searches: gridSearch and what goes through it, permutationTest
+
+  /**
+   * The held-out predictions of a search's `templates`, one after the other:
+   * { predictions, em, fits: cross-validations run }. Those alike but for the
+   * number of components of their pls() share one fit per fold, with the largest
+   * (PATworks' crossValidateCandidates); where that one fails, each is fitted by
+   * itself. With missingX: "em" none are alike.
+   */
+  function sharedFits(templates, dataset, plan) {
+    const alike = new Map();
+    const lastOf = ({ steps }) => steps[steps.length - 1];
+    const functions = []; // (JSON has none: two steps with functions of the user's are alike only where it is the same one)
+    const known = (_, value) => (typeof value !== "function" ? value : `function ${functions.includes(value) ? functions.indexOf(value) : functions.push(value) - 1}`);
+    const keyOf = (template) => (lastOf(template).missingX === "em" ? template : JSON.stringify([...template.steps.slice(0, -1), { ...lastOf(template), components: 0 }], known));
+    for (const template of templates) {
+      const group = alike.get(keyOf(template)) ?? { most: 0, path: null };
+      group.most = Math.max(group.most, lastOf(template).components);
+      alike.set(keyOf(template), group);
+    }
+    const run = async (template) => {
+      const em = emLog(plan.numFolds);
+      return { path: await heldOutPath(template, dataset, plan, em), em };
+    };
+    return async (template) => {
+      const group = alike.get(keyOf(template));
+      const { components } = lastOf(template);
+      let fits = 0;
+      if (!group.path && components < group.most) {
+        try {
+          fits = 1;
+          Object.assign(group, await run(pipeline(...template.steps.slice(0, -1), Object.freeze({ ...lastOf(template), components: group.most }))));
+        } catch {
+          group.most = 0; // (this one and those after it by themselves, which says what fails in which)
+        }
+      }
+      if (group.path) return { predictions: group.path[components - 1], em: group.em, fits };
+      const own = await run(template);
+      if (components === group.most) Object.assign(group, own);
+      return { predictions: own.path[own.path.length - 1], em: own.em, fits: fits + 1 };
+    };
+  }
+
+  /** cvScores() of the `predicted` rows of `dataset` as crossValidate scores them here (scoringOf), to the bit. */
+  async function searchScores(template, dataset, { metric, fn, aggregation }, predicted, foldIds, weights) {
+    const { scored, scorer: how } = scoringOf(template, dataset);
+    const { Y, ids, responseNames: names } = dataset;
+    const scorer = cvScorer(template, dataset, { scoring: fn ?? metric, aggregation, weights: weights ?? undefined }, true, how);
+    const { score, pooledScore, meanScore, foldScores } = await scorer.all(predicted, heldOutRows(foldIds).map(scored));
+    const pooled = metric === "rmse" && aggregation === "pooled" && !weights ? mean(ofResponses(pooledRMSE, Y, names.length, predicted, null, scored([...ids.keys()]))) : null;
+    return { score: pooled ?? score, pooledScore: pooled ?? pooledScore ?? NaN, meanScore, foldScores };
+  }
+
+  /** The ids of the rows without every reference, which are predicted and not scored, as a field; none when every row has them. */
+  const unscored = (dataset) => (lacking(dataset).length ? { unscoredIds: lacking(dataset) } : {});
+
+  /**
+   * crossValidate with `splits` (a makeSplits result or a list of { trainIndices,
+   * testIndices }): a partition (every row tested once, trained on all others)
+   * runs as { foldIds }, with the split and pooled predictions added when a
+   * regression is given a scoring option; any other design (holdout, repeats,
+   * time windows, partial, or every row tested once but not trained on all
+   * others) refits the template on each split's training rows
+   * and predicts its test rows, as PATworks' runCVFolds does. Returns the scores (pooled
+   * over all held-out appearances in split order, and per split), the split
+   * predictions, the pooled predictions with their rows, testCounts and
+   * isPartition (every row tested once: `predictions` then has them in row
+   * order, as PATworks' OutOfFoldPredictions; else it is null).
+   */
+  async function crossValidateSplits(template, dataset, o, runPartition) {
+    for (const key of SPLIT_KEYS) {
+      if (o[key] !== undefined) throw splitError("patworks:modelSelection:AmbiguousSplits", `Supply Splits or FoldIDs and the split options (${key}), not both.`);
+    }
+    if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "crossValidate needs a dataset.");
+    const design = splitDesign(o.splits, dataset.rows);
+    const { ids, Y, responseNames: names } = dataset;
+    const q = names.length;
+    const plan = resolvePlan(template, "crossValidate(splits)", { responses: names, missingResponses: Y.some(Number.isNaN) });
+    const apart = plan.several || plan.omits ? scoringOf(template, dataset) : null; // (else one response, complete)
+    // cls() / pacls() pipelines predict one value per row: regression templates here.
+    const classifier = template instanceof ClassifierPipeline;
+    if (design.foldIds) {
+      const { splits: _, ...rest } = o;
+      const rows = design.splits.map((split) => split.testIndices);
+      const out = await runPartition(dataset, { ...rest, foldIds: design.foldIds }, rows);
+      const result = { ...out, testCounts: design.testCounts, isPartition: true, splits: frozenCopy(design.splits) };
+      if (classifier || out.score === undefined) return result;
+      const held = (list) => heldOut(list.map((i) => ids[i]), rowBlock(out.predictions.values, q, list), dataset);
+      const order = rows.flat();
+      return { ...result, numSplits: rows.length, splitPredictions: rows.map(held), pooledPredictions: held(order), pooledSampleIndices: order };
+    }
+    if (classifier) {
+      throw new PatworksError("INVALID_SPLIT", "Splits that do not test every row exactly once with all other rows in training are cross-validated for regression models and ensembles only, not for classifiers; give a partition, or { foldIds }.");
+    }
+    checkInput(plan, dataset, { response: !apart });
+    const { metric, aggregation, weights, score, finish, pick } = cvScorer(template, dataset, o, true, apart?.scorer);
+    /** The places in a list of rows of those that are scored. */
+    const placesOf = (list) => [...list.keys()].filter((k) => !apart || apart.scored([list[k]]).length);
+    const splitPredictions = [];
+    const foldScores = [];
+    const pooledRows = [];
+    const pooledValues = [];
+    const onSplit = async (p, testIndices) => {
+      const values = Float64Array.from(p.values);
+      splitPredictions.push(heldOut(testIndices.map((i) => ids[i]), values, dataset));
+      const at = placesOf(testIndices);
+      foldScores.push(await score(at.map((k) => testIndices[k]), pick(values, at), aggregation === "pooled"));
+      for (const i of testIndices) pooledRows.push(i);
+      for (const v of values) pooledValues.push(v);
+    };
+    const em = emLog(design.splits.length);
+    const onError = (error, _, k) => {
+      const e = error instanceof PatworksError ? error : new PatworksError("CV_FAILED", error?.message ?? String(error));
+      throw new PatworksError(cvCode(e.code), `Split ${k + 1} of ${design.splits.length}: ${e.message}`, { ...(e.details ?? {}), split: k });
+    };
+    await refitFolds(template, dataset, design.splits, onSplit, onError, null, em);
+    const pooled = Float64Array.from(pooledValues);
+    const at = placesOf(pooledRows);
+    const order = at.map((k) => pooledRows[k]);
+    const scores = await finish(foldScores, order, pick(pooled, at));
+    // assembleCVResult: out-of-fold predictions whenever every row is tested once.
+    let predictions = null;
+    if (design.isPartition) {
+      const inOrder = new Float64Array(pooled.length);
+      pooledRows.forEach((i, k) => inOrder.set(pooled.subarray(k * q, (k + 1) * q), i * q));
+      predictions = heldOut(ids.slice(), inOrder, dataset);
+    }
+    return {
+      method: "splits",
+      numSplits: design.splits.length,
+      splits: frozenCopy(design.splits),
+      testCounts: design.testCounts,
+      isPartition: design.isPartition,
+      foldIds: null,
+      ...scores,
+      rmse: metric === "rmse" && aggregation === "pooled" ? scores.pooledScore : undefined,
+      ...(q > 1 ? { rmsePerResponse: ofResponses(weightedRMSE, Y, q, pooled, weights, order, at) } : {}),
+      predictions,
+      splitPredictions,
+      pooledPredictions: heldOut(pooledRows.map((i) => ids[i]), pooled, dataset),
+      pooledSampleIndices: pooledRows,
+      ...apart?.unscored,
+      ...em.fields(),
+      warnings: [...leakWarnings(dataset, design, template), ...mixedUnits(dataset, o, "rmse is the mean", "it", "rmsePerResponse has each by itself"), ...em.warnings],
+    };
+  }
+
+  return { byRows, crossValidate, crossValidateSplits, evaluate: evaluateSeveral, fit, isFitted: (model) => model instanceof FittedSeveralPipeline, mixedUnits, predictionsOf, searchScores, sharedFits, unscored };
+}

@@ -119,7 +119,7 @@ section("controls", async () => {
     "another model": [[pw.snv()], /^Its model is MLR, which has no control on this page\.$/, pw.mlr()],
   };
   for (const [name, [steps, wanted, model]] of Object.entries(cases)) check(`refused, with the reason: ${name}`, says(refusal(steps, model), wanted));
-  check("the ways to write a unit", [["cm-1", "cm⁻¹", "cm^-1", "1/cm", "CM-1", "cm^{-1}"].map(unitKey), ["nm", "nanometers", "Nanometres"].map(unitKey), unitKey("µm") === unitKey("micrometer")].map((v) => (Array.isArray(v) ? new Set(v).size : v)), [1, 1, true]);
+  check("the ways to write a unit", [["cm-1", "cm⁻¹", "cm^-1", "1/cm", "CM-1", "cm^{-1}"].map(unitKey), ["nm", "nanometers", "Nanometres"].map(unitKey), ["\u00b5m", "\u03bcm", "um", "micrometer", "Micrometres", "micron", "microns"].map(unitKey)].map((v) => (Array.isArray(v) ? new Set(v).size : v)), [1, 1, 1]);
 });
 
 // ---------------------------------------------------------------- the page
@@ -139,6 +139,11 @@ const go = async (target, query = "/") => {
   await page.waitForFunction(() => globalThis.patworksPage?.engine().worker && globalThis.patworksPage.engine().drawn > 0, null, { timeout: 60000 });
   await idle(page);
   return page;
+};
+/** The recipes this browser keeps are gone before the page is opened again. From a file that is no page: the page that has the recipe may be drawn once more before it goes, and keep it again. */
+const loseRecipes = async (page) => {
+  await page.goto(`${origin}/pkg/build.json`);
+  await page.evaluate(() => Object.keys(localStorage).filter((key) => key.endsWith(":recipes:v1")).forEach((key) => localStorage.removeItem(key)));
 };
 const click = async (page, id) => {
   await page.evaluate((name) => document.getElementById(name).click(), id);
@@ -369,7 +374,15 @@ section("refused", async () => {
   await beside("a window beyond these spectra", foreign(own, (r) => (r.input.window = { from: 900, to: 2600 })), /^x\.json was not opened: its window, 900–2600 nm, reaches beyond these spectra \(400–2250 nm\)\. Nothing changed\.$/);
   await beside("a window of too few points", foreign(own, (r) => (r.input.window = { from: 1100, to: 1106 })), /holds 4 variables of these spectra; a model here needs at least 10\. Nothing changed\.$/);
   await beside("a model that fills in missing values", change((r) => steps(r, pw.snv(), pw.pls({ components: 3, missingX: "em" }))), /^x\.json was not opened: PLS with missing values \(em\) gives no curve over the number of components, which the page shows\. A script can still use it: pw\.openRecipe, in the script cell\. Nothing changed\.$/);
+  const together = (r) => Object.assign(r, { requires: ["several-responses"], input: { ...r.input, response: null, responseUnit: null, responses: ["Moisture", "Protein", "Fat"].map((name) => ({ name, unit: "%" })) } });
+  await beside("a model of several responses", change(together), /^x\.json was not opened: it predicts 3 responses together \("Moisture", "Protein", "Fat"\), which this page does not show yet\. A script can still use it: pw\.openRecipe, in the script cell\. Nothing changed\.$/);
+  await beside("... of other spectra too, in another unit", foreign(own, (r) => (together(r).input.axisUnit = "cm⁻¹")), /^x\.json was not opened: it predicts 3 responses together /);
+  await beside("a model that leaves out samples without a reference value", change((r) => steps(r, pw.snv(), pw.pls({ components: 3, missingY: "omit" }))), /^x\.json was not opened: it leaves out the samples without a reference value \(missingY: "omit"\), which this page does not show yet\. A script can still use it: pw\.openRecipe, in the script cell\. Nothing changed\.$/);
   await beside("a step that needs batches, where there are none", change((r) => steps(r, pw.step("GroupCenter"), modelOf.pls(3))), /^x\.json was not opened: step 1 \(GroupCenter\) needs the batch of every sample, and beer has no batches here\. They can be set under Cross-validation\./);
+  // A step that reads other columns about the samples (tools/check_columns.mjs): the page does not hand them to a recipe's steps.
+  const heated = cal.withSamples([{ name: "Temperature", values: cal.ids.map((_, i) => 20 + 10 * (i % 4)) }, { name: "SampleID", values: cal.ids.map((_, i) => i >> 2) }]);
+  await beside("a step that reads a column of the samples", change((r) => steps(r, pw.loadingSpaceStandardizationStep({ xExternal: heated }), modelOf.pls(3))), /^x\.json was not opened: step 1 \(LoadingSpaceStandardization\) reads “Temperature” of every sample, and the page gives the steps of a recipe the spectra and the batches, no other column of the file\. A script can still use it: pw\.openRecipe, in the script cell\. Nothing changed\.$/);
+  await beside("a step that reads its groups from a column", change((r) => steps(r, pw.groupCenterStep({ groupField: "Instrument" }), modelOf.pls(3))), /^x\.json was not opened: step 1 \(GroupCenter\) reads “Instrument” of every sample, .* no other column of the file\. Written without groupField, it reads the batches\. A script can still use it/);
   await beside("a step across the samples", change((r) => steps(r, pw.savgol({ window: 15, polyOrder: 2, dimension: 1 }), modelOf.pls(3))), /^x\.json was not opened: step 1 \(SavGol\) works across the samples, so what it makes of one depends on the others\./);
   await beside("a band beside these spectra, in steps the controls cannot show", change((r) => steps(r, pw.bandNormalize({ start: 3000, end: 3100 }), pw.snv(), modelOf.pls(2))), /^x\.json was not opened: .*3000.*400.*2250.*Nothing changed\.$/);
   await beside("steps that leave one variable", change((r) => steps(r, pw.selectFeatures({ features: [30] }), pw.mlr())), /^x\.json was not opened: its steps leave one variable, and the charts here need at least 2\. Nothing changed\.$/);
@@ -1218,7 +1231,7 @@ section("a locked recipe", async () => {
   check("... not one that was changed: the controls, then", [await tab.isVisible("#recipe-steps"), await tab.evaluate(() => globalThis.patworksPage.state().preprocess)], [false, "msc"]);
   await hot.close();
   // The steps are gone from this browser.
-  await page.evaluate(() => Object.keys(localStorage).filter((key) => key.endsWith(":recipes:v1")).forEach((key) => localStorage.removeItem(key)));
+  await loseRecipes(page);
   page = await go(page, "/");
   check("the steps are gone: the page does not show another model's test results, and says how to get it back", [await steps(), (await numbers(page)).rmsep, await log(), says(await box(), /The model locked here cannot be built again: it was made with a recipe steps\.json \(SavGol \+ SNV\), which this browser no longer has: open the recipe file again to get it back\. Test results of the model on screen were not seen here; lock it to see them\./)], [null, null, 1, true]);
   await openRecipe(page, recipe, "again.json");
@@ -1532,7 +1545,7 @@ section("the recipes kept beside the log", async () => {
   await summarise(page);
   await go(page, "/");
   check("the log summarised: the locked recipe opens", [await now(page), await numbers(page)], [["six.json", 6, 6], locked]);
-  await page.evaluate(() => Object.keys(localStorage).filter((key) => key.endsWith(":recipes:v1")).forEach((key) => localStorage.removeItem(key)));
+  await loseRecipes(page);
   await go(page, "/");
   check("... its steps gone: the page says so", [await now(page), (await numbers(page)).rmsep, says(await box(page), /The model locked here cannot be built again: it was made with a recipe, which this browser no longer has: open the recipe file again to get it back\./)], [null, null, true]);
   await context.close();

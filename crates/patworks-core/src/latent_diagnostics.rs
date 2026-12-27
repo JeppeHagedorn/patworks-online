@@ -25,9 +25,10 @@ use crate::matrix::Mat;
 use crate::outliers::{check_confidence, column_variances, linear_percentile, Latent};
 use crate::specfun::f_quantile;
 
-const ZERO_VARIANCE: &str = "Retained score variance is numerically zero or nonfinite.";
-const RANK_DEFICIENT: &str = "Leading fitted score covariance is numerically rank deficient.";
-const BEYOND_STABLE: &str = "Component exceeds the fitted stable path.";
+pub(crate) const ZERO_VARIANCE: &str = "Retained score variance is numerically zero or nonfinite.";
+pub(crate) const RANK_DEFICIENT: &str =
+    "Leading fitted score covariance is numerically rank deficient.";
+pub(crate) const BEYOND_STABLE: &str = "Component exceeds the fitted stable path.";
 const NON_FINITE: &str = "Calibration statistics exceed the finite numeric range.";
 
 /// The fixed score geometry of a fitted model (`latentPathGeometry`).
@@ -270,7 +271,7 @@ pub(crate) fn cohort(x: &Mat, g: &Geometry) -> Result<LatentCohort> {
 /// `latentDiagnostics` result. Columns follow `components`.
 #[derive(Clone, Debug)]
 pub struct LatentDiagnostics {
-    /// "pca", "pcr" or "pls".
+    /// "pca", "pcr", "pls", "robust-pca" or "robust-pls".
     pub kind: &'static str,
     /// "PC" or "LV".
     pub component_label: &'static str,
@@ -299,8 +300,21 @@ pub fn latent_diagnostics(
     components: Option<&[usize]>,
     confidence: f64,
 ) -> Result<LatentDiagnostics> {
-    check_confidence(confidence)?;
     let g = geometry(model);
+    along_path(&g, |x| cohort(x, &g), xcal, others, components, confidence)
+}
+
+/// [`latent_diagnostics`] of a geometry whose rows `cohort` evaluates (a
+/// robust PLS divides by a covariance that is not diagonal).
+pub(crate) fn along_path(
+    g: &Geometry,
+    cohort: impl Fn(&Mat) -> Result<LatentCohort>,
+    xcal: &Mat,
+    others: &[&Mat],
+    components: Option<&[usize]>,
+    confidence: f64,
+) -> Result<LatentDiagnostics> {
+    check_confidence(confidence)?;
     let requested_explicit = match components {
         None => None,
         Some(c) => {
@@ -316,7 +330,7 @@ pub fn latent_diagnostics(
             Some(c.to_vec())
         }
     };
-    let mut calibration = cohort(xcal, &g)?;
+    let mut calibration = cohort(xcal)?;
     let mut valid = g.valid.clone();
     let mut reasons = g.reasons.clone();
     let mut q_limit = vec![f64::NAN; g.count];
@@ -340,7 +354,7 @@ pub fn latent_diagnostics(
     calibration.mask(&valid);
     let mut cohorts = Vec::with_capacity(others.len());
     for x in others {
-        let mut c = cohort(x, &g)?;
+        let mut c = cohort(x)?;
         c.mask(&valid);
         cohorts.push(c.select(&columns));
     }

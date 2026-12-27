@@ -985,6 +985,7 @@ section("batches whose column holds hidden results", async () => {
     return page;
   };
   const cards = async (page) => {
+    await page.waitForSelector("#batch-table-panel", { state: "attached" }); // (made by the card of the batches, which loads with the first of them)
     await page.evaluate(() => (document.getElementById("batch-table-panel").open = true));
     await idle(page);
   };

@@ -14,7 +14,8 @@
 //    to do.
 // 4. What the start module computes needs no extras: crossValidate of pls()
 //    with any algorithm (the engine's loop fits IKPLS 1), pcr() and mlr() runs
-//    where the extras cannot load.
+//    where the extras cannot load, and so does nestedValidate() with a search of
+//    one's own that uses no more.
 // 5. The module of the later families (docs/ADDING_A_FAMILY.md) comes with the
 //    first call of one of them and not before, once however many calls wait
 //    for it, needs no extras, is tried again after a failed download, says
@@ -345,10 +346,19 @@ for (const [design, options] of [["foldIds", { foldIds }], ["a partition as spli
 }
 for (const model of [pw.pcr({ components: 4 }), pw.mlr()]) await cross(model.op, { foldIds }, pw.selectFeatures({ features: [10, 100, 200, 300] }), model);
 await cross("a scaler step", { foldIds }, pw.minMaxScale(), pw.pls({ components: 4 }));
+try {
+  const template = pw.pipeline(pw.snv(), pw.pls({ components: 4 }));
+  const r = await pw.nestedValidate(async (train, inner) => ({ bestScore: (await pw.crossValidate(template, train, inner)).rmse, bestEstimator: await template.fit(train) }), cal, { foldIds });
+  const direct = await pw.crossValidate(template, cal, { foldIds });
+  out.nested = [r.score, r.score === direct.rmse].join();
+} catch (error) {
+  out.nested = error.code + ": " + error.message;
+}
 console.log(JSON.stringify(out));`;
   const out = JSON.parse(execFileSync(process.execPath, ["--input-type=module", "-e", probe], { encoding: "utf8" }));
-  const { "a scaler step": refused, ...ran } = out;
+  const { "a scaler step": refused, nested, ...ran } = out;
   check("a scaler step needs the extras, which did not load", refused.startsWith("ENGINE_FAILED: The engine's extras module did not load"), refused);
+  check("nestedValidate with a search of one's own needs none", /^[\d.]+,true$/.test(nested), nested);
   for (const [name, got] of Object.entries(ran)) {
     const same = name.startsWith("pls(") ? got === ran["pls(), foldIds"] : true;
     check(`crossValidate of ${name} runs${name.startsWith("pls(") ? ", with the numbers of pls()" : ""}`, /^[\d.]+,/.test(got) && same, got.slice(0, 120));

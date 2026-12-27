@@ -1,0 +1,4698 @@
+{
+ "source": "https://github.com/JeppeHagedorn/patworks",
+ "patworksCommit": "004e1f45ea3ed8004a0a8410982dfc1739e4fd75",
+ "note": "Transcribed from the MATLAB tests named in each case's source.",
+ "gateway": [
+  {
+   "name": "a function of one number per row",
+   "source": {
+    "file": "tests/ExplainGatewayTest.m",
+    "test": "explicitFunctionReturnsOneNumericTarget",
+    "lines": [
+     14,
+     15
+    ],
+    "matlab": [
+     "@(X) 2*X(:,1)-X(:,2));",
+     "testCase.verifyEqual(gateway.predict([1 3;4 2]),[-1;6]);"
+    ]
+   },
+   "model": {
+    "coef": [
+     [
+      2
+     ],
+     [
+      -1
+     ]
+    ],
+    "offset": 0
+   },
+   "as": "function",
+   "X": [
+    [
+     1,
+     3
+    ],
+    [
+     4,
+     2
+    ]
+   ],
+   "values": [
+    -1,
+    6
+   ]
+  },
+  {
+   "name": "several responses and none chosen",
+   "source": {
+    "file": "tests/ExplainGatewayTest.m",
+    "test": "multiresponseRequiresExplicitTarget",
+    "lines": [
+     18,
+     20,
+     21,
+     22
+    ],
+    "matlab": [
+     "@(X) [X(:,1),2*X(:,2)]);",
+     "'patworks:explain:TargetRequired'",
+     "Response=2);",
+     "testCase.verifyEqual(chosen.predict([1 3;4 2]),[6;4]);"
+    ]
+   },
+   "model": {
+    "coef": [
+     [
+      1,
+      0
+     ],
+     [
+      0,
+      2
+     ]
+    ],
+    "offset": 0
+   },
+   "as": "function",
+   "X": [
+    [
+     1,
+     3
+    ],
+    [
+     4,
+     2
+    ]
+   ],
+   "error": "patworks:explain:TargetRequired"
+  },
+  {
+   "name": "the second of two responses",
+   "source": {
+    "file": "tests/ExplainGatewayTest.m",
+    "test": "multiresponseRequiresExplicitTarget",
+    "lines": [
+     18,
+     20,
+     21,
+     22
+    ],
+    "matlab": [
+     "@(X) [X(:,1),2*X(:,2)]);",
+     "'patworks:explain:TargetRequired'",
+     "Response=2);",
+     "testCase.verifyEqual(chosen.predict([1 3;4 2]),[6;4]);"
+    ]
+   },
+   "model": {
+    "coef": [
+     [
+      1,
+      0
+     ],
+     [
+      0,
+      2
+     ]
+    ],
+    "offset": 0
+   },
+   "as": "function",
+   "options": {
+    "response": 1
+   },
+   "X": [
+    [
+     1,
+     3
+    ],
+    [
+     4,
+     2
+    ]
+   ],
+   "values": [
+    6,
+    4
+   ]
+  },
+  {
+   "name": "one row keeps its several responses",
+   "source": {
+    "file": "tests/ExplainGatewayTest.m",
+    "test": "oneQueryRowKeepsItsMultipleResponseColumns",
+    "lines": [
+     67,
+     68
+    ],
+    "matlab": [
+     "@(X) [X(:,1),X(:,2)],Response=2);",
+     "testCase.verifyEqual(gateway.predict([3 7]),7);"
+    ]
+   },
+   "model": {
+    "coef": [
+     [
+      1,
+      0
+     ],
+     [
+      0,
+      1
+     ]
+    ],
+    "offset": 0
+   },
+   "as": "function",
+   "options": {
+    "response": 1
+   },
+   "X": [
+    [
+     3,
+     7
+    ]
+   ],
+   "values": [
+    7
+   ]
+  },
+  {
+   "name": "a model that is not fitted",
+   "source": {
+    "file": "tests/ExplainGatewayTest.m",
+    "test": "rejectsUnfittedTemplatesWithoutCallingFit",
+    "lines": [
+     26,
+     27
+    ],
+    "matlab": [
+     "IsFitted=false",
+     "'patworks:explain:UnfittedModel'"
+    ]
+   },
+   "as": "template",
+   "error": "patworks:explain:UnfittedModel"
+  },
+  {
+   "name": "the score of a class, in the order of the model's classes",
+   "source": {
+    "file": "tests/ExplainGatewayTest.m",
+    "test": "actualClassOrderSelectsTheRequestedScore",
+    "lines": [
+     43,
+     44,
+     45,
+     46,
+     47
+    ],
+    "matlab": [
+     "X=[1 2;3 5;4 1];",
+     "explaintest.PredictionModel([1 4;2 -3],Classes=[\"zeta\";\"alpha\"]);",
+     "ClassLabel=\"alpha\"",
+     "testCase.verifyEqual(gateway.predict(X),4*X(:,1)-3*X(:,2));",
+     "\"class-score\""
+    ]
+   },
+   "model": {
+    "coef": [
+     [
+      1,
+      4
+     ],
+     [
+      2,
+      -3
+     ]
+    ],
+    "offset": 0,
+    "classes": [
+     "zeta",
+     "alpha"
+    ]
+   },
+   "options": {
+    "classLabel": "alpha"
+   },
+   "X": [
+    [
+     1,
+     2
+    ],
+    [
+     3,
+     5
+    ],
+    [
+     4,
+     1
+    ]
+   ],
+   "values": [
+    -2,
+    -3,
+    13
+   ],
+   "outputKind": "class-score"
+  },
+  {
+   "name": "a classifier without a class",
+   "source": {
+    "file": "tests/ExplainGatewayTest.m",
+    "test": "classScoresNeedLabelAndExactClassWidth",
+    "lines": [
+     52,
+     53,
+     54,
+     55,
+     58
+    ],
+    "matlab": [
+     "'patworks:explain:ClassRequired'",
+     "ClassLabel=\"missing\"",
+     "'patworks:explain:ClassLabel'",
+     "Invalid=\"wrongScores\"",
+     "'patworks:explain:Prediction'"
+    ]
+   },
+   "model": {
+    "coef": [
+     [
+      1,
+      0
+     ],
+     [
+      0,
+      1
+     ]
+    ],
+    "offset": 0,
+    "classes": [
+     "zeta",
+     "alpha"
+    ]
+   },
+   "error": "patworks:explain:ClassRequired"
+  },
+  {
+   "name": "a class the model does not have",
+   "source": {
+    "file": "tests/ExplainGatewayTest.m",
+    "test": "classScoresNeedLabelAndExactClassWidth",
+    "lines": [
+     52,
+     53,
+     54,
+     55,
+     58
+    ],
+    "matlab": [
+     "'patworks:explain:ClassRequired'",
+     "ClassLabel=\"missing\"",
+     "'patworks:explain:ClassLabel'",
+     "Invalid=\"wrongScores\"",
+     "'patworks:explain:Prediction'"
+    ]
+   },
+   "model": {
+    "coef": [
+     [
+      1,
+      0
+     ],
+     [
+      0,
+      1
+     ]
+    ],
+    "offset": 0,
+    "classes": [
+     "zeta",
+     "alpha"
+    ]
+   },
+   "options": {
+    "classLabel": "missing"
+   },
+   "error": "patworks:explain:ClassLabel"
+  },
+  {
+   "name": "scores of another width than the classes",
+   "source": {
+    "file": "tests/ExplainGatewayTest.m",
+    "test": "classScoresNeedLabelAndExactClassWidth",
+    "lines": [
+     52,
+     53,
+     54,
+     55,
+     58
+    ],
+    "matlab": [
+     "'patworks:explain:ClassRequired'",
+     "ClassLabel=\"missing\"",
+     "'patworks:explain:ClassLabel'",
+     "Invalid=\"wrongScores\"",
+     "'patworks:explain:Prediction'"
+    ]
+   },
+   "model": {
+    "coef": [
+     [
+      1,
+      0
+     ],
+     [
+      0,
+      1
+     ]
+    ],
+    "offset": 0,
+    "classes": [
+     "zeta",
+     "alpha"
+    ],
+    "invalid": "wrongScores"
+   },
+   "options": {
+    "classLabel": "alpha"
+   },
+   "X": [
+    [
+     1,
+     1
+    ],
+    [
+     1,
+     1
+    ],
+    [
+     1,
+     1
+    ]
+   ],
+   "error": "patworks:explain:Prediction"
+  },
+  {
+   "name": "a prediction that is infinite",
+   "source": {
+    "file": "tests/ExplainGatewayTest.m",
+    "test": "invalidPredictionsFailBeforeExplanation",
+    "lines": [
+     62,
+     63,
+     64
+    ],
+    "matlab": [
+     "explaintest.PredictionModel([1;2],Invalid=invalid)",
+     "gateway.predict(ones(3,2))",
+     "'patworks:explain:Prediction'"
+    ]
+   },
+   "model": {
+    "coef": [
+     [
+      1
+     ],
+     [
+      2
+     ]
+    ],
+    "offset": 0,
+    "invalid": "infinite"
+   },
+   "X": [
+    [
+     1,
+     1
+    ],
+    [
+     1,
+     1
+    ],
+    [
+     1,
+     1
+    ]
+   ],
+   "error": "patworks:explain:Prediction"
+  },
+  {
+   "name": "a prediction that is wrongRows",
+   "source": {
+    "file": "tests/ExplainGatewayTest.m",
+    "test": "invalidPredictionsFailBeforeExplanation",
+    "lines": [
+     62,
+     63,
+     64
+    ],
+    "matlab": [
+     "explaintest.PredictionModel([1;2],Invalid=invalid)",
+     "gateway.predict(ones(3,2))",
+     "'patworks:explain:Prediction'"
+    ]
+   },
+   "model": {
+    "coef": [
+     [
+      1
+     ],
+     [
+      2
+     ]
+    ],
+    "offset": 0,
+    "invalid": "wrongRows"
+   },
+   "X": [
+    [
+     1,
+     1
+    ],
+    [
+     1,
+     1
+    ],
+    [
+     1,
+     1
+    ]
+   ],
+   "error": "patworks:explain:Prediction"
+  },
+  {
+   "name": "a prediction that is text",
+   "source": {
+    "file": "tests/ExplainGatewayTest.m",
+    "test": "invalidPredictionsFailBeforeExplanation",
+    "lines": [
+     62,
+     63,
+     64
+    ],
+    "matlab": [
+     "explaintest.PredictionModel([1;2],Invalid=invalid)",
+     "gateway.predict(ones(3,2))",
+     "'patworks:explain:Prediction'"
+    ]
+   },
+   "model": {
+    "coef": [
+     [
+      1
+     ],
+     [
+      2
+     ]
+    ],
+    "offset": 0,
+    "invalid": "text"
+   },
+   "X": [
+    [
+     1,
+     1
+    ],
+    [
+     1,
+     1
+    ],
+    [
+     1,
+     1
+    ]
+   ],
+   "error": "patworks:explain:Prediction"
+  },
+  {
+   "name": "a class score of a pipeline goes through its steps",
+   "source": {
+    "file": "tests/ExplainClassificationTest.m",
+    "test": "calibratedClassScoresApplyTheActualFittedPipelinePrefix",
+    "lines": [
+     31,
+     32,
+     38
+    ],
+    "matlab": [
+     "X=[-3 2;-2 5;-1 1;1 -1;2 4;3 -2];",
+     "patworks.preprocessing.StandardScaler()",
+     "testCase.verifyEqual(gateway.predict(X),scores(:,2),AbsTol=1e-12);"
+    ]
+   },
+   "as": "scaled classifier",
+   "X": [
+    [
+     -3,
+     2
+    ],
+    [
+     -2,
+     5
+    ],
+    [
+     -1,
+     1
+    ],
+    [
+     1,
+     -1
+    ],
+    [
+     2,
+     4
+    ],
+    [
+     3,
+     -2
+    ]
+   ],
+   "labels": [
+    "zeta",
+    "zeta",
+    "zeta",
+    "alpha",
+    "alpha",
+    "alpha"
+   ],
+   "options": {
+    "classLabel": "alpha"
+   },
+   "tol": 1e-12
+  },
+  {
+   "name": "labels that are numbers",
+   "source": {
+    "file": "tests/ExplainClassificationTest.m",
+    "test": "explicitLabelGatewayRetainsNumericLabelsAndDefaultsToAccuracy",
+    "lines": [
+     23,
+     24,
+     25,
+     28
+    ],
+    "matlab": [
+     "explaintest.PredictionModel([-1 1],Classes=[10;80]);",
+     "PredictionType=\"labels\"",
+     "testCase.verifyEqual(gateway.predict([-1;2]),[10;80]);",
+     "\"class-label\""
+    ]
+   },
+   "model": {
+    "coef": [
+     [
+      -1,
+      1
+     ]
+    ],
+    "offset": 0,
+    "classes": [
+     10,
+     80
+    ]
+   },
+   "options": {
+    "predictionType": "labels"
+   },
+   "X": [
+    [
+     -1
+    ],
+    [
+     2
+    ]
+   ],
+   "labels": [
+    10,
+    80
+   ],
+   "outputKind": "class-label"
+  },
+  {
+   "name": "a function that gives text where numbers are asked for",
+   "source": {
+    "file": "tests/ExplainClassificationTest.m",
+    "test": "numericFunctionCallbacksStillRequireNumericPredictions",
+    "lines": [
+     58,
+     60
+    ],
+    "matlab": [
+     "repmat(\"class\",size(X,1),1)",
+     "'patworks:explain:Prediction'"
+    ]
+   },
+   "model": {
+    "coef": [
+     [
+      1
+     ],
+     [
+      2
+     ]
+    ],
+    "offset": 0,
+    "invalid": "text"
+   },
+   "as": "function",
+   "X": [
+    [
+     1,
+     1
+    ],
+    [
+     1,
+     1
+    ],
+    [
+     1,
+     1
+    ]
+   ],
+   "error": "patworks:explain:Prediction"
+  },
+  {
+   "name": "a classifier with labels only",
+   "source": {
+    "file": "tests/ExplainPLSDATest.m",
+    "test": "unsupportedContinuousInterfacesHaveAnActionableBoundary",
+    "lines": [
+     38,
+     40
+    ],
+    "matlab": [
+     "explaintest.LabelsOnlyModel(),ClassLabel=\"high\"",
+     "'patworks:explain:ClassScoresUnavailable'"
+    ]
+   },
+   "model": {
+    "coef": [
+     [
+      1,
+      0
+     ],
+     [
+      0,
+      1
+     ]
+    ],
+    "offset": 0,
+    "classes": [
+     "low",
+     "high"
+    ],
+    "invalid": "labelsOnly"
+   },
+   "options": {
+    "classLabel": "high"
+   },
+   "X": [
+    [
+     1,
+     1
+    ],
+    [
+     1,
+     1
+    ],
+    [
+     1,
+     1
+    ]
+   ],
+   "error": "patworks:explain:ClassScoresUnavailable"
+  },
+  {
+   "name": "the margin of two classes has the sign of the class",
+   "source": {
+    "file": "tests/ExplainPLSDATest.m",
+    "test": "binaryMarginsUseTheActualFirstAndSecondClassSigns",
+    "lines": [
+     16,
+     17
+    ],
+    "matlab": [
+     "testCase.verifyEqual(first.predict(X),-expected,AbsTol=1e-12);",
+     "testCase.verifyEqual(second.predict(X),expected,AbsTol=1e-12);"
+    ]
+   },
+   "as": "two classes on beer",
+   "tol": 1e-12
+  },
+  {
+   "name": "more classes: the column of the class",
+   "source": {
+    "file": "tests/ExplainPLSDATest.m",
+    "test": "multiclassScoresPreserveSortedActualLabelColumnMapping",
+    "lines": [
+     26,
+     27
+    ],
+    "matlab": [
+     "testCase.verifyEqual(gateway.predict(X),expected(:,2),AbsTol=1e-12);",
+     "\"negative centroid distance\""
+    ]
+   },
+   "as": "three classes on beer",
+   "tol": 1e-12
+  }
+ ],
+ "importance": [
+  {
+   "name": "a linear model: the squared error of the exchanged values, and nothing for a variable it does not use",
+   "source": {
+    "file": "tests/ExplainPermutationTest.m",
+    "test": "knownLinearAndNullFeatureHaveHandCalculatedLosses",
+    "lines": [
+     11,
+     13,
+     14,
+     15,
+     16,
+     17,
+     18
+    ],
+    "matlab": [
+     "X=[(1:8).',cos((1:8).')]; y=2*X(:,1);",
+     "explaintest.PredictionModel([2;0]),X,y,Scoring=\"mse\",NumRepeats=3,Seed=19);",
+     "expected=mean((2*reshape(X(result.RowPermutations,1),8,3)-y).^2,1);",
+     "testCase.verifyEqual(result.Importance(1,:),expected,AbsTol=1e-12);",
+     "testCase.verifyEqual(result.Importance(2,:),zeros(1,3));",
+     "testCase.verifyEqual(result.BaselineScore,0);",
+     "testCase.verifyEqual(result.Work.PredictionRows,8*(1+2*3));"
+    ]
+   },
+   "model": {
+    "coef": [
+     [
+      2
+     ],
+     [
+      0
+     ]
+    ],
+    "offset": 0
+   },
+   "X": [
+    [
+     1,
+     0.5403023058681398
+    ],
+    [
+     2,
+     -0.4161468365471424
+    ],
+    [
+     3,
+     -0.9899924966004454
+    ],
+    [
+     4,
+     -0.6536436208636119
+    ],
+    [
+     5,
+     0.28366218546322625
+    ],
+    [
+     6,
+     0.960170286650366
+    ],
+    [
+     7,
+     0.7539022543433046
+    ],
+    [
+     8,
+     -0.14550003380861354
+    ]
+   ],
+   "y": [
+    2,
+    4,
+    6,
+    8,
+    10,
+    12,
+    14,
+    16
+   ],
+   "options": {
+    "scoring": "mse",
+    "numRepeats": 3,
+    "seed": 19
+   },
+   "holds": "squared error of the first column",
+   "tol": 1e-12,
+   "predictionRows": 56
+  },
+  {
+   "name": "two equal variables shuffled together: four times one of them",
+   "source": {
+    "file": "tests/ExplainPermutationTest.m",
+    "test": "duplicatePredictorsMoveJointlyWithinDeclaredGroup",
+    "lines": [
+     21,
+     23,
+     25,
+     26
+    ],
+    "matlab": [
+     "X=repmat((1:8).',1,2); y=sum(X,2);",
+     "Scoring=\"mse\",NumRepeats=3,Seed=7);",
+     "VariableGroups={[1 2]},Scoring=\"mse\",NumRepeats=3,Seed=7);",
+     "testCase.verifyEqual(grouped.Importance,4*separate.Importance(1,:),AbsTol=1e-12);"
+    ]
+   },
+   "model": {
+    "coef": [
+     [
+      1
+     ],
+     [
+      1
+     ]
+    ],
+    "offset": 0
+   },
+   "as": "function",
+   "X": [
+    [
+     1,
+     1
+    ],
+    [
+     2,
+     2
+    ],
+    [
+     3,
+     3
+    ],
+    [
+     4,
+     4
+    ],
+    [
+     5,
+     5
+    ],
+    [
+     6,
+     6
+    ],
+    [
+     7,
+     7
+    ],
+    [
+     8,
+     8
+    ]
+   ],
+   "y": [
+    2,
+    4,
+    6,
+    8,
+    10,
+    12,
+    14,
+    16
+   ],
+   "options": {
+    "scoring": "mse",
+    "numRepeats": 3,
+    "seed": 7
+   },
+   "grouped": [
+    [
+     0,
+     1
+    ]
+   ],
+   "holds": "four times",
+   "tol": 1e-12
+  },
+  {
+   "name": "rows change places within their block",
+   "source": {
+    "file": "tests/ExplainPermutationTest.m",
+    "test": "rowBlocksConstrainExchangesAndPreserveCallerRNG",
+    "lines": [
+     29,
+     32,
+     33
+    ],
+    "matlab": [
+     "X=[(1:9).',zeros(9,1)]; blocks=repelem((1:3).',3);",
+     "RowBlocks=blocks,NumRepeats=4,Seed=91);",
+     "testCase.verifyEqual(reshape(blocks(result.RowPermutations),9,4),repmat(blocks,1,4));"
+    ]
+   },
+   "model": {
+    "coef": [
+     [
+      1
+     ],
+     [
+      0
+     ]
+    ],
+    "offset": 0
+   },
+   "as": "function",
+   "X": [
+    [
+     1,
+     0
+    ],
+    [
+     2,
+     0
+    ],
+    [
+     3,
+     0
+    ],
+    [
+     4,
+     0
+    ],
+    [
+     5,
+     0
+    ],
+    [
+     6,
+     0
+    ],
+    [
+     7,
+     0
+    ],
+    [
+     8,
+     0
+    ],
+    [
+     9,
+     0
+    ]
+   ],
+   "y": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9
+   ],
+   "options": {
+    "rowBlocks": [
+     1,
+     1,
+     1,
+     2,
+     2,
+     2,
+     3,
+     3,
+     3
+    ],
+    "numRepeats": 4,
+    "seed": 91
+   },
+   "holds": "blocks"
+  },
+  {
+   "name": "a score that is good when high has the sign of a loss",
+   "source": {
+    "file": "tests/ExplainPermutationTest.m",
+    "test": "largerAndSmallerMetricsHaveTheSameDegradationSign",
+    "lines": [
+     38,
+     39,
+     41,
+     42,
+     43,
+     44
+    ],
+    "matlab": [
+     "X=(1:8).'; y=X;",
+     "Scoring=\"mse\",NumRepeats=2,Seed=4);",
+     "Scoring=@(truth,prediction) -mean((truth-prediction).^2), ...",
+     "Direction=\"maximize\",NumRepeats=2,Seed=4);",
+     "testCase.verifyEqual(score.Importance,loss.Importance,AbsTol=1e-12);",
+     "testCase.verifyGreaterThan(score.MeanImportance,0);"
+    ]
+   },
+   "model": {
+    "coef": [
+     [
+      1
+     ]
+    ],
+    "offset": 0
+   },
+   "as": "function",
+   "X": [
+    [
+     1
+    ],
+    [
+     2
+    ],
+    [
+     3
+    ],
+    [
+     4
+    ],
+    [
+     5
+    ],
+    [
+     6
+    ],
+    [
+     7
+    ],
+    [
+     8
+    ]
+   ],
+   "y": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8
+   ],
+   "options": {
+    "scoring": "mse",
+    "numRepeats": 2,
+    "seed": 4
+   },
+   "holds": "same as minus mse",
+   "tol": 1e-12
+  },
+  {
+   "name": "more predictions than allowed: refused before the first",
+   "source": {
+    "file": "tests/ExplainPermutationTest.m",
+    "test": "budgetRejectsBeforeTheFirstPrediction",
+    "lines": [
+     49,
+     50,
+     51
+    ],
+    "matlab": [
+     "f,ones(5,2),ones(5,1),NumRepeats=3,MaxEvaluations=34), ...",
+     "'patworks:explain:Budget'",
+     "testCase.verifyEqual(readCount(),0);"
+    ]
+   },
+   "model": {
+    "coef": [
+     [
+      1
+     ],
+     [
+      0
+     ]
+    ],
+    "offset": 0
+   },
+   "as": "function",
+   "X": [
+    [
+     1,
+     1
+    ],
+    [
+     1,
+     1
+    ],
+    [
+     1,
+     1
+    ],
+    [
+     1,
+     1
+    ],
+    [
+     1,
+     1
+    ]
+   ],
+   "y": [
+    1,
+    1,
+    1,
+    1,
+    1
+   ],
+   "options": {
+    "numRepeats": 3,
+    "maxEvaluations": 34
+   },
+   "error": "patworks:explain:Budget",
+   "calls": 0
+  },
+  {
+   "name": "one prediction more than allowed",
+   "source": {
+    "file": "tests/ExplainDeterminismTest.m",
+    "test": "integerRepeatCountsCannotSaturateThePreflightBudget",
+    "lines": [
+     13,
+     14,
+     15,
+     16
+    ],
+    "matlab": [
+     "predictor,reshape(1:200,100,2),(1:100).', ...",
+     "NumRepeats=uint8(3),MaxEvaluations=699), ...",
+     "'patworks:explain:Budget'",
+     "testCase.verifyEqual(readCount(),0);"
+    ]
+   },
+   "model": {
+    "coef": [
+     [
+      1
+     ],
+     [
+      0
+     ]
+    ],
+    "offset": 0
+   },
+   "as": "function",
+   "X": [
+    [
+     1,
+     101
+    ],
+    [
+     2,
+     102
+    ],
+    [
+     3,
+     103
+    ],
+    [
+     4,
+     104
+    ],
+    [
+     5,
+     105
+    ],
+    [
+     6,
+     106
+    ],
+    [
+     7,
+     107
+    ],
+    [
+     8,
+     108
+    ],
+    [
+     9,
+     109
+    ],
+    [
+     10,
+     110
+    ],
+    [
+     11,
+     111
+    ],
+    [
+     12,
+     112
+    ],
+    [
+     13,
+     113
+    ],
+    [
+     14,
+     114
+    ],
+    [
+     15,
+     115
+    ],
+    [
+     16,
+     116
+    ],
+    [
+     17,
+     117
+    ],
+    [
+     18,
+     118
+    ],
+    [
+     19,
+     119
+    ],
+    [
+     20,
+     120
+    ],
+    [
+     21,
+     121
+    ],
+    [
+     22,
+     122
+    ],
+    [
+     23,
+     123
+    ],
+    [
+     24,
+     124
+    ],
+    [
+     25,
+     125
+    ],
+    [
+     26,
+     126
+    ],
+    [
+     27,
+     127
+    ],
+    [
+     28,
+     128
+    ],
+    [
+     29,
+     129
+    ],
+    [
+     30,
+     130
+    ],
+    [
+     31,
+     131
+    ],
+    [
+     32,
+     132
+    ],
+    [
+     33,
+     133
+    ],
+    [
+     34,
+     134
+    ],
+    [
+     35,
+     135
+    ],
+    [
+     36,
+     136
+    ],
+    [
+     37,
+     137
+    ],
+    [
+     38,
+     138
+    ],
+    [
+     39,
+     139
+    ],
+    [
+     40,
+     140
+    ],
+    [
+     41,
+     141
+    ],
+    [
+     42,
+     142
+    ],
+    [
+     43,
+     143
+    ],
+    [
+     44,
+     144
+    ],
+    [
+     45,
+     145
+    ],
+    [
+     46,
+     146
+    ],
+    [
+     47,
+     147
+    ],
+    [
+     48,
+     148
+    ],
+    [
+     49,
+     149
+    ],
+    [
+     50,
+     150
+    ],
+    [
+     51,
+     151
+    ],
+    [
+     52,
+     152
+    ],
+    [
+     53,
+     153
+    ],
+    [
+     54,
+     154
+    ],
+    [
+     55,
+     155
+    ],
+    [
+     56,
+     156
+    ],
+    [
+     57,
+     157
+    ],
+    [
+     58,
+     158
+    ],
+    [
+     59,
+     159
+    ],
+    [
+     60,
+     160
+    ],
+    [
+     61,
+     161
+    ],
+    [
+     62,
+     162
+    ],
+    [
+     63,
+     163
+    ],
+    [
+     64,
+     164
+    ],
+    [
+     65,
+     165
+    ],
+    [
+     66,
+     166
+    ],
+    [
+     67,
+     167
+    ],
+    [
+     68,
+     168
+    ],
+    [
+     69,
+     169
+    ],
+    [
+     70,
+     170
+    ],
+    [
+     71,
+     171
+    ],
+    [
+     72,
+     172
+    ],
+    [
+     73,
+     173
+    ],
+    [
+     74,
+     174
+    ],
+    [
+     75,
+     175
+    ],
+    [
+     76,
+     176
+    ],
+    [
+     77,
+     177
+    ],
+    [
+     78,
+     178
+    ],
+    [
+     79,
+     179
+    ],
+    [
+     80,
+     180
+    ],
+    [
+     81,
+     181
+    ],
+    [
+     82,
+     182
+    ],
+    [
+     83,
+     183
+    ],
+    [
+     84,
+     184
+    ],
+    [
+     85,
+     185
+    ],
+    [
+     86,
+     186
+    ],
+    [
+     87,
+     187
+    ],
+    [
+     88,
+     188
+    ],
+    [
+     89,
+     189
+    ],
+    [
+     90,
+     190
+    ],
+    [
+     91,
+     191
+    ],
+    [
+     92,
+     192
+    ],
+    [
+     93,
+     193
+    ],
+    [
+     94,
+     194
+    ],
+    [
+     95,
+     195
+    ],
+    [
+     96,
+     196
+    ],
+    [
+     97,
+     197
+    ],
+    [
+     98,
+     198
+    ],
+    [
+     99,
+     199
+    ],
+    [
+     100,
+     200
+    ]
+   ],
+   "y": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
+    20,
+    21,
+    22,
+    23,
+    24,
+    25,
+    26,
+    27,
+    28,
+    29,
+    30,
+    31,
+    32,
+    33,
+    34,
+    35,
+    36,
+    37,
+    38,
+    39,
+    40,
+    41,
+    42,
+    43,
+    44,
+    45,
+    46,
+    47,
+    48,
+    49,
+    50,
+    51,
+    52,
+    53,
+    54,
+    55,
+    56,
+    57,
+    58,
+    59,
+    60,
+    61,
+    62,
+    63,
+    64,
+    65,
+    66,
+    67,
+    68,
+    69,
+    70,
+    71,
+    72,
+    73,
+    74,
+    75,
+    76,
+    77,
+    78,
+    79,
+    80,
+    81,
+    82,
+    83,
+    84,
+    85,
+    86,
+    87,
+    88,
+    89,
+    90,
+    91,
+    92,
+    93,
+    94,
+    95,
+    96,
+    97,
+    98,
+    99,
+    100
+   ],
+   "options": {
+    "numRepeats": 3,
+    "maxEvaluations": 699
+   },
+   "error": "patworks:explain:Budget",
+   "calls": 0
+  },
+  {
+   "name": "groups that overlap",
+   "source": {
+    "file": "tests/ExplainPermutationTest.m",
+    "test": "overlappingGroupsAndUnspecifiedCallbackDirectionAreRejected",
+    "lines": [
+     56,
+     57,
+     59,
+     60
+    ],
+    "matlab": [
+     "@(X) X(:,1),X,ones(4,1),VariableGroups={[1 2],[2 3]}), ...",
+     "'patworks:explain:Groups'",
+     "@(X) X(:,1),X,ones(4,1),Scoring=@(truth,prediction) mean(truth-prediction)), ...",
+     "'patworks:explain:Direction'"
+    ]
+   },
+   "model": {
+    "coef": [
+     [
+      1
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ]
+    ],
+    "offset": 0
+   },
+   "as": "function",
+   "X": [
+    [
+     1,
+     1,
+     1
+    ],
+    [
+     1,
+     1,
+     1
+    ],
+    [
+     1,
+     1,
+     1
+    ],
+    [
+     1,
+     1,
+     1
+    ]
+   ],
+   "y": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "options": {
+    "variableGroups": [
+     [
+      0,
+      1
+     ],
+     [
+      1,
+      2
+     ]
+    ]
+   },
+   "error": "patworks:explain:Groups"
+  },
+  {
+   "name": "a scoring function without a direction",
+   "source": {
+    "file": "tests/ExplainPermutationTest.m",
+    "test": "overlappingGroupsAndUnspecifiedCallbackDirectionAreRejected",
+    "lines": [
+     56,
+     57,
+     59,
+     60
+    ],
+    "matlab": [
+     "@(X) X(:,1),X,ones(4,1),VariableGroups={[1 2],[2 3]}), ...",
+     "'patworks:explain:Groups'",
+     "@(X) X(:,1),X,ones(4,1),Scoring=@(truth,prediction) mean(truth-prediction)), ...",
+     "'patworks:explain:Direction'"
+    ]
+   },
+   "model": {
+    "coef": [
+     [
+      1
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ]
+    ],
+    "offset": 0
+   },
+   "as": "function",
+   "X": [
+    [
+     1,
+     1,
+     1
+    ],
+    [
+     1,
+     1,
+     1
+    ],
+    [
+     1,
+     1,
+     1
+    ],
+    [
+     1,
+     1,
+     1
+    ]
+   ],
+   "y": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "scoring": "mean difference",
+   "error": "patworks:explain:Direction"
+  },
+  {
+   "name": "groups that are no list of lists",
+   "source": {
+    "file": "tests/ExplainPermutationTest.m",
+    "test": "malformedGroupsNamesAndFeaturesAreRejected",
+    "lines": [
+     65,
+     67,
+     70
+    ],
+    "matlab": [
+     "f,X,y,VariableGroups=[1 2]),'patworks:explain:Groups');",
+     "f,X,y,VariableGroups={1,[2 3]},VariableGroupNames=\"only one\"), ...",
+     "f,X,y,VariableGroups={1,[2 3]},VariableGroupNames=[\"peak\",\"\"]), ..."
+    ]
+   },
+   "model": {
+    "coef": [
+     [
+      1
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ]
+    ],
+    "offset": 0
+   },
+   "as": "function",
+   "X": [
+    [
+     1,
+     1,
+     1
+    ],
+    [
+     1,
+     1,
+     1
+    ],
+    [
+     1,
+     1,
+     1
+    ],
+    [
+     1,
+     1,
+     1
+    ]
+   ],
+   "y": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "options": {
+    "variableGroups": [
+     0,
+     1
+    ]
+   },
+   "error": "patworks:explain:Groups"
+  },
+  {
+   "name": "one name for two groups",
+   "source": {
+    "file": "tests/ExplainPermutationTest.m",
+    "test": "malformedGroupsNamesAndFeaturesAreRejected",
+    "lines": [
+     65,
+     67,
+     70
+    ],
+    "matlab": [
+     "f,X,y,VariableGroups=[1 2]),'patworks:explain:Groups');",
+     "f,X,y,VariableGroups={1,[2 3]},VariableGroupNames=\"only one\"), ...",
+     "f,X,y,VariableGroups={1,[2 3]},VariableGroupNames=[\"peak\",\"\"]), ..."
+    ]
+   },
+   "model": {
+    "coef": [
+     [
+      1
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ]
+    ],
+    "offset": 0
+   },
+   "as": "function",
+   "X": [
+    [
+     1,
+     1,
+     1
+    ],
+    [
+     1,
+     1,
+     1
+    ],
+    [
+     1,
+     1,
+     1
+    ],
+    [
+     1,
+     1,
+     1
+    ]
+   ],
+   "y": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "options": {
+    "variableGroups": [
+     [
+      0
+     ],
+     [
+      1,
+      2
+     ]
+    ],
+    "variableGroupNames": [
+     "only one"
+    ]
+   },
+   "error": "patworks:explain:Groups"
+  },
+  {
+   "name": "an empty name",
+   "source": {
+    "file": "tests/ExplainPermutationTest.m",
+    "test": "malformedGroupsNamesAndFeaturesAreRejected",
+    "lines": [
+     65,
+     67,
+     70
+    ],
+    "matlab": [
+     "f,X,y,VariableGroups=[1 2]),'patworks:explain:Groups');",
+     "f,X,y,VariableGroups={1,[2 3]},VariableGroupNames=\"only one\"), ...",
+     "f,X,y,VariableGroups={1,[2 3]},VariableGroupNames=[\"peak\",\"\"]), ..."
+    ]
+   },
+   "model": {
+    "coef": [
+     [
+      1
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ]
+    ],
+    "offset": 0
+   },
+   "as": "function",
+   "X": [
+    [
+     1,
+     1,
+     1
+    ],
+    [
+     1,
+     1,
+     1
+    ],
+    [
+     1,
+     1,
+     1
+    ],
+    [
+     1,
+     1,
+     1
+    ]
+   ],
+   "y": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "options": {
+    "variableGroups": [
+     [
+      0
+     ],
+     [
+      1,
+      2
+     ]
+    ],
+    "variableGroupNames": [
+     "peak",
+     ""
+    ]
+   },
+   "error": "patworks:explain:Groups"
+  },
+  {
+   "name": "a scoring function that gives NaN",
+   "source": {
+    "file": "tests/ExplainBoundaryTest.m",
+    "test": "aMetricCallbackMustReturnOneFiniteRealScalar",
+    "lines": [
+     32,
+     33
+    ],
+    "matlab": [
+     "@(X) X,(1:4).',(1:4).',Scoring=@(~,~) NaN,Direction=\"minimize\"), ...",
+     "'patworks:explain:Metric'"
+    ]
+   },
+   "model": {
+    "coef": [
+     [
+      1
+     ]
+    ],
+    "offset": 0
+   },
+   "as": "function",
+   "X": [
+    [
+     1
+    ],
+    [
+     2
+    ],
+    [
+     3
+    ],
+    [
+     4
+    ]
+   ],
+   "y": [
+    1,
+    2,
+    3,
+    4
+   ],
+   "scoring": "NaN",
+   "options": {
+    "direction": "minimize"
+   },
+   "error": "patworks:explain:Metric"
+  },
+  {
+   "name": "an error of the scoring function reaches the caller",
+   "source": {
+    "file": "tests/ExplainCallbackBoundaryTest.m",
+    "test": "metricErrorsAlsoRestoreTheExactCallerStream",
+    "lines": [
+     29,
+     30
+    ],
+    "matlab": [
+     "@(X) X,(1:4).',(1:4).',Scoring=@failingMetric,Direction=\"minimize\"), ...",
+     "'explaintest:MetricFailure'"
+    ]
+   },
+   "model": {
+    "coef": [
+     [
+      1
+     ]
+    ],
+    "offset": 0
+   },
+   "as": "function",
+   "X": [
+    [
+     1
+    ],
+    [
+     2
+    ],
+    [
+     3
+    ],
+    [
+     4
+    ]
+   ],
+   "y": [
+    1,
+    2,
+    3,
+    4
+   ],
+   "scoring": "failing",
+   "options": {
+    "direction": "minimize"
+   },
+   "error": "explaintest:MetricFailure"
+  },
+  {
+   "name": "weights [1, 1, 1]",
+   "source": {
+    "file": "tests/ExplainCallbackBoundaryTest.m",
+    "test": "callbackWeightsUseTheSharedValidationContract",
+    "lines": [
+     37,
+     38
+    ],
+    "matlab": [
+     "Direction=\"minimize\",SampleWeights=invalidWeights), ...",
+     "'patworks:metrics:InvalidWeights'"
+    ]
+   },
+   "model": {
+    "coef": [
+     [
+      1
+     ]
+    ],
+    "offset": 0
+   },
+   "as": "function",
+   "X": [
+    [
+     1
+    ],
+    [
+     2
+    ],
+    [
+     3
+    ],
+    [
+     4
+    ]
+   ],
+   "y": [
+    1,
+    2,
+    3,
+    4
+   ],
+   "scoring": "zero",
+   "options": {
+    "direction": "minimize",
+    "weights": [
+     1,
+     1,
+     1
+    ]
+   },
+   "error": "patworks:metrics:InvalidWeights"
+  },
+  {
+   "name": "weights [-1, 1, 1, 1]",
+   "source": {
+    "file": "tests/ExplainCallbackBoundaryTest.m",
+    "test": "callbackWeightsUseTheSharedValidationContract",
+    "lines": [
+     37,
+     38
+    ],
+    "matlab": [
+     "Direction=\"minimize\",SampleWeights=invalidWeights), ...",
+     "'patworks:metrics:InvalidWeights'"
+    ]
+   },
+   "model": {
+    "coef": [
+     [
+      1
+     ]
+    ],
+    "offset": 0
+   },
+   "as": "function",
+   "X": [
+    [
+     1
+    ],
+    [
+     2
+    ],
+    [
+     3
+    ],
+    [
+     4
+    ]
+   ],
+   "y": [
+    1,
+    2,
+    3,
+    4
+   ],
+   "scoring": "zero",
+   "options": {
+    "direction": "minimize",
+    "weights": [
+     -1,
+     1,
+     1,
+     1
+    ]
+   },
+   "error": "patworks:metrics:InvalidWeights"
+  },
+  {
+   "name": "weights [0, 0, 0, 0]",
+   "source": {
+    "file": "tests/ExplainCallbackBoundaryTest.m",
+    "test": "callbackWeightsUseTheSharedValidationContract",
+    "lines": [
+     37,
+     38
+    ],
+    "matlab": [
+     "Direction=\"minimize\",SampleWeights=invalidWeights), ...",
+     "'patworks:metrics:InvalidWeights'"
+    ]
+   },
+   "model": {
+    "coef": [
+     [
+      1
+     ]
+    ],
+    "offset": 0
+   },
+   "as": "function",
+   "X": [
+    [
+     1
+    ],
+    [
+     2
+    ],
+    [
+     3
+    ],
+    [
+     4
+    ]
+   ],
+   "y": [
+    1,
+    2,
+    3,
+    4
+   ],
+   "scoring": "zero",
+   "options": {
+    "direction": "minimize",
+    "weights": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "error": "patworks:metrics:InvalidWeights"
+  },
+  {
+   "name": "a scoring function gets the weights",
+   "source": {
+    "file": "tests/ExplainCallbackBoundaryTest.m",
+    "test": "callbackWeightsAreValidatedColumnVectors",
+    "lines": [
+     41,
+     43,
+     44,
+     45,
+     46
+    ],
+    "matlab": [
+     "X=(1:4).'; weights=[1;2;3;4];",
+     "Scoring=@weightedMetric,Direction=\"minimize\",SampleWeights=weights.',NumRepeats=2);",
+     "expected=sum(weights.*reshape(X(result.RowPermutations),4,2).^2,1)/sum(weights);",
+     "testCase.verifyEqual(result.BaselineScore,sum(weights.*X.^2)/sum(weights),AbsTol=1e-12);",
+     "testCase.verifyEqual(result.PermutedScores,expected,AbsTol=1e-12);"
+    ]
+   },
+   "model": {
+    "coef": [
+     [
+      1
+     ]
+    ],
+    "offset": 0
+   },
+   "as": "function",
+   "X": [
+    [
+     1
+    ],
+    [
+     2
+    ],
+    [
+     3
+    ],
+    [
+     4
+    ]
+   ],
+   "y": [
+    0,
+    0,
+    0,
+    0
+   ],
+   "scoring": "weighted",
+   "options": {
+    "direction": "minimize",
+    "weights": [
+     1,
+     2,
+     3,
+     4
+    ],
+    "numRepeats": 2
+   },
+   "holds": "weighted squares",
+   "baselineScore": 10,
+   "tol": 1e-12
+  },
+  {
+   "name": "labels: the share of them that changes",
+   "source": {
+    "file": "tests/ExplainClassificationTest.m",
+    "test": "labelPermutationMeasuresActualStringClassificationAccuracy",
+    "lines": [
+     11,
+     12,
+     15,
+     16,
+     17,
+     18,
+     19,
+     20
+    ],
+    "matlab": [
+     "X=[[-3;-2;-1;1;2;3],cos((1:6).')];",
+     "model=explaintest.PredictionModel([-1 1;0 0],Classes=[\"zeta\";\"alpha\"]);",
+     "PredictionType=\"labels\",Scoring=\"accuracy\",NumRepeats=4,Seed=29);",
+     "expected=mean(reshape(labels(result.RowPermutations),6,4)~=labels,1);",
+     "testCase.verifyEqual(result.Importance(1,:),expected,AbsTol=1e-12);",
+     "testCase.verifyEqual(result.Importance(2,:),zeros(1,4));",
+     "testCase.verifyEqual(result.BaselineScore,1);",
+     "testCase.verifyEqual(result.Direction,\"maximize\");"
+    ]
+   },
+   "model": {
+    "coef": [
+     [
+      -1,
+      1
+     ],
+     [
+      0,
+      0
+     ]
+    ],
+    "offset": 0,
+    "classes": [
+     "zeta",
+     "alpha"
+    ]
+   },
+   "X": [
+    [
+     -3,
+     0.5403023058681398
+    ],
+    [
+     -2,
+     -0.4161468365471424
+    ],
+    [
+     -1,
+     -0.9899924966004454
+    ],
+    [
+     1,
+     -0.6536436208636119
+    ],
+    [
+     2,
+     0.28366218546322625
+    ],
+    [
+     3,
+     0.960170286650366
+    ]
+   ],
+   "labels": [
+    "zeta",
+    "zeta",
+    "zeta",
+    "alpha",
+    "alpha",
+    "alpha"
+   ],
+   "options": {
+    "predictionType": "labels",
+    "scoring": "accuracy",
+    "numRepeats": 4,
+    "seed": 29
+   },
+   "holds": "labels changed",
+   "baselineScore": 1,
+   "direction": "maximize",
+   "tol": 1e-12
+  },
+  {
+   "name": "labels that are numbers, through a gateway: accuracy",
+   "source": {
+    "file": "tests/ExplainClassificationTest.m",
+    "test": "explicitLabelGatewayRetainsNumericLabelsAndDefaultsToAccuracy",
+    "lines": [
+     26,
+     27,
+     28
+    ],
+    "matlab": [
+     "patworks.explain.permutationImportance(gateway,[-1;2],[10;80],NumRepeats=2);",
+     "testCase.verifyEqual(result.Metric,\"accuracy\");",
+     "testCase.verifyEqual(result.Provenance.OutputKind,\"class-label\");"
+    ]
+   },
+   "model": {
+    "coef": [
+     [
+      -1,
+      1
+     ]
+    ],
+    "offset": 0,
+    "classes": [
+     10,
+     80
+    ]
+   },
+   "gateway": {
+    "predictionType": "labels"
+   },
+   "X": [
+    [
+     -1
+    ],
+    [
+     2
+    ]
+   ],
+   "labels": [
+    10,
+    80
+   ],
+   "options": {
+    "numRepeats": 2
+   },
+   "metric": "accuracy",
+   "outputKind": "class-label"
+  },
+  {
+   "name": "the score of a class is no label",
+   "source": {
+    "file": "tests/ExplainClassificationTest.m",
+    "test": "continuousClassScoresCannotMasqueradeAsAccuracyLabels",
+    "lines": [
+     54,
+     55
+    ],
+    "matlab": [
+     "model,[-1;1],[0;1],ClassLabel=\"high\",Scoring=\"accuracy\"), ...",
+     "'patworks:explain:Metric'"
+    ]
+   },
+   "model": {
+    "coef": [
+     [
+      -1,
+      1
+     ]
+    ],
+    "offset": 0,
+    "classes": [
+     "low",
+     "high"
+    ]
+   },
+   "X": [
+    [
+     -1
+    ],
+    [
+     1
+    ]
+   ],
+   "options": {
+    "classLabel": "high",
+    "scoring": "accuracy",
+    "reference": [
+     0,
+     1
+    ]
+   },
+   "error": "patworks:explain:Metric"
+  }
+ ],
+ "shapley": [
+  {
+   "name": "a linear model: the distance from the mean background times the coefficient, in every order",
+   "source": {
+    "file": "tests/ExplainShapleyTest.m",
+    "test": "linearModelHasExactAnalyticalGroupValues",
+    "lines": [
+     11,
+     13,
+     14,
+     15,
+     16,
+     17
+    ],
+    "matlab": [
+     "background=[0 1 2;2 3 4;4 5 6]; query=[5 4 3;1 2 7]; beta=[2;-3;0];",
+     "explaintest.PredictionModel(beta,Offset=7),query,background,NumPermutations=5,Seed=8);",
+     "testCase.verifyEqual(result.BaseValue,7+mean(background,1)*beta,AbsTol=1e-12);",
+     "testCase.verifyEqual(result.Values,(query-mean(background,1)).*beta.',AbsTol=1e-12);",
+     "testCase.verifyEqual(result.BaseValue+sum(result.Values,2),result.Prediction,AbsTol=1e-12);",
+     "testCase.verifyEqual(result.StandardDeviation,zeros(2,3),AbsTol=1e-12);"
+    ]
+   },
+   "model": {
+    "coef": [
+     [
+      2
+     ],
+     [
+      -3
+     ],
+     [
+      0
+     ]
+    ],
+    "offset": 7
+   },
+   "X": [
+    [
+     5,
+     4,
+     3
+    ],
+    [
+     1,
+     2,
+     7
+    ]
+   ],
+   "background": [
+    [
+     0,
+     1,
+     2
+    ],
+    [
+     2,
+     3,
+     4
+    ],
+    [
+     4,
+     5,
+     6
+    ]
+   ],
+   "options": {
+    "numPermutations": 5,
+    "seed": 8
+   },
+   "baseValue": 2.0,
+   "values": [
+    [
+     6.0,
+     -3.0,
+     -0.0
+    ],
+    [
+     -2.0,
+     3.0,
+     0.0
+    ]
+   ],
+   "standardDeviation": [
+    [
+     0,
+     0,
+     0
+    ],
+    [
+     0,
+     0,
+     0
+    ]
+   ],
+   "tol": 1e-12
+  },
+  {
+   "name": "two variables as one group",
+   "source": {
+    "file": "tests/ExplainShapleyTest.m",
+    "test": "duplicateChannelsCanBeExplainedAsOneCoherentGroup",
+    "lines": [
+     20,
+     21,
+     22,
+     23
+    ],
+    "matlab": [
+     "@(X) X(:,1).*X(:,2), ...",
+     "[3 3],[0 0;2 2],VariableGroups={[1 2]},NumPermutations=3);",
+     "testCase.verifyEqual(result.BaseValue,2); testCase.verifyEqual(result.Values,7);",
+     "testCase.verifyEqual(result.Prediction,9);"
+    ]
+   },
+   "function": "product",
+   "X": [
+    [
+     3,
+     3
+    ]
+   ],
+   "background": [
+    [
+     0,
+     0
+    ],
+    [
+     2,
+     2
+    ]
+   ],
+   "options": {
+    "variableGroups": [
+     [
+      0,
+      1
+     ]
+    ],
+    "numPermutations": 3
+   },
+   "baseValue": 2,
+   "values": [
+    [
+     7
+    ]
+   ],
+   "prediction": [
+    9
+   ]
+  },
+  {
+   "name": "a model that is not linear: the parts add up for every spectrum",
+   "source": {
+    "file": "tests/ExplainShapleyTest.m",
+    "test": "nonlinearEfficiencyHoldsForEveryQuery",
+    "lines": [
+     27,
+     28,
+     29,
+     30,
+     31
+    ],
+    "matlab": [
+     "@(X) X(:,1).*X(:,2)+sin(X(:,3)),[1 2 3;3 4 5], ...",
+     "[0 0 0;2 1 3],NumPermutations=7,Seed=5);",
+     "result.Prediction,AbsTol=2e-12);",
+     "\"empirical-interventional-group-permutation\"",
+     "testCase.verifyFalse(result.Conditional);"
+    ]
+   },
+   "function": "product and sine",
+   "X": [
+    [
+     1,
+     2,
+     3
+    ],
+    [
+     3,
+     4,
+     5
+    ]
+   ],
+   "background": [
+    [
+     0,
+     0,
+     0
+    ],
+    [
+     2,
+     1,
+     3
+    ]
+   ],
+   "options": {
+    "numPermutations": 7,
+    "seed": 5
+   },
+   "repeatable": true,
+   "tol": 2e-12
+  },
+  {
+   "name": "one seed, one result",
+   "source": {
+    "file": "tests/ExplainShapleyTest.m",
+    "test": "seededPathsAreRepeatableWithoutGlobalRNGChanges",
+    "lines": [
+     36,
+     39
+    ],
+    "matlab": [
+     "@(X) X(:,1).*X(:,2),[3 4],[0 0;1 2],NumPermutations=9,Seed=17);",
+     "testCase.verifyEqual(second.Values,first.Values);"
+    ]
+   },
+   "function": "product",
+   "X": [
+    [
+     3,
+     4
+    ]
+   ],
+   "background": [
+    [
+     0,
+     0
+    ],
+    [
+     1,
+     2
+    ]
+   ],
+   "options": {
+    "numPermutations": 9,
+    "seed": 17
+   },
+   "repeatable": true,
+   "tol": 2e-12
+  },
+  {
+   "name": "groups that leave a variable out",
+   "source": {
+    "file": "tests/ExplainShapleyTest.m",
+    "test": "completeFeaturePartitionAndHardBudgetsAreRequired",
+    "lines": [
+     45,
+     46,
+     48,
+     49
+    ],
+    "matlab": [
+     "@(X) sum(X,2),ones(2,3),zeros(4,3),VariableGroups={[1 2]}), ...",
+     "'patworks:explain:GroupPartition'",
+     "@(X) sum(X,2),ones(2,3),zeros(4,3),NumPermutations=5,MaxEvaluations=85), ...",
+     "'patworks:explain:Budget'"
+    ]
+   },
+   "model": {
+    "coef": [
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ]
+    ],
+    "offset": 0
+   },
+   "as": "function",
+   "X": [
+    [
+     1,
+     1,
+     1
+    ],
+    [
+     1,
+     1,
+     1
+    ]
+   ],
+   "background": [
+    [
+     0,
+     0,
+     0
+    ],
+    [
+     0,
+     0,
+     0
+    ],
+    [
+     0,
+     0,
+     0
+    ],
+    [
+     0,
+     0,
+     0
+    ]
+   ],
+   "options": {
+    "variableGroups": [
+     [
+      0,
+      1
+     ]
+    ]
+   },
+   "error": "patworks:explain:GroupPartition"
+  },
+  {
+   "name": "one prediction more than allowed",
+   "source": {
+    "file": "tests/ExplainShapleyTest.m",
+    "test": "completeFeaturePartitionAndHardBudgetsAreRequired",
+    "lines": [
+     45,
+     46,
+     48,
+     49
+    ],
+    "matlab": [
+     "@(X) sum(X,2),ones(2,3),zeros(4,3),VariableGroups={[1 2]}), ...",
+     "'patworks:explain:GroupPartition'",
+     "@(X) sum(X,2),ones(2,3),zeros(4,3),NumPermutations=5,MaxEvaluations=85), ...",
+     "'patworks:explain:Budget'"
+    ]
+   },
+   "model": {
+    "coef": [
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ]
+    ],
+    "offset": 0
+   },
+   "as": "function",
+   "X": [
+    [
+     1,
+     1,
+     1
+    ],
+    [
+     1,
+     1,
+     1
+    ]
+   ],
+   "background": [
+    [
+     0,
+     0,
+     0
+    ],
+    [
+     0,
+     0,
+     0
+    ],
+    [
+     0,
+     0,
+     0
+    ],
+    [
+     0,
+     0,
+     0
+    ]
+   ],
+   "options": {
+    "numPermutations": 5,
+    "maxEvaluations": 85
+   },
+   "error": "patworks:explain:Budget"
+  },
+  {
+   "name": "33 spectra to explain",
+   "source": {
+    "file": "tests/ExplainShapleyTest.m",
+    "test": "queryAndBackgroundLimitsAreExplicitErrors",
+    "lines": [
+     53,
+     55
+    ],
+    "matlab": [
+     "@(X) X,ones(33,1),zeros(2,1)), 'patworks:explain:Limits');",
+     "@(X) X,ones(1,1),zeros(65,1)), 'patworks:explain:Limits');"
+    ]
+   },
+   "model": {
+    "coef": [
+     [
+      1
+     ]
+    ],
+    "offset": 0
+   },
+   "as": "function",
+   "X": [
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ]
+   ],
+   "background": [
+    [
+     0
+    ],
+    [
+     0
+    ]
+   ],
+   "error": "patworks:explain:Limits"
+  },
+  {
+   "name": "65 spectra in the background",
+   "source": {
+    "file": "tests/ExplainShapleyTest.m",
+    "test": "queryAndBackgroundLimitsAreExplicitErrors",
+    "lines": [
+     53,
+     55
+    ],
+    "matlab": [
+     "@(X) X,ones(33,1),zeros(2,1)), 'patworks:explain:Limits');",
+     "@(X) X,ones(1,1),zeros(65,1)), 'patworks:explain:Limits');"
+    ]
+   },
+   "model": {
+    "coef": [
+     [
+      1
+     ]
+    ],
+    "offset": 0
+   },
+   "as": "function",
+   "X": [
+    [
+     1
+    ]
+   ],
+   "background": [
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ]
+   ],
+   "error": "patworks:explain:Limits"
+  },
+  {
+   "name": "whole numbers have a mean that is none",
+   "source": {
+    "file": "tests/ExplainBoundaryTest.m",
+    "test": "integerPredictionsArePromotedBeforeFractionalAveraging",
+    "lines": [
+     19,
+     20,
+     21,
+     22
+    ],
+    "matlab": [
+     "@(X) int32(X(:,1)), ...",
+     "2,[0;1],NumPermutations=2);",
+     "testCase.verifyEqual(result.BaseValue,.5);",
+     "testCase.verifyEqual(result.Values,1.5);"
+    ]
+   },
+   "model": {
+    "coef": [
+     [
+      1
+     ]
+    ],
+    "offset": 0
+   },
+   "as": "function",
+   "X": [
+    [
+     2
+    ]
+   ],
+   "background": [
+    [
+     0
+    ],
+    [
+     1
+    ]
+   ],
+   "options": {
+    "numPermutations": 2
+   },
+   "baseValue": 0.5,
+   "values": [
+    [
+     1.5
+    ]
+   ]
+  },
+  {
+   "name": "differences that are too large for a number",
+   "source": {
+    "file": "tests/ExplainBoundaryTest.m",
+    "test": "finitePointPredictionsCannotReturnOverflowedShapleyValues",
+    "lines": [
+     25,
+     27,
+     28
+    ],
+    "matlab": [
+     "f=@(X) 1e308*sign(sum(X,2)-.5);",
+     "f,[1 1],[0 0],NumPermutations=3), ...",
+     "'patworks:explain:Numerics'"
+    ]
+   },
+   "function": "large sign",
+   "X": [
+    [
+     1,
+     1
+    ]
+   ],
+   "background": [
+    [
+     0,
+     0
+    ]
+   ],
+   "options": {
+    "numPermutations": 3
+   },
+   "error": "patworks:explain:Numerics"
+  },
+  {
+   "name": "as many predictions as allowed",
+   "source": {
+    "file": "tests/ExplainDeterminismTest.m",
+    "test": "integerShapleyCountsKeepTheirExactWorkAndLinearTruth",
+    "lines": [
+     31,
+     32,
+     33,
+     34
+    ],
+    "matlab": [
+     "@(X) X(:,1)+2*X(:,2),[1 2],[0 0;1 1], ...",
+     "NumPermutations=uint8(3),MaxEvaluations=uint8(9));",
+     "testCase.verifyEqual(result.Values,[.5 3],AbsTol=1e-12);",
+     "testCase.verifyEqual(result.Work.PredictionRows,9);"
+    ]
+   },
+   "model": {
+    "coef": [
+     [
+      1
+     ],
+     [
+      2
+     ]
+    ],
+    "offset": 0
+   },
+   "as": "function",
+   "X": [
+    [
+     1,
+     2
+    ]
+   ],
+   "background": [
+    [
+     0,
+     0
+    ],
+    [
+     1,
+     1
+    ]
+   ],
+   "options": {
+    "numPermutations": 3,
+    "maxEvaluations": 9
+   },
+   "values": [
+    [
+     0.5,
+     3
+    ]
+   ],
+   "predictionRows": 9,
+   "tol": 1e-12
+  },
+  {
+   "name": "labels have no parts",
+   "source": {
+    "file": "tests/ExplainClassificationTest.m",
+    "test": "continuousEffectsRejectLabelsBeforeArithmetic",
+    "lines": [
+     42,
+     44,
+     45
+    ],
+    "matlab": [
+     "Classes=[\"low\";\"high\"]);",
+     "patworks.explain.permutationShapley(gateway,[2],[-1;1]), ...",
+     "'patworks:explain:ContinuousRequired'"
+    ]
+   },
+   "model": {
+    "coef": [
+     [
+      -1,
+      1
+     ]
+    ],
+    "offset": 0,
+    "classes": [
+     "low",
+     "high"
+    ]
+   },
+   "gateway": {
+    "predictionType": "labels"
+   },
+   "X": [
+    [
+     2
+    ]
+   ],
+   "background": [
+    [
+     -1
+    ],
+    [
+     1
+    ]
+   ],
+   "error": "patworks:explain:ContinuousRequired"
+  }
+ ],
+ "dependence": [
+  {
+   "name": "a linear model: a line for every spectrum and their mean",
+   "source": {
+    "file": "tests/ExplainEffectsTest.m",
+    "test": "linearPartialDependenceAndICEHaveKnownValues",
+    "lines": [
+     11,
+     12,
+     13,
+     14,
+     15,
+     16
+    ],
+    "matlab": [
+     "X=[1 2;3 4;5 6]; grid=[0;2;7];",
+     "@(X) 2*X(:,1)+3*X(:,2), ...",
+     "X,Feature=1,Grid=grid);",
+     "testCase.verifyEqual(result.ICE,2*grid.'+3*X(:,2),AbsTol=1e-12);",
+     "testCase.verifyEqual(result.PartialDependence,2*grid+3*mean(X(:,2)),AbsTol=1e-12);",
+     "testCase.verifyEqual(result.Work.PredictionRows,9);"
+    ]
+   },
+   "model": {
+    "coef": [
+     [
+      2
+     ],
+     [
+      3
+     ]
+    ],
+    "offset": 0
+   },
+   "as": "function",
+   "X": [
+    [
+     1,
+     2
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     5,
+     6
+    ]
+   ],
+   "options": {
+    "feature": 0,
+    "grid": [
+     0,
+     2,
+     7
+    ]
+   },
+   "grid": [
+    0,
+    2,
+    7
+   ],
+   "ice": [
+    [
+     6,
+     10,
+     20
+    ],
+    [
+     12,
+     16,
+     26
+    ],
+    [
+     18,
+     22,
+     32
+    ]
+   ],
+   "partialDependence": [
+    12.0,
+    16.0,
+    26.0
+   ],
+   "predictionRows": 9,
+   "tol": 1e-12
+  },
+  {
+   "name": "the raw values change before the first step of the pipeline",
+   "source": {
+    "file": "tests/ExplainEffectsTest.m",
+    "test": "partialDependenceChangesRawCoordinatesThroughThePipeline",
+    "lines": [
+     19,
+     21,
+     23,
+     24,
+     25
+    ],
+    "matlab": [
+     "X=[(1:20).',sin((1:20).')]; y=2*X(:,1)-X(:,2);",
+     "patworks.regression.PLS(NumComponents=2,Scale=false)});",
+     "Feature=1,Grid=[1;10]);",
+     "altered=X; altered(:,1)=10;",
+     "testCase.verifyEqual(result.ICE(:,2),fitted.predict(altered),AbsTol=1e-12);"
+    ]
+   },
+   "as": "scaled pls",
+   "X": [
+    [
+     1,
+     0.8414709848078965
+    ],
+    [
+     2,
+     0.9092974268256817
+    ],
+    [
+     3,
+     0.1411200080598672
+    ],
+    [
+     4,
+     -0.7568024953079282
+    ],
+    [
+     5,
+     -0.9589242746631385
+    ],
+    [
+     6,
+     -0.27941549819892586
+    ],
+    [
+     7,
+     0.6569865987187891
+    ],
+    [
+     8,
+     0.9893582466233818
+    ],
+    [
+     9,
+     0.4121184852417566
+    ],
+    [
+     10,
+     -0.5440211108893698
+    ],
+    [
+     11,
+     -0.9999902065507035
+    ],
+    [
+     12,
+     -0.5365729180004349
+    ],
+    [
+     13,
+     0.4201670368266409
+    ],
+    [
+     14,
+     0.9906073556948704
+    ],
+    [
+     15,
+     0.6502878401571168
+    ],
+    [
+     16,
+     -0.2879033166650653
+    ],
+    [
+     17,
+     -0.9613974918795568
+    ],
+    [
+     18,
+     -0.750987246771676
+    ],
+    [
+     19,
+     0.14987720966295234
+    ],
+    [
+     20,
+     0.9129452507276277
+    ]
+   ],
+   "y": [
+    1.1585290151921035,
+    3.090702573174318,
+    5.858879991940133,
+    8.756802495307928,
+    10.958924274663138,
+    12.279415498198926,
+    13.343013401281212,
+    15.010641753376618,
+    17.587881514758244,
+    20.54402111088937,
+    22.999990206550702,
+    24.536572918000434,
+    25.57983296317336,
+    27.00939264430513,
+    29.349712159842884,
+    32.287903316665066,
+    34.96139749187956,
+    36.75098724677168,
+    37.850122790337046,
+    39.08705474927237
+   ],
+   "options": {
+    "feature": 0,
+    "grid": [
+     1,
+     10
+    ]
+   },
+   "tol": 1e-12
+  },
+  {
+   "name": "a variable with one value: a grid of one",
+   "source": {
+    "file": "tests/ExplainEffectsTest.m",
+    "test": "constantFeatureUsesOneGridAndZeroALE",
+    "lines": [
+     28,
+     29,
+     31
+    ],
+    "matlab": [
+     "X=[ones(6,1)*7,(1:6).'];",
+     "patworks.explain.partialDependence(@(X) sum(X,2),X,Feature=1);",
+     "testCase.verifyEqual(pdp.Grid,7);"
+    ]
+   },
+   "model": {
+    "coef": [
+     [
+      1
+     ],
+     [
+      1
+     ]
+    ],
+    "offset": 0
+   },
+   "as": "function",
+   "X": [
+    [
+     7,
+     1
+    ],
+    [
+     7,
+     2
+    ],
+    [
+     7,
+     3
+    ],
+    [
+     7,
+     4
+    ],
+    [
+     7,
+     5
+    ],
+    [
+     7,
+     6
+    ]
+   ],
+   "options": {
+    "feature": 0
+   },
+   "grid": [
+    7
+   ]
+  },
+  {
+   "name": "a variable of a group",
+   "source": {
+    "file": "tests/ExplainEffectsTest.m",
+    "test": "groupedCoordinatesRequireAnExplicitJointEffectDesign",
+    "lines": [
+     62,
+     64,
+     65
+    ],
+    "matlab": [
+     "X=ones(5,3);",
+     "@(X) sum(X,2),X,Feature=1,VariableGroups={[1 2],3}), ...",
+     "'patworks:explain:GroupedFeature'"
+    ]
+   },
+   "model": {
+    "coef": [
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ]
+    ],
+    "offset": 0
+   },
+   "as": "function",
+   "X": [
+    [
+     1,
+     1,
+     1
+    ],
+    [
+     1,
+     1,
+     1
+    ],
+    [
+     1,
+     1,
+     1
+    ],
+    [
+     1,
+     1,
+     1
+    ],
+    [
+     1,
+     1,
+     1
+    ]
+   ],
+   "options": {
+    "feature": 0,
+    "variableGroups": [
+     [
+      0,
+      1
+     ],
+     [
+      2
+     ]
+    ]
+   },
+   "error": "patworks:explain:GroupedFeature"
+  },
+  {
+   "name": "more predictions than allowed: refused before the first",
+   "source": {
+    "file": "tests/ExplainEffectsTest.m",
+    "test": "effectsHonorBudgetsBeforeCallbackAndPreserveRandomness",
+    "lines": [
+     73,
+     74
+    ],
+    "matlab": [
+     "@forbidden,ones(5,2),Grid=[1;2;3],MaxEvaluations=14), ...",
+     "'patworks:explain:Budget'"
+    ]
+   },
+   "model": {
+    "coef": [
+     [
+      1
+     ],
+     [
+      1
+     ]
+    ],
+    "offset": 0
+   },
+   "as": "function",
+   "X": [
+    [
+     1,
+     1
+    ],
+    [
+     1,
+     1
+    ],
+    [
+     1,
+     1
+    ],
+    [
+     1,
+     1
+    ],
+    [
+     1,
+     1
+    ]
+   ],
+   "options": {
+    "grid": [
+     1,
+     2,
+     3
+    ],
+    "maxEvaluations": 14
+   },
+   "error": "patworks:explain:Budget",
+   "calls": 0
+  },
+  {
+   "name": "the quantiles of 0 to 5, and as many predictions as allowed",
+   "source": {
+    "file": "tests/ExplainDeterminismTest.m",
+    "test": "integerGridCountsKeepExactLinearPartialDependence",
+    "lines": [
+     37,
+     38,
+     39,
+     40,
+     41
+    ],
+    "matlab": [
+     "patworks.explain.partialDependence(@(X) 2*X, ...",
+     "(0:5).',NumGridPoints=uint8(5),MaxEvaluations=uint8(30));",
+     "testCase.verifyEqual(result.Grid,linspace(0,5,5).',AbsTol=1e-12);",
+     "testCase.verifyEqual(result.PartialDependence,2*result.Grid,AbsTol=1e-12);",
+     "testCase.verifyEqual(result.Work.PredictionRows,30);"
+    ]
+   },
+   "model": {
+    "coef": [
+     [
+      2
+     ]
+    ],
+    "offset": 0
+   },
+   "as": "function",
+   "X": [
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     2
+    ],
+    [
+     3
+    ],
+    [
+     4
+    ],
+    [
+     5
+    ]
+   ],
+   "options": {
+    "numGridPoints": 5,
+    "maxEvaluations": 30
+   },
+   "grid": [
+    0.0,
+    1.25,
+    2.5,
+    3.75,
+    5.0
+   ],
+   "partialDependence": [
+    0.0,
+    2.5,
+    5.0,
+    7.5,
+    10.0
+   ],
+   "predictionRows": 30,
+   "tol": 1e-12
+  },
+  {
+   "name": "labels have no curve",
+   "source": {
+    "file": "tests/ExplainClassificationTest.m",
+    "test": "continuousEffectsRejectLabelsBeforeArithmetic",
+    "lines": [
+     42,
+     46,
+     45
+    ],
+    "matlab": [
+     "Classes=[\"low\";\"high\"]);",
+     "patworks.explain.partialDependence(gateway,[-1;1]), ...",
+     "'patworks:explain:ContinuousRequired'"
+    ]
+   },
+   "model": {
+    "coef": [
+     [
+      -1,
+      1
+     ]
+    ],
+    "offset": 0,
+    "classes": [
+     "low",
+     "high"
+    ]
+   },
+   "gateway": {
+    "predictionType": "labels"
+   },
+   "X": [
+    [
+     -1
+    ],
+    [
+     1
+    ]
+   ],
+   "error": "patworks:explain:ContinuousRequired"
+  },
+  {
+   "name": "a variable that is not there",
+   "source": {
+    "file": "tests/ExplainPermutationTest.m",
+    "test": "malformedGroupsNamesAndFeaturesAreRejected",
+    "lines": [
+     72,
+     73
+    ],
+    "matlab": [
+     "patworks.explain.partialDependence(f,X,Feature=4), ...",
+     "'patworks:explain:Feature'"
+    ]
+   },
+   "model": {
+    "coef": [
+     [
+      1
+     ],
+     [
+      0
+     ],
+     [
+      0
+     ]
+    ],
+    "offset": 0
+   },
+   "as": "function",
+   "X": [
+    [
+     1,
+     1,
+     1
+    ],
+    [
+     1,
+     1,
+     1
+    ],
+    [
+     1,
+     1,
+     1
+    ],
+    [
+     1,
+     1,
+     1
+    ]
+   ],
+   "options": {
+    "feature": 3
+   },
+   "error": "patworks:explain:Feature"
+  }
+ ],
+ "effects": [
+  {
+   "name": "a variable with one value: no effect, and the model is not asked",
+   "source": {
+    "file": "tests/ExplainEffectsTest.m",
+    "test": "constantFeatureUsesOneGridAndZeroALE",
+    "lines": [
+     28,
+     30,
+     32,
+     33,
+     34
+    ],
+    "matlab": [
+     "X=[ones(6,1)*7,(1:6).'];",
+     "patworks.explain.accumulatedLocalEffects(@(X) sum(X,2),X,Feature=1);",
+     "testCase.verifyEqual(ale.Effects,0);",
+     "testCase.verifyEqual(ale.BinCounts,6);",
+     "testCase.verifyTrue(ale.ConstantFeature);"
+    ]
+   },
+   "model": {
+    "coef": [
+     [
+      1
+     ],
+     [
+      1
+     ]
+    ],
+    "offset": 0
+   },
+   "as": "function",
+   "X": [
+    [
+     7,
+     1
+    ],
+    [
+     7,
+     2
+    ],
+    [
+     7,
+     3
+    ],
+    [
+     7,
+     4
+    ],
+    [
+     7,
+     5
+    ],
+    [
+     7,
+     6
+    ]
+   ],
+   "options": {
+    "feature": 0
+   },
+   "effects": [
+    0
+   ],
+   "binCounts": [
+    6
+   ],
+   "constantFeature": true,
+   "calls": 0
+  },
+  {
+   "name": "a linear model: its slope, and mean 0 over the rows",
+   "source": {
+    "file": "tests/ExplainEffectsTest.m",
+    "test": "linearALEUsesObservedBinWeightsForCentering",
+    "lines": [
+     37,
+     39,
+     40,
+     41,
+     42,
+     43
+    ],
+    "matlab": [
+     "X=[(.5:1:3.5).',[1;5;-2;7]];",
+     "@(X) 2*X(:,1)+3*X(:,2),X,Feature=1,Edges=0:4);",
+     "testCase.verifyEqual(result.Effects,[-3;-1;1;3],AbsTol=1e-12);",
+     "testCase.verifyEqual(result.BinCounts,ones(4,1));",
+     "testCase.verifyEqual(sum(result.BinCounts.*result.Effects),0,AbsTol=1e-12);",
+     "testCase.verifyEqual(result.Work.PredictionRows,8);"
+    ]
+   },
+   "model": {
+    "coef": [
+     [
+      2
+     ],
+     [
+      3
+     ]
+    ],
+    "offset": 0
+   },
+   "as": "function",
+   "X": [
+    [
+     0.5,
+     1
+    ],
+    [
+     1.5,
+     5
+    ],
+    [
+     2.5,
+     -2
+    ],
+    [
+     3.5,
+     7
+    ]
+   ],
+   "options": {
+    "feature": 0,
+    "edges": [
+     0,
+     1,
+     2,
+     3,
+     4
+    ]
+   },
+   "effects": [
+    -3,
+    -1,
+    1,
+    3
+   ],
+   "binCounts": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "predictionRows": 8,
+   "tol": 1e-12
+  },
+  {
+   "name": "empty bins part the curve",
+   "source": {
+    "file": "tests/ExplainEffectsTest.m",
+    "test": "emptyALEBinsAreVisibleAndDisconnectedSegmentsAreCentered",
+    "lines": [
+     46,
+     47,
+     48,
+     49,
+     50,
+     51,
+     52
+    ],
+    "matlab": [
+     "X=[.5;3.5];",
+     "@(X) 2*X,X,Edges=0:4);",
+     "testCase.verifyEqual(result.BinCounts,[1;0;0;1]);",
+     "testCase.verifyTrue(all(isnan(result.Effects(2:3))));",
+     "testCase.verifyEqual(result.Effects([1 4]),[0;0],AbsTol=1e-12);",
+     "testCase.verifyTrue(result.HasGaps);",
+     "testCase.verifyEqual(result.Segment,[1;0;0;2]);"
+    ]
+   },
+   "model": {
+    "coef": [
+     [
+      2
+     ]
+    ],
+    "offset": 0
+   },
+   "as": "function",
+   "X": [
+    [
+     0.5
+    ],
+    [
+     3.5
+    ]
+   ],
+   "options": {
+    "edges": [
+     0,
+     1,
+     2,
+     3,
+     4
+    ]
+   },
+   "effects": [
+    0,
+    null,
+    null,
+    0
+   ],
+   "binCounts": [
+    1,
+    0,
+    0,
+    1
+   ],
+   "segment": [
+    1,
+    0,
+    0,
+    2
+   ],
+   "hasGaps": true,
+   "tol": 1e-12
+  },
+  {
+   "name": "equal quantiles are one edge",
+   "source": {
+    "file": "tests/ExplainEffectsTest.m",
+    "test": "quantileTiesCollapseWithoutInventingEmptyEstimates",
+    "lines": [
+     55,
+     56,
+     57,
+     58,
+     59
+    ],
+    "matlab": [
+     "patworks.explain.accumulatedLocalEffects(@(X) X.^2, ...",
+     "[0;0;0;1;1;2;2;2],NumBins=7);",
+     "testCase.verifyTrue(all(diff(result.Edges)>0));",
+     "testCase.verifyEqual(sum(result.BinCounts),8);",
+     "testCase.verifyTrue(all(isfinite(result.Effects(result.BinCounts>0))));"
+    ]
+   },
+   "function": "square",
+   "X": [
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     0
+    ],
+    [
+     1
+    ],
+    [
+     1
+    ],
+    [
+     2
+    ],
+    [
+     2
+    ],
+    [
+     2
+    ]
+   ],
+   "options": {
+    "numBins": 7
+   },
+   "holds": "8 rows in bins that rise"
+  },
+  {
+   "name": "a variable of a group",
+   "source": {
+    "file": "tests/ExplainEffectsTest.m",
+    "test": "groupedCoordinatesRequireAnExplicitJointEffectDesign",
+    "lines": [
+     66,
+     64,
+     65
+    ],
+    "matlab": [
+     "patworks.explain.accumulatedLocalEffects( ...",
+     "@(X) sum(X,2),X,Feature=1,VariableGroups={[1 2],3}), ...",
+     "'patworks:explain:GroupedFeature'"
+    ]
+   },
+   "model": {
+    "coef": [
+     [
+      1
+     ],
+     [
+      1
+     ],
+     [
+      1
+     ]
+    ],
+    "offset": 0
+   },
+   "as": "function",
+   "X": [
+    [
+     1,
+     1,
+     1
+    ],
+    [
+     1,
+     1,
+     1
+    ],
+    [
+     1,
+     1,
+     1
+    ],
+    [
+     1,
+     1,
+     1
+    ],
+    [
+     1,
+     1,
+     1
+    ]
+   ],
+   "options": {
+    "feature": 0,
+    "variableGroups": [
+     [
+      0,
+      1
+     ],
+     [
+      2
+     ]
+    ]
+   },
+   "error": "patworks:explain:GroupedFeature"
+  },
+  {
+   "name": "more predictions than allowed: refused before the first",
+   "source": {
+    "file": "tests/ExplainEffectsTest.m",
+    "test": "effectsHonorBudgetsBeforeCallbackAndPreserveRandomness",
+    "lines": [
+     76,
+     74
+    ],
+    "matlab": [
+     "@forbidden,(1:5).',MaxEvaluations=9), ...",
+     "'patworks:explain:Budget'"
+    ]
+   },
+   "model": {
+    "coef": [
+     [
+      1
+     ]
+    ],
+    "offset": 0
+   },
+   "as": "function",
+   "X": [
+    [
+     1
+    ],
+    [
+     2
+    ],
+    [
+     3
+    ],
+    [
+     4
+    ],
+    [
+     5
+    ]
+   ],
+   "options": {
+    "maxEvaluations": 9
+   },
+   "error": "patworks:explain:Budget",
+   "calls": 0
+  },
+  {
+   "name": "another width than the model's, also with one value",
+   "source": {
+    "file": "tests/ExplainALEBoundaryTest.m",
+    "test": "constantFeatureStillRequiresTheFittedRawWidth",
+    "lines": [
+     13,
+     15,
+     16
+    ],
+    "matlab": [
+     "model=explaintest.PredictionModel([1;2]);",
+     "model,ones(4,3),Feature=1), ...",
+     "'patworks:explain:FeatureWidth'"
+    ]
+   },
+   "model": {
+    "coef": [
+     [
+      1
+     ],
+     [
+      2
+     ]
+    ],
+    "offset": 0
+   },
+   "X": [
+    [
+     1,
+     1,
+     1
+    ],
+    [
+     1,
+     1,
+     1
+    ],
+    [
+     1,
+     1,
+     1
+    ],
+    [
+     1,
+     1,
+     1
+    ]
+   ],
+   "options": {
+    "feature": 0
+   },
+   "error": "patworks:explain:FeatureWidth"
+  },
+  {
+   "name": "differences whose sum is too large for a number",
+   "source": {
+    "file": "tests/ExplainALEBoundaryTest.m",
+    "test": "finiteBinDifferencesCannotReturnOverflowedEffects",
+    "lines": [
+     19,
+     20,
+     24,
+     25
+    ],
+    "matlab": [
+     "X=[.5 1;1.5 2;2.5 3];",
+     "model=@(Z) 1e308*(Z(:,1)-Z(:,2)+.5);",
+     "model,X,Feature=1,Edges=0:3), ...",
+     "'patworks:explain:Numerics'"
+    ]
+   },
+   "function": "large",
+   "X": [
+    [
+     0.5,
+     1
+    ],
+    [
+     1.5,
+     2
+    ],
+    [
+     2.5,
+     3
+    ]
+   ],
+   "options": {
+    "feature": 0,
+    "edges": [
+     0,
+     1,
+     2,
+     3
+    ]
+   },
+   "error": "patworks:explain:Numerics"
+  },
+  {
+   "name": "three bins, and as many predictions as allowed",
+   "source": {
+    "file": "tests/ExplainDeterminismTest.m",
+    "test": "integerALEBinsKeepCountCenteredLinearEffects",
+    "lines": [
+     44,
+     45,
+     47,
+     48,
+     49
+    ],
+    "matlab": [
+     "patworks.explain.accumulatedLocalEffects(@(X) 2*X, ...",
+     "[.5;1.5;2.5],NumBins=uint8(3),MaxEvaluations=uint8(6));",
+     "2*(result.BinCenters-mean(result.BinCenters)),AbsTol=1e-12);",
+     "testCase.verifyEqual(result.BinCounts,ones(3,1));",
+     "testCase.verifyEqual(result.Work.PredictionRows,6);"
+    ]
+   },
+   "model": {
+    "coef": [
+     [
+      2
+     ]
+    ],
+    "offset": 0
+   },
+   "as": "function",
+   "X": [
+    [
+     0.5
+    ],
+    [
+     1.5
+    ],
+    [
+     2.5
+    ]
+   ],
+   "options": {
+    "numBins": 3,
+    "maxEvaluations": 6
+   },
+   "binCenters": [
+    0.8333333333333333,
+    1.5,
+    2.166666666666667
+   ],
+   "effects": [
+    -1.3333333333333335,
+    0.0,
+    1.333333333333334
+   ],
+   "binCounts": [
+    1,
+    1,
+    1
+   ],
+   "predictionRows": 6,
+   "tol": 1e-12
+  },
+  {
+   "name": "labels have no curve",
+   "source": {
+    "file": "tests/ExplainClassificationTest.m",
+    "test": "continuousEffectsRejectLabelsBeforeArithmetic",
+    "lines": [
+     42,
+     48,
+     45
+    ],
+    "matlab": [
+     "Classes=[\"low\";\"high\"]);",
+     "patworks.explain.accumulatedLocalEffects(gateway,[-1;1]), ...",
+     "'patworks:explain:ContinuousRequired'"
+    ]
+   },
+   "model": {
+    "coef": [
+     [
+      -1,
+      1
+     ]
+    ],
+    "offset": 0,
+    "classes": [
+     "low",
+     "high"
+    ]
+   },
+   "gateway": {
+    "predictionType": "labels"
+   },
+   "X": [
+    [
+     -1
+    ],
+    [
+     1
+    ]
+   ],
+   "error": "patworks:explain:ContinuousRequired"
+  }
+ ]
+}

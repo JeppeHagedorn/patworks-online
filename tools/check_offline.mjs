@@ -1,10 +1,17 @@
 #!/usr/bin/env node
 // The offline copy holds every file the page can ask for. Needs no browser:
-//   - what web/ holds is what sw.js lists (ASSETS), sw.js itself left out;
+//   - what web/ holds is what sw.js lists (ASSETS), sw.js itself left out, and
+//     the large files of data/on-demand/, which are fetched when a script asks
+//     for one: never listed, never in a page or in what it starts with, and
+//     each named by a file that patworks.js loads later;
+//   - no listed file has a name for which a server may say Content-Encoding
+//     (.gz and the like): the worker would get it unpacked, find another hash than
+//     the published one, and never save a copy;
 //   - what the pages, modules, workers and style sheets of web/ name (script,
 //     link, import, new Worker, new URL, fetch, url(), the manifest's icons)
 //     exists and is listed, and every listed file is a page or something a
-//     page leads to (or sw.js reads), so nothing is saved for no reason;
+//     page leads to (or sw.js reads), or a licence text whose place such a file
+//     tells, so nothing is saved for no reason;
 //   - the list is the one recorded for its protocol (sw.js PROTOCOL,
 //     tools/fixtures/sw_protocols.json), the protocol is the newest recorded,
 //     each protocol's list differs from the one before, and every page that
@@ -22,11 +29,13 @@
 //   node tools/check_offline.mjs
 
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import { assetsOf, protocolOf, withFiles } from "./new_protocol.mjs";
-import { stampedBuild, stampedWorker } from "./stamp_build.mjs";
+import { laterParts } from "./later_parts.mjs";
+import { ON_DEMAND, stampedBuild, stampedWorker } from "./stamp_build.mjs";
 import { EARLIER, runOrder, siteOf } from "./worker_orders.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -79,13 +88,18 @@ function faults(files, protocols) {
   for (const path of reached) for (const name of names.get(path) ?? []) if (files.has(name)) reached.add(name);
   const recorded = Object.keys(protocols).filter((key) => /^\d+$/.test(key)).map(Number).sort((a, b) => a - b);
   const same = (a, b) => JSON.stringify(protocols[a]) === JSON.stringify(protocols[b]);
+  const onDemand = (path) => path.startsWith(ON_DEMAND);
+  const asked = new Set(laterParts.flatMap((path) => names.get(path) ?? []));
   return {
-    unlisted: [...files.keys()].filter((path) => path !== "sw.js" && !assets.has(path)),
+    unlisted: [...files.keys()].filter((path) => path !== "sw.js" && !assets.has(path) && !onDemand(path)),
+    listedOnDemand: listed.filter(onDemand),
+    unasked: [...files.keys()].filter((path) => onDemand(path) && !asked.has(path)),
+    packed: listed.filter((path) => /\.(?:t?gz|svgz|br|zst|z|bz2|xz)$/i.test(path)),
     gone: [...assets].filter((path) => !files.has(path)),
     twice: listed.filter((path, k) => listed.indexOf(path) !== k),
     dangling: [...names].flatMap(([path, list]) => list.filter((name) => !files.has(name)).map((name) => `${path} names ${name}`)),
-    namedUnlisted: [...names].flatMap(([path, list]) => list.filter((name) => files.has(name) && name !== "sw.js" && !assets.has(name)).map((name) => `${path} names ${name}`)),
-    unused: [...assets].filter((path) => !reached.has(path)),
+    namedUnlisted: [...names].flatMap(([path, list]) => list.filter((name) => files.has(name) && name !== "sw.js" && !assets.has(name) && !(onDemand(name) && laterParts.includes(path))).map((name) => `${path} names ${name}`)),
+    unused: [...assets].filter((path) => !reached.has(path) && !(path.endsWith("_LICENSE.txt") && [...reached].some((other) => other !== "sw.js" && files.get(other).includes(path)))),
     otherList: JSON.stringify(protocols[protocol]) !== JSON.stringify(listed),
     notNewest: protocol !== recorded.at(-1),
     sameAsBefore: recorded.filter((n, k) => k > 0 && same(n, recorded[k - 1])),
@@ -105,10 +119,13 @@ const check = (what, actual, wanted) => {
   console.log(`${ok ? "ok  " : "FAIL"} ${what}${ok ? "" : `: got ${JSON.stringify(actual)}, want ${JSON.stringify(wanted)}`}`);
 };
 const found = faults(files, protocols);
-check(`every file of web/ is in the offline list (${files.size - 1} files)`, found.unlisted, []);
+const large = [...files.keys()].filter((path) => path.startsWith(ON_DEMAND)).length;
+check(`every file of web/ is in the offline list (${files.size - 1 - large} files), but those of ${ON_DEMAND} (${large})`, [found.unlisted, found.listedOnDemand], [[], []]);
+check(`every file of ${ON_DEMAND} is one that a later part of patworks.js names`, found.unasked, []);
 check("every file of the list is in web/, once", [found.gone, found.twice], [[], []]);
+check("no file of the list has a name that servers send as packed", found.packed, []);
 check("every file a page, module, worker or style sheet names exists", found.dangling, []);
-check("... and is in the list", found.namedUnlisted, []);
+check(`... and is in the list, or of ${ON_DEMAND} and named by such a part`, found.namedUnlisted, []);
 check("every file of the list is a page, or one that a page leads to", found.unused, []);
 check("the list is the one recorded for sw.js's PROTOCOL (a new list needs a new protocol)", found.otherList, false);
 check("that protocol is the newest recorded, and no protocol repeats the list before it", [found.notNewest, found.sameAsBefore], [false, []]);
@@ -120,6 +137,17 @@ const spoil = (path, change) => new Map(files).set(path, change(files.get(path) 
 const listing = (path) => spoil("sw.js", (text) => text.replace('  "app.js",\n', `  "app.js",\n  "${path}",\n`));
 const planted = {
   "a new file, not listed": [() => faults(new Map(files).set("new-card.js", ""), protocols).unlisted, ["new-card.js"]],
+  "a new file of data, not listed": [() => faults(new Map(files).set("data/new.csv", "").set("data/on-demand.csv", ""), protocols).unlisted, ["data/new.csv", "data/on-demand.csv"]],
+  "a file of data/on-demand/ in the list": [() => faults(listing(`${ON_DEMAND}new.csv`).set(`${ON_DEMAND}new.csv`, ""), protocols).listedOnDemand, [`${ON_DEMAND}new.csv`]],
+  "a file of data/on-demand/ that nothing asks for": [() => faults(new Map(files).set(`${ON_DEMAND}new.csv`, ""), protocols).unasked, [`${ON_DEMAND}new.csv`]],
+  "a file of data/on-demand/ that a page starts with": [
+    () => faults(new Map(spoil("app.js", (t) => `${t}\nfetch("data/on-demand/new.csv");\n`)).set(`${ON_DEMAND}new.csv`, ""), protocols).namedUnlisted,
+    [`app.js names ${ON_DEMAND}new.csv`],
+  ],
+  "a file of data/on-demand/ that is asked for and not there": [
+    () => faults(spoil("example-studies.js", (t) => `${t}\nnew URL("./data/on-demand/ghost.csv", import.meta.url);\n`), protocols).dangling,
+    [`example-studies.js names ${ON_DEMAND}ghost.csv`],
+  ],
   "a listed file that is not there": [() => faults(listing("ghost.js"), protocols).gone, ["ghost.js"]],
   "a module imported that is not there": [() => faults(spoil("app.js", (t) => `import { x } from "./ghost.js";\n${t}`), protocols).dangling, ["app.js names ghost.js"]],
   "a card loaded later that is not there": [() => faults(spoil("app.js", (t) => `${t}\nconst card = import("./ghost-card.js");\n`), protocols).dangling, ["app.js names ghost-card.js"]],
@@ -133,6 +161,8 @@ const planted = {
     () => faults(new Map(spoil("index.html", (t) => t.replace("</head>", '<script type="module" src="late.js"></script></head>'))).set("late.js", ""), protocols).namedUnlisted,
     ["index.html names late.js"],
   ],
+  "a listed file that is packed": [() => faults(listing("data/new.csv.gz").set("data/new.csv.gz", ""), protocols).packed, ["data/new.csv.gz"]],
+  "a licence text whose place no file tells": [() => faults(spoil("example-studies.js", (t) => t.replaceAll("CHEMOTOOLS_LICENSE.txt", "")), protocols).unused, ["data/CHEMOTOOLS_LICENSE.txt"]],
   "a listed file nothing leads to": [() => faults(listing("orphan.js").set("orphan.js", ""), protocols).unused, ["orphan.js"]],
   "a new list under the old protocol": [() => faults(listing("new-card.js").set("new-card.js", ""), protocols).otherList, true],
   "a new protocol that is not recorded": [() => faults(spoil("sw.js", (t) => t.replace(`const PROTOCOL = ${PROTOCOL};`, `const PROTOCOL = ${PROTOCOL + 1};`)), protocols).otherList, true],
@@ -194,6 +224,9 @@ check(`${RUNS} orders, a version with the same files`, await orders([mine("A"), 
 check(`${RUNS} orders, two versions with more files each`, await orders([mine("A"), mine("B", more), mine("C", { protocol: 20, more: ["stages.js", "library.js"] })]), []);
 // (Set back while a version is fetched, it can keep the earlier version's whole copy until the next visit.)
 const butClock = (found) => found.filter((fault) => fault !== "a copy replaced by one of an earlier version");
+// The files of data/on-demand/ are neither listed nor stamped: if they were stamped, no copy would ever be whole.
+const withLarge = (stamp) => ["A", "B"].map((tag) => mine(tag, { more: [`${ON_DEMAND}large.csv.gz`], ...(stamp ? { stamp } : {}) }));
+check(`${RUNS} orders, two versions with a large file that no copy has`, await orders(withLarge()), []);
 check(`${RUNS} orders, the device's clock set forward and back`, butClock(await orders([mine("A"), mine("B", more)], { clock: true })), []);
 check(`${RUNS} orders, after the worker of protocol 17, the same files`, await orders([old("A"), mine("B", { protocol: 17 })]), []);
 check(`${RUNS} orders, after the worker of protocol 17, two versions with more files`, await orders([old("A"), mine("B", more), mine("C", more)]), []);
@@ -233,6 +266,12 @@ const swWithout = (from, to = "") => {
 };
 const both = (spoilt) => [mine("A", spoilt), mine("B", spoilt)];
 const NONE = "no complete copy that the active worker uses";
+const stampAll = (files) => {
+  const { files: engine, site } = JSON.parse(stampedBuild(files));
+  const large = [...files.keys()].filter((path) => path.startsWith(ON_DEMAND)).map((path) => [path, createHash("sha256").update(files.get(path)).digest("hex")]);
+  return JSON.stringify({ files: engine, site: { ...site, ...Object.fromEntries(large) } });
+};
+await caught("a file of data/on-demand/ stamped with the others", withLarge(stampAll), ["the first visit saved no copy"], {}, 10);
 await caught("two workers of protocol 17 delete each other's copy, and mix versions", [old("A"), old("B")], [NONE + EARLIER, MIXED + EARLIER]);
 await caught("copies under the names the worker of 17 deletes", [old("A"), mine("B", swWithout('const PREFIX = "patworks-online:version:"', 'const PREFIX = "patworks-online:copy:"'))], [NONE + EARLIER]);
 await caught("a copy deleted because it is not one's own", both(swWithout("  await tidy();\n  return time;", "  for (const other of await copies()) if (other !== name) await caches.delete(other);\n  return time;")), [NONE], { locks: false });

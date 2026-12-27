@@ -103,9 +103,20 @@ await runs("stack: every row keeps its own record", () => {
   return pw.datasets.stack([part("a", { source: source("a") }), part("b", {})]);
 }, (d) => d.rows === 2 * n && d.source.spectra[d.sourceRows[n - 1]].file === `a${n - 1}` && d.source.spectra[d.sourceRows[2 * n - 1]] === null);
 
+// A group for each row: what takes the rows of each group from all of them would take minutes.
+await runs("plots.spectra: a group for each of 150,000 spectra", () => pw.plots.spectra(rows(X, y, p), { colorBy: "id" }), ({ info, legend }) => info.numDrawn === 200 && legend.some(({ label }) => label === `Other (${n - 7} groups)`));
+await runs("... and the mean of each", () => pw.plots.spectra(rows(X, y, p), { colorBy: "id", summary: "mean" }), ({ info, tables }) => info.numDrawn === 200 && tables[0].columns[0].values.length === n);
+
+const latent = { transformLatent: () => ({ scores: X }), scores: X, numComponentsFitted: p, trainIds: all.map((i) => `r${i}`) };
+await runs("plots.scores: 150,000 samples, a group for each", () => pw.plots.scores(latent, rows(X, y, p), { colorBy: "id", components: [1, 2] }), ({ panels, tables }) => panels[0].marks.at(-1).x.length === 20000 && tables[0].columns[1].values.length === n);
+await runs("... with ellipses around two halves", () => pw.plots.scores(latent, { colorBy: all.map((i) => `half ${i % 2}`), ellipse: "group" }), ({ info }) => info.ellipses.length === 2 && info.ellipses[0].n === n / 2);
+await runs("plots.predicted: 150,000 samples of two sets", () => pw.plots.predicted(early, rows(X, y, p, { roles: all.map((i) => (i % 2 ? "test" : "calibration")) })), ({ info, tables }) => info.metrics.length === 2 && info.metrics[1].n === n / 2 && tables[0].columns[3].values.length === n);
+
 console.log("\nCalls with 150,000 variables");
 const wide = rows(Float64Array.from({ length: 4 * n }, random), Float64Array.of(1, 2, 3, 4), n);
 await runs("summarizeWorkflow: the span of the axis", async () => pw.summarizeWorkflow(await pls().fit(wide), wide), (r) => JSON.stringify(r).includes(`[1,${n}]`));
+
+await runs("plots.spectra: four spectra over 150,000 variables", () => pw.plots.spectra(wide, { colorBy: "response" }), ({ info, panels }) => info.numDrawn === 4 && panels[0].x.domain.join() === `1,${n}`);
 
 console.log("\nThe page");
 await runs("the component limit of 150,000 folds of a row each", () => componentLimit(all, p), (limit) => limit === p);
@@ -193,42 +204,83 @@ const SHORT = {
   "recipe-fit.js": { "p.classes.map((_, j) => (j === k ? -Infinity : at(p.probabilities, j)))": "a value per class" },
   "recipe-views.js": { nodes: "what a line held, as written in the page" },
   "records.js": { curations: "the stored logs of a study" },
+  "responses.js": {
+    'emStages(this, model).flatMap((stage) => stage.warning(""))': "a warning per step",
+    "[truth, predicted].map((list) => Float64Array.from(list, (row) => row[j]))": "references and predictions: two lists", "pair.map((matrix) => column(matrix, q, j))": "references and predictions: two lists",
+    '(imputes ? ["it", "rmsePerResponse has each by itself"] : ["it and bestComponents", "rmsePerResponse and bestComponentsPerResponse have each by itself"])': "two texts",
+    given: "the arguments of a call", partition: "the arguments of a call", list: "a value per number of components",
+  },
   "script-worker.js": { "NAMES.map((name) => cell[name])": "the names a script can use" },
   "split-card.js": { children: "the parts of the card, as written there", "apply: { blind, reason, confirmSeen, file, said }": "a method of the page, not Function.apply" },
   "validation-studies.js": { engineArgs: "the arguments of a call", reads: "the arguments of a call" },
+  "families.js": { "(handle.rowWarnings ?? [])": "a warning per step" },
+  "impute.js": { where: "a place and a fold" },
   "patworks.js": {
     copies: "the arguments of a call", held: "the arguments of a call",
     given: "the arguments of a call", args: "the arguments of a call", rest: "the arguments of a call", "apply: args": "the arguments of a call", "apply: copies": "the arguments of a call",
     "apply: args.map((value) => stable(value))": "the arguments of a call", refit: "the arguments of a call", reads: "the arguments of a call",
     "apply: bytes.subarray(i, i + 8192)": "at most 8192 bytes", "apply: dataset.rows": "a method of the engine, not Function.apply",
-    'emStages(this, model).flatMap((stage) => stage.warning(""))': "a warning per step", "em.warnings": "a warning per step and fold",
+    'emStages(this, model).flatMap((stage) => stage.warning(""))': "a warning per step", "em.warnings": "a warning per step and fold", told: "a warning per step", where: "a place and a fold",
     "em.warnings.map((text) => `Candidate ${k}: ${text}`)": "a warning per step and fold",
-    'emWarnings(bestEstimator, "the refit on all rows")': "a warning per step",
-    "emWarnings(result.bestEstimator, `outer fold ${k + 1} of ${plan.numFolds}`)": "a warning per step",
+    "em.warnings.map((text) => `Weight of member ${k + 1}: ${text}`)": "a warning per step and fold",
+    "warnings.map((text) => `The reference rows: ${text}`)": "the warnings of one prediction",
+    "unstable(this.maxStableComponents, components)": "one warning at most",
+    'fitWarnings(bestEstimator, "the refit on all rows")': "a warning per step",
     "warning(`cross-validation fold ${k + 1} of ${numFolds}`)": "a warning per step",
     "texts.map((text) => `Cross-validation fold ${k + 1} of ${numFolds}: ${text}`)": "the warnings of one prediction",
     "groupSpellingWarnings(dataset, names)": "warnings about names", "groupSpellingWarnings(dataset, plan.names)": "warnings about names",
     window: "a range: two ends", pair: "a range: two ends",
-    components: "numbers of components", "this.appliedRegularization": "a number per class",
+    "GROUP_CENTER_CHOICES.mode": "the values of an option", "GROUP_CENTER_CHOICES.unseenGroup": "the values of an option",
+    "this.appliedRegularization": "a number per class",
     links: "the files of a report", w: "a weight per member of an ensemble", cvErrors: "an error per member of an ensemble",
   },
   "studies.js": {
+    "fitWarnings(result.bestEstimator, `outer fold ${k + 1} of ${plan.numFolds}`)": "a warning per step",
+    '(apart?.mixedUnits(dataset, o, "The score is the mean RMSE", "it", "pw.evaluate(data, nested.predictions) has each by itself") ?? [])': "one text",
     given: "the arguments of a call", nuisance: "the arguments of a call", rule: "the arguments of a call",
-    "step.steps": "the steps of a chain",
+    "step.steps": "the steps of a chain", "em.warnings": "a warning per step and fold",
+    "(predictions.warnings ?? []).map((text) => `Outer fold ${k + 1} of ${plan.numFolds}: ${text}`)": "the warnings of one prediction",
   },
+  "refits.js": { components: "numbers of components", 'emWarnings(bestEstimator, "the refit on all rows")': "a warning per step", given: "the arguments of a call" },
   // The part files of the later families (docs/ADDING_A_FAMILY.md), each under its name.
   // ---- envelope
   // ---- robust
   // ---- explain
   // ---- impute
   // ---- svm
+  "svm.js": { "shared(step)": "the options of a machine", "unfinishedDoubt(worst, options)": "one warning or none" },
   // ---- projection
   // ---- maps
   // ---- multiway
+  "multiway.js": {
+    "own.given": "the arguments of a call", given: "the arguments of a call",
+    "nplsWarnings(steps[steps.length - 1], this.details)": "one or two warnings",
+  },
   // ---- imaging
+  "imaging.js": {
+    "m.engine": "the matrices, vectors and limits of a target model: seven arrays",
+    "apply: x.rows": "a method of the engine, not Function.apply", "apply: pixels.length": "a method of the engine, not Function.apply",
+  },
   // ---- trees
   // ---- regression
   // ---- plots
+  "plots.js": {
+    quota: "a number for each of at most 1000 groups (maxLines)", "legendOf(groups, lineOf(colours), label)": "seven groups, the others and the missing", "legendOf(colour.groups, lineOf(colours))": "seven groups, the others and the missing",
+    "legendOf(colour.groups, (group) => styles.get(group))": "nine groups, the others and the missing",
+    'legendOf(colour.groups, (group) => styles.get(group), colour.kind === "none" ? (group) => `${group} (n = ${count(group)})` : undefined)': "nine groups, the others and the missing",
+    "warnings.filter((text) => !notes.includes(text))": "a warning per step", "rangeOf(x).map(Math.abs)": "a range: two ends",
+    center: "the two coordinates of a point", "(found.warnings ?? [])": "a warning per step",
+    "curves.map((curve) => curve.x)": "an ellipse for each of nine groups", "curves.map((curve) => curve.y)": "an ellipse for each of nine groups",
+    'marks.flatMap(({ mark, y, low, high }) => (mark === "lines" ? [y] : mark === "band" ? [low, high] : []))': "the lists of a few marks, not their values",
+    "given.map((value) => stable(value))": "the arguments of a call",
+  },
+  "figure.js": {
+    ends: "the two ends of a line", '(Array.isArray(m.shape) ? ["shape"] : [])': "one word", "row.map(({ height }) => height)": "the panels beside each other",
+    "this.x": "a range: two ends", "this.y": "a range: two ends", "ticks.map(Math.abs)": "the ticks of an axis", "across.map(Math.abs)": "the ticks of an axis", over: "the ticks of an axis", "ticks.map((v) => c.measureText(formatTick(v, step, extent)).width)": "the ticks of an axis",
+    '(name ? [element("div", "tip-title", name)] : [])': "one part", panels: "at most 12 panels", "tables.map((table) => tableOf(table, tables.length > 1))": "the tables of a figure",
+    'told.map(([label, value, whole = true]) => { const line = element("div", "tip-row"); line.append(element("span", "", label), element("strong", whole ? "number" : "", value)); return line; })': "the columns of a table beside its wide part",
+  },
+  "script-cell.js": { "draw()": "a figure, or a sentence and the first of its numbers" },
   // ----
   "stages.js": { children: "the parts of an element, as written there", items: "the stages of a group", "tabs.values()": "the groups of the stages", "lists.values()": "the groups of the stages" },
 };

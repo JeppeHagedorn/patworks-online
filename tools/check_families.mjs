@@ -48,8 +48,8 @@ seed("patworks.js", "// ---- maps", [
   'export const trialCenter = later(trialPart, "trialCenter()", "TrialCenter", {});',
   'export const trialSubset = later(trialPart, "trialSubset()", "TrialSubset", { every: [2, whole(1), "Every"] });',
   'export const trialHalves = later(trialPart, "trialHalves()", "TrialHalves", {});',
-  'export const trialNearestMean = later(trialPart, "trialNearestMean()", "TrialNearestMean", { farthest: [1e6, number({ positive: true })], penalties: [null], least: [1, whole(1)] });',
-  'export const trialMean = later(trialPart, "trialMean()", "TrialMean", { least: [1, whole(1)] });',
+  'export const trialNearestMean = later(trialPart, "trialNearestMean()", "TrialNearestMean", { farthest: [1e6, number({ positive: true })], penalties: [null], least: [1, whole(1)], gives: ["all", choice("all", "gap", "short")] });',
+  'export const trialMean = later(trialPart, "trialMean()", "TrialMean", { least: [1, whole(1)], gives: ["all", choice("all", "gap", "short")] });',
   'export const trialTop = later(trialPart, "trialTop()", "TrialTop", { top: [10, whole(1)] });',
   'export const trialTopUnsaid = later(trialPart, "trialTopUnsaid()", "TrialTopUnsaid", { top: [10, whole(1)] });',
   'export const trialLift = later(trialPart, "trialLift()", "TrialLift", { column: ["temperature"] });',
@@ -101,6 +101,11 @@ console.log("\nThe seeded places\n");
   const bindings = readFileSync(`${root}crates/patworks-wasm/src/more/mod.rs`, "utf8");
   check("crates/patworks-wasm/src/more/mod.rs too", FAMILIES.every((f) => bindings.includes(`// ---- ${f}: `)));
 
+  // (The mode a file has in git. A copy without git has none to look at.)
+  const listed = spawnSync("git", ["-C", root, "ls-files", "-s"], { encoding: "utf8", maxBuffer: 1 << 28 }).stdout ?? "";
+  const programs = listed.split("\n").flatMap((line) => (line.startsWith("100755") ? [line.split("\t")[1]] : []));
+  check("of the files in git only tools/build.sh is marked as a program", !listed || programs.join() === "tools/build.sh", programs.join(", "));
+
   // Every family writes two lines under its marks, from one start, and their branches are merged one after another.
   const isMark = (line, f) => new RegExp(`^\\s*(//|#|<!--) ---- ${f}(:| -->|$)`).test(line);
   const three = ["ours", "base", "theirs"].map((name) => `${folder}/merge-${name}`);
@@ -124,6 +129,8 @@ console.log("\nThe seeded places\n");
   const conflict = (ours, theirs) => ["<<<<<<< HEAD", ...ours, "=======", ...theirs, ">>>>>>> other"];
   const table = ["<!-- refusals: written by", "| a |", "<!-- end of refusals -->"];
   const merged = [...conflict(["Summary: 5 ported (of 9)."], ["Summary: 6 ported (of 9)."]), "text", table[0], ...conflict(["| a |"], ["| b |"]), table[2], ...conflict(["| row | ported |"], ["| row | planned |"])];
+  const counts = (n, rows) => [`Summary: ${n} ported (of ${rows}).`, "", `The ${rows} rows name 4 of the 5 public functions.`];
+  check("after_merge.mjs: ... also with an empty line between the lines that count", settled(["<<<<<<< HEAD", ...counts(5, 9), "=======", ...counts(4, 8), ">>>>>>> robust", "text"].join("\n")) === [...counts(5, 9), "text"].join("\n"));
   check("after_merge.mjs: conflict marks around what tools write in PORTING.md go, those around a person's lines stay",
     settled(merged.join("\n")) === ["Summary: 5 ported (of 9).", "text", ...table, ...merged.slice(-5)].join("\n") && settled(readFileSync(`${root}docs/PORTING.md`, "utf8")) === readFileSync(`${root}docs/PORTING.md`, "utf8"));
   // Two families were built, so tools/build.sh wrote two sizes of the third module into README.md.
@@ -210,8 +217,17 @@ console.log("\nWhat a step learns from, and what it sees of the rows\n");
   const p = await lifted.predict(some);
   const [atFit, , atPredict] = lifted.stepDetails[0].seen;
   const own = warm.X[4 * 60 + 10] - Array.from({ length: warm.rows }, (_, i) => warm.X[i * 60 + 10]).reduce((sum, v) => sum + v, 0) / warm.rows;
-  check("it sees the rows of the call as they reach it: values, axis, groups and columns, no reference values, and no classes of rows that are predicted",
-    atFit.rows === warm.rows && atPredict.rows === 3 && atPredict.axis === warm.axis[10] && Math.abs(atPredict.x - own) < 1e-12 && JSON.stringify(atPredict.groups) === JSON.stringify(some.groups) && !atFit.references && !atPredict.references && atFit.classes && !atPredict.classes, JSON.stringify([atFit, atPredict]));
+  check("it sees the rows of the call as they reach it: values, axis, groups, classes and columns, and no reference values",
+    atFit.rows === warm.rows && atPredict.rows === 3 && atPredict.axis === warm.axis[10] && Math.abs(atPredict.x - own) < 1e-12 && JSON.stringify(atPredict.groups) === JSON.stringify(some.groups) && !atFit.references && !atPredict.references && atFit.classes && atPredict.classes, JSON.stringify([atFit, atPredict]));
+  // Before a classifier the classes are what is predicted: they are there in the fit alone, also under their name in the table of the samples.
+  const labelled = warm.withSamples([{ name: "strength", values: warm.classes }]);
+  const sorts = await pw.pipeline(...chain(), pw.knn({ neighbors: 3 })).fit(labelled);
+  await sorts.predict(some);
+  check("before a classifier the classes reach the fit, and neither the rows it is applied to there nor new ones", JSON.stringify(sorts.stepDetails[0].seen.map((s) => s.classes)) === "[true,false,false]", JSON.stringify(sorts.stepDetails[0].seen));
+  for (const [what, d] of Object.entries({ "as classes": warm, "and in the table too": labelled, "and as groups": warm.withGroups("strength") })) {
+    const said = await refusal(() => pw.pipeline(pw.trialLift({ column: "strength" }), pw.knn({ neighbors: 3 })).fit(d));
+    check(`a step that asks for them by name then is refused in the fit (${what})`, /^INVALID_STEP: TrialLift reads the column "strength" of every row, and these are the classes that the model is to predict/.test(said), said);
+  }
   const t = warm.column("temperature").values;
   const moved = (d, at) => new pw.Dataset({ ...d, X: d.X.map((v, k) => v + 0.01 * (t[at[Math.floor(k / 60)]] - t.reduce((sum, x) => sum + x, 0) / t.length)) });
   const cut = [pw.selectRange({ ranges: [[data.axis[10], data.axis[49]]] }), pw.meanCenter()];
@@ -266,11 +282,22 @@ console.log("\nA step that fails with new rows\n");
   const models = [];
   for (const last of few) models.push(await refusal(async () => (await pw.pipeline(last).fit(data)).predict(one)));
   check("an error of the family's engine in predict() of its regressor or classifier has its code and id too", models.every((said) => faults.few.test(said)), models.join(" / "));
+  const unusable = [];
+  for (const made of [pw.trialMean, pw.trialNearestMean]) {
+    for (const [gives, wanted] of [["gap", /^NON_FINITE_OUTPUT: Trial\w+ gave no prediction that can be used for (\w+): /], ["short", /^ENGINE_FAILED: Trial\w+ gave \d+ predictions for \d+ rows\./]]) {
+      const template = pw.pipeline(made({ gives }));
+      const said = [await refusal(async () => (await template.fit(data)).predict(one)), (await refusal(() => pw.crossValidate(template, data, fold))).replace(/^(\S+: ).*?: (?=Trial)/, "$1")];
+      if (!said.every((text) => wanted.test(text)) || (gives === "gap" && wanted.exec(said[0])[1] !== one.ids[2])) unusable.push(...said);
+    }
+  }
+  check("a prediction that is no number or no class, or one too few, is refused, also in crossValidate(), and the sample is named", !unusable.length, unusable.join("\n         "));
   check("the sample is named", JSON.stringify(named) === JSON.stringify([one.ids[2]]), JSON.stringify(named));
 }
 
 console.log("\nWritten as a plain object\n");
 {
+  const nothing = await Promise.all([null, undefined].map((step) => refusal(async () => pw.resolveSteps([step]))));
+  check("nothing in place of a step is refused with a code", nothing.every((said) => /^INVALID_STEP: /.test(said)), nothing.join(" / "));
   const pls = () => pw.pls({ components: 1 });
   const bare = { op: "TrialSubset", version: 1 };
   equal("a step without its options is fitted with the defaults", await values(pw.pipeline(bare, pls())), await values(pw.pipeline(pw.trialSubset(), pls())));

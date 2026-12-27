@@ -219,7 +219,7 @@ else print("without that stretch in any sample: not possible with so few wavelen
 - Title: Nested cross-validation
 - Stage: validate
 - Purpose: Judges a search for the best model on samples that the search never used.
-- Use it when: You compared preprocessings, windows or numbers of components by RMSECV and took the lowest. That lowest value is too good, the more so the more you compared and the fewer samples you have. Here the whole search runs again in every training set, and the samples left out judge what it chose. Report this error; then run the search once on all samples for the model to use.
+- Use it when: You compared preprocessings, windows or numbers of components by RMSECV and took the lowest. That lowest value is too good, the more so the more you compared and the fewer samples you have. Here the whole search runs again in every training set, and the samples left out judge what it chose. Report this error; then run the search once on all samples for the model to use. Several responses count by their mean.
 - Not when: You want the error of one model with fixed settings; crossValidate gives that. The result belongs to the search, not to one model: each fold may choose another. Look at what they chose; if it differs much, the choice hangs on a few samples. Everything you decided by looking at these samples, such as outliers or the window, must be inside the search, or it is too good again. Whole batches must be left out on both levels. It is no test of next year's samples.
 - Also called: double cross validation, cv2, unbiased, optimism, search bias, selection bias, overfitting
 - Needs: response
@@ -276,7 +276,7 @@ if (!whole && new Set(cal.groups).size > 1) print("The folds on screen divide ba
 - Title: Permutation test
 - Stage: validate
 - Purpose: Asks whether the model does better than chance, by fitting it to shuffled reference values.
-- Use it when: There are few samples or many wavelengths, and a low error could be luck.
+- Use it when: There are few samples or many wavelengths, and a low error could be luck. Several responses are tested together, as the values of a sample stay together.
 - Not when: You want to compare two models; use the paired comparison. A small p-value does not say that the model is good enough. This call keeps the number of components in every shuffle: if you picked that number from the RMSECV curve, p comes out too low. Choosing it again in every shuffle is the honest test; the test on the page can do that.
 - Also called: chance, overfitting, y scrambling, randomisation, p-value, significance, chance correlation, y-randomization, response permutation
 - Needs: response
@@ -735,13 +735,13 @@ else {
 - Title: Error statistics
 - Stage: validate
 - Purpose: RMSE, bias, SEP, R², slope and more, also by batch.
-- Use it when: You judge any calibration. RMSE is the usual size of an error, in the unit of the reference. RMSEC comes from the fit, RMSECV from samples left out, RMSEP from a test set; only the last two tell of new samples. Bias is the mean error, SEP the scatter about it: a large bias with a small SEP often means another instrument, laboratory or season, not a bad model.
+- Use it when: You judge any calibration. RMSE is the usual size of an error, in the unit of the reference. RMSEC comes from the fit, RMSECV from samples left out, RMSEP from a test set; only the last two tell of new samples. Bias is the mean error, SEP the scatter about it: a large bias with a small SEP often means another instrument, laboratory or season. Of several responses perResponse has each; their mean follows the one with the largest numbers.
 - Not when: You chose the model by the same number: the lowest RMSECV of many is too low; see nestedValidate. The error of the reference method is in every RMSE. R² here is 1 minus the squared errors over the scatter of the references; it grows with their range and can be negative for new samples. An RMSE over all samples hides a bad batch: look at the batches one by one. The slope is that of predicted on reference, and is below 1 for a sound model with noise.
-- Also called: rmsep, rmsecv, rmsec, rmse, mae, bias, sep, r2, slope, syx, error, r squared, coefficient of determination, standard error of prediction, predicted against measured, predicted vs measured
+- Also called: rmsep, rmsecv, rmsec, rmse, mae, bias, sep, r2, slope, syx, error, r squared, coefficient of determination, standard error of prediction, predicted against measured, predicted vs measured, several responses, each response
 - Needs: response
 - On the page: tile-rmsecv
 - Compare with: regressionStatistics, rpd, crossValidate, nestedValidate
-- Evidence: metrics_reference.json#evaluate[one_response]; metrics_reference.json#grouped[groups]
+- Evidence: metrics_reference.json#evaluate[one_response]; metrics_reference.json#grouped[groups]; check_responses.mjs[MetricsTest, weightedMultiresponse] the mean over two responses in PATworks' test
 
 ## limitOfDetection
 
@@ -844,12 +844,12 @@ if (!byBatch && new Set(cal.groups).size > 1) print(`The samples count one by on
 - Needs: response
 - Model: crossValidate
 - Compare with: randomizationTest, nestedValidate, compareChallenges, writePairedModelReport
-- Evidence: uncertainty_patworks.json#paired.cases[bootstrapDrawsWholeUnitsAndIsPaired]; uncertainty_reference.json#paired
+- Evidence: uncertainty_patworks.json#paired.cases[bootstrapDrawsWholeUnitsAndIsPaired]; uncertainty_reference.json#paired; check_responses.mjs[externalDataMatchByScanAndUseBothPredictions] two responses in PATworks' test
 
 | Option | What it does | Unit | Default | Start with |
 | --- | --- | --- | --- | --- |
 | modelNames | Names of the two models | | ["Baseline", "Candidate"] | your names |
-| responseNames | Name of the response | | ["Response 1"] | leave out |
+| responseNames | A name for each response in the tables; several have their own | | ["Response 1"] | leave out |
 | specimenIds | The specimen of each row, for a table by specimen and for bootstrapUnit: "specimen" | | none | the ids of the samples, or their column |
 | batches | The batch of each row, for a table by batch and for bootstrapUnit: "batch" | | none | the batches of the data |
 | weights | One weight for each row | | none | leave out |
@@ -886,7 +886,7 @@ if (!whole && new Set(cal.groups).size > 1) print("Samples are drawn one by one,
 - Needs: response
 - On the page: grid-rule
 - Compare with: pairedModelComparison, crossValidate, permutationTest
-- Evidence: workflows_patworks.json#randomizationTest[enumeratesEverySignPatternForFewUnits]
+- Evidence: workflows_patworks.json#randomizationTest[enumeratesEverySignPatternForFewUnits]; check_responses.mjs[testsEachResponseColumn] two responses in PATworks' test
 
 ## regressionStatistics
 
@@ -1011,7 +1011,7 @@ Object.entries(samples).forEach(([name, spectrum], i) => print(`${name}: signal 
 - Title: Open a recipe file
 - Stage: validate
 - Purpose: Reads a recipe back as a pipeline, and refuses one that would not run exactly as written.
-- Use it when: A colleague sent a method, or you want last year's on new data. On the page it sets the controls, fits the model and says in notes what differs: other spectra, another window, another response. In a script you get the unfitted template with the window, the exclusions and the folds beside it; apply the window first, or it is another model.
+- Use it when: A colleague sent a method, or you want last year's on new data. On the page it sets the controls, fits the model and says in notes what differs: other spectra, another window, another response. The page does not show a recipe of several responses; a script takes it. In a script you get the unfitted template with the window, the exclusions and the folds beside it; apply the window first, or it is another model.
 - Not when: You expect the old numbers from other data: only the method is taken over. Its number of components and its window were chosen for its own spectra, so validate again. A window of 15 points covers another width on an axis with other steps; the page says so. Folds and samples left out belong to the study they were made on. A fingerprint tells whether it is the same file; without one, check it yourself.
 - Also called: load, json, method, settings, reuse, transfer a method
 - Needs: files

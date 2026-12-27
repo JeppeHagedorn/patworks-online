@@ -2,7 +2,7 @@ use super::*;
 use crate::mt19937::Mt19937;
 use crate::preprocess::portable::{decode, encode};
 use crate::supervised_pipeline::{Chain, FittedChain};
-use crate::{mlr::Mlr, pcr::Pcr, RegressionOptions};
+use crate::{mlr::Mlr, pcr::Pcr, Pls2Options, RegressionOptions};
 
 /// 24 spectra of 40 variables: two bands, a sloping baseline, scatter, noise.
 fn data() -> (Mat, Vec<f64>, Vec<usize>) {
@@ -81,7 +81,7 @@ fn the_exported_arithmetic_reproduces_every_supported_pipeline() {
         ] {
             let exported = program(&chain, model);
             for (i, e) in expected.iter().enumerate() {
-                let got = exported.run(x.row(i)).unwrap();
+                let got = exported.run(x.row(i)).unwrap()[0];
                 // Sums of at most a few hundred terms on values near 1; MLR
                 // on 24 rows has coefficients up to 1e3.
                 assert!(
@@ -109,7 +109,7 @@ fn a_leading_imputer_takes_nan_and_never_inf() {
     assert!(exported.accepts_missing());
     let expected = pls.predict(&z).unwrap();
     for i in [0, 3] {
-        assert!((exported.run(x.row(i)).unwrap() - expected[i]).abs() < 1e-12);
+        assert!((exported.run(x.row(i)).unwrap()[0] - expected[i]).abs() < 1e-12);
     }
     let mut row = x.row(0).to_vec();
     row[0] = f64::INFINITY;
@@ -354,14 +354,14 @@ fn numbers_are_python_floats_and_the_verifier_is_filled_in() {
     let pls = Pls::fit(&z, &y, 2, false).unwrap();
     let none = Mat::zeros(0, z.cols);
     let (d, _) = Domain::new(Latent::Pls(&pls), &z, 0.9, PARAMETRIC, &none).unwrap();
-    let text = verifier(4, Some(&d), true, 2, 1e-10, 0.0).unwrap();
+    let text = verifier(4, 1, Some(&d), true, 2, 1e-10, 0.0).unwrap();
     assert!(text.contains("if model.LIMIT_METHOD != 'parametric' or model.CONFIDENCE != 0.9:"));
     assert!(text.contains("P, Q = 4, 11") && text.contains("ABS, REL = 1e-10, 0.0"));
     assert!(
         text.contains("nonfinite.tsv") && text.contains("model.assess(row)") && !text.contains('@')
     );
-    assert!(verifier(4, None, false, 2, -1.0, 0.0).is_err());
-    let bare = verifier(4, None, false, 2, 0.0, 0.0).unwrap();
+    assert!(verifier(4, 1, None, false, 2, -1.0, 0.0).is_err());
+    let bare = verifier(4, 1, None, false, 2, 0.0, 0.0).unwrap();
     assert!(!bare.contains("nonfinite.tsv") && !bare.contains("LIMIT_METHOD"));
 }
 
@@ -443,7 +443,7 @@ fn a_model_whose_rounding_decides_the_prediction_is_refused() {
         if let Stage::Linear { coef, .. } = &mut p.stages[last] {
             coef.iter_mut().zip(&scale).for_each(|(b, s)| *b += by * s);
         }
-        let own: Vec<f64> = (0..x.rows).map(|i| p.run(x.row(i)).unwrap()).collect();
+        let own: Vec<f64> = (0..x.rows).flat_map(|i| p.run(x.row(i)).unwrap()).collect();
         p.check(&x, &z, &own, None, 1e-10, 1e-10)
     };
     shifted(1.0).unwrap();
@@ -470,19 +470,71 @@ fn the_exported_assess_gives_the_reference_metrics() {
                 stages: whole.stages[whole.stages.len() - 2..].to_vec(),
             };
             for (i, row) in reference.iter().enumerate() {
-                let own = bare.assess(probes.row(i), &d).unwrap();
-                assert_eq!(own[0], bare.run(probes.row(i)).unwrap());
-                let calibration = whole.assess(x.row(i), &d).unwrap();
+                let (output, own) = bare.assess(probes.row(i), &d).unwrap();
+                assert_eq!(output, bare.run(probes.row(i)).unwrap());
+                let (_, calibration) = whole.assess(x.row(i), &d).unwrap();
                 for k in 0..3 {
-                    for (a, e) in [
-                        (own[k + 1], row[k]),
-                        (calibration[k + 1], d.calibration[i][k]),
-                    ] {
+                    for (a, e) in [(own[k], row[k]), (calibration[k], d.calibration[i][k])] {
                         assert!((a - e).abs() <= 1e-10 * (1.0 + e.abs()), "{json}: {a} {e}");
                     }
                 }
             }
         }
+    }
+}
+
+/// Several responses are the outputs of one program, in their order, each
+/// checked against its own size.
+#[test]
+fn several_responses_are_exported_together() {
+    let (x, y, groups) = data();
+    let q = 3;
+    let mut responses = Mat::zeros(x.rows, q);
+    for (i, v) in y.iter().enumerate() {
+        let row = [*v, 1e6 * (x.get(i, 12) + 0.1 * v), 1e-3 * x.get(i, 28)];
+        responses.row_mut(i).copy_from_slice(&row);
+    }
+    for json in CHAINS {
+        let (chain, z) = fit(json, &x, &y, &groups);
+        let options = Pls2Options {
+            num_components: 3,
+            scale: true,
+            ..Pls2Options::default()
+        };
+        let model = Pls2::fit(&z, &responses, &options).unwrap();
+        let engine = model.predict(&z).unwrap();
+        let exported = program(&chain, Final::Pls2(&model));
+        assert_eq!(exported.outputs(), q);
+        let none = Mat::zeros(0, z.cols);
+        let (domain, _) = Domain::new(Latent::Pls2(&model), &z, 0.95, PARAMETRIC, &none).unwrap();
+        for i in 0..x.rows {
+            let own = exported.run(x.row(i)).unwrap();
+            assert_eq!(exported.assess(x.row(i), &domain).unwrap().0, own);
+            for (k, (a, e)) in own.iter().zip(engine.row(i)).enumerate() {
+                let size = largest(engine.column(k).into_iter());
+                assert!((a - e).abs() <= 1e-12 * size, "{json}: {k} {a} {e}");
+            }
+        }
+        let check = |engine: &[f64], domain| exported.check(&x, &z, engine, domain, 0.0, 1e-10);
+        check(&engine.data, None).unwrap();
+        check(&engine.data, Some(&domain)).unwrap();
+        assert!(check(&engine.data[1..], None).is_err());
+        // An error of the smallest response that would be nothing in the others.
+        let mut moved = engine.data.clone();
+        moved[5 * q + 2] += 1e-9 * largest(engine.column(2).into_iter());
+        let refused = check(&moved, None).unwrap_err();
+        assert_eq!(refused.id, "patworks:io:UnsupportedExport");
+        assert!(refused.message.contains("row 5 (0-based) and response 2"));
+        let source = exported.python(Some(&domain));
+        let rows = source
+            .split("_COEF = [\n")
+            .nth(1)
+            .unwrap()
+            .split("\n]")
+            .next();
+        assert_eq!(rows.unwrap().lines().count(), q);
+        let verify = verifier(x.cols, q, Some(&domain), false, 2, 0.0, 1e-10).unwrap();
+        assert!(verify.contains(&format!("P, Q = {}, 13", x.cols)));
     }
 }
 
@@ -498,7 +550,7 @@ fn rounding_that_a_later_step_amplifies_is_refused() {
         // can refuse them.
         let exported = program(&chain, Final::Pls(&pls));
         let own: Vec<f64> = (0..x.rows)
-            .map(|i| exported.run(x.row(i)).unwrap())
+            .flat_map(|i| exported.run(x.row(i)).unwrap())
             .collect();
         exported
             .check(x, &z, &own, None, 1e-10, 1e-10)

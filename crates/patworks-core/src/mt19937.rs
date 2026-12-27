@@ -37,6 +37,38 @@ impl Mt19937 {
         Self { state, index: N }
     }
 
+    /// Reference `init_by_array`: a stream from several numbers, as NumPy's
+    /// `RandomState([a, b])`. For streams that belong together (a seed and the
+    /// number of a tree), where neighbouring seeds of `init_genrand` would give
+    /// two runs the same streams in other places.
+    pub fn init_by_array(key: &[u32]) -> Self {
+        let mut state = Self::init_genrand(19650218).state;
+        let mix = |word: u32| word ^ (word >> 30);
+        let (mut i, mut j) = (1, 0);
+        for _ in 0..N.max(key.len()) {
+            state[i] = (state[i] ^ mix(state[i - 1]).wrapping_mul(1664525))
+                .wrapping_add(key[j])
+                .wrapping_add(j as u32);
+            i += 1;
+            j = (j + 1) % key.len();
+            if i >= N {
+                state[0] = state[N - 1];
+                i = 1;
+            }
+        }
+        for _ in 0..N - 1 {
+            state[i] =
+                (state[i] ^ mix(state[i - 1]).wrapping_mul(1566083941)).wrapping_sub(i as u32);
+            i += 1;
+            if i >= N {
+                state[0] = state[N - 1];
+                i = 1;
+            }
+        }
+        state[0] = 0x8000_0000;
+        Self { state, index: N }
+    }
+
     /// Reference `genrand_int32`.
     pub fn next_u32(&mut self) -> u32 {
         const UPPER: u32 = 0x8000_0000;
@@ -124,5 +156,13 @@ mod tests {
         assert_eq!(draws, [9, 10, 2, 10, 7]);
         // rng(1); rand
         assert_eq!(Mt19937::matlab(1).rand(), 0.417022004702574);
+    }
+
+    #[test]
+    fn started_from_several_numbers_it_gives_the_reference_output() {
+        // The first numbers of mt19937ar.out, which comes with the reference implementation.
+        let mut s = Mt19937::init_by_array(&[0x123, 0x234, 0x345, 0x456]);
+        let expected = [1067595299, 955945823, 477289528, 4107218783, 4228976476];
+        assert_eq!(expected.map(|_| s.next_u32()), expected);
     }
 }

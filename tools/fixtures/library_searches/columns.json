@@ -1,0 +1,10 @@
+{
+ "loading space standardization": ["LoadingSpaceStandardization"],
+ "temperature correction": ["LoadingSpaceStandardization"],
+ "samples measured at several temperatures": ["LoadingSpaceStandardization"],
+ "own correction function": ["MetadataFunctionTransformer"],
+ "path length correction": ["MetadataFunctionTransformer"],
+ "dilution factor": ["MetadataFunctionTransformer"],
+ "centre each instrument": ["GroupCenter"],
+ "batch mean": ["GroupCenter"]
+}

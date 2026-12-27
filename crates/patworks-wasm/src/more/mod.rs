@@ -18,15 +18,24 @@
 // ---- envelope: PredictorEnvelope
 mod envelope;
 // ---- robust: RobustPCA, RobustPLS
+mod robust;
 // ---- explain: partial dependence, accumulated local effects, permutation importance, Shapley values
+mod explain;
 // ---- impute: PCAImputer and column steps
+mod impute;
 // ---- svm: SVR, SVMDA, OneClassSVM
+mod svm;
 // ---- projection: orthomax, RotatedPCA, RotatedPredictor, SparsePCA, KernelPCA
+mod projection;
 // ---- maps: TSNE, UMAP, trustworthiness
+mod maps;
 // ---- multiway: PARAFAC, Tucker, NPLS, MLPCA
+mod multiway;
 // ---- imaging: spectral similarity, target detection, streaming RX, pure pixels
+mod imaging;
 // ---- trees: RandomForest, GradientBoosting
 // ---- regression: GaussianProcess, ConsistencyRegressor, PairedBarlowRegressor, bayesianCLS
+mod regression;
 
 // ---- performance: the numbers of assessMethodPerformance
 mod performance;

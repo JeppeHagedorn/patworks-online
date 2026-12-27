@@ -17,14 +17,14 @@
 
 - Title: Dataset
 - Stage: data
-- Purpose: Holds spectra, axis, response, ids, roles, batches, classes and any other column about the samples, and cuts, joins, sorts and averages them together.
-- Use it when: In a script you need part of a study, or more about its samples: one range, one instrument, from cold to warm, or repeat scans averaged. Reference values, batches, classes and other columns stay with their spectra.
+- Purpose: Holds spectra, axis, one or several responses, ids, roles, batches, classes and any other column about the samples, and cuts, joins, sorts and averages them together.
+- Use it when: In a script you need part of a study, or more about its samples: one range, one instrument, from cold to warm, or repeat scans averaged. Reference values, batches, classes and other columns stay with their spectra. With several responses, Y and responseNames hold them; pls() fits them together, other models take response("Fat"), the dataset of one, and whereReferences("Fat") keeps the samples that have a value. average() takes the mean of the values there are, for each response by itself.
 - Not when: You average rows that are not scans of one sample: average() goes by the name alone. Take out bad scans and cosmic rays before you average. Averaging makes noise smaller, not a difference between days or fillings. Scans you do not average must stay together in the cross-validation: withGroups("SampleID") for the data and { method: "groups" } for the folds. Words such as low and high have no order, so sortBy() refuses them.
-- Also called: spectraldata, container, table, rows, subset, window, select, ids, column, metadata, temperature, operator, time, join, sort, order, average, replicates, withSamples, withGroups, where, average scans
+- Also called: spectraldata, container, table, rows, subset, window, select, ids, column, metadata, temperature, operator, time, join, sort, order, average, replicates, withSamples, withGroups, where, average scans, several responses, multiple responses, multiresponse, missing reference values, whereReferences, hasReference
 - Needs: nothing
 - Script name: Dataset
 - Compare with: stack, readTable, removeCosmicRays, makeSplits
-- Evidence: samples_patworks.json#average; samples_patworks.json#join; samples_reference.json#average; samples_reference.json#order
+- Evidence: samples_patworks.json#average; samples_patworks.json#join; samples_reference.json#average; samples_reference.json#order; check_responses.mjs[A dataset with several responses] what PATworks' tests give and refuse; check_responses.mjs[Its rows averaged, stacked and written] its replicates with gaps
 
 <!-- expect: \d+ scans of \d+ samples, averaged to \d+ spectra; noise \d\.\d\d % of the range of the data before, \d\.\d\d % after -->
 ```js
@@ -49,17 +49,123 @@ table(mean.ids.map((id, i) => ({ id, temperature: column(mean, "Temperature")[i]
 
 ## load+loadStudy
 
-- Title: Built-in study (beer)
+- Title: Built-in studies (beer, iris)
 - Stage: data
-- Purpose: Opens the beer NIR study: 40 calibration and 20 test samples.
-- Use it when: You want to try a method or a script before you have data of your own, or show a colleague a result that both of you can repeat. The samples are beers measured from 400 to 2250 nm, with their original extract in % Plato.
-- Not when: You want to know what suits your own data. These are 60 samples from one instrument, without batches or repeat scans, and the test beers lie inside the range of the calibration: errors are lower than you should expect in a process. Above 1358 nm the mean absorbance is over 3, so hardly any light is left there; that is almost half of the points.
-- Also called: example, demo, data, sample, dataset, nir
+- Purpose: Opens an example study: beer (near-infrared, 40 calibration and 20 test samples) or iris (150 flowers).
+- Use it when: You want to try a method before you have data of your own, or show a colleague a result you can both repeat. Beer: 60 near-infrared spectra from 400 to 2250 nm, with the original extract in % Plato. Iris: four measures of 150 flowers of three species, for classifiers; in a script, datasets.load("iris"). Coffee and a fermentation have their own entries. datasets.load("tablets") says why others are not here and where to find them; some open from your own file. Each has warnings in .source.notes. datasets.loadStudy gives plain arrays.
+- Not when: You want to know what suits your own data. Beer is 60 samples from one instrument, without batches or repeat scans, and the test beers lie inside the range of the calibration: errors are lower than you should expect in a process. Above 1358 nm the mean absorbance is over 3, so hardly any light is left there; that is almost half of the points. Iris is no spectrum: do not smooth it or take derivatives. Its flowers stand species by species: no contiguous folds.
+- Also called: example, demo, data, sample, dataset, nir, public data, iris, flowers, corn, tablets, barley, straw, glucose, dorrit, fermentation, tensor, eem, fluorescence
 - Needs: nothing
 - On the page: study-beer
 - Script name: datasets.load
-- Compare with: fromCSV, readTable
+- Compare with: loadCoffee, loadFermentationTrain, loadFermentationTest, fromCSV, readTable, readMAT
 - Evidence: beer_reference.json#cases
+
+## loadCoffee
+
+- Title: Coffee from three countries (chemotools)
+- Stage: data
+- Purpose: Opens an example study with classes: 60 infrared spectra of brewed coffee, 20 of each of three coffees, from Ethiopia, Brazil and Vietnam.
+- Use it when: You want to try a classifier or PCA on spectra with classes, or to show how easily a class can mean something else. Take SNV, then a first derivative, as the tutorial of chemotools does. The study is 1 MB and needs a network: the page fetches it when a script asks for it, and the offline copy does not have it. The notes in .source say what to beware of.
+- Not when: You want to know whether spectra tell where a coffee comes from. There is one coffee from each country; the Ethiopian and the Brazilian were brewed as espresso, the Vietnamese in a moka pot. A model may tell the coffee, the brewing or the order of measuring: the 20 spectra of each stand together in the file. No cross-validation of these rows can show that. The axis is the place in the spectrum, 0 to 1840: the files give no wavenumbers.
+- Also called: example, demo, public data, coffee, origin, authenticity, food, espresso, infrared, mid infrared, ftir, atr, chemotools, classes, classification example
+- Needs: nothing
+- Compare with: load+loadStudy, loadFermentationTrain, PLSDA, PCA
+- Evidence: check_example_studies.mjs[each as NumPy reads it] every value as NumPy reads it in the files of chemotools
+
+<!-- expect: Ethiopia, rows 1 to 20 of the file: score 1 from -?\d\.\d+ to -?\d\.\d+ -->
+<!-- expect: Vietnam, rows 41 to 60 of the file: score 1 from -?\d\.\d+ to -?\d\.\d+ -->
+```js
+// Do the three coffees stand apart in the first component?
+const coffee = await pw.datasets.loadCoffee();
+const chain = await pw.fitSteps([pw.snv(), pw.savgol({ window: 21, polyOrder: 1, derivative: 1 }), pw.pca({ numComponents: 2 })], coffee);
+const scores = await chain.transform(coffee);
+const [first, second] = [0, 1].map((k) => coffee.ids.map((_, i) => scores.X[2 * i + k]));
+plot.scatter({ x: first, y: second, labels: coffee.classes, xLabel: "score 1", yLabel: "score 2", title: "60 spectra of three coffees" });
+for (const country of new Set(coffee.classes)) {
+  const [from, to] = [coffee.classes.indexOf(country), coffee.classes.lastIndexOf(country)];
+  const own = first.slice(from, to + 1);
+  print(`${country}, rows ${from + 1} to ${to + 1} of the file: score 1 from ${Math.min(...own).toFixed(3)} to ${Math.max(...own).toFixed(3)}`);
+}
+print("They may differ by country, by brewing or by the order of measuring: with one coffee from each country these data cannot tell.");
+```
+
+## loadFermentationTrain
+
+- Title: Fermentation calibration (chemotools)
+- Stage: data
+- Purpose: Opens an example study: 21 infrared spectra with glucose in g/L, made to calibrate for a yeast fermentation.
+- Use it when: You want to practise what the calibration for a process asks of you: which range, which preprocessing, how many components. Take data.window(950, 1500), then a first derivative and PLS, as the tutorial of chemotools does. The notes in .source say where the study comes from and what to beware of.
+- Not when: You want to know how good such a model is in a process. chemotools calls these spectra synthetic, and also spiked: measured on samples made for the calibration, it seems, and not taken during a run, so their error is not that of one. Do not use the whole range. Between 600 and 800 cm-1 its values fall to -147, and from 1799 cm-1 on they are all 0. With 21 spectra the error itself is uncertain.
+- Also called: example, demo, public data, fermentation, bioprocess, yeast, glucose, infrared, mid infrared, ir, ftir, atr, chemotools, wavenumber range
+- Needs: nothing
+- Compare with: loadFermentationTest, load+loadStudy, loadCoffee, fromCSV
+- Evidence: check_example_studies.mjs[each as NumPy reads it] every value as NumPy reads it in the files of chemotools
+
+<!-- expect: all wavenumbers, 1047 channels: error of 7 mixtures \d+\.\d g/L -->
+<!-- expect: 950 to 1500 cm-1, 410 channels: error of 7 mixtures \d\.\d g/L -->
+```js
+// Every third mixture is predicted from the others: with all wavenumbers, and with the range in which sugars absorb.
+const mixtures = await pw.datasets.loadFermentationTrain();
+const model = pw.pipeline(pw.savgol({ window: 15, polyOrder: 2, derivative: 1 }), pw.pls({ components: 3 }));
+const third = (rows, is) => rows.take(rows.ids.map((_, i) => i).filter((i) => (i % 3 === 2) === is));
+for (const [range, rows] of [["all wavenumbers", mixtures], ["950 to 1500 cm-1", mixtures.window(950, 1500)]]) {
+  const judged = third(rows, true);
+  const { rmse } = await pw.evaluate(judged, await (await model.fit(third(rows, false))).predict(judged));
+  print(`${range}, ${rows.cols} channels: error of ${judged.rows} mixtures ${rmse.toFixed(1)} ${rows.responseUnit}`);
+}
+print("They were made for the calibration: how far the model is off in a real fermentation they cannot tell; loadFermentationTest() has one.");
+```
+
+## loadFermentationTest
+
+- Title: Fermentation run with HPLC results (chemotools)
+- Stage: data
+- Purpose: Opens an example study: 1629 infrared spectra taken during one yeast fermentation of 34 hours, and a table of 34 analyses by HPLC, at times of their own.
+- Use it when: You want to see what a calibration does in a process, spectrum after spectrum, or to try monitoring on a real run. Fit a model to loadFermentationTrain, predict spectra, and set the result beside hplc.columns.glucose by time. The study is 6.3 MB and needs a network: the page fetches it when a script asks for it, and the offline copy does not have it. The notes in spectra.source say what to beware of.
+- Not when: You need a reference value for each spectrum. The files do not say when a spectrum was taken; chemotools gives 1.25 minutes from one to the next, and in one place 1.5, and the error hangs on it. The last three spectra are empty, with every value 1: leave them out. The glucose ends at exactly 4 g/L, as if 4 had been added to it. Outside 950 to 1500 cm-1 the values are wild. And it is one run: how the next one goes it cannot tell.
+- Also called: example, demo, public data, fermentation, bioprocess, yeast, ethanol, glucose, xylose, hplc, online, real time, time series, process monitoring, infrared, mid infrared, ir, ftir, atr, chemotools
+- Needs: nothing
+- Compare with: loadFermentationTrain, load+loadStudy, replayReferenceRun, kalmanModel
+- Evidence: check_example_studies.mjs[each as NumPy reads it] every value as NumPy reads it in the files of chemotools
+
+<!-- expect: 7 mixtures, predicted from the others: error 1\.4 g/L -->
+<!-- expect: the fermentation, a spectrum every 1\.25 minutes: error 5\.7 g/L at 34 HPLC samples -->
+<!-- expect: the fermentation, a spectrum every 1\.5 minutes: error 10\.9 g/L at 34 HPLC samples -->
+<!-- expect: At the start the model says 65\.5 g/L, and HPLC 44\.4 -->
+```js
+// Glucose during a real fermentation, from a model of mixtures that were made for it, beside the results of the laboratory.
+const { spectra, hplc } = await pw.datasets.loadFermentationTest();
+const mixtures = (await pw.datasets.loadFermentationTrain()).window(950, 1500);
+const only = (set, keep) => set.take(set.ids.map((_, i) => i).filter(keep));
+const model = pw.pipeline(pw.step("LinearBaseline"), pw.savgol({ window: 15, polyOrder: 2, derivative: 1 }), pw.pls({ components: 6 }));
+const judged = only(mixtures, (i) => i % 3 === 2);
+const { rmse } = await pw.evaluate(judged, await (await model.fit(only(mixtures, (i) => i % 3 !== 2))).predict(judged));
+print(`7 mixtures, predicted from the others: error ${rmse.toFixed(1)} g/L`);
+const run = only(spectra, (i) => i < 1626).window(950, 1500); // the last three are empty
+const { values } = await (await model.fit(mixtures)).predict(run);
+const { time, glucose } = hplc.columns; // hours, g/L
+const at = (minutes) => Array.from(time, (hour) => values[Math.min(Math.round((60 * hour) / minutes), run.rows - 1)]);
+for (const minutes of [1.25, 1.5]) { // from one spectrum to the next: chemotools gives both, the files neither
+  const off = at(minutes).map((v, k) => v - glucose[k]);
+  print(`the fermentation, a spectrum every ${minutes} minutes: error ${Math.sqrt(off.reduce((sum, v) => sum + v * v, 0) / off.length).toFixed(1)} g/L at ${off.length} HPLC samples`);
+}
+print(`At the start the model says ${values[0].toFixed(1)} g/L, and HPLC ${glucose[0].toFixed(1)}: an error among mixtures is not the error in the process.`);
+plot.line({ x: Array.from(time), ys: [at(1.25), at(1.5), Array.from(glucose)], names: ["model, 1.25 minutes", "model, 1.5 minutes", "HPLC"], xLabel: "hour", yLabel: "glucose, g/L", title: "One fermentation" });
+```
+
+## loadBjerringGranules
+
+- Title: Granules at two humidities (Bjerring)
+- Stage: data
+- Purpose: Opens an open near-infrared study of 216 vials of granules, each measured before and after it stood at a controlled humidity, from its four files.
+- Use it when: You want to see what moisture does to a real calibration, and what helps: preprocessing, transfer, or both states in one model (.source.notes has the line that stacks them; keep the two rows of a vial in one fold). Get Granules.zip from ucphchemometrics.com/granulesnir, unpack it (tap it on an iPad), attach the four .mat files under their own names, and call datasets.loadBjerringGranules(files). It gives two studies, ambient and controlled, with the same vials in one order; each spectrum is the mean of three scans, the response is in % w/w.
+- Not when: You want to know how a calibration does on granules of a new make. There are 18 makes with 12 vials each, and the test vials given with the study are of the same makes as those for calibration. Validate with whole makes left out; .source.notes has the line that makes them the groups. The humidities are those of the controlled state, also in the ambient one. The files are not on this page, because no licence comes with them.
+- Also called: example, demo, granules, granulate, moisture, humidity, api, tablets, paired, desiccator, public data
+- Needs: files
+- On the page: script-files-input
+- Compare with: load+loadStudy, readMAT, SpectralData
+- Evidence: check_example_studies.mjs[reorderedMoistureViewsJoinByVial] the numbers of PATworks' own test
 
 ## subtractReference
 
@@ -140,6 +246,37 @@ show("dark subtracted, a white for each sample", pw.divideByReference(light, net
 - Compare with: readJCAMP, importSpectra, withReferences
 - Evidence: check_io.mjs[x ${d.cols}, every value)] files that another program wrote from the description of the format come back value for value; check_xlsx.mjs[sortByTime: SPC spectra in acquisition order] importSpectra can put a series in the order of time
 
+## readMAT
+
+- Title: Read a MATLAB file
+- Stage: data
+- Purpose: Reads the variables of a .mat file: numbers, texts, cells and structs, by name.
+- Use it when: The spectra are in a .mat file of MATLAB or Octave. Attach it to the script cell. The result has every variable by name: the numbers of a matrix are in .data, row after row, and its size is in .shape; the ids of samples are a plain list if they are rows of letters, in .cells if they are a cell, and in .data if they are strings. Look at that first, then say which matrix holds the spectra, which the wavelengths and which the reference values.
+- Not when: The file is of version 7.3, which MATLAB needs above 2 GB and some people have as their default: save it again with "-v7". Tables, dates and categories of MATLAB are not read; they come as { unsupported: "table" }, and the rest of the file opens. In MATLAB, table2array(T) and string(c) turn them into what is read. Nothing tells spectra in columns from spectra in rows: with as many samples as wavelengths, draw one before you go on.
+- Also called: import, open, file, mat, matlab, matlab file, octave, scipy, workspace, eigenvector, pls toolbox, dataset object, struct
+- Needs: files
+- Compare with: load+loadStudy, readTable, SpectralData, withReferences
+- Evidence: check_mat.mjs[1. Every value, against SciPy] files with every kind of value, read as other programs read them; check_mat.mjs[2. PATworks' objects of class dataset] the numbers of PATworks' own test
+
+<!-- expect: X is \d+ x \d+, axis is 1 x \d+; every value as it was: yes -->
+```js
+// A small MAT file with the spectra, made here, and read again. For a file of your own, attach it and begin at readMAT, with its bytes in place of made.
+const join = async (...parts) => new Uint8Array(await new Blob(parts).arrayBuffer());
+const text = (letters) => new TextEncoder().encode(letters);
+const part = (type, values) => join(new Uint32Array([type, values.byteLength]), values, new Uint8Array(-values.byteLength & 7));
+const matrix = async (name, rows, cols, at) => part(14, await join(
+  await part(6, new Uint32Array([6, 0])), await part(5, new Int32Array([rows, cols])), await part(1, text(name)),
+  await part(9, Float64Array.from({ length: rows * cols }, (_, k) => at(k % rows, Math.floor(k / rows)))))); // MATLAB keeps columns together
+const made = await join(text("MATLAB 5.0 MAT-file".padEnd(124)), new Uint8Array([0, 1, 73, 77]),
+  await matrix("X", cal.rows, cal.cols, (i, j) => cal.X[i * cal.cols + j]), await matrix("axis", 1, cal.cols, (i, j) => cal.axis[j]));
+
+const { X, axis } = await pw.datasets.readMAT(made);
+print(`X is ${X.shape.join(" x ")}, axis is ${axis.shape.join(" x ")}; every value as it was: ${X.data.every((v, i) => Object.is(v, cal.X[i])) ? "yes" : "no"}`);
+const [rows] = X.shape;
+const spectra = new pw.Dataset({ ...cal, X: X.data, axis: axis.data, ids: Array.from({ length: rows }, (_, i) => `row ${i + 1}`), samples: null });
+print(`A dataset of ${spectra.rows} spectra from ${spectra.axis[0]} to ${spectra.axis[spectra.cols - 1]} ${spectra.axisUnit}`);
+```
+
 ## FeatureSchema
 
 - Title: Check the axis of new spectra
@@ -203,7 +340,7 @@ print("off by: the largest error, in % of the range of the data");
 - Stage: predict
 - Purpose: Writes a fitted model as a small Python program with its limits.
 - Use it when: The model must predict on a computer without this page. For a colleague who should be able to check it there, use exportBundle(model, spectra), which adds test spectra with their answers and a program that compares.
-- Not when: Others may not see the numbers of the model: they show the mean of your calibration spectra and how these vary. Nor for steps it cannot write, such as EMSC or a baseline that is fitted to each spectrum; it says which one.
+- Not when: Others may not see the numbers of the model: they show the mean of your calibration spectra and how these vary. Nor for steps it cannot write, such as EMSC or a baseline that is fitted to each spectrum; it says which one. A model of several substances gives a list of numbers, in the order of report.responseNames: the names are not in the file.
 - Also called: export, deploy, python, hand over, numpy, code, deployment, code generation
 - Needs: response
 - Model: pls, pcr
@@ -271,14 +408,14 @@ print(`In Python: import my_model; my_model.predict(spectrum)${d ? ", or my_mode
 - Title: Read a table or workbook
 - Stage: data
 - Purpose: Reads CSV, TSV and Excel files with one spectrum per row, repeat scans of one sample too, and keeps every other column with its sample.
-- Use it when: In a script: the data are in an Excel workbook (datasets.fromXLSX), a table has several reference values, or a sample was scanned several times under one id. repeatedIds: "number" keeps the scans apart as S1#1 and S1#2, with S1 in the column SampleID to average or to keep them together by.
+- Use it when: In a script: the data are in an Excel workbook (datasets.fromXLSX), a table has several reference values (name them in a list: response: ["Fat", "Moisture"]), or a sample was scanned several times under one id. repeatedIds: "number" keeps the scans apart as S1#1 and S1#2, with S1 in the column SampleID to average or to keep them together by.
 - Not when: You want to open the file in the page: Open spectra takes no workbook and no repeated ids. Save the sheet as CSV with one row for each spectrum. Nothing is guessed here: without response: "Fat" there are no reference values, and without role or group no test samples and no batches. The first row must hold the wavelengths as numbers, not as "1100 nm".
-- Also called: import, open, file, csv, xlsx, excel, text, metadata, column, repeated ids, replicates, duplicate samples
+- Also called: import, open, file, csv, xlsx, excel, text, metadata, column, repeated ids, replicates, duplicate samples, several responses, several reference columns
 - Needs: files
 - On the page: spectra-open
 - Script name: datasets.fromTable
 - Compare with: fromCSV, SpectralData, withReferences
-- Evidence: check_xlsx.mjs[PATworks' own tests of readTable and importSpectra] the tables of its tests, as CSV and as workbook; check_readers.mjs[x ${d.cols}, every value)] tables written by another program
+- Evidence: check_xlsx.mjs[PATworks' own tests of readTable and importSpectra] the tables of its tests, as CSV and as workbook; check_readers.mjs[x ${d.cols}, every value)] tables written by another program, some with several responses
 
 ## fromCSV
 
@@ -286,25 +423,25 @@ print(`In Python: import my_model; my_model.predict(spectrum)${d ? ", or my_mode
 - Stage: data
 - Purpose: Reads one row per sample with wavelengths as column names, and keeps other columns with their samples when you ask for them.
 - Use it when: Your spectra are in one table: a row for each spectrum, the wavelengths as column names, and a column with the reference value. Add a column "role" with calibration or test, and "batch" when samples belong together. This is the shortest way into the page.
-- Not when: The table has scans of one sample and no batch column: the cross-validation then tests on samples it has seen. Without "role" every row is calibration, and there is no test. Reference values of several substances: the page asks which one to use, a script names it with response; one model takes one. Workbooks: save the sheet as CSV first. Each id may occur once.
+- Not when: The table has scans of one sample and no batch column: the cross-validation then tests on samples it has seen. Without "role" every row is calibration, and there is no test. Reference values of several substances: the page asks which one to use, a script names one with response, or several in a list, which pls() fits together. Workbooks: save the sheet as CSV first. Each id may occur once.
 - Also called: import, open, file, csv, excel, text, own data, metadata, column, temperature, operator
 - Needs: files
 - On the page: spectra-open
 - Compare with: readTable, withReferences, makeSplits
-- Evidence: check_io.mjs[SPC -> toCSV -> fromCSV keeps ids, roles, axis, X and y bit for bit] nothing changes on the way out and in; check_samples.mjs[Which columns the readers keep] the other columns
+- Evidence: check_io.mjs[SPC -> toCSV -> fromCSV keeps ids, roles, axis, X and y bit for bit] nothing changes on the way out and in; check_samples.mjs[Which columns the readers keep] the other columns; check_responses.mjs[Its references read from files] several responses
 
 ## withReferences
 
 - Title: Join a reference table
 - Stage: data
 - Purpose: Adds responses, roles, batches, classes and other columns to spectra by id.
-- Use it when: The spectra come from the instrument and the reference values from the laboratory. The table has an id column and a column of reference values; "role" and "batch" are optional. In the page, pick the table together with the spectra; with more columns, it asks what each one is. In a script, name them with response, group and samples, or leave some out with ignore.
+- Use it when: The spectra come from the instrument and the reference values from the laboratory. The table has an id column and a column of reference values; "role" and "batch" are optional. In the page, pick the table together with the spectra; with more columns, it asks what each one is. In a script, name them with response (a list for several), group and samples, or leave some out with ignore.
 - Not when: The ids of the two do not match exactly: "s1" is not "S1". A spectrum without a row stops everything. A row without a spectrum is left out, and the page says so: check that number, for it can be a measurement you forgot to open. Repeat scans of a sample need a row each and one batch.
-- Also called: lab values, reference, merge, metadata, column
+- Also called: lab values, reference, merge, metadata, column, several responses
 - Needs: files
 - On the page: spectra-open
 - Compare with: fromCSV, SpectralData, stack
-- Evidence: check_io.mjs[withReferences: a one-spectrum file matches by file name with or without extension] and what is refused; check_samples.mjs[Joining, choosing, ordering and averaging rows] other columns
+- Evidence: check_io.mjs[withReferences: a one-spectrum file matches by file name with or without extension] and what is refused; check_samples.mjs[Joining, choosing, ordering and averaging rows] other columns; check_responses.mjs[Its references read from files] several responses
 
 ## withClasses
 
@@ -324,12 +461,12 @@ print(`In Python: import my_model; my_model.predict(spectrum)${d ? ", or my_mode
 - Title: Join data sets
 - Stage: data
 - Purpose: Puts the spectra of several files, instruments or days under one another.
-- Use it when: Spectra of several days, instruments or kinds of file must go into one model. A model that has seen the differences between days copes better with a new day.
-- Not when: The days or instruments differ and you only join them: this corrects nothing. Look with kernelTwoSampleTest, correct with a transfer, and test by leaving out a whole day. Batches with one name in two files become one batch, so "batch 1" of Monday and of Tuesday have to get other names first. The axes must agree in every point; the example shows how to bring them together.
-- Also called: merge, concatenate, append, combine
+- Use it when: Spectra of several days, instruments or kinds of file must go into one model. A model that has seen the differences between days copes better with a new day. Where a file has several reference values, they are matched by name, with a gap where another file lacks one.
+- Not when: The days or instruments differ and you only join them: this corrects nothing. Look with kernelTwoSampleTest, correct with a transfer, and test by leaving out a whole day. Batches with one name in two files become one batch, so "batch 1" of Monday and of Tuesday have to get other names first. Files with one reference value each must have the same one, name and unit. The axes must agree in every point; the example shows how to bring them together.
+- Also called: merge, concatenate, append, combine, several responses
 - Needs: files
 - Compare with: SpectralData, XAxisInterpolator, kernelTwoSampleTest, withReferences
-- Evidence: samples_patworks.json#stacking; check_io.mjs[stack: another axis is AXIS_MISMATCH] what is refused
+- Evidence: samples_patworks.json#stacking; check_io.mjs[stack: another axis is AXIS_MISMATCH] what is refused; check_responses.mjs[Its rows averaged, stacked and written] several responses
 
 | Option | What it does | Unit | Default | Start with |
 | --- | --- | --- | --- | --- |

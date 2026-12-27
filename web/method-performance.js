@@ -67,7 +67,7 @@ export function functions({ Dataset, PatworksError, engine, onlyOptions, shown, 
     }
     if (o.numSimulations === 1) throw fail("Simulations", `numSimulations of ${NAME} must be 0, for no intervals of the precision, or at least 2.`);
     for (const key of LIMITS) if (o[key] < 0 || o[key] === Infinity) throw fail("Limit", `${key} of ${NAME} must be a finite number of at least 0, or NaN for none; got ${o[key]}.`);
-    if (o.varianceRatio <= 0 || o.varianceRatio === Infinity) throw fail("Limit", `varianceRatio of ${NAME} must be a finite number above 0, or NaN for no Deming line; got ${o.varianceRatio}.`);
+    if (o.varianceRatio <= 0 || o.varianceRatio === Infinity) throw fail("Limit", `varianceRatio of ${NAME} must be finite and above 0, or NaN for no Deming line; got ${o.varianceRatio}.`);
     for (const key of RANGES) {
       const [low, high] = o[key];
       if (!o[key].every(Number.isNaN) && !(Number.isFinite(low) && Number.isFinite(high) && low <= high)) throw fail("Limit", `${key} of ${NAME} must be two finite numbers, the lower first, or [NaN, NaN] for none; got [${o[key].join(", ")}].`);

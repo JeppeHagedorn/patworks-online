@@ -53,10 +53,15 @@ const EARLIER = "patworks-online:copy:";
 // 20: the Library (library.js, library.css, its two files built from docs/library, and example-setup.js),
 // and the export of a model as Python, out of patworks.js (model-export.js).
 // 21: studies.js, families.js and the module of the later families (pkg/patworks_more), with their files, each under the name of its family below.
-const PROTOCOL = 21;
+// 22: files of the later families, each under the name of its family below, and reports (reports.js).
+// 23: several responses (responses.js), the example studies (example-studies.js, mat.js and their data), figures (plots.js, figure.js), later families,
+// and out of patworks.js the path searches and bootstraps (refits.js).
+const PROTOCOL = 23;
 const COMPLETE = "__complete__";
 const STALL_MS = 4000;
-// Every file the app can load (tools/check_page.mjs checks this against web/).
+// Every file the app can load (tools/check_page.mjs checks this against web/),
+// but those of data/on-demand/: large example data, fetched when a script asks
+// for it, and never saved here (tools/stamp_build.mjs leaves them out too).
 const ASSETS = [
   "./",
   "index.html",
@@ -98,19 +103,35 @@ const ASSETS = [
   "model-export.js",
   "studies.js",
   "families.js",
+  "responses.js",
+  "example-studies.js",
+  "mat.js",
+  "refits.js",
   // ---- envelope
   "envelope.js",
   // ---- robust
+  "robust.js",
   // ---- explain
+  "explain.js",
   // ---- impute
+  "impute.js",
+  "column-steps.js",
   // ---- svm
+  "svm.js",
   // ---- projection
+  "projection.js",
   // ---- maps
+  "maps.js",
   // ---- multiway
+  "multiway.js",
   // ---- imaging
+  "imaging.js",
   // ---- trees
   // ---- regression
+  "regression.js",
   // ---- plots
+  "plots.js",
+  "figure.js",
   // ---- performance
   "method-performance.js",
   // ---- reports
@@ -144,6 +165,10 @@ const ASSETS = [
   "pkg/patworks_more_bg.wasm",
   "pkg/build.json",
   "data/beer.json",
+  "data/iris.json",
+  "data/train_spectra.csv",
+  "data/train_hplc.csv",
+  "data/CHEMOTOOLS_LICENSE.txt",
   "data/bench-reference.json",
   "bench.html",
   "bench.js",
@@ -367,7 +392,9 @@ async function networkFirst(event) {
   try {
     const answer = await (stall ? Promise.race([network, stall]) : network);
     clearTimeout(stalled);
-    if (answer !== "stalled" && (answer.ok || !appFile)) return answer;
+    // A page that has moved is no error page: the browser follows the redirect, which a worker sees as neither ok nor with a
+    // status. (The browser takes no redirected sw.js, so a worker that kept the page here could never be replaced.)
+    if (answer !== "stalled" && (answer.ok || answer.type === "opaqueredirect" || !appFile)) return answer;
     // An error page or a stalled request: the copy, if there is one.
     const cached = await fromCache(event, await currentCopy());
     if (cached) return cached;

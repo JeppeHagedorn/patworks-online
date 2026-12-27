@@ -1,0 +1,1644 @@
+#!/usr/bin/env node
+// Datasets with several responses (Y, responseNames, responseUnits) through
+// the public API.
+//
+// 1. The dataset: how it is made, what stays with its rows and variables, and
+//    what it refuses. The values and refusals of PATworks' own tests of
+//    SpectralData (SpectralDataTest: responsesNamesAndUnitsAreAligned,
+//    invalidShapesAreRejected, responseKeepsNamedResponsesWithTheirUnits;
+//    SpectralDataOperationsTest: referencesSelectRowsWithFiniteResponses,
+//    averageCombinesReplicates, stackingMatchesResponsesAndColumnsByName,
+//    stackingRejectsDifferentAxesAndUnits), and what average(), row(),
+//    withClasses(), stack() and toCSV() make of several, by hand.
+// 2. Every export of web/patworks.js on such a dataset. No function may go on
+//    with the first response in silence, so each is in one of five lists:
+//      SPECTRA   it uses the spectra, the classes or the samples alone: it
+//                gives what it gives with one response, to the last bit
+//      SEVERAL   it takes several: each response of what it gives is what it
+//                gives for that response alone, to the last bit
+//      TOGETHER  it learns all of them at once, a model of its own (3.)
+//      REFUSES   it needs the references, and says SEVERAL_RESPONSES
+//      NO_DATA   it is not given a dataset
+//    An export that is in none fails: a new function says here what it does.
+//    One of a later family needs no line where the check of its family tries it:
+//    model(), step() and called() of family_checks.mjs give it such a dataset.
+// 3. A pls() of several responses, through every method of what fit() gives:
+//    a) PATworks' own reference cases (tests/ModelsReferenceTest.m on
+//       models_reference.json, with its tolerances; the oracle is IKPLS 6.1.2
+//       and scikit-learn) and the assertions of PLSModelTest.m;
+//    b) textbook PLS2, PMP and TSR in NumPy, to 1e-12
+//       (tools/make_responses_reference.py);
+//    c) properties: a path holds what a fit with each count predicts, a
+//       response given twice is the model of one, rows apart are as together.
+//    The other functions take such a model, or say that they do not yet.
+// 4. Rows without a reference, which pls({ missingY: "omit" }) leaves out:
+//    PATworks' tests of them (MissingDataTest, MissingDataFitTest), a step
+//    before the model that learns from all rows against the same NumPy, and
+//    what reads such a model.
+// 5. crossValidate() of several, and of rows without a reference: PATworks'
+//    test of it, folds, scores and weights against NumPy, every design by a loop
+//    of fit() and predict() to the last bit, one response given three times, and
+//    the numbers that evaluate() gives of the predictions.
+// 6. The contract: what every model, step and route says of several responses,
+//    in the words a script reads (check_contract.mjs holds the table).
+//
+//   node tools/check_responses.mjs
+//
+// tools/check_one_response.mjs is the other half: one response is as it was.
+// Exits non-zero on any failure.
+
+import { readdirSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import * as contract from "../web/contract.js";
+import * as pw from "../web/patworks.js";
+
+const root = fileURLToPath(new URL("..", import.meta.url));
+const wasm = (name) => readFileSync(`${root}web/pkg/${name}_bg.wasm`);
+await pw.load({ module: wasm("patworks_wasm"), extra: wasm("patworks_extra"), more: wasm("patworks_more") });
+await pw.loadExtras();
+
+let failures = 0;
+const check = (what, ok, detail = "") => {
+  if (!ok) failures++;
+  console.log(`    ${ok ? "ok  " : "FAIL"} ${what}${!ok && detail ? `\n         ${detail}` : ""}`);
+};
+const errorOf = async (run) => {
+  try {
+    await run();
+    return null;
+  } catch (error) {
+    return error;
+  }
+};
+/** `run` is refused with this code, and these words where they are given. */
+const refused = async (what, run, code, words, id) => {
+  const error = await errorOf(run);
+  const right = error?.code === code && (words === undefined || error.message === words) && (id === undefined || error.details?.id === id);
+  check(what, right, error ? `${error.code ?? error.name}: ${error.message} (${error.details?.id ?? "no id"})` : "it is not refused");
+};
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const list = (values) => Array.from(values, (v) => (Number.isNaN(v) ? "NaN" : v));
+
+// ------------------------------------------------------------ the dataset
+
+console.log("\nA dataset with several responses\n");
+{
+  const fields = (rows, X = Float64Array.from({ length: rows * 4 }, (_, k) => k + 1)) => ({ name: "small", axis: Float64Array.of(1, 2, 3, 4), axisName: "Variable", axisUnit: "", X, ids: Array.from({ length: rows }, (_, i) => `s${i + 1}`), roles: Array(rows).fill("calibration"), sourceRows: Array.from({ length: rows }, (_, i) => i), source: {} });
+  const rowsOf = (d) => list(d.Y);
+
+  // SpectralDataTest
+  const one = new pw.Dataset({ ...fields(5), Y: Float64Array.of(1, 2, 3, 4, 5), responseNames: ["API"], responseUnits: ["mg"] });
+  check("one column of Y is an ordinary dataset", same(Object.keys(one).slice(-3), Object.keys(new pw.Dataset({ ...fields(5), y: one.y, responseName: "API", responseUnit: "mg" })).slice(-3)) || (one.responseName === "API" && one.responseUnit === "mg" && !Object.hasOwn(one, "Y")));
+  check("... whose y, name and unit are those given", same(list(one.y), [1, 2, 3, 4, 5]) && one.responseName === "API" && one.responseUnit === "mg" && one.Y === one.y && same(one.responseNames, ["API"]) && same(one.responseUnits, ["mg"]));
+  check("... and called y without a name", new pw.Dataset({ ...fields(5), Y: one.y }).responseName === "y");
+  const two = new pw.Dataset({ ...fields(5), Y: Float64Array.from({ length: 10 }, (_, k) => k) });
+  check("the names are y1, y2, ... and the units empty when none are given", same(two.responseNames, ["y1", "y2"]) && same(two.responseUnits, ["", ""]));
+  check("one unit is that of every response", same(new pw.Dataset({ ...fields(5), Y: two.Y, responseUnits: "%" }).responseUnits, ["%", "%"]));
+
+  const abc = new pw.Dataset({ ...fields(4), Y: Float64Array.of(1, 10, 100, 2, 20, 200, 3, 30, 300, 4, 40, 400), responseNames: ["A", "B", "C"], responseUnits: ["mg", "%", "g/L"] });
+  const b = abc.response("B");
+  check("response(name) keeps that response with its unit, the spectra and the ids", same(list(b.y), [10, 20, 30, 40]) && b.responseName === "B" && b.responseUnit === "%" && b.X === abc.X && same(b.ids, abc.ids) && same(Object.keys(b).sort(), Object.keys(new pw.Dataset({ ...fields(4), y: b.y, responseName: "B", responseUnit: "%" })).sort()));
+  const ca = abc.response([2, 0]);
+  check("response([positions]) keeps those in the order given, from 0", same(list(ca.Y), [100, 1, 200, 2, 300, 3, 400, 4]) && same(ca.responseNames, ["C", "A"]) && same(ca.responseUnits, ["g/L", "mg"]));
+  check("... and names and positions may be mixed", same(abc.response(["C", 0]).responseNames, ["C", "A"]));
+  check("the dataset itself is as before", abc.responseNames.length === 3 && abc.Y.length === 12);
+  check("a list of one gives an ordinary dataset", list(abc.response(["C"]).y).join() === "100,200,300,400");
+  check("of a dataset with one response its own name gives itself", b.response("B") === b && b.response(0) === b);
+  await refused("a name that is not there", () => abc.response("Nope"), "UNKNOWN_RESPONSE", 'No response is called "Nope" (A, B, C).', "patworks:data:UnknownResponse");
+  await refused("a position that is not there", () => abc.response(3), "UNKNOWN_RESPONSE", "There is no response 3, counted from 0 (A, B, C).", "patworks:data:UnknownResponse");
+  await refused("a position before the first", () => abc.response(-1), "UNKNOWN_RESPONSE");
+  await refused("no name", () => abc.response(), "UNKNOWN_RESPONSE");
+  await refused("an empty list", () => abc.response([]), "UNKNOWN_RESPONSE");
+  await refused("one name twice", () => abc.response(["A", "A"]), "INVALID_OPTION", undefined, "patworks:data:Responses");
+  check("a name with an accent is found however the accent is encoded", new pw.Dataset({ ...fields(5), Y: two.Y, responseNames: ["S\u00e4ure", "Fat"] }).response("Sa\u0308ure").responseName === "S\u00e4ure");
+
+  // SpectralDataOperationsTest
+  const gaps = new pw.Dataset({ ...fields(4), Y: Float64Array.of(1, NaN, 2, 3, NaN, 4, 5, 6), responseNames: ["a", "b"] });
+  check("hasReference(): every response, one by name, one by position", same([gaps.hasReference(), gaps.hasReference("a"), gaps.hasReference(1)], [[false, true, false, true], [true, true, false, true], [false, true, true, true]]));
+  check("whereReferences(name) keeps the rows that have that one", same(rowsOf(gaps.whereReferences("b")), [2, 3, "NaN", 4, 5, 6]) && same(gaps.whereReferences("b").ids, ["s2", "s3", "s4"]));
+  check("whereReferences() keeps the rows that have all", same(gaps.whereReferences().ids, ["s2", "s4"]) && same(gaps.whereReferences(["b", "a"]).ids, ["s2", "s4"]));
+  await refused("hasReference() of an unknown name", () => gaps.hasReference("c"), "UNKNOWN_RESPONSE");
+  await refused("hasReference() of an unknown position", () => gaps.hasReference(2), "UNKNOWN_RESPONSE");
+  const none = new pw.Dataset({ ...fields(3), y: new Float64Array(3).fill(NaN), responseName: "", responseUnit: "" });
+  check("without references no row has one", same(none.hasReference(), [false, false, false]));
+  await refused("... and none is left", () => none.whereReferences(), "EMPTY");
+  await refused("rows without one of the responses", () => gaps.take([0, 2]).whereReferences(), "EMPTY", 'No row has a reference value of "a" and "b".');
+  check("with one response hasReference() and whereReferences() are of that one", same(gaps.response("a").hasReference(), [true, true, false, true]) && same(gaps.response("a").whereReferences().ids, ["s1", "s2", "s4"]));
+  check("an infinite value is no reference", same(new pw.Dataset({ ...fields(1), Y: Float64Array.of(Infinity, 1) }).hasReference(), [false]));
+
+  // Refused when it is made
+  await refused("values for other rows", () => new pw.Dataset({ ...fields(4), Y: new Float64Array(9), responseNames: ["A", "B", "C"] }), "SHAPE_MISMATCH", "Y has 9 values for 4 rows of 3 responses. It is one Float64Array, row by row.");
+  await refused("values for no whole number of responses", () => new pw.Dataset({ ...fields(4), Y: new Float64Array(9) }), "SHAPE_MISMATCH", "Y has 9 values for 4 rows, which is no whole number of responses. It is one Float64Array, row by row.");
+  await refused("no value", () => new pw.Dataset({ ...fields(4), Y: new Float64Array(0) }), "SHAPE_MISMATCH");
+  await refused("a list of rows", () => new pw.Dataset({ ...fields(4), Y: [[1, 2], [3, 4], [5, 6], [7, 8]], responseNames: ["A", "B"] }), "SHAPE_MISMATCH", "Y has 4 values for 4 rows of 2 responses. It is one Float64Array, row by row.");
+  await refused("a list of numbers, whose texts and gaps nobody checked", () => new pw.Dataset({ ...fields(4), Y: [1, 2, 3, 4, 5, 6, 7, 8], responseNames: ["A", "B"] }), "SHAPE_MISMATCH");
+  await refused("fewer names than columns", () => new pw.Dataset({ ...fields(4), Y: new Float64Array(8), responseNames: ["A"] }), "SHAPE_MISMATCH");
+  const badNames = (responseNames, responseUnits) => () => new pw.Dataset({ ...fields(4), Y: new Float64Array(8), responseNames, responseUnits });
+  await refused("one name twice", badNames(["A", "A"]), "INVALID_OPTION", 'responseNames needs 2 different names, and responseUnits a text for each or one for all; got ["A","A"] and ["",""].', "patworks:data:Responses");
+  await refused("an empty name", badNames(["A", ""]), "INVALID_OPTION");
+  await refused("a name that is no text", badNames(["A", 2]), "INVALID_OPTION");
+  await refused("fewer units than names", badNames(["A", "B", "C"].slice(0, 2), ["%", "%", "%"]), "INVALID_OPTION");
+  await refused("names without values", () => new pw.Dataset({ ...fields(4), responseNames: ["A", "B"] }), "SHAPE_MISMATCH", "responseNames and responseUnits are of the columns of Y, which is not given. It is one Float64Array, row by row.");
+  const TWICE = "Give the reference values once: y for one response, or Y with responseNames for several.";
+  await refused("both forms", () => new pw.Dataset({ ...abc, y: new Float64Array(4) }), "SHAPE_MISMATCH", TWICE);
+  await refused("both forms, the other way round", () => new pw.Dataset({ ...b, Y: abc.Y, responseNames: abc.responseNames }), "SHAPE_MISMATCH", TWICE);
+  await refused("one response with a list of units", () => new pw.Dataset({ ...b, responseUnits: ["%"] }), "SHAPE_MISMATCH", TWICE);
+
+  // Its fields
+  for (const key of ["y", "responseName", "responseUnit"]) {
+    await refused(`${key} is refused`, () => abc[key], "SEVERAL_RESPONSES", `This dataset has 3 responses ("A", "B", "C"), and ${key} is that of one: choose it with data.response("A").`);
+  }
+  check("... with the names in details.responses", same((await errorOf(() => abc.y))?.details, { responses: ["A", "B", "C"] }));
+  const many = new pw.Dataset({ ...fields(1), Y: new Float64Array(12) });
+  check("of twelve names a refusal gives eight", (await errorOf(() => many.y))?.message.includes('has 12 responses ("y1", "y2", "y3", "y4", "y5", "y6", "y7", "y8", …), and'));
+  check("Y, responseNames and responseUnits are its own, and y is not among its keys", ["Y", "responseNames", "responseUnits"].every((key) => Object.keys(abc).includes(key)) && !Object.keys(abc).some((key) => ["y", "responseName", "responseUnit"].includes(key)));
+  check("nothing of it can be changed", Object.isFrozen(abc) && Object.isFrozen(abc.responseNames) && Object.isFrozen(abc.responseUnits));
+  const names = ["A", "B"];
+  const own = new pw.Dataset({ ...fields(4), Y: new Float64Array(8), responseNames: names });
+  names[0] = "Z";
+  check("the names are its own copy", own.responseNames[0] === "A" && !Object.isFrozen(names));
+  const again = new pw.Dataset(abc);
+  const spread = new pw.Dataset({ ...abc, X: abc.X.map((v) => 2 * v) });
+  check("new Dataset(dataset) and { ...dataset, X } keep the responses", same(again.responseNames, abc.responseNames) && again.Y === abc.Y && spread.Y === abc.Y && same(spread.responseUnits, abc.responseUnits));
+  check("so do JSON, structuredClone() and its fields in order", same(JSON.parse(JSON.stringify(abc)).responseNames, ["A", "B", "C"]) && same(list(new pw.Dataset(structuredClone({ ...abc })).Y), list(abc.Y)) && same(Object.keys(again), Object.keys(abc)));
+
+  // Its rows and variables
+  const study = new pw.Dataset({ ...abc, roles: ["calibration", "test", "calibration", "test"], groups: ["b", "a", "a", "b"], groupName: "Batch", samples: [{ name: "Temperature", values: [22, 20, 21, 23] }] });
+  check("take(), select(), role(), where() and sortBy() take the rows of Y along", same([study.take([3, 0]), study.select(["s2", "s1"]), study.role("test"), study.where("Batch", "a"), study.sortBy("Temperature")].map(rowsOf), [[4, 40, 400, 1, 10, 100], [2, 20, 200, 1, 10, 100], [2, 20, 200, 4, 40, 400], [2, 20, 200, 3, 30, 300], [2, 20, 200, 3, 30, 300, 1, 10, 100, 4, 40, 400]]));
+  check("a dataset of no rows keeps the names", same(study.take([]).responseNames, ["A", "B", "C"]) && study.take([]).Y.length === 0);
+  check("window(), withSamples(), withoutSamples(), withGroups(), join() and assignRoles() leave Y as it is", [study.window(2, 3), study.withSamples([{ name: "pH", values: [4, 5, 6, 7] }]), study.withoutSamples(), study.withGroups("Temperature"), study.join({ columns: [{ name: "id", values: study.ids }, { name: "pH", values: [4, 5, 6, 7] }] }), study.assignRoles({ ids: ["s2"], testIds: [] })].every((d) => d.Y === study.Y && same(d.responseNames, study.responseNames)));
+}
+
+console.log("\nIts rows averaged, stacked and written\n");
+{
+  const small = (X, fields) => new pw.Dataset({ name: "small", axis: Float64Array.from({ length: X[0].length }, (_, k) => 1000 + 100 * k), axisName: "Wavelength", axisUnit: "nm", X: Float64Array.from(X.flat()), ids: X.map((_, i) => `s${i + 1}`), roles: X.map(() => "calibration"), sourceRows: X.map((_, i) => i), source: {}, ...fields });
+  const table = (d) => [...d.responseNames.map((name, j) => `${name} (${d.responseUnits[j]}): ${list(d.Y.filter((_, k) => k % d.responseNames.length === j)).join(" ")}`)];
+
+  // averageCombinesReplicates, whose response is the first here; the second has none of A
+  const scans = small([[1, 2], [3, 4], [10, 20], [11, 12], [30, 40]], { Y: Float64Array.of(1, NaN, NaN, NaN, 5, 2, 3, NaN, 7, 4), responseNames: ["y", "Fat"], responseUnits: ["", "%"], samples: [{ name: "SampleID", values: ["A", "A", "B", "A", "B"] }, { name: "Batch", values: [1, 1, 2, 1, 2] }, { name: "Site", values: Array(5).fill("x") }] });
+  const mean = scans.average();
+  check("average(): the mean of the values there are, each response by itself; NaN where there is none", same([mean.ids, list(mean.X), table(mean)], [["A", "B"], [5, 6, 20, 30], ["y (): 2 6", "Fat (%): NaN 3"]]), JSON.stringify(table(mean)));
+  check("... NumReplicates counts the rows, not the values", same([mean.column("NumReplicates").values, mean.column("Batch").values].map(list), [[3, 2], [1, 2]]));
+  const median = scans.average({ statistic: "median" });
+  check("... and the median", same([list(median.X), table(median)], [[3, 4, 20, 30], ["y (): 2 6", "Fat (%): NaN 3"]]), JSON.stringify(table(median)));
+  const pooled = mean.average({ by: "Site" });
+  check("... of what was averaged before", same([list(pooled.X), table(pooled), list(pooled.column("NumReplicates").values)], [[12.5, 18], ["y (): 4", "Fat (%): 3"], [5]]), JSON.stringify(table(pooled)));
+
+  // row(), and the row that a function of withClasses() is given
+  const row = scans.row("s3");
+  check("row(): references by name in the place of reference", same(row.references, { y: 5, Fat: 2 }) && same(Object.keys(row), ["id", "role", "sourceRow", "spectrum", "references"]) && Number.isNaN(scans.row("s1").references.Fat), JSON.stringify(row));
+  await refused("... and its reference is refused, as y is", () => row.reference, "SEVERAL_RESPONSES");
+  check("withClasses() gives its function references by name too", same(pw.datasets.withClasses(scans, ({ references, role, position }) => `${role} ${position} ${references.y > 3 && references.Fat > 0}`).classes, ["calibration 0 false", "calibration 1 false", "calibration 2 true", "calibration 3 false", "calibration 4 true"]));
+  await refused("... which cannot go on with reference", () => pw.datasets.withClasses(scans, (one) => (one.reference > 3 ? "high" : "low")), "SEVERAL_RESPONSES");
+  const alone = scans.response("Fat").row("s3");
+  check("with one response both are as they were", same([alone.reference, Object.keys(alone)], [2, ["id", "role", "sourceRow", "reference", "spectrum"]]));
+
+  // stackingMatchesResponsesAndColumnsByName
+  const X = [[1, 2, 3, 4, 5], [2, 3, 5, 4, 6], [1, 1, 2, 3, 3], [4, 2, 5, 1, 3], [2, 5, 3, 6, 4], [3, 3, 4, 4, 5]];
+  const api = small(X.slice(0, 2), { name: "example", y: Float64Array.of(1.2, 2.1), responseName: "API", responseUnit: "mg", ids: ["S1", "S2"], samples: [{ name: "Batch", values: [1, 2] }] });
+  const other = small(X.slice(4), { name: "other", Y: Float64Array.of(7, 8, 9, 10), responseNames: ["Hardness", "API"], responseUnits: ["kp", "mg"], ids: ["S5", "S6"], samples: [{ name: "Coated", values: [true, false] }] });
+  const stacked = pw.datasets.stack([api, other]);
+  check("stack(): responses matched by name, NaN where a dataset lacks one", same(table(stacked), ["API (mg): 1.2 2.1 8 10", "Hardness (kp): NaN NaN 7 9"]) && same(list(stacked.X), [...X.slice(0, 2), ...X.slice(4)].flat()), JSON.stringify(table(stacked)));
+  check("... beside the columns about the rows", same([stacked.ids, list(stacked.column("Batch").values), list(stacked.column("Coated").values)], [["S1", "S2", "S5", "S6"], [1, 2, "NaN", "NaN"], ["NaN", "NaN", 1, 0]]));
+  check("... in the order in which they come", same(table(pw.datasets.stack([other, api])), ["Hardness (kp): 7 9 NaN NaN", "API (mg): 8 10 1.2 2.1"]));
+  const plain = small([[0, 0, 0, 0, 0], [0, 0, 0, 0, 0]], { name: "plain", y: new Float64Array(2).fill(NaN), responseName: "", responseUnit: "", ids: ["1", "2"] });
+  check("... a dataset without references adds no name", same(table(pw.datasets.stack([plain, other])), ["Hardness (kp): NaN NaN 7 9", "API (mg): NaN NaN 8 10"]));
+  check("... its values without a name are those of y, as PATworks calls them", same(table(pw.datasets.stack([other, new pw.Dataset({ ...plain, y: Float64Array.of(3, NaN) })])), ["Hardness (kp): 7 9 NaN NaN", "API (mg): 8 10 NaN NaN", "y (): NaN NaN 3 NaN"]));
+  const renamed = (more) => new pw.Dataset({ ...other, ids: ["S7", "S8"], name: "later", ...more });
+  check("... an empty unit agrees with any, and is filled in", same(table(pw.datasets.stack([renamed({ responseUnits: "" }), other])), ["Hardness (kp): 7 9 7 9", "API (mg): 8 10 8 10"]) && same(pw.datasets.stack([other, renamed({ responseUnits: "" })]).responseUnits, ["kp", "mg"]));
+  await refused("two units of one response", () => pw.datasets.stack([api, renamed({ responseUnits: ["kp", "g"] })]), "UNIT_MISMATCH", 'API is in "mg" in example and in "g" in later: bring it to one unit first.', "patworks:data:UnitMismatch");
+  await refused("... also where the first of three names none", () => pw.datasets.stack([renamed({ responseUnits: "" }), other, new pw.Dataset({ ...api, responseUnit: "g" })]), "UNIT_MISMATCH", 'API is in "mg" in other and in "g" in example: bring it to one unit first.');
+  check("... one dataset by itself", same(table(pw.datasets.stack([other])), table(other)));
+  await refused("two datasets of one response each stay as they were: not another name", () => pw.datasets.stack([api, small(X.slice(4), { y: Float64Array.of(1, 2), responseName: "Fat", responseUnit: "" })]), "RESPONSE_MISMATCH");
+
+  // toCSV(), by hand
+  const names = new pw.Dataset({ ...other, Y: Float64Array.of(7, NaN, 0.5, 9, -2, Infinity), responseNames: ["Fat", "Class", "API (mg)"], responseUnits: ["% (w/w)", "", ""], samples: [{ name: "Fat", values: [1, 2] }], groups: ["a", "b"], groupName: "Lot" });
+  check("toCSV(): a column for each response with its unit, an empty cell for a missing value", same(pw.datasets.toCSV(names, { samples: true }).split("\n"), ["id,role,Fat_1,Lot,Fat [% (w/w)],Class (),API (mg) (),1000,1100,1200,1300,1400", "S5,calibration,1,a,7,,0.5,2,5,3,6,4", "S6,calibration,2,b,9,-2,Infinity,3,3,4,4,5", ""]), pw.datasets.toCSV(names, { samples: true }));
+}
+
+console.log("\nIts references read from files\n");
+{
+  const table = (d) => (d.responseNames.length > 1 ? d.responseNames.map((name, j) => `${name} (${d.responseUnits[j]}): ${list(d.Y.filter((_, k) => k % d.responseNames.length === j)).join(" ")}`) : [`${d.responseName} (${d.responseUnit}): ${list(d.y).join(" ")} (y)`]);
+  const { fromCSV, withReferences, toCSV } = pw.datasets;
+
+  // fromCSV(), by hand: decimal commas in one of the columns only, gaps, columns before and after the spectrum
+  const text = ["id;role;Fat (%);batch;1000;1100;class;Water [g/kg];pH;Operator", "a;cal;12,5;m1;1;2;ok;;7;Ann", "b;test;NA;m1;3;4;bad;813;6;Bo", "c;cal;;m2;5;6;ok;790;;Ann"].join("\n");
+  const read = fromCSV(text, { response: ["Water", "Fat (%)", "pH"], samples: true });
+  check("fromCSV({ response: [...] }): the columns named, with or without the unit, in that order", same(table(read), ["Water (g/kg): NaN 813 790", "Fat (%): 12.5 NaN NaN", "pH (): 7 6 NaN"]), JSON.stringify(table(read)));
+  check("... and the rest as with one", same([read.ids, read.roles, read.groups, read.classes, read.samples.names, list(read.X), list(read.axis)], [["a", "b", "c"], ["calibration", "test", "calibration"], ["m1", "m1", "m2"], ["ok", "bad", "ok"], ["Operator"], [1, 2, 3, 4, 5, 6], [1000, 1100]]), JSON.stringify([read.groups, read.classes, read.samples.names]));
+  check("... its decimal mark is found in any of them", read.source.decimalMark === "," && same(table(fromCSV(text, { response: ["Water", "pH"] })), ["Water (g/kg): NaN 813 790", "pH (): 7 6 NaN"]) && fromCSV(text, { response: ["Water", "pH"] }).source.decimalMark === ".");
+  check("a column headed as named is taken before one that is called so but for its unit", same(table(fromCSV("id,Fat (%),Fat,Water,1000,1100\na,1,2,3,4,5\n", { response: ["Water", "Fat"] })), ["Water (): 3", "Fat (): 2"]));
+  check("a list of one gives an ordinary dataset", same([table(fromCSV(text, { response: ["Fat"] })), Object.keys(fromCSV(text, { response: ["Fat"] }))], [["Fat (%): 12.5 NaN NaN (y)"], Object.keys(fromCSV(text, { response: "Fat" }))]));
+  check("a batch column can be one of them, and is then no batch", same([table(fromCSV("id,lot,Fat,1000,1100\na,1,2,4,5\nb,2,5,4,5\n", { response: ["Fat", "lot"] })), fromCSV("id,lot,Fat,1000,1100\na,1,2,4,5\n", { response: ["Fat", "lot"] }).groups], [["Fat (): 2 5", "lot (): 1 2"], null]));
+  await refused("several columns and no name: how to name them", () => fromCSV("id,Fat,Water,1000,1100\na,1,2,4,5\n"), "AMBIGUOUS_RESPONSE", 'Several columns could be the response ("Fat", "Water"); name one with { response: "..." }, or several with { response: ["...", "..."] }.');
+  await refused("a name that is not there", () => fromCSV(text, { response: ["Fat", "Protein"] }), "UNKNOWN_COLUMN", 'No column is called "Protein".');
+  await refused("an empty list", () => fromCSV(text, { response: [] }), "INVALID_OPTION", "response names no column.");
+  await refused("one column twice", () => fromCSV(text, { response: ["Fat", "Fat (%)"] }), "INVALID_OPTION", 'response names the column "Fat (%)" twice.');
+  await refused("two columns of one name, in two units", () => fromCSV("id,Fat (%),Fat (g),1000,1100\na,1,2,4,5\n", { response: ["Fat (%)", "Fat (g)"] }), "INVALID_OPTION", 'responseNames needs 2 different names, and responseUnits a text for each or one for all; got ["Fat","Fat"] and ["%","g"].', "patworks:data:Responses");
+  await refused("a column of text among them", () => fromCSV(text, { response: ["Fat", "Operator"] }), "INVALID_NUMBER", 'Line 2, column "Operator": "Ann" is not a number. If the column holds class labels, head it "class" (or name it with { classes: "..." }).');
+  await refused("a cell with the other decimal mark", () => fromCSV(text.replace(";813;", ";81.3;"), { response: ["Fat", "Water"] }), "MIXED_DECIMALS", 'The numbers use both "," (1 cells) and "." (1 cells) as decimal mark; thousands separators such as 1.234 are not supported. Export the numbers without thousands separators.');
+  await refused("one of them as the class column too", () => fromCSV(text, { response: ["Fat", "class"], classes: "class" }), "INVALID_OPTION", '"class" cannot be both the response and the class column: name one column with { response } and another with { classes }.');
+  await refused("one of them among the samples too", () => fromCSV(text, { response: ["Fat", "pH"], samples: ["pH"] }), "INVALID_OPTION", '"pH" is named both in samples and as the response; leave it out of samples.');
+
+  // withReferences(), by hand: the rows in another order, one more, both in the place of what the spectra had
+  const spectra = new pw.Dataset({ name: "spectra", axis: Float64Array.of(1, 2), axisName: "x", axisUnit: "", X: Float64Array.of(1, 2, 3, 4, 5, 6), Y: Float64Array.of(1, 2, 3, 4, 5, 6), responseNames: ["old", "older"], ids: ["a", "b", "c"], roles: ["calibration", "calibration", "test"], sourceRows: [0, 1, 2], source: {} });
+  const lab = "Sample\tprotein (%)\tFat (g/kg)\tLot\tNote\nc\t9,5\t\tL2\tx\nz\t1\t2\tL9\ty\na\tNaN\t31\tL1\tz\nb\t10,25\t28,5\tL1\tw\n";
+  const joined = withReferences(spectra, lab, { response: ["Fat", "Protein"], samples: ["Note"], name: "lab.tsv" });
+  check("withReferences({ response: [...] }): each row's values, by id, in the order of the list", same(table(joined), ["Fat (g/kg): 31 28.5 NaN", "protein (%): NaN 10.25 9.5"]), JSON.stringify(table(joined)));
+  check("... the decimal mark is found in any of them", same(table(withReferences(spectra, lab.replace("28,5", "28"), { response: ["Fat", "Protein"] })), ["Fat (g/kg): 31 28 NaN", "protein (%): NaN 10.25 9.5"]));
+  check("... with the batches and the columns of the table, and the rows that nobody asked for", same([joined.groups, joined.samples.columns[0].values, joined.source.references.ignored, joined.source.references.lines, joined.roles], [["L1", "L1", "L2"], ["z", "w", "x"], ["z"], [4, 5, 2], spectra.roles]));
+  check("... what the spectra had is gone, also where the table has one response or only classes", same([table(withReferences(spectra, lab, { response: ["Fat"] })), table(withReferences(spectra, "id,class\na,x\nb,y\nc,x\n"))], [["Fat (g/kg): 31 28.5 NaN (y)"], [" (): NaN NaN NaN (y)"]]));
+  check("... also on spectra with one response, or none", same(table(withReferences(spectra.response("old"), lab, { response: ["Fat", "Protein"] })), table(joined)) && spectra.responseNames[0] === "old");
+  await refused("several columns and no name: how to name them", () => withReferences(spectra, lab, { ignore: ["Note"] }), "AMBIGUOUS_RESPONSE", 'Several columns could be the response ("protein (%)", "Fat (g/kg)"); name one with { response: "..." }, or several with { response: ["...", "..."] }.');
+  await refused("a cell that is no number", () => withReferences(spectra, lab.replace("28,5", "low"), { response: ["Protein", "Fat"], name: "lab.tsv" }), "INVALID_NUMBER", 'lab.tsv: Line 5, column "Fat (g/kg)": "low" is not a number. If the column holds class labels, head it "class" (or name it with { classes: "..." }).');
+  for (const [what, response] of [["a number among the names", ["Fat", 1]], ["an empty name", ["Fat", " "]]]) await refused(what, () => withReferences(spectra, lab, { response }), "INVALID_OPTION", "response must be a column name (a non-empty string, or a list of them).");
+  await refused("an empty list", () => withReferences(spectra, lab, { response: [] }), "INVALID_OPTION", "response names no column.");
+  await refused("... and classes stay one column", () => withReferences(spectra, lab, { classes: ["Note"] }), "INVALID_OPTION", "classes must be a column name (a non-empty string).");
+
+  // Each of them is what it is when it is read alone.
+  const whole = (d) => JSON.stringify(Object.keys(d).sort().map((key) => [key, ArrayBuffer.isView(d[key]) ? list(d[key]) : d[key]]));
+  const alike = (names, load) => names.every((name) => whole(load(names).response(name)) === whole(load(name)));
+  check("each response of a file is what it is when that one is named alone", alike(["Water", "Fat", "pH"], (response) => fromCSV(text.replace("12,5", "12"), { response, samples: ["Operator"] })) && alike(["protein", "Fat"], (response) => withReferences(spectra, lab, { response, samples: ["Note"] })));
+
+  // fromTable() has its cases in tools/check_readers.mjs; the workbook of PATworks' ReadTableTest reads alike
+  const [csv, xlsx] = ["csv", "xlsx"].map((type) => readFileSync(new URL(`fixtures/xlsx/pw_tidy.${type}`, import.meta.url)));
+  const options = { response: ["Moisture", "Day"], responseUnit: ["%", ""], axisName: "Wavelength", axisUnit: "nm" };
+  const books = [pw.datasets.fromTable(csv.toString("utf8"), options), await pw.datasets.fromXLSX(new Uint8Array(xlsx), options)];
+  check("fromTable() and fromXLSX({ response: [...] }): the same columns of a table and of its workbook", books.every((d) => same(table(d), ["Moisture (%): 2.5 3.1 2.8", "Day (): 1 1 2"]) && same(d.source.responseColumns, ["Moisture", "Day"]) && same(d.samples.names, ["Batch"])), JSON.stringify(books.map(table)));
+
+  // toCSV() and back
+  const X = Float64Array.from({ length: 8 }, (_, k) => 1 / (k + 3));
+  const odd = new pw.Dataset({ name: "odd", axis: Float64Array.of(900.5, 1000.25), axisName: "x", axisUnit: "", X, Y: Float64Array.of(0.1, NaN, 1e-300, Infinity, -0.3, 2 / 3, NaN, 1, 5, 6, 7, 8, NaN, NaN, NaN, NaN), responseNames: ["Fat", "Class", "API (mg)", "Water, total"], responseUnits: ["% (w/w)", "", "", "g/kg"], ids: ["1", "2", "3", "4"], roles: ["test", "calibration", "calibration", "test"], groups: ["a", "b", "b", "a"], groupName: "Lot", classes: ["x", "y", "x", "x"], className: "kind", samples: [{ name: "Fat", values: [1, 2, 3, 4] }, { name: "Day", values: ["2026-01-31", "2026-02-01", null, "2026-02-02"], type: "time" }], sourceRows: [0, 1, 2, 3], source: {} });
+  const back = fromCSV(toCSV(odd, { samples: true }), { response: odd.responseNames, samples: ["Fat_1", "Day"] });
+  check("toCSV() -> fromCSV({ response: data.responseNames }): every bit, name and unit", ["Y", "X", "axis"].every((key) => back[key].length === odd[key].length && odd[key].every((v, k) => Object.is(v, back[key][k]))) && same([back.responseNames, back.responseUnits, back.ids, back.roles, back.groups, back.classes, list(back.column("Fat_1").values)], [odd.responseNames, odd.responseUnits, odd.ids, odd.roles, odd.groups, odd.classes, [1, 2, 3, 4]]), toCSV(odd, { samples: true }));
+  const pairs = [[["A (x)", "A"], ["", "x"]], [["A", "A (x)"], ["x", ""]], [["A (x)", "A", "B"], ["y", "x", ""]]];
+  const read_ = pairs.map(([responseNames, responseUnits]) => {
+    const { y, responseName, responseUnit, ...rest } = new pw.Dataset({ ...odd.response("Fat") });
+    const d = new pw.Dataset({ ...rest, Y: Float64Array.from({ length: 4 * responseNames.length }, (_, k) => k / 7), responseNames, responseUnits });
+    const again = fromCSV(toCSV(d), { response: responseNames });
+    return same([again.responseNames, again.responseUnits, list(again.Y)], [responseNames, responseUnits, list(d.Y)]);
+  });
+  check("... also where the header of one is the name of another", read_.every(Boolean), String(read_));
+  // (what does not come back is said: README, "Several responses")
+  for (const [what, name] of Object.entries({ "is a number": "12", "begins with a blank": " B", "ends with one": "B " })) {
+    const { y, responseName, responseUnit, ...rest } = new pw.Dataset({ ...odd.response("Fat") });
+    const d = new pw.Dataset({ ...rest, Y: Float64Array.from({ length: 8 }, (_, k) => k), responseNames: ["A", name] });
+    await refused(`... not a name that ${what}, which is refused by name`, () => fromCSV(toCSV(d), { response: d.responseNames }), "UNKNOWN_COLUMN", `No column is called ${JSON.stringify(name)}.`);
+  }
+}
+
+// ------------------------------------------------------------ the study of the calls
+
+const data = JSON.parse(readFileSync(`${root}tools/fixtures/contract_data.json`, "utf8"));
+const n = data.y.length;
+const p = data.axis.length;
+const NAMES = ["Moisture", "Protein", "Fat"];
+const HAS = 'this dataset has 3 ("Moisture", "Protein", "Fat")';
+const several = new pw.Dataset({
+  name: "several responses", axis: Float64Array.from(data.axis), axisName: "Wavelength", axisUnit: "nm", X: Float64Array.from(data.X.flat()),
+  Y: Float64Array.from(data.y.flatMap((v, i) => [v, 2 * v + data.X[i][20], 1 + data.X[i][5]])), responseNames: NAMES, responseUnits: ["%", "%", "g/kg"],
+  ids: data.y.map((_, i) => (i < 24 ? `C${i + 1}` : `T${i - 23}`)), roles: data.y.map((_, i) => (i < 24 ? "calibration" : "test")), sourceRows: data.y.map((_, i) => (i < 24 ? i : i - 24)),
+  groups: data.y.map((_, i) => `g${Math.floor(i / 6)}`), groupName: "Batch", classes: data.y.map((_, i) => (i % 2 ? "b" : "a")), className: "Kind",
+  samples: [{ name: "SampleID", values: data.y.map((_, i) => `S${Math.floor(i / 2) + 1}`) }, { name: "Temperature", values: data.y.map((_, i) => 20 + (i % 7) / 4) }], source: { file: "several.csv" },
+});
+const { external, pure } = data;
+const P = (...steps) => pw.pipeline(...steps);
+const pls = P(pw.snv(), pw.pls({ components: 2 }));
+const folds = { foldIds: Array.from({ length: 24 }, (_, i) => (i % 4) + 1) };
+const splits = [0, 1].map((k) => ({ trainIndices: [...Array(24).keys()].filter((i) => i % 3 !== k), testIndices: [...Array(24).keys()].filter((i) => i % 3 === k) }));
+
+/** The study with three responses, or with the first of them: { cal, test, model }, model a PLS of the first response. */
+const givenTo = async (study) => ({ cal: study.role("calibration"), test: study.role("test"), model: await pls.fit(several.response("Moisture").role("calibration")) });
+const three = await givenTo(several);
+const first = await givenTo(several.response("Moisture"));
+
+// A result as one text: every field in order and every bit, but the fields that hold references.
+const REFERENCES = ["y", "responseName", "responseUnit", "Y", "responseNames", "responseUnits"];
+const eight = new DataView(new ArrayBuffer(8));
+const inWords = (v, seen = []) => {
+  if (typeof v === "number") return eight.setFloat64(0, v), Number.isNaN(v) ? "NaN" : eight.getBigUint64(0).toString(16);
+  if (typeof v === "function") return "(function)";
+  if (v === null || typeof v !== "object") return JSON.stringify(v) ?? "undefined";
+  if (seen.includes(v)) return "(again)";
+  if ("__wbg_ptr" in v) return "(engine)";
+  if (ArrayBuffer.isView(v)) return `[${Array.from(v, (x) => inWords(Number(x))).join()}]`;
+  const entries = v instanceof Map ? [...v] : Object.entries(v);
+  return `{${entries.filter(([key]) => !REFERENCES.includes(key) && key !== "seconds").map(([key, x]) => `${key}:${inWords(x, [...seen, v])}`).join()}}`;
+};
+/** Fitted on the calibration rows, and what it predicts of the test rows. */
+const through = async (template, { cal, test }) => {
+  const model = await template.fit(cal);
+  return { model, predictions: await model.predict(test) };
+};
+
+// ------------------------------------------------------------ every export
+
+/** The steps that learn from the spectra, the groups or nothing, each in fitSteps() and before a classifier. */
+const HOLDS = ["vipSelector", "srSelector"]; // (they hold a fitted model, which no classifier or fitSteps() takes)
+const X_STEPS = {
+  msc: () => pw.msc(), standardScale: () => pw.standardScale(), pqn: () => pw.pqn(), vsn: () => pw.vsn({ numCouples: 20, numIterations: 30 }), groupCenterStep: () => pw.groupCenterStep({ unseenGroup: "centroid" }), fittedImputerStep: () => pw.fittedImputerStep(), epo: () => pw.epo({ xExternal: external }),
+  glsw: () => pw.glsw({ mode: "grouped" }), spaSelector: () => pw.spaSelector({ numVariables: 6 }), pca: () => pw.pca({ numComponents: 4 }), eisc: () => pw.eisc({ constituentSpectra: pure }), vipSelector: () => pw.vipSelector(first.model, { threshold: 0.5 }), srSelector: () => pw.srSelector(first.model, { threshold: 1e-4 }),
+  featureUnion: () => pw.featureUnion([["all", "passthrough"], ["scores", [pw.snv(), pw.pca({ numComponents: 2 })]]]), columnTransformer: () => pw.columnTransformer([["low", pw.snv(), { start: 1050, end: 1150 }]]),
+  pcaImputerStep: () => pw.pcaImputerStep(), metadataFunctionStep: () => pw.metadataFunctionStep({ func: "scaleByFactor", metadataFields: { factor: "Temperature" } }),
+  loadingSpaceStandardizationStep: () => pw.loadingSpaceStandardizationStep({ xExternal: data.X.slice(0, 9), externalTemperature: data.X.slice(0, 9).map((_, i) => 20 + (i % 3)), externalSampleIDs: data.X.slice(0, 9).map((_, i) => i - (i % 3)) }),
+};
+const transfer = (name, options = {}) => async ({ cal }) => (await pw[name](options).fit({ primary: cal, secondary: cal })).transform(cal);
+const values = (template) => async ({ cal, test }) => (await (await template.fit(cal)).predict(test)).labels;
+const plsda = P(pw.snv(), pw.plsda({ components: 2 }));
+
+/** What uses the spectra, the classes or the samples alone, by the name of the export (what is in brackets tells two calls of one apart). */
+const SPECTRA = {
+  // ---- models that learn no references
+  sbc: (s) => through(pw.sbc({ analyteSpectrum: pure[0] }), s),
+  plsda: (s) => through(plsda, s),
+  simca: (s) => through(P(pw.simca({ components: 2 })), s),
+  knn: (s) => through(P(pw.knn({ neighbors: 3 })), s),
+  discriminantAnalysis: (s) => through(P(pw.pca({ numComponents: 3 }), pw.discriminantAnalysis()), s),
+  "cls (pure spectra)": (s) => through(P(pw.cls({ pureSpectra: pure, component: 0, algorithm: "ls" })), s),
+  "pacls (pure spectra)": (s) => through(P(pw.pacls({ pureSpectra: pure, component: 0 })), s),
+  pca: async ({ cal, test }) => (await pw.pca({ numComponents: 3 }).fit(cal)).transform(test),
+  batchMonitor: async ({ cal }) => pw.batchMonitor({ numComponents: 2 }).fit(cal),
+  bayesianCLS: ({ cal }) => pw.bayesianCLS(cal.take([0, 1]), pure, { numDraws: 50, numWarmup: 50 }),
+  mcr: ({ cal }) => pw.mcr(cal, { numComponents: 2 }),
+  bootstrapPCA: ({ cal }) => pw.bootstrapPCA(2, cal, { numBootstraps: 50 }),
+  "crossValidate (classifiers)": async ({ cal }) => [await pw.crossValidate(plsda, cal, folds), await pw.crossValidate(plsda, cal, { splits: [0, 1, 2, 3].map((k) => ({ trainIndices: folds.foldIds.flatMap((f, i) => (f === k + 1 ? [] : [i])), testIndices: folds.foldIds.flatMap((f, i) => (f === k + 1 ? [i] : [])) })) }), await pw.crossValidate(P(pw.pca({ numComponents: 3 }), pw.plsda({ components: 2 })), cal, folds), await pw.crossValidate(P(pw.simca({ components: 1 })), cal, folds)],
+  plsdaPathSearch: ({ cal }) => pw.plsdaPathSearch([[], [pw.snv()]], [1, 2], cal, folds),
+  screenPLSDA: ({ cal }) => pw.screenPLSDA({ scatter: [pw.snv(), null] }, [1, 2], cal, folds),
+  "evaluate (classes)": async ({ cal, test }) => pw.evaluate(test, await (await plsda.fit(cal)).predict(test)),
+  "confusionMatrix, classificationReport": async (s) => [await pw.confusionMatrix(s.test, await values(plsda)(s)), await pw.classificationReport(s.test, await values(plsda)(s))],
+  // ---- a model of one response, and rows that have several
+  "pipeline (predict)": async ({ cal, test, model }) => [await model.predict(test), await model.predict(test, { onError: "row" }), await model.predictPath(test), await model.transform(test), await model.diagnostics(test), await model.latentDiagnostics(cal, { test })],
+  propagateSpectralUncertainty: ({ test, model }) => pw.propagateSpectralUncertainty(model, test, { noiseSD: 0.001, numSimulations: 100 }),
+  assessSpectralPrecision: ({ cal, model }) => pw.assessSpectralPrecision(cal, { Material: cal.ids.map(() => "A"), Preparation: cal.ids.map((_, i) => `p${Math.floor(i / 3)}`) }, { model, numSimulations: 0 }),
+  // ---- steps
+  ...Object.fromEntries(Object.entries(X_STEPS).map(([name, step]) => [`${name} (a step)`, async (s) => [HOLDS.includes(name) ? null : await (await pw.fitSteps([step()], s.cal)).transform(s.test), await through(P(HOLDS.includes(name) ? pw.snv() : step(), pw.plsda({ components: 1 })), s)]])),
+  fitSteps: async ({ cal, test }) => (await pw.fitSteps([pw.msc(), pw.standardScale()], cal)).transform(test),
+  fitStep: async ({ cal, test }) => (await pw.fitStep(pw.snipBaseline(), cal)).transform(test),
+  preprocess: ({ cal }) => pw.preprocess(cal, [pw.snv()]),
+  groupCenter: async ({ cal }) => (await pw.groupCenter().fit(cal)).transform(cal),
+  fittedImputer: async ({ cal, test }) => (await pw.fittedImputer().fit(cal)).transform(test),
+  normalizationReport: ({ cal, test }) => pw.normalizationReport([pw.snv()], test, { fitOn: cal }),
+  backgroundFit: async ({ cal, test }) => (await pw.fitStep(pw.backgroundFit({ background: test.take([0]) }), cal)).transform(cal),
+  "epo (a dataset as the external spectra)": ({ cal, test }) => through(P(pw.epo({ xExternal: test, numComponents: 1 }), pw.plsda({ components: 1 })), { cal, test }),
+  bayesianCLS: ({ cal }) => pw.bayesianCLS(cal, pure, { numDraws: 100, numWarmup: 50, numChains: 1 }),
+  // (their references are given by themselves, one for each pair)
+  consistencyRegressor: async ({ cal, test }) => (await pw.consistencyRegressor().fitPaired(cal, cal, cal.ids.map((_, i) => i % 5))).predict(test),
+  pairedBarlowRegressor: async ({ cal, test }) => (await pw.pairedBarlowRegressor({ epochs: 5 }).fitPaired(cal, cal, cal.ids.map((_, i) => i % 5))).predict(test),
+  // ---- spectra and samples
+  selectSamples: ({ cal }) => pw.selectSamples(cal, { count: 5, steps: [pw.snv()] }),
+  makeSplits: ({ cal }) => pw.makeSplits(cal, { method: "kfold", numFolds: 4 }),
+  spaSelect: ({ cal }) => pw.spaSelect(cal, { numVariables: 5 }),
+  intervalSteps: ({ cal }) => pw.intervalSteps(cal, { width: 8 }),
+  movingBlockSD: ({ cal }) => pw.movingBlockSD(cal),
+  interpolateAxis: ({ cal }) => pw.interpolateAxis(cal, { commonXAxis: cal.axis.slice(2, 20) }),
+  removeCosmicRays: ({ cal }) => pw.removeCosmicRays(cal, { groups: "Batch" }),
+  hampelDespike: ({ cal }) => pw.hampelDespike(cal, { window: 5 }),
+  kernelTwoSampleTest: ({ cal, test }) => pw.kernelTwoSampleTest(cal, test, { numPermutations: 19 }),
+  spectralDistance: ({ cal, test }) => pw.spectralDistance(cal, test),
+  featureSchema: async ({ cal, test }) => (await pw.featureSchema().fit(cal)).transform(test),
+  checkMetadataFunction: ({ cal }) => pw.checkMetadataFunction((X) => X, cal),
+  metadataFunction: ({ cal }) => pw.metadataFunction({ func: (X) => X }).fit(cal).transform(cal),
+  "addOffset, scaleByFactor, subtractReference, divideByReference": ({ cal }) => [pw.addOffset(cal, 0.1), pw.scaleByFactor(cal, 2), pw.subtractReference(cal, cal.X.slice(0, p)), pw.divideByReference(cal, new Float64Array(p).fill(2))],
+  // (the calibration rows an export checks itself with are spectra)
+  exportModel: ({ cal, model }) => pw.exportModel(model, { filename: "m.py", calibration: cal }),
+  exportBundle: ({ cal, test, model }) => pw.exportBundle(model, test, { calibration: cal }),
+  curation: async ({ cal }) => (await pw.curation()).excludeSamples(cal.ids[0], { reason: "a bubble" }).apply(cal),
+  // ---- instruments
+  directStandardization: transfer("directStandardization"),
+  "directStandardization (with a model)": async ({ cal, test, model }) => (await pw.directStandardization().fit({ primary: cal, secondary: cal })).withModel(model).predict(test),
+  refitTransfer: async ({ cal }) => (await pw.refitTransfer((await pw.directStandardization().fit({ primary: cal, secondary: cal })).describe(), { primary: cal, secondary: cal })).transform(cal),
+  piecewiseDirectStandardization: transfer("piecewiseDirectStandardization"),
+  spectralSpaceTransform: transfer("spectralSpaceTransform"),
+  canonicalCorrelationTransfer: transfer("canonicalCorrelationTransfer"),
+  transferOrthogonalProjection: transfer("transferOrthogonalProjection"),
+  loadingSpaceStandardization: async ({ cal }) => (await pw.loadingSpaceStandardization({ numComponents: 1, referenceTemperature: 20 }).fit(cal, { sampleIds: cal.ids.map((_, i) => `S${Math.floor(i / 3)}`), temperature: cal.ids.map((_, i) => 20 + 10 * (i % 3)) })).describe(),
+  spectralRegistration: async ({ cal }) => (await pw.spectralRegistration().fit(cal)).transform(cal),
+  piecewiseSpectralRegistration: async ({ cal }) => {
+    const peaks = new pw.Dataset({ ...cal, X: cal.X.map((_, k) => Math.exp(-(((cal.axis[k % p] - 1100) / 30) ** 2)) + Math.exp(-(((cal.axis[k % p] - 1300) / 30) ** 2))) });
+    return (await pw.piecewiseSpectralRegistration({ anchorWindows: [[1050, 1150], [1250, 1350]] }).fit(peaks)).transform(peaks);
+  },
+  // ---- the dataset, and what gives one
+  "Dataset (its samples)": ({ cal }) => [cal.column("Temperature"), cal.groupNames(), cal.withSamples([{ name: "pH", values: cal.ids.map((_, i) => i) }]), cal.window(1050, 1100), cal.sortBy("Temperature"), cal.where("Batch", "g1")],
+  "datasets.withClasses": ({ cal }) => [pw.datasets.withClasses(cal, cal.ids.map((_, i) => (i % 3 ? "x" : "y"))), pw.datasets.withClasses(cal, "SampleID")],
+  "datasets.withReferences": ({ cal }) => pw.datasets.withReferences(cal, `id,Starch (%)\n${cal.ids.map((id, i) => `${id},${(i * 7) % 5}.5`).join("\n")}`),
+};
+
+/** What needs the references, and takes one response here so far (or in PATworks too). */
+const REFUSES = {
+  // ---- models
+  ...Object.fromEntries(Object.entries({ "pls (simpls)": () => pw.pls({ components: 2, algorithm: "simpls" }), "pls (dspls)": () => pw.pls({ components: 2, algorithm: "dspls" }), pcr: () => pw.pcr({ components: 2 }), mlr: () => pw.mlr(), knnRegression: () => pw.knnRegression({ neighbors: 3 }), cls: () => pw.cls({ algorithm: "ls" }), pacls: () => pw.pacls(), huberPls: () => pw.huberPls({ components: 2 }), kernelPls: () => pw.kernelPls({ components: 2 }), locallyWeightedPls: () => pw.locallyWeightedPls({ components: 2, numNeighbors: 12 }), lssvm: () => pw.lssvm(), sport: () => pw.sport({ views: [[pw.snv()], []], components: [1, 1] }), predictorEnvelope: () => pw.predictorEnvelope({ dimension: 2 }) })
+    .map(([name, model]) => [name, ({ cal }) => P(pw.selectFeatures({ features: [2, 9, 17, 30] }), model()).fit(cal)])),
+  // ---- steps that learn them
+  ...Object.fromEntries(Object.entries({ eisc: () => pw.eisc(), oplec: () => pw.oplec(), osc: () => pw.osc(), oplsFilter: () => pw.oplsFilter(), directOrthogonalization: () => pw.directOrthogonalization(), foldPLSSelector: () => pw.foldPLSSelector(), intervalPLSSelector: () => pw.intervalPLSSelector({ width: 10, components: 2 }), carsSelector: () => pw.carsSelector({ numIterations: 8, numComponents: 2 }), mcuveSelector: () => pw.mcuveSelector({ numResamples: 20 }), covSelSelector: () => pw.covSelSelector({ topK: 6 }), recursivePLSSelector: () => pw.recursivePLSSelector() })
+    .map(([name, step]) => [name, ({ cal }) => P(step(), pw.pls({ components: 2 })).fit(cal)])),
+  "featureUnion (a branch that learns them)": ({ cal }) => P(pw.featureUnion([["all", "passthrough"], ["picked", pw.covSelSelector({ topK: 3 })]]), pw.pls({ components: 2 })).fit(cal),
+  "fitStep (eisc)": ({ cal }) => pw.fitStep(pw.eisc(), cal),
+  // ---- routes
+  "crossValidate (refitted here)": ({ cal }) => pw.crossValidate(P(pw.lssvm()), cal, folds),
+  "crossValidate (pure spectra, whose score needs them)": ({ cal }) => pw.crossValidate(P(pw.cls({ pureSpectra: pure, component: 0, algorithm: "ls" })), cal, folds),
+  "permutationTest (refitted here)": ({ cal }) => pw.permutationTest(P(pw.lssvm()), cal, { numPermutations: 3 }),
+  bootstrapPLS: ({ cal }) => pw.bootstrapPLS(pls, cal, { numBootstraps: 50 }),
+  screenPLS: ({ cal }) => pw.screenPLS({ scatter: [pw.snv(), null] }, [1, 2], cal, folds),
+  intervalPLSSearch: ({ cal }) => pw.intervalPLSSearch(cal, { width: 10, components: [1, 2], ...folds }),
+  multiIntervalPLSSearch: ({ cal }) => pw.multiIntervalPLSSearch(cal, { width: 20, components: [1, 2], ...folds }),
+  mccvOutlierMap: ({ cal }) => pw.mccvOutlierMap(2, cal, { numResamples: 20 }),
+  splitConformal: ({ cal }) => pw.splitConformal(pls).fit(cal),
+  predictionEnsemble: ({ cal }) => pw.predictionEnsemble([pw.pls({ components: 1 }), pw.pcr({ components: 2 })]).fit(cal),
+  multiBlockRegressor: ({ cal }) => pw.multiBlockRegressor({ estimator: pw.pls({ components: 1 }) }).fit({ a: cal, b: cal }),
+  "consistencyRegressor (its references left out)": ({ cal }) => pw.consistencyRegressor().fitPaired(cal, cal),
+  "pairedBarlowRegressor (its references left out)": ({ cal }) => pw.pairedBarlowRegressor({ dimension: 2, numBasis: 5 }).fitPaired(cal, cal),
+  domainInvariantPls: ({ cal, test }) => pw.domainInvariantPls({ components: 1 }).fit(cal, test),
+  dynamicOrthogonalProjection: ({ cal, test }) => pw.dynamicOrthogonalProjection().fit({ primary: cal, secondary: test }),
+  // ---- what a fitted model says of rows with references
+  "pipeline (score)": ({ test, model }) => model.score(test),
+  "pipeline (predictionDiagnostics)": ({ test, model }) => model.predictionDiagnostics(test),
+  "pipeline (sampleDiagnostics)": ({ cal, model }) => model.sampleDiagnostics(cal),
+  "pipeline (studentizedResiduals)": ({ cal, model }) => model.studentizedResiduals(cal),
+  "pipeline (regressionInfluence)": ({ cal, model }) => model.regressionInfluence(cal),
+  "pipeline (cooksDistance)": ({ cal, model }) => model.cooksDistance(cal),
+  "pipeline (plsInnerRelations)": ({ cal, model }) => model.plsInnerRelations(cal),
+  limitOfDetection: ({ cal, model }) => pw.limitOfDetection(model, cal),
+  summarizeWorkflow: ({ cal, model }) => pw.summarizeWorkflow(model, cal),
+  biasCorrected: ({ cal, model }) => pw.biasCorrected(model).fit(cal),
+  correctBias: ({ cal, model }) => pw.correctBias(model, cal),
+  challengeModel: ({ test, model }) => pw.challengeModel(model, test, "offset", [0, 0.01], { limit: 0.5 }),
+  // ---- variables and samples chosen by them
+  carsSelect: ({ cal }) => pw.carsSelect(cal, { numIterations: 8, numComponents: 2 }),
+  mcuveSelect: ({ cal }) => pw.mcuveSelect(cal, { numResamples: 20, numComponents: 2 }),
+  covSel: ({ cal }) => pw.covSel(cal, { topK: 4 }),
+  recursivePLS: ({ cal }) => pw.recursivePLS(cal),
+  plsSelectionWorkflow: ({ cal }) => pw.plsSelectionWorkflow({ numComponents: 2, topK: 5 })(cal, {}),
+  selectionStability: ({ cal }) => pw.selectionStability(pw.plsSelectionWorkflow({ numComponents: 2, topK: 5 }), cal, { numResamples: 5 }),
+  "selectSamples (on the references)": ({ cal }) => pw.selectSamples(cal, { count: 5, on: "y" }),
+  nextReferenceSample: ({ cal, test }) => pw.nextReferenceSample(cal, cal, test, test),
+  selectAssayBatch: ({ cal, test }) => pw.selectAssayBatch(cal, test, test.ids, { batchSize: 2 }),
+};
+/** What asks for the references that a fitted model of one response predicts. */
+const OF_MODEL = Object.keys(REFUSES).filter((name) => /^(pipeline \(|limitOfDetection|summarizeWorkflow|biasCorrected|correctBias|challengeModel)/.test(name));
+/** Predictions of each response of `d`, as a model of several gives them; of one, as a model of one does. */
+const guess = (d, by = 1) => ({
+  ids: d.ids, values: Float64Array.from(d.ids.flatMap((_, i) => d.responseNames.map((name) => 1 + by * d.X[i * p + 5] + Math.sin(i + 2 * by + NAMES.indexOf(name))))),
+  ...(d.responseNames.length > 1 ? { rows: d.rows, cols: d.responseNames.length, responseNames: d.responseNames, responseUnits: d.responseUnits } : {}),
+});
+/** The same without missing references, which some scores refuse. */
+const withReferences = (d, Y) => new pw.Dataset({ ...d, [d.responseNames.length > 1 ? "Y" : "y"]: Y });
+const filled = (d) => withReferences(d, d.Y.map((v) => (Number.isNaN(v) ? 2 : v)));
+/** ... or with the same references for both scans of a sample. */
+const bySample = (d) => withReferences(d, d.Y.map((_, k) => d.Y[k - (Math.floor(k / d.responseNames.length) % 2) * d.responseNames.length]));
+/** Of a list by response, the entry of one of them, without its name; of tables with a row for each response, the rows of that one. */
+const ofResponse = (list, name) => list.filter(({ response }) => response === name).map(({ response, ...row }) => row);
+const rowsFor = (result, name) => Object.fromEntries(Object.entries(result).map(([key, rows]) => [key, Array.isArray(rows) && rows.some((row) => row?.response) ? rows.filter((row) => row.response === name) : rows]));
+/** What evaluateMetric() gives of one of the responses: its number in the place of the mean, and alone in every list. */
+const ofOutput = (result, name) => Object.fromEntries(Object.entries({ ...result, value: result.perOutput[NAMES.indexOf(name)] }).map(([key, v]) => [key, Array.isArray(v) ? [v[NAMES.indexOf(name)]] : v]));
+const named = (d, name) => (d.responseNames.length > 1 ? {} : { responseNames: [name] });
+
+/** What takes several: a call (with the name of the response that is looked at), and how to find that one in what it gives (a dataset: its response of that name). */
+const SEVERAL = {
+  "Dataset (row)": [({ cal }) => cal.ids.map((id) => cal.row(id)), (rows, name) => rows.map(({ references, spectrum, ...row }) => ({ ...row, reference: references[name], spectrum }))],
+  "Dataset (average)": [({ cal }) => cal.average({ by: "SampleID" })],
+  "Dataset (average, median)": [({ cal }) => cal.average({ by: "Batch", statistic: "median" })],
+  "datasets.stack": [({ cal, test }) => pw.datasets.stack([test, cal])],
+  "datasets.toCSV": [({ cal }) => pw.datasets.toCSV(cal, { samples: true }), (text, name) => {
+    const [header, ...lines] = text.split("\n").map((line) => line.split(","));
+    const others = NAMES.filter((one) => one !== name);
+    const kept = header.flatMap((head, j) => (others.some((one) => head.startsWith(one)) ? [] : [j]));
+    return [header, ...lines].map((cells) => kept.filter((j) => j < cells.length).map((j) => cells[j]).join(",")).join("\n");
+  }],
+  "datasets.withClasses (a function of the references)": [({ cal }, name) => pw.datasets.withClasses(cal, (row) => `${(row.references ? row.references[name] : row.reference) > 2}`)],
+  // ---- scores
+  evaluate: [({ test }) => pw.evaluate(test, guess(test), { by: "group" }), ({ perResponse }, name) => ofResponse(perResponse, name)[0]],
+  "evaluate (weights)": [({ test }) => pw.evaluate(filled(test), guess(test), { weights: test.ids.map((_, i) => i % 3) }), ({ perResponse }, name) => ofResponse(perResponse, name)[0]],
+  evaluateMetric: [async ({ test }) => pw.evaluateMetric("sep", filled(test), guess(test)), ofOutput],
+  rpd: [async ({ test }) => pw.rpd(filled(test), guess(test), { weights: test.ids.map((_, i) => 1 + (i % 2)) }), ofOutput],
+  regressionStatistics: [({ cal }, name) => pw.regressionStatistics(bySample(cal), guess(cal), { batches: "Batch", specimenIds: "SampleID", numBootstraps: 20, ...named(cal, name) }), (result, name) => {
+    const j = NAMES.indexOf(name);
+    return { ...rowsFor(result, name), responses: 1, ...Object.fromEntries(["observed", "predicted", "residuals"].map((key) => [key, result[key].filter((_, k) => k % 3 === j)])) };
+  }],
+  randomizationTest: [({ cal }) => pw.randomizationTest(filled(cal), guess(cal), guess(cal, 2), { numPermutations: 99 }), ({ perResponse }, name) => ofResponse(perResponse, name)[0]],
+  "randomizationTest (all patterns)": [({ cal }) => pw.randomizationTest(filled(cal), guess(cal), guess(cal, 2), { groups: true, loss: "absolute" }), ({ perResponse }, name) => ofResponse(perResponse, name)[0]],
+  pairedModelComparison: [({ cal }, name) => pw.pairedModelComparison(cal, guess(cal), guess(cal, 2), { batches: true, specimenIds: "SampleID", numBootstraps: 20, bootstrapUnit: "specimen", weights: cal.ids.map((_, i) => i % 4), ...named(cal, name) }), rowsFor],
+  "augmentation.augment": [({ cal }) => pw.augmentation.augment(cal, [pw.augmentation.addNoise({ scale: 0.001, seed: 3 })], { copies: 2 })],
+};
+
+/** What learns all the responses at once: a model of several is another than those of each (see "A pls() of several responses", "Cross-validation" and what follows it). */
+const TOGETHER = ["pls", "pipeline", "crossValidate", "imputedCrossValidate", "gridSearch", "randomSearch", "plsPathSearch", "nestedValidate", "permutationTest", "recipe", "fitCLS", "fitPACLS", "predictionGateway"];
+
+/** Not given a dataset with references: factories of steps and models that need no fit to be known, designs, names, numbers and results of other functions. */
+const NO_DATA = `
+  PatworksError accuracy balancedAccuracy buildId classificationScore matthewsCorrelation metricDefinition compareChallenges detectionPerformance pairedClassifierComparison
+  load loadExtras matlabNumberLabel resolveSplit resolveSteps parameterGrid sampleParameters screeningPlan stepChain stepGrid step openRecipe transferTemplate groupSpellingWarnings
+  writePairedModelReport writeSpectralPrecisionReport assessMethodPerformance writeMethodPerformanceReport streamingRx
+  kalmanFilter kalmanModel kalmanStream movingBlockStream residualControlChart variogram scoreEllipse replayReferenceRun multiwayPCA alignMeasurements estimateDetectorNoise fitNetAnalyteSignal applyNetAnalyteSignal
+  airpls arpls asls bandNormalize beads blockScale centeredVectorNormalize constantBaseline convertIntensity detrend emsc featureModeScale gaussianSmoother hampel imodpolyBaseline linearBaseline lowessSmoother meanCenter meanFilter medianFilter minMaxScale modifiedSincFilter nonNegative norrisWilliams paretoScale peakNormalize poissonScale psplineSmoother rangeNormalize referenceBaseline rnv rubberband savgol selectFeatures selectRange simcaDerivative snipBaseline snv spectralBandFeatures splineBaseline subsetSNV topHatBaseline vastScale vectorNormalize waveletDenoiser whittaker
+  datasets.load datasets.loadStudy datasets.loadCoffee datasets.loadFermentationTrain datasets.loadFermentationTest datasets.loadBjerringGranules datasets.readMAT datasets.fromJSON datasets.fromCSV datasets.fromJCAMP datasets.fromSPC datasets.fromOPUS datasets.fromMRSpectra datasets.fromTable datasets.fromXLSX datasets.importSpectra
+  augmentation.addNoise augmentation.baselineShift augmentation.spectrumScale augmentation.scatterShift augmentation.indexShift augmentation.fractionalShift augmentation.gaussianBroadening augmentation.randomState augmentation.seedGlobalRandomState
+  ${Object.keys(pw.doe).map((name) => `doe.${name}`).join(" ")}
+`.trim().split(/\s+/);
+
+console.log("\nEvery export\n");
+{
+  const names = (key) => key.replace(/ \(.*/, "").split(", ");
+  const listed = new Map();
+  for (const [kind, keys] of Object.entries({ SPECTRA: Object.keys(SPECTRA), SEVERAL: Object.keys(SEVERAL), TOGETHER, REFUSES: Object.keys(REFUSES), NO_DATA })) for (const name of keys.flatMap(names)) listed.set(name, [...(listed.get(name) ?? []), kind]);
+  const exported = Object.entries(pw).flatMap(([name, value]) => (typeof value === "function" ? [name] : value !== null && typeof value === "object" && !Array.isArray(value) ? Object.keys(value).map((key) => `${name}.${key}`) : []));
+  const later = new Set([...Object.entries(contract.STEPS).filter(([, s]) => s.item === "later"), ...Object.entries(contract.MODELS).filter(([, m]) => m.module === "more")].map(([op]) => op.toLowerCase()));
+  const familyChecks = readdirSync(`${root}tools`).filter((name) => /^check_\w+\.mjs$/.test(name)).map((name) => readFileSync(`${root}tools/${name}`, "utf8")).filter((text) => text.includes("family_checks.mjs"));
+  const called = familyChecks.flatMap((text) => text.split(/\bcalled\(/).slice(1)).map((call) => call.split("{ data")[0]);
+  const tried = (name) => later.has(name.toLowerCase()) || called.some((call) => call.includes(`pw.${name}(`));
+  const unknown = exported.filter((name) => !listed.has(name) && !tried(name));
+  check(`each of the ${exported.length} functions is in a list`, !unknown.length, `not known: ${unknown.join(", ")}. Add each to SPECTRA, SEVERAL, TOGETHER, REFUSES or NO_DATA of this script, with a call on a dataset of several responses.`);
+  const gone = [...listed.keys()].filter((name) => !exported.includes(name));
+  check("the lists name no function that is not there", !gone.length, gone.join(", "));
+}
+
+const other = [];
+for (const [name, run] of Object.entries(SPECTRA)) {
+  const results = [];
+  for (const study of [three, first]) {
+    try {
+      results.push(inWords(await run(study)));
+    } catch (error) {
+      results.push(`${error?.code ?? error?.stack}: ${error?.message}`);
+      other.push(`${name} with ${study === three ? "three responses" : "one response"}: ${results.at(-1)}`);
+    }
+  }
+  if (results[0] !== results[1] && !other.some((line) => line.startsWith(`${name} with`))) {
+    const at = [...results[0]].findIndex((c, i) => c !== results[1][i]);
+    other.push(`${name}: ${results.map((text) => text.slice(Math.max(0, at - 60), at + 60)).join("\n             then: ")}`);
+  }
+}
+check(`${Object.keys(SPECTRA).length} calls that use no references give what they give with one response, to the last bit`, !other.length, other.join("\n         "));
+
+{
+  // With missing values, which are other rows for each response.
+  const lacking = new pw.Dataset({ ...several, Y: several.Y.map((v, k) => (k % 7 === 3 ? NaN : v)) });
+  const wrong = [];
+  /** All of it, the references too; the fields of a dataset in any order. */
+  const full = (v) => (v instanceof pw.Dataset ? inWords([Object.keys(v).sort().map((key) => [key, v[key]]), v.y, v.responseName, v.responseUnit]) : inWords(v));
+  for (const [name, [run, pick = (dataset, one) => dataset.response(one)]] of Object.entries(SEVERAL)) {
+    const given = (study) => ({ cal: study.role("calibration"), test: study.role("test") });
+    for (const one of NAMES) {
+      const [got, alone] = [full(pick(await run(given(lacking), one), one)), full(await run(given(lacking.response(one)), one))];
+      const at = [...got].findIndex((c, i) => c !== alone[i]);
+      if (got !== alone) wrong.push(`${name}, ${one}: ${[got, alone].map((text) => text.slice(Math.max(0, at - 60), at + 60)).join("\n             then: ")}`);
+    }
+  }
+  check(`${Object.keys(SEVERAL).length} calls that take several give of each response what they give of it alone, to the last bit`, !wrong.length, wrong.join("\n         "));
+}
+
+{
+  // The numbers of PATworks' tests, on data of its form.
+  const [mean, root] = [(list_) => list_.reduce((sum, v) => sum + v, 0) / list_.length, Math.sqrt];
+  const close = (a, b, tolerance = 1e-12) => a.length === b.length && a.every((v, i) => (Number.isNaN(b[i]) ? Number.isNaN(v) : Math.abs(v - b[i]) <= tolerance));
+  const NaN_ = Number.NaN;
+  const table = (Y, more = {}) => new pw.Dataset({ name: "test", axis: Float64Array.of(1), axisName: "Variable", axisUnit: "", X: new Float64Array(Y.length), ids: Y.map((_, i) => `s${i + 1}`), roles: Y.map(() => "test"), sourceRows: Y.map((_, i) => i), source: {}, Y: Float64Array.from(Y.flat()), responseNames: Y[0].map((_, j) => ["strength", "moisture"][j]), ...more });
+  const predicted = (rows, more = {}) => ({ ids: rows.map((_, i) => `s${i + 1}`), values: Float64Array.from(rows.flat()), rows: rows.length, cols: rows[0].length, responseNames: ["strength", "moisture"], ...more });
+
+  // MetricsTest: weightedMultiresponse, constantTargets, and one row of two responses
+  const truth = [[1, 2], [3, 4], [5, 8]];
+  const off = [[1, 4], [2, 0], [3, -2]];
+  const weights = [1, 2, 1];
+  const s = await pw.evaluate(table(truth), predicted(truth.map((row, i) => row.map((v, j) => v + off[i][j]))), { weights });
+  check("evaluate(): each metric is the mean of those of the responses (MetricsTest, weightedMultiresponse)", close([s.mse, s.rmse, s.mae, ...s.perResponse.map((r) => r.rmse), ...s.perResponse.map((r) => r.totalWeight)], [4.75, mean([root(4.5), root(5)]), 1.75, root(4.5), root(5), 4, 4]), JSON.stringify(s));
+  const byMetric = await pw.evaluateMetric("rmse", table(truth), predicted(truth.map((row, i) => row.map((v, j) => v + off[i][j]))), { weights });
+  check("... and evaluateMetric()", close([byMetric.value, ...byMetric.perOutput], [s.rmse, root(4.5), root(5)]), JSON.stringify(byMetric));
+  const constant = await pw.evaluate(table([[1, 5], [2, 5], [3, 5]]), predicted([[1, 4], [2, 4], [3, 4]]));
+  check("a constant response predicted otherwise has R² 0, and counts in the mean (constantTargets)", close([constant.r2, ...constant.perResponse.map((r) => r.r2)], [0.5, 1, 0]), JSON.stringify(constant.r2));
+  const row = [table([[0, 0]]), predicted([[1, 3]])];
+  const one = await pw.evaluate(...row);
+  const [oneRmse, oneR2] = [await pw.evaluateMetric("rmse", ...row), await pw.evaluateMetric("r2", ...row)];
+  check("one row of two responses is one sample: RMSE 2, the mean of 1 and 3, and no R²", close([one.n, one.rmse, one.r2, ...one.perResponse.map((r) => r.rmse), oneRmse.value, oneRmse.sampleCount, ...oneRmse.perOutput, oneR2.value], [1, 2, NaN_, 1, 3, 2, 1, 1, 3, NaN_]), JSON.stringify([one, oneRmse, oneR2]));
+  // (PipelineSearchTest, namedMetricPreservesOneRowMultiresponseBatches: the score of one row is the mean of its absolute errors)
+  const loose = await pw.evaluateMetric("rmse", [[0, 0]], [[1, 3]]);
+  check("... where numbers alone are samples of one response, unless they are said to be a row", loose.sampleCount === 2 && loose.perOutput.length === 1 && close([(await pw.evaluateMetric("rmse", [[0, 0]], [[1, 3]], { vectorAsSamples: false })).value, (await pw.evaluateMetric("rmse", row[0], [[1, 3]])).value], [2, 2]), JSON.stringify(loose));
+  const nothing = await pw.evaluate(table([[1, NaN_], [3, 4]]), predicted([[1, 2], [3, 4]]));
+  check("a missing reference leaves its response, and so the mean, without a number", close([nothing.rmse, ...nothing.perResponse.map((r) => r.rmse)], [NaN_, 0, NaN_]), JSON.stringify(nothing));
+
+  // RandomizationTestTest: testsEachResponseColumn
+  const zeros = Array.from({ length: 4 }, () => [0, 0]);
+  const flips = await pw.randomizationTest(table(zeros), predicted(zeros), predicted([1, 2, 3, 4].map((v) => [root(v), 0])));
+  check("randomizationTest(): both responses under all 16 patterns, p 2/16 and 1 (testsEachResponseColumn)", close(flips.perResponse.map((r) => r.pValue), [2 / 16, 1]) && flips.exact && flips.perResponse.every((r) => r.null.length === 16) && same(flips.responseNames, ["strength", "moisture"]), JSON.stringify(flips));
+  check("... as for rows of numbers, called Response 1 and 2", same((await pw.randomizationTest(zeros, zeros, [1, 2, 3, 4].map((v) => [root(v), 0]))).perResponse.map((r) => [r.response, r.pValue]), [["Response 1", 2 / 16], ["Response 2", 1]]));
+  await refused("one row of two responses is one unit, which is too few", () => pw.randomizationTest(...row, row[1]), "TOO_FEW_UNITS", "The test needs two or more independent units; 1 was given. (patworks:metrics:RandomizationUnits)", "patworks:metrics:RandomizationUnits");
+
+  // pairedModelComparisonTest: externalDataMatchByScanAndUseBothPredictions, completeCaseWithNoCommonValues
+  const scans = table(zeros, { groups: ["I", "I", "II", "II"], groupName: "Batch", samples: [{ name: "Specimen", values: ["u", "u", "v", "w"] }] });
+  const a = predicted([[2, NaN_], [2, 1], [0, 3], [11, 7]]);
+  const b = [[1, 1], [1, -2], [2, NaN_], [8, 7]];
+  const options = { specimenIds: "Specimen", batches: true, weights: [1, 2, 1, 0], modelNames: ["PLS", "Ridge"] };
+  const column = (rows, key) => rows.map((r) => r[key]);
+  const paired = await pw.pairedModelComparison(scans, a, predicted(b), options);
+  const expected = { appearances: [4, 4], pairs: [3, 1], uniqueSamples: [4, 4], missingPairs: [0, 2], zeroWeightPairs: [1, 1], weightSum: [4, 2], rmseA: [root(3), 1], rmseB: [root(1.75), 2], deltaMAE: [-0.25, 1], deltaBias: [-0.25, -3] };
+  const wrong = Object.entries(expected).filter(([key, values_]) => !close(column(paired.summary, key), values_)).map(([key]) => `${key}: ${column(paired.summary, key)}`);
+  check("pairedModelComparison(): one row for each response, with its own pairs (externalDataMatchByScanAndUseBothPredictions)", !wrong.length && same(column(paired.summary, "response"), ["strength", "moisture"]), wrong.join("; "));
+  check("... specimens and batches response by response", same(column(paired.bySpecimen, "specimenId"), ["u", "v", "w", "u", "v", "w"]) && Number.isNaN(paired.bySpecimen[5].deltaRMSE) && same(column(paired.byBatch, "pairs"), [2, 1, 1, 0]) && !paired.intervals.length, JSON.stringify([paired.bySpecimen, paired.byBatch]));
+  const turned = [2, 3, 0, 1];
+  const other = await pw.pairedModelComparison(scans, a, predicted(turned.map((i) => b[i]), { ids: turned.map((i) => `s${i + 1}`) }), options);
+  check("... and scans in another order are matched by id", same(column(other.appearances.slice(0, 4), "rowB"), [2, 3, 0, 1]) && inWords(other.summary) === inWords(paired.summary), JSON.stringify(column(other.appearances, "rowB")));
+  const swapped = { ...predicted(b.map(([left, right]) => [right, left])), responseNames: ["moisture", "strength"] };
+  check("... and responses in another order by name", inWords(await pw.pairedModelComparison(scans, a, swapped, options)) === inWords(paired) && inWords(await pw.evaluate(scans, swapped).then((r) => r.perResponse[1])) === inWords(await pw.evaluate(scans, predicted(b)).then((r) => r.perResponse[0])) && inWords(await pw.evaluateMetric("rmse", table(b), swapped).catch(String)) === inWords(await pw.evaluateMetric("rmse", table(b), predicted(b)).catch(String)));
+  const single = await pw.pairedModelComparison(scans.take([1]), predicted([[2, 1]], { ids: ["s2"] }), predicted([[1, -2]], { ids: ["s2"] }), { responseNames: ["1", "2"] });
+  check("... and one scan of two responses gives a pair of each", close(column(single.summary, "deltaMAE"), [-1, 1]) && same(column(single.summary, "response"), ["1", "2"]), JSON.stringify(single.summary));
+  const without = await pw.pairedModelComparison(scans, a, predicted(b.map(([left]) => [left, NaN_])), { ...options, numBootstraps: 31, bootstrapUnit: "batch", seed: 11 });
+  check("a response without a common value has no pairs and no limits (completeCaseWithNoCommonValues)", without.summary[1].pairs === 0 && same(column(without.intervals, "metric"), ["DeltaRMSE", "DeltaRMSE", "DeltaMAE", "DeltaMAE", "DeltaBias", "DeltaBias"]) && [1, 3, 5].every((k) => without.intervals[k].validReplicates === 0 && Number.isNaN(without.intervals[k].lower) && Number.isNaN(without.intervals[k].upper)) && [0, 2, 4].every((k) => without.intervals[k].validReplicates === 31), JSON.stringify(without.intervals));
+  await refused("names of the responses are as many as these, and distinct", () => pw.pairedModelComparison(scans, a, a, { responseNames: ["x"] }), "INVALID_LABELS", undefined, "patworks:metrics:PairNames");
+
+  // One beside several, and others
+  const three_ = '3 responses ("Moisture", "Protein", "Fat")';
+  const [of3, of1] = [guess(several), guess(several.response("Fat"))];
+  const alone = several.response("Fat");
+  await refused("predictions of one response beside several", () => pw.evaluate(several, of1), "SEVERAL_RESPONSES", `data has ${three_}, and predictions only one: choose the one that is meant, as in data.response("Moisture").`);
+  await refused("... and of several beside one", () => pw.evaluate(alone, of3), "SEVERAL_RESPONSES", `predictions has ${three_}, and data only "Fat": choose it with predictions.response("Fat").`);
+  await refused("... of a model that learned none of them", async () => pw.evaluate(three.test, await (await P(pw.cls({ pureSpectra: pure, component: 0, algorithm: "ls" })).fit(three.cal)).predict(three.test)), "SEVERAL_RESPONSES", `data has ${three_}, and predictions only one: choose the one that is meant, as in data.response("Moisture").`);
+  for (const [name, run] of Object.entries({ evaluateMetric: (d, g) => pw.evaluateMetric("rmse", d, g), regressionStatistics: pw.regressionStatistics })) {
+    await refused(`${name}(): one beside several`, () => run(several, of1), "SEVERAL_RESPONSES", `reference has ${three_}, and predicted only one: choose the one that is meant, as in reference.response("Moisture").`);
+    await refused("... and several beside one", () => run(alone, of3), "SEVERAL_RESPONSES", `predicted has ${three_}, and reference only "Fat": choose it with predicted.response("Fat").`);
+  }
+  await refused("randomizationTest(): one beside several", () => pw.randomizationTest(several, of3, of1), "SEVERAL_RESPONSES", `reference has ${three_}, and predictionsB only one: choose the one that is meant, as in reference.response("Moisture").`);
+  await refused("pairedModelComparison(): one beside several", () => pw.pairedModelComparison(several, of3, of1), "SEVERAL_RESPONSES", `dataset has ${three_}, and b only one: choose the one that is meant, as in dataset.response("Moisture").`);
+  // ... which it is, where the one says its name
+  const ofFat = { ...of1, responseName: "Fat" };
+  const calls = {
+    data: [() => pw.evaluate(several, ofFat), "predictions"], reference: [() => pw.regressionStatistics(several, ofFat), "predicted"], "reference ": [() => pw.rpd(several, ofFat), "predicted"],
+    "reference  ": [() => pw.randomizationTest(several, of3, ofFat), "predictionsB"], dataset: [() => pw.pairedModelComparison(several, of3, ofFat), "b"],
+  };
+  const unnamed = [];
+  for (const [what, [run, other_]] of Object.entries(calls)) {
+    const { message } = (await errorOf(run)) ?? {};
+    if (message !== `${what.trim()} has ${three_}, and ${other_} only "Fat": choose it with ${what.trim()}.response("Fat").`) unnamed.push(message);
+  }
+  check("predictions that say which response they are of: the refusal names that one", !unnamed.length, unnamed.join("; "));
+  await refused("... and where the data do not have it, none", () => pw.evaluate(several, { ...of1, responseName: "Water" }), "SEVERAL_RESPONSES", `data has ${three_}, and predictions only "Water": if it has another name there, choose it with data.response(name).`);
+  await refused("predictions of a response that the data do not have", () => pw.evaluate(several, { ...of3, responseNames: ["Moisture", "Starch", "Fat"] }), "UNKNOWN_RESPONSE", "No response is called \"Starch\" (Moisture, Protein, Fat).");
+  await refused("values without the names of their responses", () => pw.evaluate(several, { ids: of3.ids, values: of3.values }), "SHAPE_MISMATCH", "The predictions have 108 values for 36 ids. Those of several responses have their responseNames, and values row by row.");
+}
+
+/** The refusals the contract words, with the function that takes one response in front: every model and step, and these routes. The others are those of the dataset's own y. */
+const WORDED = ["crossValidate", "permutationTest", "bootstrapPLS", "screenPLS", "intervalPLSSearch", "multiIntervalPLSSearch", "splitConformal", "predictionEnsemble"];
+const learners = [...Object.entries(contract.STEPS), ...Object.entries(contract.MODELS)].map(([op]) => (op === "pls1" ? "pls" : op.toLowerCase()));
+const wrong = [];
+const ofFat = { ...three, model: await P(pw.snv(), pw.pls({ components: 2 })).fit(three.cal.response("Fat")) };
+for (const [name, run] of Object.entries(REFUSES)) {
+  if (OF_MODEL.includes(name)) {
+    // (the one to choose is the model's, not the first)
+    const error = await errorOf(() => run(ofFat));
+    if (error?.code !== "SEVERAL_RESPONSES" || !/^(data|calibration) has 3 responses \("Moisture", "Protein", "Fat"\), and the model predicts only "Fat": choose it with \1\.response\("Fat"\)\.$/.test(error.message)) wrong.push(`${name}: ${error ? `${error.code ?? error.name}: ${error.message}` : "it runs"}`);
+    const fine = await errorOf(() => run(first));
+    if (fine) wrong.push(`${name} with one response: ${fine.code ?? fine.name}: ${fine.message}`);
+    continue;
+  }
+  const error = await errorOf(() => run(three));
+  if (name === "nextReferenceSample") {
+    // (its arguments are lists, datasets or predictions)
+    if (error?.message !== 'yCal has 3 responses ("Moisture", "Protein", "Fat"), and this function takes only one: choose the one that is meant, as in yCal.response("Moisture").' || (await errorOf(() => run(first)))) wrong.push(`${name}: ${error?.message ?? "it runs"}`);
+    continue;
+  }
+  const worded = (WORDED.includes(name.replace(/ \((splits|refitted here)\)$/, "")) || learners.includes(name.replace(/ \(.*/, "").toLowerCase()));
+  if (worded !== (/^\w+\(/.test(error?.message))) wrong.push(`${name}: ${worded ? "the contract words this one" : "expected the words of the dataset"}: ${error?.message}`);
+  if (error?.code !== "SEVERAL_RESPONSES" || !/^(This|[a-z]\w+\((\{ algorithm: "\w+" \}\), unlike pls\(\),|\)) (takes|works with) one response( so far)?, and this) dataset has 3 .*data\.response\("Moisture"\)/.test(error.message)) wrong.push(`${name}: ${error ? `${error.code ?? error.name}: ${error.message}` : "it runs"}`);
+  const fine = await errorOf(() => run(first));
+  if (fine) wrong.push(`${name} with one response: ${fine.code ?? fine.name}: ${fine.message}`);
+}
+check(`${Object.keys(REFUSES).length} calls that need the references say SEVERAL_RESPONSES, and run with one response; ${OF_MODEL.length} name the one that their model predicts`, !wrong.length && OF_MODEL.length === 12, wrong.join("\n         "));
+
+{
+  // Others that meet the predictions, or a dataset, of several where they read one value for each row
+  const three_ = '3 responses ("Moisture", "Protein", "Fat")';
+  const { cal, test, model } = ofFat;
+  const [fatCal, fatTest] = [cal, test].map((d) => d.response("Fat"));
+  const says = (what, name = "Fat") => `${what} has ${three_}, and the model predicts only "${name}": choose it with ${what}.response("${name}").`;
+  const of3 = await (await P(pw.snv(), pw.pls({ components: 2 })).fit(cal)).predict(test);
+  await refused("correctBias(): given predictions of several", () => pw.correctBias(model, fatTest, { input: "predictions", predictions: of3 }), "SEVERAL_RESPONSES", says("predictions"));
+  const corrected = (await pw.correctBias(model, fatTest)).model;
+  await refused("... and score() of what it gives", () => corrected.score(test), "SEVERAL_RESPONSES", says("data"));
+  await refused("splitConformal(): score()", async () => (await pw.splitConformal(P(pw.pls({ components: 1 }))).fit(fatCal)).score(test), "SEVERAL_RESPONSES", says("data"));
+  await refused("kernelPls(): sampleDiagnostics()", async () => (await P(pw.kernelPls({ components: 2 })).fit(fatCal)).sampleDiagnostics(cal), "SEVERAL_RESPONSES", says("data"));
+  const cv = await pw.crossValidate(P(pw.snv(), pw.pls({ components: 2 })), cal, folds);
+  const cvOfFat = await pw.crossValidate(P(pw.snv(), pw.pls({ components: 2 })), fatCal, folds);
+  await refused("limitOfDetection(): cvPredictions of several", () => pw.limitOfDetection(model, fatCal, { cvPredictions: cv.predictions }), "SEVERAL_RESPONSES", says("cvPredictions"));
+  await refused("... also without their names", () => pw.limitOfDetection(model, fatCal, { cvPredictions: { ids: cv.predictions.ids, values: cv.predictions.values, cols: 3 } }), "SHAPE_MISMATCH", undefined, "patworks:metrics:LODCVPredictions");
+  const [lod, lodByHand] = await Promise.all([cv.predictions.response("Fat"), Array.from(cv.predictions.values).filter((_, k) => k % 3 === 2)].map((cvPredictions) => pw.limitOfDetection(model, fatCal, { cvPredictions })));
+  check("... and of one of them they are read row by row", Number.isFinite(lod.lodMin) && lod.lodMin === lodByHand.lodMin && lod.responseVariance === lodByHand.responseVariance, `${lod.lodMin} ${lodByHand.lodMin}`);
+  await refused("... a test set of several", () => pw.limitOfDetection(model, fatCal, { test }), "SEVERAL_RESPONSES", says("test"));
+  await refused("summarizeWorkflow(): a test set of several", () => pw.summarizeWorkflow(model, fatCal, { test }), "SEVERAL_RESPONSES", says("test"));
+  await refused("... a cross-validation of several", () => pw.summarizeWorkflow(model, fatCal, { crossValidation: cv }), "SEVERAL_RESPONSES", `crossValidation is of ${three_}, its scores the means over them, and the model predicts only "Fat": give the crossValidate() of the data it was fitted on.`);
+  check("... and that of the one response is taken", (await pw.summarizeWorkflow(model, fatCal, { crossValidation: cvOfFat })).summary.performance.crossValidation.rmse > 0);
+  const classes = await Promise.all([three, first].map(async (study) => pw.summarizeWorkflow(await plsda.fit(study.cal), study.cal, { test: study.test, responseUnits: "" })));
+  check("... a classifier's summary needs none of the references", inWords(classes[0]) === inWords(classes[1]) && (await pw.summarizeWorkflow(await plsda.fit(three.cal), three.cal)).summary.data.responseUnits === "");
+  await refused("a function that takes one number for each row", () => pw.nextReferenceSample(fatCal, fatCal, test, of3), "SEVERAL_RESPONSES", `predictedPool has ${three_}, and this function takes only one: choose the one that is meant, as in predictedPool.response("Moisture").`);
+  await refused("pairedModelComparison(): cross-validations of several beside data of one", () => pw.pairedModelComparison(fatCal, cv, cv), "SEVERAL_RESPONSES", `a.predictions has ${three_}, and dataset only "Fat": choose it with a.predictions.response("Fat").`);
+
+  // outOfFold holds the numbers alone, row by row
+  const flat = [cv.outOfFold[0], cv.outOfFold[1]];
+  await refused("randomizationTest(): the numbers of several in one list", () => pw.randomizationTest(cal, ...flat), "SHAPE_MISMATCH", "predictionsA has 72 values in one list, as many as 24 rows of 3 responses: if it holds them row by row, give { values, rows: 24, cols: 3 }.");
+  const shaped = await pw.randomizationTest(cal, ...flat.map((values) => ({ values, rows: 24, cols: 3 })), { numPermutations: 99 });
+  const byName = await pw.randomizationTest(cal, { ...cv.predictions, values: flat[0] }, { ...cv.predictions, values: flat[1] }, { numPermutations: 99 });
+  check("... as rows and columns they are those of their names", inWords(shaped) === inWords(byName) && same(shaped.responseNames, NAMES));
+}
+
+{
+  // fitCLS() and fitPACLS(): the responses of a dataset are the concentrations of the components
+  const spectra = three.cal;
+  const { rows, Y } = spectra;
+  const concentrations = { X: Y, rows, cols: 3 };
+  const turned = (d) => d.response(["Fat", "Moisture", "Protein"]);
+  const wrong = [];
+  for (const [name, fit, options] of [["fitCLS", pw.fitCLS, { algorithm: "ls" }], ["fitPACLS", pw.fitPACLS, { numResidualComponents: 1 }]]) {
+    const [ofData, ofMatrix] = [await fit(spectra, undefined, options), await fit(spectra, concentrations, options)];
+    if (!same(ofData.responseNames, NAMES) || "responseNames" in ofMatrix) wrong.push(`${name}: the names ${ofData.responseNames}, ${ofMatrix.responseNames}`);
+    const without = ({ responseNames, ...rest }) => inWords(rest);
+    if (without(ofData) !== without(ofMatrix)) wrong.push(`${name}: another model than of the matrix`);
+    const test = three.test;
+    const reference = { X: test.Y, rows: test.rows, cols: 3 };
+    if ((await ofData.score(test)) !== (await ofMatrix.score(test, reference)) || (await ofData.score(turned(test))) !== (await ofData.score(test)) || (await ofMatrix.score(test)) !== (await ofData.score(test))) wrong.push(`${name}: score()`);
+    if (inWords(await ofData.diagnostics(turned(test))) !== inWords(await ofMatrix.diagnostics(test, reference))) wrong.push(`${name}: diagnostics()`);
+    const one = await errorOf(() => ofData.score(test.response("Fat")));
+    if (one?.code !== "UNKNOWN_RESPONSE") wrong.push(`${name}: a dataset of one of them: ${one?.message ?? "it runs"}`);
+    // (a model of one of them says how to choose it, not only that the sizes differ)
+    const single = await fit(spectra.response("Fat"), undefined, options);
+    for (const route of ["score", "diagnostics"]) {
+      const chosen = await errorOf(() => single[route](test));
+      if (chosen?.code !== "SEVERAL_RESPONSES" || !chosen.message.includes("data.response(")) wrong.push(`${name}: ${route}() of a model of one, given three: ${chosen?.message ?? "it runs"}`);
+    }
+    const lacking = new pw.Dataset({ ...spectra, Y: Y.map((v, k) => (k === 7 ? NaN : v)) });
+    const missing = await errorOf(() => fit(lacking, undefined, options));
+    if (missing?.code !== "NON_FINITE" || !same(missing.details.ids, [spectra.ids[2]])) wrong.push(`${name}: a missing value: ${missing?.message ?? "it runs"}`);
+  }
+  check("fitCLS() and fitPACLS() take the responses as concentrations: as of their matrix, to the last bit, and score by name", !wrong.length, wrong.join("\n         "));
+}
+
+{
+  // An explanation of a model of several is of the response asked for, scored against its own references, wherever the dataset has it.
+  const model = await P(pw.pls({ components: 3 })).fit(three.cal);
+  const options = { response: NAMES.indexOf("Protein"), numRepeats: 2 };
+  const own = await pw.permutationImportance(model, three.cal, options);
+  const given = await pw.permutationImportance(model, three.cal, { ...options, reference: three.cal.response("Protein").y });
+  const turned = await pw.permutationImportance(model, three.cal.response(["Fat", "Protein", "Moisture"]), options);
+  check("permutationImportance() of one response of several: its own references, by name", own.responseName === "Protein" && own.baselineScore > 0 && inWords(own) === inWords(given) && inWords(own) === inWords(turned), `${own.responseName}: ${own.baselineScore}, ${given.baselineScore}, ${turned.baselineScore}`);
+  const [none, lacking] = [await errorOf(() => pw.permutationImportance(model, three.cal)), await errorOf(() => pw.permutationImportance(model, three.cal.response(["Fat", "Moisture"]), options))];
+  check("... which one must be said, and the dataset must have it", none?.code === "INVALID_OPTION" && /3 responses: say which one/.test(none.message) && lacking?.code === "UNKNOWN_RESPONSE", `${none?.message} | ${lacking?.message}`);
+  model.dispose();
+}
+
+{
+  const labels = async (template) => {
+    const { model, predictions } = await through(template, three);
+    return [model.responseName, model.responseUnit, predictions.responseName, predictions.responseUnit];
+  };
+  const unnamed = [await labels(pw.sbc({ analyteSpectrum: pure[0] })), await labels(P(pw.cls({ pureSpectra: pure, component: 0, algorithm: "ls" })))];
+  check("a model that learned none of several responses predicts none by name", unnamed.flat().every((text) => text === ""), JSON.stringify(unnamed));
+  const { responseName, responseUnit } = await three.model.predict(three.test);
+  check("a model fitted on one of them predicts that one, whatever the rows have", responseName === "Moisture" && responseUnit === "%", `${responseName} ${responseUnit}`);
+  const joined = SPECTRA["datasets.withReferences"](three);
+  check("datasets.withReferences() puts its one response in the place of all", same([joined.responseName, joined.responseUnit, Object.hasOwn(joined, "Y"), joined.y.length], ["Starch", "%", false, 24]), JSON.stringify(Object.keys(joined)));
+  const kept = (await pw.fitSteps([pw.msc()], three.cal)).transform(three.test);
+  check("steps leave the responses with their rows", same(list((await kept).Y), list(three.test.Y)) && same((await kept).responseNames, NAMES));
+}
+
+// ------------------------------------------------------------ a pls() of several responses
+
+console.log("\nA pls() of several responses\n");
+/** A dataset of the rows `X` with the references `Y` (lists of rows; one column: y). */
+const matrixData = (X, Y, more = {}) => {
+  const names = Y[0].map((_, j) => `y${j + 1}`);
+  const references = names.length > 1 ? { Y: Float64Array.from(Y.flat()), responseNames: names } : { y: Float64Array.from(Y.flat()) };
+  return new pw.Dataset({ name: "test", axis: Float64Array.from(X[0], (_, j) => j + 1), axisName: "Variable", axisUnit: "", X: Float64Array.from(X.flat()), ids: X.map((_, i) => `s${i + 1}`), roles: X.map(() => "test"), sourceRows: X.map((_, i) => i), source: {}, ...references, ...more });
+};
+/** MATLAB's verifyEqual(actual, expected, AbsTol, RelTol): one of them holds for each value. The largest difference is kept in `worst`. */
+const within = (actual, expected, abs, rel = 0, worst = {}) => {
+  const [a, b] = [Array.from(actual), [expected].flat(Infinity)];
+  worst.difference = Math.max(worst.difference ?? 0, ...a.map((v, i) => Math.abs(v - b[i]) || 0));
+  return a.length === b.length && a.every((v, i) => (b[i] === null || Number.isNaN(b[i]) ? Number.isNaN(v) : Math.abs(v - b[i]) <= Math.max(abs, rel * Math.abs(b[i]))));
+};
+const fitted = (options, d, ...before) => P(...before, pw.pls(options)).fit(d);
+{
+  // ModelsReferenceTest.m on every regression case of models_reference.json. What it has beside these (loadings, rotations, Y scores) is not told here; pls2_reference.rs checks it.
+  const { cases } = JSON.parse(readFileSync(`${root}crates/patworks-core/tests/fixtures/pls2_patworks_reference.json`, "utf8"));
+  const wrong = [];
+  const worst = {};
+  for (const c of cases) {
+    const tolerances = c.dtype === "single" ? [3e-5, 3e-5] : [2e-10, 2e-9]; // (the engine is double throughout)
+    const [cal, test] = [matrixData(c.Xtrain, c.Ytrain.map((v) => [v].flat())), matrixData(c.Xtest, c.Ytest.map((v) => [v].flat()))];
+    const q = cal.responseNames.length;
+    const model = await fitted({ components: c.numComponents, scale: c.scale, algorithm: `ikpls${c.algorithm}` }, cal);
+    const near = (what, actual, expected) => {
+      if (!within(actual, expected, ...tolerances, c.dtype === "single" ? {} : worst)) wrong.push(`${c.name}, ${what}: ${list(actual).slice(0, 6)}`);
+    };
+    const coef = c.coef.map((v) => [v].flat());
+    near("Coef", model.coef, coef);
+    near("Intercept", [model.intercept].map((v) => (typeof v === "number" ? [v] : Array.from(v))).flat(), [c.intercept].flat(Infinity).map((mean, j) => mean - coef[j].reduce((sum, b, k) => sum + b * [c.xMean].flat(Infinity)[k], 0)));
+    near("XMean", model.xMean, c.xMean);
+    near("ExplainedXVarianceRatio", model.explainedX, c.explainedX);
+    near("ExplainedYVarianceRatio", model.explainedY, c.explainedY);
+    near("predict(Xtest)", (await model.predict(test)).values, c.prediction);
+    near("predictAllComponents(Xtest)", (await model.predictPath(test)).values.flatMap((v) => Array.from(v)), c.allPredictions);
+    // The sign of a component is free: that of the expected scores of the calibration rows is taken, as in the test that of the weights.
+    const [own, scores] = [(await model.transform(cal)).scores, (await model.transform(test)).scores];
+    const A = c.numComponents;
+    const signs = Array.from({ length: A }, (_, a) => (c.trainXScores.reduce((sum, row, i) => sum + [row].flat()[a] * own[i * A + a], 0) < 0 ? -1 : 1));
+    near("transform(Xtrain)", own.map((v, k) => v * signs[k % A]), c.trainXScores);
+    near("transform(Xtest)", scores.map((v, k) => v * signs[k % A]), c.testXScores);
+    near("score(Xtrain, Ytrain)", [await model.score(cal)], [c.score]);
+    near("score(.., SampleWeights)", [await model.score(cal, { sampleWeights: c.scoreWeights })], [c.weightedScore]);
+    const says = c.maxStableComponents === A ? 0 : 1;
+    if (model.maxStableComponents !== c.maxStableComponents || model.warnings.length !== says || (q > 1) !== Array.isArray(model.responseNames)) wrong.push(`${c.name}: ${model.maxStableComponents} stable components, ${JSON.stringify(model.warnings)}`);
+    model.dispose();
+  }
+  check(`${cases.length} cases of PATworks' models_reference.json, ${cases.filter((c) => c.Ytrain[0].length > 1).length} of several responses, with the tolerances of ModelsReferenceTest.m (largest difference ${worst.difference.toExponential(1)})`, cases.length === 17 && !wrong.length, wrong.join("\n         "));
+}
+{
+  // PLSModelTest.m, with its data and tolerances
+  const corners = [[-1, -1], [-1, 1], [1, -1], [1, 1]];
+  const exact = corners.map(([a, b]) => [2 * a + 3, -4 * b + 7]);
+  const regression = [[-2, -1], [-1, 1], [0, -2], [1, 2], [2, -1], [3, 1]];
+  const plane = matrixData(regression, regression.map(([a, b]) => [2 * a - b + 3, -a + 3 * b + 7]));
+  for (const algorithm of ["ikpls1", "ikpls2"]) {
+    const model = await fitted({ components: 2, algorithm }, matrixData(corners, exact));
+    check(`fitsMultipleResponses, ${algorithm}`, within((await model.predict(matrixData(corners, exact))).values, exact, 1e-11) && within(model.coef, [2, 0, 0, -4], 1e-11) && within(model.intercept, [3, 7], 1e-11) && model.steps[0].algorithm === (algorithm === "ikpls1" ? undefined : algorithm), JSON.stringify([list(model.coef), list(model.intercept)]));
+    if (algorithm === "ikpls1") check("... whose components explain all of both blocks (scoreTransformsAndInverseUseBothBlocks)", within([model.explainedX, model.explainedY].map((v) => v.reduce((sum, share) => sum + share, 0)), [1, 1], 1e-12), JSON.stringify([list(model.explainedX), list(model.explainedY)]));
+  }
+  const [all, one] = [await fitted({ components: 2 }, plane), await fitted({ components: 1 }, plane)];
+  const path = await all.predictPath(plane);
+  check("returnsAllComponentCounts", path.values.length === 2 && within(path.values[0], list((await one.predict(plane)).values), 1e-11) && within(path.values[1], list((await all.predict(plane)).values), 1e-11));
+  const pipeline = await fitted({ components: 2 }, plane, pw.meanCenter());
+  check("worksAtTheEndOfAPreprocessingPipeline", within((await pipeline.predict(plane)).values, list(plane.Y), 1e-10) && (await pipeline.transform(plane)).columns === 2);
+  check("a perfect fit has R² 1, weighted too (scoresRegressionWithOptionalWeights)", within([await all.score(plane), await all.score(plane, { sampleWeights: [1, 2, 3, 4, 5, 6] })], [1, 1], 1e-12));
+  // The two of one response, with another beside it
+  const t = Array.from({ length: 10 }, (_, i) => i + 1);
+  const line = matrixData(t.map((v) => [v, 2 * v, 3 * v]), t.map((v) => [5 * v + 2, 1 - v]));
+  const deficient = await fitted({ components: 3 }, line);
+  const counts = (await deficient.predictPath(line)).values;
+  check("components past the rank repeat the last stable one, and it says so (handlesRequestedComponentsPastNumericalRank)", deficient.maxStableComponents === 1 && same(list(counts[2]), list(counts[0])) && within(deficient.explainedX.slice(1), [0, 0], 2 ** -52) && same(deficient.warnings, ["Only 1 of 3 components are numerically stable; later ones repeat the coefficients."]), JSON.stringify([deficient.maxStableComponents, deficient.warnings, list(deficient.explainedX)]));
+  const squares = t.slice(0, 6).map((v) => [v, v * v]);
+  const flat = matrixData(squares, squares.map(() => [7, -2]));
+  const constant = await fitted({ components: 2 }, flat);
+  check("constant responses are predicted as they are (constantResponsesProduceInterceptOnlyPredictions)", constant.maxStableComponents === 0 && same(list((await constant.predict(flat)).values), list(flat.Y)) && constant.explainedY.every(Number.isNaN) && (await constant.score(flat)) === 1 && constant.warnings[0]?.startsWith("No component could be extracted"), JSON.stringify([constant.maxStableComponents, constant.warnings, list(constant.explainedY)]));
+  const beside = matrixData(squares, squares.map(([v]) => [7, 3 * v]));
+  const mixed = await fitted({ components: 2 }, beside);
+  check("... and one beside another response keeps its value, with coefficients of 0", mixed.coef.slice(0, 2).every((b) => b === 0) && same(list((await mixed.predict(beside)).response("y1").values), Array(6).fill(7)) && within((await mixed.predict(beside)).response("y2").values, squares.map(([v]) => 3 * v), 1e-12), JSON.stringify(list(mixed.coef)));
+}
+
+const numbers = JSON.parse(readFileSync(`${root}crates/patworks-core/tests/fixtures/responses_reference.json`, "utf8"));
+const numbersData = (X, Y, prefix) => {
+  const rows = X.length / numbers.channels;
+  const ids = Array.from({ length: rows }, (_, i) => `${prefix}${i + 1}`);
+  return new pw.Dataset({ name: "numbers", axis: Float64Array.from({ length: numbers.channels }, (_, j) => 1000 + 10 * j), axisName: "Wavelength", axisUnit: "nm", X: Float64Array.from(X), ids, roles: ids.map(() => "test"), sourceRows: ids.map((_, i) => i), source: {}, Y: Float64Array.from(Y), responseNames: numbers.responseNames, responseUnits: numbers.responseUnits });
+};
+const cal3 = numbersData(numbers.X, numbers.Y, "C");
+const test3 = numbersData(numbers.XTest, numbers.YTest, "T");
+const holes = new pw.Dataset({ ...test3, X: test3.X.map((v, k) => (numbers.gaps.some(([row, channel]) => k === row * numbers.channels + channel) ? NaN : v)) });
+const gapRows = [...new Set(numbers.gaps.map(([row]) => row))];
+const A = numbers.components;
+const q3 = numbers.responseNames.length;
+{
+  // Differences relative to the largest value of a response, as their sizes differ by five decades.
+  const largest = {};
+  const wrong = [];
+  const near = (what, slot, actual, expected, width) => {
+    const at = (j) => (_, k) => (width.columns ? k % width.columns : Math.floor(k / width.rows)) === j;
+    for (let j = 0; j < (width.columns ?? actual.length / width.rows); j++) {
+      const [a, b] = [Array.from(actual).filter(at(j)), expected.filter(at(j))];
+      const off = Math.max(...a.map((v, i) => Math.abs(v - b[i]))) / Math.max(...b.map(Math.abs));
+      largest[slot] = Math.max(largest[slot] ?? 0, off);
+      if (!(off <= numbers.tolerance) || actual.length !== expected.length) wrong.push(`${what}, ${j}: ${off}`);
+    }
+  };
+  for (const c of numbers.cases) {
+    for (const algorithm of ["ikpls1", "ikpls2"]) {
+      const before = c.name === "snv" ? [pw.snv()] : [];
+      const model = await fitted({ components: A, scale: c.scale, algorithm, storeCovariance: true }, cal3, ...before);
+      const name = `${c.name}, ${algorithm}`;
+      (await model.predictPath(test3)).values.forEach((v, a) => near(`${name}, ${a + 1} components`, "path", v, c.path[a], { columns: q3 }));
+      near(name, "predictions", (await model.predict(test3)).values, c.path[A - 1], { columns: q3 });
+      for (let a = 1; a <= A; a++) near(`${name}, coefficients of ${a}`, "coefficients", (await fitted({ components: a, scale: c.scale, algorithm }, cal3, ...before)).coef, c.coefficients[a - 1], { rows: numbers.channels });
+      const { rows } = await model.diagnostics(test3);
+      near(name, "T² and Q", rows.map((r) => r.t2), c.t2, { columns: 1 });
+      near(name, "T² and Q", rows.map((r) => r.q), c.q, { columns: 1 });
+      near(name, "R²", [await model.score(test3), await model.score(test3, { sampleWeights: numbers.sampleWeights })], [c.score, c.weightedScore], { columns: 1 });
+      for (const [missingX, expected] of Object.entries(c.gapped ?? {})) {
+        const { values } = await model.predictPath(holes, { missingX });
+        values.forEach((v, a) => near(`${name}, ${missingX}, ${a + 1} components`, missingX, v.filter((_, k) => gapRows.includes(Math.floor(k / q3))), expected[a], { columns: q3 }));
+        if (!same(list((await model.predict(holes, { missingX })).values), list(values[A - 1]))) wrong.push(`${name}, ${missingX}: predict() is not the end of the path`);
+      }
+      model.dispose();
+    }
+  }
+  check(`the NumPy reference, ${numbers.cases.length} models by both algorithms: relative differences ${Object.entries(largest).map(([slot, v]) => `${slot} ${v.toExponential(1)}`).join(", ")} (limit ${numbers.tolerance})`, !wrong.length, wrong.join("\n         "));
+}
+{
+  const model = await fitted({ components: 4 }, cal3, pw.snv());
+  const predicted = await model.predict(test3);
+  const path = await model.predictPath(test3);
+  const counts = [];
+  for (let a = 1; a <= 4; a++) counts.push(list((await (await fitted({ components: a }, cal3, pw.snv())).predict(test3)).values));
+  check("a path holds what a fit with each number of components predicts, to the last bit", same(path.values.map(list), counts) && same([path.components, path.rows, path.cols, path.responseNames, path.responseUnits, path.ids], [4, 9, 3, numbers.responseNames, numbers.responseUnits, test3.ids]) && Object.isFrozen(path));
+  const lactate = predicted.response("Lactate");
+  check("predict() names its responses, and .response() gives one", lactate.responseName === "Lactate" && lactate.responseUnit === "mM" && same(list(lactate.values), list(predicted.values.filter((_, k) => k % 3 === 1))));
+  check("the fitted pipeline tells what one of one response does, with the names and units of all", same([model.modelType, model.components, model.responseNames, model.responseUnits, model.trainIds, model.coef.length, model.intercept.length, model.explainedY.length, model.warnings, model.algorithm, model.features.length, model.imputation], ["pls1", 4, numbers.responseNames, numbers.responseUnits, cal3.ids, 3 * numbers.channels, 3, 4, [], "ikpls1", numbers.channels, null]), JSON.stringify(Object.keys(model)));
+  const one = await fitted({ components: 4 }, cal3.response("Glucose"), pw.snv());
+  const missing = Object.keys(one).filter((key) => !(key in model));
+  check("... and has every other field of that", same(missing, ["responseName", "responseUnit"]), missing.join(", "));
+
+  // Against the references
+  const [d, scores] = [await model.predictionDiagnostics(test3), await pw.evaluate(test3, predicted)];
+  check("predictionDiagnostics(): residuals reference - prediction, their squares summed over the responses, and the numbers of evaluate() for each", same([list(d.residuals), d.rows, d.cols, d.ids], [list(test3.Y.map((v, k) => v - predicted.values[k])), 9, 3, test3.ids]) && d.squaredResiduals.every((v, i) => v === [0, 1, 2].reduce((sum, j) => sum + d.residuals[3 * i + j] ** 2, 0)) && same(d.metrics.map((m) => m.response), numbers.responseNames) && d.metrics.every((m, j) => Object.entries(m).every(([key, v]) => !(key in scores.perResponse[j]) || typeof v !== "number" || Math.abs(v - scores.perResponse[j][key]) <= 1e-12 * Math.abs(v))), JSON.stringify(d.metrics[0]));
+  check("score(): the mean of the R² of the responses, as evaluate()'s", Math.abs((await model.score(test3)) - scores.r2) <= 1e-14, `${await model.score(test3)} ${scores.r2}`);
+  const turned = new pw.Dataset({ ...test3, Y: test3.Y.map((_, k) => test3.Y[3 * Math.floor(k / 3) + [2, 0, 1][k % 3]]), responseNames: ["Cells", "Glucose", "Lactate"], responseUnits: ["1/mL", "g/L", "mM"] });
+  check("... with the references found by their names", (await model.score(turned)) === (await model.score(test3)) && same(list((await model.predictionDiagnostics(turned)).residuals), list(d.residuals)));
+  await refused("... which must be there", () => model.score(test3.response("Lactate")), "UNKNOWN_RESPONSE", 'score() needs the references of all that the model predicts, 3 ("Glucose", "Lactate", "Cells"), and data has "Lactate". For some of them: pw.evaluate(data.response("Lactate"), predictions.response("Lactate")).', "patworks:data:UnknownResponse");
+  await refused("... also where the data have others", () => model.predictionDiagnostics(new pw.Dataset({ ...test3, responseNames: ["Glucose", "Lactat", "Zellen"] })), "UNKNOWN_RESPONSE", 'predictionDiagnostics() needs the references of all that the model predicts, 3 ("Glucose", "Lactate", "Cells"), and data has "Glucose", "Lactat", "Zellen". For some of them: pw.evaluate(data.response("Glucose"), predictions.response("Glucose")).');
+  const lacking = new pw.Dataset({ ...test3, Y: test3.Y.map((v, k) => (k === 7 || k === 12 ? NaN : v)) });
+  await refused("... for every response of every row", () => model.predictionDiagnostics(lacking), "NON_FINITE", "These rows have missing or infinite reference values: T3, T5. Leave them out with data.whereReferences().");
+  check("rows without references are predicted", same(list((await model.predict(lacking)).values), list(predicted.values)));
+
+  // The fit
+  const without = (...places) => new pw.Dataset({ ...cal3, Y: cal3.Y.map((v, k) => (places.includes(k) ? NaN : v)) });
+  await refused("a fit needs every reference value", () => fitted({ components: 2 }, without(4, 9)), "NON_FINITE", 'pls() needs a finite reference value of every response, and these rows lack one: C2, C4. Leave them out with data.whereReferences(), or with missingY: "omit" of pls().', "MATLAB:validators:mustBeFinite");
+  await refused("... finite spectra", () => fitted({ components: 2 }, new pw.Dataset({ ...cal3, X: cal3.X.map((v, k) => (k === 40 ? NaN : v)) })), "NON_FINITE");
+  await refused("... and as many rows as components", () => fitted({ components: 27 }, cal3), "COMPONENTS_UNAVAILABLE", "pls() with 27 components needs at least that many calibration rows and variables; these give min(26, 34) = 26.");
+  const twice = new pw.Dataset({ ...cal3, Y: cal3.Y.map((_, k) => cal3.Y[k - (k % 3)]) });
+  const [same3, alone] = [await fitted({ components: 4 }, twice), await fitted({ components: 4 }, cal3.response("Glucose"))];
+  const size = Math.max(...alone.coef.map(Math.abs));
+  check("a response given three times is the model of one, to 1e-12", same3.coef.every((b, k) => Math.abs(b - alone.coef[k % numbers.channels]) <= 1e-12 * size) && within(same3.explainedY, list(alone.explainedY), 1e-12));
+  const changing = new pw.Dataset({ ...cal3, Y: cal3.Y.slice() });
+  const promise = fitted({ components: 4 }, changing, pw.snv());
+  changing.Y.fill(0);
+  check("the references are read when fit() is called", same(list((await promise).coef), list(model.coef)));
+
+  // Rows apart
+  const bare = await fitted({ components: 4 }, cal3);
+  for (const [method, options] of [["predict", {}], ["predictPath", {}], ["predict", { missingX: "pmp" }]]) {
+    const apart = await bare[method](holes, { onError: "row", ...options });
+    const whole = (method === "predict" ? [(await bare.predict(test3)).values] : (await bare.predictPath(test3)).values).map(list);
+    const failed = options.missingX ? [] : gapRows;
+    const got = (method === "predict" ? [apart.values] : apart.values).map(list);
+    const right = got.every((v, a) => v.length === 27 && v.every((x, k) => (failed.includes(Math.floor(k / 3)) ? x === "NaN" : gapRows.includes(Math.floor(k / 3)) || x === whole[a][k])));
+    check(`${method}({ onError: "row"${options.missingX ? ', missingX: "pmp"' : ""} }): the other rows as without it, and ${failed.length} failed`, right && same(apart.failed.map((f) => f.row), failed) && same([apart.rows, apart.cols, apart.ids], [9, 3, test3.ids]) && (method === "predictPath" || same(apart.response("Cells").failed, apart.failed)), JSON.stringify(apart.failed));
+  }
+
+  // dispose() while the statistics of rows with gaps wait
+  const waiting = await fitted({ components: 3 }, cal3);
+  const expected = JSON.stringify(await waiting.diagnostics(holes, { missingX: "pmp" }));
+  const [first_, second] = [waiting.diagnostics(holes, { missingX: "pmp" }), waiting.diagnostics(holes, { missingX: "pmp" })];
+  waiting.dispose();
+  waiting.dispose();
+  check("diagnostics() that wait keep the model that dispose() releases", (await Promise.all([first_, second])).every((r) => JSON.stringify(r) === expected));
+  for (const method of ["predict", "predictPath", "transform", "diagnostics", "score", "predictionDiagnostics"]) await refused(`${method}() after dispose()`, () => waiting[method](test3), "STALE_HANDLE");
+
+  // What is still to come
+  const later = ["vip", "selectivityRatio", "latentVariables", "latentDiagnostics", "sampleDiagnostics", "studentizedResiduals", "regressionInfluence", "cooksDistance", "plsInnerRelations", "modelContributions"];
+  const known = Object.entries(Object.getOwnPropertyDescriptors(Object.getPrototypeOf(one))).filter(([name, property]) => typeof property.value === "function" && !["constructor", "predict", "predictPath", "transform", "diagnostics", "score", "predictionDiagnostics", "dispose"].includes(name)).map(([name]) => name);
+  check(`the other ${later.length} methods of a fitted pipeline are named`, same([...later].sort(), [...known].sort()), known.join(", "));
+  for (const method of known) await refused(`${method}() is not here yet`, () => model[method](test3), "UNSUPPORTED_MODEL", `${method}() of a model of several responses is not here yet. PATworks has it; here fit one on data.response("Glucose") for it.`);
+}
+{
+  // Gaps in the calibration rows (check_missing.mjs has the reference numbers), and what rows with gaps say
+  const gappy = new pw.Dataset({ ...cal3, X: cal3.X.map((v, k) => (k % 41 === 7 ? NaN : v)) });
+  const model = await fitted({ components: 3, missingX: "em" }, gappy);
+  const alone = await fitted({ components: 3, missingX: "em" }, gappy.response("Glucose"));
+  check('missingX: "em" imputes the gaps of the calibration rows, and says which', same(model.imputation.missingEntries, alone.imputation.missingEntries) && model.imputation.numMissing === gappy.X.filter(Number.isNaN).length && model.calibration.X.every(Number.isFinite) && model.covarianceFactor.length === alone.covarianceFactor.length);
+  const [tsr, unsaid] = [await model.predict(holes, { missingX: "tsr" }), await model.predict(holes)];
+  check('... and "tsr" is then what rows with gaps get', same(list(tsr.values), list(unsaid.values)) && tsr.values.every(Number.isFinite));
+  const short = await fitted({ components: 3, missingX: "em", maxIterations: 1 }, gappy);
+  check("an imputation that did not converge is said", short.imputation.converged === false && short.warnings.some((w) => w.includes("did not converge")), JSON.stringify(short.warnings));
+  const plain = await fitted({ components: 3 }, cal3);
+  await refused("rows with gaps need a model or an option for them", () => plain.predict(holes), "NON_FINITE");
+  await refused('... and "tsr" the covariance of the calibration rows', () => plain.predictPath(holes, { missingX: "tsr" }), "INVALID_OPTION");
+}
+{
+  // The functions that take any fitted model
+  const model = await pls.fit(three.cal);
+  const [report, wanted] = [await pw.normalizationReport(model, three.test, { fitOn: three.cal }), await pw.normalizationReport(three.model, three.test, { fitOn: three.cal })];
+  check("normalizationReport() of its steps is that of a model of one response with the same", inWords(report) === inWords(wanted));
+  const moved = (await pw.directStandardization().fit({ primary: three.cal, secondary: three.cal })).withModel(model);
+  const direct = await model.predict(await (await pw.directStandardization().fit({ primary: three.cal, secondary: three.cal })).transform(three.test));
+  check("a transfer predicts with it", same(list((await moved.predict(three.test)).values), list(direct.values)) && same((await moved.predict(three.test)).responseNames, NAMES));
+
+  // ... and the two that simulate noise: a response given twice beside another gets of each what the model of it gets
+  const [pair, single] = await Promise.all([new pw.Dataset({ ...cal3, Y: cal3.Y.map((_, k) => cal3.Y[k - (k % 3)]) }), cal3.response("Glucose")].map((d) => fitted({ components: 4 }, d)));
+  const materials = { Material: cal3.ids.map(() => "A"), Preparation: cal3.ids.map((_, i) => `p${i >> 1}`) };
+  const alike = (many, one_) => many.length === one_.length && many.every((row, i) => row.length === 3 && row.every((v) => Math.abs(v - one_[i]) <= 1e-9 * Math.abs(one_[i])));
+  const [noise, noiseOfOne] = await Promise.all([pair, single].map((m) => pw.propagateSpectralUncertainty(m, test3, { noiseSD: 0.01, numSimulations: 100 })));
+  check("propagateSpectralUncertainty() takes it: a row of values for each spectrum, a line for each response", ["nominalPrediction", "monteCarloMean", "totalAnalyticalSD", "intervalLower", "intervalUpper"].every((key) => alike(noise[key], noiseOfOne[key])) && same([noise.summaryTable.map((r) => r.response), noise.responseNames, noise.responseUnits], [pair.responseNames, pair.responseNames, pair.responseUnits]) && same(noiseOfOne.summaryTable.map((r) => r.response), [1]) && !("responseNames" in noiseOfOne), JSON.stringify([noise.totalAnalyticalSD.slice(0, 2), noiseOfOne.totalAnalyticalSD.slice(0, 2)]));
+  const [precision, precisionOfOne] = await Promise.all([pair, single].map((m) => pw.assessSpectralPrecision(cal3, materials, { model: m, numSimulations: 0 })));
+  check("assessSpectralPrecision() takes it, with its names and units", same([precision.responseNames, precision.responseUnits], [["Glucose", "Lactate", "Cells"], "g/L, mM, 1/mL"]) && same([precisionOfOne.responseNames, precisionOfOne.responseUnits], [["Prediction"], "result units"]), JSON.stringify([precision.responseNames, precision.responseUnits, precisionOfOne.responseNames, precisionOfOne.responseUnits]));
+  const said = await pw.assessSpectralPrecision(cal3, materials, { model: pair, numSimulations: 0, responseNames: ["a", "b", "c"], responseUnits: "g" });
+  check("... unless others are given", same([said.responseNames, said.responseUnits], [["a", "b", "c"], "g"]));
+
+  // ... those that take one of one response so far
+  const words = (what, name = "Moisture") => `${what} works with a model of one response so far, and this one has 3 ("Moisture", "Protein", "Fat"): give it one fitted on data.response("${name}"). PATworks takes several.`;
+  const given = { ...three, model };
+  for (const [what, run] of Object.entries({
+    "limitOfDetection()": () => pw.limitOfDetection(model, three.cal), "summarizeWorkflow()": () => pw.summarizeWorkflow(model, three.cal), "challengeModel()": () => REFUSES.challengeModel(given), "vipSelector()": () => pw.vipSelector(model), "srSelector()": () => pw.srSelector(model), "A slope and bias correction": () => pw.biasCorrected(model).fit(three.cal),
+  })) await refused(`${what} says which models it takes`, run, "SEVERAL_RESPONSES", words(what));
+  await refused("... also correctBias()", () => pw.correctBias(model, three.cal), "SEVERAL_RESPONSES", words("A slope and bias correction"));
+}
+
+// ------------------------------------------------------------ rows without a reference
+
+console.log("\nRows without a reference: missingY\n");
+/** A generator of normal numbers with a seed (mulberry32, Box-Muller). */
+const normals = (seed) => {
+  const uniform = () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return (((t ^ (t >>> 14)) >>> 0) + 0.5) / 4294967296;
+  };
+  return () => Math.sqrt(-2 * Math.log(uniform())) * Math.cos(2 * Math.PI * uniform());
+};
+/** The data of MissingDataTest.m, lowRankData(0.05): 30 rows of rank 3 on 12 variables with an offset and noise, made as there from other random numbers. */
+const lowRank = (() => {
+  const draw = normals(42);
+  const rows = (n, make) => Array.from({ length: n }, make);
+  const loadings = rows(12, () => [draw(), draw(), draw()]);
+  const offset = rows(12, () => 10 + draw());
+  const T = rows(30, () => [5 * draw(), 3 * draw(), 2 * draw()]);
+  const X = T.map((t) => loadings.map((l, j) => t[0] * l[0] + t[1] * l[1] + t[2] * l[2] + offset[j] + 0.05 * draw()));
+  return { X, y: T.map((t) => t[0] - 0.5 * t[1] + 0.25 * t[2] + 0.05 * draw()) };
+})();
+/** Those data with the references `Y` of rows of one or several, and NaN at `missing` ([row, response], from 1 as in MATLAB). */
+const lowRankData = (Y, missing, X = lowRank.X) => matrixData(X, Y.map((row, i) => row.map((v, j) => (missing.some(([r, c]) => r === i + 1 && c === j + 1) ? NaN : v))));
+const [oneY, twoY] = [lowRank.y.map((v) => [v]), lowRank.y.map((v, i) => [v, 2 * v + lowRank.X[i][0]])];
+{
+  const d = lowRankData(oneY, [[3, 1], [8, 1]]);
+  await refused("missingResponsesErrorByDefault", () => fitted({ components: 2 }, d), "NON_FINITE", undefined, "MATLAB:validators:mustBeFinite");
+  const [omitted, reference] = [await fitted({ components: 2, missingY: "omit" }, d), await fitted({ components: 2 }, d.whereReferences())];
+  const equal = async (a, b, rows) => within(a.coef, list(b.coef), 1e-12) && within([a.intercept].flat().flatMap((v) => (typeof v === "number" ? [v] : list(v))), [b.intercept].flat().flatMap((v) => (typeof v === "number" ? [v] : list(v))), 1e-12) && within((await a.predict(rows)).values, list((await b.predict(rows)).values), 1e-12);
+  check("omitEqualsFittingOnCompleteRows", (await equal(omitted, reference, d)) && same([omitted.numOmittedRows, reference.numOmittedRows, omitted.omittedIds, reference.omittedIds], [2, 0, ["s3", "s8"], []]));
+  const both = lowRankData(twoY, [[3, 1], [9, 2]]);
+  const [several, ofKept] = [await fitted({ components: 2, missingY: "omit" }, both), await fitted({ components: 2 }, both.whereReferences())];
+  check("omitDropsRowsWithAnyMissingResponse", (await equal(several, ofKept, both)) && same([several.numOmittedRows, several.omittedIds], [2, ["s3", "s9"]]));
+  const none = (count) => lowRankData(oneY, oneY.map((_, i) => [i + 1, 1]).slice(count));
+  await refused("... and no row without them all", () => fitted({ components: 2, missingY: "omit" }, none(0)), "TOO_FEW_SAMPLES", "pls() needs at least two calibration rows with a reference value of every response; 0 of these 30 have one.", "patworks:regression:TooFewSamples");
+  await refused("... nor with one row", () => fitted({ components: 1, missingY: "omit" }, none(1)), "TOO_FEW_SAMPLES", "pls() needs at least two calibration rows with a reference value of every response; 1 of these 30 has one.");
+  await refused("... and the components are counted against the rows that are left", () => fitted({ components: 4, missingY: "omit" }, none(3)), "COMPONENTS_UNAVAILABLE", "pls() with 4 components needs at least that many calibration rows and variables; these give min(3, 12) = 3.");
+  // MissingDataFitTest.m
+  const gaps = [[10, 1], [2, 3], [10, 6]]; // in the order of MATLAB's find()
+  const gapped = lowRank.X.map((row, i) => row.map((v, j) => (gaps.some(([r, c]) => r === i + 1 && c === j + 1) ? NaN : v)));
+  for (const [what, Y] of [["", oneY], [", of two responses", twoY]]) {
+    const model = await fitted({ components: 2, missingX: "em", missingY: "omit" }, lowRankData(Y, [[4, 1], [9, 1]], gapped));
+    check(`emPlsMapsIndicesThroughOmittedResponses${what}`, model.numOmittedRows === 2 && same(model.imputation.missingEntries, gaps.map(([r, c]) => ({ id: `s${r}`, row: r - 1, column: c - 1, axis: c }))) && model.imputation.imputedValues.length === 3, JSON.stringify(model.imputation?.missingEntries));
+  }
+}
+{
+  // The steps before the model learn from every row, the model from the complete ones: NumPy, relative to the largest value of a response.
+  const gappy = new pw.Dataset({ ...cal3, Y: cal3.Y.map((v, k) => (numbers.missingReferences.some(([row, j]) => k === 3 * row + j) ? NaN : v)) });
+  let largest = 0;
+  for (const algorithm of ["ikpls1", "ikpls2"]) {
+    const model = await fitted({ components: A, algorithm, missingY: "omit" }, gappy, pw.standardScale());
+    (await model.predictPath(test3)).values.forEach((v, a) => {
+      for (let j = 0; j < 3; j++) {
+        const size = Math.max(...numbers.omitted[a].filter((_, k) => k % 3 === j).map(Math.abs));
+        largest = Math.max(largest, ...Array.from(v).flatMap((x, k) => (k % 3 === j ? [Math.abs(x - numbers.omitted[a][k]) / size] : [])));
+      }
+    });
+  }
+  check(`a scaler before it sees every row, as in PATworks: NumPy, relative difference ${largest.toExponential(1)} (limit ${numbers.tolerance})`, largest <= numbers.tolerance);
+
+  // One response, with two rows left out
+  const d = new pw.Dataset({ ...gappy.response("Glucose"), y: cal3.response("Glucose").y.map((v, i) => (i === 3 || i === 17 ? NaN : v)), roles: cal3.ids.map(() => "calibration") });
+  const keptRows = d.whereReferences();
+  const step = pw.pls({ components: 3, missingY: "omit" });
+  const model = await P(pw.msc(), step).fit(d);
+  const steps = await pw.fitSteps([pw.msc()], d);
+  const by = await fitted({ components: 3 }, (await steps.transform(d)).whereReferences());
+  check("one response: the fitted pipeline as any other, with the bits of a pls() of the complete rows that the step gives", model.constructor === by.constructor && same([model.coef, model.explainedX, model.calibration.X].map(list), [by.coef, by.explainedX, by.calibration.X].map(list)) && same([model.trainIds, model.calibration.ids, model.calibration.rows, model.omittedIds], [d.ids, keptRows.ids, 24, ["C4", "C18"]]));
+  check("... and its statistics are of those rows", same(await model.diagnostics(), await by.diagnostics()) && same((await model.sampleDiagnostics(keptRows)).rows, (await by.sampleDiagnostics((await steps.transform(d)).whereReferences())).rows));
+  const complete = (options) => fitted({ components: 3, ...options }, cal3, pw.snv());
+  const [plain, asked] = [await complete({}), await complete({ missingY: "omit" })];
+  check("where no reference is missing, several responses are fitted as without the option, to the last bit", same([plain.coef, plain.intercept].map(list), [asked.coef, asked.intercept].map(list)) && same([asked.omittedIds, asked.numOmittedRows], [[], 0]));
+
+  const scans = await pw.normalizationReport(model, test3, { fitOn: d });
+  check("normalizationReport() takes the rows the steps learned from", inWords(scans) === inWords(await pw.normalizationReport([pw.msc()], test3, { fitOn: d })));
+  await refused("... and not those of the model alone", () => pw.normalizationReport(model, test3, { fitOn: keptRows }), "INVALID_OPTION");
+  const limits = await pw.limitOfDetection(model, keptRows);
+  check("limitOfDetection() knows the rows of the model", limits.calibrationMatchesFit === true && !limits.warnings.length, JSON.stringify(limits.warnings));
+  for (const method of ["regressionInfluence", "cooksDistance"]) await refused(`${method}() cannot refit steps that learned from more rows than it is given`, () => model[method](keptRows, { method: "refit" }), "UNSUPPORTED_MODEL", 'method "refit" fits the steps on the rows given, and those of this model learned from 2 more, which have no reference value (missingY: "omit"). Use method "conditional", or fit on data.whereReferences().');
+  await refused("... nor can sampleDiagnostics()", () => model.sampleDiagnostics(keptRows, { method: "refit" }), "UNSUPPORTED_MODEL");
+  const [rowwise, ofKept] = [await P(pw.snv(), step).fit(d), await P(pw.snv(), pw.pls({ components: 3 })).fit(keptRows)];
+  check("... with steps that learn nothing it is that of the complete rows", same(await rowwise.regressionInfluence(keptRows, { method: "refit" }), await ofKept.regressionInfluence(keptRows, { method: "refit" })) && same(await model.cooksDistance(keptRows), await by.cooksDistance((await steps.transform(d)).whereReferences())));
+
+  // The export, from the rows of the model
+  const numbersOf = async (m, options) => {
+    const { source, report } = await pw.exportModel(m, options);
+    return source.includes("def predict") ? `${source}${JSON.stringify(report)}` : NaN; // (NaN: like nothing)
+  };
+  check("exportModel() is that of the fit of the complete rows", (await numbersOf(rowwise)) === (await numbersOf(ofKept)) && (await numbersOf(rowwise, { calibration: keptRows })) === (await numbersOf(ofKept, { calibration: keptRows })));
+  const holed = (rows) => new pw.Dataset({ ...rows, X: rows.X.map((v, k) => (k % 97 === 5 ? NaN : v)) });
+  const em = await fitted({ components: 3, missingX: "em", missingY: "omit" }, holed(d));
+  const emKept = await fitted({ components: 3, missingX: "em" }, holed(d).whereReferences());
+  check('... also with missingX: "em", whose calibration rows keep their gaps', (await numbersOf(em, { calibration: holed(d).whereReferences() })) === (await numbersOf(emKept, { calibration: holed(d).whereReferences() })) && (await numbersOf(em)) === (await numbersOf(emKept)));
+
+  // What reads the rows a model learned from: which rows are too many, and how they are left out
+  {
+    const plain = P(step);
+    const model = await plain.fit(d);
+    const learned = d.whereReferences();
+    const go = 'The model learned without such rows (missingY: "omit"): ';
+    const leave = (what = "data") => `These rows have missing or infinite reference values: C4, C18. ${go}leave them out here too, with ${what}.whereReferences().`;
+    const calls = {
+      "score()": (data) => model.score(data), "predictionDiagnostics()": (data) => model.predictionDiagnostics(data), "studentizedResiduals()": (data) => model.studentizedResiduals(data), "regressionInfluence()": (data) => model.regressionInfluence(data),
+      "cooksDistance()": (data) => model.cooksDistance(data), "plsInnerRelations()": (data) => model.plsInnerRelations(data), "limitOfDetection()": (data) => pw.limitOfDetection(model, data), "correctBias()": (data) => pw.correctBias(model, data),
+    };
+    const wrong = [];
+    for (const [what, run] of Object.entries(calls)) {
+      const [error, fine] = [await errorOf(() => run(d)), await errorOf(() => run(learned))];
+      if (error?.code !== "NON_FINITE" || error.message !== leave() || error.details.id !== "MATLAB:validators:mustBeFinite") wrong.push(`${what}: ${error?.message ?? "it runs"}`);
+      if (fine) wrong.push(`${what} of the rows that are left: ${fine.message}`);
+    }
+    check(`${Object.keys(calls).length} calls on the rows given to fit() say that the model learned without some, and how to go on`, !wrong.length, wrong.join("\n         "));
+    await refused("... and summarizeWorkflow()", () => pw.summarizeWorkflow(model, d), "NON_FINITE", leave("calibration"));
+    await refused("... and sampleDiagnostics(), which takes them beside the training rows", () => model.sampleDiagnostics(d), "NON_FINITE", `Every training row needs a finite reference value: C4, C18. ${go}give those it learned from, { trainingRows: model.calibration.ids }.`);
+    const [beside, alone] = [await model.sampleDiagnostics(d, { trainingRows: model.calibration.ids }), await model.sampleDiagnostics(learned)];
+    check("... as it does with those named", beside.rows.length === d.rows && same(beside.rows.filter((r) => r.training).map((r) => [r.id, r.t2, r.studentizedResidual]), alone.rows.map((r) => [r.id, r.t2, r.studentizedResidual])));
+    const whole = await plain.fit(learned);
+    const said = await errorOf(() => whole.score(d));
+    check("... a model that left none out says what it said", said?.message === "These rows have missing or infinite reference values: C4, C18.", said?.message);
+  }
+
+  // The refusals
+  await refused("a step that learns the references needs them all", () => P(pw.osc(), step).fit(d), "NON_FINITE", 'osc() learns from the reference values, and these rows lack one: C4, C18. missingY: "omit" leaves them out of the pls() after it alone: leave them out of both with data.whereReferences().', "MATLAB:validators:mustBeFinite");
+  await refused("... which is named as a script writes it", () => P(pw.covSelSelector({ topK: 5 }), step).fit(d), "NON_FINITE", 'covSelSelector() learns from the reference values, and these rows lack one: C4, C18. missingY: "omit" leaves them out of the pls() after it alone: leave them out of both with data.whereReferences().');
+  await refused("an infinite reference is none that is missing", () => P(step).fit(new pw.Dataset({ ...d, y: d.y.map((v, i) => (i === 5 ? -Infinity : v)) })), "NON_FINITE", "These rows have infinite reference values: C6. A missing one is NaN.", "MATLAB:validators:mustBeFinite");
+  await refused("a value it does not have", () => pw.pls({ components: 2, missingY: "drop" }), "INVALID_OPTION", 'missingY of pls() must be "error" or "omit"; got "drop".', "MATLAB:validators:mustBeMember");
+  for (const [what, run] of Object.entries({ "splitConformal()": () => pw.splitConformal(P(step)).fit(d), "predictionEnsemble()": () => pw.predictionEnsemble([P(step), P(pw.pcr({ components: 2 }))]).fit(d), "permutationTest()": () => pw.permutationTest(P(step), d, { cv: { folds: 3 }, numPermutations: 2 }), "bootstrapPLS()": () => pw.bootstrapPLS(P(step), d, { numBootstraps: 4 }) })) await refused(`${what} still needs every reference`, run, "NON_FINITE");
+
+  // The step and a recipe of it
+  check("the step says it only where it is asked for", same([pw.pls({ components: 2, missingY: "error" }), step.missingY], [pw.pls({ components: 2 }), "omit"]));
+  const recipe = pw.recipe({ study: keptRows, window: [keptRows.axis[0], keptRows.axis[keptRows.cols - 1]], template: P(pw.snv(), step), validation: { folds: 3 } });
+  const opened = await pw.openRecipe(JSON.stringify(recipe));
+  check("a recipe keeps it", same(opened.template.describe(), P(pw.snv(), step).describe()) && opened.template.steps[1].missingY === "omit", JSON.stringify(opened.template.describe()));
+}
+
+// ------------------------------------------------------------ cross-validation
+
+/** The held-out predictions of `design` ([training rows, held-out rows] each) by a fit() and a predict() of each. */
+const byHand = async (template, d, design, path = false) => {
+  const out = [];
+  for (const [train, test] of design) {
+    const model = await template.fit(d.take(train));
+    out.push(path ? (await model.predictPath(d.take(test))).values.map(list) : list((await model.predict(d.take(test))).values));
+    model.dispose();
+  }
+  return out;
+};
+const rowsOf = (d) => d.ids.map((_, i) => i);
+const partition = (foldIds) => [...new Set(foldIds)].sort((a, b) => a - b).map((k) => [foldIds.flatMap((f, i) => (f === k ? [] : [i])), foldIds.flatMap((f, i) => (f === k ? [i] : []))]);
+/** `parts` of each fold in the order of the rows. */
+const inOrder = (parts, design, q) => {
+  const out = [];
+  design.forEach(([, test], k) => test.forEach((row, i) => { for (let j = 0; j < q; j++) out[row * q + j] = parts[k][i * q + j]; }));
+  return out;
+};
+const near = (a, b, tolerance = 1e-12) => a.length === b.length && Array.from(a).every((v, i) => (b[i] === null || Number.isNaN(b[i]) ? Number.isNaN(v) : Math.abs(v - b[i]) <= tolerance * Math.max(1, Math.abs(b[i]))));
+const meanOf = (values) => values.reduce((sum, v) => sum + v, 0) / values.length;
+const rmseOf = (a, b) => Math.sqrt(meanOf(a.map((v, i) => (v - b[i]) ** 2)));
+
+console.log("\nCross-validation of several responses\n");
+{
+  const cv = (d, options, model = {}, ...before) => pw.crossValidate(P(...before, pw.pls({ components: 2, ...model })), d, options);
+
+  // MissingDataTest.m, crossValidateWorksWithOmittedResponses; and the same with two responses
+  const foldIds = lowRank.y.map((_, i) => (i % 4) + 1);
+  for (const [what, Y] of [["", oneY], [", of two responses", twoY]]) {
+    const q = Y[0].length;
+    const missing = [[2, 1], [9, q], [15, 1]];
+    const d = lowRankData(Y, missing);
+    const known = rowsOf(d).filter((i) => !missing.some(([row]) => row === i + 1));
+    const expected = inOrder(await byHand(P(pw.pls({ components: 2 })), d, partition(foldIds).map(([train, test]) => [train.filter((i) => known.includes(i)), test])), partition(foldIds), q);
+    const result = await cv(d, { foldIds, scoring: "rmse" }, { missingY: "omit" });
+    const rmsecv = meanOf(Y[0].map((_, j) => rmseOf(known.map((i) => Y[i][j]), known.map((i) => expected[i * q + j]))));
+    check(`crossValidateWorksWithOmittedResponses${what}`, within(result.predictions.values, expected, 1e-12) && list(result.predictions.values).every(Number.isFinite) && within([result.score, result.rmse], [rmsecv, rmsecv], 1e-12), `${result.score} ${rmsecv}`);
+    check("... which names the rows that have no part in the score", same(result.unscoredIds, ["s2", "s9", "s15"]) && result.predictions.ids.length === 30);
+    await refused("... and refuses them without the option", () => cv(d, { foldIds }), "NON_FINITE", undefined, "MATLAB:validators:mustBeFinite");
+  }
+
+  // NumPy: the scaler of every training row, the model of the complete ones
+  const reference = numbers.crossValidation;
+  const gappy = new pw.Dataset({ ...cal3, Y: cal3.Y.map((v, k) => (numbers.missingReferences.some(([row, j]) => k === 3 * row + j) ? NaN : v)) });
+  const scaled = await cv(gappy, { foldIds: reference.foldIds }, { components: 5, missingY: "omit" }, pw.standardScale());
+  let largest = 0;
+  const relative = (got, wanted, q) => {
+    for (let j = 0; j < q; j++) {
+      const at = wanted.map((_, k) => k).filter((k) => k % q === j);
+      const size = Math.max(...at.map((k) => Math.abs(wanted[k])));
+      largest = Math.max(largest, ...at.map((k) => Math.abs(got[k] - wanted[k]) / size));
+    }
+  };
+  scaled.outOfFold.forEach((v, a) => relative(v, reference.path[a], 3));
+  scaled.rmsecvPerResponse.forEach((v, j) => relative(v, reference.rmsePerResponse[j], 1));
+  relative(scaled.rmsecv, reference.rmsePerResponse[0].map((_, a) => meanOf(reference.rmsePerResponse.map((curve) => curve[a]))), 1);
+  check(`held-out predictions with 1 to 5 components and their RMSECV, of each response and their mean: NumPy, relative difference ${largest.toExponential(1)} (limit ${numbers.tolerance})`, scaled.outOfFold.length === 5 && scaled.rmsecv.length === 5 && largest <= numbers.tolerance);
+
+  const { hard } = reference;
+  const hardY = cal3.Y.map((v, k) => (hard.missing.some(([row, j]) => k === 3 * row + j) ? NaN : k % 3 === hard.constant.response && reference.foldIds[(k - (k % 3)) / 3] === hard.constant.fold ? hard.constant.value : v));
+  const hardData = new pw.Dataset({ ...cal3, Y: hardY });
+  const together = (truth, predicted, w) => {
+    const errors = truth.map((row, i) => row.reduce((sum, v, j) => sum + Math.abs(v - predicted[i][j]), 0));
+    return w ? errors.reduce((sum, v, i) => sum + v * w[i], 0) / w.reduce((sum, v) => sum + v, 0) : meanOf(errors);
+  };
+  const wrong = [];
+  for (const [name, both] of Object.entries(hard.scores)) {
+    for (const [kind, wanted] of Object.entries(both)) {
+      for (const aggregation of ["pooled", "mean-fold"]) {
+        const got = await cv(hardData, { foldIds: reference.foldIds, scoring: name === "function" ? together : name, aggregation, ...(kind === "weighted" ? { weights: hard.weights } : {}) }, { components: hard.components, missingY: "omit" }, pw.standardScale());
+        const [fold, mean_, pooled] = [got.foldScores, got.meanScore, got.pooledScore];
+        const expectedPooled = name === "function" && aggregation === "mean-fold" ? null : wanted.pooledScore;
+        if (!near(fold, wanted.foldScores, 1e-11) || !near([mean_, got.score], [wanted.meanScore, aggregation === "pooled" ? wanted.pooledScore : wanted.meanScore], 1e-11) || (expectedPooled !== null && !near([pooled], [expectedPooled], 1e-11))) wrong.push(`${name}, ${kind}, ${aggregation}: ${JSON.stringify([list(fold), mean_, pooled, got.score])}`);
+      }
+    }
+  }
+  check("a fold without a complete row has no score, a constant response has R² 0, and each score is of a fold's responses first, then of the folds: rmse, mae, r2 and a function, plain and weighted, against NumPy (1e-11)", !wrong.length, wrong.join("\n         "));
+
+  // Every design by a loop of fits, to the last bit
+  const groups = cal3.ids.map((_, i) => `G${Math.floor(i / 6)}`);
+  const grouped = new pw.Dataset({ ...gappy, groups, groupName: "Batch" });
+  const omit = { components: 3, missingY: "omit" };
+  const template = P(pw.msc(), pw.pls(omit));
+  const designs = { "3 venetian folds": [{ folds: 3 }, grouped], "blocks of 2": [{ folds: 4, blockSize: 2 }, grouped], "shuffled folds": [{ method: "kfold", folds: 4, seed: 5 }, grouped], "one group left out": [{ method: "groups" }, grouped], "one row left out": [{ folds: grouped.rows }, grouped] };
+  const different = [];
+  for (const [name, [options, d]] of Object.entries(designs)) {
+    const result = await pw.crossValidate(template, d, options);
+    const design = partition(result.foldIds);
+    const parts = await byHand(template, d, design, true);
+    if (!result.outOfFold.every((v, a) => same(list(v), inOrder(parts.map((p) => p[a]), design, 3))) || !same(list(result.predictions.values), list(result.outOfFold[2]))) different.push(name);
+    const one = await pw.crossValidate(P(pw.msc(), pw.pls({ components: 3 })), new pw.Dataset({ ...cal3, groups, groupName: "Batch" }).response("Glucose"), options);
+    if (!same([one.foldIds, one.foldNames, one.numFolds, one.warnings], [result.foldIds, result.foldNames, result.numFolds, result.warnings.filter((text) => !text.startsWith("rmse is the mean"))])) different.push(`${name}: ${JSON.stringify([one.warnings, result.warnings])}`);
+  }
+  check(`${Object.keys(designs).length} designs: every held-out prediction is that of a fit() of its fold, with each number of components, to the last bit; folds and warnings are those of one response`, !different.length, different.join("\n         "));
+
+  const overlapping = [[[0, 1, 2, 3, 5, 6, 7, 8, 9, 10], [11, 17, 12]], [[8, 9, 10, 11, 12, 13, 14, 15, 16], [17, 3, 20, 21]]];
+  const given = overlapping.map(([trainIndices, testIndices]) => ({ trainIndices, testIndices }));
+  const splitted = await pw.crossValidate(template, gappy, { splits: given });
+  const own = await byHand(template, gappy, overlapping);
+  const pooledRows = overlapping.flatMap(([, test]) => test);
+  const complete = pooledRows.map((row, k) => [row, k]).filter(([row]) => ![3, 17].includes(row));
+  const ofEach = [0, 1, 2].map((j) => rmseOf(complete.map(([row]) => gappy.Y[3 * row + j]), complete.map(([, k]) => own.flat()[3 * k + j])));
+  check("splits that are no partition: the predictions of each, and the score of the complete rows of all", same(splitted.splitPredictions.map((p) => list(p.values)), own) && same(list(splitted.pooledPredictions.values), own.flat()) && same(splitted.pooledSampleIndices, pooledRows) && splitted.predictions === null && near(splitted.rmsePerResponse, ofEach) && near([splitted.rmse], [meanOf(ofEach)]) && same(splitted.unscoredIds, ["C4", "C18"]), JSON.stringify([splitted.rmse, ofEach]));
+  const quarters = partition(gappy.ids.map((_, i) => i % 4)).map(([trainIndices, testIndices]) => ({ trainIndices, testIndices }));
+  const [asSplits, asFolds] = [await pw.crossValidate(template, gappy, { splits: quarters, scoring: "mae" }), await pw.crossValidate(template, gappy, { folds: 4, scoring: "mae" })];
+  check("splits that are one are those folds", inWords([asSplits.predictions, asSplits.score, asSplits.scores, asSplits.rmsecvPerResponse, asSplits.foldScores]) === inWords([asFolds.predictions, asFolds.score, asFolds.scores, asFolds.rmsecvPerResponse, asFolds.foldScores]) && asSplits.splitPredictions.length === 4 && same(list(asSplits.splitPredictions[1].values), [...quarters[1].testIndices].flatMap((i) => list(asSplits.predictions.values.subarray(3 * i, 3 * i + 3)))) && asSplits.pooledPredictions.ids.length === 26);
+
+  // What the fields are
+  const plain = await cv(cal3, { folds: 5 }, { components: 4 }, pw.snv());
+  const scores = await pw.evaluate(cal3, plain.predictions);
+  const model = await P(pw.snv(), pw.pls({ components: 4 })).fit(cal3);
+  const calibration = await pw.evaluate(cal3, await model.predict(cal3));
+  check("rmse, and that of each response, are what evaluate() says of the predictions", near([plain.rmse, ...plain.rmsePerResponse], [scores.rmse, ...scores.perResponse.map((r) => r.rmse)]) && same(plain.predictions.responseNames, cal3.responseNames) && !("unscoredIds" in plain));
+  const heavy = cal3.ids.map((_, i) => i % 4);
+  const [weighted, byWeight] = [await cv(cal3, { folds: 5, weights: heavy }, { components: 4 }, pw.snv()), await pw.evaluate(cal3, plain.predictions, { weights: heavy })];
+  check("... with weights as without", near([weighted.rmse, weighted.score, ...weighted.rmsePerResponse], [byWeight.rmse, byWeight.rmse, ...byWeight.perResponse.map((r) => r.rmse)]) && near(weighted.rmsecv, weighted.rmsecv.map((_, a) => meanOf(weighted.rmsecvPerResponse.map((curve) => curve[a])))) && Math.abs(weighted.rmse / plain.rmse - 1) > 1e-3);
+  check("rmsec is that of the fit of all rows", near([plain.rmsec[3], ...plain.rmsecPerResponse.map((curve) => curve[3])], [calibration.rmse, ...calibration.perResponse.map((r) => r.rmse)]));
+  const lowest = (curve) => curve.indexOf(Math.min(...curve)) + 1;
+  check("each curve is the mean of those of the responses, and each has its own number of components", near(plain.rmsecv, plain.rmsecv.map((_, a) => meanOf(plain.rmsecvPerResponse.map((curve) => curve[a])))) && plain.bestComponents === lowest(plain.rmsecv) && same(plain.bestComponentsPerResponse, plain.rmsecvPerResponse.map(lowest)));
+  const units = "rmse is the mean over responses in different units, so the one with the largest numbers decides it and bestComponents.";
+  const alike = new pw.Dataset({ ...cal3, responseUnits: ["%", "", "%"] });
+  check("responses in different units are warned of, where the RMSE is taken without being asked for", plain.warnings.some((text) => text.startsWith(units)) && splitted.warnings.some((text) => text.startsWith("rmse is the mean")) && ![...(await cv(cal3, { folds: 5, scoring: "r2" })).warnings, ...(await cv(cal3, { folds: 5, scoring: "rmse" })).warnings, ...(await cv(alike, { folds: 5 })).warnings].some((text) => text.startsWith("rmse is")));
+
+  // One response three times, and in another order
+  const glucose = cal3.response("Glucose");
+  const thrice = new pw.Dataset({ ...cal3, Y: cal3.Y.map((_, k) => cal3.Y[k - (k % 3)]), responseNames: ["a", "b", "c"], responseUnits: ["", "", ""] });
+  const asked = { folds: 5, scoring: "r2", weights: cal3.ids.map((_, i) => 1 + (i % 2)) };
+  const [one, three_] = [await cv(glucose, asked, { components: 4 }), await cv(thrice, asked, { components: 4 })];
+  const fields = ["rmse", "rmsecv", "rmsec", "score", "pooledScore", "meanScore", "foldScores", "scores", "bestComponents"];
+  const apart = fields.filter((key) => !near([one[key]].flat().flatMap((v) => (typeof v === "number" ? [v] : list(v))), [three_[key]].flat().flatMap((v) => (typeof v === "number" ? [v] : list(v)))));
+  check("one response three times has the scores of one, which the engine cross-validates", !apart.length && [0, 1, 2].every((j) => near(one.predictions.values, list(three_.predictions.values).filter((_, k) => k % 3 === j))), apart.join(", "));
+  const turned = new pw.Dataset({ ...cal3, Y: cal3.Y.map((_, k) => cal3.Y[k - (k % 3) + (((k % 3) + 1) % 3)]), responseNames: [1, 2, 0].map((j) => cal3.responseNames[j]), responseUnits: [1, 2, 0].map((j) => cal3.responseUnits[j]) });
+  const other = await cv(turned, { folds: 5 }, { components: 4 }, pw.snv());
+  check("the order of the responses changes only their order", near(other.rmsePerResponse, [1, 2, 0].map((j) => plain.rmsePerResponse[j]), 1e-9) && near(other.rmsecv, plain.rmsecv, 1e-9));
+
+  // Models of one response that omit rows
+  const lacking = new pw.Dataset({ ...glucose, y: glucose.y.map((v, i) => ([3, 17].includes(i) ? NaN : v)) });
+  const fifths = partition(cal3.ids.map((_, i) => i % 5));
+  const algorithms = [];
+  for (const algorithm of ["ikpls1", "ikpls2", "simpls", "dspls"]) {
+    const model_ = P(pw.snv(), pw.pls({ ...omit, algorithm }));
+    const result = await pw.crossValidate(model_, lacking, { folds: 5 });
+    const parts = await byHand(model_, lacking, fifths, true);
+    const known = rowsOf(lacking).filter((i) => ![3, 17].includes(i));
+    if (!result.outOfFold.every((v, a) => same(list(v), inOrder(parts.map((p) => p[a]), fifths, 1)) && near([result.rmsecv[a]], [rmseOf(known.map((i) => lacking.y[i]), known.map((i) => v[i]))])) || result.predictions.constructor !== one.predictions.constructor || "rmsePerResponse" in result || result.rmsecv.length !== 3) algorithms.push(algorithm);
+  }
+  check("one response with rows left out: the fits of each fold with every algorithm, and the curve", !algorithms.length, algorithms.join(", "));
+
+  // Spectra with gaps
+  const holed = new pw.Dataset({ ...gappy, X: gappy.X.map((v, k) => (k % 97 === 5 ? NaN : v)) });
+  const em = await cv(holed, { folds: 5 }, { ...omit, missingX: "em" });
+  check('missingX: "em": each fold fills its own gaps, and there is no curve', same(list(em.predictions.values), inOrder(await byHand(P(pw.pls({ ...omit, missingX: "em" })), holed, fifths), fifths, 3)) && same([em.rmsecv, em.rmsec, em.bestComponents, "outOfFold" in em, em.emConverged.length, em.emConvergence.length], [null, null, null, false, 5, 5]) && em.curveNote.length > 0 && em.rmsePerResponse.length === 3, JSON.stringify([em.rmsecv, em.emConverged]));
+  const { imputer, ...imputed } = await pw.imputedCrossValidate(P(pw.snv(), pw.pls(omit)), holed, { folds: 5 });
+  check("imputedCrossValidate() is that of the imputer as the first step", inWords(imputed) === inWords(await pw.crossValidate(P(pw.fittedImputerStep(), pw.snv(), pw.pls(omit)), holed, { folds: 5 })) && imputer !== undefined);
+
+  // The refusals
+  const zero = cal3.ids.map((_, i) => (i % 5 === 2 ? 0 : 1));
+  const weightless = await cv(cal3, { folds: 5, weights: zero });
+  check("a fold whose weights are all 0 has no score of its own in the pooled one", near([weightless.foldScores[2]], [NaN]) && Number.isFinite(weightless.score));
+  await refused("... and is refused where the scores of the folds count", () => cv(cal3, { folds: 5, weights: zero, aggregation: "mean-fold" }), "INVALID_OPTION", undefined, "patworks:modelSelection:InvalidWeights");
+  await refused("a function gives one finite number", () => cv(cal3, { folds: 5, scoring: () => Infinity }), "INVALID_SCORE", undefined, "patworks:modelSelection:InvalidScore");
+  await refused("an infinite reference", () => cv(new pw.Dataset({ ...cal3, Y: cal3.Y.map((v, k) => (k === 7 ? Infinity : v)) }), { folds: 5 }, omit), "NON_FINITE");
+  const few = await errorOf(() => cv(new pw.Dataset({ ...cal3, Y: cal3.Y.map((v, k) => (k > 8 ? NaN : v)) }), { folds: 5 }, omit));
+  check("too few complete rows in a fold are said with the fold", /fold/i.test(few?.message ?? "") && few.code === "COMPONENTS_UNAVAILABLE", `${few?.code}: ${few?.message}`);
+  await refused("a step that takes one response", () => pw.crossValidate(P(pw.osc(), pw.pls({ components: 2 })), cal3, { folds: 5 }), "SEVERAL_RESPONSES");
+  await refused("a step that learns the references of all rows", () => pw.crossValidate(P(pw.osc(), pw.pls(omit)), lacking, { folds: 5 }), "NON_FINITE");
+}
+
+// ------------------------------------------------------------ searches
+
+console.log("\nSearches with several responses, and with rows without a reference\n");
+{
+  const missing = numbers.missingReferences;
+  const gappy = new pw.Dataset({ ...cal3, Y: cal3.Y.map((v, k) => (missing.some(([row, j]) => k === 3 * row + j) ? NaN : v)) });
+  const ofPls = (more, ...before) => ({ k }) => P(...before, pw.pls({ components: k, ...more }));
+  const scoresOf = (result) => result.results.map((row) => row.score);
+  /** What crossValidate() says of the pipeline a search chose, in the fields both have. */
+  const asCrossValidated = async (result, template, d, options) => {
+    const alone = await pw.crossValidate(template, d, options);
+    return inWords([result.bestCV.predictions, result.bestScore, result.bestCV.pooledScore, result.bestCV.foldScores, result.bestCV.meanScore, result.bestCV.unscoredIds]) === inWords([alone.predictions, alone.score, alone.pooledScore, alone.foldScores, alone.meanScore, alone.unscoredIds]);
+  };
+
+  // NumPy: the same curve as crossValidate's, whose fixture it is
+  const { crossValidation: reference } = numbers;
+  const counts = [1, 2, 3, 4, 5];
+  const curve = counts.map((_, a) => meanOf(reference.rmsePerResponse.map((each) => each[a])));
+  const grid = await pw.gridSearch(ofPls({ missingY: "omit" }, pw.standardScale()), { k: counts }, gappy, { foldIds: reference.foldIds });
+  check(`gridSearch() over 1 to 5 components ranks them by the mean RMSECV of the responses: NumPy (${numbers.tolerance})`, scoresOf(grid).every((v, a) => Math.abs(v / curve[a] - 1) <= numbers.tolerance) && grid.bestIndex === curve.indexOf(Math.min(...curve)) && same(grid.results.map((row) => row.status), counts.map(() => "passed")), JSON.stringify([scoresOf(grid), curve]));
+  const best = reference.path[grid.bestIndex];
+  const sizes = [0, 1, 2].map((j) => Math.max(...best.filter((_, k) => k % 3 === j).map(Math.abs)));
+  check("... and gives the held-out predictions of the best, those of the rows it does not score too", grid.bestCV.predictions.values.every((v, k) => Math.abs(v - best[k]) <= numbers.tolerance * sizes[k % 3]) && same(grid.bestCV.unscoredIds, gappy.ids.filter((_, i) => missing.some(([row]) => row === i))) && same(grid.bestCV.predictions.responseNames, cal3.responseNames));
+  check("one cross-validation serves every number of components", grid.numCrossValidations === 1 && grid.numCandidates === 5);
+  const line = await pw.crossValidate(P(pw.standardScale(), pw.pls({ components: 5, missingY: "omit" })), gappy, { foldIds: reference.foldIds });
+  check("... and is that of crossValidate(), to the last bit", same(scoresOf(grid), list(line.rmsecv)) && inWords(list(grid.bestCV.predictions.values)) === inWords(list(line.outOfFold[grid.bestIndex])));
+  const whole = await P(pw.standardScale(), pw.pls({ components: grid.bestIndex + 1, missingY: "omit" })).fit(gappy);
+  check("bestEstimator is the fit of all rows, and leaves the same out", inWords(await grid.bestEstimator.predict(cal3)) === inWords(await whole.predict(cal3)) && same(grid.bestEstimator.omittedIds, whole.omittedIds) && whole.omittedIds.length > 0);
+
+  // Scoring, weights and folds as crossValidate has them; candidates that share no fit
+  const wrong = [];
+  const heavy = cal3.ids.map((_, i) => (i * i) % 5);
+  const largest = (truth, predicted) => Math.max(...truth.map((row, i) => Math.max(...row.map((v, j) => Math.abs(v - predicted[i][j])))));
+  for (const [name, options] of Object.entries({ mae: { scoring: "mae" }, "r2, mean-fold": { scoring: "r2", aggregation: "mean-fold" }, "rmse, weights": { scoring: "rmse", weights: heavy }, "a function": { scoring: largest, direction: "minimize" }, "a function, mean-fold": { scoring: largest, direction: "minimize", aggregation: "mean-fold" } })) {
+    for (const d of [cal3, gappy]) {
+      const candidates = { k: [1, 2, 3], window: [5, 9] };
+      const make = ({ k, window }) => P(pw.savgol({ window, polyOrder: 2 }), pw.standardScale(), pw.pls({ components: k, missingY: "omit" }));
+      const result = await pw.gridSearch(make, candidates, d, { method: "kfold", folds: 3, ...options });
+      const { direction, ...others } = options;
+      const same_ = await Promise.all(result.results.map(async ({ parameters, score }) => near([score], [(await pw.crossValidate(make(parameters), d, { method: "kfold", folds: 3, ...others })).score], 1e-13)));
+      if (!same_.every(Boolean) || result.numCrossValidations !== 2) wrong.push(`${name}: scores`);
+      // (crossValidate gives a function no pooled score beside the mean of the folds: null there, NaN here.)
+      if (name !== "a function, mean-fold" && !(await asCrossValidated(result, make(result.bestParameters), d, { method: "kfold", folds: 3, ...others }))) wrong.push(`${name}: the best`);
+    }
+  }
+  check("each scoring, with weights and over the folds, gives what crossValidate() of each candidate gives", !wrong.length, wrong.join("; "));
+
+  // PLSPathSearchTest.m: its data, and its tests with two responses
+  const t = Array.from({ length: 18 }, (_, i) => -1.3 + (2.9 * i) / 17);
+  const [X, Y] = [t.map((v) => [v, v ** 2, Math.sin(2 * v), Math.cos(3 * v), Math.exp(0.4 * v)]), t.map((v) => [1.3 * v + 0.4 * v ** 2 + 0.2 * Math.sin(2 * v) - 0.3 * Math.cos(3 * v) + 0.11 * Math.exp(0.4 * v), -0.2 * v + 0.6 * v ** 2 - 0.7 * Math.sin(2 * v) + 0.3 * Math.cos(3 * v) - 0.2 * Math.exp(0.4 * v)])];
+  const path = matrixData(X, Y);
+  const thirds = { foldIds: t.map((_, i) => i % 3) };
+  const fast = await pw.plsPathSearch([[], [pw.snv()]], [1, 2, 3], path, thirds);
+  const slow = [];
+  for (const steps of [[], [pw.snv()]]) for (const components of [1, 2, 3]) slow.push((await pw.crossValidate(P(...steps, pw.pls({ components })), path, thirds)).rmse);
+  check("plsPathSearch(): every recipe and count scores as a cross-validation of its own (pathMatchesIndependentFits)", near(scoresOf(fast), slow, 2e-12) && same(fast.results.map((r) => [r.candidate, r.components]), [[0, 1], [0, 2], [0, 3], [1, 1], [1, 2], [1, 3]]) && fast.numCrossValidations === 2 && fast.bestEstimator.responseNames.length === 2, JSON.stringify([scoresOf(fast), slow]));
+  const tolerant = await pw.plsPathSearch([[]], [1, 2, 3], path, { ...thirds, scoreTolerance: 10 });
+  check("... and the fewest within scoreTolerance come with their own predictions", tolerant.bestNumComponents === 1 && tolerant.optimalNumComponents === 3 && inWords(tolerant.bestCV.predictions) === inWords((await pw.crossValidate(P(pw.pls({ components: 1 })), path, thirds)).predictions) && tolerant.bestEstimator.components === 1);
+  const byRow = await pw.plsPathSearch([[]], [1, 2], path, { method: "loo", aggregation: "mean-fold", refit: false });
+  const last = list(byRow.bestCV.predictions.values).slice(-2);
+  check("the score of one row is the mean of the absolute errors of its responses (oneRowMultiresponseScoresUseResponseAveraging, namedMetricPreservesOneRowMultiresponseBatches)", near([byRow.bestCV.foldScores[17]], [meanOf(last.map((v, j) => Math.abs(v - Y[17][j])))], 2e-12) && near([byRow.bestScore], [meanOf(byRow.bestCV.foldScores)]), JSON.stringify(byRow.bestCV.foldScores[17]));
+  const infeasible = await pw.plsPathSearch([[]], [1, 40, 2], path, thirds);
+  check("a count that no fold can have fails alone (infeasibleCountsFailWithoutDiscardingLowerCounts)", same(infeasible.results.map((r) => [r.status, r.errorCode, r.rank === null]), [["passed", null, false], ["failed", "COMPONENTS_UNAVAILABLE", true], ["passed", null, false]]) && near([infeasible.results[0].score, infeasible.results[2].score], [slow[0], slow[1]], 2e-12), JSON.stringify(infeasible.results));
+  await refused('... and stops the search with errorAction: "error" (strictInfeasibleCountStopsWithSourceError)', () => pw.plsPathSearch([[]], [1, 40], path, { ...thirds, errorAction: "error" }), "COMPONENTS_UNAVAILABLE");
+
+  // The same response three times is one
+  const glucose = cal3.response("Glucose");
+  const thrice = new pw.Dataset({ ...cal3, Y: cal3.Y.map((_, k) => cal3.Y[k - (k % 3)]), responseNames: ["a", "b", "c"], responseUnits: ["%", "%", "%"] });
+  const settings = { k: [1, 2, 3, 4], derivative: [0, 1] };
+  const smoothed = ({ k, derivative }) => P(pw.savgol({ window: 7, polyOrder: 2, derivative }), pw.pls({ components: k }));
+  for (const [name, options] of Object.entries({ rmse: { folds: 5 }, "r2, over the folds": { folds: 5, scoring: "r2", aggregation: "mean-fold" } })) {
+    const [of1, of3] = [await pw.gridSearch(smoothed, settings, glucose, options), await pw.gridSearch(smoothed, settings, thrice, options)];
+    check(`one response three times has the search of one, which the engine runs (${name})`, near(scoresOf(of3), scoresOf(of1), 1e-10) && same(of3.results.map((r) => r.rank), of1.results.map((r) => r.rank)) && of3.numCrossValidations === of1.numCrossValidations && same(of3.warnings, of1.warnings), JSON.stringify([scoresOf(of1), scoresOf(of3)]));
+  }
+  const [drawn, all] = [await pw.randomSearch(smoothed, settings, cal3, { folds: 5, numCandidates: 3, seed: 4 }), await pw.gridSearch(smoothed, settings, cal3, { folds: 5 })];
+  check("randomSearch() gives its candidates the scores that gridSearch() gives them", near(scoresOf(drawn), drawn.candidateIndices.map((k) => scoresOf(all)[k])) && drawn.bestOriginalIndex === drawn.candidateIndices[drawn.bestIndex]);
+
+  // Candidates that do not take the references fail alone
+  const mixed = await pw.gridSearch(({ model }) => P(model === "pls" ? pw.pls({ components: 2 }) : model === "pcr" ? pw.pcr({ components: 2 }) : pw.huberPls({ components: 1 })), { model: ["pcr", "pls", "huber"] }, cal3, { folds: 4 });
+  check("a model that takes one response fails, and says so", same(mixed.results.map((r) => [r.status, r.errorCode]), [["failed", "SEVERAL_RESPONSES"], ["passed", null], ["failed", "SEVERAL_RESPONSES"]]) && mixed.bestIndex === 1 && mixed.results[0].errorMessage.startsWith("pcr() works with one response so far") && mixed.results[2].errorMessage.startsWith("huberPls() takes one response"), JSON.stringify(mixed.results.map((r) => r.errorMessage)));
+  await refused("... and where it is the only one, the search", () => pw.gridSearch(({ k }) => P(pw.pcr({ components: k })), { k: [1, 2] }, cal3, { folds: 4 }), "NO_SUCCESSFUL_CANDIDATES", 'All 2 candidates failed. First failure [SEVERAL_RESPONSES]: pcr() works with one response so far, and this dataset has 3 ("Glucose", "Lactate", "Cells"): give it data.response("Glucose"). PATworks takes several. (patworks:modelSelection:NoSuccessfulCandidates)');
+  await refused("a model of pure spectra, which learns none: its score needs one", () => pw.gridSearch(({ algorithm }) => P(pw.cls({ pureSpectra: pure, component: 0, algorithm })), { algorithm: ["ls"] }, three.cal, { folds: 4 }), "NO_SUCCESSFUL_CANDIDATES", 'All 1 candidates failed. First failure [SEVERAL_RESPONSES]: This dataset has 3 responses ("Moisture", "Protein", "Fat"), and y is that of one: choose it with data.response("Moisture"). (patworks:modelSelection:NoSuccessfulCandidates)');
+  const needs = await pw.gridSearch(({ missingY }) => P(pw.pls({ components: 2, missingY })), { missingY: ["error", "omit"] }, gappy, { folds: 4 });
+  check("a pls() that needs every reference fails where rows lack one, beside one that leaves them out", same(needs.results.map((r) => [r.status, r.errorCode]), [["failed", "NON_FINITE"], ["passed", null]]), JSON.stringify(needs.results.map((r) => r.errorMessage)));
+  // (one response has the words it had; of several they say what to do)
+  const rows = gappy.ids.filter((_, i) => !gappy.hasReference()[i]).join(", ");
+  const leave = (or = "") => `These rows have a missing or infinite reference value: ${rows}. Leave them out with data.whereReferences()${or}.`;
+  const omits = ', or with missingY: "omit" of pls()';
+  check("... and that one says both ways out", needs.results[0].errorMessage === leave(omits), needs.results[0].errorMessage);
+  for (const [what, d, words] of [["several responses", gappy, leave], ["one", gappy.response(gappy.responseNames[missing[0][1]]), () => undefined]]) {
+    await refused(`rows without a reference are refused where no candidate leaves them out (${what})`, () => pw.gridSearch(ofPls(), { k: [1, 2] }, d, { folds: 4 }), "NON_FINITE", words(omits), "MATLAB:validators:mustBeFinite");
+    await refused("... and by randomSearch()", () => pw.randomSearch(ofPls(), { k: [1, 2] }, d, { folds: 4, numCandidates: 1 }), "NON_FINITE", words(omits), "MATLAB:validators:mustBeFinite");
+    await refused("... and by plsPathSearch(), whose models leave none out", () => pw.plsPathSearch([[]], [1, 2], d, { folds: 4 }), "NON_FINITE", words(), "MATLAB:validators:mustBeFinite");
+    await refused("... and folds that cannot be, where one does", () => pw.gridSearch(ofPls({ missingY: "omit" }), { k: [1, 2] }, d, { folds: 4, foldIds: d.ids.map((_, i) => i % 4) }), "INVALID_SPLIT");
+  }
+  await refused("an infinite reference is refused at once", () => pw.gridSearch(() => { throw new Error("not reached"); }, { k: [1] }, new pw.Dataset({ ...cal3, Y: cal3.Y.map((v, k) => (k === 7 ? Infinity : v)) }), { folds: 4 }), "NON_FINITE");
+
+  // One response with rows left out, by every algorithm
+  const lacking = new pw.Dataset({ ...glucose, y: glucose.y.map((v, i) => ([3, 17].includes(i) ? NaN : v)) });
+  const kept = ["ikpls1", "ikpls2", "simpls", "dspls"];
+  const single = await pw.gridSearch(({ k, algorithm }) => P(pw.snv(), pw.pls({ components: k, algorithm, missingY: "omit" })), { k: [1, 2, 3], algorithm: kept }, lacking, { folds: 5 });
+  const curves = (await Promise.all(kept.map((algorithm) => pw.crossValidate(P(pw.snv(), pw.pls({ components: 3, algorithm, missingY: "omit" })), lacking, { folds: 5 })))).map((r) => list(r.rmsecv));
+  check("one response with rows left out: the curve of crossValidate() with every algorithm", same(scoresOf(single), curves.flat()) && single.numCrossValidations === 4 && same(single.bestCV.unscoredIds, [3, 17].map((i) => lacking.ids[i])) && !("responseNames" in single.bestCV.predictions) && single.bestEstimator.constructor === (await P(pw.pls({ components: 1 })).fit(glucose)).constructor);
+
+  // Gaps in the spectra: each count of components has its own imputation
+  const holed = new pw.Dataset({ ...gappy, X: gappy.X.map((v, k) => (k % 97 === 5 ? NaN : v)) });
+  const em = await pw.gridSearch(ofPls({ missingX: "em", missingY: "omit" }), { k: [1, 2] }, holed, { folds: 4 });
+  const each = await Promise.all([1, 2].map((components) => pw.crossValidate(P(pw.pls({ components, missingX: "em", missingY: "omit" })), holed, { folds: 4 })));
+  check('missingX: "em": no fit is shared, and each candidate is its cross-validation', same(scoresOf(em), each.map((r) => r.rmse)) && em.numCrossValidations === 2 && same(em.bestCV.emConvergence, each[em.bestIndex].emConvergence) && em.bestCV.emConvergence.length === 4);
+
+  // What it says of units
+  const units = 'The score is the mean RMSE over responses in different units, so the one with the largest numbers decides which candidate is best. With { scoring: "r2" } each counts alike; data.response("Glucose") searches for one alone.';
+  const odd = new pw.Dataset({ ...cal3, responseUnits: ["%", "", "g/L"] });
+  const warned = await Promise.all([[odd, {}], [odd, { scoring: "rmse" }], [new pw.Dataset({ ...cal3, responseUnits: ["%", "", "%"] }), {}]].map(async ([d, options]) => (await pw.gridSearch(ofPls(), { k: [1] }, d, { folds: 4, refit: false, ...options })).warnings.includes(units)));
+  check("responses in different units are warned of, where the RMSE is taken without being asked for", same(warned, [true, false, false]), JSON.stringify(warned));
+}
+
+// ------------------------------------------------------------ nested validation
+
+console.log("\nA nested validation of several responses\n");
+{
+  const tuned = (options = {}) => (train, inner) => pw.gridSearch(({ k }) => P(pw.standardScale(), pw.pls({ components: k })), { k: [1, 2, 3, 4, 5] }, train, { ...inner, ...options });
+  // NumPy: the counts chosen inside each outer fold, and the outer predictions by them
+  for (const [scoring, expected] of Object.entries(numbers.nested)) {
+    const nested = await pw.nestedValidate((train) => tuned({ foldIds: train.ids.map((_, i) => i % 3), scoring })(train, {}), cal3, { folds: 4 });
+    const sizes = [0, 1, 2].map((j) => Math.max(...expected.predictions.filter((_, k) => k % 3 === j).map(Math.abs)));
+    check(`by ${scoring}: the choices of the inner folds, the outer predictions and their scores: NumPy (${numbers.tolerance})`, same(nested.outerFolds.map((fold) => fold.bestParameters.k), expected.chosen) && new Set(expected.chosen).size > 1 && expected.predictions.every((v, k) => Math.abs(nested.predictions.values[k] - v) <= numbers.tolerance * sizes[k % 3]) && near([nested.score, nested.meanScore, ...nested.foldScores], [expected.pooledScore, expected.meanScore, ...expected.foldScores], 1e-11) && nested.scoring === scoring, JSON.stringify([nested.outerFolds.map((fold) => fold.bestParameters.k), nested.score, nested.foldScores]));
+  }
+  const nested = await pw.nestedValidate(tuned({ scoring: "r2" }), cal3, { folds: 4 });
+  const each = await pw.evaluate(cal3, nested.predictions);
+  check('the score is the mean of what evaluate() says of each response, and "auto" the metric of the search', near([nested.score], [meanOf(each.perResponse.map((r) => r.r2))], 1e-11) && nested.scoring === "r2" && same(nested.predictions.responseNames, cal3.responseNames) && same(nested.predictions.ids, cal3.ids));
+  const alone = await pw.nestedValidate((train, inner) => pw.gridSearch(() => P(pw.snv(), pw.pls({ components: 3 })), [{}], train, inner), cal3, { folds: 4, weights: cal3.ids.map((_, i) => 1 + (i % 3)) });
+  const plain = await pw.crossValidate(P(pw.snv(), pw.pls({ components: 3 })), cal3, { folds: 4, weights: cal3.ids.map((_, i) => 1 + (i % 3)) });
+  check("a search with nothing to choose is that cross-validation", near(alone.predictions.values, list(plain.predictions.values)) && near([alone.score, alone.meanScore, ...alone.foldScores], [plain.score, plain.meanScore, ...plain.foldScores]));
+  const seen = [];
+  const worst = (truth, predicted) => seen.push([truth.length, truth[0].length, predicted.length, predicted[0].length]) && Math.max(...truth.map((row, i) => Math.max(...row.map((v, j) => Math.abs(v - predicted[i][j])))));
+  const byFunction = await pw.nestedValidate(tuned(), cal3, { folds: 4, scoring: worst, aggregation: "mean-fold" });
+  const errors = cal3.Y.map((v, k) => Math.abs(v - byFunction.predictions.values[k]));
+  check("a scoring function gets lists of rows, of each outer fold and then of all", same(seen, [7, 7, 6, 6, 26].map((n_) => [n_, 3, n_, 3])) && same(byFunction.foldScores, [0, 1, 2, 3].map((f) => Math.max(...errors.filter((_, k) => Math.floor(k / 3) % 4 === f)))) && near([byFunction.score, byFunction.pooledScore], [meanOf(byFunction.foldScores), Math.max(...errors)]), JSON.stringify([seen, byFunction.foldScores]));
+
+  // One response three times
+  const thrice = new pw.Dataset({ ...cal3, Y: cal3.Y.map((_, k) => cal3.Y[k - (k % 3)]), responseNames: ["a", "b", "c"], responseUnits: ["%", "%", "%"] });
+  const [of1, of3] = [await pw.nestedValidate(tuned(), cal3.response("Glucose"), { folds: 4 }), await pw.nestedValidate(tuned(), thrice, { folds: 4 })];
+  check("one response three times has the nested validation of one", near([of3.score, of3.meanScore, ...of3.foldScores], [of1.score, of1.meanScore, ...of1.foldScores], 1e-10) && same(of3.outerFolds.map((fold) => fold.bestIndex), of1.outerFolds.map((fold) => fold.bestIndex)) && same(of3.warnings, of1.warnings));
+
+  // What the model of a search predicts
+  const turned = await pw.nestedValidate((train, inner) => tuned({ scoring: "r2" })(train.response(["Cells", "Glucose", "Lactate"]), inner), cal3, { folds: 4 });
+  check("a search whose model has the responses in another order is read by their names", near(turned.predictions.values, list(nested.predictions.values), 1e-9) && near([turned.score], [nested.score], 1e-9));
+  await refused("one of two responses is refused", () => pw.nestedValidate((train, inner) => tuned()(train.response(["Glucose", "Cells"]), inner), cal3, { folds: 4 }), "SHAPE_MISMATCH", 'Outer predictions must match the held-out response shape: the data have 3 responses ("Glucose", "Lactate", "Cells"), and the model of the search predicts 2 ("Glucose", "Cells"). The search must fit all it is given: for ["Glucose","Cells"] alone, validate on data.response(["Glucose","Cells"]). (patworks:modelSelection:PredictionSize)', "patworks:modelSelection:PredictionSize");
+  await refused("... and one of one", () => pw.nestedValidate((train, inner) => tuned()(train.response("Glucose"), inner), cal3, { folds: 4 }), "SHAPE_MISMATCH", 'Outer predictions must match the held-out response shape: the data have 3 responses ("Glucose", "Lactate", "Cells"), and the model of the search predicts 1 ("Glucose"). The search must fit all it is given: for "Glucose" alone, validate on data.response("Glucose"). (patworks:modelSelection:PredictionSize)', "patworks:modelSelection:PredictionSize");
+  await refused("... and several of data with one", () => pw.nestedValidate(async (train, inner) => tuned()(cal3.take(cal3.ids.flatMap((id, i) => (train.ids.includes(id) ? [i] : []))), inner), cal3.response("Glucose"), { folds: 4 }), "SHAPE_MISMATCH", 'Outer predictions must match the held-out response shape: the data have 1 response ("Glucose"), and the model of the search predicts 3 ("Glucose", "Lactate", "Cells"). (patworks:modelSelection:PredictionSize)', "patworks:modelSelection:PredictionSize");
+  const gappy = new pw.Dataset({ ...cal3, Y: cal3.Y.map((v, k) => (k === 10 ? NaN : v)) });
+  await refused("every row needs its references, as the outer score is of all", () => pw.nestedValidate(() => { throw new Error("not reached"); }, gappy, { folds: 4 }), "NON_FINITE", `These rows have a missing or infinite reference value: ${cal3.ids[3]}. Leave them out with data.whereReferences().`, "MATLAB:validators:mustBeFinite");
+
+  const units = 'The score is the mean RMSE over responses in different units, so the one with the largest numbers decides it. With { scoring: "r2" } each counts alike; pw.evaluate(data, nested.predictions) has each by itself.';
+  const says = async (options, inner) => (await pw.nestedValidate(tuned(inner), cal3, { folds: 4, ...options })).warnings.includes(units);
+  check("a mean RMSE over different units is warned of, where it was not asked for", same([await says({}), await says({ scoring: "rmse" }), await says({}, { scoring: "r2" })], [true, false, false]));
+}
+
+// ------------------------------------------------------------ permutations
+
+console.log("\nA permutation test of several responses\n");
+{
+  const { orders, components, rmse, r2 } = numbers.permutations;
+  const template = P(pw.standardScale(), pw.pls({ components }));
+  for (const [scoring, expected] of Object.entries({ rmse, r2 })) {
+    const result = await pw.permutationTest(template, cal3, { permutations: orders, cv: { folds: 5, scoring } });
+    check(`by ${scoring}: the statistic of the data and of four orders of their rows: NumPy (${numbers.tolerance})`, near([result.observedStatistic, ...result.nullStatistics], expected, 1e-11) && result.pValue === 1 / 5 && result.scoring === scoring, JSON.stringify([result.observedStatistic, list(result.nullStatistics)]));
+  }
+  // PermutationExpansionTest.m, multiresponseRowsMoveTogether
+  const four = matrixData([[1], [2], [3], [4]], [[1, 2], [2, 4], [3, 6], [4, 8]]);
+  let [broken, calls] = [0, 0];
+  const paired = (d) => {
+    calls++;
+    if (![0, 1, 2, 3].every((i) => d.Y[2 * i + 1] === 2 * d.Y[2 * i])) broken++;
+    return d.X.reduce((sum, v, i) => sum + v * d.Y[2 * i], 0);
+  };
+  const moved = await pw.permutationTest(paired, four, { numPermutations: 7, seed: 11, returnPermutations: true, direction: "maximize" });
+  check("the responses of a row move together (multiresponseRowsMoveTogether)", broken === 0 && calls === 8 && moved.numEvaluations === 8 && moved.permutations.length === 7 && moved.permutations.every((rows) => rows.length === 4) && same(list(moved.nullStatistics), moved.permutations.map((rows) => rows.reduce((sum, row, i) => sum + (i + 1) * (row + 1), 0))));
+
+  const cv = { folds: 5 };
+  const result = await pw.permutationTest(template, cal3, { cv, numPermutations: 5, seed: 3, returnPermutations: true });
+  const direct = async (rows) => (await pw.crossValidate(template, new pw.Dataset({ ...cal3, Y: Float64Array.from(rows.flatMap((row) => list(cal3.Y.slice(3 * row, 3 * row + 3)))) }), cv)).rmse;
+  check("each statistic is the RMSECV of crossValidate(), to the last bit", same([result.observedStatistic, ...result.nullStatistics], await Promise.all([rowsOf(cal3), ...result.permutations].map(direct))));
+  const one = await pw.permutationTest(template, cal3.response("Glucose"), { cv, numPermutations: 5, seed: 3, returnPermutations: true });
+  const thrice = await pw.permutationTest(template, new pw.Dataset({ ...cal3, Y: cal3.Y.map((_, k) => cal3.Y[k - (k % 3)]), responseNames: ["a", "b", "c"], responseUnits: ["", "", ""] }), { cv, numPermutations: 5, seed: 3 });
+  check("a seed draws the orders it draws for one response, and one response three times has its statistics", same(one.permutations, result.permutations) && near(thrice.nullStatistics, list(one.nullStatistics), 1e-10) && near([thrice.observedStatistic, thrice.pValue], [one.observedStatistic, one.pValue], 1e-10) && same(thrice.warnings, one.warnings));
+  const search = await pw.permutationTest(async (d) => {
+    const { bestScore: score, scoring } = await pw.gridSearch(({ k }) => P(pw.pls({ components: k })), { k: [1, 2] }, d, { folds: 4, scoring: "r2", refit: false });
+    return { score, scoring };
+  }, cal3, { numPermutations: 4 });
+  check("a function may choose again in every shuffle", search.direction === "maximize" && search.pValue === 1 / 5 && search.nullStatistics.length === 4);
+  const whole = await pw.permutationTest((d) => pw.nestedValidate((train, inner) => pw.gridSearch(({ k }) => P(pw.pls({ components: k })), { k: [1, 2] }, train, inner), d, { folds: 3 }), cal3, { numPermutations: 1 });
+  check("... and give back a nested validation as it is", whole.scoring === "rmse" && whole.nullStatistics.length === 1);
+
+  await refused("every reference is needed", () => pw.permutationTest(P(pw.pls({ components: 2, missingY: "omit" })), new pw.Dataset({ ...cal3, Y: cal3.Y.map((v, k) => (k === 10 ? NaN : v)) }), { numPermutations: 2 }), "NON_FINITE", `Y must contain finite responses or labels in sample rows. These rows lack one: ${cal3.ids[3]}. Leave them out with data.whereReferences(). (patworks:modelSelection:ResponseSize)`, "patworks:modelSelection:ResponseSize");
+  await refused("a model that takes one response says so", () => pw.permutationTest(P(pw.pcr({ components: 2 })), cal3, { numPermutations: 2 }), "SEVERAL_RESPONSES", 'pcr() works with one response so far, and this dataset has 3 ("Glucose", "Lactate", "Cells"): give it data.response("Glucose"). PATworks takes several.');
+  const units = 'The statistic is the mean RMSE over responses in different units, so the one with the largest numbers decides the p-value. With cv: { scoring: "r2" } each counts alike; data.response("Glucose") tests one alone.';
+  check("a mean RMSE over different units is warned of, where it was not asked for", result.warnings.includes(units) && !(await pw.permutationTest(template, cal3, { cv: { ...cv, scoring: "rmse" }, numPermutations: 1 })).warnings.includes(units), JSON.stringify(result.warnings));
+}
+
+// ------------------------------------------------------------ recipes
+
+console.log("\nA recipe of several responses\n");
+{
+  const study = new pw.Dataset({ ...cal3, roles: cal3.ids.map(() => "calibration") });
+  const window = [study.axis[0], study.axis.at(-1)];
+  const template = P(pw.standardScale(), pw.pls({ components: 3, missingY: "omit" }));
+  const recipe = pw.recipe({ study, window, template, validation: { method: "kfold", folds: 4, seed: 5, scoring: "r2" } });
+  const text = JSON.stringify(recipe);
+  check("it names them with their units, says that it needs an engine that knows them, and names no single one", same(recipe.input.responses, [{ name: "Glucose", unit: "g/L" }, { name: "Lactate", unit: "mM" }, { name: "Cells", unit: "1/mL" }]) && same(recipe.requires, ["several-responses"]) && recipe.input.response === null && recipe.input.responseUnit === null, text.slice(0, 600));
+  const opened = pw.openRecipe(text);
+  check("openRecipe() reads all of it", same([opened.recipe.input, opened.recipe.requires, opened.template.describe(), opened.notes], [recipe.input, recipe.requires, template.describe(), []]), JSON.stringify([opened.recipe.input, opened.notes]));
+  const again = cal3.response(opened.recipe.input.responses.map(({ name }) => name));
+  const [ours, theirs] = [await template.fit(cal3), await opened.template.fit(again)];
+  check("... as a pipeline that fits and predicts them, to the last bit", same(list((await theirs.predict(test3)).values), list((await ours.predict(test3)).values)));
+  const [cv, wanted] = [await pw.crossValidate(opened.template, again, opened.cv), await pw.crossValidate(template, cal3, { method: "kfold", folds: 4, seed: 5, scoring: "r2" })];
+  check("... and is cross-validated as before", same([cv.score, list(cv.foldIds), list(cv.predictions.values)], [wanted.score, list(wanted.foldIds), list(wanted.predictions.values)]));
+
+  const one = pw.recipe({ study: study.response("Lactate"), window, template });
+  check("a recipe of one response has neither", !("requires" in one) && !("responses" in one.input) && one.input.response === "Lactate" && one.input.responseUnit === "mM");
+  const kinds = [three, first].map(({ cal }) => JSON.stringify(pw.recipe({ study: cal, window: [1000, 1390], template: plsda })));
+  check("one of a classifier is that of the data with one response", kinds[0] === kinds[1] && !kinds[0].includes("Protein"));
+  const mixture = pw.recipe({ study: three.cal, window: [1000, 1390], template: P(pw.cls({ pureSpectra: pure, component: 0, algorithm: "ls" })) });
+  check("one of a model that learns no number names none", mixture.input.response === null && !("responses" in mixture.input) && !("requires" in mixture));
+  await refused("a model that takes one response says so", () => pw.recipe({ study: three.cal, window: [1000, 1390], template: P(pw.pcr({ components: 2 })) }), "SEVERAL_RESPONSES", 'pcr() works with one response so far, and this dataset has 3 ("Moisture", "Protein", "Fat"): give it data.response("Moisture"). PATworks takes several.');
+
+  const edited = (change) => {
+    const file = JSON.parse(text);
+    change(file);
+    return () => pw.openRecipe(JSON.stringify(file));
+  };
+  const said = (names, response = "null", unit = "null") => `input.responses of a recipe must name two or more responses, each once, with response and responseUnit null; this one has ${names}, response ${response} and responseUnit ${unit}. (patworks:app:RecipeFile)`;
+  await refused("one in the list", edited(({ input }) => input.responses.splice(1)), "RECIPE_FILE", said('["Glucose"]'));
+  await refused("one twice", edited(({ input }) => (input.responses[2].name = "Glucose")), "RECIPE_FILE", said('["Glucose","Lactate","Glucose"]'));
+  await refused("a single one beside them", edited(({ input }) => (input.response = "Lactate")), "RECIPE_FILE", said('["Glucose","Lactate","Cells"]', '"Lactate"'));
+  await refused("a unit of one beside them", edited(({ input }) => (input.responseUnit = "mM")), "RECIPE_FILE", said('["Glucose","Lactate","Cells"]', "null", '"mM"'));
+  await refused("one with an empty name, which no dataset has", edited(({ input }) => (input.responses[1].name = "")), "RECIPE_FILE", said('["Glucose","","Cells"]'));
+  await refused("none, where the recipe requires them", edited(({ input }) => delete input.responses), "RECIPE_FILE", 'requires of this recipe has "several-responses", and its input.responses names none. (patworks:app:RecipeFile)');
+  await refused("one without a name", edited(({ input }) => delete input.responses[1].name), "RECIPE_FILE");
+  await refused("a unit that is no text", edited(({ input }) => (input.responses[1].unit = 3)), "RECIPE_FILE");
+  await refused("a feature of a later version beside it", edited((file) => file.requires.push("later")), "RECIPE_VERSION", 'This recipe needs ["later"], which this version of PATworks Online does not know. Reload the page while online for a newer one. (patworks:app:WorkflowFormat)');
+}
+
+// ------------------------------------------------------------ the contract
+
+console.log("\nWhat the contract says of three responses\n");
+{
+  const [ONE, SO_FAR, SEVERAL_] = [1, "one so far", "several"];
+  const declarations = [...Object.keys(contract.STEPS).map((op) => [op, contract.declared({ op }).responses]), ...Object.keys(contract.MODELS).map((op) => [op, contract.declaredModel({ op }).responses])];
+  check("each step, model and route takes 1, one so far or several", [...declarations, ...Object.entries(contract.ROUTES).map(([route, r]) => [route, r.responses])].every(([, takes]) => [undefined, ONE, SO_FAR, SEVERAL_].includes(takes)));
+
+  // The sentence of each, on the route that fits it: the name in it is a function of the module, and the words are those of its kind.
+  const wrong = [];
+  let [counted, ofPatworks] = [0, 0];
+  const together = [];
+  for (const op of [...Object.keys(contract.STEPS), ...Object.keys(contract.MODELS)]) {
+    const model = op in contract.MODELS;
+    const alone = op === "PredictionEnsemble" ? { members: [{ steps: [{ op: "pls1" }] }] } : model ? { steps: [{ op }] } : [{ op }];
+    const plan = contract.planOf(alone, "fit", { responses: NAMES });
+    const refusal = contract.responsesRefusal(plan, NAMES);
+    if (plan.response !== "numeric") {
+      if (refusal || plan.several) wrong.push(`${op} learns no numbers and is refused`);
+      continue;
+    }
+    const takes = (model ? contract.declaredModel({ op }) : contract.declared({ op })).responses;
+    if (takes === SEVERAL_) {
+      together.push(op);
+      if (refusal || !plan.several) wrong.push(`${op} takes several and is refused: ${JSON.stringify(refusal)}`);
+      continue;
+    }
+    counted++;
+    const [, name] = refusal?.message.match(/^(\w+)\(\) /) ?? [];
+    const one = `, and ${HAS}`;
+    const wanted = takes === ONE ? `${name}() takes one response${one}${model ? ". Fit one model for each: template.fit(data.response(\"Moisture\"))." : ": give it data.response(\"Moisture\")."}` : `${name}() works with one response so far${one}: give it data.response("Moisture"). PATworks takes several${{ cls: ", and so does fitCLS() here", pacls: ", and so does fitPACLS() here" }[op] ?? ""}.`;
+    if (takes === ONE) ofPatworks++;
+    if (typeof pw[name] !== "function" || refusal.message !== wanted || refusal.code !== "SEVERAL_RESPONSES" || refusal.upstream !== (takes === ONE) || refusal.opens !== (takes === ONE ? null : "A8")) wrong.push(`${op}: ${JSON.stringify(refusal)}`);
+  }
+  check(`the ${counted} steps and models that learn numbers say which function it is, and whether PATworks takes several (${ofPatworks} do not there either)`, counted > 20 && !wrong.length, wrong.join("\n         "));
+
+  check("pls() learns several together, by \"ikpls1\" and \"ikpls2\"", same(together, ["pls1"]) && contract.responsesRefusal(contract.planOf({ steps: [{ op: "SNV" }, { op: "pls1", algorithm: "ikpls2" }] }, "fit", { responses: NAMES }), NAMES) === null, together.join(", "));
+  check("... and by the other two one so far, which are named as they are written", ["simpls", "dspls"].every((algorithm) => contract.responsesRefusal(contract.planOf({ steps: [{ op: "pls1", algorithm }] }, "fit", { responses: NAMES }), NAMES)?.message === `pls({ algorithm: "${algorithm}" }), unlike pls(), works with one response so far, and ${HAS}: give it data.response("Moisture"). PATworks takes several.`));
+
+  // By name, as PATworks' help and source say it (the engine's models and steps, and the first of a later family).
+  const inPatworks = ["CARSSelector", "HuberPLS", "OPLEC", "PredictorEnvelope", "RecursivePLSSelector", "SPORT"];
+  const declaredOne = [...Object.entries(contract.STEPS).filter(([, s]) => s.item !== "later").map(([op]) => contract.declared({ op })), ...Object.entries(contract.MODELS).filter(([op, m]) => m.module !== "more" || op === "PredictorEnvelope").map(([op]) => contract.declaredModel({ op }))].filter((d) => d.response === "numeric" && d.responses === ONE).map((d) => d.op).sort();
+  check(`PATworks takes one response in ${inPatworks.join(", ")}, and several in the others`, same(declaredOne, inPatworks), declaredOne.join(", "));
+
+  const said = (template, route, names = NAMES) => contract.planOf(template, route, { responses: names }).refusal;
+  const steps = (...ops) => ({ steps: ops.map((op) => ({ op })) });
+  check("what takes one response in PATworks too is named before what does so here", said(steps("OSC", "CARSSelector", "pls1"), "crossValidate").message.startsWith("carsSelector() takes one response"));
+  check("... also in a member of an ensemble", said({ members: [steps("pls1"), steps("HuberPLS")] }, "crossValidate").message.startsWith("huberPls() takes one response"));
+  check("... else the route, then the first step", said(steps("OSC", "pls1"), "screenPLS").message.startsWith("screenPLS() works with one response so far") && ["fit", "crossValidate", "crossValidate(splits)"].every((route) => said(steps("OSC", "pls1"), route).message.startsWith("osc() works with one")));
+  check("a refusal of the route on other grounds comes before", said(steps("VIPSelector", "pls1"), "crossValidate").reason === "fitted-model");
+  check("a classifier, and one response, are not refused", said(steps("plsda"), "crossValidate") === null && said(steps("OSC", "pls1"), "crossValidate", ["Moisture"]) === null && said(steps("OSC", "pls1"), "crossValidate", null) === null);
+  const plan = (names, more) => contract.planOf({ steps: [{ op: "pls1", ...more }] }, "crossValidate", { responses: names, missingResponses: 1 });
+  check("several responses, or a model that leaves out rows, are refitted here with the extras module; one response is not", same([plan(NAMES), plan(["Fat"], { missingY: "omit" }), plan(["Fat"])].map(({ several, omits, loop, module }) => [several, omits, loop, module]), [[true, false, "refit", "extra"], [false, true, "refit", "extra"], [false, false, "engine-plain", "start"]]));
+}
+
+console.log(failures ? `\n${failures} failed` : "\nAll checks of several responses passed");
+process.exit(failures ? 1 : 0);
