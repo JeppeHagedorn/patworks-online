@@ -1,0 +1,107 @@
+#!/usr/bin/env python3
+"""Copy the cases of PATworks' MATLAB tests in which a search or a
+cross-validation runs on a list of splits into one JSON fixture.
+
+    python3 -I tools/extract_searches_fixtures.py /path/to/patworks
+
+Each case names the MATLAB lines it was written from, which must occur
+verbatim in the test file (their numbers are recorded): an upstream change to
+one stops the script. Rows are 0-based in the fixture (PATworks' are 1-based).
+
+Sources in the PATworks repository (tests/):
+  PipelineSearchTest.m   a hold-out and overlapping test rows. The tests call
+                         crossValidate, which gridSearch runs for each
+                         candidate (evaluateCandidate.m): two components
+                         recover the response, so the held-out predictions are
+                         the references.
+  PLSPathSearchTest.m    overlapping and partial splits of two responses,
+                         given to plsPathSearch and to gridSearch: how often
+                         each row is tested, and which rows each split tests.
+  CoreReviewFixesTest.m  a direction against the metric that "auto" chose.
+
+Writes crates/patworks-core/tests/fixtures/searches_patworks.json, read by
+tools/check_searches.mjs.
+"""
+import json
+import pathlib
+import subprocess
+import sys
+
+import numpy as np
+
+
+def pin(root, name, start, *snippets):
+    """The lines of tests/`name` that hold `snippets`, from the line with `start` on."""
+    lines = (root / "tests" / name).read_text().splitlines()
+    first = next((k for k, line in enumerate(lines) if start in line), None)
+    if first is None:
+        sys.exit(f"{name}: {start} not found")
+    found = []
+    for snippet in snippets:
+        at = next((k for k in range(first, len(lines)) if snippet in lines[k]), None)
+        if at is None:
+            sys.exit(f"{name}, {start}: line not found: {snippet}")
+        found.append(at + 1)
+    return {"file": f"tests/{name}", "lines": found, "matlab": list(snippets)}
+
+
+def splits(*pairs):
+    """TrainIndices and TestIndices given as MATLAB's a:b, both ends counted from 1."""
+    rows = lambda ends: list(range(ends[0] - 1, ends[1]))
+    return [{"trainIndices": rows(train), "testIndices": rows(test)} for train, test in pairs]
+
+
+def main():
+    root = pathlib.Path(sys.argv[1])
+    commit = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+    x = np.arange(-5.5, 6)
+    X = np.column_stack([x, np.sin(np.arange(1, 13))])
+    y = 2 * X[:, 0] + 4 * X[:, 1] + 3
+    t = np.linspace(-1.3, 1.6, 18)
+    X2 = np.column_stack([t, t**2, np.sin(2 * t), np.cos(3 * t), np.exp(0.4 * t)])
+    Y2 = np.column_stack([
+        1.3 * t + 0.4 * t**2 + 0.2 * np.sin(2 * t) - 0.3 * np.cos(3 * t) + 0.11 * np.exp(0.4 * t),
+        -0.2 * t + 0.6 * t**2 - 0.7 * np.sin(2 * t) + 0.3 * np.cos(3 * t) - 0.2 * np.exp(0.4 * t),
+    ])
+    search, path = "PipelineSearchTest.m", "PLSPathSearchTest.m"
+    out = {
+        "source": "https://github.com/JeppeHagedorn/patworks",
+        "patworksCommit": commit,
+        "note": "Transcribed from the MATLAB tests named with each case; row positions 0-based.",
+        "regressionData": {
+            "source": pin(root, search, "function [X,y,folds] = regressionData()", "x = (-5.5:5.5).';", "X = [x sin((1:12).')];", "y = 2*X(:,1)+4*X(:,2)+3;"),
+            "X": X.tolist(), "y": y.tolist(),
+        },
+        "twoResponses": {
+            "source": pin(root, path, "function [X,y,folds] = regressionData()", "t = linspace(-1.3,1.6,18).';", "X = [t t.^2 sin(2*t) cos(3*t) exp(.4*t)];",
+                          "y = [1.3*t+.4*t.^2+.2*sin(2*t)-.3*cos(3*t)+.11*exp(.4*t), ...", "-.2*t+.6*t.^2-.7*sin(2*t)+.3*cos(3*t)-.2*exp(.4*t)];"),
+            "X": X2.tolist(), "Y": Y2.tolist(),
+        },
+        "holdout": {
+            "source": pin(root, search, "function holdoutFitsScalerOnTrainingRowsOnly", "split = struct('TrainIndices',(1:8).','TestIndices',(9:12).');", "testCase.verifyEqual(result.TestCounts,[zeros(8,1);ones(4,1)]);",
+                          "testCase.verifyEqual(result.SplitPredictions{1},y(9:12),AbsTol=1e-10);"),
+            "splits": splits(((1, 8), (9, 12))), "components": 2, "testCounts": [0] * 8 + [1] * 4, "recoversWithin": 1e-10,
+        },
+        "repeatedRows": {
+            "source": pin(root, search, "function repeatedTestRowsRetainPredictionsWithoutOverwritingOOF", "splits = struct('TrainIndices',{(1:8).',(1:6).'}, ...", "'TestIndices',{(9:12).',(7:12).'});",
+                          "testCase.verifyEmpty(result.OutOfFoldPredictions);", "testCase.verifyEqual(result.TestCounts,[zeros(6,1);ones(2,1);2*ones(4,1)]);"),
+            "splits": splits(((1, 8), (9, 12)), ((1, 6), (7, 12))), "components": 2, "testCounts": [0] * 6 + [1] * 2 + [2] * 4, "recoversWithin": 1e-10,
+        },
+        "partialRows": {
+            "source": pin(root, path, "function repeatedAndPartialSplitsRetainCoverageAndPredictions", "splits = struct('TrainIndices',{(1:10).',(1:12).'}, ...", "'TestIndices',{(11:18).',(13:18).'});",
+                          "testCase.verifyEqual(fast.BestCV.TestCounts,[zeros(10,1);ones(2,1);2*ones(6,1)]);"),
+            "splits": splits(((1, 10), (11, 18)), ((1, 12), (13, 18))), "components": [1, 2, 3], "testCounts": [0] * 10 + [1] * 2 + [2] * 6,
+        },
+        "direction": {
+            "source": pin(root, "CoreReviewFixesTest.m", "function directionMustAgreeWithTheAutoMetric", "splits = patworks.modelSelection.makeSplits(d.NumSamples, NumFolds=4);", "Direction=\"maximize\", NJobs=1), 'patworks:modelSelection:DirectionConflict');",
+                          "testCase.verifyEqual(string(ok.Direction), \"minimize\");"),
+            "numFolds": 4, "components": [1, 2], "maximize": "patworks:modelSelection:DirectionConflict", "minimize": "minimize",
+        },
+    }
+    target = pathlib.Path(__file__).resolve().parents[1] / "crates/patworks-core/tests/fixtures/searches_patworks.json"
+    target.write_text(json.dumps(out, indent=1) + "\n")
+    print(f"wrote {target.name}, PATworks {commit[:7]}")
+
+
+if __name__ == "__main__":
+    main()

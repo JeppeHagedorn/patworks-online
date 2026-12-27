@@ -399,14 +399,20 @@ export function functions({ ClassifierPipeline, Dataset, FittedPipeline, MODELS,
     );
 
   /** The held-out predictions of every row with 1, 2, ... components, every fold of `design` fitted once; with missingX: "em", which fills the gaps for each number anew, those with the template's own number alone. */
-  async function heldOutPath(template, dataset, design, em) {
-    const { rows, responseNames: names } = dataset;
+  async function heldOutPath(template, dataset, design, em, onError) {
+    const { splits } = design; // (a list of splits: one after the other, not by row)
+    const rows = splits ? design.rows.length : dataset.rows;
+    const { responseNames: names } = dataset;
     const q = names.length;
     const { components, missingX } = template.steps[template.steps.length - 1];
     const imputes = missingX === "em";
     const path = Array.from({ length: imputes ? 1 : components }, () => new Float64Array(rows * q));
-    const put = ({ values }, at) => (imputes ? [values] : values).forEach((v, a) => at.forEach((row, i) => path[a].set(v.subarray(i * q, (i + 1) * q), row * q)));
-    await refitFolds(imputes ? template : withPaths(template), dataset, foldDesign(design.foldIds), put, refitFailure(dataset, design), null, em);
+    let done = 0;
+    const put = ({ values }, at) => {
+      (imputes ? [values] : values).forEach((v, a) => at.forEach((row, i) => path[a].set(v.subarray(i * q, (i + 1) * q), (splits ? done + i : row) * q)));
+      done += at.length;
+    };
+    await refitFolds(imputes ? template : withPaths(template), dataset, splits ?? foldDesign(design.foldIds), put, onError ?? refitFailure(dataset, design), null, em);
     return path;
   }
 
@@ -429,9 +435,11 @@ export function functions({ ClassifierPipeline, Dataset, FittedPipeline, MODELS,
    * { predictions, em, fits: cross-validations run }. Those alike but for the
    * number of components of their pls() share one fit per fold, with the largest
    * (PATworks' crossValidateCandidates); where that one fails, each is fitted by
-   * itself. With missingX: "em" none are alike.
+   * itself. With missingX: "em" none are alike. The predictions are in row
+   * order, or one split after the other where `plan` has splits (`onError`
+   * then says which split failed).
    */
-  function sharedFits(templates, dataset, plan) {
+  function sharedFits(templates, dataset, plan, onError) {
     const alike = new Map();
     const lastOf = ({ steps }) => steps[steps.length - 1];
     const functions = []; // (JSON has none: two steps with functions of the user's are alike only where it is the same one)
@@ -444,7 +452,7 @@ export function functions({ ClassifierPipeline, Dataset, FittedPipeline, MODELS,
     }
     const run = async (template) => {
       const em = emLog(plan.numFolds);
-      return { path: await heldOutPath(template, dataset, plan, em), em };
+      return { path: await heldOutPath(template, dataset, plan, em, onError), em };
     };
     return async (template) => {
       const group = alike.get(keyOf(template));
@@ -465,11 +473,26 @@ export function functions({ ClassifierPipeline, Dataset, FittedPipeline, MODELS,
     };
   }
 
-  /** cvScores() of the `predicted` rows of `dataset` as crossValidate scores them here (scoringOf), to the bit. */
-  async function searchScores(template, dataset, { metric, fn, aggregation }, predicted, foldIds, weights) {
-    const { scored, scorer: how } = scoringOf(template, dataset);
+  /** cvScores() of the `predicted` rows of `dataset` as crossValidate scores them here (scoringOf), to the bit; where `plan` has splits, `predicted` has one after the other. */
+  async function searchScores(template, dataset, { metric, fn, aggregation }, predicted, { foldIds, splits, rows }, weights) {
     const { Y, ids, responseNames: names } = dataset;
+    const { scored, scorer: how } = names.length > 1 || Y.some(Number.isNaN) ? scoringOf(template, dataset) : { scored: (at) => at, scorer: null };
     const scorer = cvScorer(template, dataset, { scoring: fn ?? metric, aggregation, weights: weights ?? undefined }, true, how);
+    if (splits) {
+      const known = new Set(scored([...ids.keys()]));
+      const rowsAt = (places) => places.map((k) => rows[k]);
+      const foldScores = [];
+      const all = [];
+      let at = 0;
+      for (const { testIndices } of splits) {
+        const places = testIndices.map((_, k) => at + k).filter((k) => known.has(rows[k]));
+        at += testIndices.length;
+        foldScores.push(await scorer.score(rowsAt(places), scorer.pick(predicted, places), aggregation === "pooled"));
+        for (const k of places) all.push(k);
+      }
+      const scores = await scorer.finish(foldScores, rowsAt(all), scorer.pick(predicted, all));
+      return { ...scores, pooledScore: scores.pooledScore ?? NaN };
+    }
     const { score, pooledScore, meanScore, foldScores } = await scorer.all(predicted, heldOutRows(foldIds).map(scored));
     const pooled = metric === "rmse" && aggregation === "pooled" && !weights ? mean(ofResponses(pooledRMSE, Y, names.length, predicted, null, scored([...ids.keys()]))) : null;
     return { score: pooled ?? score, pooledScore: pooled ?? pooledScore ?? NaN, meanScore, foldScores };

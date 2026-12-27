@@ -2183,7 +2183,7 @@
     "crossValidate, SNIPBaseline | ensemble": "4bcd905c 1d4770d4 a9821750",
     "permutationTest": "51239661 9b61ad43 !2f81d914",
     "permutationTest, refitted": "51239661 9b61ad43 !2f81d914",
-    "gridSearch": "51239661 2a720cab !b827868c",
+    "gridSearch": "51239661 2a720cab a9821750",
     "nestedValidate": "!6aa87dac 2a720cab !bf7d2b93",
     "plsPathSearch": "51239661 2a720cab !c06d60c6",
     "plsdaPathSearch": "51239661 2a720cab 9b61ad43",
@@ -4283,11 +4283,6 @@
    "code": "INVALID_OPTION",
    "id": "patworks:preprocessing:GroupIDsRequired",
    "message": "Grouped mode requires one identifier per nuisance row (ExternalSampleIDs or SampleIDs). (patworks:preprocessing:GroupIDsRequired)"
-  },
-  "b827868c": {
-   "code": "INVALID_OPTION",
-   "id": null,
-   "message": "\"splits\" is not an option of gridSearch (method, folds, blockSize, seed, foldIds, scoring, direction, aggregation, refit, errorAction, weights, sampleWeights, allowNonconvergedEM, onProgress)."
   },
   "b8510040": {
    "code": "UNSUPPORTED_PIPELINE",

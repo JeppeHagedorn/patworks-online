@@ -2019,7 +2019,7 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
         warnings[at] = `With the reference values shuffled, ${count + 1} ${count ? "times" : "time"}: ${text}`;
       }
       first = false;
-      const { score } = await (apart ? apart.searchScores(workflow, shuffled, scoring, predictions, plan.foldIds, weights) : cvScores(scoring, y, predictions, plan.foldIds, weights));
+      const { score } = await (apart ? apart.searchScores(workflow, shuffled, scoring, predictions, plan, weights) : cvScores(scoring, y, predictions, plan.foldIds, weights));
       return [score, scoring.metric ?? ""];
     };
     return { evaluate, warnings };
