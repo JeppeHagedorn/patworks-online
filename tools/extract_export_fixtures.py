@@ -285,7 +285,7 @@ def raw_pipelines(root):
 
 
 def catalogue(root):
-    """The baselines of preprocessingCatalogue, each before the same PLS (the port exports whole pipelines)."""
+    """The baselines and filters of preprocessingCatalogue, each before the same PLS (the port exports whole pipelines)."""
     source = pin(
         root, "+testSupport/exportCases.m", "function cases = preprocessingCatalogue",
         "spectra = .48 + .09*cos(j/6) + .1*sin(i/4).*exp(-((j - 20)/5).^2) + ...",
@@ -296,6 +296,12 @@ def catalogue(root):
         '"ReferenceBaseline",       patworks.preprocessing.ReferenceBaseline(Reference=x(1, :))',
         '"ReferenceScaled",         patworks.preprocessing.ReferenceBaseline(Reference=x(1, :), ScaleReference=true)',
         '"PolynomialBaseline",      patworks.preprocessing.PolynomialBaseline(Order=3)',
+        "metadata = struct('XExternal', x + .001*sin(i(1:30)*j), ...",
+        '"EPO",                     feval(p + "EPO")',
+        '"DirectOrthogonalization", feval(p + "DirectOrthogonalization")',
+        '"OPLSFilter",              feval(p + "OPLSFilter")',
+        '"OSC",                     patworks.preprocessing.OSC(NumComponents=1, Method="fearn")',
+        '"GLSW",                    feval(p + "GLSW")',
         "rows = probes - .45;   % rows with negative values for the clipping and baselines",
     )
     i, j = np.arange(1, 37.0)[:, None], np.arange(1, 66.0)
@@ -304,6 +310,11 @@ def catalogue(root):
     x, probes = spectra[:30], spectra[30:].copy()
     probes[-1, 19] = .95
     reference = {"op": "ReferenceBaseline", "reference": x[0].tolist()}
+    # (its SampleIDs, one for each row of x, are not taken for those of XExternal)
+    external = x + .001 * np.sin(i[:30] * j)
+    # A step names these spectra by their place in this fixture.
+    pairs = {"xExternal": "external", "xReference": "X"}
+    triples = [int(k) for k in np.repeat(np.arange(1, 11), 3)]
     steps = {
         "ConstantBaseline": {"op": "ConstantBaseline"},
         "LinearBaseline": {"op": "LinearBaseline"},
@@ -315,10 +326,27 @@ def catalogue(root):
         "ConstantInterval": {"op": "ConstantBaseline", "start": 40, "end": 52, "positionUnits": "axis"},
         "ReferenceInterval": {**reference, "scaleReference": True, "start": 30, "end": 60, "positionUnits": "index"},
         "PolynomialAnchors": {"op": "PolynomialBaseline", "order": 2, "indices": [0, 0, 5, 31, 40, 58, 64]},
+        "EPO": {"op": "EPO", "xExternal": "external"},
+        "DirectOrthogonalization": {"op": "DirectOrthogonalization"},
+        "OPLSFilter": {"op": "OPLSFilter"},
+        "OSC": {"op": "OSC", "numComponents": 1, "method": "fearn"},
+        "GLSW": {"op": "GLSW", "xExternal": "external"},
+        # Not in PATworks' list: more components, which OPLS and OSC take one
+        # after the other, and the other modes of EPO and GLSW.
+        "OPLSTwo": {"op": "OPLSFilter", "numComponents": 2},
+        "OSCWold": {"op": "OSC", "numComponents": 2, "method": "wold"},
+        "OSCSjoblom": {"op": "OSC", "numComponents": 2, "method": "sjoblom"},
+        "DirectTwo": {"op": "DirectOrthogonalization", "numComponents": 2},
+        "EPOGroups": {"op": "EPO", "numComponents": 3, "xExternal": "external", "externalSampleIDs": triples},
+        "EPONothing": {"op": "EPO"},
+        "GLSWPaired": {"op": "GLSW", "mode": "paired", "applyMean": True, "alpha": 0.1, **pairs},
+        "GLSWGrouped": {"op": "GLSW", "mode": "grouped", "normalization": "covariance", "alpha": 0.5, "xExternal": "external", "externalSampleIDs": triples},
     }
     return {
-        "source": source, "axis": j.tolist(), "X": rows(x), "y": (2 + np.sin(i[:30] / 4)).ravel().tolist(), "probes": rows(probes),
+        "source": source, "axis": j.tolist(), "X": rows(x), "external": rows(external), "y": (2 + np.sin(i[:30] / 4)).ravel().tolist(), "probes": rows(probes),
         "steps": steps, "shifted": ["ConstantBaseline", "LinearBaseline"], "shift": .45,
+        # The PLS behind each has 2 components, and 1 where the filter leaves of y nothing but rounding for a second.
+        "components": {"OSCWold": 1},
     }
 
 

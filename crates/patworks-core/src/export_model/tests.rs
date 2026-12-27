@@ -40,7 +40,7 @@ fn program(chain: &FittedChain, model: Final) -> Program {
 
 const PARAMETRIC: LimitMethod = LimitMethod::Parametric;
 
-const CHAINS: [&str; 31] = [
+const CHAINS: [&str; 37] = [
     "[]",
     r#"[{"step":"SNV"}]"#,
     r#"[{"step":"MSC"}]"#,
@@ -70,6 +70,12 @@ const CHAINS: [&str; 31] = [
     r#"[{"step":"EMSC","Order":0,"Method":"median"},{"step":"StandardScaler"}]"#,
     r#"[{"step":"IndexSelector","features":[3,4,5,6,7,8,20,21,22,23,30,31]},{"step":"EMSC","Order":1,"Weights":[0,1,1,2,1,1,0.5,1,1,1,1,0]}]"#,
     r#"[{"step":"IndexSelector","features":[3,4,5,6,7,8,20,21,22,23,30,31]},{"step":"EMSC","Order":1,"Interferences":[[1,2,0,0,1,0,3,0,0,1,0,2]],"InterferentSamples":[[0,1,0,2,0,0,1,0,0,3,1,0],[1,1,0,0,0,2,0,0,1,0,0,1]]}]"#,
+    r#"[{"step":"OPLSFilter","NumComponents":2}]"#,
+    r#"[{"step":"SNV"},{"step":"OSC","NumComponents":2},{"step":"RangeSelector","start":920,"end":1050}]"#,
+    r#"[{"step":"OSC","NumComponents":1,"Method":"fearn"},{"step":"StandardScaler"}]"#,
+    r#"[{"step":"DirectOrthogonalization","NumComponents":2},{"step":"SNV"}]"#,
+    r#"[{"step":"GLSW","Alpha":0.1}]"#,
+    r#"[{"step":"IndexSelector","features":[3,9,14,20,31]},{"step":"EPO","NumComponents":1,"XExternal":[[1,2,0,0,1],[0,2,1,3,1],[1,1,0,2,2]]}]"#,
     r#"[{"step":"IndexSelector","features":[3,4,5,6,20,21,-1]},{"step":"SNV"}]"#,
     r#"[{"step":"FittedImputer","Strategy":"median"},{"step":"RangeSelector","start":920,"end":1050},{"step":"SNV"}]"#,
 ];
@@ -153,6 +159,86 @@ fn a_baseline_leaves_nothing_of_a_flat_row() {
     assert!(Program::new(3, ends.to_vec()).is_err());
 }
 
+/// OPLS and OSC take each component of what the ones before it left; EPO, DO
+/// and GLSW all at once; GLSW alone leaves out the mean it subtracted.
+#[test]
+fn a_filter_keeps_the_order_and_the_mean_of_its_kind() {
+    let (x, y, groups) = data();
+    let filter = |json: &str| {
+        let stages = fit(json, &x, &y, &groups).0.portable_stages().unwrap();
+        assert_eq!(stages.len(), 1);
+        stages[0].clone()
+    };
+    let external = r#""XExternal":[[1,2,0,0,1],[0,2,1,3,1],[1,1,0,2,2]]"#;
+    let five = |step: &str| {
+        let json = format!(r#"[{{"step":"IndexSelector","features":[3,9,14,20,31]}},{step}]"#);
+        fit(&json, &x, &y, &groups).0.portable_stages().unwrap()[1].clone()
+    };
+    for (stage, expected, components) in [
+        (
+            filter(r#"[{"step":"OPLSFilter","NumComponents":2}]"#),
+            (true, true),
+            2,
+        ),
+        (
+            filter(r#"[{"step":"OSC","Method":"sjoblom"}]"#),
+            (true, true),
+            2,
+        ),
+        (
+            filter(r#"[{"step":"DirectOrthogonalization","NumComponents":2}]"#),
+            (false, true),
+            2,
+        ),
+        (filter(r#"[{"step":"EPO"}]"#), (false, true), 0),
+        (
+            five(&format!(r#"{{"step":"EPO",{external}}}"#)),
+            (false, true),
+            2,
+        ),
+        (
+            filter(r#"[{"step":"GLSW","NumComponents":3}]"#),
+            (false, false),
+            3,
+        ),
+    ] {
+        let Stage::Filter {
+            mean,
+            weights,
+            loadings,
+            sequential,
+            restore,
+        } = &stage
+        else {
+            panic!("{stage:?}");
+        };
+        assert_eq!((*sequential, *restore), expected);
+        assert_eq!(weights.len(), components * mean.len());
+        assert_eq!(loadings.len(), weights.len());
+        // One after the other is not all at once where the components are not
+        // orthogonal: a wrong flag would be another filter.
+        let other = Stage::Filter {
+            mean: mean.clone(),
+            weights: weights.clone(),
+            loadings: loadings.clone(),
+            sequential: !sequential,
+            restore: *restore,
+        };
+        let row = &x.row(7)[..mean.len()];
+        let one = |stage: &Stage| apply_one(stage, row, &mut None).unwrap();
+        let apart = largest(one(&stage).iter().zip(one(&other)).map(|(a, b)| a - b));
+        assert_eq!(apart > 1e-6, *sequential, "{expected:?} {apart:e}");
+    }
+    // Paired standards: the mean difference is taken away and stays away.
+    let paired = five(&format!(
+        r#"{{"step":"GLSW","Mode":"paired","ApplyMean":true,{external},"XReference":[[1,1,0,0,1],[0,2,0,3,1],[1,1,0,1,1]]}}"#
+    ));
+    let Stage::Filter { mean, restore, .. } = paired else {
+        panic!()
+    };
+    assert!((mean[1] - 1.0 / 3.0).abs() < 1e-15 && mean[0] == 0.0 && !restore);
+}
+
 #[test]
 fn a_leading_imputer_takes_nan_and_never_inf() {
     let (mut x, y, groups) = data();
@@ -197,10 +283,6 @@ fn unsupported_steps_are_refused_by_name_and_position() {
         ),
         (r#"[{"step":"MinMaxScaler"}]"#, "Step 1 (MinMaxScaler)"),
         (r#"[{"step":"PQN"}]"#, "Step 1 (PQN)"),
-        (
-            r#"[{"step":"SNV"},{"step":"OSC","NumComponents":1}]"#,
-            "Step 2 (OSC)",
-        ),
         (r#"[{"step":"GroupCenter"}]"#, "Within-group centering"),
         (
             r#"[{"step":"FittedImputer","Strategy":"interpolate"}]"#,

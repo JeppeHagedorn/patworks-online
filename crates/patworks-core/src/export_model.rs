@@ -721,6 +721,30 @@ fn apply_one(stage: &Stage, x: &[f64], noise: &mut Option<Noise>) -> Option<Vec<
             }
             left
         }
+        Stage::Filter {
+            mean,
+            weights,
+            loadings,
+            sequential,
+            restore,
+        } => {
+            let whole: Vec<f64> = x.iter().zip(mean).map(|(v, m)| v - m).collect();
+            let mut left = whole.clone();
+            for (weights, loadings) in weights.chunks(p).zip(loadings.chunks(p)) {
+                let of = if *sequential { &left } else { &whole };
+                let score = total(of.iter().zip(weights).map(|(v, w)| v * w), noise);
+                for (v, w) in left.iter_mut().zip(loadings) {
+                    *v -= score * w;
+                    if let Some(noise) = noise {
+                        *v += noise.one(score * w);
+                    }
+                }
+            }
+            if *restore {
+                left.iter_mut().zip(mean).for_each(|(v, m)| *v += m);
+            }
+            left
+        }
         Stage::Linear { bias, gain, coef } => coef
             .chunks(p)
             .zip(gain.iter().zip(bias))
@@ -774,6 +798,17 @@ impl Program {
                 }
                 Stage::Project { weights, loadings } => {
                     !weights.is_empty()
+                        && weights.len().is_multiple_of(p)
+                        && loadings.len() == weights.len()
+                }
+                Stage::Filter {
+                    mean,
+                    weights,
+                    loadings,
+                    ..
+                } => {
+                    // (no component: a filter that found nothing to remove)
+                    mean.len() == p
                         && weights.len().is_multiple_of(p)
                         && loadings.len() == weights.len()
                 }
@@ -1104,6 +1139,9 @@ impl Program {
         if has(|s| matches!(s, Stage::Project { .. })) {
             out += python::PROJECT;
         }
+        if has(|s| matches!(s, Stage::Filter { .. })) {
+            out += python::FILTER;
+        }
         out.push('\n');
         // The lines of each stage; the model's two after the split.
         let mut run = Vec::with_capacity(self.stages.len());
@@ -1154,6 +1192,19 @@ impl Program {
                     constant("A", list(weights));
                     constant("B", list(loadings));
                     format!("    x = _project(x, {tag}_A, {tag}_B)\n")
+                }
+                Stage::Filter {
+                    mean,
+                    weights,
+                    loadings,
+                    sequential,
+                    restore,
+                } => {
+                    constant("A", list(mean));
+                    constant("B", list(weights));
+                    constant("C", list(loadings));
+                    let (sequential, restore) = (truth(*sequential), truth(*restore));
+                    format!("    x = _filter(x, {tag}_A, {tag}_B, {tag}_C, {sequential}, {restore})\n")
                 }
                 Stage::Linear { bias, gain, coef } => {
                     let each: Vec<String> =
@@ -1224,6 +1275,14 @@ impl Program {
 fn list(values: &[f64]) -> String {
     let items: Vec<String> = values.iter().map(|v| format!("{v:?}")).collect();
     format!("[{}]", items.join(", "))
+}
+
+fn truth(value: bool) -> &'static str {
+    if value {
+        "True"
+    } else {
+        "False"
+    }
 }
 
 fn whole_list(values: &[usize]) -> String {

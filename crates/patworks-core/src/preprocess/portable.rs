@@ -52,6 +52,17 @@ pub enum Stage {
         weights: Vec<f64>,
         loadings: Vec<f64>,
     },
+    /// An orthogonal filter: the row minus `mean`, without its components (p
+    /// numbers of `weights` and of `loadings` for each), plus the mean again
+    /// with `restore`. `sequential`: the score of a component is taken of what
+    /// the ones before it left (OPLS, OSC), else of the whole row.
+    Filter {
+        mean: Vec<f64>,
+        weights: Vec<f64>,
+        loadings: Vec<f64>,
+        sequential: bool,
+        restore: bool,
+    },
     /// One output for each value of `bias`: `(row . coef_k) * gain_k +
     /// bias_k`, the coefficients of one output after those of another.
     Linear {
@@ -95,6 +106,12 @@ impl Stage {
             Stage::Window { kernel, edges, .. } => finite(kernel) && finite(edges),
             Stage::Scatter { weights, basis, .. } => finite(weights) && finite(basis),
             Stage::Project { weights, loadings } => finite(weights) && finite(loadings),
+            Stage::Filter {
+                mean,
+                weights,
+                loadings,
+                ..
+            } => finite(mean) && finite(weights) && finite(loadings),
             Stage::Linear { bias, gain, coef } => finite(bias) && finite(gain) && finite(coef),
         };
         if ok {
@@ -110,6 +127,7 @@ impl Stage {
     /// stage crosses from the object of the steps to that of the model.
     fn encode(&self, out: &mut Vec<f64>) {
         let whole = |v: &[usize]| v.iter().map(|&i| i as f64).collect::<Vec<f64>>();
+        let flags = |v: &[bool]| v.iter().map(|&f| f64::from(f)).collect::<Vec<f64>>();
         let (kind, parts): (f64, [Vec<f64>; 3]) = match self {
             Stage::Snv => (0.0, Default::default()),
             Stage::Select(c) => (1.0, [whole(c), vec![], vec![]]),
@@ -135,6 +153,20 @@ impl Stage {
             Stage::Project { weights, loadings } => {
                 (8.0, [weights.clone(), loadings.clone(), vec![]])
             }
+            Stage::Filter {
+                mean,
+                weights,
+                loadings,
+                sequential,
+                restore,
+            } => (
+                9.0,
+                [
+                    mean.clone(),
+                    [&weights[..], loadings].concat(),
+                    flags(&[*sequential, *restore]),
+                ],
+            ),
         };
         out.push(kind);
         for part in parts {
@@ -200,6 +232,13 @@ pub fn decode(data: &[f64]) -> Result<Vec<Stage>> {
             8 => Stage::Project {
                 weights: a,
                 loadings: b,
+            },
+            9 if c.len() == 2 && b.len().is_multiple_of(2) => Stage::Filter {
+                mean: a,
+                weights: b[..b.len() / 2].to_vec(),
+                loadings: b[b.len() / 2..].to_vec(),
+                sequential: c[0] != 0.0,
+                restore: c[1] != 0.0,
             },
             _ => return Err(bad()),
         });

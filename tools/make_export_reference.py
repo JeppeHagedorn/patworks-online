@@ -4,7 +4,8 @@
     python3 -I tools/make_export_reference.py
 
 An independent NumPy/SciPy implementation that shares no code with the
-engine or the generated source: MSC, EMSC and a scaled reference by numpy.linalg.lstsq, polynomial baselines by polyfit, Savitzky-Golay by
+engine or the generated source: MSC, EMSC and a scaled reference by numpy.linalg.lstsq, polynomial baselines by polyfit, the orthogonal
+filters from their papers (SVD, eigenvalues of the covariance), Savitzky-Golay by
 scipy.signal.savgol_filter, the gap derivative and the moving mean by
 scipy.ndimage.correlate1d, PLS1 by NIPALS with deflation, PCR by the SVD,
 leverage from the hat matrix of the centred scores (pinv), limits by
@@ -36,9 +37,92 @@ def array(rows):
     return np.array([[np.nan if v is None else v for v in row] for row in rows], dtype=float)
 
 
-def fit_step(step, X, axis):
+def leading(A, count):
+    """The first right singular vectors of A, as columns."""
+    return np.linalg.svd(A, full_matrices=False)[2][:count].T
+
+
+def within(X, labels):
+    """The rows of each label about their own mean, one block for each."""
+    labels = np.array(labels)
+    return [X[labels == k] - X[labels == k].mean(0) for k in np.unique(labels)]
+
+
+def filter_step(step, X, y):
+    """The orthogonal filters, from their papers (one response)."""
+    op, mean = step["op"], X.mean(0)
+    E, f = X - mean, y - y.mean()
+    external = np.array(step["xExternal"]) if "xExternal" in step else None
+    if op == "GLSW":
+        # (I + C / alpha^2)^(-1/2), C the covariance of the nuisance over its largest eigenvalue.
+        D, offset = external, 0
+        if step.get("mode") == "paired":
+            D = external - np.array(step["xReference"])
+            offset = D.mean(0)
+        if step.get("mode") == "grouped":
+            blocks = within(external, step["externalSampleIDs"])
+            C = sum(b.T @ b / (len(b) - 1) for b in blocks) / len(blocks)
+        else:
+            C = np.cov(D, rowvar=False)
+        d, V = np.linalg.eigh(C)
+        if step.get("normalization") != "covariance":
+            d = d / d.max()
+        G = V * (1 + np.maximum(d, 0) / step.get("alpha", 0.02) ** 2) ** -0.5 @ V.T
+        return lambda Z: (Z - offset) @ G
+    if op in ("EPO", "DirectOrthogonalization"):
+        # A projection: every direction at once.
+        if op == "DirectOrthogonalization":
+            P = leading(E - np.outer(f, f @ E) / (f @ f), step.get("numComponents", 1))
+        elif external is None:
+            P = np.zeros((X.shape[1], 0))
+        else:
+            blocks = within(external, step.get("externalSampleIDs", [0] * len(external)))
+            P = leading(np.vstack(blocks), step.get("numComponents", 2))
+        return lambda Z: Z - (Z - mean) @ P @ P.T
+    count, method = step.get("numComponents", 1), step.get("method")
+    parts = []
+    for _ in range(count):
+        if op == "OPLSFilter":
+            w = E.T @ f
+            w /= np.linalg.norm(w)
+            p = E.T @ (E @ w)
+            weight = p - (p @ w) * w
+        elif method == "fearn":
+            c = E.T @ f
+            weight = leading(E - np.outer(E @ c, c) / (c @ c), 1)[:, 0]
+        else:
+            t = E @ leading(E, 1)[:, 0]
+            inverse = np.linalg.pinv(E, rcond=1e-12)
+            for _ in range(500):
+                clean = t - f * (f @ t) / (f @ f)
+                weight = inverse @ clean if method == "wold" else E.T @ clean / np.linalg.norm(E.T @ clean)
+                new = E @ weight
+                done = np.linalg.norm(new - t) < 1e-6 * np.linalg.norm(t)
+                if method == "wold" or not done:
+                    t = new
+                if done:
+                    break
+            if method == "sjoblom":
+                weight = E.T @ (t - f * (f @ t) / (f @ f))
+        weight = weight / np.linalg.norm(weight)
+        score = E @ weight
+        loading = E.T @ score / (score @ score)
+        E = E - np.outer(score, loading)
+        parts.append((weight, loading))
+
+    def deflate(Z):
+        Z = Z - mean
+        for weight, loading in parts:
+            Z = Z - np.outer(Z @ weight, loading)
+        return Z + mean
+    return deflate
+
+
+def fit_step(step, X, axis, y):
     """(function of new rows, output axis) of one step learned from X."""
     op = step["op"]
+    if op in ("EPO", "GLSW", "DirectOrthogonalization", "OPLSFilter", "OSC"):
+        return filter_step(step, X, y), axis
     if op == "SNV":
         return (lambda Z: (Z - Z.mean(1, keepdims=True)) / Z.std(1, keepdims=True)), axis
     if op == "MSC":
@@ -187,7 +271,7 @@ def parametric_limits(Z, T, residual, confidence=0.95):
 def evaluate(steps, X, y, axis, probes, domain):
     Z, N, axis = X, probes, np.asarray(axis, dtype=float)
     for step in steps[:-1]:
-        apply, axis = fit_step(step, Z, axis)
+        apply, axis = fit_step(step, Z, axis, y)
         Z, N = apply(Z), apply(N)
     predict, latent, residual = fit_model(steps[-1], Z, y)
     out = {"predictions": predict(N).tolist()}
@@ -242,12 +326,16 @@ def main():
         steps = [step, {"op": "pls", "components": 3, "scale": False}]
         cases[name] = {"steps": steps, **evaluate(steps, calibration, np.array(beer["calibration"]["y"], dtype=float), beer["axis"], np.array(beer["test"]["X"]), True)}
     listed = patworks["catalogue"]
-    small = {"op": "pls", "components": 2, "scale": False}
     for name, step in listed["steps"].items():
+        step = {k: listed[v] if k in ("xExternal", "xReference") else v for k, v in step.items()}
         shift = listed["shift"] if name in listed["shifted"] else 0
-        cases[f"Catalogue_{name}"] = evaluate([step, small], array(listed["X"]), np.array(listed["y"]), listed["axis"], array(listed["probes"]) - shift, True)
+        cases[f"Catalogue_{name}"] = evaluate([step, {"op": "pls", "components": listed["components"].get(name, 2), "scale": False}], array(listed["X"]), np.array(listed["y"]), listed["axis"], array(listed["probes"]) - shift, True)
     steps = [{"op": "PolynomialBaseline", "order": 2}, {"op": "SNV"}, {"op": "pls", "components": 4, "scale": False}]
     cases["BeerDetrend"] = {"steps": steps, **evaluate(steps, calibration, np.array(beer["calibration"]["y"], dtype=float), beer["axis"], np.array(beer["test"]["X"]), True)}
+    # The filters that learn from y, behind SNV and before a selection.
+    for name, step in (("BeerOPLS", {"op": "OPLSFilter", "numComponents": 2}), ("BeerOSC", {"op": "OSC", "numComponents": 2, "method": "wold"})):
+        steps = [{"op": "SNV"}, step, {"op": "RangeSelector", "ranges": [[1200, 1800]]}, {"op": "pls", "components": 2, "scale": False}]
+        cases[name] = {"steps": steps, **evaluate(steps, calibration, np.array(beer["calibration"]["y"], dtype=float), beer["axis"], np.array(beer["test"]["X"]), True)}
     width = patworks["rawWidth"]
     cases["rawWidth"] = evaluate(
         [{"op": "MSC"}, {"op": "SavGol", "window": 7, "polyOrder": 2, "derivative": 1, "paddingMode": "interp"},

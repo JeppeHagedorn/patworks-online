@@ -132,6 +132,7 @@ const fails = (what, files, text) => {
   const out = verify(files);
   check(`verify.py fails: ${what}`, out.status !== 0 && out.stderr.includes(text), out.stderr.trim().split("\n").pop() || out.stdout);
 };
+const same = (a, b) => a.length === b.length && Array.from(a).every((v, i) => v === b[i]);
 /** Predictions and assess() of the generated module against the NumPy reference. */
 function independent(name, source, probes, expected, method = "parametric") {
   const out = call(source, probes.map((r) => [expected.t2 ? "assess" : "predict", list(r)]));
@@ -529,7 +530,7 @@ console.log("Steps whose numbers come from fitting them again");
     "a spectrum 1000 times weaker": Array.from(spectra[1], (v) => v / 1000),
     "a negative spectrum": Array.from(spectra[2], (v) => -v),
   };
-  for (const [name, stricter] of [["BeerEMSC"], ["BeerEMSCFull"], ["BeerDetrend", ["a flat scan", "a parabola"]]]) {
+  for (const [name, stricter] of [["BeerEMSC"], ["BeerEMSCFull"], ["BeerDetrend", ["a flat scan", "a parabola"]], ["BeerOPLS"], ["BeerOSC"]]) {
     const { steps, ...expected } = reference.cases[name];
     const fitted = await pw.pipeline(...steps.map(make)).fit(cal);
     const { files, manifest } = await pw.exportBundle(fitted, test, { calibration: cal, alignment: "strict" });
@@ -545,19 +546,38 @@ console.log("Steps whose numbers come from fitting them again");
     check(`${name}: a step named in small letters`, (await pw.exportBundle(lower, test)).manifest.Steps[0] === `patworks.preprocessing.${op}`);
   }
 
-  // The baselines of PATworks' catalogue, and three with their other options.
+  // The baselines and filters of PATworks' catalogue, and others with their other options.
   const C = patworks.catalogue;
   const listed = dataset(rows(C.X), C.y, C.axis);
   const small = pw.pls({ components: 2 });
-  for (const [name, step] of Object.entries(C.steps)) {
+  for (const [name, { xExternal, xReference, ...rest }] of Object.entries(C.steps)) {
+    const step = { ...rest, ...(xExternal && { xExternal: C[xExternal] }), ...(xReference && { xReference: C[xReference] }) };
     const shift = C.shifted.includes(name) ? C.shift : 0;
     const probes = rows(C.probes).map((r) => r.map((v) => v - shift));
-    const fitted = await pw.pipeline(make(step), small).fit(listed);
+    const fitted = await pw.pipeline(make(step), pw.pls({ components: C.components[name] ?? 2 })).fit(listed);
     const { files } = await pw.exportBundle(fitted, probes, { calibration: listed });
     passes(name, files, ["PASS reference.tsv (6 rows)"]);
     independent(name, files["Calibration.py"], probes, reference.cases[`Catalogue_${name}`]);
     keepsRows(name, files, step.reference ? listed.take(listed.ids.map((_, i) => i).slice(1)) : listed, probes.flat()); // (the reference spectrum is an option, here the first row)
     await asEngine(name, fitted, files["Calibration.py"], { "a flat scan": Array(65).fill(0.1), "all zeros": Array(65).fill(0), "a band of zeros": probes[0].map((v, j) => (j < 9 ? 0 : v)) });
+  }
+  // What a filter learned is in fitted.filters: the program has these numbers.
+  for (const [name, step, sequential, restore] of [["OPLSFilter", pw.oplsFilter({ numComponents: 2 }), "True", "True"], ["EPO", pw.epo({ numComponents: 2, xExternal: C.external }), "False", "True"], ["GLSW", pw.glsw({ xExternal: C.external, numComponents: 4 }), "False", "False"]]) {
+    const fitted = await pw.pipeline(step, small).fit(listed);
+    const { source } = await pw.exportModel(fitted);
+    const [{ weights, loadings, attenuations }] = fitted.filters;
+    const constant = (letter) => JSON.parse(new RegExp(`^_S1_${letter} = (.*)$`, "m").exec(source)[1]);
+    const taken = name === "GLSW" ? weights.map((w, k) => w.map((v) => v * (1 - attenuations[k]))) : loadings;
+    check(`${name}: the numbers of fitted.filters, in PATworks' order of the components`, same(constant("B"), weights.flatMap((w) => [...w])) && same(constant("C"), taken.flatMap((w) => [...w])) && source.includes(`_filter(x, _S1_A, _S1_B, _S1_C, ${sequential}, ${restore})`));
+  }
+  // Before several responses: a program with an output for each.
+  const pair = several(listed, Array.from(listed.y).flatMap((v, i) => [v, listed.X[65 * i + 45]]), ["a", "b"]);
+  for (const [name, step] of [["EPO", pw.epo({ xExternal: C.external })], ["GLSW", pw.glsw({ xExternal: C.external })]]) {
+    const fitted = await pw.pipeline(step, small).fit(pair);
+    const { files } = await pw.exportBundle(fitted, rows(C.probes), { calibration: pair });
+    passes(`${name} before two responses`, files, ["PASS reference.tsv (6 rows)"]);
+    const { values } = await fitted.predict(dataset(rows(C.probes), null, C.axis));
+    close(`${name} before two responses: the engine's predictions`, call(files["Calibration.py"], rows(C.probes).map((row) => ["predict", list(row)])).flatMap((o) => o.value), values);
   }
   for (const [name, step] of [["LinearBaseline", pw.linearBaseline()], ["ConstantBaseline", pw.constantBaseline()], ["detrend", pw.detrend({ order: 0 })]]) {
     const fitted = await pw.pipeline(step, pw.snv(), small).fit(listed);

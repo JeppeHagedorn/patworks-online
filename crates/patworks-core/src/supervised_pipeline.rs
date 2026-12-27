@@ -1515,9 +1515,7 @@ impl FittedChain {
             match item {
                 FittedItem::Steps(f) => stages.extend(f.portable_stages(position)?),
                 FittedItem::Mask(kept) => stages.push(Stage::Select(kept.clone()).checked()?),
-                FittedItem::Filter(k) => {
-                    return Err(unsupported(position, self.filters[*k].fitted.kind, ""))
-                }
+                FittedItem::Filter(k) => stages.push(self.filters[*k].fitted.portable_stage()?),
                 FittedItem::Smoother(f) => return Err(unsupported(position, f.step.name(), "")),
                 FittedItem::Prep(f) => stages.push(f.portable_stage(position)?),
                 FittedItem::Pca(_) => return Err(unsupported(position, "PCA", "")),

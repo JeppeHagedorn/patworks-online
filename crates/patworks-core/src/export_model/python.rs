@@ -115,6 +115,20 @@ def _project(x, weights, loadings):
     return y
 "#;
 
+/// [`crate::preprocess::portable::Stage::Filter`]: PATworks' operations
+/// "project" and "sequential".
+pub const FILTER: &str = r#"
+def _filter(x, mean, weights, loadings, sequential, restore):
+    # The row about the mean without the components of an orthogonal filter.
+    p = len(x)
+    z = [v-m for v,m in zip(x, mean)]
+    y = z
+    for j in range(0, len(weights), p):
+        score = math.fsum(v*w for v,w in zip(y if sequential else z, weights[j:j+p]))
+        y = [v-score*w for v,w in zip(y, loadings[j:j+p])]
+    return _checked([v+m for v,m in zip(y, mean)] if restore else y)
+"#;
+
 pub const ENTRY: &str = r#"
 @_finite
 def @ENTRY@(row):
