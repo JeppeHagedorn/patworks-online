@@ -9868,6 +9868,8 @@ const { source, report } = await pw.exportModel(fitted, { filename: "beer_model.
 const { files, manifest } = await pw.exportBundle(fitted, test, { calibration: cal, modelID: "beer-2026-01" });
 // files: Calibration.py, verify.py, manifest.json, README.md, reference.tsv
 // (and nonfinite.tsv when the pipeline accepts missing values)
+const { source: checked } = await pw.exportModel(fitted, { alignment: "strict" });
+// predict(row, {"XAxis": [...], "XAxisUnits": "nm"}): refuses a row on another axis
 ```
 
 `import beer_model; beer_model.predict(row)` takes one raw spectrum on the
@@ -9885,10 +9887,27 @@ all.
 | `calibration` | the pipeline's own calibration rows, in order (after `missingY: "omit"` those with every reference, `cal.whereReferences()`): adds `assess(row)` with T², Q, leverage, their limits, three flags and `outside_domain` (any of the three). PLS and PCR only |
 | `limitMethod` | the T² and Q limits of `assess`: `"parametric"` (default), those `fitted.diagnostics()` and the page apply to a new spectrum, or `"percentile"`, from the calibration rows' own distances. Needs `calibration` |
 | `confidence` | the confidence of the three limits (0.95). Needs `calibration` |
+| `alignment` | what the program asks about the axis of each row: `"positional"` (default, as PATworks without a FeatureSchema step) nothing, `"strict"` that it is the axis of the calibration, or `"reorder"` that it is once the channels are put in the order of the calibration. See *The axis of a row* |
+| `axisTolerance` | how far a coordinate may lie from that of the calibration, in units of the axis (0: not at all). Less than half the distance of two channels; needs `alignment` |
 | `modelID` (exportBundle) | text for the manifest |
 | `absTol`, `relTol` (exportBundle) | the tolerance written into `verify.py` |
 | `allowTrainingData` | PATworks' disclosure guard: without it a model that must carry training spectra (nonlinear LS-SVM) is refused as `TRAINING_DATA_EXPORT`. The port exports no such model yet, so with it the answer is `UNSUPPORTED_EXPORT` |
 | `allowNonconvergedEM` | export a `pls()` whose `missingX: "em"` imputation did not converge; without it that is refused as `NONCONVERGED_EM` |
+
+**The axis of a row.** A positional program takes 926 numbers and cannot know
+that they come from high to low, from an instrument with another axis, or in
+cm⁻¹: it answers with a number that means nothing. With `alignment: "strict"`
+its functions are `predict(row, metadata)`, `predict_many(rows, metadata)` and
+`assess(row, metadata)`, `metadata = {"XAxis": [...], "XAxisUnits": "nm"}`, and a
+row with another header is refused with PATworks' name first:
+`FeatureAxis` (another axis or order, a coordinate twice or missing),
+`FeatureUnits`, `MissingFeatureMetadata`. `"reorder"` accepts the channels in any
+order. The unit is asked for where the data had one, and compared letter by
+letter. In a bundle `invalid-header.tsv` and `reversed.tsv` let `verify.py` prove
+it, each tried here first with `pw.featureSchema()`; `metadata` is no option of
+`exportBundle`, as the header is the model's own axis. Nothing is interpolated:
+bring a spectrum on another axis onto the model's before the call. Neither can
+see values that were exchanged under an unchanged axis.
 
 **After an imputation.** A `pls()` fitted with `missingX: "em"` is exported as
 the model it is, and its code refuses NaN. If the imputation did not
@@ -9965,8 +9984,9 @@ filter weights, the scatter reference, loadings, limits) and the probes you
 pass, whose values are written out in `reference.tsv`; use rows you may
 share. No calibration row, reference value, id, name (also of a response) or group is
 in any file. Names and units are data, never code: the Python is fixed text with
-numbers filled in, and only `manifest.json` carries text of yours
-(`modelID`, the axis unit), JSON-quoted. A mean or a loading can still tell
+numbers filled in. `manifest.json` carries text of yours (`modelID`, the axis
+unit), JSON-quoted; with an `alignment` the axis is in the source and its unit
+too, as the hexadecimal digits of its UTF-8 bytes, as PATworks writes it. A mean or a loading can still tell
 something about the calibration set; for a set of one or two rows, a lot.
 
 **Limits.** By default the T² limit is the F prediction limit and the Q limit
@@ -12019,9 +12039,16 @@ identifiers. Indices and fold numbers are 0-based.
   - `calibration` is the dataset the pipeline was fitted on, not
     preprocessed-model rows; other or reordered rows are refused
     (`NOT_CALIBRATION`) as in PATworks.
-  - No FeatureSchema step, so columns are always positional and `metadata`
-    is refused (`patworks:io:NoExportSchema`). `manifest.json` has `Axis` and
-    `AxisUnit` instead, and `Engine` where PATworks has `MATLABRelease`.
+  - The check of the axis is an option (`alignment`, `axisTolerance`) and not
+    a FeatureSchema step: a dataset has its axis, and `predict` always compares
+    it. It knows the coordinates and their unit; FeatureNames and FeatureUnits,
+    which a dataset has not, are not asked for and not read, so
+    `FeatureIdentity`, `DuplicateFeatures` and `FeatureOrder` do not arise. A
+    list of coordinates of another length is `FeatureAxis`, as the step says;
+    PATworks' Python says "Expected one XAxis per channel". `metadata` is
+    refused (`patworks:io:NoExportSchema`), as the header of the probes is the
+    model's axis. `manifest.json` has `Axis` and `AxisUnit` for a positional
+    model too, and `Engine` where PATworks has `MATLABRelease`.
   - The generated SNV and MSC refuse a spectrum that is flat by either of the
     engine's rules (see *Flat spectra*); PATworks' source has the rule for the
     range alone, so it can answer where this engine does not.

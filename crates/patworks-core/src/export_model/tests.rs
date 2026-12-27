@@ -350,19 +350,87 @@ fn numbers_are_python_floats_and_the_verifier_is_filled_in() {
         "[1.0, -0.0, 1e-7, 1e22, 0.1]"
     );
     let (x, y, groups) = data();
-    let (_, z) = fit("[]", &x, &y, &groups);
+    let imputer = r#"[{"step":"FittedImputer","Strategy":"mean"}]"#;
+    let (chain, z) = fit(imputer, &x, &y, &groups);
     let pls = Pls::fit(&z, &y, 2, false).unwrap();
     let none = Mat::zeros(0, z.cols);
     let (d, _) = Domain::new(Latent::Pls(&pls), &z, 0.9, PARAMETRIC, &none).unwrap();
-    let text = verifier(4, 1, Some(&d), true, 2, 1e-10, 0.0).unwrap();
+    let text = program(&chain, Final::Pls(&pls))
+        .verifier(Some(&d), 2, 1e-10, 0.0)
+        .unwrap();
     assert!(text.contains("if model.LIMIT_METHOD != 'parametric' or model.CONFIDENCE != 0.9:"));
-    assert!(text.contains("P, Q = 4, 11") && text.contains("ABS, REL = 1e-10, 0.0"));
+    assert!(text.contains("P, Q = 40, 11") && text.contains("ABS, REL = 1e-10, 0.0"));
     assert!(
         text.contains("nonfinite.tsv") && text.contains("model.assess(row)") && !text.contains('@')
     );
-    assert!(verifier(4, 1, None, false, 2, -1.0, 0.0).is_err());
-    let bare = verifier(4, 1, None, false, 2, 0.0, 0.0).unwrap();
+    let bare = program(&fit("[]", &x, &y, &groups).0, Final::Pls(&pls));
+    assert!(bare.verifier(None, 2, -1.0, 0.0).is_err());
+    let bare = bare.verifier(None, 2, 0.0, 0.0).unwrap();
     assert!(!bare.contains("nonfinite.tsv") && !bare.contains("LIMIT_METHOD"));
+}
+
+#[test]
+fn a_program_that_checks_the_axis_holds_its_unit_as_digits() {
+    let (x, y, groups) = data();
+    let (chain, z) = fit("[]", &x, &y, &groups);
+    let pls = Pls::fit(&z, &y, 2, false).unwrap();
+    let none = Mat::zeros(0, z.cols);
+    let (d, _) = Domain::new(Latent::Pls(&pls), &z, 0.9, PARAMETRIC, &none).unwrap();
+    let mut exported = program(&chain, Final::Pls(&pls));
+    let positional = exported.python(Some(&d));
+    let axis: Vec<f64> = (0..40).map(|j| 900.0 + f64::from(j)).collect();
+    let unit = "'\"\\\n@OUTER@\u{b5}m";
+    let schema = |axis: &[f64], unit: Option<&str>, tolerance, reorder| {
+        Schema::new(axis.to_vec(), unit.map(String::from), tolerance, reorder)
+    };
+    for reorder in [false, true] {
+        exported
+            .align(schema(&axis, Some(unit), 0.25, reorder).unwrap())
+            .unwrap();
+        let source = exported.python(Some(&d));
+        assert!(source.contains("bytes.fromhex('27225c0a404f5554455240c2b56d').decode('utf-8')"));
+        assert!(source.is_ascii() && source.lines().all(|l| !l.contains('@') || l == "@_finite"));
+        for part in [
+            "def predict(row, metadata):",
+            "def predict_many(rows, metadata):",
+            "def assess(row, metadata):",
+            "def _ordered(row):",
+            "_TOL = 0.25",
+        ] {
+            assert!(source.contains(part), "{part}");
+        }
+        assert!(!source.contains("def predict(row):"));
+        assert!(source.contains(if reorder {
+            "_REORDER = True"
+        } else {
+            "_REORDER = False"
+        }));
+        let verify = exported.verifier(Some(&d), 2, 0.0, 0.0).unwrap();
+        assert!(verify.contains("verify(\"invalid-header.tsv\", 1, \"FeatureUnits\")"));
+        let reversed = if reorder { "" } else { "FeatureAxis" };
+        assert!(verify.contains(&format!("verify(\"reversed.tsv\", 1, \"{reversed}\")")));
+        assert!(verify.contains("model.predict(row, metadata)") && !verify.contains('@'));
+    }
+    exported
+        .align(schema(&axis, None, 0.0, false).unwrap())
+        .unwrap();
+    assert!(exported.python(None).contains("_AXIS_UNIT = None"));
+    let verify = exported.verifier(None, 2, 0.0, 0.0).unwrap();
+    assert!(verify.contains("verify(\"invalid-header.tsv\", 1, \"MissingFeatureMetadata\")"));
+    // Two channels within twice the tolerance could be either.
+    for (axis, tolerance) in [
+        (&axis[..], 0.5),
+        (&[1.0, 1.0], 0.0),
+        (&[1.0, f64::NAN], 0.0),
+    ] {
+        let e = schema(axis, None, tolerance, true).unwrap_err();
+        assert_eq!(e.id, "patworks:io:FeatureAxis");
+    }
+    assert!(schema(&axis, Some(""), 0.0, true).is_err());
+    assert!(exported
+        .align(schema(&axis[1..], None, 0.0, true).unwrap())
+        .is_err());
+    assert!(positional.contains("def predict(row):") && !positional.contains("metadata"));
 }
 
 /// The exact sum by integers: every value is a multiple of 2^-60 below 2^60.
@@ -468,6 +536,7 @@ fn the_exported_assess_gives_the_reference_metrics() {
             let bare = Program {
                 width: z.cols,
                 stages: whole.stages[whole.stages.len() - 2..].to_vec(),
+                schema: None,
             };
             for (i, row) in reference.iter().enumerate() {
                 let (output, own) = bare.assess(probes.row(i), &d).unwrap();
@@ -533,7 +602,7 @@ fn several_responses_are_exported_together() {
             .split("\n]")
             .next();
         assert_eq!(rows.unwrap().lines().count(), q);
-        let verify = verifier(x.cols, q, Some(&domain), false, 2, 0.0, 1e-10).unwrap();
+        let verify = exported.verifier(Some(&domain), 2, 0.0, 1e-10).unwrap();
         assert!(verify.contains(&format!("P, Q = {}, 13", x.cols)));
     }
 }

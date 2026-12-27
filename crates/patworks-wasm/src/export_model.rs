@@ -5,7 +5,7 @@
 //! `web/patworks.js` checks the arguments and writes the manifest.
 
 use super::{js_error, matrix_of, JsError, MlrModel, PcrModel, Pls2Model, PlsModel};
-use patworks_core::export_model::{model_stages, verifier, Domain, Final, LimitMethod, Program};
+use patworks_core::export_model::{model_stages, Domain, Final, LimitMethod, Program, Schema};
 use patworks_core::json::Value;
 use patworks_core::outliers::Latent;
 use patworks_core::preprocess::portable::decode;
@@ -125,6 +125,21 @@ impl ExportProgram {
         self.program.accepts_missing()
     }
 
+    /// Let the program check the axis of each row: `axis` and its `unit` (none
+    /// without one) as the calibration had them, and whether other orders of
+    /// the channels are put right.
+    pub fn align(
+        &mut self,
+        axis: &[f64],
+        unit: Option<String>,
+        tolerance: f64,
+        reorder: bool,
+    ) -> Result<(), JsError> {
+        Schema::new(axis.to_vec(), unit, tolerance, reorder)
+            .and_then(|schema| self.program.align(schema))
+            .map_err(js_error)
+    }
+
     /// The Python module's text.
     pub fn python(&self) -> String {
         self.program.python(self.domain.as_ref())
@@ -171,15 +186,8 @@ impl ExportProgram {
 
     /// `verify.py` for `rows` reference rows.
     pub fn verifier(&self, rows: usize, abs_tol: f64, rel_tol: f64) -> Result<String, JsError> {
-        verifier(
-            self.program.width,
-            self.program.outputs(),
-            self.domain.as_ref(),
-            self.program.accepts_missing(),
-            rows,
-            abs_tol,
-            rel_tol,
-        )
-        .map_err(js_error)
+        self.program
+            .verifier(self.domain.as_ref(), rows, abs_tol, rel_tol)
+            .map_err(js_error)
     }
 }

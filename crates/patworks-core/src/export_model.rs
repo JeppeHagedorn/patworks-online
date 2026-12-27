@@ -14,8 +14,10 @@
 //! probes never enter the limits. By default the T2 and Q limits are those
 //! the engine applies to a new sample ([`LimitMethod`]).
 //!
-//! The source contains numbers and fixed text only. No name, label, unit or
-//! other text of the data can reach it: nothing here takes one.
+//! The source contains numbers and fixed text only. No name, label or other
+//! text of the data can reach it. The one text taken here is the unit of the
+//! axis, for a program that checks it ([`Schema`]): it is written as the
+//! hexadecimal digits of its bytes, so that it is data and never code.
 
 mod python;
 
@@ -394,12 +396,88 @@ impl Domain {
 
 // ------------------------------------------------------------------ program
 
+/// What a program asks of the axis of each row (PATworks' `FeatureSchema`,
+/// for the two of its fields that a dataset has): the calibration's
+/// coordinates in the calibration's order, and its unit.
+#[derive(Clone, Debug)]
+pub struct Schema {
+    axis: Vec<f64>,
+    unit: Option<String>,
+    tolerance: f64,
+    reorder: bool,
+}
+
+impl Schema {
+    /// `reorder`: put the channels of a row in the calibration's order by
+    /// their coordinates; else another order is another axis and is refused.
+    pub fn new(
+        axis: Vec<f64>,
+        unit: Option<String>,
+        tolerance: f64,
+        reorder: bool,
+    ) -> Result<Schema> {
+        let mut sorted = axis.clone();
+        crate::sort::sort_f64(&mut sorted);
+        let clear = |w: &[f64]| w[1] - w[0] > 2.0 * tolerance;
+        let numbers = axis.iter().all(|v| v.is_finite());
+        if !(numbers && tolerance.is_finite() && tolerance >= 0.0 && sorted.windows(2).all(clear)) {
+            return Err(Error::new(
+                "patworks:io:FeatureAxis",
+                "Axis coordinates are duplicate or ambiguous at this tolerance.",
+            ));
+        }
+        if unit.as_deref() == Some("") {
+            return Err(Error::new(
+                "patworks:io:FeatureUnits",
+                "The unit of the axis must be nonempty text.",
+            ));
+        }
+        Ok(Schema {
+            axis,
+            unit,
+            tolerance,
+            reorder,
+        })
+    }
+
+    fn python(&self) -> String {
+        let unit = self.unit.as_ref().map_or("None".to_string(), |unit| {
+            let digits: String = unit.bytes().map(|b| format!("{b:02x}")).collect();
+            format!("bytes.fromhex('{digits}').decode('utf-8')")
+        });
+        python::SCHEMA
+            .replace("@AXIS@", &list(&self.axis))
+            .replace("@UNIT@", &unit)
+            .replace("@TOL@", &format!("{:?}", self.tolerance))
+            .replace("@REORDER@", if self.reorder { "True" } else { "False" })
+    }
+
+    /// The files of a bundle whose header is not the calibration's, with the
+    /// refusal each has to meet ("" for none).
+    fn header_checks(&self) -> Vec<(&'static str, &'static str)> {
+        let wrong = match self.unit {
+            Some(_) => "FeatureUnits",
+            None => "MissingFeatureMetadata",
+        };
+        let mut checks = vec![("invalid-header.tsv", wrong)];
+        if self.axis.len() > 1 {
+            checks.push((
+                "reversed.tsv",
+                if self.reorder { "" } else { "FeatureAxis" },
+            ));
+        }
+        checks
+    }
+}
+
 /// An exportable calibration: the stages of the whole pipeline (the last two
 /// are the model's) on rows of `width` values.
 #[derive(Clone, Debug)]
 pub struct Program {
     pub width: usize,
     pub stages: Vec<Stage>,
+    /// None: rows are positional, as PATworks' without a FeatureSchema.
+    schema: Option<Schema>,
 }
 
 /// Python's `math.fsum`: the exact sum, rounded once, so that a check here
@@ -588,7 +666,10 @@ fn apply_one(stage: &Stage, x: &[f64], noise: &mut Option<Noise>) -> Option<Vec<
             let used = x.iter().zip(weights).filter(|(_, w)| **w != 0.0);
             for values in [x, &used.map(|(v, _)| *v).collect::<Vec<f64>>()] {
                 let mean = sum(values.iter().map(|v| v / values.len() as f64));
-                flat(values, &values.iter().map(|v| v - mean).collect::<Vec<f64>>())?;
+                flat(
+                    values,
+                    &values.iter().map(|v| v - mean).collect::<Vec<f64>>(),
+                )?;
             }
             let z: Vec<f64> = x.iter().zip(weights).map(|(v, w)| v * w).collect();
             let slope = total(z.iter().zip(&basis[..p]).map(|(a, b)| a * b), noise);
@@ -662,7 +743,20 @@ impl Program {
         {
             return Err(invalid("The last two stages must be the model's."));
         }
-        Ok(Program { width, stages })
+        Ok(Program {
+            width,
+            stages,
+            schema: None,
+        })
+    }
+
+    /// Let the program check the axis of each row.
+    pub fn align(&mut self, schema: Schema) -> Result<()> {
+        if schema.axis.len() != self.width {
+            return Err(invalid("The axis does not fit the rows."));
+        }
+        self.schema = Some(schema);
+        Ok(())
     }
 
     /// Whether the pipeline starts with an imputer (NaN marks a gap).
@@ -923,7 +1017,9 @@ impl Program {
     /// The standalone Python module (PATworks `emitPython`).
     pub fn python(&self, domain: Option<&Domain>) -> String {
         let has = |test: fn(&Stage) -> bool| self.stages.iter().any(test);
+        let aligned = usize::from(self.schema.is_some());
         let mut out = python::HEAD
+            .replace("@USE@", python::USE[aligned])
             .replace(
                 "@NOTE@",
                 if self.accepts_missing() {
@@ -1006,10 +1102,11 @@ impl Program {
             });
         }
         let last = run.split_off(run.len() - 2);
-        let mut entry = "predict";
+        let outer = ["predict", "_ordered"][aligned];
+        let mut entry = outer;
         if domain.is_some() {
             // The exact prefix once, for the output and the diagnostics.
-            out += python::FINISH;
+            out += &python::FINISH.replace("@OUTER@", outer);
             out += &last.concat();
             out += "    return x\n";
             entry = "_prepare";
@@ -1024,7 +1121,10 @@ impl Program {
         };
         out += &run.concat();
         out += "    return x\n";
-        out += python::MANY;
+        match &self.schema {
+            Some(schema) => out += &schema.python(),
+            None => out += python::MANY,
+        }
         if let Some(d) = domain {
             let ([t2, q, h], rules) = (d.limits, d.limit_method.rules());
             out += &format!(
@@ -1043,7 +1143,11 @@ impl Program {
             ] {
                 out += &format!("_D{name} = {}\n", list(values));
             }
-            out += &python::ASSESS.replace("@N@", &d.rows.to_string());
+            let row = ["row", "_align(row, _feature_order(metadata))"][aligned];
+            out += &python::ASSESS
+                .replace("@N@", &d.rows.to_string())
+                .replace("@ARGS@", ["", ", metadata"][aligned])
+                .replace("@ROW@", row);
         }
         out
     }
@@ -1066,60 +1170,71 @@ fn whole_list(values: &[usize]) -> String {
 /// The error text of every nonfinite refusal of the generated source.
 pub const NONFINITE: &str = "Nonfinite input or intermediate result";
 
-/// A bundle's `verify.py` (PATworks `bundleVerifier`) for a model of
-/// `outputs` responses: `reference_rows` check rows, the refusal rows when the model accepts gaps, the limit rule
-/// of `domain`, and the tolerances, which live here and not in the manifest.
-pub fn verifier(
-    width: usize,
-    outputs: usize,
-    domain: Option<&Domain>,
-    gaps: bool,
-    reference_rows: usize,
-    abs_tol: f64,
-    rel_tol: f64,
-) -> Result<String> {
-    if ![abs_tol, rel_tol]
-        .iter()
-        .all(|v| v.is_finite() && *v >= 0.0)
-    {
-        return Err(Error::new(
-            "patworks:io:ExportTolerance",
-            "AbsTol and RelTol must be finite and nonnegative.",
-        ));
-    }
-    let mut others = "lambda: model.predict_many([row])".to_string();
-    let mut extra = "";
-    let mut outputs = outputs;
-    let mut checks = String::new();
-    if let Some(d) = domain {
-        // The source must carry the limit rule it was exported with.
-        checks = format!(
-            "    if model.LIMIT_METHOD != '{}' or model.CONFIDENCE != {:?}:\n        raise ValueError(\"Limit rule differs from the exported one\")\n",
-            d.limit_method.name(),
-            d.confidence
-        );
-        others += ", lambda: model.assess(row)";
-        outputs += VERIFICATION_COLUMNS.len();
-        extra = r#"            d = model.assess(row)
+impl Program {
+    /// A bundle's `verify.py` (PATworks `bundleVerifier`): `reference_rows`
+    /// check rows, those a wrong header or an infinite value makes it refuse,
+    /// the limit rule of `domain`, and the tolerances, which live here and not
+    /// in the manifest.
+    pub fn verifier(
+        &self,
+        domain: Option<&Domain>,
+        reference_rows: usize,
+        abs_tol: f64,
+        rel_tol: f64,
+    ) -> Result<String> {
+        if ![abs_tol, rel_tol]
+            .iter()
+            .all(|v| v.is_finite() && *v >= 0.0)
+        {
+            return Err(Error::new(
+                "patworks:io:ExportTolerance",
+                "AbsTol and RelTol must be finite and nonnegative.",
+            ));
+        }
+        let gaps = self.accepts_missing();
+        let aligned = usize::from(self.schema.is_some());
+        let mut others = "lambda: model.predict_many([row]@META@)".to_string();
+        let mut extra = "";
+        let mut outputs = self.outputs();
+        let mut checks = String::new();
+        if let Some(d) = domain {
+            // The source must carry the limit rule it was exported with.
+            checks = format!(
+                "    if model.LIMIT_METHOD != '{}' or model.CONFIDENCE != {:?}:\n        raise ValueError(\"Limit rule differs from the exported one\")\n",
+                d.limit_method.name(),
+                d.confidence
+            );
+            others += ", lambda: model.assess(row@META@)";
+            outputs += VERIFICATION_COLUMNS.len();
+            extra = r#"            d = model.assess(row@META@)
             if actual != d["output"]:
                 raise ValueError("assessment output differs from direct operation")
             actual = actual + [d[k] for k in ("t2", "q", "leverage", "t2_limit", "q_limit",
                 "leverage_limit", "t2_flag", "q_flag", "leverage_flag", "outside_domain")]
 "#;
+        }
+        let mut cases = vec![("reference.tsv", reference_rows, "")];
+        for (file, rejection) in self.schema.iter().flat_map(Schema::header_checks) {
+            cases.push((file, 1, rejection));
+        }
+        if gaps {
+            cases.push(("nonfinite.tsv", 3, NONFINITE));
+        }
+        for (file, rows, rejection) in cases {
+            checks += &format!("    verify(\"{file}\", {rows}, \"{rejection}\")\n");
+        }
+        Ok(python::VERIFY
+            .replace("@P@", &self.width.to_string())
+            .replace("@Q@", &outputs.to_string())
+            .replace("@ABS@", &format!("{abs_tol:?}"))
+            .replace("@REL@", &format!("{rel_tol:?}"))
+            .replace("@GAPS@", if gaps { "True" } else { "False" })
+            .replace("@HEADER@", python::HEADER[aligned])
+            .replace("@EXTRA@", extra)
+            .replace("@OTHERS@", &others)
+            .replace("@META@", ["", ", metadata"][aligned])
+            .replace("@CHECKS@", &checks))
     }
-    checks += &format!("    verify(\"reference.tsv\", {reference_rows}, \"\")\n");
-    if gaps {
-        checks += &format!("    verify(\"nonfinite.tsv\", 3, \"{NONFINITE}\")\n");
-    }
-    Ok(python::VERIFY
-        .replace("@P@", &width.to_string())
-        .replace("@Q@", &outputs.to_string())
-        .replace("@ABS@", &format!("{abs_tol:?}"))
-        .replace("@REL@", &format!("{rel_tol:?}"))
-        .replace("@GAPS@", if gaps { "True" } else { "False" })
-        .replace("@EXTRA@", extra)
-        .replace("@OTHERS@", &others)
-        .replace("@CHECKS@", &checks))
 }
 
 #[cfg(test)]

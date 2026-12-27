@@ -1,9 +1,9 @@
 //! The fixed Python text of an exported model: PATworks' `emitPython` and
 //! `bundleVerifier` templates, with "WebAssembly" for "MATLAB" and the
-//! engine's stricter flat-spectrum rule. Only numbers and the names of
-//! fixed operations are ever inserted.
+//! engine's stricter flat-spectrum rule. Only numbers, hexadecimal digits and
+//! the names of fixed operations are ever inserted.
 
-pub const HEAD: &str = r#"# PATworks. Use finite numeric rows in the training column order.@NOTE@
+pub const HEAD: &str = r#"# PATworks. @USE@@NOTE@
 import math
 from numbers import Real
 
@@ -25,6 +25,13 @@ def _finite(f):
     checked.__name__, checked.__doc__ = f.__name__, f.__doc__
     return checked
 "#;
+
+/// What the first line asks for, and what it says of a program that checks
+/// the axis ([`super::Schema`]).
+pub const USE: [&str; 2] = [
+    "Use finite numeric rows in the training column order.",
+    "Supply the axis of each row in the metadata dictionary.",
+];
 
 pub const IMPUTER_NOTE: &str = " NaN marks a missing channel; the fitted imputer fills it.";
 
@@ -117,7 +124,7 @@ pub const IMPUTER_GUARD: &str = r#"    x = [float(v) for v in values]
 
 pub const FINISH: &str = r#"
 @_finite
-def predict(row):
+def @OUTER@(row):
     return _finish(_prepare(row))
 
 @_finite
@@ -129,11 +136,67 @@ def predict_many(rows):
     return [predict(row) for row in rows]
 "#;
 
+/// PATworks' `emitFeatureSchema` for an axis and its unit, which are all that
+/// a dataset has: no channel names and no unit of the values. The unit is
+/// written as the hexadecimal digits of its UTF-8 bytes, so no text of a user
+/// is ever code.
+pub const SCHEMA: &str = r#"
+_AXIS = @AXIS@
+_AXIS_UNIT = @UNIT@
+_TOL = @TOL@
+_REORDER = @REORDER@
+
+@_finite
+def _feature_order(metadata):
+    # Which value of the row belongs to each fitted channel, or a refusal.
+    if not isinstance(metadata, dict):
+        raise ValueError('MissingFeatureMetadata: expected a dictionary')
+    axis = metadata.get('XAxis')
+    if axis is None:
+        raise ValueError('MissingFeatureMetadata: XAxis')
+    axis = [axis] if isinstance(axis, (str, bytes)) or not hasattr(axis, '__iter__') else list(axis)
+    unit = metadata.get('XAxisUnits')
+    if _AXIS_UNIT is not None and unit is None:
+        raise ValueError('MissingFeatureMetadata: XAxisUnits')
+    if len(axis) != N_FEATURES:
+        raise ValueError('FeatureAxis: expected one coordinate per channel')
+    if any(isinstance(v, bool) or not isinstance(v, Real) or not math.isfinite(v) for v in axis):
+        raise ValueError('FeatureAxis: expected finite numbers')
+    axis = [float(v) for v in axis]
+    incoming = sorted(range(N_FEATURES), key=axis.__getitem__)
+    if any(axis[j]-axis[i] <= 2*_TOL for i,j in zip(incoming, incoming[1:])):
+        raise ValueError('FeatureAxis: ambiguous coordinates')
+    if unit is not None and (not isinstance(unit, str) or not unit):
+        raise ValueError('FeatureUnits: expected one unit name')
+    order = list(range(N_FEATURES))
+    if _REORDER:
+        for i,j in zip(sorted(range(N_FEATURES), key=_AXIS.__getitem__), incoming):
+            order[i] = j
+    if any(abs(axis[j]-_AXIS[i]) > _TOL for i,j in enumerate(order)):
+        raise ValueError('FeatureAxis: not the axis of the calibration')
+    if _AXIS_UNIT is not None and _AXIS_UNIT != unit:
+        raise ValueError('FeatureUnits: not the unit of the calibration axis')
+    return order
+
+def _align(row, order):
+    values = list(row)
+    if len(values) != N_FEATURES:
+        raise ValueError(f'Expected {N_FEATURES} input columns')
+    return [values[i] for i in order]
+
+def predict(row, metadata):
+    return _ordered(_align(row, _feature_order(metadata)))
+
+def predict_many(rows, metadata):
+    order = _feature_order(metadata)
+    return [_ordered(_align(row, order)) for row in rows]
+"#;
+
 pub const ASSESS: &str = r#"
 @_finite
-def assess(row):
+def assess(row@ARGS@):
     """Return output and calibration-relative diagnostics for one raw spectrum."""
-    x = _prepare(row)
+    x = _prepare(@ROW@)
     z = _checked([(v-c)/s for v,c,s in zip(x, _DMean, _DScale)])
     p, a = len(z), len(_DScoreScale)
     scores = _checked([math.fsum(z[i]*_DProjection[j*p+i] for i in range(p)) for j in range(a)])
@@ -154,6 +217,26 @@ def assess(row):
                 outside_domain=t2>lt or q>lq or h>lh)
 "#;
 
+/// How verify.py reads the four header lines: without labels, or
+/// ([`super::Schema`]) as the metadata of the rows.
+pub const HEADER: [&str; 2] = [
+    r#"    for key, line in zip(("FeatureNames", "XAxis", "XAxisUnits", "FeatureUnits"), lines):
+        if key != line:
+            raise ValueError(f"{file} expected {key}")
+"#,
+    r#"    metadata = {}
+    for key, line in zip(("FeatureNames", "XAxis", "XAxisUnits", "FeatureUnits"), lines):
+        label, *values = line.split("\t")
+        if key != label:
+            raise ValueError(f"{file} expected {key}")
+        if values and key == "XAxis":
+            metadata[key] = [float(v) for v in values]
+        elif values:
+            decoded = [bytes.fromhex(v).decode("utf-8") for v in values]
+            metadata[key] = decoded[0] if key == "XAxisUnits" else decoded
+"#,
+];
+
 pub const VERIFY: &str = r#""""Check this local PATworks export against WebAssembly. No installed packages required."""
 import importlib.util
 import math
@@ -172,10 +255,7 @@ def verify(file, count, rejection):
     lines = (HERE / file).read_text(encoding="utf-8").splitlines()
     if len(lines) != 4 + count:
         raise ValueError(f"{file} expected {count} check rows")
-    for key, line in zip(("FeatureNames", "XAxis", "XAxisUnits", "FeatureUnits"), lines):
-        if key != line:
-            raise ValueError(f"{file} expected {key}")
-    largest = 0.0
+@HEADER@    largest = 0.0
     for i, line in enumerate(lines[4:], 1):
         values = [float(v) for v in line.split("\t")]
         if len(values) != P + (0 if rejection else Q) or not all(map(math.isfinite, values[P:])) \
@@ -183,7 +263,7 @@ def verify(file, count, rejection):
             raise ValueError(f"{file} invalid check row {i}")
         row = values[:P]
         try:
-            actual = model.predict(row)
+            actual = model.predict(row@META@)
 @EXTRA@        except ValueError as exc:
             if rejection and str(exc).split(":")[0] == rejection:
                 for other in (@OTHERS@,):

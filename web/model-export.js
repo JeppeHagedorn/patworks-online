@@ -5,11 +5,12 @@
 // Port (first cut) of patworks.io.exportModel and patworks.io.exportBundle for
 // a fitted pls() (of one response or several), pcr() or mlr() pipeline. The source is generated in the
 // extras module (patworks_core::export_model) from the fitted numbers alone:
-// no name, unit or label of the data reaches it. Nothing is written or
-// sent: both functions return texts.
+// no name or label of the data reaches it, and the unit of the axis only when
+// the program is to check it, as hexadecimal digits, never as code. Nothing is
+// written or sent: both functions return texts.
 
 /** The two functions, made with what they take from patworks.js, which is the caller. */
-export function functions({ Dataset, FittedPipeline, PatworksError, Pipeline, checkConfidence, emStages, emWarnings, engine, exportRows, matrixInput, modelInput, onlyOptions, rowsMark, sameAxis, severalPart, shown, stable, startsWithImputer, withExtrasModel }) {
+export function functions({ Dataset, FittedFeatureSchema, FittedPipeline, PatworksError, Pipeline, checkConfidence, emStages, emWarnings, engine, exportRows, matrixInput, modelInput, onlyOptions, readFeatureSchema, rowsMark, sameAxis, severalPart, shown, stable, startsWithImputer, withExtrasModel }) {
   /** PATworks' names of the steps that can be exported, by op in lower case. */
   const EXPORT_CLASSES = Object.fromEntries(
     [
@@ -35,6 +36,8 @@ export function functions({ Dataset, FittedPipeline, PatworksError, Pipeline, ch
     ExportDomain: "UNSUPPORTED_MODEL",
     ExportLimit: "UNSUPPORTED_MODEL",
     NoExportSchema: "INVALID_OPTION",
+    FeatureAxis: "AXIS_MISMATCH",
+    FeatureUnits: "INVALID_OPTION",
     InfluenceCalibrationOnly: "NOT_CALIBRATION",
   };
 
@@ -64,11 +67,11 @@ export function functions({ Dataset, FittedPipeline, PatworksError, Pipeline, ch
     return filename;
   }
 
-  const EXPORT_OPTIONS = ["language", "calibration", "confidence", "limitMethod", "allowTrainingData", "allowNonconvergedEM"];
+  const EXPORT_OPTIONS = ["language", "calibration", "confidence", "limitMethod", "allowTrainingData", "allowNonconvergedEM", "alignment", "axisTolerance"];
 
   function exportOptions(what, options, more) {
     onlyOptions(what, options, [...EXPORT_OPTIONS, ...more], ["allowTrainingData", "allowNonconvergedEM"]);
-    const { language = "python", confidence = 0.95, limitMethod = "parametric", allowTrainingData = false, allowNonconvergedEM = false, calibration } = options;
+    const { language = "python", confidence = 0.95, limitMethod = "parametric", allowTrainingData = false, allowNonconvergedEM = false, calibration, alignment = "positional", axisTolerance = 0 } = options;
     if (typeof language === "string" && language.toLowerCase() === "java") throw exportFail("UnsupportedExport", "Java source is not ported: language is \"python\".");
     if (typeof language !== "string" || language.toLowerCase() !== "python") throw new PatworksError("INVALID_OPTION", `language must be "python"; got ${shown(language)}.`);
     checkConfidence(confidence);
@@ -76,7 +79,10 @@ export function functions({ Dataset, FittedPipeline, PatworksError, Pipeline, ch
     // (a default that is written out asks for nothing, as in PATworks)
     if (calibration === undefined && (confidence !== 0.95 || limitMethod !== "parametric")) throw exportFail("ExportCalibration", "Supply calibration with confidence or limitMethod.");
     if (calibration !== undefined && !(calibration instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "calibration must be a dataset: the rows the model was fitted on, unprocessed and in fit order.");
-    return { limits: { confidence, percentile: limitMethod === "percentile" }, allowTrainingData, allowNonconvergedEM, calibration };
+    if (!["positional", "strict", "reorder"].includes(alignment)) throw new PatworksError("INVALID_OPTION", `alignment must be "positional", "strict" or "reorder"; got ${shown(alignment)}.`);
+    if (typeof axisTolerance !== "number" || !Number.isFinite(axisTolerance) || axisTolerance < 0) throw new PatworksError("INVALID_OPTION", `axisTolerance must be a finite number of at least 0; got ${shown(axisTolerance)}.`);
+    if (alignment === "positional" && axisTolerance !== 0) throw new PatworksError("INVALID_OPTION", 'axisTolerance needs alignment: "strict" or "reorder": a positional program does not look at the axis.');
+    return { limits: { confidence, percentile: limitMethod === "percentile" }, allowTrainingData, allowNonconvergedEM, calibration, alignment, axisTolerance };
   }
 
   /** PATworks' class names of a fitted pipeline's steps, for the manifest. */
@@ -198,7 +204,24 @@ export function functions({ Dataset, FittedPipeline, PatworksError, Pipeline, ch
       numMissing: row.numMissing,
     }));
 
-  function exportReport(program, fitted, filename) {
+  /** Half a surrogate pair, which no file can hold. */
+  const HALF_PAIR = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+
+  /**
+   * What the program checks of the axis (PATworks' FeatureSchema): null for a
+   * positional one, else featureSchema()'s own reader of metadata, fitted on
+   * the axis of the calibration and its unit if it has one.
+   */
+  function exportSchema({ axis, axisUnit }, { alignment, axisTolerance }) {
+    if (alignment === "positional") return null;
+    if (axisUnit && HALF_PAIR.test(axisUnit)) throw exportFail("FeatureUnits", `The unit of the axis must be text that a file can hold; got ${shown(axisUnit)}.`);
+    return new FittedFeatureSchema({ alignment, axisTolerance }, readFeatureSchema({ xAxis: axis, ...(axisUnit ? { xAxisUnits: axisUnit } : {}) }, axis.length, axisTolerance), axis.length);
+  }
+
+  /** The names of what a row comes with, as PATworks writes them. */
+  const requiredMetadata = (schema) => (schema ? ["XAxis", ...(schema.schema.xAxisUnits === undefined ? [] : ["XAxisUnits"])] : []);
+
+  function exportReport(program, fitted, filename, schema) {
     const domain = JSON.parse(program.domain);
     return {
       file: filename,
@@ -210,8 +233,8 @@ export function functions({ Dataset, FittedPipeline, PatworksError, Pipeline, ch
       sourceVersion: engine.version(),
       svm: null,
       domain: domain && Object.fromEntries(Object.entries(domain).map(([key, value]) => [key[0].toLowerCase() + key.slice(1), value])),
-      requiredMetadata: [],
-      alignment: "positional",
+      requiredMetadata: requiredMetadata(schema),
+      alignment: schema?.alignment ?? "positional",
       em: exportEm(fitted),
     };
   }
@@ -232,12 +255,13 @@ export function functions({ Dataset, FittedPipeline, PatworksError, Pipeline, ch
    * unprocessed rows: those given, or those of the fit), give it to `use`, and
    * free it.
    */
-  function withExportProgram(fitted, stages, calibration, own, limits, probes, use) {
+  function withExportProgram(fitted, stages, schema, calibration, own, limits, probes, use) {
     return withModel(fitted, (model) => {
       let program;
       try {
         program = model.exportProgram(stages, fitted.axis.length);
         if (calibration) model.exportDomain(program, calibration.X, calibration.rows, limits.confidence, limits.percentile, probes.X, probes.rows);
+        if (schema) program.align(Float64Array.from(schema.schema.xAxis), schema.schema.xAxisUnits, schema.axisTolerance, schema.alignment === "reorder");
         model.exportCheck(program, own.X, own.raw, own.rows, EXPORT_TOLERANCE, EXPORT_TOLERANCE);
         return use(program);
       } catch (error) {
@@ -287,6 +311,16 @@ export function functions({ Dataset, FittedPipeline, PatworksError, Pipeline, ch
    * A pls() of several responses gives predict() a number for each, in the
    * order of report.responseNames; neither the source nor a bundle names them.
    *
+   * alignment "positional" (the default) gives predict(row), which takes the
+   * values in the order of the calibration and knows no axis. "strict" gives
+   * predict(row, metadata), metadata = {"XAxis": [...], "XAxisUnits": "nm"} (the
+   * unit where the data have one), which refuses a row on another axis, in
+   * another order or in another unit by PATworks' names (FeatureAxis,
+   * FeatureUnits, MissingFeatureMetadata); "reorder" puts the channels in the
+   * order of the calibration by their coordinates first. Coordinates may
+   * differ by axisTolerance (default 0, in units of the axis), which must be
+   * less than half the smallest distance of two channels (AXIS_MISMATCH).
+   *
    * The source holds every fitted parameter as plain numbers. These can
    * reveal the mean and spread of the calibration spectra: share it only with
    * recipients allowed to see them.
@@ -298,18 +332,55 @@ export function functions({ Dataset, FittedPipeline, PatworksError, Pipeline, ch
     const filename = exportFilename(options.filename ?? "Calibration.py");
     const stages = exportStages(fitted, what, allowed);
     const rows = calibration ? exportCalibration(fitted, calibration) : null;
-    return withExportProgram(fitted, stages, rows, rows ?? exportFitRows(fitted), limits, { X: new Float64Array(0), rows: 0 }, (program) => ({
+    const schema = exportSchema(fitted, allowed);
+    return withExportProgram(fitted, stages, schema, rows, rows ?? exportFitRows(fitted), limits, { X: new Float64Array(0), rows: 0 }, (program) => ({
       source: program.python(),
-      report: exportReport(program, fitted, filename),
+      report: exportReport(program, fitted, filename, schema),
     }));
   }
 
   /** A number as text that Python reads back to the same double ("Infinity" and "NaN" included). */
   const exactText = (v) => (Object.is(v, -0) ? "-0.0" : String(v));
 
-  /** One check file: four header lines (no labels: the model is positional), then the rows. */
-  function exportCase(rows) {
-    return `${["FeatureNames", "XAxis", "XAxisUnits", "FeatureUnits", ...rows.map((row) => Array.from(row, exactText).join("\t"))].join("\n")}\n`;
+  /** Text as the hexadecimal digits of its UTF-8 bytes. */
+  const hexText = (text) => Array.from(new TextEncoder().encode(text), (byte) => byte.toString(16).padStart(2, "0")).join("");
+
+  /** One check file: four header lines (the axis and its unit as `metadata` has them; none for a positional model), then the rows. */
+  function exportCase(rows, { xAxis = [], xAxisUnits } = {}) {
+    const header = [["FeatureNames"], ["XAxis", ...Array.from(xAxis, exactText)], ["XAxisUnits", ...(xAxisUnits === undefined ? [] : [hexText(xAxisUnits)])], ["FeatureUnits"]];
+    return `${[...header, ...rows.map((row) => Array.from(row, exactText))].map((line) => line.join("\t")).join("\n")}\n`;
+  }
+
+  /**
+   * exportBundle's headerChecks: `row` under a wrong header (another unit, or
+   * no axis when it has no unit) and turned round with its axis, each tried
+   * with featureSchema() here before the program is to do the same.
+   * `outputs` are those of the row, for a program that puts it in order.
+   */
+  function headerChecks(schema, row, outputs) {
+    const right = schema.schema;
+    const tried = (metadata) => {
+      try {
+        return { order: schema.order(metadata), rejection: "" };
+      } catch (error) {
+        return { rejection: error.details?.id?.split(":").pop() ?? String(error) };
+      }
+    };
+    const expect = (ok) => {
+      if (!ok) throw exportFail("ExportProbes", "The check of the axis does not do here what the program is to do. Nothing was exported.");
+    };
+    const wrong = right.xAxisUnits === undefined ? {} : { ...right, xAxisUnits: `${right.xAxisUnits}-changed` };
+    const reason = right.xAxisUnits === undefined ? "MissingFeatureMetadata" : "FeatureUnits";
+    expect(tried(wrong).rejection === reason);
+    const cases = [{ file: "invalid-header.tsv", rejection: reason, text: exportCase([row], wrong) }];
+    if (row.length < 2) return cases;
+    const turned = { ...right, xAxis: right.xAxis.slice().reverse() };
+    const turnedRow = Array.from(row).reverse();
+    const { order, rejection } = tried(turned);
+    const reorder = schema.alignment === "reorder";
+    expect(reorder ? order?.every((k, j) => Object.is(turnedRow[k], row[j])) : rejection === "FeatureAxis");
+    cases.push({ file: "reversed.tsv", rejection, text: exportCase([reorder ? [...turnedRow, ...outputs] : turnedRow], turned) });
+    return cases;
   }
 
   const EXPORT_DOMAIN_COLUMNS = ["T2", "Q", "Leverage", "T2Limit", "QLimit", "LeverageLimit", "T2Flag", "QFlag", "LeverageFlag", "OutsideDomain"];
@@ -325,6 +396,8 @@ export function functions({ Dataset, FittedPipeline, PatworksError, Pipeline, ch
   function exportReadme(manifest) {
     const inputs = manifest.MissingInputs ? "inputs (finite, or NaN for a missing channel, which the fitted imputer fills)" : "finite inputs";
     const outputs = manifest.NumOutputs === 1 ? "1 output" : `${manifest.NumOutputs} outputs`;
+    const positional = manifest.Alignment === "positional";
+    const unit = manifest.RequiredMetadata.includes("XAxisUnits");
     const note = manifest.Domain
       ? `Call Calibration.assess with the same raw input for the output and domain flags. Review high T2 or leverage for extrapolation and high Q for an unusual residual. Q uses the final estimator input after preprocessing and selection. ${EXPORT_LIMIT_NOTES[manifest.Domain.LimitMethod]} Accepted TSV rows append the diagnostic columns named in manifest.json.`
       : "This export has no domain limits. Export with calibration to enable assess on latent models.";
@@ -343,14 +416,17 @@ export function functions({ Dataset, FittedPipeline, PatworksError, Pipeline, ch
       "",
       "## Use the model",
       "",
-      `Call Calibration.predict with ${manifest.NumFeaturesIn} ${inputs} for ${outputs}.`,
+      `Call Calibration.predict with ${manifest.NumFeaturesIn} ${inputs}${positional ? "" : " and their axis"} for ${outputs}.`,
+      ...(positional ? [] : [`The axis is a dictionary: predict(row, {"XAxis": [the ${manifest.NumFeaturesIn} coordinates of the row]${unit ? ', "XAxisUnits": "their unit"' : ""}}), as FittedSchema in manifest.json has ${unit ? "them" : "it"}.`]),
       ...(manifest.NumOutputs === 1 ? [] : ["The outputs are in the order of the responses of the model, which this folder does not name: ask the sender for it."]),
       "See verify.py for a complete calling example. Preserve the fitted channel units.",
-      "This positional model cannot check channel identity. Verify order and units upstream against Axis and AxisUnit in manifest.json.",
+      positional
+        ? "This positional model cannot check channel identity. Verify order and units upstream against Axis and AxisUnit in manifest.json."
+        : `The model refuses a row whose axis${unit ? " or unit" : ""} is not that of the calibration (${manifest.Alignment === "strict" ? "in the same order" : "in any order: it puts the channels in place by their coordinates"}, each coordinate within ${manifest.AxisTolerance}). It cannot detect values that were exchanged under an unchanged axis.`,
       note,
       "A successful check establishes agreement on these rows. Validate performance with independent samples.",
       "",
-      "The first four TSV lines hold the header, empty for a positional model.",
+      positional ? "The first four TSV lines hold the header, empty for a positional model." : "The first four TSV lines hold the header. The unit is in it as the hexadecimal digits of its UTF-8 bytes.",
       "Each remaining line contains the input columns followed by expected outputs for accepted cases.",
       "For deliberate rejections, manifest.json records the expected error and the file contains only inputs.",
     ].join("\n")}\n`;
@@ -365,7 +441,9 @@ export function functions({ Dataset, FittedPipeline, PatworksError, Pipeline, ch
    * absTol and relTol (default 1e-10 each: how closely Python has to match).
    * Returns { files, manifest, report }: files maps each file name to its
    * text (Calibration.py, verify.py, manifest.json, README.md, reference.tsv,
-   * and nonfinite.tsv when the pipeline starts with an imputer).
+   * and nonfinite.tsv when the pipeline starts with an imputer; with an
+   * alignment, invalid-header.tsv and reversed.tsv, the first probe with
+   * another unit, or no axis, and turned round with its axis).
    *
    * The probe rows and their predictions travel with the source: use
    * synthetic or approved rows. NaN is accepted in them only when the pipeline
@@ -377,7 +455,7 @@ export function functions({ Dataset, FittedPipeline, PatworksError, Pipeline, ch
     [probes, options] = stable([probes, options]); // read again after an await
     const { limits, calibration, ...allowed } = exportOptions(what, options, ["metadata", "modelID", "absTol", "relTol"]);
     const { modelID = "unassigned", absTol = 1e-10, relTol = 1e-10, metadata } = options;
-    if (typeof modelID !== "string" || modelID === "" || /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(modelID)) {
+    if (typeof modelID !== "string" || modelID === "" || HALF_PAIR.test(modelID)) {
       throw new PatworksError("INVALID_OPTION", `modelID must be nonempty text; got ${shown(modelID)}.`);
     }
     for (const [name, value] of Object.entries({ absTol, relTol })) {
@@ -385,8 +463,9 @@ export function functions({ Dataset, FittedPipeline, PatworksError, Pipeline, ch
     }
     const stages = exportStages(fitted, what, allowed);
     if (metadata !== undefined && (metadata === null || typeof metadata !== "object" || Object.keys(metadata).length)) {
-      throw exportFail("NoExportSchema", "This model uses positional inputs, so an export cannot check metadata.");
+      throw exportFail("NoExportSchema", allowed.alignment === "positional" ? 'This model uses positional inputs, so an export cannot check metadata. alignment: "strict" makes the program check the axis of each row.' : "The header of the probes is the axis of the model: leave metadata out.");
     }
+    const schema = exportSchema(fitted, allowed);
     const gaps = startsWithImputer(fitted);
     const p = fitted.axis.length;
     if (probes instanceof Dataset && !sameAxis(probes.axis, fitted.axis)) throw new PatworksError("AXIS_MISMATCH", "The probes are not on the model's axis.");
@@ -432,7 +511,7 @@ export function functions({ Dataset, FittedPipeline, PatworksError, Pipeline, ch
     const { values } = await fitted.predict(probeSet);
     if (values.some((v) => !Number.isFinite(v))) throw exportFail("ExportProbes", "Verification requires one finite result per row and output.");
     const q = outputsOf(fitted);
-    return withExportProgram(fitted, stages, rows, own, limits, probeInput, (program) => {
+    return withExportProgram(fitted, stages, schema, rows, own, limits, probeInput, (program) => {
       // What verify.py will do, run here with the exported arithmetic before anything is returned.
       const refuse = (i, what, got, expected) => {
         throw exportFail("ExportProbes", `The exported arithmetic gives ${got} for ${what} probe row ${i} (0-based) and the engine ${expected}: not within absTol and relTol. Nothing was exported.`);
@@ -450,18 +529,22 @@ export function functions({ Dataset, FittedPipeline, PatworksError, Pipeline, ch
           if (Number(got > wanted[3 + k]) !== wanted[6 + k]) refuse(i, `the ${EXPORT_DOMAIN_COLUMNS[k]} flag of`, Number(got > wanted[3 + k]), wanted[6 + k]);
         }
       }
-      const report = exportReport(program, fitted, "Calibration.py");
+      const report = exportReport(program, fitted, "Calibration.py", schema);
       const domain = JSON.parse(program.domain);
       const reference = program.reference;
       const expected = Array.from({ length: input.rows }, (_, i) => [...values.subarray(i * q, (i + 1) * q), ...(domain ? reference.subarray(i * 10, (i + 1) * 10) : [])]);
       const files = {
         "Calibration.py": program.python(),
         "verify.py": program.verifier(input.rows, absTol, relTol),
-        "reference.tsv": exportCase(expected.map((out, i) => [...row(input.X, i), ...out])),
+        "reference.tsv": exportCase(expected.map((out, i) => [...row(input.X, i), ...out]), schema?.schema),
       };
       const checks = [{ File: "reference.tsv", Rows: input.rows, Rejection: "" }];
+      for (const { file, rejection, text } of schema ? headerChecks(schema, first, expected[0]) : []) {
+        files[file] = text;
+        checks.push({ File: file, Rows: 1, Rejection: rejection });
+      }
       if (gaps) {
-        files["nonfinite.tsv"] = exportCase(infinite);
+        files["nonfinite.tsv"] = exportCase(infinite, schema?.schema);
         checks.push({ File: "nonfinite.tsv", Rows: 3, Rejection: "Nonfinite input or intermediate result" });
       }
       const manifest = {
@@ -471,8 +554,9 @@ export function functions({ Dataset, FittedPipeline, PatworksError, Pipeline, ch
         SourceVersion: engine.version(),
         SVM: null,
         Domain: domain,
-        RequiredMetadata: [],
-        Alignment: "positional",
+        RequiredMetadata: report.requiredMetadata,
+        Alignment: report.alignment,
+        ...(schema ? { AxisTolerance: schema.axisTolerance, FittedSchema: { XAxis: axis, ...(schema.schema.xAxisUnits === undefined ? {} : { XAxisUnits: schema.schema.xAxisUnits }) } } : {}),
         FormatVersion: domain ? 2 : 1,
         MissingInputs: gaps,
         EM: report.em.map((entry) => Object.fromEntries(Object.entries(entry).map(([key, value]) => [key[0].toUpperCase() + key.slice(1), value]))),

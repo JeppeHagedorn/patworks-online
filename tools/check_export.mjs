@@ -6,7 +6,8 @@
 //    export_patworks.json, tools/extract_export_fixtures.py, pinned to
 //    PATworks 004e1f4): the T2, Q, leverage and flags of
 //    RawSpectrumExportTest (AbsTol 1e-12), the data and refusals of
-//    ExportBundleTest and ExportMissingDataTest, the limits, flags and
+//    ExportBundleTest (those that check the axis of each row too) and
+//    ExportMissingDataTest, the limits, flags and
 //    refusals of ExportLimitTest (both limit methods), and the pipelines, data
 //    and controls of PortableExportRuntimeTest as far as the port covers them.
 //    Every bundle's verify.py runs with its own tolerance, 1e-10 absolute
@@ -101,7 +102,7 @@ function unpack(files) {
   return folder;
 }
 const verify = (files) => python([join(unpack(files), "verify.py")]);
-// Calls `calls` ([function, argument as Python text]) of a module: value or [exception, message].
+// Calls `calls` ([function, argument, or a tuple of several, as Python text]) of a module: value or [exception, message].
 const RUNNER = `
 import importlib.util, json, sys
 from math import inf, nan
@@ -111,7 +112,8 @@ m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
 for name, argument in json.load(sys.stdin):
     try:
-        print(json.dumps({"value": getattr(m, name)(eval(argument))}))
+        given = eval(argument)
+        print(json.dumps({"value": getattr(m, name)(*given) if isinstance(given, tuple) else getattr(m, name)(given)}))
     except Exception as e:
         print(json.dumps({"error": type(e).__name__, "message": str(e)}))
 `;
@@ -193,6 +195,116 @@ console.log("PATworks: ExportBundleTest");
   check("verify.py calls predict", files["verify.py"].includes("model.predict(row)"));
   passes("bundle", files, ["PASS reference.tsv (2 rows)"]);
   await refused("metadata of a positional model", () => pw.exportBundle(fitted, probes, { metadata: { XAxis: [1, 2, 3, 4] } }), "INVALID_OPTION", "patworks:io:NoExportSchema");
+}
+
+console.log("The axis of each row (PATworks' FeatureSchema, here the option alignment)");
+{
+  const A = patworks.alignment;
+  const { X, y } = patworks.bundle;
+  const names = (manifest) => [manifest.Checks.map((c) => c.File).join(), manifest.Checks.map((c) => c.Rejection).join()];
+  const meta = (axis, unit) => `{"XAxis": ${Array.isArray(axis) ? list(axis) : axis}${unit === undefined ? "" : `, "XAxisUnits": ${JSON.stringify(unit)}`}}`;
+  const fitOn = (axis, unit) => pw.pipeline(pw.pls({ components: 2 })).fit(dataset(X, y, axis, { axisUnit: unit }));
+
+  // ExportBundleTest: reorder with a unit, strict with an axis alone.
+  const [nm, bare] = [await fitOn(A.axis, A.unit), await fitOn(A.axis, "")];
+  const reorder = await pw.exportBundle(nm, A.probe, { alignment: "reorder" });
+  const strict = await pw.exportBundle(bare, A.probe, { alignment: "strict" });
+  for (const [name, { files, manifest, report }, required] of [["reorder", reorder, "XAxis,XAxisUnits"], ["strict", strict, "XAxis"]]) {
+    const [checked, rejections] = names(manifest);
+    check(`${name}: PATworks' files and refusals`, checked === A.files.join() && rejections === A.rejection[name].join(), `${checked} ${rejections}`);
+    check(`${name}: the manifest and the report say what a row needs`, manifest.Alignment === name && report.alignment === name && manifest.RequiredMetadata.join() === required && report.requiredMetadata.join() === required && manifest.AxisTolerance === 0 && JSON.stringify(manifest.FittedSchema) === JSON.stringify({ XAxis: A.axis, ...(name === "reorder" ? { XAxisUnits: A.unit } : {}) }));
+    passes(name, files, A.files.map((f, k) => `PASS ${f} (1 rows) ${A.rejection[name][k] ? `rejected with ${A.rejection[name][k]}` : "max absolute error"}`));
+    check(`${name}: predict() asks for the metadata`, files["Calibration.py"].includes("def predict(row, metadata):") && !files["Calibration.py"].includes("def predict(row):") && /and their axis for 1 output\./.test(files["README.md"]) && !/positional/.test(files["README.md"]));
+    const one = await pw.exportModel(name === "strict" ? bare : nm, { alignment: name });
+    check(`${name}: exportModel() gives the same source`, one.source === files["Calibration.py"] && one.report.alignment === name);
+  }
+  const without = (files, from, to) => ({ ...files, "Calibration.py": files["Calibration.py"].replace(from, to) });
+  fails("a program that no longer looks at the axis", without(strict.files, "> _TOL for", "> 9 for"), "reversed.tsv row 1 should have failed with FeatureAxis");
+  fails("a program that no longer looks at the unit", without(reorder.files, "_AXIS_UNIT != unit", "False"), "invalid-header.tsv row 1 should have failed with FeatureUnits");
+  fails("a program that does not reorder", without(reorder.files, "_REORDER = True", "_REORDER = False"), "reversed.tsv row 1 unexpectedly rejected: FeatureAxis");
+
+  // Beer, with limits: what an instrument may send.
+  const cal = beer.role("calibration");
+  const test = beer.role("test");
+  const fitted = await pw.pipeline(pw.snv(), pw.pls({ components: 4 })).fit(cal);
+  const plain = await pw.exportModel(fitted, { calibration: cal });
+  const row = Array.from(test.X.subarray(0, test.cols));
+  const axis = Array.from(cal.axis);
+  const [unit, step] = [cal.axisUnit, Math.min(...axis.slice(1).map((v, j) => Math.abs(v - axis[j])))];
+  const shuffled = axis.map((_, j) => (j * 367) % axis.length); // (367 and 926 have no common factor)
+  const [known] = call(plain.source, [["assess", list(row)]]);
+  const said = (o) => (o.value ? "accepted" : `${o.error} ${o.message.split(":")[0]}`);
+  const [AXIS, UNITS, MISSING] = ["ValueError FeatureAxis", "ValueError FeatureUnits", "ValueError MissingFeatureMetadata"];
+  for (const alignment of ["strict", "reorder"]) {
+    const { files } = await pw.exportBundle(fitted, test, { calibration: cal, alignment });
+    passes(`beer, ${alignment}`, files, ["PASS reference.tsv (20 rows)", "PASS invalid-header.tsv (1 rows) rejected with FeatureUnits", `PASS reversed.tsv (1 rows) ${alignment === "strict" ? "rejected with FeatureAxis" : "max absolute error"}`]);
+    const turned = alignment === "strict" ? AXIS : "accepted";
+    const cases = [
+      ["the axis of the calibration", list(row), meta(axis, unit), "accepted"],
+      ["the axis from high to low", list(row.toReversed()), meta(axis.toReversed(), unit), turned],
+      ["channels in any order", list(shuffled.map((j) => row[j])), meta(shuffled.map((j) => axis[j]), unit), turned],
+      ["an axis moved by one channel", list(row), meta(axis.map((v) => v + step), unit), AXIS],
+      ["one coordinate a little off", list(row), meta(axis.map((v, j) => (j === 500 ? v + 1e-6 : v)), unit), AXIS],
+      ["wavenumbers in cm⁻¹", list(row), meta(axis.map((v) => 1e7 / v), "cm-1"), AXIS],
+      ["the right numbers in another unit", list(row), meta(axis, "cm-1"), UNITS],
+      ["a unit that is no text", list(row), `{"XAxis": ${list(axis)}, "XAxisUnits": 7}`, UNITS],
+      ["no unit", list(row), meta(axis), MISSING],
+      ["no axis", list(row), `{"XAxisUnits": ${JSON.stringify(unit)}}`, MISSING],
+      ["no dictionary", list(row), list(axis), MISSING],
+      ["a coordinate twice", list(row), meta(axis.map((v, j) => (j === 1 ? axis[0] : v)), unit), AXIS],
+      ["a coordinate missing", list(row), meta(axis.slice(1), unit), AXIS],
+      ["NaN in the axis", list(row), meta(axis.map((v, j) => (j === 1 ? NaN : v)), unit), AXIS],
+      ["text in the axis", list(row), meta(`["a"]*${axis.length}`, unit), AXIS],
+      ["one number as axis", list(row), meta("5.0", unit), AXIS],
+      ["a value missing in the row", list(row.slice(1)), meta(axis, unit), "ValueError Expected 926 input columns"],
+    ];
+    const out = call(files["Calibration.py"], cases.flatMap(([, x, m]) => [["predict", `(${x}, ${m})`], ["predict_many", `([${x}], ${m})`], ["assess", `(${x}, ${m})`]]));
+    cases.forEach(([what, , , expected], k) => {
+      const three = out.slice(3 * k, 3 * k + 3);
+      const [one, many, full] = three.map((o) => o.value);
+      const same = expected !== "accepted" || (one?.[0] === known.value.output[0] && many?.[0][0] === one[0] && JSON.stringify(full) === JSON.stringify(known.value));
+      check(`${alignment}, ${what}: ${expected === "accepted" ? "as the positional program" : expected}, by every function`, three.every((o) => said(o) === expected) && same, three.map(said).join(" | "));
+    });
+    const loose = await pw.exportModel(fitted, { alignment, axisTolerance: step / 4 });
+    const near = call(loose.source, [5, 3].map((part) => ["predict", `(${list(row)}, ${meta(axis.map((v) => v + step / part), unit)})`])).map(said);
+    check(`${alignment}, axisTolerance of a quarter of a channel: a fifth is accepted, a third is not`, near.join() === `accepted,${AXIS}`, near.join());
+  }
+  const ordered = (await pw.exportModel(fitted, { calibration: cal, alignment: "strict" })).source;
+  const numbers = (source) => source.split("\n").filter((line) => /^_[SD]\w+ = /.test(line)).join("\n");
+  check("the numbers of the model are those of the positional program", numbers(ordered) === numbers(plain.source) && plain.source.includes("def predict(row):") && !plain.source.includes("metadata"));
+
+  // The unit is the one text of a user in the source: digits, never code.
+  for (const [what, label] of [
+    ["PATworks' label", A.label],
+    ["quotes, a backslash, line breaks and a comma", "'\"\\\n\r,\t\"\"\"'''"],
+    ["code", "'); __import__('os').abort()  #"],
+    ["a template's name", "@OUTER@ @AXIS@ @_finite"],
+    ["letters beyond ASCII", "µm · cm⁻¹ 😀"],
+  ]) {
+    const { files, manifest } = await pw.exportBundle(await fitOn(A.axis, label), A.probe, { alignment: "strict" });
+    const source = files["Calibration.py"];
+    const texts = [source, files["reference.tsv"], files["verify.py"], files["README.md"]];
+    check(`${what} as unit: hexadecimal digits in the source and in the rows`, /^[\x20-\x7e\n]*$/.test(source) && source.split("\n").length === reorder.files["Calibration.py"].split("\n").length && texts.every((text) => !text.includes(label)) && files["reference.tsv"].split("\n")[2] === `XAxisUnits\t${Buffer.from(label, "utf8").toString("hex")}` && manifest.FittedSchema.XAxisUnits === label);
+    passes(`${what} as unit`, files, ["PASS reference.tsv (1 rows)", "PASS invalid-header.tsv (1 rows) rejected with FeatureUnits"]);
+  }
+
+  // Gaps: a row refused for its infinite value has the right header.
+  const holes = X.map((r, i) => r.map((v, j) => (i === 3 && j === 1 ? NaN : v)));
+  const imputed = await pw.pipeline(pw.fittedImputerStep(), pw.pls({ components: 2 })).fit(dataset(holes, y, A.axis));
+  const gaps = await pw.exportBundle(imputed, [[1, NaN, 1, 0]], { alignment: "reorder" });
+  passes("an imputer behind the check of the axis (ExportMissingDataTest)", gaps.files, ["PASS reference.tsv (1 rows)", "PASS invalid-header.tsv", "PASS reversed.tsv (1 rows) max", "PASS nonfinite.tsv (3 rows)"]);
+  const single = await pw.pipeline(pw.pls({ components: 1 })).fit(dataset(X.map((r) => [r[0]]), y, [900]));
+  const alone = await pw.exportBundle(single, [[1]], { alignment: "strict" });
+  check("one channel cannot be turned round", names(alone.manifest)[0] === "reference.tsv,invalid-header.tsv");
+  passes("one channel", alone.files, ["PASS invalid-header.tsv"]);
+
+  await refused("a tolerance that leaves two channels in doubt", () => pw.exportModel(fitted, { alignment: "strict", axisTolerance: step / 2 }), "AXIS_MISMATCH", "patworks:io:FeatureAxis");
+  await refused("a tolerance without an alignment that uses it", () => pw.exportModel(fitted, { axisTolerance: 0.1 }), "INVALID_OPTION");
+  check("... the default written out asks for nothing", (await pw.exportModel(fitted, { calibration: cal, alignment: "positional", axisTolerance: 0 })).source === plain.source);
+  for (const axisTolerance of [-1, NaN, Infinity, "0", null]) await refused(`axisTolerance ${axisTolerance}`, () => pw.exportModel(fitted, { alignment: "strict", axisTolerance }), "INVALID_OPTION");
+  for (const alignment of ["Strict", "", null, true]) await refused(`alignment ${JSON.stringify(alignment)}`, () => pw.exportModel(fitted, { alignment }), "INVALID_OPTION");
+  await refused("metadata given: the header is the model's own", () => pw.exportBundle(nm, A.probe, { alignment: "strict", metadata: { XAxis: A.axis } }), "INVALID_OPTION", "patworks:io:NoExportSchema");
+  await refused("half a surrogate pair as unit", async () => pw.exportModel(await fitOn(A.axis, "\ud800"), { alignment: "strict" }), "INVALID_OPTION", "patworks:io:FeatureUnits");
 }
 
 console.log("PATworks: the executed pipelines (exportCases) and the NumPy reference");

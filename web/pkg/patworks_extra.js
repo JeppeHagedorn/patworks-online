@@ -5299,6 +5299,32 @@ export class ExportProgram {
         }
     }
     /**
+     * Let the program check the axis of each row: `axis` and its `unit` (none
+     * without one) as the calibration had them, and whether other orders of
+     * the channels are put right.
+     * @param {Float64Array} axis
+     * @param {string | null | undefined} unit
+     * @param {number} tolerance
+     * @param {boolean} reorder
+     */
+    align(axis, unit, tolerance, reorder) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passArrayF64ToWasm0(axis, wasm.__wbindgen_export_0);
+            const len0 = WASM_VECTOR_LEN;
+            var ptr1 = isLikeNone(unit) ? 0 : passStringToWasm0(unit, wasm.__wbindgen_export_0, wasm.__wbindgen_export_2);
+            var len1 = WASM_VECTOR_LEN;
+            wasm.exportprogram_align(retptr, this.__wbg_ptr, ptr0, len0, ptr1, len1, tolerance, reorder);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            if (r1) {
+                throw takeObject(r0);
+            }
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
      * The exported outputs, T², Q and leverage of each row; NaN where the
      * program refuses the row. Empty without limits.
      * @param {Float64Array} x

@@ -19809,7 +19809,7 @@ Object.assign(datasets, {
 // exportModel and exportBundle are in model-export.js, which loads with the
 // first call; what a fit and its dispose() do for them is here.
 
-const exportPart = laterPart("The functions that export a model", () => import("./model-export.js"), () => ({ Dataset, FittedPipeline, PatworksError, Pipeline, checkConfidence, emStages, emWarnings, engine, exportRows, matrixInput, modelInput, onlyOptions, rowsMark, sameAxis, severalPart, shown, stable, startsWithImputer, withExtrasModel }));
+const exportPart = laterPart("The functions that export a model", () => import("./model-export.js"), () => ({ Dataset, FittedFeatureSchema, FittedPipeline, PatworksError, Pipeline, checkConfidence, emStages, emWarnings, engine, exportRows, matrixInput, modelInput, onlyOptions, readFeatureSchema, rowsMark, sameAxis, severalPart, shown, stable, startsWithImputer, withExtrasModel }));
 
 /**
  * The dataset each live FittedPipeline, or that of several responses, was fitted on, for the export's check
@@ -19896,7 +19896,7 @@ async function viaExportPart(name, ...args) {
   }
 }
 
-/** A fitted pls(), pcr() or mlr() pipeline as one standalone Python 3 module: (fitted, { filename, calibration, confidence, limitMethod, ... }) => { source, report }. See model-export.js. */
+/** A fitted pls(), pcr() or mlr() pipeline as one standalone Python 3 module: (fitted, { filename, calibration, alignment, confidence, limitMethod, ... }) => { source, report }. See model-export.js. */
 export async function exportModel(fitted, options = {}) {
   return viaExportPart("exportModel", fitted, options);
 }

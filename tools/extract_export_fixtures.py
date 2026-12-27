@@ -16,7 +16,11 @@ Sources in the PATworks repository (tests/):
                              the asserted numbers hold for it unchanged. Also
                              the refusal ids and the "raw width" pipeline.
   ExportBundleTest.m         data, probes and assertions (first response:
-                             the port's PLS has one).
+                             the port's PLS has one), and the files with
+                             another header of its two bundles with a
+                             FeatureSchema.
+  PortableExportTest.m       how a program that checks the axis is called, and
+                             a label that would break the source.
   ExportMissingDataTest.m    gappedData, its probes and the refusals.
   +testSupport/exportCases.m the pipelines PortableExportRuntimeTest executes,
                              as far as the port's steps cover them, with
@@ -31,7 +35,8 @@ Sources in the PATworks repository (tests/):
                              limits, the models without one, the rows with gaps.
 
 The MATLAB expressions are evaluated with NumPy. Port conventions: indices
-0-based, one response, no FeatureSchema step (the axis is the dataset's).
+0-based, one response, and an option of the export where PATworks has the
+FeatureSchema step (the axis is the dataset's).
 
 Writes crates/patworks-core/tests/fixtures/export_patworks.json, read by
 tools/make_export_reference.py and tools/check_export.mjs.
@@ -106,6 +111,37 @@ def bundle(root):
         "X": rows(np.sin(np.outer(k, np.arange(1, 5)) / 5) + np.cos(k / 7)[:, None]),
         "y": (k / 13).tolist(), "probes": rows([[1, 0, 1, 0], [0, 2, -1, 4]]),
         "modelID": 'our "batch" α', "absTol": 1e-14,
+    }
+
+
+def alignment(root):
+    """The two bundles that check the axis: the files with another header and what refuses each."""
+    reorder = pin(
+        root, "ExportBundleTest.m", "function schemaKeepsOnlyTheInputContract",
+        "m = fit(patworks.Pipeline({patworks.io.FeatureSchema(Alignment=\"reorder\"), ...",
+        'testCase.verifyEqual([info.Checks.Rejection],["","FeatureUnits",""]);',
+        'testCase.verifyEqual([info.Checks.File],["reference.tsv","invalid-header.tsv","reversed.tsv"]);',
+    )
+    strict = pin(
+        root, "ExportBundleTest.m", "function strictAxisRejectsReversalAndMissingHeader",
+        "meta = struct('XAxis',1:4);",
+        "m = fit(patworks.Pipeline({patworks.io.FeatureSchema(Alignment=\"strict\"), ...",
+        "info = patworks.io.exportBundle(m,folder,[1 0 1 0],Metadata=meta);",
+        'testCase.verifyEqual([info.Checks.Rejection],["","MissingFeatureMetadata","FeatureAxis"]);',
+    )
+    called = pin(
+        root, "PortableExportTest.m", "function schemaStepRequiresAnIdentifiedPrediction",
+        'm.FeatureNames(1) = "escaped""label"+newline+"second line";',
+        'testCase.verifyFalse(contains(py,"escaped""label"));',
+        'testCase.verifyTrue(contains(py,"def predict(row, metadata):"));',
+        'testCase.verifyFalse(contains(py,"def predict(row):"));',
+    )
+    return {
+        "source": [reorder, strict, called], "probe": rows([[1, 0, 1, 0]]), "axis": [1, 2, 3, 4], "unit": "nm",
+        "files": ["reference.tsv", "invalid-header.tsv", "reversed.tsv"],
+        "rejection": {"reorder": ["", "FeatureUnits", ""], "strict": ["", "MissingFeatureMetadata", "FeatureAxis"]},
+        # A dataset has no channel names, so the label of the test is the unit here.
+        "label": 'escaped"label\nsecond line',
     }
 
 
@@ -308,7 +344,7 @@ def main():
         sys.exit(f"PATworks is at {head[:7]}; this script is pinned to {COMMIT}")
     fixture = {
         "patworks": head, "script": "tools/extract_export_fixtures.py",
-        "axes": axes_pca(root), "bundle": bundle(root), "gapped": gapped(root),
+        "axes": axes_pca(root), "bundle": bundle(root), "alignment": alignment(root), "gapped": gapped(root),
         "rawWidth": raw_width(root), "raw": raw_pipelines(root), "limits": limits(root),
     }
     OUT.write_text(json.dumps(fixture, ensure_ascii=False, separators=(",", ":")) + "\n", encoding="utf-8")
