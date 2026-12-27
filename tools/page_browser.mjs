@@ -16,7 +16,7 @@
 // for this browser only. What fits in the font of one machine need not fit in
 // that of another; DejaVu Sans, on many Linux machines, is wider than most.
 
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -39,13 +39,23 @@ if (!BROWSERS.includes(browserName)) {
 
 /**
  * What a new size of the window brings, or an error after `ms`. Playwright waits for it without a limit. Seen twice, and not
- * found: Chromium takes the size and answers nothing from then on, while its page uses no processor.
+ * found: Chromium takes the size and answers nothing from then on, while its page uses no processor. A suite that it ends is run
+ * once more, whole and in a new browser (below); a second time it fails.
  */
 export function answers(size, ms = 120000) {
   let timer;
-  const late = new Promise((_, fail) => (timer = setTimeout(() => fail(new Error(`The browser stopped answering (${ms / 1000} s for a new size of the window). Run the suite again.`)), ms)));
+  const late = new Promise((_, fail) => (timer = setTimeout(() => fail(Object.assign(new Error(`The browser stopped answering (${ms / 1000} s for a new size of the window). Run the suite again.`), { browserHangs: true })), ms)));
   return Promise.race([size, late]).finally(() => clearTimeout(timer));
 }
+
+process.on("uncaughtException", (error) => {
+  if (!error?.browserHangs || process.env.PAGE_ONCE_MORE) {
+    console.error(error);
+    process.exit(1);
+  }
+  console.log(`\n${error.message.replace(" Run the suite again.", "")} From the start, in a new browser:\n`);
+  spawn(process.execPath, process.argv.slice(1), { stdio: "inherit", env: { ...process.env, PAGE_ONCE_MORE: "1" } }).on("exit", (code) => process.exit(code ?? 1));
+});
 
 const font = process.argv.find((arg) => arg.startsWith("--font="))?.slice("--font=".length) ?? process.env.PAGE_FONT ?? "";
 const matched = (family) => {

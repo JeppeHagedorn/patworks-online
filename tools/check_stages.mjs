@@ -24,7 +24,9 @@
 //
 // Exits non-zero on any failure.
 
-import { readFileSync, readdirSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { answers, launchBrowser, leftLoaded, loadedAll, root, servePage, web } from "./page_browser.mjs";
 import { applySplitCard, idle, openSpectra } from "./saved_analyses.mjs";
@@ -1551,6 +1553,15 @@ section("a suite whose browser stops answering ends", async () => {
   check("... in WebKit twice what it took at most, and the job as long as all of its steps", [Object.entries(TOOK).filter(([run, took]) => !(new Map(inWebKit).get(run) >= 2 * took)), jobs.map((job) => minutes(job, 4) >= job.split(/^ {6}- /m).slice(1).reduce((sum, step) => sum + minutes(step, 8), 0))], [[], [true, true, true]]);
   // Everywhere: a new size that is never answered is a failure, not a wait without end.
   check("a new size that the browser never answers fails, and says so", await answers(new Promise(() => {}), 50).then(() => "came", (error) => error.message), "The browser stopped answering (0.05 s for a new size of the window). Run the suite again.");
+  // ... and the suite starts once more, whole; it does not go on, and a second time it fails, as any other error does.
+  const played = (body) => {
+    const file = join(mkdtempSync(join(tmpdir(), "hang-")), "suite.mjs");
+    writeFileSync(file, `import { answers } from ${JSON.stringify(new URL("page_browser.mjs", import.meta.url).href)};\nconsole.log("starts");\n${body}\nconsole.log("ends");\n`);
+    const { status, stdout } = spawnSync(process.execPath, [file], { encoding: "utf8", env: { ...process.env, PAGE_ONCE_MORE: "" } });
+    return [status, stdout.split("\n").filter((line) => /^(starts|ends|The browser stopped)/.test(line)).map((line) => line.split(" ").slice(0, 3).join(" "))];
+  };
+  const hangs = "await answers(new Promise(() => {}), 50);";
+  check("a suite whose browser hangs runs once more from the start, and passes only if that does", [played(`if (!process.env.PAGE_ONCE_MORE) ${hangs}`), played(hangs), played('throw new Error("another");')], [[0, ["starts", "The browser stopped", "starts", "ends"]], [1, ["starts", "The browser stopped", "starts"]], [1, ["starts"]]]);
 });
 
 section("a page made out of date by another tab", async () => {
