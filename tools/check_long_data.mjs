@@ -140,6 +140,18 @@ const wide = rows(Float64Array.from({ length: 4 * n }, random), Float64Array.of(
 await runs("summarizeWorkflow: the span of the axis", async () => pw.summarizeWorkflow(await pls().fit(wide), wide), (r) => JSON.stringify(r).includes(`[1,${n}]`));
 
 await runs("plots.spectra: four spectra over 150,000 variables", () => pw.plots.spectra(wide, { colorBy: "response" }), ({ info, panels }) => info.numDrawn === 4 && panels[0].x.domain.join() === `1,${n}`);
+const shape = Float64Array.from({ length: 2 * n }, random);
+const long = { transformLatent: async (d) => ({ scores: Float64Array.from({ length: 2 * d.rows }, (_, k) => (k % 3) - 1) }), scores: Float64Array.of(1, 2, -1, 0, 3, -1, -3, -1), numComponentsFitted: 2, trainIds: ["a", "b", "c", "d"], loadings: shape, axis: wide.axis, explainedVarianceRatio: [0.6, 0.3] };
+await runs("plots.loadings and the map: 150,000 variables", async () => [await pw.plots.loadings(long, wide), await pw.plots.loadingsHeatmap(long)], ([a, b]) => a.panels[0].marks.at(-1).y.length === 2 * n && b.tables[0].matrix.values.length === 2 * n);
+await runs("... every second of them", async () => pw.plots.loadings({ ...long, loadings: shape.slice(0, n), outputAxis: wide.axis.filter((_, j) => j % 2 === 0), keptColumns: all.filter((j) => j % 2 === 0) }, wide), ({ panels }) => panels[0].marks.at(-1).x.length === n - 1);
+await runs("plots.correlation, correlationLoadings and biplot", async () => [await pw.plots.correlation(wide), await pw.plots.correlationLoadings(long, wide), await pw.plots.biplot(long, wide, { maxVariables: "all" })], ([a, b, c]) => a.tables[0].columns[1].values.length === n && b.info.numOuter > 0 && c.info.selected.length === n);
+
+const line = { ...long, coef: shape.slice(0, n), intercept: 1, steps: [{ op: "pls1" }], modelType: "pls1", components: 1, vip: async () => ({ scores: shape.slice(n) }) };
+await runs("plots.coefficients and importance", async () => [await pw.plots.coefficients(line, wide), await pw.plots.importance(line, wide)], ([a, b]) => a.panels[0].marks.at(-1).y.length === n && b.tables[0].columns[1].values.length === n);
+await runs("plots.contributions", async () => pw.plots.contributions(await pw.pca({ numComponents: 1 }).fit(wide), wide, { row: 2 }), ({ info, tables }) => info.top5.length === 5 && tables[0].columns[1].values.length === n);
+await runs("plots.stability and regions, every other variable chosen", async () => [await pw.plots.stability(Float64Array.from(all, (j) => j % 2), wide, { threshold: 0.5 }), await pw.plots.regions(all.map((j) => j % 2 === 0), wide)], ([a, b]) => a.info.numStable === n / 2 && b.info.regions.length === n / 2);
+const estimate = (shift) => ({ rows: n, cols: 1, values: shape.slice(0, n).map((v) => v + shift) });
+await runs("plots.bootstrap: every other variable of 150,000 clear of zero or not", () => pw.plots.bootstrap({ type: "PLS", numComponents: 1, confidence: 0.95, method: "percentile", keptColumns: all, featureAxis: wide.axis, vip: { original: estimate(1), lower: estimate(0.5), upper: estimate(1.5) } }, wide, { bands: "pointwise" }), ({ info, tables }) => info.numSignificant[0] > 0 && tables[0].columns[1].values.length === n);
 
 console.log("\nThe page");
 await runs("the component limit of 150,000 folds of a row each", () => componentLimit(all, p), (limit) => limit === p);
@@ -288,14 +300,14 @@ const SHORT = {
   // ---- regression
   // ---- plots
   "plots.js": {
-    quota: "a number for each of at most 1000 groups (maxLines)", "legendOf(groups, lineOf(colours), label)": "seven groups, the others and the missing", "legendOf(colour.groups, lineOf(colours))": "seven groups, the others and the missing",
-    "legendOf(colour.groups, (group) => styles.get(group))": "nine groups, the others and the missing",
+    seen: "an estimate and its intervals: a few lists, not their values", quota: "a number for each of at most 1000 groups (maxLines)", "legendOf(groups, lineOf(colours), label)": "seven groups, the others and the missing", "legendOf(colour.groups, lineOf(colours))": "seven groups, the others and the missing",
     'legendOf(colour.groups, (group) => styles.get(group), colour.kind === "none" ? (group) => `${group} (n = ${count(group)})` : undefined)': "nine groups, the others and the missing",
     "warnings.filter((text) => !notes.includes(text))": "a warning per step", "rangeOf(x).map(Math.abs)": "a range: two ends",
     center: "the two coordinates of a point", "(found.warnings ?? [])": "a warning per step",
     "curves.map((curve) => curve.x)": "an ellipse for each of nine groups", "curves.map((curve) => curve.y)": "an ellipse for each of nine groups",
     'marks.flatMap(({ mark, y, low, high }) => (mark === "lines" ? [y] : mark === "band" ? [low, high] : []))': "the lists of a few marks, not their values",
     "given.map((value) => stable(value))": "the arguments of a call",
+    "excluded.marks": "one mark", "excluded.legend": "one entry", colours: "nine groups, the others and the missing", "blocks.flatMap(({ explained, cumulative }) => [explained, cumulative])": "four lists, not their values",
     "(rangeOf(reference) ?? [0]).map(Math.abs)": "a range: two ends", "limits.map((value) => ({ mark: \"rule\", axis: \"y\", at: value, colour: \"limit\", dash: true }))": "two limits",
     "drawn.notes": "a few sentences", "drawn.notes.map((text) => `${wanted[k]}: ${text}`)": "a few sentences", "(limits ?? [])": "the two edges of a band",
     "rangeOf(a).map(Math.abs)": "a range: two ends", said: "a few sentences", "left.notes": "a few sentences",
@@ -303,7 +315,7 @@ const SHORT = {
   },
   "figure.js": {
     ends: "the two ends of a line", '(Array.isArray(m.shape) ? ["shape"] : [])': "one word", "row.map(({ height }) => height)": "the panels beside each other",
-    "this.x": "a range: two ends", "this.y": "a range: two ends", "ticks.map(Math.abs)": "the ticks of an axis", "across.map(Math.abs)": "the ticks of an axis", over: "the ticks of an axis", "ticks.map((v) => c.measureText(formatTick(v, step, extent)).width)": "the ticks of an axis",
+    "ticks.map(Math.abs)": "the ticks of an axis", 'this.ticks("y").map(({ text }) => c.measureText(text).width)': "the ticks of an axis", over: "the ticks of an axis",
     '(name ? [element("div", "tip-title", name)] : [])': "one part", panels: "at most 12 panels", "tables.map((table) => tableOf(table, tables.length > 1))": "the tables of a figure",
     'told.map(([label, value, whole = true]) => { const line = element("div", "tip-row"); line.append(element("span", "", label), element("strong", whole ? "number" : "", value)); return line; })': "the columns of a table beside its wide part",
   },

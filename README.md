@@ -6128,6 +6128,21 @@ plot(await pw.plots.scores(model, beer, { colorBy: "role" }));               // 
 plot(await pw.plots.scores(model, { components: [1, 3] }));                  // without a dataset: the samples it was fitted on
 plot(await pw.plots.scores(model, beer, { colorBy: "role", ellipse: "group", confidence: 0.9 }));
 
+plot(await pw.plots.correlation(cal, { exclude: [1400, 1500] }));            // r of each wavelength with the response
+plot(await pw.plots.loadings(model, cal, { components: [1, 2, 4] }));        // or kind: "weights"
+plot(await pw.plots.loadingsHeatmap(model, cal, { normalize: "component" }));   // many components as a map
+plot(await pw.plots.scree(model, { threshold: 0.95 }));                      // what each component explains of X and Y
+plot(await pw.plots.biplot(model, beer, { colorBy: "role", maxVariables: 12 }));   // samples and variables
+plot(await pw.plots.correlationLoadings(model, cal, { highlight: [1160, 1330] }));  // how much of each wavelength two components explain
+
+plot(await pw.plots.coefficients(model, cal));                               // the regression vector
+plot(await pw.plots.importance(model, cal, { method: "sr" }));               // selectivity ratio; without the option VIP with its line at 1
+plot(await pw.plots.contributions(model, beer, { row: "T3" }));              // where in the spectrum the Q of a sample comes from; or statistic: "t2"
+const choose = await pw.plsSelectionWorkflow({ topK: 40 });                  // the 40 with the highest VIP
+plot(await pw.plots.stability(await pw.selectionStability(choose, cal), cal));   // how often each was chosen in parts of the samples
+plot(await pw.plots.regions(await pw.carsSelect(cal), cal));                 // the ranges that a selection kept, over the mean spectrum
+plot(await pw.plots.bootstrap(await pw.bootstrapPLS(4, cal), cal, { quantity: "coefficients" }));   // an estimate with its intervals
+
 plot(await pw.plots.predicted(model, beer));                                 // calibration and test, with RMSEC and RMSEP
 const cv = await pw.crossValidate(template, cal, { folds: 10 });
 plot(await pw.plots.predicted({ calibration: model, "cross-validation": cv }, cal));   // RMSEC and RMSECV
@@ -6193,9 +6208,50 @@ of the limit), the ellipse Matplotlib drew comes out to 10⁻¹², and on beer t
 limits at 95 and 99 %, the samples outside and the ellipses are those of SciPy.
 Not compared with MATLAB. What differs: the options `Labels`, `ColorLabel` and
 others that only write a label are refused; the radius of an ellipse is given as
-`confidence`, not as `NStd`; `plsda()` keeps no share of Y, so its axes say that
-of X alone; `huberPls()` keeps no scores of its calibration, and has no limit;
+`confidence`, not as `NStd`; `huberPls()` keeps no scores of its calibration, and has no limit;
 of more than 20,000 samples so many are drawn, evenly spread in each group.
+
+`plot.loadings`, `plotting.LoadingsPlot`, `plot.loadingsHeatmap`, `plot.scree`,
+`plotting.ExplainedVariancePlot`, `plot.correlation`, `plot.biplot` and
+`plot.correlationLoadings`: what a model is made of. They take `pls()`, `pcr()`,
+`plsda()` and `pw.pca()`; the loadings also `robustPls()` and a rotated, sparse or
+robust PCA. The dataset, on the axis of the model, names the axis and gives the
+samples; `correlationLoadings()` needs the one the model was fitted on, or one
+like it. The variables are those that reach the model, at their places on the
+axis; where a selection left some out, a line has a gap and a map is open. Named
+ones, such as measured properties or computed features, have their names, and more
+than 40 that stand in no order on an axis are numbered. What PATworks' tests
+state holds, to their limits; the lines and sums are those that Matplotlib drew;
+and on beer correlations (with gaps too), loadings, weights, explained shares,
+correlation loadings and the biplot are NumPy's, by singular values and by a
+NIPALS of its own, to 10⁻¹³. The loadings of `plsda()` are those that its scores
+and the spectra ask for, XᵀT(TᵀT)⁻¹. Not compared with MATLAB. What differs: a map
+is blue below zero and red above it, not orange and blue; `loadings()` draws at
+most seven components; a response that does not vary has no correlation, where
+rounding could give PATworks one; `highlight` takes names and places on the axis,
+not indices; `threshold` of `scree()` is off unless it is given; the samples of a
+biplot are named by a tap, not by `Labels`.
+
+`plot.coefficients`, `plot.importance`, `plot.contributions`, `plot.stability`,
+`plot.regions`, `plotting.FeatureSelectionPlot`, `plot.bootstrap` and
+`plotting.plotBootstrapCI`: what a model uses of the spectrum. The numbers are
+those of the engine (`fitted.coef`, `vip()`, `selectivityRatio()`,
+`modelContributions()`, `selectionStability`, `bootstrapPLS`), bit for bit, on
+the variables that reach the model, with a gap where others were left out. What
+PATworks' tests state holds within their limits, for the same made-up spectra
+with NumPy's noise; on beer a PLS after SNV has the regression vector, VIP,
+selectivity ratio and the shares of Q and T² of a NIPALS written in NumPy, to
+10⁻¹³ of their size; the regression vector of all eight kinds of model that have
+one gives their predictions; and the regions that `FeatureSelectionPlot` leaves
+out are those that Matplotlib drew. Not compared with MATLAB. What differs: a
+model of several responses shows the one that `response` names, and is refused
+without it; the intercept in `info` of a `predictorEnvelope()` is the one that
+goes with its coefficients, not the prediction at the mean spectrum; the average
+of `contributions()` says of which samples it is; `bootstrap()` counts what
+stays clear for each variable by itself and for all together, with simultaneous
+bands in grey; `regions()` tells of a search how many of its intervals were
+chosen, not their numbers; and columns in `info` (`stableIndices`, `regions`)
+count from 0, as everywhere in `pw`.
 
 `plot.predicted` and `plotting.PredictedVsActualPlot`: predicted against
 reference values, on axes that are equal, with the line where both are the same,

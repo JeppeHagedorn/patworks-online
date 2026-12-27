@@ -20759,7 +20759,7 @@ export function writeMethodPerformanceReport(...args) {
 // ============================================================ end of later families
 
 // ============================================================ plots (wave 12)
-const plotPart = laterPart("The functions that make figures", () => import("./plots.js"), () => ({ Dataset, PatworksError, engineCall, formatG, modelInput, onlyOptions, pcr, pipeline, predictionMetrics: async (y, predictions) => metricsWith(await extras(), y, predictions), scoreEllipse, shown, stable }));
+const plotPart = laterPart("The functions that make figures", () => import("./plots.js"), () => ({ Dataset, PatworksError, engineCall, fitSteps, formatG, modelInput, onlyOptions, pcr, pipeline, predictionMetrics: async (y, predictions) => metricsWith(await extras(), y, predictions), preparedRows, sameAxis, scoreEllipse, shown, stable }));
 /**
  * PATworks' plots (patworks.plot, patworks.plotting) as figures: each
  * plots.<name>(dataset or result, options) gives a promise of plain data, with
@@ -20771,6 +20771,18 @@ export const plots = Object.freeze({
   spectra: (...args) => viaPart(plotPart, "spectra", args, false),
   scores: (...args) => viaPart(plotPart, "scores", args, false),
   predicted: (...args) => viaPart(plotPart, "predicted", args, false),
+  loadings: (...args) => viaPart(plotPart, "loadings", args, false),
+  loadingsHeatmap: (...args) => viaPart(plotPart, "loadingsHeatmap", args, false),
+  scree: (...args) => viaPart(plotPart, "scree", args, false),
+  correlation: (...args) => viaPart(plotPart, "correlation", args, false),
+  biplot: (...args) => viaPart(plotPart, "biplot", args, false),
+  correlationLoadings: (...args) => viaPart(plotPart, "correlationLoadings", args, false),
+  coefficients: (...args) => viaPart(plotPart, "coefficients", args, false),
+  importance: (...args) => viaPart(plotPart, "importance", args, false),
+  contributions: (...args) => viaPart(plotPart, "contributions", args, false),
+  stability: (...args) => viaPart(plotPart, "stability", args, false),
+  regions: (...args) => viaPart(plotPart, "regions", args, false),
+  bootstrap: (...args) => viaPart(plotPart, "bootstrap", args, false),
   residuals: (...args) => viaPart(plotPart, "residuals", args, false),
   blandAltman: (...args) => viaPart(plotPart, "blandAltman", args, false),
   qq: (...args) => viaPart(plotPart, "qq", args, false),
