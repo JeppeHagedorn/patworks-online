@@ -51,6 +51,15 @@ shows, not from the port:
             on centred data: t of all 60 samples, and u, what is left of the
             response over its loading. The line of numpy.polyfit through the
             calibration, its R2, and r and RMSE of each part about that line.
+  outliers  PLS of one response with three components by the same NIPALS, without
+            any step: T2 and Q of all 60 samples; the limits of T2 for a
+            calibration sample (beta) and a new one (F), those of Q by Jackson
+            and Mudholkar, by Box and as a percentile, of the calibration and
+            of the test spectra; the same of a PCA by numpy.linalg.svd; Cook's
+            distance by its equation and by 40 fits without a sample each;
+            the class of each sample; the percentiles with 1, 2 and 3
+            components; and the parts of Q and T2 of two samples at every
+            25th wavelength.
 """
 import json
 import pathlib

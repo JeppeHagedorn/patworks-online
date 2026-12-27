@@ -1958,6 +1958,41 @@ console.log("\nplots.influence(): PATworks' own tests, NumPy on the beers, and w
   within("the map has the T² and the Q of outlierMap()", Math.max(relative(column(figure.tables[0], "T2"), byHand.t2), relative(column(figure.tables[0], "Q"), byHand.q)), 1e-9);
 }
 
+const { mccvOutliers } = pw.plots;
+console.log("\nplots.mccvOutliers(): PATworks' own test, the result it draws, and what it refuses\n");
+{
+  const { X, y, components, resamples, seed, row, classes } = cases.carlo;
+  const set = madeUp({ X, y });
+  const result = await pw.mccvOutlierMap(components, set, { numResamples: resamples, seed });
+  const figure = await mccvOutliers(result);
+  sound("a reference value that was changed", figure);
+  const [table] = figure.tables;
+  check("the sample whose reference value was changed is flagged, and named", classes.includes(column(table, "Class")[row - 1]) && written(marksOf(figure, "points")[0]).includes(`S${row}`), column(table, "Class")[row - 1]);
+  const [points] = marksOf(figure, "points");
+  // From the errors of every split, by definition.
+  const errors = result.errors.map((list) => Array.from(list).filter(Number.isFinite));
+  within("the mean size and the standard deviation of the errors of each, from all of its splits", Math.max(apart(points.x, errors.map((list) => list.reduce((sum, v) => sum + Math.abs(v), 0) / list.length)), apart(points.y, errors.map((list) => spreadOf(list).sd))), 1e-12);
+  const cut = (list) => {
+    const middle = (all) => { const s = all.slice().sort((a, b) => a - b); return (s[Math.floor((s.length - 1) / 2)] + s[Math.floor(s.length / 2)]) / 2; };
+    const centre = middle(list);
+    return centre + 3 * 1.482602218505602 * middle(list.map((v) => Math.abs(v - centre)));
+  };
+  within("the lines are at three robust deviations above the median", Math.max(Math.abs(marksOf(figure, "rule")[0].at - cut(Array.from(points.x))), Math.abs(marksOf(figure, "rule")[1].at - cut(Array.from(points.y)))), 1e-12);
+  is("the class by both lines, with its colour and its shape", points.colour, Array.from(points.x, (v, i) => [[1, 3], [2, "ink"]][Number(v > figure.info.meanCutoff)][Number(points.y[i] > figure.info.sdCutoff)]));
+  is("the card counts them", [figure.info.numFlagged, figure.card[1].startsWith(`Flagged ${result.flaggedIds.length} of 45`)], [result.flaggedIds.length, true]);
+  const changed = { ...result, failedSplits: 2, rows: result.rows.map((one, i) => (i === 3 ? { ...one, meanAbsError: NaN, errorSD: NaN, testCount: 0 } : i === 4 ? { ...one, testCount: 1 } : one)) };
+  const some = await mccvOutliers(changed);
+  sound("a sample that was never left out", some);
+  check("what cannot be shown is said", some.info.numShown === 44 && /^1 sample was never left out, and is not shown\. 1 sample was left out only once.* 2 of 120 splits could not be fitted\./.test(some.note), some.note);
+  is("... and the others keep their rows of the table", marksOf(some, "points")[0].rows.slice(2, 5), [2, 4, 5]);
+  is("calls are refused, each with its reason", await unrefused(mccvOutliers, {
+    "nothing": [[], /\(patworks:plotting:InvalidMCCVResult\)/],
+    "another result": [[await plain.diagnostics()], /\(patworks:plotting:InvalidMCCVResult\)/],
+    "no rows": [[{ ...result, rows: [] }], /\(patworks:plotting:InvalidMCCVResult\)/],
+    "PATworks' other option": [[result, { annotateFlagged: false }], /annotateFlagged/],
+  }), []);
+}
+
 // --------------------------------------------------------- several responses
 
 {
@@ -2050,6 +2085,7 @@ await called("plots.influence(): the arguments of a call", (d) => pw.plots.influ
   // The figure is the script's: everything in it changes, and no later figure does, nor the model.
   const pca = await pw.pca({ numComponents: 3 }).fit(cal);
   const cv = await pw.crossValidate(pw.pipeline(pw.snv(), pw.pls({ components: 3 })), cal, { folds: 5 });
+  const carlo = await pw.mccvOutlierMap(3, cal, { numResamples: 20 });
   const spoil = (value) => {
     if (ArrayBuffer.isView(value)) return void value.fill(7);
     for (const [key, inner] of Object.entries(value)) {
@@ -2079,8 +2115,9 @@ await called("plots.influence(): the arguments of a call", (d) => pw.plots.influ
     "regressionInfluence(model, data)": () => pw.plots.regressionInfluence(ofBeer, beer),
     "outlierTriage(model, data)": () => pw.plots.outlierTriage(ofBeer, beer),
     "influence(model, data)": () => pw.plots.influence(ofBeer, beer, { samples: ["T3"] }),
+    "mccvOutliers(result)": () => pw.plots.mccvOutliers(carlo),
   };
-  const held = () => JSON.stringify([cal, beer, ofBeer.trainIds, pca.trainIds, pca.scores, cv.predictions]);
+  const held = () => JSON.stringify([cal, beer, ofBeer.trainIds, pca.trainIds, pca.scores, cv.predictions, carlo]);
   const before = held();
   const reached = [];
   for (const [what, call] of Object.entries(calls)) {

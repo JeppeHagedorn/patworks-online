@@ -20783,5 +20783,6 @@ export const plots = Object.freeze({
   regressionInfluence: (...args) => viaPart(plotPart, "regressionInfluence", args, false),
   outlierTriage: (...args) => viaPart(plotPart, "outlierTriage", args, false),
   influence: (...args) => viaPart(plotPart, "influence", args, false),
+  mccvOutliers: (...args) => viaPart(plotPart, "mccvOutliers", args, false),
 });
 // ============================================================ end of plots

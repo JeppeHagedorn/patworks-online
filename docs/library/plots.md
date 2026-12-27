@@ -419,7 +419,7 @@ for (const figure of half < all.info.component ? [await pw.plots.latentDiagnosti
 - Needs: response
 - Model: pls, pcr
 - Script name: plots.regressionInfluence
-- Compare with: regressionInfluence, CooksDistance, OutlierTriagePlot
+- Compare with: regressionInfluence, CooksDistance, OutlierTriagePlot, plotMCCVOutliers
 - Evidence: plots_patworks.json#outliers.influence; plots_reference.json#outliers.refitted
 
 | Option | What it does | Unit | Default | Start with |
@@ -503,4 +503,34 @@ const figure = await pw.plots.influence(model, cal, { samples, thresholds: [qLim
 plot(figure);
 const [worst] = figure.info.samples;
 print(`the Q of ${worst.sample} comes most from ${+worst.largestQ.toPrecision(6)}`);
+```
+
+## plotMCCVOutliers
+
+- Title: figure of the outliers by repeated splitting
+- Stage: explore
+- Purpose: Draws what repeated splitting found: how large the error of each sample is when it is left out, and how much that depends on the other samples.
+- Use it when: You have the result of that and want to see how far a flagged sample is from the others. Far to the right: badly predicted whichever samples train the model, so check its reference value first. High up: its prediction depends on whether some few samples are in the model, as at an end of the range. A clear gap says more than the lines.
+- Not when: You want a rule for leaving samples out: the lines lie three robust deviations above the median, and in small or uneven data good samples are beyond them. An error that grows with the level puts the high samples to the right, though nothing is wrong with them.
+- Also called: monte carlo, mccv, outlier, wrong reference value, mean and spread of the error, figure, chart
+- Needs: response
+- Model: mccvOutlierMap
+- Script name: plots.mccvOutliers
+- Compare with: mccvOutlierMap, RegressionInfluencePlot, OutlierTriagePlot
+- Evidence: plots_patworks.json#outliers.carlo
+
+<!-- expect: \d+ of \d+ samples are flagged; the one farthest out is .+ -->
+```js
+// The error of every sample whenever it was left out, over 250 random splits: which are badly predicted whatever the others are?
+const batches = new Set(cal.groups).size;
+const draw = (groups, units) => pw.mccvOutlierMap(template, cal, { groups, sampleFraction: Math.min(0.8, 1 - 2 / units) }); // leaves at least 2 out: with 1, a sample always meets the same model
+let result = whole && batches >= 4 ? await draw(true, batches) : null;
+const byBatch = result !== null && result.rows.every((r) => r.testCount > 1 && r.errorSD > 1e-9 * r.meanAbsError);
+if (!byBatch) result = await draw(false, cal.rows);
+const figure = await pw.plots.mccvOutliers(result, {});
+plot(figure);
+const far = ({ meanAbsError, errorSD }) => Math.max(meanAbsError / result.meanCutoff, errorSD / result.sdCutoff) || 0;
+const farthest = result.rows.reduce((best, row) => (far(row) > far(best) ? row : best));
+print(`${figure.info.numFlagged} of ${cal.rows} samples are flagged; the one farthest out is ${farthest.id} (${farthest.category})`);
+if (whole && !byBatch) print("The samples were drawn one by one, as there are too few batches: one that is wrong as a whole can then stay hidden.");
 ```

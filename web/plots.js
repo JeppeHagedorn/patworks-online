@@ -2379,5 +2379,65 @@ export function functions({ Dataset, PatworksError, engineCall, formatG, modelIn
     };
   }
 
-  return Object.fromEntries(Object.entries({ spectra, scores, predicted, residuals, blandAltman, qq, residualDistribution, intervals, innerRelation, outlierMap, distances, latentDiagnostics, regressionInfluence, outlierTriage, influence }).map(([name, make]) => [name, async (...given) => make(...given.map((value) => stable(value)))]));
+  const MCCV = {
+    inlier: { label: "Inlier", colour: 1, shape: "circle" },
+    "leverage-sensitive": { label: "Error depends on the training samples", colour: 3, shape: "triangle" },
+    "y-error-suspect": { label: "Always badly predicted: suspect reference value", colour: 2, shape: "square" },
+    "joint-outlier": { label: "Both", colour: "ink", shape: "diamond" },
+  };
+  /**
+   * mccvOutliers(result, { title, subtitle }), of what pw.mccvOutlierMap()
+   * gives: the spread of the error of each sample over its mean size, both when
+   * it was left out, with the two cut-offs and the class of each sample
+   * (plotting.plotMCCVOutliers).
+   */
+  async function mccvOutliers(result, options) {
+    const name = "plots.mccvOutliers()";
+    options ??= {};
+    onlyOptions(name, options, ["title", "subtitle"]);
+    const { rows, meanCutoff, sdCutoff, numResamples, sampleFraction, pooledRMSE, failedSplits } = result ?? {};
+    const isRow = (row) => typeof row?.id === "string" && Object.hasOwn(MCCV, row.category) && typeof row.meanAbsError === "number" && typeof row.errorSD === "number";
+    if (!Array.isArray(rows) || !rows.length || !rows.every(isRow) || typeof meanCutoff !== "number" || typeof sdCutoff !== "number") throw refuse("INVALID_OPTION", `${name} takes what pw.mccvOutlierMap() gives: plot(await ${name.replace("()", "(await pw.mccvOutlierMap(4, cal))").replace("plots.", "pw.plots.")}).`, "patworks:plotting:InvalidMCCVResult");
+    const places = rows.map((_, i) => i).filter((i) => Number.isFinite(rows[i].meanAbsError) && Number.isFinite(rows[i].errorSD));
+    const there = places.map((i) => rows[i]);
+    const notes = [];
+    if (there.length < rows.length) notes.push(`${samplesOf(rows.length - there.length)} ${rows.length - there.length === 1 ? "was" : "were"} never left out, and ${rows.length - there.length === 1 ? "is" : "are"} not shown.`);
+    const once = there.filter((row) => row.testCount < 2).length;
+    if (once) notes.push(`${samplesOf(once)} ${once === 1 ? "was" : "were"} left out only once, and ${once === 1 ? "is" : "are"} never flagged: more resamples tell more.`);
+    if (failedSplits > 0) notes.push(`${failedSplits} of ${numResamples} splits could not be fitted.`);
+    if (!there.length) throw refuse("TOO_FEW_ROWS", `No sample of this result was left out of a split that could be fitted.`, "patworks:plotting:InvalidMCCVResult");
+    const { title, subtitle } = headings(name, options, { title: "Outliers by Monte Carlo cross-validation", subtitle: `${numResamples} splits, ${percent(sampleFraction)} for training  ·  n = ${rows.length}` });
+    const ids = there.map(({ id }) => id);
+    const [x, y] = ["meanAbsError", "errorSD"].map((field) => Float64Array.from(there, (row) => row[field]));
+    const kinds = there.map(({ category }) => category);
+    const groups = Object.keys(MCCV).filter((kind) => kinds.includes(kind));
+    const outside = kinds.map((kind) => kind !== "inlier");
+    const drawn = pointsAt({ x, y, ids, colour: { kind: "categorical", values: kinds, groups }, styles: new Map(groups.map((kind) => [kind, MCCV[kind]])), beyond: farthest(outside, x.map((v, i) => beyondLimits(v / meanCutoff, y[i] / sdCutoff))) });
+    drawn.points.rows = drawn.points.rows.map((k) => places[k]);
+    notes.push(...drawn.notes);
+    const count = (kind) => kinds.filter((one) => one === kind).length;
+    const counts = Object.fromEntries(Object.keys(MCCV).map((kind) => [kind, count(kind)]));
+    const flagged = ids.filter((_, i) => outside[i]);
+    const column = (field) => rows.map((row) => row[field]);
+    return {
+      figure: FORM,
+      kind: "mccvOutliers",
+      title,
+      subtitle,
+      panels: [{
+        height: 380,
+        x: { label: "Mean size of the error when left out", domain: aboveZero(x, meanCutoff) },
+        y: { label: "SD of that error", domain: aboveZero(y, sdCutoff) },
+        marks: [{ mark: "rule", axis: "x", at: meanCutoff, colour: "limit", dash: true }, { mark: "rule", axis: "y", at: sdCutoff, colour: "limit", dash: true }, drawn.points],
+      }],
+      legend: [...groups.map((kind) => ({ ...MCCV[kind], label: `${MCCV[kind].label} (${counts[kind]})` })), { label: `Cut-offs: mean ${numberText(meanCutoff)}, SD ${numberText(sdCutoff)}`, colour: "limit", shape: "dash" }],
+      card: [`RMSE when left out ${numberText(pooledRMSE)}`, `Flagged ${flagged.length} of ${rows.length}  ·  Mean ${counts["y-error-suspect"]}  ·  SD ${counts["leverage-sensitive"]}  ·  Both ${counts["joint-outlier"]}`],
+      ...withNote(notes),
+      says: `The standard deviation over the mean size of the error of ${samplesOf(there.length)}, when each was left out: ${flagged.length ? `${flagged.length} ${flagged.length === 1 ? "is" : "are"} flagged: ${someOf(flagged)}` : "none is flagged"}.`,
+      tables: [{ name: "Samples", columns: [["Sample", "id"], ["Times left out", "testCount"], ["Mean absolute error", "meanAbsError"], ["Mean error", "meanSignedError"], ["SD of the error", "errorSD"], ["RMSE", "sampleRMSE"], ["Class", "category"]].map(([label, field]) => ({ name: label, values: column(field) })) }],
+      info: { meanCutoff, sdCutoff, pooledRMSE, counts, numFlagged: flagged.length, numShown: there.length },
+    };
+  }
+
+  return Object.fromEntries(Object.entries({ spectra, scores, predicted, residuals, blandAltman, qq, residualDistribution, intervals, innerRelation, outlierMap, distances, latentDiagnostics, regressionInfluence, outlierTriage, influence, mccvOutliers }).map(([name, make]) => [name, async (...given) => make(...given.map((value) => stable(value)))]));
 }

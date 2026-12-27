@@ -115,7 +115,7 @@ for (const [name, x, y, options] of [
 - Not when: You want a rule for leaving samples out. A flag is a reason to look at the sample, not to remove it.
 - Also called: monte carlo cross validation, outlier, wrong reference, masking, swamping, outlier detection
 - Needs: response
-- Compare with: StudentizedResiduals, sampleDiagnostics
+- Compare with: StudentizedResiduals, sampleDiagnostics, plotMCCVOutliers
 - Evidence: validation_patworks.json#mccv; validation_reference.json#mccv
 - Time: 17 s
 

@@ -122,6 +122,17 @@ await runs("plots.predicted: 150,000 samples of two sets", () => pw.plots.predic
   await runs("plots.residualDistribution: 150,000 samples", () => pw.plots.residualDistribution(early, many), ({ info }) => info.n === n);
   await runs("plots.intervals: 150,000 samples", () => pw.plots.intervals(early, many, { lower: y.map((v) => v - 1), upper: y.map((v) => v + 1) }), ({ info }) => info.n === n && info.coverage === 1);
   await runs("plots.innerRelation: 150,000 samples", () => pw.plots.innerRelation(early, many, { colorBy: "id" }), ({ info }) => info.numSamples === n);
+  const own = all.map((i) => (i < 1000 ? "calibration" : "test"));
+  const study = rows(X, y, p, { roles: own });
+  await runs("plots.outlierMap: 150,000 samples, a group for each", () => pw.plots.outlierMap(early, many, { colorBy: "id" }), ({ panels, tables }) => panels[0].marks.at(-1).x.length === 20000 && tables[0].columns[1].values.length === n);
+  await runs("... of a PCA of all", async () => pw.plots.outlierMap(await pw.pca({ numComponents: 2 }).fit(many), many), ({ tables }) => tables[0].columns[1].values.length === n);
+  await runs("plots.distances: 150,000 samples", () => pw.plots.distances(early, many, { statistic: "q", colorBy: "id" }), ({ panels, tables }) => panels[0].marks[0].to.length === 20000 && tables[0].columns[2].values.length === n);
+  await runs("... Cook's distance of so many", async () => pw.plots.distances(await pls().fit(many), many, { statistic: "cooks" }), ({ tables }) => tables[0].columns[2].values.length === n);
+  await runs("plots.latentDiagnostics: 150,000 samples", () => pw.plots.latentDiagnostics(early, many), ({ tables }) => tables[0].columns[3].values.length === n);
+  await runs("plots.regressionInfluence: 150,000 samples", async () => pw.plots.regressionInfluence(await pls().fit(many), many), ({ tables }) => tables[0].columns[2].values.length === n);
+  await runs("plots.outlierTriage: 150,000 samples", () => pw.plots.outlierTriage(early, study), ({ tables }) => tables[0].columns[2].values.length === n);
+  await runs("plots.influence: 150,000 samples", () => pw.plots.influence(early, many, { samples: [n] }), ({ tables, info }) => tables[0].columns[2].values.length === n && info.samples[0].row === n);
+  await runs("plots.mccvOutliers: 150,000 samples", () => pw.plots.mccvOutliers({ rows: all.map((i) => ({ id: `r${i}`, category: i % 9 ? "inlier" : "joint-outlier", testCount: 3, meanAbsError: 1 + (i % 7), meanSignedError: 0, errorSD: 1 + (i % 5), sampleRMSE: 1 })), meanCutoff: 6, sdCutoff: 4, numResamples: 20, sampleFraction: 0.8, pooledRMSE: 1, failedSplits: 0 }), ({ info }) => info.numShown === n);
 }
 
 console.log("\nCalls with 150,000 variables");
@@ -287,6 +298,7 @@ const SHORT = {
     "given.map((value) => stable(value))": "the arguments of a call",
     "(rangeOf(reference) ?? [0]).map(Math.abs)": "a range: two ends", "limits.map((value) => ({ mark: \"rule\", axis: \"y\", at: value, colour: \"limit\", dash: true }))": "two limits",
     "drawn.notes": "a few sentences", "drawn.notes.map((text) => `${wanted[k]}: ${text}`)": "a few sentences", "(limits ?? [])": "the two edges of a band",
+    "rangeOf(a).map(Math.abs)": "a range: two ends", said: "a few sentences", "left.notes": "a few sentences",
     "sets.slice(0, LIMITS.card - 1).map(({ set, correlation, rmse, n: count }) => `${set}: r ${numberText(correlation)} · RMSE of u ${numberText(rmse)} · n = ${count}`)": "at most three lines of a card",
   },
   "figure.js": {

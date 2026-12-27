@@ -14,7 +14,7 @@ What each status means:
 
 A page view reproduces the question a PATworks plot answers, not its options or its look. A plot is ported when `pw.plots` answers the same question with the same numbers, from a script and in the Library; its look and MATLAB's linked windows are not. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser; rows added in wave 10 were not judged (–). No status claims equality with MATLAB, which has not been run.
 
-Summary: 225 ported, 48 partly ported, 0 in progress, 5 planned, 4 waiting for a real need, 21 excluded, 18 page view, 28 page view in part, 36 no page view yet (of 385).
+Summary: 226 ported, 48 partly ported, 0 in progress, 5 planned, 4 waiting for a real need, 21 excluded, 18 page view, 28 page view in part, 35 no page view yet (of 385).
 
 The 385 rows name 405 of the 410 public functions and classes; the other 5 are old names kept for compatibility, noted at the row of the current name.
 
@@ -492,7 +492,7 @@ The 385 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `plotBootstrapCI` | no page view yet | – | – | the numbers: `pw.bootstrapPLS`, `pw.bootstrapPCA` |
 | `plotCVSplits` | page view in part | – | – | `index.html#batch-card`: for a study with batches, which batches train and which are held out in every fold, with a batch on both sides outlined; by batch, not by sample; missing: studies without batches (there the fold of each sample is a column of the predictions CSV), repeats and gaps |
 | `plotDesignSpace` | no page view yet | – | – | the numbers: `pw.doe.designSpaceMC` |
-| `plotMCCVOutliers` | no page view yet | – | – | the numbers: `pw.mccvOutlierMap` |
+| `plotMCCVOutliers` | ported | – | – | `pw.plots.mccvOutliers`: of the result of `pw.mccvOutlierMap`, the SD of the error over its mean size with both cut-offs and the class of each sample; the names of the 12 farthest of those flagged, where PATworks writes all; no `AnnotateFlagged`, no `ShowMetrics` |
 | `plotPairedModelComparison` | no page view yet | – | – | the numbers: `pw.pairedModelComparison` |
 | `plotPLSComponentSelection` | page view in part | – | – | `index.html#chart-grid-pls` and `index.html#chart-grid-pcr` draw one curve per chain of the page's fixed list, with the best and the selected one marked; `index.html#chart-rmse` draws RMSEC and RMSECV of the chain in use; missing: the result of a search run in a script (`pw.plsPathSearch`, `pw.plsdaPathSearch`) |
 | `plotRegressionResiduals` | ported | – | – | `pw.plots.residuals(statistics, { response, cohorts, unit })` of what `pw.regressionStatistics` gives: a panel for each cohort (at most 12) on the same axes, a batch in one colour in all of them, scans or the means of specimens. In the page: `index.html#chart-residuals`: cross-validation, excluded and test samples |

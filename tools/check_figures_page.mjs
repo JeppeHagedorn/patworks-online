@@ -586,6 +586,47 @@ plot(await pw.plots.intervals(at, d, { lower: at.map((v, i) => v - (i === 9 ? -1
   }
 });
 
+section("unusual samples", async () => {
+  for (const size of SIZES) {
+    const at = `${size.viewport.width} px, ${size.colorScheme}`;
+    const colours = COLOURS[size.colorScheme];
+    const page = await go(size);
+    await run(page, `plot({ figure: 1, kind: "example", title: "Areas", says: "Two points and two bars.", tables: [{ name: "Points", columns: [{ name: "Sample", values: ["A", "B"] }] }], panels: [
+  { x: { label: "x", domain: [0, 3] }, y: { label: "y", domain: [0, 2] }, marks: [{ mark: "points", x: [1, 2], y: [1, 1], colour: [1, 2], area: [1, 4], names: ["A", "B"], labels: ["", "B"] }] },
+  { x: { label: "x", domain: [0, 3] }, y: { label: "y", domain: [0, 10] }, marks: [{ mark: "bars", at: [1, 2], to: [3, 6], colour: 3, names: ["A", "B"], labels: ["", "B"] }] }] });
+const beer = await pw.datasets.load("beer");
+const model = await pw.pipeline(pw.snv(), pw.pls({ components: 4 })).fit(beer.role("calibration"));
+plot(await pw.plots.outlierMap(model, beer, { colorBy: "role" }));
+plot(await pw.plots.outlierTriage(model, beer));
+plot(await pw.plots.influence(model, beer, { samples: ["C7"] }));`);
+    const canvas = await canvasOf(page);
+    const [small, large] = [(await patches(canvas, colours[1]))[0], (await patches(canvas, colours[2]))[0]];
+    check(`${at}: a point of four times the area is twice as wide`, [Math.abs((large.w + 1.5) / (small.w + 1.5) - 2) < 0.2, large.shape], [true, "circle"]);
+    const box = await canvas.boundingBox();
+    await page.touchscreen.tap(box.x + large.x + 12, box.y + large.y + 8);
+    await page.waitForTimeout(60);
+    check(`${at}: ... and a tap beside it finds it`, (await tipOf(page))[0][0], "B");
+    const bars = await patches(await canvasOf(page, 1), colours[3]);
+    const above = await (await canvasOf(page, 1)).evaluate((node, bar) => {
+      const scale = node.width / node.clientWidth;
+      const ground = node.getContext("2d").getImageData(0, 0, 1, 1).data;
+      const inked = (x, y, w, h) => { const { data } = node.getContext("2d").getImageData(x * scale, y * scale, w * scale, h * scale); let n = 0; for (let k = 0; k < data.length; k += 4) n += Math.abs(data[k] - ground[k % 4]) > 60; return n; };
+      return bar.map(({ x, y, h }) => inked(x - 6, y - h / 2 - 15, 12, 11));
+    }, bars);
+    check(`${at}: the name of a bar stands over it, and only that one`, [bars.length, above[0], above[1] > 5], [2, 0, true]);
+    const map = await patches(await canvasOf(page, 2), colours[1]);
+    const far = map.at(-1);
+    const place = await (await canvasOf(page, 2)).boundingBox();
+    await page.touchscreen.tap(place.x + far.x - 6, place.y + far.y + 6);
+    await page.waitForTimeout(60);
+    check(`${at}: the farthest beer of the outlier map says who it is and its quadrant`, ((tip) => [tip[0], tip.includes("good leverage")])((await tipOf(page)).at(-1)), ["C7", true]);
+    check(`${at}: the triage has a dark, a green and an orange class`, (await Promise.all([1, 2, 3].map(async (k) => (await patches(await canvasOf(page, 3), colours[k])).length > 0))), [true, true, true]);
+    check(`${at}: the influence has four panels`, await page.$$eval("#script-output .figure", (all) => all.at(-1).querySelectorAll("canvas").length), 4);
+    check(`${at}: nothing makes the page wider than the screen`, await sideways(page), 0);
+    await page.context().close();
+  }
+});
+
 section("predicted against reference", async () => {
   for (const size of SIZES) {
     const at = `${size.viewport.width} px, ${size.colorScheme}`;

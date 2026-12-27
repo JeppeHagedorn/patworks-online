@@ -6143,6 +6143,7 @@ plot(await pw.plots.latentDiagnostics(model, beer, { components: 2 }));      // 
 plot(await pw.plots.regressionInfluence(model, cal, { method: "refit" }));   // Cook's distance; residual over leverage
 plot(await pw.plots.outlierTriage(model, beer));                             // what is the matter with which sample
 plot(await pw.plots.influence(model, beer, { samples: ["T3", "C1"] }));     // where in the spectrum it comes from
+plot(await pw.plots.mccvOutliers(await pw.mccvOutlierMap(4, cal)));
 ```
 
 PATworks' plots (`patworks.plot`, `patworks.plotting`), one after the other: the
@@ -6298,6 +6299,9 @@ in NumPy. The 3-D view is not here.
 `plotting.InfluenceExplorer` (`pw.plots.influence`): of samples that you name the
 spectra and where their Q and T² come from (`modelContributions()`), beside the map.
 T² lies along the axis here, Q in PATworks. Choosing samples by a click is not here.
+
+`plotting.plotMCCVOutliers` (`pw.plots.mccvOutliers`) draws the result of
+`pw.mccvOutlierMap`, whose splits are other ones than MATLAB's for the same seed.
 
 A figure holds at most 2.5 million values, and those of one run at most 120 MB.
 Only the figures near what is on screen hold a bitmap, as Safari allows a page
