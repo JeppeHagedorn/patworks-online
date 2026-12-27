@@ -33,6 +33,24 @@ shows, not from the port:
             SEP (deviation of the residuals, n - 1), bias, R2, the line of
             numpy.polyfit through predicted over reference, Syx (n - 2) around
             it, and the deviation of the reference over the RMSE.
+  residuals What that regression errs by (predicted - reference) for all 60
+            samples: bias, deviation (n - 1), the limits at 2 of these around
+            the bias, half the width of a band of 2 deviations with n, and the
+            rows outside of the limits.
+  agreement The same residuals over the mean of both: bias +- 1.96 deviations
+            and the rows outside.
+  qq        The same residuals in order: Filliben's places, their quantiles
+            (scipy.stats.norm.ppf), the line of numpy.polyfit, r of
+            numpy.corrcoef, and a + b q -+ z (b / phi(q)) sqrt(p(1 - p) / n)
+            for 90 %.
+  distribution  The same residuals: numpy.histogram_bin_edges by each of its
+            rules, numpy.histogram as counts and densities, the skewness and
+            kurtosis of scipy.stats.
+  intervals The same predictions +- 1: covered, in the order of the reference.
+  inner     PLS of one response on the calibration, two components by NIPALS
+            on centred data: t of all 60 samples, and u, what is left of the
+            response over its loading. The line of numpy.polyfit through the
+            calibration, its R2, and r and RMSE of each part about that line.
 """
 import json
 import pathlib
@@ -100,6 +118,54 @@ def predicted_of(X, y, calibration):
     return {"model": "principal component regression, 3 components", "numComponents": 3, "values": values.tolist(), "metrics": metrics}
 
 
+def residuals_of(y, values):
+    e = np.array(values) - y
+    n = len(e)
+    bias, sd = np.mean(e), np.std(e, ddof=1)
+    limits, wide = [bias - 2 * sd, bias + 2 * sd], [bias - 1.96 * sd, bias + 1.96 * sd]
+    order = np.argsort(e, kind="stable")
+    p = (np.arange(1, n + 1) - 0.3175) / (n + 0.365)
+    p[-1] = 0.5 ** (1 / n)
+    p[0] = 1 - p[-1]
+    q = stats.norm.ppf(p)
+    slope, intercept = np.polyfit(q, e[order], 1)
+    half = stats.norm.ppf(0.95) * slope / stats.norm.pdf(q) * np.sqrt(p * (1 - p) / n)
+    bins = {}
+    for rule in ("auto", "fd", "doane", "scott", "rice", "sturges", "sqrt", "stone"):
+        edges = np.histogram_bin_edges(e, bins=rule)
+        bins[rule] = {"edges": edges.tolist(), "counts": np.histogram(e, bins=edges)[0].tolist(), "density": np.histogram(e, bins=edges, density=True)[0].tolist()}
+    by_reference = np.argsort(y, kind="stable")
+    return {
+        "residuals": {"bias": bias, "sd": sd, "rmse": np.sqrt(np.mean(e**2)), "limits": limits, "band": 2 * np.std(e), "outside": np.flatnonzero((e < limits[0]) | (e > limits[1])).tolist()},
+        "agreement": {"limits": wide, "outside": np.flatnonzero((e < wide[0]) | (e > wide[1])).tolist(), "sumOfMeans": float(np.sum((np.array(values) + y) / 2))},
+        "qq": {"order": order.tolist(), "quantiles": q.tolist(), "slope": slope, "intercept": intercept, "r": np.corrcoef(q, e[order])[0, 1], "level": 0.9, "lower": (intercept + slope * q - half).tolist(), "upper": (intercept + slope * q + half).tolist(),},
+        "distribution": {"mean": bias, "sd": sd, "skewness": stats.skew(e), "kurtosis": stats.kurtosis(e), "bins": bins},
+        "intervals": {"half": 1, "order": by_reference.tolist(), "covered": (np.abs(e) <= 1)[by_reference].tolist(), "coverage": np.mean(np.abs(e) <= 1)},
+    }
+
+
+def inner_of(X, y, calibration):
+    about, level = X[calibration].mean(axis=0), y[calibration].mean()
+    left, rest, every, target = X[calibration] - about, y[calibration] - level, X - about, y - level
+    out = []
+    for component in (1, 2):
+        w = left.T @ rest
+        w /= np.linalg.norm(w)
+        t = left @ w
+        loading, q = left.T @ t / (t @ t), rest @ t / (t @ t)
+        score = every @ w
+        u = target / q
+        slope, intercept = np.polyfit(score[calibration], u[calibration], 1)
+        parts = []
+        for name, rows in (("calibration", calibration), ("test", ~calibration)):
+            around = u[rows] - slope * score[rows] - intercept
+            parts.append({"set": name, "n": int(np.sum(rows)), "correlation": np.corrcoef(score[rows], u[rows])[0, 1], "r2": 1 - np.sum(around**2) / np.sum((u[rows] - u[rows].mean()) ** 2), "rmse": np.sqrt(np.mean(around**2))})
+        out.append({"component": component, "t": score.tolist(), "u": u.tolist(), "slope": slope, "intercept": intercept, "sets": parts})
+        left, rest = left - np.outer(t, loading), rest - q * t
+        every, target = every - np.outer(score, loading), target - q * score
+    return out
+
+
 def main() -> None:
     beer = json.loads((ROOT / "web/data/beer.json").read_text())
     X = np.array(beer["calibration"]["X"] + beer["test"]["X"], dtype=float)
@@ -116,6 +182,8 @@ def main() -> None:
         "scores": scores_of(X, np.array([role == "calibration" for role in roles])),
         "predicted": predicted_of(X, np.array(beer["calibration"]["y"] + beer["test"]["y"], dtype=float), np.array([role == "calibration" for role in roles])),
     }
+    out.update(residuals_of(y, out["predicted"]["values"]))
+    out["inner"] = inner_of(X, y, np.array([role == "calibration" for role in roles]))
     target = ROOT / "crates/patworks-core/tests/fixtures/plots_reference.json"
     target.write_text(json.dumps(out) + "\n")
     print(f"wrote {target.name}")

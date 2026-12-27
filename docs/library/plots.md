@@ -111,3 +111,42 @@ const [, sample, measured, found, residual] = alone.tables[0].columns.map(({ val
 const worst = residual.reduce((k, value, i) => (Math.abs(value) > Math.abs(residual[k]) ? i : k), 0);
 print(`${sample[worst]} is farthest off in cross-validation: ${found[worst].toPrecision(3)} in place of ${measured[worst].toPrecision(3)}`);
 ```
+
+## residuals+YResidualsPlot+plotRegressionResiduals
+
+- Title: figure of the residuals
+- Stage: validate
+- Purpose: Draws what a model predicts minus what was measured, for each sample, over the prediction, the measured value, the order or the time.
+- Use it when: You want to know whether the errors are chance. A bend asks for another model, a funnel says that the error grows with the level, a slope over time or order is drift. With limits, about 1 good sample in 20 lies outside: look at those far out. Use the cross-validation or new samples. What regressionStatistics() gives, as the only argument, is drawn with a panel for each cohort (options response, cohorts and unit).
+- Not when: You want to judge a model by the residuals of its own calibration: they are too small. Over the measured value residuals nearly always fall from left to right, also of a good model, because a model pulls towards the mean; over the prediction they do not. The limits hold only if the errors are alike everywhere. With fewer than about 20 samples a pattern is easily seen where there is none.
+- Also called: residual plot, error plot, drift, heteroscedasticity, curvature, trend, bias, figure, chart
+- Needs: response
+- Model: crossValidate
+- Compare with: predicted+PredictedVsActualPlot, regressionStatistics
+- Evidence: plots_patworks.json#residuals.limits; plots_patworks.json#residuals.cohorts; plots_patworks.json#drawn.cases[residuals_x_band]; plots_reference.json#residuals
+
+| Option | What it does | Unit | Default | Start with |
+| --- | --- | --- | --- | --- |
+| versus | What lies along the axis: "predicted", "reference" (measured), "order" (the place in the data), "time" (a column), or a list with one number per sample | | "predicted" | "predicted", then "order" |
+| timeColumn | The column with times or numbers for versus: "time"; without it the one called Time. Times are hours after the first | | none | the column of your file |
+| limits | Lines at the bias and at 2 standard deviations around it; those outside have their names beside them | | false | true |
+| addConfidenceBand | A grey band around zero, not around the bias: true is 2 standard deviations, a number so many | standard deviations | false | false |
+| colorBy | Colours the samples: "response", "role", "group", "class", the name of a column of the file, or a list with one value per sample. Text and at most 10 different whole numbers are groups; other numbers lie on a scale | | none | "group": is one batch off? |
+
+<!-- expect: \d+ of \d+ samples are outside bias ± 2 SD; by chance about \d+\.\d -->
+<!-- expect: the residuals and their order: r = -?\d\.\d\d -->
+```js
+// Each sample predicted by a model that did not see it: is its error chance, or does it follow the level or the order?
+const cv = await pw.crossValidate(template, cal, folds);
+const figure = await pw.plots.residuals(cv, cal, { limits: true, colorBy: cal.groups ? "group" : undefined });
+plot(figure);
+const { n, numOutside } = figure.info;
+print(`${numOutside} of ${n} samples are outside bias ± 2 SD; by chance about ${(0.05 * n).toFixed(1)}`);
+const over = await pw.plots.residuals(cv, cal, { versus: "order", title: "Residuals in the order of the data" });
+plot(over);
+const [{ x, y }] = over.panels[0].marks.filter(({ mark }) => mark === "points");
+const mean = (list) => list.reduce((sum, v) => sum + v, 0) / n;
+const [mx, my] = [mean(x), mean(y)];
+const sum = (a, ma, b, mb) => a.reduce((total, v, i) => total + (v - ma) * (b[i] - mb), 0);
+print(`the residuals and their order: r = ${(sum(x, mx, y, my) / Math.sqrt(sum(x, mx, x, mx) * sum(y, my, y, my))).toFixed(2)}`); // near 0: no drift
+```

@@ -20771,5 +20771,6 @@ export const plots = Object.freeze({
   spectra: (...args) => viaPart(plotPart, "spectra", args, false),
   scores: (...args) => viaPart(plotPart, "scores", args, false),
   predicted: (...args) => viaPart(plotPart, "predicted", args, false),
+  residuals: (...args) => viaPart(plotPart, "residuals", args, false),
 });
 // ============================================================ end of plots

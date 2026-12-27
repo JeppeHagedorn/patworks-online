@@ -6131,6 +6131,7 @@ plot(await pw.plots.scores(model, beer, { colorBy: "role", ellipse: "group", con
 plot(await pw.plots.predicted(model, beer));                                 // calibration and test, with RMSEC and RMSEP
 const cv = await pw.crossValidate(template, cal, { folds: 10 });
 plot(await pw.plots.predicted({ calibration: model, "cross-validation": cv }, cal));   // RMSEC and RMSECV
+plot(await pw.plots.residuals(cv, cal, { limits: true }));                   // bias ± 2 SD; versus: "order", "time", "reference"
 ```
 
 PATworks' plots (`patworks.plot`, `patworks.plotting`), one after the other: the
@@ -6206,6 +6207,18 @@ the errors stand under the figure, not in it, where they would cover points; one
 response: of a dataset or a model with several, give `data.response("Fat")` and a
 model fitted on it (spectra and the scores of a PCA are drawn as they are, and
 `colorBy` takes the name of a response).
+
+`plot.residuals`, `plotting.YResidualsPlot` and
+`plotting.plotRegressionResiduals`: predicted minus reference of one set, over
+the prediction, the reference, the order, a column of times or numbers of your
+own; or, of what `regressionStatistics()` gives, a panel for each cohort. The
+limits are the bias ± 2 standard deviations (n − 1); `addConfidenceBand` is the
+band of `YResidualsPlot`, around zero and with n. What PATworks' tests state
+holds, points and bands are those of Matplotlib to 2·10⁻¹², and bias, deviation,
+limits and the samples outside are NumPy's on beer. Not compared with MATLAB.
+What differs: a dataset with calibration and test samples is drawn as one set,
+as in PATworks, but a note says that the numbers are of both together; a band
+draws no dashed edges; statistics of several responses ask which one.
 
 A figure holds at most 2.5 million values, and those of one run at most 120 MB.
 Only the figures near what is on screen hold a bitmap, as Safari allows a page

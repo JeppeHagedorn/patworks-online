@@ -900,10 +900,7 @@ export function functions({ Dataset, PatworksError, formatG, onlyOptions, predic
 
     // What the model is, where the figure is of one model; of a corrected one (biasCorrected()) the model within it, and that it is corrected.
     const models = [...new Set(sources.map(({ by }) => by).filter((by) => typeof by?.predict === "function"))];
-    const [only] = models.length === 1 ? models : [];
-    const one = only?.modelType ? only : only?.model;
-    const corrected = one === only ? undefined : only.statistics?.usedSlope;
-    const described = one?.modelType ? [describeModel(one, one.components, one.modelType === "pcr" ? "PC" : "LV"), ...(corrected === undefined ? [] : [corrected ? "slope and bias corrected" : "bias corrected"])].join("  ·  ") : "";
+    const described = models.length === 1 ? describePredictor(models[0]) : "";
     const about = sets.length > 1 ? dataset.name : dataset.name ? `${dataset.name} (${sets[0].set}, n = ${rows})` : `${sets[0].set}, n = ${rows}`;
     const response = responseLabel(dataset);
     return {
@@ -931,5 +928,311 @@ export function functions({ Dataset, PatworksError, formatG, onlyOptions, predic
     };
   }
 
-  return Object.fromEntries(Object.entries({ spectra, scores, predicted }).map(([name, make]) => [name, async (...given) => make(...given.map((value) => stable(value)))]));
+  // ---------------------------------- residuals, agreement, intervals, scores
+
+  /** What a fitted regression is, for a subtitle; "" for what is none. Of a corrected one (biasCorrected()) or one with intervals (splitConformal()) the model within it. */
+  function describePredictor(by) {
+    const one = by?.modelType ? by : by?.model;
+    if (!one?.modelType) return "";
+    const corrected = one === by ? undefined : by.statistics?.usedSlope;
+    return [describeModel(one, one.components, one.modelType === "pcr" ? "PC" : "LV"), ...(corrected === undefined ? [] : [corrected ? "slope and bias corrected" : "bias corrected"])].join("  ·  ");
+  }
+
+  /** A bias that is zero but for rounding, as that of a calibration, reads 0. */
+  const nearZero = (bias, reference) => (Math.abs(bias) < 1e-12 * Math.max(...(rangeOf(reference) ?? [0]).map(Math.abs)) ? 0 : bias);
+  const samplesOf = (count) => (count === 1 ? "1 sample" : `${count} samples`);
+
+  /**
+   * One model's predictions of the samples of a dataset that have a reference
+   * value too: { dataset, rows (their places), ids, reference, predictions,
+   * notes, subtitle }. `model` as in predicted(), one set alone.
+   */
+  async function pairsOf(name, model, data) {
+    const dataset = datasetOf(name, data);
+    let set = null;
+    let source = model;
+    if (isPlain(model) && !isPredictions(model) && !resultOf(name, model)) {
+      const sets = Object.keys(model);
+      const inner = sets.length === 1 ? model[sets[0]] : null;
+      if (sets.length > 1 && sets.every((key) => model[key] !== null && typeof model[key] === "object")) throw refuse("INVALID_OPTION", `${name} shows one set, and got ${sets.length} (${someOf(sets)}): give one of them, and draw a figure for each.`, "patworks:plot:Prediction");
+      if (inner !== null && typeof inner === "object") [set, source] = [sets[0], inner];
+    }
+    const result = resultOf(name, source);
+    if (result) set ??= "cross-validation";
+    const { y, ids, rows: all } = dataset;
+    if (!Array.prototype.some.call(y, Number.isFinite)) throw refuse("MISSING_RESPONSES", `${dataset.name || "The dataset"} has no reference values to compare predictions with.`, "patworks:plot:NoReference");
+    const { values, warnings = [] } = await predictionsOf(name, result?.by ?? source, dataset, Boolean(result));
+    const rows = ids.map((_, i) => i).filter((i) => Number.isFinite(y[i]) && Number.isFinite(values[i]));
+    if (!rows.length) throw refuse("MISSING_RESPONSES", `${dataset.name || "The dataset"} has no sample with both a reference value and a prediction.`, "patworks:plot:NoReference");
+    const unassayed = all - Array.prototype.filter.call(y, Number.isFinite).length;
+    // (One error of both parts is neither RMSEC nor RMSEP; those of a cross-validation were all left out once.)
+    const parts = [...new Set(rows.map((i) => dataset.roles[i]))].sort((a, b) => rankOf(a) - rankOf(b));
+    const about = set === null ? describeData(dataset) : dataset.name ? `${dataset.name} (${set}, n = ${all})` : `${set}, n = ${all}`;
+    return {
+      dataset,
+      rows,
+      ids: rows.map((i) => ids[i]),
+      reference: Float64Array.from(rows, (i) => y[i]),
+      predictions: Float64Array.from(rows, (i) => values[i]),
+      notes: [...warnings, ...(parts.length > 1 && !result ? [`The numbers are of the ${someOf(parts)} samples together: those of one part come from data.role(${JSON.stringify(parts.at(-1))}).`] : [])],
+      subtitle: [describePredictor(source), about, ...(rows.length < all ? [`${rows.length} with ${all - rows.length === unassayed ? "reference" : "reference and prediction"}`] : [])].filter(Boolean).join("  ·  "),
+    };
+  }
+
+  /** What `colouring` gives for all samples, of these rows alone, with the groups that they have. */
+  function coloursAt(colour, rows) {
+    if (colour.kind === "none") return colour;
+    const values = rows.map((i) => colour.values[i]);
+    const there = new Set(values);
+    return { ...colour, values, missing: rows.map((i) => colour.missing[i]), groups: colour.groups.filter((group) => there.has(group)) };
+  }
+
+  /**
+   * The points of samples of which each has its row in the first table (from
+   * the row `first` on): { points, scale, legend, notes }. `beyond`: the
+   * places of those outside a limit, the farthest first, whose names are
+   * written beside them. `styles`: of the groups, where several panels share them.
+   */
+  function pointsAt({ x, y, ids, colour, beyond = [], first = 0, styles = stylesOf(colour.groups) }) {
+    const n = ids.length;
+    const all = ids.map((_, i) => i);
+    const named = new Set(beyond.slice(0, POINTS.named));
+    const rowsOf = new Map(colour.groups.map((group) => [group, []]));
+    if (colour.kind === "categorical") colour.values.forEach((group, i) => rowsOf.get(group).push(i));
+    let chosen = all;
+    if (n > POINTS.most) {
+      const others = (colour.kind === "categorical" ? [...rowsOf.values()] : [all]).map((list) => list.filter((i) => !named.has(i)));
+      const picked = new Set([...named, ...spread(others, POINTS.most - named.size)]);
+      chosen = all.filter((i) => picked.has(i));
+    }
+    const pick = (list) => Float64Array.from(chosen, (i) => list[i]);
+    const points = { mark: "points", x: pick(x), y: pick(y), names: chosen.map((i) => ids[i]), rows: chosen.map((i) => first + i) };
+    const legend = [];
+    let scale;
+    if (colour.kind === "categorical") {
+      points.colour = chosen.map((i) => styles.get(colour.values[i]).colour);
+      points.shape = chosen.map((i) => styles.get(colour.values[i]).shape);
+      legend.push(...legendOf(colour.groups, (group) => styles.get(group)));
+    } else if (colour.kind === "continuous") {
+      points.values = Float64Array.from(chosen, (i) => colour.values[i]);
+      scale = { map: "sequential", domain: rangeOf(colour.values) ?? [0, 0], label: colour.label };
+      if (colour.missing.includes(true)) legend.push({ label: MISSING, colour: "missing", shape: "circle" });
+    }
+    if (named.size) points.labels = chosen.map((i) => (named.has(i) ? ids[i] : ""));
+    const notes = [];
+    if (beyond.length > named.size) notes.push(`The names of the ${named.size} farthest of the ${beyond.length} samples outside are written, as far as there is room; the table has all.`);
+    if (chosen.length < n) notes.push(`${chosen.length} of ${n} samples are drawn, evenly spread; the table has all.`);
+    if (colour.missing?.every(Boolean)) notes.push("No sample has a value to colour it by.");
+    return { points, scale, legend, notes };
+  }
+  /** The places where `outside` is true, by how far `apart` says that each is. */
+  const farthest = (outside, apart) => Array.from(outside.keys()).filter((i) => outside[i]).sort((i, j) => apart[j] - apart[i] || i - j);
+  const withNote = (notes) => (notes.length ? { note: notes.join(" ") } : {});
+
+  /** Where `versus` puts the samples: { x (one per row of the dataset), label, whole }. */
+  function placesOf(name, dataset, versus, timeColumn) {
+    const { rows } = dataset;
+    if (isList(versus)) {
+      if (versus.length !== rows) throw refuse("SHAPE_MISMATCH", `versus of ${name} needs one number per sample: ${rows}, not ${versus.length}.`, "patworks:plotting:ShapeMismatch");
+      if (!Array.prototype.every.call(versus, (value) => value === null || typeof value === "number")) throw refuse("INVALID_OPTION", `versus of ${name} is a list of numbers, one per sample.`, "patworks:plotting:ShapeMismatch");
+      return { x: Array.from(versus, (value) => value ?? NaN), label: "Value given" };
+    }
+    if (versus !== "time") return { x: Array.from({ length: rows }, (_, i) => i + 1), label: "Sample order", whole: true };
+    let column;
+    try {
+      column = dataset.column(timeColumn ?? "Time");
+    } catch (error) {
+      if (error?.code !== "NO_COLUMN") throw error;
+      const columns = (error.details?.columns ?? []).slice(0, 20).join(", ");
+      throw refuse("NO_COLUMN", timeColumn === undefined ? `The samples have no column Time: name the one that ${name} is to use with timeColumn (${columns}).` : `timeColumn of ${name}: the samples have no column ${shown(timeColumn)} (${columns}).`, "patworks:plot:TimeColumn");
+    }
+    if (column.type === "text") throw refuse("INVALID_OPTION", `timeColumn of ${name}: ${column.name} holds text; it needs numbers or times.`, "patworks:plot:TimeColumn");
+    if (column.type !== "time") return { x: Array.from(column.values), label: withUnit(column.name, column.unit) };
+    const start = rangeOf(column.values)?.[0];
+    return { x: Array.from(column.values, (at) => (at - start) / HOUR), label: `${column.name} (h from start)` };
+  }
+
+  /**
+   * residuals(model, dataset, { versus, timeColumn, limits,
+   * addConfidenceBand, colorBy, title, subtitle }): predicted minus reference
+   * of each sample (patworks.plot.residuals, plotting.YResidualsPlot).
+   * `model` as in predicted(), one set. `versus`: "predicted", "reference",
+   * "order" (the row in the dataset, from 1), "time" (the column `timeColumn`,
+   * "Time" if not said: hours after the first where it holds times) or a list
+   * with one number per sample. `limits: true`: lines at the bias and at 2
+   * standard deviations (n - 1) around it. `addConfidenceBand`: a band of so
+   * many standard deviations (true: 2; with n, as YResidualsPlot) around zero.
+   *
+   * residuals(statistics, { response, cohorts, unit, title, subtitle }), of
+   * what regressionStatistics() gives: a panel for each cohort, on the same
+   * axes, coloured by batch (plotting.plotRegressionResiduals).
+   */
+  async function residuals(model, data, options) {
+    const name = "plots.residuals()";
+    if (options === undefined && isPlain(data)) [data, options] = [undefined, data];
+    options ??= {};
+    const statistics = isPlain(model) && isList(model.observed) && isList(model.residuals) && isList(model.cohorts);
+    if (statistics && (data === undefined || data === null)) return cohortResiduals(name, model, options);
+    if (statistics) throw refuse("INVALID_OPTION", `What regressionStatistics() gives holds its reference values: ${name} takes no dataset beside it.`, "patworks:plotting:RegressionStatistics");
+    onlyOptions(name, options, ["versus", "timeColumn", "limits", "addConfidenceBand", "colorBy", "title", "subtitle"]);
+    const { versus = "predicted", timeColumn, limits: limited = false, addConfidenceBand: band = false, colorBy } = options;
+    if (!isList(versus) && !["predicted", "reference", "order", "time"].includes(versus)) throw refuse("INVALID_OPTION", `versus of ${name} must be "predicted", "reference", "order", "time" or a list with one number per sample; got ${shown(versus)}.`);
+    if (timeColumn !== undefined && typeof timeColumn !== "string") throw refuse("INVALID_OPTION", `timeColumn of ${name} is the name of a column of the samples; got ${shown(timeColumn)}.`, "patworks:plot:TimeColumn");
+    if (typeof limited !== "boolean") throw refuse("INVALID_OPTION", `limits of ${name} is true or false; got ${shown(limited)}.`);
+    if (typeof band !== "boolean" && !(Number.isFinite(band) && band > 0)) throw refuse("INVALID_OPTION", `addConfidenceBand of ${name} is true (2 standard deviations), a number of them above 0, or false; got ${shown(band)}.`);
+    const pairs = await pairsOf(name, model, data);
+    const { dataset, notes } = pairs;
+    const { title, subtitle } = headings(name, options, { title: "Residuals", subtitle: pairs.subtitle });
+    const asked = colouring(name, dataset, colorBy);
+    const response = responseLabel(dataset);
+    const own = { predicted: [pairs.predictions, `Predicted ${response}`], reference: [pairs.reference, `Reference ${response}`] }[versus];
+    const place = own ? null : placesOf(name, dataset, versus, timeColumn);
+    // (A sample at no place, without a time, cannot be drawn.)
+    const at = pairs.rows.map((_, k) => k).filter((k) => own || Number.isFinite(place.x[pairs.rows[k]]));
+    if (!at.length) throw refuse("MISSING_RESPONSES", `No sample with a reference value and a prediction has a value in ${place.label}.`, "patworks:plot:NoReference");
+    if (at.length < pairs.rows.length) notes.push(`${samplesOf(pairs.rows.length - at.length)} without a value in ${place.label} ${pairs.rows.length - at.length === 1 ? "is" : "are"} left out.`);
+    const rows = at.map((k) => pairs.rows[k]);
+    const ids = at.map((k) => pairs.ids[k]);
+    const [reference, predictions] = [pairs.reference, pairs.predictions].map((list) => Float64Array.from(at, (k) => list[k]));
+    const x = own ? Float64Array.from(at, (k) => own[0][k]) : Float64Array.from(rows, (i) => place.x[i]);
+    const xLabel = own ? own[1] : place.label;
+    const residual = predictions.map((value, i) => value - reference[i]);
+    const n = rows.length;
+    const { rmse, bias, sep } = await predictionMetrics(reference, predictions);
+    const sd = n > 1 ? sep : 0;
+
+    const marks = [{ mark: "rule", axis: "y", at: 0 }];
+    const legend = [];
+    let limits = [];
+    let outside = null;
+    if (limited) {
+      limits = [bias - 2 * sd, bias + 2 * sd];
+      outside = Array.from(residual, (value) => value > limits[1] || value < limits[0]);
+      marks.push({ mark: "rule", axis: "y", at: bias, colour: "reference" }, ...limits.map((value) => ({ mark: "rule", axis: "y", at: value, colour: "limit", dash: true })));
+      legend.push({ label: "Bias", colour: "reference", shape: "line" }, { label: "Bias ± 2 SD", colour: "limit", shape: "dash" });
+    }
+    const colour = coloursAt(asked, rows);
+    const drawn = pointsAt({ x, y: residual, ids, colour, beyond: outside ? farthest(outside, residual.map((value) => Math.abs(value - bias))) : [] });
+    notes.push(...drawn.notes);
+    const domain = place?.whole ? [0, dataset.rows + 1] : roomy(rangeOf(x));
+    let bandLimits = [];
+    if (band !== false) {
+      const multiple = band === true ? 2 : band;
+      const half = multiple * sd * Math.sqrt((n - 1) / n);
+      bandLimits = [-half, half];
+      marks.unshift({ mark: "band", x: domain.slice(), low: [-half, -half], high: [half, half], colour: "muted" });
+      legend.push({ label: `± ${rounded(multiple, 6)} SD around 0`, colour: "muted", shape: "area" });
+    }
+    const unit = dataset.responseUnit;
+    const beyond = outside ? ids.filter((_, i) => outside[i]) : [];
+    return {
+      figure: FORM,
+      kind: "residuals",
+      title,
+      subtitle,
+      panels: [{
+        x: { label: xLabel, domain, ...(place?.whole && { whole: true }) },
+        y: { label: `Residual ${response}`, domain: roomy(rangeOf(residual, [0], limits, bandLimits)) },
+        ...(drawn.scale && { scale: drawn.scale }),
+        marks: [...marks, drawn.points],
+      }],
+      legend: [...drawn.legend, ...legend],
+      card: [`RMSE ${numberText(rmse, unit)}  ·  Bias ${numberText(nearZero(bias, reference), unit)}  ·  n = ${n}`],
+      ...withNote(notes),
+      says: `The residuals (predicted minus reference) of ${samplesOf(n)} over ${xLabel}, from ${fromTo(residual)}${colouredBy(colour)}${outside ? `; ${beyond.length ? `${beyond.length} ${beyond.length === 1 ? "is" : "are"} outside bias ± 2 SD: ${someOf(beyond)}` : "none is outside bias ± 2 SD"}` : ""}.`,
+      tables: [{ name: "Residuals", columns: [
+        { name: "Sample", values: ids },
+        { name: "Row", values: rows.map((i) => i + 1), quiet: true },
+        ...(own || place.whole ? [] : [{ name: xLabel, values: x }]),
+        { name: "Reference", values: reference },
+        { name: "Predicted", values: predictions },
+        { name: "Residual", values: residual },
+        ...(outside ? [{ name: "Outside limit", values: outside }] : []),
+        ...colourColumns(colour),
+      ] }],
+      info: { versus: isList(versus) ? "values" : versus, n, rmse, bias, sd, limits, numOutside: beyond.length, band: bandLimits, numLeftOut: dataset.rows - n, colorKind: colour.kind },
+    };
+  }
+  /** "-0.31 to 0.42", for `says`. */
+  const fromTo = (values) => rangeOf(values).map((value) => numberText(value)).join(" to ");
+
+  /** residuals() of what regressionStatistics() gives. */
+  async function cohortResiduals(name, statistics, options) {
+    onlyOptions(`${name} of what regressionStatistics() gives`, options, ["response", "cohorts", "unit", "title", "subtitle"]);
+    const { response, cohorts: chosen, unit = "scan" } = options;
+    const { observed, residuals: errors, cohorts, batches, responseNames, specimenMeans } = statistics;
+    const count = responseNames?.length;
+    if (!count || !cohorts.length || observed.length !== cohorts.length * count || errors.length !== observed.length || (batches && batches.length !== cohorts.length)) throw refuse("INVALID_OPTION", `The statistics given to ${name} are not those that regressionStatistics() gave: their lists do not have one length.`, "patworks:plotting:RegressionStatistics");
+    if (!["scan", "specimen"].includes(unit)) throw refuse("INVALID_OPTION", `unit of ${name} must be "scan" or "specimen"; got ${shown(unit)}.`);
+    if (response === undefined && count > 1) throw refuse("SEVERAL_RESPONSES", `These statistics are of ${count} responses (${someOf(responseNames)}), and a figure shows one: name it, as in { response: ${JSON.stringify(responseNames[0])} }.`, "patworks:plotting:RegressionResponse");
+    const j = response === undefined ? 0 : responseNames.indexOf(response);
+    if (j < 0) throw refuse("INVALID_OPTION", `response of ${name} is the name of one (${someOf(responseNames)}); got ${shown(response)}.`, "patworks:plotting:RegressionResponse");
+    let records;
+    if (unit === "specimen") {
+      if (!specimenMeans?.length) throw refuse("INVALID_OPTION", `unit: "specimen" of ${name} needs statistics that were made with specimenIds.`, "patworks:plotting:RegressionSpecimens");
+      records = specimenMeans.filter((row) => row.response === responseNames[j]).map((row) => ({ name: row.specimenId, cohort: row.cohort, x: row.observed, y: row.residual }));
+    } else records = cohorts.map((cohort, i) => ({ name: `row ${i + 1}`, cohort, batch: batches?.[i], x: observed[i * count + j], y: errors[i * count + j] }));
+    const available = [...new Set(records.map(({ cohort }) => cohort))];
+    let wanted = available;
+    if (chosen !== undefined && chosen !== null) {
+      wanted = [chosen].flat().map(String);
+      const odd = wanted.find((cohort, k) => !available.includes(cohort) || wanted.indexOf(cohort) !== k);
+      if (!wanted.length || odd !== undefined) throw refuse("INVALID_OPTION", `cohorts of ${name} are different ones of ${someOf(available, 12)}; got ${shown(chosen)}.`, "patworks:plotting:RegressionCohorts");
+    }
+    const notes = [];
+    if (wanted.length > LIMITS.panels) notes.push(`The first ${LIMITS.panels} of ${wanted.length} cohorts are drawn; name others with cohorts.`);
+    wanted = wanted.slice(0, LIMITS.panels);
+    const { title, subtitle } = headings(name, options, { title: "Residuals", subtitle: [responseNames[j], ...(unit === "specimen" ? ["means of each specimen"] : [])].join("  ·  ") });
+
+    const byBatch = unit === "scan" && Boolean(batches);
+    const names = byBatch ? [...new Set(records.filter(({ cohort }) => wanted.includes(cohort)).map(({ batch }) => batch))] : [];
+    const styles = stylesOf(names);
+    const sets = wanted.map((cohort) => records.filter((row) => row.cohort === cohort && Number.isFinite(row.x) && Number.isFinite(row.y)));
+    const rows = sets.flat();
+    const domains = ["x", "y"].map((axis) => roomy(rangeOf(rows.map((row) => row[axis]), axis === "y" ? [0] : [])));
+    const summary = [];
+    const panels = [];
+    let first = 0;
+    for (const [k, set] of sets.entries()) {
+      const marks = [{ mark: "rule", axis: "y", at: 0 }];
+      const [x, y] = [set.map((row) => row.x), Float64Array.from(set, (row) => row.y)];
+      const { rmse, bias } = set.length ? await predictionMetrics(new Float64Array(set.length), y) : { rmse: NaN, bias: NaN };
+      summary.push({ cohort: wanted[k], n: set.length, rmse, bias, shownBias: nearZero(bias, x) });
+      if (set.length) {
+        const colour = byBatch ? { kind: "categorical", values: set.map(({ batch }) => batch), groups: names } : { kind: "none", groups: [] };
+        const drawn = pointsAt({ x, y, ids: set.map((row) => row.name), colour, first, styles });
+        marks.push(drawn.points);
+        notes.push(...drawn.notes.map((text) => `${wanted[k]}: ${text}`));
+      }
+      first += set.length;
+      panels.push({ title: `${wanted[k]}${set.length ? `  (n = ${set.length})` : ": no reference value with a prediction"}`, x: { label: `Reference ${responseNames[j]}`, domain: domains[0].slice() }, y: { label: `Residual ${responseNames[j]}`, domain: domains[1].slice() }, marks });
+    }
+    const card = summary.map(({ cohort, n, rmse, shownBias }) => `${wanted.length > 1 ? `${cohort}: ` : ""}RMSE ${numberText(rmse)}  ·  Bias ${numberText(shownBias)}  ·  n = ${n}`);
+    if (card.length > LIMITS.card) notes.push(`Above are the errors of the first ${LIMITS.card} of ${card.length} cohorts; the table Cohorts has all.`);
+    return {
+      figure: FORM,
+      kind: "residuals",
+      title,
+      subtitle,
+      panels,
+      legend: legendOf(names, (batch) => styles.get(batch)),
+      card: card.slice(0, LIMITS.card),
+      ...withNote(notes),
+      says: `The residuals (predicted minus reference) of ${responseNames[j]} over its reference values, ${wanted.length === 1 ? "of the cohort" : "a panel for each of the cohorts"} ${someOf(wanted)}${names.length > 1 ? `, coloured by batch: ${someOf(names, 7)}` : ""}.`,
+      tables: [
+        { name: "Residuals", columns: [
+          { name: unit === "specimen" ? "Specimen" : "Row", values: rows.map((row) => row.name) },
+          { name: "Cohort", values: rows.map(({ cohort }) => cohort) },
+          ...(byBatch ? [{ name: "Batch", values: rows.map(({ batch }) => batch) }] : []),
+          { name: "Reference", values: rows.map((row) => row.x) },
+          { name: "Predicted", values: rows.map((row) => row.x + row.y) },
+          { name: "Residual", values: rows.map((row) => row.y) },
+        ] },
+        { name: "Cohorts", columns: [["Cohort", "cohort"], ["N", "n"], ["RMSE", "rmse"], ["Bias", "bias"]].map(([column, field]) => ({ name: column, values: summary.map((row) => row[field]) })) },
+      ],
+      info: { response: responseNames[j], unit, cohorts: summary.map(({ cohort, n, rmse, bias }) => ({ cohort, n, rmse, bias })), batchNames: names },
+    };
+  }
+
+  return Object.fromEntries(Object.entries({ spectra, scores, predicted, residuals }).map(([name, make]) => [name, async (...given) => make(...given.map((value) => stable(value)))]));
 }

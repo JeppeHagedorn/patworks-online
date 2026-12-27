@@ -5,8 +5,10 @@
 
 Two sources:
 
-  tests     PlotApiTest, PlotApiReviewFixesTest, AuditPlotFixesTest and
-            PlottingTest: labels, legends, the numbers of a plot's Data and
+  tests     PlotApiTest, PlotApiReviewFixesTest, AuditPlotFixesTest,
+            PlottingTest, PlotApiGroupATest, PlotApiGroupBTest,
+            PlottingDiagnosticsTest, InnerRelationsPlotTest,
+            RegressionStatisticsTest and SpecimenRegressionTest: labels, legends, the numbers of a plot's Data and
             Info, errors; ScoreEllipseTest is with the diagnostics
             (extract_diagnostics_fixtures.py). Every case quotes MATLAB lines that must occur
             verbatim (their line numbers are recorded), so an upstream change
@@ -32,7 +34,7 @@ import sys
 import numpy as np
 from scipy.special import betaincinv
 
-CLASSES = ["SpectraPlot", "ScoresPlot", "PredictedVsActualPlot"]
+CLASSES = ["SpectraPlot", "ScoresPlot", "PredictedVsActualPlot", "YResidualsPlot", "QQPlot", "ResidualDistributionPlot"]
 
 
 class Source:
@@ -209,12 +211,97 @@ def predicted_cases(root):
     }
 
 
+def residuals_cases(root):
+    """What the tests state of patworks.plot.residuals, YResidualsPlot and plotRegressionResiduals. The data are those of spectra_cases, with the column Time of PlotApiGroupBTest."""
+    group, api, fixes, old, stats, specimens = (Source(root, f"{name}.m") for name in ("PlotApiGroupBTest", "PlotApiTest", "PlotApiReviewFixesTest", "PlottingDiagnosticsTest", "RegressionStatisticsTest", "SpecimenRegressionTest"))
+    limits, few = "residualsLimitsOrderAndTime", "residualPlotsOfVeryFewSamples"
+    return {
+        "time": {"source": group.pin("function setup", "mod((1:n).', 3) + 1, 2*(1:n).', ...", "Info=struct('TimeUnits', \"min\"));"), "values": [2 * k for k in range(1, 31)], "unit": "min"},
+        "predicted": {"source": group.pin("residualsAgainstPredicted", "testCase.verifyEqual(h.Data.Residual, e, AbsTol=1e-12);", "testCase.verifyEqual(h.Data.X, h.Data.Predicted);", "testCase.verifyEqual(h.Info.RMSE, sqrt(mean(e.^2)), RelTol=1e-12);", "testCase.verifyEqual(h.Info.Bias, mean(e), AbsTol=1e-12);",
+                                          'testCase.verifyEqual(string(h.Axes.XLabel.String), "Predicted API (mg)");', 'testCase.verifyEqual(string(h.Axes.YLabel.String), "Residual API (mg)");', "testCase.verifyEqual(h.Graphics.ZeroLine.Value, 0);", "testCase.verifyEmpty(h.Graphics.Limits);", "testCase.verifyEmpty(h.Graphics.Legend);", 'any(contains(card, "RMSE")) && any(contains(card, "mg")));'),
+                      "tol": 1e-12, "xLabel": "Predicted API (mg)", "yLabel": "Residual API (mg)", "cardHas": ["RMSE", "mg"]},
+        "limits": {"source": group.pin(limits, 'Versus="reference", Limits=true, ...', "testCase.verifyEqual(h.Info.Limits, mean(e) + [-2 2] * std(e), AbsTol=1e-12);", "testCase.verifyEqual(h.Info.NumOutside, nnz(abs(e - mean(e)) > 2*std(e)));", "testCase.verifyEqual(h.Data.X, d.Y);", 'testCase.verifyEqual(string(h.Graphics.Legend.String), ["calibration" "test"]);'),
+                   "multiple": 2, "tol": 1e-12, "groups": ["calibration", "test"]},
+        "order": {"source": group.pin(limits, "testCase.verifyEqual(byOrder.Data.X, (1:30).');"), "x": list(range(1, 31))},
+        "byTime": {"source": group.pin(limits, "testCase.verifyEqual(byTime.Data.X, 2*(1:30).');", 'testCase.verifyEqual(string(byTime.Axes.XLabel.String), "Time (min)");', "'patworks:plot:TimeColumn');"), "xLabel": "Time (min)", "error": "patworks:plot:TimeColumn"},
+        "missing": {"source": group.pin("residualsSkipMissingReferences", "Y = d.Y; Y([2 5]) = NaN;", "testCase.verifyEqual(height(h.Data), 8);", "testCase.verifyEqual(h.Data.RowNumber, [1 3 4 6 7 8 9 10].');"), "rows": [2, 5], "left": [1, 3, 4, 6, 7, 8, 9, 10]},
+        "subtitle": {"source": fixes.pin("minorConsistencyFixes", "Y = test.Y; Y(1:3, 1) = NaN;", 'contains(string(r.Axes.Subtitle.String), "7 with reference"));'), "missing": 3, "has": "7 with reference"},
+        "biased": {"source": fixes.pin("residualLimitsAreCentredOnTheBias", "p = test.Y(:, 1) + 1.5 + 0.2 * randn(stream, test.NumSamples, 1);", "testCase.verifyEqual(h.Info.Limits, mean(e) + [-2 2] * std(e), AbsTol=1e-12);", "testCase.verifyEqual(h.Graphics.Bias.Value, mean(e), AbsTol=1e-12);", "testCase.verifyEqual(h.Data.OutsideLimit, abs(e - mean(e)) > 2 * std(e));",
+                                       "testCase.verifyEqual(mean(agreement.Info.Limits), mean(h.Info.Limits), AbsTol=1e-12);"), "shift": (1.5 + 0.2 * np.random.default_rng(5).standard_normal(10)).tolist(), "tol": 1e-12},
+        "response": {"source": fixes.pin("fewerResponseColumnsThanResponseErrors", "patworks.plot.residuals(testCase.PLS1, test, Response=2, ...", "patworks.plot.blandAltman(testCase.PLS1, test, Response=2, ..."), "error": "patworks:plot:ResponseMismatch"},
+        "given": {"source": api.pin("predictedAcceptsPrecomputedPredictions", 'r = patworks.plot.residuals(outOfFold, cal, Visible="off");', "testCase.verifyEqual(r.Data.Residual, outOfFold - cal.Y, AbsTol=1e-12);"), "shift": 0.1, "tol": 1e-12},
+        "few": {"source": api.pin(few, "testCase.verifyEqual(one.Info.N, 1);", "testCase.verifyEqual(one.Info.SD, 0);", "testCase.verifyEqual(one.Info.NumOutside, 0);", "patworks.plot.blandAltman(testCase.Model, test.rows(1), ...", "sets = {test.rows(1:2), constant};", 'testCase.verifyFalse(contains(card, ["missing", "NaN", "n/a"]));', "testCase.verifyTrue(all(isfinite(b.Info.Limits)));"), "constant": 5, "never": ["missing", "NaN", "n/a"], "error": "patworks:plot:NoReference"},
+        "band": {"source": old.pin("residualBandsUsePopulationRatherThanSampleDeviation", "testCase.verifyEqual(data.X,[1;2;3]);", "testCase.verifyEqual(data.NStd,2);", "testCase.verifyEqual(data.BandLower,-2*sqrt(2/3),AbsTol=1e-12);"), "residuals": [-1, 0, 1], "x": [1, 2, 3], "limit": 2 * np.sqrt(2 / 3), "tol": 1e-12},
+        "short": {"source": old.pin("rejectsMismatchedPredictorPointsAndTooFewQuantiles", "[1;2;3],XValues=[1 2]),'patworks:plotting:ShapeMismatch');"), "error": "patworks:plotting:ShapeMismatch"},
+        "cohorts": {"source": stats.pin("plotReturnsOriginalRowIdentitiesAndConsistentBatchColors", "r = patworks.metrics.regressionStatistics([1;2;NaN;4],[0;2;3;6], ...", 'Cohorts=["holdout";"train";"train";"holdout"],Batches=["B";"A";"B";"A"],ResponseNames="mass");', "testCase.verifyEqual(v.OriginalRows,{[1;4];2});", "testCase.verifyEqual(v.Points(1).YData(:),[-1;2]);", "testCase.verifyEqual(v.Points(2).CData,2);", 'testCase.verifyEqual(v.BatchNames,["B";"A"]);'),
+                    "reference": [1, 2, None, 4], "predicted": [0, 2, 3, 6], "options": {"cohorts": ["holdout", "train", "train", "holdout"], "batches": ["B", "A", "B", "A"], "responseNames": ["mass"]}, "rows": [[1, 4], [2]], "residuals": [[-1, 2], [0]], "codes": [[1, 2], [2]], "batchNames": ["B", "A"]},
+        "specimens": {"source": [specimens.pin("plotKeepsOriginalRowsWithMissingResponses", 'patworks.plotting.plotRegressionResiduals(s,Unit="specimen",Response="y",Visible="off");', "t.verifyEqual(v.OriginalRows,{zeros(0,1);4});"), specimens.pin("missingResponsesAndReusedIDsAcrossCohorts", "t.verifyEqual(s.SpecimenMeans.MeanPrediction,[3;8;NaN;6]);", "t.verifyEqual(s.SpecimenMeans.Observed,[1;8;4;6]);")],
+                      "reference": [[1, None], [1, 4], [8, 6], [None, 6]], "predicted": [[2, 100], [4, None], [8, 7], [8, 5]], "options": {"specimenIds": [1, 1, 1, 1], "scanIds": [1, 2, 1, 2], "cohorts": ["A", "A", "B", "B"], "responseNames": ["x", "y"]}, "response": "y", "left": [0, 1]},
+    }
+
+
+def agreement_cases(root):
+    group = Source(root, "PlotApiGroupBTest.m")
+    return {"limits": {"source": group.pin("blandAltmanBiasAndLimitsOfAgreement", "testCase.verifyEqual(h.Data.Mean, (p + d.Y)/2, AbsTol=1e-12);", "testCase.verifyEqual(h.Data.Difference, difference, AbsTol=1e-12);", "testCase.verifyEqual(h.Info.Bias, mean(difference), AbsTol=1e-12);", "testCase.verifyEqual(h.Info.SD, std(difference), RelTol=1e-12);",
+                                                   "testCase.verifyEqual(h.Info.Limits, mean(difference) + [-1.96 1.96]*std(difference), ...", "testCase.verifyEqual(h.Info.N, 10);", 'testCase.verifyTrue(endsWith(string(h.Axes.YLabel.String), "API (mg)"));', 'contains(string(h.Axes.Subtitle.String), "PLS  ·  2 LV  ·  MC"));'),
+                       "tol": 1e-12, "multiplier": 1.96, "n": 10, "yLabelEnds": "API (mg)", "subtitleHas": "PLS  ·  2 LV  ·  MC"}}
+
+
+def qq_cases(root):
+    old = Source(root, "PlottingDiagnosticsTest.m")
+    band = "qqBandIsTheFoxPointwiseOrderStatisticBand"
+    text = " ".join(line.strip().replace("...", "") for line in old.lines)
+    numbers = lambda name, start: [float(v) for v in text[text.index(name, start) + len(name):].split("]")[0].split(";")]
+    at = text.index(band)
+    second = text.index("QQPlot([-1;0;2;3],AddConfidenceBand=true).getData();", at)
+    return {
+        "three": {"source": old.pin("qqUsesFillibenPositionsAndLeastSquaresReference", "QQPlot([-2;0;2]);", "endpoint = -sqrt(2)*erfcinv(2*0.5^(1/3));", "testCase.verifyEqual(data.X,[-endpoint;0;endpoint],AbsTol=1e-12);", "testCase.verifyEqual(data.Slope,2/endpoint,AbsTol=1e-12);", "testCase.verifyEqual(data.RValue,1,AbsTol=1e-12);"), "residuals": [-2, 0, 2], "tol": 1e-12},
+        "band": {"source": old.pin(band, "r = [-1.7;-0.4;0.1;-0.8;0.3;1.4;0.7;-0.2;2.1;-0.6;0.2;0.9];", "testCase.verifyEqual(data.Slope,1.0970025797277223,AbsTol=1e-12);", "testCase.verifyEqual(data.BandLower,lower,AbsTol=1e-12);", "testCase.verifyEqual(data.ConfidenceLevel,0.9);"),
+                 "residuals": [-1.7, -0.4, 0.1, -0.8, 0.3, 1.4, 0.7, -0.2, 2.1, -0.6, 0.2, 0.9], "level": 0.9, "slope": 1.0970025797277223, "lower": numbers("lower = [", at), "upper": numbers("upper = [", at), "tol": 1e-12},
+        "usual": {"source": old.pin("qqTrueConfidenceBandUsesTheDefaultLevel", "testCase.verifyEqual(data.ConfidenceLevel,0.95);"), "residuals": [-1, 0, 2, 3], "level": 0.95, "lower": numbers("BandLower,[", second), "upper": numbers("BandUpper,[", second), "tol": 1e-12},
+        "few": {"source": old.pin("rejectsMismatchedPredictorPointsAndTooFewQuantiles", "QQPlot([1;2]), ...", "'patworks:plotting:TooFewSamples');"), "residuals": [1, 2], "error": "patworks:plotting:TooFewSamples"},
+    }
+
+
+def distribution_cases(root):
+    old = Source(root, "PlottingDiagnosticsTest.m")
+    return {"moments": {"source": old.pin("distributionUsesSampleSpreadAndBiasedHigherMoments", "[-1;0;1],Bins=[-2 0 2],Density=false);", "testCase.verifyEqual(data.Edges,[-2;0;2]);", "testCase.verifyEqual(data.Counts,[1;2]);", "testCase.verifyEqual(data.Std,1,AbsTol=eps);", "testCase.verifyEqual(data.Kurtosis,-1.5,AbsTol=1e-12);", "testCase.verifyEmpty(data.NormalX);"),
+                        "residuals": [-1, 0, 1], "bins": [-2, 0, 2], "counts": [1, 2], "mean": 0, "sd": 1, "skewness": 0, "kurtosis": -1.5, "tol": 1e-12}}
+
+
+def intervals_cases(root):
+    group = Source(root, "PlotApiGroupBTest.m")
+    return {
+        "model": {"source": group.pin("intervalsFromConformalModel", "patworks.regression.PLS(NumComponents=2), Coverage=0.8);", "testCase.verifyEqual(h.Data.Reference, reference);", "testCase.verifyEqual(h.Data.Predicted, p(order), AbsTol=1e-12);", "testCase.verifyEqual(h.Data.Lower, lo(order), AbsTol=1e-12);", "testCase.verifyEqual(h.Data.Width, hi(order) - lo(order), AbsTol=1e-12);",
+                                      "testCase.verifyEqual(h.Info.Coverage, mean(covered), AbsTol=1e-12);", "testCase.verifyEqual(h.Info.NominalCoverage, 0.8);", 'testCase.verifyEqual(h.Info.Source, "model");', "testCase.verifyEqual(h.Axes.XLim, h.Axes.YLim);", 'any(contains(card, "Coverage")) && any(contains(card, "nominal 80")));', 'testCase.verifyEqual(string(h.Axes.XLabel.String), "Reference API (mg)");'),
+                  "coverage": 0.8, "tol": 1e-12, "cardHas": ["Coverage", "nominal 80"], "xLabel": "Reference API (mg)"},
+        "explicit": {"source": group.pin("intervalsFromExplicitLimits", "Lower=p - 1, Upper=p + 1, ...", "testCase.verifyEqual(h.Data.Width, 2*ones(10, 1), AbsTol=1e-12);", 'testCase.verifyEqual(h.Info.Source, "explicit");', "testCase.verifyTrue(isnan(h.Info.NominalCoverage));", "testCase.verifyEqual(h.Info.Coverage, mean(abs(p - test.Y) <= 1), AbsTol=1e-12);", "Lower=p, Visible=\"off\"), 'patworks:plot:Intervals');"),
+                     "half": 1, "tol": 1e-12, "error": "patworks:plot:Intervals"},
+    }
+
+
+def inner_cases(root):
+    group, fixes, old = (Source(root, f"{name}.m") for name in ("PlotApiGroupATest", "PlotApiReviewFixesTest", "InnerRelationsPlotTest"))
+    first = "innerRelationUsesDeflatedResponseScores"
+    return {
+        "scores": {"source": group.pin(first, "ys = (cal.Y - pls.YMean) ./ pls.YStd;", "u = ys / pls.YLoadings(1, 1);", "testCase.verifyEqual(h.Data.XScore, T(:, 1), AbsTol=1e-10);", "testCase.verifyEqual(h.Data.YScore, u, AbsTol=1e-10);", "testCase.verifyEqual(h.Info.Slope, line(1), RelTol=1e-8);", "testCase.verifyEqual(h.Info.Intercept, line(2), AbsTol=1e-8);",
+                                       'testCase.verifyEqual(string(h.Axes.XLabel.String), "t1 (X score, LV1)");', 'any(contains(string(h.Graphics.Metrics.String), "Slope")));', "u2 = (ys - T(:, 1) * pls.YLoadings(1, 1)) / pls.YLoadings(1, 2);", "testCase.verifyEqual(second.Data.YScore, u2, AbsTol=1e-10);"),
+                   "tol": 1e-10, "lineTol": 1e-8, "xLabel": "t1 (X score, LV1)", "cardHas": "Slope"},
+        "missing": {"source": group.pin("innerRelationSkipsMissingReferences", "Y = cal.Y; Y(1:3) = NaN;", "testCase.verifyEqual(height(h.Data), 17);", "testCase.verifyEqual(h.Data.RowNumber, (4:20).');", "testCase.verifyEqual(numel(h.Graphics.Legend.String), 3);"), "missing": 3, "rows": 17, "groups": 3},
+        "heldOut": {"source": old.pin("heldoutOutliersCannotMoveCalibrationLines", "XTestScores=[8 17;9 19],YTestScores=1e6*ones(2,2));", "testCase.verifyEqual([data.Test.Statistics.Slope],[1.5 -.5],AbsTol=2e-14);", "testCase.verifyGreaterThan(data.Test.Statistics(1).RMSE,9e5);"), "relTol": 1e-12},
+        "panels": {"source": old.pin("createsOnePanelPerComponent", "testCase.verifyNumElements(ax,2);"), "count": 2},
+        "components": {"source": old.pin("selectionPreservesOriginalComponentNumbers", "Components=[2 1],ComponentNumbers=[3 7]);", "testCase.verifyEqual(data.Components,[7 3]);"), "order": [2, 1]},
+        "other": {"source": fixes.pin("innerRelationFiltersOnlyTheModelledResponse", "testCase.verifyEqual(height(h.Data), cal.NumSamples);", "testCase.verifyEqual(h.Data.Color, setdiff(colour, 4));"), "missing": 4},
+    }
+
+
 def array(value):
     """A list as MATLAB reads it: a matrix goes down its columns."""
-    flat = np.array(value["data"], dtype=float)
-    for key, number in (("nanIndices", np.nan), ("positiveInfIndices", np.inf), ("negativeInfIndices", -np.inf)):
+    flat = np.array(value["data"], dtype=object)
+    for key in ("positiveInfIndices", "negativeInfIndices"):
         if value[key]:
-            sys.exit(f"{key} in the drawn cases: give them a form here ({number})")
+            sys.exit(f"{key} in the drawn cases: give them a form here")
+    flat[[k - 1 for k in value["nanIndices"]]] = None
     return flat.reshape(value["shape"], order="F").tolist()
 
 
@@ -223,14 +310,17 @@ def drawn_cases(root):
     fixture, more = (json.loads((root / file).read_text()) for file in files)
     if any(fixture["metadata"][key] != more["metadata"][key] for key in ("sourceCommit", "matplotlibVersion")):
         sys.exit("the two files were drawn from another source")
-    names = {"PredictedVsActualPlot": ("X", "Y", "IdealX")}
+    names = {
+        "PredictedVsActualPlot": ("X", "Y", "IdealX"), "YResidualsPlot": ("X", "Y", "BandLower", "BandUpper"), "QQPlot": ("X", "Y", "Slope", "Intercept", "RValue", "ReferenceX", "ReferenceY"),
+        "ResidualDistributionPlot": ("Edges", "Counts", "Mean", "Std", "Skewness", "Kurtosis", "NormalX", "NormalY"),
+    }
     cases = [
         {"name": case["name"], "className": case["className"], "inputs": [array(value) for value in case["inputs"]], "options": json.loads(case["optionsJson"]),
          "renderOptions": json.loads(case["renderOptionsJson"]), "legend": case["legend"], "lines": [{"label": line["label"], "x": array(line["x"]), "y": array(line["y"])} for line in case["lineData"]],
          "points": [array(points) for points in case["scatterData"]], "ellipses": [{**ellipse, "center": array(ellipse["center"])} for ellipse in case["ellipses"]]}
         for case in fixture["cases"] if case["className"] in CLASSES
     ] + [
-        {"name": case["name"], "className": case["className"], "inputs": [array(value) for value in case["inputs"]], "options": json.loads(case["optionsJson"]),
+        {"name": case["name"], "className": case["className"], "inputs": [array(value) for value in case["inputs"]], "options": json.loads(case["optionsJson"]), "renderOptions": json.loads(case["renderOptionsJson"]),
          "legend": case["legend"], "data": {name: array(case["data"][name]) for name in names[case["className"]]}}
         for case in more["cases"] if case["className"] in CLASSES
     ]
@@ -243,11 +333,13 @@ def main() -> None:
     out = {
         "source": "https://github.com/JeppeHagedorn/patworks", "patworksCommit": commit, "licence": "MIT, Copyright (c) 2026 JeppeHagedorn",
         "note": "Written by tools/extract_plots_fixtures.py: what PATworks' tests state of its plots. The noise of the data is NumPy's in place of MATLAB's randn.",
-        "spectra": spectra_cases(root), "scores": scores_cases(root), "predicted": predicted_cases(root), "drawn": drawn_cases(root),
+        "spectra": spectra_cases(root), "scores": scores_cases(root), "predicted": predicted_cases(root),
+        "residuals": residuals_cases(root), "agreement": agreement_cases(root), "qq": qq_cases(root), "distribution": distribution_cases(root), "intervals": intervals_cases(root), "inner": inner_cases(root),
+        "drawn": drawn_cases(root),
     }
     target = pathlib.Path(__file__).resolve().parents[1] / "crates/patworks-core/tests/fixtures/plots_patworks.json"
     target.write_text(json.dumps(out, separators=(",", ":")).replace('{"name":', '\n{"name":') + "\n")
-    print(f"wrote {target.name}: {len(out['spectra']['cases'])} cases of spectra, {len(out['scores'])} of scores, {len(out['predicted'])} of predicted, {len(out['drawn']['cases'])} drawn; PATworks {commit[:7]}")
+    print(f"wrote {target.name}: {len(out['spectra']['cases'])} cases of spectra, {len(out['scores'])} of scores, {len(out['predicted'])} of predicted, {sum(len(out[name]) for name in ('residuals', 'agreement', 'qq', 'distribution', 'intervals', 'inner'))} of what is made of residuals and scores, {len(out['drawn']['cases'])} drawn; PATworks {commit[:7]}")
 
 
 if __name__ == "__main__":

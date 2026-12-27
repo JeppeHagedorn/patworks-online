@@ -156,11 +156,16 @@ is("... and to read: six figures, a true minus sign", [1 / 3, -1234567.8, 2e-7, 
 
 // ----------------------------------------------------------------- spectra
 
+/** All places of a mark along each axis: of a bar both its sides, its foot and its top. */
+const sides = ({ at, thick = 0.8 }) => at.flatMap((v, i) => [-0.5, 0.5].map((half) => v + half * (Array.isArray(thick) ? thick[i] : thick) * (1 - 1e-12)));
+const ends = ({ from = 0, to }) => [...[from].flat(), ...to];
+const xOf = (mark) => (mark.mark === "bars" ? (mark.direction === "h" ? ends : sides)(mark) : mark.x ?? [...mark.from, ...mark.to]);
+const yOf = (mark) => (mark.mark === "bars" ? (mark.direction === "h" ? sides : ends)(mark) : [...(mark.y ?? []), ...(mark.low ?? []), ...(mark.high ?? [])]);
 /** What holds for every figure of a function. */
 function sound(what, figure) {
   const faults = [faultOf(figure)].filter(Boolean);
   const within = ([a, b], values) => Array.prototype.every.call(values, (v) => !Number.isFinite(v) || (v >= Math.min(a, b) && v <= Math.max(a, b)));
-  for (const [k, { x, y, marks }] of figure.panels.entries()) for (const mark of marks) if (mark.mark === "rule" ? mark.dash && !within({ x, y }[mark.axis].domain, [mark.at]) : !within(x.domain, mark.x ?? [...mark.from, ...mark.to]) || !within(y.domain, mark.y ?? [...(mark.low ?? []), ...(mark.high ?? [])])) faults.push(`panel ${k + 1} does not hold its ${mark.mark}`);
+  for (const [k, { x, y, marks }] of figure.panels.entries()) for (const mark of marks) if (mark.mark === "rule" ? mark.dash && !within({ x, y }[mark.axis].domain, [mark.at]) : !within(x.domain, xOf(mark)) || !within(y.domain, yOf(mark))) faults.push(`panel ${k + 1} does not hold its ${mark.mark}`);
   if (!figure.tables.length) faults.push("no table");
   if (/NaN|undefined|Infinity|\bnull\b/.test([figure.title, figure.subtitle, figure.says, figure.note, ...labels(figure), ...figure.panels.flatMap(({ x, y, scale }) => [x.label, y.label, scale?.label])].join(" "))) faults.push(`it says ${JSON.stringify([figure.subtitle, figure.says, figure.note, ...labels(figure)])}`);
   if (JSON.stringify(structuredClone(figure)) !== JSON.stringify(figure)) faults.push("it does not go through a message");
@@ -1039,6 +1044,210 @@ console.log("\nplots.predicted(): what it says, and what it refuses\n");
   is(`${Object.keys(refusals).length} calls are refused, each with its reason`, missed, []);
 }
 
+// ------------------------------------------------------------- residuals
+
+const { residuals } = pw.plots;
+/** The mean and the standard deviation (n - 1) of a list, by their definitions. */
+const spreadOf = (list) => {
+  const mean = list.reduce((sum, v) => sum + v, 0) / list.length;
+  return { mean, sd: Math.sqrt(list.reduce((sum, v) => sum + (v - mean) ** 2, 0) / (list.length - 1)) };
+};
+const rulesOf = (figure, colour) => marksOf(figure, "rule").filter((rule) => rule.colour === colour).map(({ at }) => at);
+/** What a list of calls is refused with: those that are not, or with other words. */
+const unrefused = async (make, refusals) => {
+  const missed = [];
+  for (const [what, [given, told]] of Object.entries(refusals)) {
+    const said = await refusal(() => make(...given));
+    if (!told.test(said)) missed.push(`${what}: ${said}`);
+  }
+  return missed;
+};
+/** The regression on three components of the beers that NumPy made (plots_reference.json): its predictions as a list. */
+const byNumPy = reference.predicted.values;
+/** The data of PATworks' tests with the times of its group B, and a model of their calibration. */
+const timed = data().withSamples([{ name: "Time", values: upstream.residuals.time.values, unit: upstream.residuals.time.unit }]);
+const ofTests = await pw.pipeline(pw.meanCenter(), pw.pls({ components: 2 })).fit(timed.role("calibration"));
+
+console.log(`\nplots.residuals(): PATworks' own tests (${upstream.patworksCommit.slice(0, 7)})\n`);
+{
+  const cases = upstream.residuals;
+  const [own, test] = ["calibration", "test"].map((role) => timed.role(role));
+  const { values } = await ofTests.predict(timed);
+  const e = Array.from(values, (v, i) => v - timed.y[i]);
+  const { mean, sd } = spreadOf(e);
+  {
+    const { tol, xLabel, yLabel, cardHas } = cases.predicted;
+    const figure = await residuals(ofTests, timed);
+    sound("residuals over what is predicted", figure);
+    const [table] = figure.tables;
+    within("the residual is predicted minus reference", apart(column(table, "Residual"), e), tol);
+    const [points] = marksOf(figure, "points");
+    is("... drawn over what is predicted, in rows of the table", [same(points.x, column(table, "Predicted")), same(points.y, column(table, "Residual")), points.rows.every((row, k) => row === k)], [true, true, true]);
+    within("RMSE and bias", Math.max(Math.abs(figure.info.rmse / Math.sqrt(e.reduce((sum, v) => sum + v * v, 0) / e.length) - 1), Math.abs(figure.info.bias - mean)), tol);
+    is("the axes have the names and the unit of the response", [figure.panels[0].x.label, figure.panels[0].y.label], [xLabel, yLabel]);
+    is("a line at 0, no limits, no legend", [marksOf(figure, "rule").map(({ axis, at }) => [axis, at]), figure.info.limits, figure.legend], [[["y", 0]], [], []]);
+    is("the card has the error with its unit", cardHas.filter((text) => !figure.card.join(" ").includes(text)), []);
+    is("the subtitle says what the model and the data are", figure.subtitle, "PLS  ·  2 LV  ·  MC  ·  synthetic (n = 30)");
+  }
+  {
+    const { multiple, tol, groups } = cases.limits;
+    const figure = await residuals(ofTests, timed, { versus: "reference", limits: true, colorBy: "role" });
+    sound("residuals over the reference with limits", figure);
+    const wanted = [mean - multiple * sd, mean + multiple * sd];
+    within("the limits lie at 2 standard deviations around the bias", apart(figure.info.limits, wanted), tol);
+    const beyond = e.map((v) => Math.abs(v - mean) > multiple * sd);
+    is("the samples outside are those beyond them, and have their names written", [figure.info.numOutside, column(figure.tables[0], "Outside limit"), marksOf(figure, "points")[0].labels?.filter(Boolean) ?? []], [beyond.filter(Boolean).length, beyond, timed.ids.filter((_, i) => beyond[i])]);
+    is("two dashed lines and one at the bias", [rulesOf(figure, "limit"), rulesOf(figure, "reference")], [figure.info.limits, [figure.info.bias]]);
+    is("over the reference values, in the groups that were asked for", [same(marksOf(figure, "points")[0].x, timed.y), labels(figure)], [true, [...groups, "Bias", "Bias ± 2 SD"]]);
+  }
+  {
+    const figure = await residuals(ofTests, timed, { versus: "order" });
+    sound("residuals in order", figure);
+    is("in order: the place of each sample, from 1", [Array.from(marksOf(figure, "points")[0].x), figure.panels[0].x], [cases.order.x, { label: "Sample order", domain: [0, 31], whole: true }]);
+    const byTime = await residuals(ofTests, timed, { versus: "time" });
+    sound("residuals over time", byTime);
+    is("over the column Time, with its unit", [Array.from(marksOf(byTime, "points")[0].x), byTime.panels[0].x.label, column(byTime.tables[0], cases.byTime.xLabel).length], [cases.time.values, cases.byTime.xLabel, 30]);
+    const said = await refusal(() => residuals(ofTests, timed.withoutSamples(), { versus: "time" }));
+    check(`without such a column: ${cases.byTime.error}, and which there are`, said.endsWith(`(${cases.byTime.error})`) && /timeColumn \(/.test(said), said);
+  }
+  {
+    const { rows, left } = cases.missing;
+    const figure = await residuals(ofTests, new pw.Dataset({ ...test, y: test.y.map((v, i) => (rows.includes(i + 1) ? NaN : v)) }), { versus: "order" });
+    sound("residuals with references missing", figure);
+    is("samples without a reference value are left out; the others keep their rows", [column(figure.tables[0], "Row"), Array.from(marksOf(figure, "points")[0].x)], [left, left]);
+    const { missing, has } = cases.subtitle;
+    const partial = await residuals(ofTests, new pw.Dataset({ ...test, y: test.y.map((v, i) => (i < missing ? NaN : v)) }));
+    check(`... and the subtitle says how many are there: "${has}"`, partial.subtitle.endsWith(`synthetic (test, n = 10)  ·  ${has}`), partial.subtitle);
+  }
+  {
+    const { shift, tol } = cases.biased;
+    const figure = await residuals(Array.from(test.y, (v, i) => v + shift[i]), test, { limits: true });
+    sound("a model that is off by 1.5", figure);
+    const own = spreadOf(shift);
+    within("limits of a biased model are centred on its bias", Math.max(apart(figure.info.limits, [own.mean - 2 * own.sd, own.mean + 2 * own.sd]), apart(rulesOf(figure, "reference"), [own.mean])), tol);
+    is("... and so are the samples outside", column(figure.tables[0], "Outside limit"), shift.map((v) => Math.abs(v - own.mean) > 2 * own.sd));
+  }
+  {
+    const other = await refusal(() => residuals(ofTests, new pw.Dataset({ ...test, responseName: "Moisture" })));
+    check(`another response is refused: ${cases.response.error}`, other.endsWith(`(${cases.response.error})`), other);
+    const { shift, tol } = cases.given;
+    const outOfFold = Array.from(own.y, (v, i) => v + shift * (i % 2 ? 1 : -1));
+    within("predictions that were made before", apart(column((await residuals(outOfFold, own)).tables[0], "Residual"), own.y.map((v, i) => (i % 2 ? shift : -shift))), tol);
+  }
+  {
+    const { constant, never } = cases.few;
+    const one = await residuals(ofTests, test.take([0]), { limits: true });
+    sound("the residual of one sample", one);
+    is("one sample: a deviation of 0, and it is not outside", [one.info.n, one.info.sd, one.info.numOutside], [1, 0, 0]);
+    const off = [];
+    for (const [name, set] of Object.entries({ two: test.take([0, 1]), constant: new pw.Dataset({ ...test, y: test.y.map(() => constant) }) })) for (const versus of ["predicted", "reference", "order"]) {
+      const figure = await residuals(ofTests, set, { versus });
+      sound(`${name}, over ${versus}`, figure);
+      if (figure.info.n !== set.rows || never.some((text) => figure.card.join(" ").includes(text))) off.push(`${name}: ${figure.card}`);
+    }
+    is("two samples, and a reference that is the same for all, have every number", off, []);
+  }
+  {
+    const { residuals: r, x, limit, tol } = cases.band;
+    const figure = await residuals(r, referring([0, 0, 0]), { addConfidenceBand: true, versus: "order" });
+    sound("a band around zero", figure);
+    const [band] = marksOf(figure, "band");
+    within("a band of 2 standard deviations with n lies around zero", Math.max(apart(band.high, [limit, limit]), apart(band.low, [-limit, -limit])), tol);
+    is("... over the whole panel", [Array.from(marksOf(figure, "points")[0].x), band.x, labels(figure)], [x, figure.panels[0].x.domain, ["± 2 SD around 0"]]);
+    const said = await refusal(() => residuals(r, referring([0, 0, 0]), { versus: [1, 2] }));
+    check(`places for two of three samples are refused: ${cases.short.error}`, said.endsWith(`(${cases.short.error})`), said);
+  }
+  {
+    const { reference: y, predicted: p, options, rows, residuals: wanted, codes, batchNames } = cases.cohorts;
+    const statistics = await pw.regressionStatistics(y, p, options);
+    const figure = await residuals(statistics);
+    sound("a panel for each cohort", figure);
+    const points = marksOf(figure, "points");
+    is("each cohort has its panel, with the rows that have both values", [figure.panels.map(({ title }) => title), points.map(({ names }) => names), points.map(({ y: found }) => Array.from(found))], [["holdout  (n = 2)", "train  (n = 1)"], rows.map((list) => list.map((row) => `row ${row}`)), wanted]);
+    is("a batch has one colour in all of them", [figure.info.batchNames, points.map(({ colour }) => colour), labels(figure)], [batchNames, codes, batchNames]);
+    is("... on the same axes", [figure.panels[0].x.domain, figure.panels[0].y.domain], [figure.panels[1].x.domain, figure.panels[1].y.domain]);
+    is("the errors are those of the statistics", figure.info.cohorts.map(({ cohort, n, rmse, bias }) => [cohort, n, rmse, bias]), statistics.summary.map(({ cohort, n, rmse, bias }) => [cohort, n, rmse, bias]));
+    is("a point names its row of the table", points.map(({ rows: at }) => at), [[0, 1], [2]]);
+    const chosen = await residuals(statistics, { cohorts: "train" });
+    is("one cohort alone, with its own batches", [chosen.panels.length, chosen.info.batchNames, chosen.card], [1, ["A", "B"], ["RMSE 0  ·  Bias 0  ·  n = 1"]]);
+    is("what is no cohort, or one twice, is refused", [await refusal(() => residuals(statistics, { cohorts: ["test"] })), await refusal(() => residuals(statistics, { cohorts: ["train", "train"] }))].map((said) => said.endsWith("(patworks:plotting:RegressionCohorts)")), [true, true]);
+    is("... and means of specimens that were not made", (await refusal(() => residuals(statistics, { unit: "specimen" }))).endsWith("(patworks:plotting:RegressionSpecimens)"), true);
+  }
+  {
+    const { reference: y, predicted: p, options, response, left } = cases.specimens;
+    const statistics = await pw.regressionStatistics(y.map((row) => row.map((v) => v ?? NaN)), p.map((row) => row.map((v) => v ?? NaN)), options);
+    const figure = await residuals(statistics, { unit: "specimen", response });
+    sound("the means of specimens", figure);
+    is("the means of each specimen; a cohort without any says so in its title", [figure.info.cohorts.map(({ n }) => n), figure.panels.map(({ title }) => title), figure.info.response, column(figure.tables[0], "Residual"), column(figure.tables[0], "Specimen")], [left, ["A: no reference value with a prediction", "B  (n = 1)"], response, [0], ["1"]]);
+    const said = await refusal(() => residuals(statistics));
+    check("statistics of two responses ask which", /^SEVERAL_RESPONSES: .*\(x and y\).*\{ response: "x" \}/.test(said), said);
+  }
+}
+
+console.log(`\nplots.residuals(): what Matplotlib drew (${upstream.drawn.sourceCommit.slice(0, 7)}, Matplotlib ${upstream.drawn.matplotlib})\n`);
+for (const { name, inputs: [list], options, data: drawn } of upstream.drawn.cases.filter(({ className }) => className === "YResidualsPlot")) {
+  // (Predictions of a reference that is 0 are the residuals; of two responses the case asks for the second.)
+  const values = Array.isArray(list[0]) ? list.map((row) => row[options.Response - 1]) : list;
+  const { ColorBy: colorBy, XValues: versus = "order", AddConfidenceBand: addConfidenceBand } = options;
+  const figure = await residuals(values, referring(values.map(() => 0)), { versus, addConfidenceBand, ...(colorBy && { colorBy }) });
+  sound(name, figure);
+  const [points] = marksOf(figure, "points");
+  // PATworks counts the samples from 1 where its source did from 0, and draws no band for false where that did.
+  const x = options.XValues ? drawn.X : drawn.X.map((v) => v + 1);
+  const band = addConfidenceBand ? [drawn.BandLower, drawn.BandUpper].flat() : [];
+  is(`${name}: the same points`, [Array.from(points.x), Array.from(points.y), figure.info.band.length], [x, drawn.Y, band.length]);
+  if (band.length) within(`${name}: the same band`, apart(figure.info.band, band), 2e-12);
+}
+
+console.log("\nplots.residuals(): the residuals of the beers, against NumPy\n");
+{
+  const wanted = reference.residuals;
+  const figure = await residuals(byNumPy, beer, { limits: true, addConfidenceBand: true });
+  sound("the beers", figure);
+  within("bias, deviation, RMSE, limits and band", Math.max(...["bias", "sd", "rmse"].map((field) => Math.abs(figure.info[field] - wanted[field])), apart(figure.info.limits, wanted.limits), Math.abs(figure.info.band[1] - wanted.band)), 1e-12);
+  is("the samples outside", column(figure.tables[0], "Outside limit").flatMap((yes, i) => (yes ? [i] : [])), wanted.outside);
+}
+
+console.log("\nplots.residuals(): what it takes, says and refuses\n");
+{
+  const template = pw.pipeline(pw.snv(), pw.pls({ components: 4 }));
+  const model = await template.fit(cal);
+  const cv = await pw.crossValidate(template, cal, { folds: 10 });
+  const crossed = await residuals(cv, cal, { limits: true, versus: "reference" });
+  sound("a cross-validation", crossed);
+  within("its RMSE is that of the cross-validation", Math.abs(crossed.info.rmse - cv.rmse), 1e-12);
+  is("... and the subtitle says what it is, also under another name", [crossed.subtitle, (await residuals({ "left out": cv }, cal)).subtitle], ["beer (cross-validation, n = 40)", "beer (left out, n = 40)"]);
+  check("it says what it shows", crossed.says.startsWith("The residuals (predicted minus reference) of 40 samples over Reference Original extract (% Plato), from −") && /bias ± 2 SD: [^;]+\.$/.test(crossed.says), crossed.says);
+  is("the bias of a calibration reads 0", (await residuals(model, cal)).card[0].includes("Bias 0 % Plato"), true);
+  // Times are hours after the first, whichever sample is missing; one without a time is left out.
+  const hours = [0, 1, 2, 5, 100];
+  const dated = new pw.Dataset({ ...cal.take([4, 3, 2, 1, 0]) }).withSamples([{ name: "Measured", values: hours.map((h) => new Date(Date.UTC(2026, 0, 1, h))) }]);
+  const over = await residuals(model, dated, { versus: "time", timeColumn: "Measured" });
+  sound("over times", over);
+  is("times are hours after the first", [Array.from(marksOf(over, "points")[0].x), over.panels[0].x.label], [hours, "Measured (h from start)"]);
+  const gap = await residuals(model, cal.take([0, 1, 2]), { versus: [3, null, 5] });
+  is("a sample at no place is left out, and the note says so", [column(gap.tables[0], "Row"), gap.note, gap.info.numLeftOut], [[1, 3], "1 sample without a value in Value given is left out.", 1]);
+  const many = Array.from({ length: 25000 }, (_, i) => Math.sin(i * i));
+  const large = await residuals(many, referring(many.map(() => 0)), { versus: "order", limits: true, addConfidenceBand: 1.9 });
+  sound("25,000 samples", large);
+  is("of 25,000 samples 20,000 are drawn", [marksOf(large, "points")[0].x.length, /20000 of 25000 samples are drawn/.test(large.note)], [20000, true]);
+  is(`calls are refused, each with its reason`, await unrefused(residuals, {
+    "no dataset": [[model], /^INVALID_OPTION: .*takes a dataset/],
+    "a model that is not fitted": [[template, cal], /^NOT_FITTED/],
+    "two sets": [[{ a: model, b: cv }, cal], /shows one set, and got 2 \(a and b\)/],
+    "a dataset without reference values": [[model, new pw.Dataset({ ...cal, y: cal.y.map(() => NaN) })], /^MISSING_RESPONSES.*\(patworks:plot:NoReference\)/],
+    "no predictions": [[Array(40).fill(NaN), cal], /^MISSING_RESPONSES.*\(patworks:plot:NoReference\)/],
+    "versus what is not there": [[model, cal, { versus: "leverage" }], /versus .*got "leverage"/],
+    "times that are text": [[model, cal.withSamples([{ name: "Time", values: cal.ids }]), { versus: "time" }], /holds text.*\(patworks:plot:TimeColumn\)/],
+    "limits that are a number": [[model, cal, { limits: 3 }], /limits .*true or false; got 3/],
+    "a band of no width": [[model, cal, { addConfidenceBand: 0 }], /addConfidenceBand .*got 0/],
+    "an option of the other form": [[model, cal, { unit: "scan" }], /unit/],
+    "a dataset beside statistics": [[await pw.regressionStatistics([1, 2], [1, 2]), cal], /takes no dataset beside it/],
+    "statistics that were cut": [[{ ...(await pw.regressionStatistics([1, 2], [1, 2])), cohorts: ["all"] }], /\(patworks:plotting:RegressionStatistics\)/],
+    "a label": [[model, cal, { yLabel: "e" }], /yLabel/],
+  }), []);
+}
+
 // --------------------------------------------------------- several responses
 
 {
@@ -1063,6 +1272,10 @@ console.log("\nplots.predicted(): what it says, and what it refuses\n");
   for (const [what, by] of Object.entries({ "a model": model, "its predictions": await model.predict(one), "a cross-validation": cv, "a model by name": { mine: model } })) {
     await told(`${what} of several against one is refused`, () => pw.plots.predicted(by, one), /^SEVERAL_RESPONSES.*are of 2 \("Fat", "Water"\)/);
   }
+  for (const name of ["residuals"]) {
+    await told(`plots.${name}() of a model of several asks which`, () => pw.plots[name](model, one), /^SEVERAL_RESPONSES.*data\.response\("Fat"\)/);
+    await told("... and of data of several", () => pw.plots[name](Array.from(water), both), /^SEVERAL_RESPONSES.*data\.response\("Fat"\)/);
+  }
   await told("the scores of a model of several", () => pw.plots.scores(model, both), /^UNSUPPORTED_MODEL.*data\.response\("Fat"\)/);
 }
 
@@ -1072,6 +1285,7 @@ const ofBeer = await pw.pipeline(pw.snv(), pw.pls({ components: 3 })).fit(cal);
 await called("plots.spectra(): the arguments of a call", (d) => pw.plots.spectra(d, { colorBy: "response" }), { data: cal });
 await called("plots.scores(): the arguments of a call", (d) => pw.plots.scores(ofBeer, d, { colorBy: "response" }), { data: cal });
 await called("plots.predicted(): the arguments of a call", (d) => pw.plots.predicted(ofBeer, d, { colorBy: "response" }), { data: cal });
+await called("plots.residuals(): the arguments of a call", (d) => pw.plots.residuals(ofBeer, d, { limits: true, colorBy: "response" }), { data: cal });
 {
   // Predictions, reference and options, changed right after the call.
   const given = () => [{ mine: Array.from(cal.y, (v) => v + 0.5), "cross-validation": Array.from(cal.y, (v) => 2 * v) }, new pw.Dataset({ ...cal, y: cal.y.slice() }), { metrics: "compact", title: "Mine" }];
@@ -1113,6 +1327,7 @@ await called("plots.predicted(): the arguments of a call", (d) => pw.plots.predi
     "scores(model, data, { colorBy: \"role\", ellipse: \"group\" })": () => pw.plots.scores(ofBeer, beer, { colorBy: "role", ellipse: "group" }),
     "predicted(model, data)": () => pw.plots.predicted(ofBeer, beer),
     "predicted(cv, data)": () => pw.plots.predicted(cv, cal),
+    "residuals(cv, data)": () => pw.plots.residuals(cv, cal, { limits: true, addConfidenceBand: true }),
   };
   const held = () => JSON.stringify([cal, beer, ofBeer.trainIds, pca.trainIds, pca.scores, cv.predictions]);
   const before = held();

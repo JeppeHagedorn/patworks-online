@@ -867,7 +867,7 @@ const derivative = pw.savgol({ window: 2 * Math.max(1, Math.round(cal.cols / 60)
 const unit = whole ? { batches: cal.groups, bootstrapUnit: "batch" } : { specimenIds: cal.ids, bootstrapUnit: "specimen" }; // batches kept whole are drawn whole
 for (const [name, steps] of [["without preprocessing", [model]], ["with a derivative", [...before, derivative, model]]]) {
   const second = await pw.crossValidate(pw.pipeline(...steps), cal, folds);
-  const { summary, intervals } = await pw.pairedModelComparison(cal, first, second, { ...unit, modelNames: ["the model", name], numBootstraps: 2000 });
+  const { summary } = await pw.pairedModelComparison(cal, first, second, { ...unit, modelNames: ["the model", name], numBootstraps: 2000 });
   const { estimate, lower, upper } = intervals.find(({ metric }) => metric === "DeltaRMSE");
   print(`${name}: RMSECV ${summary[0].rmseB.toFixed(4)} instead of ${summary[0].rmseA.toFixed(4)}; difference ${estimate.toFixed(4)}, between ${lower.toFixed(4)} and ${upper.toFixed(4)}`);
 }
@@ -898,7 +898,7 @@ if (!whole && new Set(cal.groups).size > 1) print("Samples are drawn one by one,
 - Also called: confidence interval, rmse, bias, slope, syx, repeatability, validation table, by batch, r squared, standard error of prediction, predicted against measured
 - Needs: response
 - On the page: tile-rmsep
-- Compare with: evaluate+rmse, pairedModelComparison, SplitConformalRegressor, assessSpectralPrecision
+- Compare with: evaluate+rmse, pairedModelComparison, SplitConformalRegressor, assessSpectralPrecision, residuals+YResidualsPlot+plotRegressionResiduals
 - Evidence: metrics_patworks.json#regressionStatistics[wholeBatchBootstrapMatchesHandResamplingAndPreservesRNG]; metrics_reference.json#regressionStatistics[cohorts_batches_bootstrap]
 
 ## rpd

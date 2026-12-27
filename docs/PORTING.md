@@ -14,7 +14,7 @@ What each status means:
 
 A page view reproduces the question a PATworks plot answers, not its options or its look. A plot is ported when `pw.plots` answers the same question with the same numbers, from a script and in the Library; its look and MATLAB's linked windows are not. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser; rows added in wave 10 were not judged (–). No status claims equality with MATLAB, which has not been run.
 
-Summary: 211 ported, 46 partly ported, 0 in progress, 5 planned, 4 waiting for a real need, 21 excluded, 20 page view, 36 page view in part, 42 no page view yet (of 385).
+Summary: 214 ported, 46 partly ported, 0 in progress, 5 planned, 4 waiting for a real need, 21 excluded, 19 page view, 34 page view in part, 42 no page view yet (of 385).
 
 The 385 rows name 405 of the 410 public functions and classes; the other 5 are old names kept for compatibility, noted at the row of the current name.
 
@@ -455,7 +455,7 @@ The 385 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `predicted` | ported | – | – | `pw.plots.predicted`: predicted against reference values of any fitted regression, of a cross-validation, or of predictions of your own, several sets in one figure, with the line of equal values and RMSE, SEP, bias, R², slope, Syx and SD/RMSE of each. A dataset with calibration and test samples is split into its two sets; the names of sets are the keys of an object, in place of `Names` and `Predictions`; one response. In the page: `index.html#chart-predicted`, with RMSE, RPD, R² and bias in the tiles above, and SEP of the test set (`index.html#tile-sep`) |
 | `preprocessing` | page view in part | – | – | `index.html#view-raw`, `index.html#view-model` switch `index.html#chart-spectra` between the raw spectra and those after the last step; not after each step |
 | `regions` | page view in part | – | – | `index.html#chart-ipls`: the chosen intervals of interval PLS, as bars of RMSECV, not over a spectrum; other selectors are not on the page |
-| `residuals` | page view in part | – | – | `index.html#chart-residuals`: against the measured value; not against prediction, order or time |
+| `residuals` | ported | – | – | `pw.plots.residuals`: predicted minus reference over the prediction, the reference, the order or a time (`versus`, `timeColumn`), with `limits` at the bias ± 2 SD and the names of those outside, of any fitted regression, a cross-validation or predictions of your own; one response. In the page: `index.html#chart-residuals`, against the measured value |
 | `scores` | ported | – | – | `pw.plots.scores`: the samples on any two components of `pls()`, `pcr()`, `plsda()`, `kernelPls()`, `huberPls()` or `pw.pca()`, coloured by the response, a part of the study, a class, a batch, a column or values of your own, with the T² limit for a new sample (`pw.scoreEllipse`), and which lie outside. PLS-DA says its share of X alone; `huberPls()` keeps no scores of its calibration, so it needs the samples and has no limit. In the page: `index.html#chart-scores` (PCA, any two of its first six components, coloured by the response, the class or a column of the file) and `index.html#chart-class-scores` (PLS-DA), both without the limit |
 | `scree` | page view in part | – | – | `index.html#table-lv`: cumulative X and y variance of PLS and PCR, as a table; not drawn, and not for the PCA |
 | `screening` | no page view yet | – | – | the numbers: `pw.screenPLS`, `pw.screenPLSDA` |
@@ -495,7 +495,7 @@ The 385 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `plotMCCVOutliers` | no page view yet | – | – | the numbers: `pw.mccvOutlierMap` |
 | `plotPairedModelComparison` | no page view yet | – | – | the numbers: `pw.pairedModelComparison` |
 | `plotPLSComponentSelection` | page view in part | – | – | `index.html#chart-grid-pls` and `index.html#chart-grid-pcr` draw one curve per chain of the page's fixed list, with the best and the selected one marked; `index.html#chart-rmse` draws RMSEC and RMSECV of the chain in use; missing: the result of a search run in a script (`pw.plsPathSearch`, `pw.plsdaPathSearch`) |
-| `plotRegressionResiduals` | page view | – | – | `index.html#chart-residuals`: cross-validation, excluded and test samples |
+| `plotRegressionResiduals` | ported | – | – | `pw.plots.residuals(statistics, { response, cohorts, unit })` of what `pw.regressionStatistics` gives: a panel for each cohort (at most 12) on the same axes, a batch in one colour in all of them, scans or the means of specimens. In the page: `index.html#chart-residuals`: cross-validation, excluded and test samples |
 | `plotResidualControlChart` | page view | – | – | `monitor.html#chart-ewma`, `monitor.html#chart-cusum` |
 | `plotSpectralRegistration` | no page view yet | – | – | the numbers: `pw.spectralRegistration` |
 | `plotTargetDetection` | no page view yet | – | – | the engine has the results (`pw.iterativeTargetDetection`); the map of the calls is not drawn yet |
@@ -509,7 +509,7 @@ The 385 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `setupFigure` | page view | – | – | the page draws with `plot.js#Chart` |
 | `SpectraPlot` | ported | – | – | `pw.plots.spectra`, as `plot.spectra`. The mean ± SD behind the lines (`ShowEnvelope`) comes by itself with more than `maxLines` spectra, else as a figure of its own (`summary: "mean"`); the axis falls where that of the data does, and `figure.panels[0].x.domain.reverse()` before `plot(figure)` turns it round (`ReverseX`); missing: `ColorMode`: at most ten whole numbers are always groups. In the page: `index.html#chart-spectra` |
 | `Style` | page view | – | – | colours and fonts from `web/style.css`, read by `plot.js#readTheme` |
-| `YResidualsPlot` | page view in part | – | – | as `plot.residuals`: `index.html#chart-residuals`, against the measured value only |
+| `YResidualsPlot` | ported | – | – | as `plot.residuals`: `pw.plots.residuals`. `XValues` is a list given as `versus`; `AddConfidenceBand` is `addConfidenceBand`, ± k population SD around zero; the zero line is always drawn. In the page: `index.html#chart-residuals` |
 
 ## inspector
 
