@@ -361,14 +361,14 @@ console.log("\nThe first call, which loads the file of the function\n");
   // (A second call holds its arguments because the function never waits: tools/check_performance.mjs.)
   const tested = () => [1, 1.2, 2, 2.3, 3, 3.1].map((Result, i) => ({ Reference: 1 + (i >> 1), Result, Preparation: `p${i >> 1}`, Day: day(i) }));
   await first("assessMethodPerformance()", () => [tested(), { biasLimit: 1, slopeLimits: [0.9, 1.1], independentUnit: "ReportID", numSimulations: 20 }], (fresh) => fresh.assessMethodPerformance, later);
-  // reports.js
+  // reports.js, report-models.js
   const assessed = await pw.assessMethodPerformance(tested(), { biasLimit: 1 });
   await first("writeMethodPerformanceReport()", () => [structuredClone(assessed), { title: "a" }], (fresh) => fresh.writeMethodPerformanceReport);
   await first("report.create()", () => ["a", { subtitle: "b", author: "c" }], (fresh) => async (...args) => (await fresh.report.create(...args)).content().html.replace(/Created \S+/, ""));
   await first("report.calibration()", async (fresh) => [await fitted(fresh), scans(fresh), null, { notes: ["a"], sections: ["summary", "performance"] }], (fresh) => async (...args) => (await fresh.report.calibration(...args)).html.replace(/Created \S+/, ""));
   // (The evidence behind it is not in the API: called in a copy of web/ that gives it. A change to the confirmation, too, comes too late.)
-  const { pw: inside, folder, handed } = await opened("reportPart");
-  const { calibrationEvidence } = (await import(`${folder}/reports.js`)).functions(handed());
+  const { pw: inside, folder, handed } = await opened("modelReportPart");
+  const { calibrationEvidence } = (await import(`${folder}/report-models.js`)).functions(handed());
   const there = inside.pipeline(inside.snv(), inside.pls({ components: 2 }));
   const fittedThere = await there.fit(scans(inside));
   const cv = await inside.crossValidate(there, scans(inside), { folds: 4 });

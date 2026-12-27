@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Reports as one file (web/reports.js): that of a method's performance
+// Reports as one file (web/reports.js, web/report-models.js): that of a method's performance
 // (pw.writeMethodPerformanceReport), those that a script builds
 // (pw.report.create), and that of a calibration (pw.report.calibration), first
 // as data and then as a page.
@@ -368,19 +368,19 @@ console.log("\nA report that is built\n");
 
 console.log("\nThe evidence of a calibration, as data\n");
 
-// It has no function of the API yet: a copy of web/ whose patworks.js also gives what it hands to reports.js.
-const { pw: engine, folder, handed } = await opened("reportPart");
-/** calibrationEvidence() of a reports.js in which `was` is replaced by `is`. */
+// It has no function of the API yet: a copy of web/ whose patworks.js also gives what it hands to report-models.js.
+const { pw: engine, folder, handed } = await opened("modelReportPart");
+/** calibrationEvidence() of a report-models.js in which `was` is replaced by `is`. */
 let copies = 0;
 const evidenceWith = async (was, is) => (await reportsWith(was, is)).calibrationEvidence;
 async function reportsWith(was, is) {
-  const text = readFileSync(`${folder}/reports.js`, "utf8");
-  if (text.split(was).length !== 2) throw new Error(`reports.js has not once: ${was}`);
-  const file = `${folder}/reports-${++copies}.js`;
+  const text = readFileSync(`${folder}/report-models.js`, "utf8");
+  if (text.split(was).length !== 2) throw new Error(`report-models.js has not once: ${was}`);
+  const file = `${folder}/report-models-${++copies}.js`;
   writeFileSync(file, text.replace(was, () => is));
   return (await import(pathToFileURL(file))).functions(handed());
 }
-const evidence = (await import(pathToFileURL(`${folder}/reports.js`))).functions(handed()).calibrationEvidence;
+const evidence = (await import(pathToFileURL(`${folder}/report-models.js`))).functions(handed()).calibrationEvidence;
 
 const { Dataset, pipeline, pls, snv } = engine;
 const reference = JSON.parse(readFileSync(new URL("tools/fixtures/reports_reference.json", root), "utf8"));
