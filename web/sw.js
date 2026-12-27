@@ -56,7 +56,8 @@ const EARLIER = "patworks-online:copy:";
 // 22: files of the later families, each under the name of its family below, and reports (reports.js).
 // 23: several responses (responses.js), the example studies (example-studies.js, mat.js and their data), figures (plots.js, figure.js), later families,
 // and out of patworks.js the path searches and bootstraps (refits.js).
-const PROTOCOL = 23;
+// 24: the font of the headings.
+const PROTOCOL = 24;
 const COMPLETE = "__complete__";
 const STALL_MS = 4000;
 // Every file the app can load (tools/check_page.mjs checks this against web/),
@@ -107,6 +108,8 @@ const ASSETS = [
   "example-studies.js",
   "mat.js",
   "refits.js",
+  "fonts/WouhSans-0.4.woff2",
+  "fonts/WouhSans_LICENSE.txt",
   // ---- envelope
   "envelope.js",
   // ---- robust
