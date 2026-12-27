@@ -573,8 +573,8 @@ section("the drawer", async () => {
     await drawer(page).getByRole("button", { name: "Data", exact: true }).tap();
     check(`${at}: ... also with a stage chosen that has none of them`, [(await answer()).slice(0, 4), await drawer(page).getByRole("button", { name: "Show them" }).count(), await drawerFaults(page)], [[`No method here is found for “${typed}”, but PATworks has:`, "details", name, true], 0, []]);
     await drawer(page).getByRole("button", { name: "All", exact: true }).tap();
-    await look(page, "random seed");
-    check(`${at}: words that stand only in a note about what PATworks has: the methods here come first`, await page.evaluate(() => [document.querySelector("#library .count").textContent, document.querySelector("#library .rows").firstElementChild.className, document.querySelector("#library .rows").lastElementChild.localName]), ["No method has every word of “random seed”. These have some of them:", "item", "details"]);
+    await look(page, "hundreds of spectra");
+    check(`${at}: words that stand only in a note about what PATworks has: the methods here come first`, await page.evaluate(() => [document.querySelector("#library .count").textContent, document.querySelector("#library .rows").firstElementChild.className, document.querySelector("#library .rows").lastElementChild.localName]), ["No method has every word of “hundreds of spectra”. These have some of them:", "item", "details"]);
 
     // The keyboard of a tablet covers the lower half, and only visualViewport knows.
     await look(page, "pls");

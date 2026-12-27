@@ -5046,6 +5046,8 @@ What the five functions take, each tried on the data of `check_contract.mjs`
 | --- | --- |
 | `pls()` (also `"simpls"`, `"dspls"` and `missingX: "em"`), `pcr`, `mlr`, `cls` and `pacls` (with references or with pure spectra), `huberPls`, `kernelPls`, `locallyWeightedPls`, `knnRegression`, `lssvm`, `sport`, `predictorEnvelope()`, `svr()` | all five |
 | `plsda()` (also `missingX: "em"`), `simca`, `knn`, `discriminantAnalysis`, `svmda()` | all five, with `classLabel`; `permutationImportance` also of the labels |
+| `randomForestRegressor`, `gradientBoostingRegressor` | all five |
+| `randomForestClassifier`, `gradientBoostingClassifier` | all five, with `classLabel`: the share of the votes, and the score before the softmax (`decision`, not the probability); `permutationImportance` also of the labels |
 | `oneClassSvm()` | all five explain its labels, 1 inside and -1 outside, as numbers; `permutationImportance` needs `reference` with what they should be |
 | `predictionEnsemble`, `splitConformal`, `biasCorrected`, a model behind a transfer (`withModel`) | all five |
 | any of the steps of a pipeline but those below, before `pls()` | all five |
@@ -5061,7 +5063,8 @@ step): fill them first, `await (await pw.fittedImputer().fit(cal)).transform(tes
 
 Differences from PATworks: the axis, groups and columns come with the dataset,
 so there is no Metadata; `discriminantAnalysis()` has a score too, its
-posterior, where PATworks refuses and asks for a function; a model with a step
+posterior, and so have the two classifiers of trees, where PATworks refuses and
+asks for a function; a model with a step
 that works across the rows (`savgol({ dimension: 1 })`) and one of several
 blocks are refused, the second with the function that does it; so is, by
 `permutationShapley`, one that reads the batch of a sample, which a mixture of

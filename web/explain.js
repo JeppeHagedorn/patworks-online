@@ -14,6 +14,8 @@ const SCORES = {
   plsda: (k, count) =>
     count === 2 ? `PLSDA binary decision margin multiplied by ${2 * k - 1}; positive favors selected class; not a probability` : "PLSDA negative centroid distance for selected class; not a probability",
   discriminantAnalysis: () => "posterior of the selected class from the normal distributions and priors of the model (probabilities of predict()); not a calibrated probability",
+  RandomForestClassifier: () => "share of the trees' votes for the selected class (probabilities of predict()); not a calibrated probability",
+  GradientBoostingClassifier: () => "boosted trees' score of the selected class before the softmax (decision of predict()), of any size and sign; not a probability",
 };
 const GENERAL_SCORE = "unmodified model class score; not assumed calibrated probability";
 

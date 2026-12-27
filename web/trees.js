@@ -7,8 +7,8 @@
 
 /** A list of the engine's JSON, where null is NaN. */
 const listed = (values) => values && Float64Array.from(values, (v) => v ?? NaN);
-/** The lists of an object as arrays of `Type`. */
-const typed = (Type, lists) => Object.fromEntries(Object.entries(lists).map(([key, list]) => [key, Type.from(list)]));
+/** The lists of an object as arrays of `Type`; null, which stands for a number that is not finite, is NaN and not 0. */
+const typed = (Type, lists) => Object.fromEntries(Object.entries(lists).map(([key, list]) => [key, Type.from(list, (v) => v ?? NaN)]));
 
 /** What a fitted model of trees has beside its predictions: `Fitted` is that of a response or of classes. */
 function withTrees(Fitted, PatworksError) {
@@ -52,8 +52,11 @@ function asForest(FittedTrees) {
         oobPermutationImportance: listed(oobPermutationImportance),
       });
       const never = dataset.rows - counts.numOutOfBag;
+      const every = numTrees === 1 ? "the one tree" : `all ${numTrees} trees`;
       if (!bootstrap) this.warnings.push(`With bootstrap: false every tree learns from every sample: there are no out-of-bag results${permutationImportance ? ", and no permutation importance, which needs them" : ""}. crossValidate() says how well this forest predicts.`);
-      else if (never) this.warnings.push(`${never} of ${dataset.rows} samples ${never === 1 ? "was" : "were"} drawn by all ${numTrees} trees and ${never === 1 ? "has" : "have"} no out-of-bag prediction; the out-of-bag error is that of the others. With more trees (numTrees) every sample has one.`);
+      else if (dataset.rows === 1) this.warnings.push("The only sample is drawn by every tree: there are no out-of-bag results, whatever numTrees is. A forest needs more samples.");
+      else if (never === dataset.rows) this.warnings.push(`Every sample was drawn by ${every}: there are no out-of-bag results. With more trees (numTrees) every sample has one.`);
+      else if (never) this.warnings.push(`${never} of ${dataset.rows} samples ${never === 1 ? "was" : "were"} drawn by ${every} and ${never === 1 ? "has" : "have"} no out-of-bag prediction; the out-of-bag error is that of the others. With more trees (numTrees) every sample has one.`);
     }
 
     /**
@@ -146,6 +149,8 @@ export function functions({ Dataset, FittedRegressor, PatworksError, engine, eng
 
     /** PATworks' predictStages(X): `values[k]` holds the predictions of `dataset` after k + 1 trees. */
     async predictStages(dataset) {
+      this.grownModel();
+      if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "predictStages() needs the samples to predict, as a dataset: predictStages(dataset).");
       const X = regressorRows(this, dataset);
       return { ids: dataset.ids.slice(), values: engineCall("PREDICT_FAILED", () => this.stagesOf(X, dataset.rows)), responseName: this.responseName, responseUnit: this.responseUnit };
     }

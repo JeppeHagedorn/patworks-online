@@ -324,6 +324,12 @@ console.log("\nWhat a fitted model gives\n");
   const cuts = fitted.binEdges();
   check("every threshold is one of the edges of its variable", cuts.length === cal.cols && cuts.every((c) => c.length <= 5) && fitted.trees().every((t) => t.variable.every((v, k) => v < 0 || cuts[v].includes(t.threshold[k]))));
   check("details cannot be changed, and hold a value for each wavelength", Object.isFrozen(fitted.details) && fitted.details.impurityImportance.length === fitted.outputAxis.length && !fitted.details.validationRows.some(Boolean) && fitted.details.validationLoss.length === 0);
+  for (const nothing of [undefined, [1, 2]]) {
+    const text = await refusal(() => fitted.predictStages(nothing));
+    check(`predictStages(${nothing ? "[1, 2]" : ""}) says what it needs`, text.startsWith("INVALID_OPTION") && text.includes("predictStages(dataset)"), text);
+  }
+  const huge = await boosting({ numTrees: 3 }).fit(datasetOf(cases.response.X, { y: cases.response.y.map((v, i) => 1e200 * (1 + (i % 5))) }));
+  check("a loss too large for a number is NaN, not 0", huge.details.trainLoss.length === 3 && huge.details.trainLoss.every(Number.isNaN), huge.details.trainLoss.join());
   const elsewhere = await refusal(() => fitted.predictStages(new pw.Dataset({ ...test, axis: test.axis.map((v) => v + 1) })));
   check("predictStages() of other wavelengths is refused as predict() is", elsewhere.startsWith("AXIS_MISMATCH"), elsewhere);
   fitted.dispose();
@@ -363,6 +369,50 @@ console.log("\nWhat the Library says of them\n");
   const right = async (model) => (await pw.crossValidate(pw.pipeline(model), around, { folds: 10 })).predictions.labels.filter((label, i) => label === around.classes[i]).length;
   const said = [await right(pw.plsda({ components: 3 })), await right(pw.randomForestClassifier()), await right(pw.gradientBoostingClassifier({ numTrees: 50, maxDepth: 2 }))];
   check("where a class lies on both sides of another: PLS-DA 50 of 90 right, the forest 77, boosted trees 79", same(said, [50, 77, 79]), said.join());
+
+  // On beer the numbers depend on the folds: those with the least and the largest among leave one out, and 5 and 10 folds, venetian and shuffled with five seeds (for the errors on whole spectra contiguous ones too).
+  const library = readFileSync(new URL("docs/library/trees.md", root), "utf8");
+  const [scores, tenth] = [pw.pca({ numComponents: 6, solver: "auto" }), { numPredictorsToSample: 93 }];
+  const [everyFifth, everyTenth, one, two] = [{ method: "venetian", folds: 5 }, { method: "venetian", folds: 10 }, { method: "kfold", folds: 5, seed: 1 }, { method: "kfold", folds: 5, seed: 2 }];
+  const judged = (data, folds, ...steps) => pw.crossValidate(pw.pipeline(pw.snv(), ...steps), data, folds);
+  /** The two numbers that `pattern` finds in the text are the least and the largest of `values`, as rounded there. */
+  const stated = (what, pattern, values, digits) => {
+    const found = library.match(pattern)?.slice(1);
+    const range = [Math.min(...values), Math.max(...values)].map((v) => v.toFixed(digits));
+    check(`${what}: ${range.join(" to ")}`, same(found ?? [], range), `the text says ${found?.join(" to ")}`);
+  };
+  const [forests, boosts] = [[], []];
+  for (const folds of [everyFifth, everyTenth, one]) {
+    const pls = Math.min(...(await judged(cal, folds, pw.pls({ components: 10 }))).rmsecv);
+    for (const o of [{}, { minLeafSize: 3 }, { minLeafSize: 3, ...tenth }]) forests.push((await judged(cal, folds, pw.randomForestRegressor(o))).rmse / pls);
+    for (const o of [{}, { numTrees: 200, maxDepth: 2, subsample: 0.5 }, { numTrees: 200, maxDepth: 1, subsample: 0.5, ...tenth }]) boosts.push((await judged(cal, folds, pw.gradientBoostingRegressor(o))).rmse / pls);
+  }
+  stated("the error of a forest on whole spectra of beer over that of PLS", /on beer its error was ([\d.]+) to ([\d.]+) times that of PLS/, forests, 1);
+  stated("that of boosted trees", /on beer its error was then ([\d.]+) to ([\d.]+) times that of PLS/, boosts, 1);
+  const [onScores, tuned] = [[], []];
+  for (const folds of [everyTenth, two]) {
+    onScores.push((await judged(cal, folds, scores, pw.randomForestRegressor({ minLeafSize: 3 }))).rmse);
+    const errors = [];
+    for (const numTrees of [50, 200]) for (const maxDepth of [1, 2, 3]) errors.push((await judged(cal, folds, scores, pw.gradientBoostingRegressor({ numTrees, maxDepth, subsample: 0.5 }))).rmse);
+    tuned.push(Math.min(...errors));
+  }
+  stated("on PCA scores the error of a forest", /that of the forest ([\d.]+) to ([\d.]+)\./, onScores, 1);
+  stated("... and of boosted trees at the best of six settings", /on six PCA scores of the beers its error in cross-validation was ([\d.]+) to ([\d.]+)/, tuned, 1);
+
+  const ordered = Array.from(cal.y).sort((a, b) => a - b);
+  /** How many of the beers in three groups by extract, the first two up to the places given, a model calls right. */
+  const called = async ([low, middle], folds, ...steps) => {
+    const groups = new pw.Dataset({ ...cal, classes: Array.from(cal.y, (v) => (v < ordered[low] ? "low" : v < ordered[middle] ? "middle" : "high")), className: "third" });
+    return (await judged(groups, folds, ...steps)).predictions.labels.filter((label, i) => label === groups.classes[i]).length;
+  };
+  const [A, B, C] = [[13, 27], [14, 27], [13, 26]];
+  const shuffled = (folds, seed) => ({ method: "kfold", folds, seed });
+  const lda = [await called(A, everyFifth, scores, pw.discriminantAnalysis()), await called(C, shuffled(10, 3), scores, pw.discriminantAnalysis())];
+  for (const [what, name] of [["LDA beside the forests", "RandomForest"], ["LDA beside boosted trees", "GradientBoosting"]]) stated(`right of 40 beers, ${what}`, new RegExp(`## ${name} classification[^#]*?called (\\d+) to (\\d+) right in cross-validation`), lda, 0);
+  stated("... the forest on whole spectra", /the forest on whole spectra (\d+) to (\d+)/, [await called(A, two, pw.randomForestClassifier()), await called(A, shuffled(10, 1), pw.randomForestClassifier()), await called(C, shuffled(5, 5), pw.randomForestClassifier())], 0);
+  const ahead = [await called(B, two, scores, pw.randomForestClassifier()) - (await called(B, two, scores, pw.discriminantAnalysis())), await called(A, two, scores, pw.randomForestClassifier()) - (await called(A, two, scores, pw.discriminantAnalysis()))];
+  check("... and on the scores the forest is ahead of LDA with some groups and folds, and behind with others", Math.max(...ahead) > 0 && Math.min(...ahead) < 0, ahead.join());
+  stated("... boosted trees", /boosted trees (\d+) to (\d+), about as many/, [await called(B, everyTenth, scores, pw.gradientBoostingClassifier({ numTrees: 50, maxDepth: 3 })), await called(C, shuffled(10, 2), scores, pw.gradientBoostingClassifier({ numTrees: 50, maxDepth: 2 }))], 0);
 }
 
 console.log("\nProgress and stop\n");
@@ -448,6 +498,10 @@ await refuses(pw.randomForestClassifier, [{ splitCriterion: "deviance" }, { numP
   const alone = new pw.Dataset({ ...cal, classes: Array(cal.rows).fill("one"), className: "class" });
   const one = await classForest({ numTrees: 4 }).fit(alone);
   check("a single class is taken, as in PATworks: every sample gets it", (await one.predict(test)).labels.every((v) => v === "one") && one.details.oobError === 0);
+  const only = await classForest({ numTrees: 10 }).fit(alone.take([3]));
+  check("a forest of one sample says that more trees give no out-of-bag results", only.warnings.length === 1 && only.warnings[0].startsWith("The only sample is drawn by every tree") && !only.warnings[0].includes("With more trees") && Number.isNaN(only.details.oobError), only.warnings.join(" "));
+  const pair = await classForest({ numTrees: 1, seed: 1 }).fit(alone.take([3, 4]));
+  check("... and one whose samples are all drawn speaks of no others", pair.warnings.length === 1 && pair.warnings[0].startsWith("Every sample was drawn by the one tree: there are no out-of-bag results") && Number.isNaN(pair.details.oobError), pair.warnings.join(" "));
   const lost = await refusal(() => classForest().fit(cal));
   check("data without classes are refused", lost.includes("class") && !lost.startsWith("no error"), lost);
 }
