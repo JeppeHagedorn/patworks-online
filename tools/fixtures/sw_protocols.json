@@ -1327,6 +1327,7 @@
   "figure.js",
   "method-performance.js",
   "reports.js",
+  "report-models.js",
   "engine-worker.js",
   "script-cell.js",
   "script-worker.js",

@@ -261,7 +261,10 @@
 {"n":"fitResponseSurface","j":"doe.fitResponseSurface","s":"studies","need":"plan","t":"Response surface","p":"Fits a plane or a curved surface to the results of a plan, and predicts other settings with their error.","q":"rsm, quadratic, doe, interaction, regression, optimum, lack of fit, polynomial"},
 {"n":"joinSpectra","j":"doe.joinSpectra","s":"studies","need":"plan","t":"Run sheet, and spectra by run","p":"Writes the list of runs in the order to make them, and puts what you measured back into the order of the plan.","q":"doe, export, plan, run order, randomise, randomize, planRunSheet, exportPlan, csv, run id, merge"},
 {"n":"modelMatrix","j":"doe.diagnostics","s":"studies","need":"plan","t":"Judge a plan before running it","p":"Tells which effects a plan can estimate, which it mixes up, and how sure its predictions will be.","q":"doe, d-efficiency, aliasing, alias, confounding, power, leverage, resolution, rank, diagnostics, prediction variance"},
-{"n":"writeMethodPerformanceReport","j":"writeMethodPerformanceReport","s":"validate","need":"repeats","t":"Report of a method's performance","p":"Writes accuracy, precision and range of a method, with your limits and the verdict, as one page to send, its tables inside it.","q":"report, validation report, ich q2, html, csv, print, pdf, document, export, record"}
+{"n":"writeMethodPerformanceReport","j":"writeMethodPerformanceReport","s":"validate","need":"repeats","t":"Report of a method's performance","p":"Writes accuracy, precision and range of a method, with your limits and the verdict, as one page to send, its tables inside it.","q":"report, validation report, ich q2, html, csv, print, pdf, document, export, record"},
+{"n":"Report","j":"report.create","s":"validate","need":"response","t":"A report you put together yourself","p":"Puts your own text, tables and numbers together as one page to send, with a CSV file for every table.","q":"report, own report, custom report, builder, html, document, summary, export, text, table, note"},
+{"n":"calibration","j":"report.calibration","s":"validate","need":"response","t":"Report of a calibration","p":"Writes the errors of a fitted model, the checks that raise a flag, its steps and where the data come from, as one page to hand over.","q":"report, calibration report, model report, validation, rmsep, html, print, pdf, document, evidence, hand over"},
+{"n":"classification","j":"report.classification","s":"validate","need":"classes","t":"Report of a classification","p":"Writes how many samples a fitted classifier puts in the right class, which classes it confuses and which samples are wrong, as one page to hand over.","q":"report, classification report, confusion matrix, accuracy, sensitivity, specificity, misclassified, html, print, pdf, evidence, hand over"}
 ],"rest":[
 {"n":"doctor","s":"excluded","m":"","r":"it looks for mixed or extra PATworks copies on the MATLAB path; there is no such path here. The page's build identity is in web/pkg/build.json"},
 {"n":"GettingStarted","s":"excluded","m":"","r":"a MATLAB walkthrough on simulated spectra; the page opens on the beer study, and docs/SCRIPT_RECIPES.md holds tested examples"},
@@ -288,9 +291,6 @@
 {"n":"mathworksAvailable","s":"excluded","m":"explain","r":"asks whether MATLAB's own explainers are installed"},
 {"n":"mathworksExplain","s":"excluded","m":"explain","r":"calls MATLAB's own shapley and lime explainers; pw.permutationShapley() is there"},
 {"n":"plotImportance","s":"no page view yet","m":"explain","r":"its numbers are there: pw.permutationImportance() and pw.permutationShapley()"},
-{"n":"calibration","s":"planned, wave 13","m":"report","r":"the page exports tables only (index.html#export-panel)"},
-{"n":"classification","s":"planned, wave 13","m":"report"},
-{"n":"Report","s":"planned, wave 13","m":"report"},
 {"n":"allDisplays","s":"excluded","m":"utils","r":"lists the MATLAB classes and functions that have a counterpart in the Python package chemotools"},
 {"n":"allEstimators","s":"excluded","m":"utils","r":"lists the MATLAB classes and functions that have a counterpart in the Python package chemotools"},
 {"n":"allFunctions","s":"excluded","m":"utils","r":"lists the MATLAB classes and functions that have a counterpart in the Python package chemotools"},

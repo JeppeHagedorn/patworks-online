@@ -20,6 +20,9 @@
 //                                               or bytes (Uint8Array) for SPC,
 //                                               OPUS, MRSpectra and other
 //                                               binary files
+//   confirmation                                the page's log of the test results, and which are
+//                                               hidden, as they were when the script
+//                                               started: pw.report reads it by itself
 
 // At most this many outputs per run: an endless print loop must not flood
 // the page, or Stop could not be pressed.
@@ -171,9 +174,19 @@ function lineOf(error) {
   return null;
 }
 
+/** A value of the page with everything in it frozen. (Lists and records alone: a typed array cannot be frozen.) */
+const frozen = (value) => {
+  if (value !== null && typeof value === "object" && !Object.isFrozen(value)) Object.values(Object.freeze(value)).forEach(frozen);
+  return value;
+};
+// (A name of the worker as `save` is. No script can change it, what is in it or what stands under the name: a report made while results are hidden would show them.)
+let confirmed = null;
+Object.defineProperty(self, "confirmation", { get: () => confirmed, configurable: false });
+
 self.onmessage = async ({ data }) => {
   if (data?.type !== "run") return;
   outputs = 0;
+  confirmed = frozen(data.confirmation ?? null);
   // Attached files by name; asking for a name that is not attached is an
   // error that lists the names that are.
   const attached = Object.freeze(Object.assign(Object.create(null), data.files ?? {}));

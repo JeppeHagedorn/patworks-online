@@ -6452,6 +6452,122 @@ faults. The page was looked at in Chromium at 390, 768 and 1180 points and as a
 printed page, not in Safari: whether a link to a table saves it there from a
 file that is open in the Files app was not tried.
 
+```js
+const mine = await pw.report.create("Stability of the probe", { subtitle: "Five weeks", author: "QC lab" });
+mine.addSection("Result").addText("The bias stays **below 0.1**.").addTable(rows, { caption: "Bias per week", maxRows: 20 });
+save("stability.html", mine.content().html);  // content(): { name, html, files, tables, notShown, ... }
+```
+
+`report.Report` is `pw.report.create`, a builder whose methods give it back, so
+that they can be written in a row: `addSection` (`level` 1 or 2), `addText`
+(paragraphs, `- ` lists, `**bold**`, `` `code` ``; `style: "note"`), `addTable`,
+`addMetrics` (one object as tiles, or rows as a table), `addKeyValue` and
+`addNotShown`. Each takes a copy. `files` has the page as `report.html`,
+`report.json` with PATworks' fields and `table-01.csv` and so on, each also a link
+in the page. Numbers have four digits on the page; none is a dash, with a line that
+says so once per table, NaN in the CSV and null in the JSON. Differences: rows are a
+list of objects; the reasons of `addNotShown` are plain text, so that a name with
+marks in it stays a name; an object in a cell is refused, where PATworks writes its
+class and leaves out the CSV; no `addFigure`, Markdown, PDF or folder. The builder
+does not know what is a test result, and holds nothing back.
+
+```js
+const report = await pw.report.calibration(model, cal, test, { crossValidation: cv, author: "QC lab" });  // test: null for none
+save(report.name, report.html);     // one page, with a CSV file per table and report.json in report.files
+report.checks;                      // [{ rule, flagged, sentence }]: what the page says, for a script
+await pw.report.calibration(model, cal, test, { confirmation: { testResultsShown: false } });  // results held back
+```
+
+`report.calibration` is the evidence of a fitted regression model, which is never
+refitted: Summary (errors, checks with the rule that raised each flag), Data,
+Pipeline (the steps), Performance (errors per set, every sample with T² and Q)
+and Provenance (software, data, seeds, the log of the test set, every setting).
+`crossValidation` takes the result of `crossValidate`, `nestedValidate` or a
+search. Groups come from `groupColumn`, the groups of the data, a column Batch,
+BatchID or Group, or repeated entries of a column SampleID; folds that divide one
+are flagged. An item that fails is a sentence with the reason, on the page, in
+`notShown` and, if nobody expected it, in `warnings`.
+
+Several responses: a report is of one, `response` (a name, or its place from 0;
+the first when not given, as in PATworks). It is found by name in the model, the
+cross-validation and the test set, by place only where a side has no names and
+there are as many; the names y1, y2 that nobody gave count as soon as both sides
+have one of them. A model that does not predict it is refused, a test set without
+it is predicted and not scored. T² and Q are of the whole model. Rows that a fit
+left out for want of another response are counted in RMSEC, which the page says.
+
+With `confirmation: { testResultsShown: false }`, in the form a recipe has it, the
+references (of every response), classes, columns and the name of the test set are
+dropped before anything is computed from them; of its groups or sample IDs only
+how many are in the calibration set too is said, and messages about its rows are
+not printed. A model that has learnt from test samples (a bias correction or a
+member of an ensemble too), and test spectra among those of the calibration, are
+refused then, as they would tell the results. Where both sets are numbered alike,
+the spectra that the model learnt from tell of which of the two it is; of a model
+that keeps only its ids the report says, with a flag, that it cannot tell. Two test sets that differ only in
+what is dropped give the same page and files, to the byte. Without a log the report
+says that it has none.
+
+In the Script cell the option is not needed: the page hands its blind-mode log to
+each script, as `confirmation`, with the test samples it is of. While it hides test
+results (of the study on screen, of beer behind a file, of the file under a split or
+with other columns), a report holds back those of every test set, but for samples
+that it knows as others: with the ID and the spectrum, number for number, of one whose
+results the page shows, whole or in the window of the model on screen. So the same samples under other names, averaged, cut or
+renumbered are held back too; and so are shown samples that are cut or averaged, and
+those of an unrelated study, for which the
+report names the way out, `confirmation: false`. Hidden samples in `cal` or in the
+fit are refused, also with `testResultsShown: false`. An option that says otherwise
+wins, as it is a record and no lock, and the report raises a flag about it, as it does
+when the option leaves entries of the page's log out, before the reveal or after. Once the results are shown the report prints
+every entry of the log, as it was when the script started, and what the log leaves
+out: scripts run after the reveal. For test samples without an ID of the page's test
+set it says that there is a log and does not print it. A report cannot see test rows
+that are given to it as calibration rows under another role and ID, nor results of a
+file that is not on screen; `report.create` prints what it is given.
+`tools/check_reports_page.mjs` tries fifteen ways around it in the page.
+
+Errors, T², Q and limits of beer and the binomial chance of samples outside are
+held to NumPy and SciPy (`tools/make_reports_reference.py`), read back from the
+page by their labels; the sentences to those PATworks' tests look for, with 15 of
+its 25 regression cases as pages. Differences from PATworks: no pictures, and no
+sections Preprocessing, Model selection, Diagnostics, Interpretation and
+Uncertainty yet, which the page says; no `Splits` with `Template` (give
+`crossValidation`); folds are checked for divided groups in repeated
+cross-validation too; a warning for calibration rows that are not those of the
+fit, for a test spectrum that is in the calibration set or in the fit, for another
+unit in the test set, for a cross-validation of another number of components and
+for a fit in doubt; steps without the number of variables in and out of each.
+
+```js
+const report = await pw.report.classification(classifier, cal, test, { crossValidation: cv });  // cal.classes: the true classes
+report.metrics; report.classMetrics; report.confusion;  // accuracy per set; sensitivity, specificity, precision; { set, classes, counts }
+```
+
+`report.classification` takes any fitted classifier or pipeline that ends in one
+(`plsda`, `simca`, `knn`, `discriminantAnalysis`, `svmda`): Summary, Data (samples per
+class), Performance (a confusion matrix per set, the numbers of each class, the
+predicted class of each sample), Class distances, Scores, Misclassified samples and
+Provenance. What a model does not have, such as scores of a SIMCA model, is a sentence
+with the reason. True classes are those of the datasets (`datasets.withClasses`),
+compared as text; a test set without them is predicted and counted, not scored. A
+sample that a strict SIMCA model puts in no class or in several is *Not assigned*, a
+column of its own and a miss for its class; a class that a set lacks has no
+sensitivity (–), not 0. Test results are held back as above: the true classes are
+dropped, the predicted ones stay.
+
+Iris by PLS-DA is held to scikit-learn (PLS2 and the nearest centroid, its metrics), by
+SIMCA to NumPy and SciPy, read back from the page; the other classifiers to their own
+`predict`; the sentences to 14 of the 15 classification cases of PATworks' test, without
+the random forest. Differences from PATworks: no pictures, and the matrices, distances
+(to every class, not to the first two) and scores behind them as tables; no `ClassColumn`,
+and no count of rows without a class, as a dataset has classes in every row or in none;
+a table of every sample; the added warnings of the report of a calibration, and one for
+a test set whose classes have another name. With 20 variables or fewer a test sample
+with the values of a calibration sample under another ID is mentioned, not flagged or
+refused, as that can be chance (two flowers of iris are alike), unless half of the
+test samples are so. With the same ID it is the same sample.
+
 <!-- ---- -->
 
 ## Where the work happens
@@ -6553,6 +6669,9 @@ script, and nothing carries over between runs. Inside a script:
   script. It takes text only, at most 50 MB for all files of a run; the same
   name again replaces the file, and the next run removes the buttons. A CSV
   file saved so opens in the page as a new study, with the same numbers;
+- `confirmation` is the page's blind-mode log and what it hides, as they were when the
+  script started ([reports](#reports-as-one-file) read it by themselves). A script
+  cannot change it;
 - `select("T2")` selects a beer on the page;
 - `files["name"]` holds the attached files (*Attach files…*, or *Open
   spectra…*): text as a string (CSV, JCAMP-DX, reference tables, JSON
@@ -10772,7 +10891,7 @@ node tools/check_glucose.mjs
 | --- | --- |
 | `crates/patworks-core` | The port. Pure Rust, no dependencies, testable natively. |
 | `crates/patworks-wasm` | `wasm-bindgen` bindings: flat `Float64Array` matrices in, typed arrays out. |
-| `web/` | The page (also `sw.js`, the offline copy, and `manifest.webmanifest` with `icons/`): `patworks.js` (public API), `contract.js` (what each step and model needs, and what each fitting function takes), `csv.js` (CSV reading), `sample-table.js` (information about the samples), `curation-plan.js` (what to leave out by hand), `workbook.js` (Excel workbooks), `scans.js` (repeat scans), `doe-design.js` (plans of experiments, response surfaces and the design space), `validation-studies.js` (challenges and spectral precision), `process-runs.js` (the replay of a run, and scans matched to samples), `studies.js` (surveys, screening and what to assay next), `refits.js` (the search of several recipes and the bootstraps), `responses.js` (several responses), `example-studies.js` (PATworks' example studies by name, as datasets and as arrays, the granules, and `readMAT`, which loads `mat.js`, the reader of MATLAB files), `families.js` (what the families from wave 12 on share), a file for each of them (`envelope.js`, `regression.js`, `explain.js`, `imaging.js`, `method-performance.js`, `projection.js`, `maps.js`, `multiway.js`, `robust.js`, `impute.js`, `column-steps.js`, `svm.js`), `reports.js` (reports as one page), `plots.js` (the functions that make figures) with `figure.js` (which draws them, and saves the picture and the numbers) and `model-export.js` (a fitted model as Python source), each loaded on first use, `jcamp.js` and `spc.js` (JCAMP-DX and SPC reading), `fit-core.js` (the fit both the page and the public API use), `analysis.js` (the page's pipeline), `batches.js` (batch labels, whole-batch folds and scores), `batch-card.js` (the split map), `engine-worker.js` (runs it off the page thread), `diagnostics-card.js`, `sample-diagnostics.js` and `diagnostics-worker.js` (the Sample diagnostics card), `plot.js` (canvas charts), `press.js` (what waits while a control is pressed), `app.js` (controls, linked plots, selection, blind mode, code panel, save/open), `page-state.js` (what the parts of the page share), `log-entries.js` (the entries of the two logs), `records.js` (a study's record in the browser's storage), `locked-model.js` (models shown or locked here, and what an opened file may show), `log-views.js` (the log lists and the storage warning), `curation.js` (exclusions), `stages.js` (the page in stages: list, bar and addresses, loaded with the first stage) and `stages.css` (which parts of the page each stage shows), `script-cell.js` and `script-worker.js` (the script cell), `model-checks.js` and `model-checks-worker.js` (the Model checks card), `transfer-card.js` and `transfer-worker.js` (the Calibration transfer card), `recipe-card.js` (a recipe opened in the page, loaded with the first one), `recipe-fit.js` (steps and models the controls cannot show), `recipe-views.js` (what the page shows of such a model), `library.js` with `library.css` (the drawer of the Library, loaded with the first press), `library-list.json` and `library-data.json` (what it shows, built from `docs/library`), `example-setup.js` (an example as a script on the study on screen), `classify.js` (the view of PLS-DA and other classifiers, loaded on first use), `boot.js` (one page or stages, before anything is drawn; start-up diagnostic), `bench.html` with `bench.js`, `bench-worker.js` and `bench-core.js` (benchmarks on the device), `pkg/` (built modules: `patworks_wasm` at start, `patworks_extra` and `patworks_more` on first use), `fonts/` (Wouh Sans, the font of the headings alone, with its licence), `data/beer.json`, `data/iris.json`, `data/train_spectra.csv` and `data/train_hplc.csv` with `data/CHEMOTOOLS_LICENSE.txt`, `data/bench-reference.json`, `data/on-demand/` (large files that no page fetches unless a script asks for them). |
+| `web/` | The page (also `sw.js`, the offline copy, and `manifest.webmanifest` with `icons/`): `patworks.js` (public API), `contract.js` (what each step and model needs, and what each fitting function takes), `csv.js` (CSV reading), `sample-table.js` (information about the samples), `curation-plan.js` (what to leave out by hand), `workbook.js` (Excel workbooks), `scans.js` (repeat scans), `doe-design.js` (plans of experiments, response surfaces and the design space), `validation-studies.js` (challenges and spectral precision), `process-runs.js` (the replay of a run, and scans matched to samples), `studies.js` (surveys, screening and what to assay next), `refits.js` (the search of several recipes and the bootstraps), `responses.js` (several responses), `example-studies.js` (PATworks' example studies by name, as datasets and as arrays, the granules, and `readMAT`, which loads `mat.js`, the reader of MATLAB files), `families.js` (what the families from wave 12 on share), a file for each of them (`envelope.js`, `regression.js`, `explain.js`, `imaging.js`, `method-performance.js`, `projection.js`, `maps.js`, `multiway.js`, `robust.js`, `impute.js`, `column-steps.js`, `svm.js`), `reports.js` (reports as one page) and `report-models.js` (those of a fitted model), `plots.js` (the functions that make figures) with `figure.js` (which draws them, and saves the picture and the numbers) and `model-export.js` (a fitted model as Python source), each loaded on first use, `jcamp.js` and `spc.js` (JCAMP-DX and SPC reading), `fit-core.js` (the fit both the page and the public API use), `analysis.js` (the page's pipeline), `batches.js` (batch labels, whole-batch folds and scores), `batch-card.js` (the split map), `engine-worker.js` (runs it off the page thread), `diagnostics-card.js`, `sample-diagnostics.js` and `diagnostics-worker.js` (the Sample diagnostics card), `plot.js` (canvas charts), `press.js` (what waits while a control is pressed), `app.js` (controls, linked plots, selection, blind mode, code panel, save/open), `page-state.js` (what the parts of the page share), `log-entries.js` (the entries of the two logs), `records.js` (a study's record in the browser's storage), `locked-model.js` (models shown or locked here, and what an opened file may show), `log-views.js` (the log lists and the storage warning), `curation.js` (exclusions), `stages.js` (the page in stages: list, bar and addresses, loaded with the first stage) and `stages.css` (which parts of the page each stage shows), `script-cell.js` and `script-worker.js` (the script cell), `model-checks.js` and `model-checks-worker.js` (the Model checks card), `transfer-card.js` and `transfer-worker.js` (the Calibration transfer card), `recipe-card.js` (a recipe opened in the page, loaded with the first one), `recipe-fit.js` (steps and models the controls cannot show), `recipe-views.js` (what the page shows of such a model), `library.js` with `library.css` (the drawer of the Library, loaded with the first press), `library-list.json` and `library-data.json` (what it shows, built from `docs/library`), `example-setup.js` (an example as a script on the study on screen), `classify.js` (the view of PLS-DA and other classifiers, loaded on first use), `boot.js` (one page or stages, before anything is drawn; start-up diagnostic), `bench.html` with `bench.js`, `bench-worker.js` and `bench-core.js` (benchmarks on the device), `pkg/` (built modules: `patworks_wasm` at start, `patworks_extra` and `patworks_more` on first use), `fonts/` (Wouh Sans, the font of the headings alone, with its licence), `data/beer.json`, `data/iris.json`, `data/train_spectra.csv` and `data/train_hplc.csv` with `data/CHEMOTOOLS_LICENSE.txt`, `data/bench-reference.json`, `data/on-demand/` (large files that no page fetches unless a script asks for them). |
 | `examples/` | Scripts against the public API. |
 | `docs/` | `PORTING.md` (every public PATworks function and where it stands), `INTEGRATION_PLAN.md` (the waves and packages), `SCRIPT_RECIPES.md` (tested examples), `ADDING_A_FAMILY.md` (how a family of methods is added), `library/` (one entry per method, and the two files built from them; `library/README.md` says how to write one). |
 | `tools/` | Build script, data conversion, reference generation, checks and benchmark. |

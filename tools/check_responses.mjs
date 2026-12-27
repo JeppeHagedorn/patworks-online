@@ -364,6 +364,10 @@ const SPECTRA = {
   "crossValidate (classifiers)": async ({ cal }) => [await pw.crossValidate(plsda, cal, folds), await pw.crossValidate(plsda, cal, { splits: [0, 1, 2, 3].map((k) => ({ trainIndices: folds.foldIds.flatMap((f, i) => (f === k + 1 ? [] : [i])), testIndices: folds.foldIds.flatMap((f, i) => (f === k + 1 ? [i] : [])) })) }), await pw.crossValidate(P(pw.pca({ numComponents: 3 }), pw.plsda({ components: 2 })), cal, folds), await pw.crossValidate(P(pw.simca({ components: 1 })), cal, folds)],
   plsdaPathSearch: ({ cal }) => pw.plsdaPathSearch([[], [pw.snv()]], [1, 2], cal, folds),
   screenPLSDA: ({ cal }) => pw.screenPLSDA({ scatter: [pw.snv(), null] }, [1, 2], cal, folds),
+  "report.classification": async ({ cal, test }) => {
+    const { metrics, confusion, checks } = await pw.report.classification(await plsda.fit(cal), cal, test, { crossValidation: await pw.crossValidate(plsda, cal, folds) });
+    return { metrics, confusion, checks };
+  },
   "evaluate (classes)": async ({ cal, test }) => pw.evaluate(test, await (await plsda.fit(cal)).predict(test)),
   "confusionMatrix, classificationReport": async (s) => [await pw.confusionMatrix(s.test, await values(plsda)(s)), await pw.classificationReport(s.test, await values(plsda)(s))],
   // ---- a model of one response, and rows that have several
@@ -517,6 +521,11 @@ const SEVERAL = {
   randomizationTest: [({ cal }) => pw.randomizationTest(filled(cal), guess(cal), guess(cal, 2), { numPermutations: 99 }), ({ perResponse }, name) => ofResponse(perResponse, name)[0]],
   "randomizationTest (all patterns)": [({ cal }) => pw.randomizationTest(filled(cal), guess(cal), guess(cal, 2), { groups: true, loss: "absolute" }), ({ perResponse }, name) => ofResponse(perResponse, name)[0]],
   pairedModelComparison: [({ cal }, name) => pw.pairedModelComparison(cal, guess(cal), guess(cal, 2), { batches: true, specimenIds: "SampleID", numBootstraps: 20, bootstrapUnit: "specimen", weights: cal.ids.map((_, i) => i % 4), ...named(cal, name) }), rowsFor],
+  // (That of a model of several, against each of its responses: check_reports.mjs.)
+  "report.calibration": [async ({ cal, test }, name) => {
+    const { metrics, checks } = await pw.report.calibration(await P(pw.snv(), pw.pls({ components: 2 })).fit(cal.response(name).whereReferences()), cal, test, { response: name });
+    return { metrics, checks };
+  }, (report) => report],
   "augmentation.augment": [({ cal }) => pw.augmentation.augment(cal, [pw.augmentation.addNoise({ scale: 0.001, seed: 3 })], { copies: 2 })],
 };
 
@@ -527,7 +536,7 @@ const TOGETHER = ["pls", "pipeline", "crossValidate", "imputedCrossValidate", "g
 const NO_DATA = `
   PatworksError accuracy balancedAccuracy buildId classificationScore matthewsCorrelation metricDefinition compareChallenges detectionPerformance pairedClassifierComparison
   load loadExtras matlabNumberLabel resolveSplit resolveSteps parameterGrid sampleParameters screeningPlan stepChain stepGrid step openRecipe transferTemplate groupSpellingWarnings
-  writePairedModelReport writeSpectralPrecisionReport assessMethodPerformance writeMethodPerformanceReport streamingRx
+  writePairedModelReport writeSpectralPrecisionReport assessMethodPerformance writeMethodPerformanceReport report.create streamingRx
   kalmanFilter kalmanModel kalmanStream movingBlockStream residualControlChart variogram scoreEllipse replayReferenceRun multiwayPCA alignMeasurements estimateDetectorNoise fitNetAnalyteSignal applyNetAnalyteSignal
   airpls arpls asls bandNormalize beads blockScale centeredVectorNormalize constantBaseline convertIntensity detrend emsc featureModeScale gaussianSmoother hampel imodpolyBaseline linearBaseline lowessSmoother meanCenter meanFilter medianFilter minMaxScale modifiedSincFilter nonNegative norrisWilliams paretoScale peakNormalize poissonScale psplineSmoother rangeNormalize referenceBaseline rnv rubberband savgol selectFeatures selectRange simcaDerivative snipBaseline snv spectralBandFeatures splineBaseline subsetSNV topHatBaseline vastScale vectorNormalize waveletDenoiser whittaker
   datasets.load datasets.loadStudy datasets.loadCoffee datasets.loadFermentationTrain datasets.loadFermentationTest datasets.loadBjerringGranules datasets.readMAT datasets.fromJSON datasets.fromCSV datasets.fromJCAMP datasets.fromSPC datasets.fromOPUS datasets.fromMRSpectra datasets.fromTable datasets.fromXLSX datasets.importSpectra

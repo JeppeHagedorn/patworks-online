@@ -204,6 +204,12 @@ const SHORT = {
   "recipe-fit.js": { "p.classes.map((_, j) => (j === k ? -Infinity : at(p.probabilities, j)))": "a value per class" },
   "recipe-views.js": { nodes: "what a line held, as written in the page" },
   "records.js": { curations: "the stored logs of a study" },
+  "report-models.js": {
+    "stepsOf(member, within(group, `member ${k + 1}`))": "the steps of one member of an ensemble",
+    "stepsOf(innerOf(fitted), group)": "the steps of a model",
+    "stable([cal, test ?? null, options])": "three arguments",
+    own: "three arguments",
+  },
   "responses.js": {
     'emStages(this, model).flatMap((stage) => stage.warning(""))': "a warning per step",
     "[truth, predicted].map((list) => Float64Array.from(list, (row) => row[j]))": "references and predictions: two lists", "pair.map((matrix) => column(matrix, q, j))": "references and predictions: two lists",
