@@ -1321,6 +1321,7 @@
   "maps.js",
   "multiway.js",
   "imaging.js",
+  "trees.js",
   "regression.js",
   "plots.js",
   "figure.js",

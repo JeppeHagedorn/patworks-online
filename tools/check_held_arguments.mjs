@@ -196,6 +196,9 @@ await held("assessSpectralPrecision", "assessSpectralPrecision()", () => [struct
 await held("propagateSpectralUncertainty", "propagateSpectralUncertainty()", () => [plain, study(every(4, 0)), { noiseSD: 0.01, numSimulations: 20 }], pw.propagateSpectralUncertainty);
 await held("exportModel", "exportModel()", () => [plain, { calibration: study() }], pw.exportModel);
 await held("exportBundle", "exportBundle()", () => [plain, study(every(4, 0)), { calibration: study() }], pw.exportBundle);
+const grownAndPredicted = async (forest, d, options) => { const fitted = await forest.fit(d, options); return [fitted, await fitted.predict(probe)]; };
+await held("RegressorPipeline.fit", "fit() with onProgress of randomForestRegressor()", () => [pw.pipeline(pw.snv(), pw.randomForestRegressor({ numTrees: 20, numPredictorsToSample: 5 })), study(), { onProgress: () => {} }], grownAndPredicted);
+await held("fitNativeClassifier", "fit() with onProgress of randomForestClassifier()", () => [pw.pipeline(pw.snv(), pw.randomForestClassifier({ numTrees: 20, numPredictorsToSample: 5 })), study(), { onProgress: () => {} }], grownAndPredicted);
 
 console.log("\nNew rows, designs and files\n");
 const { augmentation: A } = pw;
@@ -319,6 +322,8 @@ console.log("\nThe first call, which loads the file of the function\n");
     });
     await first(`exportBundle()${what}`, async (fresh) => [await exported(fresh), scans(fresh).take(every(4, 1)), { modelID: "a", ...more(fresh) }], (fresh) => fresh.exportBundle, refit);
   }
+  // trees.js
+  await first("fit() with onProgress of randomForestRegressor()", (fresh) => [fresh.pipeline(fresh.randomForestRegressor({ numTrees: 20 })), scans(fresh), { onProgress: () => {} }], () => (forest, d, options) => forest.fit(d, options));
   const together = (fresh) => omitting(fresh).fit((fitOn = twoResponses(scans(fresh))));
   await first("exportBundle() of several responses", async (fresh) => [await together(fresh), scans(fresh).take(every(4, 1)), { calibration: fitOn.whereReferences() }], (fresh) => fresh.exportBundle, (args) => {
     Object.assign(args[0], { responseNames: ["changed", "too"] });

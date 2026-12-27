@@ -193,6 +193,17 @@ const fitted = await pw.pipeline(pw.snv(), pw.pls({ components: 4 })).fit(cal);
     const [one, more] = [await flat(1), await flat(2)];
     check("the margin of plsda() with two classes: with one component a ceiling where most curves are flat, with two none", one[0] > 20 && one[1] > one[2] / 2 && more[0] === 1 && more[1] === 0, `${one} | ${more}`);
   }
+  // The two classifiers of trees: which number of predict() it is, and its name.
+  for (const [name, options, number, words] of [["randomForestClassifier", { numTrees: 20 }, "probabilities", /share of the trees' votes.*probabilities of predict\(\)/], ["gradientBoostingClassifier", { numTrees: 5 }, "decision", /before the softmax \(decision of predict\(\)\).*not a probability/]]) {
+    const fitted = await pw.pipeline(pw[name](options)).fit(strong);
+    const said = await fitted.predict(strong);
+    let right = true;
+    for (const [k, classLabel] of fitted.classes.entries()) {
+      const gateway = await pw.predictionGateway(fitted, { classLabel });
+      right &&= words.test(gateway.scoreDefinition) && alike((await gateway.predict(strong)).values, said[number].filter((_, i) => i % fitted.classes.length === k));
+    }
+    check(`${name}(): its ${number} are explained, and scoreDefinition says so`, right);
+  }
   const strict = await pw.pipeline(pw.simca({ components: 1 })).fit(strong);
   const labels = await (await pw.predictionGateway(strict, { predictionType: "labels" })).predict(strong);
   check("the labels of simca(), null where no class or several take the row", labels.labels.includes(null) && alike(labels.labels, (await strict.predict(strong)).labels) && !("values" in labels));

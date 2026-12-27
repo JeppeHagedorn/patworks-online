@@ -282,5 +282,40 @@ export function functions({ ClassPredictions, Dataset, FittedNativeClassifier, L
     }
   }
 
-  return { FittedLaterClassifier, fitChain, requirePredicted };
+  // ---------------------------------------------- models that grow bit by bit
+
+  /**
+   * fit(dataset, { onProgress }) of a model whose entry in its part file says
+   * `grows: "trees"` (what of it is counted): its fit(step, input, watched)
+   * leaves the growing to this when `watched` is true. The engine's model has
+   * `total` and grow(count), which adds up to `count` and gives how many there
+   * are. Gives what grows such a model, tells onProgress ten times a second and
+   * at the end, and then calls `fitted`. What onProgress throws stops it, and
+   * reaches the caller as it is, with the model and the fitted preprocessing
+   * released.
+   */
+  function grown(stage, options) {
+    onlyOptions("fit()", options, ["onProgress"]);
+    const { onProgress } = options;
+    if (onProgress === undefined) return null;
+    if (typeof onProgress !== "function") throw new PatworksError("INVALID_OPTION", "onProgress must be a function.");
+    return async (model, prepared, fitted) => {
+      try {
+        const { total } = model;
+        for (let done = 0; done < total; ) {
+          const pause = performance.now() + 100;
+          do done = model.grow(1);
+          while (done < total && performance.now() < pause);
+          await onProgress({ stage, done, total });
+        }
+      } catch (error) {
+        model.free();
+        prepared?.free();
+        throw error;
+      }
+      return fitted();
+    };
+  }
+
+  return { FittedLaterClassifier, fitChain, requirePredicted, grown };
 }

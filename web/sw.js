@@ -56,7 +56,7 @@ const EARLIER = "patworks-online:copy:";
 // 22: files of the later families, each under the name of its family below, and reports (reports.js).
 // 23: several responses (responses.js), the example studies (example-studies.js, mat.js and their data), figures (plots.js, figure.js), later families,
 // and out of patworks.js the path searches and bootstraps (refits.js).
-// 24: the font of the headings.
+// 24: the models of trees, and the font of the headings.
 const PROTOCOL = 24;
 const COMPLETE = "__complete__";
 const STALL_MS = 4000;
@@ -130,6 +130,7 @@ const ASSETS = [
   // ---- imaging
   "imaging.js",
   // ---- trees
+  "trees.js",
   // ---- regression
   "regression.js",
   // ---- plots

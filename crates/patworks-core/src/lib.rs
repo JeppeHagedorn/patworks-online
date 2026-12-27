@@ -250,6 +250,7 @@ pub mod target_detection;
 pub mod unmixing;
 
 // ---- trees
+pub mod trees;
 
 // ---- regression
 pub mod bayesian_cls;

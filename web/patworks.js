@@ -11088,9 +11088,9 @@ class ClassifierPipeline {
   /** Fit on the rows of `dataset` (its spectra and class labels). */
   fit(...args) {
     const plan = resolvePlan(this, "fit");
-    const run = async function (dataset) {
+    const run = async function (dataset, options) {
       const last = this.steps[this.steps.length - 1];
-      if (last.op !== "plsda") return fitNativeClassifier(this.steps, dataset, plan);
+      if (last.op !== "plsda") return fitNativeClassifier(this.steps, dataset, plan, options);
       const classes = requireClasses(dataset, "plsda()");
       checkInput(plan, dataset);
       const prepared = fitPreprocessing(this.steps.slice(0, -1), dataset, plan.response);
@@ -11657,16 +11657,18 @@ function preparedRows(fitted, dataset) {
 const rowLists = (flat, rows, map = (v) => v) => Array.from({ length: rows }, (_, i) => Array.from(flat.subarray(i * (flat.length / rows), (i + 1) * (flat.length / rows)), map));
 
 /** Fit a simca(), knn() or discriminantAnalysis() pipeline (ClassifierPipeline.fit). */
-function fitNativeClassifier(steps, dataset, plan) {
+function fitNativeClassifier(steps, dataset, plan, options) {
   const last = steps[steps.length - 1];
+  const later = LATER[last.op]?.part.now;
+  const watch = watchedFit(later, last, options);
+  if (watch) [steps, dataset] = stable([steps, dataset]);
   const classes = requireClasses(dataset, `${last.op}()`);
   checkInput(plan, dataset);
   const prepared = fitPreprocessing(steps.slice(0, -1), dataset, plan.response);
   let model;
-  const later = LATER[last.op]?.part.now;
   try {
     const [X, n, p, labels] = [prepared.X, dataset.rows, prepared.cols, labelJSON(classes)];
-    if (later) model = later.models[last.op].fit(last, { ...laterInput(dataset, prepared), classes, labels });
+    if (later) model = later.models[last.op].fit(last, { ...laterInput(dataset, prepared), classes, labels }, watch);
     else if (last.op === "simca") {
       model = xengine().SimcaModel.fit(X, n, p, labels, Float64Array.from([last.components].flat()), last.scale, last.confidence, last.rule);
     } else if (last.op === "knn") {
@@ -11678,7 +11680,8 @@ function fitNativeClassifier(steps, dataset, plan) {
     prepared.handle?.free();
     throw nativeError(error, "FIT_FAILED", later?.codes);
   }
-  return new (later ? later.models[last.op].Fitted ?? familiesPart.now.FittedLaterClassifier : FittedNativeClassifier)(steps, model, dataset, prepared);
+  const fitted = () => new (later ? later.models[last.op].Fitted ?? familiesPart.now.FittedLaterClassifier : FittedNativeClassifier)(steps, model, dataset, prepared);
+  return watch ? watch(model, prepared.handle, fitted) : fitted();
 }
 
 /** A fitted simca(), knn() or discriminantAnalysis() pipeline. */
@@ -15798,20 +15801,24 @@ class RegressorPipeline {
   /** Fit on the rows of `dataset` alone and return a fitted model. */
   fit(...args) {
     const plan = resolvePlan(this, "fit");
-    const run = async function (dataset) {
+    const run = async function (dataset, options) {
       checkDataset(dataset, "fit()");
       const last = this.steps[this.steps.length - 1];
       checkInput(plan, dataset);
+      const later = LATER[last.op]?.part.now;
+      const watch = watchedFit(later, last, options);
+      const steps = watch ? stable(this.steps) : this.steps;
+      if (watch) dataset = stable(dataset);
       const prepared = fitPreprocessing(this.steps.slice(0, -1), dataset, plan.response);
       let model;
-      const later = LATER[last.op]?.part.now;
       try {
-        model = later ? later.models[last.op].fit(last, laterInput(dataset, prepared)) : fitRegressorModel(last, prepared.X, dataset.y, dataset.rows, prepared.cols, prepared.axis ?? []);
+        model = later ? later.models[last.op].fit(last, laterInput(dataset, prepared), watch) : fitRegressorModel(last, prepared.X, dataset.y, dataset.rows, prepared.cols, prepared.axis ?? []);
       } catch (error) {
         prepared.handle?.free();
         throw regressorError(error, "FIT_FAILED", dataset, later?.codes);
       }
-      return new (later?.models[last.op].Fitted ?? FittedRegressor)(this.steps, model, dataset, prepared);
+      const fitted = () => new (later?.models[last.op].Fitted ?? FittedRegressor)(steps, model, dataset, prepared);
+      return watch ? watch(model, prepared.handle, fitted) : fitted();
     };
     return viaSteps(this.steps, run, this, args);
   }
@@ -19944,6 +19951,8 @@ function resolvedLater(step) {
 }
 /** What the steps of theirs learned, of a fitted chain. */
 const stepDetails = (handle) => (handle?.laterSteps ?? []).map((s) => ({ ...s }));
+/** fit(dataset, { onProgress }) of a model that grows bit by bit (families.js, grown()): what grows it; null: it is fitted at once. */
+const watchedFit = (later, { op }, options) => (later?.models[op].grows && options !== undefined ? familiesPart.now.grown(later.models[op].grows, options) : null);
 /** What a model or a step of theirs is fitted on. (`y` is null for a classifier of a dataset with several responses.) */
 const laterInput = (dataset, { X, cols, axis }) => ({ X, y: dataset.responseNames.length > 1 ? null : dataset.y, rows: dataset.rows, cols, axis, dataset });
 
@@ -20639,6 +20648,95 @@ export async function streamingRx(...args) {
 }
 
 // ---- trees
+const treesPart = familyPart("The models of trees", () => import("./trees.js"), () => ({ scoreResponse }));
+/** A limit on trees or bins: a whole number, or null for none, as which a step keeps Infinity and "inf" too. */
+const limit = (least) => (f, name, value) => (value === null || isInfinity(value) ? value : wholeAtLeast(f, name, value, least));
+const noLimit = (o) => Object.fromEntries(Object.entries(o).map(([key, value]) => [key, isInfinity(value) ? null : value]));
+/** NumPredictorsToSample: one of `words` (the first is the default) or a number of variables. */
+const triedVariables = (kind, ...words) => [words[0], (f, name, value) => {
+  if (!words.includes(value) && !(Number.isInteger(value) && value > 0)) throw new PatworksError("INVALID_OPTION", `${name} of ${f} must be ${words.map(shown).join(", ")} or a whole number of at least 1; got ${shown(value)}. (patworks:${kind}:NumPredictorsToSample)`);
+}];
+const treeSeed = [2300, (f, name, value) => wholeNumber(value, `${name} of ${f}`, 0, 4294967295)];
+const forestOptions = (minLeafSize, kind) => ({
+  numTrees: [100, whole(1)],
+  numPredictorsToSample: triedVariables(kind, "auto", "all"),
+  minLeafSize: [minLeafSize, whole(1)],
+  maxDepth: [null, limit(0)],
+  maxNumSplits: [null, limit(0)],
+  numBins: [256, limit(2)],
+  bootstrap: [true, yesNo],
+  permutationImportance: [false, yesNo],
+  seed: treeSeed,
+});
+/**
+ * A random forest for a number (patworks.regression.RandomForest; Breiman
+ * 2001): the mean of `numTrees` (100) regression trees, each grown on a
+ * bootstrap sample of the rows (`bootstrap`), each split chosen among
+ * `numPredictorsToSample` variables drawn at random ("auto": a third; "all";
+ * a number). For tens of variables, scores for example. `minLeafSize` (5),
+ * `maxDepth` and `maxNumSplits` (null: no limit) keep the trees small;
+ * `numBins` (256; null: every midpoint) is how finely variables are cut;
+ * `permutationImportance: true` also measures the variables on the samples
+ * that each tree left out. `seed` (2300): other draws than MATLAB's. A fitted
+ * one has the out-of-bag error and predictions and the importances in
+ * `details`, and trees(), inBag(), binEdges() and diagnostics(dataset).
+ * fit(dataset, { onProgress }) tells how many trees are grown.
+ */
+export const randomForestRegressor = later(treesPart, "randomForestRegressor()", "RandomForestRegressor", forestOptions(5, "regression"), noLimit);
+/**
+ * The same for classes (patworks.classification.RandomForest): each tree gives
+ * a sample the shares of the classes in the leaf it falls into, the forest
+ * their mean, and the class with the largest. Options as above, with
+ * `minLeafSize` 1, "auto" the square root of the number of variables, and
+ * `splitCriterion` "gini" or "entropy". predict() gives `probabilities` too;
+ * `details` has oobError (the share of wrong classes), oobLabels,
+ * oobProbabilities and the importances.
+ */
+export const randomForestClassifier = later(treesPart, "randomForestClassifier()", "RandomForestClassifier", { ...forestOptions(1, "classification"), splitCriterion: ["gini", choice("gini", "entropy")] }, noLimit);
+/** A number above 0 and at most 1. */
+const shareOfOne = (f, name, value) => {
+  if (!(typeof value === "number" && value > 0 && value <= 1)) throw new PatworksError("INVALID_OPTION", `${name} of ${f} must be a number above 0 and at most 1; got ${shown(value)}.`);
+};
+const boostingOptions = (kind) => ({
+  numTrees: [100, whole(1)],
+  learningRate: [0.1, shareOfOne],
+  maxDepth: [3, limit(1)],
+  minLeafSize: [1, whole(1)],
+  maxNumSplits: [null, limit(1)],
+  numPredictorsToSample: triedVariables(kind, "all"),
+  subsample: [1, shareOfOne],
+  numBins: [256, limit(2)],
+  validationFraction: [0, number({ nonNegative: true, below: 1 })],
+  numIterationsNoChange: [10, whole(1)],
+  seed: treeSeed,
+});
+/**
+ * Gradient boosting for a number (patworks.regression.GradientBoosting;
+ * Friedman 2001, 2002): from the mean response on, each of `numTrees` (100)
+ * small trees is fitted to what the trees before it leave over, and
+ * `learningRate` (0.1) of it is added. `maxDepth` (3; null: no limit),
+ * `minLeafSize` (1) and `maxNumSplits` keep a tree small; `subsample` (1) is
+ * the share of the rows and `numPredictorsToSample` ("all") how many of the
+ * variables a tree and a split may look at, drawn from `seed` (2300; other
+ * draws than MATLAB's); `numBins` as for a forest. `validationFraction` (0)
+ * holds rows out and stops when their error has not improved for
+ * `numIterationsNoChange` (10) trees; the trees up to the best are kept. A
+ * fitted one has numTreesFitted, trainLoss, validationLoss, validationRows,
+ * initialPrediction and impurityImportance in `details`, and trees(),
+ * predictStages(dataset), binEdges() and diagnostics(dataset).
+ * fit(dataset, { onProgress }) tells how many trees are made.
+ */
+export const gradientBoostingRegressor = later(treesPart, "gradientBoostingRegressor()", "GradientBoostingRegressor", boostingOptions("regression"), noLimit);
+/**
+ * The same for classes (patworks.classification.GradientBoosting; Friedman's
+ * multinomial deviance): each class has a score, whose softmax are the
+ * `probabilities`, and each of the `numTrees` stages a tree for every class (one
+ * for two classes). Options as above; `validationFraction` is taken from every
+ * class, the losses are the mean of -ln(probability of the own class).
+ * predict() gives `probabilities` and the scores (`decision`), `details`
+ * initialScores in place of initialPrediction; trees() has a list for each stage.
+ */
+export const gradientBoostingClassifier = later(treesPart, "gradientBoostingClassifier()", "GradientBoostingClassifier", boostingOptions("classification"), noLimit);
 
 // ---- regression
 const regressionPart = familyPart("The later regressors", () => import("./regression.js"), () => ({ FittedStandalone, finiteNumber, matrixOf, member, mixtureMatrix, regressorFlag, sameAxis, scoreResponse, wave7Options, wholeAtLeast, wholeNumber }));

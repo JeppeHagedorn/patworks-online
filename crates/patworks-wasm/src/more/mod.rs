@@ -34,6 +34,7 @@ mod multiway;
 // ---- imaging: spectral similarity, target detection, streaming RX, pure pixels
 mod imaging;
 // ---- trees: RandomForest, GradientBoosting
+mod trees;
 // ---- regression: GaussianProcess, ConsistencyRegressor, PairedBarlowRegressor, bayesianCLS
 mod regression;
 

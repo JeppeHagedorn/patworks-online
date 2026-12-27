@@ -1,0 +1,13 @@
+{
+ "random forest": ["RandomForest regression"],
+ "decision tree": ["RandomForest regression", "RandomForest classification"],
+ "variable importance": ["RandomForest regression"],
+ "out of bag error": ["RandomForest regression", "RandomForest classification"],
+ "random forest classifier": ["RandomForest classification"],
+ "entropy": ["RandomForest classification"],
+ "gradient boosting": ["GradientBoosting regression"],
+ "boosted trees": ["GradientBoosting regression"],
+ "xgboost": ["GradientBoosting regression", "GradientBoosting classification"],
+ "gradient boosting classifier": ["GradientBoosting classification"],
+ "early stopping": ["GradientBoosting regression"]
+}

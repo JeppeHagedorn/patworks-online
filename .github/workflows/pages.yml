@@ -238,6 +238,8 @@ jobs:
       - name: Similarity to target spectra, pure pixels, target detection and line-scan anomalies against PATworks' tests, NumPy and SciPy
         run: node tools/check_imaging.mjs
       # ---- trees
+      - name: Random forests and gradient boosting against PATworks' tests, trees and models made in Python, and scikit-learn
+        run: node tools/check_trees.mjs
       # ---- regression
       - name: The later regressors against PATworks' tests, NumPy and SciPy
         run: node tools/check_regression.mjs

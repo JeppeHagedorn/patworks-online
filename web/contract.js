@@ -413,6 +413,10 @@ export const MODELS = {
   NPLS: laterRegressor,
   // ---- imaging
   // ---- trees
+  GradientBoostingRegressor: laterRegressor,
+  RandomForestRegressor: laterRegressor,
+  GradientBoostingClassifier: laterClassifier,
+  RandomForestClassifier: laterClassifier,
   // ---- regression
   GaussianProcess: laterRegressor,
 };
