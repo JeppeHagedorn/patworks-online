@@ -6313,22 +6313,53 @@ marks in it stays a name; an object in a cell is refused, where PATworks writes 
 class and leaves out the CSV; no `addFigure`, Markdown, PDF or folder. The builder
 does not know whether the page hides the test results.
 
-The report of a calibration (`report.calibration`) is not there yet. What it will
-say is worked out, as data, in `calibrationEvidence()` of `web/reports.js`, which
-the API does not give: errors per set, checks, groups and repeats, T² and Q.
+```js
+const report = await pw.report.calibration(model, cal, test, { crossValidation: cv, author: "QC lab" });  // test: null for none
+save(report.name, report.html);     // one page, with a CSV file per table and report.json in report.files
+report.checks;                      // [{ rule, flagged, sentence }]: what the page says, for a script
+await pw.report.calibration(model, cal, test, { confirmation: { testResultsShown: false } });  // results held back
+```
+
+`report.calibration` is the evidence of a fitted regression model, which is never
+refitted: Summary (errors, checks with the rule that raised each flag), Data,
+Pipeline (the steps), Performance (errors per set, every sample with T² and Q)
+and Provenance (software, data, seeds, the log of the test set, every setting).
+`crossValidation` takes the result of `crossValidate`, `nestedValidate` or a
+search. Groups come from `groupColumn`, the groups of the data, a column Batch,
+BatchID or Group, or repeated entries of a column SampleID; folds that divide one
+are flagged. An item that fails is a sentence with the reason, on the page, in
+`notShown` and, if nobody expected it, in `warnings`.
+
+Several responses: a report is of one, `response` (a name, or its place from 0;
+the first when not given, as in PATworks). It is found by name in the model, the
+cross-validation and the test set, by place only where a side has no names; a
+model that does not predict it is refused, a test set without it is predicted
+and not scored. T² and Q are of the whole model.
+
+With `confirmation: { testResultsShown: false }`, in the form a recipe has it, the
+references (of every response), classes, columns and the name of the test set are
+dropped before anything is computed from them; of its groups or sample IDs only
+how many are in the calibration set too is said, and messages about its rows are
+not printed. A model that has learnt from test samples (a bias correction or a
+member of an ensemble too), and test spectra among those of the calibration, are
+refused then, as they would tell the results. Two test sets that differ only in
+what is dropped give the same page and files, to the byte. **The page does not
+give its log to scripts yet: a report made in the Script cell while the results
+are hidden holds them back only with this option.** Without a log the report says
+that it has none; it cannot see test rows that are given to it as calibration
+rows under another role and ID.
+
 Errors, T², Q and limits of beer and the binomial chance of samples outside are
-held to NumPy and SciPy (`tools/make_reports_reference.py`), the sentences on
-batches, repeats and small test sets to those PATworks' tests look for. With
-`confirmation: { testResultsShown: false }` the references, classes and columns of
-the test set are dropped before anything is computed from them; of its groups or
-sample IDs only how many are in the calibration set too is said. A model that was
-fitted on test samples, and test spectra among those of the calibration, are
-refused then, as both would tell the results. Two test sets
-that differ only in these give the same evidence, letter for letter. Differences
-from PATworks: folds are checked for divided groups in repeated cross-validation
-too; a warning for calibration rows that are not those of the fit, for a test
-spectrum that is in the calibration set or in the fit, for another unit in the test set and for
-a cross-validation of another number of components; one response; no maps.
+held to NumPy and SciPy (`tools/make_reports_reference.py`), read back from the
+page by their labels; the sentences to those PATworks' tests look for, with 15 of
+its 25 regression cases as pages. Differences from PATworks: no pictures, and no
+sections Preprocessing, Model selection, Diagnostics, Interpretation and
+Uncertainty yet, which the page says; no `Splits` with `Template` (give
+`crossValidation`); folds are checked for divided groups in repeated
+cross-validation too; a warning for calibration rows that are not those of the
+fit, for a test spectrum that is in the calibration set or in the fit, for another
+unit in the test set, for a cross-validation of another number of components and
+for a fit in doubt; steps without the number of variables in and out of each.
 
 <!-- ---- -->
 

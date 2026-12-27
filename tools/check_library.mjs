@@ -117,6 +117,8 @@ const DIFFERS = {
   "plsdaPathSearch.seed": "the random folds of the port start from 0, as those of its crossValidate()",
   "StreamingRX.updateLimit": "none stands for no such limit, as Inf there",
   "partialDependence.feature": "the first variable, counted from 0",
+  "calibration.response": "the first response, counted from 0",
+  "calibration.sections": "none stands for all that are here; the others are not in the report yet",
   "accumulatedLocalEffects.feature": "the same",
   ...Object.fromEntries(["screeningPlan", "screenPLS", "screenPLSDA"].flatMap((name) => ["maxPipelines", "numPipelines"].map((option) => [`${name}.${option}`, "filled in, which PATworks does later"]))),
 };

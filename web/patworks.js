@@ -20750,7 +20750,7 @@ export function assessMethodPerformance(...args) {
 }
 
 // ---- reports
-const reportPart = laterPart("The reports", () => import("./reports.js"), () => ({ API_VERSION, Dataset, PatworksError, REPORT_STYLE, escapeHTML, findColumn, numbersOf, onlyOptions, scoreResponse, shown, sprintfG, stable, writtenApart }));
+const reportPart = laterPart("The reports", () => import("./reports.js"), () => ({ API_VERSION, Dataset, PatworksError, REPORT_STYLE, buildId, escapeHTML, findColumn, numbersOf, onlyOptions, resolveSteps, scoreResponse, shown, sprintfG, stable, writtenApart }));
 /** The result of assessMethodPerformance() as one page to save, its tables inside it as CSV files: (assessment, { title }) => { name, html, files, tables, notShown, ... }. See reports.js. */
 export function writeMethodPerformanceReport(...args) {
   return viaPart(reportPart, "writeMethodPerformanceReport", args, false);
@@ -20759,6 +20759,8 @@ export function writeMethodPerformanceReport(...args) {
 const reports = {
   /** An empty report to fill: (title, { subtitle, author }) => a builder with addSection, addText, addTable, addMetrics, addKeyValue, addNotShown, and content(), which gives { name, html, files, ... }. */
   create: (...args) => viaPart(reportPart, "create", args, false),
+  /** A fitted regression model as a report to hand over: (fitted, cal, test or null, { crossValidation, response, units, groupColumn, title, author, notes, sections, confirmation }) => { name, html, files, metrics, checks, notShown, heldBack, ... }. */
+  calibration: (...args) => viaPart(reportPart, "calibration", args),
 };
 export { reports as report };
 

@@ -76,3 +76,47 @@ save(page.name, page.html);
 for (const row of rows) print(`components ${row.Components}: RMSECV ${row.RMSECV.toPrecision(3)}`);
 print(`${page.name}, ${Math.round(page.html.length / 1000)} kB, with ${page.tables.length} table`);
 ```
+
+## calibration
+
+- Title: Report of a calibration
+- Stage: validate
+- Purpose: Writes the errors of a fitted model, the checks that raise a flag, its steps and where the data come from, as one page to hand over.
+- Use it when: A model is chosen and others must judge it. Give the calibration samples it was fitted on, a test set it never saw, and its cross-validation. The page says whether batches were divided between training and test, whether more test samples lie outside T² or Q than chance explains, and whether the slope differs from 1. Nothing is refitted. A script can read the same in report.checks.
+- Not when: You are still choosing: every look at the test errors makes them less honest. While the page hides them, add confirmation: { testResultsShown: false }: the report does not notice that by itself yet. No flag does not mean that the model is good enough: that depends on your use. Pictures, outlier maps, coefficients and searches are not in it yet, and the page says so.
+- Also called: report, calibration report, model report, validation, rmsep, html, print, pdf, document, evidence, hand over
+- Needs: response
+- Compare with: Report, crossValidate, exportModel, regressionStatistics
+- Evidence: check_reports.mjs[beer: every error, its RPD] every number of the page against NumPy and SciPy
+
+| Option | What it does | Unit | Default | Start with |
+| --- | --- | --- | --- | --- |
+| crossValidation | The result of crossValidate, nestedValidate or a search on the same samples in the same order. Without it there is no RMSECV | | none | that of the model you report |
+| response | Which response the report is of, where the data have several: its name, or its place from 0 | | 0 | the name |
+| units | The unit of the response, instead of that of the data | | none | leave out |
+| groupColumn | The column about the samples that says which belong together. Without it: the batches of the data, a column Batch, BatchID or Group, or repeated entries of SampleID | | none | leave out |
+| confirmation | Whether the test results may be shown, and the log of looks at them: { testResultsShown, exposures }, as in a recipe. With testResultsShown: false they are held back | | none | { testResultsShown: false } while they are hidden |
+| title | The heading. Without it, Calibration report: and the response | | none | leave out |
+| author | Your name, in front of the time | | none | who answers questions about it |
+| notes | A text, or a list of its lines, under the checks | | none | what you tried and left out |
+| sections | Which parts, of "summary", "data", "pipeline", "performance", "provenance" | | none | leave out |
+
+<!-- expect: (calibration-report\.html: RMSEP \d|too few samples) -->
+```js
+// Every third batch, or sample, is set apart to test the model; the others make it.
+const unit = whole ? cal.groups : cal.ids;
+const apart = new Set([...new Set(unit)].filter((_, i) => i % 3 === 1));
+const rows = (tested) => unit.flatMap((name, i) => (apart.has(name) === tested ? [i] : []));
+if (rows(false).length < 6) print("too few samples to set some apart");
+else {
+  const [mine, test] = [cal.take(rows(false)), cal.take(rows(true))];
+  const model = pw.pipeline(pw.snv(), pw.pls({ components: 2 }));
+  const batches = whole && new Set(mine.groups).size > 2;
+  const cv = whole && !batches ? undefined : await pw.crossValidate(model, mine, batches ? { method: "groups" } : { folds: 3 });
+  const report = await pw.report.calibration(await model.fit(mine), mine, test, { crossValidation: cv, notes: "Two components, not compared with other numbers." });
+  save(report.name, report.html); // one file: open it, print it, or send it
+  const rmsep = report.metrics.find((row) => row.metric === "RMSEP");
+  print(`${report.name}: RMSEP ${rmsep.rmse.toPrecision(3)} on ${rmsep.n} samples`);
+  for (const { sentence } of report.checks.filter((c) => c.flagged)) print(`Flag: ${sentence}`);
+}
+```

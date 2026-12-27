@@ -365,7 +365,8 @@ console.log("\nThe first call, which loads the file of the function\n");
   const assessed = await pw.assessMethodPerformance(tested(), { biasLimit: 1 });
   await first("writeMethodPerformanceReport()", () => [structuredClone(assessed), { title: "a" }], (fresh) => fresh.writeMethodPerformanceReport);
   await first("report.create()", () => ["a", { subtitle: "b", author: "c" }], (fresh) => async (...args) => (await fresh.report.create(...args)).content().html.replace(/Created \S+/, ""));
-  // (Not in the API yet: called in a copy of web/ that gives it. A change to the confirmation, too, comes too late.)
+  await first("report.calibration()", async (fresh) => [await fitted(fresh), scans(fresh), null, { notes: ["a"], sections: ["summary", "performance"] }], (fresh) => async (...args) => (await fresh.report.calibration(...args)).html.replace(/Created \S+/, ""));
+  // (The evidence behind it is not in the API: called in a copy of web/ that gives it. A change to the confirmation, too, comes too late.)
   const { pw: inside, folder, handed } = await opened("reportPart");
   const { calibrationEvidence } = (await import(`${folder}/reports.js`)).functions(handed());
   const there = inside.pipeline(inside.snv(), inside.pls({ components: 2 }));
@@ -374,6 +375,7 @@ console.log("\nThe first call, which loads the file of the function\n");
   const newer = () => new inside.Dataset({ ...study(), X: Float64Array.from(source.X.flat(), (v, i) => v * (1 + 1e-3 * (i % 7))) });
   for (const testResultsShown of [true, false]) {
     await held("calibrationEvidence", `calibrationEvidence(), test results ${testResultsShown ? "shown" : "held back"}`, () => [fittedThere, scans(inside), newer(), { crossValidation: structuredClone(cv), units: "%", confirmation: { testResultsShown, exposures: [{ how: "script" }] } }], calibrationEvidence);
+    await held("calibration", `report.calibration(), test results ${testResultsShown ? "shown" : "held back"}`, () => [fittedThere, scans(inside), newer(), { crossValidation: structuredClone(cv), notes: ["a"], sections: ["summary", "performance"], confirmation: { testResultsShown, exposures: [{ how: "script" }] } }], async (...args) => (await inside.report.calibration(...args)).html.replace(/Created \S+/, ""));
   }
   await first("alignMeasurements()", () => [taken(), [2, 4].map(assay), 7200, { lag: 60, causal: true, values: hours.map((hour) => [hour, hour ** 2]) }], (fresh) => fresh.alignMeasurements, later);
 }

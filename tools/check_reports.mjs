@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Reports as one file (web/reports.js): that of a method's performance
 // (pw.writeMethodPerformanceReport), those that a script builds
-// (pw.report.create), and the evidence of a calibration's
-// (pw.report.calibration of PATworks), so far as data without a page.
+// (pw.report.create), and that of a calibration (pw.report.calibration), first
+// as data and then as a page.
 //
 //   node tools/check_reports.mjs
 //
@@ -25,6 +25,10 @@
 //   ReportReviewFixesTest.m of PATworks look for. Two test sets that differ
 //   only in their results give one evidence, letter for letter, while the
 //   results are held back.
+// - The page of a calibration is read back by the labels on it and compared with
+//   NumPy's numbers and with calls of this check, not with what the report says
+//   it holds. The twins give the same page and files, to the byte. PATworks'
+//   cases (ReportRobustnessTest.m) run for the models that are here.
 
 import { readFileSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
@@ -72,7 +76,7 @@ function csvRows(text) {
 }
 /** The link of a file in the page: its text, or null. */
 const linked = (html, name) => {
-  const [, data] = html.match(new RegExp(`<a download="${name.replace(".", "\\.")}" href="data:[a-z/]+;charset=utf-8,([^"]*)">`)) ?? [];
+  const [, data] = html.match(new RegExp(`<a(?: class="pw-data")? download="${name.replace(".", "\\.")}" href="data:[a-z/]+;charset=utf-8,([^"]*)">`)) ?? [];
   return data === undefined ? null : decodeURIComponent(data);
 };
 /** Whether a text says a value: a number to so many digits, N/E or NaN for none, words as they are. */
@@ -246,6 +250,8 @@ function blocksOf(html) {
   });
 }
 const blockOf = (html, caption) => blocksOf(html).find((block) => block.caption.startsWith(caption));
+/** The text of a section, by its heading. */
+const sectionOf = (html, heading) => seen(html.split(/<section id="section-\d+">/).find((part) => new RegExp(`^<h[23]>${heading}</h[23]>`).test(part)) ?? "");
 const GAP = "– = not available (too few values, or not defined here).";
 const times = (text, part) => text.split(part).length - 1;
 
@@ -366,12 +372,13 @@ console.log("\nThe evidence of a calibration, as data\n");
 const { pw: engine, folder, handed } = await opened("reportPart");
 /** calibrationEvidence() of a reports.js in which `was` is replaced by `is`. */
 let copies = 0;
-async function evidenceWith(was, is) {
+const evidenceWith = async (was, is) => (await reportsWith(was, is)).calibrationEvidence;
+async function reportsWith(was, is) {
   const text = readFileSync(`${folder}/reports.js`, "utf8");
   if (text.split(was).length !== 2) throw new Error(`reports.js has not once: ${was}`);
   const file = `${folder}/reports-${++copies}.js`;
   writeFileSync(file, text.replace(was, () => is));
-  return (await import(pathToFileURL(file))).functions(handed()).calibrationEvidence;
+  return (await import(pathToFileURL(file))).functions(handed());
 }
 const evidence = (await import(pathToFileURL(`${folder}/reports.js`))).functions(handed()).calibrationEvidence;
 
@@ -573,8 +580,16 @@ const batchCV = await cvWith(batchCal, { method: "group", groups: batchNames.sli
   const bumpy = new Dataset({ ...cal, X: cal.X.map((v, i) => (i === 65 ? NaN : v)) });
   const gapped = await pipeline(pls({ components: 2, missingX: "em" })).fit(bumpy);
   check("calibration spectra whose gaps the model filled are the rows of its fit", (await evidence(gapped, bumpy, test)).limits.ofFit);
-  const corrected = await engine.correctBias(fit, test, {});
-  check("a model that does not keep its rows is said to be one", /does not record the rows it was fitted on/.test(said(await evidence(corrected.model, cal, null), "rows of the fit")));
+  const corrected = (await engine.correctBias(fit, test, {})).model;
+  const afterwards = await evidence(corrected, cal, test);
+  check("a correction made on test samples has learnt from them, and is flagged", /^The model was fitted on 12 rows with the IDs of test samples/.test(said(afterwards, "test samples in the fit")) && !said(afterwards, "rows of the fit"), sentences(afterwards));
+  const own = { axis: cal.axis, responseName: "Protein", predict: (d) => fit.predict(d) };
+  check("a model that does not keep its rows is said to be one", /does not record the rows it was fitted on, so the report cannot tell whether cal holds them\.$/.test(said(await evidence(own, cal, null), "rows of the fit")) && /nor whether it has learnt from the test samples\.$/.test(said(await evidence(own, cal, test, { confirmation: { testResultsShown: false } }), "rows of the fit")));
+  const last = new Dataset({ ...cal, y: cal.y.map((v, i) => (i > 21 ? NaN : v)) });
+  const omitted = await evidence(await pipeline(pls({ components: 2, missingY: "omit" })).fit(last), last, test);
+  check('rows that the model left out (missingY: "omit") are said, and cal is still that of the fit', /^The model left out 2 rows without a reference value/.test(said(omitted, "rows without a reference")) && !said(omitted, "rows of the fit") && !omitted.limits.ofFit && rowOf(omitted, "RMSEC").n === 22, sentences(omitted));
+  const doubtful = Object.assign(await template.fit(cal), { doubts: ["the solver stopped after 5 steps"] });
+  check("what makes the numbers of a fit doubtful is flagged", said(await evidence(doubtful, cal, null), "doubts about the fit") === "The numbers of this model are in doubt: the solver stopped after 5 steps." && flags(await evidence(doubtful, cal, null)).includes("doubts"));
 
   console.log("\nWhat the evidence of a calibration refuses\n");
   const classes = await pipeline(engine.plsda({ components: 2 })).fit(engine.datasets.withClasses(cal, cal.ids.map((_, i) => (i % 2 ? "a" : "b"))));
@@ -659,10 +674,242 @@ async function leaks(run) {
     ["the test samples among those of the calibration", joined, /cal holds the spectra of 12 test samples .* held back/],
     ["a model that was fitted on test samples too", batchCal, /The model was fitted on 12 rows with the IDs of test samples \(S29, .*held back/, await template.fit(new Dataset({ ...joined, ids: [...batchCal.ids, ...twins[1].ids] }))],
     ["rows with the role test in cal", new Dataset({ ...batchCal, roles: batchCal.roles.map((role, i) => (i > 20 ? "test" : role)) }), /cal holds 7 rows with the role "test".* held back/],
+    ["a model that was corrected on test samples", batchCal, /The model was fitted on 12 rows with the IDs of test samples \(S29, .*held back/, (await engine.correctBias(batchFit, twins[1], {})).model],
+    ["an ensemble with a member that was fitted on them", batchCal, /fitted on 12 rows with the IDs of test samples .*held back/, await engine.predictionEnsemble([template, pipeline(pls({ components: 1 }))]).fit(new Dataset({ ...joined, ids: [...batchCal.ids, ...twins[1].ids] }))],
   ]) {
     const answer = await refusal(() => evidence(model, cal, twins[1], hidden));
     check(`${what}: refused, and no value named`, words.test(answer) && !/7654/.test(answer), answer);
   }
+}
+
+// ---- several responses
+
+console.log("\nThe report of one of several responses\n");
+{
+  /** made() with a second and a third response, which are other numbers. */
+  const several = (n, from, names = ["Protein", "Moisture", "Ash"], units = ["g/100 g", "%", "%"]) => {
+    const { y, responseName, responseUnit, ...rest } = { ...made(n, {}, from) };
+    return new Dataset({ ...rest, Y: Float64Array.from({ length: n * names.length }, (_, k) => [y[Math.floor(k / names.length)], 60 - 2 * y[Math.floor(k / names.length)] + Math.sin(k), 3 + Math.cos(2.7 * k)][k % names.length]), responseNames: names, responseUnits: units });
+  };
+  const [cal, test] = [several(24, 0), several(12, 24)];
+  const fit = await template.fit(cal);
+  const cv = await engine.crossValidate(template, cal, { folds: 4 });
+  const moist = await evidence(fit, cal, test, { response: "moisture", crossValidation: cv });
+  const alone = async (metric, d, p) => apart(rowOf(moist, metric), { rmse: (await engine.evaluate(d.response("Moisture"), p.response("Moisture"))).rmse, bias: (await engine.evaluate(d.response("Moisture"), p.response("Moisture"))).bias }) < 1e-12;
+  check("PATworks' case twoResponses, with three: the one asked for, by its name in any case, of the model, the test set and the cross-validation", moist.response.name === "Moisture" && moist.response.unit === "%" && moist.response.together === 3 && (await alone("RMSEP", test, await fit.predict(test))) && (await alone("RMSECV", cal, cv.predictions)) && !flags(moist).includes("rows of the fit"), asText(moist.metrics));
+  check("by its place, and the first when none is asked for, as in PATworks", asText(await evidence(fit, cal, test, { response: 1, crossValidation: cv })) === asText(moist) && (await evidence(fit, cal, test)).response.name === "Protein");
+  const swapped = test.response(["Ash", "Moisture", "Protein"]);
+  check("the responses of the test set are found by name (testResponsesAreMatchedByName)", asText((await evidence(fit, cal, swapped, { response: "Moisture", crossValidation: cv })).metrics) === asText(moist.metrics));
+  const lacks = await evidence(fit, cal, test.response("Moisture"));
+  check("a test set without it is predicted, not scored, and why is said (aMissingTestResponseIsExplained)", !rowOf(lacks, "RMSEP") && said(lacks, "test results") === 'RMSEP and the test-set checks are not reported: the test set has no response named "Protein" (it has Moisture).', said(lacks, "test results"));
+  const nameless = [several(24, 0, ["y1", "y2", "y3"]), several(12, 24, ["a", "b", "c"])];
+  const byPlace = await evidence(await template.fit(nameless[0]), ...nameless, { response: 1 });
+  check("responses that nobody named are matched by their place, if there are as many", byPlace.response.name === "Response 2" && rowOf(byPlace, "RMSEP").rmse === rowOf(moist, "RMSEP").rmse && /have no names and the test set has 2 responses \(a, b\) against 3, so they cannot be matched/.test(said(await evidence(await template.fit(nameless[0]), nameless[0], nameless[1].response(["a", "b"])), "test results")));
+  const single = await template.fit(cal.response("Moisture"));
+  check("a model of one response, on data with three", rowOf(await evidence(single, cal, test, { response: "Moisture" }), "RMSEP").n === 12);
+  const repeated = await engine.crossValidate(template, cal, { splits: await engine.makeSplits(24, { method: "kfold", numFolds: 4, numRepeats: 2 }) });
+  const pooled = await evidence(fit, cal, null, { response: "Moisture", crossValidation: repeated });
+  const pairs = repeated.pooledSampleIndices.map((row, k) => (repeated.pooledPredictions.values[3 * k + 1] - cal.Y[3 * row + 1]) ** 2);
+  check("pooled predictions of several responses", apart(rowOf(pooled, "RMSECV"), { rmse: Math.sqrt(pairs.reduce((a, b) => a + b) / pairs.length) }) < 1e-12);
+  for (const [what, run, words] of [
+    ["a model of another response, with the option for the one it has (reportRefusesAModelOfAnotherResponse)", () => evidence(single, cal, null), /patworks:plot:ResponseMismatch.*predicts "Moisture".*response: "Moisture"/],
+    ["a place that is not there", () => evidence(fit, cal, null, { response: 3 }), /patworks:report:NoResponse.*from 0 to 2/],
+    ["a name that is not there", () => evidence(fit, cal, null, { response: "Fat" }), /patworks:report:NoResponse.*it has "Protein", "Moisture", "Ash"/],
+    ["a cross-validation without it", async () => evidence(fit, cal, null, { crossValidation: await engine.crossValidate(template, cal.response("Ash"), { folds: 4 }) }), /patworks:plot:ResponseMismatch.*The cross-validation predicts "Ash"/],
+  ]) {
+    const answer = await refusal(run);
+    check(`${what}: refused`, words.test(answer), answer);
+  }
+  const other = new Dataset({ ...Object.fromEntries(Object.entries(test).filter(([key]) => !/^response|^Y$/.test(key))), Y: test.Y.map((v, i) => 7654.321 + i), responseNames: ["Protein", "Moisture", "fails 7654.321"], responseUnits: ["a", "b", "c"] });
+  const blind = await Promise.all([test, other].map((d) => evidence(fit, cal, d, { response: "Moisture", crossValidation: cv, ...hidden })));
+  check("held back: every response of the test set, its names and units too", asText(blind[0]) === asText(blind[1]) && !/7654\.3|fails/.test(asText(blind[1])) && !rowOf(blind[0], "RMSEP") && blind[0].samples.at(-1).predicted === moist.samples.at(-1).predicted);
+  const page = await engine.report.calibration(fit, cal, test, { response: "Moisture" });
+  check("the page says that the model predicts three, and which it is of", page.html.includes("<h1>Calibration report: Moisture</h1>") && sectionOf(page.html, "Summary").includes("Moisture (%); the model predicts 3 responses together, and this report is of this one"));
+}
+
+// ---- the page
+
+console.log("\nThe report of a calibration\n");
+/** The page and the files without the time they were made. */
+const timeless = (report) => JSON.stringify({ ...report, html: "" }).concat(report.html).replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ/g, "then");
+const shownText = (v, digits = 4) => (Number.isInteger(v) ? String(v) : Number(v.toPrecision(digits)));
+/** A tile of the Summary, a cell of a table under a caption: by the labels on the page. */
+const tileOf = (html, label) => blockOf(html, "Model performance")?.rows.find(([name]) => name === label)?.[1];
+const LABELS = { rmse: "RMSE", sep: "SEP", bias: "Bias", r2: "R2", slope: "Slope", syx: "Syx", slopeSE: "SlopeSE", rpd: "RPD" };
+/** What on the page of beer is not as NumPy has it. */
+function pageFaults({ html, files }) {
+  const faults = [];
+  const same = (what, text, wanted) => text !== undefined && Number(text) === shownText(wanted) * 1 || faults.push(`${what}: ${text}, not ${shownText(wanted)}`);
+  const unit = " (% Plato)";
+  for (const [metric, set] of [["RMSEC", "calibration"], ["RMSECV", "crossValidation"], ["RMSEP", "test"]]) {
+    same(metric, tileOf(html, metric + unit), reference[set].rmse);
+    same(`RPD of ${metric}`, tileOf(html, `${metric.replace("RMSE", "RPD")} (SD/RMSE)`), reference[set].rpd);
+  }
+  for (const [label, key] of [["SEP" + unit, "sep"], ["Bias" + unit, "bias"], ["Slope", "slope"], ["Syx" + unit, "syx"], ["R²", "r2"]]) same(label, tileOf(html, label), reference.test[key]);
+  const table = blockOf(html, "Prediction metrics per set");
+  const csv = csvRows(Object.entries(files).find(([name, text]) => name.endsWith(".csv") && text.startsWith("Set,Metric"))?.[1] ?? "");
+  for (const [set, own] of [["calibration", "calibration"], ["cross-validation", "crossValidation"], ["test", "test"]]) {
+    const [row, exact] = [table.rows, csv.rows].map((rows) => rows.find(([name]) => name === set) ?? []);
+    for (const [key, label] of Object.entries(LABELS)) {
+      const wanted = key === "bias" && set === "calibration" ? 0 : reference[own][key];
+      same(`${label} of ${set}`, row[table.names.indexOf(label)], wanted);
+      if (!(Math.abs(Number(exact[csv.names.indexOf(label)]) - wanted) <= 1e-9 * Math.max(1e-3, Math.abs(wanted)))) faults.push(`${label} of ${set} in the file`);
+    }
+  }
+  const samples = csvRows(Object.entries(files).find(([name, text]) => name.endsWith(".csv") && text.startsWith("SampleID,Set"))?.[1] ?? "");
+  const at = (name) => samples.names.indexOf(name);
+  for (const [set, data] of [["calibration", beerCal], ["test", beerTest]]) {
+    const rows = samples.rows.filter((row) => row[at("Set")] === set);
+    data.ids.forEach((id, i) => {
+      const [row, wanted] = [rows[i], reference.samples[set]];
+      const near = (name, v) => Math.abs(Number(row?.[at(name)]) - v) <= 1e-8 * Math.max(1e-3, Math.abs(v)) || faults.push(`${name} of ${id}`);
+      if (row?.[at("SampleID")] !== id) return void faults.push(`the row of ${id}`);
+      near("Reference", data.y[i]), near("Predicted", wanted.predicted[i]), near("Error", wanted.predicted[i] - data.y[i]), near("T2", wanted.t2[i]), near("Q", wanted.q[i]);
+      if (row[at("Outside")] !== String(Number(wanted.outside[i]))) faults.push(`Outside of ${id}`);
+    });
+  }
+  const ranges = blockOf(html, "Samples, response and axis range");
+  for (const set of ["calibration", "test"]) reference.ranges[set].forEach((v, k) => same(`range of ${set}`, ranges.rows.find(([name]) => name === set)?.[2 + k], v));
+  return faults;
+}
+/** What a page says that no page should: a value that was not turned into words, an item that failed. */
+const unclean = ({ html, warnings, notShown }) => [...(/\b(?:NaN|undefined|null)\b|\[object/.exec(seen(html.split("</head>")[1])) ?? []), ...warnings, ...notShown.filter(({ expected }) => !expected).map(({ item }) => item), ...reaches(html)];
+const beerOptions = { crossValidation: beerCV, author: "QC lab", notes: "Synthetic **note**." };
+const beerPage = await engine.report.calibration(beerFit, beerCal, beerTest, beerOptions);
+{
+  const { html, files } = beerPage;
+  const faults = pageFaults(beerPage);
+  check("beer: every error, its RPD, SEP, bias, slope, Syx and R² on the page, under its label, and in the files every sample with T² and Q: NumPy's numbers", !faults.length, faults.slice(0, 5).join("; "));
+  const titles = JSON.parse(files["report.json"]).Sections.filter(({ Level }) => Level === 1).map(({ Title }) => Title);
+  check("the sections in PATworks' order, each with how to read it, and the note (calibrationReportMatchesItsEvidence)", titles.join() === "Summary,Data,Pipeline,Performance,Provenance" && times(html, "How to read") === 5 && html.includes("Synthetic <strong>note</strong>.") && html.includes("QC lab") && html.includes("<h1>Calibration report: Original extract</h1>"), titles.join());
+  check("it asks for nothing from elsewhere, and has nothing that was not turned into words", !unclean(beerPage).length, unclean(beerPage).join("; "));
+  check("every check of the evidence is on the page, with its flag, and in checks", beerPage.checks.length > 5 && asText(beerPage.checks) === asText(beerEvidence.checks) && beerPage.checks.every(({ flagged, sentence }) => seen(html).includes(sentence) && html.includes("<li><strong>Flag:</strong> The slope of the test") && (!flagged || seen(html).includes(`Flag: ${sentence}`))));
+  check("what is not in it is said, all expected", beerPage.notShown.length === 6 && beerPage.notShown.every(({ expected, item, reason }) => expected && seen(html).includes(`${item}: ${reason}`)) && !beerPage.heldBack && beerPage.name === "calibration-report.html" && beerPage.figures.length === 0);
+  check("the files are those in the links of the page", beerPage.tables.every((name) => linked(html, name) === files[name]) && Object.keys(files).join() === ["report.html", "report.json", ...beerPage.tables].join());
+  const json = JSON.parse(files["report.json"]);
+  check("report.json has the numbers of the tiles by PATworks' names, and where it comes from", Math.abs(json.Sections[0].Metrics[0].Values.RMSEP - reference.test.rmse) < 1e-9 && json.Sections[0].Metrics[0].Values.NumTest === 20 && json.Provenance.ModelRefitted === false && json.Provenance.DataProvenance.sha256 === beer.source.sha256 && /^[0-9a-f]{12}$/.test(json.Provenance.EngineBuild));
+  check("the steps and their settings, also those left at the default", blockOf(html, "Steps of the fitted model").rows.map((row) => row.slice(0, 3).join("|")).join("/") === "1|SNV|ddof: 0/2|PLS|components: 4; center: true; scale: false" && blockOf(html, "Settings of every step").rows.some((row) => row.join() === "2,PLS,components,4") && sectionOf(html, "Pipeline").includes("926 variables; 926 values"));
+  check("without a log it says that it has none", sectionOf(html, "Use of the test set").includes("No log was given; this report cannot say how often these results had been looked at."));
+  const before = asText([beerFit, beerCal, beerTest, beerCV]);
+  const again = await engine.report.calibration(beerFit, beerCal, beerTest, beerOptions);
+  check("made again it is the same but for the time, and the model and the data are left as they were", timeless(again) === timeless(beerPage) && asText([beerFit, beerCal, beerTest, beerCV]) === before);
+  const entries = Array.from({ length: 70 }, (_, i) => ({ at: `2026-12-${String(1 + (i % 28)).padStart(2, "0")}T10:00:00.000Z`, how: i % 2 ? "seen without locking" : "script run while blind (a script can read test results)", model: `model number ${i}`, ...(i === 3 ? { imported: "from-a-colleague.json", conflict: true } : {}), key: "secret 99", mac: "secret 98" }));
+  const logged = await engine.report.calibration(beerFit, beerCal, beerTest, { confirmation: { testResultsShown: true, exposures: entries } });
+  const log = blockOf(logged.html, "Entries of the log (70)");
+  check("after the reveal every entry of the log is on the page, with what the log leaves out", log.rows.length === 70 && entries.every((entry, i) => log.rows[i].slice(0, 3).join() === [entry.at, entry.how, entry.model].join()) && log.rows[3][3].startsWith("from-a-colleague.json (differs") && sectionOf(logged.html, "Use of the test set").includes("Scripts run after that are not in it") && !/secret/.test(Object.values(logged.files).join("")) && !logged.heldBack);
+  const none = await engine.report.calibration(beerFit, beerCal, beerTest, { confirmation: { testResultsShown: true, exposures: [] } });
+  check("an empty log never becomes a claim that nobody looked", sectionOf(none.html, "Use of the test set").includes("The log has no entry.") && !/untouched|never/i.test(sectionOf(none.html, "Use of the test set")));
+  const part = await engine.report.calibration(beerFit, beerCal, beerTest, { sections: ["performance", "data"] });
+  check("sections: those asked for, in the order of the report", JSON.parse(part.files["report.json"]).Sections.map(({ Title }) => Title).join() === "Data,Performance" && !part.notShown.length);
+}
+{
+  // PATworks' cases (regressionCase of ReportRobustnessTest.m) for the models that are here.
+  const [cal, test] = [made(24, { name: "Calibration lot" }), made(12, { name: "Test lot" }, 24)];
+  const bare = new Dataset({ axis: Float64Array.from({ length: 60 }, (_, j) => j + 1), X: cal.X, y: cal.y, ids: cal.ids, roles: cal.roles, sourceRows: cal.sourceRows });
+  const three = (d) => new Dataset({ ...d, axis: Float64Array.of(1, 2, 3), axisName: "", axisUnit: "", X: Float64Array.from({ length: d.rows * 3 }, (_, k) => d.y[Math.floor(k / 3)] * [1, 0, -0.4][k % 3] + Math.sin(k * k)) });
+  const descending = (d) => new Dataset({ ...d, axis: d.axis.map((v, j) => 2000 - 11 * j - 0.05 * j * j), axisName: "Raman shift", axisUnit: "cm⁻¹" });
+  const base = pls({ components: 3 });
+  const fitted = async (model, data = cal, ...steps) => pipeline(...steps, model).fit(data);
+  const cases = {
+    barePLS: [await fitted(base, bare), bare, null, ["Calibration report: Response 1", "Samples are treated as independent", "they need a test set or cross-validation", "RMSEC is optimistic because", "Data provenance|not recorded"], ["g/100 g", "Wavelength", "RMSEP on the test set", "test range", "Use of the test set"]],
+    pcr: [await fitted(engine.pcr({ components: 3 })), cal, test, ["PCR (3 components)"]],
+    mlrThreeVariables: [await fitted(engine.mlr(), three(cal)), three(cal), three(test), ["on every new sample", "variable profiles have 3 variables", "T² and Q are not available for this model"], ["every new spectrum"]],
+    svr: [await fitted(engine.svr({ kernel: "rbf" })), cal, test, ["SVR"]],
+    knn: [await fitted(engine.knnRegression({ neighbors: 3 })), cal, test, ["KNN", "neighbors: 3"]],
+    gaussianProcess: [await fitted(engine.gaussianProcess({ optimize: false })), cal, test, ["GaussianProcess", "optimize: false"]],
+    kernelPLS: [await fitted(engine.kernelPls({ components: 2 })), cal, test, ["KernelPLS (2 components)"]],
+    locallyWeightedPLS: [await fitted(engine.locallyWeightedPls({ components: 2 })), cal, test, ["LocallyWeightedPLS (2 components)"]],
+    biasCorrected: [(await engine.correctBias(await fitted(base), cal, {})).model, cal, test, ["PLS + BiasCorrectedRegressor (3 components)", "useSlope: true"]],
+    splitConformal: [await engine.splitConformal(pipeline(snv(), base)).fit(cal), cal, test, ["SNV + PLS + SplitConformalRegressor (3 components)", "coverage: 0.95"]],
+    predictionEnsemble: [await engine.predictionEnsemble([pipeline(snv(), base), pipeline(engine.pcr({ components: 2 }))]).fit(cal), cal, test, ["PredictionEnsemble", "member 2"]],
+    sport: [await fitted(engine.sport({ views: [[snv()], [engine.savgol({ window: 7 })]], components: [1, 1] })), cal, test, ["SPORT", "view 2", "window: 7"]],
+    branches: [await fitted(base, cal, engine.featureUnion([["a", snv()], ["b", engine.meanCenter()]])), cal, test, ["branch b", "120 values of each spectrum"]],
+    testOfOne: [await fitted(base), cal, test.take([0]), ["it has only 1 sample with a reference value", "cannot be computed from its 1 reference value (", GAP]],
+    testWithoutReference: [await fitted(base), cal, new Dataset({ ...test, y: new Float64Array(12).fill(NaN) }), ["RMSEP and the test-set checks are not reported", "No test reference values", "the test set has no reference values", "RMSEC is optimistic because"], ["RMSEP on the test set estimates", "test range lies inside", "Held back"]],
+    constantTestReference: [await fitted(base), cal, new Dataset({ ...test, y: new Float64Array(12).fill(10) }), ["Slope is not checked on the test predictions", GAP]],
+    ramanDescendingAxis: [await fitted(base, descending(cal), engine.asls({ lambda: 1e4 })), descending(cal), descending(test), ["axis: Raman shift (cm⁻¹)"]],
+    selectorPipeline: [await fitted(base, cal, engine.selectRange({ start: 1300, end: 2100 }), snv()), cal, test, ["RangeSelector + SNV + PLS (3 components)", `${cal.axis.filter((v) => v >= 1300 && v <= 2100).length} values of each spectrum`]],
+    scalerOnly: [await fitted(base, cal, engine.standardScale()), cal, test, ["StandardScaler + PLS"]],
+  };
+  for (const [name, [model, data, held, phrases, absent = []]] of Object.entries(cases)) {
+    const report = await engine.report.calibration(model, data, held);
+    const text = seen(report.html.split("</head>")[1]);
+    const rmse = async (d) => (await engine.evaluate(d, await model.predict(d))).rmse;
+    const scored = held && held.y.some(Number.isFinite);
+    const units = data.responseUnit ? ` (${data.responseUnit})` : "";
+    const faults = [...phrases.filter((phrase) => !text.includes(phrase) && !blocksOf(report.html).some(({ rows }) => rows.some((row) => row.join("|") === phrase))).map((phrase) => `lacks ${phrase}`), ...absent.filter((phrase) => text.includes(phrase)).map((phrase) => `has ${phrase}`), ...unclean(report)];
+    if (Number(tileOf(report.html, `RMSEC${units}`)) !== shownText(await rmse(data)) * 1) faults.push("RMSEC");
+    if (scored ? Number(tileOf(report.html, `RMSEP${units}`)) !== shownText(await rmse(held)) * 1 : tileOf(report.html, `RMSEP${units}`) !== undefined) faults.push("RMSEP");
+    check(`the case ${name}: its errors by pw.evaluate(), its sentences, nothing unexpected`, !faults.length, faults.slice(0, 5).join("; "));
+  }
+}
+{
+  // textHazards of ReportRobustnessTest.m, and worse, in every text that a user gives.
+  const evil = `</td></section><script>alert(1)</script><img src=x onerror=alert(1)> **"'&amp;`;
+  const formula = "=1+1";
+  const rough = (n, from) => made(n, { name: evil, axisName: evil, axisUnit: evil, responseName: evil, responseUnit: evil, ids: Array.from({ length: n }, (_, i) => (i ? `${evil}${i + from}` : from ? "@SUM(A1)" : formula)), source: { file: evil, [evil]: evil } }, from).withSamples([{ name: "Batch", values: Array.from({ length: n }, (_, i) => (i % 2 ? evil : formula)) }]);
+  const [cal, test] = [rough(24, 0), rough(12, 24)];
+  const report = await engine.report.calibration(await template.fit(cal), cal, test, { title: evil, author: evil, notes: [evil, `- ${evil}`], confirmation: { testResultsShown: true, exposures: [{ at: evil, how: evil, model: evil, imported: evil }, { at: { toString: () => evil }, how: 3 }] }, crossValidation: { ...(await engine.crossValidate(template, cal, { folds: 4 })), warnings: [evil] } });
+  const text = seen(report.html.split("</head>")[1]);
+  check("hostile names of data, samples, groups, axis, response, unit, source, log and notes are shown as they are written, and nothing of them runs", !reaches(report.html).length && !/<(?:script|img)\b/i.test(report.html) && times(text, evil) > 60, `${times(text, evil)} times; ${reaches(report.html).slice(0, 3).join(" ")}`);
+  const samples = csvRows(Object.values(report.files).find((file) => file.startsWith("SampleID,Set")));
+  check("... and in the files a formula has an apostrophe in front", samples.rows[0][0] === "'=1+1" && samples.rows.some(([id]) => id === "'@SUM(A1)") && samples.rows[1][0] === `${evil}1`, samples.rows[0][0]);
+}
+
+console.log("\nA report while the results are held back\n");
+/** What a held-back page by `report` tells of the results: nothing, if it is empty. */
+async function pageLeaks(report) {
+  const found = [];
+  const named = twins.map((twin, k) => new Dataset({ ...twin, name: k ? "Test lot, mean 7654.321" : "Test lot" }));
+  for (const [what, options] of [["", {}], [" with a cross-validation", { crossValidation: batchCV }], [" by another column", { groupColumn: "Batch" }], [" without the Summary", { sections: ["data", "performance", "provenance"] }]]) {
+    const texts = [];
+    for (const twin of named) texts.push(timeless(await report(batchFit, batchCal, twin, { ...options, ...hidden })));
+    if (texts[0] !== texts[1]) found.push(`the two differ${what}`);
+    if (/\b(7654|3827)\.|fails|new \d|Remark|Quality|"RMSEP"|RMSEP \(|\.csv\.csv|Z\.csv/.test(texts[1])) found.push(`a result is in it${what}: ${/.{30}(?:\b(?:7654|3827)\.|fails|new \d|Remark|Quality|"RMSEP"|RMSEP \(|Z\.csv).{20}/.exec(texts[1])}`);
+  }
+  return found;
+}
+{
+  const found = await pageLeaks(engine.report.calibration);
+  check("two test sets that differ only in references, classes, groups, other columns and their name give the same page, files, metrics and checks, to the byte", !found.length, found.join("; "));
+  const open = await Promise.all(twins.map((twin) => engine.report.calibration(batchFit, batchCal, twin, shownNow)));
+  check("... and not once the results are shown, when RMSEP is there", timeless(open[0]) !== timeless(open[1]) && open.every(({ html, heldBack, name }) => tileOf(html, "RMSEP (g/100 g)") !== undefined && !heldBack && name === "calibration-report.html"));
+  const blind = await engine.report.calibration(batchFit, batchCal, twins[1], hidden);
+  const words = "Held back: the test references were not used for this report.";
+  check("it says so under the title, in Summary, Data, Performance and Provenance, in notShown, heldBack and the name", seen(/<p class="pw-subtitle">.*?<\/p>/.exec(blind.html)[0]).includes(words) && ["Summary", "Data", "Performance", "Use of the test set"].every((heading) => sectionOf(blind.html, heading).includes(words)) && blind.heldBack && blind.name === "calibration-report-blind.html" && blind.notShown.some(({ item, reason, expected }) => /RMSEP/.test(item) && /held back/.test(reason) && expected) && JSON.parse(blind.files["report.json"]).Provenance.TestResultsHeldBack === true);
+  check("the log is printed then too", blockOf(blind.html, "Entries of the log (1)").rows[0].slice(1, 3).join() === "script run while blind,PLS, 2 LV");
+  const rows = csvRows(Object.values(blind.files).find((file) => file.startsWith("SampleID,Set")));
+  const open0 = csvRows(Object.values(open[1].files).find((file) => file.startsWith("SampleID,Set")));
+  const own = ({ names, rows }) => rows.filter((row) => row[1] === "test").map((row) => ["SampleID", "Predicted", "T2", "Q", "Outside"].map((name) => row[names.indexOf(name)]).join()).join("\n");
+  check("the test samples have predictions, T² and Q, those that are shown later, and no reference and no error", own(rows) === own(open0) && rows.rows.filter((row) => row[1] === "test").every((row) => row[rows.names.indexOf("Reference")] === "NaN" && row[rows.names.indexOf("Error")] === "NaN"));
+  // A step that stops at the test rows, quoting a column of theirs.
+  const loud = Object.assign(await template.fit(batchCal), { diagnostics: async (d) => { if (d.rows === 12) throw new Error(`the group ${d.groups[5]} is new`); return batchFit.diagnostics(batchCal); } });
+  const quiet = await engine.report.calibration(loud, batchCal, twins[1], hidden);
+  check("an error that quotes a column of the test set is not printed", !/7654/.test(timeless(quiet)) && quiet.notShown.some(({ expected, reason }) => !expected && /its message is not given while the test results are held back/.test(reason)) && quiet.warnings.length === 1);
+  const mute = Object.assign(await template.fit(batchCal), { predict: async (d) => { if (d.rows === 12) throw Object.assign(new Error(`the group ${d.groups[5]} is new`), { code: "INVALID_STEP", details: { ids: ["S34"] } }); return batchFit.predict(d); } });
+  const answer = await refusal(() => engine.report.calibration(mute, batchCal, twins[1], hidden));
+  check("... nor in the refusal of a test set that cannot be predicted, which names the rows", /INVALID_STEP.*could not predict the test set for S34\. The reason is not given/.test(answer) && !/7654/.test(answer), answer);
+  const told = Object.assign(await template.fit(batchCal), { predict: async (d) => Object.freeze({ ...(await batchFit.predict(d)), warnings: [`group ${d.groups?.[5]}`, "b"] }) });
+  const warned = await engine.report.calibration(told, batchCal, twins[1], hidden);
+  check("... nor a warning about its rows, though that there is one", !/7654/.test(timeless(warned)) && sectionOf(warned.html, "Performance").includes("The predictions of the test set: there are warnings, which are not given while the test results are held back"));
+  const late = { testResultsShown: false, exposures: [] };
+  const going = engine.report.calibration(batchFit, batchCal, twins[1], { confirmation: late });
+  late.testResultsShown = true;
+  check("a confirmation that is changed after the call comes too late", (await going).heldBack);
+}
+
+console.log("\nWhat the report of a calibration refuses\n");
+for (const [what, options, words] of [
+  ["a section that PATworks has and this has not", { sections: ["summary", "diagnostics"] }, /INVALID_OPTION.*diagnostics is not here yet/],
+  ["a section that is none", { sections: ["sumary"] }, /INVALID_OPTION.*"sumary"/],
+  ["no section", { sections: [] }, /INVALID_OPTION.*sections/],
+  ["a search as an option of its own", { search: {} }, /INVALID_OPTION.*search/],
+  ["notes that are no text", { notes: [3] }, /INVALID_OPTION.*notes/],
+  ["an empty title", { title: "" }, /INVALID_OPTION.*title/],
+  ["an author that is no text", { author: 3 }, /INVALID_OPTION.*author/],
+]) {
+  const answer = await refusal(() => engine.report.calibration(beerFit, beerCal, beerTest, options));
+  check(`${what}: refused`, words.test(answer), answer);
 }
 
 console.log("\nDeliberate faults in the evidence\n");
@@ -678,6 +925,16 @@ console.log("\nDeliberate faults in the evidence\n");
     "names of groups while held back": await leaks(await evidenceWith("else if (test && heldBack) add(", "else if (test && heldBack && !testNames) add(")),
     "a table of groups while held back": await leaks(await evidenceWith("test && theirs.labels && !heldBack", "test && theirs.labels")),
   };
+  const pageWith = async (was, is) => pageFaults(await (await reportsWith(was, is)).calibration(beerFit, beerCal, beerTest, beerOptions));
+  const leaksWith = async (was, is) => pageLeaks((await reportsWith(was, is)).calibration);
+  Object.assign(found, {
+    "a tile with the number of another set": await pageWith("`${row.metric}${suffix}`, row.rmse]", "`${row.metric}${suffix}`, metrics[0].rmse]"),
+    "two columns of the metrics with each other's names": await pageWith("SEP: row.sep, Bias: row.bias", "SEP: row.bias, Bias: row.sep"),
+    "the error of a sample with its sign turned": await pageWith("cleaned(row.predicted - row.reference, scale)", "cleaned(row.reference - row.predicted, scale)"),
+    "a page that holds nothing back": await leaksWith("const heldBack = confirmation.heldBack && Boolean(test);", "const heldBack = false;"),
+    "the name of the test set on the page": await leaksWith('name: forModel ? name : ""', "name"),
+    "what a step says of the test rows": await (async () => (/7654/.test(timeless(await (await reportsWith('text: heldBack ? "there are warnings, which are not given while the test results are held back" : text', "text")).calibration(Object.assign(await template.fit(batchCal), { predict: async (d) => Object.freeze({ ...(await batchFit.predict(d)), warnings: [String(d.groups?.[5])] }) }), batchCal, twins[1], hidden))) ? ["a warning"] : []))(),
+  });
   for (const [what, list] of Object.entries(found)) check(`found: ${what}`, list.length > 0);
   const across = await (await evidenceWith("[...folds].filter(([, own]) => own.size > 1)", "[...folds].filter(([, own]) => own.size > 4)"))(batchFit, batchCal, null, { crossValidation: await engine.crossValidate(template, batchCal, { folds: 4 }) });
   check("found: folds that divide a batch without a flag", !flags(across).includes("folds"));

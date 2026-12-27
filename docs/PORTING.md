@@ -14,7 +14,7 @@ What each status means:
 
 A page view reproduces the question a PATworks plot answers, not its options or its look. A plot is ported when `pw.plots` answers the same question with the same numbers, from a script and in the Library; its look and MATLAB's linked windows are not. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser; rows added in wave 10 were not judged (–). No status claims equality with MATLAB, which has not been run.
 
-Summary: 211 ported, 47 partly ported, 0 in progress, 4 planned, 4 waiting for a real need, 21 excluded, 20 page view, 36 page view in part, 42 no page view yet (of 385).
+Summary: 211 ported, 48 partly ported, 0 in progress, 3 planned, 4 waiting for a real need, 21 excluded, 20 page view, 36 page view in part, 42 no page view yet (of 385).
 
 The 385 rows name 405 of the 410 public functions and classes; the other 5 are old names kept for compatibility, noted at the row of the current name.
 
@@ -397,9 +397,9 @@ The 385 rows name 405 of the 410 public functions and classes; the other 5 are o
 
 | Capability | Status | Value | Browser | Note |
 |---|---|---|---|---|
-| `calibration` | planned, wave 13 | – | – | package A12: no report yet; the numbers and checks behind it are worked out (`calibrationEvidence()` in `web/reports.js`), with no call in the API; the page exports tables only (`index.html#export-panel`) |
+| `calibration` | partly ported | – | – | JS `pw.report.calibration(fitted, cal, test, options)` (`web/reports.js`): one page with Summary (checks and flags), Data, Pipeline, Performance and Provenance, a CSV file per table and `report.json`; one of several responses, by name; test results held back with `confirmation`. missing: the sections Preprocessing, Model selection (`Search`), Diagnostics, Interpretation and Uncertainty (`Bootstrap`), errors per group, pictures; `Splits` with `Template` is left out (give `crossValidation`), as are Markdown, PDF and folders. Checked against NumPy and SciPy and the sentences of PATworks' tests (`check_reports.mjs`) |
 | `classification` | planned, wave 13 | – | – | package A12 |
-| `Report` | partly ported | medium | easy | JS `pw.report.create(title, { subtitle, author })` (`web/reports.js`): a builder with `addSection`, `addText`, `addTable`, `addMetrics`, `addKeyValue`, `addNotShown`; `content()` gives one page that holds everything, `report.json` and a CSV file per table, to save from the page. missing: figures (`addFigure`), Markdown and PDF, writing to a folder, the option `Resolution` and a `Provenance` of one's own in the JSON. Checked against what `ReportTest.m` and `ReportRobustnessTest.m` look for (`check_reports.mjs`) |
+| `Report` | partly ported | – | – | JS `pw.report.create(title, { subtitle, author })` (`web/reports.js`): a builder with `addSection`, `addText`, `addTable`, `addMetrics`, `addKeyValue`, `addNotShown`; `content()` gives one page that holds everything, `report.json` and a CSV file per table, to save from the page. missing: figures (`addFigure`), Markdown and PDF, writing to a folder, the option `Resolution` and a `Provenance` of one's own in the JSON. Checked against what `ReportTest.m` and `ReportRobustnessTest.m` look for (`check_reports.mjs`) |
 
 ## datasets
 

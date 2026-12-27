@@ -517,6 +517,11 @@ const SEVERAL = {
   randomizationTest: [({ cal }) => pw.randomizationTest(filled(cal), guess(cal), guess(cal, 2), { numPermutations: 99 }), ({ perResponse }, name) => ofResponse(perResponse, name)[0]],
   "randomizationTest (all patterns)": [({ cal }) => pw.randomizationTest(filled(cal), guess(cal), guess(cal, 2), { groups: true, loss: "absolute" }), ({ perResponse }, name) => ofResponse(perResponse, name)[0]],
   pairedModelComparison: [({ cal }, name) => pw.pairedModelComparison(cal, guess(cal), guess(cal, 2), { batches: true, specimenIds: "SampleID", numBootstraps: 20, bootstrapUnit: "specimen", weights: cal.ids.map((_, i) => i % 4), ...named(cal, name) }), rowsFor],
+  // (That of a model of several, against each of its responses: check_reports.mjs.)
+  "report.calibration": [async ({ cal, test }, name) => {
+    const { metrics, checks } = await pw.report.calibration(await P(pw.snv(), pw.pls({ components: 2 })).fit(cal.response(name).whereReferences()), cal, test, { response: name });
+    return { metrics, checks };
+  }, (report) => report],
   "augmentation.augment": [({ cal }) => pw.augmentation.augment(cal, [pw.augmentation.addNoise({ scale: 0.001, seed: 3 })], { copies: 2 })],
 };
 
