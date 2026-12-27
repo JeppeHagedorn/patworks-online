@@ -16,5 +16,6 @@
  "regression vector": ["coefficients"],
  "vip plot": ["importance"],
  "contribution plot": ["contributions"],
- "selection frequency": ["stability"]
+ "selection frequency": ["stability"],
+ "selected wavelengths": ["regions+FeatureSelectionPlot"]
 }

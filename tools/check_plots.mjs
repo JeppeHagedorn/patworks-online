@@ -1645,6 +1645,63 @@ console.log(`\nplots.stability(): PATworks' own tests\n`);
   is("a threshold in per cent is refused", /^INVALID_OPTION: threshold.*got 80/.test(await refusal(() => stability(result, { threshold: 80 }))), true);
 }
 
+console.log(`\nplots.regions(): PATworks' own tests, and what Matplotlib drew\n`);
+{
+  const { regions: whole } = uses;
+  const d = data();
+  const select = (from, to) => pw.selectFeatures({ features: Array.from({ length: to - from + 1 }, (_, k) => from + k - 1) });
+  const fitted = await pw.fitSteps([pw.selectFeatures({ features: whole.features.map((j) => j - 1) })], d);
+  const figure = await regions(fitted, d);
+  sound("a selection of single variables and runs", figure);
+  const [table] = figure.tables;
+  is("each run of selected variables is a region", [figure.info.regions.map(({ first }) => first + 1), figure.info.regions.map(({ last }) => last + 1), col(table, "From"), col(table, "To"), col(table, "Variables"), figure.info.numSelected], [whole.first, whole.last, whole.low, whole.high, whole.count, 11]);
+  const [span] = marksOf(figure, "span");
+  is("... shaded half a step beyond its variables, not beyond the axis", span.from.map((from, k) => [from, span.to[k]]), whole.shaded);
+  within("... over the mean spectrum", Math.max(apart(marksOf(figure, "lines")[0].y, whole.mean), apart(col(figure.tables[1], "Mean"), whole.mean)), whole.absTol);
+  is("... with the two in the legend", [labels(figure), figure.title, figure.panels[0].x.label], [["Mean spectrum (n = 30)", "Selected (11 of 50 variables)"], "Selected regions", "Wavelength (nm)"]);
+  const [outer, inner] = whole.pipeline.steps;
+  const model = await pw.pipeline(select(...outer), pw.snv(), select(...inner), pw.pls({ components: 2 })).fit(d);
+  const composed = await regions(model, d);
+  sound("two selections one after the other", composed);
+  is("two selections one after the other are brought back to the axis", [composed.info.regions.map(({ first, last }) => [first + 1, last + 1]), composed.info.supportMask.filter(Boolean).length], [[whole.pipeline.selected], 10]);
+  const mask = Array.from({ length: 50 }, (_, j) => whole.mask.includes(j + 1));
+  is("a list with true and false, also as numbers of one byte", [(await regions(mask, d)).info.regions.length, (await regions(Uint8Array.from(mask), d)).info.regions.length], [2, 2]);
+  const { from, to, components, score, card, width, most } = whole.search;
+  const made = await regions({ supportMask: Array.from({ length: 50 }, (_, j) => j >= from - 1 && j < to), intervals: [{}, {}, {}, {}, {}], bestInterval: 2, bestComponents: components, bestScore: score, scoring: "rmse" }, d);
+  is("the result of a search says its score and components", [made.card[1].startsWith(card), made.card[1].endsWith(`${components} LV`), made.info.intervals, made.info.components], [true, true, [2], components]);
+  const half = d.role("calibration");
+  const search = await pw.intervalPLSSearch(half, { width, components: Array.from({ length: most }, (_, k) => k + 1), folds: 4 });
+  const multi = await pw.multiIntervalPLSSearch(half, { width, components: [1, 2], folds: 4 });
+  for (const [what, result] of Object.entries({ "intervalPLSSearch()": search, "multiIntervalPLSSearch()": multi })) {
+    const own = await regions(result, half);
+    sound(what, own);
+    is(`${what}: its variables`, [own.info.supportMask, own.info.numSelected, own.info.score], [Array.from(result.supportMask, Boolean), result.selected.columns.length, result.bestScore]);
+  }
+  const { axis, spectrum, support, leftOut } = whole.falling;
+  const falling = plain([spectrum], { axis: Float64Array.from(axis) });
+  const down = await regions(support, falling);
+  sound("a falling axis", down);
+  is("a falling axis: what was left out (FeatureSelectionPlot)", [down.info.leftOut, down.panels[0].x.domain], [leftOut, [10, 2]]);
+  for (const { name, inputs: [places, X, kept], excluded } of upstream.drawn.cases.filter(({ className }) => className === "FeatureSelectionPlot")) {
+    const own = await regions(kept.map(Boolean), plain(X, { axis: Float64Array.from(places) }));
+    sound(name, own);
+    is(`${name}: the same regions are left out`, own.info.leftOut, excluded);
+  }
+  const vip = await beerPls.vip();
+  const important = await regions(vip, cal);
+  sound("what a VIP selects", important);
+  is("a VIP, a selector on its own, and a model with it: the variables that each says", [important.info.supportMask.flatMap((yes, j) => (yes ? [j] : [])), (await regions(await pw.carsSelect(cal, { numIterations: 5 }), cal)).subtitle.startsWith("CARSSelector  ·  ")], [vip.selected.columns, true]);
+  const derived = await pw.pipeline(select(11, 40), pw.pca({ numComponents: 2 }), pw.pls({ components: 2 })).fit(d);
+  is("before a PCA the ranges are still known", (await regions(derived, d)).info.regions.map(({ first, last }) => [first + 1, last + 1]), [[11, 40]]);
+  const nothing = await regions(Array(50).fill(false), d);
+  sound("nothing selected", nothing);
+  is("nothing selected: the spectrum alone, and a note", [marksOf(nothing, "span").length, nothing.note], [0, "No variable is selected."]);
+  sound("one variable", await regions([true], plain([[1], [2]])));
+  sound("everything", await regions(Array(50).fill(true), d));
+  const searched = await pw.pipeline(pw.foldPLSSelector({ topK: 5 }), pw.pca({ numComponents: 2 }), pw.pls({ components: 1 })).fit(d);
+  await refusedAs("what is no selection of these variables", [[() => regions(Array(7).fill(true), d), whole.size, /7.*50/], [() => regions({ x: 1 }, d), whole.none], [() => regions(model, half.window(1000, 1200)), whole.size], [() => regions(vip, d), whole.size], [async () => regions(await pw.pipeline(pw.snv(), pw.pls({ components: 1 })).fit(d), d), whole.none, /No step/], [() => regions(pw.pipeline(select(1, 5), pw.pls({ components: 1 })), d), whole.none, /^NOT_FITTED/], [() => regions(select(1, 5), d), whole.none, /fitSteps/], [() => regions([1, 2, 3], d), whole.none, /columns/], [() => regions({ selectionFrequency: [1] }, d), whole.none, /stability/], [() => regions(searched, d), whole.none, /^UNSUPPORTED_MODEL.*fitSteps/], [() => regions(pw.intervalPLSSearch(half, { width }), half), whole.none, /await/]]);
+}
+
 // --------------------------------------------------------- several responses
 
 {
@@ -1671,6 +1728,7 @@ console.log(`\nplots.stability(): PATworks' own tests\n`);
   }
   await same("the loadings of a PCA as with one", (d) => pw.plots.loadings(pca, d));
   await same("the biplot of a PCA, coloured by the name of a response", (d) => pw.plots.biplot(pca, d, { colorBy: "Water" }));
+  await same("the regions of a mask", (d) => pw.plots.regions(Array.from(d.axis, (v) => v < 1000), d));
   await same("the shares of a selection", (d) => pw.plots.stability(Array.from(d.axis, () => 0.5), d));
   await same("the contributions of a PCA", (d) => pw.plots.contributions(pca, d, { row: 1 }));
   await same("the correlation with the one that is named", (d) => pw.plots.correlation(d, { y: "Water" }));
@@ -1704,6 +1762,7 @@ await called("plots.importance(): the arguments of a call", (d) => pw.plots.impo
 await called("plots.contributions(): the arguments of a call", (d) => pw.plots.contributions(ofBeer, d, { row: 7 }), { data: cal });
 const shares = Array.from(cal.axis, (_, j) => (j % 11) / 10);
 await called("plots.stability(): the arguments of a call", (d) => pw.plots.stability(shares, d, { threshold: 0.7 }), { data: cal });
+await called("plots.regions(): the arguments of a call", (d) => pw.plots.regions(shares.map((v) => v > 0.7), d), { data: cal });
 const resampled = await pw.bootstrapPLS(2, cal, { numBootstraps: 50, method: "percentile", quantities: ["reg", "vip", "scores"] });
 {
   // Predictions, reference and options, changed right after the call.
@@ -1763,6 +1822,7 @@ const resampled = await pw.bootstrapPLS(2, cal, { numBootstraps: 50, method: "pe
     "importance(model, data)": () => pw.plots.importance(ofBeer, cal),
     "contributions(pca, data, { row })": () => pw.plots.contributions(pca, cal, { row: 3 }),
     "stability(result, data)": () => pw.plots.stability(chosen, cal),
+    "regions(search, data)": () => pw.plots.regions(search, cal),
   };
   const held = () => JSON.stringify([cal, beer, ofBeer.trainIds, pca.trainIds, pca.scores, cv.predictions, ofBeer.keptColumns, ofBeer.outputAxis, ofBeer.calibration.ids, kindsOfBeer.scores, kindsOfBeer.outputAxis, chosen, search.supportMask, search.intervals, resampled, ofBeer.coef, pca.axis, pca.components, pca.explainedVarianceRatio]);
   const before = held();

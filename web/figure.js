@@ -419,7 +419,8 @@ const MARKS = {
       c.globalAlpha = 0.16;
       Array.from(m.from).forEach((from, i) => {
         const [a, b] = [chart.sx(from), chart.sx(m.to[i])];
-        c.fillRect(Math.min(a, b), y, Math.max(1, Math.abs(b - a)), h);
+        const wide = Math.max(3, Math.abs(b - a)); // (one variable of many is to be seen too)
+        c.fillRect((a + b - wide) / 2, y, wide, h);
       });
     },
   },

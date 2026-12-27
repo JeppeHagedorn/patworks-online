@@ -324,7 +324,7 @@ for (const components of new Set([1, last.components])) {
 - Also called: vip plot, variable importance in projection, selectivity ratio, important wavelengths, target projection, figure, chart
 - Needs: response
 - Model: pls
-- Compare with: VIPSelector, SRSelector, coefficients
+- Compare with: VIPSelector, SRSelector, coefficients, regions+FeatureSelectionPlot
 - Evidence: plots_patworks.json#uses.importance; plots_reference.json#uses.vip; plots_reference.json#uses.sr
 
 | Option | What it does | Unit | Default | Start with |
@@ -388,7 +388,7 @@ print(`${worst.id} has the highest ${statistic === "q" ? "Q" : "T²"}, ${(own / 
 - Not when: You take the threshold for a test: a share of 0.8 is no p-value, and with reference values dealt out at random some variables come back often too; selectionStability shows how to compare. Stable is not good: whether the model predicts takes a cross-validation with the choice in every fold. Several scans of one sample make every choice look stable, unless whole batches are drawn.
 - Also called: selection frequency, stability selection, how often chosen, reproducible wavelengths, figure, chart
 - Needs: response
-- Compare with: selectionStability, importance
+- Compare with: selectionStability, regions+FeatureSelectionPlot, importance
 - Evidence: plots_patworks.json#uses.stability
 
 | Option | What it does | Unit | Default | Start with |
@@ -406,6 +406,36 @@ const figure = await pw.plots.stability(result, cal, {});
 plot(figure);
 const often = Array.from(result.selectionFrequency);
 print(`${figure.info.numStable} of ${cal.cols} variables were chosen in at least 80 % of ${figure.info.numResamples} resamples, most often ${+cal.axis[often.indexOf(Math.max(...often))].toPrecision(6)}`);
+```
+
+## regions+FeatureSelectionPlot
+
+- Title: figure of the selected ranges
+- Stage: select
+- Purpose: Shades over the mean spectrum the ranges that a selection kept: of a fitted model, a search or a list of your own.
+- Use it when: A step or a search has chosen variables and you want to see where they lie. It takes a fitted model with such steps, and brings two one after the other back to the axis; the result of intervalPLSSearch, multiIntervalPLSSearch, carsSelect and their like, or of vip(); or true and false for each variable. Do the ranges lie on bands of what you measure, or on the noisy end of the spectrum?
+- Not when: You want to know whether the choice is good: that takes a cross-validation with the choice in every fold, and the RMSECV of a search is too good, as the same samples chose. Or whether it would come back: plots.stability. A single line among many is a wavelength that a neighbour could replace.
+- Also called: selected wavelengths, selected variables, interval, support, mask, wavelength selection, excluded regions, figure, chart
+- Needs: response
+- Compare with: intervalPLSSearch, CARSSelector, RangeSelector, stability, importance
+- Evidence: plots_patworks.json#uses.regions; plots_patworks.json#drawn.cases[selection_descending]
+
+| Option | What it does | Unit | Default | Start with |
+| --- | --- | --- | --- | --- |
+
+<!-- expect: the best interval, \S+ to \S+, has \d+ of \d+ variables and an RMSECV of \d+\.\d+; the VIP of the whole spectrum is above 1 in \d+ regions? -->
+```js
+// Where does interval PLS find the response, and where does a PLS of the whole spectrum have its weight?
+const width = Math.max(2, Math.ceil(cal.cols / 10));
+const search = await pw.intervalPLSSearch(cal, Object.assign({ width, components: [1, 2] }, folds));
+const interval = await pw.plots.regions(search, cal, {});
+const model = await pw.pipeline(pw.snv(), pw.pls({ components: 1 })).fit(cal);
+const important = await pw.plots.regions(await model.vip(), cal);
+plot(interval, important);
+const [low, high] = [interval.info.regions[0].low, interval.info.regions[0].high].map((v) => +v.toPrecision(6));
+const best = `the best interval, ${low} to ${high}, has ${interval.info.numSelected} of ${cal.cols} variables and an RMSECV of ${search.bestScore.toPrecision(4)}`;
+const { length } = important.info.regions;
+print(`${best}; the VIP of the whole spectrum is above 1 in ${length} region${length === 1 ? "" : "s"}`);
 ```
 
 ## predicted+PredictedVsActualPlot

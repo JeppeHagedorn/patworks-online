@@ -1867,10 +1867,125 @@ export function functions({ Dataset, PatworksError, engineCall, fitSteps, format
     };
   }
 
+  /** Steps that choose among the variables, as PATworks' getSupport() has them (not a derivative that only loses the ends). */
+  const choosing = (op) => stepName(op) !== "SIMCADerivative" && ["subset", "chosen"].includes(STEPS[stepName(op)]?.output);
+
+  /**
+   * Which variables of `dataset` a selection kept: { mask, text (what it is),
+   * more (of an interval search: its intervals, components and score) }.
+   */
+  async function supportOf(name, selector, dataset) {
+    const p = dataset.cols;
+    const id = "patworks:plot:NoSelection";
+    const maskOf = (columns) => { const mask = Array(p).fill(false); for (const j of columns) mask[j] = true; return mask; };
+    const wrong = (count) => refuse("SHAPE_MISMATCH", `The selection is of ${counted(count, "variable")}, and the dataset given to ${name} has ${p}.`, "patworks:plot:SupportSize");
+    if (typeof selector?.then === "function") throw refuse("INVALID_OPTION", `The selection given to ${name} is a promise: write await before the call that makes it.`, id);
+    if (isList(selector)) {
+      const list = Array.from(selector);
+      if (!list.length || !(list.every((v) => typeof v === "boolean") || (selector instanceof Uint8Array && list.every((v) => v < 2)))) throw refuse("INVALID_OPTION", `A selection given to ${name} as a list has true or false for each variable${list.every(Number.isInteger) ? "; one of columns is { selected: { columns } }" : ""}.`, id);
+      if (list.length !== p) throw wrong(list.length);
+      return { mask: list.map(Boolean), text: "Variables given" };
+    }
+    const steps = selector?.base?.steps ?? selector?.steps;
+    if (typeof selector?.fit === "function" || typeof selector?.op === "string") throw refuse("NOT_FITTED", `${name} takes what a selection has chosen: a fitted model, or (await pw.fitSteps([step], cal)) of a step alone.`, id);
+    if (Array.isArray(steps)) {
+      const model = selector.base ?? selector;
+      if (!sameAxis(dataset.axis, model.axis)) throw refuse("AXIS_MISMATCH", `The dataset given to ${name} is not on the axis of the model: it has ${counted(p, "variable")}, and the model was fitted on ${model.axis.length}.`, "patworks:plot:SupportSize");
+      const known = steps.findIndex(({ op }) => STEPS[stepName(op)]?.output === "features");
+      const before = known < 0 ? steps : steps.slice(0, known);
+      if (!before.some(({ op }) => choosing(op))) throw refuse("INVALID_OPTION", `No step ${known < 0 ? "of this model" : `before ${stepText(steps[known])}, whose outputs stand at no wavelength,`} chooses variables.`, id);
+      let kept = model.keptColumns ?? model.kept;
+      if (!kept) {
+        // Computed features do not say which variables they came from: the steps before them do, where their choice is no matter of the samples.
+        if (before.some(({ op }) => STEPS[stepName(op)]?.output === "chosen")) throw refuse("UNSUPPORTED_MODEL", `This model computes its variables (${stepText(steps[known])}) from those that a step before it chose, and does not keep which: fit that step alone, await pw.fitSteps([...], cal), and give ${name} the result.`, id);
+        const fitted = await fitSteps(before.filter(({ op }) => STEPS[stepName(op)]?.output === "subset"), dataset);
+        kept = fitted.kept;
+        fitted.dispose();
+      }
+      const isModel = typeof model.predict === "function";
+      return { mask: maskOf(kept), text: isModel ? modelText(selector) : before.map(stepText).join(" + ") };
+    }
+    const columns = selector?.selected?.columns;
+    const support = selector?.supportMask ?? (Array.isArray(columns) ? maskOf(columns) : null);
+    if (!isList(support)) throw refuse("INVALID_OPTION", `${name} takes a fitted model with a step that chooses variables, the result of an interval search or of a selector (pw.carsSelect() and others, model.vip()), or a list with true or false for each variable; ${selector?.selectionFrequency ? "how often each was chosen is drawn by plots.stability()" : `got ${selector !== null && typeof selector === "object" ? "an object that is none of them" : shown(selector)}`}.`, id);
+    if (selector.supportMask && support.length !== p) throw wrong(support.length);
+    const places = selector.selected?.axis;
+    if (Array.isArray(columns) && columns.some((j, k) => j >= p || (places && places[k] !== dataset.axis[j]))) throw refuse("AXIS_MISMATCH", `The dataset given to ${name} is not on the axis of the one that the selection was made on.`, "patworks:plot:SupportSize");
+    const mask = Array.from(support, Boolean);
+    if (!Array.isArray(selector.intervals)) return { mask, text: selector.kind ?? { vip: `VIP above ${numberText(selector.threshold)}`, sr: `Selectivity ratio above ${numberText(selector.threshold)}` }[selector.method] ?? "Selection" };
+    const { selectedIntervals, bestInterval, bestComponents, bestScore, scoring, strategy } = selector;
+    const intervals = selectedIntervals ?? [bestInterval];
+    const text = [selectedIntervals ? `Interval PLS, ${strategy}` : "Interval PLS", `${intervals.length} of ${selector.intervals.length} intervals`, `${bestComponents} LV`].join("  ·  ");
+    return { mask, text, more: { intervals: Array.from(intervals), components: bestComponents, score: bestScore, scoreName: scoring === "rmse" ? "RMSECV" : `Score of the cross-validation (${scoring})` } };
+  }
+
+  /**
+   * regions(selection, dataset, { title, subtitle }): the mean spectrum of the
+   * dataset with the ranges of the axis shaded that a selection kept
+   * (patworks.plot.regions, and what it left out as in
+   * plotting.FeatureSelectionPlot). The selection: a fitted model with steps
+   * that choose variables, one after the other brought back to the axis of the
+   * data; what pw.fitSteps() gives; a result of pw.intervalPLSSearch(),
+   * pw.multiIntervalPLSSearch(), pw.carsSelect() and the like, or of
+   * model.vip(); or a list with true or false for each variable. A shade
+   * reaches half a step beyond its variables, and not beyond the axis.
+   */
+  async function regions(selector, data, options = {}) {
+    const name = "plots.regions()";
+    onlyOptions(name, options, ["title", "subtitle"]);
+    const dataset = datasetOf(name, data);
+    if (!dataset.rows) throw refuse("EMPTY", `${name} needs at least one spectrum; this dataset has none.`, "patworks:plot:Data");
+    const heading = headings(name, options, { title: "Selected regions" });
+    const { mask, text, more } = await supportOf(name, selector, dataset);
+    const variables = variablesOf(name, null, dataset);
+    const { at, count: p } = variables;
+    const [from, to] = [...variables.axis.domain].sort((a, b) => a - b);
+    const [first, last] = variables.wide;
+    /** The runs of variables that are in the selection, or that are not: { low, high (their places), from, to (as they are shaded), first, last (columns) }. */
+    const runs = (wanted) => {
+      const starts = mask.flatMap((v, j) => (v === wanted && (j === 0 || mask[j - 1] !== wanted) ? [j] : []));
+      return starts.map((a) => {
+        let b = a;
+        while (b + 1 < p && mask[b + 1] === wanted) b++;
+        const edges = [a ? (at[a - 1] + at[a]) / 2 : first, b < p - 1 ? (at[b] + at[b + 1]) / 2 : last].sort((u, v) => u - v);
+        const [low, high] = [at[a], at[b]].sort((u, v) => u - v);
+        return { low, high, from: Math.max(from, edges[0]), to: Math.min(to, edges[1]), first: a, last: b };
+      });
+    };
+    const [chosen, left] = [runs(true), runs(false)];
+    const { mean } = meanAndSD(dataset.X, p, dataset.ids.map((_, i) => i));
+    const numSelected = mask.filter(Boolean).length;
+    const label = `Selected (${numSelected} of ${counted(p, "variable")})`;
+    const range = ({ first: a, last: b }) => (a === b ? variables.names[a] : `${variables.names[a]} to ${variables.names[b]}`);
+    const list = (get) => chosen.map(get);
+    const gaps = mean.reduce((sum, v) => sum + Number.isNaN(v), 0);
+    const notes = [...(numSelected ? [] : ["No variable is selected."]), ...(gaps ? [`Where a spectrum has a gap, the mean has one too (${counted(gaps, "variable")}).`] : [])];
+    return {
+      figure: FORM,
+      kind: "regions",
+      title: heading.title,
+      subtitle: heading.subtitle ?? [text, describeData(dataset)].join("  ·  "),
+      panels: [{
+        x: variables.axis,
+        y: { label: signalLabel(dataset), domain: roomy(rangeOf(mean)) },
+        marks: [...(chosen.length ? [{ mark: "span", from: list((run) => run.from), to: list((run) => run.to), colour: 1 }] : []), { mark: "lines", x: at, y: mean, count: 1, colour: "ink" }],
+      }],
+      legend: [{ label: `Mean spectrum (n = ${dataset.rows})`, colour: "ink", shape: "line" }, ...(chosen.length ? [{ label, colour: 1, shape: "area" }] : [])],
+      card: [`${numSelected} of ${counted(p, "variable")} selected (${numberText((100 * numSelected) / p)} %), in ${counted(chosen.length, "region")}`, ...(more && Number.isFinite(more.score) ? [`${more.scoreName} ${numberText(more.score, more.scoreName === "RMSECV" ? dataset.responseNames.length === 1 && dataset.responseUnit : "")}  ·  ${more.components} LV`] : [])],
+      ...(notes.length && { note: notes.join(" ") }),
+      says: `The mean of ${counted(dataset.rows, "spectrum").replace("spectrums", "spectra")}, with ${numSelected} of ${counted(p, "variable")} selected${chosen.length ? `, in ${counted(chosen.length, "region")}: ${someOf(chosen.map(range))}` : ""}.`,
+      tables: [
+        { name: "Regions", columns: [{ name: "Region", values: list((_, k) => k + 1) }, { name: "From", values: list((run) => run.low) }, { name: "To", values: list((run) => run.high) }, { name: "Variables", values: list((run) => run.last - run.first + 1) }] },
+        { name: "Mean spectrum", columns: [variables.column, { name: "Mean", values: mean.slice() }, { name: "Selected", values: mask.slice() }] },
+      ],
+      info: { supportMask: mask, numSelected, numVariables: p, regions: list(({ first: a, last: b, low, high }) => ({ first: a, last: b, low, high })), leftOut: left.map(({ low, high }) => [low, high]), ...more },
+    };
+  }
+
   // Each on copies of what it is given, taken as it is called.
   return Object.fromEntries(Object.entries({
     spectra, scores, predicted,
     loadings, loadingsHeatmap, scree, correlation, biplot, correlationLoadings,
-    coefficients, importance, contributions, stability,
+    coefficients, importance, contributions, stability, regions,
   }).map(([name, make]) => [name, async (...given) => make(...given.map((value) => stable(value)))]));
 }

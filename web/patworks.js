@@ -20781,5 +20781,6 @@ export const plots = Object.freeze({
   importance: (...args) => viaPart(plotPart, "importance", args, false),
   contributions: (...args) => viaPart(plotPart, "contributions", args, false),
   stability: (...args) => viaPart(plotPart, "stability", args, false),
+  regions: (...args) => viaPart(plotPart, "regions", args, false),
 });
 // ============================================================ end of plots
