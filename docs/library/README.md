@@ -1,6 +1,6 @@
 # How an entry of the Library is written
 
-Each method of the engine has one entry in this folder, 211 in all when the last was written (wave 11). A person writes what a method is for, when to use it, when not, what its options do, and an example. Everything the engine knows is filled in by the build. The files are read by `tools/build_library.mjs`, which refuses what it does not understand, so the form below is exact.
+Each method of the engine has one entry in this folder. A person writes what a method is for, when to use it, when not, what its options do, and an example. Everything the engine knows is filled in by the build. The files are read by `tools/build_library.mjs`, which refuses what it does not understand, so the form below is exact.
 
     node tools/build_library.mjs                build web/library-list.json and web/library-data.json
     node tools/check_library.mjs SNIPBaseline   run one example on every study it fits, with what it prints, and with whole batches
@@ -78,7 +78,7 @@ It runs in the Script cell on the study, the model and the cross-validation on s
 | `template` | the preprocessing and model on screen, not fitted. Say "the model", not "the model on screen": where that one does not fit, it is another, and the first lines of the script say which |
 | `folds` | the cross-validation on screen. Every cross-validation of the whole of `cal` is given it, so that batches are never split by accident; one of a part of `cal` has folds of its own, in batches where `whole` is true: see `PACLS` |
 | `whole` | true when batches are kept whole. A function with an option `groups` or `groupField`, because it draws or shuffles samples, is then told to keep them together |
-| `print`, `table`, `plot`, `save` | the output of the Script cell |
+| `print`, `table`, `plot`, `save` | the output of the Script cell. `plot(figure)` draws what a function of `pw.plots` gives: a new figure function comes with its entry in `plots.md` |
 
 On the page, `web/example-setup.js` writes the lines before the example, in a function, so that the example can use any other name. `cal` is without the excluded samples, and complete when the study has gaps. Where the model on screen does not fit the routes or models of "Model", the template is SNV and PLS, and the first lines of the script and the entry in the drawer say why; also with PLS-DA on screen, because an example prints errors of numbers. When the study lacks what "Needs" names (a response, classes, batches, new spectra, no negative values), the example runs on built-in data, with the reason. `tools/check_library_page.mjs` runs every example on thirteen kinds of study on screen.
 
@@ -92,6 +92,8 @@ A method that is set beside plain PLS meets PLS at its best: with up to 10 compo
 
 A sentence of the advice that a run can show, such as "nothing warns you", can be held by the check: see `SAYS` in `tools/check_library.mjs`, where an entry may have several.
 
-It never reads the whole study (`data`), whose test rows hold the test results, nor a file or the network. Seeds are fixed. `expect` is a regular expression that the printed text must match on every study; write several lines if you need them.
+It never reads the whole study (`data`), whose test rows hold the test results, nor a file or the network. One exception: the entries of the functions that open an example study of the page, today `loadCoffee`, `loadFermentationTrain` and `loadFermentationTest`. Their examples may call these functions, and no others that load. Where the study is fetched only when it is asked for (`web/data/on-demand/`), the entry says that this needs a network. Such an example leaves the study on screen alone. The folds on screen do not fit its own study: to judge a model there, it fits on some samples and predicts the others. `HOSTED` in `tools/library_engine.mjs` takes the names from `web/example-studies.js`.
+
+Seeds are fixed. `expect` is a regular expression that the printed text must match on every study; write several lines if you need them.
 
 Keep it to what the method is about, about ten lines, and choose values from the data (`Math.round(cal.cols / 30)`), so that it runs on a filter instrument with 3 channels and on raw counts as well as on beer. An example that cross-validates takes the window of a derivative from `cal.cols` too: a window that is too short decides the comparison. A line of code has at most 280 characters. In the files of the models, the selection and the searches an example of more than 25 lines has a comment that begins with "Change" above the lines a person adapts.

@@ -103,9 +103,20 @@ await runs("stack: every row keeps its own record", () => {
   return pw.datasets.stack([part("a", { source: source("a") }), part("b", {})]);
 }, (d) => d.rows === 2 * n && d.source.spectra[d.sourceRows[n - 1]].file === `a${n - 1}` && d.source.spectra[d.sourceRows[2 * n - 1]] === null);
 
+// A group for each row: what takes the rows of each group from all of them would take minutes.
+await runs("plots.spectra: a group for each of 150,000 spectra", () => pw.plots.spectra(rows(X, y, p), { colorBy: "id" }), ({ info, legend }) => info.numDrawn === 200 && legend.some(({ label }) => label === `Other (${n - 7} groups)`));
+await runs("... and the mean of each", () => pw.plots.spectra(rows(X, y, p), { colorBy: "id", summary: "mean" }), ({ info, tables }) => info.numDrawn === 200 && tables[0].columns[0].values.length === n);
+
+const latent = { transformLatent: () => ({ scores: X }), scores: X, numComponentsFitted: p, trainIds: all.map((i) => `r${i}`) };
+await runs("plots.scores: 150,000 samples, a group for each", () => pw.plots.scores(latent, rows(X, y, p), { colorBy: "id", components: [1, 2] }), ({ panels, tables }) => panels[0].marks.at(-1).x.length === 20000 && tables[0].columns[1].values.length === n);
+await runs("... with ellipses around two halves", () => pw.plots.scores(latent, { colorBy: all.map((i) => `half ${i % 2}`), ellipse: "group" }), ({ info }) => info.ellipses.length === 2 && info.ellipses[0].n === n / 2);
+await runs("plots.predicted: 150,000 samples of two sets", () => pw.plots.predicted(early, rows(X, y, p, { roles: all.map((i) => (i % 2 ? "test" : "calibration")) })), ({ info, tables }) => info.metrics.length === 2 && info.metrics[1].n === n / 2 && tables[0].columns[3].values.length === n);
+
 console.log("\nCalls with 150,000 variables");
 const wide = rows(Float64Array.from({ length: 4 * n }, random), Float64Array.of(1, 2, 3, 4), n);
 await runs("summarizeWorkflow: the span of the axis", async () => pw.summarizeWorkflow(await pls().fit(wide), wide), (r) => JSON.stringify(r).includes(`[1,${n}]`));
+
+await runs("plots.spectra: four spectra over 150,000 variables", () => pw.plots.spectra(wide, { colorBy: "response" }), ({ info, panels }) => info.numDrawn === 4 && panels[0].x.domain.join() === `1,${n}`);
 
 console.log("\nThe page");
 await runs("the component limit of 150,000 folds of a row each", () => componentLimit(all, p), (limit) => limit === p);
@@ -251,6 +262,23 @@ const SHORT = {
   // ---- trees
   // ---- regression
   // ---- plots
+  "plots.js": {
+    quota: "a number for each of at most 1000 groups (maxLines)", "legendOf(groups, lineOf(colours), label)": "seven groups, the others and the missing", "legendOf(colour.groups, lineOf(colours))": "seven groups, the others and the missing",
+    "legendOf(colour.groups, (group) => styles.get(group))": "nine groups, the others and the missing",
+    'legendOf(colour.groups, (group) => styles.get(group), colour.kind === "none" ? (group) => `${group} (n = ${count(group)})` : undefined)': "nine groups, the others and the missing",
+    "warnings.filter((text) => !notes.includes(text))": "a warning per step", "rangeOf(x).map(Math.abs)": "a range: two ends",
+    center: "the two coordinates of a point", "(found.warnings ?? [])": "a warning per step",
+    "curves.map((curve) => curve.x)": "an ellipse for each of nine groups", "curves.map((curve) => curve.y)": "an ellipse for each of nine groups",
+    'marks.flatMap(({ mark, y, low, high }) => (mark === "lines" ? [y] : mark === "band" ? [low, high] : []))': "the lists of a few marks, not their values",
+    "given.map((value) => stable(value))": "the arguments of a call",
+  },
+  "figure.js": {
+    ends: "the two ends of a line", '(Array.isArray(m.shape) ? ["shape"] : [])': "one word", "row.map(({ height }) => height)": "the panels beside each other",
+    "this.x": "a range: two ends", "this.y": "a range: two ends", "ticks.map(Math.abs)": "the ticks of an axis", "across.map(Math.abs)": "the ticks of an axis", over: "the ticks of an axis", "ticks.map((v) => c.measureText(formatTick(v, step, extent)).width)": "the ticks of an axis",
+    '(name ? [element("div", "tip-title", name)] : [])': "one part", panels: "at most 12 panels", "tables.map((table) => tableOf(table, tables.length > 1))": "the tables of a figure",
+    'told.map(([label, value, whole = true]) => { const line = element("div", "tip-row"); line.append(element("span", "", label), element("strong", whole ? "number" : "", value)); return line; })': "the columns of a table beside its wide part",
+  },
+  "script-cell.js": { "draw()": "a figure, or a sentence and the first of its numbers" },
   // ----
   "stages.js": { children: "the parts of an element, as written there", items: "the stages of a group", "tabs.values()": "the groups of the stages", "lists.values()": "the groups of the stages" },
 };

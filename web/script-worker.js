@@ -8,6 +8,8 @@
 //   console.log / info / warn / error / table   write into the cell's output
 //   print(...values)                            the same as console.log
 //   table(rows, columns?)                       an array of objects as a table
+//   plot(figure, ...)                           figures of pw.plots, one or more, or a list:
+//                                               plot(await pw.plots.spectra(cal))
 //   plot.scatter({ x, y, labels?, xLabel?, yLabel?, title? })
 //   plot.line({ x, ys: [[...], ...], names?, xLabel?, yLabel?, title? })
 //   save(name, text)                            a button in the output that saves the
@@ -79,14 +81,46 @@ const table = (rows, columns) => {
   const names = Array.isArray(columns) ? columns.map(safeString) : null;
   send({ type: "table", rows: list.slice(0, 500), more: Math.max(0, list.length - 500), columns: names });
 };
+/**
+ * Figures, by structured clone: plain() would write their gaps as text and cut
+ * them short. A figure may hold millions of numbers, in two threads, and
+ * Safari closes a page that takes too much: so all of a run hold at most
+ * MAX_FIGURES bytes of them together.
+ */
+const MAX_FIGURES = 120e6;
+let figures = 0;
+const plot = (...given) => {
+  const list = given.length ? given.flat() : [undefined];
+  const early = list.filter((figure) => typeof figure?.then === "function");
+  for (const promise of early) promise.then(undefined, () => {}); // (or its own refusal comes later, as a second error without a line)
+  if (early.length) throw new TypeError("plot() was given a figure that is still being made: write plot(await pw.plots.spectra(...)), with await.");
+  for (const figure of list) {
+    if (!figure?.figure) throw new TypeError("plot(figure) takes a figure that pw.plots makes, as in plot(await pw.plots.spectra(cal)). For numbers of your own there are plot.line({ x, ys }) and plot.scatter({ x, y }).");
+    const buffers = new Set();
+    // A figure goes to the page as a copy, and what computes cannot be copied: said with its place, not as "could not be cloned".
+    const path = ["figure"];
+    const walk = (value) => {
+      const promise = typeof value?.then === "function";
+      if (promise || typeof value === "function" || typeof value === "symbol") throw new TypeError(`A figure holds numbers, text and lists, and ${path.join(".")} is ${promise ? "still being made: write await in front of it" : `a ${typeof value}`}.`);
+      if (ArrayBuffer.isView(value)) buffers.add(value.buffer);
+      else if (value && typeof value === "object") for (const key of Object.keys(value)) path.push(key), walk(value[key]), path.pop();
+    };
+    walk(figure);
+    const bytes = [...buffers].reduce((sum, buffer) => sum + buffer.byteLength, 0);
+    if (figures + bytes > MAX_FIGURES) say("warn")(`The figure ${safeString(figure.title ?? figure.kind)} is not shown: the figures of a run hold at most ${MAX_FIGURES / 1e6} MB of numbers together. Draw fewer spectra or variables, or run the script in parts.`);
+    else {
+      figures += bytes;
+      send({ type: "figure", figure });
+    }
+  }
+};
+plot.scatter = (spec) => send({ type: "plot", kind: "scatter", spec: plain(spec) });
+plot.line = (spec) => send({ type: "plot", kind: "line", spec: plain(spec) });
 const cell = {
   console: { log: say("log"), info: say("log"), warn: say("warn"), error: say("error"), table },
   print: say("log"),
   table,
-  plot: {
-    scatter: (spec) => send({ type: "plot", kind: "scatter", spec: plain(spec) }),
-    line: (spec) => send({ type: "plot", kind: "line", spec: plain(spec) }),
-  },
+  plot,
   select: (id) => send({ type: "select", id: String(id) }),
   files: Object.freeze({}),
 };

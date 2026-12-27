@@ -12,9 +12,9 @@ What each status means:
 - **page view in part**: the page answers some of it; the note says what is missing.
 - **no page view yet**: nothing on the page shows it. The note names the function that gives the numbers, to use from a script, where there is one.
 
-A page view reproduces the question a PATworks plot answers, not its options or its look. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser; rows added in wave 10 were not judged (–). No status claims equality with MATLAB, which has not been run.
+A page view reproduces the question a PATworks plot answers, not its options or its look. A plot is ported when `pw.plots` answers the same question with the same numbers, from a script and in the Library; its look and MATLAB's linked windows are not. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser; rows added in wave 10 were not judged (–). No status claims equality with MATLAB, which has not been run.
 
-Summary: 197 ported, 46 partly ported, 0 in progress, 12 planned, 4 waiting for a real need, 21 excluded, 24 page view, 38 page view in part, 43 no page view yet (of 385).
+Summary: 209 ported, 45 partly ported, 0 in progress, 8 planned, 4 waiting for a real need, 21 excluded, 20 page view, 36 page view in part, 42 no page view yet (of 385).
 
 The 385 rows name 405 of the 410 public functions and classes; the other 5 are old names kept for compatibility, noted at the row of the current name.
 
@@ -405,12 +405,12 @@ The 385 rows name 405 of the 410 public functions and classes; the other 5 are o
 
 | Capability | Status | Value | Browser | Note |
 |---|---|---|---|---|
-| `load` | partly ported | – | – | `pw.datasets.load("beer")` only; the other seven studies come in wave 13 (package A13), where their terms allow it (glucose is not hosted; `tools/check_glucose.mjs` runs it as b882c28 loads it, 728 spectra of 37 batches) |
-| `loadBjerringGranules` | planned, wave 13 | – | – | package A13: reads your own copy, four MAT files, so it needs a MAT reader |
-| `loadCoffee` | planned, wave 13 | – | – | package A13 |
-| `loadFermentationTest` | planned, wave 13 | – | – | package A13 |
-| `loadFermentationTrain` | planned, wave 13 | – | – | package A13 |
-| `loadStudy` | partly ported | – | – | as `pw.datasets.load`, which returns the same studies |
+| `load` | partly ported | – | – | `pw.datasets.load("beer")` and `load("iris")`, the name in any case; for every other study it says which function gives it, as with `loadCoffee`, or why it is not on this page and which file of PATworks it is (`web/example-studies.js`). `load("tablets", { file })` makes the dataset of your own copy, which must have the SHA-256 of PATworks' file; so do barley, straw and glucose. `tools/check_own_studies.mjs` compares them with load.m written in Python and with PATworks' tests. `tools/check_glucose.mjs` runs glucose as b882c28 loads it, 728 spectra of 37 batches; missing as a dataset: corn, which has four responses (a dataset can hold them now, but its rows are not put together yet: `SEVERAL_RESPONSES`); `loadStudy` gives its arrays from your own copy |
+| `loadBjerringGranules` | ported | – | – | `pw.datasets.loadBjerringGranules(files)`, the four MAT files of your own copy by name. Two datasets with the same vials, `ambient` and `controlled`, where PATworks has a table of vials, two matrices and an axis; without `SourceFolder`. Held to PATworks' `GranuleViewsTest.m`; the real files against a Python version of the function (`tools/check_own_studies.mjs`) |
+| `loadCoffee` | ported | – | – | `pw.datasets.loadCoffee()`. One dataset with the spectra and the countries as classes (`className` "Origin"), where PATworks gives two tables, or a matrix with `Output`; its `info` is in the dataset and in `source`. The page fetches it when it is asked for (1 MB), and no offline copy has it. As in PATworks, `load` and `loadStudy` refuse the name; here they say which function gives it. Held to `DatasetsTest.m`, to the files of chemotools by SHA-256 and to what NumPy reads in them (`tools/check_example_studies.mjs`) |
+| `loadFermentationTest` | ported | – | – | `pw.datasets.loadFermentationTest()`. `{ spectra, hplc, aligned: false }`: the spectra as a dataset without a response, and the HPLC samples as a table with their own times, where PATworks gives two tables, or two matrices with `Output`; its `info` is in the two and in `spectra.source`. As in PATworks nothing pairs them; `source.notes` says what chemotools tells of the time between two spectra, and that the last three are empty. The page fetches it when it is asked for (6.3 MB), and no offline copy has it. As in PATworks, `load` and `loadStudy` refuse the name; here they say which function gives it. Held to `DatasetsTest.m`, to the files of chemotools by SHA-256 and to what NumPy reads in them (`tools/check_example_studies.mjs`) |
+| `loadFermentationTrain` | ported | – | – | `pw.datasets.loadFermentationTrain()`. One dataset with the spectra, the axis and the glucose, where PATworks gives two tables, or a matrix with `Output`; its `info` is in the dataset and in `source`. The units are those of chemotools' tutorial: the files state none. As in PATworks, `load` and `loadStudy` refuse the name; here they say which function gives it. Held to `DatasetsTest.m`, to the files of chemotools by SHA-256 and to what NumPy reads in them (`tools/check_example_studies.mjs`) |
+| `loadStudy` | ported | – | – | `pw.datasets.loadStudy("beer")` and `loadStudy("iris")`; the other six, with the tensor of dorrit, from your own copy: `loadStudy("dorrit", { file })`, which must have the SHA-256 of PATworks' file. Held to `PublicStudiesTest.m` and to what SciPy reads (`tools/check_own_studies.mjs`). Without `Provenance` and `SourceFile`; `splitDescription` is in words of this page |
 
 ## utils
 
@@ -451,17 +451,17 @@ The 385 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `outlierMap` | page view | – | – | `index.html#chart-outliers`: PLS and PCR, with both 95 % limits |
 | `permutation` | page view | – | – | `index.html#chart-perm`: histogram with the observed value; the p-value is in the text, the critical value is not drawn |
 | `pipeline` | no page view yet | – | – | the page describes the chain in words only |
-| `Plot` | page view | – | – | the object every PATworks plot returns; the page draws with `plot.js#Chart` |
-| `predicted` | page view | – | – | `index.html#chart-predicted`, with RMSE, RPD, R² and bias in the tiles above, and SEP of the test set (`index.html#tile-sep`); no slope or Syx |
+| `Plot` | page view | – | – | the object every PATworks plot returns; the page draws with `plot.js#Chart`. A function of `pw.plots` gives plain data in its place: `tables` (its `Data`), `info` and what to draw, which `plot(figure)` draws in the script cell. Names and units come from the data: options that only write another label or place the window (`YLabel`, `Axis`, `Labels`, `Parent`, `Visible`, …) are refused by name, `title` and `subtitle` are taken |
+| `predicted` | ported | – | – | `pw.plots.predicted`: predicted against reference values of any fitted regression, of a cross-validation, or of predictions of your own, several sets in one figure, with the line of equal values and RMSE, SEP, bias, R², slope, Syx and SD/RMSE of each. A dataset with calibration and test samples is split into its two sets; the names of sets are the keys of an object, in place of `Names` and `Predictions`; one response. In the page: `index.html#chart-predicted`, with RMSE, RPD, R² and bias in the tiles above, and SEP of the test set (`index.html#tile-sep`) |
 | `preprocessing` | page view in part | – | – | `index.html#view-raw`, `index.html#view-model` switch `index.html#chart-spectra` between the raw spectra and those after the last step; not after each step |
 | `regions` | page view in part | – | – | `index.html#chart-ipls`: the chosen intervals of interval PLS, as bars of RMSECV, not over a spectrum; other selectors are not on the page |
 | `residuals` | page view in part | – | – | `index.html#chart-residuals`: against the measured value; not against prediction, order or time |
-| `scores` | page view in part | – | – | `index.html#chart-scores` (PCA, any two of its first six components, coloured by the response, the class or a column of the file) and `index.html#chart-class-scores` (PLS-DA); no scores of a PLS or PCR model, no T² ellipse (`pw.scoreEllipse`) |
+| `scores` | ported | – | – | `pw.plots.scores`: the samples on any two components of `pls()`, `pcr()`, `plsda()`, `kernelPls()`, `huberPls()` or `pw.pca()`, coloured by the response, a part of the study, a class, a batch, a column or values of your own, with the T² limit for a new sample (`pw.scoreEllipse`), and which lie outside. PLS-DA says its share of X alone; `huberPls()` keeps no scores of its calibration, so it needs the samples and has no limit. In the page: `index.html#chart-scores` (PCA, any two of its first six components, coloured by the response, the class or a column of the file) and `index.html#chart-class-scores` (PLS-DA), both without the limit |
 | `scree` | page view in part | – | – | `index.html#table-lv`: cumulative X and y variance of PLS and PCR, as a table; not drawn, and not for the PCA |
 | `screening` | no page view yet | – | – | the numbers: `pw.screenPLS`, `pw.screenPLSDA` |
 | `searchPath` | no page view yet | – | – | the numbers: `pw.plsPathSearch`, `pw.gridSearch`, `pw.screenPLS`, `pw.screenPLSDA` |
 | `shapley` | no page view yet | – | – | its numbers are there: `pw.permutationShapley()` and `pw.permutationImportance()` |
-| `spectra` | page view | – | – | `index.html#chart-spectra`: coloured by the response, the class or a column of the file (*Colour by*); no mean ± SD |
+| `spectra` | ported | – | – | `pw.plots.spectra`: every spectrum, coloured by the response, a part of the study, a class, a batch, a column or values of your own, or the mean of each group with ± 1 SD (n − 1), and ranges to shade; of more than 200 spectra (`maxLines`) so many are drawn, evenly spread, with the mean ± SD of all, where PATworks draws every one. In the page: `index.html#chart-spectra`, coloured by the response, the class or a column of the file (*Colour by*) |
 | `splits` | page view in part | – | – | `index.html#batch-card`: for a study with batches, which batches train and which are held out in every fold, with a batch on both sides outlined; by batch, not by sample; missing: studies without batches (there the fold of each sample is a column of the predictions CSV), repeats and gaps |
 | `stability` | no page view yet | – | – | the numbers: `pw.selectionStability` |
 | `trajectory` | page view in part | – | – | `monitor.html#chart-pred`, `monitor.html#chart-ewma`, `monitor.html#chart-cusum`: one sequence at a time, not one line per batch |
@@ -472,7 +472,7 @@ The 385 rows name 405 of the 410 public functions and classes; the other 5 are o
 
 | Capability | Status | Value | Browser | Note |
 |---|---|---|---|---|
-| `addConfidenceEllipse` | no page view yet | – | – | the numbers: `pw.scoreEllipse` |
+| `addConfidenceEllipse` | ported | – | – | `pw.plots.scores(…, { ellipse: "group" })` draws one around each group, by its mean and covariance and the chi-square radius √(−2 ln(1 − `confidence`)), and gives its numbers in `info.ellipses`; the radius is given as a confidence, not as `NStd`. The limit for a new sample is another: `pw.scoreEllipse` |
 | `annotatePoints` | page view in part | – | – | names the selected sample in `index.html#chart-spectra` and samples with a Cook's distance above 4/N in `index.html#chart-diagnostics`; other charts name a sample when you point at it |
 | `BasePlot` | page view | – | – | base class of the older plots; the page draws with `plot.js#Chart` |
 | `calculateYLimForXLim` | page view | – | – | the y range fits what is shown (`plot.js#padded`); `index.html#view-model` shows the window alone |
@@ -499,15 +499,15 @@ The 385 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `plotResidualControlChart` | page view | – | – | `monitor.html#chart-ewma`, `monitor.html#chart-cusum` |
 | `plotSpectralRegistration` | no page view yet | – | – | the numbers: `pw.spectralRegistration` |
 | `plotTargetDetection` | no page view yet | – | – | the engine has the results (`pw.iterativeTargetDetection`); the map of the calls is not drawn yet |
-| `PredictedVsActualPlot` | page view | – | – | `index.html#chart-predicted` |
+| `PredictedVsActualPlot` | ported | – | – | as `plot.predicted`: `pw.plots.predicted`, coloured by a class, a batch or a value where it shows one set; missing: `ColorMode`: at most ten whole numbers are always groups. In the page: `index.html#chart-predicted` |
 | `QQPlot` | no page view yet | – | – | nor a function for its numbers |
 | `RegressionInfluencePlot` | page view in part | – | – | `index.html#chart-diagnostics`: studentized residual against leverage, with Cook's distance above 4/N marked and its values in the table; no Cook's distance plot |
 | `ResidualDistributionPlot` | no page view yet | – | – | nor a function for its numbers |
-| `ScoresPlot` | page view in part | – | – | as `plot.scores`: `index.html#chart-scores`, `index.html#chart-class-scores` |
+| `ScoresPlot` | ported | – | – | `pw.plots.scores`, as `plot.scores`: of a fitted model, not of a matrix of scores. `ConfidenceEllipse`, an ellipse of the data, is `ellipse: "group"`; the names beside the points are those of the samples outside the limit (`Annotations`), and a tap says every other; missing: `ColorMode`: at most ten whole numbers are always groups. In the page: `index.html#chart-scores`, `index.html#chart-class-scores` |
 | `ScreeningRatioPlot` | no page view yet | – | – | the numbers: `pw.screenPLS`, `pw.screenPLSDA` |
 | `SelectionLink` | page view | – | – | as `plotting.linkSelections`: `index.html#selection-text` |
 | `setupFigure` | page view | – | – | the page draws with `plot.js#Chart` |
-| `SpectraPlot` | page view | – | – | `index.html#chart-spectra` |
+| `SpectraPlot` | ported | – | – | `pw.plots.spectra`, as `plot.spectra`. The mean ± SD behind the lines (`ShowEnvelope`) comes by itself with more than `maxLines` spectra, else as a figure of its own (`summary: "mean"`); the axis falls where that of the data does, and `figure.panels[0].x.domain.reverse()` before `plot(figure)` turns it round (`ReverseX`); missing: `ColorMode`: at most ten whole numbers are always groups. In the page: `index.html#chart-spectra` |
 | `Style` | page view | – | – | colours and fonts from `web/style.css`, read by `plot.js#readTheme` |
 | `YResidualsPlot` | page view in part | – | – | as `plot.residuals`: `index.html#chart-residuals`, against the measured value only |
 

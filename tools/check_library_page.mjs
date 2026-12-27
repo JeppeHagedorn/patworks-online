@@ -281,7 +281,7 @@ const inNode = async (code, files = {}) => {
   if (body === code) throw new Error("the script does not begin as the page's do");
   const done = { error: null, text: "", saved: [] };
   const lines = [];
-  const nothing = { line() {}, scatter() {} };
+  const nothing = Object.assign(() => {}, { line() {}, scatter() {} });
   try {
     // (The engine as its own argument, and `files` as the Script cell gives them.)
     await new (Object.getPrototypeOf(async () => {}).constructor)("pw", "files", "print", "table", "plot", "save", `"use strict";\n${body}`)(engine, files, (...parts) => void lines.push(parts.join(" ")), () => {}, nothing, () => {});

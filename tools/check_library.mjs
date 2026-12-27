@@ -35,7 +35,8 @@
 //     the first five; and a word that no entry has does not empty the list;
 //   - an example uses the names it is given and no others: not the study
 //     itself (`data`), whose test rows hold the test results, no file, no
-//     network, no folds of its own.
+//     network, no folds of its own. Only the entries of the functions that
+//     open a study of the page use that study (HOSTED in library_engine.mjs).
 // Deliberate faults, put into copies, must all be found.
 //
 //   node tools/check_library.mjs
@@ -46,10 +47,12 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { planOf } from "../web/contract.js";
+import { faultOf } from "../web/figure.js";
+import { STUDIES } from "../web/example-studies.js";
 import { searchOf } from "../web/library.js";
 import { MIN_GROUPS_EXCHANGED } from "../web/model-checks.js";
 import { BUILT, build, context, literal, readSources, rowsOf } from "./build_library.mjs";
-import { CALLS, about, asker, asNew, namesOf, nothing, optionsIn, run, runSeen, runWith, setting, studies, synthetic, toldBy } from "./library_engine.mjs";
+import { CALLS, HOSTED, about, asker, asNew, namesOf, nothing, optionsIn, run, runSeen, runWith, setting, studies, synthetic, toldBy } from "./library_engine.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const read = (path) => readFileSync(`${root}${path}`, "utf8");
@@ -110,6 +113,7 @@ const DIFFERS = {
   "imputedCrossValidate.scoring": "left out, there is no score beside the RMSE",
   "imputedCrossValidate.aggregation": "as for scoring",
   "pairedModelComparison.responseNames": "the names Response 1, Response 2, ... are filled in, which PATworks does later",
+  ...Object.fromEntries(["spectra+SpectraPlot", "scores+ScoresPlot+addConfidenceEllipse", "predicted+PredictedVsActualPlot"].map((name) => [`${name}.title`, "none stands for the title of the figure, which is that of PATworks (tools/check_plots.mjs)"])),
   "plsdaPathSearch.seed": "the random folds of the port start from 0, as those of its crossValidate()",
   "StreamingRX.updateLimit": "none stands for no such limit, as Inf there",
   "partialDependence.feature": "the first variable, counted from 0",
@@ -139,7 +143,7 @@ function sourceFaults(built, only = null) {
 function outcome(done) {
   const seen = new Set();
   // (what a result repeats of its options, as a step or a template does, says nothing of what they do)
-  return JSON.stringify([done.text, done.tables, done.plots, done.calls.map(({ result }) => (result?.op ? null : result))], (key, value) => {
+  return JSON.stringify([done.text, done.tables, done.plots, done.figures, done.calls.map(({ result }) => (result?.op ? null : result))], (key, value) => {
     if (/ptr|handle|^_|^(?:options|seconds)$/.test(key) || typeof value === "function") return undefined;
     if (typeof value === "number") return Object.is(value, -0) ? "-0" : Number.isFinite(value) ? value : String(value);
     if (value === null || typeof value !== "object") return value;
@@ -181,6 +185,7 @@ const NOT_SHOWN = {
   "replayReferenceRun.spectralWindow": "1 is the only value that is taken",
   "design.mixtureDegree": "needs factors that are parts of a mixture",
   "permutationTest.direction": "of an error only a low score is good: minimize is what auto finds, and maximize is refused",
+  "GaussianProcess.maxIterations": "a limit on the steps of a search, which ends sooner on a small study (tools/check_regression.mjs tries fewer)",
   "correctBias.maxIterations": "the weights settle in fewer than 50 rounds on a small study",
   "BiasCorrectedRegressor.maxIterations": "as for correctBias",
   "design.maxCandidates": "a limit on the size of a list, which no small study reaches",
@@ -212,7 +217,7 @@ const NOT_SHOWN = {
   "screenPLSDA.maxPipelines": "the same",
 };
 /** What else an option needs before it can be shown, beside its "only with". */
-const SHOWN_WITH = { "design.numStarts": { numRuns: 14 }, "design.avoidDuplicates": { numRuns: 14 } };
+const SHOWN_WITH = { "design.numStarts": { numRuns: 14 }, "design.avoidDuplicates": { numRuns: 14 }, "ConsistencyRegressor.ganEpochs": { method: "teacher" }, "ConsistencyRegressor.seed": { method: "teacher" } };
 /** For such a script: the spectra at about 60 channels. */
 const FEWER = "const spectra = pw.preprocess(cal, [pw.selectFeatures({ features: Array.from(cal.axis, (_, j) => j).filter((j) => j % Math.ceil(cal.cols / 60) === 0) })]);";
 /** A script that shows a default where the example cannot, or takes long: it calls the function twice, and the options of the second call are refused with the default. */
@@ -244,6 +249,8 @@ const SHOWN_BY = {
   "scoreEllipse.components": "await pw.scoreEllipse([[1, 2, 4], [2, 1, 3], [3, 3, 1], [4, 5, 2], [1, 5, 5]]);",
   "kernelTwoSampleTest.numPermutations": "await pw.kernelTwoSampleTest([[1], [2], [3]], [[4], [5], [7]]);", // the example prints its p-value
   "pairedModelComparison.numBootstraps": "const cv = await pw.crossValidate(template, cal, folds); await pw.pairedModelComparison(cal, cv, cv, {});",
+  // A limit on the lines of a figure, which no small study reaches.
+  "spectra+SpectraPlot.maxLines": 'const rows = Array.from({ length: 500 }, (_, i) => i % cal.rows); await pw.plots.spectra(new pw.Dataset({ name: "many", axis: cal.axis.slice(0, 3), X: Float64Array.from(rows.flatMap((i) => Array.from(cal.X.subarray(i * cal.cols, i * cal.cols + 3)))), y: new Float64Array(500), ids: rows.map((_, i) => `S${i}`), roles: rows.map(() => "calibration"), sourceRows: rows.map((_, i) => i) }), {});',
   // Four runs, of which one is measured twice.
   "joinSpectra.replicates": `const plan = await pw.doe.design(pw.doe.factorSchema(["a", "b"]), {});
     const ids = pw.doe.planRunSheet(plan).runs.map(({ RunID }) => RunID);
@@ -337,15 +344,17 @@ async function valueFaults(name, js, code, options, given) {
   if (!options.some(({ c, low }) => c || low)) return { ...count, faults };
   const ask = asker(pw, js, code, given);
   for (const { n, c, low, d } of options) {
-    // What the engine says of a value, alone or as a list of one or two ("one per view", "one or two", the sizes of a sample),
+    // What the engine says of a value, alone or as a list of one ("one per view", "one or two"), or of two where it asks for so many,
     // or as a list as long as the default where that is one (BEADS: three weights).
     const wrong = async (value) => {
       const told = await ask({ [n]: value });
       if (told === null || !about(told, n)) return {};
       const listed = await ask({ [n]: [value] });
       if (listed === null || !about(listed, n)) return {};
-      const paired = await ask({ [n]: [value, value] });
-      if (paired === null || !about(paired, n)) return {};
+      if (/list of two or more/.test(told.message ?? told)) {
+        const paired = await ask({ [n]: [value, value] });
+        if (paired === null || !about(paired, n)) return {};
+      }
       if (Array.isArray(d) && d.length > 1) {
         const filled = await ask({ [n]: d.map(() => value) });
         if (filled === null || !about(filled, n)) return {};
@@ -411,6 +420,7 @@ function wordFaults({ name, code, fields, file }) {
   // (`data:` in an object and `.data` are a field of a matrix, not the study)
   if (/(?<![.\w$])data(?![\w$])(?!\s*:)|\?\s*data\b/.test(text)) faults.push("it uses `data`, the study with its test rows; use cal, or fresh for the test spectra");
   if (/\brole\s*\(/.test(text)) faults.push("it asks for the rows of a role; use cal, or fresh for the test spectra");
+  for (const [, called] of text.matchAll(/\bdatasets\.(load\w*)/g)) if (![name, called].every((one) => HOSTED.includes(one))) faults.push(`it calls ${called}(): only the entry of a function that opens a study of the page may use such a study (${HOSTED.join(", ")})`);
   for (const word of ["files", "import", "fetch"]) if (new RegExp(`(?<![.\\w$])${word}\\b`).test(text)) faults.push(`it uses \`${word}\`: an example needs no file and no network`);
   if (/(?<!folds )on screen/.test(code)) faults.push("it speaks of the model on screen: it can get another one, or built-in data, and the lines before it say which; say the model");
   // Whole batches left out are always fair; any other design must be the one on screen.
@@ -426,6 +436,9 @@ function wordFaults({ name, code, fields, file }) {
   for (const line of code.split("\n")) if (line.length > LONGEST_LINE) faults.push(`a line of ${line.length} characters, more than ${LONGEST_LINE}: ${line.slice(0, 60)}...`);
   return faults;
 }
+/** Entries of a study that no offline copy has, and that do not say so. `text`: the entry of a name. */
+const networkFaults = (text) =>
+  Object.values(STUDIES).filter(({ by, here }) => HOSTED.includes(by) && here.some(({ url }) => url.pathname.includes("/on-demand/")) && !/needs a network/.test(text(by))).map(({ by }) => `${by}: its study is fetched when it is asked for, and the entry does not say that it needs a network`);
 /** What the drawer (440 px) holds without a long scroll: words of "Use it when" or "Not when", characters of a line of code. */
 const MOST_WORDS = 90;
 const LONGEST_LINE = 280;
@@ -602,6 +615,7 @@ function runFaults({ expect }, done) {
   if (NOT_A_VALUE.test(done.text)) faults.push(`it prints ${NOT_A_VALUE.exec(done.text)[0]}: ${done.text}`);
   for (const rows of done.tables) if (!rows?.length || rows.some((row) => Object.values(row).some((v) => v === undefined || Number.isNaN(v)))) faults.push("a table is empty or has an empty cell");
   for (const { x, y, ys = [y] } of done.plots) if (!x?.length || !ys.every((line) => line?.length === x.length && Array.from(line).every(Number.isFinite))) faults.push("a plot has a gap");
+  for (const figure of done.figures) if (faultOf(figure)) faults.push(`the figure "${figure.title}" cannot be drawn: ${faultOf(figure)}`);
   const texts = done.saved.map(([, content]) => content);
   if (new Set(texts).size < texts.length) faults.push(`it saves one text under two names: ${done.saved.map(([name]) => name).join(", ")}`);
   return faults;
@@ -662,6 +676,9 @@ const ON_BEER = {
   scoreEllipse: ["components 1 and 2: 2 of 40 outside: C7, C32", "components 3 and 4: 4 of 40 outside: C1, C7, C29, C40", "not in the PCA: 2 of 40 outside the ellipse of components 1 and 2; 5 % would be 2.0"],
   latentDiagnostics: ["4 components: Q above the limit for 6 % of the samples in the fit and 15 of 40 left out, T² for 2; RMSECV 1.1864; a limit from the samples left out is 4.9 x as high", "10 components: Q above the limit for 6 % of the samples in the fit and 31 of 40 left out"],
   SpectralData: ["119 scans of 40 samples, averaged to 40 spectra; noise 0.58 % of the range of the data before, 0.34 % after"],
+  "scores+ScoresPlot+addConfidenceEllipse": ["2 of 40 samples are outside the limit; 5 % would be 2.0", "the centres of lower half and upper half are 0.08 times the length of an ellipse apart"],
+  "predicted+PredictedVsActualPlot": ["RMSEC 0.138, RMSECV 1.19: 8.6 times as large; slopes 1.00 and 0.78", "C7 is farthest off in cross-validation: 5.16 in place of 10.4"],
+  "spectra+SpectraPlot": ["as measured: C7 lies farthest from the mean, 6.3 times as far as usual", "after SNV: C7 lies farthest from the mean, 6.3 times as far as usual"],
   subtractReference: ["dark forgotten, a white for each sample: absorbance off by up to 0.307, after SNV 0.113", "dark subtracted, only the first white: absorbance off by up to 0.097, after SNV 0.000"],
   FeatureSchema: ["tolerance 0.05 step refused; tolerance 0.45 step passes, spectra off by 1.8 %"],
   kernelTwoSampleTest: ["two halves of the calibration: p = 0.635", "moved by one point: p = 0.075 (20 against 20 samples", "the new spectra: p = 0.950 (40 against 20 samples"],
@@ -1232,8 +1249,8 @@ const SAYS = {
       return (await warned(2.9)) === 0 && (await warned(3.5)) === 1;
     },
   },
-  "load+loadStudy": {
-    says: /These are 60 samples .* the test beers lie inside the range of the calibration.*Above 1358 nm the mean absorbance is over 3.*almost half of the points/,
+  "load+loadStudy": [{
+    says: /Beer is 60 samples .* the test beers lie inside the range of the calibration.*Above 1358 nm the mean absorbance is over 3.*almost half of the points/,
     was: ["Above 1358 nm", "Above 1700 nm"],
     shown: async () => {
       const [cal, test] = ["calibration", "test"].map((role) => all.beer.role(role));
@@ -1241,6 +1258,40 @@ const SAYS = {
       const dark = mean.findIndex((v) => v > 3);
       const [low, high] = [Math.min(...cal.y), Math.max(...cal.y)];
       return cal.axis[dark] === 1358 && mean.slice(dark).every((v) => v > 3) && (cal.cols - dark) / cal.cols > 0.45 && all.beer.rows === 60 && !all.beer.groups && test.y.every((v) => v > low && v < high);
+    },
+  }, {
+    says: /Iris: four measures of 150 flowers of three species[^]*Its flowers stand species by species: no contiguous folds/,
+    was: ["stand species by species", "stand in no order"],
+    shown: async () => {
+      const iris = await pw.datasets.load("iris", { fetch: async (url) => new Response(readFileSync(url)) });
+      const score = async (cv) => (await pw.crossValidate(pw.pipeline(pw.plsda({ components: 2 })), iris, cv)).score;
+      const three = [0, 50, 100].map((from) => new Set(iris.classes.slice(from, from + 50)));
+      return iris.rows === 150 && iris.cols === 4 && three.every((one) => one.size === 1) && new Set(three.flatMap((one) => [...one])).size === 3 && (await score({ method: "contiguous", folds: 3 })) === 0 && (await score({ folds: 5 })) > 0.9;
+    },
+  }],
+  loadCoffee: {
+    says: /A model may tell the coffee, the brewing or the order of measuring: the 20 spectra of each stand together in the file/,
+    was: ["stand together", "are mixed"],
+    shown: async () => {
+      const { classes } = await pw.datasets.loadCoffee();
+      return classes.length === 60 && [0, 20, 40].every((from) => new Set(classes.slice(from, from + 20)).size === 1) && new Set(classes).size === 3;
+    },
+  },
+  loadFermentationTrain: {
+    says: /Between 600 and 800 cm-1 its values fall to -147, and from 1799 cm-1 on they are all 0/,
+    was: ["fall to -147", "fall to -14"],
+    shown: async () => {
+      const train = await pw.datasets.loadFermentationTrain();
+      return Math.trunc(Math.min(...train.window(600, 800).X)) === -147 && Math.trunc(Math.min(...train.X)) === -147 && train.window(1799, 1833).X.every((v) => v === 0);
+    },
+  },
+  loadFermentationTest: {
+    says: /The last three spectra are empty, with every value 1: leave them out\. The glucose ends at exactly 4 g\/L/,
+    was: ["The last three", "The last two"],
+    shown: async () => {
+      const { spectra, hplc } = await pw.datasets.loadFermentationTest();
+      const empty = spectra.ids.filter((_, i) => spectra.X.subarray(i * spectra.cols, (i + 1) * spectra.cols).every((v) => v === 1));
+      return empty.join() === "T1627,T1628,T1629" && spectra.rows === 1629 && hplc.columns.glucose.slice(-10).every((v) => v === 4) && hplc.columns.time.at(-1) < 34;
     },
   },
   PredictionGateway: {
@@ -3006,7 +3057,11 @@ const total = async (of, ...more) => {
 };
 const behaviour = await total((entry) => behaviourFaults(entry, quick(entry)));
 check(`${behaviour.shown} written defaults and options that need another one: the default does what leaving it out does, another value does not (${Object.keys(NOT_SHOWN).length} cannot be shown)`, behaviour.faults);
-check(`${examples.length} examples use no study, file, network or folds of their own`, examples.flatMap((entry) => wordFaults(entry).map((what) => `${entry.name}: ${what}`)));
+check(`${examples.length} examples use no study, file, network or folds of their own, but the study of the page that ${HOSTED.length} of them are about`, [
+  ...examples.flatMap((entry) => wordFaults(entry).map((what) => `${entry.name}: ${what}`)),
+  ...networkFaults((name) => blockOf(sources, name)),
+  ...HOSTED.filter((name) => !read("docs/library/README.md").includes(`\`${name}\``)).map((name) => `docs/library/README.md does not name the exception ${name}`),
+]);
 check("every example that judges classes on the folds on screen is tried where a training set lacks one", examples.flatMap(unseenFaults));
 check(`the advice fits the drawer: at most ${MOST_WORDS} words in "Use it when" and in "Not when"`, now.entries.flatMap(lengthFaults));
 check('the words of "Also called" stand apart, with commas', now.entries.flatMap(commaFaults));
@@ -3160,6 +3215,9 @@ const planted = {
   "a choice the engine refuses": async () => (await valueFaults("SIMCA", "simca", null, [{ n: "rule", c: ["both", "Q2"] }], beer)).faults,
   "a lowest value the engine refuses": async () => (await valueFaults("SIMCA", "simca", null, [{ n: "components", low: [0, false] }], beer)).faults,
   "an example that reads the test rows": async () => wordFaults(await entryFrom("ResidualControlChart", "= Math.floor(residuals.length / 2);", '= Math.floor(residuals.length / 2), later = data.role("test");')),
+  "a study of the page in another example": async () => wordFaults(await entryFrom("ResidualControlChart", "= Math.floor(residuals.length / 2);", "= Math.floor(residuals.length / 2), other = await pw.datasets.loadFermentationTrain();")),
+  "the study on screen by its name": async () => wordFaults(await entryFrom("loadFermentationTrain", "pw.datasets.loadFermentationTrain()", 'pw.datasets.load("beer")')),
+  "a study that needs a network, and an entry that does not say it": async () => networkFaults((name) => blockOf(sources, name).replace("needs a network", "is large")),
   "folds of its own": async () => wordFaults(await entryFrom("ResidualControlChart", "crossValidate(template, cal, folds)", "crossValidate(template, cal, { folds: 5 })")),
   "folds of its own beside the word `folds`": async () => onBatches("permutationTest", "cv: folds, numPermutations: 99, groups: batches });", "cv: { folds: 5 }, numPermutations: 99, groups: batches });\nfolds;"),
   "folds of its own inside another cross-validation": async () => nestedFaults("{ folds: 3 }"),

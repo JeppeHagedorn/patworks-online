@@ -380,6 +380,10 @@ const SPECTRA = {
   normalizationReport: ({ cal, test }) => pw.normalizationReport([pw.snv()], test, { fitOn: cal }),
   backgroundFit: async ({ cal, test }) => (await pw.fitStep(pw.backgroundFit({ background: test.take([0]) }), cal)).transform(cal),
   "epo (a dataset as the external spectra)": ({ cal, test }) => through(P(pw.epo({ xExternal: test, numComponents: 1 }), pw.plsda({ components: 1 })), { cal, test }),
+  bayesianCLS: ({ cal }) => pw.bayesianCLS(cal, pure, { numDraws: 100, numWarmup: 50, numChains: 1 }),
+  // (their references are given by themselves, one for each pair)
+  consistencyRegressor: async ({ cal, test }) => (await pw.consistencyRegressor().fitPaired(cal, cal, cal.ids.map((_, i) => i % 5))).predict(test),
+  pairedBarlowRegressor: async ({ cal, test }) => (await pw.pairedBarlowRegressor({ epochs: 5 }).fitPaired(cal, cal, cal.ids.map((_, i) => i % 5))).predict(test),
   // ---- spectra and samples
   selectSamples: ({ cal }) => pw.selectSamples(cal, { count: 5, steps: [pw.snv()] }),
   makeSplits: ({ cal }) => pw.makeSplits(cal, { method: "kfold", numFolds: 4 }),
@@ -526,7 +530,7 @@ const NO_DATA = `
   writePairedModelReport writeSpectralPrecisionReport assessMethodPerformance writeMethodPerformanceReport streamingRx
   kalmanFilter kalmanModel kalmanStream movingBlockStream residualControlChart variogram scoreEllipse replayReferenceRun multiwayPCA alignMeasurements estimateDetectorNoise fitNetAnalyteSignal applyNetAnalyteSignal
   airpls arpls asls bandNormalize beads blockScale centeredVectorNormalize constantBaseline convertIntensity detrend emsc featureModeScale gaussianSmoother hampel imodpolyBaseline linearBaseline lowessSmoother meanCenter meanFilter medianFilter minMaxScale modifiedSincFilter nonNegative norrisWilliams paretoScale peakNormalize poissonScale psplineSmoother rangeNormalize referenceBaseline rnv rubberband savgol selectFeatures selectRange simcaDerivative snipBaseline snv spectralBandFeatures splineBaseline subsetSNV topHatBaseline vastScale vectorNormalize waveletDenoiser whittaker
-  datasets.load datasets.fromJSON datasets.fromCSV datasets.fromJCAMP datasets.fromSPC datasets.fromOPUS datasets.fromMRSpectra datasets.fromTable datasets.fromXLSX datasets.importSpectra
+  datasets.load datasets.loadStudy datasets.loadCoffee datasets.loadFermentationTrain datasets.loadFermentationTest datasets.loadBjerringGranules datasets.readMAT datasets.fromJSON datasets.fromCSV datasets.fromJCAMP datasets.fromSPC datasets.fromOPUS datasets.fromMRSpectra datasets.fromTable datasets.fromXLSX datasets.importSpectra
   augmentation.addNoise augmentation.baselineShift augmentation.spectrumScale augmentation.scatterShift augmentation.indexShift augmentation.fractionalShift augmentation.gaussianBroadening augmentation.randomState augmentation.seedGlobalRandomState
   ${Object.keys(pw.doe).map((name) => `doe.${name}`).join(" ")}
 `.trim().split(/\s+/);

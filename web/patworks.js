@@ -379,7 +379,6 @@ function engineCall(code, run) {
 
 // ------------------------------------------------------------------ data
 
-const STUDIES = { beer: "./data/beer.json" };
 const ROLE_PREFIX = { calibration: "C", test: "T" };
 
 /** Where a dataset holds its references: the first three with one response, the others with several. */
@@ -1196,19 +1195,73 @@ export async function curation() {
   return new Curation({ Dataset, PatworksError });
 }
 
+const exampleStudies = laterPart("The file for example studies and MAT files", () => import("./example-studies.js"), () => ({ Dataset, PatworksError, datasets, isPlainObject, sha256Hex, viewOf }));
+
 export const datasets = {
-  /** Load a bundled study by name ("beer"). */
+  /**
+   * The studies on this page: "beer" and "iris", in any case. "tablets", "barley", "straw"
+   * and "glucose" open from your own copy of PATworks' file: load("tablets",
+   * { file }), its bytes or { name, bytes } (STUDY_FILE for another file). For the other studies the
+   * refusal says why they are not here and which files they are
+   * (STUDY_NOT_HOSTED, MULTIWAY; also in `details`): see example-studies.js.
+   */
   async load(name, options = {}) {
-    onlyOptions("datasets.load()", options, ["fetch"]);
+    onlyOptions("datasets.load()", options, ["file", "fetch"]);
+    if (typeof name !== "string" || name.toLowerCase() !== "beer" || "file" in options) return viaPart(exampleStudies, "load", [name, options], false);
     const { fetch: get = globalThis.fetch } = options;
-    if (!STUDIES[name]) throw new PatworksError("UNKNOWN_STUDY", `No bundled study is called "${name}".`);
-    const response = await get(new URL(STUDIES[name], import.meta.url));
-    if (!response.ok) throw new PatworksError("LOAD_FAILED", `${STUDIES[name]} answered HTTP ${response.status}.`);
+    const response = await get(new URL("./data/beer.json", import.meta.url));
+    if (!response.ok) throw new PatworksError("LOAD_FAILED", `./data/beer.json answered HTTP ${response.status}.`);
     return Dataset.fromStudy(await response.json());
   },
-  /** The same, from JSON already read (Node, tests). */
+  /**
+   * A study as plain arrays in the layout of PATworks' file: "beer", "iris",
+   * and from your own copy ({ file }, as in load) every other one that is a
+   * .mat file there; "dorrit" is a tensor and opens only here. A matrix or tensor is
+   * { data, shape }, the last index running fastest; rows count from 1 in
+   * originalRows, as in the file. What a study has not is null.
+   */
+  async loadStudy(name, options = {}) {
+    onlyOptions("datasets.loadStudy()", options, ["file", "fetch"]);
+    return viaPart(exampleStudies, "loadStudy", [name, options], false);
+  },
+  /** 60 infrared spectra of brewed coffee from three countries, as classes (chemotools): 1 MB, fetched by this call and in no offline copy. Its source.notes say what to beware of. */
+  async loadCoffee(options = {}) {
+    onlyOptions("datasets.loadCoffee()", options, ["fetch"]);
+    return viaPart(exampleStudies, "loadCoffee", [options], false);
+  },
+  /** 21 synthetic infrared spectra with glucose, made to calibrate for a fermentation (chemotools). Its source.notes say what to beware of. */
+  async loadFermentationTrain(options = {}) {
+    onlyOptions("datasets.loadFermentationTrain()", options, ["fetch"]);
+    return viaPart(exampleStudies, "loadFermentationTrain", [options], false);
+  },
+  /** The fermentation itself (chemotools): { spectra, hplc, aligned: false }, with the HPLC samples on times of their own. 6.3 MB, as loadCoffee(). */
+  async loadFermentationTest(options = {}) {
+    onlyOptions("datasets.loadFermentationTest()", options, ["fetch"]);
+    return viaPart(exampleStudies, "loadFermentationTest", [options], false);
+  },
+  /**
+   * M. Bjerring's granules from the four files of Granules.zip, by name:
+   * loadBjerringGranules(files) in the script cell. Gives { ambient,
+   * controlled, scansPerVial: 3 }, two datasets with the same vials.
+   */
+  async loadBjerringGranules(files, options = {}) {
+    onlyOptions("datasets.loadBjerringGranules()", options, []);
+    // (Of all the files attached only these are held; one by another name is for the refusal.)
+    return viaPart(exampleStudies, "loadBjerringGranules", [isPlainObject(files) ? Object.fromEntries(Object.entries(files).filter(([name]) => /granules/i.test(name))) : files], false);
+  },
+  /** The same as load("beer"), from JSON already read (Node, tests). */
   fromJSON(json) {
     return Dataset.fromStudy(json);
+  },
+  /**
+   * The variables of MATLAB's .mat file (version 7 or 6) as plain data, by
+   * name: numbers of any class are { data, shape }, row by row, char is a text
+   * or a list of texts, a cell { cells, shape }, a struct an object. `file` is
+   * the bytes, or { name, bytes }. See mat.js for every kind of value.
+   */
+  async readMAT(file, options = {}) {
+    onlyOptions("datasets.readMAT()", options, []);
+    return viaPart(exampleStudies, "readMAT", [file], false);
   },
   /** A copy with class labels (a list, a function of each row, or the name of a column; see datasetWithClasses). */
   withClasses(dataset, labels, options) {
@@ -2572,7 +2625,7 @@ export function normalizationReport(...args) {
         coordinates: Float64Array.from(set.indices, (j) => axis[j]),
         weights: set.weights ? Float64Array.from(set.weights) : null,
       }));
-      const transformed = new Dataset({ ...dataset, axis: Float64Array.from(axis), X: Float64Array.from(handle.transformed) });
+      const transformed = new Dataset({ ...dataset, axis: Float64Array.from(axis), X: Float64Array.from(handle.transformed), source: sourceAfter(dataset, steps) });
       return {
         method: details.method,
         step,
@@ -2620,7 +2673,7 @@ class FittedSteps {
   }
 
   #output(dataset, X) {
-    return new Dataset({ ...dataset, axis: this.outputAxis.slice(), ...(this.features ? { axisName: "feature", axisUnit: "" } : {}), X: Float64Array.from(X) });
+    return new Dataset({ ...dataset, axis: this.outputAxis.slice(), ...(this.features ? { axisName: "feature", axisUnit: "" } : {}), X: Float64Array.from(X), source: sourceAfter(dataset, this.steps) });
   }
 
   /**
@@ -2793,7 +2846,7 @@ class FittedGroupCenter {
     const labels = this.options.mode === "within" ? groupLabels(dataset, groups, what) : null;
     try {
       const run = inverse ? handle.inverseTransform.bind(handle) : handle.transform.bind(handle);
-      return new Dataset({ ...dataset, X: Float64Array.from(run(dataset.X, dataset.rows, labels ? JSON.stringify(labels) : "")) });
+      return new Dataset({ ...dataset, X: Float64Array.from(run(dataset.X, dataset.rows, labels ? JSON.stringify(labels) : "")), source: sourceAfter(dataset, [{ op: "GroupCenter" }], inverse) });
     } catch (error) {
       throw scalerError(error, "TRANSFORM_FAILED");
     }
@@ -5375,7 +5428,7 @@ export function preprocess(dataset, steps) {
     checkInput(plan, data);
     const prepared = fitPreprocessing(chain, data, plan.response);
     try {
-      return new Dataset({ ...data, axis: Float64Array.from(prepared.axis), X: Float64Array.from(prepared.X) });
+      return new Dataset({ ...data, axis: Float64Array.from(prepared.axis), X: Float64Array.from(prepared.X), source: sourceAfter(data, chain) });
     } finally {
       prepared.handle?.free();
     }
@@ -6179,6 +6232,7 @@ class FittedStep {
       axis: Float64Array.from(this.outputAxis),
       ...(bands ? { axisName: "band feature", axisUnit: "" } : {}),
       X,
+      source: sourceAfter(dataset, [this]),
     });
   }
 
@@ -6517,7 +6571,7 @@ class FittedTransfer {
     } catch (error) {
       throw transferError(error, "TRANSFORM_FAILED");
     }
-    return new Dataset({ ...dataset, X });
+    return new Dataset({ ...dataset, X, source: sourceAfter(dataset, [{ op: this.method }]) });
   }
 
   /** The map as a dense matrix: transform(X) = X T + bias, T row-major (cols x cols). */
@@ -6732,7 +6786,7 @@ function referenceHelper(name, key, operation, check) {
     check?.(reference);
     const out = new Float64Array(rows * cols);
     for (let i = 0; i < rows; i++) for (let j = 0; j < cols; j++) out[i * cols + j] = operation(X[i * cols + j], reference.at(i, j));
-    return input instanceof Dataset ? new Dataset({ ...input, X: out }) : { ...input, X: out };
+    return input instanceof Dataset ? new Dataset({ ...input, X: out, source: sourceAfter(input, [{ op: name }]) }) : { ...input, X: out };
   };
 }
 
@@ -6916,10 +6970,10 @@ function spectraOf(input, what) {
 /** A list of rows of a row-major block (a typed array or a list). */
 const rowList = (X, rows, cols) => Array.from({ length: rows }, (_, i) => Array.from(X.slice(i * cols, (i + 1) * cols)));
 
-/** A result like its input: a Dataset (same rows, `axis`) or { X, rows, cols }. */
-function likeInput(source, X, cols, axis) {
-  if (source.dataset) return new Dataset({ ...source.dataset, X, axis: axis ?? source.dataset.axis });
-  return { X, rows: source.rows, cols, ...(axis ? { axis } : {}) };
+/** What `op` made of its input, and like it: a Dataset (same rows and axis) or { X, rows, cols }. */
+function likeInput(source, X, cols, op) {
+  if (source.dataset) return new Dataset({ ...source.dataset, X, source: sourceAfter(source.dataset, [{ op }]) });
+  return { X, rows: source.rows, cols };
 }
 
 /** Labels (strings or numbers, one per row) as 0-based codes in order of first appearance, or sorted (`sorted`). */
@@ -7156,7 +7210,7 @@ class FittedLss {
     if (!s.X.every(Number.isFinite)) throw adaptationFail("MATLAB:validators:mustBeFinite", "transform(): the spectra must be finite.");
     const out = adaptationCall(() => handle.transform(s.X, s.rows, t), "TRANSFORM_FAILED");
     try {
-      return { data: likeInput(s, Float64Array.from(out.X), s.cols), warnings: Array.from(out.warnings) };
+      return { data: likeInput(s, Float64Array.from(out.X), s.cols, "LoadingSpaceStandardization"), warnings: Array.from(out.warnings) };
     } finally {
       out.free();
     }
@@ -7281,7 +7335,7 @@ class FittedRegistration {
     checkRegisteredAxis(this, dataset, strict ? "transform()" : "register()");
     const out = adaptationCall(() => (this.anchorNames ? handle.register(dataset.X, dataset.rows, strict) : handle.register(dataset.X, dataset.rows)), "TRANSFORM_FAILED");
     try {
-      return { data: new Dataset({ ...dataset, axis: Float64Array.from(this.outputAxis), X: Float64Array.from(out.X) }), details: JSON.parse(out.json) };
+      return { data: new Dataset({ ...dataset, axis: Float64Array.from(this.outputAxis), X: Float64Array.from(out.X), source: sourceAfter(dataset, [{ op: this.anchorNames ? "PiecewiseSpectralRegistration" : "SpectralRegistration" }]) }), details: JSON.parse(out.json) };
     } finally {
       out.free();
     }
@@ -7564,7 +7618,7 @@ class FittedMetadataFunction {
     const result = applyMetadataFunction(this.#config, this.metadataFields, metadataInput(s), metadata);
     const out = metadataOutput(result);
     if (!out) return result;
-    if (s.dataset && out.rows === s.rows && out.cols === s.cols) return new Dataset({ ...s.dataset, X: Float64Array.from(out.X) });
+    if (s.dataset && out.rows === s.rows && out.cols === s.cols) return likeInput(s, Float64Array.from(out.X), s.cols, "MetadataFunctionTransformer");
     return { X: Float64Array.from(out.X), rows: out.rows, cols: out.cols };
   }
 
@@ -7607,7 +7661,7 @@ export function checkMetadataFunction(func, input, { metadata = {}, preserveFeat
   }
   if (out.rows !== s.rows) throw adaptationFail("patworks:adaptation:OutputContract", "The function must preserve the input sample count.");
   if (preserveFeatures && out.cols !== s.cols) throw adaptationFail("patworks:adaptation:OutputContract", "The function must preserve the input feature count.");
-  if (s.dataset && out.cols === s.cols) return new Dataset({ ...s.dataset, X: Float64Array.from(out.X) });
+  if (s.dataset && out.cols === s.cols) return likeInput(s, Float64Array.from(out.X), s.cols, "MetadataFunctionTransformer");
   return { X: Float64Array.from(out.X), rows: out.rows, cols: out.cols };
 }
 
@@ -10341,6 +10395,15 @@ function alsoReadFrom(dataset, source) {
 
 /** A sentence about where the rows come from, for source.notes of a dataset made from `dataset`. */
 const withNotes = (dataset, notes) => ({ ...dataset.source, notes: [...(dataset.source?.notes ?? []), ...notes] });
+
+/** The source of spectra that went through `steps`, with their names: the unit in the files is no longer that of the values (a figure reads it, plots.js). `undone`: they are taken back, where they are the last ones; the inverse of other steps is one more change. */
+function sourceAfter({ source }, steps, undone = false) {
+  const before = source?.preprocessing ?? [];
+  const ops = steps.map(({ op }) => op);
+  const kept = before.length - ops.length;
+  const same = undone && ops.every((op, k) => (stepName(op) ?? op) === (stepName(before[kept + k]) ?? before[kept + k]));
+  return { ...source, preprocessing: same ? before.slice(0, kept) : [...before, ...ops.map((op) => (undone ? `inverse of ${op}` : op))] };
+}
 
 /** The entry that where() compares the column with, in the column's own kind: a number, milliseconds, or text. */
 function wantedEntry(column, value) {
@@ -17836,6 +17899,11 @@ function undefinedLimits(fitted, limits, own) {
 }
 
 const METRIC_NAMES = ["rmse", "mae", "bias", "sep", "syx", "r2", "slope", "intercept", "referenceSD", "rpd", "numSamples"];
+/** The metrics of predictions, by name, with the extras module `x`. */
+function metricsWith(x, y, predictions) {
+  const v = modelsCall("DIAGNOSTICS_FAILED", () => x.predictionMetrics(y, predictions));
+  return Object.fromEntries(METRIC_NAMES.map((name, k) => [name, v[k]]));
+}
 
 Object.assign(FittedPipeline.prototype, {
   /**
@@ -17921,11 +17989,7 @@ Object.assign(FittedPipeline.prototype, {
     const { values: predictions, warnings } = await predictedValues(this, given);
     const residuals = y.map((v, i) => v - predictions[i]);
     const squaredResiduals = residuals.map((e) => e * e);
-    const run = (x) => {
-      const v = modelsCall("DIAGNOSTICS_FAILED", () => x.predictionMetrics(y, predictions));
-      return Object.fromEntries(METRIC_NAMES.map((name, k) => [name, v[k]]));
-    };
-    const metrics = extraPart.now ? run(extraPart.now) : await extras().then(run);
+    const metrics = metricsWith(extraPart.now || (await extras()), y, predictions);
     return { ids: given.ids, predictions, residuals, squaredResiduals, metrics, ...(warnings.length ? { warnings } : {}) };
   },
 
@@ -19274,7 +19338,7 @@ async function stepsInverse(fitted, handle, dataset, options) {
   const [flatCenters, cols] = centerRows(centers);
   try {
     const X = h.inverseTransform(dataset.X, dataset.rows, list, flatCenters, cols);
-    return new Dataset({ ...dataset, axis: Float64Array.from(fitted.axis), axisUnit: fitted.axisUnit, X: Float64Array.from(X) });
+    return new Dataset({ ...dataset, axis: Float64Array.from(fitted.axis), axisUnit: fitted.axisUnit, X: Float64Array.from(X), source: sourceAfter(dataset, fitted.steps, true) });
   } catch (error) {
     throw prepError(error, "TRANSFORM_FAILED", dataset);
   }
@@ -21708,3 +21772,19 @@ export function writeMethodPerformanceReport(...args) {
 }
 
 // ============================================================ end of later families
+
+// ============================================================ plots (wave 12)
+const plotPart = laterPart("The functions that make figures", () => import("./plots.js"), () => ({ Dataset, PatworksError, formatG, onlyOptions, predictionMetrics: async (y, predictions) => metricsWith(await extras(), y, predictions), scoreEllipse, shown, stable }));
+/**
+ * PATworks' plots (patworks.plot, patworks.plotting) as figures: each
+ * plots.<name>(dataset or result, options) gives a promise of plain data, with
+ * what to draw, its tables and `info`. In the script cell plot(figure) draws
+ * it: plot(await pw.plots.spectra(cal, { colorBy: "role" })). What each shows
+ * and takes stands in plots.js, the form of a figure in figure.js.
+ */
+export const plots = Object.freeze({
+  spectra: (...args) => viaPart(plotPart, "spectra", args, false),
+  scores: (...args) => viaPart(plotPart, "scores", args, false),
+  predicted: (...args) => viaPart(plotPart, "predicted", args, false),
+});
+// ============================================================ end of plots
