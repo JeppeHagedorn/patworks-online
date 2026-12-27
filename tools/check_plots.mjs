@@ -78,7 +78,7 @@ const whole = () => ({
       { mark: "bars", at: [1, 2], to: [3, 4], direction: "h" },
       { mark: "rule", axis: "y", at: 0 }, { mark: "rule", slope: 1, intercept: 0, colour: "reference" }, { mark: "rule", axis: "x", at: 2, colour: "limit", dash: true }, { mark: "rule", axis: "x", at: 1, colour: "zero" },
       { mark: "errors", x: [1, 2], y: [2, 3], low: [1, NaN], high: [3, 4], names: ["a", "b"], rows: [1, 0] },
-      { mark: "points", x: [1, 2], y: [2, 3], colour: [1, "muted"], shape: ["circle", "diamond"], labels: ["a", ""], names: ["a", "b"], rows: [1, 0] },
+      { mark: "points", x: [1, 2], y: [2, 3], colour: [1, "muted"], shape: ["circle", "diamond"], labels: ["a", ""], names: ["a", "b"], rows: [1, 0], area: [1, 4] },
     ] },
   ],
   legend: [{ label: "a", colour: 1, shape: "line" }, { label: "band", colour: "ink", shape: "band" }, { label: "limit", colour: "limit", shape: "dash" }, { label: "b", colour: 3, shape: "triangle" }],
@@ -134,6 +134,7 @@ is("a figure with three panels, every mark and a table has no fault", faultOf(wh
     "an interval without an end": [(f) => (three(f).marks[6].high.pop(), f), /1 values in high, not 2/],
     "an interval along no axis": [(f) => ((three(f).marks[6].axis = "z"), f), /neither x nor y/],
     "a point without a height": [(f) => (three(f).marks[7].y.pop(), f), /1 values in y, not 2/],
+    "an area that is too large": [(f) => ((three(f).marks[7].area = [1, 12]), f), /area that is not from 1 to 9/],
     "a shape that is none": [(f) => ((three(f).marks[7].shape[0] = "star"), f), /shape that is none \(circle, square, triangle, diamond\)/],
     "a shape too few": [(f) => (three(f).marks[7].shape.pop(), f), /1 values in shape, not 2/],
     "a label too few": [(f) => (three(f).marks[7].labels.pop(), f), /1 values in labels, not 2/],
@@ -1848,6 +1849,60 @@ console.log("\nplots.regressionInfluence(): PATworks' own tests, NumPy on the be
   }), []);
 }
 
+const { outlierTriage } = pw.plots;
+console.log("\nplots.outlierTriage(): PATworks' own tests, NumPy on the beers, and what it refuses\n");
+{
+  const { triage, heldOut } = cases;
+  const planted = madeUp({ X: triage.X, y: triage.y });
+  const figure = await outlierTriage(await pw.pipeline(pw.pls({ components: 1 })).fit(planted), planted);
+  sound("three samples that were made unusual", figure);
+  const kinds = column(figure.tables[0], "Class");
+  is("each has the class of what was done to it", Object.fromEntries(Object.keys(triage.classes).map((row) => [row, kinds[row - 1]])), triage.classes);
+  is("... and is counted, and named", [Object.entries(figure.info.counts).map(([kind, n]) => kinds.filter((one) => one === kind).length === n), ["S2", "S10", "S80"].every((id) => written(marksOf(figure, "points")[0]).includes(id))], [[true, true, true, true, true], true]);
+  const both = madeUp({ X: [...heldOut.own.X, ...heldOut.test.X], y: [...heldOut.own.y, ...heldOut.test.y], own: 24 });
+  const model = await pw.pipeline(pw.pls({ components: 2 })).fit(both.role("calibration"));
+  const held = await outlierTriage(model, both);
+  sound("six new samples", held);
+  const { xScores } = await model.latentVariables();
+  const own = matrixOf(xScores, 2);
+  const G = [0, 1].map((a) => [0, 1].map((b) => own.reduce((sum, row) => sum + row[a] * row[b], 0)));
+  const d = G[0][0] * G[1][1] - G[0][1] * G[1][0];
+  const { values } = await model.predict(both);
+  const s2 = Array.from(values).slice(0, 24).reduce((sum, v, i) => sum + (v - both.y[i]) ** 2, 0) / 21;
+  const expected = matrixOf((await model.transform(both)).scores, 2).slice(24).map(([a, b], i) => Math.abs(both.y[24 + i] - values[24 + i]) / Math.sqrt(s2 * (1 + 1 / 24 + (a * a * G[1][1] - 2 * a * b * G[0][1] + b * b * G[0][0]) / d)));
+  within("the studentized residual of a new sample, by its leverage", relative(Array.from(column(held.tables[0], "Studentized residual")).slice(24), expected), heldOut.relTol);
+  is("a new sample has no Cook's distance, and the size of an ordinary point", [Array.from(column(held.tables[0], "Cook's distance / (4/n)")).slice(24), marksOf(held, "points")[0].area.slice(24)], [Array(6).fill(NaN), Array(6).fill(1)]);
+}
+{
+  const figure = await outlierTriage(plain, beer);
+  sound("the beers", figure);
+  const [table] = figure.tables;
+  is("the class of each beer is NumPy's", column(table, "Class"), byHand.classes);
+  const limit = (i) => (i < 40 ? byHand.t2CalibrationLimit : byHand.t2Limit);
+  within("T² over the limit of its own part of the study, Q over its limit, Cook's distance over 4/n and the studentized residual are NumPy's, relative", Math.max(relative(column(table, "T2 / limit"), byHand.t2.map((v, i) => v / limit(i))), relative(column(table, "Q / limit"), byHand.q.map((v) => v / byHand.qLimits["jackson-mudholkar"])), relative(Array.from(column(table, "Cook's distance / (4/n)")).slice(0, 40), byHand.cook.map((v) => 10 * v)), relative(column(table, "Studentized residual"), byHand.studentized)), 1e-8);
+  const [points] = marksOf(figure, "points");
+  within("the area of a point grows with the root of its Cook's distance, as in PATworks", apart(points.area.slice(0, 40), byHand.cook.map((v) => Math.min(180, 44 + 28 * Math.sqrt(10 * v)) / 44)), 1e-8);
+  is("the colour says the class, the shape the part of the study", [points.colour, points.shape], [byHand.classes.map((kind) => ({ inlier: 1, "good-leverage": 3, "spectral-residual": 2, "influential-assay-suspect": "ink" })[kind]), beer.ids.map((_, i) => (i < 40 ? "circle" : "diamond"))]);
+  is("both limits are at 1", marksOf(figure, "rule").map(({ axis, at }) => [axis, at]), [["x", 1], ["y", 1]]);
+  const wide = await outlierTriage(plain, beer, { confidence: 0.99 });
+  check("another confidence, other limits", wide.info.qLimit > figure.info.qLimit && wide.info.t2CalibrationLimit > figure.info.t2CalibrationLimit && wide.panels[0].x.label.includes("99 %"));
+  const unassayed = await outlierTriage(plain, new pw.Dataset({ ...beer, y: beer.y.map((v, i) => (i < 40 ? v : NaN)) }));
+  sound("test samples without reference values", unassayed);
+  is("test samples without reference values are judged by their spectra", column(unassayed.tables[0], "Class").slice(40).filter((kind) => kind === "influential-assay-suspect").length, 0);
+  const other = await outlierTriage(plain, new pw.Dataset({ ...beer, roles: beer.roles.map((role) => (role === "test" ? "calibration" : "validation")) }));
+  sound("the parts under other names", other);
+  is("the samples of the model are found by their ids, not by their role", column(other.tables[0], "Class"), byHand.classes);
+  is("calls are refused, each with its reason", await unrefused(outlierTriage, {
+    "new samples alone": [[plain, beer.role("test")], /^NOT_CALIBRATION.*Give the whole study.*\(patworks:diagnostics:InfluenceCalibrationOnly\)/],
+    "other samples as the calibration": [[plain, new pw.Dataset({ ...beer.role("test"), roles: Array(20).fill("calibration") })], /^NOT_CALIBRATION/],
+    "a PCA": [[await pw.pca({ numComponents: 2 }).fit(cal), cal], /^UNSUPPORTED_MODEL/],
+    "robustPls()": [[await pw.pipeline(pw.robustPls({ numComponents: 2 })).fit(cal), cal], /^UNSUPPORTED_MODEL.*RobustPLS has none/],
+    "a confidence of 1": [[plain, cal, { confidence: 1 }], /got 1/],
+    "PATworks' 3-D view": [[plain, cal, { viewMode: "3d" }], /viewMode/],
+    "a model that is not fitted": [[pw.pipeline(pw.pls({ components: 2 })), cal], /^NOT_FITTED/],
+  }), []);
+}
+
 // --------------------------------------------------------- several responses
 
 {
@@ -1889,6 +1944,8 @@ console.log("\nplots.regressionInfluence(): PATworks' own tests, NumPy on the be
   await told("... of a model of several asks which", () => pw.plots.latentDiagnostics(model, one), /data\.response\("Fat"\)/);
   await told("the influence in a model of several asks which", () => pw.plots.regressionInfluence(model, one), /data\.response\("Fat"\)/);
   await told("... and in data of several", () => pw.plots.regressionInfluence(ofBoth, both), /^SEVERAL_RESPONSES.*data\.response\("Fat"\)/);
+  await told("the triage of a model of several asks which", () => pw.plots.outlierTriage(model, one), /data\.response\("Fat"\)/);
+  await told("... and of data of several", () => pw.plots.outlierTriage(ofBoth, both), /^SEVERAL_RESPONSES.*data\.response\("Water"\)/);
   await told("the scores of a model of several", () => pw.plots.scores(model, both), /^UNSUPPORTED_MODEL.*data\.response\("Fat"\)/);
 }
 
@@ -1909,6 +1966,7 @@ await called("plots.outlierMap(): the arguments of a call", (d) => pw.plots.outl
 await called("plots.distances(): the arguments of a call", (d) => pw.plots.distances(ofBeer, d, { statistic: "cooks", colorBy: "response" }), { data: cal });
 await called("plots.latentDiagnostics(): the arguments of a call", (d) => pw.plots.latentDiagnostics(ofBeer, d, { components: 2 }), { data: cal });
 await called("plots.regressionInfluence(): the arguments of a call", (d) => pw.plots.regressionInfluence(ofBeer, d), { data: cal });
+await called("plots.outlierTriage(): the arguments of a call", (d) => pw.plots.outlierTriage(ofBeer, d), { data: cal });
 {
   // Predictions, reference and options, changed right after the call.
   const given = () => [{ mine: Array.from(cal.y, (v) => v + 0.5), "cross-validation": Array.from(cal.y, (v) => 2 * v) }, new pw.Dataset({ ...cal, y: cal.y.slice() }), { metrics: "compact", title: "Mine" }];
@@ -1961,6 +2019,7 @@ await called("plots.regressionInfluence(): the arguments of a call", (d) => pw.p
     "distances(model, data)": () => pw.plots.distances(ofBeer, beer, { statistic: "cooks" }),
     "latentDiagnostics(model, data)": () => pw.plots.latentDiagnostics(ofBeer, beer),
     "regressionInfluence(model, data)": () => pw.plots.regressionInfluence(ofBeer, beer),
+    "outlierTriage(model, data)": () => pw.plots.outlierTriage(ofBeer, beer),
   };
   const held = () => JSON.stringify([cal, beer, ofBeer.trainIds, pca.trainIds, pca.scores, cv.predictions]);
   const before = held();

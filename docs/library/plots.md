@@ -387,7 +387,7 @@ print(`${cook.info.numOutside} of ${cal.rows} would move the model more than 4/n
 - Needs: response
 - Model: pls, pcr
 - Script name: plots.latentDiagnostics
-- Compare with: latentDiagnostics, outlierMap
+- Compare with: latentDiagnostics, outlierMap, OutlierTriagePlot
 - Evidence: plots_patworks.json#outliers.latent; plots_reference.json#outliers.path
 
 | Option | What it does | Unit | Default | Start with |
@@ -419,7 +419,7 @@ for (const figure of half < all.info.component ? [await pw.plots.latentDiagnosti
 - Needs: response
 - Model: pls, pcr
 - Script name: plots.regressionInfluence
-- Compare with: regressionInfluence, CooksDistance
+- Compare with: regressionInfluence, CooksDistance, OutlierTriagePlot
 - Evidence: plots_patworks.json#outliers.influence; plots_reference.json#outliers.refitted
 
 | Option | What it does | Unit | Default | Start with |
@@ -437,4 +437,35 @@ const [names, cook, leverage, residual] = ["Sample", "Cook's distance", "Leverag
 const most = cook.reduce((best, v, i) => (v > (cook[best] || 0) ? i : best), 0);
 print(`the model leans most on ${names[most]}: Cook's distance ${cook[most].toPrecision(3)}, leverage ${leverage[most].toPrecision(3)}, measured − fitted ${residual[most].toPrecision(3)}`);
 print(`${figure.info.numAbove} of ${cal.rows} samples are above 4/n = ${figure.info.threshold.toFixed(3)}`);
+```
+
+## OutlierTriagePlot
+
+- Title: figure that sorts unusual samples
+- Stage: model
+- Purpose: Draws T² against Q, each over its limit, with a colour for what is the matter with a sample and a size for its Cook's distance.
+- Use it when: You have a pls() or pcr() model and want one picture of which samples need a look, and what to look for: at the spectrum, at the reference value, or at nothing (good leverage: an extreme sample that fits). Each part of a study has the limit of T² that is right for it, so both limits lie at 1. Give the whole study to see new samples beside the calibration.
+- Not when: You want a verdict. The classes follow from fixed limits, with nothing known about a sample; at 95 % about 1 good sample in 20 is beyond each. "Suspect reference value" of a new sample says only that its prediction is off by more than 2 standard deviations. Leaving samples out moves all limits, and others come up.
+- Also called: triage, outlier, suspicious sample, wrong reference value, bubble chart, archetype, figure, chart
+- Needs: response
+- Model: pls, pcr
+- Script name: plots.outlierTriage
+- Compare with: sampleDiagnostics, outlierMap, RegressionInfluencePlot
+- Evidence: plots_patworks.json#outliers.triage; plots_reference.json#outliers.classes
+
+| Option | What it does | Unit | Default | Start with |
+| --- | --- | --- | --- | --- |
+| confidence | The share of good samples that the limits of T² and of Q should hold | | 0.95 | 0.95 |
+
+<!-- expect: \d+ inlier, \d+ good leverage, \d+ spectral residual, \d+ influential assay suspect -->
+```js
+// Which samples need a look, and what is there to look for: the spectrum or the reference value?
+const model = await template.fit(cal);
+const figure = await pw.plots.outlierTriage(model, cal, {});
+plot(figure);
+const { counts } = figure.info;
+print(["inlier", "good-leverage", "spectral-residual", "influential-assay-suspect"].map((kind) => `${counts[kind]} ${kind.replaceAll("-", " ")}`).join(", "));
+const [names, kinds] = [0, 6].map((k) => figure.tables[0].columns[k].values);
+const suspect = names.filter((_, i) => kinds[i] === "influential-assay-suspect");
+if (suspect.length) print(`look at the reference value of ${suspect.slice(0, 5).join(", ")}`);
 ```

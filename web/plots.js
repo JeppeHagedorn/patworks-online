@@ -2188,5 +2188,80 @@ export function functions({ Dataset, PatworksError, engineCall, formatG, modelIn
     };
   }
 
-  return Object.fromEntries(Object.entries({ spectra, scores, predicted, residuals, blandAltman, qq, residualDistribution, intervals, innerRelation, outlierMap, distances, latentDiagnostics, regressionInfluence }).map(([name, make]) => [name, async (...given) => make(...given.map((value) => stable(value)))]));
+  /** The classes of sampleDiagnostics(), as a legend says them. Any two may lie side by side: three series, and the ink. */
+  const TRIAGE = {
+    inlier: { label: "Inlier", colour: 1 },
+    "good-leverage": { label: "Good leverage: keep", colour: 3 },
+    "spectral-residual": { label: "Spectrum the model does not describe (Q)", colour: 2 },
+    "influential-assay-suspect": { label: "Suspect reference value", colour: "ink" },
+    "not-assessed": { label: "Not assessed", colour: "missing" },
+  };
+  /**
+   * outlierTriage(model, dataset, { confidence, title, subtitle }): T2 and Q of
+   * every sample, each over its own limit, in the colour of its class: inlier,
+   * good leverage, a spectrum that the model does not describe, or a suspect
+   * reference value (plotting.OutlierTriagePlot, by sampleDiagnostics()). The
+   * area of a point grows with its Cook's distance. `model`: a fitted pls() or
+   * pcr(); the samples it was fitted on must be among the data. Their limit of
+   * T2 is that of calibration samples, that of the others the one for new
+   * samples, so that each has its limit at 1.
+   */
+  async function outlierTriage(model, data, options) {
+    const name = "plots.outlierTriage()";
+    options ??= {};
+    onlyOptions(name, options, ["confidence", "title", "subtitle"]);
+    const { confidence } = checkedLimits(name, options);
+    const dataset = datasetOf(name, data);
+    mustBeFitted(name, model, "patworks:diagnostics:UnsupportedModel");
+    if (!["pls1", "pcr"].includes(model?.modelType) || typeof model.sampleDiagnostics !== "function") throw refuse("UNSUPPORTED_MODEL", `${name} takes a fitted pls() or pcr(): ${whatIs(model)}.`, "patworks:diagnostics:UnsupportedModel");
+    const places = placesOfFit(model, dataset);
+    if (!places && !dataset.roles.includes("calibration")) throw refuse("NOT_CALIBRATION", `${name} needs the samples that the model was fitted on among the data (${someOf(model.trainIds, 3)}): they set the limits. Give the whole study.`, "patworks:diagnostics:InfluenceCalibrationOnly");
+    const { rows, limits } = await model.sampleDiagnostics(dataset, { confidence, ...(places && { trainingRows: model.trainIds.slice() }) });
+    const { title, subtitle } = headings(name, options, { title: "Outlier triage", subtitle: aboutModel(model, dataset) });
+    const { ids, roles } = dataset;
+    const of = (field) => Float64Array.from(rows, (row) => row[field]);
+    const [t2, q, cook, studentized] = ["reducedT2", "reducedQ", "normalizedCooksD", "absStudentizedY"].map(of);
+    const kinds = rows.map(({ archetype }) => archetype);
+    // The colour of a point is its class, its shape the part of the study.
+    const parts = [...new Set(roles)].sort((a, b) => rankOf(a) - rankOf(b));
+    const shapes = stylesOf(parts);
+    const groups = Object.keys(TRIAGE).filter((kind) => kinds.includes(kind));
+    const styles = new Map(groups.flatMap((kind) => parts.map((part) => [`${kind} ${part}`, { colour: TRIAGE[kind].colour, shape: shapes.get(part).shape }])));
+    const outside = kinds.map((kind) => kind !== "inlier" && kind !== "not-assessed");
+    const drawn = pointsAt({
+      x: t2, y: q, ids, styles,
+      colour: { kind: "categorical", values: kinds.map((kind, i) => `${kind} ${roles[i]}`), groups: [...styles.keys()] },
+      beyond: farthest(outside, t2.map((v, i) => beyondLimits(v, q[i], cook[i], studentized[i] / 2))),
+      // (PATworks' areas: 44 + 28 sqrt(D / (4/n)) of 44, at most 180.)
+      area: Array.from(cook, (v) => Math.min(180, 44 + 28 * Math.sqrt(v > 0 ? v : 0)) / 44),
+    });
+    const counts = Object.fromEntries(Object.keys(TRIAGE).map((kind) => [kind, kinds.filter((one) => one === kind).length]));
+    const upTo = (list) => [0, Math.max(1.4, 1.08 * (rangeOf(list)?.[1] ?? 0))];
+    const flagged = ids.filter((_, i) => outside[i]);
+    const level = percent(confidence);
+    return {
+      figure: FORM,
+      kind: "outlierTriage",
+      title,
+      subtitle,
+      panels: [{
+        height: 400,
+        x: { label: `T² / its ${level} limit`, domain: upTo(t2) },
+        y: { label: `Q / its ${level} limit`, domain: upTo(q) },
+        marks: [{ mark: "rule", axis: "x", at: 1, colour: "limit", dash: true }, { mark: "rule", axis: "y", at: 1, colour: "limit", dash: true }, drawn.points],
+      }],
+      legend: [
+        ...groups.map((kind) => ({ label: `${TRIAGE[kind].label} (${counts[kind]})`, colour: TRIAGE[kind].colour, shape: parts.length > 1 ? "square" : shapes.get(parts[0]).shape })),
+        ...(parts.length > 1 ? parts.map((part) => ({ label: part, colour: "muted", shape: shapes.get(part).shape })) : []),
+        { label: `${level} limits, of T² for calibration and for new samples`, colour: "limit", shape: "dash" },
+      ],
+      card: [`Good leverage ${counts["good-leverage"]}  ·  Q outliers ${counts["spectral-residual"]}  ·  Suspect reference values ${counts["influential-assay-suspect"]}  ·  n = ${ids.length}`],
+      ...withNote(["A larger point has a larger Cook's distance, which only samples that the model was fitted on have.", ...drawn.notes]),
+      says: `Q over T² of ${samplesOf(ids.length)}, each divided by its limit: ${groups.map((kind) => `${counts[kind]} ${kind.replaceAll("-", " ")}`).join(", ")}${flagged.length ? `; not inliers: ${someOf(flagged)}` : ""}.`,
+      tables: [{ name: "Triage", columns: [{ name: "Sample", values: ids }, { name: "Role", values: roles }, { name: "T2 / limit", values: t2 }, { name: "Q / limit", values: q }, { name: "Cook's distance / (4/n)", values: cook }, { name: "Studentized residual", values: studentized }, { name: "Class", values: kinds }] }],
+      info: { confidence, counts, t2CalibrationLimit: limits.t2Calibration, t2PredictionLimit: limits.t2Prediction, qLimit: limits.q, cooksDistanceLimit: limits.cooksDistance, stableComponents: limits.stableComponents },
+    };
+  }
+
+  return Object.fromEntries(Object.entries({ spectra, scores, predicted, residuals, blandAltman, qq, residualDistribution, intervals, innerRelation, outlierMap, distances, latentDiagnostics, regressionInfluence, outlierTriage }).map(([name, make]) => [name, async (...given) => make(...given.map((value) => stable(value)))]));
 }

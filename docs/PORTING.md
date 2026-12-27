@@ -14,7 +14,7 @@ What each status means:
 
 A page view reproduces the question a PATworks plot answers, not its options or its look. A plot is ported when `pw.plots` answers the same question with the same numbers, from a script and in the Library; its look and MATLAB's linked windows are not. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser; rows added in wave 10 were not judged (–). No status claims equality with MATLAB, which has not been run.
 
-Summary: 225 ported, 46 partly ported, 0 in progress, 5 planned, 4 waiting for a real need, 21 excluded, 18 page view, 30 page view in part, 36 no page view yet (of 385).
+Summary: 225 ported, 47 partly ported, 0 in progress, 5 planned, 4 waiting for a real need, 21 excluded, 18 page view, 29 page view in part, 36 no page view yet (of 385).
 
 The 385 rows name 405 of the 410 public functions and classes; the other 5 are old names kept for compatibility, noted at the row of the current name.
 
@@ -488,7 +488,7 @@ The 385 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `LatentDiagnosticsPlot` | ported | – | – | `pw.plots.latentDiagnostics`: the three panels with one number of `components` (each is a figure, in place of the buttons), of `pls()`, `pcr()`, `robustPls()`, `pw.pca()` and `pw.robustPca()`; the limits are percentiles of the samples the model was fitted on, and a second table has them for every number; all samples of the data lie over their place in it, where PATworks counts each cohort from 1; no selecting of samples. In the page: `index.html#chart-outliers` at the component count chosen with `index.html#lv` |
 | `linkSelections` | page view | – | – | a sample selected in one chart is selected in all: `index.html#selection-text` |
 | `LoadingsPlot` | no page view yet | – | – | the PCA loadings are only a CSV export; the numbers: `pw.pca` |
-| `OutlierTriagePlot` | page view in part | – | – | `index.html#table-diagnostics`: T², Q, Cook's distance and the triage of every sample, sortable; `index.html#chart-outliers` draws T² against Q without the triage; missing: the map with the samples coloured by their triage and sized by Cook's distance, and its 3-D view |
+| `OutlierTriagePlot` | partly ported | – | – | `pw.plots.outlierTriage`: reduced T² against reduced Q of a `pls()` or `pcr()` of one response, coloured by the class of `fitted.sampleDiagnostics()`, the area by Cook's distance; missing: the 3-D view, selecting samples. In the page: `index.html#table-diagnostics` |
 | `plotBootstrapCI` | no page view yet | – | – | the numbers: `pw.bootstrapPLS`, `pw.bootstrapPCA` |
 | `plotCVSplits` | page view in part | – | – | `index.html#batch-card`: for a study with batches, which batches train and which are held out in every fold, with a batch on both sides outlined; by batch, not by sample; missing: studies without batches (there the fold of each sample is a column of the predictions CSV), repeats and gaps |
 | `plotDesignSpace` | no page view yet | – | – | the numbers: `pw.doe.designSpaceMC` |

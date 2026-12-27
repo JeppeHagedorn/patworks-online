@@ -6141,6 +6141,7 @@ plot(await pw.plots.outlierMap(model, beer, { colorBy: "role" }));            //
 plot(await pw.plots.distances(model, beer, { statistic: "q" }));              // a bar for each sample; or "t2", "cooks"
 plot(await pw.plots.latentDiagnostics(model, beer, { components: 2 }));      // with the first two alone
 plot(await pw.plots.regressionInfluence(model, cal, { method: "refit" }));   // Cook's distance; residual over leverage
+plot(await pw.plots.outlierTriage(model, beer));                             // what is the matter with which sample
 ```
 
 PATworks' plots (`patworks.plot`, `patworks.plotting`), one after the other: the
@@ -6287,6 +6288,11 @@ was fitted on (`latentDiagnostics()`). PATworks' buttons are the option
 of each calibration sample, and measured minus fitted over the leverage. The test
 data of PATworks against the equation of Cook, to 2 · 10⁻¹¹; "refit" against 40
 fits of a PLS in NumPy, to 10⁻⁷.
+
+`plotting.OutlierTriagePlot` (`pw.plots.outlierTriage`): T² and Q over the limit of
+each part of the study, in the colour of the class that `sampleDiagnostics()` gives,
+the area as PATworks has it. The classes of all 60 beers are those of a calculation
+in NumPy. The 3-D view is not here.
 
 A figure holds at most 2.5 million values, and those of one run at most 120 MB.
 Only the figures near what is on screen hold a bitmap, as Safari allows a page

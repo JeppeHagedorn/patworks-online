@@ -582,7 +582,7 @@ print(`predictions vary by ${spread(0)} (SD) through SNV and by ${spread(1)} thr
 - Also called: outlier, triage, suspicious sample, good leverage, bad leverage, archetype
 - Needs: response
 - On the page: diagnostics-panel
-- Compare with: regressionInfluence, HotellingT2, QResiduals, mccvOutlierMap
+- Compare with: regressionInfluence, HotellingT2, QResiduals, mccvOutlierMap, OutlierTriagePlot
 - Evidence: diagnostics_patworks.json#sampleDiagnostics[matchesIndependentReference]
 
 ## modelContributions

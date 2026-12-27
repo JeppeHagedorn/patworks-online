@@ -17,5 +17,6 @@
  "t2 against q": ["outlierMap"],
  "bar chart of the samples": ["distances+DistancesPlot"],
  "t2 and q with fewer components": ["LatentDiagnosticsPlot"],
- "residual against leverage": ["RegressionInfluencePlot"]
+ "residual against leverage": ["RegressionInfluencePlot"],
+ "bubble chart": ["OutlierTriagePlot"]
 }
