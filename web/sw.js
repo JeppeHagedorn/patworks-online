@@ -392,7 +392,9 @@ async function networkFirst(event) {
   try {
     const answer = await (stall ? Promise.race([network, stall]) : network);
     clearTimeout(stalled);
-    if (answer !== "stalled" && (answer.ok || !appFile)) return answer;
+    // A page that has moved is no error page: the browser follows the redirect, which a worker sees as neither ok nor with a
+    // status. (The browser takes no redirected sw.js, so a worker that kept the page here could never be replaced.)
+    if (answer !== "stalled" && (answer.ok || answer.type === "opaqueredirect" || !appFile)) return answer;
     // An error page or a stalled request: the copy, if there is one.
     const cached = await fromCache(event, await currentCopy());
     if (cached) return cached;
