@@ -543,7 +543,7 @@ print(`predictions vary by ${spread(0)} (SD) through SNV and by ${spread(1)} thr
 - Also called: influence, influential, outlier, cook, d, leave one out
 - Needs: response
 - On the page: diagnostics-panel
-- Compare with: Leverage, StudentizedResiduals, regressionInfluence, mccvOutlierMap
+- Compare with: Leverage, StudentizedResiduals, regressionInfluence, mccvOutlierMap, distances+DistancesPlot
 - Evidence: diagnostics_patworks.json#regressionInfluence[plsPathMatchesDeletedCalibrationScoreRegressions]; diagnostics_independent.json#cases[pls4_snv]
 
 ## StudentizedResiduals

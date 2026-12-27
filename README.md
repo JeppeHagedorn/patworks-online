@@ -6138,6 +6138,7 @@ plot(await pw.plots.residualDistribution(cv, cal, { bins: "fd" }));
 plot(await pw.plots.intervals(await pw.splitConformal(template).fit(cal), beer.role("test")));
 plot(await pw.plots.innerRelation(model, beer, { components: [1, 2] }));     // t against u
 plot(await pw.plots.outlierMap(model, beer, { colorBy: "role" }));            // T² against Q with their limits
+plot(await pw.plots.distances(model, beer, { statistic: "q" }));              // a bar for each sample; or "t2", "cooks"
 ```
 
 PATworks' plots (`patworks.plot`, `patworks.plotting`), one after the other: the
@@ -6270,6 +6271,10 @@ the data that are drawn, or all of them; for a PCA, which does not keep them, th
 are looked for by their ids, and refused if they have changed. T², Q and all limits
 are NumPy's and SciPy's on beer to 10⁻⁹, those of a PCA also those of a `pcr()` on
 the same samples. Not compared with MATLAB.
+
+`plot.distances` and `plotting.DistancesPlot`: the same numbers as a bar for each
+sample, or Cook's distance (`cooksDistance()`) of the samples that the model was
+fitted on, with 4/n; NumPy's on beer to 10⁻⁸.
 
 A figure holds at most 2.5 million values, and those of one run at most 120 MB.
 Only the figures near what is on screen hold a bitmap, as Safari allows a page

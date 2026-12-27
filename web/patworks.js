@@ -20778,5 +20778,6 @@ export const plots = Object.freeze({
   intervals: (...args) => viaPart(plotPart, "intervals", args, false),
   innerRelation: (...args) => viaPart(plotPart, "innerRelation", args, false),
   outlierMap: (...args) => viaPart(plotPart, "outlierMap", args, false),
+  distances: (...args) => viaPart(plotPart, "distances", args, false),
 });
 // ============================================================ end of plots

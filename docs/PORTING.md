@@ -14,7 +14,7 @@ What each status means:
 
 A page view reproduces the question a PATworks plot answers, not its options or its look. A plot is ported when `pw.plots` answers the same question with the same numbers, from a script and in the Library; its look and MATLAB's linked windows are not. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser; rows added in wave 10 were not judged (–). No status claims equality with MATLAB, which has not been run.
 
-Summary: 221 ported, 46 partly ported, 0 in progress, 5 planned, 4 waiting for a real need, 21 excluded, 18 page view, 34 page view in part, 36 no page view yet (of 385).
+Summary: 223 ported, 46 partly ported, 0 in progress, 5 planned, 4 waiting for a real need, 21 excluded, 18 page view, 32 page view in part, 36 no page view yet (of 385).
 
 The 385 rows name 405 of the 410 public functions and classes; the other 5 are old names kept for compatibility, noted at the row of the current name.
 
@@ -438,7 +438,7 @@ The 385 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `cvCurve` | page view | – | – | `index.html#chart-rmse` (RMSEC and RMSECV), `index.html#chart-class-cv` (PLS-DA) |
 | `cvSchemes` | no page view yet | – | – | the designs themselves: `pw.makeSplits` |
 | `designSpace` | no page view yet | – | – | the numbers: `pw.doe.fitResponseSurface`, `pw.doe.designSpaceMC` |
-| `distances` | page view in part | – | – | T² and Q of every sample as one map (`index.html#chart-outliers`) and as columns with Cook's distance (`index.html#table-diagnostics`); per spectrum in order for a new sequence (`monitor.html#chart-tq`); no bars per calibration sample |
+| `distances` | ported | – | – | `pw.plots.distances`: a bar for each sample, `statistic: "t2"`, `"q"` (models and limits as `pw.plots.outlierMap`) or `"cooks"` (`pls()`, `pcr()`, `mlr()`; the samples the model was fitted on are found by their ids, else by their role); one response in place of `Response`. In the page: `index.html#chart-outliers`, `index.html#table-diagnostics`, `monitor.html#chart-tq` |
 | `effects` | no page view yet | – | – | its numbers are there: `pw.partialDependence()` and `pw.accumulatedLocalEffects()` |
 | `embedding` | no page view yet | – | – | its maps are there: `pw.tsne()` and `pw.umap()` |
 | `importance` | page view in part | – | – | VIP of one variable at a time, when you point at `index.html#chart-coef`, and of all in the CSV export; not drawn; no selectivity ratio (`fitted.selectivityRatio()`) |
@@ -478,7 +478,7 @@ The 385 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `calculateYLimForXLim` | page view | – | – | the y range fits what is shown (`plot.js#padded`); `index.html#view-model` shows the window alone |
 | `DetectionPerformancePlot` | no page view yet | – | – | ROC and precision-recall curves; the numbers: `pw.detectionPerformance` |
 | `Display` | page view | – | – | interface of the older plots; the page draws with `plot.js#Chart` |
-| `DistancesPlot` | page view in part | – | – | as `plot.distances`: `index.html#chart-outliers`, `index.html#table-diagnostics` |
+| `DistancesPlot` | ported | – | – | as `plot.distances`: `pw.plots.distances`, and one distance against another in `pw.plots.outlierMap`; of a fitted model, not of lists of distances; no `ColorMode`, no `Annotations` (the names of those outside). In the page: `index.html#chart-outliers`, `index.html#table-diagnostics` |
 | `ExplainedVariancePlot` | page view in part | – | – | as `plot.scree`: `index.html#table-lv`, not drawn |
 | `FeatureSelectionPlot` | page view | – | – | `index.html#chart-spectra` shades the excluded ranges and dims what lies outside the window |
 | `getColorsFromLabels` | page view | – | – | one colour and shape per class, or per entry of a column with up to eight: `index.html#class-legend-spectra`, `index.html#class-legend-pca` |

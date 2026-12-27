@@ -1677,6 +1677,59 @@ console.log("\nplots.outlierMap(): PATworks' own tests, NumPy on the beers, and 
   }), []);
 }
 
+const { distances } = pw.plots;
+console.log("\nplots.distances(): PATworks' own tests, NumPy on the beers, and what it refuses\n");
+{
+  const { distances: stated, cooks, grey, map } = cases;
+  const figure = await distances(ofTests, spikedData);
+  sound("Hotelling T²", figure);
+  const parts = await byParts(ofTests, spikedData);
+  within("T² is the default, a bar for each sample", relative(marksOf(figure, "bars")[0].to, parts.t2), map.relTol);
+  is("... under its name, over the order of the samples", [figure.title, figure.panels[0].x.label], [stated.title, stated.xLabel]);
+  const ofQ = await distances(ofTests, spikedData, { statistic: "q", colorBy: "role" });
+  sound("Q", ofQ);
+  const values = column(ofQ.tables[0], "Q residual");
+  within("Q", relative(values, parts.q), map.relTol);
+  is("which are above the limit, the line at it, the parts of the study, and the names of at most five", [column(ofQ.tables[0], "Outside limit"), marksOf(ofQ, "rule")[0].at, labels(ofQ).slice(0, 2), written(marksOf(ofQ, "bars")[0]).length, written(marksOf(ofQ, "bars")[0]).includes("S25")], [Array.from(values, (v) => v > ofQ.info.limit), ofQ.info.limit, stated.groups, Math.min(stated.labels, ofQ.info.numOutside), true]);
+  const cook = await distances(ofTests, data(), { statistic: "cooks" });
+  sound("Cook's distance", cook);
+  const own = await ofTests.regressionInfluence(data().role("calibration"));
+  within("Cook's distance: of the calibration alone, as regressionInfluence() gives it", relative(marksOf(cook, "bars")[0].to, own.paths.at(-1).rows.map((row) => row.cooksDistance)), cooks.relTol);
+  is("... with the rows that are theirs, the line at 4/n and its name", [column(cook.tables[0], "Row"), cook.info.limit, cook.title], [Array.from({ length: cooks.rows }, (_, i) => i + 1), 4 / cooks.rows, cooks.title]);
+  const colorBy = data().ids.map((_, i) => (grey.rows.includes(i + 1) ? NaN : grey.constant));
+  const even = await distances(ofTests, data(), { colorBy });
+  sound("one value for all but two", even);
+  is("samples without a value to colour them by are grey", [column(even.tables[0], "Missing").flatMap((yes, i) => (yes ? [i + 1] : [])), Array.from(marksOf(even, "bars")[0].values).flatMap((v, i) => (Number.isNaN(v) ? [i + 1] : []))], [grey.rows, grey.rows]);
+}
+{
+  const [ofT2, ofQ, cook] = await Promise.all(["t2", "q", "cooks"].map((statistic) => distances(plain, beer, { statistic })));
+  within("the bars of the beers are NumPy's, relative", Math.max(relative(marksOf(ofT2, "bars")[0].to, byHand.t2), relative(marksOf(ofQ, "bars")[0].to, byHand.q), relative(marksOf(cook, "bars")[0].to, byHand.cook)), 1e-8);
+  is("the same limits as in outlierMap()", [ofT2.info.limit, ofQ.info.limit], await outlierMap(plain, beer).then(({ info }) => [info.t2Limit, info.qLimit]));
+  // The samples in another order: each keeps its number.
+  const turned = beer.take(beer.ids.map((_, i) => 59 - i));
+  const other = await distances(plain, turned, { statistic: "cooks", colorBy: "response" });
+  sound("the samples turned round", other);
+  is("the samples of the model are found by their ids, whatever their order", [column(other.tables[0], "Sample"), Array.from(marksOf(other, "bars")[0].to), column(other.tables[0], "Row")[0], Array.from(marksOf(other, "bars")[0].values)], [cal.ids.slice().reverse(), Array.from(marksOf(cook, "bars")[0].to).reverse(), 21, Array.from(cal.y).reverse()]);
+  const renamed = new pw.Dataset({ ...cal, ids: cal.ids.map((id) => `new ${id}`) });
+  is("... or by their role, under other names", Array.from(marksOf(await distances(plain, renamed, { statistic: "cooks" }), "bars")[0].to), Array.from(marksOf(cook, "bars")[0].to));
+  const three = (d) => new pw.Dataset({ ...d, X: d.X.filter((_, k) => k % d.cols < 3), axis: d.axis.slice(0, 3) });
+  const linear = await distances(await pw.pipeline(pw.mlr()).fit(three(cal)), three(cal), { statistic: "cooks" });
+  sound("mlr()", linear);
+  const exact = await distances(await pw.pipeline(pw.mlr()).fit(madeUp({ X: cases.influence.X, y: cases.influence.exact })), madeUp({ X: cases.influence.X, y: cases.influence.exact }), { statistic: "cooks" });
+  sound("an exact fit", exact);
+  check("an exact fit has no Cook's distance, and the note says why", exact.info.numOutside === 0 && /No sample has Cook's distance: the model fits exactly/.test(exact.note), exact.note);
+  const pca = await pw.pca({ numComponents: 2 }).fit(cal);
+  is("calls are refused, each with its reason", await unrefused(distances, {
+    "a statistic that is none": [[plain, cal, { statistic: "leverage" }], /must be "t2", "q" or "cooks"; got "?leverage/],
+    "Cook's distance of a PCA": [[pca, cal, { statistic: "cooks" }], /^UNSUPPORTED_MODEL.*\(patworks:plot:UnsupportedModel\)/],
+    "... of samples it was not fitted on": [[plain, beer.role("test"), { statistic: "cooks" }], /^NOT_CALIBRATION/],
+    "... without reference values": [[plain, new pw.Dataset({ ...cal, y: cal.y.map((v, i) => (i ? v : NaN)) }), { statistic: "cooks" }], /^MISSING_RESPONSES.*C1 has none.*\(patworks:plot:NoReference\)/],
+    "T² of mlr()": [[await pw.pipeline(pw.mlr()).fit(three(cal)), three(cal)], /^UNSUPPORTED_MODEL/],
+    "a model that is not fitted": [[pw.pipeline(pw.pls({ components: 2 })), cal, { statistic: "cooks" }], /^NOT_FITTED/],
+    "PATworks' other option": [[plain, cal, { response: 1 }], /response/],
+  }), []);
+}
+
 // --------------------------------------------------------- several responses
 
 {
@@ -1712,6 +1765,8 @@ console.log("\nplots.outlierMap(): PATworks' own tests, NumPy on the beers, and 
   const ofBoth = await pw.pipeline(pw.pls({ components: 2 })).fit(one);
   await same("the outlier map, which is of the spectra alone", (d) => pw.plots.outlierMap(ofBoth, d));
   check("... also of a model of several, whose limits it has", (await pw.plots.outlierMap(model, both)).info.qLimit === (await model.diagnostics(both)).limits.q);
+  await same("the distances of the spectra", (d) => pw.plots.distances(ofBoth, d, { statistic: "q" }));
+  await told("Cook's distance of data of several asks which", () => pw.plots.distances(ofBoth, both, { statistic: "cooks" }), /^SEVERAL_RESPONSES.*data\.response\("Fat"\)/);
   await told("the scores of a model of several", () => pw.plots.scores(model, both), /^UNSUPPORTED_MODEL.*data\.response\("Fat"\)/);
 }
 
@@ -1729,6 +1784,7 @@ await called("plots.residualDistribution(): the arguments of a call", (d) => pw.
 await called("plots.intervals(): the arguments of a call", (d) => pw.plots.intervals(withIntervals, d), { data: cal });
 await called("plots.innerRelation(): the arguments of a call", (d) => pw.plots.innerRelation(ofBeer, d, { components: [1, 2], colorBy: "response" }), { data: cal });
 await called("plots.outlierMap(): the arguments of a call", (d) => pw.plots.outlierMap(ofBeer, d, { colorBy: "response", calibration: d }), { data: cal });
+await called("plots.distances(): the arguments of a call", (d) => pw.plots.distances(ofBeer, d, { statistic: "cooks", colorBy: "response" }), { data: cal });
 {
   // Predictions, reference and options, changed right after the call.
   const given = () => [{ mine: Array.from(cal.y, (v) => v + 0.5), "cross-validation": Array.from(cal.y, (v) => 2 * v) }, new pw.Dataset({ ...cal, y: cal.y.slice() }), { metrics: "compact", title: "Mine" }];
@@ -1778,6 +1834,7 @@ await called("plots.outlierMap(): the arguments of a call", (d) => pw.plots.outl
     "innerRelation(model, data)": () => pw.plots.innerRelation(ofBeer, beer, { components: [1, 2] }),
     "outlierMap(model, data)": () => pw.plots.outlierMap(ofBeer, beer, { colorBy: "role" }),
     "outlierMap(pca, data)": () => pw.plots.outlierMap(pca, beer),
+    "distances(model, data)": () => pw.plots.distances(ofBeer, beer, { statistic: "cooks" }),
   };
   const held = () => JSON.stringify([cal, beer, ofBeer.trainIds, pca.trainIds, pca.scores, cv.predictions]);
   const before = held();

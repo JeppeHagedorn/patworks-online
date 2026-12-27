@@ -1945,5 +1945,104 @@ export function functions({ Dataset, PatworksError, engineCall, formatG, modelIn
     };
   }
 
-  return Object.fromEntries(Object.entries({ spectra, scores, predicted, residuals, blandAltman, qq, residualDistribution, intervals, innerRelation, outlierMap }).map(([name, make]) => [name, async (...given) => make(...given.map((value) => stable(value)))]));
+  /**
+   * distances(model, dataset, { statistic, calibration, confidence,
+   * qLimitMethod, colorBy, numLabels, title, subtitle }): one bar for each
+   * sample, with the limit (patworks.plot.distances, plotting.DistancesPlot).
+   * `statistic`: "t2" (Hotelling T2), "q" (the residual), both with the limits
+   * and the models of outlierMap(), or "cooks": how far a fitted pls(), pcr()
+   * or mlr() would move without each of the samples it was fitted on, with the
+   * line at 4/n; only those samples have it, and only they are drawn
+   * (`confidence` and `qLimitMethod` are of the other two).
+   */
+  async function distances(model, data, options) {
+    const name = "plots.distances()";
+    options ??= {};
+    onlyOptions(name, options, ["statistic", "calibration", "confidence", "qLimitMethod", "colorBy", "numLabels", "title", "subtitle"]);
+    const { statistic = "t2", calibration } = options;
+    if (!["t2", "q", "cooks"].includes(statistic)) throw refuse("INVALID_OPTION", `statistic of ${name} must be "t2", "q" or "cooks"; got ${shown(statistic)}.`);
+    const { confidence, numLabels } = checkedLimits(name, options);
+    const whole = datasetOf(name, data);
+    const level = percent(confidence);
+    const notes = [];
+    let dataset = whole;
+    let rows = whole.ids.map((_, i) => i);
+    let colour;
+    let found;
+    if (statistic === "cooks") {
+      mustBeFitted(name, model, "patworks:plot:UnsupportedModel");
+      if (typeof model?.cooksDistance !== "function") throw refuse("UNSUPPORTED_MODEL", `${name} draws Cook's distance of pls(), pcr() and mlr(): ${whatIs(model)}.`, "patworks:plot:UnsupportedModel");
+      const source = calibration === undefined || calibration === null ? whole : datasetOf(`calibration of ${name}`, calibration);
+      const own = calibrationAmong(model, source);
+      needsReference("Cook's distance", own.data);
+      const { rows: each, criticalValue } = await model.cooksDistance(own.data);
+      // In the order of the data, whatever that of the fit was.
+      const order = own.rows.map((_, k) => k).sort((a, b) => own.rows[a] - own.rows[b]);
+      rows = order.map((k) => own.rows[k]);
+      dataset = source.take(rows);
+      colour = coloursAt(colouring(name, source, options.colorBy), rows);
+      found = { values: Float64Array.from(order, (k) => each[k].cooksDistance), limit: criticalValue, limitText: "4/n, a line to look from", label: "Cook's distance", title: "Cook's distance", method: "4/n", reference: `the ${rows.length} samples drawn` };
+      const undefinedOnes = found.values.filter(Number.isNaN).length;
+      if (undefinedOnes) notes.push(`${undefinedOnes === rows.length ? "No sample has" : `${samplesOf(undefinedOnes)} ${undefinedOnes === 1 ? "has" : "have"} no`} Cook's distance: the model fits exactly, or nothing is left to compare with.`);
+      if (rows.length < source.rows) notes.push(`Only the ${rows.length} samples that the model was fitted on have a Cook's distance.`);
+    } else {
+      colour = colouring(name, whole, options.colorBy);
+      const { limits, components, unit, reference, notes: said, ...both } = await distancesOf(name, model, whole, { ...options, confidence });
+      notes.push(...said);
+      const method = options.qLimitMethod ?? "jackson-mudholkar";
+      found = statistic === "t2"
+        ? { limitText: `T² limit for new samples, ${level}`, label: `Hotelling T² (${components} ${unit})`, title: "Hotelling T²", method: `F distribution, ${level}` }
+        : { limitText: `Q limit, ${level}`, label: "Q residual", title: "Q residuals", method: `${method}, ${level}` };
+      Object.assign(found, { values: both[statistic], limit: limits[statistic], reference });
+    }
+    const { values, limit, label } = found;
+    const { title, subtitle } = headings(name, options, { title: found.title, subtitle: aboutModel(model, dataset) });
+    const { ids } = dataset;
+    const n = ids.length;
+    const all = ids.map((_, i) => i);
+    const above = Array.from(values, (v) => v > limit);
+    const beyond = farthest(above, values);
+    const named = new Set(beyond.slice(0, numLabels));
+    if (named.size && beyond.length > named.size) notes.push(namesWritten(named.size, beyond.length));
+    const colours = coloursOf(colour.groups);
+    // (Of very many those with a name, and an even spread of the others.)
+    let drawn = all;
+    if (n > POINTS.most) {
+      const picked = new Set([...named, ...spread([all.filter((i) => !named.has(i))], Math.max(1, POINTS.most - named.size))]);
+      drawn = all.filter((i) => picked.has(i));
+      notes.push(`${drawn.length} of ${n} samples are drawn, evenly spread; the table has all.`);
+    }
+    const bars = { mark: "bars", at: drawn.map((i) => i + 1), to: Float64Array.from(drawn, (i) => values[i]), colour: colour.kind === "categorical" ? drawn.map((i) => colours.get(colour.values[i])) : 1, names: drawn.map((i) => ids[i]), rows: drawn, ...(named.size && { labels: drawn.map((i) => (named.has(i) ? ids[i] : "")) }) };
+    const legend = colour.kind === "categorical" ? legendOf(colour.groups, (group) => ({ colour: colours.get(group), shape: "square" })) : [];
+    let scale;
+    if (colour.kind === "continuous") {
+      bars.values = Float64Array.from(drawn, (i) => colour.values[i]);
+      scale = { map: "sequential", domain: rangeOf(colour.values) ?? [0, 0], label: colour.label };
+      if (colour.missing.includes(true)) legend.push({ label: MISSING, colour: "missing", shape: "square" });
+    }
+    if (colour.missing?.every(Boolean)) notes.push("No sample has a value to colour it by.");
+    const limited = Number.isFinite(limit);
+    if (limited) legend.push({ label: `${found.limitText}: ${numberText(limit)}`, colour: "limit", shape: "dash" });
+    const names = beyond.map((i) => ids[i]);
+    return {
+      figure: FORM,
+      kind: "distances",
+      title,
+      subtitle,
+      panels: [{
+        x: { label: "Sample (row order)", domain: [0, n + 1], whole: true },
+        y: { label, domain: [0, 1.1 * (rangeOf(values, [limit])?.[1] || 1)] },
+        ...(scale && { scale }),
+        marks: [bars, ...(limited ? [{ mark: "rule", axis: "y", at: limit, colour: "limit", dash: true }] : [])],
+      }],
+      legend,
+      card: [`Above the ${statistic === "cooks" ? "line" : "limit"} ${names.length} of ${n}`],
+      ...withNote(notes),
+      says: `${found.title} of ${samplesOf(n)}, a bar for each${colouredBy(colour)}${limited ? `; ${names.length ? `${names.length} ${names.length === 1 ? "is" : "are"} above ${numberText(limit)}: ${someOf(names)}` : `none is above ${numberText(limit)}`}` : ""}.`,
+      tables: [{ name: "Distances", columns: [{ name: "Sample", values: ids }, { name: "Row", values: rows.map((i) => i + 1), quiet: true }, { name: label, values }, { name: "Outside limit", values: above }, ...colourColumns(colour)] }],
+      info: { statistic, limit, limitMethod: found.method, limitReference: found.reference, numOutside: names.length, colorKind: colour.kind },
+    };
+  }
+
+  return Object.fromEntries(Object.entries({ spectra, scores, predicted, residuals, blandAltman, qq, residualDistribution, intervals, innerRelation, outlierMap, distances }).map(([name, make]) => [name, async (...given) => make(...given.map((value) => stable(value)))]));
 }

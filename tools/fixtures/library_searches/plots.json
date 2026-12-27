@@ -14,5 +14,6 @@
  "histogram": ["ResidualDistributionPlot"],
  "coverage figure": ["intervals"],
  "t against u": ["innerRelation+InnerRelationsPlot"],
- "t2 against q": ["outlierMap"]
+ "t2 against q": ["outlierMap"],
+ "bar chart of the samples": ["distances+DistancesPlot"]
 }

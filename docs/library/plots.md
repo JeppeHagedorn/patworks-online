@@ -317,7 +317,7 @@ for (const { component, r2, n } of figure.info.lines) print(`LV${component}: R²
 - Not when: You want a rule for leaving samples out. Of good samples about 1 in 20 lies beyond each 95 % limit. The line of T² is the one for new samples, for every point: for samples that the model was fitted on it is generous, and outlierTriage() has their own. Two groups in the data make limits that hold for neither.
 - Also called: outlier, residual distance, score distance, leverage plot, hotelling, spe, figure, chart
 - Needs: nothing
-- Compare with: HotellingT2, QResiduals, scores+ScoresPlot+addConfidenceEllipse
+- Compare with: distances+DistancesPlot, HotellingT2, QResiduals, scores+ScoresPlot+addConfidenceEllipse
 - Evidence: plots_patworks.json#outliers.map; plots_reference.json#outliers
 
 | Option | What it does | Unit | Default | Start with |
@@ -338,4 +338,40 @@ plot(figure);
 const { numOutside, quadrants } = figure.info;
 print(`${numOutside} of ${cal.rows} samples are outside a limit; by chance about ${(2 * 0.05 * cal.rows).toFixed(1)}`); // two limits of 95 %
 for (const { quadrant, n } of quadrants) if (n) print(`${quadrant}: ${n}`);
+```
+
+## distances+DistancesPlot
+
+- Title: figure of a distance of each sample
+- Stage: explore
+- Purpose: Draws one bar for each sample, its Hotelling T², its Q residual or its Cook's distance, with the limit.
+- Use it when: You want to see each sample by itself, in the order of the data: which are over the limit, by how much, and whether they come together, which points to a day, a batch or a drift. "cooks" shows how far the model would move without each sample it was fitted on.
+- Not when: You want to know in which way a sample is unusual: T² against Q in one figure says that. The line 4/n of Cook's distance is a habit, not a limit: with it some samples stand out in nearly every good calibration. Two outliers together can hide each other from it. New samples have no Cook's distance.
+- Also called: outlier, hotelling, spe, influence, bar chart of the samples, sample by sample, figure, chart
+- Needs: response
+- Model: pls, pcr
+- Compare with: outlierMap, HotellingT2, QResiduals, CooksDistance
+- Evidence: plots_patworks.json#outliers.distances; plots_patworks.json#outliers.cooks; plots_reference.json#outliers
+
+| Option | What it does | Unit | Default | Start with |
+| --- | --- | --- | --- | --- |
+| statistic | What the bars are: "t2", "q", or "cooks" of pls(), pcr() or mlr() | | "t2" | "q", then "cooks" |
+| calibration | As in outlierMap(): other samples that set the limit of Q. With "cooks" the samples that the model was fitted on, if they are not in the data | | none | leave out |
+| confidence | The share of good samples that the limit of T² or Q should hold; not for "cooks" | | 0.95 | 0.95 |
+| qLimitMethod (only with statistic: "q") | How the limit of Q is made: "jackson-mudholkar", "chi-square" or "percentile" of the samples the model was fitted on | | "jackson-mudholkar" | "jackson-mudholkar" |
+| colorBy | Colours the samples: "response", "role", "group", "class", the name of a column of the file, or a list with one value per sample. Text and at most 10 different whole numbers are groups; other numbers lie on a scale | | none | "group" |
+| numLabels | Of so many samples over the limit the names are written, the highest first | samples | 5 | 5 |
+
+<!-- expect: \d+ of \d+ samples are over the limit of Q -->
+<!-- expect: \d+ of \d+ would move the model more than 4/n -->
+```js
+// How much of each spectrum the model does not describe, and which samples the model leans on.
+const model = await template.fit(cal);
+const colorBy = cal.groups ? "group" : undefined;
+const q = await pw.plots.distances(model, cal, { statistic: "q", colorBy });
+plot(q);
+print(`${q.info.numOutside} of ${cal.rows} samples are over the limit of Q`);
+const cook = await pw.plots.distances(model, cal, { statistic: "cooks", colorBy });
+plot(cook);
+print(`${cook.info.numOutside} of ${cal.rows} would move the model more than 4/n = ${cook.info.limit.toFixed(3)}: a line to look from, not a limit`);
 ```
