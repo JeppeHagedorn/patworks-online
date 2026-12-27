@@ -386,7 +386,7 @@ print(`${worst.id} has the highest ${statistic === "q" ? "Q" : "T²"}, ${(own / 
 - Purpose: Draws in how large a share of the resamples a selection chose each variable, over the axis, with the mean spectrum behind.
 - Use it when: You have run selectionStability and want to see where along the spectrum the choice comes back. High and narrow: the same variables each time. A low broad hill: neighbours take each other's place, and the band is what you can trust, not the wavelength. Peaks at bands of the mean spectrum that you know are worth more than peaks on a flat, noisy part.
 - Not when: You take the threshold for a test: a share of 0.8 is no p-value, and with reference values dealt out at random some variables come back often too; selectionStability shows how to compare. Stable is not good: whether the model predicts takes a cross-validation with the choice in every fold. Several scans of one sample make every choice look stable, unless whole batches are drawn.
-- Also called: selection frequency, stability selection, how often chosen, reproducible wavelengths, figure, chart
+- Also called: selection frequency, stability selection, how often chosen, reproducible variables, figure, chart
 - Needs: response
 - Compare with: selectionStability, regions+FeatureSelectionPlot, importance
 - Evidence: plots_patworks.json#uses.stability
@@ -412,10 +412,10 @@ print(`${figure.info.numStable} of ${cal.cols} variables were chosen in at least
 
 - Title: figure of the selected ranges
 - Stage: select
-- Purpose: Shades over the mean spectrum the ranges that a selection kept: of a fitted model, a search or a list of your own.
+- Purpose: Shades over the mean spectrum the wavelengths that a selection kept: of a fitted model, a search or a list of your own.
 - Use it when: A step or a search has chosen variables and you want to see where they lie. It takes a fitted model with such steps, and brings two one after the other back to the axis; the result of intervalPLSSearch, multiIntervalPLSSearch, carsSelect and their like, or of vip(); or true and false for each variable. Do the ranges lie on bands of what you measure, or on the noisy end of the spectrum?
 - Not when: You want to know whether the choice is good: that takes a cross-validation with the choice in every fold, and the RMSECV of a search is too good, as the same samples chose. Or whether it would come back: plots.stability. A single line among many is a wavelength that a neighbour could replace.
-- Also called: selected wavelengths, selected variables, interval, support, mask, wavelength selection, excluded regions, figure, chart
+- Also called: selected variables, selected ranges, interval, support, mask, excluded regions, figure, chart
 - Needs: response
 - Compare with: intervalPLSSearch, CARSSelector, RangeSelector, stability, importance
 - Evidence: plots_patworks.json#uses.regions; plots_patworks.json#drawn.cases[selection_descending]
