@@ -37,5 +37,6 @@
  "paired errors": ["comparison+plotPairedModelComparison"],
  "null distribution": ["permutation"],
  "coomans plot": ["classScores"],
- "error matrix": ["confusion"]
+ "error matrix": ["confusion"],
+ "roc curve": ["DetectionPerformancePlot"]
 }

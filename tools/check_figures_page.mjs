@@ -11,6 +11,7 @@
 //   - a map has the colours of its values at their places, is open where there is
 //     none, names its rows, tells a tapped cell, and takes under 200 ms for
 //     786 x 1000 cells; one selected variable of many is seen; an arrow ends where its numbers say, with its name there;
+//     a logarithmic axis has its powers of ten at even steps; what is written in cells is seen on each;
 //   - a tap 15 px beside a line or a point names its sample and its value, also
 //     for who listens; the picture has a name, and the numbers stand in a table;
 //   - the picture (PNG, with title, legend and note) and the numbers (CSV) that
@@ -779,6 +780,53 @@ plot(await pw.plots.influence(model, beer, { samples: ["C7"] }));`);
 });
 
 // ------------------------------------------------------------- predicted
+section("comparisons and classes", async () => {
+  for (const size of [...SIZES, { viewport: { width: 390, height: 800 }, colorScheme: "light" }]) {
+    const at = `${size.viewport.width} px, ${size.colorScheme}`;
+    const colours = COLOURS[size.colorScheme];
+    const page = await go(size);
+    await run(page, `const axes = { x: { label: "x", domain: [0.1, 1000], scale: "log" }, y: { label: "y", domain: [0.1, 1000], scale: "log" } };
+plot({ figure: 1, kind: "example", title: "Log", says: "Three points.", tables: [{ name: "Points", columns: [{ name: "Sample", values: ["A", "B", "C"] }] }], panels: [{ ...axes, aspect: "equal", height: 420, marks: [{ mark: "points", x: [1, 10, 100], y: [100, 10, 1], colour: [1, 2, 3], names: ["A", "B", "C"] }, { mark: "rule", slope: 1, intercept: 0 }] }] });
+plot(await pw.plots.confusion({ classes: ["a", "b"], counts: [[90, 10], [0, 7]] }));
+const names = Array.from({ length: 9 }, (_, i) => "Raw material " + (i + 1));
+plot(await pw.plots.confusion({ classes: names, counts: names.map((_, i) => names.map((_, j) => (i === j ? 100 : 0))) }));
+plot(await pw.plots.permutation({ observedStatistic: 1, nullStatistics: Array.from({ length: 99 }, (_, i) => 2 + i / 99), direction: "minimize", pValue: 0.01 }));
+plot(await pw.plots.detectionPerformance(await pw.detectionPerformance([0, 0, 1, 1], [0, 2, 1, 3])));`);
+    const log = await canvasOf(page);
+    const [a, b, c] = await Promise.all([1, 2, 3].map(async (k) => (await patches(log, colours[k]))[0]));
+    check(`${at}: 1, 10 and 100 stand at even steps on both axes`, [Math.abs(b.x - a.x - (c.x - b.x)) < 1.5, Math.abs(b.y - a.y - (c.y - b.y)) < 1.5, Math.abs(b.x - a.x - (b.y - a.y)) < 1.5, b.x > a.x + 40], [true, true, true, true]);
+    const box = await log.boundingBox();
+    await page.touchscreen.tap(box.x + b.x + 8, box.y + b.y + 8);
+    await page.waitForTimeout(60);
+    check(`${at}: ... and a tap finds the point there`, (await tipOf(page))[0][0], "B");
+    const matrix = await canvasOf(page, 1);
+    // What is in the middle of a cell of the first column: its ground, and whether something is written on it. (An open one lets the page through.)
+    const [across, rowsAt] = [45 + ((await matrix.evaluate((node) => node.clientWidth)) - 61) / 4, [56, 144]];
+    const cell = (canvas, row) => canvas.evaluate((node, [x, y, surface]) => {
+      const scale = node.width / node.clientWidth;
+      const { data } = node.getContext("2d").getImageData((x - 20) * scale, (y - 22) * scale, 40 * scale, 44 * scale);
+      for (let k = 0; k < data.length; k++) if (k % 4 < 3) data[k] = data[k] * (data[k - (k % 4) + 3] / 255) + surface * (1 - data[k - (k % 4) + 3] / 255);
+      const ground = Array.from(data.slice(0, 3));
+      let inked = 0;
+      for (let k = 0; k < data.length; k += 4) inked += Math.abs(data[k] - ground[0]) + Math.abs(data[k + 1] - ground[1]) + Math.abs(data[k + 2] - ground[2]) > 200;
+      return { ground: `rgb(${ground.join(",")})`, inked: inked > 20 };
+    }, [across, rowsAt[row], size.colorScheme === "dark" ? 25 : 255]);
+    const [most, none] = [await cell(matrix, 0), await cell(matrix, 1)];
+    const near = (one, two) => one.match(/\d+/g).every((v, k) => Math.abs(v - two.match(/\d+/g)[k]) <= 3);
+    check(`${at}: a cell has the colour of its share and its count in it; one without a sample is open, and says 0`, [near(most.ground, rampColor(0.9, size.colorScheme === "dark")), most.inked, near(none.ground, size.colorScheme === "dark" ? "rgb(25,25,25)" : "rgb(255,255,255)"), none.inked], [true, true, true, true]);
+    await matrix.scrollIntoViewIfNeeded();
+    const place = await matrix.boundingBox();
+    await page.touchscreen.tap(place.x + across, place.y + rowsAt[1]);
+    await page.waitForTimeout(60);
+    check(`${at}: a tap on the open cell says which it is`, (await tipOf(page)).at(-1), ["b, predicted a", "Count", "0", "Share of true class (%)", "0"]);
+    const observed = (await patches(await canvasOf(page, 3), size.colorScheme === "dark" ? "#efefef" : "#191919", 200)).filter(({ w }) => w < 4);
+    check(`${at}: the observed score is one line from the axis to the top`, [observed.length, observed[0]?.h > 200], [1, true]);
+    check(`${at}: a detection has three panels, each with a point at the threshold or for a row`, await page.$$eval("#script-output .figure", (all) => all.at(-1).querySelectorAll("canvas").length), 3);
+    check(`${at}: nothing makes the page wider than the screen`, await sideways(page), 0);
+    await page.context().close();
+  }
+});
+
 section("predicted against reference", async () => {
   for (const size of SIZES) {
     const at = `${size.viewport.width} px, ${size.colorScheme}`;

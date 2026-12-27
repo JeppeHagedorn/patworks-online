@@ -6163,6 +6163,7 @@ plot(await pw.plots.comparison(paired, { view: "groups" }));                   /
 plot(await pw.plots.permutation(test, { alpha: 0.01 }));                       // of pw.permutationTest()
 plot(await pw.plots.classScores(simca, kinds, { classes: ["low", "high"] }));  // the Coomans plot
 plot(await pw.plots.confusion(simca, kinds));
+plot(await pw.plots.detectionPerformance(detected));                           // of pw.detectionPerformance()
 ```
 
 PATworks' plots (`patworks.plot`, `patworks.plotting`), one after the other: the
@@ -6386,6 +6387,11 @@ takes a cross-validation of one, class predictions or what `confusionMatrix()` g
 which PATworks does not. What its tests state holds. What differs: a cell with no
 sample is left open, and a sample without a true class is left out and counted in the
 note. On a narrow screen cells without room for all numbers have none; a tap has them.
+
+`plotting.DetectionPerformancePlot` (`pw.plots.detectionPerformance`): the curves of
+`detectionPerformance()`, each point counted again by its definition, the points at
+the threshold (NumPy's) and the decision of every row. Choosing rows by a click to see
+their spectra is not here.
 
 A figure holds at most 2.5 million values, and those of one run at most 120 MB.
 Only the figures near what is on screen hold a bitmap, as Safari allows a page

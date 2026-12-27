@@ -14,7 +14,7 @@ What each status means:
 
 A page view reproduces the question a PATworks plot answers, not its options or its look. A plot is ported when `pw.plots` answers the same question with the same numbers, from a script and in the Library; its look and MATLAB's linked windows are not. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser; rows added in wave 10 were not judged (–). No status claims equality with MATLAB, which has not been run.
 
-Summary: 247 ported, 48 partly ported, 0 in progress, 5 planned, 4 waiting for a real need, 21 excluded, 14 page view, 24 page view in part, 22 no page view yet (of 385).
+Summary: 248 ported, 48 partly ported, 0 in progress, 5 planned, 4 waiting for a real need, 21 excluded, 14 page view, 24 page view in part, 21 no page view yet (of 385).
 
 The 385 rows name 405 of the 410 public functions and classes; the other 5 are old names kept for compatibility, noted at the row of the current name.
 
@@ -476,7 +476,7 @@ The 385 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `annotatePoints` | page view in part | – | – | names the selected sample in `index.html#chart-spectra` and samples with a Cook's distance above 4/N in `index.html#chart-diagnostics`; other charts name a sample when you point at it |
 | `BasePlot` | page view | – | – | base class of the older plots; the page draws with `plot.js#Chart` |
 | `calculateYLimForXLim` | page view | – | – | the y range fits what is shown (`plot.js#padded`); `index.html#view-model` shows the window alone |
-| `DetectionPerformancePlot` | no page view yet | – | – | ROC and precision-recall curves; the numbers: `pw.detectionPerformance` |
+| `DetectionPerformancePlot` | ported | – | – | `pw.plots.detectionPerformance`: ROC and precision-recall of each cohort by `unit`, with the point at the threshold, and the decision of every row; the spectra of rows you choose are `pw.plots.spectra(data.take(rows))`, in place of clicks |
 | `Display` | page view | – | – | interface of the older plots; the page draws with `plot.js#Chart` |
 | `DistancesPlot` | ported | – | – | as `plot.distances`: `pw.plots.distances`, and one distance against another in `pw.plots.outlierMap`; of a fitted model, not of lists of distances; no `ColorMode`, no `Annotations` (the names of those outside). In the page: `index.html#chart-outliers`, `index.html#table-diagnostics` |
 | `ExplainedVariancePlot` | ported | – | – | `pw.plots.scree`, as `plot.scree`: of a fitted model, not of a list of ratios, in % in place of shares; `threshold`, off unless it is given (0.95 there), draws the line and says how many components reach it. In the page: `index.html#table-lv` |

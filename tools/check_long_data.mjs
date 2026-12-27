@@ -133,6 +133,15 @@ await runs("plots.predicted: 150,000 samples of two sets", () => pw.plots.predic
   await runs("plots.outlierTriage: 150,000 samples", () => pw.plots.outlierTriage(early, study), ({ tables }) => tables[0].columns[2].values.length === n);
   await runs("plots.influence: 150,000 samples", () => pw.plots.influence(early, many, { samples: [n] }), ({ tables, info }) => tables[0].columns[2].values.length === n && info.samples[0].row === n);
   await runs("plots.mccvOutliers: 150,000 samples", () => pw.plots.mccvOutliers({ rows: all.map((i) => ({ id: `r${i}`, category: i % 9 ? "inlier" : "joint-outlier", testCount: 3, meanAbsError: 1 + (i % 7), meanSignedError: 0, errorSD: 1 + (i % 5), sampleRMSE: 1 })), meanCutoff: 6, sdCutoff: 4, numResamples: 20, sampleFraction: 0.8, pooledRMSE: 1, failedSplits: 0 }), ({ info }) => info.numShown === n);
+  const pairs = all.map((i) => ({ id: `r${i}`, split: i + 1, response: "y", observed: y[i], predictionA: y[i] + 1, predictionB: y[i] + Math.sin(i), weight: 1, included: true }));
+  const compared = { modelNames: ["a", "b"], appearances: pairs, summary: [{ response: "y", pairs: n, rmseA: 1, rmseB: 0.7, deltaRMSE: -0.3 }] };
+  await runs("plots.comparison: 150,000 samples", () => pw.plots.comparison(compared), ({ tables }) => tables[0].columns[3].values.length === n);
+  await runs("... each a split of its own", () => pw.plots.comparison(compared, { view: "groups" }), ({ tables }) => tables[0].columns[4].values.length === n);
+  await runs("plots.permutation: 150,000 shuffles", () => pw.plots.permutation({ observedStatistic: -1, nullStatistics: y, direction: "minimize" }), ({ info }) => info.numPermutations === n);
+  const kinds = rows(X, y, p, { classes: all.map((i) => ["a", "b", "c"][i % 3]) });
+  await runs("plots.classScores: 150,000 samples", async () => pw.plots.classScores(await pw.pipeline(pw.plsda({ components: 1 })).fit(kinds), kinds), ({ tables }) => tables[0].columns[2].values.length === n);
+  await runs("... of SIMCA, and plots.confusion", async () => { const simca = await pw.pipeline(pw.simca({ components: 1 })).fit(kinds); return [await pw.plots.classScores(simca, kinds), await pw.plots.confusion(simca, kinds)]; }, ([a, b]) => a.tables[0].columns[2].values.length === n && b.info.numSamples === n);
+  await runs("plots.detectionPerformance: 150,000 rows", async () => pw.plots.detectionPerformance(await pw.detectionPerformance(all.map((i) => i % 2 === 0), y)), ({ tables }) => tables[2].columns[0].values.length === n);
 }
 
 console.log("\nCalls with 150,000 variables");
@@ -301,6 +310,9 @@ const SHORT = {
   // ---- plots
   "plots.js": {
     seen: "an estimate and its intervals: a few lists, not their values", quota: "a number for each of at most 1000 groups (maxLines)", "legendOf(groups, lineOf(colours), label)": "seven groups, the others and the missing", "legendOf(colour.groups, lineOf(colours))": "seven groups, the others and the missing",
+    "legendOf(colour.groups, (group) => styles.get(group))": "nine groups, the others and the missing",
+    "(rangeOf(a, b) ?? [])": "a range: two ends", "(rangeOf(...finite) ?? [])": "the same", finite: "two lists, not their values", "finite.map((list) => list.filter((v) => v > 0))": "the same",
+    "Array.from({ length: cols }, (_, a) => T[i * cols + a] - model.centroids[k * cols + a])": "a number for each component",
     'legendOf(colour.groups, (group) => styles.get(group), colour.kind === "none" ? (group) => `${group} (n = ${count(group)})` : undefined)': "nine groups, the others and the missing",
     "warnings.filter((text) => !notes.includes(text))": "a warning per step", "rangeOf(x).map(Math.abs)": "a range: two ends",
     center: "the two coordinates of a point", "(found.warnings ?? [])": "a warning per step",

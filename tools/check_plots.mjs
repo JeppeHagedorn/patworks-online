@@ -2991,6 +2991,61 @@ console.log("\nplots.confusion(): PATworks' own tests, and confusionMatrix()\n")
   is("a text for each cell, or none", [lettered(["a", "b"]), /1 values in text, not 2/.test(lettered(["a"]))], [null, true]);
 }
 
+{
+  const { detectionPerformance: draw } = pw.plots;
+  console.log("\nplots.detectionPerformance(): PATworks' own test, and every curve by its definition\n");
+  const { truth, scores, threshold, cohort, rows, outcomes, error } = upstream.compared.detection;
+  const four = await draw(await pw.detectionPerformance(truth, scores, { threshold, cohort, originalRows: rows }));
+  sound("PATworks' four rows", four);
+  const [points] = four.panels[2].marks;
+  is("what was decided of each row, in its order", [Object.keys(outcomes).map((i) => four.panels[2].y.categories[points.y[i] - 1]), Array.from(points.x), points.names[2], points.table], [Object.values(outcomes), [1, 2, 3, 4], "test, row 12", 2]);
+
+  // 60 rows in two cohorts (validation_reference.json), with the numbers of NumPy at the threshold.
+  const made = json(`${fixtures}validation_reference.json`).detection;
+  const specimenIds = made.truth.map((is, i) => `${made.cohort[i]} ${is ? "p" : "n"}${i % 9}`);
+  const result = await pw.detectionPerformance(made.truth, made.scores, { cohort: made.cohort, specimenIds });
+  const figure = await draw(result);
+  sound("60 rows in two cohorts", figure);
+  const cohorts = [...new Set(made.cohort)];
+  is("a curve of each kind and a point for each cohort", [marksOf(figure, "lines").length, figure.panels.slice(0, 2).map(({ marks }) => marks.at(-1).names)], [2 * cohorts.length, [cohorts, cohorts]]);
+  within("the numbers at the threshold are NumPy's", Math.max(...made.youden.summary.flatMap((row, k) => ["Sensitivity", "Specificity", "Precision"].map((name) => Math.abs(column(figure.tables[0], name)[k] - row[name.toLowerCase()])))), 1e-14);
+  const worst = [0, 0, 0];
+  cohorts.forEach((name, k) => {
+    const [is, own] = [made.truth, made.scores].map((list) => list.filter((_, i) => made.cohort[i] === name));
+    const [positives, negatives] = [is.filter(Boolean).length, is.filter((one) => !one).length];
+    const called = (at) => ({ found: own.filter((v, i) => v >= at && is[i]).length, wrong: own.filter((v, i) => v >= at && !is[i]).length });
+    const steps = [...new Set(own)].sort((a, b) => b - a).map(called);
+    const [roc, recalled] = figure.panels.slice(0, 2).map(({ marks }) => marks.filter(({ mark }) => mark === "lines")[k]);
+    worst[0] = Math.max(worst[0], apart(roc.x, [0, ...steps.map(({ wrong }) => wrong / negatives)]), apart(roc.y, [0, ...steps.map(({ found }) => found / positives)]));
+    // At each recall the precision of the first threshold that reaches it.
+    steps.forEach(({ found, wrong }, s) => (worst[1] = Math.max(worst[1], Math.abs(recalled.x[2 * s + 1] - found / positives), Math.abs(recalled.y[2 * s + 1] - found / (found + wrong)))));
+    // The area under the steps is the average precision of the result.
+    let area = 0;
+    for (let i = 1; i < recalled.x.length; i++) if (recalled.x[i] > recalled.x[i - 1]) area += (recalled.x[i] - recalled.x[i - 1]) * recalled.y[i];
+    worst[2] = Math.max(worst[2], Math.abs(area - column(figure.tables[1], "Average precision")[k]));
+  });
+  within("each point of the ROC curves counts the rows at or above its threshold", worst[0], 1e-15);
+  within("... and those of precision over recall", worst[1], 1e-15);
+  within("the area under the steps drawn is the average precision", worst[2], 1e-13);
+  const bySpecimen = await draw(result, { unit: "specimen" });
+  sound("by specimen", bySpecimen);
+  is("the curves of the specimens, the decisions of the rows", [bySpecimen.panels[0].title, bySpecimen.info.cohorts[0].positives < figure.info.cohorts[0].positives, bySpecimen.panels[2].marks[0].x.length], ["ROC by specimen", true, 60]);
+
+  const oneSided = await draw(await pw.detectionPerformance([0, 1, 0, 0], [0, 1, 0.2, 2], { cohort: ["calibration", "calibration", "blanks", "blanks"] }));
+  sound("a cohort of negatives alone", oneSided);
+  is("... has no curve and no point, and the note says why", [marksOf(oneSided, "lines").length, /^blanks has only positives or only negatives/.test(oneSided.note)], [2, true]);
+  const silent = await draw(await pw.detectionPerformance([0, 1], [1, 0], { maxFalsePositiveRate: 0 }));
+  sound("a threshold that raises no alarm", silent);
+  is("it is infinite, and said so", silent.subtitle.startsWith("Threshold ∞, chosen on calibration with at most 0 % false alarms"), true);
+  is("calls are refused, each with its reason", await unrefused(draw, {
+    "nothing": [[], new RegExp(`pw\\.detectionPerformance\\(isPositive, scores\\).*\\(${error}\\)`)],
+    "another result": [[{ rows: [] }], /DetectionReport/],
+    "specimens that it does not have": [[await pw.detectionPerformance([0, 1], [0, 1]), { unit: "specimen" }], /nothing by specimen: .*specimenIds.*DetectionReport/],
+    "a unit that is none": [[result, { unit: "batch" }], /must be "row" or "specimen"/],
+    "PATworks' spectra": [[result, { axis: [1, 2] }], /axis/],
+  }), []);
+}
+
 // --------------------------------------------------------- several responses
 
 {
@@ -3098,6 +3153,7 @@ const compared = await pw.pairedModelComparison(cal, ...runs);
 const shuffled = await pw.permutationTest(pw.pipeline(pw.pls({ components: 2 })), cal, { numPermutations: 19 });
 await called("plots.classScores(): the arguments of a call", (d) => pw.plots.classScores(kindsOfBeer, d, { truth: Array.from(cal.y, (v) => (v > 11 ? "high" : "low")) }), { data: cal });
 await called("plots.confusion(): the arguments of a call", (d) => pw.plots.confusion(kindsOfBeer, d, { truth: thirds(cal).classes.slice() }), { data: cal });
+const detected = await pw.detectionPerformance(Array.from(cal.y, (v) => v > 11), cal.y, { cohort: cal.ids.map((_, i) => ["calibration", "test"][i % 2]) });
 {
   // Predictions, reference and options, changed right after the call.
   const given = () => [{ mine: Array.from(cal.y, (v) => v + 0.5), "cross-validation": Array.from(cal.y, (v) => 2 * v) }, new pw.Dataset({ ...cal, y: cal.y.slice() }), { metrics: "compact", title: "Mine" }];
@@ -3180,8 +3236,9 @@ await called("plots.confusion(): the arguments of a call", (d) => pw.plots.confu
     "classScores(pls-da, data)": () => pw.plots.classScores(kindsOfBeer, thirds(cal)),
     "classScores(simca, data)": () => pw.plots.classScores(ofKinds.simca, threeKinds()),
     "confusion(simca, data)": () => pw.plots.confusion(ofKinds.simca, threeKinds()),
+    "detectionPerformance(result)": () => pw.plots.detectionPerformance(detected),
   };
-  const held = () => JSON.stringify([cal, beer, ofBeer.trainIds, pca.trainIds, pca.scores, cv.predictions, ofBeer.keptColumns, ofBeer.outputAxis, ofBeer.calibration.ids, kindsOfBeer.scores, kindsOfBeer.outputAxis, chosen, search.supportMask, search.intervals, resampled, ofBeer.coef, pca.axis, pca.components, pca.explainedVarianceRatio, carlo, compared, shuffled, kindsOfBeer.centroids, kindsOfBeer.classes, ofKinds.simca.classes]);
+  const held = () => JSON.stringify([cal, beer, ofBeer.trainIds, pca.trainIds, pca.scores, cv.predictions, ofBeer.keptColumns, ofBeer.outputAxis, ofBeer.calibration.ids, kindsOfBeer.scores, kindsOfBeer.outputAxis, chosen, search.supportMask, search.intervals, resampled, ofBeer.coef, pca.axis, pca.components, pca.explainedVarianceRatio, carlo, compared, shuffled, kindsOfBeer.centroids, kindsOfBeer.classes, ofKinds.simca.classes, detected]);
   const before = held();
   const reached = [];
   for (const [what, call] of Object.entries(calls)) {

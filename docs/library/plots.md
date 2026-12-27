@@ -1064,3 +1064,39 @@ print(`${Math.round(accuracy * numSamples)} of ${numSamples} samples in the righ
 const lacking = [...new Set(cal.classes)].filter((name) => new Set(cv.foldIds.filter((_, i) => cal.classes[i] === name)).size < 2); // classes that lie whole in one fold
 if (lacking.length) print(`${lacking.join(", ")}: all spectra of such a class lie in one fold, and the model that judges them has never seen it, so none can be right. It takes at least two ${whole ? "batches" : "samples"} of a class, in different folds.`);
 ```
+
+## DetectionPerformancePlot
+
+- Title: figure of what a score finds and wrongly reports
+- Stage: validate
+- Purpose: Draws the ROC and the precision-recall curve of a score, the threshold in use, and what was decided of each row.
+- Use it when: You have chosen a threshold for a score and want to see what another would give. On the ROC curve every point is a threshold: up is more found, right is more false alarms. Where the curve is flat, a stricter threshold costs nothing. With a second set of samples, two curves that lie apart say that the threshold does not carry over. The lowest panel shows whether the errors come together, as in one batch.
+- Not when: Positives are rare in use: the ROC curve does not show it, and precision holds only for the share of positives in your set. With few positives the curves go in large steps, and the area under them is uncertain. A threshold and its numbers from the same samples are too good.
+- Also called: roc curve, auc, precision recall curve, sensitivity, specificity, operating point, figure, chart
+- Needs: classes
+- Script name: plots.detectionPerformance
+- Compare with: detectionPerformance, confusion, classificationReport
+- Evidence: plots_patworks.json#compared.detection; validation_reference.json#detection
+
+| Option | What it does | Unit | Default | Start with |
+| --- | --- | --- | --- | --- |
+| unit | What the curves count: each "row", or each "specimen", which counts as found when its highest score is over the threshold and needs specimenIds in the result | | "row" | "specimen" when scans were repeated |
+
+<!-- expect: (ROC area [01](\.\d+)?: \d+ of \d+ found|no curve\. \S.*: all spectra of such a class lie in one fold) -->
+```js
+// Is a sample of the first class? The score is the cross-validated prediction of a PLS model for 1 (yes) and 0 (no).
+const isPositive = cal.classes.map((name) => name === cal.classes[0]);
+const yesNo = new pw.Dataset({ ...cal, y: Float64Array.from(isPositive, Number), classes: null, className: null });
+const { foldIds } = await pw.crossValidate(pw.pipeline(pw.plsda({ components: 1 })), cal, folds);
+const lacking = [...new Set(cal.classes)].filter((name) => new Set(foldIds.filter((_, i) => cal.classes[i] === name)).size < 2); // classes that lie whole in one fold
+if (lacking.length) print(`no curve. ${lacking.join(", ")}: all spectra of such a class lie in one fold, and the model that judges them has never seen it, so none can be right. It takes at least two ${whole ? "batches" : "samples"} of a class, in different folds.`);
+else {
+  const cv = await pw.crossValidate(pw.pipeline(pw.pls({ components: 1 })), yesNo, folds);
+  const result = await pw.detectionPerformance(isPositive, cv.predictions.values, { specimenIds: whole ? cal.groups : cal.ids });
+  const figure = await pw.plots.detectionPerformance(result, {});
+  plot(figure);
+  const [{ rocArea, tp, positives, fp, negatives }] = figure.info.cohorts;
+  print(`ROC area ${+rocArea.toFixed(3)}: ${tp} of ${positives} found, ${fp} false alarm${fp === 1 ? "" : "s"} in ${negatives}`);
+  print("These samples chose the threshold too, so the numbers are too good.");
+}
+```

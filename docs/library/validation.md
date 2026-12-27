@@ -680,7 +680,7 @@ print(parts["components.csv"]);
 - Not when: One set must do both: the rates of the samples that chose the threshold are too good. The rates have no interval here: no false alarm among 20 negatives still allows up to 14 % of them (at 95 %). precision holds only for the share of positives in your set; where they are rare, most alarms are false even with a good test. Positives stronger than those you must find flatter it. Scans of one specimen belong in one cohort, with specimenIds.
 - Also called: roc, auc, false alarm, sensitivity, specificity, threshold, cut-off, youden, contamination, presence absence, two classes
 - Needs: classes
-- Compare with: limitOfDetection, classificationReport, fitNetAnalyteSignal
+- Compare with: limitOfDetection, classificationReport, fitNetAnalyteSignal, DetectionPerformancePlot
 - Evidence: validation_patworks.json#detection[held-out labels a]; validation_patworks.json#detection[specimen calibration]; validation_reference.json#detection
 
 | Option | What it does | Unit | Default | Start with |

@@ -4025,6 +4025,82 @@ export function functions({ Dataset, PatworksError, engineCall, fitSteps, format
     };
   }
 
+  const OUTCOMES = ["TN", "FP", "FN", "TP", "no-call"];
+
+  /**
+   * detectionPerformance(result, { unit, title, subtitle }): what a score finds
+   * and what it wrongly reports, for every threshold and at the one in use
+   * (plotting.DetectionPerformancePlot). `result`: what detectionPerformance()
+   * gives. A curve for each cohort, false alarms against found (ROC) and recall
+   * against precision, each with a point at the threshold; and what was decided
+   * of every row. `unit`: the curves of each "row" or each "specimen".
+   */
+  async function detectionPerformance(result, options) {
+    const name = "plots.detectionPerformance()";
+    options ??= {};
+    onlyOptions(name, options, ["unit", "title", "subtitle"]);
+    const { unit = "row" } = options;
+    oneOf(name, "unit", unit, ["row", "specimen"]);
+    const { threshold, rows, summary: all, curves, selectionMethod, calibrationCohort, maxFalsePositiveRate } = result ?? {};
+    const id = "patworks:plotting:DetectionReport";
+    if (typeof threshold !== "number" || !isList(rows) || !rows.length || !isList(all) || !isList(curves) || !rows.every((row) => typeof row?.cohort === "string" && OUTCOMES.includes(row.outcome))) throw refuse("INVALID_OPTION", `${name} takes what pw.detectionPerformance(isPositive, scores) gives; ${whatWas(result)}.`, id);
+    const summary = all.filter((row) => row.unit === unit);
+    if (!summary.length) throw refuse("NO_GROUPS", `This result has nothing by ${unit}: give pw.detectionPerformance() specimenIds, the specimen of each row.`, id);
+    const cohorts = [...new Set(rows.map((row) => row.cohort))];
+    const ofCohort = cohorts.map((cohort) => ({ cohort, ...summary.find((row) => row.cohort === cohort), points: curves.find((curve) => curve.cohort === cohort && curve.unit === unit)?.points }));
+    const colours = coloursOf(cohorts);
+    const how = { youden: `chosen on ${calibrationCohort} by Youden's J`, "max-sensitivity-at-fpr": `chosen on ${calibrationCohort} with at most ${percent(maxFalsePositiveRate)} false alarms`, fixed: "as given" }[selectionMethod];
+    const { title, subtitle } = headings(name, options, { title: "Detection performance", subtitle: [`Threshold ${numberText(threshold)}${how ? `, ${how}` : ""}`, `n = ${rows.length}`].join("  ·  ") });
+
+    const lines = (cohort, x, y) => ({ mark: "lines", x, y, count: 1, colour: colours.get(cohort), names: [cohort], rows: [cohorts.indexOf(cohort)], table: 1 });
+    const [roc, recalled] = [[], []];
+    for (const { cohort, points } of ofCohort) {
+      if (!points) continue;
+      const { recall, falsePositiveRate, precision } = points;
+      const n = recall.length;
+      if (recall.some(Number.isFinite) && falsePositiveRate.some(Number.isFinite)) roc.push(lines(cohort, falsePositiveRate, recall));
+      // The precision reached at a threshold holds for all of the recall since the one before.
+      if (n > 1 && recall.some(Number.isFinite)) recalled.push(lines(cohort, Float64Array.from({ length: 2 * n - 1 }, (_, k) => recall[Math.ceil(k / 2)]), Float64Array.from({ length: 2 * n - 1 }, (_, k) => precision[Math.min(n - 1, Math.floor(k / 2) + 1)])));
+    }
+    /** The points at the threshold, of the cohorts that have both numbers. */
+    const operating = (x, y) => {
+      const there = ofCohort.map((_, k) => k).filter((k) => Number.isFinite(x(ofCohort[k])) && Number.isFinite(y(ofCohort[k])));
+      return { mark: "points", x: there.map((k) => x(ofCohort[k])), y: there.map((k) => y(ofCohort[k])), colour: there.map((k) => colours.get(cohorts[k])), names: there.map((k) => cohorts[k]), rows: there };
+    };
+    const each = { kind: "categorical", values: rows.map((row) => row.cohort), groups: cohorts };
+    const drawn = pointsAt({ x: rows.map((_, i) => i + 1), y: rows.map((row) => OUTCOMES.indexOf(row.outcome) + 1), ids: rows.map((row) => `${row.cohort}, row ${row.originalRow}`), colour: each, styles: new Map(cohorts.map((cohort) => [cohort, { colour: colours.get(cohort), shape: "circle" }])) });
+    drawn.points.table = 2;
+    const unity = [-0.025, 1.025];
+    const area = ({ cohort, rocArea }) => `${cohort} (ROC area ${numberText(rocArea)})`;
+    const notes = [...drawn.notes];
+    const silent = ofCohort.filter(({ positives, negatives }) => !positives || !negatives).map(({ cohort }) => cohort);
+    if (silent.length) notes.push(`${someOf(silent)} ${silent.length === 1 ? "has" : "have"} only positives or only negatives: what needs both is missing there.`);
+    if (cohorts.length > LIMITS.card) notes.push(`Above are the first ${LIMITS.card} of ${cohorts.length} cohorts; the table has all.`);
+    const field = (label, key, quiet) => ({ name: label, values: ofCohort.map((row) => row[key] ?? NaN), ...(quiet && { quiet }) });
+    const specimens = rows.every((row) => row.specimenId !== undefined);
+    return {
+      figure: FORM,
+      kind: "detectionPerformance",
+      title,
+      subtitle,
+      panels: [
+        { title: `ROC by ${unit}`, height: 380, aspect: "equal", x: { label: "False-positive rate", domain: unity }, y: { label: "Sensitivity", domain: unity.slice() }, marks: [{ mark: "rule", slope: 1, intercept: 0, colour: "reference" }, ...roc, operating((row) => 1 - row.specificity, (row) => row.sensitivity)] },
+        { title: `Precision-recall by ${unit}`, height: 380, aspect: "equal", x: { label: "Recall", domain: unity.slice() }, y: { label: "Precision", domain: unity.slice() }, marks: [...recalled, operating((row) => row.sensitivity, (row) => row.precision)] },
+        { title: "Decision of each row", height: 260, x: { label: "Row (input order)", domain: [0, rows.length + 1], whole: true }, y: { label: "Outcome", domain: [0.5, 5.5], categories: OUTCOMES.slice() }, marks: [drawn.points] },
+      ],
+      legend: [...(cohorts.length > 1 ? legendOf(cohorts, lineOf(colours), (cohort) => area(ofCohort[cohorts.indexOf(cohort)])) : [{ label: area(ofCohort[0]), colour: colours.get(cohorts[0]), shape: "line" }]), { label: "At the threshold", colour: "ink", shape: "circle" }, { label: "By chance (ROC)", colour: "reference", shape: "line" }],
+      card: ofCohort.slice(0, LIMITS.card).map(({ cohort, tp, fp, positives, negatives, sensitivity, specificity }) => `${cohort}: ${tp} of ${positives} found, ${fp} false ${fp === 1 ? "alarm" : "alarms"} in ${negatives}  ·  sensitivity ${numberText(sensitivity)}, specificity ${numberText(specificity)}`),
+      ...withNote(notes),
+      says: `What a score finds and wrongly reports, by ${unit}, at the threshold ${numberText(threshold)}: ${ofCohort.slice(0, 5).map(({ cohort, tp, fp, positives, negatives }) => `${cohort}, ${tp} of ${positives} found and ${fp} of ${negatives} wrongly reported`).join("; ")}${cohorts.length > 5 ? "; and others" : ""}.`,
+      tables: [
+        { name: "At the threshold", columns: [{ name: "Cohort", values: cohorts }, field("Positives", "positives", true), field("Negatives", "negatives", true), field("TP", "tp"), field("FP", "fp"), field("TN", "tn"), field("FN", "fn"), field("Sensitivity", "sensitivity"), field("Specificity", "specificity"), field("Precision", "precision"), field("Coverage", "coverage", true)] },
+        { name: "Areas", columns: [{ name: "Cohort", values: cohorts }, field("ROC area", "rocArea"), field("Average precision", "averagePrecision")] },
+        { name: "Rows", columns: [{ name: "Row", values: rows.map((row) => row.originalRow), quiet: true }, { name: "Cohort", values: rows.map((row) => row.cohort), quiet: true }, ...(specimens ? [{ name: "Specimen", values: rows.map((row) => row.specimenId) }] : []), { name: "Positive", values: rows.map((row) => row.truth) }, { name: "Score", values: rows.map((row) => row.score) }, { name: "Outcome", values: rows.map((row) => row.outcome) }] },
+      ],
+      info: { threshold, unit, selectionMethod, cohorts: ofCohort.map(({ points: _points, ...row }) => row) },
+    };
+  }
+
   // Each on copies of what it is given, taken as it is called.
   return Object.fromEntries(Object.entries({
     spectra, scores, predicted,
@@ -4032,6 +4108,6 @@ export function functions({ Dataset, PatworksError, engineCall, fitSteps, format
     coefficients, importance, contributions, stability, regions, bootstrap,
     residuals, blandAltman, qq, residualDistribution, intervals, innerRelation,
     outlierMap, distances, latentDiagnostics, regressionInfluence, outlierTriage, influence, mccvOutliers,
-    comparison, permutation, classScores, confusion,
+    comparison, permutation, classScores, confusion, detectionPerformance,
   }).map(([name, make]) => [name, async (...given) => make(...given.map((value) => stable(value)))]));
 }
