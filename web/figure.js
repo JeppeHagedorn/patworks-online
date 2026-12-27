@@ -39,8 +39,9 @@
 //   lines  { x, y, count, dash, thin }  y: count lines of x.length values, flat;
 //                                 a value that is not finite breaks its line, one
 //                                 alone is a dot. `thin`: 1.25 px, however few
-//   points { x, y, shape }        circle, square, triangle or diamond, one for
-//                                 all or a list
+//   points { x, y, shape, area }  circle, square, triangle or diamond, one for
+//                                 all or a list; `area`, a list: how many times
+//                                 as large as the others each is, 1 to 9
 //
 // and for each: `colour`, one of the seven series (1 to 7) or "ink", "muted"
 // (what stands behind the others), "missing" (no value to colour it by),
@@ -51,7 +52,7 @@
 // `rows`, the row of `table` (0) that belongs to each, if not its own number;
 // `quiet`, not to be tapped. Lines and points may have `values` for a colour,
 // one number each on the panel's scale, and `labels`: what is written beside
-// each, "" for nothing. Where a tap reaches a point and a line, it is the
+// each, "" for nothing; upright bars too, over their ends. Where a tap reaches a point and a line, it is the
 // point's.
 //
 // faultOf(figure) says what is wrong with one, in Node too. figurePNG(figure,
@@ -222,6 +223,8 @@ function shapeAt(c, shape, x, y, r) {
 }
 /** The radius of a point among so many. */
 const radiusOf = (count) => (count > 2000 ? 2.5 : count > 500 ? 3.5 : 4.5);
+/** How many times as wide as the others the i-th point is. */
+const widerBy = ({ area }, i) => (area ? Math.sqrt(area[i]) : 1);
 
 /** What is wrong with the lists of a mark that has one value for each of `count`: colours, names, rows and its `own`. */
 function eachFault(m, count, panel, figure, ...own) {
@@ -450,7 +453,7 @@ const MARKS = {
   },
   points: {
     size: (m) => 2 * m.x.length,
-    fault: (m, panel, figure) => lists(m, ["x", "y"], m.x?.length) ?? eachFault(m, m.x.length, panel, figure, ...(Array.isArray(m.shape) ? ["shape"] : [])) ?? ([m.shape ?? "circle"].flat().every((shape) => Object.hasOwn(SHAPES, shape)) ? null : `has a shape that is none (${Object.keys(SHAPES).join(", ")})`),
+    fault: (m, panel, figure) => lists(m, ["x", "y"], m.x?.length) ?? eachFault(m, m.x.length, panel, figure, ...(Array.isArray(m.shape) ? ["shape"] : []), "area") ?? (m.area && !m.area.every((v) => v >= 1 && v <= 9) ? "has an area that is not from 1 to 9" : null) ?? ([m.shape ?? "circle"].flat().every((shape) => Object.hasOwn(SHAPES, shape)) ? null : `has a shape that is none (${Object.keys(SHAPES).join(", ")})`),
     draw(c, chart, m) {
       const n = m.x.length;
       const { sx, sy } = placesOf(chart);
@@ -461,7 +464,7 @@ const MARKS = {
       for (const i of turns({ ...m, count: n })) {
         const [x, y] = [sx(m.x[i]), sy(m.y[i])];
         if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
-        shapeAt(c, one(m.shape ?? "circle", i), x, y, r);
+        shapeAt(c, one(m.shape ?? "circle", i), x, y, r * widerBy(m, i));
         c.fillStyle = colourOf(chart, m, i);
         c.fill();
         if (!many) c.stroke();
@@ -477,7 +480,7 @@ const MARKS = {
       return best;
     },
     show(c, chart, { mark: m, i, x, y }) {
-      shapeAt(c, one(m.shape ?? "circle", i), chart.sx(x), chart.sy(y), radiusOf(m.x.length) + 2.5);
+      shapeAt(c, one(m.shape ?? "circle", i), chart.sx(x), chart.sy(y), radiusOf(m.x.length) * widerBy(m, i) + 2.5);
       c.lineWidth = 2;
       c.strokeStyle = chart.colours.ink;
       c.stroke();
@@ -571,11 +574,17 @@ function shortNames(c, names) {
   return names.map((name, i) => (short[i] === name || same < 8 ? short[i] : middle(c, `…${[...name].slice(same - 4).join("")}`, NAME_ROOM)));
 }
 
-/** Where a name so wide may stand, as [left, middle], the best place first: beside a point, or at the ends of a line to the right, above, to the left and below. */
-function placesFor({ mark, x, y }, i, wide, sx, sy) {
+/** Where a name so wide may stand, as [left, middle], the best place first: beside a point, over a bar, or at the ends of a line to the right, above, to the left and below. */
+function placesFor(m, i, wide, sx, sy) {
+  const { mark, x, y } = m;
   if (mark === "points") {
     const [px, py] = [sx(x[i]), sy(y[i])];
-    return [[px + 9, py], [px - 9 - wide, py], [px - wide / 2, py - 14], [px - wide / 2, py + 14]];
+    const more = 4.5 * (widerBy(m, i) - 1);
+    return [[px + 9 + more, py], [px - 9 - more - wide, py], [px - wide / 2, py - 14 - more], [px - wide / 2, py + 14 + more]];
+  }
+  if (mark === "bars") {
+    const [px, py] = [sx(m.at[i]), sy(m.to[i]) - 9];
+    return [px - wide / 2, px - 4, px + 4 - wide].map((left) => [left, py]);
   }
   const n = x.length;
   const of = (j) => [sx(x[j]), sy(y[i * n + j])];
@@ -695,11 +704,13 @@ class Panel extends Chart {
   write(c) {
     const { x, y, w, h } = this.plot;
     const { sx, sy } = placesOf(this);
-    const named = this.panel.marks.filter(({ mark, labels }) => (mark === "points" || mark === "lines") && labels);
+    const named = this.panel.marks.filter(({ mark, labels }) => ["points", "lines", "bars"].includes(mark) && labels);
     if (!named.length) return;
     const taken = [];
     // What a name had better not cover.
     const under = this.panel.marks.filter(({ mark, x: xs, labels }) => (mark === "points" ? xs.length <= 500 : mark === "lines" && labels)).flatMap((m) => Array.from(m.y, (v, i) => [sx(m.x[i % m.x.length]), sy(v)]));
+    // (The upper end of a bar that is higher than the one that is named.)
+    for (const { labels, at, to } of named) if (at) for (let i = 0; i < Math.min(500, at.length); i++) if (labels.some(Boolean)) under.push([sx(at[i]), sy(to[i])]);
     c.save();
     c.font = `12px ${this.theme.font}`;
     Object.assign(c, { textAlign: "left", textBaseline: "middle", lineJoin: "round", lineWidth: 3, strokeStyle: this.theme.surface, fillStyle: this.theme.ink2 });

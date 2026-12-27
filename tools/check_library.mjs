@@ -113,7 +113,7 @@ const DIFFERS = {
   "imputedCrossValidate.scoring": "left out, there is no score beside the RMSE",
   "imputedCrossValidate.aggregation": "as for scoring",
   "pairedModelComparison.responseNames": "the names Response 1, Response 2, ... are filled in, which PATworks does later",
-  ...Object.fromEntries(["spectra+SpectraPlot", "scores+ScoresPlot+addConfidenceEllipse", "predicted+PredictedVsActualPlot", "residuals+YResidualsPlot+plotRegressionResiduals", "blandAltman", "QQPlot", "ResidualDistributionPlot", "intervals", "innerRelation+InnerRelationsPlot"].map((name) => [`${name}.title`, "none stands for the title of the figure, which is that of PATworks (tools/check_plots.mjs)"])),
+  ...Object.fromEntries(["spectra+SpectraPlot", "scores+ScoresPlot+addConfidenceEllipse", "predicted+PredictedVsActualPlot", "residuals+YResidualsPlot+plotRegressionResiduals", "blandAltman", "QQPlot", "ResidualDistributionPlot", "intervals", "innerRelation+InnerRelationsPlot", "outlierMap"].map((name) => [`${name}.title`, "none stands for the title of the figure, which is that of PATworks (tools/check_plots.mjs)"])),
   "residuals+YResidualsPlot+plotRegressionResiduals.addConfidenceBand": "false draws none, as the empty default there",
   "QQPlot.addConfidenceBand": "the same",
   "innerRelation+InnerRelationsPlot.components": "the first, as Component of plot.innerRelation; InnerRelationsPlot draws all",

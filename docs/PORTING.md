@@ -14,7 +14,7 @@ What each status means:
 
 A page view reproduces the question a PATworks plot answers, not its options or its look. A plot is ported when `pw.plots` answers the same question with the same numbers, from a script and in the Library; its look and MATLAB's linked windows are not. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser; rows added in wave 10 were not judged (–). No status claims equality with MATLAB, which has not been run.
 
-Summary: 220 ported, 46 partly ported, 0 in progress, 5 planned, 4 waiting for a real need, 21 excluded, 19 page view, 34 page view in part, 36 no page view yet (of 385).
+Summary: 221 ported, 46 partly ported, 0 in progress, 5 planned, 4 waiting for a real need, 21 excluded, 18 page view, 34 page view in part, 36 no page view yet (of 385).
 
 The 385 rows name 405 of the 410 public functions and classes; the other 5 are old names kept for compatibility, noted at the row of the current name.
 
@@ -448,7 +448,7 @@ The 385 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `loadings` | no page view yet | – | – | the PCA loadings are only a CSV export; the numbers: `pw.pca` |
 | `loadingsHeatmap` | no page view yet | – | – | the numbers: `pw.pca` |
 | `multiwayLoadings` | no page view yet | – | – | the numbers: `factors` of `pw.parafac`, `pw.tucker` and `pw.npls`, one matrix per mode with its labels |
-| `outlierMap` | page view | – | – | `index.html#chart-outliers`: PLS and PCR, with both 95 % limits |
+| `outlierMap` | ported | – | – | `pw.plots.outlierMap`: T² against Q with the quadrant of each sample, of a fitted `pls()` or `pcr()` (which PATworks refuses here), `plsda()` and `pw.pca()`, and of a model of several responses; `calibration`, `confidence`, `qLimitMethod`, `colorBy`, `numLabels`. The limits are of the samples the model was fitted on, whatever the data (PATworks: of the calibration rows of the data, else of all); a PCA needs them among the data or as `calibration`, a `plsda()` among the data, and has the limit of Jackson and Mudholkar alone. Not of `pw.rotatedPca` and `pw.sparsePca`. In the page: `index.html#chart-outliers`, PLS and PCR, with both 95 % limits |
 | `permutation` | page view | – | – | `index.html#chart-perm`: histogram with the observed value; the p-value is in the text, the critical value is not drawn |
 | `pipeline` | no page view yet | – | – | the page describes the chain in words only |
 | `Plot` | page view | – | – | the object every PATworks plot returns; the page draws with `plot.js#Chart`. A function of `pw.plots` gives plain data in its place: `tables` (its `Data`), `info` and what to draw, which `plot(figure)` draws in the script cell. Names and units come from the data: options that only write another label or place the window (`YLabel`, `Axis`, `Labels`, `Parent`, `Visible`, …) are refused by name, `title` and `subtitle` are taken |

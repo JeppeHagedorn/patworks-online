@@ -1558,6 +1558,125 @@ console.log("\nplots.innerRelation(): PATworks' own tests, NumPy on the beers, a
   }), []);
 }
 
+// ------------------------------------------------------------- outliers
+
+const cases = upstream.outliers;
+const byHand = reference.outliers;
+/** The worst relative difference of two lists. */
+const relative = (a, b) => (a.length === b.length ? Array.prototype.reduce.call(a, (worst, v, i) => Math.max(worst, Math.abs(v / b[i] - 1)), 0) : Infinity);
+/** A dataset of a made-up case: rows of X, the first `own` of them the calibration. */
+const madeUp = ({ X, y = X.map((_, i) => i % 5), own = X.length, axis = X[0].map((_, j) => j + 1), ids = X.map((_, i) => `S${i + 1}`), more = {} }) =>
+  new pw.Dataset({ name: "made up", axis: Float64Array.from(axis), X: Float64Array.from(X.flat()), y: Float64Array.from(y), ids, roles: ids.map((_, i) => (i < own ? "calibration" : "test")), sourceRows: ids.map((_, i) => i), ...more });
+/** The data of PATworks' group B with the band in S25 that no other sample has. */
+const spikedData = (() => {
+  const { row, height, at, width } = cases.spike;
+  const d = data();
+  const X = d.X.slice();
+  d.axis.forEach((v, j) => (X[(row - 1) * d.cols + j] += height * Math.exp(-(((v - at) / width) ** 2))));
+  return new pw.Dataset({ ...d, X });
+})();
+/** T2 and Q of rows from the parts of the model of the tests (centred spectra), not through its diagnostics. */
+const byParts = async (model, d) => {
+  const { xScores, xLoadings, numComponents: k } = await model.latentVariables();
+  const T = matrixOf((await model.transform(d)).scores, k);
+  const own = matrixOf(xScores, k);
+  const sd = own[0].map((_, a) => spreadOf(own.map((row) => row[a])).sd);
+const fitted = data().role("calibration");
+  const middle = Array.from({ length: d.cols }, (_, j) => fitted.ids.reduce((sum, __, i) => sum + fitted.X[i * d.cols + j], 0) / fitted.rows);
+  return {
+    t2: T.map((row) => row.reduce((sum, v, a) => sum + (v / sd[a]) ** 2, 0)),
+    q: T.map((row, i) => middle.reduce((sum, v, j) => sum + (d.X[i * d.cols + j] - v - row.reduce((part, t, a) => part + t * xLoadings[j * k + a], 0)) ** 2, 0)),
+  };
+};
+/** The names that a mark has written. */
+const written = (mark) => (mark.labels ?? []).filter(Boolean);
+/** PLS on the beers with three components, without any step, as make_plots_reference.py has it. */
+const plain = await pw.pipeline(pw.pls({ components: byHand.numComponents })).fit(cal);
+
+const { outlierMap } = pw.plots;
+console.log("\nplots.outlierMap(): PATworks' own tests, NumPy on the beers, and what it refuses\n");
+{
+  const { map, missing } = cases;
+  const figure = await outlierMap(ofTests, spikedData);
+  sound("the data of the tests", figure);
+  const [table] = figure.tables;
+  const [t2, q] = [column(table, "T2"), column(table, "Q")];
+  const parts = await byParts(ofTests, spikedData);
+  within("T² and Q are those of the scores and the loadings, relative", Math.max(relative(t2, parts.t2), relative(q, parts.q)), map.relTol);
+  const { limits } = await ofTests.diagnostics();
+  within("one limit of T² for all, that for new samples; and that of a calibration sample beside it", Math.max(Math.abs(figure.info.t2Limit / limits.t2 - 1), Math.abs(figure.info.t2CalibrationLimit / limits.t2Calibration - 1), Math.abs(figure.info.qLimit / limits.q - 1)), map.limitTol);
+  is("a quadrant for each sample", column(table, "Quadrant"), Array.from(q, (v, i) => [["regular", "good leverage"], ["orthogonal outlier", "bad leverage"]][Number(v > figure.info.qLimit)][Number(t2[i] > figure.info.t2Limit)]));
+  is("they are counted", [figure.info.quadrants.reduce((sum, { n }) => sum + n, 0), figure.info.quadrants.map(({ quadrant, n }) => column(table, "Quadrant").filter((one) => one === quadrant).length === n)], [map.rows, [true, true, true, true]]);
+  check("S25 with its foreign band is above the limit of Q, and its name is written", q[24] > figure.info.qLimit && written(marksOf(figure, "points")[0]).includes(map.named));
+  is("lines at both limits", marksOf(figure, "rule").map(({ axis, at }) => [axis, at]), [["x", figure.info.t2Limit], ["y", figure.info.qLimit]]);
+  check("the axes say what they are", figure.panels[0].x.label.startsWith(map.xLabelStarts) && figure.panels[0].y.label.startsWith(map.yLabelStarts), figure.panels[0].x.label);
+  check("the limits are those of the samples it was fitted on", /20 samples that the model was fitted on/.test(figure.info.limitReference), figure.info.limitReference);
+  const batches = new pw.Dataset({ ...data() }).withSamples([{ name: "Batch", values: data().ids.map((_, i) => (missing.rows.includes(i + 1) ? "" : ["one", "two", "three"][i % 3])) }]);
+  const grey = await outlierMap(ofTests, batches, { colorBy: "Batch" });
+  sound("samples without a batch", grey);
+  is("samples without a batch are drawn, in grey", [marksOf(grey, "points")[0].x.length, column(grey.tables[0], "Missing").flatMap((yes, i) => (yes ? [i + 1] : [])), labels(grey).includes("(missing)")], [30, missing.rows, true]);
+}
+{
+  const figure = await outlierMap(plain, beer, { colorBy: "role" });
+  sound("the beers", figure);
+  const [t2, q] = ["T2", "Q"].map((name) => column(figure.tables[0], name));
+  within("T² and Q of all 60 beers are NumPy's, relative", Math.max(relative(t2, byHand.t2), relative(q, byHand.q)), 1e-9);
+  within("... and the limits, from the F and the beta distribution and by Jackson and Mudholkar", Math.max(Math.abs(figure.info.t2Limit / byHand.t2Limit - 1), Math.abs(figure.info.t2CalibrationLimit / byHand.t2CalibrationLimit - 1), Math.abs(figure.info.qLimit / byHand.qLimits["jackson-mudholkar"] - 1)), 1e-9);
+  for (const qLimitMethod of ["chi-square", "percentile"]) {
+    const other = await outlierMap(plain, beer, { qLimitMethod });
+    within(`... and that of Q by "${qLimitMethod}"`, Math.abs(other.info.qLimit / byHand.qLimits[qLimitMethod] - 1), 1e-9);
+  }
+  for (const [qLimitMethod, wanted] of Object.entries(byHand.qLimitsOfTest)) {
+    const other = await outlierMap(plain, cal, { calibration: beer.role("test"), qLimitMethod });
+    within(`calibration: the limit of Q of other samples, "${qLimitMethod}"; that of T² stays`, Math.max(Math.abs(other.info.qLimit / wanted - 1), Math.abs(other.info.t2Limit / byHand.t2Limit - 1)), 1e-9);
+  }
+  // A PCA by two routes: NumPy, and a pcr() on the same samples.
+  const pca = await pw.pca({ numComponents: byHand.numComponents }).fit(cal);
+  const ofPca = await outlierMap(pca, beer);
+  sound("a PCA", ofPca);
+  within("a PCA: T² and Q are NumPy's, and those of its own diagnostics()", Math.max(relative(column(ofPca.tables[0], "T2"), byHand.pca.t2), relative(column(ofPca.tables[0], "Q"), byHand.pca.q), relative(column(ofPca.tables[0], "T2"), (await pca.diagnostics(beer)).hotellingT2), relative(column(ofPca.tables[0], "Q"), (await pca.diagnostics(beer)).qResiduals)), 1e-9);
+  within("... its limits too", Math.max(Math.abs(ofPca.info.t2Limit / byHand.t2Limit - 1), Math.abs(ofPca.info.qLimit / byHand.pca.qLimits["jackson-mudholkar"] - 1)), 1e-9);
+  const { limits } = await (await pw.pipeline(pw.pcr({ components: 3 })).fit(cal)).diagnostics();
+  within("... and are those of a pcr()", Math.max(Math.abs(ofPca.info.t2Limit / limits.t2 - 1), Math.abs(ofPca.info.qLimit / limits.q - 1)), 1e-12);
+  const apartFrom = await outlierMap(pca, beer.role("test"), { calibration: cal });
+  is("... also of new samples alone, with those it was fitted on as calibration", [apartFrom.info.qLimit, column(apartFrom.tables[0], "Q").length], [ofPca.info.qLimit, 20]);
+  const all = await outlierMap(await pw.pca().fit(cal.take([0, 1, 2, 3, 4, 5])), cal);
+  sound("a PCA that leaves nothing", all);
+  check("a PCA that leaves nothing has no limit of Q, and the note says so", Number.isNaN(all.info.qLimit) && /^Q has no limit: /.test(all.note) && marksOf(all, "rule").length === 1, all.note);
+  const whitened = await outlierMap(await pw.pca({ numComponents: 3, whiten: true }).fit(cal), beer);
+  within("... whitened or not", relative(column(whitened.tables[0], "T2"), byHand.pca.t2), 1e-9);
+}
+{
+  const levels = new pw.Dataset({ ...beer, classes: Array.from(beer.y, (v) => (v < 10.5 ? "low" : "high")), className: "Level" });
+  const classes = await pw.pipeline(pw.plsda({ components: 2 })).fit(levels.role("calibration"));
+  const figure = await outlierMap(classes, levels, { colorBy: "class", numLabels: 2 });
+  sound("a plsda()", figure);
+  const { rows, limits } = await classes.sampleDiagnostics(levels);
+  is("a plsda(): the numbers of sampleDiagnostics()", [Array.from(column(figure.tables[0], "T2")), Array.from(column(figure.tables[0], "Q")), figure.info.t2Limit, figure.info.qLimit], [rows.map((row) => row.t2), rows.map((row) => row.q), limits.t2Prediction, limits.q]);
+  is("numLabels: so many names", [written(marksOf(figure, "points")[0]).length, written(marksOf(await outlierMap(classes, levels, { numLabels: 0 }), "points")[0]).length], [2, 0]);
+  const moved = cal.withSamples([]);
+  const pca = await pw.pca({ numComponents: 2 }).fit(cal);
+  const others = new pw.Dataset({ ...moved, X: cal.X.map((v) => v + 0.1) });
+  is("calls are refused, each with its reason", await unrefused(outlierMap, {
+    "a model with intervals": [[await pw.splitConformal(pw.pipeline(pw.pls({ components: 2 }))).fit(cal), cal], new RegExp(`^UNSUPPORTED_MODEL.*\\(${cases.map.error}\\)`)],
+    "a gaussianProcess()": [[await pw.pipeline(pw.gaussianProcess({ optimize: false })).fit(cal.take([0, 1, 2, 3, 4, 5])), cal], /^UNSUPPORTED_MODEL.*has none/],
+    "a number": [[3, cal], /^UNSUPPORTED_MODEL.*got 3/],
+    "a model that is not fitted": [[pw.pipeline(pw.pls({ components: 2 })), cal], /^NOT_FITTED/],
+    "a PCA without the samples it was fitted on": [[pca, beer.role("test")], /^NOT_CALIBRATION.*pw\.pca\(\) does not keep them.*C1/],
+    "... or with others by their names": [[pca, others], /^NOT_CALIBRATION/],
+    "a plsda() without them": [[classes, levels.role("test")], /^NOT_CALIBRATION/],
+    "a plsda() with another limit": [[classes, levels, { qLimitMethod: "percentile" }], /^UNSUPPORTED_MODEL.*qLimitMethod is an option for pls\(\)/],
+    "a limit that is none": [[ofTests, data(), { qLimitMethod: "box" }], /must be "jackson-mudholkar", "chi-square", "percentile"; got "?box/],
+    "a confidence of 95": [[ofTests, data(), { confidence: 95 }], /between 0 and 1; got 95/],
+    "half a name": [[ofTests, data(), { numLabels: 0.5 }], /whole number from 0; got 0\.5/],
+    "a calibration that is no dataset": [[ofTests, data(), { calibration: [1] }], /calibration of .* is a dataset/],
+    "one sample as calibration": [[ofTests, data(), { calibration: data().take([0]) }], /at least two calibration rows/],
+    "no dataset": [[ofTests], /takes a dataset/],
+    "no sample": [[ofTests, data().take([])], /^EMPTY/],
+    "another axis": [[ofTests, cal], /^AXIS_MISMATCH/],
+  }), []);
+}
+
 // --------------------------------------------------------- several responses
 
 {
@@ -1590,6 +1709,9 @@ console.log("\nplots.innerRelation(): PATworks' own tests, NumPy on the beers, a
   await told("... and of a model of several", () => pw.plots.intervals(model, one, { lower: water, upper: water }), /^SEVERAL_RESPONSES.*data\.response\("Fat"\)/);
   await told("plots.innerRelation() of a model of several asks which", () => pw.plots.innerRelation(model, one), /data\.response\("Fat"\)/);
   await told("... and of data of several", () => pw.plots.innerRelation(ofTests, both), /^SEVERAL_RESPONSES.*data\.response\("Fat"\)/);
+  const ofBoth = await pw.pipeline(pw.pls({ components: 2 })).fit(one);
+  await same("the outlier map, which is of the spectra alone", (d) => pw.plots.outlierMap(ofBoth, d));
+  check("... also of a model of several, whose limits it has", (await pw.plots.outlierMap(model, both)).info.qLimit === (await model.diagnostics(both)).limits.q);
   await told("the scores of a model of several", () => pw.plots.scores(model, both), /^UNSUPPORTED_MODEL.*data\.response\("Fat"\)/);
 }
 
@@ -1606,6 +1728,7 @@ await called("plots.qq(): the arguments of a call", (d) => pw.plots.qq(ofBeer, d
 await called("plots.residualDistribution(): the arguments of a call", (d) => pw.plots.residualDistribution(ofBeer, d), { data: cal });
 await called("plots.intervals(): the arguments of a call", (d) => pw.plots.intervals(withIntervals, d), { data: cal });
 await called("plots.innerRelation(): the arguments of a call", (d) => pw.plots.innerRelation(ofBeer, d, { components: [1, 2], colorBy: "response" }), { data: cal });
+await called("plots.outlierMap(): the arguments of a call", (d) => pw.plots.outlierMap(ofBeer, d, { colorBy: "response", calibration: d }), { data: cal });
 {
   // Predictions, reference and options, changed right after the call.
   const given = () => [{ mine: Array.from(cal.y, (v) => v + 0.5), "cross-validation": Array.from(cal.y, (v) => 2 * v) }, new pw.Dataset({ ...cal, y: cal.y.slice() }), { metrics: "compact", title: "Mine" }];
@@ -1653,6 +1776,8 @@ await called("plots.innerRelation(): the arguments of a call", (d) => pw.plots.i
     "residualDistribution(model, data)": () => pw.plots.residualDistribution(ofBeer, cal),
     "intervals(model, data)": () => pw.plots.intervals(withIntervals, cal),
     "innerRelation(model, data)": () => pw.plots.innerRelation(ofBeer, beer, { components: [1, 2] }),
+    "outlierMap(model, data)": () => pw.plots.outlierMap(ofBeer, beer, { colorBy: "role" }),
+    "outlierMap(pca, data)": () => pw.plots.outlierMap(pca, beer),
   };
   const held = () => JSON.stringify([cal, beer, ofBeer.trainIds, pca.trainIds, pca.scores, cv.predictions]);
   const before = held();

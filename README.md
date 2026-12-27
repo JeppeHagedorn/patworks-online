@@ -6137,6 +6137,7 @@ plot(await pw.plots.qq(cv, cal, { addConfidenceBand: true }));               // 
 plot(await pw.plots.residualDistribution(cv, cal, { bins: "fd" }));
 plot(await pw.plots.intervals(await pw.splitConformal(template).fit(cal), beer.role("test")));
 plot(await pw.plots.innerRelation(model, beer, { components: [1, 2] }));     // t against u
+plot(await pw.plots.outlierMap(model, beer, { colorBy: "role" }));            // T² against Q with their limits
 ```
 
 PATworks' plots (`patworks.plot`, `patworks.plotting`), one after the other: the
@@ -6260,6 +6261,15 @@ their ids, so test samples cannot move it; where fewer than two of them are ther
 it is that of all samples drawn, as `plot.innerRelation` has it, and the note says
 so. What PATworks' tests state holds, and scores, line, r and RMSE are those of a
 PLS written in NumPy, on beer to 10⁻⁹. Not compared with MATLAB.
+
+`plot.outlierMap`: Hotelling T² against Q of `pls()`, `pcr()`, `plsda()` and
+`pw.pca()`, with the quadrant of each sample. One limit of T² for every sample,
+that for new ones, as in PATworks. What differs: the limits are those of the
+samples that the model was fitted on, where PATworks takes the calibration rows of
+the data that are drawn, or all of them; for a PCA, which does not keep them, they
+are looked for by their ids, and refused if they have changed. T², Q and all limits
+are NumPy's and SciPy's on beer to 10⁻⁹, those of a PCA also those of a `pcr()` on
+the same samples. Not compared with MATLAB.
 
 A figure holds at most 2.5 million values, and those of one run at most 120 MB.
 Only the figures near what is on screen hold a bitmap, as Safari allows a page

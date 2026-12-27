@@ -8,7 +8,10 @@ Two sources:
   tests     PlotApiTest, PlotApiReviewFixesTest, AuditPlotFixesTest,
             PlottingTest, PlotApiGroupATest, PlotApiGroupBTest,
             PlottingDiagnosticsTest, InnerRelationsPlotTest,
-            RegressionStatisticsTest and SpecimenRegressionTest: labels, legends, the numbers of a plot's Data and
+            RegressionStatisticsTest, SpecimenRegressionTest,
+            LatentDiagnosticsPlotTest, RegressionInfluencePlotTest,
+            DirectScoresAndTriageTest, InfluenceExplorerTest and
+            MonteCarloSuiteTest: labels, legends, the numbers of a plot's Data and
             Info, errors; ScoreEllipseTest is with the diagnostics
             (extract_diagnostics_fixtures.py). Every case quotes MATLAB lines that must occur
             verbatim (their line numbers are recorded), so an upstream change
@@ -295,6 +298,82 @@ def inner_cases(root):
     }
 
 
+def outlier_cases(root):
+    """What the tests state of the figures of outliers. The data are those of spectra_cases, those of MATLAB formulas without noise made here, and of the two tests with randn with NumPy's noise."""
+    group, fixes, audit, latent, linear, direct, explorer, carlo = (Source(root, f"{name}.m") for name in ("PlotApiGroupBTest", "PlotApiReviewFixesTest", "AuditPlotFixesTest", "LatentDiagnosticsPlotTest", "RegressionInfluencePlotTest", "DirectScoresAndTriageTest", "InfluenceExplorerTest", "MonteCarloSuiteTest"))
+    count = lambda n: np.arange(1.0, n + 1)[:, None]
+
+    def smooth(n, p, ripple):
+        rows, columns = count(n), np.arange(1.0, p + 1)[None, :]
+        X = np.sin(rows * columns / 11) + np.cos(rows * columns / 17) + ripple * np.sin(rows**2 * columns / 13)
+        return X, X[[2, 7, 12, 17]] + 0.03 * np.cos(count(4) * columns)
+
+    X24, T24 = smooth(24, 7, 0.04)
+    X32, T32 = smooth(32, 9, 0.02)
+    T32[3, 4] += 2
+    t = count(24)[:, 0]
+    three = np.column_stack([np.sin(t / 3), np.cos(t / 5), np.sin(t**2 / 29)])
+
+    def triage(at):
+        at = np.asarray(at, float)[:, None]
+        channel = np.arange(1.0, 11)[None, :]
+        c1, c2 = 1 + 0.5 * np.sin(0.9 * at) + at / 24, 2 + np.cos(1.7 * at)
+        X = c1 * np.exp(-(((channel - 3) / 2) ** 2)) + c2 * np.exp(-(((channel - 7) / 2) ** 2)) + 0.02 * np.sin(1.3 * at * channel)
+        return {"X": X.tolist(), "y": (3 * c1 - c2 + 0.05 * np.cos(2.3 * at))[:, 0].tolist()}
+
+    noise = np.random.default_rng(4104)
+    peak = np.exp(-(((np.linspace(1000, 1800, 100) - 1400) / 50) ** 2))
+    level = np.linspace(2, 4, 80)
+    level[79] = 6.2
+    planted = np.outer(level, peak) + 0.008 * noise.standard_normal((80, 100))
+    assay = 2 * level + 0.015 * noise.standard_normal(80)
+    planted[1], assay[1] = 3.9 * peak, 2 * 3.9 + 1.8
+    planted[9, 79:88] += 0.6
+    noise = np.random.default_rng(3105)
+    normal = noise.standard_normal((45, 50))
+    spiked = normal[:, :3] @ [1.8, -1.2, 0.9] + 0.05 * noise.standard_normal(45)
+    spiked[1] += 6
+    quadrants, colours, triaged, pca = "outlierMapUsesModelLimitsAndQuadrants", "distancesDrawStatisticAndLimit", "outlierTriageSeparatesArchetypesAndSynchronizesWithInnerRelations", "retainsCumulativeGeometryWithoutRefitting"
+    return {
+        "spike": {"source": group.pin("function setup", "spiked(25, :) = spiked(25, :) + 2*exp(-((axis - 1100)/20).^2);"), "row": 25, "height": 2, "at": 1100, "width": 20},
+        "map": {"source": group.pin(quadrants, "testCase.verifyEqual(h.Data.Q, q, RelTol=1e-10);", "testCase.verifyEqual(h.Data.T2, t2, RelTol=1e-10);", "testCase.verifyEqual(h.Info.T2Limit, t2Detector.PredictionLimit, RelTol=1e-12);", "testCase.verifyEqual(h.Info.T2CalibrationLimit, t2Detector.CalibrationLimit, RelTol=1e-12);",
+                                    'testCase.verifyTrue(all(h.Data.Quadrant(~highT2 & highQ) == "orthogonal outlier"));', 'testCase.verifyTrue(all(h.Data.Quadrant(highT2 & ~highQ) == "good leverage"));', 'testCase.verifyTrue(all(h.Data.Quadrant(highT2 & highQ) == "bad leverage"));', "testCase.verifyEqual(sum(h.Info.Quadrants.N), 30);", "testCase.verifyTrue(highQ(25));",
+                                    "testCase.verifyTrue(any(contains(string(get(h.Graphics.Labels, 'String')), \"S25\")));", 'testCase.verifyTrue(startsWith(string(h.Axes.XLabel.String), "Hotelling T² (2 LV"));', 'testCase.verifyTrue(startsWith(string(h.Axes.YLabel.String), "Q residual"));', "'patworks:plot:UnsupportedModel');"),
+                "relTol": 1e-10, "limitTol": 1e-12, "rows": 30, "named": "S25", "xLabelStarts": "Hotelling T\u00b2 (2 LV", "yLabelStarts": "Q residual", "error": "patworks:plot:UnsupportedModel"},
+        "missing": {"source": fixes.pin("missingCategoricalColorByIsDrawnGrey", 'h = patworks.plot.outlierMap(testCase.PLS2, d, ColorBy="Batch", Visible="off");', "testCase.verifyEqual(sum(drawn), d.NumSamples, 'A sample without Batch was left out.');", "testCase.verifyEqual(find(h.Data.ColorMissing), [5; 7]);"), "rows": [5, 7]},
+        "distances": {"source": group.pin(colours, "testCase.verifyEqual(h.Data.Value, t2, RelTol=1e-10);", 'testCase.verifyEqual(string(h.Axes.Title.String), "Hotelling T²");', "testCase.verifyEqual(qPlot.Data.OutsideLimit, q > qPlot.Info.Limit);", 'testCase.verifyEqual(string(qPlot.Graphics.Legend.String), ["calibration" "test"]);',
+                                          "testCase.verifyEqual(numel(qPlot.Graphics.Labels), min(5, qPlot.Info.NumOutside));", 'testCase.verifyEqual(string(qPlot.Axes.XLabel.String), "Sample (row order)");'),
+                      "title": "Hotelling T\u00b2", "groups": ["calibration", "test"], "labels": 5, "xLabel": "Sample (row order)"},
+        "cooks": {"source": group.pin("distancesCooksUseCalibrationRows", "testCase.verifyEqual(height(h.Data), 20);", "testCase.verifyEqual(h.Data.RowNumber, (1:20).');", "testCase.verifyEqual(h.Data.Value, influence.CooksDistance(:, 1, end), RelTol=1e-10);", "testCase.verifyEqual(h.Info.Limit, 4/20, RelTol=1e-12);", 'testCase.verifyEqual(string(h.Axes.Title.String), "Cook\'s distance");'),
+                  "rows": 20, "relTol": 1e-10, "title": "Cook's distance"},
+        "grey": {"source": audit.pin("missingValuesOfAConstantColorByAreGrey", 'bars = patworks.plot.distances(model, d, Statistic="t2", ColorBy=colorBy, Visible="off");', "testCase.verifyEqual(find(bars.Data.ColorMissing), [4; 22]);"), "constant": 2.5, "rows": [4, 22]},
+        "latent": {"source": latent.pin("function [model,X,T]=fixture()", "X=sin(rows*(1:7)/11)+cos(rows*(1:7)/17)+.04*sin(rows.^2*(1:7)/13);", "model=patworks.decomposition.PCA(NumComponents=3).fit(X);", "T=X([3 8 13 18],:)+.03*cos((1:4).'*(1:7));"),
+                   "states": latent.pin(pca, "expectedQ=sum((centered-scores*model.XLoadings(:,1:2).').^2,2);", "expectedT2=sum(scores.^2./reshape(model.ExplainedVariance(1:2),1,[]),2);", "testCase.verifyEqual(data.Test.Q(:,column),expectedQ,AbsTol=2e-12);", "testCase.verifyEqual(viewer.Component,3);"),
+                   "one": latent.pin("drawsAllCohortsAndCalibratedLimitsAtSelectedCount", "viewer.setComponent(1);", "testCase.verifyEqual(point.XData(:),data.Test.T2(:,1));", "testCase.verifyEqual(limit.Value,data.QLimit(1));"),
+                   "zero": latent.pin("uncenteredPcrLabelsZeroOriginDistance", "y=X*[1;-.4;.2;.7;-.3;.1;.4];", "model=patworks.regression.PCR(NumComponents=2,FitIntercept=false,NJobs=1).fit(X+2,y);", "testCase.verifyFalse(contains(string(ax(3).YLabel.String),'Hotelling'));"),
+                   "refused": latent.pin("invalidSelectionIsAtomicAndMappingsAreValidated", "'patworks:plotting:DiagnosticComponent');"),
+                   "X": X24.tolist(), "T": T24.tolist(), "components": 3, "tol": 2e-12, "weights": [1, -0.4, 0.2, 0.7, -0.3, 0.1, 0.4], "error": "patworks:plotting:DiagnosticComponent"},
+        "influence": {"source": linear.pin("function [model,X,Y]=fixture()", "X=[sin(t/3),cos(t/5),sin(t.^2/29)];", "Y=[2+X*[1.2;-.4;.7]+.15*cos(t*1.7), ...", "model=patworks.regression.MLR(NJobs=1).fit(X,Y);"),
+                      "states": linear.pin("fullDesignMatchesIndependentCookEquation", "expected=residual(:,1).^2.*leverage./ ...", "testCase.verifyEqual(selected.CooksDistance,expected([7 2]),AbsTol=2e-11);", "testCase.verifyEqual(selected.Leverage,leverage([7 2]),AbsTol=2e-13);", "testCase.verifyEqual(selected.Threshold,repmat(4/size(X,1),2,1));"),
+                      "perfect": linear.pin("perfectFitDisplaysExplicitUndefinedInfluence", "Y=2+X*[1.2;-.4;.7];", "testCase.verifyTrue(contains(string(note.String),'zero residual variance'));", "testCase.verifyTrue(isnan(viewer.exportSelected().CooksDistance));"),
+                      "X": three.tolist(), "y": (2 + three @ [1.2, -0.4, 0.7] + 0.15 * np.cos(t * 1.7)).tolist(), "exact": (2 + three @ [1.2, -0.4, 0.7]).tolist(), "tol": 2e-11, "leverageTol": 2e-13},
+        "triage": {"source": direct.pin(triaged, "conc(80) = 6.2;", "y(2) = 2.0 * conc(2) + 1.8;", "X(10, 80:88) = X(10, 80:88) + 0.6;", "mdl = patworks.regression.PLS(NumComponents=1, Scale=false).fit(X, y);", 'testCase.verifyEqual(T.Archetype(2), "influential-assay-suspect");', 'testCase.verifyEqual(T.Archetype(10), "spectral-residual");', 'testCase.verifyEqual(T.Archetype(80), "good-leverage");'),
+                   "X": np.round(planted, 6).tolist(), "y": np.round(assay, 6).tolist(), "classes": {"2": "influential-assay-suspect", "10": "spectral-residual", "80": "good-leverage"}},
+        "heldOut": {"source": audit.pin("triageLeverageOfTestSamplesIsTheHatValue", "[X, y] = triageSpectra(1:24);", "[Xnew, ynew] = triageSpectra(0.5 + (2:4:22));", "expectedStudentized = abs(residual) ./ sqrt(errorVariance * (1 + hatValue));", "testCase.verifyEqual(tbl.AbsStudentizedY(inTest), expectedStudentized, RelTol=1e-8);", "testCase.verifyTrue(all(isnan(tbl.NormalizedCooksD(inTest))));"),
+                    "own": triage(range(1, 25)), "test": triage([0.5 + k for k in range(2, 23, 4)]), "relTol": 1e-8},
+        "explorer": {"source": explorer.pin("function [model,X,T]=fixture()", "X=sin(rows*(1:9)/11)+cos(rows*(1:9)/17)+.02*sin(rows.^2*(1:9)/13);", "model=patworks.decomposition.PCA(NumComponents=3).fit(X);", "T(4,5)=T(4,5)+2;"),
+                     "sums": explorer.pin("startsWithoutInventedThresholdsOrSelection", "testCase.verifyEmpty(data.Thresholds);", "testCase.verifyEmpty(viewer.Selection);", "sum(data.Cohorts.Calibration.QContributions,2),AbsTol=1e-12);"),
+                     "chosen": explorer.pin("selectedContributionsEqualPredictionAPI", 'viewer.selectSamples("test",[4 2]);', "testCase.verifyEqual(selected.QAmplitude,expected.QAmplitude,AbsTol=1e-13);"),
+                     "once": explorer.pin("supportsClearingAndStableDeduplication", 'viewer.selectSamples("calibration",[4 2 4]);', "testCase.verifyEqual(viewer.exportSelected().OriginalRows,[4;2]);"),
+                     "refused": [explorer.pin("failedSelectionLeavesPreviousSelectionIntact", "'patworks:plotting:UnknownInfluenceSample');"), explorer.pin("thresholdConventionCannotBeMixed", "'patworks:plotting:InfluenceThresholds');"), explorer.pin("ambiguousCrossCohortIDsRequireExplicitCohort", "'patworks:plotting:AmbiguousInfluenceSample');")],
+                     "selector": explorer.pin("selectorPrefixKeepsPhysicalContributionCoordinates", "patworks.preprocessing.IndexSelector(Features=[8 2 5 1]), ...", "testCase.verifyEqual(selected.ModelInputXAxis,[900 910 940 970]);"),
+                     "computed": explorer.pin("propagatesSelectionAxisWithoutPretendingPCAIsWavelengths", "patworks.decomposition.PCA(NumComponents=3), ...", "testCase.verifyEqual(selected.RawXAxis,900:10:980);", "testCase.verifySize(selected.ModelInputSpectra,[1 3]);"),
+                     "X": X32.tolist(), "T": T32.tolist(), "axis": list(range(900, 990, 10)), "components": 3, "tol": 1e-12, "kept": [900, 910, 940, 970], "features": [8, 2, 5, 1], "errors": {"unknown": "patworks:plotting:UnknownInfluenceSample", "thresholds": "patworks:plotting:InfluenceThresholds", "ambiguous": "patworks:plotting:AmbiguousInfluenceSample"}},
+        "carlo": {"source": carlo.pin("mccvOutlierMapSeparatesYAssaySpikeFromInliers", "y = X(:, 1:3) * [1.8; -1.2; 0.9] + 0.05 * randn(stream, 45, 1);", "y(2) = y(2) + 6.0;", "mccv = patworks.outliers.mccvOutlierMap(3, X, y, NumResamples=120, Seed=55, NJobs=1);", "testCase.verifyTrue(ismember(2, mccv.FlaggedIndices));", 'testCase.verifyTrue(ismember(mccv.Category(2), ["y-error-suspect","joint-outlier"]));', "testCase.verifyTrue(isgraphics(h.MeanCutoffLine));"),
+                  "X": np.round(normal, 6).tolist(), "y": np.round(spiked, 6).tolist(), "components": 3, "resamples": 120, "seed": 55, "row": 2, "classes": ["y-error-suspect", "joint-outlier"]},
+    }
+
+
 def array(value):
     """A list as MATLAB reads it: a matrix goes down its columns."""
     flat = np.array(value["data"], dtype=object)
@@ -335,11 +414,12 @@ def main() -> None:
         "note": "Written by tools/extract_plots_fixtures.py: what PATworks' tests state of its plots. The noise of the data is NumPy's in place of MATLAB's randn.",
         "spectra": spectra_cases(root), "scores": scores_cases(root), "predicted": predicted_cases(root),
         "residuals": residuals_cases(root), "agreement": agreement_cases(root), "qq": qq_cases(root), "distribution": distribution_cases(root), "intervals": intervals_cases(root), "inner": inner_cases(root),
+        "outliers": outlier_cases(root),
         "drawn": drawn_cases(root),
     }
     target = pathlib.Path(__file__).resolve().parents[1] / "crates/patworks-core/tests/fixtures/plots_patworks.json"
     target.write_text(json.dumps(out, separators=(",", ":")).replace('{"name":', '\n{"name":') + "\n")
-    print(f"wrote {target.name}: {len(out['spectra']['cases'])} cases of spectra, {len(out['scores'])} of scores, {len(out['predicted'])} of predicted, {sum(len(out[name]) for name in ('residuals', 'agreement', 'qq', 'distribution', 'intervals', 'inner'))} of what is made of residuals and scores, {len(out['drawn']['cases'])} drawn; PATworks {commit[:7]}")
+    print(f"wrote {target.name}: {len(out['spectra']['cases'])} cases of spectra, {len(out['scores'])} of scores, {len(out['predicted'])} of predicted, {sum(len(out[name]) for name in ('residuals', 'agreement', 'qq', 'distribution', 'intervals', 'inner'))} of what is made of residuals and scores, {len(out['outliers'])} of outliers, {len(out['drawn']['cases'])} drawn; PATworks {commit[:7]}")
 
 
 if __name__ == "__main__":

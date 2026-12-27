@@ -13,5 +13,6 @@
  "normal probability plot": ["QQPlot"],
  "histogram": ["ResidualDistributionPlot"],
  "coverage figure": ["intervals"],
- "t against u": ["innerRelation+InnerRelationsPlot"]
+ "t against u": ["innerRelation+InnerRelationsPlot"],
+ "t2 against q": ["outlierMap"]
 }

@@ -307,3 +307,35 @@ const figure = await pw.plots.innerRelation(fitted, cal, { components: fitted.co
 plot(figure);
 for (const { component, r2, n } of figure.info.lines) print(`LV${component}: R² ${r2.toFixed(3)} for ${n} samples`);
 ```
+
+## outlierMap
+
+- Title: figure of T² against Q
+- Stage: explore
+- Purpose: Draws how far each spectrum lies from the middle of the model against how much of it the model does not describe, with a limit for each.
+- Use it when: You have a PCA, PLS, PCR or PLS-DA model and ask which samples are unusual, and in which way. Far to the right, below the limit of Q: an extreme sample that the model describes, often a useful one ("good leverage"). High up: something in the spectrum that the model does not know. Both: look at that sample first. Then ask why, with influence() or contributions.
+- Not when: You want a rule for leaving samples out. Of good samples about 1 in 20 lies beyond each 95 % limit. The line of T² is the one for new samples, for every point: for samples that the model was fitted on it is generous, and outlierTriage() has their own. Two groups in the data make limits that hold for neither.
+- Also called: outlier, residual distance, score distance, leverage plot, hotelling, spe, figure, chart
+- Needs: nothing
+- Compare with: HotellingT2, QResiduals, scores+ScoresPlot+addConfidenceEllipse
+- Evidence: plots_patworks.json#outliers.map; plots_reference.json#outliers
+
+| Option | What it does | Unit | Default | Start with |
+| --- | --- | --- | --- | --- |
+| calibration | Other samples whose spectra set the limit of Q, a dataset. For a PCA with new samples alone: the samples it was fitted on. Not for plsda() | | none | leave out |
+| confidence | The share of good samples that each limit should hold | | 0.95 | 0.95 |
+| qLimitMethod | How the limit of Q is made: "jackson-mudholkar", "chi-square" or "percentile" of the samples the model was fitted on | | "jackson-mudholkar" | "jackson-mudholkar" |
+| colorBy | Colours the samples: "response", "role", "group", "class", the name of a column of the file, or a list with one value per sample. Text and at most 10 different whole numbers are groups; other numbers lie on a scale | | none | "role": are the new samples like the others? |
+| numLabels | Of so many samples outside the names are written, the farthest first | samples | 5 | 5 |
+
+<!-- expect: \d+ of \d+ samples are outside a limit; by chance about \d+\.\d -->
+```js
+// Which spectra are unlike the others, and in which way? A PCA after SNV, without any reference value.
+const spectra = pw.preprocess(cal, [pw.snv()]);
+const model = await pw.pca({ numComponents: cal.cols > 3 ? 3 : 1 }).fit(spectra);
+const figure = await pw.plots.outlierMap(model, spectra, { colorBy: cal.groups ? "group" : undefined });
+plot(figure);
+const { numOutside, quadrants } = figure.info;
+print(`${numOutside} of ${cal.rows} samples are outside a limit; by chance about ${(2 * 0.05 * cal.rows).toFixed(1)}`); // two limits of 95 %
+for (const { quadrant, n } of quadrants) if (n) print(`${quadrant}: ${n}`);
+```

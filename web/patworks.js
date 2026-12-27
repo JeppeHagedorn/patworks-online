@@ -20759,7 +20759,7 @@ export function writeMethodPerformanceReport(...args) {
 // ============================================================ end of later families
 
 // ============================================================ plots (wave 12)
-const plotPart = laterPart("The functions that make figures", () => import("./plots.js"), () => ({ Dataset, PatworksError, formatG, onlyOptions, predictionMetrics: async (y, predictions) => metricsWith(await extras(), y, predictions), scoreEllipse, shown, stable }));
+const plotPart = laterPart("The functions that make figures", () => import("./plots.js"), () => ({ Dataset, PatworksError, engineCall, formatG, modelInput, onlyOptions, pcr, pipeline, predictionMetrics: async (y, predictions) => metricsWith(await extras(), y, predictions), scoreEllipse, shown, stable }));
 /**
  * PATworks' plots (patworks.plot, patworks.plotting) as figures: each
  * plots.<name>(dataset or result, options) gives a promise of plain data, with
@@ -20777,5 +20777,6 @@ export const plots = Object.freeze({
   residualDistribution: (...args) => viaPart(plotPart, "residualDistribution", args, false),
   intervals: (...args) => viaPart(plotPart, "intervals", args, false),
   innerRelation: (...args) => viaPart(plotPart, "innerRelation", args, false),
+  outlierMap: (...args) => viaPart(plotPart, "outlierMap", args, false),
 });
 // ============================================================ end of plots

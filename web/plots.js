@@ -19,6 +19,7 @@
 //     `figure.info` what was computed beside them (its Info).
 
 import { STEPS, stepName } from "./contract.js";
+import { outlierStatistics } from "./fit-core.js";
 
 const FORM = 1;
 /** Of a figure, as figure.js has them (check_plots.mjs holds the two alike). */
@@ -29,7 +30,7 @@ const LINES = { usual: 200, most: 1000 };
 const POINTS = { most: 20000, named: 12 };
 
 /** `needs`: what they take from patworks.js. */
-export function functions({ Dataset, PatworksError, formatG, onlyOptions, predictionMetrics, scoreEllipse, shown, stable }) {
+export function functions({ Dataset, PatworksError, engineCall, formatG, modelInput, onlyOptions, pcr, pipeline, predictionMetrics, scoreEllipse, shown, stable }) {
   /** An error with PATworks' identifier at its end, as the engine gives them. */
   const refuse = (code, message, id) => new PatworksError(code, `${message}${id ? ` (${id})` : ""}`);
 
@@ -990,13 +991,14 @@ export function functions({ Dataset, PatworksError, formatG, onlyOptions, predic
   /**
    * The points of samples of which each has its row in the first table (from
    * the row `first` on): { points, scale, legend, notes }. `beyond`: the
-   * places of those outside a limit, the farthest first, whose names are
-   * written beside them. `styles`: of the groups, where several panels share them.
+   * places of those outside a limit, the farthest first, of whom so many have
+   * their names written beside them (`most`). `styles`: of the groups, where
+   * several panels share them. `area`: how many times as large each is.
    */
-  function pointsAt({ x, y, ids, colour, beyond = [], first = 0, styles = stylesOf(colour.groups) }) {
+  function pointsAt({ x, y, ids, colour, beyond = [], most = POINTS.named, first = 0, styles = stylesOf(colour.groups), area }) {
     const n = ids.length;
     const all = ids.map((_, i) => i);
-    const named = new Set(beyond.slice(0, POINTS.named));
+    const named = new Set(beyond.slice(0, most));
     const rowsOf = new Map(colour.groups.map((group) => [group, []]));
     if (colour.kind === "categorical") colour.values.forEach((group, i) => rowsOf.get(group).push(i));
     let chosen = all;
@@ -1006,7 +1008,7 @@ export function functions({ Dataset, PatworksError, formatG, onlyOptions, predic
       chosen = all.filter((i) => picked.has(i));
     }
     const pick = (list) => Float64Array.from(chosen, (i) => list[i]);
-    const points = { mark: "points", x: pick(x), y: pick(y), names: chosen.map((i) => ids[i]), rows: chosen.map((i) => first + i) };
+    const points = { mark: "points", x: pick(x), y: pick(y), names: chosen.map((i) => ids[i]), rows: chosen.map((i) => first + i), ...(area && { area: chosen.map((i) => area[i]) }) };
     const legend = [];
     let scale;
     if (colour.kind === "categorical") {
@@ -1020,11 +1022,12 @@ export function functions({ Dataset, PatworksError, formatG, onlyOptions, predic
     }
     if (named.size) points.labels = chosen.map((i) => (named.has(i) ? ids[i] : ""));
     const notes = [];
-    if (beyond.length > named.size) notes.push(`The names of the ${named.size} farthest of the ${beyond.length} samples outside are written, as far as there is room; the table has all.`);
+    if (named.size && beyond.length > named.size) notes.push(namesWritten(named.size, beyond.length));
     if (chosen.length < n) notes.push(`${chosen.length} of ${n} samples are drawn, evenly spread; the table has all.`);
     if (colour.missing?.every(Boolean)) notes.push("No sample has a value to colour it by.");
     return { points, scale, legend, notes };
   }
+  const namesWritten = (count, all) => (count === 1 ? `The name of the farthest of the ${all} samples outside is written; the table has all.` : `The names of the ${count} farthest of the ${all} samples outside are written, as far as there is room; the table has all.`);
   /** The places where `outside` is true, by how far `apart` says that each is. */
   const farthest = (outside, apart) => Array.from(outside.keys()).filter((i) => outside[i]).sort((i, j) => apart[j] - apart[i] || i - j);
   const withNote = (notes) => (notes.length ? { note: notes.join(" ") } : {});
@@ -1778,5 +1781,169 @@ export function functions({ Dataset, PatworksError, formatG, onlyOptions, predic
     };
   }
 
-  return Object.fromEntries(Object.entries({ spectra, scores, predicted, residuals, blandAltman, qq, residualDistribution, intervals, innerRelation }).map(([name, make]) => [name, async (...given) => make(...given.map((value) => stable(value)))]));
+  // -------------------------------------------------------------- outliers
+
+  /** Those of each name in `options` that are not what they must be, refused. */
+  function checkedLimits(name, { confidence = 0.95, numLabels = 5 }) {
+    if (!(typeof confidence === "number" && confidence > 0 && confidence < 1)) throw refuse("INVALID_OPTION", `confidence of ${name} is a number between 0 and 1; got ${shown(confidence)}.`);
+    if (!Number.isInteger(numLabels) || numLabels < 0) throw refuse("INVALID_OPTION", `numLabels of ${name} is a whole number from 0; got ${shown(numLabels)}.`);
+    return { confidence, numLabels };
+  }
+
+  /** What `model` is, where a function cannot draw it. */
+  const whatIs = (model) => (typeof model?.modelType === "string" ? `${model.modelType} has none` : `got ${model !== null && typeof model === "object" ? "an object that is no such model" : shown(model)}`);
+  const isPca = (model) => typeof model?.transformLatent === "function";
+  const mustBeFitted = (name, model, id) => {
+    if (typeof model?.fit === "function") throw refuse("NOT_FITTED", `${name} takes a fitted model: const fitted = await template.fit(cal).`, id);
+  };
+  /** The subtitle of a figure about samples and a model, a PCA too. */
+  const aboutModel = (model, dataset) => [isPca(model) ? describeModel({ modelType: "PCA" }, model.numComponentsFitted, "PC") : describePredictor(model) || model.steps?.at(-1)?.op, describeData(dataset)].filter(Boolean).join("  ·  ");
+
+  /** The places in `dataset` of the samples that a model was fitted on, in its order; null when one is not there. */
+  function placesOfFit(model, dataset) {
+    const place = new Map(dataset.ids.map((id, i) => [id, i]));
+    const rows = (model.trainIds ?? []).map((id) => place.get(id));
+    return rows.length && !rows.includes(undefined) ? rows : null;
+  }
+
+  /**
+   * The pcr() whose first part is a fitted pw.pca(): it has the limits, which
+   * a PCA alone cannot give, as it does not keep the spectra it was fitted on.
+   * They are looked for by their ids in each of `given`, and must be the same.
+   */
+  async function pcrOf(name, model, given) {
+    if (model.numMissing) throw refuse("UNSUPPORTED_MODEL", `${name} has no limits for a PCA that was fitted on spectra with gaps.`, "patworks:plot:UnsupportedModel");
+    const strongest = Math.sqrt(rangeOf(model.explainedVariance)[1]);
+    const components = model.explainedVariance.filter((v) => Math.sqrt(v) > 1e-12 * strongest).length;
+    if (!components) throw refuse("UNSUPPORTED_MODEL", `${name}: the spectra that this PCA was fitted on are all the same, and have no limits.`, "patworks:plot:UnsupportedModel");
+    for (const data of given) {
+      const rows = data && placesOfFit(model, data);
+      if (!rows) continue;
+      const { axis, axisUnit, X, ids } = data.take(rows);
+      const twin = await pipeline(pcr({ components })).fit(new Dataset({ name: "", axis, axisUnit, X, ids, y: Float64Array.from(rows.keys()), roles: ids.map(() => "calibration") }));
+      const { explainedVarianceRatio: ratio } = await twin.latentVariables();
+      const alike = (a, b) => a.length <= b.length && a.every((v, i) => Math.abs(v - b[i]) <= 1e-9 * Math.max(...rangeOf(a).map(Math.abs)));
+      if (alike(twin.xMean, model.mean) && alike(Float64Array.from(ratio), model.explainedVarianceRatio)) return twin;
+    }
+    throw refuse("NOT_CALIBRATION", `The limits of ${name} come from the samples that the PCA was fitted on, and pw.pca() does not keep them: give data that has them (${someOf(model.trainIds, 3)}), unchanged, or give them as calibration where that is an option.`, "patworks:plot:LimitReference");
+  }
+
+  const Q_LIMITS = { "jackson-mudholkar": "q", "chi-square": "qChiSquare", percentile: "qPercentile" };
+  /**
+   * Hotelling T2 and Q of every sample, and one limit of each for all of them:
+   * that of T2 for a new sample. { t2, q, limits: { t2, t2Calibration, q },
+   * components, unit, reference (whose limits they are), notes }.
+   */
+  async function distancesOf(name, model, dataset, { calibration, confidence, qLimitMethod = "jackson-mudholkar" }) {
+    if (!Object.hasOwn(Q_LIMITS, qLimitMethod)) throw refuse("INVALID_OPTION", `qLimitMethod of ${name} must be ${Object.keys(Q_LIMITS).map((one) => `"${one}"`).join(", ")}; got ${shown(qLimitMethod)}.`);
+    const other = calibration === undefined || calibration === null ? null : calibration;
+    if (other && !(other instanceof Dataset)) throw refuse("INVALID_OPTION", `calibration of ${name} is a dataset; got ${shown(calibration)}.`, "patworks:plot:Data");
+    mustBeFitted(name, model, "patworks:plot:UnsupportedModel");
+    if (!dataset.rows) throw refuse("EMPTY", `${name} needs at least one sample; this dataset has none.`, "patworks:plot:Data");
+    const own = `the ${model?.trainIds?.length} samples that the model was fitted on`;
+    if (model?.modelType === "plsda") {
+      if (other || qLimitMethod !== "jackson-mudholkar") throw refuse("UNSUPPORTED_MODEL", `${name} of a plsda() has the limits of the samples it was fitted on, that of Q by Jackson and Mudholkar: ${other ? "calibration" : "qLimitMethod"} is an option for pls(), pcr() and pw.pca().`, "patworks:plot:UnsupportedModel");
+      if (!placesOfFit(model, dataset)) throw refuse("NOT_CALIBRATION", `The limits of ${name} come from the samples that the plsda() was fitted on: give data that has them (${someOf(model.trainIds, 3)}), as in ${name.replace("()", "(fitted, data)")} with the whole study.`, "patworks:plot:LimitReference");
+      const { rows, limits } = await model.sampleDiagnostics(dataset, { confidence, trainingRows: model.trainIds.slice() });
+      return { t2: Float64Array.from(rows, (row) => row.t2), q: Float64Array.from(rows, (row) => row.q), limits: { t2: limits.t2Prediction, t2Calibration: limits.t2Calibration, q: limits.q }, components: limits.stableComponents, unit: "LV", reference: own, notes: [] };
+    }
+    if (!isPca(model) && !(["pls1", "pcr"].includes(model?.modelType) && typeof model.diagnostics === "function")) throw refuse("UNSUPPORTED_MODEL", `${name} needs Hotelling T² and Q with their limits, which pls(), pcr(), plsda() and pw.pca() have: ${whatIs(model)}.`, "patworks:plot:UnsupportedModel");
+    const fitted = isPca(model) ? await pcrOf(name, model, [other, dataset]) : model;
+    const { rows, limits, components, warnings = [] } = await fitted.diagnostics(dataset, { confidence });
+    let q = limits[Q_LIMITS[qLimitMethod]];
+    // (What a limit that does not exist means is said below; no figure shows DModX.)
+    const notes = warnings.filter((text) => !/UndefinedDecision/.test(text));
+    if (other) {
+      const X = modelInput(fitted, other, `calibration of ${name}`);
+      ({ limits: { [Q_LIMITS[qLimitMethod]]: q } } = engineCall("DIAGNOSTICS_FAILED", () => outlierStatistics(fitted.model, X, other.rows, new Float64Array(0), 0, confidence)));
+    }
+    if (!Number.isFinite(q)) notes.push(`Q has no limit: the model describes the ${other ? "samples given as calibration" : "samples it was fitted on"} completely, and leaves nothing to compare with.`);
+    if (!Number.isFinite(limits.t2)) notes.push("T² has no limit: the model has as many components as it was fitted on samples.");
+    return {
+      t2: Float64Array.from(rows, (row) => row.t2),
+      q: Float64Array.from(rows, (row) => row.q),
+      limits: { t2: limits.t2, t2Calibration: limits.t2Calibration, q },
+      components,
+      unit: isPca(model) || model.modelType === "pcr" ? "PC" : "LV",
+      reference: other ? `Q: the ${other.rows} samples given as calibration; T²: ${own}` : own,
+      notes,
+    };
+  }
+  /** A domain from zero up to the largest value or the limit, with room below for the points that lie at zero. */
+  const aboveZero = (values, limit) => {
+    const top = 1.08 * (rangeOf(values, [limit])?.[1] || 1);
+    return [-0.03 * top, top];
+  };
+  /** The larger of how far over their limits two values are, a limit that does not exist aside. */
+  const beyondLimits = (...shares) => shares.reduce((most, share) => (share > most ? share : most), -Infinity);
+
+  /** The calibration samples among the data, for what is defined of them alone: those the model was fitted on by their ids, else those with that role, else all. { data, rows (their places) }. */
+  function calibrationAmong(model, dataset) {
+    let rows = placesOfFit(model, dataset);
+    if (!rows) {
+      const all = dataset.ids.map((_, i) => i);
+      const own = all.filter((i) => dataset.roles[i].toLowerCase() === "calibration");
+      rows = own.length ? own : all;
+    }
+    return { data: dataset.take(rows), rows };
+  }
+  const needsReference = (name, { ids, y }) => {
+    const without = ids.filter((_, i) => !Number.isFinite(y[i]));
+    if (without.length) throw refuse("MISSING_RESPONSES", `${name} needs the reference values of the samples that the model was fitted on; ${someOf(without)} ${without.length > 1 ? "have" : "has"} none.`, "patworks:plot:NoReference");
+  };
+
+  const QUADRANTS = ["regular", "good leverage", "orthogonal outlier", "bad leverage"];
+  /**
+   * outlierMap(model, dataset, { calibration, confidence, qLimitMethod,
+   * colorBy, numLabels, title, subtitle }): Hotelling T2 (how far a sample is
+   * from the middle, within the model) against Q (how much of its spectrum the
+   * model does not describe), with a limit for each (patworks.plot.outlierMap).
+   * `model`: a fitted pls(), pcr(), plsda() or pw.pca(). There is one limit of
+   * T2 for every sample, that for new ones, also for those the model was
+   * fitted on. The limits are of the samples that the model was fitted on;
+   * `calibration`, another dataset, sets that of Q. `qLimitMethod`:
+   * "jackson-mudholkar", "chi-square" or "percentile".
+   */
+  async function outlierMap(model, data, options) {
+    const name = "plots.outlierMap()";
+    options ??= {};
+    onlyOptions(name, options, ["calibration", "confidence", "qLimitMethod", "colorBy", "numLabels", "title", "subtitle"]);
+    const { confidence, numLabels } = checkedLimits(name, options);
+    const dataset = datasetOf(name, data);
+    const colour = colouring(name, dataset, options.colorBy);
+    const { t2, q, limits, components, unit, reference, notes } = await distancesOf(name, model, dataset, { ...options, confidence });
+    const { title, subtitle } = headings(name, options, { title: "Outlier map", subtitle: aboutModel(model, dataset) });
+    const [high, wide] = [q.map((v) => v > limits.q), t2.map((v) => v > limits.t2)];
+    const quadrant = Array.from(q, (_, i) => QUADRANTS[2 * high[i] + wide[i]]);
+    const counts = QUADRANTS.map((one) => quadrant.filter((other) => other === one).length);
+    const { ids } = dataset;
+    const outside = quadrant.map((one) => one !== "regular");
+    const drawn = pointsAt({ x: t2, y: q, ids, colour, beyond: farthest(outside, Float64Array.from(q, (v, i) => beyondLimits(t2[i] / limits.t2, v / limits.q))), most: numLabels });
+    notes.push(...drawn.notes);
+    const level = percent(confidence);
+    const rules = [["x", limits.t2, `T² limit for new samples, ${level}`], ["y", limits.q, `Q limit, ${level}`]].filter(([, at]) => Number.isFinite(at));
+    const names = ids.filter((_, i) => outside[i]);
+    const upTo = (list, limit) => [0, 1.08 * (rangeOf(list, [limit])?.[1] || 1)];
+    return {
+      figure: FORM,
+      kind: "outlierMap",
+      title,
+      subtitle,
+      panels: [{
+        height: 380,
+        x: { label: `Hotelling T² (${components} ${unit})`, domain: upTo(t2, limits.t2) },
+        y: { label: "Q residual", domain: upTo(q, limits.q) },
+        ...(drawn.scale && { scale: drawn.scale }),
+        marks: [...rules.map(([axis, at]) => ({ mark: "rule", axis, at, colour: "limit", dash: true })), drawn.points],
+      }],
+      legend: [...drawn.legend, ...rules.map(([, at, label]) => ({ label: `${label}: ${numberText(at)}`, colour: "limit", shape: "dash" }))],
+      card: [`Orthogonal outliers ${counts[2]}  ·  Bad leverage ${counts[3]}`, `Good leverage ${counts[1]}  ·  Regular ${counts[0]}`],
+      ...withNote(notes),
+      says: `Q residual over Hotelling T² of ${samplesOf(ids.length)}${colouredBy(colour)}, with their ${level} limits: ${names.length ? `${names.length} ${names.length === 1 ? "is" : "are"} outside, ${counts[2]} by Q, ${counts[1]} by T² and ${counts[3]} by both: ${someOf(names)}` : "none is outside"}.`,
+      tables: [{ name: "Distances", columns: [{ name: "Sample", values: ids }, { name: "T2", values: t2 }, { name: "Q", values: q }, { name: "Quadrant", values: quadrant }, ...colourColumns(colour)] }],
+      info: { t2Limit: limits.t2, t2CalibrationLimit: limits.t2Calibration, qLimit: limits.q, qLimitMethod: options.qLimitMethod ?? "jackson-mudholkar", confidence, numComponents: components, limitReference: reference, quadrants: QUADRANTS.map((one, k) => ({ quadrant: one, n: counts[k] })), numOutside: names.length, colorKind: colour.kind },
+    };
+  }
+
+  return Object.fromEntries(Object.entries({ spectra, scores, predicted, residuals, blandAltman, qq, residualDistribution, intervals, innerRelation, outlierMap }).map(([name, make]) => [name, async (...given) => make(...given.map((value) => stable(value)))]));
 }

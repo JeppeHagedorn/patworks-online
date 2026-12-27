@@ -166,6 +166,90 @@ def inner_of(X, y, calibration):
     return out
 
 
+def nipals(X, y, count):
+    """PLS of one response on centred spectra: means, weights that take spectra to scores, scores, loadings of both."""
+    about, level = X.mean(axis=0), y.mean()
+    left, rest = X - about, y - level
+    W, P, Q = [], [], []
+    for _ in range(count):
+        w = left.T @ rest
+        w /= np.linalg.norm(w)
+        t = left @ w
+        W.append(w)
+        P.append(left.T @ t / (t @ t))
+        Q.append(rest @ t / (t @ t))
+        left, rest = left - np.outer(t, P[-1]), rest - Q[-1] * t
+    W, P = np.array(W).T, np.array(P).T
+    return {"about": about, "level": level, "R": W @ np.linalg.inv(P.T @ W), "P": P, "q": np.array(Q)}
+
+
+def q_limits(residual, confidence):
+    """Jackson and Mudholkar (1979), Box's scaled chi-square and the percentile of the calibration."""
+    q = np.sum(residual**2, axis=1)
+    values = np.linalg.svd(residual - residual.mean(axis=0), compute_uv=False) ** 2 / (len(residual) - 1)
+    a, b, c = (float(np.sum(values**k)) for k in (1, 2, 3))
+    h = 1 - 2 * a * c / (3 * b**2)
+    z = stats.norm.ppf(confidence)
+    return {"jackson-mudholkar": a * (1 + z * h * np.sqrt(2 * b) / a + b * h * (h - 1) / a**2) ** (1 / h), "chi-square": b / a * stats.chi2.ppf(confidence, a**2 / b), "percentile": np.percentile(q, 100 * confidence)}
+
+
+def outliers_of(X, y, calibration):
+    count, confidence, asked = 3, 0.95, [42, 0]
+    own, target = X[calibration], y[calibration]
+    n = len(own)
+    model = nipals(own, target, count)
+    T = (X - model["about"]) @ model["R"]
+    sd = np.std(T[calibration], axis=0, ddof=1)
+    rest = (X - model["about"]) - T @ model["P"].T
+    t2, q = np.sum((T / sd) ** 2, axis=1), np.sum(rest**2, axis=1)
+    fitted = model["level"] + T @ model["q"]
+    new = count * (n**2 - 1) / (n * (n - count)) * stats.f.ppf(confidence, count, n - count)
+    calibrated = (n - 1) ** 2 / n * stats.beta.ppf(confidence, count / 2, (n - count - 1) / 2)
+    limits = q_limits(rest[calibration], confidence)
+    q_limit = limits["jackson-mudholkar"]
+    # Influence: the fitted scores as a design with an intercept, and without each sample.
+    design = np.column_stack([np.ones(n), T[calibration]])
+    inverse = np.linalg.inv(design.T @ design)
+    leverage = np.sum(design @ inverse * design, axis=1)
+    error = target - fitted[calibration]
+    variance = error @ error / (n - count - 1)
+    cook = error**2 * leverage / ((count + 1) * variance * (1 - leverage) ** 2)
+    refitted = []
+    for i in range(n):
+        left = np.arange(n) != i
+        without = nipals(own[left], target[left], count)
+        moved = fitted[calibration] - (without["level"] + (own - without["about"]) @ without["R"] @ without["q"])
+        refitted.append(moved @ moved / ((count + 1) * variance))
+    # Triage: each part of the study by its own limit of T2 and its own form of the studentized residual.
+    spread = (T - T[calibration].mean(axis=0)) @ np.linalg.inv(np.cov(T[calibration].T) * (n - 1))
+    hat = 1 / n + np.sum(spread * (T - T[calibration].mean(axis=0)), axis=1)
+    studentized = np.abs(y - fitted) / np.sqrt(variance * np.where(calibration, 1 - hat, 1 + hat))
+    over_t2, over_q = t2 / np.where(calibration, calibrated, new) > 1, q / q_limit > 1
+    large = np.zeros(len(X), bool)
+    large[calibration] = cook > 4 / n
+    suspect = (studentized > 2) & (large | ~calibration)
+    classes = np.where(suspect, "influential-assay-suspect", np.where(over_q, "spectral-residual", np.where(over_t2, "good-leverage", "inlier")))
+    # T2 and Q with the first components alone, and their percentiles in the calibration.
+    path = []
+    for k in range(1, count + 1):
+        some = np.sum((T[:, :k] / sd[:k]) ** 2, axis=1)
+        left = np.sum((X - model["about"] - T[:, :k] @ model["P"][:, :k].T) ** 2, axis=1)
+        path.append({"components": k, "t2": some.tolist(), "q": left.tolist(), "t2Limit": np.percentile(some[calibration], 100 * confidence), "qLimit": np.percentile(left[calibration], 100 * confidence)})
+    # Where Q and T2 come from: the residual spectrum, and the scores in their standard deviations through the orthonormal factor of the loadings.
+    left, _, right = np.linalg.svd(model["P"], full_matrices=False)
+    amplitude = (T[asked] / sd) @ (left @ right).T
+    middle = own.mean(axis=0)
+    values, vectors = np.linalg.svd(own - middle, full_matrices=False)[1:]
+    pca_scores = (X - middle) @ vectors[:count].T
+    pca_rest = X - middle - pca_scores @ vectors[:count]
+    return {
+        "numComponents": count, "confidence": confidence, "t2": t2.tolist(), "q": q.tolist(), "t2Limit": new, "t2CalibrationLimit": calibrated, "qLimits": limits, "qLimitsOfTest": q_limits(rest[~calibration], confidence),
+        "pca": {"t2": np.sum(pca_scores**2 / (values[:count] ** 2 / (n - 1)), axis=1).tolist(), "q": np.sum(pca_rest**2, axis=1).tolist(), "qLimits": q_limits(pca_rest[calibration], confidence)},
+        "cook": cook.tolist(), "leverage": leverage.tolist(), "residual": error.tolist(), "refitted": refitted, "studentized": studentized.tolist(), "classes": classes.tolist(), "path": path,
+        "asked": asked, "every": EVERY, "contributions": {"q": rest[asked][:, ::EVERY].tolist(), "t2": amplitude[:, ::EVERY].tolist(), "sumsOfT2": np.sum(amplitude**2, axis=1).tolist()},
+    }
+
+
 def main() -> None:
     beer = json.loads((ROOT / "web/data/beer.json").read_text())
     X = np.array(beer["calibration"]["X"] + beer["test"]["X"], dtype=float)
@@ -184,6 +268,7 @@ def main() -> None:
     }
     out.update(residuals_of(y, out["predicted"]["values"]))
     out["inner"] = inner_of(X, y, np.array([role == "calibration" for role in roles]))
+    out["outliers"] = outliers_of(X, y, np.array([role == "calibration" for role in roles]))
     target = ROOT / "crates/patworks-core/tests/fixtures/plots_reference.json"
     target.write_text(json.dumps(out) + "\n")
     print(f"wrote {target.name}")
