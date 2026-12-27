@@ -91,7 +91,7 @@ export function showStorageWarning() {
     parts.push(` ${NO_LOCKS} Save analysis keeps the record; clearing this site's data in the browser's settings (after saving) frees room.`);
   } else if (site.others > site.ours) {
     parts.push(
-      ` Most of it is kept by other pages on this address (such as other project pages on the same github.io account), which this page cannot free: after Save analysis, clear this site's data in the browser's settings, or use this page from another address.`,
+      ` Most of it is kept by other pages on this address, which this page cannot free: after Save analysis, clear this site's data in the browser's settings, or use this page from another address.`,
     );
   } else if (!actions.children.length) {
     parts.push(" Nothing this page keeps can be made smaller: Save analysis keeps the record; clearing this site's data in the browser's settings (after saving) frees it all.");

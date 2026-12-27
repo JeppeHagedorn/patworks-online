@@ -18,7 +18,7 @@ Four runners time the same five operations on the same data:
 `web/data/bench-reference.json`. Add `--large` to any runner for the
 2000 × 2000 workload.
 
-**On your own device:** open [`bench.html`](https://jeppehagedorn.github.io/patworks-online/bench.html)
+**On your own device:** open [`bench.html`](https://patworks.wouh.me/bench.html)
 (also offline once the workbench has been visited). It runs the same
 benchmarks in a worker on that device and shows them beside the reference
 runs, with a button to copy the results as JSON.
