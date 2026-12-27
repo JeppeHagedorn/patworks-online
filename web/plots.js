@@ -1982,10 +1982,132 @@ export function functions({ Dataset, PatworksError, engineCall, fitSteps, format
     };
   }
 
+  /** The quantities of a bootstrap in the order in which bootstrap() looks for one: [the option, the field, what one value is called]. */
+  const QUANTITIES = [["vip", "vip", "VIP"], ["coefficients", "regressionCoefficients", "Regression coefficient"], ["loadings", "loadings", "Loading"], ["weights", "weights", "Weight"], ["scores", "scores", "Score"]];
+  /** Columns of a quantity in one figure, a panel each (MaxPlots of plotting.plotBootstrapCI). */
+  const COLUMNS = 6;
+
+  /**
+   * bootstrap(result, dataset, { quantity, column, bands, threshold, title,
+   * subtitle }): an estimate of pw.bootstrapPLS() or pw.bootstrapPCA() with its
+   * intervals over the axis (patworks.plot.bootstrap, plotting.plotBootstrapCI).
+   * `quantity`: "vip", "coefficients", "loadings", "weights" or "scores", else
+   * the first of these that the result has. `column`: the component of
+   * loadings, weights and scores, or a list of at most six, a panel each.
+   * `bands`: "pointwise" (each variable by itself), "simultaneous" (all of them
+   * together) or "both". Marked are the variables whose interval, the narrower
+   * one that is drawn, lies above `threshold` (1 for the VIP), or leaves out
+   * zero where there is none. The dataset is the one that was resampled.
+   */
+  function bootstrap(result, data, given) {
+    const name = "plots.bootstrap()";
+    const [rows, options] = dataFirst(data, given);
+    onlyOptions(name, options, ["quantity", "column", "bands", "threshold", "title", "subtitle"]);
+    const { quantity = "auto", column = 1, bands = "both", threshold: asked = null } = options;
+    const id = "patworks:plot:BootstrapResult";
+    if (typeof result?.then === "function") throw refuse("INVALID_OPTION", `The result given to ${name} is a promise: write await before the call that makes it.`, id);
+    const present = QUANTITIES.filter(([, field]) => isList(result?.[field]?.original?.values));
+    if (!present.length || !Number.isFinite(result.confidence)) throw refuse("INVALID_OPTION", `${name} takes the result of pw.bootstrapPLS() or pw.bootstrapPCA(); got ${result !== null && typeof result === "object" ? "an object that is none of them" : shown(result)}.`, id);
+    const names = [...QUANTITIES.map(([one]) => one), "auto", "reg"];
+    if (!names.includes(quantity)) throw refuse("INVALID_OPTION", `quantity of ${name} must be one of ${names.map((one) => JSON.stringify(one)).join(", ")}; got ${shown(quantity)}.`);
+    if (!["both", "pointwise", "simultaneous"].includes(bands)) throw refuse("INVALID_OPTION", `bands of ${name} must be "both", "pointwise" or "simultaneous"; got ${shown(bands)}.`);
+    if (asked !== null && !Number.isFinite(asked)) throw refuse("INVALID_OPTION", `threshold of ${name} is a number; got ${shown(asked)}.`);
+    const wanted = quantity === "auto" ? present[0][0] : quantity === "reg" ? "coefficients" : quantity;
+    const found = present.find(([one]) => one === wanted);
+    if (!found) throw refuse("INVALID_OPTION", `This result has no ${wanted}: it was made of ${someOf(present.map(([one]) => one))} (quantities of ${result.type === "PCA" ? "pw.bootstrapPCA()" : "pw.bootstrapPLS()"}).`, id);
+    const [, field, label] = found;
+    const block = result[field];
+    const { rows: p, cols } = block.original;
+    const columns = isList(column) ? Array.from(column) : [column];
+    if (!columns.length || columns.length > COLUMNS || !columns.every((c) => Number.isInteger(c) && c >= 1)) throw refuse("INVALID_OPTION", `column of ${name} is a whole number from 1, or a list of at most ${COLUMNS}; got ${shown(ArrayBuffer.isView(column) ? columns : column)}.`, "patworks:plot:Column");
+    if (columns.some((c) => c > cols)) throw refuse("INVALID_OPTION", `There ${cols === 1 ? "is one column" : `are ${cols} columns`} of ${wanted} in this result; ${name} was asked for ${someOf(columns)}.`, "patworks:plot:Column");
+    const dataset = optionalData(name, rows);
+    const heading = headings(name, options, { title: `${label} with bootstrap bands` });
+    const of = (matrix, c) => (isList(matrix?.values) ? Float64Array.from({ length: p }, (_, j) => matrix.values[j * cols + c - 1] ?? NaN) : new Float64Array(p).fill(NaN));
+    if (bands === "simultaneous" && columns.every((c) => of(block.simultaneousLower, c).every(Number.isNaN))) throw refuse("UNSUPPORTED_MODEL", `This result has no simultaneous bands of ${wanted}: bands: "pointwise".`, "patworks:plot:NoSimultaneous");
+
+    const ofSamples = field === "scores";
+    if (ofSamples && dataset && !(dataset.rows === p && dataset.ids.every((one, i) => one === result.ids[i]))) throw refuse("SHAPE_MISMATCH", `The dataset given to ${name} does not have the ${p} samples that were resampled.`, "patworks:plot:Axis");
+    const variables = ofSamples ? null : variablesOfResult(name, { kept: result.keptColumns, at: result.featureAxis, features: result.featureNames, label: axisLabel(result) }, dataset);
+    const threshold = asked ?? (field === "vip" ? 1 : null);
+    const unit = result.type === "PCA" ? "PC" : "LV";
+    const byComponent = ["loadings", "weights", "scores"].includes(field);
+    const level = percent(result.confidence);
+    const method = String(result.method).toUpperCase().replace("BCA", "BCa").replace("PERCENTILE", "percentile").replace("BASIC", "basic");
+    const clear = (low, high) => Array.from(low, (v, j) => (threshold === null ? v > 0 || high[j] < 0 : v > threshold));
+    const count = (list) => list.reduce((sum, yes) => sum + yes, 0);
+    const together = bands !== "pointwise";
+    const alone = bands !== "simultaneous";
+    const places = ofSamples ? Array.from({ length: p }, (_, i) => i + 1) : variables.at;
+    const place = ofSamples ? { name: "Sample", values: result.ids.slice() } : variables.column;
+    const callIt = ofSamples ? result.ids : variables.names;
+
+    const parts = columns.map((c, k) => {
+      const [estimate, low, high, lowAll, highAll] = [block.original, block.lower, block.upper, block.simultaneousLower, block.simultaneousUpper].map((matrix) => of(matrix, c));
+      const [pointwise, simultaneous] = [clear(low, high), clear(lowAll, highAll)];
+      const significant = alone ? pointwise : simultaneous;
+      const marked = ofSamples ? [] : significant.flatMap((yes, j) => (yes && Number.isFinite(estimate[j]) ? [j] : []));
+      const band = (a, b, colour) => (([one, two]) => ({ mark: "band", x: one.x, low: one.values, high: two.values, colour }))([variables.spaced(a, 1), variables.spaced(b, 1)]);
+      const between = (a, b, colour) => ({ mark: "errors", x: places, y: estimate, low: a, high: b, colour, names: callIt.slice(), table: k, quiet: true });
+      const draw = ofSamples ? between : band;
+      const line = ofSamples ? null : variables.spaced(estimate, 1);
+      const limits = ofSamples && result.scoreGlobalLimits ? ["lower", "upper"].map((side) => result.scoreGlobalLimits[side][c - 1]).filter(Number.isFinite) : [];
+      const marks = [
+        ...(together ? [draw(lowAll, highAll, "muted")] : []),
+        ...(alone ? [draw(low, high, 1)] : []),
+        ...(threshold === null || field === "vip" ? [] : [{ mark: "rule", axis: "y", at: 0 }]),
+        threshold === null ? { mark: "rule", axis: "y", at: 0 } : { mark: "rule", axis: "y", at: threshold, colour: "limit", dash: true },
+        ...limits.map((at) => ({ mark: "rule", axis: "y", at, colour: "limit", dash: true })),
+        ...(line ? [{ mark: "lines", x: line.x, y: line.values, count: 1, colour: 1 }] : []),
+        ...(marked.length ? [{ mark: "points", x: marked.map((j) => places[j]), y: marked.map((j) => estimate[j]), colour: 2, ...(p > 100 && { thin: true }), names: marked.map((j) => callIt[j]), rows: marked, table: k }] : []),
+        ...(ofSamples ? [{ mark: "points", x: places, y: estimate, colour: 1, names: callIt.slice(), table: k }] : []),
+      ];
+      const seen = [estimate, ...(alone ? [low, high] : []), ...(together ? [lowAll, highAll] : []), limits, [threshold ?? 0]];
+      return { c, title: byComponent ? `${unit}${c}` : label, estimate, low, high, lowAll, highAll, significant, marks, limits, domain: roomy(rangeOf(...seen)), numSignificant: count(significant), numAlone: count(pointwise), numTogether: count(simultaneous) };
+    });
+    const several = parts.length > 1;
+    const where = threshold === null ? "Interval without zero" : `Interval above ${numberText(threshold)}`;
+    const how = ({ numAlone, numTogether }) => [...(alone ? [`${numAlone} each by itself`] : []), ...(together ? [`${numTogether} all together`] : [])].join(", ");
+    const what = byComponent ? `${label} of ` : label;
+    const has = (part) => parts.some((one) => one[part].some(Number.isFinite));
+    const limited = parts.some(({ limits }) => limits.length);
+    const notes = [...(result.warnings ?? []), ...(variables && isNumbered(variables) ? [NUMBERED] : [])];
+    return {
+      figure: FORM,
+      kind: "bootstrap",
+      title: heading.title,
+      subtitle: heading.subtitle ?? [`${result.type}  ·  ${result.numComponents} ${unit}`, ...(byComponent && !several ? [parts[0].title] : []), ...(dataset ? [describeData(dataset)] : [])].join("  ·  "),
+      panels: parts.map(({ title, marks, domain, ...part }) => ({
+        ...(several && { title: ofSamples ? title : `${title}: ${how(part)}` }),
+        x: ofSamples ? { label: "Sample number", domain: [0, p + 1], whole: true } : variables.axis,
+        y: { label: byComponent ? `${what}${title}` : what, domain },
+        marks,
+      })),
+      legend: [
+        { label: "Estimate", colour: 1, shape: ofSamples ? "circle" : "line" },
+        ...(alone && has("low") ? [{ label: `${level} pointwise (${method})`, colour: 1, shape: ofSamples ? "line" : "band" }] : []),
+        ...(together && has("lowAll") ? [{ label: `${level} simultaneous (sup-t)`, colour: "muted", shape: ofSamples ? "line" : "band" }] : []),
+        ...(parts.some(({ marks }) => marks.some(({ mark, colour }) => mark === "points" && colour === 2)) ? [{ label: where, colour: 2, shape: "circle" }] : []),
+        ...(threshold === null ? [] : [{ label: `${label} = ${numberText(threshold)}`, colour: "limit", shape: "dash" }]),
+        ...(limited ? [{ label: `${level} of the scores of all samples`, colour: "limit", shape: "dash" }] : []),
+      ],
+      card: [...(several || ofSamples ? [] : [`${where}, of ${counted(p, "variable")}: ${how(parts[0])}`]), ...(result.numValid === undefined ? [] : [`${result.numValid} bootstrap fits  ·  ${method}`])],
+      ...(notes.length && { note: notes.join(" ") }),
+      says: `${heading.title}: ${ofSamples ? counted(p, "sample") : `${where}, of ${counted(p, "variable")}: ${parts.map((part) => `${several ? `${part.title} ` : ""}${how(part)}`).join("; ")}`}.`,
+      tables: parts.map(({ title, estimate, low, high, lowAll, highAll, significant }) => ({ name: several ? `${label} ${title}` : capital(wanted), columns: [place, ...[["Estimate", estimate], ["Lower", low], ["Upper", high], ["Simultaneous lower", lowAll], ["Simultaneous upper", highAll]].map(([own, values]) => ({ name: own, values })), ...(ofSamples ? [] : [{ name: "Significant", values: significant }])] })),
+      info: {
+        quantity: wanted, columns, confidence: result.confidence, method: result.method, bands, threshold,
+        ...(ofSamples ? {} : { numSignificant: parts.map((part) => part.numSignificant), numPointwise: parts.map((part) => part.numAlone), numSimultaneous: parts.map((part) => part.numTogether) }),
+        simultaneousCriticalValue: columns.map((c) => block.simultaneousCriticalValue?.[c - 1] ?? NaN),
+        ...(result.numValid === undefined ? {} : { numBootstraps: result.numValid }),
+      },
+    };
+  }
+
   // Each on copies of what it is given, taken as it is called.
   return Object.fromEntries(Object.entries({
     spectra, scores, predicted,
     loadings, loadingsHeatmap, scree, correlation, biplot, correlationLoadings,
-    coefficients, importance, contributions, stability, regions,
+    coefficients, importance, contributions, stability, regions, bootstrap,
   }).map(([name, make]) => [name, async (...given) => make(...given.map((value) => stable(value)))]));
 }

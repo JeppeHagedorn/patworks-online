@@ -14,7 +14,7 @@ What each status means:
 
 A page view reproduces the question a PATworks plot answers, not its options or its look. A plot is ported when `pw.plots` answers the same question with the same numbers, from a script and in the Library; its look and MATLAB's linked windows are not. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser; rows added in wave 10 were not judged (–). No status claims equality with MATLAB, which has not been run.
 
-Summary: 225 ported, 46 partly ported, 0 in progress, 5 planned, 4 waiting for a real need, 21 excluded, 18 page view, 32 page view in part, 34 no page view yet (of 385).
+Summary: 227 ported, 46 partly ported, 0 in progress, 5 planned, 4 waiting for a real need, 21 excluded, 18 page view, 32 page view in part, 32 no page view yet (of 385).
 
 The 385 rows name 405 of the 410 public functions and classes; the other 5 are old names kept for compatibility, noted at the row of the current name.
 
@@ -426,7 +426,7 @@ The 385 rows name 405 of the 410 public functions and classes; the other 5 are o
 |---|---|---|---|---|
 | `biplot` | ported | – | – | `pw.plots.biplot`: samples and variables on two components of `pls()`, `pcr()`, `plsda()` or `pw.pca()`, with `scaling`, `colorBy`, `maxVariables`, `variableLabels` and `showArrows`; a tap names each sample, in place of `Labels` |
 | `blandAltman` | no page view yet | – | – | the page plots residuals against the measured value only |
-| `bootstrap` | no page view yet | – | – | the numbers: `pw.bootstrapPLS`, `pw.bootstrapPCA` |
+| `bootstrap` | ported | – | – | `pw.plots.bootstrap`: VIP, coefficients, loadings, weights or scores of `pw.bootstrapPLS` or `pw.bootstrapPCA` with both bands, and what leaves out zero or lies above `threshold`; it counts that for both, each variable by itself and all together, whichever is marked |
 | `candidates` | page view in part | – | – | `index.html#chart-grid-pls`, `index.html#chart-grid-pcr`: one cross-validation curve per preprocessing chain, the selected one thicker, each with its component count marked (`index.html#grid-table` lists them); missing: candidates of your own, the result of `pw.plsPathSearch` or `pw.gridSearch`, a tolerance line |
 | `classScores` | no page view yet | – | – | the Coomans plot; the numbers: `pw.simca` |
 | `coefficients` | ported | – | – | `pw.plots.coefficients`: `pls()`, `pcr()`, `mlr()`, `robustPls()`, `huberPls()`, `predictorEnvelope()`, a rotated PLS, and `svr()` and `lssvm()` with a linear kernel; of several responses the one that `response` names (never the first without a word, which PATworks draws). In the page: `index.html#chart-coef` (PLS and PCR) |
@@ -489,7 +489,7 @@ The 385 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `linkSelections` | page view | – | – | a sample selected in one chart is selected in all: `index.html#selection-text` |
 | `LoadingsPlot` | ported | – | – | `pw.plots.loadings`, as `plot.loadings`: of a fitted model, not of a matrix of loadings, and the first three components where it draws one |
 | `OutlierTriagePlot` | page view in part | – | – | `index.html#table-diagnostics`: T², Q, Cook's distance and the triage of every sample, sortable; `index.html#chart-outliers` draws T² against Q without the triage; missing: the map with the samples coloured by their triage and sized by Cook's distance, and its 3-D view |
-| `plotBootstrapCI` | no page view yet | – | – | the numbers: `pw.bootstrapPLS`, `pw.bootstrapPCA` |
+| `plotBootstrapCI` | ported | – | – | `pw.plots.bootstrap`, as `plot.bootstrap`: `column` takes up to six, a panel each (the first alone without it), `scores` with the range of all of them, and `threshold` for every quantity. Always bands for variables and bars for samples, not `Style`; a VIP above 1 whose interval is not is seen from the line, and has no mark of its own |
 | `plotCVSplits` | page view in part | – | – | `index.html#batch-card`: for a study with batches, which batches train and which are held out in every fold, with a batch on both sides outlined; by batch, not by sample; missing: studies without batches (there the fold of each sample is a column of the predictions CSV), repeats and gaps |
 | `plotDesignSpace` | no page view yet | – | – | the numbers: `pw.doe.designSpaceMC` |
 | `plotMCCVOutliers` | no page view yet | – | – | the numbers: `pw.mccvOutlierMap` |

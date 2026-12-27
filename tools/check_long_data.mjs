@@ -127,6 +127,8 @@ const line = { ...long, coef: shape.slice(0, n), intercept: 1, steps: [{ op: "pl
 await runs("plots.coefficients and importance", async () => [await pw.plots.coefficients(line, wide), await pw.plots.importance(line, wide)], ([a, b]) => a.panels[0].marks.at(-1).y.length === n && b.tables[0].columns[1].values.length === n);
 await runs("plots.contributions", async () => pw.plots.contributions(await pw.pca({ numComponents: 1 }).fit(wide), wide, { row: 2 }), ({ info, tables }) => info.top5.length === 5 && tables[0].columns[1].values.length === n);
 await runs("plots.stability and regions, every other variable chosen", async () => [await pw.plots.stability(Float64Array.from(all, (j) => j % 2), wide, { threshold: 0.5 }), await pw.plots.regions(all.map((j) => j % 2 === 0), wide)], ([a, b]) => a.info.numStable === n / 2 && b.info.regions.length === n / 2);
+const estimate = (shift) => ({ rows: n, cols: 1, values: shape.slice(0, n).map((v) => v + shift) });
+await runs("plots.bootstrap: every other variable of 150,000 clear of zero or not", () => pw.plots.bootstrap({ type: "PLS", numComponents: 1, confidence: 0.95, method: "percentile", keptColumns: all, featureAxis: wide.axis, vip: { original: estimate(1), lower: estimate(0.5), upper: estimate(1.5) } }, wide, { bands: "pointwise" }), ({ info, tables }) => info.numSignificant[0] > 0 && tables[0].columns[1].values.length === n);
 
 console.log("\nThe page");
 await runs("the component limit of 150,000 folds of a row each", () => componentLimit(all, p), (limit) => limit === p);
@@ -275,7 +277,7 @@ const SHORT = {
   // ---- regression
   // ---- plots
   "plots.js": {
-    quota: "a number for each of at most 1000 groups (maxLines)", "legendOf(groups, lineOf(colours), label)": "seven groups, the others and the missing", "legendOf(colour.groups, lineOf(colours))": "seven groups, the others and the missing",
+    seen: "an estimate and its intervals: a few lists, not their values", quota: "a number for each of at most 1000 groups (maxLines)", "legendOf(groups, lineOf(colours), label)": "seven groups, the others and the missing", "legendOf(colour.groups, lineOf(colours))": "seven groups, the others and the missing",
     'legendOf(colour.groups, (group) => styles.get(group), colour.kind === "none" ? (group) => `${group} (n = ${count(group)})` : undefined)': "nine groups, the others and the missing",
     "warnings.filter((text) => !notes.includes(text))": "a warning per step", "rangeOf(x).map(Math.abs)": "a range: two ends",
     center: "the two coordinates of a point", "(found.warnings ?? [])": "a warning per step",

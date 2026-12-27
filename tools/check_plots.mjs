@@ -1702,6 +1702,51 @@ console.log(`\nplots.regions(): PATworks' own tests, and what Matplotlib drew\n`
   await refusedAs("what is no selection of these variables", [[() => regions(Array(7).fill(true), d), whole.size, /7.*50/], [() => regions({ x: 1 }, d), whole.none], [() => regions(model, half.window(1000, 1200)), whole.size], [() => regions(vip, d), whole.size], [async () => regions(await pw.pipeline(pw.snv(), pw.pls({ components: 1 })).fit(d), d), whole.none, /No step/], [() => regions(pw.pipeline(select(1, 5), pw.pls({ components: 1 })), d), whole.none, /^NOT_FITTED/], [() => regions(select(1, 5), d), whole.none, /fitSteps/], [() => regions([1, 2, 3], d), whole.none, /columns/], [() => regions({ selectionFrequency: [1] }, d), whole.none, /stability/], [() => regions(searched, d), whole.none, /^UNSUPPORTED_MODEL.*fitSteps/], [() => regions(pw.intervalPLSSearch(half, { width }), half), whole.none, /await/]]);
 }
 
+console.log(`\nplots.bootstrap(): PATworks' own tests\n`);
+{
+  const { bootstrap: whole } = uses;
+  const d = data().role("calibration");
+  const quantities = ["loadings", "weights", "reg", "vip", "scores"];
+  const result = await pw.bootstrapPLS(whole.components, d, { numBootstraps: whole.bootstraps, method: "percentile", seed: whole.seed, quantities });
+  const figure = await bootstrap(result, d);
+  sound("the VIP of a PLS", figure);
+  const [table] = figure.tables;
+  const block = (field, part, c = 1) => ((m) => Array.from({ length: m.rows }, (_, j) => m.values[j * m.cols + c - 1]))(result[field][part]);
+  is("the estimate, both intervals, and which lie above 1", [figure.info.quantity, col(table, "Estimate"), col(table, "Lower"), col(table, "Upper"), col(table, "Simultaneous lower"), col(table, "Simultaneous upper"), col(table, "Significant")], ["vip", block("vip", "original"), block("vip", "lower"), block("vip", "upper"), block("vip", "simultaneousLower"), block("vip", "simultaneousUpper"), block("vip", "lower").map((v) => v > 1)]);
+  is("... at their places, with a line at 1", [Array.from(marksOf(figure, "lines")[0].x), marksOf(figure, "rule").map(({ at }) => at), marksOf(figure, "band").length, figure.panels[0].x.label, labels(figure).filter((label) => label !== "Interval above 1").length], [Array.from(d.axis), [1], 2, "Wavelength (nm)", 4]);
+  const all = await bootstrap(result, { quantity: "coefficients", bands: "simultaneous" });
+  sound("the coefficients, all together", all);
+  const [low, high] = [block("regressionCoefficients", "simultaneousLower"), block("regressionCoefficients", "simultaneousUpper")];
+  is("the coefficients: marked by the interval that is drawn, against zero; the result names the axis by itself", [col(all.tables[0], "Significant"), marksOf(all, "band").length, marksOf(all, "rule").map(({ at }) => at), col(all.tables[0], "Wavelength (nm)"), all.info.simultaneousCriticalValue], [low.map((v, j) => v > 0 || high[j] < 0), 1, [0], Array.from(d.axis), Array.from(result.regressionCoefficients.simultaneousCriticalValue)]);
+  is('... "reg" is another name of it', JSON.stringify(await bootstrap(result, { quantity: "reg", bands: "simultaneous" })), JSON.stringify(all));
+  const two = await bootstrap(result, d, { quantity: "loadings", column: [1, 2] });
+  sound("two loadings", two);
+  is("two components are two panels, each with its table", [two.panels.map(({ title }) => title.split(":")[0]), two.tables.map((t) => col(t, "Estimate"))], [["LV1", "LV2"], [1, 2].map((c) => block("loadings", "original", c))]);
+  const ofSamples = await bootstrap(result, d, { quantity: "scores", column: 2 });
+  sound("scores", ofSamples);
+  is("scores: a point for each sample with its intervals, none marked, and the limits of all", [marksOf(ofSamples, "points").length, marksOf(ofSamples, "points")[0].names, marksOf(ofSamples, "errors").length, marksOf(ofSamples, "rule").slice(-2).map(({ at }) => at), col(ofSamples.tables[0], "Sample")], [1, d.ids, 2, ["lower", "upper"].map((side) => result.scoreGlobalLimits[side][1]), d.ids]);
+  const pca = await pw.bootstrapPCA(2, d, { numBootstraps: 50, method: "basic" });
+  const first = await bootstrap(pca, d);
+  sound("a PCA", first);
+  is("a PCA has loadings first, its components are PC", [first.info.quantity, first.subtitle.startsWith("PCA  ·  2 PC  ·  PC1  ·  ")], ["loadings", true]);
+  const { original, halfWidth, marked } = whole;
+  const matrix = (values) => ({ rows: 6, cols: 1, values: Float64Array.from(values) });
+  const made = { regressionCoefficients: { original: matrix(original), lower: matrix(original.map((v, j) => v - halfWidth[j])), upper: matrix(original.map((v, j) => v + halfWidth[j])) }, confidence: 0.95, method: "percentile", numValid: 100, type: "PLS", numComponents: 1, keptColumns: [0, 1, 2, 3, 4, 5], featureAxis: Float64Array.of(1, 2, 3, 4, 5, 6), axisName: "Variable", axisUnit: "" };
+  const points = marksOf(await bootstrap(made), "points");
+  is("marked are the variables whose interval leaves out zero (plotBootstrapCI)", points.map(({ x, y }) => x.map((v, k) => [v, y[k]])), [marked]);
+  is("with a threshold those whose interval is above it, and a line there", (({ info, panels: [{ marks }] }) => [info.numSignificant, marks.filter(({ mark }) => mark === "rule").map(({ at }) => at)])(await bootstrap(made, { threshold: 0.2 })), [[1], [0, 0.2]]);
+  const kept = await pw.bootstrapPLS(pw.pipeline(pw.selectFeatures({ features: [3, 4, 5, 20, 30, 31] }), pw.pls({ components: 1 })), d, { numBootstraps: 50, method: "percentile" });
+  for (const [what, given] of [["with the data", [d]], ["without them", []]]) {
+    const own = await bootstrap(kept, ...given);
+    sound(`chosen variables, ${what}`, own);
+    is(`chosen variables, ${what}: a gap where others were left out`, [Array.from(marksOf(own, "lines")[0].x), Array.from(marksOf(own, "lines")[0].y, Number.isNaN), col(own.tables[0], "Wavelength (nm)")], [[3, 4, 5, 6, 19, 20, 21, 29, 30, 31].map((j) => d.axis[j]), [false, false, false, true, true, false, true, true, false, false], [3, 4, 5, 20, 30, 31].map((j) => d.axis[j])]);
+  }
+  const features = await pw.bootstrapPLS(pw.pipeline(pw.spectralBandFeatures({ bands: [[1000, 1100], [1200, 1300]], measures: ["area"] }), pw.pls({ components: 1 })), d, { numBootstraps: 50, method: "percentile" });
+  is("computed variables have their names", (await bootstrap(features, d)).panels[0].x.categories, features.featureNames);
+  const none = "patworks:plot:BootstrapResult";
+  await refusedAs("what the result does not have", [[() => bootstrap({ x: 1 }), none], [() => bootstrap(null), none], [() => bootstrap(pca, { quantity: "vip" }), none, /loadings and scores/], [() => bootstrap(result, { column: 2 }), "patworks:plot:Column", /one column/], [() => bootstrap(result, { quantity: "loadings", column: [1, 3] }), "patworks:plot:Column"], [() => bootstrap(result, { quantity: "loadings", column: 0 }), "patworks:plot:Column"], [() => bootstrap(made, { bands: "simultaneous" }), "patworks:plot:NoSimultaneous"], [() => bootstrap(result, cal), "patworks:plot:Axis"], [() => bootstrap(result, data(), { quantity: "scores" }), "patworks:plot:Axis"]]);
+}
+
 // --------------------------------------------------------- several responses
 
 {
@@ -1764,6 +1809,7 @@ const shares = Array.from(cal.axis, (_, j) => (j % 11) / 10);
 await called("plots.stability(): the arguments of a call", (d) => pw.plots.stability(shares, d, { threshold: 0.7 }), { data: cal });
 await called("plots.regions(): the arguments of a call", (d) => pw.plots.regions(shares.map((v) => v > 0.7), d), { data: cal });
 const resampled = await pw.bootstrapPLS(2, cal, { numBootstraps: 50, method: "percentile", quantities: ["reg", "vip", "scores"] });
+await called("plots.bootstrap(): the arguments of a call", (d) => pw.plots.bootstrap(resampled, d, { quantity: "reg" }), { data: cal });
 {
   // Predictions, reference and options, changed right after the call.
   const given = () => [{ mine: Array.from(cal.y, (v) => v + 0.5), "cross-validation": Array.from(cal.y, (v) => 2 * v) }, new pw.Dataset({ ...cal, y: cal.y.slice() }), { metrics: "compact", title: "Mine" }];
@@ -1823,6 +1869,8 @@ const resampled = await pw.bootstrapPLS(2, cal, { numBootstraps: 50, method: "pe
     "contributions(pca, data, { row })": () => pw.plots.contributions(pca, cal, { row: 3 }),
     "stability(result, data)": () => pw.plots.stability(chosen, cal),
     "regions(search, data)": () => pw.plots.regions(search, cal),
+    "bootstrap(result)": () => pw.plots.bootstrap(resampled, { quantity: "coefficients" }),
+    "bootstrap(result, data, { quantity: \"scores\" })": () => pw.plots.bootstrap(resampled, cal, { quantity: "scores" }),
   };
   const held = () => JSON.stringify([cal, beer, ofBeer.trainIds, pca.trainIds, pca.scores, cv.predictions, ofBeer.keptColumns, ofBeer.outputAxis, ofBeer.calibration.ids, kindsOfBeer.scores, kindsOfBeer.outputAxis, chosen, search.supportMask, search.intervals, resampled, ofBeer.coef, pca.axis, pca.components, pca.explainedVarianceRatio]);
   const before = held();

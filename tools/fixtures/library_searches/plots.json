@@ -17,5 +17,6 @@
  "vip plot": ["importance"],
  "contribution plot": ["contributions"],
  "selection frequency": ["stability"],
- "selected wavelengths": ["regions+FeatureSelectionPlot"]
+ "selected wavelengths": ["regions+FeatureSelectionPlot"],
+ "confidence band": ["bootstrap+plotBootstrapCI"]
 }

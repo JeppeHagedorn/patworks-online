@@ -6141,6 +6141,7 @@ plot(await pw.plots.contributions(model, beer, { row: "T3" }));              // 
 const choose = await pw.plsSelectionWorkflow({ topK: 40 });                  // the 40 with the highest VIP
 plot(await pw.plots.stability(await pw.selectionStability(choose, cal), cal));   // how often each was chosen in parts of the samples
 plot(await pw.plots.regions(await pw.carsSelect(cal), cal));                 // the ranges that a selection kept, over the mean spectrum
+plot(await pw.plots.bootstrap(await pw.bootstrapPLS(4, cal), cal, { quantity: "coefficients" }));   // an estimate with its intervals
 
 plot(await pw.plots.predicted(model, beer));                                 // calibration and test, with RMSEC and RMSEP
 const cv = await pw.crossValidate(template, cal, { folds: 10 });
@@ -6217,6 +6218,27 @@ most seven components; a response that does not vary has no correlation, where
 rounding could give PATworks one; `highlight` takes names and places on the axis,
 not indices; `threshold` of `scree()` is off unless it is given; the samples of a
 biplot are named by a tap, not by `Labels`.
+
+`plot.coefficients`, `plot.importance`, `plot.contributions`, `plot.stability`,
+`plot.regions`, `plotting.FeatureSelectionPlot`, `plot.bootstrap` and
+`plotting.plotBootstrapCI`: what a model uses of the spectrum. The numbers are
+those of the engine (`fitted.coef`, `vip()`, `selectivityRatio()`,
+`modelContributions()`, `selectionStability`, `bootstrapPLS`), bit for bit, on
+the variables that reach the model, with a gap where others were left out. What
+PATworks' tests state holds within their limits, for the same made-up spectra
+with NumPy's noise; on beer a PLS after SNV has the regression vector, VIP,
+selectivity ratio and the shares of Q and T² of a NIPALS written in NumPy, to
+10⁻¹³ of their size; the regression vector of all eight kinds of model that have
+one gives their predictions; and the regions that `FeatureSelectionPlot` leaves
+out are those that Matplotlib drew. Not compared with MATLAB. What differs: a
+model of several responses shows the one that `response` names, and is refused
+without it; the intercept in `info` of a `predictorEnvelope()` is the one that
+goes with its coefficients, not the prediction at the mean spectrum; the average
+of `contributions()` says of which samples it is; `bootstrap()` counts what
+stays clear for each variable by itself and for all together, with simultaneous
+bands in grey; `regions()` tells of a search how many of its intervals were
+chosen, not their numbers; and columns in `info` (`stableIndices`, `regions`)
+count from 0, as everywhere in `pw`.
 
 `plot.predicted` and `plotting.PredictedVsActualPlot`: predicted against
 reference values, on axes that are equal, with the line where both are the same,

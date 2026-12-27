@@ -10,7 +10,7 @@
 //     reference has equal axes, and the errors of each set under it;
 //   - a map has the colours of its values at their places, is open where there is
 //     none, names its rows, tells a tapped cell, and takes under 200 ms for
-//     786 x 1000 cells; an arrow ends where its numbers say, with its name there;
+//     786 x 1000 cells; one selected variable of many is seen; an arrow ends where its numbers say, with its name there;
 //   - a tap 15 px beside a line or a point names its sample and its value, also
 //     for who listens; the picture has a name, and the numbers stand in a table;
 //   - the picture (PNG, with title, legend and note) and the numbers (CSV) that
@@ -659,6 +659,55 @@ print("at", ...figure.panels[0].x.domain, ...figure.panels[0].y.domain, ...arrow
   await page.context().close();
 });
 
+// ----------------------------------------------------- what a model uses
+section("what a model uses", async () => {
+  for (const size of [SIZES[0], SIZES[1], NARROW]) {
+    const at = `${size.viewport.width} px, ${size.colorScheme}`;
+    const colour = COLOURS[size.colorScheme];
+    const page = await go(size);
+    // One variable of 501 selected at the middle of the axis; a model of four variables; a bootstrap of five.
+    await run(page, `const d = flat([1, 2], { cols: 501 });
+plot(await pw.plots.regions(Array.from(d.axis, (_, j) => j === 250), d));
+const four = flat([1, 2, 4, 3], { cols: 4, axis: Float64Array.of(10, 20, 30, 40), value: (i, j) => [[1, 2, 0, 3], [2, 1, 5, 3], [4, 4, 1, 0], [3, 0, 2, 2]][i][j] });
+const pca = await pw.pca({ numComponents: 1 }).fit(four);
+const figure = await pw.plots.contributions(pca, four, { row: "F2" });
+plot(figure);
+plot(await pw.plots.stability([0.2, 0.6, 1, 0.4], four, { threshold: 0.5, meanSpectrum: false }));
+const list = (...values) => ({ rows: 5, cols: 1, values: Float64Array.from(values) });
+plot(await pw.plots.bootstrap({ type: "PLS", numComponents: 1, confidence: 0.95, method: "percentile", numValid: 60, keptColumns: [0, 1, 2, 3, 4], featureAxis: [1, 2, 3, 4, 5], axisName: "place", axisUnit: "mm", regressionCoefficients: { original: list(1, 2.5, 0, -2, -1), lower: list(-1, 1, -1, -3, -2), upper: list(2, 3, 1, -1, 1), simultaneousLower: list(-2, -1, -2, -4, -3), simultaneousUpper: list(3, 4, 2, 0.5, 2) } }));
+print("at", figure.info.total, ...figure.tables[0].columns[1].values);`);
+    const regions = await canvasOf(page);
+    // The shade: what is no ground, no line and no writing at the height where the mean spectrum is not.
+    const shade = await regions.evaluate((element, surface) => {
+      const scale = element.width / element.clientWidth;
+      const { data } = element.getContext("2d").getImageData(0, Math.round(16 * scale), element.width, 1);
+      const own = Array.from({ length: element.width }, (_, x) => x).filter((x) => data[4 * x + 3] > 0 && `#${[0, 1, 2].map((k) => data[4 * x + k].toString(16).padStart(2, "0")).join("")}` !== surface);
+      return { width: own.length / scale, of: own.length ? (own.at(-1) - own[0] + 1) / scale : 0 };
+    }, colour.surface);
+    check(`${at}: one variable of 501 is seen, as a line of 3 px`, shade.width >= 3 && shade.width <= 4 && shade.of === shade.width, true);
+    const [total, ...parts] = (await page.$eval("#script-output > :last-child", (line) => line.textContent)).split(" ").slice(1).map(Number);
+    const contributions = await canvasOf(page, 1);
+    const point = (await patches(contributions, colour[1])).find(({ shape }) => shape === "circle");
+    await tapAt(page, contributions, point.x / (await contributions.evaluate((element) => element.clientWidth)), point.y);
+    const [tip] = await tipOf(page);
+    const largest = parts.indexOf(Math.max(...parts));
+    check(`${at}: a tap on the largest part of a Q says where it is and how large`, [tip?.[0], tip?.includes("Contribution"), Math.abs(Number(tip?.[tip.indexOf("Contribution") + 1]) / parts[largest] - 1) < 1e-3, total > 0], [`Largest: ${[10, 20, 30, 40][largest]}`, true, true, true]);
+    const stability = await canvasOf(page, 2);
+    const width = await stability.evaluate((element) => element.clientWidth);
+    const bars = (await patches(stability, colour[1], 400)).filter(({ w }) => w > width / 12);
+    // (The two that reach the line are parted by it.)
+    check(`${at}: a bar for each variable, those that reach the threshold cut by its line`, [new Set(bars.map(({ x }) => Math.round(x))).size, bars.length], [4, 6]);
+    const boot = await canvasOf(page, 3);
+    const marked = (await patches(boot, colour[2])).filter(({ shape }) => shape === "circle");
+    check(`${at}: the two coefficients whose own interval leaves out zero are marked`, marked.length, 2);
+    await tapAt(page, boot, marked[0].x / width, marked[0].y);
+    check(`${at}: ... and a tap says the interval of one`, (await tipOf(page)).at(-1)?.slice(0, 7), ["2", "Estimate", "2.5", "Lower", "1", "Upper", "3"]);
+    check(`${at}: nothing is wider than the screen`, await sideways(page), 0);
+    await page.context().close();
+  }
+});
+
+// ------------------------------------------------------------- predicted
 section("predicted against reference", async () => {
   for (const size of SIZES) {
     const at = `${size.viewport.width} px, ${size.colorScheme}`;

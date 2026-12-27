@@ -290,7 +290,7 @@ print(`LV1 and LV2 explain more than half of ${numOuter} of ${figure.tables[0].c
 - Also called: regression coefficients, b vector, beta, b-coefficients, weights of the wavelengths, figure, chart
 - Needs: response
 - Model: pls, pcr
-- Compare with: importance, loadings+LoadingsPlot, PLS
+- Compare with: importance, bootstrap+plotBootstrapCI, loadings+LoadingsPlot, PLS
 - Evidence: plots_patworks.json#uses.coefficients; plots_reference.json#uses.coefficients
 
 | Option | What it does | Unit | Default | Start with |
@@ -324,7 +324,7 @@ for (const components of new Set([1, last.components])) {
 - Also called: vip plot, variable importance in projection, selectivity ratio, important wavelengths, target projection, figure, chart
 - Needs: response
 - Model: pls
-- Compare with: VIPSelector, SRSelector, coefficients, regions+FeatureSelectionPlot
+- Compare with: VIPSelector, SRSelector, coefficients, bootstrap+plotBootstrapCI, regions+FeatureSelectionPlot
 - Evidence: plots_patworks.json#uses.importance; plots_reference.json#uses.vip; plots_reference.json#uses.sr
 
 | Option | What it does | Unit | Default | Start with |
@@ -436,6 +436,45 @@ const [low, high] = [interval.info.regions[0].low, interval.info.regions[0].high
 const best = `the best interval, ${low} to ${high}, has ${interval.info.numSelected} of ${cal.cols} variables and an RMSECV of ${search.bestScore.toPrecision(4)}`;
 const { length } = important.info.regions;
 print(`${best}; the VIP of the whole spectrum is above 1 in ${length} region${length === 1 ? "" : "s"}`);
+```
+
+## bootstrap+plotBootstrapCI
+
+- Title: figure of the bootstrap intervals
+- Stage: validate
+- Purpose: Draws an estimate of bootstrapPLS or bootstrapPCA over the axis with its intervals, those of each variable by itself and those of all together, and marks what lies clear of the line.
+- Use it when: You want to see which parts of a regression vector, a VIP or a loading would come back with other samples of the same kind. Look at the wide grey band first: it holds for all wavelengths together, and where it leaves out zero (for VIP: lies above 1) the shape is more than chance. A broad band that is wide everywhere says that there are too few samples for so many components.
+- Not when: You count the marked points: they follow the narrow band, that of each wavelength by itself, and of hundreds many are clear of zero by chance. bands: "simultaneous" marks by the other. The intervals do not know that you chose the steps or the number of components. Scans of one sample drawn one by one make them too narrow: resample whole batches.
+- Also called: confidence band, confidence interval, uncertainty, error band, significant wavelengths, sup-t, figure, chart
+- Needs: response
+- Model: pls
+- Compare with: bootstrapPLS, bootstrapPCA, coefficients, importance, loadings+LoadingsPlot
+- Evidence: plots_patworks.json#uses.bootstrap
+
+| Option | What it does | Unit | Default | Start with |
+| --- | --- | --- | --- | --- |
+| quantity | "vip", "coefficients" (or "reg"), "loadings", "weights" or "scores", as far as the result has it. "auto" takes the first of these that it has | | "auto" | "coefficients" |
+| column (only with quantity: "loadings") | The component of loadings, and also of weights and scores, counted from 1, or a list of at most six, each in a panel of its own. VIP and coefficients have one column | | 1 | 1 |
+| bands | "pointwise": the interval of each variable by itself. "simultaneous": that of all together. "both" draws both, and marks by the first | | "both" | "both", then "simultaneous" |
+| threshold | Marks what has its whole interval above this value, and draws a line there. Without it 1 for the VIP; for the others marked is what leaves out zero | | none | leave out |
+
+<!-- expect: too few samples, \d+: |of \d+ coefficients \d+ leave out zero each by itself, \d+ all together; of the VIP \d+ and \d+ lie above 1 -->
+```js
+// Which coefficients would come back with other samples of the same kind?
+const few = (count, most) => Array.from({ length: count }, (_, i) => i).filter((i) => i % Math.ceil(count / most) === 0);
+const some = await (await pw.fitSteps([pw.selectFeatures({ features: few(cal.cols, 1000) })], cal)).transform(cal.take(few(cal.rows, 200))); // of a large set a part
+const components = Math.min(2, template.steps.at(-1).components);
+const least = 2 * components + 2;
+if (some.rows < least) print(`too few samples, ${some.rows}: a bootstrap of ${components} component${components > 1 ? "s" : ""} takes ${least}`);
+else {
+  const model = pw.pipeline(...template.steps.slice(0, -1), pw.pls({ components }));
+  const result = await pw.bootstrapPLS(model, some, { numBootstraps: 200, resample: whole ? "groups" : "samples", groups: whole, quantities: ["reg", "vip", "loadings"] }); // whole batches when they are kept whole
+  const coefficients = await pw.plots.bootstrap(result, some, { quantity: "coefficients" });
+  const vip = await pw.plots.bootstrap(result, some, {});
+  plot(coefficients, vip, await pw.plots.bootstrap(result, some, { quantity: "loadings" }));
+  const [{ numPointwise: [one], numSimultaneous: [all] }, { info }] = [coefficients.info, vip];
+  print(`of ${coefficients.tables[0].columns[1].values.length} coefficients ${one} leave out zero each by itself, ${all} all together; of the VIP ${info.numPointwise[0]} and ${info.numSimultaneous[0]} lie above 1`);
+}
 ```
 
 ## predicted+PredictedVsActualPlot
