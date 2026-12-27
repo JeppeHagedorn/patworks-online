@@ -470,7 +470,7 @@ jobs:
     needs: test
     if: ${{ !cancelled() && needs.test.outputs.built == 'success' }} # (also when a check of `test` failed)
     runs-on: ubuntu-latest
-    timeout-minutes: 65
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v7
         with:
@@ -502,6 +502,10 @@ jobs:
         if: ${{ !cancelled() }}
         timeout-minutes: 8
         run: node tools/check_gaps_page.mjs --browser=webkit
+      - name: Figures in the script cell
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+        run: node tools/check_figures_page.mjs --browser=webkit
 
   # The page in stages in WebKit: what the stages have of their own, and the core of the page once more in that view.
   webkit-stages:
