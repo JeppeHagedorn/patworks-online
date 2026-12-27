@@ -206,7 +206,7 @@ print(`not in the PCA: ${count} of ${cal.rows} outside the ellipse of components
 - Not when: You choose the number of components: take the error of the cross-validation. Its limits are the 95th percentile of the samples of the fit, so about 5 % of these are always above them. Of 40 beers left out, 15 are above that of Q with 4 components and 31 with 10; above the limit of the outlier plot, which lies higher, 7 with 4. For new samples take a limit from many samples that were left out, as in the example: one odd sample moves it far.
 - Also called: number of components, overfitting, q, t2, spe, path, latent variables, outlier limits, how many components, number of factors, lv, lvs, rank, model complexity
 - Needs: response
-- Compare with: QResiduals, HotellingT2, crossValidate, BatchMonitor
+- Compare with: QResiduals, HotellingT2, crossValidate, BatchMonitor, LatentDiagnosticsPlot
 - Evidence: diagnostics_patworks.json#latentDiagnostics[plsPrefixesMatchIndependentFits (Algorithm=1)]; diagnostics_patworks.json#latentDiagnostics[percentilesAreTakenOnlyFromTheExplicitReference]
 
 | Option | What it does | Unit | Default | Start with |

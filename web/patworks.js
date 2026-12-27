@@ -20779,5 +20779,6 @@ export const plots = Object.freeze({
   innerRelation: (...args) => viaPart(plotPart, "innerRelation", args, false),
   outlierMap: (...args) => viaPart(plotPart, "outlierMap", args, false),
   distances: (...args) => viaPart(plotPart, "distances", args, false),
+  latentDiagnostics: (...args) => viaPart(plotPart, "latentDiagnostics", args, false),
 });
 // ============================================================ end of plots

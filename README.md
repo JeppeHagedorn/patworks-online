@@ -6139,6 +6139,7 @@ plot(await pw.plots.intervals(await pw.splitConformal(template).fit(cal), beer.r
 plot(await pw.plots.innerRelation(model, beer, { components: [1, 2] }));     // t against u
 plot(await pw.plots.outlierMap(model, beer, { colorBy: "role" }));            // T² against Q with their limits
 plot(await pw.plots.distances(model, beer, { statistic: "q" }));              // a bar for each sample; or "t2", "cooks"
+plot(await pw.plots.latentDiagnostics(model, beer, { components: 2 }));      // with the first two alone
 ```
 
 PATworks' plots (`patworks.plot`, `patworks.plotting`), one after the other: the
@@ -6275,6 +6276,11 @@ the same samples. Not compared with MATLAB.
 `plot.distances` and `plotting.DistancesPlot`: the same numbers as a bar for each
 sample, or Cook's distance (`cooksDistance()`) of the samples that the model was
 fitted on, with 4/n; NumPy's on beer to 10⁻⁸.
+
+`plotting.LatentDiagnosticsPlot` (`pw.plots.latentDiagnostics`): T² and Q with the
+first so many components, whose limits are percentiles of the samples that the model
+was fitted on (`latentDiagnostics()`). PATworks' buttons are the option
+`components`. Its own test data have no noise and are repeated here, to 2 · 10⁻¹².
 
 A figure holds at most 2.5 million values, and those of one run at most 120 MB.
 Only the figures near what is on screen hold a bitmap, as Safari allows a page

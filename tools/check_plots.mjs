@@ -1730,6 +1730,62 @@ console.log("\nplots.distances(): PATworks' own tests, NumPy on the beers, and w
   }), []);
 }
 
+const { latentDiagnostics } = pw.plots;
+console.log("\nplots.latentDiagnostics(): PATworks' own tests, NumPy on the beers, and what it refuses\n");
+{
+  const { X, T, components, tol, weights, error } = cases.latent;
+  const both = madeUp({ X: [...X, ...T], own: X.length });
+  const pca = await pw.pca({ numComponents: components }).fit(both.role("calibration"));
+  const figure = await latentDiagnostics(pca, both, { components: 2 });
+  sound("the PCA of the tests, two components of three", figure);
+  const p = pca.axis.length;
+  const centred = T.map((row) => row.map((v, j) => v - pca.mean[j]));
+  const scores = centred.map((row) => [0, 1].map((a) => row.reduce((sum, v, j) => sum + v * pca.components[a * p + j], 0)));
+  const wanted = { t2: scores.map((row) => row.reduce((sum, t, a) => sum + t ** 2 / pca.explainedVariance[a], 0)), q: centred.map((row, i) => row.reduce((sum, v, j) => sum + (v - scores[i][0] * pca.components[j] - scores[i][1] * pca.components[p + j]) ** 2, 0)) };
+  const last = (list) => Array.from(list).slice(X.length);
+  within("T² and Q of new samples with the first two, without a new fit", Math.max(apart(last(column(figure.tables[0], "T2")), wanted.t2), apart(last(column(figure.tables[0], "Q")), wanted.q)), tol);
+  is("all of them unless said", [(await latentDiagnostics(pca, both)).info.component, figure.info.component, figure.info.components], [3, 2, [1, 2, 3]]);
+  const one = await latentDiagnostics(pca, both, { components: 1 });
+  is("three panels: T² against Q, and each over the samples, with the lines of their limits", [one.panels.map(({ marks }) => marks.filter(({ mark }) => mark === "rule").map(({ axis, at }) => [axis, at])), Array.from(marksOf(one, "points")[0].x), Array.from(marksOf(one, "points")[1].x)], [[[["x", one.info.t2Limit], ["y", one.info.qLimit]], [["y", one.info.qLimit]], [["y", one.info.t2Limit]]], Array.from(column(one.tables[0], "T2")), both.ids.map((_, i) => i + 1)]);
+  const shifted = madeUp({ X: X.map((row) => row.map((v) => v + 2)), y: X.map((row) => row.reduce((sum, v, j) => sum + v * weights[j], 0)) });
+  const zero = await latentDiagnostics(await pw.pipeline(pw.pcr({ components: 2, fitIntercept: false })).fit(shifted), shifted);
+  sound("pcr() without an intercept", zero);
+  check("pcr() without an intercept: the distance is from zero, and is not called Hotelling's", zero.panels[2].y.label === "Score distance from zero" && !JSON.stringify([zero.says, zero.card, zero.panels.map(({ title }) => title)]).includes("Hotelling"));
+  check("a number of components that the model does not have is refused", (await refusal(() => latentDiagnostics(pca, both, { components: 99 }))).endsWith(`(${error})`));
+}
+{
+  for (const { components, t2, q, t2Limit, qLimit } of byHand.path) {
+    const figure = await latentDiagnostics(plain, beer, { components });
+    if (components === 2) sound("the beers", figure);
+    within(`the beers with ${components}: T², Q and the percentiles of the calibration are NumPy's, relative`, Math.max(relative(column(figure.tables[0], "T2"), t2), relative(column(figure.tables[0], "Q"), q), Math.abs(figure.info.t2Limit / t2Limit - 1), Math.abs(figure.info.qLimit / qLimit - 1)), 1e-8);
+  }
+  const alone = await latentDiagnostics(plain, beer.role("test"), { confidence: 0.9 });
+  sound("new samples alone", alone);
+  const { qLimit } = await plain.latentDiagnostics(undefined, { confidence: 0.9 });
+  is("new samples alone have the limits of the calibration too, which the model keeps", [alone.info.qLimit, alone.info.numReference, alone.legend.length], [qLimit[2], 40, 1]);
+  const { columns } = alone.tables[1];
+  is("a table of the limits with 1, 2, 3 components", [columns[0].values, Array.from(columns[2].values), columns[3].values.length], [[1, 2, 3], Array.from(qLimit), 3]);
+  for (const [name, model, unit] of [["pw.robustPca()", await pw.robustPca({ numComponents: 2 }).fit(cal), "PC"], ["robustPls()", await pw.pipeline(pw.robustPls({ numComponents: 2 })).fit(cal), "LV"]]) {
+    const figure = await latentDiagnostics(model, beer);
+    sound(name, figure);
+    const own = await model.latentDiagnostics(undefined, { test: beer });
+    is(`${name}: the numbers of its own latentDiagnostics()`, [Array.from(column(figure.tables[0], "Q")), figure.info.qLimit, figure.panels[1].title], [own.test.q.map((row) => row[1]), own.qLimit[1], `Q, 2 ${unit}`]);
+  }
+  const levels = new pw.Dataset({ ...cal, classes: cal.ids.map((_, i) => "ab"[i % 2]) });
+  // (Two different spectra leave one component.)
+  const flat = madeUp({ X: [[1, 2, 3], [2, 4, 6], [3, 6, 9], [4, 8, 12.5]], y: [1, 2, 3, 4] });
+  is("calls are refused, each with its reason", await unrefused(latentDiagnostics, {
+    "a list of numbers": [[plain, cal, { components: [1, 2] }], /one whole number from 1.*got \[?1,2|got .*\(patworks:plotting:DiagnosticComponent\)/],
+    "none": [[plain, cal, { components: 0 }], /got 0.*\(patworks:plotting:DiagnosticComponent\)/],
+    "a plsda()": [[await pw.pipeline(pw.plsda({ components: 2 })).fit(levels), levels], /^UNSUPPORTED_MODEL.*\(patworks:diagnostics:InvalidModel\)/],
+    "mlr()": [[await pw.pipeline(pw.mlr()).fit(flat), flat], /^UNSUPPORTED_MODEL/],
+    "a PCA without the samples it was fitted on": [[await pw.pca({ numComponents: 2 }).fit(cal), beer.role("test")], /^NOT_CALIBRATION/],
+    "a model that is not fitted": [[pw.pipeline(pw.pls({ components: 2 })), cal], /^NOT_FITTED/],
+    "no dataset": [[plain], /takes a dataset/],
+    "PATworks' other name": [[plain, cal, { initialComponent: 2 }], /initialComponent/],
+  }), []);
+}
+
 // --------------------------------------------------------- several responses
 
 {
@@ -1767,6 +1823,8 @@ console.log("\nplots.distances(): PATworks' own tests, NumPy on the beers, and w
   check("... also of a model of several, whose limits it has", (await pw.plots.outlierMap(model, both)).info.qLimit === (await model.diagnostics(both)).limits.q);
   await same("the distances of the spectra", (d) => pw.plots.distances(ofBoth, d, { statistic: "q" }));
   await told("Cook's distance of data of several asks which", () => pw.plots.distances(ofBoth, both, { statistic: "cooks" }), /^SEVERAL_RESPONSES.*data\.response\("Fat"\)/);
+  await same("T² and Q with a number of components", (d) => pw.plots.latentDiagnostics(ofBoth, d, { components: 1 }));
+  await told("... of a model of several asks which", () => pw.plots.latentDiagnostics(model, one), /data\.response\("Fat"\)/);
   await told("the scores of a model of several", () => pw.plots.scores(model, both), /^UNSUPPORTED_MODEL.*data\.response\("Fat"\)/);
 }
 
@@ -1785,6 +1843,7 @@ await called("plots.intervals(): the arguments of a call", (d) => pw.plots.inter
 await called("plots.innerRelation(): the arguments of a call", (d) => pw.plots.innerRelation(ofBeer, d, { components: [1, 2], colorBy: "response" }), { data: cal });
 await called("plots.outlierMap(): the arguments of a call", (d) => pw.plots.outlierMap(ofBeer, d, { colorBy: "response", calibration: d }), { data: cal });
 await called("plots.distances(): the arguments of a call", (d) => pw.plots.distances(ofBeer, d, { statistic: "cooks", colorBy: "response" }), { data: cal });
+await called("plots.latentDiagnostics(): the arguments of a call", (d) => pw.plots.latentDiagnostics(ofBeer, d, { components: 2 }), { data: cal });
 {
   // Predictions, reference and options, changed right after the call.
   const given = () => [{ mine: Array.from(cal.y, (v) => v + 0.5), "cross-validation": Array.from(cal.y, (v) => 2 * v) }, new pw.Dataset({ ...cal, y: cal.y.slice() }), { metrics: "compact", title: "Mine" }];
@@ -1835,6 +1894,7 @@ await called("plots.distances(): the arguments of a call", (d) => pw.plots.dista
     "outlierMap(model, data)": () => pw.plots.outlierMap(ofBeer, beer, { colorBy: "role" }),
     "outlierMap(pca, data)": () => pw.plots.outlierMap(pca, beer),
     "distances(model, data)": () => pw.plots.distances(ofBeer, beer, { statistic: "cooks" }),
+    "latentDiagnostics(model, data)": () => pw.plots.latentDiagnostics(ofBeer, beer),
   };
   const held = () => JSON.stringify([cal, beer, ofBeer.trainIds, pca.trainIds, pca.scores, cv.predictions]);
   const before = held();

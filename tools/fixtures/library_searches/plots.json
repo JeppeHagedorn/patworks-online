@@ -15,5 +15,6 @@
  "coverage figure": ["intervals"],
  "t against u": ["innerRelation+InnerRelationsPlot"],
  "t2 against q": ["outlierMap"],
- "bar chart of the samples": ["distances+DistancesPlot"]
+ "bar chart of the samples": ["distances+DistancesPlot"],
+ "t2 and q with fewer components": ["LatentDiagnosticsPlot"]
 }

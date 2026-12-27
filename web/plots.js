@@ -2044,5 +2044,83 @@ export function functions({ Dataset, PatworksError, engineCall, formatG, modelIn
     };
   }
 
-  return Object.fromEntries(Object.entries({ spectra, scores, predicted, residuals, blandAltman, qq, residualDistribution, intervals, innerRelation, outlierMap, distances }).map(([name, make]) => [name, async (...given) => make(...given.map((value) => stable(value)))]));
+  /**
+   * latentDiagnostics(model, dataset, { components, confidence, title,
+   * subtitle }): Q against T2 with the first so many components of a model
+   * together, and each over the samples (plotting.LatentDiagnosticsPlot).
+   * `components`: a number of them, the model's unless said; nothing is fitted
+   * again. The limits are the `confidence` percentiles of the samples that the
+   * model was fitted on: a description of these, not a limit for new ones.
+   * `model`: a fitted pls(), pcr(), robustPls(), pw.pca() or pw.robustPca(); a
+   * PCA needs the samples it was fitted on among the data.
+   */
+  async function latentDiagnostics(model, data, options) {
+    const name = "plots.latentDiagnostics()";
+    options ??= {};
+    onlyOptions(name, options, ["components", "confidence", "title", "subtitle"]);
+    const { components } = options;
+    const { confidence } = checkedLimits(name, options);
+    if (components !== undefined && !(Number.isInteger(components) && components >= 1)) throw refuse("INVALID_OPTION", `components of ${name} is one whole number from 1: the first so many are taken together; got ${shown(isList(components) ? Array.from(components) : components)}.`, "patworks:plotting:DiagnosticComponent");
+    const dataset = datasetOf(name, data);
+    mustBeFitted(name, model, "patworks:diagnostics:InvalidModel");
+    if (!isPca(model) && (typeof model?.latentDiagnostics !== "function" || model.modelType === "mlr")) throw refuse("UNSUPPORTED_MODEL", `${name} takes a fitted pls(), pcr(), robustPls(), pw.pca() or pw.robustPca(): ${whatIs(model)}.`, "patworks:diagnostics:InvalidModel");
+    if (!dataset.rows) throw refuse("EMPTY", `${name} needs at least one sample; this dataset has none.`, "patworks:plot:Data");
+    const source = isPca(model) ? await pcrOf(name, model, [dataset]) : model;
+    const asked = async (which) => source.latentDiagnostics(undefined, { test: dataset, confidence, ...(which && { components: which }) });
+    const path = await asked();
+    const most = isPca(model) ? source.components : model.components ?? model.numComponents ?? model.details?.numComponentsFitted;
+    if (components > most) throw refuse("INVALID_OPTION", `The model has ${most} components; ${name} was asked for ${components}.`, "patworks:plotting:DiagnosticComponent");
+    let k = components === undefined ? path.components.length - 1 : path.components.indexOf(components);
+    if (k < 0) {
+      const { invalidReasons } = await asked([components ?? most]);
+      throw refuse("INVALID_OPTION", `T² and Q are not defined with ${components ?? most} components: ${invalidReasons[0]}`, "patworks:plotting:DiagnosticComponent");
+    }
+    const count = path.components[k];
+    const own = model.steps?.at(-1);
+    // (Without an intercept the scores are not around their mean: their distance is from zero.)
+    const statistic = model.modelType === "pcr" && own?.fitIntercept === false ? "Score distance from zero" : "Hotelling T²";
+    const [t2, q] = [path.test.t2, path.test.q].map((rows) => Float64Array.from(rows, (row) => row[k]));
+    const [t2Limit, qLimit] = [path.t2Limit[k], path.qLimit[k]];
+    const { ids, roles } = dataset;
+    const n = ids.length;
+    const several = new Set(roles).size > 1;
+    const colour = colouring(name, dataset, several ? "role" : undefined);
+    const unit = /PC/.test(path.componentLabel) || isPca(model) ? "PC" : "LV";
+    const described = describeModel({ modelType: isPca(model) ? "PCA" : model.modelType ?? own?.op, steps: model.modelType ? model.steps : [] }, count, count < most ? `${unit} of ${most}` : unit);
+    const { title, subtitle } = headings(name, options, { title: "Q and T² with a number of components", subtitle: `${described}  ·  ${describeData(dataset)}` });
+    const place = Float64Array.from(ids, (_, i) => i + 1);
+    const [farT2, farQ] = [t2.map((v) => v / t2Limit), q.map((v) => v / qLimit)];
+    const outside = Array.from(q, (_, i) => farT2[i] > 1 || farQ[i] > 1);
+    const beyond = farthest(outside, farQ.map((v, i) => beyondLimits(v, farT2[i])));
+    const map = pointsAt({ x: t2, y: q, ids, colour, beyond });
+    const over = (values, far) => pointsAt({ x: place, y: values, ids, colour, beyond: farthest(Array.from(far, (v) => v > 1), far) }).points;
+    const x = { label: "Sample (row order)", domain: [0, n + 1], whole: true };
+    const ofT2 = { label: statistic, domain: aboveZero(t2, t2Limit) };
+    const ofQ = { label: "Q residual", domain: aboveZero(q, qLimit) };
+    const limitAt = (axis, at) => (Number.isFinite(at) ? [{ mark: "rule", axis, at, colour: "limit", dash: true }] : []);
+    const names = ids.filter((_, i) => outside[i]);
+    const share = percent(confidence);
+    return {
+      figure: FORM,
+      kind: "latentDiagnostics",
+      title,
+      subtitle,
+      panels: [
+        { title: `Q against ${statistic === "Hotelling T²" ? "T²" : "the score distance"}, ${count} ${unit}`, x: ofT2, y: ofQ, marks: [...limitAt("x", t2Limit), ...limitAt("y", qLimit), map.points] },
+        { title: `Q, ${count} ${unit}`, x, y: { ...ofQ, domain: ofQ.domain.slice() }, marks: [...limitAt("y", qLimit), over(q, farQ)] },
+        { title: `${statistic}, ${count} ${unit}`, x: { ...x, domain: x.domain.slice() }, y: { ...ofT2, domain: ofT2.domain.slice() }, marks: [...limitAt("y", t2Limit), over(t2, farT2)] },
+      ],
+      legend: [...map.legend, { label: `${share} of the samples that the model was fitted on lie below`, colour: "limit", shape: "dash" }],
+      card: [`Outside a limit ${names.length} of ${n}  ·  Limits: ${statistic === "Hotelling T²" ? "T²" : "score distance"} ${numberText(t2Limit)}  ·  Q ${numberText(qLimit)}`],
+      ...withNote(map.notes),
+      says: `Q residual over ${statistic} of ${samplesOf(n)} with ${count} ${count === 1 ? "component" : "components"}${colouredBy(colour)}, and each over the order of the samples: ${names.length ? `${names.length} ${names.length === 1 ? "is" : "are"} outside a limit: ${someOf(names)}` : "none is outside a limit"}.`,
+      tables: [
+        { name: "Distances", columns: [{ name: "Sample", values: ids }, { name: "Row", values: Array.from(place), quiet: true }, { name: "Role", values: roles }, { name: "T2", values: t2 }, { name: "Q", values: q }, { name: "Outside limit", values: outside }] },
+        { name: "Components", columns: [{ name: "Components", values: path.components.slice() }, { name: "T2 limit", values: path.t2Limit }, { name: "Q limit", values: path.qLimit }, { name: "Outside a limit", values: path.components.map((_, c) => path.test.q.filter((row, i) => row[c] > path.qLimit[c] || path.test.t2[i][c] > path.t2Limit[c]).length) }] },
+      ],
+      info: { component: count, components: path.components.slice(), confidence, t2Limit, qLimit, limitMethod: "percentile", numReference: path.calibration.ids.length, numOutside: names.length },
+    };
+  }
+
+  return Object.fromEntries(Object.entries({ spectra, scores, predicted, residuals, blandAltman, qq, residualDistribution, intervals, innerRelation, outlierMap, distances, latentDiagnostics }).map(([name, make]) => [name, async (...given) => make(...given.map((value) => stable(value)))]));
 }

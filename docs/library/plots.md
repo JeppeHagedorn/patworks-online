@@ -375,3 +375,35 @@ const cook = await pw.plots.distances(model, cal, { statistic: "cooks", colorBy 
 plot(cook);
 print(`${cook.info.numOutside} of ${cal.rows} would move the model more than 4/n = ${cook.info.limit.toFixed(3)}: a line to look from, not a limit`);
 ```
+
+## LatentDiagnosticsPlot
+
+- Title: figure of T² and Q with fewer components
+- Stage: explore
+- Purpose: Draws T² against Q, and each over the samples, with the first so many components of a model that is already fitted.
+- Use it when: You wonder whether a sample is unusual or the model has too few components. A sample high in Q with 2 components and inside with 4 has something that the third or fourth describes; one that stays outside has something that no component knows. Its second table counts for each number how many samples are outside. It also takes robustPls() and robustPca().
+- Not when: You want limits for new samples: these are percentiles of the samples the model was fitted on, so at 95 % 1 in 20 of those is outside by construction. The other figures of T² and Q have limits for new ones. It does not choose the number of components: cross-validation does.
+- Also called: number of latent variables, outlier, component count, figure, chart
+- Needs: response
+- Model: pls, pcr
+- Script name: plots.latentDiagnostics
+- Compare with: latentDiagnostics, outlierMap
+- Evidence: plots_patworks.json#outliers.latent; plots_reference.json#outliers.path
+
+| Option | What it does | Unit | Default | Start with |
+| --- | --- | --- | --- | --- |
+| components | How many, from the first on, are taken together | components | none | leave out: all, then fewer |
+| confidence | The share of the samples of the model that lies below each line | | 0.95 | 0.95 |
+
+<!-- expect: with \d+ components? \d+ of \d+ samples (is|are) outside a limit -->
+```js
+// Is a sample unusual, or are there too few components for it? The same model with half of its components and with all.
+const model = await template.fit(cal);
+const all = await pw.plots.latentDiagnostics(model, cal, {});
+const half = Math.max(1, Math.floor(all.info.component / 2));
+for (const figure of half < all.info.component ? [await pw.plots.latentDiagnostics(model, cal, { components: half }), all] : [all]) {
+  plot(figure);
+  const { component, numOutside } = figure.info;
+  print(`with ${component} component${component > 1 ? "s" : ""} ${numOutside} of ${cal.rows} samples ${numOutside === 1 ? "is" : "are"} outside a limit`);
+}
+```
