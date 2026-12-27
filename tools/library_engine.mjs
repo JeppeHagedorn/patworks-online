@@ -193,6 +193,7 @@ export const CALLS = {
   writeSpectralPrecisionReport: "pw.writeSpectralPrecisionReport({}, {})",
   writeMethodPerformanceReport: "await pw.writeMethodPerformanceReport({}, {})",
   "report.calibration": "await pw.report.calibration(await pw.pipeline(pw.pls({ components: 1 })).fit(cal), cal, null, {})",
+  "report.classification": "await pw.report.classification(await pw.pipeline(pw.plsda({ components: 1 })).fit(cal), cal, null, {})",
   "report.create": 'await pw.report.create("a", {})',
   classificationScore: "pw.classificationScore(cal.classes, cal.classes, { metric: \"accuracy\" })",
   classificationReport: "pw.classificationReport(cal.classes, cal.classes, {})",

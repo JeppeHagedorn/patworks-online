@@ -136,6 +136,16 @@ save(r.name, r.html);`);
   const saved = readFileSync(await download.path(), "utf8");
   check("the file that the button saves is the one that holds back, by its name too", [download.suggestedFilename(), /Held back: the test references were not used for this report\./.test(saved), /RMSEP \(/.test(saved)], ["calibration-report-blind.html", true, false]);
 
+  const classified = await run(page, `const named = (d) => pw.datasets.withClasses(d, (row) => (row.reference < 11 ? "low" : "high"));
+const classModel = await pw.pipeline(pw.snv(), pw.plsda({ components: 2 })).fit(named(cal));
+await tell("test", () => pw.report.classification(classModel, named(cal), named(test)));
+await tell("renamed", () => pw.report.classification(classModel, named(cal), changed(named(test), { ids: test.ids.map((id) => "new " + id) })));
+await tell("all", () => pw.report.classification(classModel, named(data), null));
+await tell("set apart", () => pw.report.classification(classModel, named(cal), named(cal).take([0, 1, 2, 3, 4, 5])));`);
+  const hides = ({ heldBack, name, scored, text, refused }) => refused ?? (heldBack && name === "classification-report-blind.html" && !scored && !/Accuracy_test|Accuracy \(test\)|Confusion matrix: test/.test(text) && [...text.matchAll(/^[^\n,]*,test,([^,\n]*),/gm)].every(([, truth]) => truth === ""));
+  check("a report of a classification holds the classes of the test set back, also under other names", [hides(classified.test), hides(classified.renamed)], [true, true]);
+  check("... refuses hidden samples among those of the calibration, and scores calibration samples", [/held back/.test(classified.all.refused ?? ""), classified["set apart"].scored], [true, true]);
+
   // The lock.
   await onScreen(page, "#reveal");
   await page.click("#reveal");

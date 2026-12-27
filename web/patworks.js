@@ -20762,6 +20762,8 @@ const reports = {
   create: (...args) => viaPart(reportPart, "create", args, false),
   /** A fitted regression model as a report to hand over: (fitted, cal, test or null, { crossValidation, response, units, groupColumn, title, author, notes, sections, confirmation }) => { name, html, files, metrics, checks, notShown, heldBack, ... }. */
   calibration: (...args) => viaPart(modelReportPart, "calibration", args),
+  /** The same for a fitted classifier: (fitted, cal, test or null, { crossValidation, groupColumn, title, author, notes, sections, confirmation }) => { name, html, files, metrics, classMetrics, confusion, checks, ... }. */
+  classification: (...args) => viaPart(modelReportPart, "classification", args),
 };
 export { reports as report };
 

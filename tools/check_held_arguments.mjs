@@ -366,6 +366,10 @@ console.log("\nThe first call, which loads the file of the function\n");
   await first("writeMethodPerformanceReport()", () => [structuredClone(assessed), { title: "a" }], (fresh) => fresh.writeMethodPerformanceReport);
   await first("report.create()", () => ["a", { subtitle: "b", author: "c" }], (fresh) => async (...args) => (await fresh.report.create(...args)).content().html.replace(/Created \S+/, ""));
   await first("report.calibration()", async (fresh) => [await fitted(fresh), scans(fresh), null, { notes: ["a"], sections: ["summary", "performance"] }], (fresh) => async (...args) => (await fresh.report.calibration(...args)).html.replace(/Created \S+/, ""));
+  await first("report.classification()", async (fresh) => {
+    const named = fresh.datasets.withClasses(scans(fresh), scans(fresh).ids.map((_, i) => (i % 2 ? "a" : "b")));
+    return [await fresh.pipeline(fresh.plsda({ components: 2 })).fit(named), named, null, { notes: ["a"], sections: ["summary", "performance"] }];
+  }, (fresh) => async (...args) => (await fresh.report.classification(...args)).html.replace(/Created \S+/, ""));
   // (The evidence behind it is not in the API: called in a copy of web/ that gives it. A change to the confirmation, too, comes too late.)
   const { pw: inside, folder, handed } = await opened("modelReportPart");
   const { calibrationEvidence } = (await import(`${folder}/report-models.js`)).functions(handed());
@@ -373,7 +377,12 @@ console.log("\nThe first call, which loads the file of the function\n");
   const fittedThere = await there.fit(scans(inside));
   const cv = await inside.crossValidate(there, scans(inside), { folds: 4 });
   const newer = () => new inside.Dataset({ ...study(), X: Float64Array.from(source.X.flat(), (v, i) => v * (1 + 1e-3 * (i % 7))) });
+  const named = (data) => inside.datasets.withClasses(data, data.ids.map((_, i) => (i % 2 ? "a" : "b")));
+  const classifier = inside.pipeline(inside.snv(), inside.plsda({ components: 2 }));
+  const classifierThere = await classifier.fit(named(scans(inside)));
+  const classCV = await inside.crossValidate(classifier, named(scans(inside)), { folds: 4 });
   for (const testResultsShown of [true, false]) {
+    await held("classification", `report.classification(), test results ${testResultsShown ? "shown" : "held back"}`, () => [classifierThere, named(scans(inside)), named(newer()), { crossValidation: structuredClone(classCV), notes: ["a"], sections: ["summary", "performance"], confirmation: { testResultsShown, exposures: [{ how: "script" }] } }], async (...args) => (await inside.report.classification(...args)).html.replace(/Created \S+/, ""));
     await held("calibrationEvidence", `calibrationEvidence(), test results ${testResultsShown ? "shown" : "held back"}`, () => [fittedThere, scans(inside), newer(), { crossValidation: structuredClone(cv), units: "%", confirmation: { testResultsShown, exposures: [{ how: "script" }] } }], calibrationEvidence);
     await held("calibration", `report.calibration(), test results ${testResultsShown ? "shown" : "held back"}`, () => [fittedThere, scans(inside), newer(), { crossValidation: structuredClone(cv), notes: ["a"], sections: ["summary", "performance"], confirmation: { testResultsShown, exposures: [{ how: "script" }] } }], async (...args) => (await inside.report.calibration(...args)).html.replace(/Created \S+/, ""));
   }

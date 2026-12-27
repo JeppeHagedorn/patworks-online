@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // Reports as one file (web/reports.js, web/report-models.js): that of a method's performance
 // (pw.writeMethodPerformanceReport), those that a script builds
-// (pw.report.create), and that of a calibration (pw.report.calibration), first
-// as data and then as a page.
+// (pw.report.create), that of a calibration (pw.report.calibration), first
+// as data and then as a page, and that of a classification
+// (pw.report.classification).
 //
 //   node tools/check_reports.mjs
 //
@@ -29,6 +30,8 @@
 //   NumPy's numbers and with calls of this check, not with what the report says
 //   it holds. The twins give the same page and files, to the byte. PATworks'
 //   cases (ReportRobustnessTest.m) run for the models that are here.
+// - That of a classification the same way: iris against scikit-learn (PLS-DA) and
+//   NumPy (SIMCA), the other classifiers against their own predict().
 
 import { readFileSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
@@ -899,7 +902,7 @@ async function pageLeaks(report) {
 }
 
 /** The rows of two datasets as one, without groups and other columns. */
-const joinedSets = (a, b) => new Dataset({ ...a, samples: null, groups: null, groupName: null, X: Float64Array.of(...a.X, ...b.X), y: Float64Array.of(...a.y, ...b.y), ids: [...a.ids, ...b.ids], roles: [...a.roles, ...b.roles].map(() => "calibration"), sourceRows: range(0, a.rows + b.rows) });
+const joinedSets = (a, b) => new Dataset({ ...a, samples: null, groups: null, groupName: null, classes: a.classes && b.classes ? [...a.classes, ...b.classes] : null, X: Float64Array.of(...a.X, ...b.X), y: Float64Array.of(...a.y, ...b.y), ids: [...a.ids, ...b.ids], roles: [...a.roles, ...b.roles].map(() => "calibration"), sourceRows: range(0, a.rows + b.rows) });
 const html0 = (report) => seen(report.html);
 console.log("\nWhat the page hands over\n");
 /** The page's record (scriptConfirmation() of app.js): what it shows of `shown`, and the IDs that it hides. */
@@ -1000,6 +1003,261 @@ console.log("\nDeliberate faults in the evidence\n");
   for (const [what, list] of Object.entries(found)) check(`found: ${what}`, list.length > 0);
   const across = await (await evidenceWith("[...folds].filter(([, own]) => own.size > 1)", "[...folds].filter(([, own]) => own.size > 4)"))(batchFit, batchCal, null, { crossValidation: await engine.crossValidate(template, batchCal, { folds: 4 }) });
   check("found: folds that divide a batch without a flag", !flags(across).includes("folds"));
+}
+
+// ------------------------------------------------ the report of a classification
+
+console.log("\nThe report of a classification\n");
+const { classification } = engine.report;
+/** Iris as in web/data/iris.json: the 1st, 3rd ... flower for calibration, the others as test set. */
+function readIris() {
+  const { study } = JSON.parse(readFileSync(new URL("web/data/iris.json", root), "utf8"));
+  const [n, cols] = study.X.shape;
+  const all = new Dataset({ name: "iris", axis: Float64Array.of(1, 2, 3, 4), axisName: "", axisUnit: "", X: Float64Array.from(study.X.data), y: new Float64Array(n).fill(NaN), classes: study.y.data.map((k) => study.ClassNames.cells[k - 1]), className: "Species", ids: study.SampleIDs.cells, roles: Array(n).fill("calibration"), sourceRows: range(0, n), source: {} });
+  if (cols !== 4) throw new Error("iris has another form");
+  return [0, 1].map((odd) => all.take(range(0, n).filter((i) => i % 2 === odd)));
+}
+const [irisCal, irisTest] = readIris();
+const irisModels = { plsda: engine.pipeline(engine.plsda({ components: 3 })), simca: engine.pipeline(engine.simca({ components: 2 })) };
+const irisFits = {};
+const irisOptions = {};
+for (const [name, model] of Object.entries(irisModels)) {
+  irisFits[name] = await model.fit(irisCal);
+  irisOptions[name] = { crossValidation: await engine.crossValidate(model, irisCal, { foldIds: irisCal.ids.map((_, i) => i % 5) }) };
+}
+/** A CSV file of a report by the names of its first columns: rows as objects. */
+const fileOf = ({ files }, start) => {
+  const { names, rows } = csvRows(Object.entries(files).find(([name, text]) => name.endsWith(".csv") && text.startsWith(start))?.[1] ?? "none\n");
+  return rows.map((row) => Object.fromEntries(names.map((name, k) => [name, row[k]])));
+};
+const classTile = (html, label) => blockOf(html, "Classification performance")?.rows.find(([name]) => name === label)?.[1];
+/** What on a page of iris is not as scikit-learn, NumPy and SciPy have it. */
+function irisFaults(report, name) {
+  const faults = [];
+  const { names } = reference.classification;
+  const wanted = reference.classification[name];
+  const text = (v) => (v === null || Number.isNaN(v) ? "–" : String(shownText(v)));
+  const { html } = report;
+  const perClass = blockOf(html, "Sensitivity, specificity and precision");
+  for (const [set, own] of Object.entries(wanted.sets)) {
+    if (classTile(html, `Accuracy (${set})`) !== text(own.accuracy)) faults.push(`accuracy of ${set}: ${classTile(html, `Accuracy (${set})`)}`);
+    const matrix = blockOf(html, `Confusion matrix: ${set}`);
+    const order = [...names, ...(own.confusion.length > 3 ? ["Not assigned"] : [])];
+    if (matrix?.names.join() !== ["TrueClass", ...order.map((c) => `Predicted ${c}`)].join()) faults.push(`columns of ${set}: ${matrix?.names}`);
+    if (matrix?.rows.map((row) => row.join()).join("/") !== names.map((c, k) => [c, ...own.confusion[k]].join()).join("/")) faults.push(`confusion of ${set}: ${matrix?.rows.join("/")}`);
+    names.forEach((c, k) => {
+      const row = perClass.rows.find(([one, two]) => one === set && two === c) ?? [];
+      const says = [own.confusion[k].reduce((a, b) => a + b), own.sensitivity[k], own.specificity[k], own.precision[k]].map(text).join();
+      if (perClass.names.join() !== "Set,Class,N,Sensitivity,Specificity,Precision" || row.slice(2).join() !== says) faults.push(`${c} in ${set}: ${row.slice(2)}, not ${says}`);
+      const exact = fileOf(report, "Set,Class").find((one) => one.Set === set && one.Class === c);
+      if (!(Math.abs(Number(exact?.Sensitivity) - own.sensitivity[k]) < 1e-12)) faults.push(`sensitivity of ${c} in the file`);
+    });
+  }
+  const label = (c) => (c === "" ? "Not assigned" : c);
+  const distances = fileOf(report, "SampleID,Set,TrueClass,PredictedClass,To");
+  for (const [set, data] of [["calibration", irisCal], ["test", irisTest]]) {
+    const rows = distances.filter((row) => row.Set === set);
+    data.ids.forEach((id, i) => {
+      const row = rows[i] ?? {};
+      if (row.SampleID !== id || row.TrueClass !== data.classes[i] || row.PredictedClass !== label(wanted.predicted[set][i])) faults.push(`the row of ${id}`);
+      names.forEach((c, k) => Math.abs(Number(row[`To ${c}`]) - wanted.distances[set][i][k]) <= 1e-7 * Math.max(1, wanted.distances[set][i][k]) || faults.push(`distance of ${id} to ${c}: ${row[`To ${c}`]}, not ${wanted.distances[set][i][k]}`));
+    });
+  }
+  const wrong = [["calibration", irisCal], ["cross-validation", irisCal], ["test", irisTest]].flatMap(([set, data]) => data.ids.flatMap((id, i) => (wanted.predicted[set][i] === data.classes[i] ? [] : [[id, set, data.classes[i], label(wanted.predicted[set][i])].join()])));
+  if (blockOf(html, "Misclassified samples")?.rows.map((row) => row.join()).join("/") !== wrong.join("/")) faults.push("the misclassified samples");
+  return faults;
+}
+const irisPages = Object.fromEntries(await Promise.all(Object.keys(irisModels).map(async (name) => [name, await classification(irisFits[name], irisCal, irisTest, irisOptions[name])])));
+for (const [name, words] of [["plsda", "scikit-learn's PLS2 and nearest centroid"], ["simca", "PCA by NumPy, limits by SciPy"]]) {
+  const faults = irisFaults(irisPages[name], name);
+  check(`iris by ${name}: accuracy, confusion matrices, sensitivity, specificity, precision, distances and the misclassified samples under their labels are those of ${words}`, !faults.length, faults.slice(0, 5).join("; "));
+}
+{
+  const { plsda: report, simca } = irisPages;
+  check("a flower with the same four values as another is no repeated spectrum: said, not flagged, and no reason to refuse a report that holds back", said(report, "test samples in calibration") === "1 test sample has the same values as a calibration sample (102): with 4 variables that can be chance, or one sample in both sets." && (await classification(irisFits.plsda, irisCal, irisTest, hidden)).heldBack && /held back/.test(await refusal(() => classification(irisFits.plsda, joinedSets(irisCal, irisTest.take(range(0, 30))), irisTest.take(range(0, 30)), hidden))));
+  const { html, files } = report;
+  const titles = JSON.parse(files["report.json"]).Sections.filter(({ Level }) => Level === 1).map(({ Title }) => Title);
+  check("the sections of PATworks' report, in its order, each with how to read it (classificationReportOnIris)", titles.join() === "Summary,Data,Performance,Class distances,Scores,Misclassified samples,Provenance" && times(html, "How to read") === 7, titles.join());
+  check("both pages ask for nothing from elsewhere, and have nothing that was not turned into words", [report, simca].every((one) => !unclean(one).length), [report, simca].flatMap(unclean).join("; "));
+  check("the checks: how many are misclassified, with a flag, on the page and in checks", said(report, "misclassified") === "3 of 75 test samples are misclassified (listed under Misclassified samples)." && report.checks.every(({ flagged, sentence }) => seen(html).includes(`${flagged ? "Flag: " : ""}${sentence}`)) && flags(report) === "misclassified", JSON.stringify(report.checks));
+  check("SIMCA: those in no single class are counted by themselves, of the test set by whether none or several accept them", /^10 of 75 test samples are assigned to no single class and count as misclassified \(\d+ accepted by no class, \d+ by several\)\.$/.test(said(simca, "not assigned")) && blockOf(simca.html, "Assignments per set").rows.map((row) => row.slice(0, 3).join()).join("/") === "calibration,75,66/cross-validation,75,55/test,75,65" && blockOf(simca.html, "Assignments per set").rows[1].slice(3).join() === "–,–" && !blockOf(html, "Assignments per set"), said(simca, "not assigned"));
+  const gives = await irisFits.simca.predict(irisTest);
+  check("... as the model says it", said(simca, "not assigned").includes(`(${gives.rejected.filter(Boolean).length} accepted by no class, ${gives.ambiguous.filter(Boolean).length} by several)`));
+  check("SIMCA has no scores of all samples, which its section says (simcaTwoClass)", sectionOf(simca.html, "Scores").includes("a SIMCA model has one principal component model per class") && simca.notShown.some(({ section, expected }) => section === "Scores" && expected) && !fileOf(simca, "SampleID,Set,TrueClass,PredictedClass,LV1").length);
+  const scores = fileOf(report, "SampleID,Set,TrueClass,PredictedClass,LV1");
+  const own = await irisFits.plsda.predict(irisTest);
+  check("PLS-DA: the scores of each sample", scores.length === 150 && irisTest.ids.every((id, i) => [1, 2, 3].every((k) => Math.abs(Number(scores[75 + i][`LV${k}`]) - own.scores[3 * i + k - 1]) < 1e-12)));
+  check("content has metrics, class metrics and confusion matrices for a script", report.metrics.map(({ set, correct, n }) => `${set} ${correct}/${n}`).join() === "calibration 71/75,cross-validation 71/75,test 72/75" && report.confusion[2].counts.join("/") === "25,0,0/0,24,1/0,2,23" && report.classMetrics.length === 9 && report.name === "classification-report.html" && !report.heldBack);
+  const before = asText([irisFits.plsda, irisCal, irisTest]);
+  const again = await classification(irisFits.plsda, irisCal, irisTest, irisOptions.plsda);
+  check("made again it is the same but for the time; the model and the data are left as they were", timeless(again) === timeless(report) && asText([irisFits.plsda, irisCal, irisTest]) === before);
+  const part = await classification(irisFits.simca, irisCal, irisTest, { sections: ["performance", "summary"], author: "QC lab", title: "Iris", notes: ["a **note**"] });
+  check("sections, title, author and notes", JSON.parse(part.files["report.json"]).Sections.map(({ Title }) => Title).join() === "Summary,Performance" && part.html.includes("<h1>Iris</h1>") && part.html.includes("QC lab") && part.html.includes("a <strong>note</strong>") && !part.notShown.length, JSON.stringify(part.notShown));
+}
+
+/** simulateClasses of ReportRobustnessTest.m without its random numbers: a band per class, `apart` 0: the first two have the same. */
+function grown(sizes, more = {}, { apart = 1, from = 0 } = {}) {
+  const kinds = sizes.flatMap((n, k) => Array(n).fill(k));
+  const base = made(kinds.length, {}, from);
+  const p = base.cols;
+  const centres = [1350, apart ? 1650 : 1350, 2050];
+  const X = Float64Array.from({ length: kinds.length * p }, (_, at) => {
+    const [i, j] = [Math.floor(at / p), at % p];
+    return 0.02 * base.X[at] + 0.3 * (1 + 0.1 * Math.sin(7 * i)) * Math.exp(-(((base.axis[j] - centres[kinds[i]]) / 90) ** 2));
+  });
+  return new Dataset({ ...base, X, y: new Float64Array(kinds.length).fill(NaN), responseName: "", responseUnit: "", classes: kinds.map((k) => ["Alpha", "Beta", "Gamma"][k]), className: "Class", ...more });
+}
+{
+  // The cases of ReportRobustnessTest.m for the classifiers that are here; its missing labels cannot be made (a dataset has all or none).
+  const three = grown([16, 16, 16]);
+  const [cal3, test3] = [0, 1].map((odd) => three.take(range(0, 48).filter((i) => i % 2 === odd)));
+  const { plsda, simca, knn, svmda, discriminantAnalysis } = engine;
+  const two = grown([24, 24]);
+  const [cal2, test2] = [0, 1].map((odd) => two.take(range(0, 48).filter((i) => i % 2 === odd)));
+  const strange = grown([20, 20, 5]);
+  const pick = (d, ...parts) => d.take(parts.flatMap(([a, b]) => range(a, b)));
+  const numeric = (d) => new Dataset({ ...d, classes: d.classes.map((c) => ["Alpha", "Beta", "Gamma"].indexOf(c) + 1) });
+  const four = (d) => new Dataset({ ...d, axis: Float64Array.of(1, 2, 3, 4), axisName: "", axisUnit: "", X: Float64Array.from({ length: d.rows * 4 }, (_, k) => Math.sin(k * k) + (d.classes[Math.floor(k / 4)] === "Alpha" ? 0 : 3)) });
+  const alike = grown([20, 18, 8], {}, { apart: 0 });
+  const names = range(0, 48).map((i) => `B${(i % 4) + 1}`);
+  const lots = two.withSamples([{ name: "Batch", values: names }]);
+  const [calB, testB] = [false, true].map((held) => lots.take(range(0, 48).filter((i) => (names[i] === "B4") === held)));
+  const bare = new Dataset({ axis: Float64Array.from({ length: 60 }, (_, j) => j + 1), X: cal2.X, y: cal2.y, classes: cal2.classes, ids: cal2.ids, roles: cal2.roles, sourceRows: cal2.sourceRows });
+  const model = (step, ...before) => engine.pipeline(...before, step);
+  const cases = {
+    plsdaTwoClass: [model(plsda({ components: 2 })), cal2, test2, ["Accuracy (cross-validation)", "Confusion matrix: cross-validation", "Samples are treated as independent"], [], { folds: 4 }],
+    plsdaThreeClassImbalanced: [model(plsda({ components: 3 })), pick(grown([28, 18, 7]), [0, 20], [28, 40], [46, 50]), pick(grown([28, 18, 7]), [20, 28], [40, 46], [50, 53]), ["Gamma"]],
+    simcaTwoClass: [model(simca({ components: 2 })), pick(strange, [0, 14], [20, 34]), pick(strange, [14, 20], [34, 45]), ["5 test samples belong to a class the model was not trained on (Gamma): they cannot be classified correctly", "Assignments per set", "assigned to no single class", "a SIMCA model has one principal component model per class"]],
+    simcaThreeClass: [model(simca({ components: 2 })), cal3, test3, ["To Alpha", "accepted by a class whose distance is at most 1"]],
+    simcaOverlappingClasses: [model(simca({ components: 2 })), pick(alike, [0, 14], [20, 32], [38, 43]), pick(alike, [14, 20], [32, 38], [43, 46]), ["Assignments per set", "assigned to no single class", "by several)"]],
+    svmda: [model(svmda({})), cal3, test3, ["class distances are given for SIMCA and PLS-DA models", "scores are given for models with one set of latent variables", "SVMDA"]],
+    knnNumericLabels: [model(knn({ neighbors: 3 })), numeric(cal3), numeric(test3), ["Predicted 1", "KNN", "neighbors"]],
+    discriminantFourVariables: [model(discriminantAnalysis({})), four(cal2), four(test2), ["unusual variable profiles or overlapping classes", "DiscriminantAnalysis"]],
+    testWithoutClasses: [model(plsda({ components: 3 })), cal3, new Dataset({ ...test3, classes: null, className: null, name: "New samples" }), ["The test set is predicted but not scored: it has no true classes", "Predicted classes of the test set (no true classes to compare with)", "No true class", "no scored test set"], ["Accuracy (test)", "Held back"]],
+    unseenTestClass: [model(plsda({ components: 2 })), pick(strange, [0, 14], [20, 34]), pick(strange, [14, 20], [34, 45]), ["5 test samples belong to a class the model was not trained on (Gamma)"]],
+    classAbsentFromTest: [model(plsda({ components: 2 })), cal2, test2.take(range(0, 6)), ["The test set has no samples of Beta, so its sensitivity is not tested", GAP]],
+    barePLSDA: [model(plsda({ components: 2 })), bare, null, ["Accuracy is from the calibration set only", "Samples are treated as independent", "calibration accuracy is optimistic because"], ["accuracy on the test set", "test samples should fall"]],
+    pipelinePLSDA: [model(plsda({ components: 3 }), snv()), cal3, test3, ["SNV + PLSDA (3 components)"]],
+    plsdaBatches: [model(plsda({ components: 2 })), calB, testB, ["The calibration samples form 3 groups by Batch", "The test set holds 1 whole group that is not in the calibration set (B4)", "Cross-validation kept every group in one fold"], [], { foldIds: calB.ids.map((id) => ["B1", "B2", "B3"].indexOf(names[two.ids.indexOf(id)])) }],
+  };
+  for (const [name, [template, cal, test, phrases, absent = [], folds]] of Object.entries(cases)) {
+    const fitted = await template.fit(cal);
+    const report = await classification(fitted, cal, test, folds ? { crossValidation: await engine.crossValidate(template, cal, folds) } : {});
+    const text = seen(report.html.split("</head>")[1]);
+    const faults = [...phrases.filter((phrase) => !text.toLowerCase().includes(phrase.toLowerCase())).map((phrase) => `lacks ${phrase}`), ...absent.filter((phrase) => text.includes(phrase)).map((phrase) => `has ${phrase}`), ...unclean(report)];
+    for (const [set, data] of [["calibration", cal], ["test", test]]) {
+      if (!data) continue;
+      const { labels } = await fitted.predict(data);
+      const wanted = data.classes && String(shownText(data.classes.filter((c, i) => c === labels[i]).length / data.rows));
+      if (classTile(report.html, `Accuracy (${set})`) !== (wanted ?? undefined)) faults.push(`accuracy of ${set}: ${classTile(report.html, `Accuracy (${set})`)}, not ${wanted}`);
+      const rows = fileOf(report, "SampleID,Set,TrueClass,PredictedClass").filter((row) => row.Set === set);
+      if (rows.map(({ PredictedClass }) => PredictedClass).join() !== Array.from(labels, (l) => l ?? "Not assigned").join()) faults.push(`predicted classes of ${set}`);
+    }
+    const called = { plsda: `PLSDA (${template.steps.at(-1).components} components)`, simca: "SIMCA", knn: "KNN", discriminantAnalysis: "DiscriminantAnalysis", SVMDA: "SVMDA" }[template.steps.at(-1).op];
+    if (!called || !blocksOf(report.html).some(({ rows }) => rows.some(([one, two]) => one === "Model" && two === (template.steps.length > 1 ? `SNV + ${called}` : called)))) faults.push(`the model is not called ${called}`);
+    check(`the case ${name}: its accuracy and classes by predict(), its sentences, nothing unexpected`, !faults.length, faults.slice(0, 5).join("; "));
+  }
+
+  // classificationReportKeepsClassesAbsentFromTheTestSet of ReportTest.m.
+  const predicted = (await irisFits.plsda.predict(irisTest)).labels;
+  const only = irisTest.take(range(0, 75).filter((i) => irisTest.classes[i] === "setosa" && predicted[i] === "setosa"));
+  const perClass = async (test) => blockOf((await classification(irisFits.plsda, irisCal, test)).html, "Sensitivity, specificity and precision").rows.filter(([set]) => set === "test").map((row) => row.slice(2).join()).join("/");
+  check("a test set of one class: the others have no sensitivity, not 0", (await perClass(only)) === `${only.rows},1,–,1/0,–,1,–/0,–,1,–`, await perClass(only));
+  const relabelled = new Dataset({ ...only, classes: only.classes.map(() => "versicolor") });
+  check("... and the same flowers under another class: that one is never found, which is flagged", (await perClass(relabelled)) === `0,–,0,0/${only.rows},0,–,–/0,–,1,–` && flags(await classification(irisFits.plsda, irisCal, relabelled)).includes("class never found"), await perClass(relabelled));
+
+  // Any classifier that a branch adds: what it needs is `classes` and predict().
+  const forest = { axis: cal3.axis, classes: ["Alpha", "Beta", "Gamma"], modelType: "RandomForest", trainIds: cal3.ids, steps: [{ op: "RandomForest", numTrees: 10 }], predict: async (d) => ({ labels: d.classes ?? Array(d.rows).fill("Alpha"), probabilities: new Float64Array(3 * d.rows) }) };
+  const trees = await classification(forest, cal3, test3);
+  check("a classifier that this file does not name: what it lacks is said, the rest is there", classTile(trees.html, "Accuracy (test)") === "1" && !unclean(trees).length && trees.notShown.filter(({ expected }) => expected).length === 3 && said(trees, "misclassified") === "Every test sample is classified correctly.", JSON.stringify(trees.notShown));
+  const other = await classification(irisFits.plsda, irisCal, new Dataset({ ...irisTest, className: "Colour" }));
+  check("a test set whose classes have another name is compared by the labels, and flagged", said(other, "name of the classes") === "The classes of the test set are called Colour, those of the calibration set Species: they are compared by their labels." && other.metrics.length === 2);
+  const hinted = await classification(irisFits.plsda, irisCal, new Dataset({ ...irisTest, classes: null, className: null }).withSamples([{ name: "species", values: irisTest.classes }]));
+  check("a test set that has them in a column: how to use it", said(hinted, "test results").includes('though a column species: withClasses(test, "species") makes them of it'), said(hinted, "test results"));
+  const fewer = await engine.crossValidate(irisModels.plsda, irisCal, { folds: 5 });
+  const wrongCount = await classification(await engine.pipeline(engine.plsda({ components: 2 })).fit(irisCal), irisCal, null, { crossValidation: fewer });
+  check("a cross-validation of another number of components is flagged", /^The cross-validation is of 3 components, the model has 2/.test(said(wrongCount, "components")));
+  const pooled = await classification(irisFits.plsda, irisCal, null, { crossValidation: { pooledPredictions: { ids: irisCal.ids.slice(0, 2), labels: ["setosa", "setosa"] }, pooledSampleIndices: [0, 1] } });
+  check("one without a single prediction for each sample is named and not scored", pooled.metrics.length === 1 && /gives no single prediction for each calibration sample/.test(said(pooled, "cross-validation")));
+}
+{
+  // Names that a user chooses: hostile, too long, alike when cut, and those of the page itself.
+  const evil = `</td></section><script>alert(1)</script><img src=x onerror=alert(1)> **"'&amp;`;
+  const long = "a class with a name that is much too long for the head of a column, ";
+  const labels = [evil, "=1+1", `${long}one`, `${long}two`, "Not assigned", "__proto__"];
+  const rough = (n, from) => new Dataset({ ...made(n, {}, from), name: evil, className: evil, axisName: evil, classes: range(0, n).map((i) => labels[i % 6]), ids: range(0, n).map((i) => (i ? `${evil}${i + from}` : `=${from}`)), groups: range(0, n).map((i) => (i % 2 ? evil : "@g")), groupName: evil });
+  const [cal, test] = [rough(36, 0), rough(12, 36)];
+  const report = await classification(await engine.pipeline(engine.simca({ components: 1 })).fit(cal), cal, test, { title: evil, author: evil, notes: evil });
+  const text = seen(report.html.split("</head>")[1]);
+  check("hostile names of classes, samples, groups and data are shown as they are written, and nothing of them runs", !reaches(report.html).length && !/<(?:script|img)\b/i.test(report.html) && times(text, evil) > 60, `${times(text, evil)} times`);
+  const matrix = csvRows(Object.values(report.files).find((file) => file.startsWith("TrueClass,")));
+  check("every class has a column of its own, also those with one name once it is cut, one called Not assigned, and __proto__", matrix.names.length === 1 + 6 + 1 && new Set(matrix.names).size === 8 && matrix.names.includes("Predicted Not assigned_1") && matrix.rows.reduce((sum, row) => sum + row.slice(1).reduce((a, b) => a + Number(b), 0), 0) === 36, matrix.names.join("|"));
+  check("... and in the files a formula has an apostrophe in front", matrix.rows.some(([name]) => name === "'=1+1") && fileOf(report, "SampleID,Set").some(({ SampleID }) => SampleID === "'=0"));
+}
+
+console.log("\nA report of a classification while the results are held back\n");
+const named = new Dataset({ ...batchCal, classes: batchCal.ids.map((_, i) => ["A0", "A1"][i % 2]), className: "Quality of the lot" });
+const classTemplate = engine.pipeline(snv(), engine.plsda({ components: 2 }));
+const classFit = await classTemplate.fit(named);
+const classCV = await engine.crossValidate(classTemplate, named, { folds: 4 });
+/** pageLeaks() asks for the report of a calibration: here is that of a classification for it. */
+const asClasses = (report) => (_, __, test, { crossValidation, ...options }) => report(classFit, named, test, { ...options, ...(crossValidation ? { crossValidation: classCV } : {}) });
+const classLeaks = (report) => pageLeaks(asClasses(report));
+{
+  // (The class column of the twins is called Quality, which the page must not know.)
+  const found = await classLeaks(classification);
+  check("two test sets that differ only in their classes, references, groups and other columns give the same page and files, to the byte", !found.filter((one) => !/Quality of the lot/.test(one)).length, found.join("; "));
+  const open = await Promise.all(twins.map((twin) => classification(classFit, named, twin, shownNow)));
+  check("... and not once they are shown", timeless(open[0]) !== timeless(open[1]) && open.every((report) => classTile(report.html, "Accuracy (test)") !== undefined));
+  const blind = await classification(classFit, named, twins[1], hidden);
+  const words = "Held back: the true classes of the test set were not used for this report.";
+  check("it says so under the title, in Summary, Data, Performance, Misclassified samples and Provenance, in notShown, heldBack and the name", seen(/<p class="pw-subtitle">.*?<\/p>/.exec(blind.html)[0]).includes(words) && ["Summary", "Data", "Performance", "Misclassified samples", "Use of the test set"].every((heading) => sectionOf(blind.html, heading).includes(words)) && blind.heldBack && blind.name === "classification-report-blind.html" && blind.notShown.some(({ item, expected }) => /of the test set/.test(item) && expected));
+  check("no accuracy, no matrix and no class of the test set; its predicted classes are there, as of any new sample", classTile(blind.html, "Accuracy (test)") === undefined && !blockOf(blind.html, "Confusion matrix: test") && blind.metrics.length === 1 && blockOf(blind.html, "Predicted classes of the test set (the true classes are held back)") && fileOf(blind, "SampleID,Set,TrueClass,PredictedClass").filter((row) => row.Set === "test").every((row) => row.TrueClass === "" && /^A[01]$/.test(row.PredictedClass)) && !blockOf(blind.html, "Samples per class").names.includes("Test"));
+  const byPage = await inCell(pageRecord(twins[0].ids, [batchCal]), () => classLeaks((model, cal, test, { confirmation, ...options }) => classification(model, cal, test, options)));
+  check("the page's record alone does the same", !byPage.filter((one) => !/Quality of the lot/.test(one)).length, byPage.join("; "));
+  const all = new Dataset({ ...joinedSets(batchCal, twins[1]), classes: [...named.classes, ...twins[1].classes.map((_, i) => ["A0", "A1"][i % 2])], className: "Quality" });
+  for (const [what, run, words2] of [
+    ["test samples among those of the calibration", () => classification(classFit, all, twins[1], hidden), /cal holds the spectra of 12 test samples .*held back/],
+    ["a model that was fitted on them", async () => classification(await classTemplate.fit(all), named, twins[1], hidden), /fitted on 12 rows with the IDs of test samples .*held back/],
+  ]) {
+    const answer = await refusal(run);
+    check(`${what}: refused`, words2.test(answer), answer);
+  }
+}
+
+console.log("\nWhat the report of a classification refuses\n");
+for (const [what, run, words] of [
+  ["a number for the model", () => classification(3, irisCal), /patworks:report:Model/],
+  ["a template", () => classification(irisModels.plsda, irisCal), /patworks:report:NotFitted/],
+  ["a model that is still being fitted", () => classification(irisModels.plsda.fit(irisCal), irisCal), /patworks:report:Model.*write await/],
+  ["a model that predicts numbers", () => classification(beerFit, beerCal), /UNSUPPORTED_MODEL patworks:report:NotClassifier.*report\.calibration\(\)/],
+  ["cal without classes", () => classification(irisFits.plsda, new Dataset({ ...irisCal, classes: null })), /NO_CLASSES patworks:report:NoClasses.*withClasses/],
+  ["a column that is not there", () => classification(irisFits.plsda, irisCal, null, { groupColumn: "NoSuchColumn" }), /patworks:report:GroupColumn/],
+  ["a test set of other width", () => classification(irisFits.plsda, irisCal, irisTest.window(1, 2)), /patworks:report:Data/],
+  ["another object for the cross-validation", () => classification(irisFits.plsda, irisCal, null, { crossValidation: { other: 1 } }), /patworks:report:CrossValidation/],
+  ["that of a regression", () => classification(irisFits.plsda, irisCal, null, { crossValidation: beerCV }), /patworks:report:CrossValidation.*for a classifier/],
+  ["that of other samples", async () => classification(irisFits.plsda, irisCal, null, { crossValidation: await engine.crossValidate(irisModels.plsda, irisTest, { folds: 5 }) }), /patworks:report:CrossValidation.*its sample 1 is 2, that of cal 1/],
+  ["a section that is none", () => classification(irisFits.plsda, irisCal, null, { sections: ["pipeline"] }), /INVALID_OPTION.*"distances"/],
+  ["units, which classes have none of", () => classification(irisFits.plsda, irisCal, null, { units: "g" }), /INVALID_OPTION.*units/],
+]) {
+  const answer = await refusal(run);
+  check(`${what}: refused`, words.test(answer), answer);
+}
+
+console.log("\nDeliberate faults in the report of a classification\n");
+{
+  const irisWith = async (was, is, name = "plsda") => irisFaults(await (await reportsWith(was, is)).classification(irisFits[name], irisCal, irisTest, irisOptions[name]), name);
+  const leaksIn = async (was, is) => (await classLeaks((await reportsWith(was, is)).classification)).filter((one) => !/Quality of the lot/.test(one));
+  for (const [what, list] of Object.entries({
+    "sensitivity and precision with each other's names": await irisWith("sensitivity: ratio(found, own)", "sensitivity: ratio(found, called)"),
+    "true classes in the columns": await irisWith("counts[place.get(label)][place.get(predicted[i])]++", "counts[place.get(predicted[i])][place.get(label)]++"),
+    "not assigned left out of the specificity": await irisWith("const total = sum(counts.map(sum));", "const total = sum(counts.map((row) => sum(row.slice(0, 3))));", "simca"),
+    "the accuracy of another set": await irisWith("accuracy: correct / truth.length", "accuracy: correct / 74"),
+    "Q alone as the distance": await irisWith("both: Math.max", "both: (a) => a", "simca"),
+    "a cross-validation taken for the calibration": await irisWith("predicted: cv.values }", "predicted: texts(ofCal.labels) }", "simca"),
+    "a report that holds nothing back": await leaksIn("const heldBack = confirmation.heldBack && Boolean(test);", "const heldBack = false;"),
+    "the classes left in the held-back copy": await leaksIn("responseUnit: \"\", X, y: new", "responseUnit: \"\", classes: test.classes, className: test.className, X, y: new"),
+  })) check(`found: ${what}`, list.length > 0);
 }
 
 finish();

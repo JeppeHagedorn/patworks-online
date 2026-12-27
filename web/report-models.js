@@ -1,4 +1,5 @@
-// The reports of a fitted model as one page to save (pw.report.calibration):
+// The reports of a fitted model as one page to save (pw.report.calibration and
+// pw.report.classification):
 // what its page says is worked out first, as data, from the model's
 // predictions; then the page is made of it with the builder of reports.js, where
 // the form of a report (a content) is explained. Nothing is refitted. No DOM.
@@ -80,11 +81,15 @@ export function functions(needs) {
 
   // ---- what is given
 
-  function checkFitted(name, fitted) {
+  function checkFitted(name, fitted, classifier = false) {
     if (fitted instanceof Promise) throw reportError("Model", `${name} takes a fitted model, and this one is still being fitted: write await in front of fit().`);
     if (fitted && typeof fitted === "object" && typeof fitted.predict !== "function" && typeof fitted.fit === "function") throw reportError("NotFitted", `${name} takes a fitted model, and this is a template: fit it first (await template.fit(cal)).`);
-    if (!fitted || typeof fitted !== "object" || typeof fitted.predict !== "function") throw reportError("Model", `${name} takes a fitted regression model or pipeline; got ${shown(fitted)}.`);
-    if ("classes" in fitted) throw reportError("NotRegression", `${name} is for a model that predicts numbers; this one is a classifier.`);
+    if (!fitted || typeof fitted !== "object" || typeof fitted.predict !== "function") throw reportError("Model", `${name} takes a fitted ${classifier ? "classifier" : "regression model"} or pipeline; got ${shown(fitted)}.`);
+    if (classifier) {
+      if (!Array.isArray(fitted.classes) || !fitted.classes.length || !fitted.axis) throw reportError("NotClassifier", `${name} is for a classifier; this ${fitted.modelType ?? "model"} does not tell classes. For a model that predicts numbers there is report.calibration().`);
+      return;
+    }
+    if ("classes" in fitted) throw reportError("NotRegression", `${name} is for a model that predicts numbers; this one is a classifier: report.classification() is for it.`);
     if (!("responseName" in fitted || Array.isArray(fitted.responseNames)) || !fitted.axis) throw reportError("Model", `${name} takes a fitted regression model, which predicts one value for each spectrum of a dataset; this ${fitted.modelType ?? "object"} does not.`);
   }
 
@@ -261,17 +266,28 @@ export function functions(needs) {
    */
   function crossValidated(name, given, chosen) {
     const { cal } = chosen;
+    const values = (p) => (Array.isArray(p?.values) || ArrayBuffer.isView(p?.values)) && Array.isArray(p.ids) && p.ids.length * (p.responseNames?.length ?? 1) === p.values.length;
+    return ofFolds(name, given, cal, values, "regression model", (predictions) => valuesOf(predictions, "The cross-validation", chosen));
+  }
+
+  /** The same for a classifier: { values: a label as text for each row of cal, null for none }. */
+  function crossValidatedClasses(name, given, cal) {
+    const labels = (p) => p?.labels && typeof p.labels.length === "number" && Array.isArray(p.ids) && p.ids.length === p.labels.length;
+    return ofFolds(name, given, cal, labels, "classifier", (predictions) => Array.from(predictions.labels, labelText));
+  }
+
+  /** What both read: `holds` says whether predictions are of the right kind, `read` takes them apart. */
+  function ofFolds(name, given, cal, holds, model, read) {
     if (given === undefined || given === null) return null;
     const refuse = (message) => reportError("CrossValidation", message);
     if (given instanceof Promise) throw refuse(`crossValidation of ${name} is still running: write await in front of crossValidate().`);
     // (A search keeps the folds, its best cross-validation the predictions.)
     const cv = given.bestCV ? { ...given.bestCV, foldIds: given.foldIds, splits: given.splits } : given;
     const { predictions, pooledPredictions, pooledSampleIndices } = Object(cv);
-    const values = (p) => (Array.isArray(p?.values) || ArrayBuffer.isView(p?.values)) && Array.isArray(p.ids) && p.ids.length * (p.responseNames?.length ?? 1) === p.values.length;
-    if (!values(predictions) && !(values(pooledPredictions) && Array.isArray(pooledSampleIndices))) throw refuse(`crossValidation of ${name} must be the result of crossValidate() or nestedValidate() for a regression model, or of a search; got ${typeof given === "object" ? "an object without its predictions" : shown(given)}.`);
-    const column = valuesOf(predictions ?? pooledPredictions, "The cross-validation", chosen);
+    if (!holds(predictions) && !(holds(pooledPredictions) && Array.isArray(pooledSampleIndices))) throw refuse(`crossValidation of ${name} must be the result of crossValidate() or nestedValidate() for a ${model}, or of a search; got ${typeof given === "object" ? "an object without its predictions" : shown(given)}.`);
+    const column = read(predictions ?? pooledPredictions);
     const out = { values: null, pooled: null, splits: splitsOf(cv, cal), components: cv.components ?? null, warnings: Array.isArray(cv.warnings) ? cv.warnings.map(String) : [], seeds: seedsOf(given) };
-    if (values(predictions)) {
+    if (holds(predictions)) {
       if (predictions.ids.length !== cal.rows) throw refuse(`The cross-validation has ${predictions.ids.length} predictions for ${cal.rows} calibration samples.`);
       const at = predictions.ids.findIndex((id, i) => id !== cal.ids[i]);
       if (at >= 0) throw refuse(`The cross-validation is of other samples than cal, or of the same in another order: its sample ${at + 1} is ${predictions.ids[at]}, that of cal ${cal.ids[at]}.`);
@@ -534,7 +550,7 @@ export function functions(needs) {
   // ---- the model in words (summary() of Pipeline.m, modelSettings.m)
 
   /** PATworks' names of the models that contract.js knows by another one. */
-  const MODEL_NAMES = { pls1: "PLS", pcr: "PCR", mlr: "MLR", knnRegression: "KNN", cls: "CLS", pacls: "PACLS" };
+  const MODEL_NAMES = { pls1: "PLS", pcr: "PCR", mlr: "MLR", knnRegression: "KNN", cls: "CLS", pacls: "PACLS", plsda: "PLSDA", simca: "SIMCA", knn: "KNN", discriminantAnalysis: "DiscriminantAnalysis" };
   const within = (group, name) => (group ? `${group}, ${name}` : name);
 
   /** The steps of a fitted model in their order, [{ step, group }]: those of a branch, a view or a member after what holds them, a correction or an interval after its model. */
@@ -604,6 +620,94 @@ export function functions(needs) {
   }
 
   /**
+   * What both reports do with the data before anything is computed from them:
+   * { confirmation, heldBack, test, forModel (the test set as the page and as the
+   * model may see it, without its results while they are held back), inBoth (the
+   * places of test spectra that are in cal too), chance (whether that can be one), ids (of the fit, or null), learnt
+   * (test samples that the model was fitted on) }. While results are held back, data
+   * and models that would tell them are refused.
+   */
+  function begin(NAME, fitted, cal, test, option) {
+    const confirmation = confirmationOf(NAME, option, test);
+    const heldBack = confirmation.heldBack && Boolean(test);
+    const { wayOut } = confirmation;
+    const inCal = confirmation.hiding(cal);
+    if (inCal.length) throw reportError("Data", `cal holds ${countOf(inCal.length, "row")} with the role ${inCal.some((id) => confirmation.hiddenIds.has(idKey(id))) ? "or the ID of a test sample" : '"test"'} (${listed(inCal)}), and the results of the test set are held back: give the calibration rows alone (data.role("calibration")).${wayOut}`);
+
+    // From here on nothing sees the results of a test set that is held back.
+    const forModel = heldBack ? withoutResults(test, true) : test;
+    if (heldBack) test = withoutResults(test, false);
+    const inBoth = test ? rowsInBoth(cal, test) : [];
+    // (Of a few variables two samples can have the same values by chance: two flowers of iris do. Many such rows are no chance.)
+    const chance = cal.cols <= 20 && 2 * inBoth.length < test?.rows;
+    if (heldBack && inBoth.length && !chance) throw reportError("Data", `cal holds the spectra of ${countOf(inBoth.length, "test sample")} (${listed(inBoth.map((k) => test.ids[k]))}), and the results of the test set are held back: give a calibration set without them.${wayOut}`);
+    const ids = fittedIds(fitted);
+    const learntFrom = learntIds(fitted);
+    const calibrationIds = new Set(cal.ids);
+    // (A model that has learnt from the test references tells them with its predictions.)
+    const learnt = test ? test.ids.filter((id) => learntFrom.has(id) && !calibrationIds.has(id)) : [];
+    // (Also from hidden samples that are not in this test set; one that is here and shown is no secret.)
+    const here = new Set(test?.ids);
+    const secret = [...(heldBack ? learnt : []), ...[...learntFrom].filter((id) => confirmation.hiddenIds.has(idKey(id)) && !calibrationIds.has(id) && !here.has(id))];
+    if (secret.length) throw reportError("Data", `The model was fitted on ${countOf(secret.length, "row")} with the ${secret.length === 1 ? "ID of a test sample" : "IDs of test samples"} (${listed(secret)}), and the results of the test set are held back: give a model that is fitted on the calibration set alone.${wayOut}`);
+    return { confirmation, heldBack, test, forModel, inBoth, chance, ids, learnt };
+  }
+
+  /** Whether `cal` has the ids of the rows of the fit, in any order. */
+  const ofTheFit = (ids, cal) => {
+    const known = ids && new Set(ids);
+    return Boolean(known) && known.size === cal.rows && cal.ids.every((id) => known.has(id));
+  };
+
+  /** { notShown, warnings, guarded }: what an item that cannot be made leaves behind. */
+  function guarding(heldBack) {
+    const notShown = [];
+    const warnings = [];
+    /** What `run` gives, or null and the reason in notShown: one item that fails does not lose the report (guarded.m, failureReason.m). */
+    const guarded = async (item, run) => {
+      try {
+        return await run();
+      } catch (error) {
+        const expected = error?.code === "UNSUPPORTED_MODEL";
+        // (A message can quote a column of the test samples.)
+        const message = heldBack && !expected ? "its message is not given while the test results are held back" : String(error?.message ?? error).replace(/\s+/g, " ").trim();
+        const id = error?.details?.id ?? error?.code ?? error?.name ?? "no identifier";
+        notShown.push({ item, reason: expected ? message : `it could not be produced because of an unexpected error (${id}): ${message}`, expected });
+        if (!expected) warnings.push(`${item} could not be produced because of an unexpected error and is replaced by a note: ${message} (patworks:report:BlockFailed)`);
+        return null;
+      }
+    };
+    return { notShown, warnings, guarded };
+  }
+
+  /** The warnings of the fit, the predictions and the cross-validation, each with what it is of. */
+  function saidOf(fitted, ofCal, ofTest, cv, heldBack) {
+    return [
+      ...(fitted.warnings ?? []).map((text) => ({ of: "the fit", text })),
+      ...(ofCal.warnings ?? []).map((text) => ({ of: "the predictions of the calibration set", text })),
+      ...(ofTest?.warnings ?? []).slice(0, heldBack ? 1 : undefined).map((text) => ({ of: "the predictions of the test set", text: heldBack ? "there are warnings, which are not given while the test results are held back" : text })),
+      ...(cv?.warnings ?? []).map((text) => ({ of: "the cross-validation", text })),
+    ].map(({ of, text }) => ({ of, text: withoutId(text) }));
+  }
+
+  /** The checks of which rows the model has seen, and of its fit. `error`: what is computed from cal. */
+  function rowChecks(fitted, { ids, learnt, inBoth, chance, heldBack, test }, sameRows, error, add) {
+    if (ids && !sameRows) add("rows of the fit", true, `These are not the rows the model was fitted on: what is called calibration here, ${error} too, is of the rows given to this report.`);
+    else if (!ids) add("rows of the fit", false, `This model (${fitted.modelType ?? "of its kind"}) does not record the rows it was fitted on, so the report cannot tell whether cal holds them${heldBack ? ", nor whether it has learnt from the test samples" : ""}.`);
+    if (fitted.numOmittedRows) add("rows without a reference", false, `The model left out ${countOf(fitted.numOmittedRows, "row")} without a reference value (missingY: "omit"); its limits for calibration samples are of the others alone, so all samples are held against those for new ones here.`);
+    const doubts = [fitted, innerOf(fitted), ...(fitted.members ?? [])].flatMap((one) => one?.doubts ?? []);
+    if (doubts.length) add("doubts about the fit", true, `The numbers of this model are in doubt: ${[...new Set(doubts)].join("; ")}.`);
+    if (learnt.length) add("test samples in the fit", true, `The model was fitted on ${countOf(learnt.length, "row")} with the ${learnt.length === 1 ? "ID of a test sample" : "IDs of test samples"} (${listed(learnt)}): for these the test is not independent.`);
+    if (chance && inBoth.length) add("test samples in calibration", false, `${countOf(inBoth.length, "test sample")} ${inBoth.length === 1 ? "has" : "have"} the same values as a calibration sample (${listed(inBoth.map((k) => test.ids[k]))}): with ${countOf(test.cols, "variable")} that can be chance, or one sample in both sets.`);
+    else if (inBoth.length) add("test samples in calibration", true, `${countOf(inBoth.length, "test sample")} ${isAre(inBoth.length)} in the calibration set too, with the same spectrum (${listed(inBoth.map((k) => test.ids[k]))}): for these the test is not independent.`);
+  }
+
+  function componentsCheck(fitted, cv, error, add) {
+    const [used, asked] = [fitted.components ?? null, cv?.components ?? null];
+    if (used !== null && asked !== null && JSON.stringify(used) !== JSON.stringify(asked)) add("components", true, `The cross-validation is of ${asked} components, the model has ${used}: ${error} is not that of this model.`);
+  }
+
+  /**
    * The evidence of a report of a calibration (patworks.report.calibration) as
    * data: everything that its page says, before there is a page. The model is
    * not refitted: every number comes from its predictions.
@@ -638,27 +742,9 @@ export function functions(needs) {
     cal = chosen.cal;
     const { units = cal.responseUnit ?? "", groupColumn = "" } = options;
     for (const [option, value] of [["units", units], ["groupColumn", groupColumn]]) if (typeof value !== "string") throw new PatworksError("INVALID_OPTION", `${option} of ${NAME} must be a text; got ${shown(value)}.`);
-    const confirmation = confirmationOf(NAME, options.confirmation, test);
-    const heldBack = confirmation.heldBack && Boolean(test);
-    const { wayOut } = confirmation;
-    const inCal = confirmation.hiding(cal);
-    if (inCal.length) throw reportError("Data", `cal holds ${countOf(inCal.length, "row")} with the role ${inCal.some((id) => confirmation.hiddenIds.has(idKey(id))) ? "or the ID of a test sample" : '"test"'} (${listed(inCal)}), and the results of the test set are held back: give the calibration rows alone (data.role("calibration")).${wayOut}`);
-
-    // From here on nothing sees the results of a test set that is held back.
-    const forModel = heldBack ? withoutResults(test, true) : test;
-    if (heldBack) test = withoutResults(test, false);
-    const inBoth = test ? rowsInBoth(cal, test) : [];
-    if (heldBack && inBoth.length) throw reportError("Data", `cal holds the spectra of ${countOf(inBoth.length, "test sample")} (${listed(inBoth.map((k) => test.ids[k]))}), and the results of the test set are held back: give a calibration set without them.${wayOut}`);
-    const ids = fittedIds(fitted);
-    const known = ids && new Set(ids);
-    const learntFrom = learntIds(fitted);
-    const calibrationIds = new Set(cal.ids);
-    // (A model that has learnt from the test references tells them with its predictions.)
-    const learnt = test ? test.ids.filter((id) => learntFrom.has(id) && !calibrationIds.has(id)) : [];
-    // (Also from hidden samples that are not in this test set; one that is here and shown is no secret.)
-    const here = new Set(test?.ids);
-    const secret = [...(heldBack ? learnt : []), ...[...learntFrom].filter((id) => confirmation.hiddenIds.has(idKey(id)) && !calibrationIds.has(id) && !here.has(id))];
-    if (secret.length) throw reportError("Data", `The model was fitted on ${countOf(secret.length, "row")} with the ${secret.length === 1 ? "ID of a test sample" : "IDs of test samples"} (${listed(secret)}), and the results of the test set are held back: give a model that is fitted on the calibration set alone.${wayOut}`);
+    const begun = begin(NAME, fitted, cal, test, options.confirmation);
+    const { confirmation, heldBack, forModel, inBoth, ids } = begun;
+    test = begun.test;
     const cv = crossValidated(NAME, options.crossValidation, chosen);
     // (sbc() is fitted on spectra without the analyte: their response is another one.)
     const ofModel = (predictions) => valuesOf(fitted.modelType === "SBC" ? { ...predictions, responseName: "" } : { values: predictions.values, responseName: fitted.responseName, responseNames: fitted.responseNames }, "The model", chosen);
@@ -666,34 +752,13 @@ export function functions(needs) {
     const groupChecks = [];
     const groups = groupSummary(cal, forModel, groupColumn, cv, heldBack, (rule, flagged, sentence) => groupChecks.push({ rule, flagged, sentence }));
 
-    const notShown = [];
-    const warnings = [];
-    /** What `run` gives, or null and the reason in notShown: one item that fails does not lose the report (guarded.m, failureReason.m). */
-    const guarded = async (item, run) => {
-      try {
-        return await run();
-      } catch (error) {
-        const expected = error?.code === "UNSUPPORTED_MODEL";
-        // (A message can quote a column of the test samples.)
-        const message = heldBack && !expected ? "its message is not given while the test results are held back" : String(error?.message ?? error).replace(/\s+/g, " ").trim();
-        const id = error?.details?.id ?? error?.code ?? error?.name ?? "no identifier";
-        notShown.push({ item, reason: expected ? message : `it could not be produced because of an unexpected error (${id}): ${message}`, expected });
-        if (!expected) warnings.push(`${item} could not be produced because of an unexpected error and is replaced by a note: ${message} (patworks:report:BlockFailed)`);
-        return null;
-      }
-    };
-
+    const { notShown, warnings, guarded } = guarding(heldBack);
     const ofCal = await fitted.predict(cal);
     const ofTest = test ? await (heldBack ? predictHidden(fitted, forModel) : fitted.predict(forModel)) : null;
     const predicted = ofModel(ofCal);
     const testPredicted = ofTest && ofModel(ofTest);
     const reference = test ? (heldBack ? { y: test.y, unit: "", note: "" } : testReferences(chosen, test)) : { y: new Float64Array(0), unit: "", note: "" };
-    const said = [
-      ...(fitted.warnings ?? []).map((text) => ({ of: "the fit", text })),
-      ...(ofCal.warnings ?? []).map((text) => ({ of: "the predictions of the calibration set", text })),
-      ...(ofTest?.warnings ?? []).slice(0, heldBack ? 1 : undefined).map((text) => ({ of: "the predictions of the test set", text: heldBack ? "there are warnings, which are not given while the test results are held back" : text })),
-      ...(cv?.warnings ?? []).map((text) => ({ of: "the cross-validation", text })),
-    ].map(({ of, text }) => ({ of, text: withoutId(text) }));
+    const said = saidOf(fitted, ofCal, ofTest, cv, heldBack);
     const pooled = cv?.pooled ? metricsRow("cross-validation", "RMSECV", cv.pooled.rows.map((i) => cal.y[i]), cv.pooled.values) : null;
     const rows = [
       metricsRow("calibration", "RMSEC", cal.y, predicted),
@@ -708,7 +773,7 @@ export function functions(needs) {
       crossValidationNote = `RMSECV and RPDCV use ${countOf(pooled.n, "pooled prediction pair")} for ${countOf(used, "distinct calibration row")}. Each valid prediction contributes once. The reference SD is ${sprintfG(pooled.referenceSD, 5)}. Repeated predictions are not independent samples. Row plots and sample diagnostics require one held-out prediction per row.`;
     } else if (cv?.pooled) crossValidationNote = "Cross-validation supplied neither one prediction per row nor complete pooled pairs. RMSECV and RPDCV are not reported.";
 
-    const sameIds = known && known.size === cal.rows && cal.ids.every((id) => known.has(id)) ? ids : null;
+    const sameIds = ofTheFit(ids, cal) ? ids : null;
     const statistics = await guarded("T² and Q of the samples", () => outlierStatistics(fitted, cal, forModel, sameIds, heldBack));
     const sameRows = statistics?.sameRows ?? Boolean(sameIds);
 
@@ -721,16 +786,9 @@ export function functions(needs) {
     }
     confirmation.checks.forEach((check) => checks.push(check));
     if (!heldBack && reference.note) add("test results", false, `RMSEP and the test-set checks are not reported: ${reference.note}.`);
-    if (ids && !sameRows) add("rows of the fit", true, "These are not the rows the model was fitted on: what is called calibration here, RMSEC too, is of the rows given to this report.");
-    else if (!ids) add("rows of the fit", false, `This model (${fitted.modelType ?? "of its kind"}) does not record the rows it was fitted on, so the report cannot tell whether cal holds them${heldBack ? ", nor whether it has learnt from the test samples" : ""}.`);
-    if (fitted.numOmittedRows) add("rows without a reference", false, `The model left out ${countOf(fitted.numOmittedRows, "row")} without a reference value (missingY: "omit"); its limits for calibration samples are of the others alone, so all samples are held against those for new ones here.`);
-    const doubts = [fitted, innerOf(fitted), ...(fitted.members ?? [])].flatMap((one) => one?.doubts ?? []);
-    if (doubts.length) add("doubts about the fit", true, `The numbers of this model are in doubt: ${[...new Set(doubts)].join("; ")}.`);
-    if (learnt.length) add("test samples in the fit", true, `The model was fitted on ${countOf(learnt.length, "row")} with the ${learnt.length === 1 ? "ID of a test sample" : "IDs of test samples"} (${listed(learnt)}): for these the test is not independent.`);
-    if (inBoth.length) add("test samples in calibration", true, `${countOf(inBoth.length, "test sample")} ${isAre(inBoth.length)} in the calibration set too, with the same spectrum (${listed(inBoth.map((k) => test.ids[k]))}): for these the test is not independent.`);
+    rowChecks(fitted, begun, sameRows, "RMSEC", add);
     if (units && reference.unit && cal.responseUnit && reference.unit !== cal.responseUnit && rows.some(({ set }) => set === "test")) add("units", true, `The reference values of the test set are in ${reference.unit}, those of the calibration set in ${cal.responseUnit}: they are compared as they are.`);
-    const [used, asked] = [fitted.components ?? null, cv?.components ?? null];
-    if (used !== null && asked !== null && JSON.stringify(used) !== JSON.stringify(asked)) add("components", true, `The cross-validation is of ${asked} components, the model has ${used}: RMSECV is not that of this model.`);
+    componentsCheck(fitted, cv, "RMSECV", add);
     slopeAndBias(rows, pooled, heldBack, suffix, add);
     const missing = [["SEP", primary.sep], ["slope", primary.slope], ["Syx", primary.syx], ["R²", primary.r2]].filter(([, value]) => !Number.isFinite(value)).map(([name]) => name);
     if (missing.length) add("statistics", false, `${missing.join(", ")} of the ${primary.set} set cannot be computed from its ${countOf(primary.n, "reference value")} (too few, or all equal) and ${missing.length === 1 ? "is" : "are"} shown as –.`);
@@ -776,13 +834,19 @@ export function functions(needs) {
   const NO_PICTURES = "pictures are not drawn yet; the numbers behind them are in the table of the samples";
   const HELD_BACK = "Held back: the test references were not used for this report.";
 
-  function sectionsAsked(name, sections) {
-    if (sections === undefined) return new Set(SECTIONS);
+  function notesGiven(name, { notes = [] }) {
+    const lines = Array.isArray(notes) ? [...notes] : [notes];
+    if (!lines.every((line) => typeof line === "string")) throw badOption(`notes of ${name} must be a text or a list of lines; got ${shown(notes)}.`);
+    return lines;
+  }
+
+  function sectionsAsked(name, sections, all, later) {
+    if (sections === undefined) return new Set(all);
     const list = typeof sections === "string" ? [sections] : sections;
-    if (!Array.isArray(list) || !list.length) throw badOption(`sections of ${name} must be a list of ${SECTIONS.map(shown).join(", ")}; got ${shown(sections)}.`);
+    if (!Array.isArray(list) || !list.length) throw badOption(`sections of ${name} must be a list of ${all.map(shown).join(", ")}; got ${shown(sections)}.`);
     for (const section of list) {
-      if (Object.hasOwn(LATER, section)) throw badOption(`sections of ${name}: ${section} is not here yet (PATworks has it). There are ${SECTIONS.join(", ")}.`);
-      if (!SECTIONS.includes(section)) throw badOption(`sections of ${name} must be of ${SECTIONS.map(shown).join(", ")}; got ${shown(section)}.`);
+      if (Object.hasOwn(later, section)) throw badOption(`sections of ${name}: ${section} is not here yet (PATworks has it). There are ${all.join(", ")}.`);
+      if (!all.includes(section)) throw badOption(`sections of ${name} must be of ${all.map(shown).join(", ")}; got ${shown(section)}.`);
     }
     return new Set(list);
   }
@@ -817,6 +881,61 @@ export function functions(needs) {
     return exposures.map((entry) => ({ Time: text(entry.at), What: text(entry.how), Model: text(entry.model), "Copied from": `${text(entry.imported)}${entry.conflict ? " (differs from this browser's own entry of that time)" : ""}` }));
   }
 
+  /** What the page calls one row of the data and several: spectra, or a few variables without a name (dataWords in classification.m). */
+  const wordsFor = (cal) => (cal.cols <= 20 && /^(?:variable(?: index)?)?$/i.test(cal.axisName ?? "") ? ["sample", "variable profiles"] : ["spectrum", "spectra"]);
+
+  /**
+   * What the pages of both reports share: the builder with its words, `missing()`
+   * (what the evidence lacks, once, in the first section that the page has), and
+   * `finished()`, which adds the Provenance and gives the content.
+   */
+  function pageOf(e, cal, { title, author, engineBuild, held = HELD_BACK }) {
+    const { heldBack } = e;
+    const [calibrationSet, testSet] = e.sets;
+    const { builder, put, content, created } = draft({ title, author, subtitle: [e.model.text, calibrationSet.name, heldBack ? held : ""].filter(Boolean).join("  ·  ") });
+    const note = (text) => builder.addText(text, { style: "note" });
+    /** A text with names in it: nothing in it is a mark. */
+    const plain = (text) => put({ kind: "sentences", style: "note", lead: text, items: [] });
+    const list = (lead, items) => put({ kind: "sentences", style: "normal", lead, items });
+    const missing = () => {
+      for (const { item, reason, expected } of e.notShown.splice(0)) builder.addNotShown(item, reason, { expected });
+    };
+
+    function finished({ asked, crossValidation, name, ...more }) {
+      const provenance = {
+        Generator: `PATworks Online, API version ${API_VERSION}`, EngineBuild: engineBuild, Created: created, CalibrationData: describedSet(calibrationSet), TestData: describedSet(testSet), TestResultsHeldBack: heldBack,
+        Model: e.model.text, ModelRefitted: false, CrossValidation: crossValidation, Seeds: e.seeds, ...(e.className ? { TrueClassesFrom: e.className } : {}), DataProvenance: Object.fromEntries(Object.entries(cal.source ?? {}).filter(([, value]) => typeof value === "string" && value.trim() !== "")),
+      };
+      if (asked.has("provenance")) {
+        builder.addSection("Provenance");
+        note("How to read: what produced this report, so that it can be reproduced.");
+        missing();
+        const data = Object.entries(provenance.DataProvenance);
+        builder.addKeyValue(
+          ["Software", "Engine build", "Report created (UTC)", "Calibration data", "Test data", ...(e.className ? ["True classes from"] : []), "Model", "Model refitted", "Cross-validation", "Random seeds", ...(data.length ? data.map(([key]) => `Data ${key}`) : ["Data provenance"])],
+          [provenance.Generator, engineBuild, created, provenance.CalibrationData, provenance.TestData, ...(e.className ? [e.className] : []), e.model.text, "no: predictions use the supplied fitted model", crossValidation, e.seeds.length ? e.seeds.join("; ") : "none recorded in the supplied results", ...(data.length ? data.map(([, value]) => value) : ["not recorded"])],
+          { caption: "Software, data and model" },
+        );
+        if (testSet) {
+          builder.addSection("Use of the test set", { level: 2 });
+          if (heldBack) plain(held);
+          if (e.log === "other") builder.addText("The page keeps a log of looks at the results of its test set, but no test sample of this report has an ID of that set, so it is not printed: this report cannot say how often these results had been looked at. If they are the same samples under other IDs, give the log to the report: `{ confirmation }`.");
+          else if (e.exposures === null) builder.addText("No log was given; this report cannot say how often these results had been looked at.");
+          else {
+            builder.addText(`The page's own log${e.log === "page" ? ", as it was when the script started" : ""}: models whose test results it showed, and scripts run while they were hidden. Scripts run after that are not in it, nor is a look at the results outside the page.`);
+            if (e.exposures.length) builder.addTable(useOfTestSet(e.exposures), { caption: `Entries of the log (${e.exposures.length})`, maxRows: e.exposures.length });
+            else builder.addText("The log has no entry.");
+          }
+        }
+        builder.addSection("Settings", { level: 2 });
+        if (e.model.settings.length) builder.addTable(e.model.settings.map(({ step, name, setting, value }) => ({ Step: step, Name: name, Setting: setting, Value: value })), { caption: "Settings of every step: its options and their values in this model (given or left at the default; nothing that a fit produces is listed)", maxRows: 120 });
+        else builder.addText("The steps of this model take no options, so there are no settings to list.");
+      }
+      return content({ name: `${name}${heldBack ? "-blind" : ""}.html`, heldBack, provenance, ...more, checks: e.checks, warnings: e.warnings });
+    }
+    return { builder, note, plain, list, missing, finished };
+  }
+
   /**
    * The report of a fitted regression model (patworks.report.calibration): its
    * errors, the checks that raise flags, the data, the steps and where it all
@@ -835,10 +954,8 @@ export function functions(needs) {
     checkFitted(NAME, fitted);
     checkSets(NAME, cal, test);
     const [author, title] = [textGiven(`author of ${NAME}`, options.author), titleOf(NAME, options, null)];
-    const { notes = [] } = options;
-    const lines = Array.isArray(notes) ? [...notes] : [notes];
-    if (!lines.every((line) => typeof line === "string")) throw badOption(`notes of ${NAME} must be a text or a list of lines; got ${shown(notes)}.`);
-    const asked = sectionsAsked(NAME, options.sections);
+    const lines = notesGiven(NAME, options);
+    const asked = sectionsAsked(NAME, options.sections, SECTIONS, LATER);
     const { crossValidation, response, units: given, groupColumn, confirmation } = options;
     const own = stable([cal, test ?? null, { crossValidation, response, ...(given === undefined ? {} : { units: given }), ...(groupColumn === undefined ? {} : { groupColumn }), confirmation }]);
     const e = await evidenceOf(NAME, fitted, ...own);
@@ -852,22 +969,10 @@ export function functions(needs) {
     const { unit } = response;
     const [suffix, bracket] = unit ? [` ${unit}`, ` (${unit})`] : ["", ""];
     const has = (set) => metrics.some((row) => row.set === set);
-    const wide = !(cal.cols <= 20 && /^(?:variable(?: index)?)?$/i.test(cal.axisName ?? ""));
-    const [one, many] = wide ? ["spectrum", "spectra"] : ["sample", "variable profiles"];
+    const [one, many] = wordsFor(cal);
     const axis = `${cal.axisName || "variable"}${cal.axisUnit ? ` (${cal.axisUnit})` : ""}`;
     const label = `${response.name}${bracket}`;
-    const { builder, put, content, created } = draft({
-      title: title ?? `Calibration report: ${response.name}`, author,
-      subtitle: [e.model.text, calibrationSet.name, heldBack ? HELD_BACK : ""].filter(Boolean).join("  ·  "),
-    });
-    const note = (text) => builder.addText(text, { style: "note" });
-    /** A text with names in it: nothing in it is a mark. */
-    const plain = (text) => put({ kind: "sentences", style: "note", lead: text, items: [] });
-    const list = (lead, items) => put({ kind: "sentences", style: "normal", lead, items });
-    /** What the evidence lacks, once, in the first section that the page has. */
-    const missing = () => {
-      for (const { item, reason, expected } of e.notShown.splice(0)) builder.addNotShown(item, reason, { expected });
-    };
+    const { builder, note, plain, list, missing, finished } = pageOf(e, cal, { title: title ?? `Calibration report: ${response.name}`, author, engineBuild });
 
     if (asked.has("summary")) {
       builder.addSection("Summary");
@@ -931,37 +1036,362 @@ export function functions(needs) {
     }
 
     const crossValidation = e.crossValidationNote || (has("cross-validation") ? "supplied result (out-of-fold predictions), as given by the caller" : "none");
-    const provenance = {
-      Generator: `PATworks Online, API version ${API_VERSION}`, EngineBuild: engineBuild, Created: created, CalibrationData: describedSet(calibrationSet), TestData: describedSet(testSet), TestResultsHeldBack: heldBack,
-      Model: e.model.text, ModelRefitted: false, CrossValidation: crossValidation, Seeds: e.seeds, DataProvenance: Object.fromEntries(Object.entries(cal.source ?? {}).filter(([, value]) => typeof value === "string" && value.trim() !== "")),
-    };
-    if (asked.has("provenance")) {
-      builder.addSection("Provenance");
-      note("How to read: what produced this report, so that it can be reproduced.");
-      missing();
-      const data = Object.entries(provenance.DataProvenance);
-      builder.addKeyValue(
-        ["Software", "Engine build", "Report created (UTC)", "Calibration data", "Test data", "Model", "Model refitted", "Cross-validation", "Random seeds", ...(data.length ? data.map(([key]) => `Data ${key}`) : ["Data provenance"])],
-        [provenance.Generator, engineBuild, created, provenance.CalibrationData, provenance.TestData, e.model.text, "no: predictions use the supplied fitted model", crossValidation, e.seeds.length ? e.seeds.join("; ") : "none recorded in the supplied results", ...(data.length ? data.map(([, value]) => value) : ["not recorded"])],
-        { caption: "Software, data and model" },
-      );
-      if (testSet) {
-        builder.addSection("Use of the test set", { level: 2 });
-        if (heldBack) plain(HELD_BACK);
-        if (e.log === "other") builder.addText("The page keeps a log of looks at the results of its test set, but no test sample of this report has an ID of that set, so it is not printed: this report cannot say how often these results had been looked at. If they are the same samples under other IDs, give the log to the report: `{ confirmation }`.");
-        else if (e.exposures === null) builder.addText("No log was given; this report cannot say how often these results had been looked at.");
-        else {
-          builder.addText(`The page's own log${e.log === "page" ? ", as it was when the script started" : ""}: models whose test results it showed, and scripts run while they were hidden. Scripts run after that are not in it, nor is a look at the results outside the page.`);
-          if (e.exposures.length) builder.addTable(useOfTestSet(e.exposures), { caption: `Entries of the log (${e.exposures.length})`, maxRows: e.exposures.length });
-          else builder.addText("The log has no entry.");
-        }
-      }
-      builder.addSection("Settings", { level: 2 });
-      if (e.model.settings.length) builder.addTable(e.model.settings.map(({ step, name, setting, value }) => ({ Step: step, Name: name, Setting: setting, Value: value })), { caption: "Settings of every step: its options and their values in this model (given or left at the default; nothing that a fit produces is listed)", maxRows: 120 });
-      else builder.addText("The steps of this model take no options, so there are no settings to list.");
-    }
-    return content({ name: `calibration-report${heldBack ? "-blind" : ""}.html`, heldBack, provenance, metrics: metrics.map((row) => ({ ...row })), checks: e.checks, warnings: e.warnings });
+    return finished({ asked, crossValidation, name: "calibration-report", metrics: metrics.map((row) => ({ ...row })) });
   }
 
-  return { calibration, calibrationEvidence };
+  // ------------------------------------ the evidence of a classification, as data
+
+  const NOT_ASSIGNED = "Not assigned";
+  const HELD_BACK_CLASSES = "Held back: the true classes of the test set were not used for this report.";
+  /** A label as text, as PATworks compares them; null for a sample that is in no class, or in several. */
+  const labelText = (label) => (label === null || label === undefined || label === "" || Number.isNaN(label) ? null : String(label));
+  const distinct = (list) => [...new Set(list)];
+
+  /**
+   * Counts of predicted against true classes: { order, counts (true classes in
+   * rows) }. In `order` are the classes of the model, then others that occur, then
+   * null if a sample is not assigned (confusionCounts in classification.m).
+   */
+  function confusionOf(truth, predicted, classes) {
+    const others = distinct([...truth, ...predicted]).filter((label) => label !== null && !classes.includes(label));
+    const order = [...classes, ...others, ...(predicted.includes(null) ? [null] : [])];
+    const place = new Map(order.map((label, k) => [label, k]));
+    const counts = order.map(() => order.map(() => 0));
+    truth.forEach((label, i) => counts[place.get(label)][place.get(predicted[i])]++);
+    return { order, counts };
+  }
+
+  /** One row per class of the model (classMetrics in classification.m): how many are truly of it, sensitivity, specificity and precision; NaN where nothing can tell. */
+  function classRows(set, { order, counts }, classes) {
+    const sum = (list) => list.reduce((a, b) => a + b, 0);
+    const ratio = (part, all) => (all > 0 ? part / all : NaN);
+    const total = sum(counts.map(sum));
+    return classes.map((name) => {
+      const k = order.indexOf(name);
+      const [found, own, called] = [counts[k][k], sum(counts[k]), sum(counts.map((row) => row[k]))];
+      return { set, class: name, n: own, sensitivity: ratio(found, own), specificity: ratio(total - own - called + found, total - own), precision: ratio(found, called) };
+    });
+  }
+
+  /** The distance of each sample to each class, as in the Coomans plot (coomansData.m): { of, distances: [a list per sample] }. */
+  function classDistances(fitted, predictions) {
+    const { reducedQ, reducedT2, rule, scores, labels } = predictions;
+    const q = fitted.classes.length;
+    if (q < 2) throw new PatworksError("UNSUPPORTED_MODEL", "the model has fewer than two classes");
+    const each = (distance) => Array.from({ length: labels.length }, (_, i) => Array.from({ length: q }, (__, k) => distance(i, k)));
+    if (reducedQ && reducedT2) {
+      const both = { q: (a) => a, t2: (_, b) => b, combined: (a, b) => Math.hypot(a, b) / Math.SQRT2, both: Math.max }[rule];
+      return { of: "SIMCA", distances: each((i, k) => both(reducedQ[i * q + k], reducedT2[i * q + k])) };
+    }
+    if (fitted.centroids && scores) {
+      const a = fitted.centroids.length / q;
+      return { of: "PLSDA", distances: each((i, k) => Math.sqrt(Array.from({ length: a }, (_, c) => (scores[i * a + c] - fitted.centroids[k * a + c]) ** 2).reduce((x, y) => x + y, 0))) };
+    }
+    throw new PatworksError("UNSUPPORTED_MODEL", "class distances need a model that ends with simca() or plsda()");
+  }
+
+  /** The scores of each sample on the latent variables of the model: [a list per sample]. */
+  function latentScores(fitted, { scores, components, labels }) {
+    if (fitted.modelType === "simca") throw new PatworksError("UNSUPPORTED_MODEL", "a SIMCA model has one principal component model per class, so there is no common score space for all samples; Class distances gives the distance of each sample to the class models");
+    if (!scores || !Number.isInteger(components) || scores.length !== labels.length * components) throw new PatworksError("UNSUPPORTED_MODEL", "scores need a model with latent variables, plsda()");
+    return Array.from({ length: labels.length }, (_, i) => Array.from(scores.subarray(i * components, (i + 1) * components)));
+  }
+
+  /** The checks of PATworks' report (classChecks in classification.m), on the most honest set that can be scored: the last. */
+  function classChecks(results, classes, detail, add) {
+    const { set, truth, predicted } = results.findLast((one) => one.truth);
+    const n = truth.length;
+    if (set === "calibration") add("calibration only", false, "Accuracy is from the calibration set only; add a test set with true classes or cross-validation for an honest estimate.");
+    const wrong = truth.filter((label, i) => label !== predicted[i]).length;
+    add("misclassified", wrong > 0, wrong ? `${wrong} of ${n} ${set} samples ${isAre(wrong)} misclassified (listed under Misclassified samples).` : `Every ${set} sample is classified correctly.`);
+    const none = predicted.filter((label) => label === null).length;
+    if (none) {
+      const row = detail.find((one) => one.set === set);
+      const split = Number.isFinite(row?.noClass) && Number.isFinite(row?.severalClasses) ? ` (${row.noClass} accepted by no class, ${row.severalClasses} by several)` : "";
+      add("not assigned", false, `${none} of ${n} ${set} samples ${none === 1 ? "is assigned to no single class and counts" : "are assigned to no single class and count"} as misclassified${split}.`);
+    }
+    const unknown = distinct(truth).filter((label) => !classes.includes(label));
+    if (unknown.length) {
+      const count = truth.filter((label) => unknown.includes(label)).length;
+      add("unknown classes", true, `${countOf(count, `${set} sample`)} ${count === 1 ? "belongs" : "belong"} to ${unknown.length === 1 ? "a class" : "classes"} the model was not trained on (${unknown.join(", ")}): ${count === 1 ? "it" : "they"} cannot be classified correctly.`);
+    }
+    const absent = classes.filter((name) => !truth.includes(name));
+    if (absent.length && set !== "calibration") add("absent classes", true, `The ${set} set has no samples of ${absent.join(", ")}, so ${absent.length === 1 ? "its" : "their"} sensitivity is not tested.`);
+    for (const name of classes) if (truth.includes(name) && !truth.some((label, i) => label === name && predicted[i] === name)) add("class never found", true, `No ${set} sample of class ${name} is assigned to it (sensitivity 0).`);
+  }
+
+  /**
+   * The evidence of a report of a classification (patworks.report.classification)
+   * as data. The model is not refitted.
+   *
+   * fitted: a fitted classifier or a pipeline that ends in one, of any kind: what
+   * it lacks (distances, scores) is said; cal, test (or null) and the options
+   * crossValidation, groupColumn and confirmation as for calibrationEvidence().
+   * The true classes are those of the datasets (withClasses()), compared as text.
+   * A test set without classes is predicted and counted, not scored.
+   *
+   * Returns { classes, className, model, metrics: [{ set, n, correct, accuracy }] and
+   * confusion: [{ set, order, counts }] of each set that is scored, classMetrics (a
+   * row per class and set), assignments (how many are in one class, in none, in
+   * several; empty when all are in one), sets, results: [{ set, ids, truth
+   * or null, predicted (null: not assigned) }], distances, scores, and the rest as
+   * calibrationEvidence() has it }.
+   */
+  async function classificationEvidence(fitted, cal, test, options = {}) {
+    const NAME = "report.classification()";
+    onlyOptions(NAME, options, ["crossValidation", "groupColumn", "confirmation"]);
+    checkFitted(NAME, fitted, true);
+    checkSets(NAME, cal, test);
+    return classEvidenceOf(NAME, fitted, ...stable([cal, test ?? null, options]));
+  }
+
+  async function classEvidenceOf(NAME, fitted, cal, test, options) {
+    const { groupColumn = "" } = options;
+    if (typeof groupColumn !== "string") throw badOption(`groupColumn of ${NAME} must be a text; got ${shown(groupColumn)}.`);
+    if (!cal.classes) throw reportError("NoClasses", `cal has no true classes: give them with pw.datasets.withClasses(cal, labels), or the name of a column.${cal.classProblem ? ` ${cal.classProblem}` : ""}`);
+    const begun = begin(NAME, fitted, cal, test, options.confirmation);
+    const { confirmation, heldBack, forModel, ids } = begun;
+    test = begun.test;
+    const cv = crossValidatedClasses(NAME, options.crossValidation, cal);
+    const groupChecks = [];
+    const groups = groupSummary(cal, forModel, groupColumn, cv, heldBack, (rule, flagged, sentence) => groupChecks.push({ rule, flagged, sentence }));
+    const { notShown, warnings, guarded } = guarding(heldBack);
+
+    const classes = fitted.classes.map(String);
+    const className = cal.className ?? "class";
+    const ofCal = await fitted.predict(cal);
+    const ofTest = test ? await (heldBack ? predictHidden(fitted, forModel) : fitted.predict(forModel)) : null;
+    for (const [predictions, data] of [[ofCal, cal], [ofTest, test]]) if (data && predictions?.labels?.length !== data.rows) throw reportError("NotClassifier", `${NAME}: predict() of this ${fitted.modelType ?? "model"} gives no class for each sample.`);
+    const said = saidOf(fitted, ofCal, ofTest, cv, heldBack);
+    const texts = (labels) => Array.from(labels, labelText);
+    const results = [
+      { set: "calibration", ids: cal.ids, truth: texts(cal.classes), predicted: texts(ofCal.labels) },
+      ...(cv?.values ? [{ set: "cross-validation", ids: cal.ids, truth: texts(cal.classes), predicted: cv.values }] : []),
+      ...(test ? [{ set: "test", ids: test.ids, truth: test.classes ? texts(test.classes) : null, predicted: texts(ofTest.labels) }] : []),
+    ];
+    const scored = results.filter(({ truth }) => truth);
+    const confusion = scored.map(({ set, truth, predicted }) => ({ set, ...confusionOf(truth, predicted, classes) }));
+    const metrics = scored.map(({ set, truth, predicted }) => {
+      const correct = truth.filter((label, i) => label === predicted[i]).length;
+      return { set, n: truth.length, correct, accuracy: correct / truth.length };
+    });
+    // Which of those in no single class are in none and which in several, only the model's own answer tells (assignmentDetail in classification.m).
+    const assignments = results.map(({ set, predicted }) => {
+      const oneClass = predicted.filter((label) => label !== null).length;
+      const { rejected, ambiguous } = { calibration: ofCal, test: ofTest }[set] ?? {};
+      const number = (list) => (oneClass === predicted.length ? 0 : list ? Array.from(list).filter(Boolean).length : NaN);
+      return { set, n: predicted.length, oneClass, noClass: number(rejected), severalClasses: number(ambiguous) };
+    });
+    const detail = assignments.some(({ n, oneClass }) => oneClass < n) ? assignments : [];
+    const both = (run) => () => [["calibration", ofCal], ["test", ofTest]].filter(([, predictions]) => predictions).map(([set, predictions]) => ({ set, ...run(predictions) }));
+    const distances = await guarded("Distances to the classes", async () => both((p) => classDistances(fitted, p))());
+    const scores = await guarded("Scores of the samples", async () => both((p) => ({ scores: latentScores(fitted, p) }))());
+
+    const checks = [];
+    const add = (rule, flagged, sentence) => checks.push({ rule, flagged, sentence: capital(sentence) });
+    let testNote = "";
+    if (heldBack) {
+      add("test results", false, HELD_BACK_CLASSES);
+      notShown.push({ item: "Accuracy, confusion matrix and class metrics of the test set", reason: "held back: the true classes of the test set were not used for this report", expected: true });
+    }
+    confirmation.checks.forEach((check) => checks.push(check));
+    if (test && !heldBack && !test.classes) {
+      const column = test.samples?.names.find((name) => nameKey(name) === nameKey(className));
+      testNote = `it has no true classes${column ? `, though a column ${column}: withClasses(test, ${JSON.stringify(column)}) makes them of it` : ""}${test.classProblem ? `. ${test.classProblem.replace(/\.$/, "")}` : ""}`;
+      add("test results", false, `The test set is predicted but not scored: ${testNote}.`);
+    }
+    // ("class" is what withClasses() calls labels without a name.)
+    const named = [["the test set", test?.classes ? test.className : null], ["the model", fitted.className]].filter(([, name]) => name && nameKey(name) !== "class" && nameKey(className) !== "class" && nameKey(name) !== nameKey(className));
+    for (const [what, name] of named) add("name of the classes", true, `The classes of ${what} are called ${name}, those of the calibration set ${className}: they are compared by their labels.`);
+    rowChecks(fitted, begun, ofTheFit(ids, cal), "its accuracy", add);
+    componentsCheck(fitted, cv, "its accuracy", add);
+    if (cv?.pooled) add("cross-validation", false, "The cross-validation gives no single prediction for each calibration sample (its splits are repeated or partial), so it is not scored here.");
+    classChecks(results, classes, detail, add);
+
+    return {
+      classes, className, testNote,
+      model: { ...((await guarded("Steps of the fitted model", async () => describedModel(fitted))) ?? { text: fitted.modelType ?? "a model of its own", steps: [], settings: [] }), given: cal.cols, used: fitted.outputAxis?.length ?? null },
+      metrics, confusion, classMetrics: confusion.flatMap((one) => classRows(one.set, one, classes)), assignments: detail,
+      sets: [["calibration", cal], ...(test ? [["test", test]] : [])].map(([set, data]) => ({ set, name: data.name ?? "", n: data.rows })),
+      results, distances, scores,
+      groups, checks: [...checks, ...groupChecks], seeds: cv?.seeds ?? [], said, exposures: confirmation.exposures, log: confirmation.log, heldBack, notShown, warnings,
+    };
+  }
+
+  // ------------------------------------- the report of a classification, as a page
+
+  const CLASS_SECTIONS = ["summary", "data", "performance", "distances", "scores", "misclassified", "provenance"];
+
+  /** Names for the columns of a table, each once, and no longer than 60 characters (confusionTable in classification.m). */
+  function columnNames(names, taken) {
+    const used = new Set(taken);
+    return names.map((name) => {
+      const short = name.length > 60 ? `${whole(name.slice(0, 60))}…` : name;
+      let own = short;
+      for (let k = 1; used.has(own); k++) own = `${short}_${k}`;
+      used.add(own);
+      return own;
+    });
+  }
+
+  /** Which accuracy estimates that of future samples, naming only the sets that are scored (accuracyGuide in classification.m). */
+  function accuracyGuide(has, heldBack) {
+    if (has("test")) return "accuracy on the test set estimates performance on future samples; calibration accuracy is optimistic.";
+    if (has("cross-validation")) return "cross-validated accuracy estimates performance on future samples of the kind in the calibration set (it is not an independent test); calibration accuracy is optimistic.";
+    return `calibration accuracy is optimistic because the model was fitted to these samples, and this report has ${heldBack ? "the test results held back" : "no scored test set"} and no cross-validation to estimate performance on future samples.`;
+  }
+
+  /**
+   * The report of a fitted classifier (patworks.report.classification): accuracy,
+   * confusion matrices, sensitivity, specificity and precision of each class, the
+   * checks that raise flags, the samples per class, the distances to the classes,
+   * the scores, every sample in a wrong class and where it all comes from, as one
+   * page. Arguments and the options crossValidation, groupColumn and confirmation as
+   * for classificationEvidence(); title ("Classification report"), author, notes and
+   * sections (of CLASS_SECTIONS, all) as for calibration(). Returns a content
+   * that also has metrics, classMetrics, confusion, checks and warnings.
+   */
+  async function classification(fitted, cal, test, options = {}) {
+    const NAME = "report.classification()";
+    onlyOptions(NAME, options, ["crossValidation", "groupColumn", "confirmation", "title", "author", "notes", "sections"]);
+    checkFitted(NAME, fitted, true);
+    checkSets(NAME, cal, test);
+    const [author, title] = [textGiven(`author of ${NAME}`, options.author), titleOf(NAME, options, "Classification report")];
+    const lines = notesGiven(NAME, options);
+    const asked = sectionsAsked(NAME, options.sections, CLASS_SECTIONS, {});
+    const { crossValidation, groupColumn, confirmation } = options;
+    const own = stable([cal, test ?? null, { crossValidation, ...(groupColumn === undefined ? {} : { groupColumn }), confirmation }]);
+    const e = await classEvidenceOf(NAME, fitted, ...own);
+    // From here on the page has the evidence, and of the data cal alone: what is held back is not at hand.
+    return classificationPage(e, own[0], { title, author, lines, asked, engineBuild: await buildId().catch(() => "unavailable") });
+  }
+
+  function classificationPage(e, cal, { title, author, lines, asked, engineBuild }) {
+    const { heldBack, classes, groups, metrics, results } = e;
+    const [calibrationSet, testSet] = e.sets;
+    const has = (set) => metrics.some((row) => row.set === set);
+    const [, many] = wordsFor(cal);
+    const { builder, note, plain, list, missing, finished } = pageOf(e, cal, { title, author, engineBuild, held: HELD_BACK_CLASSES });
+    const label = (name) => name ?? NOT_ASSIGNED;
+    const setName = (set) => capital(set);
+    /** What cannot be shown belongs to its own section; the first section of the page says it where that one is not asked for. */
+    const apart = (item, section) => {
+      const at = asked.has(section) ? e.notShown.findIndex((one) => one.item === item) : -1;
+      return at < 0 ? [] : e.notShown.splice(at, 1);
+    };
+    const lacks = { distances: apart("Distances to the classes", "distances"), scores: apart("Scores of the samples", "scores") };
+    const notHere = (entries) => entries.forEach(({ item, reason, expected }) => builder.addNotShown(item, reason, { expected }));
+    // (Only what was asked for can be missed.)
+    const unasked = new Set([["Distances to the classes", "distances"], ["Scores of the samples", "scores"]].flatMap(([item, section]) => (asked.has(section) ? [] : [item])));
+    e.notShown = e.notShown.filter(({ item, expected }) => !expected || !unasked.has(item));
+    /** The rows of the two sets that the model has seen or predicted: [{ set, ids, truth, predicted, i }]. */
+    const samples = results.filter(({ set }) => set !== "cross-validation").flatMap(({ set, ids, truth, predicted }) => ids.map((id, i) => ({ set, id, truth: truth ? truth[i] : null, predicted: predicted[i], i })));
+    const perSample = (of, values, names) => {
+      const own = new Map(of.map((one) => [one.set, one]));
+      return samples.map(({ set, id, truth, predicted, i }) => ({ SampleID: id, Set: set, TrueClass: truth, PredictedClass: label(predicted), ...Object.fromEntries(names.map((name, k) => [name, values(own.get(set))[i][k]])) }));
+    };
+    const FIXED = ["SampleID", "Set", "TrueClass", "PredictedClass"];
+
+    if (asked.has("summary")) {
+      builder.addSection("Summary");
+      note(`How to read: ${accuracyGuide(has, heldBack)} Check per-class sensitivity in Performance: a high overall accuracy can hide a class that is missed.`);
+      const tiles = [
+        ["NumCalibration", "n calibration", calibrationSet.n], ...(testSet ? [["NumTest", "n test", testSet.n]] : []), ["NumClasses", "Classes", classes.length],
+        ...metrics.map(({ set, accuracy }) => [`Accuracy_${set.replace("-", "_")}`, `Accuracy (${set})`, accuracy]),
+      ];
+      builder.addMetrics(Object.fromEntries(tiles.map(([name, , value]) => [name, value])), { caption: "Classification performance", labels: tiles.map(([, words]) => words) });
+      builder.addKeyValue(["Model", "Classes", "Calibration data", "Test data"], [e.model.text, classes.join(", "), describedSet(calibrationSet), `${describedSet(testSet)}${heldBack ? "; results held back" : ""}`]);
+      builder.addText("**Checks**");
+      list("", e.checks);
+      if (lines.some((line) => line.trim())) builder.addText(["**Notes**", "", ...lines]);
+      missing();
+      if (asked.size === CLASS_SECTIONS.length) builder.addNotShown("Pictures", "pictures are not drawn yet; the numbers behind them are in the tables");
+    }
+
+    if (asked.has("data")) {
+      builder.addSection("Data");
+      note(`How to read: the table gives the number of samples per true class in each set${heldBack ? "; those of the test set are held back" : ""}.`);
+      missing();
+      // The classes of the model, then others that occur, then samples without a true class (classCounts in classification.m).
+      const sets = results.filter(({ set, truth }) => set !== "cross-validation" && (truth || !heldBack));
+      const present = distinct([...classes, ...sets.flatMap(({ truth }) => truth ?? [])]);
+      const rows = present.map((name) => ({ Class: name, ...Object.fromEntries(sets.map(({ set, truth }) => [setName(set), (truth ?? []).filter((one) => one === name).length])) }));
+      if (sets.some(({ truth }) => !truth)) rows.push({ Class: "No true class", ...Object.fromEntries(sets.map(({ set, truth, predicted }) => [setName(set), truth ? 0 : predicted.length])) });
+      builder.addTable(rows, { caption: `Samples per class (${e.className}) and set`, maxRows: 200 });
+      if (groups.table) builder.addTable(groups.table.map((row) => ({ Group: row.group, Calibration: row.calibration, ...("test" in row ? { Test: row.test } : {}) })), { caption: `Samples per group (${groups.column}) and set`, maxRows: 60 });
+      if (heldBack) plain(HELD_BACK_CLASSES);
+    }
+
+    if (asked.has("performance")) {
+      builder.addSection("Performance");
+      note("How to read: rows are true classes and columns predicted classes; the diagonal holds the correct assignments. Sensitivity is the share of a class that is found, precision the share of a predicted class that is correct.");
+      missing();
+      if (heldBack) plain(HELD_BACK_CLASSES);
+      for (const { set, order, counts } of e.confusion) {
+        const truly = new Set(results.find((one) => one.set === set).truth);
+        const names = columnNames(order.map((name) => `Predicted ${label(name)}`), ["TrueClass"]);
+        builder.addTable(
+          order.flatMap((name, k) => (name !== null && (truly.has(name) || classes.includes(name)) ? [{ TrueClass: name, ...Object.fromEntries(names.map((column, j) => [column, counts[k][j]])) }] : [])),
+          { caption: `Confusion matrix: ${set} (rows true, columns predicted)`, maxRows: 200 },
+        );
+      }
+      const test = results.find(({ set }) => set === "test");
+      if (test && !test.truth) {
+        if (!heldBack) builder.addNotShown("Confusion matrix: test", `the test set is predicted but not scored: ${e.testNote}. Give it the true classes with pw.datasets.withClasses(test, labels) to score it.`);
+        builder.addTable(distinct(test.predicted).map((name) => ({ PredictedClass: label(name), N: test.predicted.filter((one) => one === name).length })), { caption: `Predicted classes of the test set (${heldBack ? "the true classes are held back" : "no true classes to compare with"})` });
+      }
+      builder.addMetrics(e.classMetrics.map((row) => ({ Set: row.set, Class: row.class, N: row.n, Sensitivity: row.sensitivity, Specificity: row.specificity, Precision: row.precision })), { caption: "Sensitivity, specificity and precision per class and set" });
+      if (e.assignments.length) builder.addTable(e.assignments.map((row) => ({ Set: row.set, N: row.n, OneClass: row.oneClass, NoClass: row.noClass, SeveralClasses: row.severalClasses })), { caption: "Assignments per set: samples assigned to one class, to no class and to several classes (not assigned samples count as misses)" });
+      if (e.said.length) list("Warnings", e.said.map(({ of, text }) => ({ flagged: false, sentence: `${capital(of)}: ${text}` })));
+      const crossed = results.find(({ set }) => set === "cross-validation")?.predicted;
+      builder.addTable(
+        samples.map(({ set, id, truth, predicted, i }) => ({ SampleID: id, Set: set, TrueClass: truth, PredictedClass: label(predicted), ...(crossed ? { CrossValidated: set === "calibration" ? label(crossed[i]) : null } : {}) })),
+        { caption: `Predicted class of each sample${crossed ? "; CrossValidated: by a model that was fitted without it" : ""}` },
+      );
+    }
+
+    if (asked.has("distances")) {
+      builder.addSection("Class distances");
+      if (e.distances) {
+        note(e.distances[0].of === "SIMCA" ? "How to read: each sample's distance to each class model, relative to its limit; a sample is accepted by a class whose distance is at most 1." : "How to read: each sample's distance to the centroid of each class, in the score space of the model; it is assigned to the nearest.");
+        missing();
+        const names = columnNames(classes.map((name) => `To ${name}`), FIXED);
+        builder.addTable(perSample(e.distances, ({ distances }) => distances, names), { caption: "Distance of each sample to the classes" });
+      } else {
+        note("How to read: class distances are given for SIMCA and PLS-DA models with at least two classes; this report has none, for the reason below.");
+        missing();
+        notHere(lacks.distances);
+      }
+    }
+
+    if (asked.has("scores")) {
+      builder.addSection("Scores");
+      if (e.scores) {
+        note(`How to read: samples of one class should have scores that lie together, apart from the others${testSet ? "; test samples should fall among the calibration samples of their class" : ""}.`);
+        missing();
+        const names = Array.from({ length: e.scores[0].scores[0].length }, (_, k) => `LV${k + 1}`);
+        builder.addTable(perSample(e.scores, ({ scores }) => scores, names), { caption: "Scores of each sample on the latent variables" });
+      } else {
+        note("How to read: scores are given for models with one set of latent variables for all classes; this report has none, for the reason below.");
+        missing();
+        notHere(lacks.scores);
+      }
+    }
+
+    if (asked.has("misclassified")) {
+      builder.addSection("Misclassified samples");
+      note(`How to read: every sample whose predicted class differs from its true class; check these for labelling errors, unusual ${many} or overlapping classes.`);
+      missing();
+      if (heldBack) plain(HELD_BACK_CLASSES);
+      const wrong = results.flatMap(({ set, ids, truth, predicted }) => (truth ? ids.flatMap((id, i) => (truth[i] === predicted[i] ? [] : [{ SampleID: id, Set: set, TrueClass: truth[i], PredictedClass: label(predicted[i]) }])) : []));
+      if (wrong.length) builder.addTable(wrong, { caption: "Misclassified samples", maxRows: 100 });
+      else builder.addText("No sample is misclassified.");
+    }
+
+    const crossValidation = has("cross-validation") ? "supplied result (out-of-fold predictions), as given by the caller" : e.checks.some(({ rule }) => rule === "cross-validation") ? "supplied result, not scored: it has no single prediction for each sample" : "none";
+    const copied = (rows) => rows.map((row) => ({ ...row }));
+    return finished({ asked, crossValidation, name: "classification-report", metrics: copied(metrics), classMetrics: copied(e.classMetrics), confusion: e.confusion.map(({ set, order, counts }) => ({ set, classes: order, counts })) });
+  }
+
+  return { calibration, calibrationEvidence, classification, classificationEvidence };
 }

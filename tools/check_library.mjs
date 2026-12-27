@@ -119,6 +119,7 @@ const DIFFERS = {
   "partialDependence.feature": "the first variable, counted from 0",
   "calibration.response": "the first response, counted from 0",
   "calibration.sections": "none stands for all that are here; the others are not in the report yet",
+  "classification.sections": "none stands for all",
   "accumulatedLocalEffects.feature": "the same",
   ...Object.fromEntries(["screeningPlan", "screenPLS", "screenPLSDA"].flatMap((name) => ["maxPipelines", "numPipelines"].map((option) => [`${name}.${option}`, "filled in, which PATworks does later"]))),
 };

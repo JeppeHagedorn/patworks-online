@@ -120,3 +120,46 @@ else {
   for (const { sentence } of report.checks.filter((c) => c.flagged)) print(`Flag: ${sentence}`);
 }
 ```
+
+## classification
+
+- Title: Report of a classification
+- Stage: validate
+- Purpose: Writes how many samples a fitted classifier puts in the right class, which classes it confuses and which samples are wrong, as one page to hand over.
+- Use it when: A classifier is chosen and others must judge it. Give the calibration samples with their true classes, a test set it never saw, and its cross-validation. The page has a confusion matrix per set, sensitivity, specificity and precision per class, and every wrong sample by name. It flags a class that is never found, one that the test set lacks and one that the model does not know, and folds that divide batches. A test set without classes is predicted and counted. A script can read report.checks and report.confusion.
+- Not when: You are still choosing: every look at the test results makes them less honest. While the page hides them, a report made in the Script cell holds them back, and those of any test set that it does not know: for other samples say confirmation: false. One accuracy says little when a class is rare: read the sensitivity of each class. How common the classes are in your test set decides the precision. Pictures are not in it yet; distances to the classes and scores are tables.
+- Also called: report, classification report, confusion matrix, accuracy, sensitivity, specificity, misclassified, html, print, pdf, evidence, hand over
+- Needs: classes
+- Compare with: calibration, classificationReport, PLSDA, Report
+- Evidence: check_reports.mjs[a test set of one class: the others have no sensitivity] what PATworks' own test states
+
+| Option | What it does | Unit | Default | Start with |
+| --- | --- | --- | --- | --- |
+| crossValidation | The result of crossValidate on the same samples in the same order. Without it there is no cross-validated accuracy | | none | that of the model you report |
+| groupColumn | The column about the samples that says which belong together. Without it: the batches of the data, a column Batch, BatchID or Group, or repeated entries of SampleID | | none | leave out |
+| confirmation | Whether the test results may be shown, and the log of looks at them: { testResultsShown, exposures }, as in a recipe. With testResultsShown: false they are held back. Without it the log of the page counts, in the Script cell; false: these are other samples | | none | leave out |
+| title | The heading of the page | | "Classification report" | the question that the classes answer |
+| author | Your name, in front of the time | | none | who answers questions about it |
+| notes | A text, or a list of its lines, under the checks | | none | what you tried and left out |
+| sections | Which parts, of "summary", "data", "performance", "distances", "scores", "misclassified", "provenance" | | none | leave out |
+
+<!-- expect: (classification-report\.html: \d+ of \d+ test samples right|too few samples or classes) -->
+```js
+// Every third batch, or sample, is set apart to test the model; the others make it.
+const unit = whole ? cal.groups : cal.ids;
+const apart = new Set([...new Set(unit)].filter((_, i) => i % 3 === 1));
+const rows = (tested) => unit.flatMap((name, i) => (apart.has(name) === tested ? [i] : []));
+const learnt = new Set(rows(false).map((i) => cal.classes[i]));
+const missing = [...new Set(cal.classes)].filter((name) => !learnt.has(name));
+if (rows(false).length < 4 || !apart.size || learnt.size < 2) print("too few samples or classes to set some apart");
+else {
+  if (missing.length) print(`Not in the training set, so never found: ${missing.join(", ")}`);
+  const [mine, test] = [cal.take(rows(false)), cal.take(rows(true))];
+  const model = await pw.pipeline(pw.snv(), pw.plsda({ components: 2 })).fit(mine);
+  const report = await pw.report.classification(model, mine, test, { notes: "Two components, not compared with other numbers." });
+  save(report.name, report.html); // one file: open it, print it, or send it
+  const { correct, n } = report.metrics.find((row) => row.set === "test");
+  print(`${report.name}: ${correct} of ${n} test samples right`);
+  for (const { sentence } of report.checks.filter((c) => c.flagged)) print(`Flag: ${sentence}`);
+}
+```

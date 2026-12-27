@@ -364,6 +364,10 @@ const SPECTRA = {
   "crossValidate (classifiers)": async ({ cal }) => [await pw.crossValidate(plsda, cal, folds), await pw.crossValidate(plsda, cal, { splits: [0, 1, 2, 3].map((k) => ({ trainIndices: folds.foldIds.flatMap((f, i) => (f === k + 1 ? [] : [i])), testIndices: folds.foldIds.flatMap((f, i) => (f === k + 1 ? [i] : [])) })) }), await pw.crossValidate(P(pw.pca({ numComponents: 3 }), pw.plsda({ components: 2 })), cal, folds), await pw.crossValidate(P(pw.simca({ components: 1 })), cal, folds)],
   plsdaPathSearch: ({ cal }) => pw.plsdaPathSearch([[], [pw.snv()]], [1, 2], cal, folds),
   screenPLSDA: ({ cal }) => pw.screenPLSDA({ scatter: [pw.snv(), null] }, [1, 2], cal, folds),
+  "report.classification": async ({ cal, test }) => {
+    const { metrics, confusion, checks } = await pw.report.classification(await plsda.fit(cal), cal, test, { crossValidation: await pw.crossValidate(plsda, cal, folds) });
+    return { metrics, confusion, checks };
+  },
   "evaluate (classes)": async ({ cal, test }) => pw.evaluate(test, await (await plsda.fit(cal)).predict(test)),
   "confusionMatrix, classificationReport": async (s) => [await pw.confusionMatrix(s.test, await values(plsda)(s)), await pw.classificationReport(s.test, await values(plsda)(s))],
   // ---- a model of one response, and rows that have several

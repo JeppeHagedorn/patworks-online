@@ -142,7 +142,7 @@ export function functions({ API_VERSION, PatworksError, REPORT_STYLE, escapeHTML
 
   // ------------------------------------------------- a report that you build
 
-  const REPORT_CODES = { NoSection: "INVALID_INPUT", Metrics: "INVALID_INPUT", KeyValue: "INVALID_INPUT", NotShown: "INVALID_INPUT", Model: "INVALID_INPUT", NotFitted: "INVALID_INPUT", NotRegression: "UNSUPPORTED_MODEL", Data: "INVALID_INPUT", NoResponse: "MISSING_RESPONSE", CrossValidation: "INVALID_INPUT", GroupColumn: "NO_COLUMN" };
+  const REPORT_CODES = { NoSection: "INVALID_INPUT", Metrics: "INVALID_INPUT", KeyValue: "INVALID_INPUT", NotShown: "INVALID_INPUT", Model: "INVALID_INPUT", NotFitted: "INVALID_INPUT", NotRegression: "UNSUPPORTED_MODEL", NotClassifier: "UNSUPPORTED_MODEL", NoClasses: "NO_CLASSES", Data: "INVALID_INPUT", NoResponse: "MISSING_RESPONSE", CrossValidation: "INVALID_INPUT", GroupColumn: "NO_COLUMN" };
   const reportError = (name, message) => new PatworksError(REPORT_CODES[name], `${message} (patworks:report:${name})`, { id: `patworks:report:${name}` });
   const badOption = (message) => new PatworksError("INVALID_OPTION", message);
   const isRecord = (value) => value !== null && typeof value === "object" && [Object.prototype, null].includes(Object.getPrototypeOf(value));
