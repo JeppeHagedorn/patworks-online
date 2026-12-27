@@ -6135,6 +6135,8 @@ plot(await pw.plots.scree(model, { threshold: 0.95 }));                      // 
 plot(await pw.plots.biplot(model, beer, { colorBy: "role", maxVariables: 12 }));   // samples and variables
 plot(await pw.plots.correlationLoadings(model, cal, { highlight: [1160, 1330] }));  // how much of each wavelength two components explain
 
+plot(await pw.plots.coefficients(model, cal));                               // the regression vector
+
 plot(await pw.plots.predicted(model, beer));                                 // calibration and test, with RMSEC and RMSEP
 const cv = await pw.crossValidate(template, cal, { folds: 10 });
 plot(await pw.plots.predicted({ calibration: model, "cross-validation": cv }, cal));   // RMSEC and RMSECV

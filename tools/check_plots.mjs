@@ -1453,6 +1453,69 @@ console.log("\nWhat a model is made of: what is refused\n");
   is("... shows the 39 it was fitted on", [figure.tables[0].columns[0].values, samples], [cal.ids.filter((_, i) => i !== 3), cal.ids.filter((_, i) => i !== 3)]);
 }
 
+// ------------------------------------------------------ what the model uses
+
+const { bootstrap, coefficients, contributions, importance, regions, stability } = pw.plots;
+const relative = (a, b) => (a.length === b.length ? Math.max(...Array.from(a, (v, i) => Math.abs(v / b[i] - 1))) : Infinity);
+const uses = upstream.uses;
+/** The refusal of each call ends with the identifier that PATworks' tests name. */
+const refusedAs = async (what, calls) => {
+  const missed = [];
+  for (const [call, id, told] of calls) { const said = await refusal(call); if (!said.endsWith(`(${id})`) || (told && !told.test(said))) missed.push(said); }
+  is(`${what}: ${calls.length} calls are refused, by the names that PATworks gives`, missed, []);
+};
+const twoLV = (d, ...steps) => pw.pipeline(...steps, pw.pls({ components: 2 })).fit(d.role("calibration"));
+/** NumPy's numbers of beer: every 25th of a list, and the sum over all. */
+const asNumPy = (list, wanted) => Math.max(apart(every25(list), wanted.every) / Math.max(...wanted.every.map(Math.abs)), Math.abs(list.reduce((sum, v) => sum + Math.abs(v), 0) / wanted.sum - 1));
+const beerPls = await pw.pipeline(pw.snv(), pw.pls({ components: 3 })).fit(cal);
+/** Two responses: that of beer, and another that the spectra know nothing of. */
+const bothOf = (() => { const { y, responseName: _name, responseUnit: _unit, ...rest } = cal; return new pw.Dataset({ ...rest, Y: Float64Array.from(cal.ids.flatMap((_, i) => [y[i], Math.cos(i)])), responseNames: ["Fat", "Water"], responseUnits: ["%", ""] }); })();
+
+console.log(`\nplots.coefficients(): PATworks' own tests, and NumPy\n`);
+{
+  const { coefficients: whole } = uses;
+  const d = data();
+  const model = await twoLV(d, pw.meanCenter());
+  const figure = await coefficients(model, d);
+  sound("a made-up study", figure);
+  within("the regression vector, by a NIPALS in NumPy", apart(col(figure.tables[0], "Coefficient"), whole.values), 1e-10);
+  check("... which is the model's own, bit for bit, in the line too", same(col(figure.tables[0], "Coefficient"), model.coef) && same(marksOf(figure, "lines")[0].y, model.coef) && same(marksOf(figure, "lines")[0].x, d.axis));
+  is("the axis, the space of the coefficients and the response are named, zero is drawn", [figure.panels[0].x.label, /preprocessed/.test(figure.panels[0].y.label), figure.subtitle.startsWith(`${whole.response}  ·  `), marksOf(figure, "rule")[0].at, figure.title], [whole.xLabel, true, true, 0, "Regression vector"]);
+  const bare = await twoLV(d);
+  is("without steps before the model nothing is called preprocessed", [(await coefficients(bare, d)).panels[0].y.label, (await coefficients(bare)).info.preprocessed], ["Coefficient", false]);
+  within("... and the intercept is NumPy's", Math.abs((await coefficients(bare)).info.intercept - whole.intercept), 1e-9);
+  is("the response by its name, whatever its capitals", JSON.stringify(await coefficients(model, d, { response: "api" })), JSON.stringify(figure));
+  await refusedAs("another response", [[() => coefficients(model, d, { response: whole.other }), whole.error, /"API".*"Moisture"/], [() => coefficients(bare, { response: 2 }), whole.error]]);
+  const own = await coefficients(beerPls, cal, { exclude: [1400, 1500] });
+  sound("beer", own);
+  within("beer, PLS after SNV: the regression vector is NumPy's, relative", asNumPy(col(own.tables[0], "Coefficient"), reference.uses.coefficients), 1e-9);
+  is("... with the range to shade", [marksOf(own, "span")[0].from, labels(own)], [[1400], ["Excluded"]]);
+}
+{
+  // Every regression with one coefficient per variable: spectrum times b plus the intercept is what it predicts.
+  const steps = [pw.snv(), pw.selectFeatures({ features: Array.from({ length: 30 }, (_, k) => 30 * k) })];
+  const Z = matrixOf(pw.preprocess(cal, steps).X, 30);
+  const off = {};
+  for (const [what, model] of Object.entries({ pls: pw.pls({ components: 3, scale: true }), pcr: pw.pcr({ components: 3 }), mlr: pw.mlr(), robustPls: pw.robustPls({ numComponents: 3 }), huberPls: pw.huberPls({ components: 3 }), predictorEnvelope: pw.predictorEnvelope({ dimension: 2 }), svr: pw.svr({ kernel: "linear" }), lssvm: pw.lssvm({ kernel: "linear" }) })) {
+    const fitted = await pw.pipeline(...steps, model).fit(cal);
+    const figure = await coefficients(fitted, cal);
+    sound(what, figure);
+    const b = col(figure.tables[0], "Coefficient");
+    off[what] = apart(Z.map((row) => row.reduce((sum, v, j) => sum + v * b[j], figure.info.intercept)), (await fitted.predict(cal)).values);
+  }
+  within(`${Object.keys(off).join(", ")}: spectrum times b plus the intercept is the prediction`, Math.max(...Object.values(off)), 1e-9);
+  const several = await pw.pipeline(pw.snv(), pw.pls({ components: 2 })).fit(bothOf);
+  const water = await coefficients(several, bothOf, { response: "Water" });
+  sound("one of several responses", water);
+  is("several responses: the one that is asked for", [same(col(water.tables[0], "Coefficient"), several.coef.slice(926)), water.info.intercept, water.info.response, water.subtitle.startsWith("Water  ·  ")], [true, several.intercept[1], "Water", true]);
+  const asks = await refusal(() => coefficients(several, bothOf));
+  check("... without a name it asks which", /^SEVERAL_RESPONSES.*"Fat", "Water".*response: "Fat"/.test(asks), asks);
+  const turned = await pw.rotatedPredictor(await twoLV(bands), [[0.6, -0.8], [0.8, 0.6]]);
+  is("a rotated PLS has those of the PLS", same(col((await coefficients(turned)).tables[0], "Coefficient"), turned.base.coef), true);
+  const none = "patworks:plot:NoCoefficients";
+  await refusedAs("what has no regression vector", [[async () => coefficients(await pw.pipeline(pw.knnRegression({ neighbors: 3 })).fit(cal)), none, /^UNSUPPORTED_MODEL.*knnRegression has none/], [async () => coefficients(await pw.pipeline(pw.svr()).fit(bands)), none, /kernel: "linear"/], [() => coefficients(ofBands), none], [() => coefficients(pw.pipeline(pw.pls({ components: 2 }))), none, /^NOT_FITTED/], [() => coefficients(cal), none], [() => coefficients(pw.pipeline(pw.pls({ components: 2 })).fit(cal)), none, /await/]]);
+}
+
 // --------------------------------------------------------- several responses
 
 {
@@ -1505,6 +1568,9 @@ await called("plots.correlation(): the arguments of a call", (d) => pw.plots.cor
 await called("plots.biplot(): the arguments of a call", (d) => pw.plots.biplot(ofBeer, d, { colorBy: Array.from(cal.y) }), { data: cal });
 // (Of a dataset with several responses all are among the correlation loadings.)
 await called("plots.correlationLoadings(): the arguments of a call", (d) => pw.plots.correlationLoadings(ofBeer, d, { highlight: [1450], showResponses: false }), { data: cal });
+await called("plots.coefficients(): the arguments of a call", (d) => pw.plots.coefficients(ofBeer, d, { exclude: [1400, 1500] }), { data: cal });
+const shares = Array.from(cal.axis, (_, j) => (j % 11) / 10);
+const resampled = await pw.bootstrapPLS(2, cal, { numBootstraps: 50, method: "percentile", quantities: ["reg", "vip", "scores"] });
 {
   // Predictions, reference and options, changed right after the call.
   const given = () => [{ mine: Array.from(cal.y, (v) => v + 0.5), "cross-validation": Array.from(cal.y, (v) => 2 * v) }, new pw.Dataset({ ...cal, y: cal.y.slice() }), { metrics: "compact", title: "Mine" }];
@@ -1530,6 +1596,8 @@ await called("plots.correlationLoadings(): the arguments of a call", (d) => pw.p
   // The figure is the script's: everything in it changes, and no later figure does, nor the model.
   const pca = await pw.pca({ numComponents: 3 }).fit(cal);
   const cv = await pw.crossValidate(pw.pipeline(pw.snv(), pw.pls({ components: 3 })), cal, { folds: 5 });
+  const chosen = { selectionFrequency: Float64Array.from(shares), threshold: 0.8, axis: cal.axis.slice(), successfulResamples: 10 };
+  const search = await pw.intervalPLSSearch(cal, { width: 200, components: 2, folds: 4 });
   const spoil = (value) => {
     if (ArrayBuffer.isView(value)) return void value.fill(7);
     for (const [key, inner] of Object.entries(value)) {
@@ -1557,8 +1625,9 @@ await called("plots.correlationLoadings(): the arguments of a call", (d) => pw.p
     "biplot(model)": () => pw.plots.biplot(ofBeer, { maxVariables: "all" }),
     "correlationLoadings(model, data)": () => pw.plots.correlationLoadings(ofBeer, cal),
     "correlationLoadings(pca, data)": () => pw.plots.correlationLoadings(pca, cal),
+    "coefficients(model)": () => pw.plots.coefficients(ofBeer),
   };
-  const held = () => JSON.stringify([cal, beer, ofBeer.trainIds, pca.trainIds, pca.scores, cv.predictions, ofBeer.keptColumns, ofBeer.outputAxis, ofBeer.calibration.ids, kindsOfBeer.scores, kindsOfBeer.outputAxis, pca.axis, pca.components, pca.explainedVarianceRatio]);
+  const held = () => JSON.stringify([cal, beer, ofBeer.trainIds, pca.trainIds, pca.scores, cv.predictions, ofBeer.keptColumns, ofBeer.outputAxis, ofBeer.calibration.ids, kindsOfBeer.scores, kindsOfBeer.outputAxis, chosen, search.supportMask, search.intervals, resampled, ofBeer.coef, pca.axis, pca.components, pca.explainedVarianceRatio]);
   const before = held();
   const reached = [];
   for (const [what, call] of Object.entries(calls)) {

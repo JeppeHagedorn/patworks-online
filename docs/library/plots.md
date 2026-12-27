@@ -280,6 +280,40 @@ const { numOuter, responseCorrelations: [response = [NaN, NaN]] } = figure.info;
 print(`LV1 and LV2 explain more than half of ${numOuter} of ${figure.tables[0].columns[0].values.length} variables; the response correlates by ${response.map((r) => r.toFixed(2)).join(" and ")} with them`);
 ```
 
+## coefficients
+
+- Title: figure of the regression vector
+- Stage: model
+- Purpose: Draws the regression coefficients of a model over the axis: what each variable adds to the prediction, per unit of its signal.
+- Use it when: You want to see what a model does with a spectrum. The prediction is the spectrum, as the steps before the model leave it, times this line, plus a constant. Smooth waves at bands you know are a good sign; a line that jumps from one wavelength to the next is a model with too many components, or with too few samples. Compare it for one component more and one less: what matters stays.
+- Not when: You take a large coefficient for an important wavelength: where the signal hardly varies a large one does little, so look at plots.importance too. Nor is its sign that of the band: coefficients also take away what other substances add there. After a derivative the line belongs to the derivative. How sure each one is, plots.bootstrap shows.
+- Also called: regression coefficients, b vector, beta, b-coefficients, weights of the wavelengths, figure, chart
+- Needs: response
+- Model: pls, pcr
+- Compare with: loadings+LoadingsPlot, PLS
+- Evidence: plots_patworks.json#uses.coefficients; plots_reference.json#uses.coefficients
+
+| Option | What it does | Unit | Default | Start with |
+| --- | --- | --- | --- | --- |
+| response | Of a model of several responses the name of the one that is drawn; without it such a model is refused | | none | leave out |
+| exclude | Ranges of the axis to shade: [1400, 1500], or a list of them. It leaves nothing out of the figure or its numbers | axis units | none | leave out |
+
+<!-- expect: \d+ components?: the largest coefficient is at \S+, and from one variable to the next they change by \d+ % of their size -->
+```js
+// The regression vector with few components and with those of the model: when does it begin to jump?
+const last = template.steps.at(-1);
+for (const components of new Set([1, last.components])) {
+  const fitted = await pw.pipeline(...template.steps.slice(0, -1), last.op === "pcr" ? pw.pcr({ components }) : pw.pls({ components })).fit(cal);
+  const figure = await pw.plots.coefficients(fitted, cal, {});
+  plot(figure);
+  const [places, b] = figure.tables[0].columns.map(({ values }) => Array.from(values));
+  const sum = (list) => list.reduce((total, v) => total + Math.abs(v), 0);
+  const largest = b.reduce((best, v, j) => (Math.abs(v) > Math.abs(b[best]) ? j : best), 0);
+  const jumps = Math.round((100 * sum(b.slice(1).map((v, j) => v - b[j]))) / sum(b));
+  print(`${components} component${components > 1 ? "s" : ""}: the largest coefficient is at ${+places[largest].toPrecision(6)}, and from one variable to the next they change by ${jumps} % of their size`);
+}
+```
+
 ## predicted+PredictedVsActualPlot
 
 - Title: figure of predicted and measured values

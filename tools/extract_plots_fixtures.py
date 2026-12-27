@@ -6,6 +6,7 @@
 Two sources:
 
   tests     PlotApiTest, PlotApiGroupATest, PlotLoadingViewsTest,
+            PlotApiGroupBTest, PlotApiGroupCTest, PlotApiGroupDTest, PlotApiPipelineTest,
             PlotApiReviewFixesTest, AuditPlotFixesTest and PlottingTest: labels, legends, the numbers of a plot's Data and
             Info, errors; ScoreEllipseTest is with the diagnostics
             (extract_diagnostics_fixtures.py). Every case quotes MATLAB lines that must occur
@@ -32,7 +33,7 @@ import sys
 import numpy as np
 from scipy.special import betaincinv
 
-CLASSES = ["SpectraPlot", "ScoresPlot", "PredictedVsActualPlot", "LoadingsPlot", "ExplainedVariancePlot"]
+CLASSES = ["SpectraPlot", "ScoresPlot", "PredictedVsActualPlot", "LoadingsPlot", "ExplainedVariancePlot", "FeatureSelectionPlot"]
 
 
 class Source:
@@ -277,6 +278,67 @@ def loading_cases(root):
     }
 
 
+def uses_cases(root, spectra):
+    """What the tests of plot.coefficients, importance, contributions, stability, regions and bootstrap state, for the made-up spectra of spectra_cases: mean-centred PLS with two components on the 20 calibration samples, by a NIPALS written here."""
+    a, b, c, d, pipe, fixes, audit, old = (Source(root, f"{name}.m") for name in ("PlotApiGroupATest", "PlotApiGroupBTest", "PlotApiGroupCTest", "PlotApiGroupDTest", "PlotApiPipelineTest", "PlotApiReviewFixesTest", "AuditPlotFixesTest", "PlottingTest"))
+    X, y, axis = np.array(spectra["X"]), np.array(spectra["y"]), np.array(spectra["axis"])
+    calibration = np.array(spectra["roles"]) == "calibration"
+    mean, level = X[calibration].mean(axis=0), y[calibration].mean()
+    Xc = X[calibration] - mean
+    E, f = Xc.copy(), y[calibration] - level
+    W, T, P, q = [], [], [], []
+    for _ in range(2):
+        w = E.T @ f
+        w /= np.linalg.norm(w)
+        t = E @ w
+        p = E.T @ t / (t @ t)
+        W.append(w), T.append(t), P.append(p), q.append(f @ t / (t @ t))
+        E, f = E - np.outer(t, p), f - q[-1] * t
+    W, T, P, q = np.array(W).T, np.array(T).T, np.array(P).T, np.array(q)
+    turn = W @ np.linalg.inv(P.T @ W)
+    B = turn @ q
+    ss = np.sum(T**2, axis=0) * q**2
+    vip = np.sqrt(len(axis) * np.sum(W**2 * ss, axis=1) / np.sum(ss))
+    t = Xc @ B / np.linalg.norm(B)
+    explained = np.outer(t, Xc.T @ t / (t @ t))
+    ratio = np.sum(explained**2, axis=0) / np.sum((Xc - explained) ** 2, axis=0)
+    # Test sample S25 with a band that the model has never seen.
+    spiked = X.copy()
+    spiked[24] += 2 * np.exp(-(((axis - 1100) / 20) ** 2))
+    scores = (spiked - mean) @ turn
+    residual = spiked - mean - scores @ P.T
+    spread = np.var(T, axis=0, ddof=1)
+    return {
+        "coefficients": {"source": [a.pin("coefficientsAreInThePreprocessedSpace", "testCase.verifyEqual(h.Data.Coefficient, double(pls.Coef(1, :)).', AbsTol=1e-12);", "testCase.verifyEqual(h.Data.Axis, d.Axis.');", 'testCase.verifyEqual(string(h.Axes.XLabel.String), "Wavelength (nm)");', 'testCase.verifyTrue(contains(string(h.Axes.YLabel.String), "preprocessed space"));', 'testCase.verifyTrue(contains(string(h.Axes.YLabel.String), "API"));', "testCase.verifyEqual(h.Graphics.ZeroLine.Value, 0);", "'patworks:plot:Response');"),
+                                    pipe.pin("pipelineAndCoefficientsTakeTheResponseByName", 'Response="API", Visible="off");', "testCase.verifyEqual(coefficientsByName.Data, coefficientsByIndex.Data);", "'patworks:plot:Response');")],
+                         "components": 2, "values": B.tolist(), "intercept": float(level - mean @ B), "absTol": 1e-12, "xLabel": "Wavelength (nm)", "response": "API", "other": "Moisture", "error": "patworks:plot:Response"},
+        "importance": {"source": [a.pin("vipMatchesTheTextbookFormula", "vip = sqrt(p * sum((W ./ vecnorm(W)).^2 .* ss, 2) / sum(ss));", "testCase.verifyEqual(h.Data.Value, vip, RelTol=1e-10);", "testCase.verifyEqual(sum(h.Data.Value.^2), p, RelTol=1e-10);", "testCase.verifyEqual(h.Info.NumAbove, nnz(vip > 1));", "testCase.verifyEqual(h.Graphics.Threshold.Value, 1);"),
+                                  a.pin("selectivityRatioNeedsTheCalibrationData", "sr = sum(Xtp.^2, 1) ./ sum((Xp - Xtp).^2, 1);", "testCase.verifyEqual(h.Data.Value, sr.', RelTol=1e-6);", "testCase.verifyEmpty(h.Graphics.Threshold);")],
+                       "vip": vip.tolist(), "vipRelTol": 1e-10, "numAbove": int(np.sum(vip > 1)), "threshold": 1, "sr": ratio.tolist(), "srRelTol": 1e-6},
+        "contributions": {"source": [b.pin("function setup", "spiked(25, :) = spiked(25, :) + 2*exp(-((axis - 1100)/20).^2);"),
+                                     b.pin("contributionsExplainTheOutlier", "testCase.verifyEqual(h.Info.Row, 25);", "testCase.verifyEqual(sum(h.Data.Contribution), q(25), RelTol=1e-10);", "testCase.verifyEqual(h.Data.Contribution, h.Data.Amplitude.^2, AbsTol=1e-12);", "testCase.verifyEqual(h.Data.CalibrationMean, mean(residual.^2, 1).', AbsTol=1e-12);", "20 * mean(h.Data.CalibrationMean(spike)));", "testCase.verifyNumElements(h.Info.Top5, 5);",
+                                           'testCase.verifyEqual(string(h.Graphics.Legend.String), ["Sample S25" "Calibration mean"]);', "testCase.verifyEqual(sum(byRow.Data.Contribution), t2(25), RelTol=1e-8);", "d.rows([1 1 2]), \"S1\", Visible=\"off\"), 'patworks:plot:Sample');", "testCase.verifyError(@() patworks.plot.contributions(testCase.Model, d, \"nope\", ..."),
+                                     fixes.pin("contributionsNeverGuessBetweenRowAndSampleID", "numbered = plain.rows(2:2:40);", "'patworks:plot:AmbiguousSample');", "testCase.verifyEqual(byRow.Info.Row, 4);", "testCase.verifyEqual(byID.Info.Row, 20);", "testCase.verifyEqual(onlyRow.Info.Row, 3);")],
+                          "sample": "S25", "row": 25, "band": [1100, 20, 2], "q": float(np.sum(residual[24] ** 2)), "contributions": (residual[24] ** 2).tolist(), "amplitude": residual[24].tolist(), "average": np.mean(residual[calibration] ** 2, axis=0).tolist(), "t2": float(np.sum(scores[24] ** 2 / spread)),
+                          "relTol": 1e-10, "absTol": 1e-12, "t2RelTol": 1e-8, "times": 20, "numbered": {"every": 2, "ambiguous": 4, "id": [40, 20], "row": 3}, "errors": {"sample": "patworks:plot:Sample", "ambiguous": "patworks:plot:AmbiguousSample"}},
+        "stability": {"source": [d.pin("stabilityFromASelectionStabilityResult", "selector = @(X, y, ~) covariance(X, y) >= max(covariance(X, y)) / 2;", "NumResamples=10, Seed=8, Metadata=d.metadata(), NJobs=1);", "testCase.verifyEqual(h.Data.Frequency, result.SelectionFrequency(:), AbsTol=1e-12);", "testCase.verifyEqual(h.Info.Threshold, result.Threshold);", "testCase.verifyEqual(h.Info.StableIndices, result.StableIndices(:).');", "testCase.verifyEqual(h.Info.NumResamples, result.SuccessfulResamples);", "testCase.verifyNotEmpty(h.Graphics.Spectrum);", "testCase.verifyEqual(h.Axes.YLim, [0 1.05]);"),
+                                 d.pin("stabilityFromAFrequencyVector", "frequency = [0 0.1 0.6 0.9 1 0.4];", "testCase.verifyEmpty(h.Graphics.Threshold);", "limited = patworks.plot.stability(frequency, Threshold=0.5, Visible=\"off\");", "testCase.verifyEqual(limited.Info.StableIndices, [3 4 5]);", "patworks.plot.stability([0.2 1.4], Visible=\"off\"), ...", "'patworks:plot:StabilityResult');")],
+                      "resamples": 10, "seed": 8, "limits": [0, 1.05], "frequency": [0, 0.1, 0.6, 0.9, 1, 0.4], "threshold": 0.5, "stable": [3, 4, 5], "beyond": [0.2, 1.4], "error": "patworks:plot:StabilityResult"},
+        "regions": {"source": [c.pin("regionsFromAFittedSelector", "IndexSelector(Features=[1:5, 20:24, 50]).fit(d.X);", "testCase.verifyEqual(h.Data.FirstIndex, [1; 20; 50]);", "testCase.verifyEqual(h.Data.LastIndex, [5; 24; 50]);", "testCase.verifyEqual(h.Data.Low, [1000; 1190; 1490]);", "testCase.verifyEqual(h.Data.High, [1040; 1230; 1490]);", "testCase.verifyEqual(h.Data.NumVariables, [5; 5; 1]);", "testCase.verifyEqual(h.Info.MeanSpectrum, mean(d.X, 1), AbsTol=1e-12);", "testCase.verifyEqual(h.Graphics.Regions(1).Value, [1000 1045], AbsTol=1e-12);", "testCase.verifyEqual(h.Graphics.Regions(3).Value, [1485 1490], AbsTol=1e-12);"),
+                               c.pin("regionsComposePipelineSelectorsAndMasks", "pipe = patworks.Pipeline({patworks.preprocessing.IndexSelector(Features=11:40), ...", "patworks.preprocessing.IndexSelector(Features=1:10)}).fit(d);", "testCase.verifyEqual(find(h.Info.SupportMask), 11:20);", "mask = false(1, 50); mask([3 4 30]) = true;", "testCase.verifyEqual(height(fromMask.Data), 2);", "'patworks:plot:SupportSize');", "'patworks:plot:NoSelection');"),
+                               c.pin("regionsReadIntervalSearchResults", "mask = false(1, 50); mask(21:30) = true;", "'BestScore', 0.5, 'Scoring', \"rmse\");", 'testCase.verifyTrue(any(contains(card, "RMSECV 0.5 mg")));', 'testCase.verifyTrue(any(contains(card, "2 LV")));', "search = patworks.modelSelection.intervalPLSSearch(cal.X, cal.Y, Width=10, ...", "testCase.verifyEqual(fromSearch.Info.NumSelected, numel(search.SelectedIndices));"),
+                               old.pin("excludedIntervalsHandleDecreasingCoordinates", "[10 8 6 4 2],[1 2 3 2 1],[true false false true false]);", "testCase.verifyEqual(obj.getData().ExcludedRegions,[6 8;2 2]);")],
+                    "features": [*range(1, 6), *range(20, 25), 50], "first": [1, 20, 50], "last": [5, 24, 50], "low": [1000, 1190, 1490], "high": [1040, 1230, 1490], "count": [5, 5, 1], "shaded": [[1000, 1045], [1185, 1235], [1485, 1490]], "mean": X.mean(axis=0).tolist(), "absTol": 1e-12,
+                    "pipeline": {"steps": [[11, 40], [1, 10]], "selected": [11, 20]}, "mask": [3, 4, 30], "size": "patworks:plot:SupportSize", "none": "patworks:plot:NoSelection",
+                    "search": {"from": 21, "to": 30, "components": 2, "score": 0.5, "card": "RMSECV 0.5 mg", "width": 10, "most": 2},
+                    "falling": {"axis": [10, 8, 6, 4, 2], "spectrum": [1, 2, 3, 2, 1], "support": [True, False, False, True, False], "leftOut": [[6, 8], [2, 2]]}},
+        "bootstrap": {"source": [c.pin("bootstrapDrawsPointwiseAndSimultaneousBands", 'Method="percentile", Seed=1, NJobs=1, ...', 'testCase.verifyEqual(h.Info.Quantity, "VIP");', "testCase.verifyEqual(h.Data.Lower, result.VIP.Lower(:, 1), AbsTol=1e-12);", "testCase.verifyEqual(h.Data.SimultaneousUpper, result.VIP.SimultaneousUpper(:, 1), AbsTol=1e-12);", "testCase.verifyEqual(h.Data.Significant, result.VIP.Lower(:, 1) > 1);", "testCase.verifyEqual(h.Graphics.Reference.Value, 1);", "testCase.verifyEqual(numel(h.Graphics.Legend.String), 4);",
+                                       "testCase.verifyEmpty(coefficients.Graphics.Pointwise);", "block.SimultaneousLower(:, 1) > 0 | block.SimultaneousUpper(:, 1) < 0);", "'patworks:plot:BootstrapResult');"),
+                                 audit.pin("bootstrapIntervalsExcludingZeroAreMarked", "original = [0.5; -0.4; 0.1; 0.0; 0.3; -0.2];", "halfWidth = [0.2; 0.1; 0.3; 0.1; 0.35; 0.5];", "testCase.verifyEqual(points.XData, [1 2]);", "testCase.verifyEqual(points.YData, [0.5 -0.4], AbsTol=1e-12);", "testCase.verifyEmpty(byScore.Markers{1});")],
+                      "components": 2, "bootstraps": 50, "seed": 1, "error": "patworks:plot:BootstrapResult", "original": [0.5, -0.4, 0.1, 0.0, 0.3, -0.2], "halfWidth": [0.2, 0.1, 0.3, 0.1, 0.35, 0.5], "marked": [[1, 0.5], [2, -0.4]]},
+    }
+
+
 def array(value):
     """A list as MATLAB reads it: a matrix goes down its columns."""
     flat = np.array(value["data"], dtype=float)
@@ -294,7 +356,7 @@ def drawn_cases(root):
     names = {"PredictedVsActualPlot": ("X", "Y", "IdealX")}
     cases = [
         {"name": case["name"], "className": case["className"], "inputs": [array(value) for value in case["inputs"]], "options": json.loads(case["optionsJson"]),
-         "renderOptions": json.loads(case["renderOptionsJson"]), "legend": case["legend"], "lines": [{"label": line["label"], "x": array(line["x"]), "y": array(line["y"])} for line in case["lineData"]],
+         "renderOptions": json.loads(case["renderOptionsJson"]), "legend": case["legend"], **({"excluded": array(case["data"]["ExcludedRegions"])} if case["className"] == "FeatureSelectionPlot" else {}), "lines": [{"label": line["label"], "x": array(line["x"]), "y": array(line["y"])} for line in case["lineData"]],
          "points": [array(points) for points in case["scatterData"]], "ellipses": [{**ellipse, "center": array(ellipse["center"])} for ellipse in case["ellipses"]]}
         for case in fixture["cases"] if case["className"] in CLASSES
     ] + [
@@ -312,11 +374,11 @@ def main() -> None:
     out = {
         "source": "https://github.com/JeppeHagedorn/patworks", "patworksCommit": commit, "licence": "MIT, Copyright (c) 2026 JeppeHagedorn",
         "note": "Written by tools/extract_plots_fixtures.py: what PATworks' tests state of its plots. The noise of the data is NumPy's in place of MATLAB's randn.",
-        "spectra": spectra, "correlation": correlation_cases(root, spectra["data"]), "loadings": loading_cases(root), "scores": scores_cases(root), "predicted": predicted_cases(root), "drawn": drawn_cases(root),
+        "spectra": spectra, "correlation": correlation_cases(root, spectra["data"]), "loadings": loading_cases(root), "uses": uses_cases(root, spectra["data"]), "scores": scores_cases(root), "predicted": predicted_cases(root), "drawn": drawn_cases(root),
     }
     target = pathlib.Path(__file__).resolve().parents[1] / "crates/patworks-core/tests/fixtures/plots_patworks.json"
     target.write_text(json.dumps(out, separators=(",", ":")).replace('{"name":', '\n{"name":') + "\n")
-    print(f"wrote {target.name}: {len(out['spectra']['cases'])} cases of spectra, {len(out['correlation'])} of correlation, {len(out['loadings']) - 1} of loadings, {len(out['scores'])} of scores, {len(out['predicted'])} of predicted, {len(out['drawn']['cases'])} drawn; PATworks {commit[:7]}")
+    print(f"wrote {target.name}: {len(out['spectra']['cases'])} cases of spectra, {len(out['correlation'])} of correlation, {len(out['loadings']) - 1} of loadings, {len(out['uses'])} of what a model uses, {len(out['scores'])} of scores, {len(out['predicted'])} of predicted, {len(out['drawn']['cases'])} drawn; PATworks {commit[:7]}")
 
 
 if __name__ == "__main__":

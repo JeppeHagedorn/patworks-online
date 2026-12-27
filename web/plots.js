@@ -29,7 +29,7 @@ const LINES = { usual: 200, most: 1000 };
 const POINTS = { most: 20000, named: 12 };
 
 /** `needs`: what they take from patworks.js. */
-export function functions({ Dataset, PatworksError, formatG, onlyOptions, predictionMetrics, preparedRows, sameAxis, scoreEllipse, shown, stable }) {
+export function functions({ Dataset, PatworksError, engineCall, fitSteps, formatG, onlyOptions, predictionMetrics, preparedRows, sameAxis, scoreEllipse, shown, stable }) {
   /** An error with PATworks' identifier at its end, as the engine gives them. */
   const refuse = (code, message, id) => new PatworksError(code, `${message}${id ? ` (${id})` : ""}`);
 
@@ -1523,9 +1523,102 @@ export function functions({ Dataset, PatworksError, formatG, onlyOptions, predic
     };
   }
 
+  // ----------------------------------------------------- what the model uses
+
+  /** Refuse what is no fitted model: a promise of one, a template that was not fitted, or nothing. */
+  function fittedOne(name, model, id) {
+    if (typeof model?.then === "function") throw refuse("INVALID_OPTION", `The model given to ${name} is a promise: write await before the call that makes it.`, id);
+    if (typeof model?.fit === "function" && !model.rotation) throw refuse("NOT_FITTED", `${name} takes a fitted model: const fitted = await template.fit(cal).`, id);
+    if (model === null || typeof model !== "object" || model instanceof Dataset) throw refuse("UNSUPPORTED_MODEL", `${name} takes a fitted model first; got ${model instanceof Dataset ? "a dataset" : shown(model)}.`, id);
+  }
+  /** What a fitted model is, in a line: its kind, its number of components and the steps before it. */
+  function modelText(model) {
+    const { components, details, modelType } = model.base ?? model;
+    return describeModel({ modelType, steps: (model.base ?? model).steps }, components ?? details?.numComponentsFitted, modelType === "pcr" ? "PC" : "LV") + (model.base ? "  ·  rotated" : "");
+  }
+  const hasSteps = (model) => (model.base ?? model).steps?.length > 1;
+  /** Data and options of a call that may leave the data out: f(model, { ... }). */
+  const dataFirst = (data, options) => (options === undefined && isPlain(data) ? [undefined, data] : [data, options ?? {}]);
+  const optionalData = (name, data) => (data === undefined || data === null ? null : datasetOf(name, data));
+  const NUMBERED = "The variables stand in the order in which they reach the model, not on an axis.";
+  const isNumbered = ({ numbered, count }) => numbered && count > NAMED_VARIABLES;
+  /** The place of the highest value of a list, the first of equal ones; NaN is none. */
+  const highest = (list) => list.reduce((best, v, j) => (v > list[best] || (Number.isNaN(list[best]) && !Number.isNaN(v)) ? j : best), 0);
+  /** Lists of numbers one after the other. */
+  function joined(...lists) {
+    const all = new Float64Array(lists.reduce((sum, list) => sum + list.length, 0));
+    let at = 0;
+    for (const list of lists) all.set(list, at), (at += list.length);
+    return all;
+  }
+  const counted = (count, one) => `${count} ${one}${count === 1 ? "" : "s"}`;
+
+  /** Which of the responses of a model is asked for by its name: its place among them. */
+  function responseOf(name, model, asked, what) {
+    const names = (model.responseNames ?? [model.responseName ?? ""]).map((one) => one ?? "");
+    const said = names.map((one) => JSON.stringify(one)).join(", ");
+    if (asked === undefined || asked === null) {
+      if (names.length > 1) throw refuse("SEVERAL_RESPONSES", `${name} draws ${what} of one response, and this model has ${names.length} (${said}): say which, as in { response: ${JSON.stringify(names[0])} }.`, "patworks:plot:Response");
+      return { at: 0, label: names[0] };
+    }
+    const at = typeof asked === "string" ? names.findIndex((one) => one.trim().toLowerCase() === asked.trim().toLowerCase()) : -1;
+    if (at < 0) throw refuse("INVALID_OPTION", `response of ${name} is the name of a response of the model (${names.some(Boolean) ? said : "its one response has no name: leave response out"}); got ${shown(asked)}.`, "patworks:plot:Response");
+    return { at, label: names[at] };
+  }
+
+  /**
+   * coefficients(model, dataset, { response, exclude, title, subtitle }): the
+   * regression vector of a fitted model over the axis (patworks.plot.coefficients),
+   * of every regression that has one: pls(), pcr(), mlr(), robustPls(),
+   * huberPls(), predictorEnvelope(), and svr() and lssvm() with a linear
+   * kernel. The coefficients apply to the spectra after the steps before the
+   * model. `response`: of a model of several, the name of the one that is
+   * drawn. The dataset gives the axis its name; without it,
+   * coefficients(model, { ... }).
+   */
+  async function coefficients(model, data, given) {
+    const name = "plots.coefficients()";
+    const [rows, options] = dataFirst(data, given);
+    onlyOptions(name, options, ["response", "exclude", "title", "subtitle"]);
+    const dataset = optionalData(name, rows);
+    const heading = headings(name, options, { title: "Regression vector" });
+    const ranges = rangesOf(name, options.exclude);
+    fittedOne(name, model, "patworks:plot:NoCoefficients");
+    const B = model.coef ?? model.details?.coef;
+    if (!isList(B) || !B.length || !isList(model.axis)) throw refuse("UNSUPPORTED_MODEL", `${name} needs a regression with one coefficient for each variable, as pls(), pcr(), mlr(), robustPls(), huberPls(), predictorEnvelope(), and svr() and lssvm() with kernel: "linear"; ${model.modelType ?? "this model"} has none.`, "patworks:plot:NoCoefficients");
+    const { at, label: response } = responseOf(name, model, options.response, "the coefficients");
+    const variables = variablesOf(name, model, dataset);
+    const b = Float64Array.from({ length: variables.count }, (_, j) => B[at * variables.count + j]);
+    const constant = model.intercept ?? model.details?.intercept;
+    // (That of a predictorEnvelope() is the prediction at the mean spectrum; here it is the one that these coefficients ask for: spectrum times b, plus it.)
+    const { center } = model.modelType === "PredictorEnvelope" ? model.details : {};
+    const intercept = (isList(constant) ? constant[at] : constant ?? NaN) - (center ? b.reduce((sum, v, j) => sum + v * center[j], 0) : 0);
+    const preprocessed = hasSteps(model);
+    const { marks: spans, legend } = shaded(ranges, variables.axis.domain);
+    const { x, values: y } = variables.spaced(b, 1);
+    const top = highest(b.map(Math.abs));
+    return {
+      figure: FORM,
+      kind: "coefficients",
+      title: heading.title,
+      subtitle: heading.subtitle ?? [...(response ? [response] : []), modelText(model), ...(preprocessed ? ["applies after preprocessing"] : []), ...(dataset ? [describeData(dataset)] : [])].join("  ·  "),
+      panels: [{
+        x: variables.axis,
+        y: { label: `Coefficient${preprocessed ? PREPROCESSED : ""}`, domain: roomy(rangeOf(b, [0])) },
+        marks: [...spans, { mark: "rule", axis: "y", at: 0 }, { mark: "lines", x, y, count: 1, colour: 1 }],
+      }],
+      legend,
+      ...(isNumbered(variables) && { note: NUMBERED }),
+      says: `The regression coefficients${response ? ` for ${response}` : ""} of ${counted(variables.count, "variable")}; the largest is ${rounded(b[top], 3)} at ${variables.names[top]}.`,
+      tables: [{ name: "Coefficients", columns: [variables.column, { name: "Coefficient", values: b }] }],
+      info: { response, intercept, preprocessed, exclude: ranges },
+    };
+  }
+
   // Each on copies of what it is given, taken as it is called.
   return Object.fromEntries(Object.entries({
     spectra, scores, predicted,
     loadings, loadingsHeatmap, scree, correlation, biplot, correlationLoadings,
+    coefficients,
   }).map(([name, make]) => [name, async (...given) => make(...given.map((value) => stable(value)))]));
 }

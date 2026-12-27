@@ -26,6 +26,8 @@ shows, not from the port:
             degrees of freedom) of each part of the study and of all samples
             on components 1 and 2: its widths and angle are from
             numpy.linalg.eigh of the covariance.
+  uses      PLS after SNV on the calibration samples: the regression vector, VIP, the
+            selectivity ratio, and Q and T2 of one spectrum over the wavelengths.
   loadings  The calibration of the same study. Three principal components by
             numpy.linalg.svd, and three latent variables of PLS by NIPALS on
             the spectra after SNV: loadings and (PLS) weights at every 25th
@@ -144,6 +146,32 @@ def correlation_of(X, y):
     }
 
 
+def uses_of(X, y):
+    """PLS with three latent variables after SNV: coefficients, VIP, selectivity ratio, and the shares of Q and T2 of one spectrum and on average."""
+    snv = (X - X.mean(axis=1, keepdims=True)) / X.std(axis=1, keepdims=True)
+    Z = snv - snv.mean(axis=0)
+    T, W, P, _ = nipals(snv, y, 3)
+    turn = W.T @ np.linalg.inv(P @ W.T)
+    q = np.linalg.lstsq(T, y - y.mean(), rcond=None)[0]
+    b = turn @ q
+    weight = np.sum(T**2, axis=0) * q**2
+    vip = np.sqrt(Z.shape[1] * (W.T**2 @ weight) / np.sum(weight))
+    # The variance along the target projection against that beside it, variable by variable (Rajalahti).
+    t = Z @ (b / np.linalg.norm(b))
+    along = np.outer(t, Z.T @ t) / (t @ t)
+    ratio = np.sum(along**2, axis=0) / np.sum((Z - along) ** 2, axis=0)
+    residual = Z - T @ P
+    # T2 over the variables: the scores in units of their spread, carried back by the nearest orthonormal loadings.
+    left, _, right = np.linalg.svd(P.T, full_matrices=False)
+    share = (T / T.std(axis=0, ddof=1)) @ (left @ right).T
+    some = lambda v: {"every": v[::EVERY].tolist(), "sum": float(np.sum(np.abs(v)))}
+    row = 6
+    return {
+        "numComponents": 3, "coefficients": some(b), "intercept": float(y.mean() - snv.mean(axis=0) @ b), "vip": some(vip), "above": int(np.sum(vip > 1)), "sr": some(ratio),
+        "contributions": {"row": row, "q": {**some(residual[row] ** 2), "average": some(np.mean(residual**2, axis=0))}, "t2": {**some(share[row] ** 2), "average": some(np.mean(share**2, axis=0))}},
+    }
+
+
 def predicted_of(X, y, calibration):
     mean, level = X[calibration].mean(axis=0), y[calibration].mean()
     _, _, vectors = np.linalg.svd(X[calibration] - mean, full_matrices=False)
@@ -178,6 +206,7 @@ def main() -> None:
         "scores": scores_of(X, np.array([role == "calibration" for role in roles])),
         "loadings": loadings_of(X[:40], y[:40]),
         "correlation": correlation_of(X[:40], y[:40]),
+        "uses": uses_of(X[:40], y[:40]),
         "predicted": predicted_of(X, np.array(beer["calibration"]["y"] + beer["test"]["y"], dtype=float), np.array([role == "calibration" for role in roles])),
     }
     target = ROOT / "crates/patworks-core/tests/fixtures/plots_reference.json"

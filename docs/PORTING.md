@@ -14,7 +14,7 @@ What each status means:
 
 A page view reproduces the question a PATworks plot answers, not its options or its look. A plot is ported when `pw.plots` answers the same question with the same numbers, from a script and in the Library; its look and MATLAB's linked windows are not. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser; rows added in wave 10 were not judged (–). No status claims equality with MATLAB, which has not been run.
 
-Summary: 219 ported, 46 partly ported, 0 in progress, 5 planned, 4 waiting for a real need, 21 excluded, 20 page view, 34 page view in part, 36 no page view yet (of 385).
+Summary: 220 ported, 46 partly ported, 0 in progress, 5 planned, 4 waiting for a real need, 21 excluded, 19 page view, 34 page view in part, 36 no page view yet (of 385).
 
 The 385 rows name 405 of the 410 public functions and classes; the other 5 are old names kept for compatibility, noted at the row of the current name.
 
@@ -429,7 +429,7 @@ The 385 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `bootstrap` | no page view yet | – | – | the numbers: `pw.bootstrapPLS`, `pw.bootstrapPCA` |
 | `candidates` | page view in part | – | – | `index.html#chart-grid-pls`, `index.html#chart-grid-pcr`: one cross-validation curve per preprocessing chain, the selected one thicker, each with its component count marked (`index.html#grid-table` lists them); missing: candidates of your own, the result of `pw.plsPathSearch` or `pw.gridSearch`, a tolerance line |
 | `classScores` | no page view yet | – | – | the Coomans plot; the numbers: `pw.simca` |
-| `coefficients` | page view | – | – | `index.html#chart-coef`: PLS and PCR |
+| `coefficients` | ported | – | – | `pw.plots.coefficients`: `pls()`, `pcr()`, `mlr()`, `robustPls()`, `huberPls()`, `predictorEnvelope()`, a rotated PLS, and `svr()` and `lssvm()` with a linear kernel; of several responses the one that `response` names (never the first without a word, which PATworks draws). In the page: `index.html#chart-coef` (PLS and PCR) |
 | `comparison` | no page view yet | – | – | the numbers: `pw.pairedModelComparison` |
 | `confusion` | page view | – | – | `index.html#class-confusion-cv`, `index.html#class-confusion-test`: PLS-DA, counts |
 | `contributions` | no page view yet | – | – | the numbers: `fitted.modelContributions()` |

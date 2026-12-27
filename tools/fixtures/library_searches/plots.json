@@ -12,5 +12,6 @@
  "heatmap": ["loadingsHeatmap"],
  "scree plot": ["scree+ExplainedVariancePlot"],
  "scores and loadings": ["biplot"],
- "correlation circle": ["correlationLoadings"]
+ "correlation circle": ["correlationLoadings"],
+ "regression vector": ["coefficients"]
 }
