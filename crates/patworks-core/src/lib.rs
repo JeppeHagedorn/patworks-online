@@ -61,6 +61,7 @@
 //! | [`smoothers`] | `+preprocessing` baselines, smoothers, SIMCADerivative, EISC, OPLEC, SpectralBandFeatures |
 //! | [`background_fit`], [`beads`], [`vsn`] | `+preprocessing/{BackgroundFit,BEADS,VSN}.m`, `+internal/beads{PCG,Filter}.m`, `+internal/*VariableSorting.m`, steps of [`smoothers`] |
 //! | [`regressors`] | HuberPLS, KernelPLS, LocallyWeightedPLS, LSSVM, SBC, SPORT, DomainInvariantPLS |
+//! | [`robust`] | `+decomposition/RobustPCA.m` and `+regression/RobustPLS.m` with `+internal/+robust` (ROBPCA, FAST-MCD, RSIMPLS), and their part of `sampleDiagnostics` and `latentDiagnostics` |
 //! | [`augment`] | `+patworks/+augmentation` (seven augmenters, `internal.RandomState`) |
 //! | [`multiway`] | `+patworks/+multiway/MultiwayPCA.m`                      |
 //! | [`doe`]   | `+patworks/+doe/{modelMatrix,diagnostics,ResponseSurfaceModel,desirability,asca}.m` |
@@ -180,6 +181,7 @@ pub mod reference_run;
 pub mod registration;
 pub mod regression_statistics;
 pub mod regressors;
+pub mod robust;
 pub mod sample_diagnostics;
 pub mod sampling;
 pub mod screening;
@@ -197,6 +199,7 @@ pub mod splits;
 pub mod stability;
 pub mod supervised_pipeline;
 pub mod svd;
+pub mod svm;
 pub mod topsvd;
 pub mod transfer;
 pub mod transfer_projection;
@@ -216,23 +219,47 @@ pub mod predictor_envelope;
 // ---- robust
 
 // ---- explain
+pub mod explain;
 
 // ---- impute
+pub mod pca_imputer;
 
 // ---- svm
 
 // ---- projection
+pub mod kernel_pca;
+pub mod rotation;
+pub mod sparse_pca;
 
 // ---- maps
+pub mod embedding;
+pub mod tsne;
+pub mod umap;
 
 // ---- multiway
+pub mod mlpca;
+pub mod npls;
+pub mod parafac;
+pub mod tensor;
+pub mod tucker;
 
 // ---- imaging
+pub mod spectral_similarity;
+pub mod streaming_rx;
+pub mod target_detection;
+pub mod unmixing;
 
 // ---- trees
 pub mod trees;
 
 // ---- regression
+pub mod bayesian_cls;
+pub mod consistency;
+pub mod gaussian_process;
+pub mod paired_barlow;
+
+// ---- performance
+pub mod method_performance;
 
 pub use cv::{cross_validate, cross_validate_pls, CvModel, CvResult};
 pub use error::{Error, Result};

@@ -85,6 +85,8 @@ const gaps = dataset(true);
 /** The same rows and classes, each with the numeric reference of another row. */
 const shuffle = (d) => new pw.Dataset({ ...d, y: d.y.map((_, i) => d.y[(7 * i + 5) % n]) });
 const shuffled = shuffle(full);
+/** The same rows and classes with two responses, the first theirs. (What each function does with them: tools/check_responses.mjs.) */
+const several = (({ y, responseName: _, responseUnit: __, ...rest }) => new pw.Dataset({ ...rest, Y: Float64Array.from({ length: 2 * n }, (_, k) => (k % 2 ? data.X[k >> 1][20] : y[k >> 1])), responseNames: ["first", "second"] }))(full);
 const { external, pure } = data;
 /** Three folds of whole groups (g0 and g3, g1 and g4, g2 and g5). */
 const foldIds = data.y.map((_, i) => 1 + (Math.floor(i / 6) % 3));
@@ -199,7 +201,8 @@ const byHand = async (make, d, folds) => {
     const fitted = await make().fit(d.take(rows.filter((i) => folds[i] !== f)));
     const predicted = outputs(await fitted.predict(d.take(test)));
     fitted.dispose?.();
-    test.forEach((i, j) => (out[i] = predicted[j]));
+    const q = predicted.length / test.length; // (of several responses a row of values for each)
+    predicted.forEach((v, k) => (out[test[Math.floor(k / q)] * q + (k % q)] = v));
   }
   return out;
 };
@@ -437,6 +440,7 @@ const NOT_ROUTES = [
   ["it makes a model step (its views are the route \"sportView\")", ["sport"]],
   ["it names the options of steps and fits nothing", ["resolveSteps"]],
   ["it runs one FoldPLSSelector, which it makes itself", ["plsSelectionWorkflow"]],
+  ["it writes the template down, which is then fitted by the route \"fit\"", ["recipe"]],
   ["it fits an object of its own, not a pipeline or its steps", ["refitTransfer", "checkMetadataFunction"]],
 ];
 
@@ -639,6 +643,30 @@ for (const [kind, f] of Object.entries(FAILING)) {
   for (const [part, of] of Object.entries(f.folds)) for (const [name, run] of Object.entries(FAILS)) put("a fold that fails", name, `${kind}: ${part}`, await cell(() => withDetails(() => run(f, part, of))));
 }
 for (const [name, run] of Object.entries(DOUBLE)) put("two reasons", name, "answer", await cell(run));
+const otherwise = [];
+const together = [];
+/** The routes that take a model which learns several: how the folds of a cross-validation go, and its predictions in what the route gives. */
+const LEARN_SEVERAL = { fit: [null, ([predicted]) => predicted], cv: [foldIds, ({ predicted }) => predicted], splits: [Array.from(kfold.foldIds), ([predicted]) => predicted], grid: [foldIds, ([, predicted]) => predicted], nested: [foldIds, ([, , predicted]) => predicted] };
+/** One cell on the dataset of two responses. What runs there and learns none gives what it gives with one; what learns them predicts both, a cross-validation as the refit of every fold by hand. */
+const withSeveral = async (section, row, column, route, make) => {
+  const c = put(section, row, column, await cell(() => ROUTES[route](make, several)));
+  if (!c.ok) return;
+  const learns = contract.planOf(make(), "fit", { responses: several.responseNames }).several;
+  if (learns && route === "perm") {
+    together.push(`${row}, ${column}`);
+    const { rmse } = await pw.crossValidate(make(), several, { foldIds });
+    if (!Object.is(c.value[0], rmse) || c.value[1].length !== 2 || !c.value[1].every(Number.isFinite)) otherwise.push(`${row}, ${column}: the statistic ${c.value[0]} is not the RMSECV, ${rmse}`);
+  } else if (learns && route in LEARN_SEVERAL) {
+    together.push(`${row}, ${column}`);
+    const [folds, predictedOf] = LEARN_SEVERAL[route];
+    const predicted = predictedOf(c.value);
+    if (predicted.length !== 2 * n || !predicted.every(Number.isFinite)) otherwise.push(`${row}, ${column}: ${predicted.length} predictions of ${n} rows`);
+    const verdict = folds ? agreement({ ok: true, value: { predicted } }, await cell(() => byHand(make, several, folds))) : "bits";
+    if (verdict !== "bits") otherwise.push(`${row}, ${column}: ${verdict}`);
+  } else if (c.token !== (await cell(() => ROUTES[route](make, full))).token) otherwise.push(`${row}, ${column}`);
+};
+for (const model of Object.keys(MODELS)) for (const route of Object.keys(ROUTES)) if (route !== "build") await withSeveral("several responses", model, route, route, () => template(NONE, model));
+for (const step of Object.keys(STEPS)) for (const model of ["pls", "plsda"]) if (step !== NONE) await withSeveral("a step, several responses", step, `${model} fit`, "fit", () => template(step, model));
 
 const pairs = { bits: 0, refused: 0 };
 const wrongPairs = [];
@@ -830,6 +858,7 @@ for (const [route, { limit }] of Object.entries(REFITS)) {
   const { runs, refused: not, worst, wrong: off } = refits[route];
   check(`${route} gives the numbers of the refit by hand with ${runs} steps, to ${worst.toExponential(1)} (limit ${limit}); refused: ${not.join(", ")}`, runs > 0 && !off.length, `${off.length}: ${off.slice(0, 20).join("\n         ")}`);
 }
+check(`on a dataset with several responses, what learns none of them gives what it gives with one, and the ${together.length} cells that learn them predict all, a cross-validation as the refit of every fold by hand, a permutation test with the RMSECV of those folds, bit for bit`, together.length > 0 && !otherwise.length, `${otherwise.length}: ${otherwise.slice(0, 20).join("\n         ")}`);
 check(`screenPLSDA's out-of-fold labels are those of the pipeline refitted by hand on every fold (${screens.counts} counts)`, screens.counts > 0 && !screens.wrong.length, `${screens.wrong.length}: ${screens.wrong.slice(0, 20).join("\n         ")}`);
 check(`plsdaPathSearch scores every count as the pipeline refitted by hand on every fold (${paths.counts} counts)`, !paths.wrong.length, `${paths.wrong.length}: ${paths.wrong.slice(0, 20).join("\n         ")}`);
 check(`a step in a view of sport() is that step before sport() (${Object.values(unrecorded.sportView).filter((c) => c.ok).length} steps)`, !wrongViews.length, `${wrongViews.length}: ${wrongViews.slice(0, 20).join("\n         ")}`);
@@ -1246,6 +1275,7 @@ console.log("\nThe declaration (web/contract.js)\n");
     missing: "the step fills missing values, which the steps around it do not take",
     chain: "the route runs the start module's plain steps, and this one is fitted in the engine's chain",
     family: "the route hands its steps to the engine in one piece, and a step of a later family is fitted between the engine's",
+    "no-value": "the model says inside or outside of a boundary, and the route needs a predicted value or class to score",
   };
   const doc = `${root}docs/PORTING.md`;
   const [START, END] = ["<!-- refusals: written by tools/check_contract.mjs --write -->", "<!-- end of refusals -->"];
@@ -1284,6 +1314,11 @@ console.log("\nThe declaration (web/contract.js)\n");
       const key = [names.join(", "), before.split(", ").length === models.length ? "any model it reaches" : before || "its own model or none", why].join(" | ");
       merged.set(key, [...(merged.get(key) ?? []), route]);
     }
+  }
+  // A model without a value to score: refused whatever stands before it.
+  for (const op of Object.keys(contract.MODELS).filter((op) => contract.MODELS[op].kind === "detector")) {
+    const refused = Object.keys(contract.ROUTES).filter((route) => contract.ROUTES[route].kinds && contract.planOf({ steps: [{ op }] }, route, { got: "", k: 0, what: "" }).refusal?.reason === "model");
+    merged.set(`any or none | ${op} | no-value | runs | stays refused`, refused);
   }
   const table = [
     START,

@@ -24,7 +24,9 @@
 //
 // Exits non-zero on any failure.
 
-import { readFileSync, readdirSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { answers, launchBrowser, leftLoaded, loadedAll, root, servePage, web } from "./page_browser.mjs";
 import { applySplitCard, idle, openSpectra } from "./saved_analyses.mjs";
@@ -1140,6 +1142,67 @@ section("a message, and the red words of a split", async () => {
   await page.context().close();
 });
 
+section("a message that comes while the browser tells of sizes", async () => {
+  // Seen in WebKit once in twelve runs: a file is read, and what the page says of it comes between two observers of one frame.
+  const page = await opened("/#stage=data");
+  const before = errors.length;
+  const got = await page.evaluate(async () => {
+    const [message, probe] = [document.getElementById("file-status"), document.createElement("div")];
+    let deep = document.querySelector("main");
+    for (let k = 0; k < 12; k++) deep = deep.appendChild(document.createElement("div")); // (told of its size after all that the page watches)
+    deep.append(probe);
+    const frames = async (count) => { for (let k = 0; k < count; k++) await new Promise(requestAnimationFrame); };
+    const said = [];
+    let words = "";
+    new ResizeObserver(() => (message.textContent = words)).observe(probe);
+    await frames(3);
+    for (const text of ["Opened a file.", "Opened a file, with a few words about it, and then some more, so that it takes more than one line of the page.", ""]) {
+      words = text;
+      probe.style.height = `${text.length + 1}px`;
+      await frames(3);
+      said.push(["message" in document.documentElement.dataset, document.documentElement.style.getPropertyValue("--said") === (text ? `${message.offsetHeight + 8}px` : "0px")]);
+    }
+    return said;
+  });
+  await page.waitForTimeout(100);
+  check("shown and hidden, with room for it under the page, and no error", [got, errors.slice(before)], [[[true, true], [true, true], [false, true]], []]);
+  await page.context().close();
+});
+
+section("a message that makes the page need a scroll bar", async () => {
+  // Where a scroll bar takes its width from the page, all that the page watches gets narrower with it: once, and not in the frame that measured the message.
+  const barred = await launchBrowser({ bars: true });
+  for (const size of [...SIZES, { width: 375, height: 700 }]) {
+    const context = await barred.newContext({ viewport: size, hasTouch: true, serviceWorkers: "block" });
+    const page = leftLoaded(await context.newPage());
+    const own = [];
+    page.on("pageerror", (error) => own.push(error.message));
+    await page.goto(`${origin}/#stage=data`);
+    await loadedPage(page);
+    await idle(page);
+    const came = [];
+    for (const stage of ["data", "compare", "predict"]) {
+      await page.evaluate((id) => (location.hash = `stage=${id}`), stage);
+      await at(page, stage);
+      const say = (words) => page.evaluate(async (text) => {
+        document.getElementById("file-status").textContent = text;
+        for (let frame = 0; frame < 5; frame++) await new Promise(requestAnimationFrame);
+        const { scrollHeight, clientHeight } = document.documentElement;
+        return scrollHeight > clientHeight;
+      }, words);
+      await say("");
+      await page.setViewportSize({ width: size.width, height: 6000 });
+      const height = (await page.evaluate(() => document.body.offsetHeight)) + 10; // (the window in which the stage just fits)
+      await page.setViewportSize({ width: size.width, height });
+      const [before, after] = [await say(""), await say("Opened a file, with a few words about it.")];
+      came.push([before, after]);
+    }
+    check(`${size.width} px wide: it comes with the message in three stages, and no page logs an error`, [came, own], [Array(3).fill([false, true]), []]);
+    await context.close();
+  }
+  await barred.close();
+});
+
 section("a message from one page whose advice was followed, or that sends nowhere", async () => {
   const said = (page) => page.evaluate(() => ("message" in document.documentElement.dataset ? document.getElementById("file-status").textContent : null));
   const to = async (page, view, stage) => {
@@ -1465,7 +1528,7 @@ section("one run shows every failure, and only one without any is published", ()
   // What was played holds only if a check that fails is a step that fails: none is let through, and nothing after a command takes its place.
   const letThrough = (workflow) => [
     ...(workflow.match(/continue-on-error:.*/g) ?? []),
-    ...[...workflow.matchAll(/^ *(?:- )?(?:run: )?(.*\bnode (?:tools|examples)\/.*)$/gm)].map(([, command]) => command).filter((command) => !/^node [\w/]+\.mjs(?: --[\w-]+(?:=(?:"[^"]*"|[\w-]+))?)*$/.test(command)),
+    ...[...workflow.matchAll(/^ *(?:- )?(?:run: )?(.*\bnode (?:tools|examples)\/.*)$/gm)].map(([, command]) => command).filter((command) => !/^node [\w/]+\.mjs(?: --[\w-]+(?:=(?:"[^"]*"|[\w-]+))?| "[^"`]*")*$/.test(command)),
   ];
   const core = "        run: node tools/check_page_core.mjs\n";
   check("a check that fails is a step that fails: no step goes on after an error, and no command has another after it", [
@@ -1490,6 +1553,15 @@ section("a suite whose browser stops answering ends", async () => {
   check("... in WebKit twice what it took at most, and the job as long as all of its steps", [Object.entries(TOOK).filter(([run, took]) => !(new Map(inWebKit).get(run) >= 2 * took)), jobs.map((job) => minutes(job, 4) >= job.split(/^ {6}- /m).slice(1).reduce((sum, step) => sum + minutes(step, 8), 0))], [[], [true, true, true]]);
   // Everywhere: a new size that is never answered is a failure, not a wait without end.
   check("a new size that the browser never answers fails, and says so", await answers(new Promise(() => {}), 50).then(() => "came", (error) => error.message), "The browser stopped answering (0.05 s for a new size of the window). Run the suite again.");
+  // ... and the suite starts once more, whole; it does not go on, and a second time it fails, as any other error does.
+  const played = (body) => {
+    const file = join(mkdtempSync(join(tmpdir(), "hang-")), "suite.mjs");
+    writeFileSync(file, `import { answers } from ${JSON.stringify(new URL("page_browser.mjs", import.meta.url).href)};\nconsole.log("starts");\n${body}\nconsole.log("ends");\n`);
+    const { status, stdout } = spawnSync(process.execPath, [file], { encoding: "utf8", env: { ...process.env, PAGE_ONCE_MORE: "" } });
+    return [status, stdout.split("\n").filter((line) => /^(starts|ends|The browser stopped)/.test(line)).map((line) => line.split(" ").slice(0, 3).join(" "))];
+  };
+  const hangs = "await answers(new Promise(() => {}), 50);";
+  check("a suite whose browser hangs runs once more from the start, and passes only if that does", [played(`if (!process.env.PAGE_ONCE_MORE) ${hangs}`), played(hangs), played('throw new Error("another");')], [[0, ["starts", "The browser stopped", "starts", "ends"]], [1, ["starts", "The browser stopped", "starts"]], [1, ["starts"]]]);
 });
 
 section("a page made out of date by another tab", async () => {

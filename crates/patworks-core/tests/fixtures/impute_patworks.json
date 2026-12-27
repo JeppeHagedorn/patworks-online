@@ -1,0 +1,315 @@
+{
+ "source": "https://github.com/JeppeHagedorn/patworks",
+ "patworksCommit": "004e1f45ea3ed8004a0a8410982dfc1739e4fd75",
+ "note": "Transcribed from the MATLAB tests named in each case's source.",
+ "data": {
+  "source": {
+   "file": "tests/PCAImputerTest.m",
+   "test": "gappedData",
+   "lines": [
+    194,
+    195,
+    197,
+    198
+   ],
+   "matlab": [
+    "full = randn(stream, 36, 2) * randn(stream, 2, 9) + 0.1 * randn(stream, 36, 9);",
+    "y = full(:, 3) - 0.25 * full(:, 5);",
+    "X(1:4:end, 3) = NaN;",
+    "X(4:5:end, 6) = NaN;"
+   ]
+  },
+  "rows": 36,
+  "cols": 9,
+  "factors": 2,
+  "noise": 0.1,
+  "y": [
+   [
+    2,
+    1.0
+   ],
+   [
+    4,
+    -0.25
+   ]
+  ],
+  "gaps": [
+   {
+    "from": 0,
+    "every": 4,
+    "column": 2
+   },
+   {
+    "from": 3,
+    "every": 5,
+    "column": 5
+   }
+  ]
+ },
+ "folds": {
+  "source": {
+   "file": "tests/PCAImputerTest.m",
+   "test": "threeFolds",
+   "lines": [
+    188
+   ],
+   "matlab": [
+    "folds = mod((0:size(X, 1) - 1).', 3) + 1;"
+   ]
+  },
+  "count": 3
+ },
+ "pipeline": {
+  "source": {
+   "file": "tests/PCAImputerTest.m",
+   "test": "imputedPLS",
+   "lines": [
+    183,
+    184
+   ],
+   "matlab": [
+    "patworks.preprocessing.PCAImputer(NumComponents=2, MaxIterations=maxIterations), ...",
+    "patworks.regression.PLS(NumComponents=2)});"
+   ]
+  },
+  "numComponents": 2,
+  "plsComponents": 2
+ },
+ "iteration": {
+  "source": {
+   "file": "tests/PCAImputerTest.m",
+   "test": "calibrationGapsTakeTheValuesOfTheIteration",
+   "lines": [
+    30,
+    32,
+    33,
+    35,
+    39,
+    41
+   ],
+   "matlab": [
+    "step = patworks.preprocessing.PCAImputer(MaxIterations=1, Tolerance=1e-14);",
+    "testCase.verifyEqual(filled(gaps), expected(gaps), AbsTol=1e-12);",
+    "testCase.verifyEqual(filled(~gaps), X(~gaps));",
+    "testCase.verifyFalse(fitted.Converged);",
+    "testCase.verifyGreaterThan(norm(again(gaps) - filled(gaps)), 1e-5);",
+    "testCase.verifyEqual(model.Steps{2}.XMean, mean(expected, 1), AbsTol=1e-12);"
+   ]
+  },
+  "options": {
+   "maxIterations": 1,
+   "tolerance": 1e-14
+  },
+  "converged": false,
+  "tolerance": 1e-12,
+  "againMoreThan": 1e-05
+ },
+ "newRows": {
+  "source": {
+   "file": "tests/PCAImputerTest.m",
+   "test": "newRowsAreFilledByTrimmedScoreRegression",
+   "lines": [
+    46,
+    52,
+    53,
+    60,
+    61,
+    63,
+    64,
+    65,
+    66
+   ],
+   "matlab": [
+    "fitted = fit(patworks.preprocessing.PCAImputer(NumComponents=2), X);",
+    "seen([2 4 5]) = false;",
+    "query = 1.15 * X(1:4, :) + 0.01;",
+    "scores * V(~seen, :).' + center(~seen), AbsTol=1e-11);",
+    "testCase.verifyEqual(filled(:, seen), query(:, seen));",
+    "testCase.verifyEqual(transform(fitted, query(3, :)), filled(3, :), AbsTol=1e-11);",
+    "testCase.verifyEqual(transform(fitted, X), X);",
+    "testCase.verifyTrue(fitted.Converged);",
+    "testCase.verifyEqual(fitTransform(fitted, X), X);"
+   ]
+  },
+  "options": {
+   "numComponents": 2
+  },
+  "missing": [
+   1,
+   3,
+   4
+  ],
+  "rows": 4,
+  "times": 1.15,
+  "plus": 0.01,
+  "tolerance": 1e-11
+ },
+ "heldOut": {
+  "source": {
+   "file": "tests/PCAImputerTest.m",
+   "test": "heldOutRowsDoNotChangeTheFit",
+   "lines": [
+    74,
+    75,
+    80,
+    81,
+    82
+   ],
+   "matlab": [
+    "X(folds == 1, :) = 100 + X(folds == 1, :);",
+    "y(folds == 1) = -y(folds == 1);",
+    "testCase.verifyEqual(second{1}.PCAModel.ImputedValues, first{1}.PCAModel.ImputedValues);",
+    "testCase.verifyEqual(second{1}.PCAModel.Mean, first{1}.PCAModel.Mean);",
+    "testCase.verifyEqual(second{2}.Coef, first{2}.Coef);"
+   ]
+  },
+  "maxIterations": 500,
+  "fold": 0,
+  "plus": 100
+ },
+ "record": {
+  "source": {
+   "file": "tests/PCAImputerTest.m",
+   "test": "crossValidationRecordsEveryFold",
+   "lines": [
+    89,
+    90,
+    92,
+    93,
+    94,
+    95,
+    96,
+    97
+   ],
+   "matlab": [
+    "testCase.verifyEqual(cv.EMConverged, true(3, 1));",
+    "testCase.assertNumElements(cv.EMConvergence, 3);",
+    "imputedPLS(1), X, y, FoldIDs=folds, NJobs=1), 'patworks:missing:NotConverged');",
+    "testCase.verifyEqual(capped.EMConverged, false(3, 1));",
+    "testCase.verifyEqual([capped.EMConvergence.Fold], 1:3);",
+    "testCase.verifyEqual([capped.EMConvergence.NumIterations], [1 1 1]);",
+    "testCase.verifyEqual(unique([capped.EMConvergence.Model]), \"patworks.preprocessing.PCAImputer\");",
+    "testCase.verifyEqual(unique([capped.EMConvergence.Location]), \"Pipeline step 1\");"
+   ]
+  },
+  "converged": [
+   true,
+   true,
+   true
+  ],
+  "capped": 1,
+  "cappedConverged": [
+   false,
+   false,
+   false
+  ],
+  "folds": [
+   0,
+   1,
+   2
+  ],
+  "numIterations": [
+   1,
+   1,
+   1
+  ],
+  "model": "patworks.preprocessing.PCAImputer",
+  "location": "Pipeline step 1",
+  "warning": "patworks:missing:NotConverged"
+ },
+ "search": {
+  "source": {
+   "file": "tests/PCAImputerTest.m",
+   "test": "gridSearchRejectsACandidateThatDidNotConverge",
+   "lines": [
+    102,
+    105,
+    107,
+    108
+   ],
+   "matlab": [
+    "grid = struct('MaxIterations', {1, 500});",
+    "testCase.verifyEqual(result.Results.Status, [\"failed\"; \"passed\"]);",
+    "\"patworks:modelSelection:EMNotConverged\");",
+    "testCase.verifyEqual(result.BestIndex, 2);"
+   ]
+  },
+  "maxIterations": [
+   1,
+   500
+  ],
+  "status": [
+   "failed",
+   "passed"
+  ],
+  "error": "patworks:modelSelection:EMNotConverged",
+  "best": 1
+ },
+ "axis": {
+  "source": {
+   "file": "tests/PCAImputerTest.m",
+   "test": "spectralDataKeepsItsAxis",
+   "lines": [
+    113,
+    116,
+    119
+   ],
+   "matlab": [
+    "axis = 900 + (1:size(X, 2));",
+    "testCase.verifyEqual(filled.Axis, axis);",
+    "testCase.verifyEqual(query.Axis, axis);"
+   ]
+  },
+  "first": 901
+ },
+ "refusals": {
+  "source": {
+   "file": "tests/PCAImputerTest.m",
+   "test": "dataThatCannotBeImputedAreRejected",
+   "lines": [
+    145,
+    146,
+    148,
+    149,
+    150,
+    151,
+    152,
+    154,
+    155,
+    156
+   ],
+   "matlab": [
+    "emptyRow(1, :) = NaN;",
+    "testCase.verifyError(@() fit(step, emptyRow), 'patworks:missing:AllVariablesMissing');",
+    "emptyColumn(:, 1) = NaN;",
+    "testCase.verifyError(@() fit(step, emptyColumn), 'patworks:missing:AllSamplesMissing');",
+    "full(2, 2) = NaN;",
+    "fullRank = patworks.preprocessing.PCAImputer(NumComponents=size(full, 2));",
+    "testCase.verifyError(@() fit(fullRank, full), 'patworks:missing:TooManyComponents');",
+    "testCase.verifyError(@() transform(fitted, emptyRow), 'patworks:missing:AllVariablesMissing');",
+    "testCase.verifyError(@() transform(fitted, X(:, 1:3)), 'patworks:estimator:FeatureMismatch');",
+    "testCase.verifyError(@() transform(step, X), 'patworks:estimator:NotFitted');"
+   ]
+  },
+  "emptyRow": "patworks:missing:AllVariablesMissing",
+  "emptyColumn": "patworks:missing:AllSamplesMissing",
+  "fullRank": "patworks:missing:TooManyComponents",
+  "otherWidth": "patworks:estimator:FeatureMismatch"
+ },
+ "routes": {
+  "source": {
+   "file": "tests/PCAImputerTest.m",
+   "test": "exportAndImputedCrossValidateRefuseTheStep",
+   "lines": [
+    165,
+    169
+   ],
+   "matlab": [
+    "testCase.verifyError(@() patworks.io.exportModel(model, file), 'patworks:io:UnsupportedExport');",
+    "Imputer=patworks.preprocessing.PCAImputer()), 'patworks:modelSelection:InvalidImputer');"
+   ]
+  },
+  "export": "patworks:io:UnsupportedExport",
+  "imputedCrossValidate": "patworks:modelSelection:InvalidImputer"
+ }
+}

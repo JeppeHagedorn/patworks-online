@@ -30,7 +30,8 @@ Sources in the PATworks repository (tests/):
   +doetest/processSchema.m, +doetest/mixtureSchema.m   the schemas they use
 Not transcribed: drawsLeaveTheGlobalStreamUntouched (MATLAB's global rng;
 JavaScript has none to touch), the PARAFAC/NPLS/Tucker lines of
-samplesAreInTheFirstModeByDefault (not ported), the Pipeline cases of
+samplesAreInTheFirstModeByDefault (extract_multiway_fixtures.py has those of
+the models that are ported), the Pipeline cases of
 FeatureSchema and the augmenters (the port has neither as pipeline steps; the
 check runs the same sequence through augment()), exportPlan's refusal to
 overwrite files (the port returns text and writes none), and every test of

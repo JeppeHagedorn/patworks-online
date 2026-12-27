@@ -48,7 +48,7 @@ export const FAMILIES = [
   "data", "diagnostics", "model-selection", "preprocessing", "compose", "selection", "regression", "classification",
   // The later families (docs/ADDING_A_FAMILY.md), a file each; one that is not there yet has no entries.
   "envelope", "robust", "explain", "impute", "svm", "projection", "maps", "multiway", "imaging", "trees", "more-regression", "plots",
-  "validation", "monitoring", "studies",
+  "validation", "monitoring", "studies", "reports",
 ];
 export const STAGES = ["data", "explore", "splits", "preprocess", "select", "model", "compare", "validate", "predict", "studies"];
 /** The words of `Needs`. The page looks for the first kind in the study; an example makes the last kind itself. */
@@ -58,7 +58,7 @@ export const NEEDS = {
   made: ["files", "own function", "plan", "blocks", "pure spectra", "second instrument", "temperatures", "repeats", "external spectra"],
 };
 /** Entries for what only this port has: no row of PORTING.md. */
-export const ONLY_HERE = ["recipe", "openRecipe", "fitSteps", "fromCSV", "withReferences", "withClasses", "stack"];
+export const ONLY_HERE = ["recipe", "openRecipe", "fitSteps", "fromCSV", "withReferences", "withClasses", "stack", "readMAT"];
 const FIELDS = ["Title", "Stage", "Purpose", "Use it when", "Not when", "Also called", "Needs", "On the page", "Script name", "Model", "Compare with", "Evidence", "Time"];
 const REQUIRED = ["Title", "Stage", "Purpose", "Use it when", "Not when", "Also called", "Needs"];
 
@@ -234,11 +234,12 @@ export async function context() {
   const fitted = await onBatches.template.fit(onBatches.cal);
   const methods = [];
   for (let type = Object.getPrototypeOf(fitted); type && type !== Object.prototype; type = Object.getPrototypeOf(type)) methods.push(...Object.getOwnPropertyNames(type));
-  const names = Object.entries(pw).flatMap(([name, value]) => (value && typeof value === "object" ? Object.keys(value).map((key) => `${name}.${key}`) : [name]));
+  const known = Object.entries(pw).flatMap(([name, value]) => (value && typeof value === "object" ? Object.keys(value).map((key) => `${name}.${key}`) : [name]));
   return {
     pw,
     rows: portingRows(),
-    names: [...names, ...new Set(methods.filter((name) => name !== "constructor").map((name) => `FittedPipeline.${name}`))],
+    // (The figures last: one can have the name of the method that it draws, whose entry is meant by that name.)
+    names: [...known.filter((name) => !name.startsWith("plots.")), ...new Set(methods.filter((name) => name !== "constructor").map((name) => `FittedPipeline.${name}`)), ...known.filter((name) => name.startsWith("plots."))],
     pages: Object.fromEntries(["index.html", "monitor.html"].map((page) => [page, read(`web/${page}`)])),
     small: { classes: setting(pw, byClass), other: onBatches },
     facts: new Map(),

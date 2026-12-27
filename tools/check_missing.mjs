@@ -83,6 +83,8 @@ const dataset = (X, y, { axis, groups, classes, role = "calibration" } = {}) =>
     responseName: "y", responseUnit: "", ids: X.map((_, i) => `s${i}`), roles: X.map(() => role), sourceRows: X.map((_, i) => i),
     groups: groups ?? null, groupName: groups ? "batch" : null, classes: classes ?? null, className: classes ? "class" : null,
   });
+/** `d` with the responses `Y` (lists of rows) in the place of its own. */
+const responding = ({ y: _, responseName: __, responseUnit: ___, ...rest }, Y) => new pw.Dataset({ ...rest, Y: Float64Array.from(flat(Y)), responseNames: Y[0].map((_, j) => `y${j + 1}`) });
 const withGaps = (d, gap) => new pw.Dataset({ ...d, X: d.X.map((v, k) => (gap(Math.floor(k / d.cols), k % d.cols) ? NaN : v)) });
 const at = (pairs) => (i, j) => pairs.some(([a, b]) => a === i && b === j);
 
@@ -100,7 +102,8 @@ function caseData(key) {
     const s = reference.synthetic[name];
     // Class indicators as responses: the classes they stand for.
     const classes = name === "indicators" ? s.Y.map((row) => (row[0] === 1 ? "a" : "b")) : null;
-    return { fit: dataset(s.X, s.Y.map((row) => row[0]), { classes }), query: dataset(s.Xnew) };
+    const fit = dataset(s.X, s.Y.map((row) => row[0]), { classes });
+    return { fit: classes || s.Y[0].length === 1 ? fit : responding(fit, s.Y), query: dataset(s.Xnew) };
   }
   if (name === "band") return { fit: withGaps(calibration, (i, j) => i >= 1 && i < 6 && j >= 199 && j < 230), query: withGaps(test, (i, j) => i < 3 && j >= 99 && j < 140) };
   const gapped = withGaps(calibration, lesson);
@@ -119,17 +122,18 @@ console.log("\nThe model and the data are read when a method is called\n");
     predict: (m, d, o) => m.predict(d, o), transform: (m, d, o) => m.transform(d, o), diagnostics: (m, d, o) => m.diagnostics(d, o), predictionDiagnostics: (m, d, o) => m.predictionDiagnostics(d, o), score: (m, d) => m.score(d),
   };
   /** Every method called in one go on one dataset, which is then edited, with the model disposed; each against the same call left alone. */
-  const compare = async (make, { gaps = false, options = {}, methods = Object.keys(METHODS) } = {}) => {
-    const labelled = new pw.Dataset({ ...calibration, classes: Array.from(calibration.y, strong), className: "class" });
+  const compare = async (make, { gaps = false, options = {}, methods = Object.keys(METHODS), several = false } = {}) => {
+    const measured = (d) => (several ? responding(d, Array.from(d.y, (v, i) => [v, Math.sin(i), 100 * v ** 2])) : d);
+    const labelled = measured(new pw.Dataset({ ...calibration, classes: Array.from(calibration.y, strong), className: "class" }));
     const query = () => {
-      const d = new pw.Dataset({ ...test, X: test.X.slice(), y: test.y.slice(), ids: test.ids.slice() });
+      const d = measured(new pw.Dataset({ ...test, X: test.X.slice(), y: test.y.slice(), ids: test.ids.slice() }));
       return gaps ? withGaps(d, holes) : d;
     };
     const edited = await pw.pipeline(...make()).fit(labelled);
     const d = query();
     const calls = methods.map((name) => outcome(() => METHODS[name](edited, d, options)));
     d.X.fill(3);
-    d.y.fill(0);
+    d[several ? "Y" : "y"].fill(0);
     d.ids.fill("edited");
     edited.dispose();
     const got = await Promise.all(calls);
@@ -153,6 +157,7 @@ console.log("\nThe model and the data are read when a method is called\n");
   for (const [name, make, o] of [
     ["pls(), spectra without gaps", pls, {}], ["SNV and pls()", () => [pw.snv(), ...pls()], {}], ["pcr()", () => [pw.pcr({ components: 3 })], {}], ["mlr() of three wavelengths", () => [pw.selectFeatures({ features: [100, 200, 300] }), pw.mlr()], { methods: scoreless }],
     ["plsda()", () => [pw.plsda({ components: 2 })], { methods: ["predict"] }], ['pls(), gaps and "pmp"', pls, pmp], ['plsda(), gaps and "pmp"', () => [pw.plsda({ components: 2 })], { ...pmp, methods: ["predict"] }],
+    ["pls() of three responses", pls, { several: true }], ['pls() of three responses, gaps and "pmp"', pls, { ...pmp, several: true }], ['pls() of three responses with missingX "em", gaps', () => [pw.pls({ components: 3, missingX: "em" })], { gaps: true, several: true }],
     ['pls() with missingX "em", gaps', () => [pw.pls({ components: 3, missingX: "em" })], { gaps: true }], ['plsda() with missingX "em", gaps', () => [pw.plsda({ components: 2, missingX: "em" })], { gaps: true, methods: ["predict"] }],
   ]) {
     const wrong = await compare(make, o);
@@ -165,14 +170,9 @@ console.log("\nThe independent NumPy reference (missing_reference.json)\n");
   const largest = { imputed: 0, coefficients: 0, tsr: 0, pmp: 0, scores: 0 };
   const wrong = [];
   let fits = 0;
-  let skipped = 0;
   for (const c of reference.cases) {
-    const responses = c.coef.length;
     const labelled = c.name === "indicators" || c.name === "beer_classes";
-    if (responses > 1 && !labelled) {
-      skipped++; // two responses: PLS2, which has no pipeline step (its Rust test reads these cases)
-      continue;
-    }
+    const together = c.coef.length > 1; // class indicators, or two responses
     const { fit, query } = caseData(c.data);
     const near = (what, slot, actual, expected) => {
       const r = relative(actual, expected);
@@ -180,7 +180,7 @@ console.log("\nThe independent NumPy reference (missing_reference.json)\n");
       if (!(r <= c.tol)) wrong.push(`${c.name}, ${what}: ${sci(r)} > ${c.tol}`);
     };
     const options = { components: c.components, scale: c.scale, missingX: "em", maxIterations: c.maxIterations, tolerance: c.tolerance };
-    for (const algorithm of labelled ? [1, 2] : ["ikpls1", "ikpls2", "simpls", "dspls"]) {
+    for (const algorithm of labelled ? [1, 2] : ["ikpls1", "ikpls2", ...(together ? [] : ["simpls", "dspls"])]) {
       fits++;
       const what = `${labelled ? "plsda" : "pls"} ${algorithm}`;
       const m = await pw.pipeline((labelled ? pw.plsda : pw.pls)({ ...options, algorithm })).fit(fit);
@@ -203,13 +203,13 @@ console.log("\nThe independent NumPy reference (missing_reference.json)\n");
       near(`${what}, coefficients`, "coefficients", thinned(Array.from(m.coef)), c.coef);
       for (const missingX of ["tsr", "pmp"]) {
         near(`${what}, ${missingX}`, missingX, (await m.predict(query, { missingX })).values, c[missingX].predictions);
-        if (algorithm === "ikpls1") near(`${what}, ${missingX} scores`, "scores", (await m.transform(query, { missingX })).scores, c[missingX].scores);
+        if (algorithm === "ikpls1" && !together) near(`${what}, ${missingX} scores`, "scores", (await m.transform(query, { missingX })).scores, c[missingX].scores);
       }
       if (!same((await m.predict(query)).values, (await m.predict(query, { missingX: "tsr" })).values)) wrong.push(`${c.name}, ${what}: the default of an em model is not "tsr"`);
       m.dispose();
     }
   }
-  check(`${fits} fits of ${reference.cases.length - skipped} cases: iterations and entries equal; largest relative differences ${Object.entries(largest).map(([k, v]) => `${k} ${sci(v)}`).join(", ")} (limit 1e-12)`, !wrong.length, `${wrong.length}: ${wrong.slice(0, 12).join("\n         ")}`);
+  check(`${fits} fits of ${reference.cases.length} cases: iterations and entries equal; largest relative differences ${Object.entries(largest).map(([k, v]) => `${k} ${sci(v)}`).join(", ")} (limit 1e-12)`, !wrong.length, `${wrong.length}: ${wrong.slice(0, 12).join("\n         ")}`);
 }
 
 console.log("\nPATworks' own numbers and assertions (missing_patworks.json)\n");
@@ -636,7 +636,7 @@ console.log("\nNo leak: held-out rows and the fits of their fold\n");
   // It builds its own pls(), and no search takes plsda(): the advice names only what the caller can do.
   const advice = async (run) => (await run()).results.find((r) => r.status === "failed").errorMessage;
   const [byPath, byGrid] = [await advice(async () => path), await advice(() => pw.gridSearch(({ first }) => pw.pipeline(...first, pw.pls({ components: 2 })), [{ first: [imputer()] }, { first: [] }], d, { foldIds, refit: false }))];
-  check("its refusal advises the imputer alone; gridSearch's also pls() with em, not plsda()", byPath.includes("fittedImputerStep() as the first step. Rows") && byGrid.includes('first step, or by pls() with missingX: "em" and no step before it') && !/plsda/.test(byPath + byGrid), `${byPath}\n         ${byGrid}`);
+  check("its refusal advises the imputers alone; gridSearch's also pls() with em, not plsda()", byPath.includes("filled by pcaImputerStep() or fittedImputerStep() as the first step. Rows") && byGrid.includes('first step, or by pls() with missingX: "em" and no step before it') && !/plsda/.test(byPath + byGrid), `${byPath}\n         ${byGrid}`);
   // bestCV is a cross-validation of its own when scoreTolerance prefers another count than the best.
   for (const scoreTolerance of [undefined, 1e6]) {
     const r = await pw.plsPathSearch([[imputer()]], [1, 2, 3], d, { foldIds, refit: false, scoreTolerance });

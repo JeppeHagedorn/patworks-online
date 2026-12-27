@@ -447,7 +447,9 @@ for (const c of rt.cases) {
   same("a dataset and two predictions give the reference's test", r.pValue, rt.cases[0].pValue);
   await fails("predictions of other rows", () => pw.randomizationTest(test, p2, { ...p4, ids: [...p4.ids].reverse() }), { code: "SHAPE_MISMATCH" });
   await fails("groups: true without groups", () => pw.randomizationTest(test, p2, p4, { groups: true }), { code: "NO_GROUPS" });
-  await fails("two responses", () => pw.randomizationTest([[1, 2], [3, 4]], [[1, 2], [3, 4]], [[1, 2], [3, 4]]), { code: "INVALID_OPTION" });
+  const twice = (values) => Array.from(values, (v) => [v, v]);
+  same("two responses are tested one by one", (await pw.randomizationTest(twice(test.y), twice(p2.values), twice(p4.values))).perResponse.map((one) => one.pValue), [r.pValue, r.pValue]);
+  await fails("predictions of one response beside two", () => pw.randomizationTest(twice(test.y), twice(p2.values), [...p4.values]), { code: "SHAPE_MISMATCH" });
   await fails("98 patterns", () => pw.randomizationTest(test, p2, p4, { numPermutations: 98 }), { code: "INVALID_OPTION" });
   await fails('loss "huber"', () => pw.randomizationTest(test, p2, p4, { loss: "huber" }), { code: "INVALID_OPTION" });
   m2.dispose();

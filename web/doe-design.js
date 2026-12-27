@@ -1,22 +1,523 @@
-// design and designSpaceMC (pw.doe). patworks.js loads this file with the first
-// call of one of them, and hands on copies of what it was given. No DOM.
+// The functions of pw.doe: the plan of an experiment (design), what it can tell
+// (modelMatrix, diagnostics), its results (fitResponseSurface, desirability,
+// optimizeCandidates, asca, joinSpectra), the plan as text (exportPlan) and where
+// every response meets its limits (designSpaceMC). patworks.js loads this file
+// with the first call of one of them, and hands on copies of what it was given;
+// doe.factorSchema() and doe.planRunSheet(), which answer at once, are there. No DOM.
 //
-// patworks.doe.design and designSpaceMC. The engine
-// (crates/patworks-core/src/design.rs, d_optimal.rs, design_space.rs) codes
-// the factors, makes the runs and draws; here are the options, the caller's
+// patworks.doe. The engine (crates/patworks-core/src/design.rs, d_optimal.rs,
+// design_space.rs and the rest of the design of experiments) codes the factors,
+// makes the runs, fits and draws; here are the options, the caller's
 // constraint, labels and the shape of the results.
 //
 //   const plan = await pw.doe.design(factors, { family: "d-optimal", numRuns: 14, model: "quadratic", numStarts: 100 });
 //   const model = await pw.doe.fitResponseSurface(factors, plan.physicalRuns, y, { model: "quadratic" });
 //   const ds = await pw.doe.designSpaceMC(model, [[95, null]]);
 //
-// Both work in portions of a fraction of a second. After each they call and
-// await `onProgress` ({ stage, done, total }); one that throws ends the run.
-// They compute on the calling thread: call them from a worker (the script
-// cell is one).
+// design() and designSpaceMC() work in portions of a fraction of a second. After
+// each they call and await `onProgress` ({ stage, done, total }); one that throws
+// ends the run. They compute on the calling thread: call them from a worker (the
+// script cell is one).
 
-/** The two functions, made with what they take from patworks.js, which is the caller. */
-export function functions({ PatworksError, RANDOMIZATION_SCOPE, ResponseSurfaceModel, callback, checkSchema, doeTable, isConstraintMask, modelOptions, planDiagnostics, report, shown, surfaceFits, textVector, w7Error, w7Fail, w7Member, w7Number, w7Options, xengine }) {
+/** The functions, made with what they take from patworks.js, which is the caller. */
+export function functions({ callback, checkSchema, doeTable, modelOptions, PatworksError, planRecord, report, rowsOfColumns, runSheetOf, shown, stable, textVector, viaCopies, viaExtras, w7Call, w7Error, w7Fail, w7Matrix, w7Member, w7Number, w7Options, xengine }) {
+  function engineModelMatrix(schema, runs, model, terms) {
+    const coded = schema.codedMatrix(runs);
+    const json = JSON.parse(
+      w7Call("MODEL_MATRIX_FAILED", () => xengine().doeModelMatrix(coded.X, coded.rows, coded.cols, schema.engineJSON(), model, terms ? JSON.stringify(terms.map((r) => Array.from(r))) : "")),
+    );
+    return {
+      matrix: { X: Float64Array.from(json.matrix), rows: json.rows, cols: json.cols },
+      info: { terms: json.terms, termNames: json.termNames, basisNames: json.basisNames, basisFactorIndices: json.basisFactorIndices, droppedMixtureFactors: json.droppedMixtureFactors, model },
+    };
+  }
+
+  /** diagnostics() of the engine's numbers `d` for the model `info`. */
+  function planDiagnostics(d, info, predicted) {
+    const nan = (values) => Float64Array.from(values, (v) => (v === null ? NaN : v));
+    return {
+      rank: d.rank,
+      numTerms: d.numTerms,
+      numRuns: d.numRuns,
+      residualDegreesOfFreedom: d.residualDegreesOfFreedom,
+      isFullRank: d.isFullRank,
+      conditionNumber: d.isFullRank ? d.conditionNumber : Infinity,
+      singularValues: Float64Array.from(d.singularValues),
+      aliasDirections: { X: Float64Array.from(d.aliasDirections), rows: d.numTerms, cols: d.aliasCount },
+      normalizedTermGram: { X: Float64Array.from(d.normalizedTermGram), rows: d.numTerms, cols: d.numTerms },
+      predictionVariance: predicted ? nan(d.predictionVariance) : new Float64Array(0),
+      leverage: nan(d.leverage),
+      logDetInformation: d.isFullRank ? d.logDetInformation : -Infinity,
+      termNames: info.termNames,
+      droppedMixtureFactors: info.droppedMixtureFactors,
+      scope: "Conditional on the stated model; blocks and correlated errors are not fitted effects",
+    };
+  }
+
+  /** A response matrix: numbers (one response) or rows / { X, rows, cols }. */
+  function responseInput(y, rows) {
+    if ((Array.isArray(y) || ArrayBuffer.isView(y)) && Array.from(y).every((v) => typeof v === "number") && y.length === rows) return { X: Float64Array.from(y), rows, cols: 1 };
+    const m = w7Matrix(y, "responses");
+    if (m.rows !== rows || m.cols === 0) throw w7Fail("patworks:doe:ResponseSize", "Supply one finite response row per design run.");
+    return m;
+  }
+
+  /** The engine's fit of each response surface (its R factor is not public), for designSpaceMC. */
+  const surfaceFits = new WeakMap();
+
+  class ResponseSurfaceModel {
+    #fit;
+
+    constructor(schema, info, fit, ycols) {
+      this.#fit = fit;
+      surfaceFits.set(this, fit);
+      this.schema = schema;
+      this.model = info.model;
+      this.terms = info.terms;
+      this.termNames = info.termNames;
+      this.modelInfo = info;
+      const q = info.terms.length;
+      this.coefficients = { X: Float64Array.from(fit.coefficients), rows: q, cols: ycols };
+      this.dfe = fit.dfe;
+      this.residualVariance = Float64Array.from(fit.residualVariance, (v) => (v === null ? NaN : v));
+      const n = fit.residuals.length / ycols;
+      this.residuals = { X: Float64Array.from(fit.residuals), rows: n, cols: ycols };
+      this.fittedResponse = { X: Float64Array.from(fit.fitted), rows: n, cols: ycols };
+      this.rank = fit.rank;
+      this.conditionNumber = fit.conditionNumber;
+      Object.freeze(this);
+    }
+
+    /**
+     * predict(runs, { confidence: 0.95, interval: "mean" | "prediction" }):
+     * { prediction, lower, upper, details } (matrices runs x responses;
+     * NaN limits without residual degrees of freedom).
+     */
+    predict(...args) {
+      const run = async (runs, options = {}) => {
+        const o = w7Options("predict()", options, { confidence: 0.95, interval: "mean" });
+        w7Number(o.confidence, "confidence of predict()");
+        if (!(o.confidence > 0 && o.confidence < 1)) throw w7Fail("MATLAB:validators:mustBeGreaterThan", "confidence must be between 0 and 1 (exclusive).");
+        w7Member(o.interval, "interval of predict()", ["mean", "prediction"]);
+        const { matrix } = engineModelMatrix(this.schema, runs, this.model, this.terms);
+        const r = this.coefficients.cols;
+        const out = JSON.parse(
+          w7Call("PREDICT_FAILED", () =>
+            xengine().doePredictSurface(matrix.X, matrix.rows, matrix.cols, this.coefficients.X, r, Float64Array.from(this.#fit.rFactor), this.dfe, this.residualVariance, o.confidence, o.interval === "prediction"),
+          ),
+        );
+        const m = (values) => ({ X: Float64Array.from(values, (v) => (v === null ? NaN : v)), rows: matrix.rows, cols: r });
+        return {
+          prediction: m(out.prediction),
+          lower: m(out.lower),
+          upper: m(out.upper),
+          details: {
+            leverage: Float64Array.from(out.leverage),
+            dfe: this.dfe,
+            uncertaintyDefined: out.uncertaintyDefined,
+            alpha: out.alpha,
+            confidence: 1 - out.alpha,
+            interval: o.interval,
+            criticalValue: out.criticalValue ?? NaN,
+            assumptions: "Independent homoscedastic Gaussian errors; marginal intervals",
+          },
+        };
+      };
+      return viaExtras(run, this, args);
+    }
+
+    describe() {
+      return { op: "ResponseSurfaceModel", version: 1, schema: this.schema.toStruct(), model: this.model, terms: this.terms, termNames: this.termNames, coefficients: Array.from(this.coefficients.X) };
+    }
+
+    dispose() {}
+  }
+
+  /**
+   * patworks.doe.desirability: overall desirability (weighted geometric
+   * mean) of predictions (runs x responses); { goals ("maximize" (default),
+   * "minimize", "target"; one or one per response), bounds ([[low, high],
+   * ...]), targets, weights, importance }.
+   */
+  function desirabilityOf(prediction, options) {
+    const p = w7Matrix(prediction, "desirability()");
+    const o = w7Options("desirability()", options, { goals: "maximize", bounds: null, targets: null, weights: null, importance: null });
+    const q = p.cols;
+    const fail = (message) => w7Fail("patworks:doe:DesirabilitySettings", message);
+    if (!(typeof o.goals === "string" || (Array.isArray(o.goals) && o.goals.every((g) => typeof g === "string")))) throw fail("Goals must be text labels.");
+    let goals = typeof o.goals === "string" ? [o.goals] : o.goals.slice();
+    if (goals.length === 1) goals = Array(q).fill(goals[0]);
+    const bounds = o.bounds === null ? null : Array.isArray(o.bounds) && o.bounds.length === 2 && o.bounds.every((v) => typeof v === "number") ? [o.bounds] : o.bounds;
+    if (goals.length !== q || goals.some((g) => !["maximize", "minimize", "target"].includes(g)) || !Array.isArray(bounds) || bounds.length !== q || !bounds.every((b) => Array.isArray(b) && b.length === 2 && b.every((v) => typeof v === "number" && Number.isFinite(v)) && b[0] < b[1])) {
+      throw fail("Declare supported goals and finite increasing bounds per response.");
+    }
+    const positive = (values) => {
+      if (values === null) return Array(q).fill(1);
+      const list = typeof values === "number" ? [values] : Array.from(values);
+      if (!list.every((v) => typeof v === "number" && Number.isFinite(v) && v > 0)) throw fail("Weights and importance must be finite positive numeric values.");
+      const out = list.length === 1 ? Array(q).fill(list[0]) : list;
+      if (out.length !== q) throw fail("Supply a scalar or one positive value per response.");
+      return out;
+    };
+    const weights = positive(o.weights);
+    const importance = positive(o.importance);
+    const targets = o.targets === null ? Array(q).fill(NaN) : (typeof o.targets === "number" ? [o.targets] : Array.from(o.targets)).map((v) => (v === null ? NaN : v));
+    if (targets.length !== q || !targets.every((v) => typeof v === "number")) throw fail("Targets require one numeric value per response.");
+    goals.forEach((g, k) => {
+      if (g === "target" && !(Number.isFinite(targets[k]) && targets[k] > bounds[k][0] && targets[k] < bounds[k][1])) throw fail("Every target must lie strictly inside its response bounds.");
+    });
+    const out = JSON.parse(w7Call("DESIRABILITY_FAILED", () => xengine().doeDesirability(p.X, p.rows, p.cols, JSON.stringify({ goals, bounds, targets: targets.map((t) => (Number.isFinite(t) ? t : null)), weights, importance }))));
+    return {
+      overall: Float64Array.from(out.overall),
+      info: {
+        individual: { X: Float64Array.from(out.individual), rows: p.rows, cols: q },
+        goals,
+        bounds: bounds.map((b) => b.slice()),
+        targets: Float64Array.from(targets),
+        weights,
+        importance,
+        meaning: "Declared bounded utility of predictions; not a probability or validation metric",
+      },
+    };
+  }
+
+  /** asca: the level codes of one design column (levels in order of first appearance). */
+  function ascaLevels(values, name) {
+    const valid = values.every((v) => (typeof v === "number" && Number.isFinite(v)) || typeof v === "boolean" || (typeof v === "string" && v !== ""));
+    const types = new Set(values.map((v) => typeof v));
+    if (!valid || types.size > 1) throw w7Fail("patworks:doe:ASCAFactor", "Each factor must contain one valid discrete level per row.");
+    const levels = [];
+    const index = new Map();
+    const codes = values.map((v) => {
+      if (!index.has(v)) {
+        index.set(v, levels.length);
+        levels.push(v);
+      }
+      return index.get(v);
+    });
+    if (levels.length < 2) throw w7Fail("patworks:doe:ASCAFactor", `Factor ${name} needs at least two levels.`);
+    return { levels, codes };
+  }
+
+  /**
+   * modelMatrix(schema, runs, { model: "linear" | "interactions" |
+   * "quadratic", terms }): { matrix ({ X, rows, cols }, coded scale), info
+   * ({ terms, termNames, basisNames, basisFactorIndices (1-based),
+   * droppedMixtureFactors, model }) }.
+   */
+  function modelMatrix(...args) {
+    const run = async (schema, runs, options = {}) => {
+      checkSchema(schema, "modelMatrix()");
+      const o = modelOptions("modelMatrix()", options);
+      return engineModelMatrix(schema, runs, o.model, o.terms);
+    };
+    return viaExtras(run, null, args);
+  }
+
+  /**
+   * diagnostics(plan, { predictionRuns }) of a plan { schema, physicalRuns,
+   * model, terms }: rank, condition number, singular values, alias
+   * directions (an orthonormal basis of the null space, terms x count),
+   * normalized term Gram matrix, leverage, log det of the information and
+   * the prediction variance (in units of the error variance) of
+   * predictionRuns (none when null or a table without rows).
+   */
+  function diagnostics(...args) {
+    const run = async (plan, options = {}) => {
+      if (!plan || typeof plan !== "object") throw new PatworksError("INVALID_OPTION", "diagnostics() needs a plan { schema, physicalRuns, model, terms }.");
+      checkSchema(plan.schema, "diagnostics()");
+      const o = w7Options("diagnostics()", options, { predictionRuns: null });
+      const { model, terms } = modelOptions("diagnostics()", { model: plan.model ?? "linear", terms: plan.terms ?? null });
+      const { matrix, info } = engineModelMatrix(plan.schema, plan.physicalRuns, model, terms);
+      // PATworks skips an empty PredictionRuns table (its default), whatever its columns.
+      const none = o.predictionRuns === null || doeTable(o.predictionRuns, "predictionRuns").rows === 0;
+      const prediction = none ? null : engineModelMatrix(plan.schema, o.predictionRuns, model, info.terms).matrix;
+      const d = JSON.parse(
+        w7Call("DIAGNOSTICS_FAILED", () => xengine().doeDiagnostics(matrix.X, matrix.rows, matrix.cols, prediction ? prediction.X : new Float64Array(0), prediction ? prediction.rows : -1)),
+      );
+      return planDiagnostics(d, info, prediction !== null);
+    };
+    return viaExtras(run, null, args);
+  }
+
+  /**
+   * fitResponseSurface(schema, runs, y, { model, terms }): an ordinary
+   * least-squares response surface (y: one number per run, or runs x
+   * responses); aliased terms are refused (RANK_DEFICIENT).
+   */
+  function fitResponseSurface(...args) {
+    const run = async (schema, runs, y, options = {}) => {
+      checkSchema(schema, "fitResponseSurface()");
+      const o = modelOptions("fitResponseSurface()", options);
+      const { matrix, info } = engineModelMatrix(schema, runs, o.model, o.terms);
+      const r = responseInput(y, matrix.rows);
+      const fit = JSON.parse(w7Call("FIT_FAILED", () => xengine().doeFitSurface(matrix.X, matrix.rows, matrix.cols, r.X, r.cols)));
+      return new ResponseSurfaceModel(schema, info, fit, r.cols);
+    };
+    return viaExtras(run, null, args);
+  }
+
+  function desirability(...args) {
+    const run = async (prediction, options = {}) => desirabilityOf(prediction, options);
+    return viaExtras(run, null, args);
+  }
+
+  /**
+   * optimizeCandidates(model, candidates, { goals, bounds, targets,
+   * weights, importance, constraint (runs => one boolean per run), topK: 1,
+   * maxCandidates: 50000 }): the candidates ranked by desirability of the
+   * model's predictions (ties by candidate order); indices are 1-based, as
+   * PATworks'. Not a certified optimum: only the candidates are evaluated.
+   */
+  function optimizeCandidates(...args) {
+    const run = async (model, candidates, options = {}) => {
+      if (!(model instanceof ResponseSurfaceModel)) throw new PatworksError("INVALID_OPTION", "optimizeCandidates() needs a response surface (await pw.doe.fitResponseSurface(...)).");
+      const o = w7Options("optimizeCandidates()", options, { goals: "maximize", bounds: null, targets: null, weights: null, importance: null, constraint: null, topK: 1, maxCandidates: 50000 });
+      w7Number(o.topK, "topK of optimizeCandidates()", { integer: true, min: 1 });
+      w7Number(o.maxCandidates, "maxCandidates of optimizeCandidates()", { integer: true, min: 1 });
+      const t = doeTable(candidates, "candidates");
+      if (t.rows > o.maxCandidates) throw w7Fail("patworks:doe:CandidateBudget", "Candidate optimization exceeds MaxCandidates before prediction.");
+      model.schema.codedMatrix(candidates);
+      const rows = rowsOfColumns(t.names, t.names.map((n) => t.column(n)), t.rows);
+      let mask = rows.map(() => true);
+      if (o.constraint !== null) {
+        if (typeof o.constraint !== "function") throw w7Fail("patworks:doe:Constraint", "constraint must be a function.");
+        mask = o.constraint(rows.map((r) => ({ ...r })));
+        if (!isConstraintMask(mask, rows.length)) throw w7Fail("patworks:doe:Constraint", "constraint must return one boolean per candidate.");
+      }
+      const original = mask.flatMap((keep, i) => (keep ? [i + 1] : []));
+      if (!original.length) throw w7Fail("patworks:doe:NoFeasibleRuns", "No feasible candidates remain for optimization.");
+      if (o.topK > original.length) throw w7Fail("patworks:doe:CandidateCount", "TopK exceeds the number of feasible candidate settings.");
+      const feasible = original.map((i) => rows[i - 1]);
+      const { prediction } = await model.predict(feasible);
+      const { overall, info } = desirabilityOf(prediction, { goals: o.goals, bounds: o.bounds, targets: o.targets, weights: o.weights, importance: o.importance });
+      const ranking = original.map((_, k) => k).sort((a, b) => overall[b] - overall[a] || original[a] - original[b]);
+      const chosen = ranking.slice(0, o.topK);
+      const r = prediction.cols;
+      const pick = (m, k) => Array.from(m.X.subarray(k * m.cols, (k + 1) * m.cols));
+      return {
+        selectedIndices: chosen.map((k) => original[k]),
+        physicalRuns: chosen.map((k) => ({ ...feasible[k] })),
+        prediction: { X: Float64Array.from(chosen.flatMap((k) => pick(prediction, k))), rows: chosen.length, cols: r },
+        desirability: Float64Array.from(chosen, (k) => overall[k]),
+        individualDesirability: { X: Float64Array.from(chosen.flatMap((k) => pick(info.individual, k))), rows: chosen.length, cols: r },
+        rankedCandidateIndices: ranking.map((k) => original[k]),
+        allScores: overall,
+        feasibleCandidateIndices: original,
+        objective: info,
+        evaluatedCount: feasible.length,
+        candidateCount: rows.length,
+        globalOptimumCertified: false,
+        scope: "Model predictions over the supplied feasible candidate set",
+      };
+    };
+    return viaCopies(run, null, args);
+  }
+
+  /**
+   * asca(X, design, { numComponents: 2, scale: false }): ANOVA-simultaneous
+   * component analysis of spectra (a dataset, { X, rows, cols } or rows)
+   * for one or two crossed factors (design: a table of one or two columns,
+   * one row per spectrum), equal replication per cell. Returns { summary
+   * (name, term, df, sumSquares, fractionOfTotal, numComponents per
+   * effect), effects (with matrix, scores, loadings, singularValues),
+   * grandMean, scale, factorNames, levels, cellIndex (1-based),
+   * replicatesPerCell, totalSumSquares }.
+   */
+  function asca(...args) {
+    const run = async (data, design, options = {}) => {
+      const x = w7Matrix(data, "asca()");
+      const o = w7Options("asca()", options, { numComponents: 2, scale: false });
+      w7Number(o.numComponents, "numComponents of asca()", { integer: true, min: 1 });
+      if (typeof o.scale !== "boolean") throw new PatworksError("INVALID_OPTION", "scale of asca() must be true or false.");
+      const t = doeTable(design, "design");
+      if (t.rows !== x.rows || ![1, 2].includes(t.names.length)) throw w7Fail("patworks:doe:ASCADesign", "Supply one or two factor columns and one design row per spectrum.");
+      const factors = t.names.map((name) => ({ name, ...ascaLevels(t.column(name), name) }));
+      const nf = factors.length;
+      const codes = new Uint32Array(x.rows * nf);
+      factors.forEach((f, k) => f.codes.forEach((c, i) => (codes[i * nf + k] = c)));
+      const levels = Uint32Array.from(factors, (f) => f.levels.length);
+      const out = JSON.parse(w7Call("ASCA_FAILED", () => xengine().doeAsca(x.X, x.rows, x.cols, codes, levels, o.numComponents, o.scale)));
+      const nan = (v) => (v === null ? NaN : v);
+      const effects = out.effects.map((e) => ({
+        name: e.term === "main" ? factors[e.factor].name : e.term === "interaction" ? factors.map((f) => f.name).join(" × ") : "Residual",
+        term: e.term,
+        df: e.df,
+        matrix: { X: Float64Array.from(e.matrix), rows: x.rows, cols: x.cols },
+        sumSquares: e.sumSquares,
+        fractionOfTotal: nan(e.fractionOfTotal),
+        numComponents: e.numComponents,
+        scores: { X: Float64Array.from(e.scores), rows: x.rows, cols: e.numComponents },
+        loadings: { X: Float64Array.from(e.loadings), rows: x.cols, cols: e.numComponents },
+        singularValues: Float64Array.from(e.singularValues),
+      }));
+      return {
+        summary: effects.map(({ name, term, df, sumSquares, fractionOfTotal, numComponents }) => ({ name, term, df, sumSquares, fractionOfTotal, numComponents })),
+        effects,
+        grandMean: Float64Array.from(out.grandMean),
+        scale: Float64Array.from(out.scale),
+        factorNames: factors.map((f) => f.name),
+        levels: factors.map((f) => f.levels),
+        cellIndex: Uint32Array.from(out.cellIndex, (c) => c + 1),
+        replicatesPerCell: out.replicatesPerCell,
+        totalSumSquares: out.totalSumSquares,
+      };
+    };
+    return viaExtras(run, null, args);
+  }
+
+  /**
+   * joinSpectra(plan, runIds, X, { replicates: "error" | "mean" }): spectra
+   * measured in any order put in the plan's order (plan.runIds), by run id,
+   * never by position; duplicates are averaged only with replicates "mean".
+   * X: a dataset, { X, rows, cols } or rows. Returns { X, rows, cols, info
+   * ({ runIds, replicateCounts, observedRows (1-based rows of X, as
+   * PATworks' find()), replicatePolicy }) }.
+   */
+  async function joinSpectra(plan, runIds, data, options = {}) {
+    const o = w7Options("joinSpectra()", options, { replicates: "error" });
+    w7Member(o.replicates, "replicates of joinSpectra()", ["error", "mean"]);
+    const planned = plan?.runIds ?? plan?.RunIDs;
+    if (!Array.isArray(planned) || !planned.every((id) => typeof id === "string")) throw new PatworksError("INVALID_OPTION", "joinSpectra() needs a plan with runIds (a list of text ids).");
+    const ids = typeof runIds === "string" ? [runIds] : runIds;
+    if (!Array.isArray(ids) || !ids.every((id) => typeof id === "string")) throw w7Fail("patworks:doe:RunIdentity", "Measured run IDs must be explicit text labels.");
+    const x = w7Matrix(data, "joinSpectra()");
+    if (x.rows === 0 || x.cols === 0) throw w7Fail("MATLAB:validators:mustBeNonempty", "Spectra must not be empty.");
+    if (!x.X.every(Number.isFinite)) throw w7Fail("MATLAB:validators:mustBeFinite", "Spectra must be finite.");
+    if (ids.length !== x.rows || ids.some((id) => id === "")) throw w7Fail("patworks:doe:RunIdentity", "Each spectrum needs one nonempty measured run ID.");
+    if (new Set(planned).size !== planned.length) throw w7Fail("patworks:doe:RunIdentity", "Planned run IDs must be unique.");
+    const position = new Map(planned.map((id, k) => [id, k]));
+    if (ids.some((id) => !position.has(id))) throw w7Fail("patworks:doe:ExtraRunID", "Measured run IDs contain unplanned experiments.");
+    const observed = planned.map(() => []);
+    ids.forEach((id, i) => observed[position.get(id)].push(i));
+    if (observed.some((rows) => rows.length === 0)) throw w7Fail("patworks:doe:MissingRunID", "Measured spectra are missing planned experiments.");
+    if (observed.some((rows) => rows.length > 1) && o.replicates === "error") throw w7Fail("patworks:doe:DuplicateRunID", "Choose an explicit measurement replicate policy for duplicate IDs.");
+    const X = new Float64Array(planned.length * x.cols);
+    observed.forEach((rows, run) => {
+      for (let j = 0; j < x.cols; j++) X[run * x.cols + j] = rows.reduce((s, i) => s + x.X[i * x.cols + j], 0) / rows.length;
+    });
+    return { X, rows: planned.length, cols: x.cols, info: { runIds: planned.slice(), replicateCounts: observed.map((r) => r.length), observedRows: observed.map((rows) => rows.map((i) => i + 1)), replicatePolicy: o.replicates, order: "StandardOrder" } };
+  }
+
+  /**
+   * exportPlan(plan, format: "csv" | "json"): the text PATworks' exportPlan
+   * writes to a .csv or .json file: the run sheet as CSV, or the plan record
+   * (FormatVersion "1.0", Factors, Model, Terms, ModelInfo, Provenance,
+   * Diagnostics, Runs, CodedRuns, CodedRunOrder) as pretty-printed JSON,
+   * nonfinite numbers as null. Nothing is written: save the text yourself.
+   */
+  function exportPlan(...args) {
+    const run = async (plan, format) => {
+      if (typeof format !== "string") throw w7Fail("patworks:doe:ExportFormat", "Use a .csv or .json destination (format \"csv\" or \"json\").");
+      const kind = format.toLowerCase().replace(/^.*\./, "");
+      if (kind !== "csv" && kind !== "json") throw w7Fail("patworks:doe:ExportFormat", "Use a .csv or .json destination (format \"csv\" or \"json\").");
+      const record = planRecord(plan, "exportPlan()");
+      const sheet = runSheetOf(record);
+      if (kind === "csv") return planCSV(sheet);
+      return planJSON(record, sheet);
+    };
+    return viaCopies(run, null, args);
+  }
+
+  /** C's %.15g (writetable's numbers). */
+  function formatG15(x) {
+    if (!Number.isFinite(x)) return Number.isNaN(x) ? "NaN" : x > 0 ? "Inf" : "-Inf";
+    if (x === 0) return Object.is(x, -0) ? "-0" : "0";
+    const exponent = Math.floor(Math.log10(Math.abs(Number(x.toPrecision(15)))));
+    if (exponent < -4 || exponent >= 15) {
+      const [mantissa, e] = x.toExponential(14).split("e");
+      const trimmed = mantissa.includes(".") ? mantissa.replace(/0+$/, "").replace(/\.$/, "") : mantissa;
+      const power = Number(e);
+      return `${trimmed}e${power < 0 ? "-" : "+"}${String(Math.abs(power)).padStart(2, "0")}`;
+    }
+    const fixed = x.toFixed(Math.max(0, 14 - exponent));
+    return fixed.includes(".") ? fixed.replace(/0+$/, "").replace(/\.$/, "") : fixed;
+  }
+
+  function planCSV(sheet) {
+    const cell = (v) => {
+      if (typeof v === "number") return formatG15(v);
+      if (typeof v === "boolean") return v ? "1" : "0";
+      const text = String(v);
+      return /[",\n\r]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
+    };
+    const lines = [sheet.variableNames.join(","), ...sheet.runs.map((row) => sheet.variableNames.map((name) => cell(row[name])).join(","))];
+    return lines.join("\n") + "\n";
+  }
+
+  /** A row-major { X, rows, cols } as nested rows (jsonencode of a matrix; an empty one is []). */
+  const nestedRows = (m) => (m.rows === 0 || m.cols === 0 ? [] : Array.from({ length: m.rows }, (_, i) => Array.from(m.X.subarray(i * m.cols, (i + 1) * m.cols))));
+
+  async function planJSON(record, sheet) {
+    const { schema } = record;
+    const plan = { schema, physicalRuns: record.physicalRuns, model: record.model, terms: record.terms };
+    const [{ info }, d] = await Promise.all([modelMatrix(schema, record.physicalRuns, { model: record.model, terms: record.terms }), diagnostics(plan)]);
+    const s = schema.toStruct();
+    const value = {
+      FormatVersion: "1.0",
+      Factors: { Names: s.names, Types: s.types, Bounds: s.bounds, Levels: s.levels.map((l) => l ?? []), Units: s.units, MixtureGroups: s.mixtureGroups },
+      Model: record.model,
+      Terms: info.terms,
+      ModelInfo: { Terms: info.terms, TermNames: info.termNames, BasisNames: info.basisNames, BasisFactorIndices: info.basisFactorIndices, DroppedMixtureFactors: info.droppedMixtureFactors, Model: record.model },
+      Provenance: matlabProvenance(record.provenance),
+      Diagnostics: {
+        Rank: d.rank,
+        NumTerms: d.numTerms,
+        NumRuns: d.numRuns,
+        ResidualDegreesOfFreedom: d.residualDegreesOfFreedom,
+        IsFullRank: d.isFullRank,
+        ConditionNumber: d.conditionNumber,
+        SingularValues: Array.from(d.singularValues),
+        AliasDirections: nestedRows(d.aliasDirections),
+        NormalizedTermGram: nestedRows(d.normalizedTermGram),
+        PredictionVariance: [],
+        Leverage: Array.from(d.leverage),
+        LogDetInformation: d.logDetInformation,
+        TermNames: d.termNames,
+        DroppedMixtureFactors: d.droppedMixtureFactors,
+        Scope: d.scope,
+      },
+      Runs: sheet.runs,
+      CodedRuns: schema.encode(record.physicalRuns),
+      CodedRunOrder: "StandardOrder",
+    };
+    // JSON.stringify writes NaN and ±Infinity as null, as jsonencode does.
+    return JSON.stringify(value, null, 2) + "\n";
+  }
+
+  /** A surface as it is now, for a call that waits before it reads it (stable() keeps it as it is). */
+  function heldSurface(model) {
+    if (!(model instanceof ResponseSurfaceModel)) return model;
+    const copy = Object.assign(Object.create(ResponseSurfaceModel.prototype), stable({ ...model }));
+    surfaceFits.set(copy, surfaceFits.get(model));
+    return copy;
+  }
+
+  /**
+   * Whether a constraint returned `rows` booleans; a hole in the array is not
+   * one (`every` alone would skip it). A promise is no answer either: its own
+   * rejection is handled here, so that only the refusal is seen.
+   */
+  function isConstraintMask(mask, rows) {
+    if (typeof mask?.then === "function") mask.then(undefined, () => {});
+    return Array.isArray(mask) && mask.length === rows && Array.from(mask).every((v) => typeof v === "boolean");
+  }
+
+  const RANDOMIZATION_SCOPE = "Within fixed blocks; whole-plot settings contiguous; block effects not automatically fitted";
+
+  /** The provenance design() writes, with PATworks' field names; any other as the plan carries it. */
+  function matlabProvenance(provenance) {
+    if (provenance?.randomizationScope !== RANDOMIZATION_SCOPE) return provenance;
+    const capital = (value) => {
+      if (Array.isArray(value)) return value.map(capital);
+      if (value === null || typeof value !== "object") return value;
+      return Object.fromEntries(Object.entries(value).map(([key, v]) => [key[0].toUpperCase() + key.slice(1), capital(v)]));
+    };
+    return capital(provenance);
+  }
+
+  // ---------------------------------------------------- design and designSpaceMC
+
   /** Multiply-adds of the D-optimal search, and numbers drawn for the design space, between two calls of onProgress. */
   const DESIGN_SEARCH_WORK = 1e8;
   const DESIGN_SPACE_WORK = 5e6;
@@ -398,5 +899,5 @@ export function functions({ PatworksError, RANDOMIZATION_SCOPE, ResponseSurfaceM
     };
   }
 
-  return { planDesign, simulateDesignSpace };
+  return { modelMatrix, diagnostics, fitResponseSurface, desirability, optimizeCandidates, asca, joinSpectra, exportPlan, planDesign, simulateDesignSpace, heldSurface };
 }

@@ -23,7 +23,7 @@ web/mrspectra.js, web/table.js); no vendor or instrument file is copied:
   float32 binary in C order and a JSON sidecar with spectraDimensions:
   Shape, Labels, Units, AxesCoords).
 - Tidy tables: PATworks' readTable.m (one row per sample, spectrum columns
-  named by axis values, SampleID, response and sample columns) in the CSV
+  named by axis values, SampleID, response columns and sample columns) in the CSV
   dialects fromCSV reads (RFC 4180).
 
 expected.json lists every case: the files read together, the options, and
@@ -706,7 +706,23 @@ table_ok("table: an empty responseUnit without a response is fine", "tidy.csv", 
 bad("table: response is also a spectrum column", "table", ["tidy.csv"], "TABLE_COLUMNS", {"response": "1100"})
 bad("table: metadata names a missing column", "table", ["tidy.csv"], "TABLE_COLUMN", {"metadata": ["Lot"]})
 bad("table: metadata overlaps the response", "table", ["tidy.csv"], "TABLE_COLUMNS", {"response": "Moisture", "metadata": ["Moisture"]})
-bad("table: two responses", "table", ["tidy.csv"], "INVALID_OPTION", {"response": ["Moisture", "Day"]})
+# Several responses: in the order given, one unit for all or one for each, as readTable's ResponseColumns and ResponseUnits.
+table_ok("table: two responses, in the order given, with a unit each", "tidy.csv", {"response": ["Day", "Moisture"], "responseUnit": ["d", "%"]}, ["A1", "A2", "A3"], tidy_axis, spectra_rows,
+         Y=[[1, 2.5], [1, 3.1], [2, 2.8]], responseNames=["Day", "Moisture"], responseUnits=["d", "%"], samples=[{"Batch": "lot1"}, {"Batch": "lot1"}, {"Batch": "lot2"}])
+table_ok("table: two responses with one unit", "tidy.csv", {"response": ["Moisture", "Day"], "responseUnit": "%"}, ["A1", "A2", "A3"], tidy_axis, spectra_rows, Y=[[2.5, 1], [3.1, 1], [2.8, 2]], responseNames=["Moisture", "Day"], responseUnits=["%", "%"])
+table_ok("table: a list of one response is that response", "tidy.csv", {"response": ["Moisture"], "responseUnit": ["%"]}, ["A1", "A2", "A3"], tidy_axis, spectra_rows, y=[2.5, 3.1, 2.8], responseName="Moisture", responseUnit="%")
+write("two_responses.csv", "SampleID;Fedt (%);1100,5;Vand;1101;pH\nP1;12,5;0,25;;0,5;7\nP2;NA;1,5;81,25;2;6,5\nP3;;3;;4;\n")
+table_ok("table: three responses between the spectrum columns, decimal commas, empty cells", "two_responses.csv", {"response": ["Vand", "Fedt (%)", "pH"]}, ["P1", "P2", "P3"], store("tab_1100_1101", [1100.5, 1101]),
+         [store("tab_m1", [0.25, 0.5]), store("tab_m2", [1.5, 2]), store("tab_m3", [3, 4])], Y=[[float("nan"), 12.5, 7], [81.25, float("nan"), 6.5], [float("nan")] * 3], responseNames=["Vand", "Fedt (%)", "pH"], responseUnits=["", "", ""], decimalMark=",", samples=[{}, {}, {}])
+write("commas_in_one_response.csv", "SampleID;Fat;Water;100;101\nP1;12,5;81;1;2\n")
+table_ok("table: the decimal mark is found in any of the responses", "commas_in_one_response.csv", {"response": ["Water", "Fat"]}, ["P1"], store("tab_100_101b", [100, 101]), [store("tab_12c", [1, 2])], Y=[[81, 12.5]], responseNames=["Water", "Fat"], responseUnits=["", ""], decimalMark=",")
+bad("table: a response named twice", "table", ["tidy.csv"], "TABLE_COLUMNS", {"response": ["Moisture", "Moisture"]})
+bad("table: the SampleID among the responses", "table", ["tidy.csv"], "TABLE_COLUMNS", {"response": ["Moisture", "SampleID"]})
+bad("table: one of the responses is not in the table", "table", ["tidy.csv"], "TABLE_COLUMN", {"response": ["Moisture", "Fat"]})
+bad("table: one of the responses is text", "table", ["tidy.csv"], "TABLE_RESPONSES", {"response": ["Moisture", "Batch"]})
+bad("table: units in a list without a response", "table", ["tidy.csv"], "TABLE_RESPONSES", {"responseUnit": ["", "%"]})
+bad("table: three units for two responses", "table", ["tidy.csv"], "INVALID_OPTION", {"response": ["Moisture", "Day"], "responseUnit": ["%", "d", "g"]})
+bad("table: a unit that is no text", "table", ["tidy.csv"], "INVALID_OPTION", {"response": ["Moisture", "Day"], "responseUnit": ["%", 1]})
 write("text_spectrum.csv", "Batch,100,101\na,x,1\nb,y,2\n")
 bad("table: a spectrum column with text (PATworks test)", "table", ["text_spectrum.csv"], "TABLE_SPECTRA")
 write("text_response.csv", "Batch,100,101\na,3,1\nb,4,2\n")

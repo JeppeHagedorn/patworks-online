@@ -48,7 +48,7 @@ fn invalid_tensor() -> Error {
 
 /// MATLAB's size vector: trailing singleton modes beyond the second dropped
 /// (ndims), then padded with ones up to `modes`.
-fn matlab_shape(shape: &[usize], modes: usize) -> Vec<usize> {
+pub(crate) fn matlab_shape(shape: &[usize], modes: usize) -> Vec<usize> {
     let mut s = shape.to_vec();
     while s.len() > 2 && s[s.len() - 1] == 1 {
         s.pop();
@@ -90,7 +90,7 @@ fn strides(shape: &[usize]) -> Vec<usize> {
 }
 
 /// `reshape(permute(X, order), size(X, order(1)), [])` for C-order data.
-fn unfold(data: &[f64], shape: &[usize], order: &[usize]) -> Mat {
+pub(crate) fn unfold(data: &[f64], shape: &[usize], order: &[usize]) -> Mat {
     let st = strides(shape);
     let n = shape[order[0]];
     let others: Vec<usize> = order[1..].to_vec();
@@ -115,7 +115,7 @@ fn unfold(data: &[f64], shape: &[usize], order: &[usize]) -> Mat {
 }
 
 /// The inverse of [`unfold`]: C-order data of `shape`.
-fn fold(matrix: &Mat, shape: &[usize], order: &[usize]) -> Vec<f64> {
+pub(crate) fn fold(matrix: &Mat, shape: &[usize], order: &[usize]) -> Vec<f64> {
     let st = strides(shape);
     let others: Vec<usize> = order[1..].to_vec();
     let width = matrix.cols;

@@ -76,7 +76,7 @@ const browser = await launchBrowser();
 
 /** One order: a site with `first` published and open once, `run` it, then what is left. */
 async function order(what, first, run) {
-  const site = { version: first, held: new Map(), failing: new Set(), failed: 0, slow: 0, gone: false, cacheControl: "max-age=0" };
+  const site = { version: first, held: new Map(), failing: new Set(), failed: 0, slow: 0, gone: false, moved: null, cacheControl: "max-age=0" };
   const server = createServer(async (request, response) => {
     const path = new URL(request.url, "http://x").pathname;
     if (path === "/watch.html") return response.writeHead(200, { "content-type": "text/html" }).end("<!DOCTYPE html><title>watch</title>");
@@ -85,6 +85,7 @@ async function order(what, first, run) {
     if (site.slow) await sleep(site.slow * Math.random());
     if (site.held.has(file)) await new Promise((go) => site.held.get(file).push(go));
     if (site.gone) return request.socket.destroy();
+    if (site.moved) return response.writeHead(301, { location: site.moved + request.url.slice(3), "access-control-allow-origin": "*", "cache-control": "no-store" }).end(); // (a browser remembers a 301, and here the site comes back)
     if (site.failing.has(file)) site.failed++;
     const body = site.failing.has(file) ? null : site.version.files.get(file);
     if (!body) return response.writeHead(site.failing.has(file) ? 503 : 404).end();
@@ -477,6 +478,33 @@ await order("a later version is saved, its worker still waits", B, async (t) => 
   await t.started(page);
   await t.says(page, /./);
   check("a later version is saved, its worker still waits: the page knows the copy as its own", [(await t.state()).waiting, /^Offline copy in this browser from /.test(await page.textContent("#offline-status"))], [true, true]);
+});
+
+// The site gets an address of its own: the old one answers everything with a redirect, sw.js too.
+await order("the site moves to another address", B, async (t) => {
+  const there = createServer((request, response) => response.writeHead(200, { "content-type": "text/html", "access-control-allow-origin": "*" }).end(`<!DOCTYPE html><title>the new address</title><p>${request.url}</p>`));
+  await new Promise((done) => there.listen(0, "127.0.0.1", done));
+  const address = `http://127.0.0.1:${there.address().port}`;
+  try {
+    t.site.moved = address;
+    for (const path of ["", "?lv=4", "monitor.html"]) {
+      const page = await t.open(path);
+      check(`the site moves to another address: "${path}" opens there`, [page.url(), await page.title()], [`${address}/${path}`, "the new address"]);
+      await page.close();
+    }
+    t.site.moved = null;
+    t.site.failing.add("index.html");
+    const page = await t.open();
+    check("... an error page is still answered from the copy", [new URL(page.url()).pathname, /PATworks/.test(await page.title())], ["/pw/", true]);
+    t.site.failing.clear();
+    t.site.gone = true;
+    const offline = await t.open();
+    await t.started(offline);
+    check("... and so is no network", new URL(offline.url()).pathname, "/pw/");
+  } finally {
+    there.closeAllConnections();
+    there.close();
+  }
 });
 
 // Three tries, since an installed worker rarely waits although nothing holds it (see settled()); with an answer that nobody reads it waits every time.

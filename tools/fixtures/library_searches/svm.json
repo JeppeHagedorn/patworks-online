@@ -1,0 +1,7 @@
+{
+ "svr nonlinear": ["SVR"],
+ "nonlinear regression": ["SVR", "GaussianProcess"],
+ "one class svm": ["OneClassSVM"],
+ "svm classification": ["SVMDA"],
+ "support vector classifier": ["SVMDA"]
+}

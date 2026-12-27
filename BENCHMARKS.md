@@ -18,7 +18,7 @@ Four runners time the same five operations on the same data:
 `web/data/bench-reference.json`. Add `--large` to any runner for the
 2000 × 2000 workload.
 
-**On your own device:** open [`bench.html`](https://jeppehagedorn.github.io/patworks-online/bench.html)
+**On your own device:** open [`bench.html`](https://patworks.wouh.me/bench.html)
 (also offline once the workbench has been visited). It runs the same
 benchmarks in a worker on that device and shows them beside the reference
 runs, with a button to copy the results as JSON.
@@ -300,8 +300,8 @@ users 74 kB but cost another copy of the shared code (about 300 kB), so
 monitoring stayed in the extras module.
 
 On 2026-12-26 (gzip -9), with the module of the families from wave 12 on. It
-holds one family, the predictor envelope, and little shared code, as only what
-its bindings call is linked. The start and extras modules have the code they
+held one family then, the predictor envelope, and little shared code, as only
+what its bindings call is linked. The start and extras modules have the code they
 had before it (the extras 8 bytes more, of alignment):
 
 | Module | raw | gzip | bindings (JS) | bindings gzip |
@@ -309,6 +309,19 @@ had before it (the extras 8 bytes more, of alignment):
 | start | 689,053 | 256,504 | 114,022 | 11,589 |
 | extras | 2,938,871 | 1,023,849 | 606,972 | 52,817 |
 | later families | 105,941 | 42,435 | 12,083 | 2,672 |
+| later families, with the functions for spectral images and the explanations of a model | 257,829 | 100,260 | 46,270 | 5,961 |
+| later families, with these two and the performance of a method | 361,933 | 143,805 | 53,096 | 6,870 |
+| later families, with these three and the rotations and maps | 534,405 | 205,497 | 101,469 | 9,951 |
+| later families, with these four and the models for three-way data | 663,305 | 250,945 | 137,831 | 11,894 |
+| later families, with these five, robust PCA and PLS, the last regressors, the imputer, the steps that read columns and the support vector machines | 1,053,637 | 385,397 | 202,313 | 16,158 |
+
+The functions for spectral images take two formulas for the limit of Q from
+`outliers.rs`, which the other modules use too. Their code came out a little
+different for it: the start module is 103 bytes larger (689,156, or 256,410
+gzipped). The extras differ by about 100 bytes from one build to the next
+(2,938,989, or 1,024,030 gzipped, with both; 2,939,039 with the performance of a method).
+With several responses they are 2,949,210 (1,027,157 gzipped), and the start
+module 689,398 (256,526).
 
 First results in fresh Chromium (gzip, 40 ms round trip, no offline copy
 yet; medians of 4 interleaved loads; ms), measured on 2026-12-17 with the

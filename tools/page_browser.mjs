@@ -16,7 +16,7 @@
 // for this browser only. What fits in the font of one machine need not fit in
 // that of another; DejaVu Sans, on many Linux machines, is wider than most.
 
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -39,13 +39,23 @@ if (!BROWSERS.includes(browserName)) {
 
 /**
  * What a new size of the window brings, or an error after `ms`. Playwright waits for it without a limit. Seen twice, and not
- * found: Chromium takes the size and answers nothing from then on, while its page uses no processor.
+ * found: Chromium takes the size and answers nothing from then on, while its page uses no processor. A suite that it ends is run
+ * once more, whole and in a new browser (below); a second time it fails.
  */
 export function answers(size, ms = 120000) {
   let timer;
-  const late = new Promise((_, fail) => (timer = setTimeout(() => fail(new Error(`The browser stopped answering (${ms / 1000} s for a new size of the window). Run the suite again.`)), ms)));
+  const late = new Promise((_, fail) => (timer = setTimeout(() => fail(Object.assign(new Error(`The browser stopped answering (${ms / 1000} s for a new size of the window). Run the suite again.`), { browserHangs: true })), ms)));
   return Promise.race([size, late]).finally(() => clearTimeout(timer));
 }
+
+process.on("uncaughtException", (error) => {
+  if (!error?.browserHangs || process.env.PAGE_ONCE_MORE) {
+    console.error(error);
+    process.exit(1);
+  }
+  console.log(`\n${error.message.replace(" Run the suite again.", "")} From the start, in a new browser:\n`);
+  spawn(process.execPath, process.argv.slice(1), { stdio: "inherit", env: { ...process.env, PAGE_ONCE_MORE: "1" } }).on("exit", (code) => process.exit(code ?? 1));
+});
 
 const font = process.argv.find((arg) => arg.startsWith("--font="))?.slice("--font=".length) ?? process.env.PAGE_FONT ?? "";
 const matched = (family) => {
@@ -71,18 +81,47 @@ function withFont(family) {
 
 /**
  * In the page: what is watched for its size changed again in the frame that told of it. WebKit reports that as an error of the
- * page; Chromium only tells the page itself, so here it is thrown once more, for the checks that want no page to log an error.
+ * page; Chromium only tells the page itself. Here it is thrown once more, for the checks that want no page to log an error, with
+ * what changed (the size it was told, and has now) and what was told last.
  */
 function asError() {
+  const Own = globalThis.ResizeObserver;
+  const told = new Map();
+  const last = [];
+  const nameOf = (element) => element.id || element.className || element.localName;
+  const size = (element) => {
+    if (!element.getClientRects().length) return "not shown";
+    const { width, height } = getComputedStyle(element);
+    return `${parseFloat(width)} x ${parseFloat(height)}`;
+  };
+  globalThis.ResizeObserver = class extends Own {
+    constructor(tell) {
+      super((entries, observer) => {
+        for (const { target } of entries) {
+          told.set(target, size(target));
+          last.push(`${Math.round(performance.now())} ms ${nameOf(target)} ${told.get(target)}`);
+        }
+        last.splice(0, last.length - 12);
+        tell(entries, observer);
+      });
+    }
+  };
   addEventListener("error", ({ message }) => {
-    if (message.startsWith("ResizeObserver loop")) setTimeout(() => { throw new Error(message); });
+    if (!message.startsWith("ResizeObserver loop")) return;
+    const changed = [...told].filter(([element, before]) => size(element) !== before).map(([element, before]) => `${nameOf(element)}: ${before}, now ${size(element)}`);
+    const seen = `changed: ${changed.join("; ") || "nothing"}. Told last: ${last.join(", ")}. Now ${Math.round(performance.now())} ms, window ${innerWidth} x ${innerHeight}, page ${document.documentElement.clientWidth} x ${document.documentElement.scrollHeight}, ${location.search}${location.hash}`;
+    setTimeout(() => { throw new Error(`Sizes that changed again: ${seen}`); });
   });
 }
 
-/** Start the browser asked for, with the font asked for; with --view=stages every page of the app opens in stages (page_stages.mjs). */
-export async function launchBrowser() {
+/**
+ * Start the browser asked for, with the font asked for; with --view=stages every page of the app opens in stages (page_stages.mjs).
+ * `bars`: with scroll bars that take their width from the page, as most computers have them, and Playwright's WebKit. (Playwright
+ * hides Chromium's; an iPad draws its own over the page.)
+ */
+export async function launchBrowser({ bars = false } = {}) {
   const playwright = createRequire(import.meta.url)("playwright");
-  const browser = await playwright[browserName].launch(font ? { env: withFont(font) } : {});
+  const browser = await playwright[browserName].launch({ ...(font && { env: withFont(font) }), ...(bars && browserName === "chromium" && { ignoreDefaultArgs: ["--hide-scrollbars"] }) });
   if (font) {
     // Is it what the page's letters are drawn in?
     const page = await browser.newPage();
@@ -101,7 +140,7 @@ export async function launchBrowser() {
   const newContext = browser.newContext.bind(browser);
   browser.newContext = async (...options) => {
     const context = await newContext(...options);
-    if (browserName !== "webkit") await context.addInitScript(asError);
+    await context.addInitScript(asError);
     context.on("page", (page) => {
       const resize = page.setViewportSize.bind(page);
       page.setViewportSize = async (size) => {

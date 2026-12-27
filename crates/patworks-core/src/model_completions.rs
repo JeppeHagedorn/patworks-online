@@ -30,7 +30,7 @@ fn spacing(x: f64) -> f64 {
 }
 
 /// `checkCalibrationRows`: the training rows reproduce the fitted values.
-fn check_calibration_rows(actual: &Mat, expected: &Mat, n: usize, message: &str) -> Result<()> {
+pub(crate) fn check_calibration_rows(actual: &Mat, expected: &Mat, n: usize, message: &str) -> Result<()> {
     let error = || Error::new("patworks:diagnostics:InfluenceCalibrationOnly", message.to_string());
     if actual.rows != expected.rows || actual.cols != expected.cols {
         return Err(error());

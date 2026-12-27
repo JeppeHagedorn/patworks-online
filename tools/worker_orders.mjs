@@ -12,6 +12,7 @@
 // before it is doing (browsers differ, so both are drawn).
 
 import { createHash } from "node:crypto";
+import { ON_DEMAND } from "./stamp_build.mjs";
 
 const BASE = "https://site.example/pw/";
 const COMPLETE = `${BASE}__complete__`;
@@ -25,13 +26,16 @@ export const workerOf = (sw, files, { tag, protocol }) =>
     .replace(/const ASSETS = \[[\s\S]*?\n\];/, `const ASSETS = ${JSON.stringify(["./", ...[...files].sort()])};`)
     .replace(/const PROTOCOL = \d+;/, `const PROTOCOL = ${protocol};`) + `\n// ${tag}\n`;
 
+/** The files that an offline copy of a version has. */
+const saved = (files) => [...files.keys()].filter((path) => !path.startsWith(ON_DEMAND));
+
 /** A version of a small site: { tag, protocol, files: path -> text }. `stamp` gives build.json's text. */
 export function siteOf(tag, { sw, protocol, more = [], stamp }) {
   const files = new Map(["index.html", "app.js", "plot.js", "pkg/engine.wasm", ...more].map((path) => [path, Buffer.from(`${path} of ${tag}`)]));
   const engine = { "engine.wasm": sha256(files.get("pkg/engine.wasm")).toString("hex") };
   files.set("pkg/build.json", Buffer.from(JSON.stringify({ files: engine, of: tag })));
   if (stamp) files.set("pkg/build.json", Buffer.from(JSON.stringify({ ...JSON.parse(stamp(files)), of: tag })));
-  const listed = [...files.keys()];
+  const listed = saved(files);
   files.set("sw.js", Buffer.from(workerOf(sw, listed, { tag, protocol })));
   return { tag, protocol, files };
 }
@@ -277,7 +281,8 @@ export async function runOrder({ versions, seed, clock = false, locks: hasLocks 
     [...caches].filter(([, files]) => files.has(COMPLETE)).map(([name, files]) => {
       const tags = [...files].filter(([url]) => url !== COMPLETE && !url.endsWith("build.json")).map(([, a]) => a.body.toString().split(" of ")[1]);
       const manifest = files.get(`${BASE}pkg/build.json`);
-      return { name, tags: [...new Set(tags)], whole: manifest && versions.find((v) => v.tag === JSON.parse(manifest.body).of)?.files.size === files.size - 1 }; // ("./" and "__complete__" are not in the version, sw.js is)
+      const version = manifest && versions.find((v) => v.tag === JSON.parse(manifest.body).of);
+      return { name, tags: [...new Set(tags)], whole: Boolean(version) && saved(version.files).length === files.size - 1 }; // ("./" and "__complete__" are not in the version, sw.js is)
     });
   const by = (worker) => (kindOf(worker) === "patworks-online:copy:" ? EARLIER : "");
   let had = "";

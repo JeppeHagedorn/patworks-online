@@ -612,7 +612,7 @@ check(
   for (const [name, call, wrong, takes] of [
     ["snv()", (o) => pw.snv(o), { ddof: 1 }, "it takes none"],
     ["fromCSV()", (o) => pw.datasets.fromCSV(csv, { response: "y", ...o }), { grop: "lot" }, "name, response, classes, group, ignore, samples, layout, axisName, axisUnit, delimiter"],
-    ["datasets.load()", (o) => pw.datasets.load("beer", { fetch: fetchBeer, ...o }), { fetsh: 1 }, "fetch"],
+    ["datasets.load()", (o) => pw.datasets.load("beer", { fetch: fetchBeer, ...o }), { fetsh: 1 }, "file, fetch"],
     ["assignRoles()", (o) => cal.assignRoles({ ids: ["C1"], testIds: [] }, o), { selectd: "test" }, "selected, rest"],
     ["resolveSplit()", (o) => pw.resolveSplit(40, o), { fold: 10 }, "method, folds, blockSize, seed, foldIds"],
     ["movingBlockSD()", (o) => pw.movingBlockSD(cal, o), { windo: 3 }, "blockSize, statistic, relative, threshold, consecutive, maxGap, time"],

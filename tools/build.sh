@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Build the WebAssembly modules and their JS bindings into web/pkg.
+# Build the WebAssembly modules and their JS bindings into web/pkg, and write
+# the size of the third one into README.md: commit both.
 #
 # Needs the wasm32 target and a wasm-bindgen CLI of the same version as the
 # wasm-bindgen crate pinned in crates/patworks-wasm/Cargo.toml:
@@ -40,4 +41,6 @@ writeFileSync("web/pkg/build.json", JSON.stringify({ files }, null, 1) + "\n");
 # This build.json names the engine's files only: a mark left by
 # tools/stamp_build.mjs would make the service worker refuse it.
 sed 's/^const STAMPED = true;$/const STAMPED = false;/' web/sw.js > web/sw.js.new && cat web/sw.js.new > web/sw.js && rm web/sw.js.new
+# The size of the third module in README.md, which grows with every family.
+node tools/module_size.mjs
 ls -l web/pkg

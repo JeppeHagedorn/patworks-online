@@ -7,8 +7,9 @@
 # (check_stages.mjs plays that through with this file).
 # Pull requests, if there are any, run the checks without deploying.
 # The glucose study (handoff Appendix A3) is checked on the same build in a
-# separate job, with the data from the public PATworks repository; it is the
-# only job that does not hold up a deploy.
+# separate job, with the data from the public PATworks repository, and so is
+# the reading of the .mat files there; it is the only job that does not hold
+# up a deploy.
 # Pushes to main run this only when they touch the paths listed below.
 name: Test and deploy page
 
@@ -98,6 +99,11 @@ jobs:
         run: node tools/check_samples.mjs
       - name: Excel workbooks and importSpectra against PATworks' tests and openpyxl
         run: node tools/check_xlsx.mjs
+      # wave 12: the example studies
+      - name: Every example study of PATworks has its answer, and no file of those that are not on the page is here
+        run: node tools/check_example_studies.mjs
+      - name: MATLAB files against SciPy, mat-io and PATworks' numbers, damaged and harmful ones
+        run: node tools/check_mat.mjs
       - name: Calibration transfer against its references
         run: node tools/check_transfer.mjs
       - name: Model-selection workflows against their references
@@ -192,6 +198,11 @@ jobs:
       # wave 10: one contract for steps and models
       - name: Every step before every model on every route, against the manual refit and the recorded behaviour
         run: node tools/check_contract.mjs
+      # wave 12: several responses. This one was written before the first change for them
+      - name: Results of datasets with one response, bit for bit and word for word as before a dataset could have several
+        run: node tools/check_one_response.mjs
+      - name: Datasets with several responses, given to every function of the module; none goes on with the first in silence
+        run: node tools/check_responses.mjs
       # wave 12: the families of methods in the engine's third module (docs/ADDING_A_FAMILY.md), each under its line
       - name: What a family registers works on every route, tried with one made for this check
         run: node tools/check_families.mjs
@@ -199,18 +210,48 @@ jobs:
       - name: The predictor envelope against PATworks' tests and a calculation in 40-digit arithmetic
         run: node tools/check_envelope.mjs
       # ---- robust
+      - name: Robust PCA and PLS against PATworks' tests and an independent NumPy version
+        run: node tools/check_robust.mjs
       # ---- explain
+      - name: Explaining a fitted model against PATworks' tests and calculations in Python
+        run: node tools/check_explain.mjs
       # ---- impute
+      - name: The imputer of gaps from a PCA against PATworks' tests, NumPy and every fold by hand
+        run: node tools/check_impute.mjs
+      - name: The steps that read columns about the samples against PATworks' tests, NumPy and every fold by hand
+        run: node tools/check_columns.mjs
+      - name: Several responses through both, against every step and fold by hand
+        run: node tools/check_columns_responses.mjs
       # ---- svm
+      - name: The support vector machines against libsvm, their optimality conditions and PATworks' tests
+        run: node tools/check_svm.mjs
       # ---- projection
+      - name: Rotated, sparse and kernel PCA against PATworks' tests and independent NumPy versions
+        run: node tools/check_projection.mjs
       # ---- maps
+      - name: t-SNE, UMAP and trustworthiness against PATworks' tests, independent calculations and other programs' maps
+        run: node tools/check_maps.mjs
       # ---- multiway
+      - name: PARAFAC, Tucker, N-PLS and MLPCA against PATworks' tests and an independent calculation in NumPy and SciPy
+        run: node tools/check_multiway.mjs
       # ---- imaging
+      - name: Similarity to target spectra, pure pixels, target detection and line-scan anomalies against PATworks' tests, NumPy and SciPy
+        run: node tools/check_imaging.mjs
       # ---- trees
       - name: Random forests and gradient boosting against PATworks' tests, trees and models made in Python, and scikit-learn
         run: node tools/check_trees.mjs
       # ---- regression
+      - name: The later regressors against PATworks' tests, NumPy and SciPy
+        run: node tools/check_regression.mjs
       # ---- plots
+      - name: Figures as data (PATworks' plots), against its tests, what Matplotlib drew and NumPy
+        run: node tools/check_plots.mjs
+      # ---- performance
+      - name: The performance of a method against PATworks' tests and NumPy, and what is refused
+        run: node tools/check_performance.mjs
+      # ---- reports
+      - name: A report holds every number of its result, asks for nothing from elsewhere and runs nothing
+        run: node tools/check_reports.mjs
       # wave 10: composite steps, and the screen for classes
       - name: PCA, ColumnTransformer, FeatureUnion and band features as steps, against PATworks, NumPy and every fold by hand
         run: node tools/check_compose.mjs
@@ -294,6 +335,11 @@ jobs:
         if: ${{ !cancelled() && steps.chromium.outcome == 'success' }}
         timeout-minutes: 10
         run: node tools/check_library_page.mjs --view=stages --skip="every example"
+      # wave 12: figures
+      - name: Figures in the Script cell, drawn, tapped, saved, stopped and cleared
+        if: ${{ !cancelled() && steps.chromium.outcome == 'success' }}
+        timeout-minutes: 8
+        run: node tools/check_figures_page.mjs
       - name: Batches in the page, whole-batch designs, reasons, scoring units, saved files and earlier studies
         if: ${{ !cancelled() && steps.chromium.outcome == 'success' }}
         timeout-minutes: 10
@@ -358,8 +404,17 @@ jobs:
           git -C "$RUNNER_TEMP/patworks" sparse-checkout set "+patworks/+datasets/data/studies"
           python -m pip install --quiet numpy scipy
           python tools/convert_glucose.py "$RUNNER_TEMP/patworks"
+      # (The sparse checkout has the files beside the folder too, those of chemotools.)
+      - name: The example studies that are on the page beside beer are PATworks' files, value for value
+        run: python -I tools/convert_studies.py "$RUNNER_TEMP/patworks" --check
       - name: Glucose, each set and each batch held out, through WebAssembly
         run: node tools/check_glucose.mjs
+      # Most of these files may not be added here or passed on, so nothing of them
+      # is printed or uploaded: the reference has sizes and hashes only.
+      - name: PATworks' eight .mat files as SciPy reads them
+        run: python -I tools/make_own_studies_reference.py "$RUNNER_TEMP/patworks" "$RUNNER_TEMP/own_studies.json"
+      - name: PATworks' eight .mat files, read here as SciPy reads them
+        run: node tools/check_own_studies.mjs "$RUNNER_TEMP/patworks" "$RUNNER_TEMP/own_studies.json"
 
   # The core of the page in WebKit, the engine Safari is built on. This is
   # Playwright's own WebKit build on Linux, not Safari on an iPad: fonts,
@@ -417,7 +472,7 @@ jobs:
     needs: test
     if: ${{ !cancelled() && needs.test.outputs.built == 'success' }} # (also when a check of `test` failed)
     runs-on: ubuntu-latest
-    timeout-minutes: 65
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v7
         with:
@@ -449,6 +504,10 @@ jobs:
         if: ${{ !cancelled() }}
         timeout-minutes: 8
         run: node tools/check_gaps_page.mjs --browser=webkit
+      - name: Figures in the script cell
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+        run: node tools/check_figures_page.mjs --browser=webkit
 
   # The page in stages in WebKit: what the stages have of their own, and the core of the page once more in that view.
   webkit-stages:

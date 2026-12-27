@@ -16,10 +16,13 @@
 //
 // Exits non-zero on any failure.
 
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { STUDIES } from "../web/example-studies.js";
 import * as pw from "../web/patworks.js";
 import { laterParts } from "./later_parts.mjs";
+import { matFile } from "./mat_writer.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const json = (path) => JSON.parse(readFileSync(root + path, "utf8"));
@@ -126,6 +129,18 @@ await held("crossValidate", "crossValidate() of plsda()", () => [pw.pipeline(pw.
 await held("crossValidate", "crossValidate() of knn()", () => [pw.pipeline(pw.snv(), pw.knn({ neighbors: 3 })), study(), { foldIds: folds() }], pw.crossValidate);
 await held("crossValidate", "crossValidate() of cls()", () => [pw.pipeline(pw.cls({ algorithm: "ls" })), study(), { foldIds: folds() }], pw.crossValidate);
 await held("crossValidate", "crossValidate() with splits", () => [pls(2), study(), { splits: [{ trainIndices: rest(4, 0), testIndices: every(4, 0) }, { trainIndices: rest(4, 1), testIndices: every(4, 1) }] }], pw.crossValidate);
+/** `scans` with two responses, and rows without one of them. */
+const twoResponses = (scans = study()) => {
+  const { y, responseName, responseUnit, ...others } = scans;
+  return new scans.constructor({ ...others, Y: Float64Array.from(y).reduce((Y, v, i) => Y.fill(i === 7 ? NaN : v, 2 * i, 2 * i + 1).fill(i === 9 ? NaN : v ** 2 + i / 10, 2 * i + 1), new Float64Array(2 * y.length)), responseNames: ["y", "z"], responseUnits: ["%", "g"] });
+};
+/** The mean absolute error of all responses together. */
+const ofAll = (truth, predicted, w) => truth.reduce((sum, row, i) => sum + w[i] * row.reduce((t, v, j) => t + Math.abs(v - predicted[i][j]), 0), 0);
+const omitting = (from = pw) => from.pipeline(from.msc(), from.pls({ components: 2, missingY: "omit" }));
+await held("crossValidate", "crossValidate() of several responses", () => [omitting(), twoResponses(), { foldIds: folds(), scoring: ofAll, weights: weights() }], pw.crossValidate);
+await held("crossValidate", "crossValidate() of several responses with splits", () => [omitting(), twoResponses(), { splits: [{ trainIndices: rest(4, 0), testIndices: every(4, 0) }, { trainIndices: rest(4, 1), testIndices: every(4, 1) }] }], pw.crossValidate);
+await held("crossValidate", "crossValidate() of rows without a reference", () => [omitting(), twoResponses().response("z"), { foldIds: folds() }], pw.crossValidate);
+await held([], "fit() of several responses", () => [omitting(), twoResponses()], async (template, scans) => (await template.fit(scans)).predict(probe));
 const factory = ({ k, step }) => pls(k, ...(step ? [pw[step]()] : []));
 await held("searchGrid", "gridSearch()", () => [factory, [{ k: 1 }, { k: 2, step: "snv" }], study(), { foldIds: folds(), scoring: worst, direction: "minimize", weights: weights() }], pw.gridSearch, { probe });
 await held(["randomSearch", "searchGrid"], "randomSearch()", () => [factory, { k: [1, 2, 3], step: [null, "snv"] }, study(), { numCandidates: 3, seed: 5, foldIds: folds() }], pw.randomSearch, { probe });
@@ -148,12 +163,20 @@ const conformal = await pw.splitConformal(pls(2, pw.snv())).fit(study());
 await held("FittedConformal.score", "score() of a conformal model", () => [study(), { weights: weights() }], (...args) => conformal.score(...args));
 await held("EnsembleTemplate.fit", "predictionEnsemble().fit()", () => [study()], (d) => pw.predictionEnsemble([pls(1), pls(2, pw.snv())], { cvWeighting: true }).fit(d), { probe });
 const ensemble = await pw.predictionEnsemble([pls(1), pls(2, pw.snv())]).fit(study());
-await held("FittedEnsemble.predictMembers", "predict() of an ensemble", () => [study()], (d) => ensemble.predict(d));
+await held("FittedEnsemble.members", "predict() of an ensemble", () => [study()], (d) => ensemble.predict(d));
+await held("FittedEnsemble.members", "predictMembers() of an ensemble", () => [study()], (d) => ensemble.predictMembers(d));
 await held("biasCorrected", "biasCorrected().fit()", () => [study(), { input: "predictions", predictions: Float64Array.from(source.y, (v) => 2 * v + 1) }], (...args) => pw.biasCorrected(plain).fit(...args), { probe });
 await held("biasCorrected", "correctBias()", () => [plain, study(), { useSlope: true }], pw.correctBias, { probe });
 const corrected = await pw.biasCorrected(plain).fit(study());
 await held("FittedBiasCorrected.predict", "predict() of a bias correction", () => [study()], (d) => corrected.predict(d));
 await held("rowsApart", "predict() with onError \"row\"", () => [study(null, { X: Float64Array.from(source.X.flat(), (v, i) => (i === 3 ? NaN : v)) }), { onError: "row" }], (...args) => model.predict(...args));
+const gateway = await pw.predictionGateway(model);
+await held("PredictionGateway.predict", "predict() of a gateway", () => [study()], (d) => gateway.predict(d));
+await held("permutationImportance", "permutationImportance()", () => [model, study(), { variableGroups: [[0, 1], { start: study().axis[4], end: study().axis[6] }], variableGroupNames: ["a", "b"], numRepeats: 2, weights: weights(), reference: Float64Array.from(source.y) }], (...args) => pw.permutationImportance(...args));
+const halves = () => [Array.from({ length: Math.floor(study().cols / 2) }, (_, j) => j), Array.from({ length: Math.ceil(study().cols / 2) }, (_, j) => Math.floor(study().cols / 2) + j)];
+await held("permutationShapley", "permutationShapley()", () => [model, study(every(4, 1)), study(), { variableGroups: halves(), numPermutations: 3 }], (...args) => pw.permutationShapley(...args));
+await held("partialDependence", "partialDependence()", () => [model, study(), { feature: 4, grid: Float64Array.of(0.1, 0.2, 0.3), variableGroups: [[0, 1], [4]] }], (...args) => pw.partialDependence(...args));
+await held("accumulatedLocalEffects", "accumulatedLocalEffects()", () => [model, study(), { feature: 4, edges: Float64Array.of(-9, 0.2, 9), variableGroups: [[0, 1], [4]] }], (...args) => pw.accumulatedLocalEffects(...args));
 for (const [name, more] of [["fitCLS", {}], ["fitPACLS", { numResidualComponents: 1 }]]) {
   const mixture = await pw[name](study(), undefined, more);
   await held("FittedMixtureModel.diagnostics", `diagnostics() of ${mixture.method}`, () => [study()], (...args) => mixture.diagnostics(...args));
@@ -188,11 +211,30 @@ const factors = () => pw.doe.factorSchema(["T", "pH"], { bounds: [[20, 60], [3, 
 await held("doe.design", "doe.design()", () => [factors(), { family: "central-composite", seed: 3 }], (...args) => pw.doe.design(...args));
 const plan = await pw.doe.design(factors(), { family: "central-composite", seed: 3 });
 const planned = () => structuredClone({ ...plan, schema: null });
-await held("doe.exportPlan", "doe.exportPlan()", () => [{ ...planned(), schema: factors() }, "json"], (...args) => pw.doe.exportPlan(...args));
+await held("exportPlan", "doe.exportPlan()", () => [{ ...planned(), schema: factors() }, "json"], (...args) => pw.doe.exportPlan(...args));
 const runs = plan.physicalRuns;
 const surface = await pw.doe.fitResponseSurface(factors(), runs, runs.map((r, i) => [r.T / 10 - (r.pH - 5) ** 2 + (i % 3) / 10]));
-await held("doe.optimizeCandidates", "doe.optimizeCandidates()", () => [surface, runs.map((r) => ({ ...r })), { goals: ["maximize"], bounds: [[0, 6]], topK: 2 }], (...args) => pw.doe.optimizeCandidates(...args));
+await held("optimizeCandidates", "doe.optimizeCandidates()", () => [surface, runs.map((r) => ({ ...r })), { goals: ["maximize"], bounds: [[0, 6]], topK: 2 }], (...args) => pw.doe.optimizeCandidates(...args));
 await held("doe.designSpaceMC", "doe.designSpaceMC()", () => [surface, [[0, 6]], { numSimulations: 100, seed: 3 }], (...args) => pw.doe.designSpaceMC(...args));
+await held("datasets.load", "datasets.load()", () => ["Beer", { fetch: async (url) => new Response(readFileSync(url)) }], (...args) => pw.datasets.load(...args));
+const iris = () => ["Iris", { fetch: async (url) => new Response(readFileSync(url)) }];
+await held("datasets.load", "datasets.load() of iris", iris, (...args) => pw.datasets.load(...args));
+await held("datasets.loadCoffee", "datasets.loadCoffee()", () => iris().slice(1), (...args) => pw.datasets.loadCoffee(...args));
+await held("datasets.loadFermentationTrain", "datasets.loadFermentationTrain()", () => iris().slice(1), (...args) => pw.datasets.loadFermentationTrain(...args));
+await held("datasets.loadFermentationTest", "datasets.loadFermentationTest()", () => iris().slice(1), (...args) => pw.datasets.loadFermentationTest(...args));
+// (A made-up file in the place of PATworks' tablets.mat, which is not in the repository.)
+const tablets = () => ["Tablets", { file: { name: "tablets.mat", bytes: new Uint8Array(readFileSync(root + "tools/fixtures/mat/made_up_tablets_v7.mat")) } }];
+STUDIES.tablets.sha256 = createHash("sha256").update(tablets()[1].file.bytes).digest("hex");
+await held("datasets.load", "datasets.load() with a file", tablets, (...args) => pw.datasets.load(...args));
+await held("datasets.loadStudy", "datasets.loadStudy()", () => ["Beer", { fetch: async (url) => new Response(readFileSync(url)) }], (...args) => pw.datasets.loadStudy(...args));
+await held("datasets.loadStudy", "datasets.loadStudy() with a file", tablets, (...args) => pw.datasets.loadStudy(...args));
+/** The objects of PATworks' test with their reference values, which are in the order of the scans. */
+const granules = () => [Object.fromEntries([["ambient_moisture", [2, 2, 2, 5, 5, 5]], ["moisture_controlled", [5, 5, 5, 2, 2, 2]]].flatMap(([state, references]) => [
+  [`Granules_NIR_data_${state}.mat`, new Uint8Array(readFileSync(root + "tools/fixtures/mat/patworks_legacy_objects.mat"))],
+  [`Granules_API_reference_${state}.mat`, { name: "a.mat", bytes: matFile({ [`Granules_API_reference_${state}`]: references }) }],
+]))];
+await held("datasets.loadBjerringGranules", "datasets.loadBjerringGranules()", granules, (...args) => pw.datasets.loadBjerringGranules(...args));
+await held("datasets.readMAT", "datasets.readMAT()", () => [{ name: "a.mat", bytes: new Uint8Array(readFileSync(root + "tools/fixtures/mat/scipy_v7.mat")) }], (...args) => pw.datasets.readMAT(...args));
 await held("datasets.fromXLSX", "datasets.fromXLSX()", () => [{ name: "tidy.xlsx", bytes: new Uint8Array(readFileSync(root + "tools/fixtures/xlsx/pw_tidy.xlsx")) }, { response: "Moisture" }], (...args) => pw.datasets.fromXLSX(...args));
 const csv = "id,1000,1010,1020\na,1,2,3\nb,2,3,5\n";
 await held("datasets.importSpectra", "datasets.importSpectra()", () => [{ name: "table.csv", bytes: new TextEncoder().encode(csv) }, { method: "table", metadata: { XAxis: [1, 2, 3], AxisLabel: "Shift" } }], (...args) => pw.datasets.importSpectra(...args));
@@ -218,6 +260,14 @@ console.log("\nThe first call, which loads the file of the function\n");
   const noise = { groups: true, method: "replicates", gain: 0.001 };
   await first("removeCosmicRays()", (fresh) => [scans(fresh), { ...noise }], (fresh) => fresh.removeCosmicRays);
   await first("removeCosmicRays() with onProgress", (fresh) => [scans(fresh), { ...noise, onProgress: () => {} }], (fresh) => fresh.removeCosmicRays);
+  await first("datasets.loadBjerringGranules()", granules, (fresh) => fresh.datasets.loadBjerringGranules);
+  await first("datasets.readMAT()", () => [{ name: "a.mat", bytes: new Uint8Array(readFileSync(root + "tools/fixtures/mat/scipy_v7.mat")) }], (fresh) => fresh.datasets.readMAT);
+  await first("datasets.load() of iris", iris, (fresh) => fresh.datasets.load);
+  await first("datasets.loadCoffee()", () => iris().slice(1), (fresh) => fresh.datasets.loadCoffee);
+  await first("datasets.loadFermentationTrain()", () => iris().slice(1), (fresh) => fresh.datasets.loadFermentationTrain);
+  await first("datasets.loadFermentationTest()", () => iris().slice(1), (fresh) => fresh.datasets.loadFermentationTest);
+  await first("datasets.load() with a file", tablets, (fresh) => fresh.datasets.load);
+  await first("datasets.loadStudy() with a file", tablets, (fresh) => fresh.datasets.loadStudy);
   await first("estimateDetectorNoise()", (fresh) => [scans(fresh), { threshold: 4 }], (fresh) => fresh.estimateDetectorNoise);
   await first("hampelDespike()", (fresh) => [scans(fresh), { window: 5, threshold: 1 }], (fresh) => fresh.hampelDespike);
   const schema = (fresh) => fresh.doe.factorSchema(["T", "pH"], { bounds: [[20, 60], [3, 7]] });
@@ -229,6 +279,20 @@ console.log("\nThe first call, which loads the file of the function\n");
     model.coefficients.cols = 2;
     change(args);
   });
+  const settings = () => runs.map((r) => ({ ...r }));
+  const plan = (fresh) => ({ schema: schema(fresh), physicalRuns: settings(), runIds: runs.map((_, i) => `R${i}`), model: "linear" });
+  const heights = () => runs.map((r, i) => [r.T / 10 - (r.pH - 5) ** 2 + (i % 3) / 10]);
+  await first("doe.modelMatrix()", (fresh) => [schema(fresh), settings(), { model: "linear" }], (fresh) => fresh.doe.modelMatrix);
+  await first("doe.diagnostics()", (fresh) => [plan(fresh), { predictionRuns: settings().slice(1) }], (fresh) => fresh.doe.diagnostics);
+  await first("doe.fitResponseSurface()", (fresh) => [schema(fresh), settings(), heights()], (fresh) => (...args) => fresh.doe.fitResponseSurface(...args).then((model) => model.predict(runs)));
+  await first("doe.desirability()", () => [[[1, 2], [3, 4]], { goals: ["maximize", "minimize"], bounds: [[0, 6], [0, 6]], weights: [1, 2] }], (fresh) => fresh.doe.desirability);
+  await first("doe.asca()", () => [[1, 2, 3, 4, 5, 6, 7, 8].map((v) => [v, v % 3, v % 2]), [1, 2, 3, 4, 5, 6, 7, 8].map((v) => ({ T: v % 2, site: v > 4 ? "a" : "b" })), { numComponents: 1 }], (fresh) => fresh.doe.asca);
+  await first("doe.joinSpectra()", (fresh) => [plan(fresh), runs.map((_, i) => `R${i}`).reverse(), runs.map((_, i) => [i, i + 1])], (fresh) => fresh.doe.joinSpectra);
+  await first("doe.exportPlan()", (fresh) => [plan(fresh), "json"], (fresh) => fresh.doe.exportPlan);
+  // responses.js
+  await first("crossValidate() of several responses", (fresh) => [omitting(fresh), twoResponses(scans(fresh)), { foldIds: folds() }], (fresh) => fresh.crossValidate);
+  await first("crossValidate() with splits", (fresh) => [fresh.pipeline(fresh.pls({ components: 2 })), scans(fresh), { splits: [{ trainIndices: rest(4, 0), testIndices: every(4, 0) }, { trainIndices: rest(4, 1), testIndices: every(4, 1) }] }], (fresh) => fresh.crossValidate);
+  await first("fit() of several responses", (fresh) => [omitting(fresh), twoResponses(scans(fresh))], () => async (template, given) => (await template.fit(given)).predict(scans(pw)));
   const fitted = (fresh) => fresh.pipeline(fresh.pls({ components: 2 })).fit(scans(fresh));
   await first("challengeModel()", async (fresh) => [await fitted(fresh), scans(fresh), "noise", [0, 0.01], { limit: 1, seed: 3, y: Float64Array.from(source.y), calibration: scans(fresh) }], (fresh) => fresh.challengeModel);
   await first("compareChallenges()", async () => [...structuredClone(await Promise.all([plain, model].map((one) => pw.challengeModel(one, study(), "offset", [0, 0.01], { limit: 1 })))), { names: ["PLS", "SNV + PLS"] }], (fresh) => fresh.compareChallenges);
@@ -260,11 +324,17 @@ console.log("\nThe first call, which loads the file of the function\n");
   }
   // trees.js
   await first("fit() with onProgress of randomForestRegressor()", (fresh) => [fresh.pipeline(fresh.randomForestRegressor({ numTrees: 20 })), scans(fresh), { onProgress: () => {} }], () => (forest, d, options) => forest.fit(d, options));
+  const together = (fresh) => omitting(fresh).fit((fitOn = twoResponses(scans(fresh))));
+  await first("exportBundle() of several responses", async (fresh) => [await together(fresh), scans(fresh).take(every(4, 1)), { calibration: fitOn.whereReferences() }], (fresh) => fresh.exportBundle, (args) => {
+    Object.assign(args[0], { responseNames: ["changed", "too"] });
+    refit(args);
+  });
   // studies.js
   const wave = source.y.map((v, i) => v + Math.sin(i));
   await first("screenPLS()", (fresh) => [{ scatter: [null, fresh.snv()] }, [1, 2], scans(fresh), { foldIds: folds() }], (fresh) => fresh.screenPLS);
   await first("screenPLSDA()", (fresh) => [{ scatter: [null, fresh.snv()] }, [1, 2], scans(fresh), { foldIds: folds() }], (fresh) => fresh.screenPLSDA);
   await first("selectionStability()", (fresh) => [(train) => [train.rows % 7, Math.round(Math.abs(train.y[0])) % 5], scans(fresh), { numResamples: 5 }], (fresh) => fresh.selectionStability);
+  await first("permutationTest()", (fresh) => [fresh.pipeline(fresh.snv(), fresh.pls({ components: 2 })), scans(fresh), { numPermutations: 5, cv: { foldIds: folds() }, returnPermutations: true }], (fresh) => fresh.permutationTest);
   await first("sampleParameters()", () => [{ gamma: { type: "uniform", lower: 1, upper: 3 }, kernel: { type: "categorical", values: ["a", "b"] } }, { numCandidates: 5, seed: 3 }], (fresh) => fresh.sampleParameters);
   await first("nextReferenceSample()", (fresh) => [scans(fresh).take(every(4, 0)), source.y.filter((_, i) => i % 4 === 0), scans(fresh).take(rest(4, 0)), source.y.filter((_, i) => i % 4), { method: "igs" }], (fresh) => fresh.nextReferenceSample);
   await first("selectAssayBatch()", (fresh) => [scans(fresh).take(every(4, 0)), scans(fresh).take(rest(4, 0)), rest(4, 0).map((i) => `p${i}`), { batchSize: 3 }], (fresh) => fresh.selectAssayBatch);
@@ -272,6 +342,17 @@ console.log("\nThe first call, which loads the file of the function\n");
   await first("limitOfDetection()", async (fresh) => [await fitted(fresh), scans(fresh), { cvPredictions: Float64Array.from(source.y, (v) => v + 0.1) }], (fresh) => fresh.limitOfDetection);
   await first("kernelTwoSampleTest()", (fresh) => [scans(fresh).take(every(2, 0)), scans(fresh).take(every(2, 1)), { numPermutations: 20 }], (fresh) => fresh.kernelTwoSampleTest);
   await first("variogram()", () => [wave.slice(), { maxLag: 8, mass: source.y.map(() => 1) }], (fresh) => fresh.variogram);
+  // refits.js
+  await first("plsPathSearch()", (fresh) => [[[], [fresh.snv()]], [1, 2], scans(fresh), { foldIds: folds(), modelOptions: { scale: true } }], (fresh) => fresh.plsPathSearch);
+  await first("plsdaPathSearch()", (fresh) => [[[], [fresh.snv()]], [1, 2], scans(fresh), { foldIds: folds() }], (fresh) => fresh.plsdaPathSearch);
+  await first("bootstrapPLS()", (fresh) => [fresh.pipeline(fresh.snv(), fresh.pls({ components: 2 })), scans(fresh), { numBootstraps: 50, seed: 3 }], (fresh) => (...args) => fresh.bootstrapPLS(...args).then(({ seconds: _, ...result }) => result));
+  await first("bootstrapPCA()", (fresh) => [{ components: 2, steps: [fresh.snv()] }, scans(fresh), { numBootstraps: 50, seed: 3 }], (fresh) => (...args) => fresh.bootstrapPCA(...args).then(({ seconds: _, ...result }) => result));
+  // explain.js
+  await first("predictionGateway()", async (fresh) => [await fitted(fresh), { response: 0 }], (fresh) => (...args) => fresh.predictionGateway(...args).then(({ provenance }) => provenance));
+  await first("permutationImportance()", async (fresh) => [await fitted(fresh), scans(fresh), { variableGroups: [[0, 1], [4]], numRepeats: 2 }], (fresh) => fresh.permutationImportance);
+  await first("permutationShapley()", async (fresh) => [await fitted(fresh), scans(fresh).take(every(4, 1)), scans(fresh), { variableGroups: halves(), numPermutations: 2 }], (fresh) => fresh.permutationShapley);
+  await first("partialDependence()", async (fresh) => [await fitted(fresh), scans(fresh), { feature: 4, grid: [0.1, 0.2], variableGroups: [[0, 1], [4]] }], (fresh) => fresh.partialDependence);
+  await first("accumulatedLocalEffects()", async (fresh) => [await fitted(fresh), scans(fresh), { feature: 4, edges: [-9, 0.2, 9], variableGroups: [[0, 1], [4]] }], (fresh) => fresh.accumulatedLocalEffects);
   // (change() leaves a Date as it is: the clocks are set on here.)
   const day = (hour) => new Date(Date.UTC(2026, 0, 31, hour));
   const later = (args) => {
@@ -282,6 +363,12 @@ console.log("\nThe first call, which loads the file of the function\n");
   const taken = () => hours.map((hour) => ({ runId: "run", scanId: `s${hour}`, scanTime: day(hour) }));
   const assay = (hour) => ({ runId: "run", sampleId: `a${hour}`, assayId: `a${hour}`, analyte: "A", sampleTime: day(hour), availableTime: day(hour + 1), value: 1 + hour / 10, role: "calibration" });
   await first("replayReferenceRun()", () => [hours.map((hour) => [0.2, 1, 0.3].map((band) => 10 ** (-(1 + hour / 10) * band))), taken(), [[0.2, 1, 0.3]], [{ analyte: "A", component: 0, slope: 1, intercept: 0 }], [1, 2, 3, 4].map(assay), { minAssays: 3 }], (fresh) => fresh.replayReferenceRun, later);
+  // (A second call holds its arguments because the function never waits: tools/check_performance.mjs.)
+  const tested = () => [1, 1.2, 2, 2.3, 3, 3.1].map((Result, i) => ({ Reference: 1 + (i >> 1), Result, Preparation: `p${i >> 1}`, Day: day(i) }));
+  await first("assessMethodPerformance()", () => [tested(), { biasLimit: 1, slopeLimits: [0.9, 1.1], independentUnit: "ReportID", numSimulations: 20 }], (fresh) => fresh.assessMethodPerformance, later);
+  // reports.js
+  const assessed = await pw.assessMethodPerformance(tested(), { biasLimit: 1 });
+  await first("writeMethodPerformanceReport()", () => [structuredClone(assessed), { title: "a" }], (fresh) => fresh.writeMethodPerformanceReport);
   await first("alignMeasurements()", () => [taken(), [2, 4].map(assay), 7200, { lag: 60, causal: true, values: hours.map((hour) => [hour, hour ** 2]) }], (fresh) => fresh.alignMeasurements, later);
 }
 

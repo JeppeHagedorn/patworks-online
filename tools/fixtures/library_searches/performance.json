@@ -1,0 +1,10 @@
+{
+ "method validation": ["assessMethodPerformance"],
+ "ich q2": ["assessMethodPerformance"],
+ "intermediate precision": ["assessMethodPerformance"],
+ "gauge r&r": ["assessMethodPerformance","assessSpectralPrecision"],
+ "acceptance criteria": ["assessMethodPerformance"],
+ "ring trial": ["assessMethodPerformance"],
+ "deming regression": ["assessMethodPerformance"],
+ "system suitability": ["assessMethodPerformance"]
+}

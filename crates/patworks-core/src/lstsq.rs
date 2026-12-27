@@ -97,7 +97,7 @@ impl Qr {
 
     /// b <- Q b. (Inlined, so that the modules with one caller hold no function more.)
     #[inline(always)]
-    fn apply_q(&self, b: &mut [f64]) {
+    pub(crate) fn apply_q(&self, b: &mut [f64]) {
         for (j, (v, beta)) in self.vectors.iter().zip(&self.betas).enumerate().rev() {
             let tail = &mut b[j..];
             let projection = beta * dot(v, tail);

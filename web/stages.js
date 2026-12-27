@@ -394,8 +394,11 @@ export function attachStages(host, late) {
     });
   told = new MutationObserver(tell);
   told.observe(message, { childList: true, characterData: true, subtree: true });
-  // (The page gets as much longer as it is high: what stands last can be scrolled above it.)
-  new ResizeObserver(() => root.style.setProperty("--said", "message" in root.dataset ? `${message.offsetHeight + 8}px` : "0px")).observe(message);
+  // (The page gets as much longer as it is high: what stands last can be scrolled above it. No ResizeObserver: in WebKit a message
+  // can come while observers are told of sizes, and would be an error of the page when it was one of them.)
+  const room = () => root.style.setProperty("--said", "message" in root.dataset ? `${message.offsetHeight + 8}px` : "0px");
+  new MutationObserver(room).observe(root, { attributeFilter: ["data-message"] });
+  addEventListener("resize", room);
   if (now === null && !late) tell(); // (written while this was loading)
   close.addEventListener("click", () => {
     sends.clear();

@@ -17,11 +17,14 @@
 // The first part has no DOM dependency: tools/check_recipe_page.mjs runs it
 // under Node.
 
-import { declared, planOf as contractOf } from "./contract.js";
+import { countedResponses, declared, planOf as contractOf } from "./contract.js";
 import { RECIPE_MODELS, capitalised as capital, canonicalClasses, isClassifier, isPreprocessToken, isRecipeModel, recipeCounts, recipeModelWords, keptRanges, nearestIndex, parseClasses, plainWords, preprocessAxisProblem, preprocessToken } from "./analysis.js";
+import { unitKey } from "./csv.js";
 import { placedText, placeOf } from "./page-state.js";
 
-/** Why the page does not open a recipe that pw.openRecipe reads. `code`: RECIPE_CONTROLS, RECIPE_FIT, RECIPE_AXIS, RECIPE_CLASSES or RECIPE_ROWS. */
+export { unitKey };
+
+/** Why the page does not open a recipe that pw.openRecipe reads. `code`: RECIPE_CONTROLS, RECIPE_FIT, RECIPE_RESPONSES, RECIPE_AXIS, RECIPE_CLASSES or RECIPE_ROWS. */
 export class RecipeRefusal extends Error {
   constructor(code, message) {
     super(message);
@@ -182,6 +185,7 @@ export function recipeOf(r, name, here, host) {
   const model = steps.pop();
   const kind = kindOf(model.op);
   if (!kind) outside(`Its model is ${model.op}, which this page cannot fit.`);
+  if (model.missingY === "omit") refuse("RECIPE_RESPONSES", 'It leaves out the samples without a reference value (missingY: "omit"), which this page does not show yet.');
   const { refusal } = contractOf(r.template, "crossValidate");
   if (refusal) outside(plainWords(refusal));
   if (String(model.missingX ?? "error").toLowerCase() === "em") outside(`${nameOf(model.op)} with missing values (em) gives no curve over the number of components, which the page shows.`);
@@ -190,6 +194,7 @@ export function recipeOf(r, name, here, host) {
     const named = `Step ${k + 1} (${step.op})`;
     if (does.mixesRows) outside(`${named} works across the samples, so what it makes of one depends on the others. The page has no such step.`);
     if (does.rows.length && !here.groups) outside(`${named} needs the batch of every sample, and ${here.name} has no batches here. They can be set under ${placeOf("Cross-validation")}.`);
+    if (does.columns.length) outside(`${named} reads ${host.listed(does.columns.map((name) => `“${short(name, 40)}”`))} of every sample, and the page gives the steps of a recipe the spectra and the batches, no other column of the file.${step.op === "GroupCenter" ? " Written without groupField, it reads the batches." : ""}`);
   }
   let why = "";
   try {
@@ -209,9 +214,6 @@ export function recipeOf(r, name, here, host) {
 
 // ------------------------------------------------------------ the study
 
-/** A unit as it is compared: "cm⁻¹", "cm^-1" and "1/cm" are one, and so are "nm" and "nanometers". */
-export const unitKey = (unit) =>
-  String(unit ?? "").normalize("NFKC").toLowerCase().replace(/[\u2212\u2013]/g, "-").replace(/[\s^{}()]/g, "").replace(/^1\/cm$/, "cm-1").replace(/^nanomet(er|re)s?$/, "nm").replace(/^micromet(er|re)s?$/, "\u03bcm");
 /** A text of a file as a sentence can hold it. */
 const short = (text, most = 60) => (String(text).length > most ? `${String(text).slice(0, most - 1)}…` : String(text));
 /** A name with its unit. */
@@ -338,6 +340,7 @@ export function planOf(r, here, host, name = "a recipe") {
   const { input = {}, selection = {} } = r.recipe;
   const same = typeof r.study.sha256 === "string" && r.study.sha256 === here.digest;
   const theirs = r.study.name ? host.clipped(r.study.name, 80) : null;
+  if (input.responses) refuse("RECIPE_RESPONSES", `It predicts ${countedResponses(input.responses.map((response) => short(response.name, 40)), " responses together")}, which this page does not show yet.`);
   // Another unit first: nothing else in the file means the same then.
   const units = [input.axisUnit, here.axisUnit].map((unit) => short(unit ?? "", 20));
   if (units[0] && units[1] && unitKey(input.axisUnit) !== unitKey(here.axisUnit)) refuse("RECIPE_AXIS", `Its positions are in ${units[0]}, and the axis of ${here.name} is in ${units[1]}.`);
@@ -520,7 +523,7 @@ export function attachRecipeCard(host) {
       plan = planOf(r, host.here(), host, name);
     } catch (error) {
       if (!(error instanceof RecipeRefusal) && !(error instanceof host.pw.PatworksError)) throw error;
-      return not(plainWords(error), ["RECIPE_CONTROLS", "RECIPE_FIT"].includes(error.code) ? SCRIPT : "");
+      return not(plainWords(error), ["RECIPE_CONTROLS", "RECIPE_FIT", "RECIPE_RESPONSES"].includes(error.code) ? SCRIPT : "");
     }
     const { digest } = host.here();
     const before = current;

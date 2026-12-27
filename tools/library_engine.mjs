@@ -9,11 +9,17 @@
 // entry without one, with the arguments of CALLS below.
 
 import { readFileSync } from "node:fs";
+import { STUDIES } from "../web/example-studies.js";
 
 const web = new URL("../web/", import.meta.url);
 
-/** patworks.js with every module of the engine. */
+/** The functions that each open one study of the page. The examples of their own entries may call them; every other example is without files. */
+export const HOSTED = Object.values(STUDIES).filter(({ by, here }) => by && here).map(({ by }) => by);
+
+/** patworks.js with every module of the engine. Its functions fetch the files of web/ from the disk, which Node's fetch() does not open. */
 export async function loadEngine() {
+  const { fetch } = globalThis;
+  globalThis.fetch = async (url, ...more) => (String(url).startsWith(web.href) ? new Response(readFileSync(new URL(url))) : fetch(url, ...more));
   const pw = await import(new URL("patworks.js", web).href);
   await pw.load({ module: readFileSync(new URL("pkg/patworks_wasm_bg.wasm", web)), extra: readFileSync(new URL("pkg/patworks_extra_bg.wasm", web)), more: readFileSync(new URL("pkg/patworks_more_bg.wasm", web)) });
   await pw.loadExtras();
@@ -121,11 +127,18 @@ export const NO_OPTIONS = {
   "doe.planRunSheet": "the plan",
 };
 
-/** Run an example. Returns { error, text, tables, plots, saved, ms }; `error` is null, or what it threw. */
+/** Run an example. Returns { error, text, tables, plots, figures, saved, ms }; `error` is null, or what it threw. */
 export async function run(pw, code, given) {
-  const done = { error: null, text: "", tables: [], plots: [], saved: [], ms: 0 };
+  const done = { error: null, text: "", tables: [], plots: [], figures: [], saved: [], ms: 0 };
   const lines = [];
-  const plot = Object.fromEntries(["line", "scatter"].map((kind) => [kind, (options) => void done.plots.push({ kind, ...options })]));
+  // As in script-worker.js: plot(figure, ...), or a list of figures, and plot.line and plot.scatter.
+  const plot = (...given) => {
+    for (const figure of given.length ? given.flat() : [undefined]) {
+      if (!figure?.figure) throw new TypeError("plot() takes a figure of pw.plots: plot(await pw.plots.spectra(cal)).");
+      done.figures.push(figure);
+    }
+  };
+  for (const kind of ["line", "scatter"]) plot[kind] = (options) => void done.plots.push({ kind, ...options });
   const env = { pw, ...given, print: (...parts) => void lines.push(parts.join(" ")), table: (rows) => void done.tables.push(rows), plot, save: (name, content) => void done.saved.push([name, content]) };
   const start = performance.now();
   try {
@@ -171,11 +184,14 @@ export const CALLS = {
   screenPLSDA: "await pw.screenPLSDA({ scatter: [pw.snv()] }, cal, [1, 2], {})",
   selectAssayBatch: "await pw.selectAssayBatch(cal, fresh, fresh.ids, {})",
   selectionStability: "await pw.selectionStability(pw.vipSelector, cal, { numResamples: 5 })",
+  assessMethodPerformance: "await pw.assessMethodPerformance({ Result: [1, 1.1, 2, 2.2], Reference: [1, 1, 2, 2], Preparation: [\"a\", \"a\", \"b\", \"b\"] }, {})",
   assessSpectralPrecision: "await pw.assessSpectralPrecision(cal, { Material: cal.ids.map(() => \"m\"), Preparation: cal.ids.map((_, i) => `p${i >> 1}`) }, { numSimulations: 0 })",
   challengeModel: "await pw.challengeModel(await template.fit(cal), cal, \"gain\", [0.9, 1, 1.1], { limit: 1 })",
   compareChallenges: "const a = await pw.challengeModel(await template.fit(cal), cal, \"gain\", [0.9, 1, 1.1], { limit: 1 }); await pw.compareChallenges(a, a, {})",
   propagateSpectralUncertainty: "await pw.propagateSpectralUncertainty(await template.fit(cal), cal, {})",
   writePairedModelReport: "pw.writePairedModelReport({}, {})",
+  writeSpectralPrecisionReport: "pw.writeSpectralPrecisionReport({}, {})",
+  writeMethodPerformanceReport: "await pw.writeMethodPerformanceReport({}, {})",
   classificationScore: "pw.classificationScore(cal.classes, cal.classes, { metric: \"accuracy\" })",
   classificationReport: "pw.classificationReport(cal.classes, cal.classes, {})",
   detectionPerformance: "await pw.detectionPerformance(cal.classes.map((c) => c === cal.classes[0]), Array.from(cal.y), {})",
@@ -212,6 +228,7 @@ export const CALLS = {
   interpolateAxis: "pw.interpolateAxis(cal, { commonXAxis: cal.axis })",
   exportModel: "await pw.exportModel(await template.fit(cal), {})",
   "datasets.fromJCAMP": "pw.datasets.fromJCAMP(\"##TITLE=\", {})",
+  "datasets.loadBjerringGranules": "await pw.datasets.loadBjerringGranules({}, {})",
   "datasets.fromSPC": "pw.datasets.fromSPC(new Uint8Array(600), {})",
   "datasets.importSpectra": "await pw.datasets.importSpectra([], {})",
   "datasets.fromMRSpectra": "await pw.datasets.fromMRSpectra(\"{}\", {})",
@@ -336,8 +353,8 @@ export function namesIn(message) {
 export const camel = (name) => name[0].toLowerCase() + name.slice(1);
 /** The same for a function that lists its own names: a matrix keeps its capital there (F, P0). */
 const written = (name) => (/^[A-Z]\d*$/.test(name) ? name : camel(name));
-/** Taken so that a script of PATworks runs, and without a meaning here: a page has one worker; `xAxis` is another word for `axis`. */
-export const IGNORED = ["nJobs", "xAxis"];
+/** Taken so that a script of PATworks runs, and without a meaning here: a page has one worker; `xAxis` is another word for `axis`; `fetch` is for a program without the page's own. */
+export const IGNORED = ["nJobs", "xAxis", "fetch"];
 
 /** What a refusal of a wrong value tells: choices, whether it is yes or no, whether it is a whole number, and the lowest value ([value, whether the value itself is refused]). */
 export function toldBy(refusals) {

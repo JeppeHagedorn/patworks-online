@@ -219,7 +219,7 @@ else print("without that stretch in any sample: not possible with so few wavelen
 - Title: Nested cross-validation
 - Stage: validate
 - Purpose: Judges a search for the best model on samples that the search never used.
-- Use it when: You compared preprocessings, windows or numbers of components by RMSECV and took the lowest. That lowest value is too good, the more so the more you compared and the fewer samples you have. Here the whole search runs again in every training set, and the samples left out judge what it chose. Report this error; then run the search once on all samples for the model to use.
+- Use it when: You compared preprocessings, windows or numbers of components by RMSECV and took the lowest. That lowest value is too good, the more so the more you compared and the fewer samples you have. Here the whole search runs again in every training set, and the samples left out judge what it chose. Report this error; then run the search once on all samples for the model to use. Several responses count by their mean.
 - Not when: You want the error of one model with fixed settings; crossValidate gives that. The result belongs to the search, not to one model: each fold may choose another. Look at what they chose; if it differs much, the choice hangs on a few samples. Everything you decided by looking at these samples, such as outliers or the window, must be inside the search, or it is too good again. Whole batches must be left out on both levels. It is no test of next year's samples.
 - Also called: double cross validation, cv2, unbiased, optimism, search bias, selection bias, overfitting
 - Needs: response
@@ -276,7 +276,7 @@ if (!whole && new Set(cal.groups).size > 1) print("The folds on screen divide ba
 - Title: Permutation test
 - Stage: validate
 - Purpose: Asks whether the model does better than chance, by fitting it to shuffled reference values.
-- Use it when: There are few samples or many wavelengths, and a low error could be luck.
+- Use it when: There are few samples or many wavelengths, and a low error could be luck. Several responses are tested together, as the values of a sample stay together.
 - Not when: You want to compare two models; use the paired comparison. A small p-value does not say that the model is good enough. This call keeps the number of components in every shuffle: if you picked that number from the RMSECV curve, p comes out too low. Choosing it again in every shuffle is the honest test; the test on the page can do that.
 - Also called: chance, overfitting, y scrambling, randomisation, p-value, significance, chance correlation, y-randomization, response permutation
 - Needs: response
@@ -506,19 +506,83 @@ const { rmse } = await pw.crossValidate(template, cal, folds);
 print(`predictions scatter by ${total.toFixed(4)}: noise ${noiseRMSD.toFixed(4)}, shift ${shiftRMSD.toFixed(4)}, baseline ${baselineRMSD.toFixed(4)}, gain ${multiplicativeRMSD.toFixed(4)}; RMSECV ${rmse.toFixed(4)}`);
 ```
 
-## writeValidationReport
+## assessMethodPerformance
 
-- Title: Reports as files
+- Title: Performance of a finished method
 - Stage: validate
-- Purpose: Writes a comparison of two models, or a study of precision, as a page and as tables (CSV).
-- Use it when: Others must see the numbers behind a decision. This one takes what pairedModelComparison gives; writeSpectralPrecisionReport takes what assessSpectralPrecision gives. The table paired-predictions.csv holds every sample with its reference value and both predictions, so that a reader can do the sums again. Make the comparison with specimenIds, or batches, and with an interval first: the report shows what is in it and works out nothing new.
+- Purpose: Judges accuracy, precision, straight line and detection limits of an analytical method from a study with repeats, each against the limit you set.
+- Use it when: A method is finished and you must show what its results are worth over their range, as ICH Q2 asks. Give one row per scan with Result and Reference, by Lab, Day and Preparation, and all scans that make one result the same ReportID. A label means one thing throughout: "Day 1" of two laboratories is two days, so call them A1 and B1. "insufficient evidence" is no failure: an interval crosses a limit, and more laboratories, days or preparations narrow it, or there is none, as without independentUnit.
+- Not when: The results come from samples that made the model, or that chose it: take new ones. No limit is proposed; one that is set after the numbers were seen proves nothing. Say in independentUnit what repeats independently: with "ReportID" while laboratories differ, the interval of the bias is several times too narrow. The verdict holds at the levels that were tested, and a slope of 1 can hide a curve: look at the bias of each level.
+- Also called: ich q2, q2(r2), method validation, analytical procedure, accuracy, precision, linearity, range, repeatability, intermediate precision, reproducibility, recovery, gage r&r, gauge r&r, round robin, ring trial, laboratories, system suitability, acceptance criteria, deming regression, anova
+- Needs: repeats
+- Compare with: assessSpectralPrecision, limitOfDetection, pairedModelComparison, SplitConformalRegressor
+- Evidence: performance_patworks.json#assessments; performance_reference.json#assessment
+
+| Option | What it does | Unit | Start with |
+| --- | --- | --- | --- |
+| units | The unit of Result and Reference, for the tables | | your unit |
+| signalUnits | The unit of the column Signal | | leave out, or "AU" |
+| columnMap | Which of your columns is which, such as { Result: "PAT", Reference: "HPLC" } | | the names of your file |
+| independentUnit | The column that says which results are independent: the highest thing that repeats. Without it no interval of the bias is given; it takes 2 of them, those of slope and intercept take 3 | | "Lab" when there is more than one, else "Day" |
+| scope | The precision that is judged, of a result under the same conditions ("repeatability"), on another day ("intermediate") or in another laboratory ("reproducibility"); "scan" leaves the preparation out | | "intermediate" |
+| scansPerResult | How many scans of one preparation make one result in routine use | scans | as in your procedure |
+| biasLimit | How far the mean of a level may lie from the reference; its interval must be inside | result | what the use of the result allows |
+| errorLimit | How far a single new report may be off; needs independent reports. An interval that only reaches past it is already "outside criterion" | result | leave out |
+| projectedErrorLimit | The same from the bias and the SD at the scope, judged alike; both are taken as known, so few repeats make it look too good | result | what the use of the result allows |
+| precisionLimit | The largest SD at the scope; the upper end of its interval must be below | result | a third of the error that is allowed |
+| linearityLimit | How far the mean of a level may lie from the straight line | result | half of biasLimit |
+| slopeLimits | Lowest and highest slope | | leave out |
+| interceptLimits | Lowest and highest intercept | result | leave out |
+| checkLimit | How far a system check (Role "system-check") may be off | result | with such rows, their tolerance |
+| confidence | Level of the intervals | | 0.95 |
+| coverage | Share of single results that errorLimit and projectedErrorLimit speak of | | 0.95 |
+| precisionByLevel | Also the precision of each level by itself | | true where the scatter grows with the content |
+| numSimulations | Simulated studies for the intervals of the SDs; 0 gives none | | 1000 for a report |
+| varianceRatio | Error variance of the result divided by that of the reference, for a line that allows errors in both (Deming) | | leave out |
+
+<!-- expect: laboratories as independent: insufficient evidence; bias at 120 mg between -?\d\.\d\d and \d\.\d\d -->
+<!-- expect: every preparation as independent: within supplied criteria at tested levels; bias at 120 mg between \d\.\d\d and \d\.\d\d, too narrow -->
+<!-- expect: SD of a result: repeatability \d\.\d\d, intermediate \d\.\d\d, reproducibility \d\.\d\d mg -->
+```js
+// A made-up study: 3 levels in 4 laboratories, on 3 days each, with 2 preparations of 2 scans. Put your own here: rows like these, or the text of a CSV file.
+let k = 0;
+const noise = (sd) => { const v = 43758.5453 * Math.sin(++k); return sd * Math.sqrt(12) * (v - Math.floor(v) - 0.5); }; // as good as random, and the same every time
+const study = [];
+for (const lab of ["A", "B", "C", "D"]) {
+  const ofLab = noise(0.4);
+  for (const day of [1, 2, 3]) {
+    const ofDay = noise(0.3);
+    for (const level of [80, 100, 120]) for (const portion of ["a", "b"]) {
+      const [id, ofPortion] = [[lab, day, level, portion].join("-"), noise(0.3)];
+      const Result = 1.01 * level - 0.8 + ofLab + ofDay + ofPortion; // without the scan's own error
+      for (const scan of [1, 2]) study.push({ Reference: level, Result: Result + noise(0.2), ReportID: id, Preparation: id, Day: lab + day, Lab: lab });
+    }
+  }
+}
+const limits = { biasLimit: 1, projectedErrorLimit: 2, precisionLimit: 1 }; // what the use of the results allows, set before the study
+const options = { units: "mg", scope: "intermediate", scansPerResult: 2, ...limits };
+const byLab = await pw.assessMethodPerformance(study, { ...options, independentUnit: "Lab" });
+const byReport = await pw.assessMethodPerformance(study, { ...options, independentUnit: "ReportID" });
+const said = ({ conclusion, levels }) => `${conclusion}; bias at 120 mg between ${levels.at(-1).biasLower.toFixed(2)} and ${levels.at(-1).biasUpper.toFixed(2)}`;
+for (const warning of byLab.warnings) print(warning); // what may have been read otherwise than you meant
+print(`laboratories as independent: ${said(byLab)}`);
+print(`every preparation as independent: ${said(byReport)}, too narrow: the laboratories differ`);
+print(`SD of a result: ${byLab.precision.slice(1).map(({ scope, sd }) => `${scope} ${sd.toFixed(2)}`).join(", ")} mg`);
+table(byLab.criteria.map((c) => ({ criterion: c.characteristic, "at (mg)": Number.isNaN(c.reference) ? "all" : c.reference, from: +c.evidenceLower.toFixed(2), to: +c.evidenceUpper.toFixed(2), limit: c.limitUpper, status: c.status })));
+```
+
+## writePairedModelReport
+
+- Title: Report of a comparison
+- Stage: validate
+- Purpose: Writes a comparison of two models as a page and as tables (CSV).
+- Use it when: Others must see the numbers behind a decision. It takes what pairedModelComparison gives. The table paired-predictions.csv holds every sample with its reference value and both predictions, so that a reader can do the sums again. Make the comparison with specimenIds, or batches, and with an interval first: the report shows what is in it and works out nothing new.
 - Not when: You need the report of a single model; summarizeWorkflow gives its numbers. The report does not say how the samples were chosen, what was left out or how many models were tried before these two: add it, or a reader takes the numbers for more than they are. There are no figures in it. It holds sample names and reference values: look before you send it.
 - Also called: report, csv, html, document, export, record
 - Needs: response
-- Script name: writePairedModelReport
 - Model: splitConformal
-- Compare with: pairedModelComparison, assessSpectralPrecision, summarizeWorkflow, exportModel
-- Evidence: uncert2_patworks.json#pairedReport[plotsAndCSVDescribeTheSamePairs]; precision_patworks.json#precision
+- Compare with: pairedModelComparison, writeSpectralPrecisionReport, writeMethodPerformanceReport, summarizeWorkflow, exportModel
+- Evidence: uncert2_patworks.json#pairedReport[plotsAndCSVDescribeTheSamePairs]
 
 | Option | What it does | Unit | Default | Start with |
 | --- | --- | --- | --- | --- |
@@ -537,6 +601,47 @@ for (const [name, text] of Object.entries(parts)) save(name, text);
 print(`saved: ${Object.keys(parts).join(", ")}`);
 if (!whole && new Set(cal.groups).size > 1) print("Samples are drawn one by one, but batches differ: the intervals in the report are too narrow for new batches.");
 print(parts["paired-predictions.csv"].split("\n").slice(0, 3).join("\n"));
+```
+
+## writeSpectralPrecisionReport
+
+- Title: Report of a precision study
+- Stage: validate
+- Purpose: Writes the repeatability and reproducibility of spectra, and of what a model reads from them, as a page and as tables (CSV).
+- Use it when: You have done assessSpectralPrecision, and others must see on what the plan for scans and preparations rests. The page has the recommendation, the sources of scatter and the plans that were tried; sd-spectra.csv has the SD at every wavelength, and settings.json what was asked for. Give it the whole result, with intervals in it: 1000 simulations or more.
+- Not when: You need the accuracy, or a verdict: this one knows no reference values and no limits, see writeMethodPerformanceReport. The page is not whole by itself: its links lead to the tables beside it, so save them in one folder with it, under their names. There are no figures in it. exclusions.csv names the scans that were left out: look before you send it.
+- Also called: report, csv, html, document, export, record, repeatability, reproducibility
+- Needs: repeats
+- Compare with: assessSpectralPrecision, writeMethodPerformanceReport, writePairedModelReport
+- Evidence: precision_patworks.json#precision
+
+| Option | What it does | Unit | Default | Start with |
+| --- | --- | --- | --- | --- |
+| includePlots | Taken, but no figure is drawn here | | true | leave out |
+
+<!-- expect: saved: recommendation\.csv, planning\.csv, .*index\.html -->
+<!-- expect: all,Preparation,12,1,1,0\.\d+ -->
+```js
+// A made-up study: 3 materials, 4 preparations of each, 4 scans of each preparation; the example of assessSpectralPrecision, as files.
+let state = 11;
+const noise = () => Array.from({ length: 12 }, () => (state = (state * 48271) % 2147483647) / 2147483647).reduce((a, b) => a + b, -6);
+const band = Array.from({ length: 60 }, (_, j) => Math.exp(-(((j - 30) / 8) ** 2)));
+const X = [];
+const study = { Material: [], Preparation: [] };
+for (const [material, content] of [["A", 8], ["B", 10], ["C", 12]]) for (const preparation of [1, 2, 3, 4]) {
+  const packed = content + 0.4 * noise();
+  for (let scan = 0; scan < 4; scan++) {
+    X.push(band.map((v) => packed * v + 0.3 * noise()));
+    study.Material.push(material);
+    study.Preparation.push(`${material}${preparation}`);
+  }
+}
+const precision = await pw.assessSpectralPrecision(X, study, { numSimulations: 1000, targetSD: 0.2 });
+const written = pw.writeSpectralPrecisionReport(precision, {});
+const parts = written["files"]; // the page, index.html, and the tables
+for (const [name, text] of Object.entries(parts)) save(name, text);
+print(`saved: ${Object.keys(parts).join(", ")}`);
+print(parts["components.csv"]);
 ```
 
 ## accuracy
@@ -630,13 +735,13 @@ else {
 - Title: Error statistics
 - Stage: validate
 - Purpose: RMSE, bias, SEP, R², slope and more, also by batch.
-- Use it when: You judge any calibration. RMSE is the usual size of an error, in the unit of the reference. RMSEC comes from the fit, RMSECV from samples left out, RMSEP from a test set; only the last two tell of new samples. Bias is the mean error, SEP the scatter about it: a large bias with a small SEP often means another instrument, laboratory or season, not a bad model.
+- Use it when: You judge any calibration. RMSE is the usual size of an error, in the unit of the reference. RMSEC comes from the fit, RMSECV from samples left out, RMSEP from a test set; only the last two tell of new samples. Bias is the mean error, SEP the scatter about it: a large bias with a small SEP often means another instrument, laboratory or season. Of several responses perResponse has each; their mean follows the one with the largest numbers.
 - Not when: You chose the model by the same number: the lowest RMSECV of many is too low; see nestedValidate. The error of the reference method is in every RMSE. R² here is 1 minus the squared errors over the scatter of the references; it grows with their range and can be negative for new samples. An RMSE over all samples hides a bad batch: look at the batches one by one. The slope is that of predicted on reference, and is below 1 for a sound model with noise.
-- Also called: rmsep, rmsecv, rmsec, rmse, mae, bias, sep, r2, slope, syx, error, r squared, coefficient of determination, standard error of prediction, predicted against measured, predicted vs measured
+- Also called: rmsep, rmsecv, rmsec, rmse, mae, bias, sep, r2, slope, syx, error, r squared, coefficient of determination, standard error of prediction, predicted against measured, predicted vs measured, several responses, each response
 - Needs: response
 - On the page: tile-rmsecv
 - Compare with: regressionStatistics, rpd, crossValidate, nestedValidate
-- Evidence: metrics_reference.json#evaluate[one_response]; metrics_reference.json#grouped[groups]
+- Evidence: metrics_reference.json#evaluate[one_response]; metrics_reference.json#grouped[groups]; check_responses.mjs[MetricsTest, weightedMultiresponse] the mean over two responses in PATworks' test
 
 ## limitOfDetection
 
@@ -738,13 +843,13 @@ if (!byBatch && new Set(cal.groups).size > 1) print(`The samples count one by on
 - Also called: better, significance, difference, paired, bootstrap, which model
 - Needs: response
 - Model: crossValidate
-- Compare with: randomizationTest, nestedValidate, compareChallenges, writeValidationReport
-- Evidence: uncertainty_patworks.json#paired.cases[bootstrapDrawsWholeUnitsAndIsPaired]; uncertainty_reference.json#paired
+- Compare with: randomizationTest, nestedValidate, compareChallenges, writePairedModelReport
+- Evidence: uncertainty_patworks.json#paired.cases[bootstrapDrawsWholeUnitsAndIsPaired]; uncertainty_reference.json#paired; check_responses.mjs[externalDataMatchByScanAndUseBothPredictions] two responses in PATworks' test
 
 | Option | What it does | Unit | Default | Start with |
 | --- | --- | --- | --- | --- |
 | modelNames | Names of the two models | | ["Baseline", "Candidate"] | your names |
-| responseNames | Name of the response | | ["Response 1"] | leave out |
+| responseNames | A name for each response in the tables; several have their own | | ["Response 1"] | leave out |
 | specimenIds | The specimen of each row, for a table by specimen and for bootstrapUnit: "specimen" | | none | the ids of the samples, or their column |
 | batches | The batch of each row, for a table by batch and for bootstrapUnit: "batch" | | none | the batches of the data |
 | weights | One weight for each row | | none | leave out |
@@ -781,7 +886,7 @@ if (!whole && new Set(cal.groups).size > 1) print("Samples are drawn one by one,
 - Needs: response
 - On the page: grid-rule
 - Compare with: pairedModelComparison, crossValidate, permutationTest
-- Evidence: workflows_patworks.json#randomizationTest[enumeratesEverySignPatternForFewUnits]
+- Evidence: workflows_patworks.json#randomizationTest[enumeratesEverySignPatternForFewUnits]; check_responses.mjs[testsEachResponseColumn] two responses in PATworks' test
 
 ## regressionStatistics
 
@@ -815,11 +920,11 @@ if (!whole && new Set(cal.groups).size > 1) print("Samples are drawn one by one,
 - Stage: validate
 - Purpose: Collects steps, data, errors and warnings of a fitted model in one record, also as JSON.
 - Use it when: You hand a model over, or keep a record of it. Give crossValidation and test: without them it knows only the error of the fit, and warns. It warns of fewer than 4 samples for each component, of a test error more than twice that of the fit, and of samples whose reference value may be wrong. The JSON holds numbers and names of samples, not the spectra.
-- Not when: You take a list without warnings for a good model. It does not compare RMSECV with the error of the fit: on beer the one is almost nine times the other, and nothing is said. It cannot know whether folds divided your batches; groups are only counted. A sample it suspects is one to look up in the laboratory, not one to delete. For PLS the explained variance is missing here. It is no report for people, and writeValidationReport makes none of a single model.
+- Not when: You take a list without warnings for a good model. It does not compare RMSECV with the error of the fit: on beer the one is almost nine times the other, and nothing is said. It cannot know whether folds divided your batches; groups are only counted. A sample it suspects is one to look up in the laboratory, not one to delete. For PLS the explained variance is missing here. It is no report for people, and writePairedModelReport makes none of a single model.
 - Also called: report, overview, record, json, warnings, overfitting, audit
 - Needs: response
 - Model: pls, pcr, mlr
-- Compare with: writeValidationReport, regressionStatistics, sampleDiagnostics, recipe
+- Compare with: writePairedModelReport, regressionStatistics, sampleDiagnostics, recipe
 - Evidence: modelsel_patworks.json#cases[summarizeWorkflow without validation]; check_metrics.mjs[scoring \"rpd\" and summarizeWorkflow] the errors, and RPD of each stage
 
 | Option | What it does | Unit | Default | Start with |
@@ -906,7 +1011,7 @@ Object.entries(samples).forEach(([name, spectrum], i) => print(`${name}: signal 
 - Title: Open a recipe file
 - Stage: validate
 - Purpose: Reads a recipe back as a pipeline, and refuses one that would not run exactly as written.
-- Use it when: A colleague sent a method, or you want last year's on new data. On the page it sets the controls, fits the model and says in notes what differs: other spectra, another window, another response. In a script you get the unfitted template with the window, the exclusions and the folds beside it; apply the window first, or it is another model.
+- Use it when: A colleague sent a method, or you want last year's on new data. On the page it sets the controls, fits the model and says in notes what differs: other spectra, another window, another response. The page does not show a recipe of several responses; a script takes it. In a script you get the unfitted template with the window, the exclusions and the folds beside it; apply the window first, or it is another model.
 - Not when: You expect the old numbers from other data: only the method is taken over. Its number of components and its window were chosen for its own spectra, so validate again. A window of 15 points covers another width on an axis with other steps; the page says so. Folds and samples left out belong to the study they were made on. A fingerprint tells whether it is the same file; without one, check it yourself.
 - Also called: load, json, method, settings, reuse, transfer a method
 - Needs: files

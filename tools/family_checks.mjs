@@ -14,6 +14,10 @@
 // A step that learns from the reference values is declared so in contract.js,
 // `{ ...laterStep, learns: "y", response: "numeric" }`: step() then expects
 // fitSteps() to refuse it. One that says nothing does not get them.
+// A dataset with several responses is tried too, by called() as well: what
+// learns none of them gives the same, what learns one says so (contract.js:
+// `responses`, 1 if not said), what learns all of them, as a step before pls(),
+// predicts all.
 //
 // Results are compared number for number (Object.is), not within a limit: a
 // refit in a fold, a grid search and a reopened recipe run the same code on the
@@ -85,8 +89,12 @@ export function familyChecks(pw, at = web) {
     process.exit(failures ? 1 : 0);
   };
 
+  /** The same rows with two responses, the first theirs, the second twice as large. */
+  const twoResponses = ({ y, responseName: _, responseUnit: __, ...rest }) => new pw.Dataset({ ...rest, Y: Float64Array.from({ length: 2 * y.length }, (_, k) => (1 + (k % 2)) * y[k >> 1]), responseNames: ["first", "second"] });
+
   /** What holds for a pipeline, given by `make(settings, own)`, `own` the step or model itself (by its factory if not said): used by model() and step(). */
   async function pipelineHolds(name, make, { data, settings, classes, gaps }) {
+    const contract = await import(new URL("contract.js", at).href);
     const template = () => make(settings[0]);
     const asGiven = [data.X, data.y].map((list) => Float64Array.from(list));
     const foldIds = Array.from({ length: data.rows }, (_, i) => i % 4);
@@ -151,6 +159,24 @@ export function familyChecks(pw, at = web) {
         outer.push(alike(said(await kept.predict(data.take(positions(testIds)))), positions(testIds).map((i) => said(nested.predictions)[i])));
       }
       check("nestedValidate: each outer fold is predicted by its chosen model, fitted without it", outer.length > 1 && outer.every(Boolean), outer.join(" "));
+    }
+
+    if (classes) {
+      const several = await template().fit(twoResponses(data));
+      check("a dataset with several responses gives the same: none is read", alike(said(await several.predict(twoResponses(data))), all));
+      several.dispose();
+    } else if (!contract.responsesRefusal(contract.planOf(template(), "fit"), ["first", "second"])) {
+      // The second is twice the first, so one model of both is that of the first.
+      const several = await template().fit(twoResponses(data));
+      const { values, cols } = await several.predict(twoResponses(data));
+      const size = Math.max(...all.map(Math.abs));
+      const off = values.length === 2 * data.rows && cols === 2 ? Math.max(...Array.from(values, (v, k) => Math.abs(v / (1 + (k % 2)) - all[k >> 1]))) / size : NaN;
+      check("two responses, one twice the other, are fitted together: each is predicted as alone (limit 1e-9)", off <= 1e-9, `${off}`);
+      several.dispose();
+    } else {
+      const answer = await refusal(() => template().fit(twoResponses(data)));
+      const [, named] = answer.match(/^SEVERAL_RESPONSES: (\w+)\(\) (?:takes|works with) one response/) ?? [];
+      check(`several responses are refused by the function that takes one: ${named}()`, typeof pw[named] === "function", `${answer} (responsesRefusal() of web/contract.js writes it)`);
     }
 
     const wrong = [];
@@ -236,6 +262,10 @@ export function familyChecks(pw, at = web) {
     const transformed = await alone.transform(data);
     check("pw.fitSteps() fits and applies it alone", transformed.X.length === data.rows * transformed.cols && transformed.X.every(Number.isFinite), `${transformed.X.length}`);
     alone.dispose();
+    const several = await pw.fitSteps([...steps(), factory(settings[0])], twoResponses(data));
+    const both = await several.transform(twoResponses(data));
+    check("... also of a dataset with several responses, which stay with their rows", alike(both.X, transformed.X) && both.responseNames.join() === "first,second", both.responseNames.join());
+    several.dispose();
     // What it may not learn from: changed for the fit alone, it changes nothing in what the step gives.
     const ready = steps().length ? await (await pw.fitSteps(steps(), data)).transform(data) : data;
     const given = async (d) => {
@@ -273,6 +303,10 @@ export function familyChecks(pw, at = web) {
     const left = copy();
     await run(left);
     check("the data are left as they were", text(left) === text(copy()));
+    // (A dataset in the result holds the references it was given.)
+    const bare = (result) => JSON.stringify(JSON.parse(result), (key, v) => (["y", "responseName", "responseUnit", "Y", "responseNames", "responseUnits"].includes(key) ? undefined : v));
+    const two = await Promise.resolve().then(() => run(twoResponses(data))).then(text, (error) => error);
+    check(`a dataset with several responses ${two?.code ? "is refused" : "gives the same"}`, two?.code === "SEVERAL_RESPONSES" || (typeof two === "string" && bare(two) === bare(first)), String(two?.message ?? two).slice(0, 200));
     return JSON.parse(first);
   }
 

@@ -2,13 +2,16 @@
 // pw.screenPLSDA), how stable a choice of variables is (pw.selectionStability),
 // drawing candidates (pw.sampleParameters), which sample to measure next
 // (pw.nextReferenceSample, pw.selectAssayBatch), the summary of a workflow
-// (pw.summarizeWorkflow), the limit of detection (pw.limitOfDetection), whether
+// (pw.summarizeWorkflow), the error of a whole model search
+// (pw.nestedValidate), whether a score could be chance (pw.permutationTest),
+// whether two models predict the same samples equally well
+// (pw.randomizationTest), the limit of detection (pw.limitOfDetection), whether
 // two sets of spectra differ (pw.kernelTwoSampleTest) and how a signal varies
 // with the distance in time (pw.variogram). patworks.js loads this file with the
 // first call of one of them. No DOM.
 
 /** The functions, made with what they take from patworks.js, which is the caller. */
-export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes, adaptationOptions, adaptationWhole, applySteps, buildPlan, callback, chainPayload, checkSplitGroups, checkStageNames, classMetric, computedFeatures, core, countList, Dataset, declared, describeScreeningStep, engineCall, FittedClassifier, FittedPipeline, flag, foldSplits, formatG, frozenCopy, groupCodes, isPlainObject, labelJSON, labelsOf, labelsTogether, leakWarnings, makeSplits, METRIC_NAMES, missingPredictors, namedLabels, namingSplitSeed, nanOf, oneOf, onlyOptions, PatworksError, pipeline, plainCopy, planOf, pls, plsda, positive, positiveFinite, Predictions, probability, report, requireBoolean, requireClasses, requireFinite, requireWhole, resolvePlan, resolveSplit, resolveSteps, rowWeights, sameAxis, SCREEN_RESERVED, searchInput, selectionEngineError, selectionError, selectorGroupCodes, shown, spectraOf, SPLIT_KEYS, splitCodes, splitRecord, StepChain, uncertaintyError, uncertaintyFailure, unpackResult, viaCopies, viaExtras, wholeNumber, withExtrasModel, workflowError, workflowFolds, workflowOptions, xengine }) {
+export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes, adaptationOptions, adaptationWhole, alignedResponses, applySteps, buildPlan, callback, chainPayload, chainPredictions, checkFlat, checkInput, checkReferences, checkSplitGroups, checkStageNames, classMetric, computedFeatures, core, countedResponses, countList, cvScores, Dataset, declared, describeScreeningStep, describeWorkflow, emLog, engineCall, engineFailure, engineSteps, fitWarnings, FittedClassifier, FittedPipeline, flag, foldIdCodes, foldSplits, formatG, frozenCopy, groupCodes, groupsAcrossFolds, heldOut, inPlace, isPipelineTemplate, isPlainObject, isRefitFitted, labelCodes, labelJSON, labelsOf, labelsTogether, leakWarnings, makeSplits, MAX_PERMUTATIONS, METRIC_NAMES, metricDefinition, missingPredictors, MODELS, namedLabels, namingSplitSeed, nanOf, oneOf, onePredicted, oneResponseModel, oneWeightsOption, onlyOptions, outOfFold, partOfY, PatworksError, pipeline, plainCopy, planOf, pls, plsda, positive, positiveFinite, Predictions, probability, refitFailure, report, requireBoolean, requireClasses, requireEngine, requireFinite, requireWhole, resolvePlan, resolveSplit, resolveSteps, responseMatrix, rowsTogether, rowWeights, sameAxis, scoreResponse, SCREEN_RESERVED, searching, searchInput, searchScoring, selectionEngineError, selectionError, selectorGroupCodes, severalPart, shown, spectraOf, SPLIT_KEYS, splitCodes, splitDesign, splitRecord, stable, StepChain, uncertaintyError, uncertaintyFailure, unpackResult, viaCopies, viaExtras, wholeNumber, withExtrasModel, workflowError, workflowFolds, workflowOptions, xengine }) {
   /** The ids to give back for `labels` that labelsTogether() may have written otherwise: a list keeps its own. */
   const idsGiven = (given, labels) => (typeof given === "string" ? labels : [...new Set(given)]);
 
@@ -319,6 +322,7 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
     const run = async (fitted, calibration, options = {}) => {
       const o = workflowOptions("summarizeWorkflow", options, SUMMARY_OPTIONS);
       const classifier = fitted instanceof FittedClassifier;
+      oneResponseModel(fitted, "summarizeWorkflow()");
       if (!(fitted instanceof FittedPipeline) && !classifier) {
         throw new PatworksError("INVALID_OPTION", "summarizeWorkflow needs a fitted pls(), pcr(), mlr() or plsda() pipeline (pipeline.fit(dataset)). (patworks:diagnostics:NotFitted)", { id: "patworks:diagnostics:NotFitted" });
       }
@@ -328,10 +332,16 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
       if (cv !== undefined && (cv === null || typeof cv !== "object" || Array.isArray(cv))) {
         throw workflowError("patworks:diagnostics:InvalidCrossValidation", "CrossValidation must be a crossValidate result.");
       }
+      const crossed = cv?.pooledPredictions?.responseNames ?? cv?.predictions?.responseNames;
+      if (!classifier && crossed?.length > 1) throw new PatworksError("SEVERAL_RESPONSES", `crossValidation is of ${countedResponses(crossed, " responses")}, its scores the means over them, and the model predicts only ${fitted.responseName ? JSON.stringify(fitted.responseName) : "one"}: give the crossValidate() of the data it was fitted on.`, { responses: crossed });
       const confidence = o.confidence ?? 0.95;
       if (typeof confidence !== "number" || !(confidence > 0 && confidence < 1)) throw new PatworksError("INVALID_OPTION", `confidence must lie between 0 and 1; got ${shown(confidence)}.`);
       const test = o.test;
       if (test !== undefined && !(test instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "test must be a dataset.");
+      if (!classifier) {
+        checkReferences(fitted, calibration, "calibration");
+        if (test) checkReferences(fitted, test, "test");
+      }
       const nCal = calibration.rows;
       const pRaw = calibration.cols;
       const steps = fitted.steps;
@@ -368,7 +378,7 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
         distinctCalibrationGroups: numGroups,
         xAxisSpan: axis.length ? [core.least(axis), core.greatest(axis)] : [],
         xAxisUnits: o.axisUnits ?? calibration.axisUnit ?? "",
-        responseUnits: o.responseUnits ?? calibration.responseUnit ?? "",
+        responseUnits: o.responseUnits ?? (calibration.responseNames.length > 1 ? "" : calibration.responseUnit) ?? "", // (of several, where the model predicts classes, none)
       };
       const performance = { calibration: {}, crossValidation: {}, externalTest: {} };
       const warnings = [];
@@ -504,10 +514,12 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
   function limitOfDetection(...args) {
     const run = async (model, dataset, options = {}) => {
       const o = workflowOptions("limitOfDetection", options, LOD_OPTIONS);
+      oneResponseModel(model, "limitOfDetection()");
       if (!(model instanceof FittedPipeline) || !model.model) {
         throw uncertaintyError("patworks:metrics:LODModel", model instanceof FittedPipeline ? "This fitted pipeline was disposed." : "Use a fitted pls(), pcr() or mlr() pipeline (after fit()).");
       }
       if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "limitOfDetection needs the calibration rows as a dataset.");
+      checkReferences(model, dataset);
       requireFinite(dataset, { response: true });
       const z = estimatorInput(model, dataset, "The calibration dataset");
       if (o.response !== undefined && !(o.response === 1 || (Array.isArray(o.response) && o.response.length === 1 && o.response[0] === 1))) {
@@ -531,7 +543,8 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
       let cv = new Float64Array(0);
       if (o.cvPredictions !== undefined) {
         const given = o.cvPredictions;
-        if (given && Array.isArray(given.ids) && given.values) {
+        onePredicted(given, "cvPredictions", "the model predicts", model.responseName);
+        if (given && Array.isArray(given.ids) && given.values && !(given.cols > 1)) {
           const position = new Map(given.ids.map((id, k) => [id, k]));
           cv = Float64Array.from(dataset.ids, (id) => {
             if (!position.has(id)) throw uncertaintyError("patworks:metrics:LODCVPredictions", `CVPredictions must match calibration responses: no prediction for "${id}".`);
@@ -549,6 +562,7 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
       const hasTest = o.test !== undefined;
       if (hasTest) {
         if (!(o.test instanceof Dataset)) throw uncertaintyError("patworks:metrics:LODTestResponses", "test must be a dataset with reference values.");
+        checkReferences(model, o.test, "test");
         requireFinite(o.test, { response: true });
         testY = Float64Array.from(o.test.y);
         testPred = Float64Array.from((await model.predict(o.test)).values);
@@ -564,7 +578,7 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
       // PATworks takes X and Y and cannot tell; here the ids can: limits from
       // rows other than the model's own calibration rows describe another set.
       // The same rows in any order give the same limits: compare the ids as sets.
-      const fittedIds = new Set(model.trainIds);
+      const fittedIds = new Set(model.calibration.ids);
       const foreign = dataset.ids.filter((id) => !fittedIds.has(id)).length;
       const calibrationMatchesFit = dataset.rows === fittedIds.size && foreign === 0;
       const warnings = calibrationMatchesFit
@@ -619,6 +633,7 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
 
   /** One number per row: a list, a Dataset (its y) or a Predictions object (its values). */
   function numericVector(input, what) {
+    onePredicted(input, what, "this function takes");
     if (input instanceof Dataset) return Float64Array.from(input.y);
     if (input instanceof Predictions) return Float64Array.from(input.values);
     if (!input || typeof input.length !== "number" || !Array.from(input).every((v) => typeof v === "number")) {
@@ -1058,6 +1073,7 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
     }
     const model = task.model(modelOptions);
     const onProgress = callback(o.onProgress, "onProgress");
+    resolvePlan([], route, { responses: dataset.responseNames });
     const { gapped, classes } = task.input(dataset);
     const weights = rowWeights(o.weights, dataset.rows);
     const mode = oneOf(o.mode ?? "grid", "mode", ["grid", "random"]);
@@ -1469,5 +1485,611 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
     return viaCopies((...given) => runScreen(CLASS_SCREEN, ...given), this, args);
   }
 
-  return { kernelTwoSampleTest, limitOfDetection, nextReferenceSample, sampleParameters, screenPLS, screenPLSDA, selectAssayBatch, selectionStability, summarizeWorkflow, variogram };
+  const NESTED_OPTIONS = [...SPLIT_KEYS, "inner", "innerSplits", "numInnerFolds", "innerSeed", "scoring", "aggregation", "weights", "sampleWeights", "onProgress"];
+
+  /**
+   * Port of patworks.modelSelection.nestedValidate: run a whole model search
+   * again inside every outer training set, with its own inner folds, and
+   * predict the outer test rows with the model that search chose. Rows of an
+   * outer test set never reach the search that predicts them (not its
+   * preprocessing, its choice nor its refit), so the score is an honest
+   * estimate of the complete procedure.
+   *   const nested = await pw.nestedValidate(
+   *     (train, inner) => pw.gridSearch(factory, grid, train, inner),
+   *     cal, { method: "venetian", folds: 5 });
+   * search(train, inner, context): `train` is the outer training rows (a
+   * dataset), `inner` the inner fold options to pass on, `context` { fold,
+   * trainIds, seed, weights }; it returns an object whose bestEstimator is a
+   * fitted pipeline (gridSearch with refit). options:
+   *   method, folds, blockSize, seed   the outer folds, as crossValidate's
+   *   inner          inner fold options { method, folds, blockSize } (default
+   *                  "kfold" with min(numInnerFolds, rows) folds; with groups,
+   *                  "groups")
+   *   numInnerFolds  default 3
+   *   innerSeed      inner fold seed of outer fold k is innerSeed + k (2300)
+   *   scoring        outer metric: "auto" (the search's named scoring, else
+   *                  "rmse"), a metric name or (truth, predictions[, weights])
+   *   aggregation    "pooled" (default) or "mean-fold": which score is score
+   *   weights        one nonnegative weight per row (scoring and context)
+   *   onProgress     ({ stage: "outer", done, total }) after each outer fold
+   * A dataset with groups keeps them together at both levels
+   * (NESTED_GROUP_LEAKAGE otherwise). Returns score, pooledScore, meanScore,
+   * foldScores, predictions (every row once), outerFolds (per outer fold:
+   * ids, inner fold ids, the choice and the search result) and the split.
+   * Spectra may contain NaN (missing values): `train` then holds the gaps, in
+   * search and in innerSplits. gridSearch and randomSearch accept them for
+   * candidates with pcaImputerStep() or fittedImputerStep() first, or pls() with missingX: "em" and
+   * no step before it; a design made from the spectra (Kennard-Stone, duplex)
+   * must handle or refuse them. The model an inner search chose is kept, with a
+   * warning, when its imputation stopped at the limit in the outer fit.
+   * Several responses are predicted together: a metric is the mean over them,
+   * and a scoring function gets lists of rows. Every row needs its references.
+   */
+  async function nestedValidate(search, dataset, options = {}) {
+    [dataset, options] = stable([dataset, options]); // read again after an await
+    return searching(dataset, () => nestedFolds(search, dataset, options));
+  }
+  async function nestedFolds(search, dataset, options) {
+    const o = oneWeightsOption(workflowOptions("nestedValidate", options, NESTED_OPTIONS));
+    if (typeof search !== "function") {
+      throw new PatworksError("INVALID_OPTION", "nestedValidate needs a search: (train, inner, context) => pw.gridSearch(factory, grid, train, inner).");
+    }
+    if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "nestedValidate needs a dataset.");
+    const numInnerFolds = wholeNumber(o.numInnerFolds ?? 3, "numInnerFolds", 2, 1e9);
+    const innerSeed = wholeNumber(o.innerSeed ?? 2300, "innerSeed", 0, 4294967295);
+    const aggregation = oneOf(o.aggregation ?? "pooled", "aggregation of nestedValidate", ["pooled", "mean-fold"]);
+    const onProgress = callback(o.onProgress, "onProgress");
+    const requested = o.scoring ?? "auto";
+    if (typeof requested === "string" && /^model$/i.test(requested)) throw new PatworksError("INVALID_OPTION", 'Scoring "model" is not ported; use "r2".');
+    if (typeof requested === "string" && !/^auto$/i.test(requested) && metricDefinition(requested).task !== "regression") {
+      throw new PatworksError("INVALID_OPTION", `The classification metric ${requested} is not ported yet.`);
+    }
+    else if (typeof requested !== "string" && typeof requested !== "function") throw new PatworksError("INVALID_OPTION", "scoring of nestedValidate must be a metric name or a function.");
+    const inner = workflowOptions("the inner folds", o.inner, [...SPLIT_KEYS, ...NESTED_INNER_KEYS]);
+    if (inner.seed !== undefined) {
+      throw workflowError("patworks:modelSelection:NestedInnerDesign", "Set innerSeed on nestedValidate (outer fold k uses innerSeed + k), not inner.seed.");
+    }
+    // InnerSplitsFcn and inner Labels / FoldIDs (model-selection completions section).
+    const innerDesign = nestedInnerDesign(o, inner, dataset.rows);
+    // Gaps (NaN) reach the search and innerSplits, which accept or refuse them.
+    searchInput(dataset, dataset.hasReference());
+    const { Y, responseNames } = dataset;
+    const q = responseNames.length;
+    const apart = q > 1 ? await severalPart.get() : null;
+    const { pick, value: valuesOf } = apart?.byRows(q) ?? { pick: (values, rows) => Float64Array.from(rows, (i) => values[i]), value: scoreResponse };
+    /** The values of what a search's model predicts, the responses in the order of the dataset. */
+    const predictedBy = (predictions) => {
+      if (q === 1 && !predictions.responseNames) return predictions.values;
+      const [data, predicted] = [dataset, predictions].map((given, k) => responseMatrix(given, ["data", "predictions"][k]));
+      const cols = predicted.names?.length ?? predicted.cols;
+      if (cols !== q) {
+        const names = [predictions.responseNames ?? predictions.responseName].flat().filter(Boolean);
+        const alone = JSON.stringify(names.length > 1 ? names : names[0]);
+        const go = names.length && names.length < q ? ` The search must fit all it is given: for ${alone} alone, validate on data.response(${alone}).` : "";
+        throw workflowError("patworks:modelSelection:PredictionSize", `Outer predictions must match the held-out response shape: the data have ${countedResponses(responseNames, q > 1 ? " responses" : " response")}, and the model of the search predicts ${names.length ? countedResponses(names) : cols}.${go}`);
+      }
+      return alignedResponses({ data, predictions: predicted })[1].values;
+    };
+    // nestedValidate checks its weights as the metrics do (metrics.internal.weights).
+    const weights = rowWeights(o.weights, dataset.rows, "patworks:metrics:InvalidWeights");
+    const plan = workflowFolds(dataset, o);
+    const leak = () => workflowError("patworks:modelSelection:NestedGroupLeakage", 'Training and validation rows must not share a group at either level. Hold out whole groups with { method: "groups" }.');
+    if (dataset.groups && groupsAcrossFolds(dataset.groups, plan.foldIds)) throw leak();
+    // A column that the chosen model draws whole groups by is known once a search is done.
+    const checkDrawn = (rows, estimator, foldIds) => {
+      const cut = rowsTogether(rows, estimator.template ?? estimator).find(({ drawn, labels }) => drawn && groupsAcrossFolds(labels, foldIds));
+      if (cut) throw workflowError("patworks:modelSelection:NestedGroupLeakage", `Training and validation rows must not share a group at either level, and the model draws whole groups by "${cut.name}". Make it the groups of the dataset with withGroups("${cut.name}"), and hold out whole groups with { method: "groups" }.`);
+    };
+
+    // A metric's value for one set of rows (allowNaN: an undefined fold
+    // score is accepted when pooled, as PATworks' scoreOuter does).
+    const scoreRows = async (scoring, truth, predicted, w, allowNaN) => {
+      const value = typeof scoring === "function" ? await (w ? scoring(truth, predicted, w) : scoring(truth, predicted)) : valuesOf(truth, predicted, w)[scoring];
+      if (typeof value !== "number" || !(Number.isFinite(value) || (allowNaN && Number.isNaN(value)))) {
+        throw workflowError("patworks:modelSelection:InvalidScore", "Outer scoring must return one finite real numeric scalar.");
+      }
+      return value;
+    };
+    const folds = [];
+    const warnings = plan.warnings.slice();
+    const oof = new Float64Array(dataset.rows * q);
+    const order = [];
+    let scoring = null;
+    for (let k = 0; k < plan.numFolds; k++) {
+      const trainRows = [];
+      const testRows = [];
+      plan.foldIds.forEach((f, i) => (f === k ? testRows : trainRows).push(i));
+      const train = dataset.take(trainRows);
+      const test = dataset.take(testRows);
+      const units = train.groups ? train.groupNames().length : train.rows;
+      if (units < 2) throw workflowError("patworks:modelSelection:NestedInnerSamples", "Every outer training set needs at least two samples/groups.");
+      const method = inner.method ?? (dataset.groups ? "groups" : "kfold");
+      const seed = (innerSeed + k) % 4294967296;
+      const innerFolds = inner.folds ?? (["loo", "groups"].includes(method) ? undefined : Math.min(numInnerFolds, units));
+      const context = { fold: k, trainIds: train.ids.slice(), seed, weights: weights ? Float64Array.from(trainRows, (i) => weights[i]) : null };
+      const innerPlan = innerDesign
+        ? workflowFolds(train, { foldIds: await innerDesign(train, trainRows, context, Math.min(numInnerFolds, units)) })
+        : workflowFolds(train, { method, folds: innerFolds, blockSize: inner.blockSize, seed });
+      if (train.groups && groupsAcrossFolds(train.groups, innerPlan.foldIds)) throw leak();
+      const innerOptions =
+        innerPlan.split.method === "foldIds"
+          ? { foldIds: Array.from(innerPlan.foldIds) }
+          : { method: innerPlan.split.method, folds: innerPlan.split.folds, blockSize: innerPlan.split.blockSize, seed: innerPlan.split.seed };
+      const result = await search(train, { ...innerOptions }, context);
+      if (!result || typeof result !== "object" || !(result.bestEstimator instanceof FittedPipeline || isRefitFitted(result.bestEstimator))) {
+        throw workflowError("patworks:modelSelection:NestedSearchResult", "The search must return an object whose bestEstimator is a fitted pipeline (gridSearch with refit: true).");
+      }
+      checkDrawn(dataset, result.bestEstimator, plan.foldIds);
+      checkDrawn(train, result.bestEstimator, innerPlan.foldIds);
+      // (And one it only names, a designed set's samples: known now too.)
+      for (const text of leakWarnings(dataset, plan, result.bestEstimator.template ?? result.bestEstimator)) if (!warnings.includes(text)) warnings.push(text);
+      if (k === 0) for (const text of innerPlan.warnings) warnings.push(`Inner folds: ${text}`);
+      const predictions = await result.bestEstimator.predict(test);
+      const predicted = predictedBy(predictions);
+      warnings.push(...(predictions.warnings ?? []).map((text) => `Outer fold ${k + 1} of ${plan.numFolds}: ${text}`));
+      warnings.push(...fitWarnings(result.bestEstimator, `outer fold ${k + 1} of ${plan.numFolds}`));
+      // "auto": the metric the search optimised, when it names one.
+      let foldScoring = requested;
+      if (typeof requested === "string") {
+        let name = /^auto$/i.test(requested) ? "rmse" : requested;
+        if (/^auto$/i.test(requested) && typeof result.scoring === "string" && !/^(auto|model|)$/i.test(result.scoring)) {
+          try {
+            name = metricDefinition(result.scoring).name;
+          } catch {
+            // not a registered metric: keep the RMSE
+          }
+        }
+        foldScoring = metricDefinition(name).name;
+      }
+      scoring ??= foldScoring;
+      const w = weights && Float64Array.from(testRows, (i) => weights[i]);
+      const score = aggregation === "pooled" && w && !w.some((v) => v > 0) ? NaN : await scoreRows(foldScoring, pick(Y, testRows), q > 1 ? pick(predicted, [...testRows.keys()]) : predicted, w, aggregation === "pooled");
+      testRows.forEach((i, j) => oof.set(predicted.slice(j * q, (j + 1) * q), i * q));
+      for (const i of testRows) order.push(i);
+      folds.push({
+        fold: k,
+        trainIds: train.ids.slice(),
+        testIds: test.ids.slice(),
+        inner: innerOptions,
+        innerFoldIds: Array.from(innerPlan.foldIds),
+        bestIndex: result.bestIndex ?? null,
+        bestParameters: result.bestParameters ?? null,
+        bestScore: result.bestScore ?? null,
+        score,
+        search: result,
+      });
+      await report(onProgress, { stage: "outer", done: k + 1, total: plan.numFolds });
+    }
+    const pooledScore = await scoreRows(
+      scoring,
+      pick(Y, order),
+      pick(oof, order),
+      weights && Float64Array.from(order, (i) => weights[i]),
+      false,
+    );
+    if (scoring === "rmse") warnings.push(...(apart?.mixedUnits(dataset, o, "The score is the mean RMSE", "it", "pw.evaluate(data, nested.predictions) has each by itself") ?? []));
+    const foldScores = folds.map((f) => f.score);
+    const meanScore = foldScores.reduce((t, v) => t + v, 0) / foldScores.length;
+    return {
+      score: aggregation === "pooled" ? pooledScore : meanScore,
+      pooledScore,
+      meanScore,
+      foldScores,
+      scoring: typeof scoring === "function" ? "custom" : scoring,
+      aggregation,
+      predictions: heldOut(dataset.ids.slice(), oof, dataset),
+      outerFolds: folds,
+      ...splitRecord(plan),
+      warnings,
+    };
+  }
+
+  // nestedValidate's InnerSplitsFcn and InnerDesign Labels / FoldIDs.
+  const NESTED_INNER_KEYS = ["labels", "groups"];
+  const MAKE_SPLITS_ONLY = ["random", "group", "stratified", "predefined", "holdout", "time", "group-time"];
+
+  /**
+   * The inner design of nestedValidate when it is not one of crossValidate's
+   * split options: `innerSplits(train, context)` (InnerSplitsFcn: a makeSplits
+   * result, a list of splits over the training rows, or fold ids), or `inner`
+   * with labels or foldIds given for every original row (sliced to each outer
+   * training set, as PATworks slices them) or a makeSplits-only method, made
+   * by makeSplits with the training rows' groups and the outer fold's seed.
+   * Returns (train, trainRows, context, defaultFolds) => fold ids, or null.
+   * The port's searches take fold ids, so the design must be a partition.
+   */
+  function nestedInnerDesign(o, inner, n) {
+    const design = (id, message) => workflowError(id, message);
+    if (o.innerSplits !== undefined && typeof o.innerSplits !== "function") {
+      throw design("patworks:modelSelection:NestedInnerFactory", "InnerSplitsFcn (innerSplits) must be empty or one function (train, context) => splits.");
+    }
+    if (o.innerSplits !== undefined && Object.keys(inner).length) throw design("patworks:modelSelection:NestedInnerDesign", "Choose InnerDesign (inner) or InnerSplitsFcn (innerSplits).");
+    if (inner.groups !== undefined) throw design("patworks:modelSelection:NestedInnerDesign", "Set Groups and Seed on nestedValidate so both levels use the same independent units.");
+    for (const key of ["labels", "foldIds"]) {
+      const values = inner[key];
+      if (values !== undefined && values !== null && (typeof values !== "object" || typeof values.length !== "number" || (values.length && values.length !== n))) {
+        throw design("patworks:modelSelection:NestedInnerDesign", `InnerDesign.${key === "labels" ? "Labels" : "FoldIDs"} needs one value per original row.`);
+      }
+    }
+    const asFolds = (given, rows) => {
+      let d;
+      try {
+        d = (Array.isArray(given) || ArrayBuffer.isView(given)) && Array.prototype.every.call(given, (v) => typeof v === "number" || typeof v === "string") ? { foldIds: Array.from(foldIdCodes(given, rows)) } : splitDesign(given, rows);
+      } catch (error) {
+        throw error instanceof PatworksError && error.details?.id ? error : design("patworks:modelSelection:InvalidSplits", error?.message ?? String(error));
+      }
+      if (!d.foldIds) {
+        throw design("patworks:modelSelection:NestedInnerDesign", "The inner design must test every training row exactly once (the port's searches take fold ids); holdout, repeated and time designs are not taken as inner splits.");
+      }
+      return d.foldIds;
+    };
+    if (typeof o.innerSplits === "function") {
+      return async (train, _rows, context) => asFolds(await o.innerSplits(train, { ...context }), train.rows);
+    }
+    const sliced = (values, rows) => (values === undefined || values === null || !values.length ? undefined : rows.map((i) => values[i]));
+    const special = inner.labels !== undefined || inner.foldIds !== undefined || MAKE_SPLITS_ONLY.includes(inner.method);
+    if (!special) return null;
+    return async (train, rows, context, defaultFolds) => {
+      const foldIds = sliced(inner.foldIds, rows);
+      const labels = sliced(inner.labels, rows);
+      // FoldIDs without a Method: PATworks' default kfold, the ids as locks
+      // (0 = free, k = fold k); inner.method "predefined" takes them as folds.
+      const method = inner.method === "groups" ? "group" : (inner.method ?? "kfold");
+      const options = { method, seed: context.seed };
+      if (inner.folds !== undefined) options.numFolds = inner.folds;
+      else if (!["loo", "predefined"].includes(method)) options.numFolds = defaultFolds;
+      if (inner.blockSize !== undefined) options.blockSize = inner.blockSize;
+      if (labels) options.labels = labels;
+      if (foldIds) options.foldIds = foldIds;
+      if (train.groups && method !== "time") options.groups = train.groups;
+      let made;
+      try {
+        made = await makeSplits(train.rows, options);
+      } catch (error) {
+        if (error instanceof PatworksError && error.details?.id) throw new PatworksError(error.code, `Inner design: ${error.message}`, error.details);
+        throw error;
+      }
+      return asFolds(made, train.rows);
+    };
+  }
+
+  const PERMUTATION_OPTIONS = ["numPermutations", "direction", "seed", "exchangeabilityBlocks", "groups", "permutations", "returnPermutations", "cv", "onProgress"];
+
+  /**
+   * Port of patworks.modelSelection.permutationTest: compute a statistic of
+   * the whole workflow on the real responses and on numPermutations shuffles
+   * of them, and count how often a shuffle scores at least as well:
+   * pValue = (1 + extremeCount) / (1 + numPermutations).
+   * `workflow` is either a pipeline template, cross-validated with the
+   * options in `cv` ({ method, folds, blockSize, seed, scoring, aggregation,
+   * weights }, default: 5 venetian folds, pooled RMSE), or a function
+   * (dataset) => number | { score, scoring } that does everything that learns
+   * from the data itself (it gets the dataset with its responses shuffled; a
+   * crossValidate or nestedValidate result can be returned as it is, its fitted
+   * pipelines are disposed once its score is read; of a gridSearch result, with
+   * refit: false, return { score: search.bestScore, scoring: search.scoring }).
+   * A scoring function (scoring "custom") names no metric, so direction must
+   * then be given. Several responses stay together in their rows. options:
+   *   numPermutations        default 199 (at most MAX_PERMUTATIONS)
+   *   direction              "auto" (from the returned scoring), "minimize"
+   *                          or "maximize" (required for a bare number)
+   *   seed                   of the shuffles (MATLAB's mt19937ar; default 2300)
+   *   exchangeabilityBlocks  one label per row, or the name of a column:
+   *                          shuffle within blocks only
+   *   groups                 one label per row, the name of a column, or true
+   *                          for the dataset's groups: whole groups move
+   *                          together
+   *   permutations           row orders to use instead (0-based, one list of
+   *                          all rows each)
+   *   returnPermutations     keep the row orders used (default false)
+   *   onProgress             ({ stage: "permutations", done, total })
+   * With a template, the preprocessing of every fold is computed once (no
+   * ported preprocessing step reads the response), so a shuffle costs the
+   * model fits; a template with selector steps (foldPLSSelector,
+   * intervalPLSSelector, carsSelector, mcuveSelector, spaSelector,
+   * covSelSelector, recursivePLSSelector) refits them
+   * on every training fold of every shuffle, as crossValidate does. Its
+   * cross-validation's warnings (grouped data split row-wise) are returned.
+   * A template ending with a wave-7 regressor, or a predictionEnsemble(), is
+   * refitted on every fold of every shuffle (preprocessing included). Leading
+   * row-wise steps are applied once in all of these.
+   */
+  function permutationTest(...args) {
+    const run = async (workflow, dataset, options = {}) => {
+      const o = workflowOptions("permutationTest", options, PERMUTATION_OPTIONS);
+      if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "permutationTest needs a dataset.");
+      const n = dataset.rows;
+      const drawCount0 = wholeNumber(o.numPermutations ?? 199, "numPermutations", 1, MAX_PERMUTATIONS);
+      const seed = wholeNumber(o.seed ?? 2300, "seed", 0, 4294967295);
+      const requested = oneOf(o.direction ?? "auto", "direction", ["auto", "minimize", "maximize"]);
+      const keep = o.returnPermutations ?? false;
+      if (typeof keep !== "boolean") throw new PatworksError("INVALID_OPTION", "returnPermutations must be true or false.");
+      const onProgress = callback(o.onProgress, "onProgress");
+      const { Y, responseNames } = dataset;
+      const columns = [...responseNames.keys()];
+      if (!Y.every(Number.isFinite)) {
+        const has = dataset.hasReference();
+        const go = responseNames.length > 1 ? ` These rows lack one: ${dataset.ids.filter((_, i) => !has[i]).join(", ")}. Leave them out with data.whereReferences().` : "";
+        throw workflowError("patworks:modelSelection:ResponseSize", `Y must contain finite responses or labels in sample rows.${go}`);
+      }
+      const exchangeId = "patworks:modelSelection:PermutationExchangeability";
+      const labelMessage = "Group/block labels must contain one finite nonmissing label per row.";
+      const blocks = labelCodes(namedLabels(dataset, o.exchangeabilityBlocks, "exchangeabilityBlocks"), n, "exchangeabilityBlocks", exchangeId, labelMessage);
+      const groups = labelCodes(o.groups === false ? undefined : labelsOf(dataset, o.groups, "groups"), n, "groups", exchangeId, labelMessage);
+      requireEngine();
+
+      let supplied = null;
+      if (o.permutations !== undefined) {
+        // One order may be given alone (a list of row positions).
+        const given = o.permutations;
+        const single = ArrayBuffer.isView(given) || (Array.isArray(given) && given.length && !Array.isArray(given[0]) && !ArrayBuffer.isView(given[0]));
+        const list = single ? [given] : given;
+        if (!Array.isArray(list) || !list.length) throw workflowError("patworks:modelSelection:PermutationIndices", "permutations must be a list of row orders, each a list of all row positions (0-based).");
+        if (list.length > MAX_PERMUTATIONS) {
+          throw new PatworksError("INVALID_OPTION", `permutations holds ${list.length} row orders; at most ${MAX_PERMUTATIONS} (pw.MAX_PERMUTATIONS) are run.`);
+        }
+        supplied = list.map((rows) => {
+          const sorted = rows && typeof rows.length === "number" ? Array.from(rows).sort((a, b) => a - b) : [];
+          if (sorted.length !== n || sorted.some((v, i) => v !== i)) {
+            throw workflowError("patworks:modelSelection:PermutationIndices", "Each supplied column must permute all original row indices once.");
+          }
+          return Array.from(rows);
+        });
+      }
+      const drawCount = supplied ? supplied.length : drawCount0;
+
+      let draws;
+      let runner = null;
+      try {
+        try {
+          draws = new (xengine().PermutationDraws)(n, blocks, groups, seed);
+        } catch (error) {
+          throw engineFailure(error, "PERMUTATION_EXCHANGEABILITY");
+        }
+        if (supplied) {
+          for (const rows of supplied) {
+            try {
+              draws.check(Float64Array.from(rows));
+            } catch (error) {
+              throw engineFailure(error, "PERMUTATION_EXCHANGEABILITY");
+            }
+          }
+        }
+        // The statistic of the workflow for the references `y` (of several responses row by row): [value, scoring],
+        // scoring "" when the workflow names no metric (a number, or a scoring
+        // function: "custom").
+        let evaluate;
+        let warnings = [];
+        const how = typeof workflow === "function" ? null : resolvePlan(isPipelineTemplate(workflow) ? workflow : null, "permutationTest", { got: describeWorkflow(workflow), responses: responseNames });
+        if (how?.loop === "refit") {
+          // Every fold refitted per shuffle: the engine's loops do not take this model, or its filters, which learn from the shuffled responses.
+          ({ evaluate, warnings } = await refitPermutationEvaluator(workflow, dataset, o, requested, how));
+        } else if (how) {
+          const cv = workflowOptions("permutationTest's cv", o.cv, [...SPLIT_KEYS, "scoring", "aggregation", "weights"]);
+          // A scoring function names no metric: permutationTest's direction
+          // must then be given (PATworks: an unnamed Scoring).
+          const custom = typeof cv.scoring === "function";
+          const scoring = searchScoring("permutationTest", { ...cv, direction: custom ? requested : "auto", scoring: cv.scoring ?? "auto" });
+          checkInput(how, dataset);
+          const plan = workflowFolds(dataset, cv, workflow);
+          warnings = plan.warnings;
+          const weights = rowWeights(cv.weights, n);
+          const last = workflow.steps[workflow.steps.length - 1];
+          const pre = workflow.steps.slice(0, -1);
+          checkFlat(pre, dataset);
+          if (how.loop === "engine-chain") {
+            // Steps may learn from the responses: each shuffle refits them on
+            // every training fold (the chain cross-validation).
+            evaluate = async (y) => {
+              let predicted;
+              try {
+                predicted = chainPredictions(workflow, dataset, plan, y);
+              } catch (error) {
+                throw engineFailure(error, "CV_FAILED", dataset, plan);
+              }
+              return [(await cvScores(scoring, y, predicted, plan.foldIds, weights)).score, scoring.metric ?? ""];
+            };
+          } else {
+            try {
+              runner = new (xengine().PreparedCvRun)(engineSteps(pre), MODELS[last.op].engine, dataset.X, n, dataset.cols, Float64Array.from(dataset.axis), plan.foldIds, last.components ?? 1, last.fitIntercept ?? true, last.scale);
+            } catch (error) {
+              throw engineFailure(error, "CV_FAILED", dataset, plan);
+            }
+            evaluate = async (y) => {
+              let predicted;
+              try {
+                predicted = runner.run(y);
+              } catch (error) {
+                throw engineFailure(error, "CV_FAILED", dataset, plan);
+              }
+              return [(await cvScores(scoring, y, predicted, plan.foldIds, weights)).score, scoring.metric ?? ""];
+            };
+          }
+        } else {
+          evaluate = async (y) => {
+            const result = await workflow(new Dataset({ ...dataset, ...inPlace(dataset, y) }));
+            let value = result;
+            let scoring = "";
+            if (value && typeof value === "object" && "score" in value) {
+              // gridSearch and nestedValidate report a scoring function as "custom".
+              if (typeof value.scoring === "string" && value.scoring !== "custom") scoring = value.scoring;
+              value = value.score;
+            }
+            // Only the score is kept: free the models a search result holds
+            // (each shuffle refits them; WebAssembly memory is not collected).
+            releaseFitted(result);
+            if (typeof value !== "number" || !Number.isFinite(value)) {
+              throw workflowError("patworks:modelSelection:InvalidScore", "The complete workflow must return one finite real statistic (or an object with score).");
+            }
+            return [value, scoring];
+          };
+        }
+
+        const y = Float64Array.from(Y);
+        const [observed, scoring] = await evaluate(y);
+        // Direction: an explicit one must agree with a named metric; "auto"
+        // follows the metric the workflow reports.
+        let direction = requested;
+        const named = scoring.length > 0 && scoring.toLowerCase() !== "model";
+        if (named) {
+          const natural = metricDefinition(scoring).direction;
+          if (requested !== "auto" && requested !== natural) {
+            throw workflowError(
+              "patworks:modelSelection:DirectionConflict",
+              `The workflow scores by "${scoring}", which should be ${natural === "none" ? "brought to its target" : `${natural}d`}, but direction "${requested}" was given.`,
+            );
+          }
+          if (requested === "auto") direction = natural;
+        }
+        if (direction !== "minimize" && direction !== "maximize") {
+          throw workflowError(
+            "patworks:modelSelection:MissingDirection",
+            'direction "auto" needs a workflow that returns { score, scoring } with a named metric (a pipeline template does); otherwise set direction "minimize" (errors such as RMSE) or "maximize" (R²).',
+          );
+        }
+        const nullStatistics = new Float64Array(drawCount);
+        const permutations = keep ? [] : null;
+        for (let d = 0; d < drawCount; d++) {
+          const rows = supplied ? supplied[d] : draws.next();
+          nullStatistics[d] = (await evaluate(partOfY(y, columns.length, rows, columns)))[0];
+          if (keep) permutations.push(Array.from(rows));
+          await report(onProgress, { stage: "permutations", done: d + 1, total: drawCount });
+        }
+        const maximize = direction === "maximize";
+        const extremeCount = nullStatistics.filter((v) => (maximize ? v >= observed : v <= observed)).length;
+        return {
+          pValue: (1 + extremeCount) / (1 + drawCount),
+          observedStatistic: observed,
+          nullStatistics,
+          extremeCount,
+          direction,
+          scoring,
+          numPermutations: drawCount,
+          numEvaluations: drawCount + 1,
+          numPermutationUnits: draws.numUnits,
+          numExchangeabilityBlocks: draws.numBlocks,
+          seed,
+          permutations,
+          warnings,
+        };
+      } finally {
+        draws?.free();
+        runner?.free();
+      }
+    };
+    return viaCopies((...given) => searching(given[1], () => run(...given)), this, args);
+  }
+
+  /**
+   * Dispose the fitted pipelines of a gridSearch or nestedValidate result
+   * (bestEstimator, and each outer fold's search), whose score is all a
+   * permutation test keeps.
+   */
+  function releaseFitted(result, depth = 0) {
+    if (!result || typeof result !== "object" || depth > 4) return;
+    if (result.bestEstimator instanceof FittedPipeline || isRefitFitted(result.bestEstimator)) result.bestEstimator.dispose();
+    if (Array.isArray(result.outerFolds)) for (const fold of result.outerFolds) releaseFitted(fold?.search, depth + 1);
+  }
+
+  /**
+   * permutationTest's statistic for a template that is refitted on every fold: the
+   * cross-validated score with the options in `o.cv`, every fold refitted on
+   * the shuffled responses (leading row-wise steps are shared, see searching);
+   * several responses are fitted and scored together in responses.js.
+   */
+  async function refitPermutationEvaluator(workflow, dataset, o, requested, how) {
+    const cv = workflowOptions("permutationTest's cv", o.cv, [...SPLIT_KEYS, "scoring", "aggregation", "weights"]);
+    const custom = typeof cv.scoring === "function";
+    const scoring = searchScoring("permutationTest", { ...cv, direction: custom ? requested : "auto", scoring: cv.scoring ?? "auto" });
+    checkInput(how, dataset, { response: !how.several });
+    const plan = workflowFolds(dataset, cv, workflow);
+    const weights = rowWeights(cv.weights, dataset.rows);
+    const apart = how.several ? await severalPart.get() : null;
+    const warnings = [...plan.warnings, ...(apart?.mixedUnits(dataset, cv, "The statistic is the mean RMSE", "the p-value", `data.response(${JSON.stringify(dataset.responseNames[0])}) tests one alone`, 'cv: { scoring: "r2" }') ?? [])];
+    const doubted = new Map(); // each doubt of the shuffles: its place in `warnings`, and in how many of them
+    let first = true; // (the references as they are: no shuffle changes how the gaps are filled)
+    const evaluate = async (y) => {
+      const shuffled = new Dataset({ ...dataset, ...inPlace(dataset, y) });
+      const own = emLog(plan.numFolds);
+      const { predictions, em } = apart ? await apart.sharedFits([workflow], shuffled, plan)(workflow) : { predictions: await outOfFold(workflow, shuffled, plan.foldIds, refitFailure(dataset, plan), own), em: own };
+      if (first) warnings.push(...em.warnings);
+      else for (const text of em.doubts.keys()) {
+        const { at = warnings.length, count = 0 } = doubted.get(text) ?? {};
+        doubted.set(text, { at, count: count + 1 });
+        warnings[at] = `With the reference values shuffled, ${count + 1} ${count ? "times" : "time"}: ${text}`;
+      }
+      first = false;
+      const { score } = await (apart ? apart.searchScores(workflow, shuffled, scoring, predictions, plan.foldIds, weights) : cvScores(scoring, y, predictions, plan.foldIds, weights));
+      return [score, scoring.metric ?? ""];
+    };
+    return { evaluate, warnings };
+  }
+
+  // ---- randomizationTest
+
+  const RANDOMIZATION_OPTIONS = ["groups", "loss", "tail", "numPermutations", "seed"];
+
+  /**
+   * Port of patworks.metrics.randomizationTest (van der Voet 1994): do two
+   * models predict the same held-out samples equally well? The signs of the
+   * per-sample loss differences (B minus A) are flipped at random, all 2^m
+   * patterns when there are few units (exact), and pValue is the share at
+   * least as extreme as the observed mean difference. `reference`,
+   * `predictionsA` and `predictionsB` are numbers, rows of numbers, a dataset (its
+   * references) or predictions. options:
+   *   groups           one label per sample naming its independent unit, the
+   *                    name of a column of the reference dataset, or true for
+   *                    its groups: replicate scans flip together
+   *   loss             "squared" (default; compares RMSE) or "absolute" (MAE)
+   *   tail             "both" (default), "left" (B smaller error) or "right"
+   *   numPermutations  random patterns (default 1999, at least 99)
+   *   seed             MATLAB's mt19937ar stream (default 2300)
+   * Returns pValue, difference (mean loss B - A), scoreA, scoreB (RMSE or
+   * MAE), numSamples, numUnits, numPermutations, exact and null (the mean
+   * differences of the patterns). Several responses share the patterns: pValue,
+   * difference, scoreA, scoreB and null are then in perResponse, a list with one
+   * { response, ... } for each.
+   */
+  function randomizationTest(...args) {
+    const run = async (reference, predictionsA, predictionsB, options = {}) => {
+      const o = workflowOptions("randomizationTest", options, RANDOMIZATION_OPTIONS);
+      // A single row of values is a vector, as MATLAB's columnwise reads it.
+      const vector = (m) => (m.rows === 1 && m.cols > 1 && !m.names ? { ...m, rows: m.cols, cols: 1 } : m);
+      const inputs = alignedResponses(Object.fromEntries(Object.entries({ reference, predictionsA, predictionsB }).map(([what, input]) => [what, vector(responseMatrix(input, what))])));
+      const [y, a, b] = inputs;
+      const { cols: q } = y;
+      const { names } = inputs.find((m) => m.names) ?? {};
+      if (inputs.some((m) => m.rows !== y.rows || m.cols !== y.cols)) {
+        throw workflowError("patworks:metrics:RandomizationSize", `Y, PA and PB must be vectors or matrices of the same size; got ${y.rows}, ${a.rows} and ${b.rows} rows${inputs.some((m) => m.cols > 1) ? ` of ${y.cols}, ${a.cols} and ${b.cols} responses` : ""}.`);
+      }
+      const withIds = inputs.filter((m) => m.ids);
+      if (withIds.some((m) => m.ids.some((id, i) => id !== withIds[0].ids[i]))) {
+        throw new PatworksError("SHAPE_MISMATCH", "The reference and the predictions carry different ids, or the same ids in a different order; compare the same rows in the same order.");
+      }
+      if (o.groups === true && !(reference instanceof Dataset && reference.groups)) throw new PatworksError("NO_GROUPS", "groups: true needs a reference dataset with groups.");
+      const groups = labelCodes(labelsOf(reference, o.groups, "groups"), y.rows, "groups", "patworks:metrics:RandomizationGroups", `Groups must hold one label per sample (${y.rows}).`);
+      const loss = o.loss ?? "squared";
+      const tail = o.tail ?? "both";
+      const numPermutations = wholeNumber(o.numPermutations ?? 1999, "numPermutations", 0, Number.MAX_SAFE_INTEGER);
+      const seed = wholeNumber(o.seed ?? 2300, "seed", 0, 4294967295);
+      let out;
+      try {
+        // (One sample of several responses is no several samples of one: the engine, which takes a row for these, is given its first value, and says that one unit is too few.)
+        const few = names && y.rows === 1;
+        const of = (m) => (few ? m.values.slice(0, 1) : m.values);
+        out = xengine().randomizationTest(of(y), of(a), of(b), y.rows, few ? 1 : q, groups, String(loss), String(tail), numPermutations, seed);
+      } catch (error) {
+        throw engineFailure(error, "RANDOMIZATION_FAILED");
+      }
+      // [pValue (q), difference (q), scoreA (q), scoreB (q), numUnits, numPermutations, exact, null (patterns x q)]
+      const common = { numSamples: y.rows, numUnits: out[4 * q], numPermutations: out[4 * q + 1], exact: out[4 * q + 2] === 1 };
+      const scored = (j) => ({ pValue: out[j], difference: out[q + j], scoreA: out[2 * q + j], scoreB: out[3 * q + j], ...common, null: out.slice(4 * q + 3).filter((_, k) => k % q === j), loss, tail, seed });
+      if (q === 1) return scored(0);
+      const responseNames = names ?? Array.from({ length: q }, (_, j) => `Response ${j + 1}`);
+      return { ...common, responseNames, loss, tail, seed, perResponse: responseNames.map((response, j) => ({ response, ...scored(j) })) };
+    };
+    return viaExtras(run, this, args);
+  }
+
+  return { kernelTwoSampleTest, limitOfDetection, nestedValidate, nextReferenceSample, permutationTest, randomizationTest, sampleParameters, screenPLS, screenPLSDA, selectAssayBatch, selectionStability, summarizeWorkflow, variogram };
 }

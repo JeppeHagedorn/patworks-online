@@ -746,7 +746,8 @@ export const megabytes = (bytes) => (bytes >= 1e6 ? `${(bytes / 1e6).toFixed(1)}
 export let roomWanted = null;
 
 // This site's storage: the page's own records and everything else on the
-// same address (other project pages of one github.io account share it).
+// same address (nothing else is served at patworks.wouh.me; a copy hosted
+// elsewhere can share its address with other pages).
 export const QUOTA_CHARS = 5242880; // what Chromium and Safari give an origin's localStorage
 export function storageSituation() {
   let total = 0;

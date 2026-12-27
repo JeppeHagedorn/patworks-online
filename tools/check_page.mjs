@@ -19,6 +19,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
 import { launchBrowser } from "./page_browser.mjs";
+import { ON_DEMAND } from "./stamp_build.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const web = join(root, "web");
@@ -63,7 +64,9 @@ const swPaths = new Map([
   ["/sw-mixed/", new Map()],
   ["/sw-upgrade/", new Map()],
 ]);
+const largeAsked = []; // what is asked for of web/data/on-demand/, by whom ever: the page, a worker, the offline copy
 const server = createServer(async (request, response) => {
+  if (request.url.includes(`/${ON_DEMAND}`)) largeAsked.push(request.url);
   if (serverDown) return response.writeHead(503).end("Service unavailable");
   let path = normalize(decodeURIComponent(new URL(request.url, "http://x").pathname));
   if (path.startsWith("/old-page/")) {
@@ -3738,6 +3741,17 @@ await instrumentContext.close();
     await rd.locator("#script-output pre").allTextContents(),
     ["true true true true string string string", "t01.0 t10.opus t11", "0 0 0 0"],
   );
+  // A small MATLAB file, x = uint8 numbers 1 2 3: every byte of it is ASCII, so only its name says that it is no text.
+  const mat = Buffer.concat([
+    Buffer.from("MATLAB 5.0 MAT-file, x = [1 2 3]".padEnd(124)),
+    Buffer.from("0001494d 0e00000030000000 06000000080000000600000000000000 05000000080000000100000003000000 0100010078000000 0200030001020300".replaceAll(" ", ""), "hex"),
+  ]);
+  await rd.setInputFiles("#script-files-input", [{ name: "x.mat", mimeType: "application/octet-stream", buffer: mat }]);
+  await rd.waitForFunction(() => /x\.mat/.test(document.getElementById("script-files").textContent));
+  await rd.fill("#script", 'const pw = await import("./patworks.js");\nconst { x } = await pw.datasets.readMAT(files["x.mat"]);\nprint(files["x.mat"] instanceof Uint8Array, x.shape.join(" x "), x.data.join(" "));');
+  await rd.locator("#script-run").tap();
+  await rd.waitForFunction(() => /1 x 3|^Stopped/.test(`${document.getElementById("script-output").textContent}${document.getElementById("script-status").textContent}`), null, { timeout: 30000 });
+  check("readers attach: a .mat file is bytes, and readMAT takes it", [/x\.mat \(1 kB, bytes\)/.test(await rd.textContent("#script-files")), (await rd.locator("#script-output pre").allTextContents()).at(-1)], [true, "true 1 x 3 1 2 3"]);
   await rdContext.close();
 }
 
@@ -3813,15 +3827,16 @@ check(
 );
 await benchContext.close();
 
-// Offline: every file of web/ is in the service worker's list; after one
-// online visit, the page reloads, computes and runs scripts with no network.
+// Offline: every file of web/ is in the service worker's list, but the large
+// ones of data/on-demand/; after one online visit, the page reloads, computes
+// and runs scripts with no network.
 const { readdirSync, statSync } = await import("node:fs");
 const listFiles = (dir, prefix = "") =>
   readdirSync(dir).flatMap((name) => (statSync(join(dir, name)).isDirectory() ? listFiles(join(dir, name), `${prefix}${name}/`) : [`${prefix}${name}`]));
 const swSource = readFileSync(join(web, "sw.js"), "utf8");
 const assets = JSON.parse(swSource.match(/const ASSETS = (\[[\s\S]*?\]);/)[1].replace(/^\s*\/\/.*\n/gm, "").replace(/,\s*\]/, "]"));
-const served = listFiles(web).filter((file) => file !== "sw.js").sort();
-check("offline: the service worker lists every file of web/", [...assets.filter((a) => a !== "./")].sort(), served);
+const served = listFiles(web).filter((file) => file !== "sw.js" && !file.startsWith(ON_DEMAND)).sort();
+check(`offline: the service worker lists every file of web/ but those of ${ON_DEMAND}`, [...assets.filter((a) => a !== "./")].sort(), served);
 // A page asks only a worker of its own protocol to refresh, so a change to the
 // file list needs a new protocol (an older worker, still active during the
 // upgrade, would save a copy without the new files): sw.js PROTOCOL, app.js
@@ -4094,6 +4109,19 @@ check(
 await offline.evaluate(() =>
   caches.open("patworks-online:copy:9999-12-31T00:00:00.000Z").then((cache) => cache.put("app.js", new Response("throw new Error('half a copy')"))),
 );
+// A large file comes when it is asked for, and is not saved: without a network there is an error, and no page in its place.
+const large = listFiles(join(web, ON_DEMAND)).map((file) => ON_DEMAND + file);
+const askLarge = () =>
+  offline.evaluate(async (path) => {
+    const answer = await fetch(path).then(async (response) => (response.ok ? (await response.arrayBuffer()).byteLength : response.status), () => "no answer");
+    return [answer, Boolean(await caches.match(new URL(path, location.href), { ignoreSearch: true }))];
+  }, large[0]);
+check(`offline: until here nobody has asked for a file of ${ON_DEMAND}`, [large.length > 0, largeAsked], [true, []]);
+check(`offline: such a file comes with a network, and is not saved (${large[0]})`, await askLarge(), [statSync(join(web, large[0])).size, false]);
+await offline.fill("#script", 'const pw = await import("./patworks.js"); const coffee = await pw.datasets.loadCoffee(); const { spectra, hplc } = await pw.datasets.loadFermentationTest(); print(`${coffee.rows} ${coffee.cols} ${coffee.classes.at(-1)}, ${spectra.rows} ${spectra.X[0]} ${hplc.rows} ${hplc.columns.glucose[0]}`);');
+await offline.locator("#script-run").tap();
+await offline.waitForFunction(() => /^(Done|Stopped)/.test(document.getElementById("script-status").textContent));
+check(`a script opens the coffee study and the fermentation from ${ON_DEMAND}, two files each`, [await offline.locator("#script-output pre").first().textContent(), largeAsked.length], ["60 1841 Vietnam, 1629 1.878788 34 44.41567094", 5]);
 await offlineContext.setOffline(true);
 await offline.reload();
 await offline.waitForFunction(() => document.getElementById("tile-rmsep").textContent !== "–", null, { timeout: 30000 });
@@ -4108,6 +4136,11 @@ await offline.fill("#script", 'const pw = await import("./patworks.js"); await p
 await offline.locator("#script-run").tap();
 await offline.waitForFunction(() => /^(Done|Stopped)/.test(document.getElementById("script-status").textContent));
 check("offline: a script runs and reads the study with no network", await offline.locator("#script-output pre").first().textContent(), "60");
+await offline.fill("#script", 'const pw = await import("./patworks.js"); const iris = await pw.datasets.load("iris"); const train = await pw.datasets.loadFermentationTrain(); const coffee = await pw.datasets.loadCoffee().catch((error) => error); print(`${iris.rows} ${iris.classes.at(-1)}, ${train.rows} ${train.y[0]}, ${coffee.code} ${/is the device offline/.test(coffee.message)}`);');
+await offline.locator("#script-run").tap();
+await offline.waitForFunction(() => /^(Done|Stopped)/.test(document.getElementById("script-status").textContent));
+check("offline: a script opens iris and the spectra for a fermentation with no network, and coffee says that it needs one", await offline.locator("#script-output pre").first().textContent(), "150 virginica, 21 1.664707074, LOAD_FAILED true");
+check(`offline: a file of ${ON_DEMAND} has no answer without a network`, await askLarge(), ["no answer", false]);
 // regressionStatistics is in the engine's extras module, loaded on first use:
 // from the offline copy here.
 await offline.fill("#script", 'const pw = await import("./patworks.js"); await pw.load(); print((await pw.regressionStatistics([1, 2, 3, 4], [1.5, 1.8, 3.3, 4.6])).summary.length);');
@@ -9769,6 +9802,7 @@ await broken.close();
 check("every action left the page idle within 30 s", idleTimeouts, 0);
 check("console errors", errors, []);
 check("requests to other hosts", foreign, []);
+check(`nobody but the checks above has asked for a file of ${ON_DEMAND}`, largeAsked.length, 5);
 await browser.close();
 server.close();
 if (failures) {
