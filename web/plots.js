@@ -3733,6 +3733,80 @@ export function functions({ Dataset, PatworksError, engineCall, fitSteps, format
     };
   }
 
+  /** The names of scores as they are written. */
+  const SCORES = { rmse: "RMSE", mse: "MSE", mae: "MAE", r2: "R²", mcc: "MCC", accuracy: "accuracy", balancedaccuracy: "balanced accuracy" };
+
+  /**
+   * permutation(result, { alpha, numBins, title, subtitle }): the score of the
+   * model on the real reference values among those on shuffled ones
+   * (patworks.plot.permutation). `result`: what permutationTest() gives. The
+   * dashed line is the critical value at the level `alpha`: a score beyond it
+   * has p at most `alpha`, by the rule of the p-value itself, (1 + as good) /
+   * (1 + shuffles). With too few shuffles for that level there is no such value,
+   * and the figure says so. `numBins`: of equal width from the lowest to the
+   * highest score of the shuffles; the root of their number, at least 5, if not
+   * said.
+   */
+  async function permutation(result, options) {
+    const name = "plots.permutation()";
+    options ??= {};
+    onlyOptions(name, options, ["alpha", "numBins", "title", "subtitle"]);
+    const { alpha = 0.05 } = options;
+    if (!(typeof alpha === "number" && alpha > 0 && alpha < 1)) throw refuse("INVALID_OPTION", `alpha of ${name} is a number between 0 and 1; got ${shown(alpha)}.`);
+    const { observedStatistic: observed, nullStatistics, direction = "maximize", scoring, numExchangeabilityBlocks: blocks, warnings = [] } = result ?? {};
+    if (typeof observed !== "number" || !isList(nullStatistics)) throw refuse("INVALID_OPTION", `${name} takes what pw.permutationTest(template, cal) gives; ${whatWas(result)}.`, "patworks:plot:PermutationResult");
+    const sorted = Float64Array.from(nullStatistics).sort();
+    const count = sorted.length;
+    if (!count || ![observed, sorted[0], sorted[count - 1]].every(Number.isFinite) || !["maximize", "minimize"].includes(direction)) throw refuse("INVALID_OPTION", `${name} needs an observed score and those of the shuffles, all of them numbers, and a direction, "maximize" or "minimize".`, "patworks:plot:PermutationResult");
+    const bins = options.numBins ?? Math.max(5, Math.ceil(Math.sqrt(count)));
+    if (!Number.isInteger(bins) || bins < 1 || bins > MOST_BINS) throw refuse("INVALID_OPTION", `numBins of ${name} is a whole number from 1 to ${MOST_BINS}; got ${shown(options.numBins)}.`);
+    const highest = direction === "maximize";
+    const asGood = sorted.filter((value) => (highest ? value >= observed : value <= observed)).length;
+    const pValue = result.pValue ?? (1 + asGood) / (1 + count);
+    // How many shuffles may be as good as the observed score with p still at most alpha (the small term for what rounding makes of the product).
+    const allowed = Math.floor(alpha * (count + 1) + 1e-9) - 1;
+    const criticalValue = allowed < 0 ? NaN : highest ? sorted[count - 1 - allowed] : sorted[allowed];
+    const significant = pValue <= alpha;
+    const { title, subtitle } = headings(name, options, {
+      title: "Response permutation test",
+      subtitle: [`${count} permutations`, highest ? "higher is better" : "lower is better", ...(blocks > 1 ? [`${blocks} exchangeability blocks`] : [])].join("  ·  "),
+    });
+    const [low, high] = sorted[0] < sorted[count - 1] ? [sorted[0], sorted[count - 1]] : [sorted[0] - 0.5, sorted[0] + 0.5];
+    const edges = evenEdges(low, high, bins);
+    if (edges.some((edge, i) => i && edge <= edges[i - 1])) throw refuse("INVALID_OPTION", `${bins} bins are too many for scores from ${low} to ${high}: their edges fall together.`);
+    const counts = countsIn(sorted, edges);
+    const top = 1.05 * rangeOf(counts)[1];
+    const label = scoring && !["custom", "model"].includes(scoring) ? `Test statistic (${SCORES[scoring.toLowerCase()] ?? scoring})` : "Test statistic";
+    const limited = Number.isFinite(criticalValue);
+    return {
+      figure: FORM,
+      kind: "permutation",
+      title,
+      subtitle,
+      panels: [{
+        x: { label, domain: roomy(rangeOf(edges, [observed])) },
+        y: { label: "Permutations", domain: [0, top] },
+        marks: [
+          { mark: "bars", at: counts.map((_, i) => (edges[i] + edges[i + 1]) / 2), to: counts, thick: edges[1] - edges[0], touching: true, colour: 1, names: counts.map((_, i) => `${numberText(edges[i])} to ${numberText(edges[i + 1])}`) },
+          ...(limited ? [{ mark: "rule", axis: "x", at: criticalValue, colour: "limit", dash: true }] : []),
+          { mark: "lines", x: [observed, observed], y: [0, top], count: 1, colour: "ink", quiet: true },
+        ],
+      }],
+      legend: [{ label: "Shuffled references", colour: 1, shape: "square" }, { label: "Observed", colour: "ink", shape: "line" }, ...(limited ? [{ label: `Critical value (α = ${+alpha.toPrecision(6)})`, colour: "limit", shape: "dash" }] : [])],
+      card: [
+        `Observed ${numberText(observed)}  ·  p = ${numberText(pValue)}`,
+        limited ? `Critical value ${numberText(criticalValue)} at α = ${+alpha.toPrecision(6)}` : `p cannot reach ${+alpha.toPrecision(6)} with ${count} ${count === 1 ? "permutation" : "permutations"}`,
+      ],
+      ...withNote(warnings.slice(0, 3)),
+      says: `How the scores of ${count} models fitted on shuffled reference values are spread, from ${fromTo(sorted)}, with the observed score ${numberText(observed)}: p = ${numberText(pValue)}, ${significant ? "at most" : "above"} ${+alpha.toPrecision(6)}${limited ? `; the critical value is ${numberText(criticalValue)}` : ", which so few shuffles cannot reach"}.`,
+      tables: [
+        { name: "Bins", columns: [{ name: "From", values: edges.slice(0, -1) }, { name: "To", values: edges.slice(1) }, { name: "Count", values: counts }] },
+        { name: "Permutations", columns: [{ name: "Permutation", values: Array.from(nullStatistics, (_, i) => i + 1) }, { name: "Statistic", values: Float64Array.from(nullStatistics) }] },
+      ],
+      info: { observed, pValue, numPermutations: count, direction, alpha, criticalValue, significant, numBins: bins, nullStatistics: Float64Array.from(nullStatistics) },
+    };
+  }
+
   // Each on copies of what it is given, taken as it is called.
   return Object.fromEntries(Object.entries({
     spectra, scores, predicted,
@@ -3740,6 +3814,6 @@ export function functions({ Dataset, PatworksError, engineCall, fitSteps, format
     coefficients, importance, contributions, stability, regions, bootstrap,
     residuals, blandAltman, qq, residualDistribution, intervals, innerRelation,
     outlierMap, distances, latentDiagnostics, regressionInfluence, outlierTriage, influence, mccvOutliers,
-    comparison,
+    comparison, permutation,
   }).map(([name, make]) => [name, async (...given) => make(...given.map((value) => stable(value)))]));
 }

@@ -20797,5 +20797,6 @@ export const plots = Object.freeze({
   influence: (...args) => viaPart(plotPart, "influence", args, false),
   mccvOutliers: (...args) => viaPart(plotPart, "mccvOutliers", args, false),
   comparison: (...args) => viaPart(plotPart, "comparison", args, false),
+  permutation: (...args) => viaPart(plotPart, "permutation", args, false),
 });
 // ============================================================ end of plots

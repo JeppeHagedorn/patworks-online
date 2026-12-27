@@ -281,7 +281,7 @@ if (!whole && new Set(cal.groups).size > 1) print("The folds on screen divide ba
 - Also called: chance, overfitting, y scrambling, randomisation, p-value, significance, chance correlation, y-randomization, response permutation
 - Needs: response
 - On the page: check-perm
-- Compare with: nestedValidate, randomizationTest
+- Compare with: nestedValidate, randomizationTest, permutation
 - Evidence: workflows_patworks.json#permutationTest; workflows_reference.json#permutationTest
 - Time: 26 s
 

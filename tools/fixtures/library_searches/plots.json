@@ -34,5 +34,6 @@
  "bubble chart": ["OutlierTriagePlot"],
  "why is a sample unusual": ["InfluenceExplorer"],
  "figure monte carlo": ["plotMCCVOutliers"],
- "paired errors": ["comparison+plotPairedModelComparison"]
+ "paired errors": ["comparison+plotPairedModelComparison"],
+ "null distribution": ["permutation"]
 }

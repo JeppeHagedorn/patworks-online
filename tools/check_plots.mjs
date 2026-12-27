@@ -2779,6 +2779,58 @@ console.log("\nplots.comparison(): PATworks' own tests, the result it draws, and
   }), []);
 }
 
+const { permutation } = pw.plots;
+console.log("\nplots.permutation(): PATworks' own tests, and the rule of the critical value\n");
+{
+  const { observed, count, step, alphas, few, error } = upstream.compared.permutation;
+  const nullStatistics = Array.from({ length: count }, (_, i) => (i + 1) * step);
+  const missed = [];
+  for (const direction of ["maximize", "minimize"]) {
+    for (const alpha of alphas) {
+      const { info, panels } = await permutation({ observedStatistic: observed, nullStatistics, pValue: 0.05, direction }, { alpha });
+      // The least extreme score of the shuffles beyond which an observed one has p at most alpha, by trying each.
+      const p = (c) => (1 + nullStatistics.filter((v) => (direction === "maximize" ? v >= c + 1e-9 : v <= c - 1e-9)).length) / (1 + count);
+      const ordered = nullStatistics.slice().sort((a, b) => (direction === "maximize" ? b - a : a - b));
+      const wanted = ordered.filter((c) => p(c) <= alpha + 1e-12).at(-1) ?? NaN;
+      if (!Object.is(info.criticalValue, wanted) || panels[0].marks[1].at !== wanted) missed.push([direction, alpha, info.criticalValue, wanted]);
+    }
+  }
+  is("the critical value is the last score that still gives p at most α, both ways, at three levels", missed, []);
+  // The same as a property, on scores with ties.
+  const tied = Array.from({ length: 99 }, (_, i) => Math.round(10 * Math.sin(i * i)) / 10);
+  const pOf = (value) => (1 + tied.filter((v) => v >= value).length) / 100;
+  const { criticalValue } = (await permutation({ observedStatistic: 2, nullStatistics: tied, direction: "maximize" })).info;
+  check("with ties: just beyond it p is at most α, and at it above", pOf(criticalValue + 1e-9) <= 0.05 && pOf(criticalValue) > 0.05, `${pOf(criticalValue + 1e-9)} and ${pOf(criticalValue)}`);
+
+  const result = await pw.permutationTest(pw.pipeline(pw.pls({ components: 2 })), cal, { numPermutations: count, seed: upstream.compared.permutation.seed });
+  const figure = await permutation(result);
+  sound("a result of permutationTest()", figure);
+  is("the observed score, p and the scores of the shuffles are those of the result", [figure.info.observed, figure.info.pValue, same(figure.info.nullStatistics, result.nullStatistics), same(column(figure.tables[1], "Statistic"), result.nullStatistics)], [result.observedStatistic, result.pValue, true, true]);
+  const bins = figure.tables[0];
+  is("the bars count every shuffle", [column(bins, "Count").reduce((a, b) => a + b, 0), column(bins, "Count").length, same(marksOf(figure, "bars")[0].to, column(bins, "Count"))], [count, 5, true]);
+  const { from, to } = { from: column(bins, "From"), to: column(bins, "To") };
+  is("... each those between its edges, the last with both", column(bins, "Count"), Array.from(from, (low, k) => Array.from(result.nullStatistics).filter((v) => v >= low && (v < to[k] || (k === from.length - 1 && v === to[k]))).length));
+  is("a low error is good: with 19 shuffles only the lowest can be passed", [figure.info.direction, figure.info.criticalValue], ["minimize", Math.min(...result.nullStatistics)]);
+  is("a line for the observed score, and what it is a score of", [marksOf(figure, "lines")[0].x, figure.panels[0].x.label, figure.subtitle], [[result.observedStatistic, result.observedStatistic], "Test statistic (RMSE)", "19 permutations  ·  lower is better"]);
+  const short = await permutation({ ...result, nullStatistics: result.nullStatistics.slice(0, few) });
+  sound("too few shuffles", short);
+  is("9 shuffles cannot reach 0.05: no critical value, and the card says so", [short.info.criticalValue, marksOf(short, "rule").length, short.card[1]], [NaN, 0, "p cannot reach 0.05 with 9 permutations"]);
+  is("p is counted where the result does not say it", (await permutation({ observedStatistic: 1.75, nullStatistics, direction: "maximize" })).info.pValue, (1 + 2) / 20);
+  const flat = await permutation({ observedStatistic: 3, nullStatistics: [2, 2, 2], direction: "minimize" }, { numBins: 3, alpha: 0.9 });
+  sound("shuffles that all score the same", flat);
+  is("... are in one bar", flat.info.criticalValue, 2);
+  is("the number of bars can be set", (await permutation(result, { numBins: 12 })).tables[0].columns[2].values.length, 12);
+  is("calls are refused, each with its reason", await unrefused(permutation, {
+    "another result": [[{ a: 1 }], new RegExp(`permutationTest.*\\(${error}\\)`)],
+    "nothing": [[], /PermutationResult/],
+    "no shuffles": [[{ observedStatistic: 1, nullStatistics: [] }], /PermutationResult/],
+    "a score that is no number": [[{ observedStatistic: 1, nullStatistics: [1, NaN] }], /PermutationResult/],
+    "a level of 1": [[result, { alpha: 1 }], /alpha .*between 0 and 1; got 1/],
+    "half a bar": [[result, { numBins: 2.5 }], /numBins .*got 2\.5/],
+    "PATworks' label": [[result, { statisticLabel: "RMSECV" }], /statisticLabel/],
+  }), []);
+}
+
 // --------------------------------------------------------- several responses
 
 {
@@ -2878,6 +2930,7 @@ await called("plots.outlierTriage(): the arguments of a call", (d) => pw.plots.o
 await called("plots.influence(): the arguments of a call", (d) => pw.plots.influence(ofBeer, d, { samples: ["C1"] }), { data: cal });
 const runs = await Promise.all([2, 4].map((components) => pw.crossValidate(pw.pipeline(pw.pls({ components })), cal, { folds: 5 })));
 const compared = await pw.pairedModelComparison(cal, ...runs);
+const shuffled = await pw.permutationTest(pw.pipeline(pw.pls({ components: 2 })), cal, { numPermutations: 19 });
 {
   // Predictions, reference and options, changed right after the call.
   const given = () => [{ mine: Array.from(cal.y, (v) => v + 0.5), "cross-validation": Array.from(cal.y, (v) => 2 * v) }, new pw.Dataset({ ...cal, y: cal.y.slice() }), { metrics: "compact", title: "Mine" }];
@@ -2956,8 +3009,9 @@ const compared = await pw.pairedModelComparison(cal, ...runs);
     "mccvOutliers(result)": () => pw.plots.mccvOutliers(carlo),
     "comparison(result)": () => pw.plots.comparison(compared),
     "comparison(result, { view })": () => pw.plots.comparison(compared, { view: "groups" }),
+    "permutation(result)": () => pw.plots.permutation(shuffled),
   };
-  const held = () => JSON.stringify([cal, beer, ofBeer.trainIds, pca.trainIds, pca.scores, cv.predictions, ofBeer.keptColumns, ofBeer.outputAxis, ofBeer.calibration.ids, kindsOfBeer.scores, kindsOfBeer.outputAxis, chosen, search.supportMask, search.intervals, resampled, ofBeer.coef, pca.axis, pca.components, pca.explainedVarianceRatio, carlo, compared]);
+  const held = () => JSON.stringify([cal, beer, ofBeer.trainIds, pca.trainIds, pca.scores, cv.predictions, ofBeer.keptColumns, ofBeer.outputAxis, ofBeer.calibration.ids, kindsOfBeer.scores, kindsOfBeer.outputAxis, chosen, search.supportMask, search.intervals, resampled, ofBeer.coef, pca.axis, pca.components, pca.explainedVarianceRatio, carlo, compared, shuffled]);
   const before = held();
   const reached = [];
   for (const [what, call] of Object.entries(calls)) {

@@ -6160,6 +6160,7 @@ plot(await pw.plots.outlierTriage(model, beer));                             // 
 plot(await pw.plots.influence(model, beer, { samples: ["T3", "C1"] }));     // where in the spectrum it comes from
 plot(await pw.plots.mccvOutliers(await pw.mccvOutlierMap(4, cal)));
 plot(await pw.plots.comparison(paired, { view: "groups" }));                   // of pw.pairedModelComparison()
+plot(await pw.plots.permutation(test, { alpha: 0.01 }));                       // of pw.permutationTest()
 ```
 
 PATworks' plots (`patworks.plot`, `patworks.plotting`), one after the other: the
@@ -6366,6 +6367,11 @@ against that with the other, or the change in RMSE of each batch, specimen or sp
 What PATworks' tests state holds, and the change of each split is that of the
 definition, with weights. What differs: a result of several responses asks which one,
 where PATworks takes the first; the axes have no unit, which the result does not know.
+
+`plot.permutation`: the scores of `permutationTest()` with the observed one and the
+critical value, the last at which p is still at most `alpha`; tried against that
+rule, score by score, as PATworks' test does. What differs: the bars run evenly from
+the lowest score to the highest, where MATLAB rounds their edges.
 
 A figure holds at most 2.5 million values, and those of one run at most 120 MB.
 Only the figures near what is on screen hold a bitmap, as Safari allows a page

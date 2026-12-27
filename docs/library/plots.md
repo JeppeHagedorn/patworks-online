@@ -970,3 +970,37 @@ const { fractionBetterB, pairs, deltaRMSE } = figure.info;
 print(`with a derivative ${Math.round(fractionBetterB * pairs)} of ${pairs} samples have a smaller error; the RMSE changes by ${deltaRMSE.toFixed(4)}`);
 if (!whole && new Set(cal.groups).size > 1) print("Samples are drawn one by one, but batches differ: the interval is too narrow for new batches.");
 ```
+
+## permutation
+
+- Title: figure of a permutation test
+- Stage: validate
+- Purpose: Draws the score of the model among the scores of the same model fitted to shuffled reference values.
+- Use it when: You have run a permutation test and want to show how far the model is from chance. The solid line is the model, the bars are the shuffles; beyond the dashed line p is at most alpha. A line far from all bars says more than the p-value, which cannot be lower than 1 / (shuffles + 1).
+- Not when: You ask whether the model is good enough: far from chance can still be a large error. With too few shuffles no score reaches alpha, there is no dashed line, and the figure says so: 19 are the least for 0.05. If you picked the number of components by the same RMSECV, the line stands too far out unless every shuffle picks it again.
+- Also called: chance, y scrambling, p-value, critical value, null distribution, figure, chart
+- Needs: response
+- Model: permutationTest
+- Compare with: permutationTest, nestedValidate
+- Evidence: plots_patworks.json#compared.permutation
+- Time: 26 s
+
+| Option | What it does | Unit | Default | Start with |
+| --- | --- | --- | --- | --- |
+| alpha | The level of the dashed line: a score beyond it has a p-value of at most this | | 0.05 | 0.05 |
+| numBins | How many bars; left out, the root of the number of shuffles, at least 5 | | none | leave out |
+
+<!-- expect: RMSECV \d+\.\d{4}; for p of at most 0\.05 it has to be below \d+\.\d{4} -->
+```js
+// The model (template) against 99 shuffles of the reference values. Many batches left out one at a time can take minutes: choose 5 to 10 folds on the page first.
+const sizes = [...new Set(cal.groups)].map((batch) => cal.groups.filter((other) => other === batch).length);
+const batches = sizes.length >= 7 && new Set(sizes).size === 1; // at least 7 batches, all of one size
+const test = await pw.permutationTest(template, cal, { cv: folds, numPermutations: 99, groups: batches });
+const figure = await pw.plots.permutation(test, {});
+plot(figure);
+const { observed } = figure.info;
+const { criticalValue } = (await pw.plots.permutation(test, { alpha: 0.05 })).info;
+print(`RMSECV ${observed.toFixed(4)}; for p of at most 0.05 it has to be below ${criticalValue.toFixed(4)}`);
+if (sizes.length > 1 && !batches) print("Samples were shuffled one by one: whole batches need at least 7 of them, all of one size. Samples of a batch resemble each other, so p comes out too low.");
+print("Every shuffle keeps the settings of the model. If you picked its number of components from the RMSECV curve, p comes out too low.");
+```
