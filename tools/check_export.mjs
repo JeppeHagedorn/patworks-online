@@ -469,6 +469,9 @@ console.log("The remaining steps: every selector and scaler on the beer spectra"
     VastScaler: [pw.step("VastScaler")],
     BlockScaler: [pw.step("BlockScaler", { variableGroups: Array.from({ length: p }, (_, j) => Math.floor(j / 100)) })],
     GroupCenter: [pw.groupCenterStep({ mode: "centroid", pooledScale: true })],
+    "an area in nm above its own line": [pw.bandNormalize({ start: 1400, end: 1500, aggregation: "area", baselineCorrection: true }), pw.standardScale()],
+    "a peak, a range and MinMaxScaler": [pw.peakNormalize({ point: 1200 }), pw.rangeNormalize(), pw.minMaxScale({ clip: true })],
+    "VectorNormalizer after a derivative": [pw.savgol({ window: 15, polyOrder: 2, derivative: 1 }), pw.vectorNormalize()],
     "SNV after a derivative": [pw.savgol({ window: 15, polyOrder: 2, derivative: 1 }), pw.snv()],
   };
   for (const [name, steps] of Object.entries(chains)) {
@@ -546,7 +549,7 @@ console.log("Steps whose numbers come from fitting them again");
     check(`${name}: a step named in small letters`, (await pw.exportBundle(lower, test)).manifest.Steps[0] === `patworks.preprocessing.${op}`);
   }
 
-  // The baselines and filters of PATworks' catalogue, and others with their other options.
+  // The baselines, filters and normalisations of PATworks' catalogue, and others with their other options.
   const C = patworks.catalogue;
   const listed = dataset(rows(C.X), C.y, C.axis);
   const small = pw.pls({ components: 2 });
@@ -559,7 +562,7 @@ console.log("Steps whose numbers come from fitting them again");
     passes(name, files, ["PASS reference.tsv (6 rows)"]);
     independent(name, files["Calibration.py"], probes, reference.cases[`Catalogue_${name}`]);
     keepsRows(name, files, step.reference ? listed.take(listed.ids.map((_, i) => i).slice(1)) : listed, probes.flat()); // (the reference spectrum is an option, here the first row)
-    await asEngine(name, fitted, files["Calibration.py"], { "a flat scan": Array(65).fill(0.1), "all zeros": Array(65).fill(0), "a band of zeros": probes[0].map((v, j) => (j < 9 ? 0 : v)) });
+    await asEngine(name, fitted, files["Calibration.py"], { "a flat scan": Array(65).fill(0.1), "all zeros": Array(65).fill(0), "a band of zeros": probes[0].map((v, j) => (j < 9 ? 0 : v)), "zeros where a band may be": probes[1].map((v, j) => (j > 9 && j < 40 ? 0 : v)), "a line": probes[2].map((_, j) => 1 + j / 8), "a negative spectrum": probes[3].map((v) => -v) });
   }
   // What a filter learned is in fitted.filters: the program has these numbers.
   for (const [name, step, sequential, restore] of [["OPLSFilter", pw.oplsFilter({ numComponents: 2 }), "True", "True"], ["EPO", pw.epo({ numComponents: 2, xExternal: C.external }), "False", "True"], ["GLSW", pw.glsw({ xExternal: C.external, numComponents: 4 }), "False", "False"]]) {
@@ -691,7 +694,7 @@ console.log("Refusals");
   const fit = (...steps) => pw.pipeline(...steps, pw.pls({ components: 2 })).fit(cal);
   for (const [name, step] of [
     ["RNV", pw.rnv()], ["AsLS", pw.asls()], ["MedianFilter", pw.medianFilter({ window: 3 })],
-    ["VectorNormalizer", pw.vectorNormalize()], ["MinMaxScaler", pw.step("MinMaxScaler")], ["PQN", pw.step("PQN")], ["WhittakerFilter", pw.whittaker({ lambda: 10 })],
+    ["PQN", pw.step("PQN")], ["WhittakerFilter", pw.whittaker({ lambda: 10 })],
     ["SIMCADerivative", pw.step("SIMCADerivative", { window: 7 })],
   ]) {
     let error;

@@ -14,7 +14,7 @@ export function functions({ Dataset, FittedFeatureSchema, FittedPipeline, Patwor
   /** PATworks' names of the steps that can be exported, by op in lower case. */
   const EXPORT_CLASSES = Object.fromEntries(
     [
-      ...["SNV", "MSC", "EMSC", "PolynomialBaseline", "LinearBaseline", "ConstantBaseline", "ReferenceBaseline", "SavGol", "NorrisWilliamsDerivative", "MeanFilter", "EPO", "GLSW", "DirectOrthogonalization", "OPLSFilter", "OSC", "MeanCenter", "StandardScaler", "ParetoScaler", "VastScaler", "BlockScaler", "GroupCenter", "FittedImputer", "IndexSelector", "RangeSelector"].map((name) => [name.toLowerCase(), `patworks.preprocessing.${name}`]),
+      ...["SNV", "MSC", "EMSC", "PolynomialBaseline", "LinearBaseline", "ConstantBaseline", "ReferenceBaseline", "SavGol", "NorrisWilliamsDerivative", "MeanFilter", "EPO", "GLSW", "DirectOrthogonalization", "OPLSFilter", "OSC", "VectorNormalizer", "RangeNormalizer", "PeakNormalizer", "BandNormalizer", "MinMaxScaler", "MeanCenter", "StandardScaler", "ParetoScaler", "VastScaler", "BlockScaler", "GroupCenter", "FittedImputer", "IndexSelector", "RangeSelector"].map((name) => [name.toLowerCase(), `patworks.preprocessing.${name}`]),
       ["pls1", "patworks.regression.PLS"],
       ["pcr", "patworks.regression.PCR"],
       ["mlr", "patworks.regression.MLR"],
@@ -330,7 +330,8 @@ export function functions({ Dataset, FittedFeatureSchema, FittedPipeline, Patwor
    *
    * Steps that can be exported: snv, msc, emsc, detrend,
    * linearBaseline, constantBaseline, referenceBaseline, savgol, norrisWilliams, meanFilter,
-   * epo, glsw, directOrthogonalization, oplsFilter, osc,
+   * epo, glsw, directOrthogonalization, oplsFilter, osc, vectorNormalize,
+   * rangeNormalize, peakNormalize, bandNormalize, minMaxScale,
    * meanCenter, standardScale, paretoScale, vastScaler, blockScaler, a
    * groupCenterStep of mode "centroid", every variable selector, and a mean,
    * median or constant fittedImputerStep first. Any other step is refused by

@@ -11,6 +11,25 @@ use crate::error::{Error, Result};
 use crate::lstsq::Qr;
 use crate::matrix::Mat;
 
+/// The number, computed from the row, by which a normalisation divides it. A
+/// row without one is refused, where the step does not say otherwise.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Divisor {
+    /// The norm of this order (VectorNormalizer).
+    Norm(f64),
+    /// The largest value; `from_min`: after the smallest is subtracted, and
+    /// not of a flat row (RangeNormalizer).
+    Range { from_min: bool },
+    /// The sum of these columns times `weights`: one value, or the mean or
+    /// area of a band (PeakNormalizer, BandNormalizer). A row where that is
+    /// only rounding for a band of width `span` stays as it is.
+    Factor {
+        columns: Vec<usize>,
+        weights: Vec<f64>,
+        span: f64,
+    },
+}
+
 /// One operation on one row.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Stage {
@@ -63,6 +82,15 @@ pub enum Stage {
         sequential: bool,
         restore: bool,
     },
+    /// `x * scale + offset` per variable, then kept within `limits` (the lower
+    /// and the upper one, or none) (MinMaxScaler).
+    MinMax {
+        scale: Vec<f64>,
+        offset: Vec<f64>,
+        limits: Vec<f64>,
+    },
+    /// The row divided by a number of its own.
+    Divide(Divisor),
     /// One output for each value of `bias`: `(row . coef_k) * gain_k +
     /// bias_k`, the coefficients of one output after those of another.
     Linear {
@@ -112,6 +140,17 @@ impl Stage {
                 loadings,
                 ..
             } => finite(mean) && finite(weights) && finite(loadings),
+            Stage::MinMax {
+                scale,
+                offset,
+                limits,
+            } => {
+                [scale, offset, limits].iter().all(|v| finite(v)) && scale.iter().all(|s| *s != 0.0)
+            }
+            Stage::Divide(Divisor::Factor { weights, span, .. }) => {
+                finite(weights) && span.is_finite()
+            }
+            Stage::Divide(_) => true,
             Stage::Linear { bias, gain, coef } => finite(bias) && finite(gain) && finite(coef),
         };
         if ok {
@@ -167,6 +206,20 @@ impl Stage {
                     flags(&[*sequential, *restore]),
                 ],
             ),
+            Stage::MinMax {
+                scale,
+                offset,
+                limits,
+            } => (10.0, [scale.clone(), offset.clone(), limits.clone()]),
+            Stage::Divide(Divisor::Norm(order)) => (11.0, [vec![*order], vec![], vec![]]),
+            Stage::Divide(Divisor::Range { from_min }) => {
+                (12.0, [flags(&[*from_min]), vec![], vec![]])
+            }
+            Stage::Divide(Divisor::Factor {
+                columns,
+                weights,
+                span,
+            }) => (13.0, [whole(columns), weights.clone(), vec![*span]]),
         };
         out.push(kind);
         for part in parts {
@@ -240,6 +293,20 @@ pub fn decode(data: &[f64]) -> Result<Vec<Stage>> {
                 sequential: c[0] != 0.0,
                 restore: c[1] != 0.0,
             },
+            10 => Stage::MinMax {
+                scale: a,
+                offset: b,
+                limits: c,
+            },
+            11 if a.len() == 1 => Stage::Divide(Divisor::Norm(a[0])),
+            12 if a.len() == 1 => Stage::Divide(Divisor::Range {
+                from_min: a[0] != 0.0,
+            }),
+            13 if c.len() == 1 => Stage::Divide(Divisor::Factor {
+                columns: whole(a),
+                weights: b,
+                span: c[0],
+            }),
             _ => return Err(bad()),
         });
     }
@@ -322,6 +389,49 @@ fn baseline(scaler: &scalers::Scaler, fit: &scalers::Fit, p: usize) -> Option<St
     }
 }
 
+/// BandNormalizer's divisor as weights of the band's channels: a mean, or an
+/// area over increasing `coordinates`; with `baseline`, of what lies above the
+/// line through both ends of the band.
+fn band(columns: &[usize], coordinates: Option<&[f64]>, area: bool, baseline: bool) -> Stage {
+    let m = columns.len();
+    let mut span = 1.0;
+    let mut weights = vec![1.0 / m as f64; m];
+    // (an area without coordinates is refused by the fit)
+    if let (true, Some(c)) = (area, coordinates) {
+        weights = vec![0.0; m];
+        if m > 1 {
+            span = c[m - 1] - c[0];
+        }
+        for t in 1..m {
+            let half = (c[t] - c[t - 1]) * span.signum() / 2.0;
+            weights[t - 1] += half;
+            weights[t] += half;
+        }
+    }
+    if baseline {
+        let line = match coordinates {
+            Some(c) if c[m - 1] != c[0] => {
+                c.iter().map(|v| (v - c[0]) / (c[m - 1] - c[0])).collect()
+            }
+            _ => super::linspace(0.0, 1.0, m),
+        };
+        let of = |f: &dyn Fn(f64) -> f64| -> f64 {
+            weights.iter().zip(&line).map(|(w, l)| w * f(*l)).sum()
+        };
+        let (first, last) = (of(&|l| 1.0 - l), of(&|l| l));
+        weights[0] -= first;
+        weights[m - 1] -= last;
+        if m == 1 {
+            weights[0] = 0.0;
+        }
+    }
+    Stage::Divide(Divisor::Factor {
+        columns: columns.to_vec(),
+        weights,
+        span,
+    })
+}
+
 impl Fitted {
     /// This step as a stage, and a second one for the channels a derivative
     /// or a line through both ends sets to exactly 0; `position` (1-based, in the whole pipeline) names
@@ -387,6 +497,42 @@ impl Fitted {
                 loadings.extend(fraction);
                 Stage::Project { weights, loadings }
             }
+            (
+                Step::Scaler(_),
+                State::Scaler(scalers::Fit::MinMax {
+                    scale,
+                    offset,
+                    low,
+                    high,
+                    clip,
+                }),
+            ) => Stage::MinMax {
+                scale: scale.clone(),
+                offset: offset.clone(),
+                limits: if *clip { vec![*low, *high] } else { vec![] },
+            },
+            (Step::VectorNormalizer { l_norm }, _) => {
+                Stage::Divide(Divisor::Norm(f64::from(*l_norm)))
+            }
+            (Step::RangeNormalizer { use_min }, _) => {
+                Stage::Divide(Divisor::Range { from_min: *use_min })
+            }
+            (Step::PeakNormalizer { .. }, State::Peak(at)) => Stage::Divide(Divisor::Factor {
+                columns: vec![*at],
+                weights: vec![1.0],
+                span: 1.0,
+            }),
+            (
+                Step::BandNormalizer {
+                    area,
+                    baseline_correction,
+                    ..
+                },
+                State::Band {
+                    indices,
+                    coordinates,
+                },
+            ) => band(indices, coordinates.as_deref(), *area, *baseline_correction),
             (Step::Scaler(scaler), State::Scaler(fit)) => baseline(scaler, fit, p)
                 .ok_or_else(|| unsupported(position, self.step.name(), ""))?,
             (

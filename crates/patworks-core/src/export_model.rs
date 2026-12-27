@@ -20,6 +20,7 @@
 //! hexadecimal digits of its bytes, so that it is data and never code.
 
 mod python;
+mod rows;
 
 use crate::error::{Error, Result};
 use crate::influence::{check_agreement, eps_of};
@@ -30,7 +31,7 @@ use crate::matrix::Mat;
 use crate::outliers::{check_confidence, linear_percentile, HotellingT2, Latent, QResiduals};
 use crate::pls::Pls;
 use crate::pls2::Pls2;
-use crate::preprocess::portable::{invalid, Stage};
+use crate::preprocess::portable::{invalid, Divisor, Stage};
 use crate::snv::constant_to_rounding;
 use crate::svd::svd_econ;
 
@@ -745,6 +746,26 @@ fn apply_one(stage: &Stage, x: &[f64], noise: &mut Option<Noise>) -> Option<Vec<
             }
             left
         }
+        Stage::MinMax {
+            scale,
+            offset,
+            limits,
+        } => {
+            let mut moved = |v: f64, s: f64, o: f64| {
+                let rounded = noise
+                    .as_mut()
+                    .map_or(0.0, |n| n.one((v * s).abs() + o.abs()));
+                v * s + o + rounded
+            };
+            let values = x.iter().zip(scale).zip(offset);
+            let mut out: Vec<f64> = values.map(|((v, s), o)| moved(*v, *s, *o)).collect();
+            if let [low, high] = limits[..] {
+                out.iter_mut().for_each(|v| *v = v.max(low).min(high));
+                return Some(out);
+            }
+            out
+        }
+        Stage::Divide(rule) => rows::divide(rule, x, noise)?,
         Stage::Linear { bias, gain, coef } => coef
             .chunks(p)
             .zip(gain.iter().zip(bias))
@@ -811,6 +832,20 @@ impl Program {
                     mean.len() == p
                         && weights.len().is_multiple_of(p)
                         && loadings.len() == weights.len()
+                }
+                Stage::MinMax {
+                    scale,
+                    offset,
+                    limits,
+                } => scale.len() == p && offset.len() == p && [0, 2].contains(&limits.len()),
+                Stage::Divide(Divisor::Norm(order)) => *order >= 1.0,
+                Stage::Divide(Divisor::Range { .. }) => true,
+                Stage::Divide(Divisor::Factor {
+                    columns, weights, ..
+                }) => {
+                    !columns.is_empty()
+                        && columns.len() == weights.len()
+                        && columns.iter().all(|&j| j < p)
                 }
                 Stage::Linear { bias, gain, coef } => {
                     !bias.is_empty()
@@ -1041,11 +1076,16 @@ impl Program {
             if let Stage::Select(kept) = stage {
                 columns = kept.iter().map(|&j| columns[j]).collect();
             }
-            if let Stage::Scale { scale, .. } = stage {
+            let divisors = match stage {
+                Stage::Scale { scale, .. } => scale.clone(),
+                Stage::MinMax { scale, .. } => scale.iter().map(|s| 1.0 / s).collect(),
+                _ => vec![],
+            };
+            if !divisors.is_empty() {
                 let (mut worst, mut at) = (0.0, 0);
                 for row in &moved {
                     for (j, (v, c)) in row.iter().zip(&clean).enumerate() {
-                        let change = ((v - c) / scale[j]).abs();
+                        let change = ((v - c) / divisors[j]).abs();
                         if change > worst {
                             (worst, at) = (change, j);
                         }
@@ -1060,7 +1100,7 @@ impl Program {
                     };
                     return format!(
                         "The cause is variable {} (0-based column of the spectrum): after the steps before it, it is constant to rounding in the calibration rows, and {place} divides it by {:.1e}, which turns that rounding into a full-size variable. Remove the variable with a selector before the scaling, or avoid what makes it constant (a derivative where every spectrum is flat, for example).",
-                        columns[at], scale[at]
+                        columns[at], divisors[at]
                     );
                 }
             }
@@ -1121,10 +1161,15 @@ impl Program {
         let snv = has(|s| matches!(s, Stage::Snv));
         let scatter = has(|s| matches!(s, Stage::Scatter { .. }));
         let window = has(|s| matches!(s, Stage::Window { .. }));
-        if window || snv || scatter {
+        let divides = |test: fn(&Divisor) -> bool| {
+            let own = |s: &Stage| matches!(s, Stage::Divide(rule) if test(rule));
+            self.stages.iter().any(own)
+        };
+        let range = divides(|d| matches!(d, Divisor::Range { .. }));
+        if window || snv || scatter || range {
             out += python::CONSTANT;
         }
-        if snv || scatter {
+        if snv || scatter || range {
             out += python::FLAT;
         }
         if snv {
@@ -1141,6 +1186,21 @@ impl Program {
         }
         if has(|s| matches!(s, Stage::Filter { .. })) {
             out += python::FILTER;
+        }
+        if divides(|_| true) {
+            out += python::DIVIDE;
+        }
+        for (used, text) in [
+            (divides(|d| matches!(d, Divisor::Norm(_))), python::NORM),
+            (range, python::RANGE),
+            (
+                divides(|d| matches!(d, Divisor::Factor { .. })),
+                python::FACTOR,
+            ),
+        ] {
+            if used {
+                out += text;
+            }
         }
         out.push('\n');
         // The lines of each stage; the model's two after the split.
@@ -1205,6 +1265,32 @@ impl Program {
                     constant("C", list(loadings));
                     let (sequential, restore) = (truth(*sequential), truth(*restore));
                     format!("    x = _filter(x, {tag}_A, {tag}_B, {tag}_C, {sequential}, {restore})\n")
+                }
+                Stage::MinMax {
+                    scale,
+                    offset,
+                    limits,
+                } => {
+                    constant("SCALE", list(scale));
+                    constant("OFFSET", list(offset));
+                    let mut line = format!("    x = _checked([v*s+o for v,s,o in zip(x,{tag}_SCALE,{tag}_OFFSET)])\n");
+                    if let [low, high] = limits[..] {
+                        line += &format!("    x = [min({high:?}, max({low:?}, v)) for v in x]\n");
+                    }
+                    line
+                }
+                Stage::Divide(Divisor::Norm(order)) => format!("    x = _norm(x, {order:?})\n"),
+                Stage::Divide(Divisor::Range { from_min }) => {
+                    format!("    x = _range(x, {})\n", truth(*from_min))
+                }
+                Stage::Divide(Divisor::Factor {
+                    columns,
+                    weights,
+                    span,
+                }) => {
+                    constant("A", whole_list(columns));
+                    constant("B", list(weights));
+                    format!("    x = _factor(x, {tag}_A, {tag}_B, {span:?})\n")
                 }
                 Stage::Linear { bias, gain, coef } => {
                     let each: Vec<String> =

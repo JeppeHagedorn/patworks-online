@@ -129,6 +129,44 @@ def _filter(x, mean, weights, loadings, sequential, restore):
     return _checked([v+m for v,m in zip(y, mean)] if restore else y)
 "#;
 
+/// The normalisations, [`crate::preprocess::portable::Divisor`].
+pub const DIVIDE: &str = r#"
+def _divide(values, divisor):
+    if not math.isfinite(divisor) or divisor == 0:
+        raise ValueError('A normalization has no divisor for this spectrum')
+    return _checked([v/divisor for v in values])
+"#;
+
+pub const NORM: &str = r#"
+def _norm(x, order):
+    # By the largest value first: no power then leaves the range of a double.
+    z = _divide(x, max(map(abs, x)))
+    return _divide(z, math.fsum(abs(v)**order for v in z)**(1/order))
+"#;
+
+pub const RANGE: &str = r#"
+def _range(x, from_min):
+    low = 0.0
+    if from_min:
+        mu = math.fsum(v / len(x) for v in x)
+        if _flat(x, [v - mu for v in x]):
+            raise ValueError('Range normalization requires a nonconstant spectrum')
+        low = min(x)
+    return _divide([v-low for v in x], max(x)-low)
+"#;
+
+/// PATworks' `nearZeroFactor`: the row unchanged where the factor is only
+/// rounding.
+pub const FACTOR: &str = r#"
+def _factor(x, columns, weights, span):
+    factor = math.fsum(x[i]*w for i,w in zip(columns, weights))
+    spacing = math.ldexp(1.0, max(-1074, math.frexp(max(map(abs, x)))[1]-53))
+    if abs(factor) <= len(x)*spacing*abs(span):
+        # Nothing to divide by at this place: the spectrum stays as it is.
+        return x
+    return _divide(x, factor)
+"#;
+
 pub const ENTRY: &str = r#"
 @_finite
 def @ENTRY@(row):

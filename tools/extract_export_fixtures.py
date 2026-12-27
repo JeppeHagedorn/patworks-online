@@ -285,7 +285,7 @@ def raw_pipelines(root):
 
 
 def catalogue(root):
-    """The baselines and filters of preprocessingCatalogue, each before the same PLS (the port exports whole pipelines)."""
+    """The baselines, filters and normalisations of preprocessingCatalogue, each before the same PLS (the port exports whole pipelines)."""
     source = pin(
         root, "+testSupport/exportCases.m", "function cases = preprocessingCatalogue",
         "spectra = .48 + .09*cos(j/6) + .1*sin(i/4).*exp(-((j - 20)/5).^2) + ...",
@@ -297,6 +297,14 @@ def catalogue(root):
         '"ReferenceScaled",         patworks.preprocessing.ReferenceBaseline(Reference=x(1, :), ScaleReference=true)',
         '"PolynomialBaseline",      patworks.preprocessing.PolynomialBaseline(Order=3)',
         "metadata = struct('XExternal', x + .001*sin(i(1:30)*j), ...",
+        '"MinMaxScaler",            feval(p + "MinMaxScaler")',
+        '"MinClip",                 patworks.preprocessing.MinMaxScaler(Clip=true)',
+        '"RangeNormalizer",         feval(p + "RangeNormalizer")',
+        '"VectorNormalizer",        feval(p + "VectorNormalizer")',
+        '"PeakNormalizer",          patworks.preprocessing.PeakNormalizer(Point=19)',
+        '"BandNormalizer",          patworks.preprocessing.BandNormalizer(Start=15, End=28)',
+        '"BandArea",                patworks.preprocessing.BandNormalizer(Start=15, End=28, ...',
+        'Axis=j, PositionUnits="axis", Aggregation="area", BaselineCorrection=true)',
         '"EPO",                     feval(p + "EPO")',
         '"DirectOrthogonalization", feval(p + "DirectOrthogonalization")',
         '"OPLSFilter",              feval(p + "OPLSFilter")',
@@ -331,6 +339,21 @@ def catalogue(root):
         "OPLSFilter": {"op": "OPLSFilter"},
         "OSC": {"op": "OSC", "numComponents": 1, "method": "fearn"},
         "GLSW": {"op": "GLSW", "xExternal": "external"},
+        "MinMaxScaler": {"op": "MinMaxScaler"},
+        "MinClip": {"op": "MinMaxScaler", "clip": True},
+        "RangeNormalizer": {"op": "RangeNormalizer"},
+        "VectorNormalizer": {"op": "VectorNormalizer"},
+        # (without an axis in the fit these are positions, here from 0)
+        "PeakNormalizer": {"op": "PeakNormalizer", "point": 18, "positionUnits": "index"},
+        "BandNormalizer": {"op": "BandNormalizer", "start": 14, "end": 27, "positionUnits": "index"},
+        "BandArea": {"op": "BandNormalizer", "start": 15, "end": 28, "axis": j.tolist(), "positionUnits": "axis", "aggregation": "area", "baselineCorrection": True},
+        # Not in PATworks' list: the other options of these, and an axis that descends.
+        "MinMaxWide": {"op": "MinMaxScaler", "featureRange": [-2, 3]},
+        "RangeLargest": {"op": "RangeNormalizer", "useMin": False},
+        "VectorOne": {"op": "VectorNormalizer", "lNorm": 1},
+        "VectorHigh": {"op": "VectorNormalizer", "lNorm": 60},
+        "BandDescending": {"op": "BandNormalizer", "start": 20, "end": 33, "axis": j[::-1].tolist(), "positionUnits": "axis", "aggregation": "area"},
+        "BandAboveLine": {"op": "BandNormalizer", "start": 10, "end": 30, "positionUnits": "index", "baselineCorrection": True},
         # Not in PATworks' list: more components, which OPLS and OSC take one
         # after the other, and the other modes of EPO and GLSW.
         "OPLSTwo": {"op": "OPLSFilter", "numComponents": 2},

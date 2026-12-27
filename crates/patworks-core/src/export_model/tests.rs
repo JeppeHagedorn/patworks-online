@@ -40,7 +40,7 @@ fn program(chain: &FittedChain, model: Final) -> Program {
 
 const PARAMETRIC: LimitMethod = LimitMethod::Parametric;
 
-const CHAINS: [&str; 37] = [
+const CHAINS: [&str; 48] = [
     "[]",
     r#"[{"step":"SNV"}]"#,
     r#"[{"step":"MSC"}]"#,
@@ -76,6 +76,17 @@ const CHAINS: [&str; 37] = [
     r#"[{"step":"DirectOrthogonalization","NumComponents":2},{"step":"SNV"}]"#,
     r#"[{"step":"GLSW","Alpha":0.1}]"#,
     r#"[{"step":"IndexSelector","features":[3,9,14,20,31]},{"step":"EPO","NumComponents":1,"XExternal":[[1,2,0,0,1],[0,2,1,3,1],[1,1,0,2,2]]}]"#,
+    r#"[{"step":"VectorNormalizer"}]"#,
+    r#"[{"step":"VectorNormalizer","LNorm":1},{"step":"MeanCenter"}]"#,
+    r#"[{"step":"VectorNormalizer","LNorm":40}]"#,
+    r#"[{"step":"RangeNormalizer"},{"step":"SNV"}]"#,
+    r#"[{"step":"RangeNormalizer","UseMin":false}]"#,
+    r#"[{"step":"MinMaxScaler"}]"#,
+    r#"[{"step":"SNV"},{"step":"MinMaxScaler","FeatureRange":[-1,3],"Clip":true}]"#,
+    r#"[{"step":"PeakNormalizer","Point":950,"PositionUnits":"axis"}]"#,
+    r#"[{"step":"BandNormalizer","Start":4,"End":19,"PositionUnits":"index"}]"#,
+    r#"[{"step":"BandNormalizer","Start":930,"End":1010,"PositionUnits":"axis","Aggregation":"area","BaselineCorrection":true}]"#,
+    r#"[{"step":"BandNormalizer","Start":5,"End":21,"PositionUnits":"index","BaselineCorrection":true}]"#,
     r#"[{"step":"IndexSelector","features":[3,4,5,6,20,21,-1]},{"step":"SNV"}]"#,
     r#"[{"step":"FittedImputer","Strategy":"median"},{"step":"RangeSelector","start":920,"end":1050},{"step":"SNV"}]"#,
 ];
@@ -239,6 +250,55 @@ fn a_filter_keeps_the_order_and_the_mean_of_its_kind() {
     assert!((mean[1] - 1.0 / 3.0).abs() < 1e-15 && mean[0] == 0.0 && !restore);
 }
 
+/// A row without a divisor: refused, or unchanged where the band is empty.
+#[test]
+fn a_normalisation_treats_a_zero_divisor_as_its_step_does() {
+    let (x, y, groups) = data();
+    let stage = |json: &str| {
+        let stages = fit(json, &x, &y, &groups).0.portable_stages().unwrap();
+        stages[0].clone()
+    };
+    let one = |stage: &Stage, row: &[f64]| apply_one(stage, row, &mut None);
+    let [zero, flat] = [0.0, 0.1].map(|v| vec![v; 40]);
+    let ramp: Vec<f64> = (0..40).map(|j| 1.0 + 0.3 * j as f64).collect();
+    let norm = stage(r#"[{"step":"VectorNormalizer"}]"#);
+    assert_eq!(one(&norm, &zero), None);
+    let unit = one(&norm, &flat).unwrap();
+    assert!((unit[7] - 40f64.sqrt().recip()).abs() < 1e-15);
+    // In any units, and for a high order.
+    let high = stage(r#"[{"step":"VectorNormalizer","LNorm":300}]"#);
+    for scale in [1e-300, 1e-10, 1e300] {
+        let row: Vec<f64> = ramp.iter().map(|v| v * scale).collect();
+        for norm in [&norm, &high] {
+            let (own, plain) = (one(norm, &row).unwrap(), one(norm, &ramp).unwrap());
+            assert!(own.iter().zip(&plain).all(|(a, b)| (a - b).abs() < 1e-14));
+        }
+    }
+    let range = stage(r#"[{"step":"RangeNormalizer"}]"#);
+    assert_eq!((one(&range, &zero), one(&range, &flat)), (None, None));
+    assert_eq!(one(&range, &ramp).unwrap()[39], 1.0);
+    let top = stage(r#"[{"step":"RangeNormalizer","UseMin":false}]"#);
+    assert_eq!(one(&top, &zero), None);
+    assert_eq!(one(&top, &flat).unwrap(), vec![1.0; 40]);
+    // The peak, the band, and the band above its own line.
+    let peak = stage(r#"[{"step":"PeakNormalizer","Point":5,"PositionUnits":"index"}]"#);
+    let mut hole = ramp.clone();
+    hole[5] = 0.0;
+    assert_eq!(one(&peak, &hole).unwrap(), hole);
+    assert_eq!(one(&peak, &ramp).unwrap()[5], 1.0);
+    let area = r#""PositionUnits":"axis","Aggregation":"area","BaselineCorrection":true"#;
+    let band = stage(&format!(
+        r#"[{{"step":"BandNormalizer","Start":930,"End":1010,{area}}}]"#
+    ));
+    assert_eq!(one(&band, &ramp).unwrap(), ramp);
+    assert_eq!(one(&band, &flat).unwrap(), flat);
+    // One channel lies on its own line.
+    let point = stage(&format!(
+        r#"[{{"step":"BandNormalizer","Start":930,"End":930,{area}}}]"#
+    ));
+    assert_eq!(one(&point, &ramp).unwrap(), ramp);
+}
+
 #[test]
 fn a_leading_imputer_takes_nan_and_never_inf() {
     let (mut x, y, groups) = data();
@@ -281,7 +341,6 @@ fn unsupported_steps_are_refused_by_name_and_position() {
             r#"[{"step":"SNV"},{"step":"MedianFilter","window":3}]"#,
             "Step 2 (MedianFilter)",
         ),
-        (r#"[{"step":"MinMaxScaler"}]"#, "Step 1 (MinMaxScaler)"),
         (r#"[{"step":"PQN"}]"#, "Step 1 (PQN)"),
         (r#"[{"step":"GroupCenter"}]"#, "Within-group centering"),
         (

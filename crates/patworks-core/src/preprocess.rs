@@ -3118,7 +3118,7 @@ fn vector_norm(row: &[f64], l_norm: u32) -> (f64, f64) {
 
 /// PATworks `nearZeroFactor`: a divisor at round-off level relative to its
 /// spectrum, `|f| <= p * eps(max|x|) * |span|`.
-fn near_zero(factor: f64, row: &[f64], span: f64) -> bool {
+pub(crate) fn near_zero(factor: f64, row: &[f64], span: f64) -> bool {
     let scale = row.iter().fold(0.0f64, |m, v| m.max(v.abs()));
     factor.abs() <= row.len() as f64 * ulp(scale) * span.abs()
 }

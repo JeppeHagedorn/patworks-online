@@ -150,6 +150,32 @@ def fit_step(step, X, axis, y):
         t = np.linspace(-1, 1, X.shape[1])
         at = np.array(step.get("indices", range(X.shape[1])))
         return (lambda Z: Z - np.polynomial.polynomial.polyval(t, np.polynomial.polynomial.polyfit(t[at], Z[:, at].T, step["order"]))), axis
+    if op == "VectorNormalizer":
+        return (lambda Z: Z / np.linalg.norm(Z, step.get("lNorm", 2), axis=1, keepdims=True)), axis
+    if op == "RangeNormalizer":
+        low = np.min if step.get("useMin", True) else (lambda z: 0)
+        return (lambda Z: np.array([(z - low(z)) / (z.max() - low(z)) for z in Z])), axis
+    if op == "MinMaxScaler":
+        low, high = step.get("featureRange", [0, 1])
+        a, b = X.min(0), X.max(0)
+        inside = (lambda Y: np.clip(Y, low, high)) if step.get("clip") else (lambda Y: Y)
+        return (lambda Z: inside(low + (high - low) * (Z - a) / (b - a))), axis
+    if op == "PeakNormalizer":
+        return (lambda Z: Z / Z[:, [step["point"]]]), axis
+    if op == "BandNormalizer":
+        at = slice(step["start"], step["end"])
+        place = np.arange(X.shape[1], dtype=float)
+        if step["positionUnits"] == "axis":
+            place = np.array(step["axis"])
+            at = np.flatnonzero((place >= step["start"]) & (place <= step["end"]))
+
+        def level(z):
+            c, v = place[at], z[at]
+            if step.get("baselineCorrection"):
+                v = v - (v[0] + (v[-1] - v[0]) * (c - c[0]) / (c[-1] - c[0]))
+            up = np.argsort(c)
+            return np.trapezoid(v[up], c[up]) if step.get("aggregation") == "area" else v.mean()
+        return (lambda Z: np.array([z / level(z) for z in Z])), axis
     if op == "LinearBaseline":
         ends = [0, X.shape[1] - 1]
 
