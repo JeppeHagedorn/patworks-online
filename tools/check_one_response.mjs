@@ -12,10 +12,10 @@
 // column asked for ("or be named twice"), and the options of pls() (missingY).
 // The first is held here up to its end. A fitted predictionEnsemble() has had
 // one field more since pcaImputerStep(), `warnings`, where members can say that
-// the filling of gaps did not settle; its entry was recorded again with it. So were
-// those of dynamicOrthogonalProjection() and normalizationReport(): since the
-// figures (pw.plots) the `source` of the spectra they give back names what was
-// done to them (`preprocessing`), and nothing else in them differs. A second round has
+// the filling of gaps did not settle; its entry was recorded again with it. Since
+// the figures (pw.plots) the `source` of spectra that a function gives back
+// names what was done to them (`preprocessing`): that is left out where it is
+// compared (asRecorded). A second round has
 // missingY: "omit" in every pls(), which leaves out the rows without a
 // reference: where every row has one it changes nothing either. It covers the
 // dataset itself (its own fields, JSON, copies, tables), every model and every
@@ -53,6 +53,8 @@ for (const arg of args) if (arg !== "--write" && !arg.startsWith("--show=")) thr
 
 /** The public API; while `omit` holds, every pls() has missingY: "omit" (the second round). */
 let omit = false;
+/** An entry of now as the file has it: since the figures, a dataset's source also names the steps that changed its values. */
+const asRecorded = (path, text) => (/(^|\.)source$/.test(path) ? text?.replace(/,"preprocessing":\[(?:"[^"]*",?)*\]/, "") : text);
 const pw = { ...api, pls: (options) => api.pls(omit ? { ...options, missingY: "omit" } : options) };
 const wasm = (name) => readFileSync(`${root}web/pkg/${name}_bg.wasm`);
 const { engine: VERSION } = await pw.load({ module: wasm("patworks_wasm"), extra: wasm("patworks_extra"), more: wasm("patworks_more") });
@@ -490,7 +492,7 @@ for (const [name, run] of Object.entries(RESULTS)) {
   }
   const then = held.results[name];
   const paths = [...new Set([...Object.keys(then), ...Object.keys(now)])];
-  const other = paths.filter((path) => then[path] !== now[path]);
+  const other = paths.filter((path) => then[path] !== asRecorded(path, now[path]));
   compared += paths.length;
   if (other.length) {
     failures++;
@@ -508,7 +510,7 @@ for (const [name, run] of Object.entries(RESULTS)) {
     count++;
     const now = await (async () => run())().then((value) => Object.fromEntries(lines(value)), (error) => ({ "(all)": `it throws ${error?.message}` }));
     const then = held.results[name];
-    other.push(...[...new Set([...Object.keys(then), ...Object.keys(now)])].filter((path) => then[path] !== now[path]).map((path) => `${name}, ${path}\n           then ${then[path] ?? "(not there)"}\n           now  ${now[path] ?? "(not there)"}`));
+    other.push(...[...new Set([...Object.keys(then), ...Object.keys(now)])].filter((path) => then[path] !== asRecorded(path, now[path])).map((path) => `${name}, ${path}\n           then ${then[path] ?? "(not there)"}\n           now  ${now[path] ?? "(not there)"}`));
   }
   omit = false;
   if (other.length) failures++;

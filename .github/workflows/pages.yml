@@ -407,10 +407,10 @@ jobs:
         run: node tools/check_glucose.mjs
       # Most of these files may not be added here or passed on, so nothing of them
       # is printed or uploaded: the reference has sizes and hashes only.
-      - name: PATworks' eight .mat files, read as SciPy reads them
-        run: |
-          python -I tools/make_own_studies_reference.py "$RUNNER_TEMP/patworks" "$RUNNER_TEMP/own_studies.json"
-          node tools/check_own_studies.mjs "$RUNNER_TEMP/patworks" "$RUNNER_TEMP/own_studies.json"
+      - name: PATworks' eight .mat files as SciPy reads them
+        run: python -I tools/make_own_studies_reference.py "$RUNNER_TEMP/patworks" "$RUNNER_TEMP/own_studies.json"
+      - name: PATworks' eight .mat files, read here as SciPy reads them
+        run: node tools/check_own_studies.mjs "$RUNNER_TEMP/patworks" "$RUNNER_TEMP/own_studies.json"
 
   # The core of the page in WebKit, the engine Safari is built on. This is
   # Playwright's own WebKit build on Linux, not Safari on an iPad: fonts,

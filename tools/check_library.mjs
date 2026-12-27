@@ -2078,7 +2078,9 @@ const SAYS = {
     shown: async () => {
       const made = (js) => {
         try {
-          return Boolean(pw[js]({ windw: 3 })?.op);
+          const given = pw[js]({ windw: 3 });
+          given?.catch?.(() => {}); // (a function of a dataset, which refuses it later)
+          return Boolean(given?.op);
         } catch (error) {
           return /windw/.test(error.message) ? false : null;
         }

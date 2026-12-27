@@ -1,5 +1,3 @@
 # What .github/workflows/webkit-try.yml runs in WebKit, one command a line, when this file changes on a working branch.
-# 27 December 2026: figures in the script cell and the Library (new drawing), and an offline list with data files, before main.
+# 27 December 2026: figures in the script cell, again with a line between two pixels found and an error without its line; the Library passed.
 node tools/check_figures_page.mjs --browser=webkit
-node tools/check_library_page.mjs --browser=webkit --skip="every example"
-node tools/check_library_page.mjs --browser=webkit --view=stages --skip="every example"
