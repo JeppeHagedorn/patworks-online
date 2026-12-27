@@ -798,6 +798,152 @@ console.log("\ngridSearch and randomSearch of classifiers\n");
   check("folds that cut groups are refused for a classifier too", lotted.startsWith("GROUP_LEAKAGE "), lotted);
 }
 
+console.log("\npermutationTest on splits and of classifiers\n");
+{
+  const { orders, designs } = reference.permutations;
+  const pValue = (r) => (1 + Array.from(r.nullStatistics).filter((v) => (r.direction === "maximize" ? v >= r.observedStatistic : v <= r.observedStatistic)).length) / (1 + r.nullStatistics.length);
+  const statistics = (r) => [r.observedStatistic, ...r.nullStatistics];
+  const templates = { pls: () => P(pw.snv(), pw.pls({ components: 3 })), knn: LABELLING.knn, lda: LABELLING.lda, plsda: LABELLING.plsda };
+  for (const [design, expected] of Object.entries(designs)) {
+    for (const [name, make] of Object.entries(templates)) {
+      const found = await pw.permutationTest(make(), study, { cv: { splits: DESIGNS[design] }, permutations: orders });
+      within(`${design}, ${name}: the statistic and those of six given orders, in Python`, apart(statistics(found), expected[name]), name === "pls" ? 1e-11 : 1e-12);
+      check(`${design}, ${name}: measure, direction and p`, found.scoring === { pls: "rmse", plsda: "balancedAccuracy" }[name] || (!["pls", "plsda"].includes(name) && found.scoring === "accuracy"), found.scoring);
+      check(`${design}, ${name}: p counted by hand`, found.pValue === pValue(found) && found.pValue === (1 + expected[name].slice(1).filter((v) => (name === "pls" ? v <= expected[name][0] : v >= expected[name][0] - 1e-12)).length) / 7, String(found.pValue));
+    }
+  }
+
+  // Every statistic is a crossValidate() by itself, of the classes or the references in that order.
+  const order = orders[0];
+  const reordered = (d) => new pw.Dataset({ ...d, classes: order.map((i) => d.classes[i]) });
+  const error = (truth, said) => truth.filter((c, i) => c !== said[i]).length;
+  for (const [name, make] of Object.entries(LABELLING)) {
+    let ran = 0;
+    const wrong = [];
+    for (const [design, options] of Object.entries({ ...Object.fromEntries(Object.entries(DESIGNS).map(([key, splits]) => [key, { splits }])), folds, "folds by name": named, "random folds": { method: "kfold", folds: 4, seed: 3 } })) {
+      for (const [scoring, direction] of [[{}], [{ scoring: "accuracy", aggregation: "mean-fold" }], [{ scoring: "balancedAccuracy", weights }], [{ scoring: error }, "minimize"]]) {
+        const cv = { ...options, ...scoring };
+        // (Shuffled classes can leave a split too few of one for simca().)
+        const known = (text) => (/^[A-Z_]+ patworks:classification:ClassSamples: /.test(text) ? text.replace("Shuffle 1 of 1: ", "") : text);
+        let [found, own] = ["", ""];
+        const failed = await refusal(async () => (found = statistics(await pw.permutationTest(make(), study, { cv, permutations: [order], direction })).map(hexOf).join()));
+        const score = async (d) => hexOf((await pw.crossValidate(make(), d, cv)).score);
+        const alone = await refusal(async () => (own = [await score(study), await score(reordered(study))].join()));
+        if (found !== own || known(failed) !== known(alone) || (!found && !failed.includes("Shuffle 1 of 1: "))) wrong.push(`${design}, ${JSON.stringify(scoring)}: ${found || failed}, not ${own || alone}`);
+        ran += Boolean(found);
+      }
+    }
+    check(`${name}: the statistic is crossValidate()'s score, and so is that of the classes in another order, on four lists and three kinds of folds`, !wrong.length && ran >= (name.startsWith("simca") ? 12 : 28), [`${ran} ran`, ...wrong].slice(0, 3).join("\n         "));
+  }
+  for (const [name, [make, d]] of Object.entries(LOOPS).filter(([name]) => name !== "missing references")) {
+    const q = d.responseNames.length;
+    const Y = Float64Array.from(order.flatMap((i) => Array.from(d.Y.slice(i * q, (i + 1) * q))));
+    const moved = new pw.Dataset({ ...d, ...(q > 1 ? { y: undefined, responseName: undefined, responseUnit: undefined, Y, responseNames: d.responseNames, responseUnits: d.responseUnits } : { y: Y }) });
+    let worst = 0;
+    for (const splits of Object.values(DESIGNS)) {
+      for (const cv of [{ splits }, { splits, scoring: "r2" }, { splits, scoring: "mae", aggregation: "mean-fold", weights: all.map((i) => 1 + (i % 2)) }]) {
+        const found = await pw.permutationTest(make(), d, { cv, permutations: [order] });
+        worst = Math.max(worst, apart(statistics(found), [(await pw.crossValidate(make(), d, cv)).score, (await pw.crossValidate(make(), moved, cv)).score]));
+      }
+    }
+    within(`${name}: the same of the reference values, on four lists`, worst, 1e-12);
+  }
+
+  // A function: what it reads decides what must be shuffled.
+  const cv = { ...folds };
+  const bare = new pw.Dataset({ ...study, y: study.y.map(() => NaN) });
+  const vote = (d) => pw.crossValidate(LABELLING.plsda(), d, folds);
+  const settings = { numPermutations: 19, seed: 7, returnPermutations: true };
+  const template = await pw.permutationTest(LABELLING.plsda(), study, { ...settings, cv });
+  const drawn = await pw.permutationTest(scatter({ components: 2 }), study, { ...settings, cv });
+  check("the orders of a seed are the same for classes as for references", JSON.stringify(template.permutations) === JSON.stringify(drawn.permutations) && template.numPermutations === 19 && template.pValue === pValue(template));
+  const alikeTo = (r) => alike(statistics(r), statistics(template)) && r.pValue === template.pValue && r.direction === "maximize" && !r.warnings.length;
+  check("a function that cross-validates a classifier: the classes move, and it gives what the pipeline gives", alikeTo(await pw.permutationTest(vote, study, settings)));
+  check("... of data without reference values", alikeTo(await pw.permutationTest(vote, bare, settings)));
+  check('... and with shuffle: "classes"', alikeTo(await pw.permutationTest(vote, study, { ...settings, shuffle: "classes" })));
+  const saw = [];
+  await pw.permutationTest((d) => (saw.push([d.y, d.classes]), { score: saw.length, scoring: "mcc" }), study, { permutations: [order] });
+  check("classes and references move in the same order", alike(Array.from(saw[1][0]), order.map((i) => study.y[i])) && alike(saw[1][1], order.map((i) => study.classes[i])) && alike(saw[0][1], study.classes));
+  for (const [what, options, moves] of [["values", {}, [true, false]], ["y", { shuffle: "y" }, [true, false]], ["classes", { shuffle: "classes" }, [false, true]]]) {
+    const seen = [];
+    await pw.permutationTest((d) => (seen.push([d.y, d.classes]), { score: seen.length, scoring: what === "values" ? "rmse" : "accuracy" }), study, { permutations: [order], ...options });
+    check(`${what === "values" ? "a score of values" : `shuffle: "${what}"`}: ${moves[0] ? "the references" : "the classes"} alone move`, alike(Array.from(seen[1][0]), Array.from(study.y)) === !moves[0] && alike(seen[1][1], study.classes) === !moves[1]);
+  }
+  const deaf = await pw.permutationTest(vote, study, { ...settings, shuffle: "y" });
+  check("references shuffled for a function that reads the classes: p is 1, and it is said", deaf.pValue === 1 && /^No shuffle of the reference values changed the statistic, so p is 1 whatever the data say\. .*shuffle: "classes"/.test(deaf.warnings.join()), deaf.warnings.join());
+  const same = await pw.permutationTest(vote, study, { permutations: [all] });
+  check("an order that changes nothing is no reason to say so", same.pValue === 1 && !same.warnings.length, same.warnings.join());
+
+  // One answer for every sample: p is 1, which is right, and said.
+  const uneven = new pw.Dataset({ ...study, classes: all.map((i) => (i % 4 ? "many" : "few")) });
+  const largest = await pw.permutationTest(P(pw.knn({ neighbors: 25 })), uneven, { cv, numPermutations: 19 });
+  check("25 neighbours always name the larger class: p is 1, with a warning and no error", largest.observedStatistic === 0.75 && largest.pValue === 1 && /^No shuffle of the classes changed the statistic.*largest class/.test(largest.warnings.join()), largest.warnings.join());
+
+  // Whole groups take their class along; blocks keep theirs.
+  const ofLots = new pw.Dataset({ ...grouped, classes: all.map((i) => (Math.floor(i / 4) % 2 ? "odd" : "even")) });
+  const orderly = [];
+  await pw.permutationTest((d) => (orderly.push(d.classes), { score: orderly.length, scoring: "accuracy" }), ofLots, { groups: true, numPermutations: 9 });
+  check("groups: true: the four rows of a lot keep one class", orderly.length === 10 && orderly.every((classes) => all.every((i) => classes[i] === classes[i - (i % 4)])) && new Set(orderly.map(String)).size > 5);
+  const within4 = await pw.permutationTest(LABELLING.knn(), study, { cv, exchangeabilityBlocks: lots, numPermutations: 5, returnPermutations: true });
+  check("exchangeabilityBlocks: classes move within them alone", within4.numExchangeabilityBlocks === 9 && within4.permutations.every((rows) => rows.every((row, i) => lots[row] === lots[i])));
+  const lotwise = await pw.permutationTest(LABELLING.knn(), ofLots, { cv: { method: "groups", groups: true }, groups: true, numPermutations: 5 });
+  check("cv: folds of whole groups, which groups: true there asks for", lotwise.observedStatistic === (await pw.crossValidate(LABELLING.knn(), ofLots, { method: "groups" })).score && !lotwise.warnings.length);
+
+  // A search in a function: its fitted pipelines are freed.
+  const fitted = [];
+  const chosen = async (d) => {
+    const search = await pw.gridSearch(({ k }) => [LABELLING.plsda, LABELLING.knn, LABELLING.svmda][k](), { k: [0, 1, 2] }, d, folds);
+    fitted.push(search.bestEstimator);
+    return { ...search, score: search.bestScore };
+  };
+  const searched = await pw.permutationTest(chosen, study, { numPermutations: 9 });
+  check(`a search over three classifiers in every shuffle, p ${searched.pValue}: every one it fitted is freed`, fitted.length === 10 && fitted.every((one) => one.model === null) && new Set(fitted.map((one) => one.modelType)).size > 1 && searched.scoring === "accuracy" && !searched.warnings.length, fitted.map((one) => `${one.modelType} ${one.model === null}`).join());
+
+  // What the folds say of the data, and what a shuffle can do.
+  const strict = await pw.permutationTest(LABELLING["simca, strict"](), study, { cv, numPermutations: 3 });
+  check("the warnings of crossValidate() are given once", JSON.stringify(strict.warnings) === JSON.stringify((await pw.crossValidate(LABELLING["simca, strict"](), study, folds)).warnings) && strict.warnings.length === 1, strict.warnings.join());
+  const byClass = all.slice().sort((a, b) => study.classes[a].localeCompare(study.classes[b]));
+  const early = await pw.permutationTest(LABELLING.knn(), study, { cv: { splits: [{ trainIndices: byClass.slice(0, 20), testIndices: byClass.slice(20, 28) }] }, numPermutations: 3 });
+  check("... that of a class which a split did not learn too", early.warnings.join().includes("(split 1: c)"), early.warnings.join());
+  const hasty = await pw.permutationTest(P(pw.snv(), pw.svmda({ maxIterations: 20 })), study, { cv, numPermutations: 3 });
+  check("a solver that stops too early is said of the data and of the shuffles", hasty.warnings.length === 2 && /^In cross-validation folds/.test(hasty.warnings[0]) && /^With the classes shuffled, 3 times: /.test(hasty.warnings[1]), hasty.warnings.join("\n         "));
+  const few = study.take(all.slice(0, 12));
+  const rare = new pw.Dataset({ ...few, classes: few.ids.map((_, i) => (i < 2 ? "few" : "many")) });
+  const swapped = few.ids.map((_, i) => ({ 1: 4, 4: 1 })[i] ?? i);
+  const said = await refusal(() => pw.permutationTest(P(pw.discriminantAnalysis({ regularization: 0.5 })), rare, { cv: { foldIds: few.ids.map((_, i) => i % 4) }, permutations: [few.ids.map((_, i) => i), swapped] }));
+  check("a shuffle that leaves a fold without a class, for a model that needs two: refused, the shuffle and the fold named", /: Shuffle 2 of 2: Fitting without /.test(said), said);
+  const flat = new pw.Dataset({ ...study, X: study.X.map((v, k) => (Math.floor(k / p) === 34 ? 1 : v)) });
+  const without = [{ trainIndices: all.slice(0, 20), testIndices: [22, 23] }, { trainIndices: all.slice(5, 25), testIndices: [30, 26] }];
+  for (const [name, make] of Object.entries({ "the engine": () => smooth({ window: 7, components: 2 }), "a refit": LABELLING.knn })) {
+    const [there, out] = [await pw.permutationTest(make(), flat, { cv: { splits: without }, permutations: [order] }), await pw.permutationTest(make(), study, { cv: { splits: without }, permutations: [order] })];
+    check(`a flat spectrum in no list changes nothing (${name})`, alike(statistics(there), statistics(out)));
+  }
+  const gaps = await pw.permutationTest(P(pw.fittedImputerStep(), pw.plsda({ components: 2 })), new pw.Dataset({ ...gapped, classes: study.classes }), { cv, numPermutations: 3 });
+  check("gaps that the first step fills", gaps.nullStatistics.length === 3 && Number.isFinite(gaps.observedStatistic));
+  const pair = await pw.permutationTest(LABELLING.knn(), new pw.Dataset({ ...two, classes: study.classes }), { cv, permutations: [order] });
+  check("two responses beside the classes are not read", alike(statistics(pair), statistics(await pw.permutationTest(LABELLING.knn(), bare, { cv, permutations: [order] }))) && !pair.warnings.length);
+
+  const knn = LABELLING.knn;
+  const says = {
+    "shuffle with a pipeline": [() => pw.permutationTest(knn(), study, { shuffle: "y" }), "INVALID_OPTION : shuffle is for a workflow that is a function"],
+    "shuffle of no name": [() => pw.permutationTest(vote, study, { shuffle: "both" }), "INVALID_OPTION : shuffle must be"],
+    "shuffled classes of data without": [() => pw.permutationTest(vote, new pw.Dataset({ ...study, classes: null }), { shuffle: "classes" }), 'NO_CLASSES : shuffle: "classes" needs'],
+    "a classifier on data without classes": [() => pw.permutationTest(knn(), new pw.Dataset({ ...study, classes: null })), "NO_CLASSES : permutationTest of a classifier needs"],
+    "a reference value missing": [() => pw.permutationTest(vote, new pw.Dataset({ ...lacking, classes: study.classes })), 'NON_FINITE patworks:modelSelection:ResponseSize: Y must contain finite responses or labels in sample rows. Or shuffle the classes: { shuffle: "classes" }.'],
+    "a measure of values": [() => pw.permutationTest(knn(), study, { cv: { ...folds, scoring: "rmse" } }), "INVALID_OPTION : scoring must be a classification metric"],
+    "the accuracy to be minimized": [() => pw.permutationTest(knn(), study, { cv, direction: "minimize" }), "DIRECTION_CONFLICT patworks:modelSelection:DirectionConflict: "],
+    "a function without a direction": [() => pw.permutationTest(knn(), study, { cv: { ...folds, scoring: error } }), "MISSING_DIRECTION "],
+    "splits and folds": [() => pw.permutationTest(knn(), study, { cv: { splits: DESIGNS.time, folds: 5 } }), "INVALID_SPLIT patworks:modelSelection:AmbiguousSplits: "],
+    "groups cut by splits": [() => pw.permutationTest(knn(), grouped, { cv: { splits: DESIGNS.repeats, groups: true } }), "GROUP_LEAKAGE patworks:modelSelection:GroupLeakage: Split 1 "],
+    "a one-class model": [() => pw.permutationTest(P(pw.oneClassSvm()), study), "INVALID_OPTION : permutationTest() scores predicted values or classes"],
+    "a fitted classifier": [async () => pw.permutationTest(await knn().fit(study), study), "INVALID_OPTION : permutationTest needs a workflow: a pipeline template"],
+  };
+  for (const [name, [run, words]] of Object.entries(says)) {
+    const text = await refusal(run);
+    check(`${name}: refused`, text.startsWith(words), text);
+  }
+}
+
 console.log(`\n(${((performance.now() - t0) / 1000).toFixed(1)} s)`);
 console.log(failures ? `\n${failures} check(s) FAILED` : "\nall checks of the searches passed");
 process.exit(failures ? 1 : 0);

@@ -140,13 +140,10 @@ export function familyChecks(pw, at = web) {
     // (Two settings of a classifier can be right as often.)
     check(`gridSearch chooses among ${settings.length} settings as their cross-validations say`, (classes || new Set(scores).size > 1 || settings.length === 1) && bestParameters.k === best && results.every(({ score }, k) => Math.abs(score - scores[k]) <= 1e-12 * scores[k]), `${JSON.stringify(bestParameters)}, scores ${scores}`);
     check("... and its bestEstimator is that pipeline, fitted on all rows", alike(said(await bestEstimator.predict(data)), said(await (await make(settings[best]).fit(data)).predict(data))));
-    if (classes) {
-      // (It takes regression models; a classifier is told so.)
-      const answer = await refusal(trial);
-      check("permutationTest refuses a classifier and says why", /classifi|regression/.test(answer), answer);
-    } else {
-      const { pValue } = await trial();
-      check("permutationTest runs", pValue > 0 && pValue <= 1, String(pValue));
+    const { pValue, observedStatistic } = await trial();
+    const { score } = await pw.crossValidate(template(), data, { foldIds, scoring: "auto" });
+    check("permutationTest runs, and its statistic of the data as they are is crossValidate's score", pValue > 0 && pValue <= 1 && Math.abs(observedStatistic - score) <= 1e-12 * Math.abs(score), `${pValue}, ${observedStatistic} and ${score}`);
+    if (!classes) {
       const nested = await pw.nestedValidate((train, inner) => pw.gridSearch(({ k }) => make(settings[k]), { k: settings.map((_, k) => k) }, train, inner), data, { method: data.groups ? "groups" : "venetian", folds: 3 });
       const positions = (ids) => ids.map((id) => data.ids.indexOf(id));
       const outer = [];
@@ -203,6 +200,7 @@ export function familyChecks(pw, at = web) {
     const objects = await counted(async () => {
       await pw.crossValidate(template(), data, { foldIds });
       await pw.gridSearch(({ k }) => make(settings[k]), { k: [0] }, data, { foldIds, refit: false });
+      if (classes) await trial();
     }, at);
     check(`the engine's objects made in the folds are freed (${objects.map(([n, { made }]) => `${n} ${made}`).join(", ") || "none"})`, objects.every(([, { made, freed }]) => made === freed), JSON.stringify(objects));
     check("the data are left as they were", alike(Array.from(data.X), Array.from(asGiven[0])) && alike(Array.from(data.y), Array.from(asGiven[1])));

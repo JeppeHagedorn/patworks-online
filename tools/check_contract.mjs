@@ -383,6 +383,11 @@ const FAILS = {
     [`gridSearch, ${m}`, async (f, part, of) => failedRows((await grid((s) => (s.q ? failingTemplate(m, f) : chain([], MODELS.pcr)), f.data, { ...foldsAs(part, of), refit: false, errorAction: "record" }, [0, 1])).results)],
     [`permutationTest, ${m}`, (f, part, of) => pw.permutationTest(failingTemplate(m, f), f.data, { cv: foldsAs(part, of), numPermutations: 2 })],
   ])),
+  // (A classifier's companion is one too.)
+  ...Object.fromEntries(["plsda", "simca"].flatMap((m) => [
+    [`gridSearch, ${m}`, async (f, part, of) => failedRows((await grid((s) => (s.q ? failingTemplate(m, f) : chain([], MODELS.knn)), f.data, { ...foldsAs(part, of), refit: false, errorAction: "record" }, [0, 1])).results)],
+    [`permutationTest, ${m}`, (f, part, of) => pw.permutationTest(failingTemplate(m, f), f.data, { cv: foldsAs(part, of), numPermutations: 2 })],
+  ])),
   "ensemble(cvWeighting)": async (f) => {
     const fitted = await pw.predictionEnsemble([failingTemplate("kernelPls", f), chain([], MODELS.pcr)], { cvWeighting: true, seed: 5 }).fit(f.data);
     const answer = [outputs(await fitted.predict(f.data)), fitted.cvErrors, fitted.memberWeights];
@@ -930,6 +935,8 @@ const wrongOnes = (wrong) => `${wrong.length}: ${wrong.slice(0, 30).join("\n    
     await balanced("plsdaPathSearch", () => FIXED["plsdaPathSearch(second candidate)"]("SNIPBaseline"), 3);
     await balanced("permutationTest", () => ROUTES.perm(() => template("SNIPBaseline", "kernelPls"), full), 3);
     await balanced("gridSearch", () => ROUTES.grid(() => template("OSC", "pls"), full), 3);
+    await balanced("gridSearch of a classifier", () => ROUTES.grid(() => template("SNV", "knn"), full), 3);
+    await balanced("permutationTest of a classifier", () => ROUTES.perm(() => template("SNIPBaseline", "plsda"), full), 3);
     // The models that impute keep a second object beside the plain model, and rows with gaps may need one for the call.
     for (const model of ["pls(em)", "plsda(em)"]) await balanced(`crossValidate of ${model} on gaps, 3 folds`, () => ROUTES.cv(() => template(NONE, model), gaps), 3);
     await balanced("gridSearch of pls(em) on gaps", () => ROUTES.grid(() => template(NONE, "pls(em)"), gaps), 3);

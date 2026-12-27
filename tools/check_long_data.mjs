@@ -236,7 +236,7 @@ const SHORT = {
     "fitWarnings(result.bestEstimator, `outer fold ${k + 1} of ${plan.numFolds}`)": "a warning per step",
     '(apart?.mixedUnits(dataset, o, "The score is the mean RMSE", "it", "pw.evaluate(data, nested.predictions) has each by itself") ?? [])': "one text",
     given: "the arguments of a call", nuisance: "the arguments of a call", rule: "the arguments of a call",
-    "step.steps": "the steps of a chain", "em.warnings": "a warning per step and fold",
+    "step.steps": "the steps of a chain",
     "(predictions.warnings ?? []).map((text) => `Outer fold ${k + 1} of ${plan.numFolds}: ${text}`)": "the warnings of one prediction",
   },
   "refits.js": {

@@ -8165,6 +8165,7 @@ nested.score; nested.outerFolds.map((f) => f.bestParameters);
 // Does the model beat chance? Responses shuffled 199 times, every fold refitted.
 const perm = await pw.permutationTest(pw.pipeline(pw.snv(), pw.pls({ components: 3 })), cal, { cv: { method: "venetian", folds: 5 } });
 perm.pValue; perm.observedStatistic; perm.nullStatistics;
+const right = await pw.permutationTest(pw.pipeline(pw.snv(), pw.plsda({ components: 3 })), kinds, { cv: { method: "venetian", folds: 5 } }); // of classes
 
 // Do two models predict the same test rows equally well? (paired sign flips)
 const pls2 = await pw.pipeline(pw.snv(), pw.pls({ components: 2 })).fit(cal);
@@ -8246,13 +8247,24 @@ const steps = pw.stepGrid(pw.savgol, { window: [7, 11, 15], polyOrder: 2, deriva
   at both levels (`NESTED_GROUP_LEAKAGE`).
 - `permutationTest(workflow, dataset, options)` ports
   `modelSelection.permutationTest`: a pipeline template is cross-validated
-  with `cv` (split, `scoring`, `aggregation`, `weights`), or a function
+  with `cv` (folds or `splits`, `groups`, `scoring`, `aggregation`,
+  `weights`), or a function
   `(dataset) => number | { score, scoring }` does everything that learns
   itself (a nestedValidate result can be returned as it is; a gridSearch
   result has `bestScore`, not `score`, so return `{ score: search.bestScore,
   scoring: search.scoring }`, as PATworks reads only `Score`; fitted
   pipelines of a returned result are disposed once its score is read, so
-  memory stays flat over the shuffles). The responses are shuffled `numPermutations`
+  memory stays flat over the shuffles). Of a classification pipeline the
+  classes are shuffled, and its statistic is `crossValidate`'s score of it
+  ("auto": the balanced accuracy of `plsda()`, else the accuracy). A function
+  gets the reference values shuffled, or the classes where no row has a
+  reference value; where its result for the real data names a classification
+  metric and the data have classes, these move with the values, in the same
+  orders. `shuffle: "y"` or `"classes"` asks for one of them alone. Before
+  this, such a function saw the same classes in every shuffle and got p = 1.
+  When no shuffle changed the statistic, `warnings` says so: that can be
+  right, as with a classifier that names the largest class for every sample.
+  The responses are shuffled `numPermutations`
   times (199; at most 100000, `pw.MAX_PERMUTATIONS`, which also bounds
   supplied orders) on MATLAB's `mt19937ar` stream from `seed` (2300),
   within `exchangeabilityBlocks` and moving whole `groups` (`true`: the
@@ -8313,10 +8325,17 @@ scikit-learn's accuracy, balanced accuracy and MCC; and for seven pipelines
 `gridSearch` of k-NN, discriminant analysis and PLS-DA with four settings each
 gives the accuracies and balanced accuracies of `GridSearchCV` on these lists
 (1e-12) and its choice, MCC of PLS-DA on iris those of scikit-learn, and one
-candidate `crossValidate` of it for the seven pipelines, on lists and folds. `tests/searches.rs` holds folds given as
+candidate `crossValidate` of it for the seven pipelines, on lists and folds.
+`permutationTest` with six given orders gives the statistics computed in
+Python on the repeated folds and the time windows (PLS1 1e-11, the three
+classifiers 1e-12), and for every pipeline those of `crossValidate` on data
+reordered by hand. `tests/searches.rs` holds folds given as
 splits to the bits of the fold ids. The same script holds 49 results of all
 searches with folds, bit for bit, as they were before.
 On beer (40 x 926) 50 candidates take 0.1 s on 5 folds and 0.3 s on 5 x 5.
+199 shuffles of a classifier on 5 folds take 1 to 4 s there, but 220 s with
+`discriminantAnalysis()`, which solves a system as large as the number of
+variables for every fit: put `pca()` before it.
 
 ### In the page: Model checks
 

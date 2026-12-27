@@ -11,7 +11,7 @@
 // first call of one of them. No DOM.
 
 /** The functions, made with what they take from patworks.js, which is the caller. */
-export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes, adaptationOptions, adaptationWhole, alignedResponses, applySteps, buildPlan, callback, chainPayload, chainPredictions, checkFlat, checkInput, checkReferences, checkSplitGroups, checkStageNames, classMetric, computedFeatures, core, countedResponses, countList, cvScores, Dataset, declared, describeScreeningStep, describeWorkflow, emLog, engineCall, engineFailure, engineSteps, fitWarnings, FittedClassifier, FittedPipeline, flag, foldIdCodes, foldSplits, formatG, frozenCopy, groupCodes, groupsAcrossFolds, heldOut, inPlace, isPipelineTemplate, isPlainObject, isRefitFitted, labelCodes, labelJSON, labelsOf, labelsTogether, leakWarnings, makeSplits, MAX_PERMUTATIONS, METRIC_NAMES, metricDefinition, missingPredictors, MODELS, namedLabels, namingSplitSeed, nanOf, oneOf, onePredicted, oneResponseModel, oneWeightsOption, onlyOptions, outOfFold, partOfY, PatworksError, pipeline, plainCopy, planOf, pls, plsda, positive, positiveFinite, Predictions, probability, refitFailure, report, requireBoolean, requireClasses, requireEngine, requireFinite, requireWhole, resolvePlan, resolveSplit, resolveSteps, responseMatrix, rowsTogether, rowWeights, sameAxis, scoreResponse, SCREEN_RESERVED, searching, searchInput, searchScoring, selectionEngineError, selectionError, selectorGroupCodes, severalPart, shown, spectraOf, SPLIT_KEYS, splitCodes, splitDesign, splitRecord, stable, StepChain, uncertaintyError, uncertaintyFailure, unpackResult, viaCopies, viaExtras, wholeNumber, withExtrasModel, workflowError, workflowFolds, workflowOptions, xengine }) {
+export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes, adaptationOptions, adaptationWhole, alignedResponses, applySteps, buildPlan, callback, chainPayload, chainPredictions, checkFlat, checkInput, checkReferences, checkSplitGroups, checkStageNames, classMetric, classScoring, computedFeatures, core, countedResponses, countList, cvScores, Dataset, declared, describeScreeningStep, describeWorkflow, emLog, engineCall, engineFailure, engineSteps, fitWarnings, FittedClassifier, FittedNativeClassifier, FittedPipeline, flag, foldIdCodes, foldSplits, formatG, frozenCopy, groupCodes, groupsAcrossFolds, heldOut, inPlace, isPipelineTemplate, isPlainObject, isRefitFitted, labelCodes, labelJSON, labelsOf, labelsTogether, leakWarnings, makeSplits, MAX_PERMUTATIONS, METRIC_NAMES, metricDefinition, missingPredictors, MODELS, namedLabels, namingSplitSeed, nanOf, oneOf, onePredicted, oneResponseModel, oneWeightsOption, onlyOptions, partOfY, PatworksError, pipeline, plainCopy, planOf, pls, plsda, positive, positiveFinite, Predictions, probability, refitPart, report, requireBoolean, requireClasses, requireEngine, requireFinite, requireWhole, resolvePlan, resolveSplit, resolveSteps, responseMatrix, rowsTogether, rowWeights, sameAxis, scoreResponse, SCREEN_RESERVED, searching, searchInput, searchScoring, selectionEngineError, selectionError, selectorGroupCodes, severalPart, shown, spectraOf, SPLIT_KEYS, splitCodes, splitDesign, splitRecord, stable, StepChain, uncertaintyError, uncertaintyFailure, unpackResult, viaCopies, viaExtras, wholeNumber, withExtrasModel, workflowError, workflowFolds, workflowOptions, xengine }) {
   /** The ids to give back for `labels` that labelsTogether() may have written otherwise: a list keeps its own. */
   const idsGiven = (given, labels) => (typeof given === "string" ? labels : [...new Set(given)]);
 
@@ -1753,7 +1753,7 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
     };
   }
 
-  const PERMUTATION_OPTIONS = ["numPermutations", "direction", "seed", "exchangeabilityBlocks", "groups", "permutations", "returnPermutations", "cv", "onProgress"];
+  const PERMUTATION_OPTIONS = ["numPermutations", "direction", "seed", "exchangeabilityBlocks", "groups", "permutations", "returnPermutations", "cv", "shuffle", "onProgress"];
 
   /**
    * Port of patworks.modelSelection.permutationTest: compute a statistic of
@@ -1761,15 +1761,21 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
    * of them, and count how often a shuffle scores at least as well:
    * pValue = (1 + extremeCount) / (1 + numPermutations).
    * `workflow` is either a pipeline template, cross-validated with the
-   * options in `cv` ({ method, folds, blockSize, seed, scoring, aggregation,
-   * weights }, default: 5 venetian folds, pooled RMSE), or a function
+   * options in `cv` ({ method, folds, blockSize, seed, foldIds or splits,
+   * groups, scoring, aggregation, weights } as crossValidate's, default: 5
+   * venetian folds, pooled RMSE), or a function
    * (dataset) => number | { score, scoring } that does everything that learns
    * from the data itself (it gets the dataset with its responses shuffled; a
    * crossValidate or nestedValidate result can be returned as it is, its fitted
    * pipelines are disposed once its score is read; of a gridSearch result, with
    * refit: false, return { score: search.bestScore, scoring: search.scoring }).
    * A scoring function (scoring "custom") names no metric, so direction must
-   * then be given. Several responses stay together in their rows. options:
+   * then be given. Several responses stay together in their rows.
+   * Shuffled is what the workflow predicts. Of a classification pipeline that
+   * are the classes, and its statistic is crossValidate's score of it. Of a
+   * function it is y, or the classes where no row has a reference value; where
+   * the result for the real data names a classification metric and the data
+   * have classes, these move with y, in the same row orders. options:
    *   numPermutations        default 199 (at most MAX_PERMUTATIONS)
    *   direction              "auto" (from the returned scoring), "minimize"
    *                          or "maximize" (required for a bare number)
@@ -1782,7 +1788,11 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
    *   permutations           row orders to use instead (0-based, one list of
    *                          all rows each)
    *   returnPermutations     keep the row orders used (default false)
+   *   shuffle                of a function: "y" or "classes", that alone,
+   *                          instead of what is said above
    *   onProgress             ({ stage: "permutations", done, total })
+   * When no shuffle changed the statistic, p is 1 whatever the data say, and
+   * `warnings` says so.
    * With a template, the preprocessing of every fold is computed once (no
    * ported preprocessing step reads the response), so a shuffle costs the
    * model fits; a template with selector steps (foldPLSSelector,
@@ -1790,7 +1800,7 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
    * covSelSelector, recursivePLSSelector) refits them
    * on every training fold of every shuffle, as crossValidate does. Its
    * cross-validation's warnings (grouped data split row-wise) are returned.
-   * A template ending with a wave-7 regressor, or a predictionEnsemble(), is
+   * A template ending with a wave-7 regressor or a classifier, or a predictionEnsemble(), is
    * refitted on every fold of every shuffle (preprocessing included). Leading
    * row-wise steps are applied once in all of these.
    */
@@ -1807,9 +1817,15 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
       const onProgress = callback(o.onProgress, "onProgress");
       const { Y, responseNames } = dataset;
       const columns = [...responseNames.keys()];
-      if (!Y.every(Number.isFinite)) {
+      const shuffle = o.shuffle === undefined ? null : oneOf(o.shuffle, "shuffle", ["y", "classes"]);
+      const how = typeof workflow === "function" ? null : resolvePlan(isPipelineTemplate(workflow) ? workflow : null, "permutationTest", { got: describeWorkflow(workflow), responses: responseNames });
+      if (how && shuffle) throw new PatworksError("INVALID_OPTION", "shuffle is for a workflow that is a function: a pipeline says itself what it predicts, and that is shuffled.");
+      // The classes alone: PATworks' Y, which is the class labels where a SpectralData has no responses.
+      const byClass = how ? how.model.kind === "classifier" : shuffle === "classes" || (!shuffle && dataset.classes !== null && Y.every(Number.isNaN));
+      if (byClass) requireClasses(dataset, how ? "permutationTest of a classifier" : 'shuffle: "classes"');
+      else if (!Y.every(Number.isFinite)) {
         const has = dataset.hasReference();
-        const go = responseNames.length > 1 ? ` These rows lack one: ${dataset.ids.filter((_, i) => !has[i]).join(", ")}. Leave them out with data.whereReferences().` : "";
+        const go = `${responseNames.length > 1 ? ` These rows lack one: ${dataset.ids.filter((_, i) => !has[i]).join(", ")}. Leave them out with data.whereReferences().` : ""}${!how && !shuffle && dataset.classes ? ' Or shuffle the classes: { shuffle: "classes" }.' : ""}`;
         throw workflowError("patworks:modelSelection:ResponseSize", `Y must contain finite responses or labels in sample rows.${go}`);
       }
       const exchangeId = "patworks:modelSelection:PermutationExchangeability";
@@ -1855,59 +1871,70 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
             }
           }
         }
-        // The statistic of the workflow for the references `y` (of several responses row by row): [value, scoring],
-        // scoring "" when the workflow names no metric (a number, or a scoring
+        // The statistic of the workflow for the references `y` (of several responses row by row) and the classes, each null where
+        // it is as given: [value, scoring], scoring "" when the workflow names no metric (a number, or a scoring
         // function: "custom").
         let evaluate;
         let warnings = [];
-        const how = typeof workflow === "function" ? null : resolvePlan(isPipelineTemplate(workflow) ? workflow : null, "permutationTest", { got: describeWorkflow(workflow), responses: responseNames });
-        if (how?.loop === "refit") {
-          // Every fold refitted per shuffle: the engine's loops do not take this model, or its filters, which learn from the shuffled responses.
-          ({ evaluate, warnings } = await refitPermutationEvaluator(workflow, dataset, o, requested, how));
-        } else if (how) {
-          const cv = workflowOptions("permutationTest's cv", o.cv, [...SPLIT_KEYS, "scoring", "aggregation", "weights"]);
+        const dataOf = (y, classes) => new Dataset({ ...dataset, ...(y && inPlace(dataset, y)), ...(classes && { classes }) });
+        if (how) {
+          const loops = await refitPart.get();
+          const cv = workflowOptions("permutationTest's cv", o.cv, [...SPLIT_KEYS, "splits", "groups", "scoring", "aggregation", "weights"]);
+          const last = workflow.steps?.at(-1); // (an ensemble has none)
           // A scoring function names no metric: permutationTest's direction
-          // must then be given (PATworks: an unnamed Scoring).
+          // must then be given (PATworks: an unnamed Scoring). "auto" is what
+          // crossValidate scores such a pipeline by.
           const custom = typeof cv.scoring === "function";
-          const scoring = searchScoring("permutationTest", { ...cv, direction: custom ? requested : "auto", scoring: cv.scoring ?? "auto" });
-          checkInput(how, dataset);
-          const plan = workflowFolds(dataset, cv, workflow);
-          warnings = plan.warnings;
+          const usual = !byClass ? "rmse" : last.op === "plsda" ? "balancedAccuracy" : "accuracy";
+          const scoring = searchScoring("permutationTest", { ...cv, direction: custom ? requested : "auto", scoring: cv.scoring ?? "auto" }, usual);
+          if (byClass && !custom) classScoring(scoring.metric);
+          checkInput(how, dataset, byClass ? {} : { response: !how.several });
+          const plan = loops.searchPlan(dataset, cv);
+          warnings = leakWarnings(dataset, plan, workflow);
           const weights = rowWeights(cv.weights, n);
-          const last = workflow.steps[workflow.steps.length - 1];
-          const pre = workflow.steps.slice(0, -1);
-          checkFlat(pre, dataset);
-          if (how.loop === "engine-chain") {
-            // Steps may learn from the responses: each shuffle refits them on
-            // every training fold (the chain cross-validation).
-            evaluate = async (y) => {
-              let predicted;
-              try {
-                predicted = chainPredictions(workflow, dataset, plan, y);
-              } catch (error) {
-                throw engineFailure(error, "CV_FAILED", dataset, plan);
-              }
-              return [(await cvScores(scoring, y, predicted, plan.foldIds, weights)).score, scoring.metric ?? ""];
-            };
+          if (how.loop === "refit" || (plan.splits && how.loop === "engine-chain")) {
+            // Every fold refitted per shuffle: the engine's loops do not take this model, or its filters, which learn from the shuffled responses, or a list of splits.
+            evaluate = await refitPermutationEvaluator(workflow, dataset, { cv, plan, scoring, weights, warnings, how, byClass, dataOf, loops });
           } else {
-            try {
-              runner = new (xengine().PreparedCvRun)(engineSteps(pre), MODELS[last.op].engine, dataset.X, n, dataset.cols, Float64Array.from(dataset.axis), plan.foldIds, last.components ?? 1, last.fitIntercept ?? true, last.scale, new Uint32Array(0));
-            } catch (error) {
-              throw engineFailure(error, "CV_FAILED", dataset, plan);
-            }
-            evaluate = async (y) => {
-              let predicted;
-              try {
-                predicted = runner.run(y);
-              } catch (error) {
-                throw engineFailure(error, "CV_FAILED", dataset, plan);
-              }
-              return [(await cvScores(scoring, y, predicted, plan.foldIds, weights)).score, scoring.metric ?? ""];
+            const pre = workflow.steps.slice(0, -1);
+            const { data, part, splits } = loops.engineRows(dataset, plan);
+            checkFlat(pre, data);
+            const score = async (y, predicted) => {
+              const { score } = await (plan.splits ? loops.scoreHeld(workflow, dataOf(y), scoring, predicted, plan, weights) : cvScores(scoring, y, predicted, plan.foldIds, weights));
+              return [score, scoring.metric ?? ""];
             };
+            if (how.loop === "engine-chain") {
+              // Steps may learn from the responses: each shuffle refits them on
+              // every training fold (the chain cross-validation).
+              evaluate = async (y) => {
+                let predicted;
+                try {
+                  predicted = chainPredictions(workflow, dataset, plan, y);
+                } catch (error) {
+                  throw engineFailure(error, "CV_FAILED", dataset, plan);
+                }
+                return score(y, predicted);
+              };
+            } else {
+              try {
+                runner = new (xengine().PreparedCvRun)(engineSteps(pre), MODELS[last.op].engine, data.X, data.rows, data.cols, Float64Array.from(data.axis), plan.foldIds ?? new Uint32Array(0), last.components ?? 1, last.fitIntercept ?? true, last.scale, splits);
+              } catch (error) {
+                throw loops.planFailure(error, data, plan);
+              }
+              evaluate = async (y) => {
+                let predicted;
+                try {
+                  predicted = runner.run(part ? Float64Array.from(part, (row) => y[row]) : y);
+                } catch (error) {
+                  throw loops.planFailure(error, data, plan);
+                }
+                return score(y, predicted);
+              };
+            }
           }
         } else {
-          evaluate = async (y) => {
-            const result = await workflow(new Dataset({ ...dataset, ...inPlace(dataset, y) }));
+          evaluate = async (y, classes) => {
+            const result = await workflow(dataOf(y, classes));
             let value = result;
             let scoring = "";
             if (value && typeof value === "object" && "score" in value) {
@@ -1925,8 +1952,8 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
           };
         }
 
-        const y = Float64Array.from(Y);
-        const [observed, scoring] = await evaluate(y);
+        const y = byClass ? null : Float64Array.from(Y);
+        const [observed, scoring] = await evaluate(y, null);
         // Direction: an explicit one must agree with a named metric; "auto"
         // follows the metric the workflow reports.
         let direction = requested;
@@ -1947,13 +1974,29 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
             'direction "auto" needs a workflow that returns { score, scoring } with a named metric (a pipeline template does); otherwise set direction "minimize" (errors such as RMSE) or "maximize" (R²).',
           );
         }
+        const withClasses = byClass || (!how && !shuffle && named && dataset.classes !== null && metricDefinition(scoring).task === "classification");
         const nullStatistics = new Float64Array(drawCount);
         const permutations = keep ? [] : null;
+        let changed = false;
         for (let d = 0; d < drawCount; d++) {
           const rows = supplied ? supplied[d] : draws.next();
-          nullStatistics[d] = (await evaluate(partOfY(y, columns.length, rows, columns)))[0];
+          const values = y && partOfY(y, columns.length, rows, columns);
+          const classes = withClasses ? Array.from(rows, (row) => dataset.classes[row]) : null;
+          changed ||= Boolean(values?.some((v, i) => v !== y[i]) || classes?.some((c, i) => c !== dataset.classes[i]));
+          try {
+            nullStatistics[d] = (await evaluate(values, classes))[0];
+          } catch (error) {
+            // Shuffled classes can leave the rows of a fold without one of them.
+            if (!(how && byClass && error instanceof PatworksError)) throw error;
+            throw new PatworksError(error.code, `Shuffle ${d + 1} of ${drawCount}: ${error.message}`, error.details);
+          }
           if (keep) permutations.push(Array.from(rows));
           await report(onProgress, { stage: "permutations", done: d + 1, total: drawCount });
+        }
+        if (changed && nullStatistics.every((v) => v === observed)) {
+          const what = byClass ? "the classes" : withClasses ? "the reference values and the classes" : "the reference values";
+          const why = how ? "The model gives the same result whatever it learns, as one that names the largest class for every sample" : `The workflow does not use what was shuffled (say shuffle: "${byClass ? "y" : "classes"}" for the ${byClass ? "reference values" : "classes"} instead), or gives the same result whatever it learns`;
+          warnings.push(`No shuffle of ${what} changed the statistic, so p is 1 whatever the data say. ${why}.`);
         }
         const maximize = direction === "maximize";
         const extremeCount = nullStatistics.filter((v) => (maximize ? v >= observed : v <= observed)).length;
@@ -1987,42 +2030,41 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
    */
   function releaseFitted(result, depth = 0) {
     if (!result || typeof result !== "object" || depth > 4) return;
-    if (result.bestEstimator instanceof FittedPipeline || isRefitFitted(result.bestEstimator)) result.bestEstimator.dispose();
+    const { bestEstimator: fitted } = result;
+    if ([FittedPipeline, FittedClassifier, FittedNativeClassifier].some((kind) => fitted instanceof kind) || isRefitFitted(fitted)) fitted.dispose();
     if (Array.isArray(result.outerFolds)) for (const fold of result.outerFolds) releaseFitted(fold?.search, depth + 1);
   }
 
   /**
    * permutationTest's statistic for a template that is refitted on every fold: the
-   * cross-validated score with the options in `o.cv`, every fold refitted on
-   * the shuffled responses (leading row-wise steps are shared, see searching);
-   * several responses are fitted and scored together in responses.js.
+   * cross-validated score with the options in `cv`, every fold or split of
+   * `plan` refitted on the shuffled responses or classes (leading row-wise
+   * steps are shared, see searching); several responses are fitted and scored
+   * together, and labels scored, in responses.js. What the folds say of the
+   * data as they are is added to `warnings`.
    */
-  async function refitPermutationEvaluator(workflow, dataset, o, requested, how) {
-    const cv = workflowOptions("permutationTest's cv", o.cv, [...SPLIT_KEYS, "scoring", "aggregation", "weights"]);
-    const custom = typeof cv.scoring === "function";
-    const scoring = searchScoring("permutationTest", { ...cv, direction: custom ? requested : "auto", scoring: cv.scoring ?? "auto" });
-    checkInput(how, dataset, { response: !how.several });
-    const plan = workflowFolds(dataset, cv, workflow);
-    const weights = rowWeights(cv.weights, dataset.rows);
-    const apart = how.several ? await severalPart.get() : null;
-    const warnings = [...plan.warnings, ...(apart?.mixedUnits(dataset, cv, "The statistic is the mean RMSE", "the p-value", `data.response(${JSON.stringify(dataset.responseNames[0])}) tests one alone`, 'cv: { scoring: "r2" }') ?? [])];
+  async function refitPermutationEvaluator(workflow, dataset, { cv, plan, scoring, weights, warnings, how, byClass, dataOf, loops }) {
+    const apart = how.several || byClass ? await severalPart.get() : null;
+    const classed = byClass ? apart.classified(workflow, dataset, "permutationTest of a classifier") : null;
+    if (how.several) for (const text of apart.mixedUnits(dataset, cv, "The statistic is the mean RMSE", "the p-value", `data.response(${JSON.stringify(dataset.responseNames[0])}) tests one alone`, 'cv: { scoring: "r2" }')) warnings.push(text);
     const doubted = new Map(); // each doubt of the shuffles: its place in `warnings`, and in how many of them
     let first = true; // (the references as they are: no shuffle changes how the gaps are filled)
-    const evaluate = async (y) => {
-      const shuffled = new Dataset({ ...dataset, ...inPlace(dataset, y) });
+    return async (y, classes) => {
+      const shuffled = dataOf(y, classes);
       const own = emLog(plan.numFolds);
-      const { predictions, em } = apart ? await apart.sharedFits([workflow], shuffled, plan)(workflow) : { predictions: await outOfFold(workflow, shuffled, plan.foldIds, refitFailure(dataset, plan), own), em: own };
-      if (first) warnings.push(...em.warnings);
-      else for (const text of em.doubts.keys()) {
+      const { predictions, em } = how.several ? await apart.sharedFits([workflow], shuffled, plan, plan.splits && loops.splitFailure(plan))(workflow) : { predictions: await loops.refittedHeld(workflow, shuffled, plan, own, classed), em: own };
+      if (first) {
+        const said = classed ? [...(plan.splits ? apart.unlearned(dataset, plan.splits) : []), ...classed.said(predictions, plan.rows ?? [...dataset.ids.keys()], weights).warnings] : [];
+        for (const text of [...em.warnings, ...said]) warnings.push(text);
+      } else for (const text of em.doubts.keys()) {
         const { at = warnings.length, count = 0 } = doubted.get(text) ?? {};
         doubted.set(text, { at, count: count + 1 });
-        warnings[at] = `With the reference values shuffled, ${count + 1} ${count ? "times" : "time"}: ${text}`;
+        warnings[at] = `With the ${byClass ? "classes" : "reference values"} shuffled, ${count + 1} ${count ? "times" : "time"}: ${text}`;
       }
       first = false;
-      const { score } = await (apart ? apart.searchScores(workflow, shuffled, scoring, predictions, plan, weights) : cvScores(scoring, y, predictions, plan.foldIds, weights));
+      const { score } = await loops.scoreHeld(workflow, shuffled, scoring, classed ? predictions.labels : predictions, plan, weights, apart);
       return [score, scoring.metric ?? ""];
     };
-    return { evaluate, warnings };
   }
 
   // ---- randomizationTest

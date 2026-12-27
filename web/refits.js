@@ -54,6 +54,19 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
     return Uint32Array.from(splits.flatMap(({ trainIndices: train, testIndices: test }) => [train.length, test.length, ...train.map((row) => place(row)), ...test.map((row) => place(row))]));
   }
 
+  /**
+   * What the engine's loops get of `dataset` on `plan`: { data, splits, part }.
+   * A row that no split has goes to no step, as one that a step refuses is no
+   * fault of the model: `part` are the rows that are left, null for all.
+   */
+  function engineRows(dataset, plan) {
+    const listed = plan.splits && new Set(plan.splits.flatMap((s) => [...s.trainIndices, ...s.testIndices]));
+    if (!listed || listed.size === dataset.rows) return { part: null, data: dataset, splits: plan.flat ?? NONE };
+    const part = [...listed].sort((a, b) => a - b);
+    const place = new Map(part.map((row, k) => [row, k]));
+    return { part, data: dataset.take(part), splits: flatSplits(plan.splits, (row) => place.get(row)) };
+  }
+
   /** Throws the error of a split of `plan` with its number, in the words of crossValidate. */
   const splitFailure = (plan) => (error, _, k) => {
     const e = asPatworksError(error, "CV_FAILED");
@@ -316,12 +329,7 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
       let numCrossValidations = 0;
       if (built.length) {
         let run;
-        // A row that no split has goes to no step: one that a step refuses is no fault of the candidates.
-        const listed = plan.splits && new Set(plan.splits.flatMap((s) => [...s.trainIndices, ...s.testIndices]));
-        const part = listed && listed.size < dataset.rows ? [...listed].sort((a, b) => a - b) : null;
-        const data = part ? dataset.take(part) : dataset;
-        const place = part && new Map(part.map((row, k) => [row, k]));
-        const splits = part ? flatSplits(plan.splits, (row) => place.get(row)) : (plan.flat ?? NONE);
+        const { data, splits } = engineRows(dataset, plan);
         try {
           run = new (xengine().GridSearchRun)(JSON.stringify(specs), data.X, data.y, data.rows, data.cols, Float64Array.from(data.axis), plan.foldIds ?? NONE, splits);
         } catch (error) {
@@ -1382,5 +1390,7 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
     );
   }
 
-  return { gridSearch, randomSearch, plsPathSearch, plsdaPathSearch, intervalPLSSearch, multiIntervalPLSSearch, bootstrapPLS, bootstrapPCA };
+  // (The first line are the functions; the second serves permutationTest() in studies.js.)
+  return { gridSearch, randomSearch, plsPathSearch, plsdaPathSearch, intervalPLSSearch, multiIntervalPLSSearch, bootstrapPLS, bootstrapPCA,
+    engineRows, planFailure, refittedHeld, scoreHeld, searchPlan, splitFailure };
 }

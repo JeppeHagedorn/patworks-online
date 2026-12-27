@@ -26,6 +26,10 @@ tools/check_searches.mjs. Data: tools/fixtures/contract_data.json (36 rows of
   classifierGrids  GridSearchCV again, on the same lists, for the three
               classifiers below, each with four settings (settings): the mean
               over the splits of the accuracy and of the balanced accuracy
+  permutations  six row orders drawn here; on the first and the third list
+              the statistic of the data as they are and with the references or
+              classes in each order: the RMSE of PLS1 with 3 components, the
+              accuracy of knn and lda, the balanced accuracy of plsda
   iris        MCC of the PLS-DA below without SNV, 1 to 3 components, the rows
               of scikit-learn's iris dealt to 5 folds one by one
   classes     the rows in three classes by the third of the references they are
@@ -246,6 +250,23 @@ def main():
         print(f"{name}: {len(splits)} splits; formulas and scikit-learn differ by {apart:.1e}")
         out["designs"][name] = entry
     out["settings"] = SETTINGS
+    orders = [np.random.default_rng(seed).permutation(N) for seed in range(1, 7)]
+    out["permutations"] = {"orders": [order.tolist() for order in orders], "designs": {}}
+    for name, splits in designs().items():
+        if name in ("repeats", "time"):
+            held = np.concatenate([test for _, test in splits])
+            seen = [(SNV().fit(X[train]).transform(X[train]), SNV().fit(X[train]).transform(X[test])) for train, test in splits]
+
+            def statistic(how, order):
+                if how == "pls":
+                    y = Y[order]
+                    b = [(pls1(own, y[train], 3)[-1], other) for (own, other), (train, _) in zip(seen, splits)]
+                    return rmse(y[held], np.concatenate([(other - xm) @ c + ym for (c, xm, ym), other in b]))
+                c = CLASSES[order]
+                labels = np.concatenate([CLASSIFIERS[how](own, c[train], other) for (own, other), (train, _) in zip(seen, splits)])
+                return (balanced_accuracy_score if how == "plsda" else accuracy_score)(c[held], labels)
+
+            out["permutations"]["designs"][name] = {how: [float(statistic(how, order)) for order in (np.arange(N), *orders)] for how in ("pls", *CLASSIFIERS)}
     flowers = load_iris()
     kinds = flowers.target_names[flowers.target]
     fold = np.arange(len(kinds)) % 5

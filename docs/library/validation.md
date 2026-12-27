@@ -277,23 +277,24 @@ if (!whole && new Set(cal.groups).size > 1) print("The folds on screen divide ba
 - Title: Permutation test
 - Stage: validate
 - Purpose: Asks whether the model does better than chance, by fitting it to shuffled reference values.
-- Use it when: There are few samples or many wavelengths, and a low error could be luck. Several responses are tested together, as the values of a sample stay together.
+- Use it when: There are few samples or many wavelengths, and a low error could be luck. Of a classifier the classes are shuffled, and the share of right ones is compared. Several responses are tested together, as the values of a sample stay together.
 - Not when: You want to compare two models; use the paired comparison. A small p-value does not say that the model is good enough. This call keeps the number of components in every shuffle: if you picked that number from the RMSECV curve, p comes out too low. Choosing it again in every shuffle is the honest test; the test on the page can do that.
 - Also called: chance, overfitting, y scrambling, randomisation, p-value, significance, chance correlation, y-randomization, response permutation
 - Needs: response
 - On the page: check-perm
 - Compare with: nestedValidate, randomizationTest
-- Evidence: workflows_patworks.json#permutationTest; workflows_reference.json#permutationTest
+- Evidence: workflows_patworks.json#permutationTest; workflows_reference.json#permutationTest; searches_reference.json#permutations
 - Time: 26 s
 
 | Option | What it does | Unit | Default | Start with |
 | --- | --- | --- | --- | --- |
 | numPermutations | Shuffles; the smallest possible p-value is 1 / (shuffles + 1) | | 199 | 199; 999 for a report |
-| cv | How the samples are divided, and the score that is compared | | { "method": "venetian", "folds": 5 } | as your model |
+| cv | How the samples are divided, and the score that is compared: the options of cross-validation, with splits (repeats, hold-outs, time windows) too | | { "method": "venetian", "folds": 5 } | as your model |
 | direction | Whether a high or a low score is good | | "auto" | follows the score |
 | groups | Shuffles whole batches: scans of one sample stay together. true for the batches of the data, or the name of another column of the samples. The batches must be of equal size, or the test is refused. With fewer than 7 there are too few orders for a low p: 3 batches have 6, so p stays near 1/6 or above | | none | true with 7 or more batches of equal size |
 | exchangeabilityBlocks | Shuffles only within these blocks, for example within a day: a label for each sample, or the name of a column of the samples | | none | "Day", if that is such a column |
 | permutations | Your own shuffles instead of random ones | | none | leave out |
+| shuffle | Only when you test a function of yours: what is shuffled, "y" the reference values or "classes". Left out, it is the reference values, and with them the classes when the function gives a score of classes | | none | leave out |
 | returnPermutations | Keeps the shuffles used | | false | false |
 
 <!-- expect: observed RMSECV \d+\.\d{4}, p = [01]\.\d{3} \(99 shuffles of (single samples|whole batches), smallest possible 0\.010\) -->

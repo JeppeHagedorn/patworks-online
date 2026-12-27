@@ -692,10 +692,11 @@ console.log("API: selectors that learn from a response, and knnRegression() in t
   const bias = await pw.correctBias(fittedReg, shifted);
   check("correctBias of a fitted knnRegression() pipeline: fitted, predictions shifted by its intercept", Number.isFinite(bias.statistics.intercept) && (await bias.model.predict(test)).values.length === test.rows);
   fittedReg.dispose();
-  // A classifier pipeline is named in permutationTest's and correctBias' refusals.
+  // A classifier pipeline is permuted by its classes, and named in correctBias' refusal.
+  const byClass = await pw.permutationTest(pw.pipeline(pw.snv(), pw.knn({ neighbors: 3 })), cal, { numPermutations: 2 });
+  check("permutationTest of a knn() pipeline: the accuracy of crossValidate", byClass.scoring === "accuracy" && byClass.observedStatistic === (await pw.crossValidate(pw.pipeline(pw.snv(), pw.knn({ neighbors: 3 })), cal, { method: "venetian", folds: 5 })).score, String(byClass.observedStatistic));
   const knnCls = await pw.pipeline(pw.snv(), pw.knn({ neighbors: 3 })).fit(cal);
   for (const [what, run, code, pattern] of [
-    ["permutationTest of a knn() pipeline", () => pw.permutationTest(pw.pipeline(pw.snv(), pw.knn({ neighbors: 3 })), cal, { numPermutations: 2 }), "UNSUPPORTED_PIPELINE", /a classification pipeline \(knn\(\)\).*classification pipelines are not taken/],
     ["correctBias of a fitted knn() pipeline", () => pw.correctBias(knnCls, test), "BIAS_MODEL", /needs a regression model; knn\(\) predicts class labels/],
   ]) {
     let error = null;
