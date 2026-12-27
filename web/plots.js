@@ -3612,6 +3612,127 @@ export function functions({ Dataset, PatworksError, engineCall, fitSteps, format
     };
   }
 
+  // ------------------------------------------------- comparisons and classes
+
+  /** What is wrong with an option that is one of a few words, thrown. */
+  function oneOf(name, option, value, words) {
+    if (!words.includes(value)) throw refuse("INVALID_OPTION", `${option} of ${name} must be ${words.slice(0, -1).map((word) => `"${word}"`).join(", ")} or "${words.at(-1)}"; got ${shown(value)}.`);
+  }
+  /** What came in place of a result. */
+  const whatWas = (value) => `got ${value instanceof Dataset ? "a dataset" : value !== null && typeof value === "object" ? "something that is none" : shown(value)}`;
+  /** A difference that is zero but for rounding, as of two models that are the same, reads 0. */
+  const noRounding = (value, size) => (Math.abs(value) < 1e-12 * size ? 0 : value);
+  const signed = (value) => `${value > 0 ? "+" : ""}${numberText(value)}`;
+
+  /**
+   * comparison(result, { response, view, level, title, subtitle }): whether the
+   * second of two models is better on the same samples (patworks.plot.comparison;
+   * its two views together are plotting.plotPairedModelComparison). `result`:
+   * what pairedModelComparison() gives. `view: "errors"`: the size of the error
+   * of each sample with one model against that with the other; "groups": the
+   * change in RMSE of each batch, specimen or split. `level`: which of these,
+   * "auto" being batches where the result has them, then specimens, then the
+   * splits. `response`: the name of one, needed of several.
+   */
+  async function comparison(result, options) {
+    const name = "plots.comparison()";
+    options ??= {};
+    onlyOptions(name, options, ["response", "view", "level", "title", "subtitle"]);
+    const { response: asked, view = "errors", level: wanted = "auto" } = options;
+    oneOf(name, "view", view, ["errors", "groups"]);
+    oneOf(name, "level", wanted, ["auto", "batch", "specimen", "split"]);
+    const { appearances, summary: all, modelNames, intervals = [], source, confidence } = result ?? {};
+    if (!Array.isArray(appearances) || !Array.isArray(all) || !all.length || !Array.isArray(modelNames) || modelNames.length !== 2) throw refuse("INVALID_OPTION", `${name} takes what pw.pairedModelComparison(cal, first, second) gives, two models' predictions of the same samples; ${whatWas(result)}.`, "patworks:plot:ComparisonResult");
+    const names = all.map((row) => row.response);
+    if ((asked === undefined || asked === null) && names.length > 1) throw refuse("SEVERAL_RESPONSES", `${name} draws one response, and this result has ${names.length} (${names.map((one) => JSON.stringify(one)).join(", ")}): say which, as in { response: ${JSON.stringify(names[0])} }.`, "patworks:plot:ComparisonResponse");
+    const place = asked === undefined || asked === null ? 0 : names.findIndex((one) => typeof asked === "string" && one.trim().toLowerCase() === asked.trim().toLowerCase());
+    if (place < 0) throw refuse("INVALID_OPTION", `response of ${name} is the name of a response of the result (${names.map((one) => JSON.stringify(one)).join(", ")}); got ${shown(asked)}.`, "patworks:plot:ComparisonResponse");
+    const [response, summary] = [names[place], all[place]];
+    const rows = appearances.filter((row) => row.response === response && row.included);
+    if (!rows.length) throw refuse("MISSING_RESPONSES", `No sample has a reference value and a prediction of ${JSON.stringify(response)} by both models.`, "patworks:plot:ComparisonResponse");
+    const [first, second] = modelNames.map(String);
+    const interval = intervals.find((row) => row.response === response && row.metric === "DeltaRMSE");
+    const info = {
+      response, modelNames: [first, second], pairs: summary.pairs, rmseA: summary.rmseA, rmseB: summary.rmseB,
+      deltaRMSE: summary.deltaRMSE, deltaRMSELower: interval?.lower ?? NaN, deltaRMSEUpper: interval?.upper ?? NaN, view,
+    };
+    const { title, subtitle } = headings(name, options, {
+      title: view === "errors" ? "Paired prediction errors" : "Change in prediction error",
+      // ("Response 1" is the name that a result gives a response whose name it does not know.)
+      subtitle: [`${second} vs ${first}`, ...(response === "Response 1" ? [] : [response]), ...(source ? [source] : [])].join("  ·  "),
+    });
+    const figure = {
+      figure: FORM,
+      kind: "comparison",
+      title,
+      subtitle,
+      card: [
+        `RMSE  ${first} ${numberText(info.rmseA)}  ·  ${second} ${numberText(info.rmseB)}`,
+        `ΔRMSE ${signed(noRounding(info.deltaRMSE, info.rmseA))}${Number.isFinite(info.deltaRMSELower) ? `  [${numberText(info.deltaRMSELower)} to ${numberText(info.deltaRMSEUpper)}${confidence ? `, ${percent(confidence)} interval` : ""}]` : ""}  ·  n = ${info.pairs}`,
+      ],
+    };
+    const change = `the RMSE of ${second} is ${numberText(info.rmseB)}, that of ${first} ${numberText(info.rmseA)}`;
+
+    if (view === "errors") {
+      const [a, b] = ["predictionA", "predictionB"].map((field) => Float64Array.from(rows, (row) => Math.abs(row[field] - row.observed)));
+      const domain = [0, 1.05 * Math.max(Number.EPSILON, ...(rangeOf(a, b) ?? []))];
+      const drawn = pointsAt({ x: a, y: b, ids: rows.map((row) => row.id), colour: { kind: "none", groups: [] } });
+      const better = rows.filter((_, i) => b[i] < a[i]).length;
+      return {
+        ...figure,
+        panels: [{
+          height: 420,
+          aspect: "equal",
+          x: { label: `${first}: absolute error`, domain },
+          y: { label: `${second}: absolute error`, domain: domain.slice() },
+          marks: [{ mark: "rule", slope: 1, intercept: 0, colour: "reference" }, drawn.points],
+        }],
+        legend: [{ label: `Same error; below it ${second} is better`, colour: "reference", shape: "line" }],
+        ...withNote(drawn.notes),
+        says: `The size of the error of ${samplesOf(rows.length)} with ${second} against that with ${first}: ${better} ${better === 1 ? "is" : "are"} below the line of equal errors, where ${second} is better; ${change}.`,
+        tables: [{ name: "Pairs", columns: [{ name: "Sample", values: rows.map((row) => row.id) }, { name: "Split", values: rows.map((row) => row.split), quiet: true }, { name: "Reference", values: rows.map((row) => row.observed) }, { name: `Error of ${first}`, values: a }, { name: `Error of ${second}`, values: b }] }],
+        info: { ...info, fractionBetterB: better / rows.length },
+      };
+    }
+
+    const { byBatch = [], bySpecimen = [] } = result;
+    const level = wanted !== "auto" ? wanted : byBatch.length ? "batch" : bySpecimen.length ? "specimen" : "split";
+    let groups;
+    if (level === "split") {
+      const splits = new Map();
+      for (const row of rows) {
+        const sums = splits.get(row.split) ?? splits.set(row.split, { group: `Split ${row.split}`, pairs: 0, weight: 0, a: 0, b: 0 }).get(row.split);
+        sums.pairs++;
+        sums.weight += row.weight;
+        sums.a += row.weight * (row.predictionA - row.observed) ** 2;
+        sums.b += row.weight * (row.predictionB - row.observed) ** 2;
+      }
+      groups = [...splits.values()].map(({ group, pairs, weight, a, b }) => ({ group, pairs, rmseA: Math.sqrt(a / weight), rmseB: Math.sqrt(b / weight) }));
+    } else {
+      const table = level === "batch" ? byBatch : bySpecimen;
+      if (!table.length) throw refuse("NO_GROUPS", `This result has no ${level === "batch" ? "batches" : "specimens"}: give pairedModelComparison() ${level === "batch" ? "batches" : "specimenIds"}, one for each row of the data, or draw level: "split".`, "patworks:plot:ComparisonGroups");
+      groups = table.filter((row) => row.response === response && row.pairs > 0).map((row) => ({ group: String(row[level === "batch" ? "batch" : "specimenId"]), pairs: row.pairs, rmseA: row.rmseA, rmseB: row.rmseB }));
+    }
+    for (const row of groups) row.delta = row.rmseB - row.rmseA;
+    groups.sort((x, y) => x.delta - y.delta);
+    const deltas = Float64Array.from(groups, (row) => row.delta);
+    const [betterA, betterB] = [groups.filter((row) => row.delta > 0).length, groups.filter((row) => row.delta < 0).length];
+    const many = { batch: "batches", specimen: "specimens", split: "splits" }[level];
+    return {
+      ...figure,
+      panels: [{
+        height: Math.min(900, Math.max(290, 70 + 24 * groups.length)),
+        x: { label: `RMSE of ${second} minus that of ${first}`, domain: roomy(rangeOf(deltas, [0])) },
+        y: { label: capital(level), domain: [0.4, groups.length + 0.6], categories: groups.map((row) => row.group) },
+        marks: [{ mark: "bars", direction: "h", at: groups.map((_, k) => k + 1), to: deltas, thick: 0.65, colour: groups.map((row) => (row.delta > 0 ? 2 : 1)), names: groups.map((row) => row.group) }, { mark: "rule", axis: "x", at: 0 }],
+      }],
+      legend: [...(betterB ? [{ label: `${second} better (${betterB})`, colour: 1, shape: "square" }] : []), ...(betterA ? [{ label: `${first} better (${betterA})`, colour: 2, shape: "square" }] : [])],
+      says: `The RMSE of ${second} minus that of ${first} for each of ${groups.length} ${groups.length === 1 ? level : many}, from ${groups[0].group} (${signed(noRounding(groups[0].delta, groups[0].rmseA))}) to ${groups.at(-1).group} (${signed(noRounding(groups.at(-1).delta, groups.at(-1).rmseA))}); ${second} is better in ${betterB}. Of all, ${change}.`,
+      tables: [{ name: capital(many), columns: [{ name: capital(level), values: groups.map((row) => row.group) }, { name: "Pairs", values: groups.map((row) => row.pairs) }, { name: `RMSE of ${first}`, values: groups.map((row) => row.rmseA) }, { name: `RMSE of ${second}`, values: groups.map((row) => row.rmseB) }, { name: "ΔRMSE", values: deltas }] }],
+      info: { ...info, level, numGroupsBetterB: betterB },
+    };
+  }
+
   // Each on copies of what it is given, taken as it is called.
   return Object.fromEntries(Object.entries({
     spectra, scores, predicted,
@@ -3619,5 +3740,6 @@ export function functions({ Dataset, PatworksError, engineCall, fitSteps, format
     coefficients, importance, contributions, stability, regions, bootstrap,
     residuals, blandAltman, qq, residualDistribution, intervals, innerRelation,
     outlierMap, distances, latentDiagnostics, regressionInfluence, outlierTriage, influence, mccvOutliers,
+    comparison,
   }).map(([name, make]) => [name, async (...given) => make(...given.map((value) => stable(value)))]));
 }

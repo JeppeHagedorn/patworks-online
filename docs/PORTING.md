@@ -14,7 +14,7 @@ What each status means:
 
 A page view reproduces the question a PATworks plot answers, not its options or its look. A plot is ported when `pw.plots` answers the same question with the same numbers, from a script and in the Library; its look and MATLAB's linked windows are not. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser; rows added in wave 10 were not judged (–). No status claims equality with MATLAB, which has not been run.
 
-Summary: 242 ported, 48 partly ported, 0 in progress, 5 planned, 4 waiting for a real need, 21 excluded, 16 page view, 24 page view in part, 25 no page view yet (of 385).
+Summary: 244 ported, 48 partly ported, 0 in progress, 5 planned, 4 waiting for a real need, 21 excluded, 16 page view, 24 page view in part, 23 no page view yet (of 385).
 
 The 385 rows name 405 of the 410 public functions and classes; the other 5 are old names kept for compatibility, noted at the row of the current name.
 
@@ -430,7 +430,7 @@ The 385 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `candidates` | page view in part | – | – | `index.html#chart-grid-pls`, `index.html#chart-grid-pcr`: one cross-validation curve per preprocessing chain, the selected one thicker, each with its component count marked (`index.html#grid-table` lists them); missing: candidates of your own, the result of `pw.plsPathSearch` or `pw.gridSearch`, a tolerance line |
 | `classScores` | no page view yet | – | – | the Coomans plot; the numbers: `pw.simca` |
 | `coefficients` | ported | – | – | `pw.plots.coefficients`: `pls()`, `pcr()`, `mlr()`, `robustPls()`, `huberPls()`, `predictorEnvelope()`, a rotated PLS, and `svr()` and `lssvm()` with a linear kernel; of several responses the one that `response` names (never the first without a word, which PATworks draws). In the page: `index.html#chart-coef` (PLS and PCR) |
-| `comparison` | no page view yet | – | – | the numbers: `pw.pairedModelComparison` |
+| `comparison` | ported | – | – | `pw.plots.comparison`: of the result of `pw.pairedModelComparison`, a point for each sample with its two errors, or a bar for each batch, specimen or split (`view`, `level`); of several responses the one that `response` names (none: refused); no `Units`, as the result has none |
 | `confusion` | page view | – | – | `index.html#class-confusion-cv`, `index.html#class-confusion-test`: PLS-DA, counts |
 | `contributions` | ported | – | – | `pw.plots.contributions`: Q or T² of one sample of `pls()`, `pcr()`, `pw.pca()`, a rotated or a sparse PCA or a rotated PLS (`fitted.modelContributions()`); SAMPLE and Row are one option, `row`: a name as text, or a number, refused where it is the number of one sample and the name of another |
 | `correlation` | ported | – | – | `pw.plots.correlation`: r of each variable with the response, a column of the file or values of your own (`y`), over the samples that have both; with a fitted pipeline, of the spectra as its model sees them. `Response` is the name of one, as `y` |
@@ -493,7 +493,7 @@ The 385 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `plotCVSplits` | page view in part | – | – | `index.html#batch-card`: for a study with batches, which batches train and which are held out in every fold, with a batch on both sides outlined; by batch, not by sample; missing: studies without batches (there the fold of each sample is a column of the predictions CSV), repeats and gaps |
 | `plotDesignSpace` | no page view yet | – | – | the numbers: `pw.doe.designSpaceMC` |
 | `plotMCCVOutliers` | ported | – | – | `pw.plots.mccvOutliers`: of the result of `pw.mccvOutlierMap`, the SD of the error over its mean size with both cut-offs and the class of each sample; the names of the 12 farthest of those flagged, where PATworks writes all; no `AnnotateFlagged`, no `ShowMetrics` |
-| `plotPairedModelComparison` | no page view yet | – | – | the numbers: `pw.pairedModelComparison` |
+| `plotPairedModelComparison` | ported | – | – | `pw.plots.comparison`: its two panels are two figures, `view: "errors"` and `view: "groups"`, which `plot([…])` draws together; bars in place of stems |
 | `plotPLSComponentSelection` | page view in part | – | – | `index.html#chart-grid-pls` and `index.html#chart-grid-pcr` draw one curve per chain of the page's fixed list, with the best and the selected one marked; `index.html#chart-rmse` draws RMSEC and RMSECV of the chain in use; missing: the result of a search run in a script (`pw.plsPathSearch`, `pw.plsdaPathSearch`) |
 | `plotRegressionResiduals` | ported | – | – | `pw.plots.residuals(statistics, { response, cohorts, unit })` of what `pw.regressionStatistics` gives: a panel for each cohort (at most 12) on the same axes, a batch in one colour in all of them, scans or the means of specimens. In the page: `index.html#chart-residuals`: cross-validation, excluded and test samples |
 | `plotResidualControlChart` | page view | – | – | `monitor.html#chart-ewma`, `monitor.html#chart-cusum` |

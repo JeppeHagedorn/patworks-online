@@ -935,3 +935,38 @@ const farthest = result.rows.reduce((best, row) => (far(row) > far(best) ? row :
 print(`${figure.info.numFlagged} of ${cal.rows} samples are flagged; the one farthest out is ${farthest.id} (${farthest.category})`);
 if (whole && !byBatch) print("The samples were drawn one by one, as there are too few batches: one that is wrong as a whole can then stay hidden.");
 ```
+
+## comparison+plotPairedModelComparison
+
+- Title: figure of two models on the same samples
+- Stage: validate
+- Purpose: Draws the error of each sample with one model against its error with another, or the change in RMSE of each batch.
+- Use it when: You have the paired comparison of two models and want to see where the gain comes from. Points below the line are samples that the second model predicts better. With view: "groups", a gain that comes from one batch alone shows as one long bar among bars on both sides: it may not come back with the next batch.
+- Not when: You want to know whether the gain holds for other samples: read the interval under the figure, and an interval that holds 0 leaves that open. With view: "groups" a batch of a few scans has a bar as long as that of many, so look at its number of pairs. If the second model is the best of many you tried, it looks better than it is.
+- Also called: paired errors, compare two calibrations, which model is better, batch by batch, figure, chart
+- Needs: response
+- Model: crossValidate
+- Compare with: pairedModelComparison, randomizationTest, predicted+PredictedVsActualPlot
+- Evidence: plots_patworks.json#compared.paired; plots_patworks.json#compared.small
+
+| Option | What it does | Unit | Default | Start with |
+| --- | --- | --- | --- | --- |
+| view | "errors": a point for each sample. "groups": a bar for each batch, specimen or split | | "errors" | both, one after the other |
+| level (only with view: "groups") | What the bars are of: "batch", "specimen" or "split"; "auto" takes batches where the comparison was given them, then specimens, then the splits | | "auto" | "auto" |
+| response | The name of the response, where the comparison has several | | none | |
+
+<!-- expect: with a derivative .+ of \d+ samples have a smaller error; the RMSE changes by -?\d\S* -->
+```js
+// The model (template) with a derivative before it, against the model as it is, on the same folds: which samples and which batches gain?
+const [before, model] = [template.steps.slice(0, -1), template.steps.at(-1)];
+const derivative = pw.savgol({ window: 2 * Math.max(1, Math.round(cal.cols / 60)) + 1, polyOrder: 2, derivative: 1 }); // the window follows the number of channels
+const [first, second] = [await pw.crossValidate(template, cal, folds), await pw.crossValidate(pw.pipeline(...before, derivative, model), cal, folds)];
+const unit = whole ? { batches: cal.groups, bootstrapUnit: "batch" } : { specimenIds: cal.ids, bootstrapUnit: "specimen" }; // batches kept whole are drawn whole
+const result = await pw.pairedModelComparison(cal, first, second, { ...unit, modelNames: ["the model", "with a derivative"], numBootstraps: 1000 });
+const figure = await pw.plots.comparison(result, {});
+plot(figure);
+plot(await pw.plots.comparison(result, { view: "groups", level: whole ? "batch" : "split" }));
+const { fractionBetterB, pairs, deltaRMSE } = figure.info;
+print(`with a derivative ${Math.round(fractionBetterB * pairs)} of ${pairs} samples have a smaller error; the RMSE changes by ${deltaRMSE.toFixed(4)}`);
+if (!whole && new Set(cal.groups).size > 1) print("Samples are drawn one by one, but batches differ: the interval is too narrow for new batches.");
+```

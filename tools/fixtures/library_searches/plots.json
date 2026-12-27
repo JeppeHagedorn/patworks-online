@@ -33,5 +33,6 @@
  "residual against leverage": ["RegressionInfluencePlot"],
  "bubble chart": ["OutlierTriagePlot"],
  "why is a sample unusual": ["InfluenceExplorer"],
- "figure monte carlo": ["plotMCCVOutliers"]
+ "figure monte carlo": ["plotMCCVOutliers"],
+ "paired errors": ["comparison+plotPairedModelComparison"]
 }

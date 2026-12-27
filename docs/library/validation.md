@@ -843,7 +843,7 @@ if (!byBatch && new Set(cal.groups).size > 1) print(`The samples count one by on
 - Also called: better, significance, difference, paired, bootstrap, which model
 - Needs: response
 - Model: crossValidate
-- Compare with: randomizationTest, nestedValidate, compareChallenges, writePairedModelReport
+- Compare with: randomizationTest, nestedValidate, compareChallenges, writePairedModelReport, comparison+plotPairedModelComparison
 - Evidence: uncertainty_patworks.json#paired.cases[bootstrapDrawsWholeUnitsAndIsPaired]; uncertainty_reference.json#paired; check_responses.mjs[externalDataMatchByScanAndUseBothPredictions] two responses in PATworks' test
 
 | Option | What it does | Unit | Default | Start with |

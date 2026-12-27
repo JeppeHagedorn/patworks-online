@@ -6159,6 +6159,7 @@ plot(await pw.plots.regressionInfluence(model, cal, { method: "refit" }));   // 
 plot(await pw.plots.outlierTriage(model, beer));                             // what is the matter with which sample
 plot(await pw.plots.influence(model, beer, { samples: ["T3", "C1"] }));     // where in the spectrum it comes from
 plot(await pw.plots.mccvOutliers(await pw.mccvOutlierMap(4, cal)));
+plot(await pw.plots.comparison(paired, { view: "groups" }));                   // of pw.pairedModelComparison()
 ```
 
 PATworks' plots (`patworks.plot`, `patworks.plotting`), one after the other: the
@@ -6358,6 +6359,13 @@ T² lies along the axis here, Q in PATworks. Choosing samples by a click is not 
 
 `plotting.plotMCCVOutliers` (`pw.plots.mccvOutliers`) draws the result of
 `pw.mccvOutlierMap`, whose splits are other ones than MATLAB's for the same seed.
+
+`plot.comparison` and `plotting.plotPairedModelComparison`: of the result of
+`pairedModelComparison()`, the size of the error of each sample with one model
+against that with the other, or the change in RMSE of each batch, specimen or split.
+What PATworks' tests state holds, and the change of each split is that of the
+definition, with weights. What differs: a result of several responses asks which one,
+where PATworks takes the first; the axes have no unit, which the result does not know.
 
 A figure holds at most 2.5 million values, and those of one run at most 120 MB.
 Only the figures near what is on screen hold a bitmap, as Safari allows a page

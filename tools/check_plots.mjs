@@ -2699,6 +2699,86 @@ console.log("\nplots.mccvOutliers(): PATworks' own test, the result it draws, an
   }), []);
 }
 
+// ------------------------------------------------ comparisons and classes
+
+const { comparison } = pw.plots;
+console.log("\nplots.comparison(): PATworks' own tests, the result it draws, and what it refuses\n");
+{
+  const { paired, small: three } = upstream.compared;
+  const against = ({ ids, batch, observed, a, b }, options) => {
+    const set = new pw.Dataset({ name: "pairs", ids, axis: Float64Array.of(1), X: new Float64Array(ids.length), y: Float64Array.from(observed) });
+    return pw.pairedModelComparison(set, { ids, values: a }, { ids, values: b }, { batches: batch, ...options });
+  };
+  const result = await against(paired, { modelNames: paired.names, numBootstraps: paired.bootstraps, bootstrapUnit: "batch" });
+  const figure = await comparison(result);
+  sound("two models of 24 samples", figure);
+  const [table] = figure.tables;
+  const errors = ["a", "b"].map((which) => paired[which].map((v, i) => Math.abs(v - paired.observed[i])));
+  const rmse = errors.map((list) => Math.sqrt(list.reduce((sum, v) => sum + v * v, 0) / list.length));
+  within("the size of the error of each sample with each model", Math.max(apart(column(table, "Error of PLS"), errors[0]), apart(column(table, "Error of SVR"), errors[1])), paired.tol);
+  within("both RMSE, relative", Math.max(Math.abs(figure.info.rmseA / rmse[0] - 1), Math.abs(figure.info.rmseB / rmse[1] - 1)), paired.tol);
+  within("the difference, second minus first, relative", Math.abs(figure.info.deltaRMSE / (rmse[1] - rmse[0]) - 1), paired.deltaTol);
+  const { lower, upper } = result.intervals.find(({ metric }) => metric === "DeltaRMSE");
+  is("the interval is that of the result, on the card too", [figure.info.deltaRMSELower, figure.info.deltaRMSEUpper, figure.card[1].startsWith(paired.card), /\[\S+ to \S+, 95 % interval\]/.test(figure.card[1])], [lower, upper, true, true]);
+  const [{ x, y, aspect, marks }] = figure.panels;
+  is("both axes are the same, with the line of equal errors", [x.domain, aspect, marks[0].slope, marks[0].intercept, x.label], [y.domain, "equal", 1, 0, "PLS: absolute error"]);
+  is("how many the second is better for", figure.info.fractionBetterB, errors[1].filter((v, i) => v < errors[0][i]).length / 24);
+
+  const groups = await comparison(result, { view: "groups" });
+  sound("by batch", groups);
+  const by = groups.tables[0];
+  is("batches where the result has them, those the second gains most on first", [groups.info.level, same(Array.from(column(by, "ΔRMSE")).sort((a, b) => a - b), column(by, "ΔRMSE"))], [paired.level, true]);
+  within("the change of each, by its definition", apart(column(by, "ΔRMSE"), column(by, "Batch").map((name) => {
+    const of = (which) => Math.sqrt(errors[which].filter((_, i) => paired.batch[i] === name).reduce((sum, v) => sum + v * v, 0) / 6);
+    return of(1) - of(0);
+  })), paired.tol);
+  const [bars] = marksOf(groups, "bars");
+  is("a bar for each, orange where the first is better", [bars.direction, same(bars.to, column(by, "ΔRMSE")), bars.colour], ["h", true, Array.from(column(by, "ΔRMSE"), (v) => (v > 0 ? 2 : 1))]);
+  is("the names of the batches along the axis", groups.panels[0].y.categories, column(by, "Batch"));
+
+  const few = await comparison(await against(three), { view: "groups" });
+  is("PATworks' three samples of two batches", [few.info.level, Array.from(few.tables[0].columns.at(-1).values), few.panels[0].y.categories], [three.level, three.delta, three.labels]);
+
+  // Of a cross-validation, by its splits, with weights: each split by the definition.
+  const folds = { folds: 5 };
+  const [one, two] = [await pw.crossValidate(pw.pipeline(pw.pls({ components: 2 })), cal, folds), await pw.crossValidate(pw.pipeline(pw.snv(), pw.pls({ components: 4 })), cal, folds)];
+  const weights = Float64Array.from(cal.ids, (_, i) => i % 3);
+  const weighted = await pw.pairedModelComparison(cal, one, two, { weights, specimenIds: cal.ids.map((_, i) => `P${i % 8}`) });
+  const splits = await comparison(weighted, { view: "groups", level: "split" });
+  sound("by split", splits);
+  const wanted = new Map([0, 1, 2, 3, 4].map((fold) => {
+    const rmseOf = ({ predictions }) => {
+      let [sum, all] = [0, 0];
+      one.foldIds.forEach((f, i) => f === fold && ((sum += weights[i] * (predictions.values[i] - cal.y[i]) ** 2), (all += weights[i])));
+      return Math.sqrt(sum / all);
+    };
+    return [`Split ${fold + 1}`, rmseOf(two) - rmseOf(one)];
+  }));
+  within("the change of each split, with the weights", apart(splits.tables[0].columns.at(-1).values, column(splits.tables[0], "Split").map((name) => wanted.get(name))), 1e-12);
+  is("specimens where there are no batches", [(await comparison(weighted, { view: "groups" })).info.level, (await comparison(weighted, { view: "groups" })).tables[0].columns[0].values.length], ["specimen", 8]);
+  is("samples of weight 0 are left out", (await comparison(weighted)).tables[0].columns[0].values.length, weights.filter(Boolean).length);
+
+  // Two responses: the one that is asked for.
+  const { y: fat, responseName: _n, responseUnit: _u, ...rest } = cal;
+  const both = new pw.Dataset({ ...rest, Y: Float64Array.from(cal.ids.flatMap((_, i) => [fat[i], Math.cos(i)])), responseNames: ["Fat", "Water"] });
+  const runs = await Promise.all([1, 3].map((components) => pw.crossValidate(pw.pipeline(pw.pls({ components })), both, folds)));
+  const ofBoth = await pw.pairedModelComparison(both, ...runs);
+  const water = await comparison(ofBoth, { response: "water" });
+  const onlyWater = await comparison(await pw.pairedModelComparison(both.response("Water"), ...runs.map((run) => ({ ids: run.predictions.ids, values: run.predictions.values.filter((_, i) => i % 2) }))));
+  is("of two responses the one that is named, with its own numbers", [water.info.response, apart(...[water, onlyWater].map(({ tables: [{ columns }] }) => cal.ids.map((id) => columns[4].values[columns[0].values.indexOf(id)]))) < 1e-12, Math.abs(water.info.rmseB - onlyWater.info.rmseB) < 1e-12], ["Water", true, true]);
+  is("calls are refused, each with its reason", await unrefused(comparison, {
+    "nothing": [[], /what pw\.pairedModelComparison\(cal, first, second\) gives.*\(patworks:plot:ComparisonResult\)/],
+    "a comparison of classifiers": [[await pw.pairedClassifierComparison({ ids: ["a", "b"], truth: ["x", "y"], predicted: ["x", "x"] }, { ids: ["a", "b"], truth: ["x", "y"], predicted: ["x", "y"] }).catch(() => ({ summary: [] }))], /ComparisonResult/],
+    "two responses, and none is named": [[ofBoth], /^SEVERAL_RESPONSES.*has 2 \("Fat", "Water"\).*\{ response: "Fat" \}/],
+    "a response it does not have": [[result, { response: "nope" }], new RegExp(`"Response 1".*got "?nope.*\\(${paired.error}\\)`)],
+    "batches that it does not have": [[weighted, { view: "groups", level: "batch" }], /has no batches.*\(patworks:plot:ComparisonGroups\)/],
+    "no pair that can be compared": [[{ ...result, appearances: result.appearances.map((row) => ({ ...row, included: false })) }], /^MISSING_RESPONSES.*ComparisonResponse/],
+    "a view that is none": [[result, { view: "both" }], /must be "errors" or "groups"; got "?both/],
+    "a level that is none": [[result, { level: "row" }], /must be "auto", "batch", "specimen" or "split"/],
+    "PATworks' unit": [[result, { units: "mg" }], /units/],
+  }), []);
+}
+
 // --------------------------------------------------------- several responses
 
 {
@@ -2796,6 +2876,8 @@ await called("plots.latentDiagnostics(): the arguments of a call", (d) => pw.plo
 await called("plots.regressionInfluence(): the arguments of a call", (d) => pw.plots.regressionInfluence(ofBeer, d), { data: cal });
 await called("plots.outlierTriage(): the arguments of a call", (d) => pw.plots.outlierTriage(ofBeer, d), { data: cal });
 await called("plots.influence(): the arguments of a call", (d) => pw.plots.influence(ofBeer, d, { samples: ["C1"] }), { data: cal });
+const runs = await Promise.all([2, 4].map((components) => pw.crossValidate(pw.pipeline(pw.pls({ components })), cal, { folds: 5 })));
+const compared = await pw.pairedModelComparison(cal, ...runs);
 {
   // Predictions, reference and options, changed right after the call.
   const given = () => [{ mine: Array.from(cal.y, (v) => v + 0.5), "cross-validation": Array.from(cal.y, (v) => 2 * v) }, new pw.Dataset({ ...cal, y: cal.y.slice() }), { metrics: "compact", title: "Mine" }];
@@ -2872,8 +2954,10 @@ await called("plots.influence(): the arguments of a call", (d) => pw.plots.influ
     "outlierTriage(model, data)": () => pw.plots.outlierTriage(ofBeer, beer),
     "influence(model, data)": () => pw.plots.influence(ofBeer, beer, { samples: ["T3"] }),
     "mccvOutliers(result)": () => pw.plots.mccvOutliers(carlo),
+    "comparison(result)": () => pw.plots.comparison(compared),
+    "comparison(result, { view })": () => pw.plots.comparison(compared, { view: "groups" }),
   };
-  const held = () => JSON.stringify([cal, beer, ofBeer.trainIds, pca.trainIds, pca.scores, cv.predictions, ofBeer.keptColumns, ofBeer.outputAxis, ofBeer.calibration.ids, kindsOfBeer.scores, kindsOfBeer.outputAxis, chosen, search.supportMask, search.intervals, resampled, ofBeer.coef, pca.axis, pca.components, pca.explainedVarianceRatio, carlo]);
+  const held = () => JSON.stringify([cal, beer, ofBeer.trainIds, pca.trainIds, pca.scores, cv.predictions, ofBeer.keptColumns, ofBeer.outputAxis, ofBeer.calibration.ids, kindsOfBeer.scores, kindsOfBeer.outputAxis, chosen, search.supportMask, search.intervals, resampled, ofBeer.coef, pca.axis, pca.components, pca.explainedVarianceRatio, carlo, compared]);
   const before = held();
   const reached = [];
   for (const [what, call] of Object.entries(calls)) {

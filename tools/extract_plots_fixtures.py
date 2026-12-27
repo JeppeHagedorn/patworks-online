@@ -12,8 +12,8 @@ Two sources:
             PlottingDiagnosticsTest, InnerRelationsPlotTest,
             RegressionStatisticsTest, SpecimenRegressionTest,
             LatentDiagnosticsPlotTest, RegressionInfluencePlotTest,
-            DirectScoresAndTriageTest, InfluenceExplorerTest and
-            MonteCarloSuiteTest: labels, legends, the numbers of a plot's Data and
+            DirectScoresAndTriageTest, InfluenceExplorerTest,
+            MonteCarloSuiteTest, PairedWorkflowReportTest and DetectionPerformanceTest: labels, legends, the numbers of a plot's Data and
             Info, errors; ScoreEllipseTest is with the diagnostics
             (extract_diagnostics_fixtures.py). Every case quotes MATLAB lines that must occur
             verbatim (their line numbers are recorded), so an upstream change
@@ -505,6 +505,51 @@ def outlier_cases(root):
     }
 
 
+def comparison_cases(root):
+    """What the tests state of patworks.plot.comparison, plotPairedModelComparison and patworks.plot.permutation, and of DetectionPerformancePlot."""
+    group, report, models, detection = (Source(root, f"{name}.m") for name in ("PlotApiGroupCTest", "PairedWorkflowReportTest", "PlotApiGroupDTest", "DetectionPerformanceTest"))
+    noise = np.random.default_rng(5)
+    n = 24
+    observed = np.linspace(1, 10, n)
+    paired, view, rule, real, linked = "comparisonUsesThePairedSummary", "plotsAndCSVDescribeTheSamePairs", "permutationCriticalValueMatchesThePValueRule", "permutationFromARealTest", "selectionLinksAcrossViewsAndClickPicksCorrectSpectrum"
+    return {
+        "paired": {"source": [group.pin("function [a, b] = pairedTables()", "observed = linspace(1, 10, n).';", 'batch = "B" + string(repelem((1:4).\', 6));', "observed + 0.4*randn(stream, n, 1)", "b.Predicted = observed + 0.25*randn(stream, n, 1);"),
+                              group.pin(paired, 'ModelNames=["PLS", "SVR"], ...', 'NumBootstraps=200, BootstrapUnit="batch");', "testCase.verifyEqual(h.Data.ErrorA, abs(a.Predicted - a.Observed), AbsTol=1e-12);", "testCase.verifyEqual(h.Info.RMSEA, rmseA, RelTol=1e-12);", "testCase.verifyEqual(h.Info.DeltaRMSE, rmseB - rmseA, RelTol=1e-10);",
+                                        "testCase.verifyEqual(h.Info.DeltaRMSELower, result.Intervals.Lower(row));", "testCase.verifyEqual(h.Axes.XLim, h.Axes.YLim);", 'testCase.verifyTrue(any(contains(string(h.Graphics.Metrics.String), "ΔRMSE")));', 'testCase.verifyEqual(groups.Info.Level, "batch");', "testCase.verifyTrue(issorted(groups.Data.DeltaRMSE));",
+                                        "testCase.verifyEqual(groups.Data.DeltaRMSE(k), expected, AbsTol=1e-12);", "'patworks:plot:ComparisonResponse');")],
+                   "ids": [f"P{k}" for k in range(1, n + 1)], "batch": [f"B{k // 6 + 1}" for k in range(n)], "observed": observed.tolist(), "a": (observed + 0.4 * noise.standard_normal(n)).tolist(), "b": (observed + 0.25 * noise.standard_normal(n)).tolist(),
+                   "names": ["PLS", "SVR"], "bootstraps": 200, "tol": 1e-12, "deltaTol": 1e-10, "card": "ΔRMSE", "level": "batch", "error": "patworks:plot:ComparisonResponse"},
+        "small": {"source": report.pin(view, 'a=table(["a";"b";"c"],["X";"X";"Y"],[3;4;5],[4;5;5], ...', "b=a; b.Predicted=[3;4;7];", 't.verifyEqual(v.Level,"batch");', "t.verifyEqual(v.DeltaRMSE,[-1;2]);", 't.verifyEqual(v.Labels,["X";"Y"]);'),
+                  "ids": ["a", "b", "c"], "batch": ["X", "X", "Y"], "observed": [3, 4, 5], "a": [4, 5, 5], "b": [3, 4, 7], "level": "batch", "delta": [-1, 2], "labels": ["X", "Y"]},
+        "permutation": {"source": [models.pin(rule, "nullScores = (1:19).' / 10;", 'for direction = ["maximize" "minimize"]', "for alpha = [0.05 0.1 0.2]", "result = struct('ObservedStatistic', 2.5, 'NullStatistics', nullScores, ...", "p = (1 + nnz(nullScores >= c + 1e-9)) / 20;", "p = (1 + nnz(nullScores <= c - 1e-9)) / 20;", "if p <= alpha + 1e-12", "testCase.verifyEqual(h.Info.CriticalValue, expected, AbsTol=1e-12);"),
+                                   models.pin(real, "testCase.verifyEqual(sum(h.Data.Count), 19);", "testCase.verifyEqual(h.Info.CriticalValue, max(result.NullStatistics));", 'testCase.verifyTrue(any(contains(card, "19 permutations")));', "few.NullStatistics = result.NullStatistics(1:9);", "testCase.verifyTrue(isnan(short.Info.CriticalValue));", "testCase.verifyEmpty(short.Graphics.Critical);", "'patworks:plot:PermutationResult');")],
+                        "observed": 2.5, "count": 19, "step": 0.1, "alphas": [0.05, 0.1, 0.2], "seed": 4, "few": 9, "error": "patworks:plot:PermutationResult"},
+        "detection": {"source": detection.pin(linked, "rows = [12;37;12;18];", 'c = ["calibration";"calibration";"test";"test"];', "r = patworks.metrics.detectionPerformance([0;1;0;1],[0;3;4;1], ...", "Threshold=2,Cohort=c,OriginalRows=rows);", 't.verifyEqual(v.exportSelected().Outcome,"FP");', "t.verifyEqual(w.exportSelected().OriginalRow,12);", 't.verifyEqual(v.exportSelected().Outcome,"FN");'),
+                      "truth": [0, 1, 0, 1], "scores": [0, 3, 4, 1], "threshold": 2, "cohort": ["calibration", "calibration", "test", "test"], "rows": [12, 37, 12, 18], "outcomes": {"2": "FP", "3": "FN"}, "error": "patworks:plotting:DetectionReport"},
+    }
+
+
+def class_cases(root):
+    """What the tests state of patworks.plot.classScores and patworks.plot.confusion: three classes of ten spectra."""
+    group = Source(root, "PlotApiGroupCTest.m")
+    noise = np.random.default_rng(3)
+    axis = np.arange(1000.0, 1491.0, 10.0)
+    centres = np.array([np.exp(-(((axis - at) / 50) ** 2)) for at in (1100, 1250, 1400)])
+    X = np.round(np.repeat(centres, 10, axis=0) + 0.03 * noise.standard_normal((30, len(axis))), 6)
+    return {
+        "source": group.pin("function setup", "centres = [exp(-((axis - 1100)/50).^2); exp(-((axis - 1250)/50).^2); ...", 'labels = repelem(["a"; "b"; "c"], 10);', "classX = centres(index, :) + 0.03*randn(stream, 30, numel(axis));"),
+        "axis": axis.tolist(), "X": X.tolist(), "ids": [f"K{k}" for k in range(1, 31)], "classes": [name for name in "abc" for _ in range(10)], "components": 2,
+        "simca": {"source": group.pin("classScoresForSIMCAUseTheDecisionRule", "max(diagnostics.ReducedQ(:, 1), diagnostics.ReducedT2(:, 1)), RelTol=1e-12);", "testCase.verifyEqual(h.Data.InB, diagnostics.Membership(:, 2));", "testCase.verifyEqual(h.Info.Limits, [1 1]);", 'testCase.verifyEqual(h.Info.Classes, ["a" "b"]);', "h.Info.NumOnlyA + h.Info.NumOnlyB + h.Info.NumBoth + h.Info.NumNeither, 30);",
+                                      "testCase.verifyEqual(numel(h.Graphics.Limits), 2);", 'testCase.verifyEqual(string(h.Axes.XLabel.String), "Reduced distance to a");', '\'patworks:plot:Classes\');'), "limits": [1, 1], "pair": ["a", "b"], "xLabel": "Reduced distance to a", "tol": 1e-12, "error": "patworks:plot:Classes"},
+        "far": {"source": group.pin("classScoresKeepEverySampleInsideTheAxes", "X(1, :) = 1e200;                    % Q overflows to Inf", 'for scale = ["none" "all" "auto"]', "testCase.verifyTrue(isinf(h.Data.DistanceA(1)), 'The data keeps the true distance.');", "testCase.verifyEqual(h.Info.NumOffScale, 1);", "testCase.verifyTrue(all(isfinite(xy), 'all'));", "testCase.verifyTrue(h.Axes.XLim(1) < 1 && h.Axes.XLim(2) > 1, 'The class limit is shown.');"), "value": 1e200, "scales": ["none", "all", "auto"]},
+        "plsda": {"source": group.pin("classScoresForPLSDAUseCentroidDistances", 'h = patworks.plot.classScores(model, d, Classes=["c" "b"], LogScale="none", Visible="off");', "testCase.verifyEqual(h.Data.DistanceA, sqrt(sum((T - centroidC).^2, 2)), AbsTol=1e-10);", 'testCase.verifyEqual(h.Info.Kind, "PLSDA");', "testCase.verifyEmpty(h.Graphics.Limits);", "testCase.verifyEqual(h.Info.NumNearerA + h.Info.NumNearerB, 30);"), "pair": ["c", "b"], "tol": 1e-10, "kind": "PLSDA"},
+        "confusion": {"source": [group.pin("confusionCountsPLSDAPredictions", "expected(i, j) = nnz(truth == classes(i) & predicted == classes(j));", "testCase.verifyEqual(h.Info.Accuracy, mean(truth == predicted), AbsTol=1e-12);", "testCase.verifyEqual(height(h.Data), 9);", "testCase.verifyEqual(h.Data.RowPercent(1), 100 * expected(1, 1) / 10, AbsTol=1e-12);", 'testCase.verifyEqual(string(h.Axes.XLabel.String), "Predicted class");', 'testCase.verifyEqual(string(h.Graphics.Colorbar.Label.String), "Share of true class (%)");'),
+                                 group.pin("confusionKeepsClassesAbsentFromTheData", 'testCase.verifyEqual(h.Info.TrueClasses, "a");', 'testCase.verifyEqual(h.Info.PredictedClasses, ["a"; "b"; "c"]);', "testCase.verifyEqual(h.Info.Counts, [nnz(only) 0 0]);"),
+                                 group.pin("confusionShowsSamplesSIMCARejects", "testCase.verifyGreaterThanOrEqual(h.Info.NumNotAssigned, 1);", 'testCase.verifyEqual(h.Info.PredictedClasses(end), "Not assigned");', "testCase.verifyEqual(size(h.Info.Counts), [3 4]);", "testCase.verifyEqual(sum(h.Info.Counts, 'all'), 31);", "'patworks:plot:NoClass');")],
+                      "xLabel": "Predicted class", "scaleLabel": "Share of true class (%)", "last": "Not assigned", "outlier": 50, "error": "patworks:plot:NoClass"},
+    }
+
+
 def array(value):
     """A list as MATLAB reads it: a matrix goes down its columns."""
     flat = np.array(value["data"], dtype=object)
@@ -547,11 +592,12 @@ def main() -> None:
         "spectra": spectra, "correlation": correlation_cases(root, spectra["data"]), "loadings": loading_cases(root), "uses": uses_cases(root, spectra["data"]), "scores": scores_cases(root), "predicted": predicted_cases(root),
         "residuals": residuals_cases(root), "agreement": agreement_cases(root), "qq": qq_cases(root), "distribution": distribution_cases(root), "intervals": intervals_cases(root), "inner": inner_cases(root),
         "outliers": outlier_cases(root),
+        "compared": comparison_cases(root), "classes": class_cases(root),
         "drawn": drawn_cases(root),
     }
     target = pathlib.Path(__file__).resolve().parents[1] / "crates/patworks-core/tests/fixtures/plots_patworks.json"
     target.write_text(json.dumps(out, separators=(",", ":")).replace('{"name":', '\n{"name":') + "\n")
-    print(f"wrote {target.name}: {len(out['spectra']['cases'])} cases of spectra, {len(out['correlation'])} of correlation, {len(out['loadings']) - 1} of loadings, {len(out['uses'])} of what a model uses, {len(out['scores'])} of scores, {len(out['predicted'])} of predicted, {sum(len(out[name]) for name in ('residuals', 'agreement', 'qq', 'distribution', 'intervals', 'inner'))} of what is made of residuals and scores, {len(out['outliers'])} of outliers, {len(out['drawn']['cases'])} drawn; PATworks {commit[:7]}")
+    print(f"wrote {target.name}: {len(out['spectra']['cases'])} cases of spectra, {len(out['correlation'])} of correlation, {len(out['loadings']) - 1} of loadings, {len(out['uses'])} of what a model uses, {len(out['scores'])} of scores, {len(out['predicted'])} of predicted, {sum(len(out[name]) for name in ('residuals', 'agreement', 'qq', 'distribution', 'intervals', 'inner'))} of what is made of residuals and scores, {len(out['outliers'])} of outliers, {len(out['compared']) + 5} of comparisons and classes, {len(out['drawn']['cases'])} drawn; PATworks {commit[:7]}")
 
 
 if __name__ == "__main__":
