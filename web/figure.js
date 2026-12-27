@@ -49,18 +49,22 @@
 //   lines  { x, y, count, dash, thin }  y: count lines of x.length values, flat;
 //                                 a value that is not finite breaks its line, one
 //                                 alone is a dot. `thin`: 1.25 px, however few
-//   points { x, y, shape }        circle, square, triangle or diamond, one for
-//                                 all or a list
+//   arrows { x, y, x0, y0 }       to (x, y), from (x0, y0): lists, or one place
+//                                 for all, (0, 0) if not said
+//   points { x, y, shape, thin }  circle, square, triangle or diamond, one for
+//                                 all or a list. `thin`: small and without the
+//                                 ring that sets one off from the next, for many
+//                                 that lie side by side
 //
 // and for each: `colour`, one of the seven series (1 to 7) or "ink", "muted"
 // (what stands behind the others), "missing" (no value to colour it by),
 // "limit" (dashed, as a rule or a line), "reference" (what the others are
 // compared with, 1:1) or "zero" (an axis within the panel), never a colour
-// itself, so that a figure is right in both themes. Of cells, bars, errors, lines and
-// points also a list of colours, one each; `names`, what a tap calls each;
+// itself, so that a figure is right in both themes. Of cells, bars, errors, lines,
+// arrows and points also a list of colours, one each; `names`, what a tap calls each;
 // `rows`, the row of `table` (0) that belongs to each, if not its own number;
-// `quiet`, not to be tapped. Lines and points may have `values` for a colour,
-// one number each on the panel's scale, and `labels`: what is written beside
+// `quiet`, not to be tapped. They may have `values` for a colour in its
+// place, one number each on the panel's scale, and lines, arrows and points `labels`: what is written beside
 // each, "" for nothing. Where a tap reaches a point and a line, it is the
 // point's.
 //
@@ -250,7 +254,7 @@ function shapeAt(c, shape, x, y, r) {
   SHAPES[shape](c, x, y, r);
 }
 /** The radius of a point among so many. */
-const radiusOf = (count) => (count > 2000 ? 2.5 : count > 500 ? 3.5 : 4.5);
+const radiusOf = ({ x: { length: count }, thin }) => (thin || count > 2000 ? 2.5 : count > 500 ? 3.5 : 4.5);
 
 /** What is wrong with the lists of a mark that has one value for each of `count`: colours, names, rows and its `own`. */
 function eachFault(m, count, panel, figure, ...own) {
@@ -578,13 +582,59 @@ const MARKS = {
     // (Its row of the table is one of a whole spectrum: where along it the finger was, only the mark knows.)
     tip: (hit, chart) => placed(hit, chart, false),
   },
+  arrows: {
+    size: (m) => 2 * m.x.length,
+    fault: (m, panel, figure) => lists(m, ["x", "y", ...["x0", "y0"].filter((name) => isList(m[name]))], m.x?.length) ?? eachFault(m, m.x.length, panel, figure),
+    /** Its two ends on the panel, or null. */
+    ends: (chart, m, i) => {
+      const ends = [[chart.sx(one(m.x0 ?? 0, i)), chart.sy(one(m.y0 ?? 0, i))], [chart.sx(m.x[i]), chart.sy(m.y[i])]];
+      return ends.flat().every(Number.isFinite) ? ends : null;
+    },
+    /** One arrow in the colour that is set, its head no longer than half of it. */
+    trace(c, [[x0, y0], [x1, y1]]) {
+      const head = Math.min(8, Math.hypot(x1 - x0, y1 - y0) / 2);
+      const way = Math.atan2(y1 - y0, x1 - x0);
+      const side = (turn) => [x1 - head * Math.cos(way + turn), y1 - head * Math.sin(way + turn)];
+      c.beginPath();
+      c.moveTo(x0, y0);
+      c.lineTo(x1 - 0.7 * head * Math.cos(way), y1 - 0.7 * head * Math.sin(way));
+      c.stroke();
+      c.beginPath();
+      polygon(c, [[x1, y1], side(0.4), side(-0.4)]);
+      c.fill();
+    },
+    draw(c, chart, m) {
+      c.lineWidth = 1.25;
+      for (let i = 0; i < m.x.length; i++) {
+        const ends = MARKS.arrows.ends(chart, m, i);
+        c.strokeStyle = c.fillStyle = colourOf(chart, m, i);
+        if (ends) MARKS.arrows.trace(c, ends);
+      }
+    },
+    /** The nearest one; of several that begin together, near their beginning, the one that points there. */
+    find(chart, m, px, py, reach) {
+      let best = null;
+      for (let i = 0; i < m.x.length; i++) {
+        const ends = MARKS.arrows.ends(chart, m, i);
+        const near = ends ? distanceTo(...ends, px, py) : Infinity;
+        if (near <= reach && (!best || near < best.near)) best = { near, i, x: m.x[i], y: m.y[i] };
+      }
+      return best;
+    },
+    show(c, chart, { mark: m, i }) {
+      c.strokeStyle = c.fillStyle = chart.colours.ink;
+      c.lineWidth = 2.5;
+      within(c, chart.plot, () => MARKS.arrows.trace(c, MARKS.arrows.ends(chart, m, i)));
+    },
+    tip: placed,
+  },
   points: {
     size: (m) => 2 * m.x.length,
     fault: (m, panel, figure) => lists(m, ["x", "y"], m.x?.length) ?? eachFault(m, m.x.length, panel, figure, ...(Array.isArray(m.shape) ? ["shape"] : [])) ?? ([m.shape ?? "circle"].flat().every((shape) => Object.hasOwn(SHAPES, shape)) ? null : `has a shape that is none (${Object.keys(SHAPES).join(", ")})`),
     draw(c, chart, m) {
       const n = m.x.length;
       const { sx, sy } = placesOf(chart);
-      const [r, many] = [radiusOf(n), n > 2000];
+      const [r, many] = [radiusOf(m), m.thin || n > 2000];
       c.globalAlpha = many ? 0.6 : 1;
       c.lineWidth = 1.5;
       c.strokeStyle = chart.theme.surface;
@@ -607,7 +657,7 @@ const MARKS = {
       return best;
     },
     show(c, chart, { mark: m, i, x, y }) {
-      shapeAt(c, one(m.shape ?? "circle", i), chart.sx(x), chart.sy(y), radiusOf(m.x.length) + 2.5);
+      shapeAt(c, one(m.shape ?? "circle", i), chart.sx(x), chart.sy(y), radiusOf(m) + 2.5);
       c.lineWidth = 2;
       c.strokeStyle = chart.colours.ink;
       c.stroke();
@@ -704,11 +754,19 @@ function shortNames(c, names) {
   return names.map((name, i) => (short[i] === name || same < 8 ? short[i] : middle(c, `…${[...name].slice(same - 4).join("")}`, NAME_ROOM)));
 }
 
-/** Where a name so wide may stand, as [left, middle], the best place first: beside a point, or at the ends of a line to the right, above, to the left and below. */
-function placesFor({ mark, x, y }, i, wide, sx, sy) {
-  if (mark === "points") {
+/** Where a name so wide may stand, as [left, middle], the best place first: beside a point, beyond the head of an arrow, or at the ends of a line to the right, above, to the left and below. */
+function placesFor({ mark, x, y, x0 = 0, y0 = 0 }, i, wide, { sx, sy, plot }) {
+  if (mark === "points" || mark === "arrows") {
     const [px, py] = [sx(x[i]), sy(y[i])];
-    return [[px + 9, py], [px - 9 - wide, py], [px - wide / 2, py - 14], [px - wide / 2, py + 14]];
+    if (mark === "points") return [[px + 9, py], [px - 9 - wide, py], [px - wide / 2, py - 14], [px - wide / 2, py + 14]];
+    const [ax, ay] = [px - sx(one(x0, i)), py - sy(one(y0, i))];
+    const [across, down] = [ax, ay].map((part) => part / (Math.hypot(ax, ay) || 1));
+    // (As far out along the arrow as its own half width or height asks for.)
+    const beyond = 4 + Math.min(wide / 2 / Math.abs(across), 7 / Math.abs(down));
+    // Over the head where the end of the panel is too near; where that place is taken, to the side of the end.
+    const left = px + beyond * across - wide / 2;
+    const inside = Math.min(plot.x + plot.w - wide, Math.max(plot.x, left));
+    return [[inside, py + beyond * down - (inside === left ? 0 : 14)], [across < 0 ? px - 4 - wide : px + 4, py + beyond * down]];
   }
   const n = x.length;
   const of = (j) => [sx(x[j]), sy(y[i * n + j])];
@@ -872,15 +930,15 @@ class Panel extends Chart {
     this.write(c);
   }
 
-  /** The names beside points, and at the outermost places of a line: the first ones first, none over another, over a point or a line with a name only where there is no other room, and at most LABELS; a tap names the others. */
+  /** The names beside points and arrows, and at the outermost places of a line: the first ones first, none over another, over a point or a line with a name only where there is no other room, and at most LABELS; a tap names the others. */
   write(c) {
     const { x, y, w, h } = this.plot;
     const { sx, sy } = placesOf(this);
-    const named = this.panel.marks.filter(({ mark, labels }) => (mark === "points" || mark === "lines") && labels);
+    const named = this.panel.marks.filter(({ mark, labels }) => ["points", "lines", "arrows"].includes(mark) && labels);
     if (!named.length) return;
     const taken = [];
     // What a name had better not cover.
-    const under = this.panel.marks.filter(({ mark, x: xs, labels }) => (mark === "points" ? xs.length <= 500 : mark === "lines" && labels)).flatMap((m) => Array.from(m.y, (v, i) => [sx(m.x[i % m.x.length]), sy(v)]));
+    const under = this.panel.marks.filter(({ mark, x: xs, labels }) => (mark === "points" || mark === "arrows" ? xs.length <= 500 : mark === "lines" && labels)).flatMap((m) => Array.from(m.y, (v, i) => [sx(m.x[i % m.x.length]), sy(v)]));
     c.save();
     c.font = `12px ${this.theme.font}`;
     Object.assign(c, { textAlign: "left", textBaseline: "middle", lineJoin: "round", lineWidth: 3, strokeStyle: this.theme.surface, fillStyle: this.theme.ink2 });
@@ -890,7 +948,7 @@ class Panel extends Chart {
       for (const [k, i] of some.entries()) {
         if (taken.length >= LABELS) break;
         const wide = c.measureText(names[k]).width;
-        const free = placesFor(m, i, wide, sx, sy)
+        const free = placesFor(m, i, wide, { sx, sy, plot: this.plot })
           .map(([left, middle]) => ({ left, right: left + wide, top: middle - 7, bottom: middle + 7 }))
           .filter((box) => box.left >= x && box.right <= x + w && box.top >= y && box.bottom <= y + h && !taken.some((other) => other.left < box.right + 3 && other.right > box.left - 3 && other.top < box.bottom && other.bottom > box.top));
         const box = free.find((place) => !under.some(([a, b]) => a > place.left - 4 && a < place.right + 4 && b > place.top - 2 && b < place.bottom + 2)) ?? free[0];

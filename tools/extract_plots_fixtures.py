@@ -5,8 +5,8 @@
 
 Two sources:
 
-  tests     PlotApiTest, PlotApiReviewFixesTest, AuditPlotFixesTest and
-            PlottingTest: labels, legends, the numbers of a plot's Data and
+  tests     PlotApiTest, PlotApiGroupATest, PlotLoadingViewsTest,
+            PlotApiReviewFixesTest, AuditPlotFixesTest and PlottingTest: labels, legends, the numbers of a plot's Data and
             Info, errors; ScoreEllipseTest is with the diagnostics
             (extract_diagnostics_fixtures.py). Every case quotes MATLAB lines that must occur
             verbatim (their line numbers are recorded), so an upstream change
@@ -32,7 +32,7 @@ import sys
 import numpy as np
 from scipy.special import betaincinv
 
-CLASSES = ["SpectraPlot", "ScoresPlot", "PredictedVsActualPlot"]
+CLASSES = ["SpectraPlot", "ScoresPlot", "PredictedVsActualPlot", "LoadingsPlot", "ExplainedVariancePlot"]
 
 
 class Source:
@@ -209,6 +209,74 @@ def predicted_cases(root):
     }
 
 
+def correlation_cases(root, spectra):
+    """What the tests of patworks.plot.correlation state, for the made-up spectra of spectra_cases (those of PlotApiGroupATest have one band more)."""
+    api, fixes = (Source(root, f"{name}.m") for name in ("PlotApiGroupATest", "PlotApiReviewFixesTest"))
+    X, y = np.array(spectra["X"]), np.array(spectra["y"])
+    r = lambda rows, j: float(np.corrcoef(X[rows, j], y[rows])[0, 1])
+    every = slice(None)
+    return {
+        "pearson": {"source": api.pin("correlationMatchesPearson", "h = patworks.plot.correlation(d, Exclude=[1400 1490], Visible=\"off\");", "testCase.verifyEqual(h.Data.r, expected, AbsTol=1e-12);", 'testCase.verifyEqual(string(h.Axes.XLabel.String), "Wavelength (nm)");',
+                                          'testCase.verifyEqual(string(h.Axes.YLabel.String), "Correlation r with API");', "testCase.verifyEqual(numel(h.Graphics.Excluded), 1);", "testCase.verifyEqual(h.Info.AxisAtMaxAbsR, d.Axis(at));"),
+                    "exclude": [1400, 1490], "r": [r(every, j) for j in range(X.shape[1])], "absTol": 1e-12, "xLabel": "Wavelength (nm)", "yLabel": "Correlation r with API"},
+        "missing": {"source": api.pin("correlationHandlesMissingReferencesAndFlatColumns", "X = d.X; X(:, 1) = 2;", "y = d.Y; y(1:2) = NaN;", "testCase.verifyTrue(isnan(h.Data.r(1)));", "testCase.verifyEqual(h.Info.N, d.NumSamples - 2);", "testCase.verifyEqual(h.Data.r(5), R(1, 2), AbsTol=1e-12);"),
+                    "flat": 1, "without": [1, 2], "n": 28, "column": 5, "r": r(slice(2, None), 4), "absTol": 1e-12},
+        "pairwise": {"source": fixes.pin("correlationIsPairwiseComplete", "X = d.X; X(6, 3) = NaN;", "testCase.verifyEqual(h.Info.N, d.NumSamples);", "testCase.verifyEqual(h.Data.r(10), R(1, 2), AbsTol=1e-10);", "testCase.verifyEqual(h.Data.r(3), R(1, 2), AbsTol=1e-10);", "testCase.verifyEqual(h.Data.N(3), d.NumSamples - 1);"),
+                     "gap": [6, 3], "n": 30, "columns": {"10": r(every, 9), "3": r(np.arange(30) != 5, 2)}, "nOfGap": 29, "absTol": 1e-10},
+    }
+
+
+def loading_cases(root):
+    """What the tests of plot.loadings, loadingsHeatmap, biplot, correlationLoadings and scree state."""
+    api, views, old = (Source(root, f"{name}.m") for name in ("PlotApiGroupATest", "PlotLoadingViewsTest", "PlottingTest"))
+    made = views.pin("function setup", "axis = linspace(1000, 1390, 40);", "bands = [exp(-((axis - 1100) / 40).^2); exp(-((axis - 1250) / 60).^2); ...", "exp(-((axis - 1330) / 30).^2)];", "concentrations = 0.2 + rand(stream, 30, 3);", "testCase.X = concentrations * bands + 0.01 * randn(stream, 30, 40);", "testCase.Y = concentrations(:, 1);", "testCase.PCA = fit(patworks.decomposition.PCA(NumComponents=4), testCase.X);")
+    noise = np.random.default_rng(11)
+    axis = np.linspace(1000, 1390, 40)
+    bands = np.exp(-(((axis - np.array([[1100], [1250], [1330]])) / np.array([[40], [60], [30]])) ** 2))
+    amounts = 0.2 + noise.random((30, 3))
+    X = np.round(amounts @ bands + 0.01 * noise.standard_normal((30, 40)), 6)
+    U, S, Vt = np.linalg.svd(X - X.mean(axis=0), full_matrices=False)
+    scores = U * S
+    norms = np.sqrt(np.sum((Vt[:2].T * np.sqrt(S[:2])) ** 2, axis=1))
+    r = np.array([[np.corrcoef(X[:, j], scores[:, a])[0, 1] for a in (0, 2)] for j in range(40)])
+    # Exactly two components, and one variable that is the first component.
+    two = noise.random((25, 2)) @ noise.random((2, 12))
+    B = noise.standard_normal((25, 5))
+    B -= B.mean(axis=0)
+    z = noise.standard_normal(25)
+    z -= z.mean()
+    z -= B @ np.linalg.lstsq(B, z, rcond=None)[0]
+    z *= 100 * np.linalg.norm(B) / np.linalg.norm(z)
+    biplot, correlation = "biplotReproducesTheRankTwoApproximation", "correlationLoadingsAreIndependentCorrelations"
+    return {
+        "data": {"source": made, "name": "bands", "axis": axis.tolist(), "axisName": "Wavenumber", "axisUnit": "cm-1", "responseName": "A", "y": amounts[:, 0].tolist(), "X": X.tolist()},
+        "lines": {"source": api.pin("loadingsFollowTheAxisWithExplainedVariance", "testCase.verifyEqual(numel(h.Graphics.Lines), 3);", "testCase.verifyEqual(h.Graphics.Lines(2).XData, d.Axis);", 'sprintf("PC1 (%.1f %%)", ratio(1)));', 'testCase.verifyEqual(string(h.Axes.Title.String), "Loadings");', "'patworks:plot:NoWeights');", "testCase.verifyError(@() patworks.plot.loadings(model, Components=4, Visible=\"off\"), ...", "'patworks:plot:Components');"),
+                  "numComponents": 3, "lines": 3, "title": "Loadings", "noWeights": "patworks:plot:NoWeights", "beyond": 4, "components": "patworks:plot:Components", "absTol": 1e-12},
+        "weights": {"source": api.pin("plsWeightsWithoutDataUseVariableIndex", "testCase.verifyEqual(h.Data.Values, pls.XWeights(:, 2).', AbsTol=1e-12);", 'testCase.verifyEqual(string(h.Axes.YLabel.String), "Weight (preprocessed space)");', "testCase.verifyEmpty(h.Graphics.Legend);"), "component": 2, "absTol": 1e-12},
+        "scree": {"source": [api.pin("screeShowsXAndYForPLS", "testCase.verifyEqual(h.Info.ExplainedX, x, AbsTol=1e-10);", "testCase.verifyEqual(h.Info.CumulativeY, cumsum(y), AbsTol=1e-10);", 'testCase.verifyEqual(h.Data.Block, ["X"; "X"; "Y"; "Y"]);', "testCase.verifyEqual(numel(h.Graphics.Bars), 2);", "testCase.verifyEqual(numel(h.Graphics.Legend.String), 4);", 'testCase.verifyEqual(string(h.Axes.YLabel.String), "Explained variance (%)");'),
+                             api.pin("screeForPCA", "testCase.verifyEqual(height(h.Data), 4);", 'testCase.verifyEqual(string(h.Axes.XLabel.String), "Principal component (PC)");')],
+                  "blocks": ["X", "X", "Y", "Y"], "bars": 2, "legend": 4, "yLabel": "Explained variance (%)", "xLabel": "Principal component (PC)", "absTol": 1e-10},
+        "biplot": {"source": [views.pin(biplot, "approximation = U(:, 1:2) * S(1:2, 1:2) * V(:, 1:2).';", "alphas = struct('symmetric', 0.5, 'scores', 1, 'loadings', 0);", "testCase.verifyEqual(h.Info.Scores * h.Info.Loadings.', approximation, AbsTol=1e-10);", "testCase.verifyEqual(h.Info.SingularValues, diag(S(1:2, 1:2)).', RelTol=1e-10);", "testCase.verifyEqual(h.Info.Scores, testCase.PCA.XScores(:, 1:2), AbsTol=1e-12);", "testCase.verifyEqual(sqrt(sum(h.Info.Scores.^2, 1)), [1 1], AbsTol=1e-12);"),
+                              views.pin("biplotOfDataMatchesTheCalibrationScores", "testCase.verifyEqual(projected.Info.Scores, stored.Info.Scores, AbsTol=1e-10);", 'testCase.verifyEqual(projected.Data.Label(n+1), "1000");')],
+                   "alphas": {"symmetric": 0.5, "scores": 1, "loadings": 0}, "approximation": ((scores[:, :2]) @ Vt[:2]).tolist(), "singularValues": S[:2].tolist(), "absTol": 1e-10, "firstLabel": "1000"},
+        "largest": {"source": views.pin("maxVariablesKeepsTheLargestLoadings", "[~, order] = sort(expectedNorms, 'descend');", "testCase.verifyEqual(h.Info.Selected, sort(order(1:5)));", "testCase.verifyEqual(numel(h.Graphics.Variables.UData), 5);", "h.Info.LoadingDisplayFactor * h.Info.Loadings(h.Info.Selected, 1), AbsTol=1e-12);", "testCase.verifyFalse(every.Info.Arrows);", "testCase.verifyEqual(numel(every.Graphics.Variables.XData), 40);", "'patworks:plot:MaxVariables');"),
+                    "count": 5, "selected": sorted((np.argsort(-norms, kind="stable")[:5]).tolist()), "every": 40, "error": "patworks:plot:MaxVariables", "absTol": 1e-12},
+        "pls": {"source": views.pin("biplotTakesPlsAndPlsdaXScoresAndLoadings", "h = patworks.plot.biplot(pls, Components=[1 3], Visible=\"off\");", "pls.XScores(:, [1 3]) * pls.XLoadings(:, [1 3]).', AbsTol=1e-10);", 'testCase.verifyTrue(startsWith(string(h.Axes.XLabel.String), "LV1"));', "testCase.verifyEqual(numel(g.Graphics.Legend.String), 4);"), "components": [1, 3], "legend": 4, "absTol": 1e-10},
+        "correlationLoadings": {"source": views.pin(correlation, "h = patworks.plot.correlationLoadings(testCase.PCA, testCase.X, Components=[1 3], ...", "testCase.verifyEqual(h.Data.Correlations, expected, AbsTol=1e-12);", "testCase.verifyEqual(h.Data.ExplainedFraction, sum(expected.^2, 2), AbsTol=1e-12);", "testCase.verifyEqual(h.Info.NumOuter, nnz(sum(expected.^2, 2) >= 0.5));", "testCase.verifyEqual(h.Axes.XLim, [-1.05 1.05]);", "testCase.verifyEqual(h.Graphics.Colorbar.Limits, [0 1]);", "testCase.verifyEqual(nnz(labelled), min(20, h.Info.NumOuter));"),
+                                "components": [1, 3], "r": r.tolist(), "numOuter": int(np.sum(np.sum(r**2, axis=1) >= 0.5)), "limits": [-1.05, 1.05], "named": 20, "absTol": 1e-12},
+        "inTheScores": {"source": views.pin("variablesInTheScoreSpaceLieOnTheOuterCircle", "testCase.verifyEqual(h.Data.ExplainedFraction, ones(12, 1), AbsTol=1e-10);", "testCase.verifyEqual(abs(g.Data.Correlations(1, :)), [1 0], AbsTol=1e-10);"), "two": two.tolist(), "first": np.column_stack([z, B]).tolist(), "absTol": 1e-10},
+        "responses": {"source": views.pin("correlationLoadingsShowResponsesAndLabels", "testCase.verifyEqual(h.Info.ResponseCorrelations, expected(1, [2 4]), AbsTol=1e-12);", 'testCase.verifyEqual(h.Info.ResponseNames, "A");', "testCase.verifyEqual(find(h.Data.Highlighted).', [5 10]);", "testCase.verifyEmpty(hidden.Info.ResponseCorrelations);", "'patworks:plot:Highlight');", 'testCase.verifyTrue(all(startsWith(c.Info.ResponseNames, "Class ")));'),
+                      "highlighted": [5, 10], "names": ["A"], "error": "patworks:plot:Highlight", "absTol": 1e-12},
+        "heatmap": {"source": [views.pin("heatmapDrawsTheLoadingMatrix", "testCase.verifyEqual(h.Graphics.Image.CData, P.', AbsTol=1e-14);", "testCase.verifyEqual(h.Info.ColorLimits, [-m m], AbsTol=1e-14);", 'testCase.verifyEqual(string(h.Axes.YDir), "reverse");', 'testCase.verifyEqual(string(h.Graphics.Colorbar.Label.String), "Loading");', "normalized = patworks.plot.loadingsHeatmap(model, Components=[2 4], ...", "testCase.verifyEqual(max(abs(normalized.Info.Matrix), [], 2), [1; 1], AbsTol=1e-14);", "testCase.verifyEqual(normalized.Data.Scale, max(abs(P(:, [2 4])), [], 1).', AbsTol=1e-14);", "'patworks:plot:NoWeights');"),
+                               views.pin("heatmapShowsAtMostTenComponentsByDefault", "testCase.verifyEqual(h.Info.Components, 1:10);")],
+                    "label": "Loading", "normalized": [2, 4], "noWeights": "patworks:plot:NoWeights", "of": 12, "most": 10, "absTol": 1e-14},
+        "pipeline": {"source": views.pin("pipelineMatchesTheBareModelOnPreprocessedData", "testCase.verifyEqual(viaPipe.Data.Correlations, viaBare.Data.Correlations, AbsTol=1e-12);", "testCase.verifyEqual(b1.Info.Scores, b2.Info.Scores, AbsTol=1e-12);", "testCase.verifyEqual(m1.Info.Matrix, m2.Info.Matrix, AbsTol=1e-14);", "testCase.verifyEqual(m1.Info.Axis, testCase.Cal.Axis);"), "absTol": 1e-12},
+        "errors": {"source": [views.pin("errorsAreClear", "'patworks:plot:NotFitted');", "testCase.verifyError(@() patworks.plot.biplot(testCase.PCA, Components=[1 5], ...", "testCase.verifyError(@() patworks.plot.biplot(testCase.PCA, Components=[2 2], ...", "testCase.verifyError(@() patworks.plot.loadingsHeatmap(testCase.PCA, Components=7, ...", "testCase.verifyError(@() patworks.plot.biplot(one, Visible=\"off\"), ...", "'patworks:plot:VariableLabels');"),
+                              old.pin("rejectsInvalidComponentsAndDimensions", "ones(4,2),Components=3),'patworks:plotting:InvalidComponents');")],
+                   "notFitted": "patworks:plot:NotFitted", "components": "patworks:plot:Components", "variableLabels": "patworks:plot:VariableLabels"},
+    }
+
+
 def array(value):
     """A list as MATLAB reads it: a matrix goes down its columns."""
     flat = np.array(value["data"], dtype=float)
@@ -240,14 +308,15 @@ def drawn_cases(root):
 def main() -> None:
     root = pathlib.Path(sys.argv[1])
     commit = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+    spectra = spectra_cases(root)
     out = {
         "source": "https://github.com/JeppeHagedorn/patworks", "patworksCommit": commit, "licence": "MIT, Copyright (c) 2026 JeppeHagedorn",
         "note": "Written by tools/extract_plots_fixtures.py: what PATworks' tests state of its plots. The noise of the data is NumPy's in place of MATLAB's randn.",
-        "spectra": spectra_cases(root), "scores": scores_cases(root), "predicted": predicted_cases(root), "drawn": drawn_cases(root),
+        "spectra": spectra, "correlation": correlation_cases(root, spectra["data"]), "loadings": loading_cases(root), "scores": scores_cases(root), "predicted": predicted_cases(root), "drawn": drawn_cases(root),
     }
     target = pathlib.Path(__file__).resolve().parents[1] / "crates/patworks-core/tests/fixtures/plots_patworks.json"
     target.write_text(json.dumps(out, separators=(",", ":")).replace('{"name":', '\n{"name":') + "\n")
-    print(f"wrote {target.name}: {len(out['spectra']['cases'])} cases of spectra, {len(out['scores'])} of scores, {len(out['predicted'])} of predicted, {len(out['drawn']['cases'])} drawn; PATworks {commit[:7]}")
+    print(f"wrote {target.name}: {len(out['spectra']['cases'])} cases of spectra, {len(out['correlation'])} of correlation, {len(out['loadings']) - 1} of loadings, {len(out['scores'])} of scores, {len(out['predicted'])} of predicted, {len(out['drawn']['cases'])} drawn; PATworks {commit[:7]}")
 
 
 if __name__ == "__main__":

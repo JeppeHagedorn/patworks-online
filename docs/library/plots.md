@@ -36,6 +36,37 @@ for (const [title, set] of Object.entries(sets)) {
 }
 ```
 
+## correlation
+
+- Title: figure of the correlation with the response
+- Stage: explore
+- Purpose: Draws how strongly each variable follows the response, r from -1 to 1 over the axis, and marks the strongest.
+- Use it when: You want to see where along the axis the response shows itself, before you choose a range or a preprocessing. Broad bands of high r, positive or negative, are where a model can learn; draw it once as measured and once after a step, and see whether the step brings the bands out. With a fitted pipeline as the first argument it is that of the spectra as they reach its model. y takes another value of the samples, such as a temperature: what else do the spectra follow?
+- Not when: You want to choose single wavelengths by it: of hundreds, some follow any response by chance, the more so with few samples, and scattered peaks of high r say just that. A low r does not make a wavelength useless: a model may need it to take away what disturbs the others. A high one can come from something that varies along with the response. r sees straight lines alone, and one extreme sample can make it.
+- Also called: correlogram, correlation spectrum, pearson, r, informative wavelengths, figure, chart
+- Needs: response
+- Compare with: spectra+SpectraPlot, loadings+LoadingsPlot, correlationLoadings
+- Evidence: plots_patworks.json#correlation.pearson; plots_patworks.json#correlation.pairwise; plots_reference.json#correlation.gaps
+
+| Option | What it does | Unit | Default | Start with |
+| --- | --- | --- | --- | --- |
+| y | What to correlate with, in place of the response: the name of a column of the file that holds numbers, that of a response, or a list with one value per sample. A sample without a value is left out | | none | leave out |
+| exclude | Ranges of the axis to shade: [1400, 1500], or a list of them. It leaves nothing out of the figure or its numbers | axis units | none | what the model does not see |
+
+<!-- expect: as measured: r is -?\d\.\d\d at \S+, and beyond 0\.5 in \d+ of \d+ variables -->
+<!-- expect: after SNV: r is -?\d\.\d\d at \S+, and beyond 0\.5 in \d+ of \d+ variables -->
+```js
+// Where along the axis do the spectra follow the response, as measured and after SNV?
+const sets = { "as measured": cal, "after SNV": pw.preprocess(cal, [pw.snv()]) };
+for (const [title, set] of Object.entries(sets)) {
+  const figure = await pw.plots.correlation(set, { title: `Correlation with the response, ${title}` });
+  plot(figure);
+  const [places, r] = figure.tables[0].columns.map(({ values }) => Array.from(values));
+  const at = r.reduce((best, v, j) => (Math.abs(v) > Math.abs(r[best]) || Number.isNaN(r[best]) ? j : best), 0);
+  print(`${title}: r is ${r[at].toFixed(2)} at ${+places[at].toPrecision(6)}, and beyond 0.5 in ${r.filter((v) => Math.abs(v) > 0.5).length} of ${r.length} variables`);
+}
+```
+
 ## scores+ScoresPlot+addConfidenceEllipse
 
 - Title: figure of the scores
@@ -74,6 +105,179 @@ plot(grouped);
 const pairs = (grouped.info.ellipses ?? []).flatMap((a, k, all) => all.slice(k + 1).map((b) => ({ a, b, apart: Math.hypot(a.center[0] - b.center[0], a.center[1] - b.center[1]) / Math.max(a.width, b.width) })));
 const [{ a, b, apart } = {}] = pairs.sort((one, other) => other.apart - one.apart);
 if (a) print(`the centres of ${a.group} and ${b.group} are ${apart.toFixed(2)} times the length of an ellipse apart`); // under 1 the two lie over each other
+```
+
+## loadings+LoadingsPlot
+
+- Title: figure of the loadings
+- Stage: explore
+- Purpose: Draws the loadings, or the weights, of a model over the axis, a line for each component, with the share of the variance that each explains.
+- Use it when: You want to know what a component is made of. Its peaks and dips are the bands that rise and fall together in it: compare them with the spectra of what the samples contain, or of water and scatter. A component whose line is noise all along describes noise: the model has one too many. For PLS, kind: "weights" shows where the spectra vary with the response, the loadings what else varies with that. A line has gaps where the steps before the model left variables out.
+- Not when: You want to know which variables matter for the prediction: use vip() or the coefficients; a large loading can be of something that the response does not follow. The sign of a component of a PCA is arbitrary, so compare shapes, not signs. After a derivative the peaks are those of the derivative, not of the spectra. More than seven lines cannot be told apart: take the map of loadingsHeatmap.
+- Also called: loading plot, weights, p1, components, spectral pattern, eigenvectors, figure, chart
+- Needs: response
+- Model: pls
+- Compare with: loadingsHeatmap, correlationLoadings, PCA, VIPSelector, spectra+SpectraPlot
+- Evidence: plots_patworks.json#loadings.lines; plots_patworks.json#loadings.weights; plots_patworks.json#drawn.cases[loadings_multiple]; plots_reference.json#loadings.pls
+
+| Option | What it does | Unit | Default | Start with |
+| --- | --- | --- | --- | --- |
+| components | The components that are drawn, counted from 1: a number or a list of at most seven. Without it the first three. A component keeps its colour whichever are beside it | | none | leave out, then [4, 5, 6] |
+| kind | "loadings", or "weights": the X weights of a PLS or a PLS-DA, which other models do not have | | "loadings" | "loadings" |
+| exclude | Ranges of the axis to shade: [1400, 1500], or a list of them. It leaves nothing out of the figure or its numbers | axis units | none | leave out |
+
+<!-- expect: LV1 is largest at \S+, and explains \d+\.\d % of the spectra and \d+\.\d % of the response -->
+```js
+// What each latent variable of the model is made of, and where along the axis it is largest.
+const fitted = await template.fit(cal);
+const figure = await pw.plots.loadings(fitted, cal, {});
+plot(figure);
+plot(await pw.plots.loadings(fitted, cal, { kind: "weights", components: 1 })); // where the spectra vary with the response
+const { columns, values } = figure.tables[0].matrix;
+const { explainedX, explainedY, components } = figure.info;
+for (const [k, c] of components.entries()) {
+  const line = Array.from(values.slice(k * columns.length, (k + 1) * columns.length));
+  const at = line.reduce((best, v, j) => (Math.abs(v) > Math.abs(line[best]) ? j : best), 0);
+  print(`LV${c} is largest at ${+columns[at].toPrecision(6)}, and explains ${explainedX[k].toFixed(1)} % of the spectra and ${explainedY[k].toFixed(1)} % of the response`);
+}
+```
+
+## loadingsHeatmap
+
+- Title: map of the loadings
+- Stage: explore
+- Purpose: Draws the loadings of up to ten components, or of those you name, as a map: the axis across, a row for each component, blue below zero and red above it.
+- Use it when: You want to see many components at once: where along the axis each is at work, and from which one on the rows are nothing but fine stripes, which is noise. Broad patches of one colour are bands. A tap on the map says the place, the component and the value. normalize: "component" brings each row to the same strength, so that the shape of a weak one is seen beside a strong one.
+- Not when: You want to read values or shapes of a few components: lines show them better, so use loadings. With normalize: "component" the colours of two rows cannot be compared, and a row of noise looks as strong as the first component. The sign of a component of a PCA is arbitrary: blue in one model can be red in the next. On a narrow screen several wavelengths share a pixel, and the strongest of them is seen.
+- Also called: heat map, heatmap, many components, colour map, diverging, figure, chart
+- Needs: nothing
+- Compare with: loadings+LoadingsPlot, scree+ExplainedVariancePlot, PCA
+- Evidence: plots_patworks.json#loadings.heatmap; plots_reference.json#loadings.pls
+
+| Option | What it does | Unit | Default | Start with |
+| --- | --- | --- | --- | --- |
+| components | The components that are drawn, counted from 1: a number or a list. Without it all, at most the first ten | | none | leave out |
+| kind | "loadings", or "weights": the X weights of a PLS or a PLS-DA, which other models do not have | | "loadings" | "loadings" |
+| normalize | "component" divides each component by its largest absolute value, so that weak ones are seen; the table has what each was divided by | | "none" | "none", then "component" |
+
+<!-- expect: PC\d+ is the least steady: its loadings change by \d+ % of their size from one variable to the next, those of PC1 by \d+ % -->
+```js
+// The components of a PCA after SNV: from which one on is there only noise?
+const spectra = pw.preprocess(cal, [pw.snv()]);
+const model = await pw.pca({ numComponents: Math.min(8, cal.cols - 1, cal.rows - 1) }).fit(spectra);
+const figure = await pw.plots.loadingsHeatmap(model, spectra, { normalize: "component" });
+plot(figure);
+plot(await pw.plots.loadingsHeatmap(model, spectra, {})); // as they are
+// How much each row changes from one variable to the next: little in bands, much in noise.
+const { columns, values } = figure.tables[0].matrix;
+const unsteady = figure.info.components.map((_, k) => {
+  const row = Array.from(values.slice(k * columns.length, (k + 1) * columns.length));
+  const sum = (list) => list.reduce((total, v) => total + Math.abs(v), 0);
+  return Math.round((100 * sum(row.slice(1).map((v, j) => v - row[j]))) / sum(row));
+});
+const most = unsteady.indexOf(Math.max(...unsteady));
+print(`PC${most + 1} is the least steady: its loadings change by ${unsteady[most]} % of their size from one variable to the next, those of PC1 by ${unsteady[0]} %`);
+```
+
+## scree+ExplainedVariancePlot
+
+- Title: figure of the explained variance
+- Stage: explore
+- Purpose: Draws how much of the variance of the spectra each component explains, as bars, and the sum so far as a line; for PLS and PLS-DA that of the response or the classes beside it.
+- Use it when: You want to see how many components carry the structure of the spectra: where the bars become small and stay so, the rest is detail or noise. For PLS look at both: a component with little of X and much of Y is where the response is found; one with much of X and little of Y describes something else, such as scatter. threshold draws a line, and the figure says how many components reach it.
+- Not when: You want to choose the number of components of a model that predicts: the share of Y only grows, also when the model learns noise, so cross-validate. A high share of X is no merit either: scatter alone can make 99 %, and the band you need can lie in the last percent. A share such as 95 % is a habit, not a rule.
+- Also called: scree plot, elbow, cumulative variance, how many components, eigenvalues, r2x, r2y, figure, chart
+- Needs: response
+- Model: pls
+- Compare with: PCA, crossValidate, loadings+LoadingsPlot, loadingsHeatmap
+- Evidence: plots_patworks.json#loadings.scree; plots_patworks.json#drawn.cases[variance_custom]; plots_reference.json#loadings.pls
+
+| Option | What it does | Unit | Default | Start with |
+| --- | --- | --- | --- | --- |
+| threshold | A share of the variance: a dashed line there, and how many components reach it, of X and of Y, in the figure and in info.reachedX and info.reachedY (null where all of them do not) | share, 0 to 1 | none | 0.95 |
+
+<!-- expect: \d+ LV explain \d+\.\d % of the spectra and \d+\.\d % of the response; the cross-validation leaves \d+\.\d % of it unexplained -->
+```js
+// What the components of the model explain of its calibration, and what a cross-validation leaves of the response.
+const fitted = await template.fit(cal);
+const figure = await pw.plots.scree(fitted, { threshold: 0.95 });
+plot(figure);
+plot(await pw.plots.scree(await pw.pca({ numComponents: Math.min(6, cal.cols, cal.rows - 1) }).fit(cal))); // the spectra alone, as measured
+const { numComponents, cumulativeX, cumulativeY } = figure.info;
+const cv = await pw.crossValidate(template, cal, folds);
+const mean = cal.y.reduce((a, b) => a + b, 0) / cal.rows;
+const left = (100 * cv.rmse ** 2) / (cal.y.reduce((sum, v) => sum + (v - mean) ** 2, 0) / cal.rows);
+print(`${numComponents} LV explain ${cumulativeX.at(-1).toFixed(1)} % of the spectra and ${cumulativeY.at(-1).toFixed(1)} % of the response; the cross-validation leaves ${left.toFixed(1)} % of it unexplained`);
+```
+
+## biplot
+
+- Title: figure of samples and variables together
+- Stage: explore
+- Purpose: Draws the samples and the variables on two components of a model in one figure: points for the samples, arrows for the variables.
+- Use it when: The variables are few and have names, such as measured properties, the features of bands or a filter instrument: a sample that lies far along an arrow is high in that variable, one on the other side low. Arrows in one direction rise together, opposite ones against each other, at a right angle they have nothing to do with each other. Which variables set a group of samples apart?
+- Not when: The variables are the wavelengths of a spectrum: neighbours say the same, and their arrows lie in a bundle. Use loadings, or correlationLoadings. The two components can leave much out; their shares stand at the axes. The arrows are drawn longer or shorter by one factor, which the legend says: only their directions and their lengths beside each other count.
+- Also called: scores and loadings, gabriel, arrows, vectors, which variables, figure, chart
+- Needs: nothing
+- Compare with: scores+ScoresPlot+addConfidenceEllipse, loadings+LoadingsPlot, correlationLoadings, PCA
+- Evidence: plots_patworks.json#loadings.biplot; plots_patworks.json#loadings.largest; plots_reference.json#loadings.biplot
+
+| Option | What it does | Unit | Default | Start with |
+| --- | --- | --- | --- | --- |
+| components | The two components that are drawn, counted from 1 | | [1, 2] | [1, 2] |
+| scaling | "scores": the distances between samples are true. "loadings": of a PCA, the length of an arrow is the spread of its variable, and the angle between two their correlation. "symmetric": halfway, neither quite true | | "symmetric" | "symmetric" |
+| colorBy | Colours the samples, as in the figure of the scores: "response", "role", "group", "class", a column of the file or a list | | none | "class" or "response" |
+| maxVariables | How many variables are drawn, those with the longest arrows; the table has all. "all" draws every one, more than 30 as one line in their order | variables | 30 | 30 |
+| variableLabels | Names for the variables, one for each that reaches the model, in place of their own or their places on the axis | | none | leave out |
+| showArrows | false draws a diamond at the end of each arrow in place of the arrow | | true | true |
+
+<!-- expect: the longest arrow is that of \S+; \S.* lies farthest along it, \S.* farthest against it -->
+```js
+// Some forty wavelengths after SNV as variables, and the samples: which wavelength pulls them apart most?
+const step = Math.ceil(cal.cols / 40);
+const spectra = pw.preprocess(cal, [pw.snv(), pw.selectFeatures({ features: Array.from(cal.axis.keys()).filter((j) => j % step === 0) })]);
+const model = await pw.pca({ numComponents: 2 }).fit(spectra);
+const colorBy = cal.y.some(Number.isFinite) ? "response" : cal.classes ? "class" : undefined;
+const figure = await pw.plots.biplot(model, spectra, { colorBy });
+plot(figure);
+const [samples, variables] = figure.tables.map(({ columns }) => columns.map(({ values }) => Array.from(values)));
+const longest = variables[3].indexOf(Math.max(...variables[3]));
+// A sample times the arrow: how high it is in that variable, as far as the two components show it.
+const along = samples[0].map((_, i) => samples[1][i] * variables[1][longest] + samples[2][i] * variables[2][longest]);
+const [most, least] = [Math.max(...along), Math.min(...along)].map((v) => samples[0][along.indexOf(v)]);
+print(`the longest arrow is that of ${variables[0][longest]}; ${most} lies farthest along it, ${least} farthest against it`);
+```
+
+## correlationLoadings
+
+- Title: figure of the correlation loadings
+- Stage: explore
+- Purpose: Draws each variable by its correlation with two components, within a circle on which all of its variance is explained, with the response or the classes beside them.
+- Use it when: You want to know how much of each variable two components explain, weak bands beside strong ones: loadings show the strong ones alone. On the outer circle a variable is explained whole, beyond the inner one by more than half, in the middle not at all. Variables that lie near the response, or right across from it, carry it. The names of the best explained are written, and a tap says any other.
+- Not when: The variables are few and you want to see the samples too: use biplot. A variable in the middle can still be explained by the next components. Noise is drawn as large as signal, since every variable has the same weight here: a wavelength that hardly varies can lie far out by chance with few samples. Neighbouring wavelengths lie in a chain; a place on the axis is easier to find in loadings.
+- Also called: correlation circle, circle of correlations, explained variables, unit circle, martens, figure, chart
+- Needs: response
+- Model: pls
+- Compare with: loadings+LoadingsPlot, biplot, correlation, scree+ExplainedVariancePlot
+- Evidence: plots_patworks.json#loadings.correlationLoadings; plots_patworks.json#loadings.responses; plots_reference.json#loadings.pls
+
+| Option | What it does | Unit | Default | Start with |
+| --- | --- | --- | --- | --- |
+| components | The two components that are drawn, counted from 1 | | [1, 2] | [1, 2], then [1, 3] |
+| colorBy | "explained": by the share of the variable that the two components explain; "none": all in one colour | | "explained" | "explained" |
+| highlight | Whose names are written: "outer", the best explained beyond the inner circle, at most 20; "all"; "none"; or a list of names or places on the axis, such as [1450, 1940] | | "outer" | "outer" |
+| variableLabels | Names for the variables, one for each that reaches the model, in place of their own or their places on the axis | | none | leave out |
+| showResponses | Draws the response of a PLS, or the classes of a PLS-DA, at their correlations with the two components | | true | true |
+
+<!-- expect: LV1 and LV2 explain more than half of \d+ of \d+ variables; the response correlates by -?\d\.\d\d and -?\d\.\d\d with them -->
+```js
+// How much of each variable do the first two latent variables of the model explain, and where is the response?
+const two = pw.pipeline(...template.steps.slice(0, -1), pw.pls({ components: 2 })); // two of them, also where the model has one
+const fitted = await two.fit(cal);
+const figure = await pw.plots.correlationLoadings(fitted, cal, {});
+plot(figure);
+const { numOuter, responseCorrelations: [response = [NaN, NaN]] } = figure.info;
+print(`LV1 and LV2 explain more than half of ${numOuter} of ${figure.tables[0].columns[0].values.length} variables; the response correlates by ${response.map((r) => r.toFixed(2)).join(" and ")} with them`);
 ```
 
 ## predicted+PredictedVsActualPlot

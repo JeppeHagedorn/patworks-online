@@ -20759,7 +20759,7 @@ export function writeMethodPerformanceReport(...args) {
 // ============================================================ end of later families
 
 // ============================================================ plots (wave 12)
-const plotPart = laterPart("The functions that make figures", () => import("./plots.js"), () => ({ Dataset, PatworksError, formatG, onlyOptions, predictionMetrics: async (y, predictions) => metricsWith(await extras(), y, predictions), scoreEllipse, shown, stable }));
+const plotPart = laterPart("The functions that make figures", () => import("./plots.js"), () => ({ Dataset, PatworksError, formatG, onlyOptions, predictionMetrics: async (y, predictions) => metricsWith(await extras(), y, predictions), preparedRows, sameAxis, scoreEllipse, shown, stable }));
 /**
  * PATworks' plots (patworks.plot, patworks.plotting) as figures: each
  * plots.<name>(dataset or result, options) gives a promise of plain data, with
@@ -20771,5 +20771,11 @@ export const plots = Object.freeze({
   spectra: (...args) => viaPart(plotPart, "spectra", args, false),
   scores: (...args) => viaPart(plotPart, "scores", args, false),
   predicted: (...args) => viaPart(plotPart, "predicted", args, false),
+  loadings: (...args) => viaPart(plotPart, "loadings", args, false),
+  loadingsHeatmap: (...args) => viaPart(plotPart, "loadingsHeatmap", args, false),
+  scree: (...args) => viaPart(plotPart, "scree", args, false),
+  correlation: (...args) => viaPart(plotPart, "correlation", args, false),
+  biplot: (...args) => viaPart(plotPart, "biplot", args, false),
+  correlationLoadings: (...args) => viaPart(plotPart, "correlationLoadings", args, false),
 });
 // ============================================================ end of plots

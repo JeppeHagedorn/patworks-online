@@ -29,7 +29,7 @@ const LINES = { usual: 200, most: 1000 };
 const POINTS = { most: 20000, named: 12 };
 
 /** `needs`: what they take from patworks.js. */
-export function functions({ Dataset, PatworksError, formatG, onlyOptions, predictionMetrics, scoreEllipse, shown, stable }) {
+export function functions({ Dataset, PatworksError, formatG, onlyOptions, predictionMetrics, preparedRows, sameAxis, scoreEllipse, shown, stable }) {
   /** An error with PATworks' identifier at its end, as the engine gives them. */
   const refuse = (code, message, id) => new PatworksError(code, `${message}${id ? ` (${id})` : ""}`);
 
@@ -124,12 +124,12 @@ export function functions({ Dataset, PatworksError, formatG, onlyOptions, predic
   const COLOUR_OF_ROLE = new Map(Object.entries({ calibration: 1, cal: 1, train: 1, training: 1, validation: 2, val: 2, test: 3, prediction: 3, external: 3 }));
   const HOUR = 3600000;
 
-  /** The values that `colorBy` asks for: { values, label, text(i) }. */
-  function askedFor(name, dataset, colorBy) {
+  /** The values that `colorBy`, or another `option` of that kind, asks for: { values, label, text(i) }. */
+  function askedFor(name, dataset, colorBy, option = "colorBy", id = "patworks:plot:ColorBy") {
     const { groups, classes, groupName, className, rows, responseNames } = dataset;
     if (typeof colorBy !== "string") {
-      if (!Array.isArray(colorBy) && !ArrayBuffer.isView(colorBy)) throw refuse("INVALID_OPTION", `colorBy of ${name} is the name of a column, "role", "response", or a list with one value per sample; got ${shown(colorBy)}.`, "patworks:plot:ColorBy");
-      if (colorBy.length !== rows) throw refuse("SHAPE_MISMATCH", `colorBy of ${name} needs one value per sample: ${rows}, not ${colorBy.length}.`, "patworks:plot:ColorBy");
+      if (!Array.isArray(colorBy) && !ArrayBuffer.isView(colorBy)) throw refuse("INVALID_OPTION", `${option} of ${name} is the name of a column, "role", "response", or a list with one value per sample; got ${shown(colorBy)}.`, id);
+      if (colorBy.length !== rows) throw refuse("SHAPE_MISMATCH", `${option} of ${name} needs one value per sample: ${rows}, not ${colorBy.length}.`, id);
       return { values: Array.from(colorBy), label: "" };
     }
     const lower = colorBy.toLowerCase();
@@ -147,7 +147,7 @@ export function functions({ Dataset, PatworksError, formatG, onlyOptions, predic
       if (lower === "class" && classes) return { values: classes, label: className ?? "Class" };
       if (error?.code !== "NO_COLUMN") throw error;
       const columns = error.details?.columns ?? [];
-      throw refuse("NO_COLUMN", `colorBy of ${name}: ${shown(colorBy)} is not ${responseNames.length > 1 ? `a response (${responseNames.join(", ")})` : `the response (${responseNames[0] || "it has no name"})`} nor a column of the samples (${columns.slice(0, 20).join(", ")}${columns.length > 20 ? ", ..." : ""}).`, "patworks:plot:ColorBy");
+      throw refuse("NO_COLUMN", `${option} of ${name}: ${shown(colorBy)} is not ${responseNames.length > 1 ? `a response (${responseNames.join(", ")})` : `the response (${responseNames[0] || "it has no name"})`} nor a column of the samples (${columns.slice(0, 20).join(", ")}${columns.length > 20 ? ", ..." : ""}).`, id);
     }
   }
 
@@ -256,6 +256,13 @@ export function functions({ Dataset, PatworksError, formatG, onlyOptions, predic
     return pairs.map(([a, b]) => [Math.min(a, b), Math.max(a, b)]);
   }
 
+  /** The mark for such ranges on an axis of this domain, cut to it, and its entry of the legend: { marks, legend }, empty when none is seen. */
+  function shaded(ranges, domain) {
+    const [from, to] = domain[0] < domain[1] ? domain : [domain[1], domain[0]];
+    const seen = ranges.map(([low, high]) => [Math.max(low, from), Math.min(high, to)]).filter(([low, high]) => low <= high);
+    return seen.length ? { marks: [{ mark: "span", from: seen.map(([low]) => low), to: seen.map(([, high]) => high), colour: "muted" }], legend: [{ label: "Excluded", colour: "muted", shape: "area" }] } : { marks: [], legend: [] };
+  }
+
   const spectraHave = (count) => (count === 1 ? "1 spectrum has" : `${count} spectra have`);
   const lineOf = (colours) => (group) => ({ colour: colours.get(group), shape: "line" });
 
@@ -316,8 +323,8 @@ export function functions({ Dataset, PatworksError, formatG, onlyOptions, predic
     const [first, last] = rangeOf(axis) ?? [NaN, NaN];
     const falling = axis[cols - 1] < axis[0];
     const domain = first < last ? [first, last] : [first - 0.5, last + 0.5];
-    const seen = ranges.map(([low, high]) => [Math.max(low, domain[0]), Math.min(high, domain[1])]).filter(([low, high]) => low <= high);
-    if (seen.length) marks.push({ mark: "span", from: seen.map(([low]) => low), to: seen.map(([, high]) => high), colour: "muted" });
+    const excluded = shaded(ranges, domain);
+    marks.push(...excluded.marks);
 
     const gaps = Array.from({ length: rows }, (_, i) => X.subarray(i * cols, (i + 1) * cols).reduce((sum, value) => sum + !Number.isFinite(value), 0));
     const broken = gaps.filter((count) => count > 0).length;
@@ -405,7 +412,7 @@ export function functions({ Dataset, PatworksError, formatG, onlyOptions, predic
     }
     if (colour.kind === "continuous" && summary === "mean") notes.push("These values are no groups, so all spectra are in one mean.");
     if (colour.missing?.every(Boolean)) notes.push("No sample has a value to colour it by.");
-    if (seen.length) legend.push({ label: "Excluded", colour: "muted", shape: "area" });
+    legend.push(...excluded.legend);
 
     const extent = rangeOf(...marks.flatMap(({ mark, y, low, high }) => (mark === "lines" ? [y] : mark === "band" ? [low, high] : [])));
     const told = rangeOf(marks.find(({ mark }) => mark === "lines").y); // (of what is drawn, not of the mean and its band beside it)
@@ -433,28 +440,71 @@ export function functions({ Dataset, PatworksError, formatG, onlyOptions, predic
 
   // ------------------------------------------------------------------ scores
 
+  /** Numbers from the front of a list, so many at a time. */
+  const taker = (list, at = 0) => (count) => list.slice(at, (at += count));
+
   /**
-   * The scores that a fitted model has: { text, unit ("LV" or "PC"), cols,
-   * calibration (those of the samples it was fitted on, flat by row; null of
-   * huberPls(), which does not keep them), ids, explainedX, explainedY, of:
-   * what gives those of a dataset, unscaled as the calibration's are }.
+   * The latent variables of a fitted model: { text, unit ("LV" or "PC"), cols,
+   * calibration (the scores of the samples it was fitted on, flat by row; null
+   * of huberPls(), which does not keep them), ids, explainedX, explainedY,
+   * loadings and weights (variables x components, flat by row; undefined where
+   * it has none), of: what gives the scores of a dataset, unscaled as the
+   * calibration's are }. `turned`: also of the models that have loadings and
+   * no limits here, rotated, sparse and robust ones.
    */
-  async function latentOf(name, model) {
-    if (typeof model?.fit === "function") throw refuse("NOT_FITTED", `${name} takes a fitted model: const fitted = await template.fit(cal).`, "patworks:plot:NoScores");
-    const ids = model?.trainIds;
-    if (typeof model?.transformLatent === "function") return { text: describeModel({ modelType: "PCA" }, model.numComponentsFitted, "PC"), unit: "PC", cols: model.numComponentsFitted, calibration: model.scores, ids, explainedX: model.explainedVarianceRatio, of: (data) => model.transformLatent(data) };
+  async function latentOf(name, model, { turned = false, what = "scores", id = "patworks:plot:NoScores" } = {}) {
+    if (typeof model?.then === "function") throw refuse("INVALID_OPTION", `The model given to ${name} is a promise: write await before the call that makes it.`, id);
     const type = model?.modelType;
+    if (typeof model?.fit === "function" && !model.rotation) throw refuse("NOT_FITTED", `${name} takes a fitted model: const fitted = await template.fit(cal).`, id === "patworks:plot:NoScores" ? id : "patworks:plot:NotFitted");
+    // (Rows without a reference value, which pls({ missingY: "omit" }) left out, have no scores.)
+    const ids = model?.calibration?.ids ?? model?.trainIds;
+    if (typeof model?.transformLatent === "function") return { text: describeModel({ modelType: "PCA" }, model.numComponentsFitted, "PC"), unit: "PC", cols: model.numComponentsFitted, calibration: model.scores, ids, explainedX: model.explainedVarianceRatio, loadings: model.loadings, of: (data) => model.transformLatent(data) };
     if (type === "pls1" || type === "pcr") {
-      const { numComponents: cols, xScores: calibration, explainedXVarianceRatio, explainedVarianceRatio, explainedYVarianceRatio: explainedY } = await model.latentVariables();
+      const { numComponents: cols, xScores: calibration, xLoadings: loadings, xWeights: weights, explainedXVarianceRatio, explainedVarianceRatio, explainedYVarianceRatio: explainedY } = await model.latentVariables();
       const unit = type === "pcr" ? "PC" : "LV";
-      return { text: describeModel(model, cols, unit), unit, cols, calibration, ids, explainedX: explainedXVarianceRatio ?? explainedVarianceRatio, explainedY, of: (data) => model.transform(data) };
+      return { text: describeModel(model, cols, unit), unit, cols, calibration, ids, explainedX: explainedXVarianceRatio ?? explainedVarianceRatio, explainedY, loadings, weights, of: (data) => model.transform(data) };
     }
-    if (type === "plsda") return { text: describeModel(model, model.components), unit: "LV", cols: model.components, calibration: model.scores, ids, explainedX: model.explainedX, of: async (data) => { const { scores: found, components: columns, warnings } = await model.predict(data); return { scores: found, columns, warnings }; } };
-    if (type === "KernelPLS" || type === "HuberPLS") {
+    if (type === "plsda") {
+      if (!model.model) throw refuse("STALE_HANDLE", "This fitted pipeline was disposed.");
+      const state = model.model.latentState();
+      const [n, p, cols] = state;
+      const take = taker(state, 3);
+      const [weights, , loadings, , , explainedX, explainedY] = [p * cols, p * cols, p * cols, model.classes.length * cols, n * cols, cols, cols].map(take);
+      return { text: describeModel(model, cols), unit: "LV", cols, calibration: model.scores, ids, explainedX, explainedY, loadings, weights, of: async (data) => { const { scores: found, components: columns, warnings } = await model.predict(data); return { scores: found, columns, warnings }; } };
+    }
+    if (!turned && (type === "KernelPLS" || type === "HuberPLS")) {
       const { numComponentsFitted: cols, xScores } = model.details;
       return { text: describeModel(model, cols), unit: "LV", cols, calibration: xScores ? Float64Array.from(xScores.flat()) : null, ids, of: (data) => model.transform(data) };
     }
-    throw refuse("UNSUPPORTED_MODEL", `${name} shows the scores of pls(), pcr(), plsda(), kernelPls(), huberPls() and pw.pca(); ${type ? `${type} has none` : `got ${model !== null && typeof model === "object" ? "an object that is none of them" : shown(model)}`}.`, "patworks:plot:NoScores");
+    if (turned && type === "RobustPLS") {
+      const { numComponentsFitted: cols, xLoadings } = model.details;
+      return { text: describeModel(model, cols), unit: "LV", cols, ids, loadings: Float64Array.from(xLoadings.flat()) };
+    }
+    if (turned && ArrayBuffer.isView(model?.loadings) && model.steps) {
+      // (what rotatedPca(), sparsePca(), robustPca() and rotatedPredictor() give)
+      const { base, numComponents: cols, loadings, weights } = model;
+      const unit = base && base.modelType !== "pcr" ? "LV" : "PC";
+      return { text: base ? `${describeModel(base, cols, unit)}  ·  rotated` : describeModel({ modelType: model.steps[0].op }, cols, unit), unit, cols, ids, explainedX: model.explainedVarianceRatio, explainedY: model.explainedYVarianceRatio, loadings, weights };
+    }
+    const have = turned ? "pls(), pcr(), plsda(), robustPls() and pw.pca(), and of a rotated, sparse or robust PCA" : what === "scores" ? "pls(), pcr(), plsda(), kernelPls(), huberPls() and pw.pca()" : "pls(), pcr(), plsda() and pw.pca()";
+    throw refuse("UNSUPPORTED_MODEL", `${name} shows the ${what} of ${have}; ${type ? `${type} has none` : `got ${model !== null && typeof model === "object" ? "an object that is none of them" : shown(model)}`}.`, id);
+  }
+
+  const inPercent = (list, c) => (Number.isFinite(list?.[c - 1]) ? `${(100 * list[c - 1]).toFixed(1)} %` : "");
+  /** "LV1 (31.2 % X, 58.4 % Y)", "PC2 (12.0 %)": a component and its share of the variance, as far as the model says it. */
+  function componentName({ unit, explainedX, explainedY }, c) {
+    const [ofX, ofY] = [inPercent(explainedX, c), inPercent(explainedY, c)];
+    return `${unit}${c}${ofX ? ` (${ofY ? `${ofX} X, ${ofY} Y` : ofX})` : ""}`;
+  }
+
+  /** What `colorBy` makes of some samples as points, `chosen` of the rows: { fields (of the mark), scale, legend }. */
+  function pointColours(colour, styles, chosen) {
+    if (colour.kind === "categorical") {
+      const of = (field) => chosen.map((i) => styles.get(colour.values[i])[field]);
+      return { fields: { colour: of("colour"), shape: of("shape") }, legend: legendOf(colour.groups, (group) => styles.get(group)) };
+    }
+    if (colour.kind === "none") return { fields: {}, legend: [] };
+    return { fields: { values: Float64Array.from(chosen, (i) => colour.values[i]) }, scale: { map: "sequential", domain: rangeOf(colour.values) ?? [0, 0], label: colour.label }, legend: colour.missing.includes(true) ? [{ label: MISSING, colour: "missing", shape: "circle" }] : [] };
   }
 
   /**
@@ -508,7 +558,7 @@ export function functions({ Dataset, PatworksError, formatG, onlyOptions, predic
     const dataset = data === undefined || data === null ? null : datasetOf(name, data);
     const { title, subtitle: said } = headings(name, options, { title: "Scores" });
     const latent = await latentOf(name, model);
-    const { unit, cols, calibration, explainedX, explainedY } = latent;
+    const { unit, cols, calibration } = latent;
     const single = cols === 1;
     if (!single && wanted.some((c) => c > cols)) throw refuse("INVALID_OPTION", `The model has ${cols} components; ${name} was asked for ${wanted.join(" and ")}.`, "patworks:plot:Components");
     if (!single && wanted[0] === wanted[1]) throw refuse("INVALID_OPTION", `components of ${name} are two different ones; got ${wanted.join(" and ")}.`, "patworks:plotting:InvalidComponents");
@@ -529,12 +579,7 @@ export function functions({ Dataset, PatworksError, formatG, onlyOptions, predic
     const colour = colouring(name, dataset ?? { rows }, colorBy);
     const column = (c) => Float64Array.from({ length: rows }, (_, i) => T[i * cols + c - 1]);
     const [x, y] = single ? [Float64Array.from({ length: rows }, (_, i) => i + 1), column(1)] : shownOnes.map(column);
-    const share = (list, c) => (Number.isFinite(list?.[c - 1]) ? `${(100 * list[c - 1]).toFixed(1)} %` : "");
-    const axisOf = (c) => {
-      const [ofX, ofY] = [share(explainedX, c), share(explainedY, c)];
-      return `${unit}${c}${ofX ? ` (${ofY ? `${ofX} X, ${ofY} Y` : ofX})` : ""}`;
-    };
-    const labels = single ? ["Sample number", axisOf(1)] : shownOnes.map(axisOf);
+    const labels = single ? ["Sample number", componentName(latent, 1)] : shownOnes.map((c) => componentName(latent, c));
 
     const marks = [...(single ? [] : [{ mark: "rule", axis: "x", at: 0 }]), { mark: "rule", axis: "y", at: 0 }];
     const legend = [];
@@ -589,16 +634,9 @@ export function functions({ Dataset, PatworksError, formatG, onlyOptions, predic
     const chosen = all.filter((i) => picked.has(i));
     const pick = (list) => (chosen.length === rows ? list : Float64Array.from(chosen, (i) => list[i]));
     const points = { mark: "points", x: pick(x), y: pick(y), names: chosen.map((i) => ids[i]), rows: chosen };
-    let scale;
-    if (colour.kind === "categorical") {
-      points.colour = chosen.map((i) => styles.get(colour.values[i]).colour);
-      points.shape = chosen.map((i) => styles.get(colour.values[i]).shape);
-      legend.push(...legendOf(colour.groups, (group) => styles.get(group)));
-    } else if (colour.kind === "continuous") {
-      points.values = Float64Array.from(chosen, (i) => colour.values[i]);
-      scale = { map: "sequential", domain: rangeOf(colour.values) ?? [0, 0], label: colour.label };
-      if (colour.missing.includes(true)) legend.push({ label: MISSING, colour: "missing", shape: "circle" });
-    }
+    const { fields, scale, legend: colours } = pointColours(colour, styles, chosen);
+    Object.assign(points, fields);
+    legend.push(...colours);
     if (named.size) points.labels = chosen.map((i) => (named.has(i) ? ids[i] : ""));
     marks.push(points);
     if (ellipse === true) legend.push({ label: `${percent(confidence)} T² limit`, colour: "limit", shape: "dash" });
@@ -639,7 +677,6 @@ export function functions({ Dataset, PatworksError, formatG, onlyOptions, predic
     };
   }
 
-  // Each on copies of what it is given, taken as it is called.
   // --------------------------------------------------------------- predicted
 
   /** A number of a card, of three figures: 1.84, 1834, "n/a" for one that is not defined (plot.internal.formatValue). `unit` follows a number alone. */
@@ -931,5 +968,564 @@ export function functions({ Dataset, PatworksError, formatG, onlyOptions, predic
     };
   }
 
-  return Object.fromEntries(Object.entries({ spectra, scores, predicted }).map(([name, make]) => [name, async (...given) => make(...given.map((value) => stable(value)))]));
+  // ------------------------------------------------ what a model is made of
+
+  const rising = (list) => Array.prototype.every.call(list, (v, k) => k === 0 || (v - list[k - 1]) * (list[list.length - 1] - list[0]) > 0);
+  /** The outer ends of cells or lines at these places: half a step beyond the first and the last. */
+  const outerEnds = (places) => {
+    const n = places.length;
+    return n > 1 ? [places[0] - (places[1] - places[0]) / 2, places[n - 1] + (places[n - 1] - places[n - 2]) / 2] : [places[0] - 0.5, places[0] + 0.5];
+  };
+  /** Named variables that an axis has room to name. */
+  const NAMED_VARIABLES = 40;
+
+  /**
+   * The variables that reach a model, or of a dataset alone: { count, at
+   * (where each stands), names (what a tap or a label calls it), column (for a
+   * table), axis (label and domain, `wide` the one of cells), numbered (they
+   * have no place of their own, and stand in their order), spaced(values,
+   * count): `count` lines over them, with a gap where the steps before the
+   * model left variables out }.
+   */
+  function variablesOf(name, model, dataset) {
+    const source = model ?? dataset;
+    if (model && dataset && !sameAxis(dataset.axis, model.axis)) throw refuse("AXIS_MISMATCH", `The dataset given to ${name} is not on the model's axis: it has ${dataset.cols} variables, and the model was fitted on ${model.axis.length}.`, "patworks:plot:Data");
+    const of = model?.base ?? model;
+    const kept = !model || of.keptColumns === undefined ? Array.from(source.axis, (_, j) => j) : of.keptColumns && Array.from(of.keptColumns);
+    const computed = kept ? null : of.features.map((feature) => feature.name);
+    const places = kept ? kept.map((j) => source.axis[j]) : of.outputAxis && Array.from(of.outputAxis);
+    const count = (kept ?? computed).length;
+    // The columns of a table of measures have names (fromTable() and others keep them).
+    const given = dataset?.source?.featureNames ?? dataset?.source?.import?.featureNames;
+    const own = kept && Array.isArray(given) && given.length === dataset.cols ? kept.map((j) => String(given[j])) : null;
+    const numbered = !places || (!kept && new Set(places).size < count) || !rising(places) || (own !== null && count <= NAMED_VARIABLES);
+    const at = numbered ? Float64Array.from({ length: count }, (_, k) => k + 1) : Float64Array.from(places);
+    const names = own ?? (numbered && computed ? computed : Array.from(places, (v) => String(rounded(v, 6))));
+    const label = numbered ? "Variable" : dataset ? axisLabel(dataset) : withUnit("Spectral axis", model.axisUnit);
+    const categories = numbered && count <= NAMED_VARIABLES ? { categories: names.slice() } : {};
+    const wide = outerEnds(at);
+    const spaced = (values, lines) => {
+      const after = new Set(numbered || !kept ? [] : kept.flatMap((j, k) => (k && Math.abs(j - kept[k - 1]) > 1 ? [k] : [])));
+      if (!after.size) return { x: at.slice(), values };
+      // Two places without a value where variables are missing: the first and the last of those (one of a single one).
+      const x = [];
+      const from = [];
+      for (let k = 0; k < count; k++) {
+        if (after.has(k)) {
+          const way = Math.sign(kept[k] - kept[k - 1]);
+          for (const j of new Set([kept[k - 1] + way, kept[k] - way])) x.push(source.axis[j]), from.push(-1);
+        }
+        x.push(at[k]);
+        from.push(k);
+      }
+      return { x: Float64Array.from(x), values: Float64Array.from({ length: lines * x.length }, (_, i) => (from[i % x.length] < 0 ? NaN : values[Math.floor(i / x.length) * count + from[i % x.length]])) };
+    };
+    return { count, at, names, column: { name: label, values: numbered || own ? names : at }, axis: { label, domain: numbered || count === 1 ? wide : [at[0], at[count - 1]], ...categories }, wide, numbered, spaced };
+  }
+
+  /** The components that are asked for, a number or a list; `usual`: how many of the first without it. */
+  function componentsOf(name, components, cols, usual) {
+    if (components === undefined || components === null) return Array.from({ length: Math.min(usual, cols) }, (_, k) => k + 1);
+    const list = isList(components) ? Array.from(components) : [components];
+    if (!list.length || !list.every((c) => Number.isInteger(c) && c >= 1)) throw refuse("INVALID_OPTION", `components of ${name} are whole numbers from 1, [1, 2, 3]; got ${shown(ArrayBuffer.isView(components) ? list : components)}.`);
+    if (list.some((c) => c > cols)) throw refuse("INVALID_OPTION", `The model has ${cols} ${cols === 1 ? "component" : "components"}; ${name} was asked for ${someOf(list)}.`, "patworks:plot:Components");
+    return list;
+  }
+
+  /** Two different components, for the functions that draw one over the other. */
+  function pairOf(name, components, cols) {
+    const pair = componentsOf(name, components ?? [1, 2], Infinity);
+    if (pair.length !== 2) throw refuse("INVALID_OPTION", `components of ${name} are two whole numbers from 1, [1, 2]; got ${shown(components)}.`, "patworks:plot:Components");
+    if (cols < 2) throw refuse("INVALID_OPTION", `${name} needs a model with at least two components; this one has ${cols}.`, "patworks:plot:Components");
+    componentsOf(name, pair, cols);
+    if (pair[0] === pair[1]) throw refuse("INVALID_OPTION", `components of ${name} are two different ones; got ${pair.join(" and ")}.`, "patworks:plot:Components");
+    return pair;
+  }
+
+  /** What loadings() and loadingsHeatmap() have in common: the options, the model and the rows of the matrix that is drawn, components x variables. */
+  async function componentRows(name, model, data, options, own, usual) {
+    if (options === undefined && isPlain(data)) [data, options] = [undefined, data];
+    options ??= {};
+    onlyOptions(name, options, ["components", "kind", ...own, "title", "subtitle"]);
+    const { kind = "loadings", components } = options;
+    if (!["loadings", "weights"].includes(kind)) throw refuse("INVALID_OPTION", `kind of ${name} must be "loadings" or "weights"; got ${shown(kind)}.`);
+    const dataset = data === undefined || data === null ? null : datasetOf(name, data);
+    const heading = headings(name, options, { title: capital(kind) });
+    const latent = await latentOf(name, model, { turned: true, what: "loadings", id: "patworks:plot:NoLoadings" });
+    const matrix = latent[kind];
+    if (!matrix) throw refuse("UNSUPPORTED_MODEL", `Weights are those of pls() and plsda(), and this model is ${latent.text.split("  ·  ")[0]}: kind: "loadings" of ${name}.`, "patworks:plot:NoWeights");
+    const list = componentsOf(name, components, latent.cols, usual);
+    const variables = variablesOf(name, model, dataset);
+    const values = Float64Array.from({ length: list.length * variables.count }, (_, i) => matrix[(i % variables.count) * latent.cols + list[Math.floor(i / variables.count)] - 1]);
+    const shares = [["explainedX", "Explained X (%)"], ["explainedY", "Explained Y (%)"]].filter(([field]) => latent[field]?.length).map(([field, column]) => ({ field, name: column, values: list.map((c) => 100 * latent[field][c - 1]) }));
+    return {
+      options, kind, latent, list, variables, values, heading,
+      preprocessed: (model.base ?? model).steps?.length > 1,
+      about: [latent.text, ...(dataset ? [describeData(dataset)] : [])],
+      columns: [{ name: "Component", values: list.map((c) => `${latent.unit}${c}`) }, ...shares.map(({ field: _, ...column }) => column)],
+      info: { kind, components: list, ...Object.fromEntries(shares.map(({ field, values: share }) => [field, share.slice()])) },
+      note: variables.numbered && variables.count > NAMED_VARIABLES ? "The variables stand in the order in which they reach the model, not on an axis." : "",
+    };
+  }
+  /** What a number of such a figure is called: "Loading". */
+  const singular = (kind) => (kind === "weights" ? "Weight" : "Loading");
+  const PREPROCESSED = " (preprocessed)";
+
+  /**
+   * loadings(model, dataset, { components, kind, exclude, title, subtitle }):
+   * the loadings of a model over the axis, a line for each component
+   * (patworks.plot.loadings, plotting.LoadingsPlot). `components`: the first
+   * three, or those that are named, at most seven. `kind: "weights"` draws the
+   * X weights of pls() and plsda(). `exclude`: ranges of the axis to shade. The
+   * dataset, one on the axis of the model, gives the axis its name; without
+   * it, loadings(model, { ... }). A line has a gap where the steps before the
+   * model left variables out.
+   */
+  async function loadings(model, data, given) {
+    const name = "plots.loadings()";
+    const { options, kind, latent, list, variables, values, heading, preprocessed, about, columns, info, note } = await componentRows(name, model, data, given, ["exclude"], 3);
+    if (list.length > 7) throw refuse("INVALID_OPTION", `${name} draws at most seven lines, which is what can be told apart, and was asked for ${list.length}: plots.loadingsHeatmap() shows more components.`, "patworks:plot:Components");
+    const ranges = rangesOf(name, options.exclude);
+    const { marks: spans, legend: excluded } = shaded(ranges, variables.axis.domain);
+    // A component has the colour of its number, whichever are drawn with it, as long as there are so many colours.
+    const colours = list.every((c) => c <= 7) ? list.slice() : list.map((_, k) => k + 1);
+    const names = list.map((c) => componentName(latent, c));
+    const { x, values: y } = variables.spaced(values, list.length);
+    const top = list.map((_, k) => {
+      const row = values.subarray(k * variables.count, (k + 1) * variables.count);
+      return row.reduce((best, v, j) => (Math.abs(v) > Math.abs(row[best]) ? j : best), 0);
+    });
+    return {
+      figure: FORM,
+      kind: "loadings",
+      title: heading.title,
+      subtitle: heading.subtitle ?? about.join("  ·  "),
+      panels: [{
+        x: variables.axis,
+        y: { label: `${singular(kind)}${preprocessed ? PREPROCESSED : ""}`, domain: roomy(rangeOf(values, [0])) },
+        marks: [...spans, { mark: "rule", axis: "y", at: 0 }, { mark: "lines", x, y, count: list.length, colour: colours, names, rows: list.map((_, k) => k) }],
+      }],
+      legend: [...(list.length > 1 ? names.map((label, k) => ({ label, colour: colours[k], shape: "line" })) : []), ...excluded],
+      ...(note && { note }),
+      says: `The ${kind} of ${someOf(names, 7)} over ${variables.count} variables; largest ${someOf(list.map((c, k) => `${rounded(values[k * variables.count + top[k]], 3)} at ${variables.names[top[k]]} (${latent.unit}${c})`), 7)}.`,
+      tables: [{ name: capital(kind), columns: columns.map((column) => ({ ...column, quiet: true })), matrix: { columns: variables.column.values, values } }],
+      info: { ...info, exclude: ranges },
+    };
+  }
+
+  /**
+   * loadingsHeatmap(model, dataset, { components, kind, normalize, title,
+   * subtitle }): the loadings of many components as a map, the axis across and
+   * a row for each component (patworks.plot.loadingsHeatmap): blue below zero,
+   * red above it. `components`: all, at most the first ten, or those that are
+   * named. `normalize: "component"` divides each by its largest absolute value.
+   */
+  async function loadingsHeatmap(model, data, given) {
+    const name = "plots.loadingsHeatmap()";
+    const { options, kind, latent, list, variables, values, heading, preprocessed, about, columns, info, note } = await componentRows(name, model, data, given, ["normalize"], 10);
+    const { normalize = "none" } = options;
+    if (!["none", "component"].includes(normalize)) throw refuse("INVALID_OPTION", `normalize of ${name} must be "none" or "component"; got ${shown(normalize)}.`);
+    const { count } = variables;
+    const divisors = list.map((_, k) => {
+      const [low, high] = rangeOf(values.subarray(k * count, (k + 1) * count)) ?? [0, 0];
+      return normalize === "component" ? Math.max(-low, high) || 1 : 1;
+    });
+    const shares = normalize === "component" ? values.map((v, i) => v / divisors[Math.floor(i / count)]) : values;
+    const [low, high] = rangeOf(shares) ?? [0, 0];
+    const top = Math.max(-low, high) || 1;
+    const names = list.map((c) => `${latent.unit}${c}${inPercent(latent.explainedX, c) && ` (${inPercent(latent.explainedX, c)})`}`);
+    const { x, values: cells } = variables.spaced(shares, list.length);
+    const what = singular(kind);
+    return {
+      figure: FORM,
+      kind: "loadingsHeatmap",
+      title: heading.title,
+      subtitle: heading.subtitle ?? [...about, ...(normalize === "component" ? ["each component divided by its largest"] : [])].join("  ·  "),
+      panels: [{
+        height: Math.max(170, 60 + 30 * Math.min(list.length, 25)),
+        x: { ...variables.axis, domain: variables.wide },
+        y: { label: "Component", domain: [list.length + 0.5, 0.5], categories: names },
+        scale: { map: "diverging", domain: [-top, top], label: `${what}${preprocessed ? PREPROCESSED : ""}${normalize === "component" ? ` / largest |${what.toLowerCase()}|` : ""}` },
+        marks: [{ mark: "cells", x, y: list.map((_, k) => k + 1), values: cells }],
+      }],
+      legend: [],
+      ...(note && { note }),
+      says: `A map of the ${kind} of ${list.length} ${list.length === 1 ? "component" : "components"} (${someOf(names, 9)}) over ${count} variables, from ${rounded(low, 3)} to ${rounded(high, 3)}.`,
+      tables: [{ name: capital(kind), columns: [...columns, ...(normalize === "component" ? [{ name: "Divided by", values: divisors }] : [])], matrix: { columns: variables.column.values, values: shares } }],
+      info: { ...info, normalize, colorLimits: [-top, top] },
+    };
+  }
+
+  /**
+   * scree(model, { threshold, title, subtitle }): the share of the variance
+   * that each component explains, as bars, and its sum so far as a line, of X
+   * and, where the model says it, of Y (patworks.plot.scree,
+   * plotting.ExplainedVariancePlot). `threshold`, a share such as 0.95, draws a
+   * line and says how many components reach it.
+   */
+  async function scree(model, options = {}) {
+    const name = "plots.scree()";
+    onlyOptions(name, options, ["threshold", "title", "subtitle"]);
+    const { threshold = null } = options;
+    if (threshold !== null && !(typeof threshold === "number" && threshold > 0 && threshold <= 1)) throw refuse("INVALID_OPTION", `threshold of ${name} is a share of the variance, above 0 and at most 1; got ${shown(threshold)}.`, "patworks:plotting:InvalidThreshold");
+    const { title, subtitle: said } = headings(name, options, { title: "Explained variance" });
+    const latent = await latentOf(name, model, { turned: true, what: "explained variance", id: "patworks:plot:NoExplainedVariance" });
+    const { unit, cols, explainedX, explainedY } = latent;
+    if (!explainedX?.length) throw refuse("UNSUPPORTED_MODEL", `This model (${latent.text.split("  ·  ")[0]}) does not say how much of the variance each component explains.`, "patworks:plot:NoExplainedVariance");
+    const blocks = [["X", explainedX], ...(explainedY?.length ? [["Y", explainedY]] : [])].map(([block, shares], k, all) => {
+      let sum = 0;
+      return { block, colour: k + 1, shape: ["circle", "square"][k], apart: all.length > 1 ? [-0.18, 0.18][k] : 0, explained: Float64Array.from(shares, (v) => 100 * v), cumulative: Float64Array.from(shares, (v) => 100 * (sum += v)) };
+    });
+    const several = blocks.length > 1;
+    const count = Array.from({ length: cols }, (_, k) => k + 1);
+    const marks = blocks.map(({ colour, explained, apart }, b) => ({ mark: "bars", at: count.map((c) => c + apart), to: explained, thick: several ? 0.32 : 0.6, colour, names: count.map((c) => `${unit}${c}${several ? `, ${blocks[b].block}` : ""}`), rows: count.map((_, k) => b * cols + k) }));
+    for (const [b, { colour, shape, cumulative, apart }] of blocks.entries()) {
+      const at = count.map((c) => c + apart);
+      marks.push({ mark: "lines", x: at, y: cumulative, count: 1, colour, quiet: true }, { mark: "points", x: at, y: cumulative, colour, shape, names: marks[b].names, rows: marks[b].rows });
+    }
+    // (A sum that rounding leaves just under what it reaches has reached it.)
+    const reached = threshold === null ? null : Object.fromEntries(blocks.map(({ block, cumulative }) => [block, cumulative.findIndex((v) => v >= 100 * threshold - 1e-9) + 1 || null]));
+    if (threshold !== null) marks.push({ mark: "rule", axis: "y", at: 100 * threshold, colour: "limit", dash: true });
+    const [least, most] = rangeOf([0, 100], ...blocks.flatMap(({ explained, cumulative }) => [explained, cumulative]));
+    const ends = blocks.map(({ block, cumulative }) => `${cumulative.at(-1).toFixed(1)} % of ${block}`);
+    const counted = (c) => `${c} ${c === 1 ? "component" : "components"}`;
+    return {
+      figure: FORM,
+      kind: "scree",
+      title,
+      subtitle: said ?? latent.text,
+      panels: [{
+        x: { label: unit === "PC" ? "Principal component (PC)" : "Latent variable (LV)", domain: [0.4, cols + 0.6], whole: true },
+        y: { label: "Explained variance (%)", domain: [1.05 * least, 1.05 * most] },
+        marks,
+      }],
+      legend: [
+        ...blocks.map(({ block, colour }) => ({ label: several ? `${block} per component` : "Per component", colour, shape: "square" })),
+        ...blocks.map(({ block, colour }) => ({ label: several ? `${block}, sum so far` : "Sum so far", colour, shape: "line" })),
+        ...(threshold === null ? [] : [{ label: percent(threshold), colour: "limit", shape: "dash" }]),
+      ],
+      ...(reached && { card: blocks.map(({ block, cumulative }) => (reached[block] ? `${counted(reached[block])} ${reached[block] === 1 ? "explains" : "explain"} ${percent(threshold)} of ${block}` : `${percent(threshold)} of ${block} is not reached: ${counted(cols)} ${cols === 1 ? "explains" : "explain"} ${cumulative.at(-1).toFixed(1)} %`)) }),
+      says: `The share of the variance that each of ${counted(cols)} explains; together ${ends.join(" and ")}.`,
+      tables: [{ name: "Explained variance", columns: [
+        { name: "Block", values: blocks.flatMap(({ block }) => count.map(() => block)), quiet: true },
+        { name: "Component", values: blocks.flatMap(() => count), quiet: true },
+        { name: "Explained (%)", values: blocks.flatMap(({ explained }) => Array.from(explained)) },
+        { name: "Sum so far (%)", values: blocks.flatMap(({ cumulative }) => Array.from(cumulative)) },
+      ] }],
+      info: { numComponents: cols, explainedX: blocks[0].explained.slice(), cumulativeX: blocks[0].cumulative.slice(), ...(several && { explainedY: blocks[1].explained.slice(), cumulativeY: blocks[1].cumulative.slice() }), ...(reached && { threshold, reachedX: reached.X, ...(several && { reachedY: reached.Y }) }) },
+    };
+  }
+
+  /**
+   * Pearson's r of each column of X (flat by row) with y, over the rows where
+   * both have a value: { r, n }. NaN with fewer than three such rows, and where
+   * the column or y does not vary (1e-12 of its size counts as nothing).
+   */
+  function correlationsWith(X, cols, y) {
+    const list = () => new Float64Array(cols);
+    const [n, meanX, meanY, topX, topY, sxx, syy, sxy] = Array.from({ length: 8 }, list);
+    const each = (put) => {
+      for (let i = 0; i < y.length; i++) if (Number.isFinite(y[i])) for (let j = 0; j < cols; j++) if (Number.isFinite(X[i * cols + j])) put(j, X[i * cols + j], y[i]);
+    };
+    each((j, x, v) => {
+      n[j]++;
+      meanX[j] += x;
+      meanY[j] += v;
+      topX[j] = Math.max(topX[j], Math.abs(x));
+      topY[j] = Math.max(topY[j], Math.abs(v));
+    });
+    for (let j = 0; j < cols; j++) (meanX[j] /= n[j] || 1), (meanY[j] /= n[j] || 1);
+    each((j, x, v) => {
+      const [a, b] = [x - meanX[j], v - meanY[j]];
+      sxx[j] += a * a;
+      syy[j] += b * b;
+      sxy[j] += a * b;
+    });
+    const flat = (sum, top, j) => Math.sqrt(sum[j]) <= 1e-12 * Math.sqrt(n[j]) * top[j];
+    return { n, r: list().map((_, j) => (n[j] < 3 || flat(sxx, topX, j) || flat(syy, topY, j) ? NaN : Math.min(1, Math.max(-1, sxy[j] / (Math.sqrt(sxx[j]) * Math.sqrt(syy[j])))))) };
+  }
+
+  /**
+   * correlation(dataset, { y, exclude, title, subtitle }): the correlation r of
+   * each variable with the response over the axis (patworks.plot.correlation).
+   * With a fitted pipeline before the dataset, correlation(model, dataset),
+   * that of the spectra as they reach its model. `y`: a column of the samples,
+   * the name of a response, or a list with one value per sample. Samples
+   * without a value are left out; a gap in one variable leaves the sample out
+   * of that variable alone.
+   */
+  async function correlation(first, second, third) {
+    const name = "plots.correlation()";
+    const isModel = first !== null && typeof first === "object" && !(first instanceof Dataset) && (typeof first.predict === "function" || typeof first.fit === "function");
+    const [model, data, options = {}] = isModel ? [first, second, third] : [null, first, second];
+    onlyOptions(name, options, ["y", "exclude", "title", "subtitle"]);
+    const dataset = datasetOf(name, data);
+    const { title, subtitle: said } = headings(name, options, { title: "Correlation with the response" });
+    if (model && typeof model.predict !== "function") throw refuse("NOT_FITTED", `${name} takes a fitted model: const fitted = await template.fit(cal).`, "patworks:plot:NotFitted");
+    if (model && !Array.isArray(model.steps)) throw refuse("UNSUPPORTED_MODEL", `${name} takes a fitted pipeline, whose steps prepare the spectra, or the dataset alone.`, "patworks:plot:Data");
+    const ranges = rangesOf(name, options.exclude);
+    const asked = askedFor(name, dataset, options.y ?? "response", "y", "patworks:plot:Response");
+    const absent = (value) => value === null || value === undefined;
+    if (!asked.values.every((value) => absent(value) || typeof value === "number" || value instanceof Date)) throw refuse("INVALID_OPTION", `y of ${name} are numbers, one per sample${typeof options.y === "string" ? `; ${asked.label || options.y} is text` : ""}.`, "patworks:plot:Response");
+    const y = Float64Array.from(asked.values, (value) => (absent(value) ? NaN : Number(value)));
+    const used = y.filter(Number.isFinite).length;
+    const response = asked.label || "the values given";
+    if (used < 3) throw refuse(used ? "TOO_FEW_ROWS" : "MISSING_RESPONSES", `A correlation needs at least three samples with a value of ${response}; ${dataset.name || "the dataset"} has ${used}.`, "patworks:plot:TooFewSamples");
+    const X = model ? preparedRows(model, dataset) : dataset.X;
+    const variables = variablesOf(name, model, dataset);
+    const { r, n } = correlationsWith(X, variables.count, y);
+    const best = r.reduce((at, v, j) => (Math.abs(v) > Math.abs(r[at]) || (Number.isNaN(r[at]) && !Number.isNaN(v)) ? j : at), 0);
+    const known = Number.isFinite(r[best]);
+    const undefinedOnes = r.filter(Number.isNaN).length;
+    const partly = n.filter((count) => count < used).length;
+    const notes = [];
+    if (undefinedOnes) notes.push(`${undefinedOnes === r.length ? "No variable has" : undefinedOnes === 1 ? "1 variable has no" : `${undefinedOnes} variables have no`}${undefinedOnes === r.length ? " a" : ""} correlation: ${undefinedOnes === r.length ? "they do, or the response does," : undefinedOnes === 1 ? "it does" : "they do"} not vary, or fewer than three samples have a value.`);
+    if (partly) notes.push(`${partly === 1 ? "1 variable has" : `${partly} variables have`} gaps, and fewer samples than the others; the table has their numbers.`);
+    if (variables.numbered && variables.count > NAMED_VARIABLES) notes.push("The variables stand in the order in which they reach the model, not on an axis.");
+    const { marks: spans, legend } = shaded(ranges, variables.axis.domain);
+    const { x, values } = variables.spaced(r, 1);
+    const written = (v) => v.toFixed(3).replace("-", "−");
+    const prepared = model ? describeModel({ modelType: "", steps: model.steps }).split("  ·  ").at(-1) : "";
+    return {
+      figure: FORM,
+      kind: "correlation",
+      title,
+      subtitle: said ?? [response, describeData(dataset), ...(prepared ? [prepared] : []), ...(used < dataset.rows ? [`${used} with a value`] : [])].join("  ·  "),
+      panels: [{
+        x: variables.axis,
+        y: { label: `Correlation r with ${response}`, domain: [-1.05, 1.05] },
+        marks: [...spans, { mark: "rule", axis: "y", at: 0 }, { mark: "lines", x, y: values, count: 1, colour: 1 }, ...(known ? [{ mark: "points", x: [variables.at[best]], y: [r[best]], colour: 1, names: [`Largest: ${variables.names[best]}`], labels: [`${written(r[best])} at ${variables.names[best]}`], rows: [best] }] : [])],
+      }],
+      legend,
+      ...(notes.length && { note: notes.join(" ") }),
+      says: `The correlation of ${variables.count} variables with ${response}, ${used} samples${known ? `; the largest is ${written(r[best])} at ${variables.names[best]}` : ""}.`,
+      tables: [{ name: "Correlation", columns: [variables.column, { name: "r", values: r }, { name: "N", values: n }] }],
+      info: { responseName: response, n: used, maxAbsR: known ? Math.abs(r[best]) : NaN, axisAtMaxAbsR: known ? variables.column.values[best] : null, exclude: ranges },
+    };
+  }
+
+  /** The names that a script gives the variables, or their own. */
+  function variableNames(name, given, { count, names }) {
+    if (given === undefined || given === null) return names;
+    if (!isList(given) || given.length !== count) throw refuse("SHAPE_MISMATCH", `variableLabels of ${name} needs one label for each variable of the model (${count})${isList(given) ? `, not ${given.length}` : `; got ${shown(given)}`}.`, "patworks:plot:VariableLabels");
+    return Array.from(given, String);
+  }
+
+  /** A domain with room for what is written beside the marks, the shorter of the two made longer so that a panel of equal axes is neither a slit nor a tower. */
+  function evenly(x, y) {
+    const [a, b] = [roomy(x, 0.1), roomy(y, 0.1)];
+    const [wide, high] = [a, b].map(([low, up]) => up - low);
+    const longer = ([low, up], length) => [(low + up - length) / 2, (low + up + length) / 2];
+    return [high > 1.2 * wide ? longer(a, high / 1.2) : a, wide > 1.8 * high ? longer(b, wide / 1.8) : b];
+  }
+
+  const SCALINGS = { symmetric: 0.5, scores: 1, loadings: 0 };
+  /** Variables of a biplot, unless `maxVariables` says otherwise; of more, asked for as "all", a line is drawn in place of arrows. */
+  const ARROWS = 30;
+
+  /**
+   * biplot(model, dataset, { components, scaling, colorBy, maxVariables,
+   * variableLabels, showArrows, title, subtitle }): the samples and the
+   * variables on two components of a fitted model in one figure
+   * (patworks.plot.biplot; Gabriel 1971). With the scores T = U S and the
+   * loadings P of the two, the points are U S^a and the arrows P S^(1 - a), so
+   * that their products give T P'; a is 0.5 with scaling "symmetric", 1 with
+   * "scores", 0 with "loadings". All arrows are drawn longer or shorter by one
+   * factor, which the figure says. Drawn are the `maxVariables` (30) variables
+   * with the longest arrows, or "all".
+   */
+  async function biplot(model, data, options) {
+    const name = "plots.biplot()";
+    if (options === undefined && isPlain(data)) [data, options] = [undefined, data];
+    options ??= {};
+    onlyOptions(name, options, ["components", "scaling", "colorBy", "maxVariables", "variableLabels", "showArrows", "title", "subtitle"]);
+    const { components, scaling = "symmetric", colorBy, maxVariables = ARROWS, variableLabels, showArrows = true } = options;
+    if (!Object.hasOwn(SCALINGS, scaling)) throw refuse("INVALID_OPTION", `scaling of ${name} must be "symmetric", "scores" or "loadings"; got ${shown(scaling)}.`);
+    if (maxVariables !== "all" && !(Number.isInteger(maxVariables) && maxVariables >= 1)) throw refuse("INVALID_OPTION", `maxVariables of ${name} is a whole number from 1, or "all"; got ${shown(maxVariables)}.`, "patworks:plot:MaxVariables");
+    if (typeof showArrows !== "boolean") throw refuse("INVALID_OPTION", `showArrows of ${name} must be true or false; got ${shown(showArrows)}.`);
+    const dataset = data === undefined || data === null ? null : datasetOf(name, data);
+    const { title, subtitle: said } = headings(name, options, { title: "Biplot" });
+    const latent = await latentOf(name, model, { what: "loadings", id: "patworks:plot:NoLoadings" });
+    const { unit, cols, calibration, loadings: P } = latent;
+    if (!P || !calibration) throw refuse("UNSUPPORTED_MODEL", `${name} needs loadings and the scores of the calibration, as pls(), pcr(), plsda() and pw.pca() have them; ${model.modelType} has not both.`, P ? "patworks:plot:NoScores" : "patworks:plot:NoLoadings");
+    const pair = pairOf(name, components, cols);
+    const notes = [];
+    let [T, ids] = [calibration, latent.ids.slice()];
+    if (dataset) {
+      if (!dataset.rows) throw refuse("EMPTY", `${name} needs at least one sample; this dataset has none.`, "patworks:plot:Data");
+      const found = await latent.of(dataset);
+      [T, ids] = [found.scores, dataset.ids];
+      notes.push(...(found.warnings ?? []));
+    } else if (typeof colorBy === "string") throw refuse("INVALID_OPTION", `colorBy: ${shown(colorBy)} of ${name} is a column of the samples: give them as the second argument, biplot(fitted, cal, { colorBy }).`, "patworks:plot:ColorBy");
+    const rows = ids.length;
+    const variables = variablesOf(name, model, dataset);
+    const labels = variableNames(name, variableLabels, variables);
+    const colour = colouring(name, dataset ?? { rows }, colorBy);
+
+    const alpha = SCALINGS[scaling];
+    const singularValues = pair.map((c) => {
+      let sum = 0;
+      for (let i = c - 1; i < calibration.length; i += cols) sum += calibration[i] ** 2;
+      return Math.sqrt(sum) || 1; // (a component of nothing stays as it is)
+    });
+    const taken = (matrix, count, power) => pair.map((c, k) => Float64Array.from({ length: count }, (_, i) => matrix[i * cols + c - 1] * singularValues[k] ** power));
+    const [x, y] = taken(T, rows, alpha - 1);
+    const [u, v] = taken(P, variables.count, 1 - alpha);
+    const lengths = u.map((a, j) => Math.hypot(a, v[j]));
+    const every = maxVariables === "all";
+    const selected = every ? Array.from(lengths, (_, j) => j) : Array.from(lengths, (_, j) => j).sort((a, b) => lengths[b] - lengths[a] || a - b).slice(0, maxVariables).sort((a, b) => a - b);
+    const asLine = every && variables.count > ARROWS;
+    const arrows = showArrows && !asLine;
+    const farthest = x.reduce((most, a, i) => Math.max(most, Math.hypot(a, y[i])), 0);
+    const longest = selected.reduce((most, j) => Math.max(most, lengths[j]), 0);
+    const factor = farthest > 0 && longest > 0 && Number.isFinite(farthest / longest) ? (0.8 * farthest) / longest : 1;
+    const [endX, endY] = [u, v].map((list) => Float64Array.from(selected, (j) => factor * list[j]));
+
+    const styles = stylesOf(colour.groups);
+    const all = ids.map((_, i) => i);
+    const rowsOf = new Map(colour.groups.map((group) => [group, []]));
+    if (colour.kind === "categorical") colour.values.forEach((group, i) => rowsOf.get(group).push(i));
+    const chosen = spread(colour.kind === "categorical" ? [...rowsOf.values()] : [all], POINTS.most);
+    const pick = (list) => (chosen.length === rows ? list : Float64Array.from(chosen, (i) => list[i]));
+    const { fields, scale, legend } = pointColours(colour, styles, chosen);
+    const what = { names: selected.map((j) => labels[j]), rows: selected, table: 1, colour: "muted" };
+    const beside = { labels: selected.map((j) => labels[j]) };
+    const marks = [
+      { mark: "rule", axis: "x", at: 0 }, { mark: "rule", axis: "y", at: 0 },
+      asLine ? { mark: "lines", x: endX, y: endY, count: 1, colour: "muted", thin: true, quiet: true } : null,
+      asLine ? { mark: "points", x: endX, y: endY, shape: "circle", thin: true, ...what } : arrows ? { mark: "arrows", x: endX, y: endY, ...what, ...beside } : { mark: "points", x: endX, y: endY, shape: "diamond", ...what, ...beside },
+      { mark: "points", x: pick(x), y: pick(y), names: chosen.map((i) => ids[i]), rows: chosen, ...fields },
+    ].filter(Boolean);
+    if (chosen.length < rows) notes.push(`${chosen.length} of ${rows} samples are drawn, evenly spread; the table has all.`);
+    if (selected.length < variables.count) notes.push(`Of ${variables.count} variables the ${selected.length === 1 ? "one that reaches" : `${selected.length} that reach`} farthest ${selected.length === 1 ? "is" : "are"} drawn; the table has all.`);
+    if (asLine) notes.push(`More than ${ARROWS} variables are one line, from the first to the last.`);
+    if (colour.missing?.every(Boolean)) notes.push("No sample has a value to colour it by.");
+    const [acrossDomain, upDomain] = evenly(rangeOf(x, endX, [0]), rangeOf(y, endY, [0]));
+    const axes = pair.map((c) => componentName(latent, c));
+    const longestOne = selected.reduce((best, j) => (lengths[j] > lengths[best] ? j : best), selected[0]);
+    const times = numberText(factor);
+    return {
+      figure: FORM,
+      kind: "biplot",
+      title,
+      subtitle: said ?? [latent.text, dataset ? describeData(dataset) : `calibration, n = ${rows}`, scaling].join("  ·  "),
+      panels: [{
+        height: 480,
+        aspect: "equal",
+        x: { label: axes[0], domain: acrossDomain },
+        y: { label: axes[1], domain: upDomain },
+        ...(scale && { scale }),
+        marks,
+      }],
+      legend: [...(legend.length ? legend : colour.kind === "continuous" ? [] : [{ label: "Samples", colour: 1, shape: "circle" }]), { label: `Variables × ${times}`, colour: "muted", shape: arrows ? "line" : asLine ? "circle" : "diamond" }],
+      ...(notes.length && { note: notes.join(" ") }),
+      says: `${rows} ${rows === 1 ? "sample" : "samples"} and ${selected.length} of ${variables.count} variables on ${axes.join(" and ")}${colouredBy(colour)}; the longest arrow is that of ${labels[longestOne]}.`,
+      tables: [
+        { name: "Samples", columns: [{ name: "Sample", values: ids }, ...pair.map((c, k) => ({ name: `${unit}${c}`, values: [x, y][k] })), ...colourColumns(colour), ...(chosen.length < rows ? [{ name: "Drawn", values: ((some) => all.map((i) => some.has(i)))(new Set(chosen)), quiet: true }] : [])] },
+        { name: "Variables", columns: [{ name: "Variable", values: labels }, ...pair.map((c, k) => ({ name: `${unit}${c}`, values: [u, v][k] })), { name: "Length", values: lengths }, { name: "Drawn", values: ((some) => labels.map((_, j) => some.has(j)))(new Set(selected)), quiet: true }] },
+      ],
+      info: { components: pair, scaling, alpha, explainedVariance: pair.map((c) => 100 * (latent.explainedX?.[c - 1] ?? NaN)), singularValues, selected: selected.slice(), loadingDisplayFactor: factor, arrows, colorKind: colour.kind },
+    };
+  }
+
+  /** Variables whose names correlationLoadings() writes by itself. */
+  const OUTER = { share: 0.5, named: 20 };
+
+  /**
+   * correlationLoadings(model, dataset, { components, colorBy, highlight,
+   * variableLabels, showResponses, title, subtitle }): the correlation of each
+   * variable with the scores of two components (patworks.plot.correlationLoadings;
+   * Martens and Martens 2001). r1² + r2² is the share of a variable that the
+   * two explain: all of it on the outer circle, half on the inner one. The
+   * dataset is the one the model was fitted on, or one like it. `highlight`:
+   * whose names are written, "outer" (those beyond the inner circle, at most
+   * 20), "all", "none", or a list of labels or places on the axis.
+   */
+  async function correlationLoadings(model, data, options = {}) {
+    const name = "plots.correlationLoadings()";
+    onlyOptions(name, options, ["components", "colorBy", "highlight", "variableLabels", "showResponses", "title", "subtitle"]);
+    const { components, colorBy = "explained", highlight = "outer", variableLabels, showResponses = true } = options;
+    if (!["explained", "none"].includes(colorBy)) throw refuse("INVALID_OPTION", `colorBy of ${name} must be "explained" or "none"; got ${shown(colorBy)}.`);
+    if (typeof showResponses !== "boolean") throw refuse("INVALID_OPTION", `showResponses of ${name} must be true or false; got ${shown(showResponses)}.`);
+    const dataset = datasetOf(name, data);
+    const { title, subtitle: said } = headings(name, options, { title: "Correlation loadings" });
+    const latent = await latentOf(name, model, { what: "loadings", id: "patworks:plot:NoLoadings" });
+    if (!latent.loadings) throw refuse("UNSUPPORTED_MODEL", `${name} is for pls(), pcr(), plsda() and pw.pca(); ${model.modelType} has no loadings.`, "patworks:plot:NoLoadings");
+    const { unit, cols } = latent;
+    const pair = pairOf(name, components, cols);
+    if (dataset.rows < 3) throw refuse("TOO_FEW_ROWS", `${name} needs at least three samples; this dataset has ${dataset.rows}.`, "patworks:plot:TooFewSamples");
+    const variables = variablesOf(name, model, dataset);
+    const { count } = variables;
+    const labels = variableNames(name, variableLabels, variables);
+    const { scores: T, warnings = [] } = await latent.of(dataset);
+    const X = Array.isArray(model.steps) ? preparedRows(model, dataset) : dataset.X;
+    const scoresOf = pair.map((c) => Float64Array.from({ length: dataset.rows }, (_, i) => T[i * cols + c - 1]));
+    // (A variable with a gap has no correlation, as in PATworks: the scores come from filled spectra.)
+    const [x, y] = scoresOf.map((t) => { const { r, n } = correlationsWith(X, count, t); return r.map((value, j) => (n[j] < dataset.rows ? NaN : value)); });
+    const explained = x.map((r, j) => r * r + y[j] ** 2);
+    const beyond = Array.from(explained, (_, j) => j).filter((j) => explained[j] >= OUTER.share);
+
+    let named;
+    if (highlight === "outer") named = beyond.slice().sort((a, b) => explained[b] - explained[a] || a - b).slice(0, OUTER.named);
+    else if (highlight === "all") named = labels.map((_, j) => j);
+    else if (highlight === "none") named = [];
+    else {
+      const asked = isList(highlight) ? Array.from(highlight) : typeof highlight === "string" || typeof highlight === "number" ? [highlight] : null;
+      if (!asked?.every((one) => typeof one === "string" || Number.isFinite(one))) throw refuse("INVALID_OPTION", `highlight of ${name} is "outer", "all", "none", or a list of labels or places on the axis; got ${shown(highlight)}.`, "patworks:plot:Highlight");
+      const place = new Map(labels.map((label, j) => [label, j]));
+      const lacking = asked.filter((one) => !place.has(typeof one === "number" ? String(rounded(one, 6)) : one));
+      if (lacking.length) throw refuse("INVALID_OPTION", `highlight of ${name}: no variable is called ${someOf(lacking.map(String))} (${someOf(labels, 4)}).`, "patworks:plot:Highlight");
+      named = asked.map((one) => place.get(typeof one === "number" ? String(rounded(one, 6)) : one));
+    }
+    const written = new Set(named.filter((j) => Number.isFinite(explained[j])));
+
+    // The responses: the reference values of a pls(), or whether a sample is of each class of a plsda().
+    let responses = [];
+    if (showResponses && model.modelType === "pls1") responses = dataset.responseNames.map((response, k) => { const one = dataset.responseNames.length > 1 ? dataset.response(k) : dataset; return { name: response || "response", y: one.y }; });
+    else if (showResponses && model.modelType === "plsda" && dataset.classes) responses = model.classes.map((label) => ({ name: `Class ${label}`, y: Float64Array.from(dataset.classes, (own) => Number(String(own) === String(label))) }));
+    responses = responses.map(({ name: response, y: values }) => ({ name: response, r: scoresOf.map((t) => correlationsWith(t, 1, values).r[0]) })).filter(({ r }) => r.every(Number.isFinite));
+
+    const turn = Array.from({ length: 361 }, (_, k) => (Math.PI * k) / 180);
+    const circle = (radius, more) => ({ mark: "lines", x: Float64Array.from(turn, (t) => radius * Math.cos(t)), y: Float64Array.from(turn, (t) => radius * Math.sin(t)), count: 1, colour: "reference", thin: true, quiet: true, ...more });
+    const inner = Math.sqrt(OUTER.share);
+    const lacking = explained.filter(Number.isNaN).length;
+    const notes = [...warnings];
+    if (lacking) notes.push(`${lacking === 1 ? "1 variable does" : `${lacking} variables do`} not vary or ${lacking === 1 ? "has" : "have"} gaps: no correlation, and not drawn.`);
+    if (highlight === "outer" && beyond.length > OUTER.named) notes.push(`The names of the ${OUTER.named} best explained of the ${beyond.length} variables beyond the inner circle are written, as far as there is room.`);
+    const axes = pair.map((c) => componentName(latent, c));
+    const best = explained.reduce((at, value, j) => (value > explained[at] || Number.isNaN(explained[at]) ? j : at), 0);
+    return {
+      figure: FORM,
+      kind: "correlationLoadings",
+      title,
+      subtitle: said ?? [latent.text, describeData(dataset), `${beyond.length} of ${count} variables beyond 50 %`].join("  ·  "),
+      panels: [{
+        height: 480,
+        aspect: "equal",
+        x: { label: `Correlation with ${axes[0]}`, domain: [-1.05, 1.05] },
+        y: { label: `Correlation with ${axes[1]}`, domain: [-1.05, 1.05] },
+        ...(colorBy === "explained" && { scale: { map: "sequential", domain: [0, 1], label: "Explained share r1² + r2²" } }),
+        marks: [
+          { mark: "rule", axis: "x", at: 0 }, { mark: "rule", axis: "y", at: 0 },
+          circle(1), circle(inner, { dash: true }),
+          { mark: "points", x, y, names: labels, rows: labels.map((_, j) => j), ...(count > 100 && { thin: true }), ...(colorBy === "explained" ? { values: explained } : { colour: 1 }), ...(written.size && { labels: labels.map((label, j) => (written.has(j) ? label : "")) }) },
+          ...(responses.length ? [{ mark: "points", x: responses.map(({ r }) => r[0]), y: responses.map(({ r }) => r[1]), colour: 2, shape: "diamond", names: responses.map((one) => one.name), labels: responses.map((one) => one.name), table: 1, rows: responses.map((_, k) => k) }] : []),
+        ],
+      }],
+      legend: [...(colorBy === "none" ? [{ label: "Variables", colour: 1, shape: "circle" }] : []), ...(responses.length ? [{ label: model.modelType === "plsda" ? "Classes" : responses.length > 1 ? "Responses" : "Response", colour: 2, shape: "diamond" }] : []), { label: "100 % explained", colour: "reference", shape: "line" }, { label: "50 % explained", colour: "reference", shape: "dash" }],
+      ...(notes.length && { note: notes.join(" ") }),
+      says: `The correlation of ${count} variables with ${axes.join(" and ")}; the two explain more than half of ${beyond.length}${Number.isFinite(explained[best]) ? `, most of ${labels[best]} (${(100 * explained[best]).toFixed(1)} %)` : ""}.`,
+      tables: [
+        { name: "Variables", columns: [{ name: "Variable", values: labels }, ...pair.map((c, k) => ({ name: `r with ${unit}${c}`, values: [x, y][k] })), { name: "Explained share", values: explained }, { name: "Highlighted", values: labels.map((_, j) => written.has(j)), quiet: true }] },
+        ...(responses.length ? [{ name: "Responses", columns: [{ name: "Response", values: responses.map((one) => one.name) }, ...pair.map((c, k) => ({ name: `r with ${unit}${c}`, values: responses.map(({ r }) => r[k]) }))] }] : []),
+      ],
+      info: { components: pair, innerRadius: inner, outerRadius: 1, numOuter: beyond.length, responseNames: responses.map((one) => one.name), responseCorrelations: responses.map(({ r }) => r.slice()), n: dataset.rows },
+    };
+  }
+
+  // Each on copies of what it is given, taken as it is called.
+  return Object.fromEntries(Object.entries({
+    spectra, scores, predicted,
+    loadings, loadingsHeatmap, scree, correlation, biplot, correlationLoadings,
+  }).map(([name, make]) => [name, async (...given) => make(...given.map((value) => stable(value)))]));
 }

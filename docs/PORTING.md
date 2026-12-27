@@ -14,7 +14,7 @@ What each status means:
 
 A page view reproduces the question a PATworks plot answers, not its options or its look. A plot is ported when `pw.plots` answers the same question with the same numbers, from a script and in the Library; its look and MATLAB's linked windows are not. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser; rows added in wave 10 were not judged (–). No status claims equality with MATLAB, which has not been run.
 
-Summary: 211 ported, 46 partly ported, 0 in progress, 5 planned, 4 waiting for a real need, 21 excluded, 20 page view, 36 page view in part, 42 no page view yet (of 385).
+Summary: 219 ported, 46 partly ported, 0 in progress, 5 planned, 4 waiting for a real need, 21 excluded, 20 page view, 34 page view in part, 36 no page view yet (of 385).
 
 The 385 rows name 405 of the 410 public functions and classes; the other 5 are old names kept for compatibility, noted at the row of the current name.
 
@@ -424,7 +424,7 @@ The 385 rows name 405 of the 410 public functions and classes; the other 5 are o
 
 | Capability | Status | Value | Browser | Note |
 |---|---|---|---|---|
-| `biplot` | no page view yet | – | – | the numbers: `pw.pca` |
+| `biplot` | ported | – | – | `pw.plots.biplot`: samples and variables on two components of `pls()`, `pcr()`, `plsda()` or `pw.pca()`, with `scaling`, `colorBy`, `maxVariables`, `variableLabels` and `showArrows`; a tap names each sample, in place of `Labels` |
 | `blandAltman` | no page view yet | – | – | the page plots residuals against the measured value only |
 | `bootstrap` | no page view yet | – | – | the numbers: `pw.bootstrapPLS`, `pw.bootstrapPCA` |
 | `candidates` | page view in part | – | – | `index.html#chart-grid-pls`, `index.html#chart-grid-pcr`: one cross-validation curve per preprocessing chain, the selected one thicker, each with its component count marked (`index.html#grid-table` lists them); missing: candidates of your own, the result of `pw.plsPathSearch` or `pw.gridSearch`, a tolerance line |
@@ -433,8 +433,8 @@ The 385 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `comparison` | no page view yet | – | – | the numbers: `pw.pairedModelComparison` |
 | `confusion` | page view | – | – | `index.html#class-confusion-cv`, `index.html#class-confusion-test`: PLS-DA, counts |
 | `contributions` | no page view yet | – | – | the numbers: `fitted.modelContributions()` |
-| `correlation` | no page view yet | – | – | nor a function for its numbers |
-| `correlationLoadings` | no page view yet | – | – | nor a function for its numbers |
+| `correlation` | ported | – | – | `pw.plots.correlation`: r of each variable with the response, a column of the file or values of your own (`y`), over the samples that have both; with a fitted pipeline, of the spectra as its model sees them. `Response` is the name of one, as `y` |
+| `correlationLoadings` | ported | – | – | `pw.plots.correlationLoadings`: r of each variable with the scores of two components of `pls()`, `pcr()`, `plsda()` or `pw.pca()`, with the response or the classes; `highlight` takes names or places on the axis, not indices |
 | `cvCurve` | page view | – | – | `index.html#chart-rmse` (RMSEC and RMSECV), `index.html#chart-class-cv` (PLS-DA) |
 | `cvSchemes` | no page view yet | – | – | the designs themselves: `pw.makeSplits` |
 | `designSpace` | no page view yet | – | – | the numbers: `pw.doe.fitResponseSurface`, `pw.doe.designSpaceMC` |
@@ -445,8 +445,8 @@ The 385 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `innerRelation` | no page view yet | – | – | the numbers: `fitted.plsInnerRelations()` |
 | `intervals` | no page view yet | – | – | the numbers: `pw.splitConformal` |
 | `landscape` | no page view yet | – | – | a general colour map of a matrix |
-| `loadings` | no page view yet | – | – | the PCA loadings are only a CSV export; the numbers: `pw.pca` |
-| `loadingsHeatmap` | no page view yet | – | – | the numbers: `pw.pca` |
+| `loadings` | ported | – | – | `pw.plots.loadings`: the loadings of `pls()`, `pcr()`, `plsda()`, `robustPls()`, `pw.pca()`, a rotated, a sparse or a robust PCA, or the weights of a PLS or PLS-DA, at most seven components; a line has a gap where variables were left out, which PATworks draws across. The page has the PCA loadings as a CSV export alone |
+| `loadingsHeatmap` | ported | – | – | `pw.plots.loadingsHeatmap`, of the models of `plot.loadings`: blue below zero and red above it, where PATworks has orange and blue |
 | `multiwayLoadings` | no page view yet | – | – | the numbers: `factors` of `pw.parafac`, `pw.tucker` and `pw.npls`, one matrix per mode with its labels |
 | `outlierMap` | page view | – | – | `index.html#chart-outliers`: PLS and PCR, with both 95 % limits |
 | `permutation` | page view | – | – | `index.html#chart-perm`: histogram with the observed value; the p-value is in the text, the critical value is not drawn |
@@ -456,8 +456,8 @@ The 385 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `preprocessing` | page view in part | – | – | `index.html#view-raw`, `index.html#view-model` switch `index.html#chart-spectra` between the raw spectra and those after the last step; not after each step |
 | `regions` | page view in part | – | – | `index.html#chart-ipls`: the chosen intervals of interval PLS, as bars of RMSECV, not over a spectrum; other selectors are not on the page |
 | `residuals` | page view in part | – | – | `index.html#chart-residuals`: against the measured value; not against prediction, order or time |
-| `scores` | ported | – | – | `pw.plots.scores`: the samples on any two components of `pls()`, `pcr()`, `plsda()`, `kernelPls()`, `huberPls()` or `pw.pca()`, coloured by the response, a part of the study, a class, a batch, a column or values of your own, with the T² limit for a new sample (`pw.scoreEllipse`), and which lie outside. PLS-DA says its share of X alone; `huberPls()` keeps no scores of its calibration, so it needs the samples and has no limit. In the page: `index.html#chart-scores` (PCA, any two of its first six components, coloured by the response, the class or a column of the file) and `index.html#chart-class-scores` (PLS-DA), both without the limit |
-| `scree` | page view in part | – | – | `index.html#table-lv`: cumulative X and y variance of PLS and PCR, as a table; not drawn, and not for the PCA |
+| `scores` | ported | – | – | `pw.plots.scores`: the samples on any two components of `pls()`, `pcr()`, `plsda()`, `kernelPls()`, `huberPls()` or `pw.pca()`, coloured by the response, a part of the study, a class, a batch, a column or values of your own, with the T² limit for a new sample (`pw.scoreEllipse`), and which lie outside. `huberPls()` keeps no scores of its calibration, so it needs the samples and has no limit. In the page: `index.html#chart-scores` (PCA, any two of its first six components, coloured by the response, the class or a column of the file) and `index.html#chart-class-scores` (PLS-DA), both without the limit |
+| `scree` | ported | – | – | `pw.plots.scree`: the share of X, and of Y where the model says it, of each component and their sums, of `pls()`, `pcr()`, `plsda()`, `pw.pca()`, a rotated or a sparse PCA. In the page: `index.html#table-lv`, cumulative X and y variance of PLS and PCR, as a table |
 | `screening` | no page view yet | – | – | the numbers: `pw.screenPLS`, `pw.screenPLSDA` |
 | `searchPath` | no page view yet | – | – | the numbers: `pw.plsPathSearch`, `pw.gridSearch`, `pw.screenPLS`, `pw.screenPLSDA` |
 | `shapley` | no page view yet | – | – | its numbers are there: `pw.permutationShapley()` and `pw.permutationImportance()` |
@@ -479,7 +479,7 @@ The 385 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `DetectionPerformancePlot` | no page view yet | – | – | ROC and precision-recall curves; the numbers: `pw.detectionPerformance` |
 | `Display` | page view | – | – | interface of the older plots; the page draws with `plot.js#Chart` |
 | `DistancesPlot` | page view in part | – | – | as `plot.distances`: `index.html#chart-outliers`, `index.html#table-diagnostics` |
-| `ExplainedVariancePlot` | page view in part | – | – | as `plot.scree`: `index.html#table-lv`, not drawn |
+| `ExplainedVariancePlot` | ported | – | – | `pw.plots.scree`, as `plot.scree`: of a fitted model, not of a list of ratios, in % in place of shares; `threshold`, off unless it is given (0.95 there), draws the line and says how many components reach it. In the page: `index.html#table-lv` |
 | `FeatureSelectionPlot` | page view | – | – | `index.html#chart-spectra` shades the excluded ranges and dims what lies outside the window |
 | `getColorsFromLabels` | page view | – | – | one colour and shape per class, or per entry of a column with up to eight: `index.html#class-legend-spectra`, `index.html#class-legend-pca` |
 | `InfluenceExplorer` | page view in part | – | – | `index.html#chart-outliers` linked with `index.html#chart-spectra` by selecting a sample; no contributions |
@@ -487,7 +487,7 @@ The 385 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `isDisplayable` | page view | – | – | tests for the `Display` interface; the page has one chart class, `plot.js#Chart` |
 | `LatentDiagnosticsPlot` | page view in part | – | – | `index.html#chart-outliers` at the component count chosen with `index.html#lv`; no T² and Q over the counts (`fitted.latentDiagnostics()`) |
 | `linkSelections` | page view | – | – | a sample selected in one chart is selected in all: `index.html#selection-text` |
-| `LoadingsPlot` | no page view yet | – | – | the PCA loadings are only a CSV export; the numbers: `pw.pca` |
+| `LoadingsPlot` | ported | – | – | `pw.plots.loadings`, as `plot.loadings`: of a fitted model, not of a matrix of loadings, and the first three components where it draws one |
 | `OutlierTriagePlot` | page view in part | – | – | `index.html#table-diagnostics`: T², Q, Cook's distance and the triage of every sample, sortable; `index.html#chart-outliers` draws T² against Q without the triage; missing: the map with the samples coloured by their triage and sized by Cook's distance, and its 3-D view |
 | `plotBootstrapCI` | no page view yet | – | – | the numbers: `pw.bootstrapPLS`, `pw.bootstrapPCA` |
 | `plotCVSplits` | page view in part | – | – | `index.html#batch-card`: for a study with batches, which batches train and which are held out in every fold, with a batch on both sides outlined; by batch, not by sample; missing: studies without batches (there the fold of each sample is a column of the predictions CSV), repeats and gaps |
