@@ -1903,6 +1903,61 @@ console.log("\nplots.outlierTriage(): PATworks' own tests, NumPy on the beers, a
   }), []);
 }
 
+const { influence } = pw.plots;
+console.log("\nplots.influence(): PATworks' own tests, NumPy on the beers, and what it refuses\n");
+{
+  const { X, T, axis, components, tol, kept, features, errors } = cases.explorer;
+  const both = madeUp({ X: [...X, ...T], own: X.length, axis });
+  const own = both.role("calibration");
+  const pca = await pw.pca({ numComponents: components }).fit(own);
+  const bare = await influence(pca, both);
+  sound("no sample named", bare);
+  is("without samples: the map alone, without limits, and the note says how to go on", [bare.panels.length, marksOf(bare, "rule").length, bare.info.samples, bare.info.thresholds, /\{ samples: \["S1"\] \}/.test(bare.note)], [1, 0, [], null, true]);
+  const figure = await influence(pca, both, { samples: ["S36", 34, "S36"] });
+  sound("two samples", figure);
+  is("samples by name and by number, each once, in their order", [figure.panels.length, figure.info.samples.map(({ sample, row }) => [sample, row])], [4, [["S36", 36], ["S34", 34]]]);
+  const direct = await pca.modelContributions(both.take([35, 33]));
+  const table = (name) => figure.tables.find((one) => one.name === name);
+  is("the contributions are those of modelContributions(), the spectra as they are", [rowOf(table("Q contributions"), 0), rowOf(table("T2 contributions"), 1), rowOf(table("Spectra"), 0), Array.from(table("Q contributions").matrix.columns)], [Array.from(direct.qContributions[0]), Array.from(direct.t2Contributions[1]), T[3], axis]);
+  const sum = (list) => list.reduce((total, v) => total + v, 0);
+  within("their sums are Q and T²", Math.max(Math.abs(sum(rowOf(table("Q contributions"), 0)) - column(figure.tables[0], "Q")[35]), Math.abs(sum(rowOf(table("T2 contributions"), 0)) - column(figure.tables[0], "T2")[35])), tol);
+  is("the variable that was changed in S36 has the largest part of its Q", figure.info.samples[0].largestQ, axis[4]);
+  const signed = await influence(pca, both, { samples: "S36", contributionMode: "signed" });
+  sound("signed", signed);
+  is("signed: the amplitudes, whose squares these are", [rowOf(signed.tables[2], 0), signed.panels[2].y.label.includes("signed"), figure.panels[2].y.label.includes("squared")], [Array.from(direct.qAmplitude[0]), true, true]);
+  const lines = await influence(pca, both, { thresholds: { q: 2, t2: 9 } });
+  is("limits that are given are drawn, no others", [marksOf(lines, "rule").map(({ axis: on, at }) => [on, at]), lines.info.thresholds], [[["x", 9], ["y", 2]], { q: 2, t2: 9 }]);
+  const chosen = await influence(await pw.pipeline(pw.selectFeatures({ features: features.map((k) => k - 1).sort() }), pw.pls({ components: 2 })).fit(own), own, { samples: 2 });
+  is("behind a selector the contributions stand at the places it keeps, the spectrum is whole", [Array.from(chosen.tables[2].matrix.columns), chosen.tables[1].matrix.columns.length], [kept, 9]);
+  const computed = await influence(await pw.pipeline(pw.pca({ numComponents: 3 }), pw.pls({ components: 2 })).fit(own), own, { samples: [2] });
+  sound("behind a PCA", computed);
+  is("behind a PCA they are of its scores, by number, and are not called wavelengths", [Array.from(computed.tables[2].matrix.columns), computed.panels[2].x.label, computed.tables[1].matrix.columns.length], [[1, 2, 3], "Variable of the model (number)", 9]);
+  const numbered = madeUp({ X, axis, ids: X.map((_, i) => String(i + 2)) });
+  const ends = (error) => new RegExp(`\\(${error}\\)$`);
+  is("calls are refused, each with its reason", await unrefused(influence, {
+    "a sample that is not there": [[pca, both, { samples: "absent" }], ends(errors.unknown)],
+    "a number that is too high": [[pca, both, { samples: [37] }], ends(errors.unknown)],
+    "a number that is the name of another": [[pca, numbered, { samples: 3 }], ends(errors.ambiguous)],
+    "limits as a list": [[pca, both, { thresholds: [2, 9] }], ends(errors.thresholds)],
+    "one limit": [[pca, both, { thresholds: { q: 2 } }], ends(errors.thresholds)],
+    "eight samples": [[pca, both, { samples: [1, 2, 3, 4, 5, 6, 7, 8] }], /at most 7/],
+    "a mode that is none": [[pca, both, { contributionMode: "absolute" }], /must be "squared" or "signed"; got "?absolute/],
+    "a robust PCA": [[await pw.robustPca({ numComponents: 2 }).fit(own), own], /^UNSUPPORTED_MODEL/],
+    "a PCA that is not fitted": [[pw.pca(), own], /^NOT_FITTED.*\(patworks:estimator:NotFitted\)/],
+  }), []);
+}
+{
+  const { asked, every, contributions } = byHand;
+  const figure = await influence(plain, beer, { samples: asked.map((i) => beer.ids[i]), contributionMode: "signed" });
+  sound("the beers", figure);
+  const [q, t2] = [figure.tables[2], figure.tables[3]].map((table) => asked.map((_, k) => rowOf(table, k)));
+  const some = (rows) => rows.map((row) => row.filter((_, j) => j % every === 0));
+  const largest = (rows) => Math.max(...rows.flat().map(Math.abs));
+  within("the residual spectrum of T3 and C1 is NumPy's, relative to the largest", apart(some(q).flat(), contributions.q.flat()) / largest(contributions.q), 1e-9);
+  within("... and what their T² comes from, whose squares add up to it", Math.max(apart(some(t2).flat(), contributions.t2.flat()) / largest(contributions.t2), relative(t2.map((row) => row.reduce((sum, v) => sum + v * v, 0)), contributions.sumsOfT2)), 1e-8);
+  within("the map has the T² and the Q of outlierMap()", Math.max(relative(column(figure.tables[0], "T2"), byHand.t2), relative(column(figure.tables[0], "Q"), byHand.q)), 1e-9);
+}
+
 // --------------------------------------------------------- several responses
 
 {
@@ -1946,6 +2001,8 @@ console.log("\nplots.outlierTriage(): PATworks' own tests, NumPy on the beers, a
   await told("... and in data of several", () => pw.plots.regressionInfluence(ofBoth, both), /^SEVERAL_RESPONSES.*data\.response\("Fat"\)/);
   await told("the triage of a model of several asks which", () => pw.plots.outlierTriage(model, one), /data\.response\("Fat"\)/);
   await told("... and of data of several", () => pw.plots.outlierTriage(ofBoth, both), /^SEVERAL_RESPONSES.*data\.response\("Water"\)/);
+  await same("where Q and T² come from", (d) => pw.plots.influence(ofBoth, d, { samples: 1 }));
+  await told("... of a model of several asks which", () => pw.plots.influence(model, one), /data\.response\("Fat"\)/);
   await told("the scores of a model of several", () => pw.plots.scores(model, both), /^UNSUPPORTED_MODEL.*data\.response\("Fat"\)/);
 }
 
@@ -1967,6 +2024,7 @@ await called("plots.distances(): the arguments of a call", (d) => pw.plots.dista
 await called("plots.latentDiagnostics(): the arguments of a call", (d) => pw.plots.latentDiagnostics(ofBeer, d, { components: 2 }), { data: cal });
 await called("plots.regressionInfluence(): the arguments of a call", (d) => pw.plots.regressionInfluence(ofBeer, d), { data: cal });
 await called("plots.outlierTriage(): the arguments of a call", (d) => pw.plots.outlierTriage(ofBeer, d), { data: cal });
+await called("plots.influence(): the arguments of a call", (d) => pw.plots.influence(ofBeer, d, { samples: ["C1"] }), { data: cal });
 {
   // Predictions, reference and options, changed right after the call.
   const given = () => [{ mine: Array.from(cal.y, (v) => v + 0.5), "cross-validation": Array.from(cal.y, (v) => 2 * v) }, new pw.Dataset({ ...cal, y: cal.y.slice() }), { metrics: "compact", title: "Mine" }];
@@ -2020,6 +2078,7 @@ await called("plots.outlierTriage(): the arguments of a call", (d) => pw.plots.o
     "latentDiagnostics(model, data)": () => pw.plots.latentDiagnostics(ofBeer, beer),
     "regressionInfluence(model, data)": () => pw.plots.regressionInfluence(ofBeer, beer),
     "outlierTriage(model, data)": () => pw.plots.outlierTriage(ofBeer, beer),
+    "influence(model, data)": () => pw.plots.influence(ofBeer, beer, { samples: ["T3"] }),
   };
   const held = () => JSON.stringify([cal, beer, ofBeer.trainIds, pca.trainIds, pca.scores, cv.predictions]);
   const before = held();

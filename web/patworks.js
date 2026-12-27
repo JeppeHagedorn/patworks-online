@@ -20782,5 +20782,6 @@ export const plots = Object.freeze({
   latentDiagnostics: (...args) => viaPart(plotPart, "latentDiagnostics", args, false),
   regressionInfluence: (...args) => viaPart(plotPart, "regressionInfluence", args, false),
   outlierTriage: (...args) => viaPart(plotPart, "outlierTriage", args, false),
+  influence: (...args) => viaPart(plotPart, "influence", args, false),
 });
 // ============================================================ end of plots

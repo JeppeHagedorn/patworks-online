@@ -469,3 +469,38 @@ const [names, kinds] = [0, 6].map((k) => figure.tables[0].columns[k].values);
 const suspect = names.filter((_, i) => kinds[i] === "influential-assay-suspect");
 if (suspect.length) print(`look at the reference value of ${suspect.slice(0, 5).join(", ")}`);
 ```
+
+## InfluenceExplorer
+
+- Title: figure of why a sample is unusual
+- Stage: model
+- Purpose: Draws where samples that you name lie in T² and Q, their spectra, and which wavelengths their Q and T² come from.
+- Use it when: Another figure has shown that a sample is unusual, and you ask why. A Q from one narrow place points to a new band or a spike; from everywhere, to scatter, a baseline or noise. Name an ordinary sample beside it: noisy places have a large part in every sample. "signed" shows whether something is too high or too low there.
+- Not when: You take the highest wavelength for the cause. The model fits what it can of a new band with its own components, so part of it shows up elsewhere, or in T². The contributions are of the spectra after the preprocessing: with a derivative one band is several. T² can be split in other ways too.
+- Also called: contributions, why, fault diagnosis, outlier, spectra of samples, t2 contribution, q contribution, figure, chart
+- Needs: response
+- Model: pls, pcr
+- Script name: plots.influence
+- Compare with: modelContributions, outlierMap, sampleDiagnostics
+- Evidence: plots_patworks.json#outliers.explorer; plots_reference.json#outliers.contributions
+
+| Option | What it does | Unit | Default | Start with |
+| --- | --- | --- | --- | --- |
+| samples | The samples to look at, at most 7: their names, or their numbers counted from 1 | | none | the farthest one, and an ordinary one |
+| contributionMode | "squared": the parts add up to Q and T²; "signed": the same before they are squared | | "squared" | "squared" |
+| thresholds | Limits to draw on the map, { q: 0.1, t2: 12 }; none are made up | | none | those of outlierMap() |
+
+<!-- expect: the Q of .+ comes most from \S+ -->
+```js
+// Which sample is described worst by the model, and where in its spectrum? Beside it the sample in the middle.
+const model = await template.fit(cal);
+const map = await pw.plots.outlierMap(model, cal, {});
+const q = Array.from(map.tables[0].columns.find(({ name }) => name === "Q").values);
+const order = cal.ids.map((_, i) => i).sort((a, b) => q[b] - q[a]);
+const samples = [order[0], order[Math.floor(cal.rows / 2)]].map((i) => cal.ids[i]);
+const { qLimit, t2Limit } = map.info;
+const figure = await pw.plots.influence(model, cal, { samples, thresholds: [qLimit, t2Limit].every(Number.isFinite) ? { q: qLimit, t2: t2Limit } : undefined });
+plot(figure);
+const [worst] = figure.info.samples;
+print(`the Q of ${worst.sample} comes most from ${+worst.largestQ.toPrecision(6)}`);
+```

@@ -6142,6 +6142,7 @@ plot(await pw.plots.distances(model, beer, { statistic: "q" }));              //
 plot(await pw.plots.latentDiagnostics(model, beer, { components: 2 }));      // with the first two alone
 plot(await pw.plots.regressionInfluence(model, cal, { method: "refit" }));   // Cook's distance; residual over leverage
 plot(await pw.plots.outlierTriage(model, beer));                             // what is the matter with which sample
+plot(await pw.plots.influence(model, beer, { samples: ["T3", "C1"] }));     // where in the spectrum it comes from
 ```
 
 PATworks' plots (`patworks.plot`, `patworks.plotting`), one after the other: the
@@ -6293,6 +6294,10 @@ fits of a PLS in NumPy, to 10⁻⁷.
 each part of the study, in the colour of the class that `sampleDiagnostics()` gives,
 the area as PATworks has it. The classes of all 60 beers are those of a calculation
 in NumPy. The 3-D view is not here.
+
+`plotting.InfluenceExplorer` (`pw.plots.influence`): of samples that you name the
+spectra and where their Q and T² come from (`modelContributions()`), beside the map.
+T² lies along the axis here, Q in PATworks. Choosing samples by a click is not here.
 
 A figure holds at most 2.5 million values, and those of one run at most 120 MB.
 Only the figures near what is on screen hold a bitmap, as Safari allows a page

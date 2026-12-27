@@ -18,5 +18,6 @@
  "bar chart of the samples": ["distances+DistancesPlot"],
  "t2 and q with fewer components": ["LatentDiagnosticsPlot"],
  "residual against leverage": ["RegressionInfluencePlot"],
- "bubble chart": ["OutlierTriagePlot"]
+ "bubble chart": ["OutlierTriagePlot"],
+ "why is a sample unusual": ["InfluenceExplorer"]
 }

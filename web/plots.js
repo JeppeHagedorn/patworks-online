@@ -2263,5 +2263,121 @@ export function functions({ Dataset, PatworksError, engineCall, formatG, modelIn
     };
   }
 
-  return Object.fromEntries(Object.entries({ spectra, scores, predicted, residuals, blandAltman, qq, residualDistribution, intervals, innerRelation, outlierMap, distances, latentDiagnostics, regressionInfluence, outlierTriage }).map(([name, make]) => [name, async (...given) => make(...given.map((value) => stable(value)))]));
+  /** The rows of the samples that are asked for, by their names or, counted from 1, their numbers; one that is asked for twice is there once. */
+  function samplesAsked(name, dataset, samples) {
+    if (samples === undefined || samples === null) return [];
+    const place = new Map(dataset.ids.map((id, i) => [id, i]));
+    const rows = (isList(samples) ? Array.from(samples) : [samples]).map((one) => {
+      const byName = place.get(String(one));
+      if (typeof one === "number") {
+        const byNumber = Number.isInteger(one) && one >= 1 && one <= dataset.rows ? one - 1 : undefined;
+        if (byName !== undefined && byName !== byNumber) throw refuse("INVALID_OPTION", `samples of ${name}: ${one} is the name of a sample${byNumber === undefined ? "" : `, and the number of another, ${dataset.ids[byNumber]}`}: write the name as text, "${one}".`, "patworks:plotting:AmbiguousInfluenceSample");
+        if (byNumber !== undefined) return byNumber;
+      } else if (typeof one === "string" && byName !== undefined) return byName;
+      throw refuse("UNKNOWN_ID", `samples of ${name} are names of samples (${someOf(dataset.ids, 3)}), or their numbers from 1 to ${dataset.rows}; got ${shown(one)}.`, "patworks:plotting:UnknownInfluenceSample");
+    });
+    const asked = [...new Set(rows)];
+    if (asked.length > 7) throw refuse("INVALID_OPTION", `${name} tells at most 7 samples apart; got ${asked.length}.`, "patworks:plotting:UnknownInfluenceSample");
+    return asked;
+  }
+
+  /**
+   * influence(model, dataset, { samples, contributionMode, thresholds, title,
+   * subtitle }): where some samples lie on the map of T2 and Q, their spectra,
+   * and which variables their Q and their T2 come from
+   * (plotting.InfluenceExplorer). `samples`: their names, or their numbers from
+   * 1, at most 7; without them the map alone. `contributionMode`: "squared",
+   * whose sum is the Q or the T2, or "signed". `thresholds`: { q, t2 }, limits
+   * to draw; none are made up (outlierMap() has them). `model`: a fitted pls(),
+   * pcr() or pw.pca(). The contributions are of the spectra as the model sees
+   * them, after its preprocessing.
+   */
+  async function influence(model, data, options) {
+    const name = "plots.influence()";
+    options ??= {};
+    onlyOptions(name, options, ["samples", "contributionMode", "thresholds", "title", "subtitle"]);
+    const { contributionMode: mode = "squared", thresholds } = options;
+    if (!["signed", "squared"].includes(mode)) throw refuse("INVALID_OPTION", `contributionMode of ${name} must be "squared" or "signed"; got ${shown(mode)}.`);
+    if (thresholds !== undefined && thresholds !== null && !(isPlain(thresholds) && Object.keys(thresholds).every((key) => key === "q" || key === "t2") && [thresholds.q, thresholds.t2].every((v) => Number.isFinite(v) && v >= 0))) throw refuse("INVALID_OPTION", `thresholds of ${name} are two limits from 0, { q: 0.3, t2: 9 }; got ${isPlain(thresholds) ? JSON.stringify(thresholds) : shown(thresholds)}.`, "patworks:plotting:InfluenceThresholds");
+    const dataset = datasetOf(name, data);
+    mustBeFitted(name, model, "patworks:estimator:NotFitted");
+    if (typeof model?.modelContributions !== "function" || model.modelType === "simca") throw refuse("UNSUPPORTED_MODEL", `${name} takes a fitted pls(), pcr() or pw.pca(): ${whatIs(model)}.`, "patworks:diagnostics:InvalidModel");
+    const { X, axis, ids, roles, rows: n, cols } = dataset;
+    if (!n) throw refuse("EMPTY", `${name} needs at least one sample; this dataset has none.`, "patworks:plot:Data");
+    const asked = samplesAsked(name, dataset, options.samples);
+    const { title, subtitle } = headings(name, options, { title: "What makes a sample unusual", subtitle: aboutModel(model, dataset) });
+
+    // (Of many samples the contributions would not fit in memory at once: only the sums are kept.)
+    const [q, t2] = [new Float64Array(n), new Float64Array(n)];
+    const step = Math.max(1, Math.floor(1e6 / cols));
+    for (let from = 0; from < n; from += step) {
+      const part = from === 0 && n <= step ? dataset : dataset.take(Array.from({ length: Math.min(step, n - from) }, (_, i) => from + i));
+      const { qResiduals, hotellingT2 } = await model.modelContributions(part);
+      q.set(qResiduals, from);
+      t2.set(hotellingT2, from);
+    }
+    const parts = [...new Set(roles)].sort((a, b) => rankOf(a) - rankOf(b));
+    const shapes = stylesOf(parts);
+    const others = Array.from({ length: n }, (_, i) => i).filter((i) => !asked.includes(i));
+    const colour = asked.length ? { kind: "categorical", values: roles, groups: parts } : colouring(name, dataset, parts.length > 1 ? "role" : undefined);
+    const pick = (list, rows) => rows.map((i) => list[i]);
+    const grey = pointsAt({ x: Float64Array.from(pick(t2, others)), y: Float64Array.from(pick(q, others)), ids: pick(ids, others), colour: colour.kind === "none" ? colour : { ...colour, values: pick(colour.values, others), missing: undefined }, styles: new Map(parts.map((part) => [part, { ...shapes.get(part), ...(asked.length && { colour: "muted" }) }])) });
+    grey.points.rows = grey.points.rows.map((k) => others[k]);
+    const slots = asked.map((_, k) => k + 1);
+    const names = pick(ids, asked);
+    const limited = thresholds ? [{ mark: "rule", axis: "x", at: thresholds.t2, colour: "limit", dash: true }, { mark: "rule", axis: "y", at: thresholds.q, colour: "limit", dash: true }] : [];
+    const upTo = (list, limit) => [0, 1.08 * (rangeOf(list, [limit ?? NaN])?.[1] || 1)];
+    const panels = [{
+      title: "Distances", x: { label: "Hotelling T²", domain: upTo(t2, thresholds?.t2) }, y: { label: "Q residual", domain: upTo(q, thresholds?.q) },
+      marks: [...limited, ...(others.length ? [grey.points] : []), ...(asked.length ? [{ mark: "points", x: pick(t2, asked), y: pick(q, asked), colour: slots, shape: asked.map((i) => shapes.get(roles[i]).shape), names, labels: names.slice(), rows: asked.slice(), area: asked.map(() => 1.7) }] : [])],
+    }];
+    const tables = [{ name: "Distances", columns: [{ name: "Sample", values: ids }, { name: "Role", values: roles, quiet: parts.length < 2 }, { name: "T2", values: t2 }, { name: "Q", values: q }] }];
+    const notes = grey.notes;
+    let tops = [];
+    if (asked.length) {
+      const found = await model.modelContributions(dataset.take(asked));
+      const [ofQ, ofT2] = mode === "signed" ? [found.qAmplitude, found.t2Amplitude] : [found.qContributions, found.t2Contributions];
+      const flat = (rows) => Float64Array.from({ length: rows.length * rows[0].length }, (_, k) => rows[Math.floor(k / rows[0].length)][k % rows[0].length]);
+      const inputs = found.axis ?? Float64Array.from(ofQ[0], (_, j) => j + 1);
+      const inputLabel = found.axis ? axisLabel(dataset) : "Variable of the model (number)";
+      const spectra = new Float64Array(asked.length * cols);
+      asked.forEach((row, k) => spectra.set(X.subarray(row * cols, (row + 1) * cols), k * cols));
+      const panel = (text, label, x, xLabel, y, table) => {
+        const [first, last] = rangeOf(x);
+        const domain = first < last ? [first, last] : [first - 0.5, last + 0.5];
+        return { title: text, x: { label: xLabel, domain: x.at(-1) < x[0] ? domain.reverse() : domain }, y: { label, domain: roomy(rangeOf(y, table > 1 ? [0] : [])) }, marks: [...(table > 1 ? [{ mark: "rule", axis: "y", at: 0 }] : []), { mark: "lines", x, y, count: asked.length, colour: slots.slice(), names: names.slice(), rows: slots.map((k) => k - 1), table }] };
+      };
+      const [yQ, yT2] = [flat(ofQ), flat(ofT2)];
+      const kind = mode === "signed" ? "signed" : "squared";
+      panels.push(
+        panel("Spectra", signalLabel(dataset), axis, axisLabel(dataset), spectra, 1),
+        panel("Where Q comes from", `Q contribution, ${kind}`, inputs, inputLabel, yQ, 2),
+        panel("Where T² comes from", `T² contribution, ${kind}`, inputs.slice(), inputLabel, yT2, 3),
+      );
+      const rowsFor = () => [{ name: "Sample", values: names.slice() }];
+      tables.push({ name: "Spectra", columns: rowsFor(), matrix: { columns: axis, values: spectra } }, { name: "Q contributions", columns: rowsFor(), matrix: { columns: inputs, values: yQ } }, { name: "T2 contributions", columns: rowsFor(), matrix: { columns: inputs, values: yT2 } });
+      const largest = (row) => inputs[row.reduce((best, v, j) => (Math.abs(v) > Math.abs(row[best]) ? j : best), 0)];
+      tops = asked.map((row, k) => ({ sample: ids[row], row: row + 1, t2: t2[row], q: q[row], largestQ: largest(ofQ[k]), largestT2: largest(ofT2[k]) }));
+      if (!found.axis) notes.push("The model sees computed variables, not the wavelengths of the spectra.");
+    } else notes.push(`Name samples to see their spectra and where their Q and T² come from: { samples: [${JSON.stringify(ids[0])}] }.`);
+    return {
+      figure: FORM,
+      kind: "influence",
+      title,
+      subtitle,
+      panels,
+      legend: [
+        ...slots.map((slot, k) => ({ label: names[k], colour: slot, shape: "line" })),
+        ...(asked.length ? parts.filter((part) => others.some((i) => roles[i] === part)).map((part) => ({ label: parts.length > 1 ? `other ${part} samples` : "other samples", colour: "muted", shape: shapes.get(part).shape })) : grey.legend),
+        ...(thresholds ? [{ label: "Limits that were given", colour: "limit", shape: "dash" }] : []),
+      ],
+      card: tops.slice(0, LIMITS.card).map((one) => `${one.sample}: T² ${numberText(one.t2)}  ·  Q ${numberText(one.q)}, most from ${rounded(one.largestQ, 6)}`),
+      ...withNote(notes),
+      says: `Q residual over Hotelling T² of ${samplesOf(n)}${asked.length ? `, and the spectra and the contributions to Q and T² of ${someOf(names, 7)}. ${tops.map((one) => `The largest part of the Q of ${one.sample} is at ${rounded(one.largestQ, 6)}`).join("; ")}` : ""}.`,
+      tables,
+      info: { contributionMode: mode, samples: tops, thresholds: thresholds ? { q: thresholds.q, t2: thresholds.t2 } : null },
+    };
+  }
+
+  return Object.fromEntries(Object.entries({ spectra, scores, predicted, residuals, blandAltman, qq, residualDistribution, intervals, innerRelation, outlierMap, distances, latentDiagnostics, regressionInfluence, outlierTriage, influence }).map(([name, make]) => [name, async (...given) => make(...given.map((value) => stable(value)))]));
 }

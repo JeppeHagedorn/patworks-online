@@ -14,7 +14,7 @@ What each status means:
 
 A page view reproduces the question a PATworks plot answers, not its options or its look. A plot is ported when `pw.plots` answers the same question with the same numbers, from a script and in the Library; its look and MATLAB's linked windows are not. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser; rows added in wave 10 were not judged (–). No status claims equality with MATLAB, which has not been run.
 
-Summary: 225 ported, 47 partly ported, 0 in progress, 5 planned, 4 waiting for a real need, 21 excluded, 18 page view, 29 page view in part, 36 no page view yet (of 385).
+Summary: 225 ported, 48 partly ported, 0 in progress, 5 planned, 4 waiting for a real need, 21 excluded, 18 page view, 28 page view in part, 36 no page view yet (of 385).
 
 The 385 rows name 405 of the 410 public functions and classes; the other 5 are old names kept for compatibility, noted at the row of the current name.
 
@@ -482,7 +482,7 @@ The 385 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `ExplainedVariancePlot` | page view in part | – | – | as `plot.scree`: `index.html#table-lv`, not drawn |
 | `FeatureSelectionPlot` | page view | – | – | `index.html#chart-spectra` shades the excluded ranges and dims what lies outside the window |
 | `getColorsFromLabels` | page view | – | – | one colour and shape per class, or per entry of a column with up to eight: `index.html#class-legend-spectra`, `index.html#class-legend-pca` |
-| `InfluenceExplorer` | page view in part | – | – | `index.html#chart-outliers` linked with `index.html#chart-spectra` by selecting a sample; no contributions |
+| `InfluenceExplorer` | partly ported | – | – | `pw.plots.influence`: the map, and of the samples that `samples` names their spectra and Q and T² contributions (`contributionMode`, `thresholds`), of `pls()`, `pcr()` and `pw.pca()`; T² lies along the axis, as in the other maps, where PATworks has Q; missing: choosing samples by a click, `ColorBy`. In the page: `index.html#chart-outliers` linked with `index.html#chart-spectra` |
 | `InnerRelationsPlot` | ported | – | – | as `plot.innerRelation`: `pw.plots.innerRelation` with a list of `components`, a panel each; the line is that of the samples the model was fitted on, and r and RMSE of each part of the study stand in the table Sets; of a fitted model, not of matrices of scores; no selecting of samples, no `ShareYLim` |
 | `isDisplayable` | page view | – | – | tests for the `Display` interface; the page has one chart class, `plot.js#Chart` |
 | `LatentDiagnosticsPlot` | ported | – | – | `pw.plots.latentDiagnostics`: the three panels with one number of `components` (each is a figure, in place of the buttons), of `pls()`, `pcr()`, `robustPls()`, `pw.pca()` and `pw.robustPca()`; the limits are percentiles of the samples the model was fitted on, and a second table has them for every number; all samples of the data lie over their place in it, where PATworks counts each cohort from 1; no selecting of samples. In the page: `index.html#chart-outliers` at the component count chosen with `index.html#lv` |

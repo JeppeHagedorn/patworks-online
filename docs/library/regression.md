@@ -595,7 +595,7 @@ print(`predictions vary by ${spread(0)} (SD) through SNV and by ${spread(1)} thr
 - Also called: contribution plot, why, outlier, fault diagnosis, alarm, q residual, t2, contributions
 - Needs: response
 - Model: pls, pcr
-- Compare with: QResiduals, HotellingT2, sampleDiagnostics
+- Compare with: QResiduals, HotellingT2, sampleDiagnostics, InfluenceExplorer
 - Evidence: validation_reference.json#contributions; validation_reference.json#contributions.pcr
 
 | Option | What it does | Unit | Default | Start with |
