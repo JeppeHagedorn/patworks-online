@@ -529,7 +529,7 @@ console.log("Steps whose numbers come from fitting them again");
     "a spectrum 1000 times weaker": Array.from(spectra[1], (v) => v / 1000),
     "a negative spectrum": Array.from(spectra[2], (v) => -v),
   };
-  for (const [name, stricter] of [["BeerEMSC"], ["BeerEMSCFull"]]) {
+  for (const [name, stricter] of [["BeerEMSC"], ["BeerEMSCFull"], ["BeerDetrend", ["a flat scan", "a parabola"]]]) {
     const { steps, ...expected } = reference.cases[name];
     const fitted = await pw.pipeline(...steps.map(make)).fit(cal);
     const { files, manifest } = await pw.exportBundle(fitted, test, { calibration: cal, alignment: "strict" });
@@ -544,6 +544,31 @@ console.log("Steps whose numbers come from fitting them again");
     const lower = await pw.pipeline(pw.step(op.toLowerCase(), options), ...steps.slice(1).map(make)).fit(cal);
     check(`${name}: a step named in small letters`, (await pw.exportBundle(lower, test)).manifest.Steps[0] === `patworks.preprocessing.${op}`);
   }
+
+  // The baselines of PATworks' catalogue, and three with their other options.
+  const C = patworks.catalogue;
+  const listed = dataset(rows(C.X), C.y, C.axis);
+  const small = pw.pls({ components: 2 });
+  for (const [name, step] of Object.entries(C.steps)) {
+    const shift = C.shifted.includes(name) ? C.shift : 0;
+    const probes = rows(C.probes).map((r) => r.map((v) => v - shift));
+    const fitted = await pw.pipeline(make(step), small).fit(listed);
+    const { files } = await pw.exportBundle(fitted, probes, { calibration: listed });
+    passes(name, files, ["PASS reference.tsv (6 rows)"]);
+    independent(name, files["Calibration.py"], probes, reference.cases[`Catalogue_${name}`]);
+    keepsRows(name, files, step.reference ? listed.take(listed.ids.map((_, i) => i).slice(1)) : listed, probes.flat()); // (the reference spectrum is an option, here the first row)
+    await asEngine(name, fitted, files["Calibration.py"], { "a flat scan": Array(65).fill(0.1), "all zeros": Array(65).fill(0), "a band of zeros": probes[0].map((v, j) => (j < 9 ? 0 : v)) });
+  }
+  for (const [name, step] of [["LinearBaseline", pw.linearBaseline()], ["ConstantBaseline", pw.constantBaseline()], ["detrend", pw.detrend({ order: 0 })]]) {
+    const fitted = await pw.pipeline(step, pw.snv(), small).fit(listed);
+    const { source } = await pw.exportModel(fitted);
+    await asEngine(`${name} + SNV`, fitted, source, { "a flat scan": Array(65).fill(0.3), "all zeros": Array(65).fill(0), "a spectrum": rows(C.probes)[1] }, ["a flat scan"]);
+  }
+  // Both ends of the line are 0 and not what rounding leaves, which a scaler would divide by itself.
+  const line = await pw.pipeline(pw.linearBaseline(), pw.standardScale(), pw.pls({ components: 3 })).fit(cal);
+  const { source: ends } = await pw.exportModel(line);
+  const [stage] = call(ends.replace("_S3_OFFSET,_S3_SCALE)])", "_S3_OFFSET,_S3_SCALE)])\n    return [x[0], x[925], max(map(abs, x))]"), [["predict", list(spectra[0])]]);
+  check("linearBaseline: both ends are exactly 0 before a scaler", ends.includes("_S2_ZERO = [0, 925]") && stage.value?.[0] === 0 && stage.value[1] === 0 && stage.value[2] > 0, JSON.stringify(stage));
 
   // The rows they are fitted on again: those of the fit, or, when these were edited since, the calibration given.
   const steps = () => [pw.emsc(), pw.standardScale(), pw.pls({ components: 3 })];
@@ -645,7 +670,7 @@ console.log("Refusals");
   const cal = dataset(rows(raw.cal), raw.y, raw.axis);
   const fit = (...steps) => pw.pipeline(...steps, pw.pls({ components: 2 })).fit(cal);
   for (const [name, step] of [
-    ["RNV", pw.rnv()], ["PolynomialBaseline", pw.detrend({ order: 1 })], ["AsLS", pw.asls()], ["MedianFilter", pw.medianFilter({ window: 3 })],
+    ["RNV", pw.rnv()], ["AsLS", pw.asls()], ["MedianFilter", pw.medianFilter({ window: 3 })],
     ["VectorNormalizer", pw.vectorNormalize()], ["MinMaxScaler", pw.step("MinMaxScaler")], ["PQN", pw.step("PQN")], ["WhittakerFilter", pw.whittaker({ lambda: 10 })],
     ["SIMCADerivative", pw.step("SIMCADerivative", { window: 7 })],
   ]) {

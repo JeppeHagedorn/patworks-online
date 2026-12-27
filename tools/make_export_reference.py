@@ -4,7 +4,7 @@
     python3 -I tools/make_export_reference.py
 
 An independent NumPy/SciPy implementation that shares no code with the
-engine or the generated source: MSC and EMSC by numpy.linalg.lstsq, Savitzky-Golay by
+engine or the generated source: MSC, EMSC and a scaled reference by numpy.linalg.lstsq, polynomial baselines by polyfit, Savitzky-Golay by
 scipy.signal.savgol_filter, the gap derivative and the moving mean by
 scipy.ndimage.correlate1d, PLS1 by NIPALS with deflation, PCR by the SVD,
 leverage from the hat matrix of the centred scores (pinv), limits by
@@ -62,6 +62,27 @@ def fit_step(step, X, axis):
             c = np.linalg.lstsq(np.vstack([reference, terms]).T * w[:, None], (Z * w).T, rcond=None)[0]
             return (Z - c[1:].T @ terms) / c[0][:, None]
         return emsc, axis
+    if op == "PolynomialBaseline":
+        t = np.linspace(-1, 1, X.shape[1])
+        at = np.array(step.get("indices", range(X.shape[1])))
+        return (lambda Z: Z - np.polynomial.polynomial.polyval(t, np.polynomial.polynomial.polyfit(t[at], Z[:, at].T, step["order"]))), axis
+    if op == "LinearBaseline":
+        ends = [0, X.shape[1] - 1]
+
+        def line(Z):
+            out = Z - np.array([np.interp(np.arange(X.shape[1]), ends, z[ends]) for z in Z])
+            out[:, ends] = 0
+            return out
+        return line, axis
+    if op == "ConstantBaseline":
+        at = (axis >= step["start"]) & (axis <= step["end"]) if step.get("positionUnits") == "axis" else slice(step.get("start", 0), step.get("end", 1) + 1)
+        return (lambda Z: Z - Z[:, at].mean(1, keepdims=True)), axis
+    if op == "ReferenceBaseline":
+        reference = np.array(step["reference"])
+        if not step.get("scaleReference"):
+            return (lambda Z: Z - reference), axis
+        at = slice(step.get("start"), step.get("end"))
+        return (lambda Z: Z - np.linalg.lstsq(reference[at][:, None], Z[:, at].T, rcond=None)[0].T * reference), axis
     if op == "SavGol":
         return (lambda Z: savgol_filter(Z, step["window"], step["polyOrder"], deriv=step["derivative"], mode=step["paddingMode"], axis=1)), axis
     if op == "NorrisWilliamsDerivative":
@@ -220,6 +241,13 @@ def main():
     for name, step in (("BeerEMSC", {"op": "EMSC", "order": 2}), ("BeerEMSCFull", full)):
         steps = [step, {"op": "pls", "components": 3, "scale": False}]
         cases[name] = {"steps": steps, **evaluate(steps, calibration, np.array(beer["calibration"]["y"], dtype=float), beer["axis"], np.array(beer["test"]["X"]), True)}
+    listed = patworks["catalogue"]
+    small = {"op": "pls", "components": 2, "scale": False}
+    for name, step in listed["steps"].items():
+        shift = listed["shift"] if name in listed["shifted"] else 0
+        cases[f"Catalogue_{name}"] = evaluate([step, small], array(listed["X"]), np.array(listed["y"]), listed["axis"], array(listed["probes"]) - shift, True)
+    steps = [{"op": "PolynomialBaseline", "order": 2}, {"op": "SNV"}, {"op": "pls", "components": 4, "scale": False}]
+    cases["BeerDetrend"] = {"steps": steps, **evaluate(steps, calibration, np.array(beer["calibration"]["y"], dtype=float), beer["axis"], np.array(beer["test"]["X"]), True)}
     width = patworks["rawWidth"]
     cases["rawWidth"] = evaluate(
         [{"op": "MSC"}, {"op": "SavGol", "window": 7, "polyOrder": 2, "derivative": 1, "paddingMode": "interp"},

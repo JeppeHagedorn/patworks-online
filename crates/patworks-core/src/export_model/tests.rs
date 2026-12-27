@@ -40,7 +40,7 @@ fn program(chain: &FittedChain, model: Final) -> Program {
 
 const PARAMETRIC: LimitMethod = LimitMethod::Parametric;
 
-const CHAINS: [&str; 23] = [
+const CHAINS: [&str; 31] = [
     "[]",
     r#"[{"step":"SNV"}]"#,
     r#"[{"step":"MSC"}]"#,
@@ -59,6 +59,14 @@ const CHAINS: [&str; 23] = [
     r#"[{"step":"NorrisWilliamsDerivative","window":4,"gapSize":5,"derivative":1,"paddingMode":"reflect"},{"step":"SNV"},{"step":"StandardScaler"}]"#,
     r#"[{"step":"MeanFilter","window":4,"paddingMode":"reflect"},{"step":"MSC"}]"#,
     r#"[{"step":"EMSC"}]"#,
+    r#"[{"step":"PolynomialBaseline","Order":2},{"step":"SNV"}]"#,
+    r#"[{"step":"PolynomialBaseline","Order":2,"Indices":[2,2,17,30,39]}]"#,
+    r#"[{"step":"LinearBaseline"},{"step":"StandardScaler"}]"#,
+    r#"[{"step":"ConstantBaseline","Start":3,"End":9,"PositionUnits":"index"}]"#,
+    r#"[{"step":"ConstantBaseline","Start":930,"End":960,"PositionUnits":"axis"}]"#,
+    r#"[{"step":"ReferenceBaseline"}]"#,
+    r#"[{"step":"IndexSelector","features":[0,5,10,15,20,25]},{"step":"ReferenceBaseline","Reference":[0.5,0.1,0.2,0.4,0.3,0.6]}]"#,
+    r#"[{"step":"IndexSelector","features":[0,5,10,15,20,25]},{"step":"ReferenceBaseline","Reference":[0.5,0.1,0.2,0.4,0.3,0.6],"ScaleReference":true,"Start":1,"End":5,"PositionUnits":"index"}]"#,
     r#"[{"step":"EMSC","Order":0,"Method":"median"},{"step":"StandardScaler"}]"#,
     r#"[{"step":"IndexSelector","features":[3,4,5,6,7,8,20,21,22,23,30,31]},{"step":"EMSC","Order":1,"Weights":[0,1,1,2,1,1,0.5,1,1,1,1,0]}]"#,
     r#"[{"step":"IndexSelector","features":[3,4,5,6,7,8,20,21,22,23,30,31]},{"step":"EMSC","Order":1,"Interferences":[[1,2,0,0,1,0,3,0,0,1,0,2]],"InterferentSamples":[[0,1,0,2,0,0,1,0,0,3,1,0],[1,1,0,0,0,2,0,0,1,0,0,1]]}]"#,
@@ -83,8 +91,9 @@ fn the_exported_arithmetic_reproduces_every_supported_pipeline() {
             (Final::Pcr(&pcr), pcr.predict(&z).unwrap()),
             (Final::Mlr(&mlr), mlr.predict(&z).unwrap()),
         ] {
-            // Four terms taken from twelve channels leave them collinear.
-            if json.contains("Interferences") && matches!(model, Final::Mlr(_)) {
+            // What is taken from a few channels leaves them collinear.
+            let few = json.contains("Interferences") || json.contains("ScaleReference");
+            if few && matches!(model, Final::Mlr(_)) {
                 continue;
             }
             let exported = program(&chain, model);
@@ -99,6 +108,49 @@ fn the_exported_arithmetic_reproduces_every_supported_pipeline() {
             }
         }
     }
+}
+
+#[test]
+fn a_baseline_leaves_nothing_of_a_flat_row() {
+    let (x, y, groups) = data();
+    let chain = |json: &str| {
+        let (chain, z) = fit(json, &x, &y, &groups);
+        program(&chain, Final::Pls(&Pls::fit(&z, &y, 2, false).unwrap()))
+    };
+    for baseline in [
+        r#"{"step":"PolynomialBaseline","Order":2}"#,
+        r#"{"step":"LinearBaseline"}"#,
+        r#"{"step":"ConstantBaseline"}"#,
+    ] {
+        let alone = chain(&format!("[{baseline}]"));
+        let scatter = chain(&format!("[{baseline},{{\"step\":\"SNV\"}}]"));
+        for level in [0.0, 0.1, 1.0 / 3.0, 1234.567, 65535.0] {
+            let row = [level; 40];
+            // All zeros reach the model; SNV has no contrast to divide by.
+            let zeros = apply(&alone.stages[1..], vec![0.0; 40], &mut None);
+            assert_eq!(alone.run(&row), zeros, "{baseline} {level}");
+            assert_eq!(scatter.run(&row), None, "{baseline} {level}");
+        }
+        assert!(scatter.python(None).contains("def _project("));
+    }
+    // The ends of the line are exactly 0, whatever the rounding.
+    let line = chain(r#"[{"step":"LinearBaseline"}]"#);
+    for i in 0..x.rows {
+        let row = apply(&line.stages[..2], x.row(i).to_vec(), &mut None).unwrap();
+        assert!(row[0] == 0.0 && row[39] == 0.0 && row[20] != 0.0);
+    }
+    let ends = [
+        Stage::Project {
+            weights: vec![1.0; 6],
+            loadings: vec![1.0; 3],
+        },
+        Stage::Linear {
+            bias: vec![0.0],
+            gain: vec![1.0],
+            coef: vec![1.0; 3],
+        },
+    ];
+    assert!(Program::new(3, ends.to_vec()).is_err());
 }
 
 #[test]

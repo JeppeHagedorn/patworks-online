@@ -8,6 +8,7 @@
 
 use super::{pad_row, savgol_rows, scalers, zeros_of, Fitted, Padding, State, Step};
 use crate::error::{Error, Result};
+use crate::lstsq::Qr;
 use crate::matrix::Mat;
 
 /// One operation on one row.
@@ -42,6 +43,14 @@ pub enum Stage {
         weights: Vec<f64>,
         reference: usize,
         basis: Vec<f64>,
+    },
+    /// A baseline that is linear in the row, taken away: `x - V (W' x)`, p
+    /// numbers for each column of W and of V. A row of which only rounding is
+    /// left, such as a flat scan, becomes exactly 0: a scatter correction
+    /// after it then refuses the row, as it does a flat one.
+    Project {
+        weights: Vec<f64>,
+        loadings: Vec<f64>,
     },
     /// One output for each value of `bias`: `(row . coef_k) * gain_k +
     /// bias_k`, the coefficients of one output after those of another.
@@ -85,6 +94,7 @@ impl Stage {
             Stage::Impute(fill) => finite(fill),
             Stage::Window { kernel, edges, .. } => finite(kernel) && finite(edges),
             Stage::Scatter { weights, basis, .. } => finite(weights) && finite(basis),
+            Stage::Project { weights, loadings } => finite(weights) && finite(loadings),
             Stage::Linear { bias, gain, coef } => finite(bias) && finite(gain) && finite(coef),
         };
         if ok {
@@ -122,6 +132,9 @@ impl Stage {
                 (6.0, [[&bias[..], gain].concat(), coef.clone(), vec![]])
             }
             Stage::Zero(columns) => (7.0, [whole(columns), vec![], vec![]]),
+            Stage::Project { weights, loadings } => {
+                (8.0, [weights.clone(), loadings.clone(), vec![]])
+            }
         };
         out.push(kind);
         for part in parts {
@@ -184,6 +197,10 @@ pub fn decode(data: &[f64]) -> Result<Vec<Stage>> {
                 coef: b,
             },
             7 => Stage::Zero(whole(a)),
+            8 => Stage::Project {
+                weights: a,
+                loadings: b,
+            },
             _ => return Err(bad()),
         });
     }
@@ -198,9 +215,77 @@ fn indices(p: usize, left: usize, right: usize, mode: Padding) -> Vec<usize> {
     padded.into_iter().map(|v| v as usize).collect()
 }
 
+/// The least-squares fit of the terms `design` (each at every channel) to the
+/// channels `positions` of a row, taken from all of it. With the QR of the
+/// design at those channels W is Q there, 0 elsewhere (a channel given twice
+/// counts twice), and V is the design times the inverse of R, so that neither
+/// has the large numbers of the powers themselves.
+fn polynomial(qr: &Qr, design: &[Vec<f64>], positions: &[usize], p: usize) -> Stage {
+    let (k, r) = (design.len(), qr.r_by_rows());
+    let mut weights = vec![0.0; k * p];
+    for (term, q) in qr.q_columns().iter().enumerate() {
+        for (value, &at) in q.iter().zip(positions) {
+            weights[term * p + at] += value;
+        }
+    }
+    let mut loadings: Vec<f64> = Vec::with_capacity(k * p);
+    for (term, column) in design.iter().enumerate() {
+        for (j, value) in column.iter().enumerate() {
+            let before: f64 = (0..term)
+                .map(|c| loadings[c * p + j] * r[c * k + term])
+                .sum();
+            loadings.push((value - before) / r[term * k + term]);
+        }
+    }
+    Stage::Project { weights, loadings }
+}
+
+/// The stage of a baseline of [`scalers`]: minus the mean of an interval, or
+/// minus a reference spectrum, as it is or times its coefficient in the row.
+fn baseline(scaler: &scalers::Scaler, fit: &scalers::Fit, p: usize) -> Option<Stage> {
+    use scalers::{Fit, Scaler};
+    let unscaled = |center: Vec<f64>| Stage::Scale {
+        center,
+        scale: vec![1.0; p],
+    };
+    match (scaler, fit) {
+        (Scaler::ConstantBaseline { .. }, Fit::Indices(indices)) => {
+            let mut weights = vec![0.0; p];
+            for &j in indices {
+                weights[j] += 1.0 / indices.len() as f64;
+            }
+            Some(Stage::Project {
+                weights,
+                loadings: vec![1.0; p],
+            })
+        }
+        (
+            Scaler::ReferenceBaseline {
+                reference, scale, ..
+            },
+            Fit::Reference(indices),
+        ) => Some(match reference {
+            None => unscaled(vec![0.0; p]),
+            Some(reference) if !scale => unscaled(reference.clone()),
+            Some(reference) => {
+                let size: f64 = indices.iter().map(|&j| reference[j] * reference[j]).sum();
+                let mut weights = vec![0.0; p];
+                for &j in indices {
+                    weights[j] = reference[j] / size;
+                }
+                Stage::Project {
+                    weights,
+                    loadings: reference.clone(),
+                }
+            }
+        }),
+        _ => None,
+    }
+}
+
 impl Fitted {
     /// This step as a stage, and a second one for the channels a derivative
-    /// sets to exactly 0; `position` (1-based, in the whole pipeline) names
+    /// or a line through both ends sets to exactly 0; `position` (1-based, in the whole pipeline) names
     /// it in a refusal (`patworks:io:UnsupportedExport`).
     pub fn portable_stages(&self, position: usize) -> Result<Vec<Stage>> {
         let p = self.columns;
@@ -244,6 +329,27 @@ impl Fitted {
                     basis,
                 }
             }
+            (
+                Step::PolynomialBaseline { .. },
+                State::Polynomial {
+                    qr,
+                    design,
+                    positions,
+                },
+            ) => polynomial(qr, design, positions, p),
+            (Step::LinearBaseline, _) => {
+                // first + (last - first) f = first (1 - f) + last f
+                zeros = vec![0, p - 1];
+                let mut weights = vec![0.0; 2 * p];
+                weights[0] = 1.0;
+                weights[2 * p - 1] = 1.0;
+                let fraction = super::linspace(0.0, 1.0, p);
+                let mut loadings: Vec<f64> = fraction.iter().map(|f| 1.0 - f).collect();
+                loadings.extend(fraction);
+                Stage::Project { weights, loadings }
+            }
+            (Step::Scaler(scaler), State::Scaler(fit)) => baseline(scaler, fit, p)
+                .ok_or_else(|| unsupported(position, self.step.name(), ""))?,
             (
                 Step::SavGol {
                     window,

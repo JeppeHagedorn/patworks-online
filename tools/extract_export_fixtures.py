@@ -284,6 +284,44 @@ def raw_pipelines(root):
     }
 
 
+def catalogue(root):
+    """The baselines of preprocessingCatalogue, each before the same PLS (the port exports whole pipelines)."""
+    source = pin(
+        root, "+testSupport/exportCases.m", "function cases = preprocessingCatalogue",
+        "spectra = .48 + .09*cos(j/6) + .1*sin(i/4).*exp(-((j - 20)/5).^2) + ...",
+        ".08*cos(i/6).*exp(-((j - 46)/7).^2) + .003*cos(i*j/3) + .01*sin(i/9);",
+        "x = spectra(1:30, :);", "probes = spectra(31:end, :);", "probes(end, 20) = .95;", "y = 2 + sin(i(1:30)/4);",
+        '"ConstantBaseline",        feval(p + "ConstantBaseline")',
+        '"LinearBaseline",          feval(p + "LinearBaseline")',
+        '"ReferenceBaseline",       patworks.preprocessing.ReferenceBaseline(Reference=x(1, :))',
+        '"ReferenceScaled",         patworks.preprocessing.ReferenceBaseline(Reference=x(1, :), ScaleReference=true)',
+        '"PolynomialBaseline",      patworks.preprocessing.PolynomialBaseline(Order=3)',
+        "rows = probes - .45;   % rows with negative values for the clipping and baselines",
+    )
+    i, j = np.arange(1, 37.0)[:, None], np.arange(1, 66.0)
+    spectra = (.48 + .09 * np.cos(j / 6) + .1 * np.sin(i / 4) * np.exp(-((j - 20) / 5) ** 2)
+               + .08 * np.cos(i / 6) * np.exp(-((j - 46) / 7) ** 2) + .003 * np.cos(i * j / 3) + .01 * np.sin(i / 9))
+    x, probes = spectra[:30], spectra[30:].copy()
+    probes[-1, 19] = .95
+    reference = {"op": "ReferenceBaseline", "reference": x[0].tolist()}
+    steps = {
+        "ConstantBaseline": {"op": "ConstantBaseline"},
+        "LinearBaseline": {"op": "LinearBaseline"},
+        "ReferenceBaseline": reference,
+        "ReferenceScaled": {**reference, "scaleReference": True},
+        "PolynomialBaseline": {"op": "PolynomialBaseline", "order": 3},
+        # Not in PATworks' list: an interval of the axis, a part of the
+        # reference, and anchor channels of which one is given twice.
+        "ConstantInterval": {"op": "ConstantBaseline", "start": 40, "end": 52, "positionUnits": "axis"},
+        "ReferenceInterval": {**reference, "scaleReference": True, "start": 30, "end": 60, "positionUnits": "index"},
+        "PolynomialAnchors": {"op": "PolynomialBaseline", "order": 2, "indices": [0, 0, 5, 31, 40, 58, 64]},
+    }
+    return {
+        "source": source, "axis": j.tolist(), "X": rows(x), "y": (2 + np.sin(i[:30] / 4)).ravel().tolist(), "probes": rows(probes),
+        "steps": steps, "shifted": ["ConstantBaseline", "LinearBaseline"], "shift": .45,
+    }
+
+
 def limits(root):
     source = pin(
         root, "ExportLimitTest.m", "function theTwoRulesJudgeTheseSamplesDifferently",
@@ -352,7 +390,7 @@ def main():
     fixture = {
         "patworks": head, "script": "tools/extract_export_fixtures.py",
         "axes": axes_pca(root), "bundle": bundle(root), "alignment": alignment(root), "gapped": gapped(root),
-        "rawWidth": raw_width(root), "raw": raw_pipelines(root), "limits": limits(root),
+        "rawWidth": raw_width(root), "raw": raw_pipelines(root), "catalogue": catalogue(root), "limits": limits(root),
     }
     OUT.write_text(json.dumps(fixture, ensure_ascii=False, separators=(",", ":")) + "\n", encoding="utf-8")
     print(f"{OUT.name}: {OUT.stat().st_size} bytes")

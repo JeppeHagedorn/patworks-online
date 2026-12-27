@@ -102,6 +102,19 @@ def _scatter(x, weights, ref, basis):
                      for i in range(p)])
 "#;
 
+/// [`crate::preprocess::portable::Stage::Project`].
+pub const PROJECT: &str = r#"
+def _project(x, weights, loadings):
+    # The row without its part that is a sum of the loadings.
+    p = len(x)
+    scores = [math.fsum(v*w for v,w in zip(x, weights[j:j+p])) for j in range(0, len(weights), p)]
+    y = _checked([v - math.fsum(t*w for t,w in zip(scores, loadings[i::p])) for i,v in enumerate(x)])
+    if max(map(abs, y)) <= p * 2.220446049250313e-16 * max(map(abs, x)):
+        # Rounding alone, as of a flat row: no later step may take it for a signal.
+        return [0.0]*p
+    return y
+"#;
+
 pub const ENTRY: &str = r#"
 @_finite
 def @ENTRY@(row):

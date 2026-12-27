@@ -706,6 +706,21 @@ fn apply_one(stage: &Stage, x: &[f64], noise: &mut Option<Noise>) -> Option<Vec<
                 })
                 .collect()
         }
+        Stage::Project { weights, loadings } => {
+            let scores: Vec<f64> = weights
+                .chunks(p)
+                .map(|w| total(x.iter().zip(w).map(|(v, w)| v * w), noise))
+                .collect();
+            let at = |j: usize| scores.iter().zip(loadings[j..].iter().step_by(p));
+            let left: Vec<f64> = (0..p)
+                .map(|j| x[j] - total(at(j).map(|(t, v)| t * v), noise))
+                .collect();
+            let size = largest(x.iter().copied());
+            if largest(left.iter().copied()) <= p as f64 * f64::EPSILON * size {
+                return Some(vec![0.0; p]);
+            }
+            left
+        }
         Stage::Linear { bias, gain, coef } => coef
             .chunks(p)
             .zip(gain.iter().zip(bias))
@@ -756,6 +771,11 @@ impl Program {
                     weights.len() == p
                         && basis.len().is_multiple_of(2 * p)
                         && *reference < basis.len() / (2 * p)
+                }
+                Stage::Project { weights, loadings } => {
+                    !weights.is_empty()
+                        && weights.len().is_multiple_of(p)
+                        && loadings.len() == weights.len()
                 }
                 Stage::Linear { bias, gain, coef } => {
                     !bias.is_empty()
@@ -1081,6 +1101,9 @@ impl Program {
         if scatter {
             out += python::SCATTER;
         }
+        if has(|s| matches!(s, Stage::Project { .. })) {
+            out += python::PROJECT;
+        }
         out.push('\n');
         // The lines of each stage; the model's two after the split.
         let mut run = Vec::with_capacity(self.stages.len());
@@ -1126,6 +1149,11 @@ impl Program {
                     constant("B", reference.to_string());
                     constant("C", list(basis));
                     format!("    x = _scatter(x, {tag}_A, {tag}_B, {tag}_C)\n")
+                }
+                Stage::Project { weights, loadings } => {
+                    constant("A", list(weights));
+                    constant("B", list(loadings));
+                    format!("    x = _project(x, {tag}_A, {tag}_B)\n")
                 }
                 Stage::Linear { bias, gain, coef } => {
                     let each: Vec<String> =
