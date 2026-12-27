@@ -14,7 +14,7 @@ What each status means:
 
 A page view reproduces the question a PATworks plot answers, not its options or its look. A plot is ported when `pw.plots` answers the same question with the same numbers, from a script and in the Library; its look and MATLAB's linked windows are not. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser; rows added in wave 10 were not judged (–). No status claims equality with MATLAB, which has not been run.
 
-Summary: 217 ported, 46 partly ported, 0 in progress, 5 planned, 4 waiting for a real need, 21 excluded, 19 page view, 34 page view in part, 39 no page view yet (of 385).
+Summary: 218 ported, 46 partly ported, 0 in progress, 5 planned, 4 waiting for a real need, 21 excluded, 19 page view, 34 page view in part, 38 no page view yet (of 385).
 
 The 385 rows name 405 of the 410 public functions and classes; the other 5 are old names kept for compatibility, noted at the row of the current name.
 
@@ -443,7 +443,7 @@ The 385 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `embedding` | no page view yet | – | – | its maps are there: `pw.tsne()` and `pw.umap()` |
 | `importance` | page view in part | – | – | VIP of one variable at a time, when you point at `index.html#chart-coef`, and of all in the CSV export; not drawn; no selectivity ratio (`fitted.selectivityRatio()`) |
 | `innerRelation` | no page view yet | – | – | the numbers: `fitted.plsInnerRelations()` |
-| `intervals` | no page view yet | – | – | the numbers: `pw.splitConformal` |
+| `intervals` | ported | – | – | `pw.plots.intervals`: of a fitted `pw.splitConformal` or `pw.gaussianProcess`, of what their `predictInterval()` gave, or of any model with `lower` and `upper`; the share covered, the mean width and the names of those missed; one response |
 | `landscape` | no page view yet | – | – | a general colour map of a matrix |
 | `loadings` | no page view yet | – | – | the PCA loadings are only a CSV export; the numbers: `pw.pca` |
 | `loadingsHeatmap` | no page view yet | – | – | the numbers: `pw.pca` |

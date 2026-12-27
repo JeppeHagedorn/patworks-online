@@ -11,5 +11,6 @@
  "limits of agreement": ["blandAltman"],
  "compare two instruments": ["blandAltman"],
  "normal probability plot": ["QQPlot"],
- "histogram": ["ResidualDistributionPlot"]
+ "histogram": ["ResidualDistributionPlot"],
+ "coverage figure": ["intervals"]
 }

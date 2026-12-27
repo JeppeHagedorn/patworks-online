@@ -1557,5 +1557,120 @@ export function functions({ Dataset, PatworksError, formatG, onlyOptions, predic
     };
   }
 
-  return Object.fromEntries(Object.entries({ spectra, scores, predicted, residuals, blandAltman, qq, residualDistribution }).map(([name, make]) => [name, async (...given) => make(...given.map((value) => stable(value)))]));
+  /**
+   * intervals(model, dataset, { lower, upper, coverage, title, subtitle }):
+   * each prediction with its interval against the reference value, the samples
+   * whose interval misses that value, the share that is covered and the mean
+   * width (patworks.plot.intervals). `model`: a fitted one with
+   * predictInterval() (splitConformal(), gaussianProcess()), or what that
+   * gave; or any of predicted(), one set, with `lower` and `upper`, one number
+   * per sample. `coverage`: passed to predictInterval(), else only written
+   * beside what was reached. A sample without a reference value, a prediction
+   * or an interval is left out; an interval without an end covers everything
+   * on that side, and has no part in the mean width.
+   */
+  async function intervals(model, data, options) {
+    const name = "plots.intervals()";
+    options ??= {};
+    onlyOptions(name, options, ["lower", "upper", "coverage", "title", "subtitle"]);
+    const invalid = (text) => refuse("INVALID_OPTION", text, "patworks:plot:Intervals");
+    const { lower, upper, coverage } = options;
+    const given = [lower, upper].map((limit) => limit !== undefined && limit !== null);
+    if (given[0] !== given[1]) throw invalid(`${name} needs both lower and upper, or neither; got only ${given[0] ? "lower" : "upper"}.`);
+    if (coverage !== undefined && !(typeof coverage === "number" && coverage > 0 && coverage < 1)) throw invalid(`coverage of ${name} is a number between 0 and 1; got ${shown(coverage)}.`);
+    const dataset = datasetOf(name, data);
+    let source = model;
+    let limits;
+    let nominal = coverage ?? NaN;
+    let from = "explicit";
+    if (given[0]) {
+      limits = [lower, upper].map((limit, k) => {
+        const what = ["lower", "upper"][k];
+        if (!isList(limit) || limit.length !== dataset.rows) throw invalid(`${what} of ${name} needs one number per sample: ${dataset.rows}${isList(limit) ? `, not ${limit.length}` : `; got ${shown(limit)}`}.`);
+        if (!Array.prototype.every.call(limit, (value) => value === null || typeof value === "number")) throw invalid(`${what} of ${name} is a list of numbers, one per sample.`);
+        return Float64Array.from(limit, (value) => value ?? NaN);
+      });
+    } else {
+      let found = model;
+      if (typeof model?.predictInterval === "function") {
+        found = await model.predictInterval(dataset, coverage === undefined ? {} : { coverage });
+        from = "model";
+      } else if (!isPredictions(model) || !isList(model.lower) || !isList(model.upper)) {
+        if (typeof model?.fit === "function") throw refuse("NOT_FITTED", `${name} takes a fitted model: const fitted = await template.fit(cal).`, "patworks:plot:Intervals");
+        throw refuse("UNSUPPORTED_MODEL", `${name} got no intervals: ${model?.modelType ? `${model.modelType} has no predictInterval()` : "this has none"}. Give lower and upper, or a model that has them: await pw.splitConformal(template).fit(cal).`, "patworks:plot:Intervals");
+      } else {
+        from = "predictions";
+        if (coverage !== undefined && coverage !== model.coverage) throw invalid(`These intervals were made before${Number.isFinite(model.coverage) ? `, for a coverage of ${model.coverage}` : ""}: coverage is an option of the predictInterval() that makes them.`);
+      }
+      // (By their ids, as the predictions.)
+      const { ids, responseName, responseNames } = found;
+      limits = await Promise.all([found.lower, found.upper].map(async (values) => Float64Array.from((await predictionsOf(name, { ids, values, responseName, responseNames }, dataset)).values)));
+      nominal = found.coverage ?? NaN;
+      source = { ids, values: found.values, responseName, responseNames, warnings: found.warnings };
+    }
+    const pairs = await pairsOf(name, source, dataset);
+    const notes = pairs.notes;
+    if (pairs.rows.some((i) => limits[0][i] > limits[1][i])) {
+      const i = pairs.rows.find((row) => limits[0][row] > limits[1][row]);
+      throw invalid(`lower must not lie above upper: it does for ${dataset.ids[i]}, ${limits[0][i]} and ${limits[1][i]}.`);
+    }
+    const all = pairs.rows.map((_, k) => k);
+    const at = all.filter((k) => !limits.some((limit) => Number.isNaN(limit[pairs.rows[k]]))).sort((a, b) => pairs.reference[a] - pairs.reference[b] || a - b);
+    if (!at.length) throw invalid(`No sample with a reference value and a prediction has an interval.`);
+    if (at.length < all.length) notes.push(`${samplesOf(all.length - at.length)} without an interval ${all.length - at.length === 1 ? "is" : "are"} left out.`);
+    const n = at.length;
+    const ids = at.map((k) => pairs.ids[k]);
+    const [reference, predictions] = [pairs.reference, pairs.predictions].map((list) => Float64Array.from(at, (k) => list[k]));
+    const [low, high] = limits.map((limit) => Float64Array.from(at, (k) => limit[pairs.rows[k]]));
+    const width = high.map((value, i) => value - low[i]);
+    const covered = Array.from(reference, (value, i) => value >= low[i] && value <= high[i]);
+    const missed = covered.filter((yes) => !yes).length;
+    const reached = (n - missed) / n;
+    const finite = width.filter(Number.isFinite);
+    const meanWidth = finite.length ? finite.reduce((sum, value) => sum + value, 0) / finite.length : NaN;
+    if (finite.length < n) notes.push(`${n - finite.length === n ? "No interval has" : n - finite.length === 1 ? "1 interval does not have" : `${n - finite.length} intervals do not have`} two ends: there are too few calibration samples for this coverage. ${finite.length ? "The mean width is of the others." : ""}`.trim());
+    // (The subtitle of a model's own predictions: what the model is.)
+    const described = given[0] ? "" : describePredictor(model);
+    const { title, subtitle } = headings(name, options, { title: "Prediction intervals", subtitle: [...(described ? [described] : []), pairs.subtitle].join("  ·  ") });
+
+    const domain = roomy(rangeOf(reference, predictions, low, high));
+    const { rows } = pointsAt({ x: reference, y: predictions, ids, colour: { kind: "none", groups: [] } }).points;
+    const outside = covered.map((yes) => !yes);
+    const colour = missed ? { kind: "categorical", values: outside.map((yes) => (yes ? "Outside interval" : "Covered")), groups: ["Covered", "Outside interval"].filter((group) => (group === "Covered" ? missed < n : true)) } : { kind: "none", groups: [] };
+    const styles = new Map([["Covered", { colour: 1, shape: "circle" }], ["Outside interval", { colour: 2, shape: "square" }]]);
+    const beyond = farthest(outside, reference.map((value, i) => Math.max(low[i] - value, value - high[i])));
+    const drawn = pointsAt({ x: reference, y: predictions, ids, colour, beyond, styles });
+    notes.push(...drawn.notes);
+    const shownRows = missed ? drawn.points.rows : rows;
+    const pick = (list) => Float64Array.from(shownRows, (i) => list[i]);
+    const unit = dataset.responseUnit;
+    const response = responseLabel(dataset);
+    const names = beyond.map((i) => ids[i]);
+    return {
+      figure: FORM,
+      kind: "intervals",
+      title,
+      subtitle,
+      panels: [{
+        height: 420,
+        aspect: "equal",
+        x: { label: `Reference ${response}`, domain },
+        y: { label: `Predicted ${response}`, domain: domain.slice() },
+        marks: [
+          { mark: "rule", slope: 1, intercept: 0, colour: "reference" },
+          // (One without an end goes to that of the axis.)
+          { mark: "errors", x: pick(reference), y: pick(predictions), low: pick(low).map((value) => Math.max(value, domain[0])), high: pick(high).map((value) => Math.min(value, domain[1])), colour: shownRows.map((i) => (covered[i] ? 1 : 2)), names: shownRows.map((i) => ids[i]), rows: shownRows.slice() },
+          drawn.points,
+        ],
+      }],
+      legend: [...(missed ? [...styles].map(([label, look]) => ({ label: `${label} (${label === "Covered" ? n - missed : missed})`, ...look })) : [{ label: `Covered (${n})`, colour: 1, shape: "circle" }]), { label: "Predicted = reference", colour: "reference", shape: "line" }],
+      card: [`Coverage ${numberText(100 * reached)} %${Number.isFinite(nominal) ? ` (nominal ${numberText(100 * nominal)} %)` : ""}`, `Mean width ${numberText(meanWidth, unit)}  ·  n = ${n}`],
+      ...withNote(notes),
+      says: `The predictions of ${samplesOf(n)} with their intervals against the reference values of ${response}: ${numberText(100 * reached)} % of the intervals hold the reference value${Number.isFinite(nominal) ? `, where ${numberText(100 * nominal)} % should` : ""}; ${names.length ? `not that of ${someOf(names)}` : "none misses it"}.`,
+      tables: [{ name: "Intervals", columns: [{ name: "Sample", values: ids }, { name: "Reference", values: reference }, { name: "Predicted", values: predictions }, { name: "Lower", values: low }, { name: "Upper", values: high }, { name: "Width", values: width }, { name: "Covered", values: covered }] }],
+      info: { n, coverage: reached, nominalCoverage: nominal, meanWidth, numMissed: missed, source: from, limits: domain.slice() },
+    };
+  }
+
+  return Object.fromEntries(Object.entries({ spectra, scores, predicted, residuals, blandAltman, qq, residualDistribution, intervals }).map(([name, make]) => [name, async (...given) => make(...given.map((value) => stable(value)))]));
 }

@@ -6135,6 +6135,7 @@ plot(await pw.plots.residuals(cv, cal, { limits: true }));                   // 
 plot(await pw.plots.blandAltman(cv, cal));                                   // or two lists of numbers: two methods
 plot(await pw.plots.qq(cv, cal, { addConfidenceBand: true }));               // or a list of residuals
 plot(await pw.plots.residualDistribution(cv, cal, { bins: "fd" }));
+plot(await pw.plots.intervals(await pw.splitConformal(template).fit(cal), beer.role("test")));
 ```
 
 PATworks' plots (`patworks.plot`, `patworks.plotting`), one after the other: the
@@ -6243,6 +6244,13 @@ cases drawn by Matplotlib come out to 2·10⁻¹², and on beer each of the eigh
 rules gives the edges and counts of NumPy. What differs: at most 10,000 bins, as
 a rule can ask for millions where one value lies far off; values outside of
 edges you give are counted in a note; no curve where all values are the same.
+
+`plot.intervals`: predictions with their intervals against the reference, the
+share that holds it beside what was asked for, and the mean width of those with
+two ends. What PATworks' tests state holds, and which intervals hold their value
+is NumPy's on beer. What differs: a sample without an interval is left out, where
+PATworks counts it as missed, and the note says how many; the result of
+`predictInterval()` may stand in place of the model.
 
 A figure holds at most 2.5 million values, and those of one run at most 120 MB.
 Only the figures near what is on screen hold a bitmap, as Safari allows a page

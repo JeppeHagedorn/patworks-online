@@ -1415,6 +1415,75 @@ console.log("\nplots.residualDistribution(): PATworks' own tests, what Matplotli
   }), []);
 }
 
+// ----------------------------------------------------------- intervals
+
+const { intervals } = pw.plots;
+console.log("\nplots.intervals(): PATworks' own tests, NumPy on the beers, and what it refuses\n");
+{
+  const { model: byModel, explicit } = upstream.intervals;
+  const [own, test] = ["calibration", "test"].map((role) => timed.role(role));
+  const conformal = await pw.splitConformal(pw.pipeline(pw.pls({ components: 2 })), { coverage: byModel.coverage }).fit(own);
+  const figure = await intervals(conformal, test);
+  sound("a model with intervals", figure);
+  const found = await conformal.predictInterval(test);
+  const order = test.ids.map((_, i) => i).sort((a, b) => test.y[a] - test.y[b]);
+  const [table] = figure.tables;
+  const at = (list) => order.map((i) => list[i]);
+  is("the samples in the order of their reference values", [Array.from(column(table, "Reference")), column(table, "Sample")], [at(test.y), at(test.ids)]);
+  within("predictions, limits and widths are those of predictInterval()", Math.max(apart(column(table, "Predicted"), at(found.values)), apart(column(table, "Lower"), at(found.lower)), apart(column(table, "Width"), at(found.upper.map((v, i) => v - found.lower[i])))), byModel.tol);
+  const covered = Array.from(test.y, (v, i) => v >= found.lower[i] && v <= found.upper[i]);
+  is("the share that is covered, beside what was asked for", [figure.info.coverage, figure.info.nominalCoverage, figure.info.source, column(table, "Covered")], [covered.filter(Boolean).length / 10, byModel.coverage, "model", at(covered)]);
+  is("equal axes, named; the card has both", [figure.panels[0].x.domain, figure.panels[0].aspect, figure.panels[0].x.label, byModel.cardHas.filter((text) => !figure.card.join(" ").includes(text))], [figure.panels[0].y.domain, "equal", byModel.xLabel, []]);
+  const less = await intervals(conformal, test, { coverage: 0.5 });
+  is("another coverage is asked of the model", [less.info.nominalCoverage, less.info.meanWidth < figure.info.meanWidth], [0.5, true]);
+  is("what predictInterval() gave is the same figure, but for what the model is", [(await intervals(found, test)).tables, (await intervals(found, test)).info.source], [figure.tables, "predictions"]);
+  const turned = test.take(test.ids.map((_, i) => test.rows - 1 - i));
+  is("... its limits found by the ids of the samples", (await intervals(found, turned)).tables, figure.tables);
+
+  const { values: p } = await ofTests.predict(test);
+  const plain = await intervals(ofTests, test, { lower: p.map((v) => v - explicit.half), upper: p.map((v) => v + explicit.half) });
+  sound("limits of one's own", plain);
+  within("limits of one's own: their width", apart(column(plain.tables[0], "Width"), Array(10).fill(2 * explicit.half)), explicit.tol);
+  is("... no coverage to compare with, and what is covered", [plain.info.source, plain.info.nominalCoverage, plain.info.coverage], ["explicit", NaN, Array.from(p).filter((v, i) => Math.abs(v - test.y[i]) <= explicit.half).length / 10]);
+  is("one limit alone, and a model without intervals, are refused", (await Promise.all([refusal(() => intervals(ofTests, test, { lower: p })), refusal(() => intervals(ofTests, test))])).map((said) => said.endsWith(`(${explicit.error})`)), [true, true]);
+}
+{
+  const { half, order, covered, coverage } = reference.intervals;
+  const [lower, upper] = [-half, half].map((d) => byNumPy.map((v) => v + d));
+  const figure = await intervals(byNumPy, beer, { lower, upper, coverage: 0.5 });
+  sound("the beers", figure);
+  is("which intervals hold their value is NumPy's", [column(figure.tables[0], "Sample"), column(figure.tables[0], "Covered"), figure.info.coverage, figure.info.numMissed], [order.map((i) => beer.ids[i]), covered, coverage, covered.filter((yes) => !yes).length]);
+  const missed = figure.info.numMissed;
+  is("those that miss have another colour and shape, and the farthest their names", [labels(figure), marksOf(figure, "points")[0].shape.map((shape) => shape === "square"), marksOf(figure, "errors")[0].colour.map((c) => c === 2), marksOf(figure, "points")[0].labels.filter(Boolean).length], [[`Covered (${60 - missed})`, `Outside interval (${missed})`, "Predicted = reference"], covered.map((yes) => !yes), covered.map((yes) => !yes), Math.min(12, missed)]);
+  // Intervals without an end, or none at all.
+  const open = await intervals([1, 2, 3, 4], referring([1, 2.2, 9, 4]), { lower: [-Infinity, 1.9, 2, null], upper: [Infinity, 2.1, Infinity, 5] });
+  sound("intervals without an end", open);
+  is("an interval without an end covers that side and is not in the mean width; one that is missing is left out", [column(open.tables[0], "Covered"), open.info.meanWidth.toFixed(6), open.info.n], [[true, false, true], "0.200000", 3]);
+  check("... as the note says", /^1 sample without an interval is left out\. 2 intervals do not have two ends: .*of the others\.$/.test(open.note), open.note);
+  is("... and it is drawn to the end of the axis", [marksOf(open, "errors")[0].high[2], marksOf(open, "errors")[0].low[0]], [open.panels[0].y.domain[1], open.panels[0].y.domain[0]]);
+  const few = await pw.splitConformal(pw.pipeline(pw.pls({ components: 1 }))).fit(cal.take([0, 1, 2, 3, 4, 5]));
+  const unbounded = await intervals(few, cal);
+  sound("a model with too few samples for its coverage", unbounded);
+  is("a model with too few calibration samples says so", [unbounded.info.coverage, unbounded.card[1].includes("n/a"), /No interval has two ends/.test(unbounded.note)], [1, true, true]);
+  const process = await pw.pipeline(pw.snv(), pw.pca({ numComponents: 3 }), pw.gaussianProcess({ optimize: false })).fit(cal).catch(() => pw.pipeline(pw.gaussianProcess({ optimize: false })).fit(cal));
+  const gaussian = await intervals(process, beer.role("test"));
+  sound("gaussianProcess()", gaussian);
+  is("a gaussianProcess() has intervals too", [gaussian.info.source, gaussian.info.nominalCoverage], ["model", 0.95]);
+  const good = { lower: [0, 1], upper: [2, 3] };
+  const two = referring([1, 2]);
+  is("calls are refused, each with its reason", await unrefused(intervals, {
+    "a limit too few": [[[1, 2], two, { ...good, lower: [0] }], /lower .*one number per sample: 2, not 1.*\(patworks:plot:Intervals\)/],
+    "limits the wrong way round": [[[1, 2], two, { lower: good.upper, upper: good.lower }], /above upper: it does for s1, 2 and 0/],
+    "a coverage of 95": [[[1, 2], two, { ...good, coverage: 95 }], /between 0 and 1; got 95/],
+    "a coverage of null": [[[1, 2], two, { ...good, coverage: null }], /got null/],
+    "text for limits": [[[1, 2], two, { ...good, upper: ["2", "3"] }], /upper .*list of numbers/],
+    "a model that is not fitted": [[pw.splitConformal(pw.pipeline(pw.pls({ components: 1 }))), cal], /^NOT_FITTED/],
+    "another coverage of intervals that are there": [[await few.predictInterval(cal, { coverage: 0.5 }), cal, { coverage: 0.9 }], /made before, for a coverage of 0\.5/],
+    "no interval at all": [[[1, 2], two, { lower: [null, null], upper: [null, null] }], /has an interval/],
+    "no reference values": [[[1, 2], referring([NaN, NaN]), good], /^MISSING_RESPONSES/],
+  }), []);
+}
+
 // --------------------------------------------------------- several responses
 
 {
@@ -1443,6 +1512,8 @@ console.log("\nplots.residualDistribution(): PATworks' own tests, what Matplotli
     await told(`plots.${name}() of a model of several asks which`, () => pw.plots[name](model, one), /^SEVERAL_RESPONSES.*data\.response\("Fat"\)/);
     await told("... and of data of several", () => pw.plots[name](Array.from(water), both), /^SEVERAL_RESPONSES.*data\.response\("Fat"\)/);
   }
+  await told("plots.intervals() of data of several asks which", () => pw.plots.intervals(Array.from(water), both, { lower: water, upper: water }), /^SEVERAL_RESPONSES.*data\.response\("Fat"\)/);
+  await told("... and of a model of several", () => pw.plots.intervals(model, one, { lower: water, upper: water }), /^SEVERAL_RESPONSES.*data\.response\("Fat"\)/);
   await told("the scores of a model of several", () => pw.plots.scores(model, both), /^UNSUPPORTED_MODEL.*data\.response\("Fat"\)/);
 }
 
@@ -1452,10 +1523,12 @@ const ofBeer = await pw.pipeline(pw.snv(), pw.pls({ components: 3 })).fit(cal);
 await called("plots.spectra(): the arguments of a call", (d) => pw.plots.spectra(d, { colorBy: "response" }), { data: cal });
 await called("plots.scores(): the arguments of a call", (d) => pw.plots.scores(ofBeer, d, { colorBy: "response" }), { data: cal });
 await called("plots.predicted(): the arguments of a call", (d) => pw.plots.predicted(ofBeer, d, { colorBy: "response" }), { data: cal });
+const withIntervals = await pw.splitConformal(pw.pipeline(pw.pls({ components: 3 }))).fit(cal);
 await called("plots.residuals(): the arguments of a call", (d) => pw.plots.residuals(ofBeer, d, { limits: true, colorBy: "response" }), { data: cal });
 await called("plots.blandAltman(): the arguments of a call", (d) => pw.plots.blandAltman(ofBeer, d, { colorBy: "response" }), { data: cal });
 await called("plots.qq(): the arguments of a call", (d) => pw.plots.qq(ofBeer, d, { addConfidenceBand: true }), { data: cal });
 await called("plots.residualDistribution(): the arguments of a call", (d) => pw.plots.residualDistribution(ofBeer, d), { data: cal });
+await called("plots.intervals(): the arguments of a call", (d) => pw.plots.intervals(withIntervals, d), { data: cal });
 {
   // Predictions, reference and options, changed right after the call.
   const given = () => [{ mine: Array.from(cal.y, (v) => v + 0.5), "cross-validation": Array.from(cal.y, (v) => 2 * v) }, new pw.Dataset({ ...cal, y: cal.y.slice() }), { metrics: "compact", title: "Mine" }];
@@ -1501,6 +1574,7 @@ await called("plots.residualDistribution(): the arguments of a call", (d) => pw.
     "blandAltman(model, data)": () => pw.plots.blandAltman(ofBeer, cal),
     "qq(model, data)": () => pw.plots.qq(ofBeer, cal, { addConfidenceBand: true }),
     "residualDistribution(model, data)": () => pw.plots.residualDistribution(ofBeer, cal),
+    "intervals(model, data)": () => pw.plots.intervals(withIntervals, cal),
   };
   const held = () => JSON.stringify([cal, beer, ofBeer.trainIds, pca.trainIds, pca.scores, cv.predictions]);
   const before = held();

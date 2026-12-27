@@ -20775,5 +20775,6 @@ export const plots = Object.freeze({
   blandAltman: (...args) => viaPart(plotPart, "blandAltman", args, false),
   qq: (...args) => viaPart(plotPart, "qq", args, false),
   residualDistribution: (...args) => viaPart(plotPart, "residualDistribution", args, false),
+  intervals: (...args) => viaPart(plotPart, "intervals", args, false),
 });
 // ============================================================ end of plots

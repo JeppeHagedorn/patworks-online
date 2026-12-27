@@ -10,7 +10,7 @@
 - Also called: conformal, uncertainty, confidence interval, error bar, coverage, prediction uncertainty
 - Needs: response, new spectra
 - Script name: splitConformal
-- Compare with: bootstrapPLS
+- Compare with: bootstrapPLS, intervals
 - Evidence: uncertainty_patworks.json#conformal; uncertainty_reference.json#conformal
 
 | Option | What it does | Unit | Start with |
@@ -867,7 +867,7 @@ const derivative = pw.savgol({ window: 2 * Math.max(1, Math.round(cal.cols / 60)
 const unit = whole ? { batches: cal.groups, bootstrapUnit: "batch" } : { specimenIds: cal.ids, bootstrapUnit: "specimen" }; // batches kept whole are drawn whole
 for (const [name, steps] of [["without preprocessing", [model]], ["with a derivative", [...before, derivative, model]]]) {
   const second = await pw.crossValidate(pw.pipeline(...steps), cal, folds);
-  const { summary } = await pw.pairedModelComparison(cal, first, second, { ...unit, modelNames: ["the model", name], numBootstraps: 2000 });
+  const { summary, intervals } = await pw.pairedModelComparison(cal, first, second, { ...unit, modelNames: ["the model", name], numBootstraps: 2000 });
   const { estimate, lower, upper } = intervals.find(({ metric }) => metric === "DeltaRMSE");
   print(`${name}: RMSECV ${summary[0].rmseB.toFixed(4)} instead of ${summary[0].rmseA.toFixed(4)}; difference ${estimate.toFixed(4)}, between ${lower.toFixed(4)} and ${upper.toFixed(4)}`);
 }

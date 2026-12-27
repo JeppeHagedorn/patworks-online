@@ -234,3 +234,49 @@ plot(figure);
 const { n, mean, sd, skewness } = figure.info;
 print(`${n} residuals: mean ${mean.toPrecision(2)}, SD ${sd.toPrecision(3)}, skewness ${skewness.toFixed(2)}`);
 ```
+
+## intervals
+
+- Title: figure of prediction intervals
+- Stage: validate
+- Purpose: Draws each prediction with its interval against the measured value, and how many of the intervals hold it.
+- Use it when: You give an interval with each prediction and want to know whether it is honest: of 90 % intervals about 9 in 10 should hold the measured value of new samples. Those that miss have another colour and their names. Then look at the width: intervals that always hold because they are wide help nobody. It draws splitConformal() and gaussianProcess(), and with lower and upper the limits of any other method.
+- Not when: The samples were used to make the intervals: they then hold too often. With 20 samples the share itself is uncertain by about 7 points on either side at 90 %, so 80 or 100 % is no surprise. The share is an average: intervals can hold well in the middle and miss at the ends, which the figure shows and the number does not.
+- Also called: uncertainty of a prediction, predictions with intervals, coverage, conformal, confidence, figure, chart
+- Needs: response
+- Model: splitConformal
+- Compare with: SplitConformalRegressor, GaussianProcess, predicted+PredictedVsActualPlot
+- Evidence: plots_patworks.json#intervals.model; plots_reference.json#intervals
+
+| Option | What it does | Unit | Default | Start with |
+| --- | --- | --- | --- | --- |
+| lower | The lower end of each interval, one number per sample, together with upper: for a model that gives none | as the response | none | leave out |
+| upper | The upper end of each | as the response | none | leave out |
+| coverage | The share of samples that the intervals should hold: asked of the model, or beside limits of your own only written | | none | leave out: that of the model |
+
+<!-- expect: \d+ % of \d+ samples lie in their intervals, where \d+ % should -->
+```js
+// A model with intervals from three quarters of the samples, tried on the others: are its intervals honest?
+const attempt = async (apartBy, groups) => {
+  const part = apartBy === "batch" ? cal.groups : cal.ids;
+  const names = [...new Set(part)];
+  const small = cal.rows < 12; // then every one that the model can have counts
+  const apart = new Set(names.filter((_, k) => k % (small ? 6 : 4) === 1));
+  const [train, test] = [false, true].map((away) => cal.take(cal.ids.map((_, i) => i).filter((i) => apart.has(part[i]) === away)));
+  const calibrationFraction = small ? 0.25 : 0.4;
+  const setAside = Math.floor((groups ? new Set(train.groups).size : train.rows) * calibrationFraction);
+  const coverage = [0.9, 0.8, 0.7].find((c) => Math.ceil((setAside + 1) * c) <= setAside) ?? 0.5; // the highest that so few allow
+  const model = await pw.splitConformal(template, { coverage, calibrationFraction, groups }).fit(train);
+  return pw.plots.intervals(model, test, {});
+};
+// Whole batches are tried and set aside when they are kept whole, as far as there are enough for the model.
+const ways = whole ? [["batch", true], ["sample", true], ["sample", false]] : [["sample", false]];
+let [figure, k] = [null, 0];
+for (; k < ways.length - 1 && !figure; k += figure ? 0 : 1) figure = await attempt(...ways[k]).catch(() => null);
+figure ??= await attempt(...ways[k]);
+plot(figure);
+const { n, coverage, nominalCoverage } = figure.info;
+print(`${(100 * coverage).toFixed(0)} % of ${n} samples lie in their intervals, where ${(100 * nominalCoverage).toFixed(0)} % should`);
+if (whole && k > 0) print("The samples were divided one by one, as there are too few batches for this model: for a new batch the intervals hold less often.");
+if (!whole && new Set(cal.groups).size > 1) print("The samples were divided one by one, but batches differ: for a new batch the intervals hold less often.");
+```
