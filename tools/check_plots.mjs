@@ -1299,6 +1299,64 @@ console.log("\nplots.blandAltman(): PATworks' own tests, NumPy on the beers, and
   }), []);
 }
 
+// ----------------------------------------------------------------- Q-Q
+/** The share of a normal distribution below x: 1/2 erfc(-x / sqrt 2) by its continued fraction, a second route to the quantiles, for x below -1. */
+const shareBelow = (x) => {
+  let f = 0;
+  for (let k = 400; k >= 1; k--) f = k / (-x + f);
+  return Math.exp((-x * x) / 2) / Math.sqrt(2 * Math.PI) / (-x + f);
+};
+
+const { qq } = pw.plots;
+console.log("\nplots.qq(): PATworks' own tests, what Matplotlib drew, SciPy on the beers, and what it refuses\n");
+{
+  const { three, band, usual, few } = upstream.qq;
+  const wanted = reference.qq;
+  const figure = await qq(three.residuals);
+  sound("three residuals", figure);
+  const [table] = figure.tables;
+  const q = column(table, "Normal quantile");
+  within("three residuals on their quantiles, whose ends mirror each other", Math.max(Math.abs(q[0] + q[2]), Math.abs(q[1]), Math.abs(figure.info.slope - 2 / q[2]), Math.abs(figure.info.intercept), Math.abs(figure.info.rValue - 1)), three.tol);
+  for (const [name, { residuals: r, level, slope, lower, upper, tol }, addConfidenceBand] of [["a band of 90 %", band, 0.9], ["the usual band", usual, true]]) {
+    const banded = await qq(r, { addConfidenceBand });
+    sound(name, banded);
+    const [mark] = marksOf(banded, "band");
+    within(`${name} is that of Fox (2016), by SciPy`, Math.max(apart(mark.low, lower), apart(mark.high, upper), slope === undefined ? 0 : Math.abs(banded.info.slope - slope)), tol);
+    is("... and is called pointwise", [banded.info.confidenceLevel, labels(banded)[1]], [level, `${100 * level} % pointwise normal band`]);
+  }
+  const said = await refusal(() => qq(few.residuals));
+  check(`two residuals are refused: ${few.error}`, said.startsWith("TOO_FEW_ROWS") && said.endsWith(`(${few.error})`), said);
+  for (const { name, inputs: [list], options, data: drawn } of upstream.drawn.cases.filter(({ className }) => className === "QQPlot")) {
+    const values = Array.isArray(list[0]) ? list.map((row) => row[options.Response - 1]) : list;
+    const own = await qq(values, { addConfidenceBand: options.AddConfidenceBand });
+    sound(name, own);
+    const [points] = marksOf(own, "points");
+    const { slope, intercept, rValue } = own.info;
+    within(`${name}: the points, the line and r`, Math.max(apart(points.x, drawn.X), apart(points.y, drawn.Y), Math.abs(slope - drawn.Slope), Math.abs(intercept - drawn.Intercept), drawn.RValue === null ? (Number.isNaN(rValue) ? 0 : 1) : Math.abs(rValue - drawn.RValue), apart(marksOf(own, "lines")[0].y, drawn.ReferenceY)), 2e-12);
+    // (PATworks draws another band than its source, and none for false.)
+    is(`${name}: ${options.AddConfidenceBand ? "a" : "no"} band`, marksOf(own, "band").length, options.AddConfidenceBand ? 1 : 0);
+  }
+  const beers = await qq(byNumPy, beer, { addConfidenceBand: wanted.level });
+  sound("the beers", beers);
+  is("the samples by the size of their residuals", column(beers.tables[0], "Sample"), wanted.order.map((i) => beer.ids[i]));
+  within("quantiles, line, r and band are SciPy's", Math.max(apart(column(beers.tables[0], "Normal quantile"), wanted.quantiles), ...["slope", "intercept"].map((field) => Math.abs(beers.info[field] - wanted[field])), Math.abs(beers.info.rValue - wanted.r), apart(column(beers.tables[0], "Band lower"), wanted.lower), apart(column(beers.tables[0], "Band upper"), wanted.upper)), 1e-12);
+  is("the names of those outside stand beside them", [beers.info.numOutside, marksOf(beers, "points")[0].labels?.filter(Boolean).length ?? 0], Array(2).fill(wanted.order.filter((_, i) => column(beers.tables[0], "Outside band")[i]).length));
+  // The first place of n residuals is 1 - 0.5^(1/n): n for a share.
+  const quantiles = [];
+  for (const n of [4, 40, 4000]) quantiles.push([1 - 0.5 ** (1 / n), column((await qq(Array.from({ length: n }, (_, i) => i))).tables[0], "Normal quantile")[0]]);
+  const beyond = quantiles.map(([p, x]) => Math.abs(shareBelow(x) / p - 1));
+  within("the quantiles give their shares back, also far out, relative", Math.max(...beyond), 1e-9);
+  const same = await qq([0.1, 0.1, 0.1]);
+  is("residuals that are all the same: a flat line, and no r", [same.info.slope, same.info.rValue, same.card], [0, NaN, ["n = 3  ·  R² n/a  ·  Slope 0"]]);
+  is("calls are refused, each with its reason", await unrefused(qq, {
+    "a model without samples": [[ofTests], /plots\.qq\(fitted, cal\)/],
+    "a gap": [[[1, NaN, 2, 3]], /at place 2 is NaN.*Leave out/],
+    "a band of 95": [[[1, 2, 3], { addConfidenceBand: 95 }], /between 0 and 1.*got 95/],
+    "two samples with a reference": [[ofTests, timed.take([0, 1])], /^TOO_FEW_ROWS/],
+    "an option that is not there": [[[1, 2, 3], { response: 2 }], /response/],
+  }), []);
+}
+
 // --------------------------------------------------------- several responses
 
 {
@@ -1323,7 +1381,7 @@ console.log("\nplots.blandAltman(): PATworks' own tests, NumPy on the beers, and
   for (const [what, by] of Object.entries({ "a model": model, "its predictions": await model.predict(one), "a cross-validation": cv, "a model by name": { mine: model } })) {
     await told(`${what} of several against one is refused`, () => pw.plots.predicted(by, one), /^SEVERAL_RESPONSES.*are of 2 \("Fat", "Water"\)/);
   }
-  for (const name of ["residuals", "blandAltman"]) {
+  for (const name of ["residuals", "blandAltman", "qq"]) {
     await told(`plots.${name}() of a model of several asks which`, () => pw.plots[name](model, one), /^SEVERAL_RESPONSES.*data\.response\("Fat"\)/);
     await told("... and of data of several", () => pw.plots[name](Array.from(water), both), /^SEVERAL_RESPONSES.*data\.response\("Fat"\)/);
   }
@@ -1338,6 +1396,7 @@ await called("plots.scores(): the arguments of a call", (d) => pw.plots.scores(o
 await called("plots.predicted(): the arguments of a call", (d) => pw.plots.predicted(ofBeer, d, { colorBy: "response" }), { data: cal });
 await called("plots.residuals(): the arguments of a call", (d) => pw.plots.residuals(ofBeer, d, { limits: true, colorBy: "response" }), { data: cal });
 await called("plots.blandAltman(): the arguments of a call", (d) => pw.plots.blandAltman(ofBeer, d, { colorBy: "response" }), { data: cal });
+await called("plots.qq(): the arguments of a call", (d) => pw.plots.qq(ofBeer, d, { addConfidenceBand: true }), { data: cal });
 {
   // Predictions, reference and options, changed right after the call.
   const given = () => [{ mine: Array.from(cal.y, (v) => v + 0.5), "cross-validation": Array.from(cal.y, (v) => 2 * v) }, new pw.Dataset({ ...cal, y: cal.y.slice() }), { metrics: "compact", title: "Mine" }];
@@ -1381,6 +1440,7 @@ await called("plots.blandAltman(): the arguments of a call", (d) => pw.plots.bla
     "predicted(cv, data)": () => pw.plots.predicted(cv, cal),
     "residuals(cv, data)": () => pw.plots.residuals(cv, cal, { limits: true, addConfidenceBand: true }),
     "blandAltman(model, data)": () => pw.plots.blandAltman(ofBeer, cal),
+    "qq(model, data)": () => pw.plots.qq(ofBeer, cal, { addConfidenceBand: true }),
   };
   const held = () => JSON.stringify([cal, beer, ofBeer.trainIds, pca.trainIds, pca.scores, cv.predictions]);
   const before = held();

@@ -6133,6 +6133,7 @@ const cv = await pw.crossValidate(template, cal, { folds: 10 });
 plot(await pw.plots.predicted({ calibration: model, "cross-validation": cv }, cal));   // RMSEC and RMSECV
 plot(await pw.plots.residuals(cv, cal, { limits: true }));                   // bias ± 2 SD; versus: "order", "time", "reference"
 plot(await pw.plots.blandAltman(cv, cal));                                   // or two lists of numbers: two methods
+plot(await pw.plots.qq(cv, cal, { addConfidenceBand: true }));               // or a list of residuals
 ```
 
 PATworks' plots (`patworks.plot`, `patworks.plotting`), one after the other: the
@@ -6225,6 +6226,14 @@ draws no dashed edges; statistics of several responses ask which one.
 and bias ± 1.96 standard deviations. Two lists of numbers in place of a model
 and a dataset are two methods or instruments, first − second, which PATworks
 does not offer. What its tests state holds; the limits are NumPy's on beer.
+
+`plotting.QQPlot` (`pw.plots.qq`): residuals in order against normal quantiles at
+Filliben's places, with the least-squares line and the pointwise band of Fox
+(2016). A list alone is residuals; with a dataset it is predictions. The bands
+that PATworks' tests pin (SciPy's) hold to 10⁻¹², points and line are those of
+Matplotlib, and all of it is SciPy's on beer. What differs: residuals that are
+all the same have r "n/a" whatever rounding makes of their mean, and a level
+outside 0 to 1 is refused where PATworks draws nothing.
 
 A figure holds at most 2.5 million values, and those of one run at most 120 MB.
 Only the figures near what is on screen hold a bitmap, as Safari allows a page

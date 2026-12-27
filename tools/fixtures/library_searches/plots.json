@@ -9,5 +9,6 @@
  "residual plot": ["residuals+YResidualsPlot+plotRegressionResiduals"],
  "drift errors": ["residuals+YResidualsPlot+plotRegressionResiduals"],
  "limits of agreement": ["blandAltman"],
- "compare two instruments": ["blandAltman"]
+ "compare two instruments": ["blandAltman"],
+ "normal probability plot": ["QQPlot"]
 }

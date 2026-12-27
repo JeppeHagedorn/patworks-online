@@ -1303,5 +1303,116 @@ export function functions({ Dataset, PatworksError, formatG, onlyOptions, predic
     };
   }
 
-  return Object.fromEntries(Object.entries({ spectra, scores, predicted, residuals, blandAltman }).map(([name, make]) => [name, async (...given) => make(...given.map((value) => stable(value)))]));
+  /** The residuals to look at: predicted minus reference as pairsOf() has them, or without a dataset a list of them: { values, ids, label, notes, subtitle }. */
+  async function residualsGiven(name, model, data) {
+    let found;
+    if (data === undefined || data === null) {
+      if (!isList(model)) throw refuse("INVALID_OPTION", `${name} takes a list of residuals, or a model and the samples it is to predict, ${name.replace("()", "(fitted, cal)")}; got ${model !== null && typeof model === "object" ? "an object without a dataset" : shown(model)}.`, "patworks:plot:Prediction");
+      const odd = Array.prototype.findIndex.call(model, (value) => typeof value !== "number" || !Number.isFinite(value));
+      if (odd >= 0) throw refuse("INVALID_OPTION", `The residuals given to ${name} are finite numbers; the one at place ${odd + 1} is ${shown(model[odd])}. Leave out what is missing.`, "patworks:plotting:InvalidData");
+      found = { values: Float64Array.from(model), ids: Array.from(model, (_, i) => `Sample ${i + 1}`), label: "Residual", notes: [], subtitle: `n = ${model.length}`, whole: /^(Big)?(Ui|I)nt/.test(model.constructor.name) };
+    } else {
+      const pairs = await pairsOf(name, model, data);
+      found = { values: pairs.predictions.map((value, i) => value - pairs.reference[i]), ids: pairs.ids, label: `Residual ${responseLabel(pairs.dataset)}`, notes: pairs.notes, subtitle: pairs.subtitle, whole: false };
+    }
+    if (found.values.length < 3) throw refuse("TOO_FEW_ROWS", `${name} needs at least three residuals; got ${found.values.length}.`, "patworks:plotting:TooFewSamples");
+    return found;
+  }
+
+  /** The value below which a share p of a normal distribution lies (AS 241 of Wichura 1988, PPND16: 16 figures). */
+  function normalQuantile(p) {
+    const ratio = (above, below, r) => above.reduceRight((sum, c) => sum * r + c, 0) / below.reduceRight((sum, c) => sum * r + c, 0);
+    const q = p - 0.5;
+    if (Math.abs(q) <= 0.425) {
+      return q * ratio(
+        [3.387132872796366608, 133.14166789178437745, 1971.5909503065514427, 13731.693765509461125, 45921.953931549871457, 67265.770927008700853, 33430.575583588128105, 2509.0809287301226727],
+        [1, 42.313330701600911252, 687.1870074920579083, 5394.1960214247511077, 21213.794301586595867, 39307.89580009271061, 28729.085735721942674, 5226.495278852854561],
+        0.180625 - q * q,
+      );
+    }
+    const r = Math.sqrt(-Math.log(q < 0 ? p : 1 - p));
+    const value = r <= 5
+      ? ratio(
+        [1.42343711074968357734, 4.6303378461565452959, 5.7694972214606914055, 3.64784832476320460504, 1.27045825245236838258, 0.24178072517745061177, 0.0227238449892691845833, 7.7454501427834140764e-4],
+        [1, 2.05319162663775882187, 1.6763848301838038494, 0.68976733498510000455, 0.14810397642748007459, 0.0151986665636164571966, 5.475938084995344946e-4, 1.05075007164441684324e-9],
+        r - 1.6,
+      )
+      : ratio(
+        [6.6579046435011037772, 5.4637849111641143699, 1.7848265399172913358, 0.29656057182850489123, 0.026532189526576123093, 0.0012426609473880784386, 2.71155556874348757815e-5, 2.01033439929228813265e-7],
+        [1, 0.59983220655588793769, 0.13692988092273580531, 0.0148753612908506148525, 7.868691311456132591e-4, 1.8463183175100546818e-5, 1.4215117583164458887e-7, 2.04426310338993978564e-15],
+        r - 5,
+      );
+    return q < 0 ? -value : value;
+  }
+
+  /**
+   * qq(residuals, { addConfidenceBand, title, subtitle }), or qq(model,
+   * dataset, { ... }) with `model` as in predicted(), one set: the residuals in
+   * order against the quantiles of a normal distribution (plotting.QQPlot).
+   * The places are the medians of the order statistics by Filliben (1975), the
+   * line is the least-squares fit of the residuals on the quantiles.
+   * `addConfidenceBand`: a probability (true: 0.95) that each point has of
+   * lying in the band at its own place, a + b q -+ z (b / phi(q))
+   * sqrt(p (1 - p) / n) (Fox 2016); not one that all of them have together.
+   */
+  async function qq(model, data, options) {
+    const name = "plots.qq()";
+    if (options === undefined && isPlain(data)) [data, options] = [undefined, data];
+    options ??= {};
+    onlyOptions(name, options, ["addConfidenceBand", "title", "subtitle"]);
+    const { addConfidenceBand: band = false } = options;
+    if (typeof band !== "boolean" && !(typeof band === "number" && band > 0 && band < 1)) throw refuse("INVALID_OPTION", `addConfidenceBand of ${name} is true (0.95), a number between 0 and 1, or false; got ${shown(band)}.`);
+    const { values, ids: given, label, notes, subtitle: about } = await residualsGiven(name, model, data);
+    const { title, subtitle } = headings(name, options, { title: "Normal Q-Q", subtitle: about });
+    const n = values.length;
+    const order = Array.from(values.keys()).sort((i, j) => values[i] - values[j] || i - j);
+    const ids = order.map((i) => given[i]);
+    const y = Float64Array.from(order, (i) => values[i]);
+    const last = 0.5 ** (1 / n);
+    const p = Float64Array.from(y, (_, i) => (i === 0 ? 1 - last : i === n - 1 ? last : (i + 1 - 0.3175) / (n + 0.365)));
+    const x = p.map(normalQuantile);
+    const mean = (list) => list.reduce((sum, value) => sum + value, 0) / n;
+    const [mx, my] = [mean(x), mean(y)];
+    let [sxx, sxy, syy] = [0, 0, 0];
+    // (Residuals that are all the same have no deviation, whatever their mean is rounded to.)
+    if (y[n - 1] > y[0]) for (let i = 0; i < n; i++) [sxy, syy] = [sxy + (x[i] - mx) * (y[i] - my), syy + (y[i] - my) ** 2];
+    for (let i = 0; i < n; i++) sxx += (x[i] - mx) ** 2;
+    const slope = sxy / sxx;
+    const intercept = my - slope * mx;
+    const rValue = sxy / Math.sqrt(sxx * syy);
+    const ends = [x[0], x[n - 1]];
+    const line = ends.map((at) => intercept + slope * at);
+    const lineLabel = `Normal line${Number.isNaN(rValue) ? "" : ` (R² = ${(rValue ** 2).toFixed(3)})`}`;
+    const marks = [{ mark: "lines", x: ends, y: line, count: 1, colour: "reference", names: ["Normal line"], quiet: true }];
+    const legend = [{ label: lineLabel, colour: "reference", shape: "line" }];
+    let limits = null;
+    let outside = null;
+    const level = band === true ? 0.95 : band;
+    if (level) {
+      const z = normalQuantile((1 + level) / 2);
+      const half = x.map((q, i) => z * (Math.abs(slope) / (Math.exp((-q * q) / 2) / Math.sqrt(2 * Math.PI))) * Math.sqrt((p[i] * (1 - p[i])) / n));
+      limits = [-1, 1].map((side) => x.map((q, i) => intercept + slope * q + side * half[i]));
+      outside = Array.from(y, (value, i) => value < limits[0][i] || value > limits[1][i]);
+      marks.unshift({ mark: "band", x, low: limits[0], high: limits[1], colour: "muted" });
+      legend.push({ label: `${percent(level)} pointwise normal band`, colour: "muted", shape: "area" });
+    }
+    const drawn = pointsAt({ x, y, ids, colour: { kind: "none", groups: [] }, beyond: outside ? farthest(outside, y.map((value, i) => Math.abs(value - intercept - slope * x[i]))) : [] });
+    notes.push(...drawn.notes);
+    const beyond = outside ? ids.filter((_, i) => outside[i]) : [];
+    return {
+      figure: FORM,
+      kind: "qq",
+      title,
+      subtitle,
+      panels: [{ height: 380, x: { label: "Normal quantile", domain: roomy(ends) }, y: { label, domain: roomy(rangeOf(y, line, ...(limits ?? []))) }, marks: [...marks, drawn.points] }],
+      legend,
+      card: [`n = ${n}  ·  R² ${numberText(rValue ** 2)}  ·  Slope ${numberText(slope)}`],
+      ...withNote(notes),
+      says: `${samplesOf(n)} by the size of their residuals, from ${fromTo(y)}, against the quantiles of a normal distribution; R² of the line ${numberText(rValue ** 2)}${outside ? `; ${beyond.length ? `${beyond.length} ${beyond.length === 1 ? "is" : "are"} outside the band: ${someOf(beyond)}` : "none is outside the band"}` : ""}.`,
+      tables: [{ name: "Quantiles", columns: [{ name: "Sample", values: ids }, { name: "Normal quantile", values: x }, { name: "Residual", values: y }, ...(limits ? [{ name: "Band lower", values: limits[0] }, { name: "Band upper", values: limits[1] }, { name: "Outside band", values: outside }] : [])] }],
+      info: { n, slope, intercept, rValue, confidenceLevel: level || null, numOutside: beyond.length },
+    };
+  }
+
+  return Object.fromEntries(Object.entries({ spectra, scores, predicted, residuals, blandAltman, qq }).map(([name, make]) => [name, async (...given) => make(...given.map((value) => stable(value)))]));
 }

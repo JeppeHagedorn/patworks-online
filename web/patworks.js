@@ -20773,5 +20773,6 @@ export const plots = Object.freeze({
   predicted: (...args) => viaPart(plotPart, "predicted", args, false),
   residuals: (...args) => viaPart(plotPart, "residuals", args, false),
   blandAltman: (...args) => viaPart(plotPart, "blandAltman", args, false),
+  qq: (...args) => viaPart(plotPart, "qq", args, false),
 });
 // ============================================================ end of plots

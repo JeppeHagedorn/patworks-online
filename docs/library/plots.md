@@ -122,7 +122,7 @@ print(`${sample[worst]} is farthest off in cross-validation: ${found[worst].toPr
 - Also called: residual plot, error plot, drift, heteroscedasticity, curvature, trend, bias, figure, chart
 - Needs: response
 - Model: crossValidate
-- Compare with: predicted+PredictedVsActualPlot, blandAltman, regressionStatistics
+- Compare with: predicted+PredictedVsActualPlot, blandAltman, QQPlot, regressionStatistics
 - Evidence: plots_patworks.json#residuals.limits; plots_patworks.json#residuals.cohorts; plots_patworks.json#drawn.cases[residuals_x_band]; plots_reference.json#residuals
 
 | Option | What it does | Unit | Default | Start with |
@@ -176,4 +176,32 @@ const figure = await pw.plots.blandAltman(cv, cal, { colorBy: cal.groups ? "grou
 plot(figure);
 const { bias, limits: [low, high] } = figure.info;
 print(`a prediction lies between ${(-low).toPrecision(3)} below and ${high.toPrecision(3)} above the reference for about 95 % of the samples; bias ${bias.toPrecision(2)}`);
+```
+
+## QQPlot
+
+- Title: figure of residuals against a normal distribution
+- Script name: plots.qq
+- Stage: validate
+- Purpose: Draws the residuals in order of size against what a normal distribution would give, with the line they would lie on.
+- Use it when: You want to use a limit that takes errors to be normal, as ± 2 standard deviations or the limits of agreement do. Points on the line: it holds. Ends that turn away from it, up on the right and down on the left: more large errors than normal, and such limits are too narrow. One point far off at an end is a sample to look at. Give a model and samples, or your own list of residuals.
+- Not when: You have few samples: under about 20 almost anything looks normal. The band holds each point by itself, so with 40 points a few outside are to be expected. A prediction itself does not need normal errors; for intervals without that assumption use SplitConformalRegressor. It does not show drift or a bend: draw the residuals.
+- Also called: normality, normal probability plot, quantile plot, gaussian errors, heavy tails, qq plot, figure, chart
+- Needs: response
+- Model: crossValidate
+- Compare with: residuals+YResidualsPlot+plotRegressionResiduals, SplitConformalRegressor
+- Evidence: plots_patworks.json#qq.band; plots_patworks.json#drawn.cases[qq_default]; plots_reference.json#qq
+
+| Option | What it does | Unit | Default | Start with |
+| --- | --- | --- | --- | --- |
+| addConfidenceBand | A band in which each point lies with this probability if the errors are normal; true is 0.95. Those outside have their names beside them | | false | true |
+
+<!-- expect: R² of the line \S+; \d+ of \d+ residuals are outside the band -->
+```js
+// Are the errors of cross-validation normal, so that ± 2 standard deviations mean what they say?
+const cv = await pw.crossValidate(template, cal, folds);
+const figure = await pw.plots.qq(cv, cal, { addConfidenceBand: true });
+plot(figure);
+const { n, rValue, numOutside } = figure.info;
+print(`R² of the line ${(rValue ** 2).toFixed(3)}; ${numOutside} of ${n} residuals are outside the band`); // a few may be
 ```
