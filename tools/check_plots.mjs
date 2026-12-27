@@ -1248,6 +1248,57 @@ console.log("\nplots.residuals(): what it takes, says and refuses\n");
   }), []);
 }
 
+// ----------------------------------------------------------- agreement
+
+const { blandAltman } = pw.plots;
+console.log("\nplots.blandAltman(): PATworks' own tests, NumPy on the beers, and what it refuses\n");
+{
+  const { tol, multiplier, n, yLabelEnds, subtitleHas } = upstream.agreement.limits;
+  const test = timed.role("test");
+  const figure = await blandAltman(ofTests, test);
+  sound("agreement of the test samples", figure);
+  const p = Array.from((await ofTests.predict(test)).values);
+  const difference = p.map((v, i) => v - test.y[i]);
+  const { mean, sd } = spreadOf(difference);
+  const [table] = figure.tables;
+  within("mean and difference of each sample", Math.max(apart(column(table, "Mean"), p.map((v, i) => (v + test.y[i]) / 2)), apart(column(table, "Difference"), difference)), tol);
+  within(`bias, deviation and the limits at ${multiplier} of them`, Math.max(Math.abs(figure.info.bias - mean), Math.abs(figure.info.sd / sd - 1), apart(figure.info.limits, [mean - multiplier * sd, mean + multiplier * sd])), tol);
+  is("the lines are drawn there, two of them dashed", [rulesOf(figure, "reference"), rulesOf(figure, "limit"), figure.info.n, figure.info.multiplier], [[figure.info.bias], figure.info.limits, n, multiplier]);
+  is("what stands on the axis and above", [figure.panels[0].y.label.endsWith(yLabelEnds), figure.subtitle.startsWith(subtitleHas)], [true, true]);
+  is("two lines on the card", figure.card.map((line) => /^(Bias \S+ mg  ·  SD \S+ mg|95 % limits \S+ to \S+ mg  ·  n = 10)$/.test(line)), [true, true]);
+  const { shift } = upstream.residuals.biased;
+  const off = Array.from(test.y, (v, i) => v + shift[i]);
+  const middle = ([a, b]) => (a + b) / 2;
+  within("the limits have the middle of those of residuals()", Math.abs(middle((await blandAltman(off, test)).info.limits) - middle((await residuals(off, test, { limits: true })).info.limits)), tol);
+  const { constant, never, error } = upstream.residuals.few;
+  const said = await refusal(() => blandAltman(ofTests, test.take([0])));
+  check(`one sample is refused: ${error}`, said.startsWith("TOO_FEW_ROWS") && said.endsWith(`(${error})`), said);
+  for (const [name, set] of Object.entries({ "two samples": test.take([0, 1]), "one reference value for all": new pw.Dataset({ ...test, y: test.y.map(() => constant) }) })) {
+    const few = await blandAltman(ofTests, set);
+    sound(name, few);
+    is(`${name}: every number is there`, [few.info.n, few.info.limits.every(Number.isFinite), never.filter((text) => few.card.join(" ").includes(text))], [set.rows, true, []]);
+  }
+}
+{
+  const wanted = reference.agreement;
+  const figure = await blandAltman(byNumPy, beer, { colorBy: "role" });
+  sound("the beers", figure);
+  within("the limits are NumPy's, and so are the means", Math.max(apart(figure.info.limits, wanted.limits), Math.abs(column(figure.tables[0], "Mean").reduce((sum, v) => sum + v, 0) / wanted.sumOfMeans - 1)), 1e-12);
+  is("the samples outside", [column(figure.tables[0], "Outside limit").flatMap((yes, i) => (yes ? [i] : [])), labels(figure)], [wanted.outside, ["calibration", "test", "Bias", "Bias ± 1.96 SD"]]);
+  // Two lists: first - second, and what has no value in both is left out.
+  const two = await blandAltman([1, 2, 3, null, 5], [1.5, 2, 2, 4, NaN], { colorBy: ["a", "b", "a", "b", "a"] });
+  sound("two lists", two);
+  is("two lists: first minus second, of those that both have", [column(two.tables[0], "Sample"), Array.from(column(two.tables[0], "Difference")), two.note, two.subtitle, two.panels[0].y.label, two.legend.length], [["Sample 1", "Sample 2", "Sample 3"], [-0.5, 0, 1], "2 samples without a value in both are left out.", "n = 3", "Difference (first − second)", 4]);
+  is("calls are refused, each with its reason", await unrefused(blandAltman, {
+    "lists of two lengths": [[[1, 2, 3], [1, 2]], /^SHAPE_MISMATCH.*one of 3 and one of 2/],
+    "a model beside a list": [[ofTests, [1, 2]], /a first argument that is none/],
+    "text in a list": [[[1, 2], ["1", "2"]], /hold numbers/],
+    "a column for two lists": [[[1, 2], [1, 3], { colorBy: "role" }], /column of a dataset.*\(patworks:plot:ColorBy\)/],
+    "nothing to compare with": [[ofTests], /takes a dataset/],
+    "limits of one's own": [[[1, 2], [1, 3], { multiplier: 2 }], /multiplier/],
+  }), []);
+}
+
 // --------------------------------------------------------- several responses
 
 {
@@ -1272,7 +1323,7 @@ console.log("\nplots.residuals(): what it takes, says and refuses\n");
   for (const [what, by] of Object.entries({ "a model": model, "its predictions": await model.predict(one), "a cross-validation": cv, "a model by name": { mine: model } })) {
     await told(`${what} of several against one is refused`, () => pw.plots.predicted(by, one), /^SEVERAL_RESPONSES.*are of 2 \("Fat", "Water"\)/);
   }
-  for (const name of ["residuals"]) {
+  for (const name of ["residuals", "blandAltman"]) {
     await told(`plots.${name}() of a model of several asks which`, () => pw.plots[name](model, one), /^SEVERAL_RESPONSES.*data\.response\("Fat"\)/);
     await told("... and of data of several", () => pw.plots[name](Array.from(water), both), /^SEVERAL_RESPONSES.*data\.response\("Fat"\)/);
   }
@@ -1286,6 +1337,7 @@ await called("plots.spectra(): the arguments of a call", (d) => pw.plots.spectra
 await called("plots.scores(): the arguments of a call", (d) => pw.plots.scores(ofBeer, d, { colorBy: "response" }), { data: cal });
 await called("plots.predicted(): the arguments of a call", (d) => pw.plots.predicted(ofBeer, d, { colorBy: "response" }), { data: cal });
 await called("plots.residuals(): the arguments of a call", (d) => pw.plots.residuals(ofBeer, d, { limits: true, colorBy: "response" }), { data: cal });
+await called("plots.blandAltman(): the arguments of a call", (d) => pw.plots.blandAltman(ofBeer, d, { colorBy: "response" }), { data: cal });
 {
   // Predictions, reference and options, changed right after the call.
   const given = () => [{ mine: Array.from(cal.y, (v) => v + 0.5), "cross-validation": Array.from(cal.y, (v) => 2 * v) }, new pw.Dataset({ ...cal, y: cal.y.slice() }), { metrics: "compact", title: "Mine" }];
@@ -1328,6 +1380,7 @@ await called("plots.residuals(): the arguments of a call", (d) => pw.plots.resid
     "predicted(model, data)": () => pw.plots.predicted(ofBeer, beer),
     "predicted(cv, data)": () => pw.plots.predicted(cv, cal),
     "residuals(cv, data)": () => pw.plots.residuals(cv, cal, { limits: true, addConfidenceBand: true }),
+    "blandAltman(model, data)": () => pw.plots.blandAltman(ofBeer, cal),
   };
   const held = () => JSON.stringify([cal, beer, ofBeer.trainIds, pca.trainIds, pca.scores, cv.predictions]);
   const before = held();

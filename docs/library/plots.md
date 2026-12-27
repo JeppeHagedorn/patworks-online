@@ -122,7 +122,7 @@ print(`${sample[worst]} is farthest off in cross-validation: ${found[worst].toPr
 - Also called: residual plot, error plot, drift, heteroscedasticity, curvature, trend, bias, figure, chart
 - Needs: response
 - Model: crossValidate
-- Compare with: predicted+PredictedVsActualPlot, regressionStatistics
+- Compare with: predicted+PredictedVsActualPlot, blandAltman, regressionStatistics
 - Evidence: plots_patworks.json#residuals.limits; plots_patworks.json#residuals.cohorts; plots_patworks.json#drawn.cases[residuals_x_band]; plots_reference.json#residuals
 
 | Option | What it does | Unit | Default | Start with |
@@ -149,4 +149,31 @@ const mean = (list) => list.reduce((sum, v) => sum + v, 0) / n;
 const [mx, my] = [mean(x), mean(y)];
 const sum = (a, ma, b, mb) => a.reduce((total, v, i) => total + (v - ma) * (b[i] - mb), 0);
 print(`the residuals and their order: r = ${(sum(x, mx, y, my) / Math.sqrt(sum(x, mx, x, mx) * sum(y, my, y, my))).toFixed(2)}`); // near 0: no drift
+```
+
+## blandAltman
+
+- Title: figure of the agreement of two methods
+- Stage: validate
+- Purpose: Draws the difference between prediction and measured value, or between two methods, over the mean of the two, with the range in which about 19 of 20 differences lie.
+- Use it when: You ask whether the model can take the place of the reference method, or whether two instruments or two models give the same. The bias is what they differ by on average; the limits say how far apart they are for a single sample. Set these against what your use can bear: no figure decides that. Two lists of numbers, blandAltman(first, second), are compared as they are.
+- Not when: You want one number to choose a model by. The limits are wrong where the difference grows with the level, which the figure shows as a funnel or a slope. With fewer than about 30 samples the limits themselves are uncertain. The reference has an error too, and it is part of the difference. Of the samples a model was fitted on, the agreement is always too good.
+- Also called: agreement, limits of agreement, method comparison, tukey mean difference, compare two instruments, figure, chart
+- Needs: response
+- Model: crossValidate
+- Compare with: predicted+PredictedVsActualPlot, residuals+YResidualsPlot+plotRegressionResiduals, pairedModelComparison
+- Evidence: plots_patworks.json#agreement.limits; plots_reference.json#agreement
+
+| Option | What it does | Unit | Default | Start with |
+| --- | --- | --- | --- | --- |
+| colorBy | Colours the samples: "response", "role", "group", "class", the name of a column of the file, or a list with one value per sample. Text and at most 10 different whole numbers are groups; other numbers lie on a scale | | none | "group" |
+
+<!-- expect: a prediction lies between -?\d\S* below and -?\d\S* above the reference for about 95 % of the samples; bias -?\d\S* -->
+```js
+// Could the model take the place of the reference method? Each sample is predicted by a model that did not see it.
+const cv = await pw.crossValidate(template, cal, folds);
+const figure = await pw.plots.blandAltman(cv, cal, { colorBy: cal.groups ? "group" : undefined });
+plot(figure);
+const { bias, limits: [low, high] } = figure.info;
+print(`a prediction lies between ${(-low).toPrecision(3)} below and ${high.toPrecision(3)} above the reference for about 95 % of the samples; bias ${bias.toPrecision(2)}`);
 ```

@@ -1234,5 +1234,74 @@ export function functions({ Dataset, PatworksError, formatG, onlyOptions, predic
     };
   }
 
-  return Object.fromEntries(Object.entries({ spectra, scores, predicted, residuals }).map(([name, make]) => [name, async (...given) => make(...given.map((value) => stable(value)))]));
+  /**
+   * blandAltman(model, dataset, { colorBy, title, subtitle }): the difference
+   * predicted - reference of each sample over the mean of the two, with the
+   * bias and the limits of agreement, bias +- 1.96 standard deviations (n - 1)
+   * (patworks.plot.blandAltman). `model` as in predicted(), one set. Two lists
+   * of numbers, blandAltman(first, second), are two methods, instruments or
+   * models on the same samples: first - second.
+   */
+  async function blandAltman(model, data, options) {
+    const name = "plots.blandAltman()";
+    options ??= {};
+    onlyOptions(name, options, ["colorBy", "title", "subtitle"]);
+    const { colorBy } = options;
+    let pairs;
+    let colour;
+    let [xLabel, yLabel, unit] = ["Mean of both", "Difference (first − second)", ""];
+    const series = isList(data);
+    if (series) {
+      if (!isList(model) || model.length !== data.length) throw refuse("SHAPE_MISMATCH", `${name} compares two lists of numbers for the same samples; got ${isList(model) ? `one of ${model.length} and one of ${data.length}` : "one list, and a first argument that is none"}.`, "patworks:plot:Prediction");
+      const [a, b] = [model, data].map((list) => {
+        if (!Array.prototype.every.call(list, (value) => value === null || typeof value === "number")) throw refuse("INVALID_OPTION", `The lists given to ${name} hold numbers, one per sample.`, "patworks:plot:Prediction");
+        return Float64Array.from(list, (value) => value ?? NaN);
+      });
+      if (typeof colorBy === "string") throw refuse("INVALID_OPTION", `colorBy: ${shown(colorBy)} of ${name} is a column of a dataset; of two lists it is a list too, with one value per sample.`, "patworks:plot:ColorBy");
+      const rows = Array.from(a.keys()).filter((i) => Number.isFinite(a[i]) && Number.isFinite(b[i]));
+      const left = a.length - rows.length;
+      pairs = { rows, ids: rows.map((i) => `Sample ${i + 1}`), predictions: Float64Array.from(rows, (i) => a[i]), reference: Float64Array.from(rows, (i) => b[i]), notes: left ? [`${samplesOf(left)} without a value in both ${left === 1 ? "is" : "are"} left out.`] : [], subtitle: `n = ${rows.length}` };
+      colour = colouring(name, { rows: a.length }, colorBy);
+    } else {
+      pairs = await pairsOf(name, model, data);
+      const response = responseLabel(pairs.dataset);
+      [xLabel, yLabel, unit] = [`Mean of predicted and reference ${response}`, `Predicted − reference ${response}`, pairs.dataset.responseUnit];
+      colour = colouring(name, pairs.dataset, colorBy);
+    }
+    const { rows, ids, reference, predictions, notes } = pairs;
+    const n = rows.length;
+    if (n < 2) throw refuse("TOO_FEW_ROWS", `Limits of agreement need at least two samples with ${series ? "both values" : "a reference value and a prediction"}; there ${n === 1 ? "is 1" : "are none"}.`, "patworks:plot:NoReference");
+    const { title, subtitle } = headings(name, options, { title: "Bland-Altman agreement", subtitle: pairs.subtitle });
+    colour = coloursAt(colour, rows);
+    const mean = reference.map((value, i) => (value + predictions[i]) / 2);
+    const difference = predictions.map((value, i) => value - reference[i]);
+    const { bias, sep: sd } = await predictionMetrics(reference, predictions);
+    const limits = [bias - 1.96 * sd, bias + 1.96 * sd];
+    const outside = Array.from(difference, (value) => value < limits[0] || value > limits[1]);
+    const drawn = pointsAt({ x: mean, y: difference, ids, colour, beyond: farthest(outside, difference.map((value) => Math.abs(value - bias))) });
+    notes.push(...drawn.notes);
+    const beyond = ids.filter((_, i) => outside[i]);
+    const [first, second] = series ? ["First", "Second"] : ["Predicted", "Reference"];
+    return {
+      figure: FORM,
+      kind: "blandAltman",
+      title,
+      subtitle,
+      panels: [{
+        height: 380,
+        x: { label: xLabel, domain: roomy(rangeOf(mean)) },
+        y: { label: yLabel, domain: roomy(rangeOf(difference, limits, [0])) },
+        ...(drawn.scale && { scale: drawn.scale }),
+        marks: [{ mark: "rule", axis: "y", at: 0 }, { mark: "rule", axis: "y", at: bias, colour: "reference" }, ...limits.map((at) => ({ mark: "rule", axis: "y", at, colour: "limit", dash: true })), drawn.points],
+      }],
+      legend: [...drawn.legend, { label: "Bias", colour: "reference", shape: "line" }, { label: "Bias ± 1.96 SD", colour: "limit", shape: "dash" }],
+      card: [`Bias ${numberText(nearZero(bias, reference), unit)}  ·  SD ${numberText(sd, unit)}`, `95 % limits ${numberText(limits[0])} to ${numberText(limits[1], unit)}  ·  n = ${n}`],
+      ...withNote(notes),
+      says: `The difference ${first.toLowerCase()} minus ${second.toLowerCase()} of ${samplesOf(n)} over the mean of both: bias ${numberText(nearZero(bias, reference), unit)}, limits of agreement ${numberText(limits[0])} to ${numberText(limits[1], unit)}${colouredBy(colour)}; ${beyond.length ? `${beyond.length} ${beyond.length === 1 ? "is" : "are"} outside: ${someOf(beyond)}` : "none is outside"}.`,
+      tables: [{ name: "Agreement", columns: [{ name: "Sample", values: ids }, { name: second, values: reference }, { name: first, values: predictions }, { name: "Mean", values: mean }, { name: "Difference", values: difference }, { name: "Outside limit", values: outside }, ...colourColumns(colour)] }],
+      info: { n, bias, sd, limits, multiplier: 1.96, numOutside: beyond.length, colorKind: colour.kind },
+    };
+  }
+
+  return Object.fromEntries(Object.entries({ spectra, scores, predicted, residuals, blandAltman }).map(([name, make]) => [name, async (...given) => make(...given.map((value) => stable(value)))]));
 }
