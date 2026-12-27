@@ -150,7 +150,8 @@ const patches = (canvas, hex, least = 40, near = 0) =>
         for (const next of [k - 1, k + 1, k - w, k + w]) if (there[next]) (there[next] = 0), open.push(next);
       }
       if (patch.length < smallest) continue;
-      const [left, right, top, bottom] = [Math.min(...patch.map(([x]) => x)), Math.max(...patch.map(([x]) => x)), Math.min(...patch.map(([, y]) => y)), Math.max(...patch.map(([, y]) => y))];
+      // (A wide bar has more pixels than a call takes arguments.)
+      const [left, right, top, bottom] = patch.reduce(([l, r, t, b], [x, y]) => [Math.min(l, x), Math.max(r, x), Math.min(t, y), Math.max(b, y)], [Infinity, -Infinity, Infinity, -Infinity]);
       const filled = patch.length / ((right - left + 1) * (bottom - top + 1));
       const upper = patch.filter(([, y]) => y < (top + bottom) / 2).length / patch.length;
       found.push({ x: (left + right + 1) / 2 / scale, y: (top + bottom + 1) / 2 / scale, w: (right - left + 1) / scale, h: (bottom - top + 1) / scale, shape: filled > 0.9 ? "square" : filled > 0.7 ? "circle" : upper < 0.4 ? "triangle" : "diamond" });
@@ -551,6 +552,35 @@ plot({ figure: 1, kind: "example", title: "Bars", says: "Bars, intervals and the
     check(`${at}: with equal axes a unit is as long on both`, Math.abs((low[1][0] - low[0][0]) / 8 - (low[0][1] - high[1]) / 3) < 0.5);
     const line = await patches(equal, colours[1], 1);
     check(`${at}: ... and the line of equal values goes through the point (1, 1), up at 45 degrees`, [line.reduce((sum, { w }) => sum + w, 0) > 100, line.every(({ x, y, w, h }) => Math.abs(x - low[0][0] + (y - low[0][1])) < 2 && Math.abs(w - h) < 2)], [true, true]);
+    check(`${at}: nothing makes the page wider than the screen`, await sideways(page), 0);
+    await page.context().close();
+  }
+});
+
+section("residuals, intervals and distributions", async () => {
+  for (const size of SIZES) {
+    const at = `${size.viewport.width} px, ${size.colorScheme}`;
+    const colours = COLOURS[size.colorScheme];
+    const page = await go(size);
+    await run(page, `const at = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], e = [0.1, -0.1, 0.1, -0.1, 0.1, -0.1, 0.1, -0.1, 0.1, 3];
+const d = flat(at, { cols: 2 });
+plot(await pw.plots.residuals(at.map((v, i) => v + e[i]), d, { versus: "order", limits: true, addConfidenceBand: 0.5 }));
+plot(await pw.plots.residualDistribution(at.map((v, i) => v + e[i]), d, { bins: [-1, 0, 1, 4], density: false }));
+plot(await pw.plots.intervals(at, d, { lower: at.map((v, i) => v - (i === 9 ? -1 : 1)), upper: at.map((v) => v + 2) }));`);
+    const canvas = await canvasOf(page);
+    const points = await patches(canvas, colours[1]);
+    const step = (points[9].x - points[0].x) / 9;
+    check(`${at}: residuals stand in the order of the samples, as high as they are`, [points.length, points.every(({ x }, k) => Math.abs(x - points[0].x - k * step) < 1), Math.abs((points[1].y - points[9].y) / (points[1].y - points[0].y) - 15.5) < 1.2], [10, true, true]);
+    const box = await canvas.boundingBox();
+    await page.touchscreen.tap(box.x + points[9].x - 8, box.y + points[9].y + 8);
+    await page.waitForTimeout(60);
+    check(`${at}: a tap beside the one outside says its row of the table`, (await tipOf(page))[0], ["F10", "Reference", "10", "Predicted", "13", "Residual", "3", "Outside limit", "yes"]);
+    const bars = await patches(await canvasOf(page, 1), colours[1]);
+    // (the line at 0 stands between the first two)
+    check(`${at}: bars of different widths are as wide as their bins, and as high as their counts`, [bars.length, Math.abs((bars[2].w + 2) / (bars[0].w + 2) - 3) < 0.05, Math.abs(bars[1].h / bars[2].h - 5) < 0.3], [3, true, true]);
+    const intervals = await canvasOf(page, 2);
+    const [held, missed] = [await patches(intervals, colours[1]), await patches(intervals, colours[2])];
+    check(`${at}: an interval that misses has its own colour, and its point a square`, [held.length > 0, missed.some(({ shape }) => shape === "square"), missed.every(({ x }) => x > Math.max(...held.map((one) => one.x)))], [true, true, true]);
     check(`${at}: nothing makes the page wider than the screen`, await sideways(page), 0);
     await page.context().close();
   }

@@ -1672,5 +1672,111 @@ export function functions({ Dataset, PatworksError, formatG, onlyOptions, predic
     };
   }
 
-  return Object.fromEntries(Object.entries({ spectra, scores, predicted, residuals, blandAltman, qq, residualDistribution, intervals }).map(([name, make]) => [name, async (...given) => make(...given.map((value) => stable(value)))]));
+  /**
+   * innerRelation(model, dataset, { components, colorBy, title, subtitle }):
+   * the X score t of each sample against its Y score u on one component of a
+   * fitted pls(), or on several, a panel each (patworks.plot.innerRelation,
+   * plotting.InnerRelationsPlot). `components`: a number from 1, or a list.
+   * The scores are those of fitted.plsInnerRelations(). The line is the
+   * least-squares one through the samples that the model was fitted on, where
+   * the dataset has at least two of them, so that others cannot move it; else
+   * through all that are drawn. Where the dataset has several parts of a
+   * study, each has its colour unless `colorBy` asks for another.
+   */
+  async function innerRelation(model, data, options) {
+    const name = "plots.innerRelation()";
+    options ??= {};
+    onlyOptions(name, options, ["components", "colorBy", "title", "subtitle"]);
+    const { components = 1 } = options;
+    const wanted = isList(components) ? Array.from(components) : [components];
+    if (!wanted.length || !wanted.every((c) => Number.isInteger(c) && c >= 1) || new Set(wanted).size < wanted.length) throw refuse("INVALID_OPTION", `components of ${name} is a whole number from 1, or a list of different ones; got ${shown(isList(components) ? wanted : components)}.`, "patworks:plotting:InvalidComponents");
+    if (wanted.length > LIMITS.panels) throw refuse("INVALID_OPTION", `${name} draws at most ${LIMITS.panels} components; got ${wanted.length}.`, "patworks:plotting:InvalidComponents");
+    if (typeof model?.fit === "function") throw refuse("NOT_FITTED", `${name} takes a fitted model: const fitted = await template.fit(cal).`, "patworks:diagnostics:InvalidModel");
+    if (typeof model?.plsInnerRelations !== "function") throw refuse("UNSUPPORTED_MODEL", `${name} shows the X and Y scores of a fitted pls(); ${model?.modelType ? `${model.modelType} has none` : `got ${model !== null && typeof model === "object" ? "an object that is no fitted model" : shown(model)}`}.`, "patworks:diagnostics:InvalidModel");
+    const whole = datasetOf(name, data);
+    const known = whole.ids.map((_, i) => i).filter((i) => Number.isFinite(whole.y[i]));
+    if (known.length < 2) throw refuse("TOO_FEW_ROWS", `${name} needs at least two samples with reference values, for their Y scores; ${whole.name || "the dataset"} has ${known.length}.`, known.length ? "patworks:plot:TooFewSamples" : "patworks:plot:NoReference");
+    if (model.modelType === "pls1" && wanted.some((c) => c > model.components)) throw refuse("INVALID_OPTION", `The model has ${model.components} ${model.components === 1 ? "component" : "components"}; ${name} was asked for ${someOf(wanted)}.`, "patworks:plot:Components");
+    const several = new Set(known.map((i) => whole.roles[i])).size > 1;
+    const colour = coloursAt(colouring(name, whole, options.colorBy ?? (several ? "role" : undefined)), known);
+    const dataset = known.length < whole.rows ? whole.take(known) : whole;
+    const { ids, roles } = dataset;
+    const n = ids.length;
+    const relation = await model.plsInnerRelations(dataset, { components: wanted });
+    const { title, subtitle } = headings(name, options, { title: wanted.length > 1 ? "Inner relations" : "Inner relation", subtitle: [describePredictor(model), describeData(whole), ...(n < whole.rows ? [`${n} with reference`] : [])].join("  ·  ") });
+
+    const notes = [];
+    const undefinedOnes = wanted.filter((_, k) => !relation.validComponents[k]);
+    if (undefinedOnes.length === wanted.length) throw refuse("INVALID_OPTION", `${wanted.length > 1 ? `Components ${someOf(wanted)} have` : `Component ${wanted[0]} has`} no Y score: the component is not stable, or the response has no part in it.`, "patworks:plot:InvalidComponent");
+    if (undefinedOnes.length) notes.push(`LV ${someOf(undefinedOnes)} ${undefinedOnes.length > 1 ? "have" : "has"} no Y score, and no panel.`);
+    const trained = new Set(model.trainIds);
+    const fittedOn = ids.map((_, i) => i).filter((i) => trained.has(ids[i]));
+    const own = fittedOn.length >= 2;
+    const through = own ? fittedOn : ids.map((_, i) => i);
+    const parts = [...new Set(roles)].sort((a, b) => rankOf(a) - rankOf(b)).map((role) => ({ role, rows: ids.map((_, i) => i).filter((i) => roles[i] === role) }));
+    const mean = (list, rows) => rows.reduce((sum, i) => sum + list[i], 0) / rows.length;
+    /** Sums of squares and products of some samples around their means. */
+    const about = (t, u, rows) => {
+      const [mt, mu] = [mean(t, rows), mean(u, rows)];
+      return rows.reduce((sums, i) => ({ ...sums, tt: sums.tt + (t[i] - mt) ** 2, tu: sums.tu + (t[i] - mt) * (u[i] - mu), uu: sums.uu + (u[i] - mu) ** 2 }), { mt, mu, tt: 0, tu: 0, uu: 0 });
+    };
+    const lines = [];
+    const sets = [];
+    const panels = [];
+    const scores = [];
+    let drawn;
+    for (const [k, component] of wanted.entries()) {
+      if (!relation.validComponents[k]) continue;
+      const [t, u] = [relation.xScores, relation.yScores].map((list) => Float64Array.from(list, (row) => row[k]));
+      scores.push({ name: `t${component}`, values: t }, { name: `u${component}`, values: u });
+      const { mt, mu, tt, tu } = about(t, u, through);
+      const slope = tt > 0 ? tu / tt : NaN;
+      const intercept = mu - slope * mt;
+      /** How well the line fits some samples. */
+      const fit = (rows) => {
+        const { tt: ownT, tu: both, uu } = about(t, u, rows);
+        const squares = rows.reduce((sum, i) => sum + (u[i] - slope * t[i] - intercept) ** 2, 0);
+        return { n: rows.length, correlation: ownT > 0 && uu > 0 ? Math.max(-1, Math.min(1, both / Math.sqrt(ownT * uu))) : NaN, r2: uu > 0 ? 1 - squares / uu : NaN, rmse: Math.sqrt(squares / rows.length) };
+      };
+      lines.push({ component, slope, intercept, ...fit(through) });
+      for (const { role, rows } of parts) sets.push({ component, set: role, ...fit(rows) });
+      drawn = pointsAt({ x: t, y: u, ids, colour });
+      const [low, high] = roomy(rangeOf(t));
+      const line = Number.isNaN(slope) ? null : { mark: "lines", x: [low, high], y: [low, high].map((at) => intercept + slope * at), count: 1, colour: "reference", quiet: true };
+      panels.push({
+        ...(wanted.length > 1 && { title: `LV${component}` }),
+        height: wanted.length > 1 ? 290 : 380,
+        x: { label: `t${component} (X score, LV${component})`, domain: [low, high] },
+        y: { label: `u${component} (Y score, LV${component})`, domain: roomy(rangeOf(u, line?.y ?? [])) },
+        ...(drawn.scale && { scale: drawn.scale }),
+        marks: [{ mark: "rule", axis: "x", at: 0 }, { mark: "rule", axis: "y", at: 0 }, ...(line ? [line] : []), drawn.points],
+      });
+    }
+    notes.push(...drawn.notes);
+    if (!own && trained.size) notes.push("The line is that of the samples drawn, of which the model was fitted on none or one.");
+    const others = own && through.length < n;
+    const card = lines.map(({ component, slope, r2 }) => `${wanted.length > 1 ? `LV${component}: ` : ""}Slope ${numberText(slope)}  ·  R² ${numberText(r2)}`);
+    if (wanted.length === 1 && parts.length > 1) card.push(...sets.slice(0, LIMITS.card - 1).map(({ set, correlation, rmse, n: count }) => `${set}: r ${numberText(correlation)}  ·  RMSE of u ${numberText(rmse)}  ·  n = ${count}`));
+    if (lines.length > LIMITS.card) notes.push(`Above are the lines of the first ${LIMITS.card} of ${lines.length} components; the table Lines has all.`);
+    const columns = [["N", "n"], ["r", "correlation"], ["R2", "r2"], ["RMSE", "rmse"]];
+    return {
+      figure: FORM,
+      kind: "innerRelation",
+      title,
+      subtitle,
+      panels,
+      legend: [...drawn.legend, { label: others ? "Line of the samples that the model was fitted on" : "Inner regression", colour: "reference", shape: "line" }],
+      card: card.slice(0, LIMITS.card),
+      ...withNote(notes),
+      says: `The Y score of ${samplesOf(n)} over the X score${lines.length > 1 ? `, a panel for each of ${lines.length} components` : `, component ${lines[0].component}`}${colouredBy(colour)}: ${lines.slice(0, 4).map(({ component, slope, r2 }) => `LV${component}, slope ${numberText(slope)}, R² ${numberText(r2)}`).join("; ")}${lines.length > 4 ? "; and others" : ""}.`,
+      tables: [
+        { name: "Scores", columns: [{ name: "Sample", values: ids }, { name: "Row", values: known.map((i) => i + 1), quiet: true }, ...scores, ...colourColumns(colour)] },
+        { name: "Lines", columns: [["Component", "component"], ["Slope", "slope"], ["Intercept", "intercept"], ...columns].map(([column, field]) => ({ name: column, values: lines.map((row) => row[field]) })) },
+        { name: "Sets", columns: [["Component", "component"], ["Set", "set"], ...columns].map(([column, field]) => ({ name: column, values: sets.map((row) => row[field]) })) },
+      ],
+      info: { lines, sets, lineOf: own ? "fitted" : "drawn", scoreDefinition: relation.scoreDefinition, numSamples: n, numLeftOut: whole.rows - n, colorKind: colour.kind },
+    };
+  }
+
+  return Object.fromEntries(Object.entries({ spectra, scores, predicted, residuals, blandAltman, qq, residualDistribution, intervals, innerRelation }).map(([name, make]) => [name, async (...given) => make(...given.map((value) => stable(value)))]));
 }

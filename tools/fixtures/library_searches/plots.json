@@ -12,5 +12,6 @@
  "compare two instruments": ["blandAltman"],
  "normal probability plot": ["QQPlot"],
  "histogram": ["ResidualDistributionPlot"],
- "coverage figure": ["intervals"]
+ "coverage figure": ["intervals"],
+ "t against u": ["innerRelation+InnerRelationsPlot"]
 }

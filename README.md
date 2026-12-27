@@ -6136,6 +6136,7 @@ plot(await pw.plots.blandAltman(cv, cal));                                   // 
 plot(await pw.plots.qq(cv, cal, { addConfidenceBand: true }));               // or a list of residuals
 plot(await pw.plots.residualDistribution(cv, cal, { bins: "fd" }));
 plot(await pw.plots.intervals(await pw.splitConformal(template).fit(cal), beer.role("test")));
+plot(await pw.plots.innerRelation(model, beer, { components: [1, 2] }));     // t against u
 ```
 
 PATworks' plots (`patworks.plot`, `patworks.plotting`), one after the other: the
@@ -6251,6 +6252,14 @@ two ends. What PATworks' tests state holds, and which intervals hold their value
 is NumPy's on beer. What differs: a sample without an interval is left out, where
 PATworks counts it as missed, and the note says how many; the result of
 `predictInterval()` may stand in place of the model.
+
+`plot.innerRelation` and `plotting.InnerRelationsPlot`: the X score t against the
+Y score u of `plsInnerRelations()`, for one component or a panel for each of
+several. The line goes through the samples that the model was fitted on, found by
+their ids, so test samples cannot move it; where fewer than two of them are there
+it is that of all samples drawn, as `plot.innerRelation` has it, and the note says
+so. What PATworks' tests state holds, and scores, line, r and RMSE are those of a
+PLS written in NumPy, on beer to 10⁻⁹. Not compared with MATLAB.
 
 A figure holds at most 2.5 million values, and those of one run at most 120 MB.
 Only the figures near what is on screen hold a bitmap, as Safari allows a page

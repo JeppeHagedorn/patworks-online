@@ -652,7 +652,7 @@ if (alarm.includes("Q")) {
 - Also called: t u scores, nonlinearity, curvature, linearity, inner relation, scores plot
 - Needs: response
 - Model: pls
-- Compare with: PLS, LocallyWeightedPLS, KernelPLS
+- Compare with: PLS, LocallyWeightedPLS, KernelPLS, innerRelation+InnerRelationsPlot
 - Evidence: validation_patworks.json#innerRelations; validation_reference.json#contributions.inner
 
 | Option | What it does | Unit | Default | Start with |

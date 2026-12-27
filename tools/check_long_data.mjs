@@ -112,6 +112,18 @@ await runs("plots.scores: 150,000 samples, a group for each", () => pw.plots.sco
 await runs("... with ellipses around two halves", () => pw.plots.scores(latent, { colorBy: all.map((i) => `half ${i % 2}`), ellipse: "group" }), ({ info }) => info.ellipses.length === 2 && info.ellipses[0].n === n / 2);
 await runs("plots.predicted: 150,000 samples of two sets", () => pw.plots.predicted(early, rows(X, y, p, { roles: all.map((i) => (i % 2 ? "test" : "calibration")) })), ({ info, tables }) => info.metrics.length === 2 && info.metrics[1].n === n / 2 && tables[0].columns[3].values.length === n);
 
+{
+  const many = rows(X, y, p);
+  const statistics = await pw.regressionStatistics(y, y.map((v, i) => v + Math.sin(i)), { cohorts: all.map((i) => (i % 2 ? "a" : "b")), batches: all.map((i) => `batch ${i}`) });
+  await runs("plots.residuals: 150,000 samples, a group for each", () => pw.plots.residuals(early, many, { colorBy: "id", limits: true, addConfidenceBand: true }), ({ info, tables }) => info.n === n && tables[0].columns[0].values.length === n);
+  await runs("... and of statistics with a batch for each", () => pw.plots.residuals(statistics), ({ panels, info }) => panels.length === 2 && info.batchNames.length === n);
+  await runs("plots.blandAltman: 150,000 samples", () => pw.plots.blandAltman(early, many), ({ info }) => info.n === n);
+  await runs("plots.qq: 150,000 samples with the band", () => pw.plots.qq(early, many, { addConfidenceBand: true }), ({ info, tables }) => info.n === n && tables[0].columns.length === 6);
+  await runs("plots.residualDistribution: 150,000 samples", () => pw.plots.residualDistribution(early, many), ({ info }) => info.n === n);
+  await runs("plots.intervals: 150,000 samples", () => pw.plots.intervals(early, many, { lower: y.map((v) => v - 1), upper: y.map((v) => v + 1) }), ({ info }) => info.n === n && info.coverage === 1);
+  await runs("plots.innerRelation: 150,000 samples", () => pw.plots.innerRelation(early, many, { colorBy: "id" }), ({ info }) => info.numSamples === n);
+}
+
 console.log("\nCalls with 150,000 variables");
 const wide = rows(Float64Array.from({ length: 4 * n }, random), Float64Array.of(1, 2, 3, 4), n);
 await runs("summarizeWorkflow: the span of the axis", async () => pw.summarizeWorkflow(await pls().fit(wide), wide), (r) => JSON.stringify(r).includes(`[1,${n}]`));
@@ -273,6 +285,9 @@ const SHORT = {
     "curves.map((curve) => curve.x)": "an ellipse for each of nine groups", "curves.map((curve) => curve.y)": "an ellipse for each of nine groups",
     'marks.flatMap(({ mark, y, low, high }) => (mark === "lines" ? [y] : mark === "band" ? [low, high] : []))': "the lists of a few marks, not their values",
     "given.map((value) => stable(value))": "the arguments of a call",
+    "(rangeOf(reference) ?? [0]).map(Math.abs)": "a range: two ends", "limits.map((value) => ({ mark: \"rule\", axis: \"y\", at: value, colour: \"limit\", dash: true }))": "two limits",
+    "drawn.notes": "a few sentences", "drawn.notes.map((text) => `${wanted[k]}: ${text}`)": "a few sentences", "(limits ?? [])": "the two edges of a band",
+    "sets.slice(0, LIMITS.card - 1).map(({ set, correlation, rmse, n: count }) => `${set}: r ${numberText(correlation)} · RMSE of u ${numberText(rmse)} · n = ${count}`)": "at most three lines of a card",
   },
   "figure.js": {
     ends: "the two ends of a line", '(Array.isArray(m.shape) ? ["shape"] : [])': "one word", "row.map(({ height }) => height)": "the panels beside each other",

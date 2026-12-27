@@ -20776,5 +20776,6 @@ export const plots = Object.freeze({
   qq: (...args) => viaPart(plotPart, "qq", args, false),
   residualDistribution: (...args) => viaPart(plotPart, "residualDistribution", args, false),
   intervals: (...args) => viaPart(plotPart, "intervals", args, false),
+  innerRelation: (...args) => viaPart(plotPart, "innerRelation", args, false),
 });
 // ============================================================ end of plots

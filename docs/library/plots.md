@@ -280,3 +280,30 @@ print(`${(100 * coverage).toFixed(0)} % of ${n} samples lie in their intervals, 
 if (whole && k > 0) print("The samples were divided one by one, as there are too few batches for this model: for a new batch the intervals hold less often.");
 if (!whole && new Set(cal.groups).size > 1) print("The samples were divided one by one, but batches differ: for a new batch the intervals hold less often.");
 ```
+
+## innerRelation+InnerRelationsPlot
+
+- Title: figure of X scores against Y scores
+- Stage: model
+- Purpose: Draws, for a component of a PLS model, the score of the spectra against the part of the reference values that it has to explain.
+- Use it when: You ask what a component of a PLS model does. Points along the line: the component carries the response. A bend: the response does not follow the spectra in a straight line, and more components, another preprocessing or a method that is not linear may help. One point far off pulls the component to itself. The first component can look poor and later ones good: each has only what the others left. Test samples that leave the line of the calibration say that the component does not hold for them.
+- Not when: You want to know how well the model predicts: the slope of the calibration is 1 because of how the scores are made, and says nothing. Use the cross-validation. The last components of a model with too many look poor here, or good by chance alone. Models other than pls() have no such scores.
+- Also called: inner relation, t against u, x scores y scores, linearity, latent variable, nonlinear, figure, chart
+- Needs: response
+- Model: pls
+- Compare with: plsInnerRelations, scores+ScoresPlot+addConfidenceEllipse, predicted+PredictedVsActualPlot
+- Evidence: plots_patworks.json#inner.scores; plots_patworks.json#inner.heldOut; plots_reference.json#inner
+
+| Option | What it does | Unit | Default | Start with |
+| --- | --- | --- | --- | --- |
+| components | The component that is drawn, counted from 1, or a list of them: a panel each | | 1 | [1, 2] |
+| colorBy | Colours the samples: "response", "role", "group", "class", the name of a column of the file, or a list with one value per sample. Text and at most 10 different whole numbers are groups; other numbers lie on a scale. Without it the parts of the study have theirs, where there are several | | none | "group" |
+
+<!-- expect: LV1: R² \d\S* -->
+```js
+// What the first two components of the model do: does what is left of the response follow the score of the spectra?
+const fitted = await template.fit(cal);
+const figure = await pw.plots.innerRelation(fitted, cal, { components: fitted.components > 1 ? [1, 2] : 1, colorBy: cal.groups ? "group" : undefined });
+plot(figure);
+for (const { component, r2, n } of figure.info.lines) print(`LV${component}: R² ${r2.toFixed(3)} for ${n} samples`);
+```

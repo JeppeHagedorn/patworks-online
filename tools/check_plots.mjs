@@ -1484,6 +1484,80 @@ console.log("\nplots.intervals(): PATworks' own tests, NumPy on the beers, and w
   }), []);
 }
 
+// ------------------------------------------------------ inner relation
+
+const { innerRelation } = pw.plots;
+console.log("\nplots.innerRelation(): PATworks' own tests, NumPy on the beers, and what it refuses\n");
+{
+  const { scores: first, missing, heldOut, panels, components: chosen, other } = upstream.inner;
+  const own = timed.role("calibration");
+  const figure = await innerRelation(ofTests, own);
+  sound("the first component", figure);
+  const T = matrixOf((await ofTests.transform(own)).scores, 2);
+  const { yLoadings } = await ofTests.latentVariables();
+  const { mean: level } = spreadOf(Array.from(own.y));
+  const u = [Array.from(own.y, (v) => (v - level) / yLoadings[0])];
+  u.push(Array.from(own.y, (v, i) => (v - level - T[i][0] * yLoadings[0]) / yLoadings[1]));
+  const [table] = figure.tables;
+  within("t is the score of the model, u the response over its loading", Math.max(apart(column(table, "t1"), T.map((row) => row[0])), apart(column(table, "u1"), u[0])), first.tol);
+  const line = (x, y) => {
+    const [a, b] = [spreadOf(x), spreadOf(y)];
+    const slope = x.reduce((sum, v, i) => sum + (v - a.mean) * (y[i] - b.mean), 0) / (a.sd ** 2 * (x.length - 1));
+    return [slope, b.mean - slope * a.mean];
+  };
+  const [slope, intercept] = line(T.map((row) => row[0]), u[0]);
+  within("the line is the least-squares one", Math.max(Math.abs(figure.info.lines[0].slope / slope - 1), Math.abs(figure.info.lines[0].intercept - intercept)), first.lineTol);
+  is("what stands on the axis and on the card", [figure.panels[0].x.label, figure.card.length, figure.card[0].includes(first.cardHas)], [first.xLabel, 1, true]);
+  const second = await innerRelation(ofTests, own, { components: 2 });
+  within("the second: what the first leaves of the response", apart(column(second.tables[0], "u2"), u[1]), first.tol);
+  const both = await innerRelation(ofTests, own, { components: chosen.order });
+  sound("two components", both);
+  is("a panel for each, in the order that was asked for", [both.panels.length, both.panels.map(({ title }) => title), both.info.lines.map(({ component }) => component)], [panels.count, ["LV2", "LV1"], chosen.order]);
+  const partial = new pw.Dataset({ ...own, y: own.y.map((v, i) => (i < missing.missing ? NaN : v)) }).withSamples([{ name: "Batch", values: own.ids.map((_, i) => (i % 3) + 1) }]);
+  const fewer = await innerRelation(ofTests, partial, { colorBy: "Batch" });
+  sound("references missing", fewer);
+  is("samples without a reference value are left out, the others keep their rows", [column(fewer.tables[0], "Row"), fewer.legend.length - 1, fewer.info.numLeftOut, fewer.subtitle.endsWith("17 with reference")], [Array.from({ length: missing.rows }, (_, i) => i + 1 + missing.missing), missing.groups, missing.missing, true]);
+  const values = own.ids.map((_, i) => i + 1.5);
+  const without = await innerRelation(ofTests, new pw.Dataset({ ...own, y: own.y.map((v, i) => (i + 1 === other.missing ? NaN : v)) }), { colorBy: values });
+  is("... with the colours that are theirs", column(without.tables[0], "Colour"), values.filter((_, i) => i + 1 !== other.missing));
+  // Samples that the model was not fitted on do not move the line, however far off they are.
+  const far = new pw.Dataset({ ...timed, y: timed.y.map((v, i) => (timed.roles[i] === "test" ? 1e6 : v)) });
+  const held = await innerRelation(ofTests, far);
+  sound("test samples far off", held);
+  within("test samples cannot move the line of the calibration, relative", Math.max(Math.abs(held.info.lines[0].slope / slope - 1), Math.abs(held.info.lines[0].intercept - intercept)), heldOut.relTol);
+  is("... which the legend says, with the error of each part on the card", [labels(held), held.info.lineOf, held.info.sets.map(({ set, n }) => [set, n]), held.info.sets[1].rmse > 9e5, held.card.length], [["calibration", "test", "Line of the samples that the model was fitted on"], "fitted", [["calibration", 20], ["test", 10]], true, 3]);
+  const alone = await innerRelation(ofTests, timed.role("test"));
+  is("test samples alone have a line of their own, and the note says so", [alone.info.lineOf, /The line is that of the samples drawn/.test(alone.note)], ["drawn", true]);
+}
+{
+  const model = await pw.pipeline(pw.meanCenter(), pw.pls({ components: 2 })).fit(cal);
+  const figure = await innerRelation(model, beer, { components: [1, 2] });
+  sound("the beers", figure);
+  const [table] = figure.tables;
+  for (const [k, { component, t, u, slope, intercept, sets }] of reference.inner.entries()) {
+    const scale = Math.max(...t.map(Math.abs));
+    within(`component ${component}: the scores of all 60 samples are NumPy's, relative`, Math.max(apart(column(table, `t${component}`), t) / scale, apart(column(table, `u${component}`), u) / Math.max(...u.map(Math.abs))), 1e-9);
+    const mine = figure.info.lines[k];
+    within("... the line through the calibration", Math.max(Math.abs(mine.slope / slope - 1), Math.abs(mine.intercept - intercept)), 1e-9);
+    within("... and r, R² and RMSE of each part about it", Math.max(...sets.flatMap((wanted) => ["n", "correlation", "r2", "rmse"].map((field) => Math.abs(figure.info.sets.find(({ component: c, set }) => c === component && set === wanted.set)[field] - wanted[field])))), 1e-9);
+  }
+  const three = await innerRelation(model, cal.take([0, 1, 2]), {});
+  sound("three samples", three);
+  is("calls are refused, each with its reason", await unrefused(innerRelation, {
+    "a third component of two": [[model, cal, { components: 3 }], /has 2 components.*asked for 3.*\(patworks:plot:Components\)/],
+    "a component twice": [[model, cal, { components: [1, 1] }], /\(patworks:plotting:InvalidComponents\)/],
+    "none": [[model, cal, { components: [] }], /\(patworks:plotting:InvalidComponents\)/],
+    "one sample": [[model, cal.take([0])], /^TOO_FEW_ROWS.*\(patworks:plot:TooFewSamples\)/],
+    "no reference values": [[model, new pw.Dataset({ ...cal, y: cal.y.map(() => NaN) })], /has 0\..*\(patworks:plot:NoReference\)/],
+    "pcr()": [[await pw.pipeline(pw.pcr({ components: 2 })).fit(cal), cal], /^UNSUPPORTED_MODEL.*pcr\(\)/],
+    "kernelPls()": [[await pw.pipeline(pw.kernelPls({ components: 2 })).fit(cal), cal], /^UNSUPPORTED_MODEL.*KernelPLS has none/],
+    "a model that is not fitted": [[pw.pipeline(pw.pls({ components: 2 })), cal], /^NOT_FITTED/],
+    "predictions": [[[1, 2], cal], /got an object that is no fitted model|got \[/],
+    "no dataset": [[model], /takes a dataset/],
+    "PATworks' other name": [[model, cal, { component: 2 }], /component/],
+  }), []);
+}
+
 // --------------------------------------------------------- several responses
 
 {
@@ -1514,6 +1588,8 @@ console.log("\nplots.intervals(): PATworks' own tests, NumPy on the beers, and w
   }
   await told("plots.intervals() of data of several asks which", () => pw.plots.intervals(Array.from(water), both, { lower: water, upper: water }), /^SEVERAL_RESPONSES.*data\.response\("Fat"\)/);
   await told("... and of a model of several", () => pw.plots.intervals(model, one, { lower: water, upper: water }), /^SEVERAL_RESPONSES.*data\.response\("Fat"\)/);
+  await told("plots.innerRelation() of a model of several asks which", () => pw.plots.innerRelation(model, one), /data\.response\("Fat"\)/);
+  await told("... and of data of several", () => pw.plots.innerRelation(ofTests, both), /^SEVERAL_RESPONSES.*data\.response\("Fat"\)/);
   await told("the scores of a model of several", () => pw.plots.scores(model, both), /^UNSUPPORTED_MODEL.*data\.response\("Fat"\)/);
 }
 
@@ -1529,6 +1605,7 @@ await called("plots.blandAltman(): the arguments of a call", (d) => pw.plots.bla
 await called("plots.qq(): the arguments of a call", (d) => pw.plots.qq(ofBeer, d, { addConfidenceBand: true }), { data: cal });
 await called("plots.residualDistribution(): the arguments of a call", (d) => pw.plots.residualDistribution(ofBeer, d), { data: cal });
 await called("plots.intervals(): the arguments of a call", (d) => pw.plots.intervals(withIntervals, d), { data: cal });
+await called("plots.innerRelation(): the arguments of a call", (d) => pw.plots.innerRelation(ofBeer, d, { components: [1, 2], colorBy: "response" }), { data: cal });
 {
   // Predictions, reference and options, changed right after the call.
   const given = () => [{ mine: Array.from(cal.y, (v) => v + 0.5), "cross-validation": Array.from(cal.y, (v) => 2 * v) }, new pw.Dataset({ ...cal, y: cal.y.slice() }), { metrics: "compact", title: "Mine" }];
@@ -1575,6 +1652,7 @@ await called("plots.intervals(): the arguments of a call", (d) => pw.plots.inter
     "qq(model, data)": () => pw.plots.qq(ofBeer, cal, { addConfidenceBand: true }),
     "residualDistribution(model, data)": () => pw.plots.residualDistribution(ofBeer, cal),
     "intervals(model, data)": () => pw.plots.intervals(withIntervals, cal),
+    "innerRelation(model, data)": () => pw.plots.innerRelation(ofBeer, beer, { components: [1, 2] }),
   };
   const held = () => JSON.stringify([cal, beer, ofBeer.trainIds, pca.trainIds, pca.scores, cv.predictions]);
   const before = held();
