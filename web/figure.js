@@ -23,7 +23,8 @@
 //            marks: [mark, ...] }
 //            (x may be `whole`: an axis that counts, with whole numbers alone;
 //            either may have `categories`: names in place of numbers, the first
-//            at 1, the second at 2, ...)
+//            at 1, the second at 2, ..., or `scale: "log"`: 1, 10 and 100 at
+//            even steps, for points, lines and rules)
 //   table  { name, columns: [{ name, values, quiet }, ...],   quiet: a tap does not say it
 //            matrix: { columns, values } }   a wide part, flat by row; an array
 //                                 that a mark has too is sent only once
@@ -178,8 +179,17 @@ const finite = (list, name) => (Array.prototype.every.call(list, Number.isFinite
 const FEW = [12, 60];
 const linesIn = (panel) => panel.marks.reduce((sum, mark) => sum + (mark.mark === "lines" ? mark.count : 0), 0);
 
+/** The share of the way along an axis at which a value stands, as a function. */
+function alongOf({ scale }, [from, to]) {
+  if (scale !== "log") return (v) => (v - from) / (to - from);
+  const [first, last] = [from, to].map(Math.log10);
+  return (v) => (Math.log10(v) - first) / (last - first);
+}
 /** Where values of the axes stand on a panel, as functions: what a panel asks a million times. */
-const placesOf = ({ plot: { x, y, w, h }, x: [x0, x1], y: [y0, y1] }) => ({ sx: (v) => x + ((v - x0) / (x1 - x0)) * w, sy: (v) => y + h - ((v - y0) / (y1 - y0)) * h });
+function placesOf({ panel, plot: { x, y, w, h }, x: across, y: up }) {
+  const [right, high] = [alongOf(panel.x, across), alongOf(panel.y, up)];
+  return { sx: (v) => x + right(v) * w, sy: (v) => y + h - high(v) * h };
+}
 
 /** So many heights of its panel a line may go up and down in one stroke: a browser takes far longer over one long stroke that crosses itself, as noise does, than over its parts. A line of a spectrum stays within it. */
 const STROKE = 8;
@@ -686,6 +696,13 @@ const rowsOf = (table) => table.columns[0]?.values.length ?? 0;
 const isText = (value) => value === undefined || typeof value === "string";
 const isDomain = (domain) => Array.isArray(domain) && domain.length === 2 && domain.every(Number.isFinite);
 
+/** What a mark cannot be where an axis is logarithmic: what begins at 0 or half-way to the next has no place there, and a line by its slope is straight only through both ends of two such axes. */
+function logFault({ mark, slope, intercept }, { x, y }) {
+  if (!x.scale && !y.scale) return null;
+  if (["bars", "cells", "span"].includes(mark)) return "does not go with a logarithmic axis";
+  return slope !== undefined && !(x.scale && y.scale && slope > 0 && intercept === 0) ? "has a slope, which with a logarithmic axis needs two of them and an intercept of 0" : null;
+}
+
 /** What is wrong with a figure, in one sentence, or null. */
 export function faultOf(figure) {
   if (figure === null || typeof figure !== "object") return "this is no figure";
@@ -711,6 +728,8 @@ export function faultOf(figure) {
       const { categories } = panel[axis];
       if (categories !== undefined && !(Array.isArray(categories) && categories.length && categories.every((name) => typeof name === "string"))) return `the categories of the ${axis} axis of ${where} are a list of names`;
       if (!isDomain(panel[axis].domain) || panel[axis].domain[0] === panel[axis].domain[1]) return `the ${axis} axis of ${where} needs a domain of two different numbers`;
+      if (![undefined, "log"].includes(panel[axis].scale)) return `the scale of the ${axis} axis of ${where} is "log" or left out`;
+      if (panel[axis].scale && (categories || !panel[axis].domain.every((end) => end > 0))) return `the ${axis} axis of ${where} is logarithmic, and needs a domain above 0 and no categories`;
     }
     if (!isText(panel.title)) return `the title of ${where} is text`;
     if (panel.height !== undefined && !(panel.height >= 120 && panel.height <= 1200)) return `the height of ${where} is a number of px from 120 to 1200`;
@@ -719,7 +738,7 @@ export function faultOf(figure) {
     if (!Array.isArray(panel.marks) || !panel.marks.length) return `${where} has no marks`;
     for (const mark of panel.marks) {
       if (!Object.hasOwn(MARKS, mark?.mark)) return `there is no mark "${mark?.mark}" (${ORDER.join(", ")})`;
-      const wrong = MARKS[mark.mark].fault(mark, panel, figure) ?? ([mark.colour ?? 1].flat().every(isColour) ? null : `has a colour that is none (1 to 7, ${Object.keys(ROLES).join(", ")})`);
+      const wrong = logFault(mark, panel) ?? MARKS[mark.mark].fault(mark, panel, figure) ?? ([mark.colour ?? 1].flat().every(isColour) ? null : `has a colour that is none (1 to 7, ${Object.keys(ROLES).join(", ")})`);
       if (wrong) return `a mark "${mark.mark}" of ${where} ${wrong}`;
       size += MARKS[mark.mark].size(mark);
     }
@@ -795,7 +814,16 @@ function placesFor(m, i, wide, { sx, sy, plot }) {
 const heightOf = ({ height = 290, aspect, x, y }, wide = Infinity) => (aspect ? Math.max(LOWEST, Math.min(height, wide / ratioOf({ x, y }))) : height);
 const LOWEST = 120;
 /** How many times wider than high the domains of a panel are. */
-const ratioOf = ({ x, y }) => Math.abs((x.domain[1] - x.domain[0]) / (y.domain[1] - y.domain[0]));
+const ratioOf = ({ x, y }) => lengthOf(x) / lengthOf(y);
+/** How long an axis is in its own units; of a logarithmic one, in powers of ten. */
+const lengthOf = ({ domain: [from, to], scale }) => Math.abs(scale === "log" ? Math.log10(to / from) : to - from);
+
+/** A number at a logarithmic axis: 1000, 10⁷, 2·10⁻⁵. */
+function powerText(value) {
+  const [figure, power] = value.toExponential().split("e").map(Number);
+  if (Math.abs(power) < 5) return words(value);
+  return `${figure === 1 ? "" : `${figure}·`}10${[...String(power)].map((c) => "⁻⁰¹²³⁴⁵⁶⁷⁸⁹"["-0123456789".indexOf(c)]).join("")}`;
+}
 
 /** One panel: drawn when it is near what one sees (approach), and what a finger finds on it. */
 class Panel extends Chart {
@@ -849,6 +877,14 @@ class Panel extends Chart {
     super.drawBase(scale);
   }
 
+  sx(value) {
+    return this.panel.x.scale ? placesOf(this).sx(value) : super.sx(value);
+  }
+
+  sy(value) {
+    return this.panel.y.scale ? placesOf(this).sy(value) : super.sy(value);
+  }
+
   /** The room that the numbers and the names of the axes take, and these cut to their room. */
   settle(c) {
     c.font = `12px ${this.theme.font}`;
@@ -865,7 +901,7 @@ class Panel extends Chart {
     }
     if (aspect === "equal") {
       const { w, h } = this.plot;
-      const [wide, high] = [this.x, this.y].map(([from, to]) => Math.abs(to - from));
+      const [wide, high] = [x, y].map(lengthOf);
       const unit = Math.min(w / wide, h / high);
       this.options.margin.right += w - unit * wide;
       this.options.margin.top += h - unit * high;
@@ -883,6 +919,15 @@ class Panel extends Chart {
     if (categories) {
       const every = Math.ceil((across ? 24 : 14) / (room / (high - low)));
       return categories.map((text, k) => ({ at: k + 1, text })).filter(({ at }, k) => k % every === 0 && at >= low && at <= high);
+    }
+    if (this.panel[which].scale) {
+      const decade = room / Math.log10(high / low);
+      const [first, last] = [Math.floor(Math.log10(low)), Math.ceil(Math.log10(high))];
+      const at = (steps, every = 1) => Array.from({ length: last - first + 1 }, (_, k) => first + k).filter((power) => power % every === 0).flatMap((power) => steps.map((v) => Number(`${v}e${power}`))).filter((v) => v >= low && v <= high);
+      const least = across ? 40 : 18;
+      const tens = at([1], Math.ceil(least / decade));
+      // (2 and 5 between the powers of ten where these leave room, or are too few to read a value by.)
+      return (0.3 * decade > least || tens.length < 2 ? at([1, 2, 5]) : tens).map((v) => ({ at: v, text: powerText(v) }));
     }
     let { ticks, step } = niceTicks(low, high, Math.max(3, Math.floor(room / (across ? 90 : 48))));
     if (whole && high - low <= 24) {

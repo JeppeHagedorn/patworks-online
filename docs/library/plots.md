@@ -1004,3 +1004,34 @@ print(`RMSECV ${observed.toFixed(4)}; for p of at most 0.05 it has to be below $
 if (sizes.length > 1 && !batches) print("Samples were shuffled one by one: whole batches need at least 7 of them, all of one size. Samples of a batch resemble each other, so p comes out too low.");
 print("Every shuffle keeps the settings of the model. If you picked its number of components from the RMSECV curve, p comes out too low.");
 ```
+
+## classScores
+
+- Title: figure of the distances to two classes
+- Stage: validate
+- Purpose: Draws how far each sample is from two classes of a SIMCA or PLS-DA model.
+- Use it when: You want to see whether two classes come apart, and which samples are near the border. With SIMCA each distance is over its limit: left of the upright line a sample fits the one class, below the level line the other. At the lower left it fits both, at the upper right neither, which is where an unknown material belongs. With PLS-DA a sample gets the class whose side of the line it is on.
+- Not when: You count errors: draw the confusion matrix. The samples the model was fitted on lie closer to their class than new ones, so judge with others. PLS-DA has no limits: a sample of neither class is still on one side of the line. Samples of a third class are drawn too, and are nobody's error.
+- Also called: coomans plot, class distances, class membership, between two classes, figure, chart
+- Needs: classes
+- Compare with: SIMCA, PLSDA, outlierMap
+- Evidence: plots_patworks.json#classes.simca; plots_patworks.json#classes.plsda; classifiers_reference.json#simca[beer SNV, 2 PCs]; plsda_reference.json#models[beer SNV, centred, 5 LV]
+
+| Option | What it does | Unit | Default | Start with |
+| --- | --- | --- | --- | --- |
+| classes | The two classes; left out, the first two of the model | | none | the two that are mistaken for each other |
+| truth | The true class of each sample, for the colours, in place of that of the data | | none | leave out |
+| logScale | "auto" takes logarithmic axes when a distance is above 20; "none" and "all" decide it | | "auto" | "auto" |
+
+<!-- expect: \d+ of \d+ samples (fit only \S.*, \d+ fit both|are nearer to \S.*) -->
+```js
+// How do two classes come apart? SIMCA needs at least 3 samples of each class; with fewer, PLS-DA.
+const names = [...new Set(cal.classes)];
+const enough = names.every((name) => cal.classes.filter((other) => other === name).length > 3) && cal.cols > 3;
+const model = await pw.pipeline(enough ? pw.simca({ components: 1 }) : pw.plsda({ components: 1 })).fit(cal);
+const figure = await pw.plots.classScores(model, cal, {});
+plot(figure);
+const { info } = figure;
+print(enough ? `${info.numOnlyA} of ${cal.rows} samples fit only ${info.classes[0]}, ${info.numBoth} fit both` : `${info.numNearerA} of ${cal.rows} samples are nearer to ${info.classes[0]}`);
+print("These are the samples the model was fitted on: new ones lie farther away.");
+```

@@ -14,7 +14,7 @@ What each status means:
 
 A page view reproduces the question a PATworks plot answers, not its options or its look. A plot is ported when `pw.plots` answers the same question with the same numbers, from a script and in the Library; its look and MATLAB's linked windows are not. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser; rows added in wave 10 were not judged (–). No status claims equality with MATLAB, which has not been run.
 
-Summary: 245 ported, 48 partly ported, 0 in progress, 5 planned, 4 waiting for a real need, 21 excluded, 15 page view, 24 page view in part, 23 no page view yet (of 385).
+Summary: 246 ported, 48 partly ported, 0 in progress, 5 planned, 4 waiting for a real need, 21 excluded, 15 page view, 24 page view in part, 22 no page view yet (of 385).
 
 The 385 rows name 405 of the 410 public functions and classes; the other 5 are old names kept for compatibility, noted at the row of the current name.
 
@@ -428,7 +428,7 @@ The 385 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `blandAltman` | ported | – | – | `pw.plots.blandAltman`: the difference over the mean, with the bias and bias ± 1.96 SD, of a model and samples, of a cross-validation, or of two lists of numbers; one response. The page plots residuals against the measured value only |
 | `bootstrap` | ported | – | – | `pw.plots.bootstrap`: VIP, coefficients, loadings, weights or scores of `pw.bootstrapPLS` or `pw.bootstrapPCA` with both bands, and what leaves out zero or lies above `threshold`; it counts that for both, each variable by itself and all together, whichever is marked |
 | `candidates` | page view in part | – | – | `index.html#chart-grid-pls`, `index.html#chart-grid-pcr`: one cross-validation curve per preprocessing chain, the selected one thicker, each with its component count marked (`index.html#grid-table` lists them); missing: candidates of your own, the result of `pw.plsPathSearch` or `pw.gridSearch`, a tolerance line |
-| `classScores` | no page view yet | – | – | the Coomans plot; the numbers: `pw.simca` |
+| `classScores` | ported | – | – | `pw.plots.classScores`, the Coomans plot: the distances to two classes of a fitted `simca()` by its rule, with the limits at 1, or to two centroids of a `plsda()`; `classes`, `truth`, `logScale`; one entry of the legend for both limits; a distance of 0 on logarithmic axes is drawn at their lower end |
 | `coefficients` | ported | – | – | `pw.plots.coefficients`: `pls()`, `pcr()`, `mlr()`, `robustPls()`, `huberPls()`, `predictorEnvelope()`, a rotated PLS, and `svr()` and `lssvm()` with a linear kernel; of several responses the one that `response` names (never the first without a word, which PATworks draws). In the page: `index.html#chart-coef` (PLS and PCR) |
 | `comparison` | ported | – | – | `pw.plots.comparison`: of the result of `pw.pairedModelComparison`, a point for each sample with its two errors, or a bar for each batch, specimen or split (`view`, `level`); of several responses the one that `response` names (none: refused); no `Units`, as the result has none |
 | `confusion` | page view | – | – | `index.html#class-confusion-cv`, `index.html#class-confusion-test`: PLS-DA, counts |

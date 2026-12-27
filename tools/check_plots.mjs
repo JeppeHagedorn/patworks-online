@@ -2831,6 +2831,106 @@ console.log("\nplots.permutation(): PATworks' own tests, and the rule of the cri
   }), []);
 }
 
+console.log("\nA logarithmic axis\n");
+{
+  const figureOf = (x, y, mark) => ({ figure: 1, kind: "log", says: "s", panels: [{ x: { label: "x", ...x }, y: { label: "y", ...y }, marks: [mark] }] });
+  const [log, even] = [{ domain: [0.1, 100], scale: "log" }, { domain: [0, 1] }];
+  const points = { mark: "points", x: [1], y: [1] };
+  is("points, lines, limits and the line of equal values go with it", [points, { mark: "lines", x: [1, 2], y: [1, 2], count: 1 }, { mark: "rule", axis: "x", at: 1 }, { mark: "rule", slope: 1, intercept: 0 }].map((mark) => faultOf(figureOf(log, log, mark))), [null, null, null, null]);
+  is("what cannot stand on one is refused", [
+    figureOf({ domain: [0, 100], scale: "log" }, even, points), figureOf({ ...log, categories: ["a"] }, even, points), figureOf({ domain: [1, 2], scale: "sqrt" }, even, points),
+    figureOf(log, even, { mark: "rule", slope: 1, intercept: 0 }), figureOf(log, log, { mark: "rule", slope: 1, intercept: 2 }),
+    ...[{ mark: "bars", at: [1], to: [1] }, { mark: "cells", x: [1], y: [1], colour: [1] }, { mark: "span", from: [1], to: [2] }].map((mark) => figureOf(even, log, mark)),
+  ].map((figure) => faultOf(figure) !== null), Array(8).fill(true));
+}
+
+const { classScores } = pw.plots;
+/** The three classes of PATworks' tests, some rows changed. */
+const threeKinds = (change = (X) => X, more = {}) => {
+  const { X, axis, ids, classes } = upstream.classes;
+  const rows = change(X.map((row) => row.slice()));
+  return new pw.Dataset({ name: "classes", axis: Float64Array.from(axis), axisName: "Wavelength", axisUnit: "nm", X: Float64Array.from(rows.flat()), y: new Float64Array(rows.length).fill(NaN), ids, roles: (more.ids ?? ids).map(() => "calibration"), sourceRows: (more.ids ?? ids).map((_, i) => i), classes, className: "Class", ...more });
+};
+const ofKinds = { simca: await pw.pipeline(pw.simca({ components: upstream.classes.components })).fit(threeKinds()), plsda: await pw.pipeline(pw.plsda({ components: upstream.classes.components })).fit(threeKinds()) };
+/** Beer in the window and with the classes for which NumPy made its SIMCA and its PLS-DA. */
+const kinds = json(`${fixtures}classifiers_reference.json`);
+const beerKinds = (part) => pw.datasets.withClasses(beer, (row) => (row.reference < kinds.data.beer.thresholds[0] ? "low" : row.reference < kinds.data.beer.thresholds[1] ? "medium" : "high"), { name: "extract class" }).role(part).window(...kinds.data.beer.window);
+console.log("\nplots.classScores(): PATworks' own tests, and NumPy\n");
+{
+  const { simca, far, plsda } = upstream.classes;
+  const d = threeKinds();
+  const model = ofKinds.simca;
+  const figure = await classScores(model, d, { logScale: "none" });
+  sound("SIMCA of three classes", figure);
+  const [table] = figure.tables;
+  const found = await model.diagnostics(d);
+  const reduced = (k, i) => Math.max(found.reducedQ[3 * i + k], found.reducedT2[3 * i + k]);
+  within("the larger of Q and T², each over its limit, relative", relative(column(table, "Reduced distance to a"), d.ids.map((_, i) => reduced(0, i))), simca.tol);
+  is("who is within the limits is the model's own word", column(table, "Within the limits of b"), found.membership.map((row) => row[1]));
+  is("the limits, the classes and the label", [figure.info.limits, figure.info.classes, figure.panels[0].x.label, figure.info.scale], [simca.limits, simca.pair, simca.xLabel, "linear"]);
+  is("a dashed line at 1 on each axis", marksOf(figure, "rule").map(({ axis, at, dash }) => [axis, at, dash]), [["x", 1, true], ["y", 1, true]]);
+  const { numOnlyA, numOnlyB, numBoth, numNeither } = figure.info;
+  is("every sample is in one of the four fields", [numOnlyA + numOnlyB + numBoth + numNeither, numNeither >= 10, figure.card.length], [30, true, 2]);
+  is("a class for each colour", labels(figure), ["a", "b", "c", "Limit of each class (95 %)"]);
+  const [points] = marksOf(figure, "points");
+  is("a class takes a sample exactly where the point is at most at its line", [points.x, points.y].map((list) => Array.from(list, (v) => v <= 1)), [0, 1].map((k) => found.membership.map((row) => row[k])));
+
+  const missed = [];
+  for (const logScale of far.scales) {
+    const own = await classScores(model, threeKinds((X) => (X[0].fill(far.value), X)), { logScale });
+    sound(`a spectrum of 1e200, logScale "${logScale}"`, own);
+    const [{ x, y }] = marksOf(own, "points");
+    const [{ x: { domain } }] = own.panels;
+    if (own.tables[0].columns[2].values[0] !== Infinity || own.info.numOffScale !== 1 || ![...x, ...y].every((v) => v >= domain[0] && v <= domain[1]) || !(domain[0] < 1 && domain[1] > 1) || x.length !== 30 || !/^1 sample is farther away/.test(own.note)) missed.push(logScale);
+  }
+  is("a distance too large for a number is at the edge, and the table keeps it", missed, []);
+  const auto = await classScores(model, d);
+  is("distances above 20 need logarithmic axes, by themselves", [auto.info.scale, auto.panels[0].x.scale, auto.panels[0].y.scale, Math.max(...Array.from(auto.tables[0].columns[2].values)) > 20], ["log", "log", "log", true]);
+
+  const both = await classScores(ofKinds.plsda, d, { classes: plsda.pair, logScale: "none" });
+  sound("PLS-DA of three classes", both);
+  const { scores: T, labels: given } = await ofKinds.plsda.predict(d);
+  const { centroids } = ofKinds.plsda;
+  within("the distance to the mean scores of the class", apart(column(both.tables[0], "Score distance to c centroid"), d.ids.map((_, i) => Math.sqrt((T[2 * i] - centroids[4]) ** 2 + (T[2 * i + 1] - centroids[5]) ** 2))), plsda.tol);
+  is("no limits; the line where both are as near", [both.info.kind, marksOf(both, "rule").map(({ slope, dash }) => [slope, dash]), both.info.numNearerA + both.info.numNearerB], [plsda.kind, [[1, undefined]], 30]);
+  is("of the samples of these two classes, the nearer one is what the model says", d.ids.map((_, i) => i).filter((i) => i >= 10).every((i) => (column(both.tables[0], "Score distance to c centroid")[i] < column(both.tables[0], "Score distance to b centroid")[i] ? "c" : "b") === given[i]), true);
+
+  for (const rule of ["q", "t2", "combined"]) {
+    const own = await pw.pipeline(pw.simca({ components: 2, rule })).fit(d);
+    const { membership } = await own.diagnostics(d);
+    const drawn = await classScores(own, d);
+    is(`rule "${rule}": the line at 1 is where the class ends`, [0, 1].map((k) => Array.from(drawn.info.plotted[k], (v) => v <= 1)), [0, 1].map((k) => membership.map((row) => row[k])));
+  }
+
+  // NumPy's class models of the beers (classifiers_reference.json, plsda_reference.json).
+  const [calibration, test] = ["calibration", "test"].map(beerKinds);
+  const wanted = kinds.simca.find(({ name }) => name === "beer SNV, 2 PCs");
+  const ofBeers = await classScores(await pw.pipeline(pw.snv(), pw.simca({ components: 2 })).fit(calibration), test, { classes: ["low", "high"] });
+  sound("SIMCA of the beers", ofBeers);
+  const of = (name) => wanted.classes.indexOf(name);
+  within("20 beers against two class models are NumPy's, relative", Math.max(...["low", "high"].map((name) => relative(column(ofBeers.tables[0], `Reduced distance to ${name}`), wanted.q.map((row, i) => Math.max(row[of(name)] / wanted.qLimits[of(name)], wanted.t2[i][of(name)] / wanted.t2Limits[of(name)]))))), 1e-7);
+  const { models } = json(`${fixtures}plsda_reference.json`);
+  const five = models.find(({ name }) => name === "beer SNV, centred, 5 LV");
+  const near = await classScores(await pw.pipeline(pw.snv(), pw.plsda({ components: 5 })).fit(calibration), test, { classes: ["low", "medium"] });
+  within("... and to two centroids in the scores of a PLS-DA", Math.max(...["low", "medium"].map((name) => relative(column(near.tables[0], `Score distance to ${name} centroid`), five.testScores.map((row) => Math.hypot(...row.map((v, a) => v - five.centroids[of(name)][a])))))), 1e-7);
+
+  const bare = threeKinds(undefined, { classes: null, className: null });
+  const plain = await classScores(model, bare);
+  is("without true classes there is one colour and no column for them", [marksOf(plain, "points")[0].colour, column(plain.tables[0], "Class"), labels(plain).length], [undefined, undefined, 1]);
+  is("truth takes their place, and one without a class is grey", labels(await classScores(model, bare, { truth: d.ids.map((_, i) => (i ? (i < 9 ? 1 : 2) : null)) })).slice(0, 3), ["1", "2", "(missing)"]);
+  is("calls are refused, each with its reason", await unrefused(classScores, {
+    "a class that is not there": [[model, d, { classes: ["a", "zzz"] }], new RegExp(`"zzz" is not a class of the model \\("a", "b", "c"\\).*\\(${simca.error}\\)`)],
+    "one class": [[model, d, { classes: ["a"] }], /exactly two classes.*patworks:plot:Classes/],
+    "the same twice": [[model, d, { classes: ["a", "a"] }], /exactly two classes/],
+    "a regression": [[ofTests, data()], /^UNSUPPORTED_MODEL.*simca\(\) or plsda\(\); pls1 has none.*\(patworks:plot:ClassScoresModel\)/],
+    "another classifier": [[await pw.pipeline(pw.knn()).fit(d), d], /^UNSUPPORTED_MODEL.*knn has none/],
+    "what is not fitted": [[pw.pipeline(pw.simca()), d], /^NOT_FITTED/],
+    "no dataset": [[model], /takes a dataset/],
+    "a truth of other samples": [[model, d, { truth: ["a"] }], /^SHAPE_MISMATCH.*30, not 1.*\(patworks:plot:NoClass\)/],
+    "a scale that is none": [[model, d, { logScale: true }], /must be "auto", "none" or "all"/],
+  }), []);
+}
+
 // --------------------------------------------------------- several responses
 
 {
@@ -2885,6 +2985,10 @@ console.log("\nplots.permutation(): PATworks' own tests, and the rule of the cri
   await told("... and of data of several", () => pw.plots.outlierTriage(ofBoth, both), /^SEVERAL_RESPONSES.*data\.response\("Water"\)/);
   await same("where Q and T² come from", (d) => pw.plots.influence(ofBoth, d, { samples: 1 }));
   await told("... of a model of several asks which", () => pw.plots.influence(model, one), /data\.response\("Fat"\)/);
+  // (Classes need no reference value: with several responses they are drawn as with one.)
+  const kindsOf = (d) => pw.datasets.withClasses(d, Array.from(fat, (v) => (v > 11 ? "high" : "low")), { name: "Level" });
+  const classifier = await pw.pipeline(pw.plsda({ components: 2 })).fit(kindsOf(both));
+  await same("the distances to two classes", (d) => pw.plots.classScores(classifier, kindsOf(d)));
   await told("the scores of a model of several", () => pw.plots.scores(model, both), /^UNSUPPORTED_MODEL.*data\.response\("Fat"\)/);
 }
 
@@ -2931,6 +3035,7 @@ await called("plots.influence(): the arguments of a call", (d) => pw.plots.influ
 const runs = await Promise.all([2, 4].map((components) => pw.crossValidate(pw.pipeline(pw.pls({ components })), cal, { folds: 5 })));
 const compared = await pw.pairedModelComparison(cal, ...runs);
 const shuffled = await pw.permutationTest(pw.pipeline(pw.pls({ components: 2 })), cal, { numPermutations: 19 });
+await called("plots.classScores(): the arguments of a call", (d) => pw.plots.classScores(kindsOfBeer, d, { truth: Array.from(cal.y, (v) => (v > 11 ? "high" : "low")) }), { data: cal });
 {
   // Predictions, reference and options, changed right after the call.
   const given = () => [{ mine: Array.from(cal.y, (v) => v + 0.5), "cross-validation": Array.from(cal.y, (v) => 2 * v) }, new pw.Dataset({ ...cal, y: cal.y.slice() }), { metrics: "compact", title: "Mine" }];
@@ -3010,8 +3115,10 @@ const shuffled = await pw.permutationTest(pw.pipeline(pw.pls({ components: 2 }))
     "comparison(result)": () => pw.plots.comparison(compared),
     "comparison(result, { view })": () => pw.plots.comparison(compared, { view: "groups" }),
     "permutation(result)": () => pw.plots.permutation(shuffled),
+    "classScores(pls-da, data)": () => pw.plots.classScores(kindsOfBeer, thirds(cal)),
+    "classScores(simca, data)": () => pw.plots.classScores(ofKinds.simca, threeKinds()),
   };
-  const held = () => JSON.stringify([cal, beer, ofBeer.trainIds, pca.trainIds, pca.scores, cv.predictions, ofBeer.keptColumns, ofBeer.outputAxis, ofBeer.calibration.ids, kindsOfBeer.scores, kindsOfBeer.outputAxis, chosen, search.supportMask, search.intervals, resampled, ofBeer.coef, pca.axis, pca.components, pca.explainedVarianceRatio, carlo, compared, shuffled]);
+  const held = () => JSON.stringify([cal, beer, ofBeer.trainIds, pca.trainIds, pca.scores, cv.predictions, ofBeer.keptColumns, ofBeer.outputAxis, ofBeer.calibration.ids, kindsOfBeer.scores, kindsOfBeer.outputAxis, chosen, search.supportMask, search.intervals, resampled, ofBeer.coef, pca.axis, pca.components, pca.explainedVarianceRatio, carlo, compared, shuffled, kindsOfBeer.centroids, kindsOfBeer.classes]);
   const before = held();
   const reached = [];
   for (const [what, call] of Object.entries(calls)) {

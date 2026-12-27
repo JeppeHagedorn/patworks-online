@@ -20798,5 +20798,6 @@ export const plots = Object.freeze({
   mccvOutliers: (...args) => viaPart(plotPart, "mccvOutliers", args, false),
   comparison: (...args) => viaPart(plotPart, "comparison", args, false),
   permutation: (...args) => viaPart(plotPart, "permutation", args, false),
+  classScores: (...args) => viaPart(plotPart, "classScores", args, false),
 });
 // ============================================================ end of plots

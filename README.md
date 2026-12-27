@@ -6161,6 +6161,7 @@ plot(await pw.plots.influence(model, beer, { samples: ["T3", "C1"] }));     // w
 plot(await pw.plots.mccvOutliers(await pw.mccvOutlierMap(4, cal)));
 plot(await pw.plots.comparison(paired, { view: "groups" }));                   // of pw.pairedModelComparison()
 plot(await pw.plots.permutation(test, { alpha: 0.01 }));                       // of pw.permutationTest()
+plot(await pw.plots.classScores(simca, kinds, { classes: ["low", "high"] }));  // the Coomans plot
 ```
 
 PATworks' plots (`patworks.plot`, `patworks.plotting`), one after the other: the
@@ -6372,6 +6373,12 @@ where PATworks takes the first; the axes have no unit, which the result does not
 critical value, the last at which p is still at most `alpha`; tried against that
 rule, score by score, as PATworks' test does. What differs: the bars run evenly from
 the lowest score to the highest, where MATLAB rounds their edges.
+
+`plot.classScores`: the distances to two classes, of a `simca()` each over its limit
+and by its `rule`, of a `plsda()` in the scores to the centroids. What PATworks'
+tests state holds, and the distances of the beers are NumPy's to 10⁻⁷ for both. An
+axis of a figure may be logarithmic (`scale: "log"`), which comes by itself when a
+distance is above 20.
 
 A figure holds at most 2.5 million values, and those of one run at most 120 MB.
 Only the figures near what is on screen hold a bitmap, as Safari allows a page

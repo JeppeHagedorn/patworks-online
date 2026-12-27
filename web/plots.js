@@ -75,7 +75,7 @@ export function functions({ Dataset, PatworksError, engineCall, fitSteps, format
     return name ? `${name} (${text})` : text;
   }
 
-  const MODEL_NAMES = { pls1: "PLS", pcr: "PCR", mlr: "MLR", plsda: "PLS-DA", knnRegression: "KNN" };
+  const MODEL_NAMES = { pls1: "PLS", pcr: "PCR", mlr: "MLR", plsda: "PLS-DA", knnRegression: "KNN", simca: "SIMCA", knn: "KNN", discriminantAnalysis: "discriminant analysis" };
   const STEP_NAMES = { snv: "SNV", MeanCenter: "MC", RangeSelector: "Range", IndexSelector: "Selected" };
   /** A step in as few letters as a subtitle has room for: SG15 d1. */
   function stepText({ op, window, derivative, withStd }) {
@@ -3807,6 +3807,121 @@ export function functions({ Dataset, PatworksError, engineCall, fitSteps, format
     };
   }
 
+  /** True classes as text, one for each sample of a dataset: those of `truth`, or the dataset's own; null where neither has them, and "" for a sample without one. */
+  function truthOf(name, dataset, truth) {
+    if (truth === undefined || truth === null) return dataset.classes ? dataset.classes.map(String) : null;
+    if (!isList(truth) || truth.length !== dataset.rows) throw refuse("SHAPE_MISMATCH", `truth of ${name} is a list with the class of each sample: ${dataset.rows}${isList(truth) ? `, not ${truth.length}` : `; got ${shown(truth)}`}.`, "patworks:plot:NoClass");
+    return Array.from(truth, (one) => (one === null || one === undefined || Number.isNaN(one) || (typeof one === "string" && !one.trim()) ? "" : String(one)));
+  }
+
+  /** What a fitted classifier is and what it is shown on, for a subtitle. */
+  function aboutClassifier(model, dataset) {
+    const counts = [model.numComponentsFitted ?? model.components ?? []].flat();
+    const alike = counts.length && counts.every((count) => count === counts[0]);
+    return [describeModel(model, alike ? counts[0] : undefined, model.modelType === "plsda" ? "LV" : "PC"), describeData(dataset)].join("  ·  ");
+  }
+
+  /**
+   * classScores(model, dataset, { classes, truth, logScale, title, subtitle }):
+   * how far each sample is from two classes (patworks.plot.classScores, the
+   * Coomans plot). `model`: a fitted simca(), with the distances its `rule`
+   * decides by, each over its limit, so that a class takes what is at most 1; or
+   * a fitted plsda(), with the distances to the mean scores of the classes, of
+   * which a sample gets the nearer. `classes`: the two, the first two of the
+   * model if not said. `truth`: the true class of each sample, for the colours,
+   * in place of the dataset's. `logScale`: "auto" (logarithmic axes when a
+   * distance is above 20), "none" or "all".
+   */
+  async function classScores(model, data, options) {
+    const name = "plots.classScores()";
+    options ??= {};
+    onlyOptions(name, options, ["classes", "truth", "logScale", "title", "subtitle"]);
+    const { classes: asked, truth: given, logScale = "auto" } = options;
+    oneOf(name, "logScale", logScale, ["auto", "none", "all"]);
+    mustBeFitted(name, model, "patworks:plot:ClassScoresModel");
+    const simca = model?.modelType === "simca";
+    if (!simca && model?.modelType !== "plsda") throw refuse("UNSUPPORTED_MODEL", `${name} draws the distances to the classes of a fitted simca() or plsda(); ${whatIs(model)}.`, "patworks:plot:ClassScoresModel");
+    const dataset = datasetOf(name, data);
+    const known = model.classes.map(String);
+    const said = known.map((one) => JSON.stringify(one)).join(", ");
+    if (known.length < 2) throw refuse("TOO_FEW_CLASSES", `${name} compares two classes, and this model has only ${said}.`, "patworks:plot:Classes");
+    let pair = [0, 1];
+    if (asked !== undefined && asked !== null) {
+      if (!isList(asked) || asked.length !== 2 || String(asked[0]) === String(asked[1])) throw refuse("INVALID_OPTION", `classes of ${name} names exactly two classes of the model (${said}); got ${shown(asked)}.`, "patworks:plot:Classes");
+      pair = Array.from(asked, (one) => known.indexOf(String(one)));
+      if (pair.includes(-1)) throw refuse("INVALID_OPTION", `classes of ${name}: ${JSON.stringify(String(asked[pair.indexOf(-1)]))} is not a class of the model (${said}).`, "patworks:plot:Classes");
+    }
+    const [first, second] = pair.map((k) => known[k]);
+    const truth = truthOf(name, dataset, given);
+    const { rows: n, ids } = dataset;
+    const wide = known.length;
+
+    // The two distances of each sample, and whether each class takes it.
+    let distances;
+    let inside = null;
+    let [rule, confidence] = ["", NaN];
+    let warnings = [];
+    if (simca) {
+      const found = await model.diagnostics(dataset);
+      ({ rule, confidence } = found);
+      const larger = (q, t2) => (Number.isNaN(q) ? t2 : Number.isNaN(t2) ? q : Math.max(q, t2)); // (as MATLAB's max)
+      const by = { q: (q) => q, t2: (_, t2) => t2, combined: (q, t2) => Math.hypot(q, t2) / Math.SQRT2, both: larger }[rule];
+      distances = pair.map((k) => Float64Array.from({ length: n }, (_, i) => by(found.reducedQ[i * wide + k], found.reducedT2[i * wide + k])));
+      inside = pair.map((k) => found.membership.map((row) => row[k]));
+    } else {
+      const { scores: T, warnings: told = [] } = await model.predict(dataset);
+      warnings = told;
+      const cols = T.length / n;
+      distances = pair.map((k) => Float64Array.from({ length: n }, (_, i) => Math.hypot(...Array.from({ length: cols }, (_, a) => T[i * cols + a] - model.centroids[k * cols + a]))));
+    }
+
+    // The same range on both axes, with every finite distance and the limits at 1.
+    const finite = distances.map((list) => list.filter(Number.isFinite));
+    const top = Math.max(Number.EPSILON, 1.05 * Math.max(0, ...(rangeOf(...finite) ?? [])), simca ? 1.25 : 0);
+    const log = logScale === "all" || (logScale === "auto" && top > 20);
+    const isFar = distances.map((list) => Array.from(list, (v) => v === Infinity));
+    const far = ids.filter((_, i) => isFar[0][i] || isFar[1][i]).length;
+    const least = log ? (rangeOf(...finite.map((list) => list.filter((v) => v > 0)))?.[0] ?? Infinity) : 0;
+    const limits = log ? [Math.min(0.5, least / 1.5), 1.5 * top] : [0, far ? 1.1 * top : top];
+    const edge = (log ? 1.25 : far ? 1.05 : 1) * top;
+    // (A distance of 0 has no place on a logarithmic axis: at its lower end it is seen all the same.)
+    const plotted = distances.map((list) => list.map((v) => (v === Infinity ? edge : log && v === 0 ? limits[0] : v)));
+    const lost = ids.filter((_, i) => Number.isNaN(distances[0][i]) || Number.isNaN(distances[1][i])).length;
+
+    const colour = truth ? { ...colouring(name, dataset, truth), label: "Class" } : colouring(name, dataset);
+    const drawn = pointsAt({ x: plotted[0], y: plotted[1], ids, colour });
+    const notes = [...warnings, ...(far ? [`${samplesOf(far)} ${far === 1 ? "is" : "are"} farther away than a number can say, and drawn at the edge.`] : []), ...(lost ? [`${samplesOf(lost)} ${lost === 1 ? "has" : "have"} no distance, and ${lost === 1 ? "is" : "are"} not drawn.`] : []), ...drawn.notes];
+    const { title, subtitle } = headings(name, options, { title: "Class distances", subtitle: aboutClassifier(model, dataset) });
+    const many = (test) => ids.filter((_, i) => test(i)).length;
+    const regions = simca
+      ? { numOnlyA: many((i) => inside[0][i] && !inside[1][i]), numOnlyB: many((i) => !inside[0][i] && inside[1][i]), numBoth: many((i) => inside[0][i] && inside[1][i]), numNeither: many((i) => !inside[0][i] && !inside[1][i]) }
+      : { numNearerA: many((i) => distances[0][i] < distances[1][i]), numNearerB: many((i) => !(distances[0][i] < distances[1][i])) };
+    const card = simca
+      ? [`Only ${first} ${regions.numOnlyA}  ·  only ${second} ${regions.numOnlyB}`, `Both ${regions.numBoth}  ·  neither ${regions.numNeither}`]
+      : [`Nearer ${first} ${regions.numNearerA}  ·  nearer ${second} ${regions.numNearerB}`];
+    const label = (one) => (simca ? `Reduced distance to ${one}` : `Score distance to ${one} centroid`);
+    const axis = (one) => ({ label: `${label(one)}${log ? " (log)" : ""}`, domain: limits.slice(), ...(log && { scale: "log" }) });
+    return {
+      figure: FORM,
+      kind: "classScores",
+      title,
+      subtitle,
+      panels: [{
+        height: 420,
+        aspect: "equal",
+        x: axis(first),
+        y: axis(second),
+        marks: [...(simca ? ["x", "y"].map((way) => ({ mark: "rule", axis: way, at: 1, colour: "limit", dash: true })) : [{ mark: "rule", slope: 1, intercept: 0, colour: "reference" }]), drawn.points],
+      }],
+      legend: [...drawn.legend, simca ? { label: `Limit of each class (${percent(confidence)})`, colour: "limit", shape: "dash" } : { label: "As near to both", colour: "reference", shape: "line" }],
+      card,
+      ...withNote(notes),
+      says: `The distances of ${samplesOf(n)} to the classes ${first} and ${second}${colouredBy(colour)}: ${simca ? `${regions.numOnlyA} only in ${first}, ${regions.numOnlyB} only in ${second}, ${regions.numBoth} in both and ${regions.numNeither} in neither` : `${regions.numNearerA} nearer to ${first} and ${regions.numNearerB} nearer to ${second}`}.`,
+      tables: [{ name: "Distances", columns: [{ name: "Sample", values: ids }, ...(truth ? [{ name: "Class", values: truth }] : []), ...[first, second].map((one, k) => ({ name: label(one), values: distances[k] })), ...(simca ? [first, second].map((one, k) => ({ name: `Within the limits of ${one}`, values: inside[k] })) : [])] }],
+      info: { kind: simca ? "SIMCA" : "PLSDA", classes: [first, second], rule, confidence, limits: simca ? [1, 1] : [NaN, NaN], scale: log ? "log" : "linear", axisLimits: limits, plotted, numOffScale: far, ...regions },
+    };
+  }
+
   // Each on copies of what it is given, taken as it is called.
   return Object.fromEntries(Object.entries({
     spectra, scores, predicted,
@@ -3814,6 +3929,6 @@ export function functions({ Dataset, PatworksError, engineCall, fitSteps, format
     coefficients, importance, contributions, stability, regions, bootstrap,
     residuals, blandAltman, qq, residualDistribution, intervals, innerRelation,
     outlierMap, distances, latentDiagnostics, regressionInfluence, outlierTriage, influence, mccvOutliers,
-    comparison, permutation,
+    comparison, permutation, classScores,
   }).map(([name, make]) => [name, async (...given) => make(...given.map((value) => stable(value)))]));
 }
