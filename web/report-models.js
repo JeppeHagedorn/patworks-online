@@ -5,12 +5,13 @@
 // the form of a report (a content) is explained. Nothing is refitted. No DOM.
 // patworks.js loads this file with the first call.
 
+import { spectrumMark } from "./batches.js";
 import { stepName, walkSteps } from "./contract.js";
 import { functions as reportFunctions, whole } from "./reports.js";
 import { entryLabel } from "./sample-table.js";
 
 export function functions(needs) {
-  const { API_VERSION, Dataset, PatworksError, buildId, findColumn, numbersOf, onlyOptions, resolveSteps, scoreResponse, shown, sprintfG, stable, writtenApart } = needs;
+  const { API_VERSION, Dataset, PatworksError, buildId, findColumn, numbersOf, onlyOptions, resolveSteps, rowsOfFit, scoreResponse, shown, sprintfG, stable, writtenApart } = needs;
   const { badOption, draft, reportError, textGiven, titleOf } = reportFunctions(needs);
 
   // -------------------------------- the evidence of a calibration, as data
@@ -121,19 +122,31 @@ export function functions(needs) {
   }
 
   /**
-   * Of predictions that `what` made ({ ids, values, responseName or
-   * responseNames }), those of the response `chosen`: found by name, or by place
-   * where a side has no names (bResponseColumn.m). Different responses are never
-   * compared.
+   * The place among the responses `theirs` of the one that the report is of, or
+   * -1: by its name; by its place where a side has no names and there are as many.
+   * One name on both sides, such as "y2", and they count as names.
    */
-  function valuesOf(predictions, what, { at, name, names }) {
+  function placeOf(theirs, { at, names }) {
+    const same = (a, b) => nameKey(a) !== "" && nameKey(a) === nameKey(b);
+    const k = theirs.findIndex((other) => same(other, names[at]));
+    if (k >= 0 || theirs.length !== names.length || theirs.some((other) => names.some((name) => same(name, other)))) return k;
+    return unnamed(theirs) || unnamed(names) ? at : -1;
+  }
+
+  /**
+   * Of predictions that `what` made ({ ids, values, responseName or
+   * responseNames }), those of the response `chosen` (bResponseColumn.m). Different
+   * responses are never compared.
+   */
+  function valuesOf(predictions, what, chosen) {
+    const { at, name, names } = chosen;
     const theirs = predictions.responseNames ?? [predictions.responseName ?? ""];
     const q = theirs.length;
-    let k = theirs.findIndex((other) => nameKey(other) !== "" && nameKey(other) === nameKey(names[at]));
-    if (k < 0 && (unnamed(theirs) || unnamed(names)) && at < q && (q === 1 || q === names.length)) k = at;
+    const k = placeOf(theirs, chosen);
     if (k < 0) {
       const known = names.find((one) => theirs.some((other) => nameKey(other) !== "" && nameKey(other) === nameKey(one)));
-      throw mismatch(`${what} predicts ${quoted(theirs)}, and the reference values of cal are ${shown(name)}.${known === undefined ? "" : ` For a report of the other one: response: ${JSON.stringify(known)}.`}`);
+      const advice = known !== undefined ? ` For a report of the other one: response: ${JSON.stringify(known)}.` : q === 1 && names.length > 1 && unnamed(theirs) ? ` If they are the same, give the data with that response alone: cal.response(${JSON.stringify(names[at])}).` : "";
+      throw mismatch(`${what} predicts ${quoted(theirs)}, and the reference values of cal are ${shown(nameKey(names[at]) ? names[at] : name)}.${advice}`);
     }
     return q === 1 ? predictions.values : Float64Array.from({ length: predictions.values.length / q }, (_, i) => predictions.values[i * q + k]);
   }
@@ -146,24 +159,24 @@ export function functions(needs) {
    * app.js), or null: the log of the study on screen in the form of a recipe
    * (exposures null: none is kept), `testIds`, the test samples it is of, and
    * `hidden`: null, or { ids, shown }: every test sample whose results are hidden,
-   * here or in another study that a script can read; and { ids, probes } of the
-   * samples whose results the page shows, with three values of each spectrum.
+   * here or in another study that a script can read; and { ids, marks } of the
+   * samples whose results the page shows, with the mark of each spectrum
+   * (spectrumMark() in batches.js): whole, and as the page's own code cuts it.
    */
   const ofPage = (value) => (value !== null && typeof value === "object" && Array.isArray(value.testIds) && "hidden" in value ? value : null);
 
   /**
    * Whether row i of a dataset is a sample whose results the page shows: by its
-   * ID and its spectrum as it was measured. An ID alone does not tell: spectra
-   * that a script reads by themselves can be numbered from 1 as others are.
+   * ID and its whole spectrum as it was measured. An ID alone does not tell:
+   * spectra that a script reads by themselves can be numbered from 1 as others are.
    */
   function shownOnPage({ shown: parts }) {
     const places = parts.map(({ ids }) => new Map(ids.map((id, k) => [idKey(id), k])));
     return ({ ids, X, cols }, i) => {
-      const row = X.subarray(i * cols, (i + 1) * cols);
-      return parts.some(({ probes }, part) => {
-        const at = places[part].get(idKey(ids[i]));
-        return at !== undefined && [0, 1, 2].every((k) => row.includes(probes[3 * at + k]));
-      });
+      const at = places.map((place) => place.get(idKey(ids[i])));
+      if (at.every((k) => k === undefined)) return false;
+      const mark = spectrumMark(X.subarray(i * cols, (i + 1) * cols));
+      return at.some((k, part) => k !== undefined && parts[part].marks[k] === mark);
     };
   }
 
@@ -171,36 +184,35 @@ export function functions(needs) {
    * The option `confirmation`, in the form a recipe has it (whether the results
    * of the test set are held back, and the log), or false: no log. Without it
    * the page's own counts, where there is one: then every test set is held back
-   * while the page hides one, unless all its samples are known as others.
+   * while the page hides one, unless all its samples are known as others. A
+   * record that a script gives never stands in for that of the page it runs in.
    * { heldBack, exposures, log: "given", "page", "other" (the page's, of other
    * samples: not to be printed) or "none", checks, and of what the page hides:
-   * hiding(dataset): the ids of its rows that may not be used, hiddenIds,
-   * wayOut: what to do when that is wrong }.
+   * hiding(dataset): the ids of its rows that may not be used, isHidden(id), known
+   * (shownOnPage()), wayOut: what to do when that is wrong }.
    */
-  function confirmationOf(name, option, test) {
-    const page = ofPage(option) ?? ofPage(globalThis.confirmation);
+  function confirmationOf(name, option, cal, test) {
+    const page = ofPage(globalThis.confirmation) ?? ofPage(option);
     const hidden = page?.hidden ?? null;
-    const known = hidden && shownOnPage(hidden);
+    const known = hidden ? shownOnPage(hidden) : () => false;
     const hiddenIds = new Set((hidden?.ids ?? []).map(idKey));
+    const isHidden = (id) => hiddenIds.has(idKey(id));
     const unknown = hidden && test ? test.ids.filter((_, i) => !known(test, i)) : [];
-    const ofHidden = unknown.filter((id) => hiddenIds.has(idKey(id))).length;
+    const ofHidden = unknown.filter(isHidden).length;
     const checks = [];
     const byPage = option === undefined || option === null || ofPage(option) !== null;
     const testIds = new Set(page?.testIds.map(idKey));
     const own = Boolean(page?.exposures && (ofPage(option) || test?.ids.some((id) => testIds.has(idKey(id)))));
+    const wayOut = hidden ? ` The page hides the results of a test set; if these are other samples, ${OTHERS}.` : "";
+    const hiding = (data) => data.ids.filter((id, i) => (isHidden(id) || (hidden && data.roles?.[i] === "test")) && !known(data, i));
     if (byPage) {
-      if (!page) return { heldBack: false, exposures: null, log: "none", checks, hiding: () => [], hiddenIds, wayOut: "" };
-      const wayOut = hidden ? ` The page hides the results of a test set; if these are other samples, ${OTHERS}.` : "";
       if (unknown.length) {
         checks.push({
           rule: "hidden by the page", flagged: false,
           sentence: ofHidden ? `The page hides the results of ${ofHidden === test.rows ? "these test samples" : `${ofHidden} of these ${test.rows} test samples`}, so this report holds them back. If they are other samples with the same IDs, ${OTHERS}.` : `The page hides the results of a test set, and this report cannot tell whether these samples are of it, under other IDs or changed, so it holds their results back. If they are others, ${OTHERS}.`,
         });
       }
-      return {
-        heldBack: unknown.length > 0, exposures: own ? page.exposures : null, log: own ? "page" : page.exposures?.length ? "other" : "none", checks, hiddenIds, wayOut,
-        hiding: (data) => (hidden ? data.ids.filter((id, i) => (hiddenIds.has(idKey(id)) || data.roles?.[i] === "test") && !known(data, i)) : []),
-      };
+      return { heldBack: unknown.length > 0, exposures: own ? page.exposures : null, log: own ? "page" : page?.exposures?.length ? "other" : "none", checks, hiding, isHidden, known, wayOut };
     }
     const { testResultsShown, exposures } = Object(option);
     if (option !== false && typeof testResultsShown !== "boolean") {
@@ -208,8 +220,20 @@ export function functions(needs) {
     }
     if (exposures !== undefined && !(Array.isArray(exposures) && exposures.every((entry) => entry !== null && typeof entry === "object"))) throw new PatworksError("INVALID_OPTION", `exposures in confirmation of ${name} must be a list of entries { at, how, model }.`);
     // (The option is a record and no lock: it counts, and the report says that it did.)
-    if (testResultsShown !== false && unknown.length) checks.push({ rule: "hidden by the page", flagged: true, sentence: `The page hides the results of ${ofHidden ? "test samples with these IDs" : "a test set"}, and this report shows those of its test samples because its option confirmation says so.` });
-    return { heldBack: testResultsShown === false, exposures: option === false ? null : (exposures ?? (own ? page.exposures : null)), log: option === false ? "none" : exposures ? "given" : own ? "page" : "none", checks, hiddenIds: new Set(), wayOut: "", hiding: (data) => (testResultsShown === false ? data.ids.filter((_, i) => data.roles?.[i] === "test") : []) };
+    const flag = (rule, sentence) => checks.push({ rule, flagged: true, sentence });
+    const open = testResultsShown !== false;
+    if (open && unknown.length) flag("hidden by the page", `The page hides the results of ${ofHidden ? "test samples with these IDs" : "a test set"}, and this report shows those of its test samples because its option confirmation says so.`);
+    const inCal = open ? cal.ids.filter((id, i) => isHidden(id) && !known(cal, i)) : [];
+    if (inCal.length) flag("hidden by the page", `The page hides the results of samples with the IDs of ${countOf(inCal.length, "calibration row")} (${listed(inCal)}), and this report uses them because its option confirmation says so.`);
+    const given = option === false ? null : (exposures ?? (own ? page.exposures : null));
+    const alike = (a, b) => ["at", "how", "model"].every((key) => a[key] === b[key]);
+    const left = own ? page.exposures.filter((entry) => !(given ?? []).some((one) => alike(one, entry))).length : 0;
+    if (left) flag("log of the page", `The page keeps a log of looks at the results of test samples with these IDs, and ${left} of its ${countOf(page.exposures.length, "entry", "entries")} ${isAre(left)} not in this report, because its option confirmation ${given ? "gives another log" : "leaves the log out"}.`);
+    return {
+      heldBack: testResultsShown === false, exposures: given, log: option === false ? "none" : exposures ? "given" : own ? "page" : "none", checks, known,
+      // (Told to hold back, a report holds back what the page hides too.)
+      ...(open ? { hiding: () => [], isHidden: () => false, wayOut: "" } : { hiding: (data) => [...new Set([...data.ids.filter((_, i) => data.roles?.[i] === "test"), ...hiding(data)])], isHidden, wayOut }),
+    };
   }
 
   /**
@@ -223,7 +247,15 @@ export function functions(needs) {
     return new Dataset({ name: forModel ? name : "", axis, axisName, axisUnit, responseName: "", responseUnit: "", X, y: new Float64Array(ids.length).fill(NaN), ids, roles, sourceRows, source: {}, ...(forModel ? { groups, groupName, samples } : {}) });
   }
 
-  /** The rows of `test` whose spectrum is in `cal` too, number for number. */
+  /** Whether row i of one dataset and row k of another have the same spectrum, number for number. */
+  function sameSpectrum(a, i, b, k) {
+    const p = a.cols;
+    if (b.cols !== p) return false;
+    for (let j = 0; j < p; j++) if (!Object.is(a.X[i * p + j], b.X[k * p + j])) return false;
+    return true;
+  }
+
+  /** The rows of `test` whose spectrum is in `cal` too: [{ k, sameId: whether under the same ID }]. */
   function rowsInBoth(cal, test) {
     const p = cal.cols;
     const key = (X, row) => `${X[row * p]} ${X[row * p + (p >> 1)]} ${X[row * p + p - 1]}`;
@@ -233,11 +265,10 @@ export function functions(needs) {
       if (places.has(at)) places.get(at).push(i);
       else places.set(at, [i]);
     });
-    const alike = (i, k) => {
-      for (let j = 0; j < p; j++) if (!Object.is(cal.X[i * p + j], test.X[k * p + j])) return false;
-      return true;
-    };
-    return test.ids.flatMap((_, k) => ((places.get(key(test.X, k)) ?? []).some((i) => alike(i, k)) ? [k] : []));
+    return test.ids.flatMap((id, k) => {
+      const alike = (places.get(key(test.X, k)) ?? []).filter((i) => sameSpectrum(cal, i, test, k));
+      return alike.length ? [{ k, sameId: alike.some((i) => idKey(cal.ids[i]) === idKey(id)) }] : [];
+    });
   }
 
   /**
@@ -245,14 +276,15 @@ export function functions(needs) {
    * name, or by place where a side has no names, with their unit; or why there
    * are none (alignResponses.m).
    */
-  function testReferences({ at, name, names }, test) {
+  function testReferences(chosen, test) {
+    const { at, name, names } = chosen;
     const theirs = test.responseNames;
     const none = (note) => ({ y: new Float64Array(test.rows).fill(NaN), unit: "", note });
     if (!test.Y.some(Number.isFinite)) return none("the test set has no reference values");
-    let k = theirs.findIndex((other) => nameKey(other) !== "" && nameKey(other) === nameKey(names[at]));
-    if (k < 0 && theirs.length === names.length && (unnamed(names) || unnamed(theirs))) k = at;
-    if (k < 0 && unnamed(names)) return none(`the calibration responses have no names and the test set has ${countOf(theirs.length, "response")} (${theirs.join(", ")}) against ${names.length}, so they cannot be matched; name the responses of both sets`);
-    if (k < 0) return none(`the test set has no response named "${name}" (it has ${theirs.join(", ")})`);
+    const k = placeOf(theirs, chosen);
+    const someNamed = theirs.some((other) => names.some((one) => nameKey(one) !== "" && nameKey(one) === nameKey(other)));
+    if (k < 0 && unnamed(names) && !someNamed) return none(`the calibration responses have no names and the test set has ${countOf(theirs.length, "response")} (${theirs.join(", ")}) against ${names.length}, so they cannot be matched; name the responses of both sets`);
+    if (k < 0) return none(`the test set has no response named "${someNamed ? names[at] : name}" (it has ${theirs.join(", ")})`);
     const { y, responseUnit } = test.response(k);
     return y.some(Number.isFinite) ? { y, unit: responseUnit ?? "", note: "" } : none(`the test set has no reference values of ${name}`);
   }
@@ -337,23 +369,29 @@ export function functions(needs) {
   /** Which column of `cal` groups its samples: the one asked for, its groups, Batch, BatchID or Group, or repeated SampleIDs. */
   function groupingOf(cal, asked) {
     const names = cal.samples?.names ?? [];
+    /** Its labels, and how many rows have none. */
+    const labelled = (name) => {
+      const labels = labelsIn(cal, name);
+      return { labels, blank: labels.filter((label) => label === NO_LABEL).length };
+    };
     if (asked !== "") {
       try {
-        return { kind: "column", column: asked, labels: labelsIn(cal, asked) };
+        return { kind: "column", column: asked, ...labelled(asked) };
       } catch (error) {
         if (error.code !== "NO_COLUMN") throw error;
         throw reportError("GroupColumn", `groupColumn: ${error.message}`);
       }
     }
-    if (cal.groups) return { kind: "column", column: cal.groupName ?? "group", labels: labelsIn(cal, cal.groupName ?? "group") };
+    if (cal.groups) return { kind: "column", column: cal.groupName ?? "group", ...labelled(cal.groupName ?? "group") };
     const named = ["batch", "batchid", "group"].map((wanted) => names.find((name) => name.toLowerCase() === wanted)).find(Boolean);
-    if (named) return { kind: "column", column: named, labels: labelsIn(cal, named) };
+    if (named) return { kind: "column", column: named, ...labelled(named) };
     if (names.includes("SampleID")) {
       // (A sample without an ID is no repeat of another one.)
-      const labels = labelsIn(cal, "SampleID").map((label, i) => (label === NO_LABEL ? `(no ID, row ${i + 1})` : label));
-      if (new Set(labels).size < labels.length) return { kind: "replicates", column: "SampleID", labels };
+      const { labels: found, blank } = labelled("SampleID");
+      const labels = found.map((label, i) => (label === NO_LABEL ? `(no ID, row ${i + 1})` : label));
+      if (new Set(labels).size < labels.length) return { kind: "replicates", column: "SampleID", labels, blank };
     }
-    return { kind: "none", column: "", labels: null };
+    return { kind: "none", column: "", labels: null, blank: 0 };
   }
 
   /** The labels of the test set in that column, a whole number written as in cal ("10.0" and "10" are one); null without the column. */
@@ -398,7 +436,7 @@ export function functions(needs) {
    */
   function groupSummary(cal, test, asked, cv, heldBack, add) {
     const own = groupingOf(cal, asked);
-    const { kind, column, labels } = own;
+    const { kind, column, labels, blank } = own;
     if (kind === "none") {
       add("groups", false, "Samples are treated as independent: the data have no groups, no column Batch, BatchID or Group (name another with groupColumn) and no repeated sample IDs, so nothing was grouped.");
       return { kind, column, calibration: null, test: null, table: null };
@@ -429,7 +467,7 @@ export function functions(needs) {
       const divided = cv.splits && dividedGroups(labels, cv.splits);
       if (!divided) add("folds", false, `The cross-validation does not record its folds for these samples, so the report cannot tell whether a ${word} was kept in one fold.`);
       else if (!divided.length) add("folds", false, `Cross-validation kept every ${word} in one fold (${cv.splits.foldIds ? new Set(cv.splits.foldIds).size : cv.splits.length} splits): the cross-validated result estimates the performance on a new ${word}.`);
-      else add("folds", true, `Cross-validation split ${divided.length} of ${names.length} ${word}s between training and test (${listed(divided)}): the cross-validated result is optimistic for a new ${word}. Keep them together with crossValidate(template, cal${cal.groups && column === (cal.groupName ?? "group") ? "" : `.withGroups(${JSON.stringify(column)})`}, { method: "groups" }).`);
+      else add("folds", true, `Cross-validation split ${divided.length} of ${names.length} ${word}s between training and test (${listed(divided)}): the cross-validated result is optimistic for a new ${word}. Keep them together with crossValidate(template, cal${cal.groups && column === (cal.groupName ?? "group") ? "" : `.withGroups(${JSON.stringify(column)})`}, { method: "groups" })${blank ? `, once every row has a label in ${column} (${blank} ${blank === 1 ? "has" : "have"} none)` : ""}.`);
     }
     const listedToo = test && theirs.labels && !heldBack;
     const inTest = listedToo ? count(theirs.labels) : null;
@@ -452,10 +490,22 @@ export function functions(needs) {
     const inner = innerOf(fitted) ?? fitted.members?.[0];
     return inner ? fittedIds(inner) : null;
   }
-  /** Every row whose reference value it has learnt from, those of a correction made afterwards too. */
-  function learntIds(fitted) {
+  /**
+   * Every row whose reference value it has learnt from, those of a correction made
+   * afterwards and of its members too: [{ id, data, i }], row i of the dataset
+   * `data`, which is null where the model has kept the id alone.
+   */
+  function lessons(fitted) {
+    const kept = rowsOfFit(fitted) ?? [];
+    const has = new Set(kept.flatMap(({ ids }) => ids));
+    const alone = [...(fitted.trainIds ?? []), ...(fitted.trainingIds ?? []), ...(fitted.calibrationIds ?? []), ...(fitted.statistics?.ids ?? [])].filter((id) => !has.has(id));
     const inner = innerOf(fitted);
-    return new Set([...(fittedIds(fitted) ?? []), ...(fitted.statistics?.ids ?? []), ...[...(fitted.members ?? []), ...(inner ? [inner] : [])].flatMap((one) => [...learntIds(one)])]);
+    return [...kept.flatMap((data) => data.ids.map((id, i) => ({ id, data, i }))), ...alone.map((id) => ({ id, data: null, i: -1 })), ...[...(fitted.members ?? []), ...(inner ? [inner] : [])].flatMap(lessons)];
+  }
+  /** Where a dataset has the row of an id: by the id, or by one that differs in form alone; undefined for none. */
+  function placesOf({ ids }) {
+    const [exact, loose] = [(id) => id, idKey].map((form) => new Map(ids.map((id, i) => [form(id), i])));
+    return (id) => exact.get(id) ?? loose.get(idKey(id));
   }
 
   /** T² and Q of the rows the model was fitted on, against the limits for them; null when `cal` holds other spectra under their ids. */
@@ -623,34 +673,40 @@ export function functions(needs) {
    * What both reports do with the data before anything is computed from them:
    * { confirmation, heldBack, test, forModel (the test set as the page and as the
    * model may see it, without its results while they are held back), inBoth (the
-   * places of test spectra that are in cal too), chance (whether that can be one), ids (of the fit, or null), learnt
-   * (test samples that the model was fitted on) }. While results are held back, data
+   * places of test spectra that are in cal too), alike (of those that can be so by
+   * chance), ids (of the fit, or null), learnt (test samples that the model was
+   * fitted on), unsure (ids that cal and test share, where it is not known which
+   * of the two the model was fitted on) }. While results are held back, data
    * and models that would tell them are refused.
    */
   function begin(NAME, fitted, cal, test, option) {
-    const confirmation = confirmationOf(NAME, option, test);
+    const confirmation = confirmationOf(NAME, option, cal, test);
     const heldBack = confirmation.heldBack && Boolean(test);
     const { wayOut } = confirmation;
     const inCal = confirmation.hiding(cal);
-    if (inCal.length) throw reportError("Data", `cal holds ${countOf(inCal.length, "row")} with the role ${inCal.some((id) => confirmation.hiddenIds.has(idKey(id))) ? "or the ID of a test sample" : '"test"'} (${listed(inCal)}), and the results of the test set are held back: give the calibration rows alone (data.role("calibration")).${wayOut}`);
+    if (inCal.length) throw reportError("Data", `cal holds ${countOf(inCal.length, "row")} with the role ${inCal.some(confirmation.isHidden) ? "or the ID of a test sample" : '"test"'} (${listed(inCal)}), and the results of the test set are held back: give the calibration rows alone (data.role("calibration")).${wayOut}`);
 
     // From here on nothing sees the results of a test set that is held back.
     const forModel = heldBack ? withoutResults(test, true) : test;
     if (heldBack) test = withoutResults(test, false);
-    const inBoth = test ? rowsInBoth(cal, test) : [];
-    // (Of a few variables two samples can have the same values by chance: two flowers of iris do. Many such rows are no chance.)
-    const chance = cal.cols <= 20 && 2 * inBoth.length < test?.rows;
-    if (heldBack && inBoth.length && !chance) throw reportError("Data", `cal holds the spectra of ${countOf(inBoth.length, "test sample")} (${listed(inBoth.map((k) => test.ids[k]))}), and the results of the test set are held back: give a calibration set without them.${wayOut}`);
+    const twice = test ? rowsInBoth(cal, test) : [];
+    // (Of a few variables two samples can have the same values by chance: two flowers of iris do. Many such rows are no chance, nor is one with the same ID.)
+    const few = cal.cols <= 20 && 2 * twice.length < test?.rows;
+    const [inBoth, alike] = [true, false].map((sure) => twice.filter(({ sameId }) => (sameId || !few) === sure).map(({ k }) => k));
+    if (heldBack && inBoth.length) throw reportError("Data", `cal holds the spectra of ${countOf(inBoth.length, "test sample")} (${listed(inBoth.map((k) => test.ids[k]))}), and the results of the test set are held back: give a calibration set without them.${wayOut}`);
     const ids = fittedIds(fitted);
-    const learntFrom = learntIds(fitted);
-    const calibrationIds = new Set(cal.ids);
-    // (A model that has learnt from the test references tells them with its predictions.)
-    const learnt = test ? test.ids.filter((id) => learntFrom.has(id) && !calibrationIds.has(id)) : [];
+    // (A model that has learnt from the test references tells them with its predictions. An ID that both sets have, as
+    // two files that are numbered from 1 do, does not tell which of the two it learnt from: the spectrum does.)
+    const [atCal, atTest] = [placesOf(cal), test ? placesOf(test) : () => undefined];
+    const others = lessons(fitted).filter(({ id, data, i }) => atCal(id) === undefined || (data && !sameSpectrum(data, i, cal, atCal(id))));
+    const from = new Set(others.map(({ id }) => atTest(id)));
+    const learnt = test ? test.ids.filter((_, k) => from.has(k)) : [];
+    const unsure = test ? [...new Set(lessons(fitted).filter(({ id, data }) => !data && atCal(id) !== undefined && atTest(id) !== undefined).map(({ id }) => id))] : [];
     // (Also from hidden samples that are not in this test set; one that is here and shown is no secret.)
-    const here = new Set(test?.ids);
-    const secret = [...(heldBack ? learnt : []), ...[...learntFrom].filter((id) => confirmation.hiddenIds.has(idKey(id)) && !calibrationIds.has(id) && !here.has(id))];
+    const here = ({ id, data, i }) => atTest(id) !== undefined && (!data || sameSpectrum(data, i, test, atTest(id)));
+    const secret = [...new Set([...(heldBack ? learnt : []), ...others.filter((row) => confirmation.isHidden(row.id) && !here(row) && !(row.data && confirmation.known(row.data, row.i))).map(({ id }) => id)])];
     if (secret.length) throw reportError("Data", `The model was fitted on ${countOf(secret.length, "row")} with the ${secret.length === 1 ? "ID of a test sample" : "IDs of test samples"} (${listed(secret)}), and the results of the test set are held back: give a model that is fitted on the calibration set alone.${wayOut}`);
-    return { confirmation, heldBack, test, forModel, inBoth, chance, ids, learnt };
+    return { confirmation, heldBack, test, forModel, inBoth, alike, ids, learnt, unsure };
   }
 
   /** Whether `cal` has the ids of the rows of the fit, in any order. */
@@ -690,16 +746,17 @@ export function functions(needs) {
     ].map(({ of, text }) => ({ of, text: withoutId(text) }));
   }
 
-  /** The checks of which rows the model has seen, and of its fit. `error`: what is computed from cal. */
-  function rowChecks(fitted, { ids, learnt, inBoth, chance, heldBack, test }, sameRows, error, add) {
+  /** The checks of which rows the model has seen, and of its fit. `error`: what is computed from cal; `counted`: the rows that the fit left out and it counts. */
+  function rowChecks(fitted, { ids, learnt, unsure, inBoth, alike, heldBack, test }, sameRows, error, add, counted = []) {
     if (ids && !sameRows) add("rows of the fit", true, `These are not the rows the model was fitted on: what is called calibration here, ${error} too, is of the rows given to this report.`);
     else if (!ids) add("rows of the fit", false, `This model (${fitted.modelType ?? "of its kind"}) does not record the rows it was fitted on, so the report cannot tell whether cal holds them${heldBack ? ", nor whether it has learnt from the test samples" : ""}.`);
-    if (fitted.numOmittedRows) add("rows without a reference", false, `The model left out ${countOf(fitted.numOmittedRows, "row")} without a reference value (missingY: "omit"); its limits for calibration samples are of the others alone, so all samples are held against those for new ones here.`);
+    if (fitted.numOmittedRows) add("rows without a reference", false, `The model left out ${countOf(fitted.numOmittedRows, "row")} without a reference value${fitted.responseNames?.length > 1 ? " of every response" : ""} (missingY: "omit"); its limits for calibration samples are of the others alone, so all samples are held against those for new ones here.${counted.length ? ` ${counted.length} of them ${counted.length === 1 ? "has" : "have"} a value of this response (${listed(counted)}): ${error} and what goes with it count ${counted.length === 1 ? "it" : "them"}, though the model was not fitted on ${counted.length === 1 ? "it" : "them"}.` : ""}`);
     const doubts = [fitted, innerOf(fitted), ...(fitted.members ?? [])].flatMap((one) => one?.doubts ?? []);
     if (doubts.length) add("doubts about the fit", true, `The numbers of this model are in doubt: ${[...new Set(doubts)].join("; ")}.`);
     if (learnt.length) add("test samples in the fit", true, `The model was fitted on ${countOf(learnt.length, "row")} with the ${learnt.length === 1 ? "ID of a test sample" : "IDs of test samples"} (${listed(learnt)}): for these the test is not independent.`);
-    if (chance && inBoth.length) add("test samples in calibration", false, `${countOf(inBoth.length, "test sample")} ${inBoth.length === 1 ? "has" : "have"} the same values as a calibration sample (${listed(inBoth.map((k) => test.ids[k]))}): with ${countOf(test.cols, "variable")} that can be chance, or one sample in both sets.`);
-    else if (inBoth.length) add("test samples in calibration", true, `${countOf(inBoth.length, "test sample")} ${isAre(inBoth.length)} in the calibration set too, with the same spectrum (${listed(inBoth.map((k) => test.ids[k]))}): for these the test is not independent.`);
+    if (unsure.length) add("test samples in the fit", heldBack, `The calibration set and the test set share ${countOf(unsure.length, "ID")} (${listed(unsure)}), and this model does not record the spectra it learnt from, so the report cannot tell which of the two samples ${unsure.length === 1 ? "that was" : "those were"}.`);
+    if (alike.length) add("test samples in calibration", false, `${countOf(alike.length, "test sample")} ${alike.length === 1 ? "has" : "have"} the same values as a calibration sample (${listed(alike.map((k) => test.ids[k]))}): with ${countOf(test.cols, "variable")} that can be chance, or one sample in both sets.`);
+    if (inBoth.length) add("test samples in calibration", true, `${countOf(inBoth.length, "test sample")} ${isAre(inBoth.length)} in the calibration set too, with the same spectrum (${listed(inBoth.map((k) => test.ids[k]))}): for these the test is not independent.`);
   }
 
   function componentsCheck(fitted, cv, error, add) {
@@ -743,7 +800,7 @@ export function functions(needs) {
     const { units = cal.responseUnit ?? "", groupColumn = "" } = options;
     for (const [option, value] of [["units", units], ["groupColumn", groupColumn]]) if (typeof value !== "string") throw new PatworksError("INVALID_OPTION", `${option} of ${NAME} must be a text; got ${shown(value)}.`);
     const begun = begin(NAME, fitted, cal, test, options.confirmation);
-    const { confirmation, heldBack, forModel, inBoth, ids } = begun;
+    const { confirmation, heldBack, forModel, ids } = begun;
     test = begun.test;
     const cv = crossValidated(NAME, options.crossValidation, chosen);
     // (sbc() is fitted on spectra without the analyte: their response is another one.)
@@ -786,7 +843,8 @@ export function functions(needs) {
     }
     confirmation.checks.forEach((check) => checks.push(check));
     if (!heldBack && reference.note) add("test results", false, `RMSEP and the test-set checks are not reported: ${reference.note}.`);
-    rowChecks(fitted, begun, sameRows, "RMSEC", add);
+    const leftOut = new Set(fitted.omittedIds ?? []);
+    rowChecks(fitted, begun, sameRows, "RMSEC", add, cal.ids.filter((id, i) => leftOut.has(id) && Number.isFinite(cal.y[i])));
     if (units && reference.unit && cal.responseUnit && reference.unit !== cal.responseUnit && rows.some(({ set }) => set === "test")) add("units", true, `The reference values of the test set are in ${reference.unit}, those of the calibration set in ${cal.responseUnit}: they are compared as they are.`);
     componentsCheck(fitted, cv, "RMSECV", add);
     slopeAndBias(rows, pooled, heldBack, suffix, add);
@@ -922,10 +980,11 @@ export function functions(needs) {
           if (e.log === "other") builder.addText("The page keeps a log of looks at the results of its test set, but no test sample of this report has an ID of that set, so it is not printed: this report cannot say how often these results had been looked at. If they are the same samples under other IDs, give the log to the report: `{ confirmation }`.");
           else if (e.exposures === null) builder.addText("No log was given; this report cannot say how often these results had been looked at.");
           else {
-            builder.addText(`The page's own log${e.log === "page" ? ", as it was when the script started" : ""}: models whose test results it showed, and scripts run while they were hidden. Scripts run after that are not in it, nor is a look at the results outside the page.`);
+            builder.addText(`${e.log === "page" ? "The page's own log, as it was when the script started: models whose test results it showed" : "The log that was given for this report: models whose test results were shown"}, and scripts run while they were hidden. Scripts run after that are not in it, nor is a look at the results outside the page.`);
             if (e.exposures.length) builder.addTable(useOfTestSet(e.exposures), { caption: `Entries of the log (${e.exposures.length})`, maxRows: e.exposures.length });
             else builder.addText("The log has no entry.");
           }
+          e.checks.filter(({ rule }) => rule === "log of the page").forEach(({ sentence }) => plain(sentence));
         }
         builder.addSection("Settings", { level: 2 });
         if (e.model.settings.length) builder.addTable(e.model.settings.map(({ step, name, setting, value }) => ({ Step: step, Name: name, Setting: setting, Value: value })), { caption: "Settings of every step: its options and their values in this model (given or left at the default; nothing that a fit produces is listed)", maxRows: 120 });
@@ -1092,7 +1151,7 @@ export function functions(needs) {
 
   /** The scores of each sample on the latent variables of the model: [a list per sample]. */
   function latentScores(fitted, { scores, components, labels }) {
-    if (fitted.modelType === "simca") throw new PatworksError("UNSUPPORTED_MODEL", "a SIMCA model has one principal component model per class, so there is no common score space for all samples; Class distances gives the distance of each sample to the class models");
+    if (fitted.modelType === "simca") throw new PatworksError("UNSUPPORTED_MODEL", "a SIMCA model has one principal component model per class, so there is no common score space for all samples");
     if (!scores || !Number.isInteger(components) || scores.length !== labels.length * components) throw new PatworksError("UNSUPPORTED_MODEL", "scores need a model with latent variables, plsda()");
     return Array.from({ length: labels.length }, (_, i) => Array.from(scores.subarray(i * components, (i + 1) * components)));
   }
@@ -1280,6 +1339,8 @@ export function functions(needs) {
       return at < 0 ? [] : e.notShown.splice(at, 1);
     };
     const lacks = { distances: apart("Distances to the classes", "distances"), scores: apart("Scores of the samples", "scores") };
+    // (What there is instead, if there is.)
+    if (e.distances?.[0].of === "SIMCA") lacks.scores = lacks.scores.map((one) => ({ ...one, reason: `${one.reason}; ${asked.has("distances") ? "Class distances gives" : 'the section "distances" gives'} the distance of each sample to the class models` }));
     const notHere = (entries) => entries.forEach(({ item, reason, expected }) => builder.addNotShown(item, reason, { expected }));
     // (Only what was asked for can be missed.)
     const unasked = new Set([["Distances to the classes", "distances"], ["Scores of the samples", "scores"]].flatMap(([item, section]) => (asked.has(section) ? [] : [item])));

@@ -2433,6 +2433,11 @@ function spectraDigest(X) {
 
 /** The digest of the raw calibration spectra of a fitted source (spectraDigest), when it may need one (recordCalibrationDigest). */
 const calibrationDigests = new WeakMap();
+/**
+ * The datasets that a fitted model learnt from, as references: a report tells by them whether that was the calibration set
+ * or a test set with the same ids (begin() in report-models.js). dispose() of a fitted pipeline lets go of them.
+ */
+const fitRows = new WeakMap();
 
 /**
  * Record the digest of a fitted source's raw calibration spectra only when
@@ -2444,6 +2449,7 @@ const calibrationDigests = new WeakMap();
  * start module cannot classify counts as learned (the digest is kept).
  */
 function recordCalibrationDigest(fitted, steps, dataset) {
+  fitRows.set(fitted, [dataset]);
   const pre = steps.length && isAnyModel(steps[steps.length - 1]) ? steps.slice(0, -1) : steps;
   const first = pre.findIndex((s) => declared(s).item !== "plain");
   const plain = first < 0 ? pre : pre.slice(0, first);
@@ -3788,6 +3794,7 @@ class FittedPipeline {
     this.model = null;
     this.preprocessor = null;
     exportRows.delete(this);
+    fitRows.delete(this);
   }
 }
 
@@ -10676,6 +10683,7 @@ class FittedConformal {
     this.numCalibrationRows = calibration.rows;
     this.trainingIds = training.ids.slice();
     this.calibrationIds = calibration.ids.slice();
+    fitRows.set(this, [training, calibration]);
     // Positions in the dataset given to fit() (null after fitCalibration).
     this.trainingIndices = null;
     this.calibrationIndices = null;
@@ -13339,6 +13347,7 @@ class FittedBiasCorrected {
     this.axis = model.axis;
     this.responseName = model.responseName ?? dataset.responseName;
     this.responseUnit = model.responseUnit ?? dataset.responseUnit;
+    fitRows.set(this, [dataset]);
     const fit = JSON.parse(handle.statistics);
     this.intercept = fit.intercept[0];
     this.slope = fit.slope[0];
@@ -20751,7 +20760,7 @@ export function assessMethodPerformance(...args) {
 
 // ---- reports
 const reportPart = laterPart("The reports", () => import("./reports.js"), () => ({ API_VERSION, PatworksError, REPORT_STYLE, escapeHTML, onlyOptions, shown, sprintfG }));
-const modelReportPart = laterPart("The reports", () => import("./report-models.js"), () => ({ API_VERSION, Dataset, PatworksError, REPORT_STYLE, buildId, escapeHTML, findColumn, numbersOf, onlyOptions, resolveSteps, scoreResponse, shown, sprintfG, stable, writtenApart }));
+const modelReportPart = laterPart("The reports", () => import("./report-models.js"), () => ({ API_VERSION, Dataset, PatworksError, REPORT_STYLE, buildId, escapeHTML, findColumn, numbersOf, onlyOptions, resolveSteps, rowsOfFit: (fitted) => fitRows.get(fitted), scoreResponse, shown, sprintfG, stable, writtenApart }));
 /** The result of assessMethodPerformance() as one page to save, its tables inside it as CSV files: (assessment, { title }) => { name, html, files, tables, notShown, ... }. See reports.js. */
 export function writeMethodPerformanceReport(...args) {
   return viaPart(reportPart, "writeMethodPerformanceReport", args, false);

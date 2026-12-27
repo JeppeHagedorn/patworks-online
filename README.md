@@ -6332,9 +6332,11 @@ are flagged. An item that fails is a sentence with the reason, on the page, in
 
 Several responses: a report is of one, `response` (a name, or its place from 0;
 the first when not given, as in PATworks). It is found by name in the model, the
-cross-validation and the test set, by place only where a side has no names; a
-model that does not predict it is refused, a test set without it is predicted
-and not scored. T² and Q are of the whole model.
+cross-validation and the test set, by place only where a side has no names and
+there are as many; the names y1, y2 that nobody gave count as soon as both sides
+have one of them. A model that does not predict it is refused, a test set without
+it is predicted and not scored. T² and Q are of the whole model. Rows that a fit
+left out for want of another response are counted in RMSEC, which the page says.
 
 With `confirmation: { testResultsShown: false }`, in the form a recipe has it, the
 references (of every response), classes, columns and the name of the test set are
@@ -6342,7 +6344,9 @@ dropped before anything is computed from them; of its groups or sample IDs only
 how many are in the calibration set too is said, and messages about its rows are
 not printed. A model that has learnt from test samples (a bias correction or a
 member of an ensemble too), and test spectra among those of the calibration, are
-refused then, as they would tell the results. Two test sets that differ only in
+refused then, as they would tell the results. Where both sets are numbered alike,
+the spectra that the model learnt from tell of which of the two it is; of a model
+that keeps only its ids the report says, with a flag, that it cannot tell. Two test sets that differ only in
 what is dropped give the same page and files, to the byte. Without a log the report
 says that it has none.
 
@@ -6350,18 +6354,20 @@ In the Script cell the option is not needed: the page hands its blind-mode log t
 each script, as `confirmation`, with the test samples it is of. While it hides test
 results (of the study on screen, of beer behind a file, of the file under a split or
 with other columns), a report holds back those of every test set, but for samples
-that it knows as others: with the ID and the spectrum, as measured, of one whose
-results the page shows. So the same samples under other names, averaged, cut or
-renumbered are held back too; and so are those of an unrelated study, for which the
+that it knows as others: with the ID and the spectrum, number for number, of one whose
+results the page shows, whole or in the window of the model on screen. So the same samples under other names, averaged, cut or
+renumbered are held back too; and so are shown samples that are cut or averaged, and
+those of an unrelated study, for which the
 report names the way out, `confirmation: false`. Hidden samples in `cal` or in the
-fit are refused. An option that says otherwise wins, as it is a record and no lock,
-and the report raises a flag about it. Once the results are shown the report prints
+fit are refused, also with `testResultsShown: false`. An option that says otherwise
+wins, as it is a record and no lock, and the report raises a flag about it, as it does
+when the option leaves entries of the page's log out, before the reveal or after. Once the results are shown the report prints
 every entry of the log, as it was when the script started, and what the log leaves
 out: scripts run after the reveal. For test samples without an ID of the page's test
 set it says that there is a log and does not print it. A report cannot see test rows
 that are given to it as calibration rows under another role and ID, nor results of a
 file that is not on screen; `report.create` prints what it is given.
-`tools/check_reports_page.mjs` tries thirteen ways around it in the page.
+`tools/check_reports_page.mjs` tries fifteen ways around it in the page.
 
 Errors, T², Q and limits of beer and the binomial chance of samples outside are
 held to NumPy and SciPy (`tools/make_reports_reference.py`), read back from the
@@ -6400,8 +6406,9 @@ the random forest. Differences from PATworks: no pictures, and the matrices, dis
 and no count of rows without a class, as a dataset has classes in every row or in none;
 a table of every sample; the added warnings of the report of a calibration, and one for
 a test set whose classes have another name. With 20 variables or fewer a test sample
-with the values of a calibration sample is mentioned, not flagged, as that can be
-chance: two flowers of iris are alike.
+with the values of a calibration sample under another ID is mentioned, not flagged or
+refused, as that can be chance (two flowers of iris are alike), unless half of the
+test samples are so. With the same ID it is the same sample.
 
 <!-- ---- -->
 
@@ -6505,7 +6512,8 @@ script, and nothing carries over between runs. Inside a script:
   name again replaces the file, and the next run removes the buttons. A CSV
   file saved so opens in the page as a new study, with the same numbers;
 - `confirmation` is the page's blind-mode log and what it hides, as they were when the
-  script started ([reports](#reports-as-one-file) read it by themselves);
+  script started ([reports](#reports-as-one-file) read it by themselves). A script
+  cannot change it;
 - `select("T2")` selects a beer on the page;
 - `files["name"]` holds the attached files (*Attach files…*, or *Open
   spectra…*): text as a string (CSV, JCAMP-DX, reference tables, JSON

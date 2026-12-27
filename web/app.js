@@ -14,7 +14,7 @@ import { attachPreprocessingCard, showPreprocessing } from "./prep-card.js";
 import { fitNumberFields } from "./analysis.js";
 // The minus sign U+2212 in numeric fields (see acceptMinusSign).
 import { asciiMinus, acceptMinusSign } from "./analysis.js";
-import { BATCH_UNITS, batchCodes, batchDigest, batchSummary, batchTable, batchesFromPattern, batchesFromRuns, batchesFromTable, digest32, errorsOf, leakedBatches, sharedBatches, suggestPattern, wholeBatchFolds } from "./batches.js";
+import { BATCH_UNITS, batchCodes, batchDigest, batchSummary, batchTable, batchesFromPattern, batchesFromRuns, batchesFromTable, digest32, errorsOf, leakedBatches, sharedBatches, spectrumMark, suggestPattern, wholeBatchFolds } from "./batches.js";
 import { countSideColumns, readBatchTable } from "./csv.js";
 import { Chart as BaseChart, marker, padded, rampColor, rampGradient, readTheme } from "./plot.js";
 import { isPressed, released, watchPresses, whenReleased } from "./press.js";
@@ -7342,18 +7342,30 @@ function scriptConfirmation() {
   const own = hiddenKeysOf(fileKeyOf(info().key));
   const testsOf = (key) => (key === info().key ? study.test.ids : isSplitKey(key) ? splitEntriesOf(key).flatMap((entry) => entry.split.testIds) : key === "beer" ? beer.study.test.ids : splitBase().study.test.ids);
   const idsOf = (keys) => new Set(keys.flatMap(testsOf));
-  /** The samples of a study that are not among `ids`, with the values of each spectrum at a quarter, half and three quarters of the axis. */
-  const shownOf = ({ cal, test }, ids) =>
-    [cal, test].map((set) => {
-      const { cols, data } = set.X;
-      const rows = set.ids.flatMap((id, i) => (ids.has(id) ? [] : [i]));
-      return { ids: rows.map((i) => set.ids[i]), probes: Float64Array.from({ length: 3 * rows.length }, (_, k) => data[rows[Math.floor(k / 3)] * cols + Math.floor(((1 + (k % 3)) * cols) / 4)]) };
+  /**
+   * The samples of `of` that are not among `ids`, with the mark of each spectrum in every copy of its data that is given. One
+   * that has the spectrum of a hidden sample is left out: it would not tell the two apart.
+   */
+  const shownOf = (of, ids, copies) =>
+    copies.map(({ ids: all, X, cols }) => {
+      const marks = all.map((_, i) => spectrumMark(X.subarray(i * cols, (i + 1) * cols)));
+      const secret = new Set(marks.filter((_, i) => ids.has(all[i])));
+      const open = new Set([...of.cal.ids, ...of.test.ids].filter((id) => !ids.has(id)));
+      const rows = all.flatMap((id, i) => (open.has(id) && !secret.has(marks[i]) ? [i] : []));
+      return { ids: rows.map((i) => all[i]), marks: rows.map((i) => marks[i]) };
     });
+  /** The spectra on screen as a script has them: filled or with their gaps, whole or in the window of the model. */
+  const copies = () => {
+    const { from, to } = displayed();
+    const { gaps } = info();
+    const back = gaps?.count ? [new pw.Dataset({ ...studyDataset, X: withGaps(studyDataset.X, gaps.cells) })] : [];
+    return [studyDataset, ...back].flatMap((data) => [data, data.window(from, to)]);
+  };
   const [here, ofBeer] = [own, hiddenBeerKeys()].map(idsOf);
   const ids = [...new Set([...here, ...ofBeer])];
   return {
     blind: state.blind, testResultsShown: !testHidden(), exposures: state.audit ? readableLog() : null, testIds: study.test.ids,
-    hidden: ids.length ? { ids, shown: [...shownOf(study, here), ...shownOf(beer.study, ofBeer)] } : null,
+    hidden: ids.length ? { ids, shown: [...shownOf(study, here, copies()), ...shownOf(beer.study, ofBeer, [beer.dataset])] } : null,
   };
 }
 /**

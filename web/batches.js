@@ -29,6 +29,25 @@ export function digest32(text) {
   return h.toString(16).padStart(8, "0");
 }
 
+/**
+ * A mark of one spectrum, all its numbers in order: a whole number below 2^53
+ * (cyrb53 of the words of its float64 bits). The same numbers give the same
+ * mark; -0 counts as 0, a gap (NaN) as a gap. Not a secret: it tells spectra apart.
+ */
+export function spectrumMark(row) {
+  const words = new Uint32Array(Float64Array.from(row, (v) => (v === 0 ? 0 : v === v ? v : NaN)).buffer);
+  let [a, b] = [0xdeadbeef, 0x41c6ce57];
+  for (let k = 0; k < words.length; k++) {
+    a = Math.imul(a ^ words[k], 2654435761);
+    b = Math.imul(b ^ words[k], 1597334677);
+    a ^= a >>> 15; // (the words of round numbers differ in their upper bits alone, which a product never brings down)
+    b ^= b >>> 13;
+  }
+  a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
+  b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
+  return 4294967296 * (2097151 & b) + (a >>> 0);
+}
+
 /** { codes, names }: a number per row, 0 for the first batch met, 1 for the next, ... and the batch of each number. */
 export function batchCodes(labels) {
   const seen = new Map();

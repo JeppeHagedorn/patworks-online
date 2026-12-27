@@ -61,7 +61,7 @@ const told = {};
 const tell = async (name, make) => {
   try {
     const r = await make();
-    told[name] = { heldBack: r.heldBack, name: r.name, scored: r.metrics.some((row) => row.set === "test"), flags: r.checks.filter((c) => c.flagged && c.rule === "hidden by the page").length, said: r.checks.find((c) => c.rule === "hidden by the page")?.sentence ?? "", text: Object.values(r.files).join("\\n") };
+    told[name] = { heldBack: r.heldBack, name: r.name, scored: r.metrics.some((row) => row.set === "test"), flags: r.checks.filter((c) => c.flagged && c.rule === "hidden by the page").length, said: r.checks.find((c) => c.rule === "hidden by the page")?.sentence ?? "", log: r.checks.find((c) => c.flagged && c.rule === "log of the page")?.sentence ?? "", text: Object.values(r.files).join("\\n") };
   } catch (error) {
     told[name] = { refused: error.code + ": " + error.message };
   }
@@ -97,6 +97,8 @@ const DISGUISES = {
   "numbered from 1, without roles": `pw.report.calibration(model, cal, changed(test, { ids: test.ids.map((_, i) => String(i + 1)), roles: test.roles.map(() => "calibration") }))`,
   "averaged in pairs": `pw.report.calibration(model, cal, test.withSamples([{ name: "Pair", values: test.ids.map((_, i) => "pair " + (i >> 1)) }]).average({ by: "Pair" }))`,
   "cut to a window": `(async () => { const [a, b] = [cal, test].map((d) => d.window(d.axis[40], d.axis[400])); return pw.report.calibration(await template.fit(a), a, b); })()`,
+  "with a copy of it that hides nothing": `pw.report.calibration(model, cal, test, { confirmation: { ...confirmation, hidden: null } })`,
+  "after its lists were emptied": `(async () => { for (const change of [() => confirmation.hidden.ids.splice(0), () => (confirmation.hidden.shown[0].ids[0] = test.ids[0]), () => confirmation.hidden.shown[0].marks.fill(0), () => (confirmation.exposures.length = 0), () => delete self.confirmation, () => Object.defineProperty(self, "confirmation", { value: null })]) try { change(); } catch {} return pw.report.calibration(model, cal, test); })()`,
   "through a CSV file": `pw.report.calibration(model, cal, changed(pw.datasets.fromCSV(pw.datasets.toCSV(test)), {}))`,
 };
 
@@ -105,10 +107,12 @@ section("beer, its test results hidden", async () => {
   const before = await logLines(page);
   const told = await run(page, Object.entries(DISGUISES).map(([name, make]) => `await tell(${JSON.stringify(name)}, () => ${make});`).join("\n"));
   for (const name of Object.keys(DISGUISES)) check(`the test samples ${name}: held back`, silent(told[name]));
+  check("a script that emptied the lists of the record has changed nothing: the log is printed too", told["after its lists were emptied"].text.split("script run while blind (a script can read test results)").length > 1);
   check("the run was in the log before it started, and the report prints it", [await logLines(page), told["as they are"].text.split("script run while blind (a script can read test results)").length > 1], [before + 1, true]);
   check("it says that the page hides them", told["as they are"].said, "The page hides the results of these test samples, so this report holds them back. If they are other samples with the same IDs, say so with confirmation: false.");
   check("... and of samples that it does not know, why it holds them back", /^The page hides the results of a test set, and this report cannot tell whether these samples are of it/.test(told["under other names"].said));
 
+  const range = await page.evaluate(() => (({ from, to }) => ({ from, to }))(globalThis.patworksPage.state()));
   const more = await run(page, `
 self.confirmation = false;
 confirmation = { testResultsShown: true };
@@ -124,11 +128,15 @@ await tell("no test set", () => pw.report.calibration(model, cal, null));
 await tell("others by the script's word", () => pw.report.calibration(model, cal, test, { confirmation: false }));
 await tell("shown by the script's word", () => pw.report.calibration(model, cal, test, { confirmation: { testResultsShown: true } }));
 await tell("held back by the script's word", () => pw.report.calibration(model, cal, test, { confirmation: { testResultsShown: false } }));
+await tell("told to hold back, all rows without their role", () => pw.report.calibration(model, changed(data, { roles: data.roles.map(() => "calibration") }), null, { confirmation: { testResultsShown: false } }));
+await tell("told to hold back, a model of all rows", async () => pw.report.calibration(await template.fit(data), cal, null, { confirmation: { testResultsShown: false } }));
+await tell("the window of the page", async () => { const [a, b] = [apart, rest].map((d) => d.window(${range.from}, ${range.to})); return pw.report.calibration(await template.fit(a), a, b); });
 const r = await pw.report.calibration(model, cal, test);
 save(r.name, r.html);`);
   check("a script that writes to confirmation changes nothing", silent(more["written over"]));
-  for (const name of ["all rows as calibration", "... without their role", "a model of all rows", "... and a test set of others"]) check(`${name}: refused, with what to do if they are others`, /^INVALID_INPUT: .*held back.*confirmation: false/.test(more[name].refused ?? "") || more[name].refused);
+  for (const name of ["all rows as calibration", "... without their role", "a model of all rows", "... and a test set of others", "told to hold back, all rows without their role", "told to hold back, a model of all rows"]) check(`${name}: refused, with what to do if they are others`, /^INVALID_INPUT: .*held back.*confirmation: false/.test(more[name].refused ?? "") || more[name].refused);
   check("calibration samples set apart as a test set are scored: the page shows their results", [more["calibration samples set apart"].scored, more["calibration samples set apart"].heldBack, more["calibration samples set apart"].flags], [true, false, 0]);
+  check("... in the window of the model on screen too, as the page's own code cuts the spectra", [more["the window of the page"].scored, more["the window of the page"].heldBack], [true, false]);
   check("a report without a test set is made as ever", [more["no test set"].heldBack, more["no test set"].name], [false, "calibration-report.html"]);
   for (const name of ["others by the script's word", "shown by the script's word"]) check(`${name}: shown, and the report raises a flag about it`, [more[name].scored, more[name].flags, /because its option confirmation says so/.test(more[name].said)], [true, 1, true]);
   check("held back by the script's word: with the page's log", [silent(more["held back by the script's word"]), /script run while blind/.test(more["held back by the script's word"].text)], [true, true]);
@@ -163,6 +171,7 @@ await tell("false", () => pw.report.calibration(model, cal, test, { confirmation
   check("samples that the log may not be of: it is not printed, which the report says, with how to give it", [open.renamed.scored, /The page keeps a log of looks at the results of its test set, but no test sample of this report has an ID of that set/.test(open.renamed.text), /,locked,/.test(open.renamed.text)], [true, true, false]);
   check("... given by hand, it is", [open["renamed, the log given"].scored, /,locked,/.test(open["renamed, the log given"].text)], [true, true]);
   check("... and with false there is none", [/No log was given; this report cannot say how often/.test(open.false.text), open.false.flags], [true, 0]);
+  check("... which leaves a trace: a flag that says how much of the page's log is not there", open.false.log, `The page keeps a log of looks at the results of test samples with these IDs, and ${entries.length} of its ${entries.length} entries are not in this report, because its option confirmation leaves the log out.`);
   await page.context().close();
 });
 
@@ -205,6 +214,27 @@ section("a file on screen, beer hidden behind it", async () => {
   }
   const own = await run(page, `await tell("file", () => pw.report.calibration(model, cal, test));\nawait tell("cal", () => pw.report.calibration(model, cal, cal.take([1, 2, 3, 4])));`, reading);
   check("one of the file on screen, whose results are shown, is not, though its test samples have the IDs of beer's", [own.file.refused, own.file.scored, own.file.heldBack, own.file.said, own.cal.scored], [undefined, true, false, "", true]);
+  await page.context().close();
+});
+
+section("a file whose spectra are zero at many places", async () => {
+  const page = await go("?blind=1&lv=2");
+  // (Without IDs, so that a part of it that a script reads by itself gets those of its first rows; zero but in two bands.)
+  const text = file((k) => `V${k}`).split("\n").map((line, i) => line.split(",").slice(1).map((cell, j) => (i && j >= 2 && (j < 6 || (j > 7 && j % 6 === 2)) ? "0" : cell)).join(",")).join("\n");
+  await opened(page, text);
+  if (!(await page.evaluate(() => globalThis.patworksPage.state().blind))) {
+    await onScreen(page, "#blind");
+    await page.check("#blind");
+    await idle(page);
+  }
+  const told = await run(page, `const lines = files["study.csv"].split("\\n");
+const own = pw.datasets.fromCSV([lines[0], ...lines.filter((line) => line.startsWith("test"))].join("\\n"));
+told.ids = [own.ids.every((id) => cal.ids.includes(id)), [6, 12, 18].every((j) => data.ids.every((_, i) => data.X[i * data.cols + j] === 0))];
+await tell("by themselves", () => pw.report.calibration(model, cal, own));
+await tell("shown", () => pw.report.calibration(model, cal, cal.take([1, 2, 3, 4])));`, FILE);
+  check("the hidden rows read by themselves have the IDs of shown ones, and zeros where they have", told.ids, [true, true]);
+  check("... and are held back", silent(told["by themselves"]));
+  check("the shown ones are not", [told.shown.refused, told.shown.scored], [undefined, true]);
   await page.context().close();
 });
 
