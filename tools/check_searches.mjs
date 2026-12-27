@@ -218,9 +218,9 @@ const LOOPS = {
 };
 const DESIGNS = Object.fromEntries(Object.entries(reference.designs).map(([name, { splits }]) => [name, splits]));
 
-/** What a search over one or more templates must give on a list of splits: `search(templates, data, options)` gives gridSearch's result. */
-async function onSplits(search) {
-  for (const [loop, [make, d]] of Object.entries(LOOPS)) {
+/** What a search over one or more templates must give on a list of splits: `search(templates, data, options)` gives gridSearch's result. `takes`: the ways it has. */
+async function onSplits(search, takes = () => true) {
+  for (const [loop, [make, d]] of Object.entries(LOOPS).filter(([, [make]]) => takes(make()))) {
     const q = d.responseNames.length;
     const one = (options) => search([make()], d, { refit: false, ...options });
     let worst = 0;
@@ -288,6 +288,19 @@ console.log(`\nPATworks' tests of splits (${upstream.patworksCommit.slice(0, 7)}
   const both = small(twoResponses.X, { Y: Float64Array.from(twoResponses.Y.flat()), responseNames: ["a", "b"], responseUnits: ["", ""] });
   const found = await pw.gridSearch(({ k }) => P(pw.pls({ components: k })), { k: components }, both, { splits, refit: false });
   check("partialRows, two responses: the counts, and the rows of each split", alike(found.testCounts, testCounts) && found.bestCV.predictions === null && found.bestCV.splitPredictions.every((part, k) => alike(part.ids, splits[k].testIndices.map((i) => `r${i + 1}`))));
+  const path = await pw.plsPathSearch([[]], components, both, { splits, refit: false });
+  check("partialRows, plsPathSearch(): the counts and the rows of each split, and no prediction by row", !path.isPartition && path.bestCV.predictions === null && alike(path.testCounts, testCounts) && JSON.stringify(path.splits.map((s) => s.testIndices)) === JSON.stringify(splits.map((s) => s.testIndices)));
+  within("partialRows: plsPathSearch() is gridSearch(): the mean scores, and what the second split predicts", Math.max(apart(path.results.map((r) => r.meanScore), found.results.map((r) => r.meanScore)), apart(path.bestCV.splitPredictions[1].values, found.bestCV.splitPredictions[1].values)), 2e-12);
+  const { oneRow, withoutWeight, leaveOneOut } = upstream;
+  const single = await pw.plsPathSearch([[]], oneRow.components, both, { splits: oneRow.splits, refit: false });
+  const [last] = single.bestCV.splitPredictions;
+  within("oneRow: two responses of one row score the mean of their errors", Math.abs(single.bestScore - (Math.abs(last.values[0] - twoResponses.Y[17][0]) + Math.abs(last.values[1] - twoResponses.Y[17][1])) / 2), oneRow.within);
+  const unweighed = await refusal(() => pw.plsPathSearch([[]], withoutWeight.components, small(twoResponses.X, { y: Float64Array.from(twoResponses.Y, (row) => row[0]) }), { splits: withoutWeight.splits, weights: withoutWeight.weights, scoring: () => 1, direction: "minimize", aggregation: "mean-fold", errorAction: "error" }));
+  check("withoutWeight: a split without weight has no mean", unweighed.includes(withoutWeight.error), unweighed);
+  const loo = small(leaveOneOut.X, { y: Float64Array.from(leaveOneOut.y) });
+  const alone = await pw.plsPathSearch([[]], leaveOneOut.components, loo, { splits: await pw.makeSplits(loo, { method: "loo" }), scoring: "r2", aggregation: "pooled" });
+  check("leaveOneOut: no mean of the folds, and the same number of components", alone.results.every((r) => Number.isNaN(r.meanScore)) && alone.bestNumComponents === leaveOneOut.bestNumComponents);
+  within("leaveOneOut: pooled R2", Math.abs(alone.bestScore - leaveOneOut.bestScore), leaveOneOut.within);
   const design = await pw.makeSplits(study, { numFolds: upstream.direction.numFolds });
   const directed = (direction) => pw.gridSearch(scatter, { components: upstream.direction.components }, study, { splits: design, direction });
   const said = await refusal(() => directed("maximize"));
@@ -431,6 +444,45 @@ console.log("\ngridSearch on splits: folds, time, groups and edges\n");
   check("randomSearch() of every candidate is the grid", every.results.every((row) => Object.is(row.score, list.results[every.candidateIndices[row.candidate]].score)) && every.bestScore === list.bestScore && every.numSplits === 25);
   const both = await refusal(() => pw.randomSearch(smooth, windows, study, { splits: time1, splitSeed: 5 }));
   check("randomSearch() with splits and splitSeed: refused by that name", /AmbiguousSplits: .*split options \(splitSeed\)/.test(both), both);
+}
+
+console.log("\nplsPathSearch on splits\n");
+{
+  const recipes = [[pw.snv()], [pw.msc()]];
+  const { components } = reference;
+  let others = 0;
+  for (const [name, { splits, candidates, gridSearchCV }] of Object.entries(reference.designs)) {
+    const pooled = await pw.plsPathSearch(recipes, components, study, { splits, refit: false });
+    const mean = await pw.plsPathSearch(recipes, components, study, { splits, refit: false, aggregation: "mean-fold" });
+    within(`${name}: the RMSE of every recipe and number of components, in NumPy and by GridSearchCV`, Math.max(apart(pooled.results.map((r) => r.score), candidates.map((c) => c.rmse.pooled)), apart(mean.results.map((r) => r.score), gridSearchCV.mean)), 1e-11);
+    // A tolerance, from 2 components on: the fewest with a score as near to the best (in two of the four designs another than the best).
+    const rows = candidates.map((c) => ({ ...c, score: c.rmse.pooled })).filter((c) => c.components > 1);
+    const place = (c) => rows.indexOf(c);
+    const lowest = (list) => list.reduce((best, c) => (c.score < best.score ? c : best));
+    const [top, fewest] = [lowest(rows), lowest(rows.filter((c) => c.components === 2))];
+    const near = await pw.plsPathSearch(recipes, components.slice(1), study, { splits, refit: false, scoreTolerance: 1.001 * (fewest.score - top.score) });
+    check(`${name}: with a tolerance the fewest components, of the recipes with these the best`, near.optimalIndex === place(top) && near.bestIndex === place(fewest) && near.bestScore === near.results[near.bestIndex].score && near.optimalScore === near.results[near.optimalIndex].score);
+    within(`${name}: ... and its held-out predictions, of every split`, Math.max(apart(heldOf(near), fewest.predictions), Math.abs(near.bestCV.score - fewest.score)), 1e-11);
+    others += top !== fewest;
+  }
+  check("... which was another than the best in two designs", others === 2);
+  await onSplits(([template], d, options) => pw.plsPathSearch([template.steps.slice(0, -1)], [template.steps.at(-1).components], d, options), (template) => template.steps?.at(-1).op === "pls1" && template.steps.at(-1).missingY !== "omit");
+
+  const design = await pw.makeSplits(study, { numFolds: 4, seed: 11 });
+  const [ids, list] = [await pw.plsPathSearch(recipes, components, study, { foldIds: design.foldIds, scoreTolerance: 0.05 }), await pw.plsPathSearch(recipes, components, study, { splits: design, scoreTolerance: 0.05 })];
+  const { splits: _, testCounts: _t, numSplits, isPartition, bestCV: { splitPredictions, pooledPredictions, pooledSampleIndices, splits: _s, testCounts: _c, isPartition: _p, ...bestCV }, ...rest } = list;
+  check("folds given as splits give what their fold ids give, bit for bit", textOf({ ...rest, bestCV }) === textOf(ids) && isPartition && numSplits === 4);
+  const short = await pw.plsPathSearch([[]], [2, 7, 5], study, { splits: [{ trainIndices: all.slice(0, 6), testIndices: [7, 8] }, { trainIndices: all.slice(0, 18), testIndices: [20] }] });
+  check("a count above the shortest training list fails alone", short.results.map((r) => r.status).join() === "passed,failed,passed" && short.results[1].errorId === "patworks:regression:TooManyComponents", short.results[1].errorMessage);
+  const refused = {
+    "splits and folds": [{ splits: design, folds: 5 }, "INVALID_SPLIT patworks:modelSelection:AmbiguousSplits: "],
+    "groups cut by splits": [{ splits: DESIGNS.time, groups: all.map((i) => i % 5) }, "GROUP_LEAKAGE patworks:modelSelection:GroupLeakage: Split 1 "],
+    "groups cut by folds": [{ ...folds, groups: lots }, "GROUP_LEAKAGE patworks:modelSelection:GroupLeakage: Split 1 "],
+  };
+  for (const [name, [options, words]] of Object.entries(refused)) {
+    const said = await refusal(() => pw.plsPathSearch(recipes, components, study, options));
+    check(`${name}: refused`, said.startsWith(words), said);
+  }
 }
 
 console.log(`\n(${((performance.now() - t0) / 1000).toFixed(1)} s)`);

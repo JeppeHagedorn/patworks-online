@@ -512,6 +512,208 @@
    2
   ]
  },
+ "oneRow": {
+  "source": {
+   "file": "tests/PLSPathSearchTest.m",
+   "lines": [
+    158,
+    160,
+    161,
+    164
+   ],
+   "matlab": [
+    "splits = struct('TrainIndices',(1:17).','TestIndices',18);",
+    "struct(),[1 2],X,y,Splits=splits,Refit=false);",
+    "expected = mean(abs(result.BestCV.SplitPredictions{1}-y(18,:)));",
+    "testCase.verifyEqual(result.BestScore,expected,AbsTol=2e-12);"
+   ]
+  },
+  "splits": [
+   {
+    "trainIndices": [
+     0,
+     1,
+     2,
+     3,
+     4,
+     5,
+     6,
+     7,
+     8,
+     9,
+     10,
+     11,
+     12,
+     13,
+     14,
+     15,
+     16
+    ],
+    "testIndices": [
+     17
+    ]
+   }
+  ],
+  "components": [
+   1,
+   2
+  ],
+  "within": 2e-12
+ },
+ "withoutWeight": {
+  "source": {
+   "file": "tests/PLSPathSearchTest.m",
+   "lines": [
+    260,
+    261,
+    265
+   ],
+   "matlab": [
+    "split = struct('TrainIndices',(1:12).','TestIndices',(13:18).');",
+    "weights = [ones(12,1);zeros(6,1)];",
+    "Aggregation=\"mean-fold\",ErrorAction='error'),'patworks:modelSelection:InvalidWeights');"
+   ]
+  },
+  "splits": [
+   {
+    "trainIndices": [
+     0,
+     1,
+     2,
+     3,
+     4,
+     5,
+     6,
+     7,
+     8,
+     9,
+     10,
+     11
+    ],
+    "testIndices": [
+     12,
+     13,
+     14,
+     15,
+     16,
+     17
+    ]
+   }
+  ],
+  "components": [
+   1,
+   2
+  ],
+  "weights": [
+   1,
+   1,
+   1,
+   1,
+   1,
+   1,
+   1,
+   1,
+   1,
+   1,
+   1,
+   1,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0
+  ],
+  "error": "patworks:modelSelection:InvalidWeights"
+ },
+ "leaveOneOut": {
+  "source": {
+   "file": "tests/ChemometricCVTest.m",
+   "lines": [
+    100,
+    104,
+    106,
+    107
+   ],
+   "matlab": [
+    "x=(1:12)'; X=[x sin(x)]; y=x+sin(x)/2;",
+    "tc.verifyTrue(all(isnan(path.Results.MeanScore)));",
+    "tc.verifyEqual(path.BestScore,1,AbsTol=1e-11);",
+    "tc.verifyEqual(path.BestNumComponents,2);"
+   ]
+  },
+  "X": [
+   [
+    1.0,
+    0.8414709848078965
+   ],
+   [
+    2.0,
+    0.9092974268256817
+   ],
+   [
+    3.0,
+    0.1411200080598672
+   ],
+   [
+    4.0,
+    -0.7568024953079282
+   ],
+   [
+    5.0,
+    -0.9589242746631385
+   ],
+   [
+    6.0,
+    -0.27941549819892586
+   ],
+   [
+    7.0,
+    0.6569865987187891
+   ],
+   [
+    8.0,
+    0.9893582466233818
+   ],
+   [
+    9.0,
+    0.4121184852417566
+   ],
+   [
+    10.0,
+    -0.5440211108893698
+   ],
+   [
+    11.0,
+    -0.9999902065507035
+   ],
+   [
+    12.0,
+    -0.5365729180004349
+   ]
+  ],
+  "y": [
+   1.4207354924039484,
+   2.454648713412841,
+   3.0705600040299337,
+   3.621598752346036,
+   4.520537862668431,
+   5.860292250900537,
+   7.328493299359394,
+   8.494679123311691,
+   9.206059242620878,
+   9.727989444555314,
+   10.500004896724649,
+   11.731713540999783
+  ],
+  "components": [
+   1,
+   2
+  ],
+  "bestScore": 1,
+  "within": 1e-11,
+  "bestNumComponents": 2
+ },
  "direction": {
   "source": {
    "file": "tests/CoreReviewFixesTest.m",

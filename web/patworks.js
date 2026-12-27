@@ -9820,7 +9820,8 @@ function splitDesign(design, n) {
  * with orderBy also orderBy (the column) and warnings (equal entries on both
  * sides of a cut).
  * Pass { foldIds: design.foldIds } to crossValidate and the searches, or
- * { splits: design } to crossValidate, gridSearch or randomSearch for any design.
+ * { splits: design } to crossValidate, gridSearch, randomSearch or
+ * plsPathSearch for any design.
  */
 export function makeSplits(...args) {
   const run = async (count, options = {}) => {
@@ -9991,7 +9992,7 @@ function predefinedSplit(rows, options) {
   let given = options.foldIds;
   if (given && !Array.isArray(given) && !ArrayBuffer.isView(given) && Array.isArray(given.splits)) {
     if (!given.isPartition || !given.foldIds) {
-      throw splitError("patworks:modelSelection:InvalidSplits", "This design does not test every row exactly once, so it has no fold ids; crossValidate, gridSearch and randomSearch take it as { splits }.");
+      throw splitError("patworks:modelSelection:InvalidSplits", "This design does not test every row exactly once, so it has no fold ids; crossValidate, gridSearch, randomSearch and plsPathSearch take it as { splits }.");
     }
     given = given.foldIds;
   }
@@ -10244,9 +10245,9 @@ export async function summarizeWorkflow(...args) {
 // The searches of settings, recipes and windows and the bootstraps are in
 // refits.js, which loads with the first call.
 
-const refitPart = laterPart("The searches and the bootstraps", () => import("./refits.js"), () => ({ asPatworksError, callback, callScore, chainPayload, chainPayloadWithGroups, chainPredictions, checkFlat, checkInput, checkSplitGroups, classMetric, ClassPredictions, classScoring, core, countList, crossValidate, cvCode, cvScores, Dataset, describeWorkflow, emLog, emWarnings, engineFailure, engineSteps, FittedPipeline, fitWarnings, flag, foldSplits, frozenCopy, groupCodes, heldOut, isAnyModel, isClassifier, isModel, isPipelineTemplate, isPlainObject, isRefitFitted, labelsOf, leadKey, leakWarnings, MAX_BOOTSTRAP_MEMORY_MB, MAX_GRID_CANDIDATES, metricDefinition, missingPredictors, MODELS, namingSplitSeed, oneOf, oneWeightsOption, onlyOptions, outOfFold, parameterGrid, partOfY, PatworksError, pipeline, plainCopy, planOf, pls, plsda, plsFamilyError, positive, predefinedSplit, Predictions, probability, refitFailure, refitFolds, report, requireClasses, requireEngine, requireFinite, resolvePlan, resolveSplit, resolveSteps, rowsTogether, rowWeights, runClassSearch, sameAxis, searching, searchInput, searchScoring, selectFeatures, selectionEngineError, selectionError, severalPart, shown, sortedCodes, SPLIT_KEYS, splitDesign, splitError, splitFoldIds, splitOnly, splitRecord, strictJSON, uncertaintyError, uncertaintyFailure, unpackResult, viaCopies, viaExtras, wholeNumber, workflowError, workflowFolds, workflowOptions, xengine }));
+const refitPart = laterPart("The searches and the bootstraps", () => import("./refits.js"), () => ({ asPatworksError, callback, callScore, chainPayload, chainPayloadWithGroups, chainPredictions, checkFlat, checkInput, checkSplitGroups, classMetric, ClassPredictions, classScoring, core, countList, cvCode, cvScores, Dataset, describeWorkflow, emLog, emWarnings, engineFailure, engineSteps, FittedPipeline, fitWarnings, flag, foldSplits, frozenCopy, groupCodes, heldOut, isAnyModel, isClassifier, isModel, isPipelineTemplate, isPlainObject, isRefitFitted, labelsOf, leadKey, leakWarnings, MAX_BOOTSTRAP_MEMORY_MB, MAX_GRID_CANDIDATES, metricDefinition, missingPredictors, MODELS, namingSplitSeed, oneOf, oneWeightsOption, onlyOptions, outOfFold, parameterGrid, partOfY, PatworksError, pipeline, plainCopy, planOf, pls, plsda, plsFamilyError, positive, predefinedSplit, Predictions, probability, refitFailure, refitFolds, report, requireClasses, requireEngine, requireFinite, resolvePlan, resolveSplit, resolveSteps, rowsTogether, rowWeights, runClassSearch, sameAxis, searching, searchInput, searchScoring, selectFeatures, selectionEngineError, selectionError, severalPart, shown, sortedCodes, SPLIT_KEYS, splitDesign, splitError, splitFoldIds, splitOnly, splitRecord, strictJSON, uncertaintyError, uncertaintyFailure, unpackResult, viaCopies, viaExtras, wholeNumber, workflowError, workflowFolds, workflowOptions, xengine }));
 
-/** Which preprocessing and how many components, by one cross-validation: (candidates, components, dataset, { foldIds, scoring, scoreTolerance, refit, ... }) => gridSearch()'s result and more. See refits.js. */
+/** Which preprocessing and how many components, by one cross-validation: (candidates, components, dataset, { foldIds or splits, scoring, scoreTolerance, refit, ... }) => gridSearch()'s result and more. See refits.js. */
 export function plsPathSearch(...args) {
   return viaPart(refitPart, "plsPathSearch", args);
 }

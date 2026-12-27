@@ -6,7 +6,7 @@
 // with the first call of one of them. No DOM.
 
 /** The functions, made with what they take from patworks.js, which is the caller. */
-export function functions({ asPatworksError, callback, callScore, chainPayload, chainPayloadWithGroups, chainPredictions, checkFlat, checkInput, checkSplitGroups, classMetric, ClassPredictions, classScoring, core, countList, crossValidate, cvCode, cvScores, Dataset, describeWorkflow, emLog, emWarnings, engineFailure, engineSteps, FittedPipeline, fitWarnings, flag, foldSplits, frozenCopy, groupCodes, heldOut, isAnyModel, isClassifier, isModel, isPipelineTemplate, isPlainObject, isRefitFitted, labelsOf, leadKey, leakWarnings, MAX_BOOTSTRAP_MEMORY_MB, MAX_GRID_CANDIDATES, metricDefinition, missingPredictors, MODELS, namingSplitSeed, oneOf, oneWeightsOption, onlyOptions, outOfFold, parameterGrid, partOfY, PatworksError, pipeline, plainCopy, planOf, pls, plsda, plsFamilyError, positive, predefinedSplit, Predictions, probability, refitFailure, refitFolds, report, requireClasses, requireEngine, requireFinite, resolvePlan, resolveSplit, resolveSteps, rowsTogether, rowWeights, runClassSearch, sameAxis, searching, searchInput, searchScoring, selectFeatures, selectionEngineError, selectionError, severalPart, shown, sortedCodes, SPLIT_KEYS, splitDesign, splitError, splitFoldIds, splitOnly, splitRecord, strictJSON, uncertaintyError, uncertaintyFailure, unpackResult, viaCopies, viaExtras, wholeNumber, workflowError, workflowFolds, workflowOptions, xengine }) {
+export function functions({ asPatworksError, callback, callScore, chainPayload, chainPayloadWithGroups, chainPredictions, checkFlat, checkInput, checkSplitGroups, classMetric, ClassPredictions, classScoring, core, countList, cvCode, cvScores, Dataset, describeWorkflow, emLog, emWarnings, engineFailure, engineSteps, FittedPipeline, fitWarnings, flag, foldSplits, frozenCopy, groupCodes, heldOut, isAnyModel, isClassifier, isModel, isPipelineTemplate, isPlainObject, isRefitFitted, labelsOf, leadKey, leakWarnings, MAX_BOOTSTRAP_MEMORY_MB, MAX_GRID_CANDIDATES, metricDefinition, missingPredictors, MODELS, namingSplitSeed, oneOf, oneWeightsOption, onlyOptions, outOfFold, parameterGrid, partOfY, PatworksError, pipeline, plainCopy, planOf, pls, plsda, plsFamilyError, positive, predefinedSplit, Predictions, probability, refitFailure, refitFolds, report, requireClasses, requireEngine, requireFinite, resolvePlan, resolveSplit, resolveSteps, rowsTogether, rowWeights, runClassSearch, sameAxis, searching, searchInput, searchScoring, selectFeatures, selectionEngineError, selectionError, severalPart, shown, sortedCodes, SPLIT_KEYS, splitDesign, splitError, splitFoldIds, splitOnly, splitRecord, strictJSON, uncertaintyError, uncertaintyFailure, unpackResult, viaCopies, viaExtras, wholeNumber, workflowError, workflowFolds, workflowOptions, xengine }) {
   /** A pipeline template as the engine's grid candidate. */
   function candidateSpec(template) {
     const last = template.steps[template.steps.length - 1];
@@ -192,8 +192,12 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
     return searchGrid("gridSearch", args);
   }
 
-  /** gridSearch for `route`, which may be another that searches through it (plsPathSearch): what can fill gaps there is that route's. */
-  function searchGrid(route, args) {
+  /**
+   * gridSearch for `route`, which may be another that searches through it
+   * (plsPathSearch): what can fill gaps there is that route's, and
+   * `choose(results, best)` takes another row than the best score's.
+   */
+  function searchGrid(route, args, choose = (_, best) => best) {
     const run = async (factory, candidates, dataset, options = {}) => {
       const o = oneWeightsOption(workflowOptions("gridSearch", options, GRID_SEARCH_OPTIONS));
       if (typeof factory !== "function") throw new PatworksError("INVALID_OPTION", "gridSearch needs a factory: (settings) => pw.pipeline(...).");
@@ -366,7 +370,7 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
         throw workflowError("patworks:modelSelection:NoSuccessfulCandidates", `All ${total} candidates failed. First failure [${results[0].errorCode}]: ${results[0].errorMessage}`);
       }
       results.forEach((row, k) => (row.rank = ranked[k] || null));
-      const best = ranked[total];
+      const best = choose(results, ranked[total]);
       const bestRow = results[best];
       let bestEstimator = null;
       if (refit) {
@@ -830,7 +834,7 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
     };
   }
 
-  const PLS_PATH_OPTIONS = [...SPLIT_KEYS, "scoring", "scoreTolerance", "direction", "aggregation", "modelOptions", "refit", "errorAction", "groups", "weights", "onProgress"];
+  const PLS_PATH_OPTIONS = [...SPLIT_KEYS, "splits", "scoring", "scoreTolerance", "direction", "aggregation", "modelOptions", "refit", "errorAction", "groups", "weights", "onProgress"];
 
   /**
    * Port of patworks.modelSelection.plsPathSearch: cross-validate every
@@ -838,14 +842,15 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
    * each PLS component count of `components` on the same folds, and choose
    * the best (gridSearch shares one PLS fit per fold and recipe for all
    * counts, as plsPathSearch's path does). options: the split options or
-   * foldIds, scoring ("auto" = RMSE, a regression metric or a function),
-   * direction (required for a function), aggregation ("pooled" or
-   * "mean-fold"), scoreTolerance (the fewest components whose score is within
+   * foldIds, or splits (any makeSplits result or list, as gridSearch: every
+   * held-out appearance of a row counts), scoring ("auto" = RMSE, a
+   * regression metric or a function), direction (required for a function),
+   * aggregation ("pooled" or "mean-fold"), scoreTolerance (the fewest components whose score is within
    * this ABSOLUTE difference of the best; default none), modelOptions
    * ({ scale }; PLS centres but does not scale by default), refit (true),
-   * errorAction ("record"), groups (labels or true: an error if a fold splits
-   * a group), weights, onProgress. Returns results (one row per recipe and
-   * count, recipe-major: candidate, components, score, meanScore, pooledScore,
+   * errorAction ("record"), groups (labels, the name of a column, or true: an
+   * error if a fold or a split puts one group in training and test), weights,
+   * onProgress. Returns results (one row per recipe and count, recipe-major: candidate, components, score, meanScore, pooledScore,
    * foldScores, rank, status, error), bestIndex, bestCandidate,
    * bestNumComponents, bestScore, bestCV, bestEstimator, optimalIndex,
    * optimalNumComponents, optimalScore, atUpperComponentLimit, and the split.
@@ -879,14 +884,11 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
       }
       const grid = candidates.flatMap((steps, c) => components.map((a) => ({ candidate: c, components: a })));
       const factory = (p) => pipeline(...candidates[p.candidate], pls({ components: p.components, scale: modelOptions.scale ?? false }));
-      const splitOptions = splitOnly(o);
-      // Gaps as gridSearch takes them, for recipes that start with an imputer (PATworks' plsPathSearch refuses them).
-      if (o.groups !== undefined && o.groups !== null && o.groups !== false) {
-        const plan = workflowFolds(dataset, splitOptions);
-        checkSplitGroups(dataset, o.groups, foldSplits(plan.foldIds), "foldIds");
-      }
+      // (Gaps as gridSearch takes them, for recipes that start with an imputer: PATworks' plsPathSearch refuses them.)
       const searchOptions = {
-        ...splitOptions,
+        ...splitOnly(o),
+        splits: o.splits,
+        groups: o.groups,
         scoring: o.scoring,
         direction: o.direction,
         aggregation: o.aggregation,
@@ -895,28 +897,23 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
         onProgress: o.onProgress,
         refit: false,
       };
-      const search = await searchGrid("plsPathSearch", [factory, grid, dataset, searchOptions]);
-      const rows = search.results.map((r, k) => ({ ...r, candidate: grid[k].candidate, components: grid[k].components, parameters: undefined }));
       const better = (a, b) => (scoring.maximize ? a > b : a < b);
-      const optimal = search.bestIndex;
-      let best = optimal;
-      if (tolerance !== undefined) {
-        const within = rows.filter((r) => r.status === "passed" && Math.abs(r.score - rows[optimal].score) <= tolerance);
-        const fewest = core.least(within.map((r) => r.components));
-        best = null;
-        rows.forEach((r, k) => {
-          if (r.status === "passed" && r.components === fewest && (best === null || better(r.score, rows[best].score))) best = k;
-        });
-      }
+      let optimal;
+      // The fewest components within the tolerance of the best score, and of the recipes with these the best.
+      const choose = (results, top) => {
+        optimal = top;
+        if (tolerance === undefined) return top;
+        const passed = [...results.keys()].filter((k) => results[k].status === "passed");
+        const fewest = core.least(passed.filter((k) => Math.abs(results[k].score - results[top].score) <= tolerance).map((k) => grid[k].components));
+        return passed.filter((k) => grid[k].components === fewest).reduce((best, k) => (better(results[k].score, results[best].score) ? k : best));
+      };
+      const search = await searchGrid("plsPathSearch", [factory, grid, dataset, searchOptions], choose);
+      const rows = search.results.map((r, k) => ({ ...r, candidate: grid[k].candidate, components: grid[k].components, parameters: undefined }));
+      const best = search.bestIndex;
       const chosen = grid[best];
       const bestEstimator = refit ? await factory(chosen).fit(dataset) : null;
       if (bestEstimator) search.warnings.push(...emWarnings(bestEstimator, "the refit on all rows"));
-      let bestCV = search.bestCV;
-      if (best !== optimal) {
-        const cv = await crossValidate(factory(chosen), dataset, splitOptions);
-        bestCV = { predictions: cv.predictions, score: rows[best].score, pooledScore: rows[best].pooledScore, meanScore: rows[best].meanScore, foldScores: rows[best].foldScores, emConverged: cv.emConverged, emConvergence: cv.emConvergence };
-      }
-      const { results: _r, bestIndex: _b, bestParameters: _p, bestScore: _s, bestCV: _c, bestEstimator: _e, ...rest } = search;
+      const { results: _r, bestIndex: _b, bestParameters: _p, bestScore: _s, bestCV, bestEstimator: _e, ...rest } = search;
       return {
         ...rest,
         results: rows.map(({ parameters, ...r }) => r),

@@ -31,13 +31,13 @@
 - Title: Compare preprocessings over components
 - Stage: compare
 - Purpose: Scores several recipes at every component count on the same folds.
-- Use it when: You hesitate between a few preprocessings. Take a few with a physical reason, and one without any: SNV or MSC for scatter, a derivative for a baseline or bands that overlap. All meet the same folds. Look at the whole curve: where two are nearly as good, take the simpler, and the fewest components at which the curve is flat. Several responses count by their mean. The van der Voet rule on the page takes few components; in a script scoreTolerance does, in the units of the reference values.
+- Use it when: You hesitate between a few preprocessings. Take a few with a physical reason, and one without any: SNV or MSC for scatter, a derivative for a baseline or bands that overlap. All meet the same folds. Look at the whole curve: where two are nearly as good, take the simpler, and the fewest components at which the curve is flat. Several responses count by their mean. The van der Voet rule on the page takes few components; in a script scoreTolerance does, in the units of the reference values, and splits takes folds that repeat.
 - Not when: You need the error of new samples. The lowest of many RMSECV is too good, since the same samples chose it; nested validation judges the whole search. The best stands at the largest number of components: let the search go further first. Other settings, such as a window, vary too: grid search. A recipe holds wavelengths chosen with all samples: choose them again in every fold.
 - Also called: which preprocessing, best, grid search, optimise, optimize, how many components, number of components, number of factors, latent variables, lv
 - Needs: response
 - On the page: check-grid
 - Compare with: gridSearch, screenPLS, nestedValidate, plsdaPathSearch
-- Evidence: modelsel_patworks.json#cases[ScoreTolerance on ties]; modelsel_patworks.json#cases[a Pipeline of steps is one option]
+- Evidence: modelsel_patworks.json#cases[ScoreTolerance on ties]; modelsel_patworks.json#cases[a Pipeline of steps is one option]; searches_reference.json#designs.repeats
 
 ## selectSamples
 

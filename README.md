@@ -8283,7 +8283,9 @@ The splits are checked by `tools/check_searches.mjs`: 8 candidates on four
 designs (5 x 5 folds, 3 hold-outs, 4 time windows, 3 overlapping lists) against
 PLS1 written from its formulas in NumPy (scores to 1e-11) and against
 scikit-learn's `GridSearchCV` with the same lists (the mean over the splits,
-and the choice); the designs of `PipelineSearchTest` and `PLSPathSearchTest`;
+and the choice), by `gridSearch` and by `plsPathSearch`, whose `scoreTolerance`
+is counted by hand on them; the designs of `PipelineSearchTest`,
+`PLSPathSearchTest` and `ChemometricCVTest`;
 one candidate against `crossValidate({ splits })` for every way a search
 cross-validates (the engine's loop or a refit of every split: within 1e-12);
 each repeat against that repeat alone, to the bit; and that no row reaches a
@@ -8637,6 +8639,7 @@ fwd.pooledScore; fwd.foldScores; fwd.testCounts; fwd.isPartition;           // f
 // Several recipes x component counts; the fewest components within 0.1 of the best RMSECV.
 const path = await pw.plsPathSearch([[], [pw.snv()]], [1, 2, 3, 4, 5, 6], cal, { method: "venetian", folds: 5, scoreTolerance: 0.1 });
 path.bestNumComponents; path.optimalNumComponents; path.bestEstimator;
+await pw.plsPathSearch([[], [pw.snv()]], [1, 2, 3], cal, { splits: await pw.makeSplits(cal, { numFolds: 5, numRepeats: 5 }) });   // any design
 
 // nestedValidate with an inner design of your own, or class-wise inner blinds.
 await pw.nestedValidate(search, cal, { folds: 4, innerSplits: (train) => pw.makeSplits(train.rows, { method: "contiguous", numFolds: 3 }) });
@@ -8702,8 +8705,9 @@ summary.warnings.map((w) => w.code);   // e.g. patworks:diagnostics:InfluentialA
   recipe gives every count): recipes are step lists, `scoring`,
   `direction`, `aggregation`, `scoreTolerance` (absolute: the fewest
   components within it of the best, then the best of those), `modelOptions`
-  ({ scale }), `refit`, `errorAction`, `groups` (`GROUP_LEAKAGE` if a fold
-  splits one), `weights`. Results are recipe-major; `optimal*` is the best
+  ({ scale }), `refit`, `errorAction`, `groups` (`GROUP_LEAKAGE` if a fold or a
+  split puts one in training and test), `weights`, and `splits`, any design as
+  in gridSearch. Results are recipe-major; `optimal*` is the best
   row, `best*` the choice.
 - `nestedValidate`: `innerSplits(train, context)` (InnerSplitsFcn) returns
   a makeSplits result, a list of splits or fold ids (an Array or a typed
@@ -10511,8 +10515,8 @@ node tools/check_glucose.mjs
   through the module against PATworks' test cases and the independent
   reference, with their refusals and progress callbacks.
 - `tools/check_searches.mjs` holds what the searches gave with folds before
-  they took lists of splits, bit for bit, and runs `gridSearch` and
-  `randomSearch` on such lists against both references of the searches.
+  they took lists of splits, bit for bit, and runs `gridSearch`,
+  `randomSearch` and `plsPathSearch` on such lists against both references of the searches.
 - `tools/check_selection_workflows.mjs` runs `screenPLS`, `screeningPlan`,
   CovSel and rPLS (on their own and as steps refitted per fold),
   `plsSelectionWorkflow`, `selectionStability`, `sampleParameters`,
@@ -10967,8 +10971,8 @@ identifiers. Indices and fold numbers are 0-based.
   "error"` evaluates every candidate before it throws the error of the first
   failing one. Not ported: `Scoring="model"`, classifiers and their metrics,
   `Splits` designs that are not partitions in the workflows other than
-  `gridSearch` and `randomSearch` (these take fold ids, `foldIds` or a
-  makeSplits partition's), the
+  `gridSearch`, `randomSearch` and `plsPathSearch` (these take fold ids,
+  `foldIds` or a makeSplits partition's), the
   `Groups` refusal (a row-wise split of grouped data gives crossValidate's
   warning instead), `Metadata`, `NJobs`; at most 1000 candidates. `nestedValidate` takes its
   outer folds from the split options; with groups its default inner design
@@ -11785,8 +11789,8 @@ identifiers. Indices and fold numbers are 0-based.
     0 (PATworks' resolveSplits: from 1), coded by sorted value as there.
   - Designs that are not partitions (holdout, repeats, time windows) are
     taken as `splits` by `crossValidate` of regression pipelines (cls and
-    pacls included), `gridSearch`, `randomSearch` and `plsdaPathSearch` only;
-    `plsPathSearch`, `screenPLS`, `nestedValidate` (outer
+    pacls included), `gridSearch`, `randomSearch`, `plsPathSearch` and
+    `plsdaPathSearch` only; `screenPLS`, `nestedValidate` (outer
     and inner) and `pairedModelComparison` refuse them. `gridSearch` refuses
     a design that cuts one of its `groups` before it fits anything (PATworks:
     every candidate fails). `screenPLS` has no

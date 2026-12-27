@@ -2185,7 +2185,7 @@
     "permutationTest, refitted": "51239661 9b61ad43 !2f81d914",
     "gridSearch": "51239661 2a720cab a9821750",
     "nestedValidate": "!6aa87dac 2a720cab !bf7d2b93",
-    "plsPathSearch": "51239661 2a720cab !c06d60c6",
+    "plsPathSearch": "51239661 2a720cab a9821750",
     "plsdaPathSearch": "51239661 2a720cab 9b61ad43",
     "intervalPLSSearch": "5887a0e2 9b61ad43 !c8564ebb"
    }
@@ -4378,11 +4378,6 @@
    "code": "NON_FINITE",
    "id": "MATLAB:validators:mustBeFinite",
    "message": "These rows have missing or infinite spectra or reference values: r0, r7, r20. Gaps (NaN) are filled by pcaImputerStep() or fittedImputerStep() as the first step of every member."
-  },
-  "c06d60c6": {
-   "code": "INVALID_OPTION",
-   "id": null,
-   "message": "\"splits\" is not an option of plsPathSearch (method, folds, blockSize, seed, foldIds, scoring, scoreTolerance, direction, aggregation, modelOptions, refit, errorAction, groups, weights, onProgress)."
   },
   "c14b8fb8": {
    "code": "COMPONENTS_UNAVAILABLE",

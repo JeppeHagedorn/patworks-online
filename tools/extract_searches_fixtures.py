@@ -17,6 +17,10 @@ Sources in the PATworks repository (tests/):
   PLSPathSearchTest.m    overlapping and partial splits of two responses,
                          given to plsPathSearch and to gridSearch: how often
                          each row is tested, and which rows each split tests.
+                         One held-out row of two responses, whose score is the
+                         mean of two absolute errors; a split without weight.
+  ChemometricCVTest.m    leave-one-out by pooled R2, whose mean over the folds
+                         is not defined.
   CoreReviewFixesTest.m  a direction against the metric that "auto" chose.
 
 Writes crates/patworks-core/tests/fixtures/searches_patworks.json, read by
@@ -91,6 +95,22 @@ def main():
             "source": pin(root, path, "function repeatedAndPartialSplitsRetainCoverageAndPredictions", "splits = struct('TrainIndices',{(1:10).',(1:12).'}, ...", "'TestIndices',{(11:18).',(13:18).'});",
                           "testCase.verifyEqual(fast.BestCV.TestCounts,[zeros(10,1);ones(2,1);2*ones(6,1)]);"),
             "splits": splits(((1, 10), (11, 18)), ((1, 12), (13, 18))), "components": [1, 2, 3], "testCounts": [0] * 10 + [1] * 2 + [2] * 6,
+        },
+        "oneRow": {
+            "source": pin(root, path, "function oneRowMultiresponseScoresUseResponseAveraging", "splits = struct('TrainIndices',(1:17).','TestIndices',18);", "struct(),[1 2],X,y,Splits=splits,Refit=false);",
+                          "expected = mean(abs(result.BestCV.SplitPredictions{1}-y(18,:)));", "testCase.verifyEqual(result.BestScore,expected,AbsTol=2e-12);"),
+            "splits": splits(((1, 17), (18, 18))), "components": [1, 2], "within": 2e-12,
+        },
+        "withoutWeight": {
+            "source": pin(root, path, "function callbacksCannotScoreValidationSetsWithZeroTotalWeight", "split = struct('TrainIndices',(1:12).','TestIndices',(13:18).');", "weights = [ones(12,1);zeros(6,1)];",
+                          "Aggregation=\"mean-fold\",ErrorAction='error'),'patworks:modelSelection:InvalidWeights');"),
+            "splits": splits(((1, 12), (13, 18))), "components": [1, 2], "weights": [1] * 12 + [0] * 6, "error": "patworks:modelSelection:InvalidWeights",
+        },
+        "leaveOneOut": {
+            "source": pin(root, "ChemometricCVTest.m", "function pooledComponentPathAgreesWithIndividualFits", "x=(1:12)'; X=[x sin(x)]; y=x+sin(x)/2;", "tc.verifyTrue(all(isnan(path.Results.MeanScore)));",
+                          "tc.verifyEqual(path.BestScore,1,AbsTol=1e-11);", "tc.verifyEqual(path.BestNumComponents,2);"),
+            "X": np.column_stack([np.arange(1, 13), np.sin(np.arange(1, 13))]).tolist(), "y": (np.arange(1, 13) + np.sin(np.arange(1, 13)) / 2).tolist(),
+            "components": [1, 2], "bestScore": 1, "within": 1e-11, "bestNumComponents": 2,
         },
         "direction": {
             "source": pin(root, "CoreReviewFixesTest.m", "function directionMustAgreeWithTheAutoMetric", "splits = patworks.modelSelection.makeSplits(d.NumSamples, NumFolds=4);", "Direction=\"maximize\", NJobs=1), 'patworks:modelSelection:DirectionConflict');",
