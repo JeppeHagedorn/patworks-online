@@ -14,7 +14,7 @@ What each status means:
 
 A page view reproduces the question a PATworks plot answers, not its options or its look. A plot is ported when `pw.plots` answers the same question with the same numbers, from a script and in the Library; its look and MATLAB's linked windows are not. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser; rows added in wave 10 were not judged (–). No status claims equality with MATLAB, which has not been run.
 
-Summary: 209 ported, 45 partly ported, 0 in progress, 8 planned, 4 waiting for a real need, 21 excluded, 20 page view, 36 page view in part, 42 no page view yet (of 385).
+Summary: 211 ported, 46 partly ported, 0 in progress, 5 planned, 4 waiting for a real need, 21 excluded, 20 page view, 36 page view in part, 42 no page view yet (of 385).
 
 The 385 rows name 405 of the 410 public functions and classes; the other 5 are old names kept for compatibility, noted at the row of the current name.
 
@@ -152,7 +152,7 @@ The 385 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `SBC` | ported | medium | easy | `pw.sbc({ analyteSpectrum, numNoiseComponents, regularization, center, scale, concentrationOffset }).fit(noise)`; coefficients, unit response, noise SD, noise eigenvalues and rank in `details`; fit takes no responses, so `NoiseCalibrationOnly` cannot arise; no `diagnostics`/`score` (use `pw.evaluate`) |
 | `SplitConformalRegressor` | partly ported | medium | easy | JS `pw.splitConformal()` around a pls/pcr/mlr, huberPls/kernelPls/locallyWeightedPls/lssvm/sport, cls/pacls or knnRegression pipeline (wave 8: the last three): makeSplits hold-out on MATLAB's `mt19937ar`, whole groups (`groups: true` or the name of a column, for GroupField), marginal and joint scores (several responses in Rust, one in JS), `fitCalibration`, finite-sample quantile; no `predictionEnsemble()`, arbitrary MATLAB estimators, SampleMetadataFields or saved models |
 | `SPORT` | ported | medium | easy | pipeline model `pw.sport({ views, components })`: views are lists of unsupervised preprocessing steps; per-view contributions; no selector steps inside views |
-| `SVR` | planned, wave 14 | low | moderate | package A14. An SMO solver without random numbers, checked by its optimality conditions |
+| `SVR` | partly ported | low | moderate | pipeline model `pw.svr()`: Type "epsilon" and "nu", BoxConstraint, Epsilon, Nu, the four kernels, KernelScale, Degree, Coef0, Scale, Tolerance, MaxIterations, CacheSizeMB; PATworks' solver (`+internal/+kernel/smoSolve.m`) step by step, no random numbers; the solution in `details`, `fitted.diagnostics(dataset)`, score as `evaluate().r2`; says when the solver stopped early; missing: several responses (PATworks fits one machine for each); no NJobs (one thread) |
 
 ## classification
 
@@ -166,7 +166,7 @@ The 385 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `PLSDA` | partly ported | high | easy | indicator PLS2 (algorithms 1 and 2, Scale), centroids, predict, predictProba, decisionFunction, predictClassPath (JS `fitted.predictPath()`), score; JS `pw.plsda()` in pipelines, crossValidate and plsdaPathSearch, labels as `dataset.classes`; `fitted.sampleDiagnostics()`; MissingX "em" in the fit, "tsr" and "pmp" in predict (`plsda({ missingX, maxIterations, tolerance })`); missing: single precision, diagnostics() (scores and Q; refused) |
 | `RandomForest` | waiting for a real need | low | hard | could be ported. Meant for a moderate number of variables: PATworks' own help recommends PLS-DA for full spectra. The draws of a seed (`mrg32k3a`) would not be MATLAB's |
 | `SIMCA` | ported | high | moderate | class PCAs, Q (Jackson–Mudholkar, moment fallback, floor) and T² limits, the four rules, strict and most-probable labels, diagnostics, per-class components; JS `pw.simca()` in pipelines, crossValidate and evaluate (membership report); a strict label not assigned is `null` (PATworks: `""`, with numeric classes turned into text), scored as text as `SIMCA.score` does, in crossValidate too (where PATworks' crossValidate would raise InvalidLabels for numeric classes); crossValidate counts notAssigned, ambiguous and rejected; no NJobs (classes fitted in turn) |
-| `SVMDA` | planned, wave 14 | medium | moderate | package A14. Only the class probabilities draw random numbers (their inner folds); the machines are checked by their optimality conditions |
+| `SVMDA` | ported | medium | moderate | pipeline model `pw.svmda()`: every option but NJobs (one thread); one machine for each pair of classes, votes, class weights, the c and the nu form, probabilities; `diagnostics(dataset)` gives votes, scores and the decision value of every pair; the inner folds of the probabilities use other draws than MATLAB for the same seed; gridSearch and permutationTest of a template take no classifier yet (A17) |
 
 ## modelSelection
 
@@ -262,7 +262,7 @@ The 385 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `QResiduals` | ported | core | easy | Jackson-Mudholkar, Box chi-square and percentile limits, PATworks' eigenvalue cutoff and scaling in extreme units; JS `fitted.diagnostics()`, whose `warnings` name an undefined limit (T² and DModX too); page outlier panel |
 | `CooksDistance` | ported | high | easy | conditional and refit, Components, Threshold; MLR, PCR, PLS (one or more responses); JS `fitted.cooksDistance()` |
 | `mccvOutlierMap` | ported | high | moderate | JS `pw.mccvOutlierMap` (a component count or a pipeline of any steps and pls/pcr/mlr; groups); splits from mt19937ar, not PATworks' mrg32k3a substreams (other splits for the same seed); steps that read the rows' groups get those of each split (PATworks passes the metadata of all rows, so such splits fail there); no NJobs, Metadata |
-| `OneClassSVM` | planned, wave 14 | low | hard | package A14. No random numbers, checked by its optimality conditions |
+| `OneClassSVM` | ported | low | hard | the end of a pipeline, `pw.oneClassSvm()`: every option; `predict()` gives `labels` (1 inside, -1 outside) and `scores` (predictResiduals, scoreSamples), `decisionFunction()` f, `criticalValue` the limit 0, `details` the solution. fitPredict and fitPredictResiduals are fit and then predict. Refused by the functions that score a predicted value (crossValidate, gridSearch, permutationTest, nestedValidate, splitConformal, ensembles: "no-value" below), which PATworks does not refuse |
 | `scoreEllipse` | ported | medium | easy | one or two components, points; JS `pw.scoreEllipse()`; curve may start at another point (eigenvector signs) |
 | `StudentizedResiduals` | ported | high | easy | PLS, one or more responses; JS `fitted.studentizedResiduals()` |
 
@@ -388,7 +388,7 @@ The 385 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `mathworksAvailable` | excluded | – | – | asks whether MATLAB's own explainers are installed |
 | `mathworksExplain` | excluded | – | – | calls MATLAB's own `shapley` and `lime` explainers; `pw.permutationShapley()` is there |
 | `partialDependence` | ported | – | – | `pw.partialDependence(model, dataset, { feature, grid, numGridPoints, ... })`: every option but Metadata, and its limit of 128 values; the feature counts from 0; `onProgress`; as in PATworks one variable, never a group; the places of the quantiles as in `accumulatedLocalEffects` |
-| `permutationImportance` | ported | – | – | `pw.permutationImportance(model, dataset, { variableGroups, numRepeats, seed, ... })`: every option but Metadata; columns count from 0, and a group may be a range `{ start, end }` on the axis; the reference values are those of the dataset, or `reference`; `onProgress`; the row orders are MATLAB's documented method on the same stream, compared with published output for up to 10 rows only |
+| `permutationImportance` | ported | – | – | `pw.permutationImportance(model, dataset, { variableGroups, numRepeats, seed, ... })`: every option but Metadata; columns count from 0, and a group may be a range `{ start, end }` on the axis; the reference values are those of the dataset, or `reference` (needed for the labels of `oneClassSvm()`, 1 and -1, which PATworks scores against any Y); `onProgress`; the row orders are MATLAB's documented method on the same stream, compared with published output for up to 10 rows only |
 | `permutationShapley` | ported | – | – | `pw.permutationShapley(model, dataset, background, { variableGroups, numPermutations, seed, ... })`: every option but Metadata, and its limits (32 spectra, 64 of the background, 32 groups, 512 permutations); columns count from 0, and a group may be a range `{ start, end }` on the axis; `onProgress`; many coalitions go to the model in one call, so Work.PredictionCalls is smaller than in PATworks and PredictionRows the same; the group orders are MATLAB's documented method on the same stream, compared with published output for up to 10 groups only |
 | `plotImportance` | no page view yet | – | – | its numbers are there: `pw.permutationImportance()` and `pw.permutationShapley()` |
 | `PredictionGateway` | ported | – | – | `pw.predictionGateway(model, { response, classLabel, predictionType })`: the one output to explain, of any fitted model or a function of a dataset; `response` counts from 0; Metadata is not there, as a dataset carries its axis, groups and columns; discriminantAnalysis() has a class score too, its posterior, where PATworks asks for a function |
@@ -558,6 +558,7 @@ Refused pairs of a step and a route, from `web/contract.js`. "build" is `pw.pipe
 - missing: the step fills missing values, which the steps around it do not take
 - chain: the route runs the start module's plain steps, and this one is fitted in the engine's chain
 - family: the route hands its steps to the engine in one piece, and a step of a later family is fitted between the engine's
+- no-value: the model says inside or outside of a boundary, and the route needs a predicted value or class to score
 
 | Where | Steps | Before | Reason | In PATworks | Opens with |
 |---|---|---|---|---|---|
@@ -601,5 +602,6 @@ Refused pairs of a step and a route, from `web/contract.js`. "build" is `pw.pipe
 | normalizationReport | SplineBaseline, IModPolyBaseline, SNIPBaseline, TopHatBaseline, GaussianSmoother, LOWESSSmoother, PSplineSmoother, ModifiedSincFilter, WaveletDenoiser, SIMCADerivative, EISC, EISC(constituents), OPLEC, SpectralBandFeatures, BackgroundFit, BEADS, VSN, FoldPLSSelector, IntervalPLSSelector, CARSSelector, CARSSelector(groups), MCUVESelector, SPASelector, CovSelSelector, RecursivePLSSelector, VIPSelector, SRSelector, OSC, OPLSFilter, DirectOrthogonalization, EPO, GLSW, GLSW(grouped), GroupCenter(within), GroupCenter(centroid), FittedImputer, PCA, ColumnTransformer, FeatureUnion, FeatureUnion(y), FeatureUnion(VIPSelector), RobustPCA, PCAImputer, LoadingSpaceStandardization, MetadataFunctionTransformer, RotatedPCA, SparsePCA, KernelPCA, UMAP | its own model or none | chain | runs | stays refused |
 | multiBlockRegressor | CARSSelector(groups), GLSW(grouped), GroupCenter(within), GroupCenter(centroid) | its own model or none | rows | runs | A5 |
 | domainInvariantPls | GroupCenter(within) | its own model or none | rows | runs | A5 |
+| crossValidate, crossValidate(splits), gridSearch, permutationTest, splitConformal, predictionEnsemble, multiBlockRegressor | any or none | OneClassSVM | no-value | runs | stays refused |
 
 <!-- end of refusals -->

@@ -55,7 +55,7 @@ print(`least like ${classLabel} among its own samples: ${own.slice(0, 3).map(([i
 | direction | "minimize" when a low score is good, "maximize" when a high one is; "auto" knows it of a metric by name, and a function of yours needs it | | "auto" | leave out |
 | weights | One number per sample: how much it counts in the score | | none | leave out |
 | sampleWeights | The same, by its name in PATworks | | none | leave out |
-| reference | The true values, one per sample, in place of those of the data; for the score of a class they must be given | | none | leave out |
+| reference | The true values, one per sample, in place of those of the data; for the score of a class they must be given, and for the labels of OneClassSVM (1 inside, -1 outside) | | none | leave out |
 | response | Which response, for a model that predicts several: 0 is the first | | none | leave out |
 | classLabel | The class whose score is explained, of a classifier | | none | leave out |
 | predictionType | "labels" explains the predicted classes of a classifier, scored by the share that is right | | "numeric" | "labels" for a classifier |

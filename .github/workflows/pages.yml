@@ -223,6 +223,8 @@ jobs:
       - name: Several responses through both, against every step and fold by hand
         run: node tools/check_columns_responses.mjs
       # ---- svm
+      - name: The support vector machines against libsvm, their optimality conditions and PATworks' tests
+        run: node tools/check_svm.mjs
       # ---- projection
       - name: Rotated, sparse and kernel PCA against PATworks' tests and independent NumPy versions
         run: node tools/check_projection.mjs

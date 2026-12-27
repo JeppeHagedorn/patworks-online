@@ -22,7 +22,7 @@ const WRAPPERS = { FittedConformal: "SplitConformalRegressor", FittedBiasCorrect
 
 const isList = (value) => Array.isArray(value) || (ArrayBuffer.isView(value) && !(value instanceof DataView));
 
-export function functions({ Dataset, PatworksError, checkDataset, declared, engine, isPlainObject, labelsOf: labelsGiven, matlabNumberLabel, metricDefinition, nativeScore, onlyOptions, requireFiniteSpectra, rowWeights, sameAxis, scoreResponse, shown, sortedCodes, stable, wholeAtLeast, wholeNumber }) {
+export function functions({ Dataset, PatworksError, checkDataset, declared, declaredModel, engine, isPlainObject, labelsOf: labelsGiven, matlabNumberLabel, metricDefinition, nativeScore, onlyOptions, requireFiniteSpectra, rowWeights, sameAxis, scoreResponse, shown, sortedCodes, stable, wholeAtLeast, wholeNumber }) {
   /** A refusal with PATworks' identifier. */
   const fail = (code, id, message, details = {}) => new PatworksError(code, `${message} (patworks:explain:${id})`, { ...details, id: `patworks:explain:${id}` });
 
@@ -77,6 +77,9 @@ export function functions({ Dataset, PatworksError, checkDataset, declared, engi
     if (place < 0) throw fail("UNKNOWN_CLASS", "ClassLabel", `classLabel must be one of the classes of the model (${classes.map(shown).join(", ")}); got ${shown(label)}.`);
     return place;
   }
+
+  /** Whether `model` says inside or outside of a boundary, 1 or -1 (oneClassSvm()): it has labels, and no classes. PATworks explains these labels as numbers. */
+  const isBoundary = (model) => declaredModel({ op: (model.transfer ? model.model : model).modelType }).kind === "detector";
 
   /** Numbers a prediction of the spectra `ids` gives, row by row: { values, width }. They come as a list, a list of rows, { values } of a fitted model or the concentrations of a mixture model. */
   function numbersOf(output, ids) {
@@ -143,7 +146,7 @@ export function functions({ Dataset, PatworksError, checkDataset, declared, engi
       this.outputKind = labels ? "class-label" : "response";
       this.scoreDefinition = labels ? "original predicted class labels" : "numeric model response";
       if (isFunction && classLabel !== null) throw fail("INVALID_OPTION", "ClassLabel", "A function must return the number to explain, one per row; leave out classLabel.");
-      if (!isFunction && labels && !classes) throw fail("UNSUPPORTED_MODEL", "ClassificationRequired", `predictionType: "labels" needs a fitted classifier, or a function that returns one label per row; this model is ${kind}.`);
+      if (!isFunction && labels && !classes) throw fail("UNSUPPORTED_MODEL", "ClassificationRequired", `predictionType: "labels" needs a fitted classifier, or a function that returns one label per row; this model is ${kind}${isBoundary(model) ? ", whose 1 (inside) and -1 (outside) are explained as numbers: leave out predictionType" : ""}.`);
       if (!isFunction && !classes && classLabel !== null) throw fail("INVALID_OPTION", "ClassLabel", `This model (${kind}) has no classes; leave out classLabel.`);
       if (classes && !labels) {
         if (classLabel === null) throw fail("INVALID_OPTION", "ClassRequired", `A classifier has a score per class: say which one in classLabel (${classes.map(shown).join(", ")}), or explain the predicted labels with permutationImportance() and predictionType: "labels".`);
@@ -199,7 +202,7 @@ export function functions({ Dataset, PatworksError, checkDataset, declared, engi
         const { kind, place, count } = this.#score;
         return numbersOf(scoresOf(kind, output, place, count, rows), dataset.ids).values;
       }
-      const { values, width } = numbersOf(output, dataset.ids);
+      const { values, width } = numbersOf(isBoundary(this.model) ? output.labels : output, dataset.ids);
       if (this.response === null && width > 1) throw fail("INVALID_OPTION", "TargetRequired", `The model predicts ${width} responses: say which one to explain in response, 0 to ${width - 1}.`);
       const place = this.response ?? 0;
       if (place >= width) throw fail("INVALID_OPTION", "TargetIndex", `The model predicts ${width === 1 ? "one response, response: 0" : `${width} responses, 0 to ${width - 1}`}; got response ${place}.`);
@@ -304,6 +307,9 @@ export function functions({ Dataset, PatworksError, checkDataset, declared, engi
     const labels = gateway.outputKind === "class-label";
     if (reference === null && gateway.outputKind === "class-score") {
       throw fail("INVALID_OPTION", "Response", 'The score of a class has no reference values: give in reference what it should be, one number per row, with a scoring that suits it. Or explain the predicted classes: predictionType: "labels".');
+    }
+    if (reference === null && isBoundary(gateway.model)) {
+      throw fail("INVALID_OPTION", "Response", `The model predicts 1 for a sample inside its boundary and -1 for one outside, and the reference values of the data say something else: give in reference what it should be, 1 or -1 for each row.`);
     }
     // (of a dataset with several responses the one that is explained, by its name)
     const own = () => (dataset.responseNames.length > 1 && gateway.response !== null && gateway.responseName ? dataset.response(gateway.responseName) : dataset).y;

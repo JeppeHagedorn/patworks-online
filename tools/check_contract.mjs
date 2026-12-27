@@ -1275,6 +1275,7 @@ console.log("\nThe declaration (web/contract.js)\n");
     missing: "the step fills missing values, which the steps around it do not take",
     chain: "the route runs the start module's plain steps, and this one is fitted in the engine's chain",
     family: "the route hands its steps to the engine in one piece, and a step of a later family is fitted between the engine's",
+    "no-value": "the model says inside or outside of a boundary, and the route needs a predicted value or class to score",
   };
   const doc = `${root}docs/PORTING.md`;
   const [START, END] = ["<!-- refusals: written by tools/check_contract.mjs --write -->", "<!-- end of refusals -->"];
@@ -1313,6 +1314,11 @@ console.log("\nThe declaration (web/contract.js)\n");
       const key = [names.join(", "), before.split(", ").length === models.length ? "any model it reaches" : before || "its own model or none", why].join(" | ");
       merged.set(key, [...(merged.get(key) ?? []), route]);
     }
+  }
+  // A model without a value to score: refused whatever stands before it.
+  for (const op of Object.keys(contract.MODELS).filter((op) => contract.MODELS[op].kind === "detector")) {
+    const refused = Object.keys(contract.ROUTES).filter((route) => contract.ROUTES[route].kinds && contract.planOf({ steps: [{ op }] }, route, { got: "", k: 0, what: "" }).refusal?.reason === "model");
+    merged.set(`any or none | ${op} | no-value | runs | stays refused`, refused);
   }
   const table = [
     START,

@@ -225,7 +225,7 @@ const SHORT = {
     "em.warnings.map((text) => `Weight of member ${k + 1}: ${text}`)": "a warning per step and fold",
     "warnings.map((text) => `The reference rows: ${text}`)": "the warnings of one prediction",
     "unstable(this.maxStableComponents, components)": "one warning at most",
-    'emWarnings(bestEstimator, "the refit on all rows")': "a warning per step",
+    'fitWarnings(bestEstimator, "the refit on all rows")': "a warning per step",
     "warning(`cross-validation fold ${k + 1} of ${numFolds}`)": "a warning per step",
     "texts.map((text) => `Cross-validation fold ${k + 1} of ${numFolds}: ${text}`)": "the warnings of one prediction",
     "groupSpellingWarnings(dataset, names)": "warnings about names", "groupSpellingWarnings(dataset, plan.names)": "warnings about names",
@@ -235,7 +235,7 @@ const SHORT = {
     links: "the files of a report", w: "a weight per member of an ensemble", cvErrors: "an error per member of an ensemble",
   },
   "studies.js": {
-    "emWarnings(result.bestEstimator, `outer fold ${k + 1} of ${plan.numFolds}`)": "a warning per step",
+    "fitWarnings(result.bestEstimator, `outer fold ${k + 1} of ${plan.numFolds}`)": "a warning per step",
     '(apart?.mixedUnits(dataset, o, "The score is the mean RMSE", "it", "pw.evaluate(data, nested.predictions) has each by itself") ?? [])': "one text",
     given: "the arguments of a call", nuisance: "the arguments of a call", rule: "the arguments of a call",
     "step.steps": "the steps of a chain", "em.warnings": "a warning per step and fold",
@@ -248,6 +248,7 @@ const SHORT = {
   // ---- explain
   // ---- impute
   // ---- svm
+  "svm.js": { "shared(step)": "the options of a machine", "unfinishedDoubt(worst, options)": "one warning or none" },
   // ---- projection
   // ---- maps
   // ---- multiway

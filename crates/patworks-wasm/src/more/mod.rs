@@ -24,6 +24,7 @@ mod explain;
 // ---- impute: PCAImputer and column steps
 mod impute;
 // ---- svm: SVR, SVMDA, OneClassSVM
+mod svm;
 // ---- projection: orthomax, RotatedPCA, RotatedPredictor, SparsePCA, KernelPCA
 mod projection;
 // ---- maps: TSNE, UMAP, trustworthiness

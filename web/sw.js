@@ -116,6 +116,7 @@ const ASSETS = [
   "impute.js",
   "column-steps.js",
   // ---- svm
+  "svm.js",
   // ---- projection
   "projection.js",
   // ---- maps

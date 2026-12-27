@@ -740,8 +740,8 @@ async function allFive(model) {
   const values = gateway && (await gateway.predict(study)).values;
   const [feature, rows] = [7, study.rows];
   const runs = {
-    // The numbers of a regression model are its own predictions; the scores of the classifiers are compared above.
-    predictionGateway: async () => alike((await (await pw.predictionGateway(model, options)).predict(study)).values, model.classes?.length ? values : (predicted.values ?? predicted.concentrations.X)) && values.every(Number.isFinite),
+    // The numbers of a regression model are its own predictions (of oneClassSvm() its labels, 1 and -1); the scores of the classifiers are compared above.
+    predictionGateway: async () => alike((await (await pw.predictionGateway(model, options)).predict(study)).values, model.classes?.length ? values : (predicted.values ?? predicted.concentrations?.X ?? predicted.labels)) && values.every(Number.isFinite),
     // Scored against the predictions themselves, the spectra as they are have no error, and a shuffle has none or some.
     permutationImportance: async () => {
       const { baselineScore, meanImportance } = await pw.permutationImportance(model, study, { ...options, reference: values, variableGroups: quarters, numRepeats: 2 });

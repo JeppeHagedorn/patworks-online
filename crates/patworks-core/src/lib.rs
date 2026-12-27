@@ -199,6 +199,7 @@ pub mod splits;
 pub mod stability;
 pub mod supervised_pipeline;
 pub mod svd;
+pub mod svm;
 pub mod topsvd;
 pub mod transfer;
 pub mod transfer_projection;

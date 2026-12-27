@@ -1208,6 +1208,7 @@
   "explain.js",
   "impute.js",
   "column-steps.js",
+  "svm.js",
   "projection.js",
   "maps.js",
   "multiway.js",

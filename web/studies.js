@@ -11,7 +11,7 @@
 // first call of one of them. No DOM.
 
 /** The functions, made with what they take from patworks.js, which is the caller. */
-export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes, adaptationOptions, adaptationWhole, alignedResponses, applySteps, buildPlan, callback, chainPayload, chainPredictions, checkFlat, checkInput, checkReferences, checkSplitGroups, checkStageNames, classMetric, computedFeatures, core, countedResponses, countList, cvScores, Dataset, declared, describeScreeningStep, describeWorkflow, emLog, emWarnings, engineCall, engineFailure, engineSteps, FittedClassifier, FittedPipeline, flag, foldIdCodes, foldSplits, formatG, frozenCopy, groupCodes, groupsAcrossFolds, heldOut, inPlace, isPipelineTemplate, isPlainObject, isRefitFitted, labelCodes, labelJSON, labelsOf, labelsTogether, leakWarnings, makeSplits, MAX_PERMUTATIONS, METRIC_NAMES, metricDefinition, missingPredictors, MODELS, namedLabels, namingSplitSeed, nanOf, oneOf, onePredicted, oneResponseModel, oneWeightsOption, onlyOptions, outOfFold, partOfY, PatworksError, pipeline, plainCopy, planOf, pls, plsda, positive, positiveFinite, Predictions, probability, refitFailure, report, requireBoolean, requireClasses, requireEngine, requireFinite, requireWhole, resolvePlan, resolveSplit, resolveSteps, responseMatrix, rowsTogether, rowWeights, sameAxis, scoreResponse, SCREEN_RESERVED, searching, searchInput, searchScoring, selectionEngineError, selectionError, selectorGroupCodes, severalPart, shown, spectraOf, SPLIT_KEYS, splitCodes, splitDesign, splitRecord, stable, StepChain, uncertaintyError, uncertaintyFailure, unpackResult, viaCopies, viaExtras, wholeNumber, withExtrasModel, workflowError, workflowFolds, workflowOptions, xengine }) {
+export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes, adaptationOptions, adaptationWhole, alignedResponses, applySteps, buildPlan, callback, chainPayload, chainPredictions, checkFlat, checkInput, checkReferences, checkSplitGroups, checkStageNames, classMetric, computedFeatures, core, countedResponses, countList, cvScores, Dataset, declared, describeScreeningStep, describeWorkflow, emLog, engineCall, engineFailure, engineSteps, fitWarnings, FittedClassifier, FittedPipeline, flag, foldIdCodes, foldSplits, formatG, frozenCopy, groupCodes, groupsAcrossFolds, heldOut, inPlace, isPipelineTemplate, isPlainObject, isRefitFitted, labelCodes, labelJSON, labelsOf, labelsTogether, leakWarnings, makeSplits, MAX_PERMUTATIONS, METRIC_NAMES, metricDefinition, missingPredictors, MODELS, namedLabels, namingSplitSeed, nanOf, oneOf, onePredicted, oneResponseModel, oneWeightsOption, onlyOptions, outOfFold, partOfY, PatworksError, pipeline, plainCopy, planOf, pls, plsda, positive, positiveFinite, Predictions, probability, refitFailure, report, requireBoolean, requireClasses, requireEngine, requireFinite, requireWhole, resolvePlan, resolveSplit, resolveSteps, responseMatrix, rowsTogether, rowWeights, sameAxis, scoreResponse, SCREEN_RESERVED, searching, searchInput, searchScoring, selectionEngineError, selectionError, selectorGroupCodes, severalPart, shown, spectraOf, SPLIT_KEYS, splitCodes, splitDesign, splitRecord, stable, StepChain, uncertaintyError, uncertaintyFailure, unpackResult, viaCopies, viaExtras, wholeNumber, withExtrasModel, workflowError, workflowFolds, workflowOptions, xengine }) {
   /** The ids to give back for `labels` that labelsTogether() may have written otherwise: a list keeps its own. */
   const idsGiven = (given, labels) => (typeof given === "string" ? labels : [...new Set(given)]);
 
@@ -1627,7 +1627,7 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
       const predictions = await result.bestEstimator.predict(test);
       const predicted = predictedBy(predictions);
       warnings.push(...(predictions.warnings ?? []).map((text) => `Outer fold ${k + 1} of ${plan.numFolds}: ${text}`));
-      warnings.push(...emWarnings(result.bestEstimator, `outer fold ${k + 1} of ${plan.numFolds}`));
+      warnings.push(...fitWarnings(result.bestEstimator, `outer fold ${k + 1} of ${plan.numFolds}`));
       // "auto": the metric the search optimised, when it names one.
       let foldScoring = requested;
       if (typeof requested === "string") {
@@ -2006,12 +2006,18 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
     const weights = rowWeights(cv.weights, dataset.rows);
     const apart = how.several ? await severalPart.get() : null;
     const warnings = [...plan.warnings, ...(apart?.mixedUnits(dataset, cv, "The statistic is the mean RMSE", "the p-value", `data.response(${JSON.stringify(dataset.responseNames[0])}) tests one alone`, 'cv: { scoring: "r2" }') ?? [])];
+    const doubted = new Map(); // each doubt of the shuffles: its place in `warnings`, and in how many of them
     let first = true; // (the references as they are: no shuffle changes how the gaps are filled)
     const evaluate = async (y) => {
       const shuffled = new Dataset({ ...dataset, ...inPlace(dataset, y) });
       const own = emLog(plan.numFolds);
       const { predictions, em } = apart ? await apart.sharedFits([workflow], shuffled, plan)(workflow) : { predictions: await outOfFold(workflow, shuffled, plan.foldIds, refitFailure(dataset, plan), own), em: own };
       if (first) warnings.push(...em.warnings);
+      else for (const text of em.doubts.keys()) {
+        const { at = warnings.length, count = 0 } = doubted.get(text) ?? {};
+        doubted.set(text, { at, count: count + 1 });
+        warnings[at] = `With the reference values shuffled, ${count + 1} ${count ? "times" : "time"}: ${text}`;
+      }
       first = false;
       const { score } = await (apart ? apart.searchScores(workflow, shuffled, scoring, predictions, plan.foldIds, weights) : cvScores(scoring, y, predictions, plan.foldIds, weights));
       return [score, scoring.metric ?? ""];

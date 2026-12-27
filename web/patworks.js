@@ -3210,7 +3210,7 @@ function applySteps(handle, steps, dataset) {
 const rowWarnings = (handle) => handle?.rowWarnings ?? [];
 
 /** What they said of the rows that `fitted` was fitted on, `of` which part; not how filling by iteration went, which is emWarnings'. */
-const fitWarnings = (fitted, of) => (fitted.preprocessor?.fitRowWarnings ?? []).map((text) => `${of}: ${text}`);
+const fitRowWarnings = (fitted, of) => (fitted.preprocessor?.fitRowWarnings ?? []).map((text) => `${of}: ${text}`);
 
 /**
  * Refuse rows with NaN or infinite values, naming them. With `missing`, NaN in
@@ -3289,7 +3289,7 @@ function errorOption(what, options) {
 
 /** What a prediction holds per row: the field and its number of values per row. */
 const ROW_VALUES = {
-  values: (r) => r.cols ?? 1, labels: () => 1, strict: () => 1, nearest: () => 1, membership: () => 1, rejected: () => 1, ambiguous: () => 1, scores: (r) => r.components, decision: (r) => r.decisionColumns,
+  values: (r) => r.cols ?? 1, labels: () => 1, strict: () => 1, nearest: () => 1, membership: () => 1, rejected: () => 1, ambiguous: () => 1, scores: (r) => r.components ?? 1, decision: (r) => r.decisionColumns,
   probabilities: (r) => r.classes.length, squaredMahalanobis: (r) => r.classes.length, q: (r) => r.classes.length, t2: (r) => r.classes.length, reducedQ: (r) => r.classes.length, reducedT2: (r) => r.classes.length,
 };
 
@@ -7667,7 +7667,7 @@ export function checkMetadataFunction(func, input, { metadata = {}, preserveFeat
 
 // ------------------------------------------------------------ variogram
 
-const surveyPart = laterPart("The functions that screen pipelines and judge a selection or a workflow", () => import("./studies.js"), () => ({ adaptationCall, adaptationFail, adaptationLabelCodes, adaptationOptions, adaptationWhole, alignedResponses, applySteps, buildPlan, callback, chainPayload, chainPredictions, checkFlat, checkInput, checkReferences, checkSplitGroups, checkStageNames, classMetric, computedFeatures, core, countedResponses, countList, cvScores, Dataset, declared, describeScreeningStep, describeWorkflow, emLog, emWarnings, engineCall, engineFailure, engineSteps, FittedClassifier, FittedPipeline, flag, foldIdCodes, foldSplits, formatG, frozenCopy, groupCodes, groupsAcrossFolds, heldOut, inPlace, isPipelineTemplate, isPlainObject, isRefitFitted, labelCodes, labelJSON, labelsOf, labelsTogether, leakWarnings, makeSplits, MAX_PERMUTATIONS, METRIC_NAMES, metricDefinition, missingPredictors, MODELS, namedLabels, namingSplitSeed, nanOf, oneOf, onePredicted, oneResponseModel, oneWeightsOption, onlyOptions, outOfFold, partOfY, PatworksError, pipeline, plainCopy, planOf, pls, plsda, positive, positiveFinite, Predictions, probability, refitFailure, report, requireBoolean, requireClasses, requireEngine, requireFinite, requireWhole, resolvePlan, resolveSplit, resolveSteps, responseMatrix, rowsTogether, rowWeights, sameAxis, scoreResponse, SCREEN_RESERVED, searching, searchInput, searchScoring, selectionEngineError, selectionError, selectorGroupCodes, severalPart, shown, spectraOf, SPLIT_KEYS, splitCodes, splitDesign, splitRecord, stable, StepChain, uncertaintyError, uncertaintyFailure, unpackResult, viaCopies, viaExtras, wholeNumber, withExtrasModel, workflowError, workflowFolds, workflowOptions, xengine }));
+const surveyPart = laterPart("The functions that screen pipelines and judge a selection or a workflow", () => import("./studies.js"), () => ({ adaptationCall, adaptationFail, adaptationLabelCodes, adaptationOptions, adaptationWhole, alignedResponses, applySteps, buildPlan, callback, chainPayload, chainPredictions, checkFlat, checkInput, checkReferences, checkSplitGroups, checkStageNames, classMetric, computedFeatures, core, countedResponses, countList, cvScores, Dataset, declared, describeScreeningStep, describeWorkflow, emLog, engineCall, engineFailure, engineSteps, fitWarnings, FittedClassifier, FittedPipeline, flag, foldIdCodes, foldSplits, formatG, frozenCopy, groupCodes, groupsAcrossFolds, heldOut, inPlace, isPipelineTemplate, isPlainObject, isRefitFitted, labelCodes, labelJSON, labelsOf, labelsTogether, leakWarnings, makeSplits, MAX_PERMUTATIONS, METRIC_NAMES, metricDefinition, missingPredictors, MODELS, namedLabels, namingSplitSeed, nanOf, oneOf, onePredicted, oneResponseModel, oneWeightsOption, onlyOptions, outOfFold, partOfY, PatworksError, pipeline, plainCopy, planOf, pls, plsda, positive, positiveFinite, Predictions, probability, refitFailure, report, requireBoolean, requireClasses, requireEngine, requireFinite, requireWhole, resolvePlan, resolveSplit, resolveSteps, responseMatrix, rowsTogether, rowWeights, sameAxis, scoreResponse, SCREEN_RESERVED, searching, searchInput, searchScoring, selectionEngineError, selectionError, selectorGroupCodes, severalPart, shown, spectraOf, SPLIT_KEYS, splitCodes, splitDesign, splitRecord, stable, StepChain, uncertaintyError, uncertaintyFailure, unpackResult, viaCopies, viaExtras, wholeNumber, withExtrasModel, workflowError, workflowFolds, workflowOptions, xengine }));
 /** The variogram of a series measured at equal intervals, and Gy's sampling-error variances: (series, { maxLag: null, relative: true, mass: null, ... }). See studies.js. */
 export async function variogram(...args) {
   return viaPart(surveyPart, "variogram", args);
@@ -9690,7 +9690,7 @@ function searchGrid(route, args) {
     if (refit) {
       await report(onProgress, { stage: "refit", done: total, total });
       bestEstimator = await templates[best].fit(dataset);
-      warnings.push(...emWarnings(bestEstimator, "the refit on all rows"));
+      warnings.push(...fitWarnings(bestEstimator, "the refit on all rows"));
     }
     return {
       results,
@@ -10684,7 +10684,7 @@ class FittedConformal {
     // optimistic for new groups, as row-wise folds make crossValidate's
     // estimate optimistic: say so. Of two datasets, 10.0 in one and 10 in the
     // other are one group too.
-    this.warnings = [...warnings, ...fitWarnings(model, "The proper-training rows"), ...emWarnings(model, "the fit on the proper-training rows")];
+    this.warnings = [...warnings, ...fitRowWarnings(model, "The proper-training rows"), ...fitWarnings(model, "the fit on the proper-training rows")];
     const { groups } = template.options;
     const sides = !groups && training.groups && calibration.groups ? [{ name: training.groupName ?? calibration.groupName ?? "group", parts: [training.groups, calibration.groups], ask: "true" }] : [];
     // (SampleID, and what the pipeline draws by: rowsTogether.)
@@ -11438,6 +11438,10 @@ async function evaluateClasses(dataset, predictions, options) {
   }
   if (!predictions.ids.length) throw new PatworksError("EMPTY", "There are no predictions to score.");
   requireEngine();
+  // (a boundary's labels: numbers, and no list of classes beside them)
+  if (!predictions.classes && Array.from(predictions.labels).every((label) => label === 1 || label === -1) && typeof dataset.classes?.[0] !== "number") {
+    throw new PatworksError(dataset.classes ? "INVALID_LABELS" : "NO_CLASSES", "These predictions say 1 for a sample inside a boundary and -1 for one outside. To count how many are right, give the samples the classes 1 (belongs inside) and -1, as numbers: pw.datasets.withClasses(dataset, labels).");
+  }
   const classes = requireClasses(dataset, "Scoring class predictions");
   const position = new Map(dataset.ids.map((id, i) => [id, i]));
   const truth = predictions.ids.map((id) => {
@@ -15537,10 +15541,10 @@ const finiteNumber = (factory, name, value, { positive = false, nonNegative = fa
   }
 };
 /** KernelScale: "auto" or a positive finite number (patworks:regression:KernelScale). */
-const kernelWidth = (value) => {
+const kernelWidth = (value, id = "patworks:regression:KernelScale") => {
   if (typeof value === "string" && value.toLowerCase() === "auto") return "auto";
   if (typeof value === "number" && Number.isFinite(value) && value > 0) return value;
-  throw regressorFailure("patworks:regression:KernelScale", `KernelScale must be "auto" or a positive finite number; got ${shown(value)}.`);
+  throw regressorFailure(id, `KernelScale must be "auto" or a positive finite number; got ${shown(value)}.`);
 };
 
 /** A step that is preprocessing (not a model) for a view, a block or a prefix. */
@@ -16363,7 +16367,7 @@ class FittedEnsemble {
     // The training axis, as the other fitted models carry it (a transfer's withModel checks it).
     this.axis = dataset.axis.slice();
     this.axisUnit = dataset.axisUnit;
-    this.warnings = [...members.flatMap((m, k) => fitWarnings(m, `Member ${k + 1}`)), ...emWarnings(this, ""), ...warnings];
+    this.warnings = [...members.flatMap((m, k) => fitRowWarnings(m, `Member ${k + 1}`)), ...emWarnings(this, ""), ...members.flatMap((m, k) => doubtsOf(m).map((text) => `In member ${k + 1} ${text}`)), ...warnings];
     this.disposed = false;
   }
 
@@ -16623,14 +16627,31 @@ const emWarnings = (fitted, place) => emStages(fitted).flatMap((stage) => stage.
 /** Whether `dataset` has gaps that a fitted model fills otherwise than those of its calibration rows, which its fit filled by iteration: given again, those rows are not the same. */
 const filledAnew = (fitted, dataset) => dataset.X.some(Number.isNaN) && emStages(fitted).some(({ row }) => row.numMissing > 0);
 
+/**
+ * Why what a fitted model says may be far off (its solver stopped too early),
+ * for the routes whose fits nobody looks at: the `doubts` that a model of a
+ * later family has beside its `warnings`, in words that follow a place and
+ * hold for every fold. Of an ensemble those of its members.
+ */
+const doubtsOf = (fitted) => [...new Set((fitted?.members ?? [fitted]).flatMap((m) => m?.doubts ?? []))];
+/** emWarnings and doubtsOf of the fit that `place` names. */
+const fitWarnings = (fitted, place) => [...emWarnings(fitted, place), ...doubtsOf(fitted).map((text) => `In ${place} ${text}`)];
+
 /** What a cross-validation keeps of the imputations in its folds: refitFolds adds each fitted model. `fold` in a row counts from 0, as foldIds does. */
 function emLog(numFolds) {
   const emConverged = new Array(numFolds).fill(true);
   const emConvergence = [];
   const warnings = [];
+  const doubts = new Map(); // each text: the folds it holds for
   return {
-    warnings,
+    doubts,
+    /** One warning for all the folds with the same doubt, after those of the imputations. */
+    get warnings() {
+      const list = ([...folds]) => (folds.length > 1 ? `folds ${folds.slice(0, -1).join(", ")} and ${folds.at(-1)}` : `fold ${folds[0]}`);
+      return [...warnings, ...Array.from(doubts, ([text, folds]) => `In cross-validation ${list(folds)} of ${numFolds} ${text}`)];
+    },
     add(fitted, k, before) {
+      for (const text of doubtsOf(fitted)) doubts.set(text, (doubts.get(text) ?? new Set()).add(k + 1));
       for (const { row, warning } of emStages(fitted ?? {}, undefined, before)) {
         emConvergence.push({ fold: k, ...row });
         emConverged[k] &&= row.converged;
@@ -19957,7 +19978,7 @@ function later(part, name, op, options, check) {
   };
   LATER[op] = { part, factory };
   const { kind } = declaredModel({ op });
-  if (kind === "regression") REGRESSOR_FACTORIES[op] = factory;
+  if (kind === "regression" || kind === "detector") REGRESSOR_FACTORIES[op] = factory;
   if (kind === "classifier") {
     NATIVE_FACTORIES[op] = factory;
     NATIVE_CLASSIFIERS.push(op);
@@ -20020,7 +20041,7 @@ export const robustPca = (options) => {
 export const robustPls = later(robustPart, "robustPls()", "RobustPLS", { numComponents: [2, whole(1)], robustComponents: [null, (f, name, value) => (value === null ? null : whole(1)(f, name, value))], ...robustOptions });
 
 // ---- explain
-const explainPart = familyPart("The functions that explain a model", () => import("./explain.js"), () => ({ declared, isPlainObject, labelsOf, matlabNumberLabel, metricDefinition, nativeScore, rowWeights, sameAxis, scoreResponse, sortedCodes, wholeAtLeast, wholeNumber }));
+const explainPart = familyPart("The functions that explain a model", () => import("./explain.js"), () => ({ declared, declaredModel, isPlainObject, labelsOf, matlabNumberLabel, metricDefinition, nativeScore, rowWeights, sameAxis, scoreResponse, sortedCodes, wholeAtLeast, wholeNumber }));
 /**
  * The one output of a fitted model that is explained
  * (patworks.explain.PredictionGateway): a response, or the score of the class
@@ -20256,6 +20277,75 @@ export const metadataFunctionStep = later(columnsPart, "metadataFunctionStep()",
 const groupCenterByColumn = later(columnsPart, "groupCenterStep()", "GroupCenter", { mode: ["within", choice(...GROUP_CENTER_CHOICES.mode)], pooledScale: [false, yesNo], unseenGroup: ["error", choice(...GROUP_CENTER_CHOICES.unseenGroup)], groupField: [null, (f, name, value) => columnName(f, name, value, "patworks:preprocessing:InvalidMetadataField"), "metadataField"] });
 
 // ---- svm
+const svmPart = familyPart("Support vector machines", () => import("./svm.js"), () => ({ scoreResponse, setLayout }));
+/** A share: above 0 and at most 1. */
+const share = (f, name, value) => {
+  if (!(typeof value === "number" && value > 0 && value <= 1)) throw new PatworksError("INVALID_OPTION", `${name} of ${f} must be above 0 and at most 1; got ${shown(value)}.`);
+};
+/** The options that all the machines share. */
+const machineOptions = {
+  kernel: ["rbf", choice("linear", "rbf", "polynomial", "sigmoid")], kernelScale: ["auto", (f, name, value) => kernelWidth(value)], degree: [3, whole(1)], coef0: [1, number()],
+  scale: [true, yesNo], tolerance: [1e-3, number({ positive: true })], maxIterations: [100000, whole(1)], cacheSizeMB: [128, number({ positive: true })],
+};
+/**
+ * Support vector regression (patworks.regression.SVR), for a relation that
+ * bends or references of which a few are wrong: errors within a tube cost
+ * nothing, larger ones their distance from it, not its square. `epsilon`
+ * (0.1): half the width of the tube, in standard deviations of the response,
+ * or with `type: "nu"` the share `nu` (0.5) of samples that sets it;
+ * `boxConstraint` (1): the price of an error; `kernel` ("rbf", "linear",
+ * "polynomial", "sigmoid") with `kernelScale` ("auto": the median distance
+ * between samples / √2), `degree` (3) and `coef0` (1); `scale` (true).
+ * `tolerance` (1e-3), `maxIterations` (100000) and `cacheSizeMB` (128) are the
+ * solver's. For whole spectra put pca() scores in front. A fitted one
+ * has diagnostics(dataset) and, in `details`, the solution.
+ */
+export const svr = later(svmPart, "svr()", "SVR", { type: ["epsilon", choice("epsilon", "nu")], boxConstraint: [1, number({ positive: true })], epsilon: [0.1, number({ nonNegative: true })], nu: [0.5, share], ...machineOptions });
+/**
+ * Support vector classification (patworks.classification.SVMDA), for a few
+ * classes that no straight line separates, or that differ where they meet: one
+ * machine for each pair of classes draws the boundary with the widest margin,
+ * from the samples next to it alone, and each machine has a vote. `kernel`
+ * ("linear"; "rbf" bends the boundary) and the other options as in svr();
+ * `boxConstraint` (1): the price of a sample on the wrong side of the margin,
+ * times `classWeights` (null: 1; "balanced": the inverse of the size of the
+ * class; or a number for each class, in the order of fitted.classes);
+ * `type: "nu"` sets `nu` (0.5) instead: at most this share of the samples of
+ * two classes may lie there, and at least this share draws the boundary. `probability: true` adds class
+ * probabilities, from inner folds drawn with `seed` (2300; other draws than
+ * MATLAB's). `solver`: "auto", "platt" or "wss2". A fitted one has
+ * diagnostics(dataset), with the votes and the margin of every pair.
+ */
+export const svmda = later(
+  svmPart,
+  "svmda()",
+  "SVMDA",
+  {
+    type: ["c", choice("c", "nu")], boxConstraint: [1, number({ positive: true })], nu: [0.5, share], ...machineOptions,
+    kernel: ["linear", machineOptions.kernel[1]], kernelScale: ["auto", (f, name, value) => kernelWidth(value, "patworks:classification:KernelScale")],
+    classWeights: [null, (f, name, value) => {
+      if (value === null || value === "balanced") return value;
+      if (!(Array.isArray(value) && value.every((v) => Number.isFinite(v) && v > 0))) throw regressorFailure("patworks:classification:ClassWeights", `${name} of ${f} must be null, "balanced" or a positive number for each class, in sorted order; got ${shown(value)}.`);
+      return Object.freeze(value.slice());
+    }],
+    probability: [false, yesNo], seed: [2300, (f, name, value) => wholeNumber(value, `${name} of ${f}`, 0, 4294967295)], solver: ["auto", choice("auto", "platt", "wss2")],
+  },
+  ({ classWeights, ...o }) => {
+    const weights = classWeights?.length ? classWeights : null; // ([]: PATworks' way to write none)
+    if (o.type === "nu" && weights) throw regressorFailure("patworks:classification:ClassWeights", 'classWeights of svmda() go with type "c": the type "nu" has no price for each class.');
+    if (o.type === "nu" && o.solver === "platt") throw regressorFailure("patworks:classification:Solver", 'type "nu" of svmda() needs solver "wss2" (or "auto").');
+    return { ...o, classWeights: weights };
+  },
+);
+/**
+ * A boundary around the calibration spectra (patworks.outliers.OneClassSVM),
+ * for normal samples that form no single cloud: predict() says for each sample
+ * whether it is inside (1) or outside (-1), with a score that is above 0
+ * outside. `nu` (0.05): the share of the calibration samples to leave outside;
+ * the other options are those of svr(). The reference values are not used, so
+ * nothing cross-validates it. For whole spectra put pca() in front.
+ */
+export const oneClassSvm = later(svmPart, "oneClassSvm()", "OneClassSVM", { nu: [0.05, share], ...machineOptions, kernelScale: ["auto", (f, name, value) => kernelWidth(value, "patworks:outliers:KernelScale")] });
 
 // ---- projection
 const projectionPart = familyPart("Rotated, sparse and kernel PCA", () => import("./projection.js"), () => ({ FittedClassifier, FittedPca, FittedPipeline, FittedSteps, layoutOf, matrixInput, modelInput, oneResponseModel, readContributions, rotationRules, sameAxis, wave7Options, withExtrasModel }));
