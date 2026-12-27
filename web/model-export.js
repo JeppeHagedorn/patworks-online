@@ -154,10 +154,16 @@ export function functions({ Dataset, FittedFeatureSchema, FittedPipeline, Patwor
     return { X: read.raw, rows: read.rows };
   }
 
-  /** The stages of the steps of `fitted`, fitted again in the extras module: the same code on the same rows gives the same bits, and exportCheck compares the whole with the model. */
-  function refitStages(fitted, { X, rows }) {
-    const none = new Uint32Array(0);
-    const steps = xengine().SupervisedPreprocessor.fitGrouped(engineSteps(fitted.steps.slice(0, -1)), X, new Float64Array(rows).fill(NaN), rows, fitted.axis.length, Float64Array.from(fitted.axis), none, new Float64Array(0), none);
+  /**
+   * The stages of the steps of `fitted`, fitted again in the extras module: the
+   * same code on the same rows gives the same bits, and exportCheck compares
+   * the whole with the model. Steps that take each spectrum by itself learn
+   * nothing from the others: one is enough, and a refusal of a slow one is quick.
+   */
+  function refitStages(fitted, { X, rows: all }) {
+    const [json, none, cols] = [engineSteps(fitted.steps.slice(0, -1)), new Uint32Array(0), fitted.axis.length];
+    const rows = engine.rowwiseSteps(json).every(Boolean) ? 1 : all;
+    const steps = xengine().SupervisedPreprocessor.fitGrouped(json, X.subarray(0, rows * cols), new Float64Array(rows).fill(NaN), rows, cols, Float64Array.from(fitted.axis), none, new Float64Array(0), none);
     try {
       return steps.portable();
     } finally {
