@@ -6311,7 +6311,7 @@ says so once per table, NaN in the CSV and null in the JSON. Differences: rows a
 list of objects; the reasons of `addNotShown` are plain text, so that a name with
 marks in it stays a name; an object in a cell is refused, where PATworks writes its
 class and leaves out the CSV; no `addFigure`, Markdown, PDF or folder. The builder
-does not know whether the page hides the test results.
+does not know what is a test result, and holds nothing back.
 
 ```js
 const report = await pw.report.calibration(model, cal, test, { crossValidation: cv, author: "QC lab" });  // test: null for none
@@ -6343,11 +6343,25 @@ how many are in the calibration set too is said, and messages about its rows are
 not printed. A model that has learnt from test samples (a bias correction or a
 member of an ensemble too), and test spectra among those of the calibration, are
 refused then, as they would tell the results. Two test sets that differ only in
-what is dropped give the same page and files, to the byte. **The page does not
-give its log to scripts yet: a report made in the Script cell while the results
-are hidden holds them back only with this option.** Without a log the report says
-that it has none; it cannot see test rows that are given to it as calibration
-rows under another role and ID.
+what is dropped give the same page and files, to the byte. Without a log the report
+says that it has none.
+
+In the Script cell the option is not needed: the page hands its blind-mode log to
+each script, as `confirmation`, with the test samples it is of. While it hides test
+results (of the study on screen, of beer behind a file, of the file under a split or
+with other columns), a report holds back those of every test set, but for samples
+that it knows as others: with the ID and the spectrum, as measured, of one whose
+results the page shows. So the same samples under other names, averaged, cut or
+renumbered are held back too; and so are those of an unrelated study, for which the
+report names the way out, `confirmation: false`. Hidden samples in `cal` or in the
+fit are refused. An option that says otherwise wins, as it is a record and no lock,
+and the report raises a flag about it. Once the results are shown the report prints
+every entry of the log, as it was when the script started, and what the log leaves
+out: scripts run after the reveal. For test samples without an ID of the page's test
+set it says that there is a log and does not print it. A report cannot see test rows
+that are given to it as calibration rows under another role and ID, nor results of a
+file that is not on screen; `report.create` prints what it is given.
+`tools/check_reports_page.mjs` tries thirteen ways around it in the page.
 
 Errors, T², Q and limits of beer and the binomial chance of samples outside are
 held to NumPy and SciPy (`tools/make_reports_reference.py`), read back from the
@@ -6462,6 +6476,8 @@ script, and nothing carries over between runs. Inside a script:
   script. It takes text only, at most 50 MB for all files of a run; the same
   name again replaces the file, and the next run removes the buttons. A CSV
   file saved so opens in the page as a new study, with the same numbers;
+- `confirmation` is the page's blind-mode log and what it hides, as they were when the
+  script started ([reports](#reports-as-one-file) read it by themselves);
 - `select("T2")` selects a beer on the page;
 - `files["name"]` holds the attached files (*Attach files…*, or *Open
   spectra…*): text as a string (CSV, JCAMP-DX, reference tables, JSON

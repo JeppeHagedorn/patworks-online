@@ -898,6 +898,66 @@ async function pageLeaks(report) {
   check("a confirmation that is changed after the call comes too late", (await going).heldBack);
 }
 
+/** The rows of two datasets as one, without groups and other columns. */
+const joinedSets = (a, b) => new Dataset({ ...a, samples: null, groups: null, groupName: null, X: Float64Array.of(...a.X, ...b.X), y: Float64Array.of(...a.y, ...b.y), ids: [...a.ids, ...b.ids], roles: [...a.roles, ...b.roles].map(() => "calibration"), sourceRows: range(0, a.rows + b.rows) });
+const html0 = (report) => seen(report.html);
+console.log("\nWhat the page hands over\n");
+/** The page's record (scriptConfirmation() of app.js): what it shows of `shown`, and the IDs that it hides. */
+const pageRecord = (hides, shows, more = {}) => ({
+  blind: true, testResultsShown: false, exposures: [{ at: "2026-12-26T10:00:00.000Z", how: "script run while blind", model: "PLS, 2 LV" }], testIds: twins[0].ids,
+  hidden: hides && { ids: hides, shown: shows.map((d) => ({ ids: d.ids, probes: Float64Array.from({ length: 3 * d.rows }, (_, k) => d.X[Math.floor(k / 3) * d.cols + Math.floor(((1 + (k % 3)) * d.cols) / 4)]) })) }, ...more,
+});
+/** What `run` gives while the page's record is there under its name, as in the Script cell. */
+async function inCell(record, run) {
+  globalThis.confirmation = record;
+  try {
+    return await run();
+  } finally {
+    delete globalThis.confirmation;
+  }
+}
+{
+  const blindPage = pageRecord(twins[0].ids, [batchCal]);
+  const make = (test, options = {}, cal = batchCal, model = batchFit) => engine.report.calibration(model, cal, test, options);
+  const alike = async (record) => {
+    const found = await inCell(record, () => pageLeaks((model, cal, test, { confirmation, ...options }) => engine.report.calibration(model, cal, test, options)));
+    return found.join("; ");
+  };
+  const apart = await alike(blindPage);
+  check("the twins give the same report, to the byte, without a word of the script: the page's record is enough", !apart, apart);
+  const unknown = await alike(pageRecord(["X1"], [batchCal]));
+  check("... and when none of their IDs is one that the page hides", !unknown, unknown);
+  const renumbered = (k) => new Dataset({ ...twins[k], ids: batchCal.ids.slice(0, 12), samples: null });
+  const [a, b] = await inCell(blindPage, () => Promise.all([0, 1].map((k) => make(renumbered(k)))));
+  check("... and under the IDs of calibration samples, whose spectra they do not have", a.heldBack && timeless(a) === timeless(b));
+  const known = await inCell(blindPage, () => make(batchCal.take([0, 1, 2, 3, 4])));
+  check("samples whose results the page shows are scored, known by ID and spectrum", !known.heldBack && known.metrics.some(({ set }) => set === "test") && !known.checks.some(({ rule }) => rule === "hidden by the page"));
+  const fewer = await template.fit(batchCal.take(range(3, 28)));
+  const one = await inCell(blindPage, () => make(joinedSets(batchCal.take([0, 1, 2]), twins[1].take([4])), {}, batchCal.take(range(3, 28)), fewer));
+  check("one hidden sample among three that are shown holds all back", one.heldBack && !/76\d\d\./.test(timeless(one)) && one.checks.some(({ sentence }) => sentence.startsWith("The page hides the results of 1 of these 4 test samples, so this report holds them back.")));
+  const own = await inCell(blindPage, () => make(twins[0]));
+  check("the page's log is printed, as of the time when the script started", blockOf(own.html, "Entries of the log (1)")?.rows[0][1] === "script run while blind" && sectionOf(own.html, "Use of the test set").includes("The page's own log, as it was when the script started: models whose test results it showed"));
+  const open = pageRecord(null, [], { testResultsShown: true });
+  const [after, others] = await inCell(open, async () => [await make(twins[0]), await make(renumbered(0))]);
+  check("once nothing is hidden: shown, with the log; other samples are told that there is one, without its entries", !after.heldBack && blockOf(after.html, "Entries of the log (1)") && !others.heldBack && !blockOf(others.html, "Entries of the log") && sectionOf(others.html, "Use of the test set").includes("no test sample of this report has an ID of that set, so it is not printed"));
+  const flagged = (report) => report.checks.filter(({ rule, flagged }) => rule === "hidden by the page" && flagged).length;
+  const [said, no] = await inCell(blindPage, async () => [await make(twins[0], shownNow), await make(twins[0], { confirmation: false })]);
+  check("an option of the script's wins, and the report raises a flag about it", !said.heldBack && !no.heldBack && flagged(said) === 1 && flagged(no) === 1 && html0(no).includes("No log was given"));
+  // Beer hidden behind a file whose test samples have the same IDs, and are shown.
+  const beside = await inCell(pageRecord(twins[0].ids, [batchCal, twins[0]], { testResultsShown: true }), () => make(twins[0]));
+  check("test samples that the page shows are scored, though a study that it hides has the same IDs", !beside.heldBack && blockOf(beside.html, "Entries of the log (1)"));
+  const all = joinedSets(batchCal, twins[1]);
+  for (const [what, run, words] of [
+    ["hidden samples in cal", () => make(null, {}, all), /cal holds 12 rows with the role or the ID of a test sample .*say so with confirmation: false/],
+    ["a model that was fitted on hidden samples, without a test set", async () => make(null, {}, batchCal, await template.fit(all)), /The model was fitted on 12 rows with the IDs of test samples.*held back.*confirmation: false/],
+    ["the spectra of hidden samples in cal under other IDs, beside the test set", () => make(twins[1], {}, new Dataset({ ...all, ids: all.ids.map((id) => `n${id}`) })), /cal holds the spectra of 12 test samples.*confirmation: false/],
+  ]) {
+    const answer = await inCell(blindPage, () => refusal(run));
+    check(`${what}: refused, with the way out`, words.test(answer) && !/7654/.test(answer), answer);
+  }
+  check("another value of that name is not the page's", !(await inCell({ testResultsShown: false }, () => make(twins[0]))).heldBack);
+}
+
 console.log("\nWhat the report of a calibration refuses\n");
 for (const [what, options, words] of [
   ["a section that PATworks has and this has not", { sections: ["summary", "diagnostics"] }, /INVALID_OPTION.*diagnostics is not here yet/],
@@ -920,7 +980,7 @@ console.log("\nDeliberate faults in the evidence\n");
     "RMSEC and RMSECV with each other's names": await beerWith('metricsRow("calibration", "RMSEC", cal.y, predicted)', 'metricsRow("calibration", "RMSEC", cal.y, cv.values)'),
     "calibration samples against the limit for new ones": await beerWith('{ cohort: "calibration" }', '{ cohort: "new" }'),
     "one standard error for two": await beerWith("off > 2 * se + 1e-12", "off > 8 * se"),
-    "a confirmation that nobody reads": await leaks(await evidenceWith("heldBack: !testResultsShown", "heldBack: false")),
+    "a confirmation that nobody reads": await leaks(await evidenceWith("heldBack: testResultsShown === false", "heldBack: false")),
     "one column left in the held-back copy": await leaks(await evidenceWith("y: new Float64Array(ids.length).fill(NaN), ids", "y: test.y, ids")),
     "names of groups while held back": await leaks(await evidenceWith("else if (test && heldBack) add(", "else if (test && heldBack && !testNames) add(")),
     "a table of groups while held back": await leaks(await evidenceWith("test && theirs.labels && !heldBack", "test && theirs.labels")),
@@ -933,6 +993,8 @@ console.log("\nDeliberate faults in the evidence\n");
     "the error of a sample with its sign turned": await pageWith("cleaned(row.predicted - row.reference, scale)", "cleaned(row.reference - row.predicted, scale)"),
     "a page that holds nothing back": await leaksWith("const heldBack = confirmation.heldBack && Boolean(test);", "const heldBack = false;"),
     "the name of the test set on the page": await leaksWith('name: forModel ? name : ""', "name"),
+    "the page's record unread": await (async () => ((await inCell(pageRecord(twins[0].ids, [batchCal]), async () => (await reportsWith("ofPage(option) ?? ofPage(globalThis.confirmation)", "ofPage(option)")).calibration(batchFit, batchCal, twins[1]))).heldBack ? [] : ["shown"]))(),
+    "samples known by their ID alone": await (async () => ((await inCell(pageRecord(["X1"], [batchCal]), async () => (await reportsWith("&& [0, 1, 2].every((k) => row.includes(probes[3 * at + k]))", "")).calibration(batchFit, batchCal, new Dataset({ ...twins[1], ids: batchCal.ids.slice(0, 12), samples: null })))).heldBack ? [] : ["shown"]))(),
     "what a step says of the test rows": await (async () => (/7654/.test(timeless(await (await reportsWith('text: heldBack ? "there are warnings, which are not given while the test results are held back" : text', "text")).calibration(Object.assign(await template.fit(batchCal), { predict: async (d) => Object.freeze({ ...(await batchFit.predict(d)), warnings: [String(d.groups?.[5])] }) }), batchCal, twins[1], hidden))) ? ["a warning"] : []))(),
   });
   for (const [what, list] of Object.entries(found)) check(`found: ${what}`, list.length > 0);

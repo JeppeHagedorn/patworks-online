@@ -2751,6 +2751,9 @@ function describeBatches(recipe) {
   recipe.evaluation = { ...recipe.evaluation, weighting: { batch: "equal-batch", row: "equal-row", mean: "mean-batch" }[unitOf() ?? "row"] };
 }
 
+/** The blind-mode log as a recipe has it, without what only the page's own record needs. */
+const readableLog = () => state.exposures.map(({ at, how, model, imported, conflict }) => ({ at, how, model, ...(imported ? { imported } : {}), ...(conflict ? { conflict } : {}) }));
+
 /** The recipe with its curation and, while the blind-mode log runs, its entries. */
 function withConfirmation(recipe) {
   const shown = displayed();
@@ -2770,7 +2773,7 @@ function withConfirmation(recipe) {
     recipe.confirmation = {
       blind: state.blind,
       testResultsShown: !testHidden(),
-      exposures: state.exposures.map(({ at, how, model, imported, conflict }) => ({ at, how, model, ...(imported ? { imported } : {}), ...(conflict ? { conflict } : {}) })),
+      exposures: readableLog(),
     };
   }
   return recipe;
@@ -7331,6 +7334,29 @@ const hiddenKeysOf = (file) =>
 /** The test samples of the file on screen: its own, those of the split in use and of every hidden one. */
 const testIdsOf = (file) => [...splitBase().study.test.ids, ...study.test.ids, ...hiddenKeysOf(file).filter(isSplitKey).flatMap((key) => splitEntriesOf(key).flatMap((entry) => entry.split.testIds))];
 /**
+ * What a script gets as `confirmation`, for the reports it makes (confirmationOf in report-models.js, which explains the
+ * fields): the log on screen, with its test samples; and while test results are hidden, of the study on screen or of another
+ * that is within a script's reach (beer, the file under a split or with other columns), which samples are hidden and which are shown.
+ */
+function scriptConfirmation() {
+  const own = hiddenKeysOf(fileKeyOf(info().key));
+  const testsOf = (key) => (key === info().key ? study.test.ids : isSplitKey(key) ? splitEntriesOf(key).flatMap((entry) => entry.split.testIds) : key === "beer" ? beer.study.test.ids : splitBase().study.test.ids);
+  const idsOf = (keys) => new Set(keys.flatMap(testsOf));
+  /** The samples of a study that are not among `ids`, with the values of each spectrum at a quarter, half and three quarters of the axis. */
+  const shownOf = ({ cal, test }, ids) =>
+    [cal, test].map((set) => {
+      const { cols, data } = set.X;
+      const rows = set.ids.flatMap((id, i) => (ids.has(id) ? [] : [i]));
+      return { ids: rows.map((i) => set.ids[i]), probes: Float64Array.from({ length: 3 * rows.length }, (_, k) => data[rows[Math.floor(k / 3)] * cols + Math.floor(((1 + (k % 3)) * cols) / 4)]) };
+    });
+  const [here, ofBeer] = [own, hiddenBeerKeys()].map(idsOf);
+  const ids = [...new Set([...here, ...ofBeer])];
+  return {
+    blind: state.blind, testResultsShown: !testHidden(), exposures: state.audit ? readableLog() : null, testIds: study.test.ids,
+    hidden: ids.length ? { ids, shown: [...shownOf(study, here), ...shownOf(beer.study, ofBeer)] } : null,
+  };
+}
+/**
  * A file (`base`; `resumed`: with its own split) while a split of it hides its test set with other columns chosen: the study with
  * that split. null: it opens as it is, as it hides those samples too, or has a blind state of its own (so it showed them before).
  * { clash: true }: no one split hides all that is hidden. `by`: the studies, with other columns, that hide what this one would not.
@@ -8380,6 +8406,7 @@ async function start(saved) {
       keepAs: () => storeKey("own-scripts"),
       download,
       files: () => Object.fromEntries(attachedFiles),
+      confirmation: scriptConfirmation,
       beforeRun: () => {
         // A script can read the test references, and this page may not log it.
         if (outdated) return `Not run: ${OUTDATED}`;

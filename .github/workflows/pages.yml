@@ -338,6 +338,10 @@ jobs:
         if: ${{ !cancelled() && steps.chromium.outcome == 'success' }}
         timeout-minutes: 8
         run: node tools/check_figures_page.mjs
+      - name: Reports made in the Script cell while test results are hidden, and after
+        if: ${{ !cancelled() && steps.chromium.outcome == 'success' }}
+        timeout-minutes: 8
+        run: node tools/check_reports_page.mjs
       - name: Batches in the page, whole-batch designs, reasons, scoring units, saved files and earlier studies
         if: ${{ !cancelled() && steps.chromium.outcome == 'success' }}
         timeout-minutes: 10
@@ -506,6 +510,10 @@ jobs:
         if: ${{ !cancelled() }}
         timeout-minutes: 8
         run: node tools/check_figures_page.mjs --browser=webkit
+      - name: Reports made while test results are hidden
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+        run: node tools/check_reports_page.mjs --browser=webkit
 
   # The page in stages in WebKit: what the stages have of their own, and the core of the page once more in that view.
   webkit-stages:

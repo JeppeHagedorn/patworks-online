@@ -193,10 +193,11 @@ async function renderFigure(box, figure, charts, save) {
  * Wire up the cell. options: textarea, run, stop, status, output, kept
  * (elements; kept has a span and the button "Put my script back"), worker (URL
  * of script-worker.js), onChange(text), onSelect(id) -> error text or null,
- * beforeRun(), keepAs() -> the name under which the kept scripts of the study
+ * beforeRun(), confirmation() -> what a script gets under that name (after
+ * beforeRun, so that the run is in the log), keepAs() -> the name under which the kept scripts of the study
  * on screen are stored in this tab, download(name, text, type).
  */
-export function attachScriptCell({ textarea, run, stop, status, output, kept, worker: workerUrl, onChange, onSelect, beforeRun, keepAs, download, files = () => ({}) }) {
+export function attachScriptCell({ textarea, run, stop, status, output, kept, worker: workerUrl, onChange, onSelect, beforeRun, keepAs, download, files = () => ({}), confirmation }) {
   let worker = null;
   let workerReady = false;
   let started = 0;
@@ -360,6 +361,7 @@ export function attachScriptCell({ textarea, run, stop, status, output, kept, wo
       setStatus(refused, "fail");
       return;
     }
+    const confirmed = confirmation(); // (before there is a worker: without it nothing runs)
     try {
       worker = new Worker(workerUrl, { type: "module" });
     } catch (error) {
@@ -384,7 +386,7 @@ export function attachScriptCell({ textarea, run, stop, status, output, kept, wo
     run.disabled = true;
     stop.disabled = false;
     setStatus("Running…");
-    worker.postMessage({ type: "run", code: ran, files: files() });
+    worker.postMessage({ type: "run", code: ran, files: files(), confirmation: confirmed });
   };
 
   // Scripts of the person's own that the page took out of the cell for a text it writes itself (its settings as code, an

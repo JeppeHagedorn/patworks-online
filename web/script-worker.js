@@ -20,6 +20,9 @@
 //                                               or bytes (Uint8Array) for SPC,
 //                                               OPUS, MRSpectra and other
 //                                               binary files
+//   confirmation                                the page's log of the test results, and which are
+//                                               hidden, as they were when the script
+//                                               started: pw.report reads it by itself
 
 // At most this many outputs per run: an endless print loop must not flood
 // the page, or Stop could not be pressed.
@@ -174,6 +177,8 @@ function lineOf(error) {
 self.onmessage = async ({ data }) => {
   if (data?.type !== "run") return;
   outputs = 0;
+  // (A name of the worker as `save` is. A script that assigns to it does not change it: a report made while results are hidden would show them.)
+  Object.defineProperty(self, "confirmation", { value: Object.freeze(data.confirmation ?? null), writable: false, configurable: true });
   // Attached files by name; asking for a name that is not attached is an
   // error that lists the names that are.
   const attached = Object.freeze(Object.assign(Object.create(null), data.files ?? {}));

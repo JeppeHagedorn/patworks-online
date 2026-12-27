@@ -83,7 +83,7 @@ print(`${page.name}, ${Math.round(page.html.length / 1000)} kB, with ${page.tabl
 - Stage: validate
 - Purpose: Writes the errors of a fitted model, the checks that raise a flag, its steps and where the data come from, as one page to hand over.
 - Use it when: A model is chosen and others must judge it. Give the calibration samples it was fitted on, a test set it never saw, and its cross-validation. The page says whether batches were divided between training and test, whether more test samples lie outside T² or Q than chance explains, and whether the slope differs from 1. Nothing is refitted. A script can read the same in report.checks.
-- Not when: You are still choosing: every look at the test errors makes them less honest. While the page hides them, add confirmation: { testResultsShown: false }: the report does not notice that by itself yet. No flag does not mean that the model is good enough: that depends on your use. Pictures, outlier maps, coefficients and searches are not in it yet, and the page says so.
+- Not when: You are still choosing: every look at the test errors makes them less honest. While the page hides them, a report made in the Script cell holds them back, and those of any test set that it does not know: for other samples say confirmation: false. No flag does not mean that the model is good enough: that depends on your use. Pictures, outlier maps, coefficients and searches are not in it yet, and the page says so.
 - Also called: report, calibration report, model report, validation, rmsep, html, print, pdf, document, evidence, hand over
 - Needs: response
 - Compare with: Report, crossValidate, exportModel, regressionStatistics
@@ -95,7 +95,7 @@ print(`${page.name}, ${Math.round(page.html.length / 1000)} kB, with ${page.tabl
 | response | Which response the report is of, where the data have several: its name, or its place from 0 | | 0 | the name |
 | units | The unit of the response, instead of that of the data | | none | leave out |
 | groupColumn | The column about the samples that says which belong together. Without it: the batches of the data, a column Batch, BatchID or Group, or repeated entries of SampleID | | none | leave out |
-| confirmation | Whether the test results may be shown, and the log of looks at them: { testResultsShown, exposures }, as in a recipe. With testResultsShown: false they are held back | | none | { testResultsShown: false } while they are hidden |
+| confirmation | Whether the test results may be shown, and the log of looks at them: { testResultsShown, exposures }, as in a recipe. With testResultsShown: false they are held back. Without it the log of the page counts, in the Script cell; false: these are other samples | | none | leave out |
 | title | The heading. Without it, Calibration report: and the response | | none | leave out |
 | author | Your name, in front of the time | | none | who answers questions about it |
 | notes | A text, or a list of its lines, under the checks | | none | what you tried and left out |

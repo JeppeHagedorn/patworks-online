@@ -133,18 +133,78 @@ export function functions(needs) {
     return q === 1 ? predictions.values : Float64Array.from({ length: predictions.values.length / q }, (_, i) => predictions.values[i * q + k]);
   }
 
+  /** What says that the results of the page's test set are not these. */
+  const OTHERS = "say so with confirmation: false";
+  const idKey = (id) => String(id).normalize("NFC").trim();
   /**
-   * The option `confirmation`, in the form a recipe has it: whether the results
-   * of the test set are held back, and the log. undefined or false: no log.
+   * What the page hands to a script as `confirmation` (scriptConfirmation() of
+   * app.js), or null: the log of the study on screen in the form of a recipe
+   * (exposures null: none is kept), `testIds`, the test samples it is of, and
+   * `hidden`: null, or { ids, shown }: every test sample whose results are hidden,
+   * here or in another study that a script can read; and { ids, probes } of the
+   * samples whose results the page shows, with three values of each spectrum.
    */
-  function confirmationOf(name, confirmation) {
-    if (confirmation === undefined || confirmation === null || confirmation === false) return { heldBack: false, exposures: null };
-    const { testResultsShown, exposures } = Object(confirmation);
-    if (typeof testResultsShown !== "boolean") {
-      throw new PatworksError("INVALID_OPTION", `confirmation of ${name} must be false, or say whether the test results were shown: { testResultsShown: true or false, exposures }, as a recipe has it; got ${typeof confirmation === "object" ? `testResultsShown ${shown(testResultsShown)}` : shown(confirmation)}.`);
+  const ofPage = (value) => (value !== null && typeof value === "object" && Array.isArray(value.testIds) && "hidden" in value ? value : null);
+
+  /**
+   * Whether row i of a dataset is a sample whose results the page shows: by its
+   * ID and its spectrum as it was measured. An ID alone does not tell: spectra
+   * that a script reads by themselves can be numbered from 1 as others are.
+   */
+  function shownOnPage({ shown: parts }) {
+    const places = parts.map(({ ids }) => new Map(ids.map((id, k) => [idKey(id), k])));
+    return ({ ids, X, cols }, i) => {
+      const row = X.subarray(i * cols, (i + 1) * cols);
+      return parts.some(({ probes }, part) => {
+        const at = places[part].get(idKey(ids[i]));
+        return at !== undefined && [0, 1, 2].every((k) => row.includes(probes[3 * at + k]));
+      });
+    };
+  }
+
+  /**
+   * The option `confirmation`, in the form a recipe has it (whether the results
+   * of the test set are held back, and the log), or false: no log. Without it
+   * the page's own counts, where there is one: then every test set is held back
+   * while the page hides one, unless all its samples are known as others.
+   * { heldBack, exposures, log: "given", "page", "other" (the page's, of other
+   * samples: not to be printed) or "none", checks, and of what the page hides:
+   * hiding(dataset): the ids of its rows that may not be used, hiddenIds,
+   * wayOut: what to do when that is wrong }.
+   */
+  function confirmationOf(name, option, test) {
+    const page = ofPage(option) ?? ofPage(globalThis.confirmation);
+    const hidden = page?.hidden ?? null;
+    const known = hidden && shownOnPage(hidden);
+    const hiddenIds = new Set((hidden?.ids ?? []).map(idKey));
+    const unknown = hidden && test ? test.ids.filter((_, i) => !known(test, i)) : [];
+    const ofHidden = unknown.filter((id) => hiddenIds.has(idKey(id))).length;
+    const checks = [];
+    const byPage = option === undefined || option === null || ofPage(option) !== null;
+    const testIds = new Set(page?.testIds.map(idKey));
+    const own = Boolean(page?.exposures && (ofPage(option) || test?.ids.some((id) => testIds.has(idKey(id)))));
+    if (byPage) {
+      if (!page) return { heldBack: false, exposures: null, log: "none", checks, hiding: () => [], hiddenIds, wayOut: "" };
+      const wayOut = hidden ? ` The page hides the results of a test set; if these are other samples, ${OTHERS}.` : "";
+      if (unknown.length) {
+        checks.push({
+          rule: "hidden by the page", flagged: false,
+          sentence: ofHidden ? `The page hides the results of ${ofHidden === test.rows ? "these test samples" : `${ofHidden} of these ${test.rows} test samples`}, so this report holds them back. If they are other samples with the same IDs, ${OTHERS}.` : `The page hides the results of a test set, and this report cannot tell whether these samples are of it, under other IDs or changed, so it holds their results back. If they are others, ${OTHERS}.`,
+        });
+      }
+      return {
+        heldBack: unknown.length > 0, exposures: own ? page.exposures : null, log: own ? "page" : page.exposures?.length ? "other" : "none", checks, hiddenIds, wayOut,
+        hiding: (data) => (hidden ? data.ids.filter((id, i) => (hiddenIds.has(idKey(id)) || data.roles?.[i] === "test") && !known(data, i)) : []),
+      };
+    }
+    const { testResultsShown, exposures } = Object(option);
+    if (option !== false && typeof testResultsShown !== "boolean") {
+      throw new PatworksError("INVALID_OPTION", `confirmation of ${name} must be false, or say whether the test results were shown: { testResultsShown: true or false, exposures }, as a recipe has it; got ${typeof option === "object" ? `testResultsShown ${shown(testResultsShown)}` : shown(option)}.`);
     }
     if (exposures !== undefined && !(Array.isArray(exposures) && exposures.every((entry) => entry !== null && typeof entry === "object"))) throw new PatworksError("INVALID_OPTION", `exposures in confirmation of ${name} must be a list of entries { at, how, model }.`);
-    return { heldBack: !testResultsShown, exposures: exposures ?? [] };
+    // (The option is a record and no lock: it counts, and the report says that it did.)
+    if (testResultsShown !== false && unknown.length) checks.push({ rule: "hidden by the page", flagged: true, sentence: `The page hides the results of ${ofHidden ? "test samples with these IDs" : "a test set"}, and this report shows those of its test samples because its option confirmation says so.` });
+    return { heldBack: testResultsShown === false, exposures: option === false ? null : (exposures ?? (own ? page.exposures : null)), log: option === false ? "none" : exposures ? "given" : own ? "page" : "none", checks, hiddenIds: new Set(), wayOut: "", hiding: (data) => (testResultsShown === false ? data.ids.filter((_, i) => data.roles?.[i] === "test") : []) };
   }
 
   /**
@@ -562,7 +622,7 @@ export function functions(needs) {
    * samples (a row per sample), limits (of T² and Q, or null), groups, checks:
    * [{ rule, flagged, sentence }], crossValidationNote, seeds, said: [{ of, text }] (warnings
    * of the fit, the predictions and the cross-validation), exposures (the log of
-   * the test set, or null), heldBack, notShown, warnings }.
+   * the test set, or null), log (where it is from: confirmationOf()), heldBack, notShown, warnings }.
    */
   async function calibrationEvidence(fitted, cal, test, options = {}) {
     const NAME = "report.calibration()";
@@ -578,22 +638,27 @@ export function functions(needs) {
     cal = chosen.cal;
     const { units = cal.responseUnit ?? "", groupColumn = "" } = options;
     for (const [option, value] of [["units", units], ["groupColumn", groupColumn]]) if (typeof value !== "string") throw new PatworksError("INVALID_OPTION", `${option} of ${NAME} must be a text; got ${shown(value)}.`);
-    const confirmation = confirmationOf(NAME, options.confirmation);
+    const confirmation = confirmationOf(NAME, options.confirmation, test);
     const heldBack = confirmation.heldBack && Boolean(test);
-    if (confirmation.heldBack && cal.roles?.includes("test")) throw reportError("Data", `cal holds ${countOf(cal.roles.filter((role) => role === "test").length, "row")} with the role "test", and the results of the test set are held back: give the calibration rows alone (data.role("calibration")).`);
+    const { wayOut } = confirmation;
+    const inCal = confirmation.hiding(cal);
+    if (inCal.length) throw reportError("Data", `cal holds ${countOf(inCal.length, "row")} with the role ${inCal.some((id) => confirmation.hiddenIds.has(idKey(id))) ? "or the ID of a test sample" : '"test"'} (${listed(inCal)}), and the results of the test set are held back: give the calibration rows alone (data.role("calibration")).${wayOut}`);
 
     // From here on nothing sees the results of a test set that is held back.
     const forModel = heldBack ? withoutResults(test, true) : test;
     if (heldBack) test = withoutResults(test, false);
     const inBoth = test ? rowsInBoth(cal, test) : [];
-    if (heldBack && inBoth.length) throw reportError("Data", `cal holds the spectra of ${countOf(inBoth.length, "test sample")} (${listed(inBoth.map((k) => test.ids[k]))}), and the results of the test set are held back: give a calibration set without them.`);
+    if (heldBack && inBoth.length) throw reportError("Data", `cal holds the spectra of ${countOf(inBoth.length, "test sample")} (${listed(inBoth.map((k) => test.ids[k]))}), and the results of the test set are held back: give a calibration set without them.${wayOut}`);
     const ids = fittedIds(fitted);
     const known = ids && new Set(ids);
     const learntFrom = learntIds(fitted);
     const calibrationIds = new Set(cal.ids);
     // (A model that has learnt from the test references tells them with its predictions.)
     const learnt = test ? test.ids.filter((id) => learntFrom.has(id) && !calibrationIds.has(id)) : [];
-    if (heldBack && learnt.length) throw reportError("Data", `The model was fitted on ${countOf(learnt.length, "row")} with the ${learnt.length === 1 ? "ID of a test sample" : "IDs of test samples"} (${listed(learnt)}), and the results of the test set are held back: give a model that is fitted on the calibration set alone.`);
+    // (Also from hidden samples that are not in this test set; one that is here and shown is no secret.)
+    const here = new Set(test?.ids);
+    const secret = [...(heldBack ? learnt : []), ...[...learntFrom].filter((id) => confirmation.hiddenIds.has(idKey(id)) && !calibrationIds.has(id) && !here.has(id))];
+    if (secret.length) throw reportError("Data", `The model was fitted on ${countOf(secret.length, "row")} with the ${secret.length === 1 ? "ID of a test sample" : "IDs of test samples"} (${listed(secret)}), and the results of the test set are held back: give a model that is fitted on the calibration set alone.${wayOut}`);
     const cv = crossValidated(NAME, options.crossValidation, chosen);
     // (sbc() is fitted on spectra without the analyte: their response is another one.)
     const ofModel = (predictions) => valuesOf(fitted.modelType === "SBC" ? { ...predictions, responseName: "" } : { values: predictions.values, responseName: fitted.responseName, responseNames: fitted.responseNames }, "The model", chosen);
@@ -653,7 +718,9 @@ export function functions(needs) {
     if (heldBack) {
       add("test results", false, "Held back: the test references were not used for this report.");
       notShown.push({ item: "RMSEP and the checks against the test references", reason: "held back: the test references were not used for this report", expected: true });
-    } else if (reference.note) add("test results", false, `RMSEP and the test-set checks are not reported: ${reference.note}.`);
+    }
+    confirmation.checks.forEach((check) => checks.push(check));
+    if (!heldBack && reference.note) add("test results", false, `RMSEP and the test-set checks are not reported: ${reference.note}.`);
     if (ids && !sameRows) add("rows of the fit", true, "These are not the rows the model was fitted on: what is called calibration here, RMSEC too, is of the rows given to this report.");
     else if (!ids) add("rows of the fit", false, `This model (${fitted.modelType ?? "of its kind"}) does not record the rows it was fitted on, so the report cannot tell whether cal holds them${heldBack ? ", nor whether it has learnt from the test samples" : ""}.`);
     if (fitted.numOmittedRows) add("rows without a reference", false, `The model left out ${countOf(fitted.numOmittedRows, "row")} without a reference value (missingY: "omit"); its limits for calibration samples are of the others alone, so all samples are held against those for new ones here.`);
@@ -691,7 +758,7 @@ export function functions(needs) {
       sets: [setRow("calibration", cal, cal.y), ...(test ? [setRow("test", test, reference.y)] : [])],
       samples: [...sampleRows("calibration", cal, cal.y, predicted, statistics?.calibration, (i) => (cv?.values ? { crossValidated: cv.values[i] } : {})), ...(test ? sampleRows("test", test, reference.y, testPredicted, statistics?.test) : [])],
       limits: statistics && { confidence: statistics.confidence, t2: statistics.limits.t2, t2Calibration: statistics.limits.t2Calibration, q: statistics.limits.q, ofFit: statistics.ofFit },
-      groups, checks: [...checks, ...groupChecks], crossValidationNote, seeds: cv?.seeds ?? [], said, exposures: confirmation.exposures, heldBack, notShown, warnings,
+      groups, checks: [...checks, ...groupChecks], crossValidationNote, seeds: cv?.seeds ?? [], said, exposures: confirmation.exposures, log: confirmation.log, heldBack, notShown, warnings,
     };
   }
 
@@ -881,9 +948,10 @@ export function functions(needs) {
       if (testSet) {
         builder.addSection("Use of the test set", { level: 2 });
         if (heldBack) plain(HELD_BACK);
-        if (e.exposures === null) builder.addText("No log was given; this report cannot say how often these results had been looked at.");
+        if (e.log === "other") builder.addText("The page keeps a log of looks at the results of its test set, but no test sample of this report has an ID of that set, so it is not printed: this report cannot say how often these results had been looked at. If they are the same samples under other IDs, give the log to the report: `{ confirmation }`.");
+        else if (e.exposures === null) builder.addText("No log was given; this report cannot say how often these results had been looked at.");
         else {
-          builder.addText("The page's own log: models whose test results it showed, and scripts run while they were hidden. Scripts run after that are not in it, nor is a look at the results outside the page.");
+          builder.addText(`The page's own log${e.log === "page" ? ", as it was when the script started" : ""}: models whose test results it showed, and scripts run while they were hidden. Scripts run after that are not in it, nor is a look at the results outside the page.`);
           if (e.exposures.length) builder.addTable(useOfTestSet(e.exposures), { caption: `Entries of the log (${e.exposures.length})`, maxRows: e.exposures.length });
           else builder.addText("The log has no entry.");
         }
