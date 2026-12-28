@@ -341,6 +341,9 @@ for (const c of upstream.permutationTest) {
     check(`${c.name}: direction ${r.direction}, scoring ${r.scoring}, p-value formula`, r.direction === "minimize" && r.scoring === "rmse" && Math.abs(r.pValue - formula) <= 1e-15);
     const ref = reference.permutationTest.find((x) => x.name === "patworksCrossValidateTest");
     within(`${c.name}: its 4 null values, against the reference's first 4 (seed 3)`, r.nullStatistics, ref.null.slice(0, 4), 1e-11);
+    // (as the test and the header's example of permutationTest.m have it: a function that returns crossValidate's result)
+    const inFunction = await pw.permutationTest((d) => pw.crossValidate(pw.pipeline(pw.pls({ components: 1 })), d, { method: "venetian", folds: 3 }), dataset(c.X, c.y), c.options);
+    same(`${c.name}: a function that returns crossValidate's result as it is`, inFunction, r);
     continue;
   }
   const data = dataset(c.x.map((v) => [v]), c.y);
@@ -392,6 +395,23 @@ for (const c of reference.permutationTest) {
   const steps = pw.pipeline(pw.snv(), pw.pls({ components: c.components }));
   const r = await pw.permutationTest(async (d) => ({ score: (await pw.crossValidate(steps, d, c.split)).rmse, scoring: "rmse" }), cal, { numPermutations: 5, seed: c.seed });
   within("a workflow function calling pw.crossValidate gives the template's statistics", [r.observedStatistic, ...r.nullStatistics], [c.observed, ...c.null.slice(0, 5)], 1e-11);
+  const whole = await pw.permutationTest((d) => pw.crossValidate(steps, d, c.split), cal, { numPermutations: 5, seed: c.seed });
+  same("... and so does one that returns its result, with scoring and direction", whole, r);
+  await fails("... which another direction contradicts", () => pw.permutationTest((d) => pw.crossValidate(steps, d, c.split), cal, { numPermutations: 2, direction: "maximize" }), { code: "DIRECTION_CONFLICT" });
+  const splits = await pw.makeSplits(cal, { method: "kfold", numFolds: 4, numRepeats: 2 });
+  const [free, named] = await Promise.all([{}, { scoring: "rmse" }].map((more) => pw.permutationTest((d) => pw.crossValidate(steps, d, { splits, ...more }), cal, { numPermutations: 3 })));
+  same("... on repeated folds too", free, named);
+  const { y, responseName, responseUnit, ...rest } = cal;
+  const two = new pw.Dataset({ ...rest, Y: Float64Array.from(Array.from(y).flatMap((v, i) => [v, Math.sin(i)])), responseNames: ["a", "b"], responseUnits: ["", ""] });
+  const [together, template] = [await pw.permutationTest((d) => pw.crossValidate(steps, d, c.split), two, { numPermutations: 3 }), await pw.permutationTest(steps, two, { numPermutations: 3, cv: c.split })];
+  within("... and of two responses, the mean RMSE", [together.observedStatistic, ...together.nullStatistics], [template.observedStatistic, ...template.nullStatistics], 1e-12);
+  await fails("an object without a score, by its fields", () => pw.permutationTest(() => ({ slope: 1, bias: 2 }), cal, { numPermutations: 2 }), { id: "patworks:modelSelection:InvalidScore" });
+  const holed = new pw.Dataset({ ...cal, X: cal.X.map((v, i) => (i === 5 ? NaN : v)) });
+  const filling = pw.pipeline(pw.pls({ components: 2, missingX: "em" }));
+  const refusal = await pw.permutationTest(filling, holed, { numPermutations: 2 }).catch((error) => error);
+  check('a template with missingX: "em" is refused with the way round', refusal.code === "NON_FINITE" && refusal.message.includes("is tested inside a function"), String(refusal.message));
+  const filled = await pw.permutationTest((d) => pw.crossValidate(filling, d, { folds: 4 }), holed, { numPermutations: 2 });
+  check("... which works", filled.scoring === "rmse" && filled.observedStatistic === (await pw.crossValidate(filling, holed, { folds: 4 })).rmse);
 }
 
 // ------------------------------------------------------------ randomizationTest

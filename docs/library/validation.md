@@ -279,7 +279,7 @@ if (!whole && new Set(cal.groups).size > 1) print("The folds on screen divide ba
 - Stage: validate
 - Purpose: Asks whether the model does better than chance, by fitting it to shuffled reference values.
 - Use it when: There are few samples or many wavelengths, and a low error could be luck. Of a classifier the classes are shuffled, and the share of right ones is compared; reference values are then not needed. Several responses are tested together, as the values of a sample stay together.
-- Not when: You want to compare two models; use the paired comparison. A small p-value does not say that the model is good enough. This call keeps the number of components in every shuffle: if you picked that number from the RMSECV curve, p comes out too low. Choosing it again in every shuffle is the honest test; the test on the page can do that.
+- Not when: You want to compare two models; use the paired comparison. A small p-value does not say that the model is good enough. This call keeps the number of components in every shuffle: if you picked that number from the RMSECV curve, p comes out too low. Choosing it again in every shuffle is the honest test: the test on the page can do that, and a function of yours, which may return the result of crossValidate() or nestedValidate() as it is.
 - Also called: chance, overfitting, y scrambling, randomisation, p-value, significance, chance correlation, y-randomization, response permutation
 - Needs: response
 - On the page: check-perm

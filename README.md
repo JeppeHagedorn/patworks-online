@@ -9082,7 +9082,9 @@ const steps = pw.stepGrid(pw.savgol, { window: [7, 11, 15], polyOrder: 2, deriva
   with `cv` (folds or `splits`, `groups`, `scoring`, `aggregation`,
   `weights`), or a function
   `(dataset) => number | { score, scoring }` does everything that learns
-  itself (a nestedValidate result can be returned as it is; a gridSearch
+  itself (a crossValidate or nestedValidate result can be returned as it is;
+  one of crossValidate without `scoring` is read as its pooled RMSE, as PATworks'
+  `Score` is by default; a gridSearch
   result has `bestScore`, not `score`, so return `{ score: search.bestScore,
   scoring: search.scoring }`, as PATworks reads only `Score`; fitted
   pipelines of a returned result are disposed once its score is read, so

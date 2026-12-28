@@ -2098,7 +2098,13 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
           const usual = !byClass ? "rmse" : last.op === "plsda" ? "balancedAccuracy" : "accuracy";
           const scoring = searchScoring("permutationTest", { ...cv, direction: custom ? requested : "auto", scoring: cv.scoring ?? "auto" }, usual);
           if (byClass && !custom) classScoring(scoring.metric);
-          checkInput(how, dataset, byClass ? {} : { response: !how.several });
+          try {
+            checkInput(how, dataset, byClass ? {} : { response: !how.several });
+          } catch (error) {
+            // (Each fold's spectra are prepared once for all shuffles: such a model would fill them anew with each.)
+            if (last?.missingX !== "em" || error.code !== "NON_FINITE") throw error;
+            throw new PatworksError(error.code, `${error.message} A model that fills them itself (missingX: "em") is tested inside a function: permutationTest((d) => pw.crossValidate(template, d, { folds: 5 }), data).`, error.details);
+          }
           const plan = loops.searchPlan(dataset, cv);
           warnings = leakWarnings(dataset, plan, workflow);
           const weights = rowWeights(cv.weights, n);
@@ -2147,6 +2153,8 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
             const result = await workflow(dataOf(y, classes));
             let value = result;
             let scoring = "";
+            // crossValidate() without `scoring` gives the pooled RMSE as rmse alone: PATworks' Score, by its default "rmse".
+            if (value && typeof value === "object" && !("score" in value) && "rmse" in value && ("numFolds" in value || "numSplits" in value)) value = { score: value.rmse, scoring: "rmse" };
             if (value && typeof value === "object" && "score" in value) {
               // gridSearch and nestedValidate report a scoring function as "custom".
               if (typeof value.scoring === "string" && value.scoring !== "custom") scoring = value.scoring;
@@ -2156,7 +2164,7 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
             // (each shuffle refits them; WebAssembly memory is not collected).
             releaseFitted(result);
             if (typeof value !== "number" || !Number.isFinite(value)) {
-              throw workflowError("patworks:modelSelection:InvalidScore", "The complete workflow must return one finite real statistic (or an object with score).");
+              throw workflowError("patworks:modelSelection:InvalidScore", `The complete workflow must return one finite real statistic, or the result of crossValidate() or nestedValidate(), or an object such as { score: search.bestScore, scoring: search.scoring } of a gridSearch(); got ${typeof value === "number" ? `a score of ${value}` : value && typeof value === "object" ? `an object with ${Object.keys(value).slice(0, 5).join(", ") || "nothing"}` : shown(value)}.`);
             }
             return [value, scoring];
           };
