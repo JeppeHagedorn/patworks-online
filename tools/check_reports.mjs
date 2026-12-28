@@ -3,7 +3,8 @@
 // (pw.writeMethodPerformanceReport), those that a script builds
 // (pw.report.create), that of a calibration (pw.report.calibration), first
 // as data and then as a page, and that of a classification
-// (pw.report.classification).
+// (pw.report.classification), that of a validation (pw.writeValidationReport)
+// and that of a finished PLS model (pw.writeModelReport).
 //
 //   node tools/check_reports.mjs
 //
@@ -29,9 +30,14 @@
 // - The page of a calibration is read back by the labels on it and compared with
 //   NumPy's numbers and with calls of this check, not with what the report says
 //   it holds. The twins give the same page and files, to the byte. PATworks'
-//   cases (ReportRobustnessTest.m) run for the models that are here.
+//   cases (ReportRobustnessTest.m) all run. Model selection, Diagnostics,
+//   Interpretation and the errors per group are read out of its files and held
+//   to NumPy, Uncertainty to the result of the bootstrap.
 // - That of a classification the same way: iris against scikit-learn (PLS-DA) and
 //   NumPy (SIMCA), the other classifiers against their own predict().
+// - That of a validation gives the tables that ValidationReportTest.m of PATworks
+//   states for its results; its statistics are those of regressionStatistics().
+// - That of a PLS model has NumPy's errors, and its description predicts by itself.
 
 import { readFileSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
@@ -577,7 +583,7 @@ const batchCV = await cvWith(batchCal, { method: "group", groups: batchNames.sli
 
   const mlrCal = cal.window(1490, 1540);
   const plain = await evidence(await pipeline(engine.mlr()).fit(mlrCal), mlrCal, test.window(1490, 1540));
-  check("a model without T² and Q: the reason, as an item that is expected", plain.limits === null && said(plain, "T² and Q").startsWith("T² and Q are not available for this model: diagnostics() needs a latent-variable model") && plain.notShown.length === 1 && plain.notShown[0].expected && !plain.warnings.length && !("t2" in plain.samples[0]), sentences(plain));
+  check("a model without T² and Q: the reason, as an item that is expected", plain.limits === null && said(plain, "T² and Q").startsWith("T² and Q are not available for this model: diagnostics() needs a latent-variable model") && plain.notShown.every(({ expected }) => expected) && plain.notShown.filter(({ item }) => item === "T² and Q of the samples").length === 1 && !plain.warnings.length && !("t2" in plain.samples[0]), sentences(plain));
   const broken = Object.assign(await template.fit(cal), { diagnostics: async () => { throw Object.assign(new Error("index\n out of range"), { code: "SOME_BUG" }); } });
   const failed = await evidence(broken, cal, test);
   check("an unexpected error in one item does not lose the evidence: it is named there and in warnings", rowOf(failed, "RMSEP").n === 12 && failed.notShown[0].expected === false && failed.notShown[0].reason === "it could not be produced because of an unexpected error (SOME_BUG): index out of range" && failed.warnings.length === 1 && failed.warnings[0].endsWith("(patworks:report:BlockFailed)") && /SOME_BUG/.test(said(failed, "T² and Q")), JSON.stringify(failed.notShown));
@@ -861,10 +867,10 @@ const beerPage = await engine.report.calibration(beerFit, beerCal, beerTest, bee
   const faults = pageFaults(beerPage);
   check("beer: every error, its RPD, SEP, bias, slope, Syx and R² on the page, under its label, and in the files every sample with T² and Q: NumPy's numbers", !faults.length, faults.slice(0, 5).join("; "));
   const titles = JSON.parse(files["report.json"]).Sections.filter(({ Level }) => Level === 1).map(({ Title }) => Title);
-  check("the sections in PATworks' order, each with how to read it, and the note (calibrationReportMatchesItsEvidence)", titles.join() === "Summary,Data,Pipeline,Performance,Provenance" && times(html, "How to read") === 5 && html.includes("Synthetic <strong>note</strong>.") && html.includes("QC lab") && html.includes("<h1>Calibration report: Original extract</h1>"), titles.join());
+  check("the sections in PATworks' order, each with how to read it, and the note (calibrationReportMatchesItsEvidence)", titles.join() === "Summary,Data,Pipeline,Performance,Diagnostics,Interpretation,Provenance" && times(html, "How to read") === 7 && sectionOf(html, "Summary").includes("Not included: Model selection (give search, a result of plsPathSearch(), gridSearch() or screenPLS()) and Uncertainty (give bootstrap, a result of bootstrapPLS()).") && html.includes("Synthetic <strong>note</strong>.") && html.includes("QC lab") && html.includes("<h1>Calibration report: Original extract</h1>"), titles.join());
   check("it asks for nothing from elsewhere, and has nothing that was not turned into words", !unclean(beerPage).length, unclean(beerPage).join("; "));
   check("every check of the evidence is on the page, with its flag, and in checks", beerPage.checks.length > 5 && asText(beerPage.checks) === asText(beerEvidence.checks) && beerPage.checks.every(({ flagged, sentence }) => seen(html).includes(sentence) && html.includes("<li><strong>Flag:</strong> The slope of the test") && (!flagged || seen(html).includes(`Flag: ${sentence}`))));
-  check("what is not in it is said, all expected", beerPage.notShown.length === 6 && beerPage.notShown.every(({ expected, item, reason }) => expected && seen(html).includes(`${item}: ${reason}`)) && !beerPage.heldBack && beerPage.name === "calibration-report.html" && beerPage.figures.length === 0);
+  check("what is not in it is said, all expected", beerPage.notShown.map(({ item }) => item).join() === "Pictures,Preprocessing" && beerPage.notShown.every(({ expected, item, reason }) => expected && seen(html).includes(`${item}: ${reason}`)) && !beerPage.heldBack && beerPage.name === "calibration-report.html" && beerPage.figures.length === 0);
   check("the files are those in the links of the page", beerPage.tables.every((name) => linked(html, name) === files[name]) && Object.keys(files).join() === ["report.html", "report.json", ...beerPage.tables].join());
   const json = JSON.parse(files["report.json"]);
   check("report.json has the numbers of the tiles by PATworks' names, and where it comes from", Math.abs(json.Sections[0].Metrics[0].Values.RMSEP - reference.test.rmse) < 1e-9 && json.Sections[0].Metrics[0].Values.NumTest === 20 && json.Provenance.ModelRefitted === false && json.Provenance.DataProvenance.sha256 === beer.source.sha256 && /^[0-9a-f]{12}$/.test(json.Provenance.EngineBuild));
@@ -883,6 +889,159 @@ const beerPage = await engine.report.calibration(beerFit, beerCal, beerTest, bee
   check("sections: those asked for, in the order of the report", JSON.parse(part.files["report.json"]).Sections.map(({ Title }) => Title).join() === "Data,Performance" && !part.notShown.length);
 }
 {
+  // Model selection, Diagnostics, Interpretation, Uncertainty and the errors per group, against NumPy.
+  const { parts } = reference;
+  const lots = (d) => d.withSamples([{ name: "Batch", values: d.ids.map((_, i) => `B${i % 4}`) }]);
+  const search = await engine.plsPathSearch([[], [snv()]], [1, 2, 3, 4], beerCal, byFive);
+  const bootstrap = await engine.bootstrapPLS(beerModel, beerCal, { numBootstraps: 50 });
+  const options = { crossValidation: beerCV, search, bootstrap, groupColumn: "Batch" };
+  const whole = await engine.report.calibration(beerFit, lots(beerCal), lots(beerTest), options);
+  /** The CSV file whose table has this caption, as rows by name of their columns. */
+  const fileUnder = ({ html, files }, caption) => {
+    const piece = html.split('<p class="pw-caption">').find((part) => seen(part.split("</p>")[0]).startsWith(caption)) ?? "";
+    const { names, rows } = csvRows(files[/download="(table-\d+\.csv)"/.exec(piece)?.[1]] ?? "none\n");
+    return rows.map((row) => Object.fromEntries(names.map((name, k) => [name, row[k]])));
+  };
+  const near = (a, b, tolerance = 1e-7) => a !== undefined && a !== "" && Math.abs(Number(a) - b) <= tolerance * Math.max(1e-2, Math.abs(b));
+  /** What in the parts of a page of beer is not as NumPy has it. */
+  const partFaults = (report) => {
+    const faults = [];
+    const same = (what, ok) => ok || faults.push(what);
+    const variables = fileUnder(report, "Regression vector, variable importance (VIP), loadings");
+    const scores = fileUnder(report, "Scores of calibration and test samples");
+    // A component has one sign, in its loadings and its scores.
+    const signs = [0, 1, 2, 3].map((a) => Math.sign(Number(scores[0]?.[`LV${a + 1}`]) * parts.scores.calibration[0][a]));
+    same("the number of variables", variables.length === 926 && scores.length === 60);
+    parts.variables.forEach((j, k) => {
+      const row = variables[j] ?? {};
+      same(`variable ${j + 1}`, row.Variable === String(j + 1) && Number(row.Axis) === beerCal.axis[j] && near(row.Coefficient, parts.coefficient[k]) && near(row.VIP, parts.vip[k]) && [0, 1, 2].every((a) => near(row[`LoadingLV${a + 1}`], signs[a] * parts.loadings[k][a])));
+    });
+    [...parts.scores.calibration.map((row, i) => [beerCal.ids[i], "calibration", row]), ...parts.scores.test.map((row, i) => [beerTest.ids[i], "test", row])].forEach(([id, set, wanted], i) => same(`scores of ${id}`, scores[i]?.SampleID === id && scores[i].Set === set && wanted.every((v, a) => near(scores[i][`LV${a + 1}`], signs[a] * v))));
+    same("the explained variance", parts.explained.every((v, a) => blockOf(report.html, "Regression vector").caption.includes(`LV${a + 1} ${Number((100 * v).toPrecision(3))} % of X`)));
+    const regions = fileUnder(report, "Regions with a VIP above 1");
+    same("the regions of VIP", regions.reduce((sum, row) => sum + Number(row.NumVariables), 0) === parts.above && regions.every((row, k) => Number(row.From) <= Number(row.At) && Number(row.At) <= Number(row.To) && Number(row.HighestVIP) > 1 && (!k || Number(regions[k - 1].To) < Number(row.From))));
+    const cook = fileUnder(report, "Cook's distance of the calibration samples");
+    same("the order of Cook's distance", cook.length === 40 && cook.every((row, i) => !i || Number(row.CooksDistance) <= Number(cook[i - 1].CooksDistance)));
+    beerCal.ids.forEach((id, i) => { const row = cook.find(({ SampleID }) => SampleID === id); same(`Cook's distance of ${id}`, near(row?.CooksDistance, parts.cook[i]) && near(row.Leverage, parts.leverage[i]) && row.AboveLimit === String(Number(parts.cook[i] > 0.1))); });
+    const groups = fileUnder(report, "Errors per group (Batch)");
+    [["calibration", "calibration"], ["cross-validation", "crossValidation"], ["test", "test"]].forEach(([set, key], s) => parts.groups[key].forEach(([n, rmse, bias], k) => { const row = groups[4 * s + k] ?? {}; same(`errors of B${k} in ${set}`, row.Group === `B${k}` && row.Set === set && Number(row.N) === n && near(row.RMSE, rmse) && near(row.Bias, bias)); }));
+    const outside = fileUnder(report, "Samples outside the T² limit");
+    const wanted = [["calibration", beerCal], ["test", beerTest]].flatMap(([set, d]) => d.ids.flatMap((id, i) => { const [t2, q] = [reference.samples[set].t2[i] > reference.limits.t2, reference.samples[set].q[i] > reference.limits.q]; return t2 || q ? [[id, set, t2 && q ? "bad leverage" : t2 ? "good leverage" : "orthogonal outlier"].join()] : []; }));
+    same("the samples outside the limits", outside.map((row) => [row.SampleID, row.Set, row.Quadrant].join()).join("/") === wanted.join("/"));
+    const path = fileUnder(report, "Every candidate of the search");
+    const [bestOf, best] = ["raw", "snv"].flatMap((key, c) => parts.path[key].map((v, a) => [[c + 1, a + 1], v])).sort((x, y) => x[1] - y[1])[0];
+    ["raw", "snv"].forEach((key, c) => parts.path[key].forEach((v, a) => { const row = path[4 * c + a] ?? {}; same(`candidate ${c + 1} with ${a + 1}`, row.Candidate === String(c + 1) && row.NumComponents === String(a + 1) && near(row.Score, v) && row.IsChosen === String(Number([c + 1, a + 1].join() === bestOf.join()))); }));
+    same("the best score", Number(blockOf(report.html, "Search result")?.rows.find(([name]) => name === "BestScore")?.[1]) === shownText(best) * 1);
+    return faults;
+  };
+  const faults = partFaults(whole);
+  check("beer: regression vector, VIP, its regions, loadings, scores, Cook's distance, leverage, quarters of the outlier map, errors per group and set, and the error of every candidate of a search: NumPy's numbers, in the files under their names", !faults.length, faults.slice(0, 5).join("; "));
+  const titles = JSON.parse(whole.files["report.json"]).Sections.filter(({ Level }) => Level === 1).map(({ Title }) => Title);
+  check("with a search and a bootstrap the page has PATworks' sections in its order, but for Preprocessing", titles.join() === "Summary,Data,Pipeline,Model selection,Performance,Diagnostics,Interpretation,Uncertainty,Provenance" && !unclean(whole).length && !whole.html.includes("Not included"), titles.join());
+  const bands = [["VIP with 95 %", bootstrap.vip, (row) => Number(row.Lower) > 1], ["Regression coefficient with 95 %", bootstrap.regressionCoefficients, (row) => Number(row.Lower) > 0 || Number(row.Upper) < 0]].map(([caption, block, holds]) => fileUnder(whole, caption).filter((row, j) => near(row.Estimate, block.original.values[j], 1e-12) && near(row.Lower, block.lower.values[j], 1e-12) && near(row.Upper, block.upper.values[j], 1e-12) && near(row.SimultaneousLower, block.simultaneousLower.values[j], 1e-12) && near(row.SimultaneousUpper, block.simultaneousUpper.values[j], 1e-12) && Number(row.Significant) === Number(holds(row))).length);
+  const settings = Object.fromEntries(blockOf(whole.html, "Bootstrap settings").rows);
+  check("the bootstrap: every interval of the result, what is significant by PATworks' rule, and its settings", bands.join() === "926,926" && settings.NumValid === "50" && settings.Method === "bca" && settings.Seed === "0" && Number(settings["Out-of-bag RMSE"]) === shownText(bootstrap.oobPrediction.rmse) && JSON.parse(whole.files["report.json"]).Provenance.Seeds.join() === "Bootstrap: seed = 0", bands.join());
+  const chosen = sectionOf(whole.html, "Model selection");
+  check("what the search chose is said beside the model of the report", chosen.includes("The search chose SNV + PLS (4 components); the model of this report is SNV + PLS (4 components)."), chosen.slice(0, 400));
+  check("a search that is given as the cross-validation is shown too", blockOf((await engine.report.calibration(beerFit, beerCal, beerTest, { crossValidation: search })).html, "Every candidate").rows.length === 8);
+
+  // sectionsAskedForByNameSayWhatTheyNeed of ReportRobustnessTest.m.
+  const asked = await engine.report.calibration(beerFit, beerCal, null, { sections: ["selection", "uncertainty"] });
+  check("sections that are asked for by name say what they need", JSON.parse(asked.files["report.json"]).Sections.map(({ Title }) => Title).join() === "Model selection,Uncertainty" && sectionOf(asked.html, "Model selection").includes("It needs the result of the search: { search }") && sectionOf(asked.html, "Uncertainty").includes("It needs a bootstrap: { bootstrap }"));
+  check("... and what is not asked for is not worked out", (await engine.report.calibration(Object.assign(await beerModel.fit(beerCal), { vip: () => { throw new Error("asked"); }, cooksDistance: () => { throw new Error("asked"); } }), beerCal, null, { sections: ["summary"] })).warnings.length === 0);
+
+  // Other searches, by their own results.
+  const screen = await engine.screenPLS({ prep: [null, snv()] }, [1, 2, 3], beerCal, byFive);
+  const screened = await engine.report.calibration(beerFit, beerCal, null, { search: screen, sections: ["selection"] });
+  const models = fileUnder(screened, "Screened models");
+  check("a screen: its models from the best on, with the ratio of the errors, the front, the limits and the one it chose", models.length === 6 && models.every((row, k) => { const own = screen.models.find(({ modelId }) => String(modelId) === row.ModelID); return row.Rank === String(k + 1) && near(row.RMSECV, own.rmsecv, 1e-12) && near(row.RMSEC, own.rmsec, 1e-12) && near(row.Ratio, own.rmsecv / own.rmsec, 1e-12) && Number(row.IsPareto) === Number(own.isPareto) && Number(row.IsChosen) === Number(own.modelId === screen.bestModelId); }) && blockOf(screened.html, "Search result").rows.some((row) => row.join() === `BestModelID,${screen.bestModelId}`), JSON.stringify(models[0]));
+  const grid = await engine.gridSearch(({ k, Score }) => pipeline(engine.savgol({ window: Score, derivative: 1 }), pls({ components: k })), { k: [1, 39], Score: [7, 11] }, beerCal, { ...byFive, errorAction: "record" });
+  const gridPage = await engine.report.calibration(beerFit, beerCal, null, { search: grid, sections: ["selection"] });
+  const cells = fileUnder(gridPage, "Every candidate");
+  check("a grid: a column per parameter, also of one called Score, and candidates that failed", cells.length === 4 && Object.keys(cells[0]).join() === "Candidate,k,Score_1,Score,Rank,Status,IsChosen" && cells.every((row, i) => Number(row.k) === grid.results[i].parameters.k && Number(row.Score_1) === grid.results[i].parameters.Score) && cells.some(({ Status, Score }) => Status === "failed" && Score === "NaN") && sectionOf(gridPage.html, "Model selection").includes("2 candidates could not be fitted or scored."), JSON.stringify(cells));
+  const windows = await engine.intervalPLSSearch(beerCal, { components: [1, 2], width: 300, ...byFive });
+  check("an interval search", fileUnder(await engine.report.calibration(beerFit, beerCal, null, { search: windows, sections: ["selection"] }), "Every candidate").length === windows.results.length);
+  // (It ranks the combinations of each stage by themselves: each stage has a first.)
+  for (const strategy of ["forward", "backward", "exhaustive"]) {
+    const joined = await engine.multiIntervalPLSSearch(beerCal, { components: [1, 2, 3], width: 200, strategy, ...byFive });
+    const report = await engine.report.calibration(beerFit, beerCal, null, { search: joined, sections: ["selection"] });
+    const all = fileUnder(report, "Every candidate");
+    const marked = all.filter(({ IsChosen }) => IsChosen === "1");
+    const stages = new Set(joined.results.map(({ stage }) => stage)).size;
+    check(`a search of combinations of windows, ${strategy}: the one that it chose is marked, and no other; each with its stage`, marked.length === 1 && marked[0].Intervals === joined.selectedIntervals.map((k) => k + 1).join(" ") && Number(marked[0].NumComponents) === joined.bestComponents && near(marked[0].Score, joined.bestScore, 1e-12) && all.every((row, k) => Number(row.Stage) === joined.results[k].stage) && all.filter(({ Rank }) => Rank === "1").length === stages && (strategy === "exhaustive" || stages > 1) && sectionOf(report.html, "Model selection").includes("Rank is within the stage"), JSON.stringify(marked));
+  }
+  const several = await engine.gridSearch(({ k }) => pipeline(pls({ components: k })), { k: [1, 2] }, new Dataset({ ...Object.fromEntries(Object.entries(beerCal).filter(([key]) => !/^y$|^response/.test(key))), Y: Float64Array.from({ length: 80 }, (_, i) => (i % 2 ? Math.sin(i) : beerCal.y[i >> 1])), responseNames: ["Original extract", "Other"], responseUnits: ["% Plato", ""] }), byFive);
+  check("a score over several responses is said to be one", sectionOf((await engine.report.calibration(beerFit, beerCal, null, { search: several, sections: ["selection"] })).html, "Model selection").includes("The score of the search is of 2 responses together, not of Original extract alone."));
+  const captionOf = async (search) => blockOf((await engine.report.calibration(beerFit, beerCal, null, { search, sections: ["selection"] })).html, "Every candidate").caption;
+  check("... without the unit of the one that the report is of; the score of that one alone has it", (await captionOf(several)).includes("Score = rmse in") && (await captionOf(windows)).includes(`Score = rmse (${beerCal.responseUnit}) in`));
+
+  // Permutation importance, for a model with neither coefficients nor VIP: the engine's own, on PATworks' twelve regions.
+  const near3 = await pipeline(snv(), engine.knnRegression({ neighbors: 3 })).fit(beerCal);
+  const edges = range(0, 13).map((k) => Math.round((k * 926) / 12));
+  const regions = range(0, 12).map((k) => range(edges[k], edges[k + 1]));
+  for (const [what, data, given, caption] of [["with a test set: on it", beerTest, {}, "Permutation importance on the test set"], ["its results held back: on the calibration samples", beerCal, { confirmation: { testResultsShown: false } }, "Permutation importance on the calibration set (optimistic"]]) {
+    const own = await engine.permutationImportance(near3, data, { variableGroups: regions, numRepeats: 5, seed: 2300 });
+    const rows = fileUnder(await engine.report.calibration(near3, beerCal, beerTest, { sections: ["interpretation"], ...given }), caption);
+    check(`permutation importance, ${what}`, rows.length === 12 && rows.every((row, k) => near(row.MeanIncreaseOfRMSE, own.meanImportance[k], 1e-12) && near(row.SD, own.standardDeviation[k], 1e-12)) && rows[0].Region === "400–552", JSON.stringify(rows[0]));
+  }
+  const errors = fileUnder(await engine.report.calibration(near3, beerCal, beerTest, { sections: ["diagnostics"] }), "Largest prediction errors");
+  const off = (await near3.predict(beerTest)).values.map((v, i) => v - beerTest.y[i]);
+  check("the ten largest errors of the test set, for a model without T² and Q", errors.length === 10 && errors.every((row, k) => row.Set === "test" && near(row.Error, off[beerTest.ids.indexOf(row.SampleID)], 1e-12) && (!k || Math.abs(Number(row.Error)) <= Math.abs(Number(errors[k - 1].Error)))) && near(Math.abs(Number(errors[0].Error)), Math.max(...off.map(Math.abs)), 1e-12));
+  const blindErrors = fileUnder(await engine.report.calibration(near3, beerCal, beerTest, { sections: ["diagnostics"], confirmation: { testResultsShown: false } }), "Largest prediction errors");
+  check("... of the calibration samples while the test results are held back", blindErrors.length === 10 && blindErrors.every((row) => row.Set === "calibration"));
+  const few = await engine.report.calibration(await pipeline(engine.knnRegression({ neighbors: 1 })).fit(beerCal.take([0, 1, 2])), beerCal.take([0, 1, 2]), null, { sections: ["interpretation"] });
+  check("too few samples for it: said, as expected", few.notShown.some(({ item, reason, expected }) => item === "Permutation importance" && /needs at least 5 samples/.test(reason) && expected) && !few.warnings.length, JSON.stringify(few.notShown));
+
+  // Computed features have no place on the axis; a gap keeps Cook's distance out.
+  const reduced = await engine.report.calibration(await pipeline(engine.pca({ numComponents: 5 }), pls({ components: 2 })).fit(beerCal), beerCal, null, { sections: ["interpretation"] });
+  check("a model of computed features: they go by their names, and the leading ones are listed", fileUnder(reduced, "Regression vector").length === 5 && Object.keys(fileUnder(reduced, "Regression vector")[0]).includes("Name") && fileUnder(reduced, "The variables with the highest VIP").length === 5, JSON.stringify(blocksOf(reduced.html).map(({ caption }) => caption)));
+  const holes = new Dataset({ ...beerCal, X: beerCal.X.map((v, k) => (k === 1000 ? NaN : v)) });
+  const filled = await engine.report.calibration(await pipeline(pls({ components: 2, missingX: "em" })).fit(holes), holes, null, { sections: ["diagnostics"] });
+  check("Cook's distance of spectra with a gap: why not, as expected", filled.notShown.some(({ item, reason, expected }) => /^Cook/.test(item) && /missing or infinite spectra/.test(reason) && expected) && !filled.warnings.length, JSON.stringify(filled.notShown));
+  const others = await engine.report.calibration(beerFit, beerCal.take(range(0, 30)), null, { sections: ["diagnostics"] });
+  check("... and of rows that are not those of the fit", others.notShown.some(({ item, reason, expected }) => /^Cook/.test(item) && /cal does not hold these/.test(reason) && expected));
+
+  // A search or a bootstrap of other rows.
+  const fewer = beerCal.take(range(0, 30));
+  const shifted = new Dataset({ ...beerCal, X: beerCal.X.map((v, k) => (k < 926 ? v + 0.1 : v)) });
+  for (const [what, given, words] of [
+    ["a search of fewer rows", { search: await engine.plsPathSearch([[]], [1], fewer, { folds: 5 }) }, /patworks:report:Search.*it has 30, cal has 40/],
+    ["one of all samples, the test set too", { search: await engine.plsPathSearch([[]], [1], beer, { folds: 5 }) }, /patworks:report:Search.*it has the sample T1, which cal has not/],
+    ["one of other spectra under the same IDs", { search: await engine.plsPathSearch([[]], [1], shifted, { folds: 5 }) }, /patworks:report:Search.*other spectra under the ID C1\./],
+    ["one of classifiers", { search: await engine.plsdaPathSearch([[]], [1], engine.datasets.withClasses(beerCal, beerCal.ids.map((_, i) => (i % 2 ? "a" : "b"))), { folds: 5 }) }, /patworks:report:Search.*of classifiers/],
+    ["a bootstrap of all samples", { bootstrap: await engine.bootstrapPLS(beerModel, beer, { numBootstraps: 50 }) }, /patworks:report:Bootstrap.*it has the sample T1/],
+  ]) {
+    const answer = await refusal(() => engine.report.calibration(beerFit, beerCal, beerTest, given));
+    check(`${what}: refused`, words.test(answer), answer);
+  }
+  const another = await engine.report.calibration(beerFit, beerCal, null, { bootstrap: await engine.bootstrapPLS(pipeline(snv(), pls({ components: 3 })), beerCal, { numBootstraps: 50 }) });
+  check("a bootstrap of another model is flagged", another.checks.some(({ rule, flagged }) => rule === "model of the bootstrap" && flagged) && !whole.checks.some(({ rule }) => rule === "model of the bootstrap"));
+
+  // Groups of 13, 9, 7, 5, 3, 2 and 1 samples: a resample of whole groups has as many rows as the groups that it drew.
+  const uneven = beerCal.ids.map((_, i) => "ABCDEFG"[[13, 22, 29, 34, 37, 39, 40].findIndex((end) => i < end)]);
+  const byGroup = await engine.bootstrapPLS(beerModel, beerCal, { numBootstraps: 50, resample: "groups", groups: uneven });
+  const grouped = await engine.report.calibration(beerFit, beerCal, null, { bootstrap: byGroup, sections: ["uncertainty"] });
+  check("a bootstrap of whole groups that differ in size is of cal, though its first resample has another number of rows", byGroup.resampleIndices[0].length !== 40 && fileUnder(grouped, "VIP with").length === 926 && !grouped.checks.some(({ flagged }) => flagged), String(byGroup.resampleIndices[0].length));
+  const half = await engine.bootstrapPLS(beerModel, beerCal.take(range(0, 30)), { numBootstraps: 50 });
+  check("... one of fewer rows is not", /patworks:report:Bootstrap.*it has 30, cal has 40/.test(await refusal(() => engine.report.calibration(beerFit, beerCal, null, { bootstrap: half }))));
+
+  // Deliberate faults in the parts.
+  const partsWith = async (was, is) => {
+    const text = readFileSync(`${folder}/report-parts.js`, "utf8");
+    if (text.split(was).length !== 2) throw new Error(`report-parts.js has not once: ${was}`);
+    writeFileSync(`${folder}/report-parts-${++copies}.js`, text.replace(was, () => is));
+    return partFaults(await (await reportsWith('"./report-parts.js"', `"./report-parts-${copies}.js"`)).calibration(beerFit, lots(beerCal), lots(beerTest), options));
+  };
+  for (const [what, list] of Object.entries({
+    "coefficients under the name VIP": await partsWith("{ VIP: vip.scores[j] } : {}),\n      ...(loadings", "{ VIP: coefficients[j] } : {}),\n      ...(loadings"),
+    "the loadings of another component": await partsWith("xLoadings[j * a + k]", "xLoadings[j * a + (k ? 0 : 1)]"),
+    "the bias of a group with its sign turned": await partsWith("cleaned(sum / n, scale)", "cleaned(-sum / n, scale)"),
+    "the samples outside against the limit for calibration samples": await partsWith("own.t2 > t2", "own.t2 > t2 * 0.75"),
+    "another candidate marked as chosen": await partsWith("IsChosen: k === chosen,", "IsChosen: k === chosen - 1,"),
+    "neighbours that are none": await partsWith("run.last === j - 1", "run.last >= j - 3"),
+  })) check(`found: ${what}`, list.length > 0);
+}
+{
   // PATworks' cases (regressionCase of ReportRobustnessTest.m) for the models that are here.
   const [cal, test] = [made(24, { name: "Calibration lot" }), made(12, { name: "Test lot" }, 24)];
   const bare = new Dataset({ axis: Float64Array.from({ length: 60 }, (_, j) => j + 1), X: cal.X, y: cal.y, ids: cal.ids, roles: cal.roles, sourceRows: cal.sourceRows });
@@ -890,17 +1049,31 @@ const beerPage = await engine.report.calibration(beerFit, beerCal, beerTest, bee
   const descending = (d) => new Dataset({ ...d, axis: d.axis.map((v, j) => 2000 - 11 * j - 0.05 * j * j), axisName: "Raman shift", axisUnit: "cm⁻¹" });
   const base = pls({ components: 3 });
   const fitted = async (model, data = cal, ...steps) => pipeline(...steps, model).fit(data);
+  const LATENT = ["Variable importance (VIP)", "T² and Q of the samples"];
+  const scans = made(48).withSamples([{ name: "SampleID", values: range(0, 48).map((i) => `P${Math.floor(i / 3) + 1}`) }]);
+  const [scanCal, scanTest] = [scans.take(range(0, 36)), scans.take(range(36, 48))];
+  const scanSplits = async (how) => ({ crossValidation: await cvWith(scanCal, how) });
+  const full = pipeline(snv(), base);
+  const both = (d) => { const { y, responseName, responseUnit, ...rest } = { ...d }; return new Dataset({ ...rest, Y: Float64Array.from({ length: 2 * d.rows }, (_, k) => (k % 2 ? 60 - 2 * y[k >> 1] : y[k >> 1])), responseNames: ["Protein", "Moisture"], responseUnits: ["g/100 g", "%"] }); };
   const cases = {
-    barePLS: [await fitted(base, bare), bare, null, ["Calibration report: Response 1", "Samples are treated as independent", "they need a test set or cross-validation", "RMSEC is optimistic because", "Data provenance|not recorded"], ["g/100 g", "Wavelength", "RMSEP on the test set", "test range", "Use of the test set"]],
-    pcr: [await fitted(engine.pcr({ components: 3 })), cal, test, ["PCR (3 components)"]],
-    mlrThreeVariables: [await fitted(engine.mlr(), three(cal)), three(cal), three(test), ["on every new sample", "variable profiles have 3 variables", "T² and Q are not available for this model"], ["every new spectrum"]],
-    svr: [await fitted(engine.svr({ kernel: "rbf" })), cal, test, ["SVR"]],
-    randomForest: [await fitted(engine.randomForestRegressor({ numTrees: 10 })), cal, null, ["RandomForest", "numTrees: 10", "T² and Q are not available for this model"]],
+    barePLS: [await fitted(base, bare), bare, null, ["Calibration report: Response 1", "Samples are treated as independent", "they need a test set or cross-validation", "RMSEC is optimistic because", "Data provenance|not recorded", "Not included: Model selection", "Scores of the calibration samples", "Regression vector, variable importance (VIP), loadings of the first components"], ["g/100 g", "Wavelength", "RMSEP on the test set", "test range", "Use of the test set"]],
+    pcr: [await fitted(engine.pcr({ components: 3 })), cal, test, ["PCR (3 components)", "Regression vector, loadings of the first components (PC1"], [], {}, ["Variable importance (VIP)"]],
+    plsFull: [await full.fit(cal), cal, test, ["g/100 g", "QC lab", "Synthetic example.", "RMSECV", "axis: Wavelength (nm)", "Not included: Model selection", "RMSEP on the test set estimates", "Scores of calibration and test samples", "limit for new samples, applied here to every sample", "T² limit for calibration samples ("], [], { crossValidation: await engine.crossValidate(full, cal, { method: "venetian", folds: 4 }), author: "QC lab", notes: "Synthetic example." }],
+    moreVariablesThanSamples: [await fitted(pls({ components: 2 }), cal.take(range(0, 12))), cal.take(range(0, 12)), test.take(range(0, 4)), ["Samples outside the T² limit"]],
+    twoResponses: [await fitted(base, both(cal)), both(cal), both(test), ["Calibration report: Moisture", "this report is of this one"], [], { response: "Moisture" }],
+    unnamedCalibrationResponse: [await fitted(base, new Dataset({ ...cal, responseName: "", responseUnit: "" })), new Dataset({ ...cal, responseName: "", responseUnit: "" }), test, ["Calibration report: Response 1"], ["RMSEP and the test-set checks are not reported", "g/100 g"]],
+    testOfTwo: [await fitted(base), cal, test.take([0, 1]), ["it has only 2 samples with reference values", GAP, "Syx of the test set cannot be computed from its 2 reference values (too few, or all equal) and is shown as –"]],
+    nirProcess: [await full.fit(scanCal), scanCal, scanTest, ["repeated sample IDs", "replicate scans of one sample", "Cross-validation kept every sample ID in one fold", "No test sample ID occurs in the calibration set"], [], await scanSplits({ method: "group", groups: scanCal.column("SampleID").values, numFolds: 4 })],
+    nirProcessSplitReplicates: [await full.fit(scanCal), scanCal, scanTest, ["repeated sample IDs", "Cross-validation split", "is optimistic for a new sample ID"], [], await scanSplits({ method: "venetian", numFolds: 4 })],
+    batchesHeldOut: [batchFit, batchCal, batchTest, ["1 with a single sample (B4)", "The test set holds 2 whole groups that are not in the calibration set (B5, B6)", "Cross-validation kept every group in one fold", "Errors per group (Batch)", "Samples per group (Batch) and set"], [], { crossValidation: batchCV }],
+    mlrThreeVariables: [await fitted(engine.mlr(), three(cal)), three(cal), three(test), ["on every new sample", "variable profiles have 3 variables", "T² and Q are not available for this model", "Largest prediction errors", "the regression vector shows which variables drive the prediction"], ["every new spectrum", "T² limit are extreme"], {}, [...LATENT, "Loadings of the first components", "Scores of calibration and test samples"]],
+    svr: [await fitted(engine.svr({ kernel: "rbf" })), cal, test, ["SVR", "Permutation importance on the test set", "Largest prediction errors", "permutation importance shows how much the prediction error grows"], ["T² limit are extreme"], {}, [...LATENT, "Regression vector"]],
+    randomForest: [await fitted(engine.randomForestRegressor({ numTrees: 10 })), cal, null, ["RandomForest", "numTrees: 10", "T² and Q are not available for this model", "Permutation importance on the calibration set (optimistic"], [], {}, [...LATENT, "Regression vector"]],
     gradientBoosting: [await fitted(engine.gradientBoostingRegressor({ numTrees: 10, validationFraction: 0.2 }), cal, snv()), cal, test, ["SNV + GradientBoosting", "validationFraction: 0.2"]],
-    knn: [await fitted(engine.knnRegression({ neighbors: 3 })), cal, test, ["KNN", "neighbors: 3"]],
-    gaussianProcess: [await fitted(engine.gaussianProcess({ optimize: false })), cal, test, ["GaussianProcess", "optimize: false"]],
-    kernelPLS: [await fitted(engine.kernelPls({ components: 2 })), cal, test, ["KernelPLS (2 components)"]],
-    locallyWeightedPLS: [await fitted(engine.locallyWeightedPls({ components: 2 })), cal, test, ["LocallyWeightedPLS (2 components)"]],
+    knn: [await fitted(engine.knnRegression({ neighbors: 3 })), cal, test, ["KNN", "neighbors: 3", "Permutation importance on the test set"], [], {}, [...LATENT, "Regression vector"]],
+    gaussianProcess: [await fitted(engine.gaussianProcess({ optimize: false })), cal, test, ["GaussianProcess", "optimize: false"], [], {}, LATENT],
+    kernelPLS: [await fitted(engine.kernelPls({ components: 2 })), cal, test, ["KernelPLS (2 components)"], [], {}, LATENT],
+    locallyWeightedPLS: [await fitted(engine.locallyWeightedPls({ components: 2 })), cal, test, ["LocallyWeightedPLS (2 components)"], [], {}, LATENT],
     biasCorrected: [(await engine.correctBias(await fitted(base), cal, {})).model, cal, test, ["PLS + BiasCorrectedRegressor (3 components)", "useSlope: true"]],
     splitConformal: [await engine.splitConformal(pipeline(snv(), base)).fit(cal), cal, test, ["SNV + PLS + SplitConformalRegressor (3 components)", "coverage: 0.95"]],
     predictionEnsemble: [await engine.predictionEnsemble([pipeline(snv(), base), pipeline(engine.pcr({ components: 2 }))]).fit(cal), cal, test, ["PredictionEnsemble", "member 2"]],
@@ -913,13 +1086,14 @@ const beerPage = await engine.report.calibration(beerFit, beerCal, beerTest, bee
     selectorPipeline: [await fitted(base, cal, engine.selectRange({ start: 1300, end: 2100 }), snv()), cal, test, ["RangeSelector + SNV + PLS (3 components)", `${cal.axis.filter((v) => v >= 1300 && v <= 2100).length} values of each spectrum`]],
     scalerOnly: [await fitted(base, cal, engine.standardScale()), cal, test, ["StandardScaler + PLS"]],
   };
-  for (const [name, [model, data, held, phrases, absent = []]] of Object.entries(cases)) {
-    const report = await engine.report.calibration(model, data, held);
+  for (const [name, [model, data, held, phrases, absent = [], options = {}, lacks = []]] of Object.entries(cases)) {
+    const report = await engine.report.calibration(model, data, held, options);
     const text = seen(report.html.split("</head>")[1]);
-    const rmse = async (d) => (await engine.evaluate(d, await model.predict(d))).rmse;
-    const scored = held && held.y.some(Number.isFinite);
-    const units = data.responseUnit ? ` (${data.responseUnit})` : "";
-    const faults = [...phrases.filter((phrase) => !text.includes(phrase) && !blocksOf(report.html).some(({ rows }) => rows.some((row) => row.join("|") === phrase))).map((phrase) => `lacks ${phrase}`), ...absent.filter((phrase) => text.includes(phrase)).map((phrase) => `has ${phrase}`), ...unclean(report)];
+    const one = (d) => (options.response ? d.response(options.response) : d);
+    const rmse = async (d) => (await engine.evaluate(one(d), one(await model.predict(d)))).rmse;
+    const scored = held && one(held).y.some(Number.isFinite);
+    const units = one(data).responseUnit ? ` (${one(data).responseUnit})` : "";
+    const faults = [...phrases.filter((phrase) => !text.includes(phrase) && !blocksOf(report.html).some(({ rows }) => rows.some((row) => row.join("|") === phrase))).map((phrase) => `lacks ${phrase}`), ...absent.filter((phrase) => text.includes(phrase)).map((phrase) => `has ${phrase}`), ...lacks.filter((item) => !report.notShown.some((entry) => entry.item === item && entry.expected)).map((item) => `does not say that it has no ${item}`), ...unclean(report)];
     if (Number(tileOf(report.html, `RMSEC${units}`)) !== shownText(await rmse(data)) * 1) faults.push("RMSEC");
     if (scored ? Number(tileOf(report.html, `RMSEP${units}`)) !== shownText(await rmse(held)) * 1 : tileOf(report.html, `RMSEP${units}`) !== undefined) faults.push("RMSEP");
     check(`the case ${name}: its errors by pw.evaluate(), its sentences, nothing unexpected`, !faults.length, faults.slice(0, 5).join("; "));
@@ -931,9 +1105,12 @@ const beerPage = await engine.report.calibration(beerFit, beerCal, beerTest, bee
   const formula = "=1+1";
   const rough = (n, from) => made(n, { name: evil, axisName: evil, axisUnit: evil, responseName: evil, responseUnit: evil, ids: Array.from({ length: n }, (_, i) => (i ? `${evil}${i + from}` : from ? "@SUM(A1)" : formula)), source: { file: evil, [evil]: evil } }, from).withSamples([{ name: "Batch", values: Array.from({ length: n }, (_, i) => (i % 2 ? evil : formula)) }]);
   const [cal, test] = [rough(24, 0), rough(12, 24)];
-  const report = await engine.report.calibration(await template.fit(cal), cal, test, { title: evil, author: evil, notes: [evil, `- ${evil}`], confirmation: { testResultsShown: true, exposures: [{ at: evil, how: evil, model: evil, imported: evil }, { at: { toString: () => evil }, how: 3 }] }, crossValidation: { ...(await engine.crossValidate(template, cal, { folds: 4 })), warnings: [evil] } });
+  const steps = [snv(), engine.savgol({ window: 5, derivative: 1 })];
+  const search = await engine.gridSearch(({ [evil]: k }) => pipeline(k === formula ? steps[0] : steps[1], pls({ components: 2 })), { [evil]: [evil, formula] }, cal, { folds: 4 });
+  const bootstrap = { ...(await engine.bootstrapPLS(template, cal, { numBootstraps: 50 })), warnings: [evil] };
+  const report = await engine.report.calibration(await template.fit(cal), cal, test, { search, bootstrap, title: evil, author: evil, notes: [evil, `- ${evil}`], confirmation: { testResultsShown: true, exposures: [{ at: evil, how: evil, model: evil, imported: evil }, { at: { toString: () => evil }, how: 3 }] }, crossValidation: { ...(await engine.crossValidate(template, cal, { folds: 4 })), warnings: [evil] } });
   const text = seen(report.html.split("</head>")[1]);
-  check("hostile names of data, samples, groups, axis, response, unit, source, log and notes are shown as they are written, and nothing of them runs", !reaches(report.html).length && !/<(?:script|img)\b/i.test(report.html) && times(text, evil) > 60, `${times(text, evil)} times; ${reaches(report.html).slice(0, 3).join(" ")}`);
+  check("hostile names of data, samples, groups, axis, response, unit, source, log and notes are shown as they are written, and nothing of them runs", !reaches(report.html).length && !/<(?:script|img)\b/i.test(report.html) && times(text, evil) > 90 && blockOf(report.html, "Every candidate").names[1].startsWith(evil.slice(0, 60)) && blockOf(report.html, "Errors per group").rows.some(([group]) => group === evil), `${times(text, evil)} times; ${reaches(report.html).slice(0, 3).join(" ")}`);
   const samples = csvRows(Object.values(report.files).find((file) => file.startsWith("SampleID,Set")));
   check("... and in the files a formula has an apostrophe in front", samples.rows[0][0] === "'=1+1" && samples.rows.some(([id]) => id === "'@SUM(A1)") && samples.rows[1][0] === `${evil}1`, samples.rows[0][0]);
 }
@@ -980,13 +1157,123 @@ async function pageLeaks(report) {
   check("a confirmation that is changed after the call comes too late", (await going).heldBack);
 }
 
-const html0 = (report) => seen(report.html);
-console.log("\nWhat the page hands over\n");
 /** The page's record (scriptConfirmation() of app.js): what it shows of `shown`, and the IDs that it hides. */
 const pageRecord = (hides, shows, more = {}) => ({
   blind: true, testResultsShown: false, exposures: [{ at: "2026-12-26T10:00:00.000Z", how: "script run while blind", model: "PLS, 2 LV" }], testIds: twins[0].ids,
   hidden: hides && { ids: hides, shown: shows.map((d) => ({ ids: d.ids, marks: d.ids.map((_, i) => spectrumMark(d.X.subarray(i * d.cols, (i + 1) * d.cols))) })) }, ...more,
 });
+
+{
+  // A search and a bootstrap could tell what is held back, if they were made with the test samples in them.
+  const number = (d) => new Dataset({ ...d, samples: null, groups: null, ids: d.ids.map((_, i) => String(i + 1)) });
+  const [cal, test] = [number(batchCal.take(range(0, 12))), number(twins[1])];
+  const fit = await template.fit(cal);
+  const path = (d, more = {}) => engine.plsPathSearch([[snv()]], [1, 2], d, { folds: 4, ...more });
+  const boot = (d) => engine.bootstrapPLS(template, d, { numBootstraps: 50 });
+  const both = joinedSets(batchCal, twins[1]);
+  for (const [what, run, words] of [
+    ["a search of both sets", async () => engine.report.calibration(batchFit, batchCal, twins[1], { ...hidden, search: await path(both) }), /patworks:report:Search.*it has the sample S29/],
+    ["a bootstrap of both", async () => engine.report.calibration(batchFit, batchCal, twins[1], { ...hidden, bootstrap: await boot(both) }), /patworks:report:Bootstrap.*it has the sample S29/],
+    ["a search of the test set, which is numbered as cal is", async () => engine.report.calibration(fit, cal, test, { ...hidden, search: await path(test) }), /patworks:report:Search.*other spectra under the IDs 1, 2/],
+  ]) {
+    const answer = await refusal(run);
+    check(`held back, ${what}: refused`, words.test(answer) && !/7654/.test(answer), answer);
+  }
+  // Neither of these keeps the spectra: what tells is that their numbers are not those of cal.
+  const cross = (d, more = {}) => engine.crossValidate(template, d, { folds: 4, ...more });
+  const nested = (d) => engine.nestedValidate((train, inner) => engine.gridSearch(({ k }) => pipeline(snv(), pls({ components: k })), { k: [1, 2] }, train, inner), d, { folds: 3 });
+  const twice = await engine.makeSplits(cal.rows, { method: "kfold", numFolds: 4, numRepeats: 2 });
+  const page = { sections: ["performance"] };
+  const MAYBE = /may be of the test samples, which have the same IDs as those of cal \(1, 2,/;
+  const kinds = {
+    "a cross-validation": ["crossValidation", (d) => cross(d), MAYBE],
+    "one scored by another metric": ["crossValidation", (d) => cross(d, { scoring: "sep" }), MAYBE],
+    "a repeated one": ["crossValidation", (d) => engine.crossValidate(template, d, { splits: twice }), MAYBE],
+    "a nested one": ["crossValidation", nested, /models were fitted on other spectra under the IDs/],
+    "a search as cross-validation, without the section of the search": ["crossValidation", (d) => path(d), /model was fitted on other spectra under the IDs/],
+    "a search that kept no model": ["search", (d) => path(d, { refit: false }), MAYBE],
+    "a bootstrap": ["bootstrap", boot, MAYBE],
+  };
+  for (const [what, [option, run, words]] of Object.entries(kinds)) {
+    const [mine, theirs] = await Promise.all([run(cal), run(test)]);
+    const given = (run) => ({ [option]: run, ...(option === "crossValidation" ? page : {}) });
+    const good = await engine.report.calibration(fit, cal, test, { ...hidden, ...given(mine) });
+    const answer = await refusal(() => engine.report.calibration(fit, cal, test, { ...hidden, ...given(theirs) }));
+    check(`held back, both sets numbered alike: ${what} of cal is taken without a word, that of the test set refused`, words.test(answer) && !/7654/.test(answer) && !good.checks.some(({ rule }) => rule.startsWith("rows of the")), `${answer}; ${good.checks.map(({ rule }) => rule).join()}`);
+    if (option === "crossValidation") {
+      const pages = await inCell(pageRecord(test.ids, [cal]), async () => [await refusal(() => engine.writeValidationReport(theirs, cal)), await engine.writeValidationReport(mine, cal), await refusal(() => engine.writeModelReport(fit, cal, null, { crossValidation: theirs })), await refusal(() => engine.report.calibration(fit, cal, null, { crossValidation: theirs, ...page }))]);
+      check(`... and by writeValidationReport() and writeModelReport(), while the page hides samples with these IDs, and by report.calibration() without a test set`, [pages[0], pages[2], pages[3]].every((text) => /may be of the test samples|fitted on other spectra/.test(text) && !/7654/.test(text)) && !pages[1].html.includes("cannot tell"), `${pages[0].slice(0, 80)}; ${pages[2].slice(0, 200)}; ${pages[3].slice(0, 200)}`);
+    }
+  }
+  const weighted = await cross(cal, { weights: Array.from(cal.y, (_, i) => 1 + (i % 3)) });
+  check("... a weighted one states another score, and is refused with what to do", /made with cal, and without weights/.test(await refusal(() => engine.report.calibration(fit, cal, test, { ...hidden, crossValidation: weighted }))));
+  check("... and once the results are shown it is taken, with a line that the report cannot tell", (await engine.report.calibration(fit, cal, test, { crossValidation: weighted })).checks.some(({ rule, flagged }) => rule === "rows of the cross-validation" && !flagged));
+  // With nothing to tell by, not even that they are of cal: refused, with what to give instead.
+  const UNKNOWN = /patworks:report:\w+.*may be of the test samples, whose results are held back: .*Give one/;
+  const custom = { scoring: (y, p) => Math.max(...y.map((v, i) => Math.abs(v - p[i]))), direction: "minimize" };
+  const screen = (d, more = { refit: false }) => engine.screenPLS({ prep: [null, snv()] }, [1], d, { folds: 4, ...more });
+  const sets = { "both sets numbered alike": [fit, cal, test], "sets with other IDs": [batchFit, batchCal.take(range(0, 12)), twins[1]] };
+  for (const [what, [model, mine, theirs]] of Object.entries(sets)) for (const [whose, d] of [["the test set", theirs], ["cal", mine]]) {
+    const answer = await refusal(async () => engine.report.calibration(model, mine, theirs, { ...hidden, search: await screen(d) }));
+    check(`held back, ${what}: a screen of ${whose} that kept no model is refused, with what to do`, UNKNOWN.test(answer) && /refit: true/.test(answer) && !/7654/.test(answer), answer);
+  }
+  const keeping = await engine.report.calibration(...sets["both sets numbered alike"], { ...hidden, search: await screen(cal, {}) });
+  check("... and one of cal that kept its model is taken without a word", !keeping.checks.some(({ rule }) => rule === "rows of the search"));
+  const own = (d, more) => engine.gridSearch(({ k }) => pipeline(snv(), pls({ components: k })), { k: [1, 2] }, d, { folds: 4, ...custom, ...more });
+  for (const [what, run] of Object.entries({
+    "a grid scored by a function, without its model": async (d) => ({ search: await own(d, { refit: false }) }),
+    "a path scored by a function, without its model": async (d) => ({ search: await path(d, { ...custom, refit: false }) }),
+    "such a grid as the cross-validation": async (d) => ({ crossValidation: await own(d, { refit: false }), ...page }),
+    "a repeated cross-validation scored by a function": async (d) => ({ crossValidation: await engine.crossValidate(template, d, { splits: twice, scoring: custom.scoring }), ...page }),
+    "a bootstrap of the VIP alone": async (d) => ({ bootstrap: await engine.bootstrapPLS(template, d, { numBootstraps: 50, quantities: ["vip"] }) }),
+  })) {
+    const given = await run(test);
+    const answer = await refusal(() => engine.report.calibration(fit, cal, test, { ...hidden, ...given }));
+    const shown = await engine.report.calibration(fit, cal, test, given);
+    check(`held back, both sets numbered alike: ${what}, of the test set, is refused; once the results are shown it is taken, with a line`, UNKNOWN.test(answer) && !/7654/.test(answer) && shown.checks.some(({ rule, flagged }) => /^rows of the /.test(rule) && !flagged), answer);
+  }
+  check("... and a grid of cal scored by a function is taken where it kept its model", !(await engine.report.calibration(fit, cal, test, { ...hidden, search: await own(cal) })).checks.some(({ rule }) => rule === "rows of the search"));
+  // Several responses of which some rows lack one: the engine scores the others, and so must whoever works its score out again.
+  const paired = (d, holes) => { const { y, responseName, responseUnit, ...rest } = { ...d }; return new Dataset({ ...rest, Y: Float64Array.from({ length: 2 * d.rows }, (_, k) => (holes.includes(k) ? NaN : k % 2 ? 60 - 2 * y[k >> 1] + Math.sin(k) : y[k >> 1])), responseNames: ["Protein", "Moisture"], responseUnits: ["%", "%"] }); };
+  const partly = pipeline(snv(), pls({ components: 2, missingY: "omit" }));
+  const [calPair, testPair] = [paired(cal, [0, 5, 12, 13]), paired(test, [0, 5, 12, 13])];
+  const pairFit = await partly.fit(calPair);
+  for (const [what, how] of Object.entries({ "": { folds: 4 }, ", scored by R²": { folds: 4, scoring: "r2" }, ", repeated": { splits: twice } })) {
+    const [mine, theirs] = await Promise.all([calPair, testPair].map((d) => engine.crossValidate(partly, d, how)));
+    const taken = await engine.report.calibration(pairFit, calPair, testPair, { ...hidden, crossValidation: mine, ...page });
+    const answer = await refusal(() => engine.report.calibration(pairFit, calPair, testPair, { ...hidden, crossValidation: theirs, ...page }));
+    check(`held back, both sets numbered alike: a cross-validation${what} of two responses of cal with missing references is taken, that of the test set refused`, mine.unscoredIds.length === 3 && taken.heldBack && !taken.checks.some(({ rule }) => rule.startsWith("rows of the cross")) && MAYBE.test(answer) && !/7654/.test(answer), answer);
+  }
+  // Classes: another score is of other labels; an equal one proves nothing.
+  const sorted = (d, order) => engine.datasets.withClasses(d, d.ids.map((_, i) => order(i)));
+  const [calClasses, sameOrder, otherOrder] = [sorted(cal, (i) => (i < 6 ? "a" : "b")), sorted(test, (i) => (i < 6 ? "a" : "b")), sorted(test, (i) => (i % 2 ? "a" : "b"))];
+  const classes = pipeline(engine.plsda({ components: 1 }));
+  const ofClasses = await classes.fit(calClasses);
+  const classRun = (d) => engine.crossValidate(classes, d, { folds: 4 });
+  const about = async (t, run) => engine.report.classification(ofClasses, calClasses, t, { ...hidden, crossValidation: await run });
+  const answer = await refusal(() => about(otherOrder, classRun(otherOrder)));
+  check("held back, a cross-validation of the classes of the test set, numbered as cal is: refused", MAYBE.test(answer), answer);
+  check("... one that states the score it has with those of cal is flagged, as that proves nothing", (await about(sameOrder, classRun(calClasses))).checks.some((c) => c.rule === "rows of the cross-validation" && c.flagged));
+  // SIMCA leaves samples in no class, which count as wrong.
+  const envelopes = pipeline(engine.simca({ components: 1 }));
+  const [calKinds, testKinds] = [0, 24].map((from) => { const d = number(made(24, {}, from)); return sorted(d, (i) => (d.y[i] > 10 ? "high" : "low")); });
+  const inEnvelopes = await envelopes.fit(calKinds);
+  for (const scoring of ["accuracy", "balancedAccuracy", "mcc"]) {
+    const [mine, theirs] = await Promise.all([calKinds, testKinds].map((d) => engine.crossValidate(envelopes, d, { folds: 4, scoring })));
+    const report = (run) => engine.report.classification(inEnvelopes, calKinds, testKinds, { ...hidden, crossValidation: run });
+    const answer = await refusal(() => report(theirs));
+    check(`held back, a cross-validation of SIMCA scored by ${scoring}: of cal it is taken, of the test set refused, though some samples are in no class`, theirs.predictions.labels.includes(null) && mine.predictions.labels.includes(null) && MAYBE.test(answer) && (await report(mine)).heldBack, answer);
+  }
+  const given = { search: await path(batchCal), bootstrap: await boot(batchCal) };
+  const found = await pageLeaks((model, d, t, options) => engine.report.calibration(model, d, t, { ...given, ...options }));
+  check("with a search and a bootstrap of the calibration samples the twins give the same page, to the byte", !found.length, found.join("; "));
+  const near3 = await pipeline(engine.knnRegression({ neighbors: 3 })).fit(batchCal);
+  const other = await pageLeaks((_, d, t, options) => engine.report.calibration(near3, d, t, options));
+  check("... and those of a model without T² and Q, by its largest errors and its permutation importance", !other.length, other.join("; "));
+}
+
+const html0 = (report) => seen(report.html);
+console.log("\nWhat the page hands over\n");
 /** What `run` gives while the page's record is there under its name, as in the Script cell. */
 async function inCell(record, run) {
   globalThis.confirmation = record;
@@ -1078,10 +1365,13 @@ async function inCell(record, run) {
 
 console.log("\nWhat the report of a calibration refuses\n");
 for (const [what, options, words] of [
-  ["a section that PATworks has and this has not", { sections: ["summary", "diagnostics"] }, /INVALID_OPTION.*diagnostics is not here yet/],
+  ["a section that PATworks has and this has not", { sections: ["summary", "preprocessing"] }, /INVALID_OPTION.*preprocessing is not here yet/],
   ["a section that is none", { sections: ["sumary"] }, /INVALID_OPTION.*"sumary"/],
   ["no section", { sections: [] }, /INVALID_OPTION.*sections/],
-  ["a search as an option of its own", { search: {} }, /INVALID_OPTION.*search/],
+  ["an object that is no search (badInputsGiveReportErrors)", { search: {} }, /INVALID_INPUT patworks:report:Search/],
+  ["a number for the search", { search: 42 }, /patworks:report:Search.*got 42/],
+  ["a number for the bootstrap", { bootstrap: 42 }, /patworks:report:Bootstrap.*got 42/],
+  ["a search that is still running", { search: Promise.resolve({}) }, /patworks:report:Search.*write await/],
   ["notes that are no text", { notes: [3] }, /INVALID_OPTION.*notes/],
   ["an empty title", { title: "" }, /INVALID_OPTION.*title/],
   ["an author that is no text", { author: 3 }, /INVALID_OPTION.*author/],
@@ -1380,6 +1670,499 @@ console.log("\nDeliberate faults in the report of a classification\n");
     "a report that holds nothing back": await leaksIn("const heldBack = confirmation.heldBack && Boolean(test);", "const heldBack = false;"),
     "the classes left in the held-back copy": await leaksIn("responseUnit: \"\", X, y: new", "responseUnit: \"\", classes: test.classes, className: test.className, X, y: new"),
   })) check(`found: ${what}`, list.length > 0);
+}
+
+// ------------------------------------------------ the report of a validation
+
+console.log("\nThe report of a validation\n");
+{
+  const { writeValidationReport, crossValidate, makeSplits, gridSearch, nestedValidate, regressionStatistics } = engine;
+  /** A CSV file of a report by its name, as objects: a number where the cell is one. */
+  const table = ({ files }, name) => {
+    const { names, rows } = csvRows(files[name] ?? "none\n");
+    return rows.map((row) => Object.fromEntries(names.map((key, k) => [key, row[k] !== "" && !Number.isNaN(Number(row[k])) ? Number(row[k]) : row[k]])));
+  };
+  const column = (rows, key) => rows.map((row) => row[key]).join();
+  const json = (report) => JSON.parse(report.files["validation.json"]);
+  const said = (report) => seen(report.html.split("</head>")[1]);
+  const held = (ids, values, more = {}) => ({ ids, values: Float64Array.from(values), responseName: "", responseUnit: "", ...more });
+  const small = (y, ids, more = {}) => new Dataset({ name: "made", axis: [1, 2], axisName: "", axisUnit: "", responseName: "", responseUnit: "", X: Float64Array.from({ length: 2 * ids.length }, (_, k) => k), y: Float64Array.from(y), ids, roles: Array(ids.length).fill("calibration"), sourceRows: range(0, ids.length), source: {}, ...more });
+
+  // repeatedResult of ValidationReportTest.m in the form of this API: rows from 0.
+  const ids = ["cal-1", "cal-2", "sample,three", "cal-4", "future"];
+  const five = small([1, 2, 3, 4, 5], ids, { groups: ["1", "1", "2", "2", "3"] });
+  const repeatedRun = { method: "splits", splits: [{ trainIndices: [3, 0], testIndices: [2, 1] }, { trainIndices: [0], testIndices: [2] }], foldIds: null, testCounts: [0, 1, 2, 0, 0], scoring: "rmse", foldScores: [Math.sqrt(2 / 3), 2], meanScore: (Math.sqrt(2 / 3) + 2) / 2, pooledScore: Math.SQRT2, predictions: null, splitPredictions: [held([ids[2], ids[1]], [4, 2]), held([ids[2]], [5])], pooledPredictions: held([ids[2], ids[1], ids[2]], [4, 2, 5]), pooledSampleIndices: [2, 1, 2] };
+  const repeated = await writeValidationReport(repeatedRun, five, { title: "<checks & scores>" });
+  const [pred, rows, member, scores] = ["predictions.csv", "samples.csv", "membership.csv", "fold-scores.csv"].map((name) => table(repeated, name));
+  check("PATworks' repeatedTestsAndUnusedRowsSurviveCSV: its rows, counted from 1, in the order of the splits", column(pred, "OriginalRow") === "3,2,3" && column(pred, "SampleID") === [2, 1, 2].map((i) => ids[i]).join() && column(pred, "Group") === "2,1,2" && column(pred, "Observed1") === "3,2,3" && column(pred, "Predicted1") === "4,2,5" && column(rows, "TestAppearances") === "0,1,2,0,0" && column(rows, "TrainAppearances") === "2,0,0,1,0" && column(rows, "WasTested") === "0,1,1,0,0" && column(member, "OriginalRow") === "4,1,3,2,1,3" && column(member, "Position") === "1,2,1,2,1,1" && column(member, "Role") === "train,train,test,test,train,test" && scores.every(({ Score }, k) => Math.abs(Score - repeatedRun.foldScores[k]) < 1e-12) && repeated.html.includes("&lt;checks &amp; scores&gt;"), JSON.stringify([pred, member]));
+  check("... and its counts and scores in validation.json", json(repeated).NeverTested === 3 && json(repeated).RepeatedTestRows === 1 && json(repeated).TestAppearances === 3 && json(repeated).PooledScore === Math.SQRT2 && json(repeated).MeanFoldScore === repeatedRun.meanScore && json(repeated).ModelRefitted === false && said(repeated).includes("3 rows were never tested. 1 row was tested more than once."));
+  check("the page asks for nothing from elsewhere, and its links hold the files", !reaches(repeated.html).length && repeated.tables.every((name) => linked(repeated.html, name) === repeated.files[name]) && Object.keys(repeated.files).join() === "validation.html,validation.json,fold-scores.csv,predictions.csv,samples.csv,membership.csv" && repeated.files["validation.html"] === repeated.html && !/\b(?:NaN|undefined|null)\b/.test(said(repeated)), Object.keys(repeated.files).join());
+
+  // nestedResult: inner splits by their places in the outer training rows.
+  const four = small([1, 2, 3, 4], ["a", "b", "c", "d"]);
+  const inner = [{ trainIndices: [0], testIndices: [1] }, { trainIndices: [1], testIndices: [0] }];
+  const chose = (k) => ({ results: [], bestParameters: { components: k, setting: Math.sin }, optimalIndex: 4, scoreTolerance: 0.05, optimalAtUpperComponentLimit: true, bestEstimator: { handle: { free() {} }, modelType: "pls1" } });
+  const nestedRun = { outerFolds: [{ trainIds: ["c", "a"], testIds: ["d", "b"], innerSplits: inner, search: chose(2) }, { trainIds: ["d", "b"], testIds: ["c", "a"], innerSplits: inner, search: chose(3) }], foldScores: [0, 0], meanScore: 0, pooledScore: 0, score: 0, scoring: "mae", aggregation: "pooled", foldIds: [1, 0, 1, 0], predictions: held(["a", "b", "c", "d"], [1, 2, 3, 4]) };
+  const nested = await writeValidationReport(nestedRun, four);
+  const first = table(nested, "inner-membership.csv").filter((row) => row.OuterFold === 1 && row.Fold === 1);
+  const settings = json(nested).SelectedSettings;
+  check("PATworks' nestedInnerMapsUseOuterTrainingOrderAndRetainSettings: inner folds by the rows of the dataset, the settings of each outer fold, no engine object", column(first, "OriginalRow") === "3,1" && column(first, "Role") === "train,test" && settings[0].Parameters.BestParameters.components === 2 && settings[1].Parameters.BestParameters.components === 3 && settings[0].Parameters.BestParameters.setting.Function === "sin" && settings[1].Parameters.OptimalAtUpperComponentLimit === true && settings[0].EstimatorClass === "pls1" && !/free|handle/.test(nested.files["validation.json"]) && column(table(nested, "predictions.csv"), "OriginalRow") === "4,2,3,1" && json(nested).InnerMembershipFile === "inner-membership.csv", JSON.stringify(settings));
+
+  // Fold ids that are no count, and labels.
+  const labelled = small([0, 0, 0, 0], ["a", "b", "c", "d"], { classes: ["B", "A", "B", "B"], className: "Kind" });
+  const old = await writeValidationReport({ results: [], bestIndex: 1, bestParameters: { setting: Math.sin }, foldIds: [9, 2, 9, 2], scoring: "accuracy", bestCV: { foldScores: [0.5, 1], meanScore: 0.75, predictions: { ids: ["a", "b", "c", "d"], labels: ["B", "A", "B", "A"] } } }, labelled);
+  check("PATworks' completedSearchWithOldFoldIDsKeepsClassifierLabels: folds in the order of their ids, labels as they are", column(table(old, "predictions.csv"), "OriginalRow") === "2,4,1,3" && column(table(old, "predictions.csv"), "Observed1") === "A,B,B,B" && column(table(old, "predictions.csv"), "Predicted1") === "A,A,B,B" && column(table(old, "fold-scores.csv"), "FoldValue") === "2,9" && json(old).PooledScore === null && json(old).Type === "selected search candidate");
+
+  // Runs of the engine.
+  const cal = made(24, { groups: range(0, 24).map((i) => `B${i >> 2}`), groupName: "Batch" });
+  const cv = await crossValidate(template, cal, { folds: 4 });
+  const [plain, scored] = [cv, await crossValidate(template, cal, { folds: 4, scoring: "rmse" })];
+  const [own, theirs] = await Promise.all([plain, scored].map((run) => writeValidationReport(run, cal)));
+  check("a run without scores of its folds: worked out here as crossValidate({ scoring }) has them, which is said", table(own, "fold-scores.csv").every(({ Score }, k) => Math.abs(Score - scored.foldScores[k]) < 1e-12) && Math.abs(json(own).PooledScore - scored.pooledScore) < 1e-12 && json(own).FoldScoresWorkedOutHere && !json(theirs).FoldScoresWorkedOutHere && said(own).includes("it is worked out here from the predictions"));
+  const counted = (report, role) => { const n = Array(24).fill(0); table(report, "membership.csv").filter((row) => row.Role === role).forEach((row) => n[row.OriginalRow - 1]++); return n.join(); };
+  check("the counts of samples.csv are those of membership.csv, counted again", column(table(own, "samples.csv"), "TrainAppearances") === counted(own, "train") && column(table(own, "samples.csv"), "TestAppearances") === counted(own, "test") && column(table(own, "samples.csv"), "Group") === cal.groups.join());
+  const design = await makeSplits(24, { method: "kfold", numFolds: 4, numRepeats: 2 });
+  const twice = await crossValidate(template, cal, { splits: design });
+  const byRepeat = await writeValidationReport(twice, cal, { splits: design });
+  const squares = table(byRepeat, "predictions.csv").reduce((sum, row) => sum + (row.Observed1 - row.Predicted1) ** 2, 0);
+  check("repeated folds, with the repeat of each when the design is given: every prediction, and their error", table(byRepeat, "predictions.csv").length === 48 && column(table(byRepeat, "fold-scores.csv"), "Repeat") === "1,1,1,1,2,2,2,2" && column(table(byRepeat, "fold-scores.csv"), "FoldInRepeat") === "1,2,3,4,1,2,3,4" && Math.abs(Math.sqrt(squares / 48) - twice.pooledScore) < 1e-12);
+  const line = made(14);
+  const time = await makeSplits(14, { method: "time", numFolds: 2, initialTrainSize: 4, testSize: 3, gap: 1 });
+  const inTime = await crossValidate(template, line, { splits: time });
+  const timed = await writeValidationReport(inTime, line);
+  check("PATworks' chronologicalGapAndNeverTestedRowsArePreserved", !table(timed, "membership.csv").some((row) => row.Fold === 1 && row.OriginalRow === 5) && column(table(timed, "predictions.csv"), "OriginalRow") === "6,7,8,9,10,11" && table(timed, "samples.csv").flatMap((row) => (row.TestAppearances ? [] : [row.OriginalRow])).join() === "1,2,3,4,5,12,13,14");
+  const gaps = { splits: time.splits.map((split, k) => ({ ...split, gapIndices: [[4], [7]][k].filter((i) => !split.trainIndices.includes(i) && !split.testIndices.includes(i)) })) };
+  check("... the rows of a gap, where the design names them", table(await writeValidationReport(inTime, line, { splits: gaps }), "membership.csv").filter(({ Role }) => Role === "gap").map((row) => `${row.Fold}:${row.OriginalRow}`).join() === "1:5,2:8");
+  const listed = (list, parts) => ({ splits: list.map((split) => Object.fromEntries(parts.map((part) => [part, split[part]]))) });
+  const BOTH = ["trainIndices", "testIndices"];
+  const spaced = await makeSplits(24, { method: "group-time", groups: cal.groups, numFolds: 2, gap: 1 });
+  const inGroups = await crossValidate(template, cal, { splits: spaced });
+  const gapRows = async (more) => table(await writeValidationReport(inGroups, cal, more), "membership.csv").filter(({ Role }) => Role === "gap").map((row) => `${row.Fold}:${row.OriginalRow}`).join();
+  const spacedRows = spaced.splits.flatMap(({ gapIndices }, k) => gapIndices.map((i) => `${k + 1}:${i + 1}`)).join();
+  check("... those that the run itself names, also beside a design that names none", spacedRows.length > 0 && (await gapRows({})) === spacedRows && (await gapRows({ splits: listed(spaced.splits, BOTH) })) === spacedRows);
+  const numbered = { ...twice, splits: design.splits };
+  check("... and the repeats of a run that names them", column(table(await writeValidationReport(numbered, cal, { splits: listed(design.splits, BOTH) }), "fold-scores.csv"), "Repeat") === "1,1,1,1,2,2,2,2");
+
+  // Scores and reference values that belong together (sameObserved() of writeValidationReport.m).
+  const moved = new Dataset({ ...cal, y: cal.y.map((v) => v + 40) });
+  const heavy = { sampleWeights: Float64Array.from(cal.y, (_, i) => 1 + (i % 3)) };
+  const flagOf = async (run, data) => /Flag: The score that the run states is not that of its predictions/.test(said(await writeValidationReport(await run, data)));
+  check("a weighted run is taken, and flagged, as a result does not say that it is; one without weights is not", (await flagOf(crossValidate(template, cal, { folds: 4, ...heavy }), cal)) && (await flagOf(crossValidate(template, cal, { folds: 4, scoring: "r2", ...heavy }), cal)) && !(await flagOf(cv, cal)) && !(await flagOf(scored, cal)) && !(await flagOf(twice, cal)) && !(await flagOf(crossValidate(template, cal, { folds: 4, scoring: "mae" }), cal)));
+  const ratio = await writeValidationReport(await crossValidate(template, cal, { folds: 4, scoring: "rpdsep" }), cal);
+  check("a ratio says what it divides by", said(ratio).includes("Score: RPDCV (SD/SEP)") && json(ratio).Scoring === "rpdsep");
+
+  // Rows without every reference are predicted and not scored (missingY: "omit").
+  const pairOf = (holes) => { const { y, responseName, responseUnit, ...rest } = { ...cal }; return new Dataset({ ...rest, Y: Float64Array.from({ length: 48 }, (_, k) => (holes.includes(k) ? NaN : k % 2 ? 60 - 2 * y[k >> 1] + Math.sin(k) : y[k >> 1])), responseNames: ["Protein", "Moisture"], responseUnits: ["%", "%"] }); };
+  const partly = pipeline(snv(), pls({ components: 2, missingY: "omit" }));
+  const holed = pairOf([0, 11, 12, 13, 47]);
+  for (const [what, how] of Object.entries({ "in folds": { folds: 4 }, "leave-one-out, where some folds have no score": { method: "loo" }, "repeated": { splits: design }, "in part": { splits: await makeSplits(24, { method: "holdout", testFraction: 0.4, numRepeats: 3 }) } })) {
+    const [bare, named, absolute] = [await crossValidate(partly, holed, how), await crossValidate(partly, holed, { ...how, scoring: "rmse" }), await crossValidate(partly, holed, { ...how, scoring: "mae" })];
+    const reports = await Promise.all([bare, named, absolute].map((run) => writeValidationReport(run, holed)));
+    const [mine, wanted] = [table(reports[0], "fold-scores.csv"), named.foldScores];
+    check(`two responses with missing references, ${what}: taken without a flag, with the scores of crossValidate(), and what is not scored is said`, reports.every((report) => !report.checks.length && json(report).RowsNotScored === 4 && said(report).includes("4 rows lack a reference value of one response or more: the scores of the run leave such a row out, and the tables count it for the responses that it has.")) && mine.every(({ Score }, k) => (Number.isNaN(wanted[k]) ? Score === "NaN" : Math.abs(Score - wanted[k]) < 1e-12)) && Math.abs(json(reports[0]).PooledScore - named.pooledScore) < 1e-12 && Math.abs(json(reports[0]).MeanFoldScore - named.meanScore) < 1e-12, JSON.stringify([reports.map(({ checks }) => checks), json(reports[0]).MeanFoldScore, named.meanScore]));
+  }
+  const holedRun = await crossValidate(partly, holed, { folds: 4 });
+  check("... references that were filled in since: refused", /ValidationAlignment.*scores of the run/.test(await refusal(() => writeValidationReport(holedRun, pairOf([])))));
+  const gapped = new Dataset({ ...cal, y: cal.y.map((v, i) => (i === 6 ? NaN : v)) });
+  const oneRun = await crossValidate(partly, gapped, { folds: 4 });
+  check("... and of one response alike", !(await writeValidationReport(oneRun, gapped)).checks.length && /ValidationAlignment.*scores of the run/.test(await refusal(() => writeValidationReport(oneRun, cal))));
+  for (const [what, run] of Object.entries({ intervalPLSSearch: await engine.intervalPLSSearch(cal, { width: 20, components: [1, 2], folds: 4 }), multiIntervalPLSSearch: await engine.multiIntervalPLSSearch(cal, { width: 20, components: [1, 2], folds: 4 }) })) {
+    const report = await writeValidationReport(run, cal);
+    check(`${what}(): the score over all left-out rows is there, and it is the one that judged`, json(report).PooledScore === run.bestScore && json(report).SelectedScore === run.bestScore && json(report).Aggregation === "pooled" && Math.abs(json(report).MeanFoldScore - run.bestCV.foldScores.reduce((a, b) => a + b) / 4) < 1e-12 && !report.checks.length);
+  }
+
+  const search = (train, how) => gridSearch(({ k }) => pipeline(snv(), pls({ components: k })), { k: [1, 2] }, train, how);
+  const outer = await nestedValidate(search, cal, { method: "groups" });
+  const byGroups = await writeValidationReport(outer, cal);
+  const innerRows = table(byGroups, "inner-membership.csv");
+  const groupsOf = (role) => new Set(innerRows.filter((row) => row.OuterFold === 1 && row.Fold === 1 && row.Role === role).map(({ Group }) => Group));
+  check("PATworks' nestedGroupSearchCanBeExportedWithoutNewFits: no group in both parts of an inner fold, inner rows from the outer training set", [...groupsOf("train")].every((group) => !groupsOf("test").has(group)) && innerRows.every((row) => table(byGroups, "membership.csv").length && outer.outerFolds[row.OuterFold - 1].trainIds.includes(row.SampleID)) && column(table(byGroups, "fold-scores.csv"), "FoldValue") === outer.foldNames.join() && column(table(byGroups, "selected-settings.csv"), "BestParameters") === outer.outerFolds.map(({ bestParameters }) => `k: ${bestParameters.k}`).join());
+  const searched = await search(cal, { folds: 4 });
+  const found = await writeValidationReport(searched, cal);
+  check("a search: its best cross-validation, and what it chose", json(found).Type === "selected search candidate" && json(found).SelectedSettings[0].Parameters.BestParameters.k === searched.bestParameters.k && table(found, "predictions.csv").length === 24);
+  const kinds = engine.datasets.withClasses(cal, cal.y.map((v, i) => i % 2), { name: "Kind" });
+  for (const [name, model] of Object.entries({ "plsda()": engine.plsda({ components: 2 }), "simca(), which leaves some unassigned": engine.simca({ components: 1 }), "knn()": engine.knn({ neighbors: 3 }) })) {
+    const run = await crossValidate(pipeline(model), kinds, { folds: 4 });
+    const report = await writeValidationReport(run, kinds);
+    const byRow = new Map(table(report, "predictions.csv").map((row) => [row.OriginalRow - 1, row]));
+    check(`classes by ${name}: true and predicted, and the score of every fold`, run.predictions.labels.every((label, i) => byRow.get(i).Predicted1 === (label ?? "") && byRow.get(i).Observed1 === kinds.classes[i]) && table(report, "fold-scores.csv").every(({ Score }) => Score >= 0 && Score <= 1) && Math.abs(json(report).PooledScore - (run.pooledScore ?? run.score)) < 1e-12 && !unclean({ ...report, warnings: [] }).length, `${unclean({ ...report, warnings: [] }).join()} ${json(report).PooledScore} ${run.pooledScore} ${run.score} ${JSON.stringify(table(report, "fold-scores.csv"))}`);
+  }
+  // Classes changed since, for a model that leaves some samples in none.
+  const turned = engine.datasets.withClasses(cal, cal.y.map((v, i) => (i < 8 ? 1 - (i % 2) : i % 2)), { name: "Kind" });
+  for (const scoring of ["accuracy", "mcc"]) {
+    const run = await crossValidate(pipeline(engine.simca({ components: 1 })), kinds, { folds: 4, scoring });
+    check(`simca() by ${scoring}, classes changed since: flagged, and not when they are as they were`, run.predictions.labels.includes(null) && (await flagOf(run, turned)) && !(await flagOf(run, kinds)));
+  }
+  // The form that a classifier has on splits which test some rows twice.
+  const labels = (list) => ({ ids: list.map((i) => kinds.ids[i]), labels: list.map((i) => (i ? kinds.classes[i] : null)), classes: ["0", "1"] });
+  const classRun = { method: "splits", splits: [{ trainIndices: [4, 5, 6], testIndices: [0, 1] }, { trainIndices: [6, 7], testIndices: [1, 2, 3] }], foldIds: null, scoring: "accuracy", foldScores: [0.5, 1], meanScore: 0.75, pooledScore: 0.8, predictions: null, splitPredictions: [labels([0, 1]), labels([1, 2, 3])], pooledPredictions: labels([0, 1, 1, 2, 3]), pooledSampleIndices: [0, 1, 1, 2, 3] };
+  check("classes on splits that overlap", column(table(await writeValidationReport(classRun, kinds), "predictions.csv"), "Predicted1") === ["", 1, 1, 0, 1].join());
+  const several = (names) => { const { y, responseName, responseUnit, ...rest } = { ...cal }; return new Dataset({ ...rest, Y: Float64Array.from({ length: 48 }, (_, k) => (k % 2 ? 60 - 2 * y[k >> 1] : y[k >> 1])), responseNames: names, responseUnits: ["g", "%"] }); };
+  const both = several(["Protein", "Moisture"]);
+  const bothRun = await crossValidate(template, both, { folds: 4 });
+  const bothScored = await crossValidate(template, both, { folds: 4, scoring: "rmse" });
+  const [pair, one] = [await writeValidationReport(bothRun, both), await writeValidationReport(await crossValidate(template, both.response("Moisture"), { folds: 4 }), both)];
+  check("several responses, each with its reference and prediction; of a run of one of them, that one", table(pair, "predictions.csv").every((row) => { const i = row.OriginalRow - 1; return [0, 1].every((j) => Math.abs(row[`Observed${j + 1}`] - both.Y[2 * i + j]) < 1e-9 && Math.abs(row[`Predicted${j + 1}`] - bothRun.predictions.values[2 * i + j]) < 1e-9); }) && json(pair).ResponseNames.join() === "Protein,Moisture" && Math.abs(json(pair).PooledScore - bothRun.rmse) < 1e-12 && bothScored.foldScores.every((v, k) => Math.abs(v - table(pair, "fold-scores.csv")[k].Score) < 1e-12) && json(one).ResponseNames.join() === "Moisture" && Math.abs(table(one, "samples.csv")[3].Observed1 - both.Y[7]) < 1e-9, `${json(pair).PooledScore} ${bothRun.rmse}`);
+  const alone = await crossValidate(template, made(60), { method: "loo" });
+  check("leave-one-out: a row a fold, and pairs counted", table(await writeValidationReport(alone, made(60)), "membership.csv").length === 3600 && column(table(await writeValidationReport(alone, made(60)), "fold-scores.csv"), "TestRows") === Array(60).fill(1).join());
+  const n = 600;
+  const many = small(range(0, n), range(0, n).map(String));
+  const cut = await writeValidationReport({ foldIds: range(0, n), scoring: "rmse", foldScores: Array(n).fill(0), meanScore: 0, pooledScore: 0, predictions: held(many.ids, many.y) }, many);
+  check("... of 600 samples: the test rows alone, which is said", table(cut, "membership.csv").length === n && said(cut).includes("the test rows alone, as all 360000 entries are too many"));
+
+  // Statistics per specimen, batch and condition (validationDiagnostics.m): those of regressionStatistics().
+  const specimen = range(0, 24).map((i) => `P${Math.floor(i / 3)}`);
+  const batch = specimen.map((name) => `L${Number(name.slice(1)) % 2}`);
+  const scans = new Dataset({ ...cal, y: cal.y.map((_, i) => cal.y[3 * Math.floor(i / 3)]), groups: null, groupName: null }).withSamples([{ name: "Specimen", values: specimen }, { name: "Lot", values: batch }, { name: "Day", values: range(0, 24).map((i) => `D${i % 3 ? 1 : 0}`) }]);
+  const NAMES = [["scan-statistics.csv", "summary"], ["batch-statistics.csv", "byBatch"], ["specimen-statistics.csv", "specimenSummary"], ["specimen-means.csv", "specimenMeans"], ["repeatability.csv", "repeatability"]];
+  const statFaults = async (run, order, cohorts, report) => {
+    const own = await regressionStatistics(order.map((i) => scans.y[i]), order.map((_, k) => table(report, "predictions.csv")[k].Predicted1), { specimenIds: order.map((i) => specimen[i]), batches: order.map((i) => batch[i]), conditions: order.map((i) => `D${i % 3 ? 1 : 0}`), scanIds: order, cohorts });
+    return NAMES.flatMap(([file, key]) => {
+      const got = table(report, file);
+      const plainNames = (row) => Object.values(row).map((v) => (typeof v === "number" && !Number.isNaN(v) ? v.toPrecision(9) : v === null || Number.isNaN(v) || v === "NaN" ? "NaN" : v === "Response 1" ? "Protein" : String(v))).join();
+      return got.length === own[key].length && got.every((row, k) => plainNames(row) === plainNames(own[key][k])) ? [] : [`${file}: ${JSON.stringify(got[0])} not ${JSON.stringify(own[key][0])}`];
+    });
+  };
+  const ask = { specimenIds: "Specimen", batches: "Lot", conditions: "Day" };
+  const whole = await crossValidate(template, scans, { foldIds: specimen.map((name) => Number(name.slice(1)) % 4) });
+  const wholeReport = await writeValidationReport(whole, scans, ask);
+  const order = range(0, 4).flatMap((fold) => range(0, 24).filter((i) => Number(specimen[i].slice(1)) % 4 === fold));
+  let faults = await statFaults(whole, order, Array(24).fill("Held-out scans"), wholeReport);
+  check("whole specimens in one fold: each scan counts once, and the five tables are those of regressionStatistics()", !faults.length && json(wholeReport).Diagnostics.Scope === "pooled distinct held-out scans" && json(wholeReport).Diagnostics.FoldsWithSharedSpecimens === 0 && !said(wholeReport).includes("Flag:"), faults.join("; "));
+  const across = await crossValidate(template, scans, { folds: 4 });
+  const acrossReport = await writeValidationReport(across, scans, ask);
+  const spread = range(0, 4).flatMap((fold) => range(0, 24).filter((i) => i % 4 === fold));
+  faults = await statFaults(across, spread, spread.map((i) => `Fold ${(i % 4) + 1}`), acrossReport);
+  check("specimens that folds divide: by fold, and flagged", !faults.length && json(acrossReport).Diagnostics.Scope === "per fold" && json(acrossReport).Diagnostics.FoldsWithSharedSpecimens === 4 && said(acrossReport).includes("Flag: 4 folds have scans of one specimen in training and test"), faults.join("; "));
+  // specimenRun of SpecimenRegressionTest.m; its row 3 is never tested.
+  const quartet = small([2, 2, 5, 8], ["a", "b", "c", "d"], { responseName: "A < B" });
+  const scanned = { method: "splits", splits: [{ trainIndices: [3], testIndices: [0, 1] }, { trainIndices: [1, 2], testIndices: [0, 3] }], foldIds: null, testCounts: [2, 1, 0, 1], scoring: "rmse", foldScores: [1, 1], meanScore: 1, predictions: null, splitPredictions: [held(["a", "b"], [1, 3], { responseName: "A < B" }), held(["a", "d"], [2, 9], { responseName: "A < B" })] };
+  const perFold = await writeValidationReport(scanned, quartet, { specimenIds: ["stable", "stable", "other", "last"], conditions: ["A", "A", "A", "B"] });
+  const [scatter, means] = ["repeatability.csv", "specimen-means.csv"].map((name) => table(perFold, name));
+  check("PATworks' repeatedCVReportsNeverCountTestAppearancesAsPhysicalReplicates: its numbers", json(perFold).Diagnostics.Scope === "per fold" && json(perFold).Diagnostics.FoldsWithSharedSpecimens === 1 && column(scatter, "DegreesOfFreedom") === "1,0,0" && column(scatter, "WithinSumSquares") === "2,0,0" && column(means, "Scans") === "2,1,1" && column(means, "MeanPrediction") === "2,2,9", JSON.stringify([scatter, means]));
+  const single = await writeValidationReport({ ...scanned, splits: [{ ...scanned.splits[0], gapIndices: [2] }], foldScores: [1], splitPredictions: scanned.splitPredictions.slice(0, 1), testCounts: [1, 1, 0, 0] }, quartet, { specimenIds: [1, 1, 2, 3] });
+  const [ofSpecimens] = table(single, "specimen-statistics.csv");
+  check("PATworks' visualReportMatchesModelPredictionsAndExportsTheGap, without its pictures", json(single).Diagnostics.Scope === "pooled distinct held-out scans" && table(single, "membership.csv").filter(({ Role }) => Role === "gap").map((row) => row.OriginalRow).join() === "3" && ofSpecimens.N === 1 && ofSpecimens.RMSE === 0 && single.html.includes("A &lt; B") && !single.html.includes("A < B"), JSON.stringify(ofSpecimens));
+  const [header] = wholeReport.files["scan-statistics.csv"].split("\n");
+  check("the header of a CSV file says what RPD divides by (rpdScoringWritesRegressionDiagnostics)", header.includes("RPD (SD/RMSE)") && !/(^|,)"?RPD"?(,|$)/.test(header), header);
+  const batchesOnly = await writeValidationReport(whole, scans, { batches: batch });
+  check("batches alone: no table of specimens", batchesOnly.tables.join() === "fold-scores.csv,scan-statistics.csv,batch-statistics.csv,predictions.csv,samples.csv,membership.csv" && table(batchesOnly, "samples.csv")[0].Batch === "L0");
+
+  for (const [what, run, words] of [
+    ["another dataset", () => writeValidationReport(cv, made(20)), /ValidationAlignment.*24 fold ids, and the dataset 20 rows/],
+    ["the same rows in another order", () => writeValidationReport(cv, cal.take(range(0, 24).reverse())), /ValidationAlignment.*other samples than the dataset, or of the same in another order/],
+    ["pooled rows in another order (mismatchedTruthOrPooledRowOrderProducesNoReport)", () => writeValidationReport({ ...repeatedRun, pooledSampleIndices: [1, 2, 2] }, five), /ValidationAlignment.*order of the pooled predictions/],
+    ["reference values changed since (mismatchedTruthOrPooledRowOrderProducesNoReport)", () => writeValidationReport(repeatedRun, small([0, 0, 0, 0, 0], ids)), /ValidationAlignment.*scores of the run are not those of its predictions against the reference values/],
+    ["... of a run without scores of its folds", () => writeValidationReport(cv, moved), /ValidationAlignment.*scores of the run/],
+    ["... of a weighted one, whose weights cannot explain it", async () => writeValidationReport(await crossValidate(template, cal, { folds: 4, ...heavy }), moved), /ValidationAlignment.*scores of the run/],
+    ["... of a search", async () => writeValidationReport(searched, moved), /ValidationAlignment.*scores of the run/],
+    ["predictions of the splits that are not the pooled ones", () => writeValidationReport({ ...repeatedRun, pooledPredictions: held([ids[2], ids[1], ids[2]], [4, 2, 6]) }, five), /ValidationAlignment.*predictions of the splits and the pooled predictions/],
+    ["another gap than that of the run", () => writeValidationReport(inGroups, cal, { splits: spaced.splits.map((split) => ({ ...split, gapIndices: split.gapIndices.slice(1) })) }), /ValidationAlignment.*split 1 has another gap/],
+    ["another repeat", () => writeValidationReport(numbered, cal, { splits: design.splits.map((split) => ({ ...split, repeat: 1 - split.repeat })) }), /ValidationAlignment.*split 1 has another repeat/],
+    ["groups that are not those of the run", async () => writeValidationReport(await crossValidate(template, cal, { method: "groups" }), cal, { groups: cal.ids.map((_, i) => `Z${i % 3}`) }), /ValidationAlignment.*fold 1 is "B0"/],
+    ["scores of another number of folds", () => writeValidationReport({ ...repeatedRun, foldScores: [1] }, five), /ValidationAlignment.*1 fold score for 2 splits/],
+    ["counts that are not those of the splits", () => writeValidationReport({ ...repeatedRun, testCounts: [1, 1, 1, 0, 0] }, five), /ValidationAlignment.*counts other test rows/],
+    ["a row in both parts of a split", () => writeValidationReport({ ...repeatedRun, splits: [{ trainIndices: [2], testIndices: [2, 1] }, repeatedRun.splits[1]] }, five), /ValidationAlignment.*a row in two of its parts/],
+    ["an inner split outside its outer training set (rejectedNestedDesignPreservesEmptyDestination)", () => writeValidationReport({ ...nestedRun, outerFolds: [{ ...nestedRun.outerFolds[0], innerSplits: [{ trainIndices: [3], testIndices: [1] }] }, nestedRun.outerFolds[1]] }, four), /ValidationAlignment.*from 0 to 1/],
+    ["a nested run without its inner folds", () => writeValidationReport({ ...nestedRun, outerFolds: nestedRun.outerFolds.map(({ innerSplits, ...fold }) => fold) }, four), /ValidationEvidence.*inner folds/],
+    ["another design than that of the run", () => writeValidationReport(cv, cal, { splits: design }), /ValidationAlignment.*another design/],
+    ["the best cross-validation without its search (legacyExplicitSplitsMustRetainTrainingMembership)", async () => writeValidationReport((await search(cal, { folds: 4 })).bestCV, cal), /ValidationEvidence.*whole result of the search/],
+    ["a screen, which keeps no predictions", async () => writeValidationReport(await engine.screenPLS({ prep: [null, snv()] }, [1], cal, { folds: 4 }), cal), /ValidationEvidence.*crossValidate/],
+    ["a run that is not finished", () => writeValidationReport(crossValidate(template, cal, { folds: 4 }), cal), /ValidationEvidence.*write await/],
+    ["a number", () => writeValidationReport(3, cal), /ValidationEvidence.*got 3/],
+    ["no dataset", () => writeValidationReport(cv), /ValidationEvidence.*second argument/],
+    ["a run of another response", () => writeValidationReport(cv, new Dataset({ ...cal, responseName: "Ash" })), /patworks:plot:ResponseMismatch/],
+    ["labels for some rows", () => writeValidationReport(cv, cal, { batches: ["a"] }), /ValidationAlignment.*one label per row \(24\).*got 1/],
+    ["an empty label", () => writeValidationReport(cv, cal, { groups: cal.ids.map((id, i) => (i === 2 ? " " : id)) }), /ValidationAlignment.*no label for row 3/],
+    ["conditions without specimens", () => writeValidationReport(whole, scans, { conditions: "Day" }), /ValidationSpecimens/],
+    ["statistics of classes", async () => writeValidationReport(await crossValidate(pipeline(engine.plsda({ components: 1 })), kinds, { folds: 4 }), kinds, { batches: cal.groups }), /UNSUPPORTED_MODEL patworks:validation:RegressionDiagnostics/],
+    ["a specimen with two reference values", () => writeValidationReport(cv, cal, { specimenIds: specimen }), /patworks:metrics:SpecimenReference/],
+    ["includePlots, as there are no pictures yet", () => writeValidationReport(cv, cal, { includePlots: true }), /INVALID_OPTION.*includePlots/],
+  ]) {
+    const answer = await refusal(run);
+    check(`${what}: refused`, words.test(answer), answer);
+  }
+
+  // Hostile text, and results that are held back.
+  const evil = `</td></section><script>alert(1)</script><img src=x onerror=alert(1)> **"'&amp;`;
+  const rough = new Dataset({ ...cal, name: evil, responseName: evil, ids: cal.ids.map((id, i) => (i ? `${evil}${i}` : "=1+1")), groups: cal.groups.map((g, i) => (i % 2 ? evil : "@g")) });
+  const roughRun = { ...(await gridSearch(({ [evil]: k }) => pipeline(snv(), pls({ components: k })), { [evil]: [1, 2] }, rough, { folds: 4 })), warnings: [evil] };
+  const written = await writeValidationReport(roughRun, rough, { title: evil, batches: rough.groups });
+  check("hostile names are shown as they are written, nothing of them runs, and a formula in a file has an apostrophe in front", !reaches(written.html).length && !/<(?:script|img)\b/i.test(written.html) && times(said(written), evil) > 40 && csvRows(written.files["samples.csv"]).rows[0][1] === "'=1+1" && csvRows(written.files["samples.csv"]).rows[0][2] === "'@g", `${times(said(written), evil)} ${reaches(written.html).slice(0, 2)}`);
+  const all = joinedSets(batchCal, twins[1]);
+  const allRun = await crossValidate(template, all, { folds: 4 });
+  const record = pageRecord(twins[0].ids, [batchCal]);
+  for (const [what, run] of [
+    ["rows whose results the page hides", () => inCell(record, () => writeValidationReport(allRun, all))],
+    ["... told to hold back", () => inCell(record, () => writeValidationReport(allRun, all, { confirmation: { testResultsShown: false } }))],
+    ["rows with the role test, told to hold back", async () => writeValidationReport(allRun, new Dataset({ ...all, roles: all.roles.map((_, i) => (i > 27 ? "test" : "calibration")) }), hidden)],
+  ]) {
+    const answer = await refusal(run);
+    check(`${what}: refused, no value named`, /patworks:report:Data.*held back/.test(answer) && !/7654/.test(answer), answer);
+  }
+  const allowed = await inCell(record, () => writeValidationReport(allRun, all, { confirmation: false }));
+  check("... that the script says are others: made, with a flag", said(allowed).includes("Flag: The page hides the results of samples with the IDs of 12 calibration rows"));
+  check("a run of the calibration samples is not touched by what the page hides", !said(await inCell(record, async () => writeValidationReport(await crossValidate(template, batchCal, { folds: 4 }), batchCal))).includes("Flag: The page"));
+
+  const validationWith = async (was, is) => {
+    const text = readFileSync(`${folder}/report-validation.js`, "utf8");
+    if (text.split(was).length !== 2) throw new Error(`report-validation.js has not once: ${was}`);
+    writeFileSync(`${folder}/report-validation-${++copies}.js`, text.replace(was, () => is));
+    return (await reportsWith('"./report-validation.js"', `"./report-validation-${copies}.js"`)).writeValidationReport;
+  };
+  for (const [what, call] of Object.entries({
+    "rows from 0": async () => column(table(await (await validationWith("OriginalRow: i + 1", "OriginalRow: i"))(repeatedRun, five), "predictions.csv"), "OriginalRow") !== "3,2,3",
+    "predictions in the order of the rows": async () => column(table(await (await validationWith("      order = rows;\n", "      order = rows.map((_, k) => k);\n"))({ results: [], bestIndex: 1, foldIds: [9, 2, 9, 2], scoring: "accuracy", bestCV: { foldScores: [0.5, 1], predictions: { ids: ["a", "b", "c", "d"], labels: ["B", "A", "B", "A"] } } }, labelled).catch(() => ({ files: {} })), "predictions.csv"), "Predicted1") !== "A,A,B,B",
+    "inner folds that are not taken back to the dataset": async () => column(table(await (await validationWith("split[part].map((i) => outer.train[i])", "split[part]"))(nestedRun, four), "inner-membership.csv").slice(0, 2), "OriginalRow") !== "3,1",
+    "hidden rows let in": async () => (await inCell(record, async () => refusal(async () => (await validationWith("noHidden(NAME, dataset, options.confirmation)", "{ checks: [], shared: new Set(), hides: false, byRows: () => null, wayOut: \"\" }"))(allRun, all)))) === "no error",
+  })) check(`found: ${what}`, await call());
+}
+
+// ------------------------------------------------ the report of a finished PLS model
+
+console.log("\nThe report of a finished PLS model\n");
+{
+  const { writeModelReport } = engine;
+  const { createHash } = await import("node:crypto");
+  const rowsOf = ({ files }, name) => { const { names, rows } = csvRows(files[name]); return rows.map((row) => Object.fromEntries(names.map((key, k) => [key, row[k]]))); };
+  const report = await writeModelReport(beerFit, beerCal, beerTest, { crossValidation: beerCV, provenance: { Source: "beer", Split: { by: "supplier" } }, groups: beerCal.ids.map((_, i) => `B${i % 4}`) });
+  const json = JSON.parse(report.files["report.json"]);
+  const near = (a, b, tolerance = 1e-9) => Math.abs(Number(a) - b) <= tolerance * Math.max(1e-3, Math.abs(b));
+  const KEYS = { RMSE: "rmse", Bias: "bias", SEP: "sep", Syx: "syx", R2: "r2", Slope: "slope", Intercept: "intercept" };
+  const faultsOf = (one) => [["train", "calibration"], ["test", "test"]].flatMap(([split, key]) => Object.entries(KEYS).flatMap(([name, own]) => {
+    const wanted = split === "train" && own === "bias" ? 0 : reference[key][own];
+    const row = rowsOf(one, "metrics.csv").find(({ Split }) => Split === split);
+    return near(row?.[name], wanted, 1e-8) && near(JSON.parse(one.files["report.json"]).Splits[split][name][0], wanted, 1e-8) ? [] : [`${name} of ${split}: ${row?.[name]}, not ${wanted}`];
+  }));
+  check("beer: RMSE, bias, SEP, Syx, R², slope and intercept of both sets are NumPy's, in metrics.csv and report.json", !faultsOf(report).length && json.Splits.train.Samples === 40 && json.Splits.test.Samples === 20, faultsOf(report).join("; "));
+  const errors = await beerFit.predict(beerTest);
+  check("... and MAE from its definition", near(json.Splits.test.MAE[0], errors.values.reduce((sum, v, i) => sum + Math.abs(v - beerTest.y[i]), 0) / 20));
+  const text = report.files["model-description.json"];
+  const model = JSON.parse(text);
+  check("the fingerprint is the SHA-256 of model-description.json, on the page and in report.json", json.ModelDescriptionSHA256 === createHash("sha256").update(text).digest("hex") && seen(report.html).includes(json.ModelDescriptionSHA256));
+  // The description predicts by itself: SNV, less the means, times the coefficients; and by rotations and loadings.
+  const byHand = range(0, 20).map((i) => {
+    const x = beerTest.X.subarray(i * 926, (i + 1) * 926);
+    const mean = x.reduce((a, b) => a + b) / 926;
+    const sd = Math.sqrt(x.reduce((a, b) => a + (b - mean) ** 2, 0) / 926);
+    const z = Array.from(x, (v, j) => (v - mean) / sd - model.XMean[j]);
+    return [model.YMean[0] + z.reduce((sum, v, j) => sum + v * model.Coef[0][j], 0), model.YMean[0] + model.YLoadings[0].reduce((sum, q, a) => sum + q * z.reduce((t, v, j) => t + v * model.XRotations[j][a], 0), 0)];
+  });
+  check("the model as it is described predicts what the model predicts, by its coefficients and by its rotations and loadings", byHand.every((pair, i) => pair.every((v) => Math.abs(v - errors.values[i]) < 1e-8)) && model.NumComponents === 4 && model.NumFeatures === 926 && model.PreprocessingTypes.join() === "SNV" && /not full model serialization/.test(model.Scope), JSON.stringify(byHand[0]));
+  const coefficients = rowsOf(report, "coefficients.csv");
+  check("coefficients.csv: a row per variable", coefficients.length === 926 && coefficients.every((row, j) => near(row.Coefficient, model.Coef[0][j], 1e-12) && near(row.Mean, model.XMean[j], 1e-12) && Number(row.Axis) === beerCal.axis[j]));
+  const alone = await engine.writeValidationReport(beerCV, beerCal, { groups: beerCal.ids.map((_, i) => `B${i % 4}`) });
+  check("PATworks' modelReportLinksPublishedEvidence: with the cross-validation the files of its report", ["samples.csv", "predictions.csv", "fold-scores.csv", "membership.csv"].every((name) => report.files[`validation-${name}`] === alone.files[name]) && report.files["validation.json"] === alone.files["validation.json"] && json.ValidationReport === "validation.html" && report.tables.every((name) => name in report.files), Object.keys(report.files).join());
+  check("provenance as it was given, and nothing asked for from elsewhere", json.Provenance.Split.by === "supplier" && blocksOf(report.html).length > 2 && seen(report.html).includes("supplier") && !unclean({ ...report, warnings: [] }).length && report.name === "model-report.html", unclean({ ...report, warnings: [] }).join());
+  const theirs = await engine.report.calibration(beerFit, beerCal, beerTest, { sections: ["performance"] });
+  check("its errors are those of report.calibration()", ["calibration", "test"].every((set, k) => { const row = theirs.metrics.find((one) => one.set === set); return Object.entries(KEYS).every(([name, own]) => near(report.metrics[k][name], row[own], 1e-12)); }));
+
+  // Several responses.
+  const { y, responseName, responseUnit, ...rest } = { ...made(24) };
+  const both = new Dataset({ ...rest, Y: Float64Array.from({ length: 48 }, (_, k) => (k % 2 ? 60 - 2 * y[k >> 1] : y[k >> 1])), responseNames: ["Protein", "Moisture"], responseUnits: ["g", "%"] });
+  const pair = await writeModelReport(await template.fit(both), both, both.response(["Moisture", "Protein"]).take([0, 1, 2, 3]));
+  const four = rowsOf(pair, "metrics.csv");
+  const evaluated = await engine.evaluate(both.response("Moisture"), (await (await template.fit(both)).predict(both)).response("Moisture"));
+  check("several responses: a row each, those of the test set found by name", four.map((row) => `${row.Split} ${row.Response}`).join() === "train Protein,train Moisture,test Protein,test Moisture" && near(four[1].RMSE, evaluated.rmse) && near(four[3].RMSE, 2 * four[2].RMSE) && Object.keys(rowsOf(pair, "coefficients.csv")[0]).join() === "Variable,Axis,Mean,Coefficient1,Coefficient2", JSON.stringify(four.map(({ RMSE }) => RMSE)));
+
+  // WriteModelReportModelGuardTest.m, and what else is refused.
+  const cal = made(24);
+  const kinds = engine.datasets.withClasses(cal, cal.ids.map((_, i) => (i % 2 ? "a" : "b")));
+  const three = cal.window(1100, 1150);
+  const gap = new Dataset({ ...cal, y: cal.y.map((v, i) => (i === 3 ? NaN : v)) });
+  const fit = await template.fit(cal);
+  for (const [what, run, words] of [
+    ["pcr()", async () => writeModelReport(await pipeline(engine.pcr({ components: 2 })).fit(cal), cal), /UNSUPPORTED_MODEL patworks:validation:InvalidModel.*got pcr/],
+    ["mlr()", async () => writeModelReport(await pipeline(engine.mlr()).fit(three), three), /patworks:validation:InvalidModel.*got mlr/],
+    ["plsda()", async () => writeModelReport(await pipeline(engine.plsda({ components: 2 })).fit(kinds), kinds), /patworks:validation:InvalidModel.*got plsda/],
+    ["lssvm()", async () => writeModelReport(await pipeline(engine.lssvm()).fit(cal), cal), /patworks:validation:InvalidModel.*got LSSVM/],
+    ["a template of pcr()", () => writeModelReport(pipeline(engine.pcr({ components: 2 })), cal), /patworks:validation:InvalidModel/],
+    ["an object of its own", () => writeModelReport({ IsFitted: true }, cal), /patworks:validation:InvalidModel/],
+    ["a number", () => writeModelReport(42, cal), /patworks:validation:InvalidModel.*got 42/],
+    ["a pls() that is not fitted (unfittedPLSIsNotFitted)", () => writeModelReport(template, cal), /patworks:estimator:NotFitted/],
+    ["groups without a cross-validation", () => writeModelReport(fit, cal, null, { groups: cal.ids }), /patworks:validation:ValidationEvidence.*groups/],
+    ["a reference value that is missing", () => writeModelReport(fit, gap), /patworks:validation:InvalidResponses.*row 4 \(S4\)/],
+    ["a test set without reference values", () => writeModelReport(fit, cal, new Dataset({ ...made(3, {}, 30), y: new Float64Array(3).fill(NaN) })), /patworks:validation:MissingResponses/],
+    ["a cross-validation of other samples", async () => writeModelReport(fit, cal, null, { crossValidation: await engine.crossValidate(template, cal.take(range(0, 20)), { folds: 4 }) }), /patworks:validation:ValidationAlignment/],
+    ["a text as provenance", () => writeModelReport(fit, cal, null, { provenance: "here" }), /INVALID_OPTION.*provenance/],
+  ]) {
+    const answer = await refusal(run);
+    check(`${what}: refused`, words.test(answer), answer);
+  }
+
+  // PATworks' tests of this writer: ImportReportHandoffExpansionTest.m, SepSyxSlopeReportingTest.m, ValidationReportTest.m.
+  const setOf = (t, spectrum, y, first = 1) => new Dataset({ name: "analytical mixture", axis: Float64Array.from(spectrum(0), (_, j) => j + 1), axisUnit: "", X: Float64Array.from(t.flatMap(spectrum)), y: Float64Array.from(y), ids: t.map((_, i) => String(first + i)), roles: t.map(() => "calibration"), sourceRows: t.map((_, i) => i), source: {} });
+  const line = (n, end) => range(0, n).map((i) => -end + (2 * end * i) / (n - 1));
+  const five = (v) => [v, v * v, Math.sin(2 * v), Math.cos(3 * v), Math.exp(0.4 * v)];
+  const truth = (v) => 2 * v - 0.1 * v * v + 0.6 * Math.sin(2 * v);
+  const splitsOf = (one) => JSON.parse(one.files["report.json"]).Splits;
+  {
+    // regressionData(): four calibration rows, moved a little, are the test set.
+    const t = line(30, 1);
+    const calibration = setOf(t, five, t.map(truth));
+    const picked = [2, 7, 16, 29].map((i) => t[i - 1]);
+    const held = setOf(picked, (v) => five(v).map((x) => x + 0.001), picked.map((v) => truth(v) + 0.02), 101);
+    const own = await pipeline(pls({ components: 3 })).fit(calibration);
+    const made = await writeModelReport(own, calibration, held, { title: "<calibration & test>", provenance: { Dataset: "analytical mixture" } });
+    const { values } = await own.predict(held);
+    const expected = Math.sqrt(values.reduce((sum, v, i) => sum + (v - held.y[i]) ** 2, 0) / 4);
+    const summary = JSON.parse(made.files["report.json"]);
+    check("PATworks' reportContainsActualHeldoutMetricsAndEscapedTitle", Math.abs(summary.Splits.test.RMSE[0] - expected) < 1e-12 && made.html.includes("&lt;calibration &amp; test&gt;") && !made.html.includes("<calibration & test>") && summary.ModelDescriptionSHA256.length === 64 && summary.Provenance.Dataset === "analytical mixture", JSON.stringify(summary.Splits.test));
+  }
+  {
+    // pipelineData(): MeanCenter + PLS, one spectrum with a fault. The numbers of predictionMetrics() from their definitions.
+    const six = (v) => [...five(v), v ** 3];
+    const t = line(30, 1);
+    const calibration = setOf(t, six, t.map((v) => truth(v) + 0.01 * Math.cos(17 * v)));
+    calibration.X[6 * 6 + 2] += 0.4;
+    const s = line(8, 0.9);
+    const held = setOf(s, six, s.map((v) => truth(v) + 0.02), 101);
+    const own = await pipeline(engine.meanCenter(), pls({ components: 3 })).fit(calibration);
+    const made = await writeModelReport(own, calibration, held);
+    const byDefinition = async (data) => {
+      const { values: p } = await own.predict(data);
+      const [y, n] = [data.y, data.rows];
+      const mean = (list) => list.reduce((a, b) => a + b, 0) / n;
+      const errors = Array.from(p, (v, i) => v - y[i]);
+      const [mx, my, bias] = [mean(y), mean(p), mean(errors)];
+      const sxx = y.reduce((sum, v) => sum + (v - mx) ** 2, 0);
+      const Slope = y.reduce((sum, v, i) => sum + (v - mx) * (p[i] - my), 0) / sxx;
+      const Intercept = my - Slope * mx;
+      const squares = errors.reduce((sum, e) => sum + e * e, 0);
+      return { RMSE: Math.sqrt(squares / n), MAE: mean(errors.map(Math.abs)), Bias: bias, SEP: Math.sqrt(errors.reduce((sum, e) => sum + (e - bias) ** 2, 0) / (n - 1)), Syx: Math.sqrt(p.reduce((sum, v, i) => sum + (v - Intercept - Slope * y[i]) ** 2, 0) / (n - 2)), R2: 1 - squares / sxx, Slope, Intercept };
+    };
+    const wrong = [];
+    for (const [split, data] of [["train", calibration], ["test", held]]) for (const [name, value] of Object.entries(await byDefinition(data))) if (!(Math.abs(splitsOf(made)[split][name][0] - value) <= 1e-12 * Math.max(1, Math.abs(value)))) wrong.push(`${split} ${name}: ${splitsOf(made)[split][name][0]}, not ${value}`);
+    check("PATworks' reportMatchesTheInspectorNumbers and SepSyxSlopeReportingTest: all eight numbers of both sets, by their definitions", !wrong.length && splitsOf(made).train.Samples === 30 && splitsOf(made).test.Samples === 8 && ["SEP", "Syx", "Slope", "Intercept"].every((name) => new RegExp(`<th[^>]*>${name}</th>`).test(made.html)), wrong.join("; "));
+    const narrow = setOf(s, five, held.y, 101);
+    const answers = [await refusal(() => writeModelReport(own, calibration, new Dataset({ ...held, y: new Float64Array(8).fill(NaN) }))), await refusal(() => writeModelReport(own, calibration, narrow))];
+    check("PATworks' reportRejectsWhatTheInspectorRejected", /patworks:validation:MissingResponses/.test(answers[0]) && /AXIS_MISMATCH patworks:validation:FeatureMismatch.*5 variables; cal has 6/.test(answers[1]), answers.join("; "));
+
+    // Few or equal reference values (predictionMetrics.m): what cannot be computed is no number, in the file null.
+    const few = async (rows, y) => splitsOf(await writeModelReport(own, calibration, new Dataset({ ...held.take(rows), ...(y ? { y: Float64Array.from(y) } : {}) }))).test;
+    const [one, two, equal] = [await few([0]), await few([0, 5]), await few([0, 2, 5], [1, 1, 1])];
+    const missing = (split) => Object.keys(split).filter((key) => key !== "Samples" && split[key][0] === null).join();
+    check("a test set of one or two samples, or with equal references: PATworks' gaps, and R² 0", missing(one) === "SEP,Syx,R2,Slope,Intercept" && missing(two) === "Syx" && missing(equal) === "Syx,Slope,Intercept" && equal.R2[0] === 0, [one, two, equal].map(missing).join(" | "));
+  }
+  {
+    // modelReportLinksPublishedEvidence: SampleIDs = 101 to 112.
+    const t = range(1, 13).map((i) => i / 6);
+    const calibration = setOf(t, (v) => [v, v * v, Math.sin(v), Math.cos(v)], t.map((v) => v + v * v), 101);
+    const recipe = pipeline(pls({ components: 2 }));
+    const run = await engine.crossValidate(recipe, calibration, { foldIds: t.map((_, i) => 1 + (i % 3)), scoring: "rmse" });
+    const made = await writeModelReport(await recipe.fit(calibration), calibration, null, { crossValidation: run });
+    const rows = rowsOf(made, "validation-predictions.csv");
+    check("PATworks' modelReportLinksPublishedEvidence, with its sample numbers", rows.length === 12 && rows.every((row) => Number(row.SampleID) === 100 + Number(row.OriginalRow)) && made.files["report.html"].includes("validation.html") && "validation.html" in made.files && !made.checks.some(({ flagged }) => flagged), JSON.stringify(made.checks));
+
+    // (Two scans of each specimen, which has one reference value.)
+    const scans = setOf(t, (v) => [v, v * v, Math.sin(v), Math.cos(v)], t.map((_, i) => t[i - (i % 2)] ** 2), 101);
+    const ofScans = await engine.crossValidate(recipe, scans, { foldIds: t.map((_, i) => 1 + (i % 3)), scoring: "rmse" });
+    const nameless = await engine.writeValidationReport(ofScans, scans, { specimenIds: t.map((_, i) => `P${i >> 1}`), batches: t.map((_, i) => `B${i % 2}`) });
+    check("a response without a name: writeValidationReport() has its statistics as those of Response 1", ["scan-statistics.csv", "batch-statistics.csv", "specimen-statistics.csv"].every((name) => rowsOf(nameless, name).length && rowsOf(nameless, name).every((row) => row.Response === "Response 1")) && nameless.checks.length === 1, nameless.files["scan-statistics.csv"]?.slice(0, 200));
+
+    // What makes the evidence doubtful stands beside its score, on the page of the model too.
+    const weighted = await engine.crossValidate(recipe, scans, { foldIds: t.map((_, i) => 1 + (i % 3)), scoring: "rmse", weights: t.map((_, i) => 1 + (i % 4)) });
+    const doubtful = await writeModelReport(await pipeline(pls({ components: 1 })).fit(scans), scans, null, { crossValidation: weighted, specimenIds: t.map((_, i) => `P${i >> 1}`) });
+    const flagged = doubtful.checks.filter((one) => one.flagged).map(({ sentence }) => sentence);
+    check("a doubtful cross-validation is flagged on this page too: its score, its specimens, another number of components", [/^Cross-validation: The score that the run states/, /^Cross-validation: 3 folds have scans of one specimen/, /cross-validation is of 2 components, the model has 1/].every((words) => flagged.some((one) => words.test(one))) && flagged.every((one) => seen(doubtful.html).includes(one)), flagged.join(" | "));
+  }
+  {
+    // The description of a scaled model, for every algorithm: XScale and YScale (XStd, YStd) take its rotations to its predictions.
+    const deviation = (list) => { const m = list.reduce((a, b) => a + b, 0) / list.length; return Math.sqrt(list.reduce((sum, v) => sum + (v - m) ** 2, 0) / (list.length - 1)); };
+    const faultsIn = async (write) => {
+      const wrong = [];
+      for (const scale of [true, false]) for (const algorithm of ["ikpls1", "ikpls2", "simpls", "dspls"]) {
+        const own = await pipeline(pls({ components: 3, scale, algorithm })).fit(cal);
+        const d = JSON.parse((await write(own, cal)).files["model-description.json"]);
+        const { values } = await own.predict(cal);
+        const scales = scale ? range(0, cal.cols).map((j) => deviation(range(0, cal.rows).map((i) => cal.X[i * cal.cols + j]))) : cal.axis.map(() => 1);
+        const apart = (d.XScale ?? []).length !== cal.cols || d.XScale.some((v, j) => Math.abs(v / scales[j] - 1) > 1e-12) || Math.abs(d.YScale?.[0] / (scale ? deviation(Array.from(cal.y)) : 1) - 1) > 1e-12;
+        const off = range(0, cal.rows).some((i) => {
+          const z = d.XMean.map((m, j) => (cal.X[i * cal.cols + j] - m) / (d.XScale?.[j] ?? 1));
+          const sum = d.YLoadings[0].reduce((total, load, a) => total + load * z.reduce((score, v, j) => score + v * d.XRotations[j][a], 0), 0);
+          return Math.abs(d.YMean[0] + sum * (d.YScale?.[0] ?? 1) - values[i]) > 1e-9;
+        });
+        if (apart || off) wrong.push(`${algorithm}${scale ? ", scaled" : ""}: ${apart ? "scales" : "predictions"}`);
+      }
+      return wrong;
+    };
+    const wrong = await faultsIn(writeModelReport);
+    check("the description of a scaled model has its standard deviations, and predicts by its rotations with them (all four algorithms)", !wrong.length, wrong.join("; "));
+    const source = readFileSync(`${folder}/report-validation.js`, "utf8");
+    const was = "XScale: xScale, YScale: q === 1 ? [yScale] : scaled ? null : names.map(() => 1),";
+    if (source.split(was).length !== 2) throw new Error("report-validation.js has another text");
+    writeFileSync(`${folder}/report-validation-${++copies}.js`, source.replace(was, ""));
+    check("found: a description without the scales", (await faultsIn((await reportsWith('"./report-validation.js"', `"./report-validation-${copies}.js"`)).writeModelReport)).filter((one) => /scaled/.test(one)).length === 4);
+  }
+
+  // Values that stand for none, and what a file cannot hold.
+  check("null is none, for every option about a cross-validation", (await writeModelReport(fit, cal, null, { crossValidation: null, groups: null, specimenIds: null, conditions: null, batches: null, splits: null })).tables.length === 3);
+  const loop = { a: [1] };
+  loop.a.push(loop);
+  for (const [what, run, words] of [
+    ["a rotated pls()", async () => writeModelReport(await engine.rotatedPredictor(fit, new Float64Array([0.6, -0.8, 0.8, 0.6])), cal), /UNSUPPORTED_MODEL patworks:diagnostics:RotatedInnerRelations.*\.base/],
+    ["false as cross-validation", () => writeModelReport(fit, cal, null, { crossValidation: false }), /ValidationEvidence.*got false/],
+    ["provenance that holds itself", () => writeModelReport(fit, cal, null, { provenance: loop }), /INVALID_OPTION: provenance\.a\[1\] .*holds itself/],
+    ["... a function", () => writeModelReport(fit, cal, null, { provenance: { how: () => 1 } }), /INVALID_OPTION: provenance\.how .*is a function/],
+    ["... a Map", () => writeModelReport(fit, cal, null, { provenance: { lots: [new Map([["a", 1]])] } }), /INVALID_OPTION: provenance\.lots\[0\] .*is a Map/],
+    ["... ten levels", () => writeModelReport(fit, cal, null, { provenance: range(0, 10).reduce((inside) => ({ in: inside }), {}) }), /INVALID_OPTION: .*8 levels/],
+  ]) {
+    const answer = await refusal(run);
+    check(`${what}: refused`, words.test(answer), answer);
+  }
+
+  // Held-back results: the twins.
+  const leaking = async (write) => {
+    const found = [];
+    for (const [what, options, run] of [["by option", hidden, (go) => go()], ["by the page", {}, (go) => inCell(pageRecord(twins[0].ids, [batchCal]), go)]]) {
+      const texts = [];
+      for (const [k, twin] of twins.entries()) texts.push(timeless(await run(() => write(batchFit, batchCal, new Dataset({ ...twin, name: `lot ${k} 7654.321` }), options))));
+      if (texts[0] !== texts[1] || /7654\.3|fails|"test"/.test(texts[1])) found.push(what);
+    }
+    return found;
+  };
+  const found = await leaking(writeModelReport);
+  const blind = await writeModelReport(batchFit, batchCal, twins[1], hidden);
+  check("two test sets that differ only in their results give the same report, to the byte; it says that they are held back", !found.length && blind.heldBack && blind.name === "model-report-blind.html" && seen(blind.html).includes("Held back: the test references were not used for this report.") && !blind.metrics.some(({ Split }) => Split === "test"), found.join());
+  check("... and once they are shown it has them", (await writeModelReport(batchFit, batchCal, twins[1], shownNow)).metrics[1].RMSE > 1000);
+  const alikeTest = new Dataset({ ...batchCal, X: batchCal.X.map((v, k) => v * (1 + 0.01 * Math.sin(k))), y: batchCal.y.map((v, k) => v + Math.cos(k)), roles: batchCal.roles.map(() => "test") });
+  const ofTheTest = await writeModelReport(batchFit, batchCal, alikeTest, { confirmation: { testResultsShown: false }, crossValidation: await engine.crossValidate(engine.pipeline(engine.pls({ components: 2 })), alikeTest, { folds: 3 }) }).then(() => "taken", ({ message }) => message);
+  check("a cross-validation of the test set is refused while its results are held back, in whole sentences", ofTheTest !== "taken" && /of (other rows than|the test samples)/.test(ofTheTest) && !/undefined/.test(ofTheTest), ofTheTest);
+  // How often the test results were looked at.
+  const evilEntry = { at: "2026-12-01T10:00:00.000Z", how: `</td><script>alert(1)</script>`, model: "=1+1" };
+  const exposures = [evilEntry, { at: "2026-12-02T10:00:00.000Z", how: "results shown", model: "PLS, 3 LV" }];
+  const useOf = (one) => sectionOf(one.html, "Use of the test set");
+  const looked = await writeModelReport(batchFit, batchCal, twins[1], { confirmation: { testResultsShown: true, exposures } });
+  const entries = csvRows(looked.files["test-set-log.csv"] ?? "none\n").rows;
+  check("the log of looks at the test results is printed, every entry, on the page and as a file, as text", entries.map(([time]) => time).join() === exposures.map(({ at }) => at).join() && entries[0][1] === evilEntry.how && entries[0][2] === "'=1+1" && blockOf(looked.html, "Entries of the log (2)")?.rows.length === 2 && !/<script/i.test(looked.html) && looked.tables.includes("test-set-log.csv"), JSON.stringify(entries));
+  const ofPage = await inCell(pageRecord(null, [], { testResultsShown: true, exposures }), async () => [await writeModelReport(batchFit, batchCal, twins[1]), await writeModelReport(batchFit, batchCal, twins[1], { confirmation: false }), await engine.report.calibration(batchFit, batchCal, twins[1])]);
+  check("... that of the page too, as in report.calibration(); without its log the page says so", [ofPage[0], ofPage[2]].every((one) => blockOf(one.html, "Entries of the log (2)")?.rows[1][0] === exposures[1].at && useOf(one).includes("The page's own log")) && /No log was given.*2 of its 2 entries are not in this report/s.test(useOf(ofPage[1])));
+  check("... while results are held back too; without a log it is said that there is none, and without a test set nothing", useOf(blind).includes("script run while blind") && useOf(await writeModelReport(batchFit, batchCal, twins[1])).includes("No log was given") && !useOf(await writeModelReport(batchFit, batchCal, null)));
+
+  // A search as the cross-validation: the number of components that it chose.
+  const oneComponent = { "gridSearch()": await engine.gridSearch(({ k }) => pipeline(snv(), pls({ components: k })), { k: [1] }, batchCal, { folds: 4 }), "plsPathSearch()": await engine.plsPathSearch([[snv()]], [1], batchCal, { folds: 4 }), "plsPathSearch() without its model": await engine.plsPathSearch([[snv()]], [1], batchCal, { folds: 4, refit: false }), "intervalPLSSearch()": await engine.intervalPLSSearch(batchCal, { width: 60, components: [1], folds: 4 }) };
+  for (const [what, run] of Object.entries(oneComponent)) {
+    const pages = [await writeModelReport(batchFit, batchCal, null, { crossValidation: run }), await engine.report.calibration(batchFit, batchCal, null, { crossValidation: run })];
+    check(`${what} that chose another number of components: flagged here and in report.calibration()`, pages.every(({ checks }) => checks.some(({ rule, flagged, sentence }) => rule === "components" && flagged && sentence.startsWith("The cross-validation is of 1 component, the model has 2:"))), JSON.stringify(pages.map(({ checks }) => checks)));
+  }
+  const same2 = await engine.intervalPLSSearch(batchCal, { width: 60, components: [2], folds: 4 });
+  const tried = { ...same2, components: [1, 2] };
+  check("... and not one that chose the same number, whatever it tried", !(await writeModelReport(batchFit, batchCal, null, { crossValidation: tried })).checks.some(({ rule }) => rule === "components"));
+
+  const all = joinedSets(batchCal, twins[1]);
+  const answer = await refusal(async () => writeModelReport(await template.fit(all), batchCal, twins[1], hidden));
+  check("a model that was fitted on them: refused", /held back/.test(answer) && !/7654/.test(answer), answer);
+  const evil = `</td></section><script>alert(1)</script><img src=x onerror=alert(1)> **"'&amp;`;
+  const rough = new Dataset({ ...cal, name: evil, responseName: evil, ids: cal.ids.map((id) => evil + id) });
+  const written = await writeModelReport(await template.fit(rough), rough, null, { title: evil, provenance: { [evil]: evil, deep: { [evil]: [evil] } } });
+  check("hostile text is shown as it is written, and nothing of it runs", !reaches(written.html).length && !/<(?:script|img)\b/i.test(written.html) && times(seen(written.html), evil) >= 6, `${times(seen(written.html), evil)}`);
+  check("found: the bias and SEP with each other's names", faultsOf(await (await (async () => {
+    const source = readFileSync(`${folder}/report-validation.js`, "utf8");
+    const was = "SEP: s.sep, Syx";
+    if (source.split(was).length !== 2) throw new Error("report-validation.js has another text");
+    writeFileSync(`${folder}/report-validation-${++copies}.js`, source.replace(was, "SEP: s.bias, Syx"));
+    return reportsWith('"./report-validation.js"', `"./report-validation-${copies}.js"`);
+  })()).writeModelReport(beerFit, beerCal, beerTest)).length > 0);
 }
 
 finish();

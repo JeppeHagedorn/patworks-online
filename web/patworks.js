@@ -20372,10 +20372,18 @@ export function assessMethodPerformance(...args) {
 
 // ---- reports
 const reportPart = laterPart("The reports", () => import("./reports.js"), () => ({ API_VERSION, PatworksError, REPORT_STYLE, escapeHTML, onlyOptions, shown, sprintfG }));
-const modelReportPart = laterPart("The reports", () => import("./report-models.js"), () => ({ API_VERSION, Dataset, PatworksError, REPORT_STYLE, buildId, escapeHTML, findColumn, numbersOf, onlyOptions, resolveSteps, rowsOfFit: (fitted) => fitRows.get(fitted), scoreResponse, shown, sprintfG, stable, writtenApart }));
+const modelReportPart = laterPart("The reports", () => import("./report-models.js"), () => ({ API_VERSION, Dataset, PatworksError, REPORT_STYLE, buildId, escapeHTML, findColumn, labelsOf, nativeScore, numbersOf, onlyOptions, permutationImportance, regressionStatistics, resolveSteps, rowsOfFit: (fitted) => fitRows.get(fitted), scoreResponse, shown, sprintfG, stable, writtenApart }));
 /** The result of assessMethodPerformance() as one page to save, its tables inside it as CSV files: (assessment, { title }) => { name, html, files, tables, notShown, ... }. See reports.js. */
 export function writeMethodPerformanceReport(...args) {
   return viaPart(reportPart, "writeMethodPerformanceReport", args, false);
+}
+/** A finished crossValidate(), nestedValidate() or search as one page and PATworks' CSV files, every row with its folds and predictions: (result, dataset, { title, groups, specimenIds, conditions, batches, splits, confirmation }) => { name, html, files, ... }. See report-validation.js. */
+export function writeValidationReport(...args) {
+  return viaPart(modelReportPart, "writeValidationReport", args);
+}
+/** A finished pls() model as one page: its errors on cal and test (or null), its coefficients and a description with a fingerprint: (fitted, cal, test, { title, provenance, crossValidation, confirmation, ... }) => { name, html, files, metrics, ... }. See report-validation.js; report.calibration() says more. */
+export function writeModelReport(...args) {
+  return viaPart(modelReportPart, "writeModelReport", args);
 }
 /** Reports as one page to save (patworks.report). See reports.js, and report-models.js for those of a model. */
 const reports = {

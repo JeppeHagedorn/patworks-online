@@ -18,6 +18,13 @@ SNV and PLS with 4 components.
               from the singular values of the residuals
   chance      scipy.stats.binom
 
+  parts       the regression vector and VIP (the orthonormal basis is that of the
+              PLS weights; the part of y that each component explains from nested
+              least squares), loadings and scores (Gram-Schmidt on the scores), up
+              to the sign of a component; Cook's distance and leverage of the least
+              squares on the scores (Cook 1977); errors of every fourth sample;
+              the error in cross-validation for 1 to 4 components, raw and after SNV
+
 Folds: row i is tested in fold i mod 5; and three splits that leave some rows
 out and test others twice, for the pooled predictions.
 
@@ -49,13 +56,14 @@ def snv(X):
 
 
 class PLS:
-    def __init__(self, X, y):
-        Z = snv(X)
+    def __init__(self, X, y, a=A, prepare=snv):
+        self.prepare = prepare
+        Z = prepare(X)
         self.mean, self.y0 = Z.mean(0), y.mean()
         Z, r = Z - self.mean, y - self.y0
         v = Z.T @ r
         K = []
-        for _ in range(A):
+        for _ in range(a):
             for _ in range(2):
                 for k in K:
                     v = v - k * (k @ v)
@@ -70,7 +78,7 @@ class PLS:
         self.n = len(y)
 
     def scores(self, X):
-        Z = snv(X) - self.mean
+        Z = self.prepare(X) - self.mean
         return Z, Z @ self.K
 
     def predict(self, X):
@@ -135,6 +143,52 @@ out = {
     # P(X >= k) of n samples of which each is outside with 1 - 0.95^2.
     "chance": [[k, n, stats.binom.sf(k - 1, n, 1 - 0.95**2)] for n in (2, 5, 12, 20, 60, 400) for k in range(1, min(n, 80) + 1)],
 }
+
+
+def parts():
+    """What the report says beyond the errors, of variables 0, 25, 50, ..."""
+    Z, S = model.scores(X)
+    r = y - y.mean()
+    n, p = Z.shape
+    # T: the scores one after another, each less its part in those before; S = T U.
+    T, U = S.copy(), np.eye(A)
+    for a in range(A):
+        for b in range(a):
+            U[b, a] = T[:, b] @ S[:, a] / (T[:, b] @ T[:, b])
+            T[:, a] -= T[:, b] * U[b, a]
+    left = [np.sum(r**2)] + [np.sum((r - S[:, : a + 1] @ np.linalg.lstsq(S[:, : a + 1], r, rcond=None)[0]) ** 2) for a in range(A)]
+    explained = -np.diff(left)
+    vip = np.sqrt(p * (model.K**2 @ explained) / explained.sum())
+    loadings = np.linalg.lstsq(T, Z, rcond=None)[0].T
+    D = np.column_stack([np.ones(n), S])
+    h = np.diag(D @ np.linalg.inv(D.T @ D) @ D.T)
+    e = y - model.predict(X)
+    cook = e**2 * h / ((A + 1) * (e @ e / (n - A - 1)) * (1 - h) ** 2)
+    some = np.arange(0, p, 25)
+
+    def path(prepare):
+        out = []
+        for a in range(1, 5):
+            own = np.empty(n)
+            for k in range(5):
+                test = rows % 5 == k
+                own[test] = PLS(X[~test], y[~test], a, prepare).predict(X[test])
+            out.append(np.sqrt(np.mean((own - y) ** 2)))
+        return out
+
+    def group(y, p):
+        return [[len(e), np.sqrt(np.mean(e**2)), e.mean()] for e in ((p - y)[np.arange(len(y)) % 4 == k] for k in range(4))]
+
+    return {
+        "variables": some.tolist(), "coefficient": (model.K @ model.b)[some].tolist(), "vip": vip[some].tolist(), "above": int(np.sum(vip > 1)), "loadings": loadings[some, :3].tolist(),
+        "explained": (np.sum(T**2, 0) * np.sum(loadings**2, 0) / np.sum(Z**2))[:3].tolist(),
+        "scores": {"calibration": T.tolist(), "test": (model.scores(Xt)[1] @ np.linalg.inv(U)).tolist()}, "cook": cook.tolist(), "leverage": h.tolist(),
+        "groups": {"calibration": group(y, model.predict(X)), "crossValidation": group(y, held), "test": group(yt, model.predict(Xt))},
+        "path": {"raw": path(lambda X: X), "snv": path(snv)},
+    }
+
+
+out["parts"] = parts()
 
 
 # ---- classification

@@ -82,16 +82,18 @@ print(`${page.name}, ${Math.round(page.html.length / 1000)} kB, with ${page.tabl
 - Title: Report of a calibration
 - Stage: validate
 - Purpose: Writes the errors of a fitted model, the checks that raise a flag, its steps and where the data come from, as one page to hand over.
-- Use it when: A model is chosen and others must judge it. Give the calibration samples it was fitted on, a test set it never saw, and its cross-validation. The page says whether batches were divided between training and test, whether more test samples lie outside T² or Q than chance explains, and whether the slope differs from 1. Nothing is refitted. A script can read the same in report.checks.
-- Not when: You are still choosing: every look at the test errors makes them less honest. While the page hides them, a report made in the Script cell holds them back, and those of any test set that it does not know: for other samples say confirmation: false. No flag does not mean that the model is good enough: that depends on your use. Pictures, outlier maps, coefficients and searches are not in it yet, and the page says so.
+- Use it when: A model is chosen and others must judge it. Give the calibration samples it was fitted on, a test set it never saw, and its cross-validation. The page says whether batches were divided between training and test, whether more test samples lie outside T² or Q than chance explains, and whether the slope differs from 1. It lists unusual samples and the wavelengths the model goes by; with search how it was chosen, with bootstrap how steady it is. Nothing is refitted. A script can read the same in report.checks.
+- Not when: You are still choosing: every look at the test errors makes them less honest. While the page hides them, a report made in the Script cell holds them back, and those of any test set that it does not know: for other samples say confirmation: false. No flag does not mean that the model is good enough: that depends on your use. There are no pictures in it yet: outlier map, regression vector, VIP and the curve of a search are tables.
 - Also called: report, calibration report, model report, validation, rmsep, html, print, pdf, document, evidence, hand over
 - Needs: response
 - Compare with: Report, crossValidate, exportModel, regressionStatistics
-- Evidence: check_reports.mjs[beer: every error, its RPD] every number of the page against NumPy and SciPy
+- Evidence: check_reports.mjs[beer: every error, its RPD] every number of the page against NumPy and SciPy; check_reports.mjs[beer: regression vector, VIP, its regions] the sections beyond the errors against NumPy
 
 | Option | What it does | Unit | Default | Start with |
 | --- | --- | --- | --- | --- |
 | crossValidation | The result of crossValidate, nestedValidate or a search on the same samples in the same order. Without it there is no RMSECV | | none | that of the model you report |
+| search | The result of plsPathSearch, gridSearch, randomSearch, screenPLS or an interval search on the same samples: the section Model selection. One given as crossValidation is shown too. While test results are held back it must have kept its model (refit), or a score by which it can be told | | none | the search that chose the model |
+| bootstrap | The result of bootstrapPLS on the same samples: the section Uncertainty, with an interval for every variable | | none | leave out |
 | response | Which response the report is of, where the data have several: its name, or its place from 0 | | 0 | the name |
 | units | The unit of the response, instead of that of the data | | none | leave out |
 | groupColumn | The column about the samples that says which belong together. Without it: the batches of the data, a column Batch, BatchID or Group, or repeated entries of SampleID | | none | leave out |
@@ -99,7 +101,7 @@ print(`${page.name}, ${Math.round(page.html.length / 1000)} kB, with ${page.tabl
 | title | The heading. Without it, Calibration report: and the response | | none | leave out |
 | author | Your name, in front of the time | | none | who answers questions about it |
 | notes | A text, or a list of its lines, under the checks | | none | what you tried and left out |
-| sections | Which parts, of "summary", "data", "pipeline", "performance", "provenance" | | none | leave out |
+| sections | Which parts, of "summary", "data", "pipeline", "selection", "performance", "diagnostics", "interpretation", "uncertainty", "provenance" | | none | leave out |
 
 <!-- expect: (calibration-report\.html: RMSEP \d|too few samples) -->
 ```js
@@ -119,6 +121,77 @@ else {
   print(`${report.name}: RMSEP ${rmsep.rmse.toPrecision(3)} on ${rmsep.n} samples`);
   for (const { sentence } of report.checks.filter((c) => c.flagged)) print(`Flag: ${sentence}`);
 }
+```
+
+## writeModelReport
+
+- Title: Record of a finished PLS model
+- Stage: validate
+- Purpose: Writes the errors of a fitted PLS model, its coefficients and a description with a fingerprint, as one short page and as files.
+- Use it when: A PLS model goes into an archive or to someone who must recognise it later. The file model-description.json holds its means, scales, coefficients, rotations and settings; its SHA-256 is on the page, so that a changed number shows. Give provenance in your own words: where the spectra are from, how the test set was chosen. With crossValidation the evidence of every fold comes along as files.
+- Not when: Others must judge the model: calibration has the checks, the limits, every sample and any kind of model. This one takes pls() alone and needs a reference value for every sample. The description is no copy that can be opened: save a recipe for that. The errors on the calibration samples are too small, and no flag on the page says whether the model is good enough.
+- Also called: report, model report, pls report, model description, archive, record, fingerprint, sha256, hash, coefficients, export, html, json
+- Needs: response
+- Compare with: calibration, writeValidationReport, exportModel, recipe
+- Evidence: check_reports.mjs[beer: RMSE, bias, SEP, Syx] the errors against NumPy, and the description against the predictions of the model
+
+| Option | What it does | Unit | Default | Start with |
+| --- | --- | --- | --- | --- |
+| title | The heading of the page | | "PLS model validation" | what the model is for |
+| provenance | Where the data are from and how they were divided, as an object with names and values of your own: texts, numbers, lists and plain objects | | none | Source, Split |
+| crossValidation | The result of crossValidate, nestedValidate or a search on the same samples: adds the files of writeValidationReport | | none | that of this model |
+| confirmation | As in calibration: whether the test results may be shown, and the log of looks at them, which the page prints | | none | leave out |
+| groups | With crossValidation: which samples belong together | | none | leave out |
+| specimenIds | With crossValidation: the physical specimen of each scan | | none | leave out |
+| conditions | With crossValidation: the condition of each scan; needs specimenIds | | none | leave out |
+| batches | With crossValidation: the batch of each sample | | none | leave out |
+| splits | With crossValidation: what makeSplits gave for it | | none | leave out |
+
+<!-- expect: model-report\.html: RMSEC \d.*, fingerprint ([0-9a-f]{12}|not available) -->
+```js
+// A PLS model with one component after SNV, fitted on all calibration samples, and its cross-validation, for the archive.
+const recipe = pw.pipeline(pw.snv(), pw.pls({ components: 1 }));
+const crossValidation = await pw.crossValidate(recipe, cal, folds);
+const provenance = { Source: cal.name, Split: "no test set was used" };
+const report = await pw.writeModelReport(await recipe.fit(cal), cal, null, { title: `PLS for ${cal.name}`, provenance, crossValidation, ...(whole ? { groups: cal.groups } : {}) });
+save(report.name, report.html);
+save("model-description.json", report.files["model-description.json"]); // the file that the fingerprint is of
+const { ModelDescriptionSHA256: sum } = JSON.parse(report.files["report.json"]);
+print(`${report.name}: RMSEC ${report.metrics[0].RMSE.toPrecision(3)} on ${report.metrics[0].N} samples, fingerprint ${sum ? sum.slice(0, 12) : "not available"}`);
+```
+
+## writeValidationReport
+
+- Title: Report of a cross-validation
+- Stage: validate
+- Purpose: Writes who was in which fold, every prediction of a left-out sample and the score of every fold, as one page and as tables (CSV).
+- Use it when: Others must be able to check a cross-validation, or do its sums again. It takes what crossValidate, nestedValidate or a search gives, with the dataset it was made with, and refits nothing. The page counts the samples that were never tested and those tested more than once. Of a nested validation it shows what each outer fold chose. With specimenIds, batches or conditions it adds errors per specimen, batch and condition, and flags folds that hold scans of one specimen in training and test.
+- Not when: You want to hand over a model: calibration shows its test set, limits and steps too. The best score of a search is a little too good, and a list of every fold does not mend that. It holds the names and reference values of all samples: look before you send it. While the page hides test results, a run with these samples in it is refused.
+- Also called: report, validation report, cross-validation report, folds, fold membership, split, samples per fold, evidence, audit, csv, html, export, record
+- Needs: response
+- Compare with: crossValidate, nestedValidate, calibration, regressionStatistics, writePairedModelReport
+- Evidence: check_reports.mjs[PATworks' repeatedTestsAndUnusedRowsSurviveCSV] the rows and counts that PATworks' own test states
+
+| Option | What it does | Unit | Default | Start with |
+| --- | --- | --- | --- | --- |
+| title | The heading of the page | | "Cross-validation evidence" | the model and the question |
+| groups | Which samples belong together: a label per sample, or the name of a column. Without it the batches of the data, if it has them. For a run that left out whole batches it must name the same ones | | none | leave out |
+| specimenIds | The physical specimen of each scan, as a label per sample, the name of a column, or true for the groups of the data: adds errors of the means of the specimens and the scatter within them | | none | "SampleID" |
+| conditions | The condition under which each scan was taken; needs specimenIds | | none | leave out |
+| batches | The batch of each sample: adds errors per batch | | none | leave out |
+| splits | What makeSplits gave for this run: names the repeat of each fold | | none | leave out |
+| confirmation | As in calibration: false says that samples with IDs of hidden test samples are others | | none | leave out |
+
+<!-- expect: validation\.html: \d+ folds, \d+ predictions of left-out samples, RMSE \d -->
+```js
+// A cross-validation with the folds of the page: every prediction and who was in which fold.
+const cv = await pw.crossValidate(pw.pipeline(pw.snv(), pw.pls({ components: 1 })), cal, folds);
+const report = await pw.writeValidationReport(cv, cal, whole ? { groups: cal.groups, batches: cal.groups } : {});
+save(report.name, report.html); // one page with every table inside it as a link
+save("predictions.csv", report.files["predictions.csv"]); // or one table by itself
+const { Folds, TestAppearances, PooledScore } = JSON.parse(report.files["validation.json"]);
+print(`${report.name}: ${Folds} folds, ${TestAppearances} predictions of left-out samples, RMSE ${PooledScore.toPrecision(3)}`);
+print(report.files["fold-scores.csv"]);
 ```
 
 ## classification

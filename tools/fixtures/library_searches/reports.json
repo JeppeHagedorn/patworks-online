@@ -1,11 +1,14 @@
 {
  "validation report": ["writeMethodPerformanceReport"],
+ "report of a cross-validation": ["writeValidationReport"],
+ "which samples in which fold": ["writeValidationReport"],
  "report of method performance": ["writeMethodPerformanceReport"],
  "report precision": ["writeSpectralPrecisionReport"],
  "print report": ["writeMethodPerformanceReport"],
  "own report": ["Report"],
  "calibration report": ["calibration"],
- "model report": ["calibration"],
+ "model report": ["calibration", "writeModelReport"],
+ "fingerprint of a model": ["writeModelReport"],
  "classification report": ["classification"],
  "report of misclassified samples": ["classification"]
 }

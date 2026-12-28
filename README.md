@@ -6474,12 +6474,22 @@ const report = await pw.report.calibration(model, cal, test, { crossValidation: 
 save(report.name, report.html);     // one page, with a CSV file per table and report.json in report.files
 report.checks;                      // [{ rule, flagged, sentence }]: what the page says, for a script
 await pw.report.calibration(model, cal, test, { confirmation: { testResultsShown: false } });  // results held back
+await pw.report.calibration(model, cal, test, { search, bootstrap });  // of plsPathSearch() and bootstrapPLS(): how it was chosen, how steady it is
 ```
 
 `report.calibration` is the evidence of a fitted regression model, which is never
 refitted: Summary (errors, checks with the rule that raised each flag), Data,
-Pipeline (the steps), Performance (errors per set, every sample with T² and Q)
-and Provenance (software, data, seeds, the log of the test set, every setting).
+Pipeline (the steps), Model selection (every candidate of the search), Performance
+(errors per set and per group, every sample with T² and Q), Diagnostics (the samples
+outside the limits, Cook's distance; without T² and Q the ten largest errors),
+Interpretation (regression vector, VIP and its regions, loadings, scores; for a model
+with neither of the first two, permutation importance of twelve regions), Uncertainty
+(the intervals of the bootstrap) and Provenance (software, data, seeds, the log of the
+test set, every setting). Where PATworks draws, this gives tables. A search or a
+bootstrap of other samples than `cal`, by ID or by spectrum, is refused, as it could
+hold test results; a bootstrap whose coefficients are not those of the model is
+flagged. Permutation importance uses the test set, as in PATworks, but the calibration
+samples while the test results are held back.
 `crossValidation` takes the result of `crossValidate`, `nestedValidate` or a
 search. Groups come from `groupColumn`, the groups of the data, a column Batch,
 BatchID or Group, or repeated entries of a column SampleID; folds that divide one
@@ -6503,7 +6513,19 @@ member of an ensemble too), and test spectra among those of the calibration, are
 refused then, as they would tell the results. Where both sets are numbered alike,
 the spectra that the model learnt from tell of which of the two it is, a gap that was
 filled after the fit aside; of a model that keeps only its ids the report says, with a
-flag, that it cannot tell. Spectra that neither set has are not called test samples:
+flag, that it cannot tell. A cross-validation, a search or a bootstrap is held to the
+spectra of its models too or, where it keeps none, to its own numbers: the score that it
+states must be that of its predictions against the references of `cal` (rows that lack one
+are not scored, a sample in no class counts as wrong), and the
+coefficients of a bootstrap those of the model. One that differs is refused while results
+are held back (a weighted one too, as a result does not keep its weights), and so is one
+that keeps nothing to tell by, with what to give instead. Made with `refit: false`, these are a screen, a search of
+several windows (`multiIntervalPLSSearch`), a search of several responses, and any search
+scored by a function of your own. So are a cross-validation of a classifier and a repeated
+one that are scored by such a function, and a bootstrap without coefficients. Of classes, where an equal score proves
+nothing, the report says
+that it cannot tell. `writeValidationReport` and `writeModelReport` do the same.
+Spectra that neither set has are not called test samples:
 the report says that it cannot tell, and is refused while results are held back. Two test sets that differ only in
 what is dropped give the same page and files, to the byte. Without a log the report
 says that it has none.
@@ -6529,15 +6551,66 @@ file that is not on screen; `report.create` prints what it is given.
 
 Errors, T², Q and limits of beer and the binomial chance of samples outside are
 held to NumPy and SciPy (`tools/make_reports_reference.py`), read back from the
-page by their labels; the sentences to those PATworks' tests look for, with 16 of
-its 25 regression cases as pages. Differences from PATworks: no pictures, and no
-sections Preprocessing, Model selection, Diagnostics, Interpretation and
-Uncertainty yet, which the page says; no `Splits` with `Template` (give
+page by their labels, as are coefficients, VIP, loadings, scores, Cook's distance,
+the errors per group and those of a search; the sentences to those PATworks' tests
+look for, with its 25 regression cases as pages. Differences from PATworks: no
+pictures, and so no section Preprocessing, which the page says; the regions with a VIP
+above 1 as a table of their own; a search that is given as `crossValidation` is shown
+too; no `Splits` with `Template` (give
 `crossValidation`); folds are checked for divided groups in repeated
 cross-validation too; a warning for calibration rows that are not those of the
 fit, for a test spectrum that is in the calibration set or in the fit, for another
 unit in the test set, for a cross-validation of another number of components and
 for a fit in doubt; steps without the number of variables in and out of each.
+
+```js
+const report = await pw.writeValidationReport(cv, cal, { specimenIds: "SampleID", batches: true });  // cv: of crossValidate(), nestedValidate() or a search
+save(report.name, report.html);          // validation.html, with its tables inside it
+report.files["predictions.csv"];         // every prediction of a left-out row; also samples, fold-scores, membership, ...
+```
+
+`validation.writeValidationReport` puts a finished run beside its rows: how often each
+was trained on and tested, every prediction, the score of each fold (worked out where
+the run kept none), who was in which fold and, of a nested run, in the inner folds, with
+the settings that each search chose. It takes folds, repeats, splits that leave rows out
+or test them twice, time order, several responses and classes. `specimenIds`, `batches`
+and `conditions` add the tables of `regressionStatistics`, by fold where a specimen or a
+row was tested in several, and a flag for folds that hold one specimen on both sides.
+Rows, folds and repeats count from 1. Reference values, names and groups come from the
+dataset; a run of other rows, or whose folds, predictions and scores do not fit
+together, is refused. So is one with test samples whose results the page hides:
+`confirmation: false` says that they are others. Of another file's test samples that are
+given as calibration rows it cannot know. Evidence: the tables that PATworks'
+`ValidationReportTest.m` and `SpecimenRegressionTest.m` state for their results, their
+refusals, and counts made again from the files. Differences: no pictures; `splits` (of `makeSplits`) gives the repeats,
+which a result does not keep; no column Weight, for the same reason: a run whose
+score is not that of its predictions against the dataset is flagged as weighted or
+changed since, and refused where no weights can explain it; rows that lack a reference
+(`missingY: "omit"`) are in no score, which the page says; above
+250 000 entries of membership only the test rows are listed, which the page says.
+
+```js
+const report = await pw.writeModelReport(model, cal, test, { provenance: { Source: "line 2" }, crossValidation: cv });  // model: a pls() pipeline; test: null for none
+report.files["model-description.json"];  // means, coefficients, rotations, settings; its SHA-256 is on the page
+```
+
+`validation.writeModelReport` is the short record of a finished PLS model: its errors on
+calibration and test, per response, its coefficients, a description with a fingerprint,
+and with `crossValidation` the files of the report above, whose flags (another score, one
+specimen on both sides of a fold, another number of components) stand on this page too, as
+do the warnings of the fit. With a test set the page prints the log of looks at its
+results, as `report.calibration` does, or says that there is none. PATworks advises
+`report.calibration` instead, and so does this. Another model is refused before anything
+is computed, as are a rotated one (give its `.base`), a missing reference value and
+provenance that a JSON file cannot hold (a function, a Map, an object that holds itself);
+test results are held back as above. The errors are held to NumPy and to their
+definitions, and a test predicts from the description alone, by its coefficients and by
+its rotations, for every algorithm of `pls()` with and without scaling: `Coef` and
+`Intercept` are for spectra as they reach the model, `XRotations` for spectra less
+`XMean` over `XScale`. PATworks' tests of this writer run but for their pictures and
+folders. Differences: no pictures; no `FeatureSchema`; the description has the intercept
+and the settings too; of a model of several responses no rotations and loadings yet, nor
+the scales of a scaled one.
 
 ```js
 const report = await pw.report.classification(classifier, cal, test, { crossValidation: cv });  // cal.classes: the true classes
