@@ -1940,6 +1940,39 @@ console.log(`\nplots.candidates(): PATworks' own tests\n`);
   await refusedAs("a setting that is no number, or not there", [[() => candidates(grid, { componentParameter: "name" }), id], [() => candidates(grid, { componentParameter: "x" }), id], [async () => candidates(await pw.gridSearch(({ window }) => pw.pipeline(pw.savgol({ window, polyOrder: 2 }), pw.pls({ components: 1 })), { window: [5, 7] }, d, { folds: 4 })), id, /window/], [() => candidates(grid, { compare: failing }), "patworks:plot:Compare"], [() => candidates({ x: 1 }), "patworks:plot:Search"]]);
 }
 
+console.log(`\nplots.searchPath(): PATworks' own tests\n`);
+{
+  const { rmsecv, choices, options: names, path, on, long } = plans.path;
+  const ok = (v) => (v === null ? NaN : v);
+  const screen = { stageNames: ["stage1", "stage2"], stageLabels: { stage1: ["none", "SNV"], stage2: ["MC", "Autoscale"] }, bestModelId: 5, models: rmsecv.map((v, k) => ({ modelId: k, stage1: ["none", "SNV"][choices[k >> 1][0] - 1], stage2: ["MC", "Autoscale"][choices[k >> 1][1] - 1], numComponents: (k % 2) + 1, rmsecv: ok(v), status: v === null ? "failed" : "passed" })) };
+  const figure = await searchPath(screen, { topK: 3 });
+  sound("a screen of eight models", figure);
+  const [table] = figure.tables;
+  is("a box for each option, those of the chosen model on its way", [column(table, "Option"), column(table, "Of the model"), figure.info.chosenPath, figure.info.chosenScore, figure.info.numPaths], [names, on, from0(path), 0.3, 3]);
+  const own = [...[0, 1].flatMap((s) => [1, 2].map((o) => (k) => choices[k >> 1][s] === o)), (k) => k % 2 === 0, (k) => k % 2 === 1].map((has) => rmsecv.filter((v, k) => v !== null && has(k)));
+  is("... with the best score of any model that has the option", column(table, "Best RMSECV"), own.map((list) => Math.min(...list)));
+  is("another model by its number", [(await searchPath(screen, { chosen: 0, topK: 0 })).info.chosenPath, marksOf(await searchPath(screen, { chosen: 0, topK: 0 }), "lines").length], [[0, 0, 0], 1]);
+  const windows = { stageNames: ["window"], stageLabels: { window: ["5", "7", "9", "11", "13"] }, bestModelId: long.best - 1, models: long.rmsecv.map((v, k) => ({ modelId: k, window: ["5", "7", "9", "11", "13"][k], numComponents: 1, rmsecv: v, status: "passed" })) };
+  const short = await searchPath(windows, { maxNodes: 3 });
+  sound("a long column", short);
+  is("a long column keeps its best and the chosen one, and puts the others together", [column(short.tables[0], "Option").slice(0, 3), column(short.tables[0], "Best RMSECV")[2], column(short.tables[0], "Models")[2]], [[...long.shown.map((k) => windows.models[k - 1].window), long.more], long.moreScore, 3]);
+  is("... the chosen one also where it is not among the best", column((await searchPath(windows, { chosen: long.other - 1, maxNodes: 3 })).tables[0], "Option").slice(0, 2), long.othersShown.map((k) => windows.models[k - 1].window));
+  const d = data().role("calibration");
+  const grid = await pw.gridSearch(({ numComponents, name }) => pw.pipeline(...RECIPES[["MC", "SNV"].indexOf(name)], pw.pls({ components: numComponents })), { numComponents: [1, 2, 3], name: ["MC", "SNV"] }, d, { folds: 4 });
+  const byGrid = await searchPath(grid);
+  sound("a grid", byGrid);
+  is("a grid: the number of components last, and the settings of the best", [byGrid.info.stageNames, byGrid.info.chosenOptions, byGrid.info.chosenScore], [["name", "Latent variables"], [grid.bestParameters.name, `${grid.bestParameters.numComponents} LV`], grid.bestScore]);
+  const over = await pw.plsPathSearch(RECIPES.slice(0, 2), [1, 2, 3, 4], d, { folds: 4 });
+  const byPath = await searchPath(over);
+  sound("a search over components", byPath);
+  is("a search over components: two stages", [byPath.info.stageNames, byPath.info.chosenPath, column(byPath.tables[0], "Models").slice(2)], [["Preprocessing", "Latent variables"], [over.bestCandidate, over.bestNumComponents - 1], [2, 2, 2, 2]]);
+  const real = await pw.screenPLSDA({ scatter: [null, pw.snv()] }, [1, 2], thirds(cal));
+  const classes = await searchPath(real);
+  sound("a screen of classes", classes);
+  is("screenPLSDA() by its balanced error", [classes.info.stageNames, classes.info.chosenScore, classes.info.scoring], [["scatter", "Latent variables"], real.bestScore, "balancedError"]);
+  await refusedAs("another model, or no search", [[() => searchPath(screen, { chosen: 99 }), "patworks:plot:Chosen"], [() => searchPath(over, { chosen: 8 }), "patworks:plot:Chosen", /0 to 7/], [() => searchPath({ x: 1 }), "patworks:plot:SearchResult"], [() => searchPath(cal), "patworks:plot:SearchResult"]]);
+}
+
 // --------------------------------------------------------- several responses
 
 {
@@ -2009,6 +2042,7 @@ await called("plots.cvSchemes(): the arguments of a call", (d) => pw.plots.cvSch
 const searched = await pw.plsPathSearch([[], [pw.snv()]], [1, 2, 3], cal, { folds: 5 });
 await called("plots.cvCurve(): the arguments of a call", (d) => pw.plots.cvCurve(searched, d), { data: cal });
 await called("plots.candidates(): the arguments of a call", (d) => pw.plots.candidates(searched, d, { compare: searched }), { data: cal });
+await called("plots.searchPath(): the arguments of a call", () => pw.plots.searchPath(searched, { topK: 3 }), { data: cal });
 {
   // Predictions, reference and options, changed right after the call.
   const given = () => [{ mine: Array.from(cal.y, (v) => v + 0.5), "cross-validation": Array.from(cal.y, (v) => 2 * v) }, new pw.Dataset({ ...cal, y: cal.y.slice() }), { metrics: "compact", title: "Mine" }];
@@ -2076,6 +2110,7 @@ await called("plots.candidates(): the arguments of a call", (d) => pw.plots.cand
     "cvCurve(cv)": () => pw.plots.cvCurve(cv),
     "cvCurve(search, data)": () => pw.plots.cvCurve(searched, cal),
     "candidates(search)": () => pw.plots.candidates(searched),
+    "searchPath(search)": () => pw.plots.searchPath(searched),
   };
   const held = () => JSON.stringify([cal, beer, ofBeer.trainIds, pca.trainIds, pca.scores, cv.predictions, ofBeer.keptColumns, ofBeer.outputAxis, ofBeer.calibration.ids, kindsOfBeer.scores, kindsOfBeer.outputAxis, chosen, search.supportMask, search.intervals, resampled, ofBeer.coef, pca.axis, pca.components, pca.explainedVarianceRatio, divided, searched.results, searched.candidates]);
   const before = held();

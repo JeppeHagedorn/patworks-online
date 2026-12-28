@@ -113,7 +113,7 @@ const DIFFERS = {
   "imputedCrossValidate.scoring": "left out, there is no score beside the RMSE",
   "imputedCrossValidate.aggregation": "as for scoring",
   "pairedModelComparison.responseNames": "the names Response 1, Response 2, ... are filled in, which PATworks does later",
-  ...Object.fromEntries(["spectra+SpectraPlot", "scores+ScoresPlot+addConfidenceEllipse", "predicted+PredictedVsActualPlot", "correlation", "loadings+LoadingsPlot", "loadingsHeatmap", "scree+ExplainedVariancePlot", "biplot", "correlationLoadings", "coefficients", "importance", "contributions", "stability", "regions+FeatureSelectionPlot", "bootstrap+plotBootstrapCI", "splits+plotCVSplits", "cvSchemes", "cvCurve", "candidates+plotPLSComponentSelection"].map((name) => [`${name}.title`, "none stands for the title of the figure, which is that of PATworks (tools/check_plots.mjs)"])),
+  ...Object.fromEntries(["spectra+SpectraPlot", "scores+ScoresPlot+addConfidenceEllipse", "predicted+PredictedVsActualPlot", "correlation", "loadings+LoadingsPlot", "loadingsHeatmap", "scree+ExplainedVariancePlot", "biplot", "correlationLoadings", "coefficients", "importance", "contributions", "stability", "regions+FeatureSelectionPlot", "bootstrap+plotBootstrapCI", "splits+plotCVSplits", "cvSchemes", "cvCurve", "candidates+plotPLSComponentSelection", "searchPath"].map((name) => [`${name}.title`, "none stands for the title of the figure, which is that of PATworks (tools/check_plots.mjs)"])),
   "loadings+LoadingsPlot.components": "none stands for the first three, as in plot.loadings; LoadingsPlot draws one",
   "scree+ExplainedVariancePlot.threshold": "off unless it is given, as plot.scree has none",
   "coefficients.response": "a name; none stands for the only response, and of several one must be named",
@@ -257,6 +257,10 @@ const SHOWN_BY = {
   "spectra+SpectraPlot.maxLines": 'const rows = Array.from({ length: 500 }, (_, i) => i % cal.rows); await pw.plots.spectra(new pw.Dataset({ name: "many", axis: cal.axis.slice(0, 3), X: Float64Array.from(rows.flatMap((i) => Array.from(cal.X.subarray(i * cal.cols, i * cal.cols + 3)))), y: new Float64Array(500), ids: rows.map((_, i) => `S${i}`), roles: rows.map(() => "calibration"), sourceRows: rows.map((_, i) => i) }), {});',
   "candidates+plotPLSComponentSelection.topK": `const results = Array.from({ length: 60 }, (_, k) => ({ candidate: k, parameters: { window: Math.floor(k / 2), components: (k % 2) + 1 }, score: 1 + ((k * 7) % 60) / 60, status: "passed" }));
     plot(await pw.plots.candidates({ results, bestIndex: 0, scoring: "rmse", direction: "minimize" }, undefined, {}));`,
+  "searchPath.topK": `const results = Array.from({ length: 60 }, (_, k) => ({ candidate: k, parameters: { window: Math.floor(k / 2), components: (k % 2) + 1 }, score: 1 + ((k * 7) % 60) / 60, status: "passed" }));
+    plot(await pw.plots.searchPath({ results, bestIndex: 0, scoring: "rmse", direction: "minimize" }, {}));`,
+  "searchPath.maxNodes": `const results = Array.from({ length: 60 }, (_, k) => ({ candidate: k, parameters: { window: Math.floor(k / 2), components: (k % 2) + 1 }, score: 1 + ((k * 7) % 60) / 60, status: "passed" }));
+    plot(await pw.plots.searchPath({ results, bestIndex: 0, scoring: "rmse", direction: "minimize" }, {}));`,
   // Four runs, of which one is measured twice.
   "joinSpectra.replicates": `const plan = await pw.doe.design(pw.doe.factorSchema(["a", "b"]), {});
     const ids = pw.doe.planRunSheet(plan).runs.map(({ RunID }) => RunID);

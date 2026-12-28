@@ -24,5 +24,6 @@
  "venetian blinds": ["cvSchemes"],
  "rmsecv plot": ["cvCurve"],
  "elbow": ["cvCurve"],
- "compare preprocessing": ["candidates+plotPLSComponentSelection"]
+ "compare preprocessing": ["candidates+plotPLSComponentSelection"],
+ "which choices mattered": ["searchPath"]
 }

@@ -2824,11 +2824,170 @@ export function functions({ Dataset, PatworksError, engineCall, fitSteps, format
     };
   }
 
+  /**
+   * A search as stages with options, and which option each model took: { kind,
+   * stages: [{ name, options }], choices (a list for each model), scores,
+   * score, best }. Of a screen the stages it was given and the number of
+   * components; of a path search the steps and the components; of a grid each
+   * setting that varies, the number of components last.
+   */
+  function trailOf(name, search) {
+    const id = "patworks:plot:SearchResult";
+    awaited(name, search, "search", id);
+    const placed = (values, numeric) => {
+      const options = [...new Set(values)];
+      if (numeric) options.sort((a, b) => a - b);
+      return { options, places: values.map((v) => options.indexOf(v)) };
+    };
+    const stage = (label, values, numeric, text = String) => (({ options, places }) => ({ name: label, options: apart(options.map(text)), places }))(placed(values, numeric));
+    const lv = (c) => `${c} LV`;
+    if (isObject(search) && isList(search.models)) {
+      const { models, stageNames = [], stageLabels = {} } = search;
+      const own = isList(models) && models.length > 0 && models.every((row) => isObject(row) && Number.isInteger(row.numComponents));
+      if (!own || !Number.isInteger(search.bestModelId)) throw refuse("INVALID_OPTION", `${name} takes the result of pw.screenPLS() or pw.screenPLSDA() whole, with its models and its choice (bestModelId).`, id);
+      const ofClasses = models.some((row) => row.balancedErrorCV !== undefined);
+      const field = ofClasses ? "balancedErrorCV" : "rmsecv";
+      return {
+        kind: ofClasses ? "Screen of PLS-DA pipelines" : "Screen of pipelines",
+        // (The options of a stage in the order in which they were given.)
+        stages: [...stageNames.map((one) => {
+          const labels = [...new Set([...(stageLabels[one] ?? []), ...models.map((row) => row[one])])];
+          return { name: one, options: labels.map(String), places: models.map((row) => labels.indexOf(row[one])) };
+        }), stage("Latent variables", models.map((row) => row.numComponents), true, lv)],
+        scores: Float64Array.from(models, (row) => (row.status === undefined || row.status === "passed" ? row[field] : NaN)),
+        score: scoreText(ofClasses ? "balancedError" : "rmse", "minimize", ofClasses ? "" : search.bestEstimator?.responseUnit ?? ""),
+        best: models.findIndex((row) => row.modelId === search.bestModelId),
+        models,
+      };
+    }
+    let read;
+    try {
+      read = searchOf(name, search, null, id);
+    } catch (error) {
+      if (!(error instanceof PatworksError)) throw error;
+      throw refuse("INVALID_OPTION", `${name} takes the result of a search: pw.gridSearch(), pw.randomSearch(), pw.plsPathSearch(), pw.plsdaPathSearch(), pw.screenPLS() or pw.screenPLSDA(); got ${gotten(search)}.`, id);
+    }
+    const settings = settingsOf(read);
+    const varying = settings.filter((one) => one.varying);
+    const list = varying.length ? varying : settings;
+    const isLV = (one) => one.numeric && isCount(one.name);
+    const stages = read.isPath
+      ? [{ name: "Preprocessing", options: recipeNames(read), places: read.rows.map((row) => row.candidate) }, stage("Latent variables", read.rows.map((row) => row.components), true, lv)]
+      : [...list.filter((one) => !isLV(one)), ...list.filter(isLV)].map((one) => stage(isLV(one) ? "Latent variables" : one.name, one.values, one.numeric, isLV(one) ? lv : (v) => (one.numeric ? valueText(v) : v)));
+    return {
+      kind: read.isPath ? "Search over components" : isList(search.candidateIndices) ? "Random search" : "Grid search",
+      stages: stages.length ? stages : [{ name: "Candidate", options: read.rows.map((_, k) => `Candidate ${k + 1}`), places: read.rows.map((_, k) => k) }],
+      scores: read.scores, score: read.score, best: read.best, models: null,
+    };
+  }
+
+  /**
+   * searchPath(search, { topK, maxNodes, chosen, title, subtitle }): how a
+   * search came to its model (patworks.plot.searchPath). Each stage is a column
+   * and each option in it a box, whose colour is the best cross-validated score
+   * of any model with that option; the thick line goes through the options of
+   * the chosen model, thin ones through those of the next best (`topK`, 10). A
+   * column in one colour hardly mattered. Of screenPLS(), screenPLSDA(),
+   * plsPathSearch(), plsdaPathSearch(), gridSearch() and randomSearch().
+   * `maxNodes` (12): boxes in a column; more options stand together in one.
+   * `chosen`: another model, by its modelId in a screen, or its place in the
+   * results, from 0.
+   */
+  function searchPath(search, options = {}) {
+    const name = "plots.searchPath()";
+    onlyOptions(name, options, ["topK", "maxNodes", "chosen", "title", "subtitle"]);
+    const { topK = 10, maxNodes = 12, chosen = null } = options;
+    if (!Number.isInteger(topK) || topK < 0) throw refuse("INVALID_OPTION", `topK of ${name} is a whole number from 0; got ${shown(topK)}.`);
+    if (!Number.isInteger(maxNodes) || maxNodes < 2 || maxNodes > 24) throw refuse("INVALID_OPTION", `maxNodes of ${name} is a whole number from 2 to 24; got ${shown(maxNodes)}.`);
+    const heading = headings(name, options, { title: "How the model was chosen" });
+    const { kind, stages, scores, score, best, models } = trailOf(name, search);
+    const M = scores.length;
+    const row = chosen === null ? best : models ? models.findIndex((one) => one.modelId === chosen) : chosen;
+    if (!(Number.isInteger(row) && row >= 0 && row < M)) throw refuse("INVALID_OPTION", `chosen of ${name} is ${models ? "the modelId of a model of the screen" : `the place of a candidate in the results, from 0 to ${M - 1}`}; got ${shown(chosen)}.`, "patworks:plot:Chosen");
+    const sign = score.maximize ? -1 : 1;
+    const cost = Array.from(scores, (v) => (Number.isFinite(v) ? sign * v : Infinity));
+    const S = stages.length;
+
+    // A node for each option, or one for all that a long column has no room for.
+    const nodes = [];
+    const nodeOf = stages.map(({ options: all, places }, s) => {
+      const least = all.map(() => Infinity);
+      const count = all.map(() => 0);
+      places.forEach((option, k) => (least[option] = Math.min(least[option], cost[k]), count[option]++));
+      let some = all.map((_, option) => option);
+      if (all.length > maxNodes) {
+        some = some.slice().sort((a, b) => (least[a] === least[b] ? a - b : least[a] - least[b])).slice(0, maxNodes - 1);
+        if (!some.includes(places[row])) some[some.length - 1] = places[row];
+        some.sort((a, b) => a - b);
+      }
+      const at = all.map(() => -1);
+      for (const option of some) at[option] = nodes.push({ stage: s, option: all[option], index: option, cost: least[option], count: count[option], together: 0 }) - 1;
+      const rest = all.flatMap((_, option) => (at[option] < 0 ? [option] : []));
+      if (rest.length) {
+        const together = nodes.push({ stage: s, option: `+${rest.length} more`, index: null, cost: rest.reduce((m, option) => Math.min(m, least[option]), Infinity), count: sum(rest.map((option) => count[option])), together: rest.length }) - 1;
+        for (const option of rest) at[option] = together;
+      }
+      return at;
+    });
+    const pathOf = (k) => stages.map(({ places }, s) => nodeOf[s][places[k]]);
+    const path = pathOf(row);
+    // The next best models that went another way than those before them.
+    const seen = new Set([path.join()]);
+    const others = [];
+    for (const k of cost.map((_, i) => i).filter((i) => Number.isFinite(cost[i]) && i !== row).sort((a, b) => cost[a] - cost[b] || a - b)) {
+      if (others.length >= topK) break;
+      const way = pathOf(k);
+      if (seen.has(way.join())) continue;
+      seen.add(way.join());
+      others.push(way);
+    }
+
+    const perStage = stages.map((_, s) => nodes.filter((node) => node.stage === s).length);
+    const tallest = perStage.reduce((a, b) => Math.max(a, b), 0);
+    const inStage = stages.map(() => 0);
+    const y = nodes.map((node) => 1 + (tallest - perStage[node.stage]) / 2 + inStage[node.stage]++ + 0.5);
+    const HALF = 0.4; // (of a column, half of what its boxes take)
+    // (From box to box, and in the first and the last to their middle.)
+    const line = (way) => ({ x: way.flatMap((node, s) => [nodes[node].stage + 1 - (s ? HALF : 0), nodes[node].stage + 1 + (s < S - 1 ? HALF : 0)]), y: way.flatMap((node) => [y[node], y[node]]) });
+    const bestOf = nodes.map((node) => (Number.isFinite(node.cost) ? sign * node.cost : NaN));
+    const onPath = nodes.map((_, k) => path.includes(k));
+    const box = (columns, tops, height) => ({ x0: columns.map((c) => c - HALF), x1: columns.map((c) => c + HALF), y0: tops, y1: tops.map((top) => top + height) });
+    const names = stages.map((one) => one.name);
+    const chosenOptions = path.map((node, s) => stages[s].options[stages[s].places[row]]);
+    const failed = Array.from(scores).filter((v) => !Number.isFinite(v)).length;
+    const spread = stages.map((_, s) => (([low, high]) => high - low)(rangeOf(bestOf.filter((_, k) => nodes[k].stage === s)) ?? [NaN, NaN]));
+    return {
+      figure: FORM,
+      kind: "searchPath",
+      title: heading.title,
+      subtitle: heading.subtitle ?? [kind, counted(M, "model"), ...(failed ? [`${failed} failed`] : [])].join("  ·  "),
+      panels: [{
+        bare: true,
+        height: Math.min(1200, 52 * (tallest + 1)),
+        x: { label: "", domain: [0.55, S + 0.45] },
+        y: { label: "", domain: [tallest + 1.05, 0.1] },
+        ...(bestOf.some(Number.isFinite) && { scale: { map: "sequential", domain: rangeOf(bestOf), label: `Best ${score.label} with that option, ${score.better}` } }),
+        marks: [
+          ...others.map((way) => ({ mark: "lines", ...line(way), count: 1, colour: "muted", thin: true, quiet: true })),
+          { mark: "lines", ...line(path), count: 1, colour: "ink", strong: true, quiet: true },
+          { mark: "boxes", ...box(names.map((_, s) => s + 1), names.map(() => 0.15), 0.8), text: names.map((one) => [one]), open: true, quiet: true },
+          { mark: "boxes", ...box(nodes.map((node) => node.stage + 1), y.map((v) => v - 0.36), 0.72), text: nodes.map((node) => [node.option.replace(/([,;])(?=\S)/g, "$1 ")]), ...(bestOf.some(Number.isFinite) ? { values: bestOf } : { colour: "missing" }), strong: onPath, names: nodes.map((node) => `${names[node.stage]}: ${node.option}`), rows: nodes.map((_, k) => k) },
+        ],
+      }],
+      legend: [{ label: chosen === null || row === best ? "The chosen model" : "The model that was named", colour: "ink", shape: "line" }, ...(others.length ? [{ label: others.length === 1 ? "The next best model" : `The next ${others.length} best models`, colour: "muted", shape: "line" }] : [])],
+      card: [`${chosenOptions.join("  ·  ")}: ${score.name} ${score.value(scores[row])}`],
+      ...(nodes.some((node) => node.together) && { note: `"+… more" stands for the other options of a column, with the best score of any of them; maxNodes has more boxes.` }),
+      says: `${kind} of ${counted(M, "model")} in ${counted(S, "stage")}: ${names.join(", ")}. The way to the model goes through ${chosenOptions.join(", ")}, with ${score.name} ${score.value(scores[row])}.`,
+      tables: [{ name: "Options", columns: [{ name: "Stage", values: nodes.map((node) => names[node.stage]) }, { name: "Option", values: nodes.map((node) => node.option) }, { name: `Best ${score.name}`, values: bestOf.slice() }, { name: "Models", values: nodes.map((node) => node.count) }, { name: "Of the model", values: onPath.slice() }] }],
+      info: { kind, stageNames: names.slice(), chosenRow: row, chosenPath: stages.map(({ places }) => places[row]), chosenOptions, chosenScore: scores[row], scoring: score.metric, direction: score.maximize ? "maximize" : "minimize", numModels: M, numPaths: others.length, spread: spread.slice() },
+    };
+  }
+
   // Each on copies of what it is given, taken as it is called.
   return Object.fromEntries(Object.entries({
     spectra, scores, predicted,
     loadings, loadingsHeatmap, scree, correlation, biplot, correlationLoadings,
     coefficients, importance, contributions, stability, regions, bootstrap,
-    splits, cvSchemes, cvCurve, candidates,
+    splits, cvSchemes, cvCurve, candidates, searchPath,
   }).map(([name, make]) => [name, async (...given) => make(...given.map((value) => stable(value)))]));
 }

@@ -590,7 +590,7 @@ plot(await pw.plots.cvCurve(search, cal, { candidate: 1 - search.bestCandidate, 
 - Not when: The search has no setting for the number of components: tuning draws other settings. With more than seven lines some are grey. Do not read a difference of a few per cent: other folds would turn it round, and pairedModelComparison says whether it is more than chance. The lowest point of many is too low to report.
 - Also called: compare preprocessing, which preprocessing, model selection curves, rmsecv of several, tolerance, figure, chart
 - Needs: response
-- Compare with: plsPathSearch, gridSearch, cvCurve
+- Compare with: plsPathSearch, gridSearch, cvCurve, searchPath
 - Evidence: plots_patworks.json#plans.candidates
 
 | Option | What it does | Unit | Default | Start with |
@@ -614,6 +614,40 @@ plot(figure);
 const { labels, ranking, bestScores, chosen, chosenComponents, chosenScore } = figure.info;
 const other = ranking.find((k) => k !== chosen);
 print(`chosen: ${labels[chosen]} with ${chosenComponents} component${chosenComponents > 1 ? "s" : ""}, RMSECV ${chosenScore.toPrecision(3)}; the best of the others: ${labels[other]}, ${bestScores[other].toPrecision(3)}`);
+```
+
+## searchPath
+
+- Title: figure of how a search came to its model
+- Stage: compare
+- Purpose: Draws the stages of a search as columns of options, each in the colour of the best score any model with it reached, and the way of the chosen model through them.
+- Use it when: You screened many pipelines and want to know which choices mattered. A column whose boxes have one colour hardly changed the result: leave that stage out next time. A column with one box far better than the rest is where the gain is. The thin lines are the next best models: when they run through many boxes, many ways lead to nearly the same error.
+- Not when: You want to see the scores themselves: candidates and screening draw them. A box shows the best of all models with that option, so an option that was tried in more models has had more chances. A setting that helps only together with another one looks good by itself here. The scores are those the search chose by, and too good.
+- Also called: search tree, decision path, parallel coordinates, which choices mattered, screening stages, figure, chart
+- Needs: response
+- Compare with: screenPLS, plsPathSearch, gridSearch, candidates+plotPLSComponentSelection
+- Evidence: plots_patworks.json#plans.path
+
+| Option | What it does | Unit | Default | Start with |
+| --- | --- | --- | --- | --- |
+| topK | Thin lines for so many of the next best models; 0 for none | models | 10 | 10 |
+| maxNodes | Boxes in a column, 2 to 24; the options beyond stand together in one | boxes | 12 | 12 |
+| chosen | Another model to trace: its modelId in a screen, else its place in the results, from 0 | | none | leave out |
+
+<!-- expect: the way: .+; the stage that mattered most: \w[\w ]*, \S+ between its best and its worst option -->
+```js
+// Which stage of a small screen made the difference?
+const rough = await pw.crossValidate(pw.pipeline(pw.pls({ components: 1 })), cal, folds);
+const largest = Math.max(...rough.foldIds.map((fold) => rough.foldIds.filter((other) => other === fold).length));
+const most = Math.max(1, Math.min(5, cal.cols - 1, cal.rows - largest - 1)); // the smallest training set, less one
+const width = 2 * Math.max(1, Math.round(cal.cols / 60)) + 1; // follows the number of channels
+const stages = { derivative: [null, pw.savgol({ window: width, polyOrder: 2, derivative: 1 })], scatter: [null, pw.snv(), pw.msc()], scaling: [null, pw.standardScale()] };
+const screen = await pw.screenPLS(stages, Array.from({ length: most }, (_, k) => k + 1), cal, { foldIds: rough.foldIds });
+const figure = await pw.plots.searchPath(screen, {});
+plot(figure);
+const { chosenOptions, stageNames, spread } = figure.info;
+const top = spread.indexOf(Math.max(...spread));
+print(`the way: ${chosenOptions.join(", ")}; the stage that mattered most: ${stageNames[top]}, ${spread[top].toPrecision(2)} between its best and its worst option`);
 ```
 
 ## predicted+PredictedVsActualPlot
