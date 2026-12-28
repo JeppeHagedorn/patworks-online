@@ -341,7 +341,7 @@ print("Every shuffle keeps the settings of the model. If you picked its number o
 | numSimulations | Draws for the intervals; 0 leaves them out | | | 1000 for a report |
 | seed | Start of these draws | | | leave out |
 | confidence | Level of the intervals | | | 0.95 |
-| columnMap | Your own names of the columns, such as { Preparation: "Cup" } | | | leave out |
+| columnMap | Your own names of the columns, such as { Preparation: "Cup" }: those of the study, which may be the text of a CSV file, or of the dataset itself when the study is left out | | | leave out |
 | spectralIntervals | Intervals at each wavelength too, each for itself | | | false |
 | maxMemoryMB | Taken, but does nothing here | MB | | leave out |
 | byMaterial | Every material by itself too: shows whether one SD holds for all | | | true with 3 or more preparations of each |

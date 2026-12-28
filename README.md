@@ -3440,6 +3440,7 @@ beer with 250 splits 0.4 s.
 ```js
 // A replicate study: one row per scan; PATworks' column names (or columnMap).
 const study = { Material: [...], Preparation: [...], Day: [...], Condition: [...], AcquisitionOrder: [...] };
+// or the text of a CSV file with these headings; or nothing (undefined), when the dataset has them as its samples
 const rr = await pw.assessSpectralPrecision(scans, study, { model: fitted, targetSD: 0.01, cost: [10, 1] });
 rr.components;          // per condition and source: variance spectra (nonnegative), signedVariance, sd, meanVariance, share
 rr.response.components; // the same for the predicted result, with bootstrap lower/upper SDs (numSimulations 200)
@@ -12636,9 +12637,12 @@ identifiers. Indices and fold numbers are 0-based.
   Severities, thresholds and p-values match PATworks wherever no random
   draw enters.
 - **Validation group, part 2.** `assessSpectralPrecision` takes the
-  study as an object of columns or an array of rows (no file names, and a
-  dataset has no Samples table, so the study is required); with a dataset
-  and a ScanID column it joins on the dataset's ids. Bootstrap normals are
+  study as an object of columns, an array of rows, the text of a CSV file (no
+  file name) or the `samples` of a dataset; left out, it is the columns of the
+  dataset itself. With a dataset and a ScanID column a study that is given joins
+  on the dataset's ids, and `samples` brings its own ids for that. IDs are
+  compared as they are written, so "1.10" and "1.1" of a number column are two
+  preparations, where MATLAB's `readtable` reads one number. Bootstrap normals are
   the inverse CDF of `mt19937ar` `rand` draws, not MATLAB's `randn`, and
   `propagateSpectralUncertainty` draws from one `mt19937ar` stream instead
   of `mrg32k3a` substreams per batch (see the section): other numbers for

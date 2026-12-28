@@ -12,8 +12,11 @@
 // results are here. What these share with the functions that patworks.js
 // starts with (codes, refusals, JSON for the engine) is there.
 
+import { sampleColumns, textColumns } from "./csv.js";
+import { entryLabel, isMissing } from "./sample-table.js";
+
 /** The functions, made with what they take from patworks.js, which is the caller. */
-export function functions({ Dataset, FittedPipeline, MODELS, PatworksError, STEP_ERROR, alignedResponses, chainPayloadWithGroups, checkConfidence, checkReferences, checkedSplits, core, engineJSON, extras, filledAnew, fitChain, FittedMultiBlock, frozenCopy, isPipelineTemplate, isSeveral, labelsOf, matlabNumberLabel, matrixInput, namedLabels, oneOf, onlyOptions, pfail, pooledRMSE, precisionCall, preprocessError, probability, refuseClassifierModel, requireFinite, resolvePlan, responsePositions, rowLabels, rowsOf2, sameAxis, shown, sortedCodes, sprintfG, stableCodes, uncertaintyError, uncertaintyFailure, unpack, validationCall, validationError, validationJSON, vfail, viaCopies, viaExtras, wholeNumber, withY, workflowOptions, xengine }) {
+export function functions({ Dataset, FittedPipeline, MODELS, PatworksError, STEP_ERROR, alignedResponses, chainPayloadWithGroups, checkConfidence, checkReferences, checkedSplits, core, engineJSON, extras, filledAnew, fitChain, FittedMultiBlock, frozenCopy, isPipelineTemplate, isSeveral, labelColumns, labelsOf, matlabNumberLabel, matrixInput, namedLabels, oneOf, onlyOptions, pfail, pooledRMSE, precisionCall, preprocessError, probability, refuseClassifierModel, requireFinite, resolvePlan, responsePositions, rowLabels, rowsOf2, sameAxis, shown, sortedCodes, sprintfG, stableCodes, uncertaintyError, uncertaintyFailure, unpack, validationCall, validationError, validationJSON, vfail, viaCopies, viaExtras, wholeNumber, withY, workflowOptions, xengine }) {
   // ---- challengeModel and compareChallenges
 
   const CHALLENGE_KINDS = ["shift", "gain", "offset", "tilt", "broadening", "noise", "combined"];
@@ -496,8 +499,45 @@ export function functions({ Dataset, FittedPipeline, MODELS, PatworksError, STEP
     "targetSD", "cost", "baselineCondition", "numSimulations", "seed", "confidence", "columnMap", "spectralIntervals", "maxMemoryMB", "byMaterial",
   ];
 
-  /** A study as columns: an object of arrays, or an array of row objects. */
+  /** Of the entries as they are written of a column of numbers or times: what they are. */
+  const orders = new WeakMap();
+
+  /** Columns with a type (of a dataset, its samples or a CSV file) as those of a study: each entry as it is written, but numbers and moments for the order of the scans. */
+  const typedColumns = (columns) =>
+    Object.fromEntries(
+      columns.map((column) => {
+        const { name, type, values } = column;
+        if (type === "text") return [name, values.slice()];
+        const written = values.map((_, i) => entryLabel(column, i));
+        // (what columnMap makes of it is not known yet)
+        orders.set(written, Array.from(values, (v) => (isMissing(v) ? null : type === "time" ? new Date(v) : v)));
+        return [name, written];
+      }),
+    );
+
+  /** The study that a dataset is itself: its groups, classes and samples, with ScanID its ids; null where it has none. */
+  function ownStudy(dataset) {
+    const labels = labelColumns(dataset);
+    const others = (dataset.samples?.columns ?? []).filter((column) => !labels.some(({ name }) => name.normalize("NFC") === column.name));
+    if (!labels.length && !others.length) return null;
+    return { columns: { ScanID: dataset.ids.map(String), ...typedColumns([...labels, ...others]) }, rows: dataset.rows };
+  }
+
+  /** A study as columns: an object of arrays, an array of row objects, the text of a CSV file, or the samples of a dataset (whose ids are then the ScanID, unless a column is called so). */
   function studyColumns(study) {
+    if (typeof study === "string") {
+      if (!/[\r\n]/.test(study.trim())) throw pfail("patworks:validation:Input", `${shown(study.slice(0, 60))} is no study: give the text of the CSV file. A name of a file is not enough: in the Script cell, files["study.csv"] is its text.`);
+      try {
+        const table = textColumns(study);
+        const { samples } = sampleColumns(table, null);
+        return { columns: typedColumns(samples.map((column, k) => ({ ...column, name: table[k].name }))), rows: table[0].cells.length };
+      } catch (error) {
+        if (!error.code) throw error;
+        throw new PatworksError(error.code, `${error.message} (patworks:validation:Input)`, { ...error.details, id: "patworks:validation:Input" });
+      }
+    }
+    if (study instanceof Dataset) throw pfail("patworks:validation:Input", "The study is a table with one row per scan, not a dataset. To use the columns of the dataset of the scans leave the study out; of another one give its samples.");
+    if (Array.isArray(study?.ids) && Array.isArray(study.columns)) return { columns: { ScanID: study.ids.map(String), ...typedColumns(study.columns) }, rows: study.ids.length };
     if (Array.isArray(study)) {
       if (!study.every((row) => row && typeof row === "object" && !Array.isArray(row))) throw pfail("patworks:validation:Input", "Supply the study as an object of columns or an array of row objects.");
       const names = [...new Set(study.flatMap((row) => Object.keys(row)))];
@@ -563,7 +603,9 @@ export function functions({ Dataset, FittedPipeline, MODELS, PatworksError, STEP
    *
    * `X`: a Dataset or a matrix ({ X, rows, cols } or rows; non-finite rows
    * are excluded, with a reason). `study`: one row per scan, as an object of
-   * columns or an array of row objects, with PATworks' column names Material
+   * columns, an array of row objects, the text of a CSV file or the samples of a
+   * dataset; or left out (null), for the columns of the Dataset X itself (its
+   * samples, groups and classes, with ScanID its ids). It has PATworks' column names Material
    * (or Level), ScanID, Preparation, Day, Analyst, Instrument, Lab,
    * Condition, AcquisitionOrder (numbers or Dates), ExclusionReason (rename
    * yours with `columnMap`, e.g. { Material: "Blend" }). With a Dataset and a
@@ -639,8 +681,10 @@ export function functions({ Dataset, FittedPipeline, MODELS, PatworksError, STEP
       }
       if (options.axisName) spectra.axisName = options.axisName;
       if (options.axisUnits) spectra.axisUnits = options.axisUnits;
-      if (study === undefined || study === null) throw pfail("patworks:validation:Input", "Supply a study table with one row per scan.");
-      let { columns, rows: height } = studyColumns(study);
+      const own = study === undefined || study === null;
+      const given = own ? dataset && ownStudy(dataset) : studyColumns(study);
+      if (!given) throw pfail("patworks:validation:Input", `Supply a study table with one row per scan${dataset ? ", or a dataset with columns about its samples (withSamples())" : ""}.`);
+      let { columns, rows: height } = given;
       // ColumnMap.
       const mapping = options.columnMap ?? {};
       if (typeof mapping !== "object" || Array.isArray(mapping)) throw pfail("patworks:validation:Mapping", `Use canonical study field names in ColumnMap (${STUDY_FIELDS.join(", ")}).`);
@@ -651,11 +695,13 @@ export function functions({ Dataset, FittedPipeline, MODELS, PatworksError, STEP
         if (new Set(original).size !== original.length || !original.every((o) => typeof o === "string" && o in columns)) throw pfail("patworks:validation:Mapping", "Each mapped source column must exist and be unique.");
         const renamed = { ...columns };
         original.forEach((o) => delete renamed[o]);
+        const twice = canonical.find((c) => c in renamed && !(own && c === "ScanID"));
+        if (twice) throw pfail("patworks:validation:Mapping", `With this columnMap the study has two columns ${twice}: rename the one that is not meant.`);
         canonical.forEach((c, k) => (renamed[c] = columns[original[k]]));
         columns = renamed;
       }
-      let alignment = "row order";
-      if (dataset && "ScanID" in columns) {
+      let alignment = own ? "columns of the dataset (ScanID = SampleID)" : "row order";
+      if (dataset && !own && "ScanID" in columns) {
         const keys = studyIdentifiers(columns.ScanID, "ScanID", false);
         const ids = dataset.ids.map(String);
         const where = new Map(keys.map((k, i) => [k, i]));
@@ -664,13 +710,13 @@ export function functions({ Dataset, FittedPipeline, MODELS, PatworksError, STEP
           throw pfail("patworks:validation:ScanAlignment", `Each SampleID of X must match exactly one study ScanID (${n} scans, ${height} study rows, ${found} matched).`);
         }
         const order = ids.map((id) => where.get(id));
-        columns = Object.fromEntries(Object.entries(columns).map(([k, v]) => [k, order.map((i) => v[i])]));
+        columns = Object.fromEntries(Object.entries(columns).map(([k, v]) => [k, order.map((i) => (k === "AcquisitionOrder" ? (orders.get(v) ?? v) : v)[i])]));
         alignment = "joined on ScanID = SampleID";
       }
       if (height !== n) throw pfail("patworks:validation:ScanAlignment", `The study has ${height} rows for ${n} scans; supply one row per scan.`);
       if (!("Material" in columns)) {
         if ("Level" in columns) columns.Material = columns.Level;
-        else throw pfail("patworks:validation:Material", "Supply a Material column: only scans of a common material are contrasted.");
+        else throw pfail("patworks:validation:Material", `Supply a Material column: only scans of a common material are contrasted. The columns are ${Object.keys(columns).slice(0, 15).join(", ") || "none"}; one of another name is given by columnMap: { Material: "its name" }.`);
       }
       const factors = {};
       for (const f of PRECISION_FACTORS) if (f in columns) factors[f] = studyIdentifiers(columns[f], f, true);
@@ -678,7 +724,7 @@ export function functions({ Dataset, FittedPipeline, MODELS, PatworksError, STEP
       if (new Set(scanId).size !== n) throw pfail("patworks:validation:ScanID", "Each physical observation requires a unique ScanID.");
       const condition = "Condition" in columns ? studyIdentifiers(columns.Condition, "Condition", false) : new Array(n).fill("all");
       const material = studyIdentifiers(columns.Material, "Material", true);
-      const order = "AcquisitionOrder" in columns ? acquisitionOrder(columns.AcquisitionOrder) : Array.from({ length: n }, (_, i) => i + 1);
+      const order = "AcquisitionOrder" in columns ? acquisitionOrder(orders.get(columns.AcquisitionOrder) ?? columns.AcquisitionOrder) : Array.from({ length: n }, (_, i) => i + 1);
       const exclusion = "ExclusionReason" in columns ? columns.ExclusionReason.map((r) => (r === null || r === undefined ? "" : String(r).trim())) : new Array(n).fill("");
       const studyJSON = engineJSON({
         material,

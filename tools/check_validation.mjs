@@ -811,6 +811,52 @@ section("validation part 2: PATworks' cases (SpectralPrecisionTest, MonteCarloSu
   const renamed = { Blend: study.Material, Cup: study.Preparation, Day: study.Day, Lab: study.Lab };
   rr = await pw.assessSpectralPrecision(X, renamed, { columnMap: { Material: "Blend", Preparation: "Cup" }, numSimulations: 0 });
   close("columnMap: renamed headings", col(rr.components, "variance", 0), v, 1e-9);
+  await expectError("two columns of one name by columnMap", () => pw.assessSpectralPrecision(X, study, { columnMap: { Material: "Day" } }), "patworks:validation:Mapping");
+  // The columns of the dataset itself, the same table as CSV text, and the samples of a dataset (alignStudy).
+  {
+    const ids = Array.from({ length: 16 }, (_, i) => `S${i + 1}`);
+    const order = Array.from({ length: 16 }, (_, i) => 16 - i);
+    const columns = { ...study, AcquisitionOrder: order };
+    const table = Object.entries(columns).map(([name, values]) => ({ name, values: Array.from(values) }));
+    const scans = new pw.Dataset({ name: "scans", axis: Float64Array.of(1100, 1200), axisName: "Wavelength", axisUnit: "nm", X: Float64Array.from(nestedX.flat()), y: new Float64Array(16).fill(NaN), ids, roles: ids.map(() => "calibration"), sourceRows: ids.map((_, i) => i), samples: table });
+    const options = { model: [1, 0], numSimulations: 20, spectralIntervals: true };
+    const { design, ...base } = await pw.assessSpectralPrecision(scans, columns, options);
+    const says = async (what, study, X = scans, more = {}, alignment = "row order") => {
+      const { design: its, ...found } = await pw.assessSpectralPrecision(X, study, { ...options, ...more });
+      const plain = (result) => JSON.stringify({ ...result, options: null, observations: result.observations.map(({ scanId, sampleId, acquisitionOrder, ...row }) => row) }); // (names, and the order may be a time)
+      check(`${what}: the numbers of the study given as columns`, plain(found) === plain(base) && its.orderBasis === "AcquisitionOrder", its.alignment);
+      same(`${what}: how the rows were found`, its.alignment, alignment);
+      return found;
+    };
+    const OWN = "columns of the dataset (ScanID = SampleID)";
+    const own = await says("no study, a dataset with samples", undefined, scans, {}, OWN);
+    same("... whose scans have its ids (ScanID = SampleID)", own.observations.map((row) => row.scanId), ids);
+    await says("null", null, scans, {}, OWN);
+    const grouped = scans.withGroups("Preparation").withoutSamples("Preparation");
+    check("(a dataset whose preparations are its groups alone)", grouped.groups.length === 16 && !grouped.samples.names.includes("Preparation"));
+    await says("the groups are one of the columns", undefined, grouped, {}, OWN);
+    const named = new pw.Dataset({ ...scans, samples: table.map(({ name, values }) => ({ name: name === "Material" ? "Blend" : name, values })) });
+    await says("columnMap for the dataset's own columns", undefined, named, { columnMap: { Material: "Blend" } }, OWN);
+    await expectError("the dataset has no Material", () => pw.assessSpectralPrecision(named), "patworks:validation:Material");
+    await expectError("a dataset without columns and no study", () => pw.assessSpectralPrecision(scans.withoutSamples()), "patworks:validation:Input");
+    const csv = (mark, names = Object.keys(columns)) => [names.join(mark), ...ids.map((_, i) => names.map((name) => columns[name][i]).join(mark))].join("\n");
+    await says("CSV text", csv(","));
+    await says("... with semicolons", csv(";"));
+    const lines = csv(",").split("\n");
+    const shuffled = [`ScanID,${lines[0]}`, ...ids.map((id, i) => `${id},${lines[i + 1]}`).reverse()].join("\n");
+    await says("... with ScanID, in another order", shuffled, scans, {}, "joined on ScanID = SampleID");
+    await says("... with ids under another heading", shuffled.replace("ScanID", "id"), scans, { columnMap: { ScanID: "id" } }, "joined on ScanID = SampleID");
+    const days = csv(",").split("\n").map((line, i) => (i ? line.replace(/[^,]*$/, `2026-01-${String(order[i - 1]).padStart(2, "0")} 08:00`) : line)).join("\n");
+    await says("... with times as the order of the scans", days);
+    await says("the samples of a dataset", scans.samples, scans, {}, "joined on ScanID = SampleID");
+    await says("... of one in another order", scans.take(Array.from({ length: 16 }, (_, i) => 15 - i)).samples, scans, {}, "joined on ScanID = SampleID");
+    await says("... beside plain spectra", scans.samples, X, { axis: [1100, 1200], axisName: "Wavelength", axisUnits: "nm" });
+    await expectError("CSV text without AcquisitionOrder that is a number", () => pw.assessSpectralPrecision(scans, csv(",").replace(/16$/m, "last")), "patworks:validation:AcquisitionOrder");
+    await expectError("the name of a file", () => pw.assessSpectralPrecision(scans, "study.csv"), "patworks:validation:Input");
+    await expectError("a table that is none", () => pw.assessSpectralPrecision(scans, "Material,Day\nA"), "patworks:validation:Input");
+    await expectError("a dataset as the study", () => pw.assessSpectralPrecision(X, scans), "patworks:validation:Input");
+    check("(the design is the same)", design.alignment === "row order");
+  }
   // By material.
   const m = P.byMaterial;
   const pooled = await pw.assessSpectralPrecision(matrix(m.X), m.study, { model: [1, 0], numSimulations: 40 });
