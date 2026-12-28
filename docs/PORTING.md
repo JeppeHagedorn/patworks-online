@@ -14,7 +14,7 @@ What each status means:
 
 A page view reproduces the question a PATworks plot answers, not its options or its look. A plot is ported when `pw.plots` answers the same question with the same numbers, from a script and in the Library; its look and MATLAB's linked windows are not. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser; rows added in wave 10 were not judged (–). No status claims equality with MATLAB, which has not been run.
 
-Summary: 250 ported, 48 partly ported, 0 in progress, 5 planned, 4 waiting for a real need, 21 excluded, 13 page view, 23 page view in part, 21 no page view yet (of 385).
+Summary: 251 ported, 48 partly ported, 0 in progress, 5 planned, 4 waiting for a real need, 21 excluded, 13 page view, 22 page view in part, 21 no page view yet (of 385).
 
 The 385 rows name 405 of the 410 public functions and classes; the other 5 are old names kept for compatibility, noted at the row of the current name.
 
@@ -465,7 +465,7 @@ The 385 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `splits` | page view in part | – | – | `index.html#batch-card`: for a study with batches, which batches train and which are held out in every fold, with a batch on both sides outlined; by batch, not by sample; missing: studies without batches (there the fold of each sample is a column of the predictions CSV), repeats and gaps |
 | `stability` | ported | – | – | `pw.plots.stability`: a result of `pw.selectionStability` or a list of shares; a threshold is a share, from 0 to 1 |
 | `trajectory` | ported | – | – | `pw.plots.trajectory`: predictions of any fitted regression, a cross-validation or a list of values, over a time or the order, a line for each batch (`groupBy`), with the reference values; `chart` "ewma", "cusum" or "shewhart" by `pw.residualControlChart`, for each batch from `chartReference` or its first half, a batch without spread there named; of several responses the one that `response` names (none: refused). In the page: `monitor.html#chart-pred`, `monitor.html#chart-ewma`, `monitor.html#chart-cusum`, one sequence at a time |
-| `transfer` | page view in part | – | – | `index.html#chart-transfer`: one transfer standard at a time, before and after; no mean difference along the axis |
+| `transfer` | ported | – | – | `pw.plots.transfer`: the mean difference of the transfer standards ± 1 SD before and after a transfer, with RMS and reduction, or the spectra (`view`), paired by name or in order; the instruments have the names of their datasets, in place of `Names`; of more than 200 spectra as many are drawn, the table has all. In the page: `index.html#chart-transfer`, one transfer standard at a time |
 | `tuning` | no page view yet | – | – | the numbers: `pw.gridSearch` |
 
 ## plotting

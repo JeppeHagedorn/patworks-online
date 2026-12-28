@@ -40,5 +40,6 @@
  "error matrix": ["confusion"],
  "roc curve": ["DetectionPerformancePlot"],
  "run chart": ["trajectory"],
- "ewma plot": ["plotResidualControlChart"]
+ "ewma plot": ["plotResidualControlChart"],
+ "figure of two instruments": ["transfer"]
 }

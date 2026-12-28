@@ -1170,3 +1170,36 @@ plot(figure);
 const { firstEwmaAlarm: ewma, firstCusumAlarm: cusum } = figure.info;
 print(`first alarm: EWMA ${ewma > 0 ? `check ${ewma}` : "none"}, CUSUM ${cusum > 0 ? `check ${cusum}` : "none"}`);
 ```
+
+## transfer
+
+- Title: figure of two instruments
+- Stage: studies
+- Purpose: Draws how the same samples differ on two instruments along the axis, before and after a transfer.
+- Use it when: The same samples were measured on two instruments and you ask where they differ, and whether a transfer mends it. A line away from zero is an offset or a gain that all samples share; a wide band says that the difference changes from sample to sample, which no constant correction takes off. What is left after the transfer should be a flat line with a thin band. Samples are paired by their names, if both sets have the same.
+- Not when: You ask whether the predictions agree: small differences at the wrong wavelengths matter, large ones elsewhere do not, so compare the predictions too. Samples that the transfer learned from always look good afterwards; judge with others. Two sets of different samples show the samples, not the instruments. Without equal names the first is set against the first, and nothing can warn you.
+- Also called: instrument difference, master and slave, second instrument, mean difference spectrum, figure, chart
+- Needs: second instrument
+- Compare with: DirectStandardization, PiecewiseDirectStandardization, spectra+SpectraPlot
+- Evidence: plots_patworks.json#process.transfer.paired; plots_reference.json#process.transfer
+
+| Option | What it does | Unit | Default | Start with |
+| --- | --- | --- | --- | --- |
+| view | "difference": the mean difference and ± 1 SD; "spectra": the spectra themselves, at most 200 | | "difference" | "difference" |
+
+<!-- expect: RMS difference \S+ before and \S+ after, on \d+ samples? the transfer has not seen -->
+```js
+// A second instrument, made up: 5 % more signal and an offset. Half of the samples teach the transfer, the others judge it.
+const [n, p] = [cal.rows, cal.cols];
+const spread = Math.max(...cal.X.map(Math.abs));
+const other = new pw.Dataset({ ...cal, name: "second", X: cal.X.map((v, k) => 1.05 * v + 0.02 * spread * (1 + (k % p) / p)) });
+const groups = cal.groups && new Set(cal.groups).size > 1 ? cal.groups : cal.ids;
+const learn = new Set([...new Set(groups)].filter((_, k) => k % 2 === 0));
+const [own, rest] = [true, false].map((yes) => [...cal.ids.keys()].filter((i) => learn.has(groups[i]) === yes));
+const fitted = await pw.piecewiseDirectStandardization({ windowLength: 3 }).fit({ primary: cal.take(own), secondary: other.take(own) });
+const judged = other.take(rest);
+const figure = await pw.plots.transfer(cal.take(rest), judged, await fitted.transform(judged));
+plot(figure);
+const { rmsBefore, rmsAfter, numPairs } = figure.info;
+print(`RMS difference ${rmsBefore.toPrecision(3)} before and ${rmsAfter.toPrecision(3)} after, on ${numPairs} sample${numPairs > 1 ? "s" : ""} the transfer has not seen`);
+```

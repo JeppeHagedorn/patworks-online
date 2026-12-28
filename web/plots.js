@@ -4455,6 +4455,113 @@ export function functions({ Dataset, PatworksError, engineCall, fitSteps, format
     };
   }
 
+  /**
+   * transfer(primary, secondary, transferred, { view, title, subtitle }): how
+   * the same samples differ on two instruments, and what a transfer leaves of
+   * it (patworks.plot.transfer). `primary` and `secondary`: datasets of the
+   * transfer standards on each; `transferred`, which may be left out: the
+   * second one as a transfer has changed it. `view: "difference"`: the mean
+   * difference to the primary along the axis, with +- 1 standard deviation (n -
+   * 1); "spectra": the spectra themselves. Samples are paired by their names
+   * where both have the same ones, else in their order. The instruments have
+   * the names of their datasets, where these have two different ones.
+   */
+  async function transfer(primary, secondary, transferred, options) {
+    const name = "plots.transfer()";
+    if (options === undefined && isPlain(transferred)) [transferred, options] = [undefined, transferred];
+    options ??= {};
+    onlyOptions(name, options, ["view", "title", "subtitle"]);
+    const { view = "difference" } = options;
+    oneOf(name, "view", view, ["difference", "spectra"]);
+    const a = datasetOf(name, primary);
+    const { rows: n, cols } = a;
+    /** The rows of `b` in the order of the primary's samples, and how they were found. */
+    const paired = (b, what) => {
+      if (b.cols !== cols) throw refuse("AXIS_MISMATCH", `${what} of ${name} has ${b.cols} variables, and primary has ${cols}: bring both to one axis first.`, "patworks:plot:TransferShape");
+      const place = new Map(b.ids.map((id, i) => [id, i]));
+      if (b.rows === n && place.size === n && a.ids.every((id) => place.has(id))) return { rows: a.ids.map((id) => place.get(id)), pairing: "SampleID" };
+      if (b.rows !== n) throw refuse("SHAPE_MISMATCH", `${what} of ${name} has ${b.rows} spectra and primary has ${n}, and their names are not the same: give the same samples of both.`, "patworks:plot:TransferPairs");
+      return { rows: Array.from({ length: n }, (_, i) => i), pairing: "row order" };
+    };
+    const b = datasetOf(name, secondary);
+    const { rows: ofB, pairing } = paired(b, "secondary");
+    const c = optionalData(name, transferred);
+    const sets = [{ data: a, rows: Array.from({ length: n }, (_, i) => i) }, { data: b, rows: ofB }];
+    if (c) {
+      const own = paired(c, "transferred");
+      // (Without names that say more, it is the secondary changed row by row, and follows that one's pairing.)
+      sets.push({ data: c, rows: pairing === "SampleID" && own.pairing === "row order" ? ofB : own.rows });
+    }
+    const theirs = [a.name, b.name].map((one) => (typeof one === "string" ? one.trim() : ""));
+    const names = theirs.every(Boolean) && theirs[0] !== theirs[1] ? theirs : ["primary", "secondary"];
+    /** What a set differs by from the primary, flat by row. */
+    const difference = ({ data, rows }) => Float64Array.from({ length: n * cols }, (_, k) => data.X[rows[Math.floor(k / cols)] * cols + (k % cols)] - a.X[k]);
+    const rms = (list) => Math.sqrt(list.reduce((sum, v) => sum + v * v, 0) / list.length);
+    const every = Array.from({ length: n }, (_, i) => i);
+    const differences = sets.slice(1).map((set) => {
+      const list = difference(set);
+      return { ...meanAndSD(list, cols, every), rms: rms(list), missing: list.reduce((sum, v) => sum + Number.isNaN(v), 0) };
+    });
+    const [before, after] = differences;
+    const reduction = after ? 100 * (1 - after.rms / before.rms) : NaN;
+    const signal = signalLabel(a);
+    const { title, subtitle } = headings(name, options, { title: view === "difference" ? "Instrument difference" : "Transfer standards", subtitle: [...(names[0] === a.name ? [`${names[1]} against ${names[0]}`] : a.name ? [a.name] : []), `${counted(n, "paired standard")} (${pairing === "SampleID" ? "by their names" : "in their order"})`].join("  ·  ") });
+    const notes = [];
+    if (sets.some(({ data }) => !sameAxis(data.axis, a.axis))) notes.push("The instruments have different axes: the spectra are compared channel by channel, at the places of the primary.");
+    const missing = Math.max(...differences.map((one) => one.missing));
+    if (missing) notes.push(`${counted(missing, "value")} ${missing === 1 ? "is" : "are"} missing: there is no mean at those places, and no RMS.`);
+    const x = Float64Array.from(a.axis);
+    const xAxis = { label: axisLabel(a), domain: cols > 1 ? [x[0], x[cols - 1]] : outerEnds(x) };
+    const card = [`RMS difference before ${numberText(before.rms)}${after ? `  ·  after ${numberText(after.rms)}` : ""}`, ...(after ? [`Reduction ${numberText(reduction)} %`] : [])];
+    const info = { rmsBefore: before.rms, rmsAfter: after?.rms ?? NaN, reduction, numPairs: n, pairing, view, names };
+    const figure = { figure: FORM, kind: "transfer", title, subtitle };
+    const changed = after ? `; the RMS difference is ${numberText(before.rms)} before and ${numberText(after.rms)} after the transfer` : `; the RMS difference is ${numberText(before.rms)}`;
+    const rmsTable = { name: "RMS", columns: [{ name: "Difference", values: after ? ["before", "after"] : ["before"] }, { name: "Samples", values: differences.map(() => n) }, { name: "RMS", values: differences.map((one) => one.rms) }] };
+
+    if (view === "difference") {
+      const bands = differences.map(({ mean, sd }) => ({ low: mean.map((v, j) => v - sd[j]), high: mean.map((v, j) => v + sd[j]) }));
+      const series = [`Before (${names[1]} − ${names[0]})`, `After (transferred − ${names[0]})`].slice(0, differences.length);
+      return {
+        ...figure,
+        panels: [{
+          height: 340,
+          x: xAxis,
+          y: { label: `${signal} difference`, domain: roomy(rangeOf(...bands.flatMap(({ low, high }) => [low, high]), [0])) },
+          marks: [...bands.map((band, k) => ({ mark: "band", x, ...band, colour: [2, 1][k] })), { mark: "rule", axis: "y", at: 0 }, ...differences.map(({ mean }, k) => ({ mark: "lines", x, y: mean, count: 1, colour: [2, 1][k], names: [series[k]], rows: [k], table: 1 }))],
+        }],
+        legend: [...series.map((label, k) => ({ label, colour: [2, 1][k], shape: "line" })), { label: "± 1 SD", colour: "muted", shape: "area" }],
+        card,
+        ...withNote(notes),
+        says: `The mean difference of ${counted(n, "sample")} between ${names[1]} and ${names[0]} over ${xAxis.label}, with ± 1 standard deviation${changed}.`,
+        tables: [{ name: "Differences", columns: [{ name: xAxis.label, values: x }, ...differences.flatMap(({ mean, sd }, k) => [{ name: `Mean ${["before", "after"][k]}`, values: mean }, { name: `SD ${["before", "after"][k]}`, values: sd }])] }, rmsTable],
+        info,
+      };
+    }
+    // Of many the same samples of each instrument are drawn.
+    const most = Math.floor(LINES.usual / sets.length);
+    const chosen = spread([every], most);
+    if (chosen.length < n) notes.push(`${chosen.length} of ${n} samples are drawn, evenly spread; the table has all.`);
+    const labelsOf = [...names, "transferred"].slice(0, sets.length);
+    const all = new Float64Array(sets.length * n * cols);
+    sets.forEach(({ data, rows }, k) => rows.forEach((i, at) => all.set(data.X.subarray(i * cols, (i + 1) * cols), (k * n + at) * cols)));
+    const drawn = sets.flatMap((_, k) => chosen.map((i) => k * n + i));
+    return {
+      ...figure,
+      panels: [{
+        height: 340,
+        x: xAxis,
+        y: { label: signal, domain: roomy(rangeOf(all)) },
+        marks: [{ mark: "lines", x, y: drawn.length === sets.length * n ? all : joined(...drawn.map((i) => all.subarray(i * cols, (i + 1) * cols))), count: drawn.length, colour: drawn.map((i) => [3, 2, 1][Math.floor(i / n)]), names: drawn.map((i) => a.ids[i % n]), rows: drawn }],
+      }],
+      legend: labelsOf.map((label, k) => ({ label, colour: [3, 2, 1][k], shape: "line" })),
+      card,
+      ...withNote(notes),
+      says: `The spectra of ${counted(n, "sample")} on ${someOf(labelsOf)} over ${xAxis.label}${changed}.`,
+      tables: [{ name: "Spectra", columns: [{ name: "Instrument", values: sets.flatMap((_, k) => every.map(() => labelsOf[k])) }, { name: "Sample", values: sets.flatMap(() => a.ids) }], matrix: { columns: x, values: all } }, rmsTable],
+      info,
+    };
+  }
+
   // Each on copies of what it is given, taken as it is called.
   return Object.fromEntries(Object.entries({
     spectra, scores, predicted,
@@ -4463,6 +4570,6 @@ export function functions({ Dataset, PatworksError, engineCall, fitSteps, format
     residuals, blandAltman, qq, residualDistribution, intervals, innerRelation,
     outlierMap, distances, latentDiagnostics, regressionInfluence, outlierTriage, influence, mccvOutliers,
     comparison, permutation, classScores, confusion, detectionPerformance,
-    trajectory, residualControlChart: residualChart,
+    trajectory, residualControlChart: residualChart, transfer,
   }).map(([name, make]) => [name, async (...given) => make(...given.map((value) => stable(value)))]));
 }

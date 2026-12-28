@@ -480,7 +480,7 @@ for (const [name, func] of Object.entries(functions)) {
 - Also called: calibration transfer, ds, instrument, second instrument, spectrometer, master, slave, primary, secondary, wang, kowalski, new instrument, instrument transfer, standardization between instruments
 - Needs: second instrument
 - On the page: transfer-card
-- Compare with: PiecewiseDirectStandardization, SpectralSpaceTransform, correctBias
+- Compare with: PiecewiseDirectStandardization, SpectralSpaceTransform, correctBias, transfer
 - Evidence: transfer_patworks.json#transfer[adaptation_DirectStandardization_default]; transfer_reference.json#transfer[synthetic_ds_background_True]
 
 ## DynamicOrthogonalProjection

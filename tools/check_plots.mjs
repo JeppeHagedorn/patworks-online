@@ -3232,6 +3232,70 @@ console.log("\nplots.residualControlChart(): the numbers of the chart, which PAT
   }), []);
 }
 
+const { transfer } = pw.plots;
+console.log("\nplots.transfer(): PATworks' own tests, and NumPy\n");
+{
+  const { paired, matrix } = processes.transfer;
+  const base = data();
+  const cols = base.cols;
+  const own = Array.from({ length: paired.rows }, (_, i) => rowOf({ matrix: { values: base.X, columns: base.axis } }, i));
+  const setOf = (rows, ids, more = {}) => plain(rows, { name: "", axis: base.axis, axisName: "Wavelength", axisUnit: "nm", ids, ...more });
+  const names = base.ids.slice(0, paired.rows);
+  const second = own.map((row, i) => row.map((v, j) => paired.gain * v + paired.offset + paired.noise[i][j]));
+  const third = own.map((row, i) => row.map((v, j) => v + paired.left[i][j]));
+  const primary = setOf(own, names, { name: "standards" });
+  const secondary = setOf(paired.order.map((k) => second[k - 1]), paired.order.map((k) => names[k - 1]));
+  const figure = await transfer(primary, secondary, setOf(third, names));
+  sound("before and after", figure);
+  const [before, after] = [second, third].map((rows) => rows.map((row, i) => row.map((v, j) => v - own[i][j])));
+  const meanOf = (rows) => rows[0].map((_, j) => rows.reduce((sum, row) => sum + row[j], 0) / rows.length);
+  const sdOf = (rows) => meanOf(rows).map((mean, j) => Math.sqrt(rows.reduce((sum, row) => sum + (row[j] - mean) ** 2, 0) / (rows.length - 1)));
+  const rmsOf = (rows) => Math.sqrt(rows.flat().reduce((sum, v) => sum + v * v, 0) / rows.flat().length);
+  const [table] = figure.tables;
+  within("samples are paired by their names: the mean difference and its deviation", Math.max(apart(column(table, "Mean before"), meanOf(before)), apart(column(table, "SD before"), sdOf(before)), apart(column(table, "Mean after"), meanOf(after)), apart(column(table, "SD after"), sdOf(after))), paired.tol);
+  within("the RMS before and after, and the reduction, relative", relative([figure.info.rmsBefore, figure.info.rmsAfter, figure.info.reduction], [rmsOf(before), rmsOf(after), 100 * (1 - rmsOf(after) / rmsOf(before))]), 1e-10);
+  is("the pairing, two lines, the label and the subtitle", [figure.info.pairing, marksOf(figure, "lines").length, figure.panels[0].y.label, figure.subtitle], ["SampleID", 2, paired.yLabel, "standards  ·  8 paired standards (by their names)"]);
+  const spectraView = await transfer(primary, secondary, { view: "spectra" });
+  sound("the spectra, without a transfer", spectraView);
+  is("16 spectra, the second eight in the order of the first", [spectraView.tables[0].columns[1].values, Number.isNaN(spectraView.info.rmsAfter), apart(rowOf(spectraView.tables[0], 8), second[0]), marksOf(spectraView, "lines")[0].count], [[...names, ...names], true, 0, 16]);
+
+  // What was changed row by row follows the pairing of what it was made of.
+  const A = Array.from({ length: 5 }, (_, i) => Array.from({ length: 8 }, (_, j) => (i + 1) * (j + 1)));
+  const ids = A.map((_, i) => `S${i + 1}`);
+  const mixed = (rows) => matrix.order.map((k) => rows[k - 1]);
+  const followed = await transfer(plain(A, { ids }), plain(mixed(A).map((row) => row.map((v) => v + matrix.offset)), { ids: mixed(ids) }), plain(mixed(A)));
+  is("a transferred set with other names follows the secondary", [followed.info.pairing, followed.info.rmsBefore, followed.info.rmsAfter, followed.info.reduction], ["SampleID", matrix.offset, 0, 100]);
+  const unnamed = await transfer(plain(A, { ids, name: "" }), plain(A.map((row) => row.map((v) => v + 1)), { name: "" }));
+  is("other names altogether: in their order", [unnamed.info.pairing, unnamed.info.rmsBefore, unnamed.subtitle, unnamed.info.names], ["row order", 1, "5 paired standards (in their order)", ["primary", "secondary"]]);
+  const single = await transfer(plain([[1, 2]], { name: "A" }), plain([[2, 4]], { name: "B", axis: [5, 6] }));
+  sound("a single sample, on two axes", single);
+  is("... has no deviation, and the note speaks of the axes", [Array.from(column(single.tables[0], "SD before")), labels(single)[0], /different axes/.test(single.note)], [[0, 0], "Before (B − A)", true]);
+  const gap = await transfer(plain([[1, NaN, 3]]), plain([[2, 3, 4]]));
+  sound("a value missing", gap);
+  is("... leaves no mean there and no RMS", [Array.from(column(gap.tables[0], "Mean before")), Number.isNaN(gap.info.rmsBefore), gap.card], [[1, NaN, 1], true, ["RMS difference before n/a"]]);
+  const many = plain(Array.from({ length: 150 }, (_, i) => [i, i + 1]));
+  const drawn = await transfer(many, many, many, { view: "spectra" });
+  is("of 150 samples 66 are drawn, the same of each", [marksOf(drawn, "lines")[0].count, marksOf(drawn, "lines")[0].names.slice(0, 66).join() === marksOf(drawn, "lines")[0].names.slice(66, 132).join(), drawn.tables[0].matrix.values.length], [198, true, 900]);
+
+  // NumPy on eight beers.
+  const made = reference.process.transfer;
+  const standards = beer.take(made.rows);
+  const other = new pw.Dataset({ ...standards, name: "other", X: standards.X.map((v, k) => 1.06 * v + 0.04 + 0.004 * Math.sin((k % beer.cols) / 40)) });
+  const back = new pw.Dataset({ ...other, X: other.X.map((v) => (v - 0.04) / 1.06) });
+  const ofBeers = await transfer(standards, other, back);
+  sound("eight beers", ofBeers);
+  const every = (name) => Array.from(column(ofBeers.tables[0], name)).filter((_, j) => j % made.every === 0);
+  within("NumPy's means and deviations", Math.max(apart(every("Mean before"), made.mean[0]), apart(every("Mean after"), made.mean[1]), apart(every("SD before"), made.sd[0]), apart(every("SD after"), made.sd[1])), 1e-14);
+  within("... and RMS, relative", relative([ofBeers.info.rmsBefore, ofBeers.info.rmsAfter], made.rms), 1e-12);
+  is("calls are refused, each with its reason", await unrefused(transfer, {
+    "fewer samples": [[primary, setOf(own.slice(0, 3), names.slice(0, 3))], new RegExp(`has 3 spectra and primary has 8.*\\(${paired.error}\\)`)],
+    "fewer variables": [[primary, plain(own.map((row) => row.slice(1)))], new RegExp(`has ${cols - 1} variables, and primary has ${cols}.*\\(patworks:plot:TransferShape\\)`)],
+    "one set": [[primary], /takes a dataset/],
+    "another view": [[primary, secondary, { view: "mean" }], /must be "difference" or "spectra"/],
+    "PATworks' names": [[primary, secondary, { names: ["a", "b"] }], /names/],
+  }), []);
+}
+
 // --------------------------------------------------------- several responses
 
 {
@@ -3294,6 +3358,7 @@ console.log("\nplots.residualControlChart(): the numbers of the chart, which PAT
   await told("a trajectory of a model of several asks which", () => pw.plots.trajectory(model, both), /^SEVERAL_RESPONSES.*\{ response: "Fat" \}/);
   await told("... and of data of several and a list of values", () => pw.plots.trajectory(Array.from(water), both), /^SEVERAL_RESPONSES.*\{ response: "Fat" \}/);
   is("... and with its name it is that of the one", (await pw.plots.trajectory(model, both, { response: "Water" })).tables[0].columns.find(({ name }) => name === "Reference").values.join(), water.join());
+  await same("two instruments, which are of the spectra alone", (d) => pw.plots.transfer(d, d, { view: "spectra" }));
   await told("the scores of a model of several", () => pw.plots.scores(model, both), /^UNSUPPORTED_MODEL.*data\.response\("Fat"\)/);
 }
 
@@ -3345,6 +3410,7 @@ await called("plots.confusion(): the arguments of a call", (d) => pw.plots.confu
 const detected = await pw.detectionPerformance(Array.from(cal.y, (v) => v > 11), cal.y, { cohort: cal.ids.map((_, i) => ["calibration", "test"][i % 2]) });
 await called("plots.trajectory(): the arguments of a call", (d) => pw.plots.trajectory(ofBeer, d, { chart: "ewma", chartReference: cal.ids.slice(0, 20) }), { data: cal });
 const charted = pw.residualControlChart().fit(Array.from(cal.y).slice(0, 9)).update(Array.from(cal.y));
+await called("plots.transfer(): the arguments of a call", (d) => pw.plots.transfer(d, d.take([...d.ids.keys()].reverse())), { data: cal });
 {
   // Predictions, reference and options, changed right after the call.
   const given = () => [{ mine: Array.from(cal.y, (v) => v + 0.5), "cross-validation": Array.from(cal.y, (v) => 2 * v) }, new pw.Dataset({ ...cal, y: cal.y.slice() }), { metrics: "compact", title: "Mine" }];
@@ -3430,6 +3496,8 @@ const charted = pw.residualControlChart().fit(Array.from(cal.y).slice(0, 9)).upd
     "detectionPerformance(result)": () => pw.plots.detectionPerformance(detected),
     "trajectory(model, data)": () => pw.plots.trajectory(ofBeer, beer, { groupBy: "role", chart: "shewhart" }),
     "residualControlChart(result)": () => pw.plots.residualControlChart(charted),
+    "transfer(a, b, c)": () => pw.plots.transfer(cal, cal, cal),
+    "transfer(a, b, { view })": () => pw.plots.transfer(cal, cal, { view: "spectra" }),
   };
   const held = () => JSON.stringify([cal, beer, ofBeer.trainIds, pca.trainIds, pca.scores, cv.predictions, ofBeer.keptColumns, ofBeer.outputAxis, ofBeer.calibration.ids, kindsOfBeer.scores, kindsOfBeer.outputAxis, chosen, search.supportMask, search.intervals, resampled, ofBeer.coef, pca.axis, pca.components, pca.explainedVarianceRatio, carlo, compared, shuffled, kindsOfBeer.centroids, kindsOfBeer.classes, ofKinds.simca.classes, detected, charted]);
   const before = held();

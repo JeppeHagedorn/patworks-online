@@ -6166,6 +6166,7 @@ plot(await pw.plots.confusion(simca, kinds));
 plot(await pw.plots.detectionPerformance(detected));                           // of pw.detectionPerformance()
 plot(await pw.plots.trajectory(model, beer, { chart: "shewhart" }));           // over the column Time, or the order
 plot(await pw.plots.residualControlChart(charted));                            // of chart.update(residuals)
+plot(await pw.plots.transfer(first, second, transferred));                     // two instruments
 ```
 
 PATworks' plots (`patworks.plot`, `patworks.plotting`), one after the other: the
@@ -6405,6 +6406,12 @@ is refused; the limits of a batch have its colour. A point may be `hollow`.
 
 `plotting.plotResidualControlChart` (`pw.plots.residualControlChart`): both charts of
 `residualControlChart()`, held to the numbers that PATworks' test works out by hand.
+
+`plot.transfer`: the difference of two instruments before and after a transfer. What
+PATworks' tests state holds, a transferred set that follows the pairing of the second
+instrument too; means, deviations and RMS of eight beers are NumPy's to 10⁻¹².
+What differs: instruments have the names of their datasets; two different axes are
+said in the note.
 
 A figure holds at most 2.5 million values, and those of one run at most 120 MB.
 Only the figures near what is on screen hold a bitmap, as Safari allows a page
