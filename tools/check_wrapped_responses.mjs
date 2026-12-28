@@ -1,6 +1,7 @@
 // Models of several responses that combine or correct other models, or take the
 // responses as concentrations, through the public API: cls() and pacls() in a
-// pipeline.
+// pipeline,
+// predictionEnsemble().
 //
 // Each is held to (a) PATworks' own tests of several responses, where it has
 // one; (b) NumPy and SciPy, written from the definitions
@@ -129,6 +130,70 @@ console.log("\ncls() and pacls() in a pipeline: a component for each response\n"
   await refused("... in a cross-validation too", () => pw.crossValidate(template, lacking), "NON_FINITE", "cls() needs a finite reference value of every response, and these rows lack one: C3. Leave them out with data.whereReferences().");
   await refused("responses that say the same are no three components", () => template.fit(new pw.Dataset({ ...cal, Y: cal.Y.map((_, k) => cal.Y[k - (k % 3)]) })), "INVALID_CALIBRATION", "identify all component spectra", "patworks:regression:RankDeficientConcentrations");
   await refused("a component is chosen of a fixed library alone", () => pw.cls({ component: 1 }), "INVALID_OPTION", "must be 0 without pureSpectra");
+}
+
+// ------------------------------------------------------------ PATworks' tests
+
+/** Rows of numbers as a dataset, the responses "y1", "y2". */
+const matrixData = (X, Y, prefix = "s") => new pw.Dataset({ name: "test", axis: Float64Array.from(X[0], (_, j) => j + 1), axisName: "Variable", axisUnit: "", X: Float64Array.from(X.flat()), Y: Float64Array.from(Y.flat()), responseNames: Y[0].map((_, j) => (Y[0].length > 1 ? `y${j + 1}` : "y")), ids: X.map((_, i) => `${prefix}${i + 1}`), roles: X.map(() => "calibration"), sourceRows: X.map((_, i) => i), source: {} });
+const close = (a, b, tolerance) => a.length === b.length && Array.from(a).every((v, i) => Math.abs(v - b[i]) <= tolerance);
+const pls = (components) => P(pw.pls({ components }));
+
+// ------------------------------------------------------------ predictionEnsemble
+
+console.log("\npredictionEnsemble()\n");
+{
+  // EnsembleExpansionTest.m, its data() and members()
+  const waves = (ts) => ts.map((t) => [10, 5, 3, 1, 0.5, 0.2].map((size, j) => Math.cos((Math.PI * (t - 0.5) * (j + 1)) / 36) * size));
+  const X = waves(Array.from({ length: 36 }, (_, i) => i + 1));
+  const y = X.map((row) => row[0] / 10 + (5 * row[2]) / 3);
+  const XTest = waves(Array.from({ length: 11 }, (_, i) => 1.2 + 3.1 * i));
+  const [own, query] = [matrixData(X, y.map((v) => [v, 10 * v])), matrixData(XTest, XTest.map(() => [0, 0]), "t")];
+  const fitted = await pw.predictionEnsemble([pls(1), pls(3)]).fit(own);
+  const [each, p] = [await fitted.predictMembers(query), await fitted.predict(query)];
+  check("multiresponseModelsRetainTheirTargets: a row of values for each member and for all", each.length === 2 && each.every((v) => v.length === 22) && same([p.rows, p.cols, p.responseNames], [11, 2, ["y1", "y2"]]) && close(p.values, each[0].map((v, k) => (v + each[1][k]) / 2), 1e-12));
+
+  // NumPy
+  const wanted = reference.ensemble;
+  const members = [P(pw.snv(), pw.pls({ components: 3 })), pls(2), P(pw.cls({ algorithm: "ls" }))];
+  const weighted = await pw.predictionEnsemble(members, { cvWeighting: true }).fit(cal);
+  const middle = await pw.predictionEnsemble(members, { method: "median" }).fit(cal);
+  const off = { errors: apart(weighted.cvErrors, wanted.cvErrors, 1), weights: apart(weighted.memberWeights, wanted.weights, 1), mean: apart((await weighted.predict(test)).values, wanted.mean), median: apart((await middle.predict(test)).values, wanted.median) };
+  check(`cvWeighting by the errors of all responses together, the weighted mean and the median: NumPy, ${Object.entries(off).map(([name, v]) => `${name} ${v.toExponential(1)}`).join(", ")} (limit ${LIMIT})`, same(weighted.weightFoldIds, wanted.foldIds) && Object.values(off).every((v) => v <= LIMIT), JSON.stringify(weighted.weightFoldIds));
+  check("it has the names and units of all", same([weighted.responseNames, weighted.responseUnits, "responseName" in weighted], [NAMES, UNITS, false]));
+
+  // The other ways to the same numbers
+  const cv = await Promise.all(members.map((m) => pw.crossValidate(m, cal, { foldIds: wanted.foldIds, scoring: "mse" })));
+  check("cvWeightsUseIndependentOutOfFoldErrors: the errors are those of crossValidate() on these folds, all values together", close(weighted.cvErrors, cv.map(({ predictions }) => mean(list(predictions.values).map((v, k) => (v - cal.Y[k]) ** 2))), 1e-6));
+  const scores = await pw.evaluate(test, await weighted.predict(test));
+  const heavy = test.ids.map((_, i) => i % 3);
+  check("score() is the mean R² of the responses, found by name, weighted too", Math.abs((await weighted.score(test)) - scores.r2) < 1e-14 && (await weighted.score(turned(test))) === (await weighted.score(test)) && Math.abs((await weighted.score(test, { weights: heavy })) - (await pw.evaluate(test, await weighted.predict(test), { weights: heavy })).r2) < 1e-14);
+  const one = await pw.predictionEnsemble([pls(2), pls(2)], { cvWeighting: true }).fit(cal);
+  check("equal members are the one", same(list((await one.predict(test)).values), list((await (await pls(2).fit(cal)).predict(test)).values)) && same(list(one.memberWeights), [0.5, 0.5]));
+
+  // Refitted in the folds of others
+  const template = pw.predictionEnsemble([pls(1), pls(3)], { cvWeighting: true });
+  const outer = await pw.crossValidate(template, cal, { folds: 4 });
+  const [train, held] = [0, 1].map((k) => cal.ids.flatMap((_, i) => ((outer.foldIds[i] === 2) === Boolean(k) ? [i] : [])));
+  const byHand = await (await template.fit(cal.take(train))).predict(cal.take(held));
+  check("entireEnsembleFitsInsideOuterValidation: every fold learns its weights anew", same(held.flatMap((i) => list(outer.predictions.values.slice(3 * i, 3 * i + 3))), list(byHand.values)) && Number.isFinite(outer.rmse) && same([outer.components, outer.rmsecv, outer.rmsec, outer.bestComponents, outer.rmsePerResponse.length, "outOfFold" in outer], [null, null, null, null, 3, false]));
+  const single = await pw.crossValidate(template, cal.response(0), { folds: 4 });
+  check("... with the fields of one response", Object.keys(single).every((key) => key in outer), Object.keys(single).filter((key) => !(key in outer)).join(", "));
+  const search = await pw.gridSearch(({ k }) => (k ? pw.predictionEnsemble([pls(1), pls(k)]) : pls(2)), { k: [0, 2, 3, 3] }, cal, { folds: 4, scoring: "r2" });
+  check("gridSearch() compares it with a pls()", search.results.every((r) => r.status === "passed") && search.results[2].score === search.results[3].score && Math.abs(search.results[0].score - (await pw.crossValidate(pls(2), cal, { folds: 4, scoring: "r2" })).score) < 1e-14, JSON.stringify(search.results.map((r) => r.errorMessage)));
+  const chance = await pw.permutationTest(pw.predictionEnsemble([pls(1), pls(3)]), cal, { numPermutations: 19, cv: { folds: 4, scoring: "r2" } });
+  check("permutationTest() too", chance.pValue === 0.05, String(chance.pValue));
+
+  // What it refuses
+  const pure = Array.from({ length: 2 }, (_, k) => Array.from({ length: channels }, (_, j) => Math.exp(-(((j - 10 - 12 * k) / 5) ** 2))));
+  const library = pw.predictionEnsemble([pls(2), P(pw.cls({ pureSpectra: pure }))]);
+  for (const [what, run] of Object.entries({ "fit()": () => library.fit(cal), "crossValidate()": () => pw.crossValidate(library, cal) })) await refused(`a member that predicts one component is refused: ${what}`, run, "SEVERAL_RESPONSES", 'cls() with pureSpectra predicts one component, and this dataset has 3 ("Glucose", "Lactate", "Cells")');
+  await refused("... a member that takes one response, by its name", () => pw.predictionEnsemble([pls(2), P(pw.huberPls())]).fit(cal), "SEVERAL_RESPONSES", "huberPls() takes one response");
+  await refused("... a missing reference", () => template.fit(lacking), "NON_FINITE", "C3");
+  await refused("... which missingY of a member does not leave out, as in PATworks", () => pw.crossValidate(pw.predictionEnsemble([P(pw.pls({ components: 1, missingY: "omit" })), pls(2)]), lacking), "NON_FINITE", "predictionEnsemble() needs a finite reference value of every response, and these rows lack one: C3.");
+  await refused("... a score without one of its responses", () => weighted.score(test.response(0)), "UNKNOWN_RESPONSE", "score() needs the references of all that the model predicts");
+  weighted.dispose();
+  await refused("... and what was disposed", () => weighted.score(test), "STALE_HANDLE", "disposed");
 }
 
 console.log(failures ? `\n${failures} failed` : "\nAll checks of combined and corrected models of several responses passed");

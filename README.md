@@ -2883,6 +2883,7 @@ models and pipelines. One response each, as everywhere in the API.
   groups with `groups: true` or the name of a column) or the `method: "median"`.
   `score(dataset, { weights })` of the fitted ensemble is its R², as PATworks'
   `score` with `SampleWeights`; `splitConformal()` puts an interval around it.
+  [Several responses](#several-responses) are averaged each by itself.
 
 In the workflows, a pipeline ending with one of the five pipeline models,
 or a `predictionEnsemble`, is cross-validated by refitting it (its
@@ -7693,6 +7694,21 @@ const lab = pw.datasets.withReferences(spectra, files["lab.csv"], { response: ["
   let `pacls({ numResidualComponents })` take up what is left. Responses that
   say the same (three percentages that sum to a constant are fine, one twice
   another is not) are refused (`RankDeficientConcentrations`).
+- **An average of models.** `predictionEnsemble()` averages every response by
+  itself. A member has one weight for all of them: with `cvWeighting` it comes
+  from the squared errors of all together, as in PATworks, so the response with
+  the largest numbers decides it. A median needs no weights:
+
+  ```js
+  const both = pw.predictionEnsemble([pw.pls({ components: 3 }), pw.pipeline(pw.snv(), pw.pls({ components: 5 }))]);
+  const average = await both.fit(complete.role("calibration"));
+  (await average.predict(complete.role("test"))).response("Fat");
+  (await average.predictMembers(complete.role("test")))[0];   // the first member's values, row by row
+  await pw.crossValidate(both, complete, { folds: 5, scoring: "r2" });
+  ```
+
+  Every member must learn all responses: `cls()` with `pureSpectra`, which
+  predicts one component, is refused.
 - **Recipes and export.** `recipe()` writes the responses with their units
   (`input.responses`, and `response` null), and `openRecipe()` reads them; the
   recipe says that it needs a version which knows them

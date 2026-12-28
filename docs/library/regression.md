@@ -429,19 +429,19 @@ for (const [name, names, scaling] of [["first block alone", ["first"], "none"], 
 - Title: Average several models
 - Stage: model
 - Purpose: Combines models by a mean, a median or weights from cross-validation.
-- Use it when: Several models that differ, for example in preprocessing, are about equally good, and you do not want to bet on one. Errors that differ from model to model partly cancel in the mean. Fix the members before you look at the results.
+- Use it when: Several models that differ, for example in preprocessing, are about equally good, and you do not want to bet on one. Errors that differ from model to model partly cancel in the mean. Fix the members before you look at the results. Several responses are averaged each by itself.
 - Not when: One member is clearly best: the mean then lies between it and the others. Members that are nearly the same, such as PLS with 4 and with 5 components, make the same errors, and nothing cancels. An average hides which member is wrong on a new sample; look at the members too. Several models must be kept up instead of one.
 - Also called: ensemble, stacking, consensus, combine, committee, averaging
 - Needs: response
 - Compare with: SPORT, FeatureUnion, PLS, SplitConformalRegressor
-- Evidence: regressors_patworks.json#ensemble[CV weights come from out-of-fold errors]; regressors_reference.json#ensemble
+- Evidence: regressors_patworks.json#ensemble[CV weights come from out-of-fold errors]; regressors_reference.json#ensemble; wrapped_responses_reference.json#ensemble
 - Time: 22 s
 
 | Option | What it does | Unit | Start with |
 | --- | --- | --- | --- |
 | method | "mean", or "median", which one bad member moves less; it needs 3 members to differ from the mean, and takes no weights | | "mean" |
 | weights | A fixed weight for each member; they are divided by their sum. Not together with cvWeighting | | null: all the same |
-| cvWeighting | Weighs each member by its error in a cross-validation inside the training samples: half the squared error, twice the weight | | false |
+| cvWeighting | Weighs each member by its error in a cross-validation inside the training samples: half the squared error, twice the weight. Of several responses the one with the largest numbers decides | | false |
 | numWeightFolds (only with cvWeighting: true) | Folds of that cross-validation | folds | 3 |
 | seed (only with cvWeighting: true) | Start of the random folds | | 2300 |
 | groups (only with cvWeighting: true) | Keeps whole batches in one of those folds: true for the batches of the data, or the name of another column of the samples. Every training set must then hold at least 2 | | true when a batch holds several scans |

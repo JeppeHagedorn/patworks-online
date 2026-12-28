@@ -428,7 +428,7 @@ export const PIPELINE_MODELS = "pls(), pcr(), mlr(), knnRegression(), huberPls()
 const LATENT = ["pls1", "pcr", "mlr"];
 const CALIBRATED = ["knnRegression", "cls", "pacls"];
 /** pw.predictionEnsemble(): a template of templates. */
-MODELS.PredictionEnsemble = { ...manyModel, kind: "ensemble" };
+MODELS.PredictionEnsemble = { ...extraModel, responses: "several", kind: "ensemble" };
 
 const isLatent = (m) => LATENT.includes(m.op);
 const isClass = (m) => m.kind === "classifier";
@@ -860,7 +860,7 @@ export const ROUTES = {
     refuse: ["fittedInTemplate", ...FIT],
     where: "splitConformal()",
   },
-  predictionEnsemble: { refits: true, responses: SO_FAR, missing: "step", kinds: ["regression"], notTaken: invalidTemplate, refuse: ["fittedInTemplate", ...FIT], where: "predictionEnsemble()" },
+  predictionEnsemble: { refits: true, responses: "several", missing: "step", kinds: ["regression"], notTaken: invalidTemplate, refuse: ["fittedInTemplate", ...FIT], where: "predictionEnsemble()" },
   imputedCrossValidate: { refits: true, through: "crossValidate" },
   bootstrapPLS: {
     refits: true,
@@ -943,6 +943,8 @@ export function responsesRefusal(plan, names) {
   if (!(names?.length > 1) || response !== "numeric") return null;
   const inMembers = (members ?? []).map((p) => responsesRefusal(p, names)).filter(Boolean);
   if (inMembers.length) return inMembers.find((refusal) => refusal.upstream) ?? inMembers[0];
+  const fixed = members?.find((p) => p.model.response === "none");
+  if (fixed) return predictsOne(fixed.model, names);
   const parts = [...everyStep(steps), { s: model, fits: true }].filter(({ s }) => s.response === "numeric").map(({ s, ...at }) => ({ takes: s.responses, name: s.script ?? scriptName(s.op), ...at }));
   parts.unshift({ takes: ROUTES[ROUTES[route].through ?? route].responses ?? 1, name: route.replace(/(\(.*)?$/, "()") });
   const found = parts.find(({ takes }) => takes === 1) ?? parts.find(({ takes }) => takes === SO_FAR);
@@ -951,6 +953,12 @@ export function responsesRefusal(plan, names) {
   const one = `data.response(${JSON.stringify(names[0])})`;
   const message = `${found.name} ${upstream ? "takes one response" : "works with one response so far"}, and this dataset has ${countedResponses(names)}${upstream && found.fits ? `. Fit one model for each: template.fit(${one}).` : `: give it ${one}.`}${upstream ? "" : ` PATworks takes several.`}`;
   return { reason: "responses", code: "SEVERAL_RESPONSES", id: null, message, upstream, opens: upstream ? null : "A8", by: "contract", step: found.at ?? null, branch: found.branch || null };
+}
+
+/** Why `model`, which learns none of the responses `names`, is no part of a model of them all: it predicts one value. (PATworks' CLS predicts every component of its library.) */
+export function predictsOne(model, names) {
+  const message = `${scriptName(model.op)} with pureSpectra predicts one component, and this dataset has ${countedResponses(names)}: leave it out, or give data.response(${JSON.stringify(names[0])}).`;
+  return { reason: "responses", code: "SEVERAL_RESPONSES", id: null, message, upstream: false, opens: "A8", by: "contract", step: null, branch: null };
 }
 
 /**

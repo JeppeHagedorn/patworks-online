@@ -447,7 +447,6 @@ const REFUSES = {
   multiIntervalPLSSearch: ({ cal }) => pw.multiIntervalPLSSearch(cal, { width: 20, components: [1, 2], ...folds }),
   mccvOutlierMap: ({ cal }) => pw.mccvOutlierMap(2, cal, { numResamples: 20 }),
   splitConformal: ({ cal }) => pw.splitConformal(pls).fit(cal),
-  predictionEnsemble: ({ cal }) => pw.predictionEnsemble([pw.pls({ components: 1 }), pw.pcr({ components: 2 })]).fit(cal),
   multiBlockRegressor: ({ cal }) => pw.multiBlockRegressor({ estimator: pw.pls({ components: 1 }) }).fit({ a: cal, b: cal }),
   "consistencyRegressor (its references left out)": ({ cal }) => pw.consistencyRegressor().fitPaired(cal, cal),
   "pairedBarlowRegressor (its references left out)": ({ cal }) => pw.pairedBarlowRegressor({ dimension: 2, numBasis: 5 }).fitPaired(cal, cal),
@@ -537,7 +536,7 @@ const SEVERAL = {
 };
 
 /** What learns all the responses at once: a model of several is another than those of each (see "A pls() of several responses", "Cross-validation" and what follows it; those around or beside pls() are in check_wrapped_responses.mjs). */
-const TOGETHER = ["pls", "pipeline", "crossValidate", "imputedCrossValidate", "gridSearch", "randomSearch", "plsPathSearch", "nestedValidate", "permutationTest", "recipe", "fitCLS", "fitPACLS", "cls", "pacls", "predictionGateway"];
+const TOGETHER = ["pls", "pipeline", "crossValidate", "imputedCrossValidate", "gridSearch", "randomSearch", "plsPathSearch", "nestedValidate", "permutationTest", "recipe", "fitCLS", "fitPACLS", "cls", "pacls", "predictionEnsemble", "predictionGateway"];
 
 /** Not given a dataset with references: factories of steps and models that need no fit to be known, designs, names, numbers and results of other functions. */
 const NO_DATA = `
@@ -690,7 +689,7 @@ check(`${Object.keys(SPECTRA).length} calls that use no references give what the
 }
 
 /** The refusals the contract words, with the function that takes one response in front: every model and step, and these routes. The others are those of the dataset's own y. */
-const WORDED = ["crossValidate", "permutationTest", "bootstrapPLS", "screenPLS", "intervalPLSSearch", "multiIntervalPLSSearch", "splitConformal", "predictionEnsemble"];
+const WORDED = ["crossValidate", "permutationTest", "bootstrapPLS", "screenPLS", "intervalPLSSearch", "multiIntervalPLSSearch", "splitConformal"];
 const learners = [...Object.entries(contract.STEPS), ...Object.entries(contract.MODELS)].map(([op]) => (op === "pls1" ? "pls" : op.toLowerCase()));
 const wrong = [];
 const ofFat = { ...three, model: await P(pw.snv(), pw.pls({ components: 2 })).fit(three.cal.response("Fat")) };
@@ -1637,7 +1636,7 @@ console.log("\nWhat the contract says of three responses\n");
   }
   check(`the ${counted} steps and models that learn numbers say which function it is, and whether PATworks takes several (${ofPatworks} do not there either)`, counted > 20 && !wrong.length, wrong.join("\n         "));
 
-  check("pls() learns several together, by \"ikpls1\" and \"ikpls2\", and so do cls() and pacls()", same(together, ["pls1", "cls", "pacls"]) && contract.responsesRefusal(contract.planOf({ steps: [{ op: "SNV" }, { op: "pls1", algorithm: "ikpls2" }] }, "fit", { responses: NAMES }), NAMES) === null, together.join(", "));
+  check("pls() learns several together, by \"ikpls1\" and \"ikpls2\", and so do cls(), pacls() and an ensemble", same(together, ["pls1", "cls", "pacls", "PredictionEnsemble"]) && contract.responsesRefusal(contract.planOf({ steps: [{ op: "SNV" }, { op: "pls1", algorithm: "ikpls2" }] }, "fit", { responses: NAMES }), NAMES) === null, together.join(", "));
   check("... and by the other two one so far, which are named as they are written", ["simpls", "dspls"].every((algorithm) => contract.responsesRefusal(contract.planOf({ steps: [{ op: "pls1", algorithm }] }, "fit", { responses: NAMES }), NAMES)?.message === `pls({ algorithm: "${algorithm}" }), unlike pls(), works with one response so far, and ${HAS}: give it data.response("Moisture"). PATworks takes several.`));
 
   // By name, as PATworks' help and source say it (the engine's models and steps, and the first of a later family).

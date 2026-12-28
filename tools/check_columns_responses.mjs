@@ -303,7 +303,9 @@ console.log("\nWhat works with one response so far says so, behind these steps t
   }
   const step = byHeat();
   await refused("splitConformal()", () => pw.splitConformal(chain(step)).fit(complete), "SEVERAL_RESPONSES: splitConformal() works with one response so far", go);
-  await refused("predictionEnsemble()", () => pw.predictionEnsemble([chain(step), chain(step, 2)]).fit(complete), "SEVERAL_RESPONSES", "predictionEnsemble() works with one response so far", go);
+  const whole = await (await chain(step).fit(complete)).predict(complete);
+  const both = await (await pw.predictionEnsemble([chain(step), chain(step)]).fit(complete)).predict(complete);
+  check("predictionEnsemble() of two such models gives what one gives, bit for bit", same(both.values, whole.values) && both.cols === 3);
   const screen = (data) => () => pw.screenPLS({ temperature: [step] }, [1, 2], data, { foldIds: folds });
   await refused("screenPLS()", screen(complete), "SEVERAL_RESPONSES: screenPLS() works with one response so far", go);
   await refused("... which has no place for such a step with one response either", screen(complete.response("Fat")), "UNSUPPORTED_PIPELINE", "fitSteps()");

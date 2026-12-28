@@ -449,6 +449,23 @@ function checkReferences(fitted, dataset, what = "data", all = true) {
   if (ids.length) throw new PatworksError("NON_FINITE", `These rows have missing or infinite reference values: ${ids.join(", ")}. The model learned without such rows (missingY: "omit"): leave them out here too, with ${what}.whereReferences().`, { ids, id: "MATLAB:validators:mustBeFinite" });
 }
 
+/** The references in `dataset` that `what` holds against the predictions of `fitted`: its y, or of a model of several responses a row of values for each spectrum, found by name. */
+function referencesFor(fitted, dataset, what) {
+  const { axis, responseNames } = fitted;
+  if (responseNames) return severalPart.now.referencesOf({ model: true, axis, responseNames }, dataset, what); // (each class says itself that it was disposed)
+  checkReferences(fitted, dataset);
+  return dataset.y;
+}
+
+/** R² of `values` against `truth`, rows of `q` responses: the mean over these, as PATworks' score. */
+function meanR2(truth, values, q, weights) {
+  const each = Array.from({ length: q }, (_, j) => scoreResponse(truth.filter((_, k) => k % q === j), values.filter((_, k) => k % q === j), weights).r2);
+  return each.reduce((sum, v) => sum + v) / q;
+}
+
+/** What a model tells of the responses of `source`: the name and the unit of one, or those of several. */
+const responsesOf = (source) => (source.responseNames?.length > 1 ? { responseNames: source.responseNames, responseUnits: source.responseUnits } : { responseName: source.responseName, responseUnit: source.responseUnit });
+
 /**
  * The matrices of a call, { what it is called: { values, rows, cols, names } },
  * as a list, with the columns of all in the order of the first that has names
@@ -10474,13 +10491,13 @@ class ConformalTemplate {
   }
 }
 
-/** R² of what the fitted `model` predicts of `dataset`; options as FittedConformal's score(). `takes` refuses rows it cannot use. */
+/** R² of what the fitted `model` predicts of `dataset`, of several responses their mean; options as FittedConformal's score(). `takes` refuses rows it cannot use, and gives their references. */
 async function weightedR2(model, dataset, options, takes) {
   dataset = stable(dataset); // read again after an await
   const o = workflowOptions("score", options, ["weights", "sampleWeights"]);
   if (o.weights !== undefined && o.sampleWeights !== undefined) throw new PatworksError("INVALID_OPTION", "Give the weights once, not as weights and sampleWeights.");
   const given = o.weights ?? o.sampleWeights;
-  takes(dataset);
+  const references = takes(dataset);
   let w = null;
   if (given !== undefined) {
     if (!given || typeof given.length !== "number" || given.length !== dataset.rows || !Array.from(given).every((v) => typeof v === "number")) {
@@ -10488,7 +10505,7 @@ async function weightedR2(model, dataset, options, takes) {
     }
     w = Float64Array.from(given);
   }
-  return scoreResponse(dataset.y, (await model.predict(dataset)).values, w).r2;
+  return meanR2(references, (await model.predict(dataset)).values, model.responseNames?.length ?? 1, w);
 }
 
 class FittedConformal {
@@ -10550,8 +10567,9 @@ class FittedConformal {
   // Gaps for a first step that fills them; not for a model that imputes, which PATworks' SplitConformalRegressor refuses.
   #takes(dataset, response = false) {
     checkDataset(dataset, "This conformal model");
-    if (response) checkReferences(this.model, dataset);
-    checkInput(planOf(this.template.template, "splitConformal"), dataset, { response });
+    const references = response && referencesFor(this.model, dataset, "score()");
+    checkInput(planOf(this.template.template, "splitConformal"), dataset, { response: response && !this.model.responseNames });
+    return references;
   }
 
   /** The interval half-width at `coverage`: { quantileRank, quantile, width, unbounded }. */
@@ -15965,7 +15983,9 @@ class FittedMultiBlock {
  * on the same rows. Options: method ("mean" | "median"), weights (fixed,
  * nonnegative), cvWeighting (weights 1/MSE of out-of-fold predictions over
  * numWeightFolds = 3 shuffled folds, seed 2300; with groups: true, or the
- * name of a column, whole groups of the dataset stay together).
+ * name of a column, whole groups of the dataset stay together). Several
+ * responses are averaged each by itself, with one weight for a member: the MSE is
+ * that of all of them together, as in PATworks.
  */
 export function predictionEnsemble(members, options = {}) {
   const f = "predictionEnsemble()";
@@ -16012,6 +16032,7 @@ class EnsembleTemplate {
     checkDataset(dataset, "fit()");
     dataset = stable(dataset); // read again after an await: the rows as they are at the call
     checkInput(planOf(this, "predictionEnsemble"), dataset, { response: true });
+    for (const part of severalFile(dataset)) await part.get();
     const o = this.options;
     const count = this.members.length;
     let memberWeights = o.weights ? o.weights.slice() : Array(count).fill(1 / count);
@@ -16032,8 +16053,8 @@ class EnsembleTemplate {
         const values = await outOfFold(m, dataset, weightFoldIds, undefined, em);
         warnings.push(...em.warnings.map((text) => `Weight of member ${k + 1}: ${text}`));
         let sum = 0;
-        for (let i = 0; i < dataset.rows; i++) sum += (values[i] - dataset.y[i]) ** 2;
-        cvErrors.push(sum / dataset.rows);
+        for (let i = 0; i < values.length; i++) sum += (values[i] - dataset.Y[i]) ** 2; // (of all responses together)
+        cvErrors.push(sum / values.length);
       }
       if (!cvErrors.every(Number.isFinite)) throw regressorFailure("patworks:regression:EnsembleWeights", "Out-of-fold member errors must be finite.");
       if (cvErrors.some((e) => e > 0)) {
@@ -16063,8 +16084,7 @@ class FittedEnsemble {
     this.memberWeights = Float64Array.from(memberWeights);
     this.cvErrors = cvErrors ? Float64Array.from(cvErrors) : null;
     this.weightFoldIds = weightFoldIds;
-    this.responseName = dataset.responseName;
-    this.responseUnit = dataset.responseUnit;
+    Object.assign(this, responsesOf(dataset));
     // The training axis, as the other fitted models carry it (a transfer's withModel checks it).
     this.axis = dataset.axis.slice();
     this.axisUnit = dataset.axisUnit;
@@ -16072,7 +16092,7 @@ class FittedEnsemble {
     this.disposed = false;
   }
 
-  /** Each member's predictions of `dataset`: one Float64Array per member. */
+  /** Each member's predictions of `dataset`: one Float64Array per member, of several responses row by row. */
   async predictMembers(dataset) {
     return (await this.#members(dataset)).map((p) => p.values);
   }
@@ -16080,9 +16100,10 @@ class FittedEnsemble {
   #takes(dataset, response = false) {
     if (this.disposed) throw new PatworksError("STALE_HANDLE", "This fitted ensemble was disposed.");
     checkDataset(dataset, "This ensemble");
-    if (response) checkReferences(this, dataset);
+    const references = response && referencesFor(this, dataset, "score()");
     // Gaps only when every member's first step fills them, as at fit.
-    checkInput(planOf(this.template, "predictionEnsemble"), dataset, { response });
+    checkInput(planOf(this.template, "predictionEnsemble"), dataset, { response: response && !this.responseNames });
+    return references;
   }
 
   async #members(dataset) {
@@ -16091,7 +16112,7 @@ class FittedEnsemble {
     const out = [];
     for (const m of this.members) {
       const p = await m.predict(dataset);
-      if (!p.values.every(Number.isFinite)) throw regressorFailure("patworks:regression:EnsemblePrediction", "Each member must return aligned finite numeric responses.");
+      if (p.values.length !== dataset.rows * (this.responseNames?.length ?? 1) || !p.values.every(Number.isFinite)) throw regressorFailure("patworks:regression:EnsemblePrediction", "Each member must return aligned finite numeric responses.");
       out.push(p);
     }
     return out;
@@ -16103,7 +16124,7 @@ class FittedEnsemble {
     const ids = dataset?.ids?.slice(); // before the await, as the members read the rows
     const predicted = await members;
     const parts = predicted.map((p) => p.values);
-    const values = new Float64Array(ids.length);
+    const values = new Float64Array(parts[0].length);
     for (let i = 0; i < values.length; i++) {
       if (this.method === "median") {
         const sorted = parts.map((p) => p[i]).sort((a, b) => a - b);
@@ -16115,7 +16136,7 @@ class FittedEnsemble {
         values[i] = total;
       }
     }
-    return new Predictions(ids, values, this.responseName, this.responseUnit, [...new Set(predicted.flatMap((p) => p.warnings ?? []))]);
+    return predictionsOf(ids, values, this, [...new Set(predicted.flatMap((p) => p.warnings ?? []))]);
   }
 
   /** R² of the ensemble's predictions of `dataset` (PATworks' score); { weights } as the score() of a splitConformal() model. */

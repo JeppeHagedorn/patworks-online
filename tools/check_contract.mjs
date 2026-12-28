@@ -652,6 +652,17 @@ const otherwise = [];
 const together = [];
 /** The routes that take a model which learns several: how the folds of a cross-validation go, and its predictions in what the route gives. */
 const LEARN_SEVERAL = { fit: [null, ([predicted]) => predicted], cv: [foldIds, ({ predicted }) => predicted], splits: [Array.from(kfold.foldIds), ([predicted]) => predicted], grid: [foldIds, ([, predicted]) => predicted], nested: [foldIds, ([, , predicted]) => predicted] };
+/** What a model around others predicts, of [its values, its weights], by a fit() of each of them. */
+const COMBINED = {
+  conformal: async (make) => {
+    const { trainingIndices } = await pw.splitConformal(make(), { coverage: 0.8 }).fit(several);
+    return Array.from((await (await make().fit(several.take(trainingIndices))).predict(several)).values);
+  },
+  ensemble: async (make, weights = [0.5, 0.5]) => {
+    const [a, b] = await Promise.all([make(), partner(false)].map(async (member) => (await (await member.fit(several)).predict(several)).values));
+    return Array.from(a, (v, k) => v * weights[0] + b[k] * weights[1]);
+  },
+};
 /** One cell on the dataset of two responses. What runs there and learns none gives what it gives with one; what learns them predicts both, a cross-validation as the refit of every fold by hand. */
 const withSeveral = async (section, row, column, route, make) => {
   const c = put(section, row, column, await cell(() => ROUTES[route](make, several)));
@@ -668,6 +679,11 @@ const withSeveral = async (section, row, column, route, make) => {
     if (predicted.length !== 2 * n || !predicted.every(Number.isFinite)) otherwise.push(`${row}, ${column}: ${predicted.length} predictions of ${n} rows`);
     const verdict = folds ? agreement({ ok: true, value: { predicted } }, await cell(() => byHand(make, several, folds))) : "bits";
     if (verdict !== "bits") otherwise.push(`${row}, ${column}: ${verdict}`);
+  } else if (learns && (route === "conformal" || route.startsWith("ensemble"))) {
+    together.push(`${row}, ${column}`);
+    const [predicted, weights] = route === "conformal" ? [c.value[0]] : route === "ensemble" ? [c.value] : [c.value[0], c.value[2]];
+    const wanted = await COMBINED[route === "conformal" ? route : "ensemble"](make, weights);
+    if (predicted.length !== 2 * n || !wanted.every((v, k) => Object.is(v, predicted[k]))) otherwise.push(`${row}, ${column}: the predictions are not those of the models it holds`);
   } else if (c.token !== (await cell(() => ROUTES[route](make, full))).token) otherwise.push(`${row}, ${column}`);
 };
 for (const model of Object.keys(MODELS)) for (const route of Object.keys(ROUTES)) if (route !== "build") await withSeveral("several responses", model, route, route, () => template(NONE, model));
