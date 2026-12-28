@@ -6968,12 +6968,16 @@ report with its figures; the page draws each as a PNG, puts them into the text o
 file, and only then offers the button. The file asks for nothing from anywhere and needs no network. The
 pictures are light, as the report is in both themes of the device, twice as sharp as
 they are shown (460 to 720 px wide). On paper one is at most 150 mm high; a figure whose panels
-would be too small to read at that height has a wider picture for paper, with two panels beside each other, or several of them. Beer with a cross-validation, a search and a bootstrap: 16
+would be too small to read at that height has a wider picture for paper, with two panels beside each other, or several of them (its lines of numbers stand below the first), as wide as the page whatever its `width`. Beer with a cross-validation, a search and a bootstrap: 16
 pictures, 3.5 MB. Where nobody draws, in Node or in `report.html` saved as text, a
 sentence in the place of each picture says so and names the file with its numbers; so
 does one that cannot be drawn, with the reason. The figures of all reports of a run
 hold at most 120 MB of numbers together with those of `plot()`, whichever comes first. Whatever its
 `width`, a figure is shown about 350 px wide or more, where the screen has that room.
+
+On paper the tables of `writeSpectralPrecisionReport` and `writePairedModelReport`, which
+have up to 15 columns, are whole, across and upright, with or without figures: their pages ask for paper set across, and where a
+browser prints them upright all the same, the letters are 6 pt, 5 pt in the widest.
 
 The numbers of every figure are in `files` as `figure-01-data.csv` and so on, and in the page as a
 link up to 200,000 characters; the spectra of a study are longer, which the page

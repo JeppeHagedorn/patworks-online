@@ -42,12 +42,13 @@ td.long{min-width:12rem}
  * The style of figures (extraStyle in PATworks' Report.m): a frame is as wide as
  * its picture, and on paper both are on one page. One that may take little of the
  * page keeps a width at which its letters can be read. A picture that would be
- * too high for paper has another one for it (report-pictures.js, which knows the 150 mm).
+ * too high for paper has another one for it (report-pictures.js, which knows the 150 mm), as wide as the paper
+ * whatever the figure may take of the page.
  */
 const FIGURE_STYLE = `<style>
 figure{margin-left:0;width:fit-content}figure img{margin:0}figcaption{width:0;min-width:100%}figure{min-width:min(100%,22rem)}.pw-paper{display:none}
 @media (max-width:52rem){figure{max-width:100%!important;padding:.5rem}}
-@media print{figure{break-inside:avoid;box-shadow:none;padding:4pt}figure img{max-height:150mm;width:auto}.pw-screen{display:none}.pw-paper{display:block}.pw-paper+.pw-paper{margin-top:4mm}.pw-note{break-after:avoid}.pw-data{display:none}}
+@media print{figure{break-inside:avoid;box-shadow:none;padding:4pt}figure img{max-height:150mm;width:auto}figure:has(.pw-paper){max-width:100%!important}.pw-screen{display:none}.pw-paper{display:block}.pw-paper+.pw-paper{margin-top:4mm}.pw-note{break-after:avoid}.pw-data{display:none}}
 </style>`;
 
 /** Half of a character pair, which no file can hold, as the sign for an unreadable one. */
@@ -62,11 +63,11 @@ function fileLater(name, make) {
   return { get, set, enumerable: true, configurable: true };
 }
 
-/** Several { name: text } as one, without reading those that are not written yet. `named`: what a file is called there. */
+/** Several { name: text } as one, without reading those that are not written yet; also of files that were frozen. `named`: what a file is called there. */
 export function filesOf(parts, named = (name) => name) {
   const all = {};
   for (const files of parts) {
-    for (const [name, one] of Object.entries(Object.getOwnPropertyDescriptors(files))) Object.defineProperty(all, named(name), one.get ? fileLater(named(name), one.get) : one);
+    for (const [name, one] of Object.entries(Object.getOwnPropertyDescriptors(files))) Object.defineProperty(all, named(name), one.get ? fileLater(named(name), one.get) : { ...one, writable: true, configurable: true });
   }
   return all;
 }

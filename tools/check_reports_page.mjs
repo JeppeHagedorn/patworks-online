@@ -431,6 +431,96 @@ for (const [name, report] of Object.entries(all)) {
   await page.context().close();
 });
 
+section("a figure that is divided for paper", async () => {
+  const page = await go("?lv=2");
+  const made = await page.evaluate(async () => {
+    const [pw, { withPictures }, { figurePNG }] = await Promise.all([import("./patworks.js"), import("./report-pictures.js"), import("./figure.js")]);
+    await pw.load();
+    const cal = (await pw.datasets.load("beer")).role("calibration");
+    const figure = await pw.plots.innerRelation(await pw.pipeline(pw.snv(), pw.pls({ components: 6 })).fit(cal), cal, { components: [1, 2, 3, 4, 5, 6] });
+    const report = (await pw.report.create("Divided")).addSection("One").addFigure(figure, { caption: "Narrow", width: 30 }).content();
+    const { html } = await withPictures(report.html, report.figures);
+    // What the pictures are to be: the lines of numbers and the note about them below the panels that they are about.
+    const urlOf = async (part) => {
+      const bytes = new Uint8Array(await (await figurePNG({ ...figure, ...part }, { width: 1000, theme: "light" })).arrayBuffer());
+      return `data:image/png;base64,${btoa(Array.from(bytes, (byte) => String.fromCharCode(byte)).join(""))}`;
+    };
+    const expected = [await urlOf({ panels: figure.panels.slice(0, 4), title: `${figure.title} (1 of 2)` }), await urlOf({ panels: figure.panels.slice(4), title: `${figure.title} (2 of 2)`, card: undefined, note: undefined })];
+    const pictures = [...new DOMParser().parseFromString(html, "text/html").querySelectorAll(".pw-paper")].map((image) => image.getAttribute("src"));
+    return { html, card: figure.card, note: figure.note, same: expected.map((url, k) => url === pictures[k]), count: pictures.length };
+  });
+  check("the figure has lines for LV1 to LV4, and a note about them", [made.card.map((line) => /LV ?\d/.exec(line)?.[0].replace(" ", "")), /Above are the lines of the first 4 of 6 components/.test(made.note)], [["LV1", "LV2", "LV3", "LV4"], true]);
+  check("... which stand below the first of its two pictures, where these panels are, and not below the second", [made.count, made.same], [2, [true, true]]);
+  const { letters, onPaper, pictures } = await openedAlone(made.html, { width: 1024 });
+  check("one that may take 30 % of the page takes on paper the width that its pictures there are made for; on screen it stays narrow", [letters >= 6.5, onPaper, pictures[0].shown < 400], [true, true, true]);
+  await page.context().close();
+});
+
+section("the tables of the precision and the comparison report on paper", async () => {
+  const page = await go("?lv=2");
+  const reports = await page.evaluate(async () => {
+    const pw = await import("./patworks.js");
+    await pw.load();
+    const all = {};
+    const ids = Array.from({ length: 64 }, (_, i) => `s${i}`);
+    const wave = (k) => Math.sin(1.7 * k + 0.3 * Math.sin(k));
+    // Usual numbers and names; and small numbers, long words, and names that have no place to break.
+    for (const [how, size, conditions, names, models] of [
+      ["usual", 1, ["static", "moving belt at 0.5 m/s", "free fall", "probe"], ["Extract", "Water"], ["SNV", "Savitzky-Golay second derivative, PLS with 12 components"]],
+      ["hard", 1 / 3000, ["Polypropylene", "moving belt at 0.5 m/s", "probe_with_a_long_unbroken_identifier_number_7", "Homogenised_M"], ["Crystallinity", "MOISTURE_WWWW"], ["raw_spectra_support_vector_regression_radial_basis", "B"]],
+    ]) {
+      const X = Float64Array.from({ length: 64 * 3 }, (_, k) => size * (1 + 0.1 * wave(k) + 0.03 * wave(7 * k)));
+      const study = { Material: ids.map((_, i) => `m${i % 2}`), Condition: ids.map((_, i) => conditions[i % 4]), Preparation: ids.map((_, i) => `p${i >> 3}`), Laboratory: ids.map((_, i) => `L${i >> 5}`) };
+      const precision = await pw.assessSpectralPrecision({ X, rows: 64, cols: 3 }, study, { numSimulations: 20, targetSD: 0.05 * size, model: [[1, 0], [0, 1], [0, 0]], responseNames: names });
+      const Y = Float64Array.from({ length: 128 }, (_, k) => size * (10 + (k % 7)));
+      const data = new pw.Dataset({ ids, axis: [1, 2, 3], X, Y, responseNames: names });
+      const guess = (error) => ({ ids, responseNames: names, values: Y.map((v, k) => v + size * error * (wave(k + error) - 0.3)) });
+      const compared = await pw.pairedModelComparison(data, guess(0.12), guess(0.05), { responseNames: names, batches: ids.map((_, i) => `b${i % 5}`), bootstrapUnit: "batch", numBootstraps: 50, modelNames: models });
+      all[`precision, ${how}`] = pw.writeSpectralPrecisionReport(precision).html;
+      all[`comparison, ${how}`] = pw.writePairedModelReport(compared).html;
+    }
+    return all;
+  });
+  await page.context().close();
+  const context = await browser.newContext();
+  const paper = await context.newPage();
+  /** What of the tables is not whole at this width of the page: a table or a cell that sticks out, a number in two lines, a row of more than a quarter of the page. */
+  const faults = () => paper.evaluate(() => {
+    const [right, tall] = [document.body.getBoundingClientRect().right, innerHeight / 4];
+    const lines = (cell) => { const range = document.createRange(); range.selectNodeContents(cell); return new Set([...range.getClientRects()].map(({ top }) => Math.round(top))).size; };
+    return [...document.querySelectorAll("table")].flatMap((table) => {
+      const name = table.parentElement.previousElementSibling.textContent.slice(0, 40);
+      const cells = [...table.querySelectorAll("th,td")];
+      return [
+        ...(table.getBoundingClientRect().right > right + 1 ? [`${name}: wider than the page`] : []),
+        ...(cells.some((cell) => cell.scrollWidth > cell.clientWidth + 1) ? [`${name}: a cell is cut`] : []),
+        ...(cells.some((cell) => /^[-\u2212]?\d[\d.]*(?:e-?\d+)?$/.test(cell.textContent) && lines(cell) > 1) ? [`${name}: a number in two lines`] : []),
+        ...([...table.rows].some((row) => row.getBoundingClientRect().height > tall) ? [`${name}: a tall row`] : []),
+      ];
+    });
+  });
+  for (const [name, html] of Object.entries(reports)) {
+    await paper.setContent(html);
+    await paper.emulateMedia({ media: "print" });
+    for (const [size, width, height] of [["Letter", 279.4, 215.9], ["A4", 297, 210]]) {
+      for (const [way, wide, high] of [["across", width, height], ["upright", height, width]]) {
+        // (Less the 12 mm around it, in px.)
+        await paper.setViewportSize({ width: Math.floor(((wide - 24) / 25.4) * 96), height: Math.floor(((high - 24) / 25.4) * 96) });
+        check(`${name}, on ${size} ${way}: every table is whole, no number is in two lines, no row is tall`, await faults(), []);
+      }
+    }
+    await paper.emulateMedia({ media: "screen" });
+    const looks = () => paper.evaluate(() => [...document.querySelectorAll("body *:not(wbr)")].flatMap((node) => { const { x, y, width, height } = node.getBoundingClientRect(); return [x, y, width, height]; }));
+    const onScreenNow = [];
+    for (const width of [390, 1024]) await paper.setViewportSize({ width, height: 768 }), onScreenNow.push(...(await looks()));
+    await paper.setContent(html.replace(/^wbr\{[^]*?(?=<\/style>)/m, "").replaceAll("<wbr>", ""));
+    const before = [];
+    for (const width of [390, 1024]) await paper.setViewportSize({ width, height: 768 }), before.push(...(await looks()));
+    check(`${name}: on screen the rules for paper change nothing`, [before.length === onScreenNow.length, html.includes("@media print"), Math.max(...before.map((v, k) => Math.abs(v - onScreenNow[k]))) < 0.5], [true, true, true]);
+  }
+  await context.close();
+});
+
 section("what is given in place of a report", async () => {
   const page = await go("?lv=4");
   const refusals = await run(page, `const line = await pw.plots.spectra(cal);

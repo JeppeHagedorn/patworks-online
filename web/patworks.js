@@ -12728,17 +12728,15 @@ function csvTable(table) {
 }
 
 function htmlTable(table) {
-  const lines = [`<div class="scroll"><table><thead><tr>${table.columns.map((c) => `<th>${escapeHTML(reportHeading(c))}</th>`).join("")}</tr></thead><tbody>`];
-  for (const row of table.rows) {
-    const cells = table.columns.map((c) => {
+  const head = table.columns.map((c) => escapeHTML(reportHeading(c)).replace(/([a-z])(?=[A-Z])/g, "$1<wbr>"));
+  const rows = table.rows.map((row) =>
+    table.columns.map((c) => {
       const v = row[c];
       if (typeof v === "number") return Number.isNaN(v) ? "N/E" : sprintfG(v, 5);
       return escapeHTML(v === null || v === undefined ? "" : v);
-    });
-    lines.push(`<tr>${cells.map((v) => `<td>${v}</td>`).join("")}</tr>`);
-  }
-  lines.push("</tbody></table></div>");
-  return lines;
+    }),
+  );
+  return [`${tableFor([head, ...rows])}<thead><tr>${head.map((name) => `<th>${name}</th>`).join("")}</tr></thead><tbody>`, ...rows.map(rowHTML), "</tbody></table></div>"];
 }
 
 const REPORT_STYLE = [
@@ -12761,6 +12759,21 @@ const REPORT_STYLE = [
   ".scroll{overflow-x:auto}",
   "</style>",
 ].join("\n");
+
+/** On paper the tables of the two reports below are whole: the rules of the others (MORE_STYLE in reports.js), and columns that go down to their longest number or word; one of 14 letters or more (longCell) may break anywhere, a heading before a capital, and 1.2e-05 nowhere. */
+const TABLES_STYLE = REPORT_STYLE.replace("</style>", `wbr{display:none}
+@page{size:landscape;margin:12mm}
+@media print{body{max-width:none;padding:0;background:#fff;font-size:9pt}.scroll,table{overflow:visible}table{font-size:7pt}thead{display:table-header-group}tr{break-inside:avoid}h2{break-after:avoid}thead th,td{padding:2pt 3pt;vertical-align:top}wbr{display:inline}.long{overflow-wrap:anywhere}td.long{min-width:7em}td.long:last-child{min-width:12em}.tight{font-size:6.5pt}.small{white-space:nowrap}}
+@media print and (orientation:portrait){table{font-size:6pt}thead th,td{padding:2pt 1.5pt}td.long:last-child{min-width:7em}.tight{font-size:5pt}}
+</style>`);
+/** The opening of a table of these `rows` of escaped text: "tight" where its columns, each as wide as its longest word (a .long one 10 letters), are more than an upright page takes at 6 pt; its letters are smaller on paper. */
+const tableFor = (rows) => {
+  const longest = (text) => text.split(/\s+|-(?=[a-z])|<wbr>/).reduce((most, { length }) => Math.max(most, length > 13 ? 10 : length), 0);
+  const letters = rows[0].reduce((sum, _, j) => sum + Math.max(...rows.map((row) => longest(row[j]))), 0);
+  return `<div class="scroll"><table${letters > 120 ? ' class="tight"' : ""}>`;
+};
+const rowHTML = (cells) => `<tr>${cells.map((v) => `<td${longCell(v)}>${v}</td>`).join("")}</tr>`;
+const longCell = (text) => (/\S{14}/.test(text) ? ' class="long"' : /\de-\d+$/.test(text) ? ' class="small"' : "");
 
 const columnsOf = (rows, fallback) => (rows.length ? Object.keys(rows[0]).filter((k) => !Array.isArray(rows[0][k])) : fallback);
 const tableOf = (rows, columns) => ({ columns: columns ?? columnsOf(rows, []), rows });
@@ -12826,7 +12839,7 @@ export function writeSpectralPrecisionReport(assessment, options = {}) {
   const o = a.options;
   const html = [
     `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Spectral precision</title>`,
-    REPORT_STYLE,
+    TABLES_STYLE,
     "</head><body>",
     "<h1>Spectral repeatability and reproducibility</h1>",
     `<p>${a.observations.length} scans used, ${a.exclusions.length} excluded, ${conditions.length} condition(s), ${a.axis.length} spectral channels in ${escapeHTML(a.units)}. Planning scope is ${escapeHTML(o.scope)}. Method of moments on pairs of scans of one material; signed estimates can be negative, reported variances are nonnegative. N/E means not estimable.</p>`,
@@ -14947,17 +14960,13 @@ export function writePairedModelReport(comparison, options = {}) {
   const g5 = (v) => sprintfG(v, 5);
   const html = [
     `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${heading}</title>`,
-    REPORT_STYLE,
+    TABLES_STYLE,
     "</head><body>",
     `<h1>${heading}</h1><p>Differences are ${names[1]} minus ${names[0]}. Negative changes in RMSE or MAE favor ${names[1]}. Bias uses prediction minus reference.</p>`,
     `<p>Evidence from ${escapeHTML(c.source)}. Pairing uses ${escapeHTML(c.identity)}. Each eligible held-out appearance contributes its recorded evaluation weight.</p>`,
-    `<div class="scroll"><table><thead><tr><th>Response</th><th>Usable pairs</th><th>Excluded pairs</th><th>Unique tested scans</th><th>${names[0]} RMSE</th><th>${names[1]} RMSE</th><th>RMSE difference</th><th>MAE difference</th><th>Bias difference</th><th>${names[0]} SEP</th><th>${names[1]} SEP</th><th>${names[0]} Syx</th><th>${names[1]} Syx</th><th>${names[0]} Slope</th><th>${names[1]} Slope</th></tr></thead><tbody>`,
   ];
-  for (const s of c.summary) {
-    const cells = [escapeHTML(s.response), String(s.pairs), String(s.appearances - s.pairs), String(s.uniqueSamples), ...[s.rmseA, s.rmseB, s.deltaRMSE, s.deltaMAE, s.deltaBias, s.sepA, s.sepB, s.syxA, s.syxB, s.slopeA, s.slopeB].map(g5)];
-    html.push(`<tr>${cells.map((v) => `<td>${v}</td>`).join("")}</tr>`);
-  }
-  html.push("</tbody></table></div>");
+  const rows = c.summary.map((s) => [escapeHTML(s.response), String(s.pairs), String(s.appearances - s.pairs), String(s.uniqueSamples), ...[s.rmseA, s.rmseB, s.deltaRMSE, s.deltaMAE, s.deltaBias, s.sepA, s.sepB, s.syxA, s.syxB, s.slopeA, s.slopeB].map(g5)]);
+  html.push(`${tableFor([["Response", "Usable", "Excluded", "Unique", "", "", ...Array(3).fill("difference"), ...Array(6).fill("")], ...rows])}<thead><tr><th>Response</th><th>Usable pairs</th><th>Excluded pairs</th><th>Unique tested scans</th><th class="long">${names[0]} RMSE</th><th class="long">${names[1]} RMSE</th><th>RMSE difference</th><th>MAE difference</th><th>Bias difference</th><th class="long">${names[0]} SEP</th><th class="long">${names[1]} SEP</th><th class="long">${names[0]} Syx</th><th class="long">${names[1]} Syx</th><th class="long">${names[0]} Slope</th><th class="long">${names[1]} Slope</th></tr></thead><tbody>`, ...rows.map(rowHTML), "</tbody></table></div>");
   const entries = [
     ["summary", "summary.csv", "Per-response metrics"],
     ["appearances", "paired-predictions.csv", "Paired predictions, weights and inclusion"],
@@ -14981,7 +14990,7 @@ export function writePairedModelReport(comparison, options = {}) {
       `<h2>Paired uncertainty</h2><p>${sprintfG(100 * c.confidence, 4)}% percentile intervals resample whole ${escapeHTML(c.bootstrapUnit)} units with their paired predictions. They condition on the fitted models and the observed validation design.</p>`,
       `<div class="scroll"><table><thead><tr><th>Response</th><th>Difference</th><th>Lower</th><th>Upper</th><th>Eligible units</th><th>Valid draws</th></tr></thead><tbody>`,
     );
-    for (const b of c.intervals) html.push(`<tr><td>${escapeHTML(b.response)}</td><td>${escapeHTML(b.metric)}</td><td>${g5(b.lower)}</td><td>${g5(b.upper)}</td><td>${String(b.clusters)}</td><td>${String(b.validReplicates)}</td></tr>`);
+    for (const b of c.intervals) html.push(`<tr><td class="long">${escapeHTML(b.response)}</td><td>${escapeHTML(b.metric)}</td><td>${g5(b.lower)}</td><td>${g5(b.upper)}</td><td>${String(b.clusters)}</td><td>${String(b.validReplicates)}</td></tr>`);
     html.push("</tbody></table></div>");
   }
   html.push("<h2>Evidence tables</h2><ul>", ...links, "</ul></body></html>");

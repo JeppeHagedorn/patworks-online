@@ -49,9 +49,8 @@ async function forPaper(figure, onPage, px) {
     const pictures = [];
     let fit = true;
     for (const [k, some] of parts.entries()) {
-      const last = k === parts.length - 1;
-      // (What is said below the panels stands below the last of them.)
-      const part = parts.length > 1 ? { ...figure, panels: some, title: `${title ?? ""} (${k + 1} of ${parts.length})`.trim(), ...(last ? {} : { card: undefined, note: undefined }) } : figure;
+      // (The numbers below the panels are those of the first of them, or of all: they stand below the first picture, and the note that speaks of them with them.)
+      const part = parts.length > 1 ? { ...figure, panels: some, title: `${title ?? ""} (${k + 1} of ${parts.length})`.trim(), ...(k ? { card: undefined, note: undefined } : {}) } : figure;
       const picture = await figurePNG(part, { width: PAPER_WIDTH, theme: "light" });
       fit &&= (await heightAt(picture, PAPER_WIDTH)) <= PAPER;
       if (!fit && each > 2) break;

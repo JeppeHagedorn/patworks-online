@@ -443,6 +443,10 @@ const figure = await pw.plots.spectra(cal, { colorBy: "response" });
   check("... after figures that are there it counts on, before the provenance", twice.figures.at(-1).id === "figure-17" && times(twice.html, "<style>") === times(whole.html, "<style>") && twice.html.indexOf('id="figure-17"') < twice.html.indexOf("<h2>Provenance</h2>") && twice.html.indexOf('id="figure-17"') > twice.html.indexOf("<h2>Uncertainty</h2>") && twice.metrics === whole.metrics);
   const again = await pw.report.withFigures(more, [{ figure, caption: "Later" }]);
   check("... a second time: into the same section, which is in the contents once", times(again.html, 'id="section-figures"') === 1 && times(again.html, 'href="#section-figures"') === 1 && again.figures.length === 3 && again.html.split('<section id="section-figures">')[1].split("</section>")[0].includes('id="figure-3"') && more.html.split("\n").every((line) => again.html.includes(line)) && again.files["report.html"] === again.html);
+  const written = await calibration(fitted, cal, null, { sections: ["summary"] });
+  const frozen = Object.freeze({ ...written, files: Object.freeze(written.files) });
+  const onFrozen = await pw.report.withFigures(frozen, [{ figure }]).catch((error) => ({ files: {}, fault: error.message }));
+  check("... to a report whose files a script froze: a new one, whose files can be changed", !onFrozen.fault && onFrozen.files["report.html"] === onFrozen.html && onFrozen.html !== frozen.html && frozen.files["report.html"] === frozen.html && Object.values(Object.getOwnPropertyDescriptors(onFrozen.files)).every(({ configurable }) => configurable), onFrozen.fault);
   const blind = await pw.report.withFigures(await calibration(fitted, cal, test, { sections: ["summary"], ...hidden }), [{ figure }]);
   check("... in a report that holds results back it says that it cannot tell what they show", seen(blind.html).includes("Whether they show any of them, the report cannot tell.") && !seen(twice.html).includes("cannot tell"));
 
