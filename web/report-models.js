@@ -1072,7 +1072,7 @@ export function functions(needs) {
     let interpretation = null;
     if (asked.has("interpretation")) {
       const vip = await of("interpretation", "Variable importance (VIP)", async () => {
-        if (typeof fitted.vip !== "function") throw new PatworksError("UNSUPPORTED_MODEL", "VIP needs a model that ends with pls()");
+        if (typeof fitted.vip !== "function") throw new PatworksError("UNSUPPORTED_MODEL", isRotated(fitted) && fitted.base.vip ? "VIP is of the model before the rotation: give model.base" : "VIP needs a model that ends with pls()");
         return fitted.vip();
       });
       const loadings = await of("interpretation", "Loadings of the first components", () => parts.loadingsOf(fitted));
@@ -1441,7 +1441,7 @@ export function functions(needs) {
       const a = fitted.centroids.length / q;
       return { of: "PLSDA", distances: each((i, k) => Math.sqrt(Array.from({ length: a }, (_, c) => (scores[i * a + c] - fitted.centroids[k * a + c]) ** 2).reduce((x, y) => x + y, 0))) };
     }
-    throw new PatworksError("UNSUPPORTED_MODEL", "class distances need a model that ends with simca() or plsda()");
+    throw new PatworksError("UNSUPPORTED_MODEL", isRotated(fitted) ? "the distances to the classes are measured in the scores before the rotation: give model.base" : "class distances need a model that ends with simca() or plsda()");
   }
 
   /** The scores of each sample of `data` on the latent variables of the model: [a list per sample]. (What a rotated model predicts comes from the model before, with the scores of that: its own are those of transform().) */

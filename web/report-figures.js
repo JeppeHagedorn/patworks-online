@@ -22,12 +22,12 @@ export function functions({ Dataset, PatworksError, capital, placeOf, plots }) {
   }
 
   /** Refuse a figure of both sets together that has other numbers than the tables: a step that looks at all rows of a call at once gives them. */
-  function alike(figure, names, wanted) {
+  function alike(figure, names, wanted, filled = false) {
     const { columns } = figure.tables[0];
     names.forEach((name, k) => {
       const own = typeof name === "number" ? columns[name].values : columns.find((column) => column.name === name).values;
       const size = wanted.reduce((most, row) => (Number.isFinite(row[k]) ? Math.max(most, Math.abs(row[k])) : most), 0);
-      if (own.length !== wanted.length || wanted.some((row, i) => Number.isFinite(row[k]) && !(Math.abs(row[k] - own[i]) <= 1e-6 * size))) throw new PatworksError("UNSUPPORTED_MODEL", "a step of this model looks at all samples of a set together, so that a figure of both sets would have other numbers than the tables");
+      if (own.length !== wanted.length || wanted.some((row, i) => Number.isFinite(row[k]) && !(Math.abs(row[k] - own[i]) <= 1e-6 * size))) throw new PatworksError("UNSUPPORTED_MODEL", `${filled ? "the model filled gaps in the calibration spectra when it was fitted, and would fill them otherwise as new rows" : "a step of this model looks at all samples of a set together"}, so that a figure of both sets would have other numbers than the tables`);
     });
     return figure;
   }
@@ -202,7 +202,7 @@ export function functions({ Dataset, PatworksError, capital, placeOf, plots }) {
     }
     const pair = together(ours, test, { y });
     const hushed = { calOnly: false, quiet: heldBack };
-    if (e.diagnostics && e.limits) await add("outlierMap", "diagnostics", "Outlier map: Hotelling T² against Q", 60, async () => alike(await plots.outlierMap(fitted, pair, { colorBy: "role", confidence: e.limits.confidence }), ["T2", "Q"], e.samples.map(({ t2, q }) => [t2, q])), hushed);
+    if (e.diagnostics && e.limits) await add("outlierMap", "diagnostics", "Outlier map: Hotelling T² against Q", 60, async () => alike(await plots.outlierMap(fitted, pair, { colorBy: "role", confidence: e.limits.confidence }), ["T2", "Q"], e.samples.map(({ t2, q }) => [t2, q]), Boolean((fitted.base ?? fitted).imputation) && cal.X.some(Number.isNaN)), hushed);
     if (e.diagnostics?.cooks) await add("cooks", "diagnostics", "Cook's distance of the calibration samples", 80, () => plots.distances(fitted, asFitted, { statistic: "cooks", ...of }));
     if (e.interpretation) {
       const { has, scores, importance } = e.interpretation;

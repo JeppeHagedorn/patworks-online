@@ -410,6 +410,8 @@ console.log("\nMetadataFunctionTransformer: every route calls the function with 
   const fitted = await template.fit(calibration);
   check("what it was fitted with is in stepDetails, and the function in describe()", fitted.stepDetails[0].func === "correctCell" && fitted.stepDetails[0].metadataFields.cell === "Cell no." && template.describe()[0].func === correctCell, JSON.stringify(fitted.stepDetails));
   const bands = await pw.fitSteps([steps.bands], calibration);
+  const bare = await pw.pipeline(pw.pls({ components: 2 })).fit(calibration);
+  check("without a step the features are the columns", JSON.stringify(bare.features) === JSON.stringify(Array.from(calibration.axis, (axis, column) => ({ name: `x${column}`, branch: null, column, axis }))), JSON.stringify(bare.features.slice?.(0, 1)));
   check("computed features are named, and stand at no wavelength", bands.features.length === 3 && bands.transformed.cols === 3 && bands.transformed.axisName === "feature", JSON.stringify(bands.features));
 }
 

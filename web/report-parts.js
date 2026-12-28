@@ -191,7 +191,7 @@ export function functions({ PatworksError, capital, cleaned, columnNames, countO
 
   /** Cook's distance of the calibration samples for the response that the report is of (a model of several needs the references of all in `cal`), the largest first: { limit, rows: [{ SampleID, CooksDistance, Leverage, AboveLimit }], undefined: how many have none }. */
   async function cooksOf(fitted, cal, ids, chosen) {
-    if (typeof fitted.cooksDistance !== "function") throw missing("Cook's distance needs a model that ends with pls(), pcr() or mlr()");
+    if (typeof fitted.cooksDistance !== "function") throw missing(fitted.base && fitted.rotation ? "Cook's distance is of the model before the rotation: give model.base" : "Cook's distance needs a model that ends with pls(), pcr() or mlr()");
     if (!ofTheFit(ids, cal)) throw missing("Cook's distance is defined for the samples that the model was fitted on, and cal does not hold these");
     const rows = fitted.numOmittedRows ? fitted.calibration.ids : ids;
     const found = await fitted.cooksDistance(cal.select(rows));

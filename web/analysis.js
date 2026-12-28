@@ -1743,7 +1743,7 @@ const CORRECTIONS = [
   // The rubber band is exactly 0 at the corners of its hull, the last point among them.
   // A lock says its time alone: `at` is never to be before the publication, or a lock made in between is told nothing; one
   // made soon after it is told that its result "can differ". check_offline.mjs refuses a time that has passed while this is not on main.
-  { at: "2026-12-28T20:00:00Z", builds: ["d6a39539c17b", "8d5a86fdf2c3", "42ce60f23ff0", "598599ecefb1", "253e5b72891c", "6b242d96de59", "84d23a7ec230"], reason: hullNoise, certain: HULL_REMOVED, after: "a rubber band" },
+  { at: "2026-12-28T22:00:00Z", builds: ["d6a39539c17b", "8d5a86fdf2c3", "42ce60f23ff0", "598599ecefb1", "253e5b72891c", "6b242d96de59", "84d23a7ec230"], reason: hullNoise, certain: HULL_REMOVED, after: "a rubber band" },
 ];
 /** Whether a log entry (its `at`), or a saved analysis (its savedAt and app.build), is from before a correction (the first one). False when it does not say. */
 export const beforeCorrection = (at, build = null, which = 0) => Date.parse(at) < Date.parse(CORRECTIONS[which].at) || CORRECTIONS.slice(0, which + 1).some(({ builds }) => builds.includes(build));

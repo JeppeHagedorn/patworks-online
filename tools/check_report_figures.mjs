@@ -242,6 +242,8 @@ same("only the sections that are asked for have theirs", await part({ sections: 
   const left = (items) => items.filter((text) => !lacking.some((one) => text.startsWith(one)));
   check("... (the model before has them)", outside(first) === 2 && first.figures.some(({ caption }) => caption.startsWith("Scores of calibration")), String(outside(first)));
   same("... with gaps that the model fills: T², Q and the scores as of the model before", [left(second.figures.map(({ caption }) => caption)), left(second.notShown.map(({ item }) => item)), outside(second)], [left(first.figures.map(({ caption }) => caption)), left(first.notShown.map(({ item }) => item)), outside(first)]);
+  check("... and the outlier map that is not there is laid to the gaps, not to a step", [first, second].every(({ notShown }) => notShown.some(({ item, reason }) => item.startsWith("Figure: Outlier map") && /^the model filled gaps in the calibration spectra/.test(reason))), JSON.stringify(first.notShown));
+  check("what a rotated model lacks is found in the model before it", lacking.every((what) => second.notShown.some(({ item, reason }) => item.startsWith(what) && reason.endsWith("give model.base"))), JSON.stringify(second.notShown));
   // Behind an imputer and SNV the gaps are filled there, and the steps are applied to every row.
   const behind = await pipeline(pw.pcaImputerStep({ numComponents: 3 }), snv(), pls({ components: 2, missingX: "em" })).fit(torn);
   const beyond = async (fitted) => seen((await pw.report.calibration(fitted, torn, tornTest)).html).match(/\d+ of \d+ (calibration|test) samples? (is|are) outside/g);
@@ -278,6 +280,7 @@ const plsda = await pipeline(snv(), pw.plsda({ components: 2 })).fit(classCal);
     const drawn = figureOf(said, "Scores coloured by class")?.figure.tables[0].columns ?? [];
     const what = `a rotated plsda() ${steps.length ? "behind snv()" : "alone"}`;
     check(`${what}: its report has its own scores, as a table and as a figure`, near(own, table) && [0, 1].every((c) => near(drawn.find(({ name }) => name === `LV${c + 1}`)?.values ?? [], own.filter((_, i) => i % 3 === c))), JSON.stringify(said.notShown));
+    check("... the distances to the classes are laid to the rotation", said.notShown.some(({ item, reason }) => item === "Distances to the classes" && reason.endsWith("give model.base")), JSON.stringify(said.notShown));
     check("... no sentence blames a step, and its matrices say what it is", !/looks at all samples/.test(seen(said.html)) && figureOf(said, "Confusion matrix: test").figure.subtitle.startsWith(`${steps.length ? "SNV + " : ""}PLSDA (3 components, rotated)`), figureOf(said, "Confusion matrix: test").figure.subtitle);
     const blind = await pw.report.classification(rotated, classCal, classTest, hidden);
     same("... held back: the same scores", tableOf(blind, "SampleID,Set,").length ? figureOf(blind, "Scores coloured by class").figure.tables[0].columns.find(({ name }) => name === "LV1").values.length : 0, 60);

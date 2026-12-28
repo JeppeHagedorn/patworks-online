@@ -3335,7 +3335,7 @@ function layoutOf(fitted) {
 const FEATURES = {
   configurable: true,
   get() {
-    return (computedFeatures.get(this) ?? this.keptColumns.map((column, k) => ({ name: `x${column}`, branch: null, column, axis: this.outputAxis[k] }))).map((f) => ({ ...f }));
+    return (computedFeatures.get(this) ?? Array.from(this.keptColumns, (column, k) => ({ name: `x${column}`, branch: null, column, axis: this.outputAxis[k] }))).map((f) => ({ ...f }));
   },
 };
 
