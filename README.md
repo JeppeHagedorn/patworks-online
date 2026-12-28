@@ -7609,7 +7609,8 @@ const lab = pw.datasets.withReferences(spectra, files["lab.csv"], { response: ["
   `NativeMixturesTest`, and in `LSSVMTest` the leave-one-out residuals against
   a fit without each row.
 - **Steps that learn from all of them.** `osc()`, `oplsFilter()`,
-  `directOrthogonalization()`, `eisc()`, `covSelSelector()` and `mcuveSelector()` learn from
+  `directOrthogonalization()`, `eisc()`, `covSelSelector()`, `mcuveSelector()`
+  and `foldPLSSelector()` learn from
   every response at once, before any of these models, in a branch of
   `featureUnion()` and `columnTransformer()` too, and are fitted anew in every
   fold, shuffle and deletion:
@@ -7626,18 +7627,22 @@ const lab = pw.datasets.withReferences(spectra, files["lab.csv"], { response: ["
   The filters keep what is related to any of the responses. `eisc()` estimates a
   constituent spectrum for each (`FittedConstituents` of `pw.fitStep()`, in their
   order), so that none is corrected away as scatter. MC-UVE keeps a
-  channel that is stable for one of them. A shared panel can serve one response
+  channel that is stable for one of them. `foldPLSSelector()` fits one
+  `pls()` of all and has one score for a channel: the VIP and the selectivity
+  ratio pooled over the responses, or the root of the summed squares of its
+  coefficients, each in SDs. A shared panel can serve one response
   and fail another, so look at `rmsecvPerResponse` or `rmsePerResponse`. Where sizes count: CovSel divides
   every response by its SD unless told not to; in `oplsFilter()` and
   `mcuveSelector()` (without `scale: true`) the response with the largest numbers
-  decides the direction, as in `pls()`; OSC, direct orthogonalisation and `eisc()` give
+  decides the direction, as in `pls()`, and in `foldPLSSelector()` without
+  `supportModel: pw.pls({ components: 3, scale: true })`; OSC, direct orthogonalisation and `eisc()` give
   the same in any unit. `selectSamples({ on: "y" })` measures distances in the
   units of the data, which `scale: true` divides away. All need every reference.
   `cls()` and `pacls()` with `pureSpectra`, and `oneClassSvm()`, may stand behind such a step; the
   first two are not cross-validated against several. Checked against NumPy
   written from the definitions (1e-9 to 1e-12: directions, contributions,
-  coefficient moments, corrected spectra, held-out predictions, Cook's distances from refits), by
-  PATworks' tests with several responses (`CovSelSelectorTest`,
+  coefficient moments, corrected spectra, scores of the channels, held-out predictions, Cook's distances from refits), by
+  PATworks' tests with several responses (`CovSelSelectorTest`, `FoldPLSSelectorTest`,
   `MonteCarloUVESelectorTest`, `ProjectionTest`), by a response given three times
   and by another order of the responses.
 - **Rows without a reference.** A calibration row that lacks a value is refused
@@ -11245,9 +11250,9 @@ node tools/check_glucose.mjs
 | `search` | `modelSelection.gridSearch`, `crossValidate` (scoring) | The cross-validations of a grid with shared row-wise prefixes and component paths, a pipeline prepared on folds for repeated responses, `Scoring`/`Aggregation`/`SampleWeights` scores and the ranking. The folds are fold ids or any list of splits. JS: `pw.gridSearch`, `nestedValidate`, `permutationTest` (the loops), `parameterGrid`, `stepGrid`. |
 | `permutation` | `modelSelection.permutationTest`, `metrics.randomizationTest` | Row orders within exchangeability blocks and whole groups on MATLAB's `mt19937ar` (`randperm` as the order of sorted `rand` draws), checks of supplied orders, p-values; the paired sign-flip test, exact or random. JS: `pw.permutationTest`, `pw.randomizationTest`. |
 | `bias_correction` | `regression.BiasCorrectedRegressor`, `regression.correctBias` | Least-squares and bisquare slope/bias per response, bias only, statistics; on the wrapped model's predictions. JS: `pw.biasCorrected`, `pw.correctBias`. |
-| `fold_pls_selector` | `featureSelection.FoldPLSSelector`, `+internal/scoreSupportMask.m` | VIP, selectivity ratio and scaled coefficient of a PLS1 model fitted on the selector's rows; Threshold or TopK with PATworks' tie rule. JS: `pw.foldPLSSelector` (a pipeline step). |
+| `fold_pls_selector` | `featureSelection.FoldPLSSelector`, `+internal/scoreSupportMask.m` | VIP, selectivity ratio and scaled coefficient of a PLS model (of one response or several) fitted on the selector's rows; Threshold or TopK with PATworks' tie rule. JS: `pw.foldPLSSelector` (a pipeline step). |
 | `interval_pls` | `modelSelection.intervalPLSSearch`, `multiIntervalPLSSearch`, `intervalSteps`, `featureSelection.IntervalPLSSelector` | Windows and physical ranges, per-fold preprocessing, path search over counts, forward/backward/exhaustive combinations. JS: `pw.intervalPLSSearch`, `pw.multiIntervalPLSSearch`, `pw.intervalSteps`, `pw.intervalPLSSelector`. |
-| `supervised_pipeline` | `Pipeline` with selector steps, orthogonal filters, the steps of `smoothers`, PCA and the composites | Chains whose selectors and filters learn from the responses (OSC, OPLS, DO, EISC, CovSel and MC-UVE from several together; GLSW from the rows' groups), refitted in every training fold; the layout of the outputs (column, axis value and name of each). |
+| `supervised_pipeline` | `Pipeline` with selector steps, orthogonal filters, the steps of `smoothers`, PCA and the composites | Chains whose selectors and filters learn from the responses (OSC, OPLS, DO, EISC, CovSel, MC-UVE and FoldPLS from several together; GLSW from the rows' groups), refitted in every training fold; the layout of the outputs (column, axis value and name of each). |
 | `compose`, `pca_step` | `compose.ColumnTransformer`, `compose.FeatureUnion`, `decomposition.PCA` as a step | Branches of steps on their own columns, nested, joined in order; names, columns and axis of the outputs; PATworks' checks and identifiers. JS: `pw.columnTransformer`, `pw.featureUnion`, `pw.pca()` in a pipeline. |
 | `variable_selection` | `featureSelection.CARSSelector`, `MCUVESelector`, `SPASelector`, `+internal/{sampleUnitRows,resolveGroupUnits,orthogonalizeColumn}.m` | CARS (schedule, weighted draws, inner RMSECV), MC-UVE (coefficient moments, TopK/Threshold), SPA (projection chain); group draws; MATLAB's mt19937ar stream. JS: `pw.carsSelect`, `pw.mcuveSelect`, `pw.spaSelect`, and the steps `pw.carsSelector`, `pw.mcuveSelector`, `pw.spaSelector`. |
 | `mixture` | `regression.CLS`, `regression.PACLS`, `decomposition.MCR`, `+regression/+internal/mixtureBlock.m`, `mixtureStepwise.m` | Every CLS algorithm (LS, NNLS on spectra and/or concentrations, component masks, stepwise F-test selection, IOT with closure and `EstimateScale`), PACLS with supplied, reduced, residual and prediction-time shapes, MCR-ALS with nonnegativity masks, closure, known spectra, initial spectra and MATLAB-stream random starts; the active-set NNLS with fixed entries and closure. JS: `pw.fitCLS`, `pw.fitPACLS`, `pw.mcr`, and `pw.cls()` / `pw.pacls()` pipeline models. |
@@ -11735,9 +11740,9 @@ identifiers. Indices and fold numbers are 0-based.
   groups and a row-wise split the result warns, as `crossValidate` does.
   Results are JavaScript objects (`results`, `subsets`) rather than tables.
   A preprocessing recipe may not change the width (`IntervalPreprocessingWidth`).
-- **Selectors** (`FoldPLSSelector`, `IntervalPLSSelector`) take one response.
-  FoldPLSSelector's supporting model is a `pls()` step (`supportModel`;
-  PATworks' `ModelFactory` is a function handle), not PLS-DA, RobustPLS or
+- **Selectors**: `IntervalPLSSelector` takes one response.
+  FoldPLSSelector's supporting model is a `pls()` step (`supportModel`,
+  of `components` and `scale` alone, fitted by "ikpls1"; PATworks' `ModelFactory` is a function handle), not PLS-DA, RobustPLS or
   HuberPLS. A selector that keeps no variable is an error when it is fitted
   (`patworks:featureSelection:NoFeaturesSelected`: `INVALID_STEP` from `fit`,
   `CV_FAILED` from `crossValidate`); PATworks warns with that identifier and

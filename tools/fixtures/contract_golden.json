@@ -2392,7 +2392,7 @@
     "BackgroundFit": "de9bbcd9 f2ca858d",
     "BEADS": "49d9c2f3 9d4bced8",
     "VSN": "7592c8d6 43a8abed",
-    "FoldPLSSelector": "!28cb2841 !6828d413",
+    "FoldPLSSelector": "ff265d93 !6828d413",
     "IntervalPLSSelector": "!470757b7 !8b11ca89",
     "CARSSelector": "!1c25218c !165ffaac",
     "CARSSelector(groups)": "!1c25218c !165ffaac",
@@ -2982,11 +2982,6 @@
    "code": "NO_SUCCESSFUL_CANDIDATES",
    "id": "patworks:modelSelection:NoSuccessfulCandidates",
    "message": "All 1 candidates failed. First failure [SEVERAL_RESPONSES]: predictorEnvelope() takes one response, and this dataset has 2 (\"first\", \"second\"). Fit one model for each: template.fit(data.response(\"first\")). (patworks:modelSelection:NoSuccessfulCandidates)"
-  },
-  "28cb2841": {
-   "code": "SEVERAL_RESPONSES",
-   "id": null,
-   "message": "foldPLSSelector() works with one response so far, and this dataset has 2 (\"first\", \"second\"): give it data.response(\"first\"). PATworks takes several."
   },
   "299a584a": {
    "code": "UNSUPPORTED_PIPELINE",

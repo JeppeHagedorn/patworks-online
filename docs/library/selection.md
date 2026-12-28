@@ -373,12 +373,12 @@ print(`PLS at best ${Math.min(...all.rmsecv).toFixed(4)}, with ${all.bestCompone
 - Title: Keep important wavelengths, refitted per fold
 - Stage: select
 - Purpose: Keeps the variables with the highest VIP, coefficient or ratio, chosen again in every fold.
-- Use it when: You want PLS on the wavelengths that matter and an error that includes the choice: every training fold ranks and chooses for itself. It helps most when a large part of the spectrum is noise. Compare with PLS on all wavelengths under the same folds, as the example does.
+- Use it when: You want PLS on the wavelengths that matter and an error that includes the choice: every training fold ranks and chooses for itself. It helps most when a large part of the spectrum is noise. Compare with PLS on all wavelengths under the same folds, as the example does. Several responses get one choice for all, led by the one with the largest numbers unless the supporting model has scale: true.
 - Not when: You know which range to trust: cut that. Do not choose once with all samples and cross-validate afterwards: that makes the error too low, as the example shows with reference values dealt out at random. The PLS model behind the ranking needs enough components: with too few it ranks the wrong wavelengths, and the error can be several times that of plain PLS. Every method and number you try is a choice as well.
 - Also called: vip threshold, top k, nested selection, leakage, regression coefficient, selectivity ratio
 - Needs: response
 - Compare with: VIPSelector, IntervalPLSSelector, plsSelectionWorkflow, PLS
-- Evidence: plsfam_reference.json#foldPlsPipeline; plsfam_patworks.json#foldPls[vip: cross-validated pipeline equals the explicit fold-1 fits]
+- Evidence: plsfam_reference.json#foldPlsPipeline; plsfam_patworks.json#foldPls[vip: cross-validated pipeline equals the explicit fold-1 fits]; responses_reference.json#moreSteps.foldPLS
 - Time: 8 s
 
 | Option | What it does | Unit | Default | Start with |

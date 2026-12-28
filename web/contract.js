@@ -145,7 +145,7 @@ export const STEPS = {
   BackgroundFit: smoother,
   BEADS: smoother,
   VSN: { ...smoother, learns: "x" },
-  FoldPLSSelector: selector,
+  FoldPLSSelector: { ...selector, responses: "several" },
   IntervalPLSSelector: selector,
   CARSSelector: { ...selector, responses: 1, rows: byGroupField },
   MCUVESelector: { ...selector, responses: "several", rows: byGroupField },
