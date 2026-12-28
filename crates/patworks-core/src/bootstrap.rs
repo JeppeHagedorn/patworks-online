@@ -4,7 +4,7 @@
 //! `fitBootstrapModel.m`, `alignLatentFactors.m` and
 //! `jackknifePlusRanks.m`.
 //!
-//! The model (a preprocessing chain, then PLS1 or PCA) is refitted on
+//! The model (a preprocessing chain, then PLS or PCA) is refitted on
 //! `B` resampled calibration sets; every replicate's latent vectors are
 //! aligned to the full model's (sign and order, optionally a Procrustes
 //! rotation); per element of each quantity (regression coefficients, VIP,
@@ -15,6 +15,13 @@
 //! and Plagborg-Moller 2019). PLS also gives out-of-bag predictions and
 //! jackknife+-after-bootstrap intervals for new spectra (Kim, Xu and
 //! Barber 2020).
+//!
+//! PLS takes one response or several together ([`run_latent_bootstrap_several`]):
+//! coefficients and VIP then have a column for each (its VIP by the formula of
+//! one response, `SSY_ak = q_ak^2 t_a't_a`, not the pooled one of VIPSelector),
+//! loadings, weights and scores are common to all, and out-of-bag predictions
+//! and query intervals are of each response by itself. The refits use the
+//! template's algorithm.
 //!
 //! Resampling: rows ("samples"), whole groups ("groups"), circular blocks
 //! of consecutive rows ("moving-block"), or the wild bootstrap of the
@@ -38,6 +45,8 @@ use crate::mt19937::Mt19937;
 use crate::pca::{Pca, Solver};
 use crate::pipeline::{FittedPreprocessing, Preprocessing};
 use crate::pls::Pls;
+use crate::pls2::{Algorithm, Pls2, Pls2Options};
+use crate::pls_algorithms::{fit_pls, PlsAlgorithm};
 use crate::specfun::{beta_inc_inv, gamma_inc, norm_ppf};
 use crate::supervised_pipeline::{pick_groups, Chain, ChainItem, FittedChain, Leading};
 use crate::prep_completions::PrepStep;
@@ -308,14 +317,16 @@ impl Default for BootstrapOptions {
     }
 }
 
-/// The template: a preprocessing chain, then PLS1 (`scale`: autoscaled) or
-/// PCA with `components`.
+/// The template: a preprocessing chain, then PLS (`scale`: autoscaled) or PCA
+/// with `components`.
 #[derive(Clone, Debug)]
 pub struct Template {
     pub kind: Kind,
     pub preprocessing: Preprocessing,
     pub components: usize,
     pub scale: bool,
+    /// Of the PLS; not read for a PCA.
+    pub algorithm: PlsAlgorithm,
 }
 
 // ------------------------------------------------------------------ result
@@ -368,6 +379,8 @@ pub struct ReplicateDiagnostics {
     pub alignment_objective_after: f64,
 }
 
+/// Row-major, a row per sample and a column per response; `counts` one per
+/// sample.
 #[derive(Clone, Debug, PartialEq)]
 pub struct OobPrediction {
     pub mean: Vec<f64>,
@@ -376,9 +389,12 @@ pub struct OobPrediction {
     pub upper: Vec<f64>,
     pub residuals: Vec<f64>,
     pub counts: Vec<usize>,
+    /// The mean over the responses.
     pub rmse: f64,
+    pub rmse_per_response: Vec<f64>,
 }
 
+/// Row-major, a row per query spectrum and a column per response.
 #[derive(Clone, Debug, PartialEq)]
 pub struct QueryPrediction {
     pub nominal: Vec<f64>,
@@ -449,13 +465,15 @@ struct Values {
     loadings: Mat,
     weights: Option<Mat>,
     scores: Mat,
-    coef: Vec<f64>,
-    vip: Vec<f64>,
+    /// Variables by responses, as `vip`.
+    coef: Mat,
+    vip: Mat,
     variance_explained: Vec<f64>,
 }
 
 enum LatentModel {
     Pls(Pls),
+    Several(Pls2),
     Pca,
 }
 
@@ -506,11 +524,13 @@ impl FittedRest {
 }
 
 impl FittedModel {
-    /// `groups`: one code per row, for a step that reads them of new rows too.
-    fn predict(&self, x_prefixed: &Mat, groups: Option<&[usize]>) -> Result<Vec<f64>> {
+    /// A row per row of `x_prefixed` and a column per response. `groups`: one
+    /// code per row, for a step that reads them of new rows too.
+    fn predict(&self, x_prefixed: &Mat, groups: Option<&[usize]>) -> Result<Mat> {
         let z = self.preprocessing.transform(x_prefixed, groups)?;
         match &self.model {
-            LatentModel::Pls(pls) => pls.predict(&z),
+            LatentModel::Pls(pls) => pls.predict(&z).map(one_column),
+            LatentModel::Several(pls) => pls.predict(&z),
             LatentModel::Pca => Err(Error::new(
                 "patworks:modelSelection:QueryX",
                 "PCA does not predict.",
@@ -534,6 +554,80 @@ struct Context<'a> {
     rest: Rest,
 }
 
+/// One response as the matrix that several are.
+fn one_column(y: Vec<f64>) -> Mat {
+    Mat {
+        rows: y.len(),
+        cols: 1,
+        data: y,
+    }
+}
+
+/// The parts of a fitted PLS that the bootstrap reads.
+struct PlsParts<'a> {
+    x_loadings: &'a Mat,
+    x_weights: &'a Mat,
+    x_scores: &'a Mat,
+    /// Responses by components.
+    y_loadings: Mat,
+    /// Variables by responses.
+    coef: Mat,
+    explained_x: &'a [f64],
+    stable: usize,
+}
+
+impl LatentModel {
+    /// The PLS of the template on the prepared rows `z`: of one response
+    /// what `pls()` fits, of several one set of components for all.
+    fn fit_pls(z: &Mat, y: &Mat, count: usize, template: &Template) -> Result<LatentModel> {
+        let Template {
+            scale, algorithm, ..
+        } = *template;
+        if y.cols == 1 {
+            return fit_pls(z, &y.data, count, scale, algorithm).map(LatentModel::Pls);
+        }
+        let algorithm = match algorithm {
+            PlsAlgorithm::Ikpls1 => Algorithm::Ikpls1,
+            PlsAlgorithm::Ikpls2 => Algorithm::Ikpls2,
+            other => Algorithm::parse(other.name())?, // (refused, by its name)
+        };
+        let options = Pls2Options {
+            num_components: count,
+            scale,
+            algorithm,
+        };
+        Pls2::fit(z, y, &options).map(LatentModel::Several)
+    }
+
+    fn parts(&self) -> PlsParts<'_> {
+        match self {
+            LatentModel::Pls(m) => PlsParts {
+                x_loadings: &m.x_loadings,
+                x_weights: &m.x_weights,
+                x_scores: &m.x_scores,
+                y_loadings: Mat {
+                    rows: 1,
+                    cols: m.y_loadings.len(),
+                    data: m.y_loadings.clone(),
+                },
+                coef: one_column(m.coef.clone()),
+                explained_x: &m.explained_x_variance_ratio,
+                stable: m.max_stable_components,
+            },
+            LatentModel::Several(m) => PlsParts {
+                x_loadings: &m.x_loadings,
+                x_weights: &m.x_weights,
+                x_scores: &m.x_scores,
+                y_loadings: m.y_loadings.clone(),
+                coef: transpose(&m.coef),
+                explained_x: &m.explained_x_variance_ratio,
+                stable: m.max_stable_components,
+            },
+            LatentModel::Pca => unreachable!("a PCA has no PLS parts"),
+        }
+    }
+}
+
 fn rank_deficient(message: &str) -> Error {
     Error::new("patworks:modelSelection:RankDeficient", message)
 }
@@ -552,7 +646,7 @@ impl Context<'_> {
     fn fit(
         &self,
         rows: &[usize],
-        y_rows: Option<&[f64]>,
+        y_rows: Option<&Mat>,
         count: usize,
         required: usize,
     ) -> Result<(FittedModel, Values)> {
@@ -563,10 +657,11 @@ impl Context<'_> {
                 (FittedRest::Plain(f), z)
             }
             Rest::Chain { chain, .. } => {
-                // PCA has no responses: the chain's steps learn none (checked up front).
+                // PCA has no responses, and several are more than a step here learns
+                // from: the chain's steps then learn none (checked up front).
                 let y: Vec<f64> = match y_rows {
-                    Some(y) => y.to_vec(),
-                    None => vec![f64::NAN; rows.len()],
+                    Some(y) if y.cols == 1 => y.data.clone(),
+                    _ => vec![f64::NAN; rows.len()],
                 };
                 let g = self.groups_of(rows);
                 let (f, z) = chain.fit_from(&x, Some(&y), g.as_deref(), self.state.clone())?;
@@ -576,26 +671,19 @@ impl Context<'_> {
         match self.template.kind {
             Kind::Pls => {
                 let y = y_rows.expect("PLS responses");
-                let pls = Pls::fit(&z, y, count, self.template.scale)?;
-                if pls.max_stable_components < required {
+                let model = LatentModel::fit_pls(&z, y, count, self.template)?;
+                let pls = model.parts();
+                if pls.stable < required {
                     return Err(rank_deficient(
                         "A PLS replicate has insufficient stable components.",
                     ));
                 }
-                let p = z.cols;
+                let (p, q) = (z.cols, y.cols);
                 let k = required;
                 let take = |m: &Mat| m.select_columns(0, k);
-                let loadings = take(&pls.x_loadings);
-                let weights = take(&pls.x_weights);
-                let scores = take(&pls.x_scores);
-                // VIP_j = sqrt(p sum_a SSY_a w_ja^2 / sum_a SSY_a),
-                // SSY_a = q_a^2 t_a't_a, w_a normalised.
-                let explained: Vec<f64> = (0..k)
-                    .map(|a| {
-                        let tt: f64 = (0..scores.rows).map(|i| scores.get(i, a).powi(2)).sum();
-                        tt * pls.y_loadings[a].powi(2)
-                    })
-                    .collect();
+                let loadings = take(pls.x_loadings);
+                let weights = take(pls.x_weights);
+                let scores = take(pls.x_scores);
                 let norms: Vec<f64> = (0..k)
                     .map(|a| {
                         (0..p)
@@ -604,29 +692,36 @@ impl Context<'_> {
                             .sqrt()
                     })
                     .collect();
-                let total: f64 = explained.iter().sum();
-                let vip = (0..p)
-                    .map(|j| {
+                // Of each response c by itself: VIP_jc = sqrt(p sum_a SSY_ac w_ja^2
+                // / sum_a SSY_ac), SSY_ac = q_ac^2 t_a't_a, w_a normalised.
+                let mut vip = Mat::zeros(p, q);
+                for c in 0..q {
+                    let explained: Vec<f64> = (0..k)
+                        .map(|a| {
+                            let tt: f64 = (0..scores.rows).map(|i| scores.get(i, a).powi(2)).sum();
+                            tt * pls.y_loadings.get(c, a).powi(2)
+                        })
+                        .collect();
+                    let total: f64 = explained.iter().sum();
+                    for j in 0..p {
                         let s: f64 = (0..k)
                             .map(|a| (weights.get(j, a) / norms[a]).powi(2) * explained[a])
                             .sum();
-                        (p as f64 * s / total).sqrt()
-                    })
-                    .collect();
+                        vip.data[j * q + c] = (p as f64 * s / total).sqrt();
+                    }
+                }
                 let values = Values {
                     loadings,
                     weights: Some(weights),
                     scores,
-                    coef: pls.coef.clone(),
+                    coef: pls.coef,
                     vip,
-                    variance_explained: pls.explained_x_variance_ratio
-                        [..k.min(pls.explained_x_variance_ratio.len())]
-                        .to_vec(),
+                    variance_explained: pls.explained_x[..k.min(pls.explained_x.len())].to_vec(),
                 };
                 Ok((
                     FittedModel {
                         preprocessing: fitted,
-                        model: LatentModel::Pls(pls),
+                        model,
                     },
                     values,
                 ))
@@ -657,8 +752,8 @@ impl Context<'_> {
                     loadings,
                     weights: None,
                     scores,
-                    coef: Vec::new(),
-                    vip: Vec::new(),
+                    coef: Mat::zeros(0, 0),
+                    vip: Mat::zeros(0, 0),
                     variance_explained: pca.explained_variance_ratio
                         [..required.min(pca.explained_variance_ratio.len())]
                         .to_vec(),
@@ -1316,6 +1411,7 @@ struct Footprint {
     draws: f64,
     jackknife: f64,
     n: f64,
+    responses: f64,
     /// Rows per draw (an upper bound before the draws are made).
     rows_per_draw: f64,
     k: f64,
@@ -1352,11 +1448,12 @@ impl Footprint {
             bytes += n * k * 8.0 * (self.width + j) * (1.0 + 3.0 * keep);
         }
         if self.oob {
-            // The n x B matrix and each replicate's out-of-bag rows and predictions.
-            bytes += 20.0 * n * b;
+            // The n x B matrix (of one response at a time) and each replicate's
+            // out-of-bag rows and predictions.
+            bytes += (4.0 + 16.0 * self.responses) * n * b;
         }
         // Query predictions: each replicate's, the nq x B matrix, mu (nq x n).
-        bytes += self.query_rows * (16.0 * b + 8.0 * n + 64.0);
+        bytes += self.query_rows * (self.responses * (16.0 * b + 64.0) + 8.0 * n);
         bytes
     }
 }
@@ -1431,7 +1528,7 @@ fn failed(k: usize, error: &Error) -> Replicate {
 fn validate(
     template: &Template,
     n: usize,
-    y: Option<&[f64]>,
+    y: Option<&Mat>,
     options: &BootstrapOptions,
 ) -> Result<()> {
     let k = template.components;
@@ -1465,7 +1562,7 @@ fn validate(
             "Too few rows support the requested bootstrap components and deletion fits.",
         ));
     }
-    if template.kind == Kind::Pls && y.is_none_or(|y| y.len() != n) {
+    if template.kind == Kind::Pls && y.is_none_or(|y| y.rows != n || y.cols == 0) {
         return Err(Error::new(
             "patworks:modelSelection:Responses",
             "PLS requires a numeric response row per sample.",
@@ -1572,8 +1669,12 @@ fn quantity_values(values: &Values, q: Quantity) -> (usize, usize, Vec<f64>) {
             let w = values.weights.as_ref().expect("PLS weights");
             (w.rows, w.cols, w.data.clone())
         }
-        Quantity::Reg => (values.coef.len(), 1, values.coef.clone()),
-        Quantity::Vip => (values.vip.len(), 1, values.vip.clone()),
+        Quantity::Reg => (
+            values.coef.rows,
+            values.coef.cols,
+            values.coef.data.clone(),
+        ),
+        Quantity::Vip => (values.vip.rows, values.vip.cols, values.vip.data.clone()),
         Quantity::Scores => (
             values.scores.rows,
             values.scores.cols,
@@ -1591,7 +1692,32 @@ pub fn run_latent_bootstrap(
     axis: Option<&[f64]>,
     options: &BootstrapOptions,
 ) -> Result<BootstrapResult> {
-    run_bootstrap(template, None, x, y, axis, options)
+    let y = y.map(|y| one_column(y.to_vec()));
+    run_bootstrap(template, None, x, y.as_ref(), axis, options)
+}
+
+/// `bootstrapPLS` of the responses `y`, a column for each: the template's
+/// steps or, as in [`run_latent_bootstrap_chain`], a `chain` with the groups
+/// of the rows. With one column it is either of those functions. Of a chain
+/// no step may learn from several responses.
+pub fn run_latent_bootstrap_several(
+    template: &Template,
+    chain: Option<(&Chain, Option<&[usize]>)>,
+    x: &Mat,
+    y: &Mat,
+    axis: Option<&[f64]>,
+    options: &BootstrapOptions,
+) -> Result<BootstrapResult> {
+    let Some((chain, groups)) = chain else {
+        return run_bootstrap(template, None, x, Some(y), axis, options);
+    };
+    if let Some(step) = chain.uses_responses().filter(|_| y.cols > 1) {
+        return Err(Error::new(
+            "patworks:regression:ResponseSize",
+            format!("{step} learns from one response; got {}.", y.cols),
+        ));
+    }
+    run_chain(template, chain, groups, x, Some(y), axis, options)
 }
 
 /// [`run_latent_bootstrap`] with the template's preprocessing given as a
@@ -1611,6 +1737,19 @@ pub fn run_latent_bootstrap_chain(
     groups: Option<&[usize]>,
     x: &Mat,
     y: Option<&[f64]>,
+    axis: Option<&[f64]>,
+    options: &BootstrapOptions,
+) -> Result<BootstrapResult> {
+    let y = y.map(|y| one_column(y.to_vec()));
+    run_chain(template, chain, groups, x, y.as_ref(), axis, options)
+}
+
+fn run_chain(
+    template: &Template,
+    chain: &Chain,
+    groups: Option<&[usize]>,
+    x: &Mat,
+    y: Option<&Mat>,
     axis: Option<&[f64]>,
     options: &BootstrapOptions,
 ) -> Result<BootstrapResult> {
@@ -1718,14 +1857,14 @@ fn run_bootstrap(
     template: &Template,
     chain: Option<(&Chain, Option<&[usize]>)>,
     x: &Mat,
-    y: Option<&[f64]>,
+    y: Option<&Mat>,
     axis: Option<&[f64]>,
     options: &BootstrapOptions,
 ) -> Result<BootstrapResult> {
     let n = x.rows;
     let k = template.components;
     validate(template, n, y, options)?;
-    if !x.is_finite() || y.is_some_and(|y| y.iter().any(|v| !v.is_finite())) {
+    if !x.is_finite() || y.is_some_and(|y| !y.is_finite()) {
         return Err(Error::new(
             "MATLAB:validators:mustBeFinite",
             "X and Y must be finite.",
@@ -1898,6 +2037,7 @@ fn run_bootstrap(
         draws: b as f64,
         jackknife: jn_planned as f64,
         n: n as f64,
+        responses: y.map_or(1.0, |y| y.cols as f64),
         rows_per_draw: max_rows,
         k: k as f64,
         nonscore,
@@ -1974,8 +2114,8 @@ fn run_bootstrap(
     // buildWorkerContext
     let (y_hat, residuals) = if template.kind == Kind::Pls && wild {
         let yh = full_model.predict(&context.x, context.groups_of(&all).as_deref())?;
-        let r: Vec<f64> = y.unwrap().iter().zip(&yh).map(|(a, b)| a - b).collect();
-        (yh, r)
+        let r: Vec<f64> = y.unwrap().data.iter().zip(&yh.data).map(|(a, b)| a - b).collect();
+        (yh.data, r)
     } else {
         (Vec::new(), Vec::new())
     };
@@ -1994,15 +2134,19 @@ fn run_bootstrap(
             } else {
                 k
             };
-            let y_rep: Option<Vec<f64>> = match (template.kind, wild_mult) {
-                (Kind::Pls, Some(v)) => {
-                    Some((0..n).map(|i| y_hat[i] + v[i] * residuals[i]).collect())
-                }
-                (Kind::Pls, None) => Some(rows.iter().map(|&r| y.unwrap()[r]).collect()),
+            let y_rep: Option<Mat> = match (y, wild_mult) {
+                // One multiplier for all responses of a row.
+                (Some(y), Some(v)) => Some(Mat {
+                    data: (0..y.data.len())
+                        .map(|at| y_hat[at] + v[at / y.cols] * residuals[at])
+                        .collect(),
+                    ..*y
+                }),
+                (Some(y), None) => Some(y.select_rows(rows)),
                 _ => None,
             };
             let (model, mut values) = context
-                .fit(rows, y_rep.as_deref(), count, k)
+                .fit(rows, y_rep.as_ref(), count, k)
                 .map_err(|e| e.remap_rows(rows))?;
             if values.loadings.rows != nvars {
                 return Err(Error::new(
@@ -2023,13 +2167,15 @@ fn run_bootstrap(
                             &context.x.select_rows(&oob_rows),
                             context.groups_of(&oob_rows).as_deref(),
                         )
-                        .map_err(|e| e.remap_rows(&oob_rows))?;
+                        .map_err(|e| e.remap_rows(&oob_rows))?
+                        .data;
                     out.oob_rows = oob_rows;
                 }
                 if let Some(q) = &query_prefixed {
                     out.query_pred = model
                         .predict(q, options.query_groups.as_deref())
-                        .map_err(Error::in_query)?;
+                        .map_err(Error::in_query)?
+                        .data;
                 }
             }
             // First appearance of each row: the scores Procrustes target.
@@ -2072,10 +2218,10 @@ fn run_bootstrap(
                 values.scores = Mat::zeros(0, 0);
             }
             if !wants(Quantity::Reg) {
-                values.coef = Vec::new();
+                values.coef = Mat::zeros(0, 0);
             }
             if !wants(Quantity::Vip) {
-                values.vip = Vec::new();
+                values.vip = Mat::zeros(0, 0);
             }
             out.values = Some(values);
             out.diagnostics = ReplicateDiagnostics {
@@ -2346,30 +2492,100 @@ fn score_block(
     (block, extras)
 }
 
-/// `summarizeOOBAndJackknifePlus` for one response.
+/// `summarizeOOBAndJackknifePlus`: each response by itself, the RMSE the mean
+/// over them.
 fn oob_and_jackknife_plus(
     outputs: &[Replicate],
-    y: &[f64],
+    y: &Mat,
     full: &FittedModel,
     query: Option<&Mat>,
     query_groups: Option<&[usize]>,
     confidence: f64,
 ) -> Result<(OobPrediction, Option<QueryPrediction>)> {
+    let (n, q) = (y.rows, y.cols);
+    let nominal = query
+        .map(|qx| full.predict(qx, query_groups).map_err(Error::in_query))
+        .transpose()?;
+    let nq = nominal.as_ref().map(|m| m.rows);
+    let each: Vec<ResponseSummary> = (0..q)
+        .map(|c| summarize_response(outputs, &y.column(c), (c, q), nq, confidence))
+        .collect();
+    let rows = |rows: usize, of: &dyn Fn(&ResponseSummary) -> &[f64]| -> Vec<f64> {
+        (0..rows * q).map(|at| of(&each[at % q])[at / q]).collect()
+    };
+    let counts = each[0].counts.clone();
+    let valid: Vec<usize> = (0..n)
+        .filter(|&i| counts[i] >= 1 && each.iter().all(|r| r.mean[i].is_finite()))
+        .collect();
+    let rmse_per_response: Vec<f64> = (0..q)
+        .map(|c| {
+            if valid.is_empty() {
+                return f64::NAN;
+            }
+            (valid
+                .iter()
+                .map(|&i| (y.get(i, c) - each[c].mean[i]).powi(2))
+                .sum::<f64>()
+                / valid.len() as f64)
+                .sqrt()
+        })
+        .collect();
+    let out = OobPrediction {
+        mean: rows(n, &|r| &r.mean),
+        median: rows(n, &|r| &r.median),
+        lower: rows(n, &|r| &r.lower),
+        upper: rows(n, &|r| &r.upper),
+        residuals: rows(n, &|r| &r.residuals),
+        counts,
+        rmse: rmse_per_response.iter().sum::<f64>() / q as f64,
+        rmse_per_response,
+    };
+    let query = nominal.map(|nominal| QueryPrediction {
+        bootstrap_mean: rows(nominal.rows, &|r| &r.query_mean),
+        lower: rows(nominal.rows, &|r| &r.query_lower),
+        upper: rows(nominal.rows, &|r| &r.query_upper),
+        nominal: nominal.data,
+        confidence,
+    });
+    Ok((out, query))
+}
+
+/// The out-of-bag predictions of one response, and its intervals for the
+/// query spectra (empty without any).
+#[derive(Default)]
+struct ResponseSummary {
+    mean: Vec<f64>,
+    median: Vec<f64>,
+    lower: Vec<f64>,
+    upper: Vec<f64>,
+    residuals: Vec<f64>,
+    counts: Vec<usize>,
+    query_mean: Vec<f64>,
+    query_lower: Vec<f64>,
+    query_upper: Vec<f64>,
+}
+
+/// Column `c` of the `q` that the predictions of `outputs` have; `y` its
+/// references, `nq` the number of query spectra.
+fn summarize_response(
+    outputs: &[Replicate],
+    y: &[f64],
+    (c, q): (usize, usize),
+    nq: Option<usize>,
+    confidence: f64,
+) -> ResponseSummary {
     let n = y.len();
     let b = outputs.len();
     // oob[i][draw] (NaN when not out of bag).
     let mut oob = vec![vec![f64::NAN; b]; n];
-    let nq = query.map_or(0, |q| q.rows);
-    let mut qt = vec![vec![f64::NAN; b]; nq];
+    let mut qt = vec![vec![f64::NAN; b]; nq.unwrap_or(0)];
     for (d, o) in outputs.iter().enumerate() {
         if o.diagnostics.success && !o.oob_rows.is_empty() {
-            for (r, v) in o.oob_rows.iter().zip(&o.oob_pred) {
-                oob[*r][d] = *v;
+            for (r, v) in o.oob_rows.iter().zip(o.oob_pred.chunks_exact(q)) {
+                oob[*r][d] = v[c];
             }
-            if !o.query_pred.is_empty() {
-                for (i, v) in o.query_pred.iter().enumerate() {
-                    qt[i][d] = *v;
-                }
+            for (row, v) in qt.iter_mut().zip(o.query_pred.chunks_exact(q)) {
+                row[d] = v[c];
             }
         }
     }
@@ -2381,14 +2597,14 @@ fn oob_and_jackknife_plus(
     };
     let lo_p = (1.0 - confidence) / 2.0;
     let hi_p = 1.0 - lo_p;
-    let mut out = OobPrediction {
+    let mut out = ResponseSummary {
         mean: vec![f64::NAN; n],
         median: vec![f64::NAN; n],
         lower: vec![f64::NAN; n],
         upper: vec![f64::NAN; n],
         residuals: vec![f64::NAN; n],
         counts: vec![0; n],
-        rmse: f64::NAN,
+        ..ResponseSummary::default()
     };
     for i in 0..n {
         let v = finite(&oob[i]);
@@ -2405,80 +2621,58 @@ fn oob_and_jackknife_plus(
             out.upper[i] = quantile7(&v, hi_p);
         }
     }
-    let valid: Vec<usize> = (0..n)
-        .filter(|&i| out.counts[i] >= 1 && out.mean[i].is_finite())
+    let Some(nq) = nq else { return out };
+    out.query_mean = qt
+        .iter()
+        .map(|row| {
+            let v = finite(row);
+            if v.is_empty() {
+                f64::NAN
+            } else {
+                v.iter().sum::<f64>() / v.len() as f64
+            }
+        })
         .collect();
-    if !valid.is_empty() {
-        out.rmse = (valid
-            .iter()
-            .map(|&i| (y[i] - out.mean[i]).powi(2))
-            .sum::<f64>()
-            / valid.len() as f64)
-            .sqrt();
-    }
-    let query_out = match query {
-        None => None,
-        Some(qx) => {
-            let nominal = full.predict(qx, query_groups).map_err(Error::in_query)?;
-            let bootstrap_mean: Vec<f64> = qt
-                .iter()
-                .map(|row| {
-                    let v = finite(row);
-                    if v.is_empty() {
-                        f64::NAN
-                    } else {
-                        v.iter().sum::<f64>() / v.len() as f64
-                    }
-                })
-                .collect();
-            let mut lower = vec![f64::NAN; nq];
-            let mut upper = vec![f64::NAN; nq];
-            // mu_{-i}(x): median over the draws that left i out.
-            let mut mu = vec![vec![f64::NAN; n]; nq];
-            for i in 0..n {
-                let draws: Vec<usize> = (0..b).filter(|&d| oob[i][d].is_finite()).collect();
-                if draws.is_empty() {
-                    continue;
-                }
-                for (qi, row) in qt.iter().enumerate() {
-                    let v: Vec<f64> = draws
-                        .iter()
-                        .map(|&d| row[d])
-                        .filter(|v| !v.is_nan())
-                        .collect();
-                    mu[qi][i] = median(&v);
-                }
-            }
-            let res: Vec<f64> = out.residuals.iter().map(|v| v.abs()).collect();
-            let active: Vec<usize> = (0..n)
-                .filter(|&i| (0..nq).all(|qi| mu[qi][i].is_finite()) && res[i].is_finite())
-                .collect();
-            if active.len() >= 2 {
-                let (klo, khi) = jackknife_plus_ranks(active.len(), confidence);
-                for qi in 0..nq {
-                    if klo < 1 {
-                        lower[qi] = f64::NEG_INFINITY;
-                        upper[qi] = f64::INFINITY;
-                        continue;
-                    }
-                    let mut lc: Vec<f64> = active.iter().map(|&i| mu[qi][i] - res[i]).collect();
-                    let mut uc: Vec<f64> = active.iter().map(|&i| mu[qi][i] + res[i]).collect();
-                    crate::sort::sort_f64(&mut lc);
-                    crate::sort::sort_f64(&mut uc);
-                    lower[qi] = lc[klo - 1];
-                    upper[qi] = uc[khi - 1];
-                }
-            }
-            Some(QueryPrediction {
-                nominal,
-                bootstrap_mean,
-                lower,
-                upper,
-                confidence,
-            })
+    let mut lower = vec![f64::NAN; nq];
+    let mut upper = vec![f64::NAN; nq];
+    // mu_{-i}(x): median over the draws that left i out.
+    let mut mu = vec![vec![f64::NAN; n]; nq];
+    for i in 0..n {
+        let draws: Vec<usize> = (0..b).filter(|&d| oob[i][d].is_finite()).collect();
+        if draws.is_empty() {
+            continue;
         }
-    };
-    Ok((out, query_out))
+        for (qi, row) in qt.iter().enumerate() {
+            let v: Vec<f64> = draws
+                .iter()
+                .map(|&d| row[d])
+                .filter(|v| !v.is_nan())
+                .collect();
+            mu[qi][i] = median(&v);
+        }
+    }
+    let res: Vec<f64> = out.residuals.iter().map(|v| v.abs()).collect();
+    let active: Vec<usize> = (0..n)
+        .filter(|&i| (0..nq).all(|qi| mu[qi][i].is_finite()) && res[i].is_finite())
+        .collect();
+    if active.len() >= 2 {
+        let (klo, khi) = jackknife_plus_ranks(active.len(), confidence);
+        for qi in 0..nq {
+            if klo < 1 {
+                lower[qi] = f64::NEG_INFINITY;
+                upper[qi] = f64::INFINITY;
+                continue;
+            }
+            let mut lc: Vec<f64> = active.iter().map(|&i| mu[qi][i] - res[i]).collect();
+            let mut uc: Vec<f64> = active.iter().map(|&i| mu[qi][i] + res[i]).collect();
+            crate::sort::sort_f64(&mut lc);
+            crate::sort::sort_f64(&mut uc);
+            lower[qi] = lc[klo - 1];
+            upper[qi] = uc[khi - 1];
+        }
+    }
+    (out.query_lower, out.query_upper) = (lower, upper);
+    out
 }
 
 #[cfg(test)]
@@ -2525,10 +2719,10 @@ mod tests {
         let (n, p) = (8, 6);
         let data = (0..n * p).map(|k| ((k * k) as f64 * 0.7).sin() + 3.0).collect();
         let x = Mat::new(n, p, data).unwrap();
-        let y: Vec<f64> = (0..n).map(|i| (i as f64 * 1.3).cos()).collect();
+        let y = one_column((0..n).map(|i| (i as f64 * 1.3).cos()).collect());
         let snv = crate::json::Value::parse(r#"[{"step": "SNV"}]"#).unwrap();
         let steps = Preprocessing::from_json(&snv).unwrap();
-        let template = Template { kind: Kind::Pls, preprocessing: steps.clone(), components: 1, scale: false };
+        let template = Template { kind: Kind::Pls, preprocessing: steps.clone(), components: 1, scale: false, algorithm: PlsAlgorithm::Ikpls1 };
         let mut query = x.select_rows(&[0, 1, 2]);
         let context = Context { template: &template, x, raw_cols: p, axis: None, state: State::input(p, None), rest: Rest::Plain(steps) };
         let all: Vec<usize> = (0..n).collect();

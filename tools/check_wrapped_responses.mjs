@@ -1,7 +1,7 @@
 // Models of several responses that combine or correct other models, or take the
 // responses as concentrations, through the public API: cls() and pacls() in a
-// pipeline, predictionEnsemble(), splitConformal(), biasCorrected() and
-// multiBlockRegressor().
+// pipeline, predictionEnsemble(), splitConformal(), biasCorrected(),
+// multiBlockRegressor(), and the refits of bootstrapPLS().
 //
 // Each is held to (a) PATworks' own tests of several responses, where it has
 // one; (b) NumPy and SciPy, written from the definitions
@@ -345,6 +345,91 @@ console.log("\nmultiBlockRegressor()\n");
   await refused("names that are not as many as the columns", () => template.fit(cut(cal), { y: table, responseNames: ["a"] }), "INVALID_OPTION", "a name for each of the 3 columns");
   await refused("a step of a block that learns from one response", () => pw.multiBlockRegressor({ preprocessing: { left: [pw.osc()] } }).fit(cut(cal)), "SEVERAL_RESPONSES", 'Block "left": osc() works with one response so far');
   await refused("a model with a fixed library", () => pw.multiBlockRegressor({ estimator: pw.cls({ pureSpectra: [Array.from({ length: channels }, (_, k) => 1 + k)] }) }).fit(cut(cal)), "SEVERAL_RESPONSES", "cls() with pureSpectra predicts one component");
+}
+
+// ------------------------------------------------------------ bootstrapPLS
+
+console.log("\nbootstrapPLS() of several responses\n");
+{
+  const quick = { numBootstraps: 50, method: "percentile", keepBootstraps: true, seed: 5 };
+  const LIMITS = ["original", "lower", "upper", "simultaneousLower", "simultaneousUpper", "standardDeviation"];
+  /** Every third row of a matrix. */
+  const third = ({ values, cols }) => Array.from(values).filter((_, k) => Math.floor(k / cols) % 3 === 0);
+  const results = {};
+  /** The rows of a draw, which come more than once, under names of their own. */
+  const drawn = (d, rows) => {
+    const part = Object.fromEntries(["X", "Y"].map((key) => [key, Float64Array.from({ length: (rows.length * d[key].length) / d.rows }, (_, k, w = d[key].length / d.rows) => d[key][rows[Math.floor(k / w)] * w + (k % w)])]));
+    return new pw.Dataset({ ...d, ...part, ids: rows.map((_, i) => `D${i}`), roles: undefined, samples: undefined, groups: d.groups && rows.map((i) => d.groups[i]) });
+  };
+  for (const [name, wanted] of Object.entries(reference.bootstrap)) {
+    const { components, scale, groups, options } = wanted;
+    const r = (results[name] = await pw.bootstrapPLS(P(pw.pls({ components, scale })), cal, { ...options, ...(groups ? { groups } : { queryX: test }) }));
+    let largest = 0;
+    for (const [key, field, q] of [["reg", "regressionCoefficients", 3], ["vip", "vip", 3], ["loadings", "loadings", components], ["weights", "weights", components]]) {
+      // The sign of a component is free: that of the engine, for the limits too.
+      const [got, by] = [r[field], wanted[key]];
+      const signs = Array.from({ length: q }, (_, j) => (q === 3 && key !== "loadings" && key !== "weights" ? 1 : Math.sign(ofColumn(third(got.original), j, q).reduce((sum, v, i) => sum + v * ofColumn(by.original, j, q)[i], 0))));
+      const mirrored = { lower: "upper", upper: "lower", simultaneousLower: "simultaneousUpper", simultaneousUpper: "simultaneousLower" };
+      for (const limit of LIMITS) {
+        const values = by[limit].map((v, k) => (signs[k % q] > 0 || limit === "standardDeviation" ? v : -by[mirrored[limit] ?? limit][k]));
+        largest = Math.max(largest, apart(third(got[limit]), values, q));
+      }
+      largest = Math.max(largest, apart(got.simultaneousCriticalValue, by.simultaneousCriticalValue, q));
+    }
+    if (wanted.oob) {
+      const { oobPrediction: out, queryPrediction: query } = r;
+      if (!same(Array.from(out.counts), wanted.oob.counts)) largest = Infinity;
+      for (const [got, by] of [[out.mean, wanted.oob.mean], [out.median, wanted.oob.median], [out.rmsePerResponse, wanted.oob.rmsePerResponse], ...["nominal", "lower", "upper"].map((key) => [query[key], wanted.query[key]])]) largest = Math.max(largest, apart(got, by));
+      largest = Math.max(largest, Math.abs(out.rmse / mean(wanted.oob.rmsePerResponse) - 1));
+    }
+    check(`${name}: NumPy with the same draws, largest relative difference ${largest.toExponential(1)} (limit ${LIMIT})`, largest <= LIMIT && same(Array.from(r.resampleIndices[0]), wanted.firstResample) && r.numValid === options.numBootstraps);
+  }
+
+  const { percentile: r } = results;
+  const named = ({ responseNames, responseUnits }) => [responseNames, responseUnits];
+  check("a column for each response in the coefficients and VIP, a value for each in the predictions, with their names", same([r.regressionCoefficients, r.vip, r.loadings].map(({ original: { rows, cols } }) => [rows, cols]), [[channels, 3], [channels, 3], [channels, 3]]) && same([r, r.oobPrediction, r.queryPrediction].map(named), [[NAMES, UNITS], [NAMES, UNITS], [NAMES, UNITS]]) && r.oobPrediction.cols === 3 && r.oobPrediction.mean.length === 78 && r.queryPrediction.lower.length === 27 && same(r.queryPrediction.ids, test.ids));
+  check("the residuals are reference minus median", same(list(r.oobPrediction.residuals), list(cal.Y.map((v, k) => v - r.oobPrediction.median[k]))));
+  const squares = [0, 1, 2].map((j) => mean(ofColumn(r.vip.original.values, j).map((v) => v * v)));
+  check("the VIP of each response has a mean square of 1, and they differ", squares.every((v) => Math.abs(v - 1) < 1e-12) && apart(ofColumn(r.vip.original.values, 0), ofColumn(r.vip.original.values, 1), 1) > 1e-3, squares.join());
+  check("the wild bootstrap predicts no row left out", results["wild, whole groups"].oobPrediction === undefined);
+
+  // PATworks' tests of the bootstrap that have two responses (NativeBootstrapTest)
+  const { regressionCoefficients: scaled, resampleIndices } = await pw.bootstrapPLS(P(pw.standardScale(), pw.pls({ components: 2 })), cal, quick);
+  const byHand = await P(pw.standardScale(), pw.pls({ components: 2 })).fit(drawn(cal, resampleIndices[0]));
+  const transposed = Array.from({ length: channels * 3 }, (_, k) => byHand.coef[(k % 3) * channels + Math.floor(k / 3)]);
+  check("nativePreprocessingIsRefittedForEveryBootstrapDraw: the first is the pipeline fitted on its rows, to the last bit", same(list(scaled.bootstraps.values.subarray(0, channels * 3)), transposed));
+  const [plain, aligned] = await Promise.all(["none", "procrustes"].map((alignment) => pw.bootstrapPLS(2, cal, { ...quick, alignment })));
+  check("plsRegressionAndVipAreInvariantToComponentAlignment", ["regressionCoefficients", "vip"].every((key) => same(list(plain[key].bootstraps.values), list(aligned[key].bootstraps.values))));
+  const limits = async (rows, confidence) => (await pw.bootstrapPLS(2, cal.take([...Array(rows).keys()]), { ...quick, confidence, quantities: "reg", queryX: test })).queryPrediction;
+  const [wide, narrow, edge] = [await limits(18, 0.95), await limits(18, 0.9), await limits(19, 0.95)];
+  check("jackknifePlusLimitsAreInfiniteWhenTheRankDoesNotExist: 18 rows at 0.95 for every response, not at 0.9, nor 19 rows", wide.lower.every((v) => v === -Infinity) && wide.upper.every((v) => v === Infinity) && [narrow, edge].every(({ lower, upper }) => lower.every((v, k) => Number.isFinite(v) && Number.isFinite(upper[k]) && v < upper[k])));
+
+  // Two routes to one answer
+  const twice = new pw.Dataset({ ...cal.response(0), y: undefined, responseName: undefined, responseUnit: undefined, Y: Float64Array.from({ length: 52 }, (_, k) => cal.Y[3 * Math.floor(k / 2)]), responseNames: ["a", "b"], responseUnits: ["", ""] });
+  const options = { ...quick, method: "bca", queryX: test, quantities: ["reg", "vip", "loadings", "weights", "scores"] };
+  const [both, single] = [await pw.bootstrapPLS(3, twice, options), await pw.bootstrapPLS(3, cal.response(0), options)];
+  let largest = 0;
+  for (const key of ["regressionCoefficients", "vip"]) for (const limit of ["lower", "upper", "simultaneousLower"]) for (const j of [0, 1]) largest = Math.max(largest, apart(ofColumn(both[key][limit].values, j, 2), single[key][limit].values, 1));
+  for (const key of ["loadings", "scores"]) largest = Math.max(largest, apart(both[key].upper.values, single[key].upper.values, 3));
+  for (const key of ["lower", "upper", "nominal"]) for (const j of [0, 1]) largest = Math.max(largest, apart(ofColumn(both.queryPrediction[key], j, 2), single.queryPrediction[key], 1));
+  check(`one response given twice has the intervals of the one (${largest.toExponential(1)}, limit 1e-9)`, largest <= 1e-9 && both.oobPrediction.rmsePerResponse.every((v) => Math.abs(v / single.oobPrediction.rmse - 1) < 1e-9) && !("rmsePerResponse" in single.oobPrediction) && !("responseNames" in single));
+  const second = await pw.bootstrapPLS(P(pw.pls({ components: 3, algorithm: 2 })), cal, { ...reference.bootstrap.percentile.options, queryX: test });
+  const between = Math.max(...["regressionCoefficients", "vip", "loadings"].map((key) => apart(second[key].upper.values, r[key].upper.values)));
+  check(`pls({ algorithm: 2 }) refits with it (${between.toExponential(1)}, limit ${LIMIT})`, between > 0 && between <= LIMIT);
+  const other = await pw.bootstrapPLS(3, turned(cal), { ...reference.bootstrap.percentile.options });
+  check("the responses in another order: their columns in that order", Math.max(...ORDER.map((from, j) => apart(ofColumn(other.regressionCoefficients.upper.values, j), ofColumn(r.regressionCoefficients.upper.values, from), 1))) <= LIMIT && same(other.responseNames, ORDER.map((j) => NAMES[j])));
+
+  // The other route of the engine: a step that reads the batches
+  const batches = new pw.Dataset({ ...cal, groups: cal.ids.map((_, i) => `b${i % 4}`), groupName: "Batch" });
+  const centred = P(pw.groupCenterStep({ unseenGroup: "centroid" }), pw.pls({ components: 2 }));
+  const chained = await pw.bootstrapPLS(centred, batches, { ...quick, groups: true, resample: "groups" });
+  const first = await centred.fit(drawn(batches, chained.resampleIndices[0]));
+  const own = Array.from({ length: channels * 3 }, (_, k) => first.coef[(k % 3) * channels + Math.floor(k / 3)]);
+  check("groupCenterStep() before it, whole batches: the first refit is the pipeline fitted on its rows", apart(chained.regressionCoefficients.bootstraps.values.subarray(0, channels * 3), own) <= 1e-12 && chained.oobPrediction.mean.length === 78);
+
+  await refused("a row that lacks one reference", () => pw.bootstrapPLS(2, lacking, quick), "NON_FINITE", "C3");
+  await refused("a step that learns from one response", () => pw.bootstrapPLS(P(pw.osc(), pw.pls({ components: 2 })), cal, quick), "SEVERAL_RESPONSES", "osc() works with one response so far");
+  await refused("an algorithm of one response", () => pw.bootstrapPLS(P(pw.pls({ components: 2, algorithm: "simpls" })), cal, quick), "SEVERAL_RESPONSES", 'pls({ algorithm: "simpls" }), unlike pls(), works with one response so far');
 }
 
 console.log(failures ? `\n${failures} failed` : "\nAll checks of combined and corrected models of several responses passed");

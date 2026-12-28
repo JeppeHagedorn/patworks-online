@@ -30,12 +30,24 @@ the first left singular vector of E'F as weights.
 - multiBlockRegressor: the first 20 channels autoscaled and the other 14
   centred, each block divided by the square root of its summed variances, and a
   PLS with 4 components of both.
+- bootstrapPLS: the rows drawn as make_uncertainty_reference.py draws them
+  (its draws, intervals, bands and matching of components are used), the PLS
+  refitted on each draw, autoscaled in one case; the VIP of each response with
+  its own q_a^2 t_a't_a as weights; the predictions of the rows left out and the
+  jackknife+-after-bootstrap limits of the test rows, a response at a time. For
+  the wild bootstrap one multiplier for all residuals of a row. Every third
+  channel is kept.
 """
 import json
 import pathlib
+import sys
 
 import numpy as np
 from scipy.optimize import nnls
+
+TOOLS = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(TOOLS))
+import make_uncertainty_reference as U  # noqa: E402
 
 HERE = pathlib.Path(__file__).resolve().parents[1] / "crates/patworks-core/tests/fixtures"
 
@@ -81,20 +93,21 @@ def snv(X):
 
 
 class PLS2:
-    """Wold's PLS of several responses, centred."""
+    """Wold's PLS of several responses, centred, or autoscaled."""
 
-    def __init__(self, X, Y, components):
+    def __init__(self, X, Y, components, scale=False):
         self.x, self.y = X.mean(0), Y.mean(0)
-        E, F = X - self.x, Y - self.y
-        W, P, Q = [], [], []
+        sizes = [M.std(0, ddof=1) if scale else np.ones(M.shape[1]) for M in (X, Y)]
+        E, F = (X - self.x) / sizes[0], (Y - self.y) / sizes[1]
+        W, P, Q, T = [], [], [], []
         for _ in range(components):
             w = np.linalg.svd(E.T @ F, full_matrices=False)[0][:, 0]
             t = E @ w
             p, c = E.T @ t / (t @ t), F.T @ t / (t @ t)
             E, F = E - np.outer(t, p), F - np.outer(t, c)
-            W, P, Q = W + [w], P + [p], Q + [c]
-        W, P, Q = (np.array(M).T for M in (W, P, Q))
-        self.B = W @ np.linalg.solve(P.T @ W, Q.T)
+            W, P, Q, T = W + [w], P + [p], Q + [c], T + [t]
+        self.W, self.P, self.Q, self.T = W, P, Q, T = [np.array(M).T for M in (W, P, Q, T)]
+        self.B = W @ np.linalg.solve(P.T @ W, Q.T) / sizes[0][:, None] * sizes[1]
 
     def __call__(self, X):
         return (X - self.x) @ self.B + self.y
@@ -173,6 +186,57 @@ def blocks(X, Y, XT):
     return {"scale": sizes, "predictions": rows(model(new))}
 
 
+def bootstrap(X, Y, XT, A, draws, seed, method, resample, confidence, scale=False, groups=None):
+    (n, p), q = X.shape, Y.shape[1]
+
+    def values(model, reference=None, at=None):
+        explained = model.Q**2 * (model.T**2).sum(0)  # responses x components
+        vip = np.sqrt(p * (model.W**2 @ explained.T) / explained.sum(1))
+        turn = np.eye(A)
+        if reference is not None:
+            turn = U.alignment_matrix(reference.P, model.P)
+        return {"reg": model.B, "vip": vip, "loadings": model.P @ turn, "weights": model.W @ turn}
+
+    full = PLS2(X, Y, A, scale)
+    original = values(full)
+    at, wild = U.draws_for(n, draws, seed, resample, groups)
+    boot = {key: [] for key in original}
+    oob, new = np.full((n, q, draws), np.nan), np.full((len(XT), q, draws), np.nan)
+    for b, i in enumerate(at):
+        model = PLS2(X[i], full(X) + wild[b][:, None] * (Y - full(X)) if wild else Y[i], A, scale)
+        for key, v in values(model, full).items():
+            boot[key].append(v)
+        out = np.setdiff1d(np.arange(n), i)
+        if len(out):
+            oob[out, :, b], new[:, :, b] = model(X[out]), model(XT)
+    jack = None
+    if method == "bca":
+        fits = [values(PLS2(np.delete(X, i, 0), np.delete(Y, i, 0), A, scale), full) for i in range(n)]
+        jack = {key: np.array([fit[key] for fit in fits]) for key in original}
+    result = {
+        "components": A, "scale": scale, "groups": groups,
+        "options": {"numBootstraps": draws, "seed": seed, "method": method, "resample": resample, "confidence": confidence},
+        "firstResample": at[0].tolist(),
+    }
+    for key, v in original.items():
+        block = U.summarize(v, np.array(boot[key]), jack and jack[key], confidence, method)
+        result[key] = {name: rows(m if name == "simultaneousCriticalValue" else m[::3]) for name, m in block.items()}
+    if wild:
+        return result
+    mean, median = np.nanmean(oob, 2), np.nanmedian(oob, 2)
+    error = np.sqrt(((Y - mean) ** 2).mean(0))
+    result["oob"] = {"counts": np.isfinite(oob[:, 0]).sum(1).tolist(), "mean": rows(mean), "median": rows(median), "rmsePerResponse": rows(error)}
+    lower, upper = np.empty((len(XT), q)), np.empty((len(XT), q))
+    k = int(np.floor((1 - confidence) * (n + 1) + 1e-9))
+    for j in range(q):
+        without = np.array([np.median(new[:, j, np.isfinite(oob[i, j])], 1) for i in range(n)]).T
+        off = np.abs(Y[:, j] - median[:, j])
+        lower[:, j] = np.sort(without - off, 1)[:, k - 1]
+        upper[:, j] = np.sort(without + off, 1)[:, n - k]
+    result["query"] = {"nominal": rows(full(XT)), "lower": rows(lower), "upper": rows(upper)}
+    return result
+
+
 def main():
     given = json.loads((HERE / "responses_reference.json").read_text(encoding="utf-8"))
     p, q = given["channels"], len(given["responseNames"])
@@ -187,6 +251,11 @@ def main():
         "conformal": conformal(X, Y, XT),
         "bias": bias(X, Y, XT, YT),
         "blocks": blocks(X, Y, XT),
+        "bootstrap": {
+            "percentile": bootstrap(X, Y, XT, 3, 60, 11, "percentile", "samples", 0.9),
+            "autoscaled, bca": bootstrap(X, Y, XT, 2, 50, 3, "bca", "samples", 0.9, scale=True),
+            "wild, whole groups": bootstrap(X, Y, XT, 2, 50, 7, "bc", "wild-mammen", 0.95, groups=[f"g{i // 2:02d}" for i in range(len(X))]),
+        },
     }
     (HERE / "wrapped_responses_reference.json").write_text(json.dumps(out, separators=(",", ":")) + "\n", encoding="utf-8")
     print("wrote wrapped_responses_reference.json: " + ", ".join(key for key in out if isinstance(out[key], dict)))

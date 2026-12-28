@@ -7752,6 +7752,23 @@ const lab = pw.datasets.withReferences(spectra, files["lab.csv"], { response: ["
 
   References with names are matched by them, rows of numbers are in the order
   of the model. `residuals` are row by row, and `score()` is the mean R².
+- **How sure the coefficients are.** `bootstrapPLS()` refits one model of all
+  responses on every draw. Coefficients and VIP have a column for each; the
+  loadings are those of all together:
+
+  ```js
+  const boot = await pw.bootstrapPLS(template, complete.role("calibration"), { numBootstraps: 500, queryX: complete.role("test") });
+  const fat = boot.responseNames.indexOf("Fat");
+  const { lower, cols } = boot.regressionCoefficients;        // variables x responses
+  lower.values[variable * cols + fat];
+  boot.oobPrediction.rmsePerResponse;                         // of the samples each draw left out; rmse is their mean
+  boot.queryPrediction.upper[i * cols + fat];                 // new spectrum i
+  ```
+
+  The VIP of a response weighs each component by what it explains of that
+  response alone, as in PATworks, and so differs from the one VIP that
+  `VIPSelector` makes of all together. The wild bootstraps give all residuals of
+  a sample the same multiplier, so what belongs together stays so.
 - **Recipes and export.** `recipe()` writes the responses with their units
   (`input.responses`, and `response` null), and `openRecipe()` reads them; the
   recipe says that it needs a version which knows them
@@ -9515,8 +9532,8 @@ r.summary[0].deltaRMSE; r.intervals;        // DeltaRMSE, DeltaMAE, DeltaBias wi
   latent vectors aligned to the full model's (`alignment`: "correlation",
   "procrustes" with `procrustesMode` and `allowReflection`, "none"), and per
   element of each `quantities` block (`regressionCoefficients` and `vip`,
-  variables × 1; `loadings` and `weights`, variables × components; `scores`
-  on request) the `original`, `lower`/`upper` by `method` ("bca", with the
+  variables × 1, or × [several responses](#several-responses); `loadings` and
+  `weights`, variables × components; `scores` on request) the `original`, `lower`/`upper` by `method` ("bca", with the
   delete-one-unit jackknife for the acceleration; "bc", "percentile",
   "basic"; Hyndman–Fan type 7 quantiles), sup-t `simultaneousLower`/`Upper`
   over the variables of each component, `mean`, `standardDeviation`, `bias`
@@ -12091,8 +12108,7 @@ identifiers. Indices and fold numbers are 0-based.
   and GroupCenter read them, and GroupCenter those of `queryX`:
   `QueryMetadata`), and the FittedImputer step is refused
   (`UNSUPPORTED_PIPELINE`; PATworks runs it, on complete spectra, where it
-  fills nothing). Every replicate is fitted with algorithm 1 (`ikpls1`): for
-  `pls({ algorithm: "simpls" })` or `"dspls"` a warning says so. `XAxis` is
+  fills nothing). Every replicate is fitted with the algorithm of the `pls()`. `XAxis` is
   `featureAxis`;
   `ResampleIndices` and jackknife indices are 0-based. `numBootstraps` has
   PATworks' lower bound (50) and the upper bound 2³² − 1 (WebAssembly's

@@ -1222,7 +1222,7 @@ export function pairedIntervals(samples, observed, a, b, weights, clusters, coun
 /**
  * `bootstrapPLS` (`kind` "pls") or `bootstrapPCA` ("pca") of the raw
  * spectra `x` with the preprocessing `steps_json`; `y` the responses
- * (PLS), `axis` (empty for none), `query` new spectra (`query_rows` rows,
+ * (PLS; of several row by row), `axis` (empty for none), `query` new spectra (`query_rows` rows,
  * 0 for none); options as JSON (see `bootstrap_options`).
  * @param {string} kind
  * @param {string} steps_json

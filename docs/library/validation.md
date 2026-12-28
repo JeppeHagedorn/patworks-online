@@ -101,7 +101,7 @@ if (!whole && new Set(cal.groups).size > 1) print("Samples are drawn one by one,
 - Also called: confidence interval, prediction interval, coefficients, regression vector, vip, uncertainty, resampling, jackknife, out of bag
 - Needs: response
 - Compare with: SplitConformalRegressor, VIPSelector, selectionStability, bootstrapPCA
-- Evidence: uncertainty_reference.json#bootstrapPLS; uncertainty_patworks.json#bootstrap[groupsRemainWholeAndJackknifeDeletesGroups]; uncertainty_patworks.json#bootstrap[jackknifePlusRanksAreTheExactOrderStatistics]; uncert2_reference.json#bootstrapGroups
+- Evidence: uncertainty_reference.json#bootstrapPLS; uncertainty_patworks.json#bootstrap[groupsRemainWholeAndJackknifeDeletesGroups]; uncertainty_patworks.json#bootstrap[jackknifePlusRanksAreTheExactOrderStatistics]; uncert2_reference.json#bootstrapGroups; wrapped_responses_reference.json#bootstrap
 
 | Option | What it does | Unit | Default | Start with |
 | --- | --- | --- | --- | --- |
@@ -112,7 +112,7 @@ if (!whole && new Set(cal.groups).size > 1) print("Samples are drawn one by one,
 | groups | true for the batches of the data, the name of another column of the samples, or one label for each. It counts with resample: "groups" and with the two wild ones. A model that centres within batches (GroupCenter) then needs unseenGroup: "centroid": most draws lack a batch | | none | true with resample: "groups" |
 | blockLength (only with resample: "moving-block") | Samples in a block; left out, the cube root of their number | samples | none | as long as neighbours resemble each other |
 | queryX | New spectra: each gets a prediction with an interval for its reference value, in queryPrediction. At 95 % it takes 19 calibration spectra; with fewer it has no end. It counts scans, not batches: with 5 or 10 batches the interval is too narrow for a new one, also with resample: "groups". Not with the wild ones | | none | your new spectra |
-| quantities | What gets intervals: "reg" are the coefficients; hold "vip" against 1, not against zero; "scores" can be added | | ["loadings", "weights", "reg", "vip"] | ["reg", "vip"] |
+| quantities | What gets intervals: "reg" are the coefficients; hold "vip" against 1, not against zero; "scores" can be added. Of several responses "reg" and "vip" have a column for each | | ["loadings", "weights", "reg", "vip"] | ["reg", "vip"] |
 | alignment | How the components of a refit are matched to the original: "correlation" by sign and order, "procrustes" by a rotation. Coefficients and VIP do not depend on it | | "correlation" | "correlation" |
 | procrustesMode (only with alignment: "procrustes") | What the rotation fits: the "scores", the "loadings" or "both" | | "both" | "both" |
 | allowReflection (only with alignment: "procrustes") | Whether that rotation may also mirror | | true | true |

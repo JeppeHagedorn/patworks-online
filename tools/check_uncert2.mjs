@@ -254,9 +254,16 @@ console.log("\nbootstrapPLS and bootstrapPCA with groupCenterStep(): independent
   const imputer = await outcome(() => pw.bootstrapPLS(pw.pipeline(pw.fittedImputerStep(), pw.pls({ components: 2 })), cal, quick));
   check("fittedImputerStep(): still refused, with what to do", imputer.error?.code === "UNSUPPORTED_PIPELINE" && imputer.error.message.includes("complete spectra only"), imputer.error?.message);
 
-  for (const [algorithm, told] of [["simpls", true], ["dspls", true], ["ikpls2", false]]) {
-    const { warnings } = await pw.bootstrapPLS(pw.pipeline(pw.pls({ components: 2, algorithm })), cal, quick);
-    check(`pls({ algorithm: "${algorithm}" }): ${told ? "said that algorithm 1 is fitted" : "nothing to say"}`, warnings.some((text) => text.includes("fits algorithm 1")) === told, warnings.join());
+  // Every refit uses the algorithm of the template: with one response the
+  // coefficients, weights and VIP are those of algorithm 1, the scores of
+  // simpls and dspls have length 1 and so other loadings (PLS.m, "Score scale").
+  const base = await pw.bootstrapPLS(2, cal, { ...quick, quantities: ["reg", "vip", "weights", "loadings"] });
+  for (const algorithm of ["ikpls2", "simpls", "dspls"]) {
+    const template = pw.pipeline(pw.pls({ components: 2, algorithm }));
+    const r = await pw.bootstrapPLS(template, cal, { ...quick, quantities: ["reg", "vip", "weights", "loadings"] });
+    for (const key of ["regressionCoefficients", "vip", "weights"]) within(`pls({ algorithm: "${algorithm}" }): ${key}, every refit, as with algorithm 1`, r[key].bootstraps.values, base[key].bootstraps.values, 1e-6);
+    const { xLoadings } = await (await template.fit(cal)).latentVariables();
+    check(`... the loadings are those of its own fit${algorithm === "ikpls2" ? "" : ", other ones than algorithm 1 gives"}, and nothing is said`, worst(r.loadings.original.values, xLoadings) < 1e-12 && (algorithm === "ikpls2") === worst(r.loadings.original.values, base.loadings.original.values) < 1e-6 && !r.warnings.length, r.warnings.join());
   }
 }
 for (const c of reference.pca) {

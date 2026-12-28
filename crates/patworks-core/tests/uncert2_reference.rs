@@ -20,6 +20,7 @@
 mod common;
 
 use common::{flat, load, load_beer, matrix, number};
+use patworks_core::pls_algorithms::PlsAlgorithm;
 use patworks_core::bootstrap::{
     run_latent_bootstrap, run_latent_bootstrap_chain, BootstrapOptions, IntervalMethod, Kind,
     Quantity, Template,
@@ -48,6 +49,7 @@ fn template(kind: Kind, components: usize) -> Template {
         preprocessing: Preprocessing::default(),
         components,
         scale: false,
+        algorithm: PlsAlgorithm::Ikpls1,
     }
 }
 

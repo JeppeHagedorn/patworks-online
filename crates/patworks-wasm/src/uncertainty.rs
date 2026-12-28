@@ -12,6 +12,7 @@
 
 use crate::{js_error, matrix_of, parse_steps, whole, JsError, MlrModel, PcrModel, PlsModel};
 use patworks_core as core;
+use patworks_core::pls_algorithms::PlsAlgorithm;
 use patworks_core::bootstrap::{
     self, Alignment, BootstrapOptions, IntervalMethod, Jackknife, Kind, ProcrustesMode, Quantity,
     Resample, Template,
@@ -600,6 +601,14 @@ fn bootstrap_options(json: &str) -> Result<BootstrapOptions, JsError> {
     Ok(o)
 }
 
+/// `algorithm` among the bootstrap's options: that of the template's PLS.
+fn algorithm_of(json: &str) -> Result<PlsAlgorithm, JsError> {
+    let value = Value::parse(json).map_err(js_error)?;
+    let name = value.get_ci("algorithm").and_then(Value::as_str);
+    name.map_or(Ok(PlsAlgorithm::Ikpls1), PlsAlgorithm::parse)
+        .map_err(js_error)
+}
+
 fn pack_block(p: &mut Packer, block: &bootstrap::Block) -> Value {
     let (r, c) = (block.rows, block.cols);
     let mut fields = vec![
@@ -662,7 +671,7 @@ fn index_lists(p: &mut Packer, lists: &[Vec<usize>]) -> Value {
 
 /// `bootstrapPLS` (`kind` "pls") or `bootstrapPCA` ("pca") of the raw
 /// spectra `x` with the preprocessing `steps_json`; `y` the responses
-/// (PLS), `axis` (empty for none), `query` new spectra (`query_rows` rows,
+/// (PLS; of several row by row), `axis` (empty for none), `query` new spectra (`query_rows` rows,
 /// 0 for none); options as JSON (see `bootstrap_options`).
 #[wasm_bindgen(js_name = latentBootstrap)]
 #[allow(clippy::too_many_arguments)]
@@ -777,6 +786,7 @@ fn latent_bootstrap_with(
         preprocessing,
         components: whole("NumComponents", components, 1)?,
         scale,
+        algorithm: algorithm_of(options_json)?,
     };
     let x = matrix_of(x, rows, cols)?;
     let mut options = bootstrap_options(options_json)?;
@@ -791,18 +801,24 @@ fn latent_bootstrap_with(
         options.extra_components = 0;
     }
     let axis = (!axis.is_empty()).then_some(axis);
-    let y = (kind == Kind::Pls).then_some(y);
-    let r = match &chain {
-        None => bootstrap::run_latent_bootstrap(&template, &x, y, axis, &options),
-        Some((chain, groups)) => bootstrap::run_latent_bootstrap_chain(
-            &template,
-            chain,
-            groups.as_deref(),
-            &x,
-            y,
-            axis,
-            &options,
-        ),
+    let chain = chain.as_ref().map(|(c, groups)| (c, groups.as_deref()));
+    let r = if kind == Kind::Pls {
+        // As many responses as `y` has values for a row; what is no whole
+        // number of them is refused as responses of another length.
+        let q = (y.len() / x.rows.max(1)).max(1);
+        let y = Mat {
+            rows: if y.len() % q == 0 { y.len() / q } else { 0 },
+            cols: q,
+            data: y.to_vec(),
+        };
+        bootstrap::run_latent_bootstrap_several(&template, chain, &x, &y, axis, &options)
+    } else {
+        match chain {
+            None => bootstrap::run_latent_bootstrap(&template, &x, None, axis, &options),
+            Some((chain, groups)) => bootstrap::run_latent_bootstrap_chain(
+                &template, chain, groups, &x, None, axis, &options,
+            ),
+        }
     }
     .map_err(js_error)?;
 
@@ -950,18 +966,19 @@ fn latent_bootstrap_with(
         ));
     }
     if let Some(o) = &r.oob {
-        fields.push((
-            "oobPrediction",
-            obj(vec![
-                ("mean", p.vector(&o.mean)),
-                ("median", p.vector(&o.median)),
-                ("lower", p.vector(&o.lower)),
-                ("upper", p.vector(&o.upper)),
-                ("residuals", p.vector(&o.residuals)),
-                ("counts", p.counts(&o.counts)),
-                ("rmse", p.num(o.rmse)),
-            ]),
-        ));
+        let mut oob = vec![
+            ("mean", p.vector(&o.mean)),
+            ("median", p.vector(&o.median)),
+            ("lower", p.vector(&o.lower)),
+            ("upper", p.vector(&o.upper)),
+            ("residuals", p.vector(&o.residuals)),
+            ("counts", p.counts(&o.counts)),
+            ("rmse", p.num(o.rmse)),
+        ];
+        if o.rmse_per_response.len() > 1 {
+            oob.push(("rmsePerResponse", p.vector(&o.rmse_per_response)));
+        }
+        fields.push(("oobPrediction", obj(oob)));
     }
     if let Some(q) = &r.query {
         fields.push((

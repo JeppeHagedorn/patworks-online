@@ -1077,7 +1077,7 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
     try {
       result = unpackResult(
         loop === "engine-chain" ? bootstrapChainCall(kind, steps, components, scale, dataset, settings, query) :
-        xengine().latentBootstrap(kind, engineSteps(steps), dataset.X, dataset.rows, dataset.cols, kind === "pls" ? dataset.y : new Float64Array(0), Float64Array.from(dataset.axis), components, scale, JSON.stringify(settings), query ? query.X : new Float64Array(0), query ? query.rows : 0),
+        xengine().latentBootstrap(kind, engineSteps(steps), dataset.X, dataset.rows, dataset.cols, kind === "pls" ? dataset.Y : new Float64Array(0), Float64Array.from(dataset.axis), components, scale, JSON.stringify(settings), query ? query.X : new Float64Array(0), query ? query.rows : 0),
       );
     } catch (error) {
       const all = "patworks:modelSelection:AllReplicatesFailed";
@@ -1143,6 +1143,12 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
       }
     }
     if (result.queryPrediction) result.queryPrediction.ids = query.ids.slice();
+    const { responseNames, responseUnits } = dataset;
+    if (kind === "pls" && responseNames.length > 1) {
+      const named = { responseNames: responseNames.slice(), responseUnits: responseUnits.slice() };
+      Object.assign(result, named);
+      for (const of of [result.oobPrediction, result.queryPrediction]) if (of) Object.assign(of, { cols: responseNames.length, ...named });
+    }
     result.seconds = (performance.now() - started) / 1000;
     return result;
   }
@@ -1183,6 +1189,14 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
    * keptColumns (the variables the model saw; both null after band features or
    * a composite, where featureNames names them).
    *
+   * Of a dataset with several responses one PLS is fitted to all: then
+   * regressionCoefficients and vip have a column for each (its VIP by the
+   * formula of one response, not the pooled one of vip()), and mean, median,
+   * lower, upper, residuals and nominal a value for each, row by row, `cols`
+   * wide. oobPrediction.rmse is the mean over the responses, rmsePerResponse
+   * has each; responseNames and responseUnits are those of the dataset. The
+   * refits use the algorithm of pls().
+   *
    * The resamples are drawn from MATLAB's mt19937ar stream seeded with
    * `seed`, replicate after replicate; PATworks draws replicate b from
    * substream b of an mrg32k3a stream, so the same seed gives other
@@ -1211,8 +1225,7 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
       }
       if (query && !query.groups && steps.some((step) => declared(step).rows.some(({ at }) => at !== "fit"))) throw uncertaintyError("patworks:modelSelection:QueryX", "queryX has no groups, and a step of the template centres each new row by the mean of its own: give them with queryX.withGroups(), or use mode: \"centroid\".");
       const last = resolved.steps[resolved.steps.length - 1];
-      // With one response simpls and dspls have the same coefficients, weights and VIP; their scores have length 1 (PLS.m, "Score scale").
-      if (!["ikpls1", "ikpls2", undefined].includes(last.algorithm)) notes.push(`bootstrapPLS fits algorithm 1 (ikpls1), not the "${last.algorithm}" of the template: the coefficients, weights and VIP are the same to rounding, the loadings and scores are scaled otherwise.`);
+      if (last.algorithm) settings.algorithm = last.algorithm;
       return runLatentBootstrap("pls", plan.loop, steps, last.components, last.scale, dataset, settings, labels, query, notes);
     };
     return viaExtras(run, this, args);
@@ -1410,7 +1423,7 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
       dataset.X,
       dataset.rows,
       dataset.cols,
-      kind === "pls" ? dataset.y : new Float64Array(0),
+      kind === "pls" ? dataset.Y : new Float64Array(0),
       Float64Array.from(dataset.axis),
       components,
       scale,
