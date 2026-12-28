@@ -308,3 +308,124 @@ def _hull(x):
             base[i] = x[a]+(x[b]-x[a])*((i-a)/(b-a))
     return _above(x, base)
 "#;
+
+/// [`crate::preprocess::portable::Stage::Wavelet`].
+pub(super) const WAVELET: &str = r#"
+def _wavelet(x, low, limits, mirror, each, soft, fixed):
+    # Wavelet shrinkage. Of every level, finest first: the threshold that all of its
+    # numbers call for, and how much they must differ from noise for one of their own.
+    high = [v if k%2 == 0 else -v for k,v in enumerate(reversed(low))]
+    z = x+x[::-1] if mirror else x
+    saved = []
+    for general, least in limits:
+        size = len(z)
+        if size%2:
+            z = z+[z[-1]]
+        n = len(z)//2
+        a, d = [0.0]*n, [0.0]*n
+        for k,(lo,hi) in enumerate(zip(low, high)):
+            for i in range(n):
+                v = z[(2*i+k)%(2*n)]
+                a[i] += lo*v
+                d[i] += hi*v
+        if each or not saved:
+            sigma = _median([abs(v) for v in d])/0.6744897501960817
+        t = sigma*general
+        if sigma > 0 and not fixed:
+            total, risk, best, u = 0.0, math.inf, 0.0, [v/sigma for v in d]
+            for v in u:
+                total += v*v
+            if not (total-n)/n < least:
+                total = 0.0
+                for k,v in enumerate(sorted(v*v for v in u), 1):
+                    total += v
+                    value = (n-2.0*k+total+(n-k)*v)/n
+                    if value < risk:
+                        risk, best = value, v
+                t = sigma*min(math.sqrt(best), general)
+        saved.append((size, [math.copysign(max(abs(v)-t, 0.0), v) if soft else 0.0 if abs(v) <= t else v for v in d]))
+        z = a
+    for size,d in reversed(saved):
+        n = len(z)
+        v = [0.0]*(2*n)
+        for k,(lo,hi) in enumerate(zip(low, high)):
+            for i in range(n):
+                v[(2*i+k)%(2*n)] += lo*z[i]+hi*d[i]
+        z = v[:size]
+    return _checked(z[:len(x)])
+"#;
+
+/// What a wavelet filter does with each level.
+#[derive(Clone, Copy)]
+pub(super) struct Shrinkage {
+    pub(super) levels: usize,
+    /// The row goes on as its mirror image, else as itself.
+    pub(super) mirror: bool,
+    /// Each level has a noise of its own.
+    pub(super) each: bool,
+    pub(super) soft: bool,
+    /// The threshold for noise alone, whatever the level holds.
+    pub(super) fixed: bool,
+}
+
+/// For each level of a row of `p` values: the threshold for noise of size 1,
+/// and the energy from which the level chooses one of its own. Numbers of the
+/// program, so that no logarithm is taken there.
+pub(super) fn wavelet_limits(p: usize, how: Shrinkage) -> Vec<[f64; 2]> {
+    let mut size = if how.mirror { 2 * p } else { p };
+    let level = |_| {
+        size = size.div_ceil(2);
+        let (n, all) = (size as f64, if how.fixed { p } else { size } as f64);
+        [(2.0 * all.ln()).sqrt(), n.log2().powf(1.5) / n.sqrt()]
+    };
+    (0..how.levels).map(level).collect()
+}
+
+pub(super) fn wavelet(
+    x: &[f64],
+    low: &[f64],
+    how: Shrinkage,
+    noise: &mut Option<Noise>,
+) -> Vec<f64> {
+    use crate::smoothers::{wavelet_decompose, wavelet_reconstruct};
+    let (rest, mut details, lengths) = wavelet_decompose(x, low, how.levels, !how.mirror);
+    let top = largest(x.iter().copied());
+    let mut sigma = 0.0;
+    let limits = wavelet_limits(x.len(), how);
+    for (k, (d, [general, least])) in details.iter_mut().zip(limits).enumerate() {
+        if let Some(noise) = noise {
+            d.iter_mut().for_each(|v| *v += noise.one(top));
+        }
+        let n = d.len() as f64;
+        if how.each || k == 0 {
+            sigma = median(&d.iter().map(|v| v.abs()).collect::<Vec<f64>>()) / 0.6744897501960817;
+        }
+        let mut t = sigma * general;
+        if sigma > 0.0 && !how.fixed {
+            let mut squares: Vec<f64> = d.iter().map(|v| (v / sigma) * (v / sigma)).collect();
+            let energy = squares.iter().fold(0.0, |s, v| s + v);
+            let few = (energy - n) / n < least;
+            if !few {
+                crate::sort::sort_f64(&mut squares);
+                let (mut total, mut risk, mut best) = (0.0, f64::INFINITY, 0.0);
+                for (k, v) in squares.iter().enumerate() {
+                    let k = k as f64 + 1.0;
+                    total += v;
+                    let value = (n - 2.0 * k + total + (n - k) * v) / n;
+                    if value < risk {
+                        (risk, best) = (value, *v);
+                    }
+                }
+                t = sigma * best.sqrt().min(general);
+            }
+        }
+        for v in d.iter_mut() {
+            *v = match how.soft {
+                true => (v.abs() - t).max(0.0).copysign(*v),
+                false if v.abs() <= t => 0.0,
+                false => *v,
+            };
+        }
+    }
+    wavelet_reconstruct(&rest, &details, &lengths, x.len(), low)
+}

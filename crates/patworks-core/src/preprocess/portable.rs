@@ -235,6 +235,37 @@ pub enum Stage {
         measures: Vec<Measure>,
         correct: bool,
     },
+    /// The row minus a polynomial of so many `terms` under its peaks, found in
+    /// at most `rounds` rounds or until their spread changes by less than
+    /// `tolerance` of it (IModPolyBaseline).
+    Clipped {
+        terms: usize,
+        rounds: usize,
+        tolerance: f64,
+    },
+    /// The row minus the background `spectrum` (or none) in the amount found
+    /// in it, not below 0 with `positive`, and unless `keep` minus a
+    /// polynomial of so many `terms` too; channels above both count `high`,
+    /// others `1 - high` (BackgroundFit).
+    Background {
+        terms: usize,
+        rounds: usize,
+        high: f64,
+        positive: bool,
+        keep: bool,
+        spectrum: Vec<f64>,
+    },
+    /// Wavelet shrinkage with the filter `low` over so many `levels`
+    /// (WaveletDenoiser): `mirror` for the symmetric extension, `each` for a
+    /// noise of each level, `soft` thresholds, `fixed` for the universal one.
+    Wavelet {
+        levels: usize,
+        low: Vec<f64>,
+        mirror: bool,
+        each: bool,
+        soft: bool,
+        fixed: bool,
+    },
     /// One output for each value of `bias`: `(row . coef_k) * gain_k +
     /// bias_k`, the coefficients of one output after those of another.
     Linear {
@@ -349,6 +380,9 @@ impl Stage {
                 let known = |b: &BandPoint| b.at.is_finite() && b.part.is_finite();
                 bands.iter().flatten().all(known)
             }
+            Stage::Clipped { tolerance, .. } => tolerance.is_finite(),
+            Stage::Background { high, spectrum, .. } => high.is_finite() && finite(spectrum),
+            Stage::Wavelet { low, .. } => finite(low),
             Stage::Smooth { lambda, weights } => lambda.is_finite() && finite(weights),
             Stage::Baseline { lambda, .. } => lambda.is_finite(),
             Stage::Linear { bias, gain, coef } => finite(bias) && finite(gain) && finite(coef),
@@ -518,6 +552,43 @@ impl Stage {
                 [vec![*half as f64], flags(&[*decreasing, *log]), vec![]],
             ),
             Stage::Hull => (28.0, Default::default()),
+            Stage::Clipped {
+                terms,
+                rounds,
+                tolerance,
+            } => {
+                let numbers = vec![*terms as f64, *rounds as f64, *tolerance];
+                (34.0, [numbers, vec![], vec![]])
+            }
+            Stage::Background {
+                terms,
+                rounds,
+                high,
+                positive,
+                keep,
+                spectrum,
+            } => {
+                let numbers = vec![*terms as f64, *rounds as f64, *high];
+                (
+                    35.0,
+                    [numbers, flags(&[*positive, *keep]), spectrum.clone()],
+                )
+            }
+            Stage::Wavelet {
+                levels,
+                low,
+                mirror,
+                each,
+                soft,
+                fixed,
+            } => (
+                36.0,
+                [
+                    vec![*levels as f64],
+                    flags(&[*mirror, *each, *soft, *fixed]),
+                    low.clone(),
+                ],
+            ),
             Stage::Divide(Divisor::Level(offset)) => (29.0, [vec![*offset], vec![], vec![]]),
             Stage::Divide(Divisor::Path(weights)) => (30.0, [weights.clone(), vec![], vec![]]),
             Stage::Sorted {
@@ -736,6 +807,27 @@ pub fn decode(data: &[f64]) -> Result<Vec<Stage>> {
                 log: b[1] != 0.0,
             },
             28 => Stage::Hull,
+            34 if a.len() == 3 => Stage::Clipped {
+                terms: a[0] as usize,
+                rounds: a[1] as usize,
+                tolerance: a[2],
+            },
+            35 if a.len() == 3 && b.len() == 2 => Stage::Background {
+                terms: a[0] as usize,
+                rounds: a[1] as usize,
+                high: a[2],
+                positive: b[0] != 0.0,
+                keep: b[1] != 0.0,
+                spectrum: c,
+            },
+            36 if a.len() == 1 && b.len() == 4 => Stage::Wavelet {
+                levels: a[0] as usize,
+                low: c,
+                mirror: b[0] != 0.0,
+                each: b[1] != 0.0,
+                soft: b[2] != 0.0,
+                fixed: b[3] != 0.0,
+            },
             29 if a.len() == 1 => Stage::Divide(Divisor::Level(a[0])),
             30 => Stage::Divide(Divisor::Path(a)),
             31 if c.len() == 1 && b.len().is_multiple_of(2) => Stage::Sorted {

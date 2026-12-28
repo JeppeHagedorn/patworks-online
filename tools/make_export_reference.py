@@ -233,6 +233,14 @@ def filter_of_one(step, X, axis, y):
         raman = beside("make_raman_reference")
         learned = raman.vsn(X, {k: v for k, v in step.items() if k != "op"})
         return lambda Z: raman.vsn_apply(Z, learned["probability"] ** 2, learned["order"])
+    if op == "IModPolyBaseline":
+        return lambda Z: Z - papers.imodpoly(Z, option("order", 5), option("tolerance", 0.05), option("maxIterations", 100))
+    if op == "BackgroundFit":
+        return lambda Z: np.array(beside("make_raman_reference").background_fit(Z, {k: v for k, v in step.items() if k != "op"})["corrected"])
+    if op == "WaveletDenoiser":
+        low = papers.wavelet_filters()[option("wavelet", "sym8")]
+        level = option("level", max(1, int(np.log2(X.shape[1] / (len(low) - 1)))))
+        return lambda Z: papers.wavelet_denoise(Z, low, level, option("threshold", "sure"), option("thresholdRule", "soft"), option("extension", "symmetric"), option("noiseEstimate", "finest"))
     if op == "TopHatBaseline":
         return lambda Z: Z - papers.tophat(Z, int(option("halfWidth", 25)), option("smoothBaseline", False))
     if op == "SNIPBaseline":

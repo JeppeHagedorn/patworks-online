@@ -151,6 +151,15 @@ const CHAINS: &[&str] = &[
     r#"[{"step":"VSN","NumCouples":20,"NumIterations":20,"NumParameters":1,"ZeroScale":"zero"},{"step":"MeanCenter"}]"#,
     r#"[{"step":"SpectralBandFeatures","Bands":[[921.5,960],[1000,1068.2],[925,1080]],"Measures":["area","height"]}]"#,
     r#"[{"step":"SpectralBandFeatures","Bands":[[935,985.5],[1000,1077]],"Measures":["position","area","height"],"BaselineCorrection":false},{"step":"StandardScaler"}]"#,
+    r#"[{"step":"IModPolyBaseline"},{"step":"SNV"}]"#,
+    r#"[{"step":"SNV"},{"step":"IModPolyBaseline","Order":2,"Tolerance":0.001,"MaxIterations":4}]"#,
+    r#"[{"step":"IndexSelector","features":[3,4,5,6,7,8,20,21,22,23,30,31]},{"step":"BackgroundFit","Background":[1,2,0,0,1,0,3,0,0,1,0,2]}]"#,
+    r#"[{"step":"IndexSelector","features":[3,4,5,6,7,8,20,21,22,23,30,31]},{"step":"BackgroundFit","Background":[1,2,0,0,1,0,3,0,0,1,0,2],"Baseline":"none","NonNegativeScale":false,"Asymmetry":0.2},{"step":"MeanCenter"}]"#,
+    r#"[{"step":"IndexSelector","features":[3,4,5,6,7,8,20,21,22,23,30,31]},{"step":"BackgroundFit","Background":[1,2,0,0,1,0,3,0,0,1,0,2],"Order":0,"RemoveBaseline":false}]"#,
+    r#"[{"step":"IndexSelector","features":[3,4,5,6,7,8,20,21,22,23,30,31]},{"step":"BackgroundFit","Background":[2,2,2,2,2,2,2,2,2,2,2,2],"Order":1}]"#,
+    r#"[{"step":"WaveletDenoiser"},{"step":"SNV"}]"#,
+    r#"[{"step":"WaveletDenoiser","Wavelet":"db4","Extension":"periodic","Level":3,"ThresholdRule":"hard","Threshold":"visu","NoiseEstimate":"level"}]"#,
+    r#"[{"step":"IndexSelector","features":[3,4,5,6,7,8,20,21,22,23,30]},{"step":"WaveletDenoiser","Wavelet":"db2","Extension":"periodic","ThresholdRule":"hard"}]"#,
     r#"[{"step":"IndexSelector","features":[3,4,5,6,20,21,-1]},{"step":"SNV"}]"#,
     r#"[{"step":"FittedImputer","Strategy":"median"},{"step":"RangeSelector","start":920,"end":1050},{"step":"SNV"}]"#,
 ];
@@ -181,6 +190,8 @@ fn the_exported_arithmetic_reproduces_every_supported_pipeline() {
                 "Median",
                 "Baseline",
                 "EISC",
+                "Background",
+                "Wavelet",
             ];
             let few = few.iter().any(|name| json.contains(name));
             if few && matches!(model, Final::Mlr(_)) {
@@ -442,8 +453,12 @@ fn unsupported_steps_are_refused_by_name_and_position() {
             "Step 1 (FeatureModeScaler)",
         ),
         (
-            r#"[{"step":"SNV"},{"step":"IModPolyBaseline"}]"#,
-            "Step 2 (IModPolyBaseline)",
+            r#"[{"step":"SNV"},{"step":"BackgroundFit","Background":[1,2,3,4,5,6,7,8,9,1,1,2,3,4,5,6,7,8,9,1,1,2,3,4,5,6,7,8,9,1,1,2,3,4,5,6,7,8,9,1],"Baseline":"whittaker"}]"#,
+            "Step 2 (BackgroundFit)",
+        ),
+        (
+            r#"[{"step":"BackgroundFit","Background":[1,2,3,4,5,6,7,8,9,1,1,2,3,4,5,6,7,8,9,1,1,2,3,4,5,6,7,8,9,1,1,2,3,4,5,6,7,8,9,1],"Asymmetry":0}]"#,
+            "asymmetry above 0",
         ),
         (r#"[{"step":"GroupCenter"}]"#, "Within-group centering"),
         (

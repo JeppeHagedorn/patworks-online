@@ -24,6 +24,7 @@
 mod corrections;
 mod filters;
 pub mod kernel;
+mod polynomials;
 mod python;
 mod rows;
 mod whittaker;
@@ -654,6 +655,28 @@ fn width_after(stage: &Stage, p: usize) -> usize {
     }
 }
 
+/// How a [`Stage::Wavelet`] shrinks.
+fn shrinkage(stage: &Stage) -> filters::Shrinkage {
+    let Stage::Wavelet {
+        levels,
+        mirror,
+        each,
+        soft,
+        fixed,
+        ..
+    } = *stage
+    else {
+        unreachable!("a wavelet stage")
+    };
+    filters::Shrinkage {
+        levels,
+        mirror,
+        each,
+        soft,
+        fixed,
+    }
+}
+
 /// Whether `stage` does the engine's operations in the engine's order, because
 /// it solves or decides something: on the same row it finds the same bits.
 fn computes_the_engines_bits(stage: &Stage) -> bool {
@@ -668,6 +691,7 @@ fn computes_the_engines_bits(stage: &Stage) -> bool {
             | Stage::Snip { log: false, .. }
             | Stage::Hull
             | Stage::Bands { .. }
+            | Stage::Wavelet { .. }
     )
 }
 
@@ -900,6 +924,29 @@ fn apply_one(
             measures,
             correct,
         } => corrections::bands(x, bands, measures, *correct, noise)?,
+        Stage::Clipped {
+            terms,
+            rounds,
+            tolerance,
+        } => polynomials::clipped(x, *terms, *rounds, *tolerance, noise)?,
+        Stage::Background {
+            terms,
+            rounds,
+            high,
+            positive,
+            keep,
+            spectrum,
+        } => {
+            let how = polynomials::Weighing {
+                terms: *terms,
+                rounds: *rounds,
+                high: *high,
+                positive: *positive,
+                keep: *keep,
+            };
+            polynomials::background(x, how, spectrum, noise)?
+        }
+        Stage::Wavelet { low, .. } => filters::wavelet(x, low, shrinkage(stage), noise),
         Stage::Smooth { lambda, weights } => whittaker::smooth(x, *lambda, weights, noise)?,
         Stage::Baseline {
             lambda,
@@ -1068,6 +1115,16 @@ impl Program {
                 }
                 Stage::Divide(Divisor::Level(offset)) => *offset >= 0.0,
                 Stage::Divide(Divisor::Path(weights)) => weights.len() == p,
+                Stage::Clipped { terms, rounds, .. } => *terms > 0 && p > *terms && *rounds > 0,
+                Stage::Background {
+                    terms,
+                    rounds,
+                    spectrum,
+                    ..
+                } => p > terms + 1 && *rounds > 0 && (spectrum.is_empty() || spectrum.len() == p),
+                Stage::Wavelet { levels, low, .. } => {
+                    p > 1 && *levels > 0 && low.len() > 1 && low.len().is_multiple_of(2)
+                }
                 Stage::Divide(Divisor::Norm(order)) => *order >= 1.0,
                 Stage::Smooth { lambda, weights } => {
                     *lambda >= 0.0 && weights.len() == p && weights.iter().all(|w| *w >= 0.0)
@@ -1484,7 +1541,16 @@ impl Program {
                 let size = largest(clean.iter().copied());
                 largest(own.map(|(v, c)| v - c)) > by * size
             };
-            if matches!(stage, Stage::Hampel { .. } | Stage::Bands { .. }) && differs(1e-12) {
+            if matches!(stage, Stage::Clipped { .. }) && differs(1e-9) {
+                return format!(
+                    "Step {step} finds the polynomial under a spectrum in rounds, and this one lies, to rounding, on the limit of what counts as a peak or of the rule that ends the rounds. Leave the spectrum out of the fit, or change the tolerance a little."
+                );
+            }
+            if matches!(
+                stage,
+                Stage::Hampel { .. } | Stage::Bands { .. } | Stage::Wavelet { .. }
+            ) && differs(1e-12)
+            {
                 return format!(
                     "Step {step} decides value by value what it keeps, and here a value lies on the limit of its rule to rounding, which the steps before it decide. Put this step before those that compute new values."
                 );
@@ -1669,14 +1735,21 @@ impl Program {
         let top_hat = has(|s| matches!(s, Stage::TopHat { .. }));
         let snip = has(|s| matches!(s, Stage::Snip { .. }));
         let hull = has(|s| matches!(s, Stage::Hull));
+        let wavelet = has(|s| matches!(s, Stage::Wavelet { .. }));
+        let clipped = has(|s| matches!(s, Stage::Clipped { .. }));
+        let background = has(|s| matches!(s, Stage::Background { .. }));
         for (used, text) in [
-            (median || hampel, filters::MEDIAN_OF),
+            (median || hampel || wavelet, filters::MEDIAN_OF),
             (median, filters::MEDIAN),
             (hampel, filters::HAMPEL),
-            (top_hat || snip || hull, filters::ABOVE),
+            (top_hat || snip || hull || clipped, filters::ABOVE),
             (top_hat, filters::TOP_HAT),
             (snip, filters::SNIP),
             (hull, filters::HULL),
+            (wavelet, filters::WAVELET),
+            (clipped || background, polynomials::POLYNOMIALS),
+            (clipped, polynomials::CLIPPED),
+            (background, polynomials::BACKGROUND),
         ] {
             if used {
                 out += text;
@@ -1727,6 +1800,7 @@ impl Program {
         out.push('\n');
         // The lines of each stage; the model's two after the split.
         let mut run = Vec::with_capacity(self.stages.len());
+        let mut width = self.width;
         for (k, stage) in self.stages.iter().enumerate() {
             let tag = format!("_S{}", k + 1);
             let mut constant =
@@ -1885,6 +1959,37 @@ impl Program {
                     let (names, correct) = (names.join(", "), truth(*correct));
                     format!("    x = _bands(x, {tag}_A, [{names}], {correct})\n")
                 }
+                Stage::Clipped {
+                    terms,
+                    rounds,
+                    tolerance,
+                } => format!("    x = _clipped(x, {terms}, {rounds}, {tolerance:?})\n"),
+                Stage::Background {
+                    terms,
+                    rounds,
+                    high,
+                    positive,
+                    keep,
+                    spectrum,
+                } => {
+                    constant("A", list(spectrum));
+                    let (positive, keep) = (truth(*positive), truth(*keep));
+                    format!("    x = _background(x, {terms}, {rounds}, {high:?}, {positive}, {keep}, {tag}_A)\n")
+                }
+                Stage::Wavelet {
+                    low,
+                    mirror,
+                    each,
+                    soft,
+                    fixed,
+                    ..
+                } => {
+                    let limits = filters::wavelet_limits(width, shrinkage(stage));
+                    constant("A", list(low));
+                    constant("B", rows_of(limits.iter().map(|l| &l[..])));
+                    let [mirror, each, soft, fixed] = [mirror, each, soft, fixed].map(|f| truth(*f));
+                    format!("    x = _wavelet(x, {tag}_A, {tag}_B, {mirror}, {each}, {soft}, {fixed})\n")
+                }
                 Stage::Map(map) => python::map(*map).to_string(),
                 Stage::Local {
                     starts,
@@ -1981,6 +2086,7 @@ impl Program {
                 }
                 Stage::Votes(classes) => format!("    x = _votes(x, {classes})\n"),
             });
+            width = width_after(stage, width);
         }
         let last = run.split_off(run.len() - 2);
         let operation = self.operation();

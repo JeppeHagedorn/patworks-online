@@ -16,7 +16,7 @@ export function functions({ Dataset, FittedFeatureSchema, FittedPipeline, Patwor
   /** PATworks' names of the steps that can be exported, by op in lower case. */
   const EXPORT_CLASSES = Object.fromEntries(
     [
-      ...["SNV", "MSC", "EMSC", "PolynomialBaseline", "LinearBaseline", "ConstantBaseline", "ReferenceBaseline", "AsLS", "AirPLS", "ArPLS", "WhittakerFilter", "EISC", "OPLEC", "VSN", "PoissonScaler", "SpectralBandFeatures", "SplineBaseline", "TopHatBaseline", "SNIPBaseline", "RubberbandBaseline", "MedianFilter", "HampelFilter", "GaussianSmoother", "LOWESSSmoother", "PSplineSmoother", "ModifiedSincFilter", "SIMCADerivative", "SavGol", "NorrisWilliamsDerivative", "MeanFilter", "EPO", "GLSW", "DirectOrthogonalization", "OPLSFilter", "OSC", "VectorNormalizer", "RangeNormalizer", "PeakNormalizer", "BandNormalizer", "MinMaxScaler", "SubsetSNV", "CenteredVectorNormalizer", "PQN", "RNV", "IntensityConverter", "NonNegativeClip", "MeanCenter", "StandardScaler", "ParetoScaler", "VastScaler", "BlockScaler", "GroupCenter", "FittedImputer", "IndexSelector", "RangeSelector"].map((name) => [name.toLowerCase(), `patworks.preprocessing.${name}`]),
+      ...["SNV", "MSC", "EMSC", "PolynomialBaseline", "LinearBaseline", "ConstantBaseline", "ReferenceBaseline", "AsLS", "AirPLS", "ArPLS", "WhittakerFilter", "IModPolyBaseline", "BackgroundFit", "WaveletDenoiser", "EISC", "OPLEC", "VSN", "PoissonScaler", "SpectralBandFeatures", "SplineBaseline", "TopHatBaseline", "SNIPBaseline", "RubberbandBaseline", "MedianFilter", "HampelFilter", "GaussianSmoother", "LOWESSSmoother", "PSplineSmoother", "ModifiedSincFilter", "SIMCADerivative", "SavGol", "NorrisWilliamsDerivative", "MeanFilter", "EPO", "GLSW", "DirectOrthogonalization", "OPLSFilter", "OSC", "VectorNormalizer", "RangeNormalizer", "PeakNormalizer", "BandNormalizer", "MinMaxScaler", "SubsetSNV", "CenteredVectorNormalizer", "PQN", "RNV", "IntensityConverter", "NonNegativeClip", "MeanCenter", "StandardScaler", "ParetoScaler", "VastScaler", "BlockScaler", "GroupCenter", "FittedImputer", "IndexSelector", "RangeSelector"].map((name) => [name.toLowerCase(), `patworks.preprocessing.${name}`]),
       ["pls1", "patworks.regression.PLS"],
       ["pcr", "patworks.regression.PCR"],
       ["mlr", "patworks.regression.MLR"],
@@ -433,7 +433,12 @@ export function functions({ Dataset, FittedFeatureSchema, FittedPipeline, Patwor
    *
    * Steps that can be exported: snv, msc, emsc, detrend,
    * linearBaseline, constantBaseline, referenceBaseline, asls, airpls, arpls, whittaker
-   * (not with a lambda for each spectrum), savgol, norrisWilliams, meanFilter,
+   * and psplineSmoother (not with a lambda for each spectrum), gaussianSmoother,
+   * lowessSmoother (without robust rounds), modifiedSincFilter, simcaDerivative,
+   * medianFilter, hampel, waveletDenoiser, splineBaseline, topHatBaseline,
+   * snipBaseline, rubberband, imodpolyBaseline, backgroundFit (one background, a
+   * polynomial or no baseline), eisc, oplec, vsn, poissonScale,
+   * spectralBandFeatures, savgol, norrisWilliams, meanFilter,
    * epo, glsw, directOrthogonalization, oplsFilter, osc, vectorNormalize,
    * rangeNormalize, peakNormalize, bandNormalize, minMaxScale, subsetSNV,
    * centeredVectorNormalize, pqn, rnv, convertIntensity, nonNegative,
@@ -592,6 +597,7 @@ export function functions({ Dataset, FittedFeatureSchema, FittedPipeline, Patwor
         ? "This positional model cannot check channel identity. Verify order and units upstream against Axis and AxisUnit in manifest.json."
         : `The model refuses a row whose axis${unit ? " or unit" : ""} is not that of the calibration (${manifest.Alignment === "strict" ? "in the same order" : "in any order: it puts the channels in place by their coordinates"}, each coordinate within ${manifest.AxisTolerance}). It cannot detect values that were exchanged under an unchanged axis.`,
       ...(manifest.Steps.some((name) => /\.(AsLS|AirPLS|ArPLS)$/.test(name)) ? ["The baseline of each spectrum is found in rounds, and the model stops at the same round as PATworks Online. A spectrum that an earlier step has computed on can lie on the limit of that rule to rounding: then either may stop one round before the other, and the outputs differ by what a round changes."] : []),
+      ...(manifest.Steps.some((name) => name.endsWith(".IModPolyBaseline")) ? ["The polynomial under each spectrum is found in rounds. A spectrum can lie, to rounding, on the limit of what counts as a peak or of the rule that ends the rounds: then the model may decide otherwise than PATworks Online, and the outputs differ by what that changes."] : []),
       note,
       "A successful check establishes agreement on these rows. Validate performance with independent samples.",
       "",

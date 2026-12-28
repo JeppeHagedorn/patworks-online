@@ -937,6 +937,12 @@ console.log("Steps whose numbers come from fitting them again");
     ["SNIPBaseline", [pw.snipBaseline({ maxHalfWidth: 60 })]],
     ["SNIPBaseline by logarithms", [pw.snipBaseline({ maxHalfWidth: 60, transform: "lls", decreasing: true })]],
     ["RubberbandBaseline", [pw.rubberband()]],
+    ["IModPolyBaseline", [pw.imodpolyBaseline({ order: 3 })], ["a flat scan", "a parabola"]],
+    ["BackgroundFit", [pw.backgroundFit({ background: Array.from(cal.axis, (v) => Math.exp(-(((v - 1450) / 60) ** 2))) })]],
+    ["BackgroundFit without a baseline", [pw.backgroundFit({ background: Array.from(cal.axis, (v) => Math.exp(-(((v - 1450) / 60) ** 2))), baseline: "none", asymmetry: 0.1 })]],
+    // (the threshold of the second is one of the numbers it is compared with: only the engine's bits decide alike)
+    ["WaveletDenoiser", [pw.waveletDenoiser()]],
+    ["WaveletDenoiser with hard thresholds", [pw.waveletDenoiser({ thresholdRule: "hard", noiseEstimate: "level" })]],
     ["PoissonScaler", [pw.poissonScale({ dimension: "samples" })]],
     ["OPLEC", [pw.oplec({ numComponents: 1 })]],
     ["EISC", [pw.eisc({ order: 1 })], ["a flat scan"]],
@@ -969,7 +975,7 @@ console.log("Steps whose numbers come from fitting them again");
     close(`${name}: the predictions equal NumPy's`, call(source, probes.map((r) => ["predict", list(r)])).map((o) => o.value?.[0]), predictions);
   };
   const shaped = dataset(rows(A.X), A.y, A.bands.axis);
-  const inRounds = ["AsLS", "AirPLS", "ArPLS", "IModPolyBaseline", "BackgroundFit"];
+  const inRounds = ["AsLS", "AirPLS", "ArPLS"];
   for (const [name, given] of Object.entries({ ...A.steps, ...A.bands.steps })) {
     // (the made-up band is given once in the fixture)
     const step = Object.fromEntries(Object.entries(given).map(([k, v]) => [k, v === "band" ? A.band : v]));
@@ -980,7 +986,7 @@ console.log("Steps whose numbers come from fitting them again");
     passes(name, files, name in A.steps ? ["PASS reference.tsv (7 rows)"] : ["PASS reference.tsv (7 rows)", "PASS invalid-header.tsv (1 rows) rejected with FeatureUnits", "PASS reversed.tsv (1 rows) max"]);
     const { source } = await pw.exportModel(fitted, { calibration: learned });
     fromTheDefinition(name, source, probes, reference.cases[`Adaptive_${name}`]);
-    check(`${name}: the README says how its baseline ends`, /stops at the same round/.test(files["README.md"]) === inRounds.includes(step.op) && manifest.Steps[0] === `patworks.preprocessing.${step.op}`);
+    check(`${name}: the README says how its baseline ends`, /stops at the same round/.test(files["README.md"]) === inRounds.includes(step.op) && /The polynomial under each spectrum/.test(files["README.md"]) === (step.op === "IModPolyBaseline") && manifest.Steps[0] === `patworks.preprocessing.${step.op}`);
     keepsRows(name, files, twelve, probes.flat());
     await asEngine(name, fitted, source, { "all zeros": Array(71).fill(0), "a step": probes[3].map((v, j) => (j < 30 ? 0 : v)), "a negative spectrum": probes[4].map((v) => -v) });
   }
@@ -1030,6 +1036,18 @@ console.log("Steps whose numbers come from fitting them again");
       chain.dispose();
       fitted.dispose();
     }
+  }
+  // What chooses value by value, behind a step that rounds: the program would choose otherwise.
+  const chosenLater = await pw.exportModel(await pw.pipeline(pw.snv(), pw.waveletDenoiser({ thresholdRule: "hard", noiseEstimate: "level" }), small).fit(cal)).catch((error) => error);
+  check("a filter that decides at the limit of its rule, after SNV, is refused with the cause", chosenLater.code === "UNSUPPORTED_EXPORT" && chosenLater.message.includes("Step 2 decides value by value what it keeps") && chosenLater.message.includes("Put this step before those"), String(chosenLater.message));
+  const twoGlasses = [Array.from(cal.axis, (v) => Math.exp(-(((v - 1450) / 60) ** 2))), Array.from(cal.axis, (v) => Math.exp(-(((v - 1900) / 60) ** 2)))];
+  for (const [what, options, words] of [
+    ["two backgrounds", { background: twoGlasses }, "one background"],
+    ["a Whittaker curve beside a background", { background: twoGlasses[0], baseline: "whittaker" }, "one background"],
+    ["an asymmetry of 0", { background: twoGlasses[0], asymmetry: 0 }, "above 0 and below 1"],
+  ]) {
+    const words2 = await pw.exportModel(await pw.pipeline(pw.backgroundFit(options), small).fit(cal)).catch((error) => `${error.code} ${error.message}`);
+    check(`${what}: refused, as in PATworks`, String(words2).startsWith("UNSUPPORTED_EXPORT Step 1 (BackgroundFit) cannot be exported.") && words2.includes(words), String(words2));
   }
   const after = await pw.pipeline(pw.snv(), pw.asls({ lambda: 1e6 }), small).fit(cal);
   const rounded = await pw.exportModel(after).catch((error) => error);

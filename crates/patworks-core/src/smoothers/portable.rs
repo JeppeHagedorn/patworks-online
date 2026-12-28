@@ -3,6 +3,7 @@
 
 use super::{linspace, pad_row, spline_eval, FittedSmoother, PSplineSolver, SincPadding};
 use super::{Smoother, State};
+use crate::background_fit::Baseline;
 use crate::error::Result;
 use crate::preprocess::portable::{unsupported, BandPoint, Divisor, Stage};
 
@@ -239,10 +240,62 @@ impl FittedSmoother {
                     correct: *baseline_correction,
                 }
             }
+            (
+                State::IModPoly { design },
+                Smoother::IModPolyBaseline {
+                    tolerance,
+                    max_iterations,
+                    ..
+                },
+            ) => Stage::Clipped {
+                terms: design.len(),
+                rounds: *max_iterations,
+                tolerance: *tolerance,
+            },
+            (State::Background(f), Smoother::BackgroundFit(o)) => {
+                if o.asymmetry <= 0.0 || o.asymmetry >= 1.0 {
+                    return refuse("BackgroundFit needs an asymmetry above 0 and below 1, so that every channel keeps a weight.");
+                }
+                if o.background.len() != 1 || o.baseline == Baseline::Whittaker {
+                    return refuse("BackgroundFit can be exported with one background and baseline: \"polynomial\" or \"none\".");
+                }
+                Stage::Background {
+                    terms: match o.baseline {
+                        Baseline::None => 0,
+                        _ => o.order + 1,
+                    },
+                    rounds: o.max_iterations,
+                    high: o.asymmetry,
+                    positive: o.non_negative,
+                    keep: !o.remove_baseline,
+                    // (one that the baseline holds whole has no amount)
+                    spectrum: match f.uses_background() {
+                        true => o.background[0].clone(),
+                        false => vec![],
+                    },
+                }
+            }
+            (
+                State::Wavelet { level, filter },
+                Smoother::WaveletDenoiser {
+                    visu,
+                    hard,
+                    periodic,
+                    level_noise,
+                    ..
+                },
+            ) => Stage::Wavelet {
+                levels: *level,
+                low: filter.clone(),
+                mirror: !periodic,
+                each: *level_noise,
+                soft: !hard,
+                fixed: *visu,
+            },
             (State::Beads(_), _) => {
                 return refuse("BEADS solves a system over the whole spectrum in every round, too long for a file to read. PATworks exports it with solver: \"pcg\".")
             }
-            _ => return refuse(""),
+            _ => return refuse(""), // (a state that is not the step's)
         };
         let mut stages = vec![stage.checked()?];
         if !zeros.is_empty() {

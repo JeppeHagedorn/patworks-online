@@ -494,6 +494,11 @@ impl FittedBackground {
         }
     }
 
+    /// Whether the baseline leaves something of a background.
+    pub(crate) fn uses_background(&self) -> bool {
+        !self.used.is_empty()
+    }
+
     /// `R a` of one spectrum.
     pub fn background_of(&self, amounts: &[f64]) -> Vec<f64> {
         let mut out = vec![0.0; self.options.background[0].len()];
