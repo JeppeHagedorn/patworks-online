@@ -114,6 +114,7 @@ const ASSETS = [
   "report-parts.js",
   "report-validation.js",
   "report-pictures.js",
+  "report-figures.js",
   // ---- envelope
   "envelope.js",
   // ---- robust

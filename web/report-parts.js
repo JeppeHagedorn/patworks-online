@@ -2,7 +2,7 @@
 // chosen (Model selection), its unusual and influential samples (Diagnostics),
 // what it goes by (Interpretation), how steady that is (Uncertainty) and the
 // errors per group. Each part is worked out first, as data, and then put on the
-// page; what PATworks draws is a table here. Nothing is refitted, and nothing here
+// page, as tables beside the figures that PATworks has there (report-figures.js). The model is not refitted, and nothing here
 // sees the results of a test set that is held back: `test` comes without them.
 // report-models.js loads this file and gives it what both need. No DOM.
 
@@ -131,7 +131,7 @@ export function functions({ PatworksError, capital, cleaned, columnNames, countO
     };
   }
 
-  function selectionPage({ builder, note, plain, lacking }, e) {
+  function selectionPage({ builder, note, plain, lacking, draw }, e) {
     builder.addSection("Model selection");
     if (!e.selection) {
       note("How to read: this section shows how the model was chosen. It needs the result of the search: `{ search }`, of `plsPathSearch()`, `gridSearch()` or `screenPLS()`.");
@@ -141,6 +141,7 @@ export function functions({ PatworksError, capital, cleaned, columnNames, countO
     const { rows, caption, failed, direction, facts, several, chosen } = e.selection;
     note(`How to read: a ${direction === "maximize" ? "higher score" : "lower cross-validated error"} is better, but prefer the fewest components whose ${direction === "maximize" ? "score is close to the highest" : "error is close to the lowest"}; the chosen model is marked. The best of many is a little too good: it was chosen for it.`);
     lacking("selection");
+    draw("screening", "cvCurve", "candidates");
     builder.addKeyValue(facts.map(([name]) => name), facts.map(([, value]) => value), { caption: "Search result" });
     if (several > 1) plain(`The score of the search is of ${several} responses together, not of ${e.response.name} alone.`);
     if (chosen) plain(`The search chose ${chosen}; the model of this report is ${e.model.text}.`);
@@ -195,21 +196,23 @@ export function functions({ PatworksError, capital, cleaned, columnNames, countO
     };
   }
 
-  function diagnosticsPage({ builder, note, lacking }, e, bracket) {
+  function diagnosticsPage({ builder, note, lacking, draw }, e, bracket) {
     const { limits, diagnostics } = e;
     const { cooks, outside, errors } = diagnostics;
     builder.addSection("Diagnostics");
     const percent = (v) => `${number(100 * v)} %`;
     const hint = limits
-      ? `samples beyond the T² limit are extreme within the model, samples beyond the Q limit contain structure the model lacks; both limits (${percent(limits.confidence)}) are set on the calibration data, so about ${percent(1 - limits.confidence)} of samples per limit fall outside by chance. The table uses the T² limit in its form for new samples for every sample${limits.ofFit ? "; the Summary counts the calibration samples against the slightly lower form that is exact for them" : ""}.`
+      ? `samples right of the T² limit are extreme within the model, samples above the Q limit contain structure the model lacks; both limits (${percent(limits.confidence)}) are set on the calibration data, so about ${percent(1 - limits.confidence)} of samples per limit fall outside by chance. The map and the table use the T² limit in its form for new samples for every sample${limits.ofFit ? "; the Summary counts the calibration samples against the slightly lower form that is exact for them" : ""}.`
       : "the table lists the samples with the largest prediction errors; look for a shared cause (a batch, a date, an extreme reference value).";
     note(`How to read: ${hint}${cooks ? " Cook's distance shows which calibration samples move the model most." : ""}`);
-    lacking("diagnostics");
+    draw("outlierMap");
     if (limits) {
       const level = percent(limits.confidence);
       builder.addTable(outside, { caption: `Samples outside the T² limit (${number(limits.t2)}: the ${level} limit for new samples, applied here to every sample) or the Q limit (${number(limits.q)})${limits.ofFit ? `; the Summary counts the calibration samples against the ${level} T² limit for calibration samples (${number(limits.t2Calibration)})` : ""}. Good leverage: beyond T² alone; orthogonal outlier: beyond Q alone; bad leverage: beyond both`, maxRows: 100 });
     } else builder.addTable(errors, { caption: `Largest prediction errors${bracket}: Error = Predicted − Reference; at most 10 samples` });
+    draw("cooks");
     if (cooks) builder.addTable(cooks.rows, { caption: `Cook's distance of the calibration samples, the largest first; AboveLimit: more than 4/n (${number(cooks.limit)}), a line for a closer look and no test`, maxRows: 20 });
+    lacking("diagnostics");
   }
 
   // ---- Interpretation
@@ -279,7 +282,7 @@ export function functions({ PatworksError, capital, cleaned, columnNames, countO
     const [numRepeats, seed] = [5, 2300];
     const result = await permutationImportance(fitted, data.take(usable), { variableGroups: names.map((_, k) => Array.from({ length: edges[k + 1] - edges[k] }, (__, j) => edges[k] + j)), variableGroupNames: names, numRepeats, seed, reference: Float64Array.from(usable, (i) => y[i]), ...(response === null ? {} : { response }) });
     return {
-      source: onTest ? "test set" : "calibration set (optimistic: the model was fitted to it)", numRepeats, seed, numRows: usable.length,
+      result, source: onTest ? "test set" : "calibration set (optimistic: the model was fitted to it)", numRepeats, seed, numRows: usable.length,
       rows: names.map((Region, k) => ({ Region, MeanIncreaseOfRMSE: result.meanImportance[k], SD: result.standardDeviation[k] })),
     };
   }
@@ -329,10 +332,11 @@ export function functions({ PatworksError, capital, cleaned, columnNames, countO
     return hint || "How to read: this model has no regression vector, loadings or scores to show; the reasons are listed below.";
   }
 
-  function interpretationPage({ builder, note, plain, lacking }, e, axis, bracket) {
+  function interpretationPage({ builder, note, lacking, draw }, e, axis, bracket) {
     const { has, explained, word, rows, regions, leading, scores, importance } = e.interpretation;
     builder.addSection("Interpretation");
     note(interpretationHint(has));
+    draw("coefficients", "vip", "loadings", "scores", "importance");
     const where = `Axis: ${axis}`;
     if (regions?.length) builder.addTable(regions.map(({ Highest, ...row }) => ({ From: row.From, To: row.To, NumVariables: row.NumVariables, HighestVIP: Highest, At: row.At })), { caption: `Regions with a VIP above 1 (${axis})`, maxRows: 30 });
     if (leading?.length) builder.addTable(leading, { caption: `The variables with the ${has.vip ? "highest VIP" : "largest coefficients"}, at most 10${rows.some((row) => "Axis" in row) ? ` (${where})` : ""}` });
@@ -387,7 +391,7 @@ export function functions({ PatworksError, capital, cleaned, columnNames, countO
     return { facts, bands, warnings: Array.isArray(given.warnings) ? given.warnings.map(String) : [], confidence: given.confidence, same: sameModel(given, coefficients), certain };
   }
 
-  function uncertaintyPage({ builder, note, plain, list, lacking }, e, axis) {
+  function uncertaintyPage({ builder, note, list, lacking, draw }, e, axis) {
     builder.addSection("Uncertainty");
     if (!e.uncertainty) {
       note("How to read: this section shows how stable the model is under resampling. It needs a bootstrap: `{ bootstrap }`, of `bootstrapPLS()`.");
@@ -395,8 +399,9 @@ export function functions({ PatworksError, capital, cleaned, columnNames, countO
       return;
     }
     const { facts, bands, warnings, confidence } = e.uncertainty;
-    note("How to read: Lower and Upper hold for each variable by itself, SimultaneousLower and SimultaneousUpper, which lie wider, for all variables at once; variables whose interval excludes zero (or stays above 1 for VIP) matter beyond resampling noise.");
+    note("How to read: the inner band (Lower and Upper in the table) holds for each variable by itself, the wider one (SimultaneousLower and SimultaneousUpper) for all variables at once; variables whose interval excludes zero (or stays above 1 for VIP) matter beyond resampling noise.");
     lacking("uncertainty");
+    draw("bootstrap");
     builder.addKeyValue(facts.map(([name]) => name), facts.map(([, value]) => value), { caption: "Bootstrap settings" });
     for (const { quantity, rows, significant, regions } of bands) {
       const with_ = rows.some((row) => "Axis" in row) ? ` (Axis: ${axis})` : "";

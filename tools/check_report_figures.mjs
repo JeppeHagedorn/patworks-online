@@ -4,6 +4,13 @@
 //
 //   node tools/check_report_figures.mjs
 //
+// - Which figures the reports of a calibration and of a classification have, in
+//   which order, with which captions and widths: those of PATworks'
+//   calibration.m and classification.m, written out here from these files.
+// - What a figure shows are the numbers of the report beside it: its data are
+//   compared with the tables of the same page, and these with NumPy in check_reports.mjs.
+// - While the results of the test set are held back no figure has one: twins
+//   that differ in nothing else give the same figures, and deliberate faults are found.
 // - A builder keeps a copy of a figure, its CSV files are what is linked in the
 //   page, and withFigures() leaves every other line of a report as it is.
 // - Here, where no page is, a report says of each picture that it is missing.
@@ -12,7 +19,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { familyChecks, loadEngine } from "./family_checks.mjs";
-import { opened } from "./later_parts.mjs";
+import { opened, without } from "./later_parts.mjs";
 import { faultOf } from "../web/figure.js";
 
 const { check, refusal, finish } = familyChecks(await loadEngine());
@@ -23,6 +30,10 @@ const beer = pw.datasets.fromJSON(JSON.parse(readFileSync(new URL("../web/data/b
 const [cal, test] = ["calibration", "test"].map((role) => beer.role(role));
 const template = pipeline(snv(), pls({ components: 4 }));
 const fitted = await template.fit(cal);
+const folds = { method: "venetian", folds: 5, blockSize: 1 };
+const crossValidation = await pw.crossValidate(template, cal, folds);
+const search = await pw.plsPathSearch([[], [snv()]], [1, 2, 3, 4], cal, folds);
+const bootstrap = await pw.bootstrapPLS(template, cal, { numBootstraps: 50 });
 
 const seen = (html) => html.replace(/<[^>]*>/g, "").replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
 const times = (text, part) => text.split(part).length - 1;
@@ -41,6 +52,178 @@ const same = (what, got, wanted) => check(what, JSON.stringify(got) === JSON.str
 /** The section that each figure stands in. */
 const placesOf = ({ html }) => html.split(/<section id="section-\d+">/).slice(1).flatMap((part) => Array(times(part, "<figure ")).fill(seen(/<h[23]>(.*?)<\/h[23]>/.exec(part)[1])));
 const hidden = { confirmation: { testResultsShown: false } };
+
+console.log("\nThe report of a calibration\n");
+const whole = await pw.report.calibration(fitted, cal, test, { crossValidation, search, bootstrap });
+same("beer, with everything: PATworks' figures in its order, with its captions and widths", told(whole), [
+  "Spectra coloured by Original extract (% Plato) | 100", "How the model was built | 100", "Spectra by preprocessing stage | 100",
+  "Cross-validated error against the number of components | 80", "Cross-validation curve of every candidate | 80",
+  "Predicted against reference: calibration and test | 60", "Predicted against reference: calibration and cross-validation | 60", "Residuals of the test set (limits: bias ± 2 SD) | 80", "Agreement with the reference method (test set; bias ± 1.96 SD) | 60",
+  "Outlier map: Hotelling T² against Q | 60", "Cook's distance of the calibration samples | 80",
+  "Regression vector | 100", "Variable importance (VIP) | 100", "Loadings of the first components | 100", "Scores of calibration and test samples | 60", "Bootstrap confidence bands | 100",
+]);
+same("... each in its section", placesOf(whole), ["Data", "Pipeline", "Preprocessing", "Model selection", "Model selection", ...Array(4).fill("Performance"), "Diagnostics", "Diagnostics", ...Array(4).fill("Interpretation"), "Uncertainty"]);
+check("... nothing is missing, and the page can draw every one", !whole.notShown.length && !whole.warnings.length && whole.figures.every(({ figure }) => faultOf(figure) === null), whole.figures.map(({ figure }) => faultOf(figure)).filter(Boolean).join("; "));
+
+/** What the figures of beer show that is not what the tables of the report have. */
+function faultsIn(report) {
+  const faults = [];
+  const is = (what, ok) => ok || faults.push(what);
+  const samples = tableOf(report, "SampleID,Set,Reference");
+  const column = (name, set = null) => samples.filter((row) => set === null || row.Set === set).map((row) => row[name]);
+  const spectra = figureOf(report, "Spectra coloured").figure;
+  is("the spectra", spectra.tables[0].matrix.values.length === 60 * 926 && spectra.tables[0].matrix.values.every((v, k) => v === (k < cal.X.length ? cal.X[k] : test.X[k - cal.X.length])) && near(values(spectra, "Original extract (% Plato)"), column("Reference")));
+  const predicted = figureOf(report, "Predicted against reference: calibration and test").figure;
+  is("predicted against reference", near(values(predicted, "Predicted"), column("Predicted")) && near(values(predicted, "Reference"), column("Reference")) && values(predicted, "Set").join() === column("Set").join());
+  const validated = figureOf(report, "Predicted against reference: calibration and cross-validation").figure;
+  is("the cross-validated predictions", near(values(validated, "Predicted").slice(40), column("CrossValidated", "calibration")));
+  is("the residuals", near(values(figureOf(report, "Residuals of the test set").figure, "Residual"), column("Error", "test")));
+  const metrics = tableOf(report, "Set,Metric");
+  is("the errors on the card", near(values(predicted, "RMSE", 1), [metrics[0].RMSE, metrics[2].RMSE]) && near(values(predicted, "Slope", 1), [metrics[0].Slope, metrics[2].Slope]));
+  const map = figureOf(report, "Outlier map").figure;
+  is("T² and Q", near(values(map, "T2"), column("T2")) && near(values(map, "Q"), column("Q")));
+  is("the samples outside", values(map, "Quadrant").filter((one) => one !== "regular").join() === tableOf(report, "SampleID,Set,T2,Q,Quadrant").map((row) => row.Quadrant).join());
+  const variables = tableOf(report, "Variable,Axis,Coefficient");
+  is("the regression vector", near(values(figureOf(report, "Regression vector").figure, "Coefficient"), variables.map((row) => row.Coefficient)));
+  is("VIP", near(values(figureOf(report, "Variable importance").figure, "VIP"), variables.map((row) => row.VIP)));
+  is("the scores", near(values(figureOf(report, "Scores").figure, "LV2"), tableOf(report, "SampleID,Set,LV1").map((row) => row.LV2)));
+  const cooks = new Map(tableOf(report, "SampleID,CooksDistance").map((row) => [row.SampleID, row.CooksDistance]));
+  is("Cook's distance", near(values(figureOf(report, "Cook's distance").figure, "Cook's distance"), cal.ids.map((id) => cooks.get(id))));
+  const path = tableOf(report, "Candidate,NumComponents").filter((row) => row.Candidate === "2");
+  is("the error of every number of components", near(values(figureOf(report, "Cross-validated error").figure, "RMSECV"), path.map((row) => row.Score)));
+  return faults;
+}
+check("the numbers of the figures are those of the tables beside them", !faultsIn(whole).length, faultsIn(whole).join("; "));
+
+{
+  const { html, files, figures } = whole;
+  const page = html.split("</head>")[1];
+  check("each stands in the page with its caption, its width, and a sentence that the picture is missing and where its numbers are", figures.every(({ id, caption, width, dataFiles }) => {
+    const [, own] = page.split(`<figure id="${id}" style="max-width:${width}%">\n`);
+    return own?.startsWith(`<!--${id}--><p class="pw-note">The picture is not in this copy of the report`) && own.split(`<!--/${id}-->`)[0].includes(` Its numbers are in ${dataFiles.join(", ")}.`) && seen(own.split("</figure>")[0]).includes(caption);
+  }) && times(page, "<figure ") === 16 && !/<img/.test(page));
+  const links = figures.flatMap(({ dataFiles }) => dataFiles).map((name) => [name, new RegExp(`download="${name}" href="data:text/csv;charset=utf-8,([^"]*)"`).exec(html)?.[1]]);
+  const inside = links.filter(([, data]) => data !== undefined);
+  check("their data are files of the report, and in the page unless they are long, which it says", inside.length > 15 && inside.every(([name, data]) => decodeURIComponent(data) === files[name]) && links.filter(([, data]) => data === undefined).every(([name]) => encodeURIComponent(files[name]).length > 2e5 && html.includes(`${name} (`)), links.filter(([, data]) => data === undefined).map(([name]) => name).join());
+  check("the page without its pictures is shorter than 1 MB", html.length < 1e6, String(html.length));
+  const json = JSON.parse(files["report.json"]);
+  check("report.json names them by section, with their data (summaryStruct of Report.m)", json.Sections.find(({ Title }) => Title === "Performance").Figures.map(({ Caption, DataFile }) => `${Caption} ${DataFile}`).join() === figures.slice(5, 9).map(({ caption, dataFiles }) => `${caption} ${dataFiles[0]}`).join());
+  check("the CSV files of the tables are still told apart from those of the figures", whole.tables.every((name) => /^table-\d+\.csv$/.test(name)));
+}
+
+const part = async (options, data = test) => told(await pw.report.calibration(fitted, cal, data, options)).map((one) => one.replace(/ \| \d+$/, ""));
+same("without a test set and a cross-validation: the calibration set alone, and its residuals", await part({ sections: ["performance", "interpretation"] }, null), ["Predicted against reference: calibration", "Residuals of the calibration set (limits: bias ± 2 SD)", "Regression vector", "Variable importance (VIP)", "Loadings of the first components", "Scores of the calibration samples"]);
+same("with a cross-validation: the residuals of its predictions", await part({ sections: ["performance"], crossValidation }, null), ["Predicted against reference: calibration", "Predicted against reference: calibration and cross-validation", "Residuals of the cross-validated predictions (limits: bias ± 2 SD)"]);
+same("only the sections that are asked for have theirs", await part({ sections: ["summary", "pipeline", "provenance"] }), ["How the model was built"]);
+{
+  const steps = [snv(), pw.savgol({ window: 7 }), pw.savgol({ window: 9, derivative: 1 }), pw.meanCenter()];
+  const { figures } = await pw.report.calibration(await pipeline(...steps, pls({ components: 2 })).fit(cal), cal, null, { sections: ["preprocessing"] });
+  same("four steps: at most three stages, the raw spectra, those in the middle and those at the end", figures[0].figure.info.stages.map(({ stage }) => stage), [0, 2, 4]);
+  const bare = await pw.report.calibration(await pipeline(pls({ components: 2 })).fit(cal), cal, null, { sections: ["preprocessing"] });
+  check("no steps: said, and no figure", !bare.figures.length && seen(bare.html).includes("The model has no preprocessing steps.") && !bare.notShown.length);
+}
+{
+  const at = (d) => d.withSamples([{ name: "Time", values: d.ids.map((_, i) => `2026-03-${String(1 + (i % 28)).padStart(2, "0")} 10:00`), type: "time" }]);
+  const [timed, timedTest] = [at(cal), at(test)];
+  const captions = async (data, options = {}) => told(await pw.report.calibration(fitted, timed, data, { sections: ["performance"], ...options })).filter((one) => /against time/.test(one)).join();
+  same("a column Time: the residuals against it, of the test set, the cross-validation or the calibration", [await captions(timedTest), await captions(null, { crossValidation }), await captions(null), await captions(test)], ["the test set", "the cross-validated predictions", "the calibration set", "the calibration set"].map((what) => `Residuals of ${what} against time | 80`));
+  const { checks } = await pw.report.calibration(fitted, timed, null, {});
+  const inWords = await pw.report.calibration(fitted, cal.withSamples([{ name: "time", values: cal.ids.map((_, i) => `day ${i}`) }]), null, {});
+  check("a column of that name that holds words: why not, as expected", inWords.notShown.length === 1 && inWords.notShown[0].expected && /holds text/.test(inWords.notShown[0].reason) && !inWords.checks.some(({ rule }) => rule === "time"), JSON.stringify(inWords.notShown));
+  check("... and a sentence among the checks (groupSummary.m)", checks.some(({ rule, sentence }) => rule === "time" && /column Time: residuals are also shown against time under Performance/.test(sentence)));
+}
+{
+  const screen = await pw.screenPLS({ prep: [null, snv()] }, [1, 2], cal, folds);
+  const grid = await pw.gridSearch(({ window }) => pipeline(pw.savgol({ window }), pls({ components: 2 })), { window: [7, 11] }, cal, folds);
+  const of = async (one) => pw.report.calibration(fitted, cal, null, { search: one, sections: ["selection"] });
+  const [first, second] = [await of(screen), await of(grid)];
+  same("a screen has one figure of its own", told(first), ["Screened pipelines: RMSECV against RMSECV/RMSEC | 70"]);
+  check("a search over something else than components: why there is no curve, as expected", !second.figures.length && second.notShown.length === 1 && second.notShown[0].expected && /number of components/.test(second.notShown[0].reason) && !second.warnings.length, JSON.stringify(second.notShown));
+  const forest = await pipeline(pw.knnRegression({ neighbors: 3 })).fit(cal);
+  same("a model without a regression vector: its permutation importance", told(await pw.report.calibration(forest, cal, test, { sections: ["interpretation"] })), ["Permutation importance on the test set: increase of RMSE (% Plato) when a region is shuffled between samples | 100"]);
+}
+{
+  // Two sets numbered alike; a test set with several responses; a model of several.
+  const numbered = (d) => new Dataset({ ...d, ids: d.ids.map((_, i) => String(i + 1)) });
+  const [a, b] = [numbered(cal), numbered(test)];
+  const alike = await pw.report.calibration(await template.fit(a), a, b, {});
+  const ids = values(figureOf(alike, "Outlier map").figure, "Sample");
+  check("two sets that are both numbered from 1: the test samples say so in a figure of both", !alike.notShown.length && new Set(ids).size === 60 && ids[40] === "1 (test)" && ids[0] === "1", JSON.stringify(alike.notShown));
+  const both = (d) => { const { y, responseName, responseUnit, ...rest } = d; return new Dataset({ ...rest, Y: Float64Array.from({ length: 2 * d.rows }, (_, k) => (k % 2 ? 60 - 2 * y[k >> 1] : y[k >> 1])), responseNames: ["Extract", "Water"], responseUnits: ["% Plato", "%"] }); };
+  const model = await template.fit(both(cal));
+  const water = await pw.report.calibration(model, both(cal), both(test), { response: "Water" });
+  const reference = values(figureOf(water, "Predicted against reference").figure, "Reference");
+  check("one of two responses: the figures are of that one", !water.warnings.length && near(reference, [...cal.y, ...test.y].map((v) => 60 - 2 * v)) && figureOf(water, "Regression vector").figure.info.response === "Water" && figureOf(water, "Spectra coloured by Water (%)"), JSON.stringify(water.notShown));
+}
+
+console.log("\nThe report of a classification\n");
+const twoClasses = (d) => pw.datasets.withClasses(d, (row) => (row.reference < 11 ? "low" : "high"));
+const [classCal, classTest] = [twoClasses(cal), twoClasses(test)];
+const plsda = await pipeline(snv(), pw.plsda({ components: 2 })).fit(classCal);
+{
+  const report = await pw.report.classification(plsda, classCal, classTest);
+  same("PLS-DA: PATworks' figures in its order, with its captions and widths", told(report), ["Spectra coloured by class | 100", "Confusion matrix: calibration | 60", "Confusion matrix: test | 60", "Class distances (Coomans plot) | 60", "Scores coloured by class | 60"]);
+  same("... each in its section", placesOf(report), ["Data", "Performance", "Performance", "Class distances", "Scores"]);
+  check("... nothing is missing, and the page can draw every one", !report.notShown.length && !report.warnings.length && report.figures.every(({ figure }) => faultOf(figure) === null));
+  const [counts] = report.confusion.filter(({ set }) => set === "test");
+  const matrix = figureOf(report, "Confusion matrix: test").figure;
+  same("the counts of the test set are those of the table", values(matrix, "Count"), counts.counts.flat());
+  const distances = tableOf(report, "SampleID,Set,TrueClass,PredictedClass,To ");
+  const drawn = figureOf(report, "Class distances").figure.tables[0].columns.slice(-2).map((column) => Array.from(column.values));
+  check("the distances too", near(drawn[0], distances.map((row) => row[`To ${plsda.classes[0]}`])) && near(drawn[1], distances.map((row) => row[`To ${plsda.classes[1]}`])));
+  const simca = await pw.report.classification(await pipeline(snv(), pw.simca({ components: 2 })).fit(classCal), classCal, classTest);
+  same("SIMCA: distances, and why there are no scores", [told(simca).slice(3), simca.notShown.map(({ section, expected }) => [section, expected])], [["Class distances (Coomans plot) | 60"], [["Scores", true]]]);
+  const { figures, notShown } = await pw.report.classification(plsda, classCal, test);
+  check("a test set without classes: in the figures as such, and no matrix", !figures.some(({ caption }) => caption === "Confusion matrix: test") && values(figures.find(({ caption }) => /^Scores/.test(caption)).figure, "Colour").slice(40).every((one) => one === "No true class") && notShown.length === 1);
+}
+
+console.log("\nWhile the results are held back\n");
+const twins = [0, 1].map((k) => new Dataset({ ...test, name: k ? "mean 7654.321" : "Lot", y: test.y.map((v, i) => (k ? 7654.321 + i : v)), classes: test.ids.map((_, i) => (k ? `fails ${i % 3}` : ["low", "high"][i % 2])), className: "Quality", groups: test.ids.map((_, i) => (k ? `7654.321 ${i % 4}` : `new ${i % 4}`)), groupName: "Batch" }).withSamples([{ name: "Remark", values: test.ids.map((_, i) => `${k} ${i}`) }]));
+const { calibration, classification } = pw.report;
+/** What the figures of two reports, made by `run` of the twins, tell of their results. */
+async function leaksOf(run) {
+  const texts = [];
+  for (const twin of twins) texts.push(JSON.stringify((await run(twin)).figures, (_, v) => (ArrayBuffer.isView(v) ? Array.from(v, String) : typeof v === "number" ? String(v) : v)));
+  return [...(texts[0] === texts[1] ? [] : ["they differ"]), ...(/(?<!\d|\d\.)7654|fails|new \d|Remark|Quality/.test(texts[1]) ? ["a result is in one"] : [])];
+}
+{
+  const blind = await calibration(fitted, cal, twins[1], { crossValidation, ...hidden });
+  same("held back: the figures that need no result of the test set", told(blind).map((one) => one.replace(/ \| \d+$/, "")), ["Spectra coloured by Original extract (% Plato)", "How the model was built", "Spectra by preprocessing stage", "Predicted against reference: calibration", "Predicted against reference: calibration and cross-validation", "Residuals of the cross-validated predictions (limits: bias ± 2 SD)", "Outlier map: Hotelling T² against Q", "Cook's distance of the calibration samples", "Regression vector", "Variable importance (VIP)", "Loadings of the first components", "Scores of calibration and test samples"]);
+  const spectra = blind.figures[0].figure;
+  check("... in which the test samples are, without a colour", values(spectra, "Original extract (% Plato)").slice(40).every(Number.isNaN) && values(spectra, "Missing").filter(Boolean).length === 20);
+  for (const [what, run] of [["a calibration", (twin) => calibration(fitted, cal, twin, { crossValidation, ...hidden })], ["a classification", (twin) => classification(plsda, classCal, twin, hidden)]]) {
+    const found = await leaksOf(run);
+    check(`the figures of ${what}: two test sets that differ only in their results give the same, to the last digit`, !found.length, found.join("; "));
+    check("... and not once they are shown", (await leaksOf((twin) => (what === "a calibration" ? calibration : classification)(what === "a calibration" ? fitted : plsda, what === "a calibration" ? cal : classCal, twin, { confirmation: { testResultsShown: true } }))).length === 2);
+  }
+  const loud = Object.assign(await template.fit(cal), { transform: async (d) => ({ ...(await fitted.transform(d)), warnings: [`the group ${d.groups?.at(-1)} of ${d.samples?.names} is new`] }) });
+  const [quiet, open] = [await calibration(loud, cal, twins[1], { sections: ["interpretation"], ...hidden }), await calibration(loud, cal, twins[1], { sections: ["interpretation"], confirmation: { testResultsShown: true } })];
+  check("what a model says of the rows is not in a figure either", figureOf(quiet, "Scores").figure.note === undefined && /is new/.test(figureOf(open, "Scores").figure.note), figureOf(quiet, "Scores").figure.note);
+}
+
+console.log("\nDeliberate faults\n");
+let copies = 0;
+/** The reports with a fault in one of their files. */
+async function reportsWith(file, was, is) {
+  const text = readFileSync(`${folder}/${file}.js`, "utf8");
+  if (text.split(was).length !== 2) throw new Error(`${file}.js has not once: ${was}`);
+  const name = `${file}-fault-${++copies}.js`;
+  writeFileSync(`${folder}/${name}`, text.replace(was, () => is));
+  if (file === "report-models") return (await import(pathToFileURL(`${folder}/${name}`))).functions(handed());
+  return reportsWith("report-models", `"./${file}.js"`, `"./${name}"`);
+}
+{
+  const leaking = async (...fault) => {
+    const reports = await reportsWith(...fault);
+    return [...(await leaksOf((twin) => reports.calibration(fitted, cal, twin, { crossValidation, ...hidden }))), ...(await leaksOf((twin) => reports.classification(plsda, classCal, twin, hidden)))];
+  };
+  const differs = async (...fault) => faultsIn(await (await reportsWith(...fault)).calibration(fitted, cal, test, { crossValidation, search, bootstrap }));
+  for (const [what, list] of Object.entries({
+    "the references of a test set that is held back": await leaking("report-models", "reference: reference.y, predicted, testPredicted,", "reference: arguments[3].y, predicted, testPredicted,"),
+    "the predictions of the model in place of those of the cross-validation": await differs("report-figures", 'const cv = crossValidated && { ids: cal.ids, values: crossValidated };', "const cv = crossValidated && { ids: cal.ids, values: predicted };"),
+    "residuals with their sign turned": await differs("report-figures", "{ ids: test.ids, values: testPredicted }, ofTest]", "{ ids: test.ids, values: testPredicted.map((v, i) => 2 * reference[i] - v) }, ofTest]"),
+  })) check(`found: ${what}`, list.length > 0, "not found");
+}
 
 console.log("\nFigures that a script adds\n");
 const figure = await pw.plots.spectra(cal, { colorBy: "response" });
@@ -79,10 +262,9 @@ const figure = await pw.plots.spectra(cal, { colorBy: "response" });
   const [head, rest] = more.html.split('<section id="section-figures"><h2>Figures</h2>\n');
   check("withFigures(): a section before the last heading, in the contents too, every other line as it was", rest.split("</section>\n")[1].startsWith('<section id="section-2"><h2>Last</h2>') && head.includes('<li class="pw-level-1"><a href="#section-figures">Figures</a></li>\n<li class="pw-level-1"><a href="#section-2">Last</a></li>') && small.html.split("\n").every((line) => more.html.includes(line)) && more.files["report.html"] === more.html && more.figures.map(({ id, width }) => `${id} ${width}`).join() === "figure-1 60,figure-2 100" && more.files["figure-02-data.csv"].length > 1e5);
   check("... the report that was given stays as it is", JSON.stringify(small) === before);
-  const whole = await pw.report.withFigures(small, [{ figure }, { figure }]);
   const twice = await pw.report.withFigures(whole, [{ figure, caption: "One more" }]);
-  check("... after figures that are there it counts on", twice.figures.map(({ id }) => id).join() === "figure-1,figure-2,figure-3");
-  const blind = await pw.report.withFigures(await pw.report.calibration(fitted, cal, test, { sections: ["summary"], ...hidden }), [{ figure }]);
+  check("... after figures that are there it counts on, before the provenance", twice.figures.at(-1).id === "figure-17" && times(twice.html, "<style>") === times(whole.html, "<style>") && twice.html.indexOf('id="figure-17"') < twice.html.indexOf("<h2>Provenance</h2>") && twice.html.indexOf('id="figure-17"') > twice.html.indexOf("<h2>Uncertainty</h2>") && twice.metrics === whole.metrics);
+  const blind = await pw.report.withFigures(await calibration(fitted, cal, test, { sections: ["summary"], ...hidden }), [{ figure }]);
   check("... in a report that holds results back it says that it cannot tell what they show", seen(blind.html).includes("Whether they show any of them, the report cannot tell.") && !seen(twice.html).includes("cannot tell"));
 
   const scans = { X: Float64Array.from({ length: 16 }, (_, k) => 1 + 0.1 * Math.sin(k * 3 + (k >> 2))), rows: 8, cols: 2 };
@@ -91,7 +273,7 @@ const figure = await pw.plots.spectra(cal, { colorBy: "response" });
   const drawn = await pw.report.withFigures(older, [{ figure: await pw.plots.spectralPrecision(precision), caption: "By source" }]);
   check("the older writers too: writeSpectralPrecisionReport()", drawn.html.includes('</section>\n<h2>Evidence and settings</h2>') && drawn.files["index.html"] === drawn.html && drawn.figures.length === 1 && times(drawn.html, "<style>") === 2, drawn.html.slice(-400));
   for (const [what, run, words] of [
-    ["a report that is still being made", () => pw.report.withFigures(pw.report.calibration(fitted, cal, test), [{ figure }]), /INVALID_INPUT.*write await/],
+    ["a report that is still being made", () => pw.report.withFigures(calibration(fitted, cal, test), [{ figure }]), /INVALID_INPUT.*write await/],
     ["a builder", async () => pw.report.withFigures(await pw.report.create("a"), [{ figure }]), /give its content\(\)/],
     ["no figures", () => pw.report.withFigures(small, []), /patworks:report:Figure/],
     ["a figure by itself", () => pw.report.withFigures(small, [figure]), /patworks:report:Figure.*a figure by itself/],
@@ -101,4 +283,11 @@ const figure = await pw.plots.spectra(cal, { colorBy: "response" });
     check(`${what}: refused`, words.test(answer), answer);
   }
 }
+await without("plots.js", async (other) => {
+  const data = other.datasets.fromJSON(JSON.parse(readFileSync(new URL("../web/data/beer.json", import.meta.url), "utf8")));
+  const model = await other.pipeline(other.snv(), other.pls({ components: 2 })).fit(data.role("calibration"));
+  const report = await other.report.calibration(model, data.role("calibration"), data.role("test"));
+  check("where the file that makes the figures does not load: the report without them, and once why", !report.figures.length && report.metrics.length === 2 && report.notShown.length === 1 && report.notShown[0].item === "Figures" && /did not load; is the device offline\?/.test(report.notShown[0].reason) && !report.warnings.length, JSON.stringify(report.notShown));
+});
+
 finish();

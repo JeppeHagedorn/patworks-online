@@ -83,12 +83,12 @@ print(`${page.name}, ${Math.round(page.html.length / 1000)} kB, with ${page.tabl
 - Title: Report of a calibration
 - Stage: validate
 - Purpose: Writes the errors of a fitted model, the checks that raise a flag, its steps and where the data come from, as one page to hand over.
-- Use it when: A model is chosen and others must judge it. Give the calibration samples it was fitted on, a test set it never saw, and its cross-validation. The page says whether batches were divided between training and test, whether more test samples lie outside T² or Q than chance explains, and whether the slope differs from 1. It lists unusual samples and the wavelengths the model goes by; with search how it was chosen, with bootstrap how steady it is. Nothing is refitted. A script can read the same in report.checks.
-- Not when: You are still choosing: every look at the test errors makes them less honest. While the page hides them, a report made in the Script cell holds them back, and those of any test set that it does not know: for other samples say confirmation: false. No flag does not mean that the model is good enough: that depends on your use. There are no pictures in it yet: outlier map, regression vector, VIP and the curve of a search are tables.
+- Use it when: A model is chosen and others must judge it. Give the calibration samples it was fitted on, a test set it never saw, and its cross-validation. The page says whether batches were divided between training and test, whether more test samples lie outside T² or Q than chance explains, and whether the slope differs from 1. It shows the spectra, unusual samples and the wavelengths the model goes by; with search how it was chosen, with bootstrap how steady it is. Save the report itself, not its html, and its pictures are in the file. A script can read report.checks.
+- Not when: You are still choosing: every look at the test errors makes them less honest. While the page hides them, a report made in the Script cell holds them back, and those of any test set that it does not know: for other samples say confirmation: false. No flag does not mean that the model is good enough: that depends on your use. The file has the names and results of your samples: look before you send it.
 - Also called: report, calibration report, model report, validation, rmsep, html, print, pdf, document, evidence, hand over
 - Needs: response
 - Compare with: Report, crossValidate, exportModel, regressionStatistics
-- Evidence: check_reports.mjs[beer: every error, its RPD] every number of the page against NumPy and SciPy; check_reports.mjs[beer: regression vector, VIP, its regions] the sections beyond the errors against NumPy
+- Evidence: check_reports.mjs[beer: every error, its RPD] every number of the page against NumPy and SciPy; check_reports.mjs[beer: regression vector, VIP, its regions] the sections beyond the errors against NumPy; check_report_figures.mjs[the numbers of the figures are those of the tables] its figures
 
 | Option | What it does | Unit | Default | Start with |
 | --- | --- | --- | --- | --- |
@@ -102,7 +102,7 @@ print(`${page.name}, ${Math.round(page.html.length / 1000)} kB, with ${page.tabl
 | title | The heading. Without it, Calibration report: and the response | | none | leave out |
 | author | Your name, in front of the time | | none | who answers questions about it |
 | notes | A text, or a list of its lines, under the checks | | none | what you tried and left out |
-| sections | Which parts, of "summary", "data", "pipeline", "selection", "performance", "diagnostics", "interpretation", "uncertainty", "provenance" | | none | leave out |
+| sections | Which parts, of "summary", "data", "pipeline", "preprocessing", "selection", "performance", "diagnostics", "interpretation", "uncertainty", "provenance" | | none | leave out |
 
 <!-- expect: (calibration-report\.html: RMSEP \d|too few samples) -->
 ```js
@@ -117,7 +117,7 @@ else {
   const batches = whole && new Set(mine.groups).size > 2;
   const cv = whole && !batches ? undefined : await pw.crossValidate(model, mine, batches ? { method: "groups" } : { folds: 3 });
   const report = await pw.report.calibration(await model.fit(mine), mine, test, { crossValidation: cv, notes: "Two components, not compared with other numbers." });
-  save(report.name, report.html); // one file: open it, print it, or send it
+  save(report.name, report); // one file with its pictures: open it, print it, or send it
   const rmsep = report.metrics.find((row) => row.metric === "RMSEP");
   print(`${report.name}: RMSEP ${rmsep.rmse.toPrecision(3)} on ${rmsep.n} samples`);
   for (const { sentence } of report.checks.filter((c) => c.flagged)) print(`Flag: ${sentence}`);
@@ -200,8 +200,8 @@ print(report.files["fold-scores.csv"]);
 - Title: Report of a classification
 - Stage: validate
 - Purpose: Writes how many samples a fitted classifier puts in the right class, which classes it confuses and which samples are wrong, as one page to hand over.
-- Use it when: A classifier is chosen and others must judge it. Give the calibration samples with their true classes, a test set it never saw, and its cross-validation. The page has a confusion matrix per set, sensitivity, specificity and precision per class, and every wrong sample by name. It flags a class that is never found, one that the test set lacks and one that the model does not know, and folds that divide batches. A test set without classes is predicted and counted. A script can read report.checks and report.confusion.
-- Not when: You are still choosing: every look at the test results makes them less honest. While the page hides them, a report made in the Script cell holds them back, and those of any test set that it does not know: for other samples say confirmation: false. One accuracy says little when a class is rare: read the sensitivity of each class. How common the classes are in your test set decides the precision. Pictures are not in it yet; distances to the classes and scores are tables.
+- Use it when: A classifier is chosen and others must judge it. Give the calibration samples with their true classes, a test set it never saw, and its cross-validation. The page has a confusion matrix per set, spectra and scores by class, sensitivity, specificity and precision per class, and every wrong sample by name. It flags a class that is never found, one that the test set lacks and one that the model does not know, and folds that divide batches. A test set without classes is predicted and counted. A script can read report.checks and report.confusion.
+- Not when: You are still choosing: every look at the test results makes them less honest. While the page hides them, a report made in the Script cell holds them back, and those of any test set that it does not know: for other samples say confirmation: false. One accuracy says little when a class is rare: read the sensitivity of each class. How common the classes are in your test set decides the precision. Its figure of the distances has the first two classes, the table all. Save the report itself, not its html, or its pictures are missing.
 - Also called: report, classification report, confusion matrix, accuracy, sensitivity, specificity, misclassified, html, print, pdf, evidence, hand over
 - Needs: classes
 - Compare with: calibration, classificationReport, PLSDA, Report
@@ -231,7 +231,7 @@ else {
   const [mine, test] = [cal.take(rows(false)), cal.take(rows(true))];
   const model = await pw.pipeline(pw.snv(), pw.plsda({ components: 2 })).fit(mine);
   const report = await pw.report.classification(model, mine, test, { notes: "Two components, not compared with other numbers." });
-  save(report.name, report.html); // one file: open it, print it, or send it
+  save(report.name, report); // one file with its pictures: open it, print it, or send it
   const { correct, n } = report.metrics.find((row) => row.set === "test");
   print(`${report.name}: ${correct} of ${n} test samples right`);
   for (const { sentence } of report.checks.filter((c) => c.flagged)) print(`Flag: ${sentence}`);

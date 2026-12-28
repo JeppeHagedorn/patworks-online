@@ -13,14 +13,20 @@
 //     leaves out; one of samples that are not known says that there is a log;
 //   - a study that hides its test set while another is on screen (beer behind a
 //     file, a file's own roles behind a split) is held back too, that on screen not;
-//   - blind mode that is switched on takes the reports away that were made before.
+//   - blind mode that is switched on takes the reports away that were made before;
+//   - a report that is saved itself has its pictures in the file: PNG in the light
+//     colours of a report whatever those of the page, and the file, opened by
+//     itself without a network, asks for nothing, on paper too; a figure that cannot be
+//     drawn leaves its reason; an output that is cleared meanwhile offers no file.
 //
 //   NODE_PATH=$(npm root -g) node tools/check_reports_page.mjs [--browser=webkit] [--only=<words of a section>]
 //
 // The numbers and the words of a report are checked in tools/check_reports.mjs.
 // Exits non-zero on any failure.
 
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { launchBrowser, servePage } from "./page_browser.mjs";
 import { onScreen } from "./page_stages.mjs";
 import { idle } from "./saved_analyses.mjs";
@@ -268,6 +274,135 @@ section("a file with a split chosen in the page, its own test set seen or not", 
   check("... and hidden ones among the calibration samples of the file's own roles are refused, or held back in its test set", /held back/.test(told.roles.refused ?? "") || silent(told.roles));
   check("the others, whose results the page shows, are scored", [told.shown.refused, told.shown.scored], [undefined, true]);
   await page.context().close();
+});
+
+/** The buttons of the output, once none of them is drawing. */
+const offered = async (page, count) => {
+  await page.waitForFunction((n) => { const all = [...document.querySelectorAll("#script-output > button")]; return all.length === n && all.every((button) => !button.disabled); }, count, { timeout: 60000 });
+  return page.$$eval("#script-output > button", (list) => list.map((button) => button.textContent));
+};
+const savedBy = async (page, k) => {
+  const [download] = await Promise.all([page.waitForEvent("download"), page.click(`#script-output > button >> nth=${k}`)]);
+  return readFileSync(await download.path(), "utf8");
+};
+/** A saved report opened by itself, without a network: what it asks for, and its pictures: { width, height (of the file), shown (its width on the page), alt, corner (the colour of its first pixel), inks (how many other colours it has, of some pixels) }. */
+const openedAlone = async (html, { width = 768, scheme = "light" } = {}) => {
+  const context = await browser.newContext({ viewport: { width, height: 1024 }, colorScheme: scheme, javaScriptEnabled: true });
+  const page = await context.newPage();
+  const asked = [];
+  const said = [];
+  page.on("console", (message) => said.push(message.text()));
+  const folder = mkdtempSync(join(tmpdir(), "report-"));
+  writeFileSync(join(folder, "report.html"), html);
+  await context.setOffline(true);
+  page.on("request", (request) => !/^(?:file|data):/.test(request.url()) && asked.push(request.url()));
+  await page.goto(`file://${join(folder, "report.html")}`);
+  const seen = await page.evaluate(async () => {
+    const pictures = [];
+    for (const image of document.images) {
+      const canvas = Object.assign(document.createElement("canvas"), { width: image.naturalWidth, height: image.naturalHeight });
+      const c = canvas.getContext("2d");
+      c.drawImage(image, 0, 0);
+      const { data } = c.getImageData(0, 0, canvas.width, canvas.height);
+      const colours = new Set();
+      for (let k = 0; k < data.length; k += 4 * 7) colours.add(`${data[k]},${data[k + 1]},${data[k + 2]}`);
+      pictures.push({ width: image.naturalWidth, height: image.naturalHeight, shown: Math.round(image.getBoundingClientRect().width), alt: image.alt, corner: [...data.slice(0, 4)].join(), inks: colours.size });
+    }
+    return { pictures, captions: [...document.querySelectorAll("figcaption")].map((node) => node.firstChild.textContent), sideways: document.documentElement.scrollWidth - innerWidth, ground: getComputedStyle(document.body).backgroundColor, ink: getComputedStyle(document.body).color, notes: [...document.querySelectorAll("figure > .pw-note")].map((node) => node.textContent) };
+  });
+  await page.emulateMedia({ media: "print" });
+  const onPaper = await page.evaluate(() => [...document.images].every((image) => image.getBoundingClientRect().height <= (125.5 / 25.4) * 96) && [...document.querySelectorAll("figure")].every((node) => getComputedStyle(node).breakInside === "avoid"));
+  await context.close();
+  rmSync(folder, { recursive: true });
+  return { ...seen, onPaper, asked, said };
+};
+
+section("a report with its pictures", async () => {
+  const context = await browser.newContext({ hasTouch: true, acceptDownloads: true, serviceWorkers: "block", viewport: { width: 768, height: 1024 }, colorScheme: "dark" });
+  const page = await context.newPage();
+  page.on("pageerror", (error) => errors.push(error.message));
+  page.on("console", (message) => message.type() === "error" && errors.push(message.text()));
+  await page.goto(`${origin}/?lv=4`);
+  await page.waitForFunction(() => globalThis.patworksPage?.engine().drawn > 0, null, { timeout: 60000 });
+  await idle(page);
+  const told = await run(page, `
+const report = await pw.report.calibration(model, cal, test, { crossValidation: await pw.crossValidate(template, cal, { folds: 5 }) });
+save(report.name, report);
+save("text.html", report.html);
+const named = (d) => pw.datasets.withClasses(d, (row) => (row.reference < 11 ? "low" : "high"));
+save("classes.html", await pw.report.classification(await pw.pipeline(pw.snv(), pw.plsda({ components: 2 })).fit(named(cal)), named(cal), named(test)));
+const line = await pw.plots.spectra(cal.take([0, 1, 2]));
+const mine = (await pw.report.create("Mine")).addSection("One").addFigure(line, { caption: '</figcaption><script>alert(1)</script><img src=x>"', width: 50 }).addFigure({ ...line, says: '"><img src=x onerror=alert(1)>' }).addFigure({ ...line, panels: [{ ...line.panels[0], marks: [{ mark: "sparkle<b>" }] }] }, { caption: "Not to be drawn" });
+save("mine.html", mine.content());
+told.figures = report.figures.map(({ caption, width, figure }) => ({ caption, width, says: figure.says }));`);
+  const buttons = await offered(page, 4);
+  check("a button for each, with its size once its pictures are there", [/^Save calibration-report\.html \([1-4]\.\d MB\)$/.test(buttons[0]), /^Save text\.html \(\d+ kB\)$/.test(buttons[1]), /^Save classes\.html \(\d+ kB\)$/.test(buttons[2]), /^Save mine\.html \(\d+ kB, 1 of 3 pictures missing\)$/.test(buttons[3])], [true, true, true, true]);
+  const html = await savedBy(page, 0);
+  check("the saved file has a PNG for every figure, and no sentence that one is missing", [(html.match(/<img src="data:image\/png;base64,iVBORw0KGgo/g) ?? []).length, /not in this copy|<!--/.test(html), /(?:src|href)="(?!data:|#)/.test(html)], [told.figures.length, false, false]);
+  for (const [width, scheme] of [[768, "dark"], [390, "light"], [1024, "light"]]) {
+    const { pictures, captions, sideways, ground, ink, notes, onPaper, asked, said } = await openedAlone(html, { width, scheme });
+    check(`opened by itself at ${width} px, ${scheme}: asks for nothing, no sideways scroll, the pictures under their captions, light, each with something on it, twice as sharp as it is shown, on paper whole`, [asked, said, sideways, captions, notes, pictures.every(({ corner, inks, height }) => corner === "255,255,255,255" && inks > 8 && height > 400), pictures.every(({ width: own, shown }) => own >= 2 * shown && shown > Math.min(300, width - 80)), pictures.map(({ alt }) => alt), ground, ink, onPaper], [[], [], 0, told.figures.map(({ caption }) => caption), [], true, true, told.figures.map(({ caption, says }) => `${caption}. ${says}`), "rgb(248, 250, 252)", "rgb(22, 34, 45)", true]);
+  }
+  const text = await savedBy(page, 1);
+  check("the text of a report, saved as text: without pictures, which it says", [/<img/.test(text), (text.match(/The picture is not in this copy of the report/g) ?? []).length], [false, told.figures.length]);
+  const classes = await openedAlone(await savedBy(page, 2));
+  check("a classification has its five", [classes.pictures.length, classes.pictures.every(({ inks }) => inks > 8), classes.captions[1]], [5, true, "Confusion matrix: calibration"]);
+  const mine = await openedAlone(await savedBy(page, 3));
+  check("one of a script's own: hostile texts are text, and a figure that cannot be drawn leaves its reason", [mine.pictures.length, mine.captions[0], mine.pictures[1].alt, mine.said, /^This picture could not be drawn: This figure cannot be drawn: there is no mark "sparkle<b>".* Its numbers are in figure-03-data\.csv\.$/.test(mine.notes[0])], [2, '</figcaption><script>alert(1)</script><img src=x>"', '"><img src=x onerror=alert(1)>', [], true]);
+
+  // Results that are hidden while the pictures of a report are drawn: its button goes with the output.
+  const cleared = await page.evaluate(async (code) => {
+    // (The answer of the worker is what starts the drawing: the output is cleared in the same moment.)
+    const box = document.getElementById("script-output");
+    const text = document.getElementById("script");
+    text.value = code;
+    text.dispatchEvent(new Event("input"));
+    document.getElementById("script-run").click();
+    await new Promise((done) => new MutationObserver((_, watch) => box.querySelector("button") && (watch.disconnect(), done())).observe(box, { childList: true }));
+    const before = box.querySelector("button").disabled;
+    document.getElementById("blind").click();
+    await new Promise((done) => setTimeout(done, 3000));
+    return [before, box.childElementCount];
+  }, `${begin(BEER)}const report = await pw.report.calibration(model, cal, null);\nsave("a.html", report);`);
+  check("an output that is cleared while the pictures are drawn stays empty", cleared, [true, 0]);
+  await onScreen(page, "#blind");
+  check("... and they are hidden", await page.isChecked("#blind"));
+  await idle(page);
+  await run(page, `const report = await pw.report.calibration(model, cal, test);\nsave(report.name, report);\ntold.count = report.figures.length;\ntold.drawn = report.figures.map(({ caption }) => caption);`);
+  await offered(page, 1);
+  const blind = await savedBy(page, 0);
+  check("while the results are hidden the saved file has its pictures, none against the references of the test set", [/Held back: the test references were not used for this report\./.test(blind), (await openedAlone(blind)).captions.filter((caption) => /test set|and test$/.test(caption)), (blind.match(/<img /g) ?? []).length > 8], [true, [], true]);
+  await context.close();
+});
+
+section("what is given in place of a report", async () => {
+  const page = await go("?lv=4");
+  const refusals = await run(page, `const line = await pw.plots.spectra(cal);
+for (const [name, give] of Object.entries({ promise: () => pw.report.calibration(model, cal, null), dataset: () => cal, builder: () => builder })) try { save("a.html", give()); told[name] = "kept"; } catch (error) { told[name] = error.message; }
+const builder = await pw.report.create("a");
+try { save("a.html", builder); } catch (error) { told.builder = error.message; }
+const wide = new pw.Dataset({ ids: Array.from({ length: 400 }, (_, i) => "s" + i), axis: Array.from({ length: 6000 }, (_, j) => j + 1), X: new Float64Array(400 * 6000).fill(1) });
+const large = await pw.plots.spectra(wide, { maxLines: 400 });
+const big = (await pw.report.create("Big")).addSection("One");
+for (let k = 0; k < 8; k++) big.addFigure(large);
+big.addFigure(line);
+save("big.html", big.content());`);
+  check("a promise, a dataset and a builder are refused, with what to do", [/write await/.test(refusals.promise), /takes text.*or a report that pw\.report makes/.test(refusals.dataset), /takes text/.test(refusals.builder)], [true, true, true]);
+  const [button] = await offered(page, 1);
+  const html = await savedBy(page, 0);
+  check("figures that hold more numbers than the page can take: the first of them, and the small one after them", [/pictures missing\)$/.test(button), (html.match(/<img /g) ?? []).length + (html.match(/could not be drawn: the figures of a run hold at most 120 MB of numbers together/g) ?? []).length, /figure-9" style="max-width:100%">\n<img/.test(html)], [true, 9, true]);
+  await page.context().close();
+
+  // (Its error is one of the network, as of a device that is offline.)
+  const context = await browser.newContext({ acceptDownloads: true, serviceWorkers: "block", viewport: { width: 1024, height: 768 } });
+  const cut = await context.newPage();
+  await cut.route("**/report-pictures.js", (route) => route.abort());
+  await cut.goto(origin);
+  await cut.waitForFunction(() => globalThis.patworksPage?.engine().drawn > 0, null, { timeout: 60000 });
+  await run(cut, `save("a.html", await pw.report.calibration(model, cal, null, { sections: ["data"] }));`);
+  const [only] = await offered(cut, 1);
+  check("where what draws them does not load, the report is offered without its pictures, which it, its button and the output say", [/^Save a\.html \(\d+ kB, without its pictures\)$/.test(only), /The picture is not in this copy of the report/.test(await savedBy(cut, 0)), await cut.$$eval("#script-output pre.warn", (list) => list.map((pre) => pre.textContent.replace(/\(.*/, "")))], [true, true, ["The pictures of a.html are not in it: what draws them did not load; is the device offline? "]]);
+  await context.close();
 });
 
 for (const [name, runIt] of sections.filter(([name]) => name.includes(only))) {
