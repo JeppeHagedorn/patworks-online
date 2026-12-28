@@ -207,6 +207,20 @@ export function functions({ checkFoldGroups, checkSplitGroups, classMetric, Clas
     async latentVariables() {
       return { ...(await FittedPipeline.prototype.latentVariables.call(this)), responseNames: this.responseNames };
     }
+
+    /**
+     * The inner relations, as with one response, from the references of all:
+     * u is what the earlier components left of the responses along the
+     * loadings of a component. responseLoadings has a list for each of
+     * responseNames, a value per component; the sums of squares of a row are
+     * over the responses.
+     */
+    async plsInnerRelations(dataset, options = {}) {
+      const { responseLoadings, ...found } = await FittedPipeline.prototype.plsInnerRelations.call(this, dataset, options);
+      const { responseNames } = this;
+      const byResponse = () => rowsOf2(responseLoadings, responseNames.length, found.components.length);
+      return { ...found, responseLoadings: byResponse(), rawResponseLoadings: byResponse(), responseNames };
+    }
   }
 
   // What else a fitted pipeline of one response has: what it tells of its steps, its scores and dispose() hold here too, the rest is still to come.

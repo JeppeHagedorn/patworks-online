@@ -647,13 +647,13 @@ if (alarm.includes("Q")) {
 - Title: Inner relation: T against U
 - Stage: model
 - Purpose: Shows whether each component is linear in the response.
-- Use it when: You wonder whether PLS is the right model. For each component it gives the score t of the spectra and u, what is left of the response. A straight cloud is right; a bend that is clear in one of the first components says that a curved model, a transformed response or a narrower range may help. A point by itself is a sample to look at.
+- Use it when: You wonder whether PLS is the right model. For each component it gives the score t of the spectra and u, what is left of the response. A straight cloud is right; a bend that is clear in one of the first components says that a curved model, a transformed response or a narrower range may help. A point by itself is a sample to look at. With several responses u joins what is left of all.
 - Not when: You want proof of a good model. In the calibration the slope is 1 by construction, and late components can look tight because they follow noise; only cross-validation says how well it predicts. With few samples a bend comes by chance: see the share the example prints. It can also come from two groups of samples. PLS can use further components to follow a slight curve, so a bend is a reason to try, not to change.
-- Also called: t u scores, nonlinearity, curvature, linearity, inner relation, scores plot
+- Also called: t u scores, nonlinearity, curvature, linearity, inner relation, scores plot, several responses
 - Needs: response
 - Model: pls
 - Compare with: PLS, LocallyWeightedPLS, KernelPLS
-- Evidence: validation_patworks.json#innerRelations; validation_reference.json#contributions.inner
+- Evidence: validation_patworks.json#innerRelations; validation_reference.json#contributions.inner; responses_reference.json#cases[scaled]; check_responses.mjs[defaultScoresUseEarlierResponseResiduals] with several responses
 
 | Option | What it does | Unit | Default | Start with |
 | --- | --- | --- | --- | --- |

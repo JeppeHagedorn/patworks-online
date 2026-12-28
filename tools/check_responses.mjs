@@ -936,6 +936,16 @@ const q3 = numbers.responseNames.length;
       const signed = (values) => Array.from(values, (v, k) => v * signs[k % A]);
       for (const [key, expected] of Object.entries(c.latents)) near(`${name}, ${key}`, "latent variables", key.startsWith("explained") ? latents[key] : signed(latents[key]), expected, { columns: key.startsWith("explained") ? 1 : A });
       if (!same([latents.algorithm, latents.numComponents, latents.maxStableComponents, latents.responseNames], [algorithm, A, A, numbers.responseNames])) wrong.push(`${name}: latentVariables() says ${JSON.stringify([latents.algorithm, latents.numComponents, latents.maxStableComponents, latents.responseNames])}`);
+      for (const mode of ["deflated", "unit-direction", "direct-scores", "projection"]) {
+        const got = await model.plsInnerRelations(test3, { yScoreMode: mode });
+        const all = (rows) => rows.flatMap((row) => Array.from(row));
+        near(`${name}, ${mode}: t`, "inner relations", signed(all(got.xScores)), c.relations[mode === "direct-scores" ? "tDirect" : "t"], { columns: A });
+        near(`${name}, ${mode}: u`, "inner relations", signed(all(got.yScores)), c.relations[mode === "direct-scores" ? "unit-direction" : mode], { columns: A });
+        near(`${name}, ${mode}: before`, "inner relations", all(got.residualYSSBefore), c.relations.before, { columns: A });
+        near(`${name}, ${mode}: after`, "inner relations", all(got.residualYSSAfter), c.relations.after, { columns: A });
+        near(`${name}, ${mode}: loadings`, "inner relations", signed(all(got.responseLoadings)), c.latents.yLoadings, { columns: A });
+        if (!same([got.numResponses, got.responseNames, got.validComponents, got.ids], [3, numbers.responseNames, Array(A).fill(true), test3.ids]) || !same(got.rawResponseLoadings.map(list), got.responseLoadings.map(list)) || !(got.regressionMapRelativeResidual < 1e-12)) wrong.push(`${name}, ${mode}: ${JSON.stringify([got.numResponses, got.responseNames, got.validComponents, got.regressionMapRelativeResidual])}`);
+      }
       near(name, "R²", [await model.score(test3), await model.score(test3, { sampleWeights: numbers.sampleWeights })], [c.score, c.weightedScore], { columns: 1 });
       for (const [missingX, expected] of Object.entries(c.gapped ?? {})) {
         const { values } = await model.predictPath(holes, { missingX });
@@ -1005,11 +1015,11 @@ const q3 = numbers.responseNames.length;
   waiting.dispose();
   waiting.dispose();
   check("diagnostics() that wait keep the model that dispose() releases", (await Promise.all([first_, second])).every((r) => JSON.stringify(r) === expected));
-  for (const method of ["predict", "predictPath", "transform", "diagnostics", "score", "predictionDiagnostics", "latentVariables"]) await refused(`${method}() after dispose()`, () => waiting[method](test3), "STALE_HANDLE");
+  for (const method of ["predict", "predictPath", "transform", "diagnostics", "score", "predictionDiagnostics", "latentVariables", "plsInnerRelations"]) await refused(`${method}() after dispose()`, () => waiting[method](test3), "STALE_HANDLE");
 
   // What is still to come
-  const later = ["vip", "selectivityRatio", "latentDiagnostics", "modelContributions", "plsInnerRelations", "regressionInfluence", "cooksDistance", "studentizedResiduals", "sampleDiagnostics"];
-  const known = Object.entries(Object.getOwnPropertyDescriptors(Object.getPrototypeOf(one))).filter(([name, property]) => typeof property.value === "function" && !["constructor", "predict", "predictPath", "transform", "diagnostics", "score", "predictionDiagnostics", "latentVariables", "dispose"].includes(name)).map(([name]) => name);
+  const later = ["vip", "selectivityRatio", "latentDiagnostics", "modelContributions", "regressionInfluence", "cooksDistance", "studentizedResiduals", "sampleDiagnostics"];
+  const known = Object.entries(Object.getOwnPropertyDescriptors(Object.getPrototypeOf(one))).filter(([name, property]) => typeof property.value === "function" && !["constructor", "predict", "predictPath", "transform", "diagnostics", "score", "predictionDiagnostics", "latentVariables", "plsInnerRelations", "dispose"].includes(name)).map(([name]) => name);
   check(`the other ${later.length} methods of a fitted pipeline are named`, same([...later].sort(), [...known].sort()), known.join(", "));
   for (const method of known) await refused(`${method}() is not here yet`, () => model[method](test3), "UNSUPPORTED_MODEL", `${method}() of a model of several responses is not here yet. PATworks has it; here fit one on data.response("Glucose") for it.`);
 }
@@ -1054,6 +1064,49 @@ const q3 = numbers.responseNames.length;
     "limitOfDetection()": () => pw.limitOfDetection(model, three.cal), "summarizeWorkflow()": () => pw.summarizeWorkflow(model, three.cal), "challengeModel()": () => REFUSES.challengeModel(given), "vipSelector()": () => pw.vipSelector(model), "srSelector()": () => pw.srSelector(model), "A slope and bias correction": () => pw.biasCorrected(model).fit(three.cal),
   })) await refused(`${what} says which models it takes`, run, "SEVERAL_RESPONSES", words(what));
   await refused("... also correctBias()", () => pw.correctBias(model, three.cal), "SEVERAL_RESPONSES", words("A slope and bias correction"));
+}
+
+// ------------------------------------------------------------ what a model of several says of rows with references
+
+console.log("\nInner relations of a pls() of several responses\n");
+{
+  // InnerRelationsDataTest.m, its data() and tolerances
+  const curves = (ts) => [ts.map((t) => [t, t * t, Math.sin(2 * t), Math.cos(3 * t), Math.exp(0.4 * t)]), ts.map((t) => [2 * t - 0.1 * t * t + 0.6 * Math.sin(2 * t), -t + 0.4 * Math.cos(3 * t)])];
+  const own = matrixData(...curves(Array.from({ length: 40 }, (_, i) => -1 + (2 * i) / 39)));
+  const held = matrixData(...curves([-0.91, -0.27, 0.37, 1.12]));
+  const wrong = [];
+  for (const algorithm of ["ikpls1", "ikpls2"]) for (const scale of [true, false]) {
+    const model = await fitted({ components: 3, scale, algorithm }, own);
+    const { yLoadings: Q } = await model.latentVariables();
+    const std = (j) => { const v = Array.from(own.Y).filter((_, k) => k % 2 === j); const m = v.reduce((a, b) => a + b) / 40; return [m, scale ? Math.sqrt(v.reduce((sum, x) => sum + (x - m) ** 2, 0) / 39) : 1]; };
+    const scales = [std(0), std(1)];
+    for (const [d, tolerance] of [[own, 2e-8], [held, 2e-9]]) {
+      const { scores: T } = await model.transform(d);
+      const expected = Array.from({ length: d.rows }, (_, i) => [0, 1, 2].map((c) => {
+        const left = scales.map(([m, sd], k) => (d.Y[2 * i + k] - m) / sd - Array.from({ length: c }, (__, a) => T[3 * i + a] * Q[3 * k + a]).reduce((a, b) => a + b, 0));
+        return (left[0] * Q[c] + left[1] * Q[3 + c]) / (Q[c] ** 2 + Q[3 + c] ** 2);
+      }));
+      const r = await model.plsInnerRelations(d);
+      if (!within(r.xScores.flatMap(list), list(T), 2e-11) || !within(r.yScores.flatMap(list), expected, tolerance, 2e-9) || !same([r.components, r.validComponents], [[1, 2, 3], [true, true, true]])) wrong.push(`${algorithm}, scale ${scale}, ${d.rows} rows`);
+    }
+  }
+  check("defaultScoresUseEarlierResponseResiduals and heldoutScoresUseOnlyTrainingFactors, both algorithms, centred and scaled", !wrong.length, wrong.join("; "));
+  const model = await fitted({ components: 3 }, own);
+  const [full, some] = [await model.plsInnerRelations(own), await model.plsInnerRelations(own, { components: [3, 1] })];
+  const picked = (rows) => rows.flatMap((row) => [row[2], row[0]]);
+  check("nonconsecutiveComponentsStillDeflateTheirPredecessors", same(some.components, [3, 1]) && ["xScores", "yScores", "residualYSSBefore", "residualYSSAfter", "responseLoadings"].every((key) => within(some[key].flatMap(list), picked(full[key]), 1e-13)));
+  const one = await model.plsInnerRelations(held.take([0]));
+  check("singletonMultiresponseRowsRemainOneSample", one.xScores.length === 1 && one.xScores[0].length === 3 && one.yScores[0].length === 3 && one.numResponses === 2);
+  const piped = await fitted({ components: 3 }, own, pw.standardScale());
+  const scaler = await pw.fitSteps([pw.standardScale()], own);
+  const inside = await (await fitted({ components: 3 }, await scaler.transform(own))).plsInnerRelations(await scaler.transform(held));
+  const outside = await piped.plsInnerRelations(held);
+  check("fittedPipelinePrefixIsAppliedWithoutRefitting", within(outside.xScores.flatMap(list), inside.xScores.map(list), 1e-12) && within(outside.yScores.flatMap(list), inside.yScores.map(list), 1e-12));
+  const flat = matrixData([[-1, -2], [-1, 2], [1, -2], [1, 2]], [[1, 5], [1, 5], [1, 5], [1, 5]]);
+  const none = await (await fitted({ components: 2 }, flat)).plsInnerRelations(flat);
+  check("zeroResponseComponentsAreExplicitlyUndefined, of two constant responses", same(none.validComponents, [false, false]) && none.yScores.every((row) => row.every(Number.isNaN)) && none.invalidReasons.every(Boolean) && none.residualYSSAfter.every((row) => row.every((v) => v === 0)));
+  for (const components of [[1, 1], [1, 4]]) await refused(`rejectsDuplicateOrOutOfRangeComponents: [${components}]`, () => model.plsInnerRelations(own, { components }), "INVALID_OPTION", undefined, "patworks:diagnostics:InvalidComponent");
+  await refused("rejectsResponseSizeMismatch: of the names, which find the responses here", () => model.plsInnerRelations(own.response("y1")), "UNKNOWN_RESPONSE", undefined, "patworks:data:UnknownResponse");
 }
 
 // ------------------------------------------------------------ rows without a reference

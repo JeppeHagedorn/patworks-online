@@ -7549,7 +7549,7 @@ const lab = pw.datasets.withReferences(spectra, files["lab.csv"], { response: ["
   references by name. `latentVariables()` has a row of `yLoadings` for each
   response. `vip()`, `selectivityRatio()`,
   `latentDiagnostics()`, `modelContributions()`,
-  `plsInnerRelations()`, `regressionInfluence()`, `cooksDistance()`, `studentizedResiduals()` and
+  `regressionInfluence()`, `cooksDistance()`, `studentizedResiduals()` and
   `sampleDiagnostics()` say `UNSUPPORTED_MODEL` so far, and
   `pls({ algorithm: "simpls" })` and "dspls" `SEVERAL_RESPONSES`.
 - **Rows without a reference.** A calibration row that lacks a value is refused
@@ -11180,7 +11180,7 @@ node tools/check_glucose.mjs
 | `spectral_distance` | `metrics.spectralDistance` | Six distances with PATworks' scaling safeguards. JS: `pw.spectralDistance`. |
 | `detection` | `metrics.detectionPerformance` | Threshold selection, cohorts, specimens, no-calls, ROC and precision-recall curves. JS: `pw.detectionPerformance`. |
 | `classifier_comparison` | `metrics.pairedClassifierComparison` | Units (specimen majority vote), McNemar exact, mid-p and chi-square, accuracy, balanced accuracy, MCC. JS: `pw.pairedClassifierComparison`. |
-| `contributions` | `diagnostics.modelContributions`, `plsInnerRelations` | Q and T² amplitudes of PLS, PCR and PCA models; inner relations of PLS1 in four score modes. JS: `fitted.modelContributions()`, `fitted.plsInnerRelations()`. |
+| `contributions` | `diagnostics.modelContributions`, `plsInnerRelations` | Q and T² amplitudes of PLS, PCR and PCA models; inner relations of PLS, one or more responses, in four score modes. JS: `fitted.modelContributions()`, `fitted.plsInnerRelations()`. |
 | `mccv_outliers` | `outliers.mccvOutlierMap` | Monte Carlo CV of a plain PLS or a pipeline, groups, robust cut-offs, categories. JS: `pw.mccvOutlierMap`. |
 | `erfc` | MATLAB `erfc` | Full relative accuracy in both tails (McNemar's chi-square p-value, the broadening edge rule). |
 | `spectral_precision` | `validation.assessSpectralPrecision` | Pair-contrast design (subset grouping, Moebius inversion), signed and nonnegative components, scopes, averaging check, contrasts, planning and recommendation, ByMaterial, the bootstrap. JS: `pw.assessSpectralPrecision`, `pw.writeSpectralPrecisionReport`. |
@@ -11905,7 +11905,7 @@ identifiers. Indices and fold numbers are 0-based.
   regression model with numeric predictions (pipelines with selectors,
   filters or smoothers, the wave-7 regressors, ensembles, `knnRegression()`,
   `cls()`); fitted classifiers are refused (`UNSUPPORTED_MODEL`). `modelContributions` covers `pls()` and `pcr()`
-  pipelines (no PCA or SIMCA models), `plsInnerRelations` one response.
+  pipelines of one response (no PCA or SIMCA models).
   Severities, thresholds and p-values match PATworks wherever no random
   draw enters.
 - **Validation group, part 2.** `assessSpectralPrecision` takes the
