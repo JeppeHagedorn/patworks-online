@@ -439,6 +439,7 @@ const SPECTRA = {
     const peaks = new pw.Dataset({ ...cal, X: cal.X.map((_, k) => Math.exp(-(((cal.axis[k % p] - 1100) / 30) ** 2)) + Math.exp(-(((cal.axis[k % p] - 1300) / 30) ** 2))) });
     return (await pw.piecewiseSpectralRegistration({ anchorWindows: [[1050, 1150], [1250, 1350]] }).fit(peaks)).transform(peaks);
   },
+  interpolateAxisStep: async ({ cal, test }) => (await pw.fitSteps([pw.interpolateAxisStep({ commonXAxis: [1105, 1150, 1210, 1300] })], cal)).transform(test),
   // ---- the dataset, and what gives one
   "Dataset (its samples)": ({ cal }) => [cal.column("Temperature"), cal.groupNames(), cal.withSamples([{ name: "pH", values: cal.ids.map((_, i) => i) }]), cal.window(1050, 1100), cal.sortBy("Temperature"), cal.where("Batch", "g1")],
   "datasets.withClasses": ({ cal }) => [pw.datasets.withClasses(cal, cal.ids.map((_, i) => (i % 3 ? "x" : "y"))), pw.datasets.withClasses(cal, "SampleID")],

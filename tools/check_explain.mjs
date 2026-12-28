@@ -847,13 +847,23 @@ console.log("\nEvery step of the contract before pls(), through all five functio
     IntervalPLSSelector: [{ width: 10, components: 2 }], CARSSelector: [{ numIterations: 8, numComponents: 2 }], MCUVESelector: [{ numResamples: 20, numComponents: 2 }], SPASelector: [{ numVariables: 6 }], CovSelSelector: [{ topK: 6 }], PCA: [{ numComponents: 4 }],
     ColumnTransformer: [{ branches: pw.columnTransformer([["low", pw.snv(), between(1050, 1150)], ["high", pw.meanCenter(), between(1200, 1300)]]).branches }],
     FeatureUnion: [{ branches: pw.featureUnion([["spectra", pw.snv()], ["scores", pw.pca({ numComponents: 3 })]]).branches }, { branches: pw.featureUnion([["all", "passthrough"], ["batches", pw.groupCenterStep()]]).branches }],
+    PiecewiseSpectralRegistration: [{ anchorWindows: [[1040, 1190], [1210, 1360]], maxShift: 60, reference: Array.from(study.axis, (v) => Math.exp(-(((v - 1110) / 40) ** 2)) + Math.exp(-(((v - 1290) / 40) ** 2))) }],
+    XAxisInterpolator: [{ commonXAxis: listed([0, 30]).map((k) => 1005 + 12 * k) }],
     VIPSelector: [pw.vipSelector(held, { threshold: 0.5 })], SRSelector: [pw.srSelector(held, { threshold: 0.0001 })],
   };
   const functions = ["predictionGateway", "permutationImportance", "permutationShapley", "partialDependence", "accumulatedLocalEffects"];
   /** Steps with a limit of their own that a mixed spectrum can miss: OPLEC a path length above 0, the place of a peak that there is one highest value. */
   const CANNOT = { OPLEC: { permutationImportance: "NON_FINITE_OUTPUT" }, SpectralBandFeatures: Object.fromEntries(["permutationImportance", "permutationShapley"].map((f) => [f, "TRANSFORM_FAILED patworks:preprocessing:BandPeak"])) };
+  /** A step that these spectra do not suit: four of them have one band, and it needs two in each (tools/check_columns.mjs explains one that has them). */
+  const UNFIT = { PiecewiseSpectralRegistration: "UNRESOLVED_ANCHOR patworks:adaptation:UnresolvedAnchor" };
   let count = 0;
   for (const op of Object.keys(STEPS)) {
+    if (UNFIT[op]) {
+      const said = await refusal(() => pw.pipeline({ version: 1, ...OPTIONS[op][0], op }, pw.pls({ components: 2 })).fit(study));
+      check(`${op}: refuses these spectra by name`, said.startsWith(UNFIT[op]) && said.includes(study.ids[0]), said);
+      count++;
+      continue;
+    }
     for (const options of OPTIONS[op] ?? [{}]) {
       const step = { version: 1, ...options, op };
       const { mixesRows, rows, columns, columnsAt } = declared(step);

@@ -1746,7 +1746,8 @@ commonXAxis, method: "cubic", left: NaN, right: NaN })` ports
 nothing is extrapolated. A descending (wavenumber) axis is fine; an input of
 `{ X, rows, cols, axis }` may give one axis per row. A dataset with NaN
 fills is refused by pipelines, so choose a grid inside both instruments'
-ranges or set the fills. **`data.resample(axis, { method: "linear" })`**
+ranges or set the fills. In a pipeline it is `pw.interpolateAxisStep()`
+([steps that read the axis](#steps-that-read-the-axis)). **`data.resample(axis, { method: "linear" })`**
 (PATworks' `SpectralData.resample`; also `"pchip"` and `"spline"`) is the short
 way for a dataset: `axis` is a list or another dataset, so
 `pw.datasets.stack([first, second.resample(first)])` puts two instruments
@@ -4266,7 +4267,7 @@ const lss = await pw.loadingSpaceStandardization({ numComponents: 3, referenceTe
   .fit(design, { sampleIds, temperature });          // the same samples at several temperatures
 const at30 = await lss.transform(spectra, { temperature: measuredTemperatures });
 
-// Axis registration against a reference (needs dataset.axisUnit).
+// Axis registration against a reference (needs dataset.axisUnit); in a pipeline: see "Steps that read the axis".
 const reg = await pw.spectralRegistration({ maxShift: 2 }).fit(cal);
 const { data, shifts } = await reg.register(test);
 const piecewise = await pw.piecewiseSpectralRegistration({ anchorWindows: [[1030, 1070], [1130, 1170]], maxShift: 5 }).fit(cal);
@@ -5412,6 +5413,38 @@ spectra agree with an independent calculation in NumPy, fold by fold, to
 with MATLAB. `node tools/check_columns.mjs`.
 
 <!-- ---- svm -->
+### Steps that read the axis
+
+```js
+// Each spectrum moved to where the calibration has its bands; the reference is learned from the training rows, in every fold anew.
+await pw.crossValidate(pw.pipeline(pw.spectralRegistration({ maxShift: 4 }), pw.snv(), pw.pls({ components: 4 })), cal);
+pw.pipeline(pw.piecewiseSpectralRegistration({ anchorWindows: [[985, 1015], [1590, 1620]], maxShift: 5 }), pw.pls({ components: 4 }));
+// A model on a grid that two instruments share: new spectra may be on either axis.
+const onGrid = await pw.pipeline(pw.interpolateAxisStep({ commonXAxis: grid }), pw.snv(), pw.pls({ components: 4 })).fit(cal);
+await onGrid.predict(fromTheSecondInstrument);
+```
+
+`adaptation.SpectralRegistration`, `PiecewiseSpectralRegistration` and
+`XAxisInterpolator` as steps before any model, in `fitSteps` and in saved
+recipes. A registration keeps the channels that are left when `maxShift` is cut
+off at each end (`keptColumns`), and `stepDetails` has its reference spectrum;
+the same object fitted on its own (`fit(cal)`) also gives the shifts, with
+`register(data)`. A spectrum that it cannot align is refused by name, and with
+`onError: "row"` the others are predicted. `interpolateAxisStep()` learns
+nothing. As the first step it reads new spectra off on their own axis, whatever
+their number of channels, in the unit of the calibration; behind another step
+they must be on the model's axis. The model then stands at the values of
+`commonXAxis` (`outputAxis`), its variables called `x_1100` as in PATworks. A
+value of the grid where a spectrum ends is refused, unless `left` and `right`
+say what stands there (`null`: the value at that end). None of the three is in
+an exported program, in a branch or in the engine's own loops
+(`docs/PORTING.md`).
+
+The numbers are those of the functions on their own (above), bit for bit, in
+the fit, for new spectra and in every fold; a straight line between two channels
+and the mean of the training rows are checked by their definition.
+`node tools/check_columns.mjs`.
+
 ### Support vector machines
 
 ```js
@@ -12722,9 +12755,11 @@ identifiers. Indices and fold numbers are 0-based.
   `TemperatureField`, and it is not a pipeline step. Labels sort as
   numbers or by code unit (MATLAB `unique`); the model does not depend on
   their order.
-- **Registration** needs a dataset with axis units (PATworks' `XAxisUnits`)
-  and is not a pipeline step; `register()` returns plain lists rather than a
-  struct of tables.
+- **Registration** needs a dataset with axis units (PATworks' `XAxisUnits`);
+  `register()` returns plain lists rather than a struct of tables. A pipeline
+  names every spectrum that a registration cannot align; PATworks stops at the
+  first. `interpolateAxisStep()` refuses new spectra in another unit, and a grid
+  beyond the spectra where nothing fills it.
 - **kernelTwoSampleTest's permutations** draw their subsets from MATLAB's
   `mt19937ar` stream with the given seed, by a partial Fisher–Yates shuffle
   (`j = i + floor(rand·(N − i))`, afresh per permutation, then sorted), not by

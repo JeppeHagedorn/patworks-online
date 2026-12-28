@@ -47,7 +47,9 @@
  *   holdsFittedModel  it carries a model fitted before, on all its rows
  *   nuisance    options that are matrices, passed beside the JSON
  *   output      "same" columns, a fixed "subset", a "chosen" (learned)
- *               subset, or new "features", which stand at no wavelength
+ *               subset, "resampled" ones (read off between the measured, at a
+ *               place of the axis each), or new "features", which stand at no
+ *               wavelength
  *   axis        "kept", or "gone" where no output has a wavelength any more
  *   mixesRows   the output of a row depends on the rows beside it
  *   asEngines   of a step that one of its options makes "later": what it is
@@ -91,6 +93,7 @@ const composite = { item: "composite", module: "extra", output: "features" };
  */
 const laterStep = { item: "later", module: "more", learns: "x" };
 const ifEmpty = (option, yes, no) => (s) => (given(s[option]) ? no : yes);
+const aligned = { ...laterStep, module: "extra", learns: ifEmpty("reference", "x", "none"), output: "resampled" };
 
 export const STEPS = {
   SNV: rowwise,
@@ -184,6 +187,10 @@ export const STEPS = {
   PCAImputer: { ...laterStep, missing: "accepts" },
   // Its designed set is xExternal, or the rows it is fitted on.
   LoadingSpaceStandardization: { ...laterStep, module: "extra", learns: ifEmpty("xExternal", "x", "none"), nuisance: ["xExternal"], columns: (s) => [s.temperatureField ?? "Temperature", ...(given(s.xExternal) ? [] : [s.sampleIDField ?? "SampleID"])] },
+  // Their columns stand on the axis: its ends cut off, or at the places of commonXAxis.
+  SpectralRegistration: aligned,
+  PiecewiseSpectralRegistration: aligned,
+  XAxisInterpolator: { ...laterStep, module: "start", learns: "none", output: "resampled" },
   // (What a function of one's own learns from the rows it gets is not known; the helpers take each row by itself.)
   MetadataFunctionTransformer: { ...laterStep, module: "start", learns: (s) => (typeof s.func === "string" ? "none" : "x"), output: (s) => (s.preserveFeatures === false ? "features" : "same"), axis: (s) => (s.preserveFeatures === false ? "gone" : "kept"), columns: (s) => Object.values(typeof s.metadataFields === "string" ? [s.metadataFields] : (s.metadataFields ?? [])) },
   // ---- svm

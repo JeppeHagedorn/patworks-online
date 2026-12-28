@@ -911,7 +911,7 @@ console.log("\nPipelines: the model list, objects that are not steps, selectors 
     ["groupCenter()", () => pw.groupCenter(), /^Step 0 of the pipeline, GroupCenter \(GroupCenterTemplate\), is not a preprocessing step, so it cannot come before the model: it is fitted and applied on its own/],
     ["fittedImputer()", () => pw.fittedImputer(), /^Step 0 of the pipeline, FittedImputer \(ImputerTemplate\), is not a preprocessing step/],
     ["featureSchema()", () => pw.featureSchema(), /^Step 0 of the pipeline, FeatureSchema \(FeatureSchemaTemplate\), is not a preprocessing step/],
-    ["directStandardization()", () => transfer, /^Step 0 of the pipeline, DirectStandardization \(TransferTemplate\), is not a preprocessing step, so it cannot come before the model: a transfer or registration is fitted on its own/],
+    ["directStandardization()", () => transfer, /^Step 0 of the pipeline, DirectStandardization \(TransferTemplate\), is not a preprocessing step, so it cannot come before the model: a transfer is fitted on its own/],
     ["predictionEnsemble()", () => ensemble, /^Step 0 of the pipeline, PredictionEnsemble \(EnsembleTemplate\), is not a preprocessing step, so it cannot come before the model: it is a model of its own/],
   ]) {
     for (const model of [() => pw.pls({ components: 3 }), () => pw.huberPls({ components: 3 }), () => pw.knnRegression({ neighbors: 3 }), () => pw.cls(), () => pw.simca({ components: 2 }), () => pw.plsda({ components: 2 })]) {

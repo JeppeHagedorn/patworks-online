@@ -130,7 +130,7 @@ export function functions({ ClassPredictions, Dataset, FittedNativeClassifier, L
     let fitted;
     try {
       fitted = steps[op].fit(step, input);
-      const { names = null, kept = null } = fitted;
+      const { names = null, kept = null, axis = null } = fitted; // (`axis`: where the columns that `names` names stand, if anywhere)
       const width = names?.length ?? kept?.length ?? cols;
       const asNew = asApplied(dataset, data.X, data.axis, { answer, op });
       // A step that names the answer among its columns: if it needs it of new rows, it is refused now and not at the first of them.
@@ -144,8 +144,8 @@ export function functions({ ClassPredictions, Dataset, FittedNativeClassifier, L
         codes,
         handle: fitted,
         kept: columns,
-        axis: columns && columns.map((j) => data.axis[j]),
-        features: names && names.map((name) => ({ name, branch: null, column: null, axis: null })),
+        axis: columns ? columns.map((j) => data.axis[j]) : axis && Array.from(axis),
+        features: names && names.map((name, j) => ({ name, branch: null, column: null, axis: axis?.[j] ?? null })),
       };
     } catch (error) {
       fitted?.free?.();
@@ -181,7 +181,7 @@ export function functions({ ClassPredictions, Dataset, FittedNativeClassifier, L
           made = engines ? fitPreprocessing(engines, data, response) : fitStep(step, data, { axis: dataset.axis, kept: layout.kept }, answer);
         } catch (error) {
           // The columns have no wavelength any more, and the engine says only that it needs one.
-          if (layout.axis || !/patworks:(data:SpectralAxis|preprocessing:NoAxis)/.test(error?.message)) throw error;
+          if (layout.axis || !/patworks:(data:SpectralAxis|preprocessing:NoAxis|adaptation:(MissingAxis|RegistrationAxis))/.test(error?.message)) throw error;
           throw new PatworksError(error.code, `${error.message} The columns that reach it were computed by ${steps[at - 1].op} and stand at no wavelength: put it before that step.`, error.details);
         }
         parts.push({ at, steps: engines, op: made.op, codes: made.codes, width: made.cols, axis, handle: made.handle, before: layout });
@@ -222,9 +222,10 @@ export function functions({ ClassPredictions, Dataset, FittedNativeClassifier, L
     #through(X, rows, codes, dataset) {
       const warnings = (this.rowWarnings = []); // what the families' steps say of these rows
       for (const part of this.#parts) {
-        const { op, handle, width, axis } = part;
+        const { op, handle, width } = part;
         if (op) {
-          const data = asApplied(dataset, X, axis, { answer: this.#answer, op });
+          // (Only a first step that interpolates is given rows on another axis than those of the fit.)
+          const data = asApplied(dataset, X, part.at ? part.axis : dataset.axis, { answer: this.#answer, op });
           X = given(part, data, width, "TRANSFORM_FAILED", () => handle.transform(data.X, rows, data));
           warnings.push(...(handle.rowWarnings ?? []));
         } else X = codes && typeof handle.transformGrouped === "function" ? handle.transformGrouped(X, rows, codes) : handle.transform(X, rows);

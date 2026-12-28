@@ -2423,6 +2423,7 @@ function fittedSource(source) {
  * axis (selectRange's kept columns, bandNormalize in axis units).
  */
 function requireFittedAxis(fitted, dataset, what) {
+  if (takesAnyAxis(fitted)) return;
   if (dataset.cols !== fitted.axis.length) {
     throw new PatworksError("AXIS_MISMATCH", `The steps were fitted on ${fitted.axis.length} variables; ${what} have ${dataset.cols}.`, { id: "patworks:estimator:FeatureMismatch" });
   }
@@ -2707,6 +2708,7 @@ class FittedSteps {
   #handle;
   #ending = null;
   #fittedOn = null;
+  #counted; // whether its output stands at no wavelength
 
   constructor(steps, handle, dataset, prepared) {
     this.#handle = handle;
@@ -2715,9 +2717,12 @@ class FittedSteps {
     this.axisUnit = dataset.axisUnit;
     this.trainIds = dataset.ids.slice();
     // Computed features stand at no wavelength: their dataset counts them, as FittedStep's of band features.
-    this.outputAxis = Float64Array.from(prepared.features ?? prepared.axis, (v, k) => (prepared.features ? k : v));
+    const { features, axis } = prepared;
+    // (Those of interpolateAxisStep() are spectra still, on another axis.)
+    this.#counted = features?.some((f) => f.branch !== null || f.column !== null || f.axis === null) ?? false;
+    this.outputAxis = Float64Array.from(this.#counted ? features.keys() : axis);
     this.kept = prepared.kept ? prepared.kept.slice() : null;
-    this.features = prepared.features;
+    this.features = features;
     this.warnings = filterWarnings(handle);
     this.transformed = this.#output(dataset, prepared.X);
     recordCalibrationDigest(this, steps, dataset); // normalizationReport's fitOn check
@@ -2743,7 +2748,7 @@ class FittedSteps {
   /** Refuse what these steps cannot take. */
   #through(dataset, what) {
     checkDataset(dataset, what);
-    if (!sameAxis(dataset.axis, this.axis)) {
+    if (!sameAxis(dataset.axis, this.axis) && !takesAnyAxis(this)) {
       throw new PatworksError("AXIS_MISMATCH", `The steps were fitted on ${describeAxis(this.axis, this.axisUnit)}; these data have ${describeAxis(dataset.axis, dataset.axisUnit)}.`);
     }
     requireFinite(dataset, { missing: gapFiller(resolvePlan(this.steps, "fitSteps")) });
@@ -2775,7 +2780,7 @@ class FittedSteps {
   }
 
   #output(dataset, X) {
-    return new Dataset({ ...dataset, axis: this.outputAxis.slice(), ...(this.features ? { axisName: "feature", axisUnit: "" } : {}), X: Float64Array.from(X), source: sourceAfter(dataset, this.steps) });
+    return new Dataset({ ...dataset, axis: this.outputAxis.slice(), ...(this.#counted ? { axisName: "feature", axisUnit: "" } : {}), X: Float64Array.from(X), source: sourceAfter(dataset, this.steps) });
   }
 
   /**
@@ -3575,11 +3580,14 @@ function checkGiven({ model }, dataset) {
   if (!(ArrayBuffer.isView(dataset?.X) && dataset.rows >= 0)) throw new PatworksError("INVALID_OPTION", `A fitted model needs the rows to work on as a dataset (pw.datasets.load, fromCSV, new pw.Dataset(...)); got ${dataset === undefined ? "nothing" : describeWorkflow(dataset)}.`);
 }
 
-/** Refuse a disposed model, and data on another axis than its calibration rows. */
+/** Whether its first step puts the spectra on an axis of its own, from any other (PATworks' acceptsAnyInputWidth). */
+const takesAnyAxis = ({ steps }) => stepName(steps?.[0]?.op) === "XAxisInterpolator";
+
+/** Refuse a disposed model, and data on another axis than its calibration rows, unless the first step takes any. */
 function checkAxis(fitted, dataset) {
   checkGiven(fitted, dataset);
   const { axis, axisUnit } = fitted;
-  if (sameAxis(dataset.axis, axis)) return;
+  if (sameAxis(dataset.axis, axis) || takesAnyAxis(fitted)) return;
   throw new PatworksError(
     "AXIS_MISMATCH",
     `The model was fitted on ${axis.length} variables, ${axis[0]}–${axis[axis.length - 1]} ${axisUnit}; these data have ${dataset.cols}, ${dataset.axis[0]}–${dataset.axis[dataset.cols - 1]} ${dataset.axisUnit}.`,
@@ -3956,14 +3964,16 @@ function notAStep(item, last = false) {
   const kind = item.constructor?.name ?? "Object";
   const name = typeof op === "string" && op !== kind ? `${op} (${kind})` : kind;
   const model = item instanceof EnsembleTemplate || item instanceof FittedEnsemble || item instanceof ConformalTemplate || item instanceof FittedConformal || Array.isArray(item.steps) || Array.isArray(item.members);
-  const transfer = item instanceof TransferTemplate || item instanceof FittedTransfer || item instanceof RegistrationTemplate || item instanceof PiecewiseRegistrationTemplate || item instanceof FittedRegistration;
+  const transfer = item instanceof TransferTemplate || item instanceof FittedTransfer || isFittedRegistration(item);
   const asStep = item instanceof LssTemplate || item instanceof FittedLss ? "loadingSpaceStandardizationStep()" : item instanceof MetadataFunctionTemplate || item instanceof FittedMetadataFunction ? "metadataFunctionStep()" : null;
   const advice = asStep
     ? `it is fitted and applied on its own. As a step of a pipeline it is ${asStep}.`
     : model
     ? `it is a model of its own, built from whole pipelines, and cannot be a step of one; give it the pipelines it combines${last ? " (it is fitted on its own)" : ""}.`
     : transfer
-      ? "a transfer or registration is fitted on its own: fit the pipeline on what its transform() returns (a fitted transfer also gives withModel(fittedPipeline))."
+      ? isFittedRegistration(item)
+        ? "it is fitted already. Give the pipeline the registration without fit(), which every fit of the pipeline then fits to its own rows, or fit the pipeline on what its transform() returns."
+        : "a transfer is fitted on its own, on the standards of two instruments: fit the pipeline on what its transform() returns (a fitted transfer also gives withModel(fittedPipeline))."
       : typeof item.fit === "function" || typeof item.transform === "function"
         ? "it is fitted and applied on its own: fit it, and fit the pipeline on what its transform() returns."
         : typeof item.fitPaired === "function"
@@ -3972,13 +3982,16 @@ function notAStep(item, last = false) {
   return `${name}, ${what}: ${advice}`;
 }
 
+/** What spectralRegistration().fit() gives. (It has an op, as a step has.) */
+const isFittedRegistration = (item) => typeof item?.register === "function";
+
 /** Refuse what may not come before a pipeline's model: another model, or an object that is not a step (named, with how to use it). */
 function refuseNonSteps(pre) {
   pre.forEach((step, k) => {
     if (isAnyModel(step)) {
       throw new PatworksError("UNSUPPORTED_PIPELINE", `Only the last step of a pipeline may be a model (${PIPELINE_MODELS}); step ${k} is a model (${step.op}).`);
     }
-    if (!step || typeof step.op !== "string") throw new PatworksError("UNSUPPORTED_PIPELINE", `Step ${k} of the pipeline, ${notAStep(step)}`);
+    if (!step || typeof step.op !== "string" || isFittedRegistration(step)) throw new PatworksError("UNSUPPORTED_PIPELINE", `Step ${k} of the pipeline, ${notAStep(step)}`);
   });
 }
 
@@ -4033,7 +4046,7 @@ export function groupSpellingWarnings(dataset, names) {
 
 /** A pipeline template: preprocessing steps, then a model: pls(), pcr(), mlr(), knnRegression(), a classifier: plsda(), simca(), knn(), discriminantAnalysis(), or a mixture model: cls(), pacls(). */
 export function pipeline(...given) {
-  const steps = given.map((step) => (laterEntry(step) ? resolvedLater(step) : step));
+  const steps = given.map((step) => (laterEntry(step) && !isFittedRegistration(step) ? resolvedLater(step) : step));
   const last = steps[steps.length - 1];
   resolvePlan(isAnyModel(last) ? { steps } : steps, "build");
   const template = templateOf(steps, last);
@@ -7451,241 +7464,6 @@ class FittedLss {
  * temperature may be any measured continuous variable.
  */
 export const loadingSpaceStandardization = (options = {}) => new LssTemplate(options);
-
-// ------------------------------------------------------ registration
-
-/** The dataset's axis and units as registration needs them (PATworks: XAxis and XAxisUnits). */
-function registrationContext(dataset, what) {
-  checkDataset(dataset, what);
-  if (typeof dataset.axisUnit !== "string" || dataset.axisUnit.trim() === "") {
-    throw adaptationFail("patworks:adaptation:RegistrationUnits", `${what}: registration needs the axis units (dataset.axisUnit), e.g. "nm".`);
-  }
-  requireFiniteSpectra(dataset, what);
-}
-
-function checkRegisteredAxis(fitted, dataset, what) {
-  registrationContext(dataset, what);
-  if (!sameAxis(dataset.axis, fitted.axis)) throw adaptationFail("patworks:adaptation:RegistrationAxis", "Prediction coordinates must equal the fitted axis.");
-  if (dataset.axisUnit !== fitted.axisUnit) throw adaptationFail("patworks:adaptation:RegistrationUnits", `Prediction axis units changed (${shown(fitted.axisUnit)} at fit, ${shown(dataset.axisUnit)} here).`);
-}
-
-function referenceOption(value, what) {
-  if (value === null) return new Float64Array(0);
-  if (!(Array.isArray(value) || ArrayBuffer.isView(value)) || !Array.from(value).every((v) => typeof v === "number" && Number.isFinite(v)) || value.length === 0) {
-    throw adaptationFail("MATLAB:validators:mustBeFinite", `reference of ${what} must be null (the mean calibration spectrum) or a list of finite numbers, one per variable.`);
-  }
-  return Float64Array.from(value);
-}
-
-const REGISTRATION_DEFAULTS = { maxShift: 1, reference: null, searchPoints: 21, shiftTolerance: 1e-5 };
-
-class RegistrationTemplate {
-  constructor(options) {
-    const what = "spectralRegistration()";
-    const o = adaptationOptions(what, options, REGISTRATION_DEFAULTS);
-    if (!positiveFinite(o.maxShift)) throw adaptationFail("MATLAB:validators:mustBePositive", `maxShift of ${what} must be a positive finite number; got ${shown(o.maxShift)}.`);
-    if (!adaptationWhole(o.searchPoints, 3)) throw adaptationFail("MATLAB:validators:mustBeGreaterThanOrEqual", `searchPoints of ${what} must be a whole number of at least 3; got ${shown(o.searchPoints)}.`);
-    if (!positiveFinite(o.shiftTolerance)) throw adaptationFail("MATLAB:validators:mustBePositive", `shiftTolerance of ${what} must be a positive finite number; got ${shown(o.shiftTolerance)}.`);
-    referenceOption(o.reference, what);
-    this.options = Object.freeze({ ...o, reference: o.reference === null ? null : Object.freeze(Array.from(o.reference)) });
-    Object.freeze(this);
-  }
-
-  describe() {
-    return { op: "SpectralRegistration", version: 1, ...this.options, reference: this.options.reference?.slice() ?? null };
-  }
-
-  /** Fit on calibration spectra (a dataset with axis units): the reference is their mean unless given. */
-  fit(...args) {
-    const run = async (dataset) => {
-      registrationContext(dataset, "fit()");
-      const o = this.options;
-      const handle = adaptationCall(
-        () => xengine().RegistrationModel.fit(dataset.X, dataset.rows, dataset.cols, dataset.axis, o.maxShift, referenceOption(o.reference, "spectralRegistration()"), o.searchPoints, o.shiftTolerance),
-        "FIT_FAILED",
-      );
-      return new FittedRegistration(this, handle, dataset, "SpectralRegistration");
-    };
-    return viaExtras(run, this, args);
-  }
-}
-
-class FittedRegistration {
-  #handle;
-
-  constructor(template, handle, dataset, op, names) {
-    this.#handle = handle;
-    this.op = op;
-    this.options = template.options;
-    this.axis = Float64Array.from(dataset.axis);
-    this.axisUnit = dataset.axisUnit;
-    this.outputAxis = Float64Array.from(handle.outputAxis);
-    this.referenceSpectrum = Float64Array.from(handle.referenceSpectrum);
-    if (names) {
-      this.anchorNames = names;
-      this.referencePositions = Array.from(handle.referencePositions);
-    }
-  }
-
-  #live() {
-    if (!this.#handle) throw new PatworksError("STALE_HANDLE", "This fitted registration was disposed.");
-    return this.#handle;
-  }
-
-  #run(dataset, strict) {
-    const handle = this.#live();
-    checkRegisteredAxis(this, dataset, strict ? "transform()" : "register()");
-    const out = adaptationCall(() => (this.anchorNames ? handle.register(dataset.X, dataset.rows, strict) : handle.register(dataset.X, dataset.rows)), "TRANSFORM_FAILED");
-    try {
-      return { data: new Dataset({ ...dataset, axis: Float64Array.from(this.outputAxis), X: Float64Array.from(out.X), source: sourceAfter(dataset, [{ op: this.anchorNames ? "PiecewiseSpectralRegistration" : "SpectralRegistration" }]) }), details: JSON.parse(out.json) };
-    } finally {
-      out.free();
-    }
-  }
-
-  /** Aligned spectra on outputAxis (MaxShift cropped at each end). */
-  async transform(dataset) {
-    return this.#run(dataset, true).data;
-  }
-
-  /**
-   * Aligned spectra and per-spectrum diagnostics: SpectralRegistration gives
-   * { data, shifts, objective, atBoundary, outputAxis, axisUnit };
-   * PiecewiseSpectralRegistration gives { data (NaN rows for unresolved
-   * anchors), anchorNames, referencePositions, observedPositions,
-   * displacements, anchorStatus, candidatePositions, validRows, outputAxis,
-   * axisUnit }, rows as lists in the dataset's row order.
-   */
-  async register(dataset) {
-    const { data, details } = this.#run(dataset, false);
-    const common = { ids: dataset.ids.slice(), outputAxis: Float64Array.from(this.outputAxis), axisUnit: this.axisUnit };
-    if (!this.anchorNames) return { data, shifts: details.shifts, objective: details.objective, atBoundary: details.atBoundary, ...common };
-    const na = this.anchorNames.length;
-    const observed = details.positions.map((row) => row.map(nanOf));
-    const status = rowList(details.status, dataset.rows, na);
-    return {
-      data,
-      anchorNames: this.anchorNames.slice(),
-      referencePositions: this.referencePositions.slice(),
-      observedPositions: observed,
-      displacements: observed.map((row) => row.map((v, k) => v - this.referencePositions[k])),
-      anchorStatus: status,
-      candidatePositions: rowList(details.candidates, dataset.rows, na),
-      validRows: status.map((row) => row.every((s) => s === "matched")),
-      ...common,
-    };
-  }
-
-  describe() {
-    const axis = this.axis;
-    return {
-      op: this.op,
-      version: 1,
-      ...this.options,
-      reference: this.options.reference?.slice() ?? null,
-      axis: { count: axis.length, first: axis[0], last: axis[axis.length - 1], unit: this.axisUnit, values: Array.from(axis) },
-    };
-  }
-
-  dispose() {
-    this.#handle?.free();
-    this.#handle = null;
-  }
-}
-
-/**
- * Constant axis shift of each spectrum against a reference
- * (patworks.adaptation.SpectralRegistration): fit(calibration) takes the mean
- * spectrum as reference; transform(data) finds the shift within ±maxShift
- * axis units that best matches it (grid of searchPoints shifts, then
- * fminbnd) and resamples, dropping maxShift at each end of the axis;
- * register(data) adds the shifts. { maxShift: 1, reference: null,
- * searchPoints: 21, shiftTolerance: 1e-5 }. Needs dataset.axisUnit.
- */
-export const spectralRegistration = (options = {}) => new RegistrationTemplate(options);
-
-const PIECEWISE_DEFAULTS = { anchorWindows: null, maxShift: 1, polarity: "max", minProminence: 0, anchorNames: null, reference: null };
-
-/** A scalar or one value per anchor (PATworks' perAnchor). */
-function perAnchor(value, count, check, what) {
-  const list = Array.isArray(value) ? value.slice() : [value];
-  if (list.length === 1) return Array(count).fill(list[0]).map((v) => check(v));
-  if (list.length !== count) throw adaptationFail("patworks:adaptation:AnchorSettings", `${what}: supply a scalar or one value per anchor (${count}).`);
-  return list.map((v) => check(v));
-}
-
-class PiecewiseRegistrationTemplate {
-  constructor(options) {
-    const what = "piecewiseSpectralRegistration()";
-    const o = adaptationOptions(what, options, PIECEWISE_DEFAULTS);
-    const windows = o.anchorWindows;
-    const pairs = Array.isArray(windows) && windows.every((w) => Array.isArray(w) && w.length === 2 && w.every((v) => typeof v === "number" && Number.isFinite(v)));
-    if (!pairs || windows.length < 2 || windows.some((w) => w[0] >= w[1]) || windows.some((w, k) => k > 0 && w[0] <= windows[k - 1][1])) {
-      throw adaptationFail("patworks:adaptation:AnchorWindows", "anchorWindows: supply at least two disjoint [low, high] anchor windows in increasing physical order.");
-    }
-    const n = windows.length;
-    const names = o.anchorNames ?? Array.from({ length: n }, (_, k) => `Anchor ${k + 1}`);
-    if (!Array.isArray(names) || names.length !== n || !names.every((s) => typeof s === "string" && s.trim() !== "") || new Set(names).size !== n) {
-      throw adaptationFail("patworks:adaptation:AnchorNames", "anchorNames: supply one distinct name per anchor window.");
-    }
-    if (!positiveFinite(o.maxShift)) throw adaptationFail("MATLAB:validators:mustBePositive", `maxShift of ${what} must be a positive finite number; got ${shown(o.maxShift)}.`);
-    const polarity = perAnchor(o.polarity, n, (v) => {
-      if (v !== "max" && v !== "min") throw adaptationFail("MATLAB:validators:mustBeMember", `polarity must be "max" or "min"; got ${shown(v)}.`);
-      return v;
-    }, "polarity");
-    const minProminence = perAnchor(o.minProminence, n, (v) => {
-      if (!(typeof v === "number" && Number.isFinite(v) && v >= 0)) throw adaptationFail("MATLAB:validators:mustBeNonnegative", `minProminence must be a finite number of at least 0; got ${shown(v)}.`);
-      return v;
-    }, "minProminence");
-    referenceOption(o.reference, what);
-    this.options = Object.freeze({
-      anchorWindows: Object.freeze(windows.map((w) => Object.freeze(w.slice()))),
-      maxShift: o.maxShift,
-      polarity: Object.freeze(polarity),
-      minProminence: Object.freeze(minProminence),
-      anchorNames: Object.freeze(names.slice()),
-      reference: o.reference === null ? null : Object.freeze(Array.from(o.reference)),
-    });
-    Object.freeze(this);
-  }
-
-  describe() {
-    const o = this.options;
-    return { op: "PiecewiseSpectralRegistration", version: 1, ...o, anchorWindows: o.anchorWindows.map((w) => w.slice()), polarity: o.polarity.slice(), minProminence: o.minProminence.slice(), anchorNames: o.anchorNames.slice(), reference: o.reference?.slice() ?? null };
-  }
-
-  /** Fit on calibration spectra: locate the anchor peaks of their mean (or of `reference`). */
-  fit(...args) {
-    const run = async (dataset) => {
-      registrationContext(dataset, "fit()");
-      const o = this.options;
-      const handle = adaptationCall(
-        () =>
-          xengine().PiecewiseRegistrationModel.fit(
-            dataset.X, dataset.rows, dataset.cols, dataset.axis, Float64Array.from(o.anchorWindows.flat()), o.maxShift,
-            JSON.stringify(o.polarity), Float64Array.from(o.minProminence), referenceOption(o.reference, "piecewiseSpectralRegistration()"), JSON.stringify(o.anchorNames),
-          ),
-        "FIT_FAILED",
-      );
-      return new FittedRegistration(this, handle, dataset, "PiecewiseSpectralRegistration", o.anchorNames.slice());
-    };
-    return viaExtras(run, this, args);
-  }
-}
-
-/**
- * Peak-anchored registration whose shift varies along the axis
- * (patworks.adaptation.PiecewiseSpectralRegistration): one peak (or dip)
- * per anchor window, found within ±maxShift of its reference position; the
- * displacement is interpolated linearly between anchors (constant beyond the
- * outer ones). transform(data) refuses a spectrum with a missing or
- * ambiguous anchor (UNRESOLVED_ANCHOR); register(data) gives NaN rows and the
- * anchor statuses instead. { anchorWindows: [[low, high], ...] (required, at
- * least two, disjoint, increasing), maxShift: 1, polarity: "max" | "min" (or
- * one per window), minProminence: 0 (or one per window), anchorNames,
- * reference: null }.
- */
-export const piecewiseSpectralRegistration = (options = {}) => new PiecewiseRegistrationTemplate(options);
 
 // ----------------------------------- metadata functions (JavaScript only)
 
@@ -12161,7 +11939,7 @@ function idPositions(dataset, ids, name) {
 function modelInput(fitted, dataset, what, { response = false, missing = false } = {}) {
   if (!fitted.model) throw new PatworksError("STALE_HANDLE", "This fitted pipeline was disposed.");
   if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", `${what} needs a dataset.`);
-  if (!sameAxis(dataset.axis, fitted.axis)) throw new PatworksError("AXIS_MISMATCH", "These data are not on the model's axis.");
+  if (!sameAxis(dataset.axis, fitted.axis) && !takesAnyAxis(fitted)) throw new PatworksError("AXIS_MISMATCH", "These data are not on the model's axis.");
   if (response) checkReferences(fitted, dataset);
   requireFinite(dataset, { response, missing: missing && startsWithImputer(fitted) });
   return applySteps(fitted.preprocessor, fitted.steps, dataset);
@@ -15471,7 +15249,7 @@ function fitRegressorModel(step, X, y, rows, cols, axis, responses) {
 
 /** Data on the model's axis; another width is PATworks' FeatureMismatch. */
 function checkModelAxis(fitted, dataset) {
-  if (sameAxis(dataset.axis, fitted.axis)) return;
+  if (sameAxis(dataset.axis, fitted.axis) || takesAnyAxis(fitted)) return;
   const details = dataset.cols !== fitted.axis.length ? { id: "patworks:estimator:FeatureMismatch" } : undefined;
   throw new PatworksError("AXIS_MISMATCH", `The model was fitted on ${fitted.axis.length} variables${details ? `; these data have ${dataset.cols}` : ", on another axis than these data"}.`, details);
 }
@@ -16698,7 +16476,7 @@ function gappedStatistics(fitted, given) {
 function checkModelData(fitted, dataset, what, response = false) {
   if (!fitted.model) throw new PatworksError("STALE_HANDLE", "This fitted pipeline was disposed.");
   if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", `${what} needs a dataset.`);
-  if (!sameAxis(dataset.axis, fitted.axis)) throw new PatworksError("AXIS_MISMATCH", "These data are not on the model's axis.");
+  if (!sameAxis(dataset.axis, fitted.axis) && !takesAnyAxis(fitted)) throw new PatworksError("AXIS_MISMATCH", "These data are not on the model's axis.");
   if (!response) return;
   checkReferences(fitted, dataset);
   const ids = dataset.ids.filter((_, i) => !Number.isFinite(dataset.y[i]));
@@ -20170,8 +19948,8 @@ const imputePart = familyPart("The imputer of gaps from a PCA", () => import("./
  */
 export const pcaImputerStep = later(imputePart, "pcaImputerStep()", "PCAImputer", { numComponents: [2, whole(1)], maxIterations: [500, whole(1)], tolerance: [1e-8, number({ positive: true })] });
 
-// (The steps that read columns about the samples. What contract.js says of a step brings the extras module that LSS needs.)
-const columnsPart = laterPart("The steps that read columns about the samples", () => Promise.all([import("./column-steps.js"), familiesPart.get()]).then(([file]) => file), () => ({ Dataset, PatworksError, adaptationCall, adaptationFail, advised, applySteps, centredGroups, columnNumbers, columnSamples, findColumn, fitPreprocessing, metadataColumns, metadataOutput, nuisanceValues, numbersOf, resolveMetadataFunction, sameAxis, sampleCodes, someOf, xengine }));
+// (The steps that read columns about the samples, or the axis. What contract.js says of a step brings the extras module that LSS and the registrations need.)
+const columnsPart = laterPart("The steps that read columns about the samples", () => Promise.all([import("./column-steps.js"), familiesPart.get()]).then(([file]) => file), () => ({ Dataset, PatworksError, adaptationCall, adaptationFail, advised, applySteps, centredGroups, checkDataset, columnNumbers, columnSamples, findColumn, fitPreprocessing, formatG, interpolateAxis, metadataColumns, metadataOutput, nanOf, nuisanceValues, numbersOf, requireFiniteSpectra, resolveMetadataFunction, rowList, sameAxis, sampleCodes, shown, someOf, sourceAfter, xengine }));
 
 const columnName = (f, name, value, id) => {
   if (typeof value !== "string" || !value.trim()) throw new PatworksError("INVALID_OPTION", `${name} of ${f} must be the name of a column about the samples; got ${shown(value)}.${id ? ` (${id})` : ""}`, id && { id });
@@ -20314,6 +20092,109 @@ function metadataStep(o) {
  * way. A recipe holds a helper, not a function of your own.
  */
 export const metadataFunctionStep = later(columnsPart, "metadataFunctionStep()", "MetadataFunctionTransformer", { func: [null], metadataFields: [[]], validate: [true, yesNo], preserveFeatures: [true, yesNo] }, metadataStep);
+
+/** Refuse what is no list of finite numbers, by `message` and PATworks' id. */
+const numberList = (value, message, id) => {
+  if (!(Array.isArray(value) && value.length && value.every((v) => typeof v === "number" && Number.isFinite(v)))) throw adaptationFail(id, message);
+};
+const maxShiftOption = [1, (f, name, value) => {
+  if (!positiveFinite(value)) throw adaptationFail("MATLAB:validators:mustBePositive", `${name} of ${f} must be a positive finite number; got ${shown(value)}.`);
+}];
+const referenceOption = [null, (f, name, value) => {
+  if (value !== null) numberList(value, `${name} of ${f} must be null (the mean calibration spectrum) or a list of finite numbers, one per variable.`, "MATLAB:validators:mustBeFinite");
+}];
+/** A registration: the step of `factory`, which is also fitted on its own, with its settings as `options`. */
+const registration = (factory) => (given) => {
+  const { op, version, ...options } = factory(given);
+  const alone = {
+    options: Object.freeze(options),
+    describe: () => structuredClone({ op, version, ...options }),
+    fit: (...args) => viaPart(columnsPart, "fitRegistration", [{ op, ...options }, ...args]),
+  };
+  const step = { op, version, ...options };
+  for (const [name, value] of Object.entries(alone)) Object.defineProperty(step, name, { value });
+  return Object.freeze(step);
+};
+/**
+ * Constant axis shift of each spectrum against a reference
+ * (patworks.adaptation.SpectralRegistration): a step that takes the mean
+ * training spectrum as reference, in every fold anew, finds for each spectrum
+ * the shift within ±maxShift axis units that best matches it (grid of
+ * searchPoints shifts, then fminbnd) and resamples, dropping maxShift at each
+ * end of the axis. Alone: fit(calibration), then transform(data), or
+ * register(data), which adds the shifts. { maxShift: 1, reference: null,
+ * searchPoints: 21, shiftTolerance: 1e-5 }. Needs dataset.axisUnit.
+ */
+export const spectralRegistration = registration(later(columnsPart, "spectralRegistration()", "SpectralRegistration", {
+  maxShift: maxShiftOption, reference: referenceOption,
+  searchPoints: [21, (f, name, value) => {
+    if (!adaptationWhole(value, 3)) throw adaptationFail("MATLAB:validators:mustBeGreaterThanOrEqual", `${name} of ${f} must be a whole number of at least 3; got ${shown(value)}.`);
+  }],
+  shiftTolerance: [1e-5, maxShiftOption[1]],
+}));
+
+/** A scalar or one value per anchor (PATworks' perAnchor). */
+function perAnchor(value, count, check, what) {
+  const list = Array.isArray(value) ? value : [value];
+  if (list.length !== 1 && list.length !== count) throw adaptationFail("patworks:adaptation:AnchorSettings", `${what}: supply a scalar or one value per anchor (${count}).`);
+  list.forEach(check);
+  return list.length === 1 ? Array(count).fill(list[0]) : list;
+}
+function anchored(o) {
+  const windows = o.anchorWindows;
+  const pairs = Array.isArray(windows) && windows.every((w) => Array.isArray(w) && w.length === 2 && w.every((v) => typeof v === "number" && Number.isFinite(v)));
+  if (!pairs || windows.length < 2 || windows.some((w) => w[0] >= w[1]) || windows.some((w, k) => k > 0 && w[0] <= windows[k - 1][1])) {
+    throw adaptationFail("patworks:adaptation:AnchorWindows", "anchorWindows: supply at least two disjoint [low, high] anchor windows in increasing physical order.");
+  }
+  const n = windows.length;
+  const names = o.anchorNames ?? windows.map((_, k) => `Anchor ${k + 1}`);
+  if (!Array.isArray(names) || names.length !== n || !names.every((s) => typeof s === "string" && s.trim() !== "") || new Set(names).size !== n) {
+    throw adaptationFail("patworks:adaptation:AnchorNames", "anchorNames: supply one distinct name per anchor window.");
+  }
+  const polarity = perAnchor(o.polarity, n, (v) => {
+    if (v !== "max" && v !== "min") throw adaptationFail("MATLAB:validators:mustBeMember", `polarity must be "max" or "min"; got ${shown(v)}.`);
+  }, "polarity");
+  const minProminence = perAnchor(o.minProminence, n, (v) => {
+    if (!(typeof v === "number" && Number.isFinite(v) && v >= 0)) throw adaptationFail("MATLAB:validators:mustBeNonnegative", `minProminence must be a finite number of at least 0; got ${shown(v)}.`);
+  }, "minProminence");
+  return { ...o, polarity, minProminence, anchorNames: names };
+}
+/**
+ * Peak-anchored registration whose shift varies along the axis
+ * (patworks.adaptation.PiecewiseSpectralRegistration), as a step or alone: one
+ * peak (or dip) per anchor window, found within ±maxShift of its reference
+ * position; the displacement is interpolated linearly between anchors
+ * (constant beyond the outer ones). A spectrum with a missing or ambiguous
+ * anchor is refused (UNRESOLVED_ANCHOR) by a pipeline and by transform(data);
+ * register(data) gives NaN rows and the anchor statuses instead.
+ * { anchorWindows: [[low, high], ...] (required, at least two, disjoint,
+ * increasing), maxShift: 1, polarity: "max" | "min" (or one per window),
+ * minProminence: 0 (or one per window), anchorNames, reference: null }.
+ */
+export const piecewiseSpectralRegistration = registration(later(columnsPart, "piecewiseSpectralRegistration()", "PiecewiseSpectralRegistration", {
+  anchorWindows: [null], maxShift: maxShiftOption, polarity: ["max"], minProminence: [0], anchorNames: [null], reference: referenceOption,
+}, anchored));
+
+const fillOption = ["NaN", (f, name, value) => {
+  if (value === null || (typeof value === "number" && Number.isFinite(value))) return undefined;
+  if (Number.isNaN(value) || value === "NaN") return "NaN";
+  throw new PatworksError("INVALID_OPTION", `${name} of ${f} must be a finite number, null for the spectrum's own end value, or "NaN" (nothing is filled in, and a grid that needs it is refused); got ${shown(value)}. (patworks:adaptation:InvalidFill)`, { id: "patworks:adaptation:InvalidFill" });
+}];
+/**
+ * interpolateAxis() as a step (patworks.adaptation.XAxisInterpolator in a
+ * Pipeline): every spectrum is read off at the values `commonXAxis`, by
+ * `method` "cubic" (default), "pchip" or "linear". As the first step it takes
+ * new spectra on any axis in the same unit, of another instrument say; else
+ * they must be on that of the calibration. `left` and `right` as there: the
+ * default leaves nothing to fill in, so a grid that reaches beyond the spectra
+ * is refused. A recipe holds the grid.
+ */
+export const interpolateAxisStep = later(columnsPart, "interpolateAxisStep()", "XAxisInterpolator", { commonXAxis: [null], method: ["cubic", choice("cubic", "pchip", "linear")], left: fillOption, right: fillOption }, (o) => {
+  const { commonXAxis: grid } = o;
+  numberList(grid, "commonXAxis of interpolateAxisStep() must be a list of finite numbers.", "patworks:adaptation:InvalidAxis");
+  if (grid.length < 2 || !grid.every((v, j) => !j || (v !== grid[j - 1] && v > grid[j - 1] === grid[1] > grid[0]))) throw adaptationFail("patworks:adaptation:InvalidAxis", "CommonXAxis needs at least two strictly monotonic coordinates.");
+  return o;
+});
 
 /** groupCenterStep() with a groupField. */
 const groupCenterByColumn = later(columnsPart, "groupCenterStep()", "GroupCenter", { mode: ["within", choice(...GROUP_CENTER_CHOICES.mode)], pooledScale: [false, yesNo], unseenGroup: ["error", choice(...GROUP_CENTER_CHOICES.unseenGroup)], groupField: [null, (f, name, value) => columnName(f, name, value, "patworks:preprocessing:InvalidMetadataField"), "metadataField"] });

@@ -209,7 +209,7 @@ show("dark subtracted, a white for each sample", pw.divideByReference(light, net
 - Title: Put spectra on another axis
 - Stage: data
 - Purpose: Reads spectra off at the wavelengths or wavenumbers of another data set, by interpolation.
-- Use it when: Two instruments, or two settings of one, store other wavelengths, and a model or a data set needs one axis for all. Read the new spectra off at the points of the calibration. In a script data.resample(other) is the short way: on the axis of another dataset, straight between two points, and refused outside.
+- Use it when: Two instruments, or two settings of one, store other wavelengths, and a model or a data set needs one axis for all. Read the new spectra off at the points of the calibration. Or let the pipeline do it: with interpolateAxisStep({ commonXAxis }) as its first step it takes spectra of either. In a script data.resample(other) is the short way: on the axis of another dataset, straight between two points, and refused outside.
 - Not when: The new spectra do not cover the whole range of the model: nothing is extrapolated, and points outside become gaps. Then fit the model again on the range that both have. It moves no band and makes none sharper or broader: when the two instruments place a band differently use SpectralRegistration, and for the other differences a transfer such as PiecewiseDirectStandardization. Beside sharp Raman bands and steps "cubic" can swing over; take "pchip".
 - Also called: interpolate, resample, wavelengths, wavenumber, grid, nm, cm-1
 - Needs: nothing
