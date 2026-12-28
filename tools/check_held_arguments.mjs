@@ -165,6 +165,16 @@ await held("EnsembleTemplate.fit", "predictionEnsemble().fit()", () => [study()]
 const ensemble = await pw.predictionEnsemble([pls(1), pls(2, pw.snv())]).fit(study());
 await held("FittedEnsemble.members", "predict() of an ensemble", () => [study()], (d) => ensemble.predict(d));
 await held("FittedEnsemble.members", "predictMembers() of an ensemble", () => [study()], (d) => ensemble.predictMembers(d));
+{
+  // Blocks by sample id: the rows of each, its groups and the references beside them.
+  const blocks = () => ({ first: study(), second: study() });
+  const given = () => ({ y: source.y.map((v) => v + 1), sampleIds: study().ids.slice() });
+  const multi = pw.multiBlockRegressor({ estimator: pw.pls({ components: 2 }), preprocessing: { first: [pw.groupCenterStep()] } });
+  await held("fitMultiBlock", "multiBlockRegressor().fit()", () => [blocks(), given()], (...args) => multi.fit(...args), { probe });
+  const fitted = await multi.fit(blocks());
+  await held("FittedMultiBlock", "diagnostics() of a multi-block model", () => [blocks(), given()], (...args) => fitted.diagnostics(...args));
+  await held("FittedMultiBlock", "score() of a multi-block model", () => [blocks(), given()], (...args) => fitted.score(...args));
+}
 await held("weightedR2", "score() of an ensemble", () => [study(), { weights: weights() }], (...args) => ensemble.score(...args));
 await held("biasCorrected", "biasCorrected().fit()", () => [study(), { input: "predictions", predictions: Float64Array.from(source.y, (v) => 2 * v + 1) }], (...args) => pw.biasCorrected(plain).fit(...args), { probe });
 await held("biasCorrected", "correctBias()", () => [plain, study(), { useSlope: true }], pw.correctBias, { probe });

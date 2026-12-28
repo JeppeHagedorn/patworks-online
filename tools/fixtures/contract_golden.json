@@ -2006,7 +2006,7 @@
     "FoldPLSSelector": "e8e7623b !89959a69 112f28ba !fdb3efdb !fdb3efdb !fdb3efdb b34a3293 !7e93e004 !65d15034 bd4adcb2 !14687fcf !8aa7e9dd !dc403d2d !96b93ddd !c263acee f48731d1",
     "IntervalPLSSelector": "6561099e !bd2f17ab 431e073a !e0d18b7d !e0d18b7d !e0d18b7d 73954b80 !0a1dca22 !65d15034 6a167789 92f86dd1 !6a18a27f !1ee719bb !96b93ddd !f7c46934 cccd588e",
     "CARSSelector": "37c47be2 !7c185eac 14a2cefc !585f0f08 !585f0f08 !585f0f08 58eb09a5 !05fffe43 !65d15034 c5e6443c a7584800 !0d818b0e !5224d892 !96b93ddd !0aa78dbb 3cea6e1a",
-    "CARSSelector(groups)": "6889b778 !7c185eac b44aa1d9 !585f0f08 !585f0f08 !585f0f08 23437f1a !05fffe43 !65d15034 654444b1 719531bc !0d818b0e !5224d892 !96b93ddd !0aa78dbb !784c0437",
+    "CARSSelector(groups)": "6889b778 !7c185eac b44aa1d9 !585f0f08 !585f0f08 !585f0f08 23437f1a !05fffe43 !65d15034 654444b1 719531bc !0d818b0e !5224d892 !96b93ddd !0aa78dbb 359e0ceb",
     "MCUVESelector": "f9637c8a !c628652f 40b42d32 !1f52af29 !1f52af29 !1f52af29 d185f221 !07861756 !65d15034 b6c818db 699090f5 !131cd7e3 !ec57ac2f !96b93ddd !df856258 d1469b80",
     "SPASelector": "b4a032ea !83424b6f ec4741b0 5d4e4339 5d4e4339 73997743 1cece833 20280a2b !65d15034 12cec017 ca45f288 cab0e8b9 3c48b2f1 !cc49695c 8252e021 d245f95d",
     "CovSelSelector": "039149e6 !bec9c2a3 0d15452a !76d7233f !76d7233f !76d7233f 5fb5fb2f !20397490 !65d15034 7605af66 e7d9bf2f !74cbcd39 !749f5cc9 !96b93ddd !ddfecb18 d5908fec",
@@ -2018,9 +2018,9 @@
     "DirectOrthogonalization": "6f85921f 79ed0d19 a52ed460 !174156e2 !174156e2 !174156e2 ef0cf897 !0bb2546e dbf6f56b 01cbfd0e 7482ae1a !62000056 !00bf5f8a !ab10f6e3 !bce78001 edc6c3f0",
     "EPO": "76c47834 bc347038 d4ba318b 2900beb3 2900beb3 900222c3 764c2313 ff00e495 295b6bb2 44d7093f 5dda42a2 e00f5979 8bf9f557 !ab10f6e3 9c4d78d2 4e9e4a43",
     "GLSW": "9336dbb4 4a1059cb 9086c727 2900beb3 2900beb3 900222c3 ea3aad03 343c61d6 bd4a3630 c4dd5fea fc2f7d8c f1cb7bd7 8bf9f557 !ab10f6e3 52e66788 9db2f97c",
-    "GLSW(grouped)": "0e5e6e70 51f93ad0 41b06902 ded60f2d ded60f2d d0d8650f b41e007f 95aef850 2d60163b d58dceb4 6137d9e3 9d9db14f 321c07e5 !ab10f6e3 c1ee8ea3 !b7c8aace",
-    "GroupCenter(within)": "!0921b59a 7da8ad64 !0921b59a !0921b59a !4e53535d f0b1c339 !0921b59a !0921b59a !0921b59a bbd7981c 094c2761 45704d28 d66ebf10 0d856b0c 0d856b0c !cc644392",
-    "GroupCenter(centroid)": "e6395af5 fddffd28 bb24893c 5d4e4339 5d4e4339 73997743 51454466 80c448e5 21d858e4 d6830784 cc1ac21c 07c63725 3c48b2f1 f9dd7d2e f9dd7d2e !cc644392",
+    "GLSW(grouped)": "0e5e6e70 51f93ad0 41b06902 ded60f2d ded60f2d d0d8650f b41e007f 95aef850 2d60163b d58dceb4 6137d9e3 9d9db14f 321c07e5 !ab10f6e3 c1ee8ea3 9394647c",
+    "GroupCenter(within)": "!0921b59a 7da8ad64 !0921b59a !0921b59a !4e53535d f0b1c339 !0921b59a !0921b59a !0921b59a bbd7981c 094c2761 45704d28 d66ebf10 0d856b0c 0d856b0c 82e6bcf5",
+    "GroupCenter(centroid)": "e6395af5 fddffd28 bb24893c 5d4e4339 5d4e4339 73997743 51454466 80c448e5 21d858e4 d6830784 cc1ac21c 07c63725 3c48b2f1 f9dd7d2e f9dd7d2e 09deba70",
     "FittedImputer": "eaac19a1 !e52101f0 17260621 5d4e4339 5d4e4339 73997743 65c6c718 7b6452a0 6c57f73c 8a5511c0 20e565f0 a95124a8 3c48b2f1 2f8b5ab1 2f8b5ab1 372286e1",
     "PCA": "8c386525 !ba3ae61e a77ee1fc 5d4e4339 5d4e4339 73997743 1cb98bcf 11646b09 !881a1d3c 11469cfb e2e0c49f 1423488b 3c48b2f1 !d1a3cc95 ef1af98f e60f3b32",
     "PCA(em)": "!ab9bcef8 !ab9bcef8 !ab9bcef8 !ab9bcef8 !ab9bcef8 !ab9bcef8 !ab9bcef8 !ab9bcef8 !ab9bcef8 !ab9bcef8 !ab9bcef8 !ab9bcef8 !ab9bcef8 !ab9bcef8 !ab9bcef8 !ab9bcef8",
@@ -3683,11 +3683,6 @@
    "id": "patworks:modelSelection:FittedTemplate",
    "message": "Branch \"held\": Every model and pipeline step must be unfitted in batchMonitor(): VIPSelector holds a PLS model fitted on all its data, so its selection would see the held-out or calibration rows. Use spaSelector, which learns no response and is refitted on each training fold. (patworks:modelSelection:FittedTemplate)"
   },
-  "784c0437": {
-   "code": "NO_GROUPS",
-   "id": "patworks:featureSelection:CARSGroups",
-   "message": "Supply row-aligned training group labels (GroupLabels): this dataset has no groups. (patworks:featureSelection:CARSGroups)"
-  },
   "7905023e": {
    "code": "INVALID_OPTION",
    "id": null,
@@ -4263,11 +4258,6 @@
    "id": null,
    "message": "SRSelector is not available in bootstrapPLS: it holds a PLS model fitted on all its data, so every replicate would use a selection that has seen the rows it leaves out, and the intervals would not show how uncertain that selection is. To take the variables as given, keep them with selectFeatures."
   },
-  "b7c8aace": {
-   "code": "INVALID_OPTION",
-   "id": "patworks:preprocessing:GroupIDsRequired",
-   "message": "Grouped mode requires one identifier per nuisance row (ExternalSampleIDs or SampleIDs). (patworks:preprocessing:GroupIDsRequired)"
-  },
   "b8510040": {
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
@@ -4447,11 +4437,6 @@
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
    "message": "MCUVESelector is not available in a discriminantAnalysis() pipeline: it learns which variables to keep from a numeric response, and a discriminantAnalysis() pipeline is fitted on class labels (PATworks refuses text labels as its response), so here it would select from the dataset's reference values, which the classifier never sees. Use spaSelector (it learns no response), or select the variables first (carsSelect, mcuveSelect, covSel or recursivePLS on a response you choose) and keep them with selectFeatures."
-  },
-  "cc644392": {
-   "code": "INVALID_STEP",
-   "id": null,
-   "message": "GroupCenter needs one group per row (the dataset's groups). (patworks:preprocessing:MissingGroupLabels)"
   },
   "cdb4877e": {
    "code": "NO_SUCCESSFUL_CANDIDATES",

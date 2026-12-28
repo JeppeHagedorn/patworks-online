@@ -555,17 +555,6 @@ export const REFUSALS = {
   },
 
   // ---- raised by the engine in the fit
-  /** multiBlockRegressor aligns its blocks by sample id and carries no groups. */
-  groupsInBlocks: {
-    reason: "rows",
-    applies: (s) => s.rows.length > 0,
-    code: (s) => ({ prep: "INVALID_STEP", filter: "INVALID_OPTION", selector: "NO_GROUPS" })[s.item],
-    id: (s) => ({ prep: null, filter: "patworks:preprocessing:GroupIDsRequired", selector: s.op === "CARSSelector" ? "patworks:featureSelection:CARSGroups" : "patworks:featureSelection:MonteCarloGroups" })[s.item],
-    message: (s, _, where) => `${s.op} reads the rows' groups, and ${where} passes none.`,
-    upstream: false,
-    opens: "A5",
-    by: "engine",
-  },
   /** domainInvariantPls applies its steps to the target spectra without their groups. */
   groupsInTarget: { code: "INVALID_STEP", id: null, reason: "rows", applies: (s) => s.rows.some((f) => f.at === "fit+predict"), message: () => "Provide one known group ID per row (groups). (patworks:preprocessing:MissingGroupLabels)", upstream: false, opens: "A5", by: "engine" },
   noResponseInPca: { code: "INVALID_STEP", id: "patworks:preprocessing:MissingResponse", reason: "no-response", applies: (s) => s.response === "numeric", message: () => "This projection requires calibration responses Y. (patworks:preprocessing:MissingResponse)", upstream: true, opens: null, by: "engine" },
@@ -910,7 +899,7 @@ export const ROUTES = {
   fitSteps: { missing: "step", model: null, refuse: ["chainInFitSteps"], where: "fitSteps()" },
   sportView: { model: null, refuse: ["samplesInView", "fittedInView", "chainInView"], where: "a sport() view" },
   normalizationReport: { model: null, refuse: ["chainInReport"], where: "normalizationReport" },
-  multiBlockRegressor: { model: null, responses: SO_FAR, refuse: ["laterInEngine", "groupsInBlocks"], where: "multiBlockRegressor()", kinds: ["regression"], notTaken: invalidTemplate },
+  multiBlockRegressor: { model: null, responses: SO_FAR, refuse: [], where: "multiBlockRegressor()", kinds: ["regression"], notTaken: invalidTemplate },
   domainInvariantPls: { model: null, refuse: ["laterInEngine", "samplesInView", "fittedInView", "groupsInTarget"], where: "domainInvariantPls()" },
 };
 

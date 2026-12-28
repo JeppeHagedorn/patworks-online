@@ -2800,6 +2800,7 @@ await dipls.predict(targetSpectra);                         // { domain: "source
 const mb = await pw.multiBlockRegressor({ estimator: pw.pls({ components: 4 }), blockScaling: "unit-variance",
   preprocessing: { nir: [pw.snv()] } }).fit({ nir, raman }, { y, sampleIds });  // blocks matched by sample id
 await mb.predict({ nir: newNir, raman: newRaman });         // { ids, values } in the first block's order
+await mb.diagnostics({ nir: newNir, raman: newRaman }, { y: newY, sampleIds: newIds });  // residuals and metrics too
 const ens = pw.predictionEnsemble([pw.pls({ components: 3 }), pw.pipeline(pw.snv(), pw.kernelPls({ components: 5 }))], { cvWeighting: true });
 await (await ens.fit(cal)).predict(test);                   // also pw.crossValidate(ens, cal)
 ```
@@ -2856,6 +2857,15 @@ models and pipelines. One response each, as everywhere in the API.
   each by its total standard deviation with `blockScaling:
   "unit-variance"`, and fits `estimator` (any model step or pipeline;
   default `pls({ components: 2 })`) on the joined columns.
+  `diagnostics(blocks, { y, sampleIds })` gives `{ ids, values, residuals,
+  metrics }` (reference − prediction; the errors of `evaluate`) and
+  `score()` R², against `y`, matched by sample id, or the references of the
+  first block; without any, `residuals` and `metrics` are `null`, and one
+  that is missing is refused by the sample's name. The steps of a block that
+  is a dataset read that block's groups and columns, in the order of its own
+  rows: `groupCenterStep()` centres it within its batches (held to NumPy).
+  What the steps and the model have to say of the fit stands in `warnings`
+  and `doubts` (an `svr()` that stopped too early).
 - **PredictionEnsemble** fits two or more members (model steps or
   pipelines) on the same rows and averages them: equal weights, fixed
   `weights` (normalised), the inverse of each member's out-of-fold MSE
@@ -11870,8 +11880,8 @@ identifiers. Indices and fold numbers are 0-based.
   SPORT, SBC, DomainInvariantPLS, MultiBlockRegressor, PredictionEnsemble):
   one response each (PATworks' KernelPLS, LSSVM, LocallyWeightedPLS,
   MultiBlockRegressor and PredictionEnsemble also take a response matrix); no `NJobs`, `Metadata`, persistence or fitted
-  templates, and no `score`/`diagnostics` methods but the ensemble's `score`
-  (`pw.evaluate` scores the predictions). SBC's `fit(noise)` takes no responses, so PATworks'
+  templates, and no `score`/`diagnostics` methods but the ensemble's `score` and those of the
+  multi-block model (`pw.evaluate` scores the predictions). SBC's `fit(noise)` takes no responses, so PATworks'
   `NoiseCalibrationOnly` error cannot arise. SPORT's views take the
   start module's plain preprocessing steps only (no selectors, orthogonal
   filters or the steps of the baselines and smoothers section:
