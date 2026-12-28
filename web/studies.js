@@ -11,7 +11,7 @@
 // first call of one of them. No DOM.
 
 /** The functions, made with what they take from patworks.js, which is the caller. */
-export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes, adaptationOptions, adaptationWhole, alignedResponses, applySteps, buildPlan, callback, chainPayload, chainPredictions, checkFlat, checkInput, checkReferences, checkSplitGroups, checkStageNames, classMetric, classScoring, computedFeatures, core, countedResponses, countList, cvScores, Dataset, declared, describeScreeningStep, describeWorkflow, emLog, engineCall, engineFailure, engineSteps, fitWarnings, FittedClassifier, FittedNativeClassifier, FittedPipeline, flag, foldIdCodes, foldSplits, formatG, frozenCopy, groupCodes, groupsAcrossFolds, heldOut, inPlace, isPipelineTemplate, isPlainObject, isRefitFitted, labelCodes, labelJSON, labelsOf, labelsTogether, leakWarnings, makeSplits, MAX_PERMUTATIONS, METRIC_NAMES, metricDefinition, missingPredictors, MODELS, namedLabels, namingSplitSeed, nanOf, oneOf, onePredicted, oneResponseModel, oneWeightsOption, onlyOptions, partOfY, PatworksError, pipeline, plainCopy, planOf, pls, plsda, positive, positiveFinite, Predictions, probability, refitPart, report, requireBoolean, requireClasses, requireEngine, requireFinite, requireWhole, resolvePlan, resolveSplit, resolveSteps, responseMatrix, rowsTogether, rowWeights, sameAxis, scoreResponse, SCREEN_RESERVED, searching, searchInput, searchScoring, selectionEngineError, selectionError, selectorGroupCodes, severalPart, shown, spectraOf, SPLIT_KEYS, splitCodes, splitDesign, splitRecord, stable, StepChain, uncertaintyError, uncertaintyFailure, unpackResult, viaCopies, viaExtras, wholeNumber, withExtrasModel, workflowError, workflowFolds, workflowOptions, xengine }) {
+export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes, adaptationOptions, adaptationWhole, alignedResponses, applySteps, buildPlan, callback, chainPayload, chainPredictions, checkFlat, checkInput, checkReferences, checkSplitGroups, checkStageNames, classMetric, classScoring, computedFeatures, core, countedResponses, countList, cvScores, Dataset, declared, describeScreeningStep, describeWorkflow, emLog, engineCall, engineFailure, engineSteps, fitWarnings, FittedClassifier, FittedNativeClassifier, FittedPipeline, flag, foldDesign, foldIdCodes, foldSplits, formatG, frozenCopy, groupCodes, groupsAcrossFolds, inPlace, isPipelineTemplate, isPlainObject, isRefitFitted, labelCodes, labelJSON, labelsOf, labelsTogether, leakWarnings, makeSplits, MAX_PERMUTATIONS, METRIC_NAMES, metricDefinition, missingPredictors, MODELS, namedLabels, namingSplitSeed, nanOf, nativeScore, oneOf, onePredicted, oneResponseModel, oneWeightsOption, onlyOptions, partOfY, PatworksError, pipeline, plainCopy, planOf, pls, plsda, positive, positiveFinite, Predictions, probability, refitPart, report, requireBoolean, requireClasses, requireEngine, requireFinite, requireWhole, resolvePlan, resolveSplit, resolveSteps, responseMatrix, rowsTogether, rowWeights, sameAxis, scoreResponse, SCREEN_RESERVED, searching, searchInput, searchScoring, selectionEngineError, selectionError, selectorGroupCodes, severalPart, shown, spectraOf, SPLIT_KEYS, splitCodes, splitDesign, splitRecord, stable, StepChain, uncertaintyError, uncertaintyFailure, unpackResult, viaCopies, viaExtras, wholeNumber, withExtrasModel, workflowError, workflowFolds, workflowOptions, xengine }) {
   /** The ids to give back for `labels` that labelsTogether() may have written otherwise: a list keeps its own. */
   const idsGiven = (given, labels) => (typeof given === "string" ? labels : [...new Set(given)]);
 
@@ -1485,7 +1485,7 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
     return viaCopies((...given) => runScreen(CLASS_SCREEN, ...given), this, args);
   }
 
-  const NESTED_OPTIONS = [...SPLIT_KEYS, "inner", "innerSplits", "numInnerFolds", "innerSeed", "scoring", "aggregation", "weights", "sampleWeights", "onProgress"];
+  const NESTED_OPTIONS = [...SPLIT_KEYS, "splits", "inner", "innerSplits", "numInnerFolds", "innerSeed", "scoring", "aggregation", "weights", "sampleWeights", "onProgress"];
 
   /**
    * Port of patworks.modelSelection.nestedValidate: run a whole model search
@@ -1502,13 +1502,17 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
    * trainIds, seed, weights }; it returns an object whose bestEstimator is a
    * fitted pipeline (gridSearch with refit). options:
    *   method, folds, blockSize, seed   the outer folds, as crossValidate's
+   *   splits         instead of these or foldIds: any makeSplits result or
+   *                  list of { trainIndices, testIndices } (repeats, hold-outs,
+   *                  time windows), PATworks' Splits
    *   inner          inner fold options { method, folds, blockSize } (default
    *                  "kfold" with min(numInnerFolds, rows) folds; with groups,
    *                  "groups")
    *   numInnerFolds  default 3
    *   innerSeed      inner fold seed of outer fold k is innerSeed + k (2300)
    *   scoring        outer metric: "auto" (the search's named scoring, else
-   *                  "rmse"), a metric name or (truth, predictions[, weights])
+   *                  "rmse", or "accuracy" when it chooses classifiers), a
+   *                  metric name or (truth, predictions[, weights])
    *   aggregation    "pooled" (default) or "mean-fold": which score is score
    *   weights        one nonnegative weight per row (scoring and context)
    *   onProgress     ({ stage: "outer", done, total }) after each outer fold
@@ -1516,6 +1520,14 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
    * (NESTED_GROUP_LEAKAGE otherwise). Returns score, pooledScore, meanScore,
    * foldScores, predictions (every row once), outerFolds (per outer fold:
    * ids, inner fold ids, the choice and the search result) and the split.
+   * With `splits` also splitPredictions, pooledPredictions with their rows
+   * (pooledSampleIndices), splits, testCounts and isPartition; every held-out
+   * appearance of a row counts, and predictions is null unless each was held
+   * out once.
+   * A search may choose classification pipelines: their labels are held
+   * against the dataset's classes, reference values are not needed, and
+   * metrics has the pooled accuracy, balanced accuracy and MCC. It must then
+   * choose one in every outer fold (NESTED_SEARCH_RESULT otherwise).
    * Spectra may contain NaN (missing values): `train` then holds the gaps, in
    * search and in innerSplits. gridSearch and randomSearch accept them for
    * candidates with pcaImputerStep() or fittedImputerStep() first, or pls() with missingX: "em" and
@@ -1540,11 +1552,9 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
     const aggregation = oneOf(o.aggregation ?? "pooled", "aggregation of nestedValidate", ["pooled", "mean-fold"]);
     const onProgress = callback(o.onProgress, "onProgress");
     const requested = o.scoring ?? "auto";
-    if (typeof requested === "string" && /^model$/i.test(requested)) throw new PatworksError("INVALID_OPTION", 'Scoring "model" is not ported; use "r2".');
-    if (typeof requested === "string" && !/^auto$/i.test(requested) && metricDefinition(requested).task !== "regression") {
-      throw new PatworksError("INVALID_OPTION", `The classification metric ${requested} is not ported yet.`);
-    }
-    else if (typeof requested !== "string" && typeof requested !== "function") throw new PatworksError("INVALID_OPTION", "scoring of nestedValidate must be a metric name or a function.");
+    if (typeof requested !== "string" && typeof requested !== "function") throw new PatworksError("INVALID_OPTION", "scoring of nestedValidate must be a metric name or a function.");
+    if (typeof requested === "string" && /^model$/i.test(requested)) throw new PatworksError("INVALID_OPTION", 'Scoring "model" is not ported; use "r2", or "accuracy" for classifiers.');
+    const named = typeof requested === "string" && !/^auto$/i.test(requested) ? metricDefinition(requested) : null;
     const inner = workflowOptions("the inner folds", o.inner, [...SPLIT_KEYS, ...NESTED_INNER_KEYS]);
     if (inner.seed !== undefined) {
       throw workflowError("patworks:modelSelection:NestedInnerDesign", "Set innerSeed on nestedValidate (outer fold k uses innerSeed + k), not inner.seed.");
@@ -1552,8 +1562,13 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
     // InnerSplitsFcn and inner Labels / FoldIDs (model-selection completions section).
     const innerDesign = nestedInnerDesign(o, inner, dataset.rows);
     // Gaps (NaN) reach the search and innerSplits, which accept or refuse them.
-    searchInput(dataset, dataset.hasReference());
     const { Y, responseNames } = dataset;
+    if (named?.task === "classification") requireClasses(dataset, `scoring "${named.name}" of nestedValidate`);
+    const needsAll = () => searchInput(dataset, dataset.hasReference());
+    // (Classifiers read no reference values: whether one that is missing matters is then known with the first model.)
+    const unsure = named?.task !== "regression" && dataset.classes !== null && !Y.every(Number.isFinite);
+    if (unsure) searchInput(dataset, false);
+    else needsAll();
     const q = responseNames.length;
     const apart = q > 1 ? await severalPart.get() : null;
     const { pick, value: valuesOf } = apart?.byRows(q) ?? { pick: (values, rows) => Float64Array.from(rows, (i) => values[i]), value: scoreResponse };
@@ -1572,33 +1587,68 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
     };
     // nestedValidate checks its weights as the metrics do (metrics.internal.weights).
     const weights = rowWeights(o.weights, dataset.rows, "patworks:metrics:InvalidWeights");
-    const plan = workflowFolds(dataset, o);
-    const leak = () => workflowError("patworks:modelSelection:NestedGroupLeakage", 'Training and validation rows must not share a group at either level. Hold out whole groups with { method: "groups" }.');
-    if (dataset.groups && groupsAcrossFolds(dataset.groups, plan.foldIds)) throw leak();
+    const loops = await refitPart.get();
+    const plan = loops.searchPlan(dataset, o);
+    /** Whether folds or splits have rows with one of the `labels` in training and test. */
+    const divides = (labels, { splits, foldIds }) =>
+      splits
+        ? splits.some(({ trainIndices, testIndices }) => {
+            const held = new Set(testIndices.map((i) => labels[i]));
+            return trainIndices.some((i) => held.has(labels[i]));
+          })
+        : groupsAcrossFolds(labels, foldIds) > 0;
+    const whole = `Hold out whole groups with { method: "groups" }${plan.splits ? ', or with splits from makeSplits(data, { method: "group", groups: true })' : ""}.`;
+    const leak = () => workflowError("patworks:modelSelection:NestedGroupLeakage", `Training and validation rows must not share a group at either level. ${whole}`);
+    if (dataset.groups && divides(dataset.groups, plan)) throw leak();
     // A column that the chosen model draws whole groups by is known once a search is done.
-    const checkDrawn = (rows, estimator, foldIds) => {
-      const cut = rowsTogether(rows, estimator.template ?? estimator).find(({ drawn, labels }) => drawn && groupsAcrossFolds(labels, foldIds));
+    const checkDrawn = (rows, estimator, design) => {
+      const cut = rowsTogether(rows, estimator.template ?? estimator).find(({ drawn, labels }) => drawn && divides(labels, design));
       if (cut) throw workflowError("patworks:modelSelection:NestedGroupLeakage", `Training and validation rows must not share a group at either level, and the model draws whole groups by "${cut.name}". Make it the groups of the dataset with withGroups("${cut.name}"), and hold out whole groups with { method: "groups" }.`);
+    };
+    /** What the first search chose decides: classes are predicted (true) or values. */
+    let classes = null;
+    const takeKind = (labels, k) => {
+      const kind = (yes) => (yes ? "a classifier" : "a regression model");
+      if (classes === null) {
+        classes = labels;
+        if (labels) requireClasses(dataset, "nestedValidate of a classifier");
+        else if (unsure) needsAll();
+        if (named && (named.task === "classification") !== labels) throw new PatworksError("INVALID_OPTION", `scoring "${named.name}" is a ${named.task} metric, and the search chose ${kind(labels)}.`);
+      } else if (classes !== labels) throw workflowError("patworks:modelSelection:NestedSearchResult", `The search chose ${kind(labels)} in outer fold ${k + 1} and ${kind(classes)} before it, whose predictions have no score together: let it compare models of one kind.`);
+    };
+    /** The metric that "auto" is: the one the search optimised, when it names one. */
+    const searchMetric = ({ scoring }) => {
+      let definition = null;
+      if (typeof scoring === "string" && !/^(auto|model|)$/i.test(scoring)) {
+        try {
+          definition = metricDefinition(scoring);
+        } catch {
+          // not a registered metric: keep the usual one
+        }
+      }
+      if (definition && (definition.task === "classification") !== classes) throw new PatworksError("INVALID_OPTION", `The search says that it compared by "${definition.name}", a ${definition.task} metric, and its model predicts ${classes ? "classes" : "values"}: set scoring of nestedValidate.`);
+      return definition?.name ?? (classes ? "accuracy" : "rmse");
     };
 
     // A metric's value for one set of rows (allowNaN: an undefined fold
     // score is accepted when pooled, as PATworks' scoreOuter does).
     const scoreRows = async (scoring, truth, predicted, w, allowNaN) => {
-      const value = typeof scoring === "function" ? await (w ? scoring(truth, predicted, w) : scoring(truth, predicted)) : valuesOf(truth, predicted, w)[scoring];
+      const value = typeof scoring === "function" ? await (w ? scoring(truth, predicted, w) : scoring(truth, predicted)) : classes ? nativeScore(truth, predicted, scoring, w ?? undefined) : valuesOf(truth, predicted, w)[scoring];
       if (typeof value !== "number" || !(Number.isFinite(value) || (allowNaN && Number.isNaN(value)))) {
         throw workflowError("patworks:modelSelection:InvalidScore", "Outer scoring must return one finite real numeric scalar.");
       }
       return value;
     };
+    const truthOf = (rows) => (classes ? rows.map((i) => dataset.classes[i]) : pick(Y, rows));
     const folds = [];
-    const warnings = plan.warnings.slice();
-    const oof = new Float64Array(dataset.rows * q);
+    const warnings = (plan.warnings ?? leakWarnings(dataset, plan)).slice();
+    const chosen = []; // the model of each outer fold
+    const parts = []; // what it predicted: values, or lists of a classifier (responses.js' classified)
     const order = [];
     let scoring = null;
-    for (let k = 0; k < plan.numFolds; k++) {
-      const trainRows = [];
-      const testRows = [];
-      plan.foldIds.forEach((f, i) => (f === k ? testRows : trainRows).push(i));
+    let k = -1;
+    for (const { trainIndices: trainRows, testIndices: testRows } of plan.design?.splits ?? foldDesign(plan.foldIds)) {
+      k++;
       const train = dataset.take(trainRows);
       const test = dataset.take(testRows);
       const units = train.groups ? train.groupNames().length : train.rows;
@@ -1615,36 +1665,36 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
         innerPlan.split.method === "foldIds"
           ? { foldIds: Array.from(innerPlan.foldIds) }
           : { method: innerPlan.split.method, folds: innerPlan.split.folds, blockSize: innerPlan.split.blockSize, seed: innerPlan.split.seed };
-      const result = await search(train, { ...innerOptions }, context);
-      if (!result || typeof result !== "object" || !(result.bestEstimator instanceof FittedPipeline || isRefitFitted(result.bestEstimator))) {
-        throw workflowError("patworks:modelSelection:NestedSearchResult", "The search must return an object whose bestEstimator is a fitted regression pipeline (gridSearch with refit: true); nestedValidate takes no classifier yet.");
+      let result;
+      try {
+        result = await search(train, { ...innerOptions }, context);
+      } catch (error) {
+        // A search that needs the references it lacks: said of all rows, not of the training rows alone.
+        if (unsure && classes === null && error?.code === "NON_FINITE") needsAll();
+        throw error;
       }
-      checkDrawn(dataset, result.bestEstimator, plan.foldIds);
-      checkDrawn(train, result.bestEstimator, innerPlan.foldIds);
+      const model = result && typeof result === "object" ? result.bestEstimator : null;
+      const labels = (model instanceof FittedClassifier || model instanceof FittedNativeClassifier) && model.model !== null;
+      if (!labels && !(model instanceof FittedPipeline || isRefitFitted(model))) {
+        throw workflowError("patworks:modelSelection:NestedSearchResult", "The search must return an object whose bestEstimator is a fitted regression or classification pipeline (gridSearch with refit: true).");
+      }
+      takeKind(labels, k);
+      checkDrawn(dataset, model, plan);
+      checkDrawn(train, model, innerPlan);
       // (And one it only names, a designed set's samples: known now too.)
-      for (const text of leakWarnings(dataset, plan, result.bestEstimator.template ?? result.bestEstimator)) if (!warnings.includes(text)) warnings.push(text);
+      for (const text of leakWarnings(dataset, plan, model.template ?? model)) if (!warnings.includes(text)) warnings.push(text);
       if (k === 0) for (const text of innerPlan.warnings) warnings.push(`Inner folds: ${text}`);
-      const predictions = await result.bestEstimator.predict(test);
-      const predicted = predictedBy(predictions);
+      const predictions = await model.predict(test);
+      const part = classes ? (await severalPart.get()).classified(model, dataset).held(predictions) : predictedBy(predictions);
       warnings.push(...(predictions.warnings ?? []).map((text) => `Outer fold ${k + 1} of ${plan.numFolds}: ${text}`));
-      warnings.push(...fitWarnings(result.bestEstimator, `outer fold ${k + 1} of ${plan.numFolds}`));
-      // "auto": the metric the search optimised, when it names one.
-      let foldScoring = requested;
-      if (typeof requested === "string") {
-        let name = /^auto$/i.test(requested) ? "rmse" : requested;
-        if (/^auto$/i.test(requested) && typeof result.scoring === "string" && !/^(auto|model|)$/i.test(result.scoring)) {
-          try {
-            name = metricDefinition(result.scoring).name;
-          } catch {
-            // not a registered metric: keep the RMSE
-          }
-        }
-        foldScoring = metricDefinition(name).name;
-      }
+      warnings.push(...fitWarnings(model, `outer fold ${k + 1} of ${plan.numFolds}`));
+      const foldScoring = typeof requested === "function" ? requested : (named?.name ?? searchMetric(result));
       scoring ??= foldScoring;
       const w = weights && Float64Array.from(testRows, (i) => weights[i]);
-      const score = aggregation === "pooled" && w && !w.some((v) => v > 0) ? NaN : await scoreRows(foldScoring, pick(Y, testRows), q > 1 ? pick(predicted, [...testRows.keys()]) : predicted, w, aggregation === "pooled");
-      testRows.forEach((i, j) => oof.set(predicted.slice(j * q, (j + 1) * q), i * q));
+      const predicted = classes ? part.labels.slice() : q > 1 ? pick(part, [...testRows.keys()]) : part.slice();
+      const score = aggregation === "pooled" && w && !w.some((v) => v > 0) ? NaN : await scoreRows(foldScoring, truthOf(testRows), predicted, w, aggregation === "pooled");
+      chosen.push(model);
+      parts.push(part);
       for (const i of testRows) order.push(i);
       folds.push({
         fold: k,
@@ -1660,14 +1710,17 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
       });
       await report(onProgress, { stage: "outer", done: k + 1, total: plan.numFolds });
     }
-    const pooledScore = await scoreRows(
-      scoring,
-      pick(Y, order),
-      pick(oof, order),
-      weights && Float64Array.from(order, (i) => weights[i]),
-      false,
-    );
+    const classed = classes ? severalPart.now.classified(chosen, dataset) : null;
+    const all = classes ? severalPart.now.together(parts) : new Float64Array(order.length * q);
+    if (!classes) parts.reduce((at, part) => (all.set(part, at), at + part.length), 0);
+    const allWeights = weights && Float64Array.from(order, (i) => weights[i]);
+    const pooledScore = await scoreRows(scoring, truthOf(order), classes ? all.labels.slice() : q > 1 ? pick(all, [...order.keys()]) : all.slice(), allWeights, false);
     if (scoring === "rmse") warnings.push(...(apart?.mixedUnits(dataset, o, "The score is the mean RMSE", "it", "pw.evaluate(data, nested.predictions) has each by itself") ?? []));
+    const said = classed?.said(all, order, weights);
+    if (said) warnings.push(...(plan.splits ? severalPart.now.unlearned(dataset, plan.splits) : []), ...said.warnings);
+    const placeOf = new Map(order.map((row, place) => [row, place]));
+    const byRow = () => [...dataset.ids.keys()].map((row) => placeOf.get(row));
+    const held = plan.splits ? all : classes ? classed.pick(all, byRow()) : partOfY(all, q, byRow(), [...Array(q).keys()]);
     const foldScores = folds.map((f) => f.score);
     const meanScore = foldScores.reduce((t, v) => t + v, 0) / foldScores.length;
     return {
@@ -1677,9 +1730,10 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
       foldScores,
       scoring: typeof scoring === "function" ? "custom" : scoring,
       aggregation,
-      predictions: heldOut(dataset.ids.slice(), oof, dataset),
+      ...said?.fields,
+      ...loops.heldFields(plan, held, dataset, classed),
       outerFolds: folds,
-      ...splitRecord(plan),
+      ...loops.planRecord(plan),
       warnings,
     };
   }

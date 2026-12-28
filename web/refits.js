@@ -1390,7 +1390,7 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
     );
   }
 
-  // (The first line are the functions; the second serves permutationTest() in studies.js.)
+  // (The first line are the functions; the second serves permutationTest() and nestedValidate() in studies.js.)
   return { gridSearch, randomSearch, plsPathSearch, plsdaPathSearch, intervalPLSSearch, multiIntervalPLSSearch, bootstrapPLS, bootstrapPCA,
-    engineRows, planFailure, refittedHeld, scoreHeld, searchPlan, splitFailure };
+    engineRows, heldFields, planFailure, planRecord, refittedHeld, scoreHeld, searchPlan, splitFailure };
 }

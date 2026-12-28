@@ -28,7 +28,17 @@ Sources in the PATworks repository (tests/):
   ClassificationMetricsTest.m  PLS-DA on iris by MCC, which is maximized.
   SVMFamilyTest.m        SVMDA over nu and the kernel scale, accuracy. (Its
                          data come from MATLAB's mrg32k3a: not transcribed.)
-  CoreReviewFixesTest.m  a direction against the metric that "auto" chose.
+  CoreReviewFixesTest.m  a direction against the metric that "auto" chose;
+                         nestedValidate scored by the metric of its search.
+  NestedSelectionExpansionTest.m, ParallelNestedValidationTest.m
+                         nestedValidate on one outer split, on the same split
+                         twice, and on three with test rows of their own order,
+                         some of them held out twice and others never; text
+                         classes. (The second test's search returns an
+                         estimator of the test suite: its rows and counts are
+                         used here, not its numbers.)
+  PairedModelComparisonTest.m  a nested validation and a cross-validation on
+                         the same four splits, compared.
 
 Writes crates/patworks-core/tests/fixtures/searches_patworks.json, read by
 tools/check_searches.mjs.
@@ -60,6 +70,52 @@ def splits(*pairs):
     """TrainIndices and TestIndices given as MATLAB's a:b, both ends counted from 1."""
     rows = lambda ends: list(range(ends[0] - 1, ends[1]))
     return [{"trainIndices": rows(train), "testIndices": rows(test)} for train, test in pairs]
+
+
+def nested(root):
+    """The tests of nestedValidate with a list of outer splits."""
+    own, parallel, paired = "NestedSelectionExpansionTest.m", "ParallelNestedValidationTest.m", "PairedModelComparisonTest.m"
+    t, r, x = np.arange(1, 37), np.arange(1, 25), np.arange(1, 17)
+    X = np.cos(np.pi * np.outer(t - 0.5, np.arange(1, 7)) / 36)
+    Xr = np.column_stack([r, np.sin(r / 3), np.cos(r / 4)])
+    return {
+        "data": {
+            "source": pin(root, own, "function [X,y,outer] = data()", "t = (1:36).';", "X = cos(pi*(t-.5)*(1:6)/36);", "y = 1.5*X(:,1)-.3*X(:,2)+.01*X(:,6);", "fold = mod(t-1,3)+1;"),
+            "X": X.tolist(), "y": (1.5 * X[:, 0] - 0.3 * X[:, 1] + 0.01 * X[:, 5]).tolist(), "folds": ((t - 1) % 3).tolist(), "components": [1, 2, 3],
+        },
+        "oneSplit": {
+            "source": pin(root, own, "function perturbingOnlyOuterTestResponsesCannotChangeInnerChoice", "holdout = outer(1);", "altered(holdout.TestIndices) = 1e7+altered(holdout.TestIndices);",
+                          "testCase.verifyEqual(second.Searches{1}.BestParameters,first.Searches{1}.BestParameters);", "testCase.verifyEqual(second.SplitPredictions{1},first.SplitPredictions{1},AbsTol=1e-12);"),
+            "perturbBy": 1e7, "within": 1e-12,
+        },
+        "twice": {
+            "source": pin(root, own, "function repeatedOuterCoverageIsExplicitRatherThanAveraged", "Splits=[outer(1) outer(1)]);", "testCase.verifyFalse(actual.IsPartition);", "testCase.verifyEmpty(actual.OutOfFoldPredictions);",
+                          "[outer(1).TestIndices;outer(1).TestIndices]);"),
+        },
+        "partial": {
+            "source": [
+                pin(root, parallel, "function partialRepeatedCoverageKeepsOriginalInputOrder", "outer = struct('TrainIndices',{(9:24).',(13:24).',[1;3;4;6;7;(9:24).']}, ...", "'TestIndices',{(1:8).',(5:12).',[2;5;8]});", "weights = (1:24).';",
+                    "testCase.verifyEqual(actual.PooledSampleIndices,[(1:8).';(5:12).';2;5;8]);", "testCase.verifyEmpty(actual.OutOfFoldPredictions);", "testCase.verifyFalse(actual.IsPartition);"),
+                pin(root, parallel, "function [X,y,outer] = data()", "rows = (1:24).';", "X = [rows,sin(rows/3),cos(rows/4)];", "y = 2*X(:,2)-X(:,3);", "folds = repmat((1:3).',8,1);"),
+            ],
+            "X": Xr.tolist(), "y": (2 * Xr[:, 1] - Xr[:, 2]).tolist(), "weights": r.tolist(),
+            "splits": [*splits(((9, 24), (1, 8)), ((13, 24), (5, 12))), {"trainIndices": [0, 2, 3, 5, 6, *range(8, 24)], "testIndices": [1, 4, 7]}],
+            "pooledRows": [*range(8), *range(4, 12), 1, 4, 7],
+        },
+        "textClasses": {
+            "source": pin(root, parallel, "function stringClassLabelsRemainStrings", 'labels = repmat(["a";"b"],12,1);', 'Splits=outer,NJobs=1,Scoring="accuracy");', "testCase.verifyClass(actual.PooledPredictions,'string');"),
+            "classes": ["a", "b"] * 12, "folds": [0, 1, 2] * 8, "scoring": "accuracy",
+        },
+        "innerMetric": {
+            "source": pin(root, "CoreReviewFixesTest.m", "function nestedOuterScoreFollowsTheInnerMetric", 'Scoring="mae", NJobs=1);', 'testCase.verifyEqual(string(nested.Scoring), "mae");', "mean(abs(nested.PooledTruth - nested.PooledPredictions)), AbsTol=1e-12);"),
+            "scoring": "mae", "within": 1e-12,
+        },
+        "paired": {
+            "source": pin(root, paired, "function currentCVAndNestedRunHaveTheSameOuterAppearances", "x=(1:16)'; X=[x cos(x) sin(x/2)]; y=x+cos(x);", 'splits=patworks.modelSelection.makeSplits(16,Method="venetian",NumFolds=4);',
+                          "t.verifyEqual(comparison.Summary.DeltaRMSE,0,AbsTol=1e-12);"),
+            "X": np.column_stack([x, np.cos(x), np.sin(x / 2)]).tolist(), "y": (x + np.cos(x)).tolist(), "design": {"method": "venetian", "numFolds": 4}, "within": 1e-12,
+        },
+    }
 
 
 def main():
@@ -147,6 +203,7 @@ def main():
                           "testCase.verifyEqual(string(ok.Direction), \"minimize\");"),
             "numFolds": 4, "components": [1, 2], "maximize": "patworks:modelSelection:DirectionConflict", "minimize": "minimize",
         },
+        "nested": nested(root),
     }
     target = pathlib.Path(__file__).resolve().parents[1] / "crates/patworks-core/tests/fixtures/searches_patworks.json"
     target.write_text(json.dumps(out, indent=1) + "\n")

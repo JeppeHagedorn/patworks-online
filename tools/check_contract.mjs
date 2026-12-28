@@ -1111,8 +1111,7 @@ console.log("\nThe declaration (web/contract.js)\n");
   const refusalAt = (t, column) => {
     const early = built(t);
     if (column === "build") return early;
-    // (nestedValidate() searches with a classifier as gridSearch does, but takes no chosen one yet.)
-    if (column === "nested") return refusalAt(t, "grid") ? NO_CANDIDATE : contract.planOf(t, "gridSearch").model.kind === "classifier" ? { code: "NESTED_SEARCH_RESULT", id: "patworks:modelSelection:NestedSearchResult" } : null;
+    if (column === "nested") return refusalAt(t, "grid") ? NO_CANDIDATE : null;
     return early ?? plan(t, NAMES[column]);
   };
   const viaPls = (steps, route) => built(raw(steps, "pls")) ?? plan(raw(steps, "pls"), route);
@@ -1144,7 +1143,7 @@ console.log("\nThe declaration (web/contract.js)\n");
   const wrong = [];
   const compare = (where, token, expected, data) => {
     const got = outcome(token);
-    if ((!expected || expected.code === "NESTED_SEARCH_RESULT") && got && data && data.test(got.message)) return void count.data++;
+    if (!expected && got && data && data.test(got.message)) return void count.data++;
     if (!expected && !got) return void count.runs++;
     // Its own words too, where the table refuses it (a refusal the engine raises may name the fold).
     const words = expected?.message === undefined || expected.by === "engine" || (got && expected.message.split("<got>").every((part) => got.message.includes(part)));

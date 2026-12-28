@@ -8161,6 +8161,7 @@ steady.bestCV.splitPredictions;  // the held-out predictions of each of the 25 s
 // The whole search again inside every outer training set: an honest error.
 const nested = await pw.nestedValidate((train, inner) => pw.gridSearch(factory, grid, train, inner), cal, { method: "venetian", folds: 4 });
 nested.score; nested.outerFolds.map((f) => f.bestParameters);
+await pw.nestedValidate((train, inner) => pw.gridSearch(factory, grid, train, inner), cal, { splits: design });   // or on any design; classifiers too
 
 // Does the model beat chance? Responses shuffled 199 times, every fold refitted.
 const perm = await pw.permutationTest(pw.pipeline(pw.snv(), pw.pls({ components: 3 })), cal, { cv: { method: "venetian", folds: 5 } });
@@ -8244,7 +8245,18 @@ const steps = pw.stepGrid(pw.savgol, { window: [7, 11, 15], polyOrder: 2, deriva
   `bestEstimator` is fitted (gridSearch with refit). The outer test rows are
   predicted by that estimator and scored by `scoring` ("auto": the search's
   metric) with `aggregation`. A dataset with groups must keep them together
-  at both levels (`NESTED_GROUP_LEAKAGE`).
+  at both levels (`NESTED_GROUP_LEAKAGE`). `splits` in place of the outer
+  folds takes any design, as in `gridSearch`: the pooled score is that of
+  every held-out appearance, and the result has `splitPredictions`,
+  `pooledPredictions`, `pooledSampleIndices`, `splits`, `testCounts` and
+  `isPartition`, with `predictions` null unless every row is held out once.
+  A search may choose classification pipelines: their labels are held against
+  the dataset's classes, "auto" is the search's metric, else the accuracy,
+  `metrics` has the pooled accuracy, balanced accuracy and MCC, and no
+  reference value is read. `model` or `components` is there where every outer
+  fold chose the same. A search that chooses a classifier in one outer fold
+  and a regression in another is refused (`NESTED_SEARCH_RESULT`): their
+  predictions have no score together.
 - `permutationTest(workflow, dataset, options)` ports
   `modelSelection.permutationTest`: a pipeline template is cross-validated
   with `cv` (folds or `splits`, `groups`, `scoring`, `aggregation`,
@@ -8322,6 +8334,12 @@ designs gives the labels of scikit-learn's k-NN, of a linear discriminant
 analysis written in NumPy and of PLS-DA on scikit-learn's `PLSRegression`, with
 scikit-learn's accuracy, balanced accuracy and MCC; and for seven pipelines
 (`simca()` and `svmda()` too) those of fits by hand on each split.
+`nestedValidate` around a search over four settings of PLS1 and of each of
+these three classifiers chooses in every split of the four designs what
+`GridSearchCV` chooses on the same inner folds, with its predictions (PLS1
+1e-11) and scores; around one setting it is `crossValidate` of it, to the bit;
+and it keeps the outer designs of `NestedSelectionExpansionTest` and
+`ParallelNestedValidationTest`.
 `gridSearch` of k-NN, discriminant analysis and PLS-DA with four settings each
 gives the accuracies and balanced accuracies of `GridSearchCV` on these lists
 (1e-12) and its choice, MCC of PLS-DA on iris those of scikit-learn, and one
@@ -10569,8 +10587,8 @@ node tools/check_glucose.mjs
   reference, with their refusals and progress callbacks.
 - `tools/check_searches.mjs` holds what the searches gave with folds before
   they took lists of splits, bit for bit, and runs `gridSearch`,
-  `randomSearch`, `plsPathSearch` and `crossValidate` of classifiers on such
-  lists against both references of the searches.
+  `randomSearch`, `plsPathSearch`, `nestedValidate`, `permutationTest` and
+  `crossValidate` of classifiers on such lists against both references of the searches.
 - `tools/check_selection_workflows.mjs` runs `screenPLS`, `screeningPlan`,
   CovSel and rPLS (on their own and as steps refitted per fold),
   `plsSelectionWorkflow`, `selectionStability`, `sampleParameters`,
@@ -11023,13 +11041,11 @@ identifiers. Indices and fold numbers are 0-based.
   round-off), checks `weights` before any candidate (PATworks fails every
   candidate, then reports `NoSuccessfulCandidates`), and with `errorAction:
   "error"` evaluates every candidate before it throws the error of the first
-  failing one. Not ported: `Scoring="model"`, classifiers and their metrics,
-  `Splits` designs that are not partitions in the workflows other than
-  `gridSearch`, `randomSearch` and `plsPathSearch` (these take fold ids,
-  `foldIds` or a makeSplits partition's), the
-  `Groups` refusal (a row-wise split of grouped data gives crossValidate's
-  warning instead), `Metadata`, `NJobs`; at most 1000 candidates. `nestedValidate` takes its
-  outer folds from the split options; with groups its default inner design
+  failing one. Not ported: `Scoring="model"`, `Metadata`, `NJobs`; at most
+  1000 candidates. Without `groups` a design that cuts the dataset's groups
+  gives crossValidate's warning. The interval searches and `screenPLS` take
+  fold ids only (`foldIds`, or a makeSplits partition's). `nestedValidate` takes its
+  outer folds from the split options, `foldIds` or `splits`; with groups its default inner design
   is leave one group out (PATworks: three-fold group k-fold), the dataset's
   groups are always kept together (PATworks: with its `Groups` option), the
   default inner k-fold uses the port's stream (above); `innerSplits`
@@ -11841,9 +11857,9 @@ identifiers. Indices and fold numbers are 0-based.
     split option of crossValidate and the searches takes whole numbers from
     0 (PATworks' resolveSplits: from 1), coded by sorted value as there.
   - Designs that are not partitions (holdout, repeats, time windows) are
-    taken as `splits` by `crossValidate`, `gridSearch`, `randomSearch`, `plsPathSearch` and
-    `plsdaPathSearch` only; `screenPLS`, `nestedValidate` (outer
-    and inner) and `pairedModelComparison` refuse them. `gridSearch` refuses
+    taken as `splits` by `crossValidate`, `gridSearch`, `randomSearch`, `plsPathSearch`,
+    `plsdaPathSearch`, `permutationTest`'s `cv` and `nestedValidate` (outer folds) only; `screenPLS`,
+    `nestedValidate`'s inner folds and `pairedModelComparison` refuse them. `gridSearch` refuses
     a design that cuts one of its `groups` before it fits anything (PATworks:
     every candidate fails). `screenPLS` has no
     repeated designs.

@@ -143,16 +143,14 @@ export function familyChecks(pw, at = web) {
     const { pValue, observedStatistic } = await trial();
     const { score } = await pw.crossValidate(template(), data, { foldIds, scoring: "auto" });
     check("permutationTest runs, and its statistic of the data as they are is crossValidate's score", pValue > 0 && pValue <= 1 && Math.abs(observedStatistic - score) <= 1e-12 * Math.abs(score), `${pValue}, ${observedStatistic} and ${score}`);
-    if (!classes) {
-      const nested = await pw.nestedValidate((train, inner) => pw.gridSearch(({ k }) => make(settings[k]), { k: settings.map((_, k) => k) }, train, inner), data, { method: data.groups ? "groups" : "venetian", folds: 3 });
-      const positions = (ids) => ids.map((id) => data.ids.indexOf(id));
-      const outer = [];
-      for (const { bestParameters: { k }, trainIds, testIds } of nested.outerFolds) {
-        const kept = await make(settings[k]).fit(data.take(positions(trainIds)));
-        outer.push(alike(said(await kept.predict(data.take(positions(testIds)))), positions(testIds).map((i) => said(nested.predictions)[i])));
-      }
-      check("nestedValidate: each outer fold is predicted by its chosen model, fitted without it", outer.length > 1 && outer.every(Boolean), outer.join(" "));
+    const nested = await pw.nestedValidate((train, inner) => pw.gridSearch(({ k }) => make(settings[k]), { k: settings.map((_, k) => k) }, train, inner), data, { method: data.groups ? "groups" : "venetian", folds: 3 });
+    const positions = (ids) => ids.map((id) => data.ids.indexOf(id));
+    const outer = [];
+    for (const { bestParameters: { k }, trainIds, testIds } of nested.outerFolds) {
+      const kept = await make(settings[k]).fit(data.take(positions(trainIds)));
+      outer.push(alike(said(await kept.predict(data.take(positions(testIds)))).slice(0, testIds.length), positions(testIds).map((i) => said(nested.predictions)[i])));
     }
+    check("nestedValidate: each outer fold is predicted by its chosen model, fitted without it", outer.length > 1 && outer.every(Boolean), outer.join(" "));
 
     if (classes) {
       const several = await template().fit(twoResponses(data));

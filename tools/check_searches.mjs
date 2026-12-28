@@ -944,6 +944,192 @@ console.log("\npermutationTest on splits and of classifiers\n");
   }
 }
 
+console.log("\nnestedValidate on splits and of classifiers\n");
+/** The settings of the grids in Python, for each kind of model, with the inner folds by place among the training rows. */
+const byPlace = (train) => train.ids.map((_, i) => i % 3);
+const SEARCHES = {
+  pls: [(k) => P(pw.snv(), pw.pls({ components: reference.components[k] })), {}],
+  knn: [(k) => P(pw.snv(), pw.knn({ neighbors: reference.settings.knn[k], distanceWeight: "inverse" })), {}],
+  lda: [(k) => P(pw.snv(), pw.discriminantAnalysis({ regularization: reference.settings.lda[k] })), {}],
+  plsda: [(k) => P(pw.snv(), pw.plsda({ components: reference.settings.plsda[k] })), {}],
+};
+/** A search over templates, for nestedValidate(). */
+const among = (templates, more = {}) => (train, design) => grid(templates(), train, { ...design, ...more });
+const freed = (nested) => nested.outerFolds.forEach(({ search }) => search.bestEstimator?.dispose());
+{
+  const four = (make) => () => [0, 1, 2, 3].map(make);
+  for (const [name, [make]] of Object.entries(SEARCHES)) {
+    let [choices, held, worst] = [true, name === "pls" ? 0 : true, 0];
+    for (const { splits, nested } of Object.values(reference.designs)) {
+      const expected = nested[name];
+      const r = await pw.nestedValidate(among(four(make), { aggregation: "mean-fold" }), study, { splits, innerSplits: byPlace });
+      choices &&= alike(r.outerFolds.map((fold) => fold.bestIndex), expected.chosen);
+      if (name === "pls") held = Math.max(held, apart(r.pooledPredictions.values, expected.predictions));
+      else held &&= alike(r.pooledPredictions.labels, expected.predictions);
+      worst = Math.max(worst, Math.abs(r.score - expected.pooled), apart(r.foldScores, expected.folds), Math.abs(r.meanScore - expected.folds.reduce((a, b) => a + b) / splits.length));
+      choices &&= r.scoring === (name === "pls" ? "rmse" : "accuracy") && r.predictions === null && r.foldIds === null && r.numSplits === splits.length && alike(r.pooledSampleIndices, splits.flatMap((s) => s.testIndices));
+      freed(r);
+    }
+    check(`${name}: what the inner folds choose in every split of four designs is GridSearchCV's choice`, choices);
+    if (name === "pls") within("pls: the held-out predictions of the chosen models", held, 1e-11);
+    else check(`${name}: the labels of the chosen models`, held);
+    within(`${name}: the scores, pooled, their mean and each split's`, worst, name === "pls" ? 1e-11 : 1e-12);
+  }
+
+  // A search with one setting is a cross-validation of it.
+  const rows = (p) => (p.values ? Array.from(p.values) : p.labels);
+  for (const [name, [make, d]] of [...Object.entries(LOOPS), ...Object.entries(LABELLING).map(([name, make]) => [name, [make, study]])]) {
+    if (name === "missing references") continue; // (its score needs one of every row, below)
+    let [worst, shown] = [0, true];
+    for (const splits of Object.values(DESIGNS)) {
+      const metric = make().steps?.at(-1).op === "plsda" ? "balancedAccuracy" : undefined;
+      for (const more of [{ scoring: metric }, { scoring: metric ? "accuracy" : LABELLING[name] ? "balancedAccuracy" : "mae", aggregation: "mean-fold", weights: all.map((i) => 1 + (i % 2)) }]) {
+        const r = await pw.nestedValidate(async (train) => ({ bestEstimator: await make().fit(train) }), d, { splits, ...more });
+        const cv = await pw.crossValidate(make(), d, { splits, ...more });
+        worst = Math.max(worst, ...["score", "pooledScore", "meanScore"].map((key) => Math.abs(r[key] - cv[key])), apart(r.foldScores, cv.foldScores));
+        shown &&= alike(rows(r.pooledPredictions), rows(cv.pooledPredictions)) && r.splitPredictions.every((part, k) => alike(rows(part), rows(cv.splitPredictions[k])) && alike(part.ids, cv.splitPredictions[k].ids));
+        shown &&= ["method", "numSplits", "isPartition", "foldIds", "scoring", "aggregation", "predictions", "components", "model", "notAssigned", "rejected", "ambiguous", "splits", "testCounts", "pooledSampleIndices", "metrics"].every((key) => (d === study && LABELLING[name]) || !["components", "model"].includes(key) ? textOf(r[key]) === textOf(cv[key]) : true);
+        freed(r);
+      }
+    }
+    within(`${name}: a search with one setting has the scores of crossValidate() of it, on four lists`, worst, 1e-12);
+    check(`${name}: and its predictions, to the bit, and says the same of the splits`, shown);
+  }
+
+  // Nothing that a split does not list reaches its search, its model or its predictions.
+  for (const [name, make] of [["pls", SEARCHES.pls[0]], ["knn", SEARCHES.knn[0]], ["components behind MSC", (k) => scatter({ components: k + 1 })]]) {
+    let still = true;
+    for (const design of ["time", "own lists"]) {
+      const splits = DESIGNS[design];
+      const run = (d) => pw.nestedValidate(among(four(make)), d, { splits, innerSplits: byPlace });
+      const before = await run(study);
+      for (const [k, { trainIndices, testIndices }] of splits.entries()) {
+        const X = Float64Array.from(study.X, (v, at) => ([...trainIndices, ...testIndices].includes(Math.floor(at / p)) ? v : 1 + ((3 * at) % 11)));
+        const y = study.y.map((v, i) => (trainIndices.includes(i) ? v : 50 + i));
+        const classes = study.classes.map((c, i) => (trainIndices.includes(i) ? c : "abc"[("abc".indexOf(c) + 1 + (i % 2)) % 3]));
+        const after = await run(new pw.Dataset({ ...study, X, y, classes }));
+        still &&= textOf([after.outerFolds[k].search.results, after.outerFolds[k].bestIndex]) === textOf([before.outerFolds[k].search.results, before.outerFolds[k].bestIndex]) && alike(rows(after.splitPredictions[k]), rows(before.splitPredictions[k]));
+      }
+    }
+    check(`${name}: a split's search, choice and predictions do not change with the rows outside it, nor with what it holds out`, still);
+  }
+
+  // Each of five repeats by itself, as fold ids; and folds given as splits.
+  for (const name of ["pls", "plsda"]) {
+    const search = among(four(SEARCHES[name][0]));
+    const together = await pw.nestedValidate(search, study, { splits: DESIGNS.repeats, innerSplits: byPlace });
+    let same = true;
+    for (let r = 0; r < 5; r++) {
+      const own = DESIGNS.repeats.slice(5 * r, 5 * r + 5);
+      const alone = await pw.nestedValidate(search, study, { foldIds: all.map((i) => own.findIndex((s) => s.testIndices.includes(i))), innerSplits: byPlace });
+      same &&= alike(own.flatMap((s) => s.testIndices).map((i) => rows(alone.predictions)[i]), rows(together.pooledPredictions).slice(r * n, (r + 1) * n));
+    }
+    check(`${name}: each of five repeats is that repeat alone`, same);
+    const design = await pw.makeSplits(study, { numFolds: 4, seed: 5 });
+    const byIds = await pw.nestedValidate(search, study, { foldIds: design.foldIds });
+    const { splits, testCounts, isPartition, numSplits, splitPredictions, pooledPredictions, pooledSampleIndices, ...rest } = await pw.nestedValidate(search, study, { splits: design });
+    check(`${name}: folds given as splits give what their fold ids give, and the predictions of each split`, textOf(rest) === textOf(byIds) && isPartition && numSplits === 4 && testCounts.every((c) => c === 1) && splitPredictions.every((part, k) => alike(rows(part), splits[k].testIndices.map((i) => rows(byIds.predictions)[i]))) && alike(rows(pooledPredictions), pooledSampleIndices.map((i) => rows(byIds.predictions)[i])));
+  }
+
+  // Labels are counted, and the classes alone are needed.
+  const bare = new pw.Dataset({ ...study, y: study.y.map(() => NaN) });
+  const vote = among(four(SEARCHES.knn[0]));
+  const byFold = await pw.nestedValidate(vote, study, folds);
+  const right = byFold.predictions.labels.map((label, i) => label === study.classes[i]);
+  check("folds: labels in the order of the rows, the score their share of right ones, and the three measures", byFold.score === right.filter(Boolean).length / n && byFold.metrics.accuracy === byFold.score && byFold.metrics.mcc === pw.matthewsCorrelation(study.classes, byFold.predictions.labels) && byFold.model === "knn" && alike(byFold.predictions.ids, study.ids) && !("splitPredictions" in byFold));
+  check("no reference values are needed", textOf((await pw.nestedValidate(vote, bare, folds)).predictions) === textOf(byFold.predictions));
+  check("... nor read where one is missing", textOf((await pw.nestedValidate(vote, new pw.Dataset({ ...lacking, classes: study.classes }), folds)).predictions) === textOf(byFold.predictions));
+  const labelled = new pw.Dataset({ ...two, classes: study.classes });
+  check("... nor of two responses", textOf((await pw.nestedValidate(vote, labelled, folds)).predictions) === textOf(byFold.predictions));
+  const wrong = await pw.nestedValidate(vote, study, { ...folds, scoring: (truth, labels) => truth.filter((c, k) => c !== labels[k]).length });
+  check("a function counts the wrong labels", wrong.scoring === "custom" && wrong.score === right.filter((ok) => !ok).length && wrong.score === wrong.foldScores.reduce((a, b) => a + b));
+  const byPath = await pw.nestedValidate((train, design) => pw.plsdaPathSearch(recipes, [1, 2, 3], train, design), study, folds);
+  check('plsdaPathSearch() as the search: "auto" is the balanced accuracy that it compares', byPath.scoring === "balancedAccuracy" && byPath.score === byPath.metrics.balancedAccuracy && byPath.outerFolds.every((fold) => fold.search.bestEstimator.modelType === "plsda"));
+  const kinds = [LABELLING.plsda, LABELLING["simca, strict"], LABELLING.knn, LABELLING.svmda];
+  const mixed = await pw.nestedValidate(async (train, design, { fold }) => ({ bestEstimator: await kinds[fold]().fit(train) }), study, folds);
+  check("a classifier of another kind in every fold: labels together, no model named", mixed.predictions.labels.length === n && !("model" in mixed) && !("components" in mixed) && !("notAssigned" in mixed) && !mixed.predictions.membership && mixed.scoring === "accuracy");
+  const strict = await pw.nestedValidate(among(() => [1, 2].map((components) => P(pw.snv(), pw.simca({ components })))), study, { ...folds, inner: { method: "stratified", labels: study.classes } });
+  check("simca(): its lists, and how many rows no class or several accept", strict.predictions.membership.length === n && strict.notAssigned === strict.predictions.labels.filter((l) => l === null).length && strict.rejected + strict.ambiguous === strict.notAssigned && (strict.notAssigned <= n / 2 || strict.warnings.some((text) => text.includes("are not assigned out of fold"))));
+  const byClass = all.slice().sort((a, b) => study.classes[a].localeCompare(study.classes[b]));
+  const early = await pw.nestedValidate(vote, study, { splits: [{ trainIndices: byClass.slice(0, 20), testIndices: byClass.slice(20, 28) }] });
+  check("one split alone, which never saw a class of its test rows: said", early.numSplits === 1 && early.warnings.join().includes("1 of 1 splits test samples of a class that is not among their training samples (split 1: c)"), early.warnings.join());
+
+  // Weights: a split without any has no score where all are pooled, and none may be so in a mean.
+  const first = DESIGNS.time[0].testIndices;
+  const zero = all.map((i) => Number(!first.includes(i)));
+  const spared = await pw.nestedValidate(inner(), study, { splits: DESIGNS.time, weights: zero });
+  check("a split without weight: no score of its own, and not in the pooled one", Number.isNaN(spared.foldScores[0]) && Number.isFinite(spared.score) && Math.abs(spared.score - Math.sqrt(spared.pooledSampleIndices.reduce((sum, row, k) => sum + zero[row] * (spared.pooledPredictions.values[k] - study.y[row]) ** 2, 0) / 18)) < 1e-12);
+  const none = await refusal(() => pw.nestedValidate(inner(), study, { splits: DESIGNS.time, weights: zero, aggregation: "mean-fold" }));
+  check("... and no mean of the splits", !none.startsWith("it ran"), none);
+
+  // With the functions that take its result.
+  const fitted = [];
+  const whole = await pw.permutationTest(async (d) => {
+    const r = await pw.nestedValidate(among(() => [LABELLING.knn(), LABELLING.plsda()]), d, { splits: DESIGNS.time });
+    fitted.push(...r.outerFolds.map(({ search }) => search.bestEstimator));
+    return r;
+  }, study, { numPermutations: 5 });
+  check("permutationTest() of a nested validation of classifiers: the classes move, and its models are freed", new Set(whole.nullStatistics).size > 1 && whole.scoring === "accuracy" && fitted.length === 24 && fitted.every((one) => one.model === null));
+  const plain = await pw.crossValidate(LABELLING.plsda(), study, folds);
+  const mcnemar = await pw.pairedClassifierComparison(plain, byFold, { dataset: study });
+  const only = (a, b) => all.filter((i) => a.predictions.labels[i] === study.classes[i] && b.predictions.labels[i] !== study.classes[i]).length;
+  check("pairedClassifierComparison() takes it beside a cross-validation on the same folds", mcnemar.summary.onlyACorrect === only(plain, byFold) && mcnemar.summary.onlyBCorrect === only(byFold, plain), JSON.stringify(mcnemar.summary));
+  const again = await pw.nestedValidate(inner(), study, { splits: DESIGNS.repeats });
+  for (const [name, run] of Object.entries({ "pairedModelComparison()": () => pw.pairedModelComparison(study, again, again), "a figure": () => pw.plots.predicted(again, study) })) {
+    const said = await refusal(run);
+    check(`repeats: ${name} says that a row has several predictions`, /does not test every row once|more than once/.test(said), said);
+  }
+
+  // PATworks' tests.
+  const t = upstream.nested;
+  const cosines = small(t.data.X, { y: Float64Array.from(t.data.y) });
+  const centred = () => t.data.components.map((k) => P(pw.standardScale({ withStd: false }), pw.pls({ components: k })));
+  const at = (ids, k) => ({ trainIndices: ids.flatMap((v, i) => (v === k ? [] : [i])), testIndices: ids.flatMap((v, i) => (v === k ? [i] : [])) });
+  const outer = [0, 1, 2].map((k) => at(t.data.folds, k));
+  const altered = small(t.data.X, { y: Float64Array.from(t.data.y, (v, i) => v + (outer[0].testIndices.includes(i) ? t.oneSplit.perturbBy : 0)) });
+  const [was, now] = [await pw.nestedValidate(among(centred), cosines, { splits: [outer[0]] }), await pw.nestedValidate(among(centred), altered, { splits: [outer[0]] })];
+  within("oneSplit: other references of its test rows change no choice and no prediction, and the score", now.outerFolds[0].bestIndex === was.outerFolds[0].bestIndex && now.score !== was.score ? apart(now.splitPredictions[0].values, was.splitPredictions[0].values) : Infinity, t.oneSplit.within);
+  const twice = await pw.nestedValidate(among(centred), cosines, { splits: [outer[0], outer[0]] });
+  check("twice: no partition, no prediction by row, and every appearance", !twice.isPartition && twice.predictions === null && alike(twice.pooledSampleIndices, [...outer[0].testIndices, ...outer[0].testIndices]));
+  const waves = small(t.partial.X, { y: Float64Array.from(t.partial.y), classes: t.textClasses.classes, className: "class" });
+  const seen = [];
+  const partial = await pw.nestedValidate((train, design, context) => (seen.push(context), among(() => [1, 2].map((k) => P(pw.pls({ components: k }))))(train, design)), waves, { splits: t.partial.splits, weights: t.partial.weights });
+  check("partial: the held-out rows in the order given, the training rows' ids and weights with them", !partial.isPartition && partial.predictions === null && alike(partial.pooledSampleIndices, t.partial.pooledRows) && seen.every((context, k) => alike(context.trainIds, t.partial.splits[k].trainIndices.map((i) => `r${i + 1}`)) && alike(Array.from(context.weights), t.partial.splits[k].trainIndices.map((i) => t.partial.weights[i]))));
+  const text = await pw.nestedValidate(among(() => [1, 2].map((k) => P(pw.plsda({ components: k })))), waves, { splits: [0, 1, 2].map((k) => at(t.textClasses.folds, k)), scoring: t.textClasses.scoring });
+  check("textClasses: labels stay text, one for each row", text.predictions.labels.length === 24 && text.pooledPredictions.labels.every((label) => typeof label === "string") && text.scoring === t.textClasses.scoring);
+  const followed = await pw.nestedValidate(among(() => [1, 2].map((k) => P(pw.pls({ components: k }))), { scoring: t.innerMetric.scoring }), study, { splits: await pw.makeSplits(study, { numFolds: 3 }) });
+  within("innerMetric: the metric of the search is the outer one", followed.scoring === t.innerMetric.scoring ? Math.abs(followed.pooledScore - mae(study.y, Array.from(followed.predictions.values))) : Infinity, t.innerMetric.within);
+  const run = small(t.paired.X, { y: Float64Array.from(t.paired.y) });
+  const splits = await pw.makeSplits(run, t.paired.design);
+  const compared = await pw.pairedModelComparison(run, await pw.crossValidate(P(pw.pls({ components: 1 })), run, { splits }), await pw.nestedValidate(among(() => [P(pw.pls({ components: 1 }))]), run, { splits, numInnerFolds: 2 }));
+  within("paired: a nested validation of one setting and its cross-validation", Math.abs(compared.summary[0]?.deltaRMSE ?? compared.summary.deltaRMSE), t.paired.within);
+
+  const knn = LABELLING.knn;
+  const swaps = (a, b) => async (train, _, { fold }) => ({ bestEstimator: await (fold ? b : a)().fit(train) });
+  const says = {
+    "splits and folds": [() => pw.nestedValidate(vote, study, { splits: DESIGNS.time, folds: 5 }), "INVALID_SPLIT patworks:modelSelection:AmbiguousSplits: "],
+    "splits that share a row": [() => pw.nestedValidate(vote, study, { splits: [{ trainIndices: [0, 1, 2], testIndices: [2] }] }), "INVALID_SPLIT patworks:modelSelection:InvalidSplits: "],
+    "groups cut by outer splits": [() => pw.nestedValidate(inner(), grouped, { splits: DESIGNS.repeats }), "NESTED_GROUP_LEAKAGE patworks:modelSelection:NestedGroupLeakage: Training and validation rows must not share a group at either level. Hold out whole groups"],
+    "a column of the model that outer splits cut": [() => pw.nestedValidate(among(() => [P(pw.carsSelector({ groupField: "Vial", numIterations: 3 }), pw.pls({ components: 1 }))]), study.withSamples([{ name: "Vial", values: all.map((i) => `v${i % 9}`) }]), { splits: DESIGNS["hold-outs"] }), "NESTED_GROUP_LEAKAGE "],
+    "a classifier, then a regression": [() => pw.nestedValidate(swaps(knn, () => scatter({ components: 1 })), study, folds), "NESTED_SEARCH_RESULT patworks:modelSelection:NestedSearchResult: The search chose a regression model in outer fold 2 and a classifier before it"],
+    "a regression, then a classifier": [() => pw.nestedValidate(swaps(() => scatter({ components: 1 }), knn), study, folds), "NESTED_SEARCH_RESULT patworks:modelSelection:NestedSearchResult: The search chose a classifier in outer fold 2 and a regression model before it"],
+    "a one-class model": [() => pw.nestedValidate(async (train) => ({ bestEstimator: await P(pw.oneClassSvm()).fit(train) }), study, folds), "NESTED_SEARCH_RESULT patworks:modelSelection:NestedSearchResult: The search must return"],
+    "a search without a refit": [() => pw.nestedValidate(among(() => [knn()], { refit: false }), study, folds), "NESTED_SEARCH_RESULT patworks:modelSelection:NestedSearchResult: The search must return"],
+    "a classifier that was disposed": [() => pw.nestedValidate(async (train) => { const bestEstimator = await knn().fit(train); bestEstimator.dispose(); return { bestEstimator }; }, study, folds), "NESTED_SEARCH_RESULT "],
+    "a classifier scored by values": [() => pw.nestedValidate(vote, study, { ...folds, scoring: "rmse" }), 'INVALID_OPTION : scoring "rmse" is a regression metric, and the search chose a classifier.'],
+    "a regression scored by classes": [() => pw.nestedValidate(inner(), study, { ...folds, scoring: "mcc" }), 'INVALID_OPTION : scoring "mcc" is a classification metric, and the search chose a regression model.'],
+    "a search that names a metric of the other kind": [() => pw.nestedValidate(async (train) => ({ bestEstimator: await knn().fit(train), scoring: "rmse" }), study, folds), 'INVALID_OPTION : The search says that it compared by "rmse"'],
+    "classes asked of data without": [() => pw.nestedValidate(vote, new pw.Dataset({ ...study, classes: null }), { ...folds, scoring: "accuracy" }), 'NO_CLASSES : scoring "accuracy" of nestedValidate needs'],
+    "a regression where a reference is missing": [() => pw.nestedValidate(async (train) => ({ bestEstimator: await P(pw.pls({ components: 1, missingY: "omit" })).fit(train) }), new pw.Dataset({ ...lacking, classes: study.classes }), folds), "NON_FINITE "],
+    "... and by the search, which is told of all such rows": [() => pw.nestedValidate(inner(), new pw.Dataset({ ...lacking, classes: study.classes }), folds), "NON_FINITE MATLAB:validators:mustBeFinite: These rows have missing or infinite spectra or reference values: S4, S18."],
+    "a training set of one row": [() => pw.nestedValidate(inner(), study, { splits: [{ trainIndices: [3], testIndices: [1, 2] }] }), "NESTED_INNER_SAMPLES "],
+  };
+  for (const [name, [run, words]] of Object.entries(says)) {
+    const said = await refusal(run);
+    check(`${name}: refused`, said.startsWith(words), said);
+  }
+}
+
 console.log(`\n(${((performance.now() - t0) / 1000).toFixed(1)} s)`);
 console.log(failures ? `\n${failures} check(s) FAILED` : "\nall checks of the searches passed");
 process.exit(failures ? 1 : 0);

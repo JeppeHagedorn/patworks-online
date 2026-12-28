@@ -26,6 +26,12 @@ tools/check_searches.mjs. Data: tools/fixtures/contract_data.json (36 rows of
   classifierGrids  GridSearchCV again, on the same lists, for the three
               classifiers below, each with four settings (settings): the mean
               over the splits of the accuracy and of the balanced accuracy
+  nested      GridSearchCV once more, fitted on the training rows of each
+              split of each list, with the row at place i among them in inner
+              fold i mod 3: what it chooses by the mean over the inner folds
+              (RMSE; the accuracy of the classifiers) among the settings above,
+              and what the choice, refitted on all training rows, predicts of
+              the held-out ones. The metric of every split and of all rows.
   permutations  six row orders drawn here; on the first and the third list
               the statistic of the data as they are and with the references or
               classes in each order: the RMSE of PLS1 with 3 components, the
@@ -234,6 +240,26 @@ def main():
                 warnings.simplefilter("ignore")
                 search.fit(X, CLASSES)
             entry["classifierGrids"][how] = {key: search.cv_results_[f"mean_test_{key}"].tolist() for key in ("accuracy", "balancedAccuracy")}
+        entry["nested"] = {}
+        for how, settings in {"pls": COMPONENTS, **SETTINGS}.items():
+            seen = Y if how == "pls" else CLASSES
+            chosen, parts = [], []
+            for train, test in splits:
+                place = np.arange(len(train))
+                search = GridSearchCV(
+                    Pipeline([("step", SNV()), ("model", PLSRegression(scale=False) if how == "pls" else Labelling(how))]),
+                    {"model__n_components" if how == "pls" else "model__setting": settings},
+                    cv=[(place[place % 3 != k], place[place % 3 == k]) for k in range(3)],
+                    scoring="neg_root_mean_squared_error" if how == "pls" else "accuracy",
+                ).fit(X[train], seen[train])
+                chosen.append(int(search.best_index_))
+                parts.append(np.ravel(search.predict(X[test])))
+            score = rmse if how == "pls" else accuracy_score
+            pooled = np.concatenate(parts)
+            entry["nested"][how] = {
+                "chosen": chosen, "predictions": pooled.tolist(),
+                "folds": [float(score(seen[test], p)) for (_, test), p in zip(splits, parts)], "pooled": float(score(seen[order], pooled)),
+            }
         for classify in (knn, lda, plsda):
             parts = [classify(SNV().fit(X[train]).transform(X[train]), CLASSES[train], SNV().fit(X[train]).transform(X[test])) for train, test in splits]
             pooled = np.concatenate(parts)

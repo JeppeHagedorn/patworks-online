@@ -233,7 +233,9 @@ const SHORT = {
     links: "the files of a report", w: "a weight per member of an ensemble", cvErrors: "an error per member of an ensemble",
   },
   "studies.js": {
-    "fitWarnings(result.bestEstimator, `outer fold ${k + 1} of ${plan.numFolds}`)": "a warning per step",
+    "fitWarnings(model, `outer fold ${k + 1} of ${plan.numFolds}`)": "a warning per step",
+    '(plan.splits ? severalPart.now.unlearned(dataset, plan.splits) : [])': "one text",
+    "said.warnings": "one text",
     '(apart?.mixedUnits(dataset, o, "The score is the mean RMSE", "it", "pw.evaluate(data, nested.predictions) has each by itself") ?? [])': "one text",
     given: "the arguments of a call", nuisance: "the arguments of a call", rule: "the arguments of a call",
     "step.steps": "the steps of a chain",

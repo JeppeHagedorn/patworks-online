@@ -606,8 +606,8 @@ export function functions({ checkFoldGroups, checkSplitGroups, classMetric, Clas
   const LISTS = ["labels", "strict", "nearest", "membership", "rejected", "ambiguous"];
   /** The entries at `places` of every list that `lists` has. */
   const rowsOf = (lists, places) => Object.fromEntries(LISTS.filter((key) => lists[key]).map((key) => [key, places.map((k) => lists[key][k])]));
-  /** The lists of several, one after the other. */
-  const together = (parts) => Object.fromEntries(LISTS.filter((key) => parts[0][key]).map((key) => [key, parts.flatMap((part) => part[key])]));
+  /** The lists of several, one after the other: those that each of them has. */
+  const together = (parts) => Object.fromEntries(LISTS.filter((key) => parts.every((part) => part[key])).map((key) => [key, parts.flatMap((part) => part[key])]));
 
   /**
    * The held-out predictions of a classifier `template`, in the classes of all
@@ -615,18 +615,22 @@ export function functions({ checkFoldGroups, checkSplitGroups, classMetric, Clas
    * of these rows, said(lists, rows, weights) the `fields` that a cross-validation
    * adds for all of them (metrics, and of simca() the rows without a label)
    * and its `warnings`. pick(lists, places) are the lists of some of the rows.
+   * `template` may be a list, the models of the folds: a result then names the
+   * model, or its number of components, where it is the same in all.
    */
   function classified(template, dataset, what = "crossValidate of a classifier") {
     const { ids, classes: truth, className } = dataset;
     const classes = classMetric(requireClasses(dataset, what), truth, "accuracy").classOrder;
-    const last = template.steps[template.steps.length - 1];
-    const own = last.op === "plsda" ? { components: last.components } : { model: last.op };
+    const models = [template].flat().map(({ steps }) => steps[steps.length - 1]);
+    const last = models.find((model) => model.predictionRule === "strict") ?? models[0]; // (whose rows may stay without a label)
+    const names = models.map((model) => (model.op === "plsda" ? { components: model.components } : { model: model.op }));
+    const own = names.every((name) => name.model === names[0].model && name.components === names[0].components) ? names[0] : {};
     return {
       held: (p) => heldLabels(p, classes),
       pick: rowsOf,
       of: (rows, lists) => new ClassPredictions({ ids: rows.map((i) => ids[i]), labels: lists.labels, classes: classes.slice(), className, ...own, ...lists }),
       said(lists, rows, weights) {
-        const { counts, warnings } = unassignedHeld(template, lists);
+        const { counts, warnings } = unassignedHeld({ steps: [last] }, lists);
         const metrics = Object.fromEntries(SCORINGS.map((m) => [m, nativeScore(rows.map((i) => truth[i]), lists.labels, m, weights && Float64Array.from(rows, (i) => weights[i]))]));
         return { fields: { ...own, ...counts, metrics }, warnings };
       },
@@ -645,5 +649,5 @@ export function functions({ checkFoldGroups, checkSplitGroups, classMetric, Clas
     return [`${lacking.length} of ${splits.length} splits test samples of a class that is not among their training samples (${lacking.slice(0, 5).join("; ")}${more}), which no model can predict.`];
   }
 
-  return { byRows, classified, crossValidate, crossValidateSplits, evaluate: evaluateSeveral, fit, isFitted: (model) => model instanceof FittedSeveralPipeline, mixedUnits, predictionsOf, searchScores, sharedFits, unlearned, unscored };
+  return { byRows, classified, crossValidate, crossValidateSplits, evaluate: evaluateSeveral, fit, isFitted: (model) => model instanceof FittedSeveralPipeline, mixedUnits, predictionsOf, searchScores, sharedFits, together, unlearned, unscored };
 }
