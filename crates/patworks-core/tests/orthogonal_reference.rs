@@ -833,6 +833,83 @@ fn fearn_beyond_the_rank_of_z_is_refused_naming_it() {
         .contains("min(number of samples, variables) = 10"));
 }
 
+/// Several responses: their units do not matter, and with as many of them as
+/// variables no direction is left. PATworks loses the small one, and removes
+/// rounding.
+#[test]
+fn fearn_of_several_responses_has_no_units_and_ends_where_none_is_left() {
+    let x = noise(20, 9, 21);
+    let e = noise(20, 3, 22);
+    let responses = |unit: f64| {
+        let mut y = Mat::zeros(20, 3);
+        for i in 0..20 {
+            for k in 0..3 {
+                y.data[3 * i + k] = (5.0 + x.get(i, k) + x.get(i, 8) + 0.1 * e.get(i, k))
+                    * if k == 2 { unit } else { 1.0 };
+            }
+        }
+        y
+    };
+    let fit = |x: &Mat, y: &Mat, k: usize| {
+        filter(&format!(
+            r#"{{"step":"OSC","Method":"fearn","NumComponents":{k}}}"#
+        ))
+        .fit(x, Some(y), None)
+    };
+    let plain = fit(&x, &responses(1.0), 2).unwrap();
+    for unit in [1e-5, 1e-9, 1e-150, 1e9, 1e150] {
+        let other = fit(&x, &responses(unit), 2).unwrap();
+        for (a, b) in plain
+            .weights
+            .iter()
+            .flatten()
+            .zip(other.weights.iter().flatten())
+        {
+            assert!((a - b).abs() < 1e-11, "{unit}: {a} {b}");
+        }
+        // The scores are unrelated to every response.
+        let y = responses(unit);
+        for (scores, k) in other
+            .scores
+            .iter()
+            .flat_map(|t| (0..3).map(move |k| (t, k)))
+        {
+            let own = y.column(k);
+            let mean = own.iter().sum::<f64>() / 20.0;
+            let product: f64 = own.iter().zip(scores).map(|(v, t)| (v - mean) * t).sum();
+            let size: f64 = own.iter().map(|v| (v - mean).powi(2)).sum::<f64>().sqrt();
+            assert!((product / size).abs() < 1e-12, "{unit} {k}: {product}");
+        }
+    }
+    // A constant response has no direction, whatever its rounding.
+    let mut constant = responses(1.0);
+    let mut two = Mat::zeros(20, 2);
+    for i in 0..20 {
+        constant.data[3 * i + 2] = 0.1;
+        two.data[2 * i..2 * i + 2].copy_from_slice(&constant.data[3 * i..3 * i + 2]);
+    }
+    let (three, both) = (fit(&x, &constant, 2).unwrap(), fit(&x, &two, 2).unwrap());
+    for (a, b) in three
+        .weights
+        .iter()
+        .flatten()
+        .zip(both.weights.iter().flatten())
+    {
+        assert!((a - b).abs() < 1e-11, "{a} {b}");
+    }
+    // Nine variables less three responses leave six; three variables none.
+    assert_eq!(fit(&x, &responses(1.0), 6).unwrap().weights.len(), 6);
+    let few = Mat::from_columns(20, &[x.column(0), x.column(1), x.column(8)]);
+    for (x, k, found) in [
+        (&x, 7, "finds 6 directions"),
+        (&few, 1, "finds 0 directions"),
+    ] {
+        let e = fit(x, &responses(1.0), k).unwrap_err();
+        assert_eq!(e.id, "patworks:preprocessing:TooManyComponents");
+        assert!(e.message.contains(found), "{}", e.message);
+    }
+}
+
 #[test]
 fn epo_keeps_missing_text_labels_apart_and_merges_missing_numbers() {
     let x = noise(20, 50, 3);
@@ -925,7 +1002,8 @@ fn nuisance_matrices_passed_beside_the_json_match_json_numbers() {
     .unwrap();
     assert_eq!(a.weights, b.weights);
     // Filters share a matrix, not copies of it.
-    let steps = r#"[{"step":"EPO","XExternal":{"$matrix":0}},{"step":"GLSW","XExternal":{"$matrix":0}}]"#;
+    let steps =
+        r#"[{"step":"EPO","XExternal":{"$matrix":0}},{"step":"GLSW","XExternal":{"$matrix":0}}]"#;
     let chain = Chain::from_json_with(&CoreValue::parse(steps).unwrap(), &passed).unwrap();
     assert_eq!(std::rc::Rc::strong_count(&passed[0]), 3);
     drop(chain);

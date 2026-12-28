@@ -474,8 +474,8 @@ export function functions({ checkFoldGroups, checkSplitGroups, classMetric, Clas
     if (infinite.length) refuse("These rows have infinite reference values: $. A missing one is NaN.", infinite);
     const { op, missingY } = steps[steps.length - 1];
     const isPls = op === "pls1";
-    if (without.length && missingY !== "omit") refuse(`${isPls ? "pls()" : scriptName(op)} needs a finite reference value of every response, and these rows lack one: $. Leave them out with data.whereReferences()${isPls ? ', or with missingY: "omit" of pls()' : ""}.`);
-    const learner = without.length && steps.slice(0, -1).find((step) => declared(step).response === "numeric");
+    const learner = without.length && steps.slice(0, -1).find((step) => declared(step).response === "numeric"); // (which leaves missingY no use)
+    if (without.length && missingY !== "omit") refuse(`${isPls ? "pls()" : scriptName(op)} needs a finite reference value of every response, and these rows lack one: $. Leave them out with data.whereReferences()${isPls && !learner ? ', or with missingY: "omit" of pls()' : ""}.`);
     if (learner) refuse(`${scriptName(declared(learner).op)} learns from the reference values, and these rows lack one: $. missingY: "omit" leaves them out of the pls() after it alone: leave them out of both with data.whereReferences().`);
     return has.flatMap((all, i) => (all ? [i] : []));
   };

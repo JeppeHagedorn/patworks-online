@@ -1084,7 +1084,12 @@ fn fit_osc(
     fitted.mean_x = mean_x;
     fitted.mean_y = mean_y;
     let residual = if method == OscMethod::Fearn {
-        fearn(&xc, &yc, components, &mut fitted)?
+        fearn(
+            &xc,
+            &even_units(&yc, &fitted.mean_y),
+            components,
+            &mut fitted,
+        )?
     } else {
         iterative(
             &xc,
@@ -1240,11 +1245,52 @@ fn normalized_weight(xk: &Mat, orth: &[f64], label: &str, total: f64) -> Result<
     Ok(weight.iter().map(|w| w / weight_norm).collect())
 }
 
+/// The centred responses in units of like size: each of several times the power
+/// of two that brings its largest value to between 1 and 2, a constant one
+/// zero. `pinv(W'W)` takes a direction for zero below 3e-16 of the largest, in
+/// squares: PATworks so loses a response 1e-8 the size of another, and the
+/// filter takes from the spectra what is related to it. The span of `W = X'Y`,
+/// and so the filter, has no units. One response stays as it is.
+fn even_units(y: &Mat, means: &[f64]) -> Mat {
+    let mut out = y.clone();
+    if y.cols == 1 {
+        return out;
+    }
+    let unit = y.rows.max(y.cols) as f64 * f64::EPSILON;
+    for (k, mean) in means.iter().enumerate() {
+        let peak = y.column(k).iter().fold(0.0f64, |m, v| m.max(v.abs()));
+        let factor = if peak <= unit * (mean.abs() + peak) {
+            0.0
+        } else {
+            2f64.powi(-(peak.log2().floor().clamp(-1000.0, 1000.0) as i32))
+        };
+        for v in out.data.iter_mut().skip(k).step_by(y.cols) {
+            *v *= factor;
+        }
+    }
+    out
+}
+
+/// How many directions the rows of the centred `x` have beside those of `w`,
+/// which are among them: rank(X) - rank(W), W's as [`pinv`] of `W'W` counts it.
+fn directions_beside(x: &Mat, gram: &Mat) -> usize {
+    let above = |s: &[f64], cut: f64| s.iter().filter(|v| **v > cut).count();
+    let largest = |s: &[f64]| s.first().copied().unwrap_or(0.0);
+    let of_x = svd_econ(x).s;
+    let cut = x.rows.max(x.cols) as f64 * matlab_eps(largest(&of_x));
+    let of_w = svd_econ(gram).s;
+    above(&of_x, cut).min(x.rows - 1).saturating_sub(above(
+        &of_w,
+        f64::EPSILON * gram.rows as f64 * largest(&of_w),
+    ))
+}
+
 /// Fearn (2000): the leading right singular vectors of X with the part along
 /// `W = X'Y` removed, `Z = X - X W pinv(W'W) W'`.
 fn fearn(x: &Mat, y: &Mat, components: usize, fitted: &mut FittedFilter) -> Result<Mat> {
     let w = matmul(&transpose(x), y);
-    let inverse = pinv(&matmul(&transpose(&w), &w));
+    let gram = matmul(&transpose(&w), &w);
+    let inverse = pinv(&gram);
     let projected = matmul(&matmul(x, &w), &matmul(&inverse, &transpose(&w)));
     let mut z = x.clone();
     for (v, q) in z.data.iter_mut().zip(&projected.data) {
@@ -1267,7 +1313,14 @@ fn fearn(x: &Mat, y: &Mat, components: usize, fitted: &mut FittedFilter) -> Resu
     // Z (zero X) is left to the ZeroNorm checks below, as in PATworks.
     let s_max = values.first().copied().unwrap_or(0.0);
     let tolerance = z.rows.max(z.cols) as f64 * matlab_eps(s_max);
-    let rank = values.iter().filter(|v| **v > tolerance).count();
+    let mut rank = values.iter().filter(|v| **v > tolerance).count();
+    // Where X has nothing beside W, Z is rounding, and so may be its largest
+    // singular value: the rank of X tells. (It takes an exact SVD, so it is
+    // asked only where a direction is small enough for that.)
+    let smallest = values.get(components - 1).copied().unwrap_or(0.0);
+    if smallest <= 1e-6 * norm(&x.data) {
+        rank = rank.min(directions_beside(x, &gram));
+    }
     if s_max > 0.0 && rank < components {
         return Err(Error::new(
             TOO_MANY,

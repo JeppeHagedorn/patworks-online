@@ -447,6 +447,12 @@ impl PlsModel {
 
 #[wasm_bindgen]
 impl Pls2Model {
+    /// As that of `PlsModel`: it reads the spectra alone.
+    #[wasm_bindgen(js_name = modelContributions)]
+    pub fn model_contributions(&self, x: &[f64], rows: f64) -> Result<ValidationOut, JsError> {
+        contributions(Latent::Pls2(&self.0), x, rows)
+    }
+
     /// As that of `PlsModel`, of the rows x q responses `y`; the response
     /// loadings are q x k.
     #[wasm_bindgen(js_name = innerRelations)]

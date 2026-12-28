@@ -6,7 +6,7 @@
 // with the first call of one of them. No DOM.
 
 /** The functions, made with what they take from patworks.js, which is the caller. */
-export function functions({ asPatworksError, callback, callScore, chainPayload, chainPayloadWithGroups, chainPredictions, checkFlat, checkInput, checkSplitGroups, classMetric, ClassPredictions, classScoring, core, countList, cvCode, cvScores, Dataset, describeWorkflow, emLog, emWarnings, engineFailure, engineSteps, FittedPipeline, fitWarnings, flag, foldDesign, foldSplits, frozenCopy, groupCodes, heldOut, isAnyModel, isClassifier, isModel, isPipelineTemplate, isPlainObject, isRefitFitted, labelsOf, leadKey, leakWarnings, MAX_BOOTSTRAP_MEMORY_MB, MAX_GRID_CANDIDATES, metricDefinition, missingPredictors, MODELS, namingSplitSeed, oneOf, oneWeightsOption, onlyOptions, outOfFold, parameterGrid, partOfY, PatworksError, pipeline, plainCopy, planOf, pls, plsda, plsFamilyError, positive, predefinedSplit, Predictions, probability, refitFailure, refitFolds, report, requireClasses, requireEngine, requireFinite, resolvePlan, resolveSplit, resolveSteps, rowsTogether, rowWeights, runClassSearch, sameAxis, sameScore, searching, searchInput, searchScoring, selectFeatures, selectionEngineError, selectionError, severalPart, shown, sortedCodes, SPLIT_KEYS, splitDesign, splitError, splitFoldIds, splitOnly, splitRecord, strictJSON, uncertaintyError, uncertaintyFailure, unpackResult, viaCopies, viaExtras, wholeNumber, workflowError, workflowFolds, workflowOptions, xengine }) {
+export function functions({ asPatworksError, callback, callScore, chainPayload, chainPayloadWithGroups, chainPredictions, checkFlat, checkInput, checkSplitGroups, classMetric, ClassPredictions, classScoring, core, countList, cvCode, cvScores, Dataset, declared, describeWorkflow, emLog, emWarnings, engineFailure, engineSteps, FittedPipeline, fitWarnings, flag, foldDesign, foldSplits, frozenCopy, groupCodes, heldOut, isAnyModel, isClassifier, isModel, isPipelineTemplate, isPlainObject, isRefitFitted, labelsOf, leadKey, leakWarnings, MAX_BOOTSTRAP_MEMORY_MB, MAX_GRID_CANDIDATES, metricDefinition, missingPredictors, MODELS, namingSplitSeed, oneOf, oneWeightsOption, onlyOptions, outOfFold, parameterGrid, partOfY, PatworksError, pipeline, plainCopy, planOf, pls, plsda, plsFamilyError, positive, predefinedSplit, Predictions, probability, refitFailure, refitFolds, report, requireClasses, requireEngine, requireFinite, resolvePlan, resolveSplit, resolveSteps, rowsTogether, rowWeights, runClassSearch, sameAxis, sameScore, searching, searchInput, searchScoring, selectFeatures, selectionEngineError, selectionError, severalPart, shown, sortedCodes, SPLIT_KEYS, splitDesign, splitError, splitFoldIds, splitOnly, splitRecord, strictJSON, uncertaintyError, uncertaintyFailure, unpackResult, viaCopies, viaExtras, wholeNumber, workflowError, workflowFolds, workflowOptions, xengine }) {
   /** A pipeline template as the engine's grid candidate. */
   function candidateSpec(template) {
     const last = template.steps[template.steps.length - 1];
@@ -280,7 +280,9 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
       // (Classifiers read none: whether they matter is then known with the candidates. Of two faults the missing reference is named first, unless there is none at all.)
       const unsure = missingResponses || (dataset.classes !== null && !Y.every(Number.isFinite) && !(infinite(dataset.X) && known.includes(true)));
       const gapped = searchInput(dataset, unsure ? false : known);
-      const needsAll = () => searchInput(dataset, known, route === "gridSearch" ? ', or with missingY: "omit" of pls()' : "");
+      // (Behind a step that learns the references missingY is no way out: a search names it where one candidate has none.)
+      let omitting = false;
+      const needsAll = (offered) => searchInput(dataset, known, route === "gridSearch" && offered ? ', or with missingY: "omit" of pls()' : "");
       let plan;
       let weights;
       const design = () => {
@@ -318,7 +320,11 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
           } else if (responses.length > 1 && !how.several) checkInput(how, dataset, { response: true }); // (a model of pure spectra learns none of them, but its score needs one)
           // predictorMatrix: gaps only for a candidate that fits with missing values.
           if (gapped && !how.missing) throw missingPredictors(dataset, route === "gridSearch" ? how : planOf(pre, route));
-          if (unsure && !labels && !how.omits) needsAll();
+          if (unsure && !labels && !how.omits) {
+            const offered = !pre.some((step) => declared(step).response === "numeric");
+            omitting ||= offered;
+            needsAll(offered);
+          }
           // Plain steps share their work between the candidates; a chain with
           // steps refitted in every fold runs alone, and so does a template
           // the engine's loops do not take (another model, an orthogonal
@@ -336,7 +342,7 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
       if (kinds.size > 1 && auto) throw workflowError("patworks:modelSelection:MixedScoring", 'Scoring="auto" chose different metrics for different candidates (regressions: "rmse", classifiers: "accuracy"): search them apart, or set scoring explicitly.');
       if (auto && kinds.size) scoring = searchScoring("gridSearch", o, kinds.has(true) ? "accuracy" : "rmse");
       if (unsure) {
-        if (!refitted.length && !kinds.has(true)) needsAll();
+        if (!refitted.length && !kinds.has(true)) needsAll(omitting);
         design();
       }
       if (!kinds.has(false)) apart = null; // (labels, whatever the responses are)

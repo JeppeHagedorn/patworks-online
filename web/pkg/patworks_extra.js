@@ -11530,6 +11530,29 @@ export class Pls2Model {
         }
     }
     /**
+     * As that of `PlsModel`: it reads the spectra alone.
+     * @param {Float64Array} x
+     * @param {number} rows
+     * @returns {ValidationOut}
+     */
+    modelContributions(x, rows) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passArrayF64ToWasm0(x, wasm.__wbindgen_export_0);
+            const len0 = WASM_VECTOR_LEN;
+            wasm.pls2model_modelContributions(retptr, this.__wbg_ptr, ptr0, len0, rows);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            return ValidationOut.__wrap(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
      * Refuse `program` unless it computes what this model does on
      * the calibration rows: `raw` unprocessed, `input` as model
      * input.

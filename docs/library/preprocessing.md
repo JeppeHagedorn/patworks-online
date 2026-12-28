@@ -611,7 +611,7 @@ print(`DO fitted once on all samples: ${await best(once)}, not a fair number: it
 - Title: EISC
 - Stage: preprocess
 - Purpose: Inverse scatter correction with wavelength terms; uses the response unless pure spectra are given.
-- Use it when: Scatter changes along the axis, as with powders and whole grains, and SNV or MSC leaves a slope or a curve. The spectrum of the constituent is taken into account, so that chemical differences are not corrected away. Of several responses it estimates a spectrum for each.
+- Use it when: Scatter changes along the axis, as with powders and whole grains, and SNV or MSC leaves a slope or a curve. The spectrum of the constituent is taken into account, so that chemical differences are not corrected away. Of several responses it estimates a spectrum for each; it needs more wavelengths than order + 1 + responses.
 - Not when: You have no reference values and no pure spectra. Without pure spectra it learns from the reference values, so it must be fitted again in every fold, as a pipeline does. A high order bends into broad bands and removes signal; try 1 before 2, and compare with EMSC, which needs no reference values.
 - Also called: extended inverted signal correction, inverse msc, scatter, pedersen
 - Needs: response
@@ -628,13 +628,15 @@ print(`DO fitted once on all samples: ${await best(once)}, not a fair number: it
 <!-- expect: SNV: RMSECV \d+\.\d{4} with \d+ components? -->
 <!-- expect: EMSC, order 1: RMSECV \d+\.\d{4} with \d+ components? -->
 <!-- expect: EISC, order 1: RMSECV \d+\.\d{4} with \d+ components? -->
-<!-- expect: EISC, order 2: RMSECV \d+\.\d{4} with \d+ components? -->
+<!-- expect: EISC, order 2(: RMSECV \d+\.\d{4} with \d+ components?| is left out: .+) -->
 ```js
 // Scatter corrections in front of PLS, each fitted again in every fold and with its best number of components.
 const { foldIds } = await pw.crossValidate(pw.pipeline(pw.pls({ components: 1 })), cal, folds);
 const largest = Math.max(...foldIds.map((fold) => foldIds.filter((other) => other === fold).length));
 const components = Math.max(1, Math.min(8, cal.cols - 1, cal.rows - largest - 1)); // fewer where a training set is small
-const corrections = { SNV: pw.snv(), "EMSC, order 1": pw.emsc({ order: 1 }), "EISC, order 1": pw.eisc({ order: 1 }), "EISC, order 2": pw.eisc({ order: 2 }) };
+const corrections = { SNV: pw.snv(), "EMSC, order 1": pw.emsc({ order: 1 }), "EISC, order 1": pw.eisc({ order: 1 }) };
+if (cal.cols > 4) corrections["EISC, order 2"] = pw.eisc({ order: 2 });
+else print("EISC, order 2 is left out: a curve, a slope, an offset and the constituent need more than 4 wavelengths");
 for (const [name, step] of Object.entries(corrections)) {
   const cv = await pw.crossValidate(pw.pipeline(step, pw.pls({ components })), cal, folds);
   print(`${name}: RMSECV ${Math.min(...cv.rmsecv).toFixed(4)} with ${cv.bestComponents} component${cv.bestComponents > 1 ? "s" : ""}`);
@@ -1107,7 +1109,7 @@ plot.line({ x: Array.from(cal.axis), ys: filter.loadings.map((line) => Array.fro
 - Title: OSC
 - Stage: preprocess
 - Purpose: Removes variation in the spectra that is unrelated to the response.
-- Use it when: One large effect without interest fills the first components, and you want a model with fewer of them. Of several responses, what goes is unrelated to every one.
+- Use it when: One large effect without interest fills the first components, and you want a model with fewer of them. Of several responses, what goes is unrelated to every one, whatever their units.
 - Not when: You want a lower error; count on the same error with fewer components, and check it. What is removed is unrelated to the reference values of the calibration samples only: in new samples it may be related, and then signal is lost. The more components you remove and the fewer samples you have, the worse it gets. It learns from the reference values, so it must be fitted again in every fold, as a pipeline does.
 - Also called: orthogonal signal correction, filter, wold, fearn, sjoblom
 - Needs: response

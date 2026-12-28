@@ -945,7 +945,7 @@ console.log("Steps whose numbers come from fitting them again");
     ["WaveletDenoiser with hard thresholds", [pw.waveletDenoiser({ thresholdRule: "hard", noiseEstimate: "level" })]],
     ["PoissonScaler", [pw.poissonScale({ dimension: "samples" })]],
     ["OPLEC", [pw.oplec({ numComponents: 1 })]],
-    ["EISC", [pw.eisc({ order: 1 })], ["a flat scan"]],
+    ["EISC", [pw.eisc({ order: 1 })]],
     ["VSN", [pw.vsn({ numCouples: 30, numIterations: 30 })]],
     ["SpectralBandFeatures", [pw.spectralBandFeatures({ bands: [[1200, 1300], [1400, 1500.5], [1850, 2003]], measures: ["height", "area"], bandNames: ["CH", "\"\nimport os", "OH"] })]],
   ]) {

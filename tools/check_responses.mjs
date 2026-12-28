@@ -841,6 +841,7 @@ const within = (actual, expected, abs, rel = 0, worst = {}) => {
   worst.difference = Math.max(worst.difference ?? 0, ...a.map((v, i) => Math.abs(v - b[i]) || 0));
   return a.length === b.length && a.every((v, i) => (b[i] === null || Number.isNaN(b[i]) ? Number.isNaN(v) : Math.abs(v - b[i]) <= Math.max(abs, rel * Math.abs(b[i]))));
 };
+const meanOf = (values) => values.reduce((sum, v) => sum + v, 0) / values.length;
 const fitted = (options, d, ...before) => P(...before, pw.pls(options)).fit(d);
 {
   // ModelsReferenceTest.m on every regression case of models_reference.json. What it has beside these (loadings, rotations, Y scores) is not told here; pls2_reference.rs checks it.
@@ -1023,6 +1024,7 @@ const q3 = numbers.responseNames.length;
   // The fit
   const without = (...places) => new pw.Dataset({ ...cal3, Y: cal3.Y.map((v, k) => (places.includes(k) ? NaN : v)) });
   await refused("a fit needs every reference value", () => fitted({ components: 2 }, without(4, 9)), "NON_FINITE", 'pls() needs a finite reference value of every response, and these rows lack one: C2, C4. Leave them out with data.whereReferences(), or with missingY: "omit" of pls().', "MATLAB:validators:mustBeFinite");
+  await refused("... where a step before it learns them too, missingY is no way out, and is not named", () => fitted({ components: 2 }, without(4, 9), pw.osc()), "NON_FINITE", "pls() needs a finite reference value of every response, and these rows lack one: C2, C4. Leave them out with data.whereReferences().", "MATLAB:validators:mustBeFinite");
   await refused("... finite spectra", () => fitted({ components: 2 }, new pw.Dataset({ ...cal3, X: cal3.X.map((v, k) => (k === 40 ? NaN : v)) })), "NON_FINITE");
   await refused("... and as many rows as components", () => fitted({ components: 27 }, cal3), "COMPONENTS_UNAVAILABLE", "pls() with 27 components needs at least that many calibration rows and variables; these give min(26, 34) = 26.");
   const twice = new pw.Dataset({ ...cal3, Y: cal3.Y.map((_, k) => cal3.Y[k - (k % 3)]) });
@@ -1713,7 +1715,6 @@ const inOrder = (parts, design, q) => {
   return out;
 };
 const near = (a, b, tolerance = 1e-12) => a.length === b.length && Array.from(a).every((v, i) => (b[i] === null || Number.isNaN(b[i]) ? Number.isNaN(v) : Math.abs(v - b[i]) <= tolerance * Math.max(1, Math.abs(b[i]))));
-const meanOf = (values) => values.reduce((sum, v) => sum + v, 0) / values.length;
 const rmseOf = (a, b) => Math.sqrt(meanOf(a.map((v, i) => (v - b[i]) ** 2)));
 
 // ------------------------------------------------------------ the variables, and small contents
@@ -2147,6 +2148,24 @@ for (const c of learned.filters) {
   const tolerance = c.kind === "sjoblom" ? 1e-9 : 1e-10; // (an iteration that ends at a change of 1e-12; the others lose a few digits in E'E, whose condition is that of E squared)
   check(`${name} of three responses against NumPy: directions, share removed, predictions behind it`, near(signed(filter.weights), signed(theirs), tolerance) && near([filter.removedVarianceRatio], [c.removed], tolerance) && near((await model.predict(test3)).values, c.predictions, tolerance), JSON.stringify([filter.removedVarianceRatio, c.removed, list((await model.predict(test3)).values).slice(0, 3), c.predictions.slice(0, 3)]));
   await indifferent(name, FILTERS[c.kind](), (m) => signed(m.filters[0].weights), c.kind === "sjoblom" ? 1e-8 : 1e-9);
+}
+{
+  // osc({ method: "fearn" }): PATworks loses a response of 1e-8 the size of another in pinv(W'W), and removes rounding where the responses leave no direction.
+  const inUnits = (unit) => new pw.Dataset({ ...cal3, Y: cal3.Y.map((v, k) => (k % 3 === 1 ? unit * v : v)) });
+  const of = async (d) => (await behind(FILTERS.fearn(), d)).filters[0];
+  const plain = signed((await of(cal3)).weights);
+  const off = [];
+  for (const unit of [1e-12, 1e-6, 1e6, 1e12]) if (!near(signed((await of(inUnits(unit))).weights), plain, 1e-9)) off.push(unit);
+  check('osc({ method: "fearn" }): a response in units up to 1e12 times larger or smaller changes no direction', !off.length, off.join());
+  const narrow = (channels) => new pw.Dataset({ ...cal3, axis: Float64Array.from({ length: channels }, (_, j) => j), X: Float64Array.from({ length: 26 * channels }, (_, k) => cal3.X[34 * Math.floor(k / channels) + 5 * (k % channels)]) });
+  const one = pw.osc({ numComponents: 1, method: "fearn" });
+  check("... as many variables as responses and one more leave one direction", (await behind(one, narrow(4))).filters[0].weights.length === 1);
+  await refused("... as many as responses none, which is said", () => behind(one, narrow(3)), "COMPONENTS_UNAVAILABLE", undefined, "patworks:preprocessing:TooManyComponents");
+  // eisc(): a polynomial of three terms and three constituents fill six channels
+  check("eisc() of three responses corrects seven channels", (await (await pw.fitStep(pw.eisc(), narrow(7))).transform(narrow(7))).X.every(Number.isFinite));
+  await refused("... six it does not: nothing is left to correct by", async () => (await pw.fitStep(pw.eisc(), narrow(6))).transform(narrow(6)), "TRANSFORM_FAILED", undefined, "patworks:preprocessing:SingularSystem");
+  const flat = new pw.Dataset({ ...cal3.take([0]), X: new Float64Array(34).fill(0.1) });
+  await refused("... nor a flat spectrum, also by itself", async () => (await pw.fitStep(pw.eisc({ order: 0 }), cal3)).transform(flat), "TRANSFORM_FAILED", undefined, "patworks:preprocessing:SingularSystem");
 }
 {
   // ProjectionTest directProjectionSupportsMultipleResponses: of [Y, 3 n], n without a part in Y, the last variable alone is removed.
@@ -2611,6 +2630,7 @@ console.log("\nSearches with several responses, and with rows without a referenc
     await refused("... and by plsPathSearch(), whose models leave none out", () => pw.plsPathSearch([[]], [1, 2], d, { folds: 4 }), "NON_FINITE", words(), "MATLAB:validators:mustBeFinite");
     await refused("... and folds that cannot be, where one does", () => pw.gridSearch(ofPls({ missingY: "omit" }), { k: [1, 2] }, d, { folds: 4, foldIds: d.ids.map((_, i) => i % 4) }), "INVALID_SPLIT");
   }
+  await refused("... behind a step that learns them, whereReferences() alone is named", () => pw.gridSearch(ofPls({}, pw.osc()), { k: [1, 2] }, gappy, { folds: 4 }), "NON_FINITE", leave(), "MATLAB:validators:mustBeFinite");
   await refused("an infinite reference is refused at once", () => pw.gridSearch(() => { throw new Error("not reached"); }, { k: [1] }, new pw.Dataset({ ...cal3, Y: cal3.Y.map((v, k) => (k === 7 ? Infinity : v)) }), { folds: 4 }), "NON_FINITE");
 
   // One response with rows left out, by every algorithm

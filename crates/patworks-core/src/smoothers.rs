@@ -3176,11 +3176,26 @@ fn eisc_correct(state: &State, order: usize, x: &Mat) -> Result<(Mat, Vec<(f64, 
         }
         out
     };
+    // PATworks compares what is left of a spectrum with the largest such rest
+    // alone, and that may be rounding too: where the terms span every channel,
+    // or for a flat spectrum by itself.
+    if orth.len() >= p {
+        return Err(Error::new(
+            "patworks:preprocessing:SingularSystem",
+            format!(
+                "The polynomial and constituent terms span all {p} variables, so nothing is left of a spectrum to correct it by: use a lower Order, fewer constituents or responses, or more variables."
+            ),
+        ));
+    }
     let m_residual = project(reference);
     let residuals: Vec<Vec<f64>> = (0..x.rows).map(|i| project(x.row(i))).collect();
     let energy: Vec<f64> = residuals.iter().map(|r| crate::matrix::dot(r, r)).collect();
     let largest = energy.iter().cloned().fold(0.0f64, f64::max);
-    if let Some(i) = energy.iter().position(|e| *e <= eps_of(largest) * p as f64) {
+    let rounding = (p as f64 * f64::EPSILON).powi(2);
+    if let Some(i) = energy.iter().enumerate().position(|(i, e)| {
+        *e <= eps_of(largest) * p as f64
+            || *e <= rounding * crate::matrix::dot(x.row(i), x.row(i))
+    }) {
         return Err(Error::new(
             "patworks:preprocessing:SingularSystem",
             format!(
@@ -4272,6 +4287,21 @@ mod tests {
         let error = fitted.transform(&mixed).unwrap_err();
         assert_eq!((error.id, error.row), ("patworks:preprocessing:SingularSystem", Some(2)));
         assert!(error.message.ends_with("terms: row 2 (0-based)."), "{error}");
+        // By itself too, where its own rounding is the largest rest.
+        let alone = Mat::new(1, 30, vec![0.1; 30]).unwrap();
+        assert_eq!(fitted.transform(&alone).unwrap_err().row, Some(0));
+    }
+
+    #[test]
+    fn eisc_refuses_terms_that_span_every_channel() {
+        // Order 2 and q responses on 6 channels: one direction is left with 2, none with 3.
+        let x = Mat::new(12, 6, (0..72).map(|k| (1.7 * (k * k) as f64).sin() + 2.0).collect()).unwrap();
+        let y = |q: usize| Mat::new(12, q, (0..12 * q).map(|k| (0.9 * (k * k + 3 * k) as f64).cos()).collect()).unwrap();
+        let eisc = step(r#"{"step":"EISC"}"#);
+        assert!(eisc.fit(&x, Some(&y(2)), None).unwrap().transform(&x).is_ok());
+        let error = eisc.fit(&x, Some(&y(3)), None).and_then(|f| f.transform(&x)).unwrap_err();
+        assert_eq!((error.id, error.row), ("patworks:preprocessing:SingularSystem", None));
+        assert!(error.message.contains("span all 6 variables"), "{error}");
     }
 
     #[test]
