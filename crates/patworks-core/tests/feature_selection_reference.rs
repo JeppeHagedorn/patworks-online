@@ -9,10 +9,9 @@ mod common;
 use common::{assert_close, flat, load, matrix, number};
 use patworks_core::{Mat, Pcr, Pls, RegressionOptions, SrSelector, VipSelector};
 
-/// Single-response regression cases the port runs, and the cases of
-/// model_selection_reference.json it cannot (PLS2, PLS-DA, pipelines).
+/// The cases of one response; those of several and of PLS-DA are in
+/// plsda_importance.rs.
 const SELECTION_CASES: usize = 10;
-const SELECTION_SKIPPED: usize = 16;
 
 #[test]
 fn selectors_match_patworks_model_selection_reference_test() {
@@ -22,25 +21,11 @@ fn selectors_match_patworks_model_selection_reference_test() {
     let fixture = load("patworks_selection.json");
     let block = &fixture["modelSelection"];
     let cases = block["cases"].as_array().unwrap();
-    let skipped = block["skipped"].as_array().unwrap();
-    assert_eq!(cases.len(), SELECTION_CASES, "runnable cases");
-    assert_eq!(skipped.len(), SELECTION_SKIPPED, "skipped cases");
+    assert_eq!(cases.len(), SELECTION_CASES);
     assert_eq!(
         block["totalCases"].as_u64().unwrap() as usize,
-        SELECTION_CASES + SELECTION_SKIPPED
+        SELECTION_CASES + block["severalCases"].as_array().unwrap().len()
     );
-    for item in skipped {
-        let name = item["name"].as_str().unwrap();
-        let reason = item["reason"].as_str().unwrap();
-        assert!(
-            name.contains("multi")
-                || name.contains("pipeline")
-                || name.contains("classification")
-                || name.contains("independently"),
-            "unexpected skip: {name}"
-        );
-        println!("  skipped {name}: {reason}");
-    }
 
     let x = matrix(&block["Xtrain"]);
     let y = flat(&block["Ytrain"]);

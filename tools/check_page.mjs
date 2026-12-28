@@ -6031,7 +6031,7 @@ await broken.close();
     [
       await visible(cd, "#tile-rmsecv, #chart-rmse, #chart-predicted, #chart-residuals, #chart-outliers, #chart-coef, #diagnostics-panel, #checks-panel"),
       await visible(cd, "#ctile-cv-ba, #chart-class-cv, #chart-class-scores, #class-confusion-cv, #class-report-cv, #class-confusion-test, #class-note, #chart-scores"),
-      /not port them for PLS-DA/.test(await cd.textContent("#class-note")),
+      /The page does not show them for PLS-DA/.test(await cd.textContent("#class-note")),
     ],
     [[false, false, false, false, false, false, false, false], [true, true, true, true, true, true, true, true], true],
   );

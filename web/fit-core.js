@@ -129,7 +129,7 @@ export const classCurves = (measure, truth, path) =>
   Object.fromEntries(["accuracy", "balancedAccuracy", "mcc"].map((metric) => [metric, Float64Array.from(path, (labels) => measure(truth, labels, metric).value ?? NaN)]));
 
 /**
- * Hotelling T², Q and DModX of a fitted PLS or PCR: `own` the calibration rows
+ * Hotelling T², Q and DModX of a fitted PLS, PCR or PLS-DA: `own` the calibration rows
  * `X` as the model's own, `other` the rows `XOther` as new samples, and their
  * limits at `confidence` (from the calibration rows).
  */

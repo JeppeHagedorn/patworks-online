@@ -334,6 +334,13 @@ for (const c of reference.lod) {
   await fails("legacy without blanks", () => pw.limitOfDetection(fitted, cal, { legacy: true }), { id: "patworks:metrics:LODLegacy" });
   await fails("an unknown option", () => pw.limitOfDetection(fitted, cal, { blanks: cal }), { code: "INVALID_OPTION" });
   await fails("cvPredictions of other rows", () => pw.limitOfDetection(fitted, cal, { cvPredictions: { ids: ["X1"], values: [1] } }), { id: "patworks:metrics:LODCVPredictions" });
+  const thrice = Array.from(cal.y).flatMap((v) => [v, v + 1, v - 1]);
+  const splits = (await pw.makeSplits(cal.rows, { method: "kfold", numFolds: 4, numRepeats: 2 })).splits;
+  const repeated = await pw.crossValidate(pw.pipeline(pw.pls({ components: 2 })), cal, { splits, scoring: "rmse" });
+  check("repeated folds give every id twice", repeated.pooledPredictions.ids.length === 2 * cal.rows && new Set(repeated.pooledPredictions.ids).size === cal.rows);
+  for (const [what, cvPredictions] of [["with three values per id", { ids: cal.ids, values: thrice }], ["with fewer values than ids", { ids: cal.ids, values: thrice.slice(1, cal.rows) }], ["of repeated folds, two for every id", repeated.pooledPredictions]]) {
+    await fails(`cvPredictions ${what}`, () => pw.limitOfDetection(fitted, cal, { cvPredictions }), { id: "patworks:metrics:LODCVPredictions" });
+  }
   await fails("pcr() without intercept", async () => pw.limitOfDetection(await pw.pipeline(pw.pcr({ components: 2, fitIntercept: false })).fit(cal), cal), { id: "patworks:metrics:LODCenteredModel" });
   const own = await pw.limitOfDetection(fitted, cal);
   const other = await pw.limitOfDetection(fitted, test);

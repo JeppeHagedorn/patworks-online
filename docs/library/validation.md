@@ -757,7 +757,7 @@ else {
 - Needs: response
 - Model: pls, pcr
 - Compare with: detectionPerformance
-- Evidence: uncertainty_patworks.json#lod; uncertainty_reference.json#lod
+- Evidence: uncertainty_patworks.json#lod; uncertainty_reference.json#lod; responses_reference.json#cases[scaled]
 
 | Option | What it does | Unit | Default | Start with |
 | --- | --- | --- | --- | --- |
@@ -768,9 +768,9 @@ else {
 | loqFactor | Quantification limit divided by detection limit | | 10 / 3.3 | 10 / 3.3 |
 | spectralVariance | Noise variance of the preprocessed spectra | squared signal | none | leave out |
 | blankSpectra | Spectra of blanks, to estimate that noise from | | none | your blanks |
-| responseVariance | Error variance of the reference method | squared response | none | leave out |
+| responseVariance | Error variance of the reference method; a list has one for each response | squared response | none | leave out |
 | test | A test set, for the older one-number limit | | none | leave out |
-| response | Which response, when the model has several | | none | leave out for one |
+| response | Which response, when the model predicts several: a name, a place from 0 or a list | | none | leave out: each gets its limits, in perResponse |
 | legacy | The older formulas | | false | false |
 
 <!-- expect: detection limit \d+\.\d{3} to \d+\.\d{3}, quantification limit up to \d+\.\d{3} -->
@@ -921,9 +921,9 @@ if (!whole && new Set(cal.groups).size > 1) print("Samples are drawn one by one,
 
 - Title: Summary of a model
 - Stage: validate
-- Purpose: Collects steps, data, errors and warnings of a fitted model in one record, also as JSON.
+- Purpose: Collects steps, data, errors and warnings of a fitted model, of numbers or of classes, in one record, also as JSON.
 - Use it when: You hand a model over, or keep a record of it. Give crossValidation and test: without them it knows only the error of the fit, and warns. It warns of fewer than 4 samples for each component, of a test error more than twice that of the fit, and of samples whose reference value may be wrong. The JSON holds numbers and names of samples, not the spectra.
-- Not when: You take a list without warnings for a good model. It does not compare RMSECV with the error of the fit: on beer the one is almost nine times the other, and nothing is said. It cannot know whether folds divided your batches; groups are only counted. A sample it suspects is one to look up in the laboratory, not one to delete. For PLS the explained variance is missing here. It is no report for people, and writePairedModelReport makes none of a single model.
+- Not when: You take a list without warnings for a good model. It does not compare RMSECV with the error of the fit: on beer the one is almost nine times the other, and nothing is said. It cannot know whether folds divided your batches; groups are only counted. A sample it suspects is one to look up in the laboratory, not one to delete. It is no report for people, and writePairedModelReport makes none of a single model.
 - Also called: report, overview, record, json, warnings, overfitting, audit
 - Needs: response
 - Model: pls, pcr, mlr

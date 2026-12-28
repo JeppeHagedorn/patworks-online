@@ -193,6 +193,7 @@ export function familyChecks(pw, at = web) {
     const answer = await refusal(() => template().fit(gap));
     check(gaps === "taken" ? "a missing value is taken" : "a missing value is refused, and the sample named", gaps === "taken" ? answer === "no error" : answer.startsWith("NON_FINITE") && answer.includes(data.ids[3]), answer);
 
+    check("predict() without a dataset is refused by name", (await refusal(() => fitted.predict())).startsWith("INVALID_OPTION"), await refusal(() => fitted.predict()));
     fitted.dispose();
     check("dispose() ends it", (await refusal(() => fitted.predict(data))).startsWith("STALE_HANDLE"), await refusal(() => fitted.predict(data)));
     const objects = await counted(async () => {

@@ -1,6 +1,6 @@
 //! Outlier statistics and limits against PATworks' OutliersReferenceTest
-//! fixtures (chemotools / ikpls / scikit-learn oracles), PCA and PLS models,
-//! (two-response cases through `Pls2`), with PATworks' documented departures
+//! fixtures (chemotools / ikpls / scikit-learn oracles), PCA, PLS and PLS-DA
+//! models (two-response cases and PLS-DA through `Pls2`), with PATworks' documented departures
 //! applied exactly as the MATLAB test applies them:
 //! - Hotelling T²: PLS statistics are the upstream values times (N-1)/N
 //!   (N-1 score variances); the limit is the upstream limit times (N+1)/N
@@ -10,10 +10,12 @@
 //!
 //! Tolerances AbsTol 2e-9 or RelTol 5e-9, as the MATLAB test.
 
+use patworks_core::class_metrics::Labels;
 use patworks_core::json::Value;
 use patworks_core::outliers::{DModX, HotellingT2, Latent, Leverage, QLimit, QResiduals};
 use patworks_core::pipeline::Preprocessing;
 use patworks_core::pls2::{Algorithm, Pls2, Pls2Options};
+use patworks_core::plsda::Plsda;
 use patworks_core::specfun::f_quantile;
 use patworks_core::{Mat, Pca, Pls};
 
@@ -137,9 +139,19 @@ fn outlier_detectors_match_patworks_reference_cases() {
         let pca;
         let pls;
         let pls2;
+        let plsda;
         let model = if kind == "pca" {
             pca = Pca::fit(&xtrain, Some(components)).unwrap();
             Latent::Pca(&pca)
+        } else if kind == "plsda" {
+            let labels = Labels::from_json(case.get_ci("Ytrain").unwrap()).unwrap();
+            let options = Pls2Options {
+                num_components: components,
+                scale: true,
+                algorithm: Algorithm::Ikpls1,
+            };
+            plsda = Plsda::fit(&xtrain, &labels, &options).unwrap();
+            Latent::Pls2(&plsda.pls)
         } else {
             // Fixtures without Scale were generated with autoscaling; algorithm
             // 2 gives the same model as algorithm 1 in exact arithmetic.
@@ -276,7 +288,7 @@ fn outlier_detectors_match_patworks_reference_cases() {
         ));
     }
     println!(
-        "outlier detectors: {} cases (PCA, PLS1 and two-response PLS), worst error {worst:.1e} of the tolerance",
+        "outlier detectors: {} cases (PCA, PLS1, two-response PLS and PLS-DA), worst error {worst:.1e} of the tolerance",
         cases.len()
     );
     assert!(

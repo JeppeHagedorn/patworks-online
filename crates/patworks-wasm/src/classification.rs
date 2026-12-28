@@ -4,7 +4,7 @@
 //! of strings; predicted classes come back as indices into the model's (or
 //! search's) sorted classes, which cross as JSON.
 
-use crate::{js_error, matrix_of, parse_steps, whole, JsError};
+use crate::{js_error, matrix_of, parse_steps, whole, FeatureScores, JsError};
 use patworks_core as core;
 use patworks_core::class_metrics::{Assignment, Labels};
 use patworks_core::json::Value;
@@ -283,6 +283,65 @@ impl PlsdaModel {
     #[wasm_bindgen(getter, js_name = explainedX)]
     pub fn explained_x(&self) -> Vec<f64> {
         self.0.pls.explained_x_variance_ratio.clone()
+    }
+
+    /// Share of the variance of the class indicators explained by each component.
+    #[wasm_bindgen(getter, js_name = explainedY)]
+    pub fn explained_y(&self) -> Vec<f64> {
+        self.0.pls.explained_y_variance_ratio.clone()
+    }
+
+    /// Classes x variables coefficients of the class indicators, row-major.
+    #[wasm_bindgen(getter)]
+    pub fn coef(&self) -> Vec<f64> {
+        self.0.pls.coef.data.clone()
+    }
+
+    /// The rank of `coef`: at most classes - 1 and the stable components.
+    #[wasm_bindgen(getter, js_name = coefficientRank)]
+    pub fn coefficient_rank(&self) -> usize {
+        self.0.coefficient_rank()
+    }
+
+    /// `PlsModel.vip`, pooled over the classes.
+    pub fn vip(&self, threshold: f64) -> Result<FeatureScores, JsError> {
+        core::VipSelector::new(threshold)
+            .and_then(|s| s.select_pooled(&self.0.pls))
+            .map(FeatureScores)
+            .map_err(js_error)
+    }
+
+    /// `PlsModel.selectivityRatio`, on the coefficients of all classes together.
+    #[wasm_bindgen(js_name = selectivityRatio)]
+    pub fn selectivity_ratio(
+        &self,
+        x: &[f64],
+        rows: f64,
+        threshold: f64,
+        center: bool,
+    ) -> Result<FeatureScores, JsError> {
+        let x = self.input(x, rows)?;
+        core::SrSelector::new(threshold, center)
+            .and_then(|s| s.fit_pooled(&self.0.pls.coef, &x, Some(self.0.coefficient_rank())))
+            .map(FeatureScores)
+            .map_err(js_error)
+    }
+
+    /// As `PlsModel.outliers`: the statistics are of the spectra alone.
+    pub fn outliers(
+        &self,
+        x: &[f64],
+        rows: f64,
+        other: &[f64],
+        other_rows: f64,
+        confidence: f64,
+    ) -> Result<crate::OutlierOutput, JsError> {
+        crate::outliers_of(
+            core::outliers::Latent::Pls2(&self.0.pls),
+            &self.input(x, rows)?,
+            &self.input(other, other_rows)?,
+            confidence,
+        )
     }
 
     /// The nearest class of every row (index into `classes`).

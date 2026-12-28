@@ -10,9 +10,10 @@ writes the other PATworks fixtures and is left unchanged.)
 Sources in the PATworks repository:
   tests/fixtures/model_selection_reference.json   ModelSelectionReferenceTest.m
       VIPSelector / SRSelector on chemotools PLS models (oracle: chemotools
-      d6e26c5, IKPLS 6.1.2). Only single-response regression cases without a
-      pipeline can run here; every other case is skipped with its reason and
-      the skipped names are written out, so the Rust test can pin them.
+      d6e26c5, IKPLS 6.1.2). "cases": the single-response regression models;
+      "severalCases": the models of three responses, alone, behind a
+      StandardScaler and with other rows for the selector, and the PLS-DA of
+      three classes, each naming its arrays in "data".
   tests/fixtures/pls_vip_reference.json           PLSVIPAlgorithmTest.m
       NumPy NIPALS PLS1 weights and VIP (Algorithm "ikpls1" only).
   tests/fixtures/sample_diagnostics_reference.json  SampleDiagnosticsTest.m
@@ -50,17 +51,27 @@ def encode(array):
     return json.loads(json.dumps(np.where(np.isnan(array), None, array).tolist()))
 
 
-def skip_reason(case):
-    """Why a model_selection case cannot run on the PLS1 port, or None."""
-    if case["modelKind"] != "regression":
-        return "PLS-DA (classification) is not ported"
-    if case["pipelinePrefix"] != "none":
-        return "pipeline with StandardScaler and several responses (PLS2)"
-    if len(case["Ytrain"]["shape"]) > 1 and case["Ytrain"]["shape"][1] > 1:
-        return "several responses (PLS2) are not ported"
-    if case["Xselector"]["data"] != case["Xtrain"]["data"]:
-        return "selector data differ from the model's calibration data"
-    return None
+def is_single(case):
+    return (case["modelKind"] == "regression" and case["pipelinePrefix"] == "none"
+            and len(case["Ytrain"]["shape"]) == 1 and case["Xselector"]["data"] == case["Xtrain"]["data"])
+
+
+def entry_of(case):
+    options = json.loads(case["modelOptionsJson"])
+    entry = {
+        "name": case["name"],
+        "selector": case["selector"],
+        "numComponents": options["NumComponents"],
+        "algorithm": options.get("Algorithm", 1),
+        "scale": options.get("Scale", True),
+        "threshold": case["threshold"],
+    }
+    for field in SELECTION_OUTPUTS:
+        value = unpack(case[field])
+        if field == "supportIndices":
+            value = value - 1
+        entry[field] = encode(value)
+    return entry
 
 
 def main() -> None:
@@ -71,33 +82,25 @@ def main() -> None:
 
     selection = json.loads((fixtures / "model_selection_reference.json").read_text())
     shared = None
-    cases, skipped = [], []
+    cases, several, arrays = [], [], {}
     for case in selection["cases"]:
-        reason = skip_reason(case)
-        if reason is not None:
-            skipped.append({"name": case["name"], "reason": reason})
+        if not is_single(case):
+            # Its arrays by name, each stored once.
+            names = {}
+            for key in ("Xtrain", "Ytrain", "Xselector", "Xtest"):
+                value = case[key]["data"] if case[key]["text"] else encode(unpack(case[key]))
+                names[key] = next((name for name, known in arrays.items() if known == value), f"array{len(arrays) + 1}")
+                arrays[names[key]] = value
+            several.append({"modelKind": case["modelKind"], "pipelinePrefix": case["pipelinePrefix"],
+                            "data": names, **entry_of(case)})
             continue
         data = {key: case[key]["data"] for key in ("Xtrain", "Ytrain", "Xtest")}
         if shared is None:
             shared = data
-        # Every runnable case uses the same data, stored once.
+        # Every such case uses the same data, stored once.
         assert data == shared, case["name"]
-        options = json.loads(case["modelOptionsJson"])
-        entry = {
-            "name": case["name"],
-            "selector": case["selector"],
-            "numComponents": options["NumComponents"],
-            "algorithm": options.get("Algorithm", 1),
-            "scale": options.get("Scale", True),
-            "threshold": case["threshold"],
-        }
-        for field in SELECTION_OUTPUTS:
-            value = unpack(case[field])
-            if field == "supportIndices":
-                value = value - 1
-            entry[field] = encode(value)
-        cases.append(entry)
-    first = next(c for c in selection["cases"] if skip_reason(c) is None)
+        cases.append(entry_of(case))
+    first = next(c for c in selection["cases"] if is_single(c))
 
     vip = json.loads((fixtures / "pls_vip_reference.json").read_text())
     diagnostics = json.loads((fixtures / "sample_diagnostics_reference.json").read_text())
@@ -116,7 +119,8 @@ def main() -> None:
             "Ytrain": encode(unpack(first["Ytrain"])),
             "Xtest": encode(unpack(first["Xtest"])),
             "cases": cases,
-            "skipped": skipped,
+            "arrays": arrays,
+            "severalCases": several,
         },
         "plsVip": {
             "file": "tests/fixtures/pls_vip_reference.json",
@@ -136,10 +140,8 @@ def main() -> None:
     }
     target = pathlib.Path(__file__).resolve().parents[1] / "crates/patworks-core/tests/fixtures/patworks_selection.json"
     target.write_text(json.dumps(out, separators=(",", ":")))
-    print(f"wrote {target} ({target.stat().st_size} bytes): {len(cases)} of "
-          f"{len(selection['cases'])} selector cases ({len(skipped)} skipped), PATworks {commit[:7]}")
-    for item in skipped:
-        print(f"  skipped {item['name']}: {item['reason']}")
+    print(f"wrote {target} ({target.stat().st_size} bytes): {len(cases)} selector cases of one response, "
+          f"{len(several)} of several, PATworks {commit[:7]}")
 
 
 if __name__ == "__main__":

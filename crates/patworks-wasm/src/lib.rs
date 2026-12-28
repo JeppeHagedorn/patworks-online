@@ -1261,7 +1261,7 @@ impl PcaModel {
 /// Port of `patworks.featureSelection.VIPSelector` and `SRSelector`.
 #[cfg(any(feature = "start", feature = "extra"))]
 #[wasm_bindgen]
-pub struct FeatureScores(core::FeatureSelection);
+pub struct FeatureScores(pub(crate) core::FeatureSelection);
 
 #[cfg(any(feature = "start", feature = "extra"))]
 #[wasm_bindgen]
@@ -1679,6 +1679,37 @@ impl Pls2Model {
             .transform(&matrix_of(x, rows, self.0.x_mean.len() as f64)?)
             .map_err(js_error)?
             .data)
+    }
+
+    /// The most independent rows that `coef` can have.
+    #[wasm_bindgen(getter, js_name = coefficientRank)]
+    pub fn coefficient_rank(&self) -> usize {
+        self.0.coefficient_rank()
+    }
+
+    /// `PlsModel.vip`, pooled over the responses.
+    pub fn vip(&self, threshold: f64) -> Result<FeatureScores, JsError> {
+        core::VipSelector::new(threshold)
+            .and_then(|s| s.select_pooled(&self.0))
+            .map(FeatureScores)
+            .map_err(js_error)
+    }
+
+    /// `PlsModel.selectivityRatio`, on the coefficients of all responses
+    /// together.
+    #[wasm_bindgen(js_name = selectivityRatio)]
+    pub fn selectivity_ratio(
+        &self,
+        x: &[f64],
+        rows: f64,
+        threshold: f64,
+        center: bool,
+    ) -> Result<FeatureScores, JsError> {
+        let x = matrix_of(x, rows, self.0.x_mean.len() as f64)?;
+        core::SrSelector::new(threshold, center)
+            .and_then(|s| s.fit_pooled(&self.0.coef, &x, Some(self.0.coefficient_rank())))
+            .map(FeatureScores)
+            .map_err(js_error)
     }
 
     /// As `PlsModel.outliers`, for the multi-response model.

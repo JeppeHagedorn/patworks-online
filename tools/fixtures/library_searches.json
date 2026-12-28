@@ -29,6 +29,7 @@
  "variable selection": ["CARSSelector","VIPSelector"],
  "feature selection": ["CARSSelector","VIPSelector","IndexSelector"],
  "vip scores": ["VIPSelector"],
+ "wavelengths that separate classes": ["VIPSelector"],
  "regression coefficients": ["PLS"],
  "contribution plot": ["modelContributions"],
  "compare two models": ["pairedModelComparison"],

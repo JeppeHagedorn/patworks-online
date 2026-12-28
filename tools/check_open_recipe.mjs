@@ -110,6 +110,7 @@ section("Values of PATworks and NumPy, through a recipe opened from its text");
 
 section("Round trip: every step before every model");
 const held = await pw.pipeline(pw.pls({ components: 2 })).fit(study);
+const heldClasses = await pw.pipeline(pw.plsda({ components: 2 })).fit(study);
 /** One entry or more per step, with options other than the defaults where that costs little. */
 const CASES = {
   SNV: () => [pw.snv(), pw.step("SNV")], MSC: () => [pw.msc(), pw.msc({ method: "median", reference: Array.from(study.X.subarray(0, 40)) })], EMSC: () => [pw.emsc()], SavGol: () => [pw.savgol({ window: 7, polyOrder: 2, derivative: 1 }), pw.savgol({ window: 5, polyOrder: 2, dimension: 1 })],
@@ -127,7 +128,7 @@ const CASES = {
   SpectralBandFeatures: () => [pw.spectralBandFeatures({ bands: [[1050, 1150], [1200, 1300]] })], FoldPLSSelector: () => [pw.foldPLSSelector()], IntervalPLSSelector: () => [pw.intervalPLSSelector({ width: 10, components: 2 })], CARSSelector: () => [pw.carsSelector({ numIterations: 8, numComponents: 2, groupField: "GroupLabels" })],
   MCUVESelector: () => [pw.mcuveSelector({ numResamples: 20, numComponents: 2 })], SPASelector: () => [pw.spaSelector({ numVariables: 6 })], CovSelSelector: () => [pw.covSelSelector({ topK: 6 })], RecursivePLSSelector: () => [pw.recursivePLSSelector()], OSC: () => [pw.osc()], OPLSFilter: () => [pw.oplsFilter()],
   DirectOrthogonalization: () => [pw.directOrthogonalization()], EPO: () => [pw.epo({ xExternal: data.external })], GLSW: () => [pw.glsw({ xExternal: data.external }), pw.glsw({ mode: "grouped" })], GroupCenter: () => [pw.groupCenterStep(), pw.groupCenterStep({ mode: "centroid" })], FittedImputer: () => [pw.fittedImputerStep()],
-  VIPSelector: () => [pw.vipSelector(held, { threshold: 0.5 })], SRSelector: () => [pw.srSelector(held, { threshold: 0.0001 })], PCA: () => [pw.pca({ numComponents: 4 }), pw.pca({ numComponents: 0.95, whiten: true, missingX: "em" })],
+  VIPSelector: () => [pw.vipSelector(held, { threshold: 0.5 }), pw.vipSelector(heldClasses, { threshold: 0.5 })], SRSelector: () => [pw.srSelector(held, { threshold: 0.0001 }), pw.srSelector(heldClasses, { threshold: 0.0001 })], PCA: () => [pw.pca({ numComponents: 4 }), pw.pca({ numComponents: 0.95, whiten: true, missingX: "em" })],
   ColumnTransformer: () => [pw.columnTransformer([["low", pw.snv(), { start: 1050, end: 1150 }], ["high", [pw.savgol({ window: 7, polyOrder: 2, derivative: 1 }), pw.meanCenter()], { start: 1200, end: 1300 }]])],
   FeatureUnion: () => [pw.featureUnion([["spectra", pw.snv()], ["scores", pw.pca({ numComponents: 3 })]]), pw.featureUnion([["all", "passthrough"], ["picked", pw.columnTransformer([["inner", pw.carsSelector({ numIterations: 8, numComponents: 2 }), "all"]])]]), pw.featureUnion([["held", pw.vipSelector(held, { threshold: 0.5 })]])],
 };

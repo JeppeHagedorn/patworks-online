@@ -155,7 +155,7 @@ fn small_error_rates_keep_their_digits() {
             alpha,
             beta,
             spectral_variance: Some(number(&f, "detection.spectralVariance")),
-            response_variance: Some(number(&f, "detection.responseVariance")),
+            response_variance: Some(vec![number(&f, "detection.responseVariance")]),
             ..Default::default()
         };
         let got = limit_of_detection(LodModel::Mlr(&model), &x, &y, &options)

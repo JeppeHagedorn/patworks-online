@@ -334,6 +334,7 @@ export function functions({ PatworksError, capital, cleaned, columnNames, countO
     builder.addSection("Interpretation");
     note(interpretationHint(has));
     const where = `Axis: ${axis}`;
+    if (has.vip && e.response?.together > 1) note(`The VIP is of the ${e.response.together} responses that the model predicts together, not of ${e.response.name} alone.`);
     if (regions?.length) builder.addTable(regions.map(({ Highest, ...row }) => ({ From: row.From, To: row.To, NumVariables: row.NumVariables, HighestVIP: Highest, At: row.At })), { caption: `Regions with a VIP above 1 (${axis})`, maxRows: 30 });
     if (leading?.length) builder.addTable(leading, { caption: `The variables with the ${has.vip ? "highest VIP" : "largest coefficients"}, at most 10${rows.some((row) => "Axis" in row) ? ` (${where})` : ""}` });
     if (rows.length) {

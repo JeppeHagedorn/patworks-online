@@ -100,7 +100,7 @@ for (const neighbors of new Set([1, 3, 5, 9].map((k) => Math.min(k, training))))
 - Stage: model
 - Purpose: Classification through PLS on the class memberships.
 - Use it when: Every sample belongs to one of a few known classes, you have whole spectra, and you want one model with loadings to look at. PLS looks for the directions that separate the classes; a sample gets the class whose mean score is nearest. Choose the number of components by cross-validation, with all scans of a sample in one fold, and count the errors of each class.
-- Not when: A sample may be of none of the classes: it gets one all the same; use SIMCA. The classes are parts of a number, such as low and high content: predict the number with PLS and cut that. The distance to the class means is a plain one, so the components with the largest scores decide, and later ones may change nothing; where a small feature separates the classes, compare discriminant analysis on PCA scores. The probabilities are only distances in other words.
+- Not when: A sample may be of none of the classes: it gets one all the same; use SIMCA. The Q residual misses a blend of them. The classes are parts of a number, such as low and high content: predict the number with PLS and cut that. The distance to the class means is a plain one, so the components with the largest scores decide; where a small feature separates the classes, compare discriminant analysis on PCA scores. The probabilities are only distances in other words.
 - Also called: pls-da, plsda, discriminant analysis, classes, classification, supervised
 - Needs: classes
 - On the page: model

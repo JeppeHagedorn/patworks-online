@@ -46,11 +46,27 @@ the training rows, by the RMSE or the R² of all their held-out predictions, the
 mean over the responses, and the best predicts the outer rows. And a permutation
 test: that RMSE and R² in five folds for whole rows of references in four given
 orders.
+
+And of each model, what it says of the variables and of small contents:
+
+- VIP pooled over the responses (Wold, Johansson & Cocchi 1993) with 1, 2, 3 and
+  6 components, and the selectivity ratio of the calibration spectra, centred and
+  not: least squares of every channel on an orthonormal basis of the predictions,
+  which have as many directions as there are responses or components;
+- the detection limits of each response (Allegrini & Olivieri 2014) with 6, 2 and
+  1 components. The leverages of a blank are found by geometry, in the space of
+  the whitened scores: the plane on which the prediction is zero, its foot (h0min)
+  and the calibration rows projected on it (h0max), not by the formula with the
+  norms of the responses. The line of the pseudounivariate limit is numpy.polyfit's.
+  With the defaults; k from the normal quantiles; var_x from blanks (the test
+  spectra stand in) with a test set; var_y given for each response; var_y from
+  predictions of held-out rows (made up); and the older conventions.
 """
 import json
 import pathlib
 
 import numpy as np
+from scipy import stats
 
 OUT = pathlib.Path(__file__).resolve().parents[1] / "crates/patworks-core/tests/fixtures/responses_reference.json"
 COMPONENTS = 6
@@ -90,6 +106,7 @@ class PLS2:
             E -= np.outer(t, p)
             W.append(w), P.append(p), Q.append(q)
         W, self.P, self.Q = np.array(W).T, np.array(P).T, np.array(Q).T * ys[:, None]
+        self.W, self.explained = W, (self.Q / ys[:, None]) ** 2 * ((Z @ W @ np.linalg.inv(self.P.T @ W)) ** 2).sum(0)  # responses x components
         # Coefficients and rotations of each number of components by itself.
         self.R = [W[:, :a] @ np.linalg.inv(self.P[:, :a].T @ W[:, :a]) for a in range(1, COMPONENTS + 1)]
         self.B = [(R @ self.Q[:, : R.shape[1]].T) / self.xs[:, None] for R in self.R]
@@ -187,6 +204,83 @@ def scores(score, Y, P, folds, weights):
     return {"foldScores": [number(v) for v in each], "meanScore": float(np.nanmean(each)), "pooledScore": score(Y[order], P[order], weights[order])}
 
 
+def importance(model, X, count):
+    """VIP and the selectivity ratios with `count` components."""
+    ssy = model.explained[:, :count].sum(0)
+    rank = min(count, len(NAMES))
+    ratios = []
+    for data in (X - X.mean(0), X):
+        # (each response on a scale of its own: the directions are the same)
+        S = data @ (model.B[count - 1] / np.linalg.norm(model.B[count - 1], axis=0))
+        basis, values, _ = np.linalg.svd(S, full_matrices=False)
+        assert values[rank - 1] > 1e-8 * values[0] and (values[rank:] < 1e-13 * values[0]).all(), "the rank is not the one stated"
+        fitted = basis[:, :rank] @ np.linalg.lstsq(basis[:, :rank], data, rcond=None)[0]
+        ratios.append(((fitted**2).sum(0) / ((data - fitted) ** 2).sum(0)).tolist())
+    return {"components": count, "vip": np.sqrt(model.W.shape[0] * (model.W[:, :count] ** 2 @ ssy) / ssy.sum()).tolist(), "sr": ratios[0], "srUncentred": ratios[1]}
+
+
+def line(y, p, k, legacy, h0):
+    """The pseudounivariate limit, the variance about the line and its slope."""
+    n = len(y)
+    slope, start = np.polyfit(p, y, 1) if legacy else np.polyfit(y, p, 1)
+    variance = np.var(y - p, ddof=1) if legacy else ((p - start - slope * y) ** 2).sum() / (n - 2)
+    h0 = h0 if legacy else y.mean() ** 2 / ((y - y.mean()) ** 2).sum()
+    return k / slope * np.sqrt((1 + h0 + 1 / n) * variance), variance, slope, h0
+
+
+def limits(model, X, Y, count, k=3.3, vy=None, cv=None, blank=None, test=None, legacy=False):
+    """The detection limits of each response with `count` components."""
+    n, p = X.shape
+    R, B = model.R[count - 1], model.B[count - 1]
+    scores = lambda rows: (rows - model.xm) / model.xs @ R
+    residuals = lambda rows: rows - model.xm - scores(rows) @ model.P[:, :count].T * model.xs
+    predict = lambda rows: (rows - model.xm) @ B + model.ym
+    P = predict(X)
+    white = np.linalg.qr(scores(X) - scores(X).mean(0))[0]
+    leverage = (white**2).sum(1)
+    if legacy:
+        vx, vy = residuals(blank).var(0, ddof=1).mean(), (test[1] - predict(test[0])).var(0, ddof=1)
+    else:
+        vx = (residuals(X) ** 2).sum() / ((n - 1 - count) * (p - count)) if blank is None else (residuals(blank) ** 2).mean()
+        vy = vy if vy is not None else ((Y - P) ** 2).sum(0) / (n - 1 - count) if cv is None else ((Y - cv) ** 2).mean(0)
+    each = []
+    for j in range(Y.shape[1]):
+        y, f = Y[:, j], P[:, j]
+        normal = white.T @ (f - f.mean())
+        if legacy:
+            low = y.mean() ** 2 / ((y - y.mean()) ** 2).sum()
+            high = low + leverage.mean()
+        else:
+            foot = -f.mean() * normal / (normal @ normal)
+            on_plane = white - np.outer(white @ normal + f.mean(), normal) / (normal @ normal)
+            low, high = foot @ foot, max(foot @ foot, (on_plane**2).sum(1).max())
+        b = np.linalg.norm(B[:, j])
+        lod = [k * np.sqrt(b**2 * vx * (1 + h) + h * vy[j]) for h in (low + 1 / n, high + 1 / n)]
+        one, variance, slope, h0 = line(y, f, k, legacy, low)
+        each.append({
+            "lodMin": lod[0], "lodMax": lod[1], "loqMin": lod[0] * 10 / 3.3, "loqMax": lod[1] * 10 / 3.3, "h0Min": low, "h0Max": high,
+            "sensitivity": 1 / b, "analyticalSensitivity": 1 / (b * np.sqrt(vx)), "responseVariance": float(vy[j]),
+            "pseudounivariateLod": one, "pseudounivariateLoq": one * 10 / 3.3, "pseudoVariance": variance, "pseudoSlope": slope, "pseudoH0": h0,
+            **({"testPseudounivariateLod": line(test[1][:, j], predict(test[0])[:, j], k, legacy, low)[0]} if test else {}),
+        })
+    return {"multiplier": k, "spectralVariance": vx, "geometryRank": count, "leverage": leverage.tolist(), "perResponse": each}
+
+
+def detection(model, X, Y, XT, YT):
+    apart = np.where(np.arange(len(X)) % 3 == 0, 1.02, 0.99)[:, None]
+    calls = [
+        ("defaults", COMPONENTS, {}, {}),
+        ("defaults", 2, {}, {}),
+        ("defaults", 1, {}, {}),
+        ("k from alpha and beta", 3, {"multiplier": None, "alpha": 0.01, "beta": 0.1}, {"k": stats.norm.isf(0.01) + stats.norm.isf(0.1)}),
+        ("blanks and a test set", 3, {"blankSpectra": True, "test": True}, {"blank": XT, "test": (XT, YT)}),
+        ("a variance for each response", 3, {"responseVariance": [0.04, 1e-6, 900.0]}, {"vy": np.array([0.04, 1e-6, 900.0])}),
+        ("predictions of held-out rows", 3, {"cvPredictions": True}, {"cv": Y * apart}),
+        ("the older conventions", 3, {"blankSpectra": True, "test": True, "legacy": True}, {"blank": XT, "test": (XT, YT), "legacy": True}),
+    ]
+    return [{"name": name, "components": count, "options": options, "expect": limits(model, X, Y, count, **given)} for name, count, options, given in calls]
+
+
 def cross_validation(X, Y, missing):
     folds = np.arange(len(X)) % 5
     lacking = Y.copy()
@@ -280,6 +374,8 @@ def main():
                 method: [np.array([model.gapped(holes[row], method)[a] for row in rows]).ravel().tolist() for a in range(COMPONENTS)]
                 for method in ("pmp", "tsr")
             }
+        case["importance"] = [importance(model, Z, count) for count in (1, 2, 3, COMPONENTS)]
+        case["detection"] = detection(model, Z, Y, ZT, YT)
         cases.append(case)
     missing = [[3, 1], [17, 0], [17, 2]]
     path, other = omitted(X, Y, XT, missing)
