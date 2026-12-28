@@ -1437,12 +1437,14 @@ detectors. A PCR without intercept is refused: its first score is not
 centred (on raw beer its mean lies about 400 of its standard deviations from zero), so
 s²/(N − 1) is a mean square, the T² limits do not hold and a spectrum far
 out along the mean spectrum would pass. An `mlr()` pipeline has no scores or X residual, and
-`diagnostics()` refuses it (`UNSUPPORTED_MODEL`).
+`diagnostics()` refuses it (`UNSUPPORTED_MODEL`). For a `plsda()` pipeline the
+statistics are those of its PLS model of the class indicators, as PATworks'
+detectors read a `PLSDA`: of the spectra, not of the classes.
 
 These port `patworks.outliers.HotellingT2`, `QResiduals`, `DModX` and
 `Leverage`, with PATworks' departures from the chemotools originals. All
-24 PCA and PLS cases of PATworks' `OutliersReferenceTest` (one and two
-responses) pass at 1.5·10⁻⁶ of its tolerance,
+28 PCA, PLS and PLS-DA cases of PATworks' `OutliersReferenceTest` (one and two
+responses; PLS-DA of text labels) pass at 1.5·10⁻⁶ of its tolerance,
 and an independent recomputation with `scipy.stats` and NumPy on beer
 (PCA and PLS, 4 and 8 components, raw and SNV, 95 and 99 %) agrees to
 4·10⁻¹⁴. The quantiles come from `specfun.rs` (regularised incomplete beta
@@ -9861,6 +9863,21 @@ pipeline step, before any model. As with a `pls()` the choice is that of the
 fitted model and is not made again, so a cross-validation of such a pipeline is
 refused.
 
+`fitted.diagnostics(dataset, { confidence })` gives Hotelling T², Q and DModX of
+every row with their limits, with the options and the result of that of a
+`pls()` pipeline (T² of the class indicators' PLS model). A `plsda()` gives
+every sample one of its classes, also a sample of none: Q is what shows it.
+
+```js
+const { rows, limits } = await fitted.diagnostics(test);  // rows[i].t2Ratio, qRatio: above 1 is beyond the limit
+rows.filter((row) => row.beyond).map((row) => row.id);    // look at these before you believe their class
+```
+
+PATworks' `PLSDA.diagnostics` is another thing: it gives scores, class values,
+the rebuilt spectra and Q, without limits. Scores are in `predict()`, Q is here;
+the class values are in `sampleDiagnostics()`, one class at a time, and the
+rebuilt spectra are not given.
+
 Checked against PATworks' five PLS-DA cases of `models_reference.json`
 (IKPLS oracle; scores, centroids, probabilities and decisions agree to
 6·10⁻¹⁵, labels exactly, within its 2·10⁻¹⁰), its MCC fixture
@@ -9879,7 +9896,11 @@ two PLS-DA cases of `ModelSelectionReferenceTest` (chemotools' numbers, within
 its 10⁻⁸), and 25 models of two and three classes against a NumPy calculation,
 VIP and the share a ratio stands for within 5·10⁻¹³ (limit 10⁻¹¹); the mean of
 VIP² is 1, other class names change nothing, and for two classes the ratio is that of
-one class's coefficients. The two steps keep the same variables bit for bit, also from a recipe,
+one class's coefficients. T², Q and DModX: PATworks' three PLS-DA cases of
+`OutliersReferenceTest` (within its 2·10⁻⁹), and 8 models of the beer classes
+against NumPy and SciPy, calibration and new rows and six limits within
+4·10⁻¹² relative (limit 10⁻⁹); behind `fittedImputerStep()` as on the filled
+spectra, bit for bit. The two steps keep the same variables bit for bit, also from a recipe,
 with the model of PATworks' `FoldPLSSelectorTest` among them.
 
 ### In the page: classification
@@ -9936,8 +9957,8 @@ it); the true and predicted class of every sample in the
 selection line, the tooltips and *Table: test set predictions*; and *Table:
 classification by number of latent variables*. Excluded calibration rows
 are classified as new samples. The page does not show outlier
-statistics or VIP for PLS-DA (`diagnostics()` of a `plsda()` pipeline is
-refused; a script has `sampleDiagnostics()` and `vip()`), and the permutation test (it shuffles the
+statistics or VIP for PLS-DA (a script has `diagnostics()`,
+`sampleDiagnostics()` and `vip()`), and the permutation test (it shuffles the
 numeric response), interval PLS and the preprocessing comparison score
 regression models, so the outlier and coefficient plots, the *Sample
 diagnostics* card and the *Model checks* card hide in PLS-DA mode, and a
@@ -11585,10 +11606,9 @@ identifiers. Indices and fold numbers are 0-based.
   their text too, and so does the port, by UTF-16 code units as MATLAB).
   Dataset classes may not be empty strings (PATworks' `PLSDA` accepts `""`
   as a class; `classificationReport` reads it as "not assigned"). `plsda()`
-  needs `components`, like `pls()` (PATworks defaults to 2). Not ported:
-  single precision, `diagnostics()` of a PLS-DA pipeline
-  (refused, `UNSUPPORTED_MODEL`; `sampleDiagnostics` is ported, wave 8),
-  metadata. `plsdaPathSearch` takes fold ids and any makeSplits design
+  needs `components`, like `pls()` (PATworks defaults to 2). Its
+  `diagnostics()` gives T², Q and DModX with their limits, as that of `pls()`,
+  not PATworks' list of arrays. Not ported: single precision, metadata. `plsdaPathSearch` takes fold ids and any makeSplits design
   (`splits`), metric names or scoring callbacks and `groups` (model-selection
   completions), no `Seed` or `NJobs`, and refits through the pipeline. `crossValidate` of a
   `plsda()` pipeline is the path search with one candidate: it scores the

@@ -12640,6 +12640,34 @@ export class PlsdaModel {
         }
     }
     /**
+     * As `PlsModel.outliers`: the statistics are of the spectra alone.
+     * @param {Float64Array} x
+     * @param {number} rows
+     * @param {Float64Array} other
+     * @param {number} other_rows
+     * @param {number} confidence
+     * @returns {OutlierOutput}
+     */
+    outliers(x, rows, other, other_rows, confidence) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passArrayF64ToWasm0(x, wasm.__wbindgen_export_0);
+            const len0 = WASM_VECTOR_LEN;
+            const ptr1 = passArrayF64ToWasm0(other, wasm.__wbindgen_export_0);
+            const len1 = WASM_VECTOR_LEN;
+            wasm.plsdamodel_outliers(retptr, this.__wbg_ptr, ptr0, len0, rows, ptr1, len1, other_rows, confidence);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            return OutlierOutput.__wrap(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
      * Classes x components mean calibration scores, row-major.
      * @returns {Float64Array}
      */

@@ -327,6 +327,23 @@ impl PlsdaModel {
             .map_err(js_error)
     }
 
+    /// As `PlsModel.outliers`: the statistics are of the spectra alone.
+    pub fn outliers(
+        &self,
+        x: &[f64],
+        rows: f64,
+        other: &[f64],
+        other_rows: f64,
+        confidence: f64,
+    ) -> Result<crate::OutlierOutput, JsError> {
+        crate::outliers_of(
+            core::outliers::Latent::Pls2(&self.0.pls),
+            &self.input(x, rows)?,
+            &self.input(other, other_rows)?,
+            confidence,
+        )
+    }
+
     /// The nearest class of every row (index into `classes`).
     pub fn predict(&self, x: &[f64], rows: f64) -> Result<Vec<u32>, JsError> {
         let x = self.input(x, rows)?;

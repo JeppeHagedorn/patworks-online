@@ -3268,7 +3268,7 @@ class Predictions {
 }
 
 /** Several responses predicted together: the class of their predictions, and how evaluate() scores them. */
-const severalPart = laterPart("The functions for several responses", () => import("./responses.js"), () => ({ checkFoldGroups, checkSplitGroups, classMetric, ClassPredictions, heldLabels, nativeScore, requireClasses, SCORINGS, unassignedHeld, ClassifierPipeline, Dataset, FittedPipeline, MODELS, PatworksError, Predictions, checkAxis, checkComponents, checkDataset, checkInput, checkModelData, core, countedResponses, crossValidateOptions, cvCode, cvScorer, declared, emLog, emStages, engineCall, errorOption, estimatorRows, evaluate, exportsWaiting, extraPart, filterWarnings, fitPreprocessing, foldDesign, frozenCopy, gappedModels, groupSpellingWarnings, heldOut, heldOutRows, imputationOf, keepRows, keepsGaps, laterFiles, leakWarnings, METRIC_NAMES, missingFitOptions, modelError, modelsCall, modelWithGaps, NO_CURVE, onceHere, oneBeside, onlyOptions, pipeline, planOf, pooledRMSE, predictedValues, recordCalibrationDigest, refitFailure, refitFolds, resolvePlan, responsePositions, rowBlock, rowsApart, scoredCV, scoreResponse, scriptName, setLayout, SPLIT_KEYS, splitDesign, splitError, splitOnly, unstable, viaCopies, withGaps, workflowFolds, xengine }));
+const severalPart = laterPart("The functions for several responses", () => import("./responses.js"), () => ({ checkFoldGroups, checkSplitGroups, classMetric, ClassPredictions, heldLabels, nativeScore, requireClasses, SCORINGS, unassignedHeld, ClassifierPipeline, Dataset, FittedPipeline, MODELS, PatworksError, Predictions, checkAxis, checkComponents, checkDataset, checkInput, checkModelData, core, countedResponses, crossValidateOptions, cvCode, cvScorer, declared, emLog, emStages, engineCall, errorOption, estimatorRows, evaluate, extraPart, filterWarnings, fitPreprocessing, foldDesign, frozenCopy, gappedModels, groupSpellingWarnings, heldOut, heldOutRows, imputationOf, keepRows, keepsGaps, laterFiles, leakWarnings, METRIC_NAMES, missingFitOptions, modelError, modelsCall, modelWithGaps, NO_CURVE, onceHere, oneBeside, onlyOptions, pipeline, planOf, pooledRMSE, predictedValues, recordCalibrationDigest, refitFailure, refitFolds, resolvePlan, responsePositions, rowBlock, rowsApart, scoredCV, scoreResponse, scriptName, setLayout, SPLIT_KEYS, splitDesign, splitError, splitOnly, unstable, viaCopies, withGaps, workflowFolds, xengine }));
 
 /** Predictions of the rows `ids` of `dataset` by a model that was fitted without them: of its response, or of its several (whose part is then here). */
 const heldOut = (ids, values, dataset) => (dataset.responseNames.length > 1 ? severalPart.now.predictionsOf(ids, values, dataset) : new Predictions(ids, values, dataset.responseName, dataset.responseUnit));
@@ -3615,8 +3615,9 @@ class FittedPipeline {
    * For pcr() the model space is the PCA of the (preprocessed) calibration
    * spectra the regression uses: its scores, score variances s²/(N-1) and
    * residuals in the units of the spectra; it needs fitIntercept: true (an
-   * uncentred PCR is refused). For mlr() diagnostics are refused
-   * (UNSUPPORTED_MODEL).
+   * uncentred PCR is refused). Of plsda() they are of the spectra too, not of
+   * the classes: a sample of the wrong class can be inside every limit. For
+   * mlr() diagnostics are refused (UNSUPPORTED_MODEL).
    *
    * A new row with gaps (missingX as predict()) has `numMissing`, T² of its
    * estimated scores and Q over its observed variables (PATworks'
@@ -3632,7 +3633,7 @@ class FittedPipeline {
     if (this.modelType === "mlr") {
       throw new PatworksError(
         "UNSUPPORTED_MODEL",
-        "diagnostics() needs a latent-variable model, pls() or pcr(): mlr() regresses on the variables themselves, so it has no scores for Hotelling T² and no X residual for Q or DModX.",
+        "diagnostics() needs a latent-variable model, pls(), pcr() or plsda(): mlr() regresses on the variables themselves, so it has no scores for Hotelling T² and no X residual for Q or DModX.",
       );
     }
     if (this.modelType === "pcr" && !this.steps[this.steps.length - 1].fitIntercept) {
@@ -3666,9 +3667,12 @@ class FittedPipeline {
           throw new PatworksError("NOT_CALIBRATION", `cohort "calibration" needs the exact rows the model was fitted on (same ids, order and spectra)${filledAnew(this, dataset) ? ". Rows with gaps are filled as new rows when they are given again; leave the dataset out for the calibration rows as the fit filled them" : ""}.`);
         }
       } else if (given.gaps !== null) {
-        // The model as it is now: it may be disposed while the statistics wait for the extras module.
-        state = this.model.state?.(); // (one of several responses is kept until they are here)
-        gapped = await gappedStatistics(this, given);
+        gapped = gappedStatistics(this, given);
+        if (gapped instanceof Promise) {
+          // The model as it is now: it may be disposed while the statistics wait for the extras module.
+          state = this.model.state();
+          gapped = await gapped;
+        }
         X = gapped.X;
       }
     }
@@ -6663,7 +6667,7 @@ class FittedTransfer {
       // Models without outlier diagnostics (ensembles, conformal and bias-corrected models, ...) are refused, typed, as the others refuse in their own diagnostics().
       diagnostics: async (dataset, options) => {
         if (typeof fitted.diagnostics !== "function") {
-          throw new PatworksError("UNSUPPORTED_MODEL", `diagnostics() needs a model with outlier diagnostics (a pls() or pcr() pipeline); ${fitted.modelType ?? fitted.constructor?.name ?? "this model"} has none (predict() works).`);
+          throw new PatworksError("UNSUPPORTED_MODEL", `diagnostics() needs a model with outlier diagnostics (a pls(), pcr() or plsda() pipeline); ${fitted.modelType ?? fitted.constructor?.name ?? "this model"} has none (predict() works).`);
         }
         return fitted.diagnostics(await this.transform(dataset), options);
       },
@@ -10775,7 +10779,7 @@ class FittedClassifier {
     this.model = model;
     this.preprocessor = prepared.handle;
     setLayout(this, prepared);
-    this.calibration = calibrationRows(this, model, prepared, dataset); // selectivityRatio() projects them
+    this.calibration = calibrationRows(this, model, prepared, dataset); // diagnostics() and selectivityRatio() are of them
     recordCalibrationDigest(this, steps, dataset); // normalizationReport's fitOn check
   }
 
@@ -10833,10 +10837,6 @@ class FittedClassifier {
     return Object.freeze({ ids, components, labels, classes: classes.slice(), className, ...(warnings.length ? { warnings } : {}) });
   }
 
-  async diagnostics() {
-    throw new PatworksError("UNSUPPORTED_MODEL", "diagnostics() of a plsda() pipeline is not ported; predict() gives the scores.");
-  }
-
   /** Release the engine's copy of the model. */
   dispose() {
     freeModel(this.model);
@@ -10846,7 +10846,7 @@ class FittedClassifier {
   }
 }
 
-for (const name of ["vip", "selectivityRatio"]) Object.defineProperty(FittedClassifier.prototype, name, Object.getOwnPropertyDescriptor(FittedPipeline.prototype, name));
+for (const name of ["diagnostics", "vip", "selectivityRatio"]) Object.defineProperty(FittedClassifier.prototype, name, Object.getOwnPropertyDescriptor(FittedPipeline.prototype, name));
 
 class ClassifierPipeline {
   constructor(steps) {
@@ -14350,7 +14350,7 @@ class FittedMixturePipeline {
   }
 
   async diagnostics() {
-    throw new PatworksError("UNSUPPORTED_MODEL", `diagnostics() needs a latent-variable model, pls() or pcr(); ${this.modelType}() has no scores (concentrations() gives its residuals and Q).`);
+    throw new PatworksError("UNSUPPORTED_MODEL", `diagnostics() needs a latent-variable model, pls(), pcr() or plsda(); ${this.modelType}() has no scores (concentrations() gives its residuals and Q).`);
   }
 
   async vip() {
@@ -15324,7 +15324,7 @@ class FittedRegressor {
   }
 
   async diagnostics() {
-    throw new PatworksError("UNSUPPORTED_MODEL", `diagnostics() needs pls() or pcr(); ${this.modelType} has no ported outlier diagnostics.`);
+    throw new PatworksError("UNSUPPORTED_MODEL", `diagnostics() needs pls(), pcr() or plsda(); ${this.modelType} has no ported outlier diagnostics.`);
   }
 
   /** Release the engine's copy of the model. */
@@ -16314,15 +16314,18 @@ function predictedValues(fitted, given) {
  * What the outlier statistics need of rows with gaps: `X`, those rows replaced
  * by their reconstruction from the estimated scores (projecting it gives the
  * scores back, and with them T²), `q` over the observed variables and `counts`,
- * the gaps per row.
+ * the gaps per row. A promise only where withGaps() gives one.
  */
-async function gappedStatistics(fitted, given) {
+function gappedStatistics(fitted, given) {
   const [m, p, a] = [given.ids.length, fitted.axis.length, fitted.components];
-  const { values, warnings } = await withGaps(fitted, given, (handle) => handle.diagnostics(given.X, m, given.gaps));
-  const X = given.X.slice();
-  const counts = Array.from({ length: m }, (_, i) => X.subarray(i * p, (i + 1) * p).filter(Number.isNaN).length);
-  counts.forEach((count, i) => count && X.set(values.subarray(m * a + i * p, m * a + (i + 1) * p), i * p));
-  return { X, counts, q: values.slice(m * a + 2 * m * p), warnings };
+  const read = ({ values, warnings }) => {
+    const X = given.X.slice();
+    const counts = Array.from({ length: m }, (_, i) => X.subarray(i * p, (i + 1) * p).filter(Number.isNaN).length);
+    counts.forEach((count, i) => count && X.set(values.subarray(m * a + i * p, m * a + (i + 1) * p), i * p));
+    return { X, counts, q: values.slice(m * a + 2 * m * p), warnings };
+  };
+  const out = withGaps(fitted, given, (handle) => handle.diagnostics(given.X, m, given.gaps));
+  return out instanceof Promise ? out.then(read) : read(out);
 }
 
 /** The checks of a fitted pipeline's method before its rows are looked at; with `response` the references must be finite. */
@@ -16345,8 +16348,8 @@ function checkModelData(fitted, dataset, what, response = false) {
  */
 function undefinedLimits(fitted, limits, own) {
   const a = fitted.components;
-  const width = fitted.xMean.length;
-  const n = fitted.calibration.rows;
+  const { X, rows: n } = fitted.calibration;
+  const width = X.length / n;
   const [rows, many] = [`the ${n} calibration rows`, a > 1];
   const said = (what, why, so) => `${what} is undefined: ${why}, so ${so}. (patworks:outliers:UndefinedDecision)`;
   const out = [];

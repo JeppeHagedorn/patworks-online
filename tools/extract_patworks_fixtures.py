@@ -48,7 +48,8 @@ CASE_FIELDS = ["name", "matlabClass", "options", "Xtrain", "Xtest", "absoluteTol
                "expectedTrain", "expectedTest"]
 
 # Outlier detectors ported to crates/patworks-core/src/outliers.rs, on the
-# models ported so far (PCA, single-response PLS).
+# models ported so far (PCA, PLS, PLS-DA of text labels; the numeric ones are
+# StudentizedResiduals' alone).
 OUTLIER_DETECTORS = ["HotellingT2", "QResiduals", "DModX", "Leverage"]
 OUTLIER_FIELDS = ["Xtrain", "Ytrain", "Xcal", "Ycal", "Xtest", "criticalValue", "calStats", "testStats",
                   "fitStats", "trainSSE"]
@@ -61,7 +62,9 @@ PLS_FIELDS = [
 
 
 def unpack(packed):
-    """MATLAB-style unpack: column-major data, 1-based special-value indices."""
+    """MATLAB-style unpack: column-major data, 1-based special-value indices; text as it is."""
+    if packed["text"]:
+        return np.array(packed["data"], dtype=object)
     values = np.array(packed["data"], dtype=float)
     for key, special in (("nanIndices", np.nan), ("positiveInfIndices", np.inf), ("negativeInfIndices", -np.inf)):
         index = np.array(packed[key], dtype=int).ravel()
@@ -73,6 +76,8 @@ def unpack(packed):
 
 def encode(array):
     """Nested lists with NaN written as null (JSON has no NaN)."""
+    if array.dtype == object:
+        return array.tolist()
     array = np.asarray(array, dtype=float)
     return json.loads(json.dumps(np.where(np.isnan(array), None, array).tolist()))
 
@@ -150,7 +155,7 @@ def main() -> None:
     outliers = json.loads((fixtures / "outliers_reference.json").read_text())
     outlier_cases = []
     for case in outliers["cases"]:
-        if case["modelKind"] not in ("pca", "pls") or case["detectorKind"] not in OUTLIER_DETECTORS:
+        if case["modelKind"] not in ("pca", "pls", "plsda") or case["detectorKind"] not in OUTLIER_DETECTORS:
             continue
         entry = {
             "name": case["name"],

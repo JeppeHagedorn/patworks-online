@@ -13,7 +13,10 @@
 //   * for vip(), selectivityRatio(), vipSelector() and srSelector(): PATworks' two PLS-DA cases of
 //     ModelSelectionReferenceTest (patworks_selection.json) and a NumPy
 //     calculation (plsda_importance_reference.json, from
-//     tools/make_plsda_importance_reference.py).
+//     tools/make_plsda_importance_reference.py);
+//   * for diagnostics(): PATworks' three PLS-DA cases of OutliersReferenceTest
+//     (outliers_reference.json; T², Q, DModX) and NumPy/SciPy (the same file as
+//     for VIP).
 //
 //   node tools/check_plsda.mjs
 //
@@ -24,7 +27,8 @@
 // score of the case (two different PLS2 algorithms; see
 // crates/patworks-core/tests/plsda_reference.rs); for VIP and the ratios
 // PATworks' 1e-8, and 1e-11 against NumPy (ratios as the share they stand for:
-// crates/patworks-core/tests/plsda_importance.rs).
+// crates/patworks-core/tests/plsda_importance.rs); for T², Q and DModX its 2e-9
+// or 5e-9 relative, and 1e-9 relative against NumPy, as outliers_independent.rs.
 
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -529,6 +533,111 @@ console.log("\nvipSelector() and srSelector() of a fitted plsda()");
   single.dispose();
 }
 
+// ------------------------------------------------------------------ T², Q and DModX
+console.log("\ndiagnostics() of plsda()");
+{
+  // PATworks' own departures from chemotools' numbers, as OutliersReferenceTest applies them (crates/patworks-core/tests/outliers_reference.rs).
+  const within = (a, b) => a.length === b.length && a.every((v, i) => Math.abs(v - b[i]) <= Math.max(2e-9, 5e-9 * Math.abs(b[i])));
+  const times = (list, factor) => list.map((v) => v * factor);
+  const cases = fixture("outliers_reference.json").cases.filter((c) => c.modelKind === "plsda" && c.detectorKind !== "Leverage");
+  for (const c of cases) {
+    const fitted = await pw.pipeline(pw.plsda({ components: c.numComponents, scale: true })).fit(dataset(c.name, c.Xtrain, c.Ytrain));
+    const [own, fresh] = [await fitted.diagnostics(), await fitted.diagnostics(dataset("new", c.Xtest, null))];
+    const n = c.numSamples;
+    const [field, limit, ownFactor, freshFactor, limitFactor] = {
+      HotellingT2: ["t2", "t2", (n - 1) / n, (n - 1) / n, (n + 1) / n],
+      QResiduals: ["q", "q", 1, 1, 1],
+      DModX: ["dmodx", "dmodx", Math.sqrt(n / (n - c.numComponents - 1)), 1, 1],
+    }[c.detectorKind];
+    check(
+      `PATworks OutliersReferenceTest ${c.name}: ${own.rows.length} calibration rows, ${fresh.rows.length} new rows, the limit`,
+      within(own.rows.map((row) => row[field]), times(c.calStats, ownFactor)) && within(fresh.rows.map((row) => row[field]), times(c.testStats, freshFactor)) && within([fresh.limits[limit]], times(c.criticalValue, limitFactor)),
+    );
+    fitted.dispose();
+  }
+  check("three cases of PATworks", cases.length === 3);
+
+  const two = (data) => pw.datasets.withClasses(data, data.classes.map((v) => (v === "low" ? v : "other")));
+  const apart = (a, b) => (a.length === b.length ? Math.max(...Array.from(a, (v, i) => Math.abs(v - b[i]) / Math.abs(b[i]))) : Infinity);
+  let worst = 0;
+  let alike = true;
+  for (const c of importance.outliers) {
+    const [ours, theirs] = c.data === "beer" ? [cal, test] : [two(cal), two(test)];
+    const fitted = await pw.pipeline(pw.snv(), pw.plsda({ components: c.numComponents, scale: c.scale })).fit(ours);
+    const { confidence } = c;
+    const [own, fresh] = [await fitted.diagnostics(undefined, { confidence }), await fitted.diagnostics(theirs, { confidence })];
+    for (const [result, expected] of [[own, c.own], [fresh, c.new]]) for (const field of ["t2", "q", "dmodx"]) worst = Math.max(worst, apart(result.rows.map((row) => row[field]), expected[field]));
+    worst = Math.max(worst, apart(Object.keys(c.limits).map((name) => own.limits[name]), Object.values(c.limits)));
+    // The table of sampleDiagnostics() has the same T² and Q of both, and the archetypes come from the same ratios.
+    const rows = [...own.rows, ...fresh.rows];
+    const joined = (await fitted.sampleDiagnostics(c.data === "beer" ? window(beer) : two(window(beer)), { confidence })).rows;
+    const byId = new Map(joined.map((row) => [row.id, row]));
+    alike &&= joined.length === rows.length && rows.every((row) => byId.get(row.id).t2 === row.t2 && byId.get(row.id).q === row.q && byId.get(row.id).reducedT2 === row.t2Ratio && byId.get(row.id).reducedQ === row.qRatio);
+    fitted.dispose();
+  }
+  check(`${importance.outliers.length} models of NumPy: T², Q, DModX and six limits`, worst <= 1e-9, `${worst}`);
+  console.log(`    worst ${worst.toExponential(1)} relative (limit 1e-9)`);
+  check("T², Q and their ratios are those of sampleDiagnostics(), bit for bit", alike);
+}
+{
+  const template = pw.pipeline(pw.snv(), pw.plsda({ components: 3 }));
+  const fitted = await template.fit(cal);
+  const own = await fitted.diagnostics();
+  check("the calibration rows given again, as such, are those without a dataset", same(await fitted.diagnostics(cal, { cohort: "calibration" }), own) && own.cohort === "calibration" && same(own.rows.map((row) => row.id), cal.ids) && own.components === 3);
+  const fresh = await fitted.diagnostics(cal);
+  check("... and otherwise new ones: their T², against the limit for new rows", gap(fresh.rows.map((row) => row.t2), own.rows.map((row) => row.t2)) === 0 && fresh.rows.every((row) => row.t2Ratio === row.t2 / fresh.limits.t2) && fresh.limits.t2 > fresh.limits.t2Calibration);
+  // A sample that is something else.
+  const other = new pw.Dataset({ ...test, X: test.X.map((v, k) => (k > 40 && k < 60 ? v + 0.05 : v)) });
+  const [strange, usual] = (await fitted.diagnostics(other)).rows;
+  check("a band that no class has: far beyond the Q limit, where the class says nothing", strange.beyond && strange.qRatio > 10 && usual.qRatio < 10 && (await fitted.predict(other)).labels[0] !== null, `${strange.qRatio} ${usual.qRatio}`);
+  const unlabelled = await fitted.diagnostics(new pw.Dataset({ ...test, classes: null, className: null }));
+  check("new rows need no class", same(unlabelled, await fitted.diagnostics(test)));
+  for (const [what, run, code] of [
+    ["other rows as those of the calibration", () => fitted.diagnostics(test, { cohort: "calibration" }), "NOT_CALIBRATION"],
+    ["a confidence of 1", () => fitted.diagnostics(test, { confidence: 1 }), "INVALID_OPTION"],
+    ["an unknown option", () => fitted.diagnostics(test, { limit: 1 }), "INVALID_OPTION"],
+    ["another axis", () => fitted.diagnostics(beer.role("test")), "AXIS_MISMATCH"],
+    ["missingX behind a step", () => fitted.diagnostics(test, { missingX: "pmp" }), "INVALID_OPTION"],
+  ]) {
+    const outcome = await rejects(run, code);
+    check(`${what}: ${code}`, outcome === true, outcome);
+  }
+  fitted.dispose();
+  const outcome = await rejects(() => fitted.diagnostics(), "STALE_HANDLE");
+  check("a disposed model: STALE_HANDLE", outcome === true, outcome);
+}
+{
+  // Gaps behind an imputer: as the spectra that the imputer filled.
+  const holes = (data, at) => new pw.Dataset({ ...data, X: data.X.map((v, k) => (at.includes(k) ? NaN : v)) });
+  const [calGaps, testGaps] = [holes(cal, [5, 3 * cal.cols + 40]), holes(test, [77, 2 * cal.cols + 9])];
+  const behind = await pw.pipeline(pw.fittedImputerStep(), pw.snv(), pw.plsda({ components: 2 })).fit(calGaps);
+  const imputer = await pw.fitSteps([pw.fittedImputerStep()], calGaps);
+  const whole = await pw.pipeline(pw.snv(), pw.plsda({ components: 2 })).fit(await imputer.transform(calGaps));
+  check(
+    "gaps behind fittedImputerStep(): as the spectra it filled, bit for bit",
+    same(await behind.diagnostics(testGaps), await whole.diagnostics(await imputer.transform(testGaps))) && same(await behind.diagnostics(), await whole.diagnostics()),
+  );
+  // The model's own missingX: T² of the scores of predict(), Q over what was measured.
+  const em = await pw.pipeline(pw.plsda({ components: 2, missingX: "em" })).fit(calGaps);
+  const waiting = em.diagnostics(testGaps);
+  const { scores } = await em.predict(testGaps);
+  const variance = [0, 1].map((a) => {
+    const t = Array.from({ length: cal.rows }, (_, i) => em.scores[i * 2 + a]);
+    const mean = t.reduce((sum, v) => sum + v, 0) / t.length;
+    return t.reduce((sum, v) => sum + (v - mean) ** 2, 0) / (t.length - 1);
+  });
+  em.dispose(); // at once: the statistics are of the model as it was at the call
+  const { rows } = await waiting;
+  const t2 = rows.map((_, i) => scores[2 * i] ** 2 / variance[0] + scores[2 * i + 1] ** 2 / variance[1]);
+  check("new rows with gaps: T² of the scores that predict() estimates, numMissing, no DModX, and Q; also when dispose() follows the call", relative(rows.map((row) => row.t2), t2) <= 1e-9 && same(rows.map((row) => row.numMissing ?? 0), rows.map((_, i) => ([0, 2].includes(i) ? 1 : 0))) && Number.isNaN(rows[0].dmodx) && rows[0].q > 0 && rows[1].dmodx > 0, `${relative(rows.map((row) => row.t2), t2)}`);
+  for (const model of [behind, imputer, whole]) model.dispose();
+  // One class: no component, so no T² limit; said, not taken for "inside".
+  const single = await pw.pipeline(pw.plsda({ components: 2 })).fit(pw.datasets.withClasses(cal, cal.classes.map(() => "beer")));
+  const none = await single.diagnostics(test);
+  check("one class: no T² limit, no row beyond it, and a warning that says why", Number.isNaN(none.limits.t2) && none.warnings.some((text) => text.startsWith("The T² limit is undefined: no component could be extracted")), JSON.stringify(none.warnings));
+  single.dispose();
+}
+
 // ------------------------------------------------------------------ API rules
 console.log("\nAPI rules");
 {
@@ -558,8 +667,6 @@ console.log("\nAPI rules");
   const fitted = await pw.pipeline(pw.snv(), pw.plsda({ components: 2 })).fit(cal);
   outcome = await rejects(() => fitted.predict(beer.role("test")), "AXIS_MISMATCH");
   check("predicting another axis: AXIS_MISMATCH", outcome === true, outcome);
-  outcome = await rejects(() => fitted.diagnostics(), "UNSUPPORTED_MODEL");
-  check("diagnostics of plsda(): UNSUPPORTED_MODEL", outcome === true, outcome);
   const p = await fitted.predict(test);
   outcome = await rejects(() => pw.evaluate(window(pw.datasets.fromJSON(beerJson).role("test")), p), "NO_CLASSES");
   check("evaluating against a dataset without classes: NO_CLASSES", outcome === true, outcome);
@@ -643,10 +750,7 @@ const guard = async (what, run) => {
     }
   });
   await guard("6. Regression-only methods and messages.", async () => {
-    let outcome;
     // 6. Regression-only methods and messages.
-    outcome = await rejects(() => fitted.diagnostics(), "UNSUPPORTED_MODEL");
-    check("diagnostics() of a plsda() pipeline: UNSUPPORTED_MODEL", outcome === true, outcome);
     try {
       pw.pipeline(pw.snv());
       check("a pipeline without a model is refused", false);

@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Independent NumPy reference for VIP and the selectivity ratio of PLS-DA and
 of PLS with several responses (patworks_core::feature_selection::pooled_vip
-and pooled_selectivity_ratios).
+and pooled_selectivity_ratios), and for the outlier statistics of PLS-DA
+(fitted.diagnostics() of a plsda() pipeline).
 
-    pip install numpy
+    pip install numpy scipy
     python3 -I tools/make_plsda_importance_reference.py
 
 Writes crates/patworks-core/tests/fixtures/plsda_importance_reference.json,
@@ -22,6 +23,9 @@ Written from the published definitions, not from the Rust port:
          vectors together: X is regressed (numpy.linalg.lstsq) on an
          orthonormal basis of the scores X B, which have rank min(classes - 1,
          components); explained over residual sum of squares, per variable.
+  T2, Q, DModX and their limits: as in make_outlier_reference.py (Tracy, Young
+         and Mason 1992; Jackson and Mudholkar 1979; Box; SIMCA's F limit), from
+         the scores and residuals of the PLS2 above, in the original units.
 
 Models: iris, the synthetic set and the beer classes of plsda_reference.json
 (three classes), beer in two classes, and the data of PATworks'
@@ -34,6 +38,8 @@ import json
 import pathlib
 
 import numpy as np
+import scipy
+from scipy import stats
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "crates/patworks-core/tests/fixtures"
@@ -55,7 +61,7 @@ def pls2(X, Y, count, scale):
             held.append(value)
     W, T, P, Q = (np.array(held).T for held in (W, T, P, Q))
     B = W @ np.linalg.solve(P.T @ W, Q.T)  # p x q, scaled units
-    return {"W": W, "T": T, "Q": Q, "B": B / xs[:, None] * ys,
+    return {"W": W, "T": T, "P": P, "Q": Q, "B": B / xs[:, None] * ys, "mean": xm, "scale": xs,
             "explainedY": (Q**2).sum(axis=0) * (T**2).sum(axis=0) / total}
 
 
@@ -78,6 +84,44 @@ def selectivity_ratio(X, B, center, rank):
     basis = np.linalg.svd(S, full_matrices=False)[0][:, :rank]
     fitted = basis @ np.linalg.lstsq(basis, X, rcond=None)[0]
     return (fitted**2).sum(axis=0) / ((X - fitted) ** 2).sum(axis=0)
+
+
+def outliers(model, X, new, confidence):
+    """Statistics of the calibration rows X as such, of the rows `new` as new, and the limits."""
+    n, k = X.shape
+    a = model["T"].shape[1]
+    turn = model["W"] @ np.linalg.inv(model["P"].T @ model["W"])
+
+    def scored(rows):
+        t = (rows - model["mean"]) / model["scale"] @ turn
+        return t, rows - (t @ model["P"].T * model["scale"] + model["mean"])
+
+    (t, e), (t_new, e_new) = scored(X), scored(new)
+    variances = t.var(axis=0, ddof=1)
+    q, q_new = (e**2).sum(axis=1), (e_new**2).sum(axis=1)
+    centred = e - e.mean(axis=0)
+    eig = np.linalg.eigvalsh(centred @ centred.T / (n - 1))
+    eig = eig[eig > 1e-12 * X.var(axis=0, ddof=1).sum()]
+    t1, t2, t3 = (np.sum(eig**power) for power in (1, 2, 3))
+    h0 = 1 - 2 * t1 * t3 / (3 * t2**2)
+    base = 1 + stats.norm.ppf(confidence) * h0 * np.sqrt(2 * t2) / t1 + t2 * h0 * (h0 - 1) / t1**2
+    dof = n - a - 1
+    usual = q.sum() / (dof * (k - a))
+    return {
+        "confidence": confidence,
+        "own": {"t2": (t**2 / variances).sum(axis=1).tolist(), "q": q.tolist(),
+                "dmodx": np.sqrt(q / (k - a) / usual * n / dof).tolist()},
+        "new": {"t2": (t_new**2 / variances).sum(axis=1).tolist(), "q": q_new.tolist(),
+                "dmodx": np.sqrt(q_new / (k - a) / usual).tolist()},
+        "limits": {
+            "t2": a * (n * n - 1) / (n * (n - a)) * stats.f.ppf(confidence, a, n - a),
+            "t2Calibration": (n - 1) ** 2 / n * stats.beta.ppf(confidence, a / 2, (n - a - 1) / 2),
+            "q": t1 * base ** (1 / h0),
+            "qChiSquare": t2 / t1 * stats.chi2.ppf(confidence, t1 * t1 / t2),
+            "qPercentile": np.percentile(q, 100 * confidence),
+            "dmodx": np.sqrt(stats.f.ppf(confidence, k - a, dof * (k - a))),
+        },
+    }
 
 
 def model_case(name, data, X, labels, count, scale):
@@ -117,6 +161,15 @@ def main() -> None:
             cases += [model_case(name, data, X, labels, count, scale) for scale in (False, True)]
     cases.append(model_case("FoldPLSSelectorTest", "foldTest", Xr, fold, 2, False))
 
+    raw_test = np.array(beer["test"]["X"])[:, known["beer"]["columns"]]
+    snv_test = (raw_test - raw_test.mean(axis=1, keepdims=True)) / raw_test.std(axis=1, ddof=0, keepdims=True)
+    diagnosed = []
+    for data, labels in (("beer", three), ("beerTwo", ["low" if v == "low" else "other" for v in three])):
+        Y = np.array([[float(label == c) for c in sorted(set(labels))] for label in labels])
+        for count, scale, confidence in ((1, False, 0.95), (3, False, 0.95), (3, True, 0.99), (5, False, 0.9)):
+            diagnosed.append({"data": data, "numComponents": count, "scale": scale,
+                              **outliers(pls2(snv, Y, count, scale), snv, snv_test, confidence)})
+
     rng = np.random.default_rng(4712)
     X2 = rng.standard_normal((24, 10))
     Y2 = X2[:, [0, 3, 6]] @ np.array([[1, 0.2], [-0.6, 1], [0.3, -0.8]]) + 0.1 * rng.standard_normal((24, 2))
@@ -126,8 +179,9 @@ def main() -> None:
     Y3 = np.column_stack([Y2, Y2.sum(axis=1)])
     sums = pls2(X2, Y3, 3, False)
     out = {
-        "versions": {"numpy": np.__version__},
+        "versions": {"numpy": np.__version__, "scipy": scipy.__version__},
         "models": cases,
+        "outliers": diagnosed,
         "foldTest": {"X": Xr.tolist(), "labels": fold},
         "responses": {"X": X2.tolist(), "Y": Y2.tolist(), "numComponents": 3, "vip": vip(two).tolist(),
                       "vipPerResponse": vip_per_response(two).tolist(),
