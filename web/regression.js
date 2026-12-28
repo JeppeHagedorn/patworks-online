@@ -57,7 +57,8 @@ export function functions({ Dataset, FittedRegressor, FittedStandalone, Patworks
      * PATworks' diagnostics(X, Y): the predictions of `dataset` with their SDs,
      * residuals (reference - prediction), the squares of these, the residuals
      * over the SDs (beyond 2 or 3 the sample does not fit the model) and the
-     * metrics (as evaluate() gives them), with the kernel settings.
+     * metrics (as evaluate() gives them; null without samples), with the
+     * kernel settings.
      */
     async diagnostics(dataset) {
       if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "diagnostics() of a gaussianProcess() pipeline needs samples with reference values: diagnostics(dataset).");
@@ -73,7 +74,7 @@ export function functions({ Dataset, FittedRegressor, FittedStandalone, Patworks
         residuals,
         squaredResiduals: residuals.map((e) => e * e),
         standardizedResiduals: residuals.map((e, i) => e / predictionSD[i]),
-        metrics: scoreResponse(reference, predictions),
+        metrics: ids.length ? scoreResponse(reference, predictions) : null, // (none of no samples, as those of svr())
         lengthScale: lengthScale.slice(),
         signalSD,
         noiseSD,
