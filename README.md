@@ -6533,6 +6533,9 @@ scored by a function of your own. So are a cross-validation of a classifier and 
 one that are scored by such a function, and a bootstrap without coefficients. Of classes, where an equal score proves
 nothing, the report says
 that it cannot tell. `writeValidationReport` and `writeModelReport` do the same.
+A reference that was filled in since the cross-validation or the search, of rows that
+it did not score for want of one, is flagged by `report.calibration` with the rows, of
+several responses once none of them is missing there; `writeValidationReport` refuses it.
 Spectra that neither set has are not called test samples:
 the report says that it cannot tell, and is refused while results are held back. Two test sets that differ only in
 what is dropped give the same page and files, to the byte. Without a log the report
