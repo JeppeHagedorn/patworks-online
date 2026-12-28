@@ -157,17 +157,24 @@ domain_methods!(PcaEstimator, |m| m.pca.mean.len(), Latent::Pca(&m.pca));
 impl ExportProgram {
     /// A kernel model, `machine` its `portable()` (which may come from another
     /// module), behind the fitted preprocessing `stages` on raw rows of `width`
-    /// values.
+    /// values. `classes`: the labels of a classifier as a JSON list of texts,
+    /// else null.
     #[wasm_bindgen(js_name = ofMachine)]
     pub fn of_machine(
         stages: &[f64],
         width: usize,
         machine: &[f64],
+        classes: &str,
     ) -> Result<ExportProgram, JsError> {
         let mut stages = decode(stages).map_err(js_error)?;
         stages.extend(decode(machine).map_err(js_error)?);
+        let mut program = Program::new(width, stages).map_err(js_error)?;
+        if let Value::Array(names) = Value::parse(classes).map_err(js_error)? {
+            let names = names.iter().map(|v| v.as_str().unwrap_or("").to_string());
+            program = program.of_classes(names.collect()).map_err(js_error)?;
+        }
         Ok(ExportProgram {
-            program: Program::new(width, stages).map_err(js_error)?,
+            program,
             domain: None,
             reference: vec![],
         })

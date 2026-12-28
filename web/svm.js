@@ -37,7 +37,7 @@ const isNothing = (found, tolerance) => !(Math.abs(found) > 3 * tolerance);
 /** Such a number for a message. */
 const small = (found) => (found > 0 ? found.toPrecision(2) : "0");
 
-export function functions({ Dataset, FittedRegressor, PatworksError, engine, engineCall, errorOption, families, onlyOptions, preparedRows, regressorError, regressorRows, rowsApart, scoreResponse, setLayout, shown }) {
+export function functions({ Dataset, FittedRegressor, PatworksError, engine, engineCall, errorOption, families, keepEngine, onlyOptions, preparedRows, regressorError, regressorRows, rowsApart, scoreResponse, setLayout, shown }) {
   const codes = {
     "patworks:outliers:TooFewSamples": "TOO_FEW_ROWS",
     "patworks:classification:ClassWeights": "INVALID_OPTION",
@@ -59,6 +59,7 @@ export function functions({ Dataset, FittedRegressor, PatworksError, engine, eng
       if (stopped) this.warnings.push(stopped);
       else if (dataset.y.every((v) => v === dataset.y[0])) this.warnings.push(`Every calibration sample has the reference value ${dataset.y[0]}, so the model predicts that value for every spectrum. It takes samples that differ to learn from.`);
       else if (!coefficients.length) this.warnings.push(`All samples fit in a tube of ± ${Number(fittedEpsilon).toPrecision(3)} around one value, so the model predicts that value for every spectrum. Choose a smaller ${last.type === "nu" ? "tolerance or a larger nu" : "epsilon"}.`);
+      keepEngine(this, dataset); // for exportModel()
     }
 
     /**
@@ -117,6 +118,7 @@ export function functions({ Dataset, FittedRegressor, PatworksError, engine, eng
       }
       const single = last.probability ? this.classes.filter((name) => dataset.classes.filter((c) => c === name).length === 1) : [];
       if (single.length) this.warnings.push(`The probabilities of ${single.map(shown).join(", ")} mean nothing: with one calibration sample of a class, none is left to learn it from while that one is judged. The labels do not depend on them.`);
+      keepEngine(this, dataset); // for exportModel()
     }
 
     /** What the machines say of rows as they see them. */

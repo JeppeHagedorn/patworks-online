@@ -171,6 +171,10 @@ pub enum Stage {
         gain: Vec<f64>,
         mean: Vec<f64>,
     },
+    /// The decision values of this many classes from the outputs of a machine
+    /// for each pair of them, (1, 2), (1, 3), ..., (2, 3), ... (SVMDA): its votes,
+    /// with a part below 1/3 that decides between equal ones.
+    Votes(usize),
 }
 
 /// In the order of the numbers by which they are encoded.
@@ -200,8 +204,7 @@ impl Stage {
     pub fn checked(self) -> Result<Stage> {
         let finite = |v: &[f64]| v.iter().all(|x| x.is_finite());
         let ok = match &self {
-            Stage::Snv => true,
-            Stage::Zero(_) => true,
+            Stage::Snv | Stage::Zero(_) | Stage::Votes(_) => true,
             Stage::Select(columns) => {
                 if columns.is_empty() {
                     return Err(invalid("A selector keeps no variable."));
@@ -366,6 +369,7 @@ impl Stage {
                 let numbers = [&head[..], bias, gain, mean].concat();
                 (20.0, [numbers, centers.clone(), coef.clone()])
             }
+            Stage::Votes(classes) => (21.0, [vec![*classes as f64], vec![], vec![]]),
         };
         out.push(kind);
         for part in parts {
@@ -500,6 +504,7 @@ pub fn decode(data: &[f64]) -> Result<Vec<Stage>> {
                     mean: part(2),
                 }
             }
+            21 if a.len() == 1 => Stage::Votes(a[0] as usize),
             _ => return Err(bad()),
         });
     }

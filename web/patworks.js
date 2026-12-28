@@ -11869,10 +11869,7 @@ class FittedNativeClassifier {
 
   /** Release the engine's copy of the model. */
   dispose() {
-    this.model?.free();
-    this.preprocessor?.free();
-    this.model = null;
-    this.preprocessor = null;
+    freeEngine(this);
   }
 }
 
@@ -19818,7 +19815,7 @@ Object.assign(datasets, {
 // exportModel and exportBundle are in model-export.js, which loads with the
 // first call; what a fit and its dispose() do for them is here.
 
-const exportPart = laterPart("The functions that export a model", () => import("./model-export.js"), () => ({ Dataset, FittedFeatureSchema, FittedPipeline, PatworksError, Pipeline, checkConfidence, emStages, emWarnings, engine, engineSteps, exportRows, matrixInput, modelInput, onlyOptions, readFeatureSchema, rowsMark, sameAxis, severalPart, shown, stable, startsWithImputer, withExtrasModel, xengine }));
+const exportPart = laterPart("The functions that export a model", () => import("./model-export.js"), () => ({ Dataset, FittedFeatureSchema, FittedPipeline, PatworksError, Pipeline, checkConfidence, emStages, emWarnings, engine, engineSteps, exportRows, extras, matrixInput, modelInput, onlyOptions, readFeatureSchema, rowsMark, sameAxis, severalPart, shown, stable, startsWithImputer, withExtrasModel, xengine }));
 
 /**
  * The dataset each live FittedPipeline, or that of several responses, was fitted on, for the export's check
@@ -19966,7 +19963,7 @@ async function viaParts(name, fitted, ...given) {
   }
 }
 
-/** A fitted pls(), pcr(), mlr() or lssvm() pipeline, or a fitted pca(), as one standalone Python 3 module: (fitted, { filename, calibration, alignment, confidence, limitMethod, ... }) => { source, report }. See model-export.js. */
+/** A fitted pls(), pcr(), mlr(), lssvm(), svr() or svmda() pipeline, or a fitted pca(), as one standalone Python 3 module: (fitted, { filename, calibration, alignment, confidence, limitMethod, ... }) => { source, report }. See model-export.js. */
 export async function exportModel(fitted, options = {}) {
   return viaExportPart("exportModel", fitted, options);
 }
@@ -20356,7 +20353,7 @@ export const metadataFunctionStep = later(columnsPart, "metadataFunctionStep()",
 const groupCenterByColumn = later(columnsPart, "groupCenterStep()", "GroupCenter", { mode: ["within", choice(...GROUP_CENTER_CHOICES.mode)], pooledScale: [false, yesNo], unseenGroup: ["error", choice(...GROUP_CENTER_CHOICES.unseenGroup)], groupField: [null, (f, name, value) => columnName(f, name, value, "patworks:preprocessing:InvalidMetadataField"), "metadataField"] });
 
 // ---- svm
-const svmPart = familyPart("Support vector machines", () => import("./svm.js"), () => ({ scoreResponse, setLayout }));
+const svmPart = familyPart("Support vector machines", () => import("./svm.js"), () => ({ keepEngine, scoreResponse, setLayout }));
 /** A share: above 0 and at most 1. */
 const share = (f, name, value) => {
   if (!(typeof value === "number" && value > 0 && value <= 1)) throw new PatworksError("INVALID_OPTION", `${name} of ${f} must be above 0 and at most 1; got ${shown(value)}.`);

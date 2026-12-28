@@ -1,9 +1,13 @@
 use super::*;
+use crate::class_metrics::Labels;
 use crate::mt19937::Mt19937;
 use crate::preprocess::portable::{decode, encode};
 use crate::regressors::kernel::KernelKind;
 use crate::regressors::lssvm::{Lssvm, LssvmOptions};
 use crate::supervised_pipeline::{Chain, FittedChain};
+use crate::svm::svmda::{Penalty, Svmda, SvmdaOptions};
+use crate::svm::svr::{Svr, SvrOptions, Tube};
+use crate::svm::MachineOptions;
 use crate::{mlr::Mlr, pcr::Pcr, Pls2Options, RegressionOptions};
 
 /// 24 spectra of 40 variables: two bands, a sloping baseline, scatter, noise.
@@ -1003,6 +1007,7 @@ fn the_exported_assess_gives_the_reference_metrics() {
                 stages: whole.stages[whole.stages.len() - 2..].to_vec(),
                 schema: None,
                 scores: false,
+                classes: None,
             };
             for (i, row) in reference.iter().enumerate() {
                 let (output, own) = bare.assess(probes.row(i), &d).unwrap();
@@ -1268,4 +1273,143 @@ fn a_kernel_model_whose_terms_cancel_is_refused_with_the_cause() {
     let mut stages = model.portable().unwrap();
     stages.extend(model.portable().unwrap());
     assert!(Program::new(40, stages).is_err());
+}
+
+#[test]
+fn support_vector_machines_are_exported_with_every_kernel() {
+    let (x, y, _) = data();
+    let names: Vec<String> = ["b'\\\n", "µ", "a"].map(String::from).to_vec();
+    // (by the size of y: three classes that a machine can tell apart)
+    let order = crate::sort::order_by_f64_keys(&y);
+    let mut labels = vec![String::new(); 24];
+    for (place, &i) in order.iter().enumerate() {
+        labels[i] = names[place / 8].clone();
+    }
+    for kernel in KERNELS {
+        for nu in [false, true] {
+            let machine = MachineOptions {
+                kernel,
+                kernel_scale: (kernel == KernelKind::Sigmoid).then_some(9.0),
+                ..MachineOptions::default()
+            };
+            let options = SvrOptions {
+                tube: if nu {
+                    Tube::Nu(0.4)
+                } else {
+                    Tube::Epsilon(0.1)
+                },
+                box_constraint: 1.0,
+                machine: machine.clone(),
+            };
+            let model = Svr::fit(&x, &y, &options).unwrap();
+            let program = Program::new(40, model.portable().unwrap()).unwrap();
+            let engine = model.predict(&x).unwrap();
+            program.check(&x, &x, &engine, None, 1e-10, 1e-10).unwrap();
+
+            let options = SvmdaOptions {
+                penalty: if nu {
+                    Penalty::Nu(0.3)
+                } else {
+                    SvmdaOptions::default().penalty
+                },
+                machine,
+                ..SvmdaOptions::default()
+            };
+            let model = Svmda::fit(&x, &Labels::Text(labels.clone()), &options).unwrap();
+            let stages = model.portable().unwrap();
+            assert_eq!(decode(&encode(&stages)).unwrap(), stages);
+            let Labels::Text(classes) = model.classes.clone() else {
+                panic!("text")
+            };
+            let program = Program::new(40, stages.clone()).unwrap();
+            let program = program.of_classes(classes.clone()).unwrap();
+            let said = model.diagnose(&x).unwrap();
+            program
+                .check(&x, &x, &said.scores.data, None, 1e-10, 1e-10)
+                .unwrap();
+            // A row that supports two machines is stored once.
+            if let Stage::Kernel { centers, coef, .. } = &stages[1] {
+                let mut rows: Vec<usize> = model
+                    .machines
+                    .iter()
+                    .flat_map(|m| m.support.clone())
+                    .collect();
+                crate::sort::sort_usize(&mut rows);
+                rows.dedup();
+                assert_eq!(
+                    (centers.len(), coef.len()),
+                    (rows.len() * 40, rows.len() * 3)
+                );
+            }
+            // The names are digits, whatever is in them.
+            let source = program.python(None);
+            assert!(
+                source.is_ascii() && source.contains("'c2b5'") && source.contains("def decision(")
+            );
+            assert!(source.contains("def classify(row):") && !source.contains("def predict"));
+            let verifier = program.verifier(None, 3, 1e-10, 1e-10).unwrap();
+            assert!(verifier.contains("lambda: model.classify(row)") && !verifier.contains('@'));
+            // Two of one name, or too few.
+            let twice = vec!["a".to_string(), "a".into(), "b".into()];
+            for wrong in [twice, classes[..2].to_vec()] {
+                assert!(Program::new(40, stages.clone())
+                    .unwrap()
+                    .of_classes(wrong)
+                    .is_err());
+            }
+        }
+    }
+    // Votes count the machines of every pair.
+    let mut stages = Svr::fit(&x, &y, &SvrOptions::default())
+        .unwrap()
+        .portable()
+        .unwrap();
+    stages.push(Stage::Votes(3));
+    assert!(Program::new(40, stages).is_err());
+}
+
+#[test]
+fn a_calibration_row_between_two_classes_is_refused_with_the_reason() {
+    // One spectrum in either class, in the middle of the others.
+    let rows = [
+        [0.0, 0.1],
+        [0.2, 0.0],
+        [0.55, 0.45],
+        [0.55, 0.45],
+        [1.1, 0.8],
+        [0.9, 0.9],
+    ];
+    let x = Mat::new(6, 2, rows.concat()).unwrap();
+    let labels = Labels::Text(["a", "a", "a", "b", "b", "b"].map(String::from).to_vec());
+    let options = SvmdaOptions {
+        machine: MachineOptions {
+            scale: false,
+            ..SvmdaOptions::default().machine
+        },
+        ..SvmdaOptions::default()
+    };
+    let model = Svmda::fit(&x, &labels, &options).unwrap();
+    let mut stages = model.portable().unwrap();
+    // (the boundary moved onto the spectrum, as symmetric data have it)
+    let margin = model.diagnose(&x).unwrap().margins.get(2, 0);
+    if let Stage::Linear { bias, .. } = &mut stages[1] {
+        bias[0] -= margin;
+    }
+    let program = Program::new(2, stages)
+        .unwrap()
+        .of_classes(vec!["a".into(), "b".into()])
+        .unwrap();
+    let engine: Vec<f64> = (0..6)
+        .flat_map(|i| program.run(x.row(i)).unwrap())
+        .collect();
+    let error = program
+        .check(&x, &x, &engine, None, 1e-10, 1e-10)
+        .unwrap_err();
+    assert!(
+        error
+            .message
+            .contains("lies on the boundary between class 0 and class 1"),
+        "{}",
+        error.message
+    );
 }

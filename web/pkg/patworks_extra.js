@@ -5273,20 +5273,24 @@ export class ExportProgram {
     /**
      * A kernel model, `machine` its `portable()` (which may come from another
      * module), behind the fitted preprocessing `stages` on raw rows of `width`
-     * values.
+     * values. `classes`: the labels of a classifier as a JSON list of texts,
+     * else null.
      * @param {Float64Array} stages
      * @param {number} width
      * @param {Float64Array} machine
+     * @param {string} classes
      * @returns {ExportProgram}
      */
-    static ofMachine(stages, width, machine) {
+    static ofMachine(stages, width, machine, classes) {
         try {
             const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
             const ptr0 = passArrayF64ToWasm0(stages, wasm.__wbindgen_export_0);
             const len0 = WASM_VECTOR_LEN;
             const ptr1 = passArrayF64ToWasm0(machine, wasm.__wbindgen_export_0);
             const len1 = WASM_VECTOR_LEN;
-            wasm.exportprogram_ofMachine(retptr, ptr0, len0, width, ptr1, len1);
+            const ptr2 = passStringToWasm0(classes, wasm.__wbindgen_export_0, wasm.__wbindgen_export_2);
+            const len2 = WASM_VECTOR_LEN;
+            wasm.exportprogram_ofMachine(retptr, ptr0, len0, width, ptr1, len1, ptr2, len2);
             var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
             var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
             var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);

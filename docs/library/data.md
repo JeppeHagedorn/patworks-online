@@ -340,7 +340,7 @@ print("off by: the largest error, in % of the range of the data");
 - Stage: predict
 - Purpose: Writes a fitted model as a small Python program with its limits.
 - Use it when: The model must predict on a computer without this page. For a colleague who should be able to check it there, use exportBundle(model, spectra), which adds test spectra with their answers and a program that compares.
-- Not when: Others may not see the numbers of the model: they show the mean of your calibration spectra and how these vary. Nor for steps it cannot write, such as a median filter; it says which one. A model of several substances gives a list of numbers, in the order of report.responseNames: the names are not in the file. A fitted pca(), alone or as the last of fitSteps(), gives transform(), the scores.
+- Not when: Others may not see the numbers of the model: they show the mean of your calibration spectra and how these vary. Nor for steps it cannot write, such as a median filter; it says which one. A model of several substances gives a list of numbers, in the order of report.responseNames: the names are not in the file. A fitted pca(), alone or as the last of fitSteps(), gives transform(), the scores. Of the classifiers only svmda() can be written: classify() gives the class, decision() its numbers.
 - Also called: export, deploy, python, hand over, numpy, code, deployment, code generation
 - Needs: response
 - Model: pls, pcr
@@ -355,7 +355,7 @@ print("off by: the largest error, in % of the range of the data");
 | axisTolerance (only with alignment: "strict") | How far a wavelength may lie from that of the calibration; also with "reorder" | axis units | 0 | 0; more only if the instrument writes rounded wavelengths |
 | filename | Name of the file, which is also the name to import in Python | | "Calibration.py" | a name of your own, such as "beer_model.py" |
 | language | The language of the program; only Python so far | | "python" | leave out |
-| allowTrainingData | Accepts a program that holds single calibration spectra. An lssvm() needs it, unless its kernel is "linear": it compares each new spectrum with all of yours | | false | false; true only if everyone who gets the file may see your spectra |
+| allowTrainingData | Accepts a program that holds single calibration spectra. An lssvm(), svr() or svmda() needs it, unless its kernel is "linear": it compares each new spectrum with yours | | false | false; true only if everyone who gets the file may see your spectra |
 | allowNonconvergedEM | Writes a model whose gaps were filled by a calculation that stopped too early | | false | false: fill the gaps in another way |
 
 <!-- expect: \d+ lines of Python for spectra of \d+ points -->

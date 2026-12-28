@@ -33,6 +33,7 @@ use crate::error::{Error, Result};
 use crate::matrix::{dot, Mat};
 use crate::mt19937::Mt19937;
 use crate::permutation::randperm;
+use crate::preprocess::portable::Stage;
 use crate::regressors::kernel::{kernel_matrix_svm, KernelKind, KernelSpec};
 use crate::regressors::linalg::at_v;
 
@@ -530,6 +531,52 @@ impl Svmda {
     /// Whether every machine reached the tolerance.
     pub fn converged(&self) -> bool {
         self.machines.iter().all(|m| m.convergence.converged)
+    }
+
+    /// The model as stages of an exported program: the decision value of each
+    /// machine, and the votes. A row that supports several machines is there
+    /// once. (Without the probabilities, as in PATworks.)
+    pub fn portable(&self) -> Result<Vec<Stage>> {
+        let machines = self.machines.iter();
+        let bias: Vec<f64> = machines.clone().map(|m| m.bias).collect();
+        let linear: Option<Vec<&[f64]>> = machines
+            .map(|m| m.linear.as_ref().map(|(weight, _)| &weight[..]))
+            .collect();
+        let mut stages = if let Some(weights) = linear {
+            // The weights are those of the rows as they are.
+            let scaling = Stage::Scale {
+                center: self.inputs.x_mean.clone(),
+                scale: vec![1.0; self.inputs.x_mean.len()],
+            };
+            let machines = Stage::Linear {
+                gain: vec![1.0; bias.len()],
+                coef: weights.concat(),
+                bias,
+            };
+            vec![scaling.checked()?, machines.checked()?]
+        } else {
+            let mut rows: Vec<usize> = Vec::new();
+            let mut centers = Vec::new();
+            for machine in &self.machines {
+                for (k, row) in machine.support.iter().enumerate() {
+                    if !rows.contains(row) {
+                        rows.push(*row);
+                        centers.extend_from_slice(machine.support_vectors.row(k));
+                    }
+                }
+            }
+            let mut coef = Vec::with_capacity(rows.len() * bias.len());
+            for machine in &self.machines {
+                coef.extend(rows.iter().map(|row| {
+                    let place = machine.support.iter().position(|own| own == row);
+                    place.map_or(0.0, |k| machine.coefficients[k])
+                }));
+            }
+            let centers = Mat::new(rows.len(), self.inputs.x_mean.len(), centers)?;
+            self.inputs.portable(&centers, coef, bias).stages()?
+        };
+        stages.push(Stage::Votes(self.classes.len()));
+        Ok(stages)
     }
 
     /// Margins, votes, scores, labels and probabilities of rows.

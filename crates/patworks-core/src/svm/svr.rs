@@ -17,7 +17,9 @@
 use super::smo::{self, Formulation, Problem, SmoSettings};
 use super::{Convergence, Inputs, MachineOptions};
 use crate::error::{Error, Result};
+use crate::export_model::kernel::Expansion;
 use crate::matrix::{dot, Mat};
+use crate::preprocess::portable::Stage;
 use crate::regressors::kernel::KernelKind;
 use crate::regressors::linalg::{at_v, std_vec};
 use crate::regressors::{check_features, check_two_rows, check_xy};
@@ -184,6 +186,20 @@ impl Svr {
             bias,
             linear,
         })
+    }
+
+    /// The model as stages of an exported program.
+    pub fn portable(&self) -> Result<Vec<Stage>> {
+        let coef = self.coefficients.clone();
+        let machine = self
+            .inputs
+            .portable(&self.support_vectors, coef, vec![self.bias]);
+        Expansion {
+            gain: vec![self.y_scale],
+            mean: vec![self.y_mean],
+            ..machine
+        }
+        .stages()
     }
 
     pub fn predict(&self, x: &Mat) -> Result<Vec<f64>> {

@@ -1,5 +1,6 @@
 //! A fitted calibration as standalone Python source, with the checks that
-//! travel with it. Port (first cut: PLS, PCR, MLR, LS-SVM and PCA pipelines, Python only)
+//! travel with it. Port (first cut: PLS, PCR, MLR, PCA and support vector
+//! pipelines, Python only)
 //! of `patworks.io.exportModel` and `patworks.io.exportBundle` with their
 //! internal `exportPlan`, `exportDomain`, `emitPython` and
 //! `bundleVerifier`.
@@ -17,7 +18,8 @@
 //! The source contains numbers and fixed text only. No name, label or other
 //! text of the data can reach it. The one text taken here is the unit of the
 //! axis, for a program that checks it ([`Schema`]): it is written as the
-//! hexadecimal digits of its bytes, so that it is data and never code.
+//! hexadecimal digits of its bytes, so that it is data and never code. So are
+//! the names of the classes of a classifier ([`Program::of_classes`]).
 
 pub mod kernel;
 mod python;
@@ -451,8 +453,7 @@ impl Schema {
 
     fn python(&self) -> String {
         let unit = self.unit.as_ref().map_or("None".to_string(), |unit| {
-            let digits: String = unit.bytes().map(|b| format!("{b:02x}")).collect();
-            format!("bytes.fromhex('{digits}').decode('utf-8')")
+            format!("bytes.fromhex('{}').decode('utf-8')", digits(unit))
         });
         python::SCHEMA
             .replace("@AXIS@", &list(&self.axis))
@@ -489,6 +490,8 @@ pub struct Program {
     schema: Option<Schema>,
     /// The outputs are the scores of a PCA, not predictions.
     scores: bool,
+    /// The outputs are the decision values of these classes.
+    classes: Option<Vec<String>>,
 }
 
 /// Whether `stage` begins a step of the pipeline: the ends that are set to 0
@@ -496,14 +499,15 @@ pub struct Program {
 fn begins(stage: &Stage) -> bool {
     !matches!(
         stage,
-        Stage::Zero(_) | Stage::Linear { .. } | Stage::Kernel { .. }
+        Stage::Zero(_) | Stage::Linear { .. } | Stage::Kernel { .. } | Stage::Votes(_)
     )
 }
 
 /// The place of the model's own stages at the end of `stages`: its scaling,
-/// and its outputs, linear or by a kernel.
+/// and its outputs, linear or by a kernel. (A vote may follow them.)
 fn model_of(stages: &[Stage]) -> Option<usize> {
-    let at = stages.len().checked_sub(2)?;
+    let vote = usize::from(matches!(stages.last(), Some(Stage::Votes(_))));
+    let at = stages.len().checked_sub(2 + vote)?;
     let known = matches!(stages[at], Stage::Scale { .. })
         && matches!(stages[at + 1], Stage::Linear { .. } | Stage::Kernel { .. });
     known.then_some(at)
@@ -840,6 +844,14 @@ fn apply_one(
                 .map(|(sum, ((b, g), m))| (sum + b) * g + m)
                 .collect()
         }
+        Stage::Votes(classes) => {
+            let margins = Mat {
+                rows: 1,
+                cols: p,
+                data: x.to_vec(),
+            };
+            crate::svm::svmda::vote(&margins, *classes).1.data
+        }
     };
     if let Some(noise) = noise {
         out.iter_mut().for_each(|v| *v += noise.one(*v));
@@ -949,6 +961,7 @@ impl Program {
                         && coef.len() == bias.len() * (centers.len() / p)
                         && spec.degree > 0
                 }
+                Stage::Votes(classes) => *classes > 1 && p == classes * (classes - 1) / 2,
             };
             if !fits || p == 0 {
                 return Err(invalid(&format!("Stage {} does not fit its input.", k + 1)));
@@ -957,10 +970,11 @@ impl Program {
                 Stage::Select(c) => p = c.len(),
                 // (the last one, or the scores of a PCA before the model)
                 Stage::Linear { bias, .. } | Stage::Kernel { bias, .. } => p = bias.len(),
+                Stage::Votes(classes) => p = *classes,
                 _ => {}
             }
         }
-        let own = |stage: &Stage| matches!(stage, Stage::Kernel { .. });
+        let own = |stage: &Stage| matches!(stage, Stage::Kernel { .. } | Stage::Votes(_));
         if model_of(&stages).is_none_or(|at| stages[..at].iter().any(own)) {
             return Err(invalid("The last stages must be the model's."));
         }
@@ -969,6 +983,7 @@ impl Program {
             stages,
             schema: None,
             scores: false,
+            classes: None,
         })
     }
 
@@ -978,8 +993,25 @@ impl Program {
         self
     }
 
+    /// The program of a classifier with these classes: its operation is
+    /// `decision`, and `classify` gives the name of the largest value.
+    pub fn of_classes(mut self, names: Vec<String>) -> Result<Program> {
+        let distinct = |(k, name): (usize, &String)| !names[..k].contains(name);
+        if !matches!(self.stages.last(), Some(Stage::Votes(count)) if *count == names.len())
+            || !names.iter().enumerate().all(distinct)
+        {
+            return Err(invalid(
+                "Class labels must be distinct when written as text, one for each output.",
+            ));
+        }
+        self.classes = Some(names);
+        Ok(self)
+    }
+
     fn operation(&self) -> &'static str {
-        if self.scores {
+        if self.classes.is_some() {
+            "decision"
+        } else if self.scores {
             "transform"
         } else {
             "predict"
@@ -1004,6 +1036,7 @@ impl Program {
     pub fn outputs(&self) -> usize {
         match self.stages.last() {
             Some(Stage::Linear { bias, .. } | Stage::Kernel { bias, .. }) => bias.len(),
+            Some(Stage::Votes(classes)) => *classes,
             _ => 0,
         }
     }
@@ -1154,6 +1187,8 @@ impl Program {
                 {
                     let (kind, value) = if self.scores {
                         ("component", "score")
+                    } else if self.classes.is_some() {
+                        ("class", "decision value")
                     } else {
                         ("response", "prediction")
                     };
@@ -1279,6 +1314,17 @@ impl Program {
                     "Step {step} refuses this row once its values are rounded: the row is flat to rounding."
                 );
             };
+            if let Stage::Votes(classes) = stage {
+                // The side of a machine's boundary, on which its vote depends.
+                let pairs = (0..*classes).flat_map(|i| (i + 1..*classes).map(move |j| (i, j)));
+                for (t, (first, second)) in pairs.enumerate() {
+                    if moved.iter().any(|row| (row[t] >= 0.0) != (clean[t] >= 0.0)) {
+                        return format!(
+                            "This spectrum lies on the boundary between class {first} and class {second} (0-based, in the order of fitted.classes), so that rounding decides the vote of that machine: another program may choose the other class. Two classes with the same spectrum, or with nothing that tells them apart, do this. Leave the spectrum out of the fit."
+                        );
+                    }
+                }
+            }
             if matches!(stage, Stage::Smooth { .. } | Stage::Baseline { .. }) {
                 // The digits a solved curve loses, which no other stage does.
                 let differences = rows
@@ -1304,6 +1350,11 @@ impl Program {
         let Stage::Scale { center, scale } = &self.stages[model] else {
             return amplifies;
         };
+        // The outputs of the model that count: those of every machine for a vote.
+        let machines = match self.stages.last() {
+            Some(Stage::Votes(classes)) => 0..classes * (classes - 1) / 2,
+            _ => which..which + 1,
+        };
         // One rounding per kernel value or per preprocessed value, through the
         // coefficients.
         if let Stage::Kernel {
@@ -1317,31 +1368,47 @@ impl Program {
             let seen = input.iter().zip(center).zip(scale);
             let z: Vec<f64> = seen.map(|((v, c), s)| (v - c) / s).collect();
             let alike = kernel::alike(&z, spec, centers, &mut None);
-            let own = &coef[which * alike.len()..(which + 1) * alike.len()];
-            let terms = alike
-                .iter()
-                .zip(own)
-                .map(|(a, c)| (a * c * gain[which]).powi(2));
-            if f64::EPSILON * terms.sum::<f64>().sqrt() <= tolerance / 16.0 {
+            let of = |k: usize| {
+                let own = coef[k * alike.len()..(k + 1) * alike.len()].iter();
+                own.map(move |c| c * gain[k])
+            };
+            let size = |k: usize| {
+                alike
+                    .iter()
+                    .zip(of(k))
+                    .map(|(a, c)| (a * c).powi(2))
+                    .sum::<f64>()
+                    .sqrt()
+            };
+            let machine = machines
+                .max_by(|a, b| size(*a).total_cmp(&size(*b)))
+                .unwrap_or(0);
+            if f64::EPSILON * size(machine) <= tolerance / 16.0 {
                 return amplifies;
             }
             return format!(
                 "The prediction is a small difference of large terms, one for each stored spectrum: their coefficients go up to {:.1e}. Use a smaller gamma (or boxConstraint), which keeps them small.",
-                largest(own.iter().map(|c| c * gain[which]))
+                largest(of(machine))
             );
         }
         let Stage::Linear { gain, coef, .. } = &self.stages[model + 1] else {
             return amplifies;
         };
-        let gain = gain[which];
-        let coef = &coef[which * input.len()..(which + 1) * input.len()];
-        let carried = input
-            .iter()
-            .zip(center)
-            .zip(scale.iter().zip(coef))
-            .map(|((v, c), (s, b))| (v.abs().max((v - c).abs()) / s * b * gain).powi(2))
-            .sum::<f64>()
-            .sqrt();
+        let of = |k: usize| (gain[k], &coef[k * input.len()..(k + 1) * input.len()]);
+        let size = |k: usize| {
+            let (gain, coef) = of(k);
+            input
+                .iter()
+                .zip(center)
+                .zip(scale.iter().zip(coef))
+                .map(|((v, c), (s, b))| (v.abs().max((v - c).abs()) / s * b * gain).powi(2))
+                .sum::<f64>()
+                .sqrt()
+        };
+        let machine = machines
+            .max_by(|a, b| size(*a).total_cmp(&size(*b)))
+            .unwrap_or(0);
+        let (carried, (gain, coef)) = (size(machine), of(machine));
         if f64::EPSILON * carried > tolerance && self.scores {
             return format!(
                 "Component {which} (0-based) hardly varies beside the size of the spectra (values up to {top:.1e} before the preprocessing), and whitening divides it by its standard deviation, {:.1e}. Use fewer components, or whiten: false.",
@@ -1419,6 +1486,9 @@ impl Program {
         }
         if has(|s| matches!(s, Stage::Kernel { .. })) {
             out += python::KERNEL;
+        }
+        if has(|s| matches!(s, Stage::Votes(_))) {
+            out += python::VOTES;
         }
         for (used, text) in [
             (divides(|d| matches!(d, Divisor::Norm(_))), python::NORM),
@@ -1597,6 +1667,7 @@ impl Program {
                         "    x = _checked([(v+b)*g+m for v,b,g,m in zip(\n        _kernel(x, '{kind}', {scale:?}, {degree}, {offset:?}, {tag}_CENTERS, {tag}_COEF),\n        {tag}_BIAS, {tag}_GAIN, {tag}_MEAN)])\n"
                     )
                 }
+                Stage::Votes(classes) => format!("    x = _votes(x, {classes})\n"),
             });
         }
         let last = run.split_off(run.len() - 2);
@@ -1623,6 +1694,12 @@ impl Program {
         match &self.schema {
             Some(schema) => out += &schema.python().replace("@OPERATION@", operation),
             None => out += &python::MANY.replace("@OPERATION@", operation),
+        }
+        if let Some(classes) = &self.classes {
+            let names: Vec<String> = classes.iter().map(|c| format!("'{}'", digits(c))).collect();
+            out += &python::CLASSES
+                .replace("@NAMES@", &names.join(", "))
+                .replace("@ARGS@", ["", ", metadata"][aligned]);
         }
         if let Some(d) = domain {
             let ([t2, q, h], rules) = (d.limits, d.limit_method.rules());
@@ -1657,6 +1734,12 @@ impl Program {
 fn list(values: &[f64]) -> String {
     let items: Vec<String> = values.iter().map(|v| format!("{v:?}")).collect();
     format!("[{}]", items.join(", "))
+}
+
+/// A text of the user's as the hexadecimal digits of its UTF-8 bytes: data,
+/// never code.
+fn digits(text: &str) -> String {
+    text.bytes().map(|b| format!("{b:02x}")).collect()
 }
 
 fn truth(value: bool) -> &'static str {
@@ -1718,6 +1801,19 @@ impl Program {
                 raise ValueError("assessment output differs from direct operation")
             actual = actual + [d[k] for k in ("t2", "q", "leverage", "t2_limit", "q_limit",
                 "leverage_limit", "t2_flag", "q_flag", "leverage_flag", "outside_domain")]
+"#;
+        }
+        if let Some(classes) = &self.classes {
+            // The names, too, are those it was exported with.
+            let names: Vec<String> = classes.iter().map(|c| format!("'{}'", digits(c))).collect();
+            checks = format!(
+                "    if model.CLASS_NAMES != tuple(bytes.fromhex(s).decode('utf-8') for s in [{}]):\n        raise ValueError(\"Class names differ from the exported ones\")\n",
+                names.join(", ")
+            );
+            others += ", lambda: model.classify(row@META@)";
+            extra = r#"            scores = values[P:]
+            if scores and model.classify(row@META@) != model.CLASS_NAMES[max(range(Q), key=scores.__getitem__)]:
+                raise ValueError("the class differs from WebAssembly's")
 "#;
         }
         let mut cases = vec![("reference.tsv", reference_rows, "")];

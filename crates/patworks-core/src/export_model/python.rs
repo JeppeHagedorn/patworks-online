@@ -254,6 +254,32 @@ def _kernel(x, kind, width, degree, offset, centers, coef):
     return [math.fsum(v*w for v,w in zip(alike, line)) for line in coef]
 "#;
 
+/// [`crate::preprocess::portable::Stage::Votes`]: what PATworks' "kernel" does
+/// for classes.
+pub const VOTES: &str = r#"
+def _votes(margins, classes):
+    # Each machine votes for a class of its pair. What it is sure by, less than
+    # 1/3 for all of them together, decides between classes with equal votes.
+    votes, tie = [0]*classes, [0.0]*classes
+    pairs = [(i, j) for i in range(classes) for j in range(i+1, classes)]
+    for margin, (first, second) in zip(margins, pairs):
+        votes[first if margin >= 0 else second] += 1
+        part = margin/(1+abs(margin))
+        tie[first] += part
+        tie[second] -= part
+    return [v+t/(3*len(pairs)) for v,t in zip(votes, tie)]
+"#;
+
+/// PATworks' `classInterface`: the names of the classes as hexadecimal digits.
+pub const CLASSES: &str = r#"
+CLASS_NAMES = tuple(bytes.fromhex(s).decode('utf-8') for s in [@NAMES@])
+
+def classify(row@ARGS@):
+    # The name of the class with the largest decision value, the first of equal ones.
+    scores = decision(row@ARGS@)
+    return CLASS_NAMES[max(range(len(scores)), key=scores.__getitem__)]
+"#;
+
 /// The normalisations, [`crate::preprocess::portable::Divisor`].
 pub const DIVIDE: &str = r#"
 def _divide(values, divisor):

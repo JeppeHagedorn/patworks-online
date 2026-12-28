@@ -20,6 +20,7 @@ pub mod svmda;
 pub mod svr;
 
 use crate::error::{Error, Result};
+use crate::export_model::kernel::Expansion;
 use crate::matrix::{dot, Mat};
 use crate::regressors::kernel::{kernel_matrix_svm, median_scale, KernelKind, KernelSpec};
 use crate::regressors::linalg::{column_means, column_scales, standardize};
@@ -127,6 +128,21 @@ impl Inputs {
             cache_size_mb: options.cache_size_mb,
         };
         (inputs, z)
+    }
+
+    /// Machines for an exported program: the multipliers of `centers`, those of
+    /// one after those of another, and the offset of each.
+    fn portable<'a>(&'a self, centers: &'a Mat, coef: Vec<f64>, bias: Vec<f64>) -> Expansion<'a> {
+        Expansion {
+            center: &self.x_mean,
+            scale: &self.x_scale,
+            spec: self.kernel,
+            centers,
+            coef,
+            gain: vec![1.0; bias.len()],
+            mean: vec![0.0; bias.len()],
+            bias,
+        }
     }
 
     /// Rows in the units of the calibration as the kernel sees them.

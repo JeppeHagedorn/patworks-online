@@ -3,15 +3,16 @@
 // file with the first call of one of them. No DOM.
 //
 // Port (first cut) of patworks.io.exportModel and patworks.io.exportBundle for
-// a fitted pls() (of one response or several), pcr(), mlr() or lssvm()
-// pipeline, a fitted pca() and fitted steps that end in one. The source is generated in the
+// a fitted pls() (of one response or several), pcr(), mlr(), lssvm(), svr() or
+// svmda() pipeline, a fitted pca() and fitted steps that end in one. The source is generated in the
 // extras module (patworks_core::export_model) from the fitted numbers alone:
 // no name or label of the data reaches it, and the unit of the axis only when
-// the program is to check it, as hexadecimal digits, never as code. Nothing is
+// the program is to check it, as hexadecimal digits, never as code; so are the
+// names of the classes, which classify() gives. Nothing is
 // written or sent: both functions return texts.
 
 /** The two functions, made with what they take from patworks.js, which is the caller. */
-export function functions({ Dataset, FittedFeatureSchema, FittedPipeline, PatworksError, Pipeline, checkConfidence, emStages, emWarnings, engine, engineSteps, exportRows, matrixInput, modelInput, onlyOptions, readFeatureSchema, rowsMark, sameAxis, severalPart, shown, stable, startsWithImputer, withExtrasModel, xengine }) {
+export function functions({ Dataset, FittedFeatureSchema, FittedPipeline, PatworksError, Pipeline, checkConfidence, emStages, emWarnings, engine, engineSteps, exportRows, extras, matrixInput, modelInput, onlyOptions, readFeatureSchema, rowsMark, sameAxis, severalPart, shown, stable, startsWithImputer, withExtrasModel, xengine }) {
   /** PATworks' names of the steps that can be exported, by op in lower case. */
   const EXPORT_CLASSES = Object.fromEntries(
     [
@@ -21,6 +22,8 @@ export function functions({ Dataset, FittedFeatureSchema, FittedPipeline, Patwor
       ["mlr", "patworks.regression.MLR"],
       ["pca", "patworks.decomposition.PCA"],
       ["lssvm", "patworks.regression.LSSVM"],
+      ["svr", "patworks.regression.SVR"],
+      ["svmda", "patworks.classification.SVMDA"],
     ],
   );
 
@@ -36,6 +39,7 @@ export function functions({ Dataset, FittedFeatureSchema, FittedPipeline, Patwor
     ExportCalibration: "NOT_CALIBRATION",
     ExportCalibrationMissing: "NOT_CALIBRATION",
     NonconvergedEM: "NONCONVERGED_EM",
+    UnconvergedSVM: "NOT_CONVERGED",
     ExportDomain: "UNSUPPORTED_MODEL",
     ExportLimit: "UNSUPPORTED_MODEL",
     NoExportSchema: "INVALID_OPTION",
@@ -144,34 +148,43 @@ export function functions({ Dataset, FittedFeatureSchema, FittedPipeline, Patwor
     constructor(held) {
       const { fitted, preprocessor, model } = held;
       const { steps, axis, axisUnit, trainIds, modelType, details } = fitted;
+      const isLeastSquares = modelType === "LSSVM";
+      const classes = fitted.classes?.map(String) ?? null;
       exportRows.set(this, exportRows.get(held));
       const { kernel } = steps[steps.length - 1];
       const linear = kernel === "linear";
-      Object.assign(this, { steps, axis, axisUnit, trainIds, modelType, preprocessor, model, outputs: 1, em: [], stopped: [] });
+      Object.assign(this, { steps, axis, axisUnit, trainIds, modelType, preprocessor, model, classes, outputs: classes?.length ?? 1, em: [], stopped: [] });
       /** PATworks' SVM of the report and the manifest. */
       this.svm = {
         kernel,
         containsFittedSpectra: !linear,
-        dataIncluded: linear ? "linear weights" : "all standardized training spectra",
+        dataIncluded: linear ? "linear weights" : isLeastSquares ? "all standardized training spectra" : "standardized support vectors",
+        ...(isLeastSquares ? {} : { converged: details.converged }),
+        ...(classes ? { classes } : {}),
       };
       this.machine = {
-        exportProgram: (stages, width) => xengine().ExportProgram.ofMachine(stages, width, model.portable()),
+        exportProgram: (stages, width) => xengine().ExportProgram.ofMachine(stages, width, model.portable(), JSON.stringify(classes)),
         exportCheck: (program, X, raw, rows, abs, rel) => program.check(X, raw, rows, this.values(X, rows), abs, rel),
       };
     }
 
-    /** The outputs of the program for rows as the model sees them. */
+    /** The outputs of the program for rows as the model sees them: a classifier's decision values stand behind the labels. */
     values(X, rows) {
-      return Float64Array.from(this.model.predict(X, rows));
+      try {
+        return this.classes ? this.model.classify(X, rows).slice(rows, rows * (1 + this.outputs)) : Float64Array.from(this.model.predict(X, rows));
+      } catch (error) {
+        throw exportError(error); // (a kernel value beyond the range of a double)
+      }
     }
 
     async predict(dataset) {
       return { values: this.values(modelInput(this, dataset, "The export", { missing: true }), dataset.rows) };
     }
 
-    /** requireDisclosure: whether it may leave. */
+    /** exportSVM and requireDisclosure: whether it may leave. */
     checked(allowTrainingData) {
-      const { kernel, containsFittedSpectra, dataIncluded } = this.svm;
+      const { kernel, containsFittedSpectra, dataIncluded, converged } = this.svm;
+      if (converged === false) throw exportFail("UnconvergedSVM", "The solver of this support vector machine stopped before it was done, so what it says can be far off. fitted.warnings says why: raise maxIterations and fit it again before the export.");
       if (containsFittedSpectra && !allowTrainingData) {
         throw exportFail("TrainingDataExport", `This ${kernel} export would contain ${dataIncluded} (individual training rows). Check that the recipients may see the calibration data, then pass allowTrainingData: true.`);
       }
@@ -187,7 +200,9 @@ export function functions({ Dataset, FittedFeatureSchema, FittedPipeline, Patwor
   /** Whether `fitted` is a pipeline of several responses (responses.js), and how many outputs its program has: one for each, in their order, or one for each component. */
   const isSeveral = (fitted) => Boolean(severalPart.now?.isFitted(fitted));
   const outputsOf = (fitted) => (isSeveral(fitted) ? fitted.responseNames.length : fitted.outputs ?? 1);
-  const operationOf = (fitted) => (fitted instanceof FittedScores ? "transform" : "predict");
+  const operationOf = (fitted) => (fitted instanceof FittedScores ? "transform" : fitted instanceof FittedMachine && fitted.classes ? "decision" : "predict");
+  /** What the output `k` of an operation is, for a message. */
+  const outputName = (fitted, k) => (outputsOf(fitted) === 1 ? "the prediction of" : `${{ transform: "component", decision: "class" }[operationOf(fitted)] ?? "response"} ${k} (0-based) of`);
 
   /** Whether the steps of `fitted` are the start module's, which does not know the stages of a program: they are fitted again (refitStages). */
   const isRefitted = ({ preprocessor }) => Boolean(preprocessor) && typeof preprocessor.portable !== "function";
@@ -204,7 +219,7 @@ export function functions({ Dataset, FittedFeatureSchema, FittedPipeline, Patwor
     if (!(fitted instanceof FittedPipeline || fitted instanceof FittedScores || fitted instanceof FittedMachine || isSeveral(fitted))) {
       const last = Array.isArray(fitted?.steps) ? fitted.steps[fitted.steps.length - 1] : null;
       const name = !fitted || typeof fitted !== "object" ? shown(fitted) : typeof last?.op === "string" ? `a ${last.op} pipeline` : fitted.constructor?.name ?? "this object";
-      throw exportFail("UnsupportedExport", `${what} takes a fitted pls(), pcr(), mlr() or lssvm() pipeline, or a fitted pca(), alone or as the last of fitSteps(); ${name} cannot be exported.`);
+      throw exportFail("UnsupportedExport", `${what} takes a fitted pls(), pcr(), mlr(), lssvm(), svr() or svmda() pipeline, or a fitted pca(), alone or as the last of fitSteps(); ${name} cannot be exported.`);
     }
     if (!fitted.model) throw new PatworksError("STALE_HANDLE", "This fitted pipeline was disposed.");
     if (fitted instanceof FittedMachine) fitted.checked(allowTrainingData);
@@ -371,7 +386,8 @@ export function functions({ Dataset, FittedFeatureSchema, FittedPipeline, Patwor
   function withModel(fitted, use) {
     if (fitted instanceof FittedPipeline && !isSeveral(fitted)) return withExtrasModel(fitted, use);
     if (!fitted.model) throw new PatworksError("STALE_HANDLE", "This fitted pipeline was disposed.");
-    return use(fitted.machine ?? fitted.model);
+    if (fitted.machine) return extras().then(() => use(fitted.machine)); // (its own steps and model may have needed another module)
+    return use(fitted.model);
   }
 
   /**
@@ -398,8 +414,8 @@ export function functions({ Dataset, FittedFeatureSchema, FittedPipeline, Patwor
   }
 
   /**
-   * patworks.io.exportModel (first cut): a fitted pls(), pcr(), mlr() or lssvm()
-   * pipeline, or a fitted pca(), as one standalone Python 3 module, returned as text. Options:
+   * patworks.io.exportModel (first cut): a fitted pls(), pcr(), mlr(), lssvm(),
+   * svr() or svmda() pipeline, or a fitted pca(), as one standalone Python 3 module, returned as text. Options:
    * filename (default "Calibration.py": a Python module name, checked),
    * language "python", calibration (the rows of the fit, unprocessed and in
    * fit order: adds assess() with T², Q and leverage limits; pls(), pcr() and pca()
@@ -442,10 +458,15 @@ export function functions({ Dataset, FittedFeatureSchema, FittedPipeline, Patwor
    * transform_many(rows), the scores (whitened with whiten: true), in place of
    * predict(); assess() has the T² and Q of the scores that are not whitened.
    *
-   * An lssvm() with the linear kernel is exported as weights. With any other the
-   * source holds every calibration spectrum as the model sees it, and is
-   * refused (TRAINING_DATA_EXPORT) without allowTrainingData: true; report.svm
-   * says what is in it. It has no limits.
+   * An lssvm(), svr() or svmda() with the linear kernel is exported as weights.
+   * With any other the source holds every calibration spectrum as the model
+   * sees it (lssvm()), or those that support the machine, and is refused
+   * (TRAINING_DATA_EXPORT) without allowTrainingData: true; report.svm says what
+   * is in it. None has limits. One whose solver stopped early is refused
+   * (NOT_CONVERGED). An svmda() gives decision(row), a value for each class in
+   * the order of report.svm.classes, and classify(row), the name of the largest;
+   * the names are in the source as hexadecimal digits. Probabilities are not
+   * exported.
    *
    * A pls() of several responses gives predict() a number for each, in the
    * order of report.responseNames; neither the source nor a bundle names them.
@@ -544,7 +565,7 @@ export function functions({ Dataset, FittedFeatureSchema, FittedPipeline, Patwor
     const positional = manifest.Alignment === "positional";
     const unit = manifest.RequiredMetadata.includes("XAxisUnits");
     const note = manifest.SVM
-      ? `This export contains ${manifest.SVM.DataIncluded}${manifest.SVM.ContainsFittedSpectra ? ": Calibration.py holds individual calibration rows" : ""}. Check sharing permissions.`
+      ? `This export contains ${manifest.SVM.DataIncluded}${manifest.SVM.ContainsFittedSpectra ? ": Calibration.py holds individual calibration rows" : ""}. Check sharing permissions.${manifest.SVM.Classes ? " Use classify for the winning text label and decision for the fitted class scores. The manifest lists the class order. Scores are not calibrated probabilities." : ""}`
       : manifest.Domain
       ? `Call Calibration.assess with the same raw input for the output and domain flags. Review high T2 or leverage for extrapolation and high Q for an unusual residual. Q uses the final estimator input after preprocessing and selection. ${EXPORT_LIMIT_NOTES[manifest.Domain.LimitMethod]} Accepted TSV rows append the diagnostic columns named in manifest.json.`
       : "This export has no domain limits. Export with calibration to enable assess on latent models.";
@@ -565,7 +586,7 @@ export function functions({ Dataset, FittedFeatureSchema, FittedPipeline, Patwor
       "",
       `Call Calibration.${manifest.Operation} with ${manifest.NumFeaturesIn} ${inputs}${positional ? "" : " and their axis"} for ${outputs}.`,
       ...(positional ? [] : [`The axis is a dictionary: ${manifest.Operation}(row, {"XAxis": [the ${manifest.NumFeaturesIn} coordinates of the row]${unit ? ', "XAxisUnits": "their unit"' : ""}}), as FittedSchema in manifest.json has ${unit ? "them" : "it"}.`]),
-      ...(scores ? ["The outputs are the scores of a principal component analysis, the first component first."] : manifest.NumOutputs === 1 ? [] : ["The outputs are in the order of the responses of the model, which this folder does not name: ask the sender for it."]),
+      ...(scores ? ["The outputs are the scores of a principal component analysis, the first component first."] : manifest.NumOutputs === 1 || manifest.SVM ? [] : ["The outputs are in the order of the responses of the model, which this folder does not name: ask the sender for it."]),
       "See verify.py for a complete calling example. Preserve the fitted channel units.",
       positional
         ? "This positional model cannot check channel identity. Verify order and units upstream against Axis and AxisUnit in manifest.json."
@@ -670,7 +691,7 @@ export function functions({ Dataset, FittedFeatureSchema, FittedPipeline, Patwor
       const assessed = rows ? program.assess(input.X) : null;
       const own = assessed ? values.map((_, k) => assessed[(q + 3) * Math.floor(k / q) + (k % q)]) : program.run(input.X);
       for (let i = 0; i < input.rows; i++) {
-        for (let k = i * q; k < (i + 1) * q; k++) if (!near(own[k], values[k])) refuse(i, q === 1 ? "the prediction of" : `${operationOf(fitted) === "transform" ? "component" : "response"} ${k % q} (0-based) of`, own[k], values[k]);
+        for (let k = i * q; k < (i + 1) * q; k++) if (!near(own[k], values[k])) refuse(i, outputName(fitted, k % q), own[k], values[k]);
         if (!assessed) continue;
         const wanted = program.reference.subarray(10 * i, 10 * i + 10);
         for (let k = 0; k < 3; k++) {
