@@ -230,8 +230,8 @@ export function attachScriptCell({ textarea, run, stop, status, output, kept, wo
     if (entries <= MAX_ENTRIES) output.append(node);
   };
 
-  /** A file that the script gives: a button that saves it. (Beside the count of outputs; the worker limits these.) */
-  const offer = ({ name, text, bytes }) => {
+  /** A file that the script gives: a button that saves it. (Beside the count of outputs; the worker limits these.) That of a report with `figures` waits for their pictures. */
+  const offer = ({ name, text, bytes, figures }) => {
     let button = offered.get(name)?.button;
     if (!button) {
       button = document.createElement("button");
@@ -242,8 +242,30 @@ export function attachScriptCell({ textarea, run, stop, status, output, kept, wo
       });
       output.append(button);
     }
-    button.textContent = `Save ${fileName(name)} (${bytes < 1e6 ? `${Math.ceil(bytes / 1e3)} kB` : `${(bytes / 1e6).toFixed(1)} MB`})`;
-    offered.set(name, { button, text });
+    const ready = (said = "") => {
+      button.textContent = `Save ${fileName(name)} (${bytes < 1e6 ? `${Math.ceil(bytes / 1e3)} kB` : `${(bytes / 1e6).toFixed(1)} MB`}${said})`;
+      button.disabled = false;
+    };
+    const own = { button, text };
+    offered.set(name, own);
+    if (!figures) return ready();
+    button.disabled = true;
+    button.textContent = `Drawing the pictures of ${fileName(name)}…`;
+    // (Not once the output was cleared or the script gave another file of this name.)
+    const wanted = () => offered.get(name) === own;
+    import("./report-pictures.js").then(({ withPictures }) => withPictures(text, figures, wanted)).then(
+      (made) => made && whenReleased(() => {
+        if (!wanted()) return;
+        own.text = made.html;
+        bytes = new Blob([own.text]).size;
+        ready(made.missing ? `, ${made.missing} of ${figures.length} pictures missing` : "");
+      }),
+      (error) => whenReleased(() => {
+        if (!wanted()) return;
+        ready(", without its pictures");
+        print(`The pictures of ${fileName(name)} are not in it: what draws them did not load; is the device offline? (${error.message})`, "warn");
+      }),
+    );
   };
 
   const giveFile = (file, data, type) => {

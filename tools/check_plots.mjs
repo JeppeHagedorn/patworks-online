@@ -1077,7 +1077,7 @@ console.log("\nplots.predicted(): what it says, and what it refuses\n");
     "no dataset": [[model], /^INVALID_OPTION: .*takes a dataset/],
     "a dataset for the model": [[test, test], /an object that is none of them/],
     "a model that is not fitted": [[template, test], /^NOT_FITTED: .*await template\.fit/],
-    "a classifier": [[await pw.pipeline(pw.plsda({ components: 2 })).fit(classes), test], /^UNSUPPORTED_MODEL: .*plsda predicts none/],
+    "a classifier": [[await pw.pipeline(pw.plsda({ components: 2 })).fit(classes), test], /^UNSUPPORTED_MODEL: .*PLS-DA predicts classes\. plots\.confusion\(\) shows/],
     "a PCA": [[await pw.pca({ numComponents: 2 }).fit(cal), test], /an object that is none of them/],
     "text for a prediction": [[Array(20).fill("1"), test], /are numbers, one per sample/],
     "no source by name": [[{}, test], /^INVALID_OPTION: .*got no model/],
@@ -1452,6 +1452,8 @@ console.log("\nWhat a model is made of: what is refused\n");
     "a way to normalize that is none": [() => loadingsHeatmap(pca, { normalize: "all" }), /^INVALID_OPTION: normalize/],
     "exclude on a map": [() => loadingsHeatmap(pca, { exclude: [1, 2] }), /^INVALID_OPTION: .*exclude/],
     "spectra on another axis": [() => loadings(pca, cal), /^AXIS_MISMATCH: .*926.*40/],
+    "the samples beside the model": [() => scree(pca, bands), /^INVALID_OPTION: plots\.scree\(\) takes no dataset: .*Give the model alone/],
+    "samples in the place of the options": [() => loadings(pca, bands, bands), /^INVALID_OPTION: plots\.loadings\(\) takes no dataset in this place, where its options stand/],
     "a threshold in per cent": [() => scree(pca, { threshold: 95 }), /^INVALID_OPTION: threshold .*got 95.*InvalidThreshold/],
     "a scaling that is none": [() => biplot(pca, { scaling: "row" }), /^INVALID_OPTION: scaling/],
     "names of the samples": [() => biplot(pca, { labels: true }), /^INVALID_OPTION: .*labels/],
@@ -1839,6 +1841,9 @@ console.log(`\nplots.splits(): PATworks' own tests\n`);
   is("a cross-validation by group: its folds have the names of the groups, in their order, none on both sides", [byBatch.panels[0].y.categories, byBatch.info.sharedGroups, byBatch.card[0], byBatch.panels.length], [cv.foldNames, Array(8).fill(0), "Each of the 40 samples is tested once", 1]);
   const search = await pw.gridSearch(({ components }) => pw.pipeline(pw.pls({ components })), { components: [1] }, cal, { folds: 5 });
   is("a search, and a cross-validation of a design without fold ids", [(await splits(search, cal)).info.numSplits, (await splits(await pw.crossValidate(pw.pipeline(pw.pls({ components: 1 })), cal, { splits: await pw.makeSplits(40, { method: "holdout", numRepeats: 3 }) }), cal)).info.numSplits], [5, 3]);
+  const named = ["row 16 on", "row 6 on", "row 36 on", "row 1 on", "pH 6.5", "pH 6.45", "b", "row 6 on", null];
+  const counted = await splits(named.map((_, i) => i % 3), named.length, { groupBy: named });
+  is("groups stand in the order of the numbers in their names", counted.panels[0].x.ticks.map(({ text }) => text), ["b", "pH 6.45", "pH 6.5", "row 1 on", "row 6 on", "row 16 on", "row 36 on", "(missing)"]);
   const mask = [true, true, false, false];
   is("splits as lists of true and false", values((await splits([{ trainIndices: mask, testIndices: mask.map((v) => !v) }])).info.roleCodes), [1, 1, 2, 2]);
   await refusedAs("what is no plan", [[() => splits({ x: 1 }), "patworks:plot:Splits"], [() => splits(3), "patworks:plot:Splits"], [() => splits([1, 1, 1]), "patworks:plot:Splits", /at least two folds/], [() => splits(pw.makeSplits(10)), "patworks:plot:Splits", /await/], [() => splits(cv, beer), "patworks:plotting:CVSampleCount", /40.*60/], [() => splits(cv, new pw.Dataset({ ...cal, ids: cal.ids.slice().reverse() })), "patworks:plotting:CVSampleCount", /another order/], [() => splits(cv, { innerOf: 1 }), "patworks:plotting:CVInnerFold"], [() => splits(real, { innerOf: 5 }), "patworks:plotting:CVInnerFold", /1 to 4; got 5/], [() => splits(cv, 40, { groupBy: "group" }), "patworks:plot:GroupBy"], [() => splits(cv, cal, { groupBy: "nothing" }), "patworks:plot:GroupBy"], [() => splits(cv, "beer"), "patworks:plot:Data"], [() => splits([{ trainIndices: [0, 1], testIndices: [1] }], 4), "patworks:modelSelection:InvalidSplits", /overlap/]]);
@@ -2334,6 +2339,8 @@ console.log("\nplots.residuals(): what it takes, says and refuses\n");
   sound("a cross-validation", crossed);
   within("its RMSE is that of the cross-validation", Math.abs(crossed.info.rmse - cv.rmse), 1e-12);
   is("... and the subtitle says what it is, also under another name", [crossed.subtitle, (await residuals({ "left out": cv }, cal)).subtitle], ["beer (cross-validation, n = 40)", "beer (left out, n = 40)"]);
+  const nameless = new pw.Dataset({ ...cal, name: "" });
+  is("... of samples without a name without brackets, in the trajectory too", [(await residuals(cv, nameless)).subtitle, (await pw.plots.trajectory(cv, nameless)).subtitle, (await pw.plots.trajectory(cv, cal)).subtitle], ["cross-validation, n = 40", "cross-validation, n = 40", "beer (cross-validation, n = 40)"]);
   check("it says what it shows", crossed.says.startsWith("The residuals (predicted minus reference) of 40 samples over Reference Original extract (% Plato), from −") && /bias ± 2 SD: [^;]+\.$/.test(crossed.says), crossed.says);
   is("the bias of a calibration reads 0", (await residuals(model, cal)).card[0].includes("Bias 0 % Plato"), true);
   // Times are hours after the first, whichever sample is missing; one without a time is left out.
@@ -2516,6 +2523,11 @@ console.log("\nplots.residualDistribution(): PATworks' own tests, what Matplotli
   is("bins of different widths: bars as wide as they are, one without a width has none", [bars.at, bars.thick, column(uneven.tables[0], "Count")], [[-1, 0, 0.5, 3], [2, 0, 1, 4], [1, 0, 2, 1]]);
   is("... what lies outside of the edges is in no bar, and the note says so", [uneven.note, uneven.info.numOutside], ["2 samples lie outside the edges that were given, and in no bar.", 2]);
   is("whole numbers have no bin narrower than 1", [(await residualDistribution(Int32Array.of(0, 1, 1, 2, 2, 2, 3, 3, 4), { bins: "scott" })).info.numBins <= 4, (await residualDistribution(Int32Array.from({ length: 900 }, (_, i) => i % 3))).info.edges], [true, [0, 1, 2]]);
+  // (A mean of 5.55e-17 is none.)
+  const few = new pw.Dataset({ ids: ["a", "b", "c", "d"], axis: [1, 2, 3, 4, 5], X: [1, 2, 5, 0, 1, 2, 3, 5, 0, 2, 3, 1, 5, 0, 2, 4, 4, 5, 0, 9], y: [1, 2, 3, 4] });
+  const rounded = await residualDistribution(await pw.pipeline(pw.pls({ components: 2 })).fit(few), few);
+  is("a mean that is rounding reads 0, on the card, in the legend and in words", [rounded.card[0].includes("Mean 0  ·"), rounded.legend[1].label.startsWith("Normal (mean 0, SD"), rounded.says.includes(": mean 0, "), Math.abs(rounded.info.mean) < 1e-12], [true, true, true, true]);
+  is("... also of a list; a small mean that is one stays", [(await residualDistribution([-0.3, 0.1, 0.2])).card[0], (await residualDistribution([-0.3, 0.1, 0.2001])).card[0]].map((text) => /Mean (\S+)/.exec(text)[1]), ["0", "3.33e−05"]);
   const same = await residualDistribution([2, 2, 2]);
   sound("residuals that are all the same", same);
   is("residuals that are all the same: one bar of width 1, no curve", [same.info.edges, same.info.skewness, marksOf(same, "lines").length], [[1.5, 2.5], NaN, 0]);
@@ -4369,6 +4381,24 @@ console.log("\nThe same samples in another order, and what a figure does not say
     await told("... of data that lack one of them", () => pw.plots.innerRelation(model, one), /^UNKNOWN_RESPONSE.*Give data with all of them/);
   }
   const ofBoth = await pw.pipeline(pw.pls({ components: 2 })).fit(one);
+  const comparing = ["predicted", "residuals", "blandAltman", "qq", "residualDistribution"];
+  for (const name of [...comparing, "innerRelation"]) {
+    // (Of several predicted() draws the first unless told, and says how to tell it; the others find the one of the model.)
+    const [draw, mine] = [pw.plots[name], name === "predicted" ? { response: "Water" } : {}];
+    is(`plots.${name}() of a model of one, with the samples of both, is that of its response`, JSON.stringify((await draw(ofBoth, both, mine)).tables), JSON.stringify((await draw(ofBoth, both.response("Water"))).tables));
+    await told(`plots.${name}() of a model of one response beside another`, () => draw(ofBoth, both.response("Fat")), /^RESPONSE_MISMATCH.* of Water, and .* of Fat\. .*\(patworks:plot:ResponseMismatch\)/);
+  }
+  await told("plots.predicted() of a model of the second response says how to choose it", () => pw.plots.predicted(ofBoth, both), /^RESPONSE_MISMATCH.*\{ response: "Water" \}/);
+  is("the inner relation takes samples whose response has no name, as before", (await pw.plots.innerRelation(ofBoth, new pw.Dataset({ ...one, responseName: "" }))).figure, 1);
+  // A classifier is refused for what it is, also where the samples have no reference values.
+  const sorted3 = pw.datasets.withClasses(new pw.Dataset({ ...cal, y: cal.y.map(() => NaN) }), Array.from(fat, (v) => (v > 11 ? "high" : "low")), { name: "Level" });
+  for (const [kind, step] of Object.entries({ "PLS-DA": pw.plsda({ components: 2 }), KNN: pw.knn({ neighbors: 3 }), SIMCA: pw.simca({ components: 2 }) })) {
+    const fittedOne = await pw.pipeline(pw.snv(), step).fit(sorted3);
+    const said = await Promise.all([...comparing, "trajectory"].map((name) => refusal(() => pw.plots[name](fittedOne, sorted3))));
+    is(`${kind} predicts classes, which each figure of numbers says`, said.filter((text) => !new RegExp(`^UNSUPPORTED_MODEL.*; ${kind} predicts classes\\. plots\\.confusion\\(\\) shows`).test(text)), []);
+    const labelled = await refusal(async () => pw.plots.qq(await fittedOne.predict(sorted3), sorted3));
+    check("... and of what it predicted that these are classes", /^UNSUPPORTED_MODEL.*these predictions are classes/.test(labelled), labelled);
+  }
   await same("the outlier map, which is of the spectra alone", (d) => pw.plots.outlierMap(ofBoth, d));
   check("... also of a model of several, whose limits it has", (await pw.plots.outlierMap(model, both)).info.qLimit === (await model.diagnostics(both)).limits.q);
   await same("the distances of the spectra", (d) => pw.plots.distances(ofBoth, d, { statistic: "q" }));

@@ -3495,7 +3495,10 @@ PATworks' options (camelCase), defaults, rules and error identifiers:
   folder: PATworks' index.html (recommendation, design notes, the summary
   tables with N/E for not estimable, the list of evidence files),
   settings.json and the CSV tables under PATworks' file names, for a script
-  to download.
+  to download. `await` it with `includePlots: true` for a page with a figure per
+  condition and its tables inside it: `save(report.name, report)` puts the
+  [pictures](#pictures-in-a-report) in. (PATworks' default is true; here a promise
+  would break scripts that read the report at once.)
 - **propagateSpectralUncertainty** perturbs every spectrum (detector noise,
   a second-order Taylor shift along the axis, baseline offset and tilt,
   multiplicative gain), predicts every copy with the unchanged model in
@@ -6579,7 +6582,9 @@ end, and refuses samples that do not give what the model saw. `pipeline` stands
 upright from four boxes on (PATworks: more than six steps), has no small spectra
 in it, and lists the error of every response. `tuning` puts the values of a map
 side by side where they are so uneven that a cell could not be seen. `candidates`
-calls a line by a number together with its setting, `window=9` (PATworks: `9`). A
+calls a line by a number together with its setting, `window=9` (PATworks: `9`).
+Groups in `splits` and `cvSchemes` stand in the order of the numbers in their names,
+"batch 6" before "batch 16" (PATworks: as text). A
 model or a result of one response beside the reference values of another is
 refused, and so is a changed copy of the samples of a search in `cvCurve`. An unfitted
 pipeline is refused, as there. Checked by `tools/check_plots.mjs`, and what is
@@ -6692,7 +6697,8 @@ several. The line goes through the samples that the model was fitted on, found b
 their ids, so test samples cannot move it; where fewer than two of them are there
 it is that of all samples drawn, as `plot.innerRelation` has it, and the note says
 so. What PATworks' tests state holds, and scores, line, r and RMSE are those of a
-PLS written in NumPy, on beer to 10⁻⁹. Not compared with MATLAB.
+PLS written in NumPy, on beer to 10⁻⁹. Not compared with MATLAB. What differs:
+samples whose reference values have the name of another response are refused.
 
 `plot.outlierMap`: Hotelling T² against Q of `pls()`, `pcr()`, `plsda()` and
 `pw.pca()`, with the quadrant of each sample. One limit of T² for every sample,
@@ -6868,7 +6874,7 @@ program cannot tell whether its samples also made the model.
 
 ```js
 const report = await pw.writeMethodPerformanceReport(a, { title: "Protein in milk, March" });  // a: of assessMethodPerformance()
-save(report.name, report.html);  // in the Script cell: one page, method-performance.html, with its tables inside it
+save(report.name, report);       // in the Script cell: one page, method-performance.html, with its pictures and tables inside it
 report.files;                    // the same page (index.html), settings.json and PATworks' 14 CSV files, each by itself
 report.notShown;                 // what a reader should know is missing: [{ item, reason, expected }]
 ```
@@ -6883,8 +6889,9 @@ and in a CSV file a text that a spreadsheet would run as a formula gets an
 apostrophe in front, as in the page's own exports.
 
 Differences: `title`, for the heading and the tab, is the port's own; a whole
-number has all its digits on the page; there are no pictures yet, so
-`includePlots` is refused, and no `.mat` file. The warnings of the assessment are
+number has all its digits on the page; there is no `.mat` file. The figure of each
+condition stands after the tables unless `includePlots` is false
+([how its picture gets into the file](#pictures-in-a-report)). The warnings of the assessment are
 on the page too. `node tools/check_reports.mjs` reads every number back out of
 the page and the files, and tries hostile text, long tables and deliberate
 faults. The page was looked at in Chromium at 390, 768 and 1180 points and as a
@@ -6894,25 +6901,25 @@ file that is open in the Files app was not tried.
 ```js
 const mine = await pw.report.create("Stability of the probe", { subtitle: "Five weeks", author: "QC lab" });
 mine.addSection("Result").addText("The bias stays **below 0.1**.").addTable(rows, { caption: "Bias per week", maxRows: 20 });
-save("stability.html", mine.content().html);  // content(): { name, html, files, tables, notShown, ... }
+save("stability.html", mine.content());  // content(): { name, html, files, tables, notShown, ... }
 ```
 
 `report.Report` is `pw.report.create`, a builder whose methods give it back, so
 that they can be written in a row: `addSection` (`level` 1 or 2), `addText`
 (paragraphs, `- ` lists, `**bold**`, `` `code` ``; `style: "note"`), `addTable`,
-`addMetrics` (one object as tiles, or rows as a table), `addKeyValue` and
-`addNotShown`. Each takes a copy. `files` has the page as `report.html`,
+`addMetrics` (one object as tiles, or rows as a table), `addKeyValue`,
+`addFigure` ([below](#pictures-in-a-report)) and `addNotShown`. Each takes a copy. `files` has the page as `report.html`,
 `report.json` with PATworks' fields and `table-01.csv` and so on, each also a link
 in the page. Numbers have four digits on the page; none is a dash, with a line that
 says so once per table, NaN in the CSV and null in the JSON. Differences: rows are a
 list of objects; the reasons of `addNotShown` are plain text, so that a name with
 marks in it stays a name; an object in a cell is refused, where PATworks writes its
-class and leaves out the CSV; no `addFigure`, Markdown, PDF or folder. The builder
+class and leaves out the CSV; no Markdown, PDF or folder. The builder
 does not know what is a test result, and holds nothing back.
 
 ```js
 const report = await pw.report.calibration(model, cal, test, { crossValidation: cv, author: "QC lab" });  // test: null for none
-save(report.name, report.html);     // one page, with a CSV file per table and report.json in report.files
+save(report.name, report);          // one page with its pictures; report.files has a CSV file per table and figure, and report.json
 report.checks;                      // [{ rule, flagged, sentence }]: what the page says, for a script
 await pw.report.calibration(model, cal, test, { confirmation: { testResultsShown: false } });  // results held back
 await pw.report.calibration(model, cal, test, { search, bootstrap });  // of plsPathSearch() and bootstrapPLS(): how it was chosen, how steady it is
@@ -6920,13 +6927,14 @@ await pw.report.calibration(model, cal, test, { search, bootstrap });  // of pls
 
 `report.calibration` is the evidence of a fitted regression model, which is never
 refitted: Summary (errors, checks with the rule that raised each flag), Data,
-Pipeline (the steps), Model selection (every candidate of the search), Performance
+Pipeline (the steps), Preprocessing (the spectra before and after them), Model selection (every candidate of the search), Performance
 (errors per set and per group, every sample with T² and Q), Diagnostics (the samples
 outside the limits, Cook's distance; without T² and Q the ten largest errors),
 Interpretation (regression vector, VIP and its regions, loadings, scores; for a model
 with neither of the first two, permutation importance of twelve regions), Uncertainty
 (the intervals of the bootstrap) and Provenance (software, data, seeds, the log of the
-test set, every setting). Where PATworks draws, this gives tables. A search or a
+test set, every setting). It has PATworks' figures, in its order and with its captions,
+and their numbers as tables too. A search or a
 bootstrap of other samples than `cal`, by ID or by spectrum, is refused, as it could
 hold test results; a bootstrap whose coefficients, or number of responses, are not those of the model is
 flagged. Permutation importance uses the test set, as in PATworks, but the calibration
@@ -7001,8 +7009,8 @@ Errors, T², Q and limits of beer and the binomial chance of samples outside are
 held to NumPy and SciPy (`tools/make_reports_reference.py`), read back from the
 page by their labels, as are coefficients, VIP, loadings, scores, Cook's distance,
 the errors per group and those of a search; the sentences to those PATworks' tests
-look for, with its 25 regression cases as pages. Differences from PATworks: no
-pictures, and so no section Preprocessing, which the page says; the regions with a VIP
+look for, with its 25 regression cases as pages. Differences from PATworks: the stages of the
+preprocessing are the panels of one figure, not a figure each; the regions with a VIP
 above 1 as a table of their own; of a model of several responses the captions say whose VIP it is, as that of
 Interpretation is of all together and that of Uncertainty of the response of the report; a search that is given as `crossValidation` is shown
 too; no `Splits` with `Template` (give
@@ -7013,8 +7021,8 @@ unit in the test set, for a cross-validation of another number of components and
 for a fit in doubt; steps without the number of variables in and out of each.
 
 ```js
-const report = await pw.writeValidationReport(cv, cal, { specimenIds: "SampleID", batches: true });  // cv: of crossValidate(), nestedValidate() or a search
-save(report.name, report.html);          // validation.html, with its tables inside it
+const report = await pw.writeValidationReport(cv, cal, { specimenIds: "SampleID", batches: true, includePlots: true });  // cv: of crossValidate(), nestedValidate() or a search
+save(report.name, report);               // validation.html, with its pictures and tables inside it
 report.files["predictions.csv"];         // every prediction of a left-out row; also samples, fold-scores, membership, ...
 ```
 
@@ -7031,7 +7039,12 @@ together, is refused. So is one with test samples whose results the page hides:
 `confirmation: false` says that they are others. Of another file's test samples that are
 given as calibration rows it cannot know. Evidence: the tables that PATworks'
 `ValidationReportTest.m` and `SpecimenRegressionTest.m` state for their results, their
-refusals, and counts made again from the files. Differences: no pictures; `splits` (of `makeSplits`) gives the repeats,
+refusals, and counts made again from the files. `includePlots` (false, as in PATworks)
+adds [pictures](#pictures-in-a-report): the map of the splits and, for a run that predicts
+numbers, the residuals of each response, of specimens where these are named, all folds in
+one panel where folds divide them; then the statistics per scan are there without a label
+too. PATworks leaves the residuals out where the scoring is a function, as it cannot tell
+numbers from class codes there; a run here says which it predicts. Differences: `splits` (of `makeSplits`) gives the repeats,
 which a result does not keep; no column Weight, for the same reason: a run whose
 score is not that of its predictions against the dataset is flagged as weighted or
 changed since, and refused where no weights can explain it; rows that lack a reference
@@ -7040,6 +7053,7 @@ changed since, and refused where no weights can explain it; rows that lack a ref
 
 ```js
 const report = await pw.writeModelReport(model, cal, test, { provenance: { Source: "line 2" }, crossValidation: cv });  // model: a pls() pipeline; test: null for none
+save(report.name, report);               // model-report.html, with its pictures
 report.files["model-description.json"];  // means, coefficients, rotations, settings; its SHA-256 is on the page
 ```
 
@@ -7056,8 +7070,14 @@ test results are held back as above. The errors are held to NumPy and to their
 definitions, and a test predicts from the description alone, by its coefficients and by
 its rotations, for every algorithm of `pls()` with and without scaling: `Coef` and
 `Intercept` are for spectra as they reach the model, `XRotations` for spectra less
-`XMean` over `XScale`. PATworks' tests of this writer run but for their pictures and
-folders. Differences: no pictures; no `FeatureSchema`; the description has the intercept
+`XMean` over `XScale`. Its [pictures](#pictures-in-a-report) are
+PATworks': the predictions of each response, and the inner relation of the first six
+components (`maxPlotComponents`), each line through the calibration samples alone (of several responses the Y scores are of all together); where
+a step of the model looks at all samples of a call together, or `cal` has none of the
+rows of the fit, the test samples are not in that one. `includeValidationPlots` gives the
+page of the cross-validation its own; that page is a report by itself:
+`save("validation.html", report.validation)`. PATworks' tests of this writer run but for
+their folders. Differences: no `FeatureSchema`; the description has the intercept
 and the settings too.
 
 ```js
@@ -7079,14 +7099,71 @@ dropped, the predicted ones stay.
 
 Iris by PLS-DA is held to scikit-learn (PLS2 and the nearest centroid, its metrics), by
 SIMCA to NumPy and SciPy, read back from the page; the other classifiers to their own
-`predict`; the sentences to the 15 classification cases of PATworks' test. Differences from PATworks: no pictures, and the matrices, distances
-(to every class, not to the first two) and scores behind them as tables; no `ClassColumn`,
+`predict`; the sentences to the 15 classification cases of PATworks' test. Differences from PATworks: besides its figures the matrices, distances
+(to every class; the figure has the first two) and scores as tables; no `ClassColumn`,
 and no count of rows without a class, as a dataset has classes in every row or in none;
 a table of every sample; the added warnings of the report of a calibration, and one for
 a test set whose classes have another name. With 20 variables or fewer a test sample
 with the values of a calibration sample under another ID is mentioned, not flagged or
 refused, as that can be chance (two flowers of iris are alike), unless half of the
 test samples are so. With the same ID it is the same sample.
+
+#### Pictures in a report
+
+```js
+const figure = await pw.plots.predicted(model, cal, test);
+mine.addSection("Prediction").addFigure(figure, { caption: "Predicted against reference", width: 60 });  // at most 60 % of the page
+save("mine.html", mine.content());   // the report itself, not its html: the page draws the pictures into the file
+const more = await pw.report.withFigures(report, [{ figure, caption: "One more" }]);  // any report, in a section before its last
+```
+
+A report holds figures, not pictures: neither a script, which runs in a worker, nor
+Node has what draws them. `save(name, report)` in the Script cell hands the page the
+report with its figures; the page draws each as a PNG, puts them into the text of the
+file, and only then offers the button. The file asks for nothing from anywhere and needs no network. The
+pictures are light, as the report is in both themes of the device, twice as sharp as
+they are shown (460 to 720 px wide). On paper one is at most 150 mm high; a figure whose panels
+would be too small to read at that height has a wider picture for paper, with two panels beside each other, or several of them (its lines of numbers stand below the first), as wide as the page whatever its `width`. Beer with a cross-validation, a search and a bootstrap: 16
+pictures, 3.5 MB. Where nobody draws, in Node or in `report.html` saved as text, a
+sentence in the place of each picture says so and names the file with its numbers; so
+does one that cannot be drawn, with the reason. The figures of all reports of a run
+hold at most 120 MB of numbers together with those of `plot()`, whichever comes first. Whatever its
+`width`, a figure is shown about 350 px wide or more, where the screen has that room.
+
+On paper the tables of `writeSpectralPrecisionReport` and `writePairedModelReport`, which
+have up to 15 columns, are whole, across and upright, with or without figures: their pages ask for paper set across, and where a
+browser prints them upright all the same, the letters are 6 pt, 5 pt in the widest.
+
+The numbers of every figure are in `files` as `figure-01-data.csv` and so on, and in the page as a
+link up to 200,000 characters; the spectra of a study are longer, which the page
+says. The file of a large figure is written when a script reads it, so that a report
+whose numbers nobody asks for does not wait for them. Which figures the writers of results have, and which only when asked:
+
+| Report | Its figures | Asked for with |
+| --- | --- | --- |
+| `writeMethodPerformanceReport` | error and precision, per condition | there; `includePlots: false` leaves them out |
+| `writeSpectralPrecisionReport` | scatter by source, the plan of scans, per condition | `includePlots: true` |
+| `writePairedModelReport` | errors of both models, change per group, per response | `includePlots: true` |
+| `writeValidationReport` | the map of the splits, residuals per response | `includePlots: true` |
+| `writeModelReport` | predictions per response, inner relations | there |
+| `report.calibration` with a screen as `search` | the screened pipelines | there |
+
+The figures of the reports of a calibration and a classification show what is in their tables: the
+predictions, T², Q and scores are those of the text (a model whose steps look at all
+samples of a call together, and would give others for both sets at once, gets a
+sentence in the place of that figure). The error of the calibration per number of components
+beside a search is the only thing that is fitted for them, as in PATworks. While test results are held back,
+the figures get the test samples without references, classes, groups and other
+columns, and what the model says of their rows is left out: `check_report_figures.mjs`
+compares the figures of two test sets that differ only in these, to the last digit. A
+figure that a script adds shows what the script gave it; `withFigures` says so in a
+report that holds results back. Differences from `addFigure` of PATworks: only
+figures of `pw.plots`; no `Resolution` and no `Close`.
+
+`node tools/check_report_figures.mjs` holds the figures to `calibration.m`,
+`classification.m`, the sources of the other writers and the tables beside them; `tools/check_reports_page.mjs` saves reports in Chromium, opens the
+files offline at three widths, in both themes and as on paper, and looks at the
+pixels. Not tried: Safari, and a printer.
 
 <!-- ---- -->
 
@@ -7186,7 +7263,8 @@ script, and nothing carries over between runs. Inside a script:
   `plot.line({ x, ys: [[...], ...], names, xLabel, yLabel, title })` draw;
 - `save("repaired.csv", pw.datasets.toCSV(dataset))` shows a button *Save
   repaired.csv (1.2 MB)*: the file is saved when it is pressed, never by the
-  script. It takes text only, at most 50 MB for all files of a run; the same
+  script. It takes text, or a [report](#pictures-in-a-report), into which the page draws the
+  pictures; at most 50 MB of text for all files of a run; the same
   name again replaces the file, and the next run removes the buttons. A CSV
   file saved so opens in the page as a new study, with the same numbers;
 - `confirmation` is the page's blind-mode log and what it hides, as they were when the
@@ -10384,9 +10462,11 @@ pw.writePairedModelReport(await pw.pairedModelComparison(cal, a, b), { title: "3
   `paired-predictions.csv`, `sample-coverage.csv`, `by-specimen.csv`,
   `by-batch.csv`, `paired-intervals.csv` (those that are not empty) with
   PATworks' column names (`RMSE_A`, `DeltaRMSE`, `OriginalRowA`, ...),
-  numbers at 15 significant digits and flags as 1/0. Differences: no PNG
-  plots (`figures` is empty), no folder (nothing is written, so
-  `ReportFolderNotEmpty` has no counterpart), `OriginalRowA`/`B` 0-based.
+  numbers at 15 significant digits and flags as 1/0. With `includePlots: true`
+  it is a promise of the same page with two figures per response, the errors of both
+  models and the change per batch, specimen or split, and with its tables inside it.
+  Differences: `includePlots` is false unless asked for, no folder (nothing is
+  written, so `ReportFolderNotEmpty` has no counterpart), `OriginalRowA`/`B` 0-based.
 
 Checked (`tools/check_uncert2.mjs`, `tests/uncert2_reference.rs`): PATworks'
 `PairedWorkflowReportTest` (escaped title and response name, interval text,
@@ -12954,8 +13034,8 @@ identifiers. Indices and fold numbers are 0-based.
   of `mrg32k3a` substreams per batch (see the section): other numbers for
   the same seed. `maxMemoryMB` is accepted (the port works channel by
   channel); `Metadata` is not ported; results hold no `Version`.
-  `writeSpectralPrecisionReport` returns its files as content (no PNG plots
-  or .mat file); its CSVs write numbers with 15 significant digits,
+  `writeSpectralPrecisionReport` returns its files as content (figures with
+  `includePlots: true`, no .mat file); its CSVs write numbers with 15 significant digits,
   booleans as 1/0 and 0-based rows.
 <!-- wave 7: adaptation group -->
 - **TOP, DOP and CCA need their data**: without `Metadata.XSource` PATworks

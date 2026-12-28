@@ -7,13 +7,14 @@
 
 import { spectrumMark } from "./batches.js";
 import { stepName, walkSteps } from "./contract.js";
+import { functions as figureFunctions } from "./report-figures.js";
 import { functions as partFunctions } from "./report-parts.js";
 import { functions as reportFunctions, whole } from "./reports.js";
 import { functions as validationFunctions } from "./report-validation.js";
 import { entryLabel } from "./sample-table.js";
 
 export function functions(needs) {
-  const { API_VERSION, Dataset, PatworksError, buildId, findColumn, labelsOf, nativeScore, numbersOf, onlyOptions, permutationImportance, regressionStatistics, resolveSteps, responsePlace, rowsOfFit, scoreResponse, shown, sprintfG, stable, writtenApart } = needs;
+  const { API_VERSION, Dataset, PatworksError, buildId, findColumn, labelsOf, nativeScore, numbersOf, onlyOptions, permutationImportance, plots, regressionStatistics, resolveSteps, responsePlace, rowsOfFit, scoreResponse, shown, sprintfG, stable, writtenApart } = needs;
   const { badOption, draft, reportError, settingsFile, textGiven, titleOf } = reportFunctions(needs);
 
   // -------------------------------- the evidence of a calibration, as data
@@ -857,7 +858,7 @@ export function functions(needs) {
   };
 
   /** What an item does without, as it does not apply to the model or the data: codes of this API, and identifiers of PATworks (notApplicable.m). */
-  const NOT_APPLICABLE = new Set(["UNSUPPORTED_MODEL", "UNKNOWN_RESPONSE", "NON_FINITE", "NOT_CALIBRATION", "patworks:diagnostics:InfluenceUnsupported", "patworks:diagnostics:InfluenceComponents", "patworks:diagnostics:InfluenceCalibrationOnly", "patworks:diagnostics:InfluencePrefix", "patworks:report:TooFewSamples"]);
+  const NOT_APPLICABLE = new Set(["UNSUPPORTED_MODEL", "UNKNOWN_RESPONSE", "NON_FINITE", "NOT_CALIBRATION", "patworks:diagnostics:InfluenceUnsupported", "patworks:diagnostics:InfluenceComponents", "patworks:diagnostics:InfluenceCalibrationOnly", "patworks:diagnostics:InfluencePrefix", "patworks:report:TooFewSamples", "patworks:featureSelection:InvalidModel", ...["UnsupportedModel", "NoScores", "NoLoadings", "NoWeights", "NoCoefficients", "NoExplainedVariance", "Components", "NoReference", "TooFewSamples", "NeedsData", "NoSimultaneous", "Axis", "Classifier", "ClassScoresModel", "Classes", "TimeColumn"].map((name) => `patworks:plot:${name}`)]);
 
   /** { notShown, warnings, guarded }: what an item that cannot be made leaves behind. */
   function guarding(heldBack) {
@@ -873,7 +874,9 @@ export function functions(needs) {
         return await run();
       } catch (error) {
         const own = error?.code === "UNSUPPORTED_MODEL";
-        const expected = own || NOT_APPLICABLE.has(error?.code) || NOT_APPLICABLE.has(error?.details?.id);
+        // (The figures have PATworks' identifier at the end of their messages alone.)
+        const said = /\((patworks:[\w:]+)\)$/.exec(error?.message)?.[1];
+        const expected = own || [error?.code, error?.details?.id, said].some((one) => NOT_APPLICABLE.has(one));
         // (A message can quote a column of the test samples.)
         const message = heldBack && !own && !calOnly ? "its message is not given while the test results are held back" : withoutId(String(error?.message ?? error).replace(/\s+/g, " ").trim());
         const id = error?.details?.id ?? error?.code ?? error?.name ?? "no identifier";
@@ -962,8 +965,17 @@ export function functions(needs) {
     }
   }
 
-  /** calibrationEvidence() of data that nobody can change any more. */
-  async function evidenceOf(NAME, fitted, cal, test, options) {
+  /** `whole` with the references that a model of several responses learned from, in its order and under its names, which its own functions ask for; null for a model of one. */
+  function underItsNames(whole, { responseNames }) {
+    if (!(responseNames?.length > 1)) return null;
+    const references = pictures.referencesOf(whole, responseNames);
+    if (!references) return whole; // (the model says what is not there)
+    const { responseName, responseUnit, y, ...rest } = whole.response(0);
+    return new Dataset({ ...rest, ...references });
+  }
+
+  /** calibrationEvidence() of data that nobody can change any more. `drawn`: with `figures`, those of the page (report-figures.js). */
+  async function evidenceOf(NAME, fitted, cal, test, options, drawn = false) {
     const whole = cal;
     const chosen = chosenResponse(cal, options.response ?? 0);
     cal = chosen.cal;
@@ -973,7 +985,7 @@ export function functions(needs) {
     const { confirmation, heldBack, forModel, ids } = begun;
     test = begun.test;
     const cv = crossValidated(NAME, options.crossValidation, chosen);
-    const asked = sectionsAsked(NAME, options.sections, SECTIONS, LATER);
+    const asked = sectionsAsked(NAME, options.sections, SECTIONS);
     // (Of a search and a bootstrap the rows are held to those of cal: one with test samples in it would tell their results.)
     const rowsKnown = { byRows: begun.byRows, testIds: begun.shared, heldBack: begun.hides, wayOut: confirmation.wayOut };
     const foldsCertain = checkFolds(options.crossValidation, cv, cal, cal.y, rowsKnown, chosen);
@@ -1042,7 +1054,7 @@ export function functions(needs) {
     const coefficients = await of("interpretation", "Regression vector", async () => parts.coefficientsOf(fitted, chosen));
     const selection = search && (await of("selection", "Search result", async () => parts.selectionOf(search, units, searchCertain)));
     const uncertainty = bootstrap && (await of("uncertainty", "Bootstrap result", async () => parts.uncertaintyOf(bootstrap, vectorOf(fitted, chosen), bootstrapCertain, fitted, chosen)));
-    const cooks = await of("diagnostics", "Cook's distance of the calibration samples", () => parts.cooksOf(fitted, fitted.responseNames ? whole : cal, sameIds, chosen));
+    const cooks = await of("diagnostics", "Cook's distance of the calibration samples", () => parts.cooksOf(fitted, underItsNames(whole, fitted) ?? cal, sameIds, chosen));
     let interpretation = null;
     if (asked.has("interpretation")) {
       const vip = await of("interpretation", "Variable importance (VIP)", async () => {
@@ -1054,6 +1066,8 @@ export function functions(needs) {
       const importance = coefficients || vip ? null : await of("interpretation", "Permutation importance", () => parts.importanceOf(fitted, cal, forModel, heldBack ? [] : reference.y, fitted.responseNames?.length > 1 ? placeOf(fitted.responseNames, chosen) : null), false);
       interpretation = parts.interpretationOf(fitted, { coefficients, vip, loadings, scores, importance });
     }
+    const time = asked.has("performance") ? pictures.timeColumn(cal) : null;
+    if (time && findColumn(cal, time).type !== "text") add("time", false, `The calibration set has a column ${time}: residuals are also shown against time under Performance, to reveal drift.`);
     if (cv && !foldsCertain && !(selection && search === options.crossValidation)) unsureOf("cross-validation", begun, add);
     if (selection && !searchCertain) unsureOf("search", begun, add);
     const ofSearch = selection ? parts.responsesOf(search) : [];
@@ -1099,15 +1113,15 @@ export function functions(needs) {
       seeds: [...(cv?.seeds ?? []), ...(selection && search !== options.crossValidation ? seedsOf(search, "Search", Boolean(search.candidateIndices)) : []), ...(uncertainty ? seedsOf(bootstrap, "Bootstrap", true) : []), ...(interpretation?.importance ? [`Permutation importance: seed = ${interpretation.importance.seed}`] : [])],
     };
     if (e.diagnostics && e.limits) e.diagnostics.outside = parts.outsideRows(e.samples, e.limits);
+    // (Of the test set the figures get what the model may see and the references of this report, none while they are held back.)
+    if (drawn) e.figures = await guarded("Figures", () => pictures.ofCalibration(e, { fitted, cal, whole, chosen, test: forModel, reference: reference.y, predicted, testPredicted, crossValidated: cv?.values ?? null, crossValidation: options.crossValidation, search, bootstrap }, { asked, many: wordsFor(cal)[1], guarded }));
     return e;
   }
 
   // ----------------------------------------- the report of a calibration, as a page
 
-  /** The sections of a calibration's report that are here, in their order; and those that PATworks has besides, with why they are not. */
-  const SECTIONS = ["summary", "data", "pipeline", "selection", "performance", "diagnostics", "interpretation", "uncertainty", "provenance"];
-  const LATER = { preprocessing: "pictures are not drawn yet; Pipeline lists the steps" };
-  const NO_PICTURES = "pictures are not drawn yet; the numbers behind them are in the tables";
+  /** The sections of a calibration's report, in their order. */
+  const SECTIONS = ["summary", "data", "pipeline", "preprocessing", "selection", "performance", "diagnostics", "interpretation", "uncertainty", "provenance"];
   const HELD_BACK = "Held back: the test references were not used for this report.";
 
   function notesGiven(name, { notes = [] }) {
@@ -1116,12 +1130,11 @@ export function functions(needs) {
     return lines;
   }
 
-  function sectionsAsked(name, sections, all, later) {
+  function sectionsAsked(name, sections, all) {
     if (sections === undefined) return new Set(all);
     const list = typeof sections === "string" ? [sections] : sections;
     if (!Array.isArray(list) || !list.length) throw badOption(`sections of ${name} must be a list of ${all.map(shown).join(", ")}; got ${shown(sections)}.`);
     for (const section of list) {
-      if (Object.hasOwn(later, section)) throw badOption(`sections of ${name}: ${section} is not here yet (PATworks has it). There are ${all.join(", ")}.`);
       if (!all.includes(section)) throw badOption(`sections of ${name} must be of ${all.map(shown).join(", ")}; got ${shown(section)}.`);
     }
     return new Set(list);
@@ -1179,7 +1192,8 @@ export function functions(needs) {
   /**
    * What the pages of both reports share: the builder with its words, `missing()`
    * (what the evidence lacks, once, in the first section that the page has), and
-   * `finished()`, which adds the Provenance and gives the content.
+   * `draw(...keys)`, which puts the figures of these names in, those that there are,
+   * and `finished()`, which adds the Provenance and gives the content.
    */
   function pageOf(e, cal, { title, author, engineBuild, held = HELD_BACK }) {
     const { heldBack } = e;
@@ -1197,6 +1211,11 @@ export function functions(needs) {
     };
     /** What a section of its own lacks, there. */
     const lacking = (section) => say(e.notShown.filter((one) => one.section === section));
+
+    const draw = (...keys) => keys.forEach((key) => {
+      const { figure, caption, width } = e.figures?.get(key) ?? {};
+      if (figure) builder.addFigure(figure, { caption, width });
+    });
 
     function finished({ asked, crossValidation, name, ...more }) {
       const provenance = {
@@ -1220,7 +1239,7 @@ export function functions(needs) {
       }
       return content({ name: `${name}${heldBack ? "-blind" : ""}.html`, heldBack, provenance, ...more, checks: e.checks, warnings: e.warnings });
     }
-    return { builder, note, plain, list, missing, lacking, finished };
+    return { builder, note, plain, list, missing, lacking, draw, finished };
   }
 
   /**
@@ -1242,10 +1261,10 @@ export function functions(needs) {
     checkSets(NAME, cal, test);
     const [author, title] = [textGiven(`author of ${NAME}`, options.author), titleOf(NAME, options, null)];
     const lines = notesGiven(NAME, options);
-    const asked = sectionsAsked(NAME, options.sections, SECTIONS, LATER);
+    const asked = sectionsAsked(NAME, options.sections, SECTIONS);
     const { crossValidation, search, bootstrap, response, units: given, groupColumn, confirmation } = options;
     const own = stable([cal, test ?? null, { crossValidation, search, bootstrap, sections: [...asked], response, ...(given === undefined ? {} : { units: given }), ...(groupColumn === undefined ? {} : { groupColumn }), confirmation }]);
-    const e = await evidenceOf(NAME, fitted, ...own);
+    const e = await evidenceOf(NAME, fitted, ...own, true);
     // From here on the page has the evidence, and of the data cal alone: what is held back is not at hand.
     return calibrationPage(e, own[0], { title, author, lines, asked, engineBuild: await buildId().catch(() => "unavailable") });
   }
@@ -1260,7 +1279,7 @@ export function functions(needs) {
     const axis = `${cal.axisName || "variable"}${cal.axisUnit ? ` (${cal.axisUnit})` : ""}`;
     const label = `${response.name}${bracket}`;
     const page = pageOf(e, cal, { title: title ?? `Calibration report: ${response.name}`, author, engineBuild });
-    const { builder, note, plain, list, missing, finished } = page;
+    const { builder, note, plain, list, missing, lacking, draw, finished } = page;
 
     if (asked.has("summary")) {
       builder.addSection("Summary");
@@ -1279,14 +1298,15 @@ export function functions(needs) {
       if (asked.size === SECTIONS.length) {
         const without = [...(e.selection ? [] : ["Model selection (give `search`, a result of `plsPathSearch()`, `gridSearch()` or `screenPLS()`)"]), ...(e.uncertainty ? [] : ["Uncertainty (give `bootstrap`, a result of `bootstrapPLS()`)"])];
         if (without.length) note(`Not included: ${without.join(" and ")}.`);
-        builder.addNotShown(["Pictures", ...Object.keys(LATER).map(capital)], [NO_PICTURES, ...Object.values(LATER)]);
       }
     }
 
     if (asked.has("data")) {
       builder.addSection("Data");
-      note(`How to read: the table gives the range of the response and of the axis of each set${has("test") ? "; check that the test range lies inside the calibration range" : ""}.`);
+      note(`How to read: each ${one} is coloured by its reference value; look for ${many} that stand apart${has("test") ? ", and check in the table that the test range lies inside the calibration range" : `; the table gives the response range of the calibration set and the axis range of ${testSet ? "both sets" : "it"}`}.`);
       missing();
+      draw("spectra");
+      lacking("data");
       builder.addTable(e.sets.map((set) => ({ Set: set.set, N: set.n, ResponseMin: set.responseMin, ResponseMax: set.responseMax, AxisMin: set.axisMin, AxisMax: set.axisMax, NumVariables: set.variables })), { caption: `Samples, response and axis range per set (response: ${label}; axis: ${axis})` });
       if (groups.table) builder.addTable(groups.table.map((row) => ({ Group: row.group, Calibration: row.calibration, ...("test" in row ? { Test: row.test } : {}) })), { caption: `Samples per group (${groups.column}) and set`, maxRows: 60 });
       if (heldBack) plain(HELD_BACK);
@@ -1297,10 +1317,21 @@ export function functions(needs) {
       builder.addSection("Pipeline");
       note(`How to read: the steps run in this order on every new ${one}; each was fitted together with the model and is reused unchanged for prediction.`);
       missing();
+      draw("pipeline");
+      lacking("pipeline");
       builder.addTable(e.model.steps.map(({ step, name, settings, group }) => ({ Step: step, Name: name, Settings: settings, ...(e.model.steps.some((other) => other.group) ? { Group: group } : {}) })), { caption: "Steps of the fitted model", maxRows: 100 });
       if (e.model.used !== null) plain(`The ${many} have ${countOf(e.model.given, "variable")}; ${countOf(e.model.used, "value")} of each ${one} ${e.model.used === 1 ? "reaches" : "reach"} the model.`);
       const fit = e.said.filter(({ of }) => of === "the fit");
       if (fit.length) list("What the fit warned of", fit.map(({ text }) => ({ flagged: false, sentence: text })));
+    }
+
+    if (asked.has("preprocessing")) {
+      builder.addSection("Preprocessing");
+      note(`How to read: the raw ${many} and the ${many} after the preprocessing steps; differences that remain after preprocessing are what the model sees.`);
+      missing();
+      if (e.model.steps.length < 2) builder.addText("The model has no preprocessing steps.");
+      draw("preprocessing");
+      lacking("preprocessing");
     }
 
     // (Without its result a section is there only when it was asked for by name; the Summary says so otherwise.)
@@ -1309,7 +1340,7 @@ export function functions(needs) {
 
     if (asked.has("performance")) {
       builder.addSection("Performance");
-      note("How to read: predictions should follow the reference with a slope near 1 and a bias near 0, and their errors (prediction − reference) should show no pattern. Check whether errors of this size are acceptable for the intended use.");
+      note(`How to read: points should follow the 1:1 line with a slope near 1 and a bias near 0; residuals should scatter randomly around zero. The residual limits are the bias ± 2 SD${has("test") ? " and the Bland-Altman limits of agreement the bias ± 1.96 SD of the same differences (prediction − reference)" : " of the differences (prediction − reference)"}; check whether they are acceptable for the intended use.`);
       missing();
       if (heldBack) plain(HELD_BACK);
       builder.addMetrics(
@@ -1317,7 +1348,10 @@ export function functions(needs) {
         { caption: `Prediction metrics per set (errors in the response units${suffix}; SlopeSE = Syx / sqrt(sum((y - mean(y))²)); RPD = ReferenceSD / RMSE)` },
       );
       note("RPD is the sample SD of each set's reference values divided by its RMSE (SD/RMSE). RPDC uses fitted pairs, RPDCV uses out-of-fold pairs and RPDP uses held-out pairs. Compare reference ranges and sample counts before comparing ratios.");
+      draw("predicted", "predictedCV");
       if (e.crossValidationNote) note(e.crossValidationNote);
+      draw("residuals", "agreement", "time");
+      lacking("performance");
       const rest = e.said.filter(({ of }) => of !== "the fit");
       if (rest.length) list("Warnings", rest.map(({ of, text }) => ({ flagged: false, sentence: `${capital(of)}: ${text}` })));
       if (e.groupErrors) builder.addTable(e.groupErrors, { caption: `Errors per group (${groups.column}): RMSE and bias${bracket}; bias = mean of prediction − reference`, maxRows: 60 });
@@ -1340,9 +1374,10 @@ export function functions(needs) {
     return finished({ asked, crossValidation, name: "calibration-report", metrics: metrics.map((row) => ({ ...row })) });
   }
 
+  const pictures = figureFunctions({ Dataset, PatworksError, capital, placeOf, plots });
   const parts = partFunctions({ PatworksError, capital, cleaned, columnNames, countOf, describedModel, finite, isAre, listed, magnitude, ofTheFit, permutationImportance, placeOf, reportError, settingText, shown, sprintfG });
 
-  const { writeModelReport, writeValidationReport } = validationFunctions({ checkRun, chosenIn: parts.chosenIn, componentsCheck, scoreFits, testUse, unscoredOf, HELD_BACK, API_VERSION, Dataset, PatworksError, begin, capital, checkSets, cleaned, countOf, describedModel, draft, isAre, labelText: (label) => labelText(label), labelsOf, magnitude, nativeScore, noHidden, onlyOptions, placeOf, regressionStatistics, rowChecks, scoreResponse, settingText, settingsFile, shown, stable, titleOf });
+  const { writeModelReport, writeValidationReport } = validationFunctions({ guarding, pictures, checkRun, chosenIn: parts.chosenIn, componentsCheck, scoreFits, testUse, unscoredOf, HELD_BACK, API_VERSION, Dataset, PatworksError, begin, capital, checkSets, cleaned, countOf, describedModel, draft, isAre, labelText: (label) => labelText(label), labelsOf, magnitude, nativeScore, noHidden, onlyOptions, placeOf, regressionStatistics, rowChecks, scoreResponse, settingText, settingsFile, shown, stable, titleOf });
 
   // ------------------------------------ the evidence of a classification, as data
 
@@ -1450,7 +1485,7 @@ export function functions(needs) {
     return classEvidenceOf(NAME, fitted, ...stable([cal, test ?? null, options]));
   }
 
-  async function classEvidenceOf(NAME, fitted, cal, test, options) {
+  async function classEvidenceOf(NAME, fitted, cal, test, options, drawn = null) {
     const { groupColumn = "" } = options;
     if (typeof groupColumn !== "string") throw badOption(`groupColumn of ${NAME} must be a text; got ${shown(groupColumn)}.`);
     if (!cal.classes) throw reportError("NoClasses", `cal has no true classes: give them with pw.datasets.withClasses(cal, labels), or the name of a column.${cal.classProblem ? ` ${cal.classProblem}` : ""}`);
@@ -1515,7 +1550,7 @@ export function functions(needs) {
     if (cv?.pooled) add("cross-validation", false, "The cross-validation gives no single prediction for each calibration sample (its splits are repeated or partial), so it is not scored here.");
     classChecks(results, classes, detail, add);
 
-    return {
+    const e = {
       classes, className, testNote,
       model: { ...((await guarded("Steps of the fitted model", async () => describedModel(fitted))) ?? { text: fitted.modelType ?? "a model of its own", steps: [], settings: [] }), given: cal.cols, used: fitted.outputAxis?.length ?? null },
       metrics, confusion, classMetrics: confusion.flatMap((one) => classRows(one.set, one, classes)), assignments: detail,
@@ -1523,6 +1558,9 @@ export function functions(needs) {
       results, distances, scores,
       groups, checks: [...checks, ...groupChecks], seeds: cv?.seeds ?? [], said, exposures: confirmation.exposures, log: confirmation.log, heldBack, notShown, warnings,
     };
+    // (`drawn`: the sections whose figures the page has.)
+    if (drawn) e.figures = await guarded("Figures", () => pictures.ofClassification(e, { fitted, cal, test: forModel }, { asked: drawn, many: wordsFor(cal)[1], guarded }));
+    return e;
   }
 
   // ------------------------------------- the report of a classification, as a page
@@ -1565,10 +1603,10 @@ export function functions(needs) {
     checkSets(NAME, cal, test);
     const [author, title] = [textGiven(`author of ${NAME}`, options.author), titleOf(NAME, options, "Classification report")];
     const lines = notesGiven(NAME, options);
-    const asked = sectionsAsked(NAME, options.sections, CLASS_SECTIONS, {});
+    const asked = sectionsAsked(NAME, options.sections, CLASS_SECTIONS);
     const { crossValidation, groupColumn, confirmation } = options;
     const own = stable([cal, test ?? null, { crossValidation, ...(groupColumn === undefined ? {} : { groupColumn }), confirmation }]);
-    const e = await classEvidenceOf(NAME, fitted, ...own);
+    const e = await classEvidenceOf(NAME, fitted, ...own, asked);
     // From here on the page has the evidence, and of the data cal alone: what is held back is not at hand.
     return classificationPage(e, own[0], { title, author, lines, asked, engineBuild: await buildId().catch(() => "unavailable") });
   }
@@ -1578,7 +1616,7 @@ export function functions(needs) {
     const [calibrationSet, testSet] = e.sets;
     const has = (set) => metrics.some((row) => row.set === set);
     const [, many] = wordsFor(cal);
-    const { builder, note, plain, list, missing, finished } = pageOf(e, cal, { title, author, engineBuild, held: HELD_BACK_CLASSES });
+    const { builder, note, plain, list, missing, lacking, draw, finished } = pageOf(e, cal, { title, author, engineBuild, held: HELD_BACK_CLASSES });
     const label = (name) => name ?? NOT_ASSIGNED;
     const setName = (set) => capital(set);
     /** What cannot be shown belongs to its own section; the first section of the page says it where that one is not asked for. */
@@ -1614,13 +1652,14 @@ export function functions(needs) {
       list("", e.checks);
       if (lines.some((line) => line.trim())) builder.addText(["**Notes**", "", ...lines]);
       missing();
-      if (asked.size === CLASS_SECTIONS.length) builder.addNotShown("Pictures", "pictures are not drawn yet; the numbers behind them are in the tables");
     }
 
     if (asked.has("data")) {
       builder.addSection("Data");
-      note(`How to read: the table gives the number of samples per true class in each set${heldBack ? "; those of the test set are held back" : ""}.`);
+      note(`How to read: ${many} are coloured by their true class; the table gives the number of samples per class in each set${heldBack ? "; the classes of the test set are held back" : ""}.`);
       missing();
+      draw("spectra");
+      lacking("data");
       // The classes of the model, then others that occur, then samples without a true class (classCounts in classification.m).
       const sets = results.filter(({ set, truth }) => set !== "cross-validation" && (truth || !heldBack));
       const present = distinct([...classes, ...sets.flatMap(({ truth }) => truth ?? [])]);
@@ -1637,6 +1676,7 @@ export function functions(needs) {
       missing();
       if (heldBack) plain(HELD_BACK_CLASSES);
       for (const { set, order, counts } of e.confusion) {
+        draw({ calibration: "confusion", test: "confusionTest" }[set]);
         const truly = new Set(results.find((one) => one.set === set).truth);
         const names = columnNames(order.map((name) => `Predicted ${label(name)}`), ["TrueClass"]);
         builder.addTable(
@@ -1649,6 +1689,7 @@ export function functions(needs) {
         if (!heldBack) builder.addNotShown("Confusion matrix: test", `the test set is predicted but not scored: ${e.testNote}. Give it the true classes with pw.datasets.withClasses(test, labels) to score it.`);
         builder.addTable(distinct(test.predicted).map((name) => ({ PredictedClass: label(name), N: test.predicted.filter((one) => one === name).length })), { caption: `Predicted classes of the test set (${heldBack ? "the true classes are held back" : "no true classes to compare with"})` });
       }
+      lacking("performance");
       builder.addMetrics(e.classMetrics.map((row) => ({ Set: row.set, Class: row.class, N: row.n, Sensitivity: row.sensitivity, Specificity: row.specificity, Precision: row.precision })), { caption: "Sensitivity, specificity and precision per class and set" });
       if (e.assignments.length) builder.addTable(e.assignments.map((row) => ({ Set: row.set, N: row.n, OneClass: row.oneClass, NoClass: row.noClass, SeveralClasses: row.severalClasses })), { caption: "Assignments per set: samples assigned to one class, to no class and to several classes (not assigned samples count as misses)" });
       if (e.said.length) list("Warnings", e.said.map(({ of, text }) => ({ flagged: false, sentence: `${capital(of)}: ${text}` })));
@@ -1662,8 +1703,10 @@ export function functions(needs) {
     if (asked.has("distances")) {
       builder.addSection("Class distances");
       if (e.distances) {
-        note(e.distances[0].of === "SIMCA" ? "How to read: each sample's distance to each class model, relative to its limit; a sample is accepted by a class whose distance is at most 1." : "How to read: each sample's distance to the centroid of each class, in the score space of the model; it is assigned to the nearest.");
+        note(e.distances[0].of === "SIMCA" ? "How to read: each sample's distance to each class model, relative to its limit; a sample is accepted by a class whose distance is at most 1. The figure has the first two classes, the table all." : "How to read: each sample's distance to the centroid of each class, in the score space of the model; it is assigned to the nearest. The figure has the first two classes (its 1:1 line is as near to both), the table all.");
         missing();
+        draw("distances");
+        lacking("distances");
         const names = columnNames(classes.map((name) => `To ${name}`), FIXED);
         builder.addTable(perSample(e.distances, ({ distances }) => distances, names), { caption: "Distance of each sample to the classes" });
       } else {
@@ -1676,8 +1719,10 @@ export function functions(needs) {
     if (asked.has("scores")) {
       builder.addSection("Scores");
       if (e.scores) {
-        note(`How to read: samples of one class should have scores that lie together, apart from the others${testSet ? "; test samples should fall among the calibration samples of their class" : ""}.`);
+        note(`How to read: samples of one class should form a group separated from the others${testSet ? "; test samples should fall among the calibration samples of their class" : ""}.`);
         missing();
+        draw("scores");
+        lacking("scores");
         const names = Array.from({ length: e.scores[0].scores[0].length }, (_, k) => `LV${k + 1}`);
         builder.addTable(perSample(e.scores, ({ scores }) => scores, names), { caption: "Scores of each sample on the latent variables" });
       } else {

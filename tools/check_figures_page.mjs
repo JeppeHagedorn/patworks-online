@@ -512,6 +512,13 @@ plot(await pw.plots.spectra(new pw.Dataset({ ...some, responseName: name, axisNa
     const picture = await noted(page);
     check(`${at}: a picture 320 px wide shortens the name of the scale, and writes both of its numbers`, [picture.texts.some(({ text }) => /^Content of protein .*…$/.test(text)), picture.texts.filter(({ text }) => ["0.123456", "7.65432"].includes(text)).length, cut(picture)], [true, 2, []]);
     check(`${at}: ... with the last number of its axis`, picture.texts.some(({ text }) => /^1.?000.?000$|^1e6$|^1000000$/.test(text)), true);
+    // A label of the legend that is wider goes on in the next line, as the title does.
+    await page.evaluate(async (name) => {
+      const { figurePNG } = await import("./figure.js");
+      await figurePNG({ figure: 1, kind: "k", says: "s", panels: [{ x: { label: "x", domain: [0, 1] }, y: { label: "y", domain: [0, 1] }, marks: [{ mark: "rule", axis: "y", at: 0.5 }] }], legend: [{ label: `Same; below it ${name} is better`, colour: "reference", shape: "line" }, { label: "Other", colour: 1, shape: "circle" }] }, { width: 320 });
+    }, LONG);
+    const legend = (await noted(page)).texts.map(({ text }) => text);
+    check(`${at}: ... and all of a long label in the legend`, [legend.join(" ").includes(`Same; below it ${LONG} is better`), legend.includes("Other"), legend.some((text) => text.includes("…"))], [true, true, false]);
     // Samples outside whose long names differ at their ends, or in their middle.
     await run(page, `${SCORES}const names = { ends: (k) => \`2026-03-14 dryer 3 position A below the second window, repeat \${1001 + k}\`, middle: (k) => \`2026-03-14 dryer 3 position A, sample \${1001 + k} of the first campaign, below the second window\` };
 for (const name of Object.values(names)) plot(await pw.plots.scores(holding(ring), new pw.Dataset({ ...flat([0, 0, 0], { cols: 2 }), ids: [0, 1, 2].map(name) }), { ellipse: true }).catch((error) => error));`.replace("holding(ring)", "holding(ring, { transformLatent: async () => ({ scores: Float64Array.of(9, 0, 9, 4, 9, -4) }) })"));
@@ -1475,6 +1482,34 @@ section("many samples in a pixel, names of groups, and memory", async () => {
       if (what === "narrow") check(`${at}: the name of a narrow group is written so that it says which one it is, or not at all (${written.join(", ")})`, written.every((text) => all.includes(text) || /\d$/.test(text)) && written.length >= 3);
       else check(`${at}: eight groups with long names have eight names (${written[0]})`, written.length, 8);
     }
+
+    // Groups of one width have a name each, whole, however many there are; one that has no room at all is told.
+    const written = async (code) => {
+      await noted(page);
+      await run(page, code);
+      await canvasOf(page);
+      const { texts, upright } = await noted(page);
+      return { all: [...texts.map(({ text }) => text), ...upright] };
+    };
+    const lost = [];
+    for (const count of [2, 3, 4, 5, 6, 8]) {
+      const names = Array.from({ length: count }, (_, k) => `batch ${k + 1}`);
+      const { all } = await written(`plot(await pw.plots.splits(Array.from({ length: 40 }, (_, i) => i % 5), 40, { groupBy: Array.from({ length: 40 }, (_, i) => "batch " + (Math.floor((i * ${count}) / 40) + 1)) }));`);
+      lost.push(...names.filter((name) => !all.includes(name)).map((name) => `${name} of ${count}`), ...all.filter((text) => /no room/.test(text)));
+    }
+    check(`${at}: 2 to 8 groups of one width have all their names`, lost, []);
+    const { all: beside } = await written(`plot(await pw.plots.splits(Array.from({ length: 200 }, (_, i) => i % 5), 200, { groupBy: Array.from({ length: 200 }, (_, i) => (i < 99 ? "plant 1" : i < 198 ? "plant 2" : i < 199 ? "plant 3" : "plant 4")) }));`);
+    check(`${at}: a group too narrow for its name is told beside the axis`, [["plant 1", "plant 2"].every((name) => beside.includes(name)), beside.some((text) => /^Sample, by group.*1 name has no room/.test(text))], [true, true]);
+    const { all: designs } = await written(`plot(await pw.plots.cvSchemes(40, ["venetian", "contiguous", "random"], { numFolds: 4, groupBy: Array.from({ length: 40 }, (_, i) => Math.floor(i / 5)) }));`);
+    check(`${at}: the names of designs are whole, in two lines where they have no room in one`, ["venetian", "contiguous", "random"].filter((name) => !designs.some((text) => text === name || new RegExp(`^${name} \\(4 splits, \\d shared\\)$`).test(text))), []);
+
+    // No number of a range, and no setting, is lost in a box.
+    const { all: boxes } = await written(`const d = flat(Array.from({ length: 12 }, (_, i) => i), { cols: 300, value: (i, j) => Math.sin((i + 1) * (j + 1)) + i / 9 });
+plot(await pw.plots.pipeline(await pw.pipeline(pw.snv(), pw.selectRange({ start: d.axis[40], end: d.axis[210] }), pw.pls({ components: 2 })).fit(d), d));`);
+    const { all: options } = await written(`const regions = ["5700–6100 cm-1", "5100–6200 cm-1", "SavGol(W=15,P=2,D=1)"];
+plot(await pw.plots.searchPath({ results: regions.flatMap((region) => ["snv", "msc"].flatMap((scatter) => [1, 2].map((components) => ({ parameters: { region, scatter, components }, score: components + region.length, status: "passed" })))), bestIndex: 0, scoring: "rmse", direction: "minimize" }));`);
+    const whole = options.join(" ").replace(/\s/g, "");
+    check(`${at}: boxes keep both ends of a range and every setting`, [boxes.concat(options).filter((text) => text.includes("…")), ["5700–6100cm-1", "5100–6200cm-1", "SavGol(W=15,P=2,D=1)"].filter((text) => !whole.includes(text))], [[], []]);
 
     // Names that lie flat ask for no more height, and those that stand for theirs, also on a tablet that was turned.
     const flatly = (names) => `const names = ${JSON.stringify(names)}; plot(await pw.plots.confusion({ classes: names, counts: names.map((_, i) => names.map((_, j) => (i === j ? 9 : 1))) }));`;

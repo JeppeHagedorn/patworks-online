@@ -386,6 +386,11 @@ console.log("\nThe first call, which loads the file of the function\n");
   // reports.js, report-models.js, report-validation.js
   const assessed = await pw.assessMethodPerformance(tested(), { biasLimit: 1 });
   await first("writeMethodPerformanceReport()", () => [structuredClone(assessed), { title: "a" }], (fresh) => fresh.writeMethodPerformanceReport);
+  const pictured = (write) => (fresh) => async (result) => (await fresh[write](result, { includePlots: true })).files;
+  const compared = await pw.pairedModelComparison(scans(pw), { ids: scans(pw).ids, values: source.y.map((v) => v + 0.1) }, { ids: scans(pw).ids, values: source.y.map((v, i) => v + (i % 2) / 10) });
+  await first("writePairedModelReport(), with its figures", () => [structuredClone(compared)], pictured("writePairedModelReport"));
+  const precise = await pw.assessSpectralPrecision(scans(pw), { Material: scans(pw).ids.map(() => "m"), Preparation: scans(pw).ids.map((_, i) => `p${i >> 1}`) }, { numSimulations: 0 });
+  await first("writeSpectralPrecisionReport(), with its figures", () => [structuredClone(precise)], pictured("writeSpectralPrecisionReport"));
   await first("writeValidationReport()", async (fresh) => [await fresh.crossValidate(fresh.pipeline(fresh.pls({ components: 1 })), scans(fresh), { folds: 4 }), scans(fresh), { title: "a", batches: scans(fresh).ids.map((_, i) => `b${i % 2}`) }], (fresh) => async (...args) => (await fresh.writeValidationReport(...args)).html.replace(/Created \S+/, ""));
   await first("writeModelReport()", async (fresh) => [await fitted(fresh), scans(fresh), null, { title: "a", provenance: { Source: "b", deep: { c: ["d"] } } }], (fresh) => async (...args) => (await fresh.writeModelReport(...args)).html.replace(/created \(UTC\).{60}|Created \S+/g, ""));
   await first("report.create()", () => ["a", { subtitle: "b", author: "c" }], (fresh) => async (...args) => (await fresh.report.create(...args)).content().html.replace(/Created \S+/, ""));
@@ -410,6 +415,8 @@ console.log("\nThe first call, which loads the file of the function\n");
     await held("calibrationEvidence", `calibrationEvidence(), test results ${testResultsShown ? "shown" : "held back"}`, () => [fittedThere, scans(inside), newer(), { crossValidation: structuredClone(cv), units: "%", confirmation: { testResultsShown, exposures: [{ how: "script" }] } }], calibrationEvidence);
     await held("calibration", `report.calibration(), test results ${testResultsShown ? "shown" : "held back"}`, () => [fittedThere, scans(inside), newer(), { crossValidation: structuredClone(cv), notes: ["a"], sections: ["summary", "performance"], confirmation: { testResultsShown, exposures: [{ how: "script" }] } }], async (...args) => (await inside.report.calibration(...args)).html.replace(/Created \S+/, ""));
   }
+  await held("withPlots", "writePairedModelReport(), with its figures, its file loaded", () => [structuredClone(compared)], pictured("writePairedModelReport")(inside));
+  await held("writeMethodPerformanceReport", "writeMethodPerformanceReport(), with its figures", () => [structuredClone(assessed), { title: "a" }], async (...args) => (await inside.writeMethodPerformanceReport(...args)).files);
   await first("alignMeasurements()", () => [taken(), [2, 4].map(assay), 7200, { lag: 60, causal: true, values: hours.map((hour) => [hour, hour ** 2]) }], (fresh) => fresh.alignMeasurements, later);
 }
 

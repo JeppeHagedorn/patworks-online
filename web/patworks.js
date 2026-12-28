@@ -12925,17 +12925,15 @@ function csvTable(table) {
 }
 
 function htmlTable(table) {
-  const lines = [`<div class="scroll"><table><thead><tr>${table.columns.map((c) => `<th>${escapeHTML(reportHeading(c))}</th>`).join("")}</tr></thead><tbody>`];
-  for (const row of table.rows) {
-    const cells = table.columns.map((c) => {
+  const head = table.columns.map((c) => escapeHTML(reportHeading(c)).replace(/([a-z])(?=[A-Z])/g, "$1<wbr>"));
+  const rows = table.rows.map((row) =>
+    table.columns.map((c) => {
       const v = row[c];
       if (typeof v === "number") return Number.isNaN(v) ? "N/E" : sprintfG(v, 5);
       return escapeHTML(v === null || v === undefined ? "" : v);
-    });
-    lines.push(`<tr>${cells.map((v) => `<td>${v}</td>`).join("")}</tr>`);
-  }
-  lines.push("</tbody></table></div>");
-  return lines;
+    }),
+  );
+  return [`${tableFor([head, ...rows])}<thead><tr>${head.map((name) => `<th>${name}</th>`).join("")}</tr></thead><tbody>`, ...rows.map(rowHTML), "</tbody></table></div>"];
 }
 
 const REPORT_STYLE = [
@@ -12959,20 +12957,37 @@ const REPORT_STYLE = [
   "</style>",
 ].join("\n");
 
+/** On paper the tables of the two reports below are whole: the rules of the others (MORE_STYLE in reports.js), and columns that go down to their longest number or word; one of 14 letters or more (longCell) may break anywhere, a heading before a capital, and 1.2e-05 nowhere. */
+const TABLES_STYLE = REPORT_STYLE.replace("</style>", `wbr{display:none}
+@page{size:landscape;margin:12mm}
+@media print{body{max-width:none;padding:0;background:#fff;font-size:9pt}.scroll,table{overflow:visible}table{font-size:7pt}thead{display:table-header-group}tr{break-inside:avoid}h2{break-after:avoid}thead th,td{padding:2pt 3pt;vertical-align:top}wbr{display:inline}.long{overflow-wrap:anywhere}td.long{min-width:7em}td.long:last-child{min-width:12em}.tight{font-size:6.5pt}.small{white-space:nowrap}}
+@media print and (orientation:portrait){table{font-size:6pt}thead th,td{padding:2pt 1.5pt}td.long:last-child{min-width:7em}.tight{font-size:5pt}}
+</style>`);
+/** The opening of a table of these `rows` of escaped text: "tight" where its columns, each as wide as its longest word (a .long one 10 letters), are more than an upright page takes at 6 pt; its letters are smaller on paper. */
+const tableFor = (rows) => {
+  const longest = (text) => text.split(/\s+|-(?=[a-z])|<wbr>/).reduce((most, { length }) => Math.max(most, length > 13 ? 10 : length), 0);
+  const letters = rows[0].reduce((sum, _, j) => sum + Math.max(...rows.map((row) => longest(row[j]))), 0);
+  return `<div class="scroll"><table${letters > 120 ? ' class="tight"' : ""}>`;
+};
+const rowHTML = (cells) => `<tr>${cells.map((v) => `<td${longCell(v)}>${v}</td>`).join("")}</tr>`;
+const longCell = (text) => (/\S{14}/.test(text) ? ' class="long"' : /\de-\d+$/.test(text) ? ' class="small"' : "");
+
 const columnsOf = (rows, fallback) => (rows.length ? Object.keys(rows[0]).filter((k) => !Array.isArray(rows[0][k])) : fallback);
 const tableOf = (rows, columns) => ({ columns: columns ?? columnsOf(rows, []), rows });
+/** A report as it is; with includePlots a promise of it with the figures of `result`. */
+const plotted = (kind, content, result, { includePlots }) => (includePlots ? viaPart(reportPart, "withPlots", [kind, content, stable(result)], false) : content);
 
 /**
  * The report of an assessSpectralPrecision result
  * (patworks.validation.writeSpectralPrecisionReport), as content to save
  * or download instead of a folder: { html (index.html), files ({ name:
  * text }: index.html, settings.json and one CSV per table, PATworks' file
- * names), tables (the CSV names, in PATworks' order), figures ([]: the
- * plots are not ported) }. CSV numbers have 15 significant digits,
+ * names), tables (the CSV names, in PATworks' order), figures ([]) }. CSV numbers have 15 significant digits,
  * booleans are 1/0, row indices 0-based; the HTML is PATworks' page
  * (recommendation, design notes, summary tables with N/E for not
- * estimable, the list of evidence files). options: includePlots (accepted,
- * no figures).
+ * estimable, the list of evidence files). options: includePlots (false;
+ * PATworks' true): a promise of the same with a figure per condition, and
+ * with its files in the page's links (withPlots() in reports.js).
  */
 export function writeSpectralPrecisionReport(assessment, options = {}) {
   onlyOptions("writeSpectralPrecisionReport()", options, ["includePlots"], ["includePlots"]);
@@ -13021,7 +13036,7 @@ export function writeSpectralPrecisionReport(assessment, options = {}) {
   const o = a.options;
   const html = [
     `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Spectral precision</title>`,
-    REPORT_STYLE,
+    TABLES_STYLE,
     "</head><body>",
     "<h1>Spectral repeatability and reproducibility</h1>",
     `<p>${a.observations.length} scans used, ${a.exclusions.length} excluded, ${conditions.length} condition(s), ${a.axis.length} spectral channels in ${escapeHTML(a.units)}. Planning scope is ${escapeHTML(o.scope)}. Method of moments on pairs of scans of one material; signed estimates can be negative, reported variances are nonnegative. N/E means not estimable.</p>`,
@@ -13049,7 +13064,7 @@ export function writeSpectralPrecisionReport(assessment, options = {}) {
   html.push(`<li><a href="settings.json">Settings</a></li></ul></body></html>`);
   const page = html.join("\n") + "\n";
   files["index.html"] = page;
-  return { html: page, files, tables, figures: [] };
+  return plotted("precision", { html: page, files, tables, figures: [] }, a, options);
 }
 
 /** How instrument errors propagate into predictions: (model, X, { noiseSD, shiftSD, ... }) => { monteCarloMean, totalAnalyticalSD, intervalLower, intervalUpper, components, ... }. See validation-studies.js. */
@@ -15147,14 +15162,13 @@ function pairedCSV(rows, order) {
  * (patworks.validation.writePairedModelReport), as content to save or
  * download instead of a folder: { html (comparison.html), files ({ name:
  * text }: comparison.html and the CSV tables, PATworks' file names),
- * tables (the CSV names, in PATworks' order), figures ([]: the plots are
- * not ported) }. The page is PATworks': the per-response table (pairs,
+ * tables (the CSV names, in PATworks' order), figures ([]) }. The page is PATworks': the per-response table (pairs,
  * RMSE, MAE, bias, SEP, Syx and slope of both models and their
  * differences, %.5g), the bootstrap intervals when present and the list of
  * evidence tables. CSV columns carry PATworks' names; numbers have 15
  * significant digits, flags are 1/0, OriginalRowA/B 0-based (the result's
  * rowA/rowB). options: title ("Paired model comparison"), includePlots
- * (accepted, no figures).
+ * (as in writeSpectralPrecisionReport()): two figures per response.
  */
 export function writePairedModelReport(comparison, options = {}) {
   onlyOptions("writePairedModelReport()", options, ["title", "includePlots"], ["includePlots"]);
@@ -15164,24 +15178,19 @@ export function writePairedModelReport(comparison, options = {}) {
   }
   const title = options.title ?? "Paired model comparison";
   if (typeof title !== "string") throw new PatworksError("INVALID_OPTION", `title of writePairedModelReport() must be text; got ${shown(title)}.`);
-  if (options.includePlots !== undefined) flag(options.includePlots, "includePlots");
   const c = comparison;
   const heading = escapeHTML(title);
   const names = c.modelNames.map(escapeHTML);
   const g5 = (v) => sprintfG(v, 5);
   const html = [
     `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${heading}</title>`,
-    REPORT_STYLE,
+    TABLES_STYLE,
     "</head><body>",
     `<h1>${heading}</h1><p>Differences are ${names[1]} minus ${names[0]}. Negative changes in RMSE or MAE favor ${names[1]}. Bias uses prediction minus reference.</p>`,
     `<p>Evidence from ${escapeHTML(c.source)}. Pairing uses ${escapeHTML(c.identity)}. Each eligible held-out appearance contributes its recorded evaluation weight.</p>`,
-    `<div class="scroll"><table><thead><tr><th>Response</th><th>Usable pairs</th><th>Excluded pairs</th><th>Unique tested scans</th><th>${names[0]} RMSE</th><th>${names[1]} RMSE</th><th>RMSE difference</th><th>MAE difference</th><th>Bias difference</th><th>${names[0]} SEP</th><th>${names[1]} SEP</th><th>${names[0]} Syx</th><th>${names[1]} Syx</th><th>${names[0]} Slope</th><th>${names[1]} Slope</th></tr></thead><tbody>`,
   ];
-  for (const s of c.summary) {
-    const cells = [escapeHTML(s.response), String(s.pairs), String(s.appearances - s.pairs), String(s.uniqueSamples), ...[s.rmseA, s.rmseB, s.deltaRMSE, s.deltaMAE, s.deltaBias, s.sepA, s.sepB, s.syxA, s.syxB, s.slopeA, s.slopeB].map(g5)];
-    html.push(`<tr>${cells.map((v) => `<td>${v}</td>`).join("")}</tr>`);
-  }
-  html.push("</tbody></table></div>");
+  const rows = c.summary.map((s) => [escapeHTML(s.response), String(s.pairs), String(s.appearances - s.pairs), String(s.uniqueSamples), ...[s.rmseA, s.rmseB, s.deltaRMSE, s.deltaMAE, s.deltaBias, s.sepA, s.sepB, s.syxA, s.syxB, s.slopeA, s.slopeB].map(g5)]);
+  html.push(`${tableFor([["Response", "Usable", "Excluded", "Unique", "", "", ...Array(3).fill("difference"), ...Array(6).fill("")], ...rows])}<thead><tr><th>Response</th><th>Usable pairs</th><th>Excluded pairs</th><th>Unique tested scans</th><th class="long">${names[0]} RMSE</th><th class="long">${names[1]} RMSE</th><th>RMSE difference</th><th>MAE difference</th><th>Bias difference</th><th class="long">${names[0]} SEP</th><th class="long">${names[1]} SEP</th><th class="long">${names[0]} Syx</th><th class="long">${names[1]} Syx</th><th class="long">${names[0]} Slope</th><th class="long">${names[1]} Slope</th></tr></thead><tbody>`, ...rows.map(rowHTML), "</tbody></table></div>");
   const entries = [
     ["summary", "summary.csv", "Per-response metrics"],
     ["appearances", "paired-predictions.csv", "Paired predictions, weights and inclusion"],
@@ -15203,15 +15212,15 @@ export function writePairedModelReport(comparison, options = {}) {
   if (c.intervals.length) {
     html.push(
       `<h2>Paired uncertainty</h2><p>${sprintfG(100 * c.confidence, 4)}% percentile intervals resample whole ${escapeHTML(c.bootstrapUnit)} units with their paired predictions. They condition on the fitted models and the observed validation design.</p>`,
-      "<table><thead><tr><th>Response</th><th>Difference</th><th>Lower</th><th>Upper</th><th>Eligible units</th><th>Valid draws</th></tr></thead><tbody>",
+      `<div class="scroll"><table><thead><tr><th>Response</th><th>Difference</th><th>Lower</th><th>Upper</th><th>Eligible units</th><th>Valid draws</th></tr></thead><tbody>`,
     );
-    for (const b of c.intervals) html.push(`<tr><td>${escapeHTML(b.response)}</td><td>${escapeHTML(b.metric)}</td><td>${g5(b.lower)}</td><td>${g5(b.upper)}</td><td>${String(b.clusters)}</td><td>${String(b.validReplicates)}</td></tr>`);
-    html.push("</tbody></table>");
+    for (const b of c.intervals) html.push(`<tr><td class="long">${escapeHTML(b.response)}</td><td>${escapeHTML(b.metric)}</td><td>${g5(b.lower)}</td><td>${g5(b.upper)}</td><td>${String(b.clusters)}</td><td>${String(b.validReplicates)}</td></tr>`);
+    html.push("</tbody></table></div>");
   }
   html.push("<h2>Evidence tables</h2><ul>", ...links, "</ul></body></html>");
   const page = html.join("\n") + "\n";
   files["comparison.html"] = page;
-  return { html: page, files, tables, figures: [] };
+  return plotted("comparison", { html: page, files, tables, figures: [] }, c, options);
 }
 
 // ============================================================ end of uncertainty and filter completions (wave 8)
@@ -20807,28 +20816,30 @@ export function assessMethodPerformance(...args) {
 }
 
 // ---- reports
-const reportPart = laterPart("The reports", () => import("./reports.js"), () => ({ API_VERSION, PatworksError, REPORT_STYLE, escapeHTML, onlyOptions, shown, sprintfG }));
-const modelReportPart = laterPart("The reports", () => import("./report-models.js"), () => ({ API_VERSION, Dataset, PatworksError, REPORT_STYLE, buildId, escapeHTML, findColumn, labelsOf, nativeScore, numbersOf, onlyOptions, permutationImportance, regressionStatistics, resolveSteps, responsePlace, rowsOfFit: (fitted) => fitRows.get(fitted), scoreResponse, shown, sprintfG, stable, writtenApart }));
-/** The result of assessMethodPerformance() as one page to save, its tables inside it as CSV files: (assessment, { title }) => { name, html, files, tables, notShown, ... }. See reports.js. */
+const reportPart = laterPart("The reports", () => import("./reports.js"), () => ({ API_VERSION, PatworksError, REPORT_STYLE, escapeHTML, onlyOptions, plots, shown, sprintfG, stable }));
+const modelReportPart = laterPart("The reports", () => import("./report-models.js"), () => ({ API_VERSION, Dataset, PatworksError, REPORT_STYLE, buildId, escapeHTML, findColumn, labelsOf, nativeScore, numbersOf, onlyOptions, permutationImportance, plots, regressionStatistics, resolveSteps, responsePlace, rowsOfFit: (fitted) => fitRows.get(fitted), scoreResponse, shown, sprintfG, stable, writtenApart }));
+/** The result of assessMethodPerformance() as one page to save, its tables inside it as CSV files: (assessment, { title, includePlots }) => { name, html, files, tables, figures, notShown, ... }. See reports.js. */
 export function writeMethodPerformanceReport(...args) {
   return viaPart(reportPart, "writeMethodPerformanceReport", args, false);
 }
-/** A finished crossValidate(), nestedValidate() or search as one page and PATworks' CSV files, every row with its folds and predictions: (result, dataset, { title, groups, specimenIds, conditions, batches, splits, confirmation }) => { name, html, files, ... }. See report-validation.js. */
+/** A finished crossValidate(), nestedValidate() or search as one page and PATworks' CSV files, every row with its folds and predictions: (result, dataset, { title, groups, specimenIds, conditions, batches, splits, includePlots, confirmation }) => { name, html, files, ... }. See report-validation.js. */
 export function writeValidationReport(...args) {
   return viaPart(modelReportPart, "writeValidationReport", args);
 }
-/** A finished pls() model as one page: its errors on cal and test (or null), its coefficients and a description with a fingerprint: (fitted, cal, test, { title, provenance, crossValidation, confirmation, ... }) => { name, html, files, metrics, ... }. See report-validation.js; report.calibration() says more. */
+/** A finished pls() model as one page: its errors on cal and test (or null), its coefficients and a description with a fingerprint: (fitted, cal, test, { title, provenance, crossValidation, maxPlotComponents, confirmation, ... }) => { name, html, files, figures, metrics, ... }. See report-validation.js; report.calibration() says more. */
 export function writeModelReport(...args) {
   return viaPart(modelReportPart, "writeModelReport", args);
 }
 /** Reports as one page to save (patworks.report). See reports.js, and report-models.js for those of a model. */
 const reports = {
-  /** An empty report to fill: (title, { subtitle, author }) => a builder with addSection, addText, addTable, addMetrics, addKeyValue, addNotShown, and content(), which gives { name, html, files, ... }. */
+  /** An empty report to fill: (title, { subtitle, author }) => a builder with addSection, addText, addTable, addMetrics, addKeyValue, addFigure, addNotShown, and content(), which gives { name, html, files, ... }. */
   create: (...args) => viaPart(reportPart, "create", args, false),
   /** A fitted regression model as a report to hand over: (fitted, cal, test or null, { crossValidation, response, units, groupColumn, title, author, notes, sections, confirmation }) => { name, html, files, metrics, checks, notShown, heldBack, ... }. */
   calibration: (...args) => viaPart(modelReportPart, "calibration", args),
   /** The same for a fitted classifier: (fitted, cal, test or null, { crossValidation, groupColumn, title, author, notes, sections, confirmation }) => { name, html, files, metrics, classMetrics, confusion, checks, ... }. */
   classification: (...args) => viaPart(modelReportPart, "classification", args),
+  /** Any report with figures of pw.plots: (report, [{ figure, caption }]) => the same with them. */
+  withFigures: (...args) => viaPart(reportPart, "withFigures", args, false),
 };
 export { reports as report };
 

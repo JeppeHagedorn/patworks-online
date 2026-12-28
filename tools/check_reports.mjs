@@ -44,6 +44,7 @@ import { pathToFileURL } from "node:url";
 import { familyChecks, loadEngine } from "./family_checks.mjs";
 import { opened, saidBy, without } from "./later_parts.mjs";
 import { spectrumMark } from "../web/batches.js";
+import { faultOf } from "../web/figure.js";
 import { csvText } from "../web/reports.js";
 
 const root = new URL("..", import.meta.url);
@@ -143,7 +144,7 @@ function reportFaults(a, report) {
 /** All that the page would ask a browser to fetch or run: whatever is in its tags, and in its style. */
 function reaches(html) {
   const policy = html.includes(`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'">`);
-  const ours = ["html", "head", "meta", "title", "style", "body", "h1", "h2", "p", "div", "table", "thead", "tbody", "tr", "th", "td", "wbr", "ul", "ol", "li", "a", "header", "nav", "section", "footer", "h3", "code", "strong"];
+  const ours = ["html", "head", "meta", "title", "style", "body", "h1", "h2", "p", "div", "table", "thead", "tbody", "tr", "th", "td", "wbr", "ul", "ol", "li", "a", "header", "nav", "section", "footer", "h3", "code", "strong", "figure", "figcaption", "br", "span"];
   const inside = [];
   for (const [tag, name, attributes] of html.matchAll(/<([a-z][a-z0-9]*)([^>]*)>/gi)) {
     if (!ours.includes(name.toLowerCase())) inside.push(tag);
@@ -156,7 +157,7 @@ function reaches(html) {
 console.log("\nThe report of a method's performance\n");
 const report = await pw.writeMethodPerformanceReport(full, {});
 check("every call gives a promise, also when the file is there", pw.writeMethodPerformanceReport(full, {}) instanceof Promise);
-check("a page and PATworks' files under its names, in its order", JSON.stringify(Object.keys(report.files)) === JSON.stringify(["index.html", ...FILES, "settings.json"]) && JSON.stringify(report.tables) === JSON.stringify(FILES) && report.files["index.html"] === report.html && report.name === "method-performance.html", Object.keys(report.files).join());
+check("a page and PATworks' files under its names, in its order", JSON.stringify(Object.keys(report.files).filter((name) => !name.startsWith("figure-"))) === JSON.stringify(["index.html", ...FILES, "settings.json"]) && JSON.stringify(report.tables) === JSON.stringify(FILES) && report.files["index.html"] === report.html && report.name === "method-performance.html", Object.keys(report.files).join());
 const faults = reportFaults(full, report);
 check(`every value of the ${Object.keys(HEADINGS).length} tables on the page and of the 14 files is that of the result, under its name`, !faults.length && Object.values(TABLE_OF).every((key) => full[key].length), faults.slice(0, 5).join("; "));
 check("what cannot be estimated is N/E on the page and NaN in a file; a criterion of the whole range says all", report.html.includes("<td>N/E</td>") && !/>NaN</.test(report.html) && /,NaN\n/.test(report.files["lowlevels.csv"]) && tablesOf(report.html).get("Criteria").rows.at(-1)[2] === "all");
@@ -164,7 +165,7 @@ check("the page asks for nothing from elsewhere", !reaches(report.html).length, 
 check("its links hold the files, letter for letter", [...FILES, "settings.json"].every((name) => linked(report.html, name) === report.files[name]));
 check("settings.json holds the options that were used, a limit that was not set as null", JSON.stringify(JSON.parse(report.files["settings.json"])) === JSON.stringify(full.options) && JSON.parse(report.files["settings.json"]).interceptLimits[0] === null);
 check("it counts scans and reports, and names units and scope", /<p>57 physical observations, 33 reportable units\. Measurement units are mg\/mL\. Precision scope is intermediate for 2 scan\(s\) per preparation\.<\/p>/.test(report.html));
-check("what is not in it is said, in the page too", report.figures.length === 0 && report.heldBack === false && report.notShown.length === 1 && report.notShown.every(({ item, reason, expected }) => expected && report.html.includes(`<li>${item}: ${reason}</li>`)));
+check("nothing is missing or held back", report.heldBack === false && !report.notShown.length && !report.html.includes("<h2>Not shown</h2>"));
 {
   const named = await pw.writeMethodPerformanceReport(full, { title: "Protein in milk, March" });
   check("title: the heading of the page and of its tab", named.html.includes("<h1>Protein in milk, March</h1>") && named.html.includes("<title>Protein in milk, March</title>") && report.html.includes("<h1>Analytical method performance</h1>"));
@@ -218,7 +219,7 @@ console.log("\nLong tables, and what is refused\n");
     ["another result", () => pw.writeMethodPerformanceReport({ conclusion: "good" }, {}), /INVALID_INPUT: .*it has no observations/],
     ["nothing", () => pw.writeMethodPerformanceReport(null), /INVALID_INPUT: .*got null/],
     ["an empty title", () => pw.writeMethodPerformanceReport(full, { title: " " }), /INVALID_OPTION: title/],
-    ["includePlots, as there are no pictures yet", () => pw.writeMethodPerformanceReport(full, { includePlots: true }), /INVALID_OPTION: .*includePlots/],
+    ["includePlots that is no yes or no", () => pw.writeMethodPerformanceReport(full, { includePlots: 1 }), /INVALID_OPTION: includePlots of writeMethodPerformanceReport\(\) must be true or false; got 1/],
   ]) {
     const said = await refusal(run);
     check(`${what}: refused`, words.test(said), said);
@@ -920,11 +921,11 @@ const beerPage = await engine.report.calibration(beerFit, beerCal, beerTest, bee
   const faults = pageFaults(beerPage);
   check("beer: every error, its RPD, SEP, bias, slope, Syx and R² on the page, under its label, and in the files every sample with T² and Q: NumPy's numbers", !faults.length, faults.slice(0, 5).join("; "));
   const titles = JSON.parse(files["report.json"]).Sections.filter(({ Level }) => Level === 1).map(({ Title }) => Title);
-  check("the sections in PATworks' order, each with how to read it, and the note (calibrationReportMatchesItsEvidence)", titles.join() === "Summary,Data,Pipeline,Performance,Diagnostics,Interpretation,Provenance" && times(html, "How to read") === 7 && sectionOf(html, "Summary").includes("Not included: Model selection (give search, a result of plsPathSearch(), gridSearch() or screenPLS()) and Uncertainty (give bootstrap, a result of bootstrapPLS()).") && html.includes("Synthetic <strong>note</strong>.") && html.includes("QC lab") && html.includes("<h1>Calibration report: Original extract</h1>"), titles.join());
+  check("the sections in PATworks' order, each with how to read it, and the note (calibrationReportMatchesItsEvidence)", titles.join() === "Summary,Data,Pipeline,Preprocessing,Performance,Diagnostics,Interpretation,Provenance" && times(html, "How to read") === 8 && sectionOf(html, "Summary").includes("Not included: Model selection (give search, a result of plsPathSearch(), gridSearch() or screenPLS()) and Uncertainty (give bootstrap, a result of bootstrapPLS()).") && html.includes("Synthetic <strong>note</strong>.") && html.includes("QC lab") && html.includes("<h1>Calibration report: Original extract</h1>"), titles.join());
   check("it asks for nothing from elsewhere, and has nothing that was not turned into words", !unclean(beerPage).length, unclean(beerPage).join("; "));
   check("every check of the evidence is on the page, with its flag, and in checks", beerPage.checks.length > 5 && asText(beerPage.checks) === asText(beerEvidence.checks) && beerPage.checks.every(({ flagged, sentence }) => seen(html).includes(sentence) && html.includes("<li><strong>Flag:</strong> The slope of the test") && (!flagged || seen(html).includes(`Flag: ${sentence}`))));
-  check("what is not in it is said, all expected", beerPage.notShown.map(({ item }) => item).join() === "Pictures,Preprocessing" && beerPage.notShown.every(({ expected, item, reason }) => expected && seen(html).includes(`${item}: ${reason}`)) && !beerPage.heldBack && beerPage.name === "calibration-report.html" && beerPage.figures.length === 0);
-  check("the files are those in the links of the page", beerPage.tables.every((name) => linked(html, name) === files[name]) && Object.keys(files).join() === ["report.html", "report.json", ...beerPage.tables].join());
+  check("nothing of the PLS report is missing (calibrationReportMatchesItsEvidence)", !beerPage.notShown.length && !html.includes("Not shown (") && !beerPage.heldBack && beerPage.name === "calibration-report.html");
+  check("the files are those in the links of the page", beerPage.tables.every((name) => linked(html, name) === files[name]) && Object.keys(files).join() === ["report.html", "report.json", ...beerPage.tables, ...beerPage.figures.flatMap(({ dataFiles }) => dataFiles)].join());
   const json = JSON.parse(files["report.json"]);
   check("report.json has the numbers of the tiles by PATworks' names, and where it comes from", Math.abs(json.Sections[0].Metrics[0].Values.RMSEP - reference.test.rmse) < 1e-9 && json.Sections[0].Metrics[0].Values.NumTest === 20 && json.Provenance.ModelRefitted === false && json.Provenance.DataProvenance.sha256 === beer.source.sha256 && /^[0-9a-f]{12}$/.test(json.Provenance.EngineBuild));
   check("the steps and their settings, also those left at the default", blockOf(html, "Steps of the fitted model").rows.map((row) => row.slice(0, 3).join("|")).join("/") === "1|SNV|ddof: 0/2|PLS|components: 4; center: true; scale: false" && blockOf(html, "Settings of every step").rows.some((row) => row.join() === "2,PLS,components,4") && sectionOf(html, "Pipeline").includes("926 variables; 926 values"));
@@ -990,7 +991,7 @@ const beerPage = await engine.report.calibration(beerFit, beerCal, beerTest, bee
   const faults = partFaults(whole);
   check("beer: regression vector, VIP, its regions, loadings, scores, Cook's distance, leverage, quarters of the outlier map, errors per group and set, and the error of every candidate of a search: NumPy's numbers, in the files under their names", !faults.length, faults.slice(0, 5).join("; "));
   const titles = JSON.parse(whole.files["report.json"]).Sections.filter(({ Level }) => Level === 1).map(({ Title }) => Title);
-  check("with a search and a bootstrap the page has PATworks' sections in its order, but for Preprocessing", titles.join() === "Summary,Data,Pipeline,Model selection,Performance,Diagnostics,Interpretation,Uncertainty,Provenance" && !unclean(whole).length && !whole.html.includes("Not included"), titles.join());
+  check("with a search and a bootstrap the page has PATworks' sections in its order", titles.join() === "Summary,Data,Pipeline,Preprocessing,Model selection,Performance,Diagnostics,Interpretation,Uncertainty,Provenance" && !unclean(whole).length && !whole.html.includes("Not included"), titles.join());
   const bands = [["VIP with 95 %", bootstrap.vip, (row) => Number(row.Lower) > 1], ["Regression coefficient with 95 %", bootstrap.regressionCoefficients, (row) => Number(row.Lower) > 0 || Number(row.Upper) < 0]].map(([caption, block, holds]) => fileUnder(whole, caption).filter((row, j) => near(row.Estimate, block.original.values[j], 1e-12) && near(row.Lower, block.lower.values[j], 1e-12) && near(row.Upper, block.upper.values[j], 1e-12) && near(row.SimultaneousLower, block.simultaneousLower.values[j], 1e-12) && near(row.SimultaneousUpper, block.simultaneousUpper.values[j], 1e-12) && Number(row.Significant) === Number(holds(row))).length);
   const settings = Object.fromEntries(blockOf(whole.html, "Bootstrap settings").rows);
   check("the bootstrap: every interval of the result, what is significant by PATworks' rule, and its settings", bands.join() === "926,926" && settings.NumValid === "50" && settings.Method === "bca" && settings.Seed === "0" && Number(settings["Out-of-bag RMSE"]) === shownText(bootstrap.oobPrediction.rmse) && JSON.parse(whole.files["report.json"]).Provenance.Seeds.join() === "Bootstrap: seed = 0", bands.join());
@@ -1149,6 +1150,7 @@ const beerPage = await engine.report.calibration(beerFit, beerCal, beerTest, bee
     const faults = [...phrases.filter((phrase) => !text.includes(phrase) && !blocksOf(report.html).some(({ rows }) => rows.some((row) => row.join("|") === phrase))).map((phrase) => `lacks ${phrase}`), ...absent.filter((phrase) => text.includes(phrase)).map((phrase) => `has ${phrase}`), ...lacks.filter((item) => !report.notShown.some((entry) => entry.item === item && entry.expected)).map((item) => `does not say that it has no ${item}`), ...unclean(report)];
     if (Number(tileOf(report.html, `RMSEC${units}`)) !== shownText(await rmse(data)) * 1) faults.push("RMSEC");
     if (scored ? Number(tileOf(report.html, `RMSEP${units}`)) !== shownText(await rmse(held)) * 1 : tileOf(report.html, `RMSEP${units}`) !== undefined) faults.push("RMSEP");
+    faults.push(...report.figures.flatMap(({ caption, figure }) => (faultOf(figure) ? [`${caption}: ${faultOf(figure)}`] : [])));
     check(`the case ${name}: its errors by pw.evaluate(), its sentences, nothing unexpected`, !faults.length, faults.slice(0, 5).join("; "));
   }
 }
@@ -1169,6 +1171,8 @@ const beerPage = await engine.report.calibration(beerFit, beerCal, beerTest, bee
 }
 
 console.log("\nA report while the results are held back\n");
+/** The number that the results of the second twin have in them; not where it is a part of another one, as of a value of a spectrum. */
+const quotes = /(?<!\d|\d\.)7654/;
 /** What a held-back page by `report` tells of the results: nothing, if it is empty. */
 async function pageLeaks(report) {
   const found = [];
@@ -1197,13 +1201,13 @@ async function pageLeaks(report) {
   // A step that stops at the test rows, quoting a column of theirs.
   const loud = Object.assign(await template.fit(batchCal), { diagnostics: async (d) => { if (d.rows === 12) throw new Error(`the group ${d.groups[5]} is new`); return batchFit.diagnostics(batchCal); } });
   const quiet = await engine.report.calibration(loud, batchCal, twins[1], hidden);
-  check("an error that quotes a column of the test set is not printed", !/7654/.test(timeless(quiet)) && quiet.notShown.some(({ expected, reason }) => !expected && /its message is not given while the test results are held back/.test(reason)) && quiet.warnings.length === 1);
+  check("an error that quotes a column of the test set is not printed", !quotes.test(timeless(quiet)) && quiet.notShown.some(({ expected, reason }) => !expected && /its message is not given while the test results are held back/.test(reason)) && quiet.warnings.length === 1);
   const mute = Object.assign(await template.fit(batchCal), { predict: async (d) => { if (d.rows === 12) throw Object.assign(new Error(`the group ${d.groups[5]} is new`), { code: "INVALID_STEP", details: { ids: ["S34"] } }); return batchFit.predict(d); } });
   const answer = await refusal(() => engine.report.calibration(mute, batchCal, twins[1], hidden));
   check("... nor in the refusal of a test set that cannot be predicted, which names the rows", /INVALID_STEP.*could not predict the test set for S34\. The reason is not given/.test(answer) && !/7654/.test(answer), answer);
   const told = Object.assign(await template.fit(batchCal), { predict: async (d) => Object.freeze({ ...(await batchFit.predict(d)), warnings: [`group ${d.groups?.[5]}`, "b"] }) });
   const warned = await engine.report.calibration(told, batchCal, twins[1], hidden);
-  check("... nor a warning about its rows, though that there is one", !/7654/.test(timeless(warned)) && sectionOf(warned.html, "Performance").includes("The predictions of the test set: there are warnings, which are not given while the test results are held back"));
+  check("... nor a warning about its rows, though that there is one", !quotes.test(timeless(warned)) && sectionOf(warned.html, "Performance").includes("The predictions of the test set: there are warnings, which are not given while the test results are held back"));
   const late = { testResultsShown: false, exposures: [] };
   const going = engine.report.calibration(batchFit, batchCal, twins[1], { confirmation: late });
   late.testResultsShown = true;
@@ -1437,7 +1441,7 @@ async function inCell(record, run) {
   const [flat, flatTest] = [zeros(batchCal), zeros(new Dataset({ ...twins[1], ids: batchCal.ids.slice(0, 12) }))];
   const bands = await template.fit(flat);
   const [strange, ownRows] = await inCell(pageRecord(["X1"], [flat]), async () => [await make(flatTest, {}, flat, bands), await make(flat.take([0, 1, 2]), {}, flat, bands)]);
-  check("hidden samples under the IDs of shown ones, with zeros at the same places, are held back; the shown ones are not", strange.heldBack && !/7654/.test(timeless(strange)) && !ownRows.heldBack);
+  check("hidden samples under the IDs of shown ones, with zeros at the same places, are held back; the shown ones are not", strange.heldBack && !quotes.test(timeless(strange)) && !ownRows.heldBack);
 
   // After the reveal: a log that is left out leaves a trace.
   const quiet = await inCell(open, async () => [await make(twins[0], { confirmation: false }), await make(twins[0], { confirmation: { testResultsShown: true, exposures: [] } }), await make(twins[0], { confirmation: { testResultsShown: true, exposures: open.exposures } }), await make(renumbered(0), { confirmation: false })]);
@@ -1449,7 +1453,6 @@ async function inCell(record, run) {
 
 console.log("\nWhat the report of a calibration refuses\n");
 for (const [what, options, words] of [
-  ["a section that PATworks has and this has not", { sections: ["summary", "preprocessing"] }, /INVALID_OPTION.*preprocessing is not here yet/],
   ["a section that is none", { sections: ["sumary"] }, /INVALID_OPTION.*"sumary"/],
   ["no section", { sections: [] }, /INVALID_OPTION.*sections/],
   ["an object that is no search (badInputsGiveReportErrors)", { search: {} }, /INVALID_INPUT patworks:report:Search/],
@@ -1651,6 +1654,7 @@ function grown(sizes, more = {}, { apart = 1, from = 0 } = {}) {
     }
     const called = { plsda: `PLSDA (${template.steps.at(-1).components} components)`, simca: "SIMCA", knn: "KNN", discriminantAnalysis: "DiscriminantAnalysis", SVMDA: "SVMDA", RandomForestClassifier: "RandomForest", GradientBoostingClassifier: "GradientBoosting" }[template.steps.at(-1).op];
     if (!called || !blocksOf(report.html).some(({ rows }) => rows.some(([one, two]) => one === "Model" && two === (template.steps.length > 1 ? `SNV + ${called}` : called)))) faults.push(`the model is not called ${called}`);
+    faults.push(...report.figures.flatMap(({ caption, figure }) => (faultOf(figure) ? [`${caption}: ${faultOf(figure)}`] : [])));
     check(`the case ${name}: its accuracy and classes by predict(), its sentences, nothing unexpected`, !faults.length, faults.slice(0, 5).join("; "));
   }
 
@@ -1665,7 +1669,7 @@ function grown(sizes, more = {}, { apart = 1, from = 0 } = {}) {
   // Any classifier that a branch adds: what it needs is `classes` and predict().
   const forest = { axis: cal3.axis, classes: ["Alpha", "Beta", "Gamma"], modelType: "RandomForest", trainIds: cal3.ids, steps: [{ op: "RandomForest", numTrees: 10 }], predict: async (d) => ({ labels: d.classes ?? Array(d.rows).fill("Alpha"), probabilities: new Float64Array(3 * d.rows) }) };
   const trees = await classification(forest, cal3, test3);
-  check("a classifier that this file does not name: what it lacks is said, the rest is there", classTile(trees.html, "Accuracy (test)") === "1" && !unclean(trees).length && trees.notShown.filter(({ expected }) => expected).length === 3 && said(trees, "misclassified") === "Every test sample is classified correctly.", JSON.stringify(trees.notShown));
+  check("a classifier that this file does not name: what it lacks is said, the rest is there", classTile(trees.html, "Accuracy (test)") === "1" && !unclean(trees).length && trees.notShown.filter(({ expected }) => expected).length === 2 && said(trees, "misclassified") === "Every test sample is classified correctly.", JSON.stringify(trees.notShown));
   const other = await classification(irisFits.plsda, irisCal, new Dataset({ ...irisTest, className: "Colour" }));
   check("a test set whose classes have another name is compared by the labels, and flagged", said(other, "name of the classes") === "The classes of the test set are called Colour, those of the calibration set Species: they are compared by their labels." && other.metrics.length === 2);
   const hinted = await classification(irisFits.plsda, irisCal, new Dataset({ ...irisTest, classes: null, className: null }).withSamples([{ name: "species", values: irisTest.classes }]));
@@ -1702,7 +1706,7 @@ const classLeaks = (report) => pageLeaks(asClasses(report));
 {
   // (The class column of the twins is called Quality, which the page must not know.)
   const found = await classLeaks(classification);
-  check("two test sets that differ only in their classes, references, groups and other columns give the same page and files, to the byte", !found.filter((one) => !/Quality of the lot/.test(one)).length, found.join("; "));
+  check("two test sets that differ only in their classes, references, groups and other columns give the same page and files, to the byte", !found.filter((one) => !/Quality(?: |%20)of(?: |%20)the(?: |%20)lot/.test(one)).length, found.join("; "));
   const open = await Promise.all(twins.map((twin) => classification(classFit, named, twin, shownNow)));
   check("... and not once they are shown", timeless(open[0]) !== timeless(open[1]) && open.every((report) => classTile(report.html, "Accuracy (test)") !== undefined));
   const blind = await classification(classFit, named, twins[1], hidden);
@@ -1710,7 +1714,7 @@ const classLeaks = (report) => pageLeaks(asClasses(report));
   check("it says so under the title, in Summary, Data, Performance, Misclassified samples and Provenance, in notShown, heldBack and the name", seen(/<p class="pw-subtitle">.*?<\/p>/.exec(blind.html)[0]).includes(words) && ["Summary", "Data", "Performance", "Misclassified samples", "Use of the test set"].every((heading) => sectionOf(blind.html, heading).includes(words)) && blind.heldBack && blind.name === "classification-report-blind.html" && blind.notShown.some(({ item, expected }) => /of the test set/.test(item) && expected));
   check("no accuracy, no matrix and no class of the test set; its predicted classes are there, as of any new sample", classTile(blind.html, "Accuracy (test)") === undefined && !blockOf(blind.html, "Confusion matrix: test") && blind.metrics.length === 1 && blockOf(blind.html, "Predicted classes of the test set (the true classes are held back)") && fileOf(blind, "SampleID,Set,TrueClass,PredictedClass").filter((row) => row.Set === "test").every((row) => row.TrueClass === "" && /^A[01]$/.test(row.PredictedClass)) && !blockOf(blind.html, "Samples per class").names.includes("Test"));
   const byPage = await inCell(pageRecord(twins[0].ids, [batchCal]), () => classLeaks((model, cal, test, { confirmation, ...options }) => classification(model, cal, test, options)));
-  check("the page's record alone does the same", !byPage.filter((one) => !/Quality of the lot/.test(one)).length, byPage.join("; "));
+  check("the page's record alone does the same", !byPage.filter((one) => !/Quality(?: |%20)of(?: |%20)the(?: |%20)lot/.test(one)).length, byPage.join("; "));
   const all = new Dataset({ ...joinedSets(batchCal, twins[1]), classes: [...named.classes, ...twins[1].classes.map((_, i) => ["A0", "A1"][i % 2])], className: "Quality" });
   for (const [what, run, words2] of [
     ["test samples among those of the calibration", () => classification(classFit, all, twins[1], hidden), /cal holds the spectra of 12 test samples .*held back/],
@@ -1743,7 +1747,7 @@ for (const [what, run, words] of [
 console.log("\nDeliberate faults in the report of a classification\n");
 {
   const irisWith = async (was, is, name = "plsda") => irisFaults(await (await reportsWith(was, is)).classification(irisFits[name], irisCal, irisTest, irisOptions[name]), name);
-  const leaksIn = async (was, is) => (await classLeaks((await reportsWith(was, is)).classification)).filter((one) => !/Quality of the lot/.test(one));
+  const leaksIn = async (was, is) => (await classLeaks((await reportsWith(was, is)).classification)).filter((one) => !/Quality(?: |%20)of(?: |%20)the(?: |%20)lot/.test(one));
   for (const [what, list] of Object.entries({
     "sensitivity and precision with each other's names": await irisWith("sensitivity: ratio(found, own)", "sensitivity: ratio(found, called)"),
     "true classes in the columns": await irisWith("counts[place.get(label)][place.get(predicted[i])]++", "counts[place.get(predicted[i])][place.get(label)]++"),
@@ -1924,9 +1928,14 @@ console.log("\nThe report of a validation\n");
   const perFold = await writeValidationReport(scanned, quartet, { specimenIds: ["stable", "stable", "other", "last"], conditions: ["A", "A", "A", "B"] });
   const [scatter, means] = ["repeatability.csv", "specimen-means.csv"].map((name) => table(perFold, name));
   check("PATworks' repeatedCVReportsNeverCountTestAppearancesAsPhysicalReplicates: its numbers", json(perFold).Diagnostics.Scope === "per fold" && json(perFold).Diagnostics.FoldsWithSharedSpecimens === 1 && column(scatter, "DegreesOfFreedom") === "1,0,0" && column(scatter, "WithinSumSquares") === "2,0,0" && column(means, "Scans") === "2,1,1" && column(means, "MeanPrediction") === "2,2,9", JSON.stringify([scatter, means]));
-  const single = await writeValidationReport({ ...scanned, splits: [{ ...scanned.splits[0], gapIndices: [2] }], foldScores: [1], splitPredictions: scanned.splitPredictions.slice(0, 1), testCounts: [1, 1, 0, 0] }, quartet, { specimenIds: [1, 1, 2, 3] });
+  const single = await writeValidationReport({ ...scanned, splits: [{ ...scanned.splits[0], gapIndices: [2] }], foldScores: [1], splitPredictions: scanned.splitPredictions.slice(0, 1), testCounts: [1, 1, 0, 0] }, quartet, { specimenIds: [1, 1, 2, 3], includePlots: true });
   const [ofSpecimens] = table(single, "specimen-statistics.csv");
-  check("PATworks' visualReportMatchesModelPredictionsAndExportsTheGap, without its pictures", json(single).Diagnostics.Scope === "pooled distinct held-out scans" && table(single, "membership.csv").filter(({ Role }) => Role === "gap").map((row) => row.OriginalRow).join() === "3" && ofSpecimens.N === 1 && ofSpecimens.RMSE === 0 && single.html.includes("A &lt; B") && !single.html.includes("A < B"), JSON.stringify(ofSpecimens));
+  check("PATworks' visualReportMatchesModelPredictionsAndExportsTheGap, with its two figures", single.figures.map(({ caption }) => caption).join() === "Validation split membership and sample coverage,Specimen residuals for A < B" && json(single).Diagnostics.SplitFigureData in single.files && json(single).Diagnostics.ResidualFigureData.every((name) => name in single.files) && json(single).Diagnostics.Scope === "pooled distinct held-out scans" && table(single, "membership.csv").filter(({ Role }) => Role === "gap").map((row) => row.OriginalRow).join() === "3" && ofSpecimens.N === 1 && ofSpecimens.RMSE === 0 && single.html.includes("A &lt; B") && !single.html.includes("A < B"), JSON.stringify(ofSpecimens));
+  // (Here the run says that it predicts numbers, so that a scoring without a name of its own has the residuals too.)
+  for (const scoring of ["rpd", "rpdsep", (y, p) => Math.abs(y[0] - p[0])]) {
+    const rated = await writeValidationReport({ ...scanned, scoring }, quartet, { includePlots: true });
+    check(`PATworks' rpdScoringWritesRegressionDiagnostics, ${typeof scoring === "string" ? scoring : "and a function"}: the statistics per scan and the residuals come with the figures`, json(rated).Diagnostics.ScanStatistics === "scan-statistics.csv" && rated.figures.length === 2 && rated.files["scan-statistics.csv"].split("\n")[0].includes("RPD (SD/RMSE)") && said(rated).includes("Statistics per scan and specimen"), JSON.stringify(rated.notShown));
+  }
   const [header] = wholeReport.files["scan-statistics.csv"].split("\n");
   check("the header of a CSV file says what RPD divides by (rpdScoringWritesRegressionDiagnostics)", header.includes("RPD (SD/RMSE)") && !/(^|,)"?RPD"?(,|$)/.test(header), header);
   const batchesOnly = await writeValidationReport(whole, scans, { batches: batch });
@@ -1961,7 +1970,7 @@ console.log("\nThe report of a validation\n");
     ["conditions without specimens", () => writeValidationReport(whole, scans, { conditions: "Day" }), /ValidationSpecimens/],
     ["statistics of classes", async () => writeValidationReport(await crossValidate(pipeline(engine.plsda({ components: 1 })), kinds, { folds: 4 }), kinds, { batches: cal.groups }), /UNSUPPORTED_MODEL patworks:validation:RegressionDiagnostics/],
     ["a specimen with two reference values", () => writeValidationReport(cv, cal, { specimenIds: specimen }), /patworks:metrics:SpecimenReference/],
-    ["includePlots, as there are no pictures yet", () => writeValidationReport(cv, cal, { includePlots: true }), /INVALID_OPTION.*includePlots/],
+    ["includePlots that is no yes or no", () => writeValidationReport(cv, cal, { includePlots: "yes" }), /INVALID_OPTION: includePlots .*must be true or false/],
   ]) {
     const answer = await refusal(run);
     check(`${what}: refused`, words.test(answer), answer);

@@ -555,7 +555,7 @@ const TOGETHER = ["osc", "oplsFilter", "directOrthogonalization", "covSelSelecto
 const NO_DATA = `
   PatworksError accuracy balancedAccuracy buildId classificationScore matthewsCorrelation metricDefinition compareChallenges detectionPerformance pairedClassifierComparison
   load loadExtras matlabNumberLabel resolveSplit resolveSteps parameterGrid sampleParameters screeningPlan stepChain stepGrid step openRecipe transferTemplate groupSpellingWarnings
-  writePairedModelReport writeSpectralPrecisionReport assessMethodPerformance writeMethodPerformanceReport report.create streamingRx plots.mccvOutliers plots.comparison plots.permutation plots.detectionPerformance plots.residualControlChart plots.designSpace plots.landscape plots.challenge plots.spectralPrecision
+  writePairedModelReport writeSpectralPrecisionReport assessMethodPerformance writeMethodPerformanceReport report.create report.withFigures streamingRx plots.mccvOutliers plots.comparison plots.permutation plots.detectionPerformance plots.residualControlChart plots.designSpace plots.landscape plots.challenge plots.spectralPrecision
   kalmanFilter kalmanModel kalmanStream movingBlockStream residualControlChart variogram scoreEllipse replayReferenceRun multiwayPCA alignMeasurements estimateDetectorNoise fitNetAnalyteSignal applyNetAnalyteSignal
   airpls arpls asls bandNormalize beads blockScale centeredVectorNormalize constantBaseline convertIntensity detrend emsc featureModeScale gaussianSmoother hampel imodpolyBaseline linearBaseline lowessSmoother meanCenter meanFilter medianFilter minMaxScale modifiedSincFilter nonNegative norrisWilliams paretoScale peakNormalize poissonScale psplineSmoother rangeNormalize referenceBaseline rnv rubberband savgol selectFeatures selectRange simcaDerivative snipBaseline snv spectralBandFeatures splineBaseline subsetSNV topHatBaseline vastScale vectorNormalize waveletDenoiser whittaker
   datasets.load datasets.loadStudy datasets.loadCoffee datasets.loadFermentationTrain datasets.loadFermentationTest datasets.loadBjerringGranules datasets.readMAT datasets.fromJSON datasets.fromCSV datasets.fromJCAMP datasets.fromSPC datasets.fromOPUS datasets.fromMRSpectra datasets.fromTable datasets.fromXLSX datasets.importSpectra
@@ -1534,7 +1534,10 @@ console.log("\nModels that learn each response by itself\n");
     }
     // The report on one of them
     const [report, ofOne] = [await pw.report.calibration(all, cal3, test3, { response: names[1] }), await pw.report.calibration(ones[1], cal3.response(names[1]), test3.response(names[1]))];
-    const tables = ({ files }) => Object.entries(files).filter(([file]) => file.endsWith(".csv"));
+    // (How the model was built names the errors of all that it predicts.)
+    const tables = ({ files, figures }) => Object.entries(files).filter(([file]) => file.endsWith(".csv") && !figures.find(({ figure }) => figure.kind === "pipeline").dataFiles.includes(file));
+    const drawn = ({ figures }) => figures.map(({ caption }) => caption);
+    holds("... its figures", same(drawn(report), drawn(ofOne)) && ofOne.figures.length > 4 && report.figures.find(({ figure }) => figure.kind === "pipeline").figure.info.metrics?.rmse[1] === ofOne.figures.find(({ figure }) => figure.kind === "pipeline").figure.info.metrics?.rmse[0]);
     holds("report.calibration()", tables(ofOne).length > 3 && same(tables(report), tables(ofOne)) && same(report.metrics, ofOne.metrics) && same(report.checks, ofOne.checks));
     const gateway = await pw.predictionGateway(all, { response: 1 });
     holds("predictionGateway()", same(list((await gateway.predict(test3)).values), list((await (await pw.predictionGateway(ones[1])).predict(test3.response(names[1]))).values)));

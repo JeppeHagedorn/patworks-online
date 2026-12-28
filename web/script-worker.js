@@ -14,7 +14,9 @@
 //   plot.line({ x, ys: [[...], ...], names?, xLabel?, yLabel?, title? })
 //   save(name, text)                            a button in the output that saves the
 //                                               text as a file (nothing is saved
-//                                               without a press)
+//                                               without a press); in place of the
+//                                               text a report of pw.report, which the
+//                                               page saves with its pictures
 //   select(id)                                  select a beer on the page, e.g. "T2"
 //   files                                       attached files, name -> text,
 //                                               or bytes (Uint8Array) for SPC,
@@ -92,6 +94,23 @@ const table = (rows, columns) => {
  */
 const MAX_FIGURES = 120e6;
 let figures = 0;
+const pictured = new Map(); // bytes of the figures of a saved report, by its name
+/** What the page has of a run already: from plot() and with its reports. */
+const held = () => [...pictured.values()].reduce((sum, size) => sum + size, figures);
+/** How many bytes of numbers a figure holds; refused where it holds what cannot go to the page. */
+function bytesOf(figure) {
+  const buffers = new Set();
+  // A figure goes to the page as a copy, and what computes cannot be copied: said with its place, not as "could not be cloned".
+  const places = ["figure"];
+  const walk = (value) => {
+    const promise = typeof value?.then === "function";
+    if (promise || typeof value === "function" || typeof value === "symbol") throw new TypeError(`A figure holds numbers, text and lists, and ${places.join(".")} is ${promise ? "still being made: write await in front of it" : `a ${typeof value}`}.`);
+    if (ArrayBuffer.isView(value)) buffers.add(value.buffer);
+    else if (value && typeof value === "object") for (const key of Object.keys(value)) places.push(key), walk(value[key]), places.pop();
+  };
+  walk(figure);
+  return [...buffers].reduce((sum, buffer) => sum + buffer.byteLength, 0);
+}
 const plot = (...given) => {
   const list = given.length ? given.flat() : [undefined];
   const early = list.filter((figure) => typeof figure?.then === "function");
@@ -99,18 +118,8 @@ const plot = (...given) => {
   if (early.length) throw new TypeError("plot() was given a figure that is still being made: write plot(await pw.plots.spectra(...)), with await.");
   for (const figure of list) {
     if (!figure?.figure) throw new TypeError("plot(figure) takes a figure that pw.plots makes, as in plot(await pw.plots.spectra(cal)). For numbers of your own there are plot.line({ x, ys }) and plot.scatter({ x, y }).");
-    const buffers = new Set();
-    // A figure goes to the page as a copy, and what computes cannot be copied: said with its place, not as "could not be cloned".
-    const path = ["figure"];
-    const walk = (value) => {
-      const promise = typeof value?.then === "function";
-      if (promise || typeof value === "function" || typeof value === "symbol") throw new TypeError(`A figure holds numbers, text and lists, and ${path.join(".")} is ${promise ? "still being made: write await in front of it" : `a ${typeof value}`}.`);
-      if (ArrayBuffer.isView(value)) buffers.add(value.buffer);
-      else if (value && typeof value === "object") for (const key of Object.keys(value)) path.push(key), walk(value[key]), path.pop();
-    };
-    walk(figure);
-    const bytes = [...buffers].reduce((sum, buffer) => sum + buffer.byteLength, 0);
-    if (figures + bytes > MAX_FIGURES) say("warn")(`The figure ${safeString(figure.title ?? figure.kind)} is not shown: the figures of a run hold at most ${MAX_FIGURES / 1e6} MB of numbers together. Draw fewer spectra or variables, or run the script in parts.`);
+    const bytes = bytesOf(figure);
+    if (held() + bytes > MAX_FIGURES) say("warn")(`The figure ${safeString(figure.title ?? figure.kind)} is not shown: the figures of a run hold at most ${MAX_FIGURES / 1e6} MB of numbers together. Draw fewer spectra or variables, or run the script in parts.`);
     else {
       figures += bytes;
       send({ type: "figure", figure });
@@ -138,15 +147,32 @@ const MAX_SAVED = 50e6; // bytes, all files of a run together
 const saved = new Map(); // bytes by name
 let saves = 0;
 self.save = (name, content) => {
-  if (typeof content !== "string") throw new TypeError("save(name, text) takes text, such as pw.datasets.toCSV(dataset) or JSON.stringify(value) gives.");
+  if (typeof content?.then === "function") throw new TypeError("save() was given what is still being made: write await in front of it.");
+  // (A report has its page and its figures; the page makes the pictures of these.)
+  const isReport = typeof content?.html === "string" && Array.isArray(content.figures);
+  const text = isReport ? content.html : content;
+  if (typeof text !== "string") throw new TypeError("save(name, text) takes text, such as pw.datasets.toCSV(dataset) or JSON.stringify(value) gives, or a report that pw.report makes.");
   const file = safeString(name);
-  const bytes = new Blob([content]).size;
+  const bytes = new Blob([text]).size;
   let others = 0;
   for (const [other, size] of saved) if (other !== file) others += size;
   const refused = ++saves > MAX_OUTPUTS ? `only the first ${MAX_OUTPUTS} files of a run are.` : others + bytes > MAX_SAVED ? `scripts can give at most ${MAX_SAVED / 1e6} MB of files.` : "";
   if (refused) return say("warn")(`${file} is not kept: ${refused}${saved.has(file) ? " The one saved before under this name stays." : ""}`);
   saved.set(file, bytes);
-  post({ type: "save", name: file, text: content, bytes });
+  pictured.delete(file);
+  if (!isReport || !content.figures.length) return post({ type: "save", name: file, text, bytes });
+  // (Its numbers are in the text and the files already: what is drawn alone goes to the page.)
+  const before = held();
+  let own = 0;
+  const drawn = content.figures.map(({ id, caption, width, dataFiles, figure }) => {
+    const bare = { ...figure, tables: (figure.tables ?? []).map(({ name, columns }) => ({ name, columns: columns.slice(0, 1) })) };
+    const size = bytesOf(bare);
+    if (before + own + size > MAX_FIGURES) return { id, dataFiles, why: `the figures of a run hold at most ${MAX_FIGURES / 1e6} MB of numbers together` };
+    own += size;
+    return { id, caption, width, dataFiles, figure: bare };
+  });
+  pictured.set(file, own);
+  post({ type: "save", name: file, text, bytes, figures: drawn });
 };
 const AsyncFunction = (async () => {}).constructor;
 

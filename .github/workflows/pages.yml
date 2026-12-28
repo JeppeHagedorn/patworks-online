@@ -256,6 +256,8 @@ jobs:
       # ---- reports
       - name: A report holds every number of its result, asks for nothing from elsewhere and runs nothing
         run: node tools/check_reports.mjs
+      - name: The figures of the reports are PATworks', say what the tables beside them say, and nothing of test results that are held back
+        run: node tools/check_report_figures.mjs
       # wave 10: composite steps, and the screen for classes
       - name: PCA, ColumnTransformer, FeatureUnion and band features as steps, against PATworks, NumPy and every fold by hand
         run: node tools/check_compose.mjs

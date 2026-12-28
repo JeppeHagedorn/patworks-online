@@ -30,7 +30,7 @@ const LINES = { usual: 200, most: 1000 };
 const POINTS = { most: 20000, named: 12 };
 
 /** `needs`: what they take from patworks.js. */
-export function functions({ Dataset, PatworksError, applySteps, engineCall, fitPreprocessing, fitSteps, formatG, makeSplits, modelInput, onlyOptions, pcr, pipeline, placeOf, predictionMetrics, preparedRows, residualControlChart, resolveSteps, sameAxis, scoreEllipse, shown, splitDesign, stable }) {
+export function functions({ Dataset, PatworksError, applySteps, engineCall, fitPreprocessing, fitSteps, formatG, makeSplits, modelInput, onlyOptions: onlyThese, pcr, pipeline, placeOf, predictionMetrics, preparedRows, residualControlChart, resolveSteps, sameAxis, scoreEllipse, shown, splitDesign, stable }) {
   /** An error with PATworks' identifier at its end, as the engine gives them. */
   const refuse = (code, message, id) => new PatworksError(code, `${message}${id ? ` (${id})` : ""}`);
 
@@ -42,6 +42,11 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
     return { title: title ?? own.title, subtitle: subtitle ?? own.subtitle };
   }
 
+  /** As in patworks.js; a dataset in their place is called one. */
+  function onlyOptions(name, options, allowed) {
+    if (options instanceof Dataset) throw refuse("INVALID_OPTION", `${name} takes no dataset in this place, where its options stand (${allowed.join(", ")}).`);
+    return onlyThese(name, options, allowed);
+  }
   function datasetOf(name, data) {
     if (data instanceof Dataset) return data;
     throw refuse("INVALID_OPTION", `${name} takes a dataset (cal, pw.datasets.load, new pw.Dataset({ ids, axis, X, y, ... })); got ${data === null || typeof data !== "object" ? shown(data) : Array.isArray(data) || ArrayBuffer.isView(data) ? "a list" : "an object that is none"}.`, "patworks:plot:Data");
@@ -730,7 +735,7 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
     const validated = ["foldIds", "foldScores", "testCounts"].some((key) => key in given) && given;
     if (validated && isPredictions(predictions)) return { by: predictions, validated };
     if (!predictions && (given.bestCV || given.bestIndex !== undefined)) throw refuse("INVALID_OPTION", `${name} got the result of a search: give ${given.bestCV ? "its bestCV, the cross-validation of the best, or " : ""}its bestEstimator, the model.`, "patworks:plot:Prediction");
-    if (isList(predictions?.labels) || isList(given.pooledPredictions?.labels)) throw refuse("UNSUPPORTED_MODEL", `${name} compares predicted numbers with reference values; this cross-validation predicts classes.`, "patworks:plot:Prediction");
+    if (isList(predictions?.labels) || isList(given.pooledPredictions?.labels)) throw refuse("UNSUPPORTED_MODEL", `${name} compares predicted numbers with reference values; this cross-validation predicts classes. plots.confusion() shows how many of these are right.`, "patworks:plot:Prediction");
     if (isPredictions(given.pooledPredictions) && isList(testCounts)) {
       // Splits that do not test each sample just once: those tested once have a prediction, one that was tested again has several.
       const again = testCounts.filter((count) => count > 1).length;
@@ -765,6 +770,16 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
     if (named && isReferenced(dataset) && placeOf([other], dataset.responseName, beside) < 0) throw otherResponse([other], dataset, beside, what);
   }
 
+  /** Refuse what gives no number for each sample to compare: a model of classes, and predictions that are classes. Asked before a reference value is read, so that following the advice is enough. */
+  function comparable(name, source) {
+    const kind = MODELS[source?.modelType]?.kind;
+    const labelled = typeof source?.predict !== "function" && isList(source?.labels);
+    if (labelled || kind === "detector" || (typeof source?.predict === "function" && isList(source.classes))) {
+      const what = labelled ? "these predictions are classes" : `${MODEL_NAMES[source.modelType] ?? source.modelType ?? "this model"} predicts ${kind === "detector" ? "whether a sample belongs" : "classes"}`;
+      throw refuse("UNSUPPORTED_MODEL", `${name} compares predicted numbers with reference values; ${what}.${kind === "detector" ? "" : " plots.confusion() shows how many of these are right."}`, "patworks:plot:Prediction");
+    }
+  }
+
   /**
    * The predictions of every row of `dataset` by `source`: a fitted regression
    * model, predictions with their ids ({ ids, values }: of predict() or of a
@@ -775,6 +790,7 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
    */
   async function predictionsOf(name, source, dataset, { beside, partly = false } = {}) {
     const { rows, ids } = dataset;
+    comparable(name, source);
     const at = placeAmong(source ?? {}, dataset, beside);
     if (at < 0) throw otherResponse(source.responseNames, dataset, beside);
     const width = at === undefined ? 1 : source.responseNames.length;
@@ -857,6 +873,7 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
     const lacking = []; // the sets without a prediction for samples that another set may show
     let leftOut = 0;
     const unseen = new Map(); // by role, how many samples no set shows, of those datasets that show none of it
+    for (const { by, set } of sources) await (sources.length > 1 ? inSet(set, () => comparable(name, by)) : comparable(name, by));
     for (const [k, d] of datasets.entries()) {
       const { y, ids, roles, rows } = d;
       const known = Array.from(y, Number.isFinite);
@@ -1214,6 +1231,7 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
    */
   async function scree(model, options = {}) {
     const name = "plots.scree()";
+    if (options instanceof Dataset) throw refuse("INVALID_OPTION", `${name} takes no dataset: how much each component explains is known since the fit, and is the same for all samples. Give the model alone, or with options, as in { threshold: 0.9 }.`);
     onlyOptions(name, options, ["threshold", "title", "subtitle"]);
     const { threshold = null } = options;
     if (threshold !== null && !(typeof threshold === "number" && threshold > 0 && threshold <= 1)) throw refuse("INVALID_OPTION", `threshold of ${name} is a share of the variance, above 0 and at most 1; got ${shown(threshold)}.`, "patworks:plotting:InvalidThreshold");
@@ -2272,6 +2290,16 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
 
   /** How many groups an axis has room to name. */
   const NAMED_GROUPS = 30;
+  /** The order of two names, with the numbers in them by their size: "row 6 on" before "row 16 on"; else as text. */
+  function inCounting(a, b) {
+    const [one, other] = [a, b].map((text) => text.match(/\d+(?:\.\d+)?|\D+/g) ?? []);
+    const byText = (u, v) => (u < v ? -1 : u > v ? 1 : 0);
+    for (let k = 0; k < Math.min(one.length, other.length); k++) {
+      const order = [one[k], other[k]].every((part) => /^\d/.test(part)) ? Number(one[k]) - Number(other[k]) : byText(one[k], other[k]);
+      if (order) return order;
+    }
+    return one.length - other.length || byText(a, b);
+  }
   /**
    * The samples in the order in which a map of a plan has them, group by group
    * where `groupBy` names a column: { order, axis, groups, codes (the group of
@@ -2288,7 +2316,7 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
     const { values, label, text } = askedFor(name, dataset ?? { rows: n }, groupBy, "groupBy", id);
     const called = values.map((v, i) => (v === null || v === undefined || Number.isNaN(v) || v === "" || (v instanceof Date && Number.isNaN(v.getTime())) ? MISSING : v instanceof Date ? text?.(i) ?? v.toISOString() : String(v)));
     const numbers = values.every((v) => typeof v === "number");
-    const groups = [...new Set(called)].sort((a, b) => (a === MISSING) - (b === MISSING) || (numbers ? a - b : a < b ? -1 : a > b ? 1 : 0));
+    const groups = [...new Set(called)].sort((a, b) => (a === MISSING) - (b === MISSING) || (numbers ? a - b : inCounting(a, b)));
     const placeOf = new Map(groups.map((group, k) => [group, k]));
     const codes = called.map((group) => placeOf.get(group));
     const order = all.slice().sort((a, b) => codes[a] - codes[b] || a - b);
@@ -4543,6 +4571,7 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
     }
     const result = resultOf(name, source);
     if (result) set ??= "cross-validation";
+    comparable(name, result?.by ?? source);
     if (!isReferenced(whole)) throw refuse("MISSING_RESPONSES", `${whole.name || "The dataset"} has no reference values to compare predictions with.`, "patworks:plot:NoReference");
     const { by, dataset, beside, partly } = await oneResponseOf(name, source, whole, response);
     const { y, ids, rows: all } = dataset;
@@ -4754,7 +4783,7 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
   async function cohortResiduals(name, statistics, options) {
     onlyOptions(`${name} of what regressionStatistics() gives`, options, ["response", "cohorts", "unit", "title", "subtitle"]);
     const { response, cohorts: chosen, unit = "scan" } = options;
-    const { observed, residuals: errors, cohorts, batches, responseNames, specimenMeans } = statistics;
+    const { observed, residuals: errors, cohorts, batches, responseNames, specimenMeans, sampleNames } = statistics; // (sampleNames: of a report, which knows them)
     const count = responseNames?.length;
     if (!count || !cohorts.length || observed.length !== cohorts.length * count || errors.length !== observed.length || (batches && batches.length !== cohorts.length)) throw refuse("INVALID_OPTION", `The statistics given to ${name} are not those that regressionStatistics() gave: their lists do not have one length.`, "patworks:plotting:RegressionStatistics");
     if (!["scan", "specimen"].includes(unit)) throw refuse("INVALID_OPTION", `unit of ${name} must be "scan" or "specimen"; got ${shown(unit)}.`);
@@ -4765,7 +4794,7 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
     if (unit === "specimen") {
       if (!specimenMeans?.length) throw refuse("INVALID_OPTION", `unit: "specimen" of ${name} needs statistics that were made with specimenIds.`, "patworks:plotting:RegressionSpecimens");
       records = specimenMeans.filter((row) => row.response === responseNames[j]).map((row) => ({ name: row.specimenId, cohort: row.cohort, x: row.observed, y: row.residual }));
-    } else records = cohorts.map((cohort, i) => ({ name: `row ${i + 1}`, cohort, batch: batches?.[i], x: observed[i * count + j], y: errors[i * count + j] }));
+    } else records = cohorts.map((cohort, i) => ({ name: sampleNames?.[i] ?? `row ${i + 1}`, cohort, batch: batches?.[i], x: observed[i * count + j], y: errors[i * count + j] }));
     const available = [...new Set(records.map(({ cohort }) => cohort))];
     let wanted = available;
     if (chosen !== undefined && chosen !== null) {
@@ -4815,7 +4844,7 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
       says: `The residuals (predicted minus reference) of ${responseNames[j]} over its reference values, ${wanted.length === 1 ? "of the cohort" : "a panel for each of the cohorts"} ${someOf(wanted)}${names.length > 1 ? `, coloured by batch: ${someOf(names, 7)}` : ""}.`,
       tables: [
         { name: "Residuals", columns: [
-          { name: unit === "specimen" ? "Specimen" : "Row", values: rows.map((row) => row.name) },
+          { name: unit === "specimen" ? "Specimen" : sampleNames ? "Sample" : "Row", values: rows.map((row) => row.name) },
           { name: "Cohort", values: rows.map(({ cohort }) => cohort) },
           ...(byBatch ? [{ name: "Batch", values: rows.map(({ batch }) => batch) }] : []),
           { name: "Reference", values: rows.map((row) => row.x) },
@@ -4898,7 +4927,7 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
     };
   }
 
-  /** The residuals to look at: predicted minus reference as pairsOf() has them, or without a dataset a list of them: { values, ids, label, notes, subtitle }. */
+  /** The residuals to look at: predicted minus reference as pairsOf() has them, or without a dataset a list of them: { values, compared (the reference values), ids, label, notes, subtitle }. */
   async function residualsGiven(name, model, data, response) {
     let found;
     if (data === undefined || data === null) {
@@ -4909,7 +4938,7 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
       found = { values: Float64Array.from(model), ids: Array.from(model, (_, i) => `Sample ${i + 1}`), label: "Residual", notes: [], subtitle: `n = ${model.length}`, whole: /^(Big)?(Ui|I)nt/.test(model.constructor.name) };
     } else {
       const pairs = await pairsOf(name, model, data, response);
-      found = { values: pairs.predictions.map((value, i) => value - pairs.reference[i]), ids: pairs.ids, label: `Residual ${responseLabel(pairs.dataset)}`, notes: pairs.notes, subtitle: pairs.subtitle, whole: false };
+      found = { values: pairs.predictions.map((value, i) => value - pairs.reference[i]), compared: pairs.reference, ids: pairs.ids, label: `Residual ${responseLabel(pairs.dataset)}`, notes: pairs.notes, subtitle: pairs.subtitle, whole: false };
     }
     if (found.values.length < 3) throw refuse("TOO_FEW_ROWS", `${name} needs at least three residuals; got ${found.values.length}.`, "patworks:plotting:TooFewSamples");
     return found;
@@ -5106,7 +5135,7 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
     onlyOptions(name, options, ["bins", "density", "response", "title", "subtitle"]);
     const { bins = "auto", density = true } = options;
     if (typeof density !== "boolean") throw refuse("INVALID_OPTION", `density of ${name} is true or false; got ${shown(density)}.`);
-    const { values, ids, label, notes, subtitle: about, whole } = await residualsGiven(name, model, data, options.response);
+    const { values, compared = values, ids, label, notes, subtitle: about, whole } = await residualsGiven(name, model, data, options.response);
     const { title, subtitle } = headings(name, options, { title: "Residual distribution", subtitle: about });
     const n = values.length;
     const sorted = values.slice().sort();
@@ -5115,6 +5144,7 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
     const moment = (power) => values.reduce((sum, value) => sum + (value - mean) ** power, 0) / n;
     const [second, third, fourth] = [2, 3, 4].map(moment);
     const sd = Math.sqrt((second * n) / (n - 1));
+    const middle = numberText(nearZero(mean, compared)); // (as it is written)
     const flat = second <= (Number.EPSILON * mean) ** 2;
     const [skewness, kurtosis] = flat ? [NaN, NaN] : [third / second ** 1.5, fourth / second ** 2 - 3];
     const edges = edgesOf(name, sorted, bins, { mean, second, third }, whole);
@@ -5131,7 +5161,7 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
       const x = Float64Array.from({ length: 200 }, (_, i) => (i === 199 ? sorted[n - 1] : i * ((sorted[n - 1] - sorted[0]) / 199) + sorted[0]));
       curve = { x, y: x.map((at) => Math.exp(-0.5 * ((at - mean) / sd) ** 2) / (Math.sqrt(2 * Math.PI) * sd)) };
       marks.push({ mark: "lines", ...curve, count: 1, colour: 2, names: ["Normal curve"] });
-      legend.push({ label: "Residuals", colour: 1, shape: "square" }, { label: `Normal (mean ${numberText(mean)}, SD ${numberText(sd)})`, colour: 2, shape: "line" });
+      legend.push({ label: "Residuals", colour: 1, shape: "square" }, { label: `Normal (mean ${middle}, SD ${numberText(sd)})`, colour: 2, shape: "line" });
     }
     const top = rangeOf(heights, curve?.y ?? [])?.[1] || 1;
     return {
@@ -5141,9 +5171,9 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
       subtitle,
       panels: [{ x: { label, domain: roomy(rangeOf(edges, curve?.x ?? [])) }, y: { label: density ? "Probability density" : "Count", domain: [0, 1.05 * top] }, marks }],
       legend,
-      card: [`n = ${n}  ·  Mean ${numberText(mean)}  ·  SD ${numberText(sd)}`, `Skewness ${numberText(skewness)}  ·  Kurtosis ${numberText(kurtosis)}`],
+      card: [`n = ${n}  ·  Mean ${middle}  ·  SD ${numberText(sd)}`, `Skewness ${numberText(skewness)}  ·  Kurtosis ${numberText(kurtosis)}`],
       ...withNote(notes),
-      says: `How the residuals of ${sampleCount(n)} are spread, from ${fromTo(values)}, in ${counts.length} ${counts.length === 1 ? "bar" : "bars"}${curve ? " with the normal curve" : ""}: mean ${numberText(mean)}, standard deviation ${numberText(sd)}, skewness ${numberText(skewness)}, kurtosis ${numberText(kurtosis)}.`,
+      says: `How the residuals of ${sampleCount(n)} are spread, from ${fromTo(values)}, in ${counts.length} ${counts.length === 1 ? "bar" : "bars"}${curve ? " with the normal curve" : ""}: mean ${middle}, standard deviation ${numberText(sd)}, skewness ${numberText(skewness)}, kurtosis ${numberText(kurtosis)}.`,
       tables: [
         { name: "Bins", columns: [{ name: "From", values: edges.slice(0, -1) }, { name: "To", values: edges.slice(1) }, { name: "Count", values: counts }, ...(density ? [{ name: "Density", values: heights }] : [])] },
         ...(curve ? [{ name: "Normal curve", columns: [{ name: "Residual", values: curve.x }, { name: "Density", values: curve.y }] }] : []),
@@ -6812,7 +6842,7 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
     if (skipped.length) notes.push(`No chart for ${someOf(skipped)}: it needs two or more different values to begin with.`);
 
     const label = hasResponse ? `Predicted ${responseLabel({ responseName: dataset.responseName || model?.responseName, responseUnit: dataset.responseUnit })}` : isList(model) ? "Value" : "Prediction";
-    const { title, subtitle } = headings(name, options, { title: "Prediction trajectory", subtitle: [typeof model?.predict === "function" ? describePredictor(model) : "", ofCV ? `${dataset.name ? `${dataset.name} ` : ""}(cross-validation, n = ${n})` : dataset ? describeData(dataset) : `n = ${n}`].filter(Boolean).join("  ·  ") });
+    const { title, subtitle } = headings(name, options, { title: "Prediction trajectory", subtitle: [typeof model?.predict === "function" ? describePredictor(model) : "", ofCV ? (dataset.name ? `${dataset.name} (cross-validation, n = ${n})` : `cross-validation, n = ${n}`) : dataset ? describeData(dataset) : `n = ${n}`].filter(Boolean).join("  ·  ") });
     const each = (key) => (grouped ? charts.map((chart) => chart[key]) : charts[0][key]);
     const firsts = groups.flatMap((group) => {
       const at = Array.from({ length: membersOf.get(group).length }, (_, k) => starts.get(group) + k).find((k) => alarm[k]);
@@ -7771,7 +7801,7 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
     const contrasts = all.filter((row) => row.condition === against);
     const known = contrasts.filter((row) => row.estimable);
     const changes = known.map((row) => list(row.signedDifference));
-    if (contrasts.length) {
+    if (known.length) {
       panels.push({
         title: `Variance: ${against} minus ${contrasts[0].baseline}`,
         height: 320,
@@ -7786,6 +7816,7 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
       ...(others.length ? [`This is the condition ${condition}; name another, ${someOf(others)}, with condition.`] : []),
       ...(sources.length ? [] : ["The scatter of no source can be told from this study."]),
       ...(mine.length > sources.length && sources.length ? [`Not to be told from this study: ${someOf(mine.filter((row) => !row.estimable).map(({ source }) => source))}.`] : []),
+      ...(contrasts.length && !known.length ? [contrasts[0].materials ? `How the variances of ${against} and ${contrasts[0].baseline} differ cannot be told from this study.` : `The variances of ${against} and ${contrasts[0].baseline} are not compared: no material was measured in both.`] : []),
     ];
     const { title, subtitle } = headings(name, options, { title: "Spectral precision", subtitle: [...(conditions.length > 1 || condition !== "all" ? [condition] : []), counted(sources.length, "source"), unit === units ? "" : quantity].filter(Boolean).join("  ·  ") });
     return {
@@ -7802,13 +7833,13 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
       ],
       ...(single && { card: [`One result of ${counted(preparations[0], "preparation")} with ${counted(fewest, "scan")}: SD ${numberText(single.sd ?? NaN, unit)}${Number.isFinite(single.floorSD ?? NaN) ? `, with endless scans ${numberText(single.floorSD, unit)}` : ""}`] }),
       ...withNote(notes),
-      says: `The scatter of spectra of one material by its source (${someOf(sources.map(({ source }) => source)) || "none that can be told"}), and the SD of one result over the scans of each preparation${rangeOf(sd) ? `, from ${numberText(rangeOf(sd)[1])} down to ${numberText(rangeOf(sd)[0])}` : ""}${contrasts.length ? `; and how the variances of ${against} differ from those of ${contrasts[0].baseline}` : ""}.`,
+      says: `The scatter of spectra of one material by its source (${someOf(sources.map(({ source }) => source)) || "none that can be told"}), and the SD of one result over the scans of each preparation${rangeOf(sd) ? `, from ${numberText(rangeOf(sd)[1])} down to ${numberText(rangeOf(sd)[0])}` : ""}${known.length ? `; and how the variances of ${against} differ from those of ${contrasts[0].baseline}` : ""}.`,
       tables: [
         { name: "Plan", columns: [{ name: "Preparations", values: plan.map((row) => row.preparations), quiet: true }, { name: "Scans of each", values: scans, quiet: true }, { name: `SD (${unit})`, values: sd }, { name: "Lower", values: lower }, { name: "Upper", values: upper }, { name: "Floor", values: floor }] },
         { name: "SD by source", columns: [{ name: "Source", values: sources.map(({ source }) => source) }, { name: "Share of the variance", values: numbersOf(sources, "share") }], matrix: { columns: x, values: joined(...sds) } },
-        ...(contrasts.length ? [{ name: "Difference of the variance", columns: [{ name: "Source", values: known.map(({ source }) => source) }], matrix: { columns: x, values: joined(...changes) } }] : []),
+        ...(known.length ? [{ name: "Difference of the variance", columns: [{ name: "Source", values: known.map(({ source }) => source) }], matrix: { columns: x, values: joined(...changes) } }] : []),
       ],
-      info: { condition, conditions, quantity, sources: sources.map(({ source }) => source), preparations, targetSD: target, contrast: contrasts.length ? { condition: against, baseline: contrasts[0].baseline } : null },
+      info: { condition, conditions, quantity, sources: sources.map(({ source }) => source), preparations, targetSD: target, contrast: known.length ? { condition: against, baseline: contrasts[0].baseline } : null },
     };
   }
 
