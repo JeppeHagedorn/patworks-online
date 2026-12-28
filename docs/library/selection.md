@@ -280,7 +280,7 @@ for (let k = 1; k <= most; k++) print(`${k} component${k > 1 ? "s" : ""}: all ${
 - Purpose: Ranks wavelengths by their share in the PLS model.
 - Use it when: You want to see which wavelengths a PLS model leans on. The mean of the squared VIP is 1, so above 1 means more than the average wavelength. Compare it with the bands you know: a model that leans on noise or on a solvent band deserves a second look. Of a PLS-DA model it tells which wavelengths separate the classes, all of them together, and not which class a wavelength speaks for. A model of several responses has one VIP for all of these.
 - Not when: You take 1 for a test: with reference values dealt out at random often a fifth of the wavelengths or more lies above 1 too. The VIP changes with the preprocessing and the number of components. If you remove the wavelengths below 1 and cross-validate afterwards, the error is too good; FoldPLSSelector chooses again in every fold. A high VIP is no proof that the analyte absorbs there.
-- Also called: variable importance in projection, important wavelengths, vip scores, wavelengths that separate classes, variable selection, feature selection
+- Also called: variable importance in projection, important wavelengths, wavelengths that matter, vip scores, several responses, wavelengths that separate classes, variable selection, feature selection
 - Needs: response
 - On the page: chart-coef
 - Compare with: SRSelector, FoldPLSSelector, selectionStability

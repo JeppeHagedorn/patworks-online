@@ -2138,8 +2138,8 @@ const SAYS = {
     },
   },
   BandNormalizer: {
-    says: /as after SNV or in a derivative, gives huge values without meaning; only one that is zero is named in warnings/,
-    was: ["gives huge values without meaning; only one that is zero is named in warnings", "cannot be divided by"],
+    says: /as after SNV or in a derivative, gives huge values without meaning; only one that is zero is named, in a script's warnings/,
+    was: ["gives huge values without meaning; only one that is zero is named, in a script's warnings", "cannot be divided by"],
     shown: async () => {
       const { transformed, warnings } = await pw.fitSteps([pw.snv(), pw.bandNormalize({ start: 1100, end: 1500 })], all.beer.role("calibration"));
       return largest(transformed) > 1000 && !warnings.length;

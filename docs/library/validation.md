@@ -927,7 +927,7 @@ if (!whole && new Set(cal.groups).size > 1) print("Samples are drawn one by one,
 - Not when: You take a list without warnings for a good model. It does not compare RMSECV with the error of the fit: on beer the one is almost nine times the other, and nothing is said. It cannot know whether folds divided your batches; groups are only counted. A sample it suspects is one to look up in the laboratory, not one to delete. It is no report for people, and writePairedModelReport makes none of a single model.
 - Also called: report, overview, record, json, warnings, overfitting, audit
 - Needs: response
-- Model: pls, pcr, mlr
+- Model: pls, pcr, mlr, huberPls, kernelPls, locallyWeightedPls, lssvm, knnRegression, sport, cls
 - Compare with: writePairedModelReport, regressionStatistics, sampleDiagnostics, recipe
 - Evidence: modelsel_patworks.json#cases[summarizeWorkflow without validation]; check_metrics.mjs[scoring \"rpd\" and summarizeWorkflow] the errors, and RPD of each stage; check_responses.mjs[summarizeWorkflow() of a model of several responses] the means over several; check_responses.mjs[rpdIsAveragedPerResponse] with several responses; check_wrapped_responses.mjs[summarizeWorkflow() of combined and corrected models] those of averages and corrected models
 
