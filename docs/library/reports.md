@@ -128,7 +128,7 @@ else {
 - Title: Record of a finished PLS model
 - Stage: validate
 - Purpose: Writes the errors of a fitted PLS model, its coefficients and a description with a fingerprint, as one short page and as files.
-- Use it when: A PLS model goes into an archive or to someone who must recognise it later. The file model-description.json holds its means, coefficients, rotations and settings; its SHA-256 is on the page, so that a changed number shows. Give provenance in your own words: where the spectra are from, how the test set was chosen. With crossValidation the evidence of every fold comes along as files.
+- Use it when: A PLS model goes into an archive or to someone who must recognise it later. The file model-description.json holds its means, scales, coefficients, rotations and settings; its SHA-256 is on the page, so that a changed number shows. Give provenance in your own words: where the spectra are from, how the test set was chosen. With crossValidation the evidence of every fold comes along as files.
 - Not when: Others must judge the model: calibration has the checks, the limits, every sample and any kind of model. This one takes pls() alone and needs a reference value for every sample. The description is no copy that can be opened: save a recipe for that. The errors on the calibration samples are too small, and no flag on the page says whether the model is good enough.
 - Also called: report, model report, pls report, model description, archive, record, fingerprint, sha256, hash, coefficients, export, html, json
 - Needs: response
@@ -138,7 +138,7 @@ else {
 | Option | What it does | Unit | Default | Start with |
 | --- | --- | --- | --- | --- |
 | title | The heading of the page | | "PLS model validation" | what the model is for |
-| provenance | Where the data are from and how they were divided, as an object with names and values of your own | | none | Source, Split |
+| provenance | Where the data are from and how they were divided, as an object with names and values of your own: texts, numbers, lists and plain objects | | none | Source, Split |
 | crossValidation | The result of crossValidate, nestedValidate or a search on the same samples: adds the files of writeValidationReport | | none | that of this model |
 | confirmation | As in calibration: whether the test results may be shown | | none | leave out |
 | groups | With crossValidation: which samples belong together | | none | leave out |

@@ -1283,7 +1283,7 @@ export function functions(needs) {
 
   const parts = partFunctions({ PatworksError, capital, cleaned, columnNames, countOf, describedModel, finite, isAre, listed, magnitude, ofTheFit, permutationImportance, placeOf, reportError, settingText, shown, sprintfG });
 
-  const { writeModelReport, writeValidationReport } = validationFunctions({ checkRun, scoreFits, API_VERSION, Dataset, PatworksError, begin, capital, checkSets, cleaned, classMetric, countOf, describedModel, draft, isAre, labelText: (label) => labelText(label), labelsOf, magnitude, noHidden, onlyOptions, placeOf, regressionStatistics, rowChecks, scoreResponse, settingText, settingsFile, shown, stable, titleOf });
+  const { writeModelReport, writeValidationReport } = validationFunctions({ checkRun, componentsCheck, scoreFits, API_VERSION, Dataset, PatworksError, begin, capital, checkSets, cleaned, classMetric, countOf, describedModel, draft, isAre, labelText: (label) => labelText(label), labelsOf, magnitude, noHidden, onlyOptions, placeOf, regressionStatistics, rowChecks, scoreResponse, settingText, settingsFile, shown, stable, titleOf });
 
   // ------------------------------------ the evidence of a classification, as data
 

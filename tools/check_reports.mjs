@@ -1904,6 +1904,127 @@ console.log("\nThe report of a finished PLS model\n");
     check(`${what}: refused`, words.test(answer), answer);
   }
 
+  // PATworks' tests of this writer: ImportReportHandoffExpansionTest.m, SepSyxSlopeReportingTest.m, ValidationReportTest.m.
+  const setOf = (t, spectrum, y, first = 1) => new Dataset({ name: "analytical mixture", axis: Float64Array.from(spectrum(0), (_, j) => j + 1), axisUnit: "", X: Float64Array.from(t.flatMap(spectrum)), y: Float64Array.from(y), ids: t.map((_, i) => String(first + i)), roles: t.map(() => "calibration"), sourceRows: t.map((_, i) => i), source: {} });
+  const line = (n, end) => range(0, n).map((i) => -end + (2 * end * i) / (n - 1));
+  const five = (v) => [v, v * v, Math.sin(2 * v), Math.cos(3 * v), Math.exp(0.4 * v)];
+  const truth = (v) => 2 * v - 0.1 * v * v + 0.6 * Math.sin(2 * v);
+  const splitsOf = (one) => JSON.parse(one.files["report.json"]).Splits;
+  {
+    // regressionData(): four calibration rows, moved a little, are the test set.
+    const t = line(30, 1);
+    const calibration = setOf(t, five, t.map(truth));
+    const picked = [2, 7, 16, 29].map((i) => t[i - 1]);
+    const held = setOf(picked, (v) => five(v).map((x) => x + 0.001), picked.map((v) => truth(v) + 0.02), 101);
+    const own = await pipeline(pls({ components: 3 })).fit(calibration);
+    const made = await writeModelReport(own, calibration, held, { title: "<calibration & test>", provenance: { Dataset: "analytical mixture" } });
+    const { values } = await own.predict(held);
+    const expected = Math.sqrt(values.reduce((sum, v, i) => sum + (v - held.y[i]) ** 2, 0) / 4);
+    const summary = JSON.parse(made.files["report.json"]);
+    check("PATworks' reportContainsActualHeldoutMetricsAndEscapedTitle", Math.abs(summary.Splits.test.RMSE[0] - expected) < 1e-12 && made.html.includes("&lt;calibration &amp; test&gt;") && !made.html.includes("<calibration & test>") && summary.ModelDescriptionSHA256.length === 64 && summary.Provenance.Dataset === "analytical mixture", JSON.stringify(summary.Splits.test));
+  }
+  {
+    // pipelineData(): MeanCenter + PLS, one spectrum with a fault. The numbers of predictionMetrics() from their definitions.
+    const six = (v) => [...five(v), v ** 3];
+    const t = line(30, 1);
+    const calibration = setOf(t, six, t.map((v) => truth(v) + 0.01 * Math.cos(17 * v)));
+    calibration.X[6 * 6 + 2] += 0.4;
+    const s = line(8, 0.9);
+    const held = setOf(s, six, s.map((v) => truth(v) + 0.02), 101);
+    const own = await pipeline(engine.meanCenter(), pls({ components: 3 })).fit(calibration);
+    const made = await writeModelReport(own, calibration, held);
+    const byDefinition = async (data) => {
+      const { values: p } = await own.predict(data);
+      const [y, n] = [data.y, data.rows];
+      const mean = (list) => list.reduce((a, b) => a + b, 0) / n;
+      const errors = Array.from(p, (v, i) => v - y[i]);
+      const [mx, my, bias] = [mean(y), mean(p), mean(errors)];
+      const sxx = y.reduce((sum, v) => sum + (v - mx) ** 2, 0);
+      const Slope = y.reduce((sum, v, i) => sum + (v - mx) * (p[i] - my), 0) / sxx;
+      const Intercept = my - Slope * mx;
+      const squares = errors.reduce((sum, e) => sum + e * e, 0);
+      return { RMSE: Math.sqrt(squares / n), MAE: mean(errors.map(Math.abs)), Bias: bias, SEP: Math.sqrt(errors.reduce((sum, e) => sum + (e - bias) ** 2, 0) / (n - 1)), Syx: Math.sqrt(p.reduce((sum, v, i) => sum + (v - Intercept - Slope * y[i]) ** 2, 0) / (n - 2)), R2: 1 - squares / sxx, Slope, Intercept };
+    };
+    const wrong = [];
+    for (const [split, data] of [["train", calibration], ["test", held]]) for (const [name, value] of Object.entries(await byDefinition(data))) if (!(Math.abs(splitsOf(made)[split][name][0] - value) <= 1e-12 * Math.max(1, Math.abs(value)))) wrong.push(`${split} ${name}: ${splitsOf(made)[split][name][0]}, not ${value}`);
+    check("PATworks' reportMatchesTheInspectorNumbers and SepSyxSlopeReportingTest: all eight numbers of both sets, by their definitions", !wrong.length && splitsOf(made).train.Samples === 30 && splitsOf(made).test.Samples === 8 && ["SEP", "Syx", "Slope", "Intercept"].every((name) => new RegExp(`<th[^>]*>${name}</th>`).test(made.html)), wrong.join("; "));
+    const narrow = setOf(s, five, held.y, 101);
+    const answers = [await refusal(() => writeModelReport(own, calibration, new Dataset({ ...held, y: new Float64Array(8).fill(NaN) }))), await refusal(() => writeModelReport(own, calibration, narrow))];
+    check("PATworks' reportRejectsWhatTheInspectorRejected", /patworks:validation:MissingResponses/.test(answers[0]) && /AXIS_MISMATCH patworks:validation:FeatureMismatch.*5 variables; cal has 6/.test(answers[1]), answers.join("; "));
+
+    // Few or equal reference values (predictionMetrics.m): what cannot be computed is no number, in the file null.
+    const few = async (rows, y) => splitsOf(await writeModelReport(own, calibration, new Dataset({ ...held.take(rows), ...(y ? { y: Float64Array.from(y) } : {}) }))).test;
+    const [one, two, equal] = [await few([0]), await few([0, 5]), await few([0, 2, 5], [1, 1, 1])];
+    const missing = (split) => Object.keys(split).filter((key) => key !== "Samples" && split[key][0] === null).join();
+    check("a test set of one or two samples, or with equal references: PATworks' gaps, and R² 0", missing(one) === "SEP,Syx,R2,Slope,Intercept" && missing(two) === "Syx" && missing(equal) === "Syx,Slope,Intercept" && equal.R2[0] === 0, [one, two, equal].map(missing).join(" | "));
+  }
+  {
+    // modelReportLinksPublishedEvidence: SampleIDs = 101 to 112.
+    const t = range(1, 13).map((i) => i / 6);
+    const calibration = setOf(t, (v) => [v, v * v, Math.sin(v), Math.cos(v)], t.map((v) => v + v * v), 101);
+    const recipe = pipeline(pls({ components: 2 }));
+    const run = await engine.crossValidate(recipe, calibration, { foldIds: t.map((_, i) => 1 + (i % 3)), scoring: "rmse" });
+    const made = await writeModelReport(await recipe.fit(calibration), calibration, null, { crossValidation: run });
+    const rows = rowsOf(made, "validation-predictions.csv");
+    check("PATworks' modelReportLinksPublishedEvidence, with its sample numbers", rows.length === 12 && rows.every((row) => Number(row.SampleID) === 100 + Number(row.OriginalRow)) && made.files["report.html"].includes("validation.html") && "validation.html" in made.files && !made.checks.some(({ flagged }) => flagged), JSON.stringify(made.checks));
+
+    // (Two scans of each specimen, which has one reference value.)
+    const scans = setOf(t, (v) => [v, v * v, Math.sin(v), Math.cos(v)], t.map((_, i) => t[i - (i % 2)] ** 2), 101);
+    const ofScans = await engine.crossValidate(recipe, scans, { foldIds: t.map((_, i) => 1 + (i % 3)), scoring: "rmse" });
+    const nameless = await engine.writeValidationReport(ofScans, scans, { specimenIds: t.map((_, i) => `P${i >> 1}`), batches: t.map((_, i) => `B${i % 2}`) });
+    check("a response without a name: writeValidationReport() has its statistics as those of Response 1", ["scan-statistics.csv", "batch-statistics.csv", "specimen-statistics.csv"].every((name) => rowsOf(nameless, name).length && rowsOf(nameless, name).every((row) => row.Response === "Response 1")) && nameless.checks.length === 1, nameless.files["scan-statistics.csv"]?.slice(0, 200));
+
+    // What makes the evidence doubtful stands beside its score, on the page of the model too.
+    const weighted = await engine.crossValidate(recipe, scans, { foldIds: t.map((_, i) => 1 + (i % 3)), scoring: "rmse", weights: t.map((_, i) => 1 + (i % 4)) });
+    const doubtful = await writeModelReport(await pipeline(pls({ components: 1 })).fit(scans), scans, null, { crossValidation: weighted, specimenIds: t.map((_, i) => `P${i >> 1}`) });
+    const flagged = doubtful.checks.filter((one) => one.flagged).map(({ sentence }) => sentence);
+    check("a doubtful cross-validation is flagged on this page too: its score, its specimens, another number of components", [/^Cross-validation: The score that the run states/, /^Cross-validation: 3 folds have scans of one specimen/, /cross-validation is of 2 components, the model has 1/].every((words) => flagged.some((one) => words.test(one))) && flagged.every((one) => seen(doubtful.html).includes(one)), flagged.join(" | "));
+  }
+  {
+    // The description of a scaled model, for every algorithm: XScale and YScale (XStd, YStd) take its rotations to its predictions.
+    const deviation = (list) => { const m = list.reduce((a, b) => a + b, 0) / list.length; return Math.sqrt(list.reduce((sum, v) => sum + (v - m) ** 2, 0) / (list.length - 1)); };
+    const faultsIn = async (write) => {
+      const wrong = [];
+      for (const scale of [true, false]) for (const algorithm of ["ikpls1", "ikpls2", "simpls", "dspls"]) {
+        const own = await pipeline(pls({ components: 3, scale, algorithm })).fit(cal);
+        const d = JSON.parse((await write(own, cal)).files["model-description.json"]);
+        const { values } = await own.predict(cal);
+        const scales = scale ? range(0, cal.cols).map((j) => deviation(range(0, cal.rows).map((i) => cal.X[i * cal.cols + j]))) : cal.axis.map(() => 1);
+        const apart = (d.XScale ?? []).length !== cal.cols || d.XScale.some((v, j) => Math.abs(v / scales[j] - 1) > 1e-12) || Math.abs(d.YScale?.[0] / (scale ? deviation(Array.from(cal.y)) : 1) - 1) > 1e-12;
+        const off = range(0, cal.rows).some((i) => {
+          const z = d.XMean.map((m, j) => (cal.X[i * cal.cols + j] - m) / (d.XScale?.[j] ?? 1));
+          const sum = d.YLoadings[0].reduce((total, load, a) => total + load * z.reduce((score, v, j) => score + v * d.XRotations[j][a], 0), 0);
+          return Math.abs(d.YMean[0] + sum * (d.YScale?.[0] ?? 1) - values[i]) > 1e-9;
+        });
+        if (apart || off) wrong.push(`${algorithm}${scale ? ", scaled" : ""}: ${apart ? "scales" : "predictions"}`);
+      }
+      return wrong;
+    };
+    const wrong = await faultsIn(writeModelReport);
+    check("the description of a scaled model has its standard deviations, and predicts by its rotations with them (all four algorithms)", !wrong.length, wrong.join("; "));
+    const source = readFileSync(`${folder}/report-validation.js`, "utf8");
+    const was = "XScale: xScale, YScale: q === 1 ? [yScale] : scaled ? null : names.map(() => 1),";
+    if (source.split(was).length !== 2) throw new Error("report-validation.js has another text");
+    writeFileSync(`${folder}/report-validation-${++copies}.js`, source.replace(was, ""));
+    check("found: a description without the scales", (await faultsIn((await reportsWith('"./report-validation.js"', `"./report-validation-${copies}.js"`)).writeModelReport)).filter((one) => /scaled/.test(one)).length === 4);
+  }
+
+  // Values that stand for none, and what a file cannot hold.
+  check("null is none, for every option about a cross-validation", (await writeModelReport(fit, cal, null, { crossValidation: null, groups: null, specimenIds: null, conditions: null, batches: null, splits: null })).tables.length === 3);
+  const loop = { a: [1] };
+  loop.a.push(loop);
+  for (const [what, run, words] of [
+    ["a rotated pls()", async () => writeModelReport(await engine.rotatedPredictor(fit, new Float64Array([0.6, -0.8, 0.8, 0.6])), cal), /UNSUPPORTED_MODEL patworks:diagnostics:RotatedInnerRelations.*\.base/],
+    ["false as cross-validation", () => writeModelReport(fit, cal, null, { crossValidation: false }), /ValidationEvidence.*got false/],
+    ["provenance that holds itself", () => writeModelReport(fit, cal, null, { provenance: loop }), /INVALID_OPTION: provenance\.a\[1\] .*holds itself/],
+    ["... a function", () => writeModelReport(fit, cal, null, { provenance: { how: () => 1 } }), /INVALID_OPTION: provenance\.how .*is a function/],
+    ["... a Map", () => writeModelReport(fit, cal, null, { provenance: { lots: [new Map([["a", 1]])] } }), /INVALID_OPTION: provenance\.lots\[0\] .*is a Map/],
+    ["... ten levels", () => writeModelReport(fit, cal, null, { provenance: range(0, 10).reduce((inside) => ({ in: inside }), {}) }), /INVALID_OPTION: .*8 levels/],
+  ]) {
+    const answer = await refusal(run);
+    check(`${what}: refused`, words.test(answer), answer);
+  }
+
   // Held-back results: the twins.
   const leaking = async (write) => {
     const found = [];

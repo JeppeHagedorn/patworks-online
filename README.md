@@ -6592,14 +6592,20 @@ report.files["model-description.json"];  // means, coefficients, rotations, sett
 
 `validation.writeModelReport` is the short record of a finished PLS model: its errors on
 calibration and test, per response, its coefficients, a description with a fingerprint,
-and with `crossValidation` the files of the report above. PATworks advises
+and with `crossValidation` the files of the report above, whose flags (another score, one
+specimen on both sides of a fold, another number of components) stand on this page too, as
+do the warnings of the fit. PATworks advises
 `report.calibration` instead, and so does this. Another model is refused before anything
-is computed, as is a missing reference value; test results are held back as above. The
-errors are held to NumPy, and a test predicts from the description alone, by its
-coefficients and by its rotations. Differences: no pictures; no `FeatureSchema`; the
-description has the intercept and the settings, and no XScale and YScale (the
-coefficients are for spectra that are not scaled); of a model of several responses no
-rotations and loadings yet.
+is computed, as are a rotated one (give its `.base`), a missing reference value and
+provenance that a JSON file cannot hold (a function, a Map, an object that holds itself);
+test results are held back as above. The errors are held to NumPy and to their
+definitions, and a test predicts from the description alone, by its coefficients and by
+its rotations, for every algorithm of `pls()` with and without scaling: `Coef` and
+`Intercept` are for spectra as they reach the model, `XRotations` for spectra less
+`XMean` over `XScale`. PATworks' tests of this writer run but for their pictures and
+folders. Differences: no pictures; no `FeatureSchema`; the description has the intercept
+and the settings too; of a model of several responses no rotations and loadings yet, nor
+the scales of a scaled one.
 
 ```js
 const report = await pw.report.classification(classifier, cal, test, { crossValidation: cv });  // cal.classes: the true classes
