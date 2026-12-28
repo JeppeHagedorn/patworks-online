@@ -1676,7 +1676,8 @@ function pictureOf(figure, width, { theme, colours }) {
       c.fillText(value, at, middle);
     };
     for (const { label, colour, shape, hollow } of figure.legend ?? []) {
-      const shown = shorten(c, label, room - 22);
+      // (A label that is wider than the picture goes on below itself.)
+      const [shown, ...more] = wrapped(c, label, room - 22);
       place(22 + c.measureText(shown).width, (at, middle) => {
         c.fillStyle = colours[colour];
         c.globalAlpha = shape === "area" ? 0.35 : 1;
@@ -1695,6 +1696,11 @@ function pictureOf(figure, width, { theme, colours }) {
         c.globalAlpha = 1;
         say(shown, at + 20, middle);
       });
+      for (const line of more) {
+        y += 18;
+        if (draw) say(line, EDGE + 20, y + 7);
+        x = EDGE + 22 + c.measureText(line).width + 14;
+      }
     }
     for (const { scale: s } of scalesOf(figure)) {
       const [label, low, high] = [shorten(c, s.label.trim(), room), ...s.domain.map(words)];

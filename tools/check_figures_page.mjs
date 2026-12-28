@@ -512,6 +512,13 @@ plot(await pw.plots.spectra(new pw.Dataset({ ...some, responseName: name, axisNa
     const picture = await noted(page);
     check(`${at}: a picture 320 px wide shortens the name of the scale, and writes both of its numbers`, [picture.texts.some(({ text }) => /^Content of protein .*…$/.test(text)), picture.texts.filter(({ text }) => ["0.123456", "7.65432"].includes(text)).length, cut(picture)], [true, 2, []]);
     check(`${at}: ... with the last number of its axis`, picture.texts.some(({ text }) => /^1.?000.?000$|^1e6$|^1000000$/.test(text)), true);
+    // A label of the legend that is wider goes on in the next line, as the title does.
+    await page.evaluate(async (name) => {
+      const { figurePNG } = await import("./figure.js");
+      await figurePNG({ figure: 1, kind: "k", says: "s", panels: [{ x: { label: "x", domain: [0, 1] }, y: { label: "y", domain: [0, 1] }, marks: [{ mark: "rule", axis: "y", at: 0.5 }] }], legend: [{ label: `Same; below it ${name} is better`, colour: "reference", shape: "line" }, { label: "Other", colour: 1, shape: "circle" }] }, { width: 320 });
+    }, LONG);
+    const legend = (await noted(page)).texts.map(({ text }) => text);
+    check(`${at}: ... and all of a long label in the legend`, [legend.join(" ").includes(`Same; below it ${LONG} is better`), legend.includes("Other"), legend.some((text) => text.includes("…"))], [true, true, false]);
     // Samples outside whose long names differ at their ends, or in their middle.
     await run(page, `${SCORES}const names = { ends: (k) => \`2026-03-14 dryer 3 position A below the second window, repeat \${1001 + k}\`, middle: (k) => \`2026-03-14 dryer 3 position A, sample \${1001 + k} of the first campaign, below the second window\` };
 for (const name of Object.values(names)) plot(await pw.plots.scores(holding(ring), new pw.Dataset({ ...flat([0, 0, 0], { cols: 2 }), ids: [0, 1, 2].map(name) }), { ellipse: true }).catch((error) => error));`.replace("holding(ring)", "holding(ring, { transformLatent: async () => ({ scores: Float64Array.of(9, 0, 9, 4, 9, -4) }) })"));
