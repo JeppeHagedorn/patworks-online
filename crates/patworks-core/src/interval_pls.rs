@@ -47,6 +47,7 @@ use crate::matrix::Mat;
 use crate::metrics::{definition, evaluate};
 use crate::mt19937::Mt19937;
 use crate::pls2::prediction_path;
+use crate::pls_algorithms::PlsAlgorithm;
 use crate::sampling::random_subset;
 use crate::search::Folds;
 use crate::supervised_pipeline::{check_groups, one_column, Chain, SplitChain};
@@ -319,6 +320,8 @@ pub struct PathOptions {
     pub components: Vec<usize>,
     /// `ModelOptions.Scale` of the PLS models.
     pub scale: bool,
+    /// `ModelOptions.Algorithm`.
+    pub algorithm: PlsAlgorithm,
     /// A regression metric name ("rmse" by default; "auto" is "rmse").
     pub scoring: String,
     /// `None` for "auto": the metric's own direction.
@@ -335,6 +338,7 @@ impl Default for PathOptions {
         PathOptions {
             components: (1..=5).collect(),
             scale: false,
+            algorithm: PlsAlgorithm::default(),
             scoring: "rmse".into(),
             direction: None,
             aggregation: Aggregation::Pooled,
@@ -765,7 +769,14 @@ fn path_task(
             .max()
             .unwrap_or(1);
         let y_train = y.select_rows(&s.train);
-        let mut path = match prediction_path(&train, &y_train, max_comp, options.scale, &test) {
+        let mut path = match prediction_path(
+            &train,
+            &y_train,
+            max_comp,
+            options.scale,
+            options.algorithm,
+            &test,
+        ) {
             Ok(p) => p,
             Err(e) => {
                 for &k in &requested {
@@ -1889,6 +1900,7 @@ pub struct IntervalPlsSelector {
     pub components: Vec<usize>,
     pub num_folds: usize,
     pub scale: bool,
+    pub algorithm: PlsAlgorithm,
 }
 
 impl Default for IntervalPlsSelector {
@@ -1902,6 +1914,7 @@ impl Default for IntervalPlsSelector {
             components: (1..=5).collect(),
             num_folds: 5,
             scale: false,
+            algorithm: PlsAlgorithm::default(),
         }
     }
 }
@@ -1986,6 +1999,7 @@ impl IntervalPlsSelector {
         let options = PathOptions {
             components: self.components.clone(),
             scale: self.scale,
+            algorithm: self.algorithm,
             ..PathOptions::default()
         };
         if self.strategy == SelectorStrategy::Single {

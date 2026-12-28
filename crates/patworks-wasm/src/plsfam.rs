@@ -418,6 +418,10 @@ fn path_options(o: &Opts) -> Result<PathOptions, JsError> {
     Ok(PathOptions {
         components,
         scale: o.flag("scale", false).map_err(js_error)?,
+        algorithm: o
+            .text("algorithm", "ikpls1")
+            .and_then(|name| core::pls_algorithms::PlsAlgorithm::parse(&name))
+            .map_err(js_error)?,
         scoring: o.text("scoring", "auto").map_err(js_error)?,
         direction,
         aggregation,

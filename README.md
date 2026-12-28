@@ -9611,7 +9611,7 @@ summary.warnings.map((w) => w.code);   // e.g. patworks:diagnostics:InfluentialA
   recipe gives every count): recipes are step lists, `scoring`,
   `direction`, `aggregation`, `scoreTolerance` (absolute: the fewest
   components within it of the best, then the best of those), `modelOptions`
-  ({ scale }), `refit`, `errorAction`, `groups` (`GROUP_LEAKAGE` if a fold or a
+  ({ scale, algorithm } of `pls()`), `refit`, `errorAction`, `groups` (`GROUP_LEAKAGE` if a fold or a
   split puts one in training and test), `weights`, and `splits`, any design as
   in gridSearch. Results are recipe-major; `optimal*` is the best
   row, `best*` the choice.
@@ -10171,7 +10171,7 @@ Rows, variables, pipelines, models and clusters are 0-based; ranks are
   `rmsecvTolerance`, `maxRatio`, `topK`, `mode` ("grid" or "random"),
   `maxPipelines` (250000), `numPipelines` (500), `seed` (2300, the random draw;
   the result has it as `seed` and the folds' as `splitSeed`), `modelOptions`
-  (`{ scale }`), `refit`, `errorAction` ("record"; "error" stops at the first
+  (`{ scale, algorithm }`), `refit`, `errorAction` ("record"; "error" stops at the first
   failing pipeline and throws its error, typed as its own: `FLAT_SPECTRUM` for
   a flat SNV), `weights`, `onProgress`.
 - **screeningPlan** gives the pipelines as rows (`{ <stage>: label, recipe,
@@ -12368,14 +12368,14 @@ identifiers. Indices and fold numbers are 0-based.
   are refused with another strategy, where PATworks passes them over. No
   callback scoring (refused; until wave 12 a function was
   passed over and the RMSE taken), `Seed` for the steps (none here draws
-  random numbers), `NJobs`, PLS options other than `Scale`, `Work` and
+  random numbers), `NJobs`, PLS options other than `Scale` and `Algorithm` (`scale` and `algorithm` here; the others are for gaps, which these searches refuse, and single precision), `Work` and
   `Execution` reports. A list of splits whose fitted rows would hold more than
   2²⁴ values is refused (`BUDGET_EXCEEDED`; PATworks has no limit). Without
   `groups`, folds or splits that cut the dataset's groups give a warning, as
   in `crossValidate`.
   Results are JavaScript objects (`results`, `subsets`) rather than tables.
   A preprocessing recipe may not change the width (`IntervalPreprocessingWidth`).
-- **Selectors**: the inner search of `IntervalPLSSelector` takes `scale` alone of its PLS.
+- **Selectors**: the inner search of `IntervalPLSSelector` takes `scale` and `algorithm` of its PLS.
   FoldPLSSelector's supporting model is a `pls()` step (of `components` and `scale`
   alone, fitted by "ikpls1") or a `plsda()` step
   (`supportModel`; PATworks' `ModelFactory` is a function handle), not

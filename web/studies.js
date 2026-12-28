@@ -1128,7 +1128,7 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
    *   topK                  ranked models kept in elitePool, plus the Pareto
    *                         models (25)
    *   mode, maxPipelines, numPipelines, seed  as screeningPlan
-   *   modelOptions          { scale } of the PLS (default unscaled)
+   *   modelOptions          { scale, algorithm } of the PLS (default unscaled)
    *   refit                 fit the rank-1 pipeline on all rows (true)
    *   errorAction           "record" (default) or "error" (stop at the first
    *                         failing pipeline and throw its error)
@@ -1482,12 +1482,12 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
     score: "rmsecv",
     scoring: "rmse",
     model(options) {
-      onlyOptions("modelOptions of screenPLS", options, ["scale"], ["scale"]);
-      return pls({ components: 1, scale: options.scale ?? false });
+      onlyOptions("modelOptions of screenPLS", options, ["scale", "algorithm"], ["scale"]);
+      return pls({ components: 1, scale: options.scale ?? false, algorithm: options.algorithm });
     },
     input: (dataset) => ({ gapped: searchInput(dataset, dataset.hasReference()) }),
     folds: (dataset, options, groups) => screenFolds(dataset, options, groups),
-    engine: (pipelines, { dataset, axis, foldIds, splits, counts, model, weights, groups, nuisance }) => new (xengine().ScreenRun)(pipelines, dataset.X, dataset.Y, dataset.rows, dataset.cols, axis, foldIds, counts, model.scale, weights, groups, ...nuisance, splits),
+    engine: (pipelines, { dataset, axis, foldIds, splits, counts, model, weights, groups, nuisance }) => new (xengine().ScreenRun)(pipelines, dataset.X, dataset.Y, dataset.rows, dataset.cols, axis, foldIds, counts, model.scale, weights, groups, ...nuisance, splits, model.algorithm ?? "ikpls1"),
     predictions: (values) => values,
     rank: (models, ...rule) =>
       screenNumbers(

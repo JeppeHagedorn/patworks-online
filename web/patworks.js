@@ -13158,7 +13158,7 @@ export function foldPLSSelector(options = {}) {
  * `minIntervals` (1), `maxIntervals` (default min(3, windows)), `components`
  * (LV counts tried, as PATworks' Components: a list, or one number for that
  * count alone; default [1, 2, 3, 4, 5]), `numFolds` (5), `modelOptions`
- * ({ scale }). In crossValidate the windows are chosen on every training fold.
+ * ({ scale, algorithm } of pls()). In crossValidate the windows are chosen on every training fold.
  * (The option `step` is stored under PATworks' name `Step`, since "step"
  * names the step itself in the engine's JSON.)
  */
@@ -13172,8 +13172,9 @@ export function intervalPLSSelector(options = {}) {
     out.components = countList("intervalPLSSelector()", components);
   }
   if (modelOptions !== undefined) {
-    onlyOptions("modelOptions of intervalPLSSelector()", modelOptions ?? {}, ["scale"], ["scale"]);
-    out.modelOptions = { ...modelOptions };
+    const { algorithm, ...own } = modelOptions ?? {};
+    onlyOptions("modelOptions of intervalPLSSelector()", own, ["scale"], ["scale"]);
+    out.modelOptions = { ...own, ...(algorithm !== undefined && { algorithm: plsAlgorithmName(algorithm) }) };
   }
   return Object.freeze(out);
 }

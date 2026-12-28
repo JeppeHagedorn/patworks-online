@@ -48,6 +48,7 @@ use crate::matrix::Mat;
 use crate::orthogonal::{filter_name, Filter, FittedFilter};
 use crate::pipeline::{check_axis, remap_row, FittedPreprocessing, Preprocessing};
 use crate::pls2::Algorithm;
+use crate::pls_algorithms::PlsAlgorithm;
 use crate::preprocess::Step;
 use crate::variable_selection::{
     validate_number, CarsSelector, McuveSelector, SpaSelector, Validator, SEED_RULES,
@@ -388,7 +389,7 @@ impl Selector {
                     "NumFolds",
                     "ModelOptions",
                 ])?;
-                let mut scale = false;
+                let (mut scale, mut algorithm) = (false, PlsAlgorithm::default());
                 if let Some(m) = o.get("ModelOptions") {
                     let mo = Opts {
                         value: m,
@@ -400,8 +401,12 @@ impl Selector {
                             "Give the LV counts in Components, not ModelOptions.",
                         ));
                     }
-                    mo.only(&["Scale"])?;
+                    mo.only(&["Scale", "Algorithm"])?;
                     scale = mo.flag("Scale", false)?;
+                    algorithm = match mo.get("Algorithm") {
+                        Some(Value::Number(v)) => PlsAlgorithm::from_number(*v)?,
+                        _ => PlsAlgorithm::parse(&mo.text("Algorithm", "ikpls1")?)?,
+                    };
                 }
                 let d = IntervalPlsSelector::default();
                 IntervalPlsSelector {
@@ -413,6 +418,7 @@ impl Selector {
                     components: o.wholes("Components", 1)?.unwrap_or(d.components),
                     num_folds: o.whole("NumFolds", 2)?.unwrap_or(d.num_folds),
                     scale,
+                    algorithm,
                 }
                 .new()
                 .map(Selector::IntervalPls)
@@ -462,7 +468,16 @@ impl Selector {
                 ("NumFolds".to_string(), num(i.num_folds)),
                 (
                     "ModelOptions".to_string(),
-                    Value::Object(vec![("Scale".to_string(), Value::Bool(i.scale))]),
+                    Value::Object(
+                        [("Scale".to_string(), Value::Bool(i.scale))]
+                            .into_iter()
+                            .chain(
+                                // (named only where it is not the default, as pls() does)
+                                (i.algorithm != PlsAlgorithm::default())
+                                    .then(|| ("Algorithm".to_string(), s(i.algorithm.name()))),
+                            )
+                            .collect(),
+                    ),
                 ),
             ]),
             Selector::Cars(c) => Value::Object(vec![
@@ -1997,8 +2012,11 @@ mod tests {
             .fit_transform(&x, &y.column(0), None)
             .unwrap();
         assert_ne!(one.1, direct);
+        // (interval PLS searches on both together)
+        let windows = |json: &str| several(json).unwrap().0.selectors[0].best_components;
+        assert!(windows(r#"[{"step":"IntervalPLSSelector","Width":2}]"#).is_some());
         // A step of one response refuses them, and never takes the first.
-        for step in ["IntervalPLSSelector", "RecursivePLSSelector", "OPLEC"] {
+        for step in ["RecursivePLSSelector", "OPLEC"] {
             let error = several(&format!(r#"[{{"step":"{step}"}}]"#)).unwrap_err();
             assert_eq!(error.id, "patworks:regression:ResponseSize", "{step}");
             assert!(error.message.starts_with(step), "{}", error.message);
@@ -2031,6 +2049,23 @@ mod tests {
         assert_eq!(
             Chain::from_json(&bad).unwrap_err().id,
             "patworks:featureSelection:InvalidModelOptions"
+        );
+        // The algorithm of its searches: a number or a name, told where it is not the default.
+        let of = |algorithm: &str| {
+            let json = format!(
+                r#"[{{"step":"IntervalPLSSelector","ModelOptions":{{"Algorithm":{algorithm}}}}}]"#
+            );
+            Chain::from_json(&Value::parse(&json).unwrap()).map(|c| (c.to_json().to_json(), c))
+        };
+        let (told, simpls) = of(r#""SIMPLS""#).unwrap();
+        assert!(told.contains(r#""Algorithm":"simpls""#));
+        let read = Chain::from_json(&Value::parse(&told).unwrap()).unwrap();
+        assert_eq!(read, simpls);
+        assert!(of("2").unwrap().0.contains(r#""Algorithm":"ikpls2""#));
+        assert!(!of("1").unwrap().0.contains("Algorithm"));
+        assert_eq!(
+            of("3").unwrap_err().id,
+            "patworks:regression:InvalidAlgorithm"
         );
         assert!(has_selector(
             &Value::parse(r#"[{"op":"FoldPLSSelector"}]"#).unwrap()

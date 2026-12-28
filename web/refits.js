@@ -536,7 +536,7 @@ export function functions({ applySteps, asPatworksError, callback, callScore, ch
   // ---- interval PLS
 
   const SEARCH_OPTIONS = [
-    "width", "step", "physicalIntervals", "mandatoryFeatures", "excludedFeatures", "components", "scale",
+    "width", "step", "physicalIntervals", "mandatoryFeatures", "excludedFeatures", "components", "scale", "algorithm",
     "scoring", "direction", "aggregation", "errorAction", "refit", "steps", "preprocessingCandidates",
     ...SPLIT_KEYS, "splits", "groups", "weights", "sampleWeights",
   ];
@@ -604,6 +604,7 @@ export function functions({ applySteps, asPatworksError, callback, callScore, ch
       excludedFeatures: plain(rest.excludedFeatures),
       components: counts,
       scale: rest.scale,
+      algorithm: pls({ components: 1, algorithm: rest.algorithm }).algorithm, // (none for the default)
       scoring: rest.scoring,
       direction: rest.direction,
       aggregation: rest.aggregation,
@@ -648,7 +649,7 @@ export function functions({ applySteps, asPatworksError, callback, callScore, ch
     const supportMask = Array.from({ length: dataset.cols }, () => false);
     for (const j of out.selected) supportMask[j] = true;
     const pipelineOf = (recipe, columns, components) =>
-      pipeline(...recipes[recipe], selectFeatures({ features: columns }), pls({ components, scale: options.scale ?? false }));
+      pipeline(...recipes[recipe], selectFeatures({ features: columns }), pls({ components, scale: options.scale ?? false, algorithm: options.algorithm }));
     const common = {
       ...plan.split,
       foldIds: plan.foldIds && Array.from(plan.foldIds),
@@ -705,7 +706,8 @@ export function functions({ applySteps, asPatworksError, callback, callScore, ch
    * training fold before the window is cut: any step that keeps every variable,
    * so also the orthogonal filters, smoothers, groupCenterStep and
    * fittedImputerStep) or preprocessingCandidates (several such recipes,
-   * searched too), scale (PLS autoscaling), scoring ("rmse"; any regression metric), direction ("auto"),
+   * searched too), scale (PLS autoscaling), algorithm (of pls(); with one
+   * response all give the same model), scoring ("rmse"; any regression metric), direction ("auto"),
    * aggregation ("pooled": one score of all held-out rows; or "mean-fold"),
    * errorAction ("record": a failing window or count is recorded and skipped;
    * "error"), weights (or sampleWeights: one per row, for the scores), and the
@@ -989,7 +991,7 @@ export function functions({ applySteps, asPatworksError, callback, callScore, ch
    * regression metric or a function), direction (required for a function),
    * aggregation ("pooled" or "mean-fold"), scoreTolerance (the fewest components whose score is within
    * this ABSOLUTE difference of the best; default none), modelOptions
-   * ({ scale }; PLS centres but does not scale by default), refit (true),
+   * ({ scale, algorithm } of pls(); PLS centres but does not scale by default), refit (true),
    * errorAction ("record"), groups (labels, the name of a column, or true: an
    * error if a fold or a split puts one group in training and test), weights,
    * onProgress. Returns results (one row per recipe and count, recipe-major: candidate, components, score, meanScore, pooledScore,
@@ -1013,7 +1015,9 @@ export function functions({ applySteps, asPatworksError, callback, callScore, ch
       if (Object.keys(modelOptions).some((k) => /^(numComponents|components)$/i.test(k))) {
         throw workflowError("patworks:modelSelection:PathModelOptions", "Set component counts through components, not modelOptions.");
       }
-      onlyOptions("modelOptions of plsPathSearch", modelOptions, ["scale"], ["scale"]);
+      onlyOptions("modelOptions of plsPathSearch", modelOptions, ["scale", "algorithm"], ["scale"]);
+      const { scale = false, algorithm } = modelOptions;
+      pls({ components: 1, scale, algorithm }); // (an algorithm that there is not is a mistake of the call)
       const tolerance = o.scoreTolerance;
       if (tolerance !== undefined && !(typeof tolerance === "number" && Number.isFinite(tolerance) && tolerance >= 0)) {
         throw new PatworksError("INVALID_OPTION", `scoreTolerance must be a finite number of at least 0; got ${shown(tolerance)}.`);
@@ -1025,7 +1029,7 @@ export function functions({ applySteps, asPatworksError, callback, callScore, ch
         throw workflowError("patworks:modelSelection:PathScoring", "This path search requires a regression metric.");
       }
       const grid = candidates.flatMap((steps, c) => components.map((a) => ({ candidate: c, components: a })));
-      const factory = (p) => pipeline(...candidates[p.candidate], pls({ components: p.components, scale: modelOptions.scale ?? false }));
+      const factory = (p) => pipeline(...candidates[p.candidate], pls({ components: p.components, scale, algorithm }));
       // (Gaps as gridSearch takes them, for recipes that start with an imputer: PATworks' plsPathSearch refuses them.)
       const searchOptions = {
         ...splitOnly(o),

@@ -3010,6 +3010,47 @@ console.log("\nThe searches over windows and preprocessings\n");
     check(`... and says that the mean is of different units${scoring === "rmse" ? "" : " only where no scoring is given"}`, search.warnings.length === 0 && (await pw.intervalPLSSearch(cal3, { width: 17, components: [1], refit: false, ...venetian })).warnings.some((text) => text.startsWith("The score is the mean RMSE over responses in different units, so the one with the largest numbers decides which interval is best.")));
   }
 
+  // By "simpls", which with several responses gives another model, in 1e-7 to 1e-4 of these scores
+  {
+    const { windows: wanted, screen } = numbers.searches.simpls;
+    const by = { algorithm: "simpls" };
+    const options = { width: 8, components: counts, preprocessingCandidates: recipes, ...venetian };
+    const search = await pw.intervalPLSSearch(cal3, { ...options, ...by });
+    const flat = wanted.scores.flatMap((byRecipe) => byRecipe.flatMap((row) => counts.map((_, a) => row[a] ?? NaN)));
+    const plain = windows.rmse.scores.flatMap((byRecipe) => byRecipe.flatMap((row) => counts.map((_, a) => row[a] ?? NaN)));
+    check('intervalPLSSearch({ algorithm: "simpls" }) against NumPy, which the default algorithm is not', alike(search.results.map((r) => r.score), flat, 1e-10) && !alike(plain, flat, 1e-7) && search.bestEstimator.steps.at(-1).algorithm === "simpls");
+    for (const strategy of ["forward", "backward"]) {
+      const multi = await pw.multiIntervalPLSSearch(cal3, { width: 8, components: counts, strategy, ...by, ...venetian });
+      check(`multiIntervalPLSSearch({ algorithm: "simpls" }), ${strategy}: NumPy's windows and score`, same(multi.selectedIntervals, wanted[strategy].windows) && alike([multi.bestScore], [wanted[strategy].score], 1e-10));
+    }
+    const screened = await pw.screenPLS({ scatter: [null, pw.snv()], scaling: [null, pw.standardScale()] }, [1, 2, 3, 4], cal3, { modelOptions: by });
+    const place = (m) => ((m.scaling === "None" ? 0 : 2) + (m.scatter === "None" ? 0 : 1)) * 4 + m.numComponents - 1;
+    const off = screened.models.flatMap((m) => ["rmsec", "rmsecv", "ratio", "r2Cal", "r2CV", "biasCV", "sepCV", "slopeCV", "syxCV"].filter((key) => !alike([m[key]], [screen.models[place(m)][key]], 1e-8)).map((key) => `${m.recipe} ${m.numComponents} ${key}`));
+    check("screenPLS({ modelOptions: { algorithm: \"simpls\" } }): NumPy's statistics", !off.length && screened.bestEstimator.steps.at(-1).algorithm === "simpls" && screened.models.some((m) => !alike([m.rmsecv], [screens.plain.models[place(m)].rmsecv], 1e-8)), off.slice(0, 5).join("; "));
+    // plsPathSearch: rows recipe by recipe, as NumPy's four pipelines
+    const candidates = [[], [pw.snv()], [pw.standardScale()], [pw.snv(), pw.standardScale()]];
+    const path = await pw.plsPathSearch(candidates, [1, 2, 3, 4], cal3, { ...venetian, modelOptions: by });
+    check("plsPathSearch({ modelOptions: { algorithm: \"simpls\" } }): NumPy's RMSECV", alike(path.results.map((r) => r.score), screen.models.map((m) => m.rmsecv), 1e-10) && path.bestEstimator.steps.at(-1).algorithm === "simpls");
+    // PLSPathSearchTest.m, pathMatchesIndependentFitsForAlgorithmsAndPrecisions: algorithm 2, two responses, tolerance 2e-12 (of each value here)
+    const two = cal3.response(["Glucose", "Lactate"]);
+    const second = await pw.plsPathSearch([[], [pw.snv()]], [1, 2, 3], two, { ...venetian, modelOptions: { algorithm: 2, scale: false } });
+    const slow = await pw.gridSearch(({ snv, a }) => P(...(snv ? [pw.snv()] : []), pw.pls({ components: a, algorithm: 2 })), { snv: [false, true], a: [1, 2, 3] }, two, { ...venetian, scoring: "rmse" });
+    check("... algorithm 2 as gridSearch() over full pipelines", alike(second.results.map((r) => r.score), [false, true].flatMap((snv) => [1, 2, 3].map((a) => slow.results.find((r) => r.parameters.snv === snv && r.parameters.a === a).score)), 2e-12) && near((await second.bestEstimator.predict(two)).values, (await slow.bestEstimator.predict(two)).values, 2e-12));
+    // The selector, whose inner search has it
+    const selecting = P(pw.intervalPLSSelector({ width: 8, components: counts, modelOptions: by }), pw.pls({ components: 2, ...by }));
+    const inner = await pw.multiIntervalPLSSearch(cal3, { width: 8, components: counts, ...by, ...venetian, refit: false });
+    const chosen = await selecting.fit(cal3);
+    check("intervalPLSSelector({ modelOptions: { algorithm } }) keeps the windows of that search, and a recipe says how", same(chosen.selectors[0].columns, inner.selected.columns) && JSON.stringify(selecting.describe()).includes('"simpls"') && same(pw.openRecipe(JSON.stringify(pw.recipe({ study: new pw.Dataset({ ...cal3, roles: cal3.ids.map(() => "calibration") }), window: [1000, 1330], template: selecting }))).template.describe()[0], selecting.describe()[0]));
+    // With one response every algorithm gives the same model
+    const one = cal3.response(0);
+    for (const algorithm of [2, "SIMPLS", "dspls"]) {
+      const [a, b] = [await pw.screenPLS({ scatter: [null, pw.snv()] }, [1, 2, 3], one, { modelOptions: { algorithm } }), await pw.screenPLS({ scatter: [null, pw.snv()] }, [1, 2, 3], one)];
+      const [c, d] = [await pw.intervalPLSSearch(one, { ...options, algorithm }), await pw.intervalPLSSearch(one, options)];
+      check(`${algorithm} with one response: the scores of the default`, alike(a.models.map((m) => m.rmsecv), b.models.map((m) => m.rmsecv), 1e-9) && alike(c.results.map((r) => r.score), d.results.map((r) => r.score), 1e-9));
+    }
+    for (const [what, run] of [["plsPathSearch()", () => pw.plsPathSearch([[]], [1], cal3, { modelOptions: { algorithm: 3 } })], ["screenPLS()", () => pw.screenPLS({ a: [null] }, [1], cal3, { modelOptions: { algorithm: "nipals" } })], ["intervalPLSSearch()", () => pw.intervalPLSSearch(cal3, { algorithm: 3 })], ["intervalPLSSelector()", async () => pw.intervalPLSSelector({ modelOptions: { algorithm: "x" } })]]) await refused(`${what} with an algorithm that there is not`, run, "INVALID_OPTION", undefined, "patworks:regression:InvalidAlgorithm");
+  }
+
   // Splits that repeat the folds, with weights: every appearance of a row counts
   const splits3 = [0, 1, 2, 3].map((k) => ({ trainIndices: [...Array(26).keys()].filter((i) => (i * (k > 1 ? 1 : 3) + (k > 1 ? 0 : 1)) % 4 !== k), testIndices: [...Array(26).keys()].filter((i) => (i * (k > 1 ? 1 : 3) + (k > 1 ? 0 : 1)) % 4 === k) }));
   const repeated = { splits: splits3, weights, scoring: "mae" };

@@ -9,6 +9,7 @@ use crate::{js_error, matrix_of, whole, JsError};
 use patworks_core as core;
 use patworks_core::acquisition::{self, AcquisitionMethod};
 use patworks_core::json::Value;
+use patworks_core::pls_algorithms::PlsAlgorithm;
 use patworks_core::sampling::{self, Distribution};
 use patworks_core::screening::{
     self, Choose, ClassChoose, ClassRankInput, ErrorTolerance, RankInput, Screen, Tolerance,
@@ -429,7 +430,9 @@ impl ScreenRun {
         nuisance: Vec<f64>,
         shapes: &[u32],
         splits: &[u32],
+        algorithm: &str,
     ) -> Result<ScreenRun, JsError> {
+        let algorithm = PlsAlgorithm::parse(algorithm).map_err(js_error)?;
         let x = matrix_of(x, rows, cols)?;
         let y = crate::plsfam::responses_of(y, x.rows);
         let folds = folds_of(fold_ids, splits, y.rows).map_err(js_error)?;
@@ -443,6 +446,7 @@ impl ScreenRun {
             scale,
             (!weights.is_empty()).then(|| weights.to_vec()),
         )
+        .map(|s| s.with_algorithm(algorithm))
         .and_then(|s| s.with_groups(crate::orthogonal::groups_of(groups)))
         .map(ScreenRun)
         .map_err(js_error)

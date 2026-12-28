@@ -107,7 +107,7 @@ const DIFFERS = {
   "FoldPLSSelector.threshold": "filled in for the method, which PATworks does later",
   "MCUVESelector.threshold": "filled in, which PATworks does later",
   "FoldPLSSelector.supportModel": "the model PATworks makes when none is given",
-  "IntervalPLSSelector.modelOptions": "the one option that is taken, at its default",
+  "IntervalPLSSelector.modelOptions": "{ scale }, at its default",
   "estimateDetectorNoise.saturationLevel": "none stands for no such level, as Inf there",
   "removeCosmicRays.saturationLevel": "none stands for no such level, as Inf there",
   "checkMetadataFunction.metadata": "no values, an empty struct there",
