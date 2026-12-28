@@ -425,8 +425,8 @@ console.log("The scores of a PCA (operation transform)");
 
   // What is refused, and when.
   await refused("steps that end in no PCA", async () => pw.exportModel(await pw.fitSteps([pw.snv()], beers)), "UNSUPPORTED_EXPORT", "patworks:io:UnsupportedExport");
-  const median = await pw.exportModel(await pw.fitSteps([pw.snv(), pw.medianFilter({ window: 3 }), pw.pca({ numComponents: 2 })], beers)).catch((error) => error);
-  check("a step without a program before it is named", median.code === "UNSUPPORTED_EXPORT" && median.message.startsWith("Step 2 (MedianFilter) cannot be exported."), String(median.message));
+  const unknown = await pw.exportModel(await pw.fitSteps([pw.snv(), pw.step("FeatureModeScaler", {}), pw.pca({ numComponents: 2 })], beers)).catch((error) => error);
+  check("a step without a program before it is named", unknown.code === "UNSUPPORTED_EXPORT" && unknown.message.startsWith("Step 2 (FeatureModeScaler) cannot be exported."), String(unknown.message));
   const later = await pw.exportModel(await pw.fitSteps([pw.pcaImputerStep(), pw.pca({ numComponents: 2 })], beers)).catch((error) => error);
   check("so is one of a later family", later.code === "UNSUPPORTED_EXPORT" && later.message.includes("PCAImputer"), String(later.message));
   await refused("an unfitted pca()", () => pw.exportModel(pw.pca()), "NOT_FITTED", "patworks:io:UnfittedExport");
@@ -611,8 +611,8 @@ console.log("Support vector machines");
   check("a kernel value beyond the range of a double is refused by name", large.error === "ValueError" && large.message === "Nonfinite input or intermediate result", JSON.stringify(large));
   const stiff = await pw.exportModel(await pw.pipeline(pw.snv(), pw.lssvm({ gamma: 1e14, kernelScale: 3e4 })).fit(beers), { allowTrainingData: true }).catch((error) => error);
   check("a model whose terms cancel is refused with the cause", stiff.code === "UNSUPPORTED_EXPORT" && /too ill-conditioned to export: on calibration row 0 \(0-based\) the exported arithmetic gives \d/.test(stiff.message) && stiff.message.includes("Use a smaller gamma"), String(stiff.message));
-  const median = await pw.exportModel(await pw.pipeline(pw.snv(), pw.medianFilter({ window: 3 }), pw.lssvm({ kernel: "linear" })).fit(beers)).catch((error) => error);
-  check("a step without a program before it is named", median.code === "UNSUPPORTED_EXPORT" && median.message.startsWith("Step 2 (MedianFilter) cannot be exported."), String(median.message));
+  const unknown = await pw.exportModel(await pw.pipeline(pw.snv(), pw.step("FeatureModeScaler", {}), pw.lssvm({ kernel: "linear" })).fit(beers)).catch((error) => error);
+  check("a step without a program before it is named", unknown.code === "UNSUPPORTED_EXPORT" && unknown.message.startsWith("Step 2 (FeatureModeScaler) cannot be exported."), String(unknown.message));
   const later = await pw.exportModel(await pw.pipeline(pw.pcaImputerStep(), pw.lssvm({ kernel: "linear" })).fit(beers)).catch((error) => error);
   check("so is one of a later family", later.code === "UNSUPPORTED_EXPORT" && later.message.includes("PCAImputer"), String(later.message));
   await refused("a flat probe", () => pw.exportBundle(linear, [Array(926).fill(1)]), "FLAT_SPECTRUM");
@@ -917,7 +917,30 @@ console.log("Steps whose numbers come from fitting them again");
     keepsRows(name, { source, report: JSON.stringify(report) }, cal, []);
   }
 
-  // Smooth curves (Whittaker, AsLS, AirPLS, ArPLS): what is solved for them carries
+  // Filters and corrections of single spectra on the beers, SNV after them, and rows that are
+  // no beers: a baseline sets what is only rounding to 0, so that SNV then refuses the row.
+  for (const [name, steps, stricter = []] of [
+    ["GaussianSmoother", [pw.gaussianSmoother()]],
+    ["GaussianSmoother in nm", [pw.gaussianSmoother({ sigma: 5, positionUnits: "axis" })]],
+    ["LOWESSSmoother", [pw.lowessSmoother({ span: 0.02 })]],
+    ["ModifiedSincFilter", [pw.modifiedSincFilter({ window: 31 })]],
+    ["SIMCADerivative", [pw.simcaDerivative()]],
+    ["PSplineSmoother", [pw.psplineSmoother()]],
+    ["SplineBaseline", [pw.splineBaseline({ indices: [0, 200, 480, 925] })], ["a flat scan", "a parabola"]],
+  ]) {
+    const fitted = await pw.pipeline(...steps, pw.snv(), pw.pls({ components: 3 })).fit(cal);
+    const { files, manifest } = await pw.exportBundle(fitted, test, { calibration: cal, alignment: "strict" });
+    passes(name, files, ["PASS reference.tsv (20 rows)"]);
+    check(`${name}: the manifest names it`, manifest.Steps[0] === `patworks.preprocessing.${steps[0].op}`, manifest.Steps[0]);
+    const { source } = await pw.exportModel(fitted, { calibration: cal });
+    await asEngine(name, fitted, source, odd, stricter);
+    keepsRows(name, files, cal, test.X);
+    const both = await pw.pipeline(...steps, pw.snv(), small).fit(several(cal, Array.from(cal.y).flatMap((v, i) => [v, cal.X[p * i + 300]]), ["a", "b"]));
+    passes(`${name} before two responses`, (await pw.exportBundle(both, test)).files, ["PASS reference.tsv (20 rows)"]);
+    check(`${name}: the source is short enough to send (${Math.round(source.length / 1000)} kB)`, source.length < 2e6);
+  }
+
+  // Smooth curves (Whittaker, AsLS, AirPLS, ArPLS, P-splines): what is solved for them carries
   // lambda times the rounding of every number, so the program computes in the engine's
   // order. On a spectrum that no step has rounded yet it finds the engine's bits.
   const A = patworks.adaptive;
@@ -969,7 +992,7 @@ console.log("Steps whose numbers come from fitting them again");
     check(`${name} with the solver that does not see a singular system is refused, as in PATworks`, words.startsWith(`UNSUPPORTED_EXPORT Step 1 (${name}) cannot be exported. Fit it with solver: "banded"`), words);
   }
   const smooth = {
-    AsLS: (lambda) => pw.asls({ lambda }), AirPLS: (lambda) => pw.airpls({ lambda }), ArPLS: (lambda) => pw.arpls({ lambda }), WhittakerFilter: (lambda) => pw.whittaker({ lambda }),
+    AsLS: (lambda) => pw.asls({ lambda }), AirPLS: (lambda) => pw.airpls({ lambda }), ArPLS: (lambda) => pw.arpls({ lambda }), WhittakerFilter: (lambda) => pw.whittaker({ lambda }), PSplineSmoother: (lambda) => pw.psplineSmoother({ lambda }),
   };
   for (const [name, step] of Object.entries(smooth)) {
     for (const lambda of [1e4, 1e6, 1e8]) {
@@ -1110,9 +1133,9 @@ console.log("Refusals");
   const cal = dataset(rows(raw.cal), raw.y, raw.axis);
   const fit = (...steps) => pw.pipeline(...steps, pw.pls({ components: 2 })).fit(cal);
   for (const [name, step] of [
-    ["MedianFilter", pw.medianFilter({ window: 3 })],
+    ["FeatureModeScaler", pw.step("FeatureModeScaler", {})], ["BEADS", pw.beads({ solver: "pcg", cutoff: 0.05 })], ["LOWESSSmoother", pw.lowessSmoother({ robustIterations: 1, span: 0.2 })],
+    ["PSplineSmoother", pw.psplineSmoother({ lambda: "gcv", numKnots: 9 })], ["ModifiedSincFilter", pw.modifiedSincFilter({ window: 11, dimension: 1 })], ["MedianFilter", pw.medianFilter({ window: 3 })],
     ["PoissonScaler", pw.poissonScale()], ["VSN", pw.vsn({ numCouples: 20, numIterations: 30 })], ["WhittakerFilter", pw.whittaker({ lambda: "gcv" })],
-    ["SIMCADerivative", pw.step("SIMCADerivative", { window: 7 })],
   ]) {
     let error;
     try {

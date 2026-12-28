@@ -91,7 +91,8 @@ pub enum Stage {
     /// NaN replaced by the variable's fitted value.
     Impute(Vec<f64>),
     /// A correlation with `kernel` over the padded row: `indices` holds the
-    /// 1-based input column of every padded position, 0 for a zero. `edges`:
+    /// 1-based input column of every padded position, 0 for a zero (with no
+    /// place beyond the row it gives fewer outputs than inputs). `edges`:
     /// empty, or the w weights of each of the h first and h last outputs on
     /// the first and last w inputs (Savitzky-Golay "interp").
     Window {
@@ -151,6 +152,22 @@ pub enum Stage {
         lambda: f64,
         rounds: usize,
         rule: Reweighting,
+    },
+    /// A smoother: the output `k` is a sum over the channels from `starts[k]`
+    /// on, times the `weights` with the number `which[k]`.
+    Local {
+        starts: Vec<usize>,
+        which: Vec<usize>,
+        weights: Vec<Vec<f64>>,
+    },
+    /// A P-spline: `values` has the B-splines that are not 0 at each channel,
+    /// the first of them the number `first`; `factor` the lower factor of the
+    /// equations for their sizes, the diagonal and what stands below it for
+    /// each spline.
+    Spline {
+        first: Vec<usize>,
+        values: Vec<f64>,
+        factor: Vec<f64>,
     },
     /// One output for each value of `bias`: `(row . coef_k) * gain_k +
     /// bias_k`, the coefficients of one output after those of another.
@@ -238,6 +255,8 @@ impl Stage {
                 finite(reference) && reference.iter().all(|r| *r != 0.0)
             }
             Stage::Divide(_) | Stage::Map(_) => true,
+            Stage::Local { weights, .. } => weights.iter().all(|w| finite(w)),
+            Stage::Spline { values, factor, .. } => finite(values) && finite(factor),
             Stage::Smooth { lambda, weights } => lambda.is_finite() && finite(weights),
             Stage::Baseline { lambda, .. } => lambda.is_finite(),
             Stage::Linear { bias, gain, coef } => finite(bias) && finite(gain) && finite(coef),
@@ -370,6 +389,20 @@ impl Stage {
                 (20.0, [numbers, centers.clone(), coef.clone()])
             }
             Stage::Votes(classes) => (21.0, [vec![*classes as f64], vec![], vec![]]),
+            Stage::Local {
+                starts,
+                which,
+                weights,
+            } => {
+                let lengths: Vec<usize> = weights.iter().map(Vec::len).collect();
+                let places = [&starts[..], which].concat();
+                (22.0, [whole(&places), whole(&lengths), weights.concat()])
+            }
+            Stage::Spline {
+                first,
+                values,
+                factor,
+            } => (23.0, [whole(first), values.clone(), factor.clone()]),
         };
         out.push(kind);
         for part in parts {
@@ -505,6 +538,26 @@ pub fn decode(data: &[f64]) -> Result<Vec<Stage>> {
                 }
             }
             21 if a.len() == 1 => Stage::Votes(a[0] as usize),
+            22 if a.len().is_multiple_of(2) => {
+                let half = a.len() / 2;
+                let mut rest = &c[..];
+                let mut weights = Vec::with_capacity(b.len());
+                for length in whole(b) {
+                    let (own, left) = rest.split_at_checked(length).ok_or_else(bad)?;
+                    weights.push(own.to_vec());
+                    rest = left;
+                }
+                Stage::Local {
+                    starts: whole(a[..half].to_vec()),
+                    which: whole(a[half..].to_vec()),
+                    weights,
+                }
+            }
+            23 => Stage::Spline {
+                first: whole(a),
+                values: b,
+                factor: c,
+            },
             _ => return Err(bad()),
         });
     }

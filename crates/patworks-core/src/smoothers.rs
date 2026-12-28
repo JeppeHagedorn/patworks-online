@@ -30,6 +30,8 @@
 //! "auto" the data's axis is used when there is one, and an index axis
 //! `0, 1, ..., p-1` counts as none (PATworks' `1:p`).
 
+mod portable;
+
 use crate::background_fit::{BackgroundFit, Baseline, FittedBackground};
 use crate::beads::{Beads, FittedBeads, Solver, DOUBTFUL};
 use crate::error::{Error, Result};

@@ -46,7 +46,7 @@ fn program(chain: &FittedChain, model: Final) -> Program {
 
 const PARAMETRIC: LimitMethod = LimitMethod::Parametric;
 
-const CHAINS: [&str; 69] = [
+const CHAINS: &[&str] = &[
     "[]",
     r#"[{"step":"SNV"}]"#,
     r#"[{"step":"MSC"}]"#,
@@ -114,6 +114,22 @@ const CHAINS: [&str; 69] = [
     r#"[{"step":"WhittakerFilter","Lambda":100},{"step":"SNV"}]"#,
     r#"[{"step":"WhittakerFilter","Lambda":"gcv","LambdaScope":"calibration","Solver":"sparse"}]"#,
     r#"[{"step":"IndexSelector","features":[3,4,5,6,20,21,30]},{"step":"WhittakerFilter","Lambda":0.5,"Weights":[1,2,0,1,1,3,0.5]}]"#,
+    r#"[{"step":"GaussianSmoother","Sigma":1.5,"PositionUnits":"index"},{"step":"SNV"}]"#,
+    r#"[{"step":"GaussianSmoother","Sigma":9,"Truncate":2}]"#,
+    r#"[{"step":"LOWESSSmoother","Span":0.2}]"#,
+    r#"[{"step":"SNV"},{"step":"LOWESSSmoother","Span":0.15,"PositionUnits":"index"}]"#,
+    r#"[{"step":"ModifiedSincFilter","Window":11}]"#,
+    r#"[{"step":"ModifiedSincFilter","Window":15,"N":8,"PaddingMode":"mirror"},{"step":"SNV"}]"#,
+    r#"[{"step":"ModifiedSincFilter","Window":11,"N":4,"PaddingMode":"constant"}]"#,
+    r#"[{"step":"ModifiedSincFilter","Window":11,"PaddingMode":"wrap"}]"#,
+    r#"[{"step":"IndexSelector","features":[3,4,5,6,20,21,30]},{"step":"ModifiedSincFilter","Window":13}]"#,
+    r#"[{"step":"SIMCADerivative","Window":7}]"#,
+    r#"[{"step":"SIMCADerivative","Window":8},{"step":"SNV"},{"step":"RangeSelector","start":930,"end":1050}]"#,
+    r#"[{"step":"PSplineSmoother","NumKnots":15,"Lambda":5}]"#,
+    r#"[{"step":"SNV"},{"step":"PSplineSmoother","NumKnots":12,"Degree":2,"Order":3,"Lambda":"cv","LambdaScope":"calibration"}]"#,
+    r#"[{"step":"PSplineSmoother","NumKnots":9,"Degree":1,"Order":4,"Lambda":0.5},{"step":"SNV"}]"#,
+    r#"[{"step":"SplineBaseline","Indices":[1,9,20,31,38]},{"step":"StandardScaler"}]"#,
+    r#"[{"step":"SplineBaseline"}]"#,
     r#"[{"step":"IndexSelector","features":[3,4,5,6,20,21,-1]},{"step":"SNV"}]"#,
     r#"[{"step":"FittedImputer","Strategy":"median"},{"step":"RangeSelector","start":920,"end":1050},{"step":"SNV"}]"#,
 ];
@@ -136,7 +152,8 @@ fn the_exported_arithmetic_reproduces_every_supported_pipeline() {
             (Final::Mlr(&mlr), mlr.predict(&z).unwrap()),
         ] {
             // What is taken from a few channels leaves them collinear.
-            let few = json.contains("Interferences") || json.contains("ScaleReference");
+            let few = ["Interferences", "ScaleReference", "Smoother", "Sinc"];
+            let few = few.iter().any(|name| json.contains(name));
             if few && matches!(model, Final::Mlr(_)) {
                 continue;
             }
@@ -413,6 +430,22 @@ fn unsupported_steps_are_refused_by_name_and_position() {
         (
             r#"[{"step":"SavGol","window":5,"polyOrder":2,"derivative":1,"dimension":1}]"#,
             "across samples",
+        ),
+        (
+            r#"[{"step":"ModifiedSincFilter","Window":11,"Dimension":1}]"#,
+            "across samples",
+        ),
+        (
+            r#"[{"step":"LOWESSSmoother","Span":0.2,"RobustIterations":2}]"#,
+            "robustIterations: 0",
+        ),
+        (
+            r#"[{"step":"PSplineSmoother","NumKnots":9,"Lambda":"gcv"}]"#,
+            "lambdaScope: \"calibration\"",
+        ),
+        (
+            r#"[{"step":"BEADS","Cutoff":0.1,"Solver":"pcg"}]"#,
+            "Step 1 (BEADS)",
         ),
     ] {
         let (chain, _) = fit(json, &x, &y, &groups);
@@ -731,6 +764,7 @@ fn a_smooth_curve_is_the_engines_bit_for_bit() {
             (r#""AsLS","Asymmetry":0.001"#, true),
             (r#""AsLS","MaxIterations":1"#, true),
             (r#""WhittakerFilter""#, true),
+            (r#""PSplineSmoother","NumKnots":15"#, true),
             (r#""AirPLS""#, false),
             (r#""ArPLS""#, false),
         ] {

@@ -10,7 +10,8 @@ weights of each paper, the orthogonal
 filters from their papers (SVD, eigenvalues of the covariance), Savitzky-Golay by
 scipy.signal.savgol_filter, the gap derivative and the moving mean by
 scipy.ndimage.correlate1d, PLS1 by NIPALS with deflation, PCR by the SVD,
-PCA by the SVD too, the largest loading of each component positive,
+the smoothers, baselines and corrections of single spectra as
+tools/make_smoothers_reference.py has them from their papers, PCA by the SVD too, the largest loading of each component positive,
 LS-SVM as one linear system in the multipliers and the offset, SVR and SVMDA as
 tools/make_svm_reference.py solves them (libsvm, its multipliers then made exact),
 leverage from the hat matrix of the centred scores (pinv), limits by
@@ -181,9 +182,50 @@ def smoother_step(step, X):
     return lambda Z: np.array([above(z) for z in Z])
 
 
+@cache
+def beside(name):
+    """The module of another reference script, which has these steps from their papers."""
+    spec = importlib.util.spec_from_file_location(name, ROOT / f"tools/{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def filter_of_one(step, X, axis, y):
+    """The steps of tools/make_smoothers_reference.py, or None for another."""
+    papers = beside("make_smoothers_reference")
+    op, option = step["op"], step.get
+    place = np.array(option("axis"), dtype=float) if option("positionUnits") == "axis" else np.arange(X.shape[1], dtype=float)
+    if op == "ModifiedSincFilter":
+        return lambda Z: papers.sinc_filter(Z, option("window", 21), option("n", 6), option("alpha", 4), option("paddingMode", "interp"))
+    if op == "GaussianSmoother":
+        return lambda Z: papers.gaussian(Z, place, option("sigma", 2), option("truncate", 4))
+    if op == "LOWESSSmoother":
+        return lambda Z: papers.lowess(Z, place, option("span", 0.05), 0)
+    if op == "SplineBaseline":
+        def between(Z):
+            out = Z - papers.spline_baseline(Z, step["indices"])
+            out[:, step["indices"]] = 0
+            return out
+        return between
+    if op == "PSplineSmoother":
+        shape = (place, option("numKnots", 101), option("degree", 3), option("order", 2))
+        lam = option("lambda", 1)
+        if lam == "cv":
+            lam = step["lambdaGrid"][int(papers.pspline_search(X, *shape, step["lambdaGrid"], "cv")[2].sum(0).argmin())]
+        return lambda Z: papers.pspline(Z, *shape, lam)[0]
+    return None
+
+
 def fit_step(step, X, axis, y):
     """(function of new rows, output axis) of one step learned from X."""
     op = step["op"]
+    if op == "SIMCADerivative":
+        half = step["window"] // 2
+        return (lambda Z: beside("make_smoothers_reference").simca(Z, step["window"])), axis[half:-half]
+    known = filter_of_one(step, X, axis, y)
+    if known is not None:
+        return known, axis
     if op in ("EPO", "GLSW", "DirectOrthogonalization", "OPLSFilter", "OSC"):
         return filter_step(step, X, y), axis
     if op in ("WhittakerFilter", "AsLS", "AirPLS", "ArPLS"):

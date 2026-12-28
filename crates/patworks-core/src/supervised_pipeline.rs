@@ -1527,7 +1527,7 @@ impl FittedChain {
                 FittedItem::Steps(f) => stages.extend(f.portable_stages(position)?),
                 FittedItem::Mask(kept) => stages.push(Stage::Select(kept.clone()).checked()?),
                 FittedItem::Filter(k) => stages.push(self.filters[*k].fitted.portable_stage()?),
-                FittedItem::Smoother(f) => return Err(unsupported(position, f.step.name(), "")),
+                FittedItem::Smoother(f) => stages.extend(f.portable_stages(position)?),
                 FittedItem::Prep(f) => stages.push(f.portable_stage(position)?),
                 FittedItem::Pca(model) => stages.extend(component_scores(model)?),
                 FittedItem::Composite(f) => return Err(unsupported(position, f.name(), "")),

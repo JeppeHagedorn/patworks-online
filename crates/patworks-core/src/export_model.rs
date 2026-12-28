@@ -21,6 +21,7 @@
 //! hexadecimal digits of its bytes, so that it is data and never code. So are
 //! the names of the classes of a classifier ([`Program::of_classes`]).
 
+mod filters;
 pub mod kernel;
 mod python;
 mod rows;
@@ -634,6 +635,15 @@ fn total(values: impl Iterator<Item = f64> + Clone, noise: &mut Option<Noise>) -
     }
 }
 
+/// Whether `stage` does the engine's operations in the engine's order, because
+/// it solves or decides something: on the same row it finds the same bits.
+fn computes_the_engines_bits(stage: &Stage) -> bool {
+    matches!(
+        stage,
+        Stage::Smooth { .. } | Stage::Baseline { .. } | Stage::Spline { .. }
+    )
+}
+
 /// `stage` on one row; `None` where it refuses it. With `noise`, every sum
 /// and every value it computes is rounded at random; what it only copies
 /// stays exact.
@@ -652,7 +662,7 @@ fn apply_one(
         stage,
         Stage::Select(_) | Stage::Zero(_) | Stage::Impute(_) | Stage::Map(Map::Clip | Map::Abs)
     );
-    let solves = matches!(stage, Stage::Smooth { .. } | Stage::Baseline { .. });
+    let solves = computes_the_engines_bits(stage);
     if *same && noise.is_some() && (copies || solves) {
         return apply_one(stage, x, same, &mut None);
     }
@@ -692,21 +702,22 @@ fn apply_one(
         } => {
             let w = kernel.len();
             let half = edges.len() / (2 * w);
+            let count = indices.len() + 1 - w;
             if !indices.contains(&0) && constant_to_rounding(x) {
                 // Smoothing weights sum to 1, derivative weights to 0.
-                return Some(vec![x[0] * sum(kernel.iter().copied()).round(); p]);
+                return Some(vec![x[0] * sum(kernel.iter().copied()).round(); count]);
             }
             let padded: Vec<f64> = indices
                 .iter()
                 .map(|&i| if i == 0 { 0.0 } else { x[i - 1] })
                 .collect();
             let mut dot = |a: &[f64], b: &[f64]| total(a.iter().zip(b).map(|(a, b)| a * b), noise);
-            (0..p)
+            (0..count)
                 .map(|j| {
                     if j < half {
                         dot(&x[..w], &edges[j * w..(j + 1) * w])
-                    } else if j >= p - half {
-                        let e = half + j - (p - half);
+                    } else if j >= count - half {
+                        let e = half + j - (count - half);
                         dot(&x[p - w..], &edges[e * w..(e + 1) * w])
                     } else {
                         dot(&padded[j..j + w], kernel)
@@ -818,6 +829,16 @@ fn apply_one(
         }
         Stage::Divide(rule) => rows::divide(rule, x, noise)?,
         Stage::Map(map) => rows::each(*map, x, noise)?,
+        Stage::Local {
+            starts,
+            which,
+            weights,
+        } => filters::local(x, starts, which, weights, noise),
+        Stage::Spline {
+            first,
+            values,
+            factor,
+        } => filters::spline(x, first, values, factor, noise),
         Stage::Smooth { lambda, weights } => whittaker::smooth(x, *lambda, weights, noise)?,
         Stage::Baseline {
             lambda,
@@ -883,8 +904,10 @@ impl Program {
                     edges,
                 } => {
                     let w = kernel.len();
+                    // (without padding: fewer outputs than inputs)
                     w > 0
-                        && indices.len() == p + w - 1
+                        && (indices.len() == p + w - 1
+                            || indices.len() == p && w <= p && edges.is_empty())
                         && indices.iter().all(|&i| i <= p)
                         && edges.len().is_multiple_of(2 * w)
                         && (edges.is_empty() || p >= w)
@@ -919,6 +942,29 @@ impl Program {
                     offset,
                     limits,
                 } => scale.len() == p && offset.len() == p && [0, 2].contains(&limits.len()),
+                Stage::Local {
+                    starts,
+                    which,
+                    weights,
+                } => {
+                    let reach = |(start, k): (&usize, &usize)| {
+                        weights.get(*k).is_some_and(|w| start + w.len() <= p)
+                    };
+                    which.len() == starts.len() && starts.iter().zip(which).all(reach)
+                }
+                Stage::Spline {
+                    first,
+                    values,
+                    factor,
+                } => {
+                    let size = values.len() / p;
+                    let count = first.iter().max().map_or(0, |i| i + size);
+                    first.len() == p
+                        && size > 0
+                        && values.len() == p * size
+                        && !factor.is_empty()
+                        && factor.len().is_multiple_of(count)
+                }
                 Stage::Divide(Divisor::Norm(order)) => *order >= 1.0,
                 Stage::Smooth { lambda, weights } => {
                     *lambda >= 0.0 && weights.len() == p && weights.iter().all(|w| *w >= 0.0)
@@ -968,6 +1014,10 @@ impl Program {
             }
             match stage {
                 Stage::Select(c) => p = c.len(),
+                Stage::Local { starts, .. } => p = starts.len(),
+                Stage::Window {
+                    indices, kernel, ..
+                } => p = indices.len() + 1 - kernel.len(),
                 // (the last one, or the scores of a PCA before the model)
                 Stage::Linear { bias, .. } | Stage::Kernel { bias, .. } => p = bias.len(),
                 Stage::Votes(classes) => p = *classes,
@@ -1266,6 +1316,16 @@ impl Program {
                     .copied()
                     .collect();
             }
+            if let Stage::Window {
+                indices, kernel, ..
+            } = stage
+            {
+                if indices.len() == clean.len() && !columns.is_empty() {
+                    // (no padding: the outputs are those of whole windows)
+                    let half = (kernel.len() - 1) / 2;
+                    columns = columns[half..columns.len() - half].to_vec();
+                }
+            }
             let divisors = match stage {
                 Stage::Scale { scale, .. } => scale.clone(),
                 Stage::MinMax { scale, .. } => scale.iter().map(|s| 1.0 / s).collect(),
@@ -1325,7 +1385,10 @@ impl Program {
                     }
                 }
             }
-            if matches!(stage, Stage::Smooth { .. } | Stage::Baseline { .. }) {
+            if matches!(
+                stage,
+                Stage::Smooth { .. } | Stage::Baseline { .. } | Stage::Spline { .. }
+            ) {
                 // The digits a solved curve loses, which no other stage does.
                 let differences = rows
                     .iter()
@@ -1451,7 +1514,8 @@ impl Program {
         let tail = divides(|d| matches!(d, Divisor::Tail { .. }));
         let smooth = has(|s| matches!(s, Stage::Smooth { .. }));
         let baseline = has(|s| matches!(s, Stage::Baseline { .. }));
-        if window || snv || scatter || range || interval || tail {
+        let spline = has(|s| matches!(s, Stage::Spline { .. }));
+        if window || spline || snv || scatter || range || interval || tail {
             out += python::CONSTANT;
         }
         if snv || scatter || range || interval {
@@ -1471,6 +1535,12 @@ impl Program {
         }
         if has(|s| matches!(s, Stage::Filter { .. })) {
             out += python::FILTER;
+        }
+        if has(|s| matches!(s, Stage::Local { .. })) {
+            out += filters::LOCAL;
+        }
+        if spline {
+            out += filters::SPLINE;
         }
         if smooth || baseline {
             out += python::WHITTAKER;
@@ -1617,6 +1687,28 @@ impl Program {
                     epsilon,
                 }) => format!("    x = _tail(x, {percentile:?}, {epsilon:?})\n"),
                 Stage::Map(map) => python::map(*map).to_string(),
+                Stage::Local {
+                    starts,
+                    which,
+                    weights,
+                } => {
+                    constant("A", whole_list(starts));
+                    constant("B", whole_list(which));
+                    constant("C", rows_of(weights.iter().map(|w| &w[..])));
+                    format!("    x = _local(x, {tag}_A, {tag}_B, {tag}_C)\n")
+                }
+                Stage::Spline {
+                    first,
+                    values,
+                    factor,
+                } => {
+                    let size = values.len() / first.len();
+                    let count = first.iter().max().map_or(0, |i| i + size);
+                    constant("A", whole_list(first));
+                    constant("B", rows_of(values.chunks(size)));
+                    constant("C", rows_of(factor.chunks(factor.len() / count)));
+                    format!("    x = _spline(x, {tag}_A, {tag}_B, {tag}_C)\n")
+                }
                 Stage::Smooth { lambda, weights } => {
                     constant("A", list(weights));
                     format!("    x = _smooth(x, {lambda:?}, {tag}_A)\n")
@@ -1734,6 +1826,12 @@ impl Program {
 fn list(values: &[f64]) -> String {
     let items: Vec<String> = values.iter().map(|v| format!("{v:?}")).collect();
     format!("[{}]", items.join(", "))
+}
+
+/// A list of lists of numbers, one on each line.
+fn rows_of<'a>(rows: impl Iterator<Item = &'a [f64]>) -> String {
+    let each: Vec<String> = rows.map(list).collect();
+    format!("[\n    {},\n]", each.join(",\n    "))
 }
 
 /// A text of the user's as the hexadecimal digits of its UTF-8 bytes: data,

@@ -304,6 +304,12 @@ def catalogue(root):
         '"WhittakerFilter",         feval(p + "WhittakerFilter")',
         "metadata = struct('XExternal', x + .001*sin(i(1:30)*j), ...",
         '"MinMaxScaler",            feval(p + "MinMaxScaler")',
+        '"ModifiedSincFilter",      feval(p + "ModifiedSincFilter")',
+        '"HighPassSinc",            patworks.preprocessing.ModifiedSincFilter(PaddingMode="mirror")',
+        '"GaussianSmoother",        feval(p + "GaussianSmoother")',
+        '"LOWESSSmoother",          feval(p + "LOWESSSmoother")',
+        '"SplineBaseline",          patworks.preprocessing.SplineBaseline(Indices=[1 10 31 52 65])',
+        '"PSplineSmoother",         patworks.preprocessing.PSplineSmoother(NumKnots=15, Lambda=5)',
         '"MinClip",                 patworks.preprocessing.MinMaxScaler(Clip=true)',
         '"RangeNormalizer",         feval(p + "RangeNormalizer")',
         '"VectorNormalizer",        feval(p + "VectorNormalizer")',
@@ -339,6 +345,7 @@ def catalogue(root):
     external = x + .001 * np.sin(i[:30] * j)
     # A step names these spectra by their place in this fixture.
     pairs = {"xExternal": "external", "xReference": "X"}
+    uneven = (100 + j + .3 * np.sin(j)).tolist()
     triples = [int(k) for k in np.repeat(np.arange(1, 11), 3)]
     steps = {
         "ConstantBaseline": {"op": "ConstantBaseline"},
@@ -386,6 +393,23 @@ def catalogue(root):
         "VectorHigh": {"op": "VectorNormalizer", "lNorm": 60},
         "BandDescending": {"op": "BandNormalizer", "start": 20, "end": 33, "axis": j[::-1].tolist(), "positionUnits": "axis", "aggregation": "area"},
         "BandAboveLine": {"op": "BandNormalizer", "start": 10, "end": 30, "positionUnits": "index", "baselineCorrection": True},
+        # The smoothers and filters whose weights are the same for every spectrum.
+        "ModifiedSincFilter": {"op": "ModifiedSincFilter"},
+        "HighPassSinc": {"op": "ModifiedSincFilter", "paddingMode": "mirror"},
+        "GaussianSmoother": {"op": "GaussianSmoother"},
+        "LOWESSSmoother": {"op": "LOWESSSmoother"},
+        "SplineBaseline": {"op": "SplineBaseline", "indices": [0, 9, 30, 51, 64]},
+        "PSplineSmoother": {"op": "PSplineSmoother", "numKnots": 15, "lambda": 5},
+        # Not in PATworks' list: a wide kernel beyond both ends, other paddings, uneven axes, a lambda
+        # chosen for all spectra, and the derivative that drops both ends.
+        "SincWide": {"op": "ModifiedSincFilter", "window": 41, "n": 8, "paddingMode": "wrap"},
+        "SincZeros": {"op": "ModifiedSincFilter", "window": 15, "n": 4, "alpha": 3, "paddingMode": "constant"},
+        "SincLong": {"op": "ModifiedSincFilter", "window": 81, "n": 2},
+        "GaussianUneven": {"op": "GaussianSmoother", "sigma": 2.5, "truncate": 3, "positionUnits": "axis", "axis": uneven},
+        "LOWESSUneven": {"op": "LOWESSSmoother", "span": 0.2, "positionUnits": "axis", "axis": uneven[::-1]},
+        "PSplineUneven": {"op": "PSplineSmoother", "numKnots": 12, "degree": 2, "order": 3, "lambda": 50, "positionUnits": "axis", "axis": uneven},
+        "PSplineCV": {"op": "PSplineSmoother", "numKnots": 20, "lambda": "cv", "lambdaScope": "calibration", "lambdaGrid": [0.1, 1, 10, 100]},
+        "SIMCADerivative": {"op": "SIMCADerivative", "window": 10},
         # Not in PATworks' list: more components, which OPLS and OSC take one
         # after the other, and the other modes of EPO and GLSW.
         "OPLSTwo": {"op": "OPLSFilter", "numComponents": 2},
