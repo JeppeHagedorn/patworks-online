@@ -899,6 +899,43 @@ const { purity, chancePurity, numNeighbors } = figure.info;
 print(`${(100 * purity).toFixed(0)} % of the ${numNeighbors} nearest are in the same half, ${(100 * chancePurity).toFixed(0)} % by chance`);
 ```
 
+## multiwayLoadings
+
+- Title: figure of the components of an array
+- Stage: explore
+- Purpose: Draws what each component of a PARAFAC or Tucker looks like along one mode of the array, or its amount in each sample.
+- Use it when: You fitted fluorescence landscapes, or other arrays, and want to see whether the components are what you expect: one smooth peak in emission and one in excitation for each dye. Draw every mode, and compare the peaks with spectra of pure substances. The mode of the samples shows the scores, as good as concentrations after a calibration with a few known samples. Two components with nearly the same line, one up and one down, mean that there is one too many.
+- Not when: The model is a tucker(): its components are turned at will, and only all of them together mean something; a single line is no spectrum of anything. The size of a line says nothing by itself, since the scores carry it. For the number of components look at the core consistency of the models first (PARAFAC). A line drawn is no proof that the substance is in the samples.
+- Also called: parafac loadings, emission spectrum, excitation spectrum, eem, fluorescence components, mode, figure, chart
+- Needs: nothing
+- Compare with: PARAFAC, Tucker, loadings+LoadingsPlot
+- Evidence: plots_patworks.json#later.multiway
+
+| Option | What it does | Unit | Default | Start with |
+| --- | --- | --- | --- | --- |
+| mode | Which mode of the array, counted from 1. The mode of the samples shows their scores | | none | each in turn |
+| axis | Where the entries of the mode stand, one number each; without it the labels that the array has, else 1, 2, 3 | that of the mode | none | labels in the array |
+| axisLabel | What stands under the axis | | none | "Emission (nm)" |
+| components | A number or a list, from 1: which components, at most seven | | none | leave out |
+
+<!-- expect: component 1 is highest at \d+ nm; component 2 is highest at \d+ nm -->
+```js
+// Landscapes made up of two dyes: which emission does each component have?
+const band = (x, at, width) => Math.exp(-(((x - at) / width) ** 2));
+const emission = Array.from({ length: 25 }, (_, j) => 300 + 8 * j);
+const excitation = Array.from({ length: 12 }, (_, k) => 230 + 8 * k);
+const amounts = Array.from({ length: 10 }, (_, i) => [1 + Math.sin(i), 1 + Math.cos(2.3 * i)]);
+const cells = amounts.flatMap(([a, b]) => emission.flatMap((em) => excitation.map((ex) => a * band(em, 350, 35) * band(ex, 254, 18) + b * band(em, 430, 40) * band(ex, 290, 20))));
+const model = await pw.parafac({ numComponents: 2 }).fit({ data: cells, shape: [10, 25, 12], labels: [null, emission, excitation] });
+const figure = await pw.plots.multiwayLoadings(model, { mode: 2, axisLabel: "Emission (nm)" });
+plot(figure);
+plot(await pw.plots.multiwayLoadings(model, { mode: 3, axisLabel: "Excitation (nm)" }));
+plot(await pw.plots.multiwayLoadings(model, { mode: 1 })); // how much of each is in every sample
+const { values } = figure.tables[0].matrix;
+const highest = (c) => { const line = Array.from(values.slice(25 * (c - 1), 25 * c)); return emission[line.indexOf(Math.max(...line))]; };
+print([1, 2].map((c) => `component ${c} is highest at ${highest(c)} nm`).join("; "));
+```
+
 ## predicted+PredictedVsActualPlot
 
 - Title: figure of predicted and measured values

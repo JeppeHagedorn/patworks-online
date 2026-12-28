@@ -2372,6 +2372,36 @@ console.log(`\nplots.embedding(): PATworks' own tests, and NumPy\n`);
   check("a map that was made of other samples is told from its coordinates", /patworks:plot:Data/.test(await refusal(() => draw(coordinates, d.take([...Array(30).keys()].reverse())))));
 }
 
+console.log(`\nplots.multiwayLoadings(): PATworks' own test\n`);
+{
+  const { multiwayLoadings: draw } = pw.plots;
+  const { axis } = later.multiway;
+  const wave = (n, r, by) => Array.from({ length: n * r }, (_, k) => 1 + Math.sin(by * (k + 1)));
+  const [A, B, C] = [wave(6, 2, 1.3), wave(5, 2, 0.7), wave(12, 2, 2.1)];
+  const array = { data: Array.from({ length: 360 }, (_, k) => { const [i, j, l] = [Math.floor(k / 60), Math.floor(k / 12) % 5, k % 12]; return [0, 1].reduce((sum, r) => sum + A[2 * i + r] * B[2 * j + r] * C[2 * l + r], 0.001 * Math.sin(97 * k)); }), shape: [6, 5, 12] };
+  const model = await pw.parafac({ numComponents: 2, sampleMode: 3 }).fit(array);
+  const columns = ({ X, rows, cols }) => Array.from({ length: cols }, (_, c) => Array.from({ length: rows }, (_, i) => X[i * cols + c]));
+  const figure = await draw(model, { mode: 2, axis, axisLabel: "Emission (nm)" });
+  sound("a mode of a PARAFAC", figure);
+  is("the profiles of the mode, a line for each component", [rowOf(figure.tables[0], 0), rowOf(figure.tables[0], 1), column(figure.tables[0], "Component"), labels(figure), figure.panels[0].x.label, figure.panels[0].x.domain, figure.info.modeSize], [...columns(model.factors[1]), [1, 2], ["Component 1", "Component 2"], "Emission (nm)", [300, 380], 5]);
+  const scores = await draw(model, { mode: 3 });
+  sound("the samples", scores);
+  is("the first mode without samples; that of the samples has their scores", [(await draw(model)).info.mode, scores.title, scores.panels[0].x.label, marksOf(scores, "points").length], [1, "Scores (mode 3)", "Sample", 2]);
+  const tucker = await pw.tucker({ ranks: [2, 2, 2], sampleMode: 3 }).fit(array);
+  const ofTucker = await draw(tucker, { mode: 1, components: 2 });
+  sound("a Tucker", ofTucker);
+  is("tucker(), one component, in the colour of its number", [rowOf(ofTucker.tables[0], 0), marksOf(ofTucker, "lines")[0].colour, /ranks 2, 2, 2/.test(ofTucker.subtitle)], [columns(tucker.factors[0])[1], [2], true]);
+  const labelled = await pw.parafac({ numComponents: 2, sampleMode: 3 }).fit({ ...array, labels: [["a", "b", "c", "d", "e", "f"], [380, 360, 340, 320, 300], Array.from({ length: 12 }, (_, i) => `S${i}`)] });
+  const [first, second, third] = [await draw(labelled), await draw(labelled, { mode: 2 }), await draw(labelled, { mode: 3 })];
+  for (const [what, one] of [["names along a mode", first], ["a falling axis", second], ["named samples", third]]) sound(what, one);
+  is("the labels of the array are the axis, names where they are text", [first.panels[0].x.categories, second.panels[0].x.domain, third.panels[0].x.categories[11]], [["a", "b", "c", "d", "e", "f"], [380, 300], "S11"]);
+  const mixed = await draw(model, { mode: 2, axis: [3, 1, 2, 5, 4] });
+  sound("an axis in no order", mixed);
+  is("... entries in no order are drawn in that of the axis", Array.from(marksOf(mixed, "lines")[0].x), [1, 2, 3, 4, 5]);
+  const id = "patworks:plot:MultiwayModel";
+  await refusedAs("another mode, axis or model", [[() => draw(model, { mode: 4 }), "patworks:plot:Mode"], [() => draw(model, { mode: 2, axis: [1, 2] }), "patworks:plot:Axis"], [() => draw(model, { components: 3 }), "patworks:plot:Components"], [() => draw(pw.parafac({ numComponents: 2 })), id], [() => draw(cal), id], [() => draw(pw.parafac({ numComponents: 2 }).fit(array)), id, /write await/]]);
+}
+
 const shares = Array.from(cal.axis, (_, j) => (j % 11) / 10);
 await called("plots.stability(): the arguments of a call", (d) => pw.plots.stability(shares, d, { threshold: 0.7 }), { data: cal });
 await called("plots.regions(): the arguments of a call", (d) => pw.plots.regions(shares.map((v) => v > 0.7), d), { data: cal });
@@ -2396,6 +2426,8 @@ const effect = await pw.partialDependence(ofBeer, cal, { feature: 200, numGridPo
 await called("plots.effects(): the arguments of a call", (d) => pw.plots.effects([effect], d), { data: cal });
 const mapped = await pw.umap({ numNeighbors: 4, maxIterations: 10 }).fit(cal);
 await called("plots.embedding(): the arguments of a call", (d) => pw.plots.embedding(mapped, d, { colorBy: Array.from(cal.y, (v) => (v > 11 ? "strong" : "light")) }), { data: cal });
+const cube = await pw.parafac({ numComponents: 1 }).fit({ data: Array.from({ length: 60 }, (_, k) => 1 + Math.sin(k)), shape: [5, 4, 3] });
+await called("plots.multiwayLoadings(): the arguments of a call", () => pw.plots.multiwayLoadings(cube, { axis: [1, 2, 3, 4] }), { data: cal });
 {
   // Predictions, reference and options, changed right after the call.
   const given = () => [{ mine: Array.from(cal.y, (v) => v + 0.5), "cross-validation": Array.from(cal.y, (v) => 2 * v) }, new pw.Dataset({ ...cal, y: cal.y.slice() }), { metrics: "compact", title: "Mine" }];
@@ -2472,8 +2504,9 @@ await called("plots.embedding(): the arguments of a call", (d) => pw.plots.embed
     "effects(result, data)": () => pw.plots.effects(effect, cal),
     "embedding(map)": () => pw.plots.embedding(mapped),
     "embedding(map, data)": () => pw.plots.embedding(mapped, cal, { colorBy: "response" }),
+    "multiwayLoadings(model)": () => pw.plots.multiwayLoadings(cube, { mode: 1 }),
   };
-  const held = () => JSON.stringify([cal, beer, ofBeer.trainIds, pca.trainIds, pca.scores, cv.predictions, ofBeer.keptColumns, ofBeer.outputAxis, ofBeer.calibration.ids, kindsOfBeer.scores, kindsOfBeer.outputAxis, chosen, search.supportMask, search.intervals, resampled, ofBeer.coef, pca.axis, pca.components, pca.explainedVarianceRatio, divided, searched.results, searched.candidates, screened.models, screened.elitePool, parts, effect, mapped.embedding, mapped.trainIds]);
+  const held = () => JSON.stringify([cal, beer, ofBeer.trainIds, pca.trainIds, pca.scores, cv.predictions, ofBeer.keptColumns, ofBeer.outputAxis, ofBeer.calibration.ids, kindsOfBeer.scores, kindsOfBeer.outputAxis, chosen, search.supportMask, search.intervals, resampled, ofBeer.coef, pca.axis, pca.components, pca.explainedVarianceRatio, divided, searched.results, searched.candidates, screened.models, screened.elitePool, parts, effect, mapped.embedding, mapped.trainIds, cube.factors, cube.modeSizes]);
   const before = held();
   const reached = [];
   for (const [what, call] of Object.entries(calls)) {

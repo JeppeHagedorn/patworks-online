@@ -14,7 +14,7 @@ What each status means:
 
 A page view reproduces the question a PATworks plot answers, not its options or its look. A plot is ported when `pw.plots` answers the same question with the same numbers, from a script and in the Library; its look and MATLAB's linked windows are not. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser; rows added in wave 10 were not judged (–). No status claims equality with MATLAB, which has not been run.
 
-Summary: 242 ported, 49 partly ported, 0 in progress, 5 planned, 4 waiting for a real need, 21 excluded, 17 page view, 26 page view in part, 21 no page view yet (of 385).
+Summary: 243 ported, 49 partly ported, 0 in progress, 5 planned, 4 waiting for a real need, 21 excluded, 17 page view, 26 page view in part, 20 no page view yet (of 385).
 
 The 385 rows name 405 of the 410 public functions and classes; the other 5 are old names kept for compatibility, noted at the row of the current name.
 
@@ -447,7 +447,7 @@ The 385 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `landscape` | no page view yet | – | – | a general colour map of a matrix |
 | `loadings` | ported | – | – | `pw.plots.loadings`: the loadings of `pls()`, `pcr()`, `plsda()`, `robustPls()`, `pw.pca()`, a rotated, a sparse or a robust PCA, or the weights of a PLS or PLS-DA, at most seven components; a line has a gap where variables were left out, which PATworks draws across. The page has the PCA loadings as a CSV export alone |
 | `loadingsHeatmap` | ported | – | – | `pw.plots.loadingsHeatmap`, of the models of `plot.loadings`: blue below zero and red above it, where PATworks has orange and blue |
-| `multiwayLoadings` | no page view yet | – | – | the numbers: `factors` of `pw.parafac`, `pw.tucker` and `pw.npls`, one matrix per mode with its labels |
+| `multiwayLoadings` | ported | – | – | `pw.plots.multiwayLoadings`: a mode of `pw.parafac` or `pw.tucker`, or the scores of the samples; the labels of the array are the axis. As in PATworks not of `pw.npls`, whose `factors` have the numbers |
 | `outlierMap` | page view | – | – | `index.html#chart-outliers`: PLS and PCR, with both 95 % limits |
 | `permutation` | page view | – | – | `index.html#chart-perm`: histogram with the observed value; the p-value is in the text, the critical value is not drawn |
 | `pipeline` | partly ported | – | – | `pw.plots.pipeline`: a box for each step with its settings, what it learned and the variables in and out, the explained variance and the errors of every response; missing: the small spectra under each box (`Thumbnails`, `ColorBy`, `Summary`, `MaxSpectra`), which `pw.plots.preprocessing` draws large |

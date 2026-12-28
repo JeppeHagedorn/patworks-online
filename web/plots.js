@@ -4077,12 +4077,79 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
     };
   }
 
+  /**
+   * multiwayLoadings(model, { mode, axis, axisLabel, components, title,
+   * subtitle }): what each component of a parafac() or tucker() looks like
+   * along one mode of the array, a line for each
+   * (patworks.plot.multiwayLoadings): for fluorescence the emission or the
+   * excitation spectrum. `mode`: counted from 1, the first that is not that of
+   * the samples unless it says so; that of the samples shows their scores.
+   * `axis`: where the entries of the mode stand, else their labels in the
+   * array, else 1, 2, ...; `axisLabel` names it. `components`: all, at most
+   * seven.
+   */
+  function multiwayLoadings(model, options = {}) {
+    const name = "plots.multiwayLoadings()";
+    onlyOptions(name, options, ["mode", "axis", "axisLabel", "components", "title", "subtitle"]);
+    const { mode: asked, axis: given, axisLabel: called, components } = options;
+    const id = "patworks:plot:MultiwayModel";
+    awaited(name, model, "model", id);
+    if (typeof model?.fit === "function") throw refuse("NOT_FITTED", `${name} takes a fitted model: await pw.parafac({ numComponents: 3 }).fit(array).`, id);
+    if (!["PARAFAC", "Tucker"].includes(model?.model) || !Array.isArray(model.factors)) throw refuse("UNSUPPORTED_MODEL", `${name} takes a fitted pw.parafac() or pw.tucker(); got ${typeof model?.model === "string" ? model.model : gotten(model)}.`, id);
+    if (called !== undefined && typeof called !== "string") throw refuse("INVALID_OPTION", `axisLabel of ${name} is text; got ${shown(called)}.`);
+    const { factors, sampleMode, modeSizes } = model;
+    const mode = asked ?? factors.findIndex((_, k) => k !== sampleMode - 1) + 1;
+    if (!Number.isInteger(mode) || mode < 1 || mode > factors.length) throw refuse("INVALID_OPTION", `mode of ${name} is a whole number from 1 to ${factors.length}, as the array has ${factors.length} modes; got ${shown(mode)}.`, "patworks:plot:Mode");
+    const { X, rows: m, cols: r, labels } = factors[mode - 1];
+    const list = components === undefined || components === null ? Array.from({ length: r }, (_, c) => c + 1) : componentsOf(name, components, r, r);
+    if (list.length > 7) throw refuse("INVALID_OPTION", `${name} draws at most seven lines, which is what can be told apart, and mode ${mode} has ${r} components: say which, as in { components: [1, 2, 3] }.`, "patworks:plot:Components");
+    const ofSamples = mode === sampleMode;
+    if (given !== undefined && given !== null && (!isList(given) || given.length !== m || !Array.prototype.every.call(given, Number.isFinite))) throw refuse("INVALID_OPTION", `axis of ${name} is a list with one number for each of the ${m} entries of mode ${mode}${isList(given) && given.length !== m ? `; got ${given.length}` : ""}.`, "patworks:plot:Axis");
+    const heading = headings(name, options, { title: `${ofSamples ? "Scores" : "Loadings"} (mode ${mode})` });
+    const texts = labels?.every((one) => typeof one === "string") ? labels : null;
+    const numbers = given ?? (labels && !texts ? labels : null);
+    const x = Float64Array.from(numbers ?? { length: m }, (v, k) => (numbers ? v : k + 1));
+    const names = texts ?? Array.from(x, (v) => String(rounded(v, 6)));
+    const inOrder = Array.from(x.keys()).sort((a, b) => x[a] - x[b]);
+    const inTurn = rising(x) ? Array.from(x.keys()) : inOrder;
+    const values = Float64Array.from({ length: list.length * m }, (_, i) => X[(i % m) * r + list[Math.floor(i / m)] - 1]);
+    const y = Float64Array.from({ length: values.length }, (_, i) => values[Math.floor(i / m) * m + inTurn[i % m]]);
+    const at = Float64Array.from(inTurn, (k) => x[k]);
+    const listed = !numbers && texts && m <= 12; // (more names than that are cut to nothing under an axis)
+    const label = called ?? (ofSamples ? "Sample" : `Mode ${mode}${numbers ? "" : ", number of the entry"}`);
+    const domain = !numbers || ofSamples || m === 1 ? (rising(x) ? outerEnds(at) : roomy(rangeOf(at), 0.03)) : [at[0], at[m - 1]];
+    const colours = list.every((c) => c <= 7) ? list.slice() : list.map((_, k) => k + 1);
+    const lines = list.map((c) => `Component ${c}`);
+    const tucker = model.model === "Tucker";
+    const top = list.map((_, k) => highest(values.subarray(k * m, (k + 1) * m).map(Math.abs)));
+    return {
+      figure: FORM,
+      kind: "multiwayLoadings",
+      title: heading.title,
+      subtitle: heading.subtitle ?? [model.model, tucker ? `ranks ${model.ranks.join(", ")}` : counted(model.numComponents, "component"), `${modeSizes.join(" × ")} array, samples in mode ${sampleMode}`].join("  ·  "),
+      panels: [{
+        x: { label, domain, ...(listed && { categories: names.slice() }), ...(!numbers && !listed && { whole: true, names: names.slice() }) },
+        y: { label: ofSamples ? "Score" : "Loading", domain: roomy(rangeOf(values, [0])) },
+        marks: [
+          { mark: "rule", axis: "y", at: 0 },
+          { mark: "lines", x: at, y, count: list.length, colour: colours, names: lines, rows: list.map((_, k) => k), quiet: ofSamples },
+          ...(ofSamples ? list.map((_, k) => ({ mark: "points", x: x.slice(), y: values.slice(k * m, (k + 1) * m), colour: colours[k], names: names.map((one) => `${one}, component ${list[k]}`) })) : []),
+        ],
+      }],
+      legend: list.length > 1 ? lines.map((one, k) => ({ label: one, colour: colours[k], shape: "line" })) : [],
+      ...(model.warnings?.length && { note: model.warnings.join(" ") }),
+      says: `The ${ofSamples ? "scores of the samples" : "loadings"} of ${someOf(lines, 7)} along mode ${mode}, ${m} entries; largest ${someOf(list.map((c, k) => `at ${names[top[k]]} (${c})`), 7)}.`,
+      tables: [{ name: ofSamples ? "Scores" : "Loadings", columns: [{ name: "Component", values: list.slice(), quiet: true }], matrix: { columns: names.slice(), values } }],
+      info: { mode, modeSize: m, numComponents: r, components: list.slice(), sampleMode, modelType: model.model, axis: x.slice() },
+    };
+  }
+
   // Each on copies of what it is given, taken as it is called.
   return Object.fromEntries(Object.entries({
     spectra, scores, predicted,
     loadings, loadingsHeatmap, scree, correlation, biplot, correlationLoadings,
     coefficients, importance, contributions, stability, regions, bootstrap,
     splits, cvSchemes, cvCurve, candidates, searchPath, tuning, screening, preprocessing, pipeline: pipelineFigure,
-    shapley, effects, embedding,
+    shapley, effects, embedding, multiwayLoadings,
   }).map(([name, make]) => [name, async (...given) => make(...given.map((value) => stable(value)))]));
 }

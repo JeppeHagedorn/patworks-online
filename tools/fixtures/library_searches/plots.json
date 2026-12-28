@@ -33,5 +33,6 @@
  "shap plot": ["shapley+plotImportance"],
  "waterfall": ["shapley+plotImportance"],
  "ice curves": ["effects"],
- "umap plot": ["embedding"]
+ "umap plot": ["embedding"],
+ "parafac loadings": ["multiwayLoadings"]
 }
