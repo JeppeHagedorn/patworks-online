@@ -7,7 +7,8 @@
  "print report": ["writeMethodPerformanceReport"],
  "own report": ["Report"],
  "calibration report": ["calibration"],
- "model report": ["calibration"],
+ "model report": ["calibration", "writeModelReport"],
+ "fingerprint of a model": ["writeModelReport"],
  "classification report": ["classification"],
  "report of misclassified samples": ["classification"]
 }

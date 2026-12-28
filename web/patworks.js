@@ -20867,6 +20867,10 @@ export function writeMethodPerformanceReport(...args) {
 export function writeValidationReport(...args) {
   return viaPart(modelReportPart, "writeValidationReport", args);
 }
+/** A finished pls() model as one page: its errors on cal and test (or null), its coefficients and a description with a fingerprint: (fitted, cal, test, { title, provenance, crossValidation, confirmation, ... }) => { name, html, files, metrics, ... }. See report-validation.js; report.calibration() says more. */
+export function writeModelReport(...args) {
+  return viaPart(modelReportPart, "writeModelReport", args);
+}
 /** Reports as one page to save (patworks.report). See reports.js, and report-models.js for those of a model. */
 const reports = {
   /** An empty report to fill: (title, { subtitle, author }) => a builder with addSection, addText, addTable, addMetrics, addKeyValue, addNotShown, and content(), which gives { name, html, files, ... }. */

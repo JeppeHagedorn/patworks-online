@@ -14,7 +14,7 @@ import { entryLabel } from "./sample-table.js";
 
 export function functions(needs) {
   const { API_VERSION, Dataset, PatworksError, buildId, classMetric, findColumn, labelsOf, numbersOf, onlyOptions, permutationImportance, regressionStatistics, resolveSteps, rowsOfFit, scoreResponse, shown, sprintfG, stable, writtenApart } = needs;
-  const { badOption, draft, reportError, textGiven, titleOf } = reportFunctions(needs);
+  const { badOption, draft, reportError, settingsFile, textGiven, titleOf } = reportFunctions(needs);
 
   // -------------------------------- the evidence of a calibration, as data
 
@@ -1206,7 +1206,7 @@ export function functions(needs) {
 
   const parts = partFunctions({ PatworksError, capital, cleaned, columnNames, countOf, describedModel, finite, isAre, listed, magnitude, ofTheFit, permutationImportance, placeOf, reportError, settingText, shown, sprintfG });
 
-  const { writeValidationReport } = validationFunctions({ Dataset, PatworksError, capital, classMetric, countOf, draft, labelText: (label) => labelText(label), labelsOf, noHidden, onlyOptions, placeOf, regressionStatistics, scoreResponse, settingText, shown, stable, titleOf });
+  const { writeModelReport, writeValidationReport } = validationFunctions({ API_VERSION, Dataset, PatworksError, begin, capital, checkSets, cleaned, classMetric, countOf, describedModel, draft, isAre, labelText: (label) => labelText(label), labelsOf, magnitude, noHidden, onlyOptions, placeOf, regressionStatistics, rowChecks, scoreResponse, settingText, settingsFile, shown, stable, titleOf });
 
   // ------------------------------------ the evidence of a classification, as data
 
@@ -1564,5 +1564,5 @@ export function functions(needs) {
     return finished({ asked, crossValidation, name: "classification-report", metrics: copied(metrics), classMetrics: copied(e.classMetrics), confusion: e.confusion.map(({ set, order, counts }) => ({ set, classes: order, counts })) });
   }
 
-  return { calibration, calibrationEvidence, classification, classificationEvidence, writeValidationReport };
+  return { calibration, calibrationEvidence, classification, classificationEvidence, writeModelReport, writeValidationReport };
 }

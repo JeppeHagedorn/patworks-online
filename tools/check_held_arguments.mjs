@@ -370,6 +370,7 @@ console.log("\nThe first call, which loads the file of the function\n");
   const assessed = await pw.assessMethodPerformance(tested(), { biasLimit: 1 });
   await first("writeMethodPerformanceReport()", () => [structuredClone(assessed), { title: "a" }], (fresh) => fresh.writeMethodPerformanceReport);
   await first("writeValidationReport()", async (fresh) => [await fresh.crossValidate(fresh.pipeline(fresh.pls({ components: 1 })), scans(fresh), { folds: 4 }), scans(fresh), { title: "a", batches: scans(fresh).ids.map((_, i) => `b${i % 2}`) }], (fresh) => async (...args) => (await fresh.writeValidationReport(...args)).html.replace(/Created \S+/, ""));
+  await first("writeModelReport()", async (fresh) => [await fitted(fresh), scans(fresh), null, { title: "a", provenance: { Source: "b", deep: { c: ["d"] } } }], (fresh) => async (...args) => (await fresh.writeModelReport(...args)).html.replace(/created \(UTC\).{60}|Created \S+/g, ""));
   await first("report.create()", () => ["a", { subtitle: "b", author: "c" }], (fresh) => async (...args) => (await fresh.report.create(...args)).content().html.replace(/Created \S+/, ""));
   await first("report.calibration()", async (fresh) => [await fitted(fresh), scans(fresh), null, { notes: ["a"], sections: ["summary", "performance"] }], (fresh) => async (...args) => (await fresh.report.calibration(...args)).html.replace(/Created \S+/, ""));
   await first("report.classification()", async (fresh) => {

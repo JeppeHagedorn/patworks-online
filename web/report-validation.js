@@ -4,13 +4,14 @@
 // files of PATworks. Nothing is refitted; the numbers are those of the run, put
 // beside the rows of the dataset. Rows, folds and repeats count from 1 here, from 0
 // in the results of this API. report-models.js loads this file and gives it what it
-// needs. No DOM.
+// needs. No DOM. At its end the report of a finished PLS model (pw.writeModelReport):
+// its errors, and a description of it with a fingerprint.
 
 /** Of a run with more rows of membership than this (leave-one-out of 500 samples has 250 000), only the test rows are listed. */
 const MAX_MEMBERS = 250000;
 
-export function functions({ Dataset, PatworksError, capital, classMetric, countOf, draft, labelText, labelsOf, noHidden, onlyOptions, placeOf, regressionStatistics, scoreResponse, settingText, shown, stable, titleOf }) {
-  const CODES = { ValidationEvidence: "INVALID_INPUT", ValidationAlignment: "INVALID_INPUT", ValidationSpecimens: "INVALID_OPTION", RegressionDiagnostics: "UNSUPPORTED_MODEL" };
+export function functions({ API_VERSION, Dataset, PatworksError, begin, capital, checkSets, cleaned, classMetric, countOf, describedModel, draft, isAre, labelText, labelsOf, magnitude, noHidden, onlyOptions, placeOf, regressionStatistics, rowChecks, scoreResponse, settingText, settingsFile, shown, stable, titleOf }) {
+  const CODES = { ValidationEvidence: "INVALID_INPUT", ValidationAlignment: "INVALID_INPUT", ValidationSpecimens: "INVALID_OPTION", RegressionDiagnostics: "UNSUPPORTED_MODEL", InvalidModel: "UNSUPPORTED_MODEL", FeatureMismatch: "AXIS_MISMATCH", MissingResponses: "MISSING_RESPONSE", InvalidResponses: "NON_FINITE" };
   const refused = (name, message) => new PatworksError(CODES[name], `${message} (patworks:validation:${name})`, { id: `patworks:validation:${name}` });
   const noEvidence = (message) => refused("ValidationEvidence", message);
   const apart = (message) => refused("ValidationAlignment", message);
@@ -353,5 +354,152 @@ export function functions({ Dataset, PatworksError, capital, classMetric, countO
     return content({ name: "validation.html", page: "validation.html", json: ["validation.json", summary] });
   }
 
-  return { validationContent, writeValidationReport };
+  // ---- the report of a finished PLS model (writeModelReport.m)
+
+  /** Refuses whatever is not a fitted pls(), alone or at the end of a pipeline (requireContinuousPLS()). */
+  function checkPLS(NAME, fitted) {
+    if (fitted instanceof Promise) throw refused("InvalidModel", `${NAME} takes a fitted model, and this one is still being fitted: write await in front of fit().`);
+    const own = Object(fitted);
+    const last = Array.isArray(own.steps) ? own.steps.at(-1)?.op : null;
+    const isPLS = own.modelType === "pls1" || (typeof own.fit === "function" && last === "pls1");
+    if (!isPLS) throw refused("InvalidModel", `${NAME} needs a fitted pls() pipeline; got ${typeof fitted === "object" && fitted !== null ? (own.modelType ?? last ?? "another object") : shown(fitted)}. For another model there is pw.report.calibration(), and writeValidationReport() with its cross-validation.`);
+    if (typeof own.predict !== "function" || !own.coef) throw new PatworksError("INVALID_INPUT", `${NAME} needs a fitted model, and this is a template: fit it first (await template.fit(cal)). (patworks:estimator:NotFitted)`, { id: "patworks:estimator:NotFitted" });
+  }
+
+  /** Reference values of a set for the responses of the model, by name: a list per response; none may be missing. */
+  function referencesOf(set, dataset, names) {
+    const missing = (name, message) => refused(name, `Reference values are needed for the ${set} set: ${message}`);
+    if (!dataset.Y?.some(Number.isFinite)) throw missing("MissingResponses", "it has none.");
+    const q = dataset.responseNames.length;
+    return names.map((name, at) => {
+      const place = placeOf(dataset.responseNames, { at, names });
+      if (place < 0) throw missing("MissingResponses", `it has no response ${shown(name)} (it has ${dataset.responseNames.map((one) => shown(one)).join(", ")}).`);
+      const y = Float64Array.from({ length: dataset.rows }, (_, i) => dataset.Y[i * q + place]);
+      const gap = y.findIndex((v) => !Number.isFinite(v));
+      if (gap >= 0) throw missing("InvalidResponses", `row ${gap + 1} (${dataset.ids[gap]}) has none. Leave such rows out with whereReferences().`);
+      return y;
+    });
+  }
+
+  /** The SHA-256 of a text, or null where the browser has none to give (a page that is not served over https). */
+  async function sha256(text) {
+    if (!globalThis.crypto?.subtle) return null;
+    return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text))), (b) => b.toString(16).padStart(2, "0")).join("");
+  }
+
+  const OF_VALIDATION = ["groups", "specimenIds", "conditions", "batches", "splits"];
+
+  /**
+   * The report of a fitted pls() pipeline (patworks.validation.writeModelReport):
+   * its errors on the calibration samples and on a test set (or null), and a
+   * description of the model with its SHA-256. Nothing is refitted. Options:
+   *   title           ("PLS model validation")
+   *   provenance      an object of your own: where the data are from, how they were
+   *                   split; anything that JSON can hold
+   *   crossValidation a finished run of cal: adds the files of
+   *                   writeValidationReport(); with it also its options groups,
+   *                   specimenIds, conditions, batches and splits
+   *   confirmation    as for report.calibration(): held-back test results stay out
+   * Returns a content (see the top of reports.js) that also has `metrics` and
+   * `checks`; files: report.html, report.json, model-description.json,
+   * metrics.csv, coefficients.csv and, with crossValidation, validation.html,
+   * validation.json and the CSV files of that report, each with validation- in front.
+   */
+  async function writeModelReport(fitted, cal, test, options = {}) {
+    const NAME = "writeModelReport()";
+    onlyOptions(NAME, options, ["title", "provenance", "crossValidation", "confirmation", ...OF_VALIDATION]);
+    checkPLS(NAME, fitted);
+    checkSets(NAME, cal, test);
+    const title = titleOf(NAME, options, "PLS model validation");
+    const { provenance = {}, crossValidation } = options;
+    if (!isRecord(provenance) || Array.isArray(provenance)) throw new PatworksError("INVALID_OPTION", `provenance of ${NAME} must be an object, { Source: "..." }; got ${shown(provenance)}.`);
+    const alone = OF_VALIDATION.filter((key) => options[key] !== undefined);
+    if (alone.length && (crossValidation === undefined || crossValidation === null)) throw noEvidence(`${alone.join(", ")} of ${NAME} ${isAre(alone.length)} about the rows of a cross-validation, which is not given (crossValidation).`);
+    if (crossValidation instanceof Promise) throw noEvidence(`crossValidation of ${NAME} is still running: write await in front of it.`);
+    // (Its own values are made plain at once: what a script changes later does not count.)
+    const origin = settingValue(provenance);
+    const [ownCal, ownTest, own] = stable([cal, test ?? null, { ...options, provenance: null }]);
+    return modelContent(NAME, fitted, ownCal, ownTest, own, title, origin);
+  }
+
+  async function modelContent(NAME, fitted, cal, test, options, title, origin) {
+    const begun = begin(NAME, fitted, cal, test, options.confirmation);
+    const { heldBack, confirmation, ids } = begun;
+    const names = fitted.responseNames ?? [fitted.responseName ?? ""];
+    const q = names.length;
+    const responses = names.map((name, j) => name || `Response ${j + 1}`);
+    const checks = [...confirmation.checks];
+    if (heldBack) checks.push({ rule: "test results", flagged: false, sentence: "Held back: the test references were not used for this report." });
+    const metrics = [];
+    for (const [Split, label, data] of [["train", "calibration", cal], ...(test && !heldBack ? [["test", "test", begun.test]] : [])]) {
+      const reference = referencesOf(label, data, names);
+      const { values } = await fitted.predict(data);
+      reference.forEach((y, j) => {
+        const p = Float64Array.from(y, (_, i) => values[i * q + j]);
+        const s = scoreResponse(y, p);
+        metrics.push({ Split, Response: responses[j], N: y.length, RMSE: cleaned(s.rmse, magnitude(y)), MAE: mean(Array.from(y, (v, i) => Math.abs(p[i] - v))), Bias: cleaned(s.bias, magnitude(y)), SEP: s.sep, Syx: s.syx, R2: s.r2, Slope: s.slope, Intercept: s.bias + mean(Array.from(y)) * (1 - s.slope) });
+      });
+    }
+    const known = ids && new Set(ids);
+    rowChecks(fitted, begun, Boolean(known) && known.size === cal.rows && cal.ids.every((id) => known.has(id)), "RMSE", (rule, flagged, sentence) => checks.push({ rule, flagged, sentence: capital(sentence) }));
+
+    const p = fitted.coef.length / q;
+    const coefficients = responses.map((_, j) => Array.from(fitted.coef.subarray(j * p, (j + 1) * p)));
+    const intercept = Array.from(typeof fitted.intercept === "number" ? [fitted.intercept] : fitted.intercept);
+    const xMean = Array.from(fitted.xMean);
+    // (Of a model of several responses latentVariables() gives nothing yet.)
+    const latent = q === 1 ? await fitted.latentVariables() : null;
+    const matrix = (flat, columns) => Array.from({ length: flat.length / columns }, (_, i) => Array.from(flat.subarray(i * columns, (i + 1) * columns)));
+    const a = fitted.components;
+    const said = describedModel(fitted);
+    const description = {
+      ModelClass: "pipeline of PATworks Online", EstimatorClass: "pls", NumComponents: a, NumFeatures: cal.cols, NumFeaturesOfModel: p, NumTargets: q, NumResponses: q, ResponseNames: responses, Scale: Boolean(fitted.steps.at(-1).scale),
+      XMean: xMean, YMean: coefficients.map((b, j) => intercept[j] + b.reduce((sum, v, k) => sum + v * xMean[k], 0)), Coef: coefficients, Intercept: intercept, XRotations: latent && matrix(latent.xRotations, a), YLoadings: latent && [Array.from(latent.yLoadings)],
+      Axis: fitted.outputAxis ? Array.from(fitted.outputAxis) : null, PreprocessingTypes: said.steps.slice(0, -1).map(({ name }) => name), Settings: said.settings.map(({ step, name, setting, value }) => ({ Step: step, Name: name, Setting: setting, Value: value })),
+      Scope: "Public fitted factors and preprocessing types; not full model serialization",
+    };
+    const described = settingsFile(description);
+    const fingerprint = await sha256(described);
+
+    const evidence = options.crossValidation ? await validationContent(NAME, options.crossValidation, cal, Object.fromEntries([...OF_VALIDATION, "confirmation"].filter((key) => options[key] !== undefined).map((key) => [key, options[key]])), "Cross-validation evidence") : null;
+    const theirs = evidence ? Object.fromEntries(Object.entries(evidence.files).map(([name, text]) => [name.startsWith("validation.") ? name : `validation-${name}`, text])) : {};
+
+    const { builder, put, nameFile, content, created } = draft({ title, author: "", subtitle: [said.text, cal.name, heldBack ? "Held back: the test references were not used for this report." : ""].filter(Boolean).join("  ·  ") });
+    const note = (text) => builder.addText(text, { style: "note" });
+    const plain = (lead) => put({ kind: "sentences", style: "normal", lead, items: [] });
+    builder.addSection("Errors");
+    note("How to read: train is the calibration set, whose errors are too small, as the model was fitted to it; test estimates the errors on future samples. The fitted model is reused without recalibration.");
+    builder.addMetrics(metrics, { caption: "Error per set and response, in the units of the response; bias = mean of prediction − reference" });
+    nameFile("metrics.csv");
+    if (checks.length) put({ kind: "sentences", style: "normal", lead: "", items: checks });
+    if (heldBack) builder.addNotShown("Errors on the test set", "held back: the test references were not used for this report");
+    builder.addSection("Model");
+    builder.addTable(said.steps.map(({ step, name, settings }) => ({ Step: step, Name: name, Settings: settings })), { caption: "Steps of the fitted model" });
+    builder.addTable(Array.from({ length: p }, (_, j) => ({ Variable: j + 1, ...(fitted.outputAxis ? { Axis: fitted.outputAxis[j] } : {}), Mean: xMean[j], ...Object.fromEntries(coefficients.map((b, k) => [q === 1 ? "Coefficient" : `Coefficient${k + 1}`, b[j]])) })), { caption: `Mean and regression coefficient of each variable that reaches the model, after preprocessing; intercept ${intercept.map((v) => settingText(v)).join(", ")}${q > 1 ? ` (${responses.join(", ")})` : ""}`, maxRows: 20 });
+    nameFile("coefficients.csv");
+    plain(`SHA-256 of model-description.json: ${fingerprint ?? "not available, as this page is not served over https"}. That file describes the fitted factors; it is no copy of the model that can be opened.`);
+    if (evidence) {
+      builder.addSection("Cross-validation");
+      const { Type, Folds, TestAppearances, NeverTested, Scoring, SelectedScore } = JSON.parse(evidence.files["validation.json"]);
+      builder.addKeyValue(["Type", "Folds", "Predictions of left-out rows", "Rows never tested", "Scoring", "Score"], [Type, Folds, TestAppearances, NeverTested, settingText(isRecord(Scoring) ? Scoring.Function : Scoring), SelectedScore ?? NaN], { caption: "Finished cross-validation, as given by the caller" });
+      plain("Its evidence is a page of its own, validation.html, one of the files of this report: every fold and every prediction.");
+    }
+    builder.addSection("Provenance");
+    const given = Object.entries(origin);
+    builder.addKeyValue(["Software", "Report created (UTC)", "Calibration rows", "Test rows", "Model refitted", ...given.map(([key]) => key)], [`PATworks Online, API version ${API_VERSION}`, created, cal.rows, test ? test.rows : "none", "no", ...given.map(([, value]) => (isRecord(value) ? JSON.stringify(value) : value))]);
+    builder.addNotShown("Pictures", "predicted against reference and the inner relations are not drawn yet; report.calibration() has every sample");
+
+    const splits = Object.fromEntries([...new Set(metrics.map(({ Split }) => Split))].map((split) => {
+      const own = metrics.filter((row) => row.Split === split);
+      return [split, { Samples: own[0].N, ...Object.fromEntries(["RMSE", "MAE", "Bias", "SEP", "Syx", "R2", "Slope", "Intercept"].map((key) => [key, own.map((row) => row[key])])) }];
+    }));
+    const summary = {
+      Title: title, CreatedUTC: created, ModelRefitted: false, Provenance: origin, ResponseNames: responses, Splits: splits, TestResultsHeldBack: heldBack,
+      MetricsNote: "Descriptive calibration and supplied held-out errors; no automatic cross-validation", ...(evidence ? { ValidationReport: "validation.html" } : {}), ModelDescriptionSHA256: fingerprint,
+    };
+    const made = content({ name: `model-report${heldBack ? "-blind" : ""}.html`, heldBack, json: ["report.json", summary], metrics: metrics.map((row) => ({ ...row })), checks });
+    return { ...made, files: { ...made.files, "model-description.json": described, ...theirs }, tables: [...made.tables, ...(evidence?.tables ?? []).map((name) => `validation-${name}`)] };
+  }
+
+  return { writeModelReport, writeValidationReport };
 }

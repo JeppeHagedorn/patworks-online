@@ -6577,6 +6577,22 @@ gap rows, which a result does not keep; no column Weight, for the same reason; a
 250 000 entries of membership only the test rows are listed, which the page says.
 
 ```js
+const report = await pw.writeModelReport(model, cal, test, { provenance: { Source: "line 2" }, crossValidation: cv });  // model: a pls() pipeline; test: null for none
+report.files["model-description.json"];  // means, coefficients, rotations, settings; its SHA-256 is on the page
+```
+
+`validation.writeModelReport` is the short record of a finished PLS model: its errors on
+calibration and test, per response, its coefficients, a description with a fingerprint,
+and with `crossValidation` the files of the report above. PATworks advises
+`report.calibration` instead, and so does this. Another model is refused before anything
+is computed, as is a missing reference value; test results are held back as above. The
+errors are held to NumPy, and a test predicts from the description alone, by its
+coefficients and by its rotations. Differences: no pictures; no `FeatureSchema`; the
+description has the intercept and the settings, and no XScale and YScale (the
+coefficients are for spectra that are not scaled); of a model of several responses no
+rotations and loadings yet.
+
+```js
 const report = await pw.report.classification(classifier, cal, test, { crossValidation: cv });  // cal.classes: the true classes
 report.metrics; report.classMetrics; report.confusion;  // accuracy per set; sensitivity, specificity, precision; { set, classes, counts }
 ```

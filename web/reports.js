@@ -481,6 +481,6 @@ export function functions({ API_VERSION, PatworksError, REPORT_STYLE, escapeHTML
   // (The second line is for report-models.js.)
   return {
     create, writeMethodPerformanceReport,
-    badOption, draft, reportError, textGiven, titleOf,
+    badOption, draft, reportError, settingsFile, textGiven, titleOf,
   };
 }

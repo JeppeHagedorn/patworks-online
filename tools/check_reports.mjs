@@ -3,7 +3,8 @@
 // (pw.writeMethodPerformanceReport), those that a script builds
 // (pw.report.create), that of a calibration (pw.report.calibration), first
 // as data and then as a page, and that of a classification
-// (pw.report.classification), and that of a validation (pw.writeValidationReport).
+// (pw.report.classification), that of a validation (pw.writeValidationReport)
+// and that of a finished PLS model (pw.writeModelReport).
 //
 //   node tools/check_reports.mjs
 //
@@ -36,6 +37,7 @@
 //   NumPy (SIMCA), the other classifiers against their own predict().
 // - That of a validation gives the tables that ValidationReportTest.m of PATworks
 //   states for its results; its statistics are those of regressionStatistics().
+// - That of a PLS model has NumPy's errors, and its description predicts by itself.
 
 import { readFileSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
@@ -1748,6 +1750,108 @@ console.log("\nThe report of a validation\n");
     "inner folds that are not taken back to the dataset": async () => column(table(await (await validationWith("split[part].map((i) => outer.train[i])", "split[part]"))(nestedRun, four), "inner-membership.csv").slice(0, 2), "OriginalRow") !== "3,1",
     "hidden rows let in": async () => (await inCell(record, async () => refusal(async () => (await validationWith("noHidden(NAME, dataset, options.confirmation)", "[]"))(allRun, all)))) === "no error",
   })) check(`found: ${what}`, await call());
+}
+
+// ------------------------------------------------ the report of a finished PLS model
+
+console.log("\nThe report of a finished PLS model\n");
+{
+  const { writeModelReport } = engine;
+  const { createHash } = await import("node:crypto");
+  const rowsOf = ({ files }, name) => { const { names, rows } = csvRows(files[name]); return rows.map((row) => Object.fromEntries(names.map((key, k) => [key, row[k]]))); };
+  const report = await writeModelReport(beerFit, beerCal, beerTest, { crossValidation: beerCV, provenance: { Source: "beer", Split: { by: "supplier" } }, groups: beerCal.ids.map((_, i) => `B${i % 4}`) });
+  const json = JSON.parse(report.files["report.json"]);
+  const near = (a, b, tolerance = 1e-9) => Math.abs(Number(a) - b) <= tolerance * Math.max(1e-3, Math.abs(b));
+  const KEYS = { RMSE: "rmse", Bias: "bias", SEP: "sep", Syx: "syx", R2: "r2", Slope: "slope", Intercept: "intercept" };
+  const faultsOf = (one) => [["train", "calibration"], ["test", "test"]].flatMap(([split, key]) => Object.entries(KEYS).flatMap(([name, own]) => {
+    const wanted = split === "train" && own === "bias" ? 0 : reference[key][own];
+    const row = rowsOf(one, "metrics.csv").find(({ Split }) => Split === split);
+    return near(row?.[name], wanted, 1e-8) && near(JSON.parse(one.files["report.json"]).Splits[split][name][0], wanted, 1e-8) ? [] : [`${name} of ${split}: ${row?.[name]}, not ${wanted}`];
+  }));
+  check("beer: RMSE, bias, SEP, Syx, R², slope and intercept of both sets are NumPy's, in metrics.csv and report.json", !faultsOf(report).length && json.Splits.train.Samples === 40 && json.Splits.test.Samples === 20, faultsOf(report).join("; "));
+  const errors = await beerFit.predict(beerTest);
+  check("... and MAE from its definition", near(json.Splits.test.MAE[0], errors.values.reduce((sum, v, i) => sum + Math.abs(v - beerTest.y[i]), 0) / 20));
+  const text = report.files["model-description.json"];
+  const model = JSON.parse(text);
+  check("the fingerprint is the SHA-256 of model-description.json, on the page and in report.json", json.ModelDescriptionSHA256 === createHash("sha256").update(text).digest("hex") && seen(report.html).includes(json.ModelDescriptionSHA256));
+  // The description predicts by itself: SNV, less the means, times the coefficients; and by rotations and loadings.
+  const byHand = range(0, 20).map((i) => {
+    const x = beerTest.X.subarray(i * 926, (i + 1) * 926);
+    const mean = x.reduce((a, b) => a + b) / 926;
+    const sd = Math.sqrt(x.reduce((a, b) => a + (b - mean) ** 2, 0) / 926);
+    const z = Array.from(x, (v, j) => (v - mean) / sd - model.XMean[j]);
+    return [model.YMean[0] + z.reduce((sum, v, j) => sum + v * model.Coef[0][j], 0), model.YMean[0] + model.YLoadings[0].reduce((sum, q, a) => sum + q * z.reduce((t, v, j) => t + v * model.XRotations[j][a], 0), 0)];
+  });
+  check("the model as it is described predicts what the model predicts, by its coefficients and by its rotations and loadings", byHand.every((pair, i) => pair.every((v) => Math.abs(v - errors.values[i]) < 1e-8)) && model.NumComponents === 4 && model.NumFeatures === 926 && model.PreprocessingTypes.join() === "SNV" && /not full model serialization/.test(model.Scope), JSON.stringify(byHand[0]));
+  const coefficients = rowsOf(report, "coefficients.csv");
+  check("coefficients.csv: a row per variable", coefficients.length === 926 && coefficients.every((row, j) => near(row.Coefficient, model.Coef[0][j], 1e-12) && near(row.Mean, model.XMean[j], 1e-12) && Number(row.Axis) === beerCal.axis[j]));
+  const alone = await engine.writeValidationReport(beerCV, beerCal, { groups: beerCal.ids.map((_, i) => `B${i % 4}`) });
+  check("PATworks' modelReportLinksPublishedEvidence: with the cross-validation the files of its report", ["samples.csv", "predictions.csv", "fold-scores.csv", "membership.csv"].every((name) => report.files[`validation-${name}`] === alone.files[name]) && report.files["validation.json"] === alone.files["validation.json"] && json.ValidationReport === "validation.html" && report.tables.every((name) => name in report.files), Object.keys(report.files).join());
+  check("provenance as it was given, and nothing asked for from elsewhere", json.Provenance.Split.by === "supplier" && blocksOf(report.html).length > 2 && seen(report.html).includes("supplier") && !unclean({ ...report, warnings: [] }).length && report.name === "model-report.html", unclean({ ...report, warnings: [] }).join());
+  const theirs = await engine.report.calibration(beerFit, beerCal, beerTest, { sections: ["performance"] });
+  check("its errors are those of report.calibration()", ["calibration", "test"].every((set, k) => { const row = theirs.metrics.find((one) => one.set === set); return Object.entries(KEYS).every(([name, own]) => near(report.metrics[k][name], row[own], 1e-12)); }));
+
+  // Several responses.
+  const { y, responseName, responseUnit, ...rest } = { ...made(24) };
+  const both = new Dataset({ ...rest, Y: Float64Array.from({ length: 48 }, (_, k) => (k % 2 ? 60 - 2 * y[k >> 1] : y[k >> 1])), responseNames: ["Protein", "Moisture"], responseUnits: ["g", "%"] });
+  const pair = await writeModelReport(await template.fit(both), both, both.response(["Moisture", "Protein"]).take([0, 1, 2, 3]));
+  const four = rowsOf(pair, "metrics.csv");
+  const evaluated = await engine.evaluate(both.response("Moisture"), (await (await template.fit(both)).predict(both)).response("Moisture"));
+  check("several responses: a row each, those of the test set found by name", four.map((row) => `${row.Split} ${row.Response}`).join() === "train Protein,train Moisture,test Protein,test Moisture" && near(four[1].RMSE, evaluated.rmse) && near(four[3].RMSE, 2 * four[2].RMSE) && Object.keys(rowsOf(pair, "coefficients.csv")[0]).join() === "Variable,Axis,Mean,Coefficient1,Coefficient2", JSON.stringify(four.map(({ RMSE }) => RMSE)));
+
+  // WriteModelReportModelGuardTest.m, and what else is refused.
+  const cal = made(24);
+  const kinds = engine.datasets.withClasses(cal, cal.ids.map((_, i) => (i % 2 ? "a" : "b")));
+  const three = cal.window(1100, 1150);
+  const gap = new Dataset({ ...cal, y: cal.y.map((v, i) => (i === 3 ? NaN : v)) });
+  const fit = await template.fit(cal);
+  for (const [what, run, words] of [
+    ["pcr()", async () => writeModelReport(await pipeline(engine.pcr({ components: 2 })).fit(cal), cal), /UNSUPPORTED_MODEL patworks:validation:InvalidModel.*got pcr/],
+    ["mlr()", async () => writeModelReport(await pipeline(engine.mlr()).fit(three), three), /patworks:validation:InvalidModel.*got mlr/],
+    ["plsda()", async () => writeModelReport(await pipeline(engine.plsda({ components: 2 })).fit(kinds), kinds), /patworks:validation:InvalidModel.*got plsda/],
+    ["lssvm()", async () => writeModelReport(await pipeline(engine.lssvm()).fit(cal), cal), /patworks:validation:InvalidModel.*got LSSVM/],
+    ["a template of pcr()", () => writeModelReport(pipeline(engine.pcr({ components: 2 })), cal), /patworks:validation:InvalidModel/],
+    ["an object of its own", () => writeModelReport({ IsFitted: true }, cal), /patworks:validation:InvalidModel/],
+    ["a number", () => writeModelReport(42, cal), /patworks:validation:InvalidModel.*got 42/],
+    ["a pls() that is not fitted (unfittedPLSIsNotFitted)", () => writeModelReport(template, cal), /patworks:estimator:NotFitted/],
+    ["groups without a cross-validation", () => writeModelReport(fit, cal, null, { groups: cal.ids }), /patworks:validation:ValidationEvidence.*groups/],
+    ["a reference value that is missing", () => writeModelReport(fit, gap), /patworks:validation:InvalidResponses.*row 4 \(S4\)/],
+    ["a test set without reference values", () => writeModelReport(fit, cal, new Dataset({ ...made(3, {}, 30), y: new Float64Array(3).fill(NaN) })), /patworks:validation:MissingResponses/],
+    ["a cross-validation of other samples", async () => writeModelReport(fit, cal, null, { crossValidation: await engine.crossValidate(template, cal.take(range(0, 20)), { folds: 4 }) }), /patworks:validation:ValidationAlignment/],
+    ["a text as provenance", () => writeModelReport(fit, cal, null, { provenance: "here" }), /INVALID_OPTION.*provenance/],
+  ]) {
+    const answer = await refusal(run);
+    check(`${what}: refused`, words.test(answer), answer);
+  }
+
+  // Held-back results: the twins.
+  const leaking = async (write) => {
+    const found = [];
+    for (const [what, options, run] of [["by option", hidden, (go) => go()], ["by the page", {}, (go) => inCell(pageRecord(twins[0].ids, [batchCal]), go)]]) {
+      const texts = [];
+      for (const [k, twin] of twins.entries()) texts.push(timeless(await run(() => write(batchFit, batchCal, new Dataset({ ...twin, name: `lot ${k} 7654.321` }), options))));
+      if (texts[0] !== texts[1] || /7654\.3|fails|"test"/.test(texts[1])) found.push(what);
+    }
+    return found;
+  };
+  const found = await leaking(writeModelReport);
+  const blind = await writeModelReport(batchFit, batchCal, twins[1], hidden);
+  check("two test sets that differ only in their results give the same report, to the byte; it says that they are held back", !found.length && blind.heldBack && blind.name === "model-report-blind.html" && seen(blind.html).includes("Held back: the test references were not used for this report.") && !blind.metrics.some(({ Split }) => Split === "test"), found.join());
+  check("... and once they are shown it has them", (await writeModelReport(batchFit, batchCal, twins[1], shownNow)).metrics[1].RMSE > 1000);
+  const all = joinedSets(batchCal, twins[1]);
+  const answer = await refusal(async () => writeModelReport(await template.fit(all), batchCal, twins[1], hidden));
+  check("a model that was fitted on them: refused", /held back/.test(answer) && !/7654/.test(answer), answer);
+  const evil = `</td></section><script>alert(1)</script><img src=x onerror=alert(1)> **"'&amp;`;
+  const rough = new Dataset({ ...cal, name: evil, responseName: evil, ids: cal.ids.map((id) => evil + id) });
+  const written = await writeModelReport(await template.fit(rough), rough, null, { title: evil, provenance: { [evil]: evil, deep: { [evil]: [evil] } } });
+  check("hostile text is shown as it is written, and nothing of it runs", !reaches(written.html).length && !/<(?:script|img)\b/i.test(written.html) && times(seen(written.html), evil) >= 6, `${times(seen(written.html), evil)}`);
+  check("found: the bias and SEP with each other's names", faultsOf(await (await (async () => {
+    const source = readFileSync(`${folder}/report-validation.js`, "utf8");
+    const was = "SEP: s.sep, Syx";
+    if (source.split(was).length !== 2) throw new Error("report-validation.js has another text");
+    writeFileSync(`${folder}/report-validation-${++copies}.js`, source.replace(was, "SEP: s.bias, Syx"));
+    return reportsWith('"./report-validation.js"', `"./report-validation-${copies}.js"`);
+  })()).writeModelReport(beerFit, beerCal, beerTest)).length > 0);
 }
 
 finish();
