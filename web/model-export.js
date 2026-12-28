@@ -111,6 +111,7 @@ export function functions({ Dataset, FittedPipeline, PatworksError, Pipeline, ch
       throw exportFail("UnsupportedExport", `${what} takes a fitted pls(), pcr() or mlr() pipeline; ${name} cannot be exported.`);
     }
     if (!fitted.model) throw new PatworksError("STALE_HANDLE", "This fitted pipeline was disposed.");
+    if (isSeveral(fitted) && ["knnRegression", "KernelPLS", "LocallyWeightedPLS"].includes(fitted.modelType)) throw exportFail("UnsupportedExport", `${what} takes a fitted pls(), pcr() or mlr() pipeline; a ${fitted.modelType} pipeline cannot be exported.`); // (of one response neither)
     if (isSeveral(fitted) && fitted.modelType !== "pls1") {
       throw exportFail("UnsupportedExport", `${what} writes a pls() of several responses, and no other model of several yet: fit one for each response, template.fit(data.response(${JSON.stringify(fitted.responseNames[0])})), and export these.`);
     }

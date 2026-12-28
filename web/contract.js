@@ -392,7 +392,7 @@ export const MODELS = {
   cls: { ...mixture, besides: "fitCLS()" },
   pacls: { ...mixture, besides: "fitPACLS()" },
   HuberPLS: extraModel,
-  KernelPLS: manyModel,
+  KernelPLS: { ...extraModel, responses: "several" },
   LocallyWeightedPLS: manyModel,
   LSSVM: { ...extraModel, responses: "several" },
   SPORT: extraModel,

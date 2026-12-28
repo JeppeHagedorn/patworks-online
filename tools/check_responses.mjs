@@ -440,7 +440,7 @@ const SPECTRA = {
 /** What needs the references, and takes one response here so far (or in PATworks too). */
 const REFUSES = {
   // ---- models
-  ...Object.fromEntries(Object.entries({ "pls (simpls)": () => pw.pls({ components: 2, algorithm: "simpls" }), "pls (dspls)": () => pw.pls({ components: 2, algorithm: "dspls" }), cls: () => pw.cls({ algorithm: "ls" }), pacls: () => pw.pacls(), huberPls: () => pw.huberPls({ components: 2 }), kernelPls: () => pw.kernelPls({ components: 2 }), locallyWeightedPls: () => pw.locallyWeightedPls({ components: 2, numNeighbors: 12 }), sport: () => pw.sport({ views: [[pw.snv()], []], components: [1, 1] }), predictorEnvelope: () => pw.predictorEnvelope({ dimension: 2 }) })
+  ...Object.fromEntries(Object.entries({ "pls (simpls)": () => pw.pls({ components: 2, algorithm: "simpls" }), "pls (dspls)": () => pw.pls({ components: 2, algorithm: "dspls" }), cls: () => pw.cls({ algorithm: "ls" }), pacls: () => pw.pacls(), huberPls: () => pw.huberPls({ components: 2 }), svr: () => pw.svr(), locallyWeightedPls: () => pw.locallyWeightedPls({ components: 2, numNeighbors: 12 }), sport: () => pw.sport({ views: [[pw.snv()], []], components: [1, 1] }), predictorEnvelope: () => pw.predictorEnvelope({ dimension: 2 }) })
     .map(([name, model]) => [name, ({ cal }) => P(pw.selectFeatures({ features: [2, 9, 17, 30] }), model()).fit(cal)])),
   // ---- steps that learn them
   ...Object.fromEntries(Object.entries({ oplec: () => pw.oplec(), intervalPLSSelector: () => pw.intervalPLSSelector({ width: 10, components: 2 }), carsSelector: () => pw.carsSelector({ numIterations: 8, numComponents: 2 }), recursivePLSSelector: () => pw.recursivePLSSelector() })
@@ -448,9 +448,9 @@ const REFUSES = {
   "featureUnion (a branch that learns them)": ({ cal }) => P(pw.featureUnion([["all", "passthrough"], ["picked", pw.intervalPLSSelector({ width: 10, components: 2 })]]), pw.pls({ components: 2 })).fit(cal),
   "fitStep (oplec)": ({ cal }) => pw.fitStep(pw.oplec(), cal),
   // ---- routes
-  "crossValidate (refitted here)": ({ cal }) => pw.crossValidate(P(pw.kernelPls()), cal, folds),
+  "crossValidate (refitted here)": ({ cal }) => pw.crossValidate(P(pw.svr()), cal, folds),
   "crossValidate (pure spectra, whose score needs them)": ({ cal }) => pw.crossValidate(P(pw.cls({ pureSpectra: pure, component: 0, algorithm: "ls" })), cal, folds),
-  "permutationTest (refitted here)": ({ cal }) => pw.permutationTest(P(pw.kernelPls()), cal, { numPermutations: 3 }),
+  "permutationTest (refitted here)": ({ cal }) => pw.permutationTest(P(pw.svr()), cal, { numPermutations: 3 }),
   bootstrapPLS: ({ cal }) => pw.bootstrapPLS(pls, cal, { numBootstraps: 50 }),
   screenPLS: ({ cal }) => pw.screenPLS({ scatter: [pw.snv(), null] }, [1, 2], cal, folds),
   intervalPLSSearch: ({ cal }) => pw.intervalPLSSearch(cal, { width: 10, components: [1, 2], ...folds }),
@@ -549,7 +549,7 @@ const SEVERAL = {
 };
 
 /** What learns all the responses at once: a model of several is another than those of each (see "A pls() of several responses", "Cross-validation" and what follows it), and so is a step. */
-const TOGETHER = ["osc", "oplsFilter", "directOrthogonalization", "covSelSelector", "covSel", "mcuveSelector", "mcuveSelect", "eisc", "foldPLSSelector", "plsSelectionWorkflow", "selectionStability", "pls", "pipeline", "crossValidate", "imputedCrossValidate", "gridSearch", "randomSearch", "plsPathSearch", "nestedValidate", "permutationTest", "recipe", "fitCLS", "fitPACLS", "predictionGateway"];
+const TOGETHER = ["osc", "oplsFilter", "directOrthogonalization", "covSelSelector", "covSel", "mcuveSelector", "mcuveSelect", "eisc", "foldPLSSelector", "plsSelectionWorkflow", "selectionStability", "kernelPls", "pls", "pipeline", "crossValidate", "imputedCrossValidate", "gridSearch", "randomSearch", "plsPathSearch", "nestedValidate", "permutationTest", "recipe", "fitCLS", "fitPACLS", "predictionGateway"];
 
 /** Not given a dataset with references: factories of steps and models that need no fit to be known, designs, names, numbers and results of other functions. */
 const NO_DATA = `
@@ -1428,7 +1428,7 @@ console.log("\nModels that learn each response by itself\n");
     const script = contract.scriptName(op);
     await refusal("a missing reference", () => template.fit(new pw.Dataset({ ...cal3, Y: cal3.Y.map((v, k) => (k === 13 ? NaN : v)) })), "NON_FINITE", `${script} needs a finite reference value of every response, and these rows lack one: C5. Leave them out with data.whereReferences().`);
     await refusal("one row", () => template.fit(cal3.take([0])), op === "pcr" ? "COMPONENTS_UNAVAILABLE" : (await errorOf(() => template.fit(cal3.take([0]).response(names[0]))))?.code, (await errorOf(() => template.fit(cal3.take([0]).response(names[0]))))?.message);
-    await refusal("exportModel()", () => pw.exportModel(all), "UNSUPPORTED_EXPORT", 'exportModel() writes a pls() of several responses, and no other model of several yet: fit one for each response, template.fit(data.response("Glucose")), and export these.');
+    await refusal("exportModel()", () => pw.exportModel(all), "UNSUPPORTED_EXPORT", op === "knnRegression" ? "exportModel() takes a fitted pls(), pcr() or mlr() pipeline; a knnRegression pipeline cannot be exported." : 'exportModel() writes a pls() of several responses, and no other model of several yet: fit one for each response, template.fit(data.response("Glucose")), and export these.');
     await refusal("limitOfDetection()", () => pw.limitOfDetection(all, cal3), "SEVERAL_RESPONSES", 'limitOfDetection() works with a model of one response so far, and this one has 3 ("Glucose", "Lactate", "Cells")');
     await refusal("correctBias()", () => pw.correctBias(all, cal3), "SEVERAL_RESPONSES", "A slope and bias correction works with a model of one response so far");
     for (const method of ["vip", "selectivityRatio"]) {
@@ -2015,7 +2015,7 @@ for (const c of learned.samples) {
 {
   // The routes: every fold, deletion and order of the references fits the step anew, on all responses.
   const LEARNING = { osc: () => pw.osc({ numComponents: 1 }), oplsFilter: () => pw.oplsFilter(), directOrthogonalization: () => pw.directOrthogonalization(), covSelSelector: () => pw.covSelSelector({ topK: 5 }), mcuveSelector: () => pw.mcuveSelector({ numResamples: 12, topK: 12 }), eisc: () => pw.eisc({ order: 1 }), foldPLSSelector: () => pw.foldPLSSelector({ topK: 12 }), featureUnion: () => pw.featureUnion([["all", "passthrough"], ["picked", [pw.snv(), pw.covSelSelector({ topK: 3 })]]]) };
-  const AFTER = { pls: () => pw.pls({ components: 3 }), pcr: () => pw.pcr({ components: 3 }), mlr: () => pw.mlr(), lssvm: () => pw.lssvm(), knnRegression: () => pw.knnRegression({ neighbors: 3 }) };
+  const AFTER = { pls: () => pw.pls({ components: 3 }), pcr: () => pw.pcr({ components: 3 }), mlr: () => pw.mlr(), lssvm: () => pw.lssvm(), knnRegression: () => pw.knnRegression({ neighbors: 3 }), kernelPls: () => pw.kernelPls({ components: 3 }) };
   const foldIds = cal3.ids.map((_, i) => i % 5);
   const design = partition(foldIds);
   const wrong = [];
@@ -2075,6 +2075,69 @@ for (const c of learned.samples) {
   check("a recipe with such a step opens as it was", same(list((await (await opened.template.fit(cal3)).predict(test3)).values), list((await (await P(pw.covSelSelector({ topK: 5, responseWeights: [1, 2, 1] }), pw.pls({ components: 3 })).fit(cal3)).predict(test3)).values)));
 }
 
+// ------------------------------------------------------------ models that learn all responses another way
+
+console.log("\nKernel PLS, locally weighted PLS and SIMPLS of all responses\n");
+const { joint } = numbers;
+/** Numbers against others, each response (`cols` beside each other) by its own largest value. */
+const alike = (got, wanted, tolerance, cols = 3) => {
+  const size = Array.from({ length: cols }, (_, j) => Math.max(...wanted.filter((_v, k) => k % cols === j).map(Math.abs)));
+  return near(Array.from(got, (v, k) => v / size[k % cols]), wanted.map((v, k) => v / size[k % cols]), tolerance);
+};
+/** Rows of LocalKernelModelsTest's linearData, with a second response made as the first one. */
+const linearRows = (steps) => steps.map((t) => Array.from({ length: 12 }, (_, j) => { const v = j + 1; return Math.sin((0.37 * t * v) / 12 + 0.2 * v) + 0.3 * Math.cos(0.9 * t + 0.5 * v) + (0.05 * t) / 30; }));
+const linearX = linearRows(Array.from({ length: 30 }, (_, i) => i + 1));
+const linear2 = matrixData(linearX, linearX.map((x, i) => [x.reduce((sum, v, j) => sum + v * (1 - (1.5 * j) / 11), 0) + 0.02 * Math.sin(2.3 * (i + 1)), x[3] - 2 * x[8] + 0.02 * Math.cos(1.7 * (i + 1))]));
+const linearNew = matrixData(linearRows([1.5, 2.5, 3.5, 4.5, 5.5, 6.5]), Array.from({ length: 6 }, () => [0, 0]));
+const valuesOf = async (model, d, test = test3) => list((await (await P(model).fit(d)).predict(test)).values);
+/** A response given three times, and the responses in another order. */
+const sameModel = async (what, model, tolerance = 1e-9) => {
+  const [one, thrice, all, turned] = await Promise.all([cal3.response(0), threefold(cal3), cal3, reordered].map((d) => valuesOf(model, d)));
+  check(`${what}: a response given three times is as that response, and the order of the responses changes only their order`, alike(thrice, one.flatMap((v) => [v, v, v]), tolerance) && alike(turned, all.map((_, k) => all[3 * Math.floor(k / 3) + [2, 0, 1][k % 3]]), tolerance));
+};
+for (const c of joint.kernelPls) {
+  const model = await P(pw.kernelPls({ components: c.components, kernel: c.kernel, kernelScale: c.kernelScale, scale: c.scale })).fit(cal3);
+  const { details: d } = model;
+  const both = pw.datasets.stack([new pw.Dataset({ ...cal3, roles: cal3.ids.map(() => "calibration") }), test3]);
+  const tables = [];
+  for (const response of numbers.responseNames) tables.push(await model.sampleDiagnostics(both, { response }));
+  // (The dual coefficients are made with the inverse of T'KU: the last components of a smooth kernel cost digits.)
+  check(`kernelPls() of three responses against NumPy, ${c.kernel}, ${c.kernelScale}${c.scale ? ", scaled" : ""}: scores with their signs, dual coefficients, predictions`, near([d.fittedKernelScale], [c.fittedKernelScale]) && near(d.xScores.flat(), c.xScores, 1e-9) && d.dualCoefficients.every((row, j) => alike(row, c.dualCoefficients.slice(26 * j, 26 * (j + 1)), 1e-8, 1)) && alike((await model.predict(test3)).values, c.predictions, 1e-10) && near((await model.transform(test3)).scores, c.newScores, 1e-9) && near(d.yMean, [0, 1, 2].map((j) => meanOf(list(cal3.Y).filter((_, k) => k % 3 === j)))) && d.numComponentsFitted === c.components);
+  check("... and sampleDiagnostics() of each response: leverage, which is the same for all, and studentized residuals", tables.every((t, j) => t.response === numbers.responseNames[j] && t.modelKind === "kernelpls" && near(t.rows.map((row) => row.leverage), c.leverage, 1e-9) && near(t.rows.map((row) => row.studentizedResidual), c.studentized.filter((_, k) => k % 3 === j), 1e-7)), JSON.stringify([tables[1].rows[3], c.leverage[3], c.studentized[10]]));
+}
+{
+  await sameModel("kernelPls()", pw.kernelPls({ components: 4 }));
+  // kernelPLSTakesTheLeadingModeOfSeveralResponses, as it is written.
+  const [u, v] = [[1, -1, 1, -1], [1, 1, -1, -1]];
+  const rows = (...columns) => u.map((_, i) => columns.map((column) => column[i]));
+  const scaled = (column, by) => column.map((x) => by * x);
+  const one = pw.kernelPls({ components: 1, kernel: "linear" });
+  const fitAll = async (X, Y) => { const d = matrixData(X, Y); const model = await P(one).fit(d); return [list((await model.predict(d)).values), model.details]; };
+  const zero = rows([0, 0, 0, 0], v).flat();
+  const [mode] = await fitAll(rows(u, scaled(v, 2)), rows(scaled(u, 1.25), v));
+  const [orthogonal] = await fitAll(rows(v), rows(scaled(u, 1.25), v));
+  const Q = [scaled(u, 0.5), scaled(v, 0.5)];
+  const [near_, { xScores }] = await fitAll(rows(scaled(Q[0], Math.sqrt(1.001)), Q[1]), rows(Q[0].map((x, i) => x + Q[1][i]), Q[0].map((x, i) => x - Q[1][i])));
+  check("kernelPLSTakesTheLeadingModeOfSeveralResponses: the leading mode, one beside a response without a part in the spectra, and two that differ by 0.1 percent", within(mode, zero, 1e-13) && within(orthogonal, zero, 1e-13) && within(near_, Q[0].flatMap((x) => [x, x]), 1e-11) && xScores.reduce((sum, [t], i) => sum + t * Q[0][i], 0) > 0, JSON.stringify([mode, orthogonal, near_]));
+  // kernelPLSWithLinearKernelIsPLS, with two responses.
+  const off = [];
+  for (const components of [1, 2, 3, 4]) for (const d of [linearNew, linear2]) if (!within(await valuesOf(pw.kernelPls({ components, kernel: "linear" }), linear2, d), await valuesOf(pw.pls({ components }), linear2, d), 1e-8)) off.push(components);
+  // (With scale: true pls() scales the responses too, which counts where there are several: they are given scaled.)
+  const standard = (d) => { const Y = [0, 1].map((k) => list(linear2.Y).filter((_, i) => i % 2 === k)); const [m, s] = [Y.map(meanOf), Y.map((y) => Math.sqrt(y.reduce((sum, x) => sum + (x - meanOf(y)) ** 2, 0) / (y.length - 1)))]; return new pw.Dataset({ ...d, Y: d.Y.map((x, i) => (x - m[i % 2]) / s[i % 2]) }); };
+  if (!within(await valuesOf(pw.kernelPls({ components: 2, scale: true, kernel: "linear" }), standard(linear2), linearNew), await valuesOf(pw.pls({ components: 2, scale: true }), standard(linear2), linearNew), 1e-8)) off.push("scaled");
+  check("kernelPLSWithLinearKernelIsPLS, with two responses", !off.length, off.join());
+  const model = await P(pw.kernelPls({ components: 3 })).fit(cal3);
+  const T = model.details.xScores;
+  check("kernelPLSScoresAreOrthonormalAndTransformMatches", within([0, 1, 2].flatMap((a) => [0, 1, 2].map((b) => T.reduce((sum, t) => sum + t[a] * t[b], 0))), [1, 0, 0, 0, 1, 0, 0, 0, 1], 1e-10) && within((await model.transform(cal3)).scores, T.flat(), 1e-8));
+  await refused("exportModel() does not write it, of one response or of several", () => pw.exportModel(model), "UNSUPPORTED_EXPORT", "exportModel() takes a fitted pls(), pcr() or mlr() pipeline; a KernelPLS pipeline cannot be exported. (patworks:io:UnsupportedExport)");
+  await refused("spectra that are all equal", () => P(pw.kernelPls({ components: 1 })).fit(new pw.Dataset({ ...cal3, X: cal3.X.map((_, k) => cal3.X[k % 34]) })), "FIT_FAILED", undefined, "patworks:regression:ZeroKernel");
+  const same_ = new pw.Dataset({ ...cal3, Y: cal3.Y.map((_, k) => k % 3) });
+  await refused("... and responses that do not vary", () => P(pw.kernelPls({ components: 1 })).fit(same_), "FIT_FAILED", undefined, "patworks:regression:ZeroKernel");
+  const cal = new pw.Dataset({ ...cal3, roles: cal3.ids.map(() => "calibration") });
+  await refused("sampleDiagnostics() of a response it does not have", () => model.sampleDiagnostics(cal, { response: 3 }), "UNKNOWN_RESPONSE");
+  await refused("... with a training row that lacks one of them", () => model.sampleDiagnostics(new pw.Dataset({ ...cal, Y: cal.Y.map((v_, k) => (k === 7 ? NaN : v_)) })), "NON_FINITE", "Every training row needs a finite reference value of every response: C3.");
+  check("... names the first where none is asked for", (await model.sampleDiagnostics(cal)).response === "Glucose");
+}
 // ------------------------------------------------------------ searches
 
 console.log("\nSearches with several responses, and with rows without a reference\n");
@@ -2153,9 +2216,9 @@ console.log("\nSearches with several responses, and with rows without a referenc
   check("randomSearch() gives its candidates the scores that gridSearch() gives them", near(scoresOf(drawn), drawn.candidateIndices.map((k) => scoresOf(all)[k])) && drawn.bestOriginalIndex === drawn.candidateIndices[drawn.bestIndex]);
 
   // Candidates that do not take the references fail alone
-  const mixed = await pw.gridSearch(({ model }) => P(model === "pls" ? pw.pls({ components: 2 }) : model === "kernel" ? pw.kernelPls({ components: 2 }) : pw.huberPls({ components: 1 })), { model: ["kernel", "pls", "huber"] }, cal3, { folds: 4 });
-  check("a model that takes one response fails, and says so", same(mixed.results.map((r) => [r.status, r.errorCode]), [["failed", "SEVERAL_RESPONSES"], ["passed", null], ["failed", "SEVERAL_RESPONSES"]]) && mixed.bestIndex === 1 && mixed.results[0].errorMessage.startsWith("kernelPls() works with one response so far") && mixed.results[2].errorMessage.startsWith("huberPls() takes one response"), JSON.stringify(mixed.results.map((r) => r.errorMessage)));
-  await refused("... and where it is the only one, the search", () => pw.gridSearch(({ k }) => P(pw.kernelPls({ components: k })), { k: [1, 2] }, cal3, { folds: 4 }), "NO_SUCCESSFUL_CANDIDATES", 'All 2 candidates failed. First failure [SEVERAL_RESPONSES]: kernelPls() works with one response so far, and this dataset has 3 ("Glucose", "Lactate", "Cells"): give it data.response("Glucose"). PATworks takes several. (patworks:modelSelection:NoSuccessfulCandidates)');
+  const mixed = await pw.gridSearch(({ model }) => P(model === "pls" ? pw.pls({ components: 2 }) : model === "svr" ? pw.svr() : pw.huberPls({ components: 1 })), { model: ["svr", "pls", "huber"] }, cal3, { folds: 4 });
+  check("a model that takes one response fails, and says so", same(mixed.results.map((r) => [r.status, r.errorCode]), [["failed", "SEVERAL_RESPONSES"], ["passed", null], ["failed", "SEVERAL_RESPONSES"]]) && mixed.bestIndex === 1 && mixed.results[0].errorMessage.startsWith("svr() works with one response so far") && mixed.results[2].errorMessage.startsWith("huberPls() takes one response"), JSON.stringify(mixed.results.map((r) => r.errorMessage)));
+  await refused("... and where it is the only one, the search", () => pw.gridSearch(({ k }) => P(pw.svr({ epsilon: k })), { k: [1, 2] }, cal3, { folds: 4 }), "NO_SUCCESSFUL_CANDIDATES", 'All 2 candidates failed. First failure [SEVERAL_RESPONSES]: svr() works with one response so far, and this dataset has 3 ("Glucose", "Lactate", "Cells"): give it data.response("Glucose"). PATworks takes several. (patworks:modelSelection:NoSuccessfulCandidates)');
   await refused("a model of pure spectra, which learns none: its score needs one", () => pw.gridSearch(({ algorithm }) => P(pw.cls({ pureSpectra: pure, component: 0, algorithm })), { algorithm: ["ls"] }, three.cal, { folds: 4 }), "NO_SUCCESSFUL_CANDIDATES", 'All 1 candidates failed. First failure [SEVERAL_RESPONSES]: cls() with given spectra predicts one value of a spectrum, and this dataset has 3 ("Moisture", "Protein", "Fat"): give it the one to compare with, data.response("Moisture"). (patworks:modelSelection:NoSuccessfulCandidates)');
   const needs = await pw.gridSearch(({ missingY }) => P(pw.pls({ components: 2, missingY })), { missingY: ["error", "omit"] }, gappy, { folds: 4 });
   check("a pls() that needs every reference fails where rows lack one, beside one that leaves them out", same(needs.results.map((r) => [r.status, r.errorCode]), [["failed", "NON_FINITE"], ["passed", null]]), JSON.stringify(needs.results.map((r) => r.errorMessage)));
@@ -2271,7 +2334,7 @@ console.log("\nA permutation test of several responses\n");
   check("... and give back a nested validation as it is", whole.scoring === "rmse" && whole.nullStatistics.length === 1);
 
   await refused("every reference is needed", () => pw.permutationTest(P(pw.pls({ components: 2, missingY: "omit" })), new pw.Dataset({ ...cal3, Y: cal3.Y.map((v, k) => (k === 10 ? NaN : v)) }), { numPermutations: 2 }), "NON_FINITE", `Y must contain finite responses or labels in sample rows. These rows lack one: ${cal3.ids[3]}. Leave them out with data.whereReferences(). (patworks:modelSelection:ResponseSize)`, "patworks:modelSelection:ResponseSize");
-  await refused("a model that takes one response says so", () => pw.permutationTest(P(pw.kernelPls({ components: 2 })), cal3, { numPermutations: 2 }), "SEVERAL_RESPONSES", 'kernelPls() works with one response so far, and this dataset has 3 ("Glucose", "Lactate", "Cells"): give it data.response("Glucose"). PATworks takes several.');
+  await refused("a model that takes one response says so", () => pw.permutationTest(P(pw.svr()), cal3, { numPermutations: 2 }), "SEVERAL_RESPONSES", 'svr() works with one response so far, and this dataset has 3 ("Glucose", "Lactate", "Cells"): give it data.response("Glucose"). PATworks takes several.');
   const units = 'The statistic is the mean RMSE over responses in different units, so the one with the largest numbers decides the p-value. With cv: { scoring: "r2" } each counts alike; data.response("Glucose") tests one alone.';
   check("a mean RMSE over different units is warned of, where it was not asked for", result.warnings.includes(units) && !(await pw.permutationTest(template, cal3, { cv: { ...cv, scoring: "rmse" }, numPermutations: 1 })).warnings.includes(units), JSON.stringify(result.warnings));
 }
@@ -2300,7 +2363,7 @@ console.log("\nA recipe of several responses\n");
   check("one of a classifier is that of the data with one response", kinds[0] === kinds[1] && !kinds[0].includes("Protein"));
   const mixture = pw.recipe({ study: three.cal, window: [1000, 1390], template: P(pw.cls({ pureSpectra: pure, component: 0, algorithm: "ls" })) });
   check("one of a model that learns no number names none", mixture.input.response === null && !("responses" in mixture.input) && !("requires" in mixture));
-  await refused("a model that takes one response says so", () => pw.recipe({ study: three.cal, window: [1000, 1390], template: P(pw.kernelPls({ components: 2 })) }), "SEVERAL_RESPONSES", 'kernelPls() works with one response so far, and this dataset has 3 ("Moisture", "Protein", "Fat"): give it data.response("Moisture"). PATworks takes several.');
+  await refused("a model that takes one response says so", () => pw.recipe({ study: three.cal, window: [1000, 1390], template: P(pw.svr()) }), "SEVERAL_RESPONSES", 'svr() works with one response so far, and this dataset has 3 ("Moisture", "Protein", "Fat"): give it data.response("Moisture"). PATworks takes several.');
 
   const edited = (change) => {
     const file = JSON.parse(text);
@@ -2355,7 +2418,7 @@ console.log("\nWhat the contract says of three responses\n");
   }
   check(`the ${counted} steps and models that learn numbers say which function it is, and whether PATworks takes several (${ofPatworks} do not there either)`, counted + together.length >= 30 && !wrong.length, wrong.join("\n         "));
 
-  check("pls() learns several together, by \"ikpls1\" and \"ikpls2\", the steps as well, and the other models each by itself", same(together.sort(), ["CovSelSelector", "DirectOrthogonalization", "EISC", "FoldPLSSelector", "LSSVM", "MCUVESelector", "OPLSFilter", "OSC", "knnRegression", "mlr", "pcr", "pls1"]) && contract.responsesRefusal(contract.planOf({ steps: [{ op: "SNV" }, { op: "pls1", algorithm: "ikpls2" }] }, "fit", { responses: NAMES }), NAMES) === null, together.join(", "));
+  check("pls() learns several together, by \"ikpls1\" and \"ikpls2\", the steps as well, and the other models each by itself", same(together.sort(), ["CovSelSelector", "DirectOrthogonalization", "EISC", "FoldPLSSelector", "KernelPLS", "LSSVM", "MCUVESelector", "OPLSFilter", "OSC", "knnRegression", "mlr", "pcr", "pls1"]) && contract.responsesRefusal(contract.planOf({ steps: [{ op: "SNV" }, { op: "pls1", algorithm: "ikpls2" }] }, "fit", { responses: NAMES }), NAMES) === null, together.join(", "));
   check("... and by the other two one so far, which are named as they are written", ["simpls", "dspls"].every((algorithm) => contract.responsesRefusal(contract.planOf({ steps: [{ op: "pls1", algorithm }] }, "fit", { responses: NAMES }), NAMES)?.message === `pls({ algorithm: "${algorithm}" }), unlike pls(), works with one response so far, and ${HAS}: give it data.response("Moisture"). PATworks takes several.`));
 
   // By name, as PATworks' help and source say it (the engine's models and steps, and the first of a later family).

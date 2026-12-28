@@ -309,13 +309,13 @@ console.log("\nWhat works with one response so far says so, behind these steps t
   };
   for (const [name, { data, settings: [step] }] of Object.entries(TRIED)) {
     const answers = {};
-    for (const [model, last] of Object.entries({ kernelPls: pw.kernelPls(), robustPls: pw.robustPls(), gaussianProcess: pw.gaussianProcess() })) {
+    for (const [model, last] of Object.entries({ svr: pw.svr(), robustPls: pw.robustPls(), gaussianProcess: pw.gaussianProcess() })) {
       for (const run of [() => pw.pipeline(step, last).fit(data), () => pw.crossValidate(pw.pipeline(step, last), data, { foldIds: folds })]) {
         const said = await refusal(run);
         if (!said.startsWith(`SEVERAL_RESPONSES: ${model}() `) || !said.includes(go)) answers[model] = said;
       }
     }
-    check(`${name} before kernelPls(), robustPls() and gaussianProcess(): the model is named, and what to do`, !Object.keys(answers).length, JSON.stringify(answers));
+    check(`${name} before svr(), robustPls() and gaussianProcess(): the model is named, and what to do`, !Object.keys(answers).length, JSON.stringify(answers));
   }
   const step = byHeat();
   await refused("splitConformal()", () => pw.splitConformal(chain(step)).fit(complete), "SEVERAL_RESPONSES: splitConformal() works with one response so far", go);

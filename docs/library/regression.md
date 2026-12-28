@@ -186,12 +186,12 @@ print(`weight below 0.5: ${low(true)} of the ${bad} spectr${bad > 1 ? "a" : "um"
 - Title: Kernel PLS
 - Stage: model
 - Purpose: PLS for curved relations, through a kernel.
-- Use it when: One relation holds for all samples but is curved, as with strong absorption or a detector that saturates, and preprocessing did not make it straight. Choose the kernel, its width and the number of components together by cross-validation, and keep it only if it clearly beats PLS under the same folds.
+- Use it when: One relation holds for all samples but is curved, as with strong absorption or a detector that saturates, and preprocessing did not make it straight. Choose the kernel, its width and the number of components together by cross-validation, and keep it only if it clearly beats PLS under the same folds. Several responses share its components, and the one with the largest numbers leads.
 - Not when: You have few samples, or must predict outside the range of the calibration: far from it the rbf kernel falls back to one constant value. There are no coefficients to read. Noise and scatter count in the distances too, so a good range of wavelengths and preprocessing matter more than the kernel. The automatic width is only a start, often too small for spectra, as the example shows on beer.
 - Also called: nonlinear, rbf, gaussian, polynomial, curved, k-pls, nonlinear model
 - Needs: response
 - Compare with: PLS, LocallyWeightedPLS, LSSVM, plsInnerRelations
-- Evidence: regressors_patworks.json#kernelPls[rbf and polynomial kernels fit a quadratic response]; regressors_reference.json#kernelPls
+- Evidence: regressors_patworks.json#kernelPls[rbf and polynomial kernels fit a quadratic response]; regressors_reference.json#kernelPls; responses_reference.json#joint.kernelPls
 - Time: 20 s
 
 | Option | What it does | Unit | Start with |

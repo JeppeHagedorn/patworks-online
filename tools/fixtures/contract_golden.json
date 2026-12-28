@@ -2322,7 +2322,7 @@
     "cls(library)": "5ee429ae !781579af !781579af !781579af !781579af !2ccfe5d3 !3c18da73 !c93c756c !c93c756c",
     "pacls(library)": "5ee429ae !0d1ca70e !0d1ca70e !0d1ca70e !0d1ca70e !73053d94 !3c18da73 !c93c756c !c93c756c",
     "huberPls": "!caa8d865 !caa8d865 !caa8d865 !caa8d865 !caa8d865 !a93cc209 !caa8d865 !caa8d865 !caa8d865",
-    "kernelPls": "!5d874cf6 !5d874cf6 !5d874cf6 !5d874cf6 !5d874cf6 !907bf7cc !040b5d99 !c93c756c !c93c756c",
+    "kernelPls": "b0e85564 1b1d01d0 fa91b7d8 071ee8fc 34d043b7 ffe07f08 !040b5d99 !c93c756c !c93c756c",
     "lwpls": "!242f7290 !242f7290 !242f7290 !242f7290 !242f7290 !287460c6 !040b5d99 !c93c756c !c93c756c",
     "lssvm": "46ebb815 a5a3bfff b04a851b b366832f 29759a75 7a4759ac !040b5d99 !c93c756c !c93c756c",
     "sport": "!8b5846d4 !8b5846d4 !8b5846d4 !8b5846d4 !8b5846d4 !d11261f2 !8b5846d4 !8b5846d4 !8b5846d4",
@@ -3433,11 +3433,6 @@
    "id": null,
    "message": "AddNoise is an augmenter, not a step of batchMonitor(): augment the calibration data first with await pw.augmentation.augment(dataset, augmenters), then fit or cross-validate on it."
   },
-  "5d874cf6": {
-   "code": "SEVERAL_RESPONSES",
-   "id": null,
-   "message": "kernelPls() works with one response so far, and this dataset has 2 (\"first\", \"second\"): give it data.response(\"first\"). PATworks takes several."
-  },
   "5da134c2": {
    "code": "INVALID_STEP",
    "id": null,
@@ -3947,11 +3942,6 @@
    "code": "NO_SUCCESSFUL_CANDIDATES",
    "id": "patworks:modelSelection:NoSuccessfulCandidates",
    "message": "All 1 candidates failed. First failure [UNSUPPORTED_PIPELINE]: IntervalPLSSelector is not available in plsda(): it learns which variables to keep from a numeric response, and a plsda() pipeline is fitted on class labels (PATworks refuses text labels as its response), so here it would select from the dataset's reference values, which the classifier never sees. Use spaSelector (it learns no response), or select the variables first (carsSelect, mcuveSelect, covSel or recursivePLS on a response you choose) and keep them with selectFeatures. (patworks:modelSelection:NoSuccessfulCandidates)"
-  },
-  "907bf7cc": {
-   "code": "NO_SUCCESSFUL_CANDIDATES",
-   "id": "patworks:modelSelection:NoSuccessfulCandidates",
-   "message": "All 1 candidates failed. First failure [SEVERAL_RESPONSES]: kernelPls() works with one response so far, and this dataset has 2 (\"first\", \"second\"): give it data.response(\"first\"). PATworks takes several. (patworks:modelSelection:NoSuccessfulCandidates)"
   },
   "9136f53d": {
    "code": "INVALID_STEP",
