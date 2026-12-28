@@ -8,12 +8,24 @@ const width = (value) => (value === "auto" ? NaN : value);
 /** The options that all the machines share, in the order of the bindings. */
 const shared = (o) => [o.kernel, width(o.kernelScale), o.degree, o.coef0, o.scale, o.tolerance, o.maxIterations, o.cacheSizeMB];
 
+/**
+ * What helps a machine whose solver found no step any more. Platt's stalls on
+ * some classes that overlap, far from done (off by 0.2 to 0.4 on beer), where
+ * only a useless tolerance would accept it; the other solver ends there.
+ */
+function wayOut({ stopReason }, { kernel }) {
+  if (kernel === "sigmoid") return 'The sigmoid kernel allows that; try kernel: "rbf".';
+  return stopReason === "pair-updates-stalled" ? 'Choose solver: "wss2".' : "Raise the tolerance.";
+}
+
 /** What to say when the solver stopped before it was done, or null. */
-function unfinished({ converged, iterations, stopReason, kktResidual }, { tolerance, kernel, boxConstraint }) {
+function unfinished(convergence, options) {
+  const { converged, iterations, stopReason, kktResidual } = convergence;
+  const { tolerance, boxConstraint } = options;
   if (converged) return null;
   const left = `the optimality conditions are still off by ${Number(kktResidual).toPrecision(2)}, and the tolerance is ${tolerance}`;
   if (stopReason === "iteration-limit") return `The solver stopped at its limit of ${iterations} steps before it was done: ${left}. Raise maxIterations${boxConstraint ? "; a smaller boxConstraint also needs fewer steps" : ""}.`;
-  return `The solver found no step that helps after ${iterations} of them: ${left}. ${kernel === "sigmoid" ? 'The sigmoid kernel allows that; try kernel: "rbf".' : "Raise the tolerance."}`;
+  return `The solver found no step that helps after ${iterations} of them: ${left}. ${wayOut(convergence, options)}`;
 }
 
 /**
@@ -22,10 +34,12 @@ function unfinished({ converged, iterations, stopReason, kktResidual }, { tolera
  * routes of patworks.js put after the place ("In cross-validation folds 1 and
  * 3 of 5 ..."), so it names no number of one fit alone.
  */
-function unfinishedDoubt({ converged, stopReason }, { kernel, maxIterations, boxConstraint }) {
+function unfinishedDoubt(convergence, options) {
+  const { converged, stopReason } = convergence;
+  const { maxIterations, boxConstraint } = options;
   if (converged) return [];
   if (stopReason === "iteration-limit") return [`the solver stopped at its limit of ${maxIterations} steps before it was done, and what an unfinished model says can be far off. Raise maxIterations${boxConstraint ? "; a smaller boxConstraint also needs fewer steps" : ""}.`];
-  return [`the solver stopped before it was done, as no step helped any more. ${kernel === "sigmoid" ? 'The sigmoid kernel allows that; try kernel: "rbf".' : "Raise the tolerance."}`];
+  return [`the solver stopped before it was done, as no step helped any more, and what an unfinished model says can be far off. ${wayOut(convergence, options)}`];
 }
 
 /**

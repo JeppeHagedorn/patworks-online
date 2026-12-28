@@ -151,6 +151,8 @@ export function functions({ Dataset, FittedFeatureSchema, FittedPipeline, Patwor
       const isLeastSquares = modelType === "LSSVM";
       const classes = fitted.classes?.map(String) ?? null;
       exportRows.set(this, exportRows.get(held));
+      /** Why its solver stopped early and what helps, in the words of the fit. */
+      this.unfinished = fitted.doubts?.[0];
       const { kernel } = steps[steps.length - 1];
       const linear = kernel === "linear";
       Object.assign(this, { steps, axis, axisUnit, trainIds, modelType, preprocessor, model, classes, outputs: classes?.length ?? 1, em: [], stopped: [] });
@@ -184,7 +186,7 @@ export function functions({ Dataset, FittedFeatureSchema, FittedPipeline, Patwor
     /** exportSVM and requireDisclosure: whether it may leave. */
     checked(allowTrainingData) {
       const { kernel, containsFittedSpectra, dataIncluded, converged } = this.svm;
-      if (converged === false) throw exportFail("UnconvergedSVM", "The solver of this support vector machine stopped before it was done, so what it says can be far off. fitted.warnings says why: raise maxIterations and fit it again before the export.");
+      if (converged === false) throw exportFail("UnconvergedSVM", `This support vector machine is not exported: ${this.unfinished} Then fit it again.`);
       if (containsFittedSpectra && !allowTrainingData) {
         throw exportFail("TrainingDataExport", `This ${kernel} export would contain ${dataIncluded} (individual training rows). Check that the recipients may see the calibration data, then pass allowTrainingData: true.`);
       }

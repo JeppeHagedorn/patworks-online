@@ -5402,7 +5402,10 @@ was found, and `warnings` names the pairs where it is below three tolerances.
 And with a small price every sample that draws a boundary can pay
 all of it. Then a whole range of offsets is optimal, and the two solvers may
 stop at different ones, both right, and give a sample near the boundary
-different labels: `"wss2"` takes the middle, as libsvm does.
+different labels: `"wss2"` takes the middle, as libsvm does. PATworks' own solver can
+also stop far from done on a few samples of classes that overlap, as no step of its kind
+helps any more (12 beers in three classes, rbf: the conditions are off by 0.4);
+`"wss2"` finds the optimum there, and `warnings` says so.
 
 The three add 78 kB to the third module (27 kB gzipped) and 16 kB of bindings.
 
@@ -10351,7 +10354,8 @@ autoscaled, from which the spectra can be computed back) are then in the file: i
 refused (`TRAINING_DATA_EXPORT`) until you say `allowTrainingData: true`.
 `report.svm`, `SVM` in `manifest.json` and the bundle's README say which of the two
 was written. A machine whose solver stopped before it was done is refused
-(`NOT_CONVERGED`). The file has 19 bytes for each value: 0.7 MB for 40 beers of 926
+(`NOT_CONVERGED`), with the advice of its own warning: more steps where it came to their limit,
+`solver: "wss2"` where PATworks' own found no step any more. The file has 19 bytes for each value: 0.7 MB for 40 beers of 926
 channels, 12 MB for 600 spectra of 1000. There are no limits for `assess()`, as in
 PATworks (`UNSUPPORTED_MODEL`). A model with a very large `gamma` can be a small
 difference of large terms and is then refused as ill-conditioned.

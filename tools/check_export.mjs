@@ -599,7 +599,19 @@ console.log("Support vector machines");
     const early = await pw.pipeline(pw.snv(), last).fit(levels);
     await refused(`${name} whose solver stopped early`, () => pw.exportModel(early), "NOT_CONVERGED", "patworks:io:UnconvergedSVM");
     await refused("... with allowTrainingData too", () => pw.exportModel(early, { allowTrainingData: true }), "NOT_CONVERGED", "patworks:io:UnconvergedSVM");
+    const said = await pw.exportModel(early).catch((error) => error.message);
+    check("... with the advice of its own warning", /exported: the solver stopped at its limit of [13] steps .* Raise maxIterations; a smaller boxConstraint also needs fewer steps\. Then fit it again\./.test(said), said);
   }
+  // PATworks' own solver finds no step any more on a few overlapping samples: more steps do not help, the other solver does.
+  const few = levels.take([...Array(12).keys()]);
+  const mixed = new pw.Dataset({ ...few, classes: few.ids.map((_, i) => "abc"[i % 3]) });
+  const machine = (options) => pw.pipeline(pw.snv(), pw.svmda({ kernel: "rbf", ...options })).fit(mixed);
+  const stalled = await machine({});
+  const advice = 'Choose solver: "wss2".';
+  const said = await pw.exportModel(stalled, { allowTrainingData: true }).catch((error) => error);
+  check("svmda() whose solver found no step any more: refused with the advice of its warning", said.code === "NOT_CONVERGED" && said.message.includes(advice) && !/maxIterations/.test(said.message) && stalled.warnings.some((w) => w.includes(advice)), `${said.message} ${stalled.warnings}`);
+  check("... where more steps and a tolerance ten times as large do not help", !(await machine({ maxIterations: 1e7 })).details.converged && !(await machine({ tolerance: 0.01 })).details.converged);
+  passes("... and the advice helps", (await pw.exportBundle(await machine({ solver: "wss2" }), test, { allowTrainingData: true })).files, ["PASS reference.tsv (20 rows)"]);
   await refused("limits of an svr()", async () => pw.exportModel(await pw.pipeline(pw.svr({ kernel: "linear" })).fit(beers), { calibration: beers }), "UNSUPPORTED_MODEL", "patworks:io:ExportDomain");
   await refused("a one-class machine, which PATworks does not export", async () => pw.exportModel(await pw.pipeline(pw.oneClassSvm({ kernel: "linear", scale: false })).fit(beers)), "UNSUPPORTED_EXPORT", "patworks:io:UnsupportedExport");
   const linear = await pw.pipeline(pw.snv(), pw.lssvm({ kernel: "linear" })).fit(beers);
