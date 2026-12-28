@@ -318,13 +318,11 @@ pub fn pooled_choice(criteria: &Mat, rows: &[usize]) -> usize {
     first_minimum(&totals)
 }
 
-/// PATworks `lowerConvexBaseline`: the lower convex hull of one spectrum
-/// over variable position (a monotone-chain scan), interpolated linearly.
-pub fn rubberband(spectrum: &[f64]) -> Vec<f64> {
+/// The corners of the lower convex hull of one spectrum over variable
+/// position (PATworks' monotone-chain scan), the first and the last variable
+/// among them.
+pub(crate) fn lower_corners(spectrum: &[f64]) -> Vec<usize> {
     let count = spectrum.len();
-    if count <= 2 {
-        return spectrum.to_vec();
-    }
     let mut vertices: Vec<usize> = Vec::with_capacity(count);
     for point in 0..count {
         while vertices.len() >= 2 {
@@ -339,11 +337,20 @@ pub fn rubberband(spectrum: &[f64]) -> Vec<f64> {
         }
         vertices.push(point);
     }
-    let mut baseline = vec![0.0; count];
-    for pair in vertices.windows(2) {
+    vertices
+}
+
+/// PATworks `lowerConvexBaseline`: the lower convex hull of one spectrum,
+/// interpolated linearly between its corners. At a corner it is the
+/// spectrum's own value, as `interp1` gives at a sample point and PATworks'
+/// exported program does, so that exactly 0 is left there: `ya + (yb - ya)`
+/// can miss `yb` by a rounding, which a later scaler would take for a signal.
+pub fn rubberband(spectrum: &[f64]) -> Vec<f64> {
+    let mut baseline = spectrum.to_vec();
+    for pair in lower_corners(spectrum).windows(2) {
         let (a, b) = (pair[0], pair[1]);
         let (ya, yb) = (spectrum[a], spectrum[b]);
-        for (t, value) in baseline.iter_mut().enumerate().take(b + 1).skip(a) {
+        for (t, value) in baseline.iter_mut().enumerate().take(b).skip(a + 1) {
             *value = ya + (yb - ya) * ((t - a) as f64 / (b - a) as f64);
         }
     }

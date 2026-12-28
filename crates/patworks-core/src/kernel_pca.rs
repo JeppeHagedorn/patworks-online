@@ -15,7 +15,7 @@ use crate::regressors::kernel::{
     center_kernel, center_test_kernel, kernel_matrix_pls, kernel_scale, KernelKind, KernelSpec,
 };
 use crate::regressors::linalg::{matmul, standardize};
-use crate::topsvd::symmetric_top;
+use crate::topsvd::{symmetric_top, SymmetricTop};
 
 #[derive(Clone, Debug)]
 pub struct KernelPcaOptions {
@@ -74,11 +74,25 @@ fn told(width: f64) -> String {
 }
 
 /// How to come to a kernel with enough components, for the refusal of `count`.
-fn advice(x: &Mat, training: &Mat, count: usize, positive: usize, o: &KernelPcaOptions) -> String {
+fn advice(training: &Mat, count: usize, positive: usize, o: &KernelPcaOptions) -> String {
     let n = training.rows;
     let given = o.kernel_scale.filter(|_| o.kernel != KernelKind::Linear);
     if training.data.iter().all(|v| *v == 0.0) || (positive == 0 && given.is_none()) {
         return format!(". These {n} spectra do not differ.");
+    }
+    // A width that is far too large, if the kernel's own gives more components.
+    let own = given.and_then(|_| {
+        let kernel = o.on(training, None);
+        let decomposed = Decomposed::of(training, &kernel, 1).ok()?;
+        Some((kernel.scale, decomposed.positive))
+    });
+    if let (Some(width), Some((own, best))) = (given, own.filter(|(_, best)| *best > positive)) {
+        let fewer = match best {
+            _ if count <= best => String::new(),
+            1 => ", and 1 component, as it gives no more".into(),
+            _ => format!(", and {best} components or fewer, as it gives no more"),
+        };
+        return format!(". With KernelScale {} the kernel hardly tells these spectra apart: \"auto\" gives {}, so take a width nearer to that{fewer}.", told(width), told(own));
     }
     if count >= n {
         return format!(
@@ -86,22 +100,66 @@ fn advice(x: &Mat, training: &Mat, count: usize, positive: usize, o: &KernelPcaO
             n - 1
         );
     }
-    // A width that is far too large, if the kernel's own does better.
-    let own = given.and_then(|_| {
-        let options = KernelPcaOptions {
-            kernel_scale: None,
-            ..o.clone()
-        };
-        KernelPca::fit(x, &options).ok()
-    });
-    if let (Some(width), Some(own)) = (given, own) {
-        let own = own.kernel.scale;
-        return format!(". With KernelScale {} the kernel hardly tells these spectra apart: \"auto\" gives {}, so take a width nearer to that.", told(width), told(own));
-    }
     match positive {
         0 => ". Take a smaller KernelScale and fewer components.".into(),
         1 => "; take 1 component.".into(),
         _ => format!("; take {positive} components or fewer."),
+    }
+}
+
+impl KernelPcaOptions {
+    /// The kernel for these training rows, of a width of its own where `width` is none.
+    fn on(&self, training: &Mat, width: Option<f64>) -> KernelSpec {
+        KernelSpec {
+            kind: self.kernel,
+            scale: width.unwrap_or_else(|| kernel_scale(training, self.kernel)),
+            degree: self.degree,
+            offset: self.offset,
+        }
+    }
+}
+
+/// The centred kernel matrix of training rows, taken apart.
+struct Decomposed {
+    column_mean: Vec<f64>,
+    mean: f64,
+    /// Of the matrix over `unit`.
+    top: SymmetricTop,
+    unit: f64,
+    /// How many eigenvalues count as above 0.
+    positive: usize,
+}
+
+impl Decomposed {
+    fn of(training: &Mat, kernel: &KernelSpec, count: usize) -> Result<Self> {
+        let n = training.rows;
+        let (k, column_mean, mean) = center_kernel(&kernel_matrix_pls(training, training, kernel));
+        if !k.is_finite() {
+            return Err(Error::new(
+                "MATLAB:eig:matrixWithNaNInf",
+                "The kernel of these spectra exceeds numeric range; take a larger KernelScale or a lower Degree.",
+            ));
+        }
+        // At a power of two near its largest value, so that no square leaves the
+        // range of numbers.
+        let largest = k.data.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+        let unit = if largest > 0.0 {
+            2f64.powi((largest.log2().round() as i32).clamp(-1000, 1000))
+        } else {
+            1.0
+        };
+        let scaled = k.data.iter().map(|v| v / unit).collect();
+        let top = symmetric_top(scaled, n, count, |first| {
+            (n as f64 * spacing(first)).max(f64::MIN_POSITIVE / unit)
+        });
+        let positive = if largest > 0.0 { top.above } else { 0 };
+        Ok(Self {
+            column_mean,
+            mean,
+            top,
+            unit,
+            positive,
+        })
     }
 }
 
@@ -128,39 +186,18 @@ impl KernelPca {
             vec![1.0; x.cols]
         };
         let training = standardize(x, &mean, &scale);
-        let kernel = KernelSpec {
-            kind: o.kernel,
-            scale: o
-                .kernel_scale
-                .unwrap_or_else(|| kernel_scale(&training, o.kernel)),
-            degree: o.degree,
-            offset: o.offset,
-        };
-        let (k, kernel_column_mean, kernel_mean) =
-            center_kernel(&kernel_matrix_pls(&training, &training, &kernel));
-        if !k.is_finite() {
-            return Err(Error::new(
-                "MATLAB:eig:matrixWithNaNInf",
-                "The kernel of these spectra exceeds numeric range; take a larger KernelScale or a lower Degree.",
-            ));
-        }
-        // At a power of two near its largest value, so that no square leaves the
-        // range of numbers.
-        let largest = k.data.iter().fold(0.0f64, |m, v| m.max(v.abs()));
-        let unit = if largest > 0.0 {
-            2f64.powi((largest.log2().round() as i32).clamp(-1000, 1000))
-        } else {
-            1.0
-        };
-        let scaled = k.data.iter().map(|v| v / unit).collect();
-        let top = symmetric_top(scaled, n, count, |first| {
-            (n as f64 * spacing(first)).max(f64::MIN_POSITIVE / unit)
-        });
-        let positive = if largest > 0.0 { top.above } else { 0 };
+        let kernel = o.on(&training, o.kernel_scale);
+        let Decomposed {
+            column_mean: kernel_column_mean,
+            mean: kernel_mean,
+            top,
+            unit,
+            positive,
+        } = Decomposed::of(&training, &kernel, count)?;
         if count == 0 || count > positive {
             return Err(Error::new(
                 "patworks:decomposition:TooManyComponents",
-                format!("The centred kernel has {positive} positive eigenvalue{}, one for each component there can be; NumComponents is {count}{}", if positive == 1 { "" } else { "s" }, advice(x, &training, count, positive, o)),
+                format!("The centred kernel has {positive} positive eigenvalue{}, one for each component there can be; NumComponents is {count}{}", if positive == 1 { "" } else { "s" }, advice(&training, count, positive, o)),
             ));
         }
         let total = top.sum_above * unit;

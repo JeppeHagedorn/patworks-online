@@ -1195,7 +1195,10 @@ export async function curation() {
   return new Curation({ Dataset, PatworksError });
 }
 
-const exampleStudies = laterPart("The file for example studies and MAT files", () => import("./example-studies.js"), () => ({ Dataset, PatworksError, datasets, isPlainObject, sha256Hex, viewOf }));
+/** Whether what came for a file of data is a page for people: none of ours begins with a "<". */
+const isWebPage = (text) => /^\s*</.test(text);
+const WEB_PAGE = "a web page here and not the data: the sign-in page of a network, or the notice of a proxy, came in its place. Sign in to the network, or ask who runs it to let this address through, and then open the page again.";
+const exampleStudies = laterPart("The file for example studies and MAT files", () => import("./example-studies.js"), () => ({ Dataset, PatworksError, WEB_PAGE, datasets, isPlainObject, isWebPage, sha256Hex, viewOf }));
 
 export const datasets = {
   /**
@@ -1209,9 +1212,25 @@ export const datasets = {
     onlyOptions("datasets.load()", options, ["file", "fetch"]);
     if (typeof name !== "string" || name.toLowerCase() !== "beer" || "file" in options) return viaPart(exampleStudies, "load", [name, options], false);
     const { fetch: get = globalThis.fetch } = options;
-    const response = await get(new URL("./data/beer.json", import.meta.url));
-    if (!response.ok) throw new PatworksError("LOAD_FAILED", `./data/beer.json answered HTTP ${response.status}.`);
-    return Dataset.fromStudy(await response.json());
+    const failed = (why) => new PatworksError("LOAD_FAILED", `The beer study did not load: beer.json ${why}`, { study: "beer" });
+    let text;
+    let study = null;
+    try {
+      const response = await get(new URL("./data/beer.json", import.meta.url));
+      if (!response.ok) throw failed(`answered HTTP ${response.status}.`);
+      if (response.text) text = await response.text();
+      else study = await response.json(); // (a caller's own `fetch` may give no more than that)
+    } catch (error) {
+      throw error instanceof PatworksError ? error : failed(`did not come; is the device offline? (${error.message})`);
+    }
+    if (isWebPage(text)) throw failed(`is ${WEB_PAGE}`);
+    try {
+      study ??= JSON.parse(text);
+    } catch {
+      // (cut short, say: it is null, as what is no study)
+    }
+    if (!study?.axis || !study.calibration || !study.test) throw failed("is not the file of the study, or not the whole of it. Open the page again in a minute.");
+    return Dataset.fromStudy(study);
   },
   /**
    * A study as plain arrays in the layout of PATworks' file: "beer", "iris",
@@ -5834,6 +5853,16 @@ function buildFromRecipe(where, details, run) {
   }
 }
 
+/** A step of a file, resolved. Where the engine does not take it, the reason that a pipeline has against it comes first (contract.js), if it has one. */
+function stepOfFile(step) {
+  try {
+    return resolveSteps([step]);
+  } catch (error) {
+    resolvePlan([step], "build");
+    throw error;
+  }
+}
+
 /**
  * A step in a view of sport(), resolved. Recipes written before describe()
  * resolved the views hold them as they were typed: such a step opens when every
@@ -6016,7 +6045,7 @@ export function openRecipe(text, options = {}) {
   const made = steps.map((step, k) =>
     buildFromRecipe(nameOf(k), { step: k }, () => {
       if (k < last) {
-        const [resolved] = resolveSteps([step]);
+        const [resolved] = stepOfFile(step);
         if (declared(resolved).holdsFittedModel) {
           if (!options.fittedSelectors) {
             throw recipeFailure("RECIPE_FITTED", `${nameOf(k)} keeps the variables that a fitted PLS model chose. The recipe does not say which samples that model was fitted on: they may be among those it would be judged on here, and no cross-validation can refit it. Choose the variables with a selector that is refitted in every fold (FoldPLSSelector), or by hand (IndexSelector).`, { step: k });
@@ -16913,8 +16942,13 @@ class FittedPca {
   /** Spectra from scores (rows x A, row-major, or an array of rows; whitened scores when whiten): { X, rows, cols, axis }. */
   async inverseTransform(scores) {
     const a = this.numComponentsFitted;
-    const flat = Array.isArray(scores) && scores.length && typeof scores[0] !== "number" ? Float64Array.from(scores.flatMap((row) => Array.from(row))) : Float64Array.from(scores ?? []);
-    if (flat.length % a !== 0) throw modelsFail("patworks:decomposition:ScoreSize", "Scores must have one column per retained component.");
+    if (scores?.scores !== undefined) throw new PatworksError("INVALID_OPTION", "inverseTransform() takes the numbers alone: give .scores of what transform() gave.");
+    if (!Array.isArray(scores) && !(ArrayBuffer.isView(scores) && scores.length !== undefined)) {
+      throw new PatworksError("INVALID_OPTION", `inverseTransform() needs scores: a list of rows, or the numbers row by row; got ${typeof scores?.then === "function" ? "a promise: write await before the call that makes them" : shown(scores)}.`);
+    }
+    const nested = Array.isArray(scores) && typeof scores[0] === "object";
+    const flat = Float64Array.from(nested ? scores.flatMap((row) => Array.from(row ?? [])) : scores);
+    if (flat.length % a !== 0 || (nested && scores.some((row) => row?.length !== a))) throw modelsFail("patworks:decomposition:ScoreSize", "Scores must have one column per retained component.");
     const rows = flat.length / a;
     const X = Float64Array.from(modelsCall("PREDICT_FAILED", () => this.#live().inverseTransform(flat, rows)));
     return { X, rows, cols: this.axis.length, axis: Float64Array.from(this.axis) };

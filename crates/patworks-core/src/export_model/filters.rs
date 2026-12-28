@@ -302,12 +302,21 @@ def _hull(x):
                 break
             ends.pop()
         ends.append(i)
-    base = [0.0]*p
+    base = x[:]
     for a,b in zip(ends, ends[1:]):
-        for i in range(a, b+1):
+        for i in range(a+1, b):
             base[i] = x[a]+(x[b]-x[a])*((i-a)/(b-a))
     return _above(x, base)
 "#;
+
+pub(super) fn hull(x: &[f64], noise: &mut Option<Noise>) -> Vec<f64> {
+    let mut y = above(x, &crate::baselines::rubberband(x), noise);
+    // (a value minus itself: nothing is rounded there)
+    for corner in crate::baselines::lower_corners(x) {
+        y[corner] = 0.0;
+    }
+    y
+}
 
 /// [`crate::preprocess::portable::Stage::Wavelet`].
 pub(super) const WAVELET: &str = r#"

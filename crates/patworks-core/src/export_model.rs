@@ -905,7 +905,7 @@ fn apply_one(
             log,
         } => filters::snip(x, *half, *decreasing, *log, noise)?,
         Stage::Hull if p <= 2 => vec![0.0; p],
-        Stage::Hull => filters::above(x, &crate::baselines::rubberband(x), noise),
+        Stage::Hull => filters::hull(x, noise),
         Stage::Sorted {
             weights,
             operator,
@@ -1397,6 +1397,15 @@ impl Program {
                     } else {
                         format!(" and {kind} {k} (0-based)")
                     };
+                    // (rounding does not move it: the row itself is the cause)
+                    if let Some(step) = self.emptied(raw.row(i)).filter(|_| rounding <= tolerance) {
+                        return Err(Error::new(
+                            "patworks:io:UnsupportedExport",
+                            format!(
+                                "Step {step} leaves nothing of calibration row {i} (0-based) but rounding: the row is flat, or it is only what the step subtracts. The program sets such a rest to 0 and the engine keeps it, so{which} the exported arithmetic gives {output} and the engine {expected}. Leave such rows out of the fit. Nothing was exported."
+                            ),
+                        ));
+                    }
                     return Err(Error::new(
                         "patworks:io:UnsupportedExport",
                         format!(
@@ -1409,10 +1418,14 @@ impl Program {
             if let Some((own, engine)) = metrics {
                 for k in 0..3 {
                     if (own[k] - engine[k]).abs() > metric_tolerance[k] {
+                        let why = match self.emptied(raw.row(i)) {
+                            Some(step) => format!("step {step} leaves nothing of the row but rounding, which the program sets to 0 and the engine keeps. Leave such rows out of the fit"),
+                            None => "the score path is too ill-conditioned for domain checks. Fit fewer components".to_string(),
+                        };
                         return Err(Error::new(
                             "patworks:io:ExportDomain",
                             format!(
-                                "The exported arithmetic gives {} for the {} of calibration row {i} (0-based) and the engine {}: the score path is too ill-conditioned for domain checks. Fit fewer components, or export without calibration.",
+                                "The exported arithmetic gives {} for the {} of calibration row {i} (0-based) and the engine {}: {why}, or export without calibration.",
                                 own[k], VERIFICATION_COLUMNS[k], engine[k]
                             ),
                         ));
@@ -1437,6 +1450,32 @@ impl Program {
                     return (!why.is_empty()).then_some((step, why));
                 }
             };
+        }
+        None
+    }
+
+    /// The step (1-based) that subtracts a baseline and leaves of this row
+    /// nothing but rounding, which the program sets to 0.
+    fn emptied(&self, row: &[f64]) -> Option<usize> {
+        let mut x = self.accepted(row)?;
+        let mut step = 0;
+        for stage in &self.stages {
+            step += usize::from(begins(stage));
+            let next = apply_one(stage, &x, &mut false, &mut None)?;
+            let subtracts = matches!(
+                stage,
+                Stage::Project { .. }
+                    | Stage::Baseline { .. }
+                    | Stage::TopHat { .. }
+                    | Stage::Snip { .. }
+                    | Stage::Hull
+                    | Stage::Clipped { .. }
+                    | Stage::Background { .. }
+            );
+            if subtracts && largest(x.iter().copied()) > 0.0 && next.iter().all(|v| *v == 0.0) {
+                return Some(step);
+            }
+            x = next;
         }
         None
     }

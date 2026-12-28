@@ -308,6 +308,16 @@ console.log("The axis of each row (PATworks' FeatureSchema, here the option alig
   passes("one channel", alone.files, ["PASS invalid-header.tsv"]);
 
   await refused("a tolerance that leaves two channels in doubt", () => pw.exportModel(fitted, { alignment: "strict", axisTolerance: step / 2 }), "AXIS_MISMATCH", "patworks:io:FeatureAxis");
+  // featureSchema() has it for both of its alignments, and its Library entry and that of exportModel() say so.
+  const rounded = new pw.Dataset({ ...test, axis: cal.axis.map((v) => v + step / 5) });
+  for (const alignment of ["strict", "reorder"]) {
+    const passed = (axisTolerance) => pw.featureSchema({ alignment, axisTolerance }).fit(cal).then((schema) => schema.transform(rounded)).then(() => "accepted", (e) => e.code);
+    const both = [await passed(step / 4), await passed(0)].join();
+    check(`featureSchema(), ${alignment}: the tolerance counts`, both === "accepted,AXIS_MISMATCH", both);
+  }
+  const { e: entries } = JSON.parse(readFileSync(root + "web/library-data.json", "utf8"));
+  const tolerance = (name) => entries[name].o.find(({ n }) => n === "axisTolerance");
+  check("the Library says so", !tolerance("FeatureSchema").only && /in the same way with alignment: "reorder"/.test(tolerance("exportModel").h));
   await refused("a tolerance without an alignment that uses it", () => pw.exportModel(fitted, { axisTolerance: 0.1 }), "INVALID_OPTION");
   check("... the default written out asks for nothing", (await pw.exportModel(fitted, { calibration: cal, alignment: "positional", axisTolerance: 0 })).source === plain.source);
   for (const axisTolerance of [-1, NaN, Infinity, "0", null]) await refused(`axisTolerance ${axisTolerance}`, () => pw.exportModel(fitted, { alignment: "strict", axisTolerance }), "INVALID_OPTION");
@@ -599,7 +609,19 @@ console.log("Support vector machines");
     const early = await pw.pipeline(pw.snv(), last).fit(levels);
     await refused(`${name} whose solver stopped early`, () => pw.exportModel(early), "NOT_CONVERGED", "patworks:io:UnconvergedSVM");
     await refused("... with allowTrainingData too", () => pw.exportModel(early, { allowTrainingData: true }), "NOT_CONVERGED", "patworks:io:UnconvergedSVM");
+    const said = await pw.exportModel(early).catch((error) => error.message);
+    check("... with the advice of its own warning", /exported: the solver stopped at its limit of [13] steps .* Raise maxIterations; a smaller boxConstraint also needs fewer steps\. Then fit it again\./.test(said), said);
   }
+  // PATworks' own solver finds no step any more on a few overlapping samples: more steps do not help, the other solver does.
+  const few = levels.take([...Array(12).keys()]);
+  const mixed = new pw.Dataset({ ...few, classes: few.ids.map((_, i) => "abc"[i % 3]) });
+  const machine = (options) => pw.pipeline(pw.snv(), pw.svmda({ kernel: "rbf", ...options })).fit(mixed);
+  const stalled = await machine({});
+  const advice = 'Choose solver: "wss2".';
+  const said = await pw.exportModel(stalled, { allowTrainingData: true }).catch((error) => error);
+  check("svmda() whose solver found no step any more: refused with the advice of its warning", said.code === "NOT_CONVERGED" && said.message.includes(advice) && !/maxIterations/.test(said.message) && stalled.warnings.some((w) => w.includes(advice)), `${said.message} ${stalled.warnings}`);
+  check("... where more steps and a tolerance ten times as large do not help", !(await machine({ maxIterations: 1e7 })).details.converged && !(await machine({ tolerance: 0.01 })).details.converged);
+  passes("... and the advice helps", (await pw.exportBundle(await machine({ solver: "wss2" }), test, { allowTrainingData: true })).files, ["PASS reference.tsv (20 rows)"]);
   await refused("limits of an svr()", async () => pw.exportModel(await pw.pipeline(pw.svr({ kernel: "linear" })).fit(beers), { calibration: beers }), "UNSUPPORTED_MODEL", "patworks:io:ExportDomain");
   await refused("a one-class machine, which PATworks does not export", async () => pw.exportModel(await pw.pipeline(pw.oneClassSvm({ kernel: "linear", scale: false })).fit(beers)), "UNSUPPORTED_EXPORT", "patworks:io:UnsupportedExport");
   const linear = await pw.pipeline(pw.snv(), pw.lssvm({ kernel: "linear" })).fit(beers);
@@ -963,6 +985,32 @@ console.log("Steps whose numbers come from fitting them again");
     passes(`${name} before two responses`, (await pw.exportBundle(both, test)).files, ["PASS reference.tsv (20 rows)"]);
   }
 
+  // The rubber band is the spectrum itself at its corners, so that nothing is left at both ends:
+  // no scaler divides rounding there.
+  const corners = (await (await pw.fitSteps([pw.snv(), pw.rubberband()], cal)).transform(cal)).X.filter((_, k) => k % p === 0 || k % p === p - 1);
+  check("SNV + RubberbandBaseline leaves exactly 0 at both ends", corners.length === 2 * cal.rows && corners.every((v) => v === 0), corners.filter((v) => v).join());
+  for (const model of [pw.lssvm(), pw.svr({ kernel: "linear" })]) {
+    const fitted = await pw.pipeline(pw.snv(), pw.rubberband(), model).fit(cal);
+    const { files } = await pw.exportBundle(fitted, test, { allowTrainingData: true });
+    passes(`SNV + RubberbandBaseline + ${model.op}`, files, ["PASS reference.tsv (20 rows)"]);
+  }
+
+  // A calibration row that is flat before a baseline, or wholly its own baseline, is named as the cause.
+  const plain = new pw.Dataset({ ...cal, X: Float64Array.from(cal.X, (v, k) => (k < p ? 0.5 : v)) });
+  const own = pw.referenceBaseline({ reference: Array.from(cal.X.subarray(0, p), (v) => 0.3 * v), scaleReference: true });
+  for (const [name, data, steps] of [["a flat calibration row before asls()", plain, [pw.asls()]], ["one that is its own reference", cal, [own, pw.bandNormalize()]]]) {
+    const { code, message } = await pw.exportModel(await pw.pipeline(...steps, pw.pls({ components: 2 })).fit(data)).then(() => ({}), (error) => error);
+    check(`${name} is named as the cause`, code === "UNSUPPORTED_EXPORT" && message.startsWith("Step 1 leaves nothing of calibration row 0 (0-based) but rounding") && message.includes("Leave such rows out of the fit.") && !/ill-conditioned/.test(message), `${code} ${message}`);
+  }
+
+  // A flat scan after a baseline and a normalisation by a band, as the README has it: PATworks'
+  // steps divide the rounding by itself, the program has zeros and leaves them. Both answer.
+  const banded = await pw.pipeline(pw.arpls(), pw.bandNormalize(), pw.pcr({ components: 3 })).fit(cal);
+  const level = Array(p).fill(0.7);
+  const [there] = call((await pw.exportModel(banded)).source, [["predict", list(level)]])[0].value;
+  const here = (await banded.predict(dataset([level], null, cal.axis, { axisUnit: cal.axisUnit }))).values[0];
+  check("a flat scan, ArPLS and BandNormalizer: the two numbers of the README", here.toFixed(1) === "12.1" && there.toFixed(1) === "12.5", `${here} ${there}`);
+
   // Smooth curves (Whittaker, AsLS, AirPLS, ArPLS, P-splines): what is solved for them carries
   // lambda times the rounding of every number, so the program computes in the engine's
   // order. On a spectrum that no step has rounded yet it finds the engine's bits.
@@ -1185,6 +1233,7 @@ console.log("Refusals");
     } catch (e) {
       error = e;
     }
+    if (name === "BEADS") check("... and BEADS says what to do instead", /asls\(\) or arpls\(\)/.test(error?.message) && !/pcg/.test(error?.message), error?.message);
     check(`${name} is refused by name and position`, error?.code === "UNSUPPORTED_EXPORT" && error.message.startsWith(`Step 2 (${name}) cannot be exported.`) && error.message.includes("No steps have been skipped."), `${error?.code} ${error?.message}`);
   }
   await refused("SavGol across samples", async () => pw.exportModel(await fit(pw.savgol({ window: 5, polyOrder: 2, dimension: 1 }))), "UNSUPPORTED_EXPORT", "patworks:io:UnsupportedExport");

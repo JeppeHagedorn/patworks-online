@@ -249,7 +249,7 @@ fn one_value(y: &Mat, rows: &[usize], k: usize) -> bool {
 /// it is measured by, and the model predicts that value for every sample, or
 /// what the rounding makes of it.)
 fn nothing_to_learn(y: &Mat, rows: &[usize], k: usize) -> Error {
-    let value = y.get(rows[0], k);
+    let value = told(y.get(rows[0], k));
     let which = if y.cols > 1 {
         format!(" of response {}", k + 1)
     } else {
@@ -263,6 +263,17 @@ fn nothing_to_learn(y: &Mat, rows: &[usize], k: usize) -> Error {
             y.rows
         ),
     )
+}
+
+/// A reference value as a refusal names it: twelve digits, so that 0.1 + 0.2
+/// is 0.3, and with an exponent where it would be a row of zeros.
+fn told(value: f64) -> String {
+    let short: f64 = format!("{value:.11e}").parse().unwrap_or(value);
+    if short == 0.0 || (1e-6..1e15).contains(&short.abs()) {
+        format!("{short}")
+    } else {
+        format!("{short:e}")
+    }
 }
 
 /// The 2-norm.

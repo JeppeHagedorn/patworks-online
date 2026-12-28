@@ -446,7 +446,7 @@ const alike = (a, b) => a.length === b.length && a.every((value, i) => value ===
 const size = (bytes) => (bytes < 1e6 ? `${Math.max(1, Math.round(bytes / 1000))} kB` : `${(bytes / 1e6).toFixed(1)} MB`);
 
 /** The functions, made with what they take from patworks.js, which is the caller. */
-export function functions({ Dataset, PatworksError, datasets, isPlainObject, sha256Hex, viewOf }) {
+export function functions({ Dataset, PatworksError, WEB_PAGE, datasets, isPlainObject, isWebPage, sha256Hex, viewOf }) {
   /** What opens a study, for the end of a refusal of `asked`, load or loadStudy: a copy of its file, where it is not on this page. */
   function howToRead(name, asked) {
     if (name === "beer") return `Beer is on this page, and await pw.datasets.${asked}("beer") takes no file`;
@@ -539,6 +539,7 @@ export function functions({ Dataset, PatworksError, datasets, isPlainObject, sha
       const known = own.sha256 ? own : [study, ...others][k];
       const failed = (why) => new PatworksError("LOAD_FAILED", `The ${name} study did not load: ${url.pathname.split("/").at(-1)} ${why}`, { study: name });
       const another = () => failed("is not the file that belongs to this version of the page (an update is under way; open the page again in a minute).");
+      const asText = (some) => new TextDecoder().decode(some);
       let bytes;
       try {
         const response = await get(url);
@@ -552,10 +553,11 @@ export function functions({ Dataset, PatworksError, datasets, isPlainObject, sha
         const whole = new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
         bytes = new Uint8Array(await whole.catch(() => Promise.reject(another())));
       }
+      if (isWebPage(asText(bytes.subarray(0, 200)))) throw failed(`is ${WEB_PAGE}`);
       const hash = await sha256Hex(bytes); // (null where the browser has no way to tell: a page that was not opened over https)
-      // (Then the size tells the page of a sign-in, or of an error, from the file.)
+      // (Then the size tells another file from this one.)
       if (hash === null ? bytes.length !== known.bytes : hash !== known.sha256) throw another();
-      return new TextDecoder().decode(bytes);
+      return asText(bytes);
     }));
   }
 

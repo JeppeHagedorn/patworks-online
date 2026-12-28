@@ -474,6 +474,9 @@ console.log("\nkernelPca: what is refused\n");
   for (const [what, options, data, words] of [
     ["a width far too large", { kernelScale: 1e9 }, cal, ["KernelScale 1.00e9", '"auto" gives', "nearer"]],
     ["... of the polynomial kernel", { kernel: "polynomial", kernelScale: 1e9 }, cal, ["KernelScale 1.00e9", '"auto" gives']],
+    ["... with as many components as samples", { kernelScale: 1e9, numComponents: 40 }, cal, ["KernelScale 1.00e9", '"auto" gives', "39 components or fewer"]],
+    ["... with three different spectra only", { kernelScale: 1e9, numComponents: 3 }, datasetOf([0, 1, 2, 0, 1, 2].map((i) => spectra[i])), ["KernelScale 1.00e9", '"auto" gives', "2 components or fewer"]],
+    ["... with two", { kernelScale: 1e9, numComponents: 2 }, datasetOf([0, 1, 0, 1].map((i) => spectra[i])), ["KernelScale 1.00e9", '"auto" gives', "1 component,"]],
     ["a good width, but three different spectra only", { kernelScale: 1, numComponents: 3 }, datasetOf([0, 1, 2, 0, 1, 2].map((i) => spectra[i])), ["2 positive eigenvalues", "take 2 components or fewer"]],
     ["as many components as samples", { numComponents: 40 }, cal, ["39 positive eigenvalues", "40 samples have 39 at most"]],
     ["more straight components than there are variables", { kernel: "linear", numComponents: 5 }, datasetOf(spectra.map((row) => row.slice(0, 3))), ["take 3 components or fewer"]],

@@ -111,7 +111,9 @@ export function functions(needs) {
   /**
    * The response that the report is of, by the option `response` (a name, or its
    * place from 0): { at, name (what the report calls it), names (all of cal), cal
-   * (with that response alone) }. A dataset has one or several.
+   * (with that response alone), complete }. A dataset has one or several.
+   * complete(theirs) says of each row of cal whether it has a reference value of
+   * every one of the responses `theirs` of a run; null where cal has not all of them.
    */
   function chosenResponse(cal, response) {
     const names = cal.responseNames;
@@ -120,7 +122,13 @@ export function functions(needs) {
     if (!Number.isInteger(at) || !(at in names)) throw reportError("NoResponse", `response must be a name, or a place from 0 to ${names.length - 1}; got ${shown(response)}.`);
     const own = cal.response(at);
     if (!own.y.some(Number.isFinite)) throw reportError("NoResponse", `cal has no reference values${names.length > 1 ? ` of ${shown(names[at])}` : ""}.`);
-    return { at, name: unnamed(names) ? `Response ${at + 1}` : names[at], names, cal: own };
+    const complete = (theirs) => {
+      if (theirs.length < 2) return Array.from(own.y, Number.isFinite);
+      const places = names.map((_, j) => placeOf(theirs, { at: j, names }));
+      const columns = theirs.map((_, k) => places.indexOf(k));
+      return columns.includes(-1) ? null : cal.ids.map((_, i) => columns.every((j) => Number.isFinite(cal.Y[i * names.length + j])));
+    };
+    return { at, name: unnamed(names) ? `Response ${at + 1}` : names[at], names, cal: own, complete };
   }
 
   /**
@@ -395,14 +403,25 @@ export function functions(needs) {
   /** Whether a run of writeValidationReport() is certain to be of the dataset, as checkRows() has it. `held`: as for scoreFits(). */
   const checkRun = (run, dataset, { byRows, shared, hides, wayOut }, held) =>
     parts.checkRows("run", "CrossValidation", run, dataset, { byRows, testIds: shared, heldBack: hides, wayOut, set: "the dataset" }, () => scoreFits(run, held), OTHER_REFERENCES.replace("these calibration samples", "the dataset").replace("cal,", "it,"), KEPT_MODEL);
-  /** madeWith() for what crossValidated() read of a run; `truth`: the references or labels of cal. */
-  const madeWithCal = (given, cv, cal, truth, placeIn) => {
+  /** The rows of cal that a run did not score as they lacked a reference, and that lack none now: it was made before. (A row that got one of several is not found: the run does not say which it lacked.) */
+  function filledSince(run, chosen) {
+    const left = unscoredOf(run);
+    const { predictions, pooledPredictions } = run.bestCV ?? run;
+    const { responseNames = [], responseName = "" } = predictions ?? pooledPredictions ?? {};
+    // (A search of another response alone: its rows lacked that one, whatever this one has.)
+    if (responseNames.length < 2 && placeOf([responseNames[0] ?? responseName ?? ""], chosen) < 0) return [];
+    const complete = left.size ? chosen.complete(responseNames) : null;
+    return complete ? chosen.cal.ids.filter((id, i) => left.has(id) && complete[i]) : [];
+  }
+  /** madeWith() for what crossValidated() read of a run; `truth`: the references or labels of cal; `chosen`: chosenResponse() of cal, for references. */
+  const madeWithCal = (given, cv, cal, truth, chosen) => {
     const rows = cv.pooled?.rows ?? [...cal.ids.keys()];
-    return madeWith(given, { ids: rows.map((i) => cal.ids[i]), truth: rows.map((i) => truth[i]), predicted: cv.pooled?.values ?? cv.values }, placeIn);
+    const made = madeWith(given, { ids: rows.map((i) => cal.ids[i]), truth: rows.map((i) => truth[i]), predicted: cv.pooled?.values ?? cv.values }, (names) => placeOf(names, chosen));
+    return made && chosen && filledSince(given, chosen).length ? false : made;
   };
   /** checkRows() for the option crossValidation. */
-  const checkFolds = (given, cv, cal, truth, rowsKnown, placeIn) =>
-    !cv || parts.checkRows(given.bestCV ? "search" : "cross-validation", given.bestCV ? "Search" : "CrossValidation", given, cal, rowsKnown, () => madeWithCal(given, cv, cal, truth, placeIn), OTHER_REFERENCES, given.bestCV ? KEPT_MODEL : NAMED_SCORE);
+  const checkFolds = (given, cv, cal, truth, rowsKnown, chosen) =>
+    !cv || parts.checkRows(given.bestCV ? "search" : "cross-validation", given.bestCV ? "Search" : "CrossValidation", given, cal, rowsKnown, () => madeWithCal(given, cv, cal, truth, chosen), OTHER_REFERENCES, given.bestCV ? KEPT_MODEL : NAMED_SCORE);
   /** The check for a result that does not say whose rows it is of, in a report with a test set. */
   function unsureOf(what, { shared, hides, test }, add) {
     if (test || shared.size) add(`rows of the ${what}`, hides, `The ${what} does not record ${shared.size ? "the spectra it was made of, and test samples have the same IDs as those of cal" : "which samples it was made of"}, so the report cannot tell whether it is of the calibration samples.`);
@@ -956,13 +975,12 @@ export function functions(needs) {
     const asked = sectionsAsked(NAME, options.sections, SECTIONS, LATER);
     // (Of a search and a bootstrap the rows are held to those of cal: one with test samples in it would tell their results.)
     const rowsKnown = { byRows: begun.byRows, testIds: begun.shared, heldBack: begun.hides, wayOut: confirmation.wayOut };
-    const placeIn = (names) => placeOf(names, chosen);
-    const foldsCertain = checkFolds(options.crossValidation, cv, cal, cal.y, rowsKnown, placeIn);
+    const foldsCertain = checkFolds(options.crossValidation, cv, cal, cal.y, rowsKnown, chosen);
     const search = asked.has("selection") ? parts.searchOf(options) : null;
     if (search) parts.checkSearch(NAME, search);
     const searchCertain = search && (search === options.crossValidation ? foldsCertain : parts.checkRows("search", "Search", search, cal, rowsKnown, () => {
       const best = search.bestCV?.predictions || search.bestCV?.pooledPredictions ? crossValidated(NAME, search, chosen) : null;
-      return best ? madeWithCal(search, best, cal, cal.y, placeIn) : undefined;
+      return best ? madeWithCal(search, best, cal, cal.y, chosen) : undefined;
     }, OTHER_REFERENCES, 'Give one made with refit: true, which keeps its model, and scored by a metric with a name (scoring: "rmse"; for classes "accuracy")'));
     const bootstrap = asked.has("uncertainty") ? (options.bootstrap ?? null) : null;
     if (bootstrap !== null) parts.checkBootstrap(NAME, bootstrap);
@@ -1033,6 +1051,10 @@ export function functions(needs) {
     }
     if (cv && !foldsCertain && !(selection && search === options.crossValidation)) unsureOf("cross-validation", begun, add);
     if (selection && !searchCertain) unsureOf("search", begun, add);
+    for (const [what, run] of [["cross-validation", cv && options.crossValidation], ["search", selection && search !== options.crossValidation && search]]) {
+      const rows = run ? filledSince(run, chosen) : [];
+      if (rows.length) add(`references since the ${what}`, true, `The ${what} left ${countOf(rows.length, "row")} out of its score for want of a reference value (${listed(rows)}), and cal lacks none there now: it is of the data as they were before. Run it again with cal.`);
+    }
     if (uncertainty && !bootstrapCertain) unsureOf("bootstrap", begun, add);
     if (uncertainty?.same === false) add("model of the bootstrap", true, "The bootstrap is of another model than this one: its regression coefficients differ from those of the model, and so its intervals are not of this model.");
     slopeAndBias(rows, pooled, heldBack, suffix, add);

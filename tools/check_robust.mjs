@@ -566,6 +566,21 @@ console.log("\nWhat a fitted robust PLS gives, and what is refused\n");
     // Blanks that were measured, 0 to within 0.01: no value is the same, and the fit is as useless. It is said.
     const measured = await robustPls({ numComponents: 2 }).fit(spiked(30, 10, (normal) => 0.01 * normal()));
     check("blanks that differ a little: the fit warns that the spiked samples lie beyond the references it rests on", measured.warnings.some((w) => Number(/^(\d+) of 40 calibration samples have reference values outside .* the range of the samples that the final regression rests on/.exec(w)?.[1]) >= 10), measured.warnings.join(" / "));
+    // Fewer than a tenth of the samples spiked, or fewer than three: there the samples beyond tell by how far out they lie.
+    const outside = (fitted) => fitted.warnings.filter((w) => /outside .* the range of the samples that the final regression rests on/.test(w));
+    for (const [blanks, others] of [[57, 3], [38, 2], [19, 1]]) {
+      const few = await robustPls({ numComponents: 2 }).fit(spiked(blanks, others, (normal) => 0.01 * normal()));
+      const [said = ""] = outside(few);
+      const count = Number(/^\d+/.exec(said)?.[0]);
+      check(`${others} spiked beside ${blanks} blanks that differ a little: it warns too`, count >= others && count < Math.max(3, (blanks + others) / 10) && said.includes(count === 1 ? "has a reference value outside" : "have reference values outside") && said.includes(count === 1 ? "If it is right" : "If they are right"), few.warnings.join(" / "));
+    }
+    // One reference typed ten times too large looks the same: it is left out, and the warning says first to check it, by name.
+    const typed = await pw.pipeline(pw.selectRange({ start: 1100, end: 1328 }), pw.robustPls({ numComponents: 2 })).fit(withY(cal, cal.y.map((v, i) => (i === 7 ? 10 * v : v))));
+    check("one reference ten times too large: left out, and the warning names it first, to check before models are compared", typed.outliers.includes(cal.ids[7]) && outside(typed).some((w) => new RegExp(`Check (it|them) first \\(${cal.ids[7]}\\b[^)]*\\): a wrong value is rightly left out\\. If `).test(w)), typed.warnings.join(" / "));
+    const many = outside(await robustPls({ numComponents: 2 }).fit(spiked(30, 10, (normal) => 0.01 * normal()))).join();
+    check("... and of many it names five", /Check them first \((?:[^,)]+, ){5}…\): a wrong value/.test(many), many);
+    const wrong = await pw.pipeline(pw.selectRange({ start: 1100, end: 1328 }), pw.robustPls({ numComponents: 2 })).fit(withY(cal, cal.y.map((v, i) => (i === 7 ? 1.6 * v : v))));
+    check("... but not for one beer whose reference is wrong by a half and is left out", wrong.outliers.includes(cal.ids[7]) && !outside(wrong).length, `${wrong.outliers} / ${wrong.warnings.join(" / ")}`);
     const clean = await pw.pipeline(pw.selectRange({ start: 1100, end: 1328 }), pw.robustPls({ numComponents: 2 })).fit(cal);
     check("... and the beers at 1100 to 1328 nm have no such warning", !clean.warnings.some((w) => /have reference values outside/.test(w)), clean.warnings.join(" / "));
   }
@@ -576,6 +591,9 @@ console.log("\nWhat a fitted robust PLS gives, and what is refused\n");
   written("Left out: 10, or numComponents + 1 if that is more, but at most as many as the data have and half the number of samples.", "docs/library/robust.md");
   check("README.md has both in the section of their family, among those that the third module holds", /holds the families of methods added from wave 12 on/.test(documents["README.md"]) && ["pw.robustPca(", "pw.robustPls("].every((name) => documents["README.md"].split("<!-- ---- robust -->")[1].split("<!-- ---- explain -->")[0].includes(name)));
   check("README.md has robustPls() among the families of the third module", /## The families from wave 12 on[^]*?robustPls\(/.test(documents["README.md"]));
+  for (const [what, value, named] of [["0.1 + 0.2", 0.1 + 0.2, "0.3"], ["a third", 1 / 3, "0.333333333333"], ["1234567.25", 1234567.25, "1234567.25"], ["2.5e-9", 2.5e-9, "2.5e-9"]]) {
+    await say(`three quarters of the references ${what}: named as ${named}`, "FIT_FAILED patworks:robust:NoPredictiveCovariance", spiked(30, 10, () => value), { numComponents: 2 }, new RegExp(`all have the reference value ${named}: it would predict ${named} for every sample`));
+  }
   await say("one reference value for all", "FIT_FAILED patworks:robust:NoPredictiveCovariance", withY(cal, cal.y.map(() => 12)), { numComponents: 2 }, /./);
 }
 

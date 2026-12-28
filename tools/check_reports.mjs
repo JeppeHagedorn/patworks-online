@@ -1249,6 +1249,37 @@ const pageRecord = (hides, shows, more = {}) => ({
     const answer = await refusal(() => engine.report.calibration(pairFit, calPair, testPair, { ...hidden, crossValidation: theirs, ...page }));
     check(`held back, both sets numbered alike: a cross-validation${what} of two responses of cal with missing references is taken, that of the test set refused`, mine.unscoredIds.length === 3 && taken.heldBack && !taken.checks.some(({ rule }) => rule.startsWith("rows of the cross")) && MAYBE.test(answer) && !/7654/.test(answer), answer);
   }
+  // References that were filled in since the run: said of the response that got them and of the other, and refused while results are held back.
+  {
+    const full = paired(cal, []);
+    const run = await engine.crossValidate(partly, calPair, { folds: 4 });
+    const old = await engine.gridSearch(({ k }) => pipeline(snv(), pls({ components: k, missingY: "omit" })), { k: [1, 2] }, calPair, { folds: 4 });
+    const alone = { run: await engine.crossValidate(partly, calPair.response(0), { folds: 4 }), fit: await partly.fit(full.response(0)) };
+    const later = await partly.fit(full);
+    const about = async (fitted, data, options, t = null) => (await engine.report.calibration(fitted, data, t, options)).checks.filter(({ rule }) => rule.startsWith("references since"));
+    for (const response of ["Protein", "Moisture"]) {
+      for (const [what, t] of [["", null], [" with a test set", testPair]]) {
+        const [found] = await about(later, full, { response, crossValidation: run }, t);
+        check(`${response} of two responses, references filled in since the cross-validation${what}: flagged, with the rows`, found?.flagged && found.sentence.startsWith("The cross-validation left 3 rows out of its score") && run.unscoredIds.every((id) => found.sentence.includes(id)), JSON.stringify(found));
+      }
+      const [found] = await about(later, full, { response, search: old });
+      check(`${response}: ... and since a search that kept its model`, found?.rule === "references since the search" && found.flagged, JSON.stringify(found));
+      check(`${response}: not flagged where they lack as before`, !(await about(pairFit, calPair, { response, crossValidation: run, search: old })).length);
+      const partFilled = (await about(pairFit, paired(cal, [0, 5, 13]), { response, crossValidation: run })).length;
+      check(`${response}: ... nor for a row that got one of two, as the run says only that it lacked some`, partFilled === 0, partFilled);
+      const answer = await refusal(() => engine.report.calibration(later, full, testPair, { ...hidden, response, crossValidation: run }));
+      check(`${response}: refused while results are held back, both sets numbered alike`, MAYBE.test(answer), answer);
+    }
+    check("... and of one response alike", (await about(alone.fit, full.response(0), { crossValidation: alone.run })).length === 1 && !(await about(alone.fit, calPair.response(0), { crossValidation: alone.run })).length);
+    const single = (data) => engine.gridSearch(({ k }) => pipeline(snv(), pls({ components: k, missingY: "omit" })), { k: [1, 2] }, data, { folds: 4 });
+    // Moisture lacks rows 2 and 6, as before, and Protein none.
+    const moist = paired(cal, [5, 13]);
+    const [ofMoisture, before] = [await single(moist.response(1)), await single(calPair.response(0))];
+    const moistFit = await partly.fit(moist);
+    check("a search of the other response alone: not flagged as made before references were filled in", ofMoisture.bestCV.unscoredIds.length === 2 && !(await about(moistFit, moist, { response: "Protein", search: ofMoisture })).length && !(await about(moistFit, moist, { response: "Moisture", search: ofMoisture })).length);
+    check("... but a search of this response alone, whose references were filled in since, is", (await about(later, full, { response: "Protein", search: before })).length === 1);
+    check("a run of two responses beside one of them alone: it cannot be told which was missing, and nothing is said", !(await about(alone.fit, full.response(0), { crossValidation: run })).length);
+  }
   // Classes: another score is of other labels; an equal one proves nothing.
   const sorted = (d, order) => engine.datasets.withClasses(d, d.ids.map((_, i) => order(i)));
   const [calClasses, sameOrder, otherOrder] = [sorted(cal, (i) => (i < 6 ? "a" : "b")), sorted(test, (i) => (i < 6 ? "a" : "b")), sorted(test, (i) => (i % 2 ? "a" : "b"))];

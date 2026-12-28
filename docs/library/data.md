@@ -292,7 +292,7 @@ print(`A dataset of ${spectra.rows} spectra from ${spectra.axis[0]} to ${spectra
 | Option | What it does | Unit | Start with |
 | --- | --- | --- | --- |
 | alignment | "strict" refuses channels in another order; "reorder" puts them back in the order of the calibration | | "strict"; "reorder" when a file runs from high to low and the calibration from low to high |
-| axisTolerance (only with alignment: "strict") | How far a wavelength may lie from that of the calibration. It must stay below half the distance between two channels | axis units | 0; for rounded values one unit of the last digit that the file writes, such as 0.01 for 1100.25 |
+| axisTolerance | How far a wavelength may lie from that of the calibration. It must stay below half the distance between two channels | axis units | 0; for rounded values one unit of the last digit that the file writes, such as 0.01 for 1100.25 |
 
 <!-- expect: axis off by 0\.01 step, as by rounding: as it is refused; tolerance 0\.05 step passes, spectra off by 0\.0 %; .*reorder refused -->
 <!-- expect: another instrument, off by 0\.4 step: as it is refused; tolerance 0\.05 step refused; tolerance 0\.45 step passes, spectra off by \d+\.\d %; reorder refused -->
@@ -352,7 +352,7 @@ print("off by: the largest error, in % of the range of the data");
 | limitMethod | Where the T² and Q limits come from. "parametric": the limits this page applies to new spectra, so that both flag the same ones. "percentile": the distances of the calibration samples themselves | | "parametric" | "parametric"; "percentile" for a PCR without intercept |
 | confidence | Share of spectra like the calibration samples that should stay below each limit | | 0.95 | 0.95 |
 | alignment | What the program asks about the wavelengths of a spectrum. "positional": nothing, it takes the numbers in the order of your calibration. "strict": they must come with the spectrum and be those of your calibration, else it is refused. "reorder": the same, but in any order | | "positional" | "strict", unless the other program cannot send wavelengths |
-| axisTolerance (only with alignment: "strict") | How far a wavelength may lie from that of the calibration; also with "reorder" | axis units | 0 | 0; more only if the instrument writes rounded wavelengths |
+| axisTolerance (only with alignment: "strict") | How far a wavelength may lie from that of the calibration. It works in the same way with alignment: "reorder"; "positional" does not look at the wavelengths | axis units | 0 | 0; more only if the instrument writes rounded wavelengths |
 | filename | Name of the file, which is also the name to import in Python | | "Calibration.py" | a name of your own, such as "beer_model.py" |
 | language | The language of the program; only Python so far | | "python" | leave out |
 | allowTrainingData | Accepts a program that holds single calibration spectra. An lssvm(), svr() or svmda() needs it, unless its kernel is "linear": it compares each new spectrum with yours | | false | false; true only if everyone who gets the file may see your spectra |

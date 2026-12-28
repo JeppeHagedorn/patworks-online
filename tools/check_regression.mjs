@@ -187,6 +187,8 @@ const KERNELS = ["squaredexponential", "matern32", "matern52"];
     check("diagnostics() without samples or references says what it needs", /diagnostics\(dataset\)/.test(none) && unknown.startsWith("NON_FINITE"), `${none} / ${unknown}`);
     const empty = await fitted.predictInterval(datasetOf(line).take([]));
     check("of no samples the intervals are empty, as predict() is", empty.values.length === 0 && empty.upper.length === 0 && empty.ids.length === 0 && relative(empty.quantile, 1.959963984540054) < 1e-9, JSON.stringify(empty));
+    const nothing = await fitted.diagnostics(datasetOf(line, line.map(() => 1)).take([])).catch((error) => ({ error: `${error.code} ${error.message}` }));
+    check("... and diagnostics() too, with no metrics, as that of svr()", nothing.metrics === null && ["ids", "predictions", "predictionSD", "residuals", "squaredResiduals", "standardizedResiduals"].every((key) => nothing[key].length === 0) && nothing.noiseSD === fitted.details.noiseSD, nothing.error ?? JSON.stringify(nothing));
     const without = await refusal(() => fitted.predictInterval());
     check("predictInterval() without samples says what it needs", without.startsWith("INVALID_OPTION") && /the data of predictInterval\(\) must be a dataset/.test(without), without);
     fitted.dispose();

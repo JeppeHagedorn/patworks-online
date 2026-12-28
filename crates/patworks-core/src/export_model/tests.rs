@@ -254,6 +254,74 @@ fn a_baseline_leaves_nothing_of_a_flat_row() {
     assert!(Program::new(3, ends.to_vec()).is_err());
 }
 
+/// The program sets to 0 what a baseline leaves of a flat row, or of one that is
+/// the baseline itself; the engine keeps its rounding. Where that shows in a
+/// calibration row, the row is the cause, not a model that amplifies rounding.
+#[test]
+fn a_calibration_row_that_a_baseline_empties_is_named() {
+    let (x, y, groups) = data();
+    let message = |json: &str, row: &[f64]| {
+        let mut x = x.clone();
+        x.row_mut(3).copy_from_slice(row);
+        let (chain, z) = fit(json, &x, &y, &groups);
+        let pls = Pls::fit(&z, &y, 2, false).unwrap();
+        let exported = program(&chain, Final::Pls(&pls));
+        let engine = pls.predict(&z).unwrap();
+        let checked = exported.check(&x, &z, &engine, None, 1e-10, 1e-10);
+        checked.err().map_or(String::new(), |e| e.message.clone())
+    };
+    let peak = r#"{"step":"PeakNormalizer","Point":5,"PositionUnits":"index"}"#;
+    let line: Vec<f64> = (0..40).map(|j| 0.3 + 0.017 * f64::from(j)).collect();
+    for (step, json, row) in [
+        (
+            1,
+            format!(r#"[{{"step":"PolynomialBaseline","Order":2}},{peak}]"#),
+            &line,
+        ),
+        (
+            1,
+            format!(r#"[{{"step":"AsLS","Lambda":100}},{peak}]"#),
+            &vec![0.7; 40],
+        ),
+        (
+            2,
+            format!(
+                r#"[{{"step":"VectorNormalizer"}},{{"step":"PolynomialBaseline","Order":2}},{peak}]"#
+            ),
+            &line,
+        ),
+    ] {
+        let said = message(&json, row);
+        let expected = format!("Step {step} leaves nothing of calibration row 3 (0-based) but");
+        assert!(said.starts_with(&expected), "{json}: {said}");
+        assert!(said.contains("Leave such rows out of the fit."), "{said}");
+    }
+    // A hull leaves exactly 0 of a flat row in the engine too: nothing differs.
+    let hull = format!(r#"[{{"step":"RubberbandBaseline"}},{peak}]"#);
+    assert_eq!(message(&hull, &[0.7; 40]), "");
+}
+
+/// The corners of the hull are the spectrum's own values, so the first and the
+/// last variable are exactly 0 after it, and stay so when the program is run
+/// with random roundings: no scaler divides rounding there.
+#[test]
+fn a_rubber_band_leaves_exactly_0_at_its_corners() {
+    let (x, y, groups) = data();
+    let json = r#"[{"step":"SNV"},{"step":"RubberbandBaseline"}]"#;
+    let (chain, z) = fit(json, &x, &y, &groups);
+    assert!((0..z.rows).all(|i| z.get(i, 0) == 0.0 && z.get(i, 39) == 0.0));
+    let pls = Pls::fit(&z, &y, 2, true).unwrap();
+    let exported = program(&chain, Final::Pls(&pls));
+    let mut noise = Some(Noise(7));
+    for i in 0..x.rows {
+        let out = apply(&exported.stages[..2], x.row(i).to_vec(), &mut noise).unwrap();
+        assert!(out[0] == 0.0 && out[39] == 0.0);
+        assert!(out.iter().zip(z.row(i)).any(|(a, b)| a != b));
+    }
+    let engine = pls.predict(&z).unwrap();
+    exported.check(&x, &z, &engine, None, 1e-10, 1e-10).unwrap();
+}
+
 /// OPLS and OSC take each component of what the ones before it left; EPO, DO
 /// and GLSW all at once; GLSW alone leaves out the mean it subtracted.
 #[test]
@@ -487,7 +555,7 @@ fn unsupported_steps_are_refused_by_name_and_position() {
         ),
         (
             r#"[{"step":"BEADS","Cutoff":0.1,"Solver":"pcg"}]"#,
-            "Step 1 (BEADS)",
+            "Step 1 (BEADS) cannot be exported. BEADS solves a system over the whole spectrum in every round, too long a program for this export, whatever its solver. Subtract the baseline with another step, such as asls() or arpls()",
         ),
     ] {
         let (chain, _) = fit(json, &x, &y, &groups);

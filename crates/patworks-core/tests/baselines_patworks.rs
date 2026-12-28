@@ -459,6 +459,29 @@ fn rubberband_removes_the_lower_hull() {
     );
 }
 
+/// At the corners of the hull the baseline is the spectrum itself, as at the
+/// sample points of `interp1` and in PATworks' exported program
+/// (`rowRuntime.m`, "hull"): `ya + (yb - ya)` misses `yb` in some of these rows.
+#[test]
+fn rubberband_leaves_exactly_0_at_the_corners() {
+    let (rows, p) = (200, 31);
+    let mut missed = 0;
+    for i in 0..rows {
+        let value = |j: usize| {
+            let t = j as f64 / 30.0;
+            0.3 * (7.3 * t + i as f64).sin() + (t - 0.5) * (0.1 * i as f64).cos() / 3.0
+        };
+        let row: Vec<f64> = (0..p).map(value).collect();
+        let out = fit_transform(r#"{"step":"RubberbandBaseline"}"#, &mat(&[&row])).data;
+        assert_eq!((out[0], out[p - 1]), (0.0, 0.0), "row {i}");
+        // The line from the lowest value on: its last corner by the formula.
+        let low = (0..p).fold(0, |a, j| if row[j] < row[a] { j } else { a });
+        assert_eq!(out[low], 0.0, "row {i}");
+        missed += usize::from(row[0] + (row[p - 1] - row[0]) != row[p - 1]);
+    }
+    assert!(missed > rows / 20, "{missed}");
+}
+
 // ------------------------------------------------------------------- RNV
 
 #[test]
