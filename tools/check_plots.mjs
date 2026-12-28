@@ -2277,6 +2277,52 @@ console.log(`\nplots.shapley(): PATworks' own tests\n`);
   is("options without a meaning are refused", missed, []);
 }
 
+console.log(`\nplots.effects(): PATworks' own tests\n`);
+{
+  const { slopes, absTol } = later.effects;
+  const { effects: draw } = pw.plots;
+  const beta = later.shapley.beta.map((v, j) => slopes[j + 1] ?? v);
+  const d = spectraOf([...later.shapley.background], later.shapley.axis);
+  const f = linear(beta, 1);
+  const pdp = await pw.partialDependence(f, d, { feature: 2, numGridPoints: 7 });
+  const figure = await draw(pdp, d);
+  sound("a partial dependence", figure);
+  const [table, samples] = figure.tables;
+  is("the curve is that of the result, with a line for each sample", [same(column(table, "Value"), pdp.grid), same(column(table, "Effect"), pdp.partialDependence), figure.info.numICE, figure.info.centered, figure.info.kinds, samples.columns[0].values], [true, true, 12, false, ["PDP"], d.ids]);
+  within("... each as in the result", Math.max(...pdp.ice.map((row, i) => apart(rowOf(samples, i), row))), 0);
+  within("... and spans the slope times the values", Math.abs(figure.info.ranges[0] - slopes[3] * (pdp.grid.at(-1) - pdp.grid[0])), absTol);
+  const ticks = marksOf(figure, "lines").at(-1);
+  is("a stroke at each value in the data", [...new Set(ticks.x)], Array.from({ length: 12 }, (_, i) => d.X[i * d.cols + 2]).sort((a, b) => a - b));
+  is("the names", [figure.panels[0].x.label, figure.panels[0].y.label, figure.title], ["Value at wavelength 1020 nm", "Predicted API (mg)", "Partial dependence"]);
+  const sixth = await pw.partialDependence(f, d, { feature: 5, numGridPoints: 9 });
+  const ale = await pw.accumulatedLocalEffects(f, d, { feature: 5, numBins: 6 });
+  const pair = await draw([sixth, ale], d);
+  sound("PDP and ALE", pair);
+  const level = sixth.partialDependence.reduce((a, b) => a + b, 0) / 9;
+  within("beside an ALE the PDP is moved to a mean of zero, with its lines", Math.max(apart(column(pair.tables[0], "Effect"), [...Array.from(sixth.partialDependence, (v) => v - level), ...ale.effects]), apart(rowOf(pair.tables[1], 0), Array.from(sixth.ice[0], (v) => v - level))), absTol);
+  is("... the ALE at the middle of its bins, two in the legend and a line at zero", [same(column(pair.tables[0], "Value").slice(9), ale.binCenters), labels(pair).slice(0, 2), marksOf(pair, "rule")[0].at, pair.panels[0].y.label, pair.title], [true, ["PDP", "ALE"], 0, "Centred effect (mg)", "Partial dependence and accumulated local effects"]);
+  const alone = await draw(sixth, { ice: false });
+  sound("without lines and data", alone);
+  is("ice: false and no data leave the curve alone", [marksOf(alone, "lines").length, alone.info.numICE, alone.tables.length], [1, 0, 1]);
+  is("centered and rug by hand", [(await draw(sixth, d, { centered: true })).info.centered, (await draw([sixth, ale], d, { centered: false })).info.centered, marksOf(await draw(sixth, d, { rug: false }), "lines").length], [true, false, 2]);
+  const some = await draw(sixth, { maxICE: 5 });
+  is("maxICE: so many lines, spread over all, and the note says so", [some.info.numICE, marksOf(some, "lines")[0].rows, /5 of 12/.test(some.note), some.tables[1].columns[0].values.length], [5, [0, 3, 6, 8, 11], true, 12]);
+  const holes = await pw.accumulatedLocalEffects(f, d, { feature: 5, edges: [-9, -8, -7, 9] });
+  const open = await draw(holes, d);
+  sound("bins without a sample", open);
+  is("a bin without a sample is a gap, and the note says so", [open.info.hasGaps, /gap/.test(open.note), Array.from(column(open.tables[0], "Effect")).map(Number.isNaN)], [true, true, Array.from(holes.effects, Number.isNaN)]);
+  const other = await pw.partialDependence(f, d, { feature: 9, numGridPoints: 4 });
+  const variables = await draw([sixth, other], d);
+  sound("two variables", variables);
+  is("two variables on one axis", [variables.info.features, variables.panels[0].x.label], [[5, 9], "Value of the variable"]);
+  const still = spectraOf(later.shapley.background.map((row) => row.map((v, j) => (j === 5 ? 1 : v))), later.shapley.axis);
+  sound("a variable that never changes", await draw([await pw.partialDependence(f, still, { feature: 5 }), await pw.accumulatedLocalEffects(f, still, { feature: 5 })], still));
+  const two = await pw.pipeline(pw.pls({ components: 2 })).fit(bothOf);
+  const [fat, water] = [await pw.partialDependence(two, bothOf, { feature: 5, response: 0, numGridPoints: 4 }), await pw.partialDependence(two, bothOf, { feature: 5, response: 1, numGridPoints: 4 })];
+  is("of two responses the one that was explained; both together are refused", [(await draw(water, bothOf)).panels[0].y.label.startsWith("Predicted Water"), /^SEVERAL_RESPONSES.*Fat, Water/.test(await refusal(() => draw([fat, water])))], [true, true]);
+  await refusedAs("too many variables, and what is no effect", [[() => draw([pdp, sixth, other]), "patworks:plot:Features"], [() => draw({ a: 1 }), "patworks:plot:EffectsResult"], [() => draw([]), "patworks:plot:EffectsResult"], [() => draw(pdp, d.window(1100, 1200)), "patworks:plot:Data"], [() => draw([pdp, pw.partialDependence(f, d)]), "patworks:plot:EffectsResult", /write await/]]);
+}
+
 const shares = Array.from(cal.axis, (_, j) => (j % 11) / 10);
 await called("plots.stability(): the arguments of a call", (d) => pw.plots.stability(shares, d, { threshold: 0.7 }), { data: cal });
 await called("plots.regions(): the arguments of a call", (d) => pw.plots.regions(shares.map((v) => v > 0.7), d), { data: cal });
@@ -2297,6 +2343,8 @@ await called("plots.pipeline(): the arguments of a call", (d) => pw.plots.pipeli
 const halves = [[...Array(463).keys()], Array.from({ length: 463 }, (_, j) => 463 + j)];
 const parts = await pw.permutationShapley(ofBeer, cal.take([0, 1, 2]), cal.take([3, 4]), { variableGroups: halves, numPermutations: 2 });
 await called("plots.shapley(): the arguments of a call", (d) => pw.plots.shapley(parts, d, { view: "sample", sample: 2 }), { data: cal });
+const effect = await pw.partialDependence(ofBeer, cal, { feature: 200, numGridPoints: 4 });
+await called("plots.effects(): the arguments of a call", (d) => pw.plots.effects([effect], d), { data: cal });
 {
   // Predictions, reference and options, changed right after the call.
   const given = () => [{ mine: Array.from(cal.y, (v) => v + 0.5), "cross-validation": Array.from(cal.y, (v) => 2 * v) }, new pw.Dataset({ ...cal, y: cal.y.slice() }), { metrics: "compact", title: "Mine" }];
@@ -2370,8 +2418,9 @@ await called("plots.shapley(): the arguments of a call", (d) => pw.plots.shapley
     "preprocessing(model, data)": () => pw.plots.preprocessing(ofBeer, beer),
     "pipeline(model, data)": () => pw.plots.pipeline(ofBeer, cal, { predictions: cv }),
     "shapley(result, data)": () => pw.plots.shapley(parts, cal),
+    "effects(result, data)": () => pw.plots.effects(effect, cal),
   };
-  const held = () => JSON.stringify([cal, beer, ofBeer.trainIds, pca.trainIds, pca.scores, cv.predictions, ofBeer.keptColumns, ofBeer.outputAxis, ofBeer.calibration.ids, kindsOfBeer.scores, kindsOfBeer.outputAxis, chosen, search.supportMask, search.intervals, resampled, ofBeer.coef, pca.axis, pca.components, pca.explainedVarianceRatio, divided, searched.results, searched.candidates, screened.models, screened.elitePool, parts]);
+  const held = () => JSON.stringify([cal, beer, ofBeer.trainIds, pca.trainIds, pca.scores, cv.predictions, ofBeer.keptColumns, ofBeer.outputAxis, ofBeer.calibration.ids, kindsOfBeer.scores, kindsOfBeer.outputAxis, chosen, search.supportMask, search.intervals, resampled, ofBeer.coef, pca.axis, pca.components, pca.explainedVarianceRatio, divided, searched.results, searched.candidates, screened.models, screened.elitePool, parts, effect]);
   const before = held();
   const reached = [];
   for (const [what, call] of Object.entries(calls)) {

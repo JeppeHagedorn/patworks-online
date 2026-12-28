@@ -14,7 +14,7 @@ What each status means:
 
 A page view reproduces the question a PATworks plot answers, not its options or its look. A plot is ported when `pw.plots` answers the same question with the same numbers, from a script and in the Library; its look and MATLAB's linked windows are not. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser; rows added in wave 10 were not judged (–). No status claims equality with MATLAB, which has not been run.
 
-Summary: 240 ported, 49 partly ported, 0 in progress, 5 planned, 4 waiting for a real need, 21 excluded, 17 page view, 26 page view in part, 23 no page view yet (of 385).
+Summary: 241 ported, 49 partly ported, 0 in progress, 5 planned, 4 waiting for a real need, 21 excluded, 17 page view, 26 page view in part, 22 no page view yet (of 385).
 
 The 385 rows name 405 of the 410 public functions and classes; the other 5 are old names kept for compatibility, noted at the row of the current name.
 
@@ -439,7 +439,7 @@ The 385 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `cvSchemes` | ported | – | – | `pw.plots.cvSchemes`: methods of `pw.makeSplits` by name, or designs of your own, which have their names from an object (not `Names`) |
 | `designSpace` | no page view yet | – | – | the numbers: `pw.doe.fitResponseSurface`, `pw.doe.designSpaceMC` |
 | `distances` | page view in part | – | – | T² and Q of every sample as one map (`index.html#chart-outliers`) and as columns with Cook's distance (`index.html#table-diagnostics`); per spectrum in order for a new sequence (`monitor.html#chart-tq`); no bars per calibration sample |
-| `effects` | no page view yet | – | – | its numbers are there: `pw.partialDependence()` and `pw.accumulatedLocalEffects()` |
+| `effects` | ported | – | – | `pw.plots.effects`: PDP and ALE of one or two variables, the lines of the samples (ICE), strokes for the values in the data |
 | `embedding` | no page view yet | – | – | its maps are there: `pw.tsne()` and `pw.umap()` |
 | `importance` | ported | – | – | `pw.plots.importance`: VIP or selectivity ratio of `pls()`; the model keeps its calibration, so the ratio needs no data, and with data it is theirs, as in PATworks. In the page: VIP of one variable at a time, when you point at `index.html#chart-coef`, and of all in the CSV export |
 | `innerRelation` | no page view yet | – | – | the numbers: `fitted.plsInnerRelations()` |

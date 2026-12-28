@@ -3783,12 +3783,145 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
     };
   }
 
+  /**
+   * effects(results, dataset, { ice, maxICE, centered, rug, title, subtitle }):
+   * how the prediction changes with one variable (patworks.plot.effects): a
+   * result of pw.partialDependence() (PDP) or pw.accumulatedLocalEffects()
+   * (ALE), or a list of them for at most two variables. Behind a PDP lies a
+   * line for each sample (`ice`), of more than `maxICE` (200) so many, evenly
+   * spread. An ALE lies around zero, so beside one the PDP is moved to a mean
+   * of zero, with its lines; `centered` does that with a PDP alone, or not at
+   * all. The dataset, that of the results, gives short strokes along the
+   * bottom where its samples have a value (`rug`).
+   */
+  function effects(results, data, given) {
+    const name = "plots.effects()";
+    const [rowsGiven, options] = dataFirst(data, given);
+    onlyOptions(name, options, ["ice", "maxICE", "centered", "rug", "title", "subtitle"]);
+    const { ice = true, maxICE = LINES.usual, centered: asked = null, rug = true } = options;
+    for (const [option, value] of [["ice", ice], ["rug", rug]]) if (typeof value !== "boolean") throw refuse("INVALID_OPTION", `${option} of ${name} must be true or false; got ${shown(value)}.`);
+    if (![true, false, null].includes(asked)) throw refuse("INVALID_OPTION", `centered of ${name} must be true or false, or null: only beside an ALE; got ${shown(asked)}.`);
+    if (!Number.isInteger(maxICE) || maxICE < 0 || maxICE > LINES.most) throw refuse("INVALID_OPTION", `maxICE of ${name} must be a whole number from 0 to ${LINES.most}; got ${shown(maxICE)}.`);
+    const id = "patworks:plot:EffectsResult";
+    const list = Array.isArray(results) ? results : [results];
+    for (const one of list) awaited(name, one, "result", id);
+    const kinds = list.map((one) => (isList(one?.grid) && isList(one.partialDependence) && one.ice ? "PDP" : isList(one?.binCenters) && isList(one.effects) ? "ALE" : ""));
+    if (!list.length || kinds.includes("")) throw refuse("INVALID_OPTION", `${name} takes a result of pw.partialDependence() or pw.accumulatedLocalEffects(), or a list of them; got ${list.length ? gotten(list[kinds.indexOf("")]) : "an empty list"}.`, id);
+    const features = [...new Set(list.map(({ feature }) => feature))];
+    if (features.length > 2) throw refuse("INVALID_OPTION", `${name} draws the effects of at most two variables, and was given those of ${features.length}: make a figure of each.`, "patworks:plot:Features");
+    const responses = [...new Map(list.map(({ responseName = "", responseUnit = "" }) => [responseName, { responseName, responseUnit }])).values()];
+    if (responses.length > 1) throw refuse("SEVERAL_RESPONSES", `The results given to ${name} are of different responses (${responses.map(({ responseName }) => responseName || "one without a name").join(", ")}), which have no common axis: make a figure of each.`, id);
+    const centered = asked ?? kinds.includes("ALE");
+    const dataset = optionalData(name, rowsGiven);
+    const { responseName, responseUnit } = explainedResponse(list[0], dataset);
+    const heading = headings(name, options, { title: kinds.every((kind) => kind === "PDP") ? "Partial dependence" : kinds.every((kind) => kind === "ALE") ? "Accumulated local effects" : "Partial dependence and accumulated local effects" });
+    for (const { feature, axisValue } of list) {
+      if (!dataset) break;
+      if (dataset.cols <= feature) throw refuse("AXIS_MISMATCH", `The dataset given to ${name} has ${counted(dataset.cols, "variable")}, and the effect is of column ${feature}, counted from 0.`, "patworks:plot:Data");
+      if (Number.isFinite(axisValue) && dataset.axis[feature] !== axisValue) throw refuse("AXIS_MISMATCH", `The dataset given to ${name} is not on the axis of the results: its column ${feature} stands at ${dataset.axis[feature]}, not at ${axisValue}.`, "patworks:plot:Data");
+    }
+    const measures = dataset?.source?.featureNames ?? dataset?.source?.import?.featureNames;
+    /** What a variable is called: by the name of its column, or by its place on the axis. */
+    const called = (feature) => {
+      if (Array.isArray(measures) && measures.length === dataset.cols) return String(measures[feature]);
+      const { axisValue, axisName, axisUnit } = list.find((one) => one.feature === feature);
+      return Number.isFinite(axisValue) ? `${(axisName || "variable").replace(/^[A-Z](?=[a-z])/, (letter) => letter.toLowerCase())} ${rounded(axisValue, 6)}${axisUnit ? ` ${axisUnit}` : ""}` : `column ${feature}`;
+    };
+
+    const several = features.length > 1 || list.length > 2;
+    const curves = list.map((one, k) => {
+      const pdp = kinds[k] === "PDP";
+      const x = Float64Array.from(pdp ? one.grid : one.binCenters);
+      const own = Float64Array.from(pdp ? one.partialDependence : one.effects);
+      const shift = pdp && centered ? sum(own) / own.length : 0;
+      const y = own.map((v) => v - shift);
+      const [low, high] = rangeOf(y) ?? [NaN, NaN];
+      const rows = pdp && ice ? rowsOfMatrix(one.ice) : [];
+      const drawn = someOfMany(rows.length, maxICE);
+      const label = several ? `${kinds[k]} · ${called(one.feature)}` : kinds[k];
+      return { one, kind: kinds[k], x, y, shift, label, range: high - low, rows, drawn: maxICE ? drawn : [], count: rows.length };
+    });
+    const marks = [];
+    const tables = [];
+    const withLines = curves.filter(({ drawn }) => drawn.length);
+    curves.forEach(({ one, x, shift, rows, drawn, label }) => {
+      if (!drawn.length) return;
+      const m = x.length;
+      const all = new Float64Array(rows.length * m);
+      rows.forEach((row, i) => row.forEach((v, j) => { all[i * m + j] = v - shift; }));
+      const ids = one.ids ?? rows.map((_, i) => String(i + 1));
+      marks.push({ mark: "lines", x, y: drawn.length === rows.length ? all : joined(...drawn.map((i) => all.slice(i * m, (i + 1) * m))), count: drawn.length, thin: true, colour: "missing", names: drawn.map((i) => ids[i]), rows: drawn.slice(), table: 1 + tables.length });
+      tables.push({ name: withLines.length > 1 ? `Samples, ${label}` : "Samples", columns: [{ name: "Sample", values: ids.slice() }], matrix: { columns: x, values: all } });
+    });
+    if (centered || kinds.includes("ALE")) marks.push({ mark: "rule", axis: "y", at: 0 });
+    let from = 0;
+    curves.forEach(({ x, y, kind, label }, k) => {
+      const rows = Array.from(x, (_, j) => from + j);
+      from += x.length;
+      marks.push({ mark: "lines", x: x.slice(), y: y.slice(), count: 1, colour: k + 1, strong: withLines.length > 0, names: [label], quiet: true });
+      marks.push({ mark: "points", x: x.slice(), y: y.slice(), colour: k + 1, shape: kind === "PDP" ? "circle" : "square", names: rows.map(() => label), rows });
+    });
+
+    const reach = rangeOf(...marks.filter(({ mark }) => mark === "lines").map(({ y }) => y), centered || kinds.includes("ALE") ? [0] : []);
+    let domain = roomy(reach);
+    let across = rangeOf(...curves.map(({ x }) => x));
+    const values = rug && dataset ? features.map((feature) => [...new Set(Array.from({ length: dataset.rows }, (_, i) => dataset.X[i * dataset.cols + feature]).filter(Number.isFinite))].sort((a, b) => a - b)) : [];
+    values.forEach((places, k) => {
+      if (!places.length) return;
+      const size = 0.045 * (domain[1] - domain[0]);
+      if (k === 0) domain = [domain[0] - size, domain[1]];
+      const colour = features.length > 1 ? list.findIndex(({ feature }) => feature === features[k]) + 1 : "ink";
+      marks.push({ mark: "lines", x: Float64Array.from({ length: 3 * places.length }, (_, i) => places[Math.floor(i / 3)]), y: Float64Array.from({ length: 3 * places.length }, (_, i) => [domain[0], domain[0] + size, NaN][i % 3]), count: 1, colour, thin: true, quiet: true });
+      across = rangeOf(across, places);
+    });
+    const gaps = curves.filter(({ kind, y }) => kind === "ALE" && y.some((v) => !Number.isFinite(v))).length > 0;
+    const missed = withLines.filter(({ drawn, count }) => drawn.length < count);
+    const notes = [
+      ...(missed.length ? [`The lines of ${missed[0].drawn.length} of ${missed[0].count} samples are drawn, evenly spread; the table has all.`] : []),
+      ...(gaps ? ["Where no sample has a value of the variable the ALE has a gap: nothing is known there."] : []),
+      ...(list.some(({ constantFeature }) => constantFeature) ? ["The variable has one value in all samples, so it shows no effect."] : []),
+    ];
+    const label = features.length > 1 ? "Value of the variable" : `Value at ${called(features[0])}`;
+    const what = responseName ? `predicted ${responseName}` : "prediction";
+    const moved = centered || kinds.every((kind) => kind === "ALE"); // (around zero, so that the axis no longer says the prediction)
+    const first = curves.find(({ kind }) => kind === "PDP") ?? curves[0];
+    const samples = first.one.referenceCount ?? sum(first.one.binCounts ?? []);
+    const flat = (of) => curves.flatMap(of);
+    return {
+      figure: FORM,
+      kind: "effects",
+      title: heading.title,
+      subtitle: heading.subtitle ?? [...(moved && responseName ? [`on ${what}`] : []), ...explainedModel(list[0]), counted(samples, "sample"), ...(several ? [] : [called(features[0])]), "interventional, not causal"].join("  ·  "),
+      panels: [{
+        height: 340,
+        x: { label, domain: roomy(across, 0.02) },
+        y: { label: withUnit(moved ? "Centred effect" : capital(what), responseUnit), domain },
+        marks,
+      }],
+      legend: [
+        ...(list.length > 1 || withLines.length ? curves.map(({ kind, label: one }, k) => ({ label: one, colour: k + 1, shape: kind === "PDP" ? "circle" : "square" })) : []),
+        ...(withLines.length ? [{ label: "Each sample (ICE)", colour: "missing", shape: "line" }] : []),
+        ...(values.some((places) => places.length) ? [{ label: "Values in the data", colour: "ink", shape: "line" }] : []),
+      ],
+      card: curves.slice(0, 4).map((curve) => `${curve.label} range ${numberText(curve.range, responseUnit)}`),
+      ...(notes.length && { note: notes.join(" ") }),
+      says: `How the ${what} changes with the value at ${features.map(called).join(" and at ")}: ${curves.map((curve) => `the ${curve.label} spans ${numberText(curve.range, responseUnit)}`).join("; ")}.`,
+      tables: [{ name: "Effects", columns: [
+        { name: "Curve", values: flat(({ x, label: one }) => Array(x.length).fill(one)), quiet: true },
+        { name: "Column", values: flat(({ x, one }) => Array(x.length).fill(one.feature)), quiet: true },
+        { name: "Value", values: joined(...curves.map(({ x }) => x)) },
+        { name: "Effect", values: joined(...curves.map(({ y }) => y)) },
+      ] }, ...tables],
+      info: { features, kinds, centered, ranges: curves.map(({ range }) => range), numICE: curves.reduce((total, { drawn }) => total + drawn.length, 0), hasGaps: gaps },
+    };
+  }
+
   // Each on copies of what it is given, taken as it is called.
   return Object.fromEntries(Object.entries({
     spectra, scores, predicted,
     loadings, loadingsHeatmap, scree, correlation, biplot, correlationLoadings,
     coefficients, importance, contributions, stability, regions, bootstrap,
     splits, cvSchemes, cvCurve, candidates, searchPath, tuning, screening, preprocessing, pipeline: pipelineFigure,
-    shapley,
+    shapley, effects,
   }).map(([name, make]) => [name, async (...given) => make(...given.map((value) => stable(value)))]));
 }

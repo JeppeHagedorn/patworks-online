@@ -20793,5 +20793,6 @@ export const plots = Object.freeze({
   preprocessing: (...args) => viaPart(plotPart, "preprocessing", args, false),
   pipeline: (...args) => viaPart(plotPart, "pipeline", args, false),
   shapley: (...args) => viaPart(plotPart, "shapley", args, false),
+  effects: (...args) => viaPart(plotPart, "effects", args, false),
 });
 // ============================================================ end of plots

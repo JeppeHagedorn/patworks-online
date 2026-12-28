@@ -798,7 +798,7 @@ print(`${model.steps.length - 1} steps before the model, ${out.at(-1)} of ${out[
 - Also called: shap plot, waterfall, feature importance plot, explain prediction, variable importance, bar chart, figure, chart
 - Needs: response
 - Model: crossValidate
-- Compare with: permutationShapley, permutationImportance, importance
+- Compare with: permutationShapley, permutationImportance, importance, effects
 - Evidence: plots_patworks.json#later.shapley; plots_patworks.json#later.importance
 
 | Option | What it does | Unit | Default | Start with |
@@ -829,6 +829,40 @@ const all = parts.baseValue + values.reduce((sum, v) => sum + v, 0);
 print(`${cal.ids[highest]}: base ${parts.baseValue.toPrecision(4)} and all parts give ${all.toPrecision(4)}, the prediction is ${parts.prediction[0].toPrecision(4)}`);
 const largest = values.reduce((k, v, i) => (Math.abs(v) > Math.abs(values[k]) ? i : k), 0);
 print(`largest part: ${names[largest]}, ${values[largest].toPrecision(3)}`);
+```
+
+## effects
+
+- Title: figure of the effect of one variable
+- Stage: model
+- Purpose: Draws how the prediction changes with the value of one variable, from partialDependence, accumulatedLocalEffects or both.
+- Use it when: You want to see the shape of what a model learned at one wavelength or one measure: straight, bent, or flat beyond some value. Draw both kinds together: where they part, the variable moves with others and the ALE is the one to believe. Grey lines that run side by side say that the variable does the same for every sample; lines that cross say that it depends on the others. The strokes at the bottom show where samples are: away from them the curve is a guess.
+- Not when: The model is linear on the spectra as they are: the line is straight, and its slope is the coefficient. One wavelength changed by itself is a spectrum that never occurs, so for spectra explain bands (permutationShapley). A curve is no cause. The lines of the samples start at different heights and can hide a small effect: ice: false shows it alone.
+- Also called: pdp, partial dependence plot, ale plot, ice curves, individual conditional expectation, response curve, figure, chart
+- Needs: response
+- Model: crossValidate
+- Compare with: partialDependence, accumulatedLocalEffects, shapley+plotImportance, coefficients
+- Evidence: plots_patworks.json#later.effects
+
+| Option | What it does | Unit | Default | Start with |
+| --- | --- | --- | --- | --- |
+| ice | A grey line for each sample behind a partial dependence | | true | true, then false for a small effect |
+| maxICE | Most of these lines, spread evenly over the samples; 0 to 1000 | lines | 200 | 200 |
+| centered | true moves the partial dependence, with the lines, so that its mean is zero; false leaves it. Without either only beside an ALE, which lies around zero | | none | leave out |
+| rug | A stroke at the bottom for each value in the data, when the dataset is given | | true | true |
+
+<!-- expect: from the lowest to the highest value at \S+: PDP -?[\d.e-]+, ALE -?[\d.e-]+ -->
+```js
+// What the value in the middle of the spectrum does to the prediction, with and without the lines of the samples.
+const fitted = await template.fit(cal);
+const at = Math.floor(cal.cols / 2); // or the column you want to know about, counted from 0
+const pdp = await pw.partialDependence(fitted, cal, { feature: at });
+const ale = await pw.accumulatedLocalEffects(fitted, cal, { feature: at });
+plot(await pw.plots.effects(pdp, cal));
+const figure = await pw.plots.effects([pdp, ale], cal, { ice: false });
+plot(figure);
+const change = (curve) => (curve.at(-1) - curve[0]).toPrecision(3);
+print(`from the lowest to the highest value at ${cal.axis[at]}: PDP ${change(pdp.partialDependence)}, ALE ${change(ale.effects)}`);
 ```
 
 ## predicted+PredictedVsActualPlot

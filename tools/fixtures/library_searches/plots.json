@@ -31,5 +31,6 @@
  "before and after": ["preprocessing+PreprocessingInspector"],
  "flow chart": ["pipeline"],
  "shap plot": ["shapley+plotImportance"],
- "waterfall": ["shapley+plotImportance"]
+ "waterfall": ["shapley+plotImportance"],
+ "ice curves": ["effects"]
 }

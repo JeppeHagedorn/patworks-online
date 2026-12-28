@@ -6158,6 +6158,7 @@ plot(await pw.plots.screening(await pw.screenPLS(stages, [1, 2, 3, 4], cal), cal
 plot(await pw.plots.preprocessing(model, beer, { colorBy: "role" }));        // the spectra after every step
 plot(await pw.plots.pipeline(model, cal, { predictions: cv }));              // the steps as boxes, with the errors
 plot(await pw.plots.shapley(parts, cal, { view: "sample", sample: "C3" }));  // what each band adds to one prediction
+plot(await pw.plots.effects([pdp, ale], cal));                               // the prediction over one variable
 ```
 
 PATworks' plots (`patworks.plot`, `patworks.plotting`), one after the other: the
