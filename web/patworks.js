@@ -3481,6 +3481,41 @@ function checkComponents({ op, components }, rows, cols) {
   throw new PatworksError("COMPONENTS_UNAVAILABLE", `${MODELS[op].name} with ${components} components needs at least that many calibration rows and variables; these give min(${rows}, ${cols}) = ${limit}.`);
 }
 
+/** Refuse a model that has neither vip() nor selectivityRatio(), or a disposed one. */
+function requirePls({ model, modelType }, what) {
+  if (!model) throw new PatworksError("STALE_HANDLE", "This fitted pipeline was disposed.");
+  if (modelType !== "pls1" && modelType !== "plsda") throw new PatworksError("UNSUPPORTED_MODEL", `${what} needs a pipeline ending with pls() or plsda(); this one ends with ${MODELS[modelType].name}.`);
+}
+
+/** The result of vip() and selectivityRatio() from the engine's scores `out`, which it frees. */
+function featureScores(fitted, method, out, options) {
+  try {
+    const positions = [];
+    out.support.forEach((keep, j) => keep && positions.push(j));
+    const { axis, columns, names } = layoutOf(fitted);
+    return {
+      method,
+      ...options,
+      components: fitted.components,
+      scores: Float64Array.from(out.scores),
+      axis,
+      columns,
+      ...(names ? { names } : {}),
+      selected: {
+        positions,
+        columns: columns && positions.map((j) => columns[j]),
+        axis: axis && Float64Array.from(positions, (j) => axis[j]),
+        ...(names ? { names: positions.map((j) => names[j]) } : {}),
+      },
+    };
+  } finally {
+    out.free();
+  }
+}
+
+/** The preprocessed calibration rows of a fitted model, their gaps imputed. */
+const calibrationRows = ({ imputation }, model, prepared, { rows, ids }) => ({ X: imputation?.numMissing ? gappedModels.get(model).completed : Float64Array.from(prepared.X), rows, ids: ids.slice() });
+
 class FittedPipeline {
   constructor(steps, model, dataset, prepared) {
     const last = steps[steps.length - 1];
@@ -3540,8 +3575,7 @@ class FittedPipeline {
     this.model = model;
     this.preprocessor = prepared.handle;
     setLayout(this, prepared);
-    // The preprocessed calibration rows, their gaps imputed: the outlier limits come from them.
-    this.calibration = { X: this.imputation?.numMissing ? gappedModels.get(model).completed : Float64Array.from(prepared.X), rows: dataset.rows, ids: dataset.ids.slice() };
+    this.calibration = calibrationRows(this, model, prepared, dataset); // the outlier limits come from them
     recordCalibrationDigest(this, steps, dataset); // normalizationReport's fitOn check
     keepRows(this, dataset); // exportModel's check of the whole pipeline
   }
@@ -3705,8 +3739,8 @@ class FittedPipeline {
 
   /**
    * Variable importance in projection (patworks.featureSelection.VIPSelector;
-   * Wold, Johansson & Cocchi 1993) of a fitted pls() pipeline, over all its
-   * components: one score per variable reaching the model (per wavelength
+   * Wold, Johansson & Cocchi 1993) of a fitted pls() or plsda() pipeline, over
+   * all its components: one score per variable reaching the model (per wavelength
    * after selectRange and the like). The mean of VIP² is 1; variables with
    * a score strictly above `threshold` (default 1, "above average") are
    * selected.
@@ -3718,67 +3752,36 @@ class FittedPipeline {
    * After a step that computes features (pca(), bands, a composite) there is
    * one score per feature: `axis` and `columns` are null and `names` has the
    * features' names, here and in `selected`.
+   * Of a plsda() it is of all classes together: which variables separate them,
+   * not which class one speaks for; with a single class every score is NaN.
    * Other models are refused (UNSUPPORTED_MODEL).
    */
   async vip(options = {}) {
     onlyOptions("vip()", options, ["threshold"]);
     const { threshold = 1 } = options;
-    this.#requirePls("vip()");
+    requirePls(this, "vip()");
     checkThreshold(threshold);
     const out = engineCall("SELECTION_FAILED", () => this.model.vip(threshold));
-    return this.#featureScores("vip", out, { threshold });
+    return featureScores(this, "vip", out, { threshold });
   }
 
   /**
    * Selectivity ratio (patworks.featureSelection.SRSelector; Rajalahti et
-   * al. 2009) of a fitted pls() pipeline: target projection of the
-   * preprocessed calibration rows on the regression vector, explained over
-   * residual variance per variable. `center` (default true) centres the
+   * al. 2009) of a fitted pls() or plsda() pipeline: target projection of the
+   * preprocessed calibration rows on the regression vector (of a plsda() on
+   * those of all classes together), explained over residual variance per
+   * variable. `center` (default true) centres the
    * rows on their column means first. Variables above `threshold` (default
    * 1) are selected. Same result as vip(), with method "sr" and `center`.
    */
   async selectivityRatio(options = {}) {
     onlyOptions("selectivityRatio()", options, ["threshold", "center"], ["center"]);
     const { threshold = 1, center = true } = options;
-    this.#requirePls("selectivityRatio()");
+    requirePls(this, "selectivityRatio()");
     checkThreshold(threshold);
     const cal = this.calibration;
     const out = engineCall("SELECTION_FAILED", () => this.model.selectivityRatio(cal.X, cal.rows, threshold, center));
-    return this.#featureScores("sr", out, { threshold, center });
-  }
-
-  #requirePls(what) {
-    if (!this.model) throw new PatworksError("STALE_HANDLE", "This fitted pipeline was disposed.");
-    if (this.modelType !== "pls1") {
-      throw new PatworksError("UNSUPPORTED_MODEL", `${what} needs a pipeline ending with pls(); this one ends with ${MODELS[this.modelType].name}.`);
-    }
-  }
-
-  #featureScores(method, out, options) {
-    try {
-      const scores = Float64Array.from(out.scores);
-      const support = out.support;
-      const positions = [];
-      support.forEach((keep, j) => keep && positions.push(j));
-      const { axis, columns, names } = layoutOf(this);
-      return {
-        method,
-        ...options,
-        components: this.components,
-        scores,
-        axis,
-        columns,
-        ...(names ? { names } : {}),
-        selected: {
-          positions,
-          columns: columns && positions.map((j) => columns[j]),
-          axis: axis && Float64Array.from(positions, (j) => axis[j]),
-          ...(names ? { names: positions.map((j) => names[j]) } : {}),
-        },
-      };
-    } finally {
-      out.free();
-    }
+    return featureScores(this, "sr", out, { threshold, center });
   }
 
   /** Release the engine's copy of the model. */
@@ -10749,6 +10752,8 @@ class FittedClassifier {
     this.centroids = Float64Array.from(model.centroids);
     this.scores = Float64Array.from(model.scores);
     this.explainedX = Float64Array.from(model.explainedX);
+    // Share of the variance of the class indicators, per component.
+    this.explainedY = Float64Array.from(model.explainedY);
     this.maxStableComponents = model.maxStableComponents;
     this.warnings = prepared.handle?.laterWarnings?.slice() ?? [];
     if (this.maxStableComponents < this.components) {
@@ -10763,6 +10768,7 @@ class FittedClassifier {
     this.model = model;
     this.preprocessor = prepared.handle;
     setLayout(this, prepared);
+    this.calibration = calibrationRows(this, model, prepared, dataset); // selectivityRatio() projects them
     recordCalibrationDigest(this, steps, dataset); // normalizationReport's fitOn check
   }
 
@@ -10831,14 +10837,6 @@ class FittedClassifier {
     throw new PatworksError("UNSUPPORTED_MODEL", "diagnostics() of a plsda() pipeline is not ported; predict() gives the scores.");
   }
 
-  async vip() {
-    throw new PatworksError("UNSUPPORTED_MODEL", "vip() needs a pipeline ending with pls(); this one ends with plsda() (VIP of PLS-DA is not ported).");
-  }
-
-  async selectivityRatio() {
-    throw new PatworksError("UNSUPPORTED_MODEL", "selectivityRatio() needs a pipeline ending with pls(); this one ends with plsda() (the selectivity ratio of PLS-DA is not ported).");
-  }
-
   /** Release the engine's copy of the model. */
   dispose() {
     freeModel(this.model);
@@ -10847,6 +10845,8 @@ class FittedClassifier {
     this.preprocessor = null;
   }
 }
+
+for (const name of ["vip", "selectivityRatio"]) Object.defineProperty(FittedClassifier.prototype, name, Object.getOwnPropertyDescriptor(FittedPipeline.prototype, name));
 
 class ClassifierPipeline {
   constructor(steps) {
@@ -11637,11 +11637,11 @@ class FittedNativeClassifier {
   }
 
   async vip() {
-    throw new PatworksError("UNSUPPORTED_MODEL", `vip() needs a pipeline ending with pls(); this one ends with ${this.modelType}().`);
+    throw new PatworksError("UNSUPPORTED_MODEL", `vip() needs a pipeline ending with pls() or plsda(); this one ends with ${this.modelType}().`);
   }
 
   async selectivityRatio() {
-    throw new PatworksError("UNSUPPORTED_MODEL", `selectivityRatio() needs a pipeline ending with pls(); this one ends with ${this.modelType}().`);
+    throw new PatworksError("UNSUPPORTED_MODEL", `selectivityRatio() needs a pipeline ending with pls() or plsda(); this one ends with ${this.modelType}().`);
   }
 
   /** Release the engine's copy of the model. */
@@ -11851,11 +11851,11 @@ class FittedNeighborRegression {
   }
 
   async vip() {
-    throw new PatworksError("UNSUPPORTED_MODEL", "vip() needs a pipeline ending with pls(); this one ends with knnRegression().");
+    throw new PatworksError("UNSUPPORTED_MODEL", "vip() needs a pipeline ending with pls() or plsda(); this one ends with knnRegression().");
   }
 
   async selectivityRatio() {
-    throw new PatworksError("UNSUPPORTED_MODEL", "selectivityRatio() needs a pipeline ending with pls(); this one ends with knnRegression().");
+    throw new PatworksError("UNSUPPORTED_MODEL", "selectivityRatio() needs a pipeline ending with pls() or plsda(); this one ends with knnRegression().");
   }
 
   dispose() {
@@ -14374,11 +14374,11 @@ class FittedMixturePipeline {
   }
 
   async vip() {
-    throw new PatworksError("UNSUPPORTED_MODEL", `vip() needs a pipeline ending with pls(); this one ends with ${this.modelType}().`);
+    throw new PatworksError("UNSUPPORTED_MODEL", `vip() needs a pipeline ending with pls() or plsda(); this one ends with ${this.modelType}().`);
   }
 
   async selectivityRatio() {
-    throw new PatworksError("UNSUPPORTED_MODEL", `selectivityRatio() needs a pipeline ending with pls(); this one ends with ${this.modelType}().`);
+    throw new PatworksError("UNSUPPORTED_MODEL", `selectivityRatio() needs a pipeline ending with pls() or plsda(); this one ends with ${this.modelType}().`);
   }
 
   /** Release the engine's copy of the model. */

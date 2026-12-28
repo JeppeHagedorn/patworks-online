@@ -27,6 +27,7 @@
 
 use crate::bias_correction::median;
 use crate::error::{Error, Result};
+use crate::feature_selection::{pooled_selectivity_ratios, selectivity_ratios_of};
 use crate::fitted_scalers::{
     FittedGroupCenter, FittedImputer, GroupCenter, GroupLabels, ImputerOptions, Strategy,
 };
@@ -384,12 +385,15 @@ pub enum PrepStep {
         threshold: f64,
         scores: Vec<f64>,
     },
-    /// SRSelector: the model's regression vector (`Estimator.Coef`); the
-    /// ratios are computed on the rows it is fitted on.
+    /// SRSelector: the model's regression vectors (`Estimator.Coef`, q x p;
+    /// JSON has a plain list for one, a list of lists for several); the ratios
+    /// are computed on the rows it is fitted on. `rank`: as in
+    /// [`crate::feature_selection::pooled_selectivity_ratios`].
     Sr {
         threshold: f64,
         center: bool,
-        coef: Vec<f64>,
+        coef: Mat,
+        rank: Option<usize>,
     },
 }
 
@@ -444,26 +448,46 @@ fn threshold_of(o: &Value, what: &str) -> Result<f64> {
     }
 }
 
+fn no_model(key: &str, what: &str) -> Error {
+    Error::new(
+        "patworks:featureSelection:InvalidModel",
+        format!("{what} needs a fitted PLS model: give the fitted pipeline (its {key} are what the step keeps of it)."),
+    )
+}
+
 /// A numeric list (null read as NaN, as JSON writes NaN).
-fn numbers(o: &Value, key: &str, what: &str) -> Result<Vec<f64>> {
-    let model = || {
-        Error::new(
-            "patworks:featureSelection:InvalidModel",
-            format!("{what} needs a fitted PLS model: give the fitted pipeline (its {key} are what the step keeps of it)."),
-        )
-    };
-    let items = o.get_ci(key).and_then(Value::as_array).ok_or_else(model)?;
-    if items.is_empty() {
-        return Err(model());
-    }
+fn numbers(items: Option<&Value>, key: &str, what: &str) -> Result<Vec<f64>> {
+    let items = items
+        .and_then(Value::as_array)
+        .filter(|items| !items.is_empty())
+        .ok_or_else(|| no_model(key, what))?;
     items
         .iter()
         .map(|v| match v {
             Value::Number(x) => Ok(*x),
             Value::Null => Ok(f64::NAN),
-            _ => Err(model()),
+            _ => Err(no_model(key, what)),
         })
         .collect()
+}
+
+/// SRSelector's Coef: a numeric list, or one list of the same length for each
+/// response.
+fn regression_vectors(o: &Value) -> Result<Mat> {
+    let (key, what) = ("Coef", "SRSelector");
+    let given = o.get_ci(key);
+    let rows = match given.and_then(Value::as_array) {
+        Some(lists) if lists.iter().any(|v| v.as_array().is_some()) => lists
+            .iter()
+            .map(|v| numbers(Some(v), key, what))
+            .collect::<Result<Vec<_>>>()?,
+        _ => vec![numbers(given, key, what)?],
+    };
+    let cols = rows[0].len();
+    if rows.iter().any(|row| row.len() != cols) {
+        return Err(no_model(key, what));
+    }
+    Mat::new(rows.len(), cols, rows.concat())
 }
 
 fn only(o: &Value, keys: &[&str], what: &str) -> Result<()> {
@@ -489,21 +513,37 @@ impl PrepStep {
                 only(&o, &["Threshold", "FeatureScores"], "VIPSelector")?;
                 Ok(PrepStep::Vip {
                     threshold: threshold_of(&o, "VIPSelector")?,
-                    scores: numbers(&o, "FeatureScores", "VIPSelector")?,
+                    scores: numbers(o.get_ci("FeatureScores"), "FeatureScores", "VIPSelector")?,
                 })
             }
             Some("SRSelector") => {
-                only(&o, &["Threshold", "Center", "Coef"], "SRSelector")?;
+                only(&o, &["Threshold", "Center", "Coef", "Rank"], "SRSelector")?;
                 let center = match o.get_ci("Center").filter(|v| !matches!(v, Value::Null)) {
                     None => true,
                     Some(v) => v
                         .as_bool()
                         .ok_or_else(|| invalid("SRSelector: Center must be true or false."))?,
                 };
+                let threshold = threshold_of(&o, "SRSelector")?;
+                let coef = regression_vectors(&o)?;
+                let rank = match o.get_ci("Rank").filter(|v| !matches!(v, Value::Null)) {
+                    None => None,
+                    Some(Value::Number(r)) if r.fract() == 0.0 && (0.0..=coef.rows as f64).contains(r) => {
+                        Some(*r as usize)
+                    }
+                    Some(other) => {
+                        return Err(invalid(format!(
+                            "SRSelector: Rank must be a whole number from 0 to {}, the regression vectors in Coef; got {}.",
+                            coef.rows,
+                            other.to_json()
+                        )))
+                    }
+                };
                 Ok(PrepStep::Sr {
-                    threshold: threshold_of(&o, "SRSelector")?,
+                    threshold,
                     center,
-                    coef: numbers(&o, "Coef", "SRSelector")?,
+                    coef,
+                    rank,
                 })
             }
             _ => Err(invalid(
@@ -537,10 +577,19 @@ impl PrepStep {
                 threshold,
                 center,
                 coef,
+                rank,
             } => {
                 members.push(("Threshold".into(), Value::Number(*threshold)));
                 members.push(("Center".into(), Value::Bool(*center)));
-                members.push(("Coef".into(), list(coef)));
+                let vectors = if coef.rows == 1 {
+                    list(&coef.data)
+                } else {
+                    Value::Array((0..coef.rows).map(|k| list(coef.row(k))).collect())
+                };
+                members.push(("Coef".into(), vectors));
+                if let Some(rank) = rank {
+                    members.push(("Rank".into(), Value::Number(*rank as f64)));
+                }
             }
         }
         Value::Object(members)
@@ -591,18 +640,23 @@ impl PrepStep {
                 threshold,
                 center,
                 coef,
+                rank,
             } => {
-                if x.cols != coef.len() {
+                if x.cols != coef.cols {
                     return Err(Error::new(
                         "patworks:estimator:FeatureMismatch",
                         format!(
                             "X must have the final PLS model predictor width ({}); it has {} variables here.",
-                            coef.len(),
+                            coef.cols,
                             x.cols
                         ),
                     ));
                 }
-                let scores = crate::feature_selection::selectivity_ratios_of(coef, x, *center)?;
+                let scores = if coef.rows == 1 {
+                    selectivity_ratios_of(&coef.data, x, *center)?
+                } else {
+                    pooled_selectivity_ratios(coef, x, *center, *rank)?
+                };
                 FittedPrep::select("SRSelector", scores, *threshold)
             }
         };
@@ -777,6 +831,7 @@ mod tests {
             r#"{"op":"FittedImputer","strategy":"median"}"#,
             r#"{"op":"VIPSelector","threshold":0.5,"featureScores":[1,null,2]}"#,
             r#"{"op":"SRSelector","center":false,"coef":[1,2]}"#,
+            r#"{"op":"SRSelector","coef":[[1,2],[-1,-2]],"rank":1}"#,
         ] {
             let s = step(json);
             assert_eq!(
@@ -799,11 +854,30 @@ mod tests {
             PrepStep::from_json(&bad).unwrap_err().id,
             "patworks:featureSelection:InvalidThreshold"
         );
-        let bad = Value::parse(r#"{"op":"SRSelector"}"#).unwrap();
-        assert_eq!(
-            PrepStep::from_json(&bad).unwrap_err().id,
-            "patworks:featureSelection:InvalidModel"
-        );
+        for bad in [
+            r#"{"op":"SRSelector"}"#,
+            r#"{"op":"SRSelector","coef":[[1,2],[3]]}"#,
+            r#"{"op":"SRSelector","coef":[[1,2],3]}"#,
+            r#"{"op":"SRSelector","coef":[[],[]]}"#,
+        ] {
+            assert_eq!(
+                PrepStep::from_json(&Value::parse(bad).unwrap())
+                    .unwrap_err()
+                    .id,
+                "patworks:featureSelection:InvalidModel",
+                "{bad}"
+            );
+        }
+        for rank in ["-1", "1.5", "3", "true"] {
+            let bad = format!(r#"{{"op":"SRSelector","coef":[[1,2],[3,4]],"rank":{rank}}}"#);
+            assert_eq!(
+                PrepStep::from_json(&Value::parse(&bad).unwrap())
+                    .unwrap_err()
+                    .id,
+                "patworks:preprocessing:InvalidOption",
+                "{bad}"
+            );
+        }
     }
 
     #[test]

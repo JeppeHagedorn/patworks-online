@@ -1266,7 +1266,7 @@ impl PcaModel {
 /// Port of `patworks.featureSelection.VIPSelector` and `SRSelector`.
 #[cfg(any(feature = "start", feature = "extra"))]
 #[wasm_bindgen]
-pub struct FeatureScores(core::FeatureSelection);
+pub struct FeatureScores(pub(crate) core::FeatureSelection);
 
 #[cfg(any(feature = "start", feature = "extra"))]
 #[wasm_bindgen]

@@ -184,6 +184,16 @@ impl Plsda {
         self.classes.len()
     }
 
+    /// The rank of `Coef` and of any `X Coef'`: the class columns sum to one,
+    /// so at most classes - 1 of them are independent, and each component
+    /// adds one direction. For
+    /// [`crate::feature_selection::pooled_selectivity_ratios`].
+    pub fn coefficient_rank(&self) -> usize {
+        self.pls
+            .max_stable_components
+            .min(self.num_classes().saturating_sub(1))
+    }
+
     /// n x A predictor scores of new samples (as `Pls2::transform`).
     pub fn transform(&self, x: &Mat) -> Result<Mat> {
         self.pls.transform(x)
