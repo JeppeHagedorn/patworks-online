@@ -405,7 +405,7 @@ export const MODELS = {
   // ---- explain
   // ---- impute
   // ---- svm
-  SVR: { ...laterRegressor, responses: SO_FAR },
+  SVR: { ...laterRegressor, responses: "several" },
   SVMDA: laterClassifier,
   OneClassSVM: laterDetector,
   // ---- projection

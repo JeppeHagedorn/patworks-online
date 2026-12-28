@@ -446,6 +446,27 @@ console.log("\nbootstrapPLS() of several responses\n");
   await refused("a step that learns from one response", () => pw.bootstrapPLS(P(pw.oplec(), pw.pls({ components: 2 })), cal, quick), "SEVERAL_RESPONSES", "oplec() takes one response");
 }
 
+// ------------------------------------------------------------ around the models of the later families
+
+console.log("\nCombined, corrected and with intervals: the models of the later families\n");
+for (const [name, last] of Object.entries({ "svr()": pw.svr() })) {
+  const template = P(pw.meanCenter(), last);
+  const values = async (fitted, d = test) => list((await fitted.predict(d)).values);
+  const own = await values(await template.fit(cal));
+  const around = await pw.splitConformal(template, { coverage: 0.8 }).fit(cal);
+  const { width } = around.interval();
+  check(`splitConformal() of ${name}: fitted on the training rows, with a width for each response`, same(await values(around), await values(await template.fit(cal.take(around.trainingIndices)))) && width.length === 3 && same(list((await around.predict(test)).upper), (await values(around)).map((v, k) => v + width[k % 3])));
+  const other = P(pw.pls({ components: 2 }));
+  const [two, second] = [await values(await pw.predictionEnsemble([template, other]).fit(cal)), await values(await other.fit(cal))];
+  check(`predictionEnsemble() with ${name}: the mean of the members`, two.length === own.length && two.every((v, k) => Math.abs(v - (own[k] + second[k]) / 2) <= 1e-12 * Math.max(1, Math.abs(v))));
+  const { model, statistics } = await pw.correctBias(await template.fit(cal), test);
+  const scored = await pw.evaluate(test, await model.predict(test));
+  check(`correctBias() of ${name}: a line for each response, after which no bias is left`, statistics.slope.length === 3 && scored.perResponse.every(({ bias, referenceSD }) => Math.abs(bias) <= 1e-9 * referenceSD), scored.perResponse.map(({ bias }) => bias).join());
+  const test_ = await pw.permutationTest(template, cal, { numPermutations: 1, cv: { folds: 3 } });
+  const { rmse } = await pw.crossValidate(template, cal, { folds: 3 });
+  check(`permutationTest() of ${name}: its statistic is the mean RMSECV`, Math.abs(test_.observedStatistic - rmse) <= 1e-12 * rmse);
+}
+
 // ------------------------------------------------------------ what is told of them
 
 /** Models of all three responses: what is around others, and what they are made of. */
@@ -458,6 +479,7 @@ const MODELS = {
   "biasCorrected() of a pls()": await pw.biasCorrected(joint).fit(test),
   "biasCorrected() of an ensemble": await pw.biasCorrected(await pw.predictionEnsemble(members, { method: "median" }).fit(cal), { useSlope: false }).fit(test),
   "a knnRegression() pipeline": await P(pw.knnRegression({ neighbors: 3 })).fit(cal),
+  "an svr() pipeline": await P(pw.svr()).fit(cal),
 };
 const blocks = await pw.multiBlockRegressor({ estimator: pw.pls({ components: 2 }) }).fit({ low: cal, high: cal });
 

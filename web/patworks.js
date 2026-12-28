@@ -3342,7 +3342,7 @@ class Predictions {
 }
 
 /** Several responses predicted together: the class of their predictions, and how evaluate() scores them. */
-const severalPart = laterPart("The functions for several responses", () => import("./responses.js"), () => ({ checkFoldGroups, checkSplitGroups, classMetric, ClassPredictions, heldLabels, nativeScore, requireClasses, SCORINGS, unassignedHeld, ClassifierPipeline, Dataset, FittedNeighborRegression, FittedPipeline, FittedRegressor, MODELS, PLS_ALGORITHMS, PatworksError, Predictions, checkAxis, checkComponents, checkDataset, checkInput, checkModelData, core, countedResponses, crossValidateOptions, cvCode, cvScorer, declared, emLog, emStages, engineCall, errorOption, estimatorRows, evaluate, extraPart, filterWarnings, fitPreprocessing, fitRegressorModel, foldDesign, frozenCopy, gappedModels, groupSpellingWarnings, heldOut, heldOutRows, imputationOf, influenceOf, interpolation, keepRows, kernelTable, keepsGaps, laterFiles, leakWarnings, METRIC_NAMES, missingFitOptions, modelError, modelsCall, modelWithGaps, nativeError, NO_CURVE, onceHere, oneBeside, onlyOptions, pipeline, planOf, pooledRMSE, predictedValues, readInfluence, recordCalibrationDigest, refitFailure, refitFolds, regressorError, resolvePlan, responsePositions, rowBlock, rowsApart, rowsOf2, outlierTable, scoredCV, scoreResponse, scriptName, setLayout, SPLIT_KEYS, splitDesign, splitError, splitOnly, studentizedOf, unstable, viaCopies, withGaps, workflowFolds, xengine }));
+const severalPart = laterPart("The functions for several responses", () => import("./responses.js"), () => ({ checkFoldGroups, checkSplitGroups, classMetric, ClassPredictions, heldLabels, nativeScore, requireClasses, SCORINGS, unassignedHeld, ClassifierPipeline, Dataset, FittedNeighborRegression, FittedPipeline, FittedRegressor, MODELS, PLS_ALGORITHMS, PatworksError, Predictions, checkAxis, checkComponents, checkDataset, checkInput, checkModelData, core, countedResponses, crossValidateOptions, cvCode, cvScorer, declared, emLog, emStages, engineCall, errorOption, estimatorRows, evaluate, extraPart, filterWarnings, fitPreprocessing, fitRegressorModel, foldDesign, frozenCopy, gappedModels, groupSpellingWarnings, heldOut, heldOutRows, imputationOf, influenceOf, interpolation, keepRows, kernelTable, keepsGaps, LATER, laterFiles, laterInput, leakWarnings, METRIC_NAMES, missingFitOptions, modelError, modelsCall, modelWithGaps, nativeError, NO_CURVE, onceHere, oneBeside, onlyOptions, pipeline, planOf, pooledRMSE, predictedValues, readInfluence, recordCalibrationDigest, refitFailure, refitFolds, regressorError, resolvePlan, responsePositions, rowBlock, rowsApart, rowsOf2, outlierTable, scoredCV, scoreResponse, scriptName, setLayout, SPLIT_KEYS, splitDesign, splitError, splitOnly, studentizedOf, unstable, viaCopies, withGaps, workflowFolds, xengine }));
 
 /** Predictions of the rows `ids` of `dataset` by a model that was fitted without them: of its response, or of its several (whose part is then here). */
 const heldOut = (ids, values, dataset) => (dataset.responseNames.length > 1 ? severalPart.now.predictionsOf(ids, values, dataset) : new Predictions(ids, values, dataset.responseName, dataset.responseUnit));
@@ -15461,8 +15461,7 @@ class FittedRegressor {
     this.components = last.components ?? null;
     this.axis = dataset.axis.slice();
     this.axisUnit = dataset.axisUnit;
-    this.responseName = dataset.responseName;
-    this.responseUnit = dataset.responseUnit;
+    Object.assign(this, responsesOf(dataset));
     this.trainIds = dataset.ids.slice();
     setLayout(this, prepared);
     // The fitted model's properties (PATworks' names in camelCase): see README.
@@ -15498,7 +15497,7 @@ class FittedRegressor {
     if (apart) return rowsApart(this, dataset, "predict()", (data) => this.predict(data));
     const X = regressorRows(this, dataset);
     const values = Float64Array.from(dataset.rows ? this.#viewed(dataset, () => this.model.predict(X, dataset.rows)) : []);
-    if (LATER[this.modelType]) familiesPart.now.requirePredicted(this.modelType, values, dataset, Number.isFinite);
+    if (LATER[this.modelType]) familiesPart.now.requirePredicted(this.modelType, values, dataset, Number.isFinite, this.responseNames?.length);
     return predictionsOf(dataset.ids.slice(), values, this, rowWarnings(this.preprocessor));
   }
 
@@ -19849,11 +19848,11 @@ const familyNeeds = () => ({
   ClassPredictions, Dataset, FittedNativeClassifier, FittedRegressor, PatworksError, Predictions,
   checkDataset, engineCall, errorOption, fitPreprocessing, onlyOptions, preparedRows, regressorError, regressorFailure, regressorRows, requireFinite, requireFiniteSpectra, rowsApart, shown, stable,
   engine: () => morePart.now,
-  families: familiesPart.now,
+  families: familiesPart.now, severalPart,
 });
 
 /** The machinery that the families share: the chain of steps with one of theirs in it, and their fitted classifier. */
-const familiesPart = laterPart("The later families", () => import("./families.js"), () => ({ ClassPredictions, Dataset, FittedNativeClassifier, LATER, PatworksError, declared, errorOption, fitPreprocessing, laterEntry, laterInput, onlyOptions, preparedRows, regressorError, resolvedLater, rowsApart, answerNames, asksFor, withheld, withY }));
+const familiesPart = laterPart("The later families", () => import("./families.js"), () => ({ ClassPredictions, Dataset, FittedNativeClassifier, LATER, PatworksError, declared, errorOption, fitPreprocessing, laterEntry, laterInput, onlyOptions, preparedRows, regressorError, requireFinite, resolvedLater, rowsApart, answerNames, asksFor, severalPart, withheld, withY }));
 
 /** laterPart() of a family: its file, with the engine's third module and families.js. */
 const familyPart = (what, load, needs) => laterPart(what, () => Promise.all([load(), morePart.get(), familiesPart.get()]).then(([file]) => file), () => ({ ...familyNeeds(), ...needs?.() }));
@@ -20233,7 +20232,8 @@ const machineOptions = {
  * between samples / √2), `degree` (3) and `coef0` (1); `scale` (true).
  * `tolerance` (1e-3), `maxIterations` (100000) and `cacheSizeMB` (128) are the
  * solver's. For whole spectra put pca() scores in front. A fitted one
- * has diagnostics(dataset) and, in `details`, the solution.
+ * has diagnostics(dataset) and, in `details`, the solution. Several responses
+ * get a machine each.
  */
 export const svr = later(svmPart, "svr()", "SVR", { type: ["epsilon", choice("epsilon", "nu")], boxConstraint: [1, number({ positive: true })], epsilon: [0.1, number({ nonNegative: true })], nu: [0.5, share], ...machineOptions });
 /**

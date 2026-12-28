@@ -14,7 +14,7 @@ What each status means:
 
 A page view reproduces the question a PATworks plot answers, not its options or its look. A plot is ported when `pw.plots` answers the same question with the same numbers, from a script and in the Library; its look and MATLAB's linked windows are not. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser; rows added in wave 10 were not judged (–). No status claims equality with MATLAB, which has not been run.
 
-Summary: 231 ported, 35 partly ported, 0 in progress, 0 planned, 0 waiting for a real need, 21 excluded, 20 page view, 36 page view in part, 42 no page view yet (of 385).
+Summary: 232 ported, 34 partly ported, 0 in progress, 0 planned, 0 waiting for a real need, 21 excluded, 20 page view, 36 page view in part, 42 no page view yet (of 385).
 
 The 385 rows name 405 of the 410 public functions and classes; the other 5 are old names kept for compatibility, noted at the row of the current name.
 
@@ -152,7 +152,7 @@ The 385 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `SBC` | ported | medium | easy | `pw.sbc({ analyteSpectrum, numNoiseComponents, regularization, center, scale, concentrationOffset }).fit(noise)`; coefficients, unit response, noise SD, noise eigenvalues and rank in `details`; fit takes no responses, so `NoiseCalibrationOnly` cannot arise; no `diagnostics`/`score` (use `pw.evaluate`) |
 | `SplitConformalRegressor` | ported | medium | easy | JS `pw.splitConformal()` around a pls/pcr/mlr, huberPls/kernelPls/locallyWeightedPls/lssvm/sport, cls/pacls or knnRegression pipeline or a `predictionEnsemble()`: makeSplits hold-out on MATLAB's `mt19937ar`, whole groups (`groups: true` or the name of a column, for GroupField), marginal and joint scores of one or several responses, `fitCalibration`, finite-sample quantile; no arbitrary MATLAB estimators, SampleMetadataFields (the dataset's columns go with its rows) or saved models |
 | `SPORT` | ported | medium | easy | pipeline model `pw.sport({ views, components })`: views are lists of unsupervised preprocessing steps; per-view contributions; no selector steps inside views |
-| `SVR` | partly ported | low | moderate | pipeline model `pw.svr()`: Type "epsilon" and "nu", BoxConstraint, Epsilon, Nu, the four kernels, KernelScale, Degree, Coef0, Scale, Tolerance, MaxIterations, CacheSizeMB; PATworks' solver (`+internal/+kernel/smoSolve.m`) step by step, no random numbers; the solution in `details`, `fitted.diagnostics(dataset)`, score as `evaluate().r2`; says when the solver stopped early; missing: several responses (PATworks fits one machine for each); no NJobs (one thread) |
+| `SVR` | ported | low | moderate | pipeline model `pw.svr()`: Type "epsilon" and "nu", BoxConstraint, Epsilon, Nu, the four kernels, KernelScale, Degree, Coef0, Scale, Tolerance, MaxIterations, CacheSizeMB; PATworks' solver (`+internal/+kernel/smoSolve.m`) step by step, no random numbers; the solution in `details`, `fitted.diagnostics(dataset)`, score as `evaluate().r2`; says when the solver stopped early; one or several responses, a machine for each (Models, FittedEpsilon, Coef and Intercept in `details.perResponse`); no NJobs (one thread) |
 
 ## classification
 

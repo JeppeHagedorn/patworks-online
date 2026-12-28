@@ -5,7 +5,7 @@
 - Title: support vector regression
 - Stage: model
 - Purpose: Regression for curved relations that lets small errors be and counts large ones by their size, not its square.
-- Use it when: The relation is curved, or a few reference values may be wrong: each sample can pull at the model only as hard as boxConstraint allows. Put PCA in front, with about as many scores as PLS needs components, then tune boxConstraint and the kernel by cross-validation.
+- Use it when: The relation is curved, or a few reference values may be wrong: each sample can pull at the model only as hard as boxConstraint allows. Put PCA in front, with about as many scores as PLS needs components, then tune boxConstraint and the kernel by cross-validation. Several responses get a machine each and share the options; where one needs others, fit it alone.
 - Not when: You give it whole spectra with the defaults: much worse than PLS on beer. Three numbers must be tuned together (boxConstraint, epsilon, kernelScale), and the best of many tries looks better than it is: on 6 scores of beer the RMSECV was a tenth lower than that of PLS at its best, the error on the test samples a tenth higher. Keep samples aside to judge it. Far outside the calibration the rbf kernel gives one constant, without a warning. PLS is quicker and easier to explain.
 - Also called: support vector machine regression, svm, svm regressor, support vector regressor, svr, epsilon svr, nu svr, nonlinear, nonlinear model, rbf, kernel, machine learning
 - Needs: response

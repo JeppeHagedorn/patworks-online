@@ -653,13 +653,12 @@ console.log("\nBehind the steps that fill gaps, read columns and compute feature
     check(`${name} before each of the three: as the step alone and the machine behind it, in a fold too`, !wrong.length, wrong.join("; "));
   }
 
-  // Several responses: the machine that learns one says so, the others learn none of them.
+  // Several responses: a machine for each (SVMFamilyTest.m, svrFitsOneModelPerResponse; check_responses.mjs holds every method and route to the bit).
   const two = several(data);
-  const refused = await refusal(() => pw.pipeline(pw.svr()).fit(two));
-  check("svr() takes one response, and says how to choose it and that PATworks takes several", /^SEVERAL_RESPONSES: svr\(\) /.test(refused) && refused.includes('data.response("Moisture")') && refused.includes("PATworks takes several"), refused);
-  check("... and each by itself is fitted", said(await (await pw.pipeline(pw.svr()).fit(two.response("Moisture"))).predict(two)) === said(await (await pw.pipeline(pw.svr()).fit(data)).predict(data)));
+  const each = await pw.pipeline(pw.svr()).fit(two);
+  check("svr() fits a machine for each of several responses: the first is that of the response alone", String((await each.predict(two)).response("Moisture").values) === String((await (await pw.pipeline(pw.svr()).fit(data)).predict(data)).values) && each.details.perResponse.map(({ response }) => response).join() === "Moisture,Double");
   const looks = await refusal(async () => (await pw.pipeline(pw.svr()).fit(data)).diagnostics(two));
-  check("... diagnostics() of samples with two is refused by that name", looks.startsWith("SEVERAL_RESPONSES"), looks);
+  check("... of a machine of one, diagnostics() of samples with two is refused by that name", looks.startsWith("SEVERAL_RESPONSES"), looks);
   const beside = await (await pw.pipeline(pw.svmda()).fit(two)).diagnostics(two);
   check("svmda() learns none: the same with two", String(beside.labels) === String((await (await pw.pipeline(pw.svmda()).fit(data)).diagnostics(data)).labels));
 

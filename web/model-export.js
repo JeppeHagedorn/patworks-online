@@ -197,7 +197,7 @@ export function functions({ Dataset, FittedFeatureSchema, FittedPipeline, Patwor
   function asPipeline(given) {
     if (!given || typeof given !== "object" || !exportRows.get(given)?.parts) return given;
     const { fitted, model } = given;
-    if (isSeveral(fitted)) return Object.assign(Object.create(Object.getPrototypeOf(fitted)), fitted, { model }); // (an lssvm() of several responses, which exportStages refuses)
+    if (isSeveral(fitted)) return Object.assign(Object.create(Object.getPrototypeOf(fitted)), fitted, { model }); // (an lssvm() or an svr() of several responses, which exportStages refuses)
     return fitted.modelType ? new FittedMachine(given) : new FittedScores(given);
   }
 
@@ -229,7 +229,7 @@ export function functions({ Dataset, FittedFeatureSchema, FittedPipeline, Patwor
     }
     if (!fitted.model) throw new PatworksError("STALE_HANDLE", "This fitted pipeline was disposed.");
     if (isSeveral(fitted) && fitted.modelType !== "pls1") {
-      if (["knnRegression", "KernelPLS", "LocallyWeightedPLS"].includes(fitted.modelType)) throw notExported(what, `a ${fitted.modelType} pipeline`); // (of one response neither)
+      if (!["pcr", "mlr", "LSSVM", "SVR"].includes(fitted.modelType)) throw notExported(what, `a ${fitted.modelType} pipeline`); // (of one response neither)
       throw exportFail("UnsupportedExport", `${what} writes a pls() of several responses, and no other model of several yet: fit one for each response, template.fit(data.response(${JSON.stringify(fitted.responseNames[0])})), and export these.`);
     }
     if (fitted instanceof FittedMachine) fitted.checked(allowTrainingData);

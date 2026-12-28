@@ -5388,7 +5388,7 @@ fitted.details;                  // fittedKernelScale, supportIndices, coefficie
 pw.svr({ type: "nu", nu: 0.3 }); // the share of samples outside the tube sets its width
 ```
 
-`regression.SVR` for one response: both types, the four kernels, PATworks'
+`regression.SVR`, complete: both types, the four kernels, PATworks'
 solver (`smoSolve`: second-order working sets of Fan, Chen and Lin 2005, no
 shrinking) with its start, order of steps and stopping rule. No random numbers.
 
@@ -5405,9 +5405,12 @@ sigmoid kernel the problem can have several optima: there the kernel's formula
 and the optimality conditions are checked, not libsvm's solution. Not compared
 with MATLAB.
 
-Differences from PATworks: one response, where PATworks fits a machine for each
-of several; a dataset with several is refused with the advice to take one,
-`data.response(name)`. A fit whose
+Several responses get a machine each, with one set of options, as in PATworks:
+each is what a machine of it alone is, to the last bit. `details` then has what
+they share, `converged` (all of them) and `perResponse`, an entry for each;
+`diagnostics()` too.
+
+Differences from PATworks: a fit whose
 kernel values overflow is refused (`patworks:regression:NumericalRange`), where
 PATworks can return a model of zeros that is marked as not converged.
 `warnings` says when the solver stopped early and when the tube holds every

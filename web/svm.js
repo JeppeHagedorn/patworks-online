@@ -63,17 +63,27 @@ export function functions({ Dataset, FittedRegressor, PatworksError, engine, eng
   /** What the steps before `fitted` said of the rows it has just been given: { warnings }, or nothing. */
   const ofTheRows = ({ preprocessor }) => (preprocessor?.rowWarnings?.length ? { warnings: preprocessor.rowWarnings.slice() } : {});
 
+  /**
+   * A machine for each response. Of several `details` has what they share,
+   * whether all converged, and perResponse: an entry for each with what is its
+   * own, as `details` of one response has it.
+   */
   class FittedSvr extends FittedRegressor {
     constructor(steps, model, dataset, prepared) {
       super(steps, model, dataset, prepared);
-      const { convergence, coefficients, fittedEpsilon } = this.details;
       const last = steps[steps.length - 1];
-      const stopped = unfinished(convergence, last);
-      this.doubts = unfinishedDoubt(convergence, last);
-      if (stopped) this.warnings.push(stopped);
-      else if (dataset.y.every((v) => v === dataset.y[0])) this.warnings.push(`Every calibration sample has the reference value ${dataset.y[0]}, so the model predicts that value for every spectrum. It takes samples that differ to learn from.`);
-      else if (!coefficients.length) this.warnings.push(`All samples fit in a tube of ± ${Number(fittedEpsilon).toPrecision(3)} around one value, so the model predicts that value for every spectrum. Choose a smaller ${last.type === "nu" ? "tolerance or a larger nu" : "epsilon"}.`);
+      this.doubts = [];
+      families.everyResponse(this, dataset, (own, y, name) => this.#learned(own, y, name, last));
       keepEngine(this, dataset); // for exportModel()
+    }
+
+    /** What to say of a machine: `name` begins it. */
+    #learned({ response, convergence, coefficients, fittedEpsilon }, y, name, last) {
+      const stopped = unfinished(convergence, last);
+      for (const text of unfinishedDoubt(convergence, last)) this.doubts.push(name ? text.replace("the solver", `the solver for ${JSON.stringify(response)}`) : text);
+      if (stopped) this.warnings.push(`${name}${stopped}`);
+      else if (y.every((v) => v === y[0])) this.warnings.push(`${name}Every calibration sample has the reference value ${y[0]}, so the model predicts that value for every spectrum. It takes samples that differ to learn from.`);
+      else if (!coefficients.length) this.warnings.push(`${name}All samples fit in a tube of ± ${Number(fittedEpsilon).toPrecision(3)} around one value, so the model predicts that value for every spectrum. Choose a smaller ${last.type === "nu" ? "tolerance or a larger nu" : "epsilon"}.`);
     }
 
     /**
@@ -82,26 +92,36 @@ export function functions({ Dataset, FittedRegressor, PatworksError, engine, eng
      * null where a reference is missing), and the solution: the support
      * samples with their dual coefficients, bias (in standard deviations of
      * the response), epsilon (half-width of the tube, in its unit) and how the
-     * solver ended.
+     * solver ended. Of several responses predictions and residuals are row by
+     * row (rows x cols), the squares are summed over a row, and from `metrics`
+     * on it is in perResponse, an entry for each.
      */
     async diagnostics(dataset) {
       if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "diagnostics() of an svr() pipeline needs the samples to look at: diagnostics(dataset).");
-      const reference = Float64Array.from(dataset.y); // before the await
+      const reference = families.referencesOf(this, dataset, "diagnostics()"); // before the await
       const { ids, values: predictions, warnings } = await this.predict(dataset);
       const residuals = reference.map((v, i) => v - predictions[i]);
-      const { supportIndices, coefficients, bias, fittedEpsilon, converged, convergence } = this.details;
+      const { perResponse, converged: all } = this.details;
+      const cols = perResponse?.length ?? 1;
+      const own = ({ supportIndices, coefficients, bias, fittedEpsilon, converged, convergence }, j) => {
+        const [truth, predicted] = [reference, predictions].map((values) => families.columnOf(values, cols, j));
+        return {
+          metrics: ids.length && truth.every(Number.isFinite) ? scoreResponse(truth, predicted) : null,
+          supportIds: supportIndices.map((i) => this.trainIds[i]),
+          dualCoefficients: Float64Array.from(coefficients),
+          bias,
+          epsilon: fittedEpsilon,
+          converged,
+          convergence: { ...convergence },
+        };
+      };
       return {
         ids,
         predictions,
         residuals,
-        squaredResiduals: residuals.map((e) => e * e),
-        metrics: ids.length && reference.every(Number.isFinite) ? scoreResponse(reference, predictions) : null,
-        supportIds: supportIndices.map((i) => this.trainIds[i]),
-        dualCoefficients: Float64Array.from(coefficients),
-        bias,
-        epsilon: fittedEpsilon,
-        converged,
-        convergence: { ...convergence },
+        squaredResiduals: families.squaredRows(residuals, cols),
+        ...families.shapeOf(this, ids.length),
+        ...(perResponse ? { converged: all, perResponse: perResponse.map((details, j) => ({ response: details.response, ...own(details, j) })) } : own(this.details, 0)),
         ...(warnings && { warnings }),
       };
     }
@@ -255,6 +275,7 @@ export function functions({ Dataset, FittedRegressor, PatworksError, engine, eng
       SVR: {
         fit: (step, { X, y, rows, cols }) => engine().SvrModel.fit(X, y, rows, cols, step.type, step.boxConstraint, step.epsilon, step.nu, ...shared(step)),
         Fitted: FittedSvr,
+        each: ["xMean", "xScale", "fittedKernelScale"],
       },
     },
   };

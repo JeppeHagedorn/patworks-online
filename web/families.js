@@ -4,7 +4,7 @@
 // file and the engine's third module (pkg/patworks_more). No DOM.
 // docs/ADDING_A_FAMILY.md says how a family uses it.
 
-export function functions({ ClassPredictions, Dataset, FittedNativeClassifier, LATER, PatworksError, declared, errorOption, fitPreprocessing, laterEntry, laterInput, onlyOptions, preparedRows, regressorError, resolvedLater, rowsApart, answerNames, asksFor, withheld, withY }) {
+export function functions({ ClassPredictions, Dataset, FittedNativeClassifier, LATER, PatworksError, declared, errorOption, fitPreprocessing, laterEntry, laterInput, onlyOptions, preparedRows, regressorError, requireFinite, resolvedLater, rowsApart, answerNames, asksFor, severalPart, withheld, withY }) {
   // ------------------------------------------------------------- steps
   //
   // The engine fits and applies a whole chain of its own steps at once. A step
@@ -40,12 +40,46 @@ export function functions({ ClassPredictions, Dataset, FittedNativeClassifier, L
     return seen;
   }
 
-  /** Refuse what a model of a family gives for the rows of `dataset` unless it is one value a row, each of them `right`. */
-  function requirePredicted(op, values, dataset, right) {
-    if (values.length !== dataset.rows) throw new PatworksError("ENGINE_FAILED", `${op} gave ${values.length} predictions for ${dataset.rows} rows.`);
+  /** Refuse what a model of a family gives for the rows of `dataset` unless it is one value a row, or `responses` of them, each `right`. */
+  function requirePredicted(op, values, dataset, right, responses = 1) {
+    if (values.length !== dataset.rows * responses) throw new PatworksError("ENGINE_FAILED", `${op} gave ${values.length} predictions for ${dataset.rows} rows${responses > 1 ? ` of ${responses} responses` : ""}.`);
     const bad = values.findIndex((v) => !right(v));
-    if (bad >= 0) throw new PatworksError("NON_FINITE_OUTPUT", `${op} gave no prediction that can be used for ${dataset.ids[bad]}: ${values[bad]}.`, { ids: [dataset.ids[bad]] });
+    if (bad < 0) return;
+    const id = dataset.ids[Math.floor(bad / responses)];
+    throw new PatworksError("NON_FINITE_OUTPUT", `${op} gave no prediction that can be used for ${id}: ${values[bad]}.`, { ids: [id] });
   }
+
+  // ------------------------------------------------- one response or several
+
+  /**
+   * The references of `dataset` for what the regression `fitted` predicts, a
+   * copy: a value for each row, of several responses (found by name) row by
+   * row. `complete` refuses a row that lacks one, and data without one of the
+   * responses; else it is NaN there. Data with others alone are refused.
+   */
+  function referencesOf(fitted, dataset, what, complete = false) {
+    if (!fitted.responseNames) {
+      if (complete) requireFinite(dataset, { response: true });
+      return Float64Array.from(dataset.y);
+    }
+    const { Y, rows, responseNames: theirs } = dataset;
+    const at = fitted.responseNames.map((name) => theirs.findIndex((other) => other.normalize("NFC") === name.normalize("NFC")));
+    if (complete || (at.every((j) => j < 0) && Y.some(Number.isFinite))) return severalPart.now.referencesOf(fitted, dataset, what);
+    return Float64Array.from({ length: rows * at.length }, (_, k) => (at[k % at.length] < 0 ? NaN : Y[Math.floor(k / at.length) * theirs.length + at[k % at.length]]));
+  }
+  /** Column `j` of `values`, row by row and `cols` wide. */
+  const columnOf = (values, cols, j) => values.filter((_, k) => k % cols === j);
+  /** The sum of the squares of every row of `values`. */
+  const squaredRows = (values, cols) => Float64Array.from({ length: values.length / cols }, (_, i) => values.subarray(i * cols, (i + 1) * cols).reduce((sum, e) => sum + e * e, 0));
+  /** What a result of `fitted` for `rows` rows says of its responses, where it has several. */
+  const shapeOf = ({ responseNames, responseUnits }, rows) => (responseNames ? { rows, cols: responseNames.length, responseNames, responseUnits } : {});
+  /**
+   * What a model that learns each response by itself found for each of them:
+   * calls `each(details, y, name)`, `name` as a warning begins with it: `"Fat": `,
+   * and "" where there is one response.
+   */
+  const everyResponse = ({ details }, dataset, each) =>
+    (details.perResponse ?? [details]).forEach((own, j) => each(own, dataset.response(j).y, own.response === undefined ? "" : `${JSON.stringify(own.response)}: `));
 
   /**
    * What `give` makes of `data` in a step of a family: refused where a step of
@@ -317,5 +351,5 @@ export function functions({ ClassPredictions, Dataset, FittedNativeClassifier, L
     };
   }
 
-  return { FittedLaterClassifier, fitChain, requirePredicted, grown };
+  return { FittedLaterClassifier, fitChain, requirePredicted, grown, referencesOf, columnOf, squaredRows, shapeOf, everyResponse };
 }
