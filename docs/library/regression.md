@@ -24,7 +24,7 @@
 - Needs: response
 - On the page: model
 - Compare with: PCR, MLR, LocallyWeightedPLS, HuberPLS
-- Evidence: patworks_reference.json#pls.cases[univariate_alg1_centered]; beer_reference.json#cases[SNV, 1100-1328 nm]; pls2_patworks_reference.json#cases[multivariate_alg1_centered]; responses_reference.json#cases[scaled]
+- Evidence: patworks_reference.json#pls.cases[univariate_alg1_centered]; beer_reference.json#cases[SNV, 1100-1328 nm]; pls2_patworks_reference.json#cases[multivariate_alg1_centered]; responses_reference.json#cases[scaled]; responses_reference.json#joint.simpls
 
 <!-- expect: .+: RMSECV \d+\.\d{4} SD with \d+ components? in one model of both, from \d+ of \d+ samples; \d+\.\d{4} SD with \d+ in one of its own, from \d+ -->
 <!-- expect: made up: RMSECV \d+\.\d{4} SD with \d+ components? in one model of both, from \d+ of \d+ samples; \d+\.\d{4} SD with \d+ in one of its own, from \d+ -->

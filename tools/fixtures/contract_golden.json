@@ -2307,8 +2307,8 @@
    "rows": {
     "pls": "c4f46e5b 3a5aca0a 3ba681e5 a4828fbd 41a275f4 7690c46d !040b5d99 !c93c756c !c93c756c",
     "pls(em)": "c4f46e5b 82c04c28 2de2b9c3 a4828fbd 41a275f4 7690c46d !040b5d99 !c93c756c !c93c756c",
-    "pls(simpls)": "!437202c0 !437202c0 !437202c0 !437202c0 !437202c0 !4413b156 !040b5d99 !c93c756c !c93c756c",
-    "pls(dspls)": "!3757e67a !3757e67a !3757e67a !3757e67a !3757e67a !b9377fa8 !040b5d99 !c93c756c !c93c756c",
+    "pls(simpls)": "3fe81776 f5411c5a 1f16d509 59308fa1 e20e51c8 dfb09424 !040b5d99 !c93c756c !c93c756c",
+    "pls(dspls)": "e2146774 a891f3f4 cc2b8f5f 52b0e07e faba65dd de98a03b !040b5d99 !c93c756c !c93c756c",
     "pcr": "d0f8166d cb7829a0 07cadcef a32dbccc 049f76a5 6388be87 !040b5d99 !c93c756c !c93c756c",
     "mlr": "fe1dc704 88ca94da ad4535a6 90e6eca6 164a7620 0d4ab9b1 !040b5d99 !c93c756c !c93c756c",
     "plsda": "b52698e0 3b36bfe1 640f8b6b 12957c48 4eb6b6bc e9a40de1 !4f208271 !4b03ce15 !4b03ce15",
@@ -3098,11 +3098,6 @@
    "id": null,
    "message": "Branch \"held\": Every model and pipeline step must be unfitted before cross-validation: VIPSelector holds a PLS model fitted on all its data, so its selection would see the held-out rows. Use FoldPLSSelector, which is refitted on each training fold. (patworks:modelSelection:FittedTemplate)"
   },
-  "3757e67a": {
-   "code": "SEVERAL_RESPONSES",
-   "id": null,
-   "message": "pls({ algorithm: \"dspls\" }), unlike pls(), works with one response so far, and this dataset has 2 (\"first\", \"second\"): give it data.response(\"first\"). PATworks takes several."
-  },
   "37fa3212": {
    "code": "INVALID_STEP",
    "id": null,
@@ -3198,11 +3193,6 @@
    "id": null,
    "message": "DirectOrthogonalization is not available in discriminantAnalysis(): it learns its directions from a numeric response, and a discriminantAnalysis() pipeline is fitted on class labels. EPO and GLSW (which learn no response) may stay; OSC, OPLSFilter and DirectOrthogonalization work in pipelines ending with pls(), pcr(), mlr(), knnRegression(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm(), sport(), cls(), pacls() or another regression model of the Library, with fit, predict, crossValidate, gridSearch, permutationTest and nestedValidate."
   },
-  "437202c0": {
-   "code": "SEVERAL_RESPONSES",
-   "id": null,
-   "message": "pls({ algorithm: \"simpls\" }), unlike pls(), works with one response so far, and this dataset has 2 (\"first\", \"second\"): give it data.response(\"first\"). PATworks takes several."
-  },
   "43b85ce9": {
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
@@ -3212,11 +3202,6 @@
    "code": "INVALID_OPTION",
    "id": null,
    "message": "Branch \"picked__inner\": preprocess takes steps that do not need reference values; FoldPLSSelector, IntervalPLSSelector, CARSSelector, MCUVESelector, CovSelSelector and RecursivePLSSelector do: put them in a pipeline, or run carsSelect / mcuveSelect / covSel / recursivePLS on their own."
-  },
-  "4413b156": {
-   "code": "NO_SUCCESSFUL_CANDIDATES",
-   "id": "patworks:modelSelection:NoSuccessfulCandidates",
-   "message": "All 1 candidates failed. First failure [SEVERAL_RESPONSES]: pls({ algorithm: \"simpls\" }), unlike pls(), works with one response so far, and this dataset has 2 (\"first\", \"second\"): give it data.response(\"first\"). PATworks takes several. (patworks:modelSelection:NoSuccessfulCandidates)"
   },
   "44b9a42f": {
    "code": "UNSUPPORTED_PIPELINE",
@@ -4257,11 +4242,6 @@
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
    "message": "RecursivePLSSelector is not available in batchMonitor(): it learns from the reference values, and a monitor is fitted on the spectra alone, in PATworks too. SPASelector learns no reference values."
-  },
-  "b9377fa8": {
-   "code": "NO_SUCCESSFUL_CANDIDATES",
-   "id": "patworks:modelSelection:NoSuccessfulCandidates",
-   "message": "All 1 candidates failed. First failure [SEVERAL_RESPONSES]: pls({ algorithm: \"dspls\" }), unlike pls(), works with one response so far, and this dataset has 2 (\"first\", \"second\"): give it data.response(\"first\"). PATworks takes several. (patworks:modelSelection:NoSuccessfulCandidates)"
   },
   "b9dd4501": {
    "code": "INVALID_STEP",

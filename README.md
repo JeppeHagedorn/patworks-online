@@ -982,7 +982,7 @@ it can be given the `evaluation` of a recipe.
 write `(truth, predicted, weights) => pw.balancedAccuracy(truth, predicted,
 { weights })`.
 
-PLS with several responses (`patworks_core::Pls2`, IKPLS algorithms 1 and 2)
+PLS with several responses (`patworks_core::Pls2`, IKPLS algorithms 1 and 2; SIMPLS and DSPLS in `pls2_algorithms`)
 is `pls()` on a dataset that has several (see
 [Several responses](#several-responses)). Its raw binding, `Pls2Model` in
 `web/pkg/patworks_extra.js`, has the `weights`, `loadings` and `yLoadings` too:
@@ -2956,7 +2956,7 @@ em.converged; em.lastRelativeChange; em.maxAbsImputed; em.maxAbsObserved;      /
 await em.transform(gappedTest);                               // "tsr" by default for rows with gaps
 await pw.pca({ numComponents: 4, storeCovariance: true }).fit(cal).then((m) => m.transform(gappedTest, { missingX: "pmp" }));
 
-// PLS: PATworks' Algorithm for one response.
+// PLS: PATworks' Algorithm.
 pw.pls({ components: 4, algorithm: "simpls" });   // 1 / "ikpls1" (default), 2 / "ikpls2", "simpls", "dspls"
 const fitted = await pw.pipeline(pw.snv(), pw.pls({ components: 4, algorithm: "dspls" })).fit(cal);
 await fitted.latentVariables();               // xScores, xWeights, xRotations, xLoadings, yLoadings, ratios
@@ -3017,7 +3017,8 @@ one). `pls({ algorithm })` ports the Algorithm option for
 one response (`pls_algorithms`): "ikpls2" through the PLS2 kernel, SIMPLS
 and DSPLS from fitSIMPLS.m with orthonormal scores (T'T = I), XWeights the
 NIPALS weights for every algorithm, and the same coefficients, predictions,
-T², Q and VIP as algorithm 1 to rounding; the fitted model is fitted in the
+T², Q and VIP as algorithm 1 to rounding (several responses: `pls2_algorithms`,
+where SIMPLS is another model, see [Several responses](#several-responses)); the fitted model is fitted in the
 extras module and rebuilt in the start module from its state.
 
 ### Channels that repeat one value
@@ -7617,6 +7618,7 @@ const lab = pw.datasets.withReferences(spectra, files["lab.csv"], { response: ["
   await kernel.sampleDiagnostics(complete, { response: "Fat" });   // leverage (the same for all) and studentized residual
   const local = await pw.pipeline(pw.snv(), pw.locallyWeightedPls({ components: 3, numNeighbors: 25 })).fit(complete.role("calibration"));
   (await local.localDetails(complete.role("test"))).neighbors;     // one set of neighbours and weights for all; predictions row by row
+  pw.pls({ components: 4, algorithm: "simpls" });             // or "ikpls1", "ikpls2", "dspls"
   ```
 
   The direction of a component of `kernelPls()` is the leading eigenvector of
@@ -7626,10 +7628,14 @@ const lab = pw.datasets.withReferences(spectra, files["lab.csv"], { response: ["
   covariance, and the scores that measure the distances are those of a `pls()` of
   all responses. The response with the largest numbers leads, also with
   `scale: true`, which scales the spectra alone: give responses of unlike size
-  divided by their SDs, or fit them apart. Their cross-validation, searches, permutation tests and recipes are
+  divided by their SDs, or fit them apart. "simpls" is with several responses a
+  model of its own (de Jong 1993), here within 0.4 % of an SD of the predictions of
+  the others, which all give the same; "simpls" and "dspls" have orthonormal scores.
+  Everything that takes a `pls()` of several takes these, and refits by the same
+  algorithm. Their cross-validation, searches, permutation tests and recipes are
   those of one response. Checked against NumPy written from the definitions (NIPALS run to its end, a PLS2 of
-  rows weighted by hand; predictions 1e-10, dual
-  coefficients 1e-8), by PATworks' `LocalKernelModelsTest`, and by a response given three times and
+  rows weighted by hand, SIMPLS with a projector made anew for each component; predictions 1e-10, dual
+  coefficients 1e-8), by PATworks' `LocalKernelModelsTest`, `PLSVIPAlgorithmTest` and `AuditModelFixesTest`, and by a response given three times and
   another order of the responses.
 - **Steps that learn from all of them.** `osc()`, `oplsFilter()`,
   `directOrthogonalization()`, `eisc()`, `covSelSelector()`, `mcuveSelector()`
@@ -10710,7 +10716,7 @@ node tools/check_glucose.mjs
   (`tools/make_responses_reference.py`) to 1e-12; and `pcr()`, `mlr()`, `lssvm()`
   and `knnRegression()`, whose every method, cross-validation and search give of
   each response what a model of it alone gives; and the steps that learn from all
-  responses, against NumPy and by a loop over every fold and deletion; and `kernelPls()` and `locallyWeightedPls()` of all responses against NumPy. Then rows without a reference:
+  responses, against NumPy and by a loop over every fold and deletion; and `kernelPls()`, `locallyWeightedPls()` and SIMPLS of all responses against NumPy. Then rows without a reference:
   PATworks' tests of `MissingY`, NumPy with a scaler before the model that sees
   all rows, and what reads such a model (the report on its steps, detection
   limits, influence, export, a recipe). Then their cross-validation: PATworks'
@@ -11238,11 +11244,11 @@ node tools/check_glucose.mjs
 | `baselines`, `banded` | `+preprocessing/+internal` (`ReweightedWhittaker`, `solveWhittaker`, `bandedSelectedInverse`, `searchSmoothingLambda`, `lowerConvexBaseline`) | The kernels of the baseline and Raman steps, and the two factorisations of the Whittaker system `W + lambda D'D` that PATworks' `Solver` chooses: "banded", a band `L D L'` that fails with `SingularSystem` where MATLAB's `chol` does (a pivot that is not positive), and "sparse", a pivoted band LU with no check, as MATLAB's `\` (a singular or nearly singular system gives whatever numbers the elimination produces: non-finite only on an exactly zero pivot, otherwise arbitrary finite numbers that differ between LU codes); both O(p) per solve with no p × p matrix. The band of the inverse gives the hat-matrix diagonal for GCV and CV; a lambda chosen on the calibration rows is searched once per cross-validation and chosen per fold from the summed criteria. |
 | `pipeline` | `Pipeline` (transformer steps) | A chain of steps, fitted in turn; selectors carry the axis and kept columns. Cross-validation fits the leading row-wise steps once and every step that learns from the data (MSC, EMSC, scaling, a Whittaker lambda chosen on the calibration rows) inside each training fold. |
 | `pls` | `regression.PLS`, `fitIKPLS.m` | IKPLS algorithm 1, one response, `Scale` option, PATworks' stopping rule and `MaxStableComponents`, explained variance from scores and loadings. |
-| `pls2` | `regression.PLS`, `fitIKPLS.m`, `relativePinv.m` | `Pls2`: q ≥ 1 responses, IKPLS algorithms 1 and 2, `Scale` (X and Y), the same stopping rule; coefficients, intercept, component coefficients, Y loadings and rotations, response scores, inverse transform, R² `score` with sample weights. JS: `pls()` on a dataset of several responses; raw binding `Pls2Model`. |
+| `pls2` | `regression.PLS`, `fitIKPLS.m`, `relativePinv.m` | `Pls2`: q ≥ 1 responses, IKPLS algorithms 1 and 2 (SIMPLS and DSPLS: `pls2_algorithms`), `Scale` (X and Y), the same stopping rule; coefficients, intercept, component coefficients, Y loadings and rotations, response scores, inverse transform, R² `score` with sample weights. JS: `pls()` on a dataset of several responses; raw binding `Pls2Model`. |
 | `pca` | `decomposition.PCA` | `Solver="full"`; sign convention, `n − 1` variances, noise variance, Hotelling T² and Q residuals. |
 | `pca_model`, `missing` | `decomposition.PCA` (all deterministic options), `+internal/missingStart.m`, `covarianceFactor.m`, `missingScores.m` | Fraction counts, whitening, "covariance_eigh", the covariance factor, EM imputation, TSR and PMP. JS: `pw.pca()`. |
 | `em`, `pls_missing` | `MissingX`, `MaxIterations` and `Tolerance` of `regression.PLS` and `classification.PLSDA`, `StoreCovariance` of PLS; `+internal/emNotConvergedMessage.m` | EM imputation in the fit (all four algorithms, several responses), TSR and PMP for new rows with gaps; complete spectra give the bits of the plain models. JS: `pls({ missingX, maxIterations, tolerance, storeCovariance })`, `plsda({ missingX, maxIterations, tolerance })`, `fitted.imputation`, `predict(data, { missingX })`. |
-| `pls_algorithms` | `regression.PLS` `Algorithm`, `fitSIMPLS.m` | "ikpls2", "simpls", "dspls" for one response. JS: `pls({ algorithm })`. |
+| `pls_algorithms`, `pls2_algorithms` | `regression.PLS` `Algorithm`, `fitSIMPLS.m` | "ikpls2", "simpls", "dspls" for one response, and the last two for several. JS: `pls({ algorithm })`. |
 | `model_completions` | `diagnostics.sampleDiagnostics` (`plsdaStatistics`, `kernelStatistics`), `modelContributions` (`Class=`), `LinearRegressor.diagnostics`, `predictionMetrics.m`, `score` | JS: `fitted.sampleDiagnostics()` of plsda() and kernelPls(), `fitted.modelContributions({ class })` of simca(), `fitted.predictionDiagnostics()`, `fitted.score()`. |
 | `svd` | MATLAB `svd(X, "econ")` | One-sided Jacobi, written for this port. |
 | `krylov` | (none: a faster route to the same PCA) | Leading singular triplets: block Golub–Kahan–Lanczos with full reorthogonalisation from a start block drawn from a non-linear stream keyed by a digest of the data, Rayleigh–Ritz on the data, residual-based stopping rule; a non-square matrix and its transpose give the same result. |

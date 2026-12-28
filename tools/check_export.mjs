@@ -790,6 +790,8 @@ console.log("Several responses");
   const chosen = await pw.pipeline(pw.covSelSelector({ topK: kept.topK }), pw.pls({ components: n.steps.components })).fit(three);
   const few = await pw.exportModel(chosen, { calibration: three });
   close("channels that serve all three responses, by covSelSelector(): NumPy", call(few.source, test.map((r) => ["predict", list(r)])).flatMap((o) => o.value), kept.predictions, 1e-10, 1e-10);
+  const direct = await pw.exportModel(await pw.pipeline(pw.pls({ components: 3, algorithm: "simpls" })).fit(three));
+  close('three responses by "simpls": NumPy', call(direct.source, test.map((r) => ["predict", list(r)])).flatMap((o) => o.value), n.joint.simpls[0].path[2], 1e-10, 1e-10);
   const lacking = new pw.Dataset({ ...three, Y: three.Y.slice() });
   for (const [i, j] of n.missingReferences) lacking.Y[i * q + j] = NaN;
   const steps = pw.pipeline(pw.standardScale(), pw.pls({ components: n.omitted.length, missingY: "omit" }));

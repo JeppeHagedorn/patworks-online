@@ -35,8 +35,7 @@
  *               reference), never the reverse
  *   response    "none" or "numeric" (a step that learns y)
  *   responses   how many it then takes together: 1, SO_FAR (several in
- *               PATworks, one here) or "several"; `script` is what the
- *               refusal calls it where its name alone does not say which
+ *               PATworks, one here) or "several"
  *   rows        whether it reads the rows' groups: [{ field: "group", at:
  *               "fit" or "fit+predict" }]
  *   columns     the columns about the samples it reads, by name; the step says
@@ -381,7 +380,7 @@ const manyModel = { ...extraModel, responses: SO_FAR };
 const mixture = { ...manyModel, response: (m) => (m.pureSpectra ? "none" : "numeric"), library: (m) => Boolean(m.pureSpectra) };
 
 export const MODELS = {
-  pls1: { kind: "regression", module: (m) => (m.algorithm || m.storeCovariance || imputes(m) ? "extra" : "start"), response: "numeric", responses: (m) => (["simpls", "dspls"].includes(m.algorithm) ? SO_FAR : "several"), script: (m) => `pls({ algorithm: "${m.algorithm}" }), unlike pls(),`, ...imputing("pls") },
+  pls1: { kind: "regression", module: (m) => (m.algorithm || m.storeCovariance || imputes(m) ? "extra" : "start"), response: "numeric", responses: "several", ...imputing("pls") },
   pcr: { kind: "regression", module: "start", response: "numeric", responses: "several", path: "components", engine: "pcr" },
   mlr: { kind: "regression", module: "start", response: "numeric", responses: "several", engine: "mlr" },
   plsda: { ...classifier, ...imputing("plsda") },
@@ -965,7 +964,7 @@ export function responsesRefusal(plan, names) {
   if (response !== "numeric") return null;
   const inMembers = (members ?? []).map((p) => responsesRefusal(p, names)).filter(Boolean);
   if (inMembers.length) return inMembers.find((refusal) => refusal.upstream) ?? inMembers[0];
-  const parts = [...everyStep(steps), { s: model, fits: true }].filter(({ s }) => s.response === "numeric").map(({ s, ...at }) => ({ takes: s.responses, name: s.script ?? scriptName(s.op), besides: s.besides, ...at }));
+  const parts = [...everyStep(steps), { s: model, fits: true }].filter(({ s }) => s.response === "numeric").map(({ s, ...at }) => ({ takes: s.responses, name: scriptName(s.op), besides: s.besides, ...at }));
   parts.unshift({ takes: main.responses ?? 1, name: route.replace(/(\(.*)?$/, "()") });
   const found = parts.find(({ takes }) => takes === 1) ?? parts.find(({ takes }) => takes === SO_FAR);
   if (!found) return null;
