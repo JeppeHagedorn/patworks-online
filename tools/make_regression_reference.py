@@ -19,7 +19,8 @@ GaussianProcess
            a step of 1e-15 in 60-digit arithmetic: exact to all the digits kept.
   search   scipy.optimize (L-BFGS-B, then BFGS without bounds where it ends
            inside them) from the same starts, which NumPy's RandomState draws
-           as the port does.
+           as the port does; and the starts of a second response, which are the
+           draws after those.
   beer     web/data/beer.json: 40 calibration and 20 test rows, 926 variables;
            `scores` are the first four principal components after SNV.
 
@@ -194,7 +195,7 @@ def likelihood(kind, A, z):
 
 
 def search(kind, X, y, ard, restarts, seed):
-    """Each start of the search and the value where SciPy ends from it."""
+    """Each start of the search and the value where SciPy ends from it, and the random starts of a second response (they depend on the spectra and the draws alone)."""
     A, _ = standard(X, X, True)
     z = (y - y.mean()) / y.std(ddof=1)
     count = A.shape[1] if ard else 1
@@ -203,8 +204,8 @@ def search(kind, X, y, ard, restarts, seed):
     upper = np.concatenate([first[:count] + 7, np.log([1e3, 10])])
     draw = np.random.RandomState(seed)
     spread = np.array([1.0] * count + [0.5, 1])
-    starts = [first] + [first + spread * draw.standard_normal(len(first)) for _ in range(restarts)]
-    starts = [np.clip(s, lower, upper) for s in starts]
+    drawn = lambda: [np.clip(first + spread * draw.standard_normal(len(first)), lower, upper) for _ in range(restarts)]
+    starts = [np.clip(first, lower, upper)] + drawn()
     of = likelihood(kind, A, z)
     ends = []
     for start in starts:
@@ -215,7 +216,7 @@ def search(kind, X, y, ard, restarts, seed):
             if more.fun < end.fun and np.all(more.x >= lower) and np.all(more.x <= upper):
                 best = more
         ends.append({"start": start.tolist(), "value": float(best.fun), "theta": best.x.tolist()})
-    return ends
+    return ends, [start.tolist() for start in drawn()]
 
 
 def gaussian_process():
@@ -246,9 +247,9 @@ def gaussian_process():
             theta = [float(np.log(v)) for v in values]
             out["gradient"].append({"kernel": kind, "ard": len(values) > 3, "theta": theta, "value": float(exact_likelihood(kind, few, z, theta)), "gradient": exact_gradient(kind, few, z, theta)})
     for name, kind, ard in [("small", "squaredexponential", False), ("small", "matern52", True), ("scores", "squaredexponential", False), ("scores", "squaredexponential", True), ("scores", "matern32", True), ("scores", "matern52", False)]:
-        ends = search(kind, *data[name][:2], ard, 2, 2300)
+        ends, second = search(kind, *data[name][:2], ard, 2, 2300)
         print(f"search {name} {kind} {'ARD' if ard else 'one length'}: {[round(e['value'], 6) for e in ends]}")
-        out["search"].append({"data": name, "kernel": kind, "ard": ard, "ends": ends})
+        out["search"].append({"data": name, "kernel": kind, "ard": ard, "ends": ends, "secondStarts": second})
     return out
 
 

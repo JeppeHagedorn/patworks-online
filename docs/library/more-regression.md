@@ -5,7 +5,7 @@
 - Title: Gaussian process regression
 - Stage: model
 - Purpose: Follows any smooth relation and gives every prediction an error bar of its own.
-- Use it when: The relation is curved, you have some tens to a few hundred samples, and it matters which predictions to trust: the interval is narrow near calibration samples and wide where there are none. Give it a few scores instead of spectra: a scatter correction, pca() with about 4 components, then this model. On whole beer spectra after SNV it predicts left-out samples better from 4 scores than PLS does with up to 10 components.
+- Use it when: The relation is curved, you have some tens to a few hundred samples, and it matters which predictions to trust: the interval is narrow near calibration samples and wide where there are none. Give it a few scores instead of spectra: a scatter correction, pca() with about 4 components, then this model. On whole beer spectra after SNV it predicts left-out samples better from 4 scores than PLS does with up to 10 components. Several responses get a process each.
 - Not when: The relation is straight: on beer from 1100 to 1328 nm PLS is better. You take the intervals on trust: they hold only if the model is right. On whole beer spectra 31 of 40 left-out samples lie in their 95 % interval, where 38 should. Count it on your own samples, as the example does; splitConformal() needs no such assumption. Far from the calibration it predicts the calibration mean. ard: true with many scores fits chance. 200 samples take a second, 800 half a minute.
 - Also called: gp, gpr, kriging, nonlinear regression, bayesian, kernel, uncertainty, error bar, prediction interval, confidence interval, extrapolation, gaussian process model
 - Needs: response

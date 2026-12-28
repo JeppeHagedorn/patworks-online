@@ -279,6 +279,17 @@ fn gaussian_process_search_ends_no_worse_than_scipy() {
             (model.log_marginal_likelihood - expected).abs() < 1e-10,
             "{name}"
         );
+        // A second response starts from the draws after those of the first.
+        let short = GpOptions {
+            max_iterations: 1,
+            ..options.clone()
+        };
+        let second = GaussianProcess::fit_response(&x, &y, &short, 1).unwrap();
+        let starts = case["secondStarts"].as_array().unwrap();
+        assert_eq!(second.searches.len(), starts.len() + 1);
+        for (search, start) in second.searches[1..].iter().zip(starts) {
+            assert_close(&name, &search.start, &flat(start), 1e-12, 0.0);
+        }
     }
 }
 

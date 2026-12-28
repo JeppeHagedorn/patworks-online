@@ -503,7 +503,7 @@ const ofOutput = (result, name) => Object.fromEntries(Object.entries({ ...result
 const named = (d, name) => (d.responseNames.length > 1 ? {} : { responseNames: [name] });
 
 /** The models that learn each response by itself: a call that fits one, behind SNV and on some of the channels. */
-const EACH = { pcr: () => pw.pcr({ components: 3 }), mlr: () => pw.mlr(), lssvm: () => pw.lssvm(), knnRegression: () => pw.knnRegression({ neighbors: 3, distanceWeight: "inverse" }), svr: () => pw.svr() };
+const EACH = { pcr: () => pw.pcr({ components: 3 }), mlr: () => pw.mlr(), lssvm: () => pw.lssvm(), knnRegression: () => pw.knnRegression({ neighbors: 3, distanceWeight: "inverse" }), svr: () => pw.svr(), gaussianProcess: () => pw.gaussianProcess({ numRestarts: 0 }) };
 const eachOf = (model) => [async ({ cal, test }) => (await P(pw.snv(), pw.selectFeatures({ features: [2, 9, 17, 30] }), model()).fit(filled(cal))).predict(test), (predictions, name) => predictions.response(name)];
 
 /** What takes several: a call (with the name of the response that is looked at), and how to find that one in what it gives (a dataset: its response of that name). */
@@ -1469,6 +1469,8 @@ console.log("\nModels that learn each response by itself\n");
     "svr()": [[pw.snv(), pw.svr({ boxConstraint: 10 })], []],
     "svr() of the type nu with the linear kernel": [[pw.pca({ numComponents: 3 }), pw.svr({ type: "nu", kernel: "linear", tolerance: 1e-6 })], []],
     "svr() that stops too early": [[pw.svr({ maxIterations: 3 })], []],
+    "gaussianProcess() without random starts": [[pw.pca({ numComponents: 3 }), pw.gaussianProcess({ numRestarts: 0, ard: true, maxIterations: 40 })], []],
+    "gaussianProcess() with settings as given": [[pw.snv(), pw.gaussianProcess({ optimize: false, kernel: "matern52", noiseSD: 0.3 })], []],
   };
   const both = new pw.Dataset({ ...cal3, X: Float64Array.from([...cal3.X, ...test3.X]), Y: Float64Array.from([...cal3.Y, ...test3.Y]), ids: [...cal3.ids, ...test3.ids], roles: [...cal3.ids.map(() => "calibration"), ...test3.ids.map(() => "test")], sourceRows: [...cal3.sourceRows, ...test3.sourceRows] });
   const average = (values) => values.reduce((sum, v) => sum + v, 0) / values.length;
@@ -2976,11 +2978,11 @@ console.log("\nWhat the contract says of three responses\n");
   }
   check(`the ${counted} steps and models that learn numbers say which function it is, and whether PATworks takes several (${ofPatworks} do not there either)`, counted + together.length >= 30 && !wrong.length, wrong.join("\n         "));
 
-  check("pls() learns several together, by every algorithm, the steps, kernelPls(), locallyWeightedPls(), robustPls() and npls() as well, cls(), pacls() and an ensemble too, and the other models each by itself", same(together.sort(), ["CovSelSelector", "DirectOrthogonalization", "EISC", "FoldPLSSelector", "IntervalPLSSelector", "KernelPLS", "LSSVM", "LocallyWeightedPLS", "MCUVESelector", "OPLSFilter", "OSC", "PredictionEnsemble", "SVR", "cls", "knnRegression", "mlr", "pacls", "pcr", "pls1"]) && contract.responsesRefusal(contract.planOf({ steps: [{ op: "SNV" }, { op: "pls1", algorithm: "simpls" }] }, "fit", { responses: NAMES }), NAMES) === null, together.join(", "));
+  check("pls() learns several together, by every algorithm, the steps, kernelPls(), locallyWeightedPls(), robustPls() and npls() as well, cls(), pacls() and an ensemble too, and the other models each by itself", same(together.sort(), ["CovSelSelector", "DirectOrthogonalization", "EISC", "FoldPLSSelector", "GaussianProcess", "IntervalPLSSelector", "KernelPLS", "LSSVM", "LocallyWeightedPLS", "MCUVESelector", "OPLSFilter", "OSC", "PredictionEnsemble", "SVR", "cls", "knnRegression", "mlr", "pacls", "pcr", "pls1"]) && contract.responsesRefusal(contract.planOf({ steps: [{ op: "SNV" }, { op: "pls1", algorithm: "simpls" }] }, "fit", { responses: NAMES }), NAMES) === null, together.join(", "));
 
   // By name, as PATworks' help and source say it (the engine's models and steps, and the models of the later families).
   const inPatworks = ["CARSSelector", "GradientBoostingRegressor", "HuberPLS", "OPLEC", "PredictorEnvelope", "RandomForestRegressor", "RecursivePLSSelector", "SPORT"];
-  const declaredOne = [...Object.entries(contract.STEPS).filter(([, s]) => s.item !== "later").map(([op]) => contract.declared({ op })), ...Object.keys(contract.MODELS).filter((op) => !["GaussianProcess", "RobustPLS", "NPLS"].includes(op)).map((op) => contract.declaredModel({ op }))].filter((d) => d.response === "numeric" && d.responses === ONE).map((d) => d.op).sort();
+  const declaredOne = [...Object.entries(contract.STEPS).filter(([, s]) => s.item !== "later").map(([op]) => contract.declared({ op })), ...Object.keys(contract.MODELS).filter((op) => !["RobustPLS", "NPLS"].includes(op)).map((op) => contract.declaredModel({ op }))].filter((d) => d.response === "numeric" && d.responses === ONE).map((d) => d.op).sort();
   check(`PATworks takes one response in ${inPatworks.join(", ")}, and several in the others`, same(declaredOne, inPatworks), declaredOne.join(", "));
 
   const said = (template, route, names = NAMES) => contract.planOf(template, route, { responses: names }).refusal;

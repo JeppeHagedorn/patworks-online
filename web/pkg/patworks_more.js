@@ -1850,8 +1850,9 @@ export class GaussianProcessModel {
         }
     }
     /**
-     * Fit on rows x cols spectra and one response. "auto" is an empty
-     * `length_scale`, or NaN for the two SDs.
+     * Fit on rows x cols spectra and one response, of several the one in place
+     * `response`, from 0. "auto" is an empty `length_scale`, or NaN for the
+     * two SDs.
      * @param {Float64Array} x
      * @param {Float64Array} y
      * @param {number} rows
@@ -1868,9 +1869,10 @@ export class GaussianProcessModel {
      * @param {boolean} scale
      * @param {number} max_iterations
      * @param {number} tolerance
+     * @param {number} response
      * @returns {GaussianProcessModel}
      */
-    static fit(x, y, rows, cols, kernel, ard, length_scale, signal_sd, noise_sd, optimize, min_noise_sd, num_restarts, seed, scale, max_iterations, tolerance) {
+    static fit(x, y, rows, cols, kernel, ard, length_scale, signal_sd, noise_sd, optimize, min_noise_sd, num_restarts, seed, scale, max_iterations, tolerance, response) {
         try {
             const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
             const ptr0 = passArrayF64ToWasm0(x, wasm.__wbindgen_export_1);
@@ -1881,7 +1883,7 @@ export class GaussianProcessModel {
             const len2 = WASM_VECTOR_LEN;
             const ptr3 = passArrayF64ToWasm0(length_scale, wasm.__wbindgen_export_1);
             const len3 = WASM_VECTOR_LEN;
-            wasm.gaussianprocessmodel_fit(retptr, ptr0, len0, ptr1, len1, rows, cols, ptr2, len2, ard, ptr3, len3, signal_sd, noise_sd, optimize, min_noise_sd, num_restarts, seed, scale, max_iterations, tolerance);
+            wasm.gaussianprocessmodel_fit(retptr, ptr0, len0, ptr1, len1, rows, cols, ptr2, len2, ard, ptr3, len3, signal_sd, noise_sd, optimize, min_noise_sd, num_restarts, seed, scale, max_iterations, tolerance, response);
             var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
             var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
             var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);

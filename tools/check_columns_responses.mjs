@@ -284,7 +284,7 @@ console.log("\nBeside other functions\n");
 console.log("\nBefore the models that learn each response by itself\n");
 for (const [name, { data, settings: [step], foldIds = folds }] of Object.entries(TRIED)) {
   const different = [];
-  for (const [model, last] of Object.entries({ pcr: pw.pcr({ components: 2 }), mlr: pw.mlr(), lssvm: pw.lssvm(), knnRegression: pw.knnRegression({ neighbors: 3 }), svr: pw.svr() })) {
+  for (const [model, last] of Object.entries({ pcr: pw.pcr({ components: 2 }), mlr: pw.mlr(), lssvm: pw.lssvm(), knnRegression: pw.knnRegression({ neighbors: 3 }), svr: pw.svr(), gaussianProcess: pw.gaussianProcess({ numRestarts: 0 }) })) {
     const template = pw.pipeline(step, last);
     const some = [4, 9, 14, 20];
     const [all, cv] = [await (await template.fit(data)).predict(data.take(some)), await pw.crossValidate(template, data, { foldIds })];
@@ -294,7 +294,7 @@ for (const [name, { data, settings: [step], foldIds = folds }] of Object.entries
       if (!same(cv.predictions.response(response).values, (await pw.crossValidate(template, one, { foldIds })).predictions.values)) different.push(`${model}, ${response}: held-out predictions`);
     }
   }
-  check(`${name} before pcr(), mlr(), lssvm(), knnRegression() and svr(): what one response alone gets, bit for bit`, !different.length, different.join("; "));
+  check(`${name} before pcr(), mlr(), lssvm(), knnRegression(), svr() and gaussianProcess(): what one response alone gets, bit for bit`, !different.length, different.join("; "));
 }
 
 // ------------------------------------------------------------------- refusals

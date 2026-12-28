@@ -20686,7 +20686,8 @@ const kernelStart = (f, name, value) => {
  * noise SD stays above `minNoiseSD` (1e-4). A fitted one has
  * predictInterval(dataset, { coverage, includeNoise }), diagnostics(dataset)
  * and, in `details`, what was found and every search. The time goes with the
- * cube of the number of samples: a few hundred at most.
+ * cube of the number of samples: a few hundred at most. Several responses get
+ * a process each.
  */
 export const gaussianProcess = later(regressionPart, "gaussianProcess()", "GaussianProcess", {
   kernel: ["squaredexponential", choice("squaredexponential", "matern32", "matern52")], ard: [false, yesNo], lengthScale: ["auto", kernelStart], signalSD: ["auto", kernelStart], noiseSD: ["auto", kernelStart],

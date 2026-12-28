@@ -138,8 +138,34 @@ const KERNELS = ["squaredexponential", "matern32", "matern52"];
     check(`${c.data}, ${c.kernel}${c.ard ? ", a length scale each" : ""}: from the same three starts the best end is no worse than SciPy's (${theirs.toFixed(6)})`, starts && ours <= theirs + 1e-8 && details.converged, `${ours}, same starts ${starts}`);
   }
 
+  console.log("\nGaussianProcess: a process for each of several responses\n");
+  {
+    // GaussianProcessTest.m, multipleResponsesGetTheirOwnHyperparameters, on smoothData() of its form (NumPy's draws). check_responses.mjs holds every method and route to the bit.
+    const twoOf = (d, second) => {
+      const { y, responseName: _, responseUnit: __, ...rest } = d;
+      return new pw.Dataset({ ...rest, Y: Float64Array.from({ length: 2 * d.rows }, (_, k) => (k % 2 ? second(k >> 1) : y[k >> 1])), responseNames: ["Acid", "Sugar"] });
+    };
+    const small = datasetOf(data.small.X, data.small.y);
+    const both = twoOf(small, (i) => 10 * small.X[2 * i] - 3);
+    const [together, alone] = [await gp({ numRestarts: 0 }).fit(both), await gp({ numRestarts: 0 }).fit(both.response("Sugar"))];
+    const some = small.take([0, 1, 2]);
+    within("multipleResponsesGetTheirOwnHyperparameters: the second is predicted as alone", apart((await together.predict(some)).response("Sugar").values, (await alone.predict(some)).values), 1e-10);
+    const d = await together.diagnostics(both);
+    check("... diagnostics() has a residual and an SD of each", d.standardizedResiduals.length === 2 * small.rows && d.predictionSD.length === 2 * small.rows && d.perResponse.length === 2 && d.perResponse[0].lengthScale[0] !== d.perResponse[1].lengthScale[0]);
+    // Random starts: the first response has those it has alone, the second those that NumPy draws next.
+    for (const c of searches) {
+      const [train] = given(c.data);
+      const { perResponse: [first, second] } = (await gp({ kernel: c.kernel, ard: c.ard, maxIterations: 1 }).fit(twoOf(train, (i) => Math.sin(i)))).details;
+      const startsOf = (own) => own.optimization.slice(1).map(({ start }) => start).flat();
+      within(`${c.data}, ${c.kernel}${c.ard ? ", a length scale each" : ""}: the random starts of both responses are NumPy's, one after the other`, Math.max(apart(startsOf(first), c.ends.slice(1).flatMap(({ start }) => start)), apart(startsOf(second), c.secondStarts.flat())), 1e-12);
+    }
+    const lacks = await together.diagnostics(new pw.Dataset({ ...both, Y: both.Y.map((v, k) => (k === 5 ? NaN : v)) }));
+    check("diagnostics() of rows of which one lacks a reference: no metrics of that response, and those of the other", lacks.perResponse[1].metrics === null && lacks.perResponse[0].metrics.rmse === d.perResponse[0].metrics.rmse && Number.isNaN(lacks.residuals[5]) && Number.isNaN(lacks.squaredResiduals[2]));
+  }
+
   const scores = given("scores")[0];
-  await model("GaussianProcess", pw.gaussianProcess, { data: scores, settings: [{ numRestarts: 1 }, { ard: true, kernel: "matern32", numRestarts: 0 }, { optimize: false, lengthScale: 1, noiseSD: 0.5 }] });
+  // (Two responses: random starts would end elsewhere for the second.)
+  await model("GaussianProcess", pw.gaussianProcess, { data: scores, settings: [{ numRestarts: 1 }, { ard: true, kernel: "matern32", numRestarts: 0 }, { optimize: false, lengthScale: 1, noiseSD: 0.5 }], twice: { numRestarts: 0 } });
 
   console.log("\nGaussianProcess: behind pca(), and what is said\n");
   {

@@ -6214,8 +6214,8 @@ fitted.details;                                            // lengthScale, signa
 fitted.warnings;                                           // a search that did not settle, almost no noise, too many length scales
 ```
 
-`regression.GaussianProcess` (Rasmussen and Williams 2006) for one response:
-three kernels, one length scale or one for each variable, settings that make
+`regression.GaussianProcess` (Rasmussen and Williams 2006), complete: three
+kernels, one length scale or one for each variable, settings that make
 the calibration most likely, PATworks' projected L-BFGS search with its bounds
 and stopping rules.
 
@@ -6228,6 +6228,14 @@ same three starts, ended nowhere better (within 10⁻⁸). Not compared with
 MATLAB: the random starts are other draws than MATLAB's for the same seed, so
 where the likelihood has several maxima the settings can differ. The search
 from the starting values has no random part; `numRestarts: 0` leaves only that.
+
+Several responses get a process each, with kernel settings of its own, in
+`details.perResponse`; `predictInterval()` and `diagnostics()` have a number for
+each response of a row, and `predictInterval(test).response("Fat")` those of
+one. The random starts of a response are the draws after those of the responses
+before it (in PATworks they come from a substream for each), so with
+`numRestarts` above 0 the second can end elsewhere than it does when it is
+fitted alone; without random starts each is what it is alone, to the last bit.
 
 **The intervals assume that the model is right.** On beer (SNV, 4 components,
 5 folds) 31 of the 40 left-out samples lie in their 95 % interval, not 38, and

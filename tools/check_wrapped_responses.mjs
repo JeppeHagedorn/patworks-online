@@ -449,7 +449,7 @@ console.log("\nbootstrapPLS() of several responses\n");
 // ------------------------------------------------------------ around the models of the later families
 
 console.log("\nCombined, corrected and with intervals: the models of the later families\n");
-for (const [name, last] of Object.entries({ "svr()": pw.svr() })) {
+for (const [name, last] of Object.entries({ "svr()": pw.svr(), "gaussianProcess()": pw.gaussianProcess({ numRestarts: 1 }) })) {
   const template = P(pw.meanCenter(), last);
   const values = async (fitted, d = test) => list((await fitted.predict(d)).values);
   const own = await values(await template.fit(cal));
@@ -480,6 +480,7 @@ const MODELS = {
   "biasCorrected() of an ensemble": await pw.biasCorrected(await pw.predictionEnsemble(members, { method: "median" }).fit(cal), { useSlope: false }).fit(test),
   "a knnRegression() pipeline": await P(pw.knnRegression({ neighbors: 3 })).fit(cal),
   "an svr() pipeline": await P(pw.svr()).fit(cal),
+  "a gaussianProcess() pipeline": await P(pw.pca({ numComponents: 3 }), pw.gaussianProcess()).fit(cal),
 };
 const blocks = await pw.multiBlockRegressor({ estimator: pw.pls({ components: 2 }) }).fit({ low: cal, high: cal });
 
