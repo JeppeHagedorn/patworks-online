@@ -963,6 +963,32 @@ console.log("Steps whose numbers come from fitting them again");
     passes(`${name} before two responses`, (await pw.exportBundle(both, test)).files, ["PASS reference.tsv (20 rows)"]);
   }
 
+  // The rubber band is the spectrum itself at its corners, so that nothing is left at both ends:
+  // no scaler divides rounding there.
+  const corners = (await (await pw.fitSteps([pw.snv(), pw.rubberband()], cal)).transform(cal)).X.filter((_, k) => k % p === 0 || k % p === p - 1);
+  check("SNV + RubberbandBaseline leaves exactly 0 at both ends", corners.length === 2 * cal.rows && corners.every((v) => v === 0), corners.filter((v) => v).join());
+  for (const model of [pw.lssvm(), pw.svr({ kernel: "linear" })]) {
+    const fitted = await pw.pipeline(pw.snv(), pw.rubberband(), model).fit(cal);
+    const { files } = await pw.exportBundle(fitted, test, { allowTrainingData: true });
+    passes(`SNV + RubberbandBaseline + ${model.op}`, files, ["PASS reference.tsv (20 rows)"]);
+  }
+
+  // A calibration row that is flat before a baseline, or wholly its own baseline, is named as the cause.
+  const plain = new pw.Dataset({ ...cal, X: Float64Array.from(cal.X, (v, k) => (k < p ? 0.5 : v)) });
+  const own = pw.referenceBaseline({ reference: Array.from(cal.X.subarray(0, p), (v) => 0.3 * v), scaleReference: true });
+  for (const [name, data, steps] of [["a flat calibration row before asls()", plain, [pw.asls()]], ["one that is its own reference", cal, [own, pw.bandNormalize()]]]) {
+    const { code, message } = await pw.exportModel(await pw.pipeline(...steps, pw.pls({ components: 2 })).fit(data)).then(() => ({}), (error) => error);
+    check(`${name} is named as the cause`, code === "UNSUPPORTED_EXPORT" && message.startsWith("Step 1 leaves nothing of calibration row 0 (0-based) but rounding") && message.includes("Leave such rows out of the fit.") && !/ill-conditioned/.test(message), `${code} ${message}`);
+  }
+
+  // A flat scan after a baseline and a normalisation by a band, as the README has it: PATworks'
+  // steps divide the rounding by itself, the program has zeros and leaves them. Both answer.
+  const banded = await pw.pipeline(pw.arpls(), pw.bandNormalize(), pw.pcr({ components: 3 })).fit(cal);
+  const level = Array(p).fill(0.7);
+  const [there] = call((await pw.exportModel(banded)).source, [["predict", list(level)]])[0].value;
+  const here = (await banded.predict(dataset([level], null, cal.axis, { axisUnit: cal.axisUnit }))).values[0];
+  check("a flat scan, ArPLS and BandNormalizer: the two numbers of the README", here.toFixed(1) === "12.1" && there.toFixed(1) === "12.5", `${here} ${there}`);
+
   // Smooth curves (Whittaker, AsLS, AirPLS, ArPLS, P-splines): what is solved for them carries
   // lambda times the rounding of every number, so the program computes in the engine's
   // order. On a spectrum that no step has rounded yet it finds the engine's bits.
@@ -1185,6 +1211,7 @@ console.log("Refusals");
     } catch (e) {
       error = e;
     }
+    if (name === "BEADS") check("... and BEADS says what to do instead", /asls\(\) or arpls\(\)/.test(error?.message) && !/pcg/.test(error?.message), error?.message);
     check(`${name} is refused by name and position`, error?.code === "UNSUPPORTED_EXPORT" && error.message.startsWith(`Step 2 (${name}) cannot be exported.`) && error.message.includes("No steps have been skipped."), `${error?.code} ${error?.message}`);
   }
   await refused("SavGol across samples", async () => pw.exportModel(await fit(pw.savgol({ window: 5, polyOrder: 2, dimension: 1 }))), "UNSUPPORTED_EXPORT", "patworks:io:UnsupportedExport");

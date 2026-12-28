@@ -293,7 +293,7 @@ impl FittedSmoother {
                 fixed: *visu,
             },
             (State::Beads(_), _) => {
-                return refuse("BEADS solves a system over the whole spectrum in every round, too long for a file to read. PATworks exports it with solver: \"pcg\".")
+                return refuse("BEADS solves a system over the whole spectrum in every round, too long a program for this export, whatever its solver. Subtract the baseline with another step, such as asls() or arpls(), which can be exported.")
             }
             _ => return refuse(""), // (a state that is not the step's)
         };
