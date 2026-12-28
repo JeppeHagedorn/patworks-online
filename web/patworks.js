@@ -9407,7 +9407,7 @@ function searchScoring(name, { scoring = "auto", direction = "auto", aggregation
     return { metric: null, fn: scoring, label: "custom", maximize: direction === "maximize", direction, aggregation: resolvedAggregation };
   }
   if (typeof scoring !== "string") throw new PatworksError("INVALID_OPTION", `scoring of ${name} must be a metric name or a function (truth, predictions[, weights]) => number.`);
-  if (/^model$/i.test(scoring)) throw new PatworksError("INVALID_OPTION", 'Scoring "model" (the estimator\'s own score) is not ported; use "r2".');
+  if (/^model$/i.test(scoring)) throw new PatworksError("INVALID_OPTION", 'Scoring "model" (the estimator\'s own score) is not ported: that is R², "r2".');
   const auto = /^auto$/i.test(scoring);
   const metric = auto ? usual : metricDefinition(scoring).name;
   let resolved = direction;
@@ -10203,8 +10203,8 @@ function predefinedSplit(rows, options) {
 const CROSS_VALIDATE_OPTIONS = [...SPLIT_KEYS, "splits", "groups", "scoring", "aggregation", "weights", "sampleWeights"];
 // PATworks' crossValidate options without a counterpart here.
 const CROSS_VALIDATE_NOT_PORTED = {
-  metadata: "the port's steps read the dataset's groups only",
-  samplemetadata: "the port's steps read the dataset's groups only",
+  metadata: "the steps read the axis, groups and named columns of the dataset",
+  samplemetadata: "the steps read the groups and named columns of the dataset (withSamples())",
   returnmodels: "fit the template on each fold's rows (makeSplits gives them) to keep the models",
   returnindices: "foldIds gives the held-out rows of every fold",
   njobs: "the folds run one after the other",
@@ -10245,7 +10245,7 @@ function cvScorer(template, dataset, o, always = false, several = null) {
   const fn = typeof o.scoring === "function" ? o.scoring : null;
   const given = o.scoring ?? "auto";
   if (!fn && typeof given !== "string") throw new PatworksError("INVALID_OPTION", "scoring of crossValidate must be a metric name or a function (truth, predictions[, weights]) => number.");
-  if (/^model$/i.test(given)) throw new PatworksError("INVALID_OPTION", `Scoring "model" (the estimator's own score) is not ported; use ${classifier ? '"accuracy"' : '"r2"'}.`);
+  if (/^model$/i.test(given)) throw new PatworksError("INVALID_OPTION", `Scoring "model" (the estimator's own score) is not ported: that is ${classifier ? 'the accuracy, "accuracy"' : 'R², "r2"'}.`);
   const auto = !fn && /^auto$/i.test(given);
   let metric = null;
   if (classifier) {

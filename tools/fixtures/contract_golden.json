@@ -2069,13 +2069,13 @@
    ],
    "rows": {
     "(none) | pls": "!9844e1ba !9844e1ba !9844e1ba !d8d6d2db !c1c0c728 !02d5c9d9 !c1c0c728 !bfffc978 !bfffc978",
-    "(none) | pls(em)": "a215e6a9 ebb1db09 846be505 c95c23cc !c1c0c728 a78f34dd !c1c0c728 !bfffc978 !bfffc978",
+    "(none) | pls(em)": "a215e6a9 ebb1db09 846be505 c95c23cc !f34ab5cd a78f34dd !c1c0c728 !bfffc978 !bfffc978",
     "(none) | pls(simpls)": "!9844e1ba !9844e1ba !9844e1ba !d8d6d2db !c1c0c728 !02d5c9d9 !c1c0c728 !bfffc978 !bfffc978",
     "(none) | pls(dspls)": "!9844e1ba !9844e1ba !9844e1ba !d8d6d2db !c1c0c728 !02d5c9d9 !c1c0c728 !bfffc978 !bfffc978",
     "(none) | pcr": "!9844e1ba !9844e1ba !9844e1ba !d8d6d2db !c1c0c728 !02d5c9d9 !c1c0c728 !bfffc978 !bfffc978",
     "(none) | mlr": "!9844e1ba !9844e1ba !9844e1ba !d8d6d2db !c1c0c728 !02d5c9d9 !c1c0c728 !bfffc978 !bfffc978",
     "(none) | plsda": "!8a5e0fd8 !8a5e0fd8 !8a5e0fd8 !d8d6d2db !44bc625a !02d5c9d9 !4f208271 !4b03ce15 !4b03ce15",
-    "(none) | plsda(em)": "bd057e86 cab06c3a 42dff106 12957c48 !44bc625a e9a40de1 !4f208271 !4b03ce15 !4b03ce15",
+    "(none) | plsda(em)": "bd057e86 cab06c3a 42dff106 12957c48 !9ee031bb e9a40de1 !4f208271 !4b03ce15 !4b03ce15",
     "(none) | simca": "!8a5e0fd8 !8a5e0fd8 !8a5e0fd8 !d8d6d2db !44bc625a !02d5c9d9 !4f208271 !4b03ce15 !4b03ce15",
     "(none) | knn": "!8a5e0fd8 !8a5e0fd8 !8a5e0fd8 !d8d6d2db !44bc625a !02d5c9d9 !4f208271 !4b03ce15 !4b03ce15",
     "(none) | discriminantAnalysis": "!8a5e0fd8 !8a5e0fd8 !8a5e0fd8 !d8d6d2db !44bc625a !02d5c9d9 !4f208271 !4b03ce15 !4b03ce15",
@@ -4000,6 +4000,11 @@
    "id": "patworks:modelSelection:FittedTemplate",
    "message": "Every model and pipeline step must be unfitted in crossValidate(): vipselector holds a PLS model fitted on all its data, so its selection would see the held-out or calibration rows. Use foldPLSSelector with a plsda() as its supportModel, which is refitted on each training fold. (patworks:modelSelection:FittedTemplate)"
   },
+  "9ee031bb": {
+   "code": "NON_FINITE",
+   "id": "MATLAB:validators:mustBeFinite",
+   "message": "These rows have missing or infinite spectra: r0, r7, r20. Gaps (NaN) are filled by pcaImputerStep() or fittedImputerStep() as the first step. A model that fills them itself (missingX: \"em\") is tested inside a function: permutationTest((d) => pw.crossValidate(template, d, { folds: 5 }), data)."
+  },
   "9f362c6a": {
    "code": "AXIS_MISMATCH",
    "id": "patworks:estimator:FeatureMismatch",
@@ -4784,6 +4789,11 @@
    "code": "NON_FINITE_OUTPUT",
    "id": null,
    "message": "OPLEC gave NaN or infinite values in row r5: 3 calibration spectra have a non-positive path-length factor. (patworks:preprocessing:NonPositivePathLength) (patworks:preprocessing:NonFiniteOutput)"
+  },
+  "f34ab5cd": {
+   "code": "NON_FINITE",
+   "id": "MATLAB:validators:mustBeFinite",
+   "message": "These rows have missing or infinite spectra or reference values: r0, r7, r20. Gaps (NaN) are filled by pcaImputerStep() or fittedImputerStep() as the first step. A model that fills them itself (missingX: \"em\") is tested inside a function: permutationTest((d) => pw.crossValidate(template, d, { folds: 5 }), data)."
   },
   "f43a1f3d": {
    "code": "FLAT_SPECTRUM",

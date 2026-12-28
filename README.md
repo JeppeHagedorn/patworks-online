@@ -4422,10 +4422,8 @@ TOP or CCA from 30 standards and transforming the 786 under 0.6 s, replaying
 Not ported from this group: `replayReferenceRun`'s `SpectralWindow` above 1
 (MATLAB's `smoothdata` LOESS, whose window weights and end handling are not
 published: refused with `UNSUPPORTED_OPTION`), its `LibraryModel` (a CLS
-object; the CLS class is another branch's) and `traceRunPrediction` (not in
-this group); `applyTargetDetection` / `scoreTargetTiles` (they apply a model
-of `iterativeTargetDetection`, which waits for a real need, and
-need its NNLS `mixtureBlock`).
+object) and `traceRunPrediction` (what it filters out of a replay is in the
+result's `predictions`, `calibrations` and `assays`).
 <!-- end of wave 7: adaptation group -->
 
 ## Monitoring view
@@ -7888,7 +7886,10 @@ const lab = pw.datasets.withReferences(spectra, files["lab.csv"], { response: ["
 - **Windows and preprocessings.** `intervalPLSSearch()`, `multiIntervalPLSSearch()`
   and `screenPLS()` fit one `pls()` of all responses for every candidate, and
   rank by the mean over them, as `gridSearch()` does;
-  `intervalPLSSelector()` makes such a search inside every fold:
+  `intervalPLSSelector()` makes such a search inside every fold. `algorithm:
+  "simpls"` (in `modelOptions` of `screenPLS()`, `plsPathSearch()` and the
+  selector) fits that model instead, whose scores differ a little from those of
+  the default; both agree with NumPy's:
 
   ```js
   const where = await pw.intervalPLSSearch(complete, { width: 50, components: [1, 2, 3, 4], folds: 5, scoring: "r2" });
