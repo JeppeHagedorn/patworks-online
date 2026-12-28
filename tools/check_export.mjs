@@ -308,6 +308,16 @@ console.log("The axis of each row (PATworks' FeatureSchema, here the option alig
   passes("one channel", alone.files, ["PASS invalid-header.tsv"]);
 
   await refused("a tolerance that leaves two channels in doubt", () => pw.exportModel(fitted, { alignment: "strict", axisTolerance: step / 2 }), "AXIS_MISMATCH", "patworks:io:FeatureAxis");
+  // featureSchema() has it for both of its alignments, and its Library entry and that of exportModel() say so.
+  const rounded = new pw.Dataset({ ...test, axis: cal.axis.map((v) => v + step / 5) });
+  for (const alignment of ["strict", "reorder"]) {
+    const passed = (axisTolerance) => pw.featureSchema({ alignment, axisTolerance }).fit(cal).then((schema) => schema.transform(rounded)).then(() => "accepted", (e) => e.code);
+    const both = [await passed(step / 4), await passed(0)].join();
+    check(`featureSchema(), ${alignment}: the tolerance counts`, both === "accepted,AXIS_MISMATCH", both);
+  }
+  const { e: entries } = JSON.parse(readFileSync(root + "web/library-data.json", "utf8"));
+  const tolerance = (name) => entries[name].o.find(({ n }) => n === "axisTolerance");
+  check("the Library says so", !tolerance("FeatureSchema").only && /in the same way with alignment: "reorder"/.test(tolerance("exportModel").h));
   await refused("a tolerance without an alignment that uses it", () => pw.exportModel(fitted, { axisTolerance: 0.1 }), "INVALID_OPTION");
   check("... the default written out asks for nothing", (await pw.exportModel(fitted, { calibration: cal, alignment: "positional", axisTolerance: 0 })).source === plain.source);
   for (const axisTolerance of [-1, NaN, Infinity, "0", null]) await refused(`axisTolerance ${axisTolerance}`, () => pw.exportModel(fitted, { alignment: "strict", axisTolerance }), "INVALID_OPTION");

@@ -10469,11 +10469,19 @@ answer with a number that means nothing (see *Flat spectra*), and so can `asls()
 `rubberband()` or `imodpolyBaseline()`: of a straight line the program leaves exactly 0. A
 normalisation without a divisor (the norm of zeros, the range of a flat scan)
 refuses the row too, but for a peak or band that is only rounding: there the
-row stays as it is, in the program as here and in PATworks. The program is
+row stays as it is, in the program as here and in PATworks. **After a baseline the
+two can then differ**: of a flat scan or a straight line the program has zeros,
+which `peakNormalize()` and `bandNormalize()` leave as they are, while this page, like
+PATworks' steps, still has the rounding that a baseline such as `arpls()` leaves and divides it by itself. Both answer,
+with different numbers (on beers after `arpls()`, `bandNormalize()` and PCR(3) a scan of 0.7
+everywhere gives 12.1 here and 12.5 in Python), and neither means anything. The program is
 stricter than this engine with two rows whose prediction means nothing: a
 reflectance or transmittance of 0 or less (or a negative Kubelka-Munk value),
 as PATworks' program, and a row for RNV whose lowest values are all one number,
-unless its `epsilon` is large beside the rounding of that number. So it is with a row
+unless its `epsilon` is large beside the rounding of that number. It cannot see that the lowest values are
+rounding that an earlier step left: after a derivative of a spectrum with plateaus, RNV
+divides by the spread of that rounding, and Python and the page can give different
+numbers, neither with a meaning. The program also refuses a row
 for EISC that is only a baseline and constituents, such as a flat scan. A calibration
 row of these kinds stops the export, which names it, and so does one of which a baseline
 leaves only rounding, where that shows in its prediction. When the
@@ -11419,7 +11427,7 @@ node tools/check_glucose.mjs
 | `doe` | `doe.modelMatrix`, `diagnostics`, `ResponseSurfaceModel`, `desirability`, `asca` | Model matrices from coded factors, OLS with Student-t intervals, rank, aliases and leverage, desirability, ASCA. `FactorSchema`, `optimizeCandidates`, `joinSpectra`, `planRunSheet`, `exportPlan` and `featureSchema` (`io.FeatureSchema`) are JavaScript. JS: `pw.doe`, `pw.featureSchema()`. |
 | `design`, `d_optimal`, `design_space` | `doe.design`, `doe.designSpaceMC` | Seven families of plans, replicates, blocks, whole plots and run orders on `mt19937ar`; the row exchange; Monte Carlo design space of joint or separate response surfaces. JS: `pw.doe.design()`, `pw.doe.designSpaceMC()`. |
 | `cosmic_rays`, `detector_noise` | `preprocessing.removeCosmicRays`, `estimateDetectorNoise` | One group of repeat scans at a time: robust line between the scans, limits from the counting noise, events, reasons and donors; read variance from darks, gain from a gamma model of variance against level. With `HampelFilter.despike` in JS: `pw.removeCosmicRays()`, `pw.estimateDetectorNoise()`, `pw.hampelDespike()`. |
-| `export_model`, `preprocess::portable` | `io.exportModel`, `io.exportBundle` | PLS, PCR, MLR and PCA pipelines as Python source, limits of the calibration rows, `verify.py`. JS: `pw.exportModel()`, `pw.exportBundle()`. |
+| `export_model`, `preprocess::portable` | `io.exportModel`, `io.exportBundle` | PLS, PCR, MLR, LS-SVM, SVR, SVMDA and PCA pipelines, with nearly every step, as Python source; for PLS, PCR and PCA the limits of the calibration rows; `verify.py`. JS: `pw.exportModel()`, `pw.exportBundle()`. |
 
 Conventions follow PATworks: samples in rows, mean-centring inside PLS and
 inside every training fold, errors carrying the `patworks:<area>:<Reason>`
@@ -12564,10 +12572,10 @@ identifiers. Indices and fold numbers are 0-based.
 <!-- wave 8 models: end -->
 <!-- wave 9 export: start -->
 - `exportModel` / `exportBundle`:
-  - Python only, PLS, PCR, MLR and PCA only (several responses for PLS; of steps
-    without a model those that end in a PCA). Java, SVR, SVM,
-    LS-SVM, EISC, the smoother with a lambda for each spectrum and the other row steps PATworks exports are
-    refused by name.
+  - Python only; Java is refused. The models are PLS (of several responses too), PCR,
+    MLR, LS-SVM, SVR, SVMDA and PCA, as in PATworks; of steps without a model, those that
+    end in a PCA. Of the steps that PATworks exports, BEADS (there with
+    `solver: "pcg"`) and FeatureModeScaler are refused by name.
   - The source is returned as text and the bundle as a map of file names to
     texts; PATworks writes files and refuses an existing destination
     (`patworks:io:ExportExists`, `ExportFolder` and `ExportWrite` have no
