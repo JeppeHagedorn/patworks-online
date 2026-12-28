@@ -2,7 +2,7 @@
 
 ## PCA
 
-- Title: PCA
+- Title: PCA, scores and loadings
 - Stage: explore
 - Purpose: Finds the main directions in the spectra: scores, loadings, T² and Q.
 - Use it when: You look at new spectra for the first time: do samples form groups, follow the batches or the order of measuring, or lie alone? Look at components 1 and 2, then at the next ones; point at a sample to see its name, T² and Q. No reference value is used. In a script pw.pca gives the loadings too, and can stand in front of a classifier.
@@ -85,7 +85,7 @@ for (const [name, x, y, options] of [
 - Purpose: How far a sample lies from the centre of the model, in the directions the model uses.
 - Use it when: You ask whether a sample is more extreme than the calibration: a higher or lower content, or more of another variation the model knows. Its prediction is then an extrapolation. The plot has two limits: the lower one for the samples of the model, the higher one for new samples. In a script confidence sets their level.
 - Not when: You want a verdict: at 95 % about 1 good sample in 20 lies beyond. Samples at the ends of the range have a high T², and the model needs them. Leave samples out and the limits move, so others lie beyond. The limits take each row as a sample of its own: with 20 scans of each of 10 batches, about 3 in 10 scans of new good batches lay beyond in a made-up test with 4 components. Something the model has never seen shows in Q.
-- Also called: t2, t-squared, mahalanobis, outlier, limit, extreme, extrapolation, control limit, applicability domain, model range, outlier detection
+- Also called: t2, t-squared, mahalanobis, outlier, limit, extreme, extrapolation, control limit, 95 percent limit, applicability domain, model range, outlier detection
 - Needs: response
 - On the page: chart-outliers
 - Script name: FittedPipeline.diagnostics
@@ -99,7 +99,7 @@ for (const [name, x, y, options] of [
 - Purpose: How much of a spectrum the model cannot describe.
 - Use it when: You ask whether a spectrum holds something the calibration never showed: another raw material, a bubble, a new interferent, a wavelength axis that moved far. Look at it before you trust a prediction; T² can be small all the while. In a script modelContributions tells at which wavelengths the rest lies.
 - Not when: You count on 1 false alarm in 20: good new samples exceed the limit more often, as it comes from the samples of the fit. On beer 7 of 40 samples that were left out did with 4 components, 18 with 7. A small Q does not make a prediction right: what looks like the analyte stays inside the model. A small shift of the axis hardly shows: 1 nm on beer spoiled all 20 test predictions, and Q flagged 3. Guard the axis with a stable standard; see challengeModel.
-- Also called: spe, squared prediction error, residual variance, outlier, jackson, mudholkar, unknown component, rss, control limit, reconstruction error, spectral residual, outlier detection
+- Also called: spe, squared prediction error, residual variance, outlier, jackson, mudholkar, unknown component, rss, control limit, 95 percent limit, reconstruction error, spectral residual, outlier detection
 - Needs: response
 - On the page: chart-outliers
 - Script name: FittedPipeline.diagnostics

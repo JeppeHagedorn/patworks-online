@@ -18,8 +18,8 @@ import { planOf } from "./contract.js";
 import { greatest } from "./fit-core.js";
 
 const NAMES = ["cal", "template", "folds", "whole", "fresh"];
-/** Whether code uses a name: not as a key of an object, nor as a property. */
-const uses = (code, name) => new RegExp(`(^|[^.\\w$])${name}(?![\\w$:])`, "m").test(code);
+/** Whether code uses a name: not as a key of an object, nor as a property (`...name` is a use). */
+const uses = (code, name) => new RegExp(`(^|\\.\\.\\.|[^.\\w$])${name}(?![\\w$:])`, "m").test(code);
 
 /** What an entry needs that a study can lack: a test, and the words for a study that lacks it. */
 const NEEDS = {

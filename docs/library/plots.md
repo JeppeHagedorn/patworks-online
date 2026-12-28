@@ -257,7 +257,7 @@ print(`the longest arrow is that of ${variables[0][longest]}; ${most} lies farth
 - Not when: The variables are few and you want to see the samples too: use biplot. A variable in the middle can still be explained by the next components. Noise is drawn as large as signal, since every variable has the same weight here: a wavelength that hardly varies can lie far out by chance with few samples. Neighbouring wavelengths lie in a chain; a place on the axis is easier to find in loadings.
 - Also called: correlation circle, circle of correlations, explained variables, unit circle, martens, figure, chart
 - Needs: response
-- Model: pls
+- Model: pls, pcr
 - Compare with: loadings+LoadingsPlot, biplot, correlation, scree+ExplainedVariancePlot
 - Evidence: plots_patworks.json#loadings.correlationLoadings; plots_patworks.json#loadings.responses; plots_reference.json#loadings.pls
 
@@ -272,7 +272,7 @@ print(`the longest arrow is that of ${variables[0][longest]}; ${most} lies farth
 <!-- expect: LV1 and LV2 explain more than half of \d+ of \d+ variables; the response correlates by -?\d\.\d\d and -?\d\.\d\d with them -->
 ```js
 // How much of each variable do the first two latent variables of the model explain, and where is the response?
-const two = pw.pipeline(...template.steps.slice(0, -1), pw.pls({ components: 2 })); // two of them, also where the model has one
+const two = pw.pipeline(...template.steps.slice(0, -1), { ...template.steps.at(-1), components: 2 }); // two of them, also where the model has one
 const fitted = await two.fit(cal);
 const figure = await pw.plots.correlationLoadings(fitted, cal, {});
 plot(figure);
@@ -447,7 +447,7 @@ print(`${best}; the VIP of the whole spectrum is above 1 in ${length} region${le
 - Not when: You count the marked points: they follow the narrow band, that of each wavelength by itself, and of hundreds many are clear of zero by chance. bands: "simultaneous" marks by the other. The intervals do not know that you chose the steps or the number of components. Scans of one sample drawn one by one make them too narrow: resample whole batches.
 - Also called: confidence band, confidence interval, uncertainty, error band, significant wavelengths, sup-t, figure, chart
 - Needs: response
-- Model: pls
+- Model: bootstrapPLS
 - Compare with: bootstrapPLS, bootstrapPCA, coefficients, importance, loadings+LoadingsPlot
 - Evidence: plots_patworks.json#uses.bootstrap
 
@@ -657,7 +657,7 @@ print(`the way: ${chosenOptions.join(", ")}; the stage that mattered most: ${sta
 - Purpose: Draws the cross-validated score of a search over one setting as a line, or over two as a map, with the chosen one marked.
 - Use it when: You tried a grid of settings and ask whether the best one stands on a plain or on a peak. A wide area in one colour is good news: the setting is not critical, and the choice will hold. A single good cell among poor ones is luck. When the chosen cell lies at the edge, widen the grid. The bars of a line are the spread between the folds; differences smaller than they are not worth a decision.
 - Not when: More than two settings vary and you do not see the others: each place shows the best over them, and the note names them. You want lines over the number of components: candidates. The bars are no confidence interval of the score: folds share most of their samples. The best score of many is too good, the more so the larger the grid.
-- Also called: hyperparameter, grid search heatmap, response surface of settings, score map, sensitivity to settings, optimise window, figure, chart
+- Also called: hyperparameter, grid search heatmap, response surface of settings, score map, sensitivity to settings, best window, figure, chart
 - Needs: response
 - Compare with: gridSearch, randomSearch, candidates+plotPLSComponentSelection, searchPath
 - Evidence: plots_patworks.json#plans.tuning
@@ -938,12 +938,12 @@ print([1, 2].map((c) => `component ${c} is highest at ${highest(c)} nm`).join(";
 
 ## plotTargetDetection
 
-- Title: figure of a material found in an image
+- Title: figure of a target found in an image
 - Stage: explore
 - Purpose: Draws where a target was found: its score, the decision and the residual of every pixel, or of every spectrum in a list.
 - Use it when: You ran iterativeTargetDetection, or a fitted detector on the next image, and want to see where the material lies. Specks in one place are more likely a particle than single pixels strewn over the image, which look like false alarms. Compare the three: a pixel with a high score and a high residual holds something, but perhaps not your target. "No-call" in a region of its own is another material: look at its spectra.
 - Not when: You need numbers of particles or an amount: the figure counts pixels only. The colours of the score run from the lowest to the highest of this image, so an image without the target looks as lively as one with it: read the decision. How often such calls are wrong needs images of which you know the truth (detectionPerformance).
-- Also called: detection map, chemical image, score map, decision map, find material, hyperspectral, figure, chart
+- Also called: detection map, chemical image, score map, decision map, where is the target, hyperspectral, figure, chart
 - Script name: plots.targetDetection
 - Needs: pure spectra
 - Compare with: iterativeTargetDetection, applyTargetDetection, scoreTargetTiles
@@ -983,7 +983,7 @@ print(`detected ${figure.info.counts.detected} pixels, the first in row ${row[fi
 - Purpose: Draws the errors of a finished method over its range, with the limits that were set, and how far its results scatter within a day, between days and between laboratories.
 - Use it when: You ran assessMethodPerformance and must show the result. On the left look at the mean line first: one that bends or climbs is an error that more measurements do not take away. The orange dashes, or the strokes, must stay between the limits. On the right the steps say where the scatter comes from: a large step from repeatability to intermediate is one of days, and measuring twice on one day does not help against it. "N/E" means that the study cannot tell; the note says what is missing.
 - Not when: The study is not planned yet: decide the limits first (assessMethodPerformance). The verdict is not in the picture, which shows neither the interval of the mean nor the criteria for slope and straight line: read the table of criteria. Strokes that end short of a limit are no proof when there are few of them.
-- Also called: accuracy profile, error plot, method validation plot, precision plot, ich q2, repeatability, reproducibility, figure, chart
+- Also called: accuracy profile, error plot, method validation plot, precision plot, ich q2, reproducibility, figure, chart
 - Script name: plots.methodPerformance
 - Needs: repeats
 - Compare with: assessMethodPerformance, writeMethodPerformanceReport, assessSpectralPrecision

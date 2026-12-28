@@ -7,7 +7,7 @@
 - Purpose: Draws the spectra as points on a flat map so that similar ones lie side by side.
 - Use it when: There are many samples of several kinds, and in the score plot of PCA they lie on top of one another, because they differ in more than two components. Look on the map for groups, for a sample among those of another kind, and for samples that hang together by day or instrument. Then look at the spectra: the map gives a hint, no proof. trustworthiness says how far its neighbours are true.
 - Not when: You want to read distances: how far apart two groups lie, how wide or how dense they are says little, and a small perplexity finds groups in noise. New samples cannot be placed: take UMAP or PCA. Fewer than about 30 samples: PCA shows them. The coordinates are no input for a model. Spectra with scatter need SNV first, or the map shows path length. Time grows with the square of the number of samples.
-- Also called: tsne, stochastic neighbor embedding, nonlinear map, clusters, find groups, two dimensional picture
+- Also called: tsne, stochastic neighbor embedding, nonlinear map, clusters, find groups, two dimensional picture, map of samples
 - Needs: nothing
 - Compare with: UMAP, trustworthiness, PCA, KernelPCA
 - Evidence: maps_patworks.json#tsne.gradient; maps_patworks.json#tsne.neighborhoods; maps_reference.json#tsne
@@ -53,7 +53,7 @@ map.dispose();
 - Purpose: Draws the spectra as points on a flat map by their nearest neighbours, and can place new ones on it.
 - Use it when: You want what t-SNE shows, groups and samples that lie among another kind, and also to see where new samples fall, or you have more samples than t-SNE can take. As a step it is fitted again in every fold. Try a few seeds and numbers of neighbours: what is there in all of them is in the spectra. trustworthiness says how far its neighbours are true.
 - Not when: You want to read distances or density: they are partly made by the method. A sample unlike all others is still placed beside someone, and nothing warns: keep T² and Q of a PCA beside it. There are no loadings. As the input of a calibration it seldom beats PCA or PLS; compare them in the same folds. Spectra with scatter need SNV first.
-- Also called: uniform manifold approximation and projection, manifold, neighbor graph, nonlinear map, clusters, find groups
+- Also called: map of samples, uniform manifold approximation and projection, manifold, neighbor graph, nonlinear map, clusters, find groups
 - Needs: nothing
 - Compare with: TSNE, trustworthiness, PCA, KernelPCA
 - Evidence: maps_patworks.json#umap.neighborhoods; maps_patworks.json#umap.graph; maps_reference.json#umap; maps_reference.json#curves
