@@ -119,6 +119,13 @@ const many = all.map((k) => ({ modelId: k, recipe: "r", stage: `s${k % 5}`, numC
 const large = { models: many, stageNames: ["stage"], stageLabels: { stage: ["s0", "s1", "s2", "s3", "s4"] }, bestModelId: 7, thresholds: { maxRatio: 1.25, rmsecvLimit: 1.05 } };
 await runs("plots.screening and searchPath: 150,000 models", async () => [await pw.plots.screening(large), await pw.plots.searchPath(large)], ([a, b]) => a.info.numModels === n && a.panels[0].marks.at(-2).x.length === 20000 && b.info.numModels === n);
 
+await runs("plots.embedding: 150,000 samples in two groups", () => pw.plots.embedding({ X, rows: n, cols: p }, { colorBy: all.map((i) => `half ${i % 2}`) }), ({ panels, tables }) => panels[0].marks[0].x.length === 20000 && tables[0].columns[1].values.length === n);
+await runs("plots.effects: 150,000 samples, with a line and a value each", () => pw.plots.effects({ grid: [0, 1], partialDependence: [1, 2], ice: { X: Float64Array.from({ length: 2 * n }, random), rows: n, cols: 2 }, feature: 0, referenceCount: n }, rows(X, y, p)), ({ info, tables }) => info.numICE === 200 && tables[1].columns[0].values.length === n);
+const pixels = { scores: { X: y, rows: n, cols: 1 }, classifications: all.map((i) => [i % 100 ? "clutter" : "detected"]), targetNames: ["one"], qResiduals: y, qLimit: 1, imageSize: null };
+await runs("plots.targetDetection: 150,000 spectra, and as an image", async () => [await pw.plots.targetDetection(pixels), await pw.plots.targetDetection({ ...pixels, imageSize: [500, n / 500] })], ([a, b]) => a.info.counts.detected === n / 100 && a.panels[0].marks.at(-1).x.length === n / 100 && b.panels[1].marks[0].codes.length === n);
+const level = { condition: "all", bias: 0, futureLower: NaN, futureUpper: NaN, projectedLower: NaN, projectedUpper: NaN };
+await runs("plots.methodPerformance: 150,000 results at a level each", () => pw.plots.methodPerformance({ agreement: [level], levels: all.map((i) => ({ ...level, reference: i })), precision: [], reports: all.map((i) => ({ condition: "all", role: "validation", reportId: i, reference: i, error: 1 })), options: { scansPerResult: 1, coverage: 0.95, confidence: 0.95 }, conclusion: "" }), ({ tables }) => tables[2].columns[1].values.length === n);
+
 console.log("\nCalls with 150,000 variables");
 const wide = rows(Float64Array.from({ length: 4 * n }, random), Float64Array.of(1, 2, 3, 4), n);
 await runs("summarizeWorkflow: the span of the axis", async () => pw.summarizeWorkflow(await pls().fit(wide), wide), (r) => JSON.stringify(r).includes(`[1,${n}]`));
@@ -137,6 +144,8 @@ await runs("plots.stability and regions, every other variable chosen", async () 
 const estimate = (shift) => ({ rows: n, cols: 1, values: shape.slice(0, n).map((v) => v + shift) });
 await runs("plots.preprocessing and pipeline: a step that learns", async () => { const model = await pw.pipeline(pw.meanCenter(), pw.pls({ components: 1 })).fit(wide); return [await pw.plots.preprocessing(model, wide), await pw.plots.pipeline(model, wide)]; }, ([a, b]) => a.tables[1].matrix.values.length === 4 * n && b.tables[0].columns[3].values.at(-1) === n);
 await runs("plots.bootstrap: every other variable of 150,000 clear of zero or not", () => pw.plots.bootstrap({ type: "PLS", numComponents: 1, confidence: 0.95, method: "percentile", keptColumns: all, featureAxis: wide.axis, vip: { original: estimate(1), lower: estimate(0.5), upper: estimate(1.5) } }, wide, { bands: "pointwise" }), ({ info, tables }) => info.numSignificant[0] > 0 && tables[0].columns[1].values.length === n);
+await runs("plots.shapley: the importance of 150,000 variables, one by one and in two groups", async () => { const ofAll = { meanImportance: shape.slice(0, n), standardDeviation: shape.slice(n), groups: all.map((j) => [j]), groupNames: all.map((j) => `group_${j + 1}`), metric: "rmse", baselineScore: 1, axis: wide.axis }; return [await pw.plots.shapley(ofAll, wide), await pw.plots.shapley(ofAll, { layout: "bars" }), await pw.plots.shapley({ ...ofAll, groups: [0, 1].map((k) => all.filter((j) => j % 2 === k)), groupNames: ["even", "odd"], meanImportance: [1, 2], standardDeviation: [0, 0] })]; }, ([a, b, c]) => a.panels[0].marks[1].y.length === n && b.panels[0].marks[1].to.length === 40 && c.panels[0].marks[0].to.length === n);
+await runs("plots.multiwayLoadings: a mode of 150,000 entries", () => pw.plots.multiwayLoadings({ model: "PARAFAC", numComponents: 2, sampleMode: 1, modeSizes: [2, n, 2], factors: [null, { X: shape, rows: n, cols: 2, labels: null }, null] }), ({ tables }) => tables[0].matrix.values.length === 2 * n);
 
 console.log("\nThe page");
 await runs("the component limit of 150,000 folds of a row each", () => componentLimit(all, p), (limit) => limit === p);
@@ -292,6 +301,8 @@ const SHORT = {
     "curves.map((curve) => curve.x)": "an ellipse for each of nine groups", "curves.map((curve) => curve.y)": "an ellipse for each of nine groups",
     'marks.flatMap(({ mark, y, low, high }) => (mark === "lines" ? [y] : mark === "band" ? [low, high] : []))': "the lists of a few marks, not their values",
     "given.map((value) => stable(value))": "the arguments of a call",
+    "(spans ?? [])": "two lists, not their values", "(signed ? [signedMean] : [])": "one list, not its values", "(map.warnings ?? [])": "a few warnings", "drawn.map((i) => all.slice(i * m, (i + 1) * m))": "a list for each of at most 1000 lines (maxICE)",
+    'marks.filter(({ mark }) => mark === "lines").map(({ y }) => y)': "the lists of a few marks, not their values", "curves.map(({ x }) => x)": "a list for each effect that is drawn, not its values", "curves.map(({ y }) => y)": "a list for each effect that is drawn, not its values",
     said: "the names of options of a step", "two.map(([key]) => key)": "two names", "rangeOf(one.values)": "a range: two ends", "sets.map(([, values]) => values)": "two lists, not their values",
     "sets.map(([label, , colour, shape, told]) => ({ label: `Predictions, ${label.toLowerCase()} (${told})`, colour, shape }))": "two entries", "[0, 1].map((k) => Float64Array.from(pairs, (pair) => pair[k]))": "two lists, not their values",
     "(told.length > LIMITS.card ? [...told.slice(0, LIMITS.card - 1), `and ${told.length - LIMITS.card + 1} more responses, in the table of the errors`] : told)": "the lines of a card",

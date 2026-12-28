@@ -14,7 +14,7 @@ What each status means:
 
 A page view reproduces the question a PATworks plot answers, not its options or its look. A plot is ported when `pw.plots` answers the same question with the same numbers, from a script and in the Library; its look and MATLAB's linked windows are not. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser; rows added in wave 10 were not judged (–). No status claims equality with MATLAB, which has not been run.
 
-Summary: 244 ported, 49 partly ported, 0 in progress, 5 planned, 4 waiting for a real need, 21 excluded, 17 page view, 26 page view in part, 19 no page view yet (of 385).
+Summary: 245 ported, 49 partly ported, 0 in progress, 5 planned, 4 waiting for a real need, 21 excluded, 17 page view, 26 page view in part, 18 no page view yet (of 385).
 
 The 385 rows name 405 of the 410 public functions and classes; the other 5 are old names kept for compatibility, noted at the row of the current name.
 
@@ -216,7 +216,7 @@ The 385 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `writeValidationReport` | planned, wave 13 | low | easy | package A12: `pw.crossValidate` results have no FoldScores and Splits fields as PATworks' do |
 | `methodPerformanceApp` | no page view yet | – | – | the numbers: `pw.assessMethodPerformance` |
 | `plotChallenge` | no page view yet | – | – | the numbers: `pw.challengeModel` |
-| `plotMethodPerformance` | no page view yet | – | – | the numbers: `pw.assessMethodPerformance` |
+| `plotMethodPerformance` | ported | – | – | `pw.plots.methodPerformance`: error by level with intervals and limits, SD by scope, "N/E" with the reason |
 | `plotSpectralPrecision` | no page view yet | – | – | the numbers: `pw.assessSpectralPrecision` |
 
 ## metrics

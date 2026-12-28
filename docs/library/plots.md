@@ -976,6 +976,46 @@ const first = decision.indexOf("detected");
 print(`detected ${figure.info.counts.detected} pixels, the first in row ${row[first]} and column ${column[first]}`);
 ```
 
+## plotMethodPerformance
+
+- Title: figure of what a method is worth
+- Stage: validate
+- Purpose: Draws the errors of a finished method over its range, with the limits that were set, and how far its results scatter within a day, between days and between laboratories.
+- Use it when: You ran assessMethodPerformance and must show the result. On the left look at the mean line first: one that bends or climbs is an error that more measurements do not take away. The orange dashes, or the strokes, must stay between the limits. On the right the steps say where the scatter comes from: a large step from repeatability to intermediate is one of days, and measuring twice on one day does not help against it. "N/E" means that the study cannot tell; the note says what is missing.
+- Not when: The study is not planned yet: decide the limits first (assessMethodPerformance). The verdict is not in the picture, which shows neither the interval of the mean nor the criteria for slope and straight line: read the table of criteria. Strokes that end short of a limit are no proof when there are few of them.
+- Also called: accuracy profile, error plot, method validation plot, precision plot, ich q2, repeatability, reproducibility, figure, chart
+- Script name: plots.methodPerformance
+- Needs: repeats
+- Compare with: assessMethodPerformance, writeMethodPerformanceReport, assessSpectralPrecision
+- Evidence: plots_patworks.json#later.performance
+
+| Option | What it does | Unit | Default | Start with |
+| --- | --- | --- | --- | --- |
+| condition | Which of the conditions in the study, by its name; without it the first | | none | each in turn |
+
+<!-- expect: SD within a preparation, on one day and on several: \d\.\d+, \d\.\d+, \d\.\d+ mg -->
+```js
+// A made-up study: 3 levels in 3 laboratories on 3 days each, 2 preparations of 2 scans. Put your own here, as in assessMethodPerformance.
+let k = 0;
+const noise = (sd) => { const v = 43758.5453 * Math.sin(++k); return sd * Math.sqrt(12) * (v - Math.floor(v) - 0.5); };
+const study = [];
+for (const lab of ["A", "B", "C"]) {
+  const ofLab = noise(0.4);
+  for (const day of [1, 2, 3]) {
+    const ofDay = noise(0.4);
+    for (const level of [80, 100, 120]) for (const portion of ["a", "b"]) {
+      const [id, ofPortion] = [[lab, day, level, portion].join("-"), noise(0.3)];
+      for (const scan of [1, 2]) study.push({ Reference: level, Result: 1.01 * level - 0.8 + ofLab + ofDay + ofPortion + noise(0.2), ReportID: id, Preparation: id, Day: lab + day, Lab: lab });
+    }
+  }
+}
+const found = await pw.assessMethodPerformance(study, { units: "mg", scope: "intermediate", scansPerResult: 2, projectedErrorLimit: 2, precisionLimit: 1, independentUnit: "Lab" });
+const figure = await pw.plots.methodPerformance(found, {}); // { condition: "..." } for one of several
+plot(figure);
+const sd = figure.tables[1].columns.find(({ name }) => name === "SD").values;
+print(`SD within a preparation, on one day and on several: ${Array.from(sd).slice(0, 3).map((v) => v.toFixed(2)).join(", ")} mg`);
+```
+
 ## predicted+PredictedVsActualPlot
 
 - Title: figure of predicted and measured values

@@ -2436,6 +2436,33 @@ console.log(`\nplots.targetDetection(): PATworks' own tests, and a real detectio
   is("a real pixel lies in its row and column", at.map((i) => spot.codes[(i % 12) * 10 + Math.floor(i / 12)]), [2, 2, 2]);
 }
 
+console.log(`\nplots.methodPerformance(): PATworks' own test, and two conditions\n`);
+{
+  const { reference: levels, bias, scatter } = later.performance;
+  const { methodPerformance: draw } = pw.plots;
+  const study = levels.flatMap((level, k) => scatter.map((v, i) => ({ Reference: level, Result: level + bias[k] + v, ReportID: `${level}-${i + 1}`, Condition: "standard" })));
+  const assessment = await pw.assessMethodPerformance(study, { units: "mg/mL", independentUnit: "ReportID", biasLimit: 0.4, errorLimit: 1 });
+  const figure = await draw(assessment);
+  sound("a study of one laboratory", figure);
+  const [table, precision, results] = figure.tables;
+  within("the mean error at each level", apart(column(table, "Mean error"), bias), 1e-12);
+  is("... with the intervals of the assessment, and every result", [same(column(table, "Prediction interval from"), assessment.levels.map((row) => row.futureLower)), column(results, "Error").length, figure.panels.length, figure.panels[0].x.label, marksOf(figure, "rule").filter(({ dash }) => dash).map(({ at }) => at)], [true, 20, 2, "Reference (mg/mL)", [1, -1]]);
+  is("what the study cannot tell says so, with the reason", [Array.from(column(precision, "SD")).every(Number.isNaN), marksOf(figure, "boxes")[0].text, /not enough evidence for scan/.test(figure.note), figure.subtitle], [true, Array(4).fill(["N/E"]), true, `standard  ·  ${assessment.conclusion}`]);
+  const nested = [];
+  for (const condition of ["cold", "warm"]) for (const lab of ["A", "B", "C"]) for (const day of [1, 2, 3]) for (const level of [80, 100, 120]) for (const p of ["a", "b"]) for (const scan of [1, 2]) nested.push({ Condition: condition, Reference: level, Result: level + (condition === "warm" ? 2 : 0) + Math.sin(7 * lab.charCodeAt(0)) + 0.5 * Math.sin(31 * day + lab.charCodeAt(0)) + 0.3 * Math.sin(17 * nested.length), Lab: lab, Day: lab + day, Preparation: [condition, lab, day, level, p].join("-"), ReportID: [condition, lab, day, level, p].join("-") });
+  const full = await pw.assessMethodPerformance(nested, { units: "mg", scope: "intermediate", scansPerResult: 2, projectedErrorLimit: 5, precisionLimit: 2, numSimulations: 50, independentUnit: "Lab" });
+  const [cold, warm] = [await draw(full), await draw(full, { condition: "warm" })];
+  sound("the first condition", cold);
+  sound("the second condition", warm);
+  const own = (list) => list.filter(({ condition }) => condition === "warm");
+  is("a condition by its name, the first without one", [cold.info.condition, same(column(warm.tables[1], "SD"), own(full.precision).map(({ sd }) => sd)), same(column(warm.tables[1], "to"), own(full.precision).map(({ upper }) => upper)), same(column(warm.tables[0], "Projected error from"), own(full.levels).map((row) => row.projectedLower)), marksOf(warm, "lines").filter(({ dash }) => dash)[0].count, warm.panels[1].title], ["cold", true, true, true, 2, "Precision (2 scans per result)"]);
+  const bare = await draw(await pw.assessMethodPerformance({ Result: [1, 2, 3] }));
+  sound("results without a reference", bare);
+  is("without a reference value there is no level, and the note says so", [bare.tables[0].columns[0].values.length, /3 results without a reference value/.test(bare.note)], [0, true]);
+  await refusedAs("another condition or result", [[() => draw(full, { condition: "hot" }), "patworks:validation:Condition"], [() => draw({}), "patworks:validation:Assessment"], [() => draw(pw.assessMethodPerformance(nested)), "patworks:validation:Assessment", /write await/]]);
+}
+
+
 const shares = Array.from(cal.axis, (_, j) => (j % 11) / 10);
 await called("plots.stability(): the arguments of a call", (d) => pw.plots.stability(shares, d, { threshold: 0.7 }), { data: cal });
 await called("plots.regions(): the arguments of a call", (d) => pw.plots.regions(shares.map((v) => v > 0.7), d), { data: cal });
@@ -2464,6 +2491,8 @@ const cube = await pw.parafac({ numComponents: 1 }).fit({ data: Array.from({ len
 await called("plots.multiwayLoadings(): the arguments of a call", () => pw.plots.multiwayLoadings(cube, { axis: [1, 2, 3, 4] }), { data: cal });
 const onTarget = { scores: { X: Float64Array.from([1, 6, 3, 0]), rows: 4, cols: 1 }, classifications: [["clutter"], ["detected"], ["possible"], ["excluded"]], targetNames: ["one"], qResiduals: Float64Array.from([1, 2, 1, 0]), qLimit: 3, imageSize: [2, 2] };
 await called("plots.targetDetection(): the arguments of a call", () => pw.plots.targetDetection(onTarget), { data: cal });
+const assessed = await pw.assessMethodPerformance({ Reference: [1, 1, 2, 2, 3, 3], Result: [1.1, 0.9, 2, 2.1, 3, 2.8] }, { independentUnit: "ScanID" });
+await called("plots.methodPerformance(): the arguments of a call", () => pw.plots.methodPerformance(assessed), { data: cal });
 {
   // Predictions, reference and options, changed right after the call.
   const given = () => [{ mine: Array.from(cal.y, (v) => v + 0.5), "cross-validation": Array.from(cal.y, (v) => 2 * v) }, new pw.Dataset({ ...cal, y: cal.y.slice() }), { metrics: "compact", title: "Mine" }];
@@ -2542,8 +2571,9 @@ await called("plots.targetDetection(): the arguments of a call", () => pw.plots.
     "embedding(map, data)": () => pw.plots.embedding(mapped, cal, { colorBy: "response" }),
     "multiwayLoadings(model)": () => pw.plots.multiwayLoadings(cube, { mode: 1 }),
     "targetDetection(result)": () => pw.plots.targetDetection(onTarget),
+    "methodPerformance(assessment)": () => pw.plots.methodPerformance(assessed),
   };
-  const held = () => JSON.stringify([cal, beer, ofBeer.trainIds, pca.trainIds, pca.scores, cv.predictions, ofBeer.keptColumns, ofBeer.outputAxis, ofBeer.calibration.ids, kindsOfBeer.scores, kindsOfBeer.outputAxis, chosen, search.supportMask, search.intervals, resampled, ofBeer.coef, pca.axis, pca.components, pca.explainedVarianceRatio, divided, searched.results, searched.candidates, screened.models, screened.elitePool, parts, effect, mapped.embedding, mapped.trainIds, cube.factors, cube.modeSizes, onTarget]);
+  const held = () => JSON.stringify([cal, beer, ofBeer.trainIds, pca.trainIds, pca.scores, cv.predictions, ofBeer.keptColumns, ofBeer.outputAxis, ofBeer.calibration.ids, kindsOfBeer.scores, kindsOfBeer.outputAxis, chosen, search.supportMask, search.intervals, resampled, ofBeer.coef, pca.axis, pca.components, pca.explainedVarianceRatio, divided, searched.results, searched.candidates, screened.models, screened.elitePool, parts, effect, mapped.embedding, mapped.trainIds, cube.factors, cube.modeSizes, onTarget, assessed]);
   const before = held();
   const reached = [];
   for (const [what, call] of Object.entries(calls)) {

@@ -20,6 +20,8 @@
 //     ellipse has the name of its group; long names keep their ends, a number is
 //     never broken or cut, on a narrow screen neither; a line of noise is drawn
 //     in parts, which a browser does faster;
+//   - the bands of an explanation are as wide as they are on the axis, the
+//     pixels of a detection stand in their rows and columns;
 //   - outputs keep their order; a run that is stopped keeps its figures, and
 //     one whose output is cleared leaves none, also while figure.js still
 //     loads; without it the figure is a sentence and its numbers;
@@ -153,7 +155,7 @@ const patches = (canvas, hex, least = 40, near = 0) =>
         for (const next of [k - 1, k + 1, k - w, k + w]) if (there[next]) (there[next] = 0), open.push(next);
       }
       if (patch.length < smallest) continue;
-      const [left, right, top, bottom] = [Math.min(...patch.map(([x]) => x)), Math.max(...patch.map(([x]) => x)), Math.min(...patch.map(([, y]) => y)), Math.max(...patch.map(([, y]) => y))];
+      const [left, right, top, bottom] = patch.reduce(([a, b, c, d], [x, y]) => [Math.min(a, x), Math.max(b, x), Math.min(c, y), Math.max(d, y)], [Infinity, -1, Infinity, -1]);
       const filled = patch.length / ((right - left + 1) * (bottom - top + 1));
       const upper = patch.filter(([, y]) => y < (top + bottom) / 2).length / patch.length;
       found.push({ x: (left + right + 1) / 2 / scale, y: (top + bottom + 1) / 2 / scale, w: (right - left + 1) / scale, h: (bottom - top + 1) / scale, shape: filled > 0.9 ? "square" : filled > 0.7 ? "circle" : upper < 0.4 ? "triangle" : "diamond" });
@@ -769,6 +771,51 @@ plot(await pw.plots.pipeline(await pw.pipeline(pw.meanCenter(), pw.selectFeature
     const model = (await patches(flow, colour[1], 60, 6)).at(-1);
     await tapAt(page, flow, 0.92, 80);
     check(`${at}: ... and a tap on the last one its row of the table`, [(await tipOf(page)).at(-1)?.[0], Boolean(model)], ["PLS · 1 LV", true]);
+    check(`${at}: nothing is wider than the screen, nor any text than its canvas`, [await sideways(page), texts.filter(({ right, room }) => right > room + 1).map(({ text }) => text)], [0, []]);
+    await page.context().close();
+  }
+});
+
+// ----------------------------------------- results of the later families
+section("explanations, maps and detections", async () => {
+  for (const size of [SIZES[0], SIZES[1], NARROW]) {
+    const at = `${size.viewport.width} px, ${size.colorScheme}`;
+    const colour = COLOURS[size.colorScheme];
+    const page = await go(size);
+    await listen(page);
+    // Two bands of one and of three tenths of the axis, of one sample; an image of two by three pixels; a map; a study.
+    await run(page, `const sum = ({ X, rows, cols }) => Array.from({ length: rows }, (_, i) => X.subarray(i * cols, (i + 1) * cols).reduce((a, v, j) => a + (j < 25 ? v : -v), 0));
+const parts = await pw.permutationShapley(sum, flat([2, 4]), flat([1]), { variableGroups: [Array.from({ length: 25 }, (_, j) => j), Array.from({ length: 76 }, (_, j) => 25 + j)], variableGroupNames: ["left", "right"], numPermutations: 2 });
+plot(await pw.plots.shapley(parts, { view: "sample", sample: "F2" }));
+plot(await pw.plots.shapley(parts, { view: "sample", sample: "F2", layout: "bars" }));
+plot(await pw.plots.targetDetection({ scores: { X: Float64Array.of(1, 2, 9, 4, 3, 0), rows: 6, cols: 1 }, classifications: ["clutter", "clutter", "detected", "possible", "no-call", "excluded"].map((call) => [call]), targetNames: ["polymer"], qResiduals: Float64Array.of(1, 1, 2, 3, 9, 0), qLimit: 5, imageSize: [2, 3] }));
+plot(await pw.plots.embedding([[0, 0], [1, 1], [10, 10], [11, 11]], { colorBy: ["a", "a", "b", "b"], neighbors: 1 }));
+plot(await pw.plots.methodPerformance(await pw.assessMethodPerformance({ Reference: [1, 1, 1, 2, 2, 2], Result: [1.1, 0.9, 1, 2, 2.2, 2.1] }, { independentUnit: "ScanID", units: "mg", errorLimit: 1 })));
+const curve = (await pw.partialDependence(({ X, rows, cols }) => Array.from({ length: rows }, (_, i) => X[i * cols] ** 2), flat([1, 2, 3, 4]), { feature: 0, numGridPoints: 4 }));
+plot(await pw.plots.effects(curve, flat([1, 2, 3, 4])));`);
+    const bars = await canvasOf(page);
+    const [up, down] = [(await patches(bars, colour[1], 400))[0], (await patches(bars, colour[2], 400))[0]];
+    check(`${at}: a band raises, above zero and in blue, another lowers, in orange; each is as wide as its part of the axis`, [up.y < down.y, up.x < down.x, Math.abs(down.w / up.w - 76 / 24.5) < 0.15], [true, true, true]);
+    const high = await bars.evaluate((element) => [element.clientWidth, element.clientHeight]);
+    await tapAt(page, bars, down.x / high[0], down.y);
+    check(`${at}: ... a tap says which band it is, and its part`, (await tipOf(page)).at(-1)?.slice(0, 1).concat((await tipOf(page)).at(-1)?.includes("-228") || (await tipOf(page)).at(-1)?.includes("−228")), ["right", true]);
+    const rows = await canvasOf(page, 1);
+    const [first, second] = [(await patches(rows, colour[2], 400))[0], (await patches(rows, colour[1], 400))[0]];
+    check(`${at}: one below the other, the largest is on top`, [first.y < second.y, first.w > 2 * second.w, first.x < second.x], [true, true, true]);
+    const calls = await canvasOf(page, 3);
+    const cell = async (name) => (await patches(calls, colour[name], 400)).filter(({ shape }) => shape === "square");
+    const [found, possible, other] = [(await cell(1))[0], (await cell(3))[0], (await cell(2))[0]];
+    check(`${at}: pixels stand down the columns of the image, and are square`, [Math.abs(found.x - possible.x) < 2, found.y < possible.y, other.x > found.x, Math.abs(found.y - other.y) < 2, Math.abs(found.w - found.h) < 2], [true, true, true, true, true]);
+    await tapAt(page, calls, found.x / (await calls.evaluate((element) => element.clientWidth)), found.y);
+    const tipOfLast = (await tipOf(page)).at(-1) ?? [];
+    check(`${at}: ... a tap says the pixel, its score and its decision`, [(await tipOf(page)).at(-1)?.[0], ["Score", "9", "Decision", "detected"].every((text) => tipOfLast.includes(text))], ["Row 1, column 2", true]);
+    const map = await canvasOf(page, 5);
+    check(`${at}: a map of four samples in two groups`, [(await patches(map, colour[1])).length, (await patches(map, colour[2])).length], [2, 2]);
+    await canvasOf(page, 7);
+    await canvasOf(page, 8);
+    const { texts } = await noted(page);
+    const written = new Set(texts.map(({ text }) => text));
+    check(`${at}: what a study cannot tell stands as N/E over its name`, ["N/E", "Scan"].filter((text) => !written.has(text)), []);
     check(`${at}: nothing is wider than the screen, nor any text than its canvas`, [await sideways(page), texts.filter(({ right, room }) => right > room + 1).map(({ text }) => text)], [0, []]);
     await page.context().close();
   }

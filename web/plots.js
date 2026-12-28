@@ -4229,12 +4229,103 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
     };
   }
 
+  /**
+   * methodPerformance(assessment, { condition, title, subtitle }): the result of
+   * pw.assessMethodPerformance() (validation.plotMethodPerformance): the error
+   * at each reference value with the mean, its intervals and the limits that
+   * were set, and the standard deviation of a result within a preparation, on
+   * one day, between days and between laboratories. `condition`: one of those
+   * in the study, the first unless it says so. "N/E" stands where the study has
+   * not enough evidence.
+   */
+  function methodPerformance(assessment, options = {}) {
+    const name = "plots.methodPerformance()";
+    onlyOptions(name, options, ["condition", "title", "subtitle"]);
+    const id = "patworks:validation:Assessment";
+    awaited(name, assessment, "assessment", id);
+    const { agreement, levels, precision, reports, options: chosen, conclusion } = isObject(assessment) ? assessment : {};
+    if (![agreement, levels, precision, reports].every(Array.isArray) || !agreement.length || !isObject(chosen)) throw refuse("INVALID_OPTION", `${name} takes the result of pw.assessMethodPerformance(); got ${gotten(assessment)}.`, id);
+    const conditions = agreement.map((row) => row.condition);
+    const { condition = conditions[0] } = options;
+    if (!conditions.includes(condition)) throw refuse("INVALID_OPTION", `condition of ${name} is one of the study (${someOf(conditions)}); got ${shown(condition)}.`, "patworks:validation:Condition");
+    const heading = headings(name, options, { title: "Performance of the method" });
+    const own = (list) => list.filter((row) => row.condition === condition);
+    const [level, scopes] = [own(levels), own(precision)];
+    const results = own(reports).filter(({ role }) => role === "validation");
+    const { units = "", errorLimit, projectedErrorLimit, precisionLimit, scansPerResult } = chosen;
+    const of = (list, field) => Float64Array.from(list, (row) => row[field] ?? NaN);
+    const [x, bias, low, high] = ["reference", "bias", "futureLower", "futureUpper"].map((field) => of(level, field));
+    const [lower, upper] = [of(level, "projectedLower"), of(level, "projectedUpper")];
+    const intervals = level.some((_, k) => Number.isFinite(low[k]) && Number.isFinite(high[k]));
+    const projected = upper.some(Number.isFinite);
+    const allowed = [...new Set([errorLimit, projectedErrorLimit].filter(Number.isFinite))].sort((a, b) => a - b);
+    const pairs = results.flatMap((row, k) => (Number.isFinite(row.reference) && Number.isFinite(row.error) ? [k] : []));
+    const some = pairs.length > POINTS.most ? someOfMany(pairs.length, POINTS.most).map((k) => pairs[k]) : pairs;
+    const notes = some.length < pairs.length ? [`${some.length} of ${pairs.length} results are drawn, evenly spread; the table has all.`] : [];
+    if (results.length > pairs.length) notes.push(`${counted(results.length - pairs.length, "result")} without a reference value or a number ${results.length - pairs.length === 1 ? "is" : "are"} not drawn.`);
+    const levelNames = level.map((row) => `Reference ${numberText(row.reference)}`);
+    const errors = [
+      ...some.length ? [{ mark: "points", x: Float64Array.from(some, (k) => results[k].reference), y: Float64Array.from(some, (k) => results[k].error), colour: "missing", names: some.map((k) => String(results[k].reportId)), rows: some, table: 2 }] : [],
+      { mark: "rule", axis: "y", at: 0 },
+      ...allowed.flatMap((limit) => [limit, -limit].map((at) => ({ mark: "rule", axis: "y", at, colour: "limit", dash: true }))),
+      ...(level.length ? [
+        ...(intervals ? [{ mark: "errors", x, y: bias, low, high, colour: 1, quiet: true }] : []),
+        ...(projected ? [{ mark: "lines", x: x.slice(), y: joined(lower, upper), count: 2, colour: 2, dash: true, names: ["Projected error, lower", "Projected error, upper"], quiet: true }] : []),
+        { mark: "lines", x: x.slice(), y: bias.slice(), count: 1, colour: 1, quiet: true },
+        { mark: "points", x: x.slice(), y: bias.slice(), colour: 1, names: levelNames, rows: level.map((_, k) => k) },
+      ] : []),
+    ];
+    const SCOPES = { scan: "Scan", repeatability: "Repeatability", intermediate: "Intermediate", reproducibility: "Reproducibility" };
+    const scopeNames = scopes.map(({ scope }) => SCOPES[scope] ?? scope);
+    const [sd, least, most] = ["sd", "lower", "upper"].map((field) => of(scopes, field));
+    const known = scopes.flatMap((_, k) => (Number.isFinite(sd[k]) ? [k] : []));
+    const unknown = scopes.flatMap((_, k) => (Number.isFinite(sd[k]) ? [] : [k]));
+    const ranged = known.filter((k) => Number.isFinite(least[k]) && Number.isFinite(most[k]));
+    const top = 1.08 * (rangeOf(sd, ranged.map((k) => most[k]), [precisionLimit])?.[1] || 1);
+    const pick = (list, those) => Float64Array.from(those, (k) => list[k]);
+    const places = (those) => those.map((k) => k + 1);
+    const reasons = new Map();
+    for (const k of unknown) reasons.set(scopes[k].reason, [...(reasons.get(scopes[k].reason) ?? []), scopeNames[k].toLowerCase()]);
+    for (const [reason, those] of reasons) notes.push(`N/E, not enough evidence for ${someOf(those)}${reason ? `: ${reason}` : "."}`);
+    const inUnits = (text) => withUnit(text, units);
+    return {
+      figure: FORM,
+      kind: "methodPerformance",
+      title: heading.title,
+      subtitle: heading.subtitle ?? [condition === "all" && conditions.length === 1 ? "" : condition, conclusion].filter(Boolean).join("  ·  "),
+      panels: [
+        { title: "Error over the range", height: 320, x: { label: inUnits("Reference"), domain: roomy(rangeOf(x, some.map((k) => results[k].reference)), 0.06) }, y: { label: inUnits("Result − reference"), domain: roomy(rangeOf(bias, low, high, lower, upper, some.map((k) => results[k].error), allowed, allowed.map((v) => -v), [0])) }, marks: errors },
+        { title: `Precision (${counted(scansPerResult, "scan")} per result)`, height: 320, x: { label: "", domain: [0.5, Math.max(4, scopes.length) + 0.5], categories: scopeNames }, y: { label: inUnits("Standard deviation"), domain: [0, top] }, marks: [
+          ...(Number.isFinite(precisionLimit) ? [{ mark: "rule", axis: "y", at: precisionLimit, colour: "limit", dash: true }] : []),
+          ...(ranged.length ? [{ mark: "errors", x: places(ranged), y: pick(sd, ranged), low: pick(least, ranged), high: pick(most, ranged), colour: 1, quiet: true }] : []),
+          ...(known.length ? [{ mark: "points", x: places(known), y: pick(sd, known), colour: 1, names: known.map((k) => scopeNames[k]), rows: known, table: 1 }] : []),
+          ...(unknown.length ? [{ mark: "boxes", x0: unknown.map((k) => k + 0.6), x1: unknown.map((k) => k + 1.4), y0: unknown.map(() => 0), y1: unknown.map(() => 0.12 * top), text: unknown.map(() => ["N/E"]), open: true, light: true, quiet: true }] : []),
+        ] },
+      ],
+      legend: [
+        ...(some.length ? [{ label: "Results", colour: "missing", shape: "circle" }] : []),
+        ...(level.length ? [{ label: "Mean error (left), standard deviation (right)", colour: 1, shape: "circle" }] : []),
+        ...(intervals || ranged.length ? [{ label: intervals ? `${percent(chosen.coverage)} prediction interval of one result${ranged.length ? `; ${percent(chosen.confidence)} interval of the SD` : ""}` : `${percent(chosen.confidence)} interval of the SD`, colour: 1, shape: "line" }] : []),
+        ...(projected ? [{ label: "Projected error", colour: 2, shape: "dash" }] : []),
+        ...(allowed.length || Number.isFinite(precisionLimit) ? [{ label: [...allowed.map((limit) => `Allowed error ± ${numberText(limit)}`), ...(Number.isFinite(precisionLimit) ? [`Allowed SD ${numberText(precisionLimit)}`] : [])].join(", "), colour: "limit", shape: "dash" }] : []),
+      ],
+      ...(notes.length && { note: notes.join(" ") }),
+      says: `The error of the method at ${counted(level.length, "reference value")}, ${level.length ? `on average from ${numberText(rangeOf(bias)?.[0] ?? NaN, units)} to ${numberText(rangeOf(bias)?.[1] ?? NaN, units)}` : "none with enough results"}; standard deviation ${known.length ? someOf(known.map((k) => `${numberText(sd[k])} (${scopeNames[k].toLowerCase()})`)) : "not known"}. ${capital(conclusion ?? "")}.`,
+      tables: [
+        { name: "Levels", columns: [{ name: "Reference", values: x.slice() }, { name: "Mean error", values: bias.slice() }, { name: "Prediction interval from", values: low.slice() }, { name: "to", values: high.slice() }, { name: "Projected error from", values: lower }, { name: "to ", values: upper }] },
+        { name: "Precision", columns: [{ name: "Scope", values: scopeNames, quiet: true }, { name: "SD", values: sd }, { name: "Interval from", values: least }, { name: "to", values: most }, { name: "Why not", values: scopes.map((row, k) => (Number.isFinite(sd[k]) ? "" : row.reason ?? "")), quiet: true }] },
+        { name: "Results", columns: [{ name: "Result", values: results.map((row) => String(row.reportId)), quiet: true }, { name: "Reference", values: of(results, "reference") }, { name: "Error", values: of(results, "error") }] },
+      ],
+      info: { condition, conclusion, units, errorLimits: allowed, precisionLimit: precisionLimit ?? NaN },
+    };
+  }
+
   // Each on copies of what it is given, taken as it is called.
   return Object.fromEntries(Object.entries({
     spectra, scores, predicted,
     loadings, loadingsHeatmap, scree, correlation, biplot, correlationLoadings,
     coefficients, importance, contributions, stability, regions, bootstrap,
     splits, cvSchemes, cvCurve, candidates, searchPath, tuning, screening, preprocessing, pipeline: pipelineFigure,
-    shapley, effects, embedding, multiwayLoadings, targetDetection,
+    shapley, effects, embedding, multiwayLoadings, targetDetection, methodPerformance,
   }).map(([name, make]) => [name, async (...given) => make(...given.map((value) => stable(value)))]));
 }

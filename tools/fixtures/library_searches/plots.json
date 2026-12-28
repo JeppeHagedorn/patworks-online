@@ -35,5 +35,6 @@
  "ice curves": ["effects"],
  "umap plot": ["embedding"],
  "parafac loadings": ["multiwayLoadings"],
- "detection map": ["plotTargetDetection"]
+ "detection map": ["plotTargetDetection"],
+ "accuracy profile": ["plotMethodPerformance"]
 }

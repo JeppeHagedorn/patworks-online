@@ -6162,6 +6162,7 @@ plot(await pw.plots.effects([pdp, ale], cal));                               // 
 plot(await pw.plots.embedding(await pw.umap().fit(cal), beer.role("test"), { showReference: true }));    // new samples on a map
 plot(await pw.plots.multiwayLoadings(parafac, { mode: 2, axisLabel: "Emission (nm)" }));
 plot(await pw.plots.targetDetection(detection, { target: "polymer" }));      // score, decision and Q of an image
+plot(await pw.plots.methodPerformance(assessment));                          // error by level, SD by scope
 ```
 
 PATworks' plots (`patworks.plot`, `patworks.plotting`), one after the other: the
@@ -6273,6 +6274,23 @@ in it, and lists the error of every response. `tuning` puts the values of a map
 side by side where they are so uneven that a cell could not be seen. An unfitted
 pipeline is refused, as there. Checked by `tools/check_plots.mjs`, and what is
 drawn by `tools/check_figures_page.mjs`.
+
+Results of the later families (`shapley`, `effects`, `embedding`,
+`multiwayLoadings`, `targetDetection`, `methodPerformance`) are drawn as they
+are. What PATworks' tests state holds, each on a real result of the function it
+belongs to: Shapley values of a linear function are those computed by NumPy, its
+partial dependence spans the slope times the values, the map of a detection has
+every pixel in its row and column. The share of neighbours of the same group is
+that of NumPy with every distance sorted. Not compared with MATLAB. What
+differs: `shapley` also stands for `explain.plotImportance`, takes a sample by
+its name or its number, and calls a band without a name by where it lies;
+`effects` names a variable by its place on the axis, since columns count from 0
+here; of more than `maxICE` samples it draws some spread over all, not the
+first; `embedding` knows the samples of the map by the same numbers (PATworks:
+to 10⁻¹⁰), and counts neighbours for up to 20,000; `multiwayLoadings` takes its
+axis from the labels of the array; `targetDetection` colours its points by the
+decision. The explained response is named, and results of different responses are
+not drawn on one axis. Checked by `tools/check_plots.mjs`.
 
 `plot.predicted` and `plotting.PredictedVsActualPlot`: predicted against
 reference values, on axes that are equal, with the line where both are the same,
