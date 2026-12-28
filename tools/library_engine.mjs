@@ -358,8 +358,10 @@ export function namesIn(message) {
 export const camel = (name) => name[0].toLowerCase() + name.slice(1);
 /** The same for a function that lists its own names: a matrix keeps its capital there (F, P0). */
 const written = (name) => (/^[A-Z]\d*$/.test(name) ? name : camel(name));
-/** Taken so that a script of PATworks runs, and without a meaning here: a page has one worker; `xAxis` is another word for `axis`; `fetch` is for a program without the page's own. */
-export const IGNORED = ["nJobs", "xAxis", "fetch"];
+/** Taken so that a script of PATworks runs, and without a meaning here: a page has one worker; `xAxis` is another word for `axis`, unless there is a `yAxis` beside it; `fetch` is for a program without the page's own. */
+const IGNORED = ["nJobs", "xAxis", "fetch"];
+/** Those of a function's options that mean something here. */
+const meant = (names) => names.filter((name) => !IGNORED.includes(name) || (name === "xAxis" && names.includes("yAxis")));
 
 /** What a refusal of a wrong value tells: choices, whether it is yes or no, whether it is a whole number, and the lowest value ([value, whether the value itself is refused]). */
 export function toldBy(refusals) {
@@ -447,8 +449,7 @@ export function factoryOptions(pw, name) {
   if (!shown) return null;
   const names = namesIn(refusal(() => made(pw, name, { ...base, __x: 1 })) ?? "");
   if (!names) return null;
-  return [...new Set(names.map(camel))]
-    .filter((option) => !IGNORED.includes(option))
+  return meant([...new Set(names.map(camel))])
     .map((option) => {
       const fact = { name: option };
       const { [option]: given, ...others } = base;
@@ -491,7 +492,7 @@ export async function exampleOptions(pw, code, given, name) {
   const { calls } = await runWith(pw, code, given, name, BARE);
   const printed = plain(calls[0]?.result?.options) ? calls[0].result.options : {};
   const facts = [];
-  for (const option of [...new Set(names.map(written))].filter((n) => !IGNORED.includes(n))) {
+  for (const option of meant([...new Set(names.map(written))])) {
     const refusals = [];
     for (const value of ["__x", -1, 1.5]) refusals.push(await ask({ [option]: value }));
     facts.push({ name: option, ...(option in printed ? { default: nothing(printed[option]) ? null : printed[option] } : {}), ...toldBy(refusals.filter((m) => about(m, option))) });

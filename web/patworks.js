@@ -20399,7 +20399,7 @@ export { reports as report };
 // ============================================================ end of later families
 
 // ============================================================ plots (wave 12)
-const plotPart = laterPart("The functions that make figures", () => import("./plots.js"), () => ({ Dataset, PatworksError, applySteps, engineCall, fitPreprocessing, fitSteps, formatG, makeSplits, onlyOptions, pipeline, predictionMetrics: async (y, predictions) => metricsWith(await extras(), y, predictions), preparedRows, resolveSteps, sameAxis, scoreEllipse, shown, splitDesign, stable }));
+const plotPart = laterPart("The functions that make figures", () => import("./plots.js"), () => ({ Dataset, PatworksError, applySteps, engineCall, fitPreprocessing, fitSteps, formatG, makeSplits, modelInput, onlyOptions, pcr, pipeline, predictionMetrics: async (y, predictions) => metricsWith(await extras(), y, predictions), preparedRows, residualControlChart, resolveSteps, sameAxis, scoreEllipse, shown, splitDesign, stable }));
 /**
  * PATworks' plots (patworks.plot, patworks.plotting) as figures: each
  * plots.<name>(dataset or result, options) gives a promise of plain data, with
@@ -20438,5 +20438,31 @@ export const plots = Object.freeze({
   multiwayLoadings: (...args) => viaPart(plotPart, "multiwayLoadings", args, false),
   targetDetection: (...args) => viaPart(plotPart, "targetDetection", args, false),
   methodPerformance: (...args) => viaPart(plotPart, "methodPerformance", args, false),
+  residuals: (...args) => viaPart(plotPart, "residuals", args, false),
+  blandAltman: (...args) => viaPart(plotPart, "blandAltman", args, false),
+  qq: (...args) => viaPart(plotPart, "qq", args, false),
+  residualDistribution: (...args) => viaPart(plotPart, "residualDistribution", args, false),
+  intervals: (...args) => viaPart(plotPart, "intervals", args, false),
+  innerRelation: (...args) => viaPart(plotPart, "innerRelation", args, false),
+  outlierMap: (...args) => viaPart(plotPart, "outlierMap", args, false),
+  distances: (...args) => viaPart(plotPart, "distances", args, false),
+  latentDiagnostics: (...args) => viaPart(plotPart, "latentDiagnostics", args, false),
+  regressionInfluence: (...args) => viaPart(plotPart, "regressionInfluence", args, false),
+  outlierTriage: (...args) => viaPart(plotPart, "outlierTriage", args, false),
+  influence: (...args) => viaPart(plotPart, "influence", args, false),
+  mccvOutliers: (...args) => viaPart(plotPart, "mccvOutliers", args, false),
+  comparison: (...args) => viaPart(plotPart, "comparison", args, false),
+  permutation: (...args) => viaPart(plotPart, "permutation", args, false),
+  classScores: (...args) => viaPart(plotPart, "classScores", args, false),
+  confusion: (...args) => viaPart(plotPart, "confusion", args, false),
+  detectionPerformance: (...args) => viaPart(plotPart, "detectionPerformance", args, false),
+  trajectory: (...args) => viaPart(plotPart, "trajectory", args, false),
+  residualControlChart: (...args) => viaPart(plotPart, "residualControlChart", args, false),
+  transfer: (...args) => viaPart(plotPart, "transfer", args, false),
+  spectralRegistration: (...args) => viaPart(plotPart, "spectralRegistration", args, false),
+  designSpace: (...args) => viaPart(plotPart, "designSpace", args, false),
+  landscape: (...args) => viaPart(plotPart, "landscape", args, false),
+  challenge: (...args) => viaPart(plotPart, "challenge", args, false),
+  spectralPrecision: (...args) => viaPart(plotPart, "spectralPrecision", args, false),
 });
 // ============================================================ end of plots

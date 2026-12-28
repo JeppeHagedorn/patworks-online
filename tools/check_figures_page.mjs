@@ -11,6 +11,8 @@
 //   - a map has the colours of its values at their places, is open where there is
 //     none, names its rows, tells a tapped cell, and takes under 200 ms for
 //     786 x 1000 cells; one selected variable of many is seen; an arrow ends where its numbers say, with its name there;
+//     a logarithmic axis has its powers of ten at even steps; what is written in cells is seen on each;
+//     a hollow point lets through what is behind it; a line over a map stands out from its colours;
 //   - a tap 15 px beside a line or a point names its sample and its value, also
 //     for who listens; the picture has a name, and the numbers stand in a table;
 //   - the picture (PNG, with title, legend and note) and the numbers (CSV) that
@@ -155,7 +157,8 @@ const patches = (canvas, hex, least = 40, near = 0) =>
         for (const next of [k - 1, k + 1, k - w, k + w]) if (there[next]) (there[next] = 0), open.push(next);
       }
       if (patch.length < smallest) continue;
-      const [left, right, top, bottom] = patch.reduce(([a, b, c, d], [x, y]) => [Math.min(a, x), Math.max(b, x), Math.min(c, y), Math.max(d, y)], [Infinity, -1, Infinity, -1]);
+      // (A wide bar has more pixels than a call takes arguments.)
+      const [left, right, top, bottom] = patch.reduce(([l, r, t, b], [x, y]) => [Math.min(l, x), Math.max(r, x), Math.min(t, y), Math.max(b, y)], [Infinity, -Infinity, Infinity, -Infinity]);
       const filled = patch.length / ((right - left + 1) * (bottom - top + 1));
       const upper = patch.filter(([, y]) => y < (top + bottom) / 2).length / patch.length;
       found.push({ x: (left + right + 1) / 2 / scale, y: (top + bottom + 1) / 2 / scale, w: (right - left + 1) / scale, h: (bottom - top + 1) / scale, shape: filled > 0.9 ? "square" : filled > 0.7 ? "circle" : upper < 0.4 ? "triangle" : "diamond" });
@@ -191,16 +194,29 @@ const linesInPicture = (page, png, hex) =>
     }
     return lines;
   }, [png, hex]);
+/** The share (in %) of the columns of pixels from one share of the width to another in which something has one of these colours, or lies within `near` of it. */
+const columnsWith = (canvas, hex, from, to, near = 0) =>
+  canvas.evaluate((element, [wanted, first, last, off]) => {
+    const colour = [1, 3, 5].map((k) => parseInt(wanted.slice(k, k + 2), 16));
+    const [x, w] = [Math.round(element.width * first), Math.round(element.width * (last - first))];
+    // (Without the axis under it, and what is written there.)
+    const h = element.height - Math.round((60 * element.width) / element.clientWidth);
+    const { data } = element.getContext("2d").getImageData(x, 0, w, h);
+    let columns = 0;
+    for (let i = 0; i < w; i++) for (let j = 0; j < h; j++) if (data[4 * (j * w + i) + 3] > 200 && colour.every((v, c) => Math.abs(data[4 * (j * w + i) + c] - v) <= off)) { columns++; break; }
+    return Math.round((100 * columns) / w);
+  }, [hex, from, to, near]);
 /** Note what is written on canvases from now on ({ text, canvas width and right end in CSS px }), and how far each stroke goes up and down (in px of its canvas). */
 const listen = (page) =>
   page.evaluate(() => {
     const own = CanvasRenderingContext2D.prototype;
     const { fillText, beginPath, moveTo, lineTo, stroke } = own;
-    globalThis.canvasNotes = { texts: [], strokes: [] };
+    globalThis.canvasNotes = { texts: [], upright: [], strokes: [] };
     own.fillText = function (text, x, ...rest) {
       const { a, b, e } = this.getTransform();
       const wide = this.measureText(text).width;
-      if (!b) globalThis.canvasNotes.texts.push({ text, right: (x + (this.textAlign === "center" ? wide / 2 : this.textAlign === "right" ? 0 : wide)) + e / a, room: this.canvas.width / a });
+      if (b) globalThis.canvasNotes.upright.push(text);
+      else globalThis.canvasNotes.texts.push({ text, right: (x + (this.textAlign === "center" ? wide / 2 : this.textAlign === "right" ? 0 : wide)) + e / a, room: this.canvas.width / a });
       return fillText.call(this, text, x, ...rest);
     };
     own.beginPath = function () { this.way = 0; return beginPath.call(this); };
@@ -776,6 +792,35 @@ plot(await pw.plots.pipeline(await pw.pipeline(pw.meanCenter(), pw.selectFeature
   }
 });
 
+section("residuals, intervals and distributions", async () => {
+  for (const size of SIZES) {
+    const at = `${size.viewport.width} px, ${size.colorScheme}`;
+    const colours = COLOURS[size.colorScheme];
+    const page = await go(size);
+    await run(page, `const at = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], e = [0.1, -0.1, 0.1, -0.1, 0.1, -0.1, 0.1, -0.1, 0.1, 3];
+const d = flat(at, { cols: 2 });
+plot(await pw.plots.residuals(at.map((v, i) => v + e[i]), d, { versus: "order", limits: true, addConfidenceBand: 0.5 }));
+plot(await pw.plots.residualDistribution(at.map((v, i) => v + e[i]), d, { bins: [-1, 0, 1, 4], density: false }));
+plot(await pw.plots.intervals(at, d, { lower: at.map((v, i) => v - (i === 9 ? -1 : 1)), upper: at.map((v) => v + 2) }));`);
+    const canvas = await canvasOf(page);
+    const points = await patches(canvas, colours[1]);
+    const step = (points[9].x - points[0].x) / 9;
+    check(`${at}: residuals stand in the order of the samples, as high as they are`, [points.length, points.every(({ x }, k) => Math.abs(x - points[0].x - k * step) < 1), Math.abs((points[1].y - points[9].y) / (points[1].y - points[0].y) - 15.5) < 1.2], [10, true, true]);
+    const box = await canvas.boundingBox();
+    await page.touchscreen.tap(box.x + points[9].x - 8, box.y + points[9].y + 8);
+    await page.waitForTimeout(60);
+    check(`${at}: a tap beside the one outside says its row of the table`, (await tipOf(page))[0], ["F10", "Reference", "10", "Predicted", "13", "Residual", "3", "Outside limit", "yes"]);
+    const bars = await patches(await canvasOf(page, 1), colours[1]);
+    // (the line at 0 stands between the first two)
+    check(`${at}: bars of different widths are as wide as their bins, and as high as their counts`, [bars.length, Math.abs((bars[2].w + 2) / (bars[0].w + 2) - 3) < 0.05, Math.abs(bars[1].h / bars[2].h - 5) < 0.3], [3, true, true]);
+    const intervals = await canvasOf(page, 2);
+    const [held, missed] = [await patches(intervals, colours[1]), await patches(intervals, colours[2])];
+    check(`${at}: an interval that misses has its own colour, and its point a square`, [held.length > 0, missed.some(({ shape }) => shape === "square"), missed.every(({ x }) => x > Math.max(...held.map((one) => one.x)))], [true, true, true]);
+    check(`${at}: nothing makes the page wider than the screen`, await sideways(page), 0);
+    await page.context().close();
+  }
+});
+
 // ----------------------------------------- results of the later families
 section("explanations, maps and detections", async () => {
   for (const size of [SIZES[0], SIZES[1], NARROW]) {
@@ -938,7 +983,205 @@ return pw.plots.pipeline(await pw.pipeline(pw.snv(), pw.selectFeatures({ feature
   }
 });
 
+section("unusual samples", async () => {
+  for (const size of SIZES) {
+    const at = `${size.viewport.width} px, ${size.colorScheme}`;
+    const colours = COLOURS[size.colorScheme];
+    const page = await go(size);
+    await run(page, `plot({ figure: 1, kind: "example", title: "Areas", says: "Two points and two bars.", tables: [{ name: "Points", columns: [{ name: "Sample", values: ["A", "B"] }] }], panels: [
+  { x: { label: "x", domain: [0, 3] }, y: { label: "y", domain: [0, 2] }, marks: [{ mark: "points", x: [1, 2], y: [1, 1], colour: [1, 2], area: [1, 4], names: ["A", "B"], labels: ["", "B"] }] },
+  { x: { label: "x", domain: [0, 3] }, y: { label: "y", domain: [0, 10] }, marks: [{ mark: "bars", at: [1, 2], to: [3, 6], colour: 3, names: ["A", "B"], labels: ["", "B"] }] }] });
+const beer = await pw.datasets.load("beer");
+const model = await pw.pipeline(pw.snv(), pw.pls({ components: 4 })).fit(beer.role("calibration"));
+plot(await pw.plots.outlierMap(model, beer, { colorBy: "role" }));
+plot(await pw.plots.outlierTriage(model, beer));
+plot(await pw.plots.influence(model, beer, { samples: ["C7"] }));`);
+    const canvas = await canvasOf(page);
+    const [small, large] = [(await patches(canvas, colours[1]))[0], (await patches(canvas, colours[2]))[0]];
+    check(`${at}: a point of four times the area is twice as wide`, [Math.abs((large.w + 1.5) / (small.w + 1.5) - 2) < 0.2, large.shape], [true, "circle"]);
+    const box = await canvas.boundingBox();
+    await page.touchscreen.tap(box.x + large.x + 12, box.y + large.y + 8);
+    await page.waitForTimeout(60);
+    check(`${at}: ... and a tap beside it finds it`, (await tipOf(page))[0][0], "B");
+    const bars = await patches(await canvasOf(page, 1), colours[3]);
+    const above = await (await canvasOf(page, 1)).evaluate((node, bar) => {
+      const scale = node.width / node.clientWidth;
+      const ground = node.getContext("2d").getImageData(0, 0, 1, 1).data;
+      const inked = (x, y, w, h) => { const { data } = node.getContext("2d").getImageData(x * scale, y * scale, w * scale, h * scale); let n = 0; for (let k = 0; k < data.length; k += 4) n += Math.abs(data[k] - ground[k % 4]) > 60; return n; };
+      return bar.map(({ x, y, h }) => inked(x - 6, y - h / 2 - 15, 12, 11));
+    }, bars);
+    check(`${at}: the name of a bar stands over it, and only that one`, [bars.length, above[0], above[1] > 5], [2, 0, true]);
+    const map = await patches(await canvasOf(page, 2), colours[1]);
+    const far = map.at(-1);
+    const place = await (await canvasOf(page, 2)).boundingBox();
+    await page.touchscreen.tap(place.x + far.x - 6, place.y + far.y + 6);
+    await page.waitForTimeout(60);
+    check(`${at}: the farthest beer of the outlier map says who it is and its quadrant`, ((tip) => [tip[0], tip.includes("good leverage")])((await tipOf(page)).at(-1)), ["C7", true]);
+    check(`${at}: the triage has a dark, a green and an orange class`, (await Promise.all([1, 2, 3].map(async (k) => (await patches(await canvasOf(page, 3), colours[k])).length > 0))), [true, true, true]);
+    check(`${at}: the influence has four panels`, await page.$$eval("#script-output .figure", (all) => all.at(-1).querySelectorAll("canvas").length), 4);
+    check(`${at}: nothing makes the page wider than the screen`, await sideways(page), 0);
+    await page.context().close();
+  }
+});
+
 // ------------------------------------------------------------- predicted
+section("comparisons and classes", async () => {
+  for (const size of [...SIZES, { viewport: { width: 390, height: 800 }, colorScheme: "light" }]) {
+    const at = `${size.viewport.width} px, ${size.colorScheme}`;
+    const colours = COLOURS[size.colorScheme];
+    const page = await go(size);
+    await run(page, `const axes = { x: { label: "x", domain: [0.1, 1000], scale: "log" }, y: { label: "y", domain: [0.1, 1000], scale: "log" } };
+plot({ figure: 1, kind: "example", title: "Log", says: "Three points.", tables: [{ name: "Points", columns: [{ name: "Sample", values: ["A", "B", "C"] }] }], panels: [{ ...axes, aspect: "equal", height: 420, marks: [{ mark: "points", x: [1, 10, 100], y: [100, 10, 1], colour: [1, 2, 3], names: ["A", "B", "C"] }, { mark: "rule", slope: 1, intercept: 0 }] }] });
+plot(await pw.plots.confusion({ classes: ["a", "b"], counts: [[90, 10], [0, 7]] }));
+const names = Array.from({ length: 9 }, (_, i) => "Raw material " + (i + 1));
+plot(await pw.plots.confusion({ classes: names, counts: names.map((_, i) => names.map((_, j) => (i === j ? 100 : 0))) }));
+plot(await pw.plots.permutation({ observedStatistic: 1, nullStatistics: Array.from({ length: 99 }, (_, i) => 2 + i / 99), direction: "minimize", pValue: 0.01 }));
+plot(await pw.plots.detectionPerformance(await pw.detectionPerformance([0, 0, 1, 1], [0, 2, 1, 3])));`);
+    const log = await canvasOf(page);
+    const [a, b, c] = await Promise.all([1, 2, 3].map(async (k) => (await patches(log, colours[k]))[0]));
+    check(`${at}: 1, 10 and 100 stand at even steps on both axes`, [Math.abs(b.x - a.x - (c.x - b.x)) < 1.5, Math.abs(b.y - a.y - (c.y - b.y)) < 1.5, Math.abs(b.x - a.x - (b.y - a.y)) < 1.5, b.x > a.x + 40], [true, true, true, true]);
+    const box = await log.boundingBox();
+    await page.touchscreen.tap(box.x + b.x + 8, box.y + b.y + 8);
+    await page.waitForTimeout(60);
+    check(`${at}: ... and a tap finds the point there`, (await tipOf(page))[0][0], "B");
+    const matrix = await canvasOf(page, 1);
+    // What is in the middle of a cell of the first column: its ground, and whether something is written on it. (An open one lets the page through.)
+    const [across, rowsAt] = [45 + ((await matrix.evaluate((node) => node.clientWidth)) - 61) / 4, [56, 144]];
+    const cell = (canvas, row) => canvas.evaluate((node, [x, y, surface]) => {
+      const scale = node.width / node.clientWidth;
+      const { data } = node.getContext("2d").getImageData((x - 20) * scale, (y - 22) * scale, 40 * scale, 44 * scale);
+      for (let k = 0; k < data.length; k++) if (k % 4 < 3) data[k] = data[k] * (data[k - (k % 4) + 3] / 255) + surface * (1 - data[k - (k % 4) + 3] / 255);
+      const ground = Array.from(data.slice(0, 3));
+      let inked = 0;
+      for (let k = 0; k < data.length; k += 4) inked += Math.abs(data[k] - ground[0]) + Math.abs(data[k + 1] - ground[1]) + Math.abs(data[k + 2] - ground[2]) > 200;
+      return { ground: `rgb(${ground.join(",")})`, inked: inked > 20 };
+    }, [across, rowsAt[row], size.colorScheme === "dark" ? 25 : 255]);
+    const [most, none] = [await cell(matrix, 0), await cell(matrix, 1)];
+    const near = (one, two) => one.match(/\d+/g).every((v, k) => Math.abs(v - two.match(/\d+/g)[k]) <= 3);
+    check(`${at}: a cell has the colour of its share and its count in it; one without a sample is open, and says 0`, [near(most.ground, rampColor(0.9, size.colorScheme === "dark")), most.inked, near(none.ground, size.colorScheme === "dark" ? "rgb(25,25,25)" : "rgb(255,255,255)"), none.inked], [true, true, true, true]);
+    await matrix.scrollIntoViewIfNeeded();
+    const place = await matrix.boundingBox();
+    await page.touchscreen.tap(place.x + across, place.y + rowsAt[1]);
+    await page.waitForTimeout(60);
+    check(`${at}: a tap on the open cell says which it is`, (await tipOf(page)).at(-1), ["b, predicted a", "Count", "0", "Share of true class (%)", "0"]);
+    const observed = (await patches(await canvasOf(page, 3), size.colorScheme === "dark" ? "#efefef" : "#191919", 200)).filter(({ w }) => w < 4);
+    check(`${at}: the observed score is one line from the axis to the top`, [observed.length, observed[0]?.h > 200], [1, true]);
+    check(`${at}: a detection has three panels, each with a point at the threshold or for a row`, await page.$$eval("#script-output .figure", (all) => all.at(-1).querySelectorAll("canvas").length), 3);
+    check(`${at}: nothing makes the page wider than the screen`, await sideways(page), 0);
+    await page.context().close();
+  }
+});
+
+section("crowds of points, and long names of classes", async () => {
+  for (const size of [...SIZES, { viewport: { width: 390, height: 800 }, colorScheme: "light" }]) {
+    const at = `${size.viewport.width} px, ${size.colorScheme}`;
+    const colours = COLOURS[size.colorScheme];
+    const page = await go(size);
+    await listen(page);
+    await run(page, `const some = (n) => Array.from({ length: n }, (_, i) => Math.tan(1.4 * ((2 * ((i * 0.6180339887) % 1)) - 1)));
+for (const n of [100, 200, 400, 1500]) plot(await pw.plots.qq(some(n)));
+const wave = Array.from({ length: 800 }, (_, i) => Math.sin(i / 40) + 0.6 * Math.sin(97 * i * i));
+plot(await pw.plots.trajectory(wave, new pw.Dataset({ ...flat(wave, { cols: 2 }), y: Float64Array.from(wave, (v, i) => v + 0.4 * Math.sin(i * i)) }), { chart: "ewma", limitMultiplier: 50 }));
+plot(await pw.plots.residualDistribution(Array.from({ length: 3000 }, (_, i) => i / 3000), { bins: 300 }));`);
+    const drawn = [];
+    for (const k of [0, 1, 2, 3]) drawn.push(await columnsWith(await canvasOf(page, k), colours[1], 0.42, 0.64, 4));
+    check(`${at}: 100 to 1500 residuals of a Q-Q plot are seen in its middle too (${drawn.join(", ")} % of it)`, drawn.map((share) => share > 80), [true, true, true, true]);
+    const ewma = await columnsWith(await canvasOf(page, 4), colours.ink, 0.25, 0.9, 40);
+    check(`${at}: the EWMA of 800 samples with reference values is a line all along (${ewma} %)`, ewma > 97);
+    const bars = await columnsWith(await canvasOf(page, 5), colours[1], 0.35, 0.7, 4);
+    check(`${at}: narrow bars of a histogram have no gaps between them (${bars} %)`, bars > 97);
+
+    await noted(page);
+    await run(page, `const wheat = ["Alpha", "Beta", "Gamma", "Delta"].map((name) => "Wheat variety " + name + ", harvest 2025");
+const classes = [...wheat, ...wheat.slice(0, 2).map((name) => name.replace("2025", "2024"))];
+plot(await pw.plots.confusion({ classes, counts: classes.map((_, i) => classes.map((_, j) => (i === j ? 9 : 0))) }));`);
+    await canvasOf(page);
+    const { texts, upright } = await noted(page);
+    const own = (list) => [...new Set(list.filter((text) => /(Alpha|Beta|Gamma|Delta).*202[45]$/.test(text)))];
+    check(`${at}: six classes with long names have six different ones on both axes, those under it upright`, [own(texts.map(({ text }) => text)).length, own(upright).length], [6, 6]);
+    await run(page, `const many = Array.from({ length: 30 }, (_, i) => "Raw material of supplier number " + (101 + i) + " in the warehouse, last season");
+plot(await pw.plots.confusion({ classes: many, counts: many.map((_, i) => many.map((_, j) => (i === j ? 9 : 0))) }));`);
+    await canvasOf(page);
+    const numbered = await noted(page);
+    const numbers = (list) => new Set(list.flatMap((text) => /1[0-3]\d/.exec(text)?.[0] ?? [])).size;
+    // (Of so many under a narrow map every second, or third, is written.)
+    check(`${at}: ... and of 30 the number is there that tells them apart`, [numbers(numbered.texts.map(({ text }) => text)), numbers(numbered.upright) >= (size.viewport.width > 700 ? 15 : 8), numbered.upright.filter((text) => /season/.test(text) && !/1[0-3]\d/.test(text)).length], [30, true, 0]);
+    // Families of names that are long and differ in several places: on the page, and in the saved picture.
+    const families = {
+      bottles: ["terephthalate recycled grade A", "terephthalate recycled grade B", "terephthalate virgin grade A", "high density recycled grade A", "high density virgin grade A"].map((kind) => `Polyethylene ${kind} clear bottle`),
+      bacteria: ["Escherichia coli O157:H7 strain EDL933 heat", "Escherichia coli O157:H7 strain Sakai heat", "Escherichia coli K-12 strain MG1655 heat", "Escherichia coli K-12 strain MG1655 not", "Salmonella enterica strain LT2 heat", "Salmonella enterica strain LT2 not"].map((kind) => `${kind} treated`),
+    };
+    for (const [family, classes] of Object.entries(families)) {
+      const written = ({ texts, upright }) => [texts.map(({ text }) => text), upright].map((list) => new Set(list.filter((text) => text.includes("…") || classes.includes(text))).size);
+      await noted(page);
+      await run(page, `plot(await pw.plots.confusion({ classes: ${JSON.stringify(classes)}, counts: ${JSON.stringify(classes.map((_, i) => classes.map((_, j) => (i === j ? 9 : 0))))} }));`);
+      await canvasOf(page);
+      const seen = written(await noted(page));
+      await page.locator("#script-output .figure summary").last().tap();
+      await Promise.all([page.waitForEvent("download"), page.locator("#script-output .figure details button").first().tap()]);
+      check(`${at}: ${classes.length} ${family} of several families have as many names on each axis, in the picture too`, [seen, written(await noted(page))], [[classes.length, classes.length], [classes.length, classes.length]]);
+    }
+    await run(page, `const measures = ["Moisture content", "Crude protein", "Crude fat", "Ash", "Starch", "Neutral detergent fibre", "Acid detergent fibre", "Calcium", "Phosphorus", "Metabolisable energy"];
+for (const featureNames of [undefined, measures]) plot(await pw.plots.stability(measures.map((_, i) => (i + 1) / 10), new pw.Dataset({ ...flat([1, 2, 3], { cols: 10 }), ...(featureNames && { source: { featureNames } }) })));`);
+    const high = [];
+    for (const k of [0, 1]) high.push(Math.max(...(await patches(await canvasOf(page, k), colours[1])).map(({ h }) => h)));
+    check(`${at}: long names under a figure take little of its height (the highest bar: ${high.map(Math.round).join(" and ")} px)`, high[1] > 0.8 * high[0]);
+    check(`${at}: nothing makes the page wider than the screen`, [await errorTexts(page), await sideways(page)], [[], 0]);
+    await page.context().close();
+  }
+});
+
+section("processes and maps with lines", async () => {
+  for (const size of [...SIZES, { viewport: { width: 390, height: 800 }, colorScheme: "light" }]) {
+    const at = `${size.viewport.width} px, ${size.colorScheme}`;
+    const dark = size.colorScheme === "dark";
+    const colours = COLOURS[size.colorScheme];
+    const [ink, surface] = [dark ? "rgb(239,239,239)" : "rgb(25,25,25)", dark ? "rgb(25,25,25)" : "rgb(255,255,255)"];
+    const page = await go(size);
+    await listen(page);
+    await run(page, `const axes = (more) => ({ height: 260, x: { label: "x", domain: [0, 10] }, y: { label: "y", domain: [0, 10] }, ...more });
+const figure = (kind, panel) => plot({ figure: 1, kind, title: kind, says: "Made up.", tables: [], legend: [{ label: "hollow", colour: 3, shape: "circle", hollow: true }], panels: [panel] });
+figure("hollow", axes({ marks: [{ mark: "points", x: [2, 8], y: [2, 8], colour: [1, 2] }, { mark: "points", x: [5], y: [5], colour: 3, area: [4], hollow: true }] }));
+figure("line", axes({ scale: { map: "sequential", domain: [0, 1], label: "z" }, marks: [{ mark: "cells", x: [2.5, 7.5], y: [2.5, 7.5], values: [0.5, 0.5, 0.5, 0.5] }, { mark: "points", x: [2, 8], y: [2, 8], colour: [2, 3] }, { mark: "lines", x: [0, 10], y: [5, 5], count: 1, colour: "ink", quiet: true }] }));
+figure("places", axes({ x: { label: "scans", domain: [0.8, 10], scale: "log", at: [1, 2, 4, 8] }, y: { label: "row", domain: [0, 3], categories: ["a", "b"] }, marks: [{ mark: "points", x: [1, 8], y: [1, 2] }] }));
+plot(await pw.plots.trajectory([0, 1, 0, 1, 0, 1, 0, 5], { chart: "shewhart", chartReference: [1, 2, 3, 4, 5, 6] }));
+const place = Array.from({ length: 41 }, (_, k) => k / 10 - 2);
+plot(await pw.plots.landscape(place.map((y) => place.map((x) => Math.hypot(x, y))), { contours: [1], mask: place.map((y) => place.map((x) => x > 1.5 && y > 1.5)) }));
+const plan = await pw.doe.design(pw.doe.factorSchema(["a", "b"], { bounds: [[0, 1], [0, 1]] }), { family: "full-factorial", centerPoints: 2 });
+plot(await pw.plots.designSpace(plan, await pw.doe.fitResponseSurface(plan.schema, plan.physicalRuns, plan.physicalRuns.map(({ a, b }) => a + b))));`);
+    const hollow = await canvasOf(page);
+    const [[one], [two]] = await Promise.all([1, 2].map((k) => patches(hollow, colours[k])));
+    const [middleX, middleY] = [(one.x + two.x) / 2, (one.y + two.y) / 2];
+    const seen = async (canvas, x, y) => { const colour = await colourAt(canvas, x, y); return colour === "rgb(0,0,0)" ? surface : colour; }; // (nothing is drawn there: the page shows through)
+    const [ring] = await patches(hollow, colours[3], 20);
+    check(`${at}: a hollow point is a ring around its place, twice as wide as the others, and open`, [Math.abs(ring.x - middleX) < 1, Math.abs(ring.y - middleY) < 1, ring.w > 1.6 * one.w, apart(await seen(hollow, middleX, middleY), surface) < 40], [true, true, true, true]);
+    check(`${at}: ... and hollow in the legend`, await page.$eval("#script-output .key.hollow", (key) => [getComputedStyle(key).backgroundColor, getComputedStyle(key).borderTopStyle]), ["rgba(0, 0, 0, 0)", "solid"]);
+    const map = await canvasOf(page, 1);
+    const [[low], [high]] = await Promise.all([2, 3].map((k) => patches(map, colours[k])));
+    const [lineX, lineY] = [(low.x + high.x) / 2, (low.y + high.y) / 2];
+    const cell = rampColor(0.5, dark);
+    const column = await Promise.all([0, 1.5, 12].map((down) => colourAt(map, lineX, lineY + down)));
+    check(`${at}: a line over a map is ink, has the ground of the page beside it, and the map is as it was farther off`, [apart(column[0], ink) < 60, apart(column[1], surface) < apart(column[1], cell), apart(column[2], cell) < 4], [true, true, true]);
+    await canvasOf(page, 2);
+    const written = (await noted(page)).texts.map(({ text }) => text).join("|");
+    check(`${at}: an axis has the numbers it asks for, and no others`, /\|1\|2\|4\|8\|a\|b\|/.test(`|${written}|`));
+    const chart = await canvasOf(page, 3);
+    const points = await patches(chart, colours[1], 30);
+    const box = await chart.boundingBox();
+    const last = points.at(-1);
+    await page.touchscreen.tap(box.x + last.x, box.y + last.y + 6);
+    await page.waitForTimeout(60);
+    const told = (await tipOf(page)).at(-1);
+    check(`${at}: a tap on a sample outside the limits says that it raised an alarm`, [told[0], told[told.indexOf("Predicted") + 1], told[told.indexOf("Alarm") + 1]], ["8", "5", "yes"]);
+    const rings = await canvasOf(page, 4);
+    const inked = (await patches(rings, dark ? "#efefef" : "#191919", 60, 60)).sort((a, b) => b.w - a.w);
+    const side = await rings.evaluate((element) => Math.min(element.clientWidth, element.clientHeight));
+    check(`${at}: the line of equal value around a cone is a circle, half as wide as the map, and the marked corner a small shape`, [Math.abs(inked[0].w - inked[0].h) < 4, inked[0].w > 0.35 * side && inked[0].w < 0.55 * side, inked[1].w < 0.2 * side], [true, true, true]);
+    check(`${at}: all six figures are drawn, and the page is no wider than the screen`, [await page.$$eval("#script-output .figure canvas", (all) => all.length), await errorTexts(page), await sideways(page)], [6, [], 0]);
+    await page.context().close();
+  }
+});
+
 section("predicted against reference", async () => {
   for (const size of SIZES) {
     const at = `${size.viewport.width} px, ${size.colorScheme}`;
