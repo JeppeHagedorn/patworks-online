@@ -231,6 +231,29 @@ def _baseline(x, lam, rounds, rule, option):
     return _checked(left)
 "#;
 
+/// [`crate::preprocess::portable::Stage::Kernel`]: PATworks' operation
+/// "kernel".
+pub const KERNEL: &str = r#"
+def _kernel(x, kind, width, degree, offset, centers, coef):
+    # How alike the row is to each stored calibration spectrum; then a sum of
+    # that for each output.
+    p = len(x)
+    alike = []
+    for start in range(0, len(centers), p):
+        center = centers[start:start+p]
+        if kind == 'rbf':
+            distance = 0.0
+            for v,w in zip(x, center):
+                d = (v-w)/width
+                distance += d*d
+            alike.append(math.exp(-0.5*distance))
+        else:
+            inner = math.fsum(v*w for v,w in zip(x, center))/(width*width)+offset
+            alike.append(inner**degree if kind == 'polynomial' else math.tanh(inner))
+    _checked(alike)
+    return [math.fsum(v*w for v,w in zip(alike, line)) for line in coef]
+"#;
+
 /// The normalisations, [`crate::preprocess::portable::Divisor`].
 pub const DIVIDE: &str = r#"
 def _divide(values, divisor):

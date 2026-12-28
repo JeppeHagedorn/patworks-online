@@ -84,7 +84,7 @@ function several(one, Y, names, units = names.map(() => "")) {
   const { y, responseName, responseUnit, ...rest } = one;
   return new one.constructor({ ...rest, Y: Float64Array.from(Y), responseNames: names, responseUnits: units });
 }
-const make = ({ op, ...options }) => ({ pls: pw.pls, pcr: pw.pcr, mlr: pw.mlr, pca: pw.pca }[op] ?? ((o) => pw.step(op, o)))(options);
+const make = ({ op, ...options }) => ({ pls: pw.pls, pcr: pw.pcr, mlr: pw.mlr, pca: pw.pca, lssvm: pw.lssvm }[op] ?? ((o) => pw.step(op, o)))(options);
 /** A pipeline fitted on `cal`, or a PCA, alone or as the last of fitSteps(). */
 const fitOf = (steps, cal) => {
   const made = steps.map(make);
@@ -445,6 +445,127 @@ console.log("The scores of a PCA (operation transform)");
   check("a PCA disposed after the call is exported, in a bundle too", one.source === before && many.files["Calibration.py"] === before);
   await refused("... and refused by the next", () => pw.exportModel(own), "STALE_HANDLE");
   await refused("... as the steps are", () => pw.exportBundle(scored, test), "STALE_HANDLE");
+}
+
+console.log("Support vector machines");
+{
+  const M = patworks.machines;
+  /** The rows of `data` as the machine at the end of `fitted` sees them. */
+  const seen = async (fitted, data) => {
+    const { xMean, xScale } = fitted.details;
+    const before = fitted.steps.slice(0, -1);
+    const X = before.length ? (await pw.fitSteps(before, data)).transformed.X : data.X;
+    return Array.from(X, (v, k) => (v - xMean[k % xMean.length]) / xScale[k % xMean.length]);
+  };
+  const holds = (text, values) => {
+    const numbers = new Set(text.match(/-?\d+\.\d+(?:e[+-]?\d+)?/g)?.map(Number));
+    return values.filter((v) => !Number.isInteger(v) && numbers.has(v)).length;
+  };
+  const beers = beer.role("calibration");
+  const test = beer.role("test");
+  const spectra = Array.from({ length: test.rows }, (_, i) => test.X.subarray(i * test.cols, (i + 1) * test.cols));
+
+  // exportCases, supportVectorMachines and scaledExactZeros: PATworks' data and options, NumPy's values.
+  for (const group of [M.machines, M.zeros]) {
+    for (const { name, answer, steps } of group.cases) {
+      if (!["lssvm"].includes(steps.at(-1).op)) continue;
+      const { kernel } = steps.at(-1);
+      for (const [k, y] of (answer === "y" ? group.y : [null]).entries()) {
+        const data = dataset(group.X, y, group.axis, { axisUnit: group.axisUnit });
+        const fitted = await fitOf(steps, data);
+        const { files, manifest, report } = await pw.exportBundle(fitted, group.probes, { modelID: name, alignment: group.alignment, allowTrainingData: true });
+        const label = answer === "y" && group.y.length > 1 ? `${name}${k + 1}` : name;
+        const lines = [`PASS reference.tsv (${group.probes.length} rows)`, ...(group.alignment === "reorder" ? ["PASS invalid-header.tsv (1 rows) rejected with FeatureUnits", "PASS reversed.tsv (1 rows) max"] : [])];
+        passes(label, files, lines);
+        const plain = (await pw.exportModel(fitted, { allowTrainingData: true })).source;
+        independent(label, plain, group.probes, reference.cases[label]);
+        const nonlinear = kernel !== "linear";
+        const svm = { kernel, containsFittedSpectra: nonlinear, dataIncluded: nonlinear ? "all standardized training spectra" : "linear weights" };
+        check(`${label}: the report and the manifest say what is in it`, JSON.stringify(report.svm) === JSON.stringify(svm) && JSON.stringify(manifest.SVM) === JSON.stringify({ Kernel: kernel, ContainsFittedSpectra: nonlinear, DataIncluded: svm.dataIncluded }) && manifest.Steps.at(-1) === "patworks.regression.LSSVM" && report.numOutputs === 1 && report.domain === null, JSON.stringify([report.svm, manifest.SVM, manifest.Steps]));
+        const own = await seen(fitted, data);
+        const [found, all] = [holds(files["Calibration.py"], own), own.filter((v) => !Number.isInteger(v)).length];
+        check(`${label}: ${nonlinear ? "every calibration row is in the program, as the report says" : "no value of a calibration row is in the program"}`, nonlinear ? found > 0.99 * all : found === 0, `${found} of ${all}`);
+        check(`${label}: the README says so`, files["README.md"].includes(`This export contains ${svm.dataIncluded}`) && files["README.md"].includes("individual calibration rows") === nonlinear);
+      }
+    }
+  }
+  {
+    // RawSpectrumExportTest, linearAndNonlinearSvmDiscloseDifferentParameters
+    const { X, y, dataIncluded } = M.disclosed;
+    const data = dataset(X, y);
+    const first = (await pw.exportModel(await pw.pipeline(pw.lssvm({ kernel: "linear" })).fit(data))).report.svm;
+    const second = await pw.pipeline(pw.lssvm({ kernel: "rbf" })).fit(data);
+    await refused("PATworks: an rbf LS-SVM without allowTrainingData", () => pw.exportModel(second), "TRAINING_DATA_EXPORT", "patworks:io:TrainingDataExport");
+    const words = await pw.exportModel(second).catch((error) => error.message);
+    check("... in PATworks' words", words.startsWith("This rbf export would contain all standardized training spectra (individual training rows). Check that the recipients may see the calibration data, then pass allowTrainingData: true."), words);
+    const allowed = (await pw.exportModel(second, { allowTrainingData: true })).report.svm;
+    check("... which discloses other parameters than a linear one", first.containsFittedSpectra === false && allowed.containsFittedSpectra === true && allowed.dataIncluded === dataIncluded);
+  }
+
+  // Beer: NumPy on the test beers.
+  for (const name of ["BeerLSSVM", "BeerLSSVMPolynomial"]) {
+    const { steps, ...values } = reference.cases[name];
+    const fitted = await fitOf(steps, beers);
+    const { files } = await pw.exportBundle(fitted, test, { alignment: "strict", allowTrainingData: true });
+    passes(name, files, ["PASS reference.tsv (20 rows)", "PASS reversed.tsv (1 rows) rejected with FeatureAxis"]);
+    independent(name, (await pw.exportModel(fitted, { allowTrainingData: true })).source, spectra, values);
+  }
+
+  // Every kernel and other options, behind other steps; a new spectrum far from the others too.
+  const strange = [spectra[0].map((v) => -v), spectra[0].map((v) => v / 1000), spectra[0].map((v, j) => (j < 400 ? 0 : v)), spectra[0].map((v) => 3 * v + 1), spectra[0].map((_, j) => j / 926)];
+  for (const [what, steps, options] of [
+    ["raw spectra, rbf", [], {}],
+    ["raw spectra, not autoscaled", [], { scale: false, kernelScale: 2 }],
+    ["AsLS and SNV, a cubic kernel", [pw.asls({ lambda: 1e5 }), pw.snv()], { kernel: "polynomial" }],
+    ["a selection, a sigmoid of a small gamma", [pw.snv(), pw.selectRange({ ranges: [[1200, 1500]] })], { kernel: "sigmoid", kernelScale: 30, gamma: 0.5, coef0: -1 }],
+    ["OPLS, linear", [pw.snv(), pw.oplsFilter()], { kernel: "linear", gamma: 0.01 }],
+    ["few megabytes for the kernel", [pw.msc()], { cacheSizeMB: 0.001 }],
+  ]) {
+    const fitted = await pw.pipeline(...steps, pw.lssvm(options)).fit(beers);
+    const { files } = await pw.exportBundle(fitted, test, { allowTrainingData: true });
+    passes(what, files, ["PASS reference.tsv (20 rows)"]);
+    const out = call(files["Calibration.py"], strange.map((r) => ["predict", list(r)]));
+    const engine = await Promise.all(strange.map((r) => fitted.predict(dataset([Array.from(r)], null, beers.axis, { axisUnit: beers.axisUnit })).then(({ values }) => values[0], () => null)));
+    check(`${what}: on five strange spectra Python gives the engine's prediction or refuses`, out.every((o, i) => o.error === "ValueError" || (engine[i] !== null && worst(o.value, [engine[i]]) <= 1)), JSON.stringify([out.map((o) => o.value ?? o.message), engine]));
+  }
+  const holes = new pw.Dataset({ ...beers, X: beers.X.map((v, i) => (i % 97 === 0 ? NaN : v)) });
+  const filled = await pw.pipeline(pw.fittedImputerStep(), pw.snv(), pw.lssvm()).fit(holes);
+  passes("spectra with gaps", (await pw.exportBundle(filled, holes.take([0, 1]), { allowTrainingData: true })).files, ["PASS reference.tsv (2 rows)", "PASS nonfinite.tsv (3 rows)"]);
+  const grouped = new pw.Dataset({ ...beers, groups: beers.ids.map((_, i) => `g${i % 4}`), groupName: "batch" });
+  passes("GroupCenter (centroid)", (await pw.exportBundle(await pw.pipeline(pw.groupCenterStep({ mode: "centroid" }), pw.lssvm({ kernel: "linear" })).fit(grouped), test)).files, ["PASS reference.tsv (20 rows)"]);
+
+  // Refusals.
+  const linear = await pw.pipeline(pw.snv(), pw.lssvm({ kernel: "linear" })).fit(beers);
+  await refused("limits of a support vector machine", () => pw.exportModel(linear, { calibration: beers }), "UNSUPPORTED_MODEL", "patworks:io:ExportDomain");
+  const power = await pw.pipeline(pw.lssvm({ kernel: "polynomial", degree: 9, kernelScale: 30 })).fit(beers);
+  const { source } = await pw.exportModel(power, { allowTrainingData: true });
+  const large = call(source, [["predict", list(spectra[0].map((v) => v * 1e40))]])[0];
+  check("a kernel value beyond the range of a double is refused by name", large.error === "ValueError" && large.message === "Nonfinite input or intermediate result", JSON.stringify(large));
+  const stiff = await pw.exportModel(await pw.pipeline(pw.snv(), pw.lssvm({ gamma: 1e14, kernelScale: 3e4 })).fit(beers), { allowTrainingData: true }).catch((error) => error);
+  check("a model whose terms cancel is refused with the cause", stiff.code === "UNSUPPORTED_EXPORT" && /too ill-conditioned to export: on calibration row 0 \(0-based\) the exported arithmetic gives \d/.test(stiff.message) && stiff.message.includes("Use a smaller gamma"), String(stiff.message));
+  const median = await pw.exportModel(await pw.pipeline(pw.snv(), pw.medianFilter({ window: 3 }), pw.lssvm({ kernel: "linear" })).fit(beers)).catch((error) => error);
+  check("a step without a program before it is named", median.code === "UNSUPPORTED_EXPORT" && median.message.startsWith("Step 2 (MedianFilter) cannot be exported."), String(median.message));
+  const later = await pw.exportModel(await pw.pipeline(pw.pcaImputerStep(), pw.lssvm({ kernel: "linear" })).fit(beers)).catch((error) => error);
+  check("so is one of a later family", later.code === "UNSUPPORTED_EXPORT" && later.message.includes("PCAImputer"), String(later.message));
+  await refused("a flat probe", () => pw.exportBundle(linear, [Array(926).fill(1)]), "FLAT_SPECTRUM");
+  await refused("an unfitted pipeline", () => pw.exportModel(pw.pipeline(pw.lssvm())), "NOT_FITTED", "patworks:io:UnfittedExport");
+
+  // The spectra of the fit and dispose(), as for the other models.
+  const edited = new pw.Dataset({ ...beers, X: beers.X.slice() });
+  const own = await pw.pipeline(pw.snv(), pw.lssvm({ kernel: "linear" })).fit(edited);
+  const before = (await pw.exportModel(own)).source;
+  edited.X[5] += 1;
+  await refused("spectra edited after the fit", () => pw.exportModel(own), "NOT_CALIBRATION", "patworks:io:ExportCalibration");
+  edited.X[5] = beers.X[5];
+  const { model, preprocessor } = own;
+  const waiting = [pw.exportModel(own), pw.exportBundle(own, test)];
+  own.dispose();
+  const [one, many] = await Promise.all(waiting);
+  check("a pipeline disposed after the call is exported, in a bundle too", one.source === before && many.files["Calibration.py"] === before);
+  check("... and then its engine objects are free", model.__wbg_ptr === 0 && preprocessor.__wbg_ptr === 0);
+  await refused("... and refused by the next", () => pw.exportModel(own), "STALE_HANDLE");
+  own.dispose();
+  check("a second dispose() does nothing", own.model === null);
 }
 
 console.log("PATworks: ExportLimitTest, the two limit methods");
@@ -941,7 +1062,11 @@ console.log("Refusals");
   const rbf = await pw.pipeline(pw.lssvm({ kernel: "rbf" })).fit(cal);
   await refused("a nonlinear LS-SVM: its training spectra", () => pw.exportModel(rbf), "TRAINING_DATA_EXPORT", "patworks:io:TrainingDataExport");
   await refused("... also in a bundle", () => pw.exportBundle(rbf, raw.test), "TRAINING_DATA_EXPORT", "patworks:io:TrainingDataExport");
-  await refused("... and not ported when allowed", () => pw.exportModel(rbf, { allowTrainingData: true }), "UNSUPPORTED_EXPORT", "patworks:io:UnsupportedExport");
+  // ExportCoverageTest, unsupportedModelsRaiseAnIOError: a model without a program, alone and behind a step.
+  for (const steps of [[], [pw.snv()]]) {
+    const huber = await pw.exportModel(await pw.pipeline(...steps, pw.huberPls({ components: 2 })).fit(cal)).catch((error) => error);
+    check(`huberPls() ${steps.length ? "behind snv()" : "alone"} is refused by name`, huber.code === "UNSUPPORTED_EXPORT" && huber.details.id === "patworks:io:UnsupportedExport" && huber.message.includes("a HuberPLS pipeline cannot be exported"), String(huber.message));
+  }
   for (const value of [null, 3, {}, cal]) await refused(`${value === cal ? "a dataset" : JSON.stringify(value)}`, () => pw.exportModel(value), "UNSUPPORTED_EXPORT");
   const fitted = await fit(pw.snv());
   for (const [filename, id] of [["a-b.py", "ExportName"], ["class.py", "ExportName"], ["Math.py", "ExportName"], ["x.py\nimport os.py", "ExportName"], ["../x.py", "ExportName"], ["model.txt", "ExportExtension"], ["Model.java", "UnsupportedExport"]]) {
@@ -1319,6 +1444,22 @@ console.log("The file of the exports");
   const { source } = await waiting;
   cal.X.set(X);
   check("steps that end in pca(), disposed and their spectra changed after the first call, give the source of a later one", source.includes("def transform(") && (await fresh.exportModel(second, { calibration: cal })).source === source);
+}
+for (const [what, last] of [["lssvm()", (fresh) => fresh.lssvm({ gamma: 5 })]]) {
+  // The same of a support vector machine, whose engine objects the export holds.
+  const fresh = await import(`../web/patworks.js?export=machine${what}`);
+  const cal = fresh.datasets.fromJSON(JSON.parse(readFileSync(root + "web/data/beer.json", "utf8"))).role("calibration");
+  const make = () => fresh.pipeline(fresh.snv(), last(fresh)).fit(cal);
+  const [first, second] = [await make(), await make()];
+  const { model } = first;
+  const waiting = [fresh.exportModel(first, { allowTrainingData: true }), fresh.exportBundle(first, cal.take([0]), { allowTrainingData: true })];
+  const X = cal.X.slice();
+  first.dispose();
+  cal.X.fill(1);
+  const [{ source }, { files }] = await Promise.all(waiting);
+  cal.X.set(X);
+  check(`a pipeline with ${what}, disposed and its spectra changed after the first call, gives the source of a later one`, source.includes("def predict(") && files["Calibration.py"] === source && (await fresh.exportModel(second, { allowTrainingData: true })).source === source);
+  check("... and its engine object is free", model.__wbg_ptr === 0);
 }
 check("web/model-export.js is not among the files that patworks.js starts with", atStart().has("fit-core.js") && !atStart().has("model-export.js"), [...atStart()].join(", "));
 {

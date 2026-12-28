@@ -155,6 +155,42 @@ domain_methods!(PcaEstimator, |m| m.pca.mean.len(), Latent::Pca(&m.pca));
 
 #[wasm_bindgen]
 impl ExportProgram {
+    /// A kernel model, `machine` its `portable()` (which may come from another
+    /// module), behind the fitted preprocessing `stages` on raw rows of `width`
+    /// values.
+    #[wasm_bindgen(js_name = ofMachine)]
+    pub fn of_machine(
+        stages: &[f64],
+        width: usize,
+        machine: &[f64],
+    ) -> Result<ExportProgram, JsError> {
+        let mut stages = decode(stages).map_err(js_error)?;
+        stages.extend(decode(machine).map_err(js_error)?);
+        Ok(ExportProgram {
+            program: Program::new(width, stages).map_err(js_error)?,
+            domain: None,
+            reference: vec![],
+        })
+    }
+
+    /// As `exportCheck` of the other models, with what the engine said of the
+    /// calibration rows, `engine`, row by row.
+    pub fn check(
+        &self,
+        input: &[f64],
+        raw: &[f64],
+        rows: f64,
+        engine: &[f64],
+        abs_tol: f64,
+        rel_tol: f64,
+    ) -> Result<(), JsError> {
+        let input = matrix_of(input, rows, input.len() as f64 / rows)?;
+        let raw = matrix_of(raw, rows, self.program.width as f64)?;
+        self.program
+            .check(&raw, &input, engine, None, abs_tol, rel_tol)
+            .map_err(js_error)
+    }
+
     #[wasm_bindgen(getter, js_name = acceptsMissing)]
     pub fn accepts_missing(&self) -> bool {
         self.program.accepts_missing()

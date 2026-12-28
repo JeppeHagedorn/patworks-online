@@ -11,6 +11,8 @@ filters from their papers (SVD, eigenvalues of the covariance), Savitzky-Golay b
 scipy.signal.savgol_filter, the gap derivative and the moving mean by
 scipy.ndimage.correlate1d, PLS1 by NIPALS with deflation, PCR by the SVD,
 PCA by the SVD too, the largest loading of each component positive,
+LS-SVM as one linear system in the multipliers and the offset, SVR and SVMDA as
+tools/make_svm_reference.py solves them (libsvm, its multipliers then made exact),
 leverage from the hat matrix of the centred scores (pinv), limits by
 numpy.percentile, and the T2 and Q limits of a new sample from the F quantile
 (scipy.stats) and Jackson and Mudholkar's formula on the eigenvalues of the
@@ -23,6 +25,7 @@ Tolerance (recorded, used by tools/check_export.mjs): 1e-10 absolute plus
 by rounding of well-conditioned fits (1e-13 or so here); T2 squares scores
 divided by their variance and stays well inside it.
 """
+import importlib.util
 import json
 import pathlib
 from functools import cache
@@ -302,7 +305,7 @@ def fit_step(step, X, axis, y):
         fill = (np.nanmean if step["strategy"] == "mean" else np.nanmedian)(X, axis=0)
         return (lambda Z: np.where(np.isnan(Z), fill, Z)), axis
     if op == "pca":
-        scores = fit_model(step, X, y)[0]
+        scores = fit_model(step, X, np.zeros(len(X)))[0]
         return scores, np.arange(step["numComponents"])
     if op == "RangeSelector":
         keep = np.flatnonzero(np.any([(axis >= a) & (axis <= b) for a, b in step["ranges"]], axis=0))
@@ -329,8 +332,73 @@ def window(kernel, left, mode):
     return apply
 
 
+@cache
+def solvers():
+    """The module of tools/make_svm_reference.py."""
+    spec = importlib.util.spec_from_file_location("make_svm_reference", ROOT / "tools/make_svm_reference.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    # libsvm's multipliers are good to about 1e-6: nearer than 1e-5 to an end of its box, one is at that end.
+    # (The optimality conditions, which the module tests to 1e-8, would not hold if it were not.)
+    module.in_box.__defaults__ = (1e-5,)
+
+    def exact(K, b, limit, target, sides=None, size=None):
+        """As the module's own, but the change of libsvm's multipliers is the smallest that does it: with a
+        linear kernel and few variables others have the same weights."""
+        free = np.flatnonzero(module.in_box(np.abs(b), 0, limit))
+        held = np.where(np.abs(b) < np.asarray(limit) / 2, 0, np.sign(b) * limit)
+        held[free] = b[free]
+        more = [np.ones(len(free))] + ([] if sides is None else [sides[free]])
+        A = np.block([[K[np.ix_(free, free)], np.array(more).T], [np.array(more), np.zeros((len(more), len(more)))]])
+        # (the offset itself is an unknown, not its change)
+        known = np.r_[target[free] - K[free] @ held, round(b.sum(), 6) - held.sum(), [] if sides is None else size - np.abs(held).sum()]
+        change = np.linalg.lstsq(A, known, rcond=1e-13)[0]
+        held[free] += change[:len(free)]
+        # (single precision and a kernel matrix near singular; the optimality conditions decide)
+        assert np.abs(held - b).max() < 1e-3 * max(1, np.max(limit)), "the exact multipliers are not those of libsvm"
+        return held, change[len(free)], None if sides is None else change[-1]
+    module.exact = exact
+    return module
+
+
+def least_squares_machine(X, y, gamma=10, kernel="rbf", kernelScale=None, degree=3, coef0=1):
+    """Suykens and Vandewalle (1999): [0 1'; 1 K + I / gamma] [b; a] = [0; y], on autoscaled X."""
+    mean, sd = X.mean(0), X.std(0, ddof=1)
+    # (a channel that is 0 in every row has no spread, and is left as it is)
+    sd = np.where(sd > 1e-12 * np.abs(X).max(), sd, 1)
+    Z, n = (X - mean) / sd, len(y)
+    if kernel == "rbf" and kernelScale is None:
+        kernelScale = solvers().median_width(Z)
+
+    def alike(A):
+        if kernel == "rbf":
+            return np.exp(-((A[:, None] - Z[None]) ** 2).sum(2) / 2 / kernelScale ** 2)
+        inner = A @ Z.T
+        if kernel == "linear":
+            return inner
+        inner = inner / kernelScale ** 2 + coef0
+        return np.tanh(inner) if kernel == "sigmoid" else inner ** degree
+    system = np.block([[np.zeros((1, 1)), np.ones((1, n))], [np.ones((n, 1)), alike(Z) + np.eye(n) / gamma]])
+    b, *a = np.linalg.solve(system, np.r_[0, y])
+    return lambda N: alike((N - mean) / sd) @ np.array(a) + b
+
+
+def machine(step, Z, y):
+    options = {k: v for k, v in step.items() if k != "op"}
+    if step["op"] == "lssvm":
+        return least_squares_machine(Z, y, **options)
+    options = {{"kernel": "kind", "kernelScale": "width", "boxConstraint": "C", "classWeights": "weights"}.get(k, k): v for k, v in options.items()}
+    if step["op"] == "svr":
+        return lambda N: np.array(solvers().regression(Z, y, N, **options)["predictions"])
+    # (sd of a channel that is 0 in every row: such a channel is left out, as its weight is 0)
+    seen = np.ptp(Z, axis=0) > 0
+    return lambda N: np.array(solvers().vector_classifier(Z[:, seen], y, N[:, seen], **options)["scores"])
+
+
 def fit_model(step, Z, y):
-    """predict (the scores of a PCA), scores and Q functions of the final model."""
+    """predict (the scores of a PCA, the decision values of SVMDA), scores and Q functions of the final model."""
+    if step["op"] in ("lssvm", "svr", "svmda"):
+        return machine(step, Z, y), None, None
     if step["op"] == "mlr":
         mean, ybar = Z.mean(0), y.mean()
         b = np.linalg.lstsq(Z - mean, y - ybar, rcond=None)[0]
@@ -471,6 +539,25 @@ def main():
     for name, step in (("BeerOPLS", {"op": "OPLSFilter", "numComponents": 2}), ("BeerOSC", {"op": "OSC", "numComponents": 2, "method": "wold"})):
         steps = [{"op": "SNV"}, step, {"op": "RangeSelector", "ranges": [[1200, 1800]]}, {"op": "pls", "components": 2, "scale": False}]
         cases[name] = {"steps": steps, **evaluate(steps, calibration, np.array(beer["calibration"]["y"], dtype=float), beer["axis"], np.array(beer["test"]["X"]), True)}
+    # Support vector machines: PATworks' cases, one for each response, and beer.
+    for group in ("machines", "zeros"):
+        listed = patworks["machines"][group]
+        for case in listed["cases"]:
+            answers = [np.array(listed["group"])] if case["answer"] == "group" else [np.array(y) for y in listed["y"]]
+            for k, answer in enumerate(answers):
+                cases[f"{case['name']}{k + 1 if len(answers) > 1 else ''}"] = evaluate(case["steps"], array(listed["X"]), answer, listed["axis"], array(listed["probes"]), False)
+    extract = np.array(beer["calibration"]["y"], dtype=float)
+    level = np.where(extract < 10.6, "low", np.where(extract < 11.5, "medium", "high"))
+    scores = [{"op": "SNV"}, {"op": "pca", "numComponents": 6}]
+    for name, steps, answer in (
+        ("BeerLSSVM", [{"op": "SNV"}, {"op": "lssvm", "gamma": 100}], extract),
+        ("BeerLSSVMPolynomial", [*scores, {"op": "lssvm", "kernel": "polynomial", "kernelScale": 3, "degree": 2, "coef0": 0.5}], extract),
+        ("BeerSVR", [*scores, {"op": "svr", "boxConstraint": 5}], extract),
+        ("BeerSVRLinear", [{"op": "SNV"}, {"op": "svr", "kernel": "linear", "boxConstraint": 0.01}], extract),
+        ("BeerSVMDA", [*scores, {"op": "svmda", "kernel": "rbf", "boxConstraint": 3}], level),
+        ("BeerSVMDALinear", [{"op": "SNV"}, {"op": "svmda", "boxConstraint": 0.01, "classWeights": "balanced"}], level),
+    ):
+        cases[name] = {"steps": steps, **evaluate(steps, calibration, answer, beer["axis"], np.array(beer["test"]["X"]), False)}
     width = patworks["rawWidth"]
     cases["rawWidth"] = evaluate(
         [{"op": "MSC"}, {"op": "SavGol", "window": 7, "polyOrder": 2, "derivative": 1, "paddingMode": "interp"},

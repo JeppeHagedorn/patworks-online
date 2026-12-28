@@ -441,6 +441,99 @@ def adaptive(root):
     }
 
 
+def machines(root):
+    """supportVectorMachines and scaledExactZeros of exportCases, and the two tests of RawSpectrumExportTest."""
+    source = pin(
+        root, "+testSupport/exportCases.m", "function cases = supportVectorMachines",
+        "i = (1:42)';",
+        "x = .4 + .1*sin(i/8).*(1:8) + .4*cos(i/3).*(.1:.1:.8) + .07*sin(i*(1:8));",
+        "y = [sin(i/8) cos(i/3)];",
+        'labels = ["alpha", "β", "gamma"];',
+        "group = labels(mod(floor((i - 1)/14), 3) + 1).';",
+        "test = x(3:6:42, :) + .015;",
+        "meta = struct('XAxis', 101:108, 'XAxisUnits', \"nm\");",
+        '"SVRrbf",          patworks.regression.SVR(Kernel="rbf", KernelScale=4, NJobs=1),                 y',
+        '"NuSVRpolynomial", patworks.regression.SVR(Kernel="polynomial", KernelScale=4, Coef0=.1, ...',
+        'Degree=2, Type="nu", NJobs=1),                                              y',
+        '"LSSVMsigmoid",    patworks.regression.LSSVM(Kernel="sigmoid", KernelScale=4, Coef0=.1),           y',
+        '"LSSVMlinear",     patworks.regression.LSSVM(Kernel="linear"),                                     y',
+        '"SVMDArbf",        patworks.classification.SVMDA(Kernel="rbf", KernelScale=4, NJobs=1),            group',
+        '"SVMDAlinear",     patworks.classification.SVMDA(Kernel="linear", NJobs=1),                        group};',
+        'fitted = fit(patworks.Pipeline({patworks.io.FeatureSchema(Alignment="reorder"), ...',
+        "patworks.preprocessing.SNV(), machines{k, 2}}), x, machines{k, 3}, Metadata=meta);",
+    )
+    zeros = pin(
+        root, "+testSupport/exportCases.m", "function cases = scaledExactZeros",
+        "x = 2 + cos(5*t) + sin(i/6).*exp(-10*(t - .3).^2) + cos(i/4).*exp(-12*(t + .5).^2) ...",
+        "+ 0.01*cos(i*(1:71));",
+        "y = sin(i(1:50)/6);",
+        "group = levels(1 + (y > 0));",
+        "sg = @(mode) patworks.preprocessing.SavGol(Window=9, PolyOrder=3, Derivative=1, PaddingMode=mode);",
+        '"MirrorDerivativeLSSVM", {sg("mirror"), patworks.regression.LSSVM(Kernel="linear")},               y',
+        '"MirrorGapLSSVMrbf",     {patworks.preprocessing.NorrisWilliamsDerivative(Window=5, GapSize=5, ...',
+        'PaddingMode="mirror"), patworks.regression.LSSVM(Kernel="rbf", KernelScale=4)}, y',
+        '"LinearBaselineSVMDA",   {sg("nearest"), patworks.preprocessing.LinearBaseline(), ...',
+        'patworks.classification.SVMDA(Kernel="linear", NJobs=1)},              group};',
+    )
+    disclosed = pin(
+        root, "RawSpectrumExportTest.m", "function linearAndNonlinearSvmDiscloseDifferentParameters",
+        "i = (1:20)';", "x = [sin(i/7),cos(i/4),i/20];",
+        'a = fit(patworks.regression.LSSVM(Kernel="linear"),x,i);',
+        'b = fit(patworks.regression.LSSVM(Kernel="rbf"),x,i);',
+        "'patworks:io:TrainingDataExport');",
+        "testCase.verifyFalse(first.SVM.ContainsFittedSpectra);",
+        "testCase.verifyTrue(second.SVM.ContainsFittedSpectra);",
+        'testCase.verifyEqual(second.SVM.DataIncluded,"all standardized training spectra");',
+    )
+    decided = pin(
+        root, "RawSpectrumExportTest.m", "function classDecisionAndLabelOrderAreExplicit",
+        "i = (1:24)';", "x = [sin(i),cos(i/2),i/3];", 'y = repelem(["alpha";"beta";"gamma"],8);',
+        'model = fit(patworks.classification.SVMDA(Kernel="rbf",NJobs=1),x,y);',
+        'testCase.verifyEqual(info.Operation,"decision");',
+        "testCase.verifyEqual(info.SVM.Classes,reshape(string(model.Classes),1,[]));",
+        "testCase.verifyEqual(info.NumOutputs,3);",
+        "testCase.verifyEqual(values(:,4:6),decisionFunction(model,x(1:3,:)),AbsTol=1e-12);",
+    )
+    i = np.arange(1, 43.0)[:, None]
+    j = np.arange(1, 9.0)
+    x = .4 + .1 * np.sin(i / 8) * j + .4 * np.cos(i / 3) * (j / 10) + .07 * np.sin(i * j)
+    k, twenty, many = (np.arange(1, n + 1.0)[:, None] for n in (24, 20, 60))
+    t = np.linspace(-1, 1, 71)
+    z = (2 + np.cos(5 * t) + np.sin(many / 6) * np.exp(-10 * (t - .3) ** 2) + np.cos(many / 4) * np.exp(-12 * (t + .5) ** 2)
+         + .01 * np.cos(many * np.arange(1, 72)))
+    level = np.sin(many[:50] / 6).ravel()
+    savgol = {"op": "SavGol", "window": 9, "polyOrder": 3, "derivative": 1}
+    snv = {"op": "SNV"}
+    return {
+        "source": [source, zeros, disclosed, decided],
+        # `answer`: "y" stands for both responses, one model for each here.
+        "machines": {
+            "axis": list(range(101, 109)), "axisUnit": "nm", "alignment": "reorder",
+            "X": rows(x), "y": [np.sin(i / 8).ravel().tolist(), np.cos(i / 3).ravel().tolist()],
+            "group": np.repeat(["alpha", "β", "gamma"], 14).tolist(), "probes": rows(x[2::6] + .015),
+            "cases": [
+                {"name": "SVRrbf", "answer": "y", "steps": [snv, {"op": "svr", "kernel": "rbf", "kernelScale": 4}]},
+                {"name": "NuSVRpolynomial", "answer": "y", "steps": [snv, {"op": "svr", "kernel": "polynomial", "kernelScale": 4, "coef0": .1, "degree": 2, "type": "nu"}]},
+                {"name": "LSSVMsigmoid", "answer": "y", "steps": [snv, {"op": "lssvm", "kernel": "sigmoid", "kernelScale": 4, "coef0": .1}]},
+                {"name": "LSSVMlinear", "answer": "y", "steps": [snv, {"op": "lssvm", "kernel": "linear"}]},
+                {"name": "SVMDArbf", "answer": "group", "steps": [snv, {"op": "svmda", "kernel": "rbf", "kernelScale": 4}]},
+                {"name": "SVMDAlinear", "answer": "group", "steps": [snv, {"op": "svmda", "kernel": "linear"}]},
+            ],
+        },
+        "zeros": {
+            "axis": list(range(1, 72)), "axisUnit": "", "alignment": "positional",
+            "X": rows(z[:50]), "y": [level.tolist()], "group": np.where(level > 0, "high", "low").tolist(), "probes": rows(z[50:]),
+            "cases": [
+                {"name": "MirrorDerivativeLSSVM", "answer": "y", "steps": [{**savgol, "paddingMode": "mirror"}, {"op": "lssvm", "kernel": "linear"}]},
+                {"name": "MirrorGapLSSVMrbf", "answer": "y", "steps": [{"op": "NorrisWilliamsDerivative", "window": 5, "gapSize": 5, "derivative": 1, "paddingMode": "mirror"}, {"op": "lssvm", "kernel": "rbf", "kernelScale": 4}]},
+                {"name": "LinearBaselineSVMDA", "answer": "group", "steps": [{**savgol, "paddingMode": "nearest"}, {"op": "LinearBaseline"}, {"op": "svmda", "kernel": "linear"}]},
+            ],
+        },
+        "disclosed": {"X": rows(np.hstack([np.sin(twenty / 7), np.cos(twenty / 4), twenty / 20])), "y": twenty.ravel().tolist(), "dataIncluded": "all standardized training spectra"},
+        "decided": {"X": rows(np.hstack([np.sin(k), np.cos(k / 2), k / 3])), "labels": np.repeat(["alpha", "beta", "gamma"], 8).tolist(), "probes": 3, "outputs": 3, "absTol": 1e-12},
+    }
+
+
 def limits(root):
     source = pin(
         root, "ExportLimitTest.m", "function theTwoRulesJudgeTheseSamplesDifferently",
@@ -510,7 +603,7 @@ def main():
     fixture = {
         "patworks": head, "script": "tools/extract_export_fixtures.py",
         "axes": axes_pca(root), "bundle": bundle(root), "alignment": alignment(root), "gapped": gapped(root),
-        "rawWidth": raw_width(root), "raw": raw_pipelines(root), "catalogue": catalogue(root), "adaptive": adaptive(root), "limits": limits(root),
+        "rawWidth": raw_width(root), "raw": raw_pipelines(root), "catalogue": catalogue(root), "adaptive": adaptive(root), "machines": machines(root), "limits": limits(root),
     }
     OUT.write_text(json.dumps(fixture, ensure_ascii=False, separators=(",", ":")) + "\n", encoding="utf-8")
     print(f"{OUT.name}: {OUT.stat().st_size} bytes")

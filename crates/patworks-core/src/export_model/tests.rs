@@ -1,6 +1,8 @@
 use super::*;
 use crate::mt19937::Mt19937;
 use crate::preprocess::portable::{decode, encode};
+use crate::regressors::kernel::KernelKind;
+use crate::regressors::lssvm::{Lssvm, LssvmOptions};
 use crate::supervised_pipeline::{Chain, FittedChain};
 use crate::{mlr::Mlr, pcr::Pcr, Pls2Options, RegressionOptions};
 
@@ -1170,4 +1172,100 @@ fn rounding_that_a_later_step_amplifies_is_refused() {
         message.contains("values up to 1.0e8") && message.contains("baseline"),
         "{message}"
     );
+}
+
+const KERNELS: [KernelKind; 4] = [
+    KernelKind::Linear,
+    KernelKind::Rbf,
+    KernelKind::Polynomial,
+    KernelKind::Sigmoid,
+];
+
+#[test]
+fn a_least_squares_machine_is_exported_with_every_kernel() {
+    let (x, y, groups) = data();
+    let (chain, z) = fit(r#"[{"step":"SNV"}]"#, &x, &y, &groups);
+    for kernel in KERNELS {
+        for scale in [true, false] {
+            let options = LssvmOptions {
+                kernel,
+                scale,
+                kernel_scale: (kernel == KernelKind::Sigmoid).then_some(9.0),
+                ..LssvmOptions::default()
+            };
+            let model = Lssvm::fit(&z, &y, &options).unwrap();
+            let engine = model.predict(&z).unwrap();
+            let own = model.portable().unwrap();
+            let mut stages = chain.portable_stages().unwrap();
+            stages.extend(own.clone());
+            assert_eq!(decode(&encode(&stages)).unwrap(), stages);
+            let program = Program::new(40, stages).unwrap();
+            program.check(&x, &z, &engine, None, 1e-10, 1e-10).unwrap();
+            // Weights alone, or every calibration row as the model sees it.
+            let source = program.python(None);
+            assert_eq!(
+                source.contains("def _kernel("),
+                kernel != KernelKind::Linear
+            );
+            let seen = format!("{:?}", model.training_x.get(3, 7));
+            assert_eq!(source.contains(&seen), kernel != KernelKind::Linear);
+            // Two outputs with one set of stored rows: the second one twice as
+            // large and 1 higher.
+            let twice = match own.last().unwrap().clone() {
+                Stage::Linear { bias, gain, coef } => Stage::Linear {
+                    bias: vec![bias[0], 2.0 * bias[0] + 1.0],
+                    gain: vec![gain[0], 2.0 * gain[0]],
+                    coef: [&coef[..], &coef].concat(),
+                },
+                Stage::Kernel {
+                    spec,
+                    centers,
+                    coef,
+                    bias,
+                    gain,
+                    mean,
+                } => Stage::Kernel {
+                    spec,
+                    centers,
+                    coef: [&coef[..], &coef].concat(),
+                    bias: vec![bias[0], bias[0]],
+                    gain: vec![gain[0], 2.0 * gain[0]],
+                    mean: vec![mean[0], 1.0],
+                },
+                other => panic!("{other:?}"),
+            };
+            let pair = Program::new(40, vec![own[0].clone(), twice]).unwrap();
+            assert_eq!(pair.outputs(), 2);
+            for (i, e) in engine.iter().enumerate() {
+                let got = pair.run(z.row(i)).unwrap();
+                assert!((got[0] - e).abs() < 1e-10 && (got[1] - 2.0 * e - 1.0).abs() < 1e-10);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_kernel_model_whose_terms_cancel_is_refused_with_the_cause() {
+    let (x, y, _) = data();
+    let options = LssvmOptions {
+        gamma: 1e13,
+        kernel_scale: Some(300.0),
+        ..LssvmOptions::default()
+    };
+    let model = Lssvm::fit(&x, &y, &options).unwrap();
+    let engine = model.predict(&x).unwrap();
+    let program = Program::new(40, model.portable().unwrap()).unwrap();
+    let error = program
+        .check(&x, &x, &engine, None, 1e-10, 1e-10)
+        .unwrap_err();
+    assert_eq!(error.id, "patworks:io:UnsupportedExport");
+    assert!(
+        error.message.contains("Use a smaller gamma"),
+        "{}",
+        error.message
+    );
+    // A kernel is the end of a program.
+    let mut stages = model.portable().unwrap();
+    stages.extend(model.portable().unwrap());
+    assert!(Program::new(40, stages).is_err());
 }

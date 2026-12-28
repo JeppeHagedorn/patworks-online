@@ -12,6 +12,7 @@ use crate::baselines::Reweighting;
 use crate::error::{Error, Result};
 use crate::lstsq::Qr;
 use crate::matrix::Mat;
+use crate::regressors::kernel::{KernelKind, KernelSpec};
 
 /// The number, computed from the row, by which a normalisation divides it. A
 /// row without one is refused, where the step does not say otherwise.
@@ -158,7 +159,27 @@ pub enum Stage {
         gain: Vec<f64>,
         coef: Vec<f64>,
     },
+    /// A kernel model: how alike the row is to each of `centers` (calibration
+    /// rows as the model sees them, one after the other), by `spec`. One output
+    /// for each value of `bias`: `(alike . coef_k + bias_k) * gain_k +
+    /// mean_k`, the coefficients of one output after those of another.
+    Kernel {
+        spec: KernelSpec,
+        centers: Vec<f64>,
+        coef: Vec<f64>,
+        bias: Vec<f64>,
+        gain: Vec<f64>,
+        mean: Vec<f64>,
+    },
 }
+
+/// In the order of the numbers by which they are encoded.
+const KERNELS: [KernelKind; 4] = [
+    KernelKind::Linear,
+    KernelKind::Rbf,
+    KernelKind::Polynomial,
+    KernelKind::Sigmoid,
+];
 
 pub(crate) fn unsupported(position: usize, name: &str, why: &str) -> Error {
     let gap = if why.is_empty() { "" } else { " " };
@@ -217,6 +238,20 @@ impl Stage {
             Stage::Smooth { lambda, weights } => lambda.is_finite() && finite(weights),
             Stage::Baseline { lambda, .. } => lambda.is_finite(),
             Stage::Linear { bias, gain, coef } => finite(bias) && finite(gain) && finite(coef),
+            Stage::Kernel {
+                spec,
+                centers,
+                coef,
+                bias,
+                gain,
+                mean,
+            } => {
+                let all = [centers, coef, bias, gain, mean];
+                all.iter().all(|v| finite(v))
+                    && spec.offset.is_finite()
+                    && spec.scale.is_finite()
+                    && spec.scale > 0.0
+            }
         };
         if ok {
             Ok(self)
@@ -317,6 +352,19 @@ impl Stage {
                         vec![],
                     ],
                 )
+            }
+            Stage::Kernel {
+                spec,
+                centers,
+                coef,
+                bias,
+                gain,
+                mean,
+            } => {
+                let kind = KERNELS.iter().position(|k| *k == spec.kind).unwrap_or(0);
+                let head = [kind as f64, spec.scale, f64::from(spec.degree), spec.offset];
+                let numbers = [&head[..], bias, gain, mean].concat();
+                (20.0, [numbers, centers.clone(), coef.clone()])
             }
         };
         out.push(kind);
@@ -433,6 +481,25 @@ pub fn decode(data: &[f64]) -> Result<Vec<Stage>> {
                     _ => return Err(bad()),
                 },
             },
+            20 if a.len() >= 7 && (a.len() - 4).is_multiple_of(3) => {
+                let part = |k: usize| {
+                    let q = (a.len() - 4) / 3;
+                    a[4 + k * q..4 + (k + 1) * q].to_vec()
+                };
+                Stage::Kernel {
+                    spec: KernelSpec {
+                        kind: *KERNELS.get(a[0] as usize).ok_or_else(bad)?,
+                        scale: a[1],
+                        degree: a[2] as i32,
+                        offset: a[3],
+                    },
+                    centers: b,
+                    coef: c,
+                    bias: part(0),
+                    gain: part(1),
+                    mean: part(2),
+                }
+            }
             _ => return Err(bad()),
         });
     }

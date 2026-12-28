@@ -15728,6 +15728,7 @@ class FittedRegressor {
     }
     this.model = model;
     this.preprocessor = prepared.handle;
+    if (last.op === "LSSVM") keepEngine(this, dataset);
   }
 
   /** What `run` gives of the rows of `dataset`; the steps of sport()'s views run in the engine's model and fail there. */
@@ -15793,10 +15794,7 @@ class FittedRegressor {
 
   /** Release the engine's copy of the model. */
   dispose() {
-    this.model?.free();
-    this.preprocessor?.free();
-    this.model = null;
-    this.preprocessor = null;
+    freeEngine(this);
   }
 }
 
@@ -19833,14 +19831,38 @@ const exportPart = laterPart("The functions that export a model", () => import("
 const exportRows = new WeakMap();
 /**
  * `learned`, { X, rows }: the rows the steps learned from, a copy, where the model learned from those of `dataset` alone.
- * `parts`, of a fitted pca() or steps that end in one, whose engine object is private: gives copies of it as { preprocessor, model }.
+ * `parts`, of what is no FittedPipeline: gives its engine's objects as { preprocessor, model, release }, copies
+ * for the export where there is no `release` (a fitted pca() or steps that end in one, which keep theirs private).
  */
 const keepRows = (fitted, dataset, learned, parts) => exportRows.set(fitted, { dataset, X: dataset.X, mark: rowsMark(dataset.X), learned, parts });
 
-/** Let go of the rows of a disposed pca() or of steps that end in one: `parts` then refuses. */
+/** Let go of the rows of a disposed one of those: `parts` then refuses. */
 function dropRows(fitted) {
   const own = exportRows.get(fitted);
   if (own) exportRows.set(fitted, { parts: own.parts });
+}
+
+/** keepRows() of a fitted support vector machine, whose engine's objects an export holds until it has ended. */
+const keepEngine = (fitted, dataset) =>
+  keepRows(fitted, dataset, undefined, () => {
+    const { model, preprocessor } = fitted;
+    if (!model) throw new PatworksError("STALE_HANDLE", "This fitted pipeline was disposed.");
+    return { model, preprocessor, release: holdEngine(fitted) };
+  });
+
+/** dispose() of such a one, and of its neighbours: an export that holds the engine's objects frees them. */
+function freeEngine(fitted) {
+  const { model, preprocessor } = fitted;
+  const free = () => {
+    model?.free();
+    preprocessor?.free();
+  };
+  const waiting = model && exportsWaiting.get(fitted);
+  if (waiting) waiting.free = free;
+  else free();
+  fitted.model = null;
+  fitted.preprocessor = null;
+  dropRows(fitted);
 }
 
 function rowsMark(X) {
@@ -19871,15 +19893,19 @@ function exportCopy(fitted) {
     const dataset = stable(own.dataset);
     exportRows.set(copy, { ...own, dataset, X: dataset.X });
   }
+  return [copy, holdEngine(fitted)];
+}
+
+/** Keep what dispose() of `fitted` would free, until the function that this gives is called. */
+function holdEngine(fitted) {
   const waiting = exportsWaiting.get(fitted) ?? { exports: 0, free: () => {} };
   waiting.exports++;
   exportsWaiting.set(fitted, waiting);
-  const release = () => {
+  return () => {
     if (--waiting.exports) return;
     exportsWaiting.delete(fitted);
     waiting.free();
   };
-  return [copy, release];
 }
 
 /**
@@ -19900,7 +19926,7 @@ async function disposedAtOnce(fitted) {
  * module: an export refuses what it does not take before it loads that.
  */
 async function viaExportPart(name, ...args) {
-  if (exportRows.get(args[0])?.parts) return viaScores(name, ...args);
+  if (exportRows.get(args[0])?.parts) return viaParts(name, ...args);
   if (exportPart.now) return exportPart.now[name](...args);
   const [fitted] = args;
   const copies = args.map((value) => stable(value));
@@ -19918,10 +19944,10 @@ async function viaExportPart(name, ...args) {
   }
 }
 
-/** An export of a fitted pca(), or of steps that end in one: from copies made at the call, whatever dispose() does after it. */
-async function viaScores(name, fitted, ...given) {
+/** An export of what keepRows() has the `parts` of: as they are at the call, whatever dispose() does after it. */
+async function viaParts(name, fitted, ...given) {
   const own = exportRows.get(fitted);
-  const parts = own.parts();
+  const { release, ...parts } = own.parts();
   try {
     let [functions, [one, two], { dataset }] = [exportPart.now, given, own];
     if (!functions) {
@@ -19932,12 +19958,15 @@ async function viaScores(name, fitted, ...given) {
     exportRows.set(held, { ...own, dataset, X: dataset.X });
     return await functions[name](held, one, two);
   } finally {
-    parts.preprocessor?.free();
-    parts.model.free();
+    if (release) release();
+    else {
+      parts.preprocessor?.free();
+      parts.model.free();
+    }
   }
 }
 
-/** A fitted pls(), pcr() or mlr() pipeline, or a fitted pca(), as one standalone Python 3 module: (fitted, { filename, calibration, alignment, confidence, limitMethod, ... }) => { source, report }. See model-export.js. */
+/** A fitted pls(), pcr(), mlr() or lssvm() pipeline, or a fitted pca(), as one standalone Python 3 module: (fitted, { filename, calibration, alignment, confidence, limitMethod, ... }) => { source, report }. See model-export.js. */
 export async function exportModel(fitted, options = {}) {
   return viaExportPart("exportModel", fitted, options);
 }

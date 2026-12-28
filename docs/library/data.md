@@ -355,7 +355,7 @@ print("off by: the largest error, in % of the range of the data");
 | axisTolerance (only with alignment: "strict") | How far a wavelength may lie from that of the calibration; also with "reorder" | axis units | 0 | 0; more only if the instrument writes rounded wavelengths |
 | filename | Name of the file, which is also the name to import in Python | | "Calibration.py" | a name of your own, such as "beer_model.py" |
 | language | The language of the program; only Python so far | | "python" | leave out |
-| allowTrainingData | Accepts a program that holds single calibration spectra. No model that can be written here needs it | | false | leave out |
+| allowTrainingData | Accepts a program that holds single calibration spectra. An lssvm() needs it, unless its kernel is "linear": it compares each new spectrum with all of yours | | false | false; true only if everyone who gets the file may see your spectra |
 | allowNonconvergedEM | Writes a model whose gaps were filled by a calculation that stopped too early | | false | false: fill the gaps in another way |
 
 <!-- expect: \d+ lines of Python for spectra of \d+ points -->

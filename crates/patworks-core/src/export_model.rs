@@ -1,5 +1,5 @@
 //! A fitted calibration as standalone Python source, with the checks that
-//! travel with it. Port (first cut: PLS, PCR, MLR and PCA pipelines, Python only)
+//! travel with it. Port (first cut: PLS, PCR, MLR, LS-SVM and PCA pipelines, Python only)
 //! of `patworks.io.exportModel` and `patworks.io.exportBundle` with their
 //! internal `exportPlan`, `exportDomain`, `emitPython` and
 //! `bundleVerifier`.
@@ -19,6 +19,7 @@
 //! axis, for a program that checks it ([`Schema`]): it is written as the
 //! hexadecimal digits of its bytes, so that it is data and never code.
 
+pub mod kernel;
 mod python;
 mod rows;
 mod whittaker;
@@ -493,7 +494,19 @@ pub struct Program {
 /// Whether `stage` begins a step of the pipeline: the ends that are set to 0
 /// and the projection of a PCA belong to the stage before them.
 fn begins(stage: &Stage) -> bool {
-    !matches!(stage, Stage::Zero(_) | Stage::Linear { .. })
+    !matches!(
+        stage,
+        Stage::Zero(_) | Stage::Linear { .. } | Stage::Kernel { .. }
+    )
+}
+
+/// The place of the model's own stages at the end of `stages`: its scaling,
+/// and its outputs, linear or by a kernel.
+fn model_of(stages: &[Stage]) -> Option<usize> {
+    let at = stages.len().checked_sub(2)?;
+    let known = matches!(stages[at], Stage::Scale { .. })
+        && matches!(stages[at + 1], Stage::Linear { .. } | Stage::Kernel { .. });
+    known.then_some(at)
 }
 
 /// Python's `math.fsum`: the exact sum, rounded once, so that a check here
@@ -812,6 +825,21 @@ fn apply_one(
             .zip(gain.iter().zip(bias))
             .map(|(coef, (g, b))| total(x.iter().zip(coef).map(|(v, c)| v * c), noise) * g + b)
             .collect(),
+        Stage::Kernel {
+            spec,
+            centers,
+            coef,
+            bias,
+            gain,
+            mean,
+        } => {
+            let alike = kernel::alike(x, spec, centers, noise);
+            kernel::sums(&alike, coef, bias.len(), noise)
+                .iter()
+                .zip(bias.iter().zip(gain).zip(mean))
+                .map(|(sum, ((b, g), m))| (sum + b) * g + m)
+                .collect()
+        }
     };
     if let Some(noise) = noise {
         out.iter_mut().for_each(|v| *v += noise.one(*v));
@@ -831,7 +859,6 @@ impl Program {
     pub fn new(width: usize, stages: Vec<Stage>) -> Result<Program> {
         // The widths have to chain from the raw row to the outputs.
         let mut p = width;
-        let count = stages.len();
         for (k, stage) in stages.iter().enumerate() {
             let fits = match stage {
                 Stage::Snv => true,
@@ -908,6 +935,20 @@ impl Program {
                 Stage::Linear { bias, gain, coef } => {
                     !bias.is_empty() && gain.len() == bias.len() && coef.len() == bias.len() * p
                 }
+                Stage::Kernel {
+                    spec,
+                    centers,
+                    coef,
+                    bias,
+                    gain,
+                    mean,
+                } => {
+                    !bias.is_empty()
+                        && [gain, mean].iter().all(|v| v.len() == bias.len())
+                        && centers.len().is_multiple_of(p)
+                        && coef.len() == bias.len() * (centers.len() / p)
+                        && spec.degree > 0
+                }
             };
             if !fits || p == 0 {
                 return Err(invalid(&format!("Stage {} does not fit its input.", k + 1)));
@@ -915,15 +956,13 @@ impl Program {
             match stage {
                 Stage::Select(c) => p = c.len(),
                 // (the last one, or the scores of a PCA before the model)
-                Stage::Linear { bias, .. } => p = bias.len(),
+                Stage::Linear { bias, .. } | Stage::Kernel { bias, .. } => p = bias.len(),
                 _ => {}
             }
         }
-        if count < 2
-            || !matches!(stages[count - 1], Stage::Linear { .. })
-            || !matches!(stages[count - 2], Stage::Scale { .. })
-        {
-            return Err(invalid("The last two stages must be the model's."));
+        let own = |stage: &Stage| matches!(stage, Stage::Kernel { .. });
+        if model_of(&stages).is_none_or(|at| stages[..at].iter().any(own)) {
+            return Err(invalid("The last stages must be the model's."));
         }
         Ok(Program {
             width,
@@ -964,7 +1003,7 @@ impl Program {
     /// How many outputs a row has: one for each response.
     pub fn outputs(&self) -> usize {
         match self.stages.last() {
-            Some(Stage::Linear { bias, .. }) => bias.len(),
+            Some(Stage::Linear { bias, .. } | Stage::Kernel { bias, .. }) => bias.len(),
             _ => 0,
         }
     }
@@ -1050,16 +1089,16 @@ impl Program {
         abs_tol: f64,
         rel_tol: f64,
     ) -> Result<()> {
-        let (_, model) = self.stages.split_at(self.stages.len() - 2);
-        let [Stage::Scale { .. }, Stage::Linear { bias, coef, .. }] = model else {
-            return Err(invalid("The last two stages must be the model's."));
+        let model = model_of(&self.stages).map(|at| &self.stages[at]);
+        let Some(Stage::Scale { center, .. }) = model else {
+            return Err(invalid("The last stages must be the model's."));
         };
-        let outputs = bias.len();
+        let outputs = self.outputs();
         let rows = engine.len() / outputs;
         if rows == 0
             || engine.len() != rows * outputs
             || (raw.rows, raw.cols) != (rows, self.width)
-            || (input.rows, input.cols) != (rows, coef.len() / outputs)
+            || (input.rows, input.cols) != (rows, center.len())
             || domain.is_some_and(|d| d.calibration.len() != rows)
         {
             return Err(invalid("The calibration rows do not fit the model."));
@@ -1078,13 +1117,17 @@ impl Program {
         let metric_tolerance = [metric(0), metric(1), metric(2)];
         // At least 64 trials, so that the largest is near the extreme.
         let trials = 64usize.div_ceil(rows);
+        let mut plain = Vec::with_capacity(rows);
         for i in 0..rows {
-            if let Some((step, why)) = self.refusal(raw.row(i)) {
+            let out = self.run(raw.row(i));
+            let refused = out.is_none().then(|| self.refusal(raw.row(i))).flatten();
+            if let Some((step, why)) = refused {
                 return Err(Error::new(
                     "patworks:io:UnsupportedExport",
                     format!("The program would refuse calibration row {i} (0-based) at step {step}: {why}. Leave such rows out of the fit. Nothing was exported."),
                 ));
             }
+            plain.push(out);
         }
         let mut noise = Some(Noise(0x9e37_79b9_7f4a_7c15));
         for (i, expected) in engine.chunks(outputs).enumerate() {
@@ -1094,7 +1137,7 @@ impl Program {
                     Some((own, metrics)) => (own, Some((metrics, d.calibration[i]))),
                     None => (refused(), None),
                 },
-                None => (self.run(raw.row(i)).unwrap_or_else(refused), None),
+                None => (plain[i].take().unwrap_or_else(refused), None),
             };
             let mut roundings = vec![0.0f64; outputs];
             for _ in 0..trials {
@@ -1109,7 +1152,7 @@ impl Program {
                 let error = (output - expected).abs();
                 if error.is_nan() || error > tolerance || rounding.is_nan() || rounding > tolerance
                 {
-                    let (output, value) = if self.scores {
+                    let (kind, value) = if self.scores {
                         ("component", "score")
                     } else {
                         ("response", "prediction")
@@ -1117,7 +1160,7 @@ impl Program {
                     let which = if outputs == 1 {
                         String::new()
                     } else {
-                        format!(" and {output} {k} (0-based)")
+                        format!(" and {kind} {k} (0-based)")
                     };
                     return Err(Error::new(
                         "patworks:io:UnsupportedExport",
@@ -1168,7 +1211,9 @@ impl Program {
     fn cause(&self, raw: &[f64], input: &[f64], which: usize, tolerance: f64) -> String {
         // A divisor that is itself rounding: the program against itself with
         // noise, up to each scaling.
-        let count = self.stages.len();
+        let Some(model) = model_of(&self.stages) else {
+            return String::new();
+        };
         let mut noise = Some(Noise(0x2545_f491_4f6c_dd1d));
         let mut columns: Vec<usize> = (0..self.width).collect();
         let mut clean = raw.to_vec();
@@ -1203,7 +1248,7 @@ impl Program {
                 }
                 // In units of the fitted spread; an ordinary variable has 1e-10 or less.
                 if worst > 1e-6 {
-                    let place = if k + 2 == count {
+                    let place = if k == model {
                         "the scaling inside the model".to_string()
                     } else {
                         format!("step {step} (a scaler)")
@@ -1248,15 +1293,45 @@ impl Program {
             }
             (clean, moved) = (next, rows);
             if matches!(stage, Stage::Linear { .. }) {
+                // (the scores of a PCA)
                 columns.clear();
             }
         }
         let top = largest(raw.iter().copied().filter(|v| v.is_finite()));
-        // One rounding per preprocessed value, through the coefficients.
-        let [Stage::Scale { center, scale }, Stage::Linear { gain, coef, .. }] =
-            &self.stages[count - 2..]
-        else {
-            return String::new();
+        let amplifies = format!(
+            "The preprocessing amplifies rounding: the spectrum has values up to {top:.1e}, and what varies in it is small beside them, so too few digits remain. Subtract the constant baseline from the spectra before fitting, or use fewer components."
+        );
+        let Stage::Scale { center, scale } = &self.stages[model] else {
+            return amplifies;
+        };
+        // One rounding per kernel value or per preprocessed value, through the
+        // coefficients.
+        if let Stage::Kernel {
+            spec,
+            centers,
+            coef,
+            gain,
+            ..
+        } = &self.stages[model + 1]
+        {
+            let seen = input.iter().zip(center).zip(scale);
+            let z: Vec<f64> = seen.map(|((v, c), s)| (v - c) / s).collect();
+            let alike = kernel::alike(&z, spec, centers, &mut None);
+            let own = &coef[which * alike.len()..(which + 1) * alike.len()];
+            let terms = alike
+                .iter()
+                .zip(own)
+                .map(|(a, c)| (a * c * gain[which]).powi(2));
+            if f64::EPSILON * terms.sum::<f64>().sqrt() <= tolerance / 16.0 {
+                return amplifies;
+            }
+            return format!(
+                "The prediction is a small difference of large terms, one for each stored spectrum: their coefficients go up to {:.1e}. Use a smaller gamma (or boxConstraint), which keeps them small.",
+                largest(own.iter().map(|c| c * gain[which]))
+            );
+        }
+        let Stage::Linear { gain, coef, .. } = &self.stages[model + 1] else {
+            return amplifies;
         };
         let gain = gain[which];
         let coef = &coef[which * input.len()..(which + 1) * input.len()];
@@ -1275,13 +1350,11 @@ impl Program {
         }
         if f64::EPSILON * carried > tolerance {
             return format!(
-                "The largest coefficient is {:.1e}: after the preprocessing the variables are collinear, or vary too little beside their size (values up to {top:.1e} before it). With MLR use fewer variables, or PLS or PCR; with PLS or PCR use fewer components; subtract a large constant baseline before fitting.",
+                "The largest coefficient is {:.1e}: after the preprocessing the variables are collinear, or vary too little beside their size (values up to {top:.1e} before it). With MLR use fewer variables, or PLS or PCR; with PLS or PCR use fewer components; with a support vector machine a smaller gamma or boxConstraint; subtract a large constant baseline before fitting.",
                 largest(coef.iter().zip(scale).map(|(b, s)| b / s * gain))
             );
         }
-        format!(
-            "The preprocessing amplifies rounding: the spectrum has values up to {top:.1e}, and what varies in it is small beside them, so too few digits remain. Subtract the constant baseline from the spectra before fitting, or use fewer components."
-        )
+        amplifies
     }
 
     /// The standalone Python module (PATworks `emitPython`).
@@ -1343,6 +1416,9 @@ impl Program {
         }
         if divides(|_| true) {
             out += python::DIVIDE;
+        }
+        if has(|s| matches!(s, Stage::Kernel { .. })) {
+            out += python::KERNEL;
         }
         for (used, text) in [
             (divides(|d| matches!(d, Divisor::Norm(_))), python::NORM),
@@ -1495,6 +1571,30 @@ impl Program {
                     constant("BIAS", list(bias));
                     format!(
                         "    x = _checked([math.fsum(v*w for v,w in zip(x,col))*g+b\n                  for col,g,b in zip({tag}_COEF,{tag}_GAIN,{tag}_BIAS)])\n"
+                    )
+                }
+                Stage::Kernel {
+                    spec,
+                    centers,
+                    coef,
+                    bias,
+                    gain,
+                    mean,
+                } => {
+                    let each = (0..bias.len()).map(|k| {
+                        let m = coef.len() / bias.len();
+                        list(&coef[k * m..(k + 1) * m])
+                    });
+                    let each: Vec<String> = each.collect();
+                    constant("CENTERS", list(centers));
+                    constant("COEF", format!("[\n    {},\n]", each.join(",\n    ")));
+                    constant("BIAS", list(bias));
+                    constant("GAIN", list(gain));
+                    constant("MEAN", list(mean));
+                    let (kind, scale) = (spec.kind.name(), spec.scale);
+                    let (degree, offset) = (spec.degree, spec.offset);
+                    format!(
+                        "    x = _checked([(v+b)*g+m for v,b,g,m in zip(\n        _kernel(x, '{kind}', {scale:?}, {degree}, {offset:?}, {tag}_CENTERS, {tag}_COEF),\n        {tag}_BIAS, {tag}_GAIN, {tag}_MEAN)])\n"
                     )
                 }
             });

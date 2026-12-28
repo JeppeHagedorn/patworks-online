@@ -14,7 +14,9 @@ use super::linalg::{
 };
 use super::{check_features, check_two_rows, check_xy};
 use crate::error::{Error, Result};
+use crate::export_model::kernel::Expansion;
 use crate::matrix::{dot, Mat};
+use crate::preprocess::portable::Stage;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct LssvmOptions {
@@ -219,16 +221,37 @@ impl Lssvm {
         })
     }
 
-    /// `kernelPredict`: `K(x, TrainingX) * alpha + bias`, in blocks of rows.
-    pub fn predict(&self, x: &Mat) -> Result<Vec<f64>> {
-        check_features(x, self.x_mean.len())?;
-        let z = standardize(x, &self.x_mean, &self.x_scale);
-        let spec = KernelSpec {
+    fn kernel(&self) -> KernelSpec {
+        KernelSpec {
             kind: self.options.kernel,
             scale: self.fitted_kernel_scale.unwrap_or(1.0),
             degree: self.options.degree,
             offset: self.options.coef0,
-        };
+        }
+    }
+
+    /// The model as stages of an exported program. With several responses:
+    /// the multipliers of one after those of another, and an offset for each.
+    pub fn portable(&self) -> Result<Vec<Stage>> {
+        let bias = vec![self.bias];
+        Expansion {
+            center: &self.x_mean,
+            scale: &self.x_scale,
+            spec: self.kernel(),
+            centers: &self.training_x,
+            coef: self.alpha.clone(),
+            gain: vec![1.0; bias.len()],
+            mean: vec![0.0; bias.len()],
+            bias,
+        }
+        .stages()
+    }
+
+    /// `kernelPredict`: `K(x, TrainingX) * alpha + bias`, in blocks of rows.
+    pub fn predict(&self, x: &Mat) -> Result<Vec<f64>> {
+        check_features(x, self.x_mean.len())?;
+        let z = standardize(x, &self.x_mean, &self.x_scale);
+        let spec = self.kernel();
         let m = self.training_x.rows;
         let batch = ((self.options.cache_size_mb * 1024.0 * 1024.0 / (8.0 * m.max(1) as f64))
             .floor() as usize)
