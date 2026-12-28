@@ -20399,7 +20399,7 @@ export { reports as report };
 // ============================================================ end of later families
 
 // ============================================================ plots (wave 12)
-const plotPart = laterPart("The functions that make figures", () => import("./plots.js"), () => ({ Dataset, PatworksError, formatG, onlyOptions, predictionMetrics: async (y, predictions) => metricsWith(await extras(), y, predictions), scoreEllipse, shown, stable }));
+const plotPart = laterPart("The functions that make figures", () => import("./plots.js"), () => ({ Dataset, PatworksError, applySteps, engineCall, fitPreprocessing, fitSteps, formatG, makeSplits, onlyOptions, pipeline, predictionMetrics: async (y, predictions) => metricsWith(await extras(), y, predictions), preparedRows, resolveSteps, sameAxis, scoreEllipse, shown, splitDesign, stable }));
 /**
  * PATworks' plots (patworks.plot, patworks.plotting) as figures: each
  * plots.<name>(dataset or result, options) gives a promise of plain data, with
@@ -20411,5 +20411,32 @@ export const plots = Object.freeze({
   spectra: (...args) => viaPart(plotPart, "spectra", args, false),
   scores: (...args) => viaPart(plotPart, "scores", args, false),
   predicted: (...args) => viaPart(plotPart, "predicted", args, false),
+  loadings: (...args) => viaPart(plotPart, "loadings", args, false),
+  loadingsHeatmap: (...args) => viaPart(plotPart, "loadingsHeatmap", args, false),
+  scree: (...args) => viaPart(plotPart, "scree", args, false),
+  correlation: (...args) => viaPart(plotPart, "correlation", args, false),
+  biplot: (...args) => viaPart(plotPart, "biplot", args, false),
+  correlationLoadings: (...args) => viaPart(plotPart, "correlationLoadings", args, false),
+  coefficients: (...args) => viaPart(plotPart, "coefficients", args, false),
+  importance: (...args) => viaPart(plotPart, "importance", args, false),
+  contributions: (...args) => viaPart(plotPart, "contributions", args, false),
+  stability: (...args) => viaPart(plotPart, "stability", args, false),
+  regions: (...args) => viaPart(plotPart, "regions", args, false),
+  bootstrap: (...args) => viaPart(plotPart, "bootstrap", args, false),
+  splits: (...args) => viaPart(plotPart, "splits", args, false),
+  cvSchemes: (...args) => viaPart(plotPart, "cvSchemes", args, false),
+  cvCurve: (...args) => viaPart(plotPart, "cvCurve", args, false),
+  candidates: (...args) => viaPart(plotPart, "candidates", args, false),
+  searchPath: (...args) => viaPart(plotPart, "searchPath", args, false),
+  tuning: (...args) => viaPart(plotPart, "tuning", args, false),
+  screening: (...args) => viaPart(plotPart, "screening", args, false),
+  preprocessing: (...args) => viaPart(plotPart, "preprocessing", args, false),
+  pipeline: (...args) => viaPart(plotPart, "pipeline", args, false),
+  shapley: (...args) => viaPart(plotPart, "shapley", args, false),
+  effects: (...args) => viaPart(plotPart, "effects", args, false),
+  embedding: (...args) => viaPart(plotPart, "embedding", args, false),
+  multiwayLoadings: (...args) => viaPart(plotPart, "multiwayLoadings", args, false),
+  targetDetection: (...args) => viaPart(plotPart, "targetDetection", args, false),
+  methodPerformance: (...args) => viaPart(plotPart, "methodPerformance", args, false),
 });
 // ============================================================ end of plots

@@ -8,6 +8,7 @@
 //     kind,                       "spectra", "scores": also the name of its files
 //     title, subtitle,
 //     panels: [panel, ...],       1 to 12
+//     aligned: true,              panels with one x axis: all begin at one place
 //     legend: [{ label, colour, shape: "line", "dash", "area", "band" or that of a point }, ...],
 //     card: [line, ...],          at most 4
 //     note,                       what the drawing leaves out or cannot show
@@ -15,12 +16,18 @@
 //     tables: [table, ...],       the numbers that were drawn
 //     info }                      what else was computed
 //   panel  { title, x: { label, domain: [from, to] }, y: the same,
-//            scale: { map: "sequential", domain: [low, high], label },
+//            scale: { map: "sequential" or "diverging", domain: [low, high], label },
+//                                 diverging: blue below the middle, red above it
 //            height,              in px, 290 if not said
 //            aspect: "equal",     a unit is as long on both axes; the panel is
 //                                 made smaller for it, its domains stay
+//            bare: true,          no axes and no numbers: boxes and lines alone
 //            marks: [mark, ...] }
-//            (x may be `whole`: an axis that counts, with whole numbers alone)
+//            (x may be `whole`: an axis that counts, with whole numbers alone;
+//            either may have `categories`: names in place of numbers, the first
+//            at 1, the second at 2, ...; `scale: "log"`, its domain above zero;
+//            `ticks: [{ at, text }, ...]`: what stands along it, as far as there
+//            is room; `names`: what a tap calls the places 1, 2, ...)
 //   table  { name, columns: [{ name, values, quiet }, ...],   quiet: a tap does not say it
 //            matrix: { columns, values } }   a wide part, flat by row; an array
 //                                 that a mark has too is sent only once
@@ -29,27 +36,56 @@
 // the order they are drawn:
 //
 //   span   { from, to }           regions of the x axis, two lists
+//   cells  { x, y, values }       a map: where its columns and its rows stand
+//                                 (rising or falling), each cell reaching
+//                                 half-way to the next, and values row by row,
+//                                 coloured by the scale; one that is not finite
+//                                 is left open. In place of values: `colour`, a
+//                                 list, or `codes`, a number for each that says
+//                                 which of `kinds: [{ label, colour }, ...]` it
+//                                 is (`what`: what a tap calls that). `text`: a
+//                                 list, written in those that have the room;
+//                                 `framed`: places in that list of cells with a
+//                                 dark frame, those that were chosen. Of cells
+//                                 smaller than a pixel the one farthest from the middle of
+//                                 the scale is seen (sequential: the highest; of
+//                                 codes too)
 //   band   { x, low, high }       between two lines
 //   bars   { at, to, from (0), thick (0.8), direction: "v" or "h", touching }
-//                                 thick: of the axis they stand on, drawn at
-//                                 most 24 px wide unless they are `touching`
-//   rule   { axis, at } or { slope, intercept }, dash
+//                                 thick: of the axis they stand on, one for all
+//                                 or a list, drawn at most 24 px wide unless
+//                                 they are `touching`
+//   rule   { axis, at } or { slope, intercept }, dash. `room`: a part of its
+//                                 axis, one that takes less than 8 px is drawn
+//                                 without its rules
 //   errors { x, y, low, high, axis }    from low to high along `axis` ("y")
-//   lines  { x, y, count, dash, thin }  y: count lines of x.length values, flat;
-//                                 a value that is not finite breaks its line, one
-//                                 alone is a dot. `thin`: 1.25 px, however few
-//   points { x, y, shape }        circle, square, triangle or diamond, one for
-//                                 all or a list
+//   lines  { x, y, count, dash, thin, strong }  y: count lines of x.length
+//                                 values, flat; a value that is not finite breaks
+//                                 its line, one alone is a dot. `thin`: 1.25 px,
+//                                 however few; `strong`: 3.5 px
+//   boxes  { x0, x1, y0, y1, text, strong, open }   text: a list with the lines
+//                                 of each, the first in bold, wrapped to its
+//                                 width; `strong`, a list: which have a dark
+//                                 frame; `open`: text alone, without boxes;
+//                                 `light`: none of it in bold; `beside`: it
+//                                 begins at the left of its box
+//   arrows { x, y, x0, y0 }       to (x, y), from (x0, y0): lists, or one place
+//                                 for all, (0, 0) if not said
+//   points { x, y, shape, thin, ring }  circle, square, triangle or diamond, one
+//                                 for all or a list. `thin`: small and without the
+//                                 edge that sets one off from the next, for many
+//                                 that lie side by side. `ring`: an open circle
+//                                 around what stands there, the one that was chosen
 //
 // and for each: `colour`, one of the seven series (1 to 7) or "ink", "muted"
 // (what stands behind the others), "missing" (no value to colour it by),
 // "limit" (dashed, as a rule or a line), "reference" (what the others are
 // compared with, 1:1) or "zero" (an axis within the panel), never a colour
-// itself, so that a figure is right in both themes. Of bars, errors, lines and
-// points also a list of colours, one each; `names`, what a tap calls each;
+// itself, so that a figure is right in both themes. Of cells, bars, errors, lines,
+// arrows, boxes and points also a list of colours, one each; `names`, what a tap calls each;
 // `rows`, the row of `table` (0) that belongs to each, if not its own number;
-// `quiet`, not to be tapped. Lines and points may have `values` for a colour,
-// one number each on the panel's scale, and `labels`: what is written beside
+// `quiet`, not to be tapped. They may have `values` for a colour in its
+// place, one number each on the panel's scale, and lines, arrows and points `labels`: what is written beside
 // each, "" for nothing. Where a tap reaches a point and a line, it is the
 // point's.
 //
@@ -75,6 +111,24 @@ export const THEMES = {
   dark: { "--surface": "#191919", "--ink": "#efefef", "--ink-2": "#9c9c9c", "--grid": "#303030", "--axis": "#474747", "--series-1": "#338ced", "--series-2": "#e76624", "--series-3": "#00a888" },
 };
 const ROLES = { ink: "--ink", muted: "--ink-2", missing: "--axis", limit: "--ink-2", reference: "--ink-2", zero: "--axis" };
+/** Below and above the middle of a diverging scale, from the middle on: both sides are equally light at each step, and stay apart for colour-blind sight. */
+const DIVERGING = {
+  light: { middle: "#efefef", below: ["#cce3fd", "#9dc8f7", "#6aabf1", "#338ced", "#2370cd", "#1757ac", "#0f4a96"], above: ["#ffd5d0", "#f8aea7", "#ef837b", "#e5514e", "#c43737", "#a32125", "#8d191d"] },
+  dark: { middle: "#383838", below: ["#0e3d7e", "#0f4a96", "#1b64be", "#257de0", "#519ced", "#84b9f3", "#b6d5f8"], above: ["#771417", "#8d191d", "#b52c2e", "#d7403f", "#e96d66", "#f39890", "#fac2bc"] },
+};
+const divergingSteps = (dark) => (({ middle, below, above }) => [...below.slice().reverse(), middle, ...above])(DIVERGING[dark ? "dark" : "light"]);
+const rgbOf = (colour) => (colour.startsWith("#") ? [1, 3, 5].map((k) => parseInt(colour.slice(k, k + 2), 16)) : colour.match(/[\d.]+/g).slice(0, 3).map(Number));
+/** The colour of a share (0 to 1) of a diverging scale, 0.5 its middle. */
+export function divergingColor(share, dark) {
+  const steps = divergingSteps(dark);
+  const place = Math.min(1, Math.max(0, share)) * (steps.length - 1);
+  const k = Math.min(steps.length - 2, Math.floor(place));
+  const [a, b] = [rgbOf(steps[k]), rgbOf(steps[k + 1])];
+  return `rgb(${a.map((v, i) => Math.round(v + (b[i] - v) * (place - k))).join(",")})`;
+}
+const divergingGradient = (dark) => `linear-gradient(to right, ${divergingSteps(dark).join(",")})`;
+/** The colour of a share of a scale, by its map. */
+const MAPS = { sequential: rampColor, diverging: divergingColor };
 const isColour = (colour) => Object.hasOwn(ROLES, colour) || (Number.isInteger(colour) && colour >= 1 && colour <= 7);
 /** The custom property that holds a colour: it follows the theme by itself. */
 const variable = (colour) => ROLES[colour] ?? `--series-${colour}`;
@@ -94,14 +148,14 @@ const one = (value, i) => (Array.isArray(value) ? value[i] : value);
 /** The colour of the i-th of a mark: by its value on the panel's scale, or as it is given. */
 function colourOf(panel, mark, i) {
   if (!mark.values) return panel.colours[one(mark.colour ?? 1, i)];
-  const [low, high] = panel.panel.scale.domain;
+  const { map, domain: [low, high] } = panel.panel.scale;
   const value = mark.values[i];
   // (Values that are all the same take the lowest colour, not that of a missing one.)
-  return Number.isFinite(value) ? rampColor(high > low ? (value - low) / (high - low) : 0, panel.theme.dark) : panel.colours.missing;
+  return Number.isFinite(value) ? MAPS[map](high > low ? (value - low) / (high - low) : 0, panel.theme.dark) : panel.colours.missing;
 }
 
 const STYLE = `
-.figure { position: relative; display: flex; flex-direction: column; gap: 6px; min-width: 0; ${MORE.light.map((hex, k) => `--series-${k + 4}: ${hex};`).join(" ")} --ramp: ${rampGradient(false)}; }
+.figure { position: relative; display: flex; flex-direction: column; gap: 6px; min-width: 0; ${MORE.light.map((hex, k) => `--series-${k + 4}: ${hex};`).join(" ")} --ramp: ${rampGradient(false)}; --ramp-diverging: ${divergingGradient(false)}; }
 .figure p { margin: 0; overflow-wrap: anywhere; max-width: 90ch; }
 .figure .panels { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(min(100%, max(446px, 50% - 4px)), 1fr)); }
 .figure .panels canvas { min-width: 0; }
@@ -111,9 +165,12 @@ const STYLE = `
 .figure .key.band::before { content: ""; position: absolute; inset: 0; background: currentColor; opacity: 0.2; }
 .figure .key.circle { border-radius: 50%; }
 .figure .key.square { border-radius: 0; width: 9px; height: 9px; }
+.figure .key.ring { background: none !important; border: 2px solid; border-radius: 50%; width: 12px; height: 12px; box-sizing: border-box; }
+.figure .key.frame { background: none !important; border: 2px solid; border-radius: 0; width: 14px; height: 10px; box-sizing: border-box; }
 .figure .key.triangle { border-radius: 0; width: 12px; clip-path: polygon(50% 0, 100% 100%, 0 100%); }
 .figure .plot-legend .scale { flex-wrap: wrap; }
 .figure .ramp { width: 120px; height: 10px; border-radius: 2px; background: var(--ramp); flex: none; }
+.figure .ramp.diverging { background: var(--ramp-diverging); }
 .figure .tooltip { position: absolute; }
 .figure :is(.plot-legend, .tip-row) .number { flex: none; white-space: nowrap; }
 .figure .tooltip :is(.tip-title, .tip-row) { overflow-wrap: anywhere; }
@@ -122,7 +179,7 @@ const STYLE = `
 .figure details[open] { padding-bottom: 12px; }
 .figure details > button { margin: 0 8px 8px 0; }
 `;
-const DARK = `{ ${MORE.dark.map((hex, k) => `--series-${k + 4}: ${hex};`).join(" ")} --ramp: ${rampGradient(true)}; }`;
+const DARK = `{ ${MORE.dark.map((hex, k) => `--series-${k + 4}: ${hex};`).join(" ")} --ramp: ${rampGradient(true)}; --ramp-diverging: ${divergingGradient(true)}; }`;
 /** The styles, once in the document: here and not in style.css, which every start of the page reads. */
 function styled() {
   if (document.getElementById("figure-style")) return;
@@ -141,8 +198,13 @@ const finite = (list, name) => (Array.prototype.every.call(list, Number.isFinite
 const FEW = [12, 60];
 const linesIn = (panel) => panel.marks.reduce((sum, mark) => sum + (mark.mark === "lines" ? mark.count : 0), 0);
 
+/** How far along an axis a value stands, from 0 at its beginning to 1 at its end. */
+const shareOf = ({ scale }, [from, to]) => (scale === "log" ? (v) => Math.log(v / from) / Math.log(to / from) : (v) => (v - from) / (to - from));
 /** Where values of the axes stand on a panel, as functions: what a panel asks a million times. */
-const placesOf = ({ plot: { x, y, w, h }, x: [x0, x1], y: [y0, y1] }) => ({ sx: (v) => x + ((v - x0) / (x1 - x0)) * w, sy: (v) => y + h - ((v - y0) / (y1 - y0)) * h });
+function placesOf({ plot: { x, y, w, h }, x: across, y: up, panel }) {
+  const [of, over] = [shareOf(panel.x, across), shareOf(panel.y, up)];
+  return { sx: (v) => x + of(v) * w, sy: (v) => y + h - over(v) * h };
+}
 
 /** So many heights of its panel a line may go up and down in one stroke: a browser takes far longer over one long stroke that crosses itself, as noise does, than over its parts. A line of a spectrum stays within it. */
 const STROKE = 8;
@@ -219,8 +281,10 @@ function shapeAt(c, shape, x, y, r) {
   c.beginPath();
   SHAPES[shape](c, x, y, r);
 }
+/** The radius of the ring around what was chosen. */
+const RING = 9;
 /** The radius of a point among so many. */
-const radiusOf = (count) => (count > 2000 ? 2.5 : count > 500 ? 3.5 : 4.5);
+const radiusOf = ({ x: { length: count }, thin }) => (thin || count > 2000 ? 2.5 : count > 500 ? 3.5 : 4.5);
 
 /** What is wrong with the lists of a mark that has one value for each of `count`: colours, names, rows and its `own`. */
 function eachFault(m, count, panel, figure, ...own) {
@@ -257,7 +321,7 @@ function barOf(chart, m, i) {
   if (![from, to, m.at[i]].every(Number.isFinite)) return null;
   const flat = m.direction === "h";
   const [across, along] = flat ? [(v) => chart.sy(v), (v) => chart.sx(v)] : [(v) => chart.sx(v), (v) => chart.sy(v)];
-  const half = (m.thick ?? 0.8) / 2;
+  const half = one(m.thick ?? 0.8, i) / 2;
   const room = Math.abs(across(m.at[i] + half) - across(m.at[i] - half));
   const thick = Math.max(1, m.touching ? room - 2 : Math.min(24, room));
   const [low, high] = [along(from), along(to)].sort((a, b) => a - b);
@@ -274,7 +338,138 @@ function turns({ count, colour, values }) {
   return kinds.map((_, i) => i).sort((a, b) => place[a] - place[b] || size.get(kinds[b]) - size.get(kinds[a]) || a - b);
 }
 
+/** Where cells begin and end that stand at these places: half-way to the next, as far as the axis shows it, and as far on the outer sides. */
+function edgesOf(places, { scale } = {}) {
+  const n = places.length;
+  if (scale === "log") return edgesOf(Array.from(places, Math.log)).map(Math.exp);
+  if (n === 1) return [places[0] - 0.5, places[0] + 0.5];
+  const half = Array.from({ length: n - 1 }, (_, k) => (places[k] + places[k + 1]) / 2);
+  return [places[0] - (places[1] - places[0]) / 2, ...half, places[n - 1] + (places[n - 1] - places[n - 2]) / 2];
+}
+
+/** The first and the last of the cells between `edges` (in pixels) that each of `size` pixels shows, -1 for none: the one at its middle, and those that lie within it. */
+function cellsAt(edges, size) {
+  const [first, last] = [new Int32Array(size).fill(-1), new Int32Array(size).fill(-1)];
+  for (let k = 0; k < edges.length - 1; k++) {
+    const [a, b] = edges[k] < edges[k + 1] ? [edges[k], edges[k + 1]] : [edges[k + 1], edges[k]];
+    let [from, to] = [Math.ceil(a - 0.5), Math.ceil(b - 0.5)];
+    if (from === to) [from, to] = [Math.floor((a + b) / 2), Math.floor((a + b) / 2) + 1];
+    for (let i = Math.max(0, from); i < Math.min(size, to); i++) {
+      if (first[i] < 0) first[i] = k;
+      last[i] = k;
+    }
+  }
+  return { first, last };
+}
+
+/** The box of a cell on a panel. */
+function boxOf(chart, m, i) {
+  const [row, column] = [Math.floor(i / m.x.length), i % m.x.length];
+  const side = (edges, k, at) => [at(edges[k]), at(edges[k + 1])].sort((a, b) => a - b);
+  const [left, right] = side(edgesOf(m.x, chart.panel.x), column, (v) => chart.sx(v));
+  const [top, bottom] = side(edgesOf(m.y, chart.panel.y), row, (v) => chart.sy(v));
+  return { x: left, y: top, w: right - left, h: bottom - top };
+}
+
+const steady = (list, name) => (list.length && Array.prototype.every.call(list, (v, k) => k === 0 || (v - list[k - 1]) * (list[list.length - 1] - list[0]) > 0) ? null : `has places in ${name} that neither rise nor fall`);
+
+/** Dark or light, whichever is read better on a colour. */
+const inkOn = (colour) => (([r, g, b]) => (0.299 * r + 0.587 * g + 0.114 * b > 140 ? THEMES.light["--ink"] : THEMES.light["--surface"]))(rgbOf(colour));
+
+/** The room of a box on a panel, in px. */
+function roomOf(chart, m, i) {
+  const side = (from, to, at) => [at(from), at(to)].sort((a, b) => a - b);
+  const [left, right] = side(m.x0[i], m.x1[i], (v) => chart.sx(v));
+  const [top, bottom] = side(m.y0[i], m.y1[i], (v) => chart.sy(v));
+  return { x: left, y: top, w: right - left, h: bottom - top };
+}
+/** The way around a box, with round corners where the browser has them. */
+function around(c, { x, y, w, h }) {
+  c.beginPath();
+  if (c.roundRect) c.roundRect(x, y, w, h, Math.min(6, w / 4, h / 4));
+  else c.rect(x, y, w, h);
+}
+
 const MARKS = {
+  cells: {
+    size: (m) => m.x.length * m.y.length,
+    fault: (m, panel, figure) =>
+      lists(m, ["x"], m.x?.length) ?? lists(m, ["y"], m.y?.length) ?? finite(m.x, "x") ?? finite(m.y, "y") ?? steady(m.x, "x") ?? steady(m.y, "y") ?? (m.codes ? lists(m, ["codes"], m.x.length * m.y.length) ?? (Array.isArray(m.kinds) && m.kinds.every(({ label, colour }) => typeof label === "string" && (colour === null || isColour(colour))) && Array.prototype.every.call(m.codes, (code) => m.kinds[code]) ? null : "has codes that are none of its kinds, or a kind without a label and a colour") : m.values || Array.isArray(m.colour) ? null : "has neither values nor codes nor a list of colours") ?? eachFault(m, m.x.length * m.y.length, panel, figure, ...(m.text ? ["text"] : [])) ?? ((m.framed ?? []).every((i) => Number.isInteger(i) && i >= 0 && i < m.x.length * m.y.length) ? null : "has a frame around a cell that is not there"),
+    /** Through an image as fine as the screen: as fast for a million cells as for ten. */
+    draw(c, chart, m) {
+      const { x, y, w, h } = chart.plot;
+      const [wide, high] = [w, h].map((size) => Math.max(1, Math.round(size * chart.scale)));
+      const across = cellsAt(edgesOf(m.x, chart.panel.x).map((v) => ((chart.sx(v) - x) * wide) / w), wide);
+      const down = cellsAt(edgesOf(m.y, chart.panel.y).map((v) => ((chart.sy(v) - y) * high) / h), high);
+      const packed = (colour) => (([r, g, b]) => ((255 << 24) | (b << 16) | (g << 8) | r) >>> 0)(rgbOf(colour));
+      let shade;
+      let above = () => false; // (of several cells in one pixel: whether the second is to be seen)
+      if (m.values) {
+        const { map, domain: [low, top] } = chart.panel.scale;
+        const steps = Uint32Array.from({ length: 256 }, (_, k) => packed(MAPS[map](k / 255, chart.theme.dark)));
+        const middle = (low + top) / 2;
+        shade = (i) => (Number.isFinite(m.values[i]) ? steps[top > low ? Math.min(255, Math.max(0, Math.round((255 * (m.values[i] - low)) / (top - low)))) : 0] : 0);
+        above = map === "diverging" ? (i, j) => !Number.isFinite(m.values[i]) || Math.abs(m.values[j] - middle) > Math.abs(m.values[i] - middle) : (i, j) => !Number.isFinite(m.values[i]) || m.values[j] > m.values[i];
+      } else {
+        const known = Object.fromEntries(Object.entries(chart.colours).map(([name, colour]) => [name, packed(colour)]));
+        shade = m.codes ? (i) => known[m.kinds[m.codes[i]].colour] ?? 0 : (i) => known[m.colour[i]];
+        if (m.codes) above = (i, j) => m.codes[j] > m.codes[i];
+      }
+      const canvas = newCanvas(wide, high);
+      const own = canvas.getContext("2d");
+      const image = own.createImageData(wide, high);
+      const pixels = new Uint32Array(image.data.buffer);
+      const n = m.x.length;
+      for (let j = 0; j < high; j++) {
+        if (down.first[j] < 0) continue;
+        if (j && down.first[j] === down.first[j - 1] && down.last[j] === down.last[j - 1]) {
+          pixels.copyWithin(j * wide, (j - 1) * wide, j * wide);
+          continue;
+        }
+        for (let i = 0; i < wide; i++) {
+          if (across.first[i] < 0) continue;
+          let best = down.first[j] * n + across.first[i];
+          for (let row = down.first[j]; row <= down.last[j]; row++) for (let k = across.first[i]; k <= across.last[i]; k++) if (above(best, row * n + k)) best = row * n + k;
+          pixels[j * wide + i] = shade(best);
+        }
+      }
+      own.putImageData(image, 0, 0);
+      c.imageSmoothingEnabled = false;
+      c.drawImage(canvas, x, y, w, h);
+      canvas.width = canvas.height = 0; // (Safari counts every bitmap of a page)
+      for (const i of m.framed ?? []) MARKS.cells.show(c, chart, { mark: m, i });
+      if (!m.text) return;
+      c.font = `12px ${chart.theme.font}`;
+      Object.assign(c, { textAlign: "center", textBaseline: "middle" });
+      for (let i = 0; i < m.text.length; i++) {
+        const box = m.text[i] ? boxOf(chart, m, i) : null;
+        if (!box || box.h < 15 || box.w < c.measureText(m.text[i]).width + 6) continue;
+        const open = m.values && !Number.isFinite(m.values[i]);
+        c.fillStyle = open || m.codes ? chart.theme.ink2 : inkOn(colourOf(chart, m, i));
+        c.fillText(m.text[i], box.x + box.w / 2, box.y + box.h / 2);
+      }
+    },
+    /** The cell that a place is in. */
+    find(chart, m, px, py) {
+      const { x, y, w, h } = chart.plot;
+      if (px < x || px > x + w || py < y || py > y + h) return null;
+      const at = (edges, place, to) => edges.findIndex((v, k) => k < edges.length - 1 && (to(v) - place) * (to(edges[k + 1]) - place) <= 0);
+      const [column, row] = [at(edgesOf(m.x, chart.panel.x), px, (v) => chart.sx(v)), at(edgesOf(m.y, chart.panel.y), py, (v) => chart.sy(v))];
+      const i = row * m.x.length + column;
+      return column < 0 || row < 0 || (m.values && !Number.isFinite(m.values[i])) ? null : { near: 0, i, x: m.x[column], y: m.y[row] };
+    },
+    show(c, chart, { mark: m, i }) {
+      const { x, y, w, h } = boxOf(chart, m, i);
+      const wide = Math.max(6, w); // (a column of a spectrum is thinner than its frame)
+      within(c, chart.plot, () => {
+        for (const [colour, line] of [[chart.theme.surface, 5], [chart.colours.ink, 2]]) {
+          Object.assign(c, { strokeStyle: colour, lineWidth: line });
+          c.strokeRect(x - (wide - w) / 2, y + 1, wide, h - 2);
+        }
+      });
+    },
+    tip: (hit, chart, told) => (told ? [] : [...placed(hit, chart), ...(hit.mark.values ? [[chart.panel.scale.label.trim() || "Value", words(hit.mark.values[hit.i])]] : []), ...(hit.mark.codes ? [[hit.mark.what ?? "This is", hit.mark.kinds[hit.mark.codes[hit.i]].label, false]] : [])]),
+  },
   span: {
     size: () => 0,
     fault: (m) => lists(m, ["from", "to"], m.from?.length) ?? finite(m.from, "from") ?? finite(m.to, "to"),
@@ -284,7 +479,8 @@ const MARKS = {
       c.globalAlpha = 0.16;
       Array.from(m.from).forEach((from, i) => {
         const [a, b] = [chart.sx(from), chart.sx(m.to[i])];
-        c.fillRect(Math.min(a, b), y, Math.max(1, Math.abs(b - a)), h);
+        const wide = Math.max(3, Math.abs(b - a)); // (one variable of many is to be seen too)
+        c.fillRect((a + b - wide) / 2, y, wide, h);
       });
     },
   },
@@ -309,7 +505,7 @@ const MARKS = {
   bars: {
     size: (m) => m.to.length,
     fault: (m, panel, figure) =>
-      lists(m, ["at", "to"], m.at?.length) ?? finite(m.at, "at") ?? (isList(m.from) ? lists(m, ["from"], m.at.length) : null) ?? ([undefined, "v", "h"].includes(m.direction) ? null : 'has a direction that is neither "v" nor "h"') ?? eachFault(m, m.at.length, panel, figure),
+      lists(m, ["at", "to"], m.at?.length) ?? finite(m.at, "at") ?? (isList(m.from) ? lists(m, ["from"], m.at.length) : null) ?? (Array.isArray(m.thick) ? lists(m, ["thick"], m.at.length) : null) ?? ([undefined, "v", "h"].includes(m.direction) ? null : 'has a direction that is neither "v" nor "h"') ?? eachFault(m, m.at.length, panel, figure),
     draw(c, chart, m) {
       for (let i = 0; i < m.to.length; i++) {
         const box = barOf(chart, m, i);
@@ -339,9 +535,10 @@ const MARKS = {
   },
   rule: {
     size: () => 1,
-    fault: (m) => ((m.slope === undefined ? ["x", "y"].includes(m.axis) && Number.isFinite(m.at) : Number.isFinite(m.slope) && Number.isFinite(m.intercept)) ? null : "needs an axis (x or y) and a number at, or a slope and an intercept"),
+    fault: (m) => ((m.slope === undefined ? ["x", "y"].includes(m.axis) && Number.isFinite(m.at) : Number.isFinite(m.slope) && Number.isFinite(m.intercept)) ? (m.room === undefined || m.room > 0 ? null : "has a room that is no length") : "needs an axis (x or y) and a number at, or a slope and an intercept"),
     draw(c, chart, m) {
       const { x, y, w, h } = chart.plot;
+      if (m.room && Math.abs(m.axis === "x" ? chart.sx(m.at + m.room) - chart.sx(m.at) : chart.sy(m.at + m.room) - chart.sy(m.at)) < 8) return;
       c.strokeStyle = chart.colours[m.colour ?? (m.slope === undefined ? "zero" : "reference")];
       c.lineWidth = m.dash ? 1.5 : 1;
       c.beginPath();
@@ -408,8 +605,8 @@ const MARKS = {
       const all = linesIn(chart.panel);
       if (m.dash) c.setLineDash(DASH);
       c.lineJoin = c.lineCap = "round";
-      c.lineWidth = m.dash ? 1.5 : m.thin || (all > FEW[0] && m.count > 1) ? 1.25 : 2;
-      c.globalAlpha = all > FEW[1] && m.count > 1 && !m.thin ? 0.6 : 1;
+      c.lineWidth = m.strong ? 3.5 : m.dash ? 1.5 : m.thin || (all > FEW[0] && m.count > 1) ? 1.25 : 2;
+      c.globalAlpha = all > FEW[1] && m.count > 1 && !m.thin && !m.strong ? 0.6 : 1;
       for (const i of turns(m)) {
         c.strokeStyle = colourOf(chart, m, i);
         trace(c, chart, m.x, m.y, i * m.x.length);
@@ -447,13 +644,126 @@ const MARKS = {
     // (Its row of the table is one of a whole spectrum: where along it the finger was, only the mark knows.)
     tip: (hit, chart) => placed(hit, chart, false),
   },
+  boxes: {
+    size: (m) => 4 * m.x0.length,
+    fault: (m, panel, figure) =>
+      lists(m, ["x0", "x1", "y0", "y1", "text"], m.x0?.length) ?? ["x0", "x1", "y0", "y1"].map((name) => finite(m[name], name)).find(Boolean) ?? (m.text.every((lines) => Array.isArray(lines) && lines.every((line) => typeof line === "string")) ? null : "has a text that is no list of lines") ?? eachFault(m, m.x0.length, panel, figure, ...(m.strong ? ["strong"] : [])),
+    draw(c, chart, m) {
+      const { theme, colours } = chart;
+      for (let i = 0; i < m.x0.length; i++) {
+        const box = roomOf(chart, m, i);
+        const colour = colourOf(chart, m, i);
+        const full = m.values && Number.isFinite(m.values[i]);
+        if (!m.open) {
+          around(c, box);
+          c.fillStyle = theme.surface; // (what runs behind a box ends at it)
+          c.fill();
+          c.fillStyle = colour;
+          c.globalAlpha = full ? 1 : 0.14;
+          c.fill();
+          c.globalAlpha = 1;
+          Object.assign(c, { strokeStyle: m.strong?.[i] ? colours.ink : colour, lineWidth: m.strong?.[i] ? 2.5 : 1.25 });
+          c.stroke();
+        }
+        // The lines that fit, the first of them in bold.
+        const most = Math.max(1, Math.floor((box.h - 4) / 15));
+        const lines = m.text[i].flatMap((line, k) => {
+          const bold = !k && !m.light;
+          c.font = `${bold ? "600 " : ""}12px ${theme.font}`;
+          return wrapped(c, line, box.w - 10).map((text) => ({ text, bold }));
+        });
+        if (lines.length > most) {
+          const last = lines[most - 1];
+          c.font = `${last.bold ? "600 " : ""}12px ${theme.font}`;
+          last.text = shorten(c, `${last.text} …`, box.w - 10);
+        }
+        const some = lines.slice(0, most);
+        Object.assign(c, { textAlign: m.beside ? "left" : "center", textBaseline: "middle" });
+        some.forEach(({ text, bold }, k) => {
+          c.font = `${bold ? "600 " : ""}12px ${theme.font}`;
+          c.fillStyle = full ? inkOn(colour) : bold ? theme.ink : theme.ink2;
+          c.fillText(text, m.beside ? box.x + 5 : box.x + box.w / 2, box.y + box.h / 2 + (k - (some.length - 1) / 2) * 15);
+        });
+      }
+    },
+    /** The box that a place is in, or that is nearest within reach. */
+    find(chart, m, px, py, reach) {
+      let best = null;
+      for (let i = 0; i < m.x0.length; i++) {
+        const { x, y, w, h } = roomOf(chart, m, i);
+        const near = Math.hypot(Math.max(x - px, 0, px - x - w), Math.max(y - py, 0, py - y - h));
+        if (near <= Math.min(8, reach) && (!best || near < best.near)) best = { near, i, x: Math.max(m.x0[i], m.x1[i]), y: Math.max(m.y0[i], m.y1[i]) };
+      }
+      return best;
+    },
+    show(c, chart, { mark: m, i }) {
+      around(c, roomOf(chart, m, i));
+      Object.assign(c, { strokeStyle: chart.colours.ink, lineWidth: 3 });
+      c.stroke();
+    },
+    tip: (hit, chart, told) => (told || !hit.mark.values ? [] : [[chart.panel.scale.label.trim() || "Value", words(hit.mark.values[hit.i])]]),
+  },
+  arrows: {
+    size: (m) => 2 * m.x.length,
+    fault: (m, panel, figure) => lists(m, ["x", "y", ...["x0", "y0"].filter((name) => isList(m[name]))], m.x?.length) ?? eachFault(m, m.x.length, panel, figure),
+    /** Its two ends on the panel, or null. */
+    ends: (chart, m, i) => {
+      const ends = [[chart.sx(one(m.x0 ?? 0, i)), chart.sy(one(m.y0 ?? 0, i))], [chart.sx(m.x[i]), chart.sy(m.y[i])]];
+      return ends.flat().every(Number.isFinite) ? ends : null;
+    },
+    /** One arrow in the colour that is set, its head no longer than half of it. */
+    trace(c, [[x0, y0], [x1, y1]]) {
+      const head = Math.min(8, Math.hypot(x1 - x0, y1 - y0) / 2);
+      const way = Math.atan2(y1 - y0, x1 - x0);
+      const side = (turn) => [x1 - head * Math.cos(way + turn), y1 - head * Math.sin(way + turn)];
+      c.beginPath();
+      c.moveTo(x0, y0);
+      c.lineTo(x1 - 0.7 * head * Math.cos(way), y1 - 0.7 * head * Math.sin(way));
+      c.stroke();
+      c.beginPath();
+      polygon(c, [[x1, y1], side(0.4), side(-0.4)]);
+      c.fill();
+    },
+    draw(c, chart, m) {
+      c.lineWidth = 1.25;
+      for (let i = 0; i < m.x.length; i++) {
+        const ends = MARKS.arrows.ends(chart, m, i);
+        c.strokeStyle = c.fillStyle = colourOf(chart, m, i);
+        if (ends) MARKS.arrows.trace(c, ends);
+      }
+    },
+    /** The nearest one; of several that begin together, near their beginning, the one that points there. */
+    find(chart, m, px, py, reach) {
+      let best = null;
+      for (let i = 0; i < m.x.length; i++) {
+        const ends = MARKS.arrows.ends(chart, m, i);
+        const near = ends ? distanceTo(...ends, px, py) : Infinity;
+        if (near <= reach && (!best || near < best.near)) best = { near, i, x: m.x[i], y: m.y[i] };
+      }
+      return best;
+    },
+    show(c, chart, { mark: m, i }) {
+      c.strokeStyle = c.fillStyle = chart.colours.ink;
+      c.lineWidth = 2.5;
+      within(c, chart.plot, () => MARKS.arrows.trace(c, MARKS.arrows.ends(chart, m, i)));
+    },
+    tip: placed,
+  },
   points: {
     size: (m) => 2 * m.x.length,
     fault: (m, panel, figure) => lists(m, ["x", "y"], m.x?.length) ?? eachFault(m, m.x.length, panel, figure, ...(Array.isArray(m.shape) ? ["shape"] : [])) ?? ([m.shape ?? "circle"].flat().every((shape) => Object.hasOwn(SHAPES, shape)) ? null : `has a shape that is none (${Object.keys(SHAPES).join(", ")})`),
     draw(c, chart, m) {
       const n = m.x.length;
       const { sx, sy } = placesOf(chart);
-      const [r, many] = [radiusOf(n), n > 2000];
+      if (m.ring) {
+        // On a map, and on a line, it has the ground of the page on both sides.
+        for (const [colour, line] of [[chart.theme.surface, 5], [chart.colours.ink, 2]]) {
+          Object.assign(c, { strokeStyle: colour, lineWidth: line });
+          for (let i = 0; i < n; i++) if (Number.isFinite(sx(m.x[i])) && Number.isFinite(sy(m.y[i]))) shapeAt(c, "circle", sx(m.x[i]), sy(m.y[i]), RING), c.stroke();
+        }
+        return;
+      }
+      const [r, many] = [radiusOf(m), m.thin || n > 2000];
       c.globalAlpha = many ? 0.6 : 1;
       c.lineWidth = 1.5;
       c.strokeStyle = chart.theme.surface;
@@ -476,7 +786,7 @@ const MARKS = {
       return best;
     },
     show(c, chart, { mark: m, i, x, y }) {
-      shapeAt(c, one(m.shape ?? "circle", i), chart.sx(x), chart.sy(y), radiusOf(m.x.length) + 2.5);
+      shapeAt(c, one(m.shape ?? "circle", i), chart.sx(x), chart.sy(y), radiusOf(m) + 2.5);
       c.lineWidth = 2;
       c.strokeStyle = chart.colours.ink;
       c.stroke();
@@ -486,11 +796,12 @@ const MARKS = {
 };
 /** Where a mark stands, for its tip: nothing when its row of the table has said it (`told`). */
 function placed({ x, y }, { panel }, told) {
-  return told ? [] : [[panel.x.label, words(x)], [panel.y.label, words(y)]];
+  const at = ({ categories, names }, value) => categories?.[value - 1] ?? names?.[value - 1] ?? words(value);
+  return told ? [] : [[panel.x.label, at(panel.x, x)], [panel.y.label, at(panel.y, y)]];
 }
 const ORDER = Object.keys(MARKS);
 /** What an entry of the legend may look like. */
-const KEYS = ["line", "dash", "area", "band", ...Object.keys(SHAPES)];
+const KEYS = ["line", "dash", "area", "band", "ring", "frame", ...Object.keys(SHAPES)];
 
 // ------------------------------------------------------------------- form
 
@@ -509,6 +820,7 @@ export function faultOf(figure) {
   if (!Array.isArray(panels) || !panels.length || panels.length > LIMITS.panels) return `a figure has 1 to ${LIMITS.panels} panels`;
   if (!Array.isArray(card) || card.length > LIMITS.card || !card.every((line) => typeof line === "string")) return `the card of a figure has at most ${LIMITS.card} lines of text`;
   if (!Array.isArray(tables)) return "tables is a list";
+  if (![undefined, true, false].includes(figure.aligned)) return "aligned is true, or left out";
   for (const { name, columns, matrix } of tables) {
     if (typeof name !== "string" || !Array.isArray(columns) || !columns.length) return "a table has a name and columns";
     const rows = rowsOf({ columns });
@@ -520,12 +832,18 @@ export function faultOf(figure) {
     const where = `panel ${k + 1}`;
     for (const axis of ["x", "y"]) {
       if (typeof panel[axis]?.label !== "string") return `the ${axis} axis of ${where} has no label`;
+      const { categories, names, ticks, scale } = panel[axis];
+      if (![undefined, "log"].includes(scale)) return `the scale of the ${axis} axis of ${where} is "log" or left out`;
+      if (names !== undefined && !Array.isArray(names)) return `the names of the ${axis} axis of ${where} are a list`;
+      if (ticks !== undefined && !(Array.isArray(ticks) && ticks.every((tick) => Number.isFinite(tick?.at) && typeof tick.text === "string"))) return `the ticks of the ${axis} axis of ${where} are a list of { at, text }`;
+      if (categories !== undefined && !(Array.isArray(categories) && categories.length && categories.every((name) => typeof name === "string"))) return `the categories of the ${axis} axis of ${where} are a list of names`;
       if (!isDomain(panel[axis].domain) || panel[axis].domain[0] === panel[axis].domain[1]) return `the ${axis} axis of ${where} needs a domain of two different numbers`;
+      if (scale === "log" && !panel[axis].domain.every((end) => end > 0)) return `the ${axis} axis of ${where} has a log scale, and a domain that is not above zero`;
     }
     if (!isText(panel.title)) return `the title of ${where} is text`;
     if (panel.height !== undefined && !(panel.height >= 120 && panel.height <= 1200)) return `the height of ${where} is a number of px from 120 to 1200`;
     if (![undefined, "equal"].includes(panel.aspect)) return `the aspect of ${where} is "equal" or left out`;
-    if (panel.scale && (panel.scale.map !== "sequential" || !isDomain(panel.scale.domain) || typeof panel.scale.label !== "string")) return `the scale of ${where} needs map "sequential", a domain and a label`;
+    if (panel.scale && (!Object.hasOwn(MAPS, panel.scale.map) || !isDomain(panel.scale.domain) || typeof panel.scale.label !== "string")) return `the scale of ${where} needs a map ("sequential" or "diverging"), a domain and a label`;
     if (!Array.isArray(panel.marks) || !panel.marks.length) return `${where} has no marks`;
     for (const mark of panel.marks) {
       if (!Object.hasOwn(MARKS, mark?.mark)) return `there is no mark "${mark?.mark}" (${ORDER.join(", ")})`;
@@ -560,21 +878,51 @@ function middle(c, text, room) {
   while (keep > 2 && c.measureText(without(keep)).width > room) keep--;
   return without(keep);
 }
-/** The names as they are written. Where two are one without their middle, each is without what all the long ones begin with. */
-function shortNames(c, names) {
-  const short = names.map((name) => middle(c, name, NAME_ROOM));
+/** The names as they are written, each in its room: one for all, or a list. Where two are one without their middle, each is without what all the long ones begin with. */
+function shortNames(c, names, rooms = NAME_ROOM) {
+  const short = names.map((name, i) => middle(c, name, one(rooms, i)));
   if (new Set(short).size === new Set(names).size) return short;
   const long = names.filter((name, i) => short[i] !== name).map((name) => [...name]);
   let same = 0;
   while (long.every((name) => same < name.length && name[same] === long[0][same])) same++;
-  return names.map((name, i) => (short[i] === name || same < 8 ? short[i] : middle(c, `…${[...name].slice(same - 4).join("")}`, NAME_ROOM)));
+  return names.map((name, i) => (short[i] === name || same < 8 ? short[i] : middle(c, `…${[...name].slice(same - 4).join("")}`, one(rooms, i))));
+}
+/** Names along an axis, in the room that each has: without their ends as long as that leaves them different, else as shortNames() does. */
+function inRoom(c, names, rooms) {
+  const cut = names.map((name, i) => shorten(c, name, one(rooms, i)));
+  return new Set(cut).size === new Set(names).size ? cut : shortNames(c, names, rooms);
+}
+const isNumber = (text) => text.trim() !== "" && Number.isFinite(Number(text.replace("−", "-")));
+/** How wide a name that is given for a place of an axis may be where its neighbours are too near for all of them; those that then have no room are left out. */
+const TICK_ROOM = 90;
+
+/** Whether the straight piece between two places runs through a box. */
+function crosses([[x0, y0], [x1, y1]], { left, right, top, bottom }) {
+  let [from, to] = [0, 1];
+  for (const [start, way, low, high] of [[x0, x1 - x0, left, right], [y0, y1 - y0, top, bottom]]) {
+    if (!way) {
+      if (start < low || start > high) return false;
+      continue;
+    }
+    const [a, b] = [(low - start) / way, (high - start) / way].sort((u, v) => u - v);
+    [from, to] = [Math.max(from, a), Math.min(to, b)];
+  }
+  return from <= to;
 }
 
-/** Where a name so wide may stand, as [left, middle], the best place first: beside a point, or at the ends of a line to the right, above, to the left and below. */
-function placesFor({ mark, x, y }, i, wide, sx, sy) {
-  if (mark === "points") {
+/** Where a name so wide may stand, as [left, middle], the best place first: beside a point, beyond the head of an arrow, or at the ends of a line to the right, above, to the left and below. */
+function placesFor({ mark, x, y, x0 = 0, y0 = 0 }, i, wide, { sx, sy, plot }) {
+  if (mark === "points" || mark === "arrows") {
     const [px, py] = [sx(x[i]), sy(y[i])];
-    return [[px + 9, py], [px - 9 - wide, py], [px - wide / 2, py - 14], [px - wide / 2, py + 14]];
+    if (mark === "points") return [[px + 9, py], [px - 9 - wide, py], [px - wide / 2, py - 14], [px - wide / 2, py + 14]];
+    const [ax, ay] = [px - sx(one(x0, i)), py - sy(one(y0, i))];
+    const [across, down] = [ax, ay].map((part) => part / (Math.hypot(ax, ay) || 1));
+    // (As far out along the arrow as its own half width or height asks for.)
+    const beyond = 4 + Math.min(wide / 2 / Math.abs(across), 7 / Math.abs(down));
+    // Over the head where the end of the panel is too near; where that place is taken, to the side of the end, above it or below it.
+    const left = px + beyond * across - wide / 2;
+    const inside = Math.min(plot.x + plot.w - wide, Math.max(plot.x, left));
+    return [[inside, py + beyond * down - (inside === left ? 0 : 14)], [across < 0 ? px - 4 - wide : px + 4, py + beyond * down], [inside, py - 15], [inside, py + 15]];
   }
   const n = x.length;
   const of = (j) => [sx(x[j]), sy(y[i * n + j])];
@@ -591,6 +939,19 @@ const LOWEST = 120;
 /** How many times wider than high the domains of a panel are. */
 const ratioOf = ({ x, y }) => Math.abs((x.domain[1] - x.domain[0]) / (y.domain[1] - y.domain[0]));
 
+/** Numbers along an axis from low to high with a log scale: powers of ten, and some between them where there are few. */
+function logTicks(low, high, target) {
+  const decades = Math.log10(high / low);
+  const parts = decades < 1.5 ? [1, 2, 3, 5, 7] : decades < target / 2 ? [1, 2, 5] : [1];
+  const every = Math.ceil(decades / target);
+  const first = Math.floor(Math.log10(low));
+  return Array.from({ length: Math.ceil(decades) + 2 }, (_, k) => first + k)
+    .filter((power) => power % every === 0)
+    .flatMap((power) => parts.map((part) => Number(`${part}e${power}`)))
+    .filter((v) => v >= low * (1 - 1e-9) && v <= high * (1 + 1e-9))
+    .map((at) => ({ at, text: words(at) }));
+}
+
 /** One panel: drawn when it is near what one sees (approach), and what a finger finds on it. */
 class Panel extends Chart {
   constructor(canvas, panel, tell) {
@@ -605,6 +966,14 @@ class Panel extends Chart {
       onClick: (at) => this.choose(this.nearest(at.px, at.py), true),
       onLeave: () => !this.kept && this.choose(null),
     });
+  }
+
+  sx(value) {
+    return placesOf(this).sx(value);
+  }
+
+  sy(value) {
+    return placesOf(this).sy(value);
   }
 
   /** A finger that moves scrolls the page; it chooses when it comes up. */
@@ -646,19 +1015,19 @@ class Panel extends Chart {
   /** The room that the numbers and the names of the axes take, and these cut to their room. */
   settle(c) {
     c.font = `12px ${this.theme.font}`;
-    const { title, x, y, aspect } = this.panel;
-    this.options.integerX = Boolean(x.whole) && Math.abs(this.x[1] - this.x[0]) <= 24; // (a longer axis has steps of whole numbers by itself)
-    this.options.margin = { left: 58, right: 16, top: title ? 28 : 12, bottom: x.label ? 42 : 24 };
-    const { ticks, step } = niceTicks(...this.y, Math.max(3, Math.floor(this.plot.h / 48)));
-    const extent = Math.max(0, ...ticks.map(Math.abs));
-    const widest = Math.max(0, ...ticks.map((v) => c.measureText(formatTick(v, step, extent)).width));
-    this.options.margin.left = Math.min(0.4 * this.width, widest + (y.label ? 32 : 14));
+    const { title, x, y, aspect, bare } = this.panel;
+    if (bare) return void Object.assign(this.options, { margin: { left: 3, right: 3, top: title ? 28 : 3, bottom: 3 }, xLabel: "", yLabel: "" });
+    const margin = (panel) => ({ left: 58, right: 16, top: panel.title ? 28 : 12, bottom: panel.x.label ? 42 : 24 });
+    this.options.margin = margin(this.panel);
+    let start = this.leftOf(c);
+    // (Of aligned panels each leaves the room that the one with the longest names asks for.)
+    for (const panel of this.fellows ?? []) start = Math.max(start, Object.assign(Object.create(Panel.prototype), { panel, x: panel.x.domain, y: panel.y.domain, width: this.width, height: heightOf(panel, this.width), options: { margin: margin(panel) } }).leftOf(c));
+    this.options.margin.left = start;
     // The last number of the x axis stands around its place, which may be the end of the panel.
     for (let turn = 0; turn < 2; turn++) {
       const { x: left, w } = this.plot;
-      const { ticks: across, step: apart } = niceTicks(...this.x, Math.max(3, Math.floor(w / 90)));
-      const largest = Math.max(0, ...across.map(Math.abs));
-      const over = across.map((v) => this.sx(v) - left - w).map((past, k) => (past <= 1 ? past + c.measureText(formatTick(across[k], apart, largest)).width / 2 : 0));
+      if (x.categories) break; // (these are cut to their room)
+      const over = this.ticks("x").map(({ at, text }) => [this.sx(at) - left - w, text]).map(([past, text]) => (past <= 1 ? past + (x.ticks && !isNumber(text) ? Math.min(TICK_ROOM, c.measureText(text).width) : c.measureText(text).width) / 2 : 0));
       this.options.margin.right = Math.min(0.2 * this.width, Math.max(16, 2 + Math.max(...over)));
     }
     if (aspect === "equal") {
@@ -668,12 +1037,110 @@ class Panel extends Chart {
       this.options.margin.right += w - unit * wide;
       this.options.margin.top += h - unit * high;
     }
-    this.options.xLabel = shorten(c, x.label, this.plot.w);
-    this.options.yLabel = shorten(c, y.label, this.plot.h + 20);
+    // (A label stands around the middle of its axis: that of a short one may be longer than it.)
+    const { x: left, y: top, w, h } = this.plot;
+    const around = (middle, size) => 2 * Math.min(middle, size - middle) - 8;
+    this.options.xLabel = shorten(c, x.label, Math.max(w, around(left + w / 2, this.width)));
+    this.options.yLabel = shorten(c, y.label, Math.max(Math.min(h + 20, this.height), around(top + h / 2, this.height)));
   }
 
+  /** The room that the numbers or names of the y axis and its label ask for. */
+  leftOf(c) {
+    const { panel: { y, bare }, width } = this;
+    if (bare) return 3;
+    const widest = Math.max(0, ...this.ticks("y").map(({ text }) => c.measureText(text).width));
+    return Math.min(0.4 * width, widest + (y.label ? 32 : 14));
+  }
+
+  /** What stands along an axis: [{ at, text }], numbers at even steps, or the names of its categories, of many every second, third, ... */
+  ticks(which) {
+    const { categories, whole, ticks: given, scale } = this.panel[which];
+    const [low, high] = this[which].slice().sort((a, b) => a - b);
+    const across = which === "x";
+    const room = across ? this.plot.w : this.plot.h;
+    if (categories) {
+      const every = Math.ceil((across ? 24 : 14) / (room / (high - low)));
+      return categories.map((text, k) => ({ at: k + 1, text })).filter(({ at }, k) => k % every === 0 && at >= low && at <= high);
+    }
+    if (given) return given.filter(({ at }) => at >= low && at <= high);
+    if (scale === "log") return logTicks(low, high, Math.max(3, Math.floor(room / (across ? 90 : 48))));
+    let { ticks, step } = niceTicks(low, high, Math.max(3, Math.floor(room / (across ? 90 : 48))));
+    if (whole) {
+      // Steps of whole numbers that have room for each (a digit is 7 px wide), on a longer axis at least its own; the last number alone where there is no room for two.
+      const need = across ? 7 * String(Math.floor(high)).length + 8 : 14;
+      const least = high - low > 24 ? step : high - low > 12 ? 2 : 1;
+      const fits = [1, 2, 5].flatMap((part) => Array.from({ length: 9 }, (_, k) => part * 10 ** k)).sort((a, b) => a - b).find((v) => v >= least && v * (room / (high - low)) >= need) ?? 1e9;
+      if (fits !== step || high - low <= 24) {
+        step = fits;
+        const [first, last] = [Math.ceil(low), Math.floor(high)];
+        ticks = Array.from({ length: Math.floor(last / step) - Math.ceil(first / step) + 1 }, (_, k) => (Math.ceil(first / step) + k) * step);
+        if (!ticks.length && last >= first) ticks = [last];
+      }
+    }
+    const extent = Math.max(0, ...ticks.map(Math.abs));
+    return ticks.map((at) => ({ at, text: formatTick(at, step, extent) }));
+  }
+
+  /** As Chart draws its frame, with names for numbers where the axis has categories; across from these no line is drawn. */
   frame(c) {
-    super.frame(c);
+    const { theme: t, plot: p, options: { xLabel, yLabel } } = this;
+    const { x: across, y: up } = this.panel;
+    if (this.panel.bare) return this.heading(c);
+    const [xs, ys] = [this.ticks("x"), this.ticks("y")];
+    const line = (colour, ways) => {
+      c.strokeStyle = colour;
+      c.beginPath();
+      for (const y of ways) c.moveTo(p.x, Math.round(y) + 0.5), c.lineTo(p.x + p.w, Math.round(y) + 0.5);
+      c.stroke();
+    };
+    c.font = `12px ${t.font}`;
+    c.lineWidth = 1;
+    if (!up.categories && !this.panel.marks.some(({ mark }) => mark === "cells")) line(t.grid, ys.map(({ at }) => this.sy(at)));
+    line(t.axis, [p.y + p.h]);
+    c.fillStyle = t.ink2;
+    c.textAlign = "center";
+    c.textBaseline = "top";
+    const lane = xs.length > 1 ? Math.abs(this.sx(xs[1].at) - this.sx(xs[0].at)) - 6 : p.w;
+    const inside = [...xs].sort((a, b) => this.sx(a.at) - this.sx(b.at)).map(({ at, text }) => ({ place: this.sx(at), text })).filter(({ place }) => place >= p.x - 1 && place <= p.x + p.w + 1);
+    // A name that is given has the room to its neighbours and to the ends of the canvas; a number is never cut.
+    const rooms = inside.map(({ place, text }, k) => {
+      if (across.categories) return lane;
+      if (!across.ticks || isNumber(text)) return Infinity;
+      const apart = Math.min(place - (inside[k - 1]?.place ?? -Infinity), (inside[k + 1]?.place ?? Infinity) - place) - 8;
+      return Math.min(apart >= 52 ? apart : TICK_ROOM, 2 * (Math.min(place, this.width - place) - 2));
+    });
+    const shown = inRoom(c, inside.map(({ text }) => text), rooms);
+    // Of ticks that are given those that would run into the one before them, or off the canvas, are left out.
+    let [end, last] = [-Infinity, Infinity];
+    for (const [k, { place }] of inside.entries()) {
+      const half = across.ticks ? c.measureText(shown[k]).width / 2 : 0;
+      if (half && (place - half < 0 || place + half > this.width || place - half - 4 < end - 0.5)) continue;
+      end = place + half + 4;
+      c.fillText(shown[k], place, p.y + p.h + 7);
+    }
+    c.textAlign = "right";
+    c.textBaseline = "middle";
+    const names = up.ticks || up.categories ? inRoom(c, ys.map(({ text }) => text), p.x - (up.label ? 30 : 12)) : ys.map(({ text }) => text);
+    for (const { at, text } of ys.map(({ at }, k) => ({ at, text: names[k] })).sort((a, b) => this.sy(b.at) - this.sy(a.at))) {
+      const place = this.sy(at);
+      if (place < p.y - 1 || place > p.y + p.h + 1 || (up.ticks && place > last - 14)) continue;
+      last = place;
+      c.fillText(text, p.x - 8, place);
+    }
+    c.textAlign = "center";
+    c.textBaseline = "alphabetic";
+    if (xLabel) c.fillText(xLabel, p.x + p.w / 2, this.height - 6);
+    if (yLabel) {
+      c.save();
+      c.translate(13, p.y + p.h / 2);
+      c.rotate(-Math.PI / 2);
+      c.fillText(yLabel, 0, 0);
+      c.restore();
+    }
+    this.heading(c);
+  }
+
+  heading(c) {
     if (!this.panel.title) return;
     c.font = `600 12px ${this.theme.font}`;
     c.textAlign = "left";
@@ -690,15 +1157,16 @@ class Panel extends Chart {
     this.write(c);
   }
 
-  /** The names beside points, and at the outermost places of a line: the first ones first, none over another, over a point or a line with a name only where there is no other room, and at most LABELS; a tap names the others. */
+  /** The names beside points and arrows, and at the outermost places of a line: the first ones first, none over another, over a point or a line with a name only where there is no other room, over an arrow never, and at most LABELS; a tap names the others. */
   write(c) {
     const { x, y, w, h } = this.plot;
     const { sx, sy } = placesOf(this);
-    const named = this.panel.marks.filter(({ mark, labels }) => (mark === "points" || mark === "lines") && labels);
+    const named = this.panel.marks.filter(({ mark, labels }) => ["points", "lines", "arrows"].includes(mark) && labels);
     if (!named.length) return;
     const taken = [];
     // What a name had better not cover.
-    const under = this.panel.marks.filter(({ mark, x: xs, labels }) => (mark === "points" ? xs.length <= 500 : mark === "lines" && labels)).flatMap((m) => Array.from(m.y, (v, i) => [sx(m.x[i % m.x.length]), sy(v)]));
+    const under = this.panel.marks.filter(({ mark, x: xs, labels }) => (mark === "points" || mark === "arrows" ? xs.length <= 500 : mark === "lines" && labels)).flatMap((m) => Array.from(m.y, (v, i) => [sx(m.x[i % m.x.length]), sy(v)]));
+    const shafts = this.panel.marks.filter(({ mark }) => mark === "arrows").flatMap((m) => Array.from(m.x, (_, i) => MARKS.arrows.ends(this, m, i)).filter(Boolean));
     c.save();
     c.font = `12px ${this.theme.font}`;
     Object.assign(c, { textAlign: "left", textBaseline: "middle", lineJoin: "round", lineWidth: 3, strokeStyle: this.theme.surface, fillStyle: this.theme.ink2 });
@@ -708,9 +1176,9 @@ class Panel extends Chart {
       for (const [k, i] of some.entries()) {
         if (taken.length >= LABELS) break;
         const wide = c.measureText(names[k]).width;
-        const free = placesFor(m, i, wide, sx, sy)
+        const free = placesFor(m, i, wide, { sx, sy, plot: this.plot })
           .map(([left, middle]) => ({ left, right: left + wide, top: middle - 7, bottom: middle + 7 }))
-          .filter((box) => box.left >= x && box.right <= x + w && box.top >= y && box.bottom <= y + h && !taken.some((other) => other.left < box.right + 3 && other.right > box.left - 3 && other.top < box.bottom && other.bottom > box.top));
+          .filter((box) => box.left >= x && box.right <= x + w && box.top >= y && box.bottom <= y + h && !taken.some((other) => other.left < box.right + 3 && other.right > box.left - 3 && other.top < box.bottom && other.bottom > box.top) && !shafts.some((ends) => crosses(ends, box)));
         const box = free.find((place) => !under.some(([a, b]) => a > place.left - 4 && a < place.right + 4 && b > place.top - 2 && b < place.bottom + 2)) ?? free[0];
         if (!box) continue;
         taken.push(box);
@@ -722,7 +1190,7 @@ class Panel extends Chart {
   }
 
   /** A panel in a picture, at (x, y) of its canvas: `look` is { width, height, scale, theme, colours }. */
-  static into(c, panel, look, x, y) {
+  static into(c, panel, look, x, y) { // (with `fellows` in the look: the panels it begins at one place with)
     const still = Object.assign(Object.create(Panel.prototype), { panel, x: panel.x.domain, y: panel.y.domain, options: {}, ...look });
     c.save();
     c.translate(x, y);
@@ -889,6 +1357,8 @@ function pictureOf(figure, width, { theme, colours }) {
           c.globalAlpha = 0.2;
           c.fillRect(at + 2, middle - 5, 10, 10);
         }
+        else if (shape === "ring") Object.assign(c, { strokeStyle: colours[colour], lineWidth: 2 }), shapeAt(c, "circle", at + 7, middle, 5), c.stroke();
+        else if (shape === "frame") Object.assign(c, { strokeStyle: colours[colour], lineWidth: 2 }), c.strokeRect(at + 1, middle - 4, 12, 8);
         else if (shape === "line") c.fillRect(at, middle - 1, 14, 2);
         else if (shape === "dash") for (const k of [0, 5, 10]) c.fillRect(at + k, middle - 1, 4, 2);
         else shapeAt(c, shape, at + 7, middle, 5), c.fill();
@@ -904,7 +1374,7 @@ function pictureOf(figure, width, { theme, colours }) {
       place(bar, (at, middle) => {
         say(low, at, middle);
         for (let k = 0; k < 120; k++) {
-          c.fillStyle = rampColor(k / 119, theme.dark);
+          c.fillStyle = MAPS[s.map](k / 119, theme.dark);
           c.fillRect(at + widths[1] + 8 + k, middle - 5, 1.5, 10);
         }
         say(high, at + widths[1] + 136, middle);
@@ -913,7 +1383,7 @@ function pictureOf(figure, width, { theme, colours }) {
     y += (x > EDGE ? 18 : 0) + 6;
     for (let k = 0; k < figure.panels.length; k += columns) {
       const row = figure.panels.slice(k, k + columns).map((panel) => ({ panel, height: heightOf(panel, wide) }));
-      if (draw) row.forEach(({ panel, height }, j) => Panel.into(c, panel, { width: wide, height, scale, theme, colours }, EDGE + j * (wide + 8), y));
+      if (draw) row.forEach(({ panel, height }, j) => Panel.into(c, panel, { width: wide, height, scale, theme, colours, fellows: figure.aligned ? figure.panels : [] }, EDGE + j * (wide + 8), y));
       y += Math.max(...row.map(({ height }) => height)) + 8;
     }
     for (const line of figure.card ?? []) text(line, "12px", 17, theme.ink);
@@ -977,7 +1447,7 @@ export function drawFigure(figure, { charts = [], save }) {
     // (A label that leaves no room for the ramp beside it stands over it.)
     const [entry, bar] = [element("span", "scale"), element("span", "number")];
     const [low, high] = scale.domain.map((value) => element("span", "number", words(value)));
-    bar.append(low, element("i", "ramp"), high);
+    bar.append(low, element("i", `ramp ${scale.map}`), high);
     if (scale.label.trim()) entry.append(element("span", "", scale.label), " ");
     entry.append(bar);
     legend.append(entry);
@@ -998,7 +1468,7 @@ export function drawFigure(figure, { charts = [], save }) {
     const table = figure.tables?.[mark.table ?? 0];
     const row = mark.rows?.[i] ?? i;
     // Its row of the table, without what the name says already, and what the mark itself says.
-    const known = Boolean(table && mark.names);
+    const known = Boolean(table?.columns.some(({ quiet }) => !quiet) && mark.names); // (one of quiet columns alone tells nothing)
     const told = [...(known ? table.columns.filter(({ values, quiet }) => !quiet && words(values[row]) !== name).map((column) => [column.name, words(column.values[row]), typeof column.values[row] !== "string"]) : []), ...MARKS[mark.mark].tip(hit, panel, known)];
     tip.replaceChildren(...(name ? [element("div", "tip-title", name)] : []), ...told.map(([label, value, whole = true]) => {
       const line = element("div", "tip-row");
@@ -1021,7 +1491,7 @@ export function drawFigure(figure, { charts = [], save }) {
     if (panel.aspect) Object.assign(canvas.style, { height: "auto", aspectRatio: String(ratioOf(panel)), minHeight: `${LOWEST}px`, maxHeight: `${heightOf(panel)}px` });
     else if (panel.height) canvas.style.height = `${panel.height}px`;
     grid.append(canvas);
-    return new Panel(canvas, panel, tell);
+    return Object.assign(new Panel(canvas, panel, tell), { fellows: figure.aligned ? figure.panels : [] });
   });
   charts.push(...panels);
   const seen = new IntersectionObserver((entries) => entries.forEach(({ target, isIntersecting }) => panels.find(({ canvas }) => canvas === target).approach(isIntersecting)), { rootMargin: "100% 0px" });

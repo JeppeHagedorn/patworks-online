@@ -14,7 +14,7 @@ What each status means:
 
 A page view reproduces the question a PATworks plot answers, not its options or its look. A plot is ported when `pw.plots` answers the same question with the same numbers, from a script and in the Library; its look and MATLAB's linked windows are not. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser; rows added in wave 10 were not judged (–). No status claims equality with MATLAB, which has not been run.
 
-Summary: 215 ported, 51 partly ported, 0 in progress, 0 planned, 0 waiting for a real need, 21 excluded, 20 page view, 36 page view in part, 42 no page view yet (of 385).
+Summary: 249 ported, 54 partly ported, 0 in progress, 0 planned, 0 waiting for a real need, 21 excluded, 17 page view, 26 page view in part, 18 no page view yet (of 385).
 
 The 385 rows name 405 of the 410 public functions and classes; the other 5 are old names kept for compatibility, noted at the row of the current name.
 
@@ -216,7 +216,7 @@ The 385 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `writeValidationReport` | partly ported | low | easy | JS `pw.writeValidationReport(result, dataset, options)` (`web/report-validation.js`): one page and PATworks' files (validation.json, samples.csv, predictions.csv, fold-scores.csv, membership.csv, inner-membership.csv; with `specimenIds`, `conditions`, `batches` also scan-, batch- and specimen-statistics.csv, specimen-means.csv, repeatability.csv), and selected-settings.csv; of crossValidate, nestedValidate and searches, on folds, repeats, partial and time-ordered splits, of numbers, several responses and classes. `Observed`, `SampleIDs` and `ResponseNames` come from the dataset; `Splits` is `splits` and gives the repeats, which a result here does not keep (another gap or repeat than the run's is refused); reference values that no weights can bring together with the scores of the run, and `groups` other than those it held out, are refused as in PATworks; `confirmation` refuses rows whose results the page hides. missing: pictures (`IncludePlots`), scan statistics without a label (PATworks adds them with its pictures or with `ResponseNames`), the column Weight (a result here does not keep its weights: one whose score they would explain is flagged), a screen (it keeps no predictions), training rows of runs with more than 250 000 entries of membership. Checked against the tables that ValidationReportTest.m and SpecimenRegressionTest.m state and `regressionStatistics` (`check_reports.mjs`) |
 | `methodPerformanceApp` | no page view yet | – | – | the numbers: `pw.assessMethodPerformance` |
 | `plotChallenge` | no page view yet | – | – | the numbers: `pw.challengeModel` |
-| `plotMethodPerformance` | no page view yet | – | – | the numbers: `pw.assessMethodPerformance` |
+| `plotMethodPerformance` | ported | – | – | `pw.plots.methodPerformance`: error by level with intervals and limits, SD by scope, "N/E" with the reason |
 | `plotSpectralPrecision` | no page view yet | – | – | the numbers: `pw.assessSpectralPrecision` |
 
 ## metrics
@@ -390,7 +390,7 @@ The 385 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `partialDependence` | ported | – | – | `pw.partialDependence(model, dataset, { feature, grid, numGridPoints, ... })`: every option but Metadata, and its limit of 128 values; the feature counts from 0; `onProgress`; as in PATworks one variable, never a group; the places of the quantiles as in `accumulatedLocalEffects` |
 | `permutationImportance` | ported | – | – | `pw.permutationImportance(model, dataset, { variableGroups, numRepeats, seed, ... })`: every option but Metadata; columns count from 0, and a group may be a range `{ start, end }` on the axis; the reference values are those of the dataset, or `reference` (needed for the labels of `oneClassSvm()`, 1 and -1, which PATworks scores against any Y); `onProgress`; the row orders are MATLAB's documented method on the same stream, compared with published output for up to 10 rows only |
 | `permutationShapley` | ported | – | – | `pw.permutationShapley(model, dataset, background, { variableGroups, numPermutations, seed, ... })`: every option but Metadata, and its limits (32 spectra, 64 of the background, 32 groups, 512 permutations); columns count from 0, and a group may be a range `{ start, end }` on the axis; `onProgress`; many coalitions go to the model in one call, so Work.PredictionCalls is smaller than in PATworks and PredictionRows the same; the group orders are MATLAB's documented method on the same stream, compared with published output for up to 10 groups only |
-| `plotImportance` | no page view yet | – | – | its numbers are there: `pw.permutationImportance()` and `pw.permutationShapley()` |
+| `plotImportance` | ported | – | – | `pw.plots.shapley` draws the same results: values, their deviation (between samples, repeats or orders) in the table, over the axis or as bars; a stroke for the deviation stands on the importance alone |
 | `PredictionGateway` | ported | – | – | `pw.predictionGateway(model, { response, classLabel, predictionType })`: the one output to explain, of any fitted model or a function of a dataset; `response` counts from 0; Metadata is not there, as a dataset carries its axis, groups and columns; discriminantAnalysis() has a class score too, its posterior, where PATworks asks for a function |
 
 ## report
@@ -424,49 +424,49 @@ The 385 rows name 405 of the 410 public functions and classes; the other 5 are o
 
 | Capability | Status | Value | Browser | Note |
 |---|---|---|---|---|
-| `biplot` | no page view yet | – | – | the numbers: `pw.pca` |
+| `biplot` | ported | – | – | `pw.plots.biplot`: samples and variables on two components of `pls()`, `pcr()`, `plsda()` or `pw.pca()`, with `scaling`, `colorBy`, `maxVariables`, `variableLabels` and `showArrows`; a tap names each sample, in place of `Labels` |
 | `blandAltman` | no page view yet | – | – | the page plots residuals against the measured value only |
-| `bootstrap` | no page view yet | – | – | the numbers: `pw.bootstrapPLS`, `pw.bootstrapPCA` |
-| `candidates` | page view in part | – | – | `index.html#chart-grid-pls`, `index.html#chart-grid-pcr`: one cross-validation curve per preprocessing chain, the selected one thicker, each with its component count marked (`index.html#grid-table` lists them); missing: candidates of your own, the result of `pw.plsPathSearch` or `pw.gridSearch`, a tolerance line |
+| `bootstrap` | ported | – | – | `pw.plots.bootstrap`: VIP, coefficients, loadings, weights or scores of `pw.bootstrapPLS` or `pw.bootstrapPCA` with both bands, and what leaves out zero or lies above `threshold`; it counts that for both, each variable by itself and all together, whichever is marked |
+| `candidates` | ported | – | – | `pw.plots.candidates`: of `pw.plsPathSearch`, `pw.plsdaPathSearch`, or a `pw.gridSearch` or `pw.randomSearch` with a number of components; the lines have the names of the steps, not `Labels`, and the second search is called that, not `CompareName`; seven lines have a colour, others are grey. In the page: `index.html#chart-grid-pls`, `index.html#chart-grid-pcr`, for its own list of chains |
 | `classScores` | no page view yet | – | – | the Coomans plot; the numbers: `pw.simca` |
-| `coefficients` | page view | – | – | `index.html#chart-coef`: PLS and PCR |
+| `coefficients` | ported | – | – | `pw.plots.coefficients`: `pls()`, `pcr()`, `mlr()`, `robustPls()`, `huberPls()`, `predictorEnvelope()`, a rotated PLS, and `svr()` and `lssvm()` with a linear kernel; of several responses the one that `response` names (never the first without a word, which PATworks draws). In the page: `index.html#chart-coef` (PLS and PCR) |
 | `comparison` | no page view yet | – | – | the numbers: `pw.pairedModelComparison` |
 | `confusion` | page view | – | – | `index.html#class-confusion-cv`, `index.html#class-confusion-test`: PLS-DA, counts |
-| `contributions` | no page view yet | – | – | the numbers: `fitted.modelContributions()` |
-| `correlation` | no page view yet | – | – | nor a function for its numbers |
-| `correlationLoadings` | no page view yet | – | – | nor a function for its numbers |
-| `cvCurve` | page view | – | – | `index.html#chart-rmse` (RMSEC and RMSECV), `index.html#chart-class-cv` (PLS-DA) |
-| `cvSchemes` | no page view yet | – | – | the designs themselves: `pw.makeSplits` |
+| `contributions` | ported | – | – | `pw.plots.contributions`: Q or T² of one sample of `pls()`, `pcr()`, `pw.pca()`, a rotated or a sparse PCA or a rotated PLS (`fitted.modelContributions()`); SAMPLE and Row are one option, `row`: a name as text, or a number, refused where it is the number of one sample and the name of another |
+| `correlation` | ported | – | – | `pw.plots.correlation`: r of each variable with the response, a column of the file or values of your own (`y`), over the samples that have both; with a fitted pipeline, of the spectra as its model sees them. `Response` is the name of one, as `y` |
+| `correlationLoadings` | ported | – | – | `pw.plots.correlationLoadings`: r of each variable with the scores of two components of `pls()`, `pcr()`, `plsda()` or `pw.pca()`, with the response or the classes; `highlight` takes names or places on the axis, not indices |
+| `cvCurve` | ported | – | – | `pw.plots.cvCurve`: of `pw.plsPathSearch`, `pw.plsdaPathSearch` and also `pw.crossValidate`, of several responses the one that `response` names; the error of the calibration comes from the cross-validation, or for a search from the samples it was run on, for the RMSE and the chosen candidate. In the page: `index.html#chart-rmse` (RMSEC and RMSECV), `index.html#chart-class-cv` (PLS-DA) |
+| `cvSchemes` | ported | – | – | `pw.plots.cvSchemes`: methods of `pw.makeSplits` by name, or designs of your own, which have their names from an object (not `Names`) |
 | `designSpace` | no page view yet | – | – | the numbers: `pw.doe.fitResponseSurface`, `pw.doe.designSpaceMC` |
 | `distances` | page view in part | – | – | T² and Q of every sample as one map (`index.html#chart-outliers`) and as columns with Cook's distance (`index.html#table-diagnostics`); per spectrum in order for a new sequence (`monitor.html#chart-tq`); no bars per calibration sample |
-| `effects` | no page view yet | – | – | its numbers are there: `pw.partialDependence()` and `pw.accumulatedLocalEffects()` |
-| `embedding` | no page view yet | – | – | its maps are there: `pw.tsne()` and `pw.umap()` |
-| `importance` | page view in part | – | – | VIP of one variable at a time, when you point at `index.html#chart-coef`, and of all in the CSV export; not drawn; no selectivity ratio (`fitted.selectivityRatio()`) |
+| `effects` | ported | – | – | `pw.plots.effects`: PDP and ALE of one or two variables, the lines of the samples (ICE), strokes for the values in the data |
+| `embedding` | ported | – | – | `pw.plots.embedding`: `pw.umap()`, `pw.tsne()`, steps that end with `umap()`, or coordinates; new samples on a UMAP, and how many neighbours are of the same group beside chance. The samples of the map are known by the same numbers, not to 10⁻¹⁰ |
+| `importance` | ported | – | – | `pw.plots.importance`: VIP or selectivity ratio of `pls()`; the model keeps its calibration, so the ratio needs no data, and with data it is theirs, as in PATworks. In the page: VIP of one variable at a time, when you point at `index.html#chart-coef`, and of all in the CSV export |
 | `innerRelation` | no page view yet | – | – | the numbers: `fitted.plsInnerRelations()` |
 | `intervals` | no page view yet | – | – | the numbers: `pw.splitConformal` |
 | `landscape` | no page view yet | – | – | a general colour map of a matrix |
-| `loadings` | no page view yet | – | – | the PCA loadings are only a CSV export; the numbers: `pw.pca` |
-| `loadingsHeatmap` | no page view yet | – | – | the numbers: `pw.pca` |
-| `multiwayLoadings` | no page view yet | – | – | the numbers: `factors` of `pw.parafac`, `pw.tucker` and `pw.npls`, one matrix per mode with its labels |
+| `loadings` | ported | – | – | `pw.plots.loadings`: the loadings of `pls()`, `pcr()`, `plsda()`, `robustPls()`, `pw.pca()`, a rotated, a sparse or a robust PCA, or the weights of a PLS or PLS-DA, at most seven components; a line has a gap where variables were left out, which PATworks draws across. The page has the PCA loadings as a CSV export alone |
+| `loadingsHeatmap` | ported | – | – | `pw.plots.loadingsHeatmap`, of the models of `plot.loadings`: blue below zero and red above it, where PATworks has orange and blue |
+| `multiwayLoadings` | ported | – | – | `pw.plots.multiwayLoadings`: a mode of `pw.parafac` or `pw.tucker`, or the scores of the samples; the labels of the array are the axis. As in PATworks not of `pw.npls`, whose `factors` have the numbers |
 | `outlierMap` | page view | – | – | `index.html#chart-outliers`: PLS and PCR, with both 95 % limits |
 | `permutation` | page view | – | – | `index.html#chart-perm`: histogram with the observed value; the p-value is in the text, the critical value is not drawn |
-| `pipeline` | no page view yet | – | – | the page describes the chain in words only |
+| `pipeline` | partly ported | – | – | `pw.plots.pipeline`: a box for each step with its settings, what it learned and the variables in and out, the explained variance and the errors of every response; missing: the small spectra under each box (`Thumbnails`, `ColorBy`, `Summary`, `MaxSpectra`), which `pw.plots.preprocessing` draws large |
 | `Plot` | page view | – | – | the object every PATworks plot returns; the page draws with `plot.js#Chart`. A function of `pw.plots` gives plain data in its place: `tables` (its `Data`), `info` and what to draw, which `plot(figure)` draws in the script cell. Names and units come from the data: options that only write another label or place the window (`YLabel`, `Axis`, `Labels`, `Parent`, `Visible`, …) are refused by name, `title` and `subtitle` are taken |
 | `predicted` | ported | – | – | `pw.plots.predicted`: predicted against reference values of any fitted regression, of a cross-validation, or of predictions of your own, several sets in one figure, with the line of equal values and RMSE, SEP, bias, R², slope, Syx and SD/RMSE of each. A dataset with calibration and test samples is split into its two sets; the names of sets are the keys of an object, in place of `Names` and `Predictions`; one response. In the page: `index.html#chart-predicted`, with RMSE, RPD, R² and bias in the tiles above, and SEP of the test set (`index.html#tile-sep`) |
-| `preprocessing` | page view in part | – | – | `index.html#view-raw`, `index.html#view-model` switch `index.html#chart-spectra` between the raw spectra and those after the last step; not after each step |
-| `regions` | page view in part | – | – | `index.html#chart-ipls`: the chosen intervals of interval PLS, as bars of RMSECV, not over a spectrum; other selectors are not on the page |
+| `preprocessing` | ported | – | – | `pw.plots.preprocessing`: a panel for each stage in one figure. Where a step learned from the calibration samples these must be among the samples that are drawn, or given as `calibration`. In the page: `index.html#view-raw`, `index.html#view-model` switch `index.html#chart-spectra` between the first and the last |
+| `regions` | ported | – | – | `pw.plots.regions`: of a fitted model whose steps choose variables, `pw.fitSteps`, an interval search, a selector on its own (`pw.carsSelect` and others), a VIP or a mask. A SIMCA derivative before the model loses its ends here, where PATworks stops reading the steps. In the page: `index.html#chart-ipls`, the chosen intervals of interval PLS as bars of RMSECV |
 | `residuals` | page view in part | – | – | `index.html#chart-residuals`: against the measured value; not against prediction, order or time |
-| `scores` | ported | – | – | `pw.plots.scores`: the samples on any two components of `pls()`, `pcr()`, `plsda()`, `kernelPls()`, `huberPls()` or `pw.pca()`, coloured by the response, a part of the study, a class, a batch, a column or values of your own, with the T² limit for a new sample (`pw.scoreEllipse`), and which lie outside. PLS-DA says its share of X alone; `huberPls()` keeps no scores of its calibration, so it needs the samples and has no limit. In the page: `index.html#chart-scores` (PCA, any two of its first six components, coloured by the response, the class or a column of the file) and `index.html#chart-class-scores` (PLS-DA), both without the limit |
-| `scree` | page view in part | – | – | `index.html#table-lv`: cumulative X and y variance of PLS and PCR, as a table; not drawn, and not for the PCA |
-| `screening` | no page view yet | – | – | the numbers: `pw.screenPLS`, `pw.screenPLSDA` |
-| `searchPath` | no page view yet | – | – | the numbers: `pw.plsPathSearch`, `pw.gridSearch`, `pw.screenPLS`, `pw.screenPLSDA` |
-| `shapley` | no page view yet | – | – | its numbers are there: `pw.permutationShapley()` and `pw.permutationImportance()` |
+| `scores` | ported | – | – | `pw.plots.scores`: the samples on any two components of `pls()`, `pcr()`, `plsda()`, `kernelPls()`, `huberPls()` or `pw.pca()`, coloured by the response, a part of the study, a class, a batch, a column or values of your own, with the T² limit for a new sample (`pw.scoreEllipse`), and which lie outside. `huberPls()` keeps no scores of its calibration, so it needs the samples and has no limit. In the page: `index.html#chart-scores` (PCA, any two of its first six components, coloured by the response, the class or a column of the file) and `index.html#chart-class-scores` (PLS-DA), both without the limit |
+| `scree` | ported | – | – | `pw.plots.scree`: the share of X, and of Y where the model says it, of each component and their sums, of `pls()`, `pcr()`, `plsda()`, `pw.pca()`, a rotated or a sparse PCA. In the page: `index.html#table-lv`, cumulative X and y variance of PLS and PCR, as a table |
+| `screening` | ported | – | – | `pw.plots.screening`: of `pw.screenPLS` and `pw.screenPLSDA` |
+| `searchPath` | ported | – | – | `pw.plots.searchPath`: of `pw.screenPLS`, `pw.screenPLSDA`, `pw.plsPathSearch`, `pw.plsdaPathSearch`, `pw.gridSearch` and `pw.randomSearch`; boxes in place of dots with a text beside them |
+| `shapley` | ported | – | – | `pw.plots.shapley`: the summary with or without the signed mean, one sample, along the axis or as sorted bars, and the permutation importance with the deviation of its repeats, also as a line over single variables. The result of `mathworksExplain` is not there, as that function is excluded |
 | `spectra` | ported | – | – | `pw.plots.spectra`: every spectrum, coloured by the response, a part of the study, a class, a batch, a column or values of your own, or the mean of each group with ± 1 SD (n − 1), and ranges to shade; of more than 200 spectra (`maxLines`) so many are drawn, evenly spread, with the mean ± SD of all, where PATworks draws every one. In the page: `index.html#chart-spectra`, coloured by the response, the class or a column of the file (*Colour by*) |
-| `splits` | page view in part | – | – | `index.html#batch-card`: for a study with batches, which batches train and which are held out in every fold, with a batch on both sides outlined; by batch, not by sample; missing: studies without batches (there the fold of each sample is a column of the predictions CSV), repeats and gaps |
-| `stability` | no page view yet | – | – | the numbers: `pw.selectionStability` |
+| `splits` | ported | – | – | `pw.plots.splits`: of `pw.makeSplits`, a list of splits, the result of `pw.crossValidate`, `pw.nestedValidate` or a search, or the fold of each sample; `groupBy` orders the samples and counts the groups on both sides of each split; a gap where the design names one. Of more than 80 splits so many are drawn. In the page: `index.html#batch-card`, by batch |
+| `stability` | ported | – | – | `pw.plots.stability`: a result of `pw.selectionStability` or a list of shares; a threshold is a share, from 0 to 1 |
 | `trajectory` | page view in part | – | – | `monitor.html#chart-pred`, `monitor.html#chart-ewma`, `monitor.html#chart-cusum`: one sequence at a time, not one line per batch |
 | `transfer` | page view in part | – | – | `index.html#chart-transfer`: one transfer standard at a time, before and after; no mean difference along the axis |
-| `tuning` | no page view yet | – | – | the numbers: `pw.gridSearch` |
+| `tuning` | ported | – | – | `pw.plots.tuning`: of `pw.gridSearch`, `pw.randomSearch`, `pw.plsPathSearch` and `pw.plsdaPathSearch`; the spread of the folds is drawn for each candidate, which PATworks' own gridSearch does not keep; in a map of very uneven values they stand side by side |
 
 ## plotting
 
@@ -479,32 +479,32 @@ The 385 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `DetectionPerformancePlot` | no page view yet | – | – | ROC and precision-recall curves; the numbers: `pw.detectionPerformance` |
 | `Display` | page view | – | – | interface of the older plots; the page draws with `plot.js#Chart` |
 | `DistancesPlot` | page view in part | – | – | as `plot.distances`: `index.html#chart-outliers`, `index.html#table-diagnostics` |
-| `ExplainedVariancePlot` | page view in part | – | – | as `plot.scree`: `index.html#table-lv`, not drawn |
-| `FeatureSelectionPlot` | page view | – | – | `index.html#chart-spectra` shades the excluded ranges and dims what lies outside the window |
+| `ExplainedVariancePlot` | ported | – | – | `pw.plots.scree`, as `plot.scree`: of a fitted model, not of a list of ratios, in % in place of shares; `threshold`, off unless it is given (0.95 there), draws the line and says how many components reach it. In the page: `index.html#table-lv` |
+| `FeatureSelectionPlot` | ported | – | – | `pw.plots.regions` shades what was selected over the mean spectrum, and its `info.leftOut` has the regions that were not; `pw.plots.spectra(data, { exclude: figure.info.leftOut })` shades those over every spectrum, as this class does. In the page: `index.html#chart-spectra` shades the excluded ranges and dims what lies outside the window |
 | `getColorsFromLabels` | page view | – | – | one colour and shape per class, or per entry of a column with up to eight: `index.html#class-legend-spectra`, `index.html#class-legend-pca` |
 | `InfluenceExplorer` | page view in part | – | – | `index.html#chart-outliers` linked with `index.html#chart-spectra` by selecting a sample; no contributions |
 | `InnerRelationsPlot` | no page view yet | – | – | the numbers: `fitted.plsInnerRelations()` |
 | `isDisplayable` | page view | – | – | tests for the `Display` interface; the page has one chart class, `plot.js#Chart` |
 | `LatentDiagnosticsPlot` | page view in part | – | – | `index.html#chart-outliers` at the component count chosen with `index.html#lv`; no T² and Q over the counts (`fitted.latentDiagnostics()`) |
 | `linkSelections` | page view | – | – | a sample selected in one chart is selected in all: `index.html#selection-text` |
-| `LoadingsPlot` | no page view yet | – | – | the PCA loadings are only a CSV export; the numbers: `pw.pca` |
+| `LoadingsPlot` | ported | – | – | `pw.plots.loadings`, as `plot.loadings`: of a fitted model, not of a matrix of loadings, and the first three components where it draws one |
 | `OutlierTriagePlot` | page view in part | – | – | `index.html#table-diagnostics`: T², Q, Cook's distance and the triage of every sample, sortable; `index.html#chart-outliers` draws T² against Q without the triage; missing: the map with the samples coloured by their triage and sized by Cook's distance, and its 3-D view |
-| `plotBootstrapCI` | no page view yet | – | – | the numbers: `pw.bootstrapPLS`, `pw.bootstrapPCA` |
-| `plotCVSplits` | page view in part | – | – | `index.html#batch-card`: for a study with batches, which batches train and which are held out in every fold, with a batch on both sides outlined; by batch, not by sample; missing: studies without batches (there the fold of each sample is a column of the predictions CSV), repeats and gaps |
+| `plotBootstrapCI` | ported | – | – | `pw.plots.bootstrap`, as `plot.bootstrap`: `column` takes up to six, a panel each (the first alone without it), `scores` with the range of all of them, and `threshold` for every quantity. Always bands for variables and bars for samples, not `Style`; a VIP above 1 whose interval is not is seen from the line, and has no mark of its own |
+| `plotCVSplits` | ported | – | – | `pw.plots.splits`, as `plot.splits`: `innerOf` for the inner splits of a nested validation, and a panel with how often each sample is tested, where that is not once. The groups are named by `groupBy` and are not taken from the result; 80 splits spread evenly, not chosen by `SplitIndices`; classes are a `groupBy`, not a row of their own |
 | `plotDesignSpace` | no page view yet | – | – | the numbers: `pw.doe.designSpaceMC` |
 | `plotMCCVOutliers` | no page view yet | – | – | the numbers: `pw.mccvOutlierMap` |
 | `plotPairedModelComparison` | no page view yet | – | – | the numbers: `pw.pairedModelComparison` |
-| `plotPLSComponentSelection` | page view in part | – | – | `index.html#chart-grid-pls` and `index.html#chart-grid-pcr` draw one curve per chain of the page's fixed list, with the best and the selected one marked; `index.html#chart-rmse` draws RMSEC and RMSECV of the chain in use; missing: the result of a search run in a script (`pw.plsPathSearch`, `pw.plsdaPathSearch`) |
+| `plotPLSComponentSelection` | ported | – | – | `pw.plots.candidates`, as `plot.candidates`, which also says when the best score is at the largest number of components. In the page: `index.html#chart-grid-pls`, `index.html#chart-grid-pcr`, `index.html#chart-rmse` |
 | `plotRegressionResiduals` | page view | – | – | `index.html#chart-residuals`: cross-validation, excluded and test samples |
 | `plotResidualControlChart` | page view | – | – | `monitor.html#chart-ewma`, `monitor.html#chart-cusum` |
 | `plotSpectralRegistration` | no page view yet | – | – | the numbers: `pw.spectralRegistration` |
-| `plotTargetDetection` | no page view yet | – | – | the engine has the results (`pw.iterativeTargetDetection`); the map of the calls is not drawn yet |
+| `plotTargetDetection` | ported | – | – | `pw.plots.targetDetection`: score, decision and Q of one target as maps, or by the number of the spectrum |
 | `PredictedVsActualPlot` | ported | – | – | as `plot.predicted`: `pw.plots.predicted`, coloured by a class, a batch or a value where it shows one set; missing: `ColorMode`: at most ten whole numbers are always groups. In the page: `index.html#chart-predicted` |
 | `QQPlot` | no page view yet | – | – | nor a function for its numbers |
 | `RegressionInfluencePlot` | page view in part | – | – | `index.html#chart-diagnostics`: studentized residual against leverage, with Cook's distance above 4/N marked and its values in the table; no Cook's distance plot |
 | `ResidualDistributionPlot` | no page view yet | – | – | nor a function for its numbers |
 | `ScoresPlot` | ported | – | – | `pw.plots.scores`, as `plot.scores`: of a fitted model, not of a matrix of scores. `ConfidenceEllipse`, an ellipse of the data, is `ellipse: "group"`; the names beside the points are those of the samples outside the limit (`Annotations`), and a tap says every other; missing: `ColorMode`: at most ten whole numbers are always groups. In the page: `index.html#chart-scores`, `index.html#chart-class-scores` |
-| `ScreeningRatioPlot` | no page view yet | – | – | the numbers: `pw.screenPLS`, `pw.screenPLSDA` |
+| `ScreeningRatioPlot` | ported | – | – | `pw.plots.screening`, as `plot.screening`: `colorBy` takes also `"components"`, `"variables"`, `"r2"` and `"selection"`. The limits are those of the screen (not `MaxRatio` and `RMSECVLimit`), and the front, the limits and the card are always there |
 | `SelectionLink` | page view | – | – | as `plotting.linkSelections`: `index.html#selection-text` |
 | `setupFigure` | page view | – | – | the page draws with `plot.js#Chart` |
 | `SpectraPlot` | ported | – | – | `pw.plots.spectra`, as `plot.spectra`. The mean ± SD behind the lines (`ShowEnvelope`) comes by itself with more than `maxLines` spectra, else as a figure of its own (`summary: "mean"`); the axis falls where that of the data does, and `figure.panels[0].x.domain.reverse()` before `plot(figure)` turns it round (`ReverseX`); missing: `ColorMode`: at most ten whole numbers are always groups. In the page: `index.html#chart-spectra` |
@@ -518,8 +518,8 @@ The 385 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `InspectorPlotConfig` | page view | – | – | figure sizes; the page's charts fit their cards (`plot.js#Chart`) |
 | `PCAInspector` | page view in part | – | – | `index.html#chart-scores`; the page draws no loadings, explained variance or T²/Q map of the PCA (T² and Q show when you point at a sample) |
 | `PLSInspector` | page view in part | – | – | `index.html#chart-predicted`, `index.html#chart-residuals`, `index.html#chart-outliers`, `index.html#chart-diagnostics`, `index.html#chart-coef`, `index.html#chart-spectra`, linked by the selected sample; no scores, loadings or explained-variance plot of the PLS model |
-| `PreprocessingInspector` | page view in part | – | – | as `plot.preprocessing`: `index.html#view-raw`, `index.html#view-model`, not after each step |
-| `ScreeningInspector` | no page view yet | – | – | the numbers: `pw.screenPLS` |
+| `PreprocessingInspector` | partly ported | – | – | `pw.plots.preprocessing`, as `plot.preprocessing`; missing: the window whose panels select together |
+| `ScreeningInspector` | partly ported | – | – | `pw.plots.screening` with `panels: "all"`: the cloud, what the marked model predicts and how often the best models use each variable; missing: choosing a model by tapping the cloud (name it with `chosen`), other limits for the pool of the best, and the predictions of the calibration of a model that is not the chosen one |
 
 ## app
 

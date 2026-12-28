@@ -6284,9 +6284,42 @@ plot(await pw.plots.scores(model, beer, { colorBy: "role" }));               // 
 plot(await pw.plots.scores(model, { components: [1, 3] }));                  // without a dataset: the samples it was fitted on
 plot(await pw.plots.scores(model, beer, { colorBy: "role", ellipse: "group", confidence: 0.9 }));
 
+plot(await pw.plots.correlation(cal, { exclude: [1400, 1500] }));            // r of each wavelength with the response
+plot(await pw.plots.loadings(model, cal, { components: [1, 2, 4] }));        // or kind: "weights"
+plot(await pw.plots.loadingsHeatmap(model, cal, { normalize: "component" }));   // many components as a map
+plot(await pw.plots.scree(model, { threshold: 0.95 }));                      // what each component explains of X and Y
+plot(await pw.plots.biplot(model, beer, { colorBy: "role", maxVariables: 12 }));   // samples and variables
+plot(await pw.plots.correlationLoadings(model, cal, { highlight: [1160, 1330] }));  // how much of each wavelength two components explain
+
+plot(await pw.plots.coefficients(model, cal));                               // the regression vector
+plot(await pw.plots.importance(model, cal, { method: "sr" }));               // selectivity ratio; without the option VIP with its line at 1
+plot(await pw.plots.contributions(model, beer, { row: "T3" }));              // where in the spectrum the Q of a sample comes from; or statistic: "t2"
+const choose = await pw.plsSelectionWorkflow({ topK: 40 });                  // the 40 with the highest VIP
+plot(await pw.plots.stability(await pw.selectionStability(choose, cal), cal));   // how often each was chosen in parts of the samples
+plot(await pw.plots.regions(await pw.carsSelect(cal), cal));                 // the ranges that a selection kept, over the mean spectrum
+plot(await pw.plots.bootstrap(await pw.bootstrapPLS(4, cal), cal, { quantity: "coefficients" }));   // an estimate with its intervals
+
 plot(await pw.plots.predicted(model, beer));                                 // calibration and test, with RMSEC and RMSEP
 const cv = await pw.crossValidate(template, cal, { folds: 10 });
 plot(await pw.plots.predicted({ calibration: model, "cross-validation": cv }, cal));   // RMSEC and RMSECV
+
+const day = cal.ids.map((_, i) => `day ${Math.floor(i / 5) + 1}`);            // or the name of a column: "group"
+plot(await pw.plots.splits(cv, cal, { groupBy: day }));                      // who trains and who is tested in every fold; which batches are torn
+plot(await pw.plots.cvSchemes(cal, ["venetian", "contiguous", "group"], { groupBy: day }));   // several designs beside each other
+plot(await pw.plots.cvCurve(cv, cal));                                       // RMSECV and RMSEC over the number of components
+const search = await pw.plsPathSearch([[], [pw.snv()]], [1, 2, 3, 4, 5, 6], cal, { folds: 5 });
+plot(await pw.plots.candidates(search, cal));                                // a line for each recipe
+plot(await pw.plots.searchPath(search));                                     // which choices led to the model
+plot(await pw.plots.tuning(search, cal, { parameters: "components" }));      // the score over one setting, or two as a map
+plot(await pw.plots.screening(await pw.screenPLS(stages, [1, 2, 3, 4], cal), cal, { panels: "all" }));   // error against RMSECV / RMSEC
+plot(await pw.plots.preprocessing(model, beer, { colorBy: "role" }));        // the spectra after every step
+plot(await pw.plots.pipeline(model, cal, { predictions: cv }));              // the steps as boxes, with the errors
+plot(await pw.plots.shapley(parts, cal, { view: "sample", sample: "C3" }));  // what each band adds to one prediction
+plot(await pw.plots.effects([pdp, ale], cal));                               // the prediction over one variable
+plot(await pw.plots.embedding(await pw.umap().fit(cal), beer.role("test"), { showReference: true }));    // new samples on a map
+plot(await pw.plots.multiwayLoadings(parafac, { mode: 2, axisLabel: "Emission (nm)" }));
+plot(await pw.plots.targetDetection(detection, { target: "polymer" }));      // score, decision and Q of an image
+plot(await pw.plots.methodPerformance(assessment));                          // error by level, SD by scope
 ```
 
 PATworks' plots (`patworks.plot`, `patworks.plotting`), one after the other: the
@@ -6336,9 +6369,88 @@ of the limit), the ellipse Matplotlib drew comes out to 10⁻¹², and on beer t
 limits at 95 and 99 %, the samples outside and the ellipses are those of SciPy.
 Not compared with MATLAB. What differs: the options `Labels`, `ColorLabel` and
 others that only write a label are refused; the radius of an ellipse is given as
-`confidence`, not as `NStd`; `plsda()` keeps no share of Y, so its axes say that
-of X alone; `huberPls()` keeps no scores of its calibration, and has no limit;
+`confidence`, not as `NStd`; `huberPls()` keeps no scores of its calibration, and has no limit;
 of more than 20,000 samples so many are drawn, evenly spread in each group.
+
+`plot.loadings`, `plotting.LoadingsPlot`, `plot.loadingsHeatmap`, `plot.scree`,
+`plotting.ExplainedVariancePlot`, `plot.correlation`, `plot.biplot` and
+`plot.correlationLoadings`: what a model is made of. They take `pls()`, `pcr()`,
+`plsda()` and `pw.pca()`; the loadings also `robustPls()` and a rotated, sparse or
+robust PCA. The dataset, on the axis of the model, names the axis and gives the
+samples; `correlationLoadings()` needs the one the model was fitted on, or one
+like it. The variables are those that reach the model, at their places on the
+axis; where a selection left some out, a line has a gap and a map is open. Named
+ones, such as measured properties or computed features, have their names, and more
+than 40 that stand in no order on an axis are numbered. What PATworks' tests
+state holds, to their limits; the lines and sums are those that Matplotlib drew;
+and on beer correlations (with gaps too), loadings, weights, explained shares,
+correlation loadings and the biplot are NumPy's, by singular values and by a
+NIPALS of its own, to 10⁻¹³. The loadings of `plsda()` are those that its scores
+and the spectra ask for, XᵀT(TᵀT)⁻¹. Not compared with MATLAB. What differs: a map
+is blue below zero and red above it, not orange and blue; `loadings()` draws at
+most seven components; a response that does not vary has no correlation, where
+rounding could give PATworks one; `highlight` takes names and places on the axis,
+not indices; `threshold` of `scree()` is off unless it is given; the samples of a
+biplot are named by a tap, not by `Labels`.
+
+`plot.coefficients`, `plot.importance`, `plot.contributions`, `plot.stability`,
+`plot.regions`, `plotting.FeatureSelectionPlot`, `plot.bootstrap` and
+`plotting.plotBootstrapCI`: what a model uses of the spectrum. The numbers are
+those of the engine (`fitted.coef`, `vip()`, `selectivityRatio()`,
+`modelContributions()`, `selectionStability`, `bootstrapPLS`), bit for bit, on
+the variables that reach the model, with a gap where others were left out. What
+PATworks' tests state holds within their limits, for the same made-up spectra
+with NumPy's noise; on beer a PLS after SNV has the regression vector, VIP,
+selectivity ratio and the shares of Q and T² of a NIPALS written in NumPy, to
+10⁻¹³ of their size; the regression vector of all eight kinds of model that have
+one gives their predictions; and the regions that `FeatureSelectionPlot` leaves
+out are those that Matplotlib drew. Not compared with MATLAB. What differs: a
+model of several responses shows the one that `response` names, and is refused
+without it; the intercept in `info` of a `predictorEnvelope()` is the one that
+goes with its coefficients, not the prediction at the mean spectrum; the average
+of `contributions()` says of which samples it is; `bootstrap()` counts what
+stays clear for each variable by itself and for all together, with simultaneous
+bands in grey; `regions()` tells of a search how many of its intervals were
+chosen, not their numbers; and columns in `info` (`stableIndices`, `regions`)
+count from 0, as everywhere in `pw`.
+
+Plans and searches (`splits`, `cvSchemes`, `cvCurve`, `candidates`, `searchPath`,
+`tuning`, `screening`, `pipeline`, `preprocessing`) read results and compute
+little of their own. What PATworks' tests state of them holds, on their made-up
+results and on made-up spectra with NumPy's noise; RMSEC and RMSECV of beer after
+SNV with 1 to 6 components are those of a NIPALS in NumPy to 10⁻¹³ of their size;
+the last panel of `preprocessing` is what reached the model, bit for bit, also
+behind a selection or a filter that learns from the response. Not compared with
+MATLAB. What differs: rows, folds and candidates of `info` count from 0, as in
+the results. A search has the names of the steps it tried as `candidates` beside
+its results, which the figures take for their lines. `preprocessing` fits the
+steps again on the calibration samples, since a fitted pipeline keeps only their
+end, and refuses samples that do not give what the model saw. `pipeline` stands
+upright from four boxes on (PATworks: more than six steps), has no small spectra
+in it, and lists the error of every response. `tuning` puts the values of a map
+side by side where they are so uneven that a cell could not be seen. `candidates`
+calls a line by a number together with its setting, `window=9` (PATworks: `9`). A
+model or a result of one response beside the reference values of another is
+refused, and so is a changed copy of the samples of a search in `cvCurve`. An unfitted
+pipeline is refused, as there. Checked by `tools/check_plots.mjs`, and what is
+drawn by `tools/check_figures_page.mjs`.
+
+Results of the later families (`shapley`, `effects`, `embedding`,
+`multiwayLoadings`, `targetDetection`, `methodPerformance`) are drawn as they
+are. What PATworks' tests state holds, each on a real result of the function it
+belongs to: Shapley values of a linear function are those computed by NumPy, its
+partial dependence spans the slope times the values, the map of a detection has
+every pixel in its row and column. The share of neighbours of the same group is
+that of NumPy with every distance sorted. Not compared with MATLAB. What
+differs: `shapley` also stands for `explain.plotImportance`, takes a sample by
+its name or its number, and calls a band without a name by where it lies;
+`effects` names a variable by its place on the axis, since columns count from 0
+here; of more than `maxICE` samples it draws some spread over all, not the
+first; `embedding` knows the samples of the map by the same numbers (PATworks:
+to 10⁻¹⁰), and counts neighbours for up to 20,000; `multiwayLoadings` takes its
+axis from the labels of the array; `targetDetection` colours its points by the
+decision. The explained response is named, and results of different responses are
+not drawn on one axis. Checked by `tools/check_plots.mjs`.
 
 `plot.predicted` and `plotting.PredictedVsActualPlot`: predicted against
 reference values, on axes that are equal, with the line where both are the same,
