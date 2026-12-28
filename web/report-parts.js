@@ -182,12 +182,13 @@ export function functions({ PatworksError, capital, cleaned, columnNames, countO
   /** The samples outside the limit of T² for new samples or that of Q, whatever set they are of (flaggedSamples() in calibration.m). */
   const outsideRows = (samples, { t2, q }) => samples.map(({ id, set, ...own }) => ({ SampleID: id, Set: set, T2: own.t2, Q: own.q, Quadrant: quadrant(own.t2 > t2, own.q > q) })).filter(({ Quadrant }) => Quadrant !== "regular");
 
-  /** Cook's distance of the calibration samples, the largest first: { limit, rows: [{ SampleID, CooksDistance, Leverage, AboveLimit }], undefined: how many have none }. */
-  async function cooksOf(fitted, cal, ids) {
+  /** Cook's distance of the calibration samples for the response that the report is of (a model of several needs the references of all in `cal`), the largest first: { limit, rows: [{ SampleID, CooksDistance, Leverage, AboveLimit }], undefined: how many have none }. */
+  async function cooksOf(fitted, cal, ids, chosen) {
     if (typeof fitted.cooksDistance !== "function") throw missing("Cook's distance needs a model that ends with pls(), pcr() or mlr()");
     if (!ofTheFit(ids, cal)) throw missing("Cook's distance is defined for the samples that the model was fitted on, and cal does not hold these");
     const rows = fitted.numOmittedRows ? fitted.calibration.ids : ids;
-    const result = await fitted.cooksDistance(cal.select(rows));
+    const found = await fitted.cooksDistance(cal.select(rows));
+    const result = found.perResponse?.[placeOf(fitted.responseNames, chosen)] ?? found;
     const order = (v) => (Number.isFinite(v) ? v : -Infinity);
     return {
       limit: result.criticalValue,

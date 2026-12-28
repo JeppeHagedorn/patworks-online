@@ -87,7 +87,9 @@ export function functions({ checkFoldGroups, checkSplitGroups, classMetric, Clas
    * (patworks.js), with responseNames and responseUnits for the name and the
    * unit. `coef` has a row of coefficients for each response (responses x
    * variables, row by row) and `intercept` a value; explainedY is that of all
-   * the responses together. It is no FittedPipeline: what
+   * the responses together. The statistics of rows against their references
+   * have what one response gives in perResponse, an entry for each, or of
+   * sampleDiagnostics() for the one asked for. It is no FittedPipeline: what
    * reads one of those expects one response.
    */
   class FittedSeveralPipeline {
@@ -209,6 +211,28 @@ export function functions({ checkFoldGroups, checkSplitGroups, classMetric, Clas
     }
 
     /**
+     * Cook's distance, leverage and residual of every calibration row for each
+     * response (PATworks' regressionInfluence), options as with one:
+     * { method, definition, threshold, responseNames, perResponse: [{ response,
+     * paths, ... }], refitFailures }. An entry of perResponse is what a model
+     * of one response gives; the leverage is the same in all.
+     */
+    async regressionInfluence(calibration, options = {}) {
+      const { criticalValue, perResponse, ...common } = await influenceOfAll(this, calibration, options, false);
+      return { ...common, perResponse: perResponse.map(({ criticalValue: _, ...one }) => one) };
+    }
+
+    /**
+     * Cook's distance as a detector, for each response: { method, definition,
+     * criticalValue, threshold, responseNames, perResponse: [{ response, paths,
+     * rows, ... }], refitFailures }, an entry as cooksDistance() of one response.
+     */
+    async cooksDistance(calibration, options = {}) {
+      const { perResponse, ...common } = await influenceOfAll(this, calibration, options, true);
+      return { ...common, perResponse: perResponse.map((one) => ({ ...one, rows: one.paths[one.paths.length - 1].rows })) };
+    }
+
+    /**
      * The inner relations, as with one response, from the references of all:
      * u is what the earlier components left of the responses along the
      * loadings of a component. responseLoadings has a list for each of
@@ -221,6 +245,15 @@ export function functions({ checkFoldGroups, checkSplitGroups, classMetric, Clas
       const byResponse = () => rowsOf2(responseLoadings, responseNames.length, found.components.length);
       return { ...found, responseLoadings: byResponse(), rawResponseLoadings: byResponse(), responseNames };
     }
+  }
+
+  /** influenceOf() for every response of `fitted`: what they share, and perResponse. */
+  async function influenceOfAll(fitted, calibration, options, detector) {
+    const { responseNames } = fitted;
+    const reader = (ids, labels) => (numbers, codes, text) => ({ perResponse: responseNames.map((response, j) => ({ response, ...readInfluence(ids, labels, j)(numbers, codes, text) })) });
+    const { method, perResponse } = await influenceOf(fitted, calibration, options, detector, reader);
+    const { definition, criticalValue, threshold, refitFailures } = perResponse[0];
+    return { method, definition, criticalValue, threshold, responseNames, perResponse: perResponse.map(({ response, ...one }) => ({ response, method, ...one })), refitFailures };
   }
 
   // What else a fitted pipeline of one response has: what it tells of its steps, its scores and dispose() hold here too, the rest is still to come.

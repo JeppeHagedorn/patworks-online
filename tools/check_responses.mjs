@@ -946,6 +946,10 @@ const q3 = numbers.responseNames.length;
         near(`${name}, ${mode}: loadings`, "inner relations", signed(all(got.responseLoadings)), c.latents.yLoadings, { columns: A });
         if (!same([got.numResponses, got.responseNames, got.validComponents, got.ids], [3, numbers.responseNames, Array(A).fill(true), test3.ids]) || !same(got.rawResponseLoadings.map(list), got.responseLoadings.map(list)) || !(got.regressionMapRelativeResidual < 1e-12)) wrong.push(`${name}, ${mode}: ${JSON.stringify([got.numResponses, got.responseNames, got.validComponents, got.regressionMapRelativeResidual])}`);
       }
+      const byRow = ({ perResponse }, rowsOf) => perResponse.map(rowsOf).reduce((columns, rows) => rows.map((v, i) => [...(columns[i] ?? []), v]), []).flat();
+      const influence = await model.regressionInfluence(cal3);
+      near(name, "Cook's distance", byRow(influence, (one) => one.paths[A - 1].rows.map((row) => row.cooksDistance)), c.influence.cook, { columns: q3 });
+      near(name, "leverage", influence.perResponse[1].paths[A - 1].rows.map((row) => row.leverage), c.influence.leverage, { columns: 1 });
       near(name, "R²", [await model.score(test3), await model.score(test3, { sampleWeights: numbers.sampleWeights })], [c.score, c.weightedScore], { columns: 1 });
       for (const [missingX, expected] of Object.entries(c.gapped ?? {})) {
         const { values } = await model.predictPath(holes, { missingX });
@@ -1015,11 +1019,11 @@ const q3 = numbers.responseNames.length;
   waiting.dispose();
   waiting.dispose();
   check("diagnostics() that wait keep the model that dispose() releases", (await Promise.all([first_, second])).every((r) => JSON.stringify(r) === expected));
-  for (const method of ["predict", "predictPath", "transform", "diagnostics", "score", "predictionDiagnostics", "latentVariables", "plsInnerRelations"]) await refused(`${method}() after dispose()`, () => waiting[method](test3), "STALE_HANDLE");
+  for (const method of ["predict", "predictPath", "transform", "diagnostics", "score", "predictionDiagnostics", "latentVariables", "regressionInfluence", "cooksDistance", "plsInnerRelations"]) await refused(`${method}() after dispose()`, () => waiting[method](test3), "STALE_HANDLE");
 
   // What is still to come
-  const later = ["vip", "selectivityRatio", "latentDiagnostics", "modelContributions", "regressionInfluence", "cooksDistance", "studentizedResiduals", "sampleDiagnostics"];
-  const known = Object.entries(Object.getOwnPropertyDescriptors(Object.getPrototypeOf(one))).filter(([name, property]) => typeof property.value === "function" && !["constructor", "predict", "predictPath", "transform", "diagnostics", "score", "predictionDiagnostics", "latentVariables", "plsInnerRelations", "dispose"].includes(name)).map(([name]) => name);
+  const later = ["vip", "selectivityRatio", "latentDiagnostics", "modelContributions", "studentizedResiduals", "sampleDiagnostics"];
+  const known = Object.entries(Object.getOwnPropertyDescriptors(Object.getPrototypeOf(one))).filter(([name, property]) => typeof property.value === "function" && !["constructor", "predict", "predictPath", "transform", "diagnostics", "score", "predictionDiagnostics", "latentVariables", "regressionInfluence", "cooksDistance", "plsInnerRelations", "dispose"].includes(name)).map(([name]) => name);
   check(`the other ${later.length} methods of a fitted pipeline are named`, same([...later].sort(), [...known].sort()), known.join(", "));
   for (const method of known) await refused(`${method}() is not here yet`, () => model[method](test3), "UNSUPPORTED_MODEL", `${method}() of a model of several responses is not here yet. PATworks has it; here fit one on data.response("Glucose") for it.`);
 }
@@ -1068,7 +1072,7 @@ const q3 = numbers.responseNames.length;
 
 // ------------------------------------------------------------ what a model of several says of rows with references
 
-console.log("\nInner relations of a pls() of several responses\n");
+console.log("\nInner relations and influence of a pls() of several responses\n");
 {
   // InnerRelationsDataTest.m, its data() and tolerances
   const curves = (ts) => [ts.map((t) => [t, t * t, Math.sin(2 * t), Math.cos(3 * t), Math.exp(0.4 * t)]), ts.map((t) => [2 * t - 0.1 * t * t + 0.6 * Math.sin(2 * t), -t + 0.4 * Math.cos(3 * t)])];
@@ -1107,6 +1111,61 @@ console.log("\nInner relations of a pls() of several responses\n");
   check("zeroResponseComponentsAreExplicitlyUndefined, of two constant responses", same(none.validComponents, [false, false]) && none.yScores.every((row) => row.every(Number.isNaN)) && none.invalidReasons.every(Boolean) && none.residualYSSAfter.every((row) => row.every((v) => v === 0)));
   for (const components of [[1, 1], [1, 4]]) await refused(`rejectsDuplicateOrOutOfRangeComponents: [${components}]`, () => model.plsInnerRelations(own, { components }), "INVALID_OPTION", undefined, "patworks:diagnostics:InvalidComponent");
   await refused("rejectsResponseSizeMismatch: of the names, which find the responses here", () => model.plsInnerRelations(own.response("y1")), "UNKNOWN_RESPONSE", undefined, "patworks:data:UnknownResponse");
+}
+{
+  // NativeCooksDistanceTest.m and OutliersTest.m, by a deletion written out here
+  const theirs = JSON.parse(readFileSync(`${root}crates/patworks-core/tests/fixtures/diagnostics_patworks.json`, "utf8"));
+  const caseOf = (list_, name) => list_.find((c) => c.name === name);
+  const cook = (result, path) => result.perResponse[0].paths[path].rows.flatMap((_, i) => result.perResponse.map((of) => of.paths[path].rows[i].cooksDistance));
+  /** Solve the normal equations of the columns `D` (lists of rows) for each column of Y. */
+  const solve = (D, Y) => {
+    const p = D[0].length;
+    const M = Array.from({ length: p }, (_, a) => [...Array.from({ length: p }, (__, b) => D.reduce((sum, row) => sum + row[a] * row[b], 0)), ...Y[0].map((__, k) => D.reduce((sum, row, i) => sum + row[a] * Y[i][k], 0))]);
+    for (let a = 0; a < p; a++) {
+      const pivot = M.slice(a).reduce((best, row, i) => (Math.abs(row[a]) > Math.abs(M[best][a]) ? a + i : best), a);
+      [M[a], M[pivot]] = [M[pivot], M[a]];
+      for (let b = 0; b < p; b++) if (b !== a) { const f = M[b][a] / M[a][a]; M[b] = M[b].map((v, c) => v - f * M[a][c]); }
+    }
+    return M.map((row, a) => row.slice(p).map((v) => v / row[a]));
+  };
+  const times = (D, B) => D.map((row) => B[0].map((_, k) => row.reduce((sum, v, a) => sum + v * B[a][k], 0)));
+  const change = (P, R, s2, p) => P[0].map((_, k) => P.reduce((sum, row, i) => sum + (row[k] - R[i][k]) ** 2, 0) / (p * s2[k]));
+  const variance = (Y, P, df) => Y[0].map((_, k) => Y.reduce((sum, row, i) => sum + (row[k] - P[i][k]) ** 2, 0) / df);
+
+  const paths = caseOf(theirs.regressionInfluence, "plsPathMatchesDeletedCalibrationScoreRegressions");
+  const d = matrixData(paths.X, paths.Y);
+  const model = await fitted({ components: 2, scale: true }, d);
+  const got = await model.regressionInfluence(d);
+  const { scores } = await model.transform(d);
+  const byDeletion = (count) => {
+    const D = paths.X.map((_, i) => [1, ...scores.subarray(2 * i, 2 * i + count)]);
+    const P = times(D, solve(D, paths.Y));
+    const s2 = variance(paths.Y, P, D.length - count - 1);
+    return D.flatMap((_, i) => { const keep = (row, k) => k !== i; return change(P, times(D, solve(D.filter(keep), paths.Y.filter(keep))), s2, count + 1); });
+  };
+  const predicted = (await model.predict(d)).values;
+  check("plsPathMatchesDeletedCalibrationScoreRegressions: each response, 1 and 2 components", [1, 2].every((count) => within(cook(got, count - 1), byDeletion(count), paths.expect.cookAbsTol)) && got.threshold === 0.125 && same(got.perResponse[0].paths.map((path) => path.components), [1, 2]) && got.perResponse.every((of, j) => within(of.paths[1].rows.map((row) => row.fitted), list(predicted).filter((_, k) => k % 2 === j), paths.expect.predictionsAbsTol)));
+  check("... named, with what they share told once and in each", same([got.method, got.definition, got.responseNames, got.perResponse.map((of) => of.response), got.refitFailures], ["conditional", got.perResponse[1].definition, ["y1", "y2"], ["y1", "y2"], []]) && !("criticalValue" in got) && !("criticalValue" in got.perResponse[0]) && got.perResponse[0].paths[1].errorVariance !== got.perResponse[1].paths[1].errorVariance, JSON.stringify(Object.keys(got)));
+
+  const final = caseOf(theirs.regressionInfluence, "detectorDefaultSelectsFinalPathAndRequiresResponses");
+  const e = matrixData(final.X, final.Y);
+  const plain = await fitted({ components: 2 }, e);
+  const [detector, everyPath, strict] = [await plain.cooksDistance(e), await plain.regressionInfluence(e), await plain.cooksDistance(e, { threshold: 0.3, components: [1] })];
+  check("detectorDefaultSelectsFinalPathAndRequiresResponses, with the labels of each response", detector.criticalValue === 0.125 && same(list(cook(detector, 0)), list(cook(everyPath, 1))) && detector.perResponse.every((of) => of.paths.length === 1 && of.rows === of.paths[0].rows && of.rows.every((row) => row.label === (row.cooksDistance > 0.125 ? -1 : 1))) && detector.perResponse.some((of) => of.rows.some((row) => row.label === -1)) && strict.criticalValue === 0.3 && strict.threshold === 0.125 && same(list(cook(strict, 0)), list(cook(everyPath, 0))));
+
+  const piped = caseOf(theirs.regressionInfluence, "plsPipelineRefitsMatchIndependentManualPredictions");
+  const f = matrixData(piped.X, piped.Y);
+  const whole = await fitted({ components: 2 }, f, pw.standardScale());
+  const refit = await whole.regressionInfluence(f, { method: "refit", components: [2] });
+  const rowsOf = ({ values }) => Array.from({ length: f.rows }, (_, i) => [values[2 * i], values[2 * i + 1]]);
+  const all = rowsOf(await whole.predict(f));
+  const s2 = refit.perResponse.map((of) => of.paths[0].errorVariance);
+  const manual = [];
+  for (let i = 0; i < f.rows; i++) manual.push(change(all, rowsOf(await (await fitted({ components: 2 }, f.take([...f.ids.keys()].filter((k) => k !== i)), pw.standardScale())).predict(f)), s2, refit.perResponse[0].paths[0].designRank));
+  check("plsPipelineRefitsMatchIndependentManualPredictions: the scaler and the model refitted without each row", within(cook(refit, 0), manual, piped.expect.cookAbsTol) && refit.perResponse.every((of) => of.paths[0].rows.every((row) => row.refitStatus === "ok")) && refit.definition === "deleted-case-prediction-influence");
+  const two = await whole.regressionInfluence(f, { method: "refit", refitRows: ["s3", "s7"] });
+  check("... of the rows asked for alone the same", two.perResponse.every((of, j) => of.paths[1].rows.every((row, i) => ([2, 6].includes(i) ? row.cooksDistance === refit.perResponse[j].paths[0].rows[i].cooksDistance : Number.isNaN(row.cooksDistance) && row.refitStatus === "not-requested"))));
+  await refused("Cook's distance is of the calibration rows (differentCohortOrResponseFitIsRejected)", () => plain.cooksDistance(new pw.Dataset({ ...e, Y: e.Y.map((v, k) => (k === 5 ? v + 1 : v)) })), "NOT_CALIBRATION", undefined, "patworks:diagnostics:InfluenceCalibrationOnly");
 }
 
 // ------------------------------------------------------------ rows without a reference

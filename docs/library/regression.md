@@ -538,13 +538,13 @@ print(`predictions vary by ${spread(0)} (SD) through SNV and by ${spread(1)} thr
 - Title: Cook's distance
 - Stage: model
 - Purpose: How much the model changes when a sample is left out.
-- Use it when: You want to know on which samples the model rests. It joins the pull of a sample with its residual: both must be there to give a high value. Look first at the sample far above the others, and at its spectrum, reference value and laboratory record.
+- Use it when: You want to know on which samples the model rests. It joins the pull of a sample with its residual: both must be there to give a high value. A model of several responses has one for each. Look first at the sample far above the others, and at its spectrum, reference value and laboratory record.
 - Not when: You want a test. The line at 4/N is a habit, and a few good samples lie above it in most calibrations. A high value is a reason to look, not to leave out; leave out only what has a cause you can name. Several wrong samples can hide each other. The value on the page keeps the components as they are; regressionInfluence with method "refit" builds them again without each sample.
-- Also called: influence, influential, outlier, cook, d, leave one out
+- Also called: influence, influential, outlier, cook, d, leave one out, several responses
 - Needs: response
 - On the page: diagnostics-panel
 - Compare with: Leverage, StudentizedResiduals, regressionInfluence, mccvOutlierMap
-- Evidence: diagnostics_patworks.json#regressionInfluence[plsPathMatchesDeletedCalibrationScoreRegressions]; diagnostics_independent.json#cases[pls4_snv]
+- Evidence: diagnostics_patworks.json#regressionInfluence[plsPathMatchesDeletedCalibrationScoreRegressions]; diagnostics_independent.json#cases[pls4_snv]; diagnostics_independent.json#cases[pls24_snv_response2]; check_responses.mjs[plsPipelineRefitsMatchIndependentManualPredictions] with several responses
 
 ## StudentizedResiduals
 
@@ -564,13 +564,13 @@ print(`predictions vary by ${spread(0)} (SD) through SNV and by ${spread(1)} thr
 - Title: Influence table
 - Stage: model
 - Purpose: Leverage, residual and Cook's distance of every sample.
-- Use it when: You want the three numbers side by side, for a report or to sort. High leverage with a small residual: a sample at the edge that fits, and helps. Low leverage with a large residual: the reference value is suspect, and the model hardly suffers. Both high: this sample shapes the model; check it first.
+- Use it when: You want the three numbers side by side, for a report or to sort. High leverage with a small residual: a sample at the edge that fits, and helps. Low leverage with a large residual: the reference value is suspect, and the model hardly suffers. Both high: this sample shapes the model; check it first. With several responses there is a table for each, and the leverage is the same in all.
 - Not when: You judge new samples: the table is about the calibration. For those use T², Q and the prediction interval. With as many components as samples nearly everything fits, and the residuals say nothing.
-- Also called: influence plot, outlier, williams plot, leverage, cook, table
+- Also called: influence plot, outlier, williams plot, leverage, cook, table, several responses
 - Needs: response
 - On the page: diagnostics-panel
 - Compare with: Leverage, CooksDistance, StudentizedResiduals, sampleDiagnostics
-- Evidence: diagnostics_patworks.json#regressionInfluence[ordinaryLeastSquaresMatchesActualDeletedCaseRefits]; diagnostics_independent.json#cases[mlr_snv]
+- Evidence: diagnostics_patworks.json#regressionInfluence[ordinaryLeastSquaresMatchesActualDeletedCaseRefits]; diagnostics_independent.json#cases[mlr_snv]; check_responses.mjs[plsPathMatchesDeletedCalibrationScoreRegressions] with several responses
 
 ## sampleDiagnostics
 

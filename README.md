@@ -7549,7 +7549,7 @@ const lab = pw.datasets.withReferences(spectra, files["lab.csv"], { response: ["
   references by name. `latentVariables()` has a row of `yLoadings` for each
   response. `vip()`, `selectivityRatio()`,
   `latentDiagnostics()`, `modelContributions()`,
-  `regressionInfluence()`, `cooksDistance()`, `studentizedResiduals()` and
+  `studentizedResiduals()` and
   `sampleDiagnostics()` say `UNSUPPORTED_MODEL` so far, and
   `pls({ algorithm: "simpls" })` and "dspls" `SEVERAL_RESPONSES`.
 - **Rows without a reference.** A calibration row that lacks a value is refused
