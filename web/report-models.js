@@ -189,7 +189,8 @@ export function functions(needs) {
    * { heldBack, exposures, log: "given", "page", "other" (the page's, of other
    * samples: not to be printed) or "none", checks, and of what the page hides:
    * hiding(dataset): the ids of its rows that may not be used, isHidden(id), known
-   * (shownOnPage()), wayOut: what to do when that is wrong }.
+   * (shownOnPage()), wayOut: what to do when that is wrong, overruled(id): whether the
+   * page hides it and the option says otherwise }.
    */
   function confirmationOf(name, option, cal, test) {
     const page = ofPage(globalThis.confirmation) ?? ofPage(option);
@@ -212,7 +213,7 @@ export function functions(needs) {
           sentence: ofHidden ? `The page hides the results of ${ofHidden === test.rows ? "these test samples" : `${ofHidden} of these ${test.rows} test samples`}, so this report holds them back. If they are other samples with the same IDs, ${OTHERS}.` : `The page hides the results of a test set, and this report cannot tell whether these samples are of it, under other IDs or changed, so it holds their results back. If they are others, ${OTHERS}.`,
         });
       }
-      return { heldBack: unknown.length > 0, exposures: own ? page.exposures : null, log: own ? "page" : page?.exposures?.length ? "other" : "none", checks, hiding, isHidden, known, wayOut };
+      return { heldBack: unknown.length > 0, overruled: () => false, exposures: own ? page.exposures : null, log: own ? "page" : page?.exposures?.length ? "other" : "none", checks, hiding, isHidden, known, wayOut };
     }
     const { testResultsShown, exposures } = Object(option);
     if (option !== false && typeof testResultsShown !== "boolean") {
@@ -230,7 +231,7 @@ export function functions(needs) {
     const left = own ? page.exposures.filter((entry) => !(given ?? []).some((one) => alike(one, entry))).length : 0;
     if (left) flag("log of the page", `The page keeps a log of looks at the results of test samples with these IDs, and ${left} of its ${countOf(page.exposures.length, "entry", "entries")} ${isAre(left)} not in this report, because its option confirmation ${given ? "gives another log" : "leaves the log out"}.`);
     return {
-      heldBack: testResultsShown === false, exposures: given, log: option === false ? "none" : exposures ? "given" : own ? "page" : "none", checks, known,
+      heldBack: testResultsShown === false, exposures: given, log: option === false ? "none" : exposures ? "given" : own ? "page" : "none", checks, known, overruled: (id) => open && isHidden(id),
       // (Told to hold back, a report holds back what the page hides too.)
       ...(open ? { hiding: () => [], isHidden: () => false, wayOut: "" } : { hiding: (data) => [...new Set([...data.ids.filter((_, i) => data.roles?.[i] === "test"), ...hiding(data)])], isHidden, wayOut }),
     };
@@ -253,6 +254,20 @@ export function functions(needs) {
     if (b.cols !== p) return false;
     for (let j = 0; j < p; j++) if (!Object.is(a.X[i * p + j], b.X[k * p + j])) return false;
     return true;
+  }
+
+  /** Whether these two rows can be one spectrum of which one has gaps where the other has values: equal wherever both were measured, which is half of it or more. */
+  function sameButForGaps(a, i, b, k) {
+    const p = a.cols;
+    if (b.cols !== p) return false;
+    let measured = 0;
+    for (let j = 0; j < p; j++) {
+      const [u, v] = [a.X[i * p + j], b.X[k * p + j]];
+      if (Number.isNaN(u) || Number.isNaN(v)) continue;
+      if (u !== v) return false;
+      measured++;
+    }
+    return 2 * measured >= p;
   }
 
   /** The rows of `test` whose spectrum is in `cal` too: [{ k, sameId: whether under the same ID }]. */
@@ -600,7 +615,7 @@ export function functions(needs) {
   // ---- the model in words (summary() of Pipeline.m, modelSettings.m)
 
   /** PATworks' names of the models that contract.js knows by another one. */
-  const MODEL_NAMES = { pls1: "PLS", pcr: "PCR", mlr: "MLR", knnRegression: "KNN", cls: "CLS", pacls: "PACLS", plsda: "PLSDA", simca: "SIMCA", knn: "KNN", discriminantAnalysis: "DiscriminantAnalysis" };
+  const MODEL_NAMES = { pls1: "PLS", pcr: "PCR", mlr: "MLR", knnRegression: "KNN", cls: "CLS", pacls: "PACLS", plsda: "PLSDA", simca: "SIMCA", knn: "KNN", discriminantAnalysis: "DiscriminantAnalysis", RandomForestRegressor: "RandomForest", RandomForestClassifier: "RandomForest", GradientBoostingRegressor: "GradientBoosting", GradientBoostingClassifier: "GradientBoosting" };
   const within = (group, name) => (group ? `${group}, ${name}` : name);
 
   /** The steps of a fitted model in their order, [{ step, group }]: those of a branch, a view or a member after what holds them, a correction or an interval after its model. */
@@ -676,7 +691,8 @@ export function functions(needs) {
    * places of test spectra that are in cal too), alike (of those that can be so by
    * chance), ids (of the fit, or null), learnt (test samples that the model was
    * fitted on), unsure (ids that cal and test share, where it is not known which
-   * of the two the model was fitted on) }. While results are held back, data
+   * of the two the model was fitted on), strange (ids of test samples under which it
+   * was fitted on a spectrum that neither set has) }. While results are held back, data
    * and models that would tell them are refused.
    */
   function begin(NAME, fitted, cal, test, option) {
@@ -698,15 +714,24 @@ export function functions(needs) {
     // (A model that has learnt from the test references tells them with its predictions. An ID that both sets have, as
     // two files that are numbered from 1 do, does not tell which of the two it learnt from: the spectrum does.)
     const [atCal, atTest] = [placesOf(cal), test ? placesOf(test) : () => undefined];
-    const others = lessons(fitted).filter(({ id, data, i }) => atCal(id) === undefined || (data && !sameSpectrum(data, i, cal, atCal(id))));
-    const from = new Set(others.map(({ id }) => atTest(id)));
+    const is = (same, { id, data, i }, set, at) => at(id) !== undefined && same(data, i, set, at(id));
+    // (A gap that was filled in cal after the fit does not make its row another sample.)
+    const ofCal = (row) => (row.data ? is(sameSpectrum, row, cal, atCal) || (is(sameButForGaps, row, cal, atCal) && !is(sameSpectrum, row, test, atTest)) : atCal(row.id) !== undefined);
+    const others = lessons(fitted).filter((row) => !ofCal(row));
+    const placed = others.filter(({ id }) => atTest(id) !== undefined);
+    const ofTest = (row) => !row.data || is(sameButForGaps, row, test, atTest);
+    const from = new Set(placed.filter(ofTest).map(({ id }) => atTest(id)));
     const learnt = test ? test.ids.filter((_, k) => from.has(k)) : [];
+    const strange = [...new Set(placed.filter((row) => !ofTest(row)).map(({ id }) => id))];
     const unsure = test ? [...new Set(lessons(fitted).filter(({ id, data }) => !data && atCal(id) !== undefined && atTest(id) !== undefined).map(({ id }) => id))] : [];
     // (Also from hidden samples that are not in this test set; one that is here and shown is no secret.)
-    const here = ({ id, data, i }) => atTest(id) !== undefined && (!data || sameSpectrum(data, i, test, atTest(id)));
+    const here = ({ id, data, i }) => atTest(id) !== undefined && (!data || sameButForGaps(data, i, test, atTest(id)));
     const secret = [...new Set([...(heldBack ? learnt : []), ...others.filter((row) => confirmation.isHidden(row.id) && !here(row) && !(row.data && confirmation.known(row.data, row.i))).map(({ id }) => id)])];
     if (secret.length) throw reportError("Data", `The model was fitted on ${countOf(secret.length, "row")} with the ${secret.length === 1 ? "ID of a test sample" : "IDs of test samples"} (${listed(secret)}), and the results of the test set are held back: give a model that is fitted on the calibration set alone.${wayOut}`);
-    return { confirmation, heldBack, test, forModel, inBoth, alike, ids, learnt, unsure };
+    if (heldBack && strange.length) throw reportError("Data", `The model was fitted on ${countOf(strange.length, "row")} with the ${strange.length === 1 ? "ID" : "IDs"} of test samples (${listed(strange)}) and with spectra that neither cal nor the test set has, so this report cannot tell whether ${strange.length === 1 ? "that is a test sample" : "those are test samples"}, and the results of the test set are held back: give cal as the model was fitted on it.${wayOut}`);
+    const overruled = [...new Set(others.filter((row) => confirmation.overruled(row.id) && !here(row) && !(row.data && confirmation.known(row.data, row.i))).map(({ id }) => id))];
+    if (overruled.length) confirmation.checks.push({ rule: "hidden by the page", flagged: true, sentence: `The page hides the results of samples with the IDs of ${countOf(overruled.length, "row")} that this model has learnt from (${listed(overruled)}), and this report is made of it because its option confirmation says so.` });
+    return { confirmation, heldBack, test, forModel, inBoth, alike, ids, learnt, unsure, strange };
   }
 
   /** Whether `cal` has the ids of the rows of the fit, in any order. */
@@ -747,7 +772,7 @@ export function functions(needs) {
   }
 
   /** The checks of which rows the model has seen, and of its fit. `error`: what is computed from cal; `counted`: the rows that the fit left out and it counts. */
-  function rowChecks(fitted, { ids, learnt, unsure, inBoth, alike, heldBack, test }, sameRows, error, add, counted = []) {
+  function rowChecks(fitted, { ids, learnt, unsure, strange, inBoth, alike, heldBack, test }, sameRows, error, add, counted = []) {
     if (ids && !sameRows) add("rows of the fit", true, `These are not the rows the model was fitted on: what is called calibration here, ${error} too, is of the rows given to this report.`);
     else if (!ids) add("rows of the fit", false, `This model (${fitted.modelType ?? "of its kind"}) does not record the rows it was fitted on, so the report cannot tell whether cal holds them${heldBack ? ", nor whether it has learnt from the test samples" : ""}.`);
     if (fitted.numOmittedRows) add("rows without a reference", false, `The model left out ${countOf(fitted.numOmittedRows, "row")} without a reference value${fitted.responseNames?.length > 1 ? " of every response" : ""} (missingY: "omit"); its limits for calibration samples are of the others alone, so all samples are held against those for new ones here.${counted.length ? ` ${counted.length} of them ${counted.length === 1 ? "has" : "have"} a value of this response (${listed(counted)}): ${error} and what goes with it count ${counted.length === 1 ? "it" : "them"}, though the model was not fitted on ${counted.length === 1 ? "it" : "them"}.` : ""}`);
@@ -755,6 +780,7 @@ export function functions(needs) {
     if (doubts.length) add("doubts about the fit", true, `The numbers of this model are in doubt: ${[...new Set(doubts)].join("; ")}.`);
     if (learnt.length) add("test samples in the fit", true, `The model was fitted on ${countOf(learnt.length, "row")} with the ${learnt.length === 1 ? "ID of a test sample" : "IDs of test samples"} (${listed(learnt)}): for these the test is not independent.`);
     if (unsure.length) add("test samples in the fit", heldBack, `The calibration set and the test set share ${countOf(unsure.length, "ID")} (${listed(unsure)}), and this model does not record the spectra it learnt from, so the report cannot tell which of the two samples ${unsure.length === 1 ? "that was" : "those were"}.`);
+    if (strange.length) add("test samples in the fit", false, `The model was fitted on ${countOf(strange.length, "row")} with the ${strange.length === 1 ? "ID" : "IDs"} of test samples (${listed(strange)}) and with spectra that neither set has: the report cannot tell whether ${strange.length === 1 ? "that is another sample with this ID, or the same one" : "those are other samples with these IDs, or the same ones"} with a changed spectrum.`);
     if (alike.length) add("test samples in calibration", false, `${countOf(alike.length, "test sample")} ${alike.length === 1 ? "has" : "have"} the same values as a calibration sample (${listed(alike.map((k) => test.ids[k]))}): with ${countOf(test.cols, "variable")} that can be chance, or one sample in both sets.`);
     if (inBoth.length) add("test samples in calibration", true, `${countOf(inBoth.length, "test sample")} ${isAre(inBoth.length)} in the calibration set too, with the same spectrum (${listed(inBoth.map((k) => test.ids[k]))}): for these the test is not independent.`);
   }
