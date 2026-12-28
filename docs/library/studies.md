@@ -984,7 +984,7 @@ table(pw.doe.planRunSheet(plan).runs);
 - Not when: The model does not follow the data: the probabilities are only as good as its shape and its residual SD; with no spare runs it is refused. They also take each run to have its own error: do not trust them if a factor was set only now and then (hardToChange). A setting whose mean just meets a limit fails about every second time. Settings are taken as held exactly; if yours wander, stay further inside. The whole rectangle is judged, also corners a constraint kept out of the plan.
 - Also called: qbd, ich q8, monte carlo, probability, proven acceptable range, specification, robust, operating region
 - Needs: plan
-- Compare with: desirability, fitResponseSurface, design
+- Compare with: desirability, fitResponseSurface, design, designSpace+plotDesignSpace
 - Evidence: doe_patworks.json#designSpace.designSpaceJointProbabilityUsesResidualCovariance; doe_reference.json#designSpace[one response, DFE 14, predictive]
 
 | Option | What it does | Unit | Default | Start with |

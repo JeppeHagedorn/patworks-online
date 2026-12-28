@@ -52,7 +52,9 @@
 //   errors { x, y, low, high, axis }    from low to high along `axis` ("y")
 //   lines  { x, y, count, dash, thin }  y: count lines of x.length values, flat;
 //                                 a value that is not finite breaks its line, one
-//                                 alone is a dot. `thin`: 1.25 px, however few
+//                                 alone is a dot. `thin`: 1.25 px, however few.
+//                                 Over cells, whose colours it may have, each has
+//                                 the ground of the page on both sides
 //   arrows { x, y, x0, y0 }       to (x, y), from (x0, y0): lists, or one place
 //                                 for all, (0, 0) if not said
 //   points { x, y, shape, area, thin }  circle, square, triangle or diamond, one
@@ -586,7 +588,15 @@ const MARKS = {
       c.lineJoin = c.lineCap = "round";
       c.lineWidth = m.dash ? 1.5 : m.thin || (all > FEW[0] && m.count > 1) ? 1.25 : 2;
       c.globalAlpha = all > FEW[1] && m.count > 1 && !m.thin ? 0.6 : 1;
+      const over = chart.panel.marks.some(({ mark }) => mark === "cells");
       for (const i of turns(m)) {
+        if (over) {
+          c.save();
+          Object.assign(c, { strokeStyle: chart.theme.surface, lineWidth: c.lineWidth + 2, globalAlpha: 0.75 });
+          c.setLineDash([]);
+          trace(c, chart, m.x, m.y, i * m.x.length);
+          c.restore();
+        }
         c.strokeStyle = colourOf(chart, m, i);
         trace(c, chart, m.x, m.y, i * m.x.length);
       }

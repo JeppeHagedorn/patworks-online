@@ -42,5 +42,6 @@
  "run chart": ["trajectory"],
  "ewma plot": ["plotResidualControlChart"],
  "figure of two instruments": ["transfer"],
- "figure alignment": ["plotSpectralRegistration"]
+ "figure alignment": ["plotSpectralRegistration"],
+ "contour plot": ["designSpace+plotDesignSpace"]
 }

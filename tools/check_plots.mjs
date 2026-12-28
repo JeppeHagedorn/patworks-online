@@ -3339,6 +3339,142 @@ console.log("\nplots.spectralRegistration(): PATworks' own test, and register()\
   }), []);
 }
 
+const { designSpace } = pw.plots;
+/** Whether every point of a line of equal value lies on a side of the grid where the value, taken evenly between the two ends, is that one; and whether each line is closed or ends at the edge or beside a gap. */
+const contourFaults = ({ x, y }, xs, ys, values, level) => {
+  const faults = [];
+  const n = xs.length;
+  const on = (list, v) => list.findIndex((other) => Math.abs(other - v) <= 1e-9 * Math.max(1, Math.abs(v)));
+  const cellOf = (list, v) => list.findIndex((other, k) => k + 1 < list.length && (v - other) * (v - list[k + 1]) <= 0);
+  const valueAt = (px, py) => {
+    const [j, i] = [on(xs, px), on(ys, py)];
+    if (j < 0 && i < 0) return NaN;
+    const [k, l] = [j < 0 ? cellOf(xs, px) : j, i < 0 ? cellOf(ys, py) : i];
+    if (j < 0) return values[l * n + k] + ((px - xs[k]) / (xs[k + 1] - xs[k])) * (values[l * n + k + 1] - values[l * n + k]);
+    if (i < 0) return values[l * n + k] + ((py - ys[l]) / (ys[l + 1] - ys[l])) * (values[(l + 1) * n + k] - values[l * n + k]);
+    return values[l * n + k];
+  };
+  const lines = [[]];
+  Array.from(y).forEach((v, i) => (Number.isFinite(v) ? lines.at(-1).push([x[i], v]) : lines.push([])));
+  for (const line of lines) {
+    for (const [px, py] of line) if (!(Math.abs(valueAt(px, py) - level) <= 1e-9 * Math.max(1, Math.abs(level)))) faults.push(`${px}, ${py} has ${valueAt(px, py)}`);
+    const [first, last] = [line[0], line.at(-1)];
+    if (first[0] === last[0] && first[1] === last[1]) continue;
+    for (const [px, py] of [first, last]) {
+      const edge = [xs[0], xs.at(-1)].some((v) => Math.abs(v - px) < 1e-9) || [ys[0], ys.at(-1)].some((v) => Math.abs(v - py) < 1e-9);
+      const [k, l] = [cellOf(xs, px), cellOf(ys, py)];
+      const beside = [-1, 0, 1, 2].some((a) => [-1, 0, 1, 2].some((b) => Number.isNaN(values[(l + a) * n + k + b])));
+      if (!edge && !beside) faults.push(`a line ends at ${px}, ${py}, in the middle`);
+    }
+  }
+  return faults;
+};
+/** Whether a line crosses every side of the grid that the value `level` lies on, each once: how many it has too few or too many. A square with a gap at a corner is left out. */
+const crossingsMissed = ({ x, y }, xs, ys, values, level) => {
+  const n = xs.length;
+  const wanted = new Set();
+  const above = (i) => values[i] >= level;
+  for (let i = 0; i + 1 < ys.length; i++) {
+    for (let j = 0; j + 1 < n; j++) {
+      const at = i * n + j;
+      if ([at, at + 1, at + n, at + n + 1].some((k) => !Number.isFinite(values[k]))) continue;
+      for (const [a, b] of [[at, at + 1], [at + n, at + n + 1], [at, at + n], [at + 1, at + n + 1]]) if (above(a) !== above(b)) wanted.add(`${a} ${b}`);
+    }
+  }
+  let [points, start] = [0, 0];
+  for (let i = 0; i <= y.length; i++) {
+    if (i < y.length && Number.isFinite(y[i])) continue;
+    points += i - start - (x[start] === x[i - 1] && y[start] === y[i - 1] ? 1 : 0); // (a closed line ends where it began)
+    start = i + 1;
+  }
+  return points - wanted.size;
+};
+/** The area within closed lines, by the formula of the trapezes. */
+const areaOf = ({ x, y }) => {
+  let sum = 0;
+  for (let i = 1; i < x.length; i++) if (Number.isFinite(y[i]) && Number.isFinite(y[i - 1])) sum += (x[i - 1] * y[i] - x[i] * y[i - 1]) / 2;
+  return Math.abs(sum);
+};
+console.log("\nplots.designSpace(): PATworks' own tests, NumPy, and what a line of equal value must be\n");
+{
+  const { surface: hand, probability } = processes.designSpace;
+  const factors = pw.doe.factorSchema(hand.names, { bounds: hand.bounds, units: hand.units });
+  const plan = await pw.doe.design(factors, { family: "full-factorial", centerPoints: hand.center, randomize: false });
+  const y = plan.codedRuns.map((run) => hand.coefficients[0] + hand.coefficients[1] * run.Temperature + hand.coefficients[2] * run.pH);
+  const surface = await pw.doe.fitResponseSurface(factors, plan.physicalRuns, y);
+  const figure = await designSpace(plan, surface);
+  sound("a plan and its surface", figure);
+  const [runs, grid] = figure.tables;
+  is("a row for each run, with the settings and how often they were run", [column(runs, hand.xLabel), plan.runTypes.map((kind, i) => (kind === "center" ? column(runs, "Runs there")[i] : null)).filter(Boolean)], [plan.physicalRuns.map((run) => run.Temperature), [3, 3, 3]]);
+  within("the prediction at the runs, and the range on the grid", Math.max(apart(column(runs, "Predicted"), y), apart(figure.info.responseRange, hand.range)), hand.tol);
+  is("the axes, one kind of point for each kind of run, five points", [figure.panels[0].x.label, figure.panels[0].y.label, labels(figure), figure.info.numPoints, marksOf(figure, "points")[0].area.at(-1)], [hand.xLabel, hand.yLabel, ["Design (4)", "Centre (3)"], 5, 2]);
+  is("round values between the lowest and the highest", figure.info.levels, [44, 46, 48, 50, 52, 54, 56]);
+  const pointsOnly = await designSpace(plan);
+  sound("a plan alone", pointsOnly);
+  is("without a surface there is no map", [marksOf(pointsOnly, "cells").length, pointsOnly.info.numPoints, column(pointsOnly.tables[0], "Predicted")], [0, 5, undefined]);
+  is("a table of runs with the surface is as the plan, but for the kinds", [apart(column((await designSpace(plan.physicalRuns, surface)).tables[1], "pH"), column(grid, "pH")), labels(await designSpace(plan.physicalRuns, surface))], [0, ["Design (7)"]]);
+
+  // NumPy's quadratic surface, and its lines.
+  const made = reference.process.surface;
+  const table = made.runs.map(([Temperature, pH]) => ({ Temperature, pH }));
+  const bent = await pw.doe.fitResponseSurface(factors, table, made.y, { model: "quadratic" });
+  const coarse = await designSpace(table, bent, { gridSize: made.gridSize });
+  sound("a quadratic surface", coarse);
+  within("NumPy's predictions at the runs and over the grid", Math.max(apart(column(coarse.tables[0], "Predicted"), made.predicted), apart(coarse.tables[1].matrix.values, made.grid)), 1e-11);
+  const fine = await designSpace(table, bent);
+  const map = fine.tables[1];
+  const faults = fine.info.levels.flatMap((level, k) => contourFaults(marksOf(fine, "lines")[k], Array.from(map.matrix.columns), Array.from(column(map, "pH")), map.matrix.values, level));
+  is(`every point of the ${fine.info.levels.length} lines has its value, and each line is closed or ends at the edge`, [marksOf(fine, "lines").length, faults], [fine.info.levels.length, []]);
+  is("... and they cross every side of the grid where they should, once", fine.info.levels.map((level, k) => crossingsMissed(marksOf(fine, "lines")[k], map.matrix.columns, column(map, "pH"), map.matrix.values, level)), fine.info.levels.map(() => 0));
+
+  // Three factors: one is held; two responses: one is named.
+  const three = pw.doe.factorSchema(["A", "B", "Site"], { types: ["continuous", "continuous", "categorical"], levels: [null, null, ["north", "south"]] });
+  const wide = await pw.doe.design(three, { family: "full-factorial" });
+  const twoOf = await pw.doe.fitResponseSurface(three, wide.physicalRuns, wide.physicalRuns.map((run) => [run.A + (run.Site === "south" ? 5 : 0), 10 * run.B]));
+  const [north, south, other] = await Promise.all([{ response: 1 }, { response: 1, fixed: { Site: "south" } }, { response: 2 }].map((options) => designSpace(wide, twoOf, options)));
+  sound("a third factor held", south);
+  within("it is held where it is said, or at its first level", Math.max(apart(north.info.responseRange, [-1, 1]), apart(south.info.responseRange, [4, 6]), apart(other.info.responseRange, [-10, 10])), 1e-12);
+  is("the card says at what", [north.card, south.card, other.panels[0].scale.label], [["Held at Site = north"], ["Held at Site = south"], "Response 2"]);
+
+  // Where the probability is known.
+  const { names, bounds, units, runs: rows, y: both, specs, options } = probability;
+  const spaces = pw.doe.factorSchema(names, { bounds, units });
+  const settings = rows.map((row) => Object.fromEntries(names.map((one, k) => [one, row[k]])));
+  const rsm = await pw.doe.fitResponseSurface(spaces, settings, both, { model: "quadratic" });
+  const result = await pw.doe.designSpaceMC(rsm, specs, options);
+  const chance = await designSpace(result, { designRuns: settings });
+  sound("PATworks' two responses", chance);
+  is("the map is the joint probability, with its line, the runs and the best setting", [same(chance.tables[0].matrix.values, result.jointProbability.X), labels(chance), chance.panels[0].scale.domain, marksOf(chance, "points").map(({ x }) => x.length)], [true, ["P = 90 %", `Most reliable setting (${+(100 * result.bestOperatingPoint.jointProbability).toPrecision(3)} %)`, "Runs (25)"], [0, 1], [25, 1]]);
+  const [line] = marksOf(chance, "lines");
+  is("the line is where the probability is the least that is asked for", contourFaults(line, Array.from(result.axis1), Array.from(result.axis2), result.jointProbability.X, 0.9), []);
+  within("a line around the points within: as much of the map as of the grid, to a cell on each side", Math.abs(areaOf(line) / (40 * 200) - result.designSpaceFraction), 0.06);
+  const single = await designSpace(await pw.doe.designSpaceMC(rsm, specs, { ...options, plotFactors: ["Speed"] }));
+  sound("one factor", single);
+  is("... is a line over it, with the limit", [marksOf(single, "lines").length, marksOf(single, "rule")[0].at, single.panels[0].y.domain], [1, 0.9, [0, 1.04]]);
+  const never = await designSpace(await pw.doe.designSpaceMC(rsm, [[200, null], [null, null]], options));
+  sound("limits that nothing meets", never);
+  is("... have no line, and the note says why", [marksOf(never, "lines").length, /^P is below 90 % everywhere/.test(never.note)], [0, true]);
+  const mixture = await pw.doe.design(pw.doe.factorSchema(["a", "b", "c"], { types: ["mixture", "mixture", "mixture"] }), { family: "mixture" });
+  sound("the runs of a mixture", await designSpace(mixture));
+
+  is("calls are refused, each with its reason", await unrefused(designSpace, {
+    "a factor that is not there": [[plan, { factors: ["Temperature", "Nope"] }], new RegExp(`\\(Temperature and pH\\).*\\(${hand.error}\\)`)],
+    "one factor": [[plan, { factors: ["pH"] }], /names of two factors/],
+    "a category": [[wide, { factors: ["A", "Site"] }], /names of two factors that are numbers \(A and B\)/],
+    "nothing": [[], /patworks:plot:DesignInput/],
+    "a table of runs without a surface": [[plan.physicalRuns], /patworks:plot:DesignInput/],
+    "a surface that is none": [[plan, 3], /patworks:plot:DesignSurface/],
+    "a setting that is no factor": [[wide, twoOf, { response: 1, fixed: { site: "south" } }], /\(Site\), and "site" is none/],
+    "two responses": [[wide, twoOf], /^SEVERAL_RESPONSES.*has 2.*\{ response: 1 \}/],
+    "a third response": [[wide, twoOf, { response: 3 }], /from 1 to 2; got 3/],
+    "a grid of 4": [[plan, surface, { gridSize: 4 }], /from 5 to 500; got 4/],
+    "PATworks' label": [[plan, surface, { responseName: "Yield" }], /responseName/],
+    "a surface beside a result": [[result, surface, {}], /takes no other/],
+    "runs of other factors": [[result, { designRuns: plan.physicalRuns }], /Temperature and Speed.*patworks:plotting:InvalidDesignSpace/],
+    "options of a plan for a result": [[result, { gridSize: 9 }], /gridSize/],
+  }), []);
+}
+
 // --------------------------------------------------------- several responses
 
 {
@@ -3458,6 +3594,10 @@ const charted = pw.residualControlChart().fit(Array.from(cal.y).slice(0, 9)).upd
 await called("plots.transfer(): the arguments of a call", (d) => pw.plots.transfer(d, d.take([...d.ids.keys()].reverse())), { data: cal });
 const anchored = await pw.piecewiseSpectralRegistration({ anchorWindows: [[900, 1050], [1150, 1250]], maxShift: 20 }).fit(cal);
 await called("plots.spectralRegistration(): the arguments of a call", (d) => pw.plots.spectralRegistration(anchored, d, { row: "C3" }), { data: cal });
+const factorsOf = pw.doe.factorSchema(["a", "b"], { bounds: [[0, 1], [0, 1]] });
+const planned = await pw.doe.design(factorsOf, { family: "full-factorial", replicates: 2 });
+const surfaced = await pw.doe.fitResponseSurface(factorsOf, planned.physicalRuns, planned.physicalRuns.map(({ a, b }, i) => a + b + 0.1 * Math.sin(i)));
+const chances = await pw.doe.designSpaceMC(surfaced, [0.5, null], { gridSize: 7, numSimulations: 100 });
 {
   // Predictions, reference and options, changed right after the call.
   const given = () => [{ mine: Array.from(cal.y, (v) => v + 0.5), "cross-validation": Array.from(cal.y, (v) => 2 * v) }, new pw.Dataset({ ...cal, y: cal.y.slice() }), { metrics: "compact", title: "Mine" }];
@@ -3546,8 +3686,10 @@ await called("plots.spectralRegistration(): the arguments of a call", (d) => pw.
     "transfer(a, b, c)": () => pw.plots.transfer(cal, cal, cal),
     "transfer(a, b, { view })": () => pw.plots.transfer(cal, cal, { view: "spectra" }),
     "spectralRegistration(fitted, data)": () => pw.plots.spectralRegistration(anchored, cal, { row: 1 }),
+    "designSpace(plan, surface)": () => pw.plots.designSpace(planned, surfaced),
+    "designSpace(result)": () => pw.plots.designSpace(chances, { designRuns: planned.physicalRuns }),
   };
-  const held = () => JSON.stringify([cal, beer, ofBeer.trainIds, pca.trainIds, pca.scores, cv.predictions, ofBeer.keptColumns, ofBeer.outputAxis, ofBeer.calibration.ids, kindsOfBeer.scores, kindsOfBeer.outputAxis, chosen, search.supportMask, search.intervals, resampled, ofBeer.coef, pca.axis, pca.components, pca.explainedVarianceRatio, carlo, compared, shuffled, kindsOfBeer.centroids, kindsOfBeer.classes, ofKinds.simca.classes, detected, charted, anchored.referenceSpectrum, anchored.outputAxis, anchored.anchorNames, anchored.referencePositions]);
+  const held = () => JSON.stringify([cal, beer, ofBeer.trainIds, pca.trainIds, pca.scores, cv.predictions, ofBeer.keptColumns, ofBeer.outputAxis, ofBeer.calibration.ids, kindsOfBeer.scores, kindsOfBeer.outputAxis, chosen, search.supportMask, search.intervals, resampled, ofBeer.coef, pca.axis, pca.components, pca.explainedVarianceRatio, carlo, compared, shuffled, kindsOfBeer.centroids, kindsOfBeer.classes, ofKinds.simca.classes, detected, charted, anchored.referenceSpectrum, anchored.outputAxis, anchored.anchorNames, anchored.referencePositions, planned, surfaced, chances]);
   const before = held();
   const reached = [];
   for (const [what, call] of Object.entries(calls)) {

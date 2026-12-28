@@ -6168,6 +6168,7 @@ plot(await pw.plots.trajectory(model, beer, { chart: "shewhart" }));           /
 plot(await pw.plots.residualControlChart(charted));                            // of chart.update(residuals)
 plot(await pw.plots.transfer(first, second, transferred));                     // two instruments
 plot(await pw.plots.spectralRegistration(registration, raman, { row: "S1" }));
+plot(await pw.plots.designSpace(plan, surface));                               // of pw.doe; also of designSpaceMC()
 ```
 
 PATworks' plots (`patworks.plot`, `patworks.plotting`), one after the other: the
@@ -6417,6 +6418,14 @@ said in the note.
 `plotting.plotSpectralRegistration` (`pw.plots.spectralRegistration`): one spectrum,
 the reference and the aligned one, with the numbers of `register()`; the anchor that
 PATworks' test takes away is named as missing. On a falling axis it is the same.
+
+`plot.designSpace` and `plotting.plotDesignSpace` are one function: a plan, with or
+without its fitted surface, or the result of `designSpaceMC()`. What PATworks' tests
+state holds; a quadratic surface is `numpy.linalg.lstsq`'s to 10⁻¹¹. The lines of
+equal value are made here (marching squares): each of their points has the value
+between its two neighbours, they cross every side of the grid where they should and
+no other, and end only at the edge or beside a gap. MATLAB's own were not compared,
+and it chooses other values for them.
 
 A figure holds at most 2.5 million values, and those of one run at most 120 MB.
 Only the figures near what is on screen hold a bitmap, as Safari allows a page

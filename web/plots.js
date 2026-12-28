@@ -4642,6 +4642,285 @@ export function functions({ Dataset, PatworksError, engineCall, fitSteps, format
     };
   }
 
+  /**
+   * Where a map has the value `level`: lines as lists of x and y, with a gap
+   * between one and the next. `values`: row by row, a row for each of `ys`, a
+   * column for each of `xs`; between two neighbours the value goes evenly from
+   * one to the other, and a square with a value missing at a corner has no
+   * line. Where two corners across from each other are above and the two others
+   * below, the mean of the four says which are joined. A line ends at the edge
+   * of the map or beside a gap, or it is closed.
+   */
+  function contourOf(xs, ys, values, level) {
+    const [m, n] = [ys.length, xs.length];
+    const at = (i, j) => values[i * n + j];
+    // Each side of a square has a number: twice that of its first corner, and 1 more for one that goes up.
+    const met = new Map();
+    const join = (one, other) => {
+      for (const [a, b] of [[one, other], [other, one]]) met.set(a, [...(met.get(a) ?? []), b]);
+    };
+    for (let i = 0; i + 1 < m; i++) {
+      for (let j = 0; j + 1 < n; j++) {
+        const corners = [at(i, j), at(i, j + 1), at(i + 1, j + 1), at(i + 1, j)];
+        if (!corners.every(Number.isFinite)) continue;
+        const [a, b, c, d] = corners.map((v) => v >= level);
+        const [low, right, high, left] = [2 * (i * n + j), 2 * (i * n + j + 1) + 1, 2 * ((i + 1) * n + j), 2 * (i * n + j) + 1];
+        const crossed = [...(a !== b ? [low] : []), ...(b !== c ? [right] : []), ...(c !== d ? [high] : []), ...(d !== a ? [left] : [])];
+        if (crossed.length === 2) join(...crossed);
+        else if (crossed.length === 4) {
+          const middle = corners.reduce((sum, v) => sum + v / 4, 0) >= level;
+          if (middle === a) join(low, right), join(high, left);
+          else join(low, left), join(right, high);
+        }
+      }
+    }
+    /** Where the level lies on a side. */
+    const placeOf = (side) => {
+      const [i, j] = [Math.floor((side >> 1) / n), (side >> 1) % n];
+      const [k, l] = side & 1 ? [i + 1, j] : [i, j + 1];
+      const [u, v] = [at(i, j), at(k, l)];
+      const part = Math.min(1, Math.max(0, (level - u) / (v - u)));
+      return [xs[j] + part * (xs[l] - xs[j]), ys[i] + part * (ys[k] - ys[i])];
+    };
+    const lines = [];
+    const follow = (start) => {
+      const line = { x: [], y: [] };
+      for (let side = start; side !== undefined; ) {
+        const [x, y] = placeOf(side);
+        line.x.push(x), line.y.push(y);
+        const next = met.get(side).pop();
+        if (next !== undefined) met.get(next).splice(met.get(next).indexOf(side), 1);
+        side = next;
+      }
+      lines.push(line);
+    };
+    // The open ones from an end, then those that are left, which are closed.
+    for (const [side, others] of met) if (others.length === 1) follow(side);
+    for (const [side, others] of met) if (others.length) follow(side);
+    return { ...broken(lines), count: lines.length };
+  }
+  /** The ends of a range as they are written beside a scale of colours: to a thousandth of it. */
+  function legible([low, high]) {
+    const step = 10 ** (Math.floor(Math.log10(high - low)) - 3);
+    return high > low && Number.isFinite(step) && step > 0 ? [low, high].map((v) => rounded(Math.round(v / step) * step, 12) || 0) : [low, high];
+  }
+  /** One mark for each level that is in the map: a thin line. */
+  const contourMarks = (xs, ys, values, levels) => levels.map((level) => contourOf(xs, ys, values, level)).filter(({ count }) => count).map(({ x, y }) => ({ mark: "lines", x, y, count: 1, thin: true, colour: "ink", quiet: true }));
+
+  /** Round values within a range, at even steps: about eight. */
+  function roundLevels([low, high]) {
+    const rough = (high - low) / 8;
+    if (!(rough > 0)) return [];
+    const ten = 10 ** Math.floor(Math.log10(rough));
+    const step = ten * [1, 2, 2.5, 5, 10].find((v) => v * ten >= rough * (1 - 1e-9));
+    const first = Math.floor(low / step);
+    const near = 1e-9 * (high - low); // (what is at an end but for rounding is no line)
+    return Array.from({ length: Math.ceil(high / step) - first + 1 }, (_, k) => rounded((first + k) * step, 12)).filter((v) => v > low + near && v < high - near);
+  }
+
+  const RUN_SHAPES = { design: "circle", center: "square", forced: "triangle" };
+  const RUN_NAMES = { design: "design", center: "centre", forced: "forced" };
+
+  /** The settings of one factor in a table of runs, a list of rows or an object of columns; null when it is not there. */
+  function settingsOf(runs, factor) {
+    const list = Array.isArray(runs) ? (runs.every((run) => run !== null && typeof run === "object" && factor in run) ? runs.map((run) => run[factor]) : null) : isList(runs?.[factor]) ? Array.from(runs[factor]) : null;
+    return list?.every((value) => typeof value === "number") ? list : null;
+  }
+
+  /** Runs as points, one for each different setting and kind of run, larger where there are several: { mark, legend, points }. `names`: of the runs. */
+  function runsAt(x, y, kinds, names, table) {
+    const groups = new Map();
+    x.forEach((v, i) => {
+      const key = `${v} ${y[i]} ${kinds[i]}`;
+      if (Number.isFinite(v) && Number.isFinite(y[i])) (groups.get(key) ?? groups.set(key, []).get(key)).push(i);
+    });
+    const points = [...groups.values()];
+    const [first, own] = [points.map(([i]) => i), [...new Set(kinds)]];
+    const replicates = x.map((v, i) => groups.get(`${v} ${y[i]} ${kinds[i]}`)?.length ?? 0);
+    return {
+      replicates,
+      count: points.length,
+      mark: { mark: "points", x: first.map((i) => x[i]), y: first.map((i) => y[i]), colour: "ink", shape: first.map((i) => RUN_SHAPES[kinds[i]] ?? "diamond"), area: points.map((some) => Math.min(9, 1 + 0.5 * (some.length - 1))), names: points.map((some) => `${names[some[0]]}${some.length > 1 ? ` and ${some.length - 1} more` : ""}`), rows: first, table },
+      legend: own.map((kind) => ({ label: `${capital(RUN_NAMES[kind] ?? kind)} (${kinds.filter((one) => one === kind).length})`, colour: "ink", shape: RUN_SHAPES[kind] ?? "diamond" })),
+    };
+  }
+  /** A little more than a range, so that a point at its end is whole. */
+  const aroundRange = (...lists) => roomy(rangeOf(...lists), 0.04);
+
+  /**
+   * designSpace(plan, surface, { factors, fixed, gridSize, response, title,
+   * subtitle }): where in the space of two factors the runs of a plan of
+   * pw.doe.design() lie, and over it, with a fitted surface of
+   * pw.doe.fitResponseSurface(), the predicted response as a map
+   * (patworks.plot.designSpace). With a surface the plan may be a table of runs
+   * alone. `factors`: the names of two that are numbers, the first two if not
+   * said; `fixed`: the settings of the others, the middle of their range or
+   * their first level if not said; `gridSize`: points of the map each way;
+   * `response`: the number of the response, from 1, needed of a surface of
+   * several, which have no names.
+   *
+   * designSpace(result, { designRuns, title, subtitle }), of what
+   * pw.doe.designSpaceMC() gives: the probability that every response is within
+   * its limits, with the line at the least one that is asked for, and the most
+   * reliable setting (plotting.plotDesignSpace); a line over one factor.
+   * `designRuns`: a table of runs to draw over the map.
+   */
+  async function designSpace(plan, surface, options) {
+    const name = "plots.designSpace()";
+    if (isPlain(plan) && plan.jointProbability && isList(plan.plotFactors) && plan.axis1) return probabilityMap(name, plan, ...dataFirst(surface, options));
+    if (options === undefined && isPlain(surface)) [surface, options] = [undefined, surface];
+    options ??= {};
+    onlyOptions(name, options, ["factors", "fixed", "gridSize", "response", "title", "subtitle"]);
+    const { factors: asked, fixed: given, gridSize = 60, response } = options;
+    const modelled = surface !== undefined && surface !== null;
+    if (modelled && !(typeof surface.predict === "function" && surface.schema && surface.coefficients)) throw refuse("INVALID_OPTION", `The surface given to ${name} is what await pw.doe.fitResponseSurface(factors, runs, y) gives; ${whatWas(surface)}.`, "patworks:plot:DesignSurface");
+    const planned = isPlain(plan) && plan.physicalRuns && plan.schema?.names;
+    const isTable = Array.isArray(plan) ? plan.length > 0 && plan.every((run) => run !== null && typeof run === "object" && !isList(run)) : isPlain(plan) && Object.values(plan).length > 0 && Object.values(plan).every(isList);
+    if (!planned && !(modelled && isTable)) throw refuse("INVALID_OPTION", `${name} takes a plan of pw.doe.design(), a table of runs with the surface that was fitted on them, or the result of pw.doe.designSpaceMC(); ${whatWas(plan)}.`, "patworks:plot:DesignInput");
+    if (!Number.isInteger(gridSize) || gridSize < 5 || gridSize > 500) throw refuse("INVALID_OPTION", `gridSize of ${name} is a whole number from 5 to 500; got ${shown(gridSize)}.`);
+    const [runs, schema] = planned ? [plan.physicalRuns, plan.schema] : [plan, surface.schema];
+    const { names, types, bounds, units, levels } = schema;
+    const numeric = names.filter((_, k) => types[k] !== "categorical");
+    if ((asked === undefined || asked === null) && numeric.length < 2) throw refuse("INVALID_OPTION", `${name} needs two factors that are numbers, and this plan has ${numeric.length ? `only ${numeric[0]}` : "none"}.`, "patworks:plot:DesignFactors");
+    const factors = asked === undefined || asked === null ? numeric.slice(0, 2) : isList(asked) ? Array.from(asked) : [asked];
+    if (factors.length !== 2 || factors[0] === factors[1] || !factors.every((one) => numeric.includes(one))) throw refuse("INVALID_OPTION", `factors of ${name} are the names of two factors that are numbers (${someOf(numeric)}); got ${shown(asked)}.`, "patworks:plot:DesignFactors");
+    if (modelled && types.includes("mixture")) throw refuse("UNSUPPORTED_MODEL", `${name} draws no surface over the parts of a mixture, which change together: draw the runs alone.`, "patworks:plot:DesignMixture");
+    const [first, second] = factors.map((one) => names.indexOf(one));
+    const labels = [first, second].map((k) => withUnit(names[k], units[k]));
+    const [x, y] = factors.map((one) => settingsOf(runs, one));
+    if (!x || !y) throw refuse("INVALID_OPTION", `The runs given to ${name} need a number for ${factors.join(" and ")} in every row.`, "patworks:plot:DesignInput");
+    const n = x.length;
+    const kinds = planned && plan.runTypes?.length === n ? plan.runTypes.map(String) : new Array(n).fill("design");
+    const runNames = planned && plan.runIds?.length === n ? plan.runIds.map(String) : x.map((_, i) => `Run ${i + 1}`);
+    const drawn = runsAt(x, y, kinds, runNames, 0);
+
+    const marks = [];
+    const fixed = {};
+    let grid = null;
+    let predicted = null;
+    if (modelled) {
+      const others = names.filter((one) => !factors.includes(one));
+      const odd = Object.keys(given ?? {}).find((key) => !others.includes(key));
+      if ((given !== undefined && given !== null && !isPlain(given)) || odd !== undefined) throw refuse("INVALID_OPTION", `fixed of ${name} has the settings of the factors that are not drawn (${others.length ? someOf(others) : "there is none"})${odd === undefined ? `; got ${shown(given)}` : `, and ${shown(odd)} is none of them`}.`, "patworks:plot:DesignFactors");
+      for (const one of others) {
+        const k = names.indexOf(one);
+        fixed[one] = given?.[one] ?? (types[k] === "categorical" ? levels[k][0] : (bounds[k][0] + bounds[k][1]) / 2);
+      }
+      const count = surface.coefficients.cols;
+      if ((response === undefined || response === null) && count > 1) throw refuse("SEVERAL_RESPONSES", `${name} draws one response, and this surface has ${count}: say which, as in { response: 1 }, counted from 1 in the order in which they were fitted.`, "patworks:plot:Response");
+      const j = (response ?? 1) - 1;
+      if (!Number.isInteger(j) || j < 0 || j >= count) throw refuse("INVALID_OPTION", `response of ${name} is the number of a response of the surface, from 1 to ${count}; got ${shown(response)}.`, "patworks:plot:Response");
+      const [xs, ys] = [first, second].map((k) => Float64Array.from(evenEdges(bounds[k][0], bounds[k][1], gridSize - 1)));
+      const size = gridSize * gridSize;
+      const { prediction } = await surface.predict(Object.fromEntries(names.map((one, k) => [one, Array.from({ length: size }, (_, i) => (k === first ? xs[i % gridSize] : k === second ? ys[Math.floor(i / gridSize)] : fixed[one]))])));
+      const values = Float64Array.from({ length: size }, (_, i) => prediction.X[i * count + j]);
+      const atRuns = await surface.predict(runs);
+      predicted = Float64Array.from({ length: n }, (_, i) => atRuns.prediction.X[i * count + j]);
+      const range = rangeOf(values) ?? [0, 1];
+      grid = { x: xs, y: ys, values, range, levels: roundLevels(range), response: j + 1, count };
+      marks.push({ mark: "cells", x: xs, y: ys, values, table: 1 }, ...contourMarks(xs, ys, values, grid.levels));
+    }
+    marks.push(drawn.mark);
+    const what = grid && grid.count > 1 ? `Response ${grid.response}` : "Response";
+    const held = Object.entries(fixed).map(([one, value]) => `${one} = ${typeof value === "number" ? numberText(value) : value}`);
+    const { title, subtitle } = headings(name, options, { title: "Design space", subtitle: [plan.provenance?.family, counted(n, "run"), ...(grid ? [`${surface.model} surface${grid.count > 1 ? ` of response ${grid.response}` : ""}`] : [])].filter(Boolean).join("  ·  ") });
+    const domain = (k, list) => aroundRange(bounds[k], list);
+    return {
+      figure: FORM,
+      kind: "designSpace",
+      title,
+      subtitle,
+      panels: [{
+        height: 420,
+        x: { label: labels[0], domain: domain(first, x) },
+        y: { label: labels[1], domain: domain(second, y) },
+        ...(grid && { scale: { map: "sequential", domain: legible(grid.range), label: what } }),
+        marks,
+      }],
+      legend: drawn.legend,
+      ...(held.length && { card: [`Held at ${held.slice(0, 3).join(", ")}${held.length > 3 ? ` and ${held.length - 3} more` : ""}`] }),
+      ...withNote([...(drawn.count < n ? ["A larger point is several runs with the same settings."] : []), ...(grid?.levels.length > 1 ? [`The lines lie ${numberText(grid.levels[1] - grid.levels[0])} apart, from ${numberText(grid.levels[0])} to ${numberText(grid.levels.at(-1))}.`] : [])]),
+      says: `${counted(n, "run")} at ${counted(drawn.count, "different setting")} of ${factors.join(" and ")}${grid ? `, over the predicted ${what.toLowerCase()}, which goes from ${numberText(grid.range[0])} to ${numberText(grid.range[1])}${held.length ? ` with ${someOf(held)}` : ""}` : ""}.`,
+      tables: [
+        { name: "Runs", columns: [{ name: "Run", values: runNames }, { name: labels[0], values: x }, { name: labels[1], values: y }, { name: "Kind", values: kinds.map((kind) => RUN_NAMES[kind] ?? kind) }, { name: "Runs there", values: drawn.replicates }, ...(predicted ? [{ name: "Predicted", values: predicted }] : [])] },
+        ...(grid ? [{ name: "Surface", columns: [{ name: labels[1], values: grid.y }], matrix: { columns: grid.x, values: grid.values } }] : []),
+      ],
+      info: { factors, numRuns: n, numPoints: drawn.count, model: modelled ? surface.model : "", fixed, responseRange: grid?.range ?? [NaN, NaN], gridSize, levels: grid?.levels ?? [] },
+    };
+  }
+
+  /** designSpace() of what pw.doe.designSpaceMC() gives. */
+  function probabilityMap(name, result, given, options) {
+    if (given !== undefined && given !== null) throw refuse("INVALID_OPTION", `What pw.doe.designSpaceMC() gives has its surfaces in it: ${name} takes no other beside it.`, "patworks:plotting:InvalidDesignSpace");
+    onlyOptions(`${name} of what designSpaceMC() gives`, options, ["designRuns", "title", "subtitle"]);
+    const { jointProbability: { X }, minProbability: least, plotFactors: factors, plotFactorUnits: units, axis1, axis2, designSpaceFraction: share, bestOperatingPoint: best, responseNames = [], numSimulations, mode, summaryTable = [], warnings = [] } = result;
+    const { designRuns } = options;
+    const labels = factors.map((one, k) => withUnit(one, units?.[k]));
+    const P = Float64Array.from(X);
+    const [x, y] = [Float64Array.from(axis1), Float64Array.from(axis2 ?? [])];
+    const flat = y.length > 0;
+    if (P.length !== x.length * (flat ? y.length : 1)) throw refuse("SHAPE_MISMATCH", `The result given to ${name} is not as pw.doe.designSpaceMC() gave it: ${P.length} probabilities for ${x.length}${flat ? ` x ${y.length}` : ""} settings.`, "patworks:plotting:InvalidDesignSpace");
+    const { title, subtitle } = headings(name, options, { title: "Design space", subtitle: [mode === "mean" ? "the process mean within its limits" : "one future run within its limits", counted(responseNames.length, "response"), `${numSimulations} draws`].join("  ·  ") });
+    const reached = P.some((v) => v >= least);
+    const crossed = reached && P.some((v) => v < least);
+    const at = `${factors.map((one) => `${one} ${numberText(best[one])}`).join(", ")}`;
+    const figure = {
+      figure: FORM,
+      kind: "designSpace",
+      title,
+      subtitle,
+      card: [`P of at least ${percent(least)}: ${numberText(100 * share)} % of the grid`, `Highest P ${numberText(100 * best.jointProbability)} %, at ${at}`],
+    };
+    const notes = [...warnings, ...(crossed || !flat ? [] : [reached ? `P is at least ${percent(least)} everywhere on this map: there is no line.` : `P is below ${percent(least)} everywhere on this map: there is no line.`])];
+    const says = `The probability that ${responseNames.length > 1 ? `all of ${someOf(responseNames)} are` : `${responseNames[0] ?? "the response"} is`} within the limits, over ${labels.join(" and ")}: it is at least ${percent(least)} on ${numberText(100 * share)} % of the grid, and highest, ${numberText(100 * best.jointProbability)} %, at ${at}.`;
+    const responses = summaryTable.length ? [{ name: "Responses", columns: [["Response", "cqa"], ["Lower limit", "lsl"], ["Upper limit", "usl"], ["Mean P", "meanGridCompliance"], ["Lowest P", "minGridCompliance"], ["Highest P", "maxGridCompliance"]].map(([column, field]) => ({ name: column, values: summaryTable.map((row) => row[field]) })) }] : [];
+    const info = { factors, minProbability: least, designSpaceFraction: share, best: { ...best }, mode, numSimulations, responseNames };
+    if (!flat) {
+      if (designRuns !== undefined && designRuns !== null) throw refuse("INVALID_OPTION", `designRuns of ${name} are drawn over a map of two factors, and this result has one.`, "patworks:plotting:InvalidDesignSpace");
+      return {
+        ...figure,
+        panels: [{ height: 320, x: { label: labels[0], domain: [x[0], x[x.length - 1]] }, y: { label: "Probability", domain: [0, 1.04] }, marks: [{ mark: "rule", axis: "y", at: least, colour: "limit", dash: true }, { mark: "lines", x, y: P, count: 1, colour: 1 }] }],
+        legend: [{ label: "All within the limits", colour: 1, shape: "line" }, { label: `At least ${percent(least)}`, colour: "limit", shape: "dash" }],
+        ...withNote(notes),
+        says,
+        tables: [{ name: "Probability", columns: [{ name: labels[0], values: x }, { name: "Probability", values: P }] }, ...responses],
+        info,
+      };
+    }
+    let runs = null;
+    if (designRuns !== undefined && designRuns !== null) {
+      const [a, b] = factors.map((one) => settingsOf(designRuns, one));
+      if (!a || !b) throw refuse("INVALID_OPTION", `designRuns of ${name} is a table of runs with a number for ${factors.join(" and ")} in each, as plan.physicalRuns; ${whatWas(designRuns)}.`, "patworks:plotting:InvalidDesignSpace");
+      runs = { x: a, y: b, ...runsAt(a, b, a.map(() => "design"), a.map((_, i) => `Run ${i + 1}`), 2) };
+    }
+    const boundary = crossed ? contourOf(x, y, P, least) : null;
+    return {
+      ...figure,
+      panels: [{
+        height: 420,
+        x: { label: labels[0], domain: aroundRange(x, runs?.x ?? []) },
+        y: { label: labels[1], domain: aroundRange(y, runs?.y ?? []) },
+        scale: { map: "sequential", domain: [0, 1], label: "Probability that all are within the limits" },
+        marks: [
+          { mark: "cells", x, y, values: P },
+          ...(boundary ? [{ mark: "lines", x: boundary.x, y: boundary.y, count: 1, colour: "ink", quiet: true }] : []),
+          ...(runs ? [runs.mark] : []),
+          { mark: "points", x: [best[factors[0]]], y: [best[factors[1]]], colour: 2, shape: "diamond", area: [2.5], names: ["Most reliable setting"], rows: [0], table: 1 },
+        ],
+      }],
+      legend: [...(boundary ? [{ label: `P = ${percent(least)}`, colour: "ink", shape: "line" }] : []), { label: `Most reliable setting (${numberText(100 * best.jointProbability)} %)`, colour: 2, shape: "diamond" }, ...(runs ? [{ label: `Runs (${runs.x.length})`, colour: "ink", shape: "circle" }] : [])],
+      ...withNote(notes),
+      says,
+      tables: [
+        { name: "Probability", columns: [{ name: labels[1], values: y }], matrix: { columns: x, values: P } },
+        { name: "Most reliable setting", columns: [...factors.map((one, k) => ({ name: labels[k], values: [best[one]] })), { name: "Probability", values: [best.jointProbability] }] },
+        ...(runs ? [{ name: "Runs", columns: [{ name: "Run", values: runs.x.map((_, i) => `Run ${i + 1}`) }, ...[runs.x, runs.y].map((values, k) => ({ name: labels[k], values })), { name: "Runs there", values: runs.replicates }] }] : []),
+        ...responses,
+      ],
+      info,
+    };
+  }
+
   // Each on copies of what it is given, taken as it is called.
   return Object.fromEntries(Object.entries({
     spectra, scores, predicted,
@@ -4650,6 +4929,6 @@ export function functions({ Dataset, PatworksError, engineCall, fitSteps, format
     residuals, blandAltman, qq, residualDistribution, intervals, innerRelation,
     outlierMap, distances, latentDiagnostics, regressionInfluence, outlierTriage, influence, mccvOutliers,
     comparison, permutation, classScores, confusion, detectionPerformance,
-    trajectory, residualControlChart: residualChart, transfer, spectralRegistration,
+    trajectory, residualControlChart: residualChart, transfer, spectralRegistration, designSpace,
   }).map(([name, make]) => [name, async (...given) => make(...given.map((value) => stable(value)))]));
 }

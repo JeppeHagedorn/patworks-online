@@ -14,7 +14,7 @@ What each status means:
 
 A page view reproduces the question a PATworks plot answers, not its options or its look. A plot is ported when `pw.plots` answers the same question with the same numbers, from a script and in the Library; its look and MATLAB's linked windows are not. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser; rows added in wave 10 were not judged (–). No status claims equality with MATLAB, which has not been run.
 
-Summary: 252 ported, 48 partly ported, 0 in progress, 5 planned, 4 waiting for a real need, 21 excluded, 13 page view, 22 page view in part, 20 no page view yet (of 385).
+Summary: 254 ported, 48 partly ported, 0 in progress, 5 planned, 4 waiting for a real need, 21 excluded, 13 page view, 22 page view in part, 18 no page view yet (of 385).
 
 The 385 rows name 405 of the 410 public functions and classes; the other 5 are old names kept for compatibility, noted at the row of the current name.
 
@@ -437,7 +437,7 @@ The 385 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `correlationLoadings` | ported | – | – | `pw.plots.correlationLoadings`: r of each variable with the scores of two components of `pls()`, `pcr()`, `plsda()` or `pw.pca()`, with the response or the classes; `highlight` takes names or places on the axis, not indices |
 | `cvCurve` | page view | – | – | `index.html#chart-rmse` (RMSEC and RMSECV), `index.html#chart-class-cv` (PLS-DA) |
 | `cvSchemes` | no page view yet | – | – | the designs themselves: `pw.makeSplits` |
-| `designSpace` | no page view yet | – | – | the numbers: `pw.doe.fitResponseSurface`, `pw.doe.designSpaceMC` |
+| `designSpace` | ported | – | – | `pw.plots.designSpace(plan, surface, { factors, fixed, gridSize, response })`: the runs of `pw.doe.design` by kind, larger where they are repeated, over the surface of `pw.doe.fitResponseSurface` as a map with lines at round values, where MATLAB fills 14 levels of its own choice; of several responses the one whose number `response` says (none: refused); a name in `fixed` that is no factor is refused; no `ResponseName`, `ResponseUnits` |
 | `distances` | ported | – | – | `pw.plots.distances`: a bar for each sample, `statistic: "t2"`, `"q"` (models and limits as `pw.plots.outlierMap`) or `"cooks"` (`pls()`, `pcr()`, `mlr()`; the samples the model was fitted on are found by their ids, else by their role); one response in place of `Response`. In the page: `index.html#chart-outliers`, `index.html#table-diagnostics`, `monitor.html#chart-tq` |
 | `effects` | no page view yet | – | – | its numbers are there: `pw.partialDependence()` and `pw.accumulatedLocalEffects()` |
 | `embedding` | no page view yet | – | – | its maps are there: `pw.tsne()` and `pw.umap()` |
@@ -491,7 +491,7 @@ The 385 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `OutlierTriagePlot` | partly ported | – | – | `pw.plots.outlierTriage`: reduced T² against reduced Q of a `pls()` or `pcr()` of one response, coloured by the class of `fitted.sampleDiagnostics()`, the area by Cook's distance; missing: the 3-D view, selecting samples. In the page: `index.html#table-diagnostics` |
 | `plotBootstrapCI` | ported | – | – | `pw.plots.bootstrap`, as `plot.bootstrap`: `column` takes up to six, a panel each (the first alone without it), `scores` with the range of all of them, and `threshold` for every quantity. Always bands for variables and bars for samples, not `Style`; a VIP above 1 whose interval is not is seen from the line, and has no mark of its own |
 | `plotCVSplits` | page view in part | – | – | `index.html#batch-card`: for a study with batches, which batches train and which are held out in every fold, with a batch on both sides outlined; by batch, not by sample; missing: studies without batches (there the fold of each sample is a column of the predictions CSV), repeats and gaps |
-| `plotDesignSpace` | no page view yet | – | – | the numbers: `pw.doe.designSpaceMC` |
+| `plotDesignSpace` | ported | – | – | `pw.plots.designSpace(result, { designRuns })` of what `pw.doe.designSpaceMC` gives: the joint probability as a map with the line at the least one asked for and the best setting, or as a line over one factor; runs that lack a factor are refused, where PATworks leaves them out silently; no `ShowOptimum`, `ShowMetrics` |
 | `plotMCCVOutliers` | ported | – | – | `pw.plots.mccvOutliers`: of the result of `pw.mccvOutlierMap`, the SD of the error over its mean size with both cut-offs and the class of each sample; the names of the 12 farthest of those flagged, where PATworks writes all; no `AnnotateFlagged`, no `ShowMetrics` |
 | `plotPairedModelComparison` | ported | – | – | `pw.plots.comparison`: its two panels are two figures, `view: "errors"` and `view: "groups"`, which `plot([…])` draws together; bars in place of stems |
 | `plotPLSComponentSelection` | page view in part | – | – | `index.html#chart-grid-pls` and `index.html#chart-grid-pcr` draw one curve per chain of the page's fixed list, with the best and the selected one marked; `index.html#chart-rmse` draws RMSEC and RMSECV of the chain in use; missing: the result of a search run in a script (`pw.plsPathSearch`, `pw.plsdaPathSearch`) |

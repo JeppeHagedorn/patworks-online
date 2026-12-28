@@ -1234,3 +1234,38 @@ plot(figure);
 const { sample, anchorNames, displacements } = figure.info;
 print(`${sample}: ${anchorNames.map((name, k) => `${name} ${displacements[k] > 0 ? "+" : ""}${displacements[k].toFixed(1)}`).join(", ")} cm-1`);
 ```
+
+## designSpace+plotDesignSpace
+
+- Title: figure of a plan and its response
+- Stage: studies
+- Purpose: Draws the runs of a plan over two factors, the fitted response as a map under them, or the probability that all limits are met.
+- Use it when: You want to see where runs were made, and what the model says between them. Along a line on the map the response is the same: lines close together are a steep place, a ring is a top or a bottom. Given the result of designSpaceMC(), the map is the probability, and the line encloses the settings that are reliable enough; the option designRuns draws runs over it. A larger point is a setting that was run several times.
+- Not when: You read a value where no run is near, as in a corner: the model extrapolates there, and the map does not say so. With more than two factors you see one slice: draw another with fixed. A fitted surface has no error on the map; ask predict() for the interval. For parts of a mixture, which sum to one, only the runs are drawn.
+- Also called: contour plot, response surface plot, doe, operating region, qbd, sweet spot, figure, chart
+- Needs: plan
+- Compare with: fitResponseSurface, designSpaceMC, design
+- Evidence: plots_patworks.json#process.designSpace.surface; plots_patworks.json#process.designSpace.probability; plots_reference.json#process.surface
+
+| Option | What it does | Unit | Default | Start with |
+| --- | --- | --- | --- | --- |
+| factors | The names of the two factors to draw; without it the first two that are numbers | | none | the two that matter most |
+| fixed | Settings of the other factors, such as { Time: 30 }; without it the middle of their range, or the first label | | none | where you will run |
+| gridSize | Points of the map along each axis | | 60 | leave out |
+| response | The number of a response, from 1; needed when the surface has several | | none | leave out |
+
+<!-- expect: the yield goes from 7\d\.\d to 9\d\.\d %; lines at 78 to 90 %, 2 apart -->
+```js
+// Yields in % of 12 runs, a faced central composite plan; the yield has to be at least 86.
+const factors = pw.doe.factorSchema(["Temperature", "pH"], { bounds: [[20, 80], [4, 8]], units: ["degC", ""] });
+const plan = await pw.doe.design(factors, { family: "central-composite", centerPoints: 4, model: "quadratic" });
+const yields = [79.7, 77, 79, 85.8, 81.9, 87.4, 85.4, 87.9, 92.2, 91.4, 91, 91.7]; // in the order of plan.physicalRuns
+const surface = await pw.doe.fitResponseSurface(factors, plan.physicalRuns, yields, { model: "quadratic" });
+const figure = await pw.plots.designSpace(plan, surface, {});
+figure.panels[0].scale.label = "Yield (%)";
+plot(figure);
+const [low, high] = figure.info.responseRange;
+const { levels } = figure.info;
+print(`the yield goes from ${low.toFixed(1)} to ${high.toFixed(1)} %; lines at ${levels[0]} to ${levels.at(-1)} %, ${levels[1] - levels[0]} apart`);
+// Where is a future run at least 86 %? const space = await pw.doe.designSpaceMC(surface, [[86, null]]); plot(await pw.plots.designSpace(space, { designRuns: plan.physicalRuns }));
+```
