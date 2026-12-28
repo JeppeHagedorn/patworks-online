@@ -446,7 +446,6 @@ const REFUSES = {
   intervalPLSSearch: ({ cal }) => pw.intervalPLSSearch(cal, { width: 10, components: [1, 2], ...folds }),
   multiIntervalPLSSearch: ({ cal }) => pw.multiIntervalPLSSearch(cal, { width: 20, components: [1, 2], ...folds }),
   mccvOutlierMap: ({ cal }) => pw.mccvOutlierMap(2, cal, { numResamples: 20 }),
-  multiBlockRegressor: ({ cal }) => pw.multiBlockRegressor({ estimator: pw.pls({ components: 1 }) }).fit({ a: cal, b: cal }),
   "consistencyRegressor (its references left out)": ({ cal }) => pw.consistencyRegressor().fitPaired(cal, cal),
   "pairedBarlowRegressor (its references left out)": ({ cal }) => pw.pairedBarlowRegressor({ dimension: 2, numBasis: 5 }).fitPaired(cal, cal),
   domainInvariantPls: ({ cal, test }) => pw.domainInvariantPls({ components: 1 }).fit(cal, test),
@@ -535,7 +534,7 @@ const SEVERAL = {
 };
 
 /** What learns all the responses at once: a model of several is another than those of each (see "A pls() of several responses", "Cross-validation" and what follows it; those around or beside pls() are in check_wrapped_responses.mjs). */
-const TOGETHER = ["pls", "pipeline", "crossValidate", "imputedCrossValidate", "gridSearch", "randomSearch", "plsPathSearch", "nestedValidate", "permutationTest", "recipe", "fitCLS", "fitPACLS", "cls", "pacls", "predictionEnsemble", "splitConformal", "predictionGateway"];
+const TOGETHER = ["pls", "pipeline", "crossValidate", "imputedCrossValidate", "gridSearch", "randomSearch", "plsPathSearch", "nestedValidate", "permutationTest", "recipe", "fitCLS", "fitPACLS", "cls", "pacls", "predictionEnsemble", "splitConformal", "multiBlockRegressor", "predictionGateway"];
 
 /** Not given a dataset with references: factories of steps and models that need no fit to be known, designs, names, numbers and results of other functions. */
 const NO_DATA = `

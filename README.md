@@ -2876,6 +2876,8 @@ models and pipelines. One response each, as everywhere in the API.
   rows: `groupCenterStep()` centres it within its batches (held to NumPy).
   What the steps and the model have to say of the fit stands in `warnings`
   and `doubts` (an `svr()` that stopped too early).
+  Only the samples that are scored need a reference; PATworks refuses any that is
+  missing. [Several responses](#several-responses) work too.
 - **PredictionEnsemble** fits two or more members (model steps or
   pipelines) on the same rows and averages them: equal weights, fixed
   `weights` (normalised), the inverse of each member's out-of-fold MSE
@@ -7737,6 +7739,19 @@ const lab = pw.datasets.withReferences(spectra, files["lab.csv"], { response: ["
   `weights` and `residuals` are row by row. A response whose references are all
   equal gets a bias alone, as in PATworks. `score()` is the mean R², also with
   `{ weights }`.
+- **Several blocks.** `multiBlockRegressor()` takes the responses of its first
+  block, or `y` as a dataset (with its own ids) or as rows of numbers with
+  `responseNames` and `responseUnits` ("y1", "y2", … when left out):
+
+  ```js
+  const joined = pw.multiBlockRegressor({ estimator: pw.pls({ components: 4 }), blockScaling: "unit-variance" });
+  const two = await joined.fit({ nir, raman }, { y: rows, sampleIds: ids, responseNames: ["Moisture", "Fat"] });
+  (await two.predict({ nir: newNir, raman: newRaman })).response("Fat");
+  (await two.diagnostics({ nir: newNir, raman: newRaman }, { y: newRows, sampleIds: newIds })).metrics;   // one entry for each response
+  ```
+
+  References with names are matched by them, rows of numbers are in the order
+  of the model. `residuals` are row by row, and `score()` is the mean R².
 - **Recipes and export.** `recipe()` writes the responses with their units
   (`input.responses`, and `response` null), and `openRecipe()` reads them; the
   recipe says that it needs a version which knows them

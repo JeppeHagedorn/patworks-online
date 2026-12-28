@@ -1,9 +1,7 @@
 // Models of several responses that combine or correct other models, or take the
 // responses as concentrations, through the public API: cls() and pacls() in a
-// pipeline,
-// predictionEnsemble(),
-// splitConformal(),
-// biasCorrected().
+// pipeline, predictionEnsemble(), splitConformal(), biasCorrected() and
+// multiBlockRegressor().
 //
 // Each is held to (a) PATworks' own tests of several responses, where it has
 // one; (b) NumPy and SciPy, written from the definitions
@@ -306,6 +304,47 @@ console.log("\nbiasCorrected() and correctBias()\n");
   await refused("... a missing one", () => pw.correctBias(model, new pw.Dataset({ ...shifted, Y: shifted.Y.map((v, k) => (k === 4 ? NaN : v)) })), "NON_FINITE", "T2");
   await refused("... predictions of one response", () => pw.correctBias(model, shifted, { input: "predictions", predictions: predictions.response(0) }), "SHAPE_MISMATCH", "needs a row of 3 values", "patworks:regression:BiasResponses");
   await refused("... predictions of other rows", () => pw.correctBias(model, shifted, { input: "predictions", predictions: { ...predictions, ids: [...predictions.ids].reverse(), values: predictions.values, rows: 5, cols: 3 } }), "SHAPE_MISMATCH", "same ids");
+}
+
+// ------------------------------------------------------------ multiBlockRegressor
+
+console.log("\nmultiBlockRegressor()\n");
+{
+  const wanted = reference.blocks;
+  const cut = (d) => ({ left: d.window(1000, 1190), right: d.window(1200, 1330) });
+  const template = pw.multiBlockRegressor({ estimator: pls(4), preprocessing: { left: [pw.standardScale()] }, blockScaling: "unit-variance" });
+  const fitted = await template.fit(cut(cal));
+  const p = await fitted.predict(cut(test));
+  const off = { "block scales": apart(fitted.blockScale, wanted.scale, 1), predictions: apart(p.values, wanted.predictions) };
+  check(`NumPy, two blocks scaled apart: ${Object.entries(off).map(([name, v]) => `${name} ${v.toExponential(1)}`).join(", ")} (limit ${LIMIT})`, Object.values(off).every((v) => v <= LIMIT));
+  check("the model and its predictions have the names and units of all", same([fitted.responseNames, fitted.responseUnits, p.responseNames, p.responseUnits, p.rows, p.cols, p.ids], [NAMES, UNITS, NAMES, UNITS, 9, 3, test.ids]) && same(list(p.response("Cells").values), ofColumn(p.values, 2)));
+
+  const order = [...Array(26).keys()].reverse();
+  const table = order.map((i) => cal.Y.slice(3 * i, 3 * i + 3));
+  const byId = await template.fit(cut(cal), { y: table, sampleIds: order.map((i) => cal.ids[i]), responseNames: NAMES, responseUnits: UNITS });
+  const bare = await template.fit(cut(cal), { y: order.reverse().map((i) => Array.from(cal.Y.slice(3 * i, 3 * i + 3))) });
+  const fromData = await template.fit(cut(cal.response(1)), { y: cal.take([...order].reverse()) });
+  check("responseRowOrderIsTakenFromExplicitSampleIds: rows of numbers, by the ids of their rows, and a dataset by its own", same(list(bare.model.coef), list(fitted.model.coef)) && [byId, fromData].every((m) => close(m.model.coef, fitted.model.coef, 1e-12 * Math.max(...fitted.model.coef.map(Math.abs)))) && same(byId.trainingSampleIds, [...cal.ids].reverse()) && same(byId.responseNames, NAMES) && same([bare.responseNames, bare.responseUnits], [["y1", "y2", "y3"], ["", "", ""]]));
+
+  const d = await fitted.diagnostics(cut(test));
+  const scores = await pw.evaluate(test, p);
+  check("diagnostics(): residuals row by row and the numbers of evaluate() for each", same(list(d.residuals), list(test.Y.map((v, k) => v - p.values[k]))) && same(d.metrics.map((m) => [m.response, m.rmse, m.r2, m.bias]), scores.perResponse.map((m) => [m.response, m.rmse, m.r2, m.bias])) && same([d.rows, d.cols, d.responseNames], [9, 3, NAMES]));
+  check("... with the references by name, or rows of numbers in the order of the model", (await fitted.score(cut(test), { y: turned(test) })) === (await fitted.score(cut(test))) && Math.abs((await fitted.score(cut(test))) - scores.r2) < 1e-14 && (await fitted.score(cut(test), { y: test.ids.map((_, i) => test.Y.slice(3 * i, 3 * i + 3)) })) === (await fitted.score(cut(test))));
+  const blind = await fitted.diagnostics(cut(new pw.Dataset({ ...test, Y: test.Y.map(() => NaN) })));
+  check("... and without references the predictions alone", blind.residuals === null && blind.metrics === null && same(list(blind.values), list(p.values)));
+  const mixed = await pw.multiBlockRegressor({ estimator: pw.cls({ algorithm: "ls" }), preprocessing: { left: [], right: [] } }).fit(cut(cal));
+  check("a cls() of the joined blocks is that of the whole spectra", apart((await mixed.predict(cut(test))).values, reference.mixtures.ls) <= LIMIT);
+
+  await refused("a sample that lacks one reference has no residuals", () => fitted.diagnostics(cut(new pw.Dataset({ ...test, Y: test.Y.map((v, k) => (k === 4 ? NaN : v)) }))), "NON_FINITE", "T2");
+  await refused("... and no part in a fit", () => template.fit(cut(lacking)), "NON_FINITE", "C3");
+  await refused("references of one response", () => fitted.score(cut(test), { y: test.response(0).y }), "SHAPE_MISMATCH", "Expected 3 response columns", "patworks:regression:ResponseSize");
+  await refused("... of others", () => fitted.score(cut(test.response(["Glucose", "Cells"]))), "UNKNOWN_RESPONSE", "Lactate");
+  const single = await template.fit(cut(cal.response(0)));
+  await refused("... of several for a model of one", () => single.score(cut(test)), "SEVERAL_RESPONSES", "choose");
+  await refused("rows of unequal length", () => template.fit(cut(cal), { y: cal.ids.map((_, i) => (i ? [1, 2] : [1])) }), "SHAPE_MISMATCH", "same, non-zero number");
+  await refused("names that are not as many as the columns", () => template.fit(cut(cal), { y: table, responseNames: ["a"] }), "INVALID_OPTION", "a name for each of the 3 columns");
+  await refused("a step of a block that learns from one response", () => pw.multiBlockRegressor({ preprocessing: { left: [pw.osc()] } }).fit(cut(cal)), "SEVERAL_RESPONSES", 'Block "left": osc() works with one response so far');
+  await refused("a model with a fixed library", () => pw.multiBlockRegressor({ estimator: pw.cls({ pureSpectra: [Array.from({ length: channels }, (_, k) => 1 + k)] }) }).fit(cut(cal)), "SEVERAL_RESPONSES", "cls() with pureSpectra predicts one component");
 }
 
 console.log(failures ? `\n${failures} failed` : "\nAll checks of combined and corrected models of several responses passed");

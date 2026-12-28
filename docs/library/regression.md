@@ -374,12 +374,12 @@ for (const [name, options] of Object.entries(kernels)) {
 - Title: Several instruments in one model
 - Stage: model
 - Purpose: Joins blocks of data by sample id and fits one model.
-- Use it when: The same samples were measured in several ways, such as NIR and Raman, or spectra and process data, and each way knows something the other does not. Rows are matched by sample id, not by order, and each block has its own preprocessing, which reads the batches of that block. Compare with each block alone, under the same folds, as the example does. diagnostics() of the fitted model gives the residuals of new samples.
+- Use it when: The same samples were measured in several ways, such as NIR and Raman, or spectra and process data, and each way knows something the other does not. Rows are matched by sample id, not by order, and each block has its own preprocessing, which reads the batches of that block. Compare with each block alone, under the same folds, as the example does. diagnostics() of the fitted model gives the residuals of new samples. Several responses fit together.
 - Not when: One block alone is as good: a second instrument costs money and can fail, and without it there is no prediction. Blocks in other units or with more channels weigh more; start with "unit-variance". The page's cross-validation and pw.crossValidate do not take several blocks: write the folds as in the example, with whole batches in one fold.
 - Also called: multiblock, data fusion, sensor fusion, nir and raman, process data, low-level fusion
 - Needs: response, blocks
 - Compare with: joinSpectra, SPORT, FeatureUnion, PLS
-- Evidence: regressors_patworks.json#multiBlock[shuffled blocks predict in the first block's order (response 1)]; regressors_reference.json#multiBlock
+- Evidence: regressors_patworks.json#multiBlock[shuffled blocks predict in the first block's order (response 1)]; regressors_reference.json#multiBlock; wrapped_responses_reference.json#blocks
 - Time: 19 s
 
 | Option | What it does | Unit | Start with |
