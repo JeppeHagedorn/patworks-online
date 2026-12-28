@@ -561,7 +561,7 @@ export function functions({ checkFoldGroups, checkSplitGroups, classMetric, Clas
     const q = names.length;
     const plan = resolvePlan(template, "crossValidate(splits)", { responses: names, missingResponses: Y.some(Number.isNaN) });
     const apart = plan.several || plan.omits ? scoringOf(template, dataset) : null; // (else one response, complete)
-    // (cls() / pacls() pipelines predict one value per row: regression templates here.)
+    // (cls() and pacls() pipelines predict values: regression templates here.)
     const classifier = template instanceof ClassifierPipeline ? classified(template, dataset) : null;
     const { splits: _, groups, ...rest } = o;
     checkSplitGroups(dataset, groups, design.splits);
