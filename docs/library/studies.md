@@ -688,7 +688,7 @@ print(`error against the first instrument: before ${error(second.select(others))
 - Not when: A peak is broad, weak or a shoulder, or moves with the content: you would then align the chemistry away. A spectrum without a clear peak in one window is refused by transform; register gives it back empty and says why in anchorStatus; never leave such spectra out unseen. The highest point of noise is a peak too: set minProminence, as the example does. Do not use a peak of the substance you want to predict.
 - Also called: warping, shift, alignment, peak, wavenumber calibration, raman, cow, icoshift, stretch
 - Needs: nothing
-- Compare with: SpectralRegistration, PiecewiseDirectStandardization
+- Compare with: SpectralRegistration, PiecewiseDirectStandardization, plotSpectralRegistration
 - Evidence: adaptation_patworks.json#piecewise[oppositeSubchannelShiftsBeatGlobalShiftOnHeldoutSpectra]; adaptation_reference.json#registration.piecewise
 
 | Option | What it does | Unit | Default | Start with |

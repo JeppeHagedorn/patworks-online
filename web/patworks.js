@@ -20804,5 +20804,6 @@ export const plots = Object.freeze({
   trajectory: (...args) => viaPart(plotPart, "trajectory", args, false),
   residualControlChart: (...args) => viaPart(plotPart, "residualControlChart", args, false),
   transfer: (...args) => viaPart(plotPart, "transfer", args, false),
+  spectralRegistration: (...args) => viaPart(plotPart, "spectralRegistration", args, false),
 });
 // ============================================================ end of plots

@@ -4562,6 +4562,86 @@ export function functions({ Dataset, PatworksError, engineCall, fitSteps, format
     };
   }
 
+  /**
+   * spectralRegistration(registration, dataset, { row, title, subtitle }): how
+   * one spectrum is aligned by its anchor peaks
+   * (plotting.plotSpectralRegistration). `registration`: a fitted
+   * piecewiseSpectralRegistration(). Above, the reference, the spectrum as it
+   * was measured with the peaks that were considered, and as it is aligned,
+   * where every anchor was found; below, how far each peak lies from its place
+   * in the reference. `row`: the sample, by its name or its number from 1;
+   * needed where the dataset has several.
+   */
+  async function spectralRegistration(registration, data, options = {}) {
+    const name = "plots.spectralRegistration()";
+    onlyOptions(name, options, ["row", "title", "subtitle"]);
+    if (typeof registration?.fit === "function") throw refuse("NOT_FITTED", `${name} takes a fitted registration: const fitted = await registration.fit(cal).`, "patworks:estimator:NotFitted");
+    if (typeof registration?.register !== "function" || !registration.anchorNames) throw refuse("UNSUPPORTED_MODEL", `${name} draws a fitted piecewiseSpectralRegistration()${registration?.op === "SpectralRegistration" ? "; spectralRegistration() moves a whole spectrum by one shift, which register() gives" : `; ${whatWas(registration)}`}.`, "patworks:plotting:SpectralRegistration");
+    const dataset = datasetOf(name, data);
+    const at = sampleOf(name, dataset, options.row ?? (dataset.rows === 1 ? 1 : undefined));
+    const one = dataset.take([at]);
+    const { data: aligned, anchorNames, referencePositions, displacements: [shifts], anchorStatus: [status], candidatePositions: [candidates], validRows: [valid], outputAxis, axisUnit } = await registration.register(one);
+    const { axis } = registration;
+    const { maxShift } = registration.options;
+    const [observed, reference] = [Float64Array.from(one.X), Float64Array.from(registration.referenceSpectrum)];
+    const x = Float64Array.from(axis);
+    const domain = [x[0], x[x.length - 1]];
+    const falls = domain[0] > domain[1];
+    /** The measured spectrum between two of its points. */
+    const height = (place) => {
+      const after = Math.max(1, Math.min(x.length - 1, x.findIndex((v) => (falls ? v <= place : v >= place))));
+      return observed[after - 1] + ((observed[after] - observed[after - 1]) * (place - x[after - 1])) / (x[after] - x[after - 1]);
+    };
+    const peaks = anchorNames.flatMap((anchor, k) => candidates[k].map((place) => ({ anchor, k, place })));
+    const out = Float64Array.from(aligned.X);
+    const signal = signalLabel(dataset);
+    const sample = dataset.ids[at];
+    const lost = anchorNames.map((_, k) => k).filter((k) => status[k] !== "matched");
+    const { title, subtitle } = headings(name, options, { title: "Spectral registration", subtitle: [`Sample ${sample}`, counted(anchorNames.length, "anchor"), dataset.name].filter(Boolean).join("  ·  ") });
+    const label = axisLabel(dataset);
+    const inUnit = (value) => `${numberText(value)} ${axisUnit}`;
+    const found = lost.length < anchorNames.length ? [{ mark: "lines", x: Float64Array.from(referencePositions), y: Float64Array.from(shifts), count: 1, colour: 1, quiet: true }] : [];
+    return {
+      figure: FORM,
+      kind: "spectralRegistration",
+      title,
+      subtitle,
+      panels: [
+        {
+          title: "Spectra and their peaks",
+          height: 300,
+          x: { label, domain },
+          y: { label: signal, domain: roomy(rangeOf(reference, observed, ...(valid ? [out] : []))) },
+          marks: [
+            ...referencePositions.map((place) => ({ mark: "rule", axis: "x", at: place })),
+            ...[[reference, x, "reference", "Reference"], [observed, x, 2, `Measured (${sample})`], ...(valid ? [[out, Float64Array.from(outputAxis), 1, "Aligned"]] : [])].map(([y, places, colour, what], k) => ({ mark: "lines", x: places, y, count: 1, colour, names: [what], rows: [k], table: 1 })),
+            { mark: "points", x: peaks.map(({ place }) => place), y: peaks.map(({ place }) => height(place)), colour: 2, names: peaks.map(({ anchor }) => anchor), rows: peaks.map(({ k }) => k) },
+          ],
+        },
+        {
+          title: "Measured minus reference position",
+          height: 300,
+          x: { label, domain: domain.slice() },
+          y: { label: `Displacement (${axisUnit})`, domain: [-1.35 * maxShift, 1.35 * maxShift] },
+          marks: [
+            { mark: "rule", axis: "y", at: 0 }, ...[maxShift, -maxShift].map((place) => ({ mark: "rule", axis: "y", at: place, colour: "limit", dash: true })), ...found,
+            { mark: "points", x: Float64Array.from(referencePositions), y: Float64Array.from(shifts, (v, k) => (status[k] === "matched" ? v : 0)), colour: status.map((one) => (one === "matched" ? 1 : "muted")), shape: status.map((one) => (one === "matched" ? "circle" : "diamond")), names: anchorNames, labels: anchorNames.map((anchor, k) => (status[k] === "matched" ? anchor : `${anchor}: ${status[k]}`)), rows: anchorNames.map((_, k) => k) },
+          ],
+        },
+      ],
+      legend: [{ label: "Reference", colour: "reference", shape: "line" }, { label: "Measured, with its peaks", colour: 2, shape: "line" }, { label: valid ? "Aligned, and its displacements" : "Displacement", colour: 1, shape: "line" }, { label: `± maxShift (${inUnit(maxShift)})`, colour: "limit", shape: "dash" }, ...(lost.length ? [{ label: "Anchor without a match, drawn at 0", colour: "muted", shape: "diamond" }] : [])],
+      ...withNote(lost.length ? [`${someOf(lost.map((k) => `${anchorNames[k]} is ${status[k]}`))}: this spectrum is not aligned.`] : []),
+      says: `Spectrum ${sample} beside the reference${valid ? ", and as it is aligned" : ""}: ${anchorNames.map((anchor, k) => (status[k] === "matched" ? `${anchor} lies ${inUnit(shifts[k])} from its place` : `${anchor} is ${status[k]}`)).join(", ")}.`,
+      tables: [
+        { name: "Anchors", columns: [{ name: "Anchor", values: anchorNames }, { name: `Reference (${axisUnit})`, values: Float64Array.from(referencePositions) }, { name: `Measured (${axisUnit})`, values: Float64Array.from(shifts, (v, k) => v + referencePositions[k]) }, { name: `Displacement (${axisUnit})`, values: Float64Array.from(shifts) }, { name: "Status", values: status }, { name: "Peaks considered", values: candidates.map((list) => list.length) }] },
+        { name: "Spectra", columns: [{ name: "Spectrum", values: ["Reference", `Measured (${sample})`, ...(valid ? ["Aligned"] : [])] }, { name: "Values", values: [x.length, x.length, ...(valid ? [out.length] : [])], quiet: true }] },
+        { name: "Reference and measured", columns: [{ name: label, values: x }, { name: "Reference", values: reference }, { name: "Measured", values: observed }] },
+        ...(valid ? [{ name: "Aligned", columns: [{ name: label, values: Float64Array.from(outputAxis) }, { name: "Aligned", values: out }] }] : []),
+      ],
+      info: { sample, row: at + 1, valid, anchorNames, anchorStatus: status, displacements: shifts, candidatePositions: candidates, maxShift, axisUnit },
+    };
+  }
+
   // Each on copies of what it is given, taken as it is called.
   return Object.fromEntries(Object.entries({
     spectra, scores, predicted,
@@ -4570,6 +4650,6 @@ export function functions({ Dataset, PatworksError, engineCall, fitSteps, format
     residuals, blandAltman, qq, residualDistribution, intervals, innerRelation,
     outlierMap, distances, latentDiagnostics, regressionInfluence, outlierTriage, influence, mccvOutliers,
     comparison, permutation, classScores, confusion, detectionPerformance,
-    trajectory, residualControlChart: residualChart, transfer,
+    trajectory, residualControlChart: residualChart, transfer, spectralRegistration,
   }).map(([name, make]) => [name, async (...given) => make(...given.map((value) => stable(value)))]));
 }

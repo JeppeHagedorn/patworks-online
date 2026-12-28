@@ -6167,6 +6167,7 @@ plot(await pw.plots.detectionPerformance(detected));                           /
 plot(await pw.plots.trajectory(model, beer, { chart: "shewhart" }));           // over the column Time, or the order
 plot(await pw.plots.residualControlChart(charted));                            // of chart.update(residuals)
 plot(await pw.plots.transfer(first, second, transferred));                     // two instruments
+plot(await pw.plots.spectralRegistration(registration, raman, { row: "S1" }));
 ```
 
 PATworks' plots (`patworks.plot`, `patworks.plotting`), one after the other: the
@@ -6412,6 +6413,10 @@ PATworks' tests state holds, a transferred set that follows the pairing of the s
 instrument too; means, deviations and RMS of eight beers are NumPy's to 10⁻¹².
 What differs: instruments have the names of their datasets; two different axes are
 said in the note.
+
+`plotting.plotSpectralRegistration` (`pw.plots.spectralRegistration`): one spectrum,
+the reference and the aligned one, with the numbers of `register()`; the anchor that
+PATworks' test takes away is named as missing. On a falling axis it is the same.
 
 A figure holds at most 2.5 million values, and those of one run at most 120 MB.
 Only the figures near what is on screen hold a bitmap, as Safari allows a page

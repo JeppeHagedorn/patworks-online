@@ -3296,6 +3296,49 @@ console.log("\nplots.transfer(): PATworks' own tests, and NumPy\n");
   }), []);
 }
 
+const { spectralRegistration: registered } = pw.plots;
+console.log("\nplots.spectralRegistration(): PATworks' own test, and register()\n");
+{
+  const { from, to, status } = processes.registration;
+  // The data of PiecewiseRegistrationTest: three peaks on an axis that is not even.
+  const axis = Float64Array.from({ length: 351 }, (_, k) => k / 10 + 0.014 * Math.sin(k));
+  const peaks = (a, b, c) => Array.from(axis, (x) => Math.exp(-(((x - a) / 0.75) ** 2)) + 0.8 * Math.exp(-(((x - b) / 0.8) ** 2)) + 0.5 * Math.exp(-(((x - c) / 0.64) ** 2)));
+  const profile = peaks(10, 20, 28);
+  const setOf = (rows, more = {}) => plain(rows, { axis, axisUnit: "nm", axisName: "wavelength", ...more });
+  const template = pw.piecewiseSpectralRegistration({ anchorWindows: [[7, 13], [17, 23], [25, 31]], maxShift: 0.9, minProminence: 0.05, anchorNames: ["First", "Second", "Third"] });
+  const fitted = await template.fit(setOf([profile]));
+  const failed = await registered(fitted, setOf([profile.map((v, j) => (axis[j] >= from && axis[j] <= to ? 0 : v))]));
+  sound("a spectrum without its first peak", failed);
+  const [anchors] = failed.tables;
+  is("the anchor is missing, its name says so, and nothing is aligned", [failed.info.valid, column(anchors, "Status"), marksOf(failed, "points")[1].labels, marksOf(failed, "lines").length, /^First is missing/.test(failed.note)], [false, [status, "matched", "matched"], ["First: missing", "Second", "Third"], 3, true]);
+
+  const moved = setOf([profile, peaks(10.62, 19.55, 28)], { ids: ["same", "moved"] });
+  const figure = await registered(fitted, moved, { row: "moved" });
+  sound("a spectrum that is aligned", figure);
+  const { data: aligned, displacements, outputAxis, candidatePositions } = await fitted.register(moved);
+  is("its displacements, its peaks and the aligned spectrum are those of register()", [Array.from(column(figure.tables[0], "Displacement (nm)")), figure.info.candidatePositions, Array.from(column(figure.tables[3], "Aligned")), Array.from(column(figure.tables[3], "Wavelength (nm)"))], [displacements[1], candidatePositions[1], rowOf({ matrix: { values: aligned.X, columns: outputAxis } }, 1), Array.from(outputAxis)]);
+  within("the first peak lies 0.62 above its place, the second 0.45 below", apart(figure.info.displacements.slice(0, 2), [0.62, -0.45]), 0.012);
+  const [points] = marksOf(figure, "points");
+  within("the peaks stand on the measured spectrum: near its maximum", Math.max(...[1, 0.8, 0.5].map((height, k) => Math.abs(points.y[k] - height))), 0.01);
+  is("both panels have the axis of the spectra", figure.panels.map(({ x }) => x.domain), [[axis[0], axis[350]], [axis[0], axis[350]]]);
+  is("by its number it is the same", JSON.stringify(await registered(fitted, moved, { row: 2 })) === JSON.stringify(figure), true);
+
+  // On an axis that falls the figure has the same numbers, the other way round.
+  const turn = (rows, more) => setOf(rows.map((row) => row.slice().reverse()), { axis: axis.slice().reverse(), ...more });
+  const falling = await registered(await template.fit(turn([profile])), turn([peaks(10.62, 19.55, 28)]));
+  sound("a falling axis", falling);
+  is("the axis falls", falling.panels[0].x.domain, [axis[350], axis[0]]);
+  within("the same displacements, and peaks on the spectrum", Math.max(apart(falling.info.displacements, figure.info.displacements), apart(marksOf(falling, "points")[0].y, points.y)), 1e-9);
+  is("calls are refused, each with its reason", await unrefused(registered, {
+    "one shift for all": [[await pw.spectralRegistration({ maxShift: 0.9 }).fit(setOf([profile])), moved, { row: 1 }], /^UNSUPPORTED_MODEL.*one shift/],
+    "what is not fitted": [[template, moved], /^NOT_FITTED.*\(patworks:estimator:NotFitted\)/],
+    "several samples": [[fitted, moved], /draws one sample: give row.*"same"/],
+    "a sample that is not there": [[fitted, moved, { row: "x" }], /no sample is called "x"/],
+    "another axis": [[fitted, plain([[1, 2]], { axisUnit: "nm" })], /patworks:adaptation:RegistrationAxis/],
+    "nothing": [[], /^UNSUPPORTED_MODEL/],
+  }), []);
+}
+
 // --------------------------------------------------------- several responses
 
 {
@@ -3359,6 +3402,8 @@ console.log("\nplots.transfer(): PATworks' own tests, and NumPy\n");
   await told("... and of data of several and a list of values", () => pw.plots.trajectory(Array.from(water), both), /^SEVERAL_RESPONSES.*\{ response: "Fat" \}/);
   is("... and with its name it is that of the one", (await pw.plots.trajectory(model, both, { response: "Water" })).tables[0].columns.find(({ name }) => name === "Reference").values.join(), water.join());
   await same("two instruments, which are of the spectra alone", (d) => pw.plots.transfer(d, d, { view: "spectra" }));
+  const registration = await pw.piecewiseSpectralRegistration({ anchorWindows: [[900, 1050], [1150, 1250]], maxShift: 20 }).fit(both);
+  await same("a registration", (d) => pw.plots.spectralRegistration(registration, d, { row: 2 }));
   await told("the scores of a model of several", () => pw.plots.scores(model, both), /^UNSUPPORTED_MODEL.*data\.response\("Fat"\)/);
 }
 
@@ -3411,6 +3456,8 @@ const detected = await pw.detectionPerformance(Array.from(cal.y, (v) => v > 11),
 await called("plots.trajectory(): the arguments of a call", (d) => pw.plots.trajectory(ofBeer, d, { chart: "ewma", chartReference: cal.ids.slice(0, 20) }), { data: cal });
 const charted = pw.residualControlChart().fit(Array.from(cal.y).slice(0, 9)).update(Array.from(cal.y));
 await called("plots.transfer(): the arguments of a call", (d) => pw.plots.transfer(d, d.take([...d.ids.keys()].reverse())), { data: cal });
+const anchored = await pw.piecewiseSpectralRegistration({ anchorWindows: [[900, 1050], [1150, 1250]], maxShift: 20 }).fit(cal);
+await called("plots.spectralRegistration(): the arguments of a call", (d) => pw.plots.spectralRegistration(anchored, d, { row: "C3" }), { data: cal });
 {
   // Predictions, reference and options, changed right after the call.
   const given = () => [{ mine: Array.from(cal.y, (v) => v + 0.5), "cross-validation": Array.from(cal.y, (v) => 2 * v) }, new pw.Dataset({ ...cal, y: cal.y.slice() }), { metrics: "compact", title: "Mine" }];
@@ -3498,8 +3545,9 @@ await called("plots.transfer(): the arguments of a call", (d) => pw.plots.transf
     "residualControlChart(result)": () => pw.plots.residualControlChart(charted),
     "transfer(a, b, c)": () => pw.plots.transfer(cal, cal, cal),
     "transfer(a, b, { view })": () => pw.plots.transfer(cal, cal, { view: "spectra" }),
+    "spectralRegistration(fitted, data)": () => pw.plots.spectralRegistration(anchored, cal, { row: 1 }),
   };
-  const held = () => JSON.stringify([cal, beer, ofBeer.trainIds, pca.trainIds, pca.scores, cv.predictions, ofBeer.keptColumns, ofBeer.outputAxis, ofBeer.calibration.ids, kindsOfBeer.scores, kindsOfBeer.outputAxis, chosen, search.supportMask, search.intervals, resampled, ofBeer.coef, pca.axis, pca.components, pca.explainedVarianceRatio, carlo, compared, shuffled, kindsOfBeer.centroids, kindsOfBeer.classes, ofKinds.simca.classes, detected, charted]);
+  const held = () => JSON.stringify([cal, beer, ofBeer.trainIds, pca.trainIds, pca.scores, cv.predictions, ofBeer.keptColumns, ofBeer.outputAxis, ofBeer.calibration.ids, kindsOfBeer.scores, kindsOfBeer.outputAxis, chosen, search.supportMask, search.intervals, resampled, ofBeer.coef, pca.axis, pca.components, pca.explainedVarianceRatio, carlo, compared, shuffled, kindsOfBeer.centroids, kindsOfBeer.classes, ofKinds.simca.classes, detected, charted, anchored.referenceSpectrum, anchored.outputAxis, anchored.anchorNames, anchored.referencePositions]);
   const before = held();
   const reached = [];
   for (const [what, call] of Object.entries(calls)) {

@@ -1203,3 +1203,34 @@ plot(figure);
 const { rmsBefore, rmsAfter, numPairs } = figure.info;
 print(`RMS difference ${rmsBefore.toPrecision(3)} before and ${rmsAfter.toPrecision(3)} after, on ${numPairs} sample${numPairs > 1 ? "s" : ""} the transfer has not seen`);
 ```
+
+## plotSpectralRegistration
+
+- Title: figure of the alignment of one spectrum
+- Stage: studies
+- Purpose: Draws one spectrum beside the reference and as it is aligned, and how far each anchor peak lay from its place.
+- Use it when: You align spectra by their peaks and want to see that the right ones were found. Every point on the measured spectrum is a peak that was considered, a pale upright line where it should be. An anchor called missing had no peak that stood out enough within maxShift; one called ambiguous had two that are as good. Look at a few spectra, among them the worst, before you align them all.
+- Not when: You want the shifts of all spectra: register() gives them as a table. A small displacement does not prove that the peak is the same substance. Displacements that go up and down from one anchor to the next speak of peaks that were mistaken or that move with the content, not of the axis. A registration by one shift for all, spectralRegistration(), has no such figure.
+- Also called: peak alignment, warping, shift, wavenumber axis, anchor peaks, figure, chart
+- Needs: nothing
+- Script name: plots.spectralRegistration
+- Compare with: PiecewiseSpectralRegistration, SpectralRegistration
+- Evidence: plots_patworks.json#process.registration; adaptation_patworks.json#piecewise[oppositeSubchannelShiftsBeatGlobalShiftOnHeldoutSpectra]
+
+| Option | What it does | Unit | Default | Start with |
+| --- | --- | --- | --- | --- |
+| row | The sample, by its name or by its number from 1; needed when the data have several | | none | the one with the largest shift |
+
+<!-- expect: C: Ring \+3\.\d, Amide -2\.\d cm-1 -->
+```js
+// Two Raman bands made up: the reference, and three samples whose bands have moved. The third is drawn.
+const axis = Float64Array.from({ length: 401 }, (_, j) => 1000 + j);
+const bands = (a, b) => Array.from(axis, (v) => Math.exp(-(((v - a) / 6) ** 2)) + 0.7 * Math.exp(-(((v - b) / 8) ** 2)));
+const made = (rows, ids) => new pw.Dataset({ name: "made up", axis, axisName: "Raman shift", axisUnit: "cm-1", X: Float64Array.from(rows.flat()), y: new Float64Array(rows.length).fill(NaN), ids, roles: ids.map(() => "calibration"), sourceRows: ids.map((_, i) => i) });
+const registration = await pw.piecewiseSpectralRegistration({ anchorWindows: [[1080, 1120], [1280, 1320]], anchorNames: ["Ring", "Amide"], maxShift: 8, minProminence: 0.05 }).fit(made([bands(1100, 1300)], ["reference"]));
+const samples = made([bands(1101, 1300), bands(1098, 1302), bands(1103.4, 1297.7)], ["A", "B", "C"]);
+const figure = await pw.plots.spectralRegistration(registration, samples, { row: "C" });
+plot(figure);
+const { sample, anchorNames, displacements } = figure.info;
+print(`${sample}: ${anchorNames.map((name, k) => `${name} ${displacements[k] > 0 ? "+" : ""}${displacements[k].toFixed(1)}`).join(", ")} cm-1`);
+```
