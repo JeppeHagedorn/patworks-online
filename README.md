@@ -8637,7 +8637,7 @@ PATworks' catalogue (`tools/extract_example_studies_fixtures.py`: files, sizes,
 SHA-256, sources, citations), tries every name, and finds none of the files in
 this repository.
 
-Four of them open from your own copy of PATworks' file, with the rows, roles
+Five of them open from your own copy of PATworks' file, with the rows, roles
 and columns that its `load.m` gives them. Attach the file to the script cell:
 
 ```js
@@ -8653,6 +8653,7 @@ const pairs = d.role("transfer");                         // 40 tablets on both 
 | `barley` | 388 | protein, % | calibration 308, unassayed 80 | `SampleID`, `GrowthLocation` |
 | `straw` | 1112 | sugar release, g/g | calibration 909, unassayed 203 | `SampleID` |
 | `glucose` | 728 | glucose, g/L | calibration; groups: 37 batches (`Batch`) | `SampleID`, `Set`, `NumReferences` |
+| `corn` | 240 | moisture, oil, protein, starch | calibration | `SampleID`, `Instrument` |
 
 `d.source` has the citation and, in `notes`, what to beware of:
 
@@ -8669,9 +8670,15 @@ const pairs = d.role("transfer");                         // 40 tablets on both 
   two different reference values. As in PATworks each is here once, with the mean of
   the two; `source.averagedReferences` lists both and their rows in the file, counted from 1.
 
-Ids are unique here, so a sample with several rows has `Test_1#1` and `Test_1#2`;
-`SampleID` has `Test_1` for both, as in PATworks. Glucose has groups and all rows of
-it the role calibration, which PATworks leaves out. A CSV file knows no other role
+- **corn**: the same 80 samples on the instruments m5, mp5 and mp6, one below the
+  other, each with the four responses. Take one instrument with
+  `d.where("Instrument", "m5")`, or validate by sample with `withGroups("SampleID")`;
+  a model of one response takes `d.response("oil")`. The file gives the responses no unit.
+
+Ids are unique here, so a sample with several rows has `Test_1#1` and `Test_1#2`, and in
+corn `1 m5`, `1 mp5` and `1 mp6`;
+`SampleID` has `Test_1` for both, as in PATworks. Glucose has groups, and all rows of
+it and of corn the role calibration, which PATworks leaves out. A CSV file knows no other role
 than calibration and test: write one role at a time.
 
 The file has to be PATworks', bit for bit: its SHA-256 is compared, in place of
@@ -8688,20 +8695,6 @@ every other study that is a `.mat` file. Dorrit, a tensor, opens only there:
 ```js
 const eem = await pw.datasets.loadStudy("dorrit", { file: files["dorrit.mat"] });
 const model = await pw.multiwayPCA({ numComponents: 3 }).fit(eem.tensor); // { data, shape: [23, 116, 18] }
-```
-
-Corn has four responses, on three instruments, and `load("corn", { file })` does not
-make one dataset of them yet: it is `SEVERAL_RESPONSES`. A dataset of one response on one instrument is made of the arrays:
-
-```js
-const s = await pw.datasets.loadStudy("corn", { file: files["corn.mat"] });
-const { data, shape: [rows, cols] } = s.responses;                           // 80 x 4
-const oil = new pw.Dataset({
-  name: "corn, mp6", X: s.blocks.mp6.data, axis: s.xAxis, axisName: "Wavelength", axisUnit: s.xAxisUnits,
-  y: Float64Array.from({ length: rows }, (_, i) => data[i * cols + 1]), responseName: s.responseNames[1], responseUnit: "",
-  ids: s.sampleIds, roles: s.sampleIds.map(() => "calibration"), sourceRows: s.sampleIds.map((_, i) => i),
-  source: { citation: s.citation },
-});
 ```
 
 - The names are PATworks' with a small first letter (`xAxis`, `sampleIds`,
