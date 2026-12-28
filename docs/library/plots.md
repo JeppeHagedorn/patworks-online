@@ -1269,3 +1269,46 @@ const { levels } = figure.info;
 print(`the yield goes from ${low.toFixed(1)} to ${high.toFixed(1)} %; lines at ${levels[0]} to ${levels.at(-1)} %, ${levels[1] - levels[0]} apart`);
 // Where is a future run at least 86 %? const space = await pw.doe.designSpaceMC(surface, [[86, null]]); plot(await pw.plots.designSpace(space, { designRuns: plan.physicalRuns }));
 ```
+
+## landscape
+
+- Title: figure of a matrix as a map
+- Stage: explore
+- Purpose: Draws a table of numbers as colours: a fluorescence landscape, an image, or what a model leaves over.
+- Use it when: Each sample is a table, as excitation by emission, or a number belongs to each pixel of an image. Lines of equal value (contours) show the shape of a peak, which colours alone hide. For residuals take diverging: what is grey is explained, and a pattern in blue and red is not. Give several maps the same colorLimits, or their colours cannot be compared. A mask draws a line around pixels, such as those with an alarm.
+- Not when: You want to read values: a tap gives them, and so does the table. Spectra of many samples are easier to compare as lines. One very high value makes all others look alike: cut it off with colorLimits. Contours of noisy numbers are a tangle. Of three-way data one sample is drawn: the one you name, else the first.
+- Also called: heat map, eem, image map, colour map, contour, false colour, figure, chart
+- Needs: blocks
+- Compare with: PARAFAC, spectra+SpectraPlot
+- Evidence: plots_patworks.json#process.landscape.image; plots_patworks.json#process.landscape.study; plots_patworks.json#process.landscape.mask
+
+| Option | What it does | Unit | Default | Start with |
+| --- | --- | --- | --- | --- |
+| sample | Of three-way data: the sample, by its name or its number from 1; without it the first | | none | the one you ask about |
+| sampleMode | Which dimension of three-way data holds the samples, from 1 | | none | leave out |
+| xAxis | The place of each column, such as wavelengths | | none | the wavelengths |
+| yAxis | The place of each row; with one of the two, y goes up | | none | the wavelengths |
+| diverging | Zero is grey, blue lies below it and red above | | false | true for residuals |
+| colorLimits | The values of the first and the last colour, [low, high] | as the values | none | the same for all maps |
+| contours | How many lines of equal value, at even steps; or a list of values | | 0 | 6 |
+| mask | true for each value to draw a line around, as a table of the same size | | none | leave out |
+| kind | "image": square pixels, the first row at the top. "spectral": the panel is filled and y goes up. "auto" is "spectral" when there is an axis | | "auto" | "auto" |
+
+<!-- expect: highest at emission 3[4-6]\d nm, excitation 27\d nm -->
+```js
+// Three samples of two dyes, made up: emission by excitation. The second is drawn, and what is left of it without the mean.
+const [emission, excitation] = [Array.from({ length: 40 }, (_, i) => 300 + 5 * i), Array.from({ length: 20 }, (_, j) => 240 + 5 * j)];
+const band = (v, at, width) => Math.exp(-(((v - at) / width) ** 2));
+const amounts = [[1, 0.5], [2, 0.8], [0.6, 1.5]];
+const table3 = (a, b) => emission.map((em) => excitation.map((ex) => 50 * (a * band(em, 350, 30) * band(ex, 275, 15) + b * band(em, 420, 35) * band(ex, 310, 18))));
+const samples = { data: amounts.flatMap(([a, b]) => table3(a, b).flat()), shape: [3, 40, 20], labels: [["A", "B", "C"], emission, excitation] };
+const figure = await pw.plots.landscape(samples, { sample: "B", contours: 6 });
+Object.assign(figure.panels[0].x, { label: "Excitation (nm)" });
+Object.assign(figure.panels[0].y, { label: "Emission (nm)" });
+plot(figure);
+const { values } = figure.tables[0].matrix;
+const top = values.indexOf(Math.max(...values));
+print(`highest at emission ${emission[Math.floor(top / 20)]} nm, excitation ${excitation[top % 20]} nm`);
+const mean = table3(1.2, 2.8 / 3).flat();
+plot(await pw.plots.landscape({ X: values.map((v, k) => v - mean[k]), rows: 40, cols: 20 }, { xAxis: excitation, yAxis: emission, diverging: true, title: "B minus the mean" }));
+```

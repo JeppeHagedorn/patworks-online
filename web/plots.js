@@ -4921,6 +4921,167 @@ export function functions({ Dataset, PatworksError, engineCall, fitSteps, format
     };
   }
 
+  /** Numbers as an array: { data (flat, the last index fastest), shape, labels }, of { X, rows, cols }, { data, shape, labels } or lists in lists; null for what is none. */
+  function arrayOf(given) {
+    if (given === null || typeof given !== "object") return null;
+    let data;
+    let shape;
+    if (isList(given.shape)) [data, shape] = [given.data, Array.from(given.shape)];
+    else if (Number.isInteger(given.rows) && Number.isInteger(given.cols)) [data, shape] = [given.X ?? given.values, [given.rows, given.cols]];
+    else if (Array.isArray(given)) {
+      shape = [];
+      for (let level = given; isList(level); level = level[0]) shape.push(level.length);
+      const even = (level, k) => (isList(level) ? level.length === shape[k] && (k + 1 === shape.length || Array.prototype.every.call(level, (inner) => even(inner, k + 1))) : k === shape.length);
+      if (!even(given, 0)) return null;
+      data = given;
+      for (let k = 1; k < shape.length; k++) data = data.flatMap((inner) => Array.from(inner));
+    } else return null;
+    if (!isList(data) || !shape.length || !shape.every((size) => Number.isInteger(size) && size > 0) || data.length !== shape.reduce((a, b) => a * b, 1)) return null;
+    if (!ArrayBuffer.isView(data) && !data.every((value) => value === null || typeof value === "number")) return null;
+    return { data: ArrayBuffer.isView(data) ? data : Float64Array.from(data, (value) => value ?? NaN), shape, labels: isList(given.labels) ? given.labels : [] };
+  }
+
+  /**
+   * landscape(Z, { sample, sampleMode, xAxis, yAxis, diverging, colorLimits,
+   * contours, mask, kind, title, subtitle }): a matrix as a map
+   * (patworks.plot.landscape): an excitation-emission landscape, the residuals
+   * of a model of three-way data, or an image with a number for each pixel.
+   * `Z`: { X, rows, cols } or a list of rows, the rows of it along y; or three-way
+   * data, { data, shape, labels } as pw.parafac() takes them or a study with a
+   * `tensor` (loadStudy("dorrit")), of which `sample` is drawn, by its name or
+   * its number from 1 (the first if not said); `sampleMode`: which way the
+   * samples go, from 1. With `xAxis` or `yAxis`, the places of its columns and
+   * rows, y goes up; without them it is an image, square pixels with row 1 at
+   * the top; `kind` says it otherwise ("spectral", "image"). `diverging`: blue
+   * below zero, red above it. `colorLimits`: [low, high] of the colours.
+   * `contours`: so many lines of equal value, or a list of values. `mask`: true
+   * for each pixel to draw a line around, of the size of Z. A missing value is
+   * left open.
+   */
+  async function landscape(Z, options) {
+    const name = "plots.landscape()";
+    options ??= {};
+    onlyOptions(name, options, ["sample", "sampleMode", "xAxis", "yAxis", "diverging", "colorLimits", "contours", "mask", "kind", "title", "subtitle"]);
+    const { sample, sampleMode, xAxis, yAxis, diverging = false, colorLimits, contours = 0, mask, kind: asked = "auto" } = options;
+    oneOf(name, "kind", asked, ["auto", "spectral", "image"]);
+    if (typeof diverging !== "boolean") throw refuse("INVALID_OPTION", `diverging of ${name} is true or false; got ${shown(diverging)}.`);
+    const study = isPlain(Z) && Z.tensor ? Z : null;
+    const id = "patworks:plot:Landscape";
+    const array = Z instanceof Dataset ? null : arrayOf(study ? study.tensor : Z);
+    if (!array || ![2, 3].includes(array.shape.length) || (study && array.shape.length !== 3)) throw refuse("INVALID_OPTION", `${name} takes a matrix of numbers, { X, rows, cols } or a list of rows of one length, or three-way data, { data, shape } or a study with a tensor; ${Z instanceof Dataset ? "got a dataset: pw.plots.spectra() draws one" : array ? `got an array of ${array.shape.length} dimensions` : whatWas(Z)}.`, id);
+    let { data: M, shape: [rows, cols] } = array;
+    let given = [yAxis, xAxis];
+    const labels = { x: "Column", y: "Row", colour: "Value" };
+    let sampleName = "";
+    if (array.shape.length === 3) {
+      const mode = sampleMode ?? study?.sampleMode ?? 1;
+      if (![1, 2, 3].includes(mode)) throw refuse("INVALID_OPTION", `sampleMode of ${name} is 1, 2 or 3; got ${shown(sampleMode)}.`, "patworks:plot:SampleMode");
+      const count = array.shape[mode - 1];
+      const names = study?.sampleIds ?? array.labels[mode - 1];
+      const known = isList(names) && names.length === count ? Array.from(names, String) : null;
+      const at = sample === undefined || sample === null ? 0 : typeof sample === "number" ? sample - 1 : known ? known.indexOf(String(sample)) : -1;
+      if (!Number.isInteger(at) || at < 0 || at >= count) throw refuse("INVALID_OPTION", `sample of ${name} is ${known ? `the name of a sample (${someOf(known, 4)}) or its number,` : "the number of a sample,"} from 1 to ${count}; got ${shown(sample)}.`, "patworks:plot:Sample");
+      sampleName = known?.[at] ?? String(at + 1);
+      const [first, second] = [0, 1, 2].filter((k) => k !== mode - 1);
+      const step = [array.shape[1] * array.shape[2], array.shape[2], 1];
+      [rows, cols] = [array.shape[first], array.shape[second]];
+      M = Float64Array.from({ length: rows * cols }, (_, k) => array.data[at * step[mode - 1] + Math.floor(k / cols) * step[first] + (k % cols) * step[second]]);
+      const own = (k) => study?.axes?.[k] ?? (isList(array.labels[k]) && Array.prototype.every.call(array.labels[k], Number.isFinite) ? array.labels[k] : undefined);
+      given = [yAxis ?? own(first), xAxis ?? own(second)];
+      if (study) {
+        const label = (k) => withUnit(capital(String(study.modeNames?.[k] ?? `Mode ${k + 1}`)), study.axisUnits?.[k]);
+        Object.assign(labels, { x: label(second), y: label(first), colour: "Intensity" });
+      }
+    } else if (sample !== undefined || sampleMode !== undefined) throw refuse("INVALID_OPTION", `sample and sampleMode of ${name} are of three-way data, and this is a matrix.`, "patworks:plot:Sample");
+    if (rows * cols > LIMITS.values) throw refuse("TOO_LARGE", `${name} draws at most ${LIMITS.values} values, and this map has ${rows} x ${cols}: give a part of it, or means of neighbours.`, id);
+    M = Float64Array.from(M);
+
+    const placesAlong = (list, count, option, what) => {
+      if (list === undefined || list === null) return Float64Array.from({ length: count }, (_, k) => k + 1);
+      if (!isList(list) || list.length !== count || !Array.prototype.every.call(list, Number.isFinite)) throw refuse("SHAPE_MISMATCH", `${option} of ${name} needs a number for each ${what}: ${count}${isList(list) ? `, not ${list.length}` : ""}.`, "patworks:plot:Axis");
+      if (!rising(list)) throw refuse("INVALID_OPTION", `${option} of ${name} has to rise or to fall from one ${what} to the next.`, "patworks:plot:Axis");
+      return Float64Array.from(list);
+    };
+    const [y, x] = [placesAlong(given[0], rows, "yAxis", "row"), placesAlong(given[1], cols, "xAxis", "column")];
+    const image = asked === "auto" ? !(study || given.some((list) => list !== undefined && list !== null)) : asked === "image";
+    if (image) {
+      if (given[1] === undefined || given[1] === null) labels.x = "Pixel column";
+      if (given[0] === undefined || given[0] === null) labels.y = "Pixel row";
+    }
+    const range = rangeOf(M);
+    const missing = M.reduce((sum, v) => sum + !Number.isFinite(v), 0);
+    let limits = colorLimits;
+    if (limits !== undefined && limits !== null) {
+      if (!isList(limits) || limits.length !== 2 || !Array.prototype.every.call(limits, Number.isFinite) || limits[1] <= limits[0]) throw refuse("INVALID_OPTION", `colorLimits of ${name} are [low, high], the first below the second; got ${shown(colorLimits)}.`, "patworks:plot:ColorLimits");
+      limits = Array.from(limits);
+    } else if (diverging) {
+      const top = Math.max(...(range ?? [0]).map(Math.abs)) || 1;
+      limits = [-top, top];
+    } else if (!range) limits = [0, 1];
+    else limits = range[0] < range[1] ? range : [range[0] - 0.5 * Math.max(1, Math.abs(range[0])), range[0] + 0.5 * Math.max(1, Math.abs(range[0]))];
+
+    const wrong = () => refuse("INVALID_OPTION", `contours of ${name} is how many lines to draw, from 0 to 50, or a list of at most 50 values; got ${shown(contours)}.`, "patworks:plot:Contours");
+    let levels = [];
+    if (isList(contours)) {
+      if (contours.length > 50 || !Array.prototype.every.call(contours, Number.isFinite)) throw wrong();
+      levels = [...new Set(contours)].sort((a, b) => a - b);
+    } else {
+      if (!Number.isInteger(contours) || contours < 0 || contours > 50) throw wrong();
+      if (range && range[0] < range[1]) levels = evenEdges(...range, contours + 1).slice(1, -1);
+    }
+
+    let flagged = null;
+    if (mask !== undefined && mask !== null) {
+      const own = isList(mask) && mask.length === rows * cols && !isList(mask[0]) ? { shape: [rows, cols], data: mask } : isPlain(mask) && isList(mask.X) ? { shape: [mask.rows, mask.cols], data: mask.X } : Array.isArray(mask) && mask.every(isList) ? { shape: [mask.length, mask[0]?.length], data: mask.flatMap((row) => Array.from(row)) } : null;
+      if (!own || own.shape[0] !== rows || own.shape[1] !== cols || own.data.length !== rows * cols || !Array.prototype.every.call(own.data, (one) => typeof one === "boolean" || one === 0 || one === 1)) throw refuse("SHAPE_MISMATCH", `mask of ${name} has true or false for each value of the map, ${rows} x ${cols}: a list of rows, { X, rows, cols }, or one list row by row.`, "patworks:plot:Mask");
+      flagged = Uint8Array.from(own.data, Number);
+    }
+    const count = flagged ? flagged.reduce((sum, one) => sum + one, 0) : 0;
+    const edges = [halfway(x), halfway(y)];
+    const outline = count ? outlineOf(flagged, ...edges) : null;
+    const marks = [{ mark: "cells", x, y, values: M }, ...contourMarks(x, y, M, levels), ...(outline ? [{ mark: "lines", ...outline, count: 1, colour: "ink", quiet: true }] : [])];
+    const ends = edges.map((list) => rangeOf(list));
+    const { title, subtitle } = headings(name, options, {
+      title: sampleName ? `Landscape of sample ${sampleName}` : image ? "Map" : "Landscape",
+      subtitle: [...(study?.name ? [`${study.name} (n = ${array.shape[(sampleMode ?? study.sampleMode ?? 1) - 1]})`] : []), `${rows} × ${cols}`, ...(range ? [`range ${legible(range).map((value) => numberText(value)).join(" to ")}`] : []), ...(missing ? [`${missing} missing`] : []), ...(flagged ? [`${count} marked`] : [])].join("  ·  "),
+    });
+    return {
+      figure: FORM,
+      kind: "landscape",
+      title,
+      subtitle,
+      panels: [{
+        height: image ? 460 : 380,
+        ...(image && { aspect: "equal" }),
+        x: { label: labels.x, domain: ends[0] },
+        y: { label: labels.y, domain: image ? ends[1].reverse() : ends[1] },
+        scale: { map: diverging ? "diverging" : "sequential", domain: colorLimits ? limits : legible(limits), label: labels.colour },
+        marks,
+      }],
+      legend: [...(marks.some(({ thin }) => thin) ? [{ label: "Lines of equal value", colour: "ink", shape: "line" }] : []), ...(outline ? [{ label: `Marked (${count})`, colour: "ink", shape: "square", hollow: true }] : [])],
+      ...withNote(levels.length ? [`Lines at ${someOf(levels.map((level) => numberText(level)), 9)}.`] : []),
+      says: `A map of ${rows} by ${cols} values${sampleName ? ` of sample ${sampleName}` : ""}, ${labels.y} over ${labels.x}${range ? `, from ${fromTo(M)}` : ""}${range ? `; the highest is at ${labels.x} ${numberText(x[highestPlace(M) % cols])}, ${labels.y} ${numberText(y[Math.floor(highestPlace(M) / cols)])}` : ""}${missing ? `; ${missing} are missing` : ""}${count ? `; ${count} are marked` : ""}.`,
+      tables: [{ name: "Map", columns: [{ name: labels.y, values: y }], matrix: { columns: x, values: M } }],
+      info: { kind: image ? "image" : "spectral", xAxis: x, yAxis: y, range: range ?? [NaN, NaN], numMissing: missing, colorLimits: limits, numMasked: count, sample: sampleName, diverging, levels },
+    };
+  }
+  /** The place of the highest finite value. */
+  const highestPlace = (list) => list.reduce((best, v, i) => (Number.isFinite(v) && !(v <= list[best]) ? i : best), 0);
+  /** Where cells at these places begin and end: half-way to the next, as they are drawn. */
+  const halfway = (places) => {
+    const [first, last] = outerEnds(places);
+    return [first, ...Array.from({ length: places.length - 1 }, (_, k) => (places[k] + places[k + 1]) / 2), last];
+  };
+  /** The border of the marked cells, side by side: { x, y } with a gap after each. */
+  function outlineOf(flagged, xs, ys) {
+    const [rows, cols] = [ys.length - 1, xs.length - 1];
+    const marked = (i, j) => i >= 0 && i < rows && j >= 0 && j < cols && flagged[i * cols + j] === 1;
+    const sides = [];
+    for (let i = 0; i <= rows; i++) for (let j = 0; j < cols; j++) if (marked(i - 1, j) !== marked(i, j)) sides.push({ x: [xs[j], xs[j + 1]], y: [ys[i], ys[i]] });
+    for (let i = 0; i < rows; i++) for (let j = 0; j <= cols; j++) if (marked(i, j - 1) !== marked(i, j)) sides.push({ x: [xs[j], xs[j]], y: [ys[i], ys[i + 1]] });
+    return broken(sides);
+  }
+
   // Each on copies of what it is given, taken as it is called.
   return Object.fromEntries(Object.entries({
     spectra, scores, predicted,
@@ -4929,6 +5090,6 @@ export function functions({ Dataset, PatworksError, engineCall, fitSteps, format
     residuals, blandAltman, qq, residualDistribution, intervals, innerRelation,
     outlierMap, distances, latentDiagnostics, regressionInfluence, outlierTriage, influence, mccvOutliers,
     comparison, permutation, classScores, confusion, detectionPerformance,
-    trajectory, residualControlChart: residualChart, transfer, spectralRegistration, designSpace,
+    trajectory, residualControlChart: residualChart, transfer, spectralRegistration, designSpace, landscape,
   }).map(([name, make]) => [name, async (...given) => make(...given.map((value) => stable(value)))]));
 }

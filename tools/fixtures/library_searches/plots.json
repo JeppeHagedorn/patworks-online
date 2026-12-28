@@ -43,5 +43,6 @@
  "ewma plot": ["plotResidualControlChart"],
  "figure of two instruments": ["transfer"],
  "figure alignment": ["plotSpectralRegistration"],
- "contour plot": ["designSpace+plotDesignSpace"]
+ "contour plot": ["designSpace+plotDesignSpace"],
+ "heat map eem": ["landscape"]
 }

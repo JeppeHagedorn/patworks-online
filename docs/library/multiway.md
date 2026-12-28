@@ -9,7 +9,7 @@
 - Not when: Peaks move between samples, or scatter runs through the landscape: set scatter to NaN, with missingX "em". Amounts are relative until you calibrate them: every profile has length one and a positive largest value, and the component with the largest amounts comes first. A profile with both signs can still be mirrored in two dimensions. More components always fit better, so the fit does not say how many. A search can end badly or take thousands of iterations: try random starts, read the warning. No option keeps profiles above zero.
 - Also called: candecomp, cp, canonical polyadic, trilinear, three-way, tensor, cube, eem, excitation emission, fluorescence, landscape, second-order advantage, core consistency, corcondia, harshman, bro, unmixing
 - Needs: blocks
-- Compare with: NPLS, Tucker, MultiwayPCA, MCR
+- Compare with: NPLS, Tucker, MultiwayPCA, MCR, landscape
 - Evidence: multiway_patworks.json#cases[two components are found as they were made]; multiway_reference.json#parafac.optima
 
 | Option | What it does | Unit | Start with |

@@ -14,7 +14,7 @@ What each status means:
 
 A page view reproduces the question a PATworks plot answers, not its options or its look. A plot is ported when `pw.plots` answers the same question with the same numbers, from a script and in the Library; its look and MATLAB's linked windows are not. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser; rows added in wave 10 were not judged (–). No status claims equality with MATLAB, which has not been run.
 
-Summary: 254 ported, 48 partly ported, 0 in progress, 5 planned, 4 waiting for a real need, 21 excluded, 13 page view, 22 page view in part, 18 no page view yet (of 385).
+Summary: 255 ported, 48 partly ported, 0 in progress, 5 planned, 4 waiting for a real need, 21 excluded, 13 page view, 22 page view in part, 17 no page view yet (of 385).
 
 The 385 rows name 405 of the 410 public functions and classes; the other 5 are old names kept for compatibility, noted at the row of the current name.
 
@@ -444,7 +444,7 @@ The 385 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `importance` | ported | – | – | `pw.plots.importance`: VIP or selectivity ratio of `pls()`; the model keeps its calibration, so the ratio needs no data, and with data it is theirs, as in PATworks. In the page: VIP of one variable at a time, when you point at `index.html#chart-coef`, and of all in the CSV export |
 | `innerRelation` | ported | – | – | `pw.plots.innerRelation`: t against u of a fitted `pls()` of one response, from `fitted.plsInnerRelations()`, with the line, its R² and its slope; `components` in place of `Component` |
 | `intervals` | ported | – | – | `pw.plots.intervals`: of a fitted `pw.splitConformal` or `pw.gaussianProcess`, of what their `predictInterval()` gave, or of any model with `lower` and `upper`; the share covered, the mean width and the names of those missed; one response |
-| `landscape` | no page view yet | – | – | a general colour map of a matrix |
+| `landscape` | ported | – | – | `pw.plots.landscape`: a matrix, one sample of three-way data (the form of `pw.parafac`) or of a study with a tensor, as a map, with `contours`, `mask`, `diverging` (blue below zero and red above it, where PATworks has orange and blue), `colorLimits` and `kind`; an infinite value is open as a missing one; at most 2.5 million values; axes that turn are refused; no `XLabel`, `YLabel`, `ColorLabel`, `MaskLabel` |
 | `loadings` | ported | – | – | `pw.plots.loadings`: the loadings of `pls()`, `pcr()`, `plsda()`, `robustPls()`, `pw.pca()`, a rotated, a sparse or a robust PCA, or the weights of a PLS or PLS-DA, at most seven components; a line has a gap where variables were left out, which PATworks draws across. The page has the PCA loadings as a CSV export alone |
 | `loadingsHeatmap` | ported | – | – | `pw.plots.loadingsHeatmap`, of the models of `plot.loadings`: blue below zero and red above it, where PATworks has orange and blue |
 | `multiwayLoadings` | no page view yet | – | – | the numbers: `factors` of `pw.parafac`, `pw.tucker` and `pw.npls`, one matrix per mode with its labels |

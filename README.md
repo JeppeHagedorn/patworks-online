@@ -6169,6 +6169,7 @@ plot(await pw.plots.residualControlChart(charted));                            /
 plot(await pw.plots.transfer(first, second, transferred));                     // two instruments
 plot(await pw.plots.spectralRegistration(registration, raman, { row: "S1" }));
 plot(await pw.plots.designSpace(plan, surface));                               // of pw.doe; also of designSpaceMC()
+plot(await pw.plots.landscape(eem, { sample: 1, contours: 6 }));               // a matrix, or a sample of three-way data
 ```
 
 PATworks' plots (`patworks.plot`, `patworks.plotting`), one after the other: the
@@ -6426,6 +6427,9 @@ equal value are made here (marching squares): each of their points has the value
 between its two neighbours, they cross every side of the grid where they should and
 no other, and end only at the edge or beside a gap. MATLAB's own were not compared,
 and it chooses other values for them.
+
+`plot.landscape`: a matrix as a map, with such lines and an outline of marked cells.
+What PATworks' tests state holds; the lines around a cone enclose πr² to 0.5 %.
 
 A figure holds at most 2.5 million values, and those of one run at most 120 MB.
 Only the figures near what is on screen hold a bitmap, as Safari allows a page

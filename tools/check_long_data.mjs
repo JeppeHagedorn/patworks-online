@@ -323,6 +323,7 @@ const SHORT = {
     "differences.map((one) => one.missing)": "before and after", "bands.flatMap(({ low, high }) => [low, high])": "four lists, not their values", "drawn.map((i) => all.subarray(i * cols, (i + 1) * cols))": "at most 200 spectra, not their values",
     "(valid ? [out] : [])": "one list, not its values",
     crossed: "the two sides of a square that a line crosses", lists: "the few lists of a range, not their values", "dataFirst(surface, options)": "the arguments of a call", "contourMarks(xs, ys, values, grid.levels)": "a mark for each of about eight lines",
+    "(range ?? [0]).map(Math.abs)": "a range: two ends", range: "the same", edges: "the places of columns and of rows: two lists",
     "excluded.marks": "one mark", "excluded.legend": "one entry", colours: "nine groups, the others and the missing", "blocks.flatMap(({ explained, cumulative }) => [explained, cumulative])": "four lists, not their values",
     "(rangeOf(reference) ?? [0]).map(Math.abs)": "a range: two ends", "limits.map((value) => ({ mark: \"rule\", axis: \"y\", at: value, colour: \"limit\", dash: true }))": "two limits",
     "drawn.notes": "a few sentences", "drawn.notes.map((text) => `${wanted[k]}: ${text}`)": "a few sentences", "(limits ?? [])": "the two edges of a band",

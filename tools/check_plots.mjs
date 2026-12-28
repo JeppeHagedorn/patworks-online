@@ -3475,6 +3475,89 @@ console.log("\nplots.designSpace(): PATworks' own tests, NumPy, and what a line 
   }), []);
 }
 
+const { landscape } = pw.plots;
+const extent = (list) => [Math.min(...list), Math.max(...list)];
+console.log("\nplots.landscape(): PATworks' own tests\n");
+{
+  const { image, diverging, mask, study, uneven } = processes.landscape;
+  // reshape(1:48, 6, 8) goes down the columns.
+  const Z = Array.from({ length: image.rows }, (_, i) => Array.from({ length: image.cols }, (_, j) => (i + 1 === image.gap[0] && j + 1 === image.gap[1] ? NaN : j * image.rows + i + 1)));
+  const figure = await landscape(Z);
+  sound("an image with a gap", figure);
+  is("its kind, range, gap, axes and words", [figure.info.kind, figure.info.range, figure.info.colorLimits, figure.info.numMissing, figure.panels[0].x.label, figure.panels[0].y.label, figure.subtitle.includes(image.subtitleHas)], ["image", image.range, image.range, 1, image.xLabel, image.yLabel, true]);
+  is("square pixels, the first row at the top", [figure.panels[0].aspect, figure.panels[0].y.domain, figure.panels[0].x.domain], ["equal", [6.5, 0.5], [0.5, 8.5]]);
+  is("the table has the matrix, row by row", [same(figure.tables[0].matrix.values, flat(Z)), Array.from(column(figure.tables[0], "Pixel row"))], [true, [1, 2, 3, 4, 5, 6]]);
+  is("{ X, rows, cols } is the same", JSON.stringify(await landscape({ X: flat(Z), rows: 6, cols: 8 })) === JSON.stringify(figure), true);
+
+  const own = await landscape(diverging.Z, { xAxis: diverging.xAxis, yAxis: diverging.yAxis, diverging: true });
+  sound("signed values on two axes", own);
+  is("zero is the middle of the colours, y goes up", [own.info.kind, own.info.colorLimits, own.panels[0].scale.map, own.panels[0].y.domain, own.panels[0].aspect], ["spectral", diverging.limits, "diverging", [247.5, 257.5], undefined]);
+  is("colours of one's own", (await landscape(diverging.Z, { colorLimits: diverging.fixed })).panels[0].scale.domain, diverging.fixed);
+  is("kind turns either into the other", [(await landscape(Z, { kind: "spectral" })).panels[0].y.domain, (await landscape(diverging.Z, { xAxis: diverging.xAxis, kind: "image" })).panels[0].aspect], [[0.5, 6.5], "equal"]);
+
+  const flags = Array.from({ length: mask.size[0] }, () => new Array(mask.size[1]).fill(false));
+  const noise = flags.map((row, i) => row.map((_, j) => Math.sin(7 * i + 3 * j)));
+  flags[mask.at[0] - 1][mask.at[1] - 1] = true;
+  const outlined = await landscape(noise, { mask: flags });
+  sound("one marked pixel", outlined);
+  const [line] = marksOf(outlined, "lines");
+  const corners = (mark) => Array.from(mark.y).flatMap((v, i) => (Number.isFinite(v) ? [[mark.x[i], v]] : []));
+  is("four sides around it", [corners(line).length, extent(corners(line).map(([x]) => x)), extent(corners(line).map(([, y]) => y)), outlined.info.numMasked, labels(outlined)], [mask.points[0], mask.x, mask.y, 1, ["Marked (1)"]]);
+  flags[mask.at[0] - 1][mask.at[1]] = true;
+  const pair = await landscape(noise, { mask: flags });
+  is("two side by side have no line between them", corners(marksOf(pair, "lines")[0]).length, mask.points[1]);
+  is("a flat list and { X, rows, cols } mark the same", (await Promise.all([flags.flat(), { X: Uint8Array.from(flags.flat(), Number), rows: 4, cols: 5 }].map((given) => landscape(noise, { mask: given })))).map((one) => JSON.stringify(one) === JSON.stringify(pair)), [true, true]);
+
+  const toy = { name: study.name, tensor: { data: study.tensor, shape: study.shape }, sampleMode: 1, axes: study.axes, modeNames: study.modeNames, axisUnits: study.axisUnits, sampleIds: study.sampleIds };
+  const third = await landscape(toy, { sample: "c", contours: 3 });
+  sound("a sample of a study", third);
+  is("its values, axes, names and lines", [same(third.tables[0].matrix.values, flat(study.third)), Array.from(third.info.xAxis), Array.from(third.info.yAxis), third.info.sample, third.info.kind, third.panels[0].x.label, third.panels[0].y.label, third.title, third.subtitle.includes(study.subtitleHas), third.panels[0].scale.label, marksOf(third, "lines").length, third.info.levels.every((v) => v > third.info.range[0] && v < third.info.range[1])], [true, study.axes[2], study.axes[1], "c", "spectral", study.xLabel, study.yLabel, study.title, true, study.colour, 3, true]);
+  // permute(T, [2 3 1]): the samples go last.
+  const [a, b, c] = study.shape;
+  const turned = { shape: [b, c, a], data: Array.from({ length: a * b * c }, (_, k) => study.tensor[(k % a) * b * c + Math.floor(k / a)]) };
+  const moved = await landscape(turned, { sample: 2, sampleMode: 3 });
+  is("samples along the third dimension", [same(moved.tables[0].matrix.values, flat(study.second)), moved.info.kind, moved.title], [true, "image", "Landscape of sample 2"]);
+  const labelled = await landscape({ ...toy.tensor, labels: [study.sampleIds, study.axes[1], study.axes[2]] }, { sample: "b" });
+  is("the labels of an array are its axes and the names of its samples", [labelled.info.kind, Array.from(labelled.info.yAxis), labelled.info.sample, same(labelled.tables[0].matrix.values, flat(study.second))], ["spectral", study.axes[1], "b", true]);
+  is("lists in lists are the same array", same((await landscape([study.second, study.third], { sample: 2 })).tables[0].matrix.values, flat(study.third)), true);
+
+  const steps = await landscape(uneven.Z, { xAxis: uneven.xAxis, contours: [5, 10] });
+  sound("columns at uneven places", steps);
+  is("each reaches half-way to the next", [steps.panels[0].x.domain, Array.from(marksOf(steps, "cells")[0].x)], [uneven.xLimits, uneven.xAxis]);
+  const faults = steps.info.levels.flatMap((level, k) => contourFaults(marksOf(steps, "lines")[k], uneven.xAxis, [1, 2, 3, 4], flat(uneven.Z), level));
+  is("the lines of a magic square, saddles too, have their values, end nowhere within, and none is missing", [faults, steps.info.levels.map((level, k) => crossingsMissed(marksOf(steps, "lines")[k], uneven.xAxis, [1, 2, 3, 4], flat(uneven.Z), level))], [[], [0, 0]]);
+  const falling = await landscape(uneven.Z, { xAxis: uneven.xAxis.slice().reverse(), contours: [5, 10] });
+  is("a falling axis: the same map the other way round, the axis still rising", [falling.panels[0].x.domain, falling.info.levels.flatMap((level, k) => contourFaults(marksOf(falling, "lines")[k], uneven.xAxis.slice().reverse(), [1, 2, 3, 4], flat(uneven.Z), level))], [uneven.xLimits, []]);
+
+  // A cone: the lines are circles of a known radius; with a hole in the map they end beside it.
+  const side = Array.from({ length: 81 }, (_, k) => k / 10 - 4);
+  const cone = side.map((y) => side.map((x) => Math.hypot(x, y)));
+  const rings = await landscape(cone, { xAxis: side, yAxis: side, contours: [1, 2, 3] });
+  within("lines around a cone enclose pi r²", Math.max(...[1, 2, 3].map((r, k) => Math.abs(areaOf(marksOf(rings, "lines")[k]) / (Math.PI * r * r) - 1))), 5e-3);
+  const broken = cone.map((row, i) => row.map((v, j) => (i === 40 && j > 40 ? NaN : v)));
+  const open = await landscape(broken, { xAxis: side, yAxis: side, contours: [1, 2, 3] });
+  sound("a map with a slit", open);
+  is("... has lines that end at it", open.info.levels.flatMap((level, k) => contourFaults(marksOf(open, "lines")[k], side, side, flat(broken), level)), []);
+  const flatMap = await landscape([[2, 2], [2, 2]], { contours: 4 });
+  sound("one value all over", flatMap);
+  is("... has room on its scale and no lines", [flatMap.info.colorLimits, marksOf(flatMap, "lines").length], [[1, 3], 0]);
+  sound("nothing but gaps", await landscape([[NaN, null]], { diverging: true, contours: 2 }));
+  is("calls are refused, each with its reason", await unrefused(landscape, {
+    "a text": [["x"], new RegExp(`\\(${uneven.errors.input}\\)`)],
+    "a dataset": [[cal], /got a dataset: pw\.plots\.spectra/],
+    "rows of two lengths": [[[[1, 2], [3]]], new RegExp(`list of rows of one length.*\\(${uneven.errors.input}\\)`)],
+    "an axis too short": [[uneven.Z, { xAxis: [1, 2, 3] }], new RegExp(`each column: 4, not 3.*\\(${uneven.errors.axis}\\)`)],
+    "an axis that turns": [[uneven.Z, { yAxis: [1, 3, 2, 4] }], /to rise or to fall/],
+    "limits the wrong way": [[uneven.Z, { colorLimits: [2, 1] }], new RegExp(`\\(${uneven.errors.limits}\\)`)],
+    "a mask of another size": [[noise, { mask: [[true, true], [true, true]] }], new RegExp(`4 x 5.*\\(${mask.error}\\)`)],
+    "a sample that is not there": [[toy, { sample: "z" }], new RegExp(`a, b, c and d.*\\(${study.error}\\)`)],
+    "a ninth sample": [[toy.tensor, { sample: 9 }], new RegExp(`from 1 to 4; got 9.*\\(${study.error}\\)`)],
+    "a sample of a matrix": [[Z, { sample: 1 }], /this is a matrix/],
+    "half a line": [[Z, { contours: 2.5 }], /patworks:plot:Contours/],
+    "PATworks' label": [[Z, { colorLabel: "x" }], /colorLabel/],
+  }), []);
+}
+
 // --------------------------------------------------------- several responses
 
 {
@@ -3598,6 +3681,7 @@ const factorsOf = pw.doe.factorSchema(["a", "b"], { bounds: [[0, 1], [0, 1]] });
 const planned = await pw.doe.design(factorsOf, { family: "full-factorial", replicates: 2 });
 const surfaced = await pw.doe.fitResponseSurface(factorsOf, planned.physicalRuns, planned.physicalRuns.map(({ a, b }, i) => a + b + 0.1 * Math.sin(i)));
 const chances = await pw.doe.designSpaceMC(surfaced, [0.5, null], { gridSize: 7, numSimulations: 100 });
+const surface2 = { X: Float64Array.from({ length: 30 }, (_, i) => Math.sin(i)), rows: 5, cols: 6 };
 {
   // Predictions, reference and options, changed right after the call.
   const given = () => [{ mine: Array.from(cal.y, (v) => v + 0.5), "cross-validation": Array.from(cal.y, (v) => 2 * v) }, new pw.Dataset({ ...cal, y: cal.y.slice() }), { metrics: "compact", title: "Mine" }];
@@ -3688,8 +3772,9 @@ const chances = await pw.doe.designSpaceMC(surfaced, [0.5, null], { gridSize: 7,
     "spectralRegistration(fitted, data)": () => pw.plots.spectralRegistration(anchored, cal, { row: 1 }),
     "designSpace(plan, surface)": () => pw.plots.designSpace(planned, surfaced),
     "designSpace(result)": () => pw.plots.designSpace(chances, { designRuns: planned.physicalRuns }),
+    "landscape(Z)": () => pw.plots.landscape(surface2, { contours: 2, mask: { X: Uint8Array.from(surface2.X, (v) => v > 0.5), rows: 5, cols: 6 } }),
   };
-  const held = () => JSON.stringify([cal, beer, ofBeer.trainIds, pca.trainIds, pca.scores, cv.predictions, ofBeer.keptColumns, ofBeer.outputAxis, ofBeer.calibration.ids, kindsOfBeer.scores, kindsOfBeer.outputAxis, chosen, search.supportMask, search.intervals, resampled, ofBeer.coef, pca.axis, pca.components, pca.explainedVarianceRatio, carlo, compared, shuffled, kindsOfBeer.centroids, kindsOfBeer.classes, ofKinds.simca.classes, detected, charted, anchored.referenceSpectrum, anchored.outputAxis, anchored.anchorNames, anchored.referencePositions, planned, surfaced, chances]);
+  const held = () => JSON.stringify([cal, beer, ofBeer.trainIds, pca.trainIds, pca.scores, cv.predictions, ofBeer.keptColumns, ofBeer.outputAxis, ofBeer.calibration.ids, kindsOfBeer.scores, kindsOfBeer.outputAxis, chosen, search.supportMask, search.intervals, resampled, ofBeer.coef, pca.axis, pca.components, pca.explainedVarianceRatio, carlo, compared, shuffled, kindsOfBeer.centroids, kindsOfBeer.classes, ofKinds.simca.classes, detected, charted, anchored.referenceSpectrum, anchored.outputAxis, anchored.anchorNames, anchored.referencePositions, planned, surfaced, chances, surface2]);
   const before = held();
   const reached = [];
   for (const [what, call] of Object.entries(calls)) {
