@@ -2,7 +2,8 @@
 // responses as concentrations, through the public API: cls() and pacls() in a
 // pipeline,
 // predictionEnsemble(),
-// splitConformal().
+// splitConformal(),
+// biasCorrected().
 //
 // Each is held to (a) PATworks' own tests of several responses, where it has
 // one; (b) NumPy and SciPy, written from the definitions
@@ -254,6 +255,57 @@ console.log("\nsplitConformal()\n");
   await refused("... with several beside a model of one", () => template.fitCalibration(proper.response(0), others), "SEVERAL_RESPONSES", 'training only "Glucose": choose it with calibration.response("Glucose")');
   await refused("... a missing reference", () => template.fit(lacking), "NON_FINITE", "C3");
   await refused("... a model with a fixed library, which predicts one component", () => pw.splitConformal(P(pw.cls({ pureSpectra: [Array.from({ length: channels }, (_, k) => 1 + k)] }))).fit(cal), "SEVERAL_RESPONSES", "3 responses");
+}
+
+// ------------------------------------------------------------ biasCorrected
+
+console.log("\nbiasCorrected() and correctBias()\n");
+{
+  const wanted = reference.bias;
+  const model = await pls(4).fit(cal);
+  const shifted = new pw.Dataset({ ...test.take([0, 1, 2, 3, 4]), Y: Float64Array.from(wanted.reference) });
+  const rest = test.take([5, 6, 7, 8]);
+  const off = {};
+  for (const [name, useSlope] of [["slope", true], ["bias", false]]) {
+    const { model: corrected, statistics } = await pw.correctBias(model, turned(shifted), { useSlope });
+    const own = wanted[name];
+    off[name] = Math.max(apart(corrected.intercept, own.intercept), apart(corrected.slope, own.slope), apart((await corrected.predict(rest)).values, own.corrected), apart(statistics.calibrationRMSEBefore, own.before), apart(statistics.calibrationRMSEAfter, own.after));
+    if (useSlope) check("the statistics hold a number for each response, and a row of weights and residuals for each sample", same([statistics.usedSlope, statistics.converged, statistics.weights.length, statistics.residuals.length, corrected.responseNames, corrected.responseUnits, statistics.intercept === corrected.intercept], [[true, true, true], [true, true, true], 15, 15, NAMES, UNITS, true]) && !("responseName" in corrected));
+  }
+  check(`NumPy, with the references in another order: slope and bias ${off.slope.toExponential(1)}, bias alone ${off.bias.toExponential(1)} (limit ${LIMIT})`, Object.values(off).every((v) => v <= LIMIT));
+
+  // Each response is corrected as by itself, to the last bit
+  const predictions = await model.predict(shifted);
+  for (const method of ["least-squares", "robust"]) {
+    const given = method === "robust" ? new pw.Dataset({ ...shifted, Y: shifted.Y.map((v, k) => (k === 7 ? 3 * v : v)) }) : shifted;
+    const all = await pw.biasCorrected(model, { method }).fit(given);
+    const after = await all.predict(rest);
+    const wrong = [];
+    for (const [j, name] of NAMES.entries()) {
+      const alone = await pw.biasCorrected(await pls(4).fit(cal.response(name)), { method }).fit(given.response(name), { input: "predictions", predictions: predictions.response(name) });
+      const raw = ofColumn((await model.predict(rest)).values, j);
+      const { intercept, slope, statistics } = alone;
+      if (!same([intercept, slope, statistics.iterations, statistics.calibrationRMSEAfter], [all.intercept[j], all.slope[j], all.statistics.iterations[j], all.statistics.calibrationRMSEAfter[j]]) || !same(list(statistics.weights), ofColumn(all.statistics.weights, j)) || !same(ofColumn(after.values, j), raw.map((v) => (v - intercept) / slope))) wrong.push(name);
+    }
+    check(`${method}: of each response what a correction of it alone gives, to the last bit`, !wrong.length, wrong.join(", "));
+  }
+  const flat = await pw.biasCorrected(model).fit(new pw.Dataset({ ...shifted, Y: shifted.Y.map((v, k) => (k % 3 === 1 ? 0.03 : v)) }));
+  check("a response whose references are all equal gets a bias alone, the others a slope", same(flat.statistics.usedSlope, [true, false, true]) && flat.slope[1] === 1 && flat.slope[0] !== 1);
+
+  const given = await pw.biasCorrected(model).fit(turned(shifted), { input: "predictions", predictions: { ...predictions.response(ORDER[0]), values: Float64Array.from(shifted.ids.flatMap((_, i) => ORDER.map((j) => predictions.values[3 * i + j]))), rows: 5, cols: 3, responseName: undefined, responseNames: ORDER.map((j) => NAMES[j]) } });
+  const usual = await pw.biasCorrected(model).fit(shifted);
+  check('input: "predictions" takes the predictions of the model, their responses by name, or rows of numbers', same(list(given.intercept), list(usual.intercept)) && same(list((await pw.biasCorrected(model).fit(shifted, { input: "predictions", predictions: shifted.ids.map((_, i) => predictions.values.slice(3 * i, 3 * i + 3)) })).slope), list(usual.slope)));
+  const twice = await pw.biasCorrected(usual).fit(shifted);
+  check("a correction can be corrected, which changes nothing on the same rows", close(twice.slope, [1, 1, 1], 1e-10));
+  const weights = [1, 0, 2, 3];
+  check("score() is the mean R² of evaluate(), weighted too", Math.abs((await usual.score(rest)) - (await pw.evaluate(rest, await usual.predict(rest))).r2) < 1e-14 && Math.abs((await usual.score(turned(rest), { weights })) - (await pw.evaluate(rest, await usual.predict(rest), { weights })).r2) < 1e-14);
+  const few = await pw.biasCorrected(await pw.predictionEnsemble([pls(2), pls(3)]).fit(cal)).fit(shifted.take([0, 1]));
+  check("few samples are said, around an ensemble too", few.warnings.some((text) => text.startsWith("The slope rests on 2 samples")) && (await few.predict(rest)).cols === 3);
+
+  await refused("references of one response", () => pw.correctBias(model, shifted.response(0)), "UNKNOWN_RESPONSE", "fit() needs the references of all that the model predicts");
+  await refused("... a missing one", () => pw.correctBias(model, new pw.Dataset({ ...shifted, Y: shifted.Y.map((v, k) => (k === 4 ? NaN : v)) })), "NON_FINITE", "T2");
+  await refused("... predictions of one response", () => pw.correctBias(model, shifted, { input: "predictions", predictions: predictions.response(0) }), "SHAPE_MISMATCH", "needs a row of 3 values", "patworks:regression:BiasResponses");
+  await refused("... predictions of other rows", () => pw.correctBias(model, shifted, { input: "predictions", predictions: { ...predictions, ids: [...predictions.ids].reverse(), values: predictions.values, rows: 5, cols: 3 } }), "SHAPE_MISMATCH", "same ids");
 }
 
 console.log(failures ? `\n${failures} failed` : "\nAll checks of combined and corrected models of several responses passed");

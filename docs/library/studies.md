@@ -41,13 +41,13 @@ plot.line({ x: Array.from(cal.axis), ys: [0, 1].map((k) => Array.from(S.slice(k 
 - Title: Slope and bias wrapper
 - Stage: studies
 - Purpose: Puts a slope and bias correction behind a fitted model.
-- Use it when: You want the correction of correctBias as one model: it takes spectra, predicts with the model inside, which stays as it is, and corrects the result. Its statistics hold the line, the residuals and the weight of each new sample. A weight near 0 with "robust" points to a wrong reference value: have it measured again before you leave it out.
+- Use it when: You want the correction of correctBias as one model: it takes spectra, predicts with the model inside, which stays as it is, and corrects the result. Its statistics hold the line, the residuals and the weight of each new sample. A weight near 0 with "robust" points to a wrong reference value: have it measured again before you leave it out. Several responses get a line each.
 - Not when: See correctBias: it learns from the reference values of the new samples, so judge it on others, and correct a slope only for the reasons given there. Do not count on "robust" when a slope is fitted: the line is fitted against the reference values, and a wrong one far outside the others pulls the line to itself, and then looks right. In the example compare the weight it gets with and without a slope. Plot prediction against reference first.
 - Also called: slope, bias, offset, adjust, recalibrate, robust, outlier, wrong reference value
 - Needs: response, second instrument
 - Script name: biasCorrected
 - Compare with: correctBias, PiecewiseDirectStandardization, DomainInvariantPLS
-- Evidence: plsfam_patworks.json#bias[robust down-weights an isolated outlier]; plsfam_reference.json#bias.cases
+- Evidence: plsfam_patworks.json#bias[robust down-weights an isolated outlier]; plsfam_reference.json#bias.cases; wrapped_responses_reference.json#bias
 
 | Option | What it does | Unit | Start with |
 | --- | --- | --- | --- |
@@ -157,7 +157,7 @@ for (const [name, path, more] of [["known mixtures", 1, 0], ["path 10 % longer",
 - Also called: slope, bias, offset, adjust, update, recalibrate, new batch, skew, monitoring of a calibration, model update, slope and bias correction
 - Needs: response, second instrument
 - Compare with: BiasCorrectedRegressor, PiecewiseDirectStandardization, DynamicOrthogonalProjection, DomainInvariantPLS
-- Evidence: plsfam_patworks.json#bias[independent model predictions]; plsfam_reference.json#bias.cases
+- Evidence: plsfam_patworks.json#bias[independent model predictions]; plsfam_reference.json#bias.cases; wrapped_responses_reference.json#bias
 
 | Option | What it does | Unit | Default | Start with |
 | --- | --- | --- | --- | --- |

@@ -13120,7 +13120,6 @@ function biasOptions(options) {
 
 /** A fitted model whose predictions a correction can wrap. */
 function requireFittedModel(model) {
-  oneResponseModel(model, "A slope and bias correction");
   if (isRefitFitted(model)) return; // wave-7 regressors (their section)
   const fitted = model instanceof FittedPipeline || model instanceof FittedBiasCorrected;
   if (!fitted || (model instanceof FittedPipeline && !model.model) || (model instanceof FittedBiasCorrected && !model.handle)) {
@@ -13141,6 +13140,13 @@ async function referencePredictions(model, dataset, input, predictions) {
     return model.predict(dataset);
   }
   if (input !== "predictions") throw new PatworksError("INVALID_OPTION", `input must be "predictors" or "predictions"; got ${shown(input)}.`);
+  const { responseNames: names } = model;
+  if (names) {
+    const { values, rows, cols, names: given = names, ids } = responseMatrix(predictions, "predictions");
+    if (rows !== dataset.rows || cols !== names.length) throw new PatworksError("SHAPE_MISMATCH", `input: "predictions" needs a row of ${countedResponses(names, " values")} for each row of the dataset (${dataset.rows}); got ${rows} rows of ${cols}. (patworks:regression:BiasResponses)`, { id: "patworks:regression:BiasResponses" });
+    if (ids?.some((id, i) => id !== dataset.ids[i])) throw new PatworksError("SHAPE_MISMATCH", "The predictions must be of the dataset's rows, in its order (same ids).");
+    return { values: partOfY(values, cols, [...Array(rows).keys()], responsePositions({ responseNames: given }, names)), warnings: predictions.warnings };
+  }
   onePredicted(predictions, "predictions", "the model predicts", model.responseName);
   if (predictions instanceof Predictions) {
     if (predictions.ids.length !== dataset.rows || predictions.ids.some((id, i) => id !== dataset.ids[i])) {
@@ -13165,7 +13171,9 @@ async function referencePredictions(model, dataset, input, predictions) {
  * reweighting, resists a wrong reference value), minSamples (3: a slope on
  * fewer rows gives a warning), maxIterations (100), tolerance (1e-10).
  * fit(dataset, { input: "predictions", predictions }) takes the model's
- * predictions of the dataset's rows instead of predicting them.
+ * predictions of the dataset's rows instead of predicting them. A model of
+ * several responses gets a correction for each by itself, an intercept and a
+ * slope; one whose references are all equal gets a bias alone.
  */
 export function biasCorrected(model, options = {}) {
   requireFittedModel(model);
@@ -13176,14 +13184,14 @@ export function biasCorrected(model, options = {}) {
     async fit(dataset, { input = "predictors", predictions } = {}) {
       requireEngine();
       requireFittedModel(model);
-      checkReferences(model, dataset);
-      requireFinite(dataset, { response: true });
+      const references = referencesFor(model, dataset, "fit()").slice();
+      requireFinite(dataset, { response: !model.responseNames });
       [dataset, predictions] = stable([dataset, predictions]); // read again after an await: as they are at the call
       const { values: predicted, warnings = [] } = await referencePredictions(model, dataset, input, predictions);
       await extras();
       let handle;
       try {
-        handle = xengine().BiasCorrectionModel.fit(predicted, dataset.y, dataset.rows, 1, resolved.useSlope, resolved.method, resolved.minSamples, resolved.maxIterations, resolved.tolerance);
+        handle = xengine().BiasCorrectionModel.fit(predicted, references, dataset.rows, model.responseNames?.length ?? 1, resolved.useSlope, resolved.method, resolved.minSamples, resolved.maxIterations, resolved.tolerance);
       } catch (error) {
         throw plsFamilyError(error, "FIT_FAILED");
       }
@@ -13209,28 +13217,31 @@ class FittedBiasCorrected {
     this.options = options;
     this.handle = handle;
     this.axis = model.axis;
-    this.responseName = model.responseName ?? dataset.responseName;
-    this.responseUnit = model.responseUnit ?? dataset.responseUnit;
+    if (model.responseNames) Object.assign(this, responsesOf(model));
+    else [this.responseName, this.responseUnit] = [model.responseName ?? dataset.responseName, model.responseUnit ?? dataset.responseUnit];
     fitRows.set(this, [dataset]);
     const fit = JSON.parse(handle.statistics);
-    this.intercept = fit.intercept[0];
-    this.slope = fit.slope[0];
+    // One number, or of several responses a list with one for each.
+    const of = (list) => (!model.responseNames ? list[0] : typeof list[0] === "number" ? Float64Array.from(list) : list);
+    this.intercept = of(fit.intercept);
+    this.slope = of(fit.slope);
     // Statistics of the correction on its own reference rows: the RMSE after
-    // correction is optimistic; validate on other rows.
+    // correction is optimistic; validate on other rows. (weights and residuals
+    // of several responses are row by row.)
     this.statistics = Object.freeze({
       intercept: this.intercept,
       slope: this.slope,
       weights: Float64Array.from(fit.weights),
       residuals: Float64Array.from(fit.residuals),
-      calibrationRMSEBefore: fit.rmseBefore[0],
-      calibrationRMSEAfter: fit.rmseAfter[0],
+      calibrationRMSEBefore: of(fit.rmseBefore),
+      calibrationRMSEAfter: of(fit.rmseAfter),
       numSamples: dataset.rows,
       ids: dataset.ids.slice(),
-      usedSlope: fit.usedSlope[0],
+      usedSlope: of(fit.usedSlope),
       method: options.method,
       input,
-      iterations: fit.iterations[0],
-      converged: fit.converged[0],
+      iterations: of(fit.iterations),
+      converged: of(fit.converged),
     });
     this.warnings = fit.fewSamples ? [`The slope rests on ${dataset.rows} samples (fewer than minSamples = ${options.minSamples}).`] : [];
     this.warnings.push(...warnings.map((text) => `The reference rows: ${text}`));
@@ -13247,15 +13258,16 @@ class FittedBiasCorrected {
     } catch (error) {
       throw plsFamilyError(error, "PREDICT_FAILED");
     }
-    return new Predictions(dataset.ids.slice(), Float64Array.from(values), this.responseName, this.responseUnit, raw.warnings);
+    return predictionsOf(dataset.ids.slice(), Float64Array.from(values), this, raw.warnings);
   }
 
-  /** R² of the corrected predictions of `dataset` (patworks.metrics.r2). */
-  async score(dataset) {
-    checkReferences(this.model, dataset);
-    requireFinite(dataset, { response: true });
-    const y = dataset.y.slice(); // before the await, as predict() reads the spectra
-    return scoreResponse(y, (await this.predict(dataset)).values).r2;
+  /** R² of the corrected predictions of `dataset` (PATworks' score), of several responses their mean; { weights } as the score() of a splitConformal() model. */
+  async score(dataset, options = {}) {
+    return weightedR2(this, dataset, options, (data) => {
+      const references = referencesFor(this.model, data, "score()");
+      requireFinite(data, { response: !this.responseNames });
+      return references;
+    });
   }
 
   /** Release the engine's copy of the correction (not of the wrapped model). */

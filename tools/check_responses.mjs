@@ -1043,9 +1043,8 @@ const q3 = numbers.responseNames.length;
   const words = (what, name = "Moisture") => `${what} works with a model of one response so far, and this one has 3 ("Moisture", "Protein", "Fat"): give it one fitted on data.response("${name}"). PATworks takes several.`;
   const given = { ...three, model };
   for (const [what, run] of Object.entries({
-    "limitOfDetection()": () => pw.limitOfDetection(model, three.cal), "summarizeWorkflow()": () => pw.summarizeWorkflow(model, three.cal), "challengeModel()": () => REFUSES.challengeModel(given), "vipSelector()": () => pw.vipSelector(model), "srSelector()": () => pw.srSelector(model), "A slope and bias correction": () => pw.biasCorrected(model).fit(three.cal),
+    "limitOfDetection()": () => pw.limitOfDetection(model, three.cal), "summarizeWorkflow()": () => pw.summarizeWorkflow(model, three.cal), "challengeModel()": () => REFUSES.challengeModel(given), "vipSelector()": () => pw.vipSelector(model), "srSelector()": () => pw.srSelector(model), 
   })) await refused(`${what} says which models it takes`, run, "SEVERAL_RESPONSES", words(what));
-  await refused("... also correctBias()", () => pw.correctBias(model, three.cal), "SEVERAL_RESPONSES", words("A slope and bias correction"));
 }
 
 // ------------------------------------------------------------ rows without a reference

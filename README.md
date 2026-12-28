@@ -7725,6 +7725,18 @@ const lab = pw.datasets.withReferences(spectra, files["lab.csv"], { response: ["
   `quantile` is the same list, or with "joint" the one score behind them, in SDs.
   `fitCalibration(training, calibration)` finds the responses of the second by
   name.
+- **Slope and bias.** `correctBias()` and `biasCorrected()` give a model of
+  several a line for each response, by itself:
+
+  ```js
+  const { model: corrected, statistics } = await pw.correctBias(all, newReferences);   // a dataset with the same responses
+  statistics.slope; statistics.intercept;                     // a number for each; so too the RMSE before and after
+  (await corrected.predict(complete.role("test"))).response("Fat");
+  ```
+
+  `weights` and `residuals` are row by row. A response whose references are all
+  equal gets a bias alone, as in PATworks. `score()` is the mean R², also with
+  `{ weights }`.
 - **Recipes and export.** `recipe()` writes the responses with their units
   (`input.responses`, and `response` null), and `openRecipe()` reads them; the
   recipe says that it needs a version which knows them
@@ -11845,8 +11857,7 @@ identifiers. Indices and fold numbers are 0-based.
   p holding only 0s and 1s is refused (`StabilitySupport`) as ambiguous
   between a mask and 0-based indices; PATworks refuses such a vector as
   well (indices below 1) unless it is all ones, which it reads as column 1.
-- **Bias correction** in JavaScript has one response (the Rust
-  `BiasCorrection` takes any number); a slope on fewer than `minSamples`
+- **Bias correction**: a slope on fewer than `minSamples`
   rows is a `warnings` entry instead of PATworks' `BiasFewSamples` warning;
   `diagnostics()` is not ported (`pw.evaluate` on the corrected predictions
   gives the metrics).
