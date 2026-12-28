@@ -514,7 +514,7 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
   /**
    * Port of patworks.metrics.limitOfDetection (Allegrini and Olivieri 2014):
    * the detection and quantitation limits of a fitted pls(), pcr() or mlr()
-   * pipeline, a pls() also of several responses, from its calibration rows
+   * pipeline, of one response or of several, from its calibration rows
    * `dataset`. For the regression vector b
    * (sensitivity 1/||b||), spectral noise variance var_x, reference-error
    * variance var_y and the leverage h0 of a blank,
@@ -556,8 +556,7 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
   function limitOfDetection(...args) {
     const run = async (model, dataset, options = {}) => {
       const o = workflowOptions("limitOfDetection", options, LOD_OPTIONS);
-      const names = severalPart.now?.isFitted(model) && model.modelType === "pls1" ? model.responseNames : null; // (of several responses)
-      if (!names) oneResponseModel(model, "limitOfDetection()");
+      const names = severalPart.now?.isFitted(model) && ["pls1", "pcr", "mlr"].includes(model.modelType) ? model.responseNames : null; // (of several responses)
       if (!(names || model instanceof FittedPipeline) || !model.model) {
         throw uncertaintyError("patworks:metrics:LODModel", names || model instanceof FittedPipeline ? "This fitted pipeline was disposed." : "Use a fitted pls(), pcr() or mlr() pipeline (after fit()).");
       }
@@ -628,7 +627,14 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
       }
       let result;
       try {
-        if (names) result = unpackResult(model.model.limitsOfDetection(z, dataset.rows, y, Uint32Array.from(asked), JSON.stringify(settings), blank, blankRows, cv, testY, testPred, hasTest));
+        const { each } = model.model; // (of pcr() and mlr() of several, a model for each response)
+        if (each) result = asked.map((j) => {
+          const own = (values) => partOfY(values, names.length, [...Array(values.length / names.length).keys()], [j]);
+          const { responseVariance } = settings;
+          const ownSettings = { ...settings, ...(Array.isArray(responseVariance) ? { responseVariance: responseVariance[j] } : {}) };
+          return unpackResult(each[j].limitOfDetection(z, dataset.rows, modelWidth(model), own(y), JSON.stringify(ownSettings), blank, blankRows, own(cv), own(testY), own(testPred), hasTest));
+        });
+        else if (names) result = unpackResult(model.model.limitsOfDetection(z, dataset.rows, y, Uint32Array.from(asked), JSON.stringify(settings), blank, blankRows, cv, testY, testPred, hasTest));
         else result = await withExtrasModel(model, (m) =>
           unpackResult(m.limitOfDetection(z, dataset.rows, modelWidth(model), y, JSON.stringify(settings), blank, blankRows, cv, testY, testPred, hasTest)),
         );

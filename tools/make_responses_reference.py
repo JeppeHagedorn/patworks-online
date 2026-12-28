@@ -76,7 +76,8 @@ test rows: PCR with 1 to 6 components, from the singular vectors of Z and a
 regression on the scores; MLR by the pseudo-inverse, on five channels and on
 all of them, which outnumber the rows; LS-SVM from its bordered system
 (Suykens & Vandewalle 1999), its leave-one-out residuals from the same system
-without each row; and the weighted means of the four nearest rows.
+without each row; and the weighted means of the four nearest rows. And the
+detection limits of the first two, as of PLS2.
 
 And the steps that learn from all responses, with H the projector onto the
 centred references and E the centred spectra, each followed by a PLS2 of the
@@ -121,10 +122,12 @@ And the models that learn all responses together another way than PLS2:
   multiplied by the square root of their weights;
 - SIMPLS (de Jong 1993): the direction of a component is the first left singular
   vector of X'Y less its part in the span of the loadings so far (a projector made
-  anew each time), the weights are the directions orthonormalised in order.
+  anew each time), the weights are the directions orthonormalised in order. With
+  the VIP, the selectivity ratios and the detection limits, as of PLS2.
 """
 import json
 import pathlib
+from types import SimpleNamespace
 
 import numpy as np
 from scipy import stats
@@ -329,7 +332,7 @@ def line(y, p, k, legacy, h0):
     return k / slope * np.sqrt((1 + h0 + 1 / n) * variance), variance, slope, h0
 
 
-def limits(model, X, Y, count, k=3.3, vy=None, cv=None, blank=None, test=None, legacy=False):
+def limits(model, X, Y, count, k=3.3, vx=None, vy=None, cv=None, blank=None, test=None, legacy=False):
     """The detection limits of each response with `count` components."""
     n, p = X.shape
     R, B = model.R[count - 1], model.B[count - 1]
@@ -342,7 +345,7 @@ def limits(model, X, Y, count, k=3.3, vy=None, cv=None, blank=None, test=None, l
     if legacy:
         vx, vy = residuals(blank).var(0, ddof=1).mean(), (test[1] - predict(test[0])).var(0, ddof=1)
     else:
-        vx = (residuals(X) ** 2).sum() / ((n - 1 - count) * (p - count)) if blank is None else (residuals(blank) ** 2).mean()
+        vx = vx if vx is not None else (residuals(X) ** 2).sum() / ((n - 1 - count) * (p - count)) if blank is None else (residuals(blank) ** 2).mean()
         vy = vy if vy is not None else ((Y - P) ** 2).sum(0) / (n - 1 - count) if cv is None else ((Y - cv) ** 2).mean(0)
     each = []
     for j in range(Y.shape[1]):
@@ -452,7 +455,7 @@ def bordered(K, KT, Y, ridge):
     return solution[1:], solution[0], KT @ solution[1:] + solution[0]
 
 
-def separate(X, Y, XT):
+def separate(X, Y, XT, YT):
     """The models that take each response by itself, and the neighbours, from their definitions."""
     flat = lambda M: np.ravel(M).tolist()
     out = {"pcr": [], "mlr": [], "lssvm": [], "knn": []}
@@ -466,7 +469,10 @@ def separate(X, Y, XT):
         T = Z @ V
         paths = [np.linalg.lstsq(T[:, :a], Y - ym, rcond=None)[0] for a in range(1, COMPONENTS + 1)]
         B = V @ paths[-1] / s[:, None]
+        counts = range(1, COMPONENTS + 1)
+        model = SimpleNamespace(xm=m, ym=ym, xs=s, P=V, R=[V[:, :a] for a in counts], B=[V[:, :a] @ Q / s[:, None] for a, Q in zip(counts, paths)])
         out["pcr"].append({
+            **({"detection": detection(model, X, Y, XT, YT)} if intercept else {}),
             "fitIntercept": intercept, "scale": scale, "path": [flat(ZT @ V[:, : len(Q)] @ Q + ym) for Q in paths],
             "coefficients": flat(B.T), "intercept": flat(ym - m @ B), "explainedVarianceRatio": flat(values[:COMPONENTS] / values.sum()),
         })
@@ -477,7 +483,10 @@ def separate(X, Y, XT):
         s = few.std(0, ddof=1) if scale else np.ones(len(channels))
         B = np.linalg.pinv((few - m) / s) @ (Y - ym) / s[:, None]
         rank = int(np.linalg.matrix_rank(few - m))
-        out["mlr"].append({"channels": channels, "fitIntercept": intercept, "scale": scale, "rank": rank, "coefficients": flat(B.T), "intercept": flat(ym - m @ B), "predictions": flat((fewT - m) @ B + ym)})
+        # (The scores of its detection limits are the spectra, so the noise must be given.)
+        model = SimpleNamespace(xm=m, ym=ym, xs=s, P=np.eye(len(m)), R=[np.eye(len(m))], B=[B])
+        given = {"spectralVariance": 1e-4, "responseVariance": [0.04, 1e-6, 900.0]}
+        out["mlr"].append({**({"detection": [{"name": "given variances", "components": 1, "options": given, "expect": {**limits(model, few, Y, 1, vx=1e-4, vy=np.array(given["responseVariance"])), "geometryRank": rank}}]} if intercept and rank == len(m) else {}), "channels": channels, "fitIntercept": intercept, "scale": scale, "rank": rank, "coefficients": flat(B.T), "intercept": flat(ym - m @ B), "predictions": flat((fewT - m) @ B + ym)})
     m, s = X.mean(0), X.std(0, ddof=1)
     apart = lambda A, B: np.sqrt(((A[:, None] - B[None]) ** 2).sum(2))
     for kernel, gamma, width, scale in (("rbf", 10, "auto", True), ("rbf", 3, 1.1, False), ("polynomial", 2, 6, True), ("linear", 50, "auto", True)):
@@ -739,7 +748,7 @@ def local_pls(X, Y, XT, count, neighbors, phi, space, distance, of_space, scale)
     return {"components": count, "numNeighbors": neighbors, "localization": phi, "distanceSpace": space, "distance": distance, "numGlobalComponents": of_space, "scale": scale, "neighbors": near, "weights": flat(weights), "predictions": flat(P)}
 
 
-def simpls(X, Y, XT, scale):
+def simpls(X, Y, XT, YT, scale):
     m, ym = X.mean(0), Y.mean(0)
     s, ys = (X.std(0, ddof=1), Y.std(0, ddof=1)) if scale else (np.ones(X.shape[1]), np.ones(Y.shape[1]))
     Z, F = (X - m) / s, (Y - ym) / ys
@@ -757,14 +766,17 @@ def simpls(X, Y, XT, scale):
     flat = lambda M: np.ravel(M).tolist()
     latents = {"xWeights": W, "xRotations": R, "xLoadings": P, "yLoadings": Q, "xScores": T, "explainedXVarianceRatio": (P**2).sum(0) / (Z**2).sum(), "explainedYVarianceRatio": (Q**2).sum(0) / (F**2).sum()}
     other = PLS2(X, Y, scale).path(XT)
-    return {"scale": scale, "path": [flat(M) for M in path], "coefficients": flat((R @ Q.T / s[:, None] * ys).T), "latents": {name: flat(M) for name, M in latents.items()}, "fromPLS2": [float(np.abs((a - b) / Y.std(0)).max()) for a, b in zip(path, other)]}
+    counts = range(1, COMPONENTS + 1)
+    model = SimpleNamespace(xm=m, ym=ym, xs=s, P=P, W=W, explained=Q**2, R=[R[:, :a] for a in counts], B=[(R[:, :a] @ Q[:, :a].T * ys) / s[:, None] for a in counts])
+    return {"scale": scale, "path": [flat(M) for M in path], "coefficients": flat((R @ Q.T / s[:, None] * ys).T), "latents": {name: flat(M) for name, M in latents.items()}, "fromPLS2": [float(np.abs((a - b) / Y.std(0)).max()) for a, b in zip(path, other)],
+            "importance": [importance(model, X, count) for count in (1, 2, 3, COMPONENTS)], "detection": detection(model, X, Y, XT, YT)}
 
 
 def joint(X, Y, XT, YT):
     return {
         "kernelPls": [kernel_pls(X, Y, XT, YT, *of) for of in (("rbf", "auto", False, 4), ("rbf", 9.0, True, 3), ("polynomial", "auto", True, 3), ("linear", "auto", True, 5))],
         "locallyWeightedPls": [local_pls(X, Y, XT, *of) for of in ((3, None, 1, "scores", "euclidean", 3, False), (2, 12, 0.5, "x", "euclidean", None, True), (2, 15, None, "scores", "mahalanobis", 4, False))],
-        "simpls": [simpls(X, Y, XT, scale) for scale in (False, True)],
+        "simpls": [simpls(X, Y, XT, YT, scale) for scale in (False, True)],
     }
 
 
@@ -866,7 +878,7 @@ def main():
         "crossValidation": cross_validation(X, Y, missing),
         "nested": {name: nested(X, Y, name) for name in ("rmse", "r2")},
         "permutations": permutations(X, Y),
-        "separate": separate(X, Y, XT),
+        "separate": separate(X, Y, XT, YT),
         "steps": learning_steps(X, Y, XT),
         "moreSteps": more_steps(X, Y, XT),
         "joint": joint(X, Y, XT, YT),

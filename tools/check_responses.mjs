@@ -1432,7 +1432,26 @@ console.log("\nModels that learn each response by itself\n");
     await refusal("a missing reference", () => template.fit(new pw.Dataset({ ...cal3, Y: cal3.Y.map((v, k) => (k === 13 ? NaN : v)) })), "NON_FINITE", `${script} needs a finite reference value of every response, and these rows lack one: C5. Leave them out with data.whereReferences().`);
     await refusal("one row", () => template.fit(cal3.take([0])), op === "pcr" ? "COMPONENTS_UNAVAILABLE" : (await errorOf(() => template.fit(cal3.take([0]).response(names[0]))))?.code, (await errorOf(() => template.fit(cal3.take([0]).response(names[0]))))?.message);
     await refusal("exportModel()", () => pw.exportModel(all), "UNSUPPORTED_EXPORT", op === "knnRegression" ? "exportModel() takes a fitted pls(), pcr(), mlr(), lssvm(), svr() or svmda() pipeline, or a fitted pca(), alone or as the last of fitSteps(); a knnRegression pipeline cannot be exported." : 'exportModel() writes a pls() of several responses, and no other model of several yet: fit one for each response, template.fit(data.response("Glucose")), and export these.');
-    await refusal("limitOfDetection()", () => pw.limitOfDetection(all, cal3), "SEVERAL_RESPONSES", 'limitOfDetection() works with a model of one response so far, and this one has 3 ("Glucose", "Lactate", "Cells")');
+    if (all.coef) {
+      const variance = [0.04, 1e-6, 900];
+      const cv_ = await pw.crossValidate(template, cal3, options);
+      // (The scores of an mlr() are all the spectra: here only what is given counts, and with more channels than rows no residual is left.)
+      for (const given of [{ spectralVariance: 1e-4 }, { spectralVariance: 1e-4, responseVariance: variance }, { spectralVariance: 1e-4, cvPredictions: cv_.predictions, test: test3, multiplier: null, alpha: 0.01 }, { blankSpectra: test3, test: test3, legacy: true }, {}]) {
+        const ownOf = (j) => ({ ...given, ...(given.responseVariance ? { responseVariance: variance[j] } : {}), ...(given.cvPredictions ? { cvPredictions: cv_.predictions.response(names[j]) } : {}), ...(given.test ? { test: test3.response(names[j]) } : {}) });
+        const own = await Promise.all(ones.map(async (one, j) => { try { return await pw.limitOfDetection(one, cal3.response(names[j]), ownOf(j)); } catch (error) { return error; } }));
+        const several = await pw.limitOfDetection(all, cal3, given).catch((error) => error);
+        const what = `limitOfDetection(${Object.keys(given).join()})`;
+        if (own[0] instanceof Error) holds(`${what} is refused as with one response: ${several.message}`, several.code === own[0].code && several.message === own[0].message);
+        else {
+          const { perResponse, ...shared } = several;
+          for (const [j, one] of own.entries()) holds(what, Object.entries(perResponse[j]).every(([key, value]) => (key === "response" ? value === names[j] : equal(value, one[key]))) && Object.entries(drop(shared, "responseNames", "responseUnits")).every(([key, value]) => equal(value, one[key])) && Object.keys(one).every((key) => key === "responseName" || key in perResponse[j] || key in shared));
+          holds(`${what} of one of them`, equal((await pw.limitOfDetection(all, cal3, { ...given, response: "Cells" })).perResponse, [perResponse[2]]));
+        }
+      }
+    } else {
+      const [theirs, ours] = [await errorOf(() => pw.limitOfDetection(ones[0], cal3.response(names[0]))), await errorOf(() => pw.limitOfDetection(all, cal3))];
+      holds(`limitOfDetection() is refused as with one response: ${ours?.message}`, theirs?.code === "UNSUPPORTED_MODEL" && theirs.code === ours?.code && theirs.message === ours.message);
+    }
     await refusal("correctBias()", () => pw.correctBias(all, cal3), "SEVERAL_RESPONSES", "A slope and bias correction works with a model of one response so far");
     for (const method of ["vip", "selectivityRatio"]) {
       const [theirs, ours] = [await errorOf(() => ones[0][method]?.()), await errorOf(() => all[method]?.())];
@@ -1742,45 +1761,54 @@ const chosenBy = async (step, d, ...before) => {
     if (!(off <= limit[slot])) wrong.push(`${what}: ${off}`);
   };
   let calls = 0;
-  for (const c of numbers.cases) {
-    const before = c.name === "snv" ? [pw.snv()] : [];
-    for (const algorithm of ["ikpls1", "ikpls2"]) {
-      const of = (components) => fitted({ components, scale: c.scale, algorithm }, cal3, ...before);
-      for (const e of c.importance) {
-        const model = await of(e.components);
-        const name = `${c.name}, ${algorithm}, ${e.components} components`;
-        const [vip, sr, raw] = [await model.vip(), await model.selectivityRatio(), await model.selectivityRatio({ center: false })];
-        near("vip", `${name}, VIP`, vip.scores, e.vip);
-        near("sr", `${name}, ratio`, shares(sr.scores), shares(e.sr));
-        near("sr", `${name}, ratio of the spectra as they are`, shares(raw.scores), shares(e.srUncentred));
-        // The steps: the numbers of the methods, to the last bit.
-        for (const [step, own] of [[pw.vipSelector(model), vip], [pw.srSelector(model), sr], [pw.srSelector(model, { center: false }), raw]]) {
-          const chosen = await chosenBy({ ...step, threshold: 0 }, cal3, ...before);
-          if (!bits(chosen.scores, own.scores)) wrong.push(`${name}: the step ${step.op}`);
-        }
-        model.dispose();
-      }
-      for (const { name, components, options, expect } of c.detection) {
-        const model = await of(components);
-        const own = await pw.limitOfDetection(model, cal3, {
-          ...options,
-          ...(options.blankSpectra ? { blankSpectra: test3 } : {}),
-          ...(options.test ? { test: test3 } : {}),
-          ...(options.cvPredictions ? { cvPredictions: { values: cal3.Y.map((v, k) => v * (Math.floor(k / 3) % 3 === 0 ? 1.02 : 0.99)), rows: 26, cols: 3 } } : {}),
-        });
-        const what = `${c.name}, ${algorithm}, ${components} components, ${name}`;
-        for (const key of ["multiplier", "spectralVariance", "geometryRank"]) near("lod", `${what}: ${key}`, [own[key]], [expect[key]]);
-        near("lod", `${what}: leverage`, own.leverage, expect.leverage);
-        expect.perResponse.forEach((one, j) => {
-          for (const [key, value] of Object.entries(one)) near("lod", `${what}, ${numbers.responseNames[j]}: ${key}`, [own.perResponse[j][key]], [value]);
-          if (!own.perResponse[j].defined || own.perResponse[j].reason !== "") wrong.push(`${what}: not defined`);
-        });
-        calls++;
-        model.dispose();
-      }
+  /** The detection limits of `of(components)`, a model of `cal` that is freed here, against those of NumPy. */
+  const detected = async (label, of, detection, cal = cal3, test = test3) => {
+    for (const { name, components, options, expect } of detection) {
+      const model = await of(components);
+      const own = await pw.limitOfDetection(model, cal, {
+        ...options,
+        ...(options.blankSpectra ? { blankSpectra: test } : {}),
+        ...(options.test ? { test } : {}),
+        ...(options.cvPredictions ? { cvPredictions: { values: cal3.Y.map((v, k) => v * (Math.floor(k / 3) % 3 === 0 ? 1.02 : 0.99)), rows: 26, cols: 3 } } : {}),
+      });
+      const what = `${label}, ${components} components, ${name}`;
+      for (const key of ["multiplier", "spectralVariance", "geometryRank"]) near("lod", `${what}: ${key}`, [own[key]], [expect[key]]);
+      near("lod", `${what}: leverage`, own.leverage, expect.leverage);
+      expect.perResponse.forEach((one, j) => {
+        for (const [key, value] of Object.entries(one)) near("lod", `${what}, ${numbers.responseNames[j]}: ${key}`, [own.perResponse[j][key]], [value]);
+        if (!own.perResponse[j].defined || own.perResponse[j].reason !== "") wrong.push(`${what}: not defined`);
+      });
+      calls++;
+      model.dispose();
     }
+  };
+  // "simpls" of several is a model of its own; "dspls" is that of the others by other scores.
+  const cases = [
+    ...numbers.cases.flatMap((c) => ["ikpls1", "ikpls2", "dspls"].map((algorithm) => ({ ...c, algorithm }))),
+    ...numbers.joint.simpls.map((c) => ({ ...c, name: c.scale ? "scaled" : "centred", algorithm: "simpls" })),
+  ];
+  for (const c of cases) {
+    const before = c.name === "snv" ? [pw.snv()] : [];
+    const of = (components) => fitted({ components, scale: c.scale, algorithm: c.algorithm }, cal3, ...before);
+    for (const e of c.importance) {
+      const model = await of(e.components);
+      const name = `${c.name}, ${c.algorithm}, ${e.components} components`;
+      const [vip, sr, raw] = [await model.vip(), await model.selectivityRatio(), await model.selectivityRatio({ center: false })];
+      near("vip", `${name}, VIP`, vip.scores, e.vip);
+      near("sr", `${name}, ratio`, shares(sr.scores), shares(e.sr));
+      near("sr", `${name}, ratio of the spectra as they are`, shares(raw.scores), shares(e.srUncentred));
+      // The steps: the numbers of the methods, to the last bit.
+      for (const [step, own] of [[pw.vipSelector(model), vip], [pw.srSelector(model), sr], [pw.srSelector(model, { center: false }), raw]]) {
+        const chosen = await chosenBy({ ...step, threshold: 0 }, cal3, ...before);
+        if (!bits(chosen.scores, own.scores)) wrong.push(`${name}: the step ${step.op}`);
+      }
+      model.dispose();
+    }
+    await detected(`${c.name}, ${c.algorithm}`, of, c.detection);
   }
-  check(`NumPy, ${numbers.cases.length} models with 1 to 6 components: VIP ${largest.vip.toExponential(1)} (limit ${limit.vip}), selectivity ratio ${largest.sr.toExponential(1)} (${limit.sr}), and ${calls} calls of limitOfDetection() ${largest.lod.toExponential(1)} (${limit.lod})`, !wrong.length, wrong.slice(0, 20).join("\n         "));
+  for (const { scale, detection } of numbers.separate.pcr) if (detection) await detected(`pcr${scale ? ", scaled" : ""}`, (components) => P(pw.pcr({ components, scale })).fit(cal3), detection);
+  for (const { channels, scale, detection } of numbers.separate.mlr) if (detection) await detected("mlr", () => P(pw.selectFeatures({ features: channels }), pw.mlr({ scale })).fit(cal3), detection);
+  check(`NumPy, ${cases.length} models with 1 to 6 components, by every algorithm: VIP ${largest.vip.toExponential(1)} (limit ${limit.vip}), selectivity ratio ${largest.sr.toExponential(1)} (${limit.sr}), and ${calls} calls of limitOfDetection(), of pcr() and mlr() too, ${largest.lod.toExponential(1)} (${limit.lod})`, !wrong.length, wrong.slice(0, 20).join("\n         "));
 }
 {
   const model = await fitted({ components: 4 }, cal3, pw.snv());

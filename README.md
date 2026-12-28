@@ -7603,10 +7603,11 @@ const lab = pw.datasets.withReferences(spectra, files["lab.csv"], { response: ["
   MATLAB's own `pinv`. For one response alone,
   fit a model of it. Checked against PATworks' 14 cases of several responses in
   `ModelSelectionReferenceTest` (chemotools' numbers, within its 10⁻⁸) and a
-  NumPy calculation on three models with 1 to 6 components: VIP within 2·10⁻¹³
-  (limit 10⁻¹¹), the share that a ratio stands for within 5·10⁻¹³ (10⁻⁹).
-- **Detection limits.** `limitOfDetection` takes such a model and gives a result
-  for each response:
+  NumPy calculation on three models with 1 to 6 components by "ikpls1", "ikpls2"
+  and "dspls", and two by "simpls": VIP within 5·10⁻¹³ (limit 10⁻¹¹), the share
+  that a ratio stands for within 2·10⁻¹² (10⁻⁹).
+- **Detection limits.** `limitOfDetection` takes such a model, and a `pcr()` or
+  `mlr()` of several (below), and gives a result for each response:
 
   ```js
   const cal = complete.role("calibration");
@@ -7621,7 +7622,9 @@ const lab = pw.datasets.withReferences(spectra, files["lab.csv"], { response: ["
   `test` set need the references of all responses, found by name;
   `responseVariance` is a number, or one for each in the order of
   `all.responseNames`. A constant response has `defined: false` and a `reason`,
-  and the others their limits.
+  and the others their limits. A `pcr()` or `mlr()` gives each response what a
+  model of it alone gives, to the last bit. Checked against the same NumPy, for
+  each algorithm of `pls()` and for `pcr()` and `mlr()`, within 2·10⁻¹² (limit 10⁻⁹).
 - **Models of each response by itself.** `pcr()`, `mlr()`, `lssvm()` and
   `knnRegression()` take such a dataset too, and give every response what a
   model of it alone gives, to the last bit: none learns from another. One fit
@@ -7853,7 +7856,8 @@ const lab = pw.datasets.withReferences(spectra, files["lab.csv"], { response: ["
   `assessSpectralPrecision` (these two give the names and units of its
   responses with the results), a transfer's `withModel`, `pw.report` and the explanations
   (`pw.permutationImportance()` and its neighbours: say which with `response`), and a
-  `pls()` of several by `limitOfDetection`, `vipSelector`, `srSelector` and `exportModel` too. `fitCLS()` and
+  `pls()` of several by `vipSelector`, `srSelector` and `exportModel` too, and it, `pcr()` and
+  `mlr()` by `limitOfDetection`. `fitCLS()` and
   `fitPACLS()` take the responses of a dataset as the concentrations of as many
   components, under their names (with `pureSpectra` in the order of that library:
   `data.response([...])` puts them so); `cls()` and `pacls()` in a pipeline take one.
@@ -9558,7 +9562,7 @@ r.summary[0].deltaRMSE; r.intervals;        // DeltaRMSE, DeltaMAE, DeltaBias wi
   gets the same width, so the coverage of a particular kind of sample can
   be lower or higher. The point model sees only the training part.
 - `limitOfDetection(fitted, dataset, options)` ports `limitOfDetection` for
-  a fitted `pls()` (also of [several responses](#several-responses)), `pcr()` or `mlr()` pipeline and its calibration rows,
+  a fitted `pls()`, `pcr()` or `mlr()` pipeline, also of [several responses](#several-responses), and its calibration rows,
   with PATworks' definition (Allegrini and Olivieri 2014, *Anal. Chem.* 86,
   7858): for regression vector **b**, spectral noise variance σx², reference
   error variance σy² and the leverage h₀ of a blank, LOD = k √(‖**b**‖² σx²
