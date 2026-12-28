@@ -7,7 +7,7 @@
 - Purpose: Predicts every calibration sample by a model that has not seen it.
 - Use it when: You compare models or choose the number of components. All that learns, such as MSC, scaling or a selector of wavelengths, learns again in every fold. Divide the samples as the model will be used: whole batches out, if new batches will come. Otherwise venetian blinds spread every fold over the whole set, contiguous blocks keep neighbours in time together, and one at a time suits very few samples. Of several responses, rmsecvPerResponse judges each. splits takes folds that repeat, of classes too; groups refuses folds that cut a batch.
 - Not when: Scans of one sample or batch lie in different folds: the model has then seen what it predicts, and the error is far too low. Keep batches whole. You chose the lowest of many errors: it is too good, because the same samples chose it. Nested validation, or test samples that chose nothing, give an honest one. Wavelengths chosen beforehand with all samples spoil it in the same way. A new instrument or season needs samples of its own.
-- Also called: cv, rmsecv, rmsep, validation, venetian blinds, leave one out, folds, k-fold, leave batch out, leave group out, number of components, how many components, latent variables
+- Also called: cv, rmsecv, rmsep, validation, venetian blinds, leave one out, folds, k-fold, leave batch out, leave group out, number of components, how many components, latent variables, rmsecv of each response
 - Needs: something to predict
 - On the page: cv-method
 - Compare with: makeSplits, nestedValidate, permutationTest

@@ -167,7 +167,12 @@ console.log("\nWhat the searches gave before they took splits\n");
     process.exit(0);
   }
   for (const [name, run] of Object.entries(HELD)) {
-    const result = await run();
+    // The path searches have told the recipes they tried (`candidates`) only since the figures of pw.plots read them: these
+    // are looked at by themselves, and everything else bit for bit.
+    const { candidates, ...rest } = await run();
+    const isPath = /^PLS(-DA)? path/.test(name);
+    const result = isPath ? rest : { ...rest, ...(candidates !== undefined && { candidates }) };
+    if (isPath) check(`${name}: the recipes stand in the places that its results name`, Array.isArray(candidates) && candidates.every(Array.isArray) && [...new Set(result.results.map(({ candidate }) => candidate))].sort((a, b) => a - b).join() === [...candidates.keys()].join() && JSON.stringify(candidates[result.bestCandidate].map(({ op }) => op)) === JSON.stringify((result.bestSteps ?? result.bestEstimator.steps).map(({ op }) => op).slice(0, candidates[result.bestCandidate].length)), JSON.stringify(candidates));
     const now = { ...decides(result), sha256: createHash("sha256").update(textOf(result)).digest("hex") };
     if (!file.results[name] && write) file.results[name] = now;
     const held = file.results[name];

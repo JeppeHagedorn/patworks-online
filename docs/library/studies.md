@@ -480,7 +480,7 @@ for (const [name, func] of Object.entries(functions)) {
 - Also called: calibration transfer, ds, instrument, second instrument, spectrometer, master, slave, primary, secondary, wang, kowalski, new instrument, instrument transfer, standardization between instruments
 - Needs: second instrument
 - On the page: transfer-card
-- Compare with: PiecewiseDirectStandardization, SpectralSpaceTransform, correctBias
+- Compare with: PiecewiseDirectStandardization, SpectralSpaceTransform, correctBias, transfer
 - Evidence: transfer_patworks.json#transfer[adaptation_DirectStandardization_default]; transfer_reference.json#transfer[synthetic_ds_background_True]
 
 ## DynamicOrthogonalProjection
@@ -688,7 +688,7 @@ print(`error against the first instrument: before ${error(second.select(others))
 - Not when: A peak is broad, weak or a shoulder, or moves with the content: you would then align the chemistry away. A spectrum without a clear peak in one window is refused by transform; register gives it back empty and says why in anchorStatus; never leave such spectra out unseen. The highest point of noise is a peak too: set minProminence, as the example does. Do not use a peak of the substance you want to predict.
 - Also called: warping, shift, alignment, peak, wavenumber calibration, raman, cow, icoshift, stretch
 - Needs: nothing
-- Compare with: SpectralRegistration, PiecewiseDirectStandardization
+- Compare with: SpectralRegistration, PiecewiseDirectStandardization, plotSpectralRegistration
 - Evidence: adaptation_patworks.json#piecewise[oppositeSubchannelShiftsBeatGlobalShiftOnHeldoutSpectra]; adaptation_reference.json#registration.piecewise
 
 | Option | What it does | Unit | Default | Start with |
@@ -984,7 +984,7 @@ table(pw.doe.planRunSheet(plan).runs);
 - Not when: The model does not follow the data: the probabilities are only as good as its shape and its residual SD; with no spare runs it is refused. They also take each run to have its own error: do not trust them if a factor was set only now and then (hardToChange). A setting whose mean just meets a limit fails about every second time. Settings are taken as held exactly; if yours wander, stay further inside. The whole rectangle is judged, also corners a constraint kept out of the plan.
 - Also called: qbd, ich q8, monte carlo, probability, proven acceptable range, specification, robust, operating region
 - Needs: plan
-- Compare with: desirability, fitResponseSurface, design
+- Compare with: desirability, fitResponseSurface, design, designSpace+plotDesignSpace
 - Evidence: doe_patworks.json#designSpace.designSpaceJointProbabilityUsesResidualCovariance; doe_reference.json#designSpace[one response, DFE 14, predictive]
 
 | Option | What it does | Unit | Default | Start with |

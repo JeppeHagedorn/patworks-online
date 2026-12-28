@@ -468,7 +468,9 @@ export class Dataset {
   /**
    * fields: name, axis (Float64Array), axisName, axisUnit, responseName,
    * responseUnit, X (Float64Array, rows x axis.length), y (Float64Array),
-   * ids, roles, sourceRows (arrays, one entry per row), source (provenance);
+   * ids, roles, sourceRows (arrays, one entry per row), source (provenance).
+   * Only ids, axis and X are needed: as the readers do it, a row without a
+   * role is "calibration", its sourceRow its own place, a missing y all NaN;
    * for several responses Y (Float64Array, rows x responses, NaN: missing),
    * responseNames ("y1", "y2", ...) and responseUnits in place of y,
    * responseName and responseUnit, which then throw SEVERAL_RESPONSES;
@@ -478,7 +480,9 @@ export class Dataset {
    * table made for other ids is left out: entries never move to other rows.
    */
   constructor(fields) {
-    const { samples, ...given } = fields;
+    const { samples, ...given } = fields ?? {};
+    for (const key of ["axis", "X", "y"]) if (Array.isArray(given[key])) given[key] = Float64Array.from(given[key], (v) => v ?? NaN);
+    if (![given.ids, given.axis, given.X].every((list) => list?.length >= 0)) throw new PatworksError("INVALID_OPTION", "A dataset needs ids (a name for each row), axis, and X (rows x axis.length values, row by row): new pw.Dataset({ ids, axis, X, y }).");
     const { Y, responseNames, responseUnits, ...rest } = given; // own fields only: a dataset with one response has none of these
     if ([Y, responseNames, responseUnits].some((field) => field !== undefined)) this.#respond(rest, Y, responseNames, responseUnits);
     Object.assign(this, rest);
@@ -487,13 +491,16 @@ export class Dataset {
     this.classes ??= null;
     this.className ??= null;
     const rows = this.ids.length;
+    this.roles ??= Array(rows).fill("calibration");
+    this.sourceRows ??= [...Array(rows).keys()];
+    if (this.responseNames.length === 1) this.y ??= new Float64Array(rows).fill(NaN);
+    for (const key of ["roles", "sourceRows"]) if (this[key].length !== rows) throw new PatworksError("SHAPE_MISMATCH", `${key} has ${this[key].length} entries for ${rows} rows: give one for each, or leave ${key} out.`);
     if (this.classes !== null) checkClasses(this.classes, rows);
     if (this.groups !== null && (!Array.isArray(this.groups) || this.groups.length !== rows || !this.groups.every((g) => typeof g === "string" && g !== ""))) {
       throw new PatworksError("SHAPE_MISMATCH", "groups must hold one non-empty name per row.");
     }
-    if (this.X.length !== rows * this.axis.length || (this.responseNames.length === 1 && this.y.length !== rows)) {
-      throw new PatworksError("SHAPE_MISMATCH", `X has ${this.X.length} values for ${rows} rows of ${this.axis.length} variables.`);
-    }
+    if (this.X.length !== rows * this.axis.length) throw new PatworksError("SHAPE_MISMATCH", `X has ${this.X.length} values for ${rows} rows of ${this.axis.length} variables.`);
+    if (this.responseNames.length === 1 && this.y.length !== rows) throw new PatworksError("SHAPE_MISMATCH", `y has ${this.y.length} values for ${rows} rows.`);
     if (new Set(this.ids).size !== rows) throw new PatworksError("DUPLICATE_ID", "Row ids must be unique.");
     // An own field only when there is a table: other datasets keep their fields, their JSON and their copies.
     const table = samplesCall(() => sampleTable(samples, this.ids));
@@ -20399,7 +20406,7 @@ export { reports as report };
 // ============================================================ end of later families
 
 // ============================================================ plots (wave 12)
-const plotPart = laterPart("The functions that make figures", () => import("./plots.js"), () => ({ Dataset, PatworksError, formatG, onlyOptions, predictionMetrics: async (y, predictions) => metricsWith(await extras(), y, predictions), scoreEllipse, shown, stable }));
+const plotPart = laterPart("The functions that make figures", () => import("./plots.js"), () => ({ Dataset, PatworksError, applySteps, engineCall, fitPreprocessing, fitSteps, formatG, makeSplits, modelInput, onlyOptions, pcr, pipeline, predictionMetrics: async (y, predictions) => metricsWith(await extras(), y, predictions), preparedRows, residualControlChart, resolveSteps, sameAxis, scoreEllipse, shown, splitDesign, stable }));
 /**
  * PATworks' plots (patworks.plot, patworks.plotting) as figures: each
  * plots.<name>(dataset or result, options) gives a promise of plain data, with
@@ -20411,5 +20418,58 @@ export const plots = Object.freeze({
   spectra: (...args) => viaPart(plotPart, "spectra", args, false),
   scores: (...args) => viaPart(plotPart, "scores", args, false),
   predicted: (...args) => viaPart(plotPart, "predicted", args, false),
+  loadings: (...args) => viaPart(plotPart, "loadings", args, false),
+  loadingsHeatmap: (...args) => viaPart(plotPart, "loadingsHeatmap", args, false),
+  scree: (...args) => viaPart(plotPart, "scree", args, false),
+  correlation: (...args) => viaPart(plotPart, "correlation", args, false),
+  biplot: (...args) => viaPart(plotPart, "biplot", args, false),
+  correlationLoadings: (...args) => viaPart(plotPart, "correlationLoadings", args, false),
+  coefficients: (...args) => viaPart(plotPart, "coefficients", args, false),
+  importance: (...args) => viaPart(plotPart, "importance", args, false),
+  contributions: (...args) => viaPart(plotPart, "contributions", args, false),
+  stability: (...args) => viaPart(plotPart, "stability", args, false),
+  regions: (...args) => viaPart(plotPart, "regions", args, false),
+  bootstrap: (...args) => viaPart(plotPart, "bootstrap", args, false),
+  splits: (...args) => viaPart(plotPart, "splits", args, false),
+  cvSchemes: (...args) => viaPart(plotPart, "cvSchemes", args, false),
+  cvCurve: (...args) => viaPart(plotPart, "cvCurve", args, false),
+  candidates: (...args) => viaPart(plotPart, "candidates", args, false),
+  searchPath: (...args) => viaPart(plotPart, "searchPath", args, false),
+  tuning: (...args) => viaPart(plotPart, "tuning", args, false),
+  screening: (...args) => viaPart(plotPart, "screening", args, false),
+  preprocessing: (...args) => viaPart(plotPart, "preprocessing", args, false),
+  pipeline: (...args) => viaPart(plotPart, "pipeline", args, false),
+  shapley: (...args) => viaPart(plotPart, "shapley", args, false),
+  effects: (...args) => viaPart(plotPart, "effects", args, false),
+  embedding: (...args) => viaPart(plotPart, "embedding", args, false),
+  multiwayLoadings: (...args) => viaPart(plotPart, "multiwayLoadings", args, false),
+  targetDetection: (...args) => viaPart(plotPart, "targetDetection", args, false),
+  methodPerformance: (...args) => viaPart(plotPart, "methodPerformance", args, false),
+  residuals: (...args) => viaPart(plotPart, "residuals", args, false),
+  blandAltman: (...args) => viaPart(plotPart, "blandAltman", args, false),
+  qq: (...args) => viaPart(plotPart, "qq", args, false),
+  residualDistribution: (...args) => viaPart(plotPart, "residualDistribution", args, false),
+  intervals: (...args) => viaPart(plotPart, "intervals", args, false),
+  innerRelation: (...args) => viaPart(plotPart, "innerRelation", args, false),
+  outlierMap: (...args) => viaPart(plotPart, "outlierMap", args, false),
+  distances: (...args) => viaPart(plotPart, "distances", args, false),
+  latentDiagnostics: (...args) => viaPart(plotPart, "latentDiagnostics", args, false),
+  regressionInfluence: (...args) => viaPart(plotPart, "regressionInfluence", args, false),
+  outlierTriage: (...args) => viaPart(plotPart, "outlierTriage", args, false),
+  influence: (...args) => viaPart(plotPart, "influence", args, false),
+  mccvOutliers: (...args) => viaPart(plotPart, "mccvOutliers", args, false),
+  comparison: (...args) => viaPart(plotPart, "comparison", args, false),
+  permutation: (...args) => viaPart(plotPart, "permutation", args, false),
+  classScores: (...args) => viaPart(plotPart, "classScores", args, false),
+  confusion: (...args) => viaPart(plotPart, "confusion", args, false),
+  detectionPerformance: (...args) => viaPart(plotPart, "detectionPerformance", args, false),
+  trajectory: (...args) => viaPart(plotPart, "trajectory", args, false),
+  residualControlChart: (...args) => viaPart(plotPart, "residualControlChart", args, false),
+  transfer: (...args) => viaPart(plotPart, "transfer", args, false),
+  spectralRegistration: (...args) => viaPart(plotPart, "spectralRegistration", args, false),
+  designSpace: (...args) => viaPart(plotPart, "designSpace", args, false),
+  landscape: (...args) => viaPart(plotPart, "landscape", args, false),
+  challenge: (...args) => viaPart(plotPart, "challenge", args, false),
+  spectralPrecision: (...args) => viaPart(plotPart, "spectralPrecision", args, false),
 });
 // ============================================================ end of plots

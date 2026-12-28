@@ -274,8 +274,8 @@ export function functions({ Dataset, PatworksError, checkDataset, declared, decl
     return { groups, names: names.slice(), ranges };
   }
 
-  /** What a result says of its groups, under both of PATworks' names. */
-  const groupFields = ({ groups, names, ranges }, { axisName, axisUnit }) => ({ groups, groupNames: names, variableGroups: groups, variableGroupNames: names, groupRanges: ranges, axisName, axisUnit });
+  /** What a result says of its groups, under both of PATworks' names, and the axis that they lie on. */
+  const groupFields = ({ groups, names, ranges }, { axis, axisName, axisUnit }) => ({ groups, groupNames: names, variableGroups: groups, variableGroupNames: names, groupRanges: ranges, axis: axis.slice(), axisName, axisUnit });
 
   /** Predictions through `gateway`, counted; refused before the first of them when `required` rows are more than `maximum` allows. `sum`: how they come about. */
   function evaluator(gateway, maximum, required, sum, less) {

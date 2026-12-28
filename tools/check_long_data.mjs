@@ -112,11 +112,80 @@ await runs("plots.scores: 150,000 samples, a group for each", () => pw.plots.sco
 await runs("... with ellipses around two halves", () => pw.plots.scores(latent, { colorBy: all.map((i) => `half ${i % 2}`), ellipse: "group" }), ({ info }) => info.ellipses.length === 2 && info.ellipses[0].n === n / 2);
 await runs("plots.predicted: 150,000 samples of two sets", () => pw.plots.predicted(early, rows(X, y, p, { roles: all.map((i) => (i % 2 ? "test" : "calibration")) })), ({ info, tables }) => info.metrics.length === 2 && info.metrics[1].n === n / 2 && tables[0].columns[3].values.length === n);
 
+const quarters = [0, 1, 2, 3].map((k) => ({ trainIndices: all.filter((i) => i % 4 !== k), testIndices: all.filter((i) => i % 4 === k) }));
+await runs("plots.splits and cvSchemes: 150,000 samples, a group for each two", async () => [await pw.plots.splits(quarters, n, { groupBy: all.map((i) => i >> 1) }), await pw.plots.cvSchemes(n, { quarters }, { groupBy: all.map((i) => i >> 1) })], ([a, b]) => a.info.sharedGroups.join() === [1, 1, 1, 1].map(() => n / 4).join() && b.info.sharedGroups[0] === n / 2 && b.tables[0].matrix.values.length === n);
+await runs("... a fold for each of them is refused, before the memory is full", () => pw.plots.splits(all).then(() => "drawn", (error) => error.code), (code) => code === "BUDGET_EXCEEDED");
+const many = all.map((k) => ({ modelId: k, recipe: "r", stage: `s${k % 5}`, numComponents: (k % 9) + 1, numVariables: 3, rmsec: 1, rmsecv: 1 + random(), ratio: 1 + random(), isPareto: k % 1000 === 0, inSweetSpot: false, status: "passed" }));
+const large = { models: many, stageNames: ["stage"], stageLabels: { stage: ["s0", "s1", "s2", "s3", "s4"] }, bestModelId: 7, thresholds: { maxRatio: 1.25, rmsecvLimit: 1.05 } };
+await runs("plots.screening and searchPath: 150,000 models", async () => [await pw.plots.screening(large), await pw.plots.searchPath(large)], ([a, b]) => a.info.numModels === n && a.panels[0].marks.at(-2).x.length === 20000 && b.info.numModels === n);
+
+await runs("plots.embedding: 150,000 samples in two groups", () => pw.plots.embedding({ X, rows: n, cols: p }, { colorBy: all.map((i) => `half ${i % 2}`) }), ({ panels, tables }) => panels[0].marks[0].x.length === 20000 && tables[0].columns[1].values.length === n);
+await runs("plots.effects: 150,000 samples, with a line and a value each", () => pw.plots.effects({ grid: [0, 1], partialDependence: [1, 2], ice: { X: Float64Array.from({ length: 2 * n }, random), rows: n, cols: 2 }, feature: 0, referenceCount: n }, rows(X, y, p)), ({ info, tables }) => info.numICE === 200 && tables[1].columns[0].values.length === n);
+const pixels = { scores: { X: y, rows: n, cols: 1 }, classifications: all.map((i) => [i % 100 ? "clutter" : "detected"]), targetNames: ["one"], qResiduals: y, qLimit: 1, imageSize: null };
+await runs("plots.targetDetection: 150,000 spectra, and as an image", async () => [await pw.plots.targetDetection(pixels), await pw.plots.targetDetection({ ...pixels, imageSize: [500, n / 500] })], ([a, b]) => a.info.counts.detected === n / 100 && a.panels[0].marks.at(-1).x.length === n / 100 && b.panels[1].marks[0].codes.length === n);
+const level = { condition: "all", bias: 0, futureLower: NaN, futureUpper: NaN, projectedLower: NaN, projectedUpper: NaN };
+await runs("plots.methodPerformance: 150,000 results at a level each", () => pw.plots.methodPerformance({ agreement: [level], levels: all.map((i) => ({ ...level, reference: i })), precision: [], reports: all.map((i) => ({ condition: "all", role: "validation", reportId: i, reference: i, error: 1 })), options: { scansPerResult: 1, coverage: 0.95, confidence: 0.95 }, conclusion: "" }), ({ tables }) => tables[2].columns[1].values.length === n);
+{
+  const many = rows(X, y, p);
+  const statistics = await pw.regressionStatistics(y, y.map((v, i) => v + Math.sin(i)), { cohorts: all.map((i) => (i % 2 ? "a" : "b")), batches: all.map((i) => `batch ${i}`) });
+  await runs("plots.residuals: 150,000 samples, a group for each", () => pw.plots.residuals(early, many, { colorBy: "id", limits: true, addConfidenceBand: true }), ({ info, tables }) => info.n === n && tables[0].columns[0].values.length === n);
+  await runs("... and of statistics with a batch for each", () => pw.plots.residuals(statistics), ({ panels, info }) => panels.length === 2 && info.batchNames.length === n);
+  await runs("plots.blandAltman: 150,000 samples", () => pw.plots.blandAltman(early, many), ({ info }) => info.n === n);
+  await runs("plots.qq: 150,000 samples with the band", () => pw.plots.qq(early, many, { addConfidenceBand: true }), ({ info, tables }) => info.n === n && tables[0].columns.length === 6);
+  await runs("plots.residualDistribution: 150,000 samples", () => pw.plots.residualDistribution(early, many), ({ info }) => info.n === n);
+  await runs("plots.intervals: 150,000 samples", () => pw.plots.intervals(early, many, { lower: y.map((v) => v - 1), upper: y.map((v) => v + 1) }), ({ info }) => info.n === n && info.coverage === 1);
+  await runs("plots.innerRelation: 150,000 samples", () => pw.plots.innerRelation(early, many, { colorBy: "id" }), ({ info }) => info.numSamples === n);
+  const own = all.map((i) => (i < 1000 ? "calibration" : "test"));
+  const study = rows(X, y, p, { roles: own });
+  await runs("plots.outlierMap: 150,000 samples, a group for each", () => pw.plots.outlierMap(early, many, { colorBy: "id" }), ({ panels, tables }) => panels[0].marks.at(-1).x.length === 20000 && tables[0].columns[1].values.length === n);
+  await runs("... of a PCA of all", async () => pw.plots.outlierMap(await pw.pca({ numComponents: 2 }).fit(many), many), ({ tables }) => tables[0].columns[1].values.length === n);
+  await runs("plots.distances: 150,000 samples", () => pw.plots.distances(early, many, { statistic: "q", colorBy: "id" }), ({ panels, tables }) => panels[0].marks[0].to.length === 20000 && tables[0].columns[2].values.length === n);
+  await runs("... Cook's distance of so many", async () => pw.plots.distances(await pls().fit(many), many, { statistic: "cooks" }), ({ tables }) => tables[0].columns[2].values.length === n);
+  await runs("plots.latentDiagnostics: 150,000 samples", () => pw.plots.latentDiagnostics(early, many), ({ tables }) => tables[0].columns[3].values.length === n);
+  await runs("plots.regressionInfluence: 150,000 samples", async () => pw.plots.regressionInfluence(await pls().fit(many), many), ({ tables }) => tables[0].columns[2].values.length === n);
+  await runs("plots.outlierTriage: 150,000 samples", () => pw.plots.outlierTriage(early, study), ({ tables }) => tables[0].columns[2].values.length === n);
+  await runs("plots.influence: 150,000 samples", () => pw.plots.influence(early, many, { samples: [n] }), ({ tables, info }) => tables[0].columns[2].values.length === n && info.samples[0].row === n);
+  await runs("plots.mccvOutliers: 150,000 samples", () => pw.plots.mccvOutliers({ rows: all.map((i) => ({ id: `r${i}`, category: i % 9 ? "inlier" : "joint-outlier", testCount: 3, meanAbsError: 1 + (i % 7), meanSignedError: 0, errorSD: 1 + (i % 5), sampleRMSE: 1 })), meanCutoff: 6, sdCutoff: 4, numResamples: 20, sampleFraction: 0.8, pooledRMSE: 1, failedSplits: 0 }), ({ info }) => info.numShown === n);
+  const pairs = all.map((i) => ({ id: `r${i}`, split: i + 1, response: "y", observed: y[i], predictionA: y[i] + 1, predictionB: y[i] + Math.sin(i), weight: 1, included: true }));
+  const compared = { modelNames: ["a", "b"], appearances: pairs, summary: [{ response: "y", pairs: n, rmseA: 1, rmseB: 0.7, deltaRMSE: -0.3 }] };
+  await runs("plots.comparison: 150,000 samples", () => pw.plots.comparison(compared), ({ tables }) => tables[0].columns[3].values.length === n);
+  await runs("... each a split of its own", () => pw.plots.comparison(compared, { view: "groups" }), ({ tables }) => tables[0].columns[4].values.length === n);
+  await runs("plots.permutation: 150,000 shuffles", () => pw.plots.permutation({ observedStatistic: -1, nullStatistics: y, direction: "minimize" }), ({ info }) => info.numPermutations === n);
+  const kinds = rows(X, y, p, { classes: all.map((i) => ["a", "b", "c"][i % 3]) });
+  await runs("plots.classScores: 150,000 samples", async () => pw.plots.classScores(await pw.pipeline(pw.plsda({ components: 1 })).fit(kinds), kinds), ({ tables }) => tables[0].columns[2].values.length === n);
+  await runs("... of SIMCA, and plots.confusion", async () => { const simca = await pw.pipeline(pw.simca({ components: 1 })).fit(kinds); return [await pw.plots.classScores(simca, kinds), await pw.plots.confusion(simca, kinds)]; }, ([a, b]) => a.tables[0].columns[2].values.length === n && b.info.numSamples === n);
+  await runs("plots.detectionPerformance: 150,000 rows", async () => pw.plots.detectionPerformance(await pw.detectionPerformance(all.map((i) => i % 2 === 0), y)), ({ tables }) => tables[2].columns[0].values.length === n);
+  for (const chart of ["ewma", "shewhart"]) await runs(`plots.trajectory: 150,000 samples, ${chart}`, () => pw.plots.trajectory(y, { chart }), ({ tables }) => tables[0].columns.at(-1).values.length === n);
+  await runs("... in 50,000 batches", () => pw.plots.trajectory(y, study.withSamples([{ name: "Batch", values: all.map((i) => `b${i % 50000}`) }]), { groupBy: "Batch", chart: "cusum" }), ({ info }) => info.groups.length === 50000);
+  await runs("plots.residualControlChart: 150,000 checks", () => pw.plots.residualControlChart(pw.residualControlChart().fit(y.slice(0, 50)).update(y)), ({ tables }) => tables[0].columns[2].values.length === n);
+  await runs("plots.transfer: 150,000 samples", async () => [await pw.plots.transfer(study, many), await pw.plots.transfer(study, many, many, { view: "spectra" })], ([a, b]) => a.info.numPairs === n && b.tables[0].columns[1].values.length === 3 * n);
+  const many2 = all.map((i) => ({ a: i % 7, b: i % 5 }));
+  const factors = pw.doe.factorSchema(["a", "b"], { bounds: [[0, 6], [0, 4]] });
+  await runs("plots.designSpace: 150,000 runs", async () => pw.plots.designSpace(many2, await pw.doe.fitResponseSurface(factors, many2, Array.from(y))), ({ tables, info }) => info.numPoints === 35 && tables[0].columns[0].values.length === n);
+  await runs("plots.landscape: 400 x 375 values, every other one marked", () => pw.plots.landscape({ X: y, rows: 400, cols: 375 }, { contours: 3, mask: Uint8Array.from(all, (i) => i % 2) }), ({ info }) => info.numMasked === n / 2);
+  await runs("plots.challenge: 150,000 sizes", () => pw.plots.challenge({ summary: all.map((i) => ({ severity: i - 75000, status: i % 2 ? "fail" : "pass", detection: ["detected", "silent"][(i >> 1) % 2], criterionValue: i, criterionMean: i, numAbstained: i % 3, numRepeats: 1, failureRate: 0, alarmRate: 0, t2AlarmRate: 0, qAlarmRate: 0, coverage: 1 })), design: { study: "challengeModel", criterion: "MaxRMSEP", limit: 1, disturbance: "gain", confidence: 0.95, numSamples: 1 }, passingRange: [0, 1], diagnosticsAvailable: true }), ({ info }) => info.numFailed === n / 2);
+}
+
 console.log("\nCalls with 150,000 variables");
 const wide = rows(Float64Array.from({ length: 4 * n }, random), Float64Array.of(1, 2, 3, 4), n);
 await runs("summarizeWorkflow: the span of the axis", async () => pw.summarizeWorkflow(await pls().fit(wide), wide), (r) => JSON.stringify(r).includes(`[1,${n}]`));
 
 await runs("plots.spectra: four spectra over 150,000 variables", () => pw.plots.spectra(wide, { colorBy: "response" }), ({ info, panels }) => info.numDrawn === 4 && panels[0].x.domain.join() === `1,${n}`);
+const shape = Float64Array.from({ length: 2 * n }, random);
+const long = { transformLatent: async (d) => ({ scores: Float64Array.from({ length: 2 * d.rows }, (_, k) => (k % 3) - 1) }), scores: Float64Array.of(1, 2, -1, 0, 3, -1, -3, -1), numComponentsFitted: 2, trainIds: ["a", "b", "c", "d"], loadings: shape, axis: wide.axis, explainedVarianceRatio: [0.6, 0.3] };
+await runs("plots.loadings and the map: 150,000 variables", async () => [await pw.plots.loadings(long, wide), await pw.plots.loadingsHeatmap(long)], ([a, b]) => a.panels[0].marks.at(-1).y.length === 2 * n && b.tables[0].matrix.values.length === 2 * n);
+await runs("... every second of them", async () => pw.plots.loadings({ ...long, loadings: shape.slice(0, n), outputAxis: wide.axis.filter((_, j) => j % 2 === 0), keptColumns: all.filter((j) => j % 2 === 0) }, wide), ({ panels }) => panels[0].marks.at(-1).x.length === n - 1);
+await runs("plots.correlation, correlationLoadings and biplot", async () => [await pw.plots.correlation(wide), await pw.plots.correlationLoadings(long, wide), await pw.plots.biplot(long, wide, { maxVariables: "all" })], ([a, b, c]) => a.tables[0].columns[1].values.length === n && b.info.numOuter > 0 && c.info.selected.length === n);
+
+const line = { ...long, coef: shape.slice(0, n), intercept: 1, steps: [{ op: "pls1" }], modelType: "pls1", components: 1, vip: async () => ({ scores: shape.slice(n) }) };
+await runs("plots.coefficients and importance", async () => [await pw.plots.coefficients(line, wide), await pw.plots.importance(line, wide)], ([a, b]) => a.panels[0].marks.at(-1).y.length === n && b.tables[0].columns[1].values.length === n);
+await runs("plots.contributions", async () => pw.plots.contributions(await pw.pca({ numComponents: 1 }).fit(wide), wide, { row: 2 }), ({ info, tables }) => info.top5.length === 5 && tables[0].columns[1].values.length === n);
+await runs("plots.stability and regions, every other variable chosen", async () => [await pw.plots.stability(Float64Array.from(all, (j) => j % 2), wide, { threshold: 0.5 }), await pw.plots.regions(all.map((j) => j % 2 === 0), wide)], ([a, b]) => a.info.numStable === n / 2 && b.info.regions.length === n / 2);
+const estimate = (shift) => ({ rows: n, cols: 1, values: shape.slice(0, n).map((v) => v + shift) });
+await runs("plots.preprocessing and pipeline: a step that learns", async () => { const model = await pw.pipeline(pw.meanCenter(), pw.pls({ components: 1 })).fit(wide); return [await pw.plots.preprocessing(model, wide), await pw.plots.pipeline(model, wide)]; }, ([a, b]) => a.tables[1].matrix.values.length === 4 * n && b.tables[0].columns[3].values.at(-1) === n);
+await runs("plots.bootstrap: every other variable of 150,000 clear of zero or not", () => pw.plots.bootstrap({ type: "PLS", numComponents: 1, confidence: 0.95, method: "percentile", keptColumns: all, featureAxis: wide.axis, vip: { original: estimate(1), lower: estimate(0.5), upper: estimate(1.5) } }, wide, { bands: "pointwise" }), ({ info, tables }) => info.numSignificant[0] > 0 && tables[0].columns[1].values.length === n);
+await runs("plots.shapley: the importance of 150,000 variables, one by one and in two groups", async () => { const ofAll = { meanImportance: shape.slice(0, n), standardDeviation: shape.slice(n), groups: all.map((j) => [j]), groupNames: all.map((j) => `group_${j + 1}`), metric: "rmse", baselineScore: 1, axis: wide.axis }; return [await pw.plots.shapley(ofAll, wide), await pw.plots.shapley(ofAll, { layout: "bars" }), await pw.plots.shapley({ ...ofAll, groups: [0, 1].map((k) => all.filter((j) => j % 2 === k)), groupNames: ["even", "odd"], meanImportance: [1, 2], standardDeviation: [0, 0] })]; }, ([a, b, c]) => a.panels[0].marks[1].y.length === n && b.panels[0].marks[1].to.length === 40 && c.panels[0].marks[0].to.length === n);
+await runs("plots.multiwayLoadings: a mode of 150,000 entries", () => pw.plots.multiwayLoadings({ model: "PARAFAC", numComponents: 2, sampleMode: 1, modeSizes: [2, n, 2], factors: [null, { X: shape, rows: n, cols: 2, labels: null }, null] }), ({ tables }) => tables[0].matrix.values.length === 2 * n);
 
 console.log("\nThe page");
 await runs("the component limit of 150,000 folds of a row each", () => componentLimit(all, p), (limit) => limit === p);
@@ -275,18 +344,36 @@ const SHORT = {
   // ---- regression
   // ---- plots
   "plots.js": {
-    quota: "a number for each of at most 1000 groups (maxLines)", "legendOf(groups, lineOf(colours), label)": "seven groups, the others and the missing", "legendOf(colour.groups, lineOf(colours))": "seven groups, the others and the missing",
+    seen: "an estimate and its intervals: a few lists, not their values", quota: "a number for each of at most 1000 groups (maxLines)", "legendOf(groups, lineOf(colours), label)": "seven groups, the others and the missing", "legendOf(colour.groups, lineOf(colours))": "seven groups, the others and the missing",
     "legendOf(colour.groups, (group) => styles.get(group))": "nine groups, the others and the missing",
+    "(rangeOf(...finite) ?? [])": "a range: two ends", finite: "two lists, not their values", "finite.map((list) => list.filter((v) => v > 0))": "the same",
+    "Array.from({ length: cols }, (_, a) => T[i * cols + a] - model.centroids[k * cols + a])": "a number for each component",
     'legendOf(colour.groups, (group) => styles.get(group), colour.kind === "none" ? (group) => `${group} (n = ${count(group)})` : undefined)': "nine groups, the others and the missing",
     "warnings.filter((text) => !notes.includes(text))": "a warning per step", "rangeOf(x).map(Math.abs)": "a range: two ends",
     center: "the two coordinates of a point", "(found.warnings ?? [])": "a warning per step",
     "curves.map((curve) => curve.x)": "an ellipse for each of nine groups", "curves.map((curve) => curve.y)": "an ellipse for each of nine groups",
     'marks.flatMap(({ mark, y, low, high }) => (mark === "lines" ? [y] : mark === "band" ? [low, high] : []))': "the lists of a few marks, not their values",
     "given.map((value) => stable(value))": "the arguments of a call",
+    "(spans ?? [])": "two lists, not their values", "(signed ? [signedMean] : [])": "one list, not its values", "(map.warnings ?? [])": "a few warnings", "drawn.map((i) => all.slice(i * m, (i + 1) * m))": "a list for each of at most 1000 lines (maxICE)",
+    'marks.filter(({ mark }) => mark === "lines").map(({ y }) => y)': "the lists of a few marks, not their values", "curves.map(({ x }) => x)": "a list for each effect that is drawn, not its values", "curves.map(({ y }) => y)": "a list for each effect that is drawn, not its values",
+    "two.map(([key]) => key)": "two names", "rangeOf(one.values)": "a range: two ends", "sets.map(([, values]) => values)": "two lists, not their values",
+    "sets.map(([label, , colour, shape, told]) => ({ label: `Predictions, ${label.toLowerCase()} (${told})`, colour, shape }))": "two entries", "[0, 1].map((k) => Float64Array.from(pairs, (pair) => pair[k]))": "two lists, not their values",
+    "(told.length > LIMITS.card ? [...told.slice(0, LIMITS.card - 1), `and ${told.length - LIMITS.card + 1} more responses, in the table of the errors`] : told)": "the lines of a card",
+    more: "the name of an option and an identifier", '[statistics.lower[0], statistics.upper[0]].map((at) => ({ mark: "rule", axis: "y", at, colour: "limit", dash: true }))': "two limits",
+    "differences.map((one) => one.missing)": "before and after", "bands.flatMap(({ low, high }) => [low, high])": "four lists, not their values", "drawn.map((i) => all.subarray(i * cols, (i + 1) * cols))": "at most 200 spectra, not their values",
+    "(valid ? [out] : [])": "one list, not its values",
+    crossed: "the two sides of a square that a line crosses", lists: "the few lists of a range, not their values", "dataFirst(surface, options)": "the arguments of a call", "contourMarks(xs, ys, values, grid.levels)": "a mark for each of about eight lines",
+    "(range ?? [0]).map(Math.abs)": "a range: two ends", range: "the same", edges: "the places of columns and of rows: two lists",
+    values: "a spectrum for each of six sources, not its values", sds: "the same", changes: "the same",
+    "excluded.marks": "one mark", "excluded.legend": "one entry", colours: "nine groups, the others and the missing", "blocks.flatMap(({ explained, cumulative }) => [explained, cumulative])": "four lists, not their values",
+    "(rangeOf(reference) ?? [0]).map(Math.abs)": "a range: two ends", "limits.map((value) => ({ mark: \"rule\", axis: \"y\", at: value, colour: \"limit\", dash: true }))": "two limits",
+    "drawn.notes": "a few sentences", "drawn.notes.map((text) => `${wanted[k]}: ${text}`)": "a few sentences", "(limits ?? [])": "the two edges of a band",
+    "rangeOf(a).map(Math.abs)": "a range: two ends", said: "a few sentences, or the names of options of a step", "left.notes": "a few sentences",
+    "sets.slice(0, LIMITS.card - 1).map(({ set, correlation, rmse, n: count }) => `${set}: r ${numberText(correlation)} · RMSE of u ${numberText(rmse)} · n = ${count}`)": "at most three lines of a card",
   },
   "figure.js": {
-    ends: "the two ends of a line", '(Array.isArray(m.shape) ? ["shape"] : [])': "one word", "row.map(({ height }) => height)": "the panels beside each other",
-    "this.x": "a range: two ends", "this.y": "a range: two ends", "ticks.map(Math.abs)": "the ticks of an axis", "across.map(Math.abs)": "the ticks of an axis", over: "the ticks of an axis", "ticks.map((v) => c.measureText(formatTick(v, step, extent)).width)": "the ticks of an axis",
+    ends: "the two ends of a line", '(Array.isArray(m.shape) ? ["shape"] : [])': "one word", '(m.strong ? ["strong"] : [])': "one word", "row.map(({ height }) => height)": "the panels beside each other",
+    'inRoom(c, this.ticks("x").map(({ text }) => text), this.nameRoom()).map((name) => c.measureText(name).width)': "the same", "ticks.map(Math.abs)": "the ticks of an axis", 'this.ticks("y").map(({ text }) => c.measureText(text).width)': "the ticks of an axis", over: "the ticks of an axis",
     '(name ? [element("div", "tip-title", name)] : [])': "one part", panels: "at most 12 panels", "tables.map((table) => tableOf(table, tables.length > 1))": "the tables of a figure",
     'told.map(([label, value, whole = true]) => { const line = element("div", "tip-row"); line.append(element("span", "", label), element("strong", whole ? "number" : "", value)); return line; })': "the columns of a table beside its wide part",
   },
