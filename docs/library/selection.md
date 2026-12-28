@@ -58,13 +58,13 @@ print(`all ${cal.cols}: PLS ${Math.min(...full.rmsecv).toFixed(4)} at best, with
 - Title: Interval PLS
 - Stage: select
 - Purpose: Fits one PLS model per wavelength interval and compares them.
-- Use it when: You want to see which part of the spectrum predicts, before you choose a range. Compare the intervals with each other and with the whole spectrum. An interval that is good because the analyte absorbs there is worth more than one that is best by a hair.
+- Use it when: You want to see which part of the spectrum predicts, before you choose a range. Compare the intervals with each other and with the whole spectrum. An interval that is good because the analyte absorbs there is worth more than one that is best by a hair. With few samples, a script can give splits that repeat the folds (makeSplits), for a drifting process time windows; to score by a function of your own, give intervalSteps to gridSearch.
 - Not when: You need an error to report: the lowest of ten or twenty is too good, because the same samples chose it. Judge the range with samples that took no part, or choose again in every fold with IntervalPLSSelector. A band on the border of two intervals is cut in half; try other numbers of intervals. If two bands are needed together, no single interval shows it.
 - Also called: ipls, region, wavelength selection, window, norgaard, variable selection, feature selection, interval selection
 - Needs: response
 - On the page: check-ipls
 - Compare with: multiIntervalPLSSearch, IntervalPLSSelector, RangeSelector, intervalSteps
-- Evidence: plsfam_reference.json#intervalSearch[SNV, width 100]; plsfam_patworks.json#interval[recovers the informative window]
+- Evidence: plsfam_reference.json#intervalSearch[SNV, width 100]; plsfam_patworks.json#interval[recovers the informative window]; searches_reference.json#designs.repeats.intervals; searches_patworks.json#intervals.leaveOneOut
 
 ## intervalSteps
 
@@ -108,13 +108,13 @@ print(`the lowest of ${2 * windows.length} numbers is too good to report: the sa
 - Title: Combine intervals
 - Stage: select
 - Purpose: Searches for the best combination of wavelength intervals.
-- Use it when: One interval is not enough: the analyte has bands in several places, or a second interval helps to correct for something else in the sample. Forward adds an interval while the RMSECV falls; it is quick. Run the single intervals first and see whether the combination gains more than a little.
+- Use it when: One interval is not enough: the analyte has bands in several places, or a second interval helps to correct for something else in the sample. Forward adds an interval while the RMSECV falls; it is quick. Run the single intervals first and see whether the combination gains more than a little. A script can give it splits that repeat the folds, or time windows (makeSplits).
 - Not when: You need an error to report: more combinations than single intervals are tried, so the lowest RMSECV is even more too good. Judge with samples that took no part, or choose again in every fold with IntervalPLSSelector. Forward never takes back an interval, so it can miss a pair that is good only together.
 - Also called: ipls, sipls, bipls, forward, backward, synergy, region
 - Needs: response
 - On the page: check-ipls
 - Compare with: intervalPLSSearch, IntervalPLSSelector, RangeSelector
-- Evidence: plsfam_reference.json#multiSearch[forward, up to 3]; plsfam_patworks.json#interval[forward without stopping and backward keep windows 1 and 3]
+- Evidence: plsfam_reference.json#multiSearch[forward, up to 3]; plsfam_patworks.json#interval[forward without stopping and backward keep windows 1 and 3]; searches_reference.json#designs.repeats.intervals; searches_patworks.json#intervals.leaveOneOut
 
 ## plsSelectionWorkflow
 

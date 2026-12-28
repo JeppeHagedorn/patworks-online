@@ -69,6 +69,8 @@ const P = (...steps) => pw.pipeline(...steps);
 const folds = { foldIds: all.map((i) => i % 4) };
 const named = { foldIds: all.map((i) => `fold ${(i * 7) % 5}`) };
 const weights = all.map((i) => 1 + (i % 3));
+const mean2 = (y, predicted) => y.reduce((sum, v, i) => sum + (v - predicted[i]) ** 2, 0) / y.length;
+const all42 = [...Array(42).keys()];
 const mae = (y, predicted) => y.reduce((sum, v, i) => sum + Math.abs(v - predicted[i]), 0) / y.length;
 const smooth = ({ window, components }) => P(pw.snv(), pw.savgol({ window, polyOrder: 2, derivative: 1 }), pw.pls({ components }));
 const scatter = ({ components }) => P(pw.msc(), pw.pls({ components }));
@@ -220,7 +222,7 @@ const DESIGNS = Object.fromEntries(Object.entries(reference.designs).map(([name,
 
 /** What a search over one or more templates must give on a list of splits: `search(templates, data, options)` gives gridSearch's result. `takes`: the ways it has. */
 async function onSplits(search, takes = () => true) {
-  for (const [loop, [make, d]] of Object.entries(LOOPS).filter(([, [make]]) => takes(make()))) {
+  for (const [loop, [make, d]] of Object.entries(LOOPS).filter(([, [make, d]]) => takes(make(), d))) {
     const q = d.responseNames.length;
     const one = (options) => search([make()], d, { refit: false, ...options });
     let worst = 0;
@@ -1283,11 +1285,149 @@ console.log("\nnestedValidate: inner designs\n");
     "a function whose splits share a row": [() => pw.nestedValidate(inner(), study, { ...folds, innerSplits: () => [{ trainIndices: [0, 1], testIndices: [1] }] }), "INVALID_SPLIT patworks:modelSelection:InvalidSplits: "],
     "a function's splits that cut a group": [() => pw.nestedValidate(inner(), grouped, { method: "groups", innerSplits: () => [{ trainIndices: [0, 1, 5, 6, 9, 12, 14], testIndices: [2] }] }), "NESTED_GROUP_LEAKAGE "],
     "a seed": [() => pw.nestedValidate(inner(), study, { ...folds, inner: { method: "holdout", seed: 1 } }), "NESTED_INNER_DESIGN "],
-    "a search of intervals": [() => pw.nestedValidate((train, options) => pw.intervalPLSSearch(train, { width: 10, ...options }), study, { ...folds, inner: { method: "holdout" } }), "INVALID_OPTION "],
   };
   for (const [name, [run, words]] of Object.entries(says)) {
     const said = await refusal(run);
     check(`${name}: refused`, said.startsWith(words), said);
+  }
+}
+
+console.log("\nThe interval searches on splits\n");
+{
+  const { intervals: t } = upstream;
+  const recipes = { preprocessingCandidates: [[pw.snv()], [pw.msc()]] };
+  const both = [pw.intervalPLSSearch, (d, options) => pw.multiIntervalPLSSearch(d, { strategy: "exhaustive", maxIntervals: 2, ...options })];
+
+  // PATworks' tests.
+  const d = small(t.data.X, { y: Float64Array.from(t.data.y) });
+  const loo = { foldIds: t.leaveOneOut.foldIds, groups: t.leaveOneOut.foldIds, scoring: "r2", aggregation: "pooled" };
+  const [single, several] = [await pw.intervalPLSSearch(d, { ...t.leaveOneOut.single, ...loo }), await pw.multiIntervalPLSSearch(d, { ...t.leaveOneOut.multi, ...loo })];
+  check("leave-one-out by pooled R2: the best of the rows, and no mean of the folds", single.bestScore === Math.max(...single.results.map((r) => r.pooledScore)) && single.results.every((r) => Number.isNaN(r.meanScore)));
+  check("... two windows together: the first and the third variable", alike(several.selected.columns, t.leaveOneOut.selected) && several.bestScore === Math.max(...several.results.filter((r) => r.status === "passed").map((r) => r.pooledScore)));
+  within("... which give the response", Math.abs(several.bestScore - t.leaveOneOut.bestScore), t.leaveOneOut.within);
+  for (const [name, search] of [["intervalPLSSearch()", pw.intervalPLSSearch], ["multiIntervalPLSSearch()", pw.multiIntervalPLSSearch]]) {
+    const { groups, bad, width, components, error, within: limit } = t.specimens;
+    const cut = await refusal(() => search(d, { width, components, foldIds: bad, groups }));
+    check(`${name}: folds by name that cut a specimen are refused`, cut.startsWith(`GROUP_LEAKAGE ${error}: Split 1 `), cut);
+    const kept = await search(d, { width, components, foldIds: groups, groups });
+    within(`${name}: folds by the specimens' names, scored over all held out`, Math.abs(kept.bestScore - Math.sqrt(mean2(d.y, kept.bestCV.predictions.values))), limit);
+    check(`${name}: ... which are numbered as they come`, alike(kept.foldIds, groups.map((g) => ["A", "B", "C"].indexOf(g))) && kept.aggregation === "pooled" && kept.method === "foldIds");
+    const wave = small(all42.map((i) => all42.slice(0, 12).map((j) => Math.cos((Math.PI * (i + 0.5) * (j + 1)) / 42))), { y: Float64Array.from(all42, (i) => Math.sin(i / 5)) });
+    const partial = await search(wave, { width: 4, components: [1, 2], splits: t.partial.splits });
+    check(`${name}: splits that overlap: the counts, and no prediction by row`, alike(partial.testCounts, t.partial.testCounts) && partial.bestCV.predictions === null && !partial.isPartition && partial.foldIds === null && partial.method === "splits" && partial.numSplits === 2);
+  }
+
+  // The formulas in NumPy.
+  for (const [name, { splits, testCounts, intervals: expected }] of Object.entries(reference.designs)) {
+    const settings = { ...recipes, width: expected.width, components: expected.components, splits, refit: false };
+    const runs = { rmse: {}, r2: { scoring: "r2" }, weighted: { weights: reference.weights }, mean: { aggregation: "mean-fold" } };
+    let worst = 0;
+    for (const [key, options] of Object.entries(runs)) worst = Math.max(worst, apart((await pw.intervalPLSSearch(study, { ...settings, ...options })).results.map((r) => r.score), expected.rows.map((r) => r[key])));
+    within(`${name}, ${splits.length} splits: RMSE, R2, weighted RMSE and mean RMSE of ${expected.rows.length} windows, recipes and counts`, worst, 1e-11);
+    const best = await pw.intervalPLSSearch(study, settings);
+    within(`${name}: what the best predicts`, apart(heldOf(best), expected.predictions), 1e-11);
+    check(`${name}: ... and how often each row was held out`, alike(best.testCounts, testCounts) && alike(best.bestCV.testCounts, testCounts) && alike(best.bestCV.pooledSampleIndices, splits.flatMap((s) => s.testIndices)));
+    for (const [key, options] of [["rmse", {}], ["weighted", { weights: reference.weights }]]) {
+      const { subsets, selectedIntervals } = await both[1](study, { ...settings, ...options });
+      const top = expected.subsets.reduce((a, b) => (b[key] < a[key] ? b : a));
+      within(`${name}: one and two windows together, ${key}`, apart(subsets.map((s) => s.score), expected.subsets.map((s) => s[key])), 1e-11);
+      check(`${name}: ... and the same choice`, JSON.stringify(subsets.map((s) => s.intervals)) === JSON.stringify(expected.subsets.map((s) => s.intervals)) && alike(selectedIntervals, top.intervals), selectedIntervals.join());
+    }
+  }
+
+  // One window as wide as the spectrum is the pipeline without it.
+  await onSplits(async ([template], data, options) => {
+    const steps = template.steps.slice(0, -1);
+    const found = await pw.intervalPLSSearch(data, { width: p, components: template.steps.at(-1).components, steps, ...options });
+    const { score, pooledScore, meanScore } = found.results[0];
+    return { ...found, bestCV: { ...found.bestCV, score, pooledScore, meanScore } };
+  }, (template, data) => data === study && template.steps?.at(-1).op === "pls1" && template.steps[0].op !== "FoldPLSSelector");
+
+  // The windows as steps of a grid, with a function too.
+  const windows = pw.intervalSteps(study, { width: 10 });
+  const asGrid = (options) => pw.gridSearch(({ window, components }) => P(pw.msc(), windows[window], pw.pls({ components })), windows.flatMap((_, window) => [1, 2, 3].map((components) => ({ window, components }))), study, options);
+  for (const [name, splits] of Object.entries(DESIGNS)) {
+    const [found, listed] = [await pw.intervalPLSSearch(study, { width: 10, components: [1, 2, 3], steps: [pw.msc()], splits, weights }), await asGrid({ splits, weights })];
+    within(`${name}: gridSearch() over intervalSteps()`, Math.max(apart(found.results.map((r) => r.score), listed.results.map((r) => r.score)), apart(heldOf(found), heldOf(listed))), 1e-12);
+    check(`${name}: ... which chooses the same`, found.bestInterval === listed.bestParameters.window && found.bestComponents === listed.bestParameters.components && found.bestEstimator.steps.length === 3);
+  }
+  // A weight of 2 is the row held out twice over.
+  {
+    const { bestCV, bestScore } = await pw.intervalPLSSearch(study, { width: 10, components: 2, splits: DESIGNS.repeats, weights });
+    const twice = bestCV.pooledSampleIndices.flatMap((i, k) => Array(weights[i]).fill([study.y[i], bestCV.pooledPredictions.values[k]]));
+    within("whole weights are rows held out as often", Math.abs(bestScore - Math.sqrt(mean2(twice.map(([y]) => y), twice.map(([, v]) => v)))), 1e-12);
+    const under = await pw.intervalPLSSearch(study, { width: 10, components: 2, splits: DESIGNS.repeats, sampleWeights: weights });
+    check("sampleWeights is the same option", under.bestScore === bestScore);
+  }
+
+  for (const [which, search] of both.entries()) {
+    const name = ["intervalPLSSearch()", "multiIntervalPLSSearch()"][which];
+    const run = (options, data = study) => search(data, { width: 10, components: [1, 2], ...recipes, ...options });
+    // Folds given as splits, and as names.
+    const design = await pw.makeSplits(study, { numFolds: 4, seed: 11 });
+    const [ids, list] = [await run({ foldIds: design.foldIds }), await run({ splits: design })];
+    const { numSplits, splits: _s, testCounts: _c, isPartition, bestCV: { splitPredictions, pooledPredictions, pooledSampleIndices, splits: _t, testCounts: _d, isPartition: _p, ...bestCV }, ...rest } = list;
+    check(`${name}: folds given as splits give what their fold ids give, bit for bit`, textOf({ ...rest, bestCV }) === textOf(ids) && isPartition && numSplits === 4 && splitPredictions.length === 4);
+    const spread = await run({ foldIds: folds.foldIds.map((f) => 10 * f + 3) });
+    const plain = await run(folds);
+    check(`${name}: numbers in foldIds come back as they were given`, alike(spread.foldIds, folds.foldIds.map((f) => 10 * f + 3)) && spread.numFolds === 4 && Object.is(spread.bestScore, plain.bestScore));
+    const byName = await run({ foldIds: folds.foldIds.map((f) => `fold ${f}`), groups: folds.foldIds });
+    check(`${name}: names are the folds of these names`, textOf(byName) === textOf(plain));
+    // Whole groups.
+    const whole = await pw.makeSplits(grouped, { method: "group", numFolds: 3, groups: true, numRepeats: 2 });
+    check(`${name}: whole groups held out twice: taken, without a warning`, !(await run({ splits: whole, groups: true }, grouped)).warnings.length);
+    check(`${name}: splits that cut the dataset's groups, not asked for: a warning`, (await run({ splits: DESIGNS["hold-outs"] }, grouped)).warnings.some((text) => /^3 of 3 splits put rows of one Lot/.test(text)));
+    // Weights.
+    const none = all.map((i) => (i === 7 || i === 8 ? 0 : 1));
+    const early = all.slice(0, 20);
+    const unweighed = [{ trainIndices: early.slice(9), testIndices: [7, 8] }, { trainIndices: early, testIndices: [20, 21] }];
+    const pooled = await run({ splits: unweighed, weights: none });
+    check(`${name}: a split without weight: NaN beside a pooled score`, Number.isNaN(pooled.bestCV.foldScores[0]) && Number.isFinite(pooled.bestScore) && pooled.results.every((r) => Number.isNaN(r.meanScore)));
+    // Time, one split, and a list whose rows are few.
+    const shortest = await run({ components: [2, 7], splits: [{ trainIndices: all.slice(0, 6), testIndices: [7, 8] }, { trainIndices: early, testIndices: [20] }] });
+    check(`${name}: a count above the shortest training list fails alone`, shortest.results.every((r) => (r.components === 7 ? r.errorId === "patworks:regression:TooManyComponents" : r.status === "passed")));
+    check(`${name}: one split is enough`, (await run({ splits: [{ trainIndices: early, testIndices: [30, 21] }] })).bestCV.pooledPredictions.ids.join() === "S31,S22");
+    // A flat spectrum in no list, and in one: only MSC behind a filter finds it in its fold.
+    const flat = new pw.Dataset({ ...study, X: study.X.map((v, k) => (Math.floor(k / p) === 3 ? 1 : v)) });
+    const late = [{ trainIndices: all.slice(10, 30), testIndices: [31, 30] }];
+    check(`${name}: a flat spectrum in no list stops nothing`, (await run({ splits: late, refit: false }, flat)).results.every((r) => r.status === "passed"));
+    const all36 = await refusal(() => run({ splits: late }, flat));
+    check(`${name}: ... but the fit on all rows, which says so`, /^FLAT_SPECTRUM .*the best cannot be fitted on all samples: .*S4.* refit: false\.$/.test(all36), all36);
+    const behind = { splits: [...late, { trainIndices: all.slice(10, 30), testIndices: [3] }], preprocessingCandidates: [[], [pw.savgol({ window: 5, polyOrder: 2 }), pw.msc()]], refit: false };
+    const told = (await run(behind, flat)).results.filter((r) => r.status === "failed");
+    check(`${name}: ... recorded by its number among all rows`, told.length > 0 && told.every((r) => /row 3 \(0-based\)/.test(r.errorMessage)), told[0]?.errorMessage);
+    const named = await refusal(() => run({ ...behind, errorAction: "error" }, flat));
+    check(`${name}: ... and by its name in an error`, /^FLAT_SPECTRUM .*S4/.test(named), named);
+    // More fitted rows than fit in memory.
+    const many = { splits: Array.from({ length: 11700 }, (_, k) => ({ trainIndices: all.filter((i) => i !== k % n), testIndices: [k % n] })), components: 1, width: p, maxIntervals: 1, refit: false };
+    if (!which) delete many.maxIntervals;
+    const budget = await refusal(() => run({ ...many, preprocessingCandidates: [[pw.msc()]] }));
+    check(`${name}: more than 2^24 values of fitted rows are refused`, /^BUDGET_EXCEEDED .*11700 splits.* 16848000 .* 16777216 /.test(budget), budget);
+
+    const refused = {
+      "splits and folds": [{ splits: DESIGNS.time, folds: 5 }, "INVALID_SPLIT patworks:modelSelection:AmbiguousSplits: "],
+      "splits and fold ids": [{ splits: DESIGNS.time, ...folds }, "INVALID_SPLIT patworks:modelSelection:AmbiguousSplits: "],
+      "a row on both sides": [{ splits: [{ trainIndices: [0, 1, 2], testIndices: [2] }] }, "INVALID_SPLIT patworks:modelSelection:InvalidSplits: "],
+      "repeats as fold ids": [{ foldIds: await pw.makeSplits(study, { numRepeats: 2 }) }, "INVALID_SPLIT patworks:modelSelection:InvalidSplits: "],
+      "one fold by name": [{ foldIds: all.map(() => "a") }, "INVALID_SPLIT patworks:modelSelection:InvalidFolds: "],
+      "a fold of half a number": [{ foldIds: all.map((i) => i / 2) }, "INVALID_SPLIT : foldIds must hold one whole number"],
+      "groups cut by splits": [{ splits: DESIGNS.time, groups: all.map((i) => i % 5) }, "GROUP_LEAKAGE patworks:modelSelection:GroupLeakage: Split 1 "],
+      "groups cut by folds": [{ ...folds, groups: lots }, "GROUP_LEAKAGE patworks:modelSelection:GroupLeakage: Split 1 "],
+      "too few weights": [{ ...folds, weights: [1, 2] }, "INVALID_OPTION patworks:modelSelection:InvalidWeights: "],
+      "weights twice": [{ ...folds, weights, sampleWeights: weights }, "INVALID_OPTION "],
+      "a split without weight, by the mean": [{ splits: unweighed, weights: none, aggregation: "mean-fold", errorAction: "error" }, "INVALID_OPTION patworks:modelSelection:InvalidWeights: "],
+      "no weight on what is held out": [{ splits: late, weights: all.map((i) => (i < 3 ? 1 : 0)), errorAction: "error" }, "INVALID_OPTION patworks:metrics:InvalidWeights: "],
+      "a function that scores": [{ ...folds, scoring: mae, direction: "minimize" }, "INVALID_OPTION : scoring of "],
+    };
+    for (const [what, [options, words]] of Object.entries(refused)) {
+      const said = await refusal(() => run(options));
+      check(`${name}, ${what}: refused`, said.startsWith(words), said);
+    }
+    // Inside a nested validation, with inner folds and with inner splits.
+    for (const inner of [{}, { method: "holdout", numRepeats: 2 }, { method: "time", initialTrainSize: 12, testSize: 4, folds: 2 }]) {
+      const nested = await pw.nestedValidate((train, options) => run(options, train), study, { ...folds, inner });
+      check(`${name}: chosen again in every outer fold, inner ${inner.method ?? "folds"}`, Number.isFinite(nested.score) && nested.outerFolds.every((fold) => (inner.method ? fold.search.numSplits === 2 && fold.innerFoldIds === null : fold.search.foldIds.length === fold.innerFoldIds.length)));
+    }
   }
 }
 
@@ -1306,7 +1446,7 @@ console.log("\nthe fit on all rows, and what is said of these functions\n");
   // A design without fold ids is sent to what takes it.
   const often = await pw.makeSplits(study, { numRepeats: 2 });
   const sent = await refusal(() => pw.crossValidate(LABELLING.knn(), study, { foldIds: often }));
-  check("a design of repeats given as foldIds: every function that takes it as splits is named", ["crossValidate", "gridSearch", "randomSearch", "plsPathSearch", "plsdaPathSearch", "nestedValidate", "permutationTest"].every((name) => sent.includes(name)), sent);
+  check("a design of repeats given as foldIds: every function that takes it as splits is named", ["crossValidate", "gridSearch", "randomSearch", "plsPathSearch", "plsdaPathSearch", "nestedValidate", "permutationTest"].every((name) => sent.includes(name)) && sent.includes("the interval searches"), sent);
 
   // The Library sends a study of classes alone to them, and none without either.
   const { whyNot } = await import("../web/example-setup.js");

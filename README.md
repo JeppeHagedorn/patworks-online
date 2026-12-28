@@ -1939,6 +1939,7 @@ ipls.rmsecv;  // per window, RMSECV with each count in lvs
 ipls.bestInterval; ipls.bestComponents; ipls.selected.axis; ipls.bestEstimator;  // a fitted pipeline
 const multi = await pw.multiIntervalPLSSearch(cal, { width: 100, components: lvs.slice(0, 6), steps: [pw.snv()], maxIntervals: 3 });
 multi.selectedIntervals; multi.subsets;  // strategy "forward" (default), "backward", "exhaustive"
+await pw.intervalPLSSearch(cal, { width: 100, components: lvs, splits: await pw.makeSplits(cal, { numFolds: 5, numRepeats: 5 }) });  // any design
 pw.intervalPLSSelector({ width: 100, strategy: "forward" });  // the same search as a pipeline step
 pw.intervalSteps(cal, { width: [100, 300] });  // one selectFeatures step per window
 ```
@@ -1993,7 +1994,7 @@ These port `patworks.regression.BiasCorrectedRegressor` and `correctBias`,
   above min(training rows, window width) fails for that window only (the
   results say why; `errorAction: "error"` raises instead). The score is the
   pooled RMSECV (`scoring`: any regression metric, `aggregation:
-  "mean-fold"`); the first window, recipe and count in that order with a
+  "mean-fold"`, `weights` of the rows); the first window, recipe and count in that order with a
   strictly better score wins, and the winner is refitted on all rows as a
   pipeline (`recipe > selectFeatures > pls`). **multiIntervalPLSSearch**
   combines windows: forward (the best `minIntervals` windows, then one more at
@@ -2001,7 +2002,14 @@ These port `patworks.regression.BiasCorrectedRegressor` and `correctBias`,
   10⁻¹²), backward (all windows, one fewer at a time down to `minIntervals`)
   or exhaustive, within `maxCandidates` (200) combinations; within the
   tolerance fewer windows win. The best score of a search is optimistic after
-  choosing among many windows.
+  choosing among many windows. Both take the folds of `crossValidate`,
+  `foldIds` (numbers, which come back as given, or names) or `splits`, any
+  design, with the results that `gridSearch` gives for one: every held-out
+  appearance of a row counts. `groups` refuses folds and splits that cut a
+  group. The rows of every split, fitted by a recipe that learns from them, are
+  kept for all windows, so a list for which they exceed 2²⁴ values (128 MiB) is
+  refused (`BUDGET_EXCEEDED`). To score by a function, give `gridSearch` the
+  steps of `intervalSteps`.
 
 On beer (40 calibration rows, five venetian folds, SNV, windows of 100
 variables, 1–8 LV) the best single window is 800–998 nm with 8 LV, RMSECV
@@ -2019,7 +2027,11 @@ and mean-fold scoring, overlapping windows, axis ranges, every strategy, and
 both selectors inside cross-validated pipelines. Every window, count and
 combination agrees to 2.7·10⁻¹² (limit 10⁻¹⁰), the bias fits to 3·10⁻¹⁵, and
 every selection is identical, natively (`tests/plsfam_reference.rs`) and
-through the module and the API (`tools/check_plsfam.mjs`).
+through the module and the API (`tools/check_plsfam.mjs`). On lists of splits
+(repeats, hold-outs, time windows, own lists), with weights and names of folds:
+the cases of `IntervalImputedAggregationTest`, a NumPy calculation (limit
+10⁻¹¹), and `gridSearch` over `intervalSteps` (10⁻¹²), in
+`tools/check_searches.mjs`.
 
 Cost: a search costs one PLS fit per window (or combination), recipe and
 fold, on training rows × window width; row-wise preprocessing (SNV,
@@ -10961,7 +10973,7 @@ node tools/check_glucose.mjs
   reference, with their refusals and progress callbacks.
 - `tools/check_searches.mjs` holds what the searches gave with folds before
   they took lists of splits, bit for bit, and runs `gridSearch`,
-  `randomSearch`, `plsPathSearch`, `nestedValidate`, `permutationTest` and
+  `randomSearch`, `plsPathSearch`, the interval searches, `nestedValidate`, `permutationTest` and
   `crossValidate` of classifiers on such lists against both references of the searches.
 - `tools/check_selection_workflows.mjs` runs `screenPLS`, `screeningPlan`,
   CovSel and rPLS (on their own and as steps refitted per fold),
@@ -11153,7 +11165,7 @@ node tools/check_glucose.mjs
 | `permutation` | `modelSelection.permutationTest`, `metrics.randomizationTest` | Row orders within exchangeability blocks and whole groups on MATLAB's `mt19937ar` (`randperm` as the order of sorted `rand` draws), checks of supplied orders, p-values; the paired sign-flip test, exact or random. JS: `pw.permutationTest`, `pw.randomizationTest`. |
 | `bias_correction` | `regression.BiasCorrectedRegressor`, `regression.correctBias` | Least-squares and bisquare slope/bias per response, bias only, statistics; on the wrapped model's predictions. JS: `pw.biasCorrected`, `pw.correctBias`. |
 | `fold_pls_selector` | `featureSelection.FoldPLSSelector`, `+internal/scoreSupportMask.m` | VIP, selectivity ratio and scaled coefficient of a PLS1 model fitted on the selector's rows; Threshold or TopK with PATworks' tie rule. JS: `pw.foldPLSSelector` (a pipeline step). |
-| `interval_pls` | `modelSelection.intervalPLSSearch`, `multiIntervalPLSSearch`, `intervalSteps`, `featureSelection.IntervalPLSSelector` | Windows and physical ranges, per-fold preprocessing, path search over counts, forward/backward/exhaustive combinations. JS: `pw.intervalPLSSearch`, `pw.multiIntervalPLSSearch`, `pw.intervalSteps`, `pw.intervalPLSSelector`. |
+| `interval_pls` | `modelSelection.intervalPLSSearch`, `multiIntervalPLSSearch`, `intervalSteps`, `featureSelection.IntervalPLSSelector` | Windows and physical ranges, per-fold preprocessing, path search over counts, forward/backward/exhaustive combinations, on fold ids or any list of splits, with row weights. JS: `pw.intervalPLSSearch`, `pw.multiIntervalPLSSearch`, `pw.intervalSteps`, `pw.intervalPLSSelector`. |
 | `supervised_pipeline` | `Pipeline` with selector steps, orthogonal filters, the steps of `smoothers`, PCA and the composites | Chains whose selectors and filters learn from the responses (and GLSW from the rows' groups), refitted in every training fold; the layout of the outputs (column, axis value and name of each). |
 | `compose`, `pca_step` | `compose.ColumnTransformer`, `compose.FeatureUnion`, `decomposition.PCA` as a step | Branches of steps on their own columns, nested, joined in order; names, columns and axis of the outputs; PATworks' checks and identifiers. JS: `pw.columnTransformer`, `pw.featureUnion`, `pw.pca()` in a pipeline. |
 | `variable_selection` | `featureSelection.CARSSelector`, `MCUVESelector`, `SPASelector`, `+internal/{sampleUnitRows,resolveGroupUnits,orthogonalizeColumn}.m` | CARS (schedule, weighted draws, inner RMSECV), MC-UVE (coefficient moments, TopK/Threshold), SPA (projection chain); group draws; MATLAB's mt19937ar stream. JS: `pw.carsSelect`, `pw.mcuveSelect`, `pw.spaSelect`, and the steps `pw.carsSelector`, `pw.mcuveSelector`, `pw.spaSelector`. |
@@ -11417,7 +11429,7 @@ identifiers. Indices and fold numbers are 0-based.
   "error"` evaluates every candidate before it throws the error of the first
   failing one. Not ported: `Scoring="model"`, `Metadata`, `NJobs`; at most
   1000 candidates. Without `groups` a design that cuts the dataset's groups
-  gives crossValidate's warning. The interval searches and `screenPLS` take
+  gives crossValidate's warning. `screenPLS` takes
   fold ids only (`foldIds`, or a makeSplits partition's). `nestedValidate` takes its
   outer folds from the split options, `foldIds` or `splits`; with groups its default inner design
   is leave one group out (PATworks: three-fold group k-fold), the dataset's
@@ -11634,12 +11646,15 @@ identifiers. Indices and fold numbers are 0-based.
 - **Interval PLS searches** fit every fold with the exact IKPLS fit;
   PATworks' batched PLS1 engines (fold Gram matrices, which agree with the
   exact fits to about 10⁻¹² and which PATworks uses only where its cost model
-  predicts a gain) are not ported. Fold ids only (no partial `Splits`); no
+  predicts a gain) are not ported. No
   `Strategy="genetic"` (it draws from MATLAB's `randperm` stream:
-  `NOT_PORTED`), `SampleWeights`, callback scoring, `Seed` (no step here draws
+  `NOT_PORTED`), callback scoring (refused; until wave 12 a function was
+  passed over and the RMSE taken), `Seed` (no step here draws
   random numbers), `NJobs`, PLS options other than `Scale`, `Work` and
-  `Execution` reports. `Groups` is not checked for leakage: with a dataset's
-  groups and a row-wise split the result warns, as `crossValidate` does.
+  `Execution` reports. A list of splits whose fitted rows would hold more than
+  2²⁴ values is refused (`BUDGET_EXCEEDED`; PATworks has no limit). Without
+  `groups`, folds or splits that cut the dataset's groups give a warning, as
+  in `crossValidate`.
   Results are JavaScript objects (`results`, `subsets`) rather than tables.
   A preprocessing recipe may not change the width (`IntervalPreprocessingWidth`).
 - **Selectors** (`FoldPLSSelector`, `IntervalPLSSelector`) take one response.
@@ -12233,8 +12248,8 @@ identifiers. Indices and fold numbers are 0-based.
     0 (PATworks' resolveSplits: from 1), coded by sorted value as there.
   - Designs that are not partitions (holdout, repeats, time windows) are
     taken as `splits` by `crossValidate`, `gridSearch`, `randomSearch`, `plsPathSearch`,
-    `plsdaPathSearch`, `permutationTest`'s `cv` and `nestedValidate` (outer and inner) only; `screenPLS`,
-    the interval searches and `pairedModelComparison` refuse them. `gridSearch` refuses
+    `plsdaPathSearch`, the interval searches, `permutationTest`'s `cv` and `nestedValidate` (outer and inner) only; `screenPLS`
+    and `pairedModelComparison` refuse them. `gridSearch` refuses
     a design that cuts one of its `groups` before it fits anything (PATworks:
     every candidate fails). `screenPLS` has no
     repeated designs.

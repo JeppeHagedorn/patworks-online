@@ -19,7 +19,11 @@ fn ids(fold_ids: &[u32]) -> Vec<usize> {
 /// The folds of a call: from `fold_ids`, or, where `splits` is not empty, the
 /// list of splits it holds for `samples` rows: of each split the numbers of its
 /// training and test rows, then these rows.
-fn folds_of(fold_ids: &[u32], splits: &[u32], samples: usize) -> Result<Folds, core::Error> {
+pub(crate) fn folds_of(
+    fold_ids: &[u32],
+    splits: &[u32],
+    samples: usize,
+) -> Result<Folds, core::Error> {
     if splits.is_empty() {
         return Folds::new(&ids(fold_ids));
     }

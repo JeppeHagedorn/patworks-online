@@ -9853,7 +9853,7 @@ function splitDesign(design, n) {
  * (equal entries on both sides of a cut).
  * Pass { foldIds: design.foldIds } to crossValidate and the searches, or
  * { splits: design } to crossValidate, gridSearch, randomSearch,
- * plsPathSearch or nestedValidate for any design.
+ * plsPathSearch, the interval searches or nestedValidate for any design.
  */
 export function makeSplits(...args) {
   const run = async (count, options = {}) => {
@@ -10024,7 +10024,7 @@ function predefinedSplit(rows, options) {
   let given = options.foldIds;
   if (given && !Array.isArray(given) && !ArrayBuffer.isView(given) && Array.isArray(given.splits)) {
     if (!given.isPartition || !given.foldIds) {
-      throw splitError("patworks:modelSelection:InvalidSplits", "This design does not test every row exactly once, so it has no fold ids; crossValidate, gridSearch, randomSearch, plsPathSearch, plsdaPathSearch, nestedValidate and the cv of permutationTest take it as { splits }.");
+      throw splitError("patworks:modelSelection:InvalidSplits", "This design does not test every row exactly once, so it has no fold ids; crossValidate, gridSearch, randomSearch, plsPathSearch, plsdaPathSearch, nestedValidate, the interval searches and the cv of permutationTest take it as { splits }.");
     }
     given = given.foldIds;
   }
@@ -12908,6 +12908,7 @@ function plsFamilyError(error, fallback, dataset) {
       "patworks:regression:TooManyComponents": "COMPONENTS_UNAVAILABLE",
       "patworks:modelSelection:NoSuccessfulCandidates": "SEARCH_FAILED",
       "patworks:modelSelection:IntervalBudget": "BUDGET_EXCEEDED",
+      "patworks:modelSelection:SplitBudget": "BUDGET_EXCEEDED",
       "patworks:modelSelection:NotPorted": "NOT_PORTED",
       "patworks:regression:BiasDegenerateSlope": "DEGENERATE_SLOPE",
       "patworks:regression:BiasOverflow": "NON_FINITE_OUTPUT",

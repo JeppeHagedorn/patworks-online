@@ -23,6 +23,12 @@ tools/check_searches.mjs. Data: tools/fixtures/contract_data.json (36 rows of
               SNV (or MSC) and PLSRegression(scale=False): the mean over the
               splits of each candidate's RMSE, and its choice. This is the
               "mean-fold" score.
+  intervals   PLS1 with 1 to 3 components on windows of 10 variables, cut after
+              SNV or MSC of the whole spectrum was fitted on the training rows:
+              for each window, step and count the pooled RMSE, R2, weighted RMSE
+              and the mean of the splits' RMSE; the predictions of the lowest
+              pooled RMSE; and of each one or two windows together the lowest
+              pooled RMSE and the lowest weighted one
   classifierGrids  GridSearchCV again, on the same lists, for the three
               classifiers below, each with four settings (settings): the mean
               over the splits of the accuracy and of the balanced accuracy
@@ -197,6 +203,37 @@ def r2(y, p, w=None):
     return float(1 - np.average((y - p) ** 2, weights=w) / np.average((y - np.average(y, weights=w)) ** 2, weights=w))
 
 
+def intervals(splits, width=10, components=(1, 2, 3)):
+    """PLS1 on windows of the fitted rows, one alone and two together."""
+    order = np.concatenate([test for _, test in splits])
+    fitted = {step: [(m.transform(X[train]), Y[train], m.transform(X[test])) for train, test in splits for m in [make().fit(X[train])]] for step, make in STEPS.items()}
+    count = X.shape[1] // width
+
+    def held(windows, step):
+        cols = np.concatenate([np.arange(k * width, (k + 1) * width) for k in windows])
+        parts = [[(seen[:, cols] - xm) @ b + ym for b, xm, ym in pls1(own[:, cols], y, max(components))] for own, y, seen in fitted[step]]
+        return [[part[a - 1] for part in parts] for a in components]
+
+    rows, best = [], None
+    for k in range(count):
+        for step in STEPS:
+            for a, parts in zip(components, held([k], step)):
+                pooled = np.concatenate(parts)
+                row = {
+                    "interval": k, "step": step, "components": a, "rmse": rmse(Y[order], pooled), "r2": r2(Y[order], pooled), "weighted": rmse(Y[order], pooled, WEIGHTS[order]),
+                    "mean": float(np.mean([rmse(Y[test], p) for (_, test), p in zip(splits, parts)])),
+                }
+                rows.append(row)
+                if best is None or row["rmse"] < best[0]:
+                    best = row["rmse"], pooled
+    subsets = [(k,) for k in range(count)] + [(j, k) for j in range(count) for k in range(j + 1, count)]
+    together = []
+    for windows in subsets:
+        pools = [np.concatenate(parts) for step in STEPS for parts in held(windows, step)]
+        together.append({"intervals": list(windows), "rmse": min(rmse(Y[order], p) for p in pools), "weighted": min(rmse(Y[order], p, WEIGHTS[order]) for p in pools)})
+    return {"width": width, "components": list(components), "rows": rows, "predictions": best[1].tolist(), "subsets": together}
+
+
 def nested(how, settings, splits, inner):
     """GridSearchCV inside the training rows of each of `splits`, on `inner(count)`, lists of places among them."""
     seen = Y if how == "pls" else CLASSES
@@ -259,6 +296,7 @@ def main():
             refit=False,
         ).fit(X, Y)
         entry["gridSearchCV"] = {"mean": (-search.cv_results_["mean_test_score"]).tolist(), "bestIndex": int(np.argmax(search.cv_results_["mean_test_score"]))}
+        entry["intervals"] = intervals(splits)
         entry["classifiers"] = {}
         entry["classifierGrids"] = {}
         for how, settings in SETTINGS.items():

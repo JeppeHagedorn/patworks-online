@@ -515,27 +515,39 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
   const SEARCH_OPTIONS = [
     "width", "step", "physicalIntervals", "mandatoryFeatures", "excludedFeatures", "components", "scale",
     "scoring", "direction", "aggregation", "errorAction", "refit", "steps", "preprocessingCandidates",
-    "method", "folds", "blockSize", "seed", "foldIds",
+    ...SPLIT_KEYS, "splits", "groups", "weights", "sampleWeights",
   ];
   const MULTI_OPTIONS = ["strategy", "minIntervals", "maxIntervals", "maxCandidates", "stopOnNoImprovement", "improvementTolerance"];
 
-  /** Fold ids of a search: `foldIds` as given, or the split options of crossValidate. */
-  function searchFolds(dataset, options) {
-    const names = dataset.groupNames();
-    if (options.foldIds !== undefined) {
-      for (const key of ["method", "folds", "blockSize", "seed"]) {
-        if (options[key] !== undefined) throw new PatworksError("INVALID_SPLIT", `Give foldIds or the split options (${key}), not both.`);
-      }
-      const ids = options.foldIds;
-      if (!(Array.isArray(ids) || ArrayBuffer.isView(ids)) || ids.length !== dataset.rows || !Array.from(ids).every((v) => Number.isInteger(v) && v >= 0 && v < 2 ** 32)) {
-        throw new PatworksError("INVALID_SPLIT", `foldIds must hold one whole number of at least 0 per row (${dataset.rows}).`);
-      }
-      return { split: { method: "foldIds" }, foldIds: Uint32Array.from(ids), names };
+  /**
+   * The rows that an interval search holds out, as searchPlan gives them.
+   * Numbers in `foldIds` stay as they are given; names are coded in the order
+   * they come.
+   */
+  function intervalPlan(dataset, o) {
+    if (o.splits !== undefined) {
+      const plan = searchPlan(dataset, o);
+      return plan.splits ? plan : { ...plan, split: { method: "foldIds" } };
     }
-    const { method, folds, blockSize, seed } = options;
-    const split = resolveSplit(dataset.rows, { method, folds, blockSize, seed }, names.length);
-    const foldIds = splitFoldIds(dataset, split, names);
-    return { split, foldIds, names };
+    const names = dataset.groupNames();
+    let split;
+    let foldIds;
+    if (o.foldIds !== undefined) {
+      for (const key of ["method", "folds", "blockSize", "seed"]) {
+        if (o[key] !== undefined) throw new PatworksError("INVALID_SPLIT", `Give foldIds or the split options (${key}), not both.`);
+      }
+      const list = Array.isArray(o.foldIds) || ArrayBuffer.isView(o.foldIds) ? Array.from(o.foldIds) : null;
+      if (list?.every((v) => typeof v === "number") && !(list.length === dataset.rows && list.every((v) => Number.isInteger(v) && v >= 0 && v < 2 ** 32))) {
+        throw new PatworksError("INVALID_SPLIT", `foldIds must hold one whole number of at least 0, or one name, per row (${dataset.rows}).`);
+      }
+      split = { method: "foldIds" };
+      foldIds = Uint32Array.from(list?.every((v) => typeof v === "number") ? list : predefinedSplit(dataset.rows, { foldIds: o.foldIds }).foldIds);
+    } else {
+      split = resolveSplit(dataset.rows, splitOnly(o), names.length);
+      foldIds = splitFoldIds(dataset, split, names);
+    }
+    if ((o.groups ?? false) !== false) checkSplitGroups(dataset, o.groups, foldDesign(predefinedSplit(dataset.rows, { foldIds }).foldIds));
+    return { split, foldIds, names, numFolds: new Set(foldIds).size };
   }
 
   /** The engine's options JSON of a search, the recipes as step lists, and what their steps read besides: [groups, nuisance matrices, shapes]. */
@@ -553,6 +565,9 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
       if (recipe.some(isAnyModel)) {
         throw new PatworksError("INVALID_OPTION", "The preprocessing of an interval search holds preprocessing steps only (no model, no selector).");
       }
+    }
+    if (rest.scoring !== undefined && typeof rest.scoring !== "string") {
+      throw new PatworksError("INVALID_OPTION", `scoring of ${kind}() must be the name of a regression metric. gridSearch() over the steps of intervalSteps() takes a function too.`);
     }
     const counts = countList(`${kind}()`, components);
     const { json, data, shapes } = chainPayload(recipes, dataset, true);
@@ -579,18 +594,21 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
   async function runIntervalSearch(kind, dataset, options, allowed, extra) {
     requireEngine();
     onlyOptions(`${kind}()`, options, allowed, ["scale", "refit", "stopOnNoImprovement"]);
+    const o = oneWeightsOption(options);
     resolvePlan([], kind, { responses: dataset.responseNames });
     requireFinite(dataset, { response: true });
     const { refit = true } = options;
-    const { split, foldIds, names } = searchFolds(dataset, options);
-    const { request, recipes, counts, reads } = searchRequest(kind, dataset, options, extra);
-    for (const recipe of recipes) checkFlat(recipe, dataset);
+    const plan = intervalPlan(dataset, o);
+    const weights = rowWeights(o.weights, dataset.rows);
+    const { part, data, splits } = engineRows(dataset, plan);
+    const { request, recipes, counts, reads } = searchRequest(kind, data, options, extra);
+    for (const recipe of recipes) checkFlat(recipe, data);
     const run = kind === "intervalPLSSearch" ? xengine().intervalPlsSearch : xengine().multiIntervalPlsSearch;
     let out;
     try {
-      out = JSON.parse(run(request, dataset.X, dataset.y, dataset.rows, dataset.cols, Float64Array.from(dataset.axis), dataset.axisUnit ?? "", foldIds, ...reads));
+      out = JSON.parse(run(request, data.X, data.y, data.rows, data.cols, Float64Array.from(data.axis), data.axisUnit ?? "", plan.foldIds ?? NONE, ...reads, splits, weights ? (part ? Float64Array.from(part, (i) => weights[i]) : weights) : new Float64Array(0)));
     } catch (error) {
-      throw plsFamilyError(error, "SEARCH_FAILED", dataset);
+      throw plsFamilyError(error, "SEARCH_FAILED", data);
     }
     const num = (v) => v ?? NaN;
     const intervals = out.intervals.map((columns, index) => ({
@@ -605,10 +623,11 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
     const pipelineOf = (recipe, columns, components) =>
       pipeline(...recipes[recipe], selectFeatures({ features: columns }), pls({ components, scale: options.scale ?? false }));
     const common = {
-      ...split,
-      foldIds: Array.from(foldIds),
-      numFolds: new Set(foldIds).size,
-      warnings: leakWarnings(dataset, { split, foldIds, names }, recipes, "the search"),
+      ...plan.split,
+      foldIds: plan.foldIds && Array.from(plan.foldIds),
+      numFolds: plan.numFolds,
+      ...(plan.design ? { numSplits: plan.numFolds, ...designFields(plan) } : {}),
+      warnings: leakWarnings(dataset, plan, recipes, "the search"),
       width: out.width,
       step: out.step,
       physicalIntervals: options.physicalIntervals?.map((r) => Array.from(r)) ?? null,
@@ -624,9 +643,12 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
       bestRecipe: out.bestRecipe,
     };
     const bestCV = {
-      predictions: new Predictions(dataset.ids.slice(), Float64Array.from(out.bestPredictions, num), dataset.responseName, dataset.responseUnit),
+      ...heldFields(plan, Float64Array.from(out.bestPredictions, num), dataset),
       foldScores: Float64Array.from(out.bestFoldScores, num),
     };
+    // (The engine numbers the rows it got: those that a split lists.)
+    const failed = ({ status, errorId, errorMessage }) =>
+      status === "failed" ? { errorId, errorMessage: part ? errorMessage.replace(/\brow (\d+) \(0-based\)/g, (_, i) => `row ${part[i]} (0-based)`) : errorMessage } : {};
     const row = (r) => ({
       components: r.components,
       score: num(r.selectionScore),
@@ -634,9 +656,10 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
       pooledScore: num(r.pooledScore),
       rank: r.rank,
       status: r.status,
-      ...(r.status === "failed" ? { errorId: r.errorId, errorMessage: r.errorMessage } : {}),
+      ...failed(r),
     });
-    return { out, common, bestCV, row, num, refit, pipelineOf };
+    const refitted = () => (refit ? refitBest(pipelineOf(out.bestRecipe, out.selected, out.bestComponents), dataset, plan) : null);
+    return { out, common, bestCV, row, failed, num, refit, refitted };
   }
 
   /**
@@ -658,8 +681,14 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
    * searched too), scale (PLS autoscaling), scoring ("rmse"; any regression metric), direction ("auto"),
    * aggregation ("pooled": one score of all held-out rows; or "mean-fold"),
    * errorAction ("record": a failing window or count is recorded and skipped;
-   * "error"), and the split options of crossValidate (method, folds,
-   * blockSize, seed) or foldIds.
+   * "error"), weights (or sampleWeights: one per row, for the scores), and the
+   * split options of crossValidate (method, folds, blockSize, seed), foldIds
+   * (numbers or names) or splits (any makeSplits result or list, as gridSearch:
+   * every held-out appearance of a row counts; more than 2^24 values of rows
+   * fitted by steps that learn is BUDGET_EXCEEDED); groups (labels, the name of
+   * a column, or true: an error if a fold or a split puts one group in training
+   * and test). A scoring function is not taken: gridSearch over intervalSteps()
+   * takes one.
    *
    * Returns { intervals: [{ index, start, columns, axis: [first, last] }],
    * scores: per window the score of every count with the chosen recipe (NaN
@@ -667,19 +696,20 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
    * scoring, also as `rmsecv`), results (one
    * row per window, recipe and count), bestInterval, bestComponents,
    * bestScore, bestRecipe, selected: { columns, axis }, supportMask, bestCV:
-   * { predictions, foldScores } (out-of-fold), bestEstimator (a fitted
+   * { predictions, foldScores } (out-of-fold; with splits also what gridSearch
+   * gives of them), bestEstimator (a fitted
    * pipeline: the recipe, selectFeatures, pls) or null, and the resolved
    * split, foldIds, warnings }. bestScore is optimistic after choosing among
    * many windows: validate on other rows.
    */
   function intervalPLSSearch(...args) {
     const run = async (dataset, options = {}) => {
-      const { out, common, bestCV, row, num, refit, pipelineOf } = await runIntervalSearch("intervalPLSSearch", dataset, options, SEARCH_OPTIONS, {});
+      const { out, common, bestCV, row, num, refitted } = await runIntervalSearch("intervalPLSSearch", dataset, options, SEARCH_OPTIONS, {});
       const counts = common.components;
       const scores = common.intervals.map(() => Float64Array.from(counts, () => NaN));
       for (const r of out.rows) if (r.recipe === out.bestRecipe) scores[r.interval][counts.indexOf(r.components)] = num(r.selectionScore);
       const results = out.rows.map((r) => ({ interval: r.interval, recipe: r.recipe, ...row(r) }));
-      const bestEstimator = refit ? await pipelineOf(out.bestRecipe, out.selected, out.bestComponents).fit(dataset) : null;
+      const bestEstimator = await refitted();
       return {
         ...common,
         scores,
@@ -715,7 +745,7 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
   function multiIntervalPLSSearch(...args) {
     const run = async (dataset, options = {}) => {
       const multi = Object.fromEntries(MULTI_OPTIONS.filter((k) => options[k] !== undefined).map((k) => [k, options[k]]));
-      const { out, common, bestCV, row, num, refit, pipelineOf } = await runIntervalSearch("multiIntervalPLSSearch", dataset, options, [...SEARCH_OPTIONS, ...MULTI_OPTIONS], multi);
+      const { out, common, bestCV, row, failed, num, refit, refitted } = await runIntervalSearch("multiIntervalPLSSearch", dataset, options, [...SEARCH_OPTIONS, ...MULTI_OPTIONS], multi);
       const subsets = out.records.map((r) => ({
         intervals: r.intervals,
         score: num(r.bestScore),
@@ -723,7 +753,7 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
         recipe: r.bestRecipe,
         stage: r.stage,
         status: r.status,
-        ...(r.status === "failed" ? { errorId: r.errorId, errorMessage: r.errorMessage } : {}),
+        ...failed(r),
       }));
       const results = out.rows.map((r) => ({ subset: r.subset, intervals: out.records[r.subset].intervals, recipe: r.recipe, stage: r.stage, ...row(r) }));
       return {
@@ -738,7 +768,7 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
         evaluatedCandidates: subsets.length,
         searchTruncated: out.truncated,
         bestCV: refit ? bestCV : null,
-        bestEstimator: refit ? await pipelineOf(out.bestRecipe, out.selected, out.bestComponents).fit(dataset) : null,
+        bestEstimator: await refitted(),
       };
     };
     return viaCopies(run, this, args);

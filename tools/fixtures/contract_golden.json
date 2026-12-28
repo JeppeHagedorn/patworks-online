@@ -2187,7 +2187,7 @@
     "nestedValidate": "!6aa87dac 2a720cab !bda85504",
     "plsPathSearch": "51239661 2a720cab a9821750",
     "plsdaPathSearch": "51239661 2a720cab 9b61ad43",
-    "intervalPLSSearch": "5887a0e2 9b61ad43 !c8564ebb"
+    "intervalPLSSearch": "5887a0e2 9b61ad43 c4c5fa1d"
    }
   },
   "a fold that fails": {
@@ -4422,11 +4422,6 @@
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
    "message": "OPLSFilter is not available in simca(): it learns its directions from a numeric response, and a simca() pipeline is fitted on class labels. EPO and GLSW (which learn no response) may stay; OSC, OPLSFilter and DirectOrthogonalization work in pipelines ending with pls(), pcr(), mlr(), knnRegression(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm(), sport(), cls(), pacls() or another regression model of the Library, with fit, predict, crossValidate, gridSearch, permutationTest and nestedValidate."
-  },
-  "c8564ebb": {
-   "code": "INVALID_OPTION",
-   "id": null,
-   "message": "\"splits\" is not an option of intervalPLSSearch() (width, step, physicalIntervals, mandatoryFeatures, excludedFeatures, components, scale, scoring, direction, aggregation, errorAction, refit, steps, preprocessingCandidates, method, folds, blockSize, seed, foldIds)."
   },
   "c8dcdf46": {
    "code": "UNSUPPORTED_PIPELINE",

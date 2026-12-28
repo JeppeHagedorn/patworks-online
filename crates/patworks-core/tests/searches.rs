@@ -8,10 +8,15 @@
 //! `tools/check_searches.mjs`.
 
 use patworks_core::cv::CvModel;
+use patworks_core::interval_pls::{
+    interval_pls_search, multi_interval_pls_search, HeldOut, MultiOptions, PathOptions, PathRow,
+    WindowSpec,
+};
 use patworks_core::json::Value;
 use patworks_core::mt19937::Mt19937;
 use patworks_core::pipeline::Preprocessing;
 use patworks_core::search::{cv_score, Aggregation, Candidate, Folds, GridSearch, PreparedCv};
+use patworks_core::supervised_pipeline::Chain;
 use patworks_core::{Mat, RegressionOptions};
 
 type Splits = Vec<(Vec<usize>, Vec<usize>)>;
@@ -263,4 +268,161 @@ fn lists_that_are_no_splits_are_refused() {
         "must not overlap",
     );
     refused(vec![(vec![0, 6], vec![2])], "smaller than the number");
+}
+
+// ------------------------------------------------------------------ the interval searches
+
+/// No preprocessing, a step for all rows at once, and one that learns.
+fn recipes() -> Vec<Chain> {
+    [
+        "[]",
+        r#"[{"step":"SNV"}]"#,
+        r#"[{"step":"SNV"},{"step":"MSC"}]"#,
+    ]
+    .iter()
+    .map(|text| Chain::from_json(&Value::parse(text).unwrap()).unwrap())
+    .collect()
+}
+
+fn windows() -> WindowSpec {
+    WindowSpec {
+        width: Some(6),
+        ..WindowSpec::default()
+    }
+}
+
+/// Every number of the rows, as bits, and what failed.
+fn told(rows: &[PathRow]) -> Vec<(Vec<u64>, String)> {
+    rows.iter()
+        .map(|r| {
+            (
+                bits(&[r.mean_score, r.pooled_score, r.selection_score]),
+                format!("{:?} {} {}", r.rank, r.error_id, r.error_message),
+            )
+        })
+        .collect()
+}
+
+fn path_options() -> Vec<PathOptions> {
+    use patworks_core::interval_pls::Aggregation::{MeanFold, Pooled};
+    let weights: Vec<f64> = (0..24).map(|i| (i % 3) as f64).collect();
+    let mut list = Vec::new();
+    for scoring in ["rmse", "r2"] {
+        for aggregation in [Pooled, MeanFold] {
+            for weights in [None, Some(weights.clone())] {
+                list.push(PathOptions {
+                    components: vec![1, 3, 7],
+                    scoring: scoring.into(),
+                    aggregation,
+                    weights,
+                    ..PathOptions::default()
+                });
+            }
+        }
+    }
+    list
+}
+
+#[test]
+fn interval_searches_on_a_partition_as_splits_give_the_bits_of_its_fold_ids() {
+    let (x, y) = data();
+    let ids: Vec<usize> = (0..24).map(|i| (i * 7) % 5).collect();
+    let folds = Folds::of_splits(splits_of(&ids), 24).unwrap();
+    let by_place = |values: &[f64]| -> Vec<f64> { folds.rows.iter().map(|i| values[*i]).collect() };
+    for options in path_options() {
+        let one = |held| {
+            interval_pls_search(
+                &x,
+                &y,
+                None,
+                None,
+                &windows(),
+                &recipes(),
+                None,
+                held,
+                &options,
+            )
+            .unwrap()
+        };
+        let (a, b) = (one(HeldOut::FoldIds(&ids)), one(HeldOut::Splits(&folds)));
+        assert_eq!(told(&a.path.rows), told(&b.path.rows));
+        assert_eq!(a.path.best_row, b.path.best_row);
+        assert_eq!(
+            bits(&by_place(&a.path.best_predictions)),
+            bits(&b.path.best_predictions)
+        );
+        assert_eq!(
+            bits(&a.path.best_fold_scores),
+            bits(&b.path.best_fold_scores)
+        );
+        let several = |held| {
+            multi_interval_pls_search(
+                &x,
+                &y,
+                None,
+                None,
+                &windows(),
+                &recipes(),
+                None,
+                held,
+                &options,
+                &MultiOptions::default(),
+            )
+            .unwrap()
+        };
+        let (a, b) = (
+            several(HeldOut::FoldIds(&ids)),
+            several(HeldOut::Splits(&folds)),
+        );
+        let rows = |list: &[patworks_core::interval_pls::SubsetRow]| {
+            told(&list.iter().map(|r| r.row.clone()).collect::<Vec<_>>())
+        };
+        assert_eq!(rows(&a.rows), rows(&b.rows));
+        assert_eq!(a.selected_intervals, b.selected_intervals);
+        assert_eq!(
+            bits(&by_place(&a.best_predictions)),
+            bits(&b.best_predictions)
+        );
+    }
+}
+
+#[test]
+fn fitted_rows_of_long_lists_are_refused_and_those_of_folds_are_not() {
+    let (x, y) = data();
+    // 2^24 values over 24 rows of 30 variables: 23302 splits hold more.
+    let ids: Vec<usize> = (0..24).map(|i| i % 2).collect();
+    let options = PathOptions {
+        components: vec![1],
+        ..PathOptions::default()
+    };
+    let half = splits_of(&ids);
+    let run = |count: usize, recipe: &Chain| {
+        let list = half.iter().cloned().cycle().take(count).collect();
+        let folds = Folds::of_splits(list, 24).unwrap();
+        let spec = WindowSpec {
+            width: Some(30),
+            ..WindowSpec::default()
+        };
+        let recipe = std::slice::from_ref(recipe);
+        interval_pls_search(
+            &x,
+            &y,
+            None,
+            None,
+            &spec,
+            recipe,
+            None,
+            HeldOut::Splits(&folds),
+            &options,
+        )
+    };
+    let error = run(23_302, &recipes()[2]).unwrap_err();
+    assert_eq!(error.id, "patworks:modelSelection:SplitBudget");
+    assert!(
+        error.message.contains("16777440") && error.message.contains("16777216"),
+        "{}",
+        error.message
+    );
+    // What learns nothing keeps nothing.
+    assert!(run(23_302, &recipes()[1]).is_ok());
 }

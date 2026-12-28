@@ -27,16 +27,20 @@
 //! batched PLS1 engines (fold Gram matrices) are not ported: every fold fit is
 //! the exact IKPLS fit, which PATworks itself falls back to.
 //!
+//! The rows held out are folds or any list of splits ([`HeldOut`]); with
+//! `SampleWeights` every score is weighted. `Groups` for the split is checked
+//! in the JavaScript layer.
+//!
 //! Not ported: `Strategy="genetic"` (it needs MATLAB's `randperm` stream),
-//! callback scoring, `SampleWeights`, `Groups` for the split (the JavaScript
-//! layer warns when a row-wise split separates rows of a group), parallel
-//! execution, `Seed` (no recipe here draws random numbers), and PLS options
-//! other than `Scale`. Indices (windows, features) are 0-based.
+//! callback scoring, parallel execution, `Seed` (no recipe here draws random
+//! numbers), and PLS options other than `Scale`. Indices (windows, features)
+//! are 0-based.
 
 use crate::error::{Error, Result};
 use crate::matrix::Mat;
 use crate::metrics::{definition, evaluate};
 use crate::pls::Pls;
+use crate::search::Folds;
 use crate::supervised_pipeline::{check_groups, Chain, SplitChain};
 
 // ------------------------------------------------------------------ windows
@@ -314,6 +318,8 @@ pub struct PathOptions {
     pub aggregation: Aggregation,
     /// `ErrorAction="error"`: the first failure is raised instead of recorded.
     pub raise_errors: bool,
+    /// `SampleWeights`: one per row of the data, for the scores alone.
+    pub weights: Option<Vec<f64>>,
 }
 
 impl Default for PathOptions {
@@ -325,6 +331,7 @@ impl Default for PathOptions {
             direction: None,
             aggregation: Aggregation::Pooled,
             raise_errors: false,
+            weights: None,
         }
     }
 }
@@ -382,6 +389,59 @@ fn check_components(components: &[usize]) -> Result<()> {
 }
 
 // ------------------------------------------------------------------ folds
+
+/// Most values that the fitted rows of a list of splits may hold at once, over
+/// all recipes (128 MiB). Folds have no limit.
+const MAX_SPLIT_VALUES: usize = 1 << 24;
+
+/// The rows a search holds out.
+#[derive(Clone, Copy, Debug)]
+pub enum HeldOut<'a> {
+    /// One fold id per row (`FoldIDs`): any numbers, a fold per distinct one.
+    /// The best predictions are then in row order.
+    FoldIds(&'a [usize]),
+    /// Any list of splits (`Splits`). The best predictions are then those of
+    /// one split after the other, as `Folds::rows` names their rows.
+    Splits(&'a Folds),
+}
+
+/// The splits of a search, and whether each row is held out once.
+struct Design {
+    splits: Vec<Split>,
+    by_row: bool,
+}
+
+impl HeldOut<'_> {
+    fn resolve(self, n: usize) -> Result<Design> {
+        let folds = match self {
+            HeldOut::FoldIds(ids) => {
+                return Ok(Design {
+                    splits: splits_from_fold_ids(ids, n)?,
+                    by_row: true,
+                })
+            }
+            HeldOut::Splits(folds) => folds,
+        };
+        if folds.samples() != n {
+            return Err(Error::new(
+                "patworks:modelSelection:InvalidSplits",
+                "The splits are of another number of rows.",
+            ));
+        }
+        Ok(Design {
+            splits: folds
+                .train
+                .iter()
+                .zip(&folds.test)
+                .map(|(train, test)| Split {
+                    train: train.clone(),
+                    test: test.clone(),
+                })
+                .collect(),
+            by_row: false,
+        })
+    }
+}
 
 /// One training/test split.
 #[derive(Clone, Debug, PartialEq)]
@@ -472,6 +532,8 @@ fn check_recipe(cols: usize, p: usize) -> Result<()> {
 
 /// Fit every recipe once per training fold (`precomputeIntervalFolds`), with
 /// the fold's responses and, for steps that need them, its rows' `groups`.
+/// The rows of every split are kept, so a long list of splits is refused where
+/// they would not fit in memory.
 #[allow(clippy::too_many_arguments)]
 fn prepare_sources(
     x: &Mat,
@@ -479,11 +541,14 @@ fn prepare_sources(
     axis: Option<&[f64]>,
     groups: Option<&[usize]>,
     recipes: &[Chain],
-    splits: &[Split],
+    design: &Design,
     raise_errors: bool,
 ) -> Result<Vec<Source>> {
     check_groups(groups, x.rows)?;
     let p = x.cols;
+    let splits = &design.splits;
+    let listed: usize = splits.iter().map(|s| s.train.len() + s.test.len()).sum();
+    let mut values = 0usize;
     let mut sources = Vec::with_capacity(recipes.len());
     for recipe in recipes {
         if recipe.items.is_empty() {
@@ -505,6 +570,16 @@ fn prepare_sources(
         if split.rest.items.is_empty() {
             sources.push(Source::Shared(split.x));
             continue;
+        }
+        values = values.saturating_add(listed.saturating_mul(p));
+        if !design.by_row && values > MAX_SPLIT_VALUES {
+            return Err(Error::new(
+                "patworks:modelSelection:SplitBudget",
+                format!(
+                    "The rows of {} splits, fitted for every preprocessing that learns from the training rows, hold {values} values or more; at most {MAX_SPLIT_VALUES} fit. Give fewer splits, recipes or variables.",
+                    splits.len()
+                ),
+            ));
         }
         let mut folds = Vec::with_capacity(splits.len());
         for s in splits {
@@ -563,7 +638,7 @@ pub struct PathSearch {
     pub best_score: f64,
     pub direction: Direction,
     pub scoring: &'static str,
-    /// Out-of-fold predictions (one per row of the data) of the best row.
+    /// Held-out predictions of the best row, ordered as [`HeldOut`] says.
     pub best_predictions: Vec<f64>,
     /// Fold scores of the best row.
     pub best_fold_scores: Vec<f64>,
@@ -579,7 +654,13 @@ impl PathSearch {
     }
 }
 
-fn evaluate_one(scoring: &str, truth: &[f64], prediction: &[f64]) -> f64 {
+/// The metric, NaN where it cannot be had; weights it refuses are an error.
+fn evaluate_one(
+    scoring: &str,
+    truth: &[f64],
+    prediction: &[f64],
+    weights: Option<&[f64]>,
+) -> Result<f64> {
     let t = Mat {
         rows: truth.len(),
         cols: 1,
@@ -590,7 +671,11 @@ fn evaluate_one(scoring: &str, truth: &[f64], prediction: &[f64]) -> f64 {
         cols: 1,
         data: prediction.to_vec(),
     };
-    evaluate(&t, &p, scoring, None).map_or(f64::NAN, |e| e.value)
+    match evaluate(&t, &p, scoring, weights) {
+        Ok(e) => Ok(e.value),
+        Err(e) if e.id == "patworks:metrics:InvalidWeights" => Err(e),
+        Err(_) => Ok(f64::NAN),
+    }
 }
 
 struct GroupTask {
@@ -693,9 +778,36 @@ fn path_task(
         };
         let truth: Vec<f64> = s.test.iter().map(|&i| y[i]).collect();
         let allow_undefined = options.aggregation == Aggregation::Pooled;
+        let weights: Option<Vec<f64>> = options
+            .weights
+            .as_ref()
+            .map(|w| s.test.iter().map(|&i| w[i]).collect());
+        let unweighted = weights
+            .as_ref()
+            .is_some_and(|w| !w.iter().any(|v| *v > 0.0));
+        if unweighted && !allow_undefined {
+            let e = Error::new(
+                "patworks:modelSelection:InvalidWeights",
+                "Every test split needs positive total weight.",
+            );
+            for &k in &requested {
+                fail(&mut task, k, &e)?;
+            }
+            break;
+        }
         for &k in &requested {
             let row = path.row(options.components[k] - 1).to_vec();
-            let value = evaluate_one(scoring, &truth, &row);
+            let value = if unweighted {
+                f64::NAN
+            } else {
+                match evaluate_one(scoring, &truth, &row, weights.as_deref()) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        fail(&mut task, k, &e)?;
+                        continue;
+                    }
+                }
+            };
             if !value.is_finite() && !(allow_undefined && value.is_nan()) {
                 fail(
                     &mut task,
@@ -720,14 +832,19 @@ fn path_search(
     y: &[f64],
     sources: &[Source],
     candidates: &[Candidate],
-    splits: &[Split],
+    design: &Design,
     options: &PathOptions,
 ) -> Result<PathSearch> {
     check_components(&options.components)?;
+    let splits = &design.splits;
     let (scoring, direction) = resolve_scoring(options)?;
     let n = y.len();
     let pooled_rows: Vec<usize> = splits.iter().flat_map(|s| s.test.iter().copied()).collect();
     let pooled_truth: Vec<f64> = pooled_rows.iter().map(|&i| y[i]).collect();
+    let pooled_weights: Option<Vec<f64>> = options
+        .weights
+        .as_ref()
+        .map(|w| pooled_rows.iter().map(|&i| w[i]).collect());
     let mut rows = Vec::with_capacity(candidates.len() * options.components.len());
     let mut best: Option<(usize, f64)> = None;
     let mut best_predictions = Vec::new();
@@ -757,7 +874,9 @@ fn path_search(
             if task.active[k] {
                 let pooled: Vec<f64> = task.predictions[k].iter().flatten().copied().collect();
                 let mean = task.scores[k].iter().sum::<f64>() / splits.len() as f64;
-                let pooled_score = evaluate_one(scoring, &pooled_truth, &pooled);
+                let evaluated =
+                    evaluate_one(scoring, &pooled_truth, &pooled, pooled_weights.as_deref());
+                let pooled_score = *evaluated.as_ref().unwrap_or(&f64::NAN);
                 let score = match options.aggregation {
                     Aggregation::Pooled => pooled_score,
                     Aggregation::MeanFold => mean,
@@ -770,17 +889,21 @@ fn path_search(
                     let improved = best.is_none_or(|(_, b)| direction.better(score, b));
                     if improved {
                         best = Some((rows.len(), score));
-                        let mut oof = vec![f64::NAN; n];
-                        for (s, values) in splits.iter().zip(&task.predictions[k]) {
-                            for (i, v) in s.test.iter().zip(values) {
-                                oof[*i] = *v;
+                        best_predictions = if design.by_row {
+                            let mut by_row = vec![f64::NAN; n];
+                            for (i, v) in pooled_rows.iter().zip(&pooled) {
+                                by_row[*i] = *v;
                             }
-                        }
-                        best_predictions = oof;
+                            by_row
+                        } else {
+                            pooled
+                        };
                         best_fold_scores = task.scores[k].clone();
                     }
                 } else {
-                    let e = if options.aggregation == Aggregation::Pooled {
+                    let e = if let Err(e) = evaluated {
+                        e
+                    } else if options.aggregation == Aggregation::Pooled {
                         crate::search::invalid_score(
                             scoring,
                             score,
@@ -837,7 +960,7 @@ fn path_search(
     })
 }
 
-fn check_data(x: &Mat, y: &[f64]) -> Result<()> {
+fn check_data(x: &Mat, y: &[f64], weights: Option<&[f64]>) -> Result<()> {
     if y.len() != x.rows {
         return Err(Error::new(
             "patworks:regression:ResponseSize",
@@ -853,6 +976,15 @@ fn check_data(x: &Mat, y: &[f64]) -> Result<()> {
             "MATLAB:validators:mustBeFinite",
             "Spectra and responses must be finite (no NaN or Inf).",
         ));
+    }
+    if let Some(w) = weights {
+        // (Weights of 0 on all that is held out fail each candidate.)
+        if w.len() != x.rows || w.iter().any(|v| !v.is_finite() || *v < 0.0) {
+            return Err(Error::new(
+                "patworks:modelSelection:InvalidWeights",
+                "SampleWeights must hold one finite nonnegative number per row.",
+            ));
+        }
     }
     Ok(())
 }
@@ -881,7 +1013,7 @@ pub struct IntervalSearch {
     pub support: Vec<bool>,
 }
 
-/// Port of `intervalPLSSearch` with fold ids (`FoldIDs`): `recipes` are the
+/// Port of `intervalPLSSearch` on the folds or splits `held`: `recipes` are the
 /// preprocessing candidates (an empty chain for none), fitted per training
 /// fold on the full spectrum before the window is cut; a step that learns
 /// from the responses sees the training rows' `y`, a step of row groups the
@@ -896,10 +1028,10 @@ pub fn interval_pls_search(
     spec: &WindowSpec,
     recipes: &[Chain],
     groups: Option<&[usize]>,
-    fold_ids: &[usize],
+    held: HeldOut,
     options: &PathOptions,
 ) -> Result<IntervalSearch> {
-    check_data(x, y)?;
+    check_data(x, y, options.weights.as_deref())?;
     check_components(&options.components)?;
     let p = x.cols;
     let w = interval_windows(p, spec, axis, units)?;
@@ -928,10 +1060,10 @@ pub fn interval_pls_search(
             });
         }
     }
-    let splits = splits_from_fold_ids(fold_ids, x.rows)?;
+    let design = held.resolve(x.rows)?;
     resolve_scoring(options)?;
-    let sources = prepare_sources(x, y, axis, groups, &recipes, &splits, options.raise_errors)?;
-    let path = path_search(x, y, &sources, &candidates, &splits, options)?;
+    let sources = prepare_sources(x, y, axis, groups, &recipes, &design, options.raise_errors)?;
+    let path = path_search(x, y, &sources, &candidates, &design, options)?;
     let (best_interval, best_recipe) = pairs[path.best_candidate()];
     let selected = intervals[best_interval].clone();
     let mut support = vec![false; p];
@@ -1072,8 +1204,8 @@ pub struct MultiIntervalSearch {
     pub best_recipe: usize,
     pub direction: Direction,
     pub scoring: &'static str,
-    /// Out-of-fold predictions and fold scores of the chosen combination
-    /// with its best count (`BestCV`).
+    /// Held-out predictions (ordered as [`HeldOut`] says) and fold scores of
+    /// the chosen combination with its best count (`BestCV`).
     pub best_predictions: Vec<f64>,
     pub best_fold_scores: Vec<f64>,
 }
@@ -1123,7 +1255,7 @@ struct MultiState<'a> {
     x: &'a Mat,
     y: &'a [f64],
     sources: &'a [Source],
-    splits: &'a [Split],
+    design: &'a Design,
     options: &'a PathOptions,
     intervals: &'a [Vec<usize>],
     mandatory: &'a [usize],
@@ -1194,7 +1326,7 @@ impl MultiState<'_> {
             self.y,
             self.sources,
             &batch,
-            self.splits,
+            self.design,
             self.options,
         ) {
             Ok(search) => {
@@ -1275,8 +1407,8 @@ impl MultiState<'_> {
     }
 }
 
-/// Port of `multiIntervalPLSSearch` with fold ids, strategies "forward",
-/// "backward" and "exhaustive".
+/// Port of `multiIntervalPLSSearch` on the folds or splits `held`, strategies
+/// "forward", "backward" and "exhaustive".
 #[allow(clippy::too_many_arguments)]
 pub fn multi_interval_pls_search(
     x: &Mat,
@@ -1286,11 +1418,11 @@ pub fn multi_interval_pls_search(
     spec: &WindowSpec,
     recipes: &[Chain],
     groups: Option<&[usize]>,
-    fold_ids: &[usize],
+    held: HeldOut,
     options: &PathOptions,
     multi: &MultiOptions,
 ) -> Result<MultiIntervalSearch> {
-    check_data(x, y)?;
+    check_data(x, y, options.weights.as_deref())?;
     check_components(&options.components)?;
     if !(multi.improvement_tolerance.is_finite() && multi.improvement_tolerance >= 0.0) {
         return Err(Error::new(
@@ -1344,13 +1476,13 @@ pub fn multi_interval_pls_search(
     }
     let (_, direction) = resolve_scoring(options)?;
     let recipes = default_recipes(recipes);
-    let splits = splits_from_fold_ids(fold_ids, x.rows)?;
-    let sources = prepare_sources(x, y, axis, groups, &recipes, &splits, options.raise_errors)?;
+    let design = held.resolve(x.rows)?;
+    let sources = prepare_sources(x, y, axis, groups, &recipes, &design, options.raise_errors)?;
     let mut state = MultiState {
         x,
         y,
         sources: &sources,
-        splits: &splits,
+        design: &design,
         options,
         intervals: &intervals,
         mandatory: &w.mandatory,
@@ -1474,7 +1606,7 @@ pub fn multi_interval_pls_search(
             features: record.features.clone(),
             recipe: record.best_recipe,
         }],
-        &splits,
+        &design,
         &refit_options,
     )?;
     let mut support = vec![false; p];
@@ -1640,6 +1772,7 @@ impl IntervalPlsSelector {
             crate::splits::SplitMethod::Venetian { block_size: 1 },
             folds,
         )?;
+        let held = HeldOut::FoldIds(&fold_ids);
         let step = self.step.unwrap_or(self.width);
         let spec = WindowSpec {
             width: Some(self.width.min(p)),
@@ -1652,8 +1785,7 @@ impl IntervalPlsSelector {
             ..PathOptions::default()
         };
         if self.strategy == SelectorStrategy::Single {
-            let search =
-                interval_pls_search(x, y, None, None, &spec, &[], None, &fold_ids, &options)?;
+            let search = interval_pls_search(x, y, None, None, &spec, &[], None, held, &options)?;
             return Ok(FittedIntervalPls {
                 selected_intervals: vec![search.best_interval],
                 best_components: search.best_components,
@@ -1677,18 +1809,8 @@ impl IntervalPlsSelector {
             max_intervals: Some(maximum),
             ..MultiOptions::default()
         };
-        let search = multi_interval_pls_search(
-            x,
-            y,
-            None,
-            None,
-            &spec,
-            &[],
-            None,
-            &fold_ids,
-            &options,
-            &multi,
-        )?;
+        let search =
+            multi_interval_pls_search(x, y, None, None, &spec, &[], None, held, &options, &multi)?;
         Ok(FittedIntervalPls {
             selected_intervals: search.selected_intervals,
             best_components: search.best_components,
