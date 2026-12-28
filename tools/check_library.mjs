@@ -120,6 +120,7 @@ const DIFFERS = {
   "shapley+plotImportance.sample": "the first of them, as plot.shapley fills in later",
   "coefficients.response": "a name; none stands for the only response, and of several one must be named",
   "screening+ScreeningRatioPlot+ScreeningInspector.colorBy": "the name of the column, as in plot.screening; \"components\" of ScreeningRatioPlot is taken too",
+  "correlation.response": "as for coefficients",
   "residuals+YResidualsPlot+plotRegressionResiduals.response": "as for coefficients",
   "trajectory.response": "as for coefficients",
   "plotResidualControlChart.response": "a number from 1; none stands for the only response, and of several one must be given",

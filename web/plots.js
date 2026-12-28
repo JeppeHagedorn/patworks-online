@@ -1308,11 +1308,13 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
   }
 
   /**
-   * correlation(dataset, { y, exclude, title, subtitle }): the correlation r of
-   * each variable with the response over the axis (patworks.plot.correlation).
-   * With a fitted pipeline before the dataset, correlation(model, dataset),
-   * that of the spectra as they reach its model. `y`: a column of the samples,
-   * the name of a response, or a list with one value per sample. Samples
+   * correlation(dataset, { response, y, exclude, title, subtitle }): the
+   * correlation r of each variable with the response over the axis
+   * (patworks.plot.correlation). With a fitted pipeline before the dataset,
+   * correlation(model, dataset), that of the spectra as they reach its model.
+   * `response`: of several the name of the one, which must be said unless the
+   * model is of one alone. `y`, in its place: a column of the samples, the name
+   * of a response, or a list with one value per sample. Samples
    * without a value are left out; a gap in one variable leaves the sample out
    * of that variable alone.
    */
@@ -1320,13 +1322,24 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
     const name = "plots.correlation()";
     const isModel = first !== null && typeof first === "object" && !(first instanceof Dataset) && (typeof first.predict === "function" || typeof first.fit === "function");
     const [model, data, options = {}] = isModel ? [first, second, third] : [null, first, second];
-    onlyOptions(name, options, ["y", "exclude", "title", "subtitle"]);
+    onlyOptions(name, options, ["response", "y", "exclude", "title", "subtitle"]);
     const dataset = datasetOf(name, data);
     const { title, subtitle: said } = headings(name, options, { title: "Correlation with the response" });
     if (model && typeof model.predict !== "function") throw refuse("NOT_FITTED", `${name} takes a fitted model: const fitted = await template.fit(cal).`, "patworks:plot:NotFitted");
     if (model && !Array.isArray(model.steps)) throw refuse("UNSUPPORTED_MODEL", `${name} takes a fitted pipeline, whose steps prepare the spectra, or the dataset alone.`, "patworks:plot:Data");
     const ranges = rangesOf(name, options.exclude);
-    const asked = askedFor(name, dataset, options.y ?? "response", "y", "patworks:plot:Response");
+    const { responseNames: names } = dataset;
+    const [which, given] = [options.response ?? undefined, options.y ?? undefined];
+    if (which !== undefined && given !== undefined) throw refuse("INVALID_OPTION", `${name} takes response, the name of one of the dataset, or y, a column or values of your own: not both.`, "patworks:plot:Response");
+    let of = dataset;
+    if (given === undefined && (which !== undefined || names.length > 1)) {
+      const wanted = which ?? (model?.responseNames?.length > 1 ? undefined : model?.responseName);
+      const at = placeOf(names, wanted);
+      if (at < 0 && which !== undefined) throw refuse("INVALID_OPTION", `response of ${name} is the name of ${names.length > 1 ? `one of ${someOf(names.map(shown))}` : `the response (${names[0] ? shown(names[0]) : "that of these samples has none: leave response out"})`}; got ${shown(which)}.`, "patworks:plot:Response");
+      if (at < 0) throw refuse("SEVERAL_RESPONSES", `${name} draws one response, and there are ${names.length} (${names.map(shown).join(", ")}): say which, as in { response: ${shown(names[0])} }.`, "patworks:plot:Response");
+      of = names.length > 1 ? dataset.response(at) : dataset;
+    }
+    const asked = given === undefined ? { values: Array.from(of.y), label: responseLabel(of) } : askedFor(name, dataset, given, "y", "patworks:plot:Response");
     const absent = (value) => value === null || value === undefined;
     if (!asked.values.every((value) => absent(value) || typeof value === "number" || value instanceof Date)) throw refuse("INVALID_OPTION", `y of ${name} are numbers, one per sample${typeof options.y === "string" ? `; ${asked.label || options.y} is text` : ""}.`, "patworks:plot:Response");
     const y = Float64Array.from(asked.values, (value) => (absent(value) ? NaN : Number(value)));
@@ -2654,7 +2667,8 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
    * own best number is then marked. Beside it stands the error of the
    * calibration, where the score is the RMSE: a cross-validation has it, a
    * search needs the dataset it was run on. `response`: of a cross-validation of
-   * several responses, the name of the one that is drawn.
+   * several responses, the name of the one whose RMSE is drawn; another score is
+   * the mean over them, as every score of a search.
    */
   async function cvCurve(result, data, given) {
     const name = "plots.cvCurve()";
@@ -2694,25 +2708,28 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
           calibration = Float64Array.from(counts, (count) => found[there.indexOf(count)] ?? NaN);
         }
       }
-      read = { counts, values, calibration, ofCalibration: dataset?.responseNames.length > 1 && model?.responseNames?.length > 1 ? `Mean RMSEC of ${model.responseNames.length} responses` : "RMSEC", score: search.score, chosen, candidate, isBest, unit: "LV", about: [...(isBest && model ? [modelText(model)] : [`${search.score.metric === "rmse" ? "PLS" : "PLS-DA"}  ·  ${recipeNames(search)[candidate]}`]), dividedText(result)] };
+      read = { counts, values, calibration, ofCalibration: dataset?.responseNames.length > 1 && model?.responseNames?.length > 1 ? `Mean RMSEC of ${model.responseNames.length} responses` : "RMSEC", score: search.score, chosen, candidate, isBest, unit: "LV", about: [...(isBest && model ? [modelText(model)] : [`${best.selectionScore === undefined ? "PLS" : "PLS-DA"}  ·  ${recipeNames(search)[candidate]}`]), dividedText(result)] };
       if (search.failed && there.length < counts.length) notes.push(`It failed with ${someOf(counts.filter((count) => !there.includes(count)))} components.`);
     } else {
       if (!isObject(result) || !(isList(result.foldIds) || isList(result.splits)) || result.predictions === undefined) throw refuse("INVALID_OPTION", `${name} takes the result of pw.plsPathSearch(), pw.plsdaPathSearch() or pw.crossValidate(); got ${gotten(result)}.`, id);
       if (asked !== undefined) throw refuse("INVALID_OPTION", `candidate of ${name} names one of a search; a cross-validation has one model.`, "patworks:plot:Candidate");
       const metric = result.scoring ?? "rmse";
-      const several = result.predictions?.responseNames?.length > 1;
-      const at = several ? responseOf(name, { responseNames: result.predictions.responseNames }, response, "the errors") : response === undefined ? null : responseOf(name, { responseName: result.predictions?.responseName }, response);
-      if (several && metric !== "rmse") throw refuse("INVALID_OPTION", `A cross-validation of several responses has the RMSE of each, and no other score: leave scoring out, or cross-validate data.response(${JSON.stringify(at.label)}).`, id);
-      const pick = (one, each) => (several ? result[each]?.[at.at] : result[one]);
-      const values = metric === "rmse" ? pick("rmsecv", "rmsecvPerResponse") : result.scores;
-      if (!isList(values) || !values.length) throw refuse("INVALID_OPTION", `This cross-validation has no score for each number of components${result.curveNote ? `: ${String(result.curveNote).replace(/\.$/, "")}` : isList(result.outerFolds) ? ": a nested validation has a search in every fold" : ", as pls(), pcr() and plsda() have with folds that test each sample once"}. Compare numbers of components with pw.gridSearch().`, id);
+      const predictions = result.predictions ?? result.pooledPredictions ?? {};
+      const several = predictions.responseNames?.length > 1;
+      // (Of several responses there is the RMSE of each; another score is the mean over them.)
+      const each = several && metric === "rmse";
+      const whole = metric === "rmse" ? result.rmsecv : result.scores;
+      if (!isList(whole) || !whole.length) throw refuse("INVALID_OPTION", `This cross-validation has no score for each number of components${result.curveNote ? `: ${String(result.curveNote).replace(/\.$/, "")}` : isList(result.outerFolds) ? ": a nested validation has a search in every fold" : ", as pls(), pcr() and plsda() have with folds that test each sample once"}. Compare numbers of components with pw.gridSearch().`, id);
+      if (several && !each && response !== undefined) throw refuse("INVALID_OPTION", `response of ${name} is for the RMSE: this score is the mean over ${predictions.responseNames.length} responses. Leave response out, or cross-validate data.response(${JSON.stringify(predictions.responseNames[0])}) for one alone.`, "patworks:plot:Response");
+      const at = each ? responseOf(name, { responseNames: predictions.responseNames }, response, "the errors") : response === undefined ? null : responseOf(name, { responseName: predictions.responseName }, response);
+      const values = each ? result.rmsecvPerResponse[at.at] : whole;
       const counts = Array.from(values, (_, k) => k + 1);
-      const { responseUnit, responseUnits } = result.predictions ?? {};
-      const calibration = metric === "rmse" ? pick("rmsec", "rmsecPerResponse") : null;
+      const { responseUnit, responseUnits } = predictions;
+      const calibration = each ? result.rmsecPerResponse?.[at.at] : metric === "rmse" ? result.rmsec : null;
       read = {
         counts, values: Float64Array.from(values), calibration: isList(calibration) && calibration.length === values.length ? Float64Array.from(calibration) : null,
-        score: scoreText(metric, null, (several ? responseUnits?.[at.at] : responseUnit) ?? ""), chosen: result.components ?? counts.at(-1), candidate: null, unit: "components",
-        about: ["Cross-validation", ...(several ? [at.label] : []), dividedText(result)],
+        score: scoreText(metric, null, (each ? responseUnits?.[at.at] : several ? "" : responseUnit) ?? "", several && !each ? predictions.responseNames.length : 0), chosen: result.components ?? counts.at(-1), candidate: null, unit: "components",
+        about: ["Cross-validation", ...(each ? [at.label] : []), dividedText(result)],
       };
     }
     const { counts, values, calibration, score, chosen, candidate, unit } = read;
@@ -6116,6 +6133,12 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
     const rows = appearances.filter((row) => row.response === response && row.included);
     if (!rows.length) throw refuse("MISSING_RESPONSES", `No sample has a reference value and a prediction of ${JSON.stringify(response)} by both models.`, "patworks:plot:ComparisonResponse");
     const [first, second] = modelNames.map(String);
+    // (With repeats a sample was tested more than once, and each time counts; its splits have names that say which is which.)
+    const samples = new Set(rows.map((row) => row.id)).size;
+    const again = samples < rows.length;
+    const [repeats, folds] = ["repeat", "foldInRepeat"].map((field) => [...new Set(rows.map((row) => row[field]))]);
+    const repeated = repeats.length > 1;
+    const splitName = (row) => `Split ${row.split}${repeated ? ` (repeat ${repeats.indexOf(row.repeat) + 1}${folds.length > 1 ? `, fold ${folds.indexOf(row.foldInRepeat) + 1}` : ""})` : ""}`;
     const interval = intervals.find((row) => row.response === response && row.metric === "DeltaRMSE");
     const info = {
       response, modelNames: [first, second], pairs: summary.pairs, rmseA: summary.rmseA, rmseB: summary.rmseB,
@@ -6133,7 +6156,7 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
       subtitle,
       card: [
         `RMSE  ${first} ${numberText(info.rmseA)}  ·  ${second} ${numberText(info.rmseB)}`,
-        `ΔRMSE ${signed(noRounding(info.deltaRMSE, info.rmseA))}${Number.isFinite(info.deltaRMSELower) ? `  [${numberText(info.deltaRMSELower)} to ${numberText(info.deltaRMSEUpper)}${confidence ? `, ${percent(confidence)} interval` : ""}]` : ""}  ·  n = ${info.pairs}`,
+        `ΔRMSE ${signed(noRounding(info.deltaRMSE, info.rmseA))}${Number.isFinite(info.deltaRMSELower) ? `  [${numberText(info.deltaRMSELower)} to ${numberText(info.deltaRMSEUpper)}${confidence ? `, ${percent(confidence)} interval` : ""}]` : ""}  ·  n = ${info.pairs}${again ? `, of ${sampleCount(samples)}` : ""}`,
       ],
     };
     const change = `the RMSE of ${second} is ${numberText(info.rmseB)}, that of ${first} ${numberText(info.rmseA)}`;
@@ -6141,7 +6164,7 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
     if (view === "errors") {
       const [a, b] = ["predictionA", "predictionB"].map((field) => Float64Array.from(rows, (row) => Math.abs(row[field] - row.observed)));
       const domain = aboveZero(a, Math.max(Number.EPSILON, rangeOf(b)?.[1] ?? 0));
-      const drawn = pointsAt({ x: a, y: b, ids: rows.map((row) => row.id), colour: { kind: "none", groups: [] } });
+      const drawn = pointsAt({ x: a, y: b, ids: rows.map((row) => (again ? `${row.id}, ${splitName(row).toLowerCase()}` : row.id)), colour: { kind: "none", groups: [] } });
       const better = rows.filter((_, i) => b[i] < a[i]).length;
       return {
         ...figure,
@@ -6154,8 +6177,8 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
         }],
         legend: [{ label: `Same error; below it ${second} is better`, colour: "reference", shape: "line" }],
         ...withNote(drawn.notes),
-        says: `The size of the error of ${sampleCount(rows.length)} with ${second} against that with ${first}: ${better} ${better === 1 ? "is" : "are"} below the line of equal errors, where ${second} is better; ${change}.`,
-        tables: [{ name: "Pairs", columns: [{ name: "Sample", values: rows.map((row) => row.id) }, { name: "Split", values: rows.map((row) => row.split), quiet: true }, { name: "Reference", values: rows.map((row) => row.observed) }, { name: `Error of ${first}`, values: a }, { name: `Error of ${second}`, values: b }] }],
+        says: `The size of the error of ${again ? `${rows.length} predictions of ${sampleCount(samples)}` : sampleCount(rows.length)} with ${second} against that with ${first}: ${better} ${better === 1 ? "is" : "are"} below the line of equal errors, where ${second} is better; ${change}.`,
+        tables: [{ name: "Pairs", columns: [{ name: "Sample", values: rows.map((row) => row.id) }, { name: "Split", values: rows.map((row) => row.split), quiet: !again }, ...(repeated ? [{ name: "Repeat", values: rows.map((row) => repeats.indexOf(row.repeat) + 1), quiet: true }] : []), { name: "Reference", values: rows.map((row) => row.observed) }, { name: `Error of ${first}`, values: a }, { name: `Error of ${second}`, values: b }] }],
         info: { ...info, fractionBetterB: better / rows.length },
       };
     }
@@ -6166,7 +6189,7 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
     if (level === "split") {
       const splits = new Map();
       for (const row of rows) {
-        const sums = splits.get(row.split) ?? splits.set(row.split, { group: `Split ${row.split}`, pairs: 0, weight: 0, a: 0, b: 0 }).get(row.split);
+        const sums = splits.get(row.split) ?? splits.set(row.split, { group: splitName(row), pairs: 0, weight: 0, a: 0, b: 0 }).get(row.split);
         sums.pairs++;
         sums.weight += row.weight;
         sums.a += row.weight * (row.predictionA - row.observed) ** 2;

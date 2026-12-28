@@ -1913,6 +1913,23 @@ const RECIPES = [[pw.meanCenter()], [pw.snv(), pw.meanCenter()], [pw.savgol({ wi
   sound("one of two responses", water);
   is("of several responses the one that is asked for", [Array.from(water.info.values), Array.from(water.info.calibration)], [Array.from(both.rmsecvPerResponse[1]), Array.from(both.rmsecPerResponse[1])]);
   check("... and without a name it asks which", /^SEVERAL_RESPONSES.*"Fat", "Water"/.test(await refusal(() => cvCurve(both))), await refusal(() => cvCurve(both)));
+  const byR2 = await pw.crossValidate(pw.pipeline(pw.snv(), pw.pls({ components: 3 })), bothOf, { folds: 5, scoring: "r2" });
+  const mean = await cvCurve(byR2);
+  sound("another score of several responses", mean);
+  is("... is the mean over them, and is called that", [Array.from(mean.info.values), mean.info.calibration, mean.panels[0].y.label], [Array.from(byR2.scores), null, "Mean CV R² of 2 responses, higher is better"]);
+  const ofEach = (await Promise.all(["Fat", "Water"].map((name) => pw.crossValidate(pw.pipeline(pw.snv(), pw.pls({ components: 3 })), bothOf, { folds: 5 }).then(({ outOfFold, predictions }) => [name, outOfFold, predictions.responseNames])))).map(([name, held, names]) => {
+    const [q, at] = [names.length, names.indexOf(name)];
+    const y = Array.from(bothOf.response(name).y);
+    const middle = y.reduce((sum, v) => sum + v, 0) / y.length;
+    return [0, 1, 2].map((k) => 1 - y.reduce((sum, v, i) => sum + (v - held[k][i * q + at]) ** 2, 0) / y.reduce((sum, v) => sum + (v - middle) ** 2, 0));
+  });
+  within("... from the predictions of every fold", apart(mean.info.values, ofEach[0].map((v, k) => (v + ofEach[1][k]) / 2)), 1e-12);
+  for (const [what, call, wanted] of [
+    ["... of which no response has its own", () => cvCurve(byR2, { response: "Water" }), /^INVALID_OPTION: response of plots\.cvCurve\(\) is for the RMSE: this score is the mean over 2 responses/],
+    ["repeats have no such line, whatever response is named", async () => cvCurve(await pw.crossValidate(pw.pipeline(pw.pls({ components: 2 })), bothOf, { splits: await pw.makeSplits(bothOf, { method: "kfold", numFolds: 4, numRepeats: 2 }) }), { response: "Water" }), /^INVALID_OPTION: This cross-validation has no score for each number of components/],
+  ]) check(what, wanted.test(await refusal(call)), await refusal(call));
+  const searched = await pw.plsPathSearch([[], [pw.snv()]], [1, 2], bothOf, { folds: 4, scoring: "r2" });
+  check("a candidate that was not chosen is a PLS, whatever the score", (await cvCurve(searched, { candidate: 1 - searched.results[searched.bestIndex].candidate })).subtitle.startsWith("PLS  ·  "));
   const pooled = await cvCurve(await pw.plsPathSearch([[pw.snv()]], [1, 2], bothOf, { folds: 5 }), bothOf);
   sound("a search of two responses", pooled);
   is("a search of several says that its score is their mean", labels(pooled)[1], "Mean RMSECV of 2 responses");
@@ -3170,6 +3187,16 @@ console.log("\nplots.comparison(): PATworks' own tests, the result it draws, and
   const runs = await Promise.all([1, 3].map((components) => pw.crossValidate(pw.pipeline(pw.pls({ components })), both, folds)));
   const ofBoth = await pw.pairedModelComparison(both, ...runs);
   const water = await comparison(ofBoth, { response: "water" });
+  {
+    // Repeats: every sample is there once for each, under the split it was tested in.
+    const { splits } = await pw.makeSplits(both, { method: "kfold", numFolds: 4, numRepeats: 2 });
+    const [a, b] = [1, 3].map((components) => pw.crossValidate(pw.pipeline(pw.pls({ components })), both, { splits }));
+    const twice = await pw.pairedModelComparison(both, await a, await b);
+    const [points, bars] = [await comparison(twice, { response: "Water" }), await comparison(twice, { response: "Water", view: "groups" })];
+    sound("two models on repeated folds", points), sound("... split by split", bars);
+    is("... a point says of which split it is, and the card of how many samples", [new Set(marksOf(points, "points")[0].names).size, marksOf(points, "points")[0].names[0], points.card[1].endsWith(`n = 80, of 40 samples`), column(points.tables[0], "Repeat").filter((one) => one === 2).length], [80, `${twice.appearances.find((row) => row.response === "Water").id}, split 1 (repeat 1, fold 1)`, true, 40]);
+    is("... and each split has its repeat and fold", bars.tables[0].columns[0].values.slice().sort(), [1, 2].flatMap((repeat) => [1, 2, 3, 4].map((fold) => `Split ${4 * (repeat - 1) + fold} (repeat ${repeat}, fold ${fold})`)));
+  }
   const onlyWater = await comparison(await pw.pairedModelComparison(both.response("Water"), ...runs.map((run) => ({ ids: run.predictions.ids, values: run.predictions.values.filter((_, i) => i % 2) }))));
   is("of two responses the one that is named, with its own numbers", [water.info.response, apart(...[water, onlyWater].map(({ tables: [{ columns }] }) => cal.ids.map((id) => columns[4].values[columns[0].values.indexOf(id)]))) < 1e-12, Math.abs(water.info.rmseB - onlyWater.info.rmseB) < 1e-12], ["Water", true, true]);
   is("calls are refused, each with its reason", await unrefused(comparison, {
@@ -4238,7 +4265,13 @@ console.log("\nThe same samples in another order, and what a figure does not say
   await same("the shares of a selection", (d) => pw.plots.stability(Array.from(d.axis, () => 0.5), d));
   await same("the contributions of a PCA", (d) => pw.plots.contributions(pca, d, { row: 1 }));
   await same("the correlation with the one that is named", (d) => pw.plots.correlation(d, { y: "Water" }));
-  await told("a correlation asks with which", () => pw.plots.correlation(both), /^SEVERAL_RESPONSES.*data\.response\("Fat"\)/);
+  await same("... by response, as in the other figures", (d) => pw.plots.correlation(d, { response: "Water" }));
+  is("... and by either name of the option", JSON.stringify(await pw.plots.correlation(both, { response: " water" })), JSON.stringify(await pw.plots.correlation(both, { y: "Water" })));
+  await told("a correlation asks with which", () => pw.plots.correlation(both), /^SEVERAL_RESPONSES: plots\.correlation\(\) draws one response, and there are 2 \("Fat", "Water"\): say which, as in \{ response: "Fat" \}/);
+  await told("... also of a model of both", async () => pw.plots.correlation(await pw.pipeline(pw.pls({ components: 2 })).fit(both), both), /^SEVERAL_RESPONSES.*\{ response: "Fat" \}/);
+  await told("... and takes no other name", () => pw.plots.correlation(both, { response: "Starch" }), /^INVALID_OPTION: response of plots\.correlation\(\) is the name of one of "Fat" and "Water"; got "Starch"/);
+  await told("... nor two answers", () => pw.plots.correlation(both, { response: "Fat", y: "Water" }), /^INVALID_OPTION.*not both/);
+  is("... of a model of one it is that one", (await pw.plots.correlation(await pw.pipeline(pw.pls({ components: 2 })).fit(one), both)).info.responseName, "Water");
   is("several responses: each stands among the correlation loadings of a model of one", (await pw.plots.correlationLoadings(await pw.pipeline(pw.pls({ components: 2 })).fit(one), both)).info.responseNames, ["Fat", "Water"]);
   // A figure of one response: of several its name says which; a model or data of one alone say it themselves.
   const ofOne = await pw.pipeline(pw.pls({ components: 2 })).fit(one);

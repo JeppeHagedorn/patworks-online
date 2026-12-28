@@ -50,6 +50,7 @@ for (const [title, set] of Object.entries(sets)) {
 
 | Option | What it does | Unit | Default | Start with |
 | --- | --- | --- | --- | --- |
+| response | The name of the response, of several; not needed with a model that is of one alone | | none | leave out |
 | y | What to correlate with, in place of the response: the name of a column of the file that holds numbers, that of a response, or a list with one value per sample. A sample without a value is left out | | none | leave out |
 | exclude | Ranges of the axis to shade: [1400, 1500], or a list of them. It leaves nothing out of the figure or its numbers | axis units | none | what the model does not see |
 
@@ -562,7 +563,7 @@ else {
 | Option | What it does | Unit | Default | Start with |
 | --- | --- | --- | --- | --- |
 | candidate | Another recipe of a search than the one it chose, counted from 0 in the order they were given; its own best number is marked | | none | leave out |
-| response | The name of the response that is drawn, of a cross-validation of several | | none | must be given when there are several |
+| response | Of a cross-validation of several responses the name of the one whose RMSE is drawn: it must be given then. Another score, as with scoring: "r2", is the mean over them, as every score of a search is, and has none | | none | leave out |
 
 <!-- expect: lowest RMSECV \S+ with \d+ of \d+ components; within 5 % of it from \d+ on; RMSEC there \S+ -->
 ```js
@@ -1490,7 +1491,7 @@ if (whole && !byBatch) print("The samples were drawn one by one, as there are to
 - Title: figure of two models on the same samples
 - Stage: validate
 - Purpose: Draws the error of each sample with one model against its error with another, or the change in RMSE of each batch.
-- Use it when: You have the paired comparison of two models and want to see where the gain comes from. Points below the line are samples that the second model predicts better. With view: "groups", a gain that comes from one batch alone shows as one long bar among bars on both sides: it may not come back with the next batch.
+- Use it when: You have the paired comparison of two models and want to see where the gain comes from. Points below the line are samples that the second model predicts better. With view: "groups", a gain that comes from one batch alone shows as one long bar among bars on both sides: it may not come back with the next batch. Of repeated folds each sample is there once for every repeat, and a bar for a split says its repeat and fold.
 - Not when: You want to know whether the gain holds for other samples: read the interval under the figure, and an interval that holds 0 leaves that open. With view: "groups" a batch of a few scans has a bar as long as that of many, so look at its number of pairs. If the second model is the best of many you tried, it looks better than it is.
 - Also called: paired errors, compare two calibrations, which model is better, batch by batch, figure, chart
 - Needs: response

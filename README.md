@@ -6631,7 +6631,8 @@ loadings, distances, contributions, VIP and inner relations as one of one does:
 they are those of all responses together. A figure of one response asks which when
 there are several and none is named, `{ response: "Fat" }`, where PATworks takes
 the first (`predicted()` does too, and says which): `residuals`, `blandAltman`,
-`qq`, `residualDistribution`, `intervals`, `trajectory`, `coefficients`, and of
+`qq`, `residualDistribution`, `intervals`, `trajectory`, `coefficients`,
+`correlation`, the RMSE in `cvCurve`, and of
 what a reference value has part in `distances` with `"cooks"`,
 `regressionInfluence` and `outlierTriage`, which need the references of all. Where
 the model or the data have one alone, the other side is found by its name, in
@@ -6719,7 +6720,8 @@ refuse it, as PATworks does, and say which figures have its T² and Q.
 `pairedModelComparison()`, the size of the error of each sample with one model
 against that with the other, or the change in RMSE of each batch, specimen or split.
 What PATworks' tests state holds, and the change of each split is that of the
-definition, with weights. What differs: a result of several responses asks which one,
+definition, with weights. Of repeated folds a sample is a point for every repeat,
+and a split has its repeat and fold in its name. What differs: a result of several responses asks which one,
 where PATworks takes the first; the axes have no unit, which the result does not know.
 
 `plot.permutation`: the scores of `permutationTest()` with the observed one and the
