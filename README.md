@@ -5571,7 +5571,7 @@ That takes the fitted model: loadings given alone do not tell it as well, so giv
 // The same for a whole model: orthomax() of a fitted PCA, or PCA and rotation in one step
 const turned = (await pw.orthomax(pca)).rotated;              // or pw.rotatedPca.fromPca(pca, rotation)
 const model = await pw.rotatedPca({ numComponents: 3 }).fit(cal);
-await model.diagnostics(test);                                // Q, and T² with the whole covariance of the scores
+await model.diagnostics(test);                                // Q, T² with the whole covariance of the scores, DModX, limits
 await model.modelContributions(test);                         // both over the wavelengths
 await pw.pipeline(pw.snv(), pw.rotatedPca({ numComponents: 3 }), pw.discriminantAnalysis()).fit(classed);
 ```
@@ -5581,10 +5581,16 @@ wavelength of the PCA it turns (PATworks' own tests, at their tolerances 10⁻¹
 to 10⁻¹²); on beer T², Q, covariance and shares agree with a NumPy calculation
 that turns the loadings by the other method and inverts `numpy.cov`, to
 5·10⁻¹⁴ (limit 10⁻⁸). `mlr()` on the turned scores predicts what `pcr()` does.
-T² and Q of the rotated and sparse models come without limits: PATworks'
-`HotellingT2`, `QResiduals` and `DModX` take these models too, here only a
-`pca()` and the regression models have them. (`pw.scoreEllipse` takes scores, so
-also theirs.) `transform` refuses spectra with gaps, as PATworks does, also where
+`diagnostics()` of the rotated and sparse models and of a rotated predictor has
+the limits of T², Q and DModX as that of a `pca()`, with the same options and
+`rows` (see *Outliers* above): T² counts every
+component, as the covariance of the scores must have full rank. A rotation
+leaves the plane where it is, and all limits and distances are those of the
+model before it, to 10⁻¹³ on beer. Those of the rotated PCA and of six sparse
+ones agree with SciPy's quantiles and NumPy's eigenvalues of the residuals to
+5·10⁻¹³ (limit 10⁻⁸). For a model without a centre give
+`{ meanCentered: false }`, as in PATworks. `latentDiagnostics()` is refused, as
+there: turned components have no order. `transform` refuses spectra with gaps, as PATworks does, also where
 the PCA that was turned can fill them (`missingX`): fill them first.
 
 ```js

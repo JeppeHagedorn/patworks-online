@@ -44,6 +44,18 @@ const offOrthogonal = (r, k) => apart(times(turnedOver(r, k), r, k), Array.from(
 const list = (a) => Array.from(a);
 /** The largest difference, relative to the largest expected value. */
 const share = (a, b) => apart(list(a), list(b)) / Math.max(...list(b).map(Math.abs));
+/** The limits, and DModX of new and of the calibration rows, against `expected` (limits() of tools/make_projection_reference.py). */
+async function sameLimits(name, model, fresh, expected) {
+  let far = 0;
+  for (const { confidence, ...limits } of expected.at) {
+    const [of, own] = [await model.diagnostics(fresh, { confidence }), await model.diagnostics(undefined, { confidence })];
+    for (const [key, value] of Object.entries(limits)) far = Math.max(far, Math.abs(of.limits[key] / value - 1));
+    far = Math.max(far, share(of.dmodx, expected.dmodx), share(own.dmodx, expected.ownDmodx));
+    const right = of.rows.every((row, i) => row.t2 === of.hotellingT2[i] && row.q === of.qResiduals[i] && row.t2Ratio === row.t2 / of.limits.t2 && row.beyond === (row.t2Ratio > 1 || row.qRatio > 1)) && own.rows.every((row) => row.t2Ratio === row.t2 / own.limits.t2Calibration) && own.cohort === "calibration" && of.components === model.numComponents;
+    if (!right) far = Infinity;
+  }
+  within(`${name}: the limits of T², Q and DModX at 0.95 and 0.99, and DModX (SciPy)`, far, 1e-8);
+}
 /** Rows as a dataset, with a response and classes where given. */
 const datasetOf = (rows, { y, classes = null } = {}) => new pw.Dataset({ name: "rows", axis: Float64Array.from(rows[0], (_, j) => 100 + j), axisName: "variable", axisUnit: "", X: Float64Array.from(rows.flat()), y: Float64Array.from(y ?? rows.map(() => NaN)), classes, ids: rows.map((_, i) => `s${i}`), roles: rows.map(() => "calibration"), sourceRows: rows.map((_, i) => i) });
 const probeOf = ({ rows, plus }) => datasetOf(spectra.slice(0, rows).map((row) => row.map((v) => v + plus)));
@@ -142,6 +154,26 @@ console.log("\nrotatedPca: NumPy on beer\n");
   const sorted = (a) => list(a).map(Math.abs).sort((x, y) => x - y);
   within("T² of the test samples, by the inverse of numpy.cov of the scores", share(found.hotellingT2, t2), 1e-8);
   within("Q of the test samples", share(found.qResiduals, q), 1e-8);
+  await sameLimits("rotated PCA of beer", model, test, reference.rotatedPca.limits);
+  // A rotation leaves the plane as it is, and with it every limit and distance.
+  const plain = await base.diagnostics(test);
+  const judged = ({ rows, limits }) => [...rows.flatMap((row) => [row.t2, row.q, row.dmodx]), ...Object.values(limits)];
+  const farthest = (a, b) => Math.max(...judged(a).map((v, i) => Math.abs(v / judged(b)[i] - 1)));
+  within("... T², Q, DModX and their limits of the PCA before it", farthest(found, plain), 1e-9);
+  within("... of its own calibration samples too", farthest(await model.diagnostics(), await base.diagnostics()), 1e-9);
+  within("... and with other samples for the limits of Q and DModX", farthest(await model.diagnostics(test, { calibration: test }), await base.diagnostics(test, { calibration: test })), 1e-9);
+  const steps = await pw.fitSteps([pw.snv(), pw.rotatedPca({ numComponents: k })], cal);
+  const before = await pw.fitSteps([pw.snv()], cal);
+  const alone = await pw.rotatedPca({ numComponents: k }).fit(before.transformed);
+  const fresh = await before.transform(test);
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  check("steps that end in it: its diagnostics() and modelContributions() of the preprocessed spectra", same(await steps.diagnostics(test), await alone.diagnostics(fresh)) && same(await steps.modelContributions(test), await alone.modelContributions(fresh)));
+  for (const [what, one] of [["rotatedPca()", model], ["steps that end in it", steps]]) {
+    const said = await refusal(() => one.latentDiagnostics());
+    check(`latentDiagnostics() of ${what} is refused, as in PATworks`, said.startsWith("UNSUPPORTED_MODEL patworks:diagnostics:LatentPrefixUnsupported"), said);
+  }
+  steps.dispose();
+  check("... and dispose() of the steps ends that", (await refusal(() => steps.diagnostics(test))).startsWith("STALE_HANDLE"));
   within("the covariance of the scores (its values by size)", share(sorted(model.scoreCovariance), sorted(covariance.flat())), 1e-8);
   within("the shares of the variance (by size)", share(sorted(model.explainedVarianceRatio), sorted(ratio)), 1e-8);
   const pca = await pw.pca({ numComponents: k }).fit(cal);
@@ -298,6 +330,8 @@ console.log("\nrotatedPredictor: on beer, and what is refused\n");
   const base = await pw.pipeline(pw.snv(), pw.pls({ components: 4 })).fit(cal);
   const { rotated } = await pw.orthomax(base, { method: "equamax" });
   const [turned, plain] = [await rotated.diagnostics(test), await base.diagnostics(test)];
+  const judged = ({ rows, limits }) => [...rows.flatMap((row) => [row.t2, row.q, row.dmodx, row.t2Ratio, row.dmodxRatio]), ...Object.values(limits)];
+  within("... DModX and all limits too, of new and of the calibration samples", Math.max(share(judged(turned), judged(plain)), share(judged(await rotated.diagnostics()), judged(await base.diagnostics()))), 1e-9);
   within("T² and Q of the test samples are those of the pipeline", Math.max(share(turned.hotellingT2, plain.rows.map((r) => r.t2)), share(turned.qResiduals, plain.rows.map((r) => r.q))), 1e-9);
   check("the RMSEP is that of the pipeline", (await rotated.score(test)) === (await base.score(test)));
   const [split, own] = [await rotated.modelContributions(test), await base.modelContributions(test)];
@@ -357,6 +391,8 @@ console.log("\nrotatedPredictor: of several responses\n");
     check("... of one of them, too", same((await rotated.predict(probe)).response("Sugar").values, list((await base.predict(probe)).values).filter((_, at) => at % 3 === 1)));
     const { rows } = await base.diagnostics(probe);
     const d = await rotated.diagnostics(probe);
+    const { limits } = await base.diagnostics(probe);
+    within("... the limits of T², Q and DModX are the model's", Math.max(...Object.entries(limits).map(([key, value]) => Math.abs(d.limits[key] / value - 1))), 1e-9);
     within("... T² and Q are the model's", Math.max(share(d.hotellingT2, rows.map((row) => row.t2)), share(d.qResiduals, rows.map((row) => row.q))), 1e-9);
     const latent = await base.latentVariables();
     within("... loadings and scores x rotation", Math.max(share(rotated.loadings, times(latent.xLoadings, rotation, k)), share(rotated.scores, times(latent.xScores, rotation, k)), share((await rotated.transform(probe)).scores, times((await base.transform(probe)).scores, rotation, k))), 1e-12);
@@ -445,6 +481,24 @@ for (const c of reference.sparse) {
   check(`${name}: ${c.nonzero.join(" and ")} loadings are not 0`, model.nonzeroLoadings.join() === c.nonzero.join(), model.nonzeroLoadings.join());
   within(`${name}: loadings, scores of the search`, Math.max(share(some, c.loadings.flat()), share(model.algorithmScores.slice(0, c.algorithmScores.length * k), c.algorithmScores.flat())), 1e-8);
   within(`${name}: scores, T² and Q of new rows, shares`, Math.max(share(found.scores, c.scores.flat()), share(found.hotellingT2, c.t2), share(found.qResiduals, c.q), share(model.explainedVarianceRatio, c.ratio)), 1e-8);
+  await sameLimits(name, model, fresh, c.limits);
+}
+{
+  // Without a centre: T² is measured from the mean of the scores all the same, and DModX is asked for without the degree of freedom that a centre takes.
+  const data = datasetOf(spectra);
+  const model = await pw.sparsePca({ numComponents: 2, l1Bound: 1.4, center: false }).fit(data);
+  const [free, held] = [await model.diagnostics(data, { cohort: "calibration", meanCentered: false }), await model.diagnostics(data, { cohort: "calibration" })];
+  const [n, p] = [data.rows, data.cols];
+  const total = list(free.qResiduals).reduce((a, b) => a + b);
+  within("without a centre and meanCentered: false: DModX with n - k degrees of freedom", share(free.dmodx, list(free.qResiduals).map((q) => Math.sqrt((q / (p - 2) / (total / ((n - 2) * (p - 2)))) * (n / (n - 2))))), 1e-12);
+  check("... another limit, and the same T² and Q", free.limits.dmodx !== held.limits.dmodx && free.limits.t2 === held.limits.t2 && free.limits.q === held.limits.q);
+  const steps = await pw.fitSteps([pw.sparsePca({ numComponents: 2, l1Bound: 1.4 })], data);
+  const alone = await pw.sparsePca({ numComponents: 2, l1Bound: 1.4 }).fit(data);
+  check("steps that end in a sparse PCA: its diagnostics()", JSON.stringify(await steps.diagnostics()) === JSON.stringify(await alone.diagnostics()));
+  const raw = await pw.pipeline(pw.pcr({ components: 2, fitIntercept: false })).fit(datasetOf(spectra, { y: spectra.map((row) => row[0]) }));
+  const { rotated } = await pw.orthomax(raw);
+  const judged = await rotated.diagnostics(undefined, { meanCentered: false });
+  check("a rotated pcr() without an intercept has them, as in PATworks", judged.rows.every((row) => row.dmodx > 0) && Object.values(judged.limits).every((v) => v > 0));
 }
 
 await step("SparsePCA", pw.sparsePca, { data: cal, settings: [{ numComponents: 2, l1Bound: 6 }, { numComponents: 3, l1Bound: [4, 6, 8] }, { numComponents: 2, algorithm: "als", nonnegative: true, maxIterations: 20 }], steps: () => [pw.snv()], before: pw.mlr() });

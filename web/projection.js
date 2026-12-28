@@ -6,7 +6,7 @@
 
 export function functions({
   Dataset, FittedClassifier, FittedPca, FittedPipeline, FittedSteps, PatworksError,
-  checkDataset, engine, layoutOf, matrixInput, modelInput, onlyOptions, readContributions, regressorError, regressorFailure, requireFiniteSpectra, rotationRules, sameAxis, severalPart, shown, wave7Options, withExtrasModel,
+  checkDataset, engine, families, layoutOf, matrixInput, modelInput, onlyOptions, readContributions, regressorError, regressorFailure, requireFiniteSpectra, rotationRules, sameAxis, severalPart, shown, wave7Options, withExtrasModel,
 }) {
   const codes = {
     "patworks:decomposition:LatentRange": "FIT_FAILED",
@@ -98,7 +98,8 @@ export function functions({
    */
   class FittedProjection {
     #model;
-    constructor(model, { ids, axis, axisUnit }) {
+    #judge;
+    constructor(model, { ids, axis, axisUnit, calibration }) {
       this.#model = model;
       const [n, p, k] = model.shape();
       this.numComponents = k;
@@ -116,6 +117,9 @@ export function functions({
       this.scoreCovariance = take(k * k);
       this.scoreWhitening = take(k * k);
       this.explainedVariance = this.scoreCovariance.filter((_, i) => i % (k + 1) === 0);
+      // The rows that set the limits, as the model sees them; not listed among its properties.
+      Object.defineProperty(this, "calibration", { value: calibration });
+      this.#judge = families.outlierJudge(this, calibration, (data) => this._rows(data, "diagnostics()"), (X, rows, centred, confidence) => this._live().outlierLimits(X, rows, centred, confidence));
     }
 
     _live() {
@@ -163,14 +167,24 @@ export function functions({
     /**
      * { ids, scores, reconstruction, residuals, qResiduals, hotellingT2,
      * columns }, matrices row-major: Q from the residuals, T² with the whole
-     * covariance of the calibration scores, as they may be correlated.
+     * covariance of the calibration scores, as they may be correlated. With
+     * them, as of a pca(), `limits`, `rows`, `dmodx`, `components`,
+     * `confidence`, `cohort`, and `warnings` where a limit is undefined;
+     * options { confidence, cohort, calibration, meanCentered }.
      */
     async diagnostics(dataset, options = {}) {
-      onlyOptions("diagnostics()", options, []);
-      const X = this._rows(dataset, "diagnostics()");
-      const [m, k, p] = [dataset.rows, this.numComponents, this.mean.length];
+      this._live();
+      const { X, rows: m, ids, judge } = this.#judge(dataset, options);
+      const [k, p] = [this.numComponents, this.mean.length];
       const take = reader(call("DIAGNOSTICS_FAILED", dataset, () => this._live().diagnostics(X, m)));
-      return { ids: dataset.ids.slice(), scores: take(m * k), reconstruction: take(m * p), residuals: take(m * p), qResiduals: take(m), hotellingT2: take(m), columns: k };
+      const found = { ids: ids.slice(), scores: take(m * k), reconstruction: take(m * p), residuals: take(m * p), qResiduals: take(m), hotellingT2: take(m), columns: k };
+      const { warnings, ...judged } = judge(found);
+      return { ...found, ...judged, ...(warnings.length ? { warnings } : {}) };
+    }
+
+    /** Refused as in PATworks: the components of these models have no order to follow. */
+    async latentDiagnostics() {
+      throw regressorFailure("patworks:diagnostics:LatentPrefixUnsupported", "latentDiagnostics() follows a model from its first component to all of them, and rotated or sparse components have no such order. Take diagnostics(), which is of the whole model.", "UNSUPPORTED_MODEL");
     }
 
     /** patworks.diagnostics.modelContributions: Q and T² of each row over the variables, as modelContributions() of a pls() pipeline gives them. */
@@ -187,7 +201,7 @@ export function functions({
       this.#model = null;
     }
   }
-  const placeOf = (dataset) => ({ ids: dataset.ids, axis: dataset.axis, axisUnit: dataset.axisUnit });
+  const placeOf = ({ ids, axis, axisUnit, X, rows }) => ({ ids, axis, axisUnit, calibration: { X: Float64Array.from(X), rows, ids: ids.slice() } });
   /** The fit of `model(step, rows)` on `dataset`, and `made(model)` of it. */
   function fitAlone(name, step, dataset, options, model, made) {
     onlyOptions(`${name}.fit()`, options, []);
@@ -230,7 +244,7 @@ export function functions({
   function turnedPca(base, rotation, information, step) {
     const { mean, loadings, scores, explainedVariance, explainedVarianceRatio } = base;
     const model = call("FIT_FAILED", null, () => engine().LatentModel.fromPca(mean, loadings, scores, rotation, explainedVariance, explainedVarianceRatio));
-    return new FittedRotatedPca(step, model, { ids: base.trainIds, axis: base.axis, axisUnit: base.axisUnit }, rotation, information);
+    return new FittedRotatedPca(step, model, { ids: base.trainIds, axis: base.axis, axisUnit: base.axisUnit, calibration: base.calibration }, rotation, information);
   }
 
   /** Refuse a promise in the place of a model, `given` to `what`. */
@@ -263,7 +277,7 @@ export function functions({
    */
   class FittedRotatedPredictor extends FittedProjection {
     constructor(base, model, factors, rotation, information) {
-      super(model, { ids: base.trainIds, axis: base.axis, axisUnit: base.axisUnit });
+      super(model, { ids: base.trainIds, axis: base.axis, axisUnit: base.axisUnit, calibration: base.calibration });
       this.base = base;
       this.baseKind = KINDS[base.modelType];
       this.names = named(this.baseKind === "pcr" ? "rotatedpc" : "rotatedlv", this.numComponents);
@@ -421,7 +435,7 @@ export function functions({
       this.numComponents = k;
       this.numSamples = n;
       this.names = named("kpca", k);
-      const { ids, axis, axisUnit } = placeOf(dataset);
+      const { ids, axis, axisUnit } = dataset;
       this.axis = axis.slice();
       this.axisUnit = axisUnit;
       this.trainIds = ids.slice();
@@ -463,12 +477,12 @@ export function functions({
     steps: {
       RotatedPCA: stepOf(ofFit, "rotatedpc", (fitted, step) => {
         const { rotated: loadings, rotation, information } = readRotation(fitted.rotation(), step);
-        return { details: { loadings, rotation, explainedVarianceRatio: numbers(fitted.ratio()), information }, warnings: slowRotation(information) };
+        return { details: { loadings, rotation, explainedVarianceRatio: numbers(fitted.ratio()), information }, warnings: slowRotation(information), fitted: (data) => new FittedRotatedPca(step, fitted, placeOf(data), rotation, information) };
       }),
-      SparsePCA: stepOf(sparseFit, "sparsepc", (fitted) => {
+      SparsePCA: stepOf(sparseFit, "sparsepc", (fitted, step) => {
         const found = JSON.parse(fitted.searchDetails());
         const [, p, k] = fitted.shape();
-        return { details: { loadings: numbers(fitted.numbers().subarray(2 * p, 2 * p + p * k)), explainedVarianceRatio: numbers(fitted.ratio()), ...found }, warnings: slowSearch(found) };
+        return { details: { loadings: numbers(fitted.numbers().subarray(2 * p, 2 * p + p * k)), explainedVarianceRatio: numbers(fitted.ratio()), ...found }, warnings: slowSearch(found), fitted: (data) => new FittedSparsePca(step, fitted, data) };
       }),
       KernelPCA: stepOf(kernelFit, "kpca", (fitted, step) => {
         const take = reader(fitted.numbers());

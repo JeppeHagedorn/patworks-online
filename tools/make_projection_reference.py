@@ -35,11 +35,20 @@ others.
              component in the total variance, and of the 20 test rows T2 with
              numpy.linalg.inv of that covariance and Q by projection. T2 and Q
              are also those of the PCA itself, which is asserted here.
+  limits     (of rotatedPca and of each sparse case, at 0.95 and 0.99) T2 of a
+             new and of a calibration row by scipy.stats' f and beta quantiles
+             (Tracy, Young and Mason 1992), Q by Jackson and Mudholkar (1979)
+             and by Box's chi-square from numpy.linalg.eigvalsh of the
+             covariance of the residuals (those above 1e-12 of the total
+             variance), and numpy.percentile; DModX of the new rows and of the
+             calibration rows (with the factor sqrt(n / (n - k - 1))) and its
+             F limit, from residual sums of squares.
 """
 import json
 import pathlib
 
 import numpy as np
+from scipy import stats
 from scipy.optimize import brentq
 from scipy.spatial.distance import pdist
 from sklearn.decomposition import KernelPCA
@@ -149,6 +158,30 @@ def rotation_cases(X):
     return table, out
 
 
+def limits(X, residual, of_new, k):
+    """T2, Q and DModX limits, and DModX: rows X, their residuals and those of new rows."""
+    n, p = X.shape
+    values = np.linalg.eigvalsh(np.cov(residual.T) if n > p else (residual - residual.mean(0)) @ (residual - residual.mean(0)).T / (n - 1))
+    values = values[values > 1e-12 * X.var(0, ddof=1).sum()]
+    t1, t2, t3 = (np.sum(values**j) for j in (1, 2, 3))
+    q, fresh = (residual**2).sum(1), (of_new**2).sum(1)
+    pooled = q.sum() / ((n - k - 1) * (p - k))
+    out = {"dmodx": np.sqrt(fresh / (p - k) / pooled).tolist(), "ownDmodx": np.sqrt(q / (p - k) / pooled * n / (n - k - 1)).tolist(), "at": []}
+    for c in (0.95, 0.99):
+        h = 1 - 2 * t1 * t3 / (3 * t2**2)
+        z = stats.norm.ppf(c)
+        out["at"].append({
+            "confidence": c,
+            "t2": k * (n**2 - 1) / (n * (n - k)) * stats.f.ppf(c, k, n - k),
+            "t2Calibration": (n - 1) ** 2 / n * stats.beta.ppf(c, k / 2, (n - k - 1) / 2),
+            "q": t1 * (1 + z * h * np.sqrt(2 * t2) / t1 + t2 * h * (h - 1) / t1**2) ** (1 / h),
+            "qChiSquare": t2 / t1 * stats.chi2.ppf(c, t1**2 / t2),
+            "qPercentile": float(np.percentile(q, 100 * c)),
+            "dmodx": np.sqrt(stats.f.ppf(c, p - k, (n - k - 1) * (p - k))),
+        })
+    return out
+
+
 def rotated_pca_case(X, new):
     centre = X.mean(0)
     vectors = np.linalg.svd(X - centre, full_matrices=False)[2][:3].T
@@ -161,7 +194,7 @@ def rotated_pca_case(X, new):
     q = (((new - centre) - fresh @ loadings.T) ** 2).sum(1)
     plain = (new - centre) @ vectors
     assert np.allclose(t2, (plain**2 / ((X - centre) @ vectors).var(0, ddof=1)).sum(1), rtol=1e-9)
-    return {"components": 3, "covariance": covariance.tolist(), "ratio": (np.diag(covariance) / X.var(0, ddof=1).sum()).tolist(), "t2": t2.tolist(), "q": q.tolist()}
+    return {"components": 3, "covariance": covariance.tolist(), "ratio": (np.diag(covariance) / X.var(0, ddof=1).sum()).tolist(), "t2": t2.tolist(), "q": q.tolist(), "limits": limits(X, (X - centre) - scores @ loadings.T, (new - centre) - fresh @ loadings.T, 3)}
 
 
 def bounded(direction, bound, nonnegative):
@@ -239,6 +272,7 @@ def sparse_case(name, X, new, k, bound, algorithm="deflation", nonnegative=False
     return {
         "data": name, "options": {"numComponents": k, "l1Bound": bound, "algorithm": algorithm, "nonnegative": nonnegative, "scale": scale} | ({} if sweeps is None else {"maxIterations": sweeps}),
         "every": every, "loadings": V[::every].tolist(), "nonzero": (V != 0).sum(0).tolist(), "algorithmScores": T.tolist() if name == "table" else T[:5].tolist(), "scores": of_new.tolist(), "ratio": np.diff([0, *held]).tolist(), "t2": t2.tolist(), "q": q.tolist(),
+        "limits": limits(X, (Z - scores @ V.T) * spread, (fresh - of_new @ V.T) * spread, k),
     }
 
 
