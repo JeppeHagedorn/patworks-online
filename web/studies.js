@@ -11,7 +11,7 @@
 // first call of one of them. No DOM.
 
 /** The functions, made with what they take from patworks.js, which is the caller. */
-export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes, adaptationOptions, adaptationWhole, alignedResponses, applySteps, buildPlan, callback, chainPayload, chainPredictions, checkFlat, checkInput, checkReferences, checkSplitGroups, checkStageNames, classMetric, classScoring, computedFeatures, core, countedResponses, countList, cvScores, Dataset, declared, describeScreeningStep, describeWorkflow, emLog, engineCall, engineFailure, engineSteps, fitWarnings, FittedClassifier, FittedNativeClassifier, FittedPipeline, flag, foldDesign, foldIdCodes, foldSplits, formatG, frozenCopy, groupCodes, groupsAcrossFolds, inPlace, isPipelineTemplate, isPlainObject, isRefitFitted, labelCodes, labelJSON, labelsOf, labelsTogether, leakWarnings, makeSplits, MAX_PERMUTATIONS, METRIC_NAMES, metricDefinition, missingPredictors, MODELS, namedLabels, namingSplitSeed, nanOf, nativeScore, oneOf, onePredicted, oneResponseModel, oneWeightsOption, onlyOptions, partOfY, PatworksError, pipeline, plainCopy, planOf, pls, plsda, positive, positiveFinite, Predictions, probability, refitPart, report, requireBoolean, requireClasses, requireEngine, requireFinite, requireWhole, resolvePlan, resolveSplit, resolveSteps, responseMatrix, rowsTogether, rowWeights, sameAxis, scoreResponse, SCREEN_RESERVED, searching, searchInput, searchScoring, selectionEngineError, selectionError, selectorGroupCodes, severalPart, shown, spectraOf, SPLIT_KEYS, splitCodes, splitDesign, splitRecord, stable, StepChain, uncertaintyError, uncertaintyFailure, unpackResult, viaCopies, viaExtras, wholeNumber, withExtrasModel, workflowError, workflowFolds, workflowOptions, xengine }) {
+export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes, adaptationOptions, adaptationWhole, alignedResponses, applySteps, buildPlan, callback, chainPayload, chainPredictions, checkFlat, checkInput, checkReferences, checkSplitGroups, checkStageNames, classMetric, classScoring, computedFeatures, core, countedResponses, countList, cvScores, Dataset, declared, describeScreeningStep, describeWorkflow, emLog, engineCall, engineFailure, engineSteps, fitWarnings, FittedClassifier, FittedNativeClassifier, FittedPipeline, flag, foldDesign, foldIdCodes, foldSplits, formatG, frozenCopy, groupCodes, groupsAcrossFolds, inPlace, isPipelineTemplate, isPlainObject, isRefitFitted, labelCodes, labelJSON, labelsOf, labelsTogether, leakWarnings, makeSplits, MAX_PERMUTATIONS, METRIC_NAMES, metricDefinition, missingPredictors, MODELS, namedLabels, namingSplitSeed, nanOf, nativeScore, oneOf, onePredicted, oneResponseModel, oneWeightsOption, onlyOptions, partOfY, PatworksError, pipeline, plainCopy, planOf, pls, plsda, positive, positiveFinite, Predictions, probability, refitPart, report, requireBoolean, requireClasses, requireEngine, requireFinite, requireWhole, resolvePlan, resolveSplit, resolveSteps, responseMatrix, rowsTogether, rowWeights, sameAxis, scoreResponse, SCREEN_RESERVED, searching, searchInput, searchScoring, selectionEngineError, selectionError, selectorGroupCodes, severalPart, shown, spectraOf, SPLIT_KEYS, splitCodes, splitRecord, stable, StepChain, uncertaintyError, uncertaintyFailure, unpackResult, viaCopies, viaExtras, wholeNumber, withExtrasModel, workflowError, workflowFolds, workflowOptions, xengine }) {
   /** The ids to give back for `labels` that labelsTogether() may have written otherwise: a list keeps its own. */
   const idsGiven = (given, labels) => (typeof given === "string" ? labels : [...new Set(given)]);
 
@@ -1498,16 +1498,22 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
    *     (train, inner) => pw.gridSearch(factory, grid, train, inner),
    *     cal, { method: "venetian", folds: 5 });
    * search(train, inner, context): `train` is the outer training rows (a
-   * dataset), `inner` the inner fold options to pass on, `context` { fold,
+   * dataset), `inner` the inner design to pass on, `context` { fold,
    * trainIds, seed, weights }; it returns an object whose bestEstimator is a
    * fitted pipeline (gridSearch with refit). options:
    *   method, folds, blockSize, seed   the outer folds, as crossValidate's
    *   splits         instead of these or foldIds: any makeSplits result or
    *                  list of { trainIndices, testIndices } (repeats, hold-outs,
    *                  time windows), PATworks' Splits
-   *   inner          inner fold options { method, folds, blockSize } (default
+   *   inner          inner design { method, folds, blockSize } (default
    *                  "kfold" with min(numInnerFolds, rows) folds; with groups,
-   *                  "groups")
+   *                  "groups"), or any of makeSplits: its methods, labels or
+   *                  foldIds of every row, numRepeats, testFraction,
+   *                  initialTrainSize, testSize, gap, orderBy, orderAs. A time
+   *                  design goes by the column that the outer one went by, else
+   *                  by the order of the dataset
+   *   innerSplits    a function (train, context) => makeSplits result, splits
+   *                  over the training rows, or fold ids, instead of inner
    *   numInnerFolds  default 3
    *   innerSeed      inner fold seed of outer fold k is innerSeed + k (2300)
    *   scoring        outer metric: "auto" (the search's named scoring, else
@@ -1520,6 +1526,9 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
    * (NESTED_GROUP_LEAKAGE otherwise). Returns score, pooledScore, meanScore,
    * foldScores, predictions (every row once), outerFolds (per outer fold:
    * ids, inner fold ids, the choice and the search result) and the split.
+   * A design that is no more than folds reaches the search as such ({ foldIds },
+   * or the split options), any other as { splits }: innerFoldIds is then null
+   * and innerSplits has them, by the places in trainIds.
    * With `splits` also splitPredictions, pooledPredictions with their rows
    * (pooledSampleIndices), splits, testCounts and isPartition; every held-out
    * appearance of a row counts, and predictions is null unless each was held
@@ -1559,8 +1568,8 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
     if (inner.seed !== undefined) {
       throw workflowError("patworks:modelSelection:NestedInnerDesign", "Set innerSeed on nestedValidate (outer fold k uses innerSeed + k), not inner.seed.");
     }
-    // InnerSplitsFcn and inner Labels / FoldIDs (model-selection completions section).
-    const innerDesign = nestedInnerDesign(o, inner, dataset.rows);
+    const loops = await refitPart.get();
+    const innerDesign = nestedInnerDesign(o, inner, dataset.rows, loops.searchPlan);
     // Gaps (NaN) reach the search and innerSplits, which accept or refuse them.
     const { Y, responseNames } = dataset;
     if (named?.task === "classification") requireClasses(dataset, `scoring "${named.name}" of nestedValidate`);
@@ -1587,7 +1596,6 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
     };
     // nestedValidate checks its weights as the metrics do (metrics.internal.weights).
     const weights = rowWeights(o.weights, dataset.rows, "patworks:metrics:InvalidWeights");
-    const loops = await refitPart.get();
     const plan = loops.searchPlan(dataset, o);
     /** Whether folds or splits have rows with one of the `labels` in training and test. */
     const divides = (labels, { splits, foldIds }) =>
@@ -1598,7 +1606,7 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
           })
         : groupsAcrossFolds(labels, foldIds) > 0;
     const whole = `Hold out whole groups with { method: "groups" }${plan.splits ? ', or with splits from makeSplits(data, { method: "group", groups: true })' : ""}.`;
-    const leak = () => workflowError("patworks:modelSelection:NestedGroupLeakage", `Training and validation rows must not share a group at either level. ${whole}`);
+    const leak = (how = whole) => workflowError("patworks:modelSelection:NestedGroupLeakage", `Training and validation rows must not share a group at either level. ${how}`);
     if (dataset.groups && divides(dataset.groups, plan)) throw leak();
     // A column that the chosen model draws whole groups by is known once a search is done.
     const checkDrawn = (rows, estimator, design) => {
@@ -1653,16 +1661,12 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
       const test = dataset.take(testRows);
       const units = train.groups ? train.groupNames().length : train.rows;
       if (units < 2) throw workflowError("patworks:modelSelection:NestedInnerSamples", "Every outer training set needs at least two samples/groups.");
-      const method = inner.method ?? (dataset.groups ? "groups" : "kfold");
-      const seed = (innerSeed + k) % 4294967296;
-      const innerFolds = inner.folds ?? (["loo", "groups"].includes(method) ? undefined : Math.min(numInnerFolds, units));
-      const context = { fold: k, trainIds: train.ids.slice(), seed, weights: weights ? Float64Array.from(trainRows, (i) => weights[i]) : null };
-      const innerPlan = innerDesign
-        ? workflowFolds(train, { foldIds: await innerDesign(train, trainRows, context, Math.min(numInnerFolds, units)) })
-        : workflowFolds(train, { method, folds: innerFolds, blockSize: inner.blockSize, seed });
-      if (train.groups && groupsAcrossFolds(train.groups, innerPlan.foldIds)) throw leak();
-      const innerOptions =
-        innerPlan.split.method === "foldIds"
+      const context = { fold: k, trainIds: train.ids.slice(), seed: (innerSeed + k) % 4294967296, weights: weights ? Float64Array.from(trainRows, (i) => weights[i]) : null };
+      const innerPlan = await innerDesign(train, trainRows, context, units, numInnerFolds);
+      if (train.groups && divides(train.groups, innerPlan)) throw leak(innerPlan.splits && 'The inner splits do: whole groups in time are inner: { method: "group-time" }, and a function of your own can take makeSplits(train, { groups: true }).');
+      const innerOptions = innerPlan.splits
+        ? { splits: frozenCopy(innerPlan.splits) }
+        : innerPlan.split.method === "foldIds"
           ? { foldIds: Array.from(innerPlan.foldIds) }
           : { method: innerPlan.split.method, folds: innerPlan.split.folds, blockSize: innerPlan.split.blockSize, seed: innerPlan.split.seed };
       let result;
@@ -1684,6 +1688,7 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
       // (And one it only names, a designed set's samples: known now too.)
       for (const text of leakWarnings(dataset, plan, model.template ?? model)) if (!warnings.includes(text)) warnings.push(text);
       if (k === 0) for (const text of innerPlan.warnings) warnings.push(`Inner folds: ${text}`);
+      for (const text of innerPlan.ties ?? []) warnings.push(`Inner folds of outer fold ${k + 1}: ${text}`);
       const predictions = await model.predict(test);
       const part = classes ? (await severalPart.get()).classified(model, dataset).held(predictions) : predictedBy(predictions);
       warnings.push(...(predictions.warnings ?? []).map((text) => `Outer fold ${k + 1} of ${plan.numFolds}: ${text}`));
@@ -1701,7 +1706,8 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
         trainIds: train.ids.slice(),
         testIds: test.ids.slice(),
         inner: innerOptions,
-        innerFoldIds: Array.from(innerPlan.foldIds),
+        innerFoldIds: innerPlan.splits ? null : Array.from(innerPlan.foldIds),
+        ...(innerPlan.splits && { innerSplits: innerOptions.splits }),
         bestIndex: result.bestIndex ?? null,
         bestParameters: result.bestParameters ?? null,
         bestScore: result.bestScore ?? null,
@@ -1738,21 +1744,27 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
     };
   }
 
-  // nestedValidate's InnerSplitsFcn and InnerDesign Labels / FoldIDs.
-  const NESTED_INNER_KEYS = ["labels", "groups"];
+  // nestedValidate's InnerSplitsFcn and InnerDesign.
+  const NESTED_INNER_KEYS = ["labels", "groups", "numRepeats", "testFraction", "initialTrainSize", "testSize", "gap", "orderBy", "orderAs"];
   const MAKE_SPLITS_ONLY = ["random", "group", "stratified", "predefined", "holdout", "time", "group-time"];
+  // The designs that go by the order of the rows.
+  const IN_ORDER = ["time", "group-time", "contiguous", "venetian"];
 
   /**
-   * The inner design of nestedValidate when it is not one of crossValidate's
-   * split options: `innerSplits(train, context)` (InnerSplitsFcn: a makeSplits
-   * result, a list of splits over the training rows, or fold ids), or `inner`
-   * with labels or foldIds given for every original row (sliced to each outer
-   * training set, as PATworks slices them) or a makeSplits-only method, made
-   * by makeSplits with the training rows' groups and the outer fold's seed.
-   * Returns (train, trainRows, context, defaultFolds) => fold ids, or null.
-   * The port's searches take fold ids, so the design must be a partition.
+   * The inner design of nestedValidate, as (train, trainRows, context, units,
+   * numInnerFolds) => a plan (refits.js' searchPlan) over the places in
+   * `train`, whose rows stand as the outer design lists them. It comes from
+   * `innerSplits(train, context)` (InnerSplitsFcn: a makeSplits result, a
+   * list of splits over the training rows, or fold ids), or from `inner`:
+   * crossValidate's split options, or makeSplits' (its methods, labels or
+   * foldIds given for every original row and sliced to each training set,
+   * repeats, sizes in time), then made by makeSplits with the training rows'
+   * groups and the outer fold's seed. Designs that go by the order of the
+   * rows are made on them in that of the dataset (buildInnerSplits); a time
+   * design in that of a column, `orderBy`, which is the outer design's when
+   * it has one.
    */
-  function nestedInnerDesign(o, inner, n) {
+  function nestedInnerDesign(o, inner, n, searchPlan) {
     const design = (id, message) => workflowError(id, message);
     if (o.innerSplits !== undefined && typeof o.innerSplits !== "function") {
       throw design("patworks:modelSelection:NestedInnerFactory", "InnerSplitsFcn (innerSplits) must be empty or one function (train, context) => splits.");
@@ -1765,45 +1777,51 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
         throw design("patworks:modelSelection:NestedInnerDesign", `InnerDesign.${key === "labels" ? "Labels" : "FoldIDs"} needs one value per original row.`);
       }
     }
-    const asFolds = (given, rows) => {
-      let d;
-      try {
-        d = (Array.isArray(given) || ArrayBuffer.isView(given)) && Array.prototype.every.call(given, (v) => typeof v === "number" || typeof v === "string") ? { foldIds: Array.from(foldIdCodes(given, rows)) } : splitDesign(given, rows);
-      } catch (error) {
-        throw error instanceof PatworksError && error.details?.id ? error : design("patworks:modelSelection:InvalidSplits", error?.message ?? String(error));
-      }
-      if (!d.foldIds) {
-        throw design("patworks:modelSelection:NestedInnerDesign", "The inner design must test every training row exactly once (the port's searches take fold ids); holdout, repeated and time designs are not taken as inner splits.");
-      }
-      return d.foldIds;
+    const planned = (train, splits) => {
+      const plan = searchPlan(train, { splits });
+      return { ...plan, warnings: plan.warnings ?? leakWarnings(train, plan) };
     };
-    if (typeof o.innerSplits === "function") {
-      return async (train, _rows, context) => asFolds(await o.innerSplits(train, { ...context }), train.rows);
+    if (o.innerSplits) {
+      return async (train, _rows, context) => {
+        const given = (await o.innerSplits(train, { ...context })) ?? null;
+        const labels = (Array.isArray(given) || ArrayBuffer.isView(given)) && Array.prototype.every.call(given, (v) => typeof v === "number" || typeof v === "string");
+        return labels ? workflowFolds(train, { foldIds: Array.from(foldIdCodes(given, train.rows)) }) : planned(train, given);
+      };
     }
-    const sliced = (values, rows) => (values === undefined || values === null || !values.length ? undefined : rows.map((i) => values[i]));
-    const special = inner.labels !== undefined || inner.foldIds !== undefined || MAKE_SPLITS_ONLY.includes(inner.method);
-    if (!special) return null;
-    return async (train, rows, context, defaultFolds) => {
-      const foldIds = sliced(inner.foldIds, rows);
-      const labels = sliced(inner.labels, rows);
+    const own = MAKE_SPLITS_ONLY.includes(inner.method) || ["foldIds", ...NESTED_INNER_KEYS].some((key) => inner[key] !== undefined);
+    return async (train, rows, context, units, numInnerFolds) => {
+      const method = inner.method ?? (own ? "kfold" : train.groups ? "groups" : "kfold");
+      const folds = inner.folds ?? (["loo", "groups", "predefined"].includes(method) && !(own && method === "groups") ? undefined : Math.min(numInnerFolds, units));
+      // The places of the training rows, for a design in order in that of the dataset.
+      const places = [...rows.keys()];
+      if (IN_ORDER.includes(method)) places.sort((a, b) => rows[a] - rows[b]);
+      const moved = places.some((place, k) => place !== k);
+      const data = moved ? train.take(places) : train;
+      if (!own) {
+        const plan = workflowFolds(data, { method, folds, blockSize: inner.blockSize, seed: context.seed });
+        if (!moved) return plan;
+        const foldIds = new Array(rows.length);
+        places.forEach((place, k) => (foldIds[place] = plan.foldIds[k]));
+        return workflowFolds(train, { foldIds });
+      }
       // FoldIDs without a Method: PATworks' default kfold, the ids as locks
       // (0 = free, k = fold k); inner.method "predefined" takes them as folds.
-      const method = inner.method === "groups" ? "group" : (inner.method ?? "kfold");
-      const options = { method, seed: context.seed };
-      if (inner.folds !== undefined) options.numFolds = inner.folds;
-      else if (!["loo", "predefined"].includes(method)) options.numFolds = defaultFolds;
-      if (inner.blockSize !== undefined) options.blockSize = inner.blockSize;
-      if (labels) options.labels = labels;
-      if (foldIds) options.foldIds = foldIds;
-      if (train.groups && method !== "time") options.groups = train.groups;
+      const options = { method: method === "groups" ? "group" : method, numFolds: folds, seed: context.seed };
+      for (const key of ["blockSize", "numRepeats", "testFraction", "initialTrainSize", "testSize", "gap"]) options[key] = inner[key];
+      for (const key of ["labels", "foldIds"]) if (inner[key]?.length) options[key] = places.map((place) => inner[key][rows[place]]);
+      if (train.groups && method !== "time") options.groups = data.groups;
+      const order = inner.orderBy === undefined && ["time", "group-time"].includes(method) ? (o.splits ?? {}) : inner;
+      Object.assign(options, { orderBy: order.orderBy, orderAs: inner.orderAs ?? order.orderAs });
       let made;
       try {
-        made = await makeSplits(train.rows, options);
+        made = await makeSplits(data, options);
       } catch (error) {
         if (error instanceof PatworksError && error.details?.id) throw new PatworksError(error.code, `Inner design: ${error.message}`, error.details);
         throw error;
       }
-      return asFolds(made, train.rows);
+      const placed = (list) => list.map((k) => places[k]);
+      const splits = made.splits.map(({ trainIndices, testIndices, gapIndices }) => ({ trainIndices: placed(trainIndices), testIndices: placed(testIndices), ...(gapIndices && { gapIndices: placed(gapIndices) }) }));
+      return { ...planned(train, splits), ties: made.warnings };
     };
   }
 

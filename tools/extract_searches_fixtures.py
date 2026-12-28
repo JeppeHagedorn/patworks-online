@@ -37,6 +37,10 @@ Sources in the PATworks repository (tests/):
                          classes. (The second test's search returns an
                          estimator of the test suite: its rows and counts are
                          used here, not its numbers.)
+  ChemometricCVTest.m, Release013SelectionTest.m  nestedValidate with inner
+                         windows in time, of rows and of whole groups, where
+                         the outer design lists its training rows in another
+                         order than theirs.
   PairedModelComparisonTest.m  a nested validation and a cross-validation on
                          the same four splits, compared.
 
@@ -109,6 +113,19 @@ def nested(root):
         "innerMetric": {
             "source": pin(root, "CoreReviewFixesTest.m", "function nestedOuterScoreFollowsTheInnerMetric", 'Scoring="mae", NJobs=1);', 'testCase.verifyEqual(string(nested.Scoring), "mae");', "mean(abs(nested.PooledTruth - nested.PooledPredictions)), AbsTol=1e-12);"),
             "scoring": "mae", "within": 1e-12,
+        },
+        "innerTime": {
+            "source": pin(root, "ChemometricCVTest.m", "function innerTimePreservesChronologyWithReorderedOuterRowsAndGroups", "x=(1:20)'; groups=repelem((1:10)',2);",
+                          "outer=struct('TrainIndices',[9:16 1:8]','TestIndices',(17:20)');", "inner=struct('Method',\"time\",'InitialTrainSize',6,'TestSize',4,'Gap',2,'NumFolds',2);",
+                          "tc.verifyEqual(first.TrainIndices,(1:6)');", "tc.verifyEqual(first.TestIndices,(9:12)');"),
+            "groups": np.repeat(np.arange(1, 11), 2).tolist(), "trainIndices": [*range(8, 16), *range(8)], "testIndices": [*range(16, 20)],
+            "inner": {"method": "time", "initialTrainSize": 6, "testSize": 4, "gap": 2, "folds": 2}, "first": {"trainIndices": [*range(6)], "testIndices": [*range(8, 12)]},
+        },
+        "innerGroupsInTime": {
+            "source": pin(root, "Release013SelectionTest.m", "function nestedBatchGapUsesOriginalCoordinates", "x=(1:19)'; groups=repelem((1:9)',[2;1;3;2;3;1;3;2;2]);", "outer=struct('TrainIndices',[9:15 1:8]','TestIndices',(16:19)');",
+                          "d=struct('Method',\"group-time\",'InitialTrainSize',2,'Gap',1,'TestSize',2,'NumFolds',2);", "t.verifyEqual(first.TrainIndices,(1:3)');", "t.verifyEqual(first.GapIndices,(4:6)');", "t.verifyEqual(first.TestIndices,(7:11)');"),
+            "groups": np.repeat(np.arange(1, 10), [2, 1, 3, 2, 3, 1, 3, 2, 2]).tolist(), "trainIndices": [*range(8, 15), *range(8)], "testIndices": [*range(15, 19)],
+            "inner": {"method": "group-time", "initialTrainSize": 2, "gap": 1, "testSize": 2, "folds": 2}, "first": {"trainIndices": [0, 1, 2], "gapIndices": [3, 4, 5], "testIndices": [*range(6, 11)]},
         },
         "paired": {
             "source": pin(root, paired, "function currentCVAndNestedRunHaveTheSameOuterAppearances", "x=(1:16)'; X=[x cos(x) sin(x/2)]; y=x+cos(x);", 'splits=patworks.modelSelection.makeSplits(16,Method="venetian",NumFolds=4);',

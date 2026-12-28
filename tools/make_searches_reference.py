@@ -32,6 +32,12 @@ tools/check_searches.mjs. Data: tools/fixtures/contract_data.json (36 rows of
               (RMSE; the accuracy of the classifiers) among the settings above,
               and what the choice, refitted on all training rows, predicts of
               the held-out ones. The metric of every split and of all rows.
+  inTime      the same with windows in time at both levels, for PLS1 and knn:
+              the rows were measured in an order drawn here (measured, the
+              place of each row; an order in which each outer window has
+              another choice); 3 outer windows of 6 rows after 18 or more, and
+              in the training rows of each 3 inner windows after 8 or more, 1
+              row between left out, as long as they fit (3, 5 and 7 rows)
   permutations  six row orders drawn here; on the first and the third list
               the statistic of the data as they are and with the references or
               classes in each order: the RMSE of PLS1 with 3 components, the
@@ -191,6 +197,33 @@ def r2(y, p, w=None):
     return float(1 - np.average((y - p) ** 2, weights=w) / np.average((y - np.average(y, weights=w)) ** 2, weights=w))
 
 
+def nested(how, settings, splits, inner):
+    """GridSearchCV inside the training rows of each of `splits`, on `inner(count)`, lists of places among them."""
+    seen = Y if how == "pls" else CLASSES
+    chosen, parts = [], []
+    for train, test in splits:
+        search = GridSearchCV(
+            Pipeline([("step", SNV()), ("model", PLSRegression(scale=False) if how == "pls" else Labelling(how))]),
+            {"model__n_components" if how == "pls" else "model__setting": settings},
+            cv=inner(len(train)),
+            scoring="neg_root_mean_squared_error" if how == "pls" else "accuracy",
+        ).fit(X[train], seen[train])
+        chosen.append(int(search.best_index_))
+        parts.append(np.ravel(search.predict(X[test])))
+    score = rmse if how == "pls" else accuracy_score
+    order, pooled = np.concatenate([test for _, test in splits]), np.concatenate(parts)
+    return {
+        "chosen": chosen, "predictions": pooled.tolist(),
+        "folds": [float(score(seen[test], p)) for (_, test), p in zip(splits, parts)], "pooled": float(score(seen[order], pooled)),
+    }
+
+
+def windows(rows, initial, size, count, gap=0):
+    """Forward windows over `rows`, which stand in the order of time."""
+    first = [initial + gap + k * size for k in range(count)]
+    return [(rows[: at - gap], rows[at : at + size]) for at in first]
+
+
 def main():
     out = {"weights": WEIGHTS.tolist(), "components": COMPONENTS, "classes": CLASSES.tolist(), "designs": {}}
     for name, splits in designs().items():
@@ -240,26 +273,8 @@ def main():
                 warnings.simplefilter("ignore")
                 search.fit(X, CLASSES)
             entry["classifierGrids"][how] = {key: search.cv_results_[f"mean_test_{key}"].tolist() for key in ("accuracy", "balancedAccuracy")}
-        entry["nested"] = {}
-        for how, settings in {"pls": COMPONENTS, **SETTINGS}.items():
-            seen = Y if how == "pls" else CLASSES
-            chosen, parts = [], []
-            for train, test in splits:
-                place = np.arange(len(train))
-                search = GridSearchCV(
-                    Pipeline([("step", SNV()), ("model", PLSRegression(scale=False) if how == "pls" else Labelling(how))]),
-                    {"model__n_components" if how == "pls" else "model__setting": settings},
-                    cv=[(place[place % 3 != k], place[place % 3 == k]) for k in range(3)],
-                    scoring="neg_root_mean_squared_error" if how == "pls" else "accuracy",
-                ).fit(X[train], seen[train])
-                chosen.append(int(search.best_index_))
-                parts.append(np.ravel(search.predict(X[test])))
-            score = rmse if how == "pls" else accuracy_score
-            pooled = np.concatenate(parts)
-            entry["nested"][how] = {
-                "chosen": chosen, "predictions": pooled.tolist(),
-                "folds": [float(score(seen[test], p)) for (_, test), p in zip(splits, parts)], "pooled": float(score(seen[order], pooled)),
-            }
+        thirds = lambda count: [(np.arange(count)[np.arange(count) % 3 != k], np.arange(count)[np.arange(count) % 3 == k]) for k in range(3)]
+        entry["nested"] = {how: nested(how, settings, splits, thirds) for how, settings in {"pls": COMPONENTS, **SETTINGS}.items()}
         for classify in (knn, lda, plsda):
             parts = [classify(SNV().fit(X[train]).transform(X[train]), CLASSES[train], SNV().fit(X[train]).transform(X[test])) for train, test in splits]
             pooled = np.concatenate(parts)
@@ -276,6 +291,13 @@ def main():
         print(f"{name}: {len(splits)} splits; formulas and scikit-learn differ by {apart:.1e}")
         out["designs"][name] = entry
     out["settings"] = SETTINGS
+    in_time = np.random.default_rng(24).permutation(N)
+    outer = windows(in_time, 18, 6, 3)
+    out["inTime"] = {
+        "measured": np.argsort(in_time).tolist(),
+        "splits": [{"trainIndices": train.tolist(), "testIndices": test.tolist()} for train, test in outer],
+        **{how: nested(how, settings, outer, lambda count: windows(np.arange(count), 8, (count - 8 - 1) // 3, 3, gap=1)) for how, settings in {"pls": COMPONENTS, "knn": SETTINGS["knn"]}.items()},
+    }
     orders = [np.random.default_rng(seed).permutation(N) for seed in range(1, 7)]
     out["permutations"] = {"orders": [order.tolist() for order in orders], "designs": {}}
     for name, splits in designs().items():

@@ -8339,7 +8339,10 @@ these three classifiers chooses in every split of the four designs what
 `GridSearchCV` chooses on the same inner folds, with its predictions (PLS1
 1e-11) and scores; around one setting it is `crossValidate` of it, to the bit;
 and it keeps the outer designs of `NestedSelectionExpansionTest` and
-`ParallelNestedValidationTest`.
+`ParallelNestedValidationTest`. With windows in time at both levels, on rows
+that stand in another order, it chooses and scores as `GridSearchCV` in the
+same windows; no row measured later changes what came before; and it gives the
+inner windows of `ChemometricCVTest` and `Release013SelectionTest`.
 `gridSearch` of k-NN, discriminant analysis and PLS-DA with four settings each
 gives the accuracies and balanced accuracies of `GridSearchCV` on these lists
 (1e-12) and its choice, MCC of PLS-DA on iris those of scikit-learn, and one
@@ -8708,6 +8711,9 @@ await pw.plsPathSearch([[], [pw.snv()]], [1, 2, 3], cal, { splits: await pw.make
 // nestedValidate with an inner design of your own, or class-wise inner blinds.
 await pw.nestedValidate(search, cal, { folds: 4, innerSplits: (train) => pw.makeSplits(train.rows, { method: "contiguous", numFolds: 3 }) });
 await pw.nestedValidate(search, cal, { folds: 4, inner: { method: "venetian", folds: 2, labels } });
+// Windows in time outside and inside: no model is judged on a sample older than one it learned.
+const runs = await pw.makeSplits(cal, { method: "time", numFolds: 3, initialTrainSize: 20, testSize: 5, orderBy: "Measured" });
+await pw.nestedValidate(search, cal, { splits: runs, inner: { method: "time", folds: 3, initialTrainSize: 10, testSize: 3 } });   // by "Measured" too
 
 // One machine-readable summary of a fitted model and its checks.
 const { summary, json } = await pw.summarizeWorkflow(fitted, cal, { test, crossValidation: cv });
@@ -8789,9 +8795,19 @@ summary.warnings.map((w) => w.code);   // e.g. patworks:diagnostics:InfluentialA
   "predefined"` takes them as the folds), and an inner design with them (or a
   makeSplits-only method such as "stratified") is made by makeSplits with
   the training rows' groups and the outer fold's seed, as PATworks'
-  buildInnerSplits. The port's searches take fold ids, so inner designs must
-  be partitions (`NESTED_INNER_DESIGN` otherwise); `inner.groups` is refused
-  as in PATworks.
+  buildInnerSplits. `inner` takes every option of makeSplits but the groups
+  and the seed: `numRepeats`, `testFraction`, `initialTrainSize`, `testSize`,
+  `gap`, `orderBy`, `orderAs`. A design that is no more than folds reaches the
+  search as `{ foldIds }` (or as the split options), any other as `{ splits }`,
+  which `gridSearch`, `randomSearch`, `plsPathSearch` and `plsdaPathSearch`
+  take; `outerFolds[k].innerFoldIds` is then null and `innerSplits` lists the
+  splits by the places in `trainIds`. Windows in time, blocks and venetian
+  blinds are made in the order of the dataset, however the outer design lists
+  its rows, as PATworks does. That order need not be time: windows (`method:
+  "time"` or `"group-time"`) go by the column that the outer design was made
+  with (`orderBy` of makeSplits), or by one of their own. A plain list of outer
+  splits names no column. `inner.groups` and `inner.seed` are refused as in
+  PATworks.
 - `plsdaPathSearch`: `scoring` may be a function `(truth, predicted[,
   weights])` with an explicit `direction`; `foldIds` and `splits` (any
   design: stratified, partial or repeated, with `testCounts`,
@@ -11048,9 +11064,10 @@ identifiers. Indices and fold numbers are 0-based.
   outer folds from the split options, `foldIds` or `splits`; with groups its default inner design
   is leave one group out (PATworks: three-fold group k-fold), the dataset's
   groups are always kept together (PATworks: with its `Groups` option), the
-  default inner k-fold uses the port's stream (above); `innerSplits`
-  (InnerSplitsFcn) and the inner `labels` / `foldIds` are taken, but inner
-  designs must be partitions (`NESTED_INNER_DESIGN`).
+  default inner k-fold uses the port's stream (above); a time-ordered inner
+  design goes by the column that ordered the outer one (PATworks: always by
+  the row numbers); a metric of values for a chosen classifier, or the other
+  way round, is refused.
   `permutationTest` refuses more than 100000 shuffles, and its workflow
   calls have no global random stream to seed.
 - **The page's comparison and van der Voet rule** (PATworks' Compare and
@@ -11858,8 +11875,8 @@ identifiers. Indices and fold numbers are 0-based.
     0 (PATworks' resolveSplits: from 1), coded by sorted value as there.
   - Designs that are not partitions (holdout, repeats, time windows) are
     taken as `splits` by `crossValidate`, `gridSearch`, `randomSearch`, `plsPathSearch`,
-    `plsdaPathSearch`, `permutationTest`'s `cv` and `nestedValidate` (outer folds) only; `screenPLS`,
-    `nestedValidate`'s inner folds and `pairedModelComparison` refuse them. `gridSearch` refuses
+    `plsdaPathSearch`, `permutationTest`'s `cv` and `nestedValidate` (outer and inner) only; `screenPLS`,
+    the interval searches and `pairedModelComparison` refuse them. `gridSearch` refuses
     a design that cuts one of its `groups` before it fits anything (PATworks:
     every candidate fails). `screenPLS` has no
     repeated designs.

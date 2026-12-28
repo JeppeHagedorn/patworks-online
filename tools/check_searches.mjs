@@ -1130,6 +1130,126 @@ const freed = (nested) => nested.outerFolds.forEach(({ search }) => search.bestE
   }
 }
 
+console.log("\nnestedValidate: inner designs\n");
+{
+  /** The rows of the dataset that the inner splits of outer fold `k` hold: { trainIndices, testIndices, gapIndices? }. */
+  const inRows = (d, { innerSplits, trainIds }) => innerSplits.map((split) => Object.fromEntries(Object.entries(split).map(([key, places]) => [key, places.map((place) => d.ids.indexOf(trainIds[place]))])));
+
+  // PATworks' tests: windows in the order of the dataset, whatever the order of the outer lists.
+  for (const name of ["innerTime", "innerGroupsInTime"]) {
+    const { groups, trainIndices, testIndices, inner: design, first } = upstream.nested[name];
+    const X = groups.map((_, i) => [i + 1]);
+    const line = small(X, { y: Float64Array.from(X, ([v]) => v ** 2), groups: groups.map(String), groupName: "group" });
+    const one = async (train) => ({ bestEstimator: await P(pw.pls({ components: 1 })).fit(train) });
+    const { outerFolds } = await pw.nestedValidate(one, line, { splits: [{ trainIndices, testIndices }], inner: design });
+    check(`${name}: the rows of the first inner split`, JSON.stringify(inRows(line, outerFolds[0])[0]) === JSON.stringify({ trainIndices: first.trainIndices, testIndices: first.testIndices, ...(first.gapIndices && { gapIndices: first.gapIndices }) }), JSON.stringify(inRows(line, outerFolds[0])[0]));
+  }
+
+  // Windows in time at both levels, of rows that do not stand in the order of time: GridSearchCV.
+  const { inTime } = reference;
+  const day = (place) => `2026-03-${String(1 + place).padStart(2, "0")}`;
+  const dated = study.withSamples([{ name: "Measured", type: "time", values: inTime.measured.map((place) => (place < 31 ? day(place) : `2026-04-0${place - 30}`)) }]);
+  const runs = await pw.makeSplits(dated, { method: "time", numFolds: 3, initialTrainSize: 18, testSize: 6, orderBy: "Measured" });
+  const windowsIn = { method: "time", folds: 3, initialTrainSize: 8, gap: 1 };
+  check("the outer windows are those of the reference", JSON.stringify(runs.splits) === JSON.stringify(inTime.splits));
+  const place = inTime.measured;
+  for (const name of ["pls", "knn"]) {
+    const [make] = SEARCHES[name];
+    const r = await pw.nestedValidate(among(() => [0, 1, 2, 3].map(make), { aggregation: "mean-fold" }), dated, { splits: runs, inner: windowsIn });
+    const expected = inTime[name];
+    check(`${name}: the choices in inner windows are GridSearchCV's`, alike(r.outerFolds.map((fold) => fold.bestIndex), expected.chosen), r.outerFolds.map((fold) => fold.bestIndex).join());
+    within(`${name}: the scores, pooled and each split's`, Math.max(Math.abs(r.score - expected.pooled), apart(r.foldScores, expected.folds)), 1e-11);
+    const early = ({ trainIndices, testIndices }) => Math.max(...trainIndices.map((i) => place[i])) < Math.min(...testIndices.map((i) => place[i]));
+    check(`${name}: no model is judged on a row measured before one it learned, inside or outside`, r.splits.every(early) && r.outerFolds.every((fold) => inRows(dated, fold).length === 3 && inRows(dated, fold).every(early)) && r.warnings.length === 0, r.warnings.join());
+    // The order comes from the outer design, or is asked for; a plain list has none.
+    const asked = await pw.nestedValidate(among(() => [0, 1, 2, 3].map(make), { aggregation: "mean-fold" }), dated, { splits: runs.splits, inner: { ...windowsIn, orderBy: "Measured" } });
+    check(`${name}: the same with a plain list outside and orderBy inside`, textOf(asked.outerFolds.map((fold) => fold.innerSplits)) === textOf(r.outerFolds.map((fold) => fold.innerSplits)) && asked.score === r.score);
+  }
+  const standing = await pw.nestedValidate(inner(), dated, { splits: runs.splits, inner: windowsIn });
+  check("a plain list outside and no orderBy: the order of the dataset", standing.outerFolds.every((fold) => inRows(dated, fold).every(({ trainIndices, testIndices }) => Math.max(...trainIndices) < Math.min(...testIndices))));
+  const lotsAs = study.withSamples([{ name: "Lot no", values: all.map((i) => ["1.10", "1.9", "1.2"][Math.floor(i / 12)]) }]);
+  const labelled = await pw.makeSplits(lotsAs, { method: "time", numFolds: 2, initialTrainSize: 24, testSize: 6, orderBy: "Lot no", orderAs: "label" });
+  const inLots = await pw.nestedValidate(inner(), lotsAs, { splits: labelled, inner: { method: "time", folds: 2, initialTrainSize: 12, testSize: 6 } });
+  check("orderAs goes along: lot 1.2 before 1.9, and 1.10 last", labelled.orderAs === "label" && inRows(lotsAs, inLots.outerFolds[0])[0].trainIndices.every((i) => i >= 24) && inRows(lotsAs, inLots.outerFolds[0]).every(({ testIndices }) => testIndices.every((i) => i >= 12 && i < 24)));
+  check("... and equal entries on both sides of an inner cut are said, with the outer fold", inLots.warnings.filter((text) => /^Inner folds of outer fold [12]: Split 2 \(1\.9\)/.test(text)).length === 2, inLots.warnings.join("\n         "));
+
+  // Nothing after an outer window, and no reference of its test rows, reaches the inner design, the choice or the predictions.
+  let still = true;
+  const forward = (d) => pw.nestedValidate(inner(), d, { splits: runs, inner: windowsIn });
+  const before = await forward(dated);
+  for (const [k, { trainIndices, testIndices }] of runs.splits.entries()) {
+    const X = Float64Array.from(study.X, (v, at) => ([...trainIndices, ...testIndices].includes(Math.floor(at / p)) ? v : 1 + ((3 * at) % 11)));
+    const after = await forward(new pw.Dataset({ ...dated, X, y: study.y.map((v, i) => (trainIndices.includes(i) ? v : 50 + i)) }));
+    still &&= textOf([after.outerFolds[k].search.results, after.outerFolds[k].innerSplits]) === textOf([before.outerFolds[k].search.results, before.outerFolds[k].innerSplits]) && alike(after.splitPredictions[k].values, before.splitPredictions[k].values);
+  }
+  check("no look ahead: later rows change nothing before them", still);
+
+  // Every design of makeSplits: made on the training rows, with their groups and the outer fold's seed, and searched as if it were given by hand.
+  const take = (values, rows) => rows.map((i) => values[i]);
+  const DESIGNED = {
+    "repeats": [study, { folds: 3, numRepeats: 2 }, () => ({ method: "kfold", numFolds: 3, numRepeats: 2 })],
+    "hold-outs": [study, { method: "holdout", testFraction: 0.3, numRepeats: 4 }, () => ({ method: "holdout", testFraction: 0.3, numRepeats: 4 })],
+    "hold-outs by class": [study, { method: "holdout", labels: study.classes }, (rows) => ({ method: "holdout", labels: take(study.classes, rows) })],
+    "windows": [study, { method: "time" }, () => ({ method: "time", numFolds: 3 })],
+    "repeats of whole groups": [grouped, { method: "groups", folds: 3, numRepeats: 2 }, (rows) => ({ method: "group", numFolds: 3, numRepeats: 2, groups: take(lots, rows) })],
+    "hold-outs of whole groups": [grouped, { method: "holdout", numRepeats: 2 }, (rows) => ({ method: "holdout", numRepeats: 2, groups: take(lots, rows) })],
+    "whole groups in time": [grouped, { method: "group-time", folds: 2 }, (rows) => ({ method: "group-time", numFolds: 2, groups: take(lots, rows) })],
+  };
+  for (const [name, [d, design, byHand]] of Object.entries(DESIGNED)) {
+    const outer = d.groups ? await pw.makeSplits(d, { method: "group", numFolds: 3, groups: true }) : { splits: DESIGNS["hold-outs"] };
+    const given = [];
+    const r = await pw.nestedValidate((train, options) => (given.push(options), inner()(train, options)), d, { splits: outer.splits, inner: design, innerSeed: 77 });
+    let same = true;
+    for (const [k, fold] of r.outerFolds.entries()) {
+      const rows = outer.splits[k].trainIndices;
+      const made = await pw.makeSplits(rows.length, { ...byHand(rows), seed: 77 + k });
+      const plain = made.splits.map(({ trainIndices, testIndices, gapIndices }) => ({ trainIndices, testIndices, ...(gapIndices && { gapIndices }) }));
+      const alone = await pw.gridSearch(scatter, counts, d.take(rows), { splits: made });
+      same &&= JSON.stringify(fold.innerSplits) === JSON.stringify(plain) && fold.innerFoldIds === null && JSON.stringify(given[k]) === JSON.stringify({ splits: plain }) && textOf([fold.search.results, fold.bestIndex]) === textOf([alone.results, alone.bestIndex]);
+    }
+    check(`${name}: makeSplits() of the training rows in every outer fold, and the choice of gridSearch() on them`, same);
+  }
+
+  // A function gives any design; what is no more than folds stays folds.
+  const own = await pw.nestedValidate(inner(), study, { ...folds, innerSplits: (train) => [{ trainIndices: train.ids.map((_, i) => i).slice(9), testIndices: [2, 0, 1] }, { trainIndices: [20, 3, 7, 11, 4, 9], testIndices: [1, 2] }] });
+  check("innerSplits: lists of splits in their own order", own.outerFolds.every((fold) => fold.innerFoldIds === null && alike(fold.innerSplits[0].testIndices, [2, 0, 1]) && fold.search.numSplits === 2 && alike(fold.search.testCounts.slice(0, 4), [1, 2, 2, 0])));
+  const asFolds = await pw.nestedValidate(inner(), study, { ...folds, innerSplits: (train) => pw.makeSplits(train, { method: "contiguous", numFolds: 4 }) });
+  const byName = await pw.nestedValidate(inner(), study, { ...folds, inner: { method: "contiguous", folds: 4 } });
+  check("... and one that is no more than folds is these", asFolds.outerFolds.every((fold, k) => !("innerSplits" in fold) && alike(fold.innerFoldIds, byName.outerFolds[k].innerFoldIds) && "foldIds" in fold.inner) && asFolds.score === byName.score);
+
+  // Blinds and blocks go by the dataset too when the outer lists do not.
+  const back = all.slice(0, 27).reverse();
+  for (const [method, fold] of [["contiguous", (i) => Math.floor(i / 9)], ["venetian", (i) => i % 3]]) for (const more of [{}, { labels: all.map(() => "one") }]) {
+    const { outerFolds: [one] } = await pw.nestedValidate(inner(), study, { splits: [{ trainIndices: back, testIndices: all.slice(27) }], inner: { method, folds: 3, ...more } });
+    check(`${method}${more.labels ? ", by makeSplits()" : ""}: folds in the order of the dataset`, alike(one.innerFoldIds, back.map(fold)), one.innerFoldIds.join());
+  }
+
+  // Classifiers in windows, and a search that takes no such design.
+  const votes = await pw.nestedValidate(among(() => [LABELLING.knn(), LABELLING.plsda()]), dated, { splits: runs, inner: windowsIn });
+  check("classifiers in windows inside windows", votes.metrics.accuracy === votes.score && votes.outerFolds.every((fold) => fold.search.method === "splits") && votes.pooledPredictions.labels.length === 18);
+  const path = await pw.nestedValidate((train, options) => pw.plsdaPathSearch(recipes, [1, 2], train, options), study, { ...folds, inner: { method: "holdout", numRepeats: 2 } });
+  check("plsdaPathSearch() takes them", path.outerFolds.every((fold) => fold.innerSplits.length === 2 && fold.search.testCounts.reduce((a, b) => a + b) === fold.innerSplits.flatMap((split) => split.testIndices).length));
+  const spread = await pw.nestedValidate((train, options) => pw.gridSearch(({ k }) => P(pw.kernelPls({ components: k })), { k: [1, 2] }, train, options), study, { ...folds, inner: { method: "holdout", numRepeats: 2 } });
+  check("... and another model, refitted", Number.isFinite(spread.score));
+
+  const says = {
+    "windows that cut a group": [() => pw.nestedValidate(inner(), grouped, { method: "groups", inner: { method: "time", initialTrainSize: 10, testSize: 5, folds: 2 } }), "NESTED_GROUP_LEAKAGE patworks:modelSelection:NestedGroupLeakage: "],
+    "windows that do not fit": [() => pw.nestedValidate(inner(), study, { ...folds, inner: { method: "time", initialTrainSize: 26, testSize: 3 } }), "INVALID_SPLIT patworks:modelSelection:InvalidSplitSettings: Inner design: "],
+    "a gap without time": [() => pw.nestedValidate(inner(), study, { ...folds, inner: { gap: 2 } }), "INVALID_SPLIT patworks:modelSelection:InvalidSplitSettings: Inner design: "],
+    "orderBy without time": [() => pw.nestedValidate(inner(), dated, { ...folds, inner: { method: "venetian", orderBy: "Measured" } }), "INVALID_OPTION : orderBy puts the rows in order"],
+    "repeats of blocks": [() => pw.nestedValidate(inner(), study, { ...folds, inner: { method: "contiguous", numRepeats: 2 } }), "INVALID_SPLIT patworks:modelSelection:InvalidSplitSettings: Inner design: "],
+    "a function that gives nothing": [() => pw.nestedValidate(inner(), study, { ...folds, innerSplits: () => undefined }), "INVALID_SPLIT patworks:modelSelection:InvalidSplits: "],
+    "a function whose splits share a row": [() => pw.nestedValidate(inner(), study, { ...folds, innerSplits: () => [{ trainIndices: [0, 1], testIndices: [1] }] }), "INVALID_SPLIT patworks:modelSelection:InvalidSplits: "],
+    "a function's splits that cut a group": [() => pw.nestedValidate(inner(), grouped, { method: "groups", innerSplits: () => [{ trainIndices: [0, 1, 5, 6, 9, 12, 14], testIndices: [2] }] }), "NESTED_GROUP_LEAKAGE "],
+    "a seed": [() => pw.nestedValidate(inner(), study, { ...folds, inner: { method: "holdout", seed: 1 } }), "NESTED_INNER_DESIGN "],
+    "a search of intervals": [() => pw.nestedValidate((train, options) => pw.intervalPLSSearch(train, { width: 10, ...options }), study, { ...folds, inner: { method: "holdout" } }), "INVALID_OPTION "],
+  };
+  for (const [name, [run, words]] of Object.entries(says)) {
+    const said = await refusal(run);
+    check(`${name}: refused`, said.startsWith(words), said);
+  }
+}
+
 console.log(`\n(${((performance.now() - t0) / 1000).toFixed(1)} s)`);
 console.log(failures ? `\n${failures} check(s) FAILED` : "\nall checks of the searches passed");
 process.exit(failures ? 1 : 0);

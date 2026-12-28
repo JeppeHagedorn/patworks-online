@@ -1881,6 +1881,185 @@
    "scoring": "mae",
    "within": 1e-12
   },
+  "innerTime": {
+   "source": {
+    "file": "tests/ChemometricCVTest.m",
+    "lines": [
+     122,
+     123,
+     124,
+     128,
+     129
+    ],
+    "matlab": [
+     "x=(1:20)'; groups=repelem((1:10)',2);",
+     "outer=struct('TrainIndices',[9:16 1:8]','TestIndices',(17:20)');",
+     "inner=struct('Method',\"time\",'InitialTrainSize',6,'TestSize',4,'Gap',2,'NumFolds',2);",
+     "tc.verifyEqual(first.TrainIndices,(1:6)');",
+     "tc.verifyEqual(first.TestIndices,(9:12)');"
+    ]
+   },
+   "groups": [
+    1,
+    1,
+    2,
+    2,
+    3,
+    3,
+    4,
+    4,
+    5,
+    5,
+    6,
+    6,
+    7,
+    7,
+    8,
+    8,
+    9,
+    9,
+    10,
+    10
+   ],
+   "trainIndices": [
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7
+   ],
+   "testIndices": [
+    16,
+    17,
+    18,
+    19
+   ],
+   "inner": {
+    "method": "time",
+    "initialTrainSize": 6,
+    "testSize": 4,
+    "gap": 2,
+    "folds": 2
+   },
+   "first": {
+    "trainIndices": [
+     0,
+     1,
+     2,
+     3,
+     4,
+     5
+    ],
+    "testIndices": [
+     8,
+     9,
+     10,
+     11
+    ]
+   }
+  },
+  "innerGroupsInTime": {
+   "source": {
+    "file": "tests/Release013SelectionTest.m",
+    "lines": [
+     27,
+     28,
+     29,
+     33,
+     34,
+     35
+    ],
+    "matlab": [
+     "x=(1:19)'; groups=repelem((1:9)',[2;1;3;2;3;1;3;2;2]);",
+     "outer=struct('TrainIndices',[9:15 1:8]','TestIndices',(16:19)');",
+     "d=struct('Method',\"group-time\",'InitialTrainSize',2,'Gap',1,'TestSize',2,'NumFolds',2);",
+     "t.verifyEqual(first.TrainIndices,(1:3)');",
+     "t.verifyEqual(first.GapIndices,(4:6)');",
+     "t.verifyEqual(first.TestIndices,(7:11)');"
+    ]
+   },
+   "groups": [
+    1,
+    1,
+    2,
+    3,
+    3,
+    3,
+    4,
+    4,
+    5,
+    5,
+    5,
+    6,
+    7,
+    7,
+    7,
+    8,
+    8,
+    9,
+    9
+   ],
+   "trainIndices": [
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7
+   ],
+   "testIndices": [
+    15,
+    16,
+    17,
+    18
+   ],
+   "inner": {
+    "method": "group-time",
+    "initialTrainSize": 2,
+    "gap": 1,
+    "testSize": 2,
+    "folds": 2
+   },
+   "first": {
+    "trainIndices": [
+     0,
+     1,
+     2
+    ],
+    "gapIndices": [
+     3,
+     4,
+     5
+    ],
+    "testIndices": [
+     6,
+     7,
+     8,
+     9,
+     10
+    ]
+   }
+  },
   "paired": {
    "source": {
     "file": "tests/PairedModelComparisonTest.m",
