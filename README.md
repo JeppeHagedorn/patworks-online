@@ -4775,7 +4775,7 @@ steps, a regressor and a classifier) is registered in a copy of `web/` and
 runs in `fit`, `predict`, `crossValidate`, the searches, recipes and saved
 files, with its models refitted in every fold and freed after it.
 
-The third module is 1143 kB of WebAssembly (414 kB gzipped) and 238 kB of bindings (written here by `tools/build.sh`).
+The third module is 1144 kB of WebAssembly (415 kB gzipped) and 238 kB of bindings (written here by `tools/build.sh`).
 
 <!-- ---- envelope -->
 ### The predictor envelope
@@ -4932,7 +4932,10 @@ For the good samples that lie outside when there are few, see the table under
 "Robust PCA".
 
 A fit says in its `warnings` when a tenth of the samples or more (at least 3)
-have references beyond the range of those the final regression rests on. **It is
+have references beyond the range of those the final regression rests on, or
+fewer that lie far out: when that range is less than a fifth of the range of all,
+as with a few spiked samples beside many blanks. One reference that is ten times
+too large looks the same, and gets the warning too. **It is
 refused when the samples it rests on all have one reference value**, as when
 three quarters are blanks: PATworks goes on and predicts that value for
 everything, or what the rounding makes of it. A larger `alpha` lets more of the
