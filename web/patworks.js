@@ -15200,7 +15200,9 @@ export function lssvm(options = {}) {
 /**
  * SPORT: sequential preprocessing through orthogonalisation. `views` lists
  * preprocessings of the same spectra ([] for the spectra as they reach the
- * model), `components` one LV count per view (default 1 each; 0 skips one).
+ * model), of any steps that are not fitted yet: they learn from the training
+ * rows in every fit, selectors and filters with their reference values.
+ * `components`: one LV count per view (default 1 each; 0 skips one).
  */
 export function sport(options = {}) {
   const f = "sport()";
@@ -15226,7 +15228,7 @@ function checkRegressorStep(step) {
 }
 
 /** Fit the model of `step` on prepared rows (extras module loaded); `responses`: how many values of `y` a row has, unless it is one. */
-function fitRegressorModel(step, X, y, rows, cols, axis, responses) {
+function fitRegressorModel(step, X, y, rows, cols, responses) {
   const R = xengine().RegressorModel;
   const width = (s) => (s === "auto" ? NaN : s);
   switch (step.op) {
@@ -15238,10 +15240,6 @@ function fitRegressorModel(step, X, y, rows, cols, axis, responses) {
       return R.fitLssvm(X, y, rows, cols, step.gamma, step.kernel, width(step.kernelScale), step.degree, step.coef0, step.scale, step.cacheSizeMB);
     case "LocallyWeightedPLS":
       return R.fitLwPls(X, y, rows, cols, step.components, fromInfinity(step.numNeighbors), fromInfinity(step.localization), step.distanceSpace, step.distance, step.numGlobalComponents ?? NaN, step.scale, responses);
-    case "SPORT": {
-      const views = step.views.map((view) => (view.length ? JSON.parse(engineSteps(view)) : null));
-      return R.fitSport(X, y, rows, cols, Float64Array.from(axis ?? []), JSON.stringify(views), Float64Array.from(step.components));
-    }
     default:
       throw new PatworksError("UNSUPPORTED_PIPELINE", `Unknown regressor ${shown(step.op)}.`);
   }
@@ -15276,7 +15274,7 @@ class FittedRegressor {
     setLayout(this, prepared);
     // The fitted model's properties (PATworks' names in camelCase): see README.
     this.details = Object.freeze(JSON.parse(model.details()));
-    this.warnings = prepared.handle?.laterWarnings?.slice() ?? [];
+    this.warnings = [...(prepared.handle?.laterWarnings ?? []), ...((last.op === "SPORT" && model.warnings) || [])];
     const d = this.details;
     if (last.op === "HuberPLS" && !d.converged) this.warnings.push(`The Huber weights did not settle in ${d.numIterations} passes (weight change ${d.weightChange}); the last fit is kept.`);
     if ((last.op === "HuberPLS" || last.op === "KernelPLS") && d.numComponentsFitted < last.components) {
@@ -15306,9 +15304,9 @@ class FittedRegressor {
     onlyOptions("predict()", others, []);
     if (apart) return rowsApart(this, dataset, "predict()", (data) => this.predict(data));
     const X = regressorRows(this, dataset);
-    const values = Float64Array.from(dataset.rows ? this.#viewed(dataset, () => this.model.predict(X, dataset.rows)) : []);
+    const values = Float64Array.from(dataset.rows ? this.#viewed(dataset, () => this.model.predict(X, dataset.rows, dataset)) : []);
     if (LATER[this.modelType]) familiesPart.now.requirePredicted(this.modelType, values, dataset, Number.isFinite, this.responseNames?.length);
-    return predictionsOf(dataset.ids.slice(), values, this, rowWarnings(this.preprocessor));
+    return predictionsOf(dataset.ids.slice(), values, this, [...rowWarnings(this.preprocessor), ...rowWarnings(this.model)]);
   }
 
   /** Scores of `dataset` (HuberPLS, KernelPLS): { ids, scores (rows x columns, row-major), columns }. */
@@ -15344,7 +15342,7 @@ class FittedRegressor {
   async contributions(dataset) {
     if (this.modelType !== "SPORT") throw new PatworksError("UNSUPPORTED_MODEL", "contributions() is for a pipeline ending with sport().");
     const X = regressorRows(this, dataset);
-    const values = Float64Array.from(this.#viewed(dataset, () => this.model.contributions(X, dataset.rows)));
+    const values = Float64Array.from(this.#viewed(dataset, () => this.model.contributions(X, dataset.rows, dataset)));
     return { ids: dataset.ids.slice(), values, views: this.steps[this.steps.length - 1].views.length, intercept: this.details.yMean };
   }
 
@@ -15380,7 +15378,7 @@ class RegressorPipeline {
       const prepared = fitPreprocessing(this.steps.slice(0, -1), dataset, plan.response);
       let model;
       try {
-        model = later ? later.models[last.op].fit(last, laterInput(dataset, prepared), watch) : fitRegressorModel(last, prepared.X, dataset.y, dataset.rows, prepared.cols, prepared.axis ?? []);
+        model = later ? later.models[last.op].fit(last, laterInput(dataset, prepared), watch) : last.op === "SPORT" ? familiesPart.now.fitViews(last, laterInput(dataset, prepared)) : fitRegressorModel(last, prepared.X, dataset.y, dataset.rows, prepared.cols);
       } catch (error) {
         prepared.handle?.free();
         throw regressorError(error, "FIT_FAILED", dataset, later?.codes);
@@ -15563,7 +15561,7 @@ class FittedStandalone {
  * differs in the unlabelled `target` dataset (another instrument, season,
  * plant): pw.domainInvariantPls({ components, regularization }).fit(source,
  * target). `preprocessing` (steps) is fitted on the source and applied to
- * both. predict(dataset, { domain }) centres on the target mean by default.
+ * both, each with its own groups and columns about the samples. predict(dataset, { domain }) centres on the target mean by default.
  */
 export function domainInvariantPls(options = {}) {
   const f = "domainInvariantPls()";
@@ -15577,7 +15575,7 @@ export function domainInvariantPls(options = {}) {
     options: resolved,
     describe: () => ({ op: "DomainInvariantPLS", version: 1, ...resolved, preprocessing: steps.length ? resolveSteps(steps) : [] }),
     fit: (...args) =>
-      viaExtras(async (source, target) => {
+      onceHere([extraPart, ...laterFiles(steps)], async (source, target) => {
         checkDataset(source, "the source of domainInvariantPls().fit(source, target)");
         if (target === undefined || target === null) throw regressorFailure("patworks:regression:TransferTarget", "Pass a separate unlabeled adaptation dataset as the target: fit(source, target).");
         checkDataset(target, "the target of domainInvariantPls().fit(source, target)");
@@ -15590,11 +15588,11 @@ export function domainInvariantPls(options = {}) {
         const prepared = fitPreprocessing(steps, source, planOf(steps, "domainInvariantPls").response);
         let model;
         try {
-          // Without the target's groups, which no step here reads yet (contract.js: groupsInTarget).
-          const tX = applySteps(prepared.handle, steps, new Dataset({ ...target, groups: null }));
+          const tX = applySteps(prepared.handle, steps, target);
           model = xengine().RegressorModel.fitDiPls(prepared.X, source.y, source.rows, prepared.cols, tX, target.rows, resolved.components, resolved.regularization);
         } catch (error) {
           prepared.handle?.free();
+          if (!target.groups && /:MissingGroupLabels\)$/.test(error.message)) error.message = `The target spectra: ${error.message}`; // (the source had its groups)
           throw regressorError(error, "FIT_FAILED");
         }
         return new FittedStandalone("DomainInvariantPLS", model, source, { handle: prepared.handle, steps });
@@ -19738,7 +19736,7 @@ const familyNeeds = () => ({
 });
 
 /** The machinery that the families share: the chain of steps with one of theirs in it, and their fitted classifier. */
-const familiesPart = laterPart("The later families", () => import("./families.js"), () => ({ ClassPredictions, Dataset, FittedNativeClassifier, LATER, PatworksError, declared, errorOption, fitPreprocessing, laterEntry, laterInput, onlyOptions, preparedRows, regressorError, requireFinite, resolvedLater, rowsApart, answerNames, asksFor, severalPart, withheld, withY, applySteps, checkConfidence, checkReferences, columnsAfter, fittedPca, layoutOf, modelsCall, outlierRow, shown, undefinedLimits, withExtrasModel }));
+const familiesPart = laterPart("The later families", () => import("./families.js"), () => ({ ClassPredictions, Dataset, FittedNativeClassifier, LATER, PatworksError, declared, errorOption, fitPreprocessing, laterEntry, laterInput, onlyOptions, preparedRows, regressorError, requireFinite, resolvedLater, rowsApart, answerNames, asksFor, severalPart, withheld, withY, applySteps, checkConfidence, checkReferences, columnsAfter, fittedPca, layoutOf, modelsCall, outlierRow, shown, undefinedLimits, withExtrasModel, xengine }));
 
 /** laterPart() of a family: its file, with the engine's third module and families.js. */
 const familyPart = (what, load, needs) => laterPart(what, () => Promise.all([load(), morePart.get(), familiesPart.get()]).then(([file]) => file), () => ({ ...familyNeeds(), ...needs?.() }));
@@ -19752,8 +19750,8 @@ function laterStep(step) {
 }
 /** The same of a model or a step. */
 const laterEntry = (step) => (stepName(step?.op) === null ? LATER[step?.op] : laterStep(step));
-/** The part files that `steps` (a model at their end or not) need. */
-const laterFiles = (steps) => [...new Set(steps.map(laterEntry).filter(Boolean))].map((entry) => entry.part);
+/** The part files that `steps` (a model at their end or not) need; the views of sport() are steps too. */
+const laterFiles = (steps) => [...new Set(steps.flatMap((step) => (step?.op === "SPORT" ? [familiesPart, ...laterFiles((step.views ?? []).flat())] : (laterEntry(step)?.part ?? []))))];
 /** A model or step of theirs, however it was written, as its factory makes it. */
 function resolvedLater(step) {
   const { op, version = 1, ...options } = step;

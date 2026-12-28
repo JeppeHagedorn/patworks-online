@@ -7,7 +7,6 @@
 
 use super::{js_error, JsError};
 use patworks_core::json::Value;
-use patworks_core::pipeline::Preprocessing;
 use patworks_core::regressors::di_pls::DiPls;
 use patworks_core::regressors::huber_pls::{HuberPls, HuberPlsOptions};
 use patworks_core::preprocess::portable::encode;
@@ -16,7 +15,7 @@ use patworks_core::regressors::kernel_pls::{KernelPls, KernelPlsOptions};
 use patworks_core::regressors::lssvm::{Lssvm, LssvmOptions};
 use patworks_core::regressors::lw_pls::{DistanceSpace, LwPls, LwPlsOptions};
 use patworks_core::regressors::sbc::{Sbc, SbcOptions};
-use patworks_core::regressors::sport::Sport;
+use patworks_core::regressors::sport::{Sport, SportFit};
 use patworks_core::{Error, Mat};
 use wasm_bindgen::prelude::*;
 
@@ -33,6 +32,38 @@ enum Inner {
 /// A fitted regressor of this group.
 #[wasm_bindgen]
 pub struct RegressorModel(Inner);
+
+/// SPORT while its views are fitted, one after the other, by the caller: a
+/// view is any preprocessing, of this module or not. `finish` gives the model.
+#[wasm_bindgen]
+pub struct SportViews(SportFit);
+
+#[wasm_bindgen]
+impl SportViews {
+    /// `components`: a count for each of the `views`.
+    #[wasm_bindgen(constructor)]
+    pub fn new(y: &[f64], components: &[f64], views: usize) -> Result<SportViews, JsError> {
+        let counts = components
+            .iter()
+            .map(|c| count("components", *c, 0))
+            .collect::<Result<Vec<_>, _>>()?;
+        SportFit::new(y, &counts, views).map(SportViews).map_err(js_error)
+    }
+
+    /// Whether the next view is to be fitted; if not it is skipped.
+    pub fn wants(&mut self) -> bool {
+        self.0.wants()
+    }
+
+    /// The next view's output for the calibration rows, row-major.
+    pub fn add(&mut self, x: &[f64], rows: usize) -> Result<(), JsError> {
+        self.0.add(shaped(x, rows, rows_in(x, rows)?)?).map_err(js_error)
+    }
+
+    pub fn finish(self) -> RegressorModel {
+        RegressorModel(Inner::Sport(self.0.finish()))
+    }
+}
 
 impl RegressorModel {
     /// The KernelPLS model, for its sampleDiagnostics (wave 8, models.rs).
@@ -269,46 +300,6 @@ impl RegressorModel {
             .map_err(js_error)
     }
 
-    /// SPORT: `views_json` is a JSON list with, per view, null (the raw
-    /// spectra) or a list of preprocessing steps; `axis` the spectra's axis
-    /// (empty: none).
-    #[wasm_bindgen(js_name = fitSport)]
-    #[allow(clippy::too_many_arguments)]
-    pub fn fit_sport(
-        x: &[f64],
-        y: &[f64],
-        rows: f64,
-        cols: f64,
-        axis: &[f64],
-        views_json: &str,
-        components: &[f64],
-    ) -> Result<RegressorModel, JsError> {
-        let x = shaped(x, count("rows", rows, 0)?, count("cols", cols, 0)?)?;
-        let parsed = Value::parse(views_json).map_err(js_error)?;
-        let items = parsed.as_array().ok_or_else(|| {
-            js_error(Error::new(
-                "patworks:regression:SpectralView",
-                "Views must be a list.",
-            ))
-        })?;
-        let views = items
-            .iter()
-            .map(|v| match v {
-                Value::Null => Ok(None),
-                other => Preprocessing::from_json(other).map(Some),
-            })
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(js_error)?;
-        let counts = components
-            .iter()
-            .map(|c| count("components", *c, 0))
-            .collect::<Result<Vec<_>, _>>()?;
-        let axis = if axis.is_empty() { None } else { Some(axis) };
-        Sport::fit(&x, y, &views, &counts, axis)
-            .map(|m| RegressorModel(Inner::Sport(m)))
-            .map_err(js_error)
-    }
-
     /// SBC on noise spectra (no responses).
     #[wasm_bindgen(js_name = fitSbc)]
     #[allow(clippy::too_many_arguments)]
@@ -376,7 +367,8 @@ impl RegressorModel {
     }
 
     /// Predictions for row-major rows of the fitted width, every response of
-    /// a row beside each other.
+    /// a row beside each other. SPORT takes what its views make of the rows:
+    /// the blocks of those that were not skipped, one after the other.
     pub fn predict(&self, x: &[f64], rows: usize) -> Result<Vec<f64>, JsError> {
         let m = shaped(x, rows, rows_in(x, rows)?)?;
         match &self.0 {
@@ -384,7 +376,7 @@ impl RegressorModel {
             Inner::Kernel(model) => model.predict(&m),
             Inner::Lssvm(model) => model.predict(&m),
             Inner::Lw(model) => model.predict(&m),
-            Inner::Sport(model) => model.predict(&m).map(|(v, _)| v),
+            Inner::Sport(model) => model.predict(x, rows).map(|(v, _)| v),
             Inner::Sbc(model) => model.predict(&m),
             Inner::DiPls(model) => model.predict(&m, true),
         }
@@ -433,11 +425,10 @@ impl RegressorModel {
         .map_err(js_error)
     }
 
-    /// SPORT: each view's contribution, row-major rows x views.
+    /// SPORT: each view's contribution, row-major rows x views; `x` as in `predict`.
     pub fn contributions(&self, x: &[f64], rows: usize) -> Result<Vec<f64>, JsError> {
-        let m = shaped(x, rows, rows_in(x, rows)?)?;
         match &self.0 {
-            Inner::Sport(model) => model.predict(&m).map(|(_, c)| c.data).map_err(js_error),
+            Inner::Sport(model) => model.predict(x, rows).map(|(_, c)| c.data).map_err(js_error),
             _ => Err(js_error(Error::new(
                 "patworks:estimator:Unsupported",
                 "Only SPORT has contributions.",

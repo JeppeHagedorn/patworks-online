@@ -13,7 +13,7 @@
 //! by tools/check_regressors.mjs.
 
 use patworks_core::json::Value;
-use patworks_core::pipeline::Preprocessing;
+use patworks_core::pipeline::{FittedPreprocessing, Preprocessing};
 use patworks_core::regressors::di_pls::DiPls;
 use patworks_core::regressors::huber_pls::{HuberPls, HuberPlsOptions};
 use patworks_core::regressors::kernel::KernelKind;
@@ -21,8 +21,8 @@ use patworks_core::regressors::kernel_pls::{KernelPls, KernelPlsOptions};
 use patworks_core::regressors::lssvm::{Lssvm, LssvmOptions};
 use patworks_core::regressors::lw_pls::{DistanceSpace, LwPls, LwPlsOptions};
 use patworks_core::regressors::sbc::{Sbc, SbcOptions};
-use patworks_core::regressors::sport::Sport;
-use patworks_core::{Mat, Pls};
+use patworks_core::regressors::sport::{Sport, SportFit};
+use patworks_core::{Error, Mat, Pls};
 
 fn load(path: &str) -> Value {
     let path = format!("{}/{path}", env!("CARGO_MANIFEST_DIR"));
@@ -718,6 +718,56 @@ fn views_of(case: &Value) -> Vec<Option<Preprocessing>> {
         .collect()
 }
 
+/// SPORT with the preprocessing of its views, which the caller fits and applies.
+struct Viewed {
+    model: Sport,
+    fitted: Vec<Option<FittedPreprocessing>>,
+}
+
+impl Viewed {
+    fn fit(
+        x: &Mat,
+        y: &[f64],
+        views: &[Option<Preprocessing>],
+        counts: &[usize],
+    ) -> Result<Viewed, Error> {
+        let mut fit = SportFit::new(y, counts, views.len())?;
+        let mut fitted = Vec::new();
+        for view in views {
+            if !fit.wants() {
+                fitted.push(None);
+                continue;
+            }
+            let (steps, block) = match view {
+                Some(steps) => {
+                    let (f, b) = steps.fit_transform(x, None)?;
+                    (Some(f), b)
+                }
+                None => (None, x.clone()),
+            };
+            fit.add(block)?;
+            fitted.push(steps);
+        }
+        Ok(Viewed {
+            model: fit.finish(),
+            fitted,
+        })
+    }
+
+    fn predict(&self, x: &Mat) -> Result<(Vec<f64>, Mat), Error> {
+        let mut blocks = Vec::new();
+        for (view, fitted) in self.model.views.iter().zip(&self.fitted) {
+            if view.is_some() {
+                blocks.extend(match fitted {
+                    Some(f) => f.transform(x)?.data,
+                    None => x.data.clone(),
+                });
+            }
+        }
+        self.model.predict(&blocks, x.rows)
+    }
+}
+
 #[test]
 fn sport_cases() {
     let fx = fixture();
@@ -733,7 +783,7 @@ fn sport_cases() {
         let kind = text(case, "kind");
         if kind == "error" {
             assert_eq!(
-                Sport::fit(&x, &y, &views, &counts, None).unwrap_err().id,
+                Viewed::fit(&x, &y, &views, &counts).err().unwrap().id,
                 text(case, "error"),
                 "{name}"
             );
@@ -745,17 +795,17 @@ fn sport_cases() {
         let xn = mat(get(case, "Xnew"));
         if kind == "constant" {
             let c = num(get(case, "constant"));
-            let m = Sport::fit(&x, &vec![c; y.len()], &views, &counts, None).unwrap();
-            assert!(m.num_components_fitted().iter().all(|k| *k == 0));
+            let m = Viewed::fit(&x, &vec![c; y.len()], &views, &counts).unwrap();
+            assert!(m.model.num_components_fitted().iter().all(|k| *k == 0));
             close(&m.predict(&xn).unwrap().0, &vec![c; xn.rows], 0.0, name);
             continue;
         }
-        let model = Sport::fit(&x, &y, &views, &counts, None).unwrap();
+        let model = Viewed::fit(&x, &y, &views, &counts).unwrap();
         let (pred, parts) = model.predict(&xn).unwrap();
         let e = get(case, "expect");
         if let Some(f) = opt(e, "fitted") {
             let want: Vec<usize> = vec_of(f).iter().map(|v| *v as usize).collect();
-            assert_eq!(model.num_components_fitted(), want, "{name}");
+            assert_eq!(model.model.num_components_fitted(), want, "{name}");
         }
         if let Some(z) = opt(e, "zeroPart") {
             let k = num(z) as usize;
@@ -775,7 +825,7 @@ fn sport_cases() {
                 );
                 if let Some(t) = opt(e, "partTol") {
                     let sum: Vec<f64> = (0..xn.rows)
-                        .map(|i| model.y_mean + parts.row(i).iter().sum::<f64>())
+                        .map(|i| model.model.y_mean + parts.row(i).iter().sum::<f64>())
                         .collect();
                     close(&pred, &sum, num(t), name);
                 }
@@ -788,7 +838,7 @@ fn sport_cases() {
                     let r = num(get(e, "singleRow")) as usize;
                     let one = model.predict(&xn.select_rows(&[r])).unwrap().0;
                     close(&one, &pred[r..r + 1], num(get(e, "singleTol")), name);
-                    let views: Vec<_> = model.views.iter().flatten().collect();
+                    let views: Vec<_> = model.model.views.iter().flatten().collect();
                     let product: f64 = (0..x.rows)
                         .map(|i| {
                             views[0].model.x_scores.get(i, 0) * views[1].model.x_scores.get(i, 0)

@@ -196,6 +196,11 @@ export function recipeOf(r, name, here, host) {
     if (does.rows.length && !here.groups) outside(`${named} needs the batch of every sample, and ${here.name} has no batches here. They can be set under ${placeOf("Cross-validation")}.`);
     if (does.columns.length) outside(`${named} reads ${host.listed(does.columns.map((name) => `“${short(name, 40)}”`))} of every sample, and the page gives the steps of a recipe the spectra and the batches, no other column of the file.${step.op === "GroupCenter" ? " Written without groupField, it reads the batches." : ""}`);
   }
+  // (The page follows the batches to the steps before the model, not into it.)
+  for (const [k, step] of (model.views ?? []).entries()) {
+    const reader = [step].flat().find((s) => ((does) => does.rows.length || does.columns.length)(declared(s)));
+    if (reader) outside(`View ${k + 1} of ${nameOf(model.op)} has ${reader.op}, which needs more of every sample than its spectrum. The page gives the views the spectra alone; a script can fit it.`);
+  }
   let why = "";
   try {
     controlsOf(r.template.describe(), host.describe, host.limits);

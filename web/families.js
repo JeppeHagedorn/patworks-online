@@ -6,7 +6,7 @@
 // the first pca(). No DOM.
 // docs/ADDING_A_FAMILY.md says how a family uses it.
 
-export function functions({ ClassPredictions, Dataset, FittedNativeClassifier, LATER, PatworksError, declared, errorOption, fitPreprocessing, laterEntry, laterInput, onlyOptions, preparedRows, regressorError, requireFinite, resolvedLater, rowsApart, answerNames, asksFor, severalPart, withheld, withY, applySteps, checkConfidence, checkReferences, columnsAfter, fittedPca, layoutOf, modelsCall, outlierRow, shown, undefinedLimits, withExtrasModel }) {
+export function functions({ ClassPredictions, Dataset, FittedNativeClassifier, LATER, PatworksError, declared, errorOption, fitPreprocessing, laterEntry, laterInput, onlyOptions, preparedRows, regressorError, requireFinite, resolvedLater, rowsApart, answerNames, asksFor, severalPart, withheld, withY, applySteps, checkConfidence, checkReferences, columnsAfter, fittedPca, layoutOf, modelsCall, outlierRow, shown, undefinedLimits, withExtrasModel, xengine }) {
   // ------------------------------------------------------------- steps
   //
   // The engine fits and applies a whole chain of its own steps at once. A step
@@ -304,6 +304,74 @@ export function functions({ ClassPredictions, Dataset, FittedNativeClassifier, L
     }
   }
 
+  // ------------------------------------------------------ the views of sport()
+
+  /**
+   * SPORT on what reaches it (laterInput). A view is preprocessing as any
+   * other: fitted here, with the reference values, the groups and the columns
+   * of the rows, when the engine says that there is something left for it. The
+   * engine's part gets what comes out. Gives the engine's model, which applies
+   * the views too when it is asked about rows (the dataset as they reach it).
+   */
+  function fitViews({ views, components }, { X, y, rows, cols, axis, dataset }) {
+    axis = Float64Array.from(axis ?? new Float64Array(cols).fill(NaN));
+    const seen = (rows, X) => new Dataset({ ...rows, X, axis });
+    const calibration = seen(dataset, X);
+    const fitted = [];
+    const free = () => fitted.splice(0).forEach((view) => view?.handle?.free());
+    const fit = new (xengine().SportViews)(y, Float64Array.from(components), views.length);
+    let model;
+    try {
+      for (const steps of views) {
+        if (!fit.wants()) {
+          fitted.push(null);
+          continue;
+        }
+        const made = fitPreprocessing(steps, calibration, "numeric");
+        fitted.push({ steps, handle: made.handle });
+        fit.add(made.X, rows);
+      }
+      model = fit.finish();
+      // (That a view adds nothing is known only when it has been fitted.)
+      JSON.parse(model.details()).numComponentsFitted.forEach((count, k) => {
+        if (count) return;
+        fitted[k]?.handle?.free();
+        fitted[k] = null;
+      });
+    } catch (error) {
+      free();
+      if (model) model.free();
+      else fit.free();
+      throw error;
+    }
+    const said = (of) => fitted.flatMap((view, k) => (view?.handle?.[of] ?? []).map((text) => `View ${k + 1}: ${text}`));
+    /** What the engine reads of the rows of `dataset`, whose spectra are `X` where they reach the model. */
+    const blocks = (X, dataset) => {
+      const data = seen(dataset, X);
+      const parts = fitted.filter(Boolean).map(({ steps, handle }) => applySteps(handle, steps, data));
+      const all = new Float64Array(parts.reduce((n, part) => n + part.length, 0));
+      parts.reduce((at, part) => (all.set(part, at), at + part.length), 0);
+      return all;
+    };
+    const engines = Object.getPrototypeOf(model);
+    const own = {
+      warnings: said("laterWarnings"),
+      rowWarnings: [],
+      predict(X, rows, dataset) {
+        const values = engines.predict.call(model, blocks(X, dataset), rows);
+        model.rowWarnings = said("rowWarnings");
+        return values;
+      },
+      contributions: (X, rows, dataset) => engines.contributions.call(model, blocks(X, dataset), rows),
+      free() {
+        free();
+        engines.free.call(model);
+      },
+    };
+    for (const [name, value] of Object.entries(own)) Object.defineProperty(model, name, { value, writable: true });
+    return model;
+  }
+
   // ---------------------------------------------- the model that steps end in
 
   const OUTLIER_LIMITS = ["t2", "t2Calibration", "q", "qChiSquare", "qPercentile", "dmodx"];
@@ -529,5 +597,5 @@ export function functions({ ClassPredictions, Dataset, FittedNativeClassifier, L
     };
   }
 
-  return { FittedLaterClassifier, fitChain, outlierJudge, modelOfSteps, bothScores, blocksFrom, requirePredicted, grown, referencesOf, columnOf, squaredRows, shapeOf, everyResponse };
+  return { FittedLaterClassifier, fitChain, fitViews, outlierJudge, modelOfSteps, bothScores, blocksFrom, requirePredicted, grown, referencesOf, columnOf, squaredRows, shapeOf, everyResponse };
 }

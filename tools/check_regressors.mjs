@@ -380,6 +380,88 @@ for (const c of upstream.sport) {
   f.dispose();
 }
 
+console.log("  SPORT: a view is any unfitted preprocessing (SPORT.m: Views{k}.fitTransform(X, y, Metadata=...))");
+{
+  const beer = pw.datasets.fromJSON(JSON.parse(readFileSync(new URL("../web/data/beer.json", import.meta.url), "utf8"))).window(1100, 1400);
+  const batched = (d) => new pw.Dataset({ ...d, groups: d.ids.map((_, i) => `batch ${(i * 7) % 3}`), groupName: "batch" });
+  const [cal, test] = [batched(beer.role("calibration")), batched(beer.role("test"))];
+  /** What `steps` give of the rows of `data`, fitted on `train` as the first part of a pipeline. */
+  const output = async (steps, train, data) => {
+    if (!steps.length) return { train: train.X, data: data.X };
+    const f = await pw.pipeline(...steps, pw.pls({ components: 1 })).fit(train);
+    const read = (d) => Float64Array.from(f.preprocessor.transformGrouped?.(d.X, d.rows, Uint32Array.from(d.groups, (g) => f.preprocessor.prepGroupNames?.indexOf(g) ?? 0), d) ?? f.preprocessor.transform(d.X, d.rows, d));
+    const out = { train: read(train), data: read(data) };
+    f.dispose();
+    return out;
+  };
+  const matrix = (X, rows) => Array.from({ length: rows }, (_, i) => Array.from(X.subarray((i * X.length) / rows, ((i + 1) * X.length) / rows)));
+  const dot = (a, b) => a.reduce((t, v, i) => t + v * b[i], 0);
+  /** SPORT by its definition: pls() of every centred block without what the earlier scores (at right angles) say of it, on what they left of the response. */
+  async function byHand(views, counts, train, data) {
+    let left = Array.from(train.y);
+    const mean = left.reduce((t, v) => t + v, 0) / left.length;
+    left = left.map((v) => v - mean);
+    const scores = [];
+    const newScores = [];
+    const parts = [];
+    for (const [k, steps] of views.entries()) {
+      const out = await output(steps, train, data);
+      const [A, B] = [matrix(out.train, train.rows), matrix(out.data, data.rows)];
+      const centre = A[0].map((_, j) => A.reduce((t, row) => t + row[j], 0) / A.length);
+      for (const M of [A, B]) for (const row of M) row.forEach((v, j) => (row[j] = v - centre[j]));
+      const priors = scores.map((t) => A[0].map((_, j) => A.reduce((sum, row, i) => sum + t[i] * row[j], 0) / dot(t, t)));
+      for (const [M, T] of [[A, scores], [B, newScores]]) M.forEach((row, i) => T.forEach((t, a) => row.forEach((v, j) => (row[j] = v - t[i] * priors[a][j]))));
+      const f = await pw.pipeline(pw.pls({ components: counts[k] })).fit(datasetOf(A, left));
+      const [own, next] = [datasetOf(A, left), datasetOf(B, null, "new", "N")];
+      const fitted = (await f.predict(own)).values;
+      left = left.map((v, i) => v - fitted[i]);
+      parts.push(Array.from((await f.predict(next)).values));
+      for (const [d, T] of [[own, scores], [next, newScores]]) {
+        const { scores: t } = await f.transform(d);
+        for (let a = 0; a < counts[k]; a++) T.push(Array.from({ length: d.rows }, (_, i) => t[i * counts[k] + a]));
+      }
+      f.dispose();
+    }
+    return { parts, values: parts[0].map((_, i) => mean + parts.reduce((t, part) => t + part[i], 0)) };
+  }
+  const every = {
+    "SNIPBaseline": pw.snipBaseline({ maxHalfWidth: 20 }), "WaveletDenoiser": pw.waveletDenoiser(), "GaussianSmoother": pw.gaussianSmoother(), "SplineBaseline": pw.splineBaseline(), "VSN": pw.vsn(),
+    "PCA": pw.pca({ numComponents: 5 }), "OSC, which learns the references": pw.osc(), "CovSelSelector, which learns them": pw.covSelSelector({ topK: 20 }), "GroupCenter(within), which reads the batches": pw.groupCenterStep(),
+    "FeatureUnion": pw.featureUnion([["a", pw.snv()], ["b", pw.pca({ numComponents: 2 })]]), "RobustPCA, of a later family": pw.robustPca({ numComponents: 4 }),
+  };
+  for (const [name, step] of Object.entries(every)) {
+    const views = [[], [pw.snv(), step]];
+    const template = pw.pipeline(pw.sport({ views, components: [2, 2] }));
+    const f = await template.fit(cal);
+    const [p, parts, hand] = [(await f.predict(test)).values, await f.contributions(test), await byHand(views, [2, 2], cal, test)];
+    check(`${name}: predictions and contributions by the definition`, Math.max(relWorst(p, hand.values), relWorst(parts.values, hand.parts[0].flatMap((v, i) => [v, hand.parts[1][i]]))), 1e-7);
+    const cv = await pw.crossValidate(template, cal, { folds: 4 });
+    const folds = [0, 1, 2, 3].map((k) => [cal.take([...cal.ids.keys()].filter((i) => cv.foldIds[i] !== k)), cal.take([...cal.ids.keys()].filter((i) => cv.foldIds[i] === k))]);
+    const refits = await Promise.all(folds.map(async ([train, held]) => { const { values } = await fitPredict(template, train, held); return held.ids.map((id, i) => [id, values[i]]); }));
+    const byId = new Map(refits.flat());
+    const reopened = pw.openRecipe(JSON.stringify(pw.recipe({ study: beer, window: [1100, 1400], template }))).template;
+    const again = (await fitPredict(reopened, cal, test)).values;
+    truth(`${name}: every fold fits the view anew, and a recipe holds it, bit for bit`, cal.ids.every((id, i) => Object.is(byId.get(id), cv.predictions.values[i])) && again.every((v, i) => Object.is(v, p[i])));
+    f.dispose();
+  }
+  const within = pw.pipeline(pw.sport({ views: [[], [pw.groupCenterStep()]], components: [2, 2] }));
+  const without = async (run) => {
+    try {
+      await run();
+      return "no error";
+    } catch (error) {
+      return error.code === "INVALID_STEP" && /\(patworks:preprocessing:MissingGroupLabels\)$/.test(error.message) ? 0 : `${error.code}: ${error.message}`;
+    }
+  };
+  const f = await within.fit(cal);
+  typed("a view that centres each batch says so of spectra without batches, in fit()", await without(() => within.fit(new pw.Dataset({ ...cal, groups: null }))));
+  typed("... and in predict()", await without(() => f.predict(new pw.Dataset({ ...test, groups: null }))));
+  f.dispose();
+  const unused = await pw.pipeline(pw.sport({ views: [[pw.groupCenterStep()], []], components: [0, 2] })).fit(new pw.Dataset({ ...cal, groups: null }));
+  truth("a view of 0 components is not fitted (zeroViewsAreNeverFittedOrTransformed)", unused.details.numComponentsFitted.join() === "0,2" && (await unused.predict(new pw.Dataset({ ...test, groups: null }))).values.length === test.rows);
+  unused.dispose();
+}
+
 console.log("  MultiBlockRegressor");
 for (const c of upstream.multiBlock) {
   const model = pw.multiBlockRegressor({ estimator: pw.pls(c.estimator), ...(c.options ?? {}) });
@@ -639,10 +721,11 @@ console.log("\nWith selectors, orthogonal filters, smoothers and the main line's
   truth("splitConformal of a kernelPls pipeline fits and predicts", !!conformal.value, conformal.error?.message);
   const supporting = await P(pw.pls({ components: 2 })).fit(cal);
   for (const [what, run, id] of [
-    ["a SPORT view with OSC", async () => pw.sport({ views: [[pw.osc()]] }), "patworks:regression:SpectralView"],
+    ["a SPORT view with a selector that learns classes", async () => pw.sport({ views: [[pw.foldPLSSelector({ supportModel: pw.plsda({ components: 2 }) })]] }), null],
+    ["a SPORT view with VIPSelector, which holds a fitted model", async () => pw.sport({ views: [[pw.vipSelector(supporting)]] }), "patworks:regression:SpectralView"],
+    ["a SPORT view with a model", async () => pw.sport({ views: [[pw.pls({ components: 2 })]] }), "patworks:regression:SpectralView"],
     ["a SPORT view with SavGol along the samples", async () => pw.sport({ views: [[], [pw.snv(), pw.savgol({ window: 5, polyOrder: 2, dimension: 1 })]] }), "patworks:regression:SpectralView"],
     ["a SPORT view with SavGol along the samples, as a recipe spells it", async () => pw.sport({ views: [[{ op: "SG", Window: 5, PolyOrder: 2, Dimension: 1 }]] }), "patworks:regression:SpectralView"],
-    ["a SPORT view with SNIPBaseline", async () => pw.sport({ views: [[pw.snipBaseline()]] }), "patworks:regression:SpectralView"],
     ...Object.entries({
       "SavGol along the samples": pw.savgol({ window: 5, polyOrder: 2, dimension: 1 }),
       "ModifiedSincFilter along the samples": pw.modifiedSincFilter({ window: 11, dimension: 1 }),

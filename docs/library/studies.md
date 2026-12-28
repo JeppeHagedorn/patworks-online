@@ -228,7 +228,7 @@ print(`error of the others ${await rmse(fitted)}; bias corrected ${await correct
 | --- | --- | --- | --- |
 | components | Latent variables | components | as many as your PLS model has |
 | regularization | Weight of the penalty on directions whose variance differs between the two sets; what a number means depends on the units of the spectra and of the response | | 0, then factors of 10 until something changes |
-| preprocessing | Steps before the model, fitted on the calibration and applied to both sets | | the steps of your PLS model |
+| preprocessing | Steps before the model, fitted on the calibration and applied to both sets; one that reads batches needs them in both | | the steps of your PLS model |
 
 <!-- expect: mean content: calibration -?\d+\.\d{4}, new spectra -?\d+\.\d{4} -->
 <!-- expect: PLS as it is: error \d+\.\d{4} -->

@@ -5,7 +5,8 @@
 // the user's and what is known of each sample, and pw.groupCenterStep() with a
 // groupField, the centre of each of the groups that a column names. And its
 // steps that read the axis: pw.spectralRegistration(),
-// pw.piecewiseSpectralRegistration() and pw.interpolateAxisStep().
+// pw.piecewiseSpectralRegistration() and pw.interpolateAxisStep(), and what
+// domainInvariantPls() gives its steps of source and target.
 //
 //   node tools/check_columns.mjs
 //
@@ -829,7 +830,6 @@ console.log("\nWhat is advised, and only where it helps\n");
   const routes = {
     bootstrapPLS: (step) => pw.bootstrapPLS(pw.pipeline(step, pls2), grouped, { numBootstraps: 50 }),
     bootstrapPCA: (step) => pw.bootstrapPCA({ components: 2, steps: [step] }, grouped, { numBootstraps: 50 }),
-    domainInvariantPls: (step) => pw.domainInvariantPls({ preprocessing: [step] }).fit(grouped, later.withGroups("Instrument")),
     screenPLS: (step) => pw.screenPLS({ first: [step] }, [1, 2], grouped, { folds: 3 }),
     mccvOutlierMap: (step) => pw.mccvOutlierMap(pw.pipeline(step, pls2), grouped, { numResamples: 20 }),
     intervalPLSSearch: (step) => pw.intervalPLSSearch(grouped, { steps: [step], width: 10 }),
@@ -847,7 +847,7 @@ console.log("\nWhat is advised, and only where it helps\n");
       if (!(await byColumn).includes("GroupCenter") || (await byColumn).includes("withGroups()") !== runs) wrong.push(`${name}, ${mode}: ${await byColumn} / ${await byGroups}`);
     }
   }
-  check(`a route that refuses a groupField names withGroups() exactly where the step without it runs there (in ${ran} of 18 cases)`, !wrong.length && ran === 17, wrong.join("\n      "));
+  check(`a route that refuses a groupField names withGroups() exactly where the step without it runs there (in ${ran} of 16 cases)`, !wrong.length && ran === 16, wrong.join("\n      "));
 
   const id = (name) => `INVALID_OPTION patworks:adaptation:${name}`;
   const advice = "{ factor:";
@@ -998,6 +998,27 @@ console.log("\nRegistration: what is refused\n");
     f.dispose();
     own.dispose();
   }
+}
+
+console.log("\ndomainInvariantPls(): its steps know the rows of source and target (Metadata and TargetMetadata of DomainInvariantPLS.m)\n");
+{
+  const target = new pw.Dataset({ ...unseen, y: new Float64Array(9).fill(NaN), groups: unseen.groups.slice().reverse() });
+  const centred = pw.domainInvariantPls({ components: 2, preprocessing: [pw.snv(), pw.groupCenterStep()] });
+  const f = await centred.fit(bands, target);
+  const apartFrom = await pw.fitSteps([pw.snv(), pw.groupCenterStep()], bands);
+  const byHand = await pw.domainInvariantPls({ components: 2 }).fit(await apartFrom.transform(bands), await apartFrom.transform(target));
+  check("groupCenterStep() in mode within: every row by the mean of its own batch, in both", same((await f.predict(target)).values, (await byHand.predict(await apartFrom.transform(target))).values));
+  const mixed = await centred.fit(bands, new pw.Dataset({ ...target, groups: unseen.groups }));
+  check("... other batches of the target give another model", !same((await mixed.predict(target)).values, (await f.predict(target)).values));
+  const none = (d) => new pw.Dataset({ ...d, groups: null });
+  await refuses("a target without batches is refused, and named", () => centred.fit(bands, none(target)), "INVALID_STEP", "The target spectra: ", "MissingGroupLabels");
+  await refuses("a source without them", () => centred.fit(none(bands), target), "INVALID_STEP", "MissingGroupLabels");
+  await refuses("new spectra without them", () => f.predict(none(unseen)), "INVALID_STEP", "MissingGroupLabels");
+  await refuses("a batch of the target that the source does not have", () => centred.fit(bands, new pw.Dataset({ ...target, groups: target.groups.map((g, i) => (i ? g : "new")) })), "INVALID_STEP patworks:preprocessing:UnseenGroup", "m2-0", "unseenGroup");
+  const column = (d) => none(d).withSamples([{ name: "Line", values: d.groups.slice() }]);
+  const byColumn = await pw.domainInvariantPls({ components: 2, preprocessing: [pw.snv(), pw.groupCenterStep({ groupField: "Line" })] }).fit(column(bands), column(target));
+  check("a groupField reads the column of each of the two", same((await byColumn.predict(column(target))).values, (await f.predict(target)).values));
+  for (const m of [f, byHand, mixed, byColumn, apartFrom]) m.dispose();
 }
 
 finish();

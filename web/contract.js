@@ -574,8 +574,6 @@ export const REFUSALS = {
   },
 
   // ---- raised by the engine in the fit
-  /** domainInvariantPls applies its steps to the target spectra without their groups. */
-  groupsInTarget: { code: "INVALID_STEP", id: null, reason: "rows", applies: (s) => s.rows.some((f) => f.at === "fit+predict"), message: () => "Provide one known group ID per row (groups). (patworks:preprocessing:MissingGroupLabels)", upstream: false, opens: "A5", by: "engine" },
   noResponseInPca: { code: "INVALID_STEP", id: "patworks:preprocessing:MissingResponse", reason: "no-response", applies: (s) => s.response === "numeric", message: () => "This projection requires calibration responses Y. (patworks:preprocessing:MissingResponse)", upstream: true, opens: null, by: "engine" },
   /** The library is on the wavelengths. The engine compares widths, which a composite can leave as they were. */
   libraryAfterFeatures: {
@@ -744,15 +742,6 @@ export const REFUSALS = {
     upstream: true,
     opens: null,
   },
-  chainInView: {
-    ...invalid,
-    id: "patworks:regression:SpectralView",
-    reason: "chain",
-    applies: isChained,
-    message: (s) => `SPORT views take the plain preprocessing steps (pw.snv(), pw.step("SavGol", ...)); ${onlyPlain(s)} is not ported in views (selectors, orthogonal filters and the baselines and smoothers of pw.fitStep run in pipelines). (patworks:regression:SpectralView)`,
-    upstream: false,
-    opens: null,
-  },
   /** The later families' steps are fitted between the engine's chains (families.js), so a route that hands the whole chain to the engine cannot hold one. */
   laterInEngine: {
     ...unsupported,
@@ -909,10 +898,10 @@ export const ROUTES = {
   selectSamples: { missing: "step", model: null, refuse: ["selectedReferences", "smoothedReferences"], where: "selectSamples()" },
   preprocess: { model: null, refuse: ["laterInEngine", "filterInPreprocess", "learnerInPreprocess", "selectorInPreprocess", "smootherInPreprocess", "compoundInPreprocess"], where: "preprocess()" },
   fitSteps: { missing: "step", model: null, refuse: ["chainInFitSteps"], where: "fitSteps()" },
-  sportView: { model: null, refuse: ["samplesInView", "fittedInView", "chainInView"], where: "a sport() view" },
+  sportView: { model: null, refuse: ["samplesInView", "fittedInView"], where: "a sport() view" },
   normalizationReport: { model: null, refuse: ["chainInReport"], where: "normalizationReport" },
   multiBlockRegressor: { model: null, responses: "several", refuse: [], where: "multiBlockRegressor()", kinds: ["regression"], notTaken: invalidTemplate },
-  domainInvariantPls: { model: null, refuse: ["laterInEngine", "samplesInView", "fittedInView", "groupsInTarget"], where: "domainInvariantPls()" },
+  domainInvariantPls: { model: null, refuse: ["samplesInView", "fittedInView"], where: "domainInvariantPls()" },
 };
 
 /** The models with missingX: "em". */

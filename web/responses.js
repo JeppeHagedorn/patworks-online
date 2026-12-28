@@ -459,7 +459,7 @@ export function functions({ checkFoldGroups, checkSplitGroups, classMetric, Clas
   /** How each model learns several responses: its fit on the prepared rows, the class of what is fitted, and how an error of the engine is typed. */
   const separately = (run, Fitted, failed, shared) => ({ fit: (step, X, data, cols) => new ModelPerResponse(data, (y) => run(step, X, y, data.rows, cols), shared), Fitted, failed });
   const linear = separately((step, ...given) => core.REGRESSIONS[step.op].fit(xengine(), step, ...given), FittedSeveralPipeline, modelError);
-  const joint = { fit: (step, X, { Y, rows, responseNames }, cols) => fitRegressorModel(step, X, Y, rows, cols, [], responseNames.length), Fitted: FittedSeveralRegressor, failed: (error, fallback, data) => regressorError(error, fallback, data) };
+  const joint = { fit: (step, X, { Y, rows, responseNames }, cols) => fitRegressorModel(step, X, Y, rows, cols, responseNames.length), Fitted: FittedSeveralRegressor, failed: (error, fallback, data) => regressorError(error, fallback, data) };
   const LEARNERS = {
     pls1: { fit: (step, X, data, cols) => fitPls2(step, X, data.Y, data.rows, cols, data.responseNames.length), Fitted: FittedSeveralPipeline, failed: modelError },
     pcr: linear,

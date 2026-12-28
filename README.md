@@ -2896,7 +2896,12 @@ response or [several](#several-responses), the others one.
 - **SPORT** (Roger, Biancolillo & Marini 2020) fits a PLS1 on each
   preprocessing view in turn, on what the previous views left of `y`, after
   removing their scores from the view; a view of `[]` is the spectra as they
-  reach the model, and a count of 0 skips a view.
+  reach the model, and a count of 0 skips a view. A view takes any steps that
+  are not fitted yet, also selectors, filters, `pca()`, `groupCenterStep()`,
+  `featureUnion()` and the steps of the later families; they are fitted with the
+  reference values, the groups and the columns of the training rows, in every
+  fold anew. Checked by the definition of the method, written out with `pls()`,
+  for eleven such steps (to 10⁻¹⁵), and against every step before `sport()`.
 - **SBC** (Marbach 2005) needs no references: `b = S⁺g / (g'S⁺g)` from the
   covariance `S` of spectra in which the analyte does not vary (plus
   `regularization · trace(S)/p`; `numNoiseComponents` leading directions, 0
@@ -2909,7 +2914,9 @@ response or [several](#several-responses), the others one.
   labelled source and the unlabelled target: `w ← V diag(1 / (1 + γ|λ| /
   y'y)) V'X'y` with `V diag(λ) V'` the difference of the two covariances;
   `regularization: 0` is PLS. Each domain is centred on its own mean;
-  `preprocessing` steps are fitted on the source and applied to both.
+  `preprocessing` steps are fitted on the source and applied to both, each
+  with its own groups and columns about the samples: `groupCenterStep()`
+  centres every row by the mean that its batch has in the source.
 - **MultiBlockRegressor** (Westerhuis et al. 1998) matches blocks by sample
   id (`join: "strict"`, every block has every sample, or `"inner"`, the
   common ones, reported as `trainingSampleIds`), preprocesses each block on
@@ -4068,7 +4075,7 @@ steps of a pipeline, and `modelSelection.screenPLSDA`.
 - **Refused, by name** (`UNSUPPORTED_PIPELINE`, or `INVALID_OPTION` where the
   place takes options): the interval searches and `cls()` / `pacls()` with
   given `pureSpectra` behind computed features, which stand at no wavelength;
-  views of `sport()` and `preprocess()`, which run plain steps only; a PCA before a bootstrapped
+  `preprocess()`, which runs plain steps only; a PCA before a bootstrapped
   model, whose components may change sign or order between resamples;
   `pca({ missingX: "em" })` as a step (put `fittedImputerStep()` first).
 - **The order of steps.** A step behind a composite sees the joined columns as
@@ -12678,15 +12685,14 @@ identifiers. Indices and fold numbers are 0-based.
   one response each but for KernelPLS, LocallyWeightedPLS, LSSVM, MultiBlockRegressor and PredictionEnsemble, which take several as PATworks' do; no `NJobs`, `Metadata`, persistence or fitted
   templates, and no `score`/`diagnostics` methods but the ensemble's `score` and those of the
   multi-block model (`pw.evaluate` scores the predictions). SBC's `fit(noise)` takes no responses, so PATworks'
-  `NoiseCalibrationOnly` error cannot arise. SPORT's views take the
-  start module's plain preprocessing steps only (no selectors, orthogonal
-  filters or the steps of the baselines and smoothers section:
-  `patworks:regression:SpectralView`, naming the step), and as in PATworks
-  no filter along the samples (`dimension: 1`); di-PLS's `preprocessing`
-  refuses such a filter too, and a step that holds a fitted model
-  (`vipSelector`, `srSelector`), also in a branch, under the same id; the five pipeline
-  models take all of them before the model, each refitted per training
-  fold. MultiBlockRegressor
+  `NoiseCalibrationOnly` error cannot arise. SPORT's views and
+  di-PLS's `preprocessing` take every unfitted step, and as in PATworks
+  no filter along the samples (`dimension: 1`) and no step that holds a fitted model
+  (`vipSelector`, `srSelector`), also in a branch
+  (`patworks:regression:SpectralView`). PATworks' di-PLS gives a target without
+  metadata that of the source; here a step that reads groups then refuses the
+  target. The PLS model, the fitted steps and the PriorScoreCoefficients of
+  SPORT's views are not given. MultiBlockRegressor
   takes an object of named blocks (datasets or `{ X, ids }`) instead of
   `SpectralData` blocks and PATworks' `BlockSpec`, and predicts in the first
   block's order. PredictionEnsemble's `cvWeighting` folds are this port's
@@ -13112,8 +13118,10 @@ identifiers. Indices and fold numbers are 0-based.
   - `screenPLS` and `screenPLSDA` report no variables for a pipeline that
     computes features; PATworks reports all of them when the number of features
     happens to equal the number of variables.
-  - `pca()` with `missingX: "em"` or solver "randomized" is no step yet, and
-    composites are refused in the views of `sport()`.
+  - `pca()` with `missingX: "em"` is no step. `pcaImputerStep()` with as many
+    components before a `pca()` gives the scores of the calibration spectra that
+    "em" gives; new spectra with gaps are filled first and scored then, so
+    their scores differ a little from those of "tsr" (`tools/check_impute.mjs`).
 - **screenPLSDA** takes the folds of `screenPLS` and stratified ones, or
   `splits`, and no `Metadata`, `NJobs`, inspector or plots. A step
   that learns from a numeric response stops the screen before the first fit, also

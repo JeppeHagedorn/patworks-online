@@ -14346,7 +14346,7 @@ export class RegressorModel {
         }
     }
     /**
-     * SPORT: each view's contribution, row-major rows x views.
+     * SPORT: each view's contribution, row-major rows x views; `x` as in `predict`.
      * @param {Float64Array} x
      * @param {number} rows
      * @returns {Float64Array}
@@ -14540,7 +14540,8 @@ export class RegressorModel {
     }
     /**
      * Predictions for row-major rows of the fitted width, every response of
-     * a row beside each other.
+     * a row beside each other. SPORT takes what its views make of the rows:
+     * the blocks of those that were not skipped, one after the other.
      * @param {Float64Array} x
      * @param {number} rows
      * @returns {Float64Array}
@@ -14645,44 +14646,6 @@ export class RegressorModel {
             const ptr2 = passStringToWasm0(kernel, wasm.__wbindgen_export_0, wasm.__wbindgen_export_2);
             const len2 = WASM_VECTOR_LEN;
             wasm.regressormodel_fitLssvm(retptr, ptr0, len0, ptr1, len1, rows, cols, gamma, ptr2, len2, kernel_scale, degree_value, coef0, scale, cache_size_mb);
-            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
-            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
-            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
-            if (r2) {
-                throw takeObject(r1);
-            }
-            return RegressorModel.__wrap(r0);
-        } finally {
-            wasm.__wbindgen_add_to_stack_pointer(16);
-        }
-    }
-    /**
-     * SPORT: `views_json` is a JSON list with, per view, null (the raw
-     * spectra) or a list of preprocessing steps; `axis` the spectra's axis
-     * (empty: none).
-     * @param {Float64Array} x
-     * @param {Float64Array} y
-     * @param {number} rows
-     * @param {number} cols
-     * @param {Float64Array} axis
-     * @param {string} views_json
-     * @param {Float64Array} components
-     * @returns {RegressorModel}
-     */
-    static fitSport(x, y, rows, cols, axis, views_json, components) {
-        try {
-            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
-            const ptr0 = passArrayF64ToWasm0(x, wasm.__wbindgen_export_0);
-            const len0 = WASM_VECTOR_LEN;
-            const ptr1 = passArrayF64ToWasm0(y, wasm.__wbindgen_export_0);
-            const len1 = WASM_VECTOR_LEN;
-            const ptr2 = passArrayF64ToWasm0(axis, wasm.__wbindgen_export_0);
-            const len2 = WASM_VECTOR_LEN;
-            const ptr3 = passStringToWasm0(views_json, wasm.__wbindgen_export_0, wasm.__wbindgen_export_2);
-            const len3 = WASM_VECTOR_LEN;
-            const ptr4 = passArrayF64ToWasm0(components, wasm.__wbindgen_export_0);
-            const len4 = WASM_VECTOR_LEN;
-            wasm.regressormodel_fitSport(retptr, ptr0, len0, ptr1, len1, rows, cols, ptr2, len2, ptr3, len3, ptr4, len4);
             var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
             var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
             var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
@@ -15569,6 +15532,91 @@ export class SmootherFit {
         } finally {
             wasm.__wbindgen_add_to_stack_pointer(16);
         }
+    }
+}
+
+const SportViewsFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_sportviews_free(ptr >>> 0, 1));
+/**
+ * SPORT while its views are fitted, one after the other, by the caller: a
+ * view is any preprocessing, of this module or not. `finish` gives the model.
+ */
+export class SportViews {
+
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        SportViewsFinalization.unregister(this);
+        return ptr;
+    }
+
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_sportviews_free(ptr, 0);
+    }
+    /**
+     * The next view's output for the calibration rows, row-major.
+     * @param {Float64Array} x
+     * @param {number} rows
+     */
+    add(x, rows) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passArrayF64ToWasm0(x, wasm.__wbindgen_export_0);
+            const len0 = WASM_VECTOR_LEN;
+            wasm.sportviews_add(retptr, this.__wbg_ptr, ptr0, len0, rows);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            if (r1) {
+                throw takeObject(r0);
+            }
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * `components`: a count for each of the `views`.
+     * @param {Float64Array} y
+     * @param {Float64Array} components
+     * @param {number} views
+     */
+    constructor(y, components, views) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passArrayF64ToWasm0(y, wasm.__wbindgen_export_0);
+            const len0 = WASM_VECTOR_LEN;
+            const ptr1 = passArrayF64ToWasm0(components, wasm.__wbindgen_export_0);
+            const len1 = WASM_VECTOR_LEN;
+            wasm.sportviews_new(retptr, ptr0, len0, ptr1, len1, views);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            this.__wbg_ptr = r0 >>> 0;
+            SportViewsFinalization.register(this, this.__wbg_ptr, this);
+            return this;
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * Whether the next view is to be fitted; if not it is skipped.
+     * @returns {boolean}
+     */
+    wants() {
+        const ret = wasm.sportviews_wants(this.__wbg_ptr);
+        return ret !== 0;
+    }
+    /**
+     * @returns {RegressorModel}
+     */
+    finish() {
+        const ptr = this.__destroy_into_raw();
+        const ret = wasm.sportviews_finish(ptr);
+        return RegressorModel.__wrap(ret);
     }
 }
 
