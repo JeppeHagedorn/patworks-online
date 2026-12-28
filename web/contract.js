@@ -855,20 +855,17 @@ export const ROUTES = {
     refits: true,
     responses: SO_FAR,
     missing: "step",
-    kinds: ["regression"],
+    kinds: REGRESSORS,
     notTaken: {
       code: "UNSUPPORTED_MODEL",
       id: "patworks:regression:ConformalEstimator",
-      opens: (m) => (m.kind === "ensemble" ? "A2" : null),
       message: (m) =>
         `${
           isClass(m)
             ? "splitConformal needs a regression pipeline (pls(), pcr(), mlr(), cls(), pacls(), knnRegression() or a wave-7 regressor such as kernelPls() last), not a classifier."
-            : m.kind === "ensemble"
-              ? "splitConformal takes pipeline templates here; a predictionEnsemble() is not supported yet (a port limitation: PATworks wraps any regressor)."
-              : isDetector(m)
-                ? `splitConformal puts an interval around a predicted value, and ${m.op} predicts none.`
-                : "Supply an unfitted value estimator: a pipeline template (pw.pipeline(...))."
+            : isDetector(m)
+              ? `splitConformal puts an interval around a predicted value, and ${m.op} predicts none.`
+              : "Supply an unfitted value estimator: a pipeline template (pw.pipeline(...))."
         } (patworks:regression:ConformalEstimator)`,
     },
     refuse: ["fittedInTemplate", ...FIT],

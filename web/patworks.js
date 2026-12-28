@@ -10318,7 +10318,7 @@ function conformalOptions(options) {
  * with finite-sample coverage around any regression pipeline (Papadopoulos
  * et al. 2002; Lei et al. 2018). `template` is an unfitted pipeline
  * (pls(), pcr(), mlr(), a wave-7 regressor, cls(), pacls() or
- * knnRegression() last). fit(dataset) holds out a random
+ * knnRegression() last) or a predictionEnsemble(). fit(dataset) holds out a random
  * calibrationFraction of the rows (PATworks' makeSplits holdout on MATLAB's
  * mt19937ar stream, so a seed gives PATworks' split), fits the template on
  * the rest and sorts the absolute residuals of the held-out rows;
@@ -10338,7 +10338,7 @@ function conformalOptions(options) {
  * per sample: every interval has the same width.
  */
 export function splitConformal(template, options = {}) {
-  resolvePlan(isPipelineTemplate(template) ? template : null, "splitConformal");
+  resolvePlan(isPipelineTemplate(template) ? template : null, "splitConformal"); // (an ensemble: each of its members)
   return new ConformalTemplate(template, conformalOptions(options));
 }
 
@@ -10431,6 +10431,23 @@ class ConformalTemplate {
   }
 }
 
+/** R² of what the fitted `model` predicts of `dataset`; options as FittedConformal's score(). `takes` refuses rows it cannot use. */
+async function weightedR2(model, dataset, options, takes) {
+  dataset = stable(dataset); // read again after an await
+  const o = workflowOptions("score", options, ["weights", "sampleWeights"]);
+  if (o.weights !== undefined && o.sampleWeights !== undefined) throw new PatworksError("INVALID_OPTION", "Give the weights once, not as weights and sampleWeights.");
+  const given = o.weights ?? o.sampleWeights;
+  takes(dataset);
+  let w = null;
+  if (given !== undefined) {
+    if (!given || typeof given.length !== "number" || given.length !== dataset.rows || !Array.from(given).every((v) => typeof v === "number")) {
+      throw new PatworksError("INVALID_OPTION", `weights must hold one number per row (${dataset.rows}).`);
+    }
+    w = Float64Array.from(given);
+  }
+  return scoreResponse(dataset.y, (await model.predict(dataset)).values, w).r2;
+}
+
 class FittedConformal {
   constructor(template, model, handle, training, calibration, warnings = [], oneDataset = false) {
     this.template = template;
@@ -10484,7 +10501,7 @@ class FittedConformal {
   }
 
   #live() {
-    if (!this.handle || !this.model.model) throw new PatworksError("STALE_HANDLE", "This conformal model was disposed.");
+    if (!this.handle || (this.model.members ? this.model.disposed : !this.model.model)) throw new PatworksError("STALE_HANDLE", "This conformal model was disposed.");
   }
 
   // Gaps for a first step that fills them; not for a model that imputes, which PATworks' SplitConformalRegressor refuses.
@@ -10544,20 +10561,8 @@ class FittedConformal {
    * options.weights (or sampleWeights, PATworks' SampleWeights): one
    * nonnegative weight per row, as evaluate() weights them.
    */
-  async score(dataset, options = {}) {
-    dataset = stable(dataset); // read again after an await
-    const o = workflowOptions("score", options, ["weights", "sampleWeights"]);
-    if (o.weights !== undefined && o.sampleWeights !== undefined) throw new PatworksError("INVALID_OPTION", "Give the weights once, not as weights and sampleWeights.");
-    const given = o.weights ?? o.sampleWeights;
-    this.#takes(dataset, true);
-    let w = null;
-    if (given !== undefined) {
-      if (!given || typeof given.length !== "number" || given.length !== dataset.rows || !Array.from(given).every((v) => typeof v === "number")) {
-        throw new PatworksError("INVALID_OPTION", `weights must hold one number per row (${dataset.rows}).`);
-      }
-      w = Float64Array.from(given);
-    }
-    return scoreResponse(dataset.y, (await this.model.predict(dataset)).values, w).r2;
+  score(dataset, options = {}) {
+    return weightedR2(this, dataset, options, (data) => this.#takes(data, true));
   }
 
   /** The template, its options, the rows of each part and the warnings, for a recipe. */
@@ -15944,11 +15949,16 @@ class FittedEnsemble {
     return (await this.#members(dataset)).map((p) => p.values);
   }
 
-  async #members(dataset) {
+  #takes(dataset, response = false) {
     if (this.disposed) throw new PatworksError("STALE_HANDLE", "This fitted ensemble was disposed.");
     checkDataset(dataset, "This ensemble");
+    if (response) checkReferences(this, dataset);
     // Gaps only when every member's first step fills them, as at fit.
-    checkInput(planOf(this.template, "predictionEnsemble"), dataset, { response: false });
+    checkInput(planOf(this.template, "predictionEnsemble"), dataset, { response });
+  }
+
+  async #members(dataset) {
+    this.#takes(dataset);
     dataset = stable(dataset); // every member the rows as they are at the call
     const out = [];
     for (const m of this.members) {
@@ -15978,6 +15988,11 @@ class FittedEnsemble {
       }
     }
     return new Predictions(ids, values, this.responseName, this.responseUnit, [...new Set(predicted.flatMap((p) => p.warnings ?? []))]);
+  }
+
+  /** R² of the ensemble's predictions of `dataset` (PATworks' score); { weights } as the score() of a splitConformal() model. */
+  score(dataset, options = {}) {
+    return weightedR2(this, dataset, options, (data) => this.#takes(data, true));
   }
 
   dispose() {

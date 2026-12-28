@@ -5,12 +5,12 @@
 - Title: Prediction intervals
 - Stage: validate
 - Purpose: Puts an interval around every prediction that holds the true value with the share you ask for.
-- Use it when: A single number is not enough and you do not want to assume a normal error.
+- Use it when: A single number is not enough and you do not want to assume a normal error. It goes around the model you use, an average of several models (predictionEnsemble) too: write that in place of the model in the example.
 - Not when: The new samples come from other conditions than the calibration; the promise then fails. All intervals have the same width. With few samples use a lower coverage: 95 % needs at least 19 samples set aside.
 - Also called: conformal, uncertainty, confidence interval, error bar, coverage, prediction uncertainty
 - Needs: response, new spectra
 - Script name: splitConformal
-- Compare with: bootstrapPLS
+- Compare with: bootstrapPLS, PredictionEnsemble
 - Evidence: uncertainty_patworks.json#conformal; uncertainty_reference.json#conformal
 
 | Option | What it does | Unit | Start with |

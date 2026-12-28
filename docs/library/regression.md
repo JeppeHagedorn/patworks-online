@@ -433,7 +433,7 @@ for (const [name, names, scaling] of [["first block alone", ["first"], "none"], 
 - Not when: One member is clearly best: the mean then lies between it and the others. Members that are nearly the same, such as PLS with 4 and with 5 components, make the same errors, and nothing cancels. An average hides which member is wrong on a new sample; look at the members too. Several models must be kept up instead of one.
 - Also called: ensemble, stacking, consensus, combine, committee, averaging
 - Needs: response
-- Compare with: SPORT, FeatureUnion, PLS
+- Compare with: SPORT, FeatureUnion, PLS, SplitConformalRegressor
 - Evidence: regressors_patworks.json#ensemble[CV weights come from out-of-fold errors]; regressors_reference.json#ensemble
 - Time: 22 s
 

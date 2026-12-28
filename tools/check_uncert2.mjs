@@ -6,7 +6,8 @@
 //     filter refitted on every training fold);
 //   - bootstrapPLS and bootstrapPCA refitting orthogonal filters and
 //     smoothers on every replicate (PATworks refits the whole pipeline);
-//   - splitConformal around cls(), pacls() and knnRegression() pipelines;
+//   - splitConformal around cls(), pacls() and knnRegression() pipelines and
+//     around a predictionEnsemble(), and the score() of an ensemble;
 //   - writePairedModelReport as content.
 // Against
 //   1. the cases of PATworks' MATLAB tests (tools/extract_uncert2_fixtures.py
@@ -21,8 +22,8 @@
 //      bootstrap intervals with per-replicate refits (percentile and BCa);
 //      the "GLSW from X" cases (no external spectra) are the ones a single
 //      fit on every row (fold or replicate leakage) would fail,
-//      PCA loadings after EPO, conformal splits, scores and widths of CLS
-//      and k-NN regression.
+//      PCA loadings after EPO, conformal splits, scores and widths of CLS,
+//      k-NN regression and two ensembles.
 // Tolerances: labels exactly; 1e-8 relative (absolute below 1) for
 // continuous values: the filters' SVD / eigendecomposition (LAPACK against
 // the port's Jacobi), NIPALS against the port's PLS and OSC's iterations
@@ -269,10 +270,11 @@ for (const c of reference.pca) {
   check(`  ${r.numValid} of 50 replicates valid (EPO refitted on each)`, r.numValid === 50);
 }
 
-console.log("\nsplitConformal around cls() and knnRegression(): independent NumPy reference");
+console.log("\nsplitConformal around cls(), knnRegression() and predictionEnsemble(): independent NumPy reference");
 for (const c of reference.conformal) {
-  const model = c.model === "cls" ? pw.cls() : pw.knnRegression({ neighbors: c.options.neighbors });
-  const conformal = await pw.splitConformal(pw.pipeline(model), { calibrationFraction: c.calibrationFraction, seed: c.seed }).fit(cal);
+  const { members, neighbors, ...how } = c.options;
+  const template = members ? pw.predictionEnsemble(members.map((m) => pw.pipeline(...(m.spectra === "snv" ? [pw.snv()] : []), pw.pls({ components: m.components }))), how) : pw.pipeline(c.model === "cls" ? pw.cls() : pw.knnRegression({ neighbors }));
+  const conformal = await pw.splitConformal(template, { calibrationFraction: c.calibrationFraction, seed: c.seed }).fit(cal);
   same(`${c.name}: the holdout split (makeSplits on mt19937ar)`, [conformal.trainingIds, conformal.calibrationIds], [c.trainingIds, c.calibrationIds]);
   within("  sorted calibration scores", conformal.calibrationScores, c.scores, 1e-9);
   for (const iv of c.intervals) {
@@ -297,6 +299,67 @@ console.log("\ncontracts and refusals");
   within("splitConformal of pacls(): the scores of a fit on the training part (exact computation twice)", conformal.calibrationScores, scores, 1e-12);
   own.dispose();
   conformal.dispose();
+}
+{
+  // Around an ensemble: what it is made of decides nothing about the interval but through its predictions.
+  const options = { calibrationFraction: 0.4, seed: 3, coverage: 0.8 };
+  const P = (components, ...steps) => pw.pipeline(...steps, pw.pls({ components }));
+  const plain = await pw.splitConformal(P(3, pw.snv()), options).fit(cal);
+  const twice = await pw.splitConformal(pw.predictionEnsemble([P(3, pw.snv()), P(3, pw.snv())]), options).fit(cal);
+  const [one, two] = [await plain.predict(test), await twice.predict(test)];
+  within("splitConformal of an ensemble of two equal members = of the one", [...two.values, ...two.lower, ...two.upper, two.width], [...one.values, ...one.lower, ...one.upper, one.width], 1e-12);
+
+  // (ConformalExpansionTest, calibrationLabelsNeverRefitThePointEstimator, with weights that the ensemble learns.)
+  const weighted = pw.predictionEnsemble([P(1), P(4, pw.snv())], { cvWeighting: true });
+  const [training, held] = [cal.take([...Array(28).keys()]), cal.take([...Array(12).keys()].map((i) => 28 + i))];
+  const wrapper = pw.splitConformal(weighted, { coverage: 0.8 });
+  const first = await wrapper.fitCalibration(training, held);
+  const second = await wrapper.fitCalibration(training, new pw.Dataset({ ...held, y: held.y.map((v) => v + 100) }));
+  const alone = await weighted.fit(training);
+  const [p1, p2, p3] = [await first.predict(test), await second.predict(test), await alone.predict(test)];
+  within("... with cvWeighting: other references of the calibration rows leave the weights and the predictions as they are, those of a fit on the training part", [...first.model.memberWeights, ...second.model.memberWeights, ...p1.values, ...p2.values], [...alone.memberWeights, ...alone.memberWeights, ...p3.values, ...p3.values], 0);
+  check("  and widen the interval", p2.width > p1.width + 50);
+  const { template } = first.describe();
+  check("describe() holds the ensemble and its members", template.op === "PredictionEnsemble" && template.cvWeighting === true && template.members.map((m) => m.at(-1).components).join() === "1,4", JSON.stringify(template));
+
+  // score(): PATworks' r2 with SampleWeights, of both.
+  const w = test.ids.map((_, i) => 1 + (i % 3));
+  const [r2, r2w] = [(await pw.evaluate(test, p3)).r2, (await pw.evaluate(test, p3, { weights: w })).r2];
+  within("score() of an ensemble, without and with weights, and of the interval around it = evaluate's R²", [await alone.score(test), await alone.score(test, { weights: w }), await alone.score(test, { sampleWeights: w }), await first.score(test, { weights: w })], [r2, r2w, r2w, r2w], 1e-12);
+  check("  the weighted one is another", Math.abs(r2 - r2w) > 1e-6);
+  const missing = new pw.Dataset({ ...test, y: test.y.map((v, i) => (i === 2 ? NaN : v)) });
+  const refusals = {
+    "a missing reference, by its row": [() => alone.score(missing), "NON_FINITE", "T3"],
+    "both names of the weights": [() => alone.score(test, { weights: w, sampleWeights: w }), "INVALID_OPTION", "once"],
+    "weights of another length": [() => alone.score(test, { weights: [1] }), "INVALID_OPTION", "20"],
+    "another option": [() => alone.score(test, { weight: w }), "INVALID_OPTION", "weight"],
+  };
+  for (const [what, [run, code, word]] of Object.entries(refusals)) {
+    const { error } = await outcome(run);
+    check(`score() of an ensemble refuses ${what}`, error?.code === code && error.message.includes(word), error?.message ?? "no error");
+  }
+
+  // Batches: the ensemble's and those of the split.
+  const lots = new pw.Dataset({ ...cal, groups: cal.ids.map((_, i) => `lot${i >> 2}`), groupName: "lot" });
+  const whole = await pw.splitConformal(pw.predictionEnsemble([P(2), P(3)], { cvWeighting: true, groups: true }), { ...options, groups: true }).fit(lots);
+  const learnt = new Set(whole.trainingIndices.map((i) => lots.groups[i]));
+  check("whole batches on one side, and in the folds of the weights", whole.calibrationUnit === "groups" && whole.calibrationIndices.every((i) => !learnt.has(lots.groups[i])) && whole.trainingIndices.every((i, k) => whole.model.weightFoldIds[k] === whole.model.weightFoldIds[whole.trainingIndices.findIndex((j) => lots.groups[j] === lots.groups[i])]));
+
+  // Gaps, where every member fills them first.
+  const holes = new pw.Dataset({ ...cal, X: cal.X.map((v, k) => (k % 997 === 5 ? NaN : v)) });
+  const filled = await outcome(async () => (await pw.splitConformal(pw.predictionEnsemble([P(2, pw.fittedImputerStep()), P(3, pw.fittedImputerStep(), pw.snv())]), options).fit(holes)).predict(test));
+  check("spectra with gaps are taken where every member fills them first", !!filled.value && filled.value.values.every(Number.isFinite), filled.error?.message);
+  const half = await outcome(() => pw.splitConformal(pw.predictionEnsemble([P(2, pw.fittedImputerStep()), P(3)]), options).fit(holes));
+  check("  and refused where one does not", half.error?.code === "NON_FINITE" && half.error.message.includes("of every member"), half.error?.message);
+
+  const memberHandles = first.model.members.slice();
+  first.dispose();
+  const after = await Promise.all([outcome(() => first.predict(test)), outcome(() => first.score(test)), outcome(async () => first.interval()), outcome(() => memberHandles[0].predict(test))]);
+  check("dispose() of the interval disposes the members too", after.every(({ error }) => error?.code === "STALE_HANDLE"), after.map(({ error }) => error?.code).join());
+  second.model.dispose();
+  check("an interval around an ensemble that was disposed says so", (await outcome(async () => second.interval())).error?.code === "STALE_HANDLE");
+  for (const f of [plain, twice, second, alone, whole]) f.dispose();
+  check("score() of a disposed ensemble: STALE_HANDLE", (await outcome(() => alone.score(test))).error?.code === "STALE_HANDLE");
   const ens = await outcome(async () => pw.splitConformal(pw.pipeline(pw.knn())));
   check("splitConformal of a classifier: patworks:regression:ConformalEstimator", ens.error?.details?.id === "patworks:regression:ConformalEstimator", ens.error?.message);
 }

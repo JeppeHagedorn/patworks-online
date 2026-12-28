@@ -2861,6 +2861,8 @@ models and pipelines. One response each, as everywhere in the API.
   `weights` (normalised), the inverse of each member's out-of-fold MSE
   (`cvWeighting`, `numWeightFolds` 3 shuffled folds from `seed` 2300, whole
   groups with `groups: true` or the name of a column) or the `method: "median"`.
+  `score(dataset, { weights })` of the fitted ensemble is its R², as PATworks'
+  `score` with `SampleWeights`; `splitConformal()` puts an interval around it.
 
 In the workflows, a pipeline ending with one of the five pipeline models,
 or a `predictionEnsemble`, is cross-validated by refitting it (its
@@ -2928,8 +2930,8 @@ pipeline, `{ steps }` and a fitted ensemble are cross-validated as their
 templates. Ensemble and multi-block members may also be `knnRegression()`,
 `cls()` and `pacls()` pipelines. No other model may stand before one of
 these, nor these before another model. `bootstrapPLS` (pls() only),
-`limitOfDetection` (fitted pls(), pcr(), mlr()), `splitConformal` of an
-ensemble and `recipe()` of an ensemble refuse them with typed errors;
+`limitOfDetection` (fitted pls(), pcr(), mlr()) and `recipe()` of an
+ensemble refuse them with typed errors; `splitConformal` takes an ensemble too;
 `tools/check_regressors.mjs` checks each of these combinations.
 
 <!-- regressors (wave 7): end -->
@@ -9351,7 +9353,8 @@ r.summary[0].deltaRMSE; r.intervals;        // DeltaRMSE, DeltaMAE, DeltaBias wi
 - `splitConformal(template, options)` ports `SplitConformalRegressor`
   around any `pls()`, `pcr()`, `mlr()`, `huberPls()`, `kernelPls()`,
   `locallyWeightedPls()`, `lssvm()`, `sport()`, `cls()`, `pacls()` or
-  `knnRegression()` pipeline. `fit(dataset)` holds out
+  `knnRegression()` pipeline, or a `predictionEnsemble()` of them (its weights
+  come from the training part alone). `fit(dataset)` holds out
   a random `calibrationFraction` (0.25) of the rows with PATworks'
   `makeSplits` hold-out (`round(fraction × rows)` rows of a `randperm` on
   MATLAB's `mt19937ar` stream from `seed`, 2300, so a seed gives PATworks'
@@ -9559,7 +9562,9 @@ pw.writePairedModelReport(await pw.pairedModelComparison(cal, a, b), { title: "3
   PATworks has no test of the step there; it is held to NumPy.
 - **splitConformal** wraps `cls()`, `pacls()` and `knnRegression()`
   pipelines too (fit on the proper-training rows, scored on the calibration
-  rows, as for the other regressors).
+  rows, as for the other regressors), and a `predictionEnsemble()`, held to
+  NumPy for a weighted mean and a median; an ensemble of two equal members
+  gives the interval of the one.
 - **`writePairedModelReport(comparison, { title, includePlots })`** ports
   `patworks.validation.writePairedModelReport` as content, like
   `writeSpectralPrecisionReport`: `{ html, files, tables, figures }` with
@@ -11029,7 +11034,7 @@ node tools/check_glucose.mjs
   `local-data/` it also times them at the glucose study's shape.
 - `tools/check_uncert2.mjs` runs EPO and GLSW in classifier pipelines, the
   bootstraps with filters and smoothers refitted per replicate,
-  `splitConformal` of CLS, PACLS and k-NN regression and
+  `splitConformal` of CLS, PACLS, k-NN regression and an ensemble and
   `writePairedModelReport` against `uncert2_patworks.json` and
   `uncert2_reference.json`; with `local-data/` it also times a refitted
   bootstrap at the glucose study's shape.
@@ -11865,8 +11870,8 @@ identifiers. Indices and fold numbers are 0-based.
   SPORT, SBC, DomainInvariantPLS, MultiBlockRegressor, PredictionEnsemble):
   one response each (PATworks' KernelPLS, LSSVM, LocallyWeightedPLS,
   MultiBlockRegressor and PredictionEnsemble also take a response matrix); no `NJobs`, `Metadata`, persistence or fitted
-  templates, and no `score`/`diagnostics` methods (`pw.evaluate` scores the
-  predictions). SBC's `fit(noise)` takes no responses, so PATworks'
+  templates, and no `score`/`diagnostics` methods but the ensemble's `score`
+  (`pw.evaluate` scores the predictions). SBC's `fit(noise)` takes no responses, so PATworks'
   `NoiseCalibrationOnly` error cannot arise. SPORT's views take the
   start module's plain preprocessing steps only (no selectors, orthogonal
   filters or the steps of the baselines and smoothers section:
@@ -12001,7 +12006,7 @@ identifiers. Indices and fold numbers are 0-based.
   OPLSFilter, DO, EISC without `constituentSpectra`, OPLEC) is refused up
   front with `patworks:preprocessing:MissingResponse`, the error PATworks'
   first fit raises.
-- **splitConformal wraps pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm(), sport(), cls(), pacls(), knnRegression(), predictorEnvelope(), svr(), randomForestRegressor() and gradientBoostingRegressor() pipelines, one response** (a `predictionEnsemble()` is refused; PATworks wraps any regressor). `GroupField` is `groups:
+- **splitConformal wraps pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm(), sport(), cls(), pacls(), knnRegression(), predictorEnvelope(), svr(), randomForestRegressor() and gradientBoostingRegressor() pipelines, and a predictionEnsemble() of them, one response** (PATworks wraps any regressor). `GroupField` is `groups:
   true` (the dataset's groups); `SampleMetadataFields` and arbitrary MATLAB
   estimators are not ported; `predict` returns the intervals with the point
   predictions (`predictInterval` is the same call; the point predictions

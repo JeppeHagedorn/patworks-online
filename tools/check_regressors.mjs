@@ -647,7 +647,6 @@ console.log("\nWith selectors, orthogonal filters, smoothers and the main line's
     ]),
     ["huberPls before cls()", async () => P(pw.huberPls(), pw.cls()), null],
     ["knnRegression() before huberPls", async () => P(pw.knnRegression(), pw.huberPls()), null],
-    ["splitConformal of a predictionEnsemble", async () => pw.splitConformal(ens), "patworks:regression:ConformalEstimator"],
     ["bootstrapPLS of a fitted huberPls pipeline", async () => pw.bootstrapPLS(fitted, cal, { numBootstraps: 50 }), "patworks:modelSelection:FittedTemplate"],
     ["limitOfDetection of a fitted huberPls pipeline", async () => pw.limitOfDetection(fitted, cal), "patworks:metrics:LODModel"],
     ["recipe() of a predictionEnsemble", async () => pw.recipe({ study: beer, window: [1100, 2250], template: ens }), null],

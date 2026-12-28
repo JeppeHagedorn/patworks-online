@@ -286,6 +286,13 @@ def conformal_case(name, model, fraction, seed, coverages, options=None):
     if model == "cls":
         S = np.linalg.lstsq(ytr[:, None], Xtr, rcond=None)[0]
         predict = lambda X: (X @ np.linalg.pinv(S)).ravel()
+    elif model == "ensemble":
+        # Members of PLS, each on its own spectra: their weighted mean or their median.
+        kinds = {"snv": U.snv, "raw": lambda X: X}
+        members = [(kinds[m["spectra"]], U.Pls1(kinds[m["spectra"]](Xtr), ytr, m["components"])) for m in options["members"]]
+        each = lambda X: np.array([m.predict(kind(X)) for kind, m in members])
+        w = np.array(options.get("weights", [1] * len(members)), dtype=float)
+        predict = (lambda X: np.median(each(X), axis=0)) if options.get("method") == "median" else (lambda X: w @ each(X) / w.sum())
     else:
         predict = lambda X: np.array(C.knn_regression_case("", "", "", Xtr, ytr, X, **options)["predictions"])
     scores = np.sort(np.abs(YC[cal] - predict(XC[cal])))
@@ -330,6 +337,11 @@ def main():
         "conformal": [
             conformal_case("cls", "cls", 0.3, 5, [0.8, 0.95]),
             conformal_case("knnRegression k=3", "knnRegression", 0.4, 17, [0.8, 0.9], {"neighbors": 3}),
+            conformal_case("predictionEnsemble, 3 to 1", "ensemble", 0.4, 8, [0.5, 0.8, 0.95],
+                           {"members": [{"spectra": "snv", "components": 3}, {"spectra": "raw", "components": 5}], "weights": [3, 1]}),
+            conformal_case("predictionEnsemble, median", "ensemble", 0.5, 21, [0.8, 0.95],
+                           {"members": [{"spectra": "snv", "components": 2}, {"spectra": "raw", "components": 4}, {"spectra": "snv", "components": 4}],
+                            "method": "median"}),
         ],
     }
     OUT.write_text(json.dumps(enc(out), separators=(",", ":")) + "\n")
