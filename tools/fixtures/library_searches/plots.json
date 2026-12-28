@@ -25,5 +25,6 @@
  "rmsecv plot": ["cvCurve"],
  "elbow": ["cvCurve"],
  "compare preprocessing": ["candidates+plotPLSComponentSelection"],
- "which choices mattered": ["searchPath"]
+ "which choices mattered": ["searchPath"],
+ "score map": ["tuning"]
 }

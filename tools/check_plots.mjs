@@ -1973,6 +1973,44 @@ console.log(`\nplots.searchPath(): PATworks' own tests\n`);
   await refusedAs("another model, or no search", [[() => searchPath(screen, { chosen: 99 }), "patworks:plot:Chosen"], [() => searchPath(over, { chosen: 8 }), "patworks:plot:Chosen", /0 to 7/], [() => searchPath({ x: 1 }), "patworks:plot:SearchResult"], [() => searchPath(cal), "patworks:plot:SearchResult"]]);
 }
 
+console.log(`\nplots.tuning(): PATworks' own tests\n`);
+{
+  const { order, decades, ends } = plans.tuning;
+  const d = data().role("calibration");
+  const sd = (list) => { const m = list.reduce((a, b) => a + b, 0) / list.length; return Math.sqrt(list.reduce((sum, v) => sum + (v - m) ** 2, 0) / (list.length - 1)); };
+  const one = await pw.gridSearch(({ numComponents }) => pw.pipeline(pw.pls({ components: numComponents })), order.map((numComponents) => ({ numComponents })), d, { folds: 4 });
+  const line = await tuning(one, d);
+  sound("one setting", line);
+  const sorted = [1, 2, 3, 4].map((c) => order.indexOf(c));
+  is("one setting is a line by its size, whatever the order of the search", [line.info.layout, column(line.tables[0], "numComponents"), column(line.tables[0], "RMSECV"), column(line.tables[0], "Candidate"), column(line.tables[0], "Chosen").indexOf(true), line.panels[0].y.label, line.info.logScale], ["line", [1, 2, 3, 4], sorted.map((k) => one.results[k].score), sorted, sorted.indexOf(one.bestIndex), "RMSECV (mg), lower is better", [false]]);
+  within("... with the standard deviation between the folds", Math.max(apart(column(line.tables[0], "SD of the folds"), sorted.map((k) => sd(one.results[k].foldScores))), Math.abs(line.info.bestFoldSD - sd(one.bestCV.foldScores))), 1e-12);
+  /** A grid of 16 whose scores say where they stand. */
+  const pairs = decades.flatMap((boxConstraint) => decades.map((kernelScale) => ({ kernelScale, boxConstraint })));
+  const score = ({ kernelScale, boxConstraint }) => 0.9 - Math.abs(Math.log10(kernelScale) - 1) / 10 - Math.abs(Math.log10(boxConstraint)) / 20;
+  const made = (parameters, more = {}) => ({ results: parameters.map((one) => ({ parameters: one, score: score(one), status: "passed", foldScores: [] })), bestIndex: parameters.reduce((k, one, j) => (score(one) > score(parameters[k]) ? j : k), 0), scoring: "balancedAccuracy", direction: "maximize", numFolds: 3, ...more });
+  const map = await tuning(made(pairs));
+  sound("a map on two log axes", map);
+  const [cells] = marksOf(map, "cells");
+  is("two settings with every pair are a map, over decades on log axes", [map.info.layout, map.info.parameters, map.info.logScale, map.panels[0].x.scale, Array.from(cells.values), cells.framed, map.panels[0].scale.label], ["map", ["kernelScale", "boxConstraint"], [true, true], "log", pairs.map(score), [pairs.findIndex((one) => one.kernelScale === 10 && one.boxConstraint === 1)], "CV balanced accuracy, higher is better"]);
+  within("... whose cells reach half-way to the next, as the axis shows it", relative(map.panels[0].x.domain, ends), 1e-12);
+  is("... a log axis can be refused or asked for", [(await tuning(made(pairs), { logScale: "none" })).info.logScale, (await tuning(made(pairs), { logScale: "boxConstraint" })).info.logScale], [[false, false], [false, true]]);
+  const three = await pw.gridSearch(({ components, scale, window }) => pw.pipeline(pw.savgol({ window, polyOrder: 2 }), pw.pls({ components, scale })), { components: [1, 2, 3], scale: [true, false], window: [5, 9] }, d, { folds: 4 });
+  const best = await tuning(three, { parameters: ["components", "scale"] });
+  sound("two of three settings", best);
+  is("of the settings that are not drawn the best", [best.info.summarised, column(best.tables[0], "RMSECV")], [["window"], ["true", "false"].flatMap((scale) => [1, 2, 3].map((components) => Math.min(...three.results.filter(({ parameters: p }) => p.components === components && String(p.scale) === scale).map((row) => row.score))))]);
+  const some = await pw.randomSearch(({ components, window }) => pw.pipeline(pw.savgol({ window, polyOrder: 2 }), pw.pls({ components })), { components: [1, 2, 3, 4], window: [5, 9, 13] }, d, { folds: 4, numCandidates: 5, seed: 3 });
+  const points = await tuning(some);
+  sound("a random search", points);
+  is("where pairs are missing they are points", [points.info.layout, column(points.tables[0], "RMSECV").slice().sort(), points.subtitle.includes("random search")], ["points", some.results.map((row) => row.score).sort(), true]);
+  const failing = await tuning(await pw.gridSearch(({ components, window }) => pw.pipeline(pw.savgol({ window, polyOrder: 2 }), pw.pls({ components })), { components: [1, 2, 60], window: [5, 9] }, d, { folds: 4 }));
+  sound("a map with failures", failing);
+  is("what failed is open and says so; values that are too uneven stand side by side", [marksOf(failing, "cells")[0].text.filter((t) => t === "failed").length, failing.info.numFailed, failing.panels[0].x.categories], [2, 2, ["1", "2", "60"]]);
+  const paths = await tuning(await pw.plsPathSearch(RECIPES, [1, 2], d, { folds: 4 }));
+  sound("a search over components", paths);
+  is("a search over components has two settings, steps with their names", [paths.info.parameters, paths.panels[0].x.categories], [["preprocessing", "components"], ["MC", "SNV + MC", "SG7 + MC"]]);
+  await refusedAs("what is not there", [[() => tuning({ x: 1 }), "patworks:plot:Search"], [() => tuning(three, { parameters: "nope" }), "patworks:plot:Parameter"], [() => tuning(three, { parameters: ["window", "scale", "components"] }), "patworks:plot:Parameter"], [() => tuning(three, { parameters: ["scale", "window"], logScale: ["scale", "window"] }), "patworks:plot:LogScale"], [() => tuning(three, { logScale: "x" }), "patworks:plot:LogScale"]]);
+}
+
 // --------------------------------------------------------- several responses
 
 {
@@ -2043,6 +2081,7 @@ const searched = await pw.plsPathSearch([[], [pw.snv()]], [1, 2, 3], cal, { fold
 await called("plots.cvCurve(): the arguments of a call", (d) => pw.plots.cvCurve(searched, d), { data: cal });
 await called("plots.candidates(): the arguments of a call", (d) => pw.plots.candidates(searched, d, { compare: searched }), { data: cal });
 await called("plots.searchPath(): the arguments of a call", () => pw.plots.searchPath(searched, { topK: 3 }), { data: cal });
+await called("plots.tuning(): the arguments of a call", (d) => pw.plots.tuning(searched, d, { parameters: ["components"] }), { data: cal });
 {
   // Predictions, reference and options, changed right after the call.
   const given = () => [{ mine: Array.from(cal.y, (v) => v + 0.5), "cross-validation": Array.from(cal.y, (v) => 2 * v) }, new pw.Dataset({ ...cal, y: cal.y.slice() }), { metrics: "compact", title: "Mine" }];
@@ -2111,6 +2150,7 @@ await called("plots.searchPath(): the arguments of a call", () => pw.plots.searc
     "cvCurve(search, data)": () => pw.plots.cvCurve(searched, cal),
     "candidates(search)": () => pw.plots.candidates(searched),
     "searchPath(search)": () => pw.plots.searchPath(searched),
+    "tuning(search)": () => pw.plots.tuning(searched),
   };
   const held = () => JSON.stringify([cal, beer, ofBeer.trainIds, pca.trainIds, pca.scores, cv.predictions, ofBeer.keptColumns, ofBeer.outputAxis, ofBeer.calibration.ids, kindsOfBeer.scores, kindsOfBeer.outputAxis, chosen, search.supportMask, search.intervals, resampled, ofBeer.coef, pca.axis, pca.components, pca.explainedVarianceRatio, divided, searched.results, searched.candidates]);
   const before = held();

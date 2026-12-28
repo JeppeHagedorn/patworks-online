@@ -2983,11 +2983,157 @@ export function functions({ Dataset, PatworksError, engineCall, fitSteps, format
     };
   }
 
+  /** Cells of a map that have their value written in them, at most. */
+  const WRITTEN = 49;
+  /** The standard deviation (n - 1) of the values that are there, NaN for fewer than two. */
+  function deviation(list) {
+    const there = Array.from(list ?? []).filter(Number.isFinite);
+    const mean = sum(there) / there.length;
+    return there.length > 1 ? Math.sqrt(sum(there.map((v) => (v - mean) ** 2)) / (there.length - 1)) : NaN;
+  }
+
+  /**
+   * tuning(search, dataset, { parameters, logScale, title, subtitle }): the
+   * cross-validated score over the settings that were tried
+   * (patworks.plot.tuning), of gridSearch(), randomSearch(), plsPathSearch() or
+   * plsdaPathSearch(). One setting is a line with ± 1 standard deviation of the
+   * folds; two are a map, or points where not every pair was tried; the chosen
+   * one has a ring. `parameters`: the one or two that are drawn, else the first
+   * two that vary; of the others each place shows the best. `logScale`: "auto"
+   * (a setting above zero whose largest value is more than 100 times its
+   * smallest), "none", or the names of settings.
+   */
+  function tuning(given, data, more) {
+    const name = "plots.tuning()";
+    const [rows, options] = dataFirst(data, more);
+    onlyOptions(name, options, ["parameters", "logScale", "title", "subtitle"]);
+    const { parameters, logScale = "auto" } = options;
+    const dataset = optionalData(name, rows);
+    const heading = headings(name, options, { title: "Score over the settings" });
+    const search = searchOf(name, given, dataset);
+    const { scores, score, best } = search;
+    const settings = settingsOf(search);
+    const id = "patworks:plot:Parameter";
+    const all = settings.map((one) => one.name);
+    if (!all.length) throw refuse("INVALID_OPTION", "The candidates of this search have no settings to draw.", "patworks:plot:NoParameters");
+    const varying = settings.filter((one) => one.varying).map((one) => one.name);
+    const wanted = parameters === undefined || parameters === null ? (varying.length ? varying.slice(0, 2) : all.slice(0, 1)) : [parameters].flat();
+    if (!wanted.length || wanted.length > 2 || new Set(wanted).size !== wanted.length || !wanted.every((one) => typeof one === "string")) throw refuse("INVALID_OPTION", `parameters of ${name} is the name of one setting, or a list of two different ones; got ${shown(parameters)}.`, id);
+    const unknown = wanted.find((one) => !all.includes(one));
+    if (unknown !== undefined) throw refuse("INVALID_OPTION", `The search has no setting ${shown(unknown)} (${all.join(", ")}).`, id);
+    const drawn = wanted.map((one) => settings.find((other) => other.name === one));
+    const others = varying.filter((one) => !wanted.includes(one));
+    const asLog = [logScale].flat();
+    if (!asLog.every((one) => typeof one === "string") || (asLog.length === 1 && !["auto", "none", ...all].includes(asLog[0])) || (asLog.length > 1 && asLog.some((one) => !all.includes(one)))) throw refuse("INVALID_OPTION", `logScale of ${name} is "auto", "none", or names of settings (${all.join(", ")}); got ${shown(logScale)}.`, "patworks:plot:LogScale");
+
+    // Of all candidates with the same values of the settings that are drawn, the best.
+    const keys = scores.length ? Array.from(scores, (_, k) => JSON.stringify(drawn.map(({ text }) => text[k]))) : [];
+    const each = [...new Set(keys)];
+    const sign = score.maximize ? -1 : 1;
+    const members = new Map(each.map((key) => [key, []]));
+    keys.forEach((key, k) => members.get(key).push(k));
+    const first = each.map((key) => members.get(key).reduce((least, k) => (Number.isFinite(scores[k]) && !(sign * scores[k] >= sign * scores[least]) ? k : least)));
+    const value = first.map((k) => scores[k]);
+    const sd = first.map((k) => deviation(search.rows[k].foldScores));
+
+    const axes = drawn.map((one) => {
+      const own = first.map((k) => one.values[k]);
+      if (!one.numeric) {
+        const levels = [...new Set(own)];
+        if (asLog.includes(one.name) && !["auto", "none"].includes(one.name)) throw refuse("INVALID_OPTION", `${one.name} is not a number, and has no log axis.`, "patworks:plot:LogScale");
+        return { at: own.map((v) => levels.indexOf(v) + 1), levels: levels.map((_, k) => k + 1), log: false, categories: levels.map(String) };
+      }
+      const levels = [...new Set(own)].sort((a, b) => a - b);
+      const above = one.values.every((v) => v > 0);
+      const [low, high] = [levels[0], levels.at(-1)];
+      const log = asLog[0] === "auto" ? above && Math.max(...rangeOf(one.values)) / rangeOf(one.values)[0] > 100 : asLog[0] !== "none" && asLog.includes(one.name);
+      if (log && !above) throw refuse("INVALID_OPTION", `${one.name} has values that are not above zero, and no log axis.`, "patworks:plot:LogScale");
+      return { at: own, levels, log, low, high };
+    });
+    const even = []; // (the settings whose values stand at equal distances)
+    const isMap = drawn.length === 2 && each.length === axes[0].levels.length * axes[1].levels.length;
+    // Where the values are so uneven that a cell could not be seen, they stand side by side.
+    if (isMap) axes.forEach((axis, k) => {
+      if (axis.categories || axis.levels.length < 3) return;
+      const scaled = axis.log ? axis.levels.map(Math.log) : axis.levels;
+      const ends = outerEnds(scaled);
+      const least = scaled.reduce((m, v, j) => (j ? Math.min(m, v - scaled[j - 1]) : m), Infinity);
+      if (least / (ends[1] - ends[0]) >= 0.3 / scaled.length) return;
+      even.push(drawn[k].name);
+      Object.assign(axis, { at: axis.at.map((v) => axis.levels.indexOf(v) + 1), categories: axis.levels.map(valueText), levels: axis.levels.map((_, j) => j + 1), log: false });
+    });
+    const layout = drawn.length === 1 ? "line" : isMap ? "map" : "points";
+    /** An axis of the panel: numbers with their values along it, names as they are; of a map to the ends of its cells. */
+    const axisOf = (k, more = {}) => {
+      const { levels, log, categories } = axes[k];
+      const label = drawn[k].name;
+      if (categories) return { label, domain: [0.5, levels.length + 0.5], categories };
+      const scaled = log ? levels.map(Math.log) : levels;
+      const ends = isMap ? outerEnds(scaled) : scaled.length > 1 ? roomy([scaled[0], scaled.at(-1)], 0.06) : [scaled[0] - 0.5, scaled[0] + 0.5];
+      return { label, domain: log ? ends.map(Math.exp) : ends, ...(log && { scale: "log" }), ...(isMap || levels.length <= 12 ? { ticks: levels.map((at) => ({ at, text: valueText(at) })) } : {}), ...more };
+    };
+    const nameOf = (k) => drawn.map((one) => `${one.name} ${one.text[first[k]]}`).join(", ");
+    const names = each.map((_, k) => nameOf(k));
+    const bestAt = each.indexOf(keys[best]);
+    const chosenText = (one) => `${one.name} = ${one.text[best]}`;
+    const withOthers = others.map((other) => chosenText(settings.find((one) => one.name === other)));
+    const order = each.map((_, k) => k);
+    if (layout === "line") order.sort((a, b) => axes[0].at[a] - axes[0].at[b]);
+    if (layout === "map") order.sort((a, b) => axes[1].at[a] - axes[1].at[b] || axes[0].at[a] - axes[0].at[b]);
+    const of = (list) => order.map((k) => list[k]);
+    const rowsOf = order.map((_, k) => k);
+    const scale = { map: "sequential", domain: rangeOf(value) ?? [0, 0], label: `${score.label}, ${score.better}` };
+    const ring = { mark: "points", x: [axes[0].at[bestAt]], y: [layout === "line" ? value[bestAt] : axes[1].at[bestAt]], ring: true, quiet: true };
+    const missing = value.some((v) => !Number.isFinite(v));
+    const folds = sd.some(Number.isFinite);
+    let panel;
+    if (layout === "line") {
+      const [x, y, off] = [of(axes[0].at), of(value), of(sd)];
+      const there = (k) => Number.isFinite(off[k]) && Number.isFinite(y[k]);
+      const [low, high] = [y.map((v, k) => (there(k) ? v - off[k] : NaN)), y.map((v, k) => (there(k) ? v + off[k] : NaN))];
+      const run = x.flatMap((_, k) => (Number.isFinite(y[k]) ? [k] : [])); // (a candidate that failed breaks no line)
+      panel = {
+        x: axisOf(0), y: { label: scale.label, domain: roomy(rangeOf(y, low, high), 0.06) },
+        marks: [...(folds ? [{ mark: "errors", x, y, low, high, colour: 1, names: of(names), rows: rowsOf, quiet: true }] : []), { mark: "lines", x: run.map((k) => x[k]), y: run.map((k) => y[k]), count: 1, colour: 1, quiet: true }, { mark: "points", x: x.slice(), y: y.slice(), colour: 1, names: of(names), rows: rowsOf }, ring],
+      };
+    } else if (layout === "map") {
+      const written = each.length <= WRITTEN;
+      panel = {
+        height: Math.min(560, Math.max(230, 80 + 42 * axes[1].levels.length)), x: axisOf(0), y: axisOf(1), scale,
+        marks: [{ mark: "cells", x: axes[0].levels, y: axes[1].levels, values: Float64Array.from(of(value)), ...(written && { text: of(value).map((v) => (Number.isFinite(v) ? numberText(v) : "failed")) }), names: of(names), rows: rowsOf, framed: [order.indexOf(bestAt)] }],
+      };
+    } else panel = { height: 340, x: axisOf(0), y: axisOf(1), scale, marks: [{ mark: "points", x: of(axes[0].at), y: of(axes[1].at), values: of(value), names: of(names), rows: rowsOf }, ring] };
+    const bestSD = deviation(search.rows[best].foldScores);
+    const atEdge = drawn.flatMap((one, k) => (axes[k].low === undefined || axes[k].levels.length < 3 ? [] : one.values[best] === axes[k].low ? [`the smallest ${one.name}`] : one.values[best] === axes[k].high ? [`the largest ${one.name}`] : []));
+    const notes = [
+      ...(others.length ? [`Each place shows the best over ${others.join(", ")}.`] : []),
+      ...(even.length ? [`The values of ${even.join(" and ")} are too uneven for an axis, and stand side by side.`] : []),
+      ...(atEdge.length ? [`The chosen one has ${atEdge.join(" and ")} that was tried: it might lie beyond.`] : []),
+      ...(search.failed ? [`${search.failed} of ${counted(scores.length, "candidate")} failed${missing ? (layout === "line" ? ", and have no point where nothing else ran" : layout === "map" ? "; such cells are open" : "; such points are grey") : ""}.`] : []),
+    ];
+    return {
+      figure: FORM,
+      kind: "tuning",
+      title: heading.title,
+      subtitle: heading.subtitle ?? [...(given.bestEstimator?.steps ? [modelText(given.bestEstimator)] : []), `${isList(given.candidateIndices) ? "random search, " : ""}${counted(scores.length, "candidate")}`, dividedText(given), ...(dataset ? [describeData(dataset)] : [])].filter(Boolean).join("  ·  "),
+      panels: [panel],
+      legend: [...(layout === "line" && folds ? [{ label: score.name, colour: 1, shape: "circle" }, { label: "± 1 SD of the folds", colour: 1, shape: "line" }] : []), { label: "Chosen", colour: "ink", shape: layout === "map" ? "frame" : "ring" }, ...(layout === "points" && missing ? [{ label: "Failed", colour: "missing", shape: "circle" }] : [])],
+      card: [
+        `Chosen: ${[...drawn.map(chosenText), ...withOthers].join(", ")}`,
+        `${score.name} ${score.value(scores[best])}${Number.isFinite(bestSD) ? `, ± ${numberText(bestSD)} between the folds` : ""}`,
+      ],
+      ...(notes.length && { note: notes.join(" ") }),
+      says: `${score.name} over ${drawn.map((one) => one.name).join(" and ")} of ${counted(scores.length, "candidate")}, from ${score.value(scale.domain[0])} to ${score.value(scale.domain[1])}; chosen is ${drawn.map(chosenText).join(", ")} with ${score.value(scores[best])}.`,
+      tables: [{ name: "Scores", columns: [...drawn.map((one) => ({ name: one.name, values: order.map((k) => one.values[first[k]]) })), { name: score.name, values: of(value) }, ...(folds ? [{ name: "SD of the folds", values: of(sd) }] : []), { name: "Candidate", values: order.map((k) => first[k]), quiet: true }, { name: "Chosen", values: order.map((k) => first[k] === best), quiet: true }] }],
+      info: { layout, parameters: wanted.slice(), summarised: others, logScale: axes.map((one) => one.log), scoring: score.metric, direction: score.maximize ? "maximize" : "minimize", bestIndex: best, bestParameters: Object.fromEntries(settings.map((one) => [one.name, one.numeric ? one.values[best] : one.text[best]])), bestScore: scores[best], bestFoldSD: bestSD, numCandidates: scores.length, numFailed: search.failed },
+    };
+  }
+
   // Each on copies of what it is given, taken as it is called.
   return Object.fromEntries(Object.entries({
     spectra, scores, predicted,
     loadings, loadingsHeatmap, scree, correlation, biplot, correlationLoadings,
     coefficients, importance, contributions, stability, regions, bootstrap,
-    splits, cvSchemes, cvCurve, candidates, searchPath,
+    splits, cvSchemes, cvCurve, candidates, searchPath, tuning,
   }).map(([name, make]) => [name, async (...given) => make(...given.map((value) => stable(value)))]));
 }

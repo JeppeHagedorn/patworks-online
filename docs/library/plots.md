@@ -590,7 +590,7 @@ plot(await pw.plots.cvCurve(search, cal, { candidate: 1 - search.bestCandidate, 
 - Not when: The search has no setting for the number of components: tuning draws other settings. With more than seven lines some are grey. Do not read a difference of a few per cent: other folds would turn it round, and pairedModelComparison says whether it is more than chance. The lowest point of many is too low to report.
 - Also called: compare preprocessing, which preprocessing, model selection curves, rmsecv of several, tolerance, figure, chart
 - Needs: response
-- Compare with: plsPathSearch, gridSearch, cvCurve, searchPath
+- Compare with: plsPathSearch, gridSearch, cvCurve, tuning, searchPath
 - Evidence: plots_patworks.json#plans.candidates
 
 | Option | What it does | Unit | Default | Start with |
@@ -648,6 +648,39 @@ plot(figure);
 const { chosenOptions, stageNames, spread } = figure.info;
 const top = spread.indexOf(Math.max(...spread));
 print(`the way: ${chosenOptions.join(", ")}; the stage that mattered most: ${stageNames[top]}, ${spread[top].toPrecision(2)} between its best and its worst option`);
+```
+
+## tuning
+
+- Title: figure of the score over the settings of a search
+- Stage: compare
+- Purpose: Draws the cross-validated score of a search over one setting as a line, or over two as a map, with the chosen one marked.
+- Use it when: You tried a grid of settings and ask whether the best one stands on a plain or on a peak. A wide area in one colour is good news: the setting is not critical, and the choice will hold. A single good cell among poor ones is luck. When the chosen cell lies at the edge, widen the grid. The bars of a line are the spread between the folds; differences smaller than they are not worth a decision.
+- Not when: More than two settings vary and you do not see the others: each place shows the best over them, and the note names them. You want lines over the number of components: candidates. The bars are no confidence interval of the score: folds share most of their samples. The best score of many is too good, the more so the larger the grid.
+- Also called: hyperparameter, grid search heatmap, response surface of settings, score map, sensitivity to settings, optimise window, figure, chart
+- Needs: response
+- Compare with: gridSearch, randomSearch, candidates+plotPLSComponentSelection, searchPath
+- Evidence: plots_patworks.json#plans.tuning
+
+| Option | What it does | Unit | Default | Start with |
+| --- | --- | --- | --- | --- |
+| parameters | The name of one setting, or a list of two. Without it the first two that vary | | none | leave out; then one alone |
+| logScale | "auto": a log axis for a setting above zero whose largest value is more than 100 times its smallest. "none", or the names of the settings that get one | | "auto" | "auto" |
+
+<!-- expect: chosen: window \d+ with \d+ components?, RMSECV \S+; \d+ of \d+ settings lie within 10 % of it -->
+```js
+// Window of a derivative and number of components: a plain, or a peak?
+const rough = await pw.crossValidate(pw.pipeline(pw.pls({ components: 1 })), cal, folds);
+const largest = Math.max(...rough.foldIds.map((fold) => rough.foldIds.filter((other) => other === fold).length));
+const most = Math.max(1, Math.min(5, cal.cols - 1, cal.rows - largest - 1)); // the smallest training set, less one
+const windows = [...new Set([0.01, 0.02, 0.04, 0.08].map((part) => 2 * Math.max(1, Math.round((part * cal.cols) / 2)) + 1))]; // odd numbers of points, as parts of the axis
+const grid = { window: windows, components: Array.from({ length: most }, (_, k) => k + 1) };
+const model = ({ window, components }) => pw.pipeline(pw.savgol({ window, polyOrder: 2, derivative: 1 }), pw.pls({ components }));
+const search = await pw.gridSearch(model, grid, cal, folds);
+plot(await pw.plots.tuning(search, cal, {}));
+plot(await pw.plots.tuning(search, cal, { parameters: "components" })); // the best window for each
+const { bestScore, bestParameters: best, results } = search;
+print(`chosen: window ${best.window} with ${best.components} component${best.components > 1 ? "s" : ""}, RMSECV ${bestScore.toPrecision(3)}; ${results.filter(({ score }) => score <= 1.1 * bestScore).length} of ${results.length} settings lie within 10 % of it`);
 ```
 
 ## predicted+PredictedVsActualPlot

@@ -14,7 +14,7 @@ What each status means:
 
 A page view reproduces the question a PATworks plot answers, not its options or its look. A plot is ported when `pw.plots` answers the same question with the same numbers, from a script and in the Library; its look and MATLAB's linked windows are not. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser; rows added in wave 10 were not judged (–). No status claims equality with MATLAB, which has not been run.
 
-Summary: 234 ported, 46 partly ported, 0 in progress, 5 planned, 4 waiting for a real need, 21 excluded, 17 page view, 28 page view in part, 30 no page view yet (of 385).
+Summary: 235 ported, 46 partly ported, 0 in progress, 5 planned, 4 waiting for a real need, 21 excluded, 17 page view, 28 page view in part, 29 no page view yet (of 385).
 
 The 385 rows name 405 of the 410 public functions and classes; the other 5 are old names kept for compatibility, noted at the row of the current name.
 
@@ -466,7 +466,7 @@ The 385 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `stability` | ported | – | – | `pw.plots.stability`: a result of `pw.selectionStability` or a list of shares; a threshold is a share, from 0 to 1 |
 | `trajectory` | page view in part | – | – | `monitor.html#chart-pred`, `monitor.html#chart-ewma`, `monitor.html#chart-cusum`: one sequence at a time, not one line per batch |
 | `transfer` | page view in part | – | – | `index.html#chart-transfer`: one transfer standard at a time, before and after; no mean difference along the axis |
-| `tuning` | no page view yet | – | – | the numbers: `pw.gridSearch` |
+| `tuning` | ported | – | – | `pw.plots.tuning`: of `pw.gridSearch`, `pw.randomSearch`, `pw.plsPathSearch` and `pw.plsdaPathSearch`; the spread of the folds is drawn for each candidate, which PATworks' own gridSearch does not keep; in a map of very uneven values they stand side by side |
 
 ## plotting
 

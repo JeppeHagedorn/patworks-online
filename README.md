@@ -6153,6 +6153,7 @@ plot(await pw.plots.cvCurve(cv, cal));                                       // 
 const search = await pw.plsPathSearch([[], [pw.snv()]], [1, 2, 3, 4, 5, 6], cal, { folds: 5 });
 plot(await pw.plots.candidates(search, cal));                                // a line for each recipe
 plot(await pw.plots.searchPath(search));                                     // which choices led to the model
+plot(await pw.plots.tuning(search, cal, { parameters: "components" }));      // the score over one setting, or two as a map
 ```
 
 PATworks' plots (`patworks.plot`, `patworks.plotting`), one after the other: the
