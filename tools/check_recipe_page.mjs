@@ -618,6 +618,10 @@ section("steps the controls cannot show", async () => {
     "band features": [[pw.spectralBandFeatures({ bands: [[1100, 1200], [1300, 1500]], measures: ["area", "height"] }), pw.pls({ components: 2 })]],
     "a measured background": [[pw.backgroundFit({ background: study.select([study.ids[0]]), nonNegativeScale: false }), pw.pls({ components: 3 })]],
     "BEADS, the peaks alone": [[pw.beads({ solver: "pcg", cutoff: 0.01, lambdas: [0.02, 0.2, 0.16], maxIterations: 4, output: "denoised" }), pw.snv(), pw.pls({ components: 3 })]],
+    // (Steps that the engine's own loops do not take: the curve is there all the same.)
+    "a registration before PLS": [[pw.spectralRegistration({ maxShift: 6 }), pw.snv(), pw.pls({ components: 5, scale: false })], 3, { window: [1100, 1800], excluded: ["C3"] }],
+    "a registration before PCR": [[pw.snv(), pw.spectralRegistration({ maxShift: 6 }), pw.pcr({ components: 4 })], 2, { window: [1100, 1800] }],
+    "another axis": [[pw.interpolateAxisStep({ commonXAxis: Array.from({ length: 60 }, (_, k) => 1105 + 10 * k) }), pw.pls({ components: 4 })], 3, { window: [1100, 1800] }],
     "VSN": [[pw.vsn({ numParameters: 3, numCouples: 40, numIterations: 60, seed: 5 }), pw.pls({ components: 3 })]],
     "a window, shuffled folds, samples left out": [[pw.snipBaseline({ maxHalfWidth: 40 }), pw.msc(), pw.pls({ components: 4 })], 3, { window: [1100, 1900], validation: { method: "kfold", folds: 6, seed: 3 }, excluded: ["C3", "C17"] }],
   };

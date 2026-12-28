@@ -181,8 +181,9 @@ export function functions({
       const { warnings, ...judged } = judge(found);
       // (T² is measured from the mean of the scores, so its limits hold for these too.)
       const { op, fitIntercept, center } = this.steps[this.steps.length - 1];
-      if (options.meanCentered !== false && (fitIntercept === false || center === false)) {
-        warnings.push(`DModX counts a degree of freedom for the mean of the spectra, which this model does not take away (${op === "pcr" ? "pcr() with fitIntercept: false" : "center: false"}): its values are a little too small. Give diagnostics() { meanCentered: false }.`);
+      // (For the calibration rows its correction takes that degree of freedom back.)
+      if (judged.cohort === "new" && options.meanCentered !== false && (fitIntercept === false || center === false)) {
+        warnings.push(`DModX of new rows counts a degree of freedom for the mean of the spectra, which this model does not take away (${op === "pcr" ? "pcr() with fitIntercept: false" : "center: false"}): it comes out a little too small. Give diagnostics() { meanCentered: false }.`);
       }
       return { ...found, ...judged, ...(warnings.length ? { warnings } : {}) };
     }

@@ -450,11 +450,14 @@ console.log("\nA model without a centre: T² holds, DModX counts one mean too ma
   check("... with meanCentered: false there is nothing to say", !("warnings" in found), String(found.warnings));
   const sparse = (center) => pw.sparsePca({ numComponents: 2, center }).fit(data);
   for (const [what, model, words] of [["a rotated pcr() without an intercept", rotated, "fitIntercept: false"], ["sparsePca({ center: false })", await sparse(false), "center: false"]]) {
-    const { warnings } = await model.diagnostics();
-    check(`${what}: by default DModX counts a mean that it does not take away, which is said`, warnings?.length === 1 && warnings[0].startsWith("DModX counts") && warnings[0].includes(words) && warnings[0].includes("meanCentered: false"), String(warnings));
+    const { warnings } = await model.diagnostics(datasetOf(fresh));
+    check(`${what}: by default DModX of new rows counts a mean that it does not take away, which is said`, warnings?.length === 1 && warnings[0].startsWith("DModX of new rows counts") && warnings[0].includes(words) && warnings[0].includes("meanCentered: false"), String(warnings));
+    const [held, free] = [await model.diagnostics(), await model.diagnostics(undefined, { meanCentered: false })];
+    within("... of the calibration rows it is the same either way", share(held.dmodx, list(free.dmodx)), 1e-12);
+    check("... and nothing is said", !("warnings" in held) && !("warnings" in free), String(held.warnings));
   }
   const usual = [(await pw.orthomax(await pw.pipeline(pw.pcr({ components: 2 })).fit(data))).rotated, await sparse(true)];
-  check("... and of a model with a centre nothing is", (await Promise.all(usual.map((model) => model.diagnostics()))).every((d) => !("warnings" in d)));
+  check("... and of a model with a centre nothing is", (await Promise.all(usual.map((model) => model.diagnostics(datasetOf(fresh))))).every((d) => !("warnings" in d)));
 }
 
 console.log("\ndispose(): the calibration spectra go too\n");

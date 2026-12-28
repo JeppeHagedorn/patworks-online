@@ -4595,6 +4595,8 @@ export function crossValidate(...args) {
     }
     if (template instanceof MixturePipeline) return scoredCV(await crossValidateMixture(template, dataset, options, plan), dataset, scorer);
     if (template instanceof NeighborRegressionPipeline) return scoredCV(await crossValidateNeighbors(template, dataset, options, plan), dataset, scorer);
+    // pls(), pcr() and mlr() behind a step that the engine's loops do not know: every fold is fitted here, once for all counts.
+    if (template instanceof Pipeline && plan.loop === "refit" && plan.model.engine) return (await severalPart.get()).crossValidate(template, dataset, o, folds);
     // Wave-7 regressors and ensembles: refitted on every training fold (see their section).
     // So is pls() with missingX: "em": the engine's loops know no imputation.
     if (template instanceof RegressorPipeline || template instanceof EnsembleTemplate || plan.loop === "refit") return scoredCV(await refitCrossValidate(template, dataset, options, plan), dataset, scorer);

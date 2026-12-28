@@ -936,6 +936,7 @@ const cv = await pw.crossValidate(pw.pipeline(pw.msc(), pw.pcr({ components: 10 
 cv.rmse;            // RMSECV with 10 components
 cv.rmsecv;          // RMSECV with 1..10 components (one fit per fold); also cv.rmsec
 cv.bestComponents;  // the count with the lowest RMSECV
+// (all of it behind every step, registrations and robustPca() too)
 
 const fitted = await pw.pipeline(pw.snv(), pw.selectRange({ start: 1100, end: 1700 }), pw.pls({ components: 5 })).fit(cal);
 const vip = await fitted.vip();               // { scores, axis, columns, selected, threshold: 1 }
@@ -5638,9 +5639,11 @@ model before it, to 10⁻¹³ on beer. Those of the rotated PCA and of six spars
 ones agree with SciPy's quantiles and NumPy's eigenvalues of the residuals to
 5·10⁻¹³ (limit 10⁻⁸). For a model without a centre, a rotated
 `pcr({ fitIntercept: false })` or `sparsePca({ center: false })`, give
-`{ meanCentered: false }`, as in PATworks; without it a warning says that DModX is a
-little too small. The limits of T² hold for such a model too, though the `pcr()`
-itself has none: here T² is measured from the mean of the scores. `latentDiagnostics()` is refused, as
+`{ meanCentered: false }`, as in PATworks; without it DModX of new rows comes
+out a little too small, and a warning says so (that of the calibration rows is
+the same either way). The limits of T² hold for such a model too, though the
+`pcr()` itself has none: here T² is measured from the mean of the scores.
+`latentDiagnostics()` is refused, as
 there: turned components have no order. `transform` refuses spectra with gaps, as PATworks does, also where
 the PCA that was turned can fill them (`missingX`): fill them first.
 
