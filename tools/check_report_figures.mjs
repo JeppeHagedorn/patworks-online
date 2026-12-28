@@ -106,7 +106,12 @@ check("the numbers of the figures are those of the tables beside them", !faultsI
   }) && times(page, "<figure ") === 16 && !/<img/.test(page));
   const links = figures.flatMap(({ dataFiles }) => dataFiles).map((name) => [name, new RegExp(`download="${name}" href="data:text/csv;charset=utf-8,([^"]*)"`).exec(html)?.[1]]);
   const inside = links.filter(([, data]) => data !== undefined);
-  check("their data are files of the report, and in the page unless they are long, which it says", inside.length > 15 && inside.every(([name, data]) => decodeURIComponent(data) === files[name]) && links.filter(([, data]) => data === undefined).every(([name]) => encodeURIComponent(files[name]).length > 2e5 && html.includes(`${name} (`)), links.filter(([, data]) => data === undefined).map(([name]) => name).join());
+  check("their data are files of the report, and in the page unless they are long, which it says", inside.length > 15 && inside.every(([name, data]) => decodeURIComponent(data) === files[name]) && links.filter(([, data]) => data === undefined).every(([name]) => encodeURIComponent(files[name]).length > 2e5) && figures.every(({ id, dataFiles }) => {
+    // (Once under a figure, for a reader who has not the script.)
+    const [own] = html.split(`<figure id="${id}"`)[1].split("</figure>");
+    const apart = dataFiles.filter((name) => !own.includes(`download="${name}"`)).length;
+    return times(own, "too many for this page.") === Math.min(1, apart) && !/files of the report/.test(own);
+  }), links.filter(([, data]) => data === undefined).map(([name]) => name).join());
   check("the page without its pictures is shorter than 1 MB", html.length < 1e6, String(html.length));
   const json = JSON.parse(files["report.json"]);
   check("report.json names them by section, with their data (summaryStruct of Report.m)", json.Sections.find(({ Title }) => Title === "Performance").Figures.map(({ Caption, DataFile }) => `${Caption} ${DataFile}`).join() === figures.slice(5, 9).map(({ caption, dataFiles }) => `${caption} ${dataFiles[0]}`).join());
@@ -156,6 +161,27 @@ same("only the sections that are asked for have theirs", await part({ sections: 
   const water = await pw.report.calibration(model, both(cal), both(test), { response: "Water" });
   const reference = values(figureOf(water, "Predicted against reference").figure, "Reference");
   check("one of two responses: the figures are of that one", !water.warnings.length && near(reference, [...cal.y, ...test.y].map((v) => 60 - 2 * v)) && figureOf(water, "Regression vector").figure.info.response === "Water" && figureOf(water, "Spectra coloured by Water (%)"), JSON.stringify(water.notShown));
+}
+
+{
+  // One test sample: a residual has no SD, as SEP and the limits of agreement have none.
+  const few = cal.take([0, 1, 2, 3, 4, 5]);
+  const one = await pw.report.calibration(await pipeline(pls({ components: 1 })).fit(few), few, test.take([0]), { sections: ["performance"] });
+  const residuals = figureOf(one, "Residuals of the test set");
+  check("one test sample: its residual without limits, which the caption does not name either", residuals.caption === "Residuals of the test set" && !residuals.figure.info.limits.length && !residuals.figure.legend.some(({ label }) => /SD/.test(label)), residuals.caption);
+}
+{
+  // The numbers of large figures: written when they are read, and not before.
+  const [rows, cols] = [90, 1000];
+  const large = new Dataset({ name: "large", ids: Array.from({ length: rows }, (_, i) => `s${i}`), axis: Array.from({ length: cols }, (_, j) => j + 1), X: Float64Array.from({ length: rows * cols }, (_, k) => Math.sin(k) + (k % cols) / 100), y: Float64Array.from({ length: rows }, (_, i) => i + Math.sin(i)), roles: Array(rows).fill("calibration") });
+  const report = await pw.report.calibration(await template.fit(large), large, null, { sections: ["data", "preprocessing"] });
+  const later = (files) => Object.keys(files).filter((name) => Object.getOwnPropertyDescriptor(files, name).get);
+  const names = ["figure-01-data.csv", "figure-02-data.csv", "figure-02-data-after-step-1.csv"];
+  const more = await pw.report.withFigures(report, [{ figure: await pw.plots.spectra(large) }]);
+  same("the numbers of a large figure are not written before they are read, by no function that passes the report on", [later(report.files), later(more.files)], [names, [...names, "figure-03-data.csv"]]);
+  const read = rowsOf(more.files[names[0]]);
+  check("... then they are all there, the same each time, and a script can put its own in their place", read.length === rows && near([read[7]["12"]], [large.X[7 * cols + 11]]) && more.files[names[0]] === report.files[names[0]] && { ...report }.files[names[1]].length > 1e6 && ((more.files[names[0]] = "own"), more.files[names[0]] === "own" && report.files[names[0]] !== "own"));
+  check("... and the page is told once below each figure", times(report.html, "The plotted numbers are too many for this page.") === 2);
 }
 
 console.log("\nThe report of a classification\n");
@@ -269,6 +295,12 @@ const linesOf = (html) => html.split("\n").filter((line) => !line.startsWith("<l
   check("... without the word to a script that there are other conditions", report.figures.every(({ figure }) => !/name another/.test(figure.note ?? "")) && /name another/.test((await pw.plots.spectralPrecision(precision)).note));
   check("... every other line as it was, and the tables inside the page", linesOf(bare.html).every((line) => report.html.includes(line)) && holds(report, [...bare.tables, "settings.json"]) && report.files["index.html"] === report.html && report.tables.join() === bare.tables.join() && report.name === "spectral-precision.html" && !report.notShown.length && !report.heldBack);
   check("without includePlots, or with false, it is the report of before, at once", !(bare instanceof Promise) && !bare.figures.length && pw.writeSpectralPrecisionReport(precision, { includePlots: false }).html === bare.html && Object.keys(bare).join() === "html,files,tables,figures");
+  {
+    // Conditions without a common material have no contrast: said, and no empty panel.
+    const study = { ...input[1], Material: plan.map(({ Condition, Material }) => (Condition === "moving" ? `other ${Material}` : Material)) };
+    const { figures } = await pw.writeSpectralPrecisionReport(await pw.assessSpectralPrecision(input[0], study, { numSimulations: 0 }), { includePlots: true });
+    check("... conditions that share no material: no empty panel, and why", report.figures.every(({ figure }) => figure.panels.length === 3 && !/not compared/.test(figure.note ?? "")) && figures.every(({ figure }) => faultOf(figure) === null && figure.panels.length === 2 && figure.tables.length === 2 && figure.info.contrast === null && !/differ/.test(figure.says) && /The variances of moving and static are not compared: no material was measured in both\.|The variances of static and moving are not compared: no material was measured in both\./.test(figure.note)), figures[0].figure.note);
+  }
   const several = await pw.assessSpectralPrecision(...input, { model: [[1, 0], [0, 1]], numSimulations: 0 });
   const [of] = (await pw.writeSpectralPrecisionReport(several, { includePlots: true })).figures;
   check("several predictions: the plan of the first, as PATworks draws it, and the caption says so", /; the plan is that of .+, those of the other responses are in planning\.csv$/.test(of.caption) && near(planOf(of.figure), several.planning.filter(({ condition, quantity }) => condition === "static" && quantity === several.planning[0].quantity).map(({ sd }) => sd)), of.caption);
@@ -409,6 +441,8 @@ const figure = await pw.plots.spectra(cal, { colorBy: "response" });
   check("... the report that was given stays as it is", JSON.stringify(small) === before);
   const twice = await pw.report.withFigures(whole, [{ figure, caption: "One more" }]);
   check("... after figures that are there it counts on, before the provenance", twice.figures.at(-1).id === "figure-17" && times(twice.html, "<style>") === times(whole.html, "<style>") && twice.html.indexOf('id="figure-17"') < twice.html.indexOf("<h2>Provenance</h2>") && twice.html.indexOf('id="figure-17"') > twice.html.indexOf("<h2>Uncertainty</h2>") && twice.metrics === whole.metrics);
+  const again = await pw.report.withFigures(more, [{ figure, caption: "Later" }]);
+  check("... a second time: into the same section, which is in the contents once", times(again.html, 'id="section-figures"') === 1 && times(again.html, 'href="#section-figures"') === 1 && again.figures.length === 3 && again.html.split('<section id="section-figures">')[1].split("</section>")[0].includes('id="figure-3"') && more.html.split("\n").every((line) => again.html.includes(line)) && again.files["report.html"] === again.html);
   const blind = await pw.report.withFigures(await calibration(fitted, cal, test, { sections: ["summary"], ...hidden }), [{ figure }]);
   check("... in a report that holds results back it says that it cannot tell what they show", seen(blind.html).includes("Whether they show any of them, the report cannot tell.") && !seen(twice.html).includes("cannot tell"));
 

@@ -7664,7 +7664,7 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
     const contrasts = all.filter((row) => row.condition === against);
     const known = contrasts.filter((row) => row.estimable);
     const changes = known.map((row) => list(row.signedDifference));
-    if (contrasts.length) {
+    if (known.length) {
       panels.push({
         title: `Variance: ${against} minus ${contrasts[0].baseline}`,
         height: 320,
@@ -7679,6 +7679,7 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
       ...(others.length ? [`This is the condition ${condition}; name another, ${someOf(others)}, with condition.`] : []),
       ...(sources.length ? [] : ["The scatter of no source can be told from this study."]),
       ...(mine.length > sources.length && sources.length ? [`Not to be told from this study: ${someOf(mine.filter((row) => !row.estimable).map(({ source }) => source))}.`] : []),
+      ...(contrasts.length && !known.length ? [contrasts[0].materials ? `How the variances of ${against} and ${contrasts[0].baseline} differ cannot be told from this study.` : `The variances of ${against} and ${contrasts[0].baseline} are not compared: no material was measured in both.`] : []),
     ];
     const { title, subtitle } = headings(name, options, { title: "Spectral precision", subtitle: [...(conditions.length > 1 || condition !== "all" ? [condition] : []), counted(sources.length, "source"), unit === units ? "" : quantity].filter(Boolean).join("  ·  ") });
     return {
@@ -7695,13 +7696,13 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
       ],
       ...(single && { card: [`One result of ${counted(preparations[0], "preparation")} with ${counted(fewest, "scan")}: SD ${numberText(single.sd ?? NaN, unit)}${Number.isFinite(single.floorSD ?? NaN) ? `, with endless scans ${numberText(single.floorSD, unit)}` : ""}`] }),
       ...withNote(notes),
-      says: `The scatter of spectra of one material by its source (${someOf(sources.map(({ source }) => source)) || "none that can be told"}), and the SD of one result over the scans of each preparation${rangeOf(sd) ? `, from ${numberText(rangeOf(sd)[1])} down to ${numberText(rangeOf(sd)[0])}` : ""}${contrasts.length ? `; and how the variances of ${against} differ from those of ${contrasts[0].baseline}` : ""}.`,
+      says: `The scatter of spectra of one material by its source (${someOf(sources.map(({ source }) => source)) || "none that can be told"}), and the SD of one result over the scans of each preparation${rangeOf(sd) ? `, from ${numberText(rangeOf(sd)[1])} down to ${numberText(rangeOf(sd)[0])}` : ""}${known.length ? `; and how the variances of ${against} differ from those of ${contrasts[0].baseline}` : ""}.`,
       tables: [
         { name: "Plan", columns: [{ name: "Preparations", values: plan.map((row) => row.preparations), quiet: true }, { name: "Scans of each", values: scans, quiet: true }, { name: `SD (${unit})`, values: sd }, { name: "Lower", values: lower }, { name: "Upper", values: upper }, { name: "Floor", values: floor }] },
         { name: "SD by source", columns: [{ name: "Source", values: sources.map(({ source }) => source) }, { name: "Share of the variance", values: numbersOf(sources, "share") }], matrix: { columns: x, values: joined(...sds) } },
-        ...(contrasts.length ? [{ name: "Difference of the variance", columns: [{ name: "Source", values: known.map(({ source }) => source) }], matrix: { columns: x, values: joined(...changes) } }] : []),
+        ...(known.length ? [{ name: "Difference of the variance", columns: [{ name: "Source", values: known.map(({ source }) => source) }], matrix: { columns: x, values: joined(...changes) } }] : []),
       ],
-      info: { condition, conditions, quantity, sources: sources.map(({ source }) => source), preparations, targetSD: target, contrast: contrasts.length ? { condition: against, baseline: contrasts[0].baseline } : null },
+      info: { condition, conditions, quantity, sources: sources.map(({ source }) => source), preparations, targetSD: target, contrast: known.length ? { condition: against, baseline: contrasts[0].baseline } : null },
     };
   }
 

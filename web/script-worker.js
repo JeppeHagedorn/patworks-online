@@ -94,6 +94,9 @@ const table = (rows, columns) => {
  */
 const MAX_FIGURES = 120e6;
 let figures = 0;
+const pictured = new Map(); // bytes of the figures of a saved report, by its name
+/** What the page has of a run already: from plot() and with its reports. */
+const held = () => [...pictured.values()].reduce((sum, size) => sum + size, figures);
 /** How many bytes of numbers a figure holds; refused where it holds what cannot go to the page. */
 function bytesOf(figure) {
   const buffers = new Set();
@@ -116,7 +119,7 @@ const plot = (...given) => {
   for (const figure of list) {
     if (!figure?.figure) throw new TypeError("plot(figure) takes a figure that pw.plots makes, as in plot(await pw.plots.spectra(cal)). For numbers of your own there are plot.line({ x, ys }) and plot.scatter({ x, y }).");
     const bytes = bytesOf(figure);
-    if (figures + bytes > MAX_FIGURES) say("warn")(`The figure ${safeString(figure.title ?? figure.kind)} is not shown: the figures of a run hold at most ${MAX_FIGURES / 1e6} MB of numbers together. Draw fewer spectra or variables, or run the script in parts.`);
+    if (held() + bytes > MAX_FIGURES) say("warn")(`The figure ${safeString(figure.title ?? figure.kind)} is not shown: the figures of a run hold at most ${MAX_FIGURES / 1e6} MB of numbers together. Draw fewer spectra or variables, or run the script in parts.`);
     else {
       figures += bytes;
       send({ type: "figure", figure });
@@ -142,7 +145,6 @@ const NAMES = Object.keys(cell);
  */
 const MAX_SAVED = 50e6; // bytes, all files of a run together
 const saved = new Map(); // bytes by name
-const pictured = new Map(); // of the figures of a report, by its name
 let saves = 0;
 self.save = (name, content) => {
   if (typeof content?.then === "function") throw new TypeError("save() was given what is still being made: write await in front of it.");
@@ -160,16 +162,16 @@ self.save = (name, content) => {
   pictured.delete(file);
   if (!isReport || !content.figures.length) return post({ type: "save", name: file, text, bytes });
   // (Its numbers are in the text and the files already: what is drawn alone goes to the page.)
-  const before = [...pictured.values()].reduce((sum, size) => sum + size, figures);
-  let held = 0;
+  const before = held();
+  let own = 0;
   const drawn = content.figures.map(({ id, caption, width, dataFiles, figure }) => {
     const bare = { ...figure, tables: (figure.tables ?? []).map(({ name, columns }) => ({ name, columns: columns.slice(0, 1) })) };
     const size = bytesOf(bare);
-    if (before + held + size > MAX_FIGURES) return { id, dataFiles, why: `the figures of a run hold at most ${MAX_FIGURES / 1e6} MB of numbers together` };
-    held += size;
+    if (before + own + size > MAX_FIGURES) return { id, dataFiles, why: `the figures of a run hold at most ${MAX_FIGURES / 1e6} MB of numbers together` };
+    own += size;
     return { id, caption, width, dataFiles, figure: bare };
   });
-  pictured.set(file, held);
+  pictured.set(file, own);
   post({ type: "save", name: file, text, bytes, figures: drawn });
 };
 const AsyncFunction = (async () => {}).constructor;

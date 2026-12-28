@@ -7,6 +7,8 @@
 // needs. No DOM. At its end the report of a finished PLS model (pw.writeModelReport):
 // its errors, and a description of it with a fingerprint.
 
+import { filesOf } from "./reports.js";
+
 /** Of a run with more rows of membership than this (leave-one-out of 500 samples has 250 000), only the test rows are listed. */
 const MAX_MEMBERS = 250000;
 
@@ -573,7 +575,7 @@ export function functions({ guarding, pictures, checkRun, chosenIn, componentsCh
     // What makes that evidence doubtful is said here too, where its score stands.
     for (const { rule, flagged, sentence } of evidence?.checks ?? []) if (!checks.some((own) => own.sentence === sentence)) checks.push({ rule, flagged, sentence: `Cross-validation: ${sentence}` });
     if (evidence) componentsCheck(fitted, options.crossValidation, "its error", add);
-    const theirs = evidence ? Object.fromEntries(Object.entries(evidence.files).map(([name, text]) => [name.startsWith("validation.") ? name : `validation-${name}`, text])) : {};
+    const theirs = evidence ? filesOf([evidence.files], (name) => (name.startsWith("validation.") ? name : `validation-${name}`)) : {};
 
     const { notShown, guarded } = guarding(false);
     const joined = (of) => pairs.map((one) => Float64Array.from(one[of].flatMap((list) => Array.from(list))));
@@ -621,7 +623,7 @@ export function functions({ guarding, pictures, checkRun, chosenIn, componentsCh
       ...(drawn.all.has("relations") ? { InnerRelationComponents: drawn.components, InnerRelationDefinition: drawn.all.get("relations").figure.info.scoreDefinition } : {}), FigureData: Array.from(drawn.all, (_, k) => `figure-${String(k + 1).padStart(2, "0")}-data.csv`),
     };
     const made = content({ name: `model-report${heldBack ? "-blind" : ""}.html`, heldBack, json: ["report.json", summary], metrics: metrics.map((row) => ({ ...row })), checks });
-    return { ...made, ...(evidence ? { validation: evidence } : {}), files: { ...made.files, "model-description.json": described, ...theirs }, tables: [...made.tables, ...(evidence?.tables ?? []).map((name) => `validation-${name}`)] };
+    return { ...made, ...(evidence ? { validation: evidence } : {}), files: filesOf([made.files, { "model-description.json": described }, theirs]), tables: [...made.tables, ...(evidence?.tables ?? []).map((name) => `validation-${name}`)] };
   }
 
   return { writeModelReport, writeValidationReport };

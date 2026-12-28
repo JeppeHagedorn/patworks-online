@@ -8,7 +8,9 @@
 //   { name       what to call the page when it is saved
 //     html       the page
 //     files      { name: text }: the page (index.html, or report.html of a built
-//                one), what it holds as JSON (settings.json, report.json), the CSV files
+//                one), what it holds as JSON (settings.json, report.json), the CSV files.
+//                That of the numbers of a large figure is written when it is read first: so
+//                put files together with filesOf(), as { ...files } reads all of them
 //     tables     the names of the CSV files, in PATworks' order
 //     figures    [{ id, caption, width, figure, dataFiles }]: those of pw.plots that it
 //                has. No picture is made here, as neither a script nor Node can: where
@@ -36,15 +38,40 @@ td.long{min-width:12rem}
 @page{size:landscape;margin:12mm}
 @media print{body{max-width:none;padding:0;background:#fff;font-size:9pt}.scroll{overflow:visible}table{font-size:7pt;overflow:visible}thead{display:table-header-group}tr{break-inside:avoid}h2{break-after:avoid}thead th,td{padding:2pt 3pt}td.long{min-width:0}.files{display:none}}
 </style>`;
-/** The style of figures (extraStyle in PATworks' Report.m): a frame is as wide as its picture, and on paper both are on one page. */
+/**
+ * The style of figures (extraStyle in PATworks' Report.m): a frame is as wide as
+ * its picture, and on paper both are on one page. One that may take little of the
+ * page keeps a width at which its letters can be read. A picture that would be
+ * too high for paper has another one for it (report-pictures.js, which knows the 150 mm).
+ */
 const FIGURE_STYLE = `<style>
-figure{margin-left:0;width:fit-content}figure img{margin:0}figcaption{width:0;min-width:100%}
+figure{margin-left:0;width:fit-content}figure img{margin:0}figcaption{width:0;min-width:100%}figure{min-width:min(100%,22rem)}.pw-paper{display:none}
 @media (max-width:52rem){figure{max-width:100%!important;padding:.5rem}}
-@media print{figure{break-inside:avoid;box-shadow:none;padding:4pt}figure img{max-height:125mm;width:auto}.pw-note{break-after:avoid}.pw-data{display:none}}
+@media print{figure{break-inside:avoid;box-shadow:none;padding:4pt}figure img{max-height:150mm;width:auto}.pw-screen{display:none}.pw-paper{display:block}.pw-paper+.pw-paper{margin-top:4mm}.pw-note{break-after:avoid}.pw-data{display:none}}
 </style>`;
 
 /** Half of a character pair, which no file can hold, as the sign for an unreadable one. */
 export const whole = (text) => text.replace(/[\ud800-\udfff]/gu, "\ufffd");
+
+/** A file as a property of `files` that make() writes when it is read first. */
+function fileLater(name, make) {
+  let text;
+  const get = () => (text ??= make());
+  // (What a script puts in its place is a file as any other.)
+  const set = function (value) { Object.defineProperty(this, name, { value, writable: true, enumerable: true, configurable: true }); };
+  return { get, set, enumerable: true, configurable: true };
+}
+
+/** Several { name: text } as one, without reading those that are not written yet. `named`: what a file is called there. */
+export function filesOf(parts, named = (name) => name) {
+  const all = {};
+  for (const files of parts) {
+    for (const [name, one] of Object.entries(Object.getOwnPropertyDescriptors(files))) Object.defineProperty(all, named(name), one.get ? fileLater(named(name), one.get) : one);
+  }
+  return all;
+}
+/** Whether a file is written already. */
+const isWritten = (files, name) => !Object.getOwnPropertyDescriptor(files, name).get;
 
 /**
  * A text cell of a CSV file, as the page's own exports write it (csvCell of
@@ -142,7 +169,7 @@ export function functions({ API_VERSION, PatworksError, REPORT_STYLE, escapeHTML
         "</ul></div></body></html>",
       ].join("\n") + "\n",
     );
-    return { name, html, files: { "index.html": html, ...files, ...drawn.files }, tables, figures, notShown, heldBack };
+    return { name, html, files: filesOf([{ "index.html": html }, files, drawn.files]), tables, figures, notShown, heldBack };
   }
 
   const settingsFile = (options) => `${whole(JSON.stringify(options, (_, v) => (typeof v === "number" && !Number.isFinite(v) ? null : v), 2))}\n`;
@@ -235,7 +262,11 @@ export function functions({ API_VERSION, PatworksError, REPORT_STYLE, escapeHTML
     return copy(figure, "figure");
   }
 
-  /** The numbers of a figure as CSV files, one for each of its tables: { name: text }. `count`: which figure of the report it is. */
+  /**
+   * The numbers of a figure as CSV files, one for each of its tables: { name: text }.
+   * `count`: which figure of the report it is. One that is too long for the page (a
+   * cell takes three characters of a link or more) is not written before it is read.
+   */
   function figureFiles({ tables = [] }, count) {
     const stem = `figure-${String(count).padStart(2, "0")}-data`;
     const files = {};
@@ -243,10 +274,13 @@ export function functions({ API_VERSION, PatworksError, REPORT_STYLE, escapeHTML
     tables.forEach(({ name, columns, matrix }, k) => {
       const wide = matrix?.columns.length ?? 0;
       const head = [...columns.map((column) => csvText(column.name)), ...Array.from(matrix?.columns ?? [], csvText)];
-      const rows = Array.from({ length: columns[0]?.values.length ?? 0 }, (_, i) => [...columns.map(({ values }) => cell(values[i])), ...Array.from({ length: wide }, (__, j) => cell(matrix.values[i * wide + j]))]);
+      const length = columns[0]?.values.length ?? 0;
+      const rows = () => Array.from({ length }, (_, i) => [...columns.map(({ values }) => cell(values[i])), ...Array.from({ length: wide }, (__, j) => cell(matrix.values[i * wide + j]))]);
       const word = name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
       const file = `${stem}${k ? `-${word}` : ""}.csv`;
-      files[Object.hasOwn(files, file) ? `${stem}-${k + 1}.csv` : file] = whole([head, ...rows].map((cells) => `${cells.join(",")}\n`).join(""));
+      const own = Object.hasOwn(files, file) ? `${stem}-${k + 1}.csv` : file;
+      const write = () => whole([head, ...rows()].map((cells) => `${cells.join(",")}\n`).join(""));
+      Object.defineProperty(files, own, 3 * length * head.length > MAX_FIGURE_LINK ? fileLater(own, write) : { value: write(), writable: true, enumerable: true, configurable: true });
     });
     return files;
   }
@@ -268,12 +302,15 @@ export function functions({ API_VERSION, PatworksError, REPORT_STYLE, escapeHTML
    * (Nothing that a user writes can be such a mark: "<" is escaped.)
    */
   function figureHTML({ id, caption, width, dataFiles }, files) {
-    const links = dataFiles.map((name, k) => linkTo(name, files[name], k ? name : "Plotted data (CSV)", ' class="pw-data"', MAX_FIGURE_LINK) ?? `<span class="pw-data">${escapeHTML(name)} (${(files[name].length / 1e6).toFixed(1)} million characters) is not in this page: files of the report has it.</span>`);
+    const links = dataFiles.map((name, k) => (isWritten(files, name) ? linkTo(name, files[name], k ? name : "Plotted data (CSV)", ' class="pw-data"', MAX_FIGURE_LINK) : null));
+    // (For who reads the file, who has not the script: said once.)
+    const apart = dataFiles.filter((_, k) => links[k] === null).length;
+    const told = apart ? [`<span class="pw-data">${apart < dataFiles.length ? "The other plotted numbers" : "The plotted numbers"} are too many for this page.</span>`] : [];
     const numbers = dataFiles.length ? ` Its numbers are in ${dataFiles.join(", ")}.` : "";
     return [
       `<figure id="${id}" style="max-width:${width}%">`,
       `<!--${id}--><p class="pw-note">The picture is not in this copy of the report: PATworks Online draws it when a script in its Script cell saves the report itself, save(report.name, report).${numbers}</p><!--/${id}-->`,
-      `<figcaption>${[...(caption ? [escapeHTML(caption)] : []), ...(links.length ? [links.join(" ")] : [])].join("<br>")}</figcaption></figure>`,
+      `<figcaption>${[...(caption ? [escapeHTML(caption)] : []), ...(links.length ? [[...links.filter(Boolean), ...told].join(" ")] : [])].join("<br>")}</figcaption></figure>`,
     ];
   }
 
@@ -283,12 +320,13 @@ export function functions({ API_VERSION, PatworksError, REPORT_STYLE, escapeHTML
    * made leaves its reason there, and the report has the others.
    */
   async function drawnFigures(wanted) {
-    const [figures, files, notShown] = [[], {}, []];
+    const [figures, notShown] = [[], []];
+    let files = {};
     for (const { caption, width, make } of wanted) {
       try {
         const [entry, own] = numbered({ figure: await make(), caption, width }, figures.length + 1);
         figures.push(entry);
-        Object.assign(files, own);
+        files = filesOf([files, own]);
       } catch (error) {
         const reason = String(error?.message ?? error).replace(/ \(patworks:[\w:]+\)$/, "");
         if (error?.code === "LOAD_FAILED") {
@@ -475,14 +513,14 @@ export function functions({ API_VERSION, PatworksError, REPORT_STYLE, escapeHTML
     function content({ name = "report.html", heldBack = false, provenance = null, page = "report.html", json = null, ...more } = {}) {
       const files = {};
       const figures = [];
-      const ofFigures = {};
+      const ofFigures = [];
       const ofBlocks = sections.map(({ blocks }) =>
         blocks.map((block) => {
           const { kind, table, file: own } = block;
           if (kind === "figure") {
             const [figure, data] = numbered(block, figures.length + 1);
             figures.push(figure);
-            Object.assign(ofFigures, data);
+            ofFigures.push(data);
             return { name: figure.dataFiles[0] ?? "", figure, files: data };
           }
           if (kind !== "table" || !table.columns.length) return null;
@@ -508,7 +546,7 @@ export function functions({ API_VERSION, PatworksError, REPORT_STYLE, escapeHTML
         NotShown: notShown.map(({ section, item, identifier, reason, expected }) => ({ Section: section, Item: item, Identifier: identifier, Reason: reason, Expected: expected })),
         ...(provenance ? { Provenance: provenance } : {}),
       }];
-      return { name, html, files: { [page]: html, [jsonName]: settingsFile(summary), ...files, ...ofFigures }, tables: Object.keys(files), figures, notShown: notShown.map((entry) => ({ ...entry })), heldBack, ...more };
+      return { name, html, files: filesOf([{ [page]: html, [jsonName]: settingsFile(summary) }, files, ...ofFigures]), tables: Object.keys(files), figures, notShown: notShown.map((entry) => ({ ...entry })), heldBack, ...more };
     }
     return { builder, put, nameFile, content, created };
   }
@@ -530,7 +568,7 @@ export function functions({ API_VERSION, PatworksError, REPORT_STYLE, escapeHTML
   /**
    * A report with more figures: those of `given`, a list of { figure, caption, width
    * (100) }, in a section of their own before its last one, where its files or its
-   * provenance stand. `content`: what any function here gives, or
+   * provenance stand; those of a second call are added to that section. `content`: what any function here gives, or
    * writeSpectralPrecisionReport() and writePairedModelReport(). Gives a new content;
    * the one given stays as it is, and so does its JSON file.
    */
@@ -541,34 +579,38 @@ export function functions({ API_VERSION, PatworksError, REPORT_STYLE, escapeHTML
     if (typeof content?.content === "function") throw bad("this one is still being built: give its content()");
     if (!isRecord(content) || typeof content.html !== "string" || !isRecord(content.files) || !Array.isArray(content.figures)) throw bad(`got ${isRecord(content) ? "an object that is none" : shown(content)}`);
     if (!Array.isArray(given) || !given.length) throw reportError("Figure", `${NAME} takes a list of figures, [{ figure, caption }]; got ${shown(given)}.`);
-    const files = {};
+    const own = [];
     const figures = given.map((one, k) => {
       const at = `figure ${k + 1} of ${NAME}`;
       if (!isRecord(one) || "panels" in one) throw reportError("Figure", `${NAME} takes a list of { figure, caption }; ${isRecord(one) ? `at ${k + 1} is a figure by itself: write { figure: ..., caption: "..." }` : `got ${shown(one)} at ${k + 1}`}.`);
       onlyOptions(at, one, ["figure", "caption", "width"]);
-      const [entry, own] = numbered({ figure: figureGiven(NAME, one.figure), caption: textGiven(`caption of ${at}`, one.caption), width: widthGiven(at, one.width) }, content.figures.length + k + 1);
-      Object.assign(files, own);
+      const [entry, data] = numbered({ figure: figureGiven(NAME, one.figure), caption: textGiven(`caption of ${at}`, one.caption), width: widthGiven(at, one.width) }, content.figures.length + k + 1);
+      own.push(data);
       return entry;
     });
+    const files = filesOf(own);
+    const lines = figures.flatMap((one) => figureHTML(one, files));
     // The last heading, with what opens the part of the page that it is of.
     const { html: page } = content;
+    const before = page.indexOf('<section id="section-figures">');
+    const end = before < 0 ? -1 : page.indexOf("</section>", before);
     const heading = page.lastIndexOf("<h2");
-    const at = heading < 0 ? page.lastIndexOf("</body>") : heading - /(?:<section id="section-\d+">|<div class="files">)?$/.exec(page.slice(0, heading))[0].length;
+    const at = end >= 0 ? end : heading < 0 ? page.lastIndexOf("</body>") : heading - /(?:<section id="section-\d+">|<div class="files">)?$/.exec(page.slice(0, heading))[0].length;
     if (at < 0) throw bad("the html of this one has neither a heading nor an end");
     const section = [
       '<section id="section-figures"><h2>Figures</h2>',
       ...(content.heldBack ? ['<p class="pw-note">A script added these figures to a report that holds the test results back. Whether they show any of them, the report cannot tell.</p>'] : []),
-      ...figures.flatMap((one) => figureHTML(one, files)),
+      ...lines,
       "</section>",
     ];
-    let html = `${page.slice(0, at)}${section.join("\n")}\n${page.slice(at)}`;
-    const [, before] = /^<section id="(section-\d+)">/.exec(page.slice(at)) ?? [];
-    const entry = `<li class="pw-level-1"><a href="#${before}">`;
-    if (before) html = html.replace(entry, () => `<li class="pw-level-1"><a href="#section-figures">Figures</a></li>\n${entry}`);
+    let html = `${page.slice(0, at)}${(end >= 0 ? lines : section).join("\n")}\n${page.slice(at)}`;
+    const [, next] = /^<section id="(section-\d+)">/.exec(page.slice(at)) ?? [];
+    const entry = `<li class="pw-level-1"><a href="#${next}">`;
+    if (next) html = html.replace(entry, () => `<li class="pw-level-1"><a href="#section-figures">Figures</a></li>\n${entry}`);
     if (!html.includes(FIGURE_STYLE)) html = html.replace("</head>", () => `${FIGURE_STYLE}\n</head>`);
     // (The page is among the files too.)
-    const own = Object.entries(content.files).map(([name, text]) => [name, text === page ? html : text]);
-    return { ...content, html, files: { ...Object.fromEntries(own), ...files }, figures: [...content.figures, ...figures] };
+    const pages = Object.keys(content.files).filter((name) => isWritten(content.files, name) && content.files[name] === page);
+    return { ...content, html, files: filesOf([content.files, Object.fromEntries(pages.map((name) => [name, html])), files]), figures: [...content.figures, ...figures] };
   }
 
   // ------------------------------------------- the performance of a method
@@ -701,7 +743,7 @@ export function functions({ API_VERSION, PatworksError, REPORT_STYLE, escapeHTML
       const words = after.slice(0, end);
       html = `${before}${linkTo(file, text, words) ?? `${words} (${file}): ${tooLong(text)}`}${after.slice(end + 4)}`;
     }
-    return { name, ...content, html, files: { ...files, [page]: html, ...drawn.files }, figures: drawn.figures, notShown: drawn.notShown, heldBack: false };
+    return { name, ...content, html, files: filesOf([files, { [page]: html }, drawn.files]), figures: drawn.figures, notShown: drawn.notShown, heldBack: false };
   }
 
   // (The second line is for report-models.js.)

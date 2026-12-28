@@ -151,7 +151,9 @@ export function functions({ Dataset, PatworksError, capital, plots }) {
       else await add("predicted", "performance", "Predicted against reference: calibration", 60, () => plots.predicted(calibration, titled, about));
       if (cv) await add("predictedCV", "performance", "Predicted against reference: calibration and cross-validation", 60, () => plots.predicted({ calibration, "cross-validation": cv }, titled, about));
       const [what, values, data] = scored ? ["the test set", { ids: test.ids, values: testPredicted }, ofTest] : cv ? ["the cross-validated predictions", cv, setOf(cal, "calibration", named)] : ["the calibration set", calibration, setOf(cal, "calibration", named)];
-      await add("residuals", "performance", `Residuals of ${what} (limits: bias ± 2 SD)`, 80, () => plots.residuals(values, data, { limits: true }));
+      // (One residual has no SD.)
+      const limits = data.y.reduce((count, v, i) => count + (Number.isFinite(v) && Number.isFinite(values.values[i])), 0) > 1;
+      await add("residuals", "performance", `Residuals of ${what}${limits ? " (limits: bias ± 2 SD)" : ""}`, 80, () => plots.residuals(values, data, { limits }));
       if (scored) await add("agreement", "performance", "Agreement with the reference method (test set; bias ± 1.96 SD)", 60, () => plots.blandAltman(values, data));
       if (timeColumn(cal)) {
         // (Of a test set without the column the cross-validation, or the calibration, is shown.)

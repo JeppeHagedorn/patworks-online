@@ -300,7 +300,7 @@ const openedAlone = async (html, { width = 768, scheme = "light" } = {}) => {
   await page.goto(`file://${join(folder, "report.html")}`);
   const seen = await page.evaluate(async () => {
     const pictures = [];
-    for (const image of document.images) {
+    for (const image of document.querySelectorAll("img:not(.pw-paper)")) {
       const canvas = Object.assign(document.createElement("canvas"), { width: image.naturalWidth, height: image.naturalHeight });
       const c = canvas.getContext("2d");
       c.drawImage(image, 0, 0);
@@ -312,10 +312,19 @@ const openedAlone = async (html, { width = 768, scheme = "light" } = {}) => {
     return { pictures, captions: [...document.querySelectorAll("figcaption")].map((node) => node.firstChild.textContent), sideways: document.documentElement.scrollWidth - innerWidth, ground: getComputedStyle(document.body).backgroundColor, ink: getComputedStyle(document.body).color, notes: [...document.querySelectorAll("figure > .pw-note")].map((node) => node.textContent) };
   });
   await page.emulateMedia({ media: "print" });
-  const onPaper = await page.evaluate(() => [...document.images].every((image) => image.getBoundingClientRect().height <= (125.5 / 25.4) * 96) && [...document.querySelectorAll("figure")].every((node) => getComputedStyle(node).breakInside === "avoid"));
+  // On paper each picture is whole on a page, one of them for each place, and its letters (12 px of a picture that is twice as sharp) can be read.
+  await page.setViewportSize({ width: 964, height: 725 }); // (Letter across, less its margins)
+  const { onPaper, letters, seenThere } = await page.evaluate(() => {
+    const shown = [...document.images].filter((image) => image.getClientRects().length);
+    return {
+      onPaper: shown.every((image) => image.getBoundingClientRect().height <= (150.5 / 25.4) * 96) && [...document.querySelectorAll("figure")].every((node) => getComputedStyle(node).breakInside === "avoid" && [...node.querySelectorAll("img")].some((image) => shown.includes(image) && image.naturalWidth)),
+      letters: Math.min(...shown.map((image) => (24 * 0.75 * image.getBoundingClientRect().width) / image.naturalWidth)),
+      seenThere: shown.length,
+    };
+  });
   await context.close();
   rmSync(folder, { recursive: true });
-  return { ...seen, onPaper, asked, said };
+  return { ...seen, onPaper, letters, seenThere, asked, said };
 };
 
 section("a report with its pictures", async () => {
@@ -350,6 +359,9 @@ told.figures = report.figures.map(({ caption, width, figure }) => ({ caption, wi
   check("a classification has its five", [classes.pictures.length, classes.pictures.every(({ inks }) => inks > 8), classes.captions[1]], [5, true, "Confusion matrix: calibration"]);
   const mine = await openedAlone(await savedBy(page, 3));
   check("one of a script's own: hostile texts are text, and a figure that cannot be drawn leaves its reason", [mine.pictures.length, mine.captions[0], mine.pictures[1].alt, mine.said, /^This picture could not be drawn: This figure cannot be drawn: there is no mark "sparkle<b>".* Its numbers are in figure-03-data\.csv\.$/.test(mine.notes[0])], [2, '</figcaption><script>alert(1)</script><img src=x>"', '"><img src=x onerror=alert(1)>', [], true]);
+
+  const narrow = await openedAlone(`${await savedBy(page, 3)}`.replace("max-width:50%", "max-width:1%"), { width: 1024 });
+  check("a figure that may take 1 % of the page keeps a width at which it can be read", narrow.pictures[0].shown >= 300, true);
 
   // Results that are hidden while the pictures of a report are drawn: its button goes with the output.
   const cleared = await page.evaluate(async (code) => {
@@ -394,6 +406,7 @@ const all = {
   comparison: await pw.writePairedModelReport(compared, { includePlots: true }),
   validation: await pw.writeValidationReport(first, cal, { groups: batches, batches, includePlots: true }),
   model: byModel,
+  "six components": await pw.writeModelReport(await pw.pipeline(pw.snv(), pw.pls({ components: 6 })).fit(cal), cal, test),
   "validation of the model": byModel.validation,
   screening: await pw.report.calibration(model, cal, null, { search: screen, sections: ["selection"] }),
 };
@@ -404,13 +417,14 @@ for (const [name, report] of Object.entries(all)) {
   const names = Object.keys(told);
   const buttons = await offered(page, names.length);
   check("a button for each, none with a picture missing", buttons.map((text) => text.replace(/\(\d.*/, "(size)").concat(/missing|without/.test(text) ? " missing" : "")), names.map((name) => `Save ${name}.html (size)`));
-  check("how many pictures each has", names.map((name) => [name, told[name].captions.length, told[name].missing]), [["method", 2, []], ["precision", 2, []], ["comparison", 2, []], ["validation", 2, []], ["model", 2, []], ["validation of the model", 2, []], ["screening", 1, []]]);
+  check("how many pictures each has", names.map((name) => [name, told[name].captions.length, told[name].missing]), [["method", 2, []], ["precision", 2, []], ["comparison", 2, []], ["validation", 2, []], ["model", 2, []], ["six components", 2, []], ["validation of the model", 2, []], ["screening", 1, []]]);
   for (const [k, name] of names.entries()) {
     const html = await savedBy(page, k);
     const { captions, says, tables } = told[name];
-    check(`${name}: the file holds a PNG for every figure, its tables, and no way out of it`, [(html.match(/<img src="data:image\/png;base64,iVBORw0KGgo/g) ?? []).length, /not in this copy|could not be drawn/.test(html), /(?:src|href)="(?!data:|#)/.test(html), (html.match(/href="data:text\/csv/g) ?? []).length >= tables], [captions.length, false, false, true]);
+    check(`${name}: the file holds a PNG for every figure, its tables, and no way out of it`, [(html.match(/<img src="data:image\/png;base64,iVBORw0KGgo/g) ?? []).length - (html.match(/ class="pw-paper" /g) ?? []).length, /not in this copy|could not be drawn/.test(html), /(?:src|href)="(?!data:|#)/.test(html), (html.match(/href="data:text\/csv/g) ?? []).length >= tables], [captions.length, false, false, true]);
     for (const width of [768, 390]) {
-      const { pictures, captions: seen, sideways, notes, onPaper, asked, said } = await openedAlone(html, { width });
+      const { pictures, captions: seen, sideways, notes, onPaper, letters, seenThere, asked, said } = await openedAlone(html, { width });
+      check(`... on paper its letters have 6.5 pt or more${width === 768 ? `; ${name === "six components" ? "six panels take two pictures there" : "one picture for each figure"}` : ""}`, [letters >= 6.5, seenThere], [true, captions.length + (name === "six components" ? 1 : 0)]);
       check(`... opened by itself at ${width} px: it asks for nothing, each picture stands over its caption with something on it, and nothing scrolls sideways`, [asked, said, seen, notes, pictures.map(({ alt }) => alt), pictures.every(({ corner, inks, shown, width: own }) => corner === "255,255,255,255" && inks > 8 && own >= 2 * shown), sideways, onPaper], [[], [], captions, [], captions.map((caption, i) => `${caption}. ${says[i]}`), true, 0, true]);
     }
   }
@@ -428,7 +442,10 @@ const large = await pw.plots.spectra(wide, { maxLines: 400 });
 const big = (await pw.report.create("Big")).addSection("One");
 for (let k = 0; k < 8; k++) big.addFigure(large);
 big.addFigure(line);
-save("big.html", big.content());`);
+save("big.html", big.content());
+plot(large);`);
+  // (What a saved report holds counts for a figure that is plotted after it too.)
+  check("a large figure that is plotted after such a report is not shown, and why", [await page.$$eval("#script-output .figure", (list) => list.length), await page.$$eval("#script-output pre.warn", (list) => list.map((pre) => /is not shown: the figures of a run hold at most 120 MB/.test(pre.textContent)))], [0, [true]]);
   check("a promise, a dataset and a builder are refused, with what to do", [/write await/.test(refusals.promise), /takes text.*or a report that pw\.report makes/.test(refusals.dataset), /takes text/.test(refusals.builder)], [true, true, true]);
   const [button] = await offered(page, 1);
   const html = await savedBy(page, 0);
