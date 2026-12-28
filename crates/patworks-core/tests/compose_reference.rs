@@ -364,7 +364,11 @@ fn nuisance_spectra_follow_the_columns_or_are_refused() {
     // The screen keeps the cut of a hoisted range too (it lost it before).
     let mut screen = Screen::new(
         b.x.clone(),
-        b.y.clone(),
+        Mat {
+            rows: b.y.len(),
+            cols: 1,
+            data: b.y.clone(),
+        },
         Some(b.axis.clone()),
         Folds::new(&b.folds).unwrap(),
         vec![
