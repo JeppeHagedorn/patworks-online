@@ -335,6 +335,11 @@ const sg = { op: "SavGol", version: 1, Window: 9, PolyOrder: 2, Derivative: 0, P
   refused("steps after the model", typed([PLS, snv]), "RECIPE_TYPE");
   for (const step of [null, "SNV", 3, [], {}, { op: 5 }]) refused(`a step that is ${JSON.stringify(step)}`, typed([step, PLS]), "RECIPE_STEP", /not a step/);
   for (const op of ["Evil", "__proto__", "constructor", "hasOwnProperty", "toString", "", "patworks.preprocessing.Evil"]) refused(`the step ${JSON.stringify(op)}`, typed([{ op, version: 1 }, PLS]), "RECIPE_STEP");
+  for (const op of ["TSNE", "patworks.decomposition.TSNE"]) {
+    const map = refused(`${op} as a step, and why`, typed([{ op, version: 1, numComponents: 2 }, PLS]), "RECIPE_STEP", /Step 1 \(.*TSNE\): t-SNE is no step of a pipeline: it cannot place new samples on its map\..*pw\.umap\(\)/);
+    check("... with the code of pipeline()", map?.details?.reason === "UNSUPPORTED_PIPELINE" && map.details.step === 0, JSON.stringify(map?.details));
+  }
+  refused("... in a branch of a composite too", typed([{ op: "FeatureUnion", version: 1, branches: [{ name: "map", steps: [{ op: "TSNE", version: 1 }] }] }, PLS]), "RECIPE_STEP", /Branch "map": t-SNE is no step/);
   for (const op of ["constructor", "toString", "Evil"]) refused(`the model ${op}`, typed([{ op, components: 2 }]), "RECIPE_TYPE");
   const e = refused("an option the engine refuses, with its words and code", typed([{ ...sg, Window: 8 }, PLS]), "RECIPE_STEP", /Step 1 \(SavGol\).*odd/i);
   check("... which step, and the engine's code", e?.details?.step === 0 && e.details.reason === "INVALID_STEP", JSON.stringify(e?.details));
@@ -407,6 +412,7 @@ section("Refused: views of sport()");
   refused("an option null", sport([{ op: "AsLS", version: 1, Lambda: null }]), "RECIPE_NOT_EXACT");
   refused("an option in two spellings", sport([{ op: "SavGol", version: 1, Window: 9, window: 11, PolyOrder: 2 }]), "RECIPE_NOT_EXACT");
   refused("a step the engine does not know", sport([{ op: "Evil", version: 1 }]), "RECIPE_STEP");
+  refused("a t-SNE map, and why", sport([{ op: "TSNE", version: 1 }]), "RECIPE_STEP", /t-SNE is no step of a sport\(\) view: it cannot place new samples/);
   refused("a view that is no list", sport("SNV"), "RECIPE_STEP");
   refused("a view null", sport(null), "RECIPE_NOT_EXACT");
 }

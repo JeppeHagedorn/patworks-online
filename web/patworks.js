@@ -5820,6 +5820,16 @@ function buildFromRecipe(where, details, run) {
   }
 }
 
+/** A step of a file, resolved. Where the engine does not take it, the reason that a pipeline has against it comes first (contract.js), if it has one. */
+function stepOfFile(step) {
+  try {
+    return resolveSteps([step]);
+  } catch (error) {
+    resolvePlan([step], "build");
+    throw error;
+  }
+}
+
 /**
  * A step in a view of sport(), resolved. Recipes written before describe()
  * resolved the views hold them as they were typed: such a step opens when every
@@ -6002,7 +6012,7 @@ export function openRecipe(text, options = {}) {
   const made = steps.map((step, k) =>
     buildFromRecipe(nameOf(k), { step: k }, () => {
       if (k < last) {
-        const [resolved] = resolveSteps([step]);
+        const [resolved] = stepOfFile(step);
         if (declared(resolved).holdsFittedModel) {
           if (!options.fittedSelectors) {
             throw recipeFailure("RECIPE_FITTED", `${nameOf(k)} keeps the variables that a fitted PLS model chose. The recipe does not say which samples that model was fitted on: they may be among those it would be judged on here, and no cross-validation can refit it. Choose the variables with a selector that is refitted in every fold (FoldPLSSelector), or by hand (IndexSelector).`, { step: k });
