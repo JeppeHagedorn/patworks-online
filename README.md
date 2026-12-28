@@ -3382,7 +3382,9 @@ options (camelCase), defaults, rules and error identifiers:
 - **modelContributions** splits Q (the residual spectrum) and T² (the
   normalized scores times the orthonormal polar factor of the loadings, with
   N − 1 score variances) over the model-input variables, for `pls()` and
-  `pcr()` pipelines, of several responses too; **plsInnerRelations** gives the X and response scores
+  `pcr()` pipelines, of several responses too, and for `plsda()`, whose PLS is
+  that of its class indicators (`check_plsda.mjs` holds the two to each other,
+  and the sums to `diagnostics()`); **plsInnerRelations** gives the X and response scores
   of each latent variable of a `pls()` pipeline from the observed responses.
 - **mccvOutlierMap** refits the template (a component count, or a pipeline
   ending with `pls()`, `pcr()` or `mlr()`, every step refitted on each
@@ -6704,6 +6706,11 @@ in NumPy. The 3-D view is not here.
 `plotting.InfluenceExplorer` (`pw.plots.influence`): of samples that you name the
 spectra and where their Q and T² come from (`modelContributions()`), beside the map.
 T² lies along the axis here, Q in PATworks. Choosing samples by a click is not here.
+
+A `plsda()` has `outlierMap()`, `distances()`, `influence()`, `contributions()` and
+`importance()`. What rests on the error of a number (`regressionInfluence()`,
+`outlierTriage()`, Cook's distance, `innerRelation()`) and `latentDiagnostics()`
+refuse it, as PATworks does, and say which figures have its T² and Q.
 
 `plotting.plotMCCVOutliers` (`pw.plots.mccvOutliers`) draws the result of
 `pw.mccvOutlierMap`, whose splits are other ones than MATLAB's for the same seed.
@@ -12909,7 +12916,7 @@ identifiers. Indices and fold numbers are 0-based.
   regression model with numeric predictions (pipelines with selectors,
   filters or smoothers, the wave-7 regressors, ensembles, `knnRegression()`,
   `cls()`); fitted classifiers are refused (`UNSUPPORTED_MODEL`). `modelContributions` covers `pls()` and `pcr()`
-  pipelines, of several responses too, `pw.pca()` and what turns or thins it, and
+  pipelines, of several responses too, `plsda()`, `pw.pca()` and what turns or thins it, and
   `simca()` with `{ class }`.
   Severities, thresholds and p-values match PATworks wherever no random
   draw enters.

@@ -10,6 +10,7 @@
 //! function documents. JSON results write a non-finite number as
 //! `{"$f": "NaN" | "Infinity" | "-Infinity"}`; `web/patworks.js` revives it.
 
+use super::classification::PlsdaModel;
 use super::{js_error, matrix_of, regression_options, whole, JsError, PcrModel, Pls2Model, PlsModel};
 use patworks_core as core;
 use patworks_core::challenge::{ChallengeOptions, ChallengeStudy, Criterion, ProcedureInput};
@@ -469,6 +470,15 @@ impl Pls2Model {
         inner_relations(components, mode, &|components, mode| {
             core::contributions::pls2_inner_relations(&self.0, &x, &y, components, mode)
         })
+    }
+}
+
+#[wasm_bindgen]
+impl PlsdaModel {
+    /// As that of `PlsModel`, of the PLS of the class indicators.
+    #[wasm_bindgen(js_name = modelContributions)]
+    pub fn model_contributions(&self, x: &[f64], rows: f64) -> Result<ValidationOut, JsError> {
+        contributions(Latent::Pls2(&self.0.pls), x, rows)
     }
 }
 

@@ -3522,7 +3522,7 @@ const STATE_CLASSES = { pls1: "PlsModel", pcr: "PcrModel", mlr: "MlrModel" };
 
 function withExtrasModel(fitted, use) {
   if (!fitted.model) throw new PatworksError("STALE_HANDLE", "This fitted pipeline was disposed.");
-  if (isSeveral(fitted)) return use(fitted.model); // (its model is there already)
+  if (isSeveral(fitted) || fitted.modelType === "plsda") return use(fitted.model); // (its model is there already)
   const kind = STATE_CLASSES[fitted.modelType];
   const state = fitted.model.state();
   const run = (x) => {
@@ -12667,7 +12667,7 @@ Object.assign(FittedPipeline.prototype, {
    * orthonormal polar factor of the loadings), and their squares, whose row
    * sums are Q and T² (score variances on an N - 1 divisor, as
    * diagnostics()). One allocation of T², not a unique physical
-   * attribution. pls() and pcr() (with intercept; read as the PCA of its X).
+   * attribution. pls(), plsda() and pcr() (with intercept; read as the PCA of its X).
    * `convention`: "native" only ("vendor" is retired in PATworks).
    *
    * Returns { ids, axis (model-input axis), columns (0-based input columns),
@@ -12792,6 +12792,8 @@ Object.assign(FittedPipeline.prototype, {
     );
   },
 });
+
+FittedClassifier.prototype.modelContributions = FittedPipeline.prototype.modelContributions;
 
 /** Samples that predict badly whichever samples train the model: (template, dataset, { numResamples, sampleFraction, groups, thresholdZ, seed }) => { rows, flaggedIds, meanCutoff, sdCutoff, ... }. See validation-studies.js. */
 export function mccvOutlierMap(...args) {

@@ -1632,14 +1632,14 @@ console.log(`\nplots.contributions(): PATworks' own tests, and NumPy\n`);
   const sparse = await pw.sparsePca({ numComponents: 2 }).fit(bands);
   const turned = await pw.rotatedPredictor(await twoLV(bands), [[0.6, -0.8], [0.8, 0.6]]);
   const pcr = await pw.pipeline(pw.pcr({ components: 2 })).fit(bands);
-  for (const [what, model] of Object.entries({ "a PCA": ofBands, "a PCR": pcr, "a rotated PCA": rotated, "a sparse PCA": sparse, "a rotated PLS": turned })) {
+  for (const [what, model] of Object.entries({ "a PCA": ofBands, "a PCR": pcr, "a rotated PCA": rotated, "a sparse PCA": sparse, "a rotated PLS": turned, "a PLS-DA": classesOfBands })) {
     const figure = await contributions(model, bands, { row: "r3" });
     sound(what, figure);
     is(`${what}: its own numbers`, same(col(figure.tables[0], "Contribution"), (await model.modelContributions(bands)).qContributions[2]), true);
   }
   const classes = thirds(cal);
   const id = "patworks:plot:UnsupportedModel";
-  await refusedAs("other models", [[async () => contributions(await pw.pipeline(pw.simca({ components: 2 })).fit(classes), classes, { row: 1 }), id, /class/], [async () => contributions(await pw.pipeline(pw.knnRegression({ neighbors: 3 })).fit(cal), cal, { row: 1 }), id], [() => contributions(classesOfBands, thirds(bands), { row: 1 }), id], [() => contributions(pw.pca({ numComponents: 2 }), bands, { row: 1 }), id, /^NOT_FITTED/]]);
+  await refusedAs("other models", [[async () => contributions(await pw.pipeline(pw.simca({ components: 2 })).fit(classes), classes, { row: 1 }), id, /class/], [async () => contributions(await pw.pipeline(pw.knnRegression({ neighbors: 3 })).fit(cal), cal, { row: 1 }), id], [() => contributions(pw.pca({ numComponents: 2 }), bands, { row: 1 }), id, /^NOT_FITTED/]]);
   const ofTwo = await pw.pipeline(pw.pls({ components: 2 })).fit(bothOf);
   is("of a model of several responses its own numbers", same(col((await contributions(ofTwo, bothOf, { row: 1 })).tables[0], "Contribution"), (await ofTwo.modelContributions(bothOf)).qContributions[0]), true);
 }
@@ -3044,6 +3044,21 @@ console.log("\nplots.influence(): PATworks' own tests, NumPy on the beers, and w
   }), []);
 }
 {
+  const levels = new pw.Dataset({ ...beer, classes: Array.from(beer.y, (v) => (v > 12 ? "high" : "low")) });
+  const classes = await pw.pipeline(pw.snv(), pw.plsda({ components: 3 })).fit(levels.role("calibration"));
+  const figure = await influence(classes, levels, { samples: ["T3", "C1"] });
+  sound("a plsda()", figure);
+  const at = ["T3", "C1"].map((id) => levels.ids.indexOf(id));
+  const { qContributions, t2Contributions } = await classes.modelContributions(levels);
+  is("a plsda(): the contributions of the two samples are its own", [2, 3].map((k) => [0, 1].map((i) => rowOf(figure.tables[k], i))), [qContributions, t2Contributions].map((rows) => at.map((i) => Array.from(rows[i]))));
+  const map = await outlierMap(classes, levels);
+  within("... and the map is that of outlierMap()", Math.max(...["T2", "Q"].map((name) => relative(column(figure.tables[0], name), column(map.tables[0], name)))), 1e-9);
+  // What a plsda() has no numbers for says where its own are.
+  const told = [];
+  for (const name of ["latentDiagnostics", "regressionInfluence", "outlierTriage", "innerRelation"]) if (!/^UNSUPPORTED_MODEL.*plsda has none, as it learns classes and no numbers; its T² and Q are in plots\.outlierMap\(\)/.test(await refusal(() => pw.plots[name](classes, levels)))) told.push(name);
+  is("the figures of a regression send a plsda() to those it has", told, []);
+}
+{
   const { asked, every, contributions } = byHand;
   const figure = await influence(threePls, beer, { samples: asked.map((i) => beer.ids[i]), contributionMode: "signed" });
   sound("the beers", figure);
@@ -4056,7 +4071,7 @@ console.log("\nThe same samples in another order, and what a figure does not say
   const pcr = await pw.pipeline(pw.pcr({ components: 3 })).fit(cal);
   const calls = {
     "outlierTriage": (d) => outlierTriage(threePls, d), "outlierTriage of a pcr()": (d) => outlierTriage(pcr, d),
-    "outlierMap": (d) => outlierMap(threePls, d), "outlierMap of a plsda()": (d) => outlierMap(classes, kinds(d)), "distances of a plsda()": (d) => distances(classes, kinds(d), { statistic: "q" }),
+    "outlierMap": (d) => outlierMap(threePls, d), "outlierMap of a plsda()": (d) => outlierMap(classes, kinds(d)), "distances of a plsda()": (d) => distances(classes, kinds(d), { statistic: "q" }), "influence of a plsda()": (d) => influence(classes, kinds(d)),
     "distances, Cook's": (d) => distances(threePls, d, { statistic: "cooks" }), "latentDiagnostics": (d) => latentDiagnostics(threePls, d), "regressionInfluence": (d) => regressionInfluence(threePls, d), "innerRelation": (d) => innerRelation(threePls, d),
   };
   const wrong = [];

@@ -350,12 +350,12 @@ print(`${vip.info.numAbove} of ${vip.tables[0].columns[1].values.length} variabl
 - Stage: model
 - Purpose: Draws what each variable adds to the Q or the T² of one sample, beside what it adds on average.
 - Use it when: A sample lies outside a limit and you want to know where in the spectrum. For Q, a high narrow place is a new band or a spike; a part everywhere is a baseline, scatter or noise. For T², it is where the sample has more or less than usual of what the model knows. Read the line against the grey one: noisy regions always add much, so only what stands out from the average counts. Then look at the spectrum itself there.
-- Not when: You take the largest wavelength for the cause: the model fits what it can of a new band with its own loadings, so a part of it shows elsewhere, or in T² instead of Q. A sample within both limits has nothing to explain. After a derivative one band gives several peaks. plsda() has no such numbers here.
+- Not when: You take the largest wavelength for the cause: the model fits what it can of a new band with its own loadings, so a part of it shows elsewhere, or in T² instead of Q. A sample within both limits has nothing to explain. After a derivative one band gives several peaks. Of a plsda() they say why a sample is unusual, not why it was given a class.
 - Also called: contribution plot, why, outlier, fault diagnosis, alarm, q residual, hotelling, spe, figure, chart
 - Needs: response
 - Model: pls, pcr
 - Compare with: modelContributions, QResiduals, HotellingT2, scores+ScoresPlot+addConfidenceEllipse
-- Evidence: plots_patworks.json#uses.contributions; plots_reference.json#uses.contributions
+- Evidence: plots_patworks.json#uses.contributions; plots_reference.json#uses.contributions; check_plsda.mjs[whose sums are T² and Q of diagnostics] of a PLS-DA
 
 | Option | What it does | Unit | Default | Start with |
 | --- | --- | --- | --- | --- |

@@ -1800,7 +1800,7 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
 
     const id = "patworks:plot:UnsupportedModel";
     fittedOne(name, model, id);
-    if (typeof model.modelContributions !== "function" || (isList(model.classes) && model.modelType !== "plsda")) throw refuse("UNSUPPORTED_MODEL", `${name} is for pls(), pcr(), pw.pca() and what rotatedPca(), sparsePca() and rotatedPredictor() give; ${model.modelType ?? "this model"} ${model.modelType === "simca" ? "has a PCA for each class: model.modelContributions(data, { class }) has the numbers of one" : "is none of them"}.`, id);
+    if (typeof model.modelContributions !== "function" || (isList(model.classes) && model.modelType !== "plsda")) throw refuse("UNSUPPORTED_MODEL", `${name} is for pls(), pcr(), plsda(), pw.pca() and what rotatedPca(), sparsePca() and rotatedPredictor() give; ${model.modelType ?? "this model"} ${model.modelType === "simca" ? "has a PCA for each class: model.modelContributions(data, { class }) has the numbers of one" : "is none of them"}.`, id);
     const one = await model.modelContributions(dataset.take([at]));
     if (!ofQ && !one.definedT2) throw refuse("UNSUPPORTED_MODEL", "T² contributions are undefined for this model: the scores of one of its components do not vary.", "patworks:plot:UndefinedT2");
     const all = await model.modelContributions(reference);
@@ -5289,7 +5289,7 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
     if (!wanted.length || !wanted.every((c) => Number.isInteger(c) && c >= 1) || new Set(wanted).size < wanted.length) throw refuse("INVALID_OPTION", `components of ${name} is a whole number from 1, or a list of different ones; got ${shown(isList(components) ? wanted : components)}.`, "patworks:plotting:InvalidComponents");
     if (wanted.length > LIMITS.panels) throw refuse("INVALID_OPTION", `${name} draws at most ${LIMITS.panels} components; got ${wanted.length}.`, "patworks:plotting:InvalidComponents");
     if (typeof model?.fit === "function") throw refuse("NOT_FITTED", `${name} takes a fitted model: const fitted = await template.fit(cal).`, "patworks:diagnostics:InvalidModel");
-    if (typeof model?.plsInnerRelations !== "function") throw refuse("UNSUPPORTED_MODEL", `${name} shows the X and Y scores of a fitted pls(); ${model?.modelType ? `${model.modelType} has none` : `got ${model !== null && typeof model === "object" ? "an object that is no fitted model" : shown(model)}`}.`, "patworks:diagnostics:InvalidModel");
+    if (typeof model?.plsInnerRelations !== "function") throw refuse("UNSUPPORTED_MODEL", `${name} shows the X and Y scores of a fitted pls(); ${model?.modelType ? whatIs(model) : `got ${model !== null && typeof model === "object" ? "an object that is no fitted model" : shown(model)}`}.`, "patworks:diagnostics:InvalidModel");
     const given = datasetOf(name, data);
     const all = model.responseNames?.length > 1; // (its Y scores are those of all responses together)
     const whole = all ? given : ofItsResponse(name, given, model);
@@ -5390,7 +5390,7 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
   }
 
   /** What `model` is, where a function cannot draw it. */
-  const whatIs = (model) => (typeof model?.modelType === "string" ? `${model.modelType} has none` : `got ${model !== null && typeof model === "object" ? "an object that is no such model" : shown(model)}`);
+  const whatIs = (model) => (typeof model?.modelType === "string" ? `${model.modelType} has none${model.modelType === "plsda" ? ", as it learns classes and no numbers; its T² and Q are in plots.outlierMap(), plots.distances() and plots.influence()" : ""}` : `got ${model !== null && typeof model === "object" ? "an object that is no such model" : shown(model)}`);
   const isPca = (model) => typeof model?.transformLatent === "function";
   const mustBeFitted = (name, model, id) => {
     if (typeof model?.fit === "function") throw refuse("NOT_FITTED", `${name} takes a fitted model: const fitted = await template.fit(cal).`, id);
@@ -5927,7 +5927,7 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
    * 1, at most 7; without them the map alone. `contributionMode`: "squared",
    * whose sum is the Q or the T2, or "signed". `thresholds`: { q, t2 }, limits
    * to draw; none are made up (outlierMap() has them). `model`: a fitted pls(),
-   * pcr() or pw.pca(). The contributions are of the spectra as the model sees
+   * pcr(), plsda() or pw.pca(). The contributions are of the spectra as the model sees
    * them, after its preprocessing.
    */
   async function influence(model, data, options) {
@@ -5939,7 +5939,7 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
     if (thresholds !== undefined && thresholds !== null && !(isPlain(thresholds) && Object.keys(thresholds).every((key) => key === "q" || key === "t2") && [thresholds.q, thresholds.t2].every((v) => Number.isFinite(v) && v >= 0))) throw refuse("INVALID_OPTION", `thresholds of ${name} are two limits from 0, { q: 0.3, t2: 9 }; got ${isPlain(thresholds) ? JSON.stringify(thresholds) : shown(thresholds)}.`, "patworks:plotting:InfluenceThresholds");
     const dataset = datasetOf(name, data);
     mustBeFitted(name, model, "patworks:estimator:NotFitted");
-    if (typeof model?.modelContributions !== "function" || isList(model.classes)) throw refuse("UNSUPPORTED_MODEL", `${name} takes a fitted pls(), pcr() or pw.pca(): ${whatIs(model)}.`, "patworks:diagnostics:InvalidModel");
+    if (typeof model?.modelContributions !== "function" || (isList(model.classes) && model.modelType !== "plsda")) throw refuse("UNSUPPORTED_MODEL", `${name} takes a fitted pls(), pcr(), plsda() or pw.pca(): ${whatIs(model)}.`, "patworks:diagnostics:InvalidModel");
     const { X, axis, ids, roles, rows: n, cols } = dataset;
     if (!n) throw refuse("EMPTY", `${name} needs at least one sample; this dataset has none.`, "patworks:plot:Data");
     const asked = samplesAsked(name, dataset, options.samples);
