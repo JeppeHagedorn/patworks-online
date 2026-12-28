@@ -11,7 +11,7 @@
 // first call of one of them. No DOM.
 
 /** The functions, made with what they take from patworks.js, which is the caller. */
-export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes, adaptationOptions, adaptationWhole, alignedResponses, applySteps, buildPlan, callback, chainPayload, chainPredictions, checkFlat, checkInput, checkReferences, checkSplitGroups, checkStageNames, classMetric, classScoring, computedFeatures, core, countedResponses, countList, cvScores, Dataset, declared, describeScreeningStep, describeWorkflow, emLog, engineCall, engineFailure, engineSteps, fitWarnings, FittedClassifier, FittedNativeClassifier, FittedPipeline, flag, foldDesign, foldIdCodes, foldSplits, formatG, frozenCopy, groupCodes, groupsAcrossFolds, inPlace, isPipelineTemplate, isPlainObject, isRefitFitted, labelCodes, labelJSON, labelsOf, labelsTogether, leakWarnings, makeSplits, MAX_PERMUTATIONS, METRIC_NAMES, metricDefinition, missingPredictors, MODELS, namedLabels, namingSplitSeed, nanOf, nativeScore, oneOf, onePredicted, oneResponseModel, oneWeightsOption, onlyOptions, partOfY, PatworksError, pipeline, plainCopy, planOf, pls, plsda, positive, positiveFinite, Predictions, probability, refitPart, report, requireBoolean, requireClasses, requireEngine, requireFinite, requireWhole, resolvePlan, resolveSplit, resolveSteps, responseMatrix, rowsTogether, rowWeights, sameAxis, sameScore, scoreResponse, SCREEN_RESERVED, searching, searchInput, searchScoring, selectionEngineError, selectionError, selectorGroupCodes, severalPart, shown, spectraOf, SPLIT_KEYS, splitCodes, splitRecord, stable, StepChain, uncertaintyError, uncertaintyFailure, unpackResult, viaCopies, viaExtras, wholeNumber, withExtrasModel, workflowError, workflowFolds, workflowOptions, xengine }) {
+export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes, adaptationOptions, adaptationWhole, alignedResponses, applySteps, buildPlan, callback, chainPayload, chainPredictions, checkFlat, checkInput, checkReferences, checkSplitGroups, checkStageNames, classMetric, classScoring, computedFeatures, core, countedResponses, countList, cvScores, Dataset, declared, declaredModel, describeScreeningStep, describeWorkflow, emLog, engineCall, engineFailure, engineSteps, fitWarnings, FittedClassifier, FittedNativeClassifier, FittedPipeline, flag, foldDesign, foldIdCodes, foldSplits, formatG, frozenCopy, groupCodes, groupsAcrossFolds, inPlace, isPipelineTemplate, isPlainObject, isRefitFitted, labelCodes, labelJSON, labelsOf, labelsTogether, leakWarnings, makeSplits, MAX_PERMUTATIONS, METRIC_NAMES, metricDefinition, missingPredictors, MODELS, namedLabels, namingSplitSeed, nanOf, nativeScore, oneOf, onePredicted, oneResponseModel, oneWeightsOption, onlyOptions, partOfY, PatworksError, pipeline, plainCopy, planOf, pls, plsda, positive, positiveFinite, Predictions, probability, refitPart, report, requireBoolean, requireClasses, requireEngine, requireFinite, requireWhole, resolvePlan, resolveSplit, resolveSteps, responseMatrix, rowsTogether, rowWeights, sameAxis, sameScore, scoreResponse, SCREEN_RESERVED, searching, searchInput, searchScoring, selectionEngineError, selectionError, selectorGroupCodes, severalPart, shown, spectraOf, SPLIT_KEYS, splitCodes, splitRecord, stable, StepChain, uncertaintyError, uncertaintyFailure, unpackResult, viaCopies, viaExtras, wholeNumber, withExtrasModel, workflowError, workflowFolds, workflowOptions, xengine }) {
   /** The ids to give back for `labels` that labelsTogether() may have written otherwise: a list keeps its own. */
   const idsGiven = (given, labels) => (typeof given === "string" ? labels : [...new Set(given)]);
 
@@ -298,8 +298,8 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
   /**
    * Port of patworks.diagnostics.summarizeWorkflow: one object (and its JSON
    * text) describing a fitted pipeline and its checks. `fitted` is a fitted
-   * pls/pcr/mlr pipeline or a fitted plsda() pipeline, `calibration` the
-   * dataset it was fitted on. options:
+   * pipeline that ends with a regression model of one response or with a
+   * classifier, `calibration` the dataset it was fitted on. options:
    *   test             an external test dataset (references needed)
    *   crossValidation  a crossValidate result (also with splits)
    *   groups           calibration group per row (true: the dataset's; or the name of a column), counted only
@@ -308,11 +308,14 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
    *   prettyJSON       indent the JSON text (true)
    * Returns { summary, json }: summary has schemaVersion
    * "patworks.workflowSummary.v1", model (task, algorithm, steps with roles,
-   * numComponents, maxStableComponents, feature counts, explained variance
-   * of PCR), data (sample counts, groups, axis span), performance
+   * numComponents, maxStableComponents (null where the model has none), feature
+   * counts, and per component the explained variance in % of X, of pls(),
+   * plsda() and pcr(), and of y, of the first two), data (sample counts, groups, axis span), performance
    * (calibration, crossValidation, externalTest; for regression each with
    * rpd = referenceSD / rmse of the same rows, rpdDenominator "rmse",
-   * rpdLabel RPDC, RPDCV or RPDP, rpdPerOutput and numSamples), outlierTriage (pls()
+   * rpdLabel RPDC, RPDCV or RPDP, rpdPerOutput and numSamples; for classes
+   * accuracy, balancedAccuracy and notAssigned: the rows that simca() gives no
+   * class, which count as wrong), outlierTriage (pls()
    * only, from fitted.sampleDiagnostics: limits and the calibration rows that
    * are good-leverage anchors, spectral-residual anomalies and influential
    * assay suspects, as 0-based rows and ids; available false with the error
@@ -321,10 +324,11 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
   function summarizeWorkflow(...args) {
     const run = async (fitted, calibration, options = {}) => {
       const o = workflowOptions("summarizeWorkflow", options, SUMMARY_OPTIONS);
-      const classifier = fitted instanceof FittedClassifier;
       oneResponseModel(fitted, "summarizeWorkflow()");
-      if (!(fitted instanceof FittedPipeline) && !classifier) {
-        throw new PatworksError("INVALID_OPTION", "summarizeWorkflow needs a fitted pls(), pcr(), mlr() or plsda() pipeline (pipeline.fit(dataset)). (patworks:diagnostics:NotFitted)", { id: "patworks:diagnostics:NotFitted" });
+      const { kind } = declaredModel({ op: fitted?.modelType });
+      const classifier = kind === "classifier";
+      if (!classifier && kind !== "regression") {
+        throw new PatworksError("INVALID_OPTION", `summarizeWorkflow needs a fitted pipeline that ends with a regression model or a classifier (await pipeline.fit(dataset)); got ${describeWorkflow(fitted)}. (patworks:diagnostics:NotFitted)`, { id: "patworks:diagnostics:NotFitted" });
       }
       if (!fitted.model) throw new PatworksError("STALE_HANDLE", "This fitted pipeline was disposed.");
       if (!(calibration instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "summarizeWorkflow needs the calibration dataset.");
@@ -349,15 +353,20 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
       const roles = steps.map((step, k) => (k === steps.length - 1 ? "estimator" : selectsVariables(step) ? "selector" : "preprocessor"));
       const hasSelector = roles.includes("selector");
       const last = steps[steps.length - 1];
-      const numComponents = classifier ? fitted.components : (fitted.components ?? null);
-      const maxStable = classifier ? null : (fitted.maxStableComponents ?? null);
-      const expX = fitted.explainedVarianceRatio ? Array.from(fitted.explainedVarianceRatio, (v) => Math.round(100 * v * 1e4) / 1e4) : [];
+      // One number, as PATworks takes it: a count per class (simca()) or per view (sport()) is none.
+      const count = last.components ?? last.numComponents ?? fitted.numComponents; // (of cls() and pacls() the pure spectra)
+      const numComponents = typeof count === "number" ? count : null;
+      const maxStable = fitted.maxStableComponents ?? null;
+      const percent = (shares) => Array.from(shares ?? [], (v) => Math.round(100 * v * 1e4) / 1e4);
+      const total = (list) => list.reduce((t, v) => t + v, 0);
+      const expX = percent(fitted.explainedX ?? fitted.explainedVarianceRatio);
+      const expY = percent(fitted.explainedY);
       const model = {
         topLevelClass: "Pipeline",
         estimator: last.op,
         task: classifier ? "classification" : "regression",
-        // As summarizeWorkflow.m, string(finalEst.Algorithm): PLS's 1, 2, "simpls" or "dspls", PLS-DA's 1 or 2; "" for PCR and MLR.
-        algorithm: last.op === "pls1" ? { ikpls1: "1", ikpls2: "2" }[last.algorithm ?? "ikpls1"] ?? String(last.algorithm) : last.op === "plsda" ? String(last.algorithm ?? 1) : "",
+        // As summarizeWorkflow.m, string(finalEst.Algorithm): PLS's 1, 2, "simpls" or "dspls", PLS-DA's 1 or 2, that of CLS; "" for the others, which have no such property.
+        algorithm: last.op === "pls1" ? { ikpls1: "1", ikpls2: "2" }[last.algorithm ?? "ikpls1"] ?? String(last.algorithm) : last.op === "plsda" ? String(last.algorithm ?? 1) : last.op === "cls" ? last.algorithm : "",
         numSteps: steps.length,
         steps: steps.map((step, k) => ({ index: k, op: step.op, role: roles[k] })),
         numComponents,
@@ -365,7 +374,9 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
         rawFeatureCount: pRaw,
         modeledFeatureCount: hasSelector || !fitted.keptColumns ? modelWidth(fitted) : pRaw,
         explainedXVariancePct: expX,
-        cumulativeXVariancePct: expX.reduce((t, v) => t + v, 0),
+        cumulativeXVariancePct: total(expX),
+        explainedYVariancePct: expY,
+        cumulativeYVariancePct: total(expY),
       };
       let numGroups = 0;
       if (o.groups !== undefined && o.groups !== null && o.groups !== false) {
@@ -383,7 +394,7 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
       const performance = { calibration: {}, crossValidation: {}, externalTest: {} };
       const warnings = [];
       const warn = (code, severity, message, remediation) => warnings.push({ code: `patworks:diagnostics:${code}`, severity, message, remediation });
-      const classScores = (truth, labels) => ({ accuracy: classMetric(truth, labels, "accuracy").value, balancedAccuracy: classMetric(truth, labels, "balancedAccuracy").value });
+      const classScores = (truth, labels) => ({ accuracy: nativeScore(truth, labels, "accuracy"), balancedAccuracy: nativeScore(truth, labels, "balancedAccuracy"), notAssigned: labels.filter((label) => label === null).length });
       if (classifier) {
         const p = await fitted.predict(calibration);
         performance.calibration = classScores(requireClasses(calibration, "summarizeWorkflow"), p.labels);

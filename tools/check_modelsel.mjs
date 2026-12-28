@@ -370,6 +370,81 @@ console.log("summarizeWorkflow");
   check("a template: patworks:diagnostics:NotFitted", notFitted?.details?.id === "patworks:diagnostics:NotFitted");
 }
 
+console.log("summarizeWorkflow of every kind of model");
+{
+  const near = [cal, test].map((d) => d.window(1150, 1250));
+  const kinds = (d) => pw.datasets.withClasses(d, (row) => (row.reference < 11 ? "low" : "high"));
+  const round = (shares) => Array.from(shares, (v) => Math.round(1e6 * v) / 1e4);
+  const code = (w) => w.code.split(":").pop();
+  /** The model's part of the summary, and whether its errors are those of evaluate() on the same rows. */
+  const told = async (template, [own, fresh] = near) => {
+    const fitted = await template.fit(own);
+    const { summary, json } = await pw.summarizeWorkflow(fitted, own, { test: fresh });
+    const [a, b] = await Promise.all([own, fresh].map(async (d) => pw.evaluate(d, await fitted.predict(d))));
+    const { calibration, externalTest } = summary.performance;
+    const right = summary.model.task === "regression" ? calibration.rmse === a.rmse && externalTest.rmse === b.rmse : [[calibration, a], [externalTest, b]].every(([one, e]) => one.accuracy === e.accuracy && one.balancedAccuracy === e.balancedAccuracy);
+    return { fitted, summary, right: right && JSON.parse(json).model.estimator === fitted.modelType, ...summary.model };
+  };
+  const components = 3;
+  // [the model, NumComponents, the Algorithm]: PATworks' properties of these names, and none where the class has none.
+  const regression = [
+    [pw.pls({ components }), 3, "1"], [pw.pcr({ components }), 3, ""], [pw.mlr(), null, ""], [pw.knnRegression({ neighbors: 3 }), null, ""], [pw.huberPls({ components }), 3, ""], [pw.kernelPls({ components }), 3, ""],
+    [pw.locallyWeightedPls({ components }), 3, ""], [pw.lssvm(), null, ""], [pw.sport({ views: [[], [pw.snv()]], components: [1, 1] }), null, ""], [pw.cls(), 1, "cnnls"], [pw.pacls(), 1, ""],
+    [pw.robustPls({ numComponents: 3 }), 3, ""], [pw.predictorEnvelope({ dimension: 1 }), null, ""], [pw.svr(), null, ""], [pw.randomForestRegressor({ numTrees: 10 }), null, ""], [pw.gaussianProcess(), null, ""],
+  ];
+  const classification = [[pw.plsda({ components }), 3, "1"], [pw.plsda({ components, algorithm: 2 }), 3, "2"], [pw.simca({ components: 2 }), 2, ""], [pw.simca({ components: [2, 1] }), null, ""], [pw.knn({ neighbors: 3 }), null, ""], [pw.svmda(), null, ""], [pw.randomForestClassifier({ numTrees: 10 }), null, ""]];
+  for (const [task, models] of Object.entries({ regression, classification })) {
+    for (const [model, count, algorithm] of models) {
+      const told_ = await told(pw.pipeline(pw.snv(), pw.meanCenter(), model), task === "regression" ? near : near.map(kinds)).catch((e) => e);
+      const { fitted, summary, right } = told_;
+      const ok = right && told_.task === task && told_.numComponents === count && told_.algorithm === algorithm && told_.modeledFeatureCount === near[0].cols && told_.numSteps === 3 && summary.outlierTriage.available === (model.op === "pls1") && (told_.explainedXVariancePct.length > 0) === ["pls1", "pcr", "plsda"].includes(model.op) && (told_.explainedYVariancePct.length > 0) === ["pls1", "plsda"].includes(model.op) && (told_.maxStableComponents !== null) === ["pls1", "pcr", "plsda"].includes(model.op);
+      check(`${task}, ${model.op}${Array.isArray(model.components) ? " (a count each)" : ""}: task, components, algorithm, and the errors of evaluate()`, ok, told_ instanceof Error ? told_.stack : JSON.stringify({ right, ...summary.model, steps: undefined }));
+      fitted?.dispose();
+    }
+  }
+  // The shares per component: the fitted model's own, which other checks hold to NumPy, in % to 4 decimals.
+  for (const [model, x, y] of [[pw.pls({ components }), "explainedX", "explainedY"], [pw.plsda({ components }), "explainedX", "explainedY"], [pw.pcr({ components }), "explainedVarianceRatio", null]]) {
+    const one = await told(pw.pipeline(pw.snv(), model), near.map(kinds));
+    const [ofX, ofY] = [round(one.fitted[x]), y ? round(one.fitted[y]) : []];
+    const sum = (list) => list.reduce((t, v) => t + v, 0);
+    check(`${model.op}: explained variance per component and together, ${ofX.join(", ")} % of X, ${ofY.join(", ") || "none"} of y`, same(one.explainedXVariancePct, ofX) && same(one.explainedYVariancePct, ofY) && one.cumulativeXVariancePct === sum(ofX) && one.cumulativeYVariancePct === sum(ofY) && ofX.length === 3 && sum(ofX) > 50 && sum(ofX) <= 100.0001);
+    one.fitted.dispose();
+  }
+  // A strict simca() gives some samples no class: wrong, and counted.
+  const simca = await told(pw.pipeline(pw.snv(), pw.simca({ components: 1, predictionRule: "strict" })), near.map(kinds));
+  const { labels } = await simca.fitted.predict(near[1]);
+  const none = labels.filter((l) => l === null).length;
+  const { externalTest } = simca.summary.performance;
+  const truth = kinds(near[1]).classes;
+  check(`simca(): ${none} of ${labels.length} test samples in no class, which count as wrong`, none > 0 && externalTest.notAssigned === none && externalTest.accuracy === labels.filter((l, i) => l === truth[i]).length / labels.length);
+  // PLS-DA: the stable components, and what the guards say of them.
+  const single = await pw.pipeline(pw.plsda({ components: 2 })).fit(pw.datasets.withClasses(near[0], () => "beer"));
+  const alone = await pw.summarizeWorkflow(single, pw.datasets.withClasses(near[0], () => "beer"));
+  check("plsda() of one class: no stable component, and the warning UnstableLatentComponents", alone.summary.model.maxStableComponents === 0 && alone.summary.warnings.map(code).includes("UnstableLatentComponents"), JSON.stringify(alone.summary.warnings));
+  // crossValidate of a classifier beside it.
+  const template = pw.pipeline(pw.snv(), pw.knn({ neighbors: 3 }));
+  const cv = await pw.crossValidate(template, kinds(near[0]), { method: "venetian", folds: 5 });
+  const withCV = (await pw.summarizeWorkflow(await template.fit(kinds(near[0])), kinds(near[0]), { crossValidation: cv })).summary;
+  check("a classifier with its cross-validation: the pooled score, its metric, no MissingValidationCohort", withCV.performance.crossValidation.pooledScore === cv.score && withCV.performance.crossValidation.metric === cv.scoring && withCV.performance.crossValidation.numFolds === 5 && !withCV.warnings.map(code).includes("MissingValidationCohort"), JSON.stringify(withCV.performance.crossValidation));
+  // What is no fitted pipeline that predicts numbers or classes.
+  const pls = pw.pipeline(pw.pls({ components: 2 }));
+  const fitted = await pls.fit(near[0]);
+  for (const [what, make] of [
+    ["fitted pca()", () => pw.pca({ numComponents: 2 }).fit(near[0])],
+    ["a fitted ensemble", () => pw.predictionEnsemble([pls, pls]).fit(near[0])],
+    ["a conformal model", () => pw.splitConformal(pls).fit(near[0])],
+    ["a rotated model", () => pw.orthomax(fitted)],
+    ["a one-class machine, which gives neither", () => pw.pipeline(pw.oneClassSvm()).fit(near[0])],
+    ["nothing", () => undefined],
+  ]) {
+    const error = await thrown(async () => pw.summarizeWorkflow(await make(), near[0]));
+    check(`${what}: patworks:diagnostics:NotFitted`, error?.code === "INVALID_OPTION" && error.details?.id === "patworks:diagnostics:NotFitted", error?.message);
+  }
+  fitted.dispose();
+  const gone = await thrown(() => pw.summarizeWorkflow(fitted, near[0]));
+  check("a disposed model: STALE_HANDLE", gone?.code === "STALE_HANDLE", gone?.message);
+}
+
 console.log("makeSplits: options");
 {
   const error = await thrown(() => pw.makeSplits(10, { method: "kfold", numFolds: 2.5 }));

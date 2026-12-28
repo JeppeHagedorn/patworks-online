@@ -9203,17 +9203,21 @@ summary.warnings.map((w) => w.code);   // e.g. patworks:diagnostics:InfluentialA
   sliced to each subset (`context.sampleMetadata`); the ids of
   sliceMetadata (`MetadataOverlap`, `SampleMetadataSize`, `StabilityAxis`).
 - `summarizeWorkflow(fitted, calibration, options)` ports
-  `diagnostics.summarizeWorkflow` for fitted pls/pcr/mlr and plsda()
-  pipelines: `test`, `crossValidation` (a crossValidate result), `groups`,
+  `diagnostics.summarizeWorkflow` for every fitted pipeline that ends with a
+  regression model or a classifier: `test`, `crossValidation` (a crossValidate result), `groups`,
   `confidence`, `responseUnits`, `axisUnits`, `prettyJSON`. It returns
   `{ summary, json }`: the model (steps with roles, PATworks' Algorithm
   as text: "1", "2", "simpls" or "dspls" for pls(), "1" or "2" for
-  plsda(), "" for pcr() and mlr(); components, maximum
-  stable components, feature counts, PCR's explained variance), the data,
+  plsda(), that of cls(), "" for the models without one; components, null where
+  they are not one number; maximum stable components of pls(), plsda() and pcr();
+  feature counts; per component and together the explained variance in % of X,
+  `explainedXVariancePct`, of these three, and of y or of the class indicators,
+  `explainedYVariancePct`, of the first two), the data,
   calibration / cross-validation / test metrics (RMSE, MAE, R², bias, SEP,
   Syx, slope, intercept, and RPD = `referenceSD` / RMSE of the same rows,
   with `rpdLabel` RPDC, RPDCV or RPDP, `rpdDenominator`, `rpdPerOutput`
-  and `numSamples`; accuracy and balanced accuracy for PLS-DA),
+  and `numSamples`; for a classifier accuracy, balanced accuracy and
+  `notAssigned`, how many samples a `simca()` gave no class, which count as wrong),
   the outlier triage of a pls() model (from `fitted.sampleDiagnostics`, the
   same kernel PATworks' outlierTriage uses) and the warnings with PATworks'
   codes, severities and remediations.
@@ -12302,8 +12306,10 @@ identifiers. Indices and fold numbers are 0-based.
     labels are the same).
   - `pw.stepChain` stands for PATworks' Pipeline of steps as a stage
     option (the port's pipelines end with a model).
-  - `summarizeWorkflow` covers pls/pcr/mlr and plsda() pipelines, reports
-    PCR's explained variance only, gives rows as 0-based positions and ids
+  - `summarizeWorkflow` covers the pipelines that end with a regression model of
+    one response or a classifier (PATworks: any estimator, so an ensemble, a
+    conformal model, a rotated one or a PCA too; these are refused), counts the
+    samples in no class (`notAssigned`), gives rows as 0-based positions and ids
     (PATworks: 1-based rows), names the toolbox as the port, and returns
     `{ summary, json }` (PATworks: `[S, JSON]`).
 <!-- ---- end wave 8 modelsel -->

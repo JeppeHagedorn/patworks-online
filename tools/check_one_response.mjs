@@ -14,7 +14,8 @@
 // one field more since pcaImputerStep(), `warnings`, where members can say that
 // the filling of gaps did not settle; its entry was recorded again with it. A
 // fitted plsda() has had `explainedY` and `calibration` more since its vip() and
-// selectivityRatio(): its two entries were recorded again with them. Since
+// selectivityRatio(): its two entries were recorded again with them, and that of
+// summarizeWorkflow() with the explained variance of pls(). Since
 // the figures (pw.plots) the `source` of spectra that a function gives back
 // names what was done to them (`preprocessing`): that is left out where it is
 // compared (asRecorded). A second round has
