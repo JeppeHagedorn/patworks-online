@@ -8114,6 +8114,9 @@ These studies are on this page:
 | `pw.datasets.loadFermentationTest()` | infrared, 1629 spectra of one real fermentation, and 34 HPLC samples; 6.3 MB, needs a network | MIT |
 | `pw.datasets.loadCoffee()` | 60 infrared spectra, 20 of each of 3 coffees; 1 MB, needs a network | MIT |
 
+A file that does not come is `LOAD_FAILED`, with what happened: no answer, an HTTP status, a web page in the
+place of the data (a network that wants a sign-in, a proxy), or another file than this version's.
+
 Iris is there to try a classifier on data that everybody knows:
 
 ```js

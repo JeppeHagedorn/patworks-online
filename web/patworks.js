@@ -1195,7 +1195,10 @@ export async function curation() {
   return new Curation({ Dataset, PatworksError });
 }
 
-const exampleStudies = laterPart("The file for example studies and MAT files", () => import("./example-studies.js"), () => ({ Dataset, PatworksError, datasets, isPlainObject, sha256Hex, viewOf }));
+/** Whether what came for a file of data is a page for people: none of ours begins with a "<". */
+const isWebPage = (text) => /^\s*</.test(text);
+const WEB_PAGE = "a web page here and not the data: the sign-in page of a network, or the notice of a proxy, came in its place. Sign in to the network, or ask who runs it to let this address through, and then open the page again.";
+const exampleStudies = laterPart("The file for example studies and MAT files", () => import("./example-studies.js"), () => ({ Dataset, PatworksError, WEB_PAGE, datasets, isPlainObject, isWebPage, sha256Hex, viewOf }));
 
 export const datasets = {
   /**
@@ -1209,9 +1212,25 @@ export const datasets = {
     onlyOptions("datasets.load()", options, ["file", "fetch"]);
     if (typeof name !== "string" || name.toLowerCase() !== "beer" || "file" in options) return viaPart(exampleStudies, "load", [name, options], false);
     const { fetch: get = globalThis.fetch } = options;
-    const response = await get(new URL("./data/beer.json", import.meta.url));
-    if (!response.ok) throw new PatworksError("LOAD_FAILED", `./data/beer.json answered HTTP ${response.status}.`);
-    return Dataset.fromStudy(await response.json());
+    const failed = (why) => new PatworksError("LOAD_FAILED", `The beer study did not load: beer.json ${why}`, { study: "beer" });
+    let text;
+    let study = null;
+    try {
+      const response = await get(new URL("./data/beer.json", import.meta.url));
+      if (!response.ok) throw failed(`answered HTTP ${response.status}.`);
+      if (response.text) text = await response.text();
+      else study = await response.json(); // (a caller's own `fetch` may give no more than that)
+    } catch (error) {
+      throw error instanceof PatworksError ? error : failed(`did not come; is the device offline? (${error.message})`);
+    }
+    if (isWebPage(text)) throw failed(`is ${WEB_PAGE}`);
+    try {
+      study ??= JSON.parse(text);
+    } catch {
+      // (cut short, say: it is null, as what is no study)
+    }
+    if (!study?.axis || !study.calibration || !study.test) throw failed("is not the file of the study, or not the whole of it. Open the page again in a minute.");
+    return Dataset.fromStudy(study);
   },
   /**
    * A study as plain arrays in the layout of PATworks' file: "beer", "iris",

@@ -71,6 +71,9 @@ const { beer: ours, ...others } = upstream.studies;
 /** The studies on the page beside beer. */
 const onPage = ["coffee", "fermentationTest", "fermentationTrain", "iris"];
 const away = Object.entries(others).filter(([name]) => !onPage.includes(name));
+/** What a network that wants a sign-in, or a proxy, answers with in the place of a file, and what is said of it. */
+const SIGN_IN = "<!DOCTYPE html>\n<html><head><title>Sign in</title></head><body><p>Sign in to this network</p></body></html>";
+const WEB_PAGE = ["is a web page here and not the data", "sign-in page of a network", "proxy", "open the page again"];
 const beer = pw.datasets.fromJSON(JSON.parse(readFileSync(`${root}web/data/beer.json`, "utf8")));
 for (const name of ["beer", "Beer", "BEER"]) {
   const same = await pw.datasets.load(name, disk).then((d) => JSON.stringify(d) === JSON.stringify(beer), (error) => error.message);
@@ -190,6 +193,7 @@ console.log("\nOn the page: iris\n");
     ["is not found", async () => new Response("", { status: 404 }), "iris.json answered HTTP 404"],
     ["does not come", async () => Promise.reject(new TypeError("Failed to fetch")), "iris.json did not come", "is the device offline?", "Failed to fetch"],
     ["breaks off", async () => ({ ok: true, arrayBuffer: async () => Promise.reject(new TypeError("network error")) }), "iris.json did not come", "network error"],
+    ["is a page to sign in on", async () => new Response(SIGN_IN), ...WEB_PAGE],
     ["is of another version", async () => new Response(JSON.stringify({ study: {} })), "is not the file that belongs to this version of the page", "an update is under way"],
   ]) {
     const refused = await Promise.all(["load", "loadStudy"].map((asked) => refusal(() => pw.datasets[asked]("iris", { fetch }))));
@@ -199,9 +203,10 @@ console.log("\nOn the page: iris\n");
   Object.defineProperty(globalThis, "crypto", { value: {}, configurable: true });
   const unsure = await refusal(() => pw.datasets.load("iris", disk));
   const signIn = await refusal(() => pw.datasets.load("iris", { fetch: async () => new Response("<!doctype html><p>Sign in") }));
+  const other = await refusal(() => pw.datasets.load("iris", { fetch: async () => new Response("{}") }));
   Object.defineProperty(globalThis, "crypto", { value: ownCrypto, configurable: true });
   check("a page that cannot compare the hash opens its own file all the same", unsure.code === "done" ? "" : unsure.message);
-  check("... and refuses the page of a sign-in in its place, by the size", here.bytes === bytes.length && signIn.code === "LOAD_FAILED" && signIn.message.includes("is not the file that belongs to this version of the page") ? "" : `${here.bytes} bytes; ${signIn.code} ${signIn.message}`);
+  check("... and refuses another file in its place, by the size, and the page of a sign-in as what it is", here.bytes === bytes.length && other.code === "LOAD_FAILED" && other.message.includes("is not the file that belongs to this version of the page") && signIn.code === "LOAD_FAILED" && WEB_PAGE.every((part) => signIn.message.includes(part)) ? "" : `${here.bytes} bytes; ${other.code} ${other.message}; ${signIn.code} ${signIn.message}`);
   asked = 0;
 }
 
@@ -349,7 +354,7 @@ for (const [name, { shape, role = "calibration", tested, noted }] of Object.entr
       ["does not come", () => Promise.reject(new TypeError("Failed to fetch")), `${file} did not come`, "is the device offline?", "Failed to fetch"],
       ["breaks off", () => ({ ok: true, arrayBuffer: async () => Promise.reject(new TypeError("network error")) }), `${file} did not come`, "network error"],
       ["is of another version", () => new Response(gzipSync("1,2\n3,4\n")), ...old],
-      ["is a page of a server", () => new Response("<!doctype html>"), ...old],
+      ["is a page of a server", () => new Response(SIGN_IN), ...WEB_PAGE],
       ["is empty", () => new Response(""), ...old],
       ["is cut short", () => new Response(short(kept[k])), ...old],
     ]) {
@@ -371,8 +376,10 @@ for (const [name, { shape, role = "calibration", tested, noted }] of Object.entr
   else check("a browser that cannot unpack says from which Safari on it can", old.code === "LOAD_FAILED" && old.message.includes(`${known.file}.gz is packed`) && old.message.includes("Safari 16.4 or later") ? "" : `${old.code} ${old.message}`);
   check("a page that cannot compare the hash opens its own files all the same", (await lacking("crypto", () => refusal(call))).code === "done" ? "" : "it does not");
   for (const k of here.keys()) {
-    const { code, message } = await lacking("crypto", () => refusal(() => call(instead(k, () => new Response("<!doctype html><p>Sign in")))));
-    check(`... and refuses the page of a sign-in in the place of ${files[k]}, by the size`, code === "LOAD_FAILED" && message.includes("is not the file that belongs to this version of the page") ? "" : `${code} ${message}`);
+    for (const [what, body, ...said] of [["another file in the place of", "1,2\n3,4\n", "is not the file that belongs to this version of the page"], ["the page of a sign-in in the place of", SIGN_IN, ...WEB_PAGE]]) {
+      const { code, message } = await lacking("crypto", () => refusal(() => call(instead(k, () => new Response(body)))));
+      check(`... and refuses ${what} ${files[k]}`, code === "LOAD_FAILED" && said.every((part) => message.includes(part)) ? "" : `${code} ${message}`);
+    }
   }
   check("a page without the file of functions says so", await without("example-studies.js", (alone) => saidBy(alone.datasets[by]())).then((said) => (/^LOAD_FAILED: The file for example studies and MAT files did not load/.test(said) ? "" : said)));
   asked = 0;
@@ -634,6 +641,20 @@ console.log("\nFrom a file of your own\n");
     check("changing a result changes no later one", near(again.X.data, [0.809228]) && again.authors.length === 3 ? "" : "it does");
     const gone = await refusal(() => pw.datasets.loadStudy("beer", { fetch: async () => new Response("", { status: 404 }) }));
     check("beer that does not come is said to be missing", gone.code === "LOAD_FAILED" ? "" : gone.message);
+    const body = readFileSync(`${root}web/data/beer.json`, "utf8");
+    const incomplete = "is not the file of the study, or not the whole of it";
+    for (const [what, answer, ...said] of [
+      ["the page of a sign-in", () => new Response(SIGN_IN), ...WEB_PAGE],
+      ["the notice of a proxy, after some blank lines", () => new Response("\n\n  <html><body>Blocked</body></html>"), ...WEB_PAGE],
+      ["the answer of a proxy in JSON", () => new Response('{"error":"blocked"}'), incomplete], ["null", () => new Response("null"), incomplete], ["nothing", () => new Response(""), incomplete], ["half of it", () => new Response(body.slice(0, body.length / 2)), incomplete],
+      ["no answer", () => Promise.reject(new TypeError("Load failed")), "did not come; is the device offline? (Load failed)"],
+      ["an answer that breaks off", () => ({ ok: true, text: async () => Promise.reject(new TypeError("network error")) }), "did not come", "network error"],
+    ]) {
+      for (const asks of ["load", "loadStudy"]) {
+        const { code, message, details } = await refusal(() => pw.datasets[asks]("beer", { fetch: async () => answer() }));
+        check(`${asks}("beer") with ${what} in the place of its file: LOAD_FAILED, and what came`, code === "LOAD_FAILED" && details.study === "beer" && message.startsWith("The beer study did not load: beer.json ") && said.every((part) => message.includes(part)) ? "" : `${code} ${message}`);
+      }
+    }
     asked = 0;
   }
 
