@@ -8,6 +8,7 @@
 //     kind,                       "spectra", "scores": also the name of its files
 //     title, subtitle,
 //     panels: [panel, ...],       1 to 12
+//     aligned: true,              panels with one x axis: all begin at one place
 //     legend: [{ label, colour, shape: "line", "dash", "area", "band" or that of a point }, ...],
 //     card: [line, ...],          at most 4
 //     note,                       what the drawing leaves out or cannot show
@@ -54,7 +55,9 @@
 //                                 thick: of the axis they stand on, one for all
 //                                 or a list, drawn at most 24 px wide unless
 //                                 they are `touching`
-//   rule   { axis, at } or { slope, intercept }, dash
+//   rule   { axis, at } or { slope, intercept }, dash. `room`: a part of its
+//                                 axis, one that takes less than 8 px is drawn
+//                                 without its rules
 //   errors { x, y, low, high, axis }    from low to high along `axis` ("y")
 //   lines  { x, y, count, dash, thin, strong }  y: count lines of x.length
 //                                 values, flat; a value that is not finite breaks
@@ -64,7 +67,8 @@
 //                                 of each, the first in bold, wrapped to its
 //                                 width; `strong`, a list: which have a dark
 //                                 frame; `open`: text alone, without boxes;
-//                                 `light`: none of it in bold
+//                                 `light`: none of it in bold; `beside`: it
+//                                 begins at the left of its box
 //   arrows { x, y, x0, y0 }       to (x, y), from (x0, y0): lists, or one place
 //                                 for all, (0, 0) if not said
 //   points { x, y, shape, thin, ring }  circle, square, triangle or diamond, one
@@ -531,9 +535,10 @@ const MARKS = {
   },
   rule: {
     size: () => 1,
-    fault: (m) => ((m.slope === undefined ? ["x", "y"].includes(m.axis) && Number.isFinite(m.at) : Number.isFinite(m.slope) && Number.isFinite(m.intercept)) ? null : "needs an axis (x or y) and a number at, or a slope and an intercept"),
+    fault: (m) => ((m.slope === undefined ? ["x", "y"].includes(m.axis) && Number.isFinite(m.at) : Number.isFinite(m.slope) && Number.isFinite(m.intercept)) ? (m.room === undefined || m.room > 0 ? null : "has a room that is no length") : "needs an axis (x or y) and a number at, or a slope and an intercept"),
     draw(c, chart, m) {
       const { x, y, w, h } = chart.plot;
+      if (m.room && Math.abs(m.axis === "x" ? chart.sx(m.at + m.room) - chart.sx(m.at) : chart.sy(m.at + m.room) - chart.sy(m.at)) < 8) return;
       c.strokeStyle = chart.colours[m.colour ?? (m.slope === undefined ? "zero" : "reference")];
       c.lineWidth = m.dash ? 1.5 : 1;
       c.beginPath();
@@ -673,11 +678,11 @@ const MARKS = {
           last.text = shorten(c, `${last.text} …`, box.w - 10);
         }
         const some = lines.slice(0, most);
-        Object.assign(c, { textAlign: "center", textBaseline: "middle" });
+        Object.assign(c, { textAlign: m.beside ? "left" : "center", textBaseline: "middle" });
         some.forEach(({ text, bold }, k) => {
           c.font = `${bold ? "600 " : ""}12px ${theme.font}`;
           c.fillStyle = full ? inkOn(colour) : bold ? theme.ink : theme.ink2;
-          c.fillText(text, box.x + box.w / 2, box.y + box.h / 2 + (k - (some.length - 1) / 2) * 15);
+          c.fillText(text, m.beside ? box.x + 5 : box.x + box.w / 2, box.y + box.h / 2 + (k - (some.length - 1) / 2) * 15);
         });
       }
     },
@@ -815,6 +820,7 @@ export function faultOf(figure) {
   if (!Array.isArray(panels) || !panels.length || panels.length > LIMITS.panels) return `a figure has 1 to ${LIMITS.panels} panels`;
   if (!Array.isArray(card) || card.length > LIMITS.card || !card.every((line) => typeof line === "string")) return `the card of a figure has at most ${LIMITS.card} lines of text`;
   if (!Array.isArray(tables)) return "tables is a list";
+  if (![undefined, true, false].includes(figure.aligned)) return "aligned is true, or left out";
   for (const { name, columns, matrix } of tables) {
     if (typeof name !== "string" || !Array.isArray(columns) || !columns.length) return "a table has a name and columns";
     const rows = rowsOf({ columns });
@@ -872,14 +878,36 @@ function middle(c, text, room) {
   while (keep > 2 && c.measureText(without(keep)).width > room) keep--;
   return without(keep);
 }
-/** The names as they are written. Where two are one without their middle, each is without what all the long ones begin with. */
-function shortNames(c, names) {
-  const short = names.map((name) => middle(c, name, NAME_ROOM));
+/** The names as they are written, each in its room: one for all, or a list. Where two are one without their middle, each is without what all the long ones begin with. */
+function shortNames(c, names, rooms = NAME_ROOM) {
+  const short = names.map((name, i) => middle(c, name, one(rooms, i)));
   if (new Set(short).size === new Set(names).size) return short;
   const long = names.filter((name, i) => short[i] !== name).map((name) => [...name]);
   let same = 0;
   while (long.every((name) => same < name.length && name[same] === long[0][same])) same++;
-  return names.map((name, i) => (short[i] === name || same < 8 ? short[i] : middle(c, `…${[...name].slice(same - 4).join("")}`, NAME_ROOM)));
+  return names.map((name, i) => (short[i] === name || same < 8 ? short[i] : middle(c, `…${[...name].slice(same - 4).join("")}`, one(rooms, i))));
+}
+/** Names along an axis, in the room that each has: without their ends as long as that leaves them different, else as shortNames() does. */
+function inRoom(c, names, rooms) {
+  const cut = names.map((name, i) => shorten(c, name, one(rooms, i)));
+  return new Set(cut).size === new Set(names).size ? cut : shortNames(c, names, rooms);
+}
+const isNumber = (text) => text.trim() !== "" && Number.isFinite(Number(text.replace("−", "-")));
+/** How wide a name that is given for a place of an axis may be where its neighbours are too near for all of them; those that then have no room are left out. */
+const TICK_ROOM = 90;
+
+/** Whether the straight piece between two places runs through a box. */
+function crosses([[x0, y0], [x1, y1]], { left, right, top, bottom }) {
+  let [from, to] = [0, 1];
+  for (const [start, way, low, high] of [[x0, x1 - x0, left, right], [y0, y1 - y0, top, bottom]]) {
+    if (!way) {
+      if (start < low || start > high) return false;
+      continue;
+    }
+    const [a, b] = [(low - start) / way, (high - start) / way].sort((u, v) => u - v);
+    [from, to] = [Math.max(from, a), Math.min(to, b)];
+  }
+  return from <= to;
 }
 
 /** Where a name so wide may stand, as [left, middle], the best place first: beside a point, beyond the head of an arrow, or at the ends of a line to the right, above, to the left and below. */
@@ -891,10 +919,10 @@ function placesFor({ mark, x, y, x0 = 0, y0 = 0 }, i, wide, { sx, sy, plot }) {
     const [across, down] = [ax, ay].map((part) => part / (Math.hypot(ax, ay) || 1));
     // (As far out along the arrow as its own half width or height asks for.)
     const beyond = 4 + Math.min(wide / 2 / Math.abs(across), 7 / Math.abs(down));
-    // Over the head where the end of the panel is too near; where that place is taken, to the side of the end.
+    // Over the head where the end of the panel is too near; where that place is taken, to the side of the end, above it or below it.
     const left = px + beyond * across - wide / 2;
     const inside = Math.min(plot.x + plot.w - wide, Math.max(plot.x, left));
-    return [[inside, py + beyond * down - (inside === left ? 0 : 14)], [across < 0 ? px - 4 - wide : px + 4, py + beyond * down]];
+    return [[inside, py + beyond * down - (inside === left ? 0 : 14)], [across < 0 ? px - 4 - wide : px + 4, py + beyond * down], [inside, py - 15], [inside, py + 15]];
   }
   const n = x.length;
   const of = (j) => [sx(x[j]), sy(y[i * n + j])];
@@ -989,14 +1017,17 @@ class Panel extends Chart {
     c.font = `12px ${this.theme.font}`;
     const { title, x, y, aspect, bare } = this.panel;
     if (bare) return void Object.assign(this.options, { margin: { left: 3, right: 3, top: title ? 28 : 3, bottom: 3 }, xLabel: "", yLabel: "" });
-    this.options.margin = { left: 58, right: 16, top: title ? 28 : 12, bottom: x.label ? 42 : 24 };
-    const widest = Math.max(0, ...this.ticks("y").map(({ text }) => c.measureText(text).width));
-    this.options.margin.left = Math.min(0.4 * this.width, widest + (y.label ? 32 : 14));
+    const margin = (panel) => ({ left: 58, right: 16, top: panel.title ? 28 : 12, bottom: panel.x.label ? 42 : 24 });
+    this.options.margin = margin(this.panel);
+    let start = this.leftOf(c);
+    // (Of aligned panels each leaves the room that the one with the longest names asks for.)
+    for (const panel of this.fellows ?? []) start = Math.max(start, Object.assign(Object.create(Panel.prototype), { panel, x: panel.x.domain, y: panel.y.domain, width: this.width, height: heightOf(panel, this.width), options: { margin: margin(panel) } }).leftOf(c));
+    this.options.margin.left = start;
     // The last number of the x axis stands around its place, which may be the end of the panel.
     for (let turn = 0; turn < 2; turn++) {
       const { x: left, w } = this.plot;
       if (x.categories) break; // (these are cut to their room)
-      const over = this.ticks("x").map(({ at, text }) => [this.sx(at) - left - w, text]).map(([past, text]) => (past <= 1 ? past + c.measureText(text).width / 2 : 0));
+      const over = this.ticks("x").map(({ at, text }) => [this.sx(at) - left - w, text]).map(([past, text]) => (past <= 1 ? past + (x.ticks && !isNumber(text) ? Math.min(TICK_ROOM, c.measureText(text).width) : c.measureText(text).width) / 2 : 0));
       this.options.margin.right = Math.min(0.2 * this.width, Math.max(16, 2 + Math.max(...over)));
     }
     if (aspect === "equal") {
@@ -1006,8 +1037,19 @@ class Panel extends Chart {
       this.options.margin.right += w - unit * wide;
       this.options.margin.top += h - unit * high;
     }
-    this.options.xLabel = shorten(c, x.label, this.plot.w);
-    this.options.yLabel = shorten(c, y.label, this.plot.h + 20);
+    // (A label stands around the middle of its axis: that of a short one may be longer than it.)
+    const { x: left, y: top, w, h } = this.plot;
+    const around = (middle, size) => 2 * Math.min(middle, size - middle) - 8;
+    this.options.xLabel = shorten(c, x.label, Math.max(w, around(left + w / 2, this.width)));
+    this.options.yLabel = shorten(c, y.label, Math.max(Math.min(h + 20, this.height), around(top + h / 2, this.height)));
+  }
+
+  /** The room that the numbers or names of the y axis and its label ask for. */
+  leftOf(c) {
+    const { panel: { y, bare }, width } = this;
+    if (bare) return 3;
+    const widest = Math.max(0, ...this.ticks("y").map(({ text }) => c.measureText(text).width));
+    return Math.min(0.4 * width, widest + (y.label ? 32 : 14));
   }
 
   /** What stands along an axis: [{ at, text }], numbers at even steps, or the names of its categories, of many every second, third, ... */
@@ -1023,10 +1065,17 @@ class Panel extends Chart {
     if (given) return given.filter(({ at }) => at >= low && at <= high);
     if (scale === "log") return logTicks(low, high, Math.max(3, Math.floor(room / (across ? 90 : 48))));
     let { ticks, step } = niceTicks(low, high, Math.max(3, Math.floor(room / (across ? 90 : 48))));
-    if (whole && high - low <= 24) {
-      // (a longer axis has steps of whole numbers by itself)
-      step = high - low > 12 ? 2 : 1;
-      ticks = Array.from({ length: Math.floor(high) - Math.ceil(low) + 1 }, (_, k) => Math.ceil(low) + k).filter((v) => v % step === 0);
+    if (whole) {
+      // Steps of whole numbers that have room for each (a digit is 7 px wide), on a longer axis at least its own; the last number alone where there is no room for two.
+      const need = across ? 7 * String(Math.floor(high)).length + 8 : 14;
+      const least = high - low > 24 ? step : high - low > 12 ? 2 : 1;
+      const fits = [1, 2, 5].flatMap((part) => Array.from({ length: 9 }, (_, k) => part * 10 ** k)).sort((a, b) => a - b).find((v) => v >= least && v * (room / (high - low)) >= need) ?? 1e9;
+      if (fits !== step || high - low <= 24) {
+        step = fits;
+        const [first, last] = [Math.ceil(low), Math.floor(high)];
+        ticks = Array.from({ length: Math.floor(last / step) - Math.ceil(first / step) + 1 }, (_, k) => (Math.ceil(first / step) + k) * step);
+        if (!ticks.length && last >= first) ticks = [last];
+      }
     }
     const extent = Math.max(0, ...ticks.map(Math.abs));
     return ticks.map((at) => ({ at, text: formatTick(at, step, extent) }));
@@ -1048,28 +1097,35 @@ class Panel extends Chart {
     c.lineWidth = 1;
     if (!up.categories && !this.panel.marks.some(({ mark }) => mark === "cells")) line(t.grid, ys.map(({ at }) => this.sy(at)));
     line(t.axis, [p.y + p.h]);
-    const cut = ({ categories }, text, room) => (categories ? shorten(c, text, room) : text);
     c.fillStyle = t.ink2;
     c.textAlign = "center";
     c.textBaseline = "top";
     const lane = xs.length > 1 ? Math.abs(this.sx(xs[1].at) - this.sx(xs[0].at)) - 6 : p.w;
-    // Of ticks that are given those that would run into the one before them are left out.
+    const inside = [...xs].sort((a, b) => this.sx(a.at) - this.sx(b.at)).map(({ at, text }) => ({ place: this.sx(at), text })).filter(({ place }) => place >= p.x - 1 && place <= p.x + p.w + 1);
+    // A name that is given has the room to its neighbours and to the ends of the canvas; a number is never cut.
+    const rooms = inside.map(({ place, text }, k) => {
+      if (across.categories) return lane;
+      if (!across.ticks || isNumber(text)) return Infinity;
+      const apart = Math.min(place - (inside[k - 1]?.place ?? -Infinity), (inside[k + 1]?.place ?? Infinity) - place) - 8;
+      return Math.min(apart >= 52 ? apart : TICK_ROOM, 2 * (Math.min(place, this.width - place) - 2));
+    });
+    const shown = inRoom(c, inside.map(({ text }) => text), rooms);
+    // Of ticks that are given those that would run into the one before them, or off the canvas, are left out.
     let [end, last] = [-Infinity, Infinity];
-    for (const { at, text } of [...xs].sort((a, b) => this.sx(a.at) - this.sx(b.at))) {
-      const place = this.sx(at);
-      if (place < p.x - 1 || place > p.x + p.w + 1) continue;
-      const half = across.ticks ? c.measureText(text).width / 2 + 4 : 0;
-      if (half && place - half < end) continue;
-      end = place + half;
-      c.fillText(cut(across, text, lane), place, p.y + p.h + 7);
+    for (const [k, { place }] of inside.entries()) {
+      const half = across.ticks ? c.measureText(shown[k]).width / 2 : 0;
+      if (half && (place - half < 0 || place + half > this.width || place - half - 4 < end - 0.5)) continue;
+      end = place + half + 4;
+      c.fillText(shown[k], place, p.y + p.h + 7);
     }
     c.textAlign = "right";
     c.textBaseline = "middle";
-    for (const { at, text } of [...ys].sort((a, b) => this.sy(b.at) - this.sy(a.at))) {
+    const names = up.ticks || up.categories ? inRoom(c, ys.map(({ text }) => text), p.x - (up.label ? 30 : 12)) : ys.map(({ text }) => text);
+    for (const { at, text } of ys.map(({ at }, k) => ({ at, text: names[k] })).sort((a, b) => this.sy(b.at) - this.sy(a.at))) {
       const place = this.sy(at);
       if (place < p.y - 1 || place > p.y + p.h + 1 || (up.ticks && place > last - 14)) continue;
       last = place;
-      c.fillText(cut(up.ticks ? { categories: true } : up, text, p.x - (up.label ? 30 : 12)), p.x - 8, place);
+      c.fillText(text, p.x - 8, place);
     }
     c.textAlign = "center";
     c.textBaseline = "alphabetic";
@@ -1101,7 +1157,7 @@ class Panel extends Chart {
     this.write(c);
   }
 
-  /** The names beside points and arrows, and at the outermost places of a line: the first ones first, none over another, over a point or a line with a name only where there is no other room, and at most LABELS; a tap names the others. */
+  /** The names beside points and arrows, and at the outermost places of a line: the first ones first, none over another, over a point or a line with a name only where there is no other room, over an arrow never, and at most LABELS; a tap names the others. */
   write(c) {
     const { x, y, w, h } = this.plot;
     const { sx, sy } = placesOf(this);
@@ -1110,6 +1166,7 @@ class Panel extends Chart {
     const taken = [];
     // What a name had better not cover.
     const under = this.panel.marks.filter(({ mark, x: xs, labels }) => (mark === "points" || mark === "arrows" ? xs.length <= 500 : mark === "lines" && labels)).flatMap((m) => Array.from(m.y, (v, i) => [sx(m.x[i % m.x.length]), sy(v)]));
+    const shafts = this.panel.marks.filter(({ mark }) => mark === "arrows").flatMap((m) => Array.from(m.x, (_, i) => MARKS.arrows.ends(this, m, i)).filter(Boolean));
     c.save();
     c.font = `12px ${this.theme.font}`;
     Object.assign(c, { textAlign: "left", textBaseline: "middle", lineJoin: "round", lineWidth: 3, strokeStyle: this.theme.surface, fillStyle: this.theme.ink2 });
@@ -1121,7 +1178,7 @@ class Panel extends Chart {
         const wide = c.measureText(names[k]).width;
         const free = placesFor(m, i, wide, { sx, sy, plot: this.plot })
           .map(([left, middle]) => ({ left, right: left + wide, top: middle - 7, bottom: middle + 7 }))
-          .filter((box) => box.left >= x && box.right <= x + w && box.top >= y && box.bottom <= y + h && !taken.some((other) => other.left < box.right + 3 && other.right > box.left - 3 && other.top < box.bottom && other.bottom > box.top));
+          .filter((box) => box.left >= x && box.right <= x + w && box.top >= y && box.bottom <= y + h && !taken.some((other) => other.left < box.right + 3 && other.right > box.left - 3 && other.top < box.bottom && other.bottom > box.top) && !shafts.some((ends) => crosses(ends, box)));
         const box = free.find((place) => !under.some(([a, b]) => a > place.left - 4 && a < place.right + 4 && b > place.top - 2 && b < place.bottom + 2)) ?? free[0];
         if (!box) continue;
         taken.push(box);
@@ -1133,7 +1190,7 @@ class Panel extends Chart {
   }
 
   /** A panel in a picture, at (x, y) of its canvas: `look` is { width, height, scale, theme, colours }. */
-  static into(c, panel, look, x, y) {
+  static into(c, panel, look, x, y) { // (with `fellows` in the look: the panels it begins at one place with)
     const still = Object.assign(Object.create(Panel.prototype), { panel, x: panel.x.domain, y: panel.y.domain, options: {}, ...look });
     c.save();
     c.translate(x, y);
@@ -1326,7 +1383,7 @@ function pictureOf(figure, width, { theme, colours }) {
     y += (x > EDGE ? 18 : 0) + 6;
     for (let k = 0; k < figure.panels.length; k += columns) {
       const row = figure.panels.slice(k, k + columns).map((panel) => ({ panel, height: heightOf(panel, wide) }));
-      if (draw) row.forEach(({ panel, height }, j) => Panel.into(c, panel, { width: wide, height, scale, theme, colours }, EDGE + j * (wide + 8), y));
+      if (draw) row.forEach(({ panel, height }, j) => Panel.into(c, panel, { width: wide, height, scale, theme, colours, fellows: figure.aligned ? figure.panels : [] }, EDGE + j * (wide + 8), y));
       y += Math.max(...row.map(({ height }) => height)) + 8;
     }
     for (const line of figure.card ?? []) text(line, "12px", 17, theme.ink);
@@ -1411,7 +1468,7 @@ export function drawFigure(figure, { charts = [], save }) {
     const table = figure.tables?.[mark.table ?? 0];
     const row = mark.rows?.[i] ?? i;
     // Its row of the table, without what the name says already, and what the mark itself says.
-    const known = Boolean(table && mark.names);
+    const known = Boolean(table?.columns.some(({ quiet }) => !quiet) && mark.names); // (one of quiet columns alone tells nothing)
     const told = [...(known ? table.columns.filter(({ values, quiet }) => !quiet && words(values[row]) !== name).map((column) => [column.name, words(column.values[row]), typeof column.values[row] !== "string"]) : []), ...MARKS[mark.mark].tip(hit, panel, known)];
     tip.replaceChildren(...(name ? [element("div", "tip-title", name)] : []), ...told.map(([label, value, whole = true]) => {
       const line = element("div", "tip-row");
@@ -1434,7 +1491,7 @@ export function drawFigure(figure, { charts = [], save }) {
     if (panel.aspect) Object.assign(canvas.style, { height: "auto", aspectRatio: String(ratioOf(panel)), minHeight: `${LOWEST}px`, maxHeight: `${heightOf(panel)}px` });
     else if (panel.height) canvas.style.height = `${panel.height}px`;
     grid.append(canvas);
-    return new Panel(canvas, panel, tell);
+    return Object.assign(new Panel(canvas, panel, tell), { fellows: figure.aligned ? figure.panels : [] });
   });
   charts.push(...panels);
   const seen = new IntersectionObserver((entries) => entries.forEach(({ target, isIntersecting }) => panels.find(({ canvas }) => canvas === target).approach(isIntersecting)), { rootMargin: "100% 0px" });

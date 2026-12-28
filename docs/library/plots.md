@@ -771,7 +771,7 @@ print(`spread between the samples, in parts of the whole signal: ${parts[0].toPr
 | Option | What it does | Unit | Default | Start with |
 | --- | --- | --- | --- | --- |
 | orientation | "vertical": one box below the other. "horizontal": side by side, for two or three steps. "auto" stands them up from four boxes on | | "auto" | "auto" |
-| predictions | The result of a cross-validation of this model, or a list with one prediction per sample, for the RMSECV beside the RMSEC | | none | the cross-validation |
+| predictions | The result of a cross-validation of this model, or a list with one prediction per sample, for the RMSECV beside the RMSEC. For regressions alone: a classifier has neither, and the option is refused | | none | the cross-validation |
 
 <!-- expect: \d+ steps before the model, \d+ of \d+ variables reach it; RMSEC \S+, RMSECV \S+ -->
 ```js

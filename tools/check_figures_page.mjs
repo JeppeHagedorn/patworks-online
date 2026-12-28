@@ -821,6 +821,123 @@ plot(await pw.plots.effects(curve, flat([1, 2, 3, 4])));`);
   }
 });
 
+// ------------------------------------------- room for names and numbers
+section("room for names and numbers", async () => {
+  for (const size of [SIZES[0], SIZES[1], NARROW]) {
+    const at = `${size.viewport.width} px, ${size.colorScheme}`;
+    const colour = COLOURS[size.colorScheme];
+    const page = await go(size);
+    /** The texts of a figure where they stand in its canvases, and in its picture: { canvas, text, left, right, top, bottom, wide, high }. */
+    await page.evaluate(() => {
+      const own = CanvasRenderingContext2D.prototype;
+      const { fillText } = own;
+      const all = [];
+      own.fillText = function (text, x, y, ...rest) {
+        const [m, t] = [this.measureText(text), this.getTransform()];
+        const scale = Math.hypot(t.a, t.b) || 1;
+        const corners = [[x - m.actualBoundingBoxLeft, y - m.actualBoundingBoxAscent], [x + m.actualBoundingBoxRight, y + m.actualBoundingBoxDescent]].map(([a, b]) => [(t.a * a + t.c * b + t.e) / scale, (t.b * a + t.d * b + t.f) / scale]);
+        const sides = [0, 1].map((k) => corners.map((corner) => corner[k]).sort((a, b) => a - b));
+        all.push({ of: this.canvas, text, left: sides[0][0], right: sides[0][1], top: sides[1][0], bottom: sides[1][1], wide: this.canvas.width / scale, high: this.canvas.height / scale });
+        return fillText.call(this, text, x, y, ...rest);
+      };
+      globalThis.writtenIn = async (figure) => {
+        const { drawFigure, figurePNG } = await import("./figure.js");
+        const box = drawFigure(figure, { save() {} });
+        document.getElementById("script-output").replaceChildren(box);
+        const canvases = [...box.querySelectorAll("canvas")];
+        for (const canvas of canvases) {
+          canvas.scrollIntoView({ block: "center" });
+          for (let k = 0; k < 100 && !canvas.width; k++) await new Promise((resolve) => setTimeout(resolve, 20));
+        }
+        all.length = 0;
+        for (const width of [Math.max(320, box.clientWidth), 800]) await figurePNG(figure, { width });
+        const seen = all.filter(({ text, wide }) => text.trim() && wide > 1);
+        const shapes = [...new Set(seen.map(({ of }) => of))];
+        const list = seen.map(({ of, ...one }) => ({ ...one, picture: shapes.indexOf(of) }));
+        const over = list.flatMap((a, i) => list.slice(i + 1).filter((b) => a.picture === b.picture && a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1).map((b) => `${a.text} / ${b.text}`));
+        const out = list.filter((a) => a.left < -0.5 || a.right > a.wide + 0.5 || a.top < -0.5 || a.bottom > a.high + 0.5).map((a) => a.text);
+        return { texts: list.filter(({ picture }) => picture === 0).map(({ text, left }) => ({ text, left })), over, out };
+      };
+    });
+    const written = (code) => page.evaluate(async (text) => {
+      const pw = await import("./patworks.js");
+      await pw.load();
+      const figure = await new (async () => {}).constructor("pw", text)(pw);
+      return globalThis.writtenIn(figure);
+    }, code);
+    // Groups with long names, and what stands under the map begins where it does.
+    const batches = `Array.from({ length: 40 }, (_, i) => \`batch of the \${["first", "second", "third", "fourth"][(i >> 2) % 4]} week in the pilot plant \${i >> 2}\`)`;
+    const plan = await written(`return pw.plots.splits(await pw.makeSplits(40, { method: "kfold", numFolds: 5, numRepeats: 2 }), 40, { groupBy: ${batches} });`);
+    check(`${at}: long names of groups lie on the canvas and on the picture, and not over each other`, [plan.out, plan.over, plan.texts.filter(({ text }) => /plant \d$/.test(text)).length >= 2], [[], [], true]);
+    const zero = await page.evaluate(() => [...document.querySelectorAll("#script-output canvas")].map((canvas) => {
+      // Where the line under the panel begins: the lowest row that is half of its colour, and its first pixel after which it goes on.
+      const { width, height } = canvas;
+      const axis = parseInt(getComputedStyle(canvas).getPropertyValue("--axis").trim().slice(1), 16);
+      const { data } = canvas.getContext("2d").getImageData(0, 0, width, height);
+      const is = (x, y) => ((data[4 * (y * width + x)] << 16) | (data[4 * (y * width + x) + 1] << 8) | data[4 * (y * width + x) + 2]) === axis;
+      for (let y = height - 1; y >= 0; y--) {
+        const places = Array.from({ length: width }, (_, x) => x).filter((x) => is(x, y));
+        if (places.length > width / 2) return places.find((x) => is(x + 20, y) && is(x + 10, y)) / devicePixelRatio;
+      }
+      return NaN;
+    }));
+    check(`${at}: the two panels of the splits begin at one place`, zero.length === 2 && Math.abs(zero[0] - zero[1]) < 1 ? true : zero, true);
+    // An image of 8 x 120 pixels, and one of 120 x 8.
+    const strip = (height, width) => `const n = ${height * width};
+return pw.plots.targetDetection({ scores: { X: Float64Array.from({ length: n }, (_, i) => i), rows: n, cols: 1 }, classifications: Array.from({ length: n }, (_, i) => [i % 50 ? "clutter" : "detected"]), targetNames: ["polymer"], qResiduals: Float64Array.from({ length: n }, () => 1), qLimit: 5, imageSize: [${height}, ${width}] });`;
+    for (const [height, width] of [[8, 120], [120, 8], [300, 30]]) {
+      const { out, over, texts } = await written(strip(height, width));
+      check(`${at}: an image of ${height} x ${width} pixels: its numbers have room, and its axes their names`, [out, over, ["Pixel column", "Pixel row"].filter((text) => !texts.some((one) => one.text === text))], [[], [], []]);
+    }
+    // Eight names that differ at their ends.
+    const bars = await written(`const groups = Array.from({ length: 8 }, (_, k) => [k]);
+return pw.plots.shapley({ groups, groupNames: groups.map((_, k) => \`OH stretching vibration of the water band in the first overtone no. \${k + 1}\`), meanImportance: Float64Array.from(groups, (_, k) => k + 1), standardDeviation: new Float64Array(8), metric: "rmse", baselineScore: 1 }, { layout: "bars" });`);
+    check(`${at}: names that differ at their ends stay apart when they are cut`, [new Set(bars.texts.filter(({ text }) => /no\. \d$/.test(text)).map(({ text }) => text)).size, bars.out, bars.over], [8, [], []]);
+    // 150 groups of 4: their lines would cover the map. Ten groups have them.
+    const rules = async (count) => {
+      await run(page, `plot(await pw.plots.splits(Array.from({ length: 600 }, (_, i) => i % 5), 600, { groupBy: Array.from({ length: 600 }, (_, i) => "g" + String(Math.floor((i * ${count}) / 600)).padStart(3, "0")) }));`);
+      const canvas = await canvasOf(page);
+      return canvas.evaluate((element, ink) => {
+        const { data } = element.getContext("2d").getImageData(0, Math.round(element.height / 3), element.width, 1);
+        return Array.from({ length: element.width }, (_, x) => `#${[0, 1, 2].map((k) => data[4 * x + k].toString(16).padStart(2, "0")).join("")}`).filter((value) => value === ink).length > 0;
+      }, colour.ink);
+    };
+    check(`${at}: lines between groups are drawn where there is room for them`, [await rules(150), await rules(10)], [false, true]);
+    // A tap on the score of a sample.
+    await run(page, `const array = { data: Array.from({ length: 4 * 3 * 5 }, (_, k) => (1 + Math.floor(k / 15)) * (1 + Math.floor(k / 5) % 3) * (1 + (k % 5)) + Math.sin(k)), shape: [4, 3, 5] };
+plot(await pw.plots.multiwayLoadings(await pw.parafac({ numComponents: 1 }).fit(array), { mode: 1 }));`);
+    const scores = await canvasOf(page);
+    const [point] = (await patches(scores, colour[1])).filter(({ shape }) => shape === "circle");
+    await tapAt(page, scores, point.x / (await scores.evaluate((element) => element.clientWidth)), point.y);
+    const [tip] = await tipOf(page);
+    check(`${at}: a tap on the score of a sample says the score`, [tip?.[0].endsWith(", component 1"), Number.isFinite(Number(tip?.[tip.indexOf("Score of component 1") + 1]?.replace("−", "-")))], [true, true]);
+    // No name of an arrow lies on an arrow; a pipeline says its counts in full.
+    const crossed = await page.evaluate(async () => {
+      const { figurePNG } = await import("./figure.js");
+      const own = CanvasRenderingContext2D.prototype;
+      const { moveTo, lineTo, strokeText } = own;
+      const [shafts, names] = [[], []];
+      let from = null;
+      const seen = (c, x, y) => { const t = c.getTransform(); return [t.a * x + t.e, t.d * y + t.f].map((v) => v / t.a); };
+      own.moveTo = function (x, y) { from = seen(this, x, y); return moveTo.call(this, x, y); };
+      own.lineTo = function (x, y) { if (from && Math.abs(this.lineWidth - 1.25) < 1e-9) shafts.push([from, seen(this, x, y)]); return lineTo.call(this, x, y); };
+      own.strokeText = function (text, x, y) { const [left, middle] = seen(this, x, y); names.push({ text, left, right: left + this.measureText(text).width, top: middle - 5, bottom: middle + 5 }); return strokeText.call(this, text, x, y); };
+      const x = Array.from({ length: 24 }, (_, k) => (0.4 + 0.025 * k) * Math.cos(0.3 + (k % 5) / 40));
+      const y = x.map((v, k) => v * Math.tan(0.3 + (k % 5) / 40));
+      await figurePNG({ figure: 1, kind: "arrows", says: "Arrows.", tables: [], panels: [{ height: 480, x: { label: "x", domain: [-1, 1.1] }, y: { label: "y", domain: [-1, 1] }, marks: [{ mark: "arrows", x, y, colour: "muted", labels: x.map((_, k) => `variable ${k}`) }] }] });
+      Object.assign(own, { moveTo, lineTo, strokeText });
+      const on = names.filter(({ left, right, top, bottom }) => shafts.some(([[a, b], [c, d]]) => Array.from({ length: 200 }, (_, k) => [a + ((c - a) * k) / 199, b + ((d - b) * k) / 199]).some(([u, v]) => u > left && u < right && v > top && v < bottom)));
+      return { arrows: shafts.length >= 24, names: names.length > 2, on: on.map(({ text }) => text) };
+    });
+    check(`${at}: no name of an arrow is written over an arrow`, crossed, { arrows: true, names: true, on: [] });
+    const flow = await written(`const d = new pw.Dataset({ name: "d", axis: Float64Array.from({ length: 900 }, (_, j) => j), axisName: "place", axisUnit: "", X: Float64Array.from({ length: 5400 }, (_, k) => Math.sin(k * k)), y: Float64Array.of(1, 2, 3, 4, 5, 7), ids: ["a", "b", "c", "d", "e", "f"], roles: Array(6).fill("calibration"), sourceRows: [0, 1, 2, 3, 4, 5], responseName: "height" });
+return pw.plots.pipeline(await pw.pipeline(pw.snv(), pw.selectFeatures({ features: Array.from({ length: 301 }, (_, j) => j) }), pw.meanCenter(), pw.pls({ components: 1 })).fit(d));`);
+    check(`${at}: the counts between upright boxes are whole`, ["900 variables", "900 → 301 variables", "301 variables"].filter((text) => !flow.texts.some((one) => one.text === text)), []);
+    check(`${at}: nothing is wider than the screen`, await sideways(page), 0);
+    await page.context().close();
+  }
+});
+
 // ------------------------------------------------------------- predicted
 section("predicted against reference", async () => {
   for (const size of SIZES) {

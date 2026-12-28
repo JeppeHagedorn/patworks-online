@@ -6147,8 +6147,9 @@ plot(await pw.plots.predicted(model, beer));                                 // 
 const cv = await pw.crossValidate(template, cal, { folds: 10 });
 plot(await pw.plots.predicted({ calibration: model, "cross-validation": cv }, cal));   // RMSEC and RMSECV
 
-plot(await pw.plots.splits(cv, cal, { groupBy: "group" }));                  // who trains and who is tested in every fold; which batches are torn
-plot(await pw.plots.cvSchemes(cal, ["venetian", "contiguous", "group"], { groupBy: "group" }));   // several designs beside each other
+const day = cal.ids.map((_, i) => `day ${Math.floor(i / 5) + 1}`);            // or the name of a column: "group"
+plot(await pw.plots.splits(cv, cal, { groupBy: day }));                      // who trains and who is tested in every fold; which batches are torn
+plot(await pw.plots.cvSchemes(cal, ["venetian", "contiguous", "group"], { groupBy: day }));   // several designs beside each other
 plot(await pw.plots.cvCurve(cv, cal));                                       // RMSECV and RMSEC over the number of components
 const search = await pw.plsPathSearch([[], [pw.snv()]], [1, 2, 3, 4, 5, 6], cal, { folds: 5 });
 plot(await pw.plots.candidates(search, cal));                                // a line for each recipe
@@ -6271,7 +6272,10 @@ steps again on the calibration samples, since a fitted pipeline keeps only their
 end, and refuses samples that do not give what the model saw. `pipeline` stands
 upright from four boxes on (PATworks: more than six steps), has no small spectra
 in it, and lists the error of every response. `tuning` puts the values of a map
-side by side where they are so uneven that a cell could not be seen. An unfitted
+side by side where they are so uneven that a cell could not be seen. `candidates`
+calls a line by a number together with its setting, `window=9` (PATworks: `9`). A
+model or a result of one response beside the reference values of another is
+refused, and so is a changed copy of the samples of a search in `cvCurve`. An unfitted
 pipeline is refused, as there. Checked by `tools/check_plots.mjs`, and what is
 drawn by `tools/check_figures_page.mjs`.
 

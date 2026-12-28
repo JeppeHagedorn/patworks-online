@@ -141,6 +141,8 @@ is("a figure with six panels, every mark and a table has no fault", faultOf(whol
     "a bar at no place": [(f) => ((three(f).marks[0].at[1] = NaN), f), /at that is no number/],
     "a beginning too many": [(f) => (three(f).marks[0].from.push(1), f), /3 values in from, not 2/],
     "bars askew": [(f) => ((three(f).marks[1].direction = "x"), f), /direction/],
+    "a rule of a room that is no length": [(f) => ((three(f).marks[2].room = -1), f), /room that is no length/],
+    "panels aligned to something": [(f) => ((f.aligned = "left"), f), /aligned is true/],
     "a rule that goes nowhere": [(f) => (delete three(f).marks[2].at, f), /"rule" of panel 3 needs an axis/],
     "a slope without an intercept": [(f) => (delete three(f).marks[3].intercept, f), /"rule" of panel 3 needs an axis/],
     "an interval without an end": [(f) => (three(f).marks[6].high.pop(), f), /1 values in high, not 2/],
@@ -1174,7 +1176,7 @@ console.log(`\nplots.loadings(), loadingsHeatmap(), scree(): PATworks' own tests
   const second = await loadings(model, { kind: "weights", components: weights.component });
   sound("weights without a dataset", second);
   within("the weights of the second latent variable", apart(wide(second), across(xWeights, 2, [2])), weights.absTol);
-  is("... named, without a legend of one line; the axis is known by its unit alone", [second.title, second.panels[0].y.label, second.legend, second.panels[0].x.label, marksOf(second, "lines")[0].colour], ["Weights", "Weight (preprocessed)", [], "Spectral axis (nm)", [2]]);
+  is("... named, without a legend of one line; the axis is known by its unit alone", [second.title, second.panels[0].y.label, second.legend, second.panels[0].x.label, marksOf(second, "lines")[0].colour], ["Weights", "Weight of LV2 (preprocessed)", [], "Spectral axis (nm)", [2]]);
 
   const bars = await scree(model);
   sound("the shares of X and Y", bars);
@@ -2605,6 +2607,119 @@ await called("plots.methodPerformance(): the arguments of a call", () => pw.plot
   const [first, later] = [await without("no such file", both), await both(pw)];
   check("a change right after the first call, while plots.js is still loading, does not reach its figure", first[0] === first[1]);
   check("... nor right after a later one", later[0] === later[1]);
+}
+
+// ------------------------------------------------- what a review once found
+
+console.log("\nWhat a review once found\n");
+{
+  const { plots } = pw;
+  const every = (figure) => JSON.stringify([figure.title, figure.subtitle, figure.card, figure.note ?? "", figure.says, figure.legend, figure.panels.map(({ x, y }) => [x.label, y.label])]);
+  const drawable = (what, figure) => is(`${what}: it can be drawn`, faultOf(figure), null);
+  const few = cal.take([...Array(24).keys()]).window(1100, 1160);
+  const kindsOf = new pw.Dataset({ ...few, classes: few.ids.map((_, i) => ["a", "b"][i % 2]) });
+
+  // A function and a class have no unit: null in the results.
+  const f = ({ X, rows, cols }) => Array.from({ length: rows }, (_, i) => X[i * cols]);
+  const knn = await pw.pipeline(pw.knn()).fit(kindsOf);
+  const [halves, two] = [[[...Array(8).keys()], Array.from({ length: few.cols - 8 }, (_, j) => 8 + j)], few.take([0, 1])];
+  const curveOf = (classLabel) => pw.partialDependence(knn, kindsOf, { feature: 3, classLabel, numGridPoints: 4 });
+  const unitless = [
+    await plots.shapley(await pw.permutationShapley(f, two, few, { variableGroups: halves, numPermutations: 2 })),
+    await plots.shapley(await pw.permutationShapley(f, two, few, { variableGroups: halves, numPermutations: 2 }), { view: "sample" }),
+    await plots.shapley(await pw.permutationImportance(f, few, { variableGroups: halves, numRepeats: 2 })),
+    await plots.effects(await pw.partialDependence(f, few, { feature: 0, numGridPoints: 3 })),
+    await plots.shapley(await pw.permutationShapley(knn, kindsOf.take([0, 1]), kindsOf, { variableGroups: halves, classLabel: "b", numPermutations: 2 }), kindsOf),
+    await plots.effects(await curveOf("b"), kindsOf),
+  ];
+  is("an output without a unit has none in the words of its figure", unitless.map(every).filter((text) => /null|undefined/.test(text)), []);
+  check("results of two classes have no common axis", /^SEVERAL_RESPONSES.*score of a, score of b/.test(await refusal(async () => plots.effects([await curveOf("a"), await curveOf("b")], kindsOf))));
+  const plsOf = (components) => pw.pipeline(pw.pls({ components })).fit(few);
+  const onOne = async (model) => pw.partialDependence(model, few, { feature: 3, numGridPoints: 4 });
+  is("two models on one variable have names of their own", labels(await plots.effects([await onOne(await plsOf(1)), await onOne(await plsOf(3))])).slice(0, 2), ["PDP", "PDP (2)"]);
+  is("... by their kind where that differs", labels(await plots.effects([await onOne(await plsOf(1)), await onOne(await pw.pipeline(pw.pcr({ components: 2 })).fit(few))])).slice(0, 2), ["PDP · PLS", "PDP · PCR"]);
+
+  // A choice within a tolerance is not the best at its place.
+  const search = await pw.plsPathSearch([[], [pw.snv()]], [1, 2, 3, 4, 5, 6, 7, 8], cal, { folds: 5, scoreTolerance: 0.4 });
+  const over = await plots.tuning(search, cal, { parameters: "preprocessing" });
+  const ring = marksOf(over, "points").find((mark) => mark.ring);
+  const [low, high] = over.panels[0].y.domain;
+  is("the ring of tuning() stands at the score of the chosen candidate, within the axis, and the table marks its place", [ring.y, low < ring.y[0] && ring.y[0] < high, column(over.tables[0], "Chosen"), /another candidate scores better, 1\.09 % Plato; .*tolerance/.test(over.note), search.results[search.bestIndex].score > Math.min(...column(over.tables[0], "RMSECV"))], [[search.results[search.bestIndex].score], true, [false, true], true, true]);
+  const grid = (settings, best) => ({ results: settings.map((parameters, k) => ({ parameters, score: k === best ? 0 : 1 + k })), bestIndex: best, scoring: "rmse" });
+  const noteOf = async (settings, best) => (await plots.tuning(grid(settings, best))).note ?? "";
+  is("nothing lies below one component; other ends are named", [await noteOf([1, 2, 3].map((components) => ({ components })), 0), await noteOf([1, 2, 3].map((components) => ({ components })), 2), await noteOf([1, 2, 3].map((lambda) => ({ lambda })), 0)], ["", "The chosen one has the largest number of components that was tried: a better one might lie beyond.", "The chosen one has the smallest lambda that was tried: a better one might lie beyond."]);
+  is("the settings of the best are those of the search", (await plots.tuning(grid([{ scale: true, k: 3 }, { scale: false, k: 3 }], 1))).info.bestParameters, { scale: false, k: 3 });
+  const windows = [5, 9].flatMap((window) => [1, 2].map((components) => ({ window, components })));
+  is("a line named by a number says of which setting", (await plots.candidates(grid(windows, 1))).info.labels, ["window=5", "window=9"]);
+  const single = await plots.candidates(grid([{ components: 2 }], 0));
+  check("one candidate has no others after it", /, 0\.$/.test(single.says) && !/then|none/.test(single.says), single.says);
+  check("a search over components has no other setting to stand along the axis", /patworks:plot:ComponentParameter/.test(await refusal(() => plots.candidates(search, cal, { componentParameter: "nope" }))));
+  drawable("the path of a search with one model", await plots.searchPath(grid([{ components: 2 }], 0)));
+
+  // Shares of other samples are none.
+  const model = await pw.pipeline(pw.snv(), pw.pls({ components: 2 })).fit(cal);
+  const [own, other] = [await plots.correlationLoadings(model, cal), await plots.correlationLoadings(model, beer.role("test").take([0, 1, 2, 3, 4, 5]))];
+  check("the samples of the fit: a share of the best variable, and no note", /most of \S+ \(\d+\.\d %\)/.test(own.says) && !/correlate/.test(own.note ?? ""), own.says);
+  check("other samples: no percentage, and a note that says why", !/%\)\.$/.test(other.says) && /scores on the two components correlate \(r = /.test(other.note), other.says);
+
+  // One response against another.
+  const both = new pw.Dataset({ ...Object.fromEntries(Object.entries(cal).filter(([key]) => !["y", "responseName", "responseUnit"].includes(key))), Y: Float64Array.from({ length: 2 * cal.rows }, (_, k) => (k % 2 ? 5 + Math.sin(k) : cal.y[k >> 1])), responseNames: ["Extract", "Water"], responseUnits: ["%", ""] });
+  const [extract, water] = [both.response("Extract"), both.response("Water")];
+  const steps = pw.pipeline(pw.snv(), pw.pls({ components: 2 }));
+  const [ofExtract, ofWater] = [await steps.fit(extract), await steps.fit(water)];
+  const crossed = await pw.crossValidate(steps, extract, { folds: 4 });
+  const path = await pw.plsPathSearch([[]], [1, 2, 3], extract, { folds: 4 });
+  const screen = await pw.screenPLS({ scatter: [null] }, [1, 2], extract, { folds: 4 });
+  const mixed = [];
+  for (const [what, call] of Object.entries({ model: () => plots.pipeline(ofExtract, water), predictions: () => plots.pipeline(ofWater, water, { predictions: crossed }), search: () => plots.cvCurve(path, water), screen: () => plots.screening(screen, water, { panels: "all" }) })) if (!/^RESPONSE_MISMATCH.*Extract.*Water/.test(await refusal(call))) mixed.push(what);
+  is("what is of one response is not compared with the values of another", mixed, []);
+  is("... and is with its own, also among several", [(await plots.pipeline(ofExtract, both)).info.metrics.responses, (await plots.cvCurve(path, both)).info.calibration.length, (await plots.screening(screen, extract, { panels: "all" })).panels.length], [["Extract"], 3, 3]);
+  const ofBoth = await steps.fit(both);
+  const silent = await plots.pipeline(ofBoth, water);
+  is("a model of two responses beside one of them: no errors, and it says so", [silent.info.metrics, /^No errors are given: the model is of Extract and Water/.test(silent.note)], [null, true]);
+  const several = await plots.cvCurve(await pw.plsPathSearch([[]], [1, 2, 3], both, { folds: 4 }), both);
+  is("a mean over the responses is called one on both lines", labels(several).slice(0, 2), ["Mean RMSEC of 2 responses", "Mean RMSECV of 2 responses"]);
+  const changed = [pw.preprocess(cal, [pw.savgol({ window: 15, polyOrder: 2, derivative: 1 })]), new pw.Dataset({ ...cal, y: cal.y.map((v, i) => v + (i % 3)) })];
+  is("the samples of a search with other spectra, or other reference values, give no RMSEC of it", await Promise.all(changed.map(async (data) => /^NOT_CALIBRATION.*other spectra or reference values/.test(await refusal(() => plots.cvCurve(search, data))))), [true, true]);
+
+  // Models and results that are not for a figure, or that have less.
+  const oneClass = await plots.pipeline(await pw.pipeline(pw.snv(), pw.oneClassSvm()).fit(kindsOf), kindsOf);
+  is("a detector among data with reference values has no error", [faultOf(oneClass), oneClass.card, oneClass.info.metrics], [null, [], null]);
+  const alone = { "umap()": pw.umap({ numNeighbors: 5, maxIterations: 20 }), "sparsePca()": pw.sparsePca({ numComponents: 2 }), "robustPca()": pw.robustPca({ numComponents: 2 }) };
+  for (const [what, step] of Object.entries(alone)) {
+    const [bare, chain] = [await plots.preprocessing(await step.fit(few), few), await plots.preprocessing(await pw.fitSteps([step], few), few)];
+    is(`preprocessing() of ${what} fitted on its own is that of fitSteps()`, [faultOf(bare), JSON.stringify(bare.tables)], [null, JSON.stringify(chain.tables)]);
+  }
+  check("predictions of a classifier have no RMSECV: refused", /predicts no numbers: leave them out.*patworks:plot:Predictions/.test(await refusal(() => plots.pipeline(knn, kindsOf, { predictions: few.y }))));
+  const design = await pw.makeSplits(cal, { method: "holdout", numRepeats: 3 });
+  const repeated = await pw.crossValidate(steps, cal, { splits: design });
+  check("a cross-validation without one prediction per sample: the refusal says that", /no one prediction for each sample/.test(await refusal(() => plots.pipeline(model, cal, { predictions: repeated }))));
+  check("contributions of knn(): the refusal is about the model", /^UNSUPPORTED_MODEL.*knn is none of them/.test(await refusal(() => plots.contributions(knn, kindsOf, { row: 1 }))), await refusal(() => plots.contributions(knn, kindsOf, { row: 1 })));
+
+  // Words.
+  is("one component is named at the axis", [(await plots.loadings(model, { components: 2 })).panels[0].y.label, (await plots.loadings(model)).panels[0].y.label], ["Loading of LV2 (preprocessed)", "Loading (preprocessed)"]);
+  const array = { data: Array.from({ length: 60 }, (_, k) => (1 + Math.floor(k / 15)) * (1 + (Math.floor(k / 5) % 3)) * (1 + (k % 5)) + Math.sin(k)), shape: [4, 3, 5] };
+  is("... that of an array too", (await plots.multiwayLoadings(await pw.parafac({ numComponents: 1 }).fit(array))).panels[0].y.label, "Loading of component 1");
+  const lying = await pw.pipeline(...Array(5).fill(pw.snv()), pw.pls({ components: 1 })).fit(cal);
+  is("many boxes side by side say that their texts are cut, upright ones do not", [/^Side by side 7 boxes have little room/.test((await plots.pipeline(lying, { orientation: "horizontal" })).note), (await plots.pipeline(lying)).note], [true, undefined]);
+  check("a component twice, or none, is refused", /are different ones; got 1 and 1/.test(await refusal(() => plots.loadings(model, { components: [1, 1] }))) && /got an empty list/.test(await refusal(() => plots.loadings(model, { components: [] }))));
+  const lonely = small(5, 1, { X: Float64Array.of(1, 3, 2, 5, 4) });
+  is("one variable", [await plots.correlation(lonely), await plots.loadings(await pw.pipeline(pw.pls({ components: 1 })).fit(lonely))].map(({ says }) => /\b1 variable\b/.test(says)), [true, true]);
+  const calls = (call) => ({ scores: { X: Float64Array.of(1, 2, 3), rows: 3, cols: 1 }, classifications: ["clutter", "detected", call].map((one) => [one]), targetNames: ["one"], qResiduals: Float64Array.of(1, 2, 1), qLimit: 3 });
+  is("one spectrum that was left out", (await plots.targetDetection(calls("excluded"))).note, "1 was left out, and has no score.");
+  const map = await pw.umap({ numNeighbors: 5, maxIterations: 20, transformEpochs: 10 }).fit(cal);
+  const partly = await plots.embedding(map, beer, { showReference: true });
+  is("samples of the map among new ones are counted", [partly.info.numNew, partly.subtitle.includes(`${beer.rows - 40} new and 40 of the map`), labels(partly)], [beer.rows - 40, true, ["Samples of the map", "Samples given"]]);
+  // ("missing" is the grey of an axis: 1.4 to 1 on the ground of the page.)
+  const study = await plots.methodPerformance(await pw.assessMethodPerformance({ Reference: [1, 1, 2, 2, 3, 3], Result: [1.1, 0.9, 2, 2.1, 3, 2.8] }, { independentUnit: "ScanID" }));
+  is("samples of a map behind new ones, and single results, have a grey that is seen", [marksOf(partly, "points")[0].colour, marksOf(study, "points")[0].colour, labels(study).filter((label) => /left|right/.test(label))], ["muted", "muted", []]);
+
+  // A fold for each of many samples.
+  const began = performance.now();
+  const loo = await plots.splits(Array.from({ length: 5000 }, (_, i) => i), 5000, { groupBy: Array.from({ length: 5000 }, (_, i) => i >> 1) });
+  const took = performance.now() - began;
+  check(`leave-one-out of 5000 samples takes less than a second (${took.toFixed(0)} ms)`, took < 1000);
+  is("... with what every fold trains on, and the groups it tears", [column(loo.tables[1], "Training").every((n) => n === 4999), column(loo.tables[1], "Groups on both sides").every((n) => n === 1), Array.from(loo.info.roleCodes.values.subarray(0, 3))], [true, true, [2, 1, 1]]);
 }
 
 {
