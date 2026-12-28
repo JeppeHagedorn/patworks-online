@@ -577,13 +577,13 @@ print(`predictions vary by ${spread(0)} (SD) through SNV and by ${spread(1)} thr
 - Title: Which samples need a look?
 - Stage: model
 - Purpose: One table of every outlier measure, with a word for each sample.
-- Use it when: You have a first model and want a short list of samples to look at. "Good leverage": at the edge, but it fits. "Spectral residual": something in the spectrum the model does not know. "Influential assay suspect": the reference value does not fit and the sample moves the model.
+- Use it when: You have a first model and want a short list of samples to look at. "Good leverage": at the edge, but it fits. "Spectral residual": something in the spectrum the model does not know. "Influential assay suspect": the reference value does not fit and the sample moves the model. Of a model of several responses it is about one of them: say which with response.
 - Not when: You want a verdict: the word follows from fixed limits, with nothing known about the sample. At 95 % limits about 1 good sample in 20 lies beyond each of them. Change nothing before you have found a cause. After a sample is left out all limits move and others come up; stop after the first round unless you find causes. The words depend on the number of components.
-- Also called: outlier, triage, suspicious sample, good leverage, bad leverage, archetype
+- Also called: outlier, triage, suspicious sample, good leverage, bad leverage, archetype, several responses
 - Needs: response
 - On the page: diagnostics-panel
 - Compare with: regressionInfluence, HotellingT2, QResiduals, mccvOutlierMap
-- Evidence: diagnostics_patworks.json#sampleDiagnostics[matchesIndependentReference]
+- Evidence: diagnostics_patworks.json#sampleDiagnostics[matchesIndependentReference]; diagnostics_independent.json#cases[pls24_snv_response2]; check_responses.mjs[missingTestReferenceGivesNaN] with several responses
 
 ## modelContributions
 

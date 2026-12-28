@@ -7547,9 +7547,34 @@ const lab = pw.datasets.withReferences(spectra, files["lab.csv"], { response: ["
   `predictionDiagnostics()` gives `residuals` row by row, the `squaredResiduals`
   of a row summed over the responses, and `metrics` for each. Both find the
   references by name. `latentVariables()` has a row of `yLoadings` for each
-  response. `vip()`, `selectivityRatio()`, `latentDiagnostics()`,
-  `modelContributions()` and `sampleDiagnostics()` say `UNSUPPORTED_MODEL` so far, and
+  response. `vip()`, `selectivityRatio()`, `latentDiagnostics()` and
+  `modelContributions()` say `UNSUPPORTED_MODEL` so far, and
   `pls({ algorithm: "simpls" })` and "dspls" `SEVERAL_RESPONSES`.
+- **Which samples shape it, and which do not fit.** The influence of the
+  calibration rows, their residuals and the outlier table take a model of
+  several, with the options they have for one:
+
+  ```js
+  const calibration = complete.role("calibration");
+  const cook = await all.cooksDistance(calibration);          // so too regressionInfluence, studentizedResiduals
+  cook.perResponse[1].response; cook.perResponse[1].rows;     // "Protein", and what a model of one response gives
+  const table = await all.sampleDiagnostics(complete, { response: "Fat" });   // table.response; the first without it
+  const inner = await all.plsInnerRelations(calibration);
+  inner.yScores[i][a]; inner.responseLoadings[j][a];          // row i, response j, component a
+  ```
+
+  T², Q and the leverage are of the spectra, so the same for every response; the
+  residual, the studentized residual and Cook's distance are of each. The limit
+  of `studentizedResiduals()` is one for all, the percentile of the values of
+  every response together, as in PATworks. In `plsInnerRelations()` u is what
+  the earlier components left of the responses along the loadings of a
+  component, and the sums of squares of a row are over all of them. They find
+  the references by name and need those of every response in the calibration
+  rows; other rows of `sampleDiagnostics()` may lack some. Checked against NumPy
+  written from the definitions (to 1e-12 on made-up data, to 1e-10 for two
+  responses of beer, 1e-9 with refits), against PATworks' own tests with two
+  responses (it has none for `sampleDiagnostics()`), and by a response given three times, which has the numbers of
+  its own model.
 - **Rows without a reference.** A calibration row that lacks a value is refused
   (`NON_FINITE`, with its id), unless `pls()` is told to leave it out, with one
   response too (PATworks' `MissingY`):
@@ -10977,7 +11002,8 @@ node tools/check_glucose.mjs
   Python reference (`classifiers_reference.json`), with cross-validation,
   `evaluate` of unassigned SIMCA labels, recipes and the typed errors; with
   `local-data/` it also times them at the glucose study's shape.
-- `tools/check_diagnostics.mjs` runs the influence and sample diagnostics
+- `tools/check_diagnostics.mjs` runs the influence and sample diagnostics,
+  of a model of two responses too,
   through the public API and the built module against both diagnostics
   fixtures, checks their typed errors, and that the raw `PcaModel` and
   `PlsModel` bindings refuse fractional counts and counts beyond 2³² rather
@@ -11596,7 +11622,8 @@ identifiers. Indices and fold numbers are 0-based.
   `ReturnModels`.
 - **Influence and sample diagnostics** (`influence`, `sample_diagnostics`,
   `latent_diagnostics`). The models are the port's: MLR and PCR with one
-  response (PATworks allows several), PLS with one or more; the
+  response (PATworks allows several), PLS with one or more, also in JavaScript, where
+  each response has its own entry in `perResponse`; the
   `sampleDiagnostics` of PLS-DA and KernelPLS are ported (wave 8, see
   "Model completions"), and so are `sampleDiagnostics` and `latentDiagnostics`
   of the robust models (wave 12, see "Robust PLS"); rotated and sparse models

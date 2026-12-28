@@ -30,6 +30,12 @@
 //       (tools/make_responses_reference.py);
 //    c) properties: a path holds what a fit with each count predicts, a
 //       response given twice is the model of one, rows apart are as together;
+//    d) its latent variables, and what it says of rows against their
+//       references (inner relations, influence, Cook's distance, studentized
+//       residuals, the outlier table): PATworks' own tests (InnerRelationsDataTest,
+//       NativeCooksDistanceTest, OutliersTest, SampleDiagnosticsTest), the same
+//       NumPy, and for a response given three times the numbers of one.
+//       check_diagnostics.mjs has them for two responses of beer.
 //    The other functions take such a model, or say that they do not yet.
 // 4. Rows without a reference, which pls({ missingY: "omit" }) leaves out:
 //    PATworks' tests of them (MissingDataTest, MissingDataFitTest), a step
@@ -954,6 +960,20 @@ const q3 = numbers.responseNames.length;
       near(name, "studentized", byRow(residuals, (one) => one.calibration.map((row) => row.value)), c.influence.studentized, { columns: q3 });
       near(name, "studentized", byRow(residuals, (one) => one.rows.map((row) => row.value)), c.influence.newStudentized, { columns: q3 });
       near(name, "studentized", [residuals.criticalValue], c.influence.limit, { columns: 1 });
+      const both = new pw.Dataset({ ...test3, X: Float64Array.from([...test3.X, ...cal3.X]), Y: Float64Array.from([...test3.Y, ...cal3.Y]), ids: [...test3.ids, ...cal3.ids], roles: [...test3.roles, ...cal3.ids.map(() => "calibration")], sourceRows: [...test3.sourceRows, ...cal3.sourceRows] });
+      for (const [j, response] of numbers.responseNames.entries()) {
+        const table = await model.sampleDiagnostics(both, { response });
+        const column = (key, training) => table.rows.filter((row) => row.training === training).map((row) => row[key]);
+        const own = (values) => values.filter((_, k) => k % q3 === j);
+        near(`${name}, table`, "outlier table", column("cooksDistance", true), own(c.influence.cook), { columns: 1 });
+        near(`${name}, table`, "outlier table", column("studentizedResidual", true), own(c.influence.studentized), { columns: 1 });
+        near(`${name}, table`, "outlier table", column("studentizedResidual", false), own(c.influence.newStudentized), { columns: 1 });
+        near(`${name}, table`, "outlier table", column("leverage", false), c.influence.newLeverage, { columns: 1 });
+        near(`${name}, table`, "outlier table", column("t2", false), c.t2, { columns: 1 });
+        near(`${name}, table`, "outlier table", column("q", false), c.q, { columns: 1 });
+        near(`${name}, table`, "outlier table", column("predicted", false), own(c.path[A - 1]), { columns: 1 });
+        if (table.response !== response || !same(column("reference", false), list(own(test3.Y))) || !column("cooksDistance", false).every(Number.isNaN)) wrong.push(`${name}: the table of ${response} is of ${table.response}`);
+      }
       near(name, "R²", [await model.score(test3), await model.score(test3, { sampleWeights: numbers.sampleWeights })], [c.score, c.weightedScore], { columns: 1 });
       for (const [missingX, expected] of Object.entries(c.gapped ?? {})) {
         const { values } = await model.predictPath(holes, { missingX });
@@ -1023,11 +1043,11 @@ const q3 = numbers.responseNames.length;
   waiting.dispose();
   waiting.dispose();
   check("diagnostics() that wait keep the model that dispose() releases", (await Promise.all([first_, second])).every((r) => JSON.stringify(r) === expected));
-  for (const method of ["predict", "predictPath", "transform", "diagnostics", "score", "predictionDiagnostics", "latentVariables", "studentizedResiduals", "regressionInfluence", "cooksDistance", "plsInnerRelations"]) await refused(`${method}() after dispose()`, () => waiting[method](test3), "STALE_HANDLE");
+  for (const method of ["predict", "predictPath", "transform", "diagnostics", "score", "predictionDiagnostics", "latentVariables", "sampleDiagnostics", "studentizedResiduals", "regressionInfluence", "cooksDistance", "plsInnerRelations"]) await refused(`${method}() after dispose()`, () => waiting[method](test3), "STALE_HANDLE");
 
   // What is still to come
-  const later = ["vip", "selectivityRatio", "latentDiagnostics", "modelContributions", "sampleDiagnostics"];
-  const known = Object.entries(Object.getOwnPropertyDescriptors(Object.getPrototypeOf(one))).filter(([name, property]) => typeof property.value === "function" && !["constructor", "predict", "predictPath", "transform", "diagnostics", "score", "predictionDiagnostics", "latentVariables", "studentizedResiduals", "regressionInfluence", "cooksDistance", "plsInnerRelations", "dispose"].includes(name)).map(([name]) => name);
+  const later = ["vip", "selectivityRatio", "latentDiagnostics", "modelContributions"];
+  const known = Object.entries(Object.getOwnPropertyDescriptors(Object.getPrototypeOf(one))).filter(([name, property]) => typeof property.value === "function" && !["constructor", "predict", "predictPath", "transform", "diagnostics", "score", "predictionDiagnostics", "latentVariables", "sampleDiagnostics", "studentizedResiduals", "regressionInfluence", "cooksDistance", "plsInnerRelations", "dispose"].includes(name)).map(([name]) => name);
   check(`the other ${later.length} methods of a fitted pipeline are named`, same([...later].sort(), [...known].sort()), known.join(", "));
   for (const method of known) await refused(`${method}() is not here yet`, () => model[method](test3), "UNSUPPORTED_MODEL", `${method}() of a model of several responses is not here yet. PATworks has it; here fit one on data.response("Glucose") for it.`);
 }
@@ -1076,7 +1096,7 @@ const q3 = numbers.responseNames.length;
 
 // ------------------------------------------------------------ what a model of several says of rows with references
 
-console.log("\nInner relations, influence and residuals of a pls() of several responses\n");
+console.log("\nInner relations, influence and outliers of a pls() of several responses\n");
 {
   // InnerRelationsDataTest.m, its data() and tolerances
   const curves = (ts) => [ts.map((t) => [t, t * t, Math.sin(2 * t), Math.cos(3 * t), Math.exp(0.4 * t)]), ts.map((t) => [2 * t - 0.1 * t * t + 0.6 * Math.sin(2 * t), -t + 0.4 * Math.cos(3 * t)])];
@@ -1169,6 +1189,8 @@ console.log("\nInner relations, influence and residuals of a pls() of several re
   check("plsPipelineRefitsMatchIndependentManualPredictions: the scaler and the model refitted without each row", within(cook(refit, 0), manual, piped.expect.cookAbsTol) && refit.perResponse.every((of) => of.paths[0].rows.every((row) => row.refitStatus === "ok")) && refit.definition === "deleted-case-prediction-influence");
   const two = await whole.regressionInfluence(f, { method: "refit", refitRows: ["s3", "s7"] });
   check("... of the rows asked for alone the same", two.perResponse.every((of, j) => of.paths[1].rows.every((row, i) => ([2, 6].includes(i) ? row.cooksDistance === refit.perResponse[j].paths[0].rows[i].cooksDistance : Number.isNaN(row.cooksDistance) && row.refitStatus === "not-requested"))));
+  const refitted = await whole.sampleDiagnostics(new pw.Dataset({ ...f, roles: f.ids.map(() => "calibration") }), { method: "refit", response: 1 });
+  check("... and in the outlier table", same(refitted.rows.map((row) => row.cooksDistance), refit.perResponse[1].paths[0].rows.map((row) => row.cooksDistance)) && refitted.method === "refit");
 
   const flatten = caseOf(theirs.studentizedResiduals, "studentizedMultipleResponsesFlattenSampleFirst");
   const g = matrixData(flatten.X, flatten.Y);
@@ -1182,6 +1204,70 @@ console.log("\nInner relations, influence and residuals of a pls() of several re
   const limit = values[Math.floor(place)] + (place % 1) * (values[Math.ceil(place)] - values[Math.floor(place)]);
   check("the limit is one for all responses, the percentile of all their values", Math.abs(studentized.criticalValue - limit) < 1e-12 && studentized.perResponse.every((of) => of.criticalValue === studentized.criticalValue && of.calibration.every((row) => row.beyond === row.value > limit)) && studentized.perResponse[0].spread !== studentized.perResponse[1].spread && (await line.studentizedResiduals(g)).perResponse[1].rows === null);
   await refused("Cook's distance is of the calibration rows (differentCohortOrResponseFitIsRejected)", () => plain.cooksDistance(new pw.Dataset({ ...e, Y: e.Y.map((v, k) => (k === 5 ? v + 1 : v)) })), "NOT_CALIBRATION", undefined, "patworks:diagnostics:InfluenceCalibrationOnly");
+}
+{
+  // The outlier table: which response, which rows need which references, and SampleDiagnosticsTest.m where it can have a second response
+  const both = new pw.Dataset({ ...cal3, X: Float64Array.from([...cal3.X, ...test3.X]), Y: Float64Array.from([...cal3.Y, ...test3.Y]), ids: [...cal3.ids, ...test3.ids], roles: [...cal3.ids.map(() => "calibration"), ...test3.ids.map(() => "test")], sourceRows: [...cal3.sourceRows, ...test3.sourceRows] });
+  const model = await fitted({ components: 4 }, cal3, pw.snv());
+  const [first, second, last] = [await model.sampleDiagnostics(both), await model.sampleDiagnostics(both, { response: "Lactate" }), await model.sampleDiagnostics(both, { response: 2 })];
+  check("the first response is that of the table when none is asked for, else the one by its name or place", same([first.response, second.response, last.response], numbers.responseNames) && same(second, await model.sampleDiagnostics(both, { response: 1 })) && second.rows.every((row, i) => row.reference === both.Y[3 * i + 1]));
+  check("T², Q and the leverage are the same for each", ["t2", "q", "leverage"].every((key) => same(first.rows.map((row) => row[key]), last.rows.map((row) => row[key]))) && same(first.limits, last.limits));
+  const residuals = await model.studentizedResiduals(cal3, { dataset: test3 });
+  check("studentizedResidualIsTheDetectors, and Cook's distance that of cooksDistance()", same(second.rows.map((row) => row.studentizedResidual), [...residuals.perResponse[1].calibration, ...residuals.perResponse[1].rows].map((row) => row.value)) && same(second.rows.slice(0, 26).map((row) => row.cooksDistance), (await model.cooksDistance(cal3)).perResponse[1].rows.map((row) => row.cooksDistance)));
+  const lacking = (...places) => new pw.Dataset({ ...both, Y: both.Y.map((v, k) => (places.includes(k) ? NaN : v)) });
+  const [here, there] = [await model.sampleDiagnostics(lacking(3 * 28 + 1), { response: "Lactate" }), await model.sampleDiagnostics(lacking(3 * 28 + 1))];
+  const [{ reference, predicted, residual, studentizedResidual, t2 }] = [here.rows[28]];
+  check("missingTestReferenceGivesNaN, of that response alone", [reference, residual, studentizedResidual].every(Number.isNaN) && predicted === second.rows[28].predicted && t2 === second.rows[28].t2 && same(there, first) && same(here.rows.filter((_, i) => i !== 28), second.rows.filter((_, i) => i !== 28)));
+  await refused("a training row needs the reference of every response", () => model.sampleDiagnostics(lacking(3 * 4 + 1)), "NON_FINITE", "Every training row needs a finite reference value of every response: C5.");
+  await refused("a response that is not there", () => model.sampleDiagnostics(both, { response: "Fat" }), "UNKNOWN_RESPONSE", 'No response is called "Fat" (Glucose, Lactate, Cells).');
+  await refused("... by its place", () => model.sampleDiagnostics(both, { response: 3 }), "UNKNOWN_RESPONSE", "There is no response 3, counted from 0 (Glucose, Lactate, Cells).");
+  await refused("... several at once", () => model.sampleDiagnostics(both, { response: ["Lactate", "Cells"] }), "INVALID_OPTION", 'response of sampleDiagnostics() must be the name of a response or its place, counted from 0; got ["Lactate","Cells"].');
+  await refused("... an option it does not have", () => model.sampleDiagnostics(both, { target: 1 }), "INVALID_OPTION");
+  const order = [2, 0, 1];
+  const turned = new pw.Dataset({ ...both, Y: both.Y.map((_, k) => both.Y[3 * Math.floor(k / 3) + order[k % 3]]), responseNames: order.map((j) => numbers.responseNames[j]), responseUnits: order.map((j) => numbers.responseUnits[j]) });
+  const turnedCal = turned.role("calibration");
+  check("the references are found by their names", same(await model.sampleDiagnostics(turned, { response: "Lactate" }), second) && same(await model.cooksDistance(turnedCal), await model.cooksDistance(cal3)) && same(await model.studentizedResiduals(turnedCal), await model.studentizedResiduals(cal3)) && same(await model.plsInnerRelations(turnedCal), await model.plsInnerRelations(cal3)));
+  for (const method of ["sampleDiagnostics", "studentizedResiduals", "regressionInfluence", "cooksDistance", "plsInnerRelations"]) await refused(`${method}() needs all of them`, () => model[method](method === "sampleDiagnostics" ? both.response("Lactate") : cal3.response("Lactate")), "UNKNOWN_RESPONSE", `${method}() needs the references of all that the model predicts, 3 ("Glucose", "Lactate", "Cells"), and data has "Lactate". For some of them: pw.evaluate(data.response("Lactate"), predictions.response("Lactate")).`);
+
+  // One response given three times: the numbers of its own model
+  const twice = (d) => new pw.Dataset({ ...d, Y: d.Y.map((_, k) => d.Y[k - (k % 3)]) });
+  const [many, one] = [await fitted({ components: 4 }, twice(cal3)), await fitted({ components: 4 }, cal3.response("Glucose"))];
+  const glucose = both.response("Glucose");
+  const alike = (a, b) => (typeof b === "number" ? Object.is(a, b) || Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(b)) : b !== null && typeof b === "object" ? Object.keys(b).every((key) => alike(a?.[key], b[key])) : a === b);
+  const [ownCal, ownTest] = [glucose.role("calibration"), glucose.role("test")];
+  const wrong = [];
+  for (const options of [{}, { method: "refit" }, { components: [2] }]) for (const method of ["regressionInfluence", "cooksDistance"]) {
+    const [a, b] = [await many[method](twice(cal3), options), await one[method](ownCal, options)];
+    if (!a.perResponse.every(({ response: _, ...of }) => alike(of, b) && same(Object.keys(of).sort(), Object.keys(b).sort()))) wrong.push(`${method}(${JSON.stringify(options)})`);
+  }
+  const [a, b] = [await many.studentizedResiduals(twice(cal3), { dataset: twice(test3) }), await one.studentizedResiduals(ownCal, { dataset: ownTest })];
+  // (three copies of each value: the percentile lies at another place among them)
+  if (!a.perResponse.every(({ response: _, criticalValue: _limit, ...of }) => ["calibration", "rows"].every((key) => alike(of[key].map((row) => row.value), b[key].map((row) => row.value))) && alike(of.spread, b.spread))) wrong.push("studentizedResiduals()");
+  for (const response of [0, 2]) {
+    const { response: _, ...table } = await many.sampleDiagnostics(twice(both), { response });
+    if (!alike(table, await one.sampleDiagnostics(glucose))) wrong.push(`sampleDiagnostics(${response})`);
+  }
+  // SampleDiagnosticsTest.m's rankDeficientPLSUsesItsStableComponentsThroughout: spectra of rank 2, a model asked for 3
+  const thin = Array.from({ length: 12 }, (_, i) => { const [u, v] = [Math.sin(i), Math.cos(1.7 * i)]; return [u, v, u + v, u - 2 * v, 3 * u]; });
+  const deficient = matrixData(thin, thin.map(([u, v], i) => Array(3).fill(2 * u - v + 0.1 * Math.sin(5 * i))), { roles: thin.map((_, i) => (i < 10 ? "calibration" : "test")) });
+  const [three_, single] = [deficient, deficient.response("y1")];
+  const [manyThin, oneThin] = [await fitted({ components: 3 }, three_.role("calibration")), await fitted({ components: 3 }, single.role("calibration"))];
+  const withoutQ = (table) => ({ ...table, rows: table.rows.map(({ reducedQ: _, ...row }) => row) }); // (Q is rounding here, over a limit of 0)
+  const { response: _named, ...thinTable } = await manyThin.sampleDiagnostics(three_, { response: "y2" });
+  if (thinTable.limits.stableComponents !== 2 || !alike(withoutQ(thinTable), withoutQ(await oneThin.sampleDiagnostics(single))) || !thinTable.rows.slice(0, 10).every((row) => Number.isFinite(row.cooksDistance))) wrong.push("sampleDiagnostics() of fewer stable components");
+  check("a response given three times has in each the numbers and the fields of its own model, to 1e-9", !wrong.length, wrong.join("; "));
+
+  // Rows that the model left out, and what it is given and read at once
+  const omitting = await fitted({ components: 3, missingY: "omit" }, new pw.Dataset({ ...cal3, Y: cal3.Y.map((v, k) => ([4, 30].includes(k) ? NaN : v)) }));
+  const gappy = lacking(4, 30);
+  const table = await omitting.sampleDiagnostics(gappy, { trainingRows: omitting.calibration.ids, response: "Cells" });
+  await refused("the rows a model left out are no training rows", () => omitting.sampleDiagnostics(gappy), "NON_FINITE", 'Every training row needs a finite reference value of every response: C2, C11. The model learned without such rows (missingY: "omit"): give those it learned from, { trainingRows: model.calibration.ids }.');
+  check("... and are judged as new ones beside them", table.rows.filter((row) => !row.training).length === 11 && Number.isFinite(table.rows[1].studentizedResidual) && Number.isNaN(table.rows[1].cooksDistance));
+  const changing = new pw.Dataset({ ...cal3, Y: cal3.Y.slice() });
+  const waiting = ["cooksDistance", "studentizedResiduals", "plsInnerRelations"].map((method) => model[method](changing));
+  changing.Y.fill(0);
+  const still = [await model.cooksDistance(cal3), await model.studentizedResiduals(cal3), await model.plsInnerRelations(cal3)];
+  check("the references are read when they are called", same(await Promise.all(waiting), still));
 }
 
 // ------------------------------------------------------------ rows without a reference

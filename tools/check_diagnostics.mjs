@@ -79,40 +79,56 @@ const test = beer.role("test");
 const MLR_COLUMNS = independent.cases.find((c) => c.model === "mlr").columns;
 const prefixSteps = { none: [], snv: [pw.snv()], standardScaler: [pw.standardScale()] };
 
+/** Rows of beer with the two responses of a case of the reference. */
+const together = ({ y: _y, responseName: _name, responseUnit: _unit, ...rest }, { Y, YTest }) => {
+  const valueOf = new Map([...cal.ids.map((id, i) => [id, Y[i]]), ...test.ids.map((id, i) => [id, YTest[i]])]);
+  return new pw.Dataset({ ...rest, Y: Float64Array.from(rest.ids.flatMap((id) => valueOf.get(id))), responseNames: ["extract", "its root"] });
+};
+
 console.log(`patworks-wasm ${engine.version()}; ${independent.generator}: ${Object.entries(independent.versions).map(([k, v]) => `${k} ${v}`).join(", ")}`);
 console.log("\nAgainst the independent recomputation on beer (relative to the largest value):");
 for (const entry of independent.cases) {
-  if (entry.model === "pca" || entry.model === "pls2") continue;
+  if (entry.model === "pca") continue;
   const steps = [...prefixSteps[entry.prefix]];
-  const model = entry.model === "pls" ? pw.pls({ components: entry.components }) : entry.model === "pcr" ? pw.pcr({ components: entry.components }) : pw.mlr();
+  // Two responses of one model: every number for both, the table for the one of the case.
+  const pls2 = entry.model === "pls2";
+  const [study, own, others] = pls2 ? [beer, cal, test].map((d) => together(d, entry)) : [beer, cal, test];
+  const each = (result) => result.perResponse ?? [result];
+  const all = (result, rowsOf) => rowsOf(each(result)[0]).flatMap((_, i) => each(result).map((one) => rowsOf(one)[i]));
+  const model = entry.model.startsWith("pls") ? pw.pls({ components: entry.components }) : entry.model === "pcr" ? pw.pcr({ components: entry.components }) : pw.mlr();
   if (entry.model === "mlr") steps.push(pw.selectFeatures({ features: MLR_COLUMNS }));
-  const fitted = await pw.pipeline(...steps, model).fit(cal);
+  const fitted = await pw.pipeline(...steps, model).fit(own);
   const name = entry.name;
-  const inf = await fitted.regressionInfluence(cal);
+  const inf = await fitted.regressionInfluence(own);
   entry.cookConditional.forEach((expected, p) => {
-    close(`${name} Cook, ${p + 1} of ${entry.cookConditional.length} paths`, inf.paths[p].rows.map((r) => r.cooksDistance), expected);
-    close(`${name} leverage, path ${p + 1}`, inf.paths[p].rows.map((r) => r.leverage), entry.leverage[p]);
-    check(`${name} design rank, path ${p + 1}`, inf.paths[p].designRank === entry.designRank[p]);
+    close(`${name} Cook, ${p + 1} of ${entry.cookConditional.length} paths`, all(inf, (r) => r.paths[p].rows).map((r) => r.cooksDistance), expected);
+    close(`${name} leverage, path ${p + 1}`, each(inf).at(-1).paths[p].rows.map((r) => r.leverage), entry.leverage[p]);
+    check(`${name} design rank, path ${p + 1}`, each(inf)[0].paths[p].designRank === entry.designRank[p]);
   });
-  const refit = await fitted.cooksDistance(cal, { method: "refit" });
-  close(`${name} Cook by deletion refits`, refit.rows.map((r) => r.cooksDistance), entry.cookRefit, 1e-9);
-  check(`${name} refits all ok, labels against 4/N`, refit.rows.every((r) => r.refitStatus === "ok" && r.label === (r.cooksDistance > 4 / 40 ? -1 : 1)) && refit.criticalValue === 0.1);
+  const refit = await fitted.cooksDistance(own, { method: "refit" });
+  close(`${name} Cook by deletion refits`, all(refit, (r) => r.rows).map((r) => r.cooksDistance), entry.cookRefit, 1e-9);
+  check(`${name} refits all ok, labels against 4/N`, all(refit, (r) => r.rows).every((r) => r.refitStatus === "ok" && r.label === (r.cooksDistance > 4 / 40 ? -1 : 1)) && refit.criticalValue === 0.1);
   if (entry.model === "mlr") {
     fitted.dispose();
     continue;
   }
-  if (entry.model === "pls") {
-    const s = await fitted.studentizedResiduals(cal, { dataset: test });
-    close(`${name} studentized (calibration rows)`, s.calibration.map((r) => r.value), entry.studentizedWorkset);
-    close(`${name} studentized (test rows)`, s.rows.map((r) => r.value), entry.studentizedNew);
+  if (entry.model.startsWith("pls")) {
+    const s = await fitted.studentizedResiduals(own, { dataset: others });
+    close(`${name} studentized (calibration rows)`, all(s, (r) => r.calibration).map((r) => r.value), entry.studentizedWorkset);
+    close(`${name} studentized (test rows)`, all(s, (r) => r.rows).map((r) => r.value), entry.studentizedNew);
     close(`${name} studentized limit`, [s.criticalValue], [entry.studentizedLimit]);
   }
-  const table = await fitted.sampleDiagnostics(beer);
+  const table = await fitted.sampleDiagnostics(study, pls2 ? { response: entry.response } : {});
   const keys = ["reference", "predicted", "leverage", "studentizedResidual", "t2", "q", "cooksDistance", "reducedT2", "reducedQ", "normalizedCooksD"];
   keys.forEach((key, k) => close(`${name} sampleDiagnostics ${key}`, table.rows.map((r) => r[key]), entry.table.map((r) => r[k])));
   check(`${name} sampleDiagnostics archetypes`, table.rows.every((r, i) => r.archetype === entry.table[i][10]));
   const l = table.limits;
   close(`${name} sampleDiagnostics limits`, [l.t2Calibration, l.t2Prediction, l.q, l.cooksDistance], [entry.limits.t2Calibration, entry.limits.t2Prediction, entry.limits.q, entry.limits.cook]);
+  if (pls2) {
+    // (latentDiagnostics() takes a model of one response so far)
+    fitted.dispose();
+    continue;
+  }
   const latent = await fitted.latentDiagnostics(undefined, { test });
   const column = (rows, c) => rows.map((r) => r[c]);
   for (let c = 0; c < entry.components; c++) {

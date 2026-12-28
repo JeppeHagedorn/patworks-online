@@ -248,6 +248,19 @@ export function functions({ checkFoldGroups, checkSplitGroups, classMetric, Clas
     }
 
     /**
+     * The outlier table of one response, `response` (its name, or its place
+     * from 0; the first when it is left out, as in PATworks), which the result
+     * names; all else as with one response. A training row needs the reference
+     * of every response, any other row may lack some.
+     */
+    async sampleDiagnostics(dataset, options = {}) {
+      const { response = 0, ...others } = options;
+      if (typeof response !== "string" && !Number.isInteger(response)) throw new PatworksError("INVALID_OPTION", `response of sampleDiagnostics() must be the name of a response or its place, counted from 0; got ${JSON.stringify(response)}.`);
+      const [at] = responsePositions(this, response);
+      return { response: this.responseNames[at], ...(await outlierTable(this, dataset, others, at)) };
+    }
+
+    /**
      * The inner relations, as with one response, from the references of all:
      * u is what the earlier components left of the responses along the
      * loadings of a component. responseLoadings has a list for each of
