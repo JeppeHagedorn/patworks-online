@@ -251,8 +251,6 @@ console.log("\nbootstrapPLS and bootstrapPCA with groupCenterStep(): independent
   check('... which mode: "centroid" does not need', centroid.numFailed === 0 && centroid.queryPrediction.nominal.every(Number.isFinite));
   const none = await outcome(() => pw.bootstrapPLS(pipelineOf({}, 2), cal, quick));
   check("data without batches: refused (MissingGroupLabels)", /MissingGroupLabels/.test(none.error?.message ?? ""), none.error?.message);
-  const imputer = await outcome(() => pw.bootstrapPLS(pw.pipeline(pw.fittedImputerStep(), pw.pls({ components: 2 })), cal, quick));
-  check("fittedImputerStep(): still refused, with what to do", imputer.error?.code === "UNSUPPORTED_PIPELINE" && imputer.error.message.includes("complete spectra only"), imputer.error?.message);
 
   // Every refit uses the algorithm of the template: with one response the
   // coefficients, weights and VIP are those of algorithm 1, the scores of
@@ -264,6 +262,58 @@ console.log("\nbootstrapPLS and bootstrapPCA with groupCenterStep(): independent
     for (const key of ["regressionCoefficients", "vip", "weights"]) within(`pls({ algorithm: "${algorithm}" }): ${key}, every refit, as with algorithm 1`, r[key].bootstraps.values, base[key].bootstraps.values, 1e-6);
     const { xLoadings } = await (await template.fit(cal)).latentVariables();
     check(`... the loadings are those of its own fit${algorithm === "ikpls2" ? "" : ", other ones than algorithm 1 gives"}, and nothing is said`, worst(r.loadings.original.values, xLoadings) < 1e-12 && (algorithm === "ikpls2") === worst(r.loadings.original.values, base.loadings.original.values) < 1e-6 && !r.warnings.length, r.warnings.join());
+  }
+}
+console.log("\nbootstrapPLS and bootstrapPCA of spectra with gaps: independent NumPy reference, and what must hold");
+{
+  const { cols } = cal;
+  const gone = (d, isGap) => new pw.Dataset({ ...d, X: d.X.map((v, k) => (isGap(Math.floor(k / cols), k % cols) ? NaN : v)) });
+  const some = (i, j) => (7 * i + 13 * j) % 50 === 0;
+  const imputing = (o, components) => pw.pipeline(pw.fittedImputerStep(o), pw.pls({ components }));
+  const failedOf = (r) => Array.from(r.diagnostics.success.values).flatMap((ok, b) => (ok ? [] : [b]));
+  const noValue = "patworks:preprocessing:AllMissingColumn";
+  for (const c of reference.bootstrapGaps) {
+    const data = gone(cal, (i, j) => some(i, j) || Boolean(c.only && j === 100 && !c.only.includes(i)));
+    const r = await pw.bootstrapPLS(imputing({ strategy: c.strategy }, c.components), data, { ...c.options, queryX: gone(test, some) });
+    same(`${c.name}: the draws that fail (${c.failed.length} of ${r.numBootstraps})`, [failedOf(r), r.numFailed], [c.failed, c.failed.length]);
+    for (const [name, key, block] of [["regression coefficients", "reg", r.regressionCoefficients], ["VIP", "vip", r.vip], ["loadings", "loadings", r.loadings], ["weights", "weights", r.weights]]) {
+      within(`  ${name}: original, ${c.options.method} limits and sup-t bands (every 9th variable)`, blockKeys.flatMap((k) => keptRows(block[k], reference.kept)), blockKeys.flatMap((k) => c[key][k].flat()), 1e-8);
+    }
+    within("  out-of-bag counts, means and RMSE, the gaps of a row filled from the draw that left it out", [...r.oobPrediction.counts, ...r.oobPrediction.mean, r.oobPrediction.rmse], [...c.oob.counts, ...c.oob.mean, c.oob.rmse], 1e-8);
+    within("  nominal predictions of the test spectra, with their gaps", r.queryPrediction.nominal, c.queryNominal, 1e-8);
+  }
+  // A wavelength that two samples have: one draw in eight holds neither.
+  const known = [3, 17];
+  const rare = gone(cal, (i, j) => some(i, j) || (j === 100 && !known.includes(i)));
+  const lost = await pw.bootstrapPLS(imputing({}, 2), rare, { numBootstraps: 60, method: "percentile", seed: 5 });
+  const warning = lost.warnings.find((text) => text.includes("bootstrap replicates failed"));
+  same("the draws that fail are those without a value at a wavelength", [failedOf(lost), new Set(failedOf(lost).map((b) => lost.diagnostics.errorIdentifiers[b])).size, lost.diagnostics.errorIdentifiers.includes(noValue)], [lost.resampleIndices.flatMap((rows, b) => (known.some((i) => rows.includes(i)) ? [] : [b])), 1, true]);
+  check("... and the warning says why, and what to do", lost.numFailed > 3 && /no value at all .*allMissing: "constant".*\(patworks:modelSelection:FailedReplicates\)$/.test(warning), warning);
+  check('... which allMissing: "constant" does not', (await pw.bootstrapPLS(imputing({ allMissing: "constant" }, 2), rare, { numBootstraps: 60, method: "percentile", seed: 5 })).numFailed === 0);
+
+  const quick = { numBootstraps: 50, method: "bca", seed: 8, keepBootstraps: true };
+  const numbers = (r) => Object.fromEntries(["regressionCoefficients", "vip", "loadings", "scores", "oobPrediction", "queryPrediction", "jackknife"].filter((key) => r[key]).map((key) => [key, r[key]]));
+  const text = (r) => JSON.stringify(numbers(r), (_, v) => (ArrayBuffer.isView(v) ? Array.from(v, String) : v));
+  const gappy = gone(cal, some);
+  const [filled, filledTest] = await Promise.all([gappy, gone(test, some)].map(async (d) => (await pw.fittedImputer({ strategy: "interpolate" }).fit(d)).transform(d)));
+  const alone = pw.fittedImputerStep({ strategy: "interpolate" });
+  check('strategy: "interpolate" learns nothing: the bootstrap of the spectra filled before, to the last bit', text(await pw.bootstrapPLS(pw.pipeline(alone, pw.pls({ components: 2 })), gappy, { ...quick, queryX: gone(test, some) })) === text(await pw.bootstrapPLS(2, filled, { ...quick, queryX: filledTest })));
+  check("... so of bootstrapPCA", text(await pw.bootstrapPCA({ components: 2, steps: [alone] }, gappy, quick)) === text(await pw.bootstrapPCA(2, filled, quick)));
+  check("of complete spectra the step changes no bit, as in PATworks, which takes no others", text(await pw.bootstrapPLS(imputing({}, 2), cal, quick)) === text(await pw.bootstrapPLS(2, cal, quick)) && text(await pw.bootstrapPCA({ components: 2, steps: [pw.fittedImputerStep()] }, cal, quick)) === text(await pw.bootstrapPCA(2, cal, quick)));
+  // A PCA whose gaps are filled by the mean of each draw: the loadings of a draw are those of its rows, filled by themselves.
+  const pca = await pw.bootstrapPCA({ components: 2, steps: [pw.fittedImputerStep()] }, gappy, { ...quick, method: "percentile" });
+  const [rows] = pca.resampleIndices;
+  const drawn = new pw.Dataset({ name: "draw", axis: cal.axis, X: Float64Array.from({ length: rows.length * cols }, (_, k) => gappy.X[rows[Math.floor(k / cols)] * cols + (k % cols)]), y: Float64Array.from(rows, () => 0), ids: rows.map((_, i) => `D${i}`) });
+  const once = await pw.bootstrapPCA(2, await (await pw.fittedImputer().fit(drawn)).transform(drawn), { numBootstraps: 50, method: "percentile" });
+  const absolute = (values) => Array.from(values, Math.abs);
+  within("bootstrapPCA, gaps filled by the mean of the draw: its loadings are those of its rows (up to sign)", absolute(pca.loadings.bootstraps.values.slice(0, 2 * cols)), absolute(once.loadings.original.values), 1e-10);
+
+  const several = new pw.Dataset({ ...gappy, y: undefined, responseName: undefined, responseUnit: undefined, Y: Float64Array.from({ length: 2 * cal.rows }, (_, k) => cal.y[k >> 1]), responseNames: ["a", "b"], responseUnits: ["", ""] });
+  const [two, single] = [await pw.bootstrapPLS(imputing({}, 2), several, quick), await pw.bootstrapPLS(imputing({}, 2), gappy, quick)];
+  within("gaps with several responses: one given twice has the limits of the one", Array.from(two.regressionCoefficients.upper.values).filter((_, k) => k % 2 === 0), single.regressionCoefficients.upper.values, 1e-9);
+  for (const [name, run] of [["without the step", () => pw.bootstrapPLS(2, gappy, quick)], ["bootstrapPCA without it", () => pw.bootstrapPCA(2, gappy, quick)], ["behind another step", () => pw.bootstrapPLS(pw.pipeline(pw.snv(), pw.fittedImputerStep(), pw.pls({ components: 2 })), gappy, quick)], ["queryX without the step", () => pw.bootstrapPLS(2, cal, { ...quick, queryX: gone(test, some) })]]) {
+    const { error } = await outcome(run);
+    check(`gaps ${name}: refused, with what fills them`, error?.code === "NON_FINITE" && /filled by (?:fittedImputerStep\(\)|FittedImputer only) as the first step/.test(error.message), error?.message);
   }
 }
 for (const c of reference.pca) {

@@ -101,7 +101,7 @@ if (!whole && new Set(cal.groups).size > 1) print("Samples are drawn one by one,
 - Also called: confidence interval, prediction interval, coefficients, regression vector, vip, uncertainty, resampling, jackknife, out of bag
 - Needs: response
 - Compare with: SplitConformalRegressor, VIPSelector, selectionStability, bootstrapPCA
-- Evidence: uncertainty_reference.json#bootstrapPLS; uncertainty_patworks.json#bootstrap[groupsRemainWholeAndJackknifeDeletesGroups]; uncertainty_patworks.json#bootstrap[jackknifePlusRanksAreTheExactOrderStatistics]; uncert2_reference.json#bootstrapGroups; wrapped_responses_reference.json#bootstrap
+- Evidence: uncertainty_reference.json#bootstrapPLS; uncertainty_patworks.json#bootstrap[groupsRemainWholeAndJackknifeDeletesGroups]; uncertainty_patworks.json#bootstrap[jackknifePlusRanksAreTheExactOrderStatistics]; uncert2_reference.json#bootstrapGroups; uncert2_reference.json#bootstrapGaps; wrapped_responses_reference.json#bootstrap
 
 | Option | What it does | Unit | Default | Start with |
 | --- | --- | --- | --- | --- |

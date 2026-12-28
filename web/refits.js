@@ -1067,8 +1067,9 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
   }
 
   const UNSEEN = "patworks:preprocessing:UnseenGroup";
-  /** Why replicates fail when the first did for a group that its draw had not, and what to do. */
+  // Why replicates fail when the first did for a group that its draw had not, or for a wavelength without a value in it, and what to do.
   const undrawn = `A draw that holds no row of a group has no mean for the rows of that group which it left out, or for those of queryX. ${UNSEEN_ADVICE}`;
+  const unfilled = 'A draw in which a wavelength has no value at all learns nothing to fill it with: leave such wavelengths out, or give fittedImputerStep() the option allMissing: "constant" (then fillValue stands there) or strategy: "interpolate".';
 
   /** Run the engine's latent bootstrap and add the axis, ids and timing. */
   function runLatentBootstrap(kind, loop, steps, components, scale, dataset, settings, labels, query, notes = []) {
@@ -1124,8 +1125,8 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
     result.resampleIndices = index(result.resampleIndices);
     result.jackknife.indices = index(result.jackknife.indices);
     if (result.oobPrediction) result.outOfBagPredictions = result.oobPrediction;
-    const { errorIdentifiers } = result.diagnostics;
-    if (errorIdentifiers.find(Boolean) === UNSEEN) result.warnings = result.warnings.map((text) => text.replace(" (patworks:modelSelection:FailedReplicates)", ` ${undrawn}$&`));
+    const why = { [UNSEEN]: undrawn, "patworks:preprocessing:AllMissingColumn": unfilled }[result.diagnostics.errorIdentifiers.find(Boolean)];
+    if (why) result.warnings = result.warnings.map((text) => text.replace(" (patworks:modelSelection:FailedReplicates)", ` ${why}$&`));
     if (notes.length) result.warnings = [...notes, ...result.warnings];
     // PATworks resamples rows unless told the unit (Resample="groups", or
     // Groups with a wild bootstrap); replicates of one group drawn row by row
@@ -1197,6 +1198,9 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
    * has each; responseNames and responseUnits are those of the dataset. The
    * refits use the algorithm of pls().
    *
+   * Spectra with gaps (NaN), queryX too, need fittedImputerStep() as the
+   * first step, which every draw fits anew; PATworks takes complete ones only.
+   *
    * The resamples are drawn from MATLAB's mt19937ar stream seeded with
    * `seed`, replicate after replicate; PATworks draws replicate b from
    * substream b of an mrg32k3a stream, so the same seed gives other
@@ -1220,7 +1224,7 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
           const j = o.queryX.axis.findIndex((v, k) => v !== dataset.axis[k]);
           throw uncertaintyError("patworks:modelSelection:QueryX", `QueryX has the training width (${dataset.cols}) but another axis: variable ${j + 1} is ${o.queryX.axis[j]} ${o.queryX.axisUnit ?? ""}, the training spectra's ${dataset.axis[j]} ${dataset.axisUnit ?? ""}.`.replace(/ +,/g, ","));
         }
-        requireFinite(o.queryX);
+        checkInput(plan, o.queryX, { response: false });
         query = o.queryX;
       }
       if (query && !query.groups && steps.some((step) => declared(step).rows.some(({ at }) => at !== "fit"))) throw uncertaintyError("patworks:modelSelection:QueryX", "queryX has no groups, and a step of the template centres each new row by the mean of its own: give them with queryX.withGroups(), or use mode: \"centroid\".");

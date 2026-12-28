@@ -606,14 +606,6 @@ export const REFUSALS = {
   },
 
   // ---- the bootstraps
-  rowsInBootstrap: {
-    ...unsupported,
-    reason: "rows",
-    applies: (s) => s.op === "FittedImputer",
-    message: (s, _, where) => `${bare(s)} is not available in ${where}, which takes complete spectra only, as in PATworks: there is nothing to fill. Fill the gaps first with pw.fittedImputer() (the intervals then do not hold the uncertainty of what was filled in), or leave the step out.`,
-    upstream: false,
-    opens: "A3",
-  },
   /**
    * PATworks runs both. The variables of VIPSelector are then the same in every replicate, out-of-bag rows included;
    * SRSelector computes its ratios on the replicate, so PATworks stops where one keeps others than the full fit.
@@ -864,14 +856,15 @@ export const ROUTES = {
   imputedCrossValidate: { refits: true, through: "crossValidate" },
   bootstrapPLS: {
     refits: true,
+    missing: "step",
     responses: "several",
     models: ["pls1"],
     notTaken: { code: "UNSUPPORTED_MODEL", id: "patworks:modelSelection:Template", message: () => "The template must end in the corresponding native PCA or PLS class: a pipeline ending with pls(), or a number of components. (patworks:modelSelection:Template)" },
-    refuse: ["laterInEngine", "rowsInBootstrap", "fittedInBootstrap", "selectorInBootstrap", "pcaInBootstrap"],
+    refuse: ["laterInEngine", "fittedInBootstrap", "selectorInBootstrap", "pcaInBootstrap"],
     where: "bootstrapPLS",
     loop: bootstrapLoop,
   },
-  bootstrapPCA: { refits: true, model: null, refuse: ["laterInEngine", "rowsInBootstrap", "fittedInBootstrap", "selectorInBootstrap", "pcaInBootstrap", "noResponseInPca"], where: "bootstrapPCA", loop: bootstrapLoop },
+  bootstrapPCA: { refits: true, missing: "step", model: null, refuse: ["laterInEngine", "fittedInBootstrap", "selectorInBootstrap", "pcaInBootstrap", "noResponseInPca"], where: "bootstrapPCA", loop: bootstrapLoop },
   plsdaPathSearch: {
     refits: true,
     missing: "step",

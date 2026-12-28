@@ -1808,22 +1808,15 @@ fn plain_steps(chain: &Chain, kind: Kind) -> Result<Option<Vec<crate::preprocess
                     return Err(missing_response());
                 }
             }
-            // Refitted on each draw with the groups of its rows
+            // Refitted on each draw, GroupCenter with the groups of its rows
             // (bootstrapReplicateTask's sliceMetadata).
-            ChainItem::Prep(PrepStep::GroupCenter(_)) => plain = false,
-            // VIPSelector and SRSelector select variables (from a model fitted
-            // on all the rows). FittedImputer has nothing to fill: the spectra
-            // must be complete (runLatentBootstrap.m), and gaps are not let in.
-            ChainItem::Prep(p) if p.holds_fitted_model() => {
+            ChainItem::Prep(PrepStep::GroupCenter(_) | PrepStep::Imputer(_)) => plain = false,
+            // VIPSelector and SRSelector select variables, from a model fitted
+            // on all the rows.
+            ChainItem::Prep(p) => {
                 return Err(Error::new(
                     "patworks:modelSelection:FeatureIdentity",
                     format!("Preprocessing must expose stable feature identities: {} selects variables, from a model fitted on all the rows.", p.name()),
-                ))
-            }
-            ChainItem::Prep(p) => {
-                return Err(Error::new(
-                    "patworks:modelSelection:Template",
-                    format!("{} is not available in the bootstrap: fit it on its own and transform the data first.", p.name()),
                 ))
             }
             // runLatentBootstrap.m validateUnfitted: no decomposition before
@@ -1864,10 +1857,15 @@ fn run_bootstrap(
     let n = x.rows;
     let k = template.components;
     validate(template, n, y, options)?;
-    if !x.is_finite() || y.is_some_and(|y| !y.is_finite()) {
+    // Beyond PATworks, which takes complete spectra only (runLatentBootstrap.m):
+    // gaps (NaN) that the first step fills, from the rows of each draw.
+    let first = chain.and_then(|(chain, _)| chain.items.first());
+    let fills = matches!(first, Some(ChainItem::Prep(p)) if p.accepts_missing());
+    let usable = |v: &f64| v.is_finite() || (fills && v.is_nan());
+    if !x.data.iter().all(usable) || y.is_some_and(|y| !y.is_finite()) {
         return Err(Error::new(
             "MATLAB:validators:mustBeFinite",
-            "X and Y must be finite.",
+            "X and Y must be finite; a FittedImputer as the first step takes NaN in X.",
         ));
     }
     let quantities = resolve_quantities(template.kind, &options.quantities)?;

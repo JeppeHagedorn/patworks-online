@@ -2021,7 +2021,7 @@
     "GLSW(grouped)": "0e5e6e70 51f93ad0 41b06902 ded60f2d ded60f2d d0d8650f b41e007f 95aef850 2d60163b d58dceb4 6137d9e3 9d9db14f 321c07e5 !ab10f6e3 c1ee8ea3 9394647c",
     "GroupCenter(within)": "!0921b59a 7da8ad64 !0921b59a !0921b59a !4e53535d f0b1c339 !0921b59a !0921b59a !0921b59a bbd7981c 094c2761 45704d28 d66ebf10 0d856b0c 0d856b0c 82e6bcf5",
     "GroupCenter(centroid)": "e6395af5 fddffd28 bb24893c 5d4e4339 5d4e4339 73997743 51454466 80c448e5 21d858e4 d6830784 cc1ac21c 07c63725 3c48b2f1 f9dd7d2e f9dd7d2e 09deba70",
-    "FittedImputer": "eaac19a1 !e52101f0 17260621 5d4e4339 5d4e4339 73997743 65c6c718 7b6452a0 6c57f73c 8a5511c0 20e565f0 a95124a8 3c48b2f1 2f8b5ab1 2f8b5ab1 372286e1",
+    "FittedImputer": "eaac19a1 84b276f2 17260621 5d4e4339 5d4e4339 73997743 65c6c718 7b6452a0 6c57f73c 8a5511c0 20e565f0 a95124a8 3c48b2f1 2f8b5ab1 2f8b5ab1 372286e1",
     "PCA": "8c386525 !ba3ae61e a77ee1fc 5d4e4339 5d4e4339 73997743 1cb98bcf 11646b09 !881a1d3c 11469cfb e2e0c49f 1423488b 3c48b2f1 !d1a3cc95 ef1af98f e60f3b32",
     "PCA(em)": "!ab9bcef8 !ab9bcef8 !ab9bcef8 !ab9bcef8 !ab9bcef8 !ab9bcef8 !ab9bcef8 !ab9bcef8 !ab9bcef8 !ab9bcef8 !ab9bcef8 !ab9bcef8 !ab9bcef8 !ab9bcef8 !ab9bcef8 !ab9bcef8",
     "ColumnTransformer": "8e418c30 3f88a77f 17b190be ef1edf1e ef1edf1e 70ea0959 b45d0520 3bb178cc !486ae723 48070b75 e42f9123 bea01beb aea13116 !3048137e 7d9fdb07 050ea9b6",
@@ -4672,11 +4672,6 @@
    "code": "NO_SUCCESSFUL_CANDIDATES",
    "id": "patworks:modelSelection:NoSuccessfulCandidates",
    "message": "All 1 candidates failed. First failure [UNSUPPORTED_PIPELINE]: RecursivePLSSelector is not available in a discriminantAnalysis() pipeline: it learns which variables to keep from a numeric response, and a discriminantAnalysis() pipeline is fitted on class labels (PATworks refuses text labels as its response), so here it would select from the dataset's reference values, which the classifier never sees. Use spaSelector (it learns no response), or select the variables first (carsSelect, mcuveSelect, covSel or recursivePLS on a response you choose) and keep them with selectFeatures. (patworks:modelSelection:NoSuccessfulCandidates)"
-  },
-  "e52101f0": {
-   "code": "UNSUPPORTED_PIPELINE",
-   "id": null,
-   "message": "FittedImputer is not available in bootstrapPLS, which takes complete spectra only, as in PATworks: there is nothing to fill. Fill the gaps first with pw.fittedImputer() (the intervals then do not hold the uncertainty of what was filled in), or leave the step out."
   },
   "e5c62159": {
    "code": "TRANSFORM_FAILED",

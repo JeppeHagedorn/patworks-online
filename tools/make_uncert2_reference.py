@@ -27,6 +27,10 @@ holdout split), composed here as PATworks composes them:
                         each draw with the groups of its rows; a draw that
                         lacks the group of a row it left out fails whole
                         unless UnseenGroup is "centroid".
+  bootstrapGaps         beer with gaps, filled by the mean or the median that
+                        each variable has in the rows of the draw, repeats
+                        included, then PLS1; one variable is known in three
+                        rows alone, and a draw with none of them fails.
   conformal             makeSplits holdout, the model fitted on the proper
                         training rows (CLS: S = lstsq(y, X), c = X pinv(S);
                         k-NN regression), absolute calibration residuals,
@@ -222,6 +226,70 @@ class GroupCenter:
         return (X - np.array([self.means.get(k, self.centroid) for k in g])) / self.scale
 
 
+class Fill:
+    """The mean or the median of what a variable has, in place of its gaps."""
+
+    def __init__(self, X, strategy):
+        if np.isnan(X).all(0).any():
+            raise LookupError("a variable without a value")
+        self.values = np.nanmean(X, 0) if strategy == "mean" else np.nanmedian(X, 0)
+
+    def transform(self, X):
+        return np.where(np.isnan(X), self.values, X)
+
+
+def with_gaps(X, only=None):
+    """Two in a hundred values gone (row 7 i + column 13 j divides by 50); variable 100 known in the rows `only`."""
+    i, j = np.indices(X.shape)
+    out = np.where((7 * i + 13 * j) % 50 == 0, np.nan, X)
+    if only is not None:
+        out[np.setdiff1d(np.arange(len(X)), only), 100] = np.nan
+        assert np.isfinite(out[only, 100]).all()
+    return out
+
+
+def gap_bootstrap_case(name, strategy, A, B, seed, method, only=None, confidence=0.95):
+    X, XQ = with_gaps(XC, only), with_gaps(XT)
+
+    def refit(rows):
+        f = Fill(X[rows], strategy)
+        return f, U.Pls1(f.transform(X[rows]), YC[rows], A)
+
+    all_rows = np.arange(N)
+    f0, full = refit(all_rows)
+    original = U.pls_values(full)
+    rows, _ = U.draws_for(N, B, seed, "samples")
+    boot = {k: [] for k in original}
+    oob = np.full((N, B), np.nan)
+    failed = []
+    for b, r in enumerate(rows):
+        try:
+            f, m = refit(r)
+        except LookupError:
+            failed.append(b)
+            continue
+        out = np.setdiff1d(all_rows, r)
+        oob[out, b] = m.predict(f.transform(X[out]))
+        for k, v in U.pls_values(m, full, r).items():
+            boot[k].append(v)
+    jack = None
+    if method == "bca":
+        jack = {k: [] for k in original}
+        for j in range(N):
+            d = np.delete(all_rows, j)
+            for k, v in U.pls_values(refit(d)[1], full, d).items():
+                jack[k].append(v)
+    result = {"name": name, "strategy": strategy, "only": only, "components": A,
+              "options": {"numBootstraps": B, "seed": seed, "method": method, "confidence": confidence}, "failed": failed}
+    for k in original:
+        block = U.summarize(original[k], np.array(boot[k]), np.array(jack[k]) if jack else None, confidence, method)
+        result[k] = {key: (v if key == "simultaneousCriticalValue" else v[KEPT]) for key, v in block.items()}
+    mean = np.nanmean(oob, 1)
+    result["oob"] = {"counts": np.sum(np.isfinite(oob), 1), "mean": mean, "rmse": math.sqrt(np.mean((YC - mean) ** 2))}
+    result["queryNominal"] = full.predict(f0.transform(XQ))
+    return result
+
+
 def group_bootstrap_case(name, groups, step, A, B, seed, method, query_groups, confidence=0.95):
     g, gq = np.array(groups), np.array(query_groups)
     mode, unseen, pooled = (step.get(k, d) for k, d in (("mode", "within"), ("unseenGroup", "error"), ("pooledScale", False)))
@@ -332,6 +400,10 @@ def main():
                                  {"unseenGroup": "centroid", "pooledScale": True}, 2, 50, 6, "bca", [f"b{i % 12}" for i in range(len(YT))]),
             group_bootstrap_case("GroupCenter by the centroid of 3 uneven batches + PLS(3), percentile", ["a" if i < 4 else "b" if i < 15 else "c" for i in range(N)],
                                  {"mode": "centroid"}, 3, 50, 4, "percentile", ["new"] * len(YT)),
+        ],
+        "bootstrapGaps": [
+            gap_bootstrap_case("gaps filled by the mean of each draw + PLS(3), BCa", "mean", 3, 50, 12, "bca"),
+            gap_bootstrap_case("gaps filled by the median of each draw + PLS(2), one variable known in three rows, percentile", "median", 2, 60, 5, "percentile", [3, 17, 29]),
         ],
         "pca": [pca_case("EPO(1) + PCA(2)", "epo1", 2)],
         "conformal": [
