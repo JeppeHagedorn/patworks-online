@@ -1267,6 +1267,13 @@ const pageRecord = (hides, shows, more = {}) => ({
       check(`${response}: refused while results are held back, both sets numbered alike`, MAYBE.test(answer), answer);
     }
     check("... and of one response alike", (await about(alone.fit, full.response(0), { crossValidation: alone.run })).length === 1 && !(await about(alone.fit, calPair.response(0), { crossValidation: alone.run })).length);
+    const single = (data) => engine.gridSearch(({ k }) => pipeline(snv(), pls({ components: k, missingY: "omit" })), { k: [1, 2] }, data, { folds: 4 });
+    // Moisture lacks rows 2 and 6, as before, and Protein none.
+    const moist = paired(cal, [5, 13]);
+    const [ofMoisture, before] = [await single(moist.response(1)), await single(calPair.response(0))];
+    const moistFit = await partly.fit(moist);
+    check("a search of the other response alone: not flagged as made before references were filled in", ofMoisture.bestCV.unscoredIds.length === 2 && !(await about(moistFit, moist, { response: "Protein", search: ofMoisture })).length && !(await about(moistFit, moist, { response: "Moisture", search: ofMoisture })).length);
+    check("... but a search of this response alone, whose references were filled in since, is", (await about(later, full, { response: "Protein", search: before })).length === 1);
     check("a run of two responses beside one of them alone: it cannot be told which was missing, and nothing is said", !(await about(alone.fit, full.response(0), { crossValidation: run })).length);
   }
   // Classes: another score is of other labels; an equal one proves nothing.

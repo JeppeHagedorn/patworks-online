@@ -407,7 +407,10 @@ export function functions(needs) {
   function filledSince(run, chosen) {
     const left = unscoredOf(run);
     const { predictions, pooledPredictions } = run.bestCV ?? run;
-    const complete = left.size ? chosen.complete((predictions ?? pooledPredictions)?.responseNames ?? []) : null;
+    const { responseNames = [], responseName = "" } = predictions ?? pooledPredictions ?? {};
+    // (A search of another response alone: its rows lacked that one, whatever this one has.)
+    if (responseNames.length < 2 && placeOf([responseNames[0] ?? responseName ?? ""], chosen) < 0) return [];
+    const complete = left.size ? chosen.complete(responseNames) : null;
     return complete ? chosen.cal.ids.filter((id, i) => left.has(id) && complete[i]) : [];
   }
   /** madeWith() for what crossValidated() read of a run; `truth`: the references or labels of cal; `chosen`: chosenResponse() of cal, for references. */
