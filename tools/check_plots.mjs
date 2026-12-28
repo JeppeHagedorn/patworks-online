@@ -4627,6 +4627,8 @@ console.log("\nThe components of rotated, sparse, robust and kernel models, alon
     sound("scree of a kernel PCA", figure);
     within("scree() of a kernel PCA: its explainedVarianceRatio", apart(figure.info.explainedX, alone.kernelPca.explainedVarianceRatio.map((v) => 100 * v)), 0);
     check("... and says of which variance", /that the kernel sees, not of that of the spectra/.test(figure.note) && figure.says.endsWith("% of what the kernel sees."), `${figure.note} ${figure.says}`);
+    const cards = await Promise.all([0.2, 0.9999].map(async (threshold) => (await pw.plots.scree(alone.kernelPca, { threshold })).card));
+    check("... on its card too, whether the share is reached or not", /of what the kernel sees$/.test(cards[0][0]) && /of what the kernel sees is not reached/.test(cards[1][0]) && !/ of X/.test(cards.flat().join()), JSON.stringify(cards));
     const linear = await pw.kernelPca({ numComponents: k, kernel: "linear" }).fit(cal);
     const [a, b] = await Promise.all([linear, pca].map((model) => scores(model, beer)));
     within("... scores with a linear kernel are those of a PCA, but for the sign", Math.max(...["PC1", "PC2"].map((name) => apart(column(a.tables[0], name).map(Math.abs), column(b.tables[0], name).map(Math.abs)))), 1e-8);
@@ -4692,7 +4694,8 @@ console.log("\nThe components of rotated, sparse, robust and kernel models, alon
     "the influence on a rotated pcr()": [() => pw.plots.regressionInfluence(turned.pcr, cal), /a rotated pcr\(\) has none: give .*model\.base/],
     "a triage of a rotated plsda()": [() => pw.plots.outlierTriage(turned.plsda, kinds), /a rotated plsda\(\) has none\. /],
     "the inner relation of a rotated pls()": [() => pw.plots.innerRelation(turned.pls, cal), /a rotated pls\(\) has none: give .*model\.base/],
-    "the path of a rotated pls()": [() => pw.plots.latentDiagnostics(turned.pls, cal), /have no such order/],
+    "the path of a rotated pls()": [() => pw.plots.latentDiagnostics(turned.pls, cal), /have no such order.*diagnostics\(\).*latentDiagnostics\(\) of the model before the rotation \(model\.base\)/],
+    "the path of a rotated plsda()": [() => pw.plots.latentDiagnostics(turned.plsda, kinds), /have no such order\. Take diagnostics\(\), which is of the whole model\. \(/],
     "class distances of a rotated plsda()": [() => pw.plots.classScores(turned.plsda, kinds), /model\.base/],
     "predicted numbers of a rotated plsda()": [() => pw.plots.predicted(turned.plsda, kinds), /a rotated plsda\(\) predicts classes/],
     "a rotated PCA that is not fitted": [() => scores(pw.rotatedPca({ numComponents: 2 }), cal), /^NOT_FITTED/],
@@ -4725,6 +4728,7 @@ console.log("\ncolorMode\n");
     for (const [options, told] of [[{ colorBy: "role", colorMode: "continuous" }, /^INVALID_OPTION: colorMode: "continuous" .*Role is text\. \(patworks:plotting:InvalidColors\)/], [{ colorMode: "groups" }, /^INVALID_OPTION: colorMode .*"categorical" \(groups\); got "groups"/]]) if (!told.test(await refusal(() => draw(options)))) wrong.push(`${name}: ${await refusal(() => draw(options))}`);
   }
   is(`${Object.keys(draws).length} figures: whole numbers of six levels are groups, with colorMode "continuous" a scale; with "categorical" any number is a group; text has no scale`, wrong, []);
+  is("values that are true or false have no scale either, and are not called text", (await refusal(() => scores(model, cal, { colorBy: Array.from(cal.y, (v) => v > 11), colorMode: "continuous" }))).split(", and ")[1], "what colorBy gives is true or false. (patworks:plotting:InvalidColors)");
   const timed = cal.withSamples([{ name: "Taken", values: cal.ids.map((_, i) => new Date(Date.UTC(2026, 0, 3 - (i % 3)))), type: "time" }]);
   is("times as groups, the first first", labels(await spectra(timed, { colorBy: "Taken", colorMode: "categorical" })).map((label) => label.slice(0, 10)), ["2026-01-01", "2026-01-02", "2026-01-03"]);
 }

@@ -146,6 +146,13 @@ same("only the sections that are asked for have theirs", await part({ sections: 
   const [first, second] = [await of(screen), await of(grid)];
   same("a screen has one figure of its own", told(first), ["Screened pipelines: RMSECV against RMSECV/RMSEC | 70"]);
   check("a search over something else than components: why there is no curve, as expected", !second.figures.length && second.notShown.length === 1 && second.notShown[0].expected && /number of components/.test(second.notShown[0].reason) && !second.warnings.length, JSON.stringify(second.notShown));
+  // What the reason advises can be done.
+  const [called, renamed] = await Promise.all([pw.gridSearch(({ k }) => pipeline(snv(), pls({ components: k })), { k: [1, 2, 3] }, cal, folds), pw.gridSearch(({ components }) => pipeline(snv(), pls({ components })), { components: [1, 2, 3] }, cal, folds)]);
+  const [third, fourth] = [await of(called), await of(renamed)];
+  const [{ reason }] = third.notShown;
+  check("... of components under another name: what to do is no option that the report refuses", /\(k\)\. If one of them is that number, call it components in the search, or draw pw\.plots\.candidates\(search, cal, \{ componentParameter: /.test(reason) && reason.includes("withFigures()") && !/say which/.test(reason), reason);
+  const added = await pw.report.withFigures(third, [{ figure: await pw.plots.candidates(called, cal, { componentParameter: "k" }) }]);
+  same("... and both ways give the figure", [added.figures.length, told(fourth)], [1, ["Cross-validation curve of every candidate | 80"]]);
   const forest = await pipeline(pw.knnRegression({ neighbors: 3 })).fit(cal);
   same("a model without a regression vector: its permutation importance", told(await pw.report.calibration(forest, cal, test, { sections: ["interpretation"] })), ["Permutation importance on the test set: increase of RMSE (% Plato) when a region is shuffled between samples | 100"]);
 }
@@ -211,6 +218,15 @@ same("only the sections that are asked for have theirs", await part({ sections: 
   same("... the errors are the same", of.after.metrics, of.before.metrics);
   check("... the loadings in the table are the turned ones", near(rowsOf(Object.values(of.after.files).find((text) => /^[^\n]*,LoadingLV2/.test(text)) ?? "").map((row) => Number(row.LoadingLV2)), Array.from({ length: cal.cols }, (_, j) => of.rotated.loadings[3 * j + 1])), JSON.stringify(of.after.tables));
   check("the components of a rotated pcr() are PC", /Loadings of the first components|LoadingPC1/.test(JSON.stringify(turned.after.files)) && !/LoadingLV1/.test(JSON.stringify(turned.after.files)));
+  // It says that it is rotated, in words and with what makes the same model again.
+  const text = "SNV + PLS (3 components, rotated)";
+  same("the report of a rotated pls() says so: on its page, in report.json and beneath its figures", [seen(of.after.html).includes(text), JSON.parse(of.after.files["report.json"]).Provenance.Model, figureOf(of.after, "Predicted against reference").figure.subtitle.startsWith(text), /otated/.test(seen(of.before.html))], [true, text, true, false]);
+  const settings = tableOf(of.after, "Step,Name,Setting,Value").filter(({ Name }) => Name === "Rotation of the components");
+  const matrix = settings.filter(({ Setting }) => Setting.startsWith("row ")).flatMap(({ Value }) => Value.slice(1, -1).split(" "));
+  check("... the settings name the method and hold the rotation", settings.some(({ Setting, Value }) => Setting === "method" && Value === "varimax") && near(Array.from(of.rotated.rotation), matrix), JSON.stringify(settings));
+  const model = await pipeline(pls({ components: 2 })).fit(cal);
+  const plain = await pw.report.calibration((await pw.orthomax(model)).rotated, cal, null, { sections: ["preprocessing"] });
+  check("... a rotation is no preprocessing", seen(plain.html).includes("The model has no preprocessing steps."));
 }
 
 console.log("\nThe report of a classification\n");
@@ -232,6 +248,20 @@ const plsda = await pipeline(snv(), pw.plsda({ components: 2 })).fit(classCal);
   same("SIMCA: distances, and why there are no scores", [told(simca).slice(3), simca.notShown.map(({ section, expected }) => [section, expected])], [["Class distances (Coomans plot) | 60"], [["Scores", true]]]);
   const { figures, notShown } = await pw.report.classification(plsda, classCal, test);
   check("a test set without classes: in the figures as such, and no matrix", !figures.some(({ caption }) => caption === "Confusion matrix: test") && values(figures.find(({ caption }) => /^Scores/.test(caption)).figure, "Colour").slice(40).every((one) => one === "No true class") && notShown.length === 1);
+
+  // Of a rotated plsda() the scores are its own, in the table and in the figure, with and without a step before it.
+  for (const steps of [[], [snv()]]) {
+    const { rotated } = await pw.orthomax(await pipeline(...steps, pw.plsda({ components: 3 })).fit(classCal));
+    const said = await pw.report.classification(rotated, classCal, classTest);
+    const own = [...(await rotated.transform(classCal)).scores, ...(await rotated.transform(classTest)).scores];
+    const table = tableOf(said, "SampleID,Set,TrueClass,PredictedClass,LV1").flatMap((row) => [row.LV1, row.LV2, row.LV3]);
+    const drawn = figureOf(said, "Scores coloured by class")?.figure.tables[0].columns ?? [];
+    const what = `a rotated plsda() ${steps.length ? "behind snv()" : "alone"}`;
+    check(`${what}: its report has its own scores, as a table and as a figure`, near(own, table) && [0, 1].every((c) => near(drawn.find(({ name }) => name === `LV${c + 1}`)?.values ?? [], own.filter((_, i) => i % 3 === c))), JSON.stringify(said.notShown));
+    check("... no sentence blames a step, and its matrices say what it is", !/looks at all samples/.test(seen(said.html)) && figureOf(said, "Confusion matrix: test").figure.subtitle.startsWith(`${steps.length ? "SNV + " : ""}PLSDA (3 components, rotated)`), figureOf(said, "Confusion matrix: test").figure.subtitle);
+    const blind = await pw.report.classification(rotated, classCal, classTest, hidden);
+    same("... held back: the same scores", tableOf(blind, "SampleID,Set,").length ? figureOf(blind, "Scores coloured by class").figure.tables[0].columns.find(({ name }) => name === "LV1").values.length : 0, 60);
+  }
 }
 
 console.log("\nWhile the results are held back\n");

@@ -243,7 +243,7 @@ export function functions({ Dataset, FittedFeatureSchema, FittedPipeline, Patwor
   const alone = " Fit the step with pw.fitSteps([step], dataset), and export that. One that learns from the reference values is exported with the model behind it.";
   const ALONE = { FittedStep: alone, FittedGroupCenter: " Only its mode \"centroid\" can be: fit pw.fitSteps([pw.groupCenterStep({ mode: \"centroid\" })], dataset), and export that.", FittedImputerModel: alone };
 
-  const notExported = (what, name) => exportFail("UnsupportedExport", `${what} takes a fitted pls(), pcr(), mlr(), lssvm(), svr() or svmda() pipeline, a fitted pca() or fitSteps(); ${name} cannot be exported.${ALONE[name] ?? ""}`);
+  const notExported = (what, name, advice = ALONE[name] ?? "") => exportFail("UnsupportedExport", `${what} takes a fitted pls(), pcr(), mlr(), lssvm(), svr() or svmda() pipeline, a fitted pca() or fitSteps(); ${name} cannot be exported.${advice}`);
 
   /**
    * exportPlan, requireDisclosure and exportEMCheck: the numbers of the fitted
@@ -256,6 +256,10 @@ export function functions({ Dataset, FittedFeatureSchema, FittedPipeline, Patwor
     }
     if ([fitted].flat().some((step) => typeof step?.op === "string" && !("trainIds" in step))) throw exportFail("UnfittedExport", "Fit the steps before exporting them: pw.fitSteps([...], dataset).");
     if (!(fitted instanceof FittedPipeline || fitted instanceof FittedScores || fitted instanceof FittedSpectra || fitted instanceof FittedMachine || isSeveral(fitted))) {
+      if (fitted?.base && fitted.rotation) {
+        const kind = { pls1: "pls" }[fitted.base.modelType] ?? fitted.base.modelType;
+        throw notExported(what, `a rotated ${kind}()`, kind === "plsda" ? "" : " Give the model as it was before the rotation, model.base: it makes the same predictions.");
+      }
       const last = Array.isArray(fitted?.steps) ? fitted.steps[fitted.steps.length - 1] : null;
       const name = !fitted || typeof fitted !== "object" ? shown(fitted) : typeof last?.op === "string" ? `a ${last.op} pipeline` : fitted.constructor?.name ?? "this object";
       throw notExported(what, name);

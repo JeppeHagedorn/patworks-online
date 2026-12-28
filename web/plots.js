@@ -192,7 +192,7 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
       return { kind: "continuous", values: values.map((value, i) => (missing[i] ? NaN : (value.getTime() - first) / (long ? 24 * HOUR : HOUR))), groups: [], label: `${label || "Time"}: ${long ? "days" : "hours"} after ${start}`, missing };
     }
     const numeric = there.every((value) => typeof value === "number");
-    if (colorMode === "continuous" && !numeric) throw refuse("INVALID_OPTION", `colorMode: "continuous" of ${name} needs numbers or times to colour by, and ${label || "what colorBy gives"} is text.`, "patworks:plotting:InvalidColors");
+    if (colorMode === "continuous" && !numeric) throw refuse("INVALID_OPTION", `colorMode: "continuous" of ${name} needs numbers or times to colour by, and ${label || "what colorBy gives"} is ${there.some((value) => typeof value === "boolean") ? "true or false" : "text"}.`, "patworks:plotting:InvalidColors");
     if (numeric && colorMode !== "categorical" && (colorMode === "continuous" || there.some((value) => !Number.isInteger(value)) || new Set(there).size > 10)) {
       const numbers = values.map((value, i) => (missing[i] || !Number.isFinite(value) ? NaN : value));
       return { kind: "continuous", values: numbers, groups: [], label, missing: numbers.map(Number.isNaN) };
@@ -1317,7 +1317,8 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
     const reached = threshold === null ? null : Object.fromEntries(blocks.map(({ block, cumulative }) => [block, cumulative.findIndex((v) => v >= 100 * threshold - 1e-9) + 1 || null]));
     if (threshold !== null) marks.push({ mark: "rule", axis: "y", at: 100 * threshold, colour: "limit", dash: true });
     const [least, most] = rangeOf([0, 100], ...blocks.flatMap(({ explained, cumulative }) => [explained, cumulative]));
-    const ends = blocks.map(({ block, cumulative }) => `${cumulative.at(-1).toFixed(1)} % of ${latent.kernel ? "what the kernel sees" : block}`);
+    const whole = (block) => (latent.kernel ? "what the kernel sees" : block);
+    const ends = blocks.map(({ block, cumulative }) => `${cumulative.at(-1).toFixed(1)} % of ${whole(block)}`);
     const counted = (c) => `${c} ${c === 1 ? "component" : "components"}`;
     return {
       figure: FORM,
@@ -1334,7 +1335,7 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
         ...blocks.map(({ block, colour }) => ({ label: several ? `${block}, sum so far` : "Sum so far", colour, shape: "line" })),
         ...(threshold === null ? [] : [{ label: percent(threshold), colour: "limit", shape: "dash" }]),
       ],
-      ...(reached && { card: blocks.map(({ block, cumulative }) => (reached[block] ? `${counted(reached[block])} ${reached[block] === 1 ? "explains" : "explain"} ${percent(threshold)} of ${block}` : `${percent(threshold)} of ${block} is not reached: ${counted(cols)} ${cols === 1 ? "explains" : "explain"} ${cumulative.at(-1).toFixed(1)} %`)) }),
+      ...(reached && { card: blocks.map(({ block, cumulative }) => (reached[block] ? `${counted(reached[block])} ${reached[block] === 1 ? "explains" : "explain"} ${percent(threshold)} of ${whole(block)}` : `${percent(threshold)} of ${whole(block)} is not reached: ${counted(cols)} ${cols === 1 ? "explains" : "explain"} ${cumulative.at(-1).toFixed(1)} %`)) }),
       ...(latent.kernel && { note: OF_KERNEL }),
       says: `The share of the variance that each of ${counted(cols)} explains; together ${ends.join(" and ")}.`,
       tables: [{ name: "Explained variance", columns: [

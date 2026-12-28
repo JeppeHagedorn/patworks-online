@@ -170,7 +170,15 @@ export function functions({ Dataset, PatworksError, capital, placeOf, plots }) {
             }
           }));
         }
-        await add("candidates", "selection", "Cross-validation curve of every candidate", 80, ofSearch(() => plots.candidates(search, searched)));
+        await add("candidates", "selection", "Cross-validation curve of every candidate", 80, ofSearch(async () => {
+          try {
+            return await plots.candidates(search, searched);
+          } catch (error) {
+            // (Its advice is an option that the figure has and a report has not.)
+            const [, said] = /^(No setting of this search .*): say which with componentParameter\./.exec(error?.message) ?? [];
+            throw said ? new PatworksError("UNSUPPORTED_MODEL", `${said}. If one of them is that number, call it components in the search, or draw pw.plots.candidates(search, cal, { componentParameter: "its name" }) and add the figure with pw.report.withFigures()`) : error;
+          }
+        }));
       }
     }
     if (asked.has("performance")) {

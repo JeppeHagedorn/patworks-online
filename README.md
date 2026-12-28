@@ -7316,7 +7316,8 @@ the figures get the test samples without references, classes, groups and other
 columns, and what the model says of their rows is left out: `check_report_figures.mjs`
 compares the figures of two test sets that differ only in these, to the last digit. A
 figure that a script adds shows what the script gave it; `withFigures` says so in a
-report that holds results back. Differences from `addFigure` of PATworks: only
+report that holds results back. The reports of a rotated model say so beside its name,
+list its rotation among the settings of the steps, and have its own scores and loadings. Differences from `addFigure` of PATworks: only
 figures of `pw.plots`; no `Resolution` and no `Close`.
 
 `node tools/check_report_figures.mjs` holds the figures to `calibration.m`,

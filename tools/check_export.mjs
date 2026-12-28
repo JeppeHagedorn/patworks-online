@@ -1332,6 +1332,12 @@ console.log("Refusals");
     const huber = await pw.exportModel(await pw.pipeline(...steps, pw.huberPls({ components: 2 })).fit(cal)).catch((error) => error);
     check(`huberPls() ${steps.length ? "behind snv()" : "alone"} is refused by name`, huber.code === "UNSUPPORTED_EXPORT" && huber.details.id === "patworks:io:UnsupportedExport" && huber.message.includes("a HuberPLS pipeline cannot be exported"), String(huber.message));
   }
+  // A rotated model: by its own name, and the model before it, which predicts the same, can be exported.
+  for (const [kind, model] of [["pls", pw.pls({ components: 2 })], ["pcr", pw.pcr({ components: 2 })]]) {
+    const { rotated } = await pw.orthomax(await pw.pipeline(pw.snv(), model).fit(cal));
+    const turned = await pw.exportModel(rotated).catch((error) => error);
+    check(`a rotated ${kind}() is refused with the way out`, turned.code === "UNSUPPORTED_EXPORT" && turned.message.includes(`a rotated ${kind}() cannot be exported. Give the model as it was before the rotation, model.base`) && typeof (await pw.exportModel(rotated.base)).source === "string", String(turned.message));
+  }
   for (const value of [null, 3, {}, cal]) await refused(`${value === cal ? "a dataset" : JSON.stringify(value)}`, () => pw.exportModel(value), "UNSUPPORTED_EXPORT");
   const fitted = await fit(pw.snv());
   for (const [filename, id] of [["a-b.py", "ExportName"], ["class.py", "ExportName"], ["Math.py", "ExportName"], ["x.py\nimport os.py", "ExportName"], ["../x.py", "ExportName"], ["model.txt", "ExportExtension"], ["Model.java", "UnsupportedExport"]]) {

@@ -346,6 +346,10 @@ export function functions({
       return { ...out, yScores: numbers(engine().turnRows(numbers(own.flatMap((row) => Array.from(row))), this.rotation)) };
     }
 
+    async latentDiagnostics() {
+      throw regressorFailure("patworks:diagnostics:LatentPrefixUnsupported", `latentDiagnostics() follows a model from its first component to all of them, and turned components have no such order. Take diagnostics(), which is of the whole model${this.base.latentDiagnostics ? ", or latentDiagnostics() of the model before the rotation (model.base)" : ""}.`, "UNSUPPORTED_MODEL");
+    }
+
     async plsInnerRelations() {
       throw regressorFailure("patworks:diagnostics:RotatedInnerRelations", "Inner relations follow one component after the other, and turned components have no such order: call plsInnerRelations() of the model before the rotation (.base).", "UNSUPPORTED_MODEL");
     }

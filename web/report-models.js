@@ -703,7 +703,11 @@ export function functions(needs) {
   const MODEL_NAMES = { pls1: "PLS", pcr: "PCR", mlr: "MLR", knnRegression: "KNN", cls: "CLS", pacls: "PACLS", plsda: "PLSDA", simca: "SIMCA", knn: "KNN", discriminantAnalysis: "DiscriminantAnalysis", RandomForestRegressor: "RandomForest", RandomForestClassifier: "RandomForest", GradientBoostingRegressor: "GradientBoosting", GradientBoostingClassifier: "GradientBoosting" };
   const within = (group, name) => (group ? `${group}, ${name}` : name);
 
-  /** The steps of a fitted model in their order, [{ step, group }]: those of a branch, a view or a member after what holds them, a correction or an interval after its model. */
+  /** Whether orthomax() or rotatedPredictor() turned the components of a fitted pls(), pcr() or plsda(); that is told as a step of its own, after the fit. */
+  const isRotated = (fitted) => Boolean(fitted.base && fitted.rotation);
+  const ROTATION = "Rotation of the components";
+
+  /** The steps of a fitted model in their order, [{ step, group }]: those of a branch, a view or a member after what holds them, a correction, an interval or a rotation (with its `matrix`) after its model. */
   function stepsOf(fitted, group = "") {
     const rows = [];
     const visit = (steps, at) =>
@@ -712,8 +716,10 @@ export function functions(needs) {
         rows.push({ step, group: here });
         (step.views ?? []).forEach((view, k) => visit(view, within(here, `view ${k + 1}`)));
       });
-    if (Array.isArray(fitted.steps)) visit(fitted.steps, group);
-    else {
+    if (Array.isArray(fitted.steps)) {
+      visit(fitted.steps, group);
+      if (isRotated(fitted)) rows.push({ step: { op: ROTATION, ...Object.fromEntries(["method", "gamma", "normalize"].flatMap((key) => (fitted.rotationInformation?.[key] === undefined ? [] : [[key, fitted.rotationInformation[key]]]))) }, matrix: fitted.rotation, group });
+    } else {
       if (fitted.members) fitted.members.forEach((member, k) => rows.push(...stepsOf(member, within(group, `member ${k + 1}`))));
       else if (innerOf(fitted)) rows.push(...stepsOf(innerOf(fitted), group));
       const op = fitted.members ? "PredictionEnsemble" : fitted.trainingIds ? "SplitConformalRegressor" : fitted.statistics?.ids ? "BiasCorrectedRegressor" : fitted.modelType ?? "a model of its own";
@@ -746,16 +752,24 @@ export function functions(needs) {
       .map(([key, value]) => [key[0].toLowerCase() + key.slice(1), settingText(value)]);
   }
 
-  /** What a report says of a fitted model: { text, steps: [{ step, name, settings, group }], settings: [{ step, name, setting, value }] }. */
+  /** The rows of a rotation as settings, in enough digits to turn the same model again. */
+  function matrixRows(matrix) {
+    const k = Math.sqrt(matrix.length);
+    return Array.from({ length: k }, (_, i) => [`row ${i + 1} of the rotation`, `[${Array.from(matrix.subarray(i * k, (i + 1) * k), (v) => sprintfG(v, 10)).join(" ")}]`]);
+  }
+
+  /** What a report says of a fitted model: { text, steps: [{ step, name, settings, group }], settings: [{ step, name, setting, value }], preprocessed (whether a step stands before the model) }. */
   function describedModel(fitted) {
     const all = stepsOf(fitted);
     const nameOf = ({ op }) => MODEL_NAMES[op] ?? stepName(op) ?? String(op);
-    const main = all.filter(({ group }) => group === "").map(({ step }) => nameOf(step));
-    const components = (innerOf(fitted) ?? fitted).components ?? null;
+    const main = all.filter(({ group, matrix }) => group === "" && !matrix).map(({ step }) => nameOf(step));
+    const own = innerOf(fitted) ?? fitted;
+    const components = own.components ?? (isRotated(own) ? own.numComponents : null);
     return {
-      text: main.join(" + ") + (components === null || typeof components === "object" ? "" : ` (${countOf(components, "component")})`),
+      text: main.join(" + ") + (components === null || typeof components === "object" ? "" : ` (${countOf(components, "component")}${isRotated(own) ? ", rotated" : ""})`),
       steps: all.map(({ step, group }, k) => ({ step: k + 1, name: nameOf(step), settings: settingsOf(step, false).map(([key, value]) => `${key}: ${value}`).join("; "), group })),
-      settings: all.flatMap(({ step }, k) => settingsOf(step, true).map(([setting, value]) => ({ step: k + 1, name: nameOf(step), setting, value }))),
+      preprocessed: all.filter(({ matrix }) => !matrix).length > 1,
+      settings: all.flatMap(({ step, matrix }, k) => [...settingsOf(step, true), ...(matrix ? matrixRows(matrix) : [])].map(([setting, value]) => ({ step: k + 1, name: nameOf(step), setting, value }))),
     };
   }
 
@@ -1100,7 +1114,7 @@ export function functions(needs) {
       });
     const e = {
       response: { name: chosen.name, unit: units, together: fitted.responseNames?.length ?? 1 },
-      model: { ...((await guarded("Steps of the fitted model", async () => describedModel(fitted))) ?? { text: fitted.modelType ?? "a model of its own", steps: [], settings: [] }), given: cal.cols, used: fitted.outputAxis?.length ?? null },
+      model: { ...((await guarded("Steps of the fitted model", async () => describedModel(fitted))) ?? { text: fitted.modelType ?? "a model of its own", steps: [], settings: [], preprocessed: true }), given: cal.cols, used: fitted.outputAxis?.length ?? null },
       // The order of the sets is that of the page: calibration, cross-validation, test.
       metrics: [rows[0], ...(pooled ? [pooled] : []), ...rows.slice(1)],
       primary: primary.set,
@@ -1329,7 +1343,7 @@ export function functions(needs) {
       builder.addSection("Preprocessing");
       note(`How to read: the raw ${many} and the ${many} after the preprocessing steps; differences that remain after preprocessing are what the model sees.`);
       missing();
-      if (e.model.steps.length < 2) builder.addText("The model has no preprocessing steps.");
+      if (!e.model.preprocessed) builder.addText("The model has no preprocessing steps.");
       draw("preprocessing");
       lacking("preprocessing");
     }
@@ -1430,8 +1444,11 @@ export function functions(needs) {
     throw new PatworksError("UNSUPPORTED_MODEL", "class distances need a model that ends with simca() or plsda()");
   }
 
-  /** The scores of each sample on the latent variables of the model: [a list per sample]. */
-  function latentScores(fitted, { scores, components, labels }) {
+  /** The scores of each sample of `data` on the latent variables of the model: [a list per sample]. (What a rotated model predicts comes from the model before, with the scores of that: its own are those of transform().) */
+  async function latentScores(fitted, predictions, data) {
+    return scoresIn(fitted, isRotated(fitted) ? { ...predictions, scores: (await fitted.transform(data)).scores, components: fitted.numComponents } : predictions);
+  }
+  function scoresIn(fitted, { scores, components, labels }) {
     if (fitted.modelType === "simca") throw new PatworksError("UNSUPPORTED_MODEL", "a SIMCA model has one principal component model per class, so there is no common score space for all samples");
     if (!scores || !Number.isInteger(components) || scores.length !== labels.length * components) throw new PatworksError("UNSUPPORTED_MODEL", "scores need a model with latent variables, plsda()");
     return Array.from({ length: labels.length }, (_, i) => Array.from(scores.subarray(i * components, (i + 1) * components)));
@@ -1526,7 +1543,11 @@ export function functions(needs) {
     const detail = assignments.some(({ n, oneClass }) => oneClass < n) ? assignments : [];
     const both = (run) => () => [["calibration", ofCal], ["test", ofTest]].filter(([, predictions]) => predictions).map(([set, predictions]) => ({ set, ...run(predictions) }));
     const distances = await guarded("Distances to the classes", async () => both((p) => classDistances(fitted, p))());
-    const scores = await guarded("Scores of the samples", async () => both((p) => ({ scores: latentScores(fitted, p) }))());
+    const scores = await guarded("Scores of the samples", async () => {
+      const own = [];
+      for (const [set, predictions, data] of [["calibration", ofCal, cal], ["test", ofTest, forModel]]) if (predictions) own.push({ set, scores: await latentScores(fitted, predictions, data) });
+      return own;
+    });
 
     const checks = [];
     const add = (rule, flagged, sentence) => checks.push({ rule, flagged, sentence: capital(sentence) });
@@ -1552,7 +1573,7 @@ export function functions(needs) {
 
     const e = {
       classes, className, testNote,
-      model: { ...((await guarded("Steps of the fitted model", async () => describedModel(fitted))) ?? { text: fitted.modelType ?? "a model of its own", steps: [], settings: [] }), given: cal.cols, used: fitted.outputAxis?.length ?? null },
+      model: { ...((await guarded("Steps of the fitted model", async () => describedModel(fitted))) ?? { text: fitted.modelType ?? "a model of its own", steps: [], settings: [], preprocessed: true }), given: cal.cols, used: fitted.outputAxis?.length ?? null },
       metrics, confusion, classMetrics: confusion.flatMap((one) => classRows(one.set, one, classes)), assignments: detail,
       sets: [["calibration", cal], ...(test ? [["test", test]] : [])].map(([set, data]) => ({ set, name: data.name ?? "", n: data.rows })),
       results, distances, scores,
