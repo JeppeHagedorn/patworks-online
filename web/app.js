@@ -9,7 +9,7 @@
 import * as wasm from "./pkg/patworks_wasm.js";
 import * as pw from "./patworks.js";
 import { canonicalStep, declared, planOf } from "./contract.js";
-import { RECIPE_MODELS, capitalised, isClassifier, isRecipeModel, recipeCounts, recipeModelWords, oneLine, analyze, VAN_DER_VOET, prepareStudy, studyFromDataset, spectraGaps, onlyInTest, gapWords, gapsRecord, gapsDiffer, gapsOfParts, withGaps, nearestIndex, keptRanges, parsePreprocess, preprocessToken, isPreprocessToken, canonicalPreprocess, describePreprocess, preprocessCalls, isFirstGrammarToken, isFirstCardToken, preprocessAxisProblem, isModelKind, parseClasses, canonicalClasses, thresholdRanges, MAX_CUTS, compareClasses, classLabelsOf, beforeCorrection, changedNumbers, newerFormat, undefinedLimits } from "./analysis.js";
+import { RECIPE_MODELS, capitalised, isClassifier, isRecipeModel, recipeCounts, recipeModelWords, oneLine, analyze, VAN_DER_VOET, prepareStudy, studyFromDataset, spectraGaps, onlyInTest, gapWords, gapsRecord, gapsDiffer, gapsOfParts, withGaps, nearestIndex, keptRanges, parsePreprocess, preprocessToken, isPreprocessToken, canonicalPreprocess, describePreprocess, preprocessCalls, isFirstGrammarToken, isFirstCardToken, preprocessAxisProblem, isModelKind, parseClasses, canonicalClasses, thresholdRanges, MAX_CUTS, compareClasses, classLabelsOf, correctedSince, newerFormat, undefinedLimits } from "./analysis.js";
 import { attachPreprocessingCard, showPreprocessing } from "./prep-card.js";
 import { fitNumberFields } from "./analysis.js";
 // The minus sign U+2212 in numeric fields (see acceptMinusSign).
@@ -3750,7 +3750,7 @@ async function openAnalysisNow(file) {
   else if (worst <= 1e-9) verdict = `all ${compared} saved predictions match, largest difference ${withUnit(worst.toExponential(1))}`;
   else [verdict, differs] = [`the predictions differ from the saved ones by up to ${withUnit(worst.toExponential(1))}`, true];
   // (The other verdicts say why themselves, or that nothing differs.)
-  const reason = differs && beforeCorrection(saved.savedAt, saved.app?.build) ? changedNumbers(state.preprocess, recipe && [...recipe.steps, recipe.model]) : "";
+  const reason = differs ? correctedSince({ at: saved.savedAt, build: saved.app?.build, preprocess: state.preprocess, recipe }).reason : "";
   status.textContent = [`Opened ${file.name}: ${verdict}.`, reason, ...notes].filter(Boolean).join(" ");
 }
 

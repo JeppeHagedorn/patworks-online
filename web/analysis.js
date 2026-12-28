@@ -1645,21 +1645,13 @@ export const newerFormat = (saved, name) =>
     ? `${name} was saved by a newer version of this page (format ${saved.version}). Open it with the page online, so that it updates; nothing changed.`
     : "";
 
-// Versions of this page before PATworks 1.2.0's rule for channels that repeat one value left rounding noise where a step gives exactly
-// 0, and a scaler made a predictor of it. When the correction was published, and the engines published last before it (their
-// buildId): an offline copy went on with those for a while.
-const CORRECTED_AT = Date.parse("2026-12-24T13:57:34Z");
-const BUILDS_BEFORE = ["41c1ac688f38", "cb7d3c99f29d"];
-/** Whether a log entry (its `at`), or a saved analysis (its savedAt and app.build), is from before that correction. False when it does not say. */
-export const beforeCorrection = (at, build = null) => Date.parse(at) < CORRECTED_AT || BUILDS_BEFORE.includes(build);
-export const NOISE_REMOVED = "Older versions left rounding noise at the last point after a linear baseline, and Autoscale made it a predictor. It is now exactly 0.";
+const NOISE_REMOVED = "Older versions left rounding noise at the last point after a linear baseline, and Autoscale made it a predictor. It is now exactly 0.";
 const CONSTANT_RULE = "This version treats constant channels in another way, as PATworks 1.2.0; that can be the reason.";
 const KEEP_ZERO = ["BandNormalizer", "PeakNormalizer", "VectorNormalizer", "RangeNormalizer", "RangeSelector", "IndexSelector"]; // (a zero stays 0)
 const SCALED = ["pcr", "knn", "knnRegression", "LSSVM", "KernelPLS", "LocallyWeightedPLS", "simca"];
 /**
- * Why a model of before that correction gives other numbers now, or "": of the
- * chain of the page's controls (a token), or of the steps of a recipe as they
- * are saved, its model last. NOISE_REMOVED where the noise was always there: after
+ * CORRECTIONS[0]: of the chain of the page's controls (a token), or of the
+ * steps of a recipe as they are saved, its model last. NOISE_REMOVED where the noise was always there: after
  * a linear baseline, unless a scatter correction or a filter comes between it
  * and the scaling (CONSTANT_RULE after a filter that changes nothing: the
  * last point is not exactly 0 then). (A min-max normalisation keeps the 0 only of spectra that
@@ -1668,7 +1660,7 @@ const SCALED = ["pcr", "knn", "knnRegression", "LSSVM", "KernelPLS", "LocallyWei
  * a recipe that scales in another way it depends on the spectra, so the
  * sentence says "can be".
  */
-export function changedNumbers(token, steps = null) {
+function linearNoise(token, steps) {
   if (!steps) {
     const chain = parsePreprocess(token);
     const kept = chain && (!chain.scatter || ["band", "peak", "vector", "range"].includes(chain.scatter.method));
@@ -1687,6 +1679,58 @@ export function changedNumbers(token, steps = null) {
     ends ||= noise || op === "SplineBaseline" || op === "SNIPBaseline" || (["SavGol", "NorrisWilliamsDerivative"].includes(op) && o.Derivative % 2 === 1 && ["mirror", "reflect"].includes(o.PaddingMode));
   }
   return "";
+}
+
+const HULL_REMOVED = "Older versions left rounding noise at the last point after a rubber band, and scaling made it a predictor. It is now exactly 0.";
+const HULL_RULE = "Older versions could leave rounding noise at the last point after a rubber band, and scaling made it a predictor; that can be the reason.";
+/**
+ * CORRECTIONS[1]. The noise was there for spectra whose last two corners
+ * differ by more than a factor 2 or in sign. After snv() or msc() that is the
+ * rule (HULL_REMOVED), of others it depends on the spectra (HULL_RULE), as
+ * with the controls, whose rubber band comes first. pls1 and
+ * plsda with a scale of their own, Pareto and VAST do not make a predictor of it.
+ */
+function hullNoise(token, steps) {
+  if (!steps) {
+    const chain = parsePreprocess(token);
+    const kept = !chain?.scatter || ["band", "peak", "vector", "range"].includes(chain.scatter.method);
+    return kept && chain?.baseline?.method === "rubberband" && !chain.filter && chain.scaling?.method === "autoscale" ? HULL_RULE : "";
+  }
+  let levelled = false; // each spectrum by itself, so that its ends lie on both sides of 0
+  let noise = "";
+  for (const { op, ...o } of steps) {
+    if (noise && ((op === "StandardScaler" && o.WithStd !== false) || ([...SCALED, "HuberPLS"].includes(op) && o.scale === true))) return noise;
+    if (op === "RubberbandBaseline") noise = levelled ? HULL_REMOVED : HULL_RULE;
+    else if (op === "LinearBaseline") noise &&= HULL_RULE; // (it spreads over the other corners)
+    else if (![...KEEP_ZERO, "NonNegativeClip", "StandardScaler"].includes(op)) noise = "";
+    levelled ||= op === "snv" || op === "MSC";
+  }
+  return "";
+}
+
+/**
+ * The corrections of the engine that change the numbers of a model saved
+ * before them, oldest first. `at`: when it was published; `builds`: the
+ * engines published last before it (their buildId): an offline copy went on
+ * with those for a while; `reason`: why such a model, a chain or the steps of
+ * a recipe, gives other numbers, or ""; `certain`: the reason that is the
+ * cause and not only a possible one; `after`: what left the noise.
+ */
+const CORRECTIONS = [
+  // PATworks 1.2.0's rule for channels that repeat one value: before it, rounding noise was left where a step gives exactly 0, and a scaler made a predictor of it.
+  { at: "2026-12-24T13:57:34Z", builds: ["41c1ac688f38", "cb7d3c99f29d"], reason: linearNoise, certain: NOISE_REMOVED, after: "a linear baseline" },
+  // The rubber band is exactly 0 at the corners of its hull, the last point among them. (A lock says its time alone, so `at` is to be that of the publication.)
+  { at: "2026-12-28T12:00:00Z", builds: ["6b242d96de59", "af65a6002221", "84d23a7ec230"], reason: hullNoise, certain: HULL_REMOVED, after: "a rubber band" },
+];
+/** Whether a log entry (its `at`), or a saved analysis (its savedAt and app.build), is from before a correction (the first one). False when it does not say. */
+export const beforeCorrection = (at, build = null, which = 0) => Date.parse(at) < Date.parse(CORRECTIONS[which].at) || CORRECTIONS.slice(0, which + 1).some(({ builds }) => builds.includes(build));
+/** Why a model of before a correction (the first one) gives other numbers now, or "": of a chain of the page's controls, or of the steps of a recipe as they are saved, its model last. Ask only about numbers that differ. */
+export const changedNumbers = (token, steps = null, which = 0) => CORRECTIONS[which].reason(token, steps);
+/** What was corrected since a model was saved or locked (`at`, `build`; `recipe`: null for a chain of the controls): { reason ("" for nothing), after: what left the noise, for the corrections that are the cause for certain }. */
+export function correctedSince({ at, build = null, preprocess, recipe = null }) {
+  const steps = recipe && [...recipe.steps, recipe.model];
+  const found = CORRECTIONS.map((correction, k) => [beforeCorrection(at, build, k) ? changedNumbers(preprocess, steps, k) : "", correction]).filter(([reason]) => reason);
+  return { reason: found.map(([reason]) => reason).join(" "), after: found.filter(([reason, { certain }]) => reason === certain).map(([, { after }]) => after) };
 }
 
 /**

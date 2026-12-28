@@ -21,7 +21,7 @@
 // Exits non-zero on any failure.
 
 import { readFileSync } from "node:fs";
-import { beforeCorrection, changedNumbers, gapWords, gapsOfParts, onlyInTest, spectraGaps, undefinedLimits } from "../web/analysis.js";
+import { beforeCorrection, changedNumbers, correctedSince, gapWords, gapsOfParts, onlyInTest, spectraGaps, undefinedLimits } from "../web/analysis.js";
 import * as pw from "../web/patworks.js";
 import { launchBrowser, servePage } from "./page_browser.mjs";
 import { synthetic } from "./page_fixtures.mjs";
@@ -236,6 +236,9 @@ section("other columns of a file", async () => {
 // ---------------------------------------------------------------- why a number differs
 const NOISE = "Older versions left rounding noise at the last point after a linear baseline, and Autoscale made it a predictor. It is now exactly 0.";
 const CONSTANT = "This version treats constant channels in another way, as PATworks 1.2.0; that can be the reason.";
+const HULL = "Older versions left rounding noise at the last point after a rubber band, and scaling made it a predictor. It is now exactly 0.";
+const HULL_CAN = "Older versions could leave rounding noise at the last point after a rubber band, and scaling made it a predictor; that can be the reason.";
+const SINCE_HULL = "Since then a rounding fault after a rubber band was corrected, so its test result can differ from the one you saw.";
 const SINCE = "Since then a rounding fault after a linear baseline was corrected, so its test result can differ from the one you saw.";
 
 section("reasons, without a page", async () => {
@@ -276,6 +279,28 @@ section("reasons, without a page", async () => {
     [["2026-12-24T08:33:50.887Z", "41c1ac688f38"], ["2026-12-24T13:57:33Z"], ["2026-12-24T13:57:34Z"], ["2026-12-25T10:00:00Z", "cb7d3c99f29d"], ["2026-12-25T10:00:00Z", "d6a39539c17b"], [undefined], ["soon", null]].map(([at, build]) => beforeCorrection(at, build)),
     [true, true, false, true, false, false, false],
   );
+  // The second correction: a rubber band. The engines before and after it (e8d7214 and this one) gave other predictions of beer for the steps that have HULL here, by 0.004 to 1, and for the others the same to 1e-9.
+  const band = { op: "RubberbandBaseline" };
+  const linearSVM = { op: "LSSVM", kernel: "linear", scale: true };
+  for (const [what, steps, wanted] of [
+    ["SNV, a rubber band, a scaler", [{ op: "snv" }, band, scaler, pls], HULL],
+    ["MSC, a rubber band, LS-SVM", [{ op: "MSC" }, band, linearSVM], HULL],
+    ["SNV, a rubber band, scaled PCR", [{ op: "snv" }, band, { op: "pcr", components: 3, scale: true }], HULL],
+    ["SNV, a rubber band, scaled Huber PLS", [{ op: "snv" }, band, { op: "HuberPLS", components: 3, scale: true }], HULL],
+    ["SNV, a rubber band, a window, a scaler that centres, scaled PCR", [{ op: "snv" }, band, { op: "RangeSelector" }, { ...scaler, WithStd: false }, { op: "pcr", components: 3, scale: true }], HULL],
+    ["a rubber band and a scaler", [band, scaler, pls], HULL_CAN],
+    ["SNV, a rubber band, a linear baseline, a scaler", [{ op: "snv" }, band, { op: "LinearBaseline" }, scaler, pls], HULL_CAN],
+    ["SNV, a rubber band, SNV, a scaler", [{ op: "snv" }, band, { op: "snv" }, scaler, pls], ""],
+    ["SNV, a rubber band, a smoothing, a scaler", [{ op: "snv" }, band, { op: "SavGol", Window: 15, PolyOrder: 2, Derivative: 0, PaddingMode: "nearest" }, scaler, pls], ""],
+    ["SNV, a rubber band, Pareto", [{ op: "snv" }, band, { op: "ParetoScaler" }, pls], ""],
+    ["SNV, a rubber band, PLS that scales", [{ op: "snv" }, band, { ...pls, scale: true }], ""],
+    ["SNV, a rubber band, PLS", [{ op: "snv" }, band, pls], ""],
+    ["SNV and LS-SVM", [{ op: "snv" }, linearSVM], ""],
+  ]) check(`a recipe with ${what}, by the rubber band`, changedNumbers("recipe", steps, 1), wanted);
+  check("the chains of the controls that the rubber band can concern, whose first step it is", chains.filter((token) => changedNumbers(token, null, 1) !== "").sort(), ["", "band(1100,1300)", "peak(1200)", "vector(1)", "vector(2)", "range(minmax)", "range(max)"].map((s) => ["rubberband", s, "autoscale"].filter(Boolean).join(">")).sort());
+  check("before the second correction: by the time, by the build of an offline copy, those of the first too", [["2026-12-28T09:00:00Z", "84d23a7ec230"], ["2027-01-05T09:00:00Z", "84d23a7ec230"], ["2027-01-05T09:00:00Z", "cb7d3c99f29d"], ["2027-01-05T09:00:00Z", "0123456789ab"], [undefined]].map(([at, build]) => beforeCorrection(at, build, 1)), [true, true, true, false, false]);
+  const two = { recipe: { steps: [{ op: "LinearBaseline" }, scaler, { op: "snv" }, band], model: linearSVM }, preprocess: "recipe" };
+  check("a model that both corrections concern is told both", [correctedSince({ at: "2026-12-20T00:00:00Z", ...two }), correctedSince({ at: "2026-12-27T00:00:00Z", ...two }), correctedSince({ at: "2027-01-05T00:00:00Z", ...two })], [{ reason: `${NOISE} ${HULL}`, after: ["a linear baseline", "a rubber band"] }, { reason: HULL, after: ["a rubber band"] }, { reason: "", after: [] }]);
   const of = { rows: 4, components: 3 };
   check("which limits a model does not have", [
     undefinedLimits({ t2: 1, t2Calibration: 1, q: 1 }, { ...of, own: true }),
@@ -416,6 +441,25 @@ section("a model locked before the correction", async () => {
     check(`${what}: opened again, it says ${wanted ? "that its test result can differ" : "nothing of a fault"}`, [/ opened with the model locked here /.test(status), status.includes(SINCE)], [true, wanted]);
     await context.close();
   }
+  // A rubber band after SNV comes with a recipe alone.
+  const { settings } = frozen("v4-hull-figures");
+  const method = { schema: "patworks.recipe", version: 1, steps: [...settings.recipe.steps, settings.recipe.model], input: { axisUnit: "nm", window: { from: 400, to: 2250 }, response: "original extract", responseUnit: "% Plato" }, validation: { rows: 40, method: "venetian", folds: 5, blockSize: 1, seed: 0 } };
+  for (const [what, at, wanted] of [["SNV, a rubber band and LS-SVM, locked before", "2026-12-27T09:00:00Z", true], ["... locked after it", "2027-01-05T09:00:00Z", false]]) {
+    const context = await newContext();
+    const page = await watched(context);
+    await page.clock.setFixedTime(new Date(at));
+    await page.goto(`${origin}/?blind=1`);
+    await page.waitForFunction(() => globalThis.patworksPage?.engine().worker && globalThis.patworksPage.engine().drawn > 0, null, { timeout: 60000 });
+    await idle(page);
+    await openRecipe(page, method, "hull.json");
+    await click(page, "reveal");
+    check(`${what}: locked`, (await page.evaluate(() => globalThis.patworksPage.state().exposures.map((entry) => entry.how))).includes("locked"));
+    await page.close();
+    const again = await go(context);
+    const status = await again.textContent("#file-status");
+    check(`${what}: opened again, it says ${wanted ? "that its test result can differ" : "nothing of a fault"}`, [/ opened with the model locked here /.test(status), status.includes(SINCE_HULL), status.includes(SINCE)], [true, wanted, false]);
+    await context.close();
+  }
 });
 
 /** The Monitoring view with a saved analysis as its calibration: what it says, and what of it is an alarm. */
@@ -440,6 +484,8 @@ section("numbers that differ, in the Monitoring view", async () => {
   await view.click("#chart-run");
   await view.waitForFunction(() => /does not reproduce old\.json/.test(document.getElementById("chart-text").textContent), null, { timeout: 60000 });
   check("... nor on its charts", await view.evaluate(() => [...document.querySelectorAll("#chart-text .alarm")].map((el) => el.textContent).filter((text) => /reproduce/.test(text))), []);
+  const hull = await calibrated(view, frozen("v4-hull-autoscale-figures"), "hull.json");
+  check("a file from before the rubber band's correction, after MSC and before a scaler: why, and no alarm", [/differ by up to \d/.test(hull[0]), hull[0].includes(HULL), hull[0].includes(OTHER), hull[1]], [true, true, false, []]);
   check("... the same made after the correction: an alarm, as before", says(await calibrated(view, later(old), "later.json")), [true, false, true, 1]);
   const recipe = await calibrated(view, scaledRecipe, "recipe.json");
   check("a recipe with a model that scales, from before: what can be the reason, and still an alarm", [recipe[0].includes(CONSTANT), ...says(recipe)], [true, true, false, false, 1]);

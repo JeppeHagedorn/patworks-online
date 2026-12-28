@@ -1,0 +1,199 @@
+{
+ "schema": "patworks.analysis",
+ "version": 4,
+ "requires": [
+  "recipe"
+ ],
+ "savedAt": "2026-12-28T10:46:27.178Z",
+ "app": {
+  "api": 1,
+  "engine": "0.1.0",
+  "build": "84d23a7ec230"
+ },
+ "study": {
+  "name": "beer",
+  "sha256": "a07c00fb7a3938e0a7e2359cbc9e8bfefb1902b5dbc8a0430ff2fe2f7a35120f"
+ },
+ "settings": {
+  "preprocess": "recipe",
+  "recipe": {
+   "name": "made-up steps.json",
+   "steps": [
+    {
+     "op": "snv",
+     "version": 1,
+     "ddof": 0
+    },
+    {
+     "op": "RubberbandBaseline",
+     "version": 1
+    }
+   ],
+   "model": {
+    "op": "LSSVM",
+    "version": 1,
+    "gamma": 10,
+    "kernel": "linear",
+    "kernelScale": "auto",
+    "degree": 3,
+    "coef0": 1,
+    "scale": true,
+    "cacheSizeMB": 128
+   }
+  },
+  "model": "LSSVM",
+  "from": 400,
+  "to": 2250,
+  "cvMethod": "venetian",
+  "folds": 5,
+  "seed": 7201,
+  "lv": 1,
+  "numComponents": 1,
+  "pcX": 1,
+  "pcY": 2,
+  "view": "raw",
+  "showTest": true,
+  "excluded": [],
+  "excludedRanges": []
+ },
+ "selected": null,
+ "script": "// PATworks: SNV, PLS1, 400–2250 nm, venetian blinds cross-validation.\nconst pw = await import(\"./patworks.js\");\nawait pw.load();\nconst data = (await pw.datasets.load(\"beer\")).window(400, 2250);\nconst cal = data.role(\"calibration\");\nconst test = data.role(\"test\");\n\n// 7 latent variables: the lowest RMSECV of 1-10 on the calibration folds, now fixed.\nconst template = pw.pipeline(pw.snv(), pw.pls({ components: 7, scale: false }));\nconst cv = await pw.crossValidate(template, cal, { method: \"venetian\", folds: 5, blockSize: 1 });\nconst fitted = await template.fit(cal);\nconst evaluation = await pw.evaluate(test, await fitted.predict(test));\nfitted.dispose();\n\nconsole.log({ rmsecv: cv.rmse, rmsep: evaluation.rmse, bias: evaluation.bias, r2: evaluation.r2 });\nconsole.table(evaluation.rows);\n({ cv, evaluation });",
+ "blind": {
+  "blind": true,
+  "revealed": false,
+  "audit": true,
+  "exposures": []
+ },
+ "curation": {
+  "log": []
+ },
+ "results": {
+  "rmsecv": 0.6692872023556632,
+  "foldIds": [
+   0,
+   1,
+   2,
+   3,
+   4,
+   0,
+   1,
+   2,
+   3,
+   4,
+   0,
+   1,
+   2,
+   3,
+   4,
+   0,
+   1,
+   2,
+   3,
+   4,
+   0,
+   1,
+   2,
+   3,
+   4,
+   0,
+   1,
+   2,
+   3,
+   4,
+   0,
+   1,
+   2,
+   3,
+   4,
+   0,
+   1,
+   2,
+   3,
+   4
+  ],
+  "outOfFoldPredictions": [
+   3.9826234331266734,
+   6.090715600050332,
+   7.774863578280022,
+   9.056354534229405,
+   9.411796266488688,
+   10.439354073425896,
+   10.40181165271254,
+   10.319403890289863,
+   11.199605967642427,
+   10.308869424997143,
+   10.548804648545731,
+   10.44640094475381,
+   10.713718809713583,
+   10.604777559990813,
+   10.653769848208007,
+   10.524816668410939,
+   10.704936692924909,
+   10.835742281178497,
+   10.957801463948167,
+   10.675400294054105,
+   11.089212127406173,
+   11.133259118153726,
+   11.005610540429549,
+   10.872791082412487,
+   11.355270883766302,
+   11.334022263680465,
+   11.0828470113028,
+   11.60194305240322,
+   11.20095053831195,
+   11.76026760182708,
+   11.229281714184905,
+   8.688027922223517,
+   12.416808177688,
+   12.485978708926208,
+   12.893457656960308,
+   12.882902939277347,
+   13.55672088431217,
+   15.16273289121036,
+   16.023961814869786,
+   18.32650231381855
+  ],
+  "testPredictions": [
+   4.486334531487925,
+   7.700011840426205,
+   10.259826970118617,
+   10.54577281298988,
+   9.918372352827292,
+   10.149935992462755,
+   10.69988464201813,
+   10.778672254019938,
+   10.676042978933072,
+   10.705050343373596,
+   11.140945794494568,
+   11.314802402070962,
+   10.965747639345375,
+   11.481521888096506,
+   11.816494706741047,
+   11.8266806884466,
+   12.622023465492695,
+   13.12810659391188,
+   15.411744411247213,
+   15.67857426928169
+  ],
+  "statistics": {
+   "calibration": {
+    "n": 40,
+    "rmse": 0.00022458460511929615,
+    "bias": 6.150635556423367e-15,
+    "sep": 0.0002274456708452512,
+    "r2": 0.999999991298522,
+    "referenceSD": 2.4382664425644687,
+    "rpd": 10856.783532732781
+   },
+   "crossValidation": {
+    "n": 40,
+    "rmse": 0.6692872023556632,
+    "bias": -0.0806470655965886,
+    "sep": 0.6728747435903464,
+    "r2": 0.9227216033742526,
+    "referenceSD": 2.4382664425644687,
+    "rpd": 3.643079434333423
+   }
+  }
+ }
+}

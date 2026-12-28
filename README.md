@@ -3145,7 +3145,8 @@ ends. Before, rounding (2·10⁻¹⁶) could stay in the last channel of a spect
 whose last two corners differ by more than a factor 2 or in sign, as after SNV or
 MSC; of the beers as measured none did. In the spectra this is nothing, but what divides each
 channel by its standard deviation made a predictor of full size of it:
-`standardScale()`, `lssvm()`, `svr()` and `gaussianProcess()`. **Such a model, run
+`standardScale()`, `lssvm()`, `svr()`, `gaussianProcess()`, `svmda()` and `oneClassSvm()`, and with
+`scale: true` `pcr()`, `huberPls()`, `kernelPls()`, `locallyWeightedPls()`, `simca()` and the two k-NN models. **Such a model, run
 again from an old script, recipe or saved study, gives other numbers than before.** On beer,
 RMSECV of 5 folds after `snv()` and `rubberband()`:
 
@@ -3158,12 +3159,22 @@ RMSECV of 5 folds after `snv()` and `rubberband()`:
 | `gaussianProcess()` | 0.4061 | 0.4043 |
 | `standardScale()`, `pls({ components: 4 })` | 3.6796 | 4.5416 |
 
-Predictions of the test beers move by up to 0.09 % extract, after `msc()` too. The
-numbers of now are the right ones, also where they are worse: without the last
+With the models of the table predictions of the test beers move by up to 0.09 % extract, after `msc()` too.
+`standardScale()` before `robustPls()` moves them far more: by up to 0.6 with 3 components
+and more than 5 with 1, and the RMSECV with 4 goes from 2.8 to 19.1. Of `svmda()` and
+`oneClassSvm()` the values change in the fourth or fifth decimal. The numbers of now are the right ones, also where they are worse: without the last
 channel every one of these models gives the same, and gave it before. The lower ones came from a
 channel that holds nothing but rounding. `pls()` and `pcr()` without a scaler, and
-`pls({ scale: true })`, give what they gave. The page does not say this when it
-opens a study from before.
+`pls({ scale: true })`, give what they gave.
+
+The page and the Monitoring view say this, as of the linear baseline above, when they open an
+analysis from before whose numbers differ: as the cause where `snv()` or `msc()` comes
+before the rubber band (the Monitoring view then gives no alarm), as a possible one where
+the spectra decide it, which is so for the controls too, whose rubber band comes first. A
+study whose model was locked before says that its test result can differ. The
+corrections, each with its date and the engines published last before it, are `CORRECTIONS` in
+`web/analysis.js`. `tools/check_saved_analyses.mjs` opens four analyses that the page of
+before saved, `tools/check_gaps_page.mjs` tries the chains, the Monitoring view and the lock.
 
 ### Flat spectra
 
@@ -6957,6 +6968,9 @@ that it cannot tell. `writeValidationReport` and `writeModelReport` do the same.
 A reference that was filled in since the cross-validation or the search, of rows that
 it did not score for want of one, is flagged by `report.calibration` with the rows, of
 several responses once none of them is missing there; `writeValidationReport` refuses it.
+A search of another response than the report is of is shown and flagged; a
+cross-validation, a bootstrap or a model of another is refused. A response is found by its
+name in capitals or not, but where the data have "CO" and "Co" as it is written.
 Spectra that neither set has are not called test samples:
 the report says that it cannot tell, and is refused while results are held back. Two test sets that differ only in
 what is dropped give the same page and files, to the byte. Without a log the report
@@ -6968,9 +6982,6 @@ results (of the study on screen, of beer behind a file, of the file under a spli
 with other columns), a report holds back those of every test set, but for samples
 that it knows as others: with the ID and the spectrum, number for number, of one whose
 results the page shows, whole or in the window of the model on screen. So the same samples under other names, averaged, cut or
-A search of another response than the report is of is shown and flagged; a
-cross-validation, a bootstrap or a model of another is refused. A response is found by its
-name in capitals or not, but where the data have "CO" and "Co" as it is written.
 renumbered are held back too; and so are shown samples that are cut or averaged, and
 those of an unrelated study, for which the
 report names the way out, `confirmation: false`. Hidden samples in `cal` or in the
