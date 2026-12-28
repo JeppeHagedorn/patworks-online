@@ -4144,12 +4144,97 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
     };
   }
 
+  /** What a pixel can be called, and in which colour. */
+  const CALLS = [["clutter", "zero"], ["possible", 3], ["detected", 1], ["no-call", 2], ["excluded", null]];
+
+  /**
+   * targetDetection(result, { target, title, subtitle }): what
+   * pw.iterativeTargetDetection(), applyTargetDetection() or scoreTargetTiles()
+   * found of one target (plotting.plotTargetDetection): its standardised
+   * score, the decision, and the Q residual, of every pixel of an image (where
+   * the result has an imageSize), or by the number of the spectrum. `target`:
+   * its name, or its number, counted from 1. Pixels that were left out stay
+   * open.
+   */
+  function targetDetection(result, options = {}) {
+    const name = "plots.targetDetection()";
+    onlyOptions(name, options, ["target", "title", "subtitle"]);
+    const { target = 1 } = options;
+    const id = "patworks:plotting:PlotResult";
+    awaited(name, result, "result", id);
+    const { scores, classifications, targetNames, qResiduals, qLimit, imageSize = null } = isObject(result) ? result : {};
+    if (!isList(scores?.X) || !Array.isArray(classifications) || !Array.isArray(targetNames) || !isList(qResiduals) || typeof qLimit !== "number") throw refuse("INVALID_OPTION", `${name} takes the result of pw.iterativeTargetDetection(), pw.applyTargetDetection() or pw.scoreTargetTiles(); got ${gotten(result)}.`, id);
+    const { rows, cols } = scores;
+    if (!rows || scores.X.length !== rows * cols || targetNames.length !== cols || classifications.length !== rows || qResiduals.length !== rows) throw refuse("SHAPE_MISMATCH", `The parts of the result given to ${name} are not of one number of spectra and targets.`, id);
+    const at = typeof target === "string" ? targetNames.indexOf(target) : Number.isInteger(target) && target >= 1 && target <= cols ? target - 1 : -1;
+    if (at < 0) throw refuse("INVALID_OPTION", `target of ${name} is the name of a target (${targetNames.join(", ")}) or its number, counted from 1; got ${shown(target)}.`, "patworks:plotting:PlotTarget");
+    if (imageSize !== null && !(isList(imageSize) && imageSize.length === 2 && Array.prototype.every.call(imageSize, (v) => Number.isInteger(v) && v >= 1) && imageSize[0] * imageSize[1] === rows)) throw refuse("SHAPE_MISMATCH", `The imageSize of the result given to ${name} is not that of ${rows} pixels.`, "patworks:plotting:PlotImageSize");
+    const codes = classifications.map((calls) => CALLS.findIndex(([call]) => call === calls[at]));
+    if (codes.includes(-1)) throw refuse("INVALID_OPTION", `${name} does not know the call ${shown(classifications[codes.indexOf(-1)][at])}.`, "patworks:plotting:PlotClass");
+    if (imageSize && 3 * rows > LIMITS.values) throw refuse("TOO_LARGE", `${name} draws images of up to ${Math.floor(LIMITS.values / 3)} pixels, and this one has ${rows}: take a part of it.`);
+    const out = codes.map((code) => code === 4);
+    const score = Float64Array.from(codes, (_, i) => (out[i] ? NaN : scores.X[i * cols + at]));
+    const residual = Float64Array.from(qResiduals, (v, i) => (out[i] ? NaN : v));
+    const counts = CALLS.map((_, k) => codes.reduce((total, code) => total + (code === k), 0));
+    const heading = headings(name, options, { title: targetNames[at] });
+    const ids = result.ids ?? null;
+    const [height, width] = imageSize ?? [];
+    const what = ["Standardised score", "Decision", "Q residual"];
+    const ofLimit = Number.isFinite(qLimit) ? ` (limit ${numberText(qLimit)})` : "";
+    const notes = [];
+    let panels;
+    if (imageSize) {
+      // The spectra lie down the first column of the image, then down the second; a map takes them along its rows.
+      const spots = Int32Array.from({ length: rows }, (_, i) => (i % width) * height + Math.floor(i / width));
+      const names = Array.from(spots, (i) => (ids ? ids[i] : `Row ${(i % height) + 1}, column ${Math.floor(i / height) + 1}`));
+      const [x, y] = [width, height].map((n) => Array.from({ length: n }, (_, k) => k + 1));
+      const axes = () => ({ aspect: "equal", height: 320, x: { label: "Pixel column", domain: [0.5, width + 0.5], whole: true }, y: { label: "Pixel row", domain: [height + 0.5, 0.5], whole: true } });
+      const map = (title, values) => ({ title, ...axes(), scale: { map: "sequential", domain: rangeOf(values) ?? [0, 0], label: title }, marks: [{ mark: "cells", x: x.slice(), y: y.slice(), values: Float64Array.from(spots, (i) => values[i]), names, rows: spots }] });
+      panels = [map(what[0], score), { title: what[1], ...axes(), marks: [{ mark: "cells", x, y, codes: Uint8Array.from(spots, (i) => codes[i]), kinds: CALLS.map(([label, colour]) => ({ label, colour })), what: what[1], names, rows: spots }] }, map(`${what[2]}${ofLimit}`, residual)];
+    } else {
+      // Of more than a panel holds, clutter and what was left out give way first.
+      const those = (...of) => codes.flatMap((code, i) => (of.includes(code) ? [i] : []));
+      const told = those(1, 2, 3);
+      const chosen = (told.length < POINTS.most ? [...told, ...spread([those(0), those(4)], POINTS.most - told.length)] : spread([those(2), those(1), those(3)], POINTS.most)).sort((a, b) => a - b);
+      if (chosen.length < rows) notes.push(`${chosen.length} of ${rows} spectra are drawn, ${told.length < POINTS.most ? "every one that is not clutter among them" : "evenly spread, without the clutter"}; the table has all.`);
+      const x = { label: "Number of the spectrum", domain: [0.5, rows + 0.5], whole: true };
+      // (The clutter small and behind, or many of it hide the few that count.)
+      const points = (values) => [[true, 0, 4], [false, 1, 2, 3]].flatMap(([small, ...of]) => {
+        const some = chosen.filter((i) => of.includes(codes[i]));
+        return some.length ? [{ mark: "points", x: Float64Array.from(some, (i) => i + 1), y: Float64Array.from(some, (i) => values[i]), colour: some.map((i) => (codes[i] === 0 ? "muted" : CALLS[codes[i]][1] ?? "missing")), thin: small && rows > 200, names: some.map((i) => (ids ? ids[i] : `Spectrum ${i + 1}`)), rows: some }] : [];
+      });
+      panels = [
+        { title: what[0], height: 220, x, y: { label: what[0], domain: roomy(rangeOf(score)) }, marks: points(score) },
+        { title: what[1], height: 220, x: { ...x }, y: { label: what[1], domain: [0.5, 5.5], categories: CALLS.map(([call]) => call) }, marks: points(codes.map((code) => code + 1)) },
+        { title: what[2], height: 220, x: { ...x }, y: { label: what[2], domain: roomy(rangeOf(residual, ofLimit ? [qLimit] : [])) }, marks: [...points(residual), ...(ofLimit ? [{ mark: "rule", axis: "y", at: qLimit, colour: "limit", dash: true }] : [])] },
+      ];
+    }
+    const present = CALLS.flatMap(([label, colour], k) => (counts[k] ? [{ label: `${label} (${counts[k]})`, colour: imageSize ? colour : colour === "zero" ? "muted" : colour ?? "missing", shape: imageSize ? "square" : "circle" }] : []));
+    return {
+      figure: FORM,
+      kind: "targetDetection",
+      title: heading.title,
+      subtitle: heading.subtitle ?? [{ "iterative-scene": "background and limits from this scene", calibrated: "background and limits of an earlier scene" }[result.decisionMode], imageSize ? `${height} × ${width} pixels` : counted(rows, "spectrum").replace("spectrums", "spectra")].filter(Boolean).join("  ·  "),
+      panels,
+      legend: [...present.filter(({ colour }) => colour !== null), ...(!imageSize && ofLimit ? [{ label: `Q limit ${numberText(qLimit)}`, colour: "limit", shape: "dash" }] : [])],
+      card: [`Detected ${counts[2]} of ${rows - counts[4]}${counts[1] ? `, possible ${counts[1]}` : ""}${counts[3] ? `, no call ${counts[3]}` : ""}`],
+      ...((counts[4] || notes.length) && { note: [...(counts[4] ? [`${counts[4]} ${counts[4] === 1 ? "was" : "were"} left out, and ${imageSize ? (counts[4] === 1 ? "is" : "are") + " open" : "have no score"}.`] : []), ...notes].join(" ") }),
+      says: `${targetNames[at]} in ${imageSize ? `an image of ${height} by ${width} pixels` : `${rows} spectra`}: ${CALLS.flatMap(([call], k) => (counts[k] ? [`${counts[k]} ${call}`] : [])).join(", ")}.`,
+      tables: [{ name: "Detection", columns: [
+        ...(ids ? [{ name: "Sample", values: ids.slice() }] : []),
+        ...(imageSize ? [{ name: "Row", values: codes.map((_, i) => (i % height) + 1), quiet: true }, { name: "Column", values: codes.map((_, i) => Math.floor(i / height) + 1), quiet: true }] : [{ name: "Number", values: codes.map((_, i) => i + 1), quiet: true }]),
+        { name: "Score", values: score }, { name: "Decision", values: codes.map((code) => CALLS[code][0]) }, { name: "Q", values: residual },
+      ] }],
+      info: { target: targetNames[at], targetIndex: at, imageSize: imageSize && Array.from(imageSize), qLimit, counts: Object.fromEntries(CALLS.map(([call], k) => [call, counts[k]])) },
+    };
+  }
+
   // Each on copies of what it is given, taken as it is called.
   return Object.fromEntries(Object.entries({
     spectra, scores, predicted,
     loadings, loadingsHeatmap, scree, correlation, biplot, correlationLoadings,
     coefficients, importance, contributions, stability, regions, bootstrap,
     splits, cvSchemes, cvCurve, candidates, searchPath, tuning, screening, preprocessing, pipeline: pipelineFigure,
-    shapley, effects, embedding, multiwayLoadings,
+    shapley, effects, embedding, multiwayLoadings, targetDetection,
   }).map(([name, make]) => [name, async (...given) => make(...given.map((value) => stable(value)))]));
 }

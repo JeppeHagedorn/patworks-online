@@ -2402,6 +2402,40 @@ console.log(`\nplots.multiwayLoadings(): PATworks' own test\n`);
   await refusedAs("another mode, axis or model", [[() => draw(model, { mode: 4 }), "patworks:plot:Mode"], [() => draw(model, { mode: 2, axis: [1, 2] }), "patworks:plot:Axis"], [() => draw(model, { components: 3 }), "patworks:plot:Components"], [() => draw(pw.parafac({ numComponents: 2 })), id], [() => draw(cal), id], [() => draw(pw.parafac({ numComponents: 2 }).fit(array)), id, /write await/]]);
 }
 
+console.log(`\nplots.targetDetection(): PATworks' own tests, and a real detection\n`);
+{
+  const { result: given, maps, rows: byRow } = later.detection;
+  const { targetDetection: draw } = pw.plots;
+  const result = (more = {}) => ({ ...given, scores: { X: Float64Array.from(given.scores.flat()), rows: 6, cols: 2 }, qResiduals: Float64Array.from(given.qResiduals), ...more });
+  const nulls = (list) => Array.from(list, (v) => (Number.isNaN(v) ? null : v));
+  const figure = await draw(result(), { target: 2 });
+  sound("an image", figure);
+  const cells = marksOf(figure, "cells");
+  is("score, decision and Q of the second target, every pixel in its place", [nulls(cells[0].values), Array.from(cells[1].codes, (code) => code + 1), nulls(cells[2].values)], [maps.score, maps.decision, maps.q]);
+  is("... rows counted downwards, the limit in the title", [figure.panels[0].y.domain, figure.panels[2].title, figure.title, cells[0].names[1]], [[2.5, 0.5], "Q residual (limit 4.5)", "PS", "Row 1, column 2"]);
+  const list = await draw(result({ imageSize: null }));
+  sound("spectra by their number", list);
+  const [score, decision, q] = ["Score", "Decision", "Q"].map((name) => column(list.tables[0], name));
+  is("without an imageSize by the number of the spectrum, with the limit of Q", [nulls(score), decision.map((call) => ["clutter", "possible", "detected", "no-call", "excluded"].indexOf(call) + 1), marksOf(list, "rule")[0].at, list.panels[1].y.categories, Number.isNaN(q[5])], [byRow.score, byRow.decision, given.qLimit, ["clutter", "possible", "detected", "no-call", "excluded"], true]);
+  is("a target by its name", (await draw(result(), { target: "PS" })).tables, figure.tables);
+  await refusedAs("another target, size, call or result", [[() => draw(result(), { target: 3 }), "patworks:plotting:PlotTarget"], [() => draw(result({ imageSize: [3, 3] })), "patworks:plotting:PlotImageSize"], [() => draw(result({ classifications: Array(6).fill(["what", "what"]) })), "patworks:plotting:PlotClass"], [() => draw({}), "patworks:plotting:PlotResult"], [() => draw(result({ targetNames: ["one"] })), "patworks:plotting:PlotResult"]]);
+  // 12 x 10 pixels, a target in three of them.
+  const target = Array.from({ length: 30 }, (_, j) => 0.2 + Math.exp(-(((j - 15) / 2) ** 2)));
+  const at = [15, 16, 70];
+  const pixels = Array.from({ length: 120 }, (_, i) => target.map((v, j) => 1 + 0.3 * (1 + Math.sin(i)) * (j / 30) + 0.01 * Math.sin(12.9898 * (i * 30 + j)) * (((i * 31 + j * 17) % 13) / 13) + (at.includes(i) ? 0.5 * v : 0)));
+  const mask = pixels.map((_, i) => i !== 119);
+  const found = await pw.iterativeTargetDetection(pixels, [target], { imageSize: [12, 10], mask, targetNames: ["polymer"] });
+  for (const [what, one] of [["found in a scene", found], ["of a fitted detector", await pw.applyTargetDetection(found.model, pixels, { imageSize: [12, 10], mask })], ["in strips", await pw.scoreTargetTiles(found.model, pixels, { imageSize: [12, 10], mask, tileHeight: 5 })], ["of a dataset", await pw.applyTargetDetection(found.model, pixels)]]) {
+    const drawn = await draw(one);
+    sound(what, drawn);
+    const { counts } = drawn.info;
+    const [table] = drawn.tables;
+    is(`${what}: the calls and the numbers of the result`, [counts.detected >= 3, column(table, "Decision"), column(table, "Score").every((v, i) => (one.classifications[i][0] === "excluded" ? Number.isNaN(v) : v === one.scores.X[i]))], [true, one.classifications.map(([call]) => call), true]);
+  }
+  const spot = marksOf(await draw(found), "cells")[1];
+  is("a real pixel lies in its row and column", at.map((i) => spot.codes[(i % 12) * 10 + Math.floor(i / 12)]), [2, 2, 2]);
+}
+
 const shares = Array.from(cal.axis, (_, j) => (j % 11) / 10);
 await called("plots.stability(): the arguments of a call", (d) => pw.plots.stability(shares, d, { threshold: 0.7 }), { data: cal });
 await called("plots.regions(): the arguments of a call", (d) => pw.plots.regions(shares.map((v) => v > 0.7), d), { data: cal });
@@ -2428,6 +2462,8 @@ const mapped = await pw.umap({ numNeighbors: 4, maxIterations: 10 }).fit(cal);
 await called("plots.embedding(): the arguments of a call", (d) => pw.plots.embedding(mapped, d, { colorBy: Array.from(cal.y, (v) => (v > 11 ? "strong" : "light")) }), { data: cal });
 const cube = await pw.parafac({ numComponents: 1 }).fit({ data: Array.from({ length: 60 }, (_, k) => 1 + Math.sin(k)), shape: [5, 4, 3] });
 await called("plots.multiwayLoadings(): the arguments of a call", () => pw.plots.multiwayLoadings(cube, { axis: [1, 2, 3, 4] }), { data: cal });
+const onTarget = { scores: { X: Float64Array.from([1, 6, 3, 0]), rows: 4, cols: 1 }, classifications: [["clutter"], ["detected"], ["possible"], ["excluded"]], targetNames: ["one"], qResiduals: Float64Array.from([1, 2, 1, 0]), qLimit: 3, imageSize: [2, 2] };
+await called("plots.targetDetection(): the arguments of a call", () => pw.plots.targetDetection(onTarget), { data: cal });
 {
   // Predictions, reference and options, changed right after the call.
   const given = () => [{ mine: Array.from(cal.y, (v) => v + 0.5), "cross-validation": Array.from(cal.y, (v) => 2 * v) }, new pw.Dataset({ ...cal, y: cal.y.slice() }), { metrics: "compact", title: "Mine" }];
@@ -2505,8 +2541,9 @@ await called("plots.multiwayLoadings(): the arguments of a call", () => pw.plots
     "embedding(map)": () => pw.plots.embedding(mapped),
     "embedding(map, data)": () => pw.plots.embedding(mapped, cal, { colorBy: "response" }),
     "multiwayLoadings(model)": () => pw.plots.multiwayLoadings(cube, { mode: 1 }),
+    "targetDetection(result)": () => pw.plots.targetDetection(onTarget),
   };
-  const held = () => JSON.stringify([cal, beer, ofBeer.trainIds, pca.trainIds, pca.scores, cv.predictions, ofBeer.keptColumns, ofBeer.outputAxis, ofBeer.calibration.ids, kindsOfBeer.scores, kindsOfBeer.outputAxis, chosen, search.supportMask, search.intervals, resampled, ofBeer.coef, pca.axis, pca.components, pca.explainedVarianceRatio, divided, searched.results, searched.candidates, screened.models, screened.elitePool, parts, effect, mapped.embedding, mapped.trainIds, cube.factors, cube.modeSizes]);
+  const held = () => JSON.stringify([cal, beer, ofBeer.trainIds, pca.trainIds, pca.scores, cv.predictions, ofBeer.keptColumns, ofBeer.outputAxis, ofBeer.calibration.ids, kindsOfBeer.scores, kindsOfBeer.outputAxis, chosen, search.supportMask, search.intervals, resampled, ofBeer.coef, pca.axis, pca.components, pca.explainedVarianceRatio, divided, searched.results, searched.candidates, screened.models, screened.elitePool, parts, effect, mapped.embedding, mapped.trainIds, cube.factors, cube.modeSizes, onTarget]);
   const before = held();
   const reached = [];
   for (const [what, call] of Object.entries(calls)) {

@@ -936,6 +936,46 @@ const highest = (c) => { const line = Array.from(values.slice(25 * (c - 1), 25 *
 print([1, 2].map((c) => `component ${c} is highest at ${highest(c)} nm`).join("; "));
 ```
 
+## plotTargetDetection
+
+- Title: figure of a material found in an image
+- Stage: explore
+- Purpose: Draws where a target was found: its score, the decision and the residual of every pixel, or of every spectrum in a list.
+- Use it when: You ran iterativeTargetDetection, or a fitted detector on the next image, and want to see where the material lies. Specks in one place are more likely a particle than single pixels strewn over the image, which look like false alarms. Compare the three: a pixel with a high score and a high residual holds something, but perhaps not your target. "No-call" in a region of its own is another material: look at its spectra.
+- Not when: You need numbers of particles or an amount: the figure counts pixels only. The colours of the score run from the lowest to the highest of this image, so an image without the target looks as lively as one with it: read the decision. How often such calls are wrong needs images of which you know the truth (detectionPerformance).
+- Also called: detection map, chemical image, score map, decision map, find material, hyperspectral, figure, chart
+- Script name: plots.targetDetection
+- Needs: pure spectra
+- Compare with: iterativeTargetDetection, applyTargetDetection, scoreTargetTiles
+- Evidence: plots_patworks.json#later.detection
+
+| Option | What it does | Unit | Default | Start with |
+| --- | --- | --- | --- | --- |
+| target | Which target: its name, or its number, counted from 1 | | 1 | its name |
+
+<!-- expect: detected \d+ pixels, the first in row 5 and column 6 -->
+```js
+// A made-up image of 20 x 20 pixels with a speck of a target of 3 x 3 pixels in it.
+let state = 11;
+const random = () => (state = (state * 48271) % 2147483647) / 2147483647;
+const channels = Array.from({ length: 40 }, (_, j) => j);
+const target = channels.map((j) => 0.2 + Math.exp(-(((j - 20) / 2.5) ** 2)));
+const inSpeck = (row, column) => row >= 5 && row <= 7 && column >= 6 && column <= 8;
+// The pixels of an image stand column by column: down the first, then down the second.
+const spectra = Array.from({ length: 400 }, (_, i) => {
+  const [row, column] = [(i % 20) + 1, Math.floor(i / 20) + 1];
+  const level = 0.8 + 0.4 * random();
+  return channels.map((j) => level * (1 + 0.02 * j) + 0.01 * (random() + random() - 1) + (inSpeck(row, column) ? 0.4 * target[j] : 0));
+});
+const other = channels.map((j) => 0.2 + Math.exp(-(((j - 8) / 2.5) ** 2))); // is not in the image
+const found = await pw.iterativeTargetDetection(spectra, [target, other], { imageSize: [20, 20], targetNames: ["polymer", "starch"] });
+const figure = await pw.plots.targetDetection(found, { target: "polymer" });
+plot(figure);
+const [row, column, , decision] = figure.tables[0].columns.map(({ values }) => values);
+const first = decision.indexOf("detected");
+print(`detected ${figure.info.counts.detected} pixels, the first in row ${row[first]} and column ${column[first]}`);
+```
+
 ## predicted+PredictedVsActualPlot
 
 - Title: figure of predicted and measured values

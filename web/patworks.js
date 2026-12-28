@@ -20796,5 +20796,6 @@ export const plots = Object.freeze({
   effects: (...args) => viaPart(plotPart, "effects", args, false),
   embedding: (...args) => viaPart(plotPart, "embedding", args, false),
   multiwayLoadings: (...args) => viaPart(plotPart, "multiwayLoadings", args, false),
+  targetDetection: (...args) => viaPart(plotPart, "targetDetection", args, false),
 });
 // ============================================================ end of plots

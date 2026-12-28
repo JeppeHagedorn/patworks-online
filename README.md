@@ -6161,6 +6161,7 @@ plot(await pw.plots.shapley(parts, cal, { view: "sample", sample: "C3" }));  // 
 plot(await pw.plots.effects([pdp, ale], cal));                               // the prediction over one variable
 plot(await pw.plots.embedding(await pw.umap().fit(cal), beer.role("test"), { showReference: true }));    // new samples on a map
 plot(await pw.plots.multiwayLoadings(parafac, { mode: 2, axisLabel: "Emission (nm)" }));
+plot(await pw.plots.targetDetection(detection, { target: "polymer" }));      // score, decision and Q of an image
 ```
 
 PATworks' plots (`patworks.plot`, `patworks.plotting`), one after the other: the
