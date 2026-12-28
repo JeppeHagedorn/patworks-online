@@ -439,6 +439,33 @@ function roomOf(chart, m, i) {
   const [top, bottom] = side(m.y0[i], m.y1[i], (v) => chart.sy(v));
   return { x: left, y: top, w: right - left, h: bottom - top };
 }
+/** How far apart the lines in a box stand, and what stays free beside them, in px. */
+const LINE_BOX = 15;
+const BESIDE = 8;
+/** The texts of boxes that are so wide, in lines: { size (of the letters, 11 where a word has no room in 12; one that has none then either goes on in the next line), texts: for each box [{ text, bold }] }. */
+function textsIn(c, m, widths, font) {
+  const at = (size, divided) => ({
+    size,
+    texts: m.text.map((lines, i) => lines.flatMap((line, k) => {
+      const bold = !k && !m.light;
+      c.font = `${bold ? "600 " : ""}${size}px ${font}`;
+      return wrapped(c, line, widths[i] - BESIDE, divided).map((text) => ({ text, bold }));
+    })),
+  });
+  const isCut = ({ texts }) => texts.some((lines, i) => lines.filter(({ text }) => text.endsWith("…")).length > m.text[i].filter((line) => line.endsWith("…")).length);
+  const usual = at(12, false);
+  if (!isCut(usual)) return usual;
+  const small = at(11, false);
+  return isCut(small) ? at(11, true) : small;
+}
+/** How much higher a panel of boxes must be for all of their texts, at a width where these take more lines: 1, or up to 2.5. */
+function taller({ x, y, marks, height = 290 }, wide) {
+  const c = ruler();
+  const { font } = lookOf("light").theme;
+  const [across, up] = [(wide - 6) / lengthOf(x), (height - 6) / lengthOf(y)];
+  const needs = marks.filter(({ mark }) => mark === "boxes").flatMap((m) => textsIn(c, m, m.text.map((_, i) => Math.abs(m.x1[i] - m.x0[i]) * across), font).texts.map((lines, i) => (LINE_BOX * lines.length + 5) / (Math.abs(m.y1[i] - m.y0[i]) * up)));
+  return Math.min(2.5, needs.reduce((most, need) => Math.max(most, need), 1));
+}
 /** The way around a box, with round corners where the browser has them. */
 function around(c, { x, y, w, h }) {
   c.beginPath();
@@ -720,8 +747,9 @@ const MARKS = {
       lists(m, ["x0", "x1", "y0", "y1", "text"], m.x0?.length) ?? ["x0", "x1", "y0", "y1"].map((name) => finite(m[name], name)).find(Boolean) ?? (m.text.every((lines) => Array.isArray(lines) && lines.every((line) => typeof line === "string")) ? null : "has a text that is no list of lines") ?? eachFault(m, m.x0.length, panel, figure, ...(m.strong ? ["strong"] : [])),
     draw(c, chart, m) {
       const { theme, colours } = chart;
-      for (let i = 0; i < m.x0.length; i++) {
-        const box = roomOf(chart, m, i);
+      const boxes = m.text.map((_, i) => roomOf(chart, m, i));
+      const { size, texts } = textsIn(c, m, boxes.map(({ w }) => w), theme.font);
+      for (const [i, box] of boxes.entries()) {
         const colour = colourOf(chart, m, i);
         const full = m.values && Number.isFinite(m.values[i]);
         if (!m.open) {
@@ -736,23 +764,19 @@ const MARKS = {
           c.stroke();
         }
         // The lines that fit, the first of them in bold.
-        const most = Math.max(1, Math.floor((box.h - 4) / 15));
-        const lines = m.text[i].flatMap((line, k) => {
-          const bold = !k && !m.light;
-          c.font = `${bold ? "600 " : ""}12px ${theme.font}`;
-          return wrapped(c, line, box.w - 10).map((text) => ({ text, bold }));
-        });
+        const most = Math.max(1, Math.floor((box.h - 4) / LINE_BOX));
+        const lines = texts[i];
         if (lines.length > most) {
           const last = lines[most - 1];
-          c.font = `${last.bold ? "600 " : ""}12px ${theme.font}`;
-          last.text = shorten(c, `${last.text} …`, box.w - 10);
+          c.font = `${last.bold ? "600 " : ""}${size}px ${theme.font}`;
+          last.text = shorten(c, `${last.text} …`, box.w - BESIDE);
         }
         const some = lines.slice(0, most);
         Object.assign(c, { textAlign: m.beside ? "left" : "center", textBaseline: "middle" });
         some.forEach(({ text, bold }, k) => {
-          c.font = `${bold ? "600 " : ""}12px ${theme.font}`;
+          c.font = `${bold ? "600 " : ""}${size}px ${theme.font}`;
           c.fillStyle = full ? readOn(colour) : bold ? theme.ink : theme.ink2;
-          c.fillText(text, m.beside ? box.x + 5 : box.x + box.w / 2, box.y + box.h / 2 + (k - (some.length - 1) / 2) * 15);
+          c.fillText(text, m.beside ? box.x + 5 : box.x + box.w / 2, box.y + box.h / 2 + (k - (some.length - 1) / 2) * LINE_BOX);
         });
       }
     },
@@ -1069,6 +1093,8 @@ function inRoom(c, names, rooms) {
 const isNumber = (text) => text.trim() !== "" && Number.isFinite(Number(text.replace("−", "-")));
 /** How wide a name that is given for a place of an axis may be where its neighbours are too near for all of them; those that then have no room are left out. */
 const TICK_ROOM = 90;
+/** From this room on a name has that to its neighbours, and is cut to it. */
+const NEAR = 52;
 
 /** Whether the straight piece between two places runs through a box. */
 function crosses([[x0, y0], [x1, y1]], { left, right, top, bottom }) {
@@ -1115,15 +1141,20 @@ function placesFor(m, i, wide, { sx, sy, plot }) {
   return [[right[0] + 8, right[1]], [above[0] - wide / 2, above[1] - 11], [left[0] - 8 - wide, left[1]], [below[0] - wide / 2, below[1] + 11]];
 }
 
-/** Whether names stand upright: side by side they have no room for what tells them apart, or lose much of themselves that they keep upright. */
-function stand(c, names, lane) {
+/** Whether names stand upright: side by side they have no room for what tells them apart, or lose much of themselves that they keep upright. `places`: of names that are given for places of an axis, those in px; these stand also where one would be left out for its neighbour, or cut. */
+function stand(c, names, lane, places = null) {
   const wide = (name) => c.measureText(name).width;
+  if (places) {
+    const apart = (k) => Math.min(Math.abs((places[k - 1] ?? -Infinity) - places[k]), Math.abs((places[k + 1] ?? Infinity) - places[k])) - 8;
+    const room = (k) => Math.min(wide(names[k]), apart(k) >= NEAR ? apart(k) : TICK_ROOM);
+    if (names.some((_, k) => k && Math.abs(places[k] - places[k - 1]) >= LINE && (room(k) + room(k - 1)) / 2 + 4 > Math.abs(places[k] - places[k - 1]))) return true;
+  }
   const lying = shortNames(c, names, lane);
   if (lying.some((name) => wide(name) > lane)) return true;
-  return names.some((name) => wide(name) > 1.6 * lane) && inRoom(c, names, NAME_ROOM).join("").length > lying.join("").length;
+  return names.some((name) => wide(name) > (places ? 1 : 1.6) * lane) && inRoom(c, names, NAME_ROOM).join("").length > lying.join("").length;
 }
 /** The height of a panel, in px; `wide`: what it is of one that is so wide. With more of it where long names under it stand upright (`upright`, or as far as `wide` says), so that these take nothing from the drawing. */
-const heightOf = (panel, wide = Infinity, upright = standsIn(panel, wide)) => (panel.aspect ? Math.max(LOWEST, Math.min(panel.height ?? 290, wide / ratioOf(panel))) : (panel.height ?? 290) + (upright ? roomUnder(panel.x) : 0));
+const heightOf = (panel, wide = Infinity, upright = standsIn(panel, wide)) => (panel.aspect ? Math.max(LOWEST, Math.min(panel.height ?? 290, wide / ratioOf(panel))) : panel.bare && Number.isFinite(wide) ? Math.round((panel.height ?? 290) * taller(panel, wide)) : (panel.height ?? 290) + (upright ? roomUnder(panel.x) : 0));
 /** Whether the names under a panel so wide will stand upright, as settle() finds once it is drawn; numbers beside it take about what they do there. */
 function standsIn({ x, y, bare }, wide) {
   const names = namesUnder(x);
@@ -1131,7 +1162,7 @@ function standsIn({ x, y, bare }, wide) {
   const c = ruler();
   const left = y.categories ? Math.min(0.44 * wide, y.categories.reduce((most, name) => Math.max(most, c.measureText(name).width), 0) + (y.label ? 32 : 14)) : 58;
   const apart = (wide - left - 16) / Math.abs(x.domain[1] - x.domain[0]);
-  if (!x.categories) return stand(c, names, laneOf(x.ticks.map(({ at }) => at * apart)));
+  if (!x.categories) return ((places) => stand(c, names, laneOf(places), places))(x.ticks.map(({ at }) => at * apart));
   const every = Math.max(1, Math.ceil(24 / apart));
   return stand(c, names.filter((_, k) => k % every === 0), every * apart - 6);
 }
@@ -1209,7 +1240,7 @@ class Panel extends Chart {
     if (!this.near) return;
     super.render(rect);
     // (Its height was set for a width that was not measured, or it is another one now, on a tablet that was turned. In the next frame: a size that changes while sizes are told is an error of the page.)
-    if (this.width && this.width !== this.fitted && namesUnder(this.panel.x).length && !this.panel.aspect) {
+    if (this.width && this.width !== this.fitted && (this.panel.bare || namesUnder(this.panel.x).length) && !this.panel.aspect) {
       this.fitted = this.width;
       const height = `${heightOf(this.panel, this.width, this.upright)}px`;
       if (this.canvas.style.height !== height) requestAnimationFrame(() => (this.canvas.style.height = height));
@@ -1252,8 +1283,8 @@ class Panel extends Chart {
     if (namesUnder(x).length) {
       // Names side by side that have no room for what tells them apart, or would lose much of themselves, stand upright.
       const names = this.ticks("x").map(({ text }) => text);
-      const lane = x.categories ? this.lane() : laneOf(this.ticks("x").map(({ at }) => this.sx(at)));
-      this.upright = stand(c, names, lane);
+      const places = x.categories ? null : this.ticks("x").map(({ at }) => this.sx(at));
+      this.upright = stand(c, names, places ? laneOf(places) : this.lane(), places);
       // (As much room as they take when they are cut; upright more of many have a place.)
       if (this.upright) this.options.margin.bottom = 12 + Math.max(...inRoom(c, this.ticks("x").map(({ text }) => text), this.nameRoom()).map((name) => c.measureText(name).width)) + (x.label ? 22 : 2);
     }
@@ -1277,8 +1308,10 @@ class Panel extends Chart {
     const room = Math.max(w, around(left + w / 2, this.width));
     const shared = this.panel.marks.reduce((most, m) => (m.mixed ? Math.max(most, Math.ceil(m.x.length / (w * this.scale)) * Math.ceil(m.y.length / (h * this.scale))) : most), 1);
     const wide = (text) => c.measureText(text).width;
-    const mixed = shared > 1 ? [`  ·  up to ${shared} in a pixel, colours mixed`, `  ·  ${shared} per pixel, mixed`].find((text, k) => k || wide(x.label + text) <= room) : "";
-    this.options.xLabel = shorten(c, x.label, room - wide(mixed)) + mixed;
+    const unwritten = !x.categories && namesUnder(x).length ? this.along(c).left : 0;
+    const without = unwritten ? `  ·  ${unwritten} ${unwritten === 1 ? "name has" : "names have"} no room` : "";
+    const mixed = shared > 1 ? [`  ·  up to ${shared} in a pixel, colours mixed`, `  ·  ${shared} per pixel, mixed`].find((text, k) => k || wide(x.label + text + without) <= room) : "";
+    this.options.xLabel = shorten(c, x.label, room - wide(mixed + without)) + mixed + without;
     this.options.yLabel = shorten(c, y.label, Math.max(Math.min(h + 20, this.height), around(top + h / 2, this.height)));
   }
 
@@ -1336,12 +1369,42 @@ class Panel extends Chart {
     return ticks.map((at) => ({ at, text: formatTick(at, step, extent) }));
   }
 
+  /** What is written along the x axis: { written: [{ place, text }], left }, how many of what is given for its places have no room there. */
+  along(c) {
+    const { panel: { x }, plot: p } = this;
+    const lane = this.lane();
+    const inside = this.ticks("x").sort((a, b) => this.sx(a.at) - this.sx(b.at)).map(({ at, text }) => ({ place: this.sx(at), text })).filter(({ place }) => place >= p.x - 1 && place <= p.x + p.w + 1);
+    // A name that is given has the room to its neighbours and to the ends of the canvas; a number is never cut.
+    const rooms = inside.map(({ place, text }, k) => {
+      if (this.upright) return this.nameRoom();
+      if (x.categories) return lane;
+      if (!x.ticks || isNumber(text)) return Infinity;
+      const apart = Math.min(place - (inside[k - 1]?.place ?? -Infinity), (inside[k + 1]?.place ?? Infinity) - place) - 8;
+      return Math.min(apart >= NEAR ? apart : TICK_ROOM, 2 * (Math.min(place, this.width - place) - 2));
+    });
+    const shown = inRoom(c, inside.map(({ text }) => text), rooms);
+    const written = [];
+    let left = 0;
+    // Of ticks that are given those that would run into the one before them, or off the canvas, are left out.
+    let end = -Infinity;
+    for (const [k, { place }] of inside.entries()) {
+      const half = !x.ticks ? 0 : this.upright ? LINE / 2 - 2 : c.measureText(shown[k]).width / 2;
+      if (half && (place - half < 0 || place + half > this.width || place - half - 4 < end - 0.5)) {
+        left++;
+        continue;
+      }
+      end = place + half + 4;
+      written.push({ place, text: shown[k] });
+    }
+    return { written, left };
+  }
+
   /** As Chart draws its frame, with names for numbers where the axis has categories; across from these no line is drawn. */
   frame(c) {
     const { theme: t, plot: p, options: { xLabel, yLabel } } = this;
-    const { x: across, y: up } = this.panel;
+    const { y: up } = this.panel;
     if (this.panel.bare) return this.heading(c);
-    const [xs, ys] = [this.ticks("x"), this.ticks("y")];
+    const ys = this.ticks("y");
     const line = (colour, ways) => {
       c.strokeStyle = colour;
       c.beginPath();
@@ -1353,38 +1416,30 @@ class Panel extends Chart {
     if (!up.categories && !this.panel.marks.some(({ mark }) => mark === "cells")) line(t.grid, ys.map(({ at }) => this.sy(at)));
     line(t.axis, [p.y + p.h]);
     c.fillStyle = t.ink2;
-    const lane = this.lane();
-    const inside = [...xs].sort((a, b) => this.sx(a.at) - this.sx(b.at)).map(({ at, text }) => ({ place: this.sx(at), text })).filter(({ place }) => place >= p.x - 1 && place <= p.x + p.w + 1);
-    // A name that is given has the room to its neighbours and to the ends of the canvas; a number is never cut.
-    const rooms = inside.map(({ place, text }, k) => {
-      if (this.upright) return this.nameRoom();
-      if (across.categories) return lane;
-      if (!across.ticks || isNumber(text)) return Infinity;
-      const apart = Math.min(place - (inside[k - 1]?.place ?? -Infinity), (inside[k + 1]?.place ?? Infinity) - place) - 8;
-      return Math.min(apart >= 52 ? apart : TICK_ROOM, 2 * (Math.min(place, this.width - place) - 2));
-    });
-    const shown = inRoom(c, inside.map(({ text }) => text), rooms);
+    const { written } = this.along(c);
     Object.assign(c, this.upright ? { textAlign: "right", textBaseline: "middle" } : { textAlign: "center", textBaseline: "top" });
-    // Of ticks that are given those that would run into the one before them, or off the canvas, are left out.
-    let [end, last] = [-Infinity, Infinity];
-    for (const [k, { place }] of inside.entries()) {
-      const half = !across.ticks ? 0 : this.upright ? LINE / 2 - 2 : c.measureText(shown[k]).width / 2;
-      if (half && (place - half < 0 || place + half > this.width || place - half - 4 < end - 0.5)) continue;
-      end = place + half + 4;
+    for (const { place, text } of written) {
       c.save();
       c.translate(place, p.y + p.h + 7);
       if (this.upright) c.rotate(-Math.PI / 2);
-      c.fillText(shown[k], 0, 0);
+      c.fillText(text, 0, 0);
       c.restore();
     }
     c.textAlign = "right";
     c.textBaseline = "middle";
-    const names = up.ticks || up.categories ? inRoom(c, ys.map(({ text }) => text), p.x - (up.label ? 30 : 12)) : ys.map(({ text }) => text);
+    let last = Infinity;
+    const beside = p.x - (up.label ? 30 : 12);
+    const names = up.ticks || up.categories ? inRoom(c, ys.map(({ text }) => text), beside) : ys.map(({ text }) => text);
+    // Before a name that ends in brackets, "random (4 splits, 5 shared)", is cut, these stand in a line of their own, where the rows are high enough.
+    const whole = up.categories && names.some((name, k) => name !== ys[k].text) && ys.every(({ text }) => text.includes(" (")) ? ys.map(({ text }) => text.split(/ (?=\()/).flatMap((part) => wrapped(c, part, beside))) : [];
+    const high = Math.abs(this.sy(2) - this.sy(1));
+    const inLines = whole.length && whole.every((lines, k) => lines.length * LINE_BOX <= high - 4 && lines.join("").replace(/ /g, "") === ys[k].text.replace(/ /g, ""));
     for (const { at, text } of ys.map(({ at }, k) => ({ at, text: names[k] })).sort((a, b) => this.sy(b.at) - this.sy(a.at))) {
       const place = this.sy(at);
       if (place < p.y - 1 || place > p.y + p.h + 1 || (up.ticks && place > last - 14)) continue;
       last = place;
-      c.fillText(text, p.x - 8, place);
+      if (inLines) whole[ys.findIndex((one) => one.at === at)].forEach((line, k, { length }) => c.fillText(line, p.x - 8, place + (k - (length - 1) / 2) * LINE_BOX));
+      else c.fillText(text, p.x - 8, place);
     }
     c.textAlign = "center";
     c.textBaseline = "alphabetic";
@@ -1550,11 +1605,23 @@ function tableOf({ name, columns, matrix }, named) {
 
 // --------------------------------------------------------------- a picture
 
-/** Text in lines no wider than `room`. */
-function wrapped(c, text, room) {
+/** Text in lines no wider than `room`: a line ends at a space (not before "%"), or in a word that is wider than that behind a dash, a comma, a slash or a bracket, so that "5700–6100" keeps both of its numbers. What has no room then is cut, or with `divided` a word goes on in the next line: "vari-", "ables". */
+function wrapped(c, text, room, divided = false) {
   const lines = [""];
-  for (const word of text.split(" ")) {
-    const longer = lines.at(-1) ? `${lines.at(-1)} ${word}` : word;
+  const parts = text.split(/ (?!%)/).flatMap((word) => (c.measureText(word).width <= room ? [[word, " "]] : word.match(/.+?(?:[–/,;(]|[^\dEe]-| |$)/g).map((part, k) => [part, k ? "" : " "]))).flatMap(([word, before]) => {
+    if (!divided || c.measureText(word).width <= room || !/^\p{L}{6,}[.,;:)]*$/u.test(word)) return [[word, before]];
+    const pieces = [];
+    let rest = word;
+    while (rest.length > 5 && c.measureText(rest).width > room) {
+      let keep = rest.match(/^\p{L}*/u)[0].length - 2; // (no letter alone)
+      while (keep > 3 && c.measureText(`${rest.slice(0, keep)}-`).width > room) keep--;
+      pieces.push(`${rest.slice(0, keep)}-`);
+      rest = rest.slice(keep);
+    }
+    return [...pieces, rest].map((piece, k) => [piece, k ? "" : before]);
+  });
+  for (const [word, before] of parts) {
+    const longer = lines.at(-1) ? `${lines.at(-1)}${before}${word}` : word;
     if (c.measureText(longer).width <= room) lines[lines.length - 1] = longer;
     else if (lines.at(-1)) lines.push(shorten(c, word, room));
     else lines[lines.length - 1] = shorten(c, word, room);

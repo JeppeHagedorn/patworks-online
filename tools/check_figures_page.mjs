@@ -1476,6 +1476,34 @@ section("many samples in a pixel, names of groups, and memory", async () => {
       else check(`${at}: eight groups with long names have eight names (${written[0]})`, written.length, 8);
     }
 
+    // Groups of one width have a name each, whole, however many there are; one that has no room at all is told.
+    const written = async (code) => {
+      await noted(page);
+      await run(page, code);
+      await canvasOf(page);
+      const { texts, upright } = await noted(page);
+      return { all: [...texts.map(({ text }) => text), ...upright] };
+    };
+    const lost = [];
+    for (const count of [2, 3, 4, 5, 6, 8]) {
+      const names = Array.from({ length: count }, (_, k) => `batch ${k + 1}`);
+      const { all } = await written(`plot(await pw.plots.splits(Array.from({ length: 40 }, (_, i) => i % 5), 40, { groupBy: Array.from({ length: 40 }, (_, i) => "batch " + (Math.floor((i * ${count}) / 40) + 1)) }));`);
+      lost.push(...names.filter((name) => !all.includes(name)).map((name) => `${name} of ${count}`), ...all.filter((text) => /no room/.test(text)));
+    }
+    check(`${at}: 2 to 8 groups of one width have all their names`, lost, []);
+    const { all: beside } = await written(`plot(await pw.plots.splits(Array.from({ length: 200 }, (_, i) => i % 5), 200, { groupBy: Array.from({ length: 200 }, (_, i) => (i < 99 ? "plant 1" : i < 198 ? "plant 2" : i < 199 ? "plant 3" : "plant 4")) }));`);
+    check(`${at}: a group too narrow for its name is told beside the axis`, [["plant 1", "plant 2"].every((name) => beside.includes(name)), beside.some((text) => /^Sample, by group.*1 name has no room/.test(text))], [true, true]);
+    const { all: designs } = await written(`plot(await pw.plots.cvSchemes(40, ["venetian", "contiguous", "random"], { numFolds: 4, groupBy: Array.from({ length: 40 }, (_, i) => Math.floor(i / 5)) }));`);
+    check(`${at}: the names of designs are whole, in two lines where they have no room in one`, ["venetian", "contiguous", "random"].filter((name) => !designs.some((text) => text === name || new RegExp(`^${name} \\(4 splits, \\d shared\\)$`).test(text))), []);
+
+    // No number of a range, and no setting, is lost in a box.
+    const { all: boxes } = await written(`const d = flat(Array.from({ length: 12 }, (_, i) => i), { cols: 300, value: (i, j) => Math.sin((i + 1) * (j + 1)) + i / 9 });
+plot(await pw.plots.pipeline(await pw.pipeline(pw.snv(), pw.selectRange({ start: d.axis[40], end: d.axis[210] }), pw.pls({ components: 2 })).fit(d), d));`);
+    const { all: options } = await written(`const regions = ["5700–6100 cm-1", "5100–6200 cm-1", "SavGol(W=15,P=2,D=1)"];
+plot(await pw.plots.searchPath({ results: regions.flatMap((region) => ["snv", "msc"].flatMap((scatter) => [1, 2].map((components) => ({ parameters: { region, scatter, components }, score: components + region.length, status: "passed" })))), bestIndex: 0, scoring: "rmse", direction: "minimize" }));`);
+    const whole = options.join(" ").replace(/\s/g, "");
+    check(`${at}: boxes keep both ends of a range and every setting`, [boxes.concat(options).filter((text) => text.includes("…")), ["5700–6100cm-1", "5100–6200cm-1", "SavGol(W=15,P=2,D=1)"].filter((text) => !whole.includes(text))], [[], []]);
+
     // Names that lie flat ask for no more height, and those that stand for theirs, also on a tablet that was turned.
     const flatly = (names) => `const names = ${JSON.stringify(names)}; plot(await pw.plots.confusion({ classes: names, counts: names.map((_, i) => names.map((_, j) => (i === j ? 9 : 1))) }));`;
     const height = async () => (await canvasOf(page)).evaluate((canvas) => canvas.clientHeight);
