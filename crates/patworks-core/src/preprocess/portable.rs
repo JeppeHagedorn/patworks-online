@@ -13,6 +13,7 @@ use crate::error::{Error, Result};
 use crate::lstsq::Qr;
 use crate::matrix::Mat;
 use crate::regressors::kernel::{KernelKind, KernelSpec};
+use crate::smoothers::Measure;
 
 /// The number, computed from the row, by which a normalisation divides it. A
 /// row without one is refused, where the step does not say otherwise.
@@ -49,6 +50,21 @@ pub enum Divisor {
     /// The spread (population) of the values up to this percentile, plus
     /// `epsilon`; the percentile itself is subtracted (RNV).
     Tail { percentile: f64, epsilon: f64 },
+    /// The root of the mean (without its sign) plus this number; 1 where both
+    /// are 0 (PoissonScaler, each spectrum).
+    Level(f64),
+    /// The sum of the row times these weights, which must be above 0 (OPLEC).
+    Path(Vec<f64>),
+}
+
+/// A point of a band: its coordinate and where its value is, `part` of the
+/// way from the channel `low` to the channel `high`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BandPoint {
+    pub at: f64,
+    pub low: usize,
+    pub high: usize,
+    pub part: f64,
 }
 
 /// One function of each value alone (IntensityConverter, NonNegativeClip).
@@ -191,6 +207,34 @@ pub enum Stage {
     },
     /// The row minus its lower convex hull (RubberbandBaseline).
     Hull,
+    /// VSN: the row over its largest value, minus a baseline (p numbers of
+    /// `operator` and of `terms` for each of its terms), divided by the spread
+    /// of it times `weights`. Without a spread the row is refused, or becomes
+    /// 0 with `zero`.
+    Sorted {
+        weights: Vec<f64>,
+        operator: Vec<f64>,
+        terms: Vec<f64>,
+        zero: bool,
+    },
+    /// EISC: a number times the row plus `terms` (p numbers for each), nearest
+    /// to `reference`. The number comes from what `basis` (orthonormal, p
+    /// numbers for each) leaves of the row and of the reference (`unique`),
+    /// the size of the terms from the rows of `operator`.
+    Inverse {
+        reference: Vec<f64>,
+        unique: Vec<f64>,
+        basis: Vec<f64>,
+        operator: Vec<f64>,
+        terms: Vec<f64>,
+    },
+    /// The `measures` of each band, one after the other, above the line
+    /// through its ends with `correct` (SpectralBandFeatures).
+    Bands {
+        bands: Vec<Vec<BandPoint>>,
+        measures: Vec<Measure>,
+        correct: bool,
+    },
     /// One output for each value of `bias`: `(row . coef_k) * gain_k +
     /// bias_k`, the coefficients of one output after those of another.
     Linear {
@@ -276,6 +320,8 @@ impl Stage {
             Stage::Divide(Divisor::Quotient { reference, .. }) => {
                 finite(reference) && reference.iter().all(|r| *r != 0.0)
             }
+            Stage::Divide(Divisor::Level(offset)) => offset.is_finite(),
+            Stage::Divide(Divisor::Path(weights)) => finite(weights),
             Stage::Divide(_) | Stage::Map(_) => true,
             Stage::Local { weights, .. } => weights.iter().all(|w| finite(w)),
             Stage::Spline { values, factor, .. } => finite(values) && finite(factor),
@@ -283,6 +329,26 @@ impl Stage {
             Stage::Hampel {
                 threshold, least, ..
             } => threshold.is_finite() && least.is_finite(),
+            Stage::Sorted {
+                weights,
+                operator,
+                terms,
+                ..
+            } => [weights, operator, terms].iter().all(|v| finite(v)),
+            Stage::Inverse {
+                reference,
+                unique,
+                basis,
+                operator,
+                terms,
+            } => {
+                let all = [reference, unique, basis, operator, terms];
+                all.iter().all(|v| finite(v))
+            }
+            Stage::Bands { bands, .. } => {
+                let known = |b: &BandPoint| b.at.is_finite() && b.part.is_finite();
+                bands.iter().flatten().all(known)
+            }
             Stage::Smooth { lambda, weights } => lambda.is_finite() && finite(weights),
             Stage::Baseline { lambda, .. } => lambda.is_finite(),
             Stage::Linear { bias, gain, coef } => finite(bias) && finite(gain) && finite(coef),
@@ -452,6 +518,50 @@ impl Stage {
                 [vec![*half as f64], flags(&[*decreasing, *log]), vec![]],
             ),
             Stage::Hull => (28.0, Default::default()),
+            Stage::Divide(Divisor::Level(offset)) => (29.0, [vec![*offset], vec![], vec![]]),
+            Stage::Divide(Divisor::Path(weights)) => (30.0, [weights.clone(), vec![], vec![]]),
+            Stage::Sorted {
+                weights,
+                operator,
+                terms,
+                zero,
+            } => (
+                31.0,
+                [
+                    weights.clone(),
+                    [&operator[..], terms].concat(),
+                    flags(&[*zero]),
+                ],
+            ),
+            Stage::Inverse {
+                reference,
+                unique,
+                basis,
+                operator,
+                terms,
+            } => (
+                32.0,
+                [
+                    [&reference[..], unique].concat(),
+                    basis.clone(),
+                    [&operator[..], terms].concat(),
+                ],
+            ),
+            Stage::Bands {
+                bands,
+                measures,
+                correct,
+            } => {
+                let mut head = flags(&[*correct]);
+                head.extend(measures.iter().map(|m| f64::from(*m as u8)));
+                let points = bands.iter().flatten();
+                let four = |b: &BandPoint| [b.at, b.low as f64, b.high as f64, b.part];
+                let lengths: Vec<usize> = bands.iter().map(Vec::len).collect();
+                (
+                    33.0,
+                    [head, whole(&lengths), points.flat_map(four).collect()],
+                )
+            }
         };
         out.push(kind);
         for part in parts {
@@ -626,6 +736,37 @@ pub fn decode(data: &[f64]) -> Result<Vec<Stage>> {
                 log: b[1] != 0.0,
             },
             28 => Stage::Hull,
+            29 if a.len() == 1 => Stage::Divide(Divisor::Level(a[0])),
+            30 => Stage::Divide(Divisor::Path(a)),
+            31 if c.len() == 1 && b.len().is_multiple_of(2) => Stage::Sorted {
+                weights: a,
+                operator: b[..b.len() / 2].to_vec(),
+                terms: b[b.len() / 2..].to_vec(),
+                zero: c[0] != 0.0,
+            },
+            32 if a.len().is_multiple_of(2) && c.len().is_multiple_of(2) => Stage::Inverse {
+                reference: a[..a.len() / 2].to_vec(),
+                unique: a[a.len() / 2..].to_vec(),
+                basis: b,
+                operator: c[..c.len() / 2].to_vec(),
+                terms: c[c.len() / 2..].to_vec(),
+            },
+            33 if a.len() > 1 && b.iter().sum::<f64>() * 4.0 == c.len() as f64 => {
+                const ALL: [Measure; 3] = [Measure::Area, Measure::Height, Measure::Position];
+                let of = |m: &f64| ALL.get(*m as usize).copied().ok_or_else(bad);
+                let mut points = c.chunks(4).map(|v| BandPoint {
+                    at: v[0],
+                    low: v[1] as usize,
+                    high: v[2] as usize,
+                    part: v[3],
+                });
+                let lengths = whole(b).into_iter();
+                Stage::Bands {
+                    bands: lengths.map(|n| points.by_ref().take(n).collect()).collect(),
+                    measures: a[1..].iter().map(of).collect::<Result<_>>()?,
+                    correct: a[0] != 0.0,
+                }
+            }
             _ => return Err(bad()),
         });
     }
@@ -889,6 +1030,13 @@ impl Fitted {
                     sample,
                     zero,
                 })
+            }
+            (_, State::Scaler(scalers::Fit::Divide(scale))) => Stage::Scale {
+                center: vec![0.0; p],
+                scale: scale.clone(),
+            },
+            (_, State::Scaler(scalers::Fit::PoissonRows { offset })) => {
+                Stage::Divide(Divisor::Level(*offset))
             }
             (_, State::Scaler(scalers::Fit::Pqn { reference, usable })) => {
                 Stage::Divide(Divisor::Quotient {

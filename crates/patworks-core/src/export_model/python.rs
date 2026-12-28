@@ -355,6 +355,20 @@ def _tail(x, percentile, epsilon):
     return _divide([v-cutoff for v in x], math.sqrt(math.fsum((v-mu)*(v-mu) for v in low)/len(low))+epsilon)
 "#;
 
+pub const LEVEL: &str = r#"
+def _level(x, offset):
+    mu = math.fsum(v/len(x) for v in x)
+    return _divide(x, math.hypot(math.sqrt(abs(mu)), math.sqrt(offset)) or 1.0)
+"#;
+
+pub const PATH: &str = r#"
+def _path(x, weights):
+    length = math.fsum(v*w for v,w in zip(x, weights))
+    if length <= len(x)*2.220446049250313e-16*math.fsum(abs(v*w) for v,w in zip(x, weights)):
+        raise ValueError('The optical path length of the spectrum is not above 0')
+    return _divide(x, length)
+"#;
+
 /// The line of a [`Map`]; one that does not take every value looks at the
 /// smallest first, as PATworks' program does for reflectance.
 pub fn map(map: Map) -> &'static str {

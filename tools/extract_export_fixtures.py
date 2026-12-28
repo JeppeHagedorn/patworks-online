@@ -304,6 +304,10 @@ def catalogue(root):
         '"WhittakerFilter",         feval(p + "WhittakerFilter")',
         "metadata = struct('XExternal', x + .001*sin(i(1:30)*j), ...",
         '"MinMaxScaler",            feval(p + "MinMaxScaler")',
+        '"PoissonScaler",           feval(p + "PoissonScaler")',
+        '"PoissonRow",              patworks.preprocessing.PoissonScaler(Dimension="samples")',
+        '"OPLEC",                   feval(p + "OPLEC")',
+        '"VSN",                     patworks.preprocessing.VSN(NumCouples=50, NumIterations=50, NJobs=1)',
         '"MedianFilter",            patworks.preprocessing.MedianFilter(Window=5, PaddingMode="reflect", NJobs=1)',
         '"HampelFilter",            feval(p + "HampelFilter")',
         '"TopHatBaseline",          feval(p + "TopHatBaseline")',
@@ -400,6 +404,16 @@ def catalogue(root):
         "VectorHigh": {"op": "VectorNormalizer", "lNorm": 60},
         "BandDescending": {"op": "BandNormalizer", "start": 20, "end": 33, "axis": j[::-1].tolist(), "positionUnits": "axis", "aggregation": "area"},
         "BandAboveLine": {"op": "BandNormalizer", "start": 10, "end": 30, "positionUnits": "index", "baselineCorrection": True},
+        "PoissonScaler": {"op": "PoissonScaler"},
+        "PoissonRow": {"op": "PoissonScaler", "dimension": "samples"},
+        "OPLEC": {"op": "OPLEC"},
+        # (the port's own draws: other weights than PATworks')
+        "VSN": {"op": "VSN", "numCouples": 50, "numIterations": 50},
+        # Not in PATworks' list.
+        "PoissonRowOffset": {"op": "PoissonScaler", "dimension": "samples", "offsetPercent": 40},
+        "OPLECOne": {"op": "OPLEC", "numComponents": 1},
+        "VSNScale": {"op": "VSN", "numCouples": 30, "numIterations": 40, "numParameters": 1, "residualTolerance": 0.02, "zeroScale": "zero"},
+        "VSNSlope": {"op": "VSN", "numCouples": 30, "numIterations": 60, "numParameters": 3, "seed": 7},
         # The filters that choose: a median, an extreme, a line under the row.
         "MedianFilter": {"op": "MedianFilter", "window": 5, "paddingMode": "reflect"},
         "HampelFilter": {"op": "HampelFilter"},
@@ -459,6 +473,11 @@ def adaptive(root):
         '"AsLS",            patworks.preprocessing.AsLS(NJobs=1)',
         '"AirPLS",          patworks.preprocessing.AirPLS(NJobs=1)',
         '"ArPLS",           patworks.preprocessing.ArPLS(NJobs=1)',
+        "band = exp(-95*(t - .3).^2);",
+        '"EISC",            patworks.preprocessing.EISC(ConstituentSpectra=band)',
+        'm = struct("XAxis", 970:-1:900, "XAxisUnits", "nm");',
+        'bands = fit(patworks.Pipeline({patworks.io.FeatureSchema(Alignment="reorder"), ...',
+        "patworks.preprocessing.SpectralBandFeatures(Bands=[913.5 934.1; 939.5 963])}), x, [], Metadata=m);",
     )
     spectrum = pin(
         root, "RawSpectrumExportTest.m", "function adaptiveLambdaCannotBecomeAFixedMatrix",
@@ -475,11 +494,23 @@ def adaptive(root):
         "source": [source, spectrum], "X": rows(x), "y": (np.sin(3 * i) + .1 * np.cos(i)).ravel().tolist(), "probes": rows(x[5:] + .015),
         "steps": {
             "AsLS": {"op": "AsLS"}, "AirPLS": {"op": "AirPLS"}, "ArPLS": {"op": "ArPLS"},
+            # (a step names the band by its place in this fixture)
+            "EISC": {"op": "EISC", "constituentSpectra": "band"},
+            "EISCLearned": {"op": "EISC", "order": 1, "method": "median"},
             # Not in PATworks' list: the other options, and rounds that end at their limit.
             "AsLSSlight": {"op": "AsLS", "lambda": 3e3, "asymmetry": 0.001}, "AsLSTwoRounds": {"op": "AsLS", "lambda": 50, "asymmetry": 0.2, "maxIterations": 2},
             "AirPLSLoose": {"op": "AirPLS", "lambda": 30, "maxIterations": 5}, "ArPLSLoose": {"op": "ArPLS", "lambda": 100, "tolerance": 0.3},
             "Smooth": {"op": "WhittakerFilter", "lambda": 200}, "SmoothWeights": {"op": "WhittakerFilter", "lambda": 5, "weights": weights.tolist()},
             "SmoothCV": {"op": "WhittakerFilter", "lambda": "cv", "lambdaScope": "calibration", "lambdaGrid": [0.1, 1, 10, 100]},
+        },
+        "band": np.exp(-95 * (t - .3) ** 2).tolist(),
+        "bands": {
+            "axis": list(range(970, 899, -1)),
+            "steps": {
+                "BandFeatures": {"op": "SpectralBandFeatures", "bands": [[913.5, 934.1], [939.5, 963]]},
+                # Not in PATworks' list.
+                "BandsAsTheyAre": {"op": "SpectralBandFeatures", "bands": [[905, 925.25], [913.5, 934.1], [939.5, 970]], "measures": ["height", "area"], "baselineCorrection": False},
+            },
         },
         "perSpectrum": {"X": rows(1 + np.sin(np.arange(1, 9.0)[:, None] * np.arange(1, 17.0) / 30)), "step": {"op": "WhittakerFilter", "lambda": "gcv"}},
     }

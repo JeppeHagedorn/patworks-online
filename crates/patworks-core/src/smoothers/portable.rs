@@ -4,7 +4,7 @@
 use super::{linspace, pad_row, spline_eval, FittedSmoother, PSplineSolver, SincPadding};
 use super::{Smoother, State};
 use crate::error::Result;
-use crate::preprocess::portable::{unsupported, Stage};
+use crate::preprocess::portable::{unsupported, BandPoint, Divisor, Stage};
 
 /// The rows of a smoothing matrix as [`Stage::Local`]: `rows` has the first
 /// column and the weights of each output. Zeros at the ends of a row are left
@@ -171,6 +171,74 @@ impl FittedSmoother {
                 decreasing: *decreasing,
                 log: *lls,
             },
+            (State::Oplec { direction, .. }, _) => Stage::Divide(Divisor::Path(direction.clone())),
+            (State::Vsn(f), Smoother::Vsn(options)) => {
+                let (operator, terms) = f.map();
+                Stage::Sorted {
+                    weights: f.weights.clone(),
+                    operator: operator.concat(),
+                    terms: terms.concat(),
+                    zero: options.zero,
+                }
+            }
+            (
+                State::Eisc {
+                    reference,
+                    fixed,
+                    pinv,
+                    orth,
+                    ..
+                },
+                Smoother::Eisc { order, .. },
+            ) => {
+                let mut unique = reference.clone();
+                for q in orth {
+                    let c = crate::matrix::dot(q, reference);
+                    unique.iter_mut().zip(q).for_each(|(v, w)| *v -= c * w);
+                }
+                Stage::Inverse {
+                    reference: reference.clone(),
+                    unique,
+                    basis: orth.concat(),
+                    operator: pinv[..=*order].concat(),
+                    terms: fixed[..=*order].concat(),
+                }
+            }
+            (
+                State::Bands { axis, supports },
+                Smoother::SpectralBandFeatures {
+                    measures,
+                    baseline_correction,
+                    ..
+                },
+            ) => {
+                let points = |support: &super::BandSupport| -> Vec<BandPoint> {
+                    let channels = &support.channels;
+                    let place = |&t: &f64| {
+                        // (the channels go up the axis and span the band)
+                        let after = channels.iter().position(|&c| axis[c] >= t);
+                        let after = after.unwrap_or(channels.len() - 1);
+                        let high = channels[after];
+                        let low = channels[after - usize::from(axis[high] > t && after > 0)];
+                        let part = match low == high {
+                            true => 0.0,
+                            false => (t - axis[low]) / (axis[high] - axis[low]),
+                        };
+                        BandPoint {
+                            at: t,
+                            low,
+                            high,
+                            part,
+                        }
+                    };
+                    support.axis.iter().map(place).collect()
+                };
+                Stage::Bands {
+                    bands: supports.iter().map(points).collect(),
+                    measures: measures.clone(),
+                    correct: *baseline_correction,
+                }
+            }
             (State::Beads(_), _) => {
                 return refuse("BEADS solves a system over the whole spectrum in every round, too long for a file to read. PATworks exports it with solver: \"pcg\".")
             }

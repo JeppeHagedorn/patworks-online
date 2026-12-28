@@ -142,6 +142,15 @@ const CHAINS: &[&str] = &[
     r#"[{"step":"SNIPBaseline","Transform":"lls","Decreasing":true},{"step":"SNV"}]"#,
     r#"[{"step":"RubberbandBaseline"},{"step":"SNV"}]"#,
     r#"[{"step":"SNV"},{"step":"RubberbandBaseline"},{"step":"MeanCenter"}]"#,
+    r#"[{"step":"PoissonScaler"}]"#,
+    r#"[{"step":"PoissonScaler","Dimension":"samples","OffsetPercent":10},{"step":"MeanCenter"}]"#,
+    r#"[{"step":"OPLEC","NumComponents":2}]"#,
+    r#"[{"step":"EISC"},{"step":"MeanCenter"}]"#,
+    r#"[{"step":"IndexSelector","features":[3,4,5,6,7,8,20,21,22,23,30,31]},{"step":"EISC","Order":1,"Method":"median","ConstituentSpectra":[[1,2,0,0,1,0,3,0,0,1,0,2],[0,1,0,2,0,0,1,0,0,3,1,0]]}]"#,
+    r#"[{"step":"VSN","NumCouples":20,"NumIterations":20}]"#,
+    r#"[{"step":"VSN","NumCouples":20,"NumIterations":20,"NumParameters":1,"ZeroScale":"zero"},{"step":"MeanCenter"}]"#,
+    r#"[{"step":"SpectralBandFeatures","Bands":[[921.5,960],[1000,1068.2],[925,1080]],"Measures":["area","height"]}]"#,
+    r#"[{"step":"SpectralBandFeatures","Bands":[[935,985.5],[1000,1077]],"Measures":["position","area","height"],"BaselineCorrection":false},{"step":"StandardScaler"}]"#,
     r#"[{"step":"IndexSelector","features":[3,4,5,6,20,21,-1]},{"step":"SNV"}]"#,
     r#"[{"step":"FittedImputer","Strategy":"median"},{"step":"RangeSelector","start":920,"end":1050},{"step":"SNV"}]"#,
 ];
@@ -171,6 +180,7 @@ fn the_exported_arithmetic_reproduces_every_supported_pipeline() {
                 "Sinc",
                 "Median",
                 "Baseline",
+                "EISC",
             ];
             let few = few.iter().any(|name| json.contains(name));
             if few && matches!(model, Final::Mlr(_)) {
@@ -427,7 +437,6 @@ fn a_leading_imputer_takes_nan_and_never_inf() {
 fn unsupported_steps_are_refused_by_name_and_position() {
     let (x, y, groups) = data();
     for (json, name) in [
-        (r#"[{"step":"PoissonScaler"}]"#, "Step 1 (PoissonScaler)"),
         (
             r#"[{"step":"FeatureModeScaler"}]"#,
             "Step 1 (FeatureModeScaler)",

@@ -218,6 +218,21 @@ def filter_of_one(step, X, axis, y):
             out[:, step["indices"]] = 0
             return out
         return between
+    if op == "PoissonScaler":
+        # Keenan and Kotula (2004): the root of the mean, and of a share of the largest mean
+        by = 1 if option("dimension") == "samples" else 0
+        extra = option("offsetPercent", 3) / 100 * np.abs(X.mean(by)).max()
+        return lambda Z: Z / np.sqrt(np.abs(Z.mean(1, keepdims=True) if by else X.mean(0)) + extra)
+    if op == "OPLEC":
+        direction, _ = papers.oplec_fit(X, y, option("numComponents", 3))
+        return lambda Z: Z / (Z @ direction)[:, None]
+    if op == "EISC":
+        known = np.array(step["constituentSpectra"], dtype=float).reshape(-1, X.shape[1]).T if "constituentSpectra" in step else None
+        return papers.eisc_fit(X, y, option("order", 2), np.median(X, axis=0) if option("method") == "median" else None, known)
+    if op == "VSN":
+        raman = beside("make_raman_reference")
+        learned = raman.vsn(X, {k: v for k, v in step.items() if k != "op"})
+        return lambda Z: raman.vsn_apply(Z, learned["probability"] ** 2, learned["order"])
     if op == "TopHatBaseline":
         return lambda Z: Z - papers.tophat(Z, int(option("halfWidth", 25)), option("smoothBaseline", False))
     if op == "SNIPBaseline":
@@ -249,6 +264,9 @@ def fit_step(step, X, axis, y):
     if op == "SIMCADerivative":
         half = step["window"] // 2
         return (lambda Z: beside("make_smoothers_reference").simca(Z, step["window"])), axis[half:-half]
+    if op == "SpectralBandFeatures":
+        measures = step.get("measures", ["area", "height", "position"])
+        return (lambda Z: beside("make_smoothers_reference").bands(Z, np.array(axis, dtype=float), step["bands"], measures, step.get("baselineCorrection", True))), np.arange(len(step["bands"]) * len(measures))
     known = filter_of_one(step, X, axis, y)
     if known is not None:
         return known, axis
@@ -595,8 +613,10 @@ def main():
         shift = listed["shift"] if name in listed["shifted"] else 0
         cases[f"Catalogue_{name}"] = evaluate([step, {"op": "pls", "components": listed["components"].get(name, 2), "scale": False}], array(listed["X"]), np.array(listed["y"]), listed["axis"], array(listed["probes"]) - shift, True)
     smooth = patworks["adaptive"]
-    for name, step in smooth["steps"].items():
-        cases[f"Adaptive_{name}"] = evaluate([step, {"op": "pls", "components": 2, "scale": False}], array(smooth["X"]), np.array(smooth["y"]), list(range(1, 72)), array(smooth["probes"]), False, corrected=1)
+    place = list(range(1, 72))
+    for name, step, at in [(name, step, place) for name, step in smooth["steps"].items()] + [(name, step, smooth["bands"]["axis"]) for name, step in smooth["bands"]["steps"].items()]:
+        step = {k: smooth[v] if v == "band" else v for k, v in step.items()}
+        cases[f"Adaptive_{name}"] = evaluate([step, {"op": "pls", "components": 2, "scale": False}], array(smooth["X"]), np.array(smooth["y"]), at, array(smooth["probes"]), False, corrected=1)
     # Beer spectra, the baseline first as it is used.
     for name, step in (("BeerAsLS", {"op": "AsLS", "lambda": 100, "asymmetry": 0.05}), ("BeerAirPLS", {"op": "AirPLS", "lambda": 100}), ("BeerArPLS", {"op": "ArPLS", "lambda": 100, "tolerance": 0.05})):
         steps = [step, {"op": "SNV"}, {"op": "pls", "components": 3, "scale": False}]

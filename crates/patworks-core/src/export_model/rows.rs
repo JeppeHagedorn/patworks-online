@@ -1,7 +1,7 @@
 //! The normalisations of an exported program on one row, in its own
 //! arithmetic ([`super::python`] holds the same as text).
 
-use super::{flat, largest, sum, total, Noise};
+use super::{corrections, flat, largest, sum, total, Noise};
 use crate::preprocess::near_zero;
 use crate::preprocess::portable::{Divisor, Map, Stage};
 use crate::snv::constant_to_rounding;
@@ -83,6 +83,20 @@ pub(super) fn divide(rule: &Divisor, x: &[f64], noise: &mut Option<Noise>) -> Op
                 return None;
             }
             by(x.to_vec(), factor)
+        }
+        Divisor::Level(offset) => {
+            let mean = total(x.iter().map(|v| v / x.len() as f64), noise);
+            let divisor = mean.abs().sqrt().hypot(offset.sqrt());
+            by(x.to_vec(), if divisor == 0.0 { 1.0 } else { divisor })
+        }
+        Divisor::Path(weights) => {
+            let terms = || x.iter().zip(weights).map(|(v, w)| v * w);
+            let length = total(terms(), noise);
+            let rounding = x.len() as f64 * f64::EPSILON * sum(terms().map(f64::abs));
+            if length <= rounding {
+                return None;
+            }
+            by(x.to_vec(), length)
         }
         Divisor::Tail {
             percentile,
@@ -170,6 +184,11 @@ pub(super) fn reason(stage: &Stage, x: &[f64]) -> &'static str {
             epsilon,
         }) if unresolved(&tail(x, *percentile).1, *epsilon) => {
             "its lowest values are all the same, so they have no spread to divide by"
+        }
+        Stage::Inverse { basis, .. }
+            if corrections::is_explained(x, &corrections::beside(x, basis, &mut None)) =>
+        {
+            "it is only a baseline and constituents, so it has no scatter to correct"
         }
         _ => "",
     }

@@ -21,6 +21,7 @@
 //! hexadecimal digits of its bytes, so that it is data and never code. So are
 //! the names of the classes of a classifier ([`Program::of_classes`]).
 
+mod corrections;
 mod filters;
 pub mod kernel;
 mod python;
@@ -640,6 +641,9 @@ fn width_after(stage: &Stage, p: usize) -> usize {
     match stage {
         Stage::Select(c) => c.len(),
         Stage::Local { starts, .. } => starts.len(),
+        Stage::Bands {
+            bands, measures, ..
+        } => bands.len() * measures.len(),
         Stage::Window {
             indices, kernel, ..
         } => indices.len() + 1 - kernel.len(),
@@ -663,6 +667,7 @@ fn computes_the_engines_bits(stage: &Stage) -> bool {
             | Stage::TopHat { .. }
             | Stage::Snip { log: false, .. }
             | Stage::Hull
+            | Stage::Bands { .. }
     )
 }
 
@@ -877,6 +882,24 @@ fn apply_one(
         } => filters::snip(x, *half, *decreasing, *log, noise)?,
         Stage::Hull if p <= 2 => vec![0.0; p],
         Stage::Hull => filters::above(x, &crate::baselines::rubberband(x), noise),
+        Stage::Sorted {
+            weights,
+            operator,
+            terms,
+            zero,
+        } => corrections::sorted(x, weights, operator, terms, *zero, noise)?,
+        Stage::Inverse {
+            reference,
+            unique,
+            basis,
+            operator,
+            terms,
+        } => corrections::inverse(x, [reference, unique, basis, operator, terms], noise)?,
+        Stage::Bands {
+            bands,
+            measures,
+            correct,
+        } => corrections::bands(x, bands, measures, *correct, noise)?,
         Stage::Smooth { lambda, weights } => whittaker::smooth(x, *lambda, weights, noise)?,
         Stage::Baseline {
             lambda,
@@ -1011,6 +1034,40 @@ impl Program {
                 Stage::Hampel { .. } | Stage::TopHat { .. } | Stage::Snip { .. } | Stage::Hull => {
                     true
                 }
+                Stage::Sorted {
+                    weights,
+                    operator,
+                    terms,
+                    ..
+                } => {
+                    weights.len() == p
+                        && operator.len().is_multiple_of(p)
+                        && terms.len() == operator.len()
+                }
+                Stage::Inverse {
+                    reference,
+                    unique,
+                    basis,
+                    operator,
+                    terms,
+                } => {
+                    reference.len() == p
+                        && unique.len() == p
+                        && basis.len().is_multiple_of(p)
+                        && operator.len().is_multiple_of(p)
+                        && terms.len() == operator.len()
+                }
+                Stage::Bands {
+                    bands, measures, ..
+                } => {
+                    let inside =
+                        |b: &crate::preprocess::portable::BandPoint| b.low < p && b.high < p;
+                    !bands.is_empty()
+                        && !measures.is_empty()
+                        && bands.iter().all(|b| b.len() > 2 && b.iter().all(inside))
+                }
+                Stage::Divide(Divisor::Level(offset)) => *offset >= 0.0,
+                Stage::Divide(Divisor::Path(weights)) => weights.len() == p,
                 Stage::Divide(Divisor::Norm(order)) => *order >= 1.0,
                 Stage::Smooth { lambda, weights } => {
                     *lambda >= 0.0 && weights.len() == p && weights.iter().all(|w| *w >= 0.0)
@@ -1342,6 +1399,7 @@ impl Program {
         // The number of the step: a Zero stage belongs to the step before it.
         let mut step = 0;
         let mut same = true;
+        let mut made = "";
         for (k, stage) in self.stages.iter().enumerate() {
             step += usize::from(begins(stage));
             if let Stage::Select(kept) = stage {
@@ -1388,7 +1446,7 @@ impl Program {
                         Some(column) => {
                             format!("variable {column} (0-based column of the spectrum)")
                         }
-                        None => format!("component {at} (0-based) of the PCA"),
+                        None => format!("{made} {at} (0-based)"),
                     };
                     return format!(
                         "The cause is {variable}: after the steps before it, it is constant to rounding in the calibration rows, and {place} divides it by {:.1e}, which turns that rounding into a full-size variable. Remove the variable with a selector before the scaling, or avoid what makes it constant (a derivative where every spectrum is flat, for example).",
@@ -1426,7 +1484,7 @@ impl Program {
                 let size = largest(clean.iter().copied());
                 largest(own.map(|(v, c)| v - c)) > by * size
             };
-            if matches!(stage, Stage::Hampel { .. }) && differs(1e-12) {
+            if matches!(stage, Stage::Hampel { .. } | Stage::Bands { .. }) && differs(1e-12) {
                 return format!(
                     "Step {step} decides value by value what it keeps, and here a value lies on the limit of its rule to rounding, which the steps before it decide. Put this step before those that compute new values."
                 );
@@ -1447,9 +1505,13 @@ impl Program {
                 }
             }
             (clean, moved) = (next, rows);
-            if matches!(stage, Stage::Linear { .. }) {
-                // (the scores of a PCA)
+            if let Stage::Linear { .. } | Stage::Bands { .. } = stage {
+                // (the scores of a PCA, or the features of bands)
                 columns.clear();
+                made = match stage {
+                    Stage::Bands { .. } => "band feature",
+                    _ => "PCA component",
+                };
             }
         }
         let top = largest(raw.iter().copied().filter(|v| v.is_finite()));
@@ -1588,6 +1650,20 @@ impl Program {
         if spline {
             out += filters::SPLINE;
         }
+        for (used, text) in [
+            (
+                has(|s| matches!(s, Stage::Inverse { .. })),
+                corrections::INVERSE,
+            ),
+            (
+                has(|s| matches!(s, Stage::Bands { .. })),
+                corrections::BANDS,
+            ),
+        ] {
+            if used {
+                out += text;
+            }
+        }
         let median = has(|s| matches!(s, Stage::Median { .. }));
         let hampel = has(|s| matches!(s, Stage::Hampel { .. }));
         let top_hat = has(|s| matches!(s, Stage::TopHat { .. }));
@@ -1615,8 +1691,12 @@ impl Program {
         if baseline {
             out += python::BASELINE;
         }
-        if divides(|_| true) {
+        let sorted = has(|s| matches!(s, Stage::Sorted { .. }));
+        if divides(|_| true) || sorted {
             out += python::DIVIDE;
+        }
+        if sorted {
+            out += corrections::SORTED;
         }
         if has(|s| matches!(s, Stage::Kernel { .. })) {
             out += python::KERNEL;
@@ -1637,6 +1717,8 @@ impl Program {
                 python::QUOTIENT,
             ),
             (tail, python::TAIL),
+            (divides(|d| matches!(d, Divisor::Level(_))), python::LEVEL),
+            (divides(|d| matches!(d, Divisor::Path(_))), python::PATH),
         ] {
             if used {
                 out += text;
@@ -1750,6 +1832,59 @@ impl Program {
                     percentile,
                     epsilon,
                 }) => format!("    x = _tail(x, {percentile:?}, {epsilon:?})\n"),
+                Stage::Divide(Divisor::Level(offset)) => {
+                    format!("    x = _level(x, {offset:?})\n")
+                }
+                Stage::Divide(Divisor::Path(weights)) => {
+                    constant("A", list(weights));
+                    format!("    x = _path(x, {tag}_A)\n")
+                }
+                Stage::Sorted {
+                    weights,
+                    operator,
+                    terms,
+                    zero,
+                } => {
+                    constant("A", list(weights));
+                    constant("B", list(operator));
+                    constant("C", list(terms));
+                    let zero = truth(*zero);
+                    format!("    x = _sorted(x, {tag}_A, {tag}_B, {tag}_C, {zero})\n")
+                }
+                Stage::Inverse {
+                    reference,
+                    unique,
+                    basis,
+                    operator,
+                    terms,
+                } => {
+                    for (name, values) in ["A", "B", "C", "D", "E"]
+                        .iter()
+                        .zip([reference, unique, basis, operator, terms])
+                    {
+                        constant(name, list(values));
+                    }
+                    format!("    x = _inverse(x, {tag}_A, {tag}_B, {tag}_C, {tag}_D, {tag}_E)\n")
+                }
+                Stage::Bands {
+                    bands,
+                    measures,
+                    correct,
+                } => {
+                    let point = |b: &crate::preprocess::portable::BandPoint| {
+                        format!("({:?}, {}, {}, {:?})", b.at, b.low, b.high, b.part)
+                    };
+                    let band = |b: &Vec<_>| {
+                        let points: Vec<String> = b.iter().map(point).collect();
+                        format!("[{}]", points.join(", "))
+                    };
+                    let each: Vec<String> = bands.iter().map(band).collect();
+                    constant("A", format!("[\n    {},\n]", each.join(",\n    ")));
+                    let names: Vec<String> =
+                        measures.iter().map(|m| format!("'{}'", m.name())).collect();
+                    let (names, correct) = (names.join(", "), truth(*correct));
+                    format!("    x = _bands(x, {tag}_A, [{names}], {correct})\n")
+                }
                 Stage::Map(map) => python::map(*map).to_string(),
                 Stage::Local {
                     starts,

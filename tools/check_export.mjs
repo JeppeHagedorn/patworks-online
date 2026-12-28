@@ -819,7 +819,11 @@ async function asEngine(name, fitted, source, given, stricter = []) {
 function keepsRows(name, files, cal, probes) {
   const numbers = new Set(Object.values(files).join("\n").match(/-?\d+(?:\.\d+)?(?:e[+-]?\d+)?/g));
   const shown = new Set(probes);
-  const leaked = cal.X.filter((v) => !Number.isInteger(v) && !shown.has(v) && numbers.has(String(v)));
+  // (the mean of a channel, which many programs hold, can be a number of another one)
+  const mean = (j) => cal.ids.reduce((sum, _, i) => sum + cal.X[i * cal.cols + j], 0) / cal.rows;
+  const means = Array.from({ length: cal.cols }, (_, j) => mean(j));
+  const isMean = (v) => means.some((m) => Math.abs(m - v) <= 1e-15 * Math.abs(v));
+  const leaked = cal.X.filter((v) => !Number.isInteger(v) && !shown.has(v) && numbers.has(String(v)) && !isMean(v));
   check(`${name}: no value of a calibration spectrum is in the bundle`, leaked.length === 0, Array.from(leaked.slice(0, 5)).join());
 }
 
@@ -933,6 +937,11 @@ console.log("Steps whose numbers come from fitting them again");
     ["SNIPBaseline", [pw.snipBaseline({ maxHalfWidth: 60 })]],
     ["SNIPBaseline by logarithms", [pw.snipBaseline({ maxHalfWidth: 60, transform: "lls", decreasing: true })]],
     ["RubberbandBaseline", [pw.rubberband()]],
+    ["PoissonScaler", [pw.poissonScale({ dimension: "samples" })]],
+    ["OPLEC", [pw.oplec({ numComponents: 1 })]],
+    ["EISC", [pw.eisc({ order: 1 })], ["a flat scan"]],
+    ["VSN", [pw.vsn({ numCouples: 30, numIterations: 30 })]],
+    ["SpectralBandFeatures", [pw.spectralBandFeatures({ bands: [[1200, 1300], [1400, 1500.5], [1850, 2003]], measures: ["height", "area"], bandNames: ["CH", "\"\nimport os", "OH"] })]],
   ]) {
     const fitted = await pw.pipeline(...steps, pw.snv(), pw.pls({ components: 3 })).fit(cal);
     const { files, manifest } = await pw.exportBundle(fitted, test, { calibration: cal, alignment: "strict" });
@@ -941,9 +950,11 @@ console.log("Steps whose numbers come from fitting them again");
     const { source } = await pw.exportModel(fitted, { calibration: cal });
     await asEngine(name, fitted, source, odd, stricter);
     keepsRows(name, files, cal, test.X);
+    check(`${name}: the source is short enough to send (${Math.round(source.length / 1000)} kB)`, source.length < 2e6);
+    check(`${name}: no name of a band is in it`, !/import os/.test(source));
+    if (["OPLEC", "EISC"].includes(steps[0].op)) continue; // (they learn from one response)
     const both = await pw.pipeline(...steps, pw.snv(), small).fit(several(cal, Array.from(cal.y).flatMap((v, i) => [v, cal.X[p * i + 300]]), ["a", "b"]));
     passes(`${name} before two responses`, (await pw.exportBundle(both, test)).files, ["PASS reference.tsv (20 rows)"]);
-    check(`${name}: the source is short enough to send (${Math.round(source.length / 1000)} kB)`, source.length < 2e6);
   }
 
   // Smooth curves (Whittaker, AsLS, AirPLS, ArPLS, P-splines): what is solved for them carries
@@ -953,19 +964,25 @@ console.log("Steps whose numbers come from fitting them again");
   const twelve = dataset(rows(A.X), A.y);
   /** What a smooth step makes of `probes`, which PATworks compares, and the predictions after it. */
   const fromTheDefinition = (name, source, probes, { corrected, predictions }) => {
-    const own = call(source.replace(/^(def _prepare\(row\):[^]*?= (?:_baseline|_smooth)\(.*\n)/m, "$1    return x\n"), probes.map((r) => ["_prepare", list(r)])).map((o) => o.value);
+    const own = call(source.replace(/^(def _prepare\(row\):[^]*?= _(?:baseline|smooth|inverse|bands|clipped|background|wavelet)\(.*\n)/m, "$1    return x\n"), probes.map((r) => ["_prepare", list(r)])).map((o) => o.value);
     close(`${name}: the spectra after it equal SciPy's`, own.flatMap((r) => r.filter((_, j) => j % Math.ceil(r.length / corrected[0].length) === 0)), corrected.flat());
     close(`${name}: the predictions equal NumPy's`, call(source, probes.map((r) => ["predict", list(r)])).map((o) => o.value?.[0]), predictions);
   };
-  for (const [name, step] of Object.entries(A.steps)) {
-    const fitted = await pw.pipeline(make(step), small).fit(twelve);
+  const shaped = dataset(rows(A.X), A.y, A.bands.axis);
+  const inRounds = ["AsLS", "AirPLS", "ArPLS", "IModPolyBaseline", "BackgroundFit"];
+  for (const [name, given] of Object.entries({ ...A.steps, ...A.bands.steps })) {
+    // (the made-up band is given once in the fixture)
+    const step = Object.fromEntries(Object.entries(given).map(([k, v]) => [k, v === "band" ? A.band : v]));
+    const learned = name in A.steps ? twelve : shaped;
+    const fitted = await pw.pipeline(make(step), small).fit(learned);
     const probes = rows(A.probes);
-    const { files, manifest } = await pw.exportBundle(fitted, probes, { calibration: twelve });
-    passes(name, files, ["PASS reference.tsv (7 rows)"]);
-    fromTheDefinition(name, files["Calibration.py"], probes, reference.cases[`Adaptive_${name}`]);
-    check(`${name}: the README says how its baseline ends`, /stops at the same round/.test(files["README.md"]) === (step.op !== "WhittakerFilter") && manifest.Steps[0] === `patworks.preprocessing.${step.op}`);
+    const { files, manifest } = await pw.exportBundle(fitted, probes, { calibration: learned, alignment: name in A.steps ? "positional" : "reorder" });
+    passes(name, files, name in A.steps ? ["PASS reference.tsv (7 rows)"] : ["PASS reference.tsv (7 rows)", "PASS invalid-header.tsv (1 rows) rejected with FeatureUnits", "PASS reversed.tsv (1 rows) max"]);
+    const { source } = await pw.exportModel(fitted, { calibration: learned });
+    fromTheDefinition(name, source, probes, reference.cases[`Adaptive_${name}`]);
+    check(`${name}: the README says how its baseline ends`, /stops at the same round/.test(files["README.md"]) === inRounds.includes(step.op) && manifest.Steps[0] === `patworks.preprocessing.${step.op}`);
     keepsRows(name, files, twelve, probes.flat());
-    await asEngine(name, fitted, files["Calibration.py"], { "all zeros": Array(71).fill(0), "a step": probes[3].map((v, j) => (j < 30 ? 0 : v)), "a negative spectrum": probes[4].map((v) => -v) });
+    await asEngine(name, fitted, source, { "all zeros": Array(71).fill(0), "a step": probes[3].map((v, j) => (j < 30 ? 0 : v)), "a negative spectrum": probes[4].map((v) => -v) });
   }
   for (const name of ["BeerAsLS", "BeerAirPLS", "BeerArPLS"]) {
     const { steps, ...expected } = reference.cases[name];
@@ -1141,7 +1158,7 @@ console.log("Refusals");
   for (const [name, step] of [
     ["FeatureModeScaler", pw.step("FeatureModeScaler", {})], ["BEADS", pw.beads({ solver: "pcg", cutoff: 0.05 })], ["LOWESSSmoother", pw.lowessSmoother({ robustIterations: 1, span: 0.2 })],
     ["PSplineSmoother", pw.psplineSmoother({ lambda: "gcv", numKnots: 9 })], ["ModifiedSincFilter", pw.modifiedSincFilter({ window: 11, dimension: 1 })],
-    ["PoissonScaler", pw.poissonScale()], ["VSN", pw.vsn({ numCouples: 20, numIterations: 30 })], ["WhittakerFilter", pw.whittaker({ lambda: "gcv" })],
+     ["WhittakerFilter", pw.whittaker({ lambda: "gcv" })],
   ]) {
     let error;
     try {
