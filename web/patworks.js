@@ -14806,7 +14806,7 @@ function filterStep(op, name, options, allowed) {
 /**
  * Orthogonal signal correction (patworks.preprocessing.OSC): removes
  * `numComponents` (2) components of the centred spectra that are (nearly)
- * orthogonal to the reference values. `method`: "wold" (default; Wold et al.
+ * orthogonal to the reference values, of all responses. `method`: "wold" (default; Wold et al.
  * 1998, with the generalised inverse, so transform repeats the fit's
  * correction), "sjoblom" (Sjöblom et al. 1998, as published: its component
  * is not orthogonal to y) or "fearn" (Fearn 2000, not iterative);
@@ -14821,7 +14821,8 @@ export function osc(options = {}) {
 /**
  * The OPLS orthogonal filter (patworks.preprocessing.OPLSFilter; Trygg and
  * Wold 2002): `numComponents` (1, at most min(n - 1, p)) components
- * orthogonal to the reference values, found one at a time and removed.
+ * orthogonal to the reference values, found one at a time and removed. Of
+ * several responses the direction with the largest covariance is kept.
  */
 export function oplsFilter(options = {}) {
   return filterStep("OPLSFilter", "oplsFilter()", options, ["numComponents"]);
@@ -14830,7 +14831,8 @@ export function oplsFilter(options = {}) {
 /**
  * Direct orthogonalisation (patworks.preprocessing.DirectOrthogonalization;
  * Andersson 1999): removes the `numComponents` (1) main directions of the
- * centred spectra after their least-squares fit on the reference values.
+ * centred spectra after their least-squares fit on the reference values, of
+ * all responses.
  */
 export function directOrthogonalization(options = {}) {
   return filterStep("DirectOrthogonalization", "directOrthogonalization()", options, ["numComponents"]);

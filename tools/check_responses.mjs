@@ -443,7 +443,7 @@ const REFUSES = {
   ...Object.fromEntries(Object.entries({ "pls (simpls)": () => pw.pls({ components: 2, algorithm: "simpls" }), "pls (dspls)": () => pw.pls({ components: 2, algorithm: "dspls" }), cls: () => pw.cls({ algorithm: "ls" }), pacls: () => pw.pacls(), huberPls: () => pw.huberPls({ components: 2 }), kernelPls: () => pw.kernelPls({ components: 2 }), locallyWeightedPls: () => pw.locallyWeightedPls({ components: 2, numNeighbors: 12 }), sport: () => pw.sport({ views: [[pw.snv()], []], components: [1, 1] }), predictorEnvelope: () => pw.predictorEnvelope({ dimension: 2 }) })
     .map(([name, model]) => [name, ({ cal }) => P(pw.selectFeatures({ features: [2, 9, 17, 30] }), model()).fit(cal)])),
   // ---- steps that learn them
-  ...Object.fromEntries(Object.entries({ eisc: () => pw.eisc(), oplec: () => pw.oplec(), osc: () => pw.osc(), oplsFilter: () => pw.oplsFilter(), directOrthogonalization: () => pw.directOrthogonalization(), foldPLSSelector: () => pw.foldPLSSelector(), intervalPLSSelector: () => pw.intervalPLSSelector({ width: 10, components: 2 }), carsSelector: () => pw.carsSelector({ numIterations: 8, numComponents: 2 }), mcuveSelector: () => pw.mcuveSelector({ numResamples: 20 }), recursivePLSSelector: () => pw.recursivePLSSelector() })
+  ...Object.fromEntries(Object.entries({ eisc: () => pw.eisc(), oplec: () => pw.oplec(), foldPLSSelector: () => pw.foldPLSSelector(), intervalPLSSelector: () => pw.intervalPLSSelector({ width: 10, components: 2 }), carsSelector: () => pw.carsSelector({ numIterations: 8, numComponents: 2 }), mcuveSelector: () => pw.mcuveSelector({ numResamples: 20 }), recursivePLSSelector: () => pw.recursivePLSSelector() })
     .map(([name, step]) => [name, ({ cal }) => P(step(), pw.pls({ components: 2 })).fit(cal)])),
   "featureUnion (a branch that learns them)": ({ cal }) => P(pw.featureUnion([["all", "passthrough"], ["picked", pw.foldPLSSelector({ topK: 3 })]]), pw.pls({ components: 2 })).fit(cal),
   "fitStep (eisc)": ({ cal }) => pw.fitStep(pw.eisc(), cal),
@@ -553,7 +553,7 @@ const SEVERAL = {
 };
 
 /** What learns all the responses at once: a model of several is another than those of each (see "A pls() of several responses", "Cross-validation" and what follows it), and so is a step. */
-const TOGETHER = ["covSelSelector", "covSel", "pls", "pipeline", "crossValidate", "imputedCrossValidate", "gridSearch", "randomSearch", "plsPathSearch", "nestedValidate", "permutationTest", "recipe", "fitCLS", "fitPACLS", "predictionGateway"];
+const TOGETHER = ["osc", "oplsFilter", "directOrthogonalization", "covSelSelector", "covSel", "pls", "pipeline", "crossValidate", "imputedCrossValidate", "gridSearch", "randomSearch", "plsPathSearch", "nestedValidate", "permutationTest", "recipe", "fitCLS", "fitPACLS", "predictionGateway"];
 
 /** Not given a dataset with references: factories of steps and models that need no fit to be known, designs, names, numbers and results of other functions. */
 const NO_DATA = `
@@ -1857,6 +1857,24 @@ const indifferent = async (what, step, read, tolerance = 1e-9) => {
   const [one, thrice, all, turned] = await Promise.all([cal3.response(0), threefold(cal3), cal3, reordered].map(async (d) => read(await behind(step, d))));
   check(`${what}: a response given three times is as that response, and the order of the responses is nothing to it`, near(thrice, one, tolerance) && near(turned, all, tolerance) && !near(all, one, 1e-3), JSON.stringify([one, thrice, all, turned].map((v) => v.slice(0, 4))));
 };
+const FILTERS = { wold: () => pw.osc({ numComponents: 2 }), sjoblom: () => pw.osc({ numComponents: 2, method: "sjoblom", tolerance: 1e-12, maxIterations: 20000 }), fearn: () => pw.osc({ numComponents: 2, method: "fearn" }), opls: () => pw.oplsFilter({ numComponents: 2 }), do: () => pw.directOrthogonalization({ numComponents: 2 }) };
+/** Lists of weights, one per component, with the largest value of each positive. */
+const signed = (lists) => lists.flatMap((w) => { const top = w.reduce((m, v) => (Math.abs(v) > Math.abs(m) ? v : m), 0); return list(w).map((v) => v * Math.sign(top)); });
+for (const c of learned.filters) {
+  const name = { opls: "oplsFilter()", do: "directOrthogonalization()" }[c.kind] ?? `osc({ method: "${c.kind}" })`;
+  const model = await behind(FILTERS[c.kind]());
+  const [filter] = model.filters;
+  const theirs = Array.from({ length: c.numComponents }, (_, k) => c.weights.filter((_, i) => i % c.numComponents === k));
+  const tolerance = c.kind === "sjoblom" ? 1e-9 : 1e-10; // (an iteration that ends at a change of 1e-12; the others lose a few digits in E'E, whose condition is that of E squared)
+  check(`${name} of three responses against NumPy: directions, share removed, predictions behind it`, near(signed(filter.weights), signed(theirs), tolerance) && near([filter.removedVarianceRatio], [c.removed], tolerance) && near((await model.predict(test3)).values, c.predictions, tolerance), JSON.stringify([filter.removedVarianceRatio, c.removed, list((await model.predict(test3)).values).slice(0, 3), c.predictions.slice(0, 3)]));
+  await indifferent(name, FILTERS[c.kind](), (m) => signed(m.filters[0].weights), c.kind === "sjoblom" ? 1e-8 : 1e-9);
+}
+{
+  // ProjectionTest directProjectionSupportsMultipleResponses: of [Y, 3 n], n without a part in Y, the last variable alone is removed.
+  const Y = [[-1, -1], [-1, 1], [1, -1], [1, 1]];
+  const [filter] = (await P(pw.directOrthogonalization(), pw.pls({ components: 1 })).fit(matrixData(Y.map((row, i) => [...row, [3, -3, -3, 3][i]]), Y))).filters;
+  check("directProjectionSupportsMultipleResponses", within(signed(filter.weights), [0, 0, 1], 1e-12) && within(signed(filter.loadings), [0, 0, 1], 1e-12));
+}
 for (const c of learned.covSel) {
   const options = { topK: c.topK, scaleResponses: c.scaleResponses, ...(c.responseWeights ? { responseWeights: c.responseWeights } : {}) };
   const alone = await pw.covSel(cal3, options);
@@ -1884,7 +1902,7 @@ for (const c of learned.covSel) {
 }
 {
   // The routes: every fold, deletion and order of the references fits the step anew, on all responses.
-  const LEARNING = { covSelSelector: () => pw.covSelSelector({ topK: 5 }), featureUnion: () => pw.featureUnion([["all", "passthrough"], ["picked", [pw.snv(), pw.covSelSelector({ topK: 3 })]]]) };
+  const LEARNING = { osc: () => pw.osc({ numComponents: 1 }), oplsFilter: () => pw.oplsFilter(), directOrthogonalization: () => pw.directOrthogonalization(), covSelSelector: () => pw.covSelSelector({ topK: 5 }), featureUnion: () => pw.featureUnion([["all", "passthrough"], ["picked", [pw.snv(), pw.covSelSelector({ topK: 3 })]]]) };
   const AFTER = { pls: () => pw.pls({ components: 3 }), pcr: () => pw.pcr({ components: 3 }), mlr: () => pw.mlr(), lssvm: () => pw.lssvm(), knnRegression: () => pw.knnRegression({ neighbors: 3 }) };
   const foldIds = cal3.ids.map((_, i) => i % 5);
   const design = partition(foldIds);
@@ -1900,8 +1918,8 @@ for (const c of learned.covSel) {
     if (!near(search.results.map(({ score }) => score), list(rmsecv))) wrong.push(`${name}, gridSearch()`);
   }
   check(`crossValidate() and gridSearch() behind ${Object.keys(LEARNING).join(", ")} give what fit() and predict() give of each fold, to the last bit`, !wrong.length, wrong.join("; "));
-  for (const [name, held] of Object.entries(learned.heldOut).filter(([name]) => LEARNING[name])) check(`crossValidate() with ${name}() fitted in each fold, against NumPy`, near((await pw.crossValidate(P(LEARNING[name](), pw.pls({ components: 3 })), cal3, { foldIds })).predictions.values, held, 1e-10));
-  for (const [name, cook] of Object.entries(learned.cook).filter(([name]) => LEARNING[name])) {
+  for (const [name, held] of Object.entries(learned.heldOut)) check(`crossValidate() with ${name}() fitted in each fold, against NumPy`, near((await pw.crossValidate(P(LEARNING[name](), pw.pls({ components: 3 })), cal3, { foldIds })).predictions.values, held, 1e-10));
+  for (const [name, cook] of Object.entries(learned.cook)) {
     const model = await behind(LEARNING[name]());
     const { perResponse, refitFailures } = await model.regressionInfluence(cal3, { method: "refit", components: [3] });
     const table = await model.sampleDiagnostics(cal3, { method: "refit", response: "Cells", trainingRows: cal3.ids });
@@ -1935,6 +1953,9 @@ for (const c of learned.covSel) {
   // A model without references behind such a step.
   const detector = await P(LEARNING.covSelSelector(), pw.oneClassSvm()).fit(cal3);
   check("a model that learns no references may stand behind such a step", same(detector.selectors[0].selectionOrder, (await pw.covSel(cal3, { topK: 5 })).selectionOrder) && (await detector.predict(test3)).labels.length === 9);
+  const given = P(LEARNING.osc(), pw.cls({ pureSpectra: [0, 1].map((i) => list(cal3.X.slice(i * 34, (i + 1) * 34))), component: 0, algorithm: "ls" }));
+  check("... also cls() with given spectra, which is not scored against several", (await (await given.fit(cal3)).predict(test3)).values.length === 9 && (await errorOf(() => pw.crossValidate(given, cal3, { foldIds }))).code === "SEVERAL_RESPONSES");
+
   // (check_export.mjs runs the exported program of one.)
   const study = new pw.Dataset({ ...cal3, roles: cal3.ids.map(() => "calibration") });
   const text = JSON.stringify(pw.recipe({ study, window: [cal3.axis[0], cal3.axis[cal3.cols - 1]], template: P(pw.covSelSelector({ topK: 5, responseWeights: [1, 2, 1] }), pw.pls({ components: 3 })) }));
@@ -2222,7 +2243,7 @@ console.log("\nWhat the contract says of three responses\n");
   }
   check(`the ${counted} steps and models that learn numbers say which function it is, and whether PATworks takes several (${ofPatworks} do not there either)`, counted + together.length >= 30 && !wrong.length, wrong.join("\n         "));
 
-  check("pls() learns several together, by \"ikpls1\" and \"ikpls2\", the steps as well, and the other models each by itself", same(together.sort(), ["CovSelSelector", "LSSVM", "knnRegression", "mlr", "pcr", "pls1"]) && contract.responsesRefusal(contract.planOf({ steps: [{ op: "SNV" }, { op: "pls1", algorithm: "ikpls2" }] }, "fit", { responses: NAMES }), NAMES) === null, together.join(", "));
+  check("pls() learns several together, by \"ikpls1\" and \"ikpls2\", the steps as well, and the other models each by itself", same(together.sort(), ["CovSelSelector", "DirectOrthogonalization", "LSSVM", "OPLSFilter", "OSC", "knnRegression", "mlr", "pcr", "pls1"]) && contract.responsesRefusal(contract.planOf({ steps: [{ op: "SNV" }, { op: "pls1", algorithm: "ikpls2" }] }, "fit", { responses: NAMES }), NAMES) === null, together.join(", "));
   check("... and by the other two one so far, which are named as they are written", ["simpls", "dspls"].every((algorithm) => contract.responsesRefusal(contract.planOf({ steps: [{ op: "pls1", algorithm }] }, "fit", { responses: NAMES }), NAMES)?.message === `pls({ algorithm: "${algorithm}" }), unlike pls(), works with one response so far, and ${HAS}: give it data.response("Moisture"). PATworks takes several.`));
 
   // By name, as PATworks' help and source say it (the engine's models and steps, and the first of a later family).
@@ -2237,7 +2258,7 @@ console.log("\nWhat the contract says of three responses\n");
   check("... else the route, then the first step", said(steps("FoldPLSSelector", "pls1"), "screenPLS").message.startsWith("screenPLS() works with one response so far") && ["fit", "crossValidate", "crossValidate(splits)"].every((route) => said(steps("FoldPLSSelector", "pls1"), route).message.startsWith("foldPLSSelector() works with one")));
   check("a refusal of the route on other grounds comes before", said(steps("VIPSelector", "pls1"), "crossValidate").reason === "fitted-model");
   const pureCls = (...before) => ({ steps: [...before.map((op) => ({ op })), { op: "cls", pureSpectra: [[1, 2]] }] });
-  check("a model of given spectra is fitted beside several, also behind a step that learns them, and not compared with them", [pureCls()].every((template) => said(template, "fit") === null && !contract.planOf(template, "fit", { responses: NAMES }).several && ["crossValidate", "crossValidate(splits)", "gridSearch", "permutationTest", "nestedValidate"].every((route) => said(template, route)?.message === `cls() with given spectra predicts one value of a spectrum, and ${HAS}: give it the one to compare with, data.response("Moisture").` && said(template, route, ["Moisture"]) === null)));
+  check("a model of given spectra is fitted beside several, also behind a step that learns them, and not compared with them", [pureCls(), pureCls("OSC")].every((template) => said(template, "fit") === null && !contract.planOf(template, "fit", { responses: NAMES }).several && ["crossValidate", "crossValidate(splits)", "gridSearch", "permutationTest", "nestedValidate"].every((route) => said(template, route)?.message === `cls() with given spectra predicts one value of a spectrum, and ${HAS}: give it the one to compare with, data.response("Moisture").` && said(template, route, ["Moisture"]) === null)));
   check("a classifier, and one response, are not refused", said(steps("plsda"), "crossValidate") === null && said(steps("FoldPLSSelector", "pls1"), "crossValidate", ["Moisture"]) === null && said(steps("FoldPLSSelector", "pls1"), "crossValidate", null) === null);
   const plan = (names, more) => contract.planOf({ steps: [{ op: "pls1", ...more }] }, "crossValidate", { responses: names, missingResponses: 1 });
   check("several responses, or a model that leaves out rows, are refitted here with the extras module; one response is not", same([plan(NAMES), plan(["Fat"], { missingY: "omit" }), plan(["Fat"])].map(({ several, omits, loop, module }) => [several, omits, loop, module]), [[true, false, "refit", "extra"], [false, true, "refit", "extra"], [false, false, "engine-plain", "start"]]));

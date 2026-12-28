@@ -2402,9 +2402,9 @@
     "RecursivePLSSelector": "!85dd8712 !7d216e1a",
     "VIPSelector": "4b44242b 1607a6fd",
     "SRSelector": "da934fbe e2939fb3",
-    "OSC": "!522b564f !45e1d27b",
-    "OPLSFilter": "!5971bcc6 !7d2f6408",
-    "DirectOrthogonalization": "!5f494242 !0bb2546e",
+    "OSC": "cd2b6e1c !45e1d27b",
+    "OPLSFilter": "f2b6933f !7d2f6408",
+    "DirectOrthogonalization": "29ac6f10 !0bb2546e",
     "EPO": "040ff7a2 1fe27757",
     "GLSW": "58b82a5d b5bc7b3b",
     "GLSW(grouped)": "82804e9b 1f2c2cb4",
@@ -3363,11 +3363,6 @@
    "id": null,
    "message": "selectSamples measures the spectra alone, but CARSSelector learns from the reference values: fitted on every candidate row, the references of the rows that end up as test rows would shape the split. Leave it out of steps (EPO, GLSW and SPASelector, which learn no references, may stay)."
   },
-  "522b564f": {
-   "code": "SEVERAL_RESPONSES",
-   "id": null,
-   "message": "osc() works with one response so far, and this dataset has 2 (\"first\", \"second\"): give it data.response(\"first\"). PATworks takes several."
-  },
   "527b5eee": {
    "code": "INVALID_STEP",
    "id": null,
@@ -3433,11 +3428,6 @@
    "id": "patworks:modelSelection:FittedTemplate",
    "message": "Branch \"b\": Every model and pipeline step must be unfitted in crossValidate(): SRSelector holds a PLS model fitted on all its data, so its selection would see the held-out or calibration rows. Use spaSelector, which learns no response and is refitted on each training fold. (patworks:modelSelection:FittedTemplate)"
   },
-  "5971bcc6": {
-   "code": "SEVERAL_RESPONSES",
-   "id": null,
-   "message": "oplsFilter() works with one response so far, and this dataset has 2 (\"first\", \"second\"): give it data.response(\"first\"). PATworks takes several."
-  },
   "5c86cb5e": {
    "code": "FLAT_SPECTRUM",
    "id": null,
@@ -3467,11 +3457,6 @@
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
    "message": "OSC is not available in discriminantAnalysis(): it learns its directions from a numeric response, and a discriminantAnalysis() pipeline is fitted on class labels. EPO and GLSW (which learn no response) may stay; OSC, OPLSFilter and DirectOrthogonalization work in pipelines ending with pls(), pcr(), mlr(), knnRegression(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm(), sport(), cls(), pacls() or another regression model of the Library, with fit, predict, crossValidate, gridSearch, permutationTest and nestedValidate."
-  },
-  "5f494242": {
-   "code": "SEVERAL_RESPONSES",
-   "id": null,
-   "message": "directOrthogonalization() works with one response so far, and this dataset has 2 (\"first\", \"second\"): give it data.response(\"first\"). PATworks takes several."
   },
   "5f81f156": {
    "code": "UNSUPPORTED_PIPELINE",

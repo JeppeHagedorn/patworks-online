@@ -573,12 +573,12 @@ print(`spread between the spectra: ${spread(cal.X)} before, ${spread(after.X)} a
 - Title: DO: direct orthogonalisation
 - Stage: preprocess
 - Purpose: Removes the largest variation in the spectra that the reference values do not explain.
-- Use it when: Particle size, temperature or another large effect fills the first components, and you want a model with fewer components that is easier to read.
+- Use it when: Particle size, temperature or another large effect fills the first components, and you want a model with fewer components that is easier to read. Of several responses, it keeps what explains any of them.
 - Not when: You only want a lower error. PLS deals with such variation itself, with a few more components. DO learns from the reference values, so it must be fitted again in every fold, as a pipeline does; fitted once on all samples it makes a model look far too good. With many directions, or when the large effect follows the content, it also removes signal.
 - Also called: orthogonal, do, filter, andersson, osc
 - Needs: response
 - Compare with: OSC, OPLSFilter, EPO
-- Evidence: orthogonal_patworks.json#cases[projection_do_default]; orthogonal_reference.json#crossValidations[cv_do_1]
+- Evidence: orthogonal_patworks.json#cases[projection_do_default]; orthogonal_reference.json#crossValidations[cv_do_1]; responses_reference.json#steps.filters
 
 | Option | What it does | Unit | Start with |
 | --- | --- | --- | --- |
@@ -1076,12 +1076,12 @@ print(`RMSECV without OPLEC ${await rmsecv()}, with it ${await rmsecv(oplec).cat
 - Title: OPLS filter
 - Stage: preprocess
 - Purpose: Removes variation orthogonal to the response, so that one predictive component is easier to read.
-- Use it when: You want to show or discuss a model: after the filter one PLS component carries everything that predicts, and you can look at what was removed by itself.
+- Use it when: You want to show or discuss a model: after the filter one PLS component carries everything that predicts, and you can look at what was removed by itself. With several responses it keeps the direction that they share most, and the one with the largest numbers decides that.
 - Not when: You want a lower error. For one response, a filter with 2 components and a PLS model with 1 give the same predictions as a PLS model with 3, and must be counted as 3 components. It learns from the reference values, so it must be fitted again in every fold, as a pipeline does; the scores of the calibration samples look better than those of new samples will.
 - Also called: orthogonal pls, o-pls, trygg, wold, osc, filter
 - Needs: response
 - Compare with: PLS, DirectOrthogonalization, OSC, plsInnerRelations
-- Evidence: orthogonal_patworks.json#cases[projection_opls_default]; orthogonal_reference.json#crossValidations[cv_opls_2]
+- Evidence: orthogonal_patworks.json#cases[projection_opls_default]; orthogonal_reference.json#crossValidations[cv_opls_2]; responses_reference.json#steps.filters
 
 | Option | What it does | Unit | Start with |
 | --- | --- | --- | --- |
@@ -1107,12 +1107,12 @@ plot.line({ x: Array.from(cal.axis), ys: filter.loadings.map((line) => Array.fro
 - Title: OSC
 - Stage: preprocess
 - Purpose: Removes variation in the spectra that is unrelated to the response.
-- Use it when: One large effect without interest fills the first components, and you want a model with fewer of them.
+- Use it when: One large effect without interest fills the first components, and you want a model with fewer of them. Of several responses, what goes is unrelated to every one.
 - Not when: You want a lower error; count on the same error with fewer components, and check it. What is removed is unrelated to the reference values of the calibration samples only: in new samples it may be related, and then signal is lost. The more components you remove and the fewer samples you have, the worse it gets. It learns from the reference values, so it must be fitted again in every fold, as a pipeline does.
 - Also called: orthogonal signal correction, filter, wold, fearn, sjoblom
 - Needs: response
 - Compare with: OPLSFilter, DirectOrthogonalization, EPO
-- Evidence: orthogonal_patworks.json#cases[woldOscFirstComponentMatchesClosedForm]; orthogonal_reference.json#crossValidations[cv_osc_fearn_1]
+- Evidence: orthogonal_patworks.json#cases[woldOscFirstComponentMatchesClosedForm]; orthogonal_reference.json#crossValidations[cv_osc_fearn_1]; responses_reference.json#steps.filters
 
 | Option | What it does | Unit | Start with |
 | --- | --- | --- | --- |

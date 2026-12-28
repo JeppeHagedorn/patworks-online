@@ -79,7 +79,7 @@ const learned = { learns: "x" };
 const scaler = { module: "extra", learns: "x" };
 const smoother = { item: "smoother", module: "extra" };
 const selector = { item: "selector", module: "extra", learns: "y", response: "numeric", responses: SO_FAR, output: "chosen" };
-const responseFilter = { item: "filter", module: "extra", learns: "y", response: "numeric", responses: SO_FAR };
+const responseFilter = { item: "filter", module: "extra", learns: "y", response: "numeric", responses: "several" };
 const composite = { item: "composite", module: "extra", output: "features" };
 /**
  * A step of a later family that keeps the columns and learns from the spectra;
