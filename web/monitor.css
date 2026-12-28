@@ -9,9 +9,10 @@
 .mon-card h2 { font-size: 16px; }
 .mon-sub { font-size: 13px; font-weight: 600; margin: 8px 0 0; }
 .mon-controls { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; }
-.mon-field { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink-2); }
+.mon-field { max-width: 100%; display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink-2); }
 .mon-card select, .mon-card input[type="number"], .mon-card button, .mon-card label.button { height: 44px; }
 .mon-card select, .mon-card button, .mon-card label.button { min-width: 44px; }
+.mon-card select { max-width: 100%; }
 .mon-card input[type="number"] { --digits: 7; }
 .mon-card label.button { font-size: 14px; }
 .mon-check { min-height: 44px; }

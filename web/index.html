@@ -13,6 +13,15 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="PATworks">
 <meta name="theme-color" content="#1b64be">
+<!-- What a shared link shows. Only the services that draw such a preview fetch the picture; the page never does. -->
+<meta property="og:type" content="website">
+<meta property="og:title" content="PATworks Online">
+<meta property="og:description" content="Chemometrics in the browser: preprocessing, PCA, PLS and validation on your own spectra. Nothing is uploaded.">
+<meta property="og:url" content="https://patworks.wouh.me/">
+<meta property="og:image" content="https://www.wouh.me/previews/patworks.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
 <script src="boot.js" data-views></script>
 </head>
 <body>
@@ -48,6 +57,7 @@
     <!-- Monitoring view (monitor.html) -->
     <p data-stages="none" class="monitor-link"><a href="monitor.html" id="monitor-link">Monitoring: blend end point, control charts, batch monitor →</a></p>
   </div>
+  <a class="home-link" href="https://www.wouh.me/" title="wouh.me, where the other apps are" aria-label="wouh.me"><span aria-hidden="true">w</span></a>
 </header>
 
 <div class="error" id="error" hidden></div>

@@ -182,6 +182,29 @@ await bench.goto(`${origin}/?lv=4`);
 await bench.waitForFunction(() => document.getElementById("tile-rmsecv").textContent !== "–", null, { timeout: 60000 });
 check("workbench: the masthead links to the monitoring view", await bench.getAttribute("#monitor-link", "href"), "monitor.html");
 check("workbench: the link is at least 44 px tall", (await bench.locator("#monitor-link").boundingBox()).height >= 44, true);
+{
+  // The way back to wouh.me, in the upper right corner: 44 px to a finger, in the window, and neither lies on another control.
+  const wrong = [];
+  const visit = await context.newPage();
+  for (const [view, path] of [["one page", "?view=page"], ["stages", "?view=stages"], ["monitoring", "monitor.html"]]) {
+    await visit.goto(`${origin}/${path}`);
+    await visit.waitForSelector(path === "?view=stages" ? "#stage-nav" : ".home-link");
+    for (const width of [375, 600, 768, 820, 1024, 1366]) {
+      const tall = view === "stages" && width <= 805 ? 35 : 44; // (there it stands over the buttons, in the line of the name)
+      await visit.setViewportSize({ width, height: 900 });
+      const found = await visit.evaluate((least) => {
+        const link = document.querySelector(".home-link");
+        const { left, top, right, bottom, width: wide, height } = link.getBoundingClientRect();
+        return [link.href, link.getAttribute("aria-label"), wide >= 44 && height >= least && top >= 0, [[left + 2, top + 2], [right - 2, top + 2], [left + 2, bottom - 2], [right - 2, bottom - 2]].every(([x, y]) => document.elementFromPoint(x, y) === link)];
+      }, tall);
+      if (JSON.stringify(found) !== JSON.stringify(["https://www.wouh.me/", "wouh.me", true, true])) wrong.push([view, width, ...found]);
+      const sideways = await visit.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+      if (sideways > 0) wrong.push([view, width, `${sideways} px sideways`]);
+    }
+  }
+  check("the link to wouh.me can be pressed (44 px, over the buttons 35) in both views and in the monitoring view, and none of them scrolls sideways", wrong, []);
+  await visit.close();
+}
 const [savedDownload] = await Promise.all([bench.waitForEvent("download"), bench.click("#analysis-save")]);
 const savedPath = await savedDownload.path();
 const saved = JSON.parse(readFileSync(savedPath, "utf8"));

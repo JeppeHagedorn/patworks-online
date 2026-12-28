@@ -28,7 +28,7 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { launchBrowser, servePage } from "./page_browser.mjs";
+import { browserName, launchBrowser, servePage } from "./page_browser.mjs";
 import { onScreen } from "./page_stages.mjs";
 import { idle } from "./saved_analyses.mjs";
 
@@ -295,12 +295,15 @@ const openedAlone = async (html, { width = 768, scheme = "light" } = {}) => {
   page.on("console", (message) => said.push(message.text()));
   const folder = mkdtempSync(join(tmpdir(), "report-"));
   writeFileSync(join(folder, "report.html"), html);
-  await context.setOffline(true);
+  // (Playwright's WebKit opens no file while it is offline, "WebKit encountered an internal error": there the network goes once the file is open. What it asks for is counted from the start in every browser.)
+  if (browserName !== "webkit") await context.setOffline(true);
   page.on("request", (request) => !/^(?:file|data):/.test(request.url()) && asked.push(request.url()));
   await page.goto(`file://${join(folder, "report.html")}`);
+  await context.setOffline(true);
   const seen = await page.evaluate(async () => {
     const pictures = [];
     for (const image of document.querySelectorAll("img:not(.pw-paper)")) {
+      await image.decode(); // (WebKit can draw one that is loaded and not yet decoded as nothing)
       const canvas = Object.assign(document.createElement("canvas"), { width: image.naturalWidth, height: image.naturalHeight });
       const c = canvas.getContext("2d");
       c.drawImage(image, 0, 0);
@@ -513,7 +516,7 @@ section("the tables of the precision and the comparison report on paper", async 
     const looks = () => paper.evaluate(() => [...document.querySelectorAll("body *:not(wbr)")].flatMap((node) => { const { x, y, width, height } = node.getBoundingClientRect(); return [x, y, width, height]; }));
     const onScreenNow = [];
     for (const width of [390, 1024]) await paper.setViewportSize({ width, height: 768 }), onScreenNow.push(...(await looks()));
-    await paper.setContent(html.replace(/^wbr\{[^]*?(?=<\/style>)/m, "").replaceAll("<wbr>", ""));
+    await paper.setContent(html.replace(/^wbr\{[^]*?(?=<\/style>)/m, "").replaceAll("<wbr>", browserName === "webkit" ? "<wbr hidden>" : "")); // (WebKit moves no letters together over a place where the text is cut, even one that takes no room: 0.8 px in FirstScans|MeetingTarget)
     const before = [];
     for (const width of [390, 1024]) await paper.setViewportSize({ width, height: 768 }), before.push(...(await looks()));
     check(`${name}: on screen the rules for paper change nothing`, [before.length === onScreenNow.length, html.includes("@media print"), Math.max(...before.map((v, k) => Math.abs(v - onScreenNow[k]))) < 0.5], [true, true, true]);

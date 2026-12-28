@@ -107,6 +107,8 @@ page* goes back. Nothing is fitted again and nothing is lost by it.
   stage; what a tile hides it hides too. *Lock…* goes to the button that locks, and
   locks nothing itself.
 - For PLS-DA, Compare and Transfer leave the list: they have nothing to show.
+- The small round *w* in the upper right corner leads to https://www.wouh.me/, where the
+  other apps are; it is in the one page and in the Monitoring view too.
 - Each stage has its own address (`#stage=data`, `explore`, `splits`, `preprocess`,
   `select`, `model`, `compare`, `validate`, `predict`, `transfer`, `code`), so links,
   Back, Forward and a reload work, also together with the settings in the address:

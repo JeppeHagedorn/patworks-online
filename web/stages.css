@@ -30,6 +30,9 @@
 [data-view="stages"] body { display: block; max-width: none; padding: calc(var(--head) + 8px) var(--right) calc(var(--foot) + var(--said) + 12px) var(--left); }
 [data-view="stages"] .masthead { position: fixed; z-index: 5; inset: 0 0 auto; min-height: 63px; flex-wrap: nowrap; align-items: center; padding: 8px var(--edge); background: var(--surface); border-bottom: 1px solid var(--border); }
 [data-view="stages"] h1 { font-size: 16px; white-space: nowrap; }
+[data-view="stages"] .home-link { top: 9px; right: 4px; }
+@media (min-width: 806px) { [data-view="stages"] .masthead { padding-right: 48px; } }
+@media (max-width: 805px) { [data-view="stages"] .home-link { top: 0; height: 35px; } } /* (the buttons begin below it, and the header is to be no higher) */
 [data-view="stages"] .masthead-side { flex: 1 1 auto; min-width: 0; align-items: flex-end; gap: 0; }
 [data-view="stages"] .masthead :is(.study-line, #engine, #offline-status) { display: none; } /* (until stages.js has them at the end of Data) */
 [data-view="stages"] #error { margin-bottom: 12px; }
