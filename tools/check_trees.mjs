@@ -412,7 +412,7 @@ console.log("\nWhat the Library says of them\n");
   stated("... the forest on whole spectra", /the forest on whole spectra (\d+) to (\d+)/, [await called(A, two, pw.randomForestClassifier()), await called(A, shuffled(10, 1), pw.randomForestClassifier()), await called(C, shuffled(5, 5), pw.randomForestClassifier())], 0);
   const ahead = [await called(B, two, scores, pw.randomForestClassifier()) - (await called(B, two, scores, pw.discriminantAnalysis())), await called(A, two, scores, pw.randomForestClassifier()) - (await called(A, two, scores, pw.discriminantAnalysis()))];
   check("... and on the scores the forest is ahead of LDA with some groups and folds, and behind with others", Math.max(...ahead) > 0 && Math.min(...ahead) < 0, ahead.join());
-  stated("... boosted trees", /boosted trees (\d+) to (\d+), about as many/, [await called(B, everyTenth, scores, pw.gradientBoostingClassifier({ numTrees: 50, maxDepth: 3 })), await called(C, shuffled(10, 2), scores, pw.gradientBoostingClassifier({ numTrees: 50, maxDepth: 2 }))], 0);
+  stated("... boosted trees", /boosted trees (\d+) to (\d+); with contiguous folds/, [await called(B, everyTenth, scores, pw.gradientBoostingClassifier({ numTrees: 50, maxDepth: 3 })), await called(C, shuffled(10, 2), scores, pw.gradientBoostingClassifier({ numTrees: 50, maxDepth: 2 }))], 0);
 }
 
 console.log("\nProgress and stop\n");
