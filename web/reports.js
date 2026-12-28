@@ -663,7 +663,12 @@ export function functions({ API_VERSION, PatworksError, REPORT_STYLE, escapeHTML
       place: (html) => html.indexOf("<h2>", html.indexOf("<h2>Recommendation</h2>") + 1),
       figures: (result) => [...new Set(result.components.map(({ condition }) => condition))].map((condition, _, all) => {
         const planned = [...new Set(result.planning.filter((row) => row.condition === condition).map(({ quantity }) => quantity))];
-        return { caption: `Spectral precision by source and scans per result${all.length > 1 ? `: ${condition}` : ""}${planned.length > 1 ? `; the plan is that of ${planned[0]}, those of the other responses are in planning.csv` : ""}`, width: 100, make: () => plots.spectralPrecision(result, { condition, ...(planned.length > 1 ? { response: planned[0] } : {}) }) };
+        return { caption: `Spectral precision by source and scans per result${all.length > 1 ? `: ${condition}` : ""}${planned.length > 1 ? `; the plan is that of ${planned[0]}, those of the other responses are in planning.csv` : ""}`, width: 100, make: async () => {
+          const figure = await plots.spectralPrecision(result, { condition, ...(planned.length > 1 ? { response: planned[0] } : {}) });
+          // (That there are other conditions is told to who calls plots: a report has them all.)
+          const note = figure.note?.replace(/ ?This is the condition .* with condition\./s, "").trim();
+          return { ...figure, note: note || undefined };
+        } };
       }),
     },
     // (Both panels of plotPairedModelComparison.m, each a figure by itself; a response without a pair has none.)

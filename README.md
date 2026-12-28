@@ -6975,7 +6975,18 @@ hold at most 120 MB of numbers together with those of `plot()`.
 
 The numbers of every figure are in `files` as `figure-01-data.csv` and so on, and in the page as a
 link up to 200,000 characters; the spectra of a study are longer, which the page
-says. The figures of the two reports show what is in their tables: the
+says. Which figures the writers of results have, and which only when asked:
+
+| Report | Its figures | Asked for with |
+| --- | --- | --- |
+| `writeMethodPerformanceReport` | error and precision, per condition | there; `includePlots: false` leaves them out |
+| `writeSpectralPrecisionReport` | scatter by source, the plan of scans, per condition | `includePlots: true` |
+| `writePairedModelReport` | errors of both models, change per group, per response | `includePlots: true` |
+| `writeValidationReport` | the map of the splits, residuals per response | `includePlots: true` |
+| `writeModelReport` | predictions per response, inner relations | there |
+| `report.calibration` with a screen as `search` | the screened pipelines | there |
+
+The figures of the reports of a calibration and a classification show what is in their tables: the
 predictions, T², Q and scores are those of the text (a model whose steps look at all
 samples of a call together, and would give others for both sets at once, gets a
 sentence in the place of that figure). The error of the calibration per number of components
@@ -6988,7 +6999,7 @@ report that holds results back. Differences from `addFigure` of PATworks: only
 figures of `pw.plots`; no `Resolution` and no `Close`.
 
 `node tools/check_report_figures.mjs` holds the figures to `calibration.m`,
-`classification.m` and the tables beside them; `tools/check_reports_page.mjs` saves reports in Chromium, opens the
+`classification.m`, the sources of the other writers and the tables beside them; `tools/check_reports_page.mjs` saves reports in Chromium, opens the
 files offline at three widths, in both themes and as on paper, and looks at the
 pixels. Not tried: Safari, and a printer.
 

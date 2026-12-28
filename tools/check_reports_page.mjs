@@ -16,7 +16,8 @@
 //   - blind mode that is switched on takes the reports away that were made before;
 //   - a report that is saved itself has its pictures in the file: PNG in the light
 //     colours of a report whatever those of the page, and the file, opened by
-//     itself without a network, asks for nothing, on paper too; a figure that cannot be
+//     itself without a network, asks for nothing, on paper too, of a model, a
+//     validation, a method, a precision study, a comparison and a screen; a figure that cannot be
 //     drawn leaves its reason; an output that is cleared meanwhile offers no file.
 //
 //   NODE_PATH=$(npm root -g) node tools/check_reports_page.mjs [--browser=webkit] [--only=<words of a section>]
@@ -373,6 +374,47 @@ told.figures = report.figures.map(({ caption, width, figure }) => ({ caption, wi
   const blind = await savedBy(page, 0);
   check("while the results are hidden the saved file has its pictures, none against the references of the test set", [/Held back: the test references were not used for this report\./.test(blind), (await openedAlone(blind)).captions.filter((caption) => /test set|and test$/.test(caption)), (blind.match(/<img /g) ?? []).length > 8], [true, [], true]);
   await context.close();
+});
+
+section("the reports of results with their pictures", async () => {
+  const page = await go("?lv=2");
+  const told = await run(page, `
+const pick = cal.ids.map((_, i) => i);
+const study = ["one", "two"].flatMap((Condition) => [10, 20, 30].flatMap((Reference, l) => ["A", "B"].flatMap((Lab, m) => [1, 2, 3].map((p) => ({ Condition, Reference, Result: Reference + 0.3 * m - 0.1 * p + 0.02 * l, Lab, Preparation: Condition + Reference + Lab + p })))));
+const method = await pw.assessMethodPerformance(study, { units: "mg", scope: "intermediate", independentUnit: "Preparation", errorLimit: 0.6, projectedErrorLimit: 0.6, precisionLimit: 0.4, numSimulations: 40 });
+const precision = await pw.assessSpectralPrecision(cal, { Material: pick.map(() => "m"), Condition: pick.map((i) => (i < 20 ? "static" : "moving")), Preparation: pick.map((i) => "p" + (i >> 2)) }, { numSimulations: 40, targetSD: 0.05 });
+const [first, second] = [await pw.crossValidate(template, cal, { folds: 5 }), await pw.crossValidate(pw.pipeline(pw.pls({ components: 2 })), cal, { folds: 5 })];
+const batches = pick.map((i) => "batch " + (i % 5));
+const compared = await pw.pairedModelComparison(cal, first, second, { batches, bootstrapUnit: "batch", numBootstraps: 50, modelNames: ["SNV", "raw <spectra>"] });
+const byModel = await pw.writeModelReport(model, cal, test, { crossValidation: first, includeValidationPlots: true });
+const screen = await pw.screenPLS({ scatter: [null, pw.snv()] }, [1, 2, 3], cal, { folds: 5 });
+const all = {
+  method: await pw.writeMethodPerformanceReport(method),
+  precision: await pw.writeSpectralPrecisionReport(precision, { includePlots: true }),
+  comparison: await pw.writePairedModelReport(compared, { includePlots: true }),
+  validation: await pw.writeValidationReport(first, cal, { groups: batches, batches, includePlots: true }),
+  model: byModel,
+  "validation of the model": byModel.validation,
+  screening: await pw.report.calibration(model, cal, null, { search: screen, sections: ["selection"] }),
+};
+for (const [name, report] of Object.entries(all)) {
+  save(name + ".html", report);
+  told[name] = { captions: report.figures.map(({ caption }) => caption), says: report.figures.map(({ figure }) => figure.says), missing: report.notShown, tables: report.tables.filter((file) => report.files[file].length < 2e5).length };
+}`);
+  const names = Object.keys(told);
+  const buttons = await offered(page, names.length);
+  check("a button for each, none with a picture missing", buttons.map((text) => text.replace(/\(\d.*/, "(size)").concat(/missing|without/.test(text) ? " missing" : "")), names.map((name) => `Save ${name}.html (size)`));
+  check("how many pictures each has", names.map((name) => [name, told[name].captions.length, told[name].missing]), [["method", 2, []], ["precision", 2, []], ["comparison", 2, []], ["validation", 2, []], ["model", 2, []], ["validation of the model", 2, []], ["screening", 1, []]]);
+  for (const [k, name] of names.entries()) {
+    const html = await savedBy(page, k);
+    const { captions, says, tables } = told[name];
+    check(`${name}: the file holds a PNG for every figure, its tables, and no way out of it`, [(html.match(/<img src="data:image\/png;base64,iVBORw0KGgo/g) ?? []).length, /not in this copy|could not be drawn/.test(html), /(?:src|href)="(?!data:|#)/.test(html), (html.match(/href="data:text\/csv/g) ?? []).length >= tables], [captions.length, false, false, true]);
+    for (const width of [768, 390]) {
+      const { pictures, captions: seen, sideways, notes, onPaper, asked, said } = await openedAlone(html, { width });
+      check(`... opened by itself at ${width} px: it asks for nothing, each picture stands over its caption with something on it, and nothing scrolls sideways`, [asked, said, seen, notes, pictures.map(({ alt }) => alt), pictures.every(({ corner, inks, shown, width: own }) => corner === "255,255,255,255" && inks > 8 && own >= 2 * shown), sideways, onPaper], [[], [], captions, [], captions.map((caption, i) => `${caption}. ${says[i]}`), true, 0, true]);
+    }
+  }
+  await page.context().close();
 });
 
 section("what is given in place of a report", async () => {

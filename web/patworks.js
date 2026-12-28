@@ -14979,10 +14979,10 @@ export function writePairedModelReport(comparison, options = {}) {
   if (c.intervals.length) {
     html.push(
       `<h2>Paired uncertainty</h2><p>${sprintfG(100 * c.confidence, 4)}% percentile intervals resample whole ${escapeHTML(c.bootstrapUnit)} units with their paired predictions. They condition on the fitted models and the observed validation design.</p>`,
-      "<table><thead><tr><th>Response</th><th>Difference</th><th>Lower</th><th>Upper</th><th>Eligible units</th><th>Valid draws</th></tr></thead><tbody>",
+      `<div class="scroll"><table><thead><tr><th>Response</th><th>Difference</th><th>Lower</th><th>Upper</th><th>Eligible units</th><th>Valid draws</th></tr></thead><tbody>`,
     );
     for (const b of c.intervals) html.push(`<tr><td>${escapeHTML(b.response)}</td><td>${escapeHTML(b.metric)}</td><td>${g5(b.lower)}</td><td>${g5(b.upper)}</td><td>${String(b.clusters)}</td><td>${String(b.validReplicates)}</td></tr>`);
-    html.push("</tbody></table>");
+    html.push("</tbody></table></div>");
   }
   html.push("<h2>Evidence tables</h2><ul>", ...links, "</ul></body></html>");
   const page = html.join("\n") + "\n";
