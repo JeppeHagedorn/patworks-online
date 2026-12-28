@@ -17353,7 +17353,7 @@ export function recursivePLS(...args) {
  * every variable ("vip", default; "sr", selectivity ratio of the centred
  * data; "coefficient", |b| sd(x) / sd(y)) and keeps those strictly above
  * `threshold` (default 1 for "vip") or the `topK` best: FoldPLSSelector's
- * selection. Pass it to selectionStability. options: method, numComponents
+ * selection, of one response or several. Pass it to selectionStability. options: method, numComponents
  * (2), scale (false), threshold, topK. Checked when made (a threshold or
  * topK for "sr" and "coefficient", not both).
  */
@@ -17369,7 +17369,7 @@ export function plsSelectionWorkflow(options = {}) {
     if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "A plsSelectionWorkflow selector needs a dataset.");
     let handle;
     try {
-      handle = fitChain(chainPayloadWithGroups([step], dataset), dataset, dataset.y);
+      handle = fitChain(chainPayloadWithGroups([step], dataset), dataset, dataset.Y);
       const [s] = JSON.parse(handle.selectors);
       const selectedIndices = [];
       s.support.forEach((v, j) => v && selectedIndices.push(j));

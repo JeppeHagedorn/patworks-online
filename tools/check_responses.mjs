@@ -479,8 +479,6 @@ const REFUSES = {
   // ---- variables and samples chosen by them
   carsSelect: ({ cal }) => pw.carsSelect(cal, { numIterations: 8, numComponents: 2 }),
   recursivePLS: ({ cal }) => pw.recursivePLS(cal),
-  plsSelectionWorkflow: ({ cal }) => pw.plsSelectionWorkflow({ numComponents: 2, topK: 5 })(cal, {}),
-  selectionStability: ({ cal }) => pw.selectionStability(pw.plsSelectionWorkflow({ numComponents: 2, topK: 5 }), cal, { numResamples: 5 }),
   nextReferenceSample: ({ cal, test }) => pw.nextReferenceSample(cal, cal, test, test),
   selectAssayBatch: ({ cal, test }) => pw.selectAssayBatch(cal, test, test.ids, { batchSize: 2 }),
 };
@@ -551,7 +549,7 @@ const SEVERAL = {
 };
 
 /** What learns all the responses at once: a model of several is another than those of each (see "A pls() of several responses", "Cross-validation" and what follows it), and so is a step. */
-const TOGETHER = ["osc", "oplsFilter", "directOrthogonalization", "covSelSelector", "covSel", "mcuveSelector", "mcuveSelect", "eisc", "foldPLSSelector", "pls", "pipeline", "crossValidate", "imputedCrossValidate", "gridSearch", "randomSearch", "plsPathSearch", "nestedValidate", "permutationTest", "recipe", "fitCLS", "fitPACLS", "predictionGateway"];
+const TOGETHER = ["osc", "oplsFilter", "directOrthogonalization", "covSelSelector", "covSel", "mcuveSelector", "mcuveSelect", "eisc", "foldPLSSelector", "plsSelectionWorkflow", "selectionStability", "pls", "pipeline", "crossValidate", "imputedCrossValidate", "gridSearch", "randomSearch", "plsPathSearch", "nestedValidate", "permutationTest", "recipe", "fitCLS", "fitPACLS", "predictionGateway"];
 
 /** Not given a dataset with references: factories of steps and models that need no fit to be known, designs, names, numbers and results of other functions. */
 const NO_DATA = `
@@ -1950,6 +1948,8 @@ for (const c of numbers.moreSteps.foldPLS) {
   const model = await behind(pw.foldPLSSelector(selecting(c)));
   const [kept] = model.selectors;
   check(`foldPLSSelector() of three responses against NumPy, ${c.method} of ${c.components} components${c.scale ? ", scaled" : ""}: a score for each channel, those kept, predictions behind it`, near(list(kept.scores).map((v, j) => v / c.scores[j]), c.scores.map(() => 1), 1e-9) && same(kept.columns, c.kept) && near((await model.predict(test3)).values, c.predictions, 1e-10), JSON.stringify([list(kept.scores).slice(0, 4), c.scores.slice(0, 4), kept.columns, c.kept]));
+  const alone = await pw.plsSelectionWorkflow({ method: c.method, numComponents: c.components, scale: c.scale, ...(c.topK ? { topK: c.topK } : {}) })(cal3, {});
+  check("... and plsSelectionWorkflow() makes that choice, with these scores", same([alone.selectedIndices, list(alone.featureScores), alone.method], [kept.columns, list(kept.scores), c.method]));
 }
 for (const method of ["vip", "sr", "coefficient"]) await indifferent(`foldPLSSelector({ method: "${method}" })${method === "coefficient" ? ", but for the root of three" : ""}`, pw.foldPLSSelector({ method, topK: 9, supportModel: pw.pls({ components: 3, scale: true }) }), (m) => { const s = m.selectors[0]; const top = Math.max(...s.scores); return list(s.scores).map((v) => v / top); }, 1e-8);
 {
@@ -1983,6 +1983,19 @@ for (const method of ["vip", "sr", "coefficient"]) await indifferent(`foldPLSSel
   await refused("... and where none varies nothing is kept", () => P(pw.foldPLSSelector(), pw.pls({ components: 1 })).fit(matrixData(X, X.map(() => [1, 2]))), "INVALID_STEP");
   await refused("... more channels than there are", () => P(pw.foldPLSSelector({ topK: 7 }), pw.pls({ components: 1 })).fit(d), "INVALID_STEP");
   await refused("... a supporting model with more components than channels", () => P(pw.foldPLSSelector({ supportModel: pw.pls({ components: 7 }) }), pw.pls({ components: 1 })).fit(d), "INVALID_STEP");
+}
+{
+  const { stability } = numbers.moreSteps;
+  const selector = pw.plsSelectionWorkflow({ numComponents: stability.numComponents, topK: stability.topK });
+  const found = await pw.selectionStability(selector, cal3, { resamples: stability.resamples });
+  check("selectionStability() of three responses against NumPy: how often each channel is taken on given subsets", near(found.selectionFrequency, stability.frequency, 1e-15) && found.successfulResamples === 8);
+  const drawn = await pw.selectionStability(selector, cal3, { numResamples: 6, seed: 4 });
+  const each = [];
+  for (const rows of drawn.trainIndices) each.push((await P(pw.foldPLSSelector({ topK: stability.topK }), pw.pls({ components: 1 })).fit(cal3.take(rows))).selectors[0].columns);
+  check("... and on drawn ones it is foldPLSSelector() fitted on each", same(drawn.supports.map((mask) => list(mask).flatMap((v, j) => (v ? [j] : []))), each));
+  const own = await pw.selectionStability(async (train) => (await pw.covSel(train, { topK: 4 })).selectionOrder, cal3, { numResamples: 6 });
+  check("... a function of one's own gets the rows with all their responses", own.selectedCounts.every((n) => n === 4));
+  await refused("... every one of which it needs", () => pw.selectionStability(selector, new pw.Dataset({ ...cal3, Y: cal3.Y.map((v, k) => (k === 7 ? NaN : v)) }), { numResamples: 3 }), "NON_FINITE");
 }
 for (const c of learned.samples) {
   const picked = await pw.selectSamples(cal3, { on: "y", count: c.count, scale: c.scale, method: c.method });

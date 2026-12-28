@@ -7630,7 +7630,9 @@ const lab = pw.datasets.withReferences(spectra, files["lab.csv"], { response: ["
   channel that is stable for one of them. `foldPLSSelector()` fits one
   `pls()` of all and has one score for a channel: the VIP and the selectivity
   ratio pooled over the responses, or the root of the summed squares of its
-  coefficients, each in SDs. A shared panel can serve one response
+  coefficients, each in SDs. `plsSelectionWorkflow()` makes the same choice, and
+  `selectionStability()` repeats it, or a function of yours, on parts of the rows
+  with all their responses. A shared panel can serve one response
   and fail another, so look at `rmsecvPerResponse` or `rmsePerResponse`. Where sizes count: CovSel divides
   every response by its SD unless told not to; in `oplsFilter()` and
   `mcuveSelector()` (without `scale: true`) the response with the largest numbers

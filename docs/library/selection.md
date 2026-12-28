@@ -121,12 +121,12 @@ print(`the lowest of ${2 * windows.length} numbers is too good to report: the sa
 - Title: Selection by VIP or SR as one step
 - Stage: select
 - Purpose: Fits PLS and keeps variables above a threshold, for stability studies.
-- Use it when: You want to know whether a choice by VIP, selectivity ratio or coefficient would come out the same with other samples: give it to selectionStability. To predict with the chosen wavelengths use FoldPLSSelector, which makes the same choice as a step of a pipeline.
+- Use it when: You want to know whether a choice by VIP, selectivity ratio or coefficient would come out the same with other samples: give it to selectionStability. To predict with the chosen wavelengths use FoldPLSSelector, which makes the same choice as a step of a pipeline. Several responses get one choice for all.
 - Not when: You take a stable choice for a good one: neighbouring wavelengths go together, so many come back even when the reference values are dealt out at random. Compare with that, as the example does. The preprocessing must be done before; give it preprocessed spectra, or start the function you pass on with it.
 - Also called: vip, sr, selection, regression coefficient
 - Needs: response
 - Compare with: selectionStability, FoldPLSSelector, VIPSelector
-- Evidence: selection_workflows_reference.json#plsSelectionWorkflow[vip defaults (> 1)]; selection_workflows_patworks.json#plsSelectionWorkflow[vipMeanSquareIsOne]
+- Evidence: selection_workflows_reference.json#plsSelectionWorkflow[vip defaults (> 1)]; selection_workflows_patworks.json#plsSelectionWorkflow[vipMeanSquareIsOne]; responses_reference.json#moreSteps.stability
 - Time: 35 s
 
 | Option | What it does | Unit | Default | Start with |
@@ -169,12 +169,12 @@ for (const method of ["vip", "sr", "coefficient"]) {
 - Title: Is the selection stable?
 - Stage: select
 - Purpose: Repeats a variable selection on resampled data and counts what stays.
-- Use it when: You have selected wavelengths and want to build on them: filters for an instrument, or a story about bands. It repeats the choice on parts of your samples. Give bandGroups as well: neighbours take each other's place from run to run, while the band can stay. Always run it on references dealt out at random too, as the example does: only the gap between the two says something.
+- Use it when: You have selected wavelengths and want to build on them: filters for an instrument, or a story about bands. It repeats the choice on parts of your samples, with all their responses. Give bandGroups as well: neighbours take each other's place from run to run, while the band can stay. Always run it on references dealt out at random too, as the example does: only the gap between the two says something.
 - Not when: You want to know whether the model predicts well: a stable choice can be useless, and an unstable one can predict well. That takes cross-validation with the choice in every fold. Several scans of a sample make everything look stable, unless you give groups. The threshold is no test: with references dealt out at random some wavelengths come back often too, and parts of the spectrum still more often: for six wavelengths on beer the parts are more stable with dealt-out references than with the real ones.
 - Also called: reproducible wavelengths, nogueira, jaccard, resampling, stability selection
 - Needs: response
 - Compare with: plsSelectionWorkflow, CovSelSelector, CARSSelector
-- Evidence: selection_workflows_patworks.json#selectionStability[explicitResamplesHaveAnalyticalFrequenciesAndJaccard]; selection_workflows_reference.json#selectionStability
+- Evidence: selection_workflows_patworks.json#selectionStability[explicitResamplesHaveAnalyticalFrequenciesAndJaccard]; selection_workflows_reference.json#selectionStability; responses_reference.json#moreSteps.stability
 - Time: 11 s
 
 | Option | What it does | Unit | Default | Start with |
