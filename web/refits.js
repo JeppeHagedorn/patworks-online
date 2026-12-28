@@ -180,7 +180,7 @@ export function functions({ callScore, chainPayloadWithGroups, checkFlat, checkI
    * errorAction ("record"), groups (labels or true: an error if a fold splits
    * a group), weights, onProgress. Returns results (one row per recipe and
    * count, recipe-major: candidate, components, score, meanScore, pooledScore,
-   * foldScores, rank, status, error), bestIndex, bestCandidate,
+   * foldScores, rank, status, error), candidates (the recipes), bestIndex, bestCandidate,
    * bestNumComponents, bestScore, bestCV, bestEstimator, optimalIndex,
    * optimalNumComponents, optimalScore, atUpperComponentLimit, and the split.
    * Several responses are predicted and scored together.
@@ -254,6 +254,7 @@ export function functions({ callScore, chainPayloadWithGroups, checkFlat, checkI
       return {
         ...rest,
         results: rows.map(({ parameters, ...r }) => r),
+        candidates: candidates.map((steps) => Object.freeze(steps.slice())),
         scoreTolerance: tolerance ?? null,
         bestIndex: best,
         bestCandidate: chosen.candidate,
@@ -635,6 +636,7 @@ export function functions({ callScore, chainPayloadWithGroups, checkFlat, checkI
         scoreTolerance: summary.scoreTolerance,
         classes: summary.classes,
         results,
+        candidates: candidates.map((steps) => Object.freeze(steps.slice())),
         bestIndex: summary.bestIndex,
         bestCandidate: best.candidate,
         bestSteps,

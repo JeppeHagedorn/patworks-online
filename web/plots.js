@@ -29,7 +29,7 @@ const LINES = { usual: 200, most: 1000 };
 const POINTS = { most: 20000, named: 12 };
 
 /** `needs`: what they take from patworks.js. */
-export function functions({ Dataset, PatworksError, engineCall, fitSteps, formatG, makeSplits, onlyOptions, predictionMetrics, preparedRows, sameAxis, scoreEllipse, shown, splitDesign, stable }) {
+export function functions({ Dataset, PatworksError, engineCall, fitSteps, formatG, makeSplits, onlyOptions, pipeline, predictionMetrics, preparedRows, resolveSteps, sameAxis, scoreEllipse, shown, splitDesign, stable }) {
   /** An error with PATworks' identifier at its end, as the engine gives them. */
   const refuse = (code, message, id) => new PatworksError(code, `${message}${id ? ` (${id})` : ""}`);
 
@@ -2407,11 +2407,262 @@ export function functions({ Dataset, PatworksError, engineCall, fitSteps, format
     };
   }
 
+  /** What the scores of a search are called: "RMSECV", "CV balanced accuracy". */
+  const METRICS = { rmse: "RMSE", mse: "MSE", mae: "MAE", r2: "R²", sep: "SEP", syx: "Syx", accuracy: "accuracy", balancedaccuracy: "balanced accuracy", mcc: "MCC", slope: "slope", bias: "bias" };
+  /**
+   * How a metric is written: { metric, name, label (with the unit where it has
+   * one), unit, maximize, better, value(v): for a card }. `several`: the
+   * responses it is the mean of.
+   */
+  function scoreText(scoring, direction, unit = "", several = 0) {
+    const metric = typeof scoring === "string" && scoring ? scoring : "rmse";
+    const key = metric.toLowerCase().replaceAll("-", "");
+    const maximize = direction ? direction === "maximize" : ["r2", "accuracy", "balancedaccuracy", "mcc", "rpd", "rpdc", "rpdcv", "rpdp", "rpdsep"].includes(key);
+    const known = key === "rmse" ? "RMSECV" : key === "rpdsep" ? "RPDCV (SD/SEP)" : key.startsWith("rpd") ? "RPDCV (SD/RMSE)" : key === "balancederror" ? "CV balanced error" : key === "custom" ? "CV score" : `CV ${METRICS[key] ?? metric}`;
+    const has = unit && (["rmse", "mae", "sep", "syx"].includes(key) ? unit : key === "mse" ? `(${unit})²` : "");
+    const name = several > 1 ? `Mean ${known} of ${several} responses` : known;
+    return { metric, name, unit: has || "", label: withUnit(name, has), maximize, better: maximize ? "higher is better" : "lower is better", value: (v) => numberText(v, has || "") };
+  }
+
+  /** Whether an option or a field is the number of components of a model, by PATworks' names for it. */
+  const isCount = (name) => ["numcomponents", "components", "numlv", "numlvs", "lv", "lvs", "numlatentvariables"].includes(name.toLowerCase());
+
+  /**
+   * The result of gridSearch(), randomSearch(), plsPathSearch() or
+   * plsdaPathSearch(): { rows, scores (NaN for one that failed), score (as
+   * scoreText() has it), best, optimal, tolerance (of the score, 0 for none),
+   * folds, candidates (of a path search: the steps of each, or null),
+   * isPath }. The two kinds do not name their fields alike.
+   */
+  function searchOf(name, search, dataset, id = "patworks:plot:Search") {
+    awaited(name, search, "search", id);
+    const rows = isObject(search) ? search.results : null;
+    const isSearch = isList(rows) && rows.length > 0 && rows.every(isObject) && Number.isInteger(search.bestIndex) && rows[search.bestIndex] !== undefined && !isList(search.models);
+    const isPath = isSearch && rows.every((row) => Number.isInteger(row.candidate) && Number.isInteger(row.components) && !row.parameters);
+    if (!isSearch || !(isPath || rows.every((row) => isObject(row.parameters)))) throw refuse("INVALID_OPTION", `${name} takes the result of pw.gridSearch(), pw.randomSearch(), pw.plsPathSearch() or pw.plsdaPathSearch(); got ${isList(search?.models) ? "a screen of pipelines, which plots.screening() and plots.searchPath() draw" : gotten(search)}.`, id);
+    const scores = Float64Array.from(rows, (row) => (row.status === undefined || row.status === "passed" ? row.selectionScore ?? row.score ?? NaN : NaN));
+    const of = search.bestCV?.predictions;
+    const names = of ? of.responseNames ?? [of.responseName] : dataset?.responseNames ?? [];
+    const unit = names.length > 1 ? "" : of ? of.responseUnit ?? "" : dataset?.responseUnit ?? "";
+    return {
+      rows, scores, isPath,
+      score: scoreText(search.scoring, search.direction, unit, names.length),
+      best: search.bestIndex,
+      optimal: search.optimalIndex ?? search.bestIndex,
+      tolerance: search.scoreTolerance > 0 ? search.scoreTolerance : 0,
+      folds: search.numFolds ?? null,
+      aggregation: search.aggregation ?? null,
+      candidates: isPath && isList(search.candidates) ? Array.from(search.candidates) : null,
+      failed: scores.reduce((count, v) => count + Number.isNaN(v), 0),
+    };
+  }
+  /** "5 folds", or "12 splits" of a design that has no fold ids. */
+  const dividedText = ({ numFolds, numSplits, foldIds }) => (foldIds === null && (numSplits ?? numFolds) ? counted(numSplits ?? numFolds, "split") : numFolds ? counted(numFolds, "fold") : "");
+
+  /** What a list of steps is called: "SNV + SG15 d1", "None". */
+  const recipeText = (steps, of = stepText) => (steps.length ? steps.map(of).join(" + ") : "None");
+  /** The names of the candidates of a path search, short where that tells them apart, else with their settings. */
+  function recipeNames({ rows, candidates }) {
+    const count = rows.reduce((most, row) => Math.max(most, row.candidate + 1), 0);
+    if (candidates?.length !== count || !candidates.every(isList)) return Array.from({ length: count }, (_, c) => `Candidate ${c + 1}`);
+    const short = candidates.map((steps) => recipeText(steps));
+    const full = candidates.map((steps) => recipeText(steps, (step) => stepSettings(step).name));
+    const twice = (one) => short.indexOf(one) !== short.lastIndexOf(one);
+    return apart(short.map((one, c) => (twice(one) ? full[c] : one)));
+  }
+
+  const axisText = (v) => String(Math.abs(v - Math.round(v)) < 1e-9 * Math.max(1, Math.abs(v)) ? Math.round(v) : rounded(v, 5));
+  /** Options of a step that say nothing a person has set. */
+  const UNSAID = new Set(["op", "version", "Axis", "axis", "PositionUnits", "Seed", "seed"]);
+  /** A setting in few letters; "" for one that is too long to be written, or none. */
+  function settingText(value) {
+    if (value === null || value === undefined || (isList(value) && !value.length)) return "";
+    if (typeof value === "number") return numberText(value);
+    if (typeof value === "string" || typeof value === "boolean") return String(value);
+    if (isList(value)) return value.length <= 4 && Array.prototype.every.call(value, (v) => typeof v === "number") ? `[${Array.from(value, (v) => numberText(v)).join(" ")}]` : `[${value.length} values]`;
+    if (typeof value === "function") return "a function";
+    return value instanceof Dataset ? `${value.rows} spectra` : "";
+  }
+  /**
+   * A step with the settings that make it what it is (PATworks' stepName with
+   * Detail, stepInfo): { name: "SG 15 · d1 · poly 2", "AsLS · Lambda 1000000",
+   * extra: the settings that were changed and are not in the name }. `kept`:
+   * which of the `places` that reach a selector it kept, with their `unit`.
+   */
+  function stepSettings(step, { kept = null, places = null, unit = "" } = {}) {
+    const resolved = (one) => {
+      try {
+        return resolveSteps([one])[0];
+      } catch {
+        return null; // (it cannot be made without an option, or of what is no step of the engine)
+      }
+    };
+    const own = resolved(step) ?? step;
+    const usual = resolved({ op: step.op }) ?? {};
+    const op = stepName(own.op) ?? String(own.op).split(".").at(-1);
+    const facts = STEPS[op];
+    const changed = Object.entries(own).filter(([key, value]) => !UNSAID.has(key) && JSON.stringify(value) !== JSON.stringify(usual[key])).map(([key, value]) => [capital(key), settingText(value)]).filter(([, value]) => value);
+    const without = (...said) => changed.filter(([key]) => !said.includes(key)).map((pair) => pair.join(" "));
+    const named = (name, ...said) => ({ op, name, extra: without(...said) });
+    if (op === "SNV" || op === "MeanCenter") return named(op === "SNV" ? "SNV" : "MC");
+    if (op === "SavGol") return named([`SG ${own.Window}`, ...(own.Derivative > 0 ? [`d${own.Derivative}`] : []), `poly ${own.PolyOrder}`].join(" · "), "Window", "Derivative", "PolyOrder");
+    if (op === "StandardScaler") return named(own.WithMean ? (own.WithStd ? "Autoscale" : "MC") : own.WithStd ? "Scale to unit SD" : "No scaling", "WithMean", "WithStd");
+    if (op === "RangeSelector" || op === "IndexSelector") {
+      const range = (a, b) => `${axisText(Math.min(a, b))}–${axisText(Math.max(a, b))}${unit && ` ${unit}`}`;
+      const said = ["Start", "End", "Ranges", "Features"];
+      if (kept && places) {
+        const chosen = places.flatMap((_, j) => (kept[j] ? [j] : []));
+        const regions = chosen.filter((j, k) => !k || j !== chosen[k - 1] + 1).length;
+        return named(regions === 1 ? `Range ${range(places[chosen[0]], places[chosen.at(-1)])}` : `Select ${chosen.length} var · ${regions} regions`, ...said);
+      }
+      if (own.Ranges?.length) return named(`Range${own.Ranges.length > 1 ? "s" : ""} ${own.Ranges.map(([a, b]) => range(a, b)).join(", ")}`, ...said);
+      if (op === "RangeSelector") return named(own.Start === null && own.End === null ? "Select all" : own.Start === null ? `Range to ${axisText(own.End)}` : own.End === null ? `Range from ${axisText(own.Start)}` : `Range ${range(own.Start, own.End)}`, ...said);
+      return named(isList(own.Features) ? `Select ${own.Features.length} var` : "Select all", ...said);
+    }
+    if (op === "FoldPLSSelector") return named(`${own.Method.toUpperCase()} ${own.TopK ? `top ${own.TopK}` : `> ${numberText(own.Threshold)}`}`, "Method", "TopK", "Threshold");
+    if (op === "VIPSelector" || op === "SRSelector") return named(`${op.replace("Selector", "")}${Number.isFinite(own.Threshold) ? ` > ${numberText(own.Threshold)}` : ""}`, "Threshold");
+    const count = own.NumComponents ?? own.numComponents;
+    if (Number.isInteger(count) && !["selector"].includes(facts?.item)) return named(`${op} · ${count} ${/PCA/.test(op) ? "PC" : "comp"}`, "NumComponents");
+    const two = changed.slice(0, 2);
+    return { op, name: [op, ...two.map((pair) => pair.join(" "))].join(" · "), extra: without(...two.map(([key]) => key)) };
+  }
+
+  /** `dataset` with the one response that a model is of, where it has several: found by its name. */
+  function ofItsResponse(name, dataset, fitted) {
+    const names = fitted.responseNames ?? [fitted.responseName ?? ""];
+    if (names.length > 1 || dataset.responseNames.length < 2) return dataset;
+    if (dataset.responseNames.includes(names[0])) return dataset.response(names[0]);
+    throw refuse("SEVERAL_RESPONSES", `The dataset given to ${name} has ${dataset.responseNames.length} responses (${dataset.responseNames.map((one) => JSON.stringify(one)).join(", ")}), and the model is of ${names[0] ? JSON.stringify(names[0]) : "one without a name"}: give it data.response(...) of that one.`, "patworks:plot:Response");
+  }
+
+  /** The errors of the calibration samples with each of these counts of components: the chosen steps with pls() at the largest of them, fitted once. The samples are those that the search was run on. */
+  async function calibrationErrors(name, fitted, dataset, counts) {
+    const { steps, trainIds } = fitted;
+    if (dataset.rows !== trainIds.length || dataset.ids.some((one, i) => one !== trainIds[i]) || !sameAxis(dataset.axis, fitted.axis)) throw refuse("NOT_CALIBRATION", `The dataset given to ${name} for the error of the calibration is not the one that the search was run on (${counted(trainIds.length, "sample")}: ${someOf(trainIds, 3)}).`, "patworks:plot:NoReference");
+    const model = await pipeline(...steps.slice(0, -1), { ...steps.at(-1), components: rangeOf(counts)[1] }).fit(dataset);
+    try {
+      const { values } = await model.predictPath(dataset);
+      const q = dataset.responseNames.length;
+      return Float64Array.from(counts, (count) => {
+        const each = Array.from({ length: q }, (_, j) => {
+          const squares = dataset.ids.map((_, i) => (values[count - 1][i * q + j] - dataset.Y[i * q + j]) ** 2).filter(Number.isFinite);
+          return Math.sqrt(sum(squares) / squares.length);
+        });
+        return sum(each) / q;
+      });
+    } finally {
+      model.dispose();
+    }
+  }
+
+  /**
+   * cvCurve(result, dataset, { candidate, response, title, subtitle }): the
+   * error of a cross-validation against the number of components, with the
+   * number that was chosen (patworks.plot.cvCurve), of plsPathSearch(),
+   * plsdaPathSearch() or crossValidate(). Of a search one candidate, the best
+   * unless `candidate` names another, counted from 0 as in the result, whose
+   * own best number is then marked. Beside it stands the error of the
+   * calibration, where the score is the RMSE: a cross-validation has it, a
+   * search needs the dataset it was run on. `response`: of a cross-validation of
+   * several responses, the name of the one that is drawn.
+   */
+  async function cvCurve(result, data, given) {
+    const name = "plots.cvCurve()";
+    const [rows, options] = dataFirst(data, given);
+    onlyOptions(name, options, ["candidate", "response", "title", "subtitle"]);
+    const id = "patworks:plot:Search";
+    awaited(name, result, "result", id);
+    const dataset = optionalData(name, rows);
+    const heading = headings(name, options, { title: "Prediction error and number of components" });
+    const { candidate: asked, response } = options;
+    const ofSearch = isList(result?.results) || isList(result?.models);
+    let read; // { counts, values, own, score, chosen, about, candidate, unitName }
+    const notes = [];
+    if (ofSearch) {
+      const search = searchOf(name, result, dataset, id);
+      if (!search.isPath) throw refuse("INVALID_OPTION", `${name} draws one line over the number of components; the settings of a grid are drawn by plots.candidates() and plots.tuning().`, id);
+      if (response !== undefined) throw refuse("INVALID_OPTION", `response of ${name} is for a cross-validation; a search has one score for all responses: search on data.response(...) for one alone.`, "patworks:plot:Response");
+      const best = search.rows[search.best];
+      const candidate = asked ?? best.candidate;
+      const all = [...new Set(search.rows.map((row) => row.candidate))];
+      if (!all.includes(candidate)) throw refuse("INVALID_OPTION", `The search has ${counted(all.length, "candidate")}, from 0 to ${rangeOf(all)[1]}; candidate of ${name} is ${shown(candidate)}.`, "patworks:plot:Candidate");
+      const own = search.rows.flatMap((row, k) => (row.candidate === candidate ? [k] : [])).sort((a, b) => search.rows[a].components - search.rows[b].components);
+      const counts = own.map((k) => search.rows[k].components);
+      const values = Float64Array.from(own, (k) => search.scores[k]);
+      const signed = values.map((v) => (search.score.maximize ? -v : v));
+      const isBest = candidate === best.candidate;
+      const there = counts.filter((_, k) => Number.isFinite(values[k]));
+      if (!there.length) throw refuse("INVALID_OPTION", `Candidate ${candidate} failed with every number of components; there is nothing to draw.`, "patworks:plot:Candidate");
+      const chosen = isBest ? best.components : counts[signed.reduce((least, v, k) => (v < signed[least] || Number.isNaN(signed[least]) ? k : least), 0)];
+      let calibration = null;
+      const model = result.bestEstimator;
+      if (dataset) {
+        const why = search.score.metric !== "rmse" ? "the score is no RMSE" : !isBest ? "this is not the candidate that was chosen" : !model ? "the search kept no fitted model (refit: false)" : model.modelType !== "pls1" ? "the model is not pls()" : "";
+        if (why) notes.push(`The error of the calibration is not drawn: ${why}.`);
+        else {
+          const found = await calibrationErrors(name, model, ofItsResponse(name, dataset, model), there);
+          calibration = Float64Array.from(counts, (count) => found[there.indexOf(count)] ?? NaN);
+        }
+      }
+      read = { counts, values, calibration, score: search.score, chosen, candidate, isBest, unit: "LV", about: [...(isBest && model ? [modelText(model)] : [`${search.score.metric === "rmse" ? "PLS" : "PLS-DA"}  ·  ${recipeNames(search)[candidate]}`]), dividedText(result)] };
+      if (search.failed && there.length < counts.length) notes.push(`It failed with ${someOf(counts.filter((count) => !there.includes(count)))} components.`);
+    } else {
+      if (!isObject(result) || !(isList(result.foldIds) || isList(result.splits)) || result.predictions === undefined) throw refuse("INVALID_OPTION", `${name} takes the result of pw.plsPathSearch(), pw.plsdaPathSearch() or pw.crossValidate(); got ${gotten(result)}.`, id);
+      if (asked !== undefined) throw refuse("INVALID_OPTION", `candidate of ${name} names one of a search; a cross-validation has one model.`, "patworks:plot:Candidate");
+      const metric = result.scoring ?? "rmse";
+      const several = result.predictions?.responseNames?.length > 1;
+      const at = several ? responseOf(name, { responseNames: result.predictions.responseNames }, response, "the errors") : response === undefined ? null : responseOf(name, { responseName: result.predictions?.responseName }, response);
+      if (several && metric !== "rmse") throw refuse("INVALID_OPTION", `A cross-validation of several responses has the RMSE of each, and no other score: leave scoring out, or cross-validate data.response(${JSON.stringify(at.label)}).`, id);
+      const pick = (one, each) => (several ? result[each]?.[at.at] : result[one]);
+      const values = metric === "rmse" ? pick("rmsecv", "rmsecvPerResponse") : result.scores;
+      if (!isList(values) || !values.length) throw refuse("INVALID_OPTION", `This cross-validation has no score for each number of components${result.curveNote ? `: ${String(result.curveNote).replace(/\.$/, "")}` : isList(result.outerFolds) ? ": a nested validation has a search in every fold" : ", as pls(), pcr() and plsda() have with folds that test each sample once"}. Compare numbers of components with pw.gridSearch().`, id);
+      const counts = Array.from(values, (_, k) => k + 1);
+      const { responseUnit, responseUnits } = result.predictions ?? {};
+      const calibration = metric === "rmse" ? pick("rmsec", "rmsecPerResponse") : null;
+      read = {
+        counts, values: Float64Array.from(values), calibration: isList(calibration) && calibration.length === values.length ? Float64Array.from(calibration) : null,
+        score: scoreText(metric, null, (several ? responseUnits?.[at.at] : responseUnit) ?? ""), chosen: result.components ?? counts.at(-1), candidate: null, unit: "components",
+        about: ["Cross-validation", ...(several ? [at.label] : []), dividedText(result)],
+      };
+    }
+    const { counts, values, calibration, score, chosen, candidate, unit } = read;
+    const place = counts.indexOf(chosen);
+    const chosenScore = values[place] ?? NaN;
+    const signed = values.map((v) => (score.maximize ? -v : v));
+    const lowest = signed.reduce((least, v, k) => (v < signed[least] || Number.isNaN(signed[least]) ? k : least), 0);
+    const cvName = score.name;
+    const isError = score.metric.toLowerCase() === "rmse";
+    const mark = !ofSearch ? "This model" : read.isBest ? "Chosen" : "Its best";
+    const both = calibration?.some(Number.isFinite);
+    const said = (k) => `${counts[k]} ${unit === "LV" ? "LV" : counts[k] === 1 ? "component" : "components"}`;
+    const line = (y, colour, label, shape) => [{ mark: "lines", x: counts.slice(), y, count: 1, colour, names: [label], quiet: true }, { mark: "points", x: counts.slice(), y: y.slice(), colour, shape, names: counts.map((_, k) => said(k)), rows: counts.map((_, k) => k) }];
+    if (lowest !== place && !(ofSearch && result.scoreTolerance > 0)) notes.push(`${score.maximize ? "Highest" : "Lowest"} with ${said(lowest)}: ${score.value(values[lowest])}.`);
+    if (lowest === counts.length - 1 && counts.length > 1) notes.push(`That is the most that was tried; ${score.maximize ? "it might rise" : "the error might fall"} further with more.`);
+    const atChosen = both ? calibration[place] : NaN;
+    return {
+      figure: FORM,
+      kind: "cvCurve",
+      title: heading.title,
+      subtitle: heading.subtitle ?? [...read.about.filter(Boolean), ...(dataset ? [describeData(dataset)] : [])].join("  ·  "),
+      panels: [{
+        x: { label: unit === "LV" ? "Number of latent variables (LV)" : "Number of components", domain: [counts[0] - 0.5, counts.at(-1) + 0.5], whole: true },
+        y: { label: isError ? withUnit(both ? "RMSE" : cvName, score.unit) : `${score.label}, ${score.better}`, domain: roomy(rangeOf(values, both ? calibration : []), 0.08) },
+        marks: [{ mark: "rule", axis: "x", at: chosen, colour: "zero", dash: true }, ...(both ? line(calibration, 1, "RMSEC", "circle") : []), ...line(values, 2, cvName, "square"), ...(Number.isFinite(chosenScore) ? [{ mark: "points", x: [chosen], y: [chosenScore], ring: true, quiet: true }] : [])],
+      }],
+      legend: [...(both ? [{ label: "RMSEC (calibration)", colour: 1, shape: "circle" }] : []), { label: cvName, colour: 2, shape: "square" }, { label: mark, colour: "ink", shape: "ring" }],
+      card: [[`${said(Math.max(0, place))}`, `${cvName} ${score.value(chosenScore)}`, ...(Number.isFinite(atChosen) ? [`RMSEC ${score.value(atChosen)}`] : [])].join("  ·  ")],
+      ...(notes.length && { note: notes.join(" ") }),
+      says: `${cvName} with ${counts[0]} to ${counts.at(-1)} components${both ? ", and RMSEC" : ""}: ${score.value(chosenScore)} with ${said(Math.max(0, place))}, ${{ Chosen: "which was chosen", "Its best": "the best of this candidate", "This model": "the model" }[mark]}; ${score.maximize ? "highest" : "lowest"} with ${said(lowest)}.`,
+      tables: [{ name: "Errors", columns: [{ name: "Components", values: counts.slice() }, ...(both ? [{ name: "RMSEC", values: calibration.slice() }] : []), { name: cvName, values: values.slice() }] }],
+      info: { candidate, components: counts.slice(), values: values.slice(), calibration: both ? calibration.slice() : null, chosen, chosenScore, best: counts[lowest], scoring: score.metric },
+    };
+  }
+
   // Each on copies of what it is given, taken as it is called.
   return Object.fromEntries(Object.entries({
     spectra, scores, predicted,
     loadings, loadingsHeatmap, scree, correlation, biplot, correlationLoadings,
     coefficients, importance, contributions, stability, regions, bootstrap,
-    splits, cvSchemes,
+    splits, cvSchemes, cvCurve,
   }).map(([name, make]) => [name, async (...given) => make(...given.map((value) => stable(value)))]));
 }

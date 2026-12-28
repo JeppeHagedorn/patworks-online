@@ -21,5 +21,7 @@
  "confidence band": ["bootstrap+plotBootstrapCI"],
  "which samples are tested": ["splits+plotCVSplits"],
  "fold map": ["splits+plotCVSplits", "cvSchemes"],
- "venetian blinds": ["cvSchemes"]
+ "venetian blinds": ["cvSchemes"],
+ "rmsecv plot": ["cvCurve"],
+ "elbow": ["cvCurve"]
 }

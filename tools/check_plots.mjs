@@ -1854,6 +1854,55 @@ console.log(`\nplots.cvSchemes(): PATworks' own tests\n`);
   await refusedAs("what cannot be drawn", [[() => cvSchemes(samples, "group"), "patworks:plot:Groups"], [() => cvSchemes(samples, "stratified"), "patworks:plot:Labels"], [() => cvSchemes(samples, 42), "patworks:plot:Schemes"], [() => cvSchemes(samples, []), "patworks:plot:Schemes"], [() => cvSchemes(samples, [{ x: 1 }]), "patworks:plot:Schemes"], [() => cvSchemes(null, "random"), "patworks:plot:Data"], [() => cvSchemes(samples, "random", { groupBy: "group" }), "patworks:plot:GroupBy"], [() => cvSchemes(samples, "sideways"), "MATLAB:validators:mustBeMember"]]);
 }
 
+console.log(`\nplots.cvCurve(): PATworks' own tests, and NumPy\n`);
+/** The recipes of PATworks' tests: mean centring, SNV, and a smoother before it. */
+const RECIPES = [[pw.meanCenter()], [pw.snv(), pw.meanCenter()], [pw.savgol({ window: 7, polyOrder: 2 }), pw.meanCenter()]];
+{
+  const { relTol, scores: six, highest, lowest } = plans.curve;
+  const d = data().role("calibration");
+  const search = await pw.plsPathSearch(RECIPES.slice(0, 1), [1, 2, 3, 4], d, { folds: 5 });
+  const figure = await cvCurve(search, d);
+  sound("a search over components", figure);
+  const rmsec = [];
+  for (let a = 1; a <= 4; a++) { const p = (await (await pw.pipeline(pw.meanCenter(), pw.pls({ components: a })).fit(d)).predict(d)).values; rmsec.push(Math.sqrt(p.reduce((sum, v, i) => sum + (v - d.y[i]) ** 2, 0) / 20)); }
+  is("the scores of the search, and what it chose", [Array.from(figure.info.values), figure.info.chosen, figure.info.components, column(figure.tables[0], "Components")], [search.results.map(({ score }) => score), search.bestNumComponents, [1, 2, 3, 4], [1, 2, 3, 4]]);
+  within("... and beside them the error of the calibration, as a model with each number of components has it, relative", relative(Array.from(figure.info.calibration), rmsec), relTol);
+  is("... with the unit, the ring and the line at the chosen one", [figure.panels[0].y.label, labels(figure), marksOf(figure, "rule")[0].at, marksOf(figure, "points").at(-1).x], ["RMSE (mg)", ["RMSEC (calibration)", "RMSECV", "Chosen"], search.bestNumComponents, [search.bestNumComponents]]);
+  const alone = await cvCurve(search);
+  is("without the data the cross-validation alone", [alone.info.calibration, alone.tables[0].columns.length, alone.panels[0].y.label], [null, 2, "RMSECV (mg)"]);
+
+  const { components, rmsec: own, rmsecv } = reference.plans;
+  const template = pw.pipeline(pw.snv(), pw.pls({ components: 6 }));
+  const cv = await pw.crossValidate(template, cal, { folds: 5 });
+  const ofBeer = await pw.plsPathSearch([[pw.snv()]], components, cal, { folds: 5 });
+  for (const [what, drawn] of [["a cross-validation", await cvCurve(cv, cal)], ["a search", await cvCurve(ofBeer, cal)]]) {
+    sound(`beer, ${what}`, drawn);
+    within(`beer after SNV, ${what}: RMSEC and RMSECV with 1 to 6 components, by a NIPALS in NumPy, relative`, Math.max(relative(Array.from(drawn.info.calibration), own), relative(Array.from(drawn.info.values), rmsecv)), 1e-8);
+  }
+  const made = (direction) => ({ results: six.map((score, k) => ({ candidate: Math.floor(k / 3), components: (k % 3) + 1, score, status: "passed" })), bestIndex: 4, scoring: "balancedAccuracy", direction, numFolds: 5 });
+  for (const [direction, [count, score]] of [["maximize", highest], ["minimize", lowest]]) { const other = await cvCurve(made(direction), { candidate: 0 }); sound(`a score to ${direction}`, other); is(`... to ${direction}: another candidate is marked at its own best`, [other.info.chosen, other.info.chosenScore, labels(other).at(-1)], [count, score, "Its best"]); }
+
+  const kinds = await pw.crossValidate(pw.pipeline(pw.snv(), pw.plsda({ components: 3 })), thirds(cal), { folds: 5 });
+  const ofClasses = await cvCurve(kinds);
+  sound("PLS-DA", ofClasses);
+  is("PLS-DA has its own score, and no error of the calibration", [Array.from(ofClasses.info.values), ofClasses.panels[0].y.label, ofClasses.info.calibration], [Array.from(kinds.scores), "CV balanced accuracy, higher is better", null]);
+  const classSearch = await pw.plsdaPathSearch([[], [pw.snv()]], [1, 2, 3], thirds(cal), { splits: await pw.makeSplits(40, { method: "holdout", numRepeats: 6 }) });
+  const without = await cvCurve(classSearch);
+  sound("a search on splits without fold ids", without);
+  is("a result without fold ids is read as well", [classSearch.foldIds, without.subtitle.includes("6 splits")], [null, true]);
+
+  const both = await pw.crossValidate(pw.pipeline(pw.snv(), pw.pls({ components: 3 })), bothOf, { folds: 5 });
+  const water = await cvCurve(both, { response: "Water" });
+  sound("one of two responses", water);
+  is("of several responses the one that is asked for", [Array.from(water.info.values), Array.from(water.info.calibration)], [Array.from(both.rmsecvPerResponse[1]), Array.from(both.rmsecPerResponse[1])]);
+  check("... and without a name it asks which", /^SEVERAL_RESPONSES.*"Fat", "Water"/.test(await refusal(() => cvCurve(both))), await refusal(() => cvCurve(both)));
+  const pooled = await cvCurve(await pw.plsPathSearch([[pw.snv()]], [1, 2], bothOf, { folds: 5 }), bothOf);
+  sound("a search of two responses", pooled);
+  is("a search of several says that its score is their mean", labels(pooled)[1], "Mean RMSECV of 2 responses");
+  const none = "patworks:plot:Search";
+  await refusedAs("what has no such line", [[() => cvCurve({ x: 1 }), none], [() => cvCurve(cal), none], [async () => cvCurve(await pw.gridSearch(({ components: c }) => pw.pipeline(pw.pls({ components: c })), { components: [1, 2] }, d, { folds: 4 })), none, /tuning/], [async () => cvCurve(await pw.crossValidate(template, cal, { splits: await pw.makeSplits(40, { method: "holdout" }) })), none, /tests? each sample once|no score for each/], [() => cvCurve(search, { candidate: 3 }), "patworks:plot:Candidate"], [() => cvCurve(cv, { candidate: 0 }), "patworks:plot:Candidate"], [() => cvCurve(ofBeer, cal.take([1, 2, 3])), "patworks:plot:NoReference"], [() => cvCurve(ofBeer, { response: "Fat" }), "patworks:plot:Response"]]);
+}
+
 // --------------------------------------------------------- several responses
 
 {
@@ -1920,6 +1969,8 @@ await called("plots.bootstrap(): the arguments of a call", (d) => pw.plots.boots
 const divided = await pw.makeSplits(40, { numFolds: 5 });
 await called("plots.splits(): the arguments of a call", (d) => pw.plots.splits(divided, d, { groupBy: Array.from(cal.y, (v) => Math.round(v)) }), { data: cal });
 await called("plots.cvSchemes(): the arguments of a call", (d) => pw.plots.cvSchemes(d, { mine: divided, blinds: divided.splits }, { groupBy: Array.from(cal.y, (v) => Math.round(v)) }), { data: cal });
+const searched = await pw.plsPathSearch([[], [pw.snv()]], [1, 2, 3], cal, { folds: 5 });
+await called("plots.cvCurve(): the arguments of a call", (d) => pw.plots.cvCurve(searched, d), { data: cal });
 {
   // Predictions, reference and options, changed right after the call.
   const given = () => [{ mine: Array.from(cal.y, (v) => v + 0.5), "cross-validation": Array.from(cal.y, (v) => 2 * v) }, new pw.Dataset({ ...cal, y: cal.y.slice() }), { metrics: "compact", title: "Mine" }];
@@ -1984,8 +2035,10 @@ await called("plots.cvSchemes(): the arguments of a call", (d) => pw.plots.cvSch
     "splits(plan, data)": () => pw.plots.splits(divided, cal),
     "splits(cv)": () => pw.plots.splits(cv),
     "cvSchemes(data, designs)": () => pw.plots.cvSchemes(cal, [divided]),
+    "cvCurve(cv)": () => pw.plots.cvCurve(cv),
+    "cvCurve(search, data)": () => pw.plots.cvCurve(searched, cal),
   };
-  const held = () => JSON.stringify([cal, beer, ofBeer.trainIds, pca.trainIds, pca.scores, cv.predictions, ofBeer.keptColumns, ofBeer.outputAxis, ofBeer.calibration.ids, kindsOfBeer.scores, kindsOfBeer.outputAxis, chosen, search.supportMask, search.intervals, resampled, ofBeer.coef, pca.axis, pca.components, pca.explainedVarianceRatio, divided]);
+  const held = () => JSON.stringify([cal, beer, ofBeer.trainIds, pca.trainIds, pca.scores, cv.predictions, ofBeer.keptColumns, ofBeer.outputAxis, ofBeer.calibration.ids, kindsOfBeer.scores, kindsOfBeer.outputAxis, chosen, search.supportMask, search.intervals, resampled, ofBeer.coef, pca.axis, pca.components, pca.explainedVarianceRatio, divided, searched.results, searched.candidates]);
   const before = held();
   const reached = [];
   for (const [what, call] of Object.entries(calls)) {

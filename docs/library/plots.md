@@ -547,6 +547,40 @@ else {
 }
 ```
 
+## cvCurve
+
+- Title: figure of the error over the number of components
+- Stage: compare
+- Purpose: Draws the error of the cross-validation, and that of the calibration beside it, against the number of components.
+- Use it when: You decide how many components a model gets. The error of the calibration always falls; that of the cross-validation falls, turns flat and may rise. Take the first number at which it is flat, not the very lowest: two points further for a gain in the third figure is noise. Where the two lines part, the model begins to learn what does not hold for other samples. A lowest value at the end of the line says that you have not tried enough.
+- Not when: The cross-validation divides scans of one sample or one batch: the line then falls for too long. You want to compare preprocessings: candidates draws a line for each. The value at the chosen number is no error to report, since it was chosen by it. A line that jumps up and down has too few samples to choose anything.
+- Also called: rmsecv plot, rmsec, press, elbow, scree of errors, number of latent variables, number of factors, overfitting, figure, chart
+- Needs: response
+- Compare with: crossValidate, plsPathSearch, scree+ExplainedVariancePlot
+- Evidence: plots_patworks.json#plans.curve; plots_reference.json#plans.rmsecv
+
+| Option | What it does | Unit | Default | Start with |
+| --- | --- | --- | --- | --- |
+| candidate | Another recipe of a search than the one it chose, counted from 0 in the order they were given; its own best number is marked | | none | leave out |
+| response | The name of the response that is drawn, of a cross-validation of several | | none | must be given when there are several |
+
+<!-- expect: lowest RMSECV \S+ with \d+ of \d+ components; within 5 % of it from \d+ on; RMSEC there \S+ -->
+```js
+// How many components? The error of samples left out, and of the samples in the model, with 1 to 8 of them.
+const rough = await pw.crossValidate(pw.pipeline(pw.pls({ components: 1 })), cal, folds);
+const largest = Math.max(...rough.foldIds.map((fold) => rough.foldIds.filter((other) => other === fold).length));
+const most = Math.max(1, Math.min(8, cal.cols - 1, cal.rows - largest - 1)); // the smallest training set, less one
+const cv = await pw.crossValidate(pw.pipeline(pw.snv(), pw.pls({ components: most })), cal, folds);
+const figure = await pw.plots.cvCurve(cv, cal, {});
+plot(figure);
+const { values, calibration, best } = figure.info;
+const first = Array.from(values).findIndex((value) => value <= 1.05 * values[best - 1]) + 1;
+print(`lowest RMSECV ${values[best - 1].toPrecision(3)} with ${best} of ${most} components; within 5 % of it from ${first} on; RMSEC there ${calibration[first - 1].toPrecision(3)}`);
+// Of a search, the recipe that lost.
+const search = await pw.plsPathSearch([[], [pw.snv()]], Array.from({ length: most }, (_, k) => k + 1), cal, folds);
+plot(await pw.plots.cvCurve(search, cal, { candidate: 1 - search.bestCandidate, title: "The other recipe" }));
+```
+
 ## predicted+PredictedVsActualPlot
 
 - Title: figure of predicted and measured values
