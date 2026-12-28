@@ -4077,7 +4077,8 @@ steps of a pipeline, and `modelSelection.screenPLSDA`.
   given `pureSpectra` behind computed features, which stand at no wavelength;
   `preprocess()`, which runs plain steps only; a PCA before a bootstrapped
   model, whose components may change sign or order between resamples;
-  `pca({ missingX: "em" })` as a step (put `fittedImputerStep()` first).
+  `pca({ missingX: "em" })` as a step (put `pcaImputerStep()` first, which
+  fills the gaps as it does, or `fittedImputerStep()`).
 - **The order of steps.** A step behind a composite sees the joined columns as
   one row of numbers: a derivative or a baseline there runs across the seams
   between the branches, and across scores and areas as though they were
@@ -9932,9 +9933,8 @@ r.summary[0].deltaRMSE; r.intervals;        // DeltaRMSE, DeltaMAE, DeltaBias wi
 ```
 
 - `splitConformal(template, options)` ports `SplitConformalRegressor`
-  around any `pls()`, `pcr()`, `mlr()`, `huberPls()`, `kernelPls()`,
-  `locallyWeightedPls()`, `lssvm()`, `sport()`, `cls()`, `pacls()` or
-  `knnRegression()` pipeline, or a `predictionEnsemble()` of them (its weights
+  around any pipeline that ends in a regression model, from `pls()` to
+  `gaussianProcess()`, or a `predictionEnsemble()` of them (its weights
   come from the training part alone). `fit(dataset)` holds out
   a random `calibrationFraction` (0.25) of the rows with PATworks'
   `makeSplits` hold-out (`round(fraction × rows)` rows of a `randperm` on
@@ -12415,8 +12415,8 @@ identifiers. Indices and fold numbers are 0-based.
   PATworks) rather than sharing row-wise steps across folds; no
   `ReturnModels`.
 - **Influence and sample diagnostics** (`influence`, `sample_diagnostics`,
-  `latent_diagnostics`). The models are the port's: MLR and PCR with one
-  response (PATworks allows several), PLS with one or more, also in JavaScript, where
+  `latent_diagnostics`). The models are the port's: MLR, PCR
+  and PLS with one response or more, also in JavaScript, where
   each response has its own entry in `perResponse`; the
   `sampleDiagnostics` of PLS-DA and KernelPLS are ported (wave 8, see
   "Model completions"), and so are `sampleDiagnostics` and `latentDiagnostics`
@@ -12757,8 +12757,9 @@ identifiers. Indices and fold numbers are 0-based.
   values that are all NaN are PATworks' missing responses.
 - **LSS** takes the designed set itself (`fit(design, { sampleIds,
   temperature })`: PATworks' X with SampleIDs, or Metadata.XExternal, which
-  give the same model) and temperatures per call; there is no
-  `TemperatureField`, and it is not a pipeline step. Labels sort as
+  give the same model) and temperatures per call; as a
+  pipeline step, with `temperatureField`, it is `pw.loadingSpaceStandardizationStep()`.
+  Labels sort as
   numbers or by code unit (MATLAB `unique`); the model does not depend on
   their order.
 - **Registration** needs a dataset with axis units (PATworks' `XAxisUnits`);
@@ -12817,7 +12818,7 @@ identifiers. Indices and fold numbers are 0-based.
   OPLSFilter, DO, EISC without `constituentSpectra`, OPLEC) is refused up
   front with `patworks:preprocessing:MissingResponse`, the error PATworks'
   first fit raises.
-- **splitConformal wraps pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm(), sport(), cls(), pacls(), knnRegression(), predictorEnvelope(), svr(), randomForestRegressor() and gradientBoostingRegressor() pipelines, and a predictionEnsemble() of them** (PATworks wraps any regressor). `GroupField` is `groups:
+- **splitConformal wraps any pipeline that ends in a regression model of the Library, and a predictionEnsemble() of them** (PATworks wraps any regressor). `GroupField` is `groups:
   true` (the dataset's groups); `SampleMetadataFields` and arbitrary MATLAB
   estimators are not ported; `predict` returns the intervals with the point
   predictions (`predictInterval` is the same call; the point predictions
@@ -13148,8 +13149,9 @@ identifiers. Indices and fold numbers are 0-based.
     chosen algorithm to 2e-14 with 2 components and 1.4e-12 with 12
     (`tools/check_contract.mjs` holds the first to 1e-12). A selector
     step's `supportModel` takes algorithm 1 only.
-  - `pw.pca()` has no Solver "randomized" (it draws from MATLAB's `randn`
-    stream), and as a pipeline step it has no `missingX: "em"`. "covariance_eigh" takes the
+  - `pw.pca()` has no Solver "randomized", which finds the components nearly:
+    "auto" finds the leading ones exactly, without random numbers. As a pipeline
+    step it has no `missingX: "em"`. "covariance_eigh" takes the
     eigenvectors from the SVD of X'X/(n−1): eigenvalues at rounding level
     are their magnitudes where MATLAB clips negative rounding to 0 (only
     the noise variance and components beyond the rank see it).

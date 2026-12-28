@@ -331,4 +331,25 @@ console.log("\nWhat the documents say of it\n");
   check("... and at most two components fewer than samples, one fewer than channels", ran && (await refusal(() => fit(most, { numComponents: 23 }))).includes("= 23, here from 24 calibration rows of 36 variables; got 23") && entry.includes("at least two fewer than the calibration samples, and fewer than the channels"));
 }
 
+console.log("\nBefore pca(), for its missingX: \"em\"\n");
+{
+  const beer = study.role("calibration").window(1100, 1178);
+  const holes = (d, at) => new pw.Dataset({ ...d, X: d.X.map((v, k) => (at.includes(k) ? NaN : v)) });
+  const gapped = holes(beer, Array.from({ length: 14 }, (_, i) => (i * 113 + 7) % beer.X.length));
+  const news = holes(study.role("test").window(1100, 1178), [3, 90, 171]);
+  const em = await pw.pca({ numComponents: 2, missingX: "em" }).fit(gapped);
+  const steps = await pw.fitSteps([pw.pcaImputerStep({ numComponents: 2 }), pw.pca({ numComponents: 2 })], gapped);
+  const furthest = (a, b) => a.reduce((worst, v, i) => Math.max(worst, Math.abs(v - b[i])), 0);
+  const theirs = em.scores;
+  const calibration = furthest(steps.transformed.X, theirs);
+  check(`pcaImputerStep() then pca() gives its scores of the calibration (${calibration.toExponential(1)} apart)`, theirs.length === beer.rows * 2 && calibration < 1e-12);
+  const own = (await em.transform(news, { missingX: "tsr" })).scores;
+  const there = (await steps.transform(news)).X;
+  const apart = furthest(own, there);
+  check(`... and nearly those of new spectra with gaps (${apart.toExponential(1)} apart, scores up to ${Math.max(...own.map(Math.abs)).toFixed(2)})`, own.length === there.length && apart > 0 && apart < 1e-3);
+  check("... as the refusal of that option in a step says", (await refusal(() => pw.fitSteps([pw.pca({ missingX: "em" })], gapped))).includes("pcaImputerStep()"));
+  em.dispose();
+  steps.dispose();
+}
+
 finish();

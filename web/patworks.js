@@ -16888,7 +16888,7 @@ function pcaOptions(options) {
   for (const key of ["whiten", "storeCovariance"]) {
     if (typeof o[key] !== "boolean") throw modelsFail("MATLAB:validators:mustBeA", `${key} of pca() must be true or false; got ${shown(o[key])}.`);
   }
-  if (o.solver === "randomized") throw modelsFail("MATLAB:validators:mustBeMember", 'Solver "randomized" is not ported (it draws from MATLAB\'s randn stream); use "full", "covariance_eigh" or "auto".');
+  if (o.solver === "randomized") throw modelsFail("MATLAB:validators:mustBeMember", 'Solver "randomized" is left out: it finds the components nearly, and "auto" (the default) finds the leading ones exactly, without random numbers. Use that, "full" or "covariance_eigh".');
   if (!PCA_SOLVERS.includes(o.solver)) throw modelsFail("MATLAB:validators:mustBeMember", `solver of pca() must be one of ${PCA_SOLVERS.join(", ")}; got ${shown(o.solver)}.`);
   checkEmOptions("pca()", o);
   return Object.freeze(o);
@@ -18113,6 +18113,7 @@ function fittedPls(model, what) {
   const refuse = (message) => {
     throw new PatworksError("INVALID_OPTION", `${what} needs a ${message}. (patworks:featureSelection:InvalidModel)`, { id: "patworks:featureSelection:InvalidModel" });
   };
+  if (model?.base && model.rotation) refuse("model as it was before its components were turned: its base. A rotation changes no coefficient, and the VIP of turned components, whose scores are correlated, shares out no response");
   if (!(model instanceof FittedPipeline || model instanceof FittedClassifier || (isSeveral(model) && model.modelType in MODELS))) refuse(`fitted pls() or plsda() pipeline (await pw.pipeline(..., pw.pls(...)).fit(dataset)); got ${describeWorkflow(model)}`);
   if (!model.model) throw new PatworksError("STALE_HANDLE", `${what}: this fitted pipeline was disposed.`);
   if (model.modelType !== "pls1" && model.modelType !== "plsda") refuse(`pipeline ending with pls() or plsda(); this one ends with ${MODELS[model.modelType].name}`);

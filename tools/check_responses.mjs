@@ -2042,9 +2042,14 @@ const chosenBy = async (step, d, ...before) => {
   check("of constant responses every VIP is NaN and none is kept, as with one", none.scores.every(Number.isNaN) && none.selected.positions.length === 0);
   await refused("... and there is no ratio", () => constant.selectivityRatio(), "SELECTION_FAILED");
 
-  // What the list of functions calls missing must be so.
+  // What the list of functions says of them must be so.
   const rowsOfList = readFileSync(`${root}docs/PORTING.md`, "utf8").split("\n").filter((row) => /^\| `(SR|VIP)Selector`/.test(row));
-  check("the two selectors' rows of docs/PORTING.md: missing are rotated components, not several responses", rowsOfList.length === 2 && rowsOfList.every((row) => ((missing) => missing.includes("rotated components") && !missing.includes("several responses"))(row.split("missing:")[1])));
+  check("the two selectors' rows of docs/PORTING.md: of several responses too, nothing missing, and the base of a model with rotated components", rowsOfList.length === 2 && rowsOfList.every((row) => row.includes("| ported |") && row.includes("of several responses too") && !row.includes("missing:") && /rotated components .* `base`/.test(row)));
+  const turned = (await pw.orthomax(await fitted({ components: 2 }, cal3))).rotated;
+  for (const name of ["vipSelector", "srSelector"]) {
+    await refused(`${name}() of a model with rotated components names its base`, async () => pw[name](turned), "INVALID_OPTION");
+    check("... and takes that", pw[name](turned.base).op !== undefined);
+  }
 
   // The rows that count are those of the model.
   const gappy = new pw.Dataset({ ...cal3, X: cal3.X.map((v, k) => (k % 41 === 7 ? NaN : v)) });

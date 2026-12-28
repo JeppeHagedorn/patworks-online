@@ -524,15 +524,15 @@ export const REFUSALS = {
     opens: null,
   },
 
-  /** The steps around it take complete spectra only. */
+  /** The steps around it take complete spectra only, and pcaImputerStep() before it gives the same scores of the calibration. */
   gapsInPca: {
     code: "INVALID_STEP",
     id: "MATLAB:validators:mustBeFinite",
     reason: "missing",
     applies: (s) => s.item === "pca" && s.missing === "em",
-    message: () => `pca() with missingX: "em" cannot be a step yet: the steps before and after it take complete spectra only. Fill the gaps in the first step (fittedImputerStep), or fit it on its own with pw.pca(...).fit(dataset). (MATLAB:validators:mustBeFinite)`,
+    message: () => `pca() with missingX: "em" is no step: the steps before and after it take complete spectra only. Fill the gaps in the first step, with pcaImputerStep() from as many components as pca({ missingX: "em" }) does, or with fittedImputerStep() where that one is not taken; or fit it on its own with pw.pca(...).fit(dataset). (MATLAB:validators:mustBeFinite)`,
     upstream: false,
-    opens: "A3",
+    opens: null,
   },
 
   /** A plsda() fitted on numbers would take every value for a class; PATworks refuses those that are no whole numbers. */
