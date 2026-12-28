@@ -20807,5 +20807,6 @@ export const plots = Object.freeze({
   spectralRegistration: (...args) => viaPart(plotPart, "spectralRegistration", args, false),
   designSpace: (...args) => viaPart(plotPart, "designSpace", args, false),
   landscape: (...args) => viaPart(plotPart, "landscape", args, false),
+  challenge: (...args) => viaPart(plotPart, "challenge", args, false),
 });
 // ============================================================ end of plots

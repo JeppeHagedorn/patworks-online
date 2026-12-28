@@ -5082,6 +5082,105 @@ export function functions({ Dataset, PatworksError, engineCall, fitSteps, format
     return broken(sides);
   }
 
+  /** A disturbance as an axis: what a size of it is. */
+  const DISTURBED = { shift: ["Shift", true], broadening: ["Broadening, width at half height", true], gain: ["Gain, as a share of the signal"], offset: ["Offset (signal)"], tilt: ["Tilt (signal at the upper end)"], noise: ["Noise (SD, signal)"], combined: ["Size of the combined disturbance"] };
+  const CHALLENGED = { MaxAbsChange: "Largest change of a prediction", MaxRMSEP: "RMSEP" };
+  /** A list of a result whose undefined numbers are null. */
+  const numbersOf = (rows, field) => Float64Array.from(rows, (row) => row[field] ?? NaN);
+
+  /**
+   * challenge(result, { title, subtitle }): how a disturbance of the spectra
+   * moves the predictions, and whether T2 and Q notice
+   * (validation.plotChallenge). `result`: what challengeModel() gives. On the
+   * left what is judged at each size of the disturbance, with the limit, the
+   * sizes around zero that pass, and for each that fails whether an alarm came
+   * with it; on the right the share of the spectra that failed and of those
+   * that raised an alarm.
+   */
+  async function challenge(result, options) {
+    const name = "plots.challenge()";
+    options ??= {};
+    onlyOptions(name, options, ["title", "subtitle"]);
+    const { summary, design, passingRange, boundaries = [], diagnosticsAvailable: diagnosed } = result ?? {};
+    if (design?.study !== "challengeModel" || !Array.isArray(summary) || !summary.length || !isList(passingRange) || typeof diagnosed !== "boolean") throw refuse("INVALID_OPTION", `${name} takes what pw.challengeModel(model, data, disturbance, severity, { limit }) gives; ${whatWas(result)}.`, "patworks:validation:InvalidChallengeResult");
+    const { criterion, limit, severityUnits, axisUnits, disturbance, confidence, repeatQuantile, numSamples } = design;
+    const severity = Float64Array.from(summary, (row) => row.severity);
+    const [judged, mean, failures, alarms, ofT2, ofQ, coverage] = ["criterionValue", "criterionMean", "failureRate", "alarmRate", "t2AlarmRate", "qAlarmRate", "coverage"].map((field) => numbersOf(summary, field));
+    const repeats = summary[0].numRepeats ?? 1;
+    const all = Array.from(summary.keys());
+    const [low, high] = Array.from(passingRange, (v) => v ?? NaN);
+    const sides = [[low, 0], [0, high]].filter(([from, to]) => Number.isFinite(from) && Number.isFinite(to) && to > from);
+    const failed = all.filter((i) => summary[i].status === "fail" && Number.isFinite(judged[i]));
+    const seen = (words) => failed.filter((i) => words.includes(summary[i].detection));
+    const [detected, silent] = [seen(["detected"]), seen(["silent", "partly silent"])];
+    const unknown = failed.filter((i) => !detected.includes(i) && !silent.includes(i));
+    const silentHere = all.filter((i) => summary[i].numAbstained > 0);
+    const what = CHALLENGED[criterion] ?? criterion;
+    const [sizes, onAxis] = DISTURBED[disturbance] ?? [capital(disturbance)];
+    const names = Array.from(severity, (v) => `${capital(disturbance)} ${numberText(v, onAxis ? axisUnits : "")}`);
+    const domain = roomy(rangeOf(severity));
+    const x = { label: onAxis ? withUnit(sizes, axisUnits) : sizes, domain };
+    const line = (y, colour, more = {}) => [{ mark: "lines", x: severity, y, count: 1, colour, quiet: true, ...more }, ...(more.dash ? [] : [{ mark: "points", x: severity, y, colour, names, rows: all }])];
+    const at = (rows, colour, shape, y = judged) => (rows.length ? [{ mark: "points", x: rows.map((i) => severity[i]), y: rows.map((i) => y[i]), colour, shape, area: rows.map(() => 2.5), names: rows.map((i) => names[i]), rows }] : []);
+    // (Where nothing was predicted there is no value: that size stands at the limit.)
+    const abstained = judged.map((v) => (Number.isFinite(v) ? v : limit));
+    const { title, subtitle } = headings(name, options, { title: "Model challenge", subtitle: [disturbance, counted(numSamples, "spectrum").replace("spectrums", "spectra"), ...(repeats > 1 ? [`${repeats} repeats`] : [])].join("  ·  ") });
+    const said = boundaries.filter(({ tested }) => tested).map(({ direction, interpretation }) => `${direction === "lower" ? "Downwards" : "Upwards"}: ${interpretation.replace(/-(?=\d)/g, "−")}`);
+    return {
+      figure: FORM,
+      kind: "challenge",
+      title,
+      subtitle,
+      panels: [
+        {
+          title: "What is judged",
+          height: 320,
+          x,
+          y: { label: what, domain: [0, 1.08 * Math.max(limit, ...(rangeOf(judged, mean) ?? []))] },
+          marks: [
+            ...(sides.length ? [{ mark: "span", from: sides.map(([from]) => from), to: sides.map(([, to]) => to), colour: 3 }] : []),
+            { mark: "rule", axis: "y", at: limit, colour: "limit", dash: true },
+            ...(repeats > 1 ? line(mean, 1, { dash: true }) : []), ...line(judged, 1),
+            ...at(detected, 2, "triangle"), ...at(silent, "ink", "diamond"), ...at(unknown, 2, "square"), ...at(silentHere, "muted", "square", abstained),
+          ],
+        },
+        {
+          title: "Failures and alarms",
+          height: 320,
+          x: { ...x, domain: domain.slice() },
+          y: { label: "Share of the predicted spectra", domain: [-0.02, 1.02] },
+          marks: [
+            ...(diagnosed ? [{ mark: "rule", axis: "y", at: 1 - confidence, colour: "reference" }, ...line(ofT2, 5, { dash: true }), ...line(ofQ, 7, { dash: true }), ...line(alarms, 4)] : []),
+            ...line(failures, 2),
+          ],
+        },
+      ],
+      legend: [
+        ...(sides.length ? [{ label: "Passes, from zero on", colour: 3, shape: "area" }] : []),
+        { label: repeats > 1 ? `${what}, ${repeatQuantile} quantile of ${repeats} repeats (judged)` : what, colour: 1, shape: "line" },
+        ...(repeats > 1 ? [{ label: "Mean of the repeats", colour: 1, shape: "dash" }] : []),
+        { label: `Limit ${numberText(limit)}`, colour: "limit", shape: "dash" },
+        ...(detected.length ? [{ label: "Fails, T² or Q raise an alarm", colour: 2, shape: "triangle" }] : []),
+        ...(silent.length ? [{ label: "Fails without an alarm, or partly", colour: "ink", shape: "diamond" }] : []),
+        ...(unknown.length ? [{ label: "Fails, T² and Q not known", colour: 2, shape: "square" }] : []),
+        ...(silentHere.length ? [{ label: "No prediction (drawn at the limit)", colour: "muted", shape: "square" }] : []),
+        { label: "Spectra that fail", colour: 2, shape: "line" },
+        ...(diagnosed ? [{ label: "Any alarm", colour: 4, shape: "line" }, { label: "T² alarms", colour: 5, shape: "dash" }, { label: "Q alarms", colour: 7, shape: "dash" }, { label: `False alarms to expect of each (${percent(rounded(1 - confidence, 6))})`, colour: "reference", shape: "line" }] : []),
+      ],
+      ...(said.length && { card: said }),
+      ...withNote(diagnosed ? [] : ["Whether T² and Q notice is not known: give pw.challengeModel() the calibration samples of the model as calibration."]),
+      says: `${what} for ${counted(summary.length, "size")} of a disturbance (${disturbance}), against the limit ${numberText(limit)}: ${said.length ? said.join("; ") : `${failed.length} fail`}${silent.length ? `; ${silent.length} fail without an alarm of T² and Q, or partly` : ""}.`,
+      tables: [{ name: "Challenge", columns: [
+        { name: x.label, values: severity },
+        { name: what, values: judged }, ...(repeats > 1 ? [{ name: "Mean of the repeats", values: mean }] : []),
+        { name: "Status", values: summary.map((row) => row.status) }, { name: "Alarm at a failure", values: summary.map((row) => row.detection || "") },
+        { name: "Predicted", values: coverage, quiet: true }, { name: "Failed", values: failures },
+        ...(diagnosed ? [{ name: "Any alarm", values: alarms }, { name: "T² alarms", values: ofT2 }, { name: "Q alarms", values: ofQ }] : []),
+      ] }],
+      info: { disturbance, severityUnits, criterion, limit, passingRange: [low, high], qualified: result.qualified, numFailed: failed.length, numSilent: silent.length, diagnosticsAvailable: diagnosed },
+    };
+  }
+
   // Each on copies of what it is given, taken as it is called.
   return Object.fromEntries(Object.entries({
     spectra, scores, predicted,
@@ -5090,6 +5189,6 @@ export function functions({ Dataset, PatworksError, engineCall, fitSteps, format
     residuals, blandAltman, qq, residualDistribution, intervals, innerRelation,
     outlierMap, distances, latentDiagnostics, regressionInfluence, outlierTriage, influence, mccvOutliers,
     comparison, permutation, classScores, confusion, detectionPerformance,
-    trajectory, residualControlChart: residualChart, transfer, spectralRegistration, designSpace, landscape,
+    trajectory, residualControlChart: residualChart, transfer, spectralRegistration, designSpace, landscape, challenge,
   }).map(([name, make]) => [name, async (...given) => make(...given.map((value) => stable(value)))]));
 }

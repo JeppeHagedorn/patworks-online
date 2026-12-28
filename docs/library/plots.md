@@ -1312,3 +1312,31 @@ print(`highest at emission ${emission[Math.floor(top / 20)]} nm, excitation ${ex
 const mean = table3(1.2, 2.8 / 3).flat();
 plot(await pw.plots.landscape({ X: values.map((v, k) => v - mean[k]), rows: 40, cols: 20 }, { xAxis: excitation, yAxis: emission, diverging: true, title: "B minus the mean" }));
 ```
+
+## plotChallenge
+
+- Title: figure of a challenged model
+- Stage: validate
+- Purpose: Draws how far a disturbance of the spectra moves the predictions, up to where it passes, and whether T² and Q notice.
+- Use it when: You have disturbed spectra on purpose with challengeModel() and want to see how the error grows. The green part, around zero, is what the model bears. A black diamond is the dangerous kind: predictions are wrong and T² and Q stay silent for some or all of them. On the right compare the line of failures with that of the alarms: alarms should rise first. The pale level line is the share of false alarms to expect without any disturbance.
+- Not when: You tried only a few large sizes: between the last that passes and the first that fails the limit can be anywhere, so take finer steps there. The figure is of the spectra you gave; another sample may fail sooner. Whether T² and Q notice is known only if challengeModel() was given the calibration.
+- Also called: robustness plot, ruggedness, stress test, wavelength shift, silent failure, figure, chart
+- Needs: response, new spectra
+- Model: pls, pcr
+- Script name: plots.challenge
+- Compare with: challengeModel, compareChallenges
+- Evidence: plots_patworks.json#process.challenge; validation_patworks.json#challenge.cases[silent shift failure]
+
+<!-- expect: tilt: \d+ of \d+ sizes fail, \d+ of them without an alarm for every wrong prediction -->
+```js
+// A baseline that tilts more and more, both ways: how much does the model bear before a prediction moves by half of the RMSECV?
+const { rmse } = await pw.crossValidate(template, cal, folds);
+const model = await template.fit(cal);
+const middle = cal.X.reduce((sum, v) => sum + v, 0) / cal.X.length;
+const spread = Math.sqrt(cal.X.reduce((sum, v) => sum + (v - middle) ** 2, 0) / cal.X.length); // SD of all readings
+const sizes = [-1, -0.5, -0.2, -0.1, -0.05, -0.02, 0, 0.02, 0.05, 0.1, 0.2, 0.5, 1].map((share) => (share * spread) / 10);
+const result = await pw.challengeModel(model, fresh, "tilt", sizes, { limit: rmse / 2, calibration: cal });
+const figure = await pw.plots.challenge(result, {});
+plot(figure);
+print(`tilt: ${figure.info.numFailed} of ${sizes.length} sizes fail, ${figure.info.numSilent} of them without an alarm for every wrong prediction`);
+```

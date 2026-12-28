@@ -44,5 +44,6 @@
  "figure of two instruments": ["transfer"],
  "figure alignment": ["plotSpectralRegistration"],
  "contour plot": ["designSpace+plotDesignSpace"],
- "heat map eem": ["landscape"]
+ "heat map eem": ["landscape"],
+ "robustness plot": ["plotChallenge"]
 }

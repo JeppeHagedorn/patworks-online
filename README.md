@@ -6170,6 +6170,7 @@ plot(await pw.plots.transfer(first, second, transferred));                     /
 plot(await pw.plots.spectralRegistration(registration, raman, { row: "S1" }));
 plot(await pw.plots.designSpace(plan, surface));                               // of pw.doe; also of designSpaceMC()
 plot(await pw.plots.landscape(eem, { sample: 1, contours: 6 }));               // a matrix, or a sample of three-way data
+plot(await pw.plots.challenge(challenged));                                    // of pw.challengeModel()
 ```
 
 PATworks' plots (`patworks.plot`, `patworks.plotting`), one after the other: the
@@ -6430,6 +6431,9 @@ and it chooses other values for them.
 
 `plot.landscape`: a matrix as a map, with such lines and an outline of marked cells.
 What PATworks' tests state holds; the lines around a cone enclose πr² to 0.5 %.
+
+`validation.plotChallenge` (`pw.plots.challenge`): the result of `challengeModel()`,
+tried on the studies of PATworks' own test.
 
 A figure holds at most 2.5 million values, and those of one run at most 120 MB.
 Only the figures near what is on screen hold a bitmap, as Safari allows a page

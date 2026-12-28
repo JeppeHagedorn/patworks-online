@@ -3558,6 +3558,50 @@ console.log("\nplots.landscape(): PATworks' own tests\n");
   }), []);
 }
 
+const { challenge } = pw.plots;
+console.log("\nplots.challenge(): PATworks' own tests, of its studies\n");
+{
+  const states = processes.challenge;
+  const { cases, shiftConfounded: made } = json(`${fixtures}validation_patworks.json`).challenge;
+  const setOf = (rows, y) => plain(rows, y ? { y: Float64Array.from(y) } : {});
+  const named = (name) => cases.find((one) => one.name === name);
+  const linear = (b, b0 = 0) => ({ predict: async (d) => ({ ids: d.ids.slice(), values: Float64Array.from(d.ids, (_, i) => rowOf({ matrix: { values: d.X, columns: d.axis } }, i).reduce((sum, v, j) => sum + v * b[j], b0)) }) });
+  const calibration = setOf(made.Xcal, made.ycal);
+  const model = await pw.pipeline(pw.selectFeatures({ features: made.features }), pw.pls({ components: made.components })).fit(calibration);
+  const silent = named("silent shift failure");
+  const study = await pw.challengeModel(model, setOf(silent.X), silent.disturbance, silent.severity, { ...silent.options, calibration });
+  const figure = await challenge(study);
+  sound("a shift that T² and Q do not see", figure);
+  const [table] = figure.tables;
+  is("the rates, and what is judged", [Array.from(column(table, "Failed")), Array.from(column(table, "Any alarm")), Array.from(column(table, "Largest change of a prediction"))], [states.failureRate, states.alarmRate, study.summary.map((row) => row.criterionValue)]);
+  is("no size passes: nothing is shaded; both failures are silent", [marksOf(figure, "span").length, labels(figure).slice(0, 3), figure.info.numSilent, marksOf(figure, "points").filter(({ shape }) => shape === "diamond").map(({ x }) => x)], [0, ["Largest change of a prediction", "Limit 0.1", "Fails without an alarm, or partly"], 2, [[-1, 1]]]);
+  is("the axis names the disturbance", [figure.panels[0].x.label, marksOf(figure, "points")[0].names[0]], ["Shift (channel)", "Shift −1 channel"]);
+  is("the curves of the alarms, with the share of false ones", [labels(figure).slice(3), marksOf(figure, "rule").map(({ at }) => +at.toFixed(12))], [["Spectra that fail", "Any alarm", "T² alarms", "Q alarms", "False alarms to expect of each (5 %)"], [0.1, 0.05]]);
+
+  const gain = named("gain of a linear predictor");
+  const oneSided = await challenge(await pw.challengeModel(linear(gain.model.b, gain.model.b0), setOf(gain.X), "gain", gain.severity, { limit: 0.6 }));
+  sound("a gain, without diagnostics", oneSided);
+  is("what passes is shaded on one side; the failure is not judged by T² and Q", [marksOf(oneSided, "span").map(({ from, to }) => [from[0], to[0]]), labels(oneSided), /give pw\.challengeModel\(\) the calibration/.test(oneSided.note)], [[states.passes], ["Passes, from zero on", "Largest change of a prediction", "Limit 0.6", "Fails, T² and Q not known", "Spectra that fail"], true]);
+  is("the card has PATworks' words for each side", oneSided.card, ["Downwards: passes to 0, fails at −0.5", "Upwards: passes up to the tested extreme 0.25; the limit is unresolved"]);
+
+  const lost = named("abstentions");
+  const { b } = lost.model;
+  const both = await challenge(await pw.challengeModel(linear(b), setOf(lost.X), lost.disturbance, lost.severity, lost.options));
+  sound("sizes at which nothing is predicted", both);
+  const at = marksOf(both, "points").find(({ shape }) => shape === "square");
+  is("shaded on both sides, one entry; the lost sizes stand at the limit", [marksOf(both, "span")[0].from.length, labels(both).filter((one) => /Passes/.test(one)).length, at.x, at.y], [2, 1, states.abstained, states.abstained.map(() => 100)]);
+
+  const again = states.repeats;
+  const repeated = await challenge(await pw.challengeModel(linear(again.b), setOf(again.X), "noise", again.severity, { limit: again.limit, numRepeats: again.numRepeats }));
+  sound("three repeats", repeated);
+  is("the quantile that is judged, and the mean", labels(repeated).slice(1, 4), ["Largest change of a prediction, 0.95 quantile of 3 repeats (judged)", "Mean of the repeats", "Limit 1"]);
+  is("calls are refused, each with its reason", await unrefused(challenge, {
+    "another result": [[{ summary: 1 }], new RegExp(`\\(${states.error}\\)`)],
+    "nothing": [[], /pw\.challengeModel\(model, data, disturbance, severity, \{ limit \}\)/],
+    "an option": [[study, { limit: 1 }], /limit/],
+  }), []);
+}
+
 // --------------------------------------------------------- several responses
 
 {
@@ -3682,6 +3726,7 @@ const planned = await pw.doe.design(factorsOf, { family: "full-factorial", repli
 const surfaced = await pw.doe.fitResponseSurface(factorsOf, planned.physicalRuns, planned.physicalRuns.map(({ a, b }, i) => a + b + 0.1 * Math.sin(i)));
 const chances = await pw.doe.designSpaceMC(surfaced, [0.5, null], { gridSize: 7, numSimulations: 100 });
 const surface2 = { X: Float64Array.from({ length: 30 }, (_, i) => Math.sin(i)), rows: 5, cols: 6 };
+const challenged = await pw.challengeModel(ofBeer, beer.role("test"), "tilt", [-0.01, 0.01], { limit: 0.1, calibration: cal });
 {
   // Predictions, reference and options, changed right after the call.
   const given = () => [{ mine: Array.from(cal.y, (v) => v + 0.5), "cross-validation": Array.from(cal.y, (v) => 2 * v) }, new pw.Dataset({ ...cal, y: cal.y.slice() }), { metrics: "compact", title: "Mine" }];
@@ -3773,8 +3818,9 @@ const surface2 = { X: Float64Array.from({ length: 30 }, (_, i) => Math.sin(i)), 
     "designSpace(plan, surface)": () => pw.plots.designSpace(planned, surfaced),
     "designSpace(result)": () => pw.plots.designSpace(chances, { designRuns: planned.physicalRuns }),
     "landscape(Z)": () => pw.plots.landscape(surface2, { contours: 2, mask: { X: Uint8Array.from(surface2.X, (v) => v > 0.5), rows: 5, cols: 6 } }),
+    "challenge(result)": () => pw.plots.challenge(challenged),
   };
-  const held = () => JSON.stringify([cal, beer, ofBeer.trainIds, pca.trainIds, pca.scores, cv.predictions, ofBeer.keptColumns, ofBeer.outputAxis, ofBeer.calibration.ids, kindsOfBeer.scores, kindsOfBeer.outputAxis, chosen, search.supportMask, search.intervals, resampled, ofBeer.coef, pca.axis, pca.components, pca.explainedVarianceRatio, carlo, compared, shuffled, kindsOfBeer.centroids, kindsOfBeer.classes, ofKinds.simca.classes, detected, charted, anchored.referenceSpectrum, anchored.outputAxis, anchored.anchorNames, anchored.referencePositions, planned, surfaced, chances, surface2]);
+  const held = () => JSON.stringify([cal, beer, ofBeer.trainIds, pca.trainIds, pca.scores, cv.predictions, ofBeer.keptColumns, ofBeer.outputAxis, ofBeer.calibration.ids, kindsOfBeer.scores, kindsOfBeer.outputAxis, chosen, search.supportMask, search.intervals, resampled, ofBeer.coef, pca.axis, pca.components, pca.explainedVarianceRatio, carlo, compared, shuffled, kindsOfBeer.centroids, kindsOfBeer.classes, ofKinds.simca.classes, detected, charted, anchored.referenceSpectrum, anchored.outputAxis, anchored.anchorNames, anchored.referencePositions, planned, surfaced, chances, surface2, challenged]);
   const before = held();
   const reached = [];
   for (const [what, call] of Object.entries(calls)) {

@@ -380,7 +380,7 @@ print(recommendation[0].decision);
 - Also called: robustness, ruggedness, wavelength shift, noise, baseline, drift, resolution, stress test, silent failure
 - Needs: response, new spectra
 - Model: pls, pcr
-- Compare with: compareChallenges, propagateSpectralUncertainty, HotellingT2, QResiduals
+- Compare with: compareChallenges, propagateSpectralUncertainty, HotellingT2, QResiduals, plotChallenge
 - Evidence: validation_patworks.json#challenge.cases[silent shift failure]; validation_reference.json#challenge.studies[shift]
 - Time: 36 s
 
