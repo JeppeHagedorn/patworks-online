@@ -17,7 +17,8 @@
 //   panel  { title, x: { label, domain: [from, to] }, y: the same,
 //            scale: { map: "sequential" or "diverging", domain: [low, high], label },
 //                                 diverging: blue below the middle, red above it
-//            height,              in px, 290 if not said
+//            height,              in px, 290 if not said; long names of many
+//                                 categories under it are given up to 150 more
 //            aspect: "equal",     a unit is as long on both axes; the panel is
 //                                 made smaller for it, its domains stay
 //            marks: [mark, ...] }
@@ -846,7 +847,44 @@ function ownWords(names) {
   const shared = words[0].map((word, k) => words.every((own) => own.length === words[0].length && own[k] === word));
   return names.map((name, i) => (shared.includes(true) ? words[i].map((word, k) => (shared[k] ? "…" : word)).join(" ").replace(/[,;:]?(?: ?… ?)+/g, "…") : name));
 }
-/** The names as they are written, each in so much room. Where two are one without their middle, each is without what all the long ones begin with; where that is not enough, without the words that all have; and then each of those that are still one begins where it leaves the one most like it. */
+/** The kind of a letter: a piece of a name begins with its word, or its number. */
+const kindOf = (letter) => (/\p{L}/u.test(letter) ? "letter" : /\p{N}/u.test(letter) ? "number" : "other");
+/**
+ * Names of which only the pieces are left that tell them apart: "…tereph…recycl…A…". A piece begins at each place
+ * where another name goes on differently, or with the word there, and is as long as the room allows. The shortest
+ * pieces always differ: two names are the same up to the place where they part, and each has its own letter there.
+ */
+function tellingPieces(c, names, room) {
+  const letters = new Map(names.map((name) => [name, [...name]]));
+  const next = new Map(); // what follows each beginning, "" where a name ends there
+  for (const name of letters.values()) for (let k = 0, begun = ""; k <= name.length; begun += name[k++]) (next.get(begun) ?? next.set(begun, new Set()).get(begun)).add(name[k] ?? "");
+  const pieces = (name, long, whole) => {
+    const kept = new Array(name.length).fill(false);
+    for (let k = 0, begun = ""; k < name.length; begun += name[k++]) {
+      if (next.get(begun).size < 2) continue;
+      let [from, to] = [k, k];
+      while (whole && from > 0 && kindOf(name[k]) !== "other" && kindOf(name[from - 1]) === kindOf(name[k])) from--;
+      while (to < name.length - 1 && !name[to].trim()) to++; // (a space alone is not seen)
+      let end = to + long;
+      while (whole && end < name.length && kindOf(name[end - 1]) === "number" && kindOf(name[end]) === "number") end++; // (half a number would be another one)
+      kept.fill(true, from, end);
+    }
+    return name.map((letter, k) => (kept[k] || (kept[k - 1] && kept[k + 1]) ? letter : k && !kept[k - 1] ? "" : "…")).join("");
+  };
+  const least = (name) => pieces(letters.get(name), 1, false);
+  const most = names.map((name) => {
+    if (c.measureText(name).width <= room) return name;
+    for (const whole of [true, false]) {
+      for (let long = Math.min(24, letters.get(name).length); long > (whole ? 2 : 0); long--) {
+        const text = pieces(letters.get(name), long, whole).replace(/\s*…\s*/g, "…");
+        if (c.measureText(text).width <= room) return text;
+      }
+    }
+    return least(name);
+  });
+  return tellApart(most, names) ? most : names.map((name) => (c.measureText(name).width <= room ? name : least(name)));
+}
+/** The names as they are written, each in so much room, and never two alike. Where two are one without their middle, each is without what all the long ones begin with; where that is not enough, without the words that all have; and where that is not, only what tells them apart is left. */
 function shortNames(c, names, room = NAME_ROOM) {
   let short = names.map((name) => middle(c, name, room));
   if (tellApart(short, names)) return short;
@@ -857,17 +895,7 @@ function shortNames(c, names, room = NAME_ROOM) {
   if (tellApart(short, names)) return short;
   const own = ownWords(names);
   if (tellApart(own, names)) short = own.map((name) => middle(c, name, room));
-  if (tellApart(short, names)) return short;
-  const together = new Map();
-  short.forEach((text, i) => (together.get(text) ?? together.set(text, []).get(text)).push(i));
-  for (const rows of together.values()) {
-    if (new Set(rows.map((i) => names[i])).size < 2) continue;
-    for (const i of rows) {
-      const leaves = rows.reduce((most, k) => (names[k] === names[i] ? most : Math.max(most, alike(letters[i], letters[k]))), 0);
-      short[i] = shorten(c, `…${letters[i].slice(leaves).join("")}`, room);
-    }
-  }
-  return short;
+  return tellApart(short, names) ? short : tellingPieces(c, names, room);
 }
 
 /** Where a name so wide may stand, as [left, middle], the best place first: beside a point, over a bar, beyond the head of an arrow, or at the ends of a line to the right, above, to the left and below. */
@@ -901,8 +929,12 @@ function placesFor(m, i, wide, { sx, sy, plot }) {
   return [[right[0] + 8, right[1]], [above[0] - wide / 2, above[1] - 11], [left[0] - 8 - wide, left[1]], [below[0] - wide / 2, below[1] + 11]];
 }
 
-/** The height of a panel, in px; `wide`: what it is of an equal one that is so wide. */
-const heightOf = ({ height = 290, aspect, x, y }, wide = Infinity) => (aspect ? Math.max(LOWEST, Math.min(height, wide / ratioOf({ x, y }))) : height);
+/** The height of a panel, in px; `wide`: what it is of an equal one that is so wide. With more of it where long names under it stand upright, so that these take nothing from the drawing. */
+const heightOf = ({ height = 290, aspect, x, y }, wide = Infinity) => (aspect ? Math.max(LOWEST, Math.min(height, wide / ratioOf({ x, y }))) : height + roomUnder(x));
+function roomUnder({ categories = [] }) {
+  const longest = categories.reduce((most, name) => Math.max(most, name.length), 0);
+  return longest * categories.length > 100 ? Math.min(150, 6 * longest) : 0;
+}
 const LOWEST = 120;
 /** How many times wider than high the domains of a panel are. */
 const ratioOf = ({ x, y }) => lengthOf(x) / lengthOf(y);
@@ -985,10 +1017,10 @@ class Panel extends Chart {
     const wide = (which) => Math.max(0, ...this.ticks(which).map(({ text }) => c.measureText(text).width));
     this.options.margin.left = Math.min(0.4 * this.width, wide("y") + (y.label ? 32 : 14));
     if (x.categories) {
-      // Names side by side that could not be told apart, or would lose much of themselves, stand upright.
+      // Names side by side that have no room for what tells them apart, or would lose much of themselves, stand upright.
       const names = this.ticks("x").map(({ text }) => text);
       const lane = this.lane();
-      this.upright = !tellApart(shortNames(c, names, lane), names) || wide("x") > 1.6 * lane;
+      this.upright = wide("x") > 1.6 * lane || shortNames(c, names, lane).some((name) => c.measureText(name).width > lane);
       if (this.upright) this.options.margin.bottom = 12 + Math.min(this.nameRoom(), wide("x")) + (x.label ? 22 : 2);
     }
     // The last number of the x axis stands around its place, which may be the end of the panel.
@@ -1448,7 +1480,7 @@ export function drawFigure(figure, { charts = [], save }) {
     canvas.setAttribute("aria-label", [panel.title, figure.says].filter(Boolean).join(". "));
     // (An equal one is as high as its domains are for its width: else it would have empty room above it on a narrow screen.)
     if (panel.aspect) Object.assign(canvas.style, { height: "auto", aspectRatio: String(ratioOf(panel)), minHeight: `${LOWEST}px`, maxHeight: `${heightOf(panel)}px` });
-    else if (panel.height) canvas.style.height = `${panel.height}px`;
+    else if (panel.height || roomUnder(panel.x)) canvas.style.height = `${heightOf(panel)}px`;
     grid.append(canvas);
     return new Panel(canvas, panel, tell);
   });

@@ -875,6 +875,26 @@ plot(await pw.plots.confusion({ classes: many, counts: many.map((_, i) => many.m
     const numbers = (list) => new Set(list.flatMap((text) => /1[0-3]\d/.exec(text)?.[0] ?? [])).size;
     // (Of so many under a narrow map every second, or third, is written.)
     check(`${at}: ... and of 30 the number is there that tells them apart`, [numbers(numbered.texts.map(({ text }) => text)), numbers(numbered.upright) >= (size.viewport.width > 700 ? 15 : 8), numbered.upright.filter((text) => /season/.test(text) && !/1[0-3]\d/.test(text)).length], [30, true, 0]);
+    // Families of names that are long and differ in several places: on the page, and in the saved picture.
+    const families = {
+      bottles: ["terephthalate recycled grade A", "terephthalate recycled grade B", "terephthalate virgin grade A", "high density recycled grade A", "high density virgin grade A"].map((kind) => `Polyethylene ${kind} clear bottle`),
+      bacteria: ["Escherichia coli O157:H7 strain EDL933 heat", "Escherichia coli O157:H7 strain Sakai heat", "Escherichia coli K-12 strain MG1655 heat", "Escherichia coli K-12 strain MG1655 not", "Salmonella enterica strain LT2 heat", "Salmonella enterica strain LT2 not"].map((kind) => `${kind} treated`),
+    };
+    for (const [family, classes] of Object.entries(families)) {
+      const written = ({ texts, upright }) => [texts.map(({ text }) => text), upright].map((list) => new Set(list.filter((text) => text.includes("…") || classes.includes(text))).size);
+      await noted(page);
+      await run(page, `plot(await pw.plots.confusion({ classes: ${JSON.stringify(classes)}, counts: ${JSON.stringify(classes.map((_, i) => classes.map((_, j) => (i === j ? 9 : 0))))} }));`);
+      await canvasOf(page);
+      const seen = written(await noted(page));
+      await page.locator("#script-output .figure summary").last().tap();
+      await Promise.all([page.waitForEvent("download"), page.locator("#script-output .figure details button").first().tap()]);
+      check(`${at}: ${classes.length} ${family} of several families have as many names on each axis, in the picture too`, [seen, written(await noted(page))], [[classes.length, classes.length], [classes.length, classes.length]]);
+    }
+    await run(page, `const measures = ["Moisture content", "Crude protein", "Crude fat", "Ash", "Starch", "Neutral detergent fibre", "Acid detergent fibre", "Calcium", "Phosphorus", "Metabolisable energy"];
+for (const featureNames of [undefined, measures]) plot(await pw.plots.stability(measures.map((_, i) => (i + 1) / 10), new pw.Dataset({ ...flat([1, 2, 3], { cols: 10 }), ...(featureNames && { source: { featureNames } }) })));`);
+    const high = [];
+    for (const k of [0, 1]) high.push(Math.max(...(await patches(await canvasOf(page, k), colours[1])).map(({ h }) => h)));
+    check(`${at}: long names under a figure take little of its height (the highest bar: ${high.map(Math.round).join(" and ")} px)`, high[1] > 0.8 * high[0]);
     check(`${at}: nothing makes the page wider than the screen`, [await errorTexts(page), await sideways(page)], [[], 0]);
     await page.context().close();
   }

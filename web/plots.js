@@ -4035,7 +4035,6 @@ export function functions({ Dataset, PatworksError, engineCall, fitSteps, format
     const accuracy = right / total;
     const percents = Float64Array.from(counts.flatMap((row, k) => row.map((count) => (100 * count) / totals[k])));
     const [nRows, nCols] = [trueClasses.length, predictedClasses.length];
-    const longest = predictedClasses.reduce((most, one) => Math.max(most, one.length), 0);
     const cells = counts.flatMap((row, k) => row.map((count, j) => ({ truth: trueClasses[k], given: predictedClasses[j], count, wrong: trueClasses[k] !== predictedClasses[j] })));
     const worst = cells.reduce((most, cell) => (cell.wrong && cell.count > (most?.count ?? 0) ? cell : most), null);
     const { title, subtitle } = headings(name, options, { title: "Confusion matrix", subtitle: about || `n = ${numberText(total)}` });
@@ -4045,8 +4044,7 @@ export function functions({ Dataset, PatworksError, engineCall, fitSteps, format
       title,
       subtitle,
       panels: [{
-        // (With more height where long names under it stand upright.)
-        height: Math.min(1200, Math.max(230, 60 + (nRows > 6 ? 44 : 60) * nRows) + (longest * nCols > 100 ? Math.min(150, 6 * longest) : 0)),
+        height: Math.min(1200, Math.max(230, 60 + (nRows > 6 ? 44 : 60) * nRows)),
         x: { label: "Predicted class", domain: [0.5, nCols + 0.5], categories: predictedClasses },
         y: { label: "True class", domain: [nRows + 0.5, 0.5], categories: trueClasses },
         scale: { map: "sequential", domain: [0, 100], label: "Share of true class (%)" },
@@ -4348,7 +4346,6 @@ export function functions({ Dataset, PatworksError, engineCall, fitSteps, format
       marks.push({ mark: "points", x: assayed.map((k) => x[k]), y: assayed.map((k) => known[k]), colour: assayed.map((k) => (of ? colours.get(of[rows[k]]) : 1)), hollow: true, ...(many && { thin: true }), names: assayed.map((k) => named[k]), rows: assayed });
       legend.push({ label: "Reference value", colour: single ? 1 : "ink", shape: "circle", hollow: true });
     }
-    if (single && legend.length) legend.unshift({ label: hasResponse || !isList(model) ? "Predicted" : "Value", colour: 1, shape: "circle" });
     if (many) drawn.points.thin = true;
     marks.push(drawn.points);
     const alarms = alarm.reduce((sum, one) => sum + one, 0);
@@ -4357,6 +4354,7 @@ export function functions({ Dataset, PatworksError, engineCall, fitSteps, format
       marks.push({ mark: "points", x: alarmed.map((k) => x[k]), y: alarmed.map((k) => y[k]), colour: "ink", shape: "square", area: alarmed.map(() => 3), hollow: true, ...(many && { thin: true }), quiet: true });
       legend.push({ label: kind === "shewhart" ? "Outside the limits" : `${kind.toUpperCase()} alarm`, colour: "ink", shape: "square", hollow: true });
     }
+    if (single && legend.length) legend.unshift({ label: hasResponse || !isList(model) ? "Predicted" : "Value", colour: 1, shape: "circle" });
     notes.push(...drawn.notes);
     if (undated) notes.push(`${samplesOf(undated)} without a value in ${place.label} ${undated === 1 ? "is" : "are"} not drawn; the table has ${undated === 1 ? "it" : "them"}, last.`);
     if (skipped.length) notes.push(`No chart for ${someOf(skipped)}: it needs two or more different values to begin with.`);
@@ -5197,7 +5195,7 @@ export function functions({ Dataset, PatworksError, engineCall, fitSteps, format
           title: "What is judged",
           height: 320,
           x,
-          y: { label: what, domain: [0, 1.08 * Math.max(limit, ...(rangeOf(judged, mean) ?? []))] },
+          y: { label: what, domain: aboveZero([...judged, ...mean], limit) },
           marks: [
             ...(sides.length ? [{ mark: "span", from: sides.map(([from]) => from), to: sides.map(([, to]) => to), colour: 3 }] : []),
             { mark: "rule", axis: "y", at: limit, colour: "limit", dash: true },

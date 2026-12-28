@@ -3712,6 +3712,9 @@ console.log("\nThe same samples in another order, and what a figure does not say
   const lost = await pw.challengeModel(threePls, beer.role("test"), "shift", [-4, -2, 0, 2, 4], { limit: 1, calibration: cal });
   const shifted = await pw.plots.challenge(lost);
   is("sizes at which nothing was predicted fail, and are counted", [shifted.info.numFailed, shifted.info.numFailed], [lost.summary.filter(({ status }) => status === "fail").length, 4]);
+  const moved = await pw.plots.challenge(await pw.challengeModel(threePls, beer.role("test"), "shift", [-1, 0, 1], { limit: 1, calibration: cal }));
+  const { domain: [under, over] } = moved.panels[0].y;
+  is("the undisturbed size, whose change is 0, has room for its point", [marksOf(moved, "points")[0].y[1], -under / (over - under) > 0.02], [0, true]);
 }
 {
   // The limits of what is drawn at the end of an axis.
@@ -3723,6 +3726,8 @@ console.log("\nThe same samples in another order, and what a figure does not say
   is("a point at zero, and the first and the last of 1000, have room for all of them", [1 - from > 15 && to - 1000 > 15, room.length, room.every((share) => share > 0.02 && share < 0.05)], [true, 8, true]);
   is("many points of a trajectory are small, its lines of the chart are over them; few are of full size", [marksOf(run, "points").map(({ thin, hollow }) => hollow || thin), marksOf(run, "lines").map(({ over }) => over ?? false), marksOf(await trajectory(long.slice(0, 50)), "points").map(({ thin }) => thin)], [marksOf(run, "points").map(() => true), [false, true, true, true], [undefined]]);
   is("the points of a chart are in its legend, also without reference values", [labels(run)[0], labels(await trajectory(ofTests, data({ y: new Float64Array(30).fill(NaN) }), { chart: "ewma" }))[0], labels(await trajectory(long.slice(0, 50)))], ["Value", "Predicted", []]);
+  const jumps = [3, 4, 3, 5, 4, 3, 16, 18, 19, 20];
+  is("... and where an alarm is all that the chart adds", await Promise.all(["cusum", "ewma", "shewhart"].map(async (chart) => ((all) => [all[0], all.at(-1)])(labels(await trajectory(jumps, { chart, chartReference: [1, 2, 3, 4, 5, 6] }))))), [["Value", "CUSUM alarm"], ["Value", "EWMA alarm"], ["Value", "Outside the limits"]]);
   is("what cannot be a chart says why", await unrefused(trajectory, {
     "values that are all the same": [[[2, 2, 2, 2], { chart: "cusum" }], /all the values, which must have two or more different values; they have only one\. \(patworks:monitoring:ReferenceScale\)/],
     "a target of text": [[[1, 2, 3], { chart: "ewma", target: "zero" }], /target of plots\.trajectory\(\) is a number.*got "?zero/],
