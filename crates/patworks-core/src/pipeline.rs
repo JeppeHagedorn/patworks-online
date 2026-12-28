@@ -13,8 +13,9 @@ use crate::cv::{check_folds, run_folds, CvModel, CvResult};
 use crate::error::{Error, Result};
 use crate::json::Value;
 use crate::matrix::Mat;
-use crate::preprocess::{Fitted, Step};
+use crate::preprocess::{physical, Fitted, IntensityUnit, Step};
 use crate::snv::{is_flat, is_flat_where_weighted};
+use std::rc::Rc;
 
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Preprocessing {
@@ -24,7 +25,8 @@ pub struct Preprocessing {
 /// A fitted chain.
 #[derive(Clone, Debug)]
 pub struct FittedPreprocessing {
-    pub fitted: Vec<Fitted>,
+    /// (Shared with [`FittedPreprocessing::first`].)
+    pub fitted: Vec<Rc<Fitted>>,
     /// Width of the data the chain was fitted on.
     pub columns_in: usize,
     /// Input columns that reach the output, in order (all of them unless a
@@ -32,6 +34,34 @@ pub struct FittedPreprocessing {
     pub kept: Vec<usize>,
     /// The axis of the output, when an axis was given.
     pub axis: Option<Vec<f64>>,
+    /// The axis that was given.
+    axis_in: Option<Vec<f64>>,
+}
+
+/// `kept` and `axis` after the fitted step `f`.
+fn narrow(f: &Fitted, kept: &mut Vec<usize>, axis: &mut Option<Vec<f64>>) {
+    if let Some(columns) = f.kept_columns() {
+        *kept = columns.iter().map(|c| kept[*c]).collect();
+        // A selector given its own Axis passes it on when the data had none
+        // (PATworks transformMetadata).
+        let input_axis = axis.take().or_else(|| f.own_axis().map(<[f64]>::to_vec));
+        *axis = input_axis.map(|a| columns.iter().map(|c| a[*c]).collect());
+    }
+}
+
+/// Why IntensityConverter gave no finite number in a row: the first value of
+/// `input` at fault, and where it stands on `axis` (or counted from 0).
+fn unconverted(input: &[f64], output: &[f64], unit: IntensityUnit, axis: Option<&[f64]>) -> String {
+    let j = output.iter().position(|v| !v.is_finite()).unwrap_or(0);
+    let (name, limit) = physical(unit).unwrap_or(("value", "so far from 0"));
+    let place = match axis {
+        Some(a) => format!("at {}", a[j]),
+        None => format!("of variable {j} (counted from 0)"),
+    };
+    format!(
+        "the {name} {} {place} cannot be converted: there is no such conversion {limit}. Correct or leave out the spectrum, or check that InputUnit is what was measured.",
+        input[j]
+    )
 }
 
 /// A spectrum a scatter correction cannot take; `web/patworks.js`
@@ -74,8 +104,8 @@ fn check_input(x: &Mat, step: &Step) -> Result<()> {
 }
 
 /// Error naming the first row with a NaN or infinite value in `x`, which
-/// `fitted` made of `input`.
-fn check_output(input: &Mat, x: &Mat, fitted: &Fitted) -> Result<()> {
+/// `fitted` made of `input`, whose axis is `axis`.
+fn check_output(input: &Mat, x: &Mat, fitted: &Fitted, axis: Option<&[f64]>) -> Result<()> {
     let step = &fitted.step;
     if let Some(i) = (0..x.rows).find(|&i| x.row(i).iter().any(|v| !v.is_finite())) {
         if fitted.slope_is_undefined(input.row(i)) {
@@ -83,6 +113,16 @@ fn check_output(input: &Mat, x: &Mat, fitted: &Fitted) -> Result<()> {
                 step,
                 "spectrum without a slope against the reference",
                 i,
+            ));
+        }
+        if let Step::IntensityConverter { input: unit, .. } = step {
+            return Err(Error::new(
+                "patworks:preprocessing:NonFiniteOutput",
+                format!(
+                    "{} gave NaN or infinite values in row {i} (0-based): {}",
+                    step.name(),
+                    unconverted(input.row(i), x.row(i), *unit, axis)
+                ),
             ));
         }
         return Err(Error::new(
@@ -165,18 +205,10 @@ impl Preprocessing {
                 _ => step.fit(input, current_axis.as_deref())?,
             };
             let output = f.transform(input)?;
-            check_output(input, &output, &f)?;
+            check_output(input, &output, &f, current_axis.as_deref())?;
             owned = Some(output);
-            if let Some(columns) = f.kept_columns() {
-                kept = columns.iter().map(|c| kept[*c]).collect();
-                // A selector given its own Axis passes it on when the data
-                // had none (PATworks transformMetadata).
-                let input_axis = current_axis
-                    .take()
-                    .or_else(|| f.own_axis().map(<[f64]>::to_vec));
-                current_axis = input_axis.map(|a| columns.iter().map(|c| a[*c]).collect());
-            }
-            fitted.push(f);
+            narrow(&f, &mut kept, &mut current_axis);
+            fitted.push(Rc::new(f));
         }
         let current = owned.unwrap_or_else(|| x.clone());
         Ok((
@@ -185,6 +217,7 @@ impl Preprocessing {
                 columns_in: x.cols,
                 kept,
                 axis: current_axis,
+                axis_in: axis.map(<[f64]>::to_vec),
             },
             current,
         ))
@@ -202,6 +235,42 @@ impl FittedPreprocessing {
         Ok(stages)
     }
 
+    /// What the steps learned, for those that tell it ([`Fitted::learned`]):
+    /// JSON objects `{op, step, ...}` of lists, each followed by a comma, the
+    /// first step having the place `first`.
+    pub fn learned(&self, first: usize) -> String {
+        let mut told = String::new();
+        for (k, f) in self.fitted.iter().enumerate() {
+            let learned = f.learned();
+            if learned.is_empty() {
+                continue;
+            }
+            told.push_str(&format!("{{\"op\":\"{}\",\"step\":[{}]", f.step.name(), first + k));
+            for (name, values) in &learned {
+                // (They are finite; Debug is the shortest text that reads back.)
+                told.push_str(&format!(",\"{name}\":{values:?}"));
+            }
+            told.push_str("},");
+        }
+        told
+    }
+
+    /// The first `count` steps, fitted as they are here (all of them when
+    /// there are fewer): PATworks' `transformThrough`.
+    pub fn first(&self, count: usize) -> FittedPreprocessing {
+        let mut out = FittedPreprocessing {
+            fitted: self.fitted.iter().take(count).cloned().collect(),
+            columns_in: self.columns_in,
+            kept: (0..self.columns_in).collect(),
+            axis: self.axis_in.clone(),
+            axis_in: self.axis_in.clone(),
+        };
+        for f in &out.fitted {
+            narrow(f, &mut out.kept, &mut out.axis);
+        }
+        out
+    }
+
     pub fn transform(&self, x: &Mat) -> Result<Mat> {
         if x.cols != self.columns_in {
             return Err(Error::new(
@@ -213,11 +282,13 @@ impl FittedPreprocessing {
             ));
         }
         let mut owned: Option<Mat> = None;
-        for f in &self.fitted {
+        for (k, f) in self.fitted.iter().enumerate() {
             let input = owned.as_ref().unwrap_or(x);
             check_input(input, &f.step)?;
             let output = f.transform(input)?;
-            check_output(input, &output, f)?;
+            if output.data.iter().any(|v| !v.is_finite()) {
+                check_output(input, &output, f, self.first(k).axis.as_deref())?;
+            }
             owned = Some(output);
         }
         Ok(owned.unwrap_or_else(|| x.clone()))

@@ -3835,6 +3835,39 @@ GroupCenter and 0.58 s with the imputer (0.43 s plain), and PQN's fit,
 dilution factors and inverse of all 786 rows 0.66 s.
 <!-- ---- end wave 8: preprocessing completions -->
 
+### What a step says and learned
+
+```js
+const fitted = await pw.pipeline(pw.osc({ numComponents: 1 }), pw.standardScale(), pw.pls({ components: 2 })).fit(cal);
+const filtered = await fitted.preprocessed(fresh, { steps: 1 });   // the spectra behind osc(), a dataset
+fitted.stepDetails;                                                // [{ step: 1, op: "StandardScaler", mean, scale }]
+
+const smooth = await pw.fitStep(pw.whittaker({ lambda: "gcv" }), cal);
+const { lambdas, criteria } = await smooth.details(fresh);         // one lambda per spectrum; its criterion on the whole grid
+```
+
+- **Warnings.** A divisor that is zero in `rnv()`, `peakNormalize()` or
+  `bandNormalize()`, a variable without a scale in `paretoScale()` and a value
+  at or below 0 where `pw.convertIntensity()` wants a reflectance or a transmittance (below 0 for
+  Kubelka-Munk) are named in `warnings` of `pw.fitSteps`, of a fitted pipeline
+  and of `predict()`, and in `rowWarnings` of fitted steps, with the sample, as
+  PATworks warns of them. The numbers are the same as without. A conversion that
+  gives no finite number is refused, with the value and its place. `pw.preprocess()` returns
+  spectra alone, and a cross-validation that runs inside the engine does not say it.
+- **`fitted.preprocessed(dataset, { steps })`** (PATworks' `transformThrough`)
+  gives the spectra after the first steps as they were fitted, also behind
+  filters that learn from the references. All steps before the model unless given.
+- **`stepDetails`** has what the column scalers, MSC, EMSC, PQN and a
+  `whittaker()` with one lambda learned, by PATworks' names.
+  `inverseTransform` takes `standardScale()`, `paretoScale()` and `meanCenter()` too.
+- **`pw.fitStep(pw.whittaker(...))`** tells the lambda: `properties.FittedLambda`
+  (null when each spectrum has its own) and `details()` (`selectLambda`).
+
+`node tools/check_prep_details.mjs` holds these to the values and warnings of PATworks'
+tests (`tools/extract_prep_details_fixtures.py`), the criteria (1e-9) and what was learned
+(1e-12) to NumPy on beer (`tools/make_prep_details_reference.py`), and the filtered spectra to the
+model: with its coefficients they give its predictions.
+
 ## Repeat scans: cosmic rays, detector noise, Hampel details
 
 Raman detectors count photons, and now and then a cosmic ray adds a spike to
@@ -11945,9 +11978,11 @@ identifiers. Indices and fold numbers are 0-based.
   input (`MATLAB:validators:mustBeFinite`), as PATworks does; a pipeline
   also refuses a flat spectrum before EMSC (`FlatSpectrum`), as before MSC,
   and one without a slope against the reference.
-  Where PATworks warns (RNV's zero spread, a zero band or peak factor
-  left unscaled, a singular system with `Solver="sparse"`) the port
-  computes the same kind of numbers without a warning. Whether
+  PATworks' warnings of a zero spread, band or peak factor, of variables
+  without a scale and of intensities below 0 are in `warnings` here (*What a
+  step says and learned*); RNV's also when the spread is only the rounding of
+  a constant spectrum, where PATworks compares with 0. A singular system with
+  `Solver="sparse"` gives the same kind of numbers without PATworks' warning. Whether
   `Solver="banded"` refuses a singular or nearly singular system
   (`SingularSystem`) depends on rounding in its last pivot: AsLS with
   Asymmetry 0 or 1 gives such systems (weight 0 on one side of the
@@ -12892,8 +12927,9 @@ identifiers. Indices and fold numbers are 0-based.
   - The ten steps' fitting code is in the extras module, as GroupCenter's and
     FittedImputer's is: `pw.preprocess` with one of the twelve always returns
     a promise, also once that module is loaded (with other steps: a dataset).
-  - Not ported: the fitted properties of the scalers as JS values (they are
-    in the Rust `Fit`), and `MetadataField` for `pw.groupCenter()` (its groups are
+  - What the scalers learned is in `stepDetails`, but for PoissonScaler and
+    FeatureModeScaler, whose factors `scaleFactors` and `fiberCenters` give.
+    Not ported: `MetadataField` for `pw.groupCenter()` (its groups are
     `dataset.groups` or `{ groups: "Batch" }`; the step has `groupField`). The inverse
     transforms and factor methods are methods of `pw.fitSteps([step])`, and
     GroupCenter and FittedImputer are pipeline steps too (see the wave-8

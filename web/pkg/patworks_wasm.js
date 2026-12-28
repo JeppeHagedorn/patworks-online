@@ -2755,6 +2755,56 @@ export class Preprocessor {
         }
     }
     /**
+     * The first `count` steps, for `transform`.
+     * @param {number} count
+     * @returns {Preprocessor}
+     */
+    first(count) {
+        const ret = wasm.preprocessor_first(this.__wbg_ptr, count);
+        return Preprocessor.__wrap(ret);
+    }
+    /**
+     * What the steps had to say of the rows of the fit, or of the last
+     * `transform` (`core::preprocess::notes::heard`).
+     * @returns {string}
+     */
+    get notes() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.preprocessor_notes(retptr, this.__wbg_ptr);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            deferred1_0 = r0;
+            deferred1_1 = r1;
+            return getStringFromWasm0(r0, r1);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+            wasm.__wbindgen_export_0(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
+     * What the steps learned (`FittedPreprocessing::learned`).
+     * @returns {string}
+     */
+    get learned() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.preprocessor_learned(retptr, this.__wbg_ptr);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            deferred1_0 = r0;
+            deferred1_1 = r1;
+            return getStringFromWasm0(r0, r1);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+            wasm.__wbindgen_export_0(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
      * Apply the fitted chain to new rows of the calibration width.
      * @param {Float64Array} x
      * @param {number} rows

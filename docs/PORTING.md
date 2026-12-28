@@ -41,34 +41,34 @@ The 385 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `AirPLS` | ported | medium | easy |  |
 | `ArPLS` | ported | high | easy |  |
 | `AsLS` | ported | high | easy |  |
-| `BandNormalizer` | ported | medium | easy |  |
-| `EMSC` | ported | high | easy | more design terms than variables refused (TooManyTerms) |
+| `BandNormalizer` | ported | medium | easy | ZeroBandFactor is named with the sample in `warnings` and `rowWarnings` of `pw.fitSteps`, of a fitted pipeline and of `predict()`; `pw.preprocess()` and a cross-validation inside the engine do not say it |
+| `EMSC` | ported | high | easy | more design terms than variables refused (TooManyTerms); ReferenceSpectrum and FittedWeights in `stepDetails` |
 | `HampelFilter` | ported | medium | easy | transform as the step `pw.hampel()`; `despike` with every replaced point as `pw.hampelDespike()` |
 | `IndexSelector` | ported | core | easy |  |
-| `IntensityConverter` | ported | medium | easy |  |
+| `IntensityConverter` | ported | medium | easy | `pw.convertIntensity()`; NonPhysicalInput is said as in `BandNormalizer`; a value without a finite result is refused, with its place, where PATworks passes Inf or NaN on |
 | `LinearBaseline` | ported | low | easy |  |
-| `MeanCenter` | ported | core | easy |  |
+| `MeanCenter` | ported | core | easy | mean in `stepDetails`; inverseTransform on `pw.fitSteps([step])` |
 | `MeanFilter` | ported | low | easy |  |
 | `MedianFilter` | ported | low | easy |  |
-| `MSC` | ported | core | easy |  |
+| `MSC` | ported | core | easy | ReferenceSpectrum and FittedWeights in `stepDetails` |
 | `NonNegativeClip` | ported | low | easy |  |
 | `NorrisWilliamsDerivative` | ported | high | easy |  |
-| `ParetoScaler` | ported | medium | easy |  |
+| `ParetoScaler` | ported | medium | easy | ConstantFeatures names the variables in `warnings` of the fit; mean and scale in `stepDetails`; inverseTransform on `pw.fitSteps([step])` |
 | `PCAImputer` | ported | – | – | `pw.pcaImputerStep()`: NumComponents, MaxIterations and Tolerance, the first step before any model and in `pw.fitSteps` (its fit is `transformed` there, a new row's `transform`; PCAModel's numbers and Converged are in `stepDetails`). Refitted in every fold, of several responses too, with emConverged and emConvergence in every cross-validation, and left out of a search where a fold did not converge. PATworks' refusals and identifiers; more routes than there: ensembles, `splitConformal`, `plsPathSearch`, `plsdaPathSearch` and `selectSamples` take it and report too. `diagnostics` and `latentDiagnostics` take rows with gaps; sampleDiagnostics, studentizedResiduals, regressionInfluence, cooksDistance, modelContributions, plsInnerRelations, limitOfDetection, summarizeWorkflow and propagateSpectralUncertainty refuse them (NON_FINITE), as behind `FittedImputer`. Not in `screenPLS`, `screenPLSDA`, the bootstraps, the interval searches, `batchMonitor` and the branches of a composite step, which in PATworks take no gaps either, nor in an exported program (as PATworks). The leading singular vectors come from the certified partial decomposition where that is quicker (filled values 2e-13 apart on 786 × 2729) |
-| `PeakNormalizer` | ported | medium | easy |  |
+| `PeakNormalizer` | ported | medium | easy | ZeroPeakFactor is said as in `BandNormalizer` |
 | `PolynomialBaseline` | ported | high | easy |  |
 | `RangeNormalizer` | ported | low | easy |  |
 | `RangeSelector` | ported | core | easy |  |
-| `RNV` | ported | medium | easy |  |
+| `RNV` | ported | medium | easy | ZeroRobustSpread is said as in `BandNormalizer`, also where the spread is only the rounding of a constant spectrum |
 | `RubberbandBaseline` | ported | medium | easy | exactly 0 at the corners of the hull and so at both ends, as `interp1` at its sample points and PATworks' exported program. Before, rounding could stay in the last channel, and what divides by its SD (`standardScale()`, `lssvm()`, `svr()`, `gaussianProcess()`) made a predictor of it: such models give other numbers now (beer after SNV, linear `lssvm()`, 5 folds: RMSECV 1.158, was 0.669), those that they give without that channel (README, *Channels that repeat one value*) |
 | `SavGol` | ported | core | easy |  |
 | `SNV` | ported | core | easy |  |
-| `StandardScaler` | ported | core | easy |  |
+| `StandardScaler` | ported | core | easy | mean and scale in `stepDetails`; inverseTransform on `pw.fitSteps([step])` |
 | `VectorNormalizer` | ported | medium | easy |  |
 | `WhittakerFilter` | ported | medium | easy | with selectLambda |
 | `BackgroundFit` | ported | medium | moderate | `pw.backgroundFit`, a step of any pipeline. The background is given as rows, or as a dataset with the axis of the spectra; a background inside the baseline gets amount 0 and a warning |
 | `BEADS` | ported | low | moderate | `pw.beads`, a step of any pipeline, with both solvers. `"original"` stops with an error where its last round is off by more than 0.0005 of the height; on counts, at order 2 or a low cutoff, an answer that passes can still be off by more (0.015 was seen), and `"pcg"` is the solver for these; the lambdas are in the units of the data, and `pw.fitStep` warns when they are too small for them |
-| `BlockScaler` | ported | medium | easy | pw.blockScale; inverseTransform on `pw.fitSteps([step])` |
+| `BlockScaler` | ported | medium | easy | pw.blockScale; inverseTransform on `pw.fitSteps([step])`; CenterValues and Scale in `stepDetails` |
 | `CenteredVectorNormalizer` | ported | low | easy | pw.centeredVectorNormalize |
 | `ConstantBaseline` | ported | low | easy | index positions 0-based; pw.constantBaseline |
 | `DirectOrthogonalization` | ported | medium | moderate | `pw.directOrthogonalization`; pipeline step refitted on every training fold; one or several responses, all of them together; refused (`UNSUPPORTED_PIPELINE`) in `plsda()`, `simca()`, `knn()` and `discriminantAnalysis()` pipelines, `plsdaPathSearch` and `batchMonitor` (`gridSearch`, `nestedValidate` and `permutationTest` refit every regression candidate with it per fold, whatever its model; `bootstrapPLS` refits it on every replicate, `bootstrapPCA` refuses it: no responses); `preprocess()` and `selectSamples` refuse it (`INVALID_OPTION`); directions beyond the residual's rank removed as zero (PATworks: arbitrary) |
@@ -82,14 +82,14 @@ The 385 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `GroupCenter` | ported | medium | easy | a fitted object (pw.groupCenter) and a pipeline step (pw.groupCenterStep, in `fitSteps` too) on dataset.groups (`withGroups` makes any column the groups) or, with `groupField` (`MetadataField`), on the column of `dataset.samples` that it names (either with several responses too), refitted per fold in crossValidate, gridSearch and screenPLS (the dataset's groups sliced per fold); both modes before every model and in plsdaPathSearch, refitted per fold, the held-out rows with their groups; predict, transform, score and the diagnostics (sampleDiagnostics, latentDiagnostics, limitOfDetection, summarizeWorkflow's triage) take the rows' groups; refitted per fold in the interval searches and per split in mccvOutlierMap, and without each row in the deletion refit and batchMonitor, and on every draw of bootstrapPLS and bootstrapPCA, too. With `groupField` it is fitted beside the engine's steps, as those of the later families are: the routes that take none of them (below), a branch and an exported program refuse it, naming `withGroups()` where they take the step without it, and the page does not open a recipe with it, for want of the column. The column may be the dataset's classes too, but in mode "within" not the classes that a classifier behind the step is to predict (INVALID_STEP in the fit; PATworks does not look at this). Labels are compared as they are written, so PATworks' GroupLabelType (numbers in the fit, text in new rows) does not arise |
 | `IModPolyBaseline` | ported | medium | easy |  |
 | `LOWESSSmoother` | ported | low | easy |  |
-| `MinMaxScaler` | ported | low | easy | pw.minMaxScale; inverseTransform on `pw.fitSteps([step])` |
+| `MinMaxScaler` | ported | low | easy | pw.minMaxScale; inverseTransform on `pw.fitSteps([step])`; DataMin, DataMax, Scale and Offset in `stepDetails` |
 | `ModifiedSincFilter` | ported | medium | easy |  |
 | `normalizationReport` | ported | medium | easy | every normaliser; no FeatureNames column; pw.normalizationReport |
 | `OPLEC` | ported | medium | moderate | one response column; warnings in `warnings`; refused before the classifiers and in `plsdaPathSearch` (`INVALID_STEP`: class labels, as PATworks) |
 | `OPLSFilter` | ported | medium | easy | `pw.oplsFilter`; pipeline step refitted on every training fold; one or several responses, all of them together; refused (`UNSUPPORTED_PIPELINE`) in `plsda()`, `simca()`, `knn()` and `discriminantAnalysis()` pipelines, `plsdaPathSearch` and `batchMonitor` (`gridSearch`, `nestedValidate` and `permutationTest` refit every regression candidate with it per fold, whatever its model; `bootstrapPLS` refits it on every replicate, `bootstrapPCA` refuses it: no responses); `preprocess()` and `selectSamples` refuse it (`INVALID_OPTION`) |
 | `OSC` | ported | medium | moderate | `pw.osc`, wold / sjoblom / fearn; pipeline step refitted on every training fold; one or several responses, all of them together; refused (`UNSUPPORTED_PIPELINE`) in `plsda()`, `simca()`, `knn()` and `discriminantAnalysis()` pipelines, `plsdaPathSearch` and `batchMonitor` (`gridSearch`, `nestedValidate` and `permutationTest` refit every regression candidate with it per fold, whatever its model; `bootstrapPLS` refits it on every replicate, `bootstrapPCA` refuses it: no responses); `preprocess()` and `selectSamples` refuse it (`INVALID_OPTION`); fearn beyond min(n, p) components refused |
 | `PoissonScaler` | ported | medium | easy | pw.poissonScale; scaleFactors and inverseTransform (rowFactors) on `pw.fitSteps([step])`, divisors also through normalizationReport |
-| `PQN` | ported | medium | easy | pw.pqn; dilutionFactors and inverseTransform (factors) on `pw.fitSteps([step])`, also through normalizationReport |
+| `PQN` | ported | medium | easy | pw.pqn; dilutionFactors and inverseTransform (factors) on `pw.fitSteps([step])`, also through normalizationReport; Reference and UsableVariables in `stepDetails` |
 | `PSplineSmoother` | ported | low | easy | Lambda=0 on a singular system: dense LU fallback (arbitrary numbers, as MATLAB's `\`) |
 | `ReferenceBaseline` | ported | medium | easy | index End exclusive and 0-based; pw.referenceBaseline |
 | `removeCosmicRays` | ported | medium | moderate | `pw.removeCosmicRays()`: pair, replicates and ubs; `groups` is a list or the name of a column. Compares the repeat scans of one group, so it is a repair before modelling (in PATworks too), not a pipeline step. The ten full matrices are typed lists and `inspect(row)`; without `Aggregate` |
@@ -99,7 +99,7 @@ The 385 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `SplineBaseline` | ported | low | easy | Indices 0-based |
 | `SubsetSNV` | ported | medium | easy | pw.subsetSNV |
 | `TopHatBaseline` | ported | low | easy |  |
-| `VastScaler` | ported | low | easy | pw.vastScale; inverseTransform on `pw.fitSteps([step])` |
+| `VastScaler` | ported | low | easy | pw.vastScale; inverseTransform on `pw.fitSteps([step])`; CenterValues and Scale in `stepDetails` |
 | `VSN` | ported | medium | hard | `pw.vsn`, a step of any pipeline, fitted again in every fold. The fit draws random pairs of spectra with the port's own generator, so the weights of a seed are not MATLAB's; the transform from given weights has no random part |
 | `WaveletDenoiser` | ported | low | easy |  |
 

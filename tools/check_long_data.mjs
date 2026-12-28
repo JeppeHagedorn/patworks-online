@@ -220,7 +220,7 @@ const SHORT = {
   "script-worker.js": { "NAMES.map((name) => cell[name])": "the names a script can use" },
   "split-card.js": { children: "the parts of the card, as written there", "apply: { blind, reason, confirmSeen, file, said }": "a method of the page, not Function.apply" },
   "validation-studies.js": { engineArgs: "the arguments of a call", reads: "the arguments of a call" },
-  "families.js": { "(handle.rowWarnings ?? [])": "a warning per step" },
+  "families.js": { "(handle.rowWarnings ?? [])": "a warning per step", "saidOf(handle, dataset)": "at most a warning per step" },
   "impute.js": { where: "a place and a fold" },
   "patworks.js": {
     copies: "the arguments of a call", held: "the arguments of a call",

@@ -410,8 +410,8 @@ pub fn hampel_points(
 /// PATworks `RNV.normalizeBlock` on one row: subtract the percentile
 /// (linear interpolation between sorted values, numpy's default) and divide
 /// by the population standard deviation of the values at or below it, plus
-/// `epsilon`.
-pub fn rnv(row: &[f64], percentile: f64, epsilon: f64, out: &mut [f64]) {
+/// `epsilon`. Returns that deviation.
+pub fn rnv(row: &[f64], percentile: f64, epsilon: f64, out: &mut [f64]) -> f64 {
     let p = row.len();
     let mut ordered = row.to_vec();
     crate::sort::sort_f64(&mut ordered);
@@ -440,6 +440,7 @@ pub fn rnv(row: &[f64], percentile: f64, epsilon: f64, out: &mut [f64]) {
     for (o, x) in out.iter_mut().zip(row) {
         *o = (x - cutoff) / divisor;
     }
+    spread
 }
 
 /// A fitted EMSC model (PATworks `EMSC.fitCore`).

@@ -82,5 +82,96 @@ console.log("A range of the axis\n");
   check("one channel, and an axis that runs down", beer.window(1100, 1100).cols === 1 && same(made([[1, 2, 3]], { axis: Float64Array.from([4000, 3000, 2000]) }).window(2000, 3100).axis, [3000, 2000]));
 }
 
+console.log("\nWarnings of the steps\n");
+const said = (list, id) => list.filter((text) => text.includes(`(${id})`));
+{
+  for (const { step, X, id, rows, expected, absTol, source } of patworks.warnings) {
+    const data = made(X);
+    const fitted = await pw.fitSteps([stepOf(step)], data);
+    const [text = "", ...more] = said(fitted.warnings, id);
+    check(`${source.test}: ${text}`, !more.length && fitted.warnings.length === 1 && (rows.length ? rows.every((i) => text.includes(data.ids[i])) && !data.ids.some((name, i) => text.includes(name) && !rows.includes(i)) : text.includes(": 500.")), fitted.warnings.join(" / ") || "nothing");
+    if (expected) check("... and the values are PATworks'", within(fitted.transformed.X, expected.flat(), absTol), String(fitted.transformed.X));
+    await fitted.transform(data);
+    check("... rowWarnings says it of new rows, and nothing of variables", same(fitted.rowWarnings, rows.length ? [text] : []), fitted.rowWarnings.join(" / "));
+  }
+  for (const { step, X, at, value } of patworks.refused) {
+    await refused(`${step.InputUnit} of ${value} has no ${step.OutputUnit}: refused, by its place`, () => pw.fitSteps([stepOf(step)], made(X)), "NON_FINITE_OUTPUT", ` ${value} at ${500 + 2 * at} cannot be converted`, "s1", "InputUnit");
+  }
+  const [{ step: small, scale }] = patworks.quiet;
+  check("small values are no zeros", !(await pw.fitSteps([stepOf(small)], changed(cal, (X, at) => { for (let j = at; j < at + cal.cols; j++) X[j] *= scale; }))).warnings.length);
+}
+{
+  // Beer with C3 (T3) almost constant, 0 at 420 nm in C4 (T4), and -1 at 402 nm in C5 (T5).
+  const odd = (data) => changed(data, (X, at, id) => {
+    if (/3$/.test(id) && id.length === 2) X.fill(1, at, at + 900);
+    if (/^.4$/.test(id)) X[at + 10] = 0;
+    if (/^.5$/.test(id)) X[at + 1] = -1;
+  });
+  const steps = {
+    "rnv()": [pw.rnv(), "ZeroRobustSpread", 3],
+    "peakNormalize()": [pw.peakNormalize({ point: 420 }), "ZeroPeakFactor", 4],
+    "bandNormalize()": [pw.bandNormalize({ start: 420, end: 420 }), "ZeroBandFactor", 4],
+    "Kubelka-Munk": [pw.step("IntensityConverter", { inputUnit: "reflectance", outputUnit: "kubelka_munk" }), "NonPhysicalInput", 5],
+  };
+  const [oddCal, oddTest] = [odd(cal).select(cal.ids.filter((id) => id !== "C4")), odd(test)]; // (a reflectance of 0 is refused)
+  for (const [name, [step, id, k]] of Object.entries(steps)) {
+    const own = name === "Kubelka-Munk" ? oddCal : odd(cal);
+    const model = await pw.pipeline(step, pw.pls({ components: 2 })).fit(own);
+    const fresh = name === "Kubelka-Munk" ? oddTest.take([4, 5, 6]) : oddTest;
+    const [atFit, atPredict] = [said(model.warnings, `patworks:preprocessing:${id}`), (await model.predict(fresh)).warnings ?? []];
+    check(`${name}: a fitted pipeline names C${k}, and predict() T${k}`, atFit.length === 1 && atFit[0].includes(`C${k}`) && atPredict.length === 1 && atPredict[0].includes(`T${k}`), [...atFit, ...atPredict].join(" / "));
+    const quiet = await pw.pipeline(step, pw.pls({ components: 2 })).fit(cal);
+    const [clean, silent] = [await quiet.predict(test), await pw.fitSteps([step], cal)];
+    check(`... and nothing on beer`, !quiet.warnings.length && !("warnings" in clean) && !silent.warnings.length, [...quiet.warnings, ...(clean.warnings ?? [])].join(" / "));
+    check("... a call without such a row says nothing after one with it", (await model.predict(test)).warnings === undefined);
+  }
+  const chain = await pw.pipeline(pw.peakNormalize({ point: 420 }), pw.osc({ numComponents: 1 }), pw.pls({ components: 1 })).fit(odd(cal));
+  check("in the chains of the extras module too", chain.warnings.length === 1 && chain.warnings[0].includes("C4") && (await chain.predict(oddTest)).warnings.length === 1, chain.warnings.join(" / "));
+  const branch = await pw.fitSteps([pw.featureUnion([["a", pw.rnv()], ["b", pw.snv()]])], odd(cal));
+  check("... in a branch", branch.warnings.length === 1 && branch.warnings[0].includes("C3"), branch.warnings.join(" / "));
+  const later = await pw.pipeline(pw.peakNormalize({ point: 420 }), pw.robustPca({ numComponents: 2 }), pw.pls({ components: 2 })).fit(odd(cal));
+  check("... and before a step of a later family", later.warnings.filter((text) => text.includes("C4 ") || text.includes("C4;")).length === 1 && (await later.predict(oddTest)).warnings.filter((text) => text.includes("T4;")).length === 1, later.warnings.join(" / "));
+  const classes = pw.datasets.withClasses(odd(cal), (row) => (row.reference > 11.5 ? "high" : "low"));
+  const sorts = await pw.pipeline(pw.rnv(), pw.plsda({ components: 2 })).fit(classes);
+  check("... of a classifier", sorts.warnings.some((text) => text.includes("C3")) && (await sorts.predict(oddTest)).warnings.some((text) => text.includes("T3")), sorts.warnings.join(" / "));
+  const many = await pw.fitSteps([pw.paretoScale()], changed(cal, (X, at) => X.fill(1, at + 3, at + 10)));
+  check("paretoScale() names five of seven constant variables", many.warnings.length === 1 && many.warnings[0].includes("zero for 7 variables") && many.warnings[0].includes("406, 408, 410, 412, 414 and 2 more"), many.warnings.join(" / "));
+  check("... and scales none when P is 0", !(await pw.fitSteps([pw.paretoScale({ p: 0 })], many.transformed)).warnings.length);
+  await refused("a refused conversion behind a selection names its wavelength", () => pw.fitSteps([pw.selectRange({ ranges: [[1000, 1200]] }), pw.step("IntensityConverter", { inputUnit: "transmittance", outputUnit: "absorbance" })], changed(cal, (X, at, id) => { if (id === "C7") X[at + 310] = -0.5; })), "NON_FINITE_OUTPUT", "transmittance -0.5 at 1020 cannot", "C7");
+}
+
+console.log("\nWhat the scalers learned\n");
+{
+  const { step, X, mean, scale, absTol } = patworks.fitted;
+  const [told] = (await pw.fitSteps([stepOf(step)], made(X))).stepDetails;
+  check("paretoUsesPopulationDeviation: mean and scale", within(told.mean, mean, absTol) && within(told.scale, scale, absTol) && told.op === "ParetoScaler" && told.step === 0, JSON.stringify(told));
+  const narrow = cal.window(beer.axis[reference.columns[0]], beer.axis[reference.columns[1] - 1]);
+  for (const { step: written, ...want } of reference.learned) {
+    const [{ op, step: at, ...here }] = (await pw.fitSteps([stepOf(written)], narrow)).stepDetails;
+    check(`${op}: ${Object.keys(want).join(", ")}, against NumPy`, at === 0 && Object.keys(here).join() === Object.keys(want).join() && Object.entries(want).every(([key, value]) => (key === "usableVariables" ? same(here[key], value) : near(here[key], value, 1e-12))));
+  }
+  const model = await pw.pipeline(pw.snv(), pw.osc({ numComponents: 1 }), pw.standardScale(), pw.meanCenter(), pw.pls({ components: 1 })).fit(cal);
+  check("in a fitted pipeline, each at its place", model.stepDetails.map((s) => `${s.step} ${s.op}`).join() === "2 StandardScaler,3 MeanCenter" && model.stepDetails[0].mean.length === cal.cols, model.stepDetails.map((s) => s.op).join());
+  const later = await pw.pipeline(pw.msc(), pw.robustPca({ numComponents: 2 }), pw.standardScale(), pw.mlr()).fit(cal);
+  check("... before and behind a step of a later family", later.stepDetails.map((s) => s.op).join() === "RobustPCA,MSC,StandardScaler" && later.stepDetails.map((s) => s.step).join() === "1,0,2", later.stepDetails.map((s) => `${s.step} ${s.op}`).join());
+  check("a step that learns nothing is not in it", !(await pw.fitSteps([pw.snv()], cal)).stepDetails.length);
+  model.stepDetails[0].mean.fill(0);
+  check("changing what it gives changes nothing", model.stepDetails[0].mean[0] !== 0);
+}
+{
+  const { step, X, absTol } = patworks.inverse;
+  const fitted = await pw.fitSteps([stepOf(step)], made(X));
+  check("paretoInvertsTransformation", within((await fitted.inverseTransform(fitted.transformed)).X, X.flat(), absTol));
+  const constant = changed(cal, (values, at) => (values[at + 3] = 2));
+  for (const [name, one] of Object.entries({ "standardScale()": pw.standardScale(), "standardScale({ withMean: false })": pw.standardScale({ withMean: false }), "standardScale({ withStd: false })": pw.standardScale({ withStd: false }), "paretoScale()": pw.paretoScale(), "meanCenter()": pw.meanCenter() })) {
+    const own = await pw.fitSteps([one], constant);
+    const back = await own.inverseTransform(await own.transform(test));
+    check(`${name}: back to the spectra, a constant variable too`, within(back.X, test.X, 1e-14 * 8) && !back.source.preprocessing.length && same(back.axis, test.axis));
+  }
+  await refused("it takes no options", () => fitted.inverseTransform(fitted.transformed, { factors: [1, 1, 1] }), "INVALID_OPTION", "MATLAB:TooManyInputs", "no options");
+  await refused("paretoInverseChecksWidth", () => fitted.inverseTransform(cal), "AXIS_MISMATCH");
+  await refused("snv() has none", async () => (await pw.fitSteps([pw.snv()], cal)).inverseTransform(cal), "UNSUPPORTED_MODEL", "StandardScaler");
+}
+
 console.log(failures ? `\n${failures} of the checks failed.` : "\nThe steps say what they did.");
 process.exit(failures ? 1 : 0);

@@ -5,6 +5,7 @@
 
 use crate::{js_error, matrix_of, JsError};
 use patworks_core::json::Value;
+use patworks_core::preprocess::{Fitted, Step};
 use patworks_core::smoothers::{FittedSmoother, Smoother};
 use wasm_bindgen::prelude::*;
 
@@ -115,5 +116,66 @@ impl SmootherFit {
                 .collect(),
         )
         .to_json()
+    }
+}
+
+/// A fitted WhittakerFilter, for the lambda it chooses (PATworks
+/// `FittedLambda` and `selectLambda`): the members of `SmootherFit` that
+/// `pw.fitStep` reads.
+#[wasm_bindgen]
+pub struct WhittakerFit(Fitted);
+
+#[wasm_bindgen]
+impl WhittakerFit {
+    pub fn fit(step_json: &str, x: &[f64], rows: f64, cols: f64) -> Result<WhittakerFit, JsError> {
+        let step = Step::from_json(&Value::parse(step_json).map_err(js_error)?).map_err(js_error)?;
+        let x = matrix_of(x, rows, cols)?;
+        Ok(WhittakerFit(step.fit(&x, None).map_err(js_error)?))
+    }
+
+    pub fn transform(&self, x: &[f64], rows: f64) -> Result<Vec<f64>, JsError> {
+        let x = matrix_of(x, rows, self.0.columns as f64)?;
+        Ok(self.0.transform(&x).map_err(js_error)?.data)
+    }
+
+    /// `selectLambda` as JSON: `Lambdas`, one per row, and `Criteria`, a list
+    /// per row with a value for each of `LambdaGrid`; none for a numeric Lambda.
+    pub fn details(&self, x: &[f64], rows: f64) -> Result<String, JsError> {
+        let x = matrix_of(x, rows, self.0.columns as f64)?;
+        let list = |v: &[f64]| Value::Array(v.iter().map(|x| Value::Number(*x)).collect());
+        let (lambdas, criteria) = self
+            .0
+            .select_lambda(&x)
+            .map_err(js_error)?
+            .unwrap_or((vec![], patworks_core::Mat::zeros(0, 0)));
+        let rows = if criteria.cols == 0 { 0 } else { criteria.rows };
+        let criteria = (0..rows).map(|i| list(criteria.row(i))).collect();
+        Ok(Value::Object(vec![
+            ("Lambdas".to_string(), list(&lambdas)),
+            ("Criteria".to_string(), Value::Array(criteria)),
+        ])
+        .to_json())
+    }
+
+    /// `FittedLambda`: null when it is chosen for each spectrum.
+    #[wasm_bindgen(getter)]
+    pub fn properties(&self) -> String {
+        let lambda = self.0.fitted_lambda().map_or(Value::Null, Value::Number);
+        Value::Object(vec![("FittedLambda".to_string(), lambda)]).to_json()
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn step(&self) -> String {
+        self.0.step.to_json().to_json()
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn kept(&self) -> Vec<u32> {
+        (0..self.0.columns as u32).collect()
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn warnings(&self) -> String {
+        "[]".to_string()
     }
 }

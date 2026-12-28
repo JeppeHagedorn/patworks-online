@@ -2743,7 +2743,7 @@ class FittedSteps {
     return !this.#handle;
   }
 
-  /** What the steps of the later families learned: see a fitted pipeline's. */
+  /** What the steps learned, such as mean and scale: see a fitted pipeline's. */
   get stepDetails() {
     return stepDetails(this.#handle);
   }
@@ -2756,8 +2756,8 @@ class FittedSteps {
    * Apply the fitted steps to other spectra on the same axis: a dataset on
    * the steps' output axis; after a step that computes features (pca(), bands,
    * a composite) its axis is 0, 1, ... and `features` names the columns.
-   * `rowWarnings` then says what the steps of the later families had to say of
-   * these rows (a temperature outside the designed range, for one).
+   * `rowWarnings` then says what the steps had to say of these rows (a peak
+   * of 0 to divide by, a temperature outside the designed range).
    */
   async transform(dataset) {
     if (!this.#handle) throw new PatworksError("STALE_HANDLE", "These fitted steps were disposed.");
@@ -2781,7 +2781,7 @@ class FittedSteps {
   }
 
   // ---- wave 8 (preprocessing completions): methods of one fitted scaler
-  /** PATworks inverseTransform of one fitted scaler: { rowFactors } (PoissonScaler, Dimension "samples"), { factors } (PQN), { centers } (FeatureModeScaler). */
+  /** PATworks inverseTransform of one fitted column scaler, without options, or of one of these: { rowFactors } (PoissonScaler, Dimension "samples"), { factors } (PQN), { centers } (FeatureModeScaler). */
   async inverseTransform(dataset, options = {}) {
     return stepsInverse(this, this.#handle, dataset, options);
   }
@@ -2819,7 +2819,7 @@ class FittedSteps {
  *   const scaled = await scaler.transform(newSpectra);   // calibration minima and maxima
  *
  * `fitted.transformed` holds the calibration rows transformed, `warnings`
- * those of orthogonal filters. groupCenterStep() and grouped glsw() read the
+ * what the steps had to say of them, `stepDetails` what they learned. groupCenterStep() and grouped glsw() read the
  * dataset's groups; behind fittedImputerStep() the spectra may hold NaN.
  * Steps that need reference values (OSC, EISC, the PLS selectors) belong in a
  * pipeline.
@@ -3214,9 +3214,15 @@ function fitPreprocessing(steps, dataset, response) {
   } catch (error) {
     throw preprocessError(error, dataset, null, "FIT_FAILED");
   }
+  handle.laterWarnings = handle.fitRowWarnings = saidOf(handle, dataset);
+  return { X: handle.transformed, cols: handle.outputColumns, handle, ...leavingColumns(handle, dataset.axis) };
+}
+
+/** Which columns come out of a fitted chain of the engine that takes spectra on `axis`: see fitPreprocessing. */
+function leavingColumns(handle, axis) {
   const features = handle.features ? Object.freeze(JSON.parse(handle.features).map(Object.freeze)) : null;
   const kept = features ? null : Array.from(handle.kept);
-  return { X: handle.transformed, cols: handle.outputColumns, handle, kept, axis: kept ? kept.map((j) => dataset.axis[j]) : handle.axis ? Array.from(handle.axis) : null, features };
+  return { kept, axis: kept ? kept.map((j) => axis[j]) : handle.axis ? Array.from(handle.axis) : null, features };
 }
 
 /** Every row's class as its place among the sorted classes, the order in which plsda() fits them. */
@@ -3268,9 +3274,14 @@ const FEATURES = {
  */
 function chainRows(preprocessor, X, dataset) {
   const names = preprocessor?.prepGroupNames;
-  if (!names || typeof preprocessor.transformGrouped !== "function") return preprocessor.transform(X, dataset.rows, dataset);
-  return preprocessor.transformGrouped(X, dataset.rows, fittedGroupCodes(names, dataset.groups), dataset);
+  const grouped = names && typeof preprocessor.transformGrouped === "function";
+  const out = grouped ? preprocessor.transformGrouped(X, dataset.rows, fittedGroupCodes(names, dataset.groups), dataset) : preprocessor.transform(X, dataset.rows, dataset);
+  if (typeof preprocessor.notes === "string") preprocessor.rowWarnings = saidOf(preprocessor, dataset);
+  return out;
 }
+
+/** What the engine's steps had to say of the rows of `dataset`, which `handle` was just fitted on or applied to (preprocess/notes.rs), with their ids. */
+const saidOf = ({ notes }, { ids }) => [...new Set(JSON.parse(`[${notes}]`).map(({ text, rows }) => text.replace("{}", () => someOf(rows.map((i) => ids[i])))))];
 
 /** The codes of `groups` (or none) in the order `names` that a fit gave them; a group it did not see gets a new one. */
 function fittedGroupCodes(names, groups) {
@@ -3294,7 +3305,7 @@ function applySteps(handle, steps, dataset) {
   }
 }
 
-/** What the steps of the later families say of the rows they were last applied to. */
+/** What the steps say of the rows they were last applied to: a divisor that is zero, an intensity below 0, and what those of the later families have to say. */
 const rowWarnings = (handle) => handle?.rowWarnings ?? [];
 
 /** What they said of the rows that `fitted` was fitted on, `of` which part; not how filling by iteration went, which is emWarnings'. */
@@ -14945,10 +14956,9 @@ function chainCrossValidation(dataset, steps) {
   return (_, model, X, y, rows, cols, axis, ...rest) => xengine().crossValidateChainGrouped(json, model, X, y, rows, cols, axis, codes, data, shapes, ...rest);
 }
 
-/** The filters' warnings from a fitted chain (warnings only: the fitted properties are built when fitted.filters is read). */
+/** The warnings of a fitted chain: the filters' (the fitted properties are built when fitted.filters is read), and what the other steps said of the rows of the fit. */
 function filterWarnings(handle) {
-  if (!handle || typeof handle.filterWarnings !== "string") return [];
-  return [...JSON.parse(handle.filterWarnings).map((w) => `${w.message.startsWith(`${w.kind}:`) ? "" : `${w.kind}: `}${w.message} (${w.id})`), ...(handle.laterWarnings ?? [])];
+  return [...JSON.parse(handle?.filterWarnings || "[]").map((w) => `${w.message.startsWith(`${w.kind}:`) ? "" : `${w.kind}: `}${w.message} (${w.id})`), ...(handle?.laterWarnings ?? [])];
 }
 
 /** Option names of a filter: camelCase or PATworks' capitalisation, mapped to camelCase. */
@@ -17552,7 +17562,15 @@ export function recursivePLSSelector(options = {}) {
 }
 
 Object.defineProperty(FittedPipeline.prototype, "features", FEATURES);
-/** What the steps of the later families learned: [{ step (its place, 0-based), op, ...what it says of itself }]. */
+/**
+ * What the steps learned: [{ step (its place, 0-based), op, ...what it says of
+ * itself }]. The column scalers, MSC, EMSC and PQN by PATworks' names: mean and
+ * scale (what it divides by; of BlockScaler and VastScaler centerValues and scale),
+ * dataMin, dataMax, scale and offset of MinMaxScaler, referenceSpectrum and
+ * fittedWeights, reference and usableVariables (0-based); fittedLambda of a
+ * whittaker() with one lambda for all spectra. Not of a step in a branch.
+ * The steps of the later families come first. Selectors and orthogonal filters: `selectors`, `filters`.
+ */
 Object.defineProperty(FittedPipeline.prototype, "stepDetails", { configurable: true, get() { return stepDetails(this.preprocessor); } });
 
 // The other fitted pipelines list their features, selectors and orthogonal filters as
@@ -18067,14 +18085,15 @@ function prepError(error, fallback, dataset) {
 
 // ---- inverse transforms and factors of one fitted scaler (FittedSteps)
 
-const INVERTIBLE = ["MinMaxScaler", "VastScaler", "BlockScaler", "PoissonScaler", "PQN", "FeatureModeScaler"];
+const COLUMN_AFFINE = ["StandardScaler", "ParetoScaler", "MeanCenter"];
+const INVERTIBLE = [...COLUMN_AFFINE, "MinMaxScaler", "VastScaler", "BlockScaler", "PoissonScaler", "PQN", "FeatureModeScaler"];
 
 /** The handle of fitted steps of one scaler, checked; `what` names the method. */
 function singleScaler(fitted, handle, what, ops) {
   if (!handle) throw new PatworksError("STALE_HANDLE", "These fitted steps were disposed.");
   const op = stepName(fitted.steps[0]?.op);
   if (fitted.steps.length !== 1 || !ops.includes(op)) {
-    const owners = { "inverseTransform()": "MinMaxScaler, VastScaler, BlockScaler, PoissonScaler, PQN or FeatureModeScaler", "scaleFactors()": "PoissonScaler", "dilutionFactors()": "PQN", "fiberCenters()": "FeatureModeScaler" }[what];
+    const owners = { "inverseTransform()": "StandardScaler, ParetoScaler, MeanCenter, MinMaxScaler, VastScaler, BlockScaler, PoissonScaler, PQN or FeatureModeScaler", "scaleFactors()": "PoissonScaler", "dilutionFactors()": "PQN", "fiberCenters()": "FeatureModeScaler" }[what];
     throw new PatworksError(
       "UNSUPPORTED_MODEL",
       `${what} is a method of one fitted ${owners}: fit that step on its own (await pw.fitSteps([step], dataset)); these fitted steps are ${fitted.steps.map((s) => s.op).join(", ")}. (MATLAB:noSuchMethodOrField)`,
@@ -18132,7 +18151,11 @@ async function stepsInverse(fitted, handle, dataset, options) {
   const list = factorList(rowFactors ?? factors, takes ?? "factors");
   const [flatCenters, cols] = centerRows(centers);
   try {
-    const X = h.inverseTransform(dataset.X, dataset.rows, list, flatCenters, cols);
+    let X;
+    if (COLUMN_AFFINE.includes(op)) {
+      const [{ mean, scale }] = learnedBy(h); // (ColumnAffine.m: Y .* Scale + CenterValues)
+      X = dataset.X.map((v, i) => v * (scale?.[i % mean.length] ?? 1) + mean[i % mean.length]);
+    } else X = h.inverseTransform(dataset.X, dataset.rows, list, flatCenters, cols);
     return new Dataset({ ...dataset, axis: Float64Array.from(fitted.axis), axisUnit: fitted.axisUnit, X: Float64Array.from(X), source: sourceAfter(dataset, fitted.steps, true) });
   } catch (error) {
     throw prepError(error, "TRANSFORM_FAILED", dataset);
@@ -19862,7 +19885,7 @@ const familyNeeds = () => ({
 });
 
 /** The machinery that the families share: the chain of steps with one of theirs in it, and their fitted classifier. */
-const familiesPart = laterPart("The later families", () => import("./families.js"), () => ({ ClassPredictions, Dataset, FittedNativeClassifier, LATER, PatworksError, declared, errorOption, fitPreprocessing, laterEntry, laterInput, onlyOptions, preparedRows, regressorError, resolvedLater, rowsApart, answerNames, asksFor, withheld, withY }));
+const familiesPart = laterPart("The later families", () => import("./families.js"), () => ({ ClassPredictions, Dataset, FittedNativeClassifier, LATER, PatworksError, declared, errorOption, fitPreprocessing, laterEntry, laterInput, learnedBy, leavingColumns, onlyOptions, preparedRows, regressorError, resolvedLater, rowsApart, saidOf, answerNames, asksFor, withheld, withY }));
 
 /** laterPart() of a family: its file, with the engine's third module and families.js. */
 const familyPart = (what, load, needs) => laterPart(what, () => Promise.all([load(), morePart.get(), familiesPart.get()]).then(([file]) => file), () => ({ ...familyNeeds(), ...needs?.() }));
@@ -19885,7 +19908,10 @@ function resolvedLater(step) {
   return laterEntry(step).factory(options);
 }
 /** What the steps of theirs learned, of a fitted chain. */
-const stepDetails = (handle) => (handle?.laterSteps ?? []).map((s) => ({ ...s }));
+const stepDetails = (handle) => (handle?.laterSteps ?? learnedBy(handle)).map((s) => ({ ...s }));
+
+/** What the engine's scalers, scatter corrections and a WhittakerFilter with one lambda learned, their places counted from `at`. */
+const learnedBy = (handle, at = 0) => JSON.parse(`[${(handle?.learned ?? "").slice(0, -1)}]`).map(({ op, step: [k], ...lists }) => ({ step: k + at, op, ...Object.fromEntries(Object.entries(lists).map(([key, list]) => [key, key === "fittedLambda" ? list[0] : key === "usableVariables" ? list : Float64Array.from(list)])) }));
 /** fit(dataset, { onProgress }) of a model that grows bit by bit (families.js, grown()): what grows it; null: it is fitted at once. */
 const watchedFit = (later, { op }, options) => (later?.models[op].grows && options !== undefined ? familiesPart.now.grown(later.models[op].grows, options) : null);
 /** What a model or a step of theirs is fitted on. (`y` is null for a classifier of a dataset with several responses.) */

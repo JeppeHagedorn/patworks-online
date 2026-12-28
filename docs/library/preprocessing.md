@@ -45,7 +45,7 @@
 - Stage: preprocess
 - Purpose: Divides each spectrum by the mean or area of a reference band.
 - Use it when: One band must be equally strong in every sample, such as an internal standard, the solvent or the polymer itself. Dividing by it takes away path length, amount of sample and power of the source.
-- Not when: The band changes with the content, or lies under another band that does: its changes then spread over the whole spectrum. An offset or a background under the band counts as signal, so remove it first; in a script, baselineCorrection subtracts a line under the band. A band whose mean is near zero, as after SNV or in a derivative, gives huge values without meaning, and nothing warns you.
+- Not when: The band changes with the content, or lies under another band that does: its changes then spread over the whole spectrum. An offset or a background under the band counts as signal, so remove it first; in a script, baselineCorrection subtracts a line under the band. A band whose mean is near zero, as after SNV or in a derivative, gives huge values without meaning; only one that is zero is named in warnings, and that spectrum stays as it is.
 - Also called: internal standard, reference band, area, ratio, normalization
 - Needs: nothing
 - On the page: prep-card
@@ -86,7 +86,7 @@
 - Stage: preprocess
 - Purpose: Converts between absorbance, transmittance, reflectance and Kubelka-Munk.
 - Use it when: The file holds transmittance or reflectance. Absorbance is close to linear in the content; for scattering samples measured in reflectance use log(1/R) or Kubelka-Munk. Make it the first step.
-- Not when: The spectra are absorbance already, as many instruments export them. Values in percent must be divided by 100 first; nothing warns you. A transmittance or reflectance of zero or below has no logarithm and is refused; a negative reflectance gives Kubelka-Munk a wrong value without a word. Noise from a band that lets no light through stays noise in any unit.
+- Not when: The spectra are absorbance already, as many instruments export them. Values in percent must be divided by 100 first; nothing warns you. A transmittance or reflectance of zero or below has no logarithm and is refused; a negative reflectance gives Kubelka-Munk a wrong value: a fitted pipeline and fitSteps() name the sample in warnings, preprocess() does not. Noise from a band that lets no light through stays noise in any unit.
 - Also called: absorbance, transmittance, reflectance, log 1/r, kubelka munk, unit, percent
 - Needs: nothing
 - Script name: convertIntensity
@@ -229,7 +229,7 @@ print(`clipping raises the average reading by ${(average(clipped.X) - average(fl
 - Title: Pareto scaling
 - Stage: preprocess
 - Purpose: Divides each variable by the square root of its standard deviation.
-- Use it when: The variables are peaks of very different size, as in mass spectra, NMR or chromatograms, and small ones should count for more, but noise not for as much as after autoscaling.
+- Use it when: The variables are peaks of very different size, as in mass spectra, NMR or chromatograms, and small ones should count for more, but noise not for as much as after autoscaling. A variable that is constant in the calibration is not scaled, and warnings names it.
 - Not when: The variables have different units; autoscale them. For spectra, plain mean-centring is often enough: channels that hold only noise gain weight here too, so let the cross-validation decide. Loadings and coefficients are then in scaled units and no longer look like spectra.
 - Also called: scaling, umetrics, simca, metabolomics, square root
 - Needs: nothing
@@ -244,7 +244,7 @@ print(`clipping raises the average reading by ${(average(clipped.X) - average(fl
 - Stage: preprocess
 - Purpose: Divides each spectrum by its value at one position.
 - Use it when: An internal standard or another constant band has a clear top that stays in its place.
-- Not when: That one reading is noisy: its noise goes into the size of the whole spectrum. A band takes the mean of many points; 21 of them cut this error to about a fifth. If the peak moves, you divide by its flank. An offset or a background under it counts as signal, so remove it first. The peak must not change with the content.
+- Not when: That one reading is noisy: its noise goes into the size of the whole spectrum. A band takes the mean of many points; 21 of them cut this error to about a fifth. If the peak moves, you divide by its flank. An offset or a background under it counts as signal, so remove it first. The peak must not change with the content. A spectrum that is zero there stays as it is, and warnings names it.
 - Also called: internal standard, ratio, normalization, height
 - Needs: nothing
 - On the page: prep-card
@@ -286,7 +286,7 @@ print(`clipping raises the average reading by ${(average(clipped.X) - average(fl
 - Stage: preprocess
 - Purpose: Like SNV, but takes the centre and the size from the lowest readings of each spectrum.
 - Use it when: A few strong bands differ so much between samples that they decide the mean and SD of SNV, while the low part of the spectrum changes with scatter only. The percentile is the share of the readings that is used.
-- Not when: The lowest readings are an empty, flat baseline, as in many IR and Raman spectra: their spread is only noise, and dividing by it gives each spectrum a random size. In a made-up test, copies of one spectrum then differed by 16 %, against 0.2 % after SNV. Otherwise use a higher percentile, or name the region yourself with SNV from part of the spectrum.
+- Not when: The lowest readings are an empty, flat baseline, as in many IR and Raman spectra: their spread is only noise (warnings names a spectrum where it is zero), and dividing by it gives each spectrum a random size. In a made-up test, copies of one spectrum then differed by 16 %, against 0.2 % after SNV. Otherwise use a higher percentile, or name the region yourself with SNV from part of the spectrum.
 - Also called: robust normal variate, scatter, percentile, guo
 - Needs: nothing
 - On the page: prep-card
@@ -339,7 +339,7 @@ print(`clipping raises the average reading by ${(average(clipped.X) - average(fl
 - Stage: preprocess
 - Purpose: Centres each variable and divides it by its standard deviation.
 - Use it when: The variables have different units or sizes, such as process values, a table of peaks, or the outputs of several branches.
-- Not when: The variables are the wavelengths of a spectrum, unless the cross-validation says it helps: a channel that holds only noise then counts as much as one with a band. Loadings and coefficients are in scaled units and no longer look like spectra. One extreme calibration sample makes the SD too large; see VastScaler. A variable that is constant in the calibration is only centred.
+- Not when: The variables are the wavelengths of a spectrum, unless the cross-validation says it helps: a channel that holds only noise then counts as much as one with a band. Loadings and coefficients are in scaled units and no longer look like spectra. One extreme calibration sample makes the SD too large; see VastScaler. A variable that is constant in the calibration is only centred. The means and SDs are in stepDetails.
 - Also called: standardize, unit variance, uv, scaling, z-score
 - Needs: nothing
 - On the page: prep-card
@@ -367,7 +367,7 @@ print(`clipping raises the average reading by ${(average(clipped.X) - average(fl
 - Stage: preprocess
 - Purpose: Smooths by penalised least squares; can choose its own strength.
 - Use it when: You want to smooth with one number, up to the ends of the spectrum. λ halves waves of a certain length and takes more of shorter ones: 20 points for λ = 100, 35 for 1000, 112 for 10⁵. For twice the length, λ must be 16 times as large.
-- Not when: Your bands are as narrow as those waves: a band 20 points wide at half height loses 4 % of its height with λ = 100 and 17 % with 1000. "GCV" and "CV" choose λ from the noise and take it as independent from point to point; an instrument that smooths its spectra breaks that, and they smooth too little. In front of a model choose one λ for the calibration set, or noisy spectra are smoothed more than others.
+- Not when: Your bands are as narrow as those waves: a band 20 points wide at half height loses 4 % of its height with λ = 100 and 17 % with 1000. "GCV" and "CV" choose λ from the noise and take it as independent from point to point; an instrument that smooths its spectra breaks that, and they smooth too little. In front of a model choose one λ for the calibration set, or noisy spectra are smoothed more than others. In a script, details() of fitStep() gives the λ of each spectrum and the criterion.
 - Also called: penalized, smoothing, noise, eilers, gcv, denoise, remove noise, noise reduction
 - Needs: nothing
 - On the page: prep-card
@@ -1110,7 +1110,7 @@ plot.line({ x: Array.from(cal.axis), ys: filter.loadings.map((line) => Array.fro
 - Stage: preprocess
 - Purpose: Removes variation in the spectra that is unrelated to the response.
 - Use it when: One large effect without interest fills the first components, and you want a model with fewer of them. Of several responses, what goes is unrelated to every one, whatever their units.
-- Not when: You want a lower error; count on the same error with fewer components, and check it. What is removed is unrelated to the reference values of the calibration samples only: in new samples it may be related, and then signal is lost. The more components you remove and the fewer samples you have, the worse it gets. It learns from the reference values, so it must be fitted again in every fold, as a pipeline does.
+- Not when: You want a lower error; count on the same error with fewer components, and check it. What is removed is unrelated to the reference values of the calibration samples only: in new samples it may be related, and then signal is lost. The more components you remove and the fewer samples you have, the worse it gets. It learns from the reference values, so it must be fitted again in every fold, as a pipeline does. To look at the filtered spectra: fitted.preprocessed(dataset).
 - Also called: orthogonal signal correction, filter, wold, fearn, sjoblom
 - Needs: response
 - Compare with: OPLSFilter, DirectOrthogonalization, EPO

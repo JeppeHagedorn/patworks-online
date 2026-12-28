@@ -896,6 +896,8 @@ pub struct FittedChain {
     /// Every selector and filter, those of branches at their place.
     pub selectors: Vec<SelectorFit>,
     pub filters: Vec<FilterFit>,
+    /// The columns that reach each item.
+    before: Vec<Layout>,
 }
 
 /// Sum of squares of `x` about its column means.
@@ -1334,8 +1336,10 @@ impl Chain {
         let mut items = Vec::with_capacity(self.items.len());
         let mut selectors = Vec::new();
         let mut filters: Vec<FilterFit> = Vec::new();
+        let mut before = Vec::with_capacity(self.items.len());
         for item in &self.items {
             let input = current.as_ref().unwrap_or(x);
+            before.push(state.layout.clone());
             match item {
                 ChainItem::Filter(filter) => {
                     let filter = state.cut_filter(filter)?;
@@ -1488,6 +1492,7 @@ impl Chain {
                 layout: state.layout,
                 selectors,
                 filters,
+                before,
             },
             out,
         ))
@@ -1571,7 +1576,7 @@ impl FittedChain {
     /// (the inverse transforms of [`crate::prep_completions`]), else `None`.
     pub fn single_step(&self) -> Option<&crate::preprocess::Fitted> {
         match self.items.as_slice() {
-            [FittedItem::Steps(p)] if p.fitted.len() == 1 => p.fitted.first(),
+            [FittedItem::Steps(p)] if p.fitted.len() == 1 => p.fitted.first().map(|f| &**f),
             _ => None,
         }
     }
@@ -1585,6 +1590,52 @@ impl FittedChain {
             Some(FittedItem::Pca(model)) => Some((before, *model)),
             _ => None,
         }
+    }
+
+    /// The first `count` steps, fitted as they are here, with the columns that
+    /// come out of them, for `transform` (PATworks `transformThrough`).
+    pub fn first(&self, count: usize) -> FittedChain {
+        let mut out = FittedChain {
+            items: Vec::new(),
+            ..self.clone()
+        };
+        let mut left = count;
+        for (item, before) in self.items.iter().zip(&self.before) {
+            if left == 0 {
+                out.layout = before.clone();
+                break;
+            }
+            match item {
+                FittedItem::Steps(f) if f.fitted.len() > left => {
+                    let part = f.first(left);
+                    out.layout = before.select(&part.kept);
+                    out.layout.axis = part.axis.clone();
+                    out.items.push(FittedItem::Steps(part));
+                    break;
+                }
+                FittedItem::Steps(f) => left -= f.fitted.len(),
+                _ => left -= 1,
+            }
+            out.items.push(item.clone());
+        }
+        out
+    }
+
+    /// What the plain steps learned ([`FittedPreprocessing::learned`]), with
+    /// their places in the chain; not those inside a composite.
+    pub fn learned(&self) -> String {
+        let mut all = String::new();
+        let mut at = 0;
+        for item in &self.items {
+            at += match item {
+                FittedItem::Steps(f) => {
+                    all.push_str(&f.learned(at));
+                    f.fitted.len()
+                }
+                _ => 1,
+            };
+        }
+        all
     }
 
     /// Every item as stages of an exported model (PATworks
