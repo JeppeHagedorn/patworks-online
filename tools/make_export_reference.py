@@ -176,6 +176,31 @@ def fit_step(step, X, axis, y):
             up = np.argsort(c)
             return np.trapezoid(v[up], c[up]) if step.get("aggregation") == "area" else v.mean()
         return (lambda Z: np.array([z / level(z) for z in Z])), axis
+    if op == "NonNegativeClip":
+        return (np.abs if step.get("mode") == "abs" else lambda Z: np.where(Z > 0, Z, 0)), axis
+    if op in ("SubsetSNV", "CenteredVectorNormalizer"):
+        def scaled(z):
+            part = z[step["variables"]]
+            return (z - part.mean()) / (part.std(ddof=1) if op == "SubsetSNV" else np.linalg.norm(part - part.mean()))
+        return (lambda Z: np.array([scaled(z) for z in Z])), axis
+    if op == "PQN":
+        at = step.get("variables", list(range(X.shape[1])))
+        known = np.atleast_2d(step.get("reference", X))
+        if step.get("initialNormalization") != "none":
+            known = known / np.abs(known[:, at]).sum(1, keepdims=True)
+        middle = np.median(known, axis=0)
+        return (lambda Z: Z / np.median(Z[:, at] / middle[at], axis=1, keepdims=True)), axis
+    if op == "RNV":
+        def robust(z):
+            cut = np.percentile(z, step.get("percentile", 25))
+            return (z - cut) / (z[z <= cut].std() + step.get("epsilon", 1e-10))
+        return (lambda Z: np.array([robust(z) for z in Z])), axis
+    if op == "IntensityConverter":
+        # Kubelka-Munk's K/S = (1 - R)^2 / 2R, solved for R where it is asked for.
+        kind = step.get("outputUnit", "transmittance")
+        if step.get("inputUnit") == "kubelka_munk":
+            return (lambda Z: 1 / (1 + Z + np.sqrt(Z * (Z + 2)))), axis
+        return {"transmittance": lambda Z: np.exp(-Z * np.log(10)), "kubelka_munk": lambda Z: (1 / Z + Z) / 2 - 1}.get(kind, lambda Z: -np.log(Z) / np.log(10)), axis
     if op == "LinearBaseline":
         ends = [0, X.shape[1] - 1]
 
@@ -353,6 +378,8 @@ def main():
         cases[name] = {"steps": steps, **evaluate(steps, calibration, np.array(beer["calibration"]["y"], dtype=float), beer["axis"], np.array(beer["test"]["X"]), True)}
     listed = patworks["catalogue"]
     for name, step in listed["steps"].items():
+        if step.get("reference") == "probe":
+            step = {**step, "reference": listed["probes"][0]}
         step = {k: listed[v] if k in ("xExternal", "xReference") else v for k, v in step.items()}
         shift = listed["shift"] if name in listed["shifted"] else 0
         cases[f"Catalogue_{name}"] = evaluate([step, {"op": "pls", "components": listed["components"].get(name, 2), "scale": False}], array(listed["X"]), np.array(listed["y"]), listed["axis"], array(listed["probes"]) - shift, True)

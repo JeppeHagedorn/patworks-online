@@ -766,6 +766,7 @@ fn apply_one(stage: &Stage, x: &[f64], noise: &mut Option<Noise>) -> Option<Vec<
             out
         }
         Stage::Divide(rule) => rows::divide(rule, x, noise)?,
+        Stage::Map(map) => rows::each(*map, x, noise)?,
         Stage::Linear { bias, gain, coef } => coef
             .chunks(p)
             .zip(gain.iter().zip(bias))
@@ -839,7 +840,19 @@ impl Program {
                     limits,
                 } => scale.len() == p && offset.len() == p && [0, 2].contains(&limits.len()),
                 Stage::Divide(Divisor::Norm(order)) => *order >= 1.0,
-                Stage::Divide(Divisor::Range { .. }) => true,
+                Stage::Divide(Divisor::Range { .. }) | Stage::Map(_) => true,
+                Stage::Divide(Divisor::Interval {
+                    columns, sample, ..
+                }) => columns.len() > usize::from(*sample) && columns.iter().all(|&j| j < p),
+                Stage::Divide(Divisor::Quotient { columns, reference }) => {
+                    !columns.is_empty()
+                        && columns.len() == reference.len()
+                        && columns.iter().all(|&j| j < p)
+                }
+                Stage::Divide(Divisor::Tail {
+                    percentile,
+                    epsilon,
+                }) => (0.0..=100.0).contains(percentile) && *epsilon >= 0.0,
                 Stage::Divide(Divisor::Factor {
                     columns, weights, ..
                 }) => {
@@ -1005,6 +1018,14 @@ impl Program {
         let metric_tolerance = [metric(0), metric(1), metric(2)];
         // At least 64 trials, so that the largest is near the extreme.
         let trials = 64usize.div_ceil(rows);
+        for i in 0..rows {
+            if let Some((step, why)) = self.refusal(raw.row(i)) {
+                return Err(Error::new(
+                    "patworks:io:UnsupportedExport",
+                    format!("The program would refuse calibration row {i} (0-based) at step {step}: {why}. Leave such rows out of the fit. Nothing was exported."),
+                ));
+            }
+        }
         let mut noise = Some(Noise(0x9e37_79b9_7f4a_7c15));
         for (i, expected) in engine.chunks(outputs).enumerate() {
             let refused = || vec![f64::NAN; outputs];
@@ -1057,6 +1078,24 @@ impl Program {
             }
         }
         Ok(())
+    }
+
+    /// The step (1-based) that refuses a row which the engine takes, and why;
+    /// `None` too where the reason is another one.
+    fn refusal(&self, row: &[f64]) -> Option<(usize, &'static str)> {
+        let mut x = self.accepted(row)?;
+        let mut step = 0;
+        for stage in &self.stages {
+            step += usize::from(!matches!(stage, Stage::Zero(_)));
+            x = match apply_one(stage, &x, &mut None) {
+                Some(out) => out,
+                None => {
+                    let why = rows::reason(stage, &x);
+                    return (!why.is_empty()).then_some((step, why));
+                }
+            };
+        }
+        None
     }
 
     /// Where the rounding that [`Program::check`] refused in the output
@@ -1166,10 +1205,12 @@ impl Program {
             self.stages.iter().any(own)
         };
         let range = divides(|d| matches!(d, Divisor::Range { .. }));
-        if window || snv || scatter || range {
+        let interval = divides(|d| matches!(d, Divisor::Interval { .. }));
+        let tail = divides(|d| matches!(d, Divisor::Tail { .. }));
+        if window || snv || scatter || range || interval || tail {
             out += python::CONSTANT;
         }
-        if snv || scatter || range {
+        if snv || scatter || range || interval {
             out += python::FLAT;
         }
         if snv {
@@ -1197,6 +1238,12 @@ impl Program {
                 divides(|d| matches!(d, Divisor::Factor { .. })),
                 python::FACTOR,
             ),
+            (interval, python::INTERVAL),
+            (
+                divides(|d| matches!(d, Divisor::Quotient { .. })),
+                python::QUOTIENT,
+            ),
+            (tail, python::TAIL),
         ] {
             if used {
                 out += text;
@@ -1292,6 +1339,25 @@ impl Program {
                     constant("B", list(weights));
                     format!("    x = _factor(x, {tag}_A, {tag}_B, {span:?})\n")
                 }
+                Stage::Divide(Divisor::Interval {
+                    columns,
+                    sample,
+                    zero,
+                }) => {
+                    constant("A", whole_list(columns));
+                    let (sample, zero) = (truth(*sample), truth(*zero));
+                    format!("    x = _interval(x, {tag}_A, {sample}, {zero})\n")
+                }
+                Stage::Divide(Divisor::Quotient { columns, reference }) => {
+                    constant("A", whole_list(columns));
+                    constant("B", list(reference));
+                    format!("    x = _quotient(x, {tag}_A, {tag}_B)\n")
+                }
+                Stage::Divide(Divisor::Tail {
+                    percentile,
+                    epsilon,
+                }) => format!("    x = _tail(x, {percentile:?}, {epsilon:?})\n"),
+                Stage::Map(map) => python::map(*map).to_string(),
                 Stage::Linear { bias, gain, coef } => {
                     let each: Vec<String> =
                         coef.chunks(coef.len() / bias.len()).map(list).collect();

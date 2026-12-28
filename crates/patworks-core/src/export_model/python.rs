@@ -3,6 +3,8 @@
 //! engine's stricter flat-spectrum rule. Only numbers, hexadecimal digits and
 //! the names of fixed operations are ever inserted.
 
+use crate::preprocess::portable::Map;
+
 pub const HEAD: &str = r#"# PATworks. @USE@@NOTE@
 import math
 from numbers import Real
@@ -166,6 +168,56 @@ def _factor(x, columns, weights, span):
         return x
     return _divide(x, factor)
 "#;
+
+pub const INTERVAL: &str = r#"
+def _interval(x, columns, sample, zero):
+    band = [x[i] for i in columns]
+    mu = math.fsum(v / len(band) for v in band)
+    dif = [v - mu for v in band]
+    if _flat(band, dif):
+        if zero:
+            return [0.0]*len(x)
+        raise ValueError('The spectrum is flat in the interval of its normalization')
+    z = _divide([v-mu for v in x], max(map(abs, dif)))
+    return _divide(z, math.sqrt(math.fsum(z[i]*z[i] for i in columns)/(len(band)-1 if sample else 1)))
+"#;
+
+pub const QUOTIENT: &str = r#"
+def _quotient(x, columns, reference):
+    q = sorted(_checked([x[i]/r for i,r in zip(columns, reference)]))
+    half = len(q)//2
+    factor = q[half] if len(q)%2 else q[half-1]/2+q[half]/2
+    if factor <= 0:
+        raise ValueError('The median quotient to the reference spectrum is not above 0')
+    return _divide(x, factor)
+"#;
+
+pub const TAIL: &str = r#"
+def _tail(x, percentile, epsilon):
+    ordered = sorted(x)
+    pos = 1+(len(x)-1)*percentile/100
+    lo, hi = ordered[math.floor(pos)-1], ordered[math.ceil(pos)-1]
+    f = pos-math.floor(pos)
+    cutoff = lo+f*(hi-lo) if f < 0.5 else hi-(1-f)*(hi-lo)
+    low = [v for v in x if v <= cutoff]
+    if _constant(low) and len(low)*2.220446049250313e-16*max(map(abs, low)) > 1e-11*epsilon:
+        raise ValueError('The lowest values of the spectrum are all the same')
+    mu = math.fsum(v/len(low) for v in low)
+    return _divide([v-cutoff for v in x], math.sqrt(math.fsum((v-mu)*(v-mu) for v in low)/len(low))+epsilon)
+"#;
+
+/// The line of a [`Map`]; one that does not take every value looks at the
+/// smallest first, as PATworks' program does for reflectance.
+pub fn map(map: Map) -> &'static str {
+    match map {
+        Map::Transmittance => "    x = _checked([10.0**(-v) for v in x])\n",
+        Map::Absorbance => "    if min(x) <= 0:\n        raise ValueError('Transmittance and reflectance must be above 0')\n    x = [-math.log10(v) for v in x]\n",
+        Map::KubelkaMunk => "    if min(x) <= 0:\n        raise ValueError('Reflectance must be above 0')\n    x = _checked([(1-v)*(1-v)/(2*v) for v in x])\n",
+        Map::Reflectance => "    if min(x) < 0:\n        raise ValueError('A Kubelka-Munk value must not be negative')\n    x = _checked([1+v-math.sqrt((1+v)*(1+v)-1) for v in x])\n",
+        Map::Clip => "    x = [max(v, 0.0) for v in x]\n",
+        Map::Abs => "    x = [abs(v) for v in x]\n",
+    }
+}
 
 pub const ENTRY: &str = r#"
 @_finite

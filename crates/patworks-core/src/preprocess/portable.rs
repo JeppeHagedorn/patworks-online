@@ -28,6 +28,52 @@ pub enum Divisor {
         weights: Vec<f64>,
         span: f64,
     },
+    /// The spread of these columns about their mean, which is subtracted from
+    /// the whole row: the sample standard deviation (`sample`, SubsetSNV) or
+    /// the length (CenteredVectorNormalizer). A row that is flat there is
+    /// refused, or becomes 0 with `zero`.
+    Interval {
+        columns: Vec<usize>,
+        sample: bool,
+        zero: bool,
+    },
+    /// The median of these columns, each over its value in `reference`, which
+    /// must be above 0 (PQN).
+    Quotient {
+        columns: Vec<usize>,
+        reference: Vec<f64>,
+    },
+    /// The spread (population) of the values up to this percentile, plus
+    /// `epsilon`; the percentile itself is subtracted (RNV).
+    Tail { percentile: f64, epsilon: f64 },
+}
+
+/// One function of each value alone (IntensityConverter, NonNegativeClip).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Map {
+    /// `10^-v`.
+    Transmittance,
+    /// `-log10(v)`.
+    Absorbance,
+    /// `(1 - v)^2 / (2 v)`.
+    KubelkaMunk,
+    /// The reflectance of a Kubelka-Munk value.
+    Reflectance,
+    /// Negative values to 0.
+    Clip,
+    Abs,
+}
+
+impl Map {
+    /// In the order of the numbers by which they are encoded.
+    const ALL: [Map; 6] = [
+        Map::Transmittance,
+        Map::Absorbance,
+        Map::KubelkaMunk,
+        Map::Reflectance,
+        Map::Clip,
+        Map::Abs,
+    ];
 }
 
 /// One operation on one row.
@@ -91,6 +137,8 @@ pub enum Stage {
     },
     /// The row divided by a number of its own.
     Divide(Divisor),
+    /// Each value by itself.
+    Map(Map),
     /// One output for each value of `bias`: `(row . coef_k) * gain_k +
     /// bias_k`, the coefficients of one output after those of another.
     Linear {
@@ -150,7 +198,10 @@ impl Stage {
             Stage::Divide(Divisor::Factor { weights, span, .. }) => {
                 finite(weights) && span.is_finite()
             }
-            Stage::Divide(_) => true,
+            Stage::Divide(Divisor::Quotient { reference, .. }) => {
+                finite(reference) && reference.iter().all(|r| *r != 0.0)
+            }
+            Stage::Divide(_) | Stage::Map(_) => true,
             Stage::Linear { bias, gain, coef } => finite(bias) && finite(gain) && finite(coef),
         };
         if ok {
@@ -220,6 +271,19 @@ impl Stage {
                 weights,
                 span,
             }) => (13.0, [whole(columns), weights.clone(), vec![*span]]),
+            Stage::Divide(Divisor::Interval {
+                columns,
+                sample,
+                zero,
+            }) => (14.0, [whole(columns), flags(&[*sample, *zero]), vec![]]),
+            Stage::Divide(Divisor::Quotient { columns, reference }) => {
+                (15.0, [whole(columns), reference.clone(), vec![]])
+            }
+            Stage::Divide(Divisor::Tail {
+                percentile,
+                epsilon,
+            }) => (16.0, [vec![*percentile, *epsilon], vec![], vec![]]),
+            Stage::Map(map) => (17.0, [vec![f64::from(*map as u8)], vec![], vec![]]),
         };
         out.push(kind);
         for part in parts {
@@ -307,6 +371,20 @@ pub fn decode(data: &[f64]) -> Result<Vec<Stage>> {
                 weights: b,
                 span: c[0],
             }),
+            14 if b.len() == 2 => Stage::Divide(Divisor::Interval {
+                columns: whole(a),
+                sample: b[0] != 0.0,
+                zero: b[1] != 0.0,
+            }),
+            15 => Stage::Divide(Divisor::Quotient {
+                columns: whole(a),
+                reference: b,
+            }),
+            16 if a.len() == 2 => Stage::Divide(Divisor::Tail {
+                percentile: a[0],
+                epsilon: a[1],
+            }),
+            17 if a.len() == 1 => Stage::Map(*Map::ALL.get(a[0] as usize).ok_or_else(bad)?),
             _ => return Err(bad()),
         });
     }
@@ -511,6 +589,49 @@ impl Fitted {
                 offset: offset.clone(),
                 limits: if *clip { vec![*low, *high] } else { vec![] },
             },
+            (Step::Scaler(scaler), State::Scaler(scalers::Fit::Indices(columns)))
+                if !matches!(scaler, scalers::Scaler::ConstantBaseline { .. }) =>
+            {
+                let (sample, zero) = match scaler {
+                    scalers::Scaler::SubsetSnv { zero, .. } => (true, *zero),
+                    scalers::Scaler::CenteredVector { zero, .. } => (false, *zero),
+                    _ => return Err(unsupported(position, self.step.name(), "")),
+                };
+                Stage::Divide(Divisor::Interval {
+                    columns: columns.clone(),
+                    sample,
+                    zero,
+                })
+            }
+            (_, State::Scaler(scalers::Fit::Pqn { reference, usable })) => {
+                Stage::Divide(Divisor::Quotient {
+                    columns: usable.clone(),
+                    reference: usable.iter().map(|&j| reference[j]).collect(),
+                })
+            }
+            (
+                Step::Rnv {
+                    percentile,
+                    epsilon,
+                },
+                _,
+            ) => Stage::Divide(Divisor::Tail {
+                percentile: *percentile,
+                epsilon: *epsilon,
+            }),
+            (Step::NonNegativeClip { abs }, _) => {
+                Stage::Map(if *abs { Map::Abs } else { Map::Clip })
+            }
+            (Step::IntensityConverter { input, output }, _) => {
+                use super::IntensityUnit as Unit;
+                // (the fit refuses every other pair)
+                Stage::Map(match (input, output) {
+                    (Unit::Absorbance | Unit::Pseudoabsorbance, _) => Map::Transmittance,
+                    (Unit::Reflectance, Unit::KubelkaMunk) => Map::KubelkaMunk,
+                    (Unit::KubelkaMunk, _) => Map::Reflectance,
+                    (Unit::Transmittance | Unit::Reflectance, _) => Map::Absorbance,
+                })
+            }
             (Step::VectorNormalizer { l_norm }, _) => {
                 Stage::Divide(Divisor::Norm(f64::from(*l_norm)))
             }

@@ -472,6 +472,9 @@ console.log("The remaining steps: every selector and scaler on the beer spectra"
     "an area in nm above its own line": [pw.bandNormalize({ start: 1400, end: 1500, aggregation: "area", baselineCorrection: true }), pw.standardScale()],
     "a peak, a range and MinMaxScaler": [pw.peakNormalize({ point: 1200 }), pw.rangeNormalize(), pw.minMaxScale({ clip: true })],
     "VectorNormalizer after a derivative": [pw.savgol({ window: 15, polyOrder: 2, derivative: 1 }), pw.vectorNormalize()],
+    "absorbance to transmittance and PQN": [pw.convertIntensity(), pw.pqn()],
+    "RNV and SubsetSNV": [pw.rnv(), pw.subsetSNV({ variables: Array.from({ length: 200 }, (_, j) => 300 + j) })],
+    "clipped after centring, unit length": [pw.meanCenter(), pw.nonNegative(), pw.centeredVectorNormalize()],
     "SNV after a derivative": [pw.savgol({ window: 15, polyOrder: 2, derivative: 1 }), pw.snv()],
   };
   for (const [name, steps] of Object.entries(chains)) {
@@ -551,10 +554,13 @@ console.log("Steps whose numbers come from fitting them again");
 
   // The baselines, filters and normalisations of PATworks' catalogue, and others with their other options.
   const C = patworks.catalogue;
+  // Where the engine gives a number that means nothing: RNV divides by a
+  // spread of rounding, Kubelka-Munk of a negative reflectance.
+  const STRICTER = { RNV: ["a flat scan"], KubelkaMunk: ["a negative spectrum"] };
   const listed = dataset(rows(C.X), C.y, C.axis);
   const small = pw.pls({ components: 2 });
   for (const [name, { xExternal, xReference, ...rest }] of Object.entries(C.steps)) {
-    const step = { ...rest, ...(xExternal && { xExternal: C[xExternal] }), ...(xReference && { xReference: C[xReference] }) };
+    const step = { ...rest, ...(xExternal && { xExternal: C[xExternal] }), ...(xReference && { xReference: C[xReference] }), ...(rest.reference === "probe" && { reference: rows(C.probes)[0] }) };
     const shift = C.shifted.includes(name) ? C.shift : 0;
     const probes = rows(C.probes).map((r) => r.map((v) => v - shift));
     const fitted = await pw.pipeline(make(step), pw.pls({ components: C.components[name] ?? 2 })).fit(listed);
@@ -562,7 +568,7 @@ console.log("Steps whose numbers come from fitting them again");
     passes(name, files, ["PASS reference.tsv (6 rows)"]);
     independent(name, files["Calibration.py"], probes, reference.cases[`Catalogue_${name}`]);
     keepsRows(name, files, step.reference ? listed.take(listed.ids.map((_, i) => i).slice(1)) : listed, probes.flat()); // (the reference spectrum is an option, here the first row)
-    await asEngine(name, fitted, files["Calibration.py"], { "a flat scan": Array(65).fill(0.1), "all zeros": Array(65).fill(0), "a band of zeros": probes[0].map((v, j) => (j < 9 ? 0 : v)), "zeros where a band may be": probes[1].map((v, j) => (j > 9 && j < 40 ? 0 : v)), "a line": probes[2].map((_, j) => 1 + j / 8), "a negative spectrum": probes[3].map((v) => -v) });
+    await asEngine(name, fitted, files["Calibration.py"], { "a flat scan": Array(65).fill(0.1), "all zeros": Array(65).fill(0), "a band of zeros": probes[0].map((v, j) => (j < 9 ? 0 : v)), "zeros where a band may be": probes[1].map((v, j) => (j > 9 && j < 40 ? 0 : v)), "a line": probes[2].map((_, j) => 1 + j / 8), "a negative spectrum": probes[3].map((v) => -v) }, STRICTER[name]);
   }
   // What a filter learned is in fitted.filters: the program has these numbers.
   for (const [name, step, sequential, restore] of [["OPLSFilter", pw.oplsFilter({ numComponents: 2 }), "True", "True"], ["EPO", pw.epo({ numComponents: 2, xExternal: C.external }), "False", "True"], ["GLSW", pw.glsw({ xExternal: C.external, numComponents: 4 }), "False", "False"]]) {
@@ -575,8 +581,8 @@ console.log("Steps whose numbers come from fitting them again");
   }
   // Before several responses: a program with an output for each.
   const pair = several(listed, Array.from(listed.y).flatMap((v, i) => [v, listed.X[65 * i + 45]]), ["a", "b"]);
-  for (const [name, step] of [["EPO", pw.epo({ xExternal: C.external })], ["GLSW", pw.glsw({ xExternal: C.external })]]) {
-    const fitted = await pw.pipeline(step, small).fit(pair);
+  for (const [name, step] of [["EPO", [pw.epo({ xExternal: C.external })]], ["GLSW", [pw.glsw({ xExternal: C.external })]], ["RNV, PQN and MinMaxScaler", [pw.rnv(), pw.convertIntensity(), pw.pqn(), pw.minMaxScale()]]]) {
+    const fitted = await pw.pipeline(...step, small).fit(pair);
     const { files } = await pw.exportBundle(fitted, rows(C.probes), { calibration: pair });
     passes(`${name} before two responses`, files, ["PASS reference.tsv (6 rows)"]);
     const { values } = await fitted.predict(dataset(rows(C.probes), null, C.axis));
@@ -587,6 +593,32 @@ console.log("Steps whose numbers come from fitting them again");
     const { source } = await pw.exportModel(fitted);
     await asEngine(`${name} + SNV`, fitted, source, { "a flat scan": Array(65).fill(0.3), "all zeros": Array(65).fill(0), "a spectrum": rows(C.probes)[1] }, ["a flat scan"]);
   }
+  // Normalisations of the beers, and rows that are no beers. RNV of a row
+  // whose lowest quarter is one value: its spread is rounding, here 1e-18
+  // beside an epsilon of 1e-10, and the engine's answer follows it.
+  for (const [name, step, stricter] of [
+    ["RNV", pw.rnv(), ["a flat scan", "a dead half"]],
+    ["RNV, epsilon 0.01", pw.rnv({ epsilon: 0.01 }), []],
+    ["SubsetSNV", pw.subsetSNV({ variables: Array.from({ length: 80 }, (_, j) => 410 + j) }), []],
+    ["SubsetSNV, zeroScale zero", pw.subsetSNV({ variables: Array.from({ length: 80 }, (_, j) => 410 + j), zeroScale: "zero" }), []],
+    ["CenteredVectorNormalizer", pw.centeredVectorNormalize(), []],
+    ["PQN", pw.pqn(), []],
+    ["BandNormalizer", pw.bandNormalize({ start: 410, end: 490, positionUnits: "index", baselineCorrection: true }), []],
+    ["RangeNormalizer", pw.rangeNormalize(), []],
+    ["VectorNormalizer", pw.vectorNormalize({ lNorm: 7 }), []],
+    ["IntensityConverter", pw.convertIntensity({ inputUnit: "transmittance", outputUnit: "absorbance" }), []],
+  ]) {
+    const fitted = await pw.pipeline(step, pw.pls({ components: 3 })).fit(cal);
+    const { source, report } = await pw.exportModel(fitted, { calibration: cal });
+    await asEngine(name, fitted, source, odd, stricter);
+    keepsRows(name, { source, report: JSON.stringify(report) }, cal, []);
+  }
+  // A calibration row that the engine takes and the program would not.
+  const mirrored = new pw.Dataset({ ...cal, X: cal.X.map((v, i) => (i === 5 * p + 7 ? -0.01 : v)) });
+  const munk = await pw.pipeline(pw.convertIntensity({ inputUnit: "reflectance", outputUnit: "kubelka_munk" }), pw.pls({ components: 2 })).fit(mirrored);
+  const why = await pw.exportModel(munk).catch((error) => error);
+  check("a negative reflectance among the calibration rows is named", why.code === "UNSUPPORTED_EXPORT" && why.message.startsWith("The program would refuse calibration row 5 (0-based) at step 1: it has a value of 0 or less"), String(why.message));
+
   // Both ends of the line are 0 and not what rounding leaves, which a scaler would divide by itself.
   const line = await pw.pipeline(pw.linearBaseline(), pw.standardScale(), pw.pls({ components: 3 })).fit(cal);
   const { source: ends } = await pw.exportModel(line);
@@ -693,8 +725,8 @@ console.log("Refusals");
   const cal = dataset(rows(raw.cal), raw.y, raw.axis);
   const fit = (...steps) => pw.pipeline(...steps, pw.pls({ components: 2 })).fit(cal);
   for (const [name, step] of [
-    ["RNV", pw.rnv()], ["AsLS", pw.asls()], ["MedianFilter", pw.medianFilter({ window: 3 })],
-    ["PQN", pw.step("PQN")], ["WhittakerFilter", pw.whittaker({ lambda: 10 })],
+    ["AsLS", pw.asls()], ["MedianFilter", pw.medianFilter({ window: 3 })],
+    ["PoissonScaler", pw.poissonScale()], ["VSN", pw.vsn({ numCouples: 20, numIterations: 30 })], ["WhittakerFilter", pw.whittaker({ lambda: 10 })],
     ["SIMCADerivative", pw.step("SIMCADerivative", { window: 7 })],
   ]) {
     let error;

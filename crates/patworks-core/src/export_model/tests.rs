@@ -40,7 +40,7 @@ fn program(chain: &FittedChain, model: Final) -> Program {
 
 const PARAMETRIC: LimitMethod = LimitMethod::Parametric;
 
-const CHAINS: [&str; 48] = [
+const CHAINS: [&str; 61] = [
     "[]",
     r#"[{"step":"SNV"}]"#,
     r#"[{"step":"MSC"}]"#,
@@ -87,6 +87,19 @@ const CHAINS: [&str; 48] = [
     r#"[{"step":"BandNormalizer","Start":4,"End":19,"PositionUnits":"index"}]"#,
     r#"[{"step":"BandNormalizer","Start":930,"End":1010,"PositionUnits":"axis","Aggregation":"area","BaselineCorrection":true}]"#,
     r#"[{"step":"BandNormalizer","Start":5,"End":21,"PositionUnits":"index","BaselineCorrection":true}]"#,
+    r#"[{"step":"SubsetSNV","Variables":[2,3,4,9,17,30,31]}]"#,
+    r#"[{"step":"SubsetSNV","ZeroScale":"zero"},{"step":"MeanCenter"}]"#,
+    r#"[{"step":"CenteredVectorNormalizer","Variables":[2,3,4,9,17,30,31]}]"#,
+    r#"[{"step":"PQN"}]"#,
+    r#"[{"step":"PQN","InitialNormalization":"none","Variables":[2,3,4,9,17,31]}]"#,
+    r#"[{"step":"RNV"}]"#,
+    r#"[{"step":"SNV"},{"step":"RNV","Percentile":43,"Epsilon":0.01}]"#,
+    r#"[{"step":"IntensityConverter"}]"#,
+    r#"[{"step":"IntensityConverter","InputUnit":"transmittance","OutputUnit":"absorbance"},{"step":"SNV"}]"#,
+    r#"[{"step":"IntensityConverter","InputUnit":"reflectance","OutputUnit":"kubelka_munk"}]"#,
+    r#"[{"step":"IntensityConverter","InputUnit":"kubelka_munk","OutputUnit":"reflectance"}]"#,
+    r#"[{"step":"MeanCenter"},{"step":"NonNegativeClip"}]"#,
+    r#"[{"step":"MeanCenter"},{"step":"NonNegativeClip","Mode":"abs"}]"#,
     r#"[{"step":"IndexSelector","features":[3,4,5,6,20,21,-1]},{"step":"SNV"}]"#,
     r#"[{"step":"FittedImputer","Strategy":"median"},{"step":"RangeSelector","start":920,"end":1050},{"step":"SNV"}]"#,
 ];
@@ -292,6 +305,35 @@ fn a_normalisation_treats_a_zero_divisor_as_its_step_does() {
     ));
     assert_eq!(one(&band, &ramp).unwrap(), ramp);
     assert_eq!(one(&band, &flat).unwrap(), flat);
+    // The interval: refused where it is flat, or 0.
+    let mut dead = ramp.clone();
+    dead[3..=8].fill(0.1);
+    for step in ["SubsetSNV", "CenteredVectorNormalizer"] {
+        let json = format!(r#"[{{"step":"{step}","Variables":[3,4,5,6,7,8]}}]"#);
+        let own = stage(&json);
+        assert_eq!(one(&own, &dead), None);
+        assert!(one(&own, &ramp).is_some());
+        let zeros = stage(&json.replace("}]", r#","ZeroScale":"zero"}]"#));
+        assert_eq!(one(&zeros, &dead).unwrap(), zero);
+    }
+    // A median quotient of 0 or less.
+    let quotient = stage(r#"[{"step":"PQN"}]"#);
+    let negative: Vec<f64> = ramp.iter().map(|v| -v).collect();
+    assert_eq!(
+        (one(&quotient, &zero), one(&quotient, &negative)),
+        (None, None)
+    );
+    // The lowest quarter all the same: a spread of rounding alone.
+    let robust = stage(r#"[{"step":"RNV"}]"#);
+    let hidden = stage(r#"[{"step":"RNV","Epsilon":0.01}]"#);
+    let bare = stage(r#"[{"step":"RNV","Epsilon":0}]"#);
+    dead[3..=20].fill(0.1);
+    assert_eq!((one(&robust, &dead), one(&bare, &dead)), (None, None));
+    let own = one(&hidden, &dead).unwrap();
+    assert!((own[39] - (ramp[39] - 0.1) / 0.01).abs() < 1e-9 && own[4] == 0.0);
+    // Zeros have none at all: the epsilon divides them, as in the engine.
+    assert_eq!(one(&robust, &zero).unwrap(), zero);
+    assert_eq!(one(&bare, &zero), None);
     // One channel lies on its own line.
     let point = stage(&format!(
         r#"[{{"step":"BandNormalizer","Start":930,"End":930,{area}}}]"#
@@ -335,13 +377,16 @@ fn a_leading_imputer_takes_nan_and_never_inf() {
 fn unsupported_steps_are_refused_by_name_and_position() {
     let (x, y, groups) = data();
     for (json, name) in [
-        (r#"[{"step":"RNV"}]"#, "Step 1 (RNV)"),
+        (r#"[{"step":"PoissonScaler"}]"#, "Step 1 (PoissonScaler)"),
+        (
+            r#"[{"step":"FeatureModeScaler"}]"#,
+            "Step 1 (FeatureModeScaler)",
+        ),
         (r#"[{"step":"AsLS"}]"#, "Step 1 (AsLS)"),
         (
             r#"[{"step":"SNV"},{"step":"MedianFilter","window":3}]"#,
             "Step 2 (MedianFilter)",
         ),
-        (r#"[{"step":"PQN"}]"#, "Step 1 (PQN)"),
         (r#"[{"step":"GroupCenter"}]"#, "Within-group centering"),
         (
             r#"[{"step":"FittedImputer","Strategy":"interpolate"}]"#,
@@ -824,6 +869,36 @@ fn several_responses_are_exported_together() {
         let verify = exported.verifier(Some(&domain), 2, 0.0, 1e-10).unwrap();
         assert!(verify.contains(&format!("P, Q = {}, 13", x.cols)));
     }
+}
+
+/// A calibration row that the engine takes and the program would not.
+#[test]
+fn a_calibration_row_that_the_program_refuses_is_named_with_the_reason() {
+    let (mut x, y, groups) = data();
+    let refusal = |json: &str, x: &Mat| {
+        let (chain, z) = fit(json, x, &y, &groups);
+        let pls = Pls::fit(&z, &y, 2, false).unwrap();
+        let engine = pls.predict(&z).unwrap();
+        let exported = program(&chain, Final::Pls(&pls));
+        let e = exported.check(x, &z, &engine, None, 1e-10, 1e-10);
+        let e = e.err()?;
+        assert_eq!(e.id, "patworks:io:UnsupportedExport");
+        Some(e.message.clone())
+    };
+    let munk = r#"[{"step":"MeanFilter"},{"step":"IntensityConverter","InputUnit":"reflectance","OutputUnit":"kubelka_munk"}]"#;
+    assert_eq!(refusal(munk, &x), None);
+    x.row_mut(6)[10..14].fill(-0.2);
+    let message = refusal(munk, &x).unwrap();
+    assert!(
+        message.contains("row 6 (0-based) at step 2: it has a value of 0 or less"),
+        "{message}"
+    );
+    x.row_mut(6)[..20].fill(0.1);
+    let message = refusal(r#"[{"step":"RNV"}]"#, &x).unwrap();
+    assert!(
+        message.contains("at step 1: its lowest values"),
+        "{message}"
+    );
 }
 
 /// What the last stages amplify was rounded by the first ones: a model whose
