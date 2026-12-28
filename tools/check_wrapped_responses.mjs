@@ -538,5 +538,22 @@ console.log("\nchallengeModel() of several responses\n");
   await refused("a model of several blocks", go({}, blocks), "UNSUPPORTED_MODEL", "predicts named blocks (low, high)");
 }
 
+console.log("\nplots.predicted() of combined and corrected models\n");
+{
+  for (const [name, model] of Object.entries(MODELS)) {
+    const p = await model.predict(test);
+    const right = await Promise.all(NAMES.map(async (response, j) => {
+      const [byName, byPlace, alone, given] = await Promise.all([pw.plots.predicted(model, turned(test), { response }), pw.plots.predicted(model, test, { response: j }), pw.plots.predicted(model, test.response(response)), pw.plots.predicted(p, test, { response, subtitle: "" })]);
+      const [reference, predicted] = byName.tables[0].columns.slice(2, 4).map(({ values }) => list(values));
+      const scores = await pw.evaluate(test.response(response), p.response(response));
+      return same(reference, ofColumn(test.Y, j)) && same(predicted, ofColumn(p.values, j)) && Math.abs(byName.info.metrics[0].rmse - scores.rmse) <= 1e-12 * scores.rmse && byName.info.response === response && same([byName.panels, byName.card, byName.says], [byPlace.panels, byPlace.card, byPlace.says]) && same([byName.panels, byName.card, byName.subtitle], [alone.panels, alone.card, alone.subtitle]) && same(given.panels, byName.panels) && byName.panels[0].x.label.includes(response);
+    }));
+    check(`${name}: each response by name and by place, its predictions the same, the errors of evaluate()`, right.every(Boolean), right.join());
+  }
+  const pair = await pw.plots.predicted(await blocks.predict({ low: test, high: test }), test, { response: "Lactate" });
+  check("what a model of several blocks predicts", same(list(pair.tables[0].columns[3].values), ofColumn((await blocks.predict({ low: test, high: test })).values, 1)));
+  await refused("... the model itself needs its blocks", () => pw.plots.predicted(blocks, test), "UNSUPPORTED_MODEL", "Give what its predict({ low, high }) gives");
+}
+
 console.log(failures ? `\n${failures} failed` : "\nAll checks of combined and corrected models of several responses passed");
 process.exit(failures ? 1 : 0);

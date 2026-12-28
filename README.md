@@ -6427,10 +6427,14 @@ those of Matplotlib; and for a regression on three principal components of beer,
 predictions and errors are NumPy's to 10⁻¹³. Not compared with MATLAB. What
 differs: a dataset that holds calibration and test samples is shown as two sets;
 PATworks' `Names` and `Predictions` are the names and the values of the object;
-the errors stand under the figure, not in it, where they would cover points; one
-response: of a dataset or a model with several, give `data.response("Fat")` and a
-model fitted on it (spectra and the scores of a PCA are drawn as they are, and
-`colorBy` takes the name of a response).
+the errors stand under the figure, not in it, where they would cover points.
+Of several responses the figure shows one, `{ response: "Fat" }` or its place from
+0, the first when none is named; it is found by name in the model, its predictions,
+a cross-validation or a second dataset, and refused where they lack it. That goes for
+every model that predicts several, a `predictionEnsemble()`, a `splitConformal()` and a
+`biasCorrected()` among them; of a `multiBlockRegressor()` give what `predict(blocks)`
+gave. (Spectra and the scores of a PCA are drawn as they are, and `colorBy` takes
+the name of any response.)
 
 A figure holds at most 2.5 million values, and those of one run at most 120 MB.
 Only the figures near what is on screen hold a bitmap, as Safari allows a page
@@ -8032,7 +8036,9 @@ const lab = pw.datasets.withReferences(spectra, files["lab.csv"], { response: ["
   is taken by
   `normalizationReport`, `propagateSpectralUncertainty`,
   `assessSpectralPrecision` (these two give the names and units of its
-  responses with the results), a transfer's `withModel`, `pw.report` and the explanations
+  responses with the results), a transfer's `withModel`, `summarizeWorkflow`,
+  `challengeModel` and `pw.plots.predicted` (which look at one: `response`),
+  `pw.report` and the explanations
   (`pw.permutationImportance()` and its neighbours: say which with `response`), and a
   `pls()` of several by `limitOfDetection`, `vipSelector`, `srSelector` and `exportModel` too. `fitCLS()` and
   `fitPACLS()` take the responses of a dataset as the concentrations of as many
@@ -11155,7 +11161,9 @@ node tools/check_glucose.mjs
   combine or correct others or take the responses as amounts, against NumPy and
   SciPy (`tools/make_wrapped_responses_reference.py`, to 1e-10: the spectra of
   the components have a condition number of 6·10⁴), PATworks' own tests of them,
-  and by other routes to the same numbers.
+  and by other routes to the same numbers. What `summarizeWorkflow`,
+  `challengeModel` and `pw.plots.predicted` tell of them is held to `evaluate()`,
+  to spectra disturbed by hand, and to the bits of a model of one response.
 - `tools/check_responses.mjs` makes datasets with several responses: the values
   and refusals of PATworks' own tests of `SpectralData`, what stays with the
   rows and the variables, what averaging, stacking and `toCSV` make of them by

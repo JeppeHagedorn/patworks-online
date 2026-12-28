@@ -99,6 +99,7 @@ function fromMatlab(text) {
 const RENAMED = { components: "NumComponents", neighbors: "NumNeighbors", constraint: "ConstraintFcn", test: "XTest", xexternal: "XExternal" };
 /** Defaults that are not PATworks', each with the reason. */
 const DIFFERS = {
+  "predicted+PredictedVsActualPlot.response": "none stands for the first, which is 1 there; places count from 0 here",
   "SPORT.components": "one component per view, as PATworks fills in when none are given",
   "GLSW.numComponents": "none stands for all, as Inf there",
   "CanonicalCorrelationTransfer.numCanonical": "none stands for all, as Inf there",
