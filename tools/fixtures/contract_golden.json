@@ -2324,7 +2324,7 @@
     "huberPls": "!caa8d865 !caa8d865 !caa8d865 !caa8d865 !caa8d865 !a93cc209 !caa8d865 !caa8d865 !caa8d865",
     "kernelPls": "!5d874cf6 !5d874cf6 !5d874cf6 !5d874cf6 !5d874cf6 !907bf7cc !040b5d99 !c93c756c !c93c756c",
     "lwpls": "!242f7290 !242f7290 !242f7290 !242f7290 !242f7290 !287460c6 !040b5d99 !c93c756c !c93c756c",
-    "lssvm": "!f264e683 !f264e683 !f264e683 !f264e683 !f264e683 !eaae1a4f !040b5d99 !c93c756c !c93c756c",
+    "lssvm": "46ebb815 a5a3bfff b04a851b b366832f 29759a75 7a4759ac !040b5d99 !c93c756c !c93c756c",
     "sport": "!8b5846d4 !8b5846d4 !8b5846d4 !8b5846d4 !8b5846d4 !d11261f2 !8b5846d4 !8b5846d4 !8b5846d4",
     "predictorEnvelope": "!b8f8f2fa !b8f8f2fa !b8f8f2fa !b8f8f2fa !b8f8f2fa !2892a428 !b8f8f2fa !b8f8f2fa !b8f8f2fa",
     "ensemble": "!c93c756c !c93c756c !c93c756c !c93c756c !c93c756c !9a1dcf5a !84cb7f47 !4b03ce15 !4b03ce15"
@@ -4758,11 +4758,6 @@
    "id": null,
    "message": "Training rows of fold 1 of 3 (without r0, r1, r2, … 12 rows): OPLEC gave NaN or infinite values in row r10: 6 calibration spectra have a non-positive path-length factor. (patworks:preprocessing:NonPositivePathLength) (patworks:preprocessing:NonFiniteOutput)"
   },
-  "eaae1a4f": {
-   "code": "NO_SUCCESSFUL_CANDIDATES",
-   "id": "patworks:modelSelection:NoSuccessfulCandidates",
-   "message": "All 1 candidates failed. First failure [SEVERAL_RESPONSES]: lssvm() works with one response so far, and this dataset has 2 (\"first\", \"second\"): give it data.response(\"first\"). PATworks takes several. (patworks:modelSelection:NoSuccessfulCandidates)"
-  },
   "ebc5da2a": {
    "code": "NO_SUCCESSFUL_CANDIDATES",
    "id": "patworks:modelSelection:NoSuccessfulCandidates",
@@ -4832,11 +4827,6 @@
    "code": "NO_SUCCESSFUL_CANDIDATES",
    "id": "patworks:modelSelection:NoSuccessfulCandidates",
    "message": "All 1 candidates failed. First failure [UNSUPPORTED_PIPELINE]: OSC is not available in knn(): it learns its directions from a numeric response, and a knn() pipeline is fitted on class labels. EPO and GLSW (which learn no response) may stay; OSC, OPLSFilter and DirectOrthogonalization work in pipelines ending with pls(), pcr(), mlr(), knnRegression(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm(), sport(), cls(), pacls() or another regression model of the Library, with fit, predict, crossValidate, gridSearch, permutationTest and nestedValidate. (patworks:modelSelection:NoSuccessfulCandidates)"
-  },
-  "f264e683": {
-   "code": "SEVERAL_RESPONSES",
-   "id": null,
-   "message": "lssvm() works with one response so far, and this dataset has 2 (\"first\", \"second\"): give it data.response(\"first\"). PATworks takes several."
   },
   "f2cdc74c": {
    "code": "NON_FINITE_OUTPUT",

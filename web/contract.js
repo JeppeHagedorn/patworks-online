@@ -394,7 +394,7 @@ export const MODELS = {
   HuberPLS: extraModel,
   KernelPLS: manyModel,
   LocallyWeightedPLS: manyModel,
-  LSSVM: manyModel,
+  LSSVM: { ...extraModel, responses: "several" },
   SPORT: extraModel,
   // The models of the later families (docs/ADDING_A_FAMILY.md), each under the line of its family:
   // ---- envelope

@@ -37,10 +37,10 @@
 //       NumPy, and for a response given three times the numbers of one.
 //       check_diagnostics.mjs has them for two responses of beer.
 //    The other functions take such a model, or say that they do not yet.
-//    And pcr() and mlr(), of which every method,
+//    And pcr(), mlr() and lssvm(), of which every method,
 //    cross-validation and search give of each response what a model of it alone
 //    gives, to the last bit; the same NumPy to 1e-12, and PATworks' tests with
-//    two responses (NativeCooksDistanceTest, NativeMixturesTest).
+//    two responses (NativeCooksDistanceTest, NativeMixturesTest, LSSVMTest).
 // 4. Rows without a reference, which pls({ missingY: "omit" }) leaves out:
 //    PATworks' tests of them (MissingDataTest, MissingDataFitTest), a step
 //    before the model that learns from all rows against the same NumPy, and
@@ -440,7 +440,7 @@ const SPECTRA = {
 /** What needs the references, and takes one response here so far (or in PATworks too). */
 const REFUSES = {
   // ---- models
-  ...Object.fromEntries(Object.entries({ "pls (simpls)": () => pw.pls({ components: 2, algorithm: "simpls" }), "pls (dspls)": () => pw.pls({ components: 2, algorithm: "dspls" }), knnRegression: () => pw.knnRegression({ neighbors: 3 }), lssvm: () => pw.lssvm(), cls: () => pw.cls({ algorithm: "ls" }), pacls: () => pw.pacls(), huberPls: () => pw.huberPls({ components: 2 }), kernelPls: () => pw.kernelPls({ components: 2 }), locallyWeightedPls: () => pw.locallyWeightedPls({ components: 2, numNeighbors: 12 }), sport: () => pw.sport({ views: [[pw.snv()], []], components: [1, 1] }), predictorEnvelope: () => pw.predictorEnvelope({ dimension: 2 }) })
+  ...Object.fromEntries(Object.entries({ "pls (simpls)": () => pw.pls({ components: 2, algorithm: "simpls" }), "pls (dspls)": () => pw.pls({ components: 2, algorithm: "dspls" }), knnRegression: () => pw.knnRegression({ neighbors: 3 }), cls: () => pw.cls({ algorithm: "ls" }), pacls: () => pw.pacls(), huberPls: () => pw.huberPls({ components: 2 }), kernelPls: () => pw.kernelPls({ components: 2 }), locallyWeightedPls: () => pw.locallyWeightedPls({ components: 2, numNeighbors: 12 }), sport: () => pw.sport({ views: [[pw.snv()], []], components: [1, 1] }), predictorEnvelope: () => pw.predictorEnvelope({ dimension: 2 }) })
     .map(([name, model]) => [name, ({ cal }) => P(pw.selectFeatures({ features: [2, 9, 17, 30] }), model()).fit(cal)])),
   // ---- steps that learn them
   ...Object.fromEntries(Object.entries({ eisc: () => pw.eisc(), oplec: () => pw.oplec(), osc: () => pw.osc(), oplsFilter: () => pw.oplsFilter(), directOrthogonalization: () => pw.directOrthogonalization(), foldPLSSelector: () => pw.foldPLSSelector(), intervalPLSSelector: () => pw.intervalPLSSelector({ width: 10, components: 2 }), carsSelector: () => pw.carsSelector({ numIterations: 8, numComponents: 2 }), mcuveSelector: () => pw.mcuveSelector({ numResamples: 20 }), covSelSelector: () => pw.covSelSelector({ topK: 6 }), recursivePLSSelector: () => pw.recursivePLSSelector() })
@@ -507,7 +507,7 @@ const ofOutput = (result, name) => Object.fromEntries(Object.entries({ ...result
 const named = (d, name) => (d.responseNames.length > 1 ? {} : { responseNames: [name] });
 
 /** The models that learn each response by itself: a call that fits one, behind SNV and on some of the channels. */
-const EACH = { pcr: () => pw.pcr({ components: 3 }), mlr: () => pw.mlr() };
+const EACH = { pcr: () => pw.pcr({ components: 3 }), mlr: () => pw.mlr(), lssvm: () => pw.lssvm() };
 const eachOf = (model) => [async ({ cal, test }) => (await P(pw.snv(), pw.selectFeatures({ features: [2, 9, 17, 30] }), model()).fit(filled(cal))).predict(test), (predictions, name) => predictions.response(name)];
 
 /** What takes several: a call (with the name of the response that is looked at), and how to find that one in what it gives (a dataset: its response of that name). */
@@ -1332,6 +1332,8 @@ console.log("\nModels that learn each response by itself\n");
     "pcr() without an intercept": [[pw.standardScale(), pw.pcr({ components: 3, fitIntercept: false, scale: true })], ["transform", "latentDiagnostics"]],
     "mlr()": [[pw.selectFeatures({ features: channels }), pw.mlr()], []],
     "mlr() on more channels than rows": [[pw.mlr({ scale: true })], []],
+    "lssvm()": [[pw.snv(), pw.lssvm()], []],
+    "lssvm() with the linear kernel": [[pw.lssvm({ kernel: "linear", gamma: 50 })], []],
   };
   const both = new pw.Dataset({ ...cal3, X: Float64Array.from([...cal3.X, ...test3.X]), Y: Float64Array.from([...cal3.Y, ...test3.Y]), ids: [...cal3.ids, ...test3.ids], roles: [...cal3.ids.map(() => "calibration"), ...test3.ids.map(() => "test")], sourceRows: [...cal3.sourceRows, ...test3.sourceRows] });
   const average = (values) => values.reduce((sum, v) => sum + v, 0) / values.length;
@@ -1476,6 +1478,20 @@ console.log("\nModels that learn each response by itself\n");
     numpy(`mlr ${k}, coefficients`, "mlr()", turned(model.coef), turned(c.coefficients));
     if (model.rank !== c.rank) far.push(`mlr ${k}: rank ${model.rank}, not ${c.rank}`);
   }
+  for (const [k, c] of numbers.separate.lssvm.entries()) {
+    const model = await P(pw.lssvm({ kernel: c.kernel, gamma: c.gamma, kernelScale: c.kernelScale, scale: c.scale, degree: c.degree })).fit(cal3);
+    const { perResponse, fittedKernelScale } = model.details;
+    numpy(`lssvm ${k}`, "lssvm()", (await model.predict(test3)).values, c.predictions);
+    for (const key of ["alpha", "looResiduals"]) numpy(`lssvm ${k}, ${key}`, "lssvm()", byRow(perResponse.map((own) => own[key])), c[key]);
+    numpy(`lssvm ${k}, bias`, "lssvm()", perResponse.map((own) => own.bias), c.bias);
+    if (c.coefficients) {
+      // (Sums of the spectra times alpha, which is gamma = 50 times the residuals: what cancels costs digits that the predictions keep.)
+      numpy(`lssvm ${k}, coefficients`, "its coefficients", byRow(perResponse.map((own) => own.coef)), turned(c.coefficients), 1e-11);
+      const byCoef = test3.ids.flatMap((_, i) => perResponse.map(({ coef, intercept }) => coef.reduce((sum, b, v) => sum + b * test3.X[i * numbers.channels + v], intercept)));
+      numpy(`lssvm ${k}, its predictions by the coefficients (linearKernelGivesOriginalUnitCoefficients)`, "lssvm()", byCoef, c.predictions);
+    }
+    if (!(c.fittedKernelScale === null ? fittedKernelScale === null : Math.abs(fittedKernelScale / c.fittedKernelScale - 1) < 1e-13)) far.push(`lssvm ${k}: kernel scale ${fittedKernelScale}`);
+  }
   check(`NumPy: ${Object.entries(largest).map(([kind, off]) => `${kind} ${off.toExponential(1)}`).join(", ")} of the largest value`, !far.length, far.join("\n         "));
 
   // NativeMixturesTest.m, mlrMatchesIndependentInterceptLeastSquares; pcrAllComponentsAgreeWithMlr with a second response
@@ -1488,6 +1504,25 @@ console.log("\nModels that learn each response by itself\n");
   const waves = t.map((v) => [v, Math.sin(v), Math.cos(v)]);
   const three_ = matrixData(waves, waves.map(([a, b, c]) => [2 + 3 * a - 2 * b + 0.5 * c, Math.sin(5 * a)]));
   check("pcrAllComponentsAgreeWithMlr", within((await (await P(pw.pcr({ components: 3 })).fit(three_)).predict(three_)).values, list((await (await P(pw.mlr()).fit(three_)).predict(three_)).values), 1e-11));
+
+  // LSSVMTest.m, closedFormLeaveOneOutEqualsExplicitRefits, on data of its form (its random numbers are MATLAB's)
+  const X = Array.from({ length: 18 }, (_, i) => [2 * ((i * 0.618034 + 0.31) % 1) - 1, 2 * ((i * 0.754878 + 0.77) % 1) - 1]);
+  const pair = matrixData(X, X.map(([a, b], i) => [Math.sin(3 * a) + b + 0.05 * Math.sin(17 * i), a - 2 * b * b]));
+  const unlike = [];
+  for (const kernel of ["rbf", "polynomial", "linear"]) {
+    const template = P(pw.lssvm({ gamma: 3, kernel, kernelScale: 1.1, degree: 2, scale: false }));
+    const { perResponse } = (await template.fit(pair)).details;
+    const explicit = [];
+    for (let i = 0; i < 18; i++) {
+      const { values } = await (await template.fit(pair.take([...Array(18).keys()].filter((k) => k !== i)))).predict(pair.take([i]));
+      explicit.push([0, 1].map((j) => pair.Y[2 * i + j] - values[j]));
+    }
+    perResponse.forEach((own, j) => {
+      const left = explicit.map((row) => row[j]);
+      if (!within(own.looResiduals, left, 1e-9) || !within(own.looPredictions, left.map((v, i) => pair.Y[2 * i + j] - v), 1e-9) || !within([own.rmseLoo], [Math.sqrt(left.reduce((sum, v) => sum + v * v, 0) / 18)], 1e-9)) unlike.push(`${kernel}, ${own.response}`);
+    });
+  }
+  check("closedFormLeaveOneOutEqualsExplicitRefits, of both responses with three kernels", !unlike.length, unlike.join("; "));
 
   // A dataset that is changed after the call
   const changing = new pw.Dataset({ ...cal3, Y: cal3.Y.slice() });
@@ -2083,7 +2118,7 @@ console.log("\nWhat the contract says of three responses\n");
   }
   check(`the ${counted} steps and models that learn numbers say which function it is, and whether PATworks takes several (${ofPatworks} do not there either)`, counted > 20 && !wrong.length, wrong.join("\n         "));
 
-  check("pls() learns several together, by \"ikpls1\" and \"ikpls2\", and these each by itself", same(together.sort(), ["mlr", "pcr", "pls1"]) && contract.responsesRefusal(contract.planOf({ steps: [{ op: "SNV" }, { op: "pls1", algorithm: "ikpls2" }] }, "fit", { responses: NAMES }), NAMES) === null, together.join(", "));
+  check("pls() learns several together, by \"ikpls1\" and \"ikpls2\", and these each by itself", same(together.sort(), ["LSSVM", "mlr", "pcr", "pls1"]) && contract.responsesRefusal(contract.planOf({ steps: [{ op: "SNV" }, { op: "pls1", algorithm: "ikpls2" }] }, "fit", { responses: NAMES }), NAMES) === null, together.join(", "));
   check("... and by the other two one so far, which are named as they are written", ["simpls", "dspls"].every((algorithm) => contract.responsesRefusal(contract.planOf({ steps: [{ op: "pls1", algorithm }] }, "fit", { responses: NAMES }), NAMES)?.message === `pls({ algorithm: "${algorithm}" }), unlike pls(), works with one response so far, and ${HAS}: give it data.response("Moisture"). PATworks takes several.`));
 
   // By name, as PATworks' help and source say it (the engine's models and steps, and the first of a later family).

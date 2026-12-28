@@ -328,12 +328,12 @@ for (const localization of [3, 1, 0.3]) print(`localization ${localization}: RMS
 - Title: LS-SVM
 - Stage: model
 - Purpose: Kernel regression for curved relations.
-- Use it when: The relation is curved, the calibration has some tens to some thousands of samples, and cross-validation shows a clear gain over PLS. Two numbers must be tuned together: gamma, and the width of the kernel. It is the same as kernel ridge regression with a constant.
+- Use it when: The relation is curved, the calibration has some tens to some thousands of samples, and cross-validation shows a clear gain over PLS. Two numbers must be tuned together: gamma, and the width of the kernel. It is the same as kernel ridge regression with a constant. Several responses share both numbers; where one needs others, fit it alone.
 - Not when: You take the defaults: gamma and width are only starting points, and scaling, which is on, can hurt spectra after SNV. Far outside the calibration the rbf kernel falls back to one constant. A wrong reference counts with its square. A good range and preprocessing matter more than the kernel. The model gives leave-one-out errors at no cost, but they leave out one scan, not a sample or batch, so repeats make them too good.
-- Also called: least squares support vector machine, nonlinear, rbf, kernel ridge, krr, svm, svm regressor, nonlinear model
+- Also called: least squares support vector machine, nonlinear, rbf, kernel ridge, krr, svm, svm regressor, nonlinear model, several responses
 - Needs: response
 - Compare with: KernelPLS, PLS, LocallyWeightedPLS
-- Evidence: regressors_patworks.json#lssvm[equals kernel ridge with an unpenalised bias]; regressors_reference.json#lssvm
+- Evidence: regressors_patworks.json#lssvm[equals kernel ridge with an unpenalised bias]; regressors_reference.json#lssvm; responses_reference.json#separate.lssvm
 - Time: 34 s
 
 | Option | What it does | Unit | Start with |
