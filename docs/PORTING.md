@@ -65,7 +65,7 @@ The 385 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `SNV` | ported | core | easy |  |
 | `StandardScaler` | ported | core | easy | mean and scale in `stepDetails`; inverseTransform on `pw.fitSteps([step])` |
 | `VectorNormalizer` | ported | medium | easy |  |
-| `WhittakerFilter` | ported | medium | easy | with selectLambda |
+| `WhittakerFilter` | ported | medium | easy | `pw.whittaker()`; FittedLambda and selectLambda (the lambda of each spectrum and the criterion on the whole grid) through `pw.fitStep`, in `properties` and `details()`; at most 10,000 grid values |
 | `BackgroundFit` | ported | medium | moderate | `pw.backgroundFit`, a step of any pipeline. The background is given as rows, or as a dataset with the axis of the spectra; a background inside the baseline gets amount 0 and a warning |
 | `BEADS` | ported | low | moderate | `pw.beads`, a step of any pipeline, with both solvers. `"original"` stops with an error where its last round is off by more than 0.0005 of the height; on counts, at order 2 or a low cutoff, an answer that passes can still be off by more (0.015 was seen), and `"pcg"` is the solver for these; the lambdas are in the units of the data, and `pw.fitStep` warns when they are too small for them |
 | `BlockScaler` | ported | medium | easy | pw.blockScale; inverseTransform on `pw.fitSteps([step])`; CenterValues and Scale in `stepDetails` |

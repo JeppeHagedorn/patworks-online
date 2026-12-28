@@ -6403,7 +6403,8 @@ class FittedStep {
    * { baseline } of the four baselines (decompose), { sigma, thresholds }
    * of WaveletDenoiser (denoise), { multiplicative, polynomial, constituent }
    * of EISC (decompose), { pathLengths } of OPLEC, { lambdas, criteria } of
-   * PSplineSmoother (selectLambda), { features, peakDefined, atEdge } of
+   * PSplineSmoother and WhittakerFilter (selectLambda: what the criterion
+   * picks for each row, and its value for every number of LambdaGrid), { features, peakDefined, atEdge } of
    * SpectralBandFeatures (extract: undefined positions are NaN, not an
    * error), { scale, background, baseline, iterations } of BackgroundFit
    * (decompose; `scale` holds each spectrum's amounts), { baseline, signal,
@@ -6434,7 +6435,7 @@ class FittedStep {
 }
 
 /**
- * Fit one step of this section on `dataset` (PATworks' fit of one
+ * Fit one step of this section, or whittaker(), on `dataset` (PATworks' fit of one
  * transformer) and return it fitted: transform(dataset), details(dataset)
  * (decompose, denoise, pathLengths, selectLambda, extract), properties (what
  * it learned, PATworks' names: FittedHalfWidth, Kernel, FittedLambda,
@@ -6448,10 +6449,11 @@ class FittedStep {
 export function fitStep(...args) {
   const run = async (stepValue, dataset) => {
     const { op, item, response } = declared(stepValue);
-    if (item !== "smoother") {
+    const whittaker = stepName(op) === "WhittakerFilter";
+    if (item !== "smoother" && !whittaker) {
       throw new PatworksError(
         "INVALID_OPTION",
-        `fitStep takes a step of ${Object.values(SMOOTHER_STEPS).map((s) => `${s.factory}()`).join(", ")}; fit other preprocessing steps with pw.fitSteps([step], dataset).`,
+        `fitStep takes whittaker() or a step of ${Object.values(SMOOTHER_STEPS).map((s) => `${s.factory}()`).join(", ")}; fit other preprocessing steps with pw.fitSteps([step], dataset).`,
       );
     }
     if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "fitStep needs a dataset.");
@@ -6465,10 +6467,11 @@ export function fitStep(...args) {
     }
     requireFinite(dataset, { response: supervised });
     const { op: _op, version: _version, ...options } = stepValue;
+    const written = JSON.stringify({ step: op, ...options });
     let handle;
     try {
-      handle = xengine().SmootherFit.fit(
-        JSON.stringify({ step: op, ...options }),
+      handle = whittaker ? xengine().WhittakerFit.fit(written, dataset.X, dataset.rows, dataset.cols) : xengine().SmootherFit.fit(
+        written,
         dataset.X,
         Y,
         dataset.rows,

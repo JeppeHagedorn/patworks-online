@@ -140,6 +140,46 @@ const said = (list, id) => list.filter((text) => text.includes(`(${id})`));
   await refused("a refused conversion behind a selection names its wavelength", () => pw.fitSteps([pw.selectRange({ ranges: [[1000, 1200]] }), pw.step("IntensityConverter", { inputUnit: "transmittance", outputUnit: "absorbance" })], changed(cal, (X, at, id) => { if (id === "C7") X[at + 310] = -0.5; })), "NON_FINITE_OUTPUT", "transmittance -0.5 at 1020 cannot", "C7");
 }
 
+console.log("\nThe lambda of whittaker()\n");
+{
+  const part = (data) => data.window(beer.axis[reference.columns[0]], beer.axis[reference.columns[1] - 1]);
+  // (With the noise of make_prep_details_reference.py: the spectra of beer are too smooth to need a lambda.)
+  const noisy = (data) => new pw.Dataset({ ...data, X: data.X.map((v, k) => v + 0.0004 * (Math.floor(k / data.cols) + 1) * Math.sin((k * k) % 1009)) });
+  const [narrow, five] = [noisy(part(cal)), noisy(part(test).take([0, 1, 2, 3, 4]))];
+  for (const { lambda, criteria, lambdas, calibrationLambda } of reference.whittaker) {
+    const own = await pw.fitStep(pw.whittaker({ lambda, lambdaGrid: reference.lambdaGrid }), narrow);
+    const told = await own.details(five);
+    check(`"${lambda}": the criterion of five spectra at ${reference.lambdaGrid.length} lambdas, against NumPy`, told.criteria.every((row, i) => Array.prototype.every.call(row, (v, k) => Math.abs(v - criteria[i][k]) <= 1e-9 * criteria[i][k])) && told.ids.join() === five.ids.join(), JSON.stringify(told.criteria[0]));
+    check("... and the lambda of each", same(told.lambdas, lambdas) && own.properties.FittedLambda === null, String(told.lambdas));
+    const shared = await pw.fitStep(pw.whittaker({ lambda, lambdaGrid: reference.lambdaGrid, lambdaScope: "calibration" }), narrow);
+    const steps = await pw.fitSteps([pw.whittaker({ lambda, lambdaGrid: reference.lambdaGrid, lambdaScope: "calibration" })], narrow);
+    check(`... one for all calibration spectra: ${calibrationLambda}`, shared.properties.FittedLambda === calibrationLambda && steps.stepDetails[0].fittedLambda === calibrationLambda, String(shared.properties.FittedLambda));
+    const smoothed = await own.transform(five);
+    let off = 0;
+    for (const [i, l] of lambdas.entries()) {
+      const fixed = await (await pw.fitStep(pw.whittaker({ lambda: l }), narrow)).transform(five.take([i]));
+      fixed.X.forEach((v, j) => (off = Math.max(off, Math.abs(v - smoothed.X[i * five.cols + j]))));
+    }
+    check(`autoLambdaOutputsUseChosenLambda: each spectrum is smoothed with its own (${off.toExponential(1)})`, off <= patworks.whittaker.own.absTol);
+    const fixed = await pw.fitStep(pw.whittaker({ lambda: calibrationLambda }), narrow);
+    check("... and all with the shared one, bit for bit", same((await shared.transform(five)).X, (await fixed.transform(five)).X) && same((await steps.transform(five)).X, (await shared.transform(five)).X));
+  }
+  const { lambda, lambdas } = patworks.whittaker.fixed;
+  const fixed = await pw.fitStep(pw.whittaker({ lambda }), narrow);
+  const { lambdas: repeated, criteria: none } = await fixed.details(five.take([0, 1]));
+  check("numericLambdaMatchesClosedForm: a number is repeated, without criteria", fixed.properties.FittedLambda === lambda && same(repeated, lambdas) && none.length === 0);
+  let state = 7;
+  const random = () => (state = (state * 48271) % 2147483647) / 2147483647;
+  const signal = (noise) => Array.from({ length: 300 }, (_, j) => Math.sin(j / 25) + noise * Math.sqrt(-2 * Math.log(random())) * Math.cos(2 * Math.PI * random()));
+  const data = made(patworks.whittaker.noisier.noise.map(signal));
+  for (const rule of ["gcv", "cv"]) {
+    const told = await (await pw.fitStep(pw.whittaker({ lambda: rule }), data)).details(data);
+    check(`gcvChoosesLargerLambdaForNoisierData, "${rule}": ${[...told.lambdas].map((v) => v.toPrecision(3)).join(" and ")}, of 41`, told.lambdas[1] > told.lambdas[0] && told.criteria.every((row) => row.length === 41));
+  }
+  await refused("another step still has fitSteps()", () => pw.fitStep(pw.snv(), cal), "INVALID_OPTION", "whittaker()", "pw.fitSteps");
+  await refused("spectra on another axis", () => fixed.details(test), "AXIS_MISMATCH");
+}
+
 console.log("\nWhat the scalers learned\n");
 {
   const { step, X, mean, scale, absTol } = patworks.fitted;
