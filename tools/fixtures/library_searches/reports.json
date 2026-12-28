@@ -6,6 +6,8 @@
  "report precision": ["writeSpectralPrecisionReport"],
  "print report": ["writeMethodPerformanceReport"],
  "own report": ["Report"],
+ "figure in a report": ["Report"],
+ "report with pictures": ["Report"],
  "calibration report": ["calibration"],
  "model report": ["calibration", "writeModelReport"],
  "fingerprint of a model": ["writeModelReport"],

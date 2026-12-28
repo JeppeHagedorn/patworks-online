@@ -20379,7 +20379,7 @@ export function assessMethodPerformance(...args) {
 
 // ---- reports
 const reportPart = laterPart("The reports", () => import("./reports.js"), () => ({ API_VERSION, PatworksError, REPORT_STYLE, escapeHTML, onlyOptions, shown, sprintfG }));
-const modelReportPart = laterPart("The reports", () => import("./report-models.js"), () => ({ API_VERSION, Dataset, PatworksError, REPORT_STYLE, buildId, escapeHTML, findColumn, labelsOf, nativeScore, numbersOf, onlyOptions, permutationImportance, regressionStatistics, resolveSteps, rowsOfFit: (fitted) => fitRows.get(fitted), scoreResponse, shown, sprintfG, stable, writtenApart }));
+const modelReportPart = laterPart("The reports", () => import("./report-models.js"), () => ({ API_VERSION, Dataset, PatworksError, REPORT_STYLE, buildId, escapeHTML, findColumn, labelsOf, nativeScore, numbersOf, onlyOptions, permutationImportance, plots, regressionStatistics, resolveSteps, rowsOfFit: (fitted) => fitRows.get(fitted), scoreResponse, shown, sprintfG, stable, writtenApart }));
 /** The result of assessMethodPerformance() as one page to save, its tables inside it as CSV files: (assessment, { title }) => { name, html, files, tables, notShown, ... }. See reports.js. */
 export function writeMethodPerformanceReport(...args) {
   return viaPart(reportPart, "writeMethodPerformanceReport", args, false);
@@ -20394,12 +20394,14 @@ export function writeModelReport(...args) {
 }
 /** Reports as one page to save (patworks.report). See reports.js, and report-models.js for those of a model. */
 const reports = {
-  /** An empty report to fill: (title, { subtitle, author }) => a builder with addSection, addText, addTable, addMetrics, addKeyValue, addNotShown, and content(), which gives { name, html, files, ... }. */
+  /** An empty report to fill: (title, { subtitle, author }) => a builder with addSection, addText, addTable, addMetrics, addKeyValue, addFigure, addNotShown, and content(), which gives { name, html, files, ... }. */
   create: (...args) => viaPart(reportPart, "create", args, false),
   /** A fitted regression model as a report to hand over: (fitted, cal, test or null, { crossValidation, response, units, groupColumn, title, author, notes, sections, confirmation }) => { name, html, files, metrics, checks, notShown, heldBack, ... }. */
   calibration: (...args) => viaPart(modelReportPart, "calibration", args),
   /** The same for a fitted classifier: (fitted, cal, test or null, { crossValidation, groupColumn, title, author, notes, sections, confirmation }) => { name, html, files, metrics, classMetrics, confusion, checks, ... }. */
   classification: (...args) => viaPart(modelReportPart, "classification", args),
+  /** Any report with figures of pw.plots: (report, [{ figure, caption }]) => the same with them. */
+  withFigures: (...args) => viaPart(reportPart, "withFigures", args, false),
 };
 export { reports as report };
 

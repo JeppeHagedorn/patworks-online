@@ -40,13 +40,13 @@ print(parts["testedlevels.csv"]);
 - Title: A report you put together yourself
 - Script name: report.create
 - Stage: validate
-- Purpose: Puts your own text, tables and numbers together as one page to send, with a CSV file for every table.
-- Use it when: What you want to hand over is not one of the ready reports: a comparison of five models, a stability study, the reasons for a choice. Add things in reading order: addSection, addText, addTable (a list of rows), addMetrics (a few numbers as tiles), addKeyValue (names with their values), addNotShown (what is missing, and why). content() gives the page. It is one file that loads nothing, and each table is in it with all its digits, as a link.
-- Not when: The report is of a method's performance: the ready one checks more. A report of your own says only what you put in it: say how many samples each error is from, whether they were new to the model, and what you left out. While you keep the test results hidden, nothing here knows it: do not add them yourself. There are no pictures in it yet. If a table is above 2 MB, the page only names it: save it from report.files.
-- Also called: report, own report, custom report, builder, html, document, summary, export, text, table, note
+- Purpose: Puts your own text, tables, figures and numbers together as one page to send, with a CSV file for every table and figure.
+- Use it when: What you want to hand over is not one of the ready reports: a comparison of five models, a stability study, the reasons for a choice. In reading order: addSection, addText, addTable (a list of rows), addMetrics (a few numbers as tiles), addKeyValue (names with their values), addFigure (one of pw.plots, with caption and width), addNotShown (what is missing, and why). Save what content() gives, not its html: then the page puts the pictures in. report.withFigures(report, [{ figure, caption }]) adds figures to a finished report.
+- Not when: The report is of a method's performance: the ready one checks more. A report of your own says only what you put in it: say how many samples each error is from, whether they were new to the model, and what you left out. While you keep the test results hidden, nothing here knows it: do not add them yourself, in a figure neither. If a table is above 2 MB, the page only names it: save it from report.files.
+- Also called: report, own report, custom report, builder, picture, figure in a report, png, html, document, summary, export, text, table, note
 - Needs: response
 - Compare with: writeMethodPerformanceReport, summarizeWorkflow, exportModel
-- Evidence: check_reports.mjs[PATworks' smallReport] the page, its files and report.json against what PATworks' own test looks for
+- Evidence: check_reports.mjs[PATworks' smallReport] the page, its files and report.json against what PATworks' own test looks for; check_report_figures.mjs[addFigure(): a copy] its figures
 
 | Option | What it does | Unit | Default | Start with |
 | --- | --- | --- | --- | --- |
@@ -54,7 +54,7 @@ print(parts["testedlevels.csv"]);
 | author | Your name, in front of the time | | none | who answers questions about it |
 
 <!-- expect: components \d+: RMSECV \d+(\.\d+)?(e[+-]?\d+)? -->
-<!-- expect: report\.html, \d+ kB, with 1 table -->
+<!-- expect: report\.html, \d+ kB, with 1 table and 1 figure -->
 ```js
 // Two sizes of one model, compared by cross-validation, as a page to send.
 const rows = [];
@@ -70,11 +70,12 @@ mine
   .addMetrics({ Components: best.Components, RMSECV: best.RMSECV }, { caption: "The smaller error" })
   .addTable(rows, { caption: `Error per number of components${cal.responseUnit ? ` (${cal.responseUnit})` : ""}` })
   .addKeyValue(["Data", "Samples from"], [cal.name, whole ? "whole batches left out" : "samples left out one by one or in folds"])
-  .addNotShown("Curve of the error", "pictures are not drawn yet");
+  .addFigure(await pw.plots.spectra(cal), { caption: "The spectra", width: 80 })
+  .addNotShown("The test set", "it is kept for the model that is chosen in the end");
 const page = mine.content();
-save(page.name, page.html);
+save(page.name, page); // the report itself, so that the picture is in the file
 for (const row of rows) print(`components ${row.Components}: RMSECV ${row.RMSECV.toPrecision(3)}`);
-print(`${page.name}, ${Math.round(page.html.length / 1000)} kB, with ${page.tables.length} table`);
+print(`${page.name}, ${Math.round(page.html.length / 1000)} kB, with ${page.tables.length} table and ${page.figures.length} figure`);
 ```
 
 ## calibration

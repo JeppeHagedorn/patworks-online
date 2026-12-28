@@ -250,7 +250,7 @@ section("the limits of save()", async () => {
   await run(page, `const part = "x".repeat(30e6); save("one.txt", part); save("two.txt", part); save("one.txt", part + "x"); print("on");`, 60000);
   check("over 50 MB in all: the file is named and not kept, the script goes on", [await offered(page), await printed(page)], [["Save one.txt (30.0 MB)"], ["two.txt is not kept: scripts can give at most 50 MB of files.", "on"]]);
   await run(page, `save("x.csv", new Uint8Array(3))`);
-  check("bytes, or a dataset, are refused with what gives text", [await offered(page), (await printed(page))[0].replace(/ \(line 1\)$/, "")], [[], "TypeError: save(name, text) takes text, such as pw.datasets.toCSV(dataset) or JSON.stringify(value) gives."]);
+  check("bytes, or a dataset, are refused with what gives text", [await offered(page), (await printed(page))[0].replace(/ \(line 1\)$/, "")], [[], "TypeError: save(name, text) takes text, such as pw.datasets.toCSV(dataset) or JSON.stringify(value) gives, or a report that pw.report makes."]);
   await run(page, `for (let i = 0; i < 100000; i++) save("same.txt", String(i));`);
   check("an endless loop of files does not flood the page", [await offered(page), (await printed(page))[0]], [["Save same.txt (1 kB)"], "same.txt is not kept: only the first 200 files of a run are. The one saved before under this name stays."]);
   check("an older script with a save of its own still runs", [/^Done/.test(await run(page, `const save = (v) => v + 1; print(save(1));`)), await printed(page)], [true, ["2"]]);

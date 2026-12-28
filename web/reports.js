@@ -10,12 +10,17 @@
 //     files      { name: text }: the page (index.html, or report.html of a built
 //                one), what it holds as JSON (settings.json, report.json), the CSV files
 //     tables     the names of the CSV files, in PATworks' order
-//     figures    []: pictures are not drawn yet
+//     figures    [{ id, caption, width, figure, dataFiles }]: those of pw.plots that it
+//                has. No picture is made here, as neither a script nor Node can: where
+//                each belongs the page says so, between two marks (figureHTML()), and
+//                save(name, content) in the Script cell puts them there (report-pictures.js)
 //     notShown   [{ item, reason, expected }]: what the reader should know is not in it
 //     heldBack   true when results of test samples were kept out of it }
 
 /** A CSV file above this is not put into the page as well. */
 const MAX_LINK = 2e6;
+/** The numbers of a figure are in the page up to this: those of all spectra would be several times as long as the report. */
+const MAX_FIGURE_LINK = 2e5;
 /** What a browser may do in a saved page: show it, with its own style. */
 const POLICY = "default-src 'none'; img-src data:; style-src 'unsafe-inline'";
 /** What the style of PATworks' reports lacks: narrow screens, and paper. */
@@ -30,6 +35,12 @@ td.long{min-width:12rem}
 @media (max-width:52rem){body{padding:1rem .75rem 2rem;font-size:14.5px}thead th,td{padding:.4rem .45rem}}
 @page{size:landscape;margin:12mm}
 @media print{body{max-width:none;padding:0;background:#fff;font-size:9pt}.scroll{overflow:visible}table{font-size:7pt;overflow:visible}thead{display:table-header-group}tr{break-inside:avoid}h2{break-after:avoid}thead th,td{padding:2pt 3pt}td.long{min-width:0}.files{display:none}}
+</style>`;
+/** The style of figures (extraStyle in PATworks' Report.m): a frame is as wide as its picture, and on paper both are on one page. */
+const FIGURE_STYLE = `<style>
+figure{margin-left:0;width:fit-content}figure img{margin:0}figcaption{width:0;min-width:100%}
+@media (max-width:52rem){figure{max-width:100%!important;padding:.5rem}}
+@media print{figure{break-inside:avoid;box-shadow:none;padding:4pt}figure img{max-height:125mm;width:auto}.pw-note{break-after:avoid}.pw-data{display:none}}
 </style>`;
 
 /** Half of a character pair, which no file can hold, as the sign for an unreadable one. */
@@ -98,9 +109,9 @@ export function functions({ API_VERSION, PatworksError, REPORT_STYLE, escapeHTML
   }
 
   /** A link that holds a file, called `words`; null for one too long for that. */
-  function linkTo(name, text, words = name, attributes = "") {
-    const data = encodeURIComponent(text);
-    return data.length > MAX_LINK ? null : `<a${attributes} download="${escapeHTML(name)}" href="data:text/${name.endsWith(".json") ? "plain" : "csv"};charset=utf-8,${data}">${escapeHTML(words)}</a>`;
+  function linkTo(name, text, words = name, attributes = "", most = MAX_LINK) {
+    const data = text.length > most ? text : encodeURIComponent(text);
+    return data.length > most ? null : `<a${attributes} download="${escapeHTML(name)}" href="data:text/${name.endsWith(".json") ? "plain" : "csv"};charset=utf-8,${data}">${escapeHTML(words)}</a>`;
   }
   const tooLong = (text) => `too long for this page (${(text.length / 1e6).toFixed(1)} million characters); it is a file of its own`;
 
@@ -112,7 +123,7 @@ export function functions({ API_VERSION, PatworksError, REPORT_STYLE, escapeHTML
     `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${POLICY}"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escapeHTML(title)}</title>`,
     REPORT_STYLE,
     MORE_STYLE,
-    ...more,
+    ...more.filter(Boolean),
     "</head><body>",
   ];
 
@@ -142,7 +153,7 @@ export function functions({ API_VERSION, PatworksError, REPORT_STYLE, escapeHTML
 
   // ------------------------------------------------- a report that you build
 
-  const REPORT_CODES = { NoSection: "INVALID_INPUT", Metrics: "INVALID_INPUT", KeyValue: "INVALID_INPUT", NotShown: "INVALID_INPUT", Model: "INVALID_INPUT", NotFitted: "INVALID_INPUT", NotRegression: "UNSUPPORTED_MODEL", NotClassifier: "UNSUPPORTED_MODEL", NoClasses: "NO_CLASSES", Data: "INVALID_INPUT", NoResponse: "MISSING_RESPONSE", CrossValidation: "INVALID_INPUT", Search: "INVALID_INPUT", Bootstrap: "INVALID_INPUT", TooFewSamples: "TOO_FEW_ROWS", GroupColumn: "NO_COLUMN" };
+  const REPORT_CODES = { NoSection: "INVALID_INPUT", Metrics: "INVALID_INPUT", KeyValue: "INVALID_INPUT", NotShown: "INVALID_INPUT", Figure: "INVALID_INPUT", Model: "INVALID_INPUT", NotFitted: "INVALID_INPUT", NotRegression: "UNSUPPORTED_MODEL", NotClassifier: "UNSUPPORTED_MODEL", NoClasses: "NO_CLASSES", Data: "INVALID_INPUT", NoResponse: "MISSING_RESPONSE", CrossValidation: "INVALID_INPUT", Search: "INVALID_INPUT", Bootstrap: "INVALID_INPUT", TooFewSamples: "TOO_FEW_ROWS", GroupColumn: "NO_COLUMN" };
   const reportError = (name, message) => new PatworksError(REPORT_CODES[name], `${message} (patworks:report:${name})`, { id: `patworks:report:${name}` });
   const badOption = (message) => new PatworksError("INVALID_OPTION", message);
   const isRecord = (value) => value !== null && typeof value === "object" && [Object.prototype, null].includes(Object.getPrototypeOf(value));
@@ -192,6 +203,78 @@ export function functions({ API_VERSION, PatworksError, REPORT_STYLE, escapeHTML
   const tableFile = ({ columns, rows }) =>
     csvFile({ columns, rows: rows.map((row) => row.map((value) => (Array.isArray(value) ? (value.every((v) => v === null || typeof v === "number") ? `[${value.map((v) => sprintfG(v ?? NaN, 15)).join(" ")}]` : value.map((v) => v ?? "").join(", ")) : value))) });
 
+  // ---- figures
+
+  /**
+   * A copy of a figure of pw.plots, or a refusal by `name`. What of it the page
+   * cannot draw is found when it draws (faultOf() in figure.js, which is not loaded for this).
+   */
+  function figureGiven(name, figure) {
+    const no = (why) => reportError("Figure", `${name} takes one figure that pw.plots makes, as in await pw.plots.spectra(cal); ${why}.`);
+    if (typeof figure?.then === "function") throw no("this one is still being made: write await in front of it");
+    if (!isRecord(figure) || !Number.isInteger(figure.figure) || !Array.isArray(figure.panels) || !figure.panels.length) throw no(`got ${Array.isArray(figure) ? "a list" : isRecord(figure) ? "an object that is none" : shown(figure)}`);
+    const { says, tables = [] } = figure;
+    if (typeof says !== "string" || !Array.isArray(tables) || !tables.every((table) => Array.isArray(table?.columns) && typeof table.name === "string")) throw no("this one has no sentence that says what it shows, or a table without columns");
+    const seen = new Map(); // (a list that a mark and a table share stays one)
+    const copy = (value, path) => {
+      if (typeof value === "function" || typeof value === "symbol" || typeof value?.then === "function") throw no(`a figure holds numbers, text and lists, and ${path} is none of these`);
+      if (value === null || typeof value !== "object") return value;
+      if (seen.has(value)) return seen.get(value);
+      if (ArrayBuffer.isView(value) || value instanceof Date) {
+        const own = value instanceof Date ? new Date(value) : value.slice();
+        seen.set(value, own);
+        return own;
+      }
+      const own = Array.isArray(value) ? [] : {};
+      seen.set(value, own);
+      for (const key of Object.keys(value)) own[key] = copy(value[key], `${path}.${key}`);
+      return own;
+    };
+    return copy(figure, "figure");
+  }
+
+  /** The numbers of a figure as CSV files, one for each of its tables: { name: text }. `count`: which figure of the report it is. */
+  function figureFiles({ tables = [] }, count) {
+    const stem = `figure-${String(count).padStart(2, "0")}-data`;
+    const files = {};
+    const cell = (value) => (typeof value === "number" ? sprintfG(value, 15) : typeof value === "boolean" ? String(Number(value)) : csvText(dated(value ?? "")));
+    tables.forEach(({ name, columns, matrix }, k) => {
+      const wide = matrix?.columns.length ?? 0;
+      const head = [...columns.map((column) => csvText(column.name)), ...Array.from(matrix?.columns ?? [], csvText)];
+      const rows = Array.from({ length: columns[0]?.values.length ?? 0 }, (_, i) => [...columns.map(({ values }) => cell(values[i])), ...Array.from({ length: wide }, (__, j) => cell(matrix.values[i * wide + j]))]);
+      const word = name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+      const file = `${stem}${k ? `-${word}` : ""}.csv`;
+      files[Object.hasOwn(files, file) ? `${stem}-${k + 1}.csv` : file] = whole([head, ...rows].map((cells) => `${cells.join(",")}\n`).join(""));
+    });
+    return files;
+  }
+
+  function widthGiven(what, width = 100) {
+    if (typeof width === "number" && width >= 1 && width <= 100) return width;
+    throw badOption(`width of ${what} must be a number from 1 to 100, percent of the page; got ${shown(width)}.`);
+  }
+
+  /** A figure as a report has it, with its files: [{ id, caption, width, figure, dataFiles }, { name: text }]. */
+  function numbered({ figure, caption, width }, count) {
+    const files = figureFiles(figure, count);
+    return [{ id: `figure-${count}`, caption, width, figure, dataFiles: Object.keys(files) }, files];
+  }
+
+  /**
+   * A figure on the page. Between its two marks the picture belongs; until the
+   * page of PATworks Online puts it there, the report says that it is missing.
+   * (Nothing that a user writes can be such a mark: "<" is escaped.)
+   */
+  function figureHTML({ id, caption, width, dataFiles }, files) {
+    const links = dataFiles.map((name, k) => linkTo(name, files[name], k ? name : "Plotted data (CSV)", ' class="pw-data"', MAX_FIGURE_LINK) ?? `<span class="pw-data">${escapeHTML(name)} (${(files[name].length / 1e6).toFixed(1)} million characters) is not in this page: files of the report has it.</span>`);
+    const numbers = dataFiles.length ? ` Its numbers are in ${dataFiles.join(", ")}.` : "";
+    return [
+      `<figure id="${id}" style="max-width:${width}%">`,
+      `<!--${id}--><p class="pw-note">The picture is not in this copy of the report: PATworks Online draws it when a script in its Script cell saves the report itself, save(report.name, report).${numbers}</p><!--/${id}-->`,
+      `<figcaption>${[...(caption ? [escapeHTML(caption)] : []), ...(links.length ? [links.join(" ")] : [])].join("<br>")}</figcaption></figure>`,
+    ];
+  }
+
   const inlineHTML = (text) =>
     escapeHTML(text)
       .replace(/`([^`]+)`/g, "<code>$1</code>")
@@ -238,6 +321,7 @@ export function functions({ API_VERSION, PatworksError, REPORT_STYLE, escapeHTML
       `<div class="pw-cards">${names.map((name, k) => `<div class="pw-card"><div class="pw-name">${escapeHTML(name)}</div><div class="pw-value">${escapeHTML(valueText(values[k][1]))}</div></div>`).join("")}</div>`,
       ...gapNote(values.some(([, value]) => isGap(value))),
     ],
+    figure: (_, { figure, files }) => figureHTML(figure, files),
     pairs: ({ caption, names, values }) => [...captionHTML(caption), `<table class="pw-kv"><tbody>`, ...names.map((name, k) => `<tr><th scope="row">${escapeHTML(name)}</th><td>${escapeHTML(values[k])}</td></tr>`), "</tbody></table>"],
   };
 
@@ -256,7 +340,7 @@ export function functions({ API_VERSION, PatworksError, REPORT_STYLE, escapeHTML
       }),
       KeyValues: of("pairs").map(({ caption, names, values }) => ({ Caption: caption, Items: names.map((name, k) => ({ Name: name, Value: values[k] })) })),
       Tables: of("table").filter(({ metrics }) => !metrics).map(({ caption, table, file }) => ({ Caption: caption, NumRows: table.rows.length, Columns: table.columns.map(({ name }) => name), File: file })),
-      Figures: [],
+      Figures: of("figure").map(({ caption, file }) => ({ Caption: caption, File: "", DataFile: file })),
     };
   }
 
@@ -333,6 +417,16 @@ export function functions({ API_VERSION, PatworksError, REPORT_STYLE, escapeHTML
         put({ kind: "pairs", caption, names: [...left], values: right.map((value, k) => valueText(kept("addKeyValue()", shown(left[k]), value) ?? NaN)) });
         return builder;
       },
+      /**
+       * A figure of pw.plots. { caption, width: 100 }: how much of the page it may take,
+       * in percent. Its numbers go with the report as CSV files; its picture is made when
+       * a script in the Script cell saves the report itself, save(name, content).
+       */
+      addFigure(figure, options = {}) {
+        onlyOptions("addFigure()", options, ["caption", "width"]);
+        put({ kind: "figure", figure: figureGiven("addFigure()", figure), caption: textGiven("caption of addFigure()", options.caption), width: widthGiven("addFigure()", options.width) });
+        return builder;
+      },
       /** What is not in the report, and why; also in `notShown` of the content. Lists of the same length for several. { expected: true (false for a fault), identifier: "" } */
       addNotShown(item, reason, options = {}) {
         onlyOptions("addNotShown()", options, ["expected", "identifier"]);
@@ -354,8 +448,17 @@ export function functions({ API_VERSION, PatworksError, REPORT_STYLE, escapeHTML
 
     function content({ name = "report.html", heldBack = false, provenance = null, page = "report.html", json = null, ...more } = {}) {
       const files = {};
+      const figures = [];
+      const ofFigures = {};
       const ofBlocks = sections.map(({ blocks }) =>
-        blocks.map(({ kind, table, file: own }) => {
+        blocks.map((block) => {
+          const { kind, table, file: own } = block;
+          if (kind === "figure") {
+            const [figure, data] = numbered(block, figures.length + 1);
+            figures.push(figure);
+            Object.assign(ofFigures, data);
+            return { name: figure.dataFiles[0] ?? "", figure, files: data };
+          }
           if (kind !== "table" || !table.columns.length) return null;
           const file = { name: own ?? `table-${String(Object.keys(files).length + 1).padStart(2, "0")}.csv`, text: tableFile(table) };
           files[file.name] = file.text;
@@ -364,7 +467,7 @@ export function functions({ API_VERSION, PatworksError, REPORT_STYLE, escapeHTML
       );
       const html = whole(
         [
-          ...headOf(title, BUILT_STYLE),
+          ...headOf(title, BUILT_STYLE, figures.length ? FIGURE_STYLE : ""),
           `<header><h1>${escapeHTML(title)}</h1>`,
           ...(subtitle ? [`<p class="pw-subtitle">${escapeHTML(subtitle)}</p>`] : []),
           `<p class="pw-meta">${author ? `${escapeHTML(author)}  ·  ` : ""}Created ${created}</p></header>`,
@@ -379,7 +482,7 @@ export function functions({ API_VERSION, PatworksError, REPORT_STYLE, escapeHTML
         NotShown: notShown.map(({ section, item, identifier, reason, expected }) => ({ Section: section, Item: item, Identifier: identifier, Reason: reason, Expected: expected })),
         ...(provenance ? { Provenance: provenance } : {}),
       }];
-      return { name, html, files: { [page]: html, [jsonName]: settingsFile(summary), ...files }, tables: Object.keys(files), figures: [], notShown: notShown.map((entry) => ({ ...entry })), heldBack, ...more };
+      return { name, html, files: { [page]: html, [jsonName]: settingsFile(summary), ...files, ...ofFigures }, tables: Object.keys(files), figures, notShown: notShown.map((entry) => ({ ...entry })), heldBack, ...more };
     }
     return { builder, put, nameFile, content, created };
   }
@@ -387,15 +490,59 @@ export function functions({ API_VERSION, PatworksError, REPORT_STYLE, escapeHTML
   /**
    * An empty report to fill (patworks.report.Report): title ("PATworks
    * report"), options subtitle and author. Gives a builder: addSection(),
-   * addText(), addTable(), addMetrics(), addKeyValue(), addNotShown(), each of
+   * addText(), addTable(), addMetrics(), addKeyValue(), addFigure(), addNotShown(), each of
    * which takes a copy of what it is given, puts it at the end and gives the
    * builder back; content() gives the report (see the top of this file): one
-   * page, report.json and a CSV file per table. Nothing is written to a folder.
+   * page, report.json and CSV files with every table and the numbers of every figure. Nothing is written to a folder.
    */
   async function create(title = "PATworks report", options = {}) {
     const NAME = "report.create()";
     onlyOptions(NAME, options, ["subtitle", "author"]);
     return draft({ title: titleOf(NAME, { title }, title), subtitle: textGiven(`subtitle of ${NAME}`, options.subtitle), author: textGiven(`author of ${NAME}`, options.author) }).builder;
+  }
+
+  /**
+   * A report with more figures: those of `given`, a list of { figure, caption, width
+   * (100) }, in a section of their own before its last one, where its files or its
+   * provenance stand. `content`: what any function here gives, or
+   * writeSpectralPrecisionReport() and writePairedModelReport(). Gives a new content;
+   * the one given stays as it is, and so does its JSON file.
+   */
+  async function withFigures(content, given) {
+    const NAME = "report.withFigures()";
+    const bad = (why) => new PatworksError("INVALID_INPUT", `${NAME} takes what a report gives, { html, files, figures, ... }; ${why}.`);
+    if (typeof content?.then === "function") throw bad("this one is still being made: write await in front of it");
+    if (typeof content?.content === "function") throw bad("this one is still being built: give its content()");
+    if (!isRecord(content) || typeof content.html !== "string" || !isRecord(content.files) || !Array.isArray(content.figures)) throw bad(`got ${isRecord(content) ? "an object that is none" : shown(content)}`);
+    if (!Array.isArray(given) || !given.length) throw reportError("Figure", `${NAME} takes a list of figures, [{ figure, caption }]; got ${shown(given)}.`);
+    const files = {};
+    const figures = given.map((one, k) => {
+      const at = `figure ${k + 1} of ${NAME}`;
+      if (!isRecord(one) || "panels" in one) throw reportError("Figure", `${NAME} takes a list of { figure, caption }; ${isRecord(one) ? `at ${k + 1} is a figure by itself: write { figure: ..., caption: "..." }` : `got ${shown(one)} at ${k + 1}`}.`);
+      onlyOptions(at, one, ["figure", "caption", "width"]);
+      const [entry, own] = numbered({ figure: figureGiven(NAME, one.figure), caption: textGiven(`caption of ${at}`, one.caption), width: widthGiven(at, one.width) }, content.figures.length + k + 1);
+      Object.assign(files, own);
+      return entry;
+    });
+    // The last heading, with what opens the part of the page that it is of.
+    const { html: page } = content;
+    const heading = page.lastIndexOf("<h2");
+    const at = heading < 0 ? page.lastIndexOf("</body>") : heading - /(?:<section id="section-\d+">|<div class="files">)?$/.exec(page.slice(0, heading))[0].length;
+    if (at < 0) throw bad("the html of this one has neither a heading nor an end");
+    const section = [
+      '<section id="section-figures"><h2>Figures</h2>',
+      ...(content.heldBack ? ['<p class="pw-note">A script added these figures to a report that holds the test results back. Whether they show any of them, the report cannot tell.</p>'] : []),
+      ...figures.flatMap((one) => figureHTML(one, files)),
+      "</section>",
+    ];
+    let html = `${page.slice(0, at)}${section.join("\n")}\n${page.slice(at)}`;
+    const [, before] = /^<section id="(section-\d+)">/.exec(page.slice(at)) ?? [];
+    const entry = `<li class="pw-level-1"><a href="#${before}">`;
+    if (before) html = html.replace(entry, () => `<li class="pw-level-1"><a href="#section-figures">Figures</a></li>\n${entry}`);
+    if (!html.includes(FIGURE_STYLE)) html = html.replace("</head>", () => `${FIGURE_STYLE}\n</head>`);
+    // (The page is among the files too.)
+    const own = Object.entries(content.files).map(([name, text]) => [name, text === page ? html : text]);
+    return { ...content, html, files: { ...Object.fromEntries(own), ...files }, figures: [...content.figures, ...figures] };
   }
 
   // ------------------------------------------- the performance of a method
@@ -480,7 +627,7 @@ export function functions({ API_VERSION, PatworksError, REPORT_STYLE, escapeHTML
 
   // (The second line is for report-models.js.)
   return {
-    create, writeMethodPerformanceReport,
+    create, withFigures, writeMethodPerformanceReport,
     badOption, draft, reportError, settingsFile, textGiven, titleOf,
   };
 }
