@@ -489,12 +489,12 @@ if (whole) print("The inner folds divide the samples one by one, not in whole ba
 - Title: MC-UVE
 - Stage: select
 - Purpose: Removes wavelengths whose coefficients are unstable.
-- Use it when: Much of the spectrum is noise and you want to leave out the wavelengths whose regression coefficient changes from one part of the samples to the next. It fits PLS many times on random parts and compares the mean of each coefficient with its SD. It removes what is useless; it does not look for the fewest wavelengths.
+- Use it when: Much of the spectrum is noise and you want to leave out the wavelengths whose regression coefficient changes from one part of the samples to the next. It fits PLS many times on random parts and compares the mean of each coefficient with its SD. It removes what is useless; it does not look for the fewest wavelengths. Of several responses, a wavelength stays that is stable for one of them.
 - Not when: You leave numComponents at 2 while your model needs more: a coefficient can be very stable and still belong to the wrong wavelengths, and with topK the error can be several times that of plain PLS. The threshold of 1 removes little. Neighbours are stable together, so many wavelengths of one band stay. Give groupField when a sample has several scans.
 - Also called: monte carlo, uninformative variable elimination, stability, uve, variable selection, feature selection
 - Needs: response
 - Compare with: CARSSelector, FoldPLSSelector, selectionStability
-- Evidence: selectors_patworks.json#mcuve[moments equal per-draw PLS fits]; selectors_reference.json#beer.mcuve
+- Evidence: selectors_patworks.json#mcuve[moments equal per-draw PLS fits]; selectors_reference.json#beer.mcuve; responses_reference.json#steps.mcuve
 - Time: 38 s
 
 | Option | What it does | Unit | Default | Start with |

@@ -2396,7 +2396,7 @@
     "IntervalPLSSelector": "!470757b7 !8b11ca89",
     "CARSSelector": "!1c25218c !165ffaac",
     "CARSSelector(groups)": "!1c25218c !165ffaac",
-    "MCUVESelector": "!f05d1c9b !0a3cbae5",
+    "MCUVESelector": "c4f46e5b !0a3cbae5",
     "SPASelector": "77793310 0e7351c8",
     "CovSelSelector": "7e62bb78 !1e3dbad7",
     "RecursivePLSSelector": "!85dd8712 !7d216e1a",
@@ -4792,11 +4792,6 @@
    "code": "TOO_FEW_SAMPLES",
    "id": "patworks:classification:ClassSamples",
    "message": "Fitting without fold 1 of 2 (r 5, r 6, r 7, … 31 rows): Every modeled class requires at least three training rows. (patworks:classification:ClassSamples) {\"id\":\"patworks:classification:ClassSamples\",\"fold\":0}"
-  },
-  "f05d1c9b": {
-   "code": "SEVERAL_RESPONSES",
-   "id": null,
-   "message": "mcuveSelector() works with one response so far, and this dataset has 2 (\"first\", \"second\"): give it data.response(\"first\"). PATworks takes several."
   },
   "f0719754": {
    "code": "UNSUPPORTED_PIPELINE",

@@ -148,7 +148,7 @@ export const STEPS = {
   FoldPLSSelector: selector,
   IntervalPLSSelector: selector,
   CARSSelector: { ...selector, responses: 1, rows: byGroupField },
-  MCUVESelector: { ...selector, rows: byGroupField },
+  MCUVESelector: { ...selector, responses: "several", rows: byGroupField },
   SPASelector: { ...selector, learns: "x", response: "none" },
   CovSelSelector: { ...selector, responses: "several" },
   RecursivePLSSelector: { ...selector, responses: 1 },

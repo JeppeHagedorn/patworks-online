@@ -443,7 +443,7 @@ const REFUSES = {
   ...Object.fromEntries(Object.entries({ "pls (simpls)": () => pw.pls({ components: 2, algorithm: "simpls" }), "pls (dspls)": () => pw.pls({ components: 2, algorithm: "dspls" }), cls: () => pw.cls({ algorithm: "ls" }), pacls: () => pw.pacls(), huberPls: () => pw.huberPls({ components: 2 }), kernelPls: () => pw.kernelPls({ components: 2 }), locallyWeightedPls: () => pw.locallyWeightedPls({ components: 2, numNeighbors: 12 }), sport: () => pw.sport({ views: [[pw.snv()], []], components: [1, 1] }), predictorEnvelope: () => pw.predictorEnvelope({ dimension: 2 }) })
     .map(([name, model]) => [name, ({ cal }) => P(pw.selectFeatures({ features: [2, 9, 17, 30] }), model()).fit(cal)])),
   // ---- steps that learn them
-  ...Object.fromEntries(Object.entries({ eisc: () => pw.eisc(), oplec: () => pw.oplec(), foldPLSSelector: () => pw.foldPLSSelector(), intervalPLSSelector: () => pw.intervalPLSSelector({ width: 10, components: 2 }), carsSelector: () => pw.carsSelector({ numIterations: 8, numComponents: 2 }), mcuveSelector: () => pw.mcuveSelector({ numResamples: 20 }), recursivePLSSelector: () => pw.recursivePLSSelector() })
+  ...Object.fromEntries(Object.entries({ eisc: () => pw.eisc(), oplec: () => pw.oplec(), foldPLSSelector: () => pw.foldPLSSelector(), intervalPLSSelector: () => pw.intervalPLSSelector({ width: 10, components: 2 }), carsSelector: () => pw.carsSelector({ numIterations: 8, numComponents: 2 }), recursivePLSSelector: () => pw.recursivePLSSelector() })
     .map(([name, step]) => [name, ({ cal }) => P(step(), pw.pls({ components: 2 })).fit(cal)])),
   "featureUnion (a branch that learns them)": ({ cal }) => P(pw.featureUnion([["all", "passthrough"], ["picked", pw.foldPLSSelector({ topK: 3 })]]), pw.pls({ components: 2 })).fit(cal),
   "fitStep (eisc)": ({ cal }) => pw.fitStep(pw.eisc(), cal),
@@ -478,7 +478,6 @@ const REFUSES = {
   challengeModel: ({ test, model }) => pw.challengeModel(model, test, "offset", [0, 0.01], { limit: 0.5 }),
   // ---- variables and samples chosen by them
   carsSelect: ({ cal }) => pw.carsSelect(cal, { numIterations: 8, numComponents: 2 }),
-  mcuveSelect: ({ cal }) => pw.mcuveSelect(cal, { numResamples: 20, numComponents: 2 }),
   recursivePLS: ({ cal }) => pw.recursivePLS(cal),
   "selectSamples (on the references)": ({ cal }) => pw.selectSamples(cal, { count: 5, on: "y" }),
   plsSelectionWorkflow: ({ cal }) => pw.plsSelectionWorkflow({ numComponents: 2, topK: 5 })(cal, {}),
@@ -553,7 +552,7 @@ const SEVERAL = {
 };
 
 /** What learns all the responses at once: a model of several is another than those of each (see "A pls() of several responses", "Cross-validation" and what follows it), and so is a step. */
-const TOGETHER = ["osc", "oplsFilter", "directOrthogonalization", "covSelSelector", "covSel", "pls", "pipeline", "crossValidate", "imputedCrossValidate", "gridSearch", "randomSearch", "plsPathSearch", "nestedValidate", "permutationTest", "recipe", "fitCLS", "fitPACLS", "predictionGateway"];
+const TOGETHER = ["osc", "oplsFilter", "directOrthogonalization", "covSelSelector", "covSel", "mcuveSelector", "mcuveSelect", "pls", "pipeline", "crossValidate", "imputedCrossValidate", "gridSearch", "randomSearch", "plsPathSearch", "nestedValidate", "permutationTest", "recipe", "fitCLS", "fitPACLS", "predictionGateway"];
 
 /** Not given a dataset with references: factories of steps and models that need no fit to be known, designs, names, numbers and results of other functions. */
 const NO_DATA = `
@@ -1901,8 +1900,33 @@ for (const c of learned.covSel) {
   await refused("... more wavelengths than there are", () => pw.covSel(both, { topK: 6 }), "RANK_DEFICIENT", undefined, rank);
 }
 {
+  const { mcuve } = learned;
+  const options = { numResamples: mcuve.numResamples, sampleFraction: mcuve.sampleFraction, seed: mcuve.seed, topK: mcuve.topK, numComponents: mcuve.numComponents };
+  const alone = await pw.mcuveSelect(cal3, { ...options, returnSamples: true });
+  const model = await behind(pw.mcuveSelector(options));
+  const [step] = model.selectors;
+  const flat = (lists) => lists.flatMap(list);
+  check("mcuveSelect() of three responses against NumPy: means, deviations and scores of each, the variables kept", near(flat(alone.coefficientMean), mcuve.mean, 1e-11) && near(flat(alone.coefficientSD), mcuve.sd, 1e-11) && near(flat(alone.responseScores), mcuve.scores, 1e-9) && same([alone.selected.columns, alone.responseNames], [mcuve.kept, numbers.responseNames]));
+  check("... the score of a variable is the best of its three", same(list(alone.scores), list(alone.scores).map((_, j) => Math.max(...alone.responseScores.map((row) => row[j])))));
+  check("... and mcuveSelector() gives the same in a pipeline, whose predictions are NumPy's", ["scores", "responseScores", "coefficientMean", "coefficientSD"].every((key) => inWords(step[key]) === inWords(alone[key])) && same(step.columns, mcuve.kept) && near((await model.predict(test3)).values, mcuve.predictions, 1e-10));
+  // scoresReproducePLSSlopesAndFindKnownSignal, with the rows it drew and a pls() of three responses.
+  const slopes = [];
+  for (const rows of alone.sampleRows) slopes.push(list((await P(pw.pls({ components: 2 })).fit(cal3.take(rows))).coef));
+  const mean = slopes[0].map((_, k) => meanOf(slopes.map((b) => b[k])));
+  const sd = mean.map((m, k) => Math.sqrt(slopes.reduce((sum, b) => sum + (b[k] - m) ** 2, 0) / (slopes.length - 1)));
+  check("scoresReproducePLSSlopes: the moments of the coefficients of pls() on the rows it drew", near(flat(alone.coefficientMean), mean, 1e-12) && near(flat(alone.coefficientSD), sd, 1e-12) && alone.sampleRows.every((rows) => rows.length === 20) && alone.sampleIds.length === 30);
+  await indifferent("mcuveSelector()", pw.mcuveSelector(options), (m) => m.selectors[0].scores, 1e-8);
+  // responsewiseScoresIncludeMultipleResponses, on data of its form (its random numbers are MATLAB's).
+  const next = normals(77);
+  const X = Array.from({ length: 80 }, () => [...Array.from({ length: 5 }, next), 0]);
+  const y = X.map((row) => 4 * row[2] + 0.02 * next());
+  const f = await pw.mcuveSelect(matrixData(X, X.map((row, i) => [y[i], 10 * row[1] + 0.001 * row[0], 1])), { topK: 2, numComponents: 2, numResamples: 20 });
+  check("responsewiseScoresIncludeMultipleResponses", same([f.responseScores.length, f.responseScores[0].length, list(f.responseScores[2]), f.selected.columns, "sampleRows" in f], [3, 6, [0, 0, 0, 0, 0, 0], [1, 2], false]));
+  await refused("no response that varies", () => pw.mcuveSelect(matrixData(X, X.map(() => [1, 2]))), "SELECTION_FAILED", undefined, "patworks:featureSelection:MonteCarloResponse");
+}
+{
   // The routes: every fold, deletion and order of the references fits the step anew, on all responses.
-  const LEARNING = { osc: () => pw.osc({ numComponents: 1 }), oplsFilter: () => pw.oplsFilter(), directOrthogonalization: () => pw.directOrthogonalization(), covSelSelector: () => pw.covSelSelector({ topK: 5 }), featureUnion: () => pw.featureUnion([["all", "passthrough"], ["picked", [pw.snv(), pw.covSelSelector({ topK: 3 })]]]) };
+  const LEARNING = { osc: () => pw.osc({ numComponents: 1 }), oplsFilter: () => pw.oplsFilter(), directOrthogonalization: () => pw.directOrthogonalization(), covSelSelector: () => pw.covSelSelector({ topK: 5 }), mcuveSelector: () => pw.mcuveSelector({ numResamples: 12, topK: 12 }), featureUnion: () => pw.featureUnion([["all", "passthrough"], ["picked", [pw.snv(), pw.covSelSelector({ topK: 3 })]]]) };
   const AFTER = { pls: () => pw.pls({ components: 3 }), pcr: () => pw.pcr({ components: 3 }), mlr: () => pw.mlr(), lssvm: () => pw.lssvm(), knnRegression: () => pw.knnRegression({ neighbors: 3 }) };
   const foldIds = cal3.ids.map((_, i) => i % 5);
   const design = partition(foldIds);
@@ -2243,7 +2267,7 @@ console.log("\nWhat the contract says of three responses\n");
   }
   check(`the ${counted} steps and models that learn numbers say which function it is, and whether PATworks takes several (${ofPatworks} do not there either)`, counted + together.length >= 30 && !wrong.length, wrong.join("\n         "));
 
-  check("pls() learns several together, by \"ikpls1\" and \"ikpls2\", the steps as well, and the other models each by itself", same(together.sort(), ["CovSelSelector", "DirectOrthogonalization", "LSSVM", "OPLSFilter", "OSC", "knnRegression", "mlr", "pcr", "pls1"]) && contract.responsesRefusal(contract.planOf({ steps: [{ op: "SNV" }, { op: "pls1", algorithm: "ikpls2" }] }, "fit", { responses: NAMES }), NAMES) === null, together.join(", "));
+  check("pls() learns several together, by \"ikpls1\" and \"ikpls2\", the steps as well, and the other models each by itself", same(together.sort(), ["CovSelSelector", "DirectOrthogonalization", "LSSVM", "MCUVESelector", "OPLSFilter", "OSC", "knnRegression", "mlr", "pcr", "pls1"]) && contract.responsesRefusal(contract.planOf({ steps: [{ op: "SNV" }, { op: "pls1", algorithm: "ikpls2" }] }, "fit", { responses: NAMES }), NAMES) === null, together.join(", "));
   check("... and by the other two one so far, which are named as they are written", ["simpls", "dspls"].every((algorithm) => contract.responsesRefusal(contract.planOf({ steps: [{ op: "pls1", algorithm }] }, "fit", { responses: NAMES }), NAMES)?.message === `pls({ algorithm: "${algorithm}" }), unlike pls(), works with one response so far, and ${HAS}: give it data.response("Moisture"). PATworks takes several.`));
 
   // By name, as PATworks' help and source say it (the engine's models and steps, and the first of a later family).

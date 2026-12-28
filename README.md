@@ -2062,7 +2062,8 @@ error identifiers (`patworks:featureSelection:CARSSchedule`, `CARSDraw`,
 `MonteCarloRank`, `MonteCarloEmpty`, `ProjectionRank`, ...; typed codes
 `INVALID_OPTION`, `NO_GROUPS`, `SELECTION_FAILED`, `NON_FINITE` on their
 own, `INVALID_STEP` / `CV_FAILED` inside a pipeline). Indices are 0-based
-(`startIndex: 0` is PATworks' `StartIndex=1`).
+(`startIndex: 0` is PATworks' `StartIndex=1`). MC-UVE takes
+[several responses](#several-responses) together, CARS one, as in PATworks.
 
 - **CARS** (Li, Liang, Xu & Cao 2009): each of `numIterations` rounds (50)
   draws `round(units × sampleFraction)` units (0.8) without replacement, fits
@@ -11714,9 +11715,7 @@ identifiers. Indices and fold numbers are 0-based.
   elsewhere than MATLAB's), and the port draws the k units as the first k
   of the sorted order of n `rand` draws (see
   *Variable selection: CARS, MCUVE, SPA*). The distributions match; the
-  selected variables for a given seed do not. CARS and MC-UVE take one
-  response in JavaScript (MC-UVE's Rust `McuveSelector` takes several, as
-  PATworks). `groupField` names the dataset's groups or a column of
+  selected variables for a given seed do not. `groupField` names the dataset's groups or a column of
   `dataset.samples`, one for all steps of a pipeline (PATworks: any Metadata
   field per step), and is not checked with `isvarname`. PATworks' fold-Gram engine for the CARS RMSECV and batched
   PLS1 for MC-UVE are not ported: each fit is exact (PATworks' fast paths

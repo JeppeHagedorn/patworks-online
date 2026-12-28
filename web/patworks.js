@@ -13304,6 +13304,7 @@ export function carsSelector(options = {}) {
  * Li & Shao 2008): `numResamples` (100) PLS models (`numComponents` 2,
  * `scale` false) on random `sampleFraction` (0.75) subsets of the rows (or
  * groups); each variable scores |mean coefficient| / SD over the subsets.
+ * Of several responses, fitted together, the best score counts.
  * Keeps the `topK` best, or the scores strictly above `threshold` (default
  * 1); constant variables are never kept. `seed`, `groupField` and
  * `returnSamples` as in carsSelector(). Refitted on every training fold.
@@ -13406,6 +13407,8 @@ function variableSelectorDetails(kind, d, columnOf, axisOf, ids) {
   }
   if (kind === "MCUVESelector") {
     const scores = Float64Array.from(d.featureScores, selectorNumber);
+    const byResponse = (rows) => rows.map((row) => Float64Array.from(row, selectorNumber));
+    const ofEach = (rows) => (rows.length > 1 ? byResponse(rows) : byResponse(rows)[0]);
     // The ranking, by the selection's rule (scoreSupportMask): descending
     // score; scores within 1e-10 of the largest finite magnitude of each
     // other are ties and keep column order.
@@ -13420,8 +13423,9 @@ function variableSelectorDetails(kind, d, columnOf, axisOf, ids) {
     const order = byValue.slice().sort((a, b) => tieOf.get(a) - tieOf.get(b) || a - b);
     return {
       scores,
-      coefficientMean: Float64Array.from(d.coefficientMean[0], selectorNumber),
-      coefficientSD: Float64Array.from(d.coefficientSD[0], selectorNumber),
+      ...(d.responseScores.length > 1 ? { responseScores: byResponse(d.responseScores) } : {}),
+      coefficientMean: ofEach(d.coefficientMean),
+      coefficientSD: ofEach(d.coefficientSD),
       path: order.map((j, rank) => ({ rank: rank + 1, column: columnOf[j], axis: axisOf(columnOf[j]), score: scores[j] })),
       ...samples(d.sampleRows),
     };
@@ -13463,6 +13467,9 @@ async function fitVariableSelector(step, dataset, needsResponse) {
   } catch (error) {
     throw variableSelectorError(error);
   }
+  // (y is that of one response: CARS refuses several there.)
+  const Y = !needsResponse ? new Float64Array(0) : resolved.op === "MCUVESelector" ? dataset.Y : dataset.y;
+  const names = dataset.responseNames;
   requireFinite(dataset, { response: needsResponse });
   const groups = selectorGroupCodes([step], dataset);
   // viaExtras has loaded the extras module: no await before the engine
@@ -13471,7 +13478,7 @@ async function fitVariableSelector(step, dataset, needsResponse) {
   let out;
   try {
     out = JSON.parse(
-      xengine().fitVariableSelector(strictJSON(op, { step: op, ...options }), dataset.X, needsResponse ? dataset.y : new Float64Array(0), dataset.rows, dataset.cols, groups),
+      xengine().fitVariableSelector(strictJSON(op, { step: op, ...options }), dataset.X, Y, dataset.rows, dataset.cols, groups, Y.length > dataset.rows ? names.length : undefined),
     );
   } catch (error) {
     throw variableSelectorError(error);
@@ -13484,6 +13491,7 @@ async function fitVariableSelector(step, dataset, needsResponse) {
     selected: { columns: kept, axis: Float64Array.from(kept, (j) => dataset.axis[j]) },
     supportMask: out.support,
     axis: Float64Array.from(dataset.axis),
+    ...(Y.length > dataset.rows ? { responseNames: names } : {}),
     ...variableSelectorDetails(out.kind, out.details, columns, (j) => dataset.axis[j], dataset.ids),
   };
 }
@@ -13507,12 +13515,14 @@ export function carsSelect(...args) {
 
 /**
  * MC-UVE on its own (patworks.featureSelection.MCUVESelector fitted on
- * `dataset`, one response); options as mcuveSelector(). Returns { kind,
+ * `dataset`, one response or several); options as mcuveSelector(). Returns { kind,
  * options, selected, supportMask, scores (FeatureScores: |mean| / SD per
  * variable; 0 for a constant variable, Infinity for a nonzero coefficient
  * that never varies), coefficientMean, coefficientSD, path (the variables
  * ranked by score: { rank, column, axis, score }), and with returnSamples
- * sampleRows / sampleIds }.
+ * sampleRows / sampleIds }. Of several responses scores holds the best of
+ * each variable, and responseNames, responseScores, coefficientMean and
+ * coefficientSD have an entry for each response.
  */
 export function mcuveSelect(...args) {
   const run = async (dataset, options = {}) => fitVariableSelector(mcuveSelector(options), dataset, true);
