@@ -10386,9 +10386,10 @@ function conformalOptions(options) {
  * model's predict(dataset, { coverage }) returns the point predictions with
  * lower and upper limits: half-width the ceil((m + 1) coverage)-th smallest
  * of the m calibration scores (infinite when that exceeds m, e.g. below 19
- * scores at 0.95). Options: coverage (0.95), method ("marginal"; "joint"
- * scales by the training responses' SD, the same interval for one
- * response), calibrationFraction (0.25), seed (2300), groups (false; true,
+ * scores at 0.95). Options: coverage (0.95), method ("marginal": each response
+ * is covered by itself; "joint": all responses of a sample are covered
+ * together, with widths in proportion to their SD in the training rows; the
+ * same interval for one response), calibrationFraction (0.25), seed (2300), groups (false; true,
  * or the name of a column, keeps each group of the dataset on one side of the
  * split and scores each calibration group by its largest residual).
  *
@@ -10449,8 +10450,12 @@ class ConformalTemplate {
   // (`oneDataset`: both are rows of one, which tells its groups apart by their names, as a cross-validation does.)
   async #fitCalibration(training, calibration, options = {}, oneDataset = false) {
     const o = workflowOptions("fitCalibration", options, ["calibrationGroups"]);
-    for (const [what, d] of [["training", training], ["calibration", calibration]]) {
-      if (!(d instanceof Dataset)) throw new PatworksError("INVALID_OPTION", `fitCalibration needs ${what} rows as a dataset.`);
+    for (const [what, d] of [["training", training], ["calibration", calibration]]) if (!(d instanceof Dataset)) throw new PatworksError("INVALID_OPTION", `fitCalibration needs ${what} rows as a dataset.`);
+    // The responses of the model are those of the training rows, which the others have by name.
+    const { responseNames: names } = training;
+    if (names.length > 1) calibration = calibration.response(names);
+    else onePredicted(calibration, "calibration", "training", training.responseName);
+    for (const d of [training, calibration]) {
       checkInput(planOf(this.template, "splitConformal"), d, { response: true });
     }
     if (!sameAxis(training.axis, calibration.axis)) throw uncertaintyError("patworks:estimator:FeatureMismatch", "Proper training and calibration widths must agree.");
@@ -10477,7 +10482,7 @@ class ConformalTemplate {
     try {
       const predicted = await model.predict(calibration);
       told = (predicted.warnings ?? []).map((text) => `The calibration rows: ${text}`);
-      handle = new (xengine().ConformalCalibration)(this.options.method, training.y, calibration.y, predicted.values, 1, calGroups ? stableCodes(calGroups) : new Uint32Array(0));
+      handle = new (xengine().ConformalCalibration)(this.options.method, training.Y, calibration.Y, predicted.values, names.length, calGroups ? stableCodes(calGroups) : new Uint32Array(0));
     } catch (error) {
       model.dispose();
       throw uncertaintyFailure(error, "FIT_FAILED");
@@ -10517,8 +10522,8 @@ class FittedConformal {
     this.model = model;
     this.handle = handle;
     this.axis = model.axis;
-    this.responseName = model.responseName;
-    this.responseUnit = model.responseUnit;
+    Object.assign(this, responsesOf(model));
+    // (Sorted for each response of several, row by row; "joint" has one score for all.)
     this.calibrationScores = Float64Array.from(handle.scores);
     this.calibrationCount = handle.count;
     this.calibrationUnit = handle.grouped ? "groups" : "rows";
@@ -10572,7 +10577,11 @@ class FittedConformal {
     return references;
   }
 
-  /** The interval half-width at `coverage`: { quantileRank, quantile, width, unbounded }. */
+  /**
+   * The interval half-width at `coverage`: { quantileRank, quantile, width,
+   * unbounded }. Of several responses `width` has one for each, and so has
+   * `quantile`, or with "joint", where it is in SDs, one for all.
+   */
   interval(coverage = this.coverage) {
     this.#live();
     probability(coverage, "coverage");
@@ -10582,14 +10591,18 @@ class FittedConformal {
     } catch (error) {
       throw uncertaintyFailure(error, "INVALID_OPTION");
     }
-    return { coverage, quantileRank: out[0], unbounded: out[1] === 1, quantile: out[2], width: out[3] };
+    const of = (values) => (values.length > 1 ? values : values[0]);
+    const q = this.responseNames?.length ?? 1;
+    return { coverage, quantileRank: out[0], unbounded: out[1] === 1, quantile: of(out.slice(2, -q)), width: of(out.slice(-q)) };
   }
 
   /**
    * Point predictions of `dataset` with their interval: { ids, values,
    * lower, upper, coverage, method, quantileRank, quantile, width,
    * unbounded, calibrationCount, calibrationUnit }, and `warnings` as the
-   * predict() of its pipeline. evaluate() scores it as any predictions. options: coverage (default: the template's).
+   * predict() of its pipeline. evaluate() scores it as any predictions. Of
+   * several responses values, lower and upper are row by row, and
+   * .response("Fat") gives all this of one. options: coverage (default: the template's).
    */
   async predict(dataset, options = {}) {
     const o = workflowOptions("predict", options, ["coverage"]);
@@ -10597,6 +10610,7 @@ class FittedConformal {
     const info = this.interval(o.coverage ?? this.coverage);
     this.#takes(dataset);
     const point = await this.model.predict(dataset);
+    if (this.responseNames) return severalPart.now.intervalsOf(point, { method: this.method, ...info, calibrationCount: this.calibrationCount, calibrationUnit: this.calibrationUnit });
     return Object.freeze({
       ids: point.ids,
       values: point.values,

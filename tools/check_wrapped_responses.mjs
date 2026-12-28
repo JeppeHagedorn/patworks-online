@@ -1,7 +1,8 @@
 // Models of several responses that combine or correct other models, or take the
 // responses as concentrations, through the public API: cls() and pacls() in a
 // pipeline,
-// predictionEnsemble().
+// predictionEnsemble(),
+// splitConformal().
 //
 // Each is held to (a) PATworks' own tests of several responses, where it has
 // one; (b) NumPy and SciPy, written from the definitions
@@ -194,6 +195,65 @@ console.log("\npredictionEnsemble()\n");
   await refused("... a score without one of its responses", () => weighted.score(test.response(0)), "UNKNOWN_RESPONSE", "score() needs the references of all that the model predicts");
   weighted.dispose();
   await refused("... and what was disposed", () => weighted.score(test), "STALE_HANDLE", "disposed");
+}
+
+// ------------------------------------------------------------ splitConformal
+
+console.log("\nsplitConformal()\n");
+{
+  // ConformalExpansionTest.m, its data()
+  const curve = (ts) => ts.map((t) => [t, t * t]);
+  const ts = Array.from({ length: 20 }, (_, i) => -1 + (2 * i) / 19);
+  const tc = [-0.9, -0.4, 0.1, 0.5, 0.95];
+  const more = [0.1, 0.2, 0.4, 0.8, 1.6];
+  const base = await pls(1).fit(matrixData(curve(ts), ts.map((t) => [2 * t])));
+  const yc = Array.from((await base.predict(matrixData(curve(tc), tc.map(() => [0]), "c"))).values, (v, i) => v + more[i]);
+  const train = matrixData(curve(ts), ts.map((t) => [2 * t, 20 * t]));
+  const query = matrixData(curve([-0.7, 0.3, 0.8]), [[0, 0], [0, 0], [0, 0]], "q");
+  const widths = (p) => list(p.upper.map((v, k) => v - p.lower[k]));
+  const marginal = await pw.splitConformal(pls(1), { coverage: 0.8 }).fitCalibration(train, matrixData(curve(tc), yc.map((v) => [v, 10 * v]), "c"));
+  const p = await marginal.predict(query);
+  check("multiresponseMarginalIntervalsKeepResponseUnits: widths 3.2 and 32", close(widths(p), [3.2, 32, 3.2, 32, 3.2, 32], 2e-10) && same([p.rows, p.cols, p.responseNames], [3, 2, ["y1", "y2"]]) && close(p.width, [1.6, 16], 1e-10), JSON.stringify(widths(p)));
+  const joint = await pw.splitConformal(pls(1), { coverage: 0.5, method: "joint" }).fitCalibration(train, matrixData(curve(tc), yc.map((v, i) => [v, 20 * tc[i] + 10 * more[4 - i]]), "c"));
+  const j = await joint.predict(query);
+  check('jointScoresCalibrateAllResponsesTogether: widths 1.6 and 16, one score for a row', close(widths(j), [1.6, 16, 1.6, 16, 1.6, 16], 2e-10) && j.method === "joint" && joint.calibrationScores.length === 5 && typeof j.quantile === "number", JSON.stringify(widths(j)));
+
+  // NumPy
+  const wanted = reference.conformal;
+  const [proper, others] = [cal.take([...Array(14).keys()]), cal.take(Array.from({ length: 12 }, (_, i) => 14 + i))];
+  const fitted = await pw.splitConformal(pls(3), { coverage: 0.8 }).fitCalibration(proper, turned(others));
+  const together = await pw.splitConformal(pls(3), { coverage: 0.8, method: "joint" }).fitCalibration(proper, others);
+  const [q, t] = [await fitted.predict(test), await together.predict(test)];
+  const off = { predictions: apart(q.values, wanted.predictions), scores: apart(fitted.calibrationScores, wanted.scores), widths: apart(q.width, wanted.marginal), "joint widths": apart(t.width, wanted.joint), "joint score": Math.abs(t.quantile / wanted.jointQuantile - 1) };
+  check(`NumPy, with the calibration rows' responses in another order: ${Object.entries(off).map(([name, v]) => `${name} ${v.toExponential(1)}`).join(", ")} (limit ${LIMIT})`, Object.values(off).every((v) => v <= LIMIT) && q.quantileRank === 11 && same(list(q.quantile), list(q.width)));
+  check("the limits are a width on either side of each response's value", q.values.every((v, k) => q.lower[k] === v - q.width[k % 3] && q.upper[k] === v + q.width[k % 3]) && same([fitted.responseNames, fitted.responseUnits, fitted.calibrationCount, fitted.responseScale.length], [NAMES, UNITS, 12, 3]));
+
+  const lactate = q.response("Lactate");
+  const oneConformal = await pw.splitConformal(P(pw.cls({ algorithm: "ls" }))).fit(cal.response("Lactate"));
+  const oneAlone = await oneConformal.predict(test);
+  check(".response() gives one with the fields of a model of one", same(Object.keys(lactate).sort(), Object.keys(oneAlone).sort()) && lactate.responseName === "Lactate" && lactate.width === q.width[1] && same(list(lactate.lower), ofColumn(q.lower, 1)), Object.keys(lactate).join(", "));
+  const copied = await pw.evaluate(test, q);
+  check("evaluate() scores the predictions, and score() is its R²", Math.abs((await fitted.score(test)) - copied.r2) < 1e-14 && (await fitted.score(turned(test))) === (await fitted.score(test)));
+
+  // The split of fit(), whole batches, and too few rows
+  const batches = new pw.Dataset({ ...cal, groups: cal.ids.map((_, i) => `b${Math.floor(i / 2)}`), groupName: "Batch" });
+  const [whole, ofOne] = [await pw.splitConformal(pls(2), { groups: true, coverage: 0.5 }).fit(batches), await pw.splitConformal(pls(2), { groups: true, coverage: 0.5 }).fit(batches.response(0))];
+  const model = await pls(2).fit(batches.take(whole.trainingIndices));
+  const errors = Array.from((await model.predict(batches.take(whole.calibrationIndices))).values, (v, k) => Math.abs(batches.Y[3 * whole.calibrationIndices[Math.floor(k / 3)] + (k % 3)] - v));
+  const largest = [...new Set(whole.calibrationIndices.map((i) => batches.groups[i]))].map((g) => [0, 1, 2].map((k) => Math.max(...whole.calibrationIndices.flatMap((i, place) => (batches.groups[i] === g ? [errors[3 * place + k]] : [])))));
+  check("groupCalibrationUsesIndependentGroupMaxima: of each response, on the split of one", same([whole.trainingIndices, whole.calibrationIndices], [ofOne.trainingIndices, ofOne.calibrationIndices]) && whole.calibrationUnit === "groups" && [0, 1, 2].every((k) => same(ofColumn(whole.calibrationScores, k), largest.map((row) => row[k]).sort((a, b) => a - b))));
+  const wide = await fitted.predict(test, { coverage: 0.95 });
+  check("unattainableFiniteQuantileReturnsUnboundedIntervals, for all", wide.unbounded && list(wide.width).every((v) => v === Infinity) && wide.lower.every((v) => v === -Infinity) && wide.response(1).width === Infinity);
+  const around = await (await pw.splitConformal(pw.predictionEnsemble([pls(2), pls(3)]), { coverage: 0.8 }).fitCalibration(proper, others)).predict(test);
+  const inside = await (await pw.predictionEnsemble([pls(2), pls(3)]).fit(proper)).predict(test);
+  check("around an ensemble it predicts as the ensemble", same(list(around.values), list(inside.values)) && around.width.length === 3);
+
+  // What it refuses
+  const template = pw.splitConformal(pls(2));
+  await refused("calibration rows without one of the responses", () => template.fitCalibration(proper, others.response(["Glucose", "Cells"])), "UNKNOWN_RESPONSE", "Lactate");
+  await refused("... with several beside a model of one", () => template.fitCalibration(proper.response(0), others), "SEVERAL_RESPONSES", 'training only "Glucose": choose it with calibration.response("Glucose")');
+  await refused("... a missing reference", () => template.fit(lacking), "NON_FINITE", "C3");
+  await refused("... a model with a fixed library, which predicts one component", () => pw.splitConformal(P(pw.cls({ pureSpectra: [Array.from({ length: channels }, (_, k) => 1 + k)] }))).fit(cal), "SEVERAL_RESPONSES", "3 responses");
 }
 
 console.log(failures ? `\n${failures} failed` : "\nAll checks of combined and corrected models of several responses passed");

@@ -11,12 +11,12 @@
 - Needs: response, new spectra
 - Script name: splitConformal
 - Compare with: bootstrapPLS, PredictionEnsemble
-- Evidence: uncertainty_patworks.json#conformal; uncertainty_reference.json#conformal
+- Evidence: uncertainty_patworks.json#conformal; uncertainty_reference.json#conformal; wrapped_responses_reference.json#conformal
 
 | Option | What it does | Unit | Start with |
 | --- | --- | --- | --- |
 | coverage | Share of new samples whose true value should lie inside | | 0.95 |
-| method | "joint" counts for several responses; the same as "marginal" for one | | "marginal" |
+| method | Of several responses "marginal" covers each by itself, "joint" all of a sample together, as a rule with wider intervals; the same for one | | "marginal" |
 | calibrationFraction | Share of the calibration samples set aside to set the width | | 0.25; more with few samples |
 | seed | Which samples are set aside | | 2300 |
 | groups | Keeps the scans of a batch together: true for the batches of the data, or the name of another column of the samples | | true when samples were scanned more than once |

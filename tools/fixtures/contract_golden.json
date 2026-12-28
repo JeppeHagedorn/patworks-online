@@ -2305,29 +2305,29 @@
     "ensemble(cvWeighting)"
    ],
    "rows": {
-    "pls": "c4f46e5b 3a5aca0a 3ba681e5 a4828fbd 41a275f4 7690c46d !040b5d99 !f628fee5 !f628fee5",
-    "pls(em)": "c4f46e5b 82c04c28 2de2b9c3 a4828fbd 41a275f4 7690c46d !040b5d99 !f628fee5 !f628fee5",
-    "pls(simpls)": "!437202c0 !437202c0 !437202c0 !437202c0 !437202c0 !4413b156 !040b5d99 !437202c0 !437202c0",
-    "pls(dspls)": "!3757e67a !3757e67a !3757e67a !3757e67a !3757e67a !b9377fa8 !040b5d99 !3757e67a !3757e67a",
-    "pcr": "!f628fee5 !f628fee5 !f628fee5 !f628fee5 !f628fee5 !ba123489 !040b5d99 !f628fee5 !f628fee5",
-    "mlr": "!0fb5a5cd !0fb5a5cd !0fb5a5cd !0fb5a5cd !0fb5a5cd !2d42c9e1 !040b5d99 !0fb5a5cd !0fb5a5cd",
+    "pls": "c4f46e5b 3a5aca0a 3ba681e5 a4828fbd 41a275f4 7690c46d 2c5a841e !f628fee5 !f628fee5",
+    "pls(em)": "c4f46e5b 82c04c28 2de2b9c3 a4828fbd 41a275f4 7690c46d 2c5a841e !f628fee5 !f628fee5",
+    "pls(simpls)": "!437202c0 !437202c0 !437202c0 !437202c0 !437202c0 !4413b156 !437202c0 !437202c0 !437202c0",
+    "pls(dspls)": "!3757e67a !3757e67a !3757e67a !3757e67a !3757e67a !b9377fa8 !3757e67a !3757e67a !3757e67a",
+    "pcr": "!f628fee5 !f628fee5 !f628fee5 !f628fee5 !f628fee5 !ba123489 !f628fee5 !f628fee5 !f628fee5",
+    "mlr": "!0fb5a5cd !0fb5a5cd !0fb5a5cd !0fb5a5cd !0fb5a5cd !2d42c9e1 !0fb5a5cd !0fb5a5cd !0fb5a5cd",
     "plsda": "b52698e0 3b36bfe1 640f8b6b 12957c48 4eb6b6bc e9a40de1 !4f208271 !4b03ce15 !4b03ce15",
     "plsda(em)": "b52698e0 cab06c3a 42dff106 12957c48 4eb6b6bc e9a40de1 !4f208271 !4b03ce15 !4b03ce15",
     "simca": "3040de91 4a7adfa3 d0a1d257 3ff5a64a 908332be 902d95f1 !4f208271 !4b03ce15 !4b03ce15",
     "knn": "6bc6fa7e 02d8de03 4d73afa5 77cb90da d989ed7a 3af1689a !4f208271 !4b03ce15 !4b03ce15",
     "discriminantAnalysis": "46b3df91 8adc92d7 5b052467 12957c48 0025b14e e9a40de1 !4f208271 !4b03ce15 !4b03ce15",
-    "knnRegression": "!99c15238 !99c15238 !99c15238 !99c15238 !99c15238 !fee7803e !040b5d99 !99c15238 !99c15238",
-    "cls": "8224895a 7fdbdf0d 840751b3 0202b93f e24e0219 30d88864 !040b5d99 !f628fee5 !f628fee5",
-    "pacls": "8224895a 7fdbdf0d 840751b3 0202b93f e24e0219 30d88864 !040b5d99 !f628fee5 !f628fee5",
+    "knnRegression": "!99c15238 !99c15238 !99c15238 !99c15238 !99c15238 !fee7803e !99c15238 !99c15238 !99c15238",
+    "cls": "8224895a 7fdbdf0d 840751b3 0202b93f e24e0219 30d88864 d78e65aa !f628fee5 !f628fee5",
+    "pacls": "8224895a 7fdbdf0d 840751b3 0202b93f e24e0219 30d88864 d78e65aa !f628fee5 !f628fee5",
     "cls(library)": "5ee429ae !3c18da73 !3c18da73 !3c18da73 !3c18da73 !93e98b1f !3c18da73 !f628fee5 !f628fee5",
     "pacls(library)": "5ee429ae !3c18da73 !3c18da73 !3c18da73 !3c18da73 !93e98b1f !3c18da73 !f628fee5 !f628fee5",
     "huberPls": "!caa8d865 !caa8d865 !caa8d865 !caa8d865 !caa8d865 !a93cc209 !caa8d865 !caa8d865 !caa8d865",
-    "kernelPls": "!5d874cf6 !5d874cf6 !5d874cf6 !5d874cf6 !5d874cf6 !907bf7cc !040b5d99 !5d874cf6 !5d874cf6",
-    "lwpls": "!242f7290 !242f7290 !242f7290 !242f7290 !242f7290 !287460c6 !040b5d99 !242f7290 !242f7290",
-    "lssvm": "!f264e683 !f264e683 !f264e683 !f264e683 !f264e683 !eaae1a4f !040b5d99 !f264e683 !f264e683",
+    "kernelPls": "!5d874cf6 !5d874cf6 !5d874cf6 !5d874cf6 !5d874cf6 !907bf7cc !5d874cf6 !5d874cf6 !5d874cf6",
+    "lwpls": "!242f7290 !242f7290 !242f7290 !242f7290 !242f7290 !287460c6 !242f7290 !242f7290 !242f7290",
+    "lssvm": "!f264e683 !f264e683 !f264e683 !f264e683 !f264e683 !eaae1a4f !f264e683 !f264e683 !f264e683",
     "sport": "!8b5846d4 !8b5846d4 !8b5846d4 !8b5846d4 !8b5846d4 !d11261f2 !8b5846d4 !8b5846d4 !8b5846d4",
     "predictorEnvelope": "!b8f8f2fa !b8f8f2fa !b8f8f2fa !b8f8f2fa !b8f8f2fa !2892a428 !b8f8f2fa !b8f8f2fa !b8f8f2fa",
-    "ensemble": "!f628fee5 !f628fee5 !f628fee5 !f628fee5 !f628fee5 !ba123489 !040b5d99 !4b03ce15 !4b03ce15"
+    "ensemble": "!f628fee5 !f628fee5 !f628fee5 !f628fee5 !f628fee5 !ba123489 !f628fee5 !4b03ce15 !4b03ce15"
    }
   },
   "a step, several responses": {
@@ -2617,11 +2617,6 @@
    "code": "NO_SUCCESSFUL_CANDIDATES",
    "id": "patworks:modelSelection:NoSuccessfulCandidates",
    "message": "All 1 candidates failed. First failure [UNSUPPORTED_PIPELINE]: OPLSFilter is not available in simca(): it learns its directions from a numeric response, and a simca() pipeline is fitted on class labels. EPO and GLSW (which learn no response) may stay; OSC, OPLSFilter and DirectOrthogonalization work in pipelines ending with pls(), pcr(), mlr(), knnRegression(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm(), sport(), cls(), pacls() or another regression model of the Library, with fit, predict, crossValidate, gridSearch, permutationTest and nestedValidate. (patworks:modelSelection:NoSuccessfulCandidates)"
-  },
-  "040b5d99": {
-   "code": "SEVERAL_RESPONSES",
-   "id": null,
-   "message": "splitConformal() works with one response so far, and this dataset has 2 (\"first\", \"second\"): give it data.response(\"first\"). PATworks takes several."
   },
   "05d19e21": {
    "code": "FLAT_SPECTRUM",

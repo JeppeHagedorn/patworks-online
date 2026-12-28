@@ -842,7 +842,7 @@ export const ROUTES = {
   nestedValidate: { refits: true, through: "gridSearch" },
   splitConformal: {
     refits: true,
-    responses: SO_FAR,
+    responses: "several",
     missing: "step",
     kinds: REGRESSORS,
     notTaken: {

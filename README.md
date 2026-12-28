@@ -7709,6 +7709,22 @@ const lab = pw.datasets.withReferences(spectra, files["lab.csv"], { response: ["
 
   Every member must learn all responses: `cls()` with `pureSpectra`, which
   predicts one component, is refused.
+- **Intervals.** `splitConformal()` gives each response its own width, in its
+  own unit. With `method: "marginal"` each is covered by itself in the share of
+  samples that you ask for; with "joint" all of a sample are covered together,
+  by the largest of its errors in units of the SD of each response, so the
+  intervals are wider as a rule:
+
+  ```js
+  const around = pw.splitConformal(pw.pipeline(pw.snv(), pw.pls({ components: 4 })), { coverage: 0.8, method: "joint" });
+  const sure = await (await around.fit(complete.role("calibration"))).predict(complete.role("test"));
+  sure.width;                                                 // a half-width for each response
+  sure.lower[i * sure.cols + j]; sure.response("Fat").lower;  // row i, response j; or those of one
+  ```
+
+  `quantile` is the same list, or with "joint" the one score behind them, in SDs.
+  `fitCalibration(training, calibration)` finds the responses of the second by
+  name.
 - **Recipes and export.** `recipe()` writes the responses with their units
   (`input.responses`, and `response` null), and `openRecipe()` reads them; the
   recipe says that it needs a version which knows them
@@ -9423,7 +9439,7 @@ r.summary[0].deltaRMSE; r.intervals;        // DeltaRMSE, DeltaMAE, DeltaBias wi
   scores at 0.95: beer's 40 rows at the defaults give 10 scores, an
   unbounded interval, as in PATworks). `groups: true` (or the name of a
   column) keeps each group of the dataset on one side and scores a calibration group by its largest
-  residual; `method: "joint"` scales by the training responses' SD (the
+  residual; `method: "joint"` covers [several responses](#several-responses) together (the
   same interval for one response). `evaluate()` scores the result as any
   predictions; `score(dataset, { weights })` is the point model's R²;
   `describe()` records the template, options, rows and `warnings`.
@@ -12068,13 +12084,12 @@ identifiers. Indices and fold numbers are 0-based.
   OPLSFilter, DO, EISC without `constituentSpectra`, OPLEC) is refused up
   front with `patworks:preprocessing:MissingResponse`, the error PATworks'
   first fit raises.
-- **splitConformal wraps pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm(), sport(), cls(), pacls(), knnRegression(), predictorEnvelope(), svr(), randomForestRegressor() and gradientBoostingRegressor() pipelines, and a predictionEnsemble() of them, one response** (PATworks wraps any regressor). `GroupField` is `groups:
+- **splitConformal wraps pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm(), sport(), cls(), pacls(), knnRegression(), predictorEnvelope(), svr(), randomForestRegressor() and gradientBoostingRegressor() pipelines, and a predictionEnsemble() of them** (PATworks wraps any regressor). `GroupField` is `groups:
   true` (the dataset's groups); `SampleMetadataFields` and arbitrary MATLAB
   estimators are not ported; `predict` returns the intervals with the point
   predictions (`predictInterval` is the same call; the point predictions
   alone are `fitted.model.predict`). `warnings` (groups split across the
-  two parts while `groups` is false) is not in PATworks. The Rust `conformal` module scores
-  several responses (marginal and joint); the JavaScript pipelines have one.
+  two parts while `groups` is false) is not in PATworks.
   A fitted model is kept by `describe()` and refitted, not saved.
 - **limitOfDetection and pairedModelComparison.** `limitOfDetection` takes
   one response so far (`Response` can only be 1); `Metadata`,

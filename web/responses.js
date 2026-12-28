@@ -27,6 +27,27 @@ export function functions({ checkFoldGroups, checkSplitGroups, classMetric, Clas
   const predictionsOf = (ids, values, { responseNames, responseUnits }, warnings = []) =>
     Object.freeze(Object.assign(Object.create(severalPredictions), { ids, values, rows: ids.length, cols: responseNames.length, responseNames, responseUnits, ...(warnings.length ? { warnings } : {}) }));
 
+  /** What an interval says of one response alone: its value in the place of a list with one for each. */
+  const OF_EACH = ["quantile", "width"];
+  /** Predictions of several responses with their limits (splitConformal): .response() gives one as a conformal model of it does. */
+  const severalIntervals = Object.create(severalPredictions, {
+    response: {
+      value(which) {
+        const [j] = responsePositions(this, which);
+        const { rows, cols, responseNames, responseUnits, ...all } = this;
+        const own = Object.fromEntries(Object.entries(all).map(([key, v]) => [key, ["values", "lower", "upper"].includes(key) ? column(v, cols, j) : OF_EACH.includes(key) && typeof v !== "number" ? v[j] : v]));
+        return Object.freeze({ ...own, responseName: responseNames[j], responseUnit: responseUnits[j] });
+      },
+    },
+  });
+
+  /** `point`, the predictions of several responses, with `lower` and `upper`, which are `info.width` of each response away, and the rest of `info`. */
+  const intervalsOf = (point, info) => {
+    const { ids, values, rows, cols, responseNames, responseUnits, warnings } = point;
+    const limit = (sign) => values.map((v, k) => v + sign * info.width[k % cols]);
+    return Object.freeze(Object.assign(Object.create(severalIntervals), { ids, values, lower: limit(-1), upper: limit(1), rows, cols, responseNames, responseUnits, ...info, ...(warnings?.length ? { warnings: warnings.slice() } : {}) }));
+  };
+
   /** The metrics of patworks.metrics.evaluate, which are averaged over the responses. */
   const AVERAGED = ["rmse", "mse", "mae", "r2", "rpd", "rpdsep", "sep", "syx", "slope"];
 
@@ -661,5 +682,5 @@ export function functions({ checkFoldGroups, checkSplitGroups, classMetric, Clas
     return [`${lacking.length} of ${splits.length} splits test samples of a class that is not among their training samples (${lacking.slice(0, 5).join("; ")}${more}), which no model can predict.`];
   }
 
-  return { byRows, classified, crossValidate, crossValidateSplits, evaluate: evaluateSeveral, fit, isFitted: (model) => model instanceof FittedSeveralPipeline, mixedUnits, predictionsOf, referencesOf, searchScores, sharedFits, together, unlearned, unscored };
+  return { byRows, classified, crossValidate, crossValidateSplits, evaluate: evaluateSeveral, fit, intervalsOf, isFitted: (model) => model instanceof FittedSeveralPipeline, mixedUnits, predictionsOf, referencesOf, searchScores, sharedFits, together, unlearned, unscored };
 }
