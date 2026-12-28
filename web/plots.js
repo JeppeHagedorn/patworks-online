@@ -2658,11 +2658,177 @@ export function functions({ Dataset, PatworksError, engineCall, fitSteps, format
     };
   }
 
+  /** A value among the settings of a search, as it is written (PATworks' dValueText). */
+  function valueText(value) {
+    if (value === undefined) return "<none>";
+    if (value === null) return "none";
+    if (value === "") return '""';
+    if (typeof value === "number") return String(rounded(value, 6));
+    if (typeof value === "function") return value.name || "a function";
+    if (isList(value)) {
+      const list = Array.from(value);
+      return list.length && list.every((one) => typeof one?.op === "string") ? recipeText(list) : `[${list.map(valueText).join(" ")}]`;
+    }
+    if (!isObject(value)) return String(value);
+    if (typeof value.op === "string") return stepText(value);
+    if (isList(value.steps)) return recipeText(Array.from(value.steps));
+    const named = value.name ?? value.Name;
+    return named !== undefined ? valueText(named) : Object.entries(value).map(([key, one]) => `${key}=${valueText(one)}`).join(", ");
+  }
+  /**
+   * The settings of a search, one after the other (PATworks' dParameters): [{
+   * name, numeric (every value is a number), values, text, varying }], a value
+   * for each row of the results. Of a path search two, "preprocessing" and
+   * "components".
+   */
+  function settingsOf({ rows, isPath, ...search }) {
+    const names = isPath ? recipeNames({ rows, ...search }) : null;
+    const given = rows.map((row) => (isPath ? { preprocessing: names[row.candidate], components: row.components } : row.parameters));
+    return [...new Set(given.flatMap(Object.keys))].map((name) => {
+      const values = given.map((one) => one[name]);
+      const numeric = values.every((v) => typeof v === "number");
+      const text = values.map(valueText);
+      // (Two steps with one short name are told apart by their settings.)
+      const objects = numeric ? [] : values.map((v) => (isObject(v) || isList(v) ? JSON.stringify(v) : null));
+      const clash = new Map();
+      objects.forEach((key, k) => key !== null && clash.set(text[k], (clash.get(text[k]) ?? new Set()).add(key)));
+      const full = text.map((one, k) => (clash.get(one)?.size > 1 && (typeof values[k].op === "string" || values[k][0]?.op) ? recipeText([values[k]].flat(), (step) => stepSettings(step).name) : one));
+      return { name, numeric, values: numeric ? values : full, text: full, varying: new Set(numeric ? values : full).size > 1 };
+    });
+  }
+  /** The candidates of a search by the settings that differ, "snv" for one and "window=7, scale=true" for several. */
+  function varyingNames(settings, first) {
+    const varying = settings.filter((one) => one.varying);
+    if (!varying.length) return first.length === 1 ? ["All candidates"] : first.map((_, c) => `Candidate ${c + 1}`);
+    return first.map((k) => (varying.length === 1 ? varying[0].text[k] : varying.map(({ name, text }) => `${name}=${text[k]}`).join(", ")));
+  }
+
+  /** A search as lines over the number of components: { ...searchOf(), of (the candidate of each row), counts, names, axis, count(c): "3 LV" }. */
+  function linesOf(name, given, dataset, componentParameter) {
+    const search = searchOf(name, given, dataset);
+    const LV = { axis: "Number of latent variables (LV)", ofLV: true, count: (c) => `${c} LV` };
+    if (search.isPath) return { ...search, ...LV, of: search.rows.map((row) => row.candidate), counts: search.rows.map((row) => row.components), names: recipeNames(search) };
+    const settings = settingsOf(search);
+    const id = "patworks:plot:ComponentParameter";
+    const all = settings.map((one) => one.name).join(", ");
+    const hit = componentParameter === undefined ? settings.find((one) => isCount(one.name) && one.numeric) : settings.find((one) => one.name === componentParameter);
+    if (!hit) throw refuse("INVALID_OPTION", componentParameter === undefined ? `No setting of this search is known as the number of components (${all}): say which with componentParameter.` : `The search has no setting ${shown(componentParameter)} (${all}).`, id);
+    if (!hit.numeric) throw refuse("INVALID_OPTION", `The setting ${hit.name} is not a number in every candidate.`, id);
+    const others = settings.filter((one) => one !== hit && one.varying);
+    const keys = search.rows.map((_, k) => JSON.stringify(others.map(({ text }) => text[k])));
+    const each = [...new Set(keys)];
+    const first = each.map((key) => keys.indexOf(key));
+    return { ...search, ...(isCount(hit.name) ? LV : { axis: hit.name, count: (c) => `${hit.name} ${rounded(c, 6)}` }), of: keys.map((key) => each.indexOf(key)), counts: hit.values, names: apart(varyingNames(others, first)) };
+  }
+
+  /**
+   * candidates(search, dataset, { topK, componentParameter, compare, title,
+   * subtitle }): the cross-validated score against the number of components, a
+   * line for each preprocessing or other setting that a search tried
+   * (patworks.plot.candidates, plotting.plotPLSComponentSelection); the chosen
+   * one is thick and its number has a ring. Of plsPathSearch(),
+   * plsdaPathSearch(), or a gridSearch() or randomSearch() with a setting for
+   * the number of components, found by its name or named by
+   * `componentParameter`. `topK` (8): the lines with the best score, and always
+   * the chosen one. With a scoreTolerance the best score and the limit within
+   * which fewer components were taken are drawn too. `compare`: another search
+   * of the same candidates, as diamonds, matched by their names.
+   */
+  function candidates(given, data, more) {
+    const name = "plots.candidates()";
+    const [rows, options] = dataFirst(data, more);
+    onlyOptions(name, options, ["topK", "componentParameter", "compare", "title", "subtitle"]);
+    const { topK = 8, componentParameter, compare = null } = options;
+    if (!Number.isInteger(topK) || topK < 1) throw refuse("INVALID_OPTION", `topK of ${name} is a whole number from 1; got ${shown(topK)}.`);
+    if (componentParameter !== undefined && typeof componentParameter !== "string") throw refuse("INVALID_OPTION", `componentParameter of ${name} is the name of a setting; got ${shown(componentParameter)}.`, "patworks:plot:ComponentParameter");
+    const dataset = optionalData(name, rows);
+    const heading = headings(name, options, { title: "Candidates of the search" });
+    const main = linesOf(name, given, dataset, componentParameter);
+    const { score, names, of, counts, scores, best, optimal } = main;
+    const C = names.length;
+    const sign = score.maximize ? -1 : 1;
+    const bestScores = names.map((_, c) => sign * (rangeOf(scores.filter((_, k) => of[k] === c).map((v) => sign * v))?.[0] ?? NaN));
+    const ranking = names.map((_, c) => c).sort((a, b) => (Number.isNaN(bestScores[a]) - Number.isNaN(bestScores[b])) || (Number.isNaN(bestScores[a]) ? 0 : sign * (bestScores[a] - bestScores[b])) || a - b);
+    const chosen = of[best];
+    const drawn = new Set(ranking.slice(0, topK));
+    if (!drawn.has(chosen)) drawn.delete(ranking[topK - 1]), drawn.add(chosen);
+    const list = ranking.filter((c) => drawn.has(c));
+
+    let second = null;
+    let difference = NaN;
+    if (compare !== null) {
+      try {
+        second = linesOf(name, compare, dataset, componentParameter);
+      } catch (error) {
+        throw error instanceof PatworksError ? new PatworksError(error.code, `compare: ${error.message}`, error.details) : error;
+      }
+      const key = (one, k) => JSON.stringify([one.names[one.of[k]], one.counts[k]]);
+      const others = new Map(second.of.map((_, k) => [key(second, k), second.scores[k]]));
+      const pairs = Array.from(scores, (v, k) => [v, others.get(key(main, k))]).filter(([, other]) => other !== undefined);
+      if (!pairs.length) throw refuse("INVALID_OPTION", `compare of ${name} is a search of the same candidates, and shares none with this one: ${someOf(names, 3)} here, ${someOf(second.names, 3)} there.`, "patworks:plot:Compare");
+      difference = rangeOf(pairs.map(([a, b]) => Math.abs(a - b)))?.[1] ?? NaN;
+    }
+    const table = { series: [], candidate: [], count: [], score: [], rank: [] };
+    const add = (series, c, from, k) => (table.series.push(series), table.candidate.push(names[c]), table.count.push(from.counts[k]), table.score.push(from.scores[k]), table.rank.push(ranking.indexOf(c) + 1), table.series.length - 1);
+    const colourOf = (k) => (k < 7 ? k + 1 : "muted");
+    const lines = [];
+    const points = [];
+    list.forEach((c, at) => {
+      const member = (from, which) => from.of.flatMap((one, k) => (one === which ? [k] : [])).sort((a, b) => from.counts[a] - from.counts[b]);
+      const own = member(main, c);
+      const colour = colourOf(at);
+      const isChosen = c === chosen;
+      const x = own.map((k) => counts[k]);
+      const y = Float64Array.from(own, (k) => scores[k]);
+      lines.push({ mark: "lines", x, y, count: 1, colour, names: [names[c]], ...(isChosen ? { strong: true } : { thin: true }), quiet: true });
+      points.push({ mark: "points", x: x.slice(), y: y.slice(), colour, names: own.map((k) => `${names[c]}, ${main.count(counts[k])}`), rows: own.map((k) => add("Search", c, main, k)) });
+      const other = second ? second.names.indexOf(names[c]) : -1;
+      if (other < 0) return;
+      const theirs = member(second, other);
+      points.push({ mark: "points", x: theirs.map((k) => second.counts[k]), y: theirs.map((k) => second.scores[k]), colour, shape: "diamond", names: theirs.map((k) => `${names[c]}, ${main.count(second.counts[k])}: the other search`), rows: theirs.map((k) => add("Compared", c, second, k)) });
+    });
+    // (The chosen line over the others, and their points over all lines.)
+    lines.sort((a, b) => Boolean(a.strong) - Boolean(b.strong));
+    const limit = main.tolerance ? scores[optimal] + sign * main.tolerance : null;
+    const showBest = optimal !== best;
+    const span = rangeOf(counts);
+    const seen = points.flatMap(({ y }) => [Array.from(y)]);
+    const atEnd = counts[optimal] === span[1] && span[1] > span[0] && of.filter((c, k) => c === of[optimal] && Number.isFinite(scores[k])).length > 1;
+    const notes = [
+      ...(list.length < C ? [`The ${list.length} candidates with the best score are drawn${ranking.indexOf(chosen) >= topK ? ", the chosen one in place of the last" : ""}; topK draws more.`] : []),
+      ...(list.length > 7 ? [`Seven lines have a colour of their own${list.length > 8 ? "; the others are grey, and a tap names each" : ""}.`] : []),
+      ...(main.failed ? [`${counted(main.failed, "fit")} failed, and ${main.failed === 1 ? "leaves a gap" : "leave gaps"}.`] : []),
+      ...(atEnd ? [`The best score is at the largest ${main.ofLV ? "number of components" : main.axis} that was tried.`] : []),
+    ];
+    return {
+      figure: FORM,
+      kind: "candidates",
+      title: heading.title,
+      subtitle: heading.subtitle ?? [list.length < C ? `best ${list.length} of ${C} candidates` : counted(C, "candidate"), dividedText(given), ...(dataset ? [describeData(dataset)] : [])].filter(Boolean).join("  ·  "),
+      panels: [{
+        height: 340,
+        x: { label: main.axis, domain: main.ofLV ? [span[0] - 0.5, span[1] + 0.5] : roomy(span), whole: counts.every(Number.isInteger) },
+        y: { label: `${score.label}, ${score.better}`, domain: roomy(rangeOf(...seen, limit === null ? [] : [limit, scores[optimal]]), 0.06) },
+        marks: [...(limit === null ? [] : [{ mark: "rule", axis: "y", at: limit, colour: "limit", dash: true }]), ...lines, ...points, ...(showBest ? [{ mark: "points", x: [counts[optimal]], y: [scores[optimal]], colour: "ink", shape: "diamond", names: ["The best score"], quiet: true }] : []), { mark: "points", x: [counts[best]], y: [scores[best]], ring: true, quiet: true }],
+      }],
+      legend: [...list.map((c, k) => ({ label: names[c], colour: colourOf(k), shape: "line" })), { label: "Chosen", colour: "ink", shape: "ring" }, ...(second ? [{ label: "The other search", colour: "muted", shape: "diamond" }] : []), ...(showBest ? [{ label: "Best score", colour: "ink", shape: "diamond" }] : []), ...(limit === null ? [] : [{ label: "Within the tolerance", colour: "limit", shape: "dash" }])],
+      card: [
+        `Chosen: ${names[chosen]}  ·  ${main.count(counts[best])}  ·  ${score.name} ${score.value(scores[best])}`,
+        ...(showBest ? [`Best score: ${main.count(counts[optimal])}, ${score.value(scores[optimal])} (tolerance ${score.value(main.tolerance)})`] : []),
+        ...(second ? [`Largest difference to the other search ${score.value(difference)}`] : []),
+      ],
+      ...(notes.length && { note: notes.join(" ") }),
+      says: `${score.name} of ${list.length < C ? `the best ${list.length} of ` : ""}${counted(C, "candidate")} over ${span[0]} to ${span[1]} ${main.ofLV ? "components" : main.axis}: chosen is ${names[chosen]} with ${main.count(counts[best])}, ${score.value(scores[best])}; then ${someOf(list.filter((c) => c !== chosen).slice(0, 3).map((c) => `${names[c]} (${score.value(bestScores[c])})`)) || "none"}.`,
+      tables: [{ name: "Scores", columns: [...(second ? [{ name: "Search", values: table.series }] : []), { name: "Candidate", values: table.candidate }, { name: main.ofLV ? "Components" : main.axis, values: table.count }, { name: score.name, values: table.score }, { name: "Rank of the candidate", values: table.rank }] }],
+      info: { labels: names, bestScores, ranking, shown: list, numCandidates: C, numShown: list.length, chosen, chosenComponents: counts[best], chosenScore: scores[best], optimalComponents: counts[optimal], optimalScore: scores[optimal], scoreTolerance: main.tolerance, atUpperLimit: atEnd, scoring: score.metric, direction: score.maximize ? "maximize" : "minimize", maxAbsDifference: difference },
+    };
+  }
+
   // Each on copies of what it is given, taken as it is called.
   return Object.fromEntries(Object.entries({
     spectra, scores, predicted,
     loadings, loadingsHeatmap, scree, correlation, biplot, correlationLoadings,
     coefficients, importance, contributions, stability, regions, bootstrap,
-    splits, cvSchemes, cvCurve,
+    splits, cvSchemes, cvCurve, candidates,
   }).map(([name, make]) => [name, async (...given) => make(...given.map((value) => stable(value)))]));
 }

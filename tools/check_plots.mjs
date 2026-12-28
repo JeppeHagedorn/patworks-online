@@ -1903,6 +1903,43 @@ const RECIPES = [[pw.meanCenter()], [pw.snv(), pw.meanCenter()], [pw.savgol({ wi
   await refusedAs("what has no such line", [[() => cvCurve({ x: 1 }), none], [() => cvCurve(cal), none], [async () => cvCurve(await pw.gridSearch(({ components: c }) => pw.pipeline(pw.pls({ components: c })), { components: [1, 2] }, d, { folds: 4 })), none, /tuning/], [async () => cvCurve(await pw.crossValidate(template, cal, { splits: await pw.makeSplits(40, { method: "holdout" }) })), none, /tests? each sample once|no score for each/], [() => cvCurve(search, { candidate: 3 }), "patworks:plot:Candidate"], [() => cvCurve(cv, { candidate: 0 }), "patworks:plot:Candidate"], [() => cvCurve(ofBeer, cal.take([1, 2, 3])), "patworks:plot:NoReference"], [() => cvCurve(ofBeer, { response: "Fat" }), "patworks:plot:Response"]]);
 }
 
+console.log(`\nplots.candidates(): PATworks' own tests\n`);
+{
+  const { tolerance, elbow } = plans.candidates;
+  const d = data().role("calibration");
+  const search = await pw.plsPathSearch(RECIPES, [1, 2, 3, 4], d, { folds: 4 });
+  const best = [0, 1, 2].map((c) => Math.min(...search.results.filter(({ candidate }) => candidate === c).map(({ score }) => score)));
+  const order = [0, 1, 2].sort((a, b) => best[a] - best[b]);
+  const figure = await candidates(search, d, { topK: 2 });
+  sound("two of three recipes", figure);
+  is("the best score of each, their order, those that are drawn, and the chosen one", [figure.info.bestScores, figure.info.ranking, figure.info.shown, figure.info.chosen, figure.info.chosenComponents, figure.info.labels], [best, order, order.slice(0, 2), search.bestCandidate, search.bestNumComponents, ["MC", "SNV + MC", "SG7 + MC"]]);
+  is("... each line has the scores of the search, the chosen one is the thick one", [marksOf(figure, "lines").map(({ names, y, strong }) => [names[0], Array.from(y), Boolean(strong)]).sort()], [order.slice(0, 2).map((c) => [figure.info.labels[c], search.results.filter(({ candidate }) => candidate === c).map(({ score }) => score), c === search.bestCandidate]).sort()]);
+  is("... it says how many there are", [figure.subtitle.startsWith("best 2 of 3 candidates"), figure.panels[0].y.label, marksOf(figure, "rule").length], [true, "RMSECV (mg), lower is better", 0]);
+  const tolerant = await pw.plsPathSearch(RECIPES.slice(0, 2), [1, 2, 3, 4, 5], d, { folds: 4, scoreTolerance: tolerance });
+  const limited = await candidates(tolerant);
+  sound("with a tolerance", limited);
+  within("the limit of the tolerance", Math.abs(marksOf(limited, "rule")[0].at - tolerant.optimalScore - tolerance), 1e-12);
+  is("... and the best score beside the chosen one", [limited.info.optimalComponents, limited.info.chosenComponents, labels(limited).includes("Best score")], [tolerant.optimalNumComponents, tolerant.bestNumComponents, tolerant.optimalIndex !== tolerant.bestIndex]);
+
+  const grid = await pw.gridSearch(({ name, numComponents }) => pw.pipeline(...RECIPES[["MC", "SNV"].indexOf(name)], pw.pls({ components: numComponents })), { name: ["MC", "SNV"], numComponents: [1, 2, 3] }, d, { folds: 4 });
+  const other = { ...grid, results: grid.results.map((row, k) => ({ ...row, score: row.score + 0.01 * k })) };
+  const compared = await candidates(grid, d, { compare: other });
+  sound("a grid beside another", compared);
+  is("a grid: the setting that is no number of components names the lines", [compared.info.labels, compared.info.numCandidates, compared.tables[0].columns[0].values.filter((v) => v === "Compared").length], [["MC", "SNV"], 2, 6]);
+  within("... the largest difference to the other search", Math.abs(compared.info.maxAbsDifference - 0.05), 1e-12);
+  const { scores, best: at, optimal, tolerance: band } = elbow;
+  const bent = await candidates({ results: scores.map((score, k) => ({ candidate: 0, components: k + 1, score, status: "passed" })), bestIndex: at - 1, optimalIndex: optimal - 1, scoreTolerance: band, scoring: "rmse", direction: "minimize", numFolds: 5 });
+  sound("the bend of PATworks' own", bent);
+  is("the chosen, the best and the limit (plotPLSComponentSelection)", [bent.info.chosenComponents, bent.info.optimalComponents, marksOf(bent, "rule")[0].at, bent.info.atUpperLimit], [at, optimal, scores[optimal - 1] + band, false]);
+  const failing = await pw.gridSearch(({ window, components }) => pw.pipeline(pw.savgol({ window, polyOrder: 2 }), pw.pls({ components })), { window: [5, 7, 9, 11, 13, 15, 17, 19, 21], components: [1, 2, 60] }, d, { folds: 4 });
+  const nine = await candidates(failing);
+  sound("nine candidates, a third of the fits failed", nine);
+  is("eight are drawn, the eighth in grey, and a failed fit is a gap", [marksOf(nine, "lines").length, marksOf(nine, "lines").filter(({ colour }) => colour === "muted").length, marksOf(nine, "lines").every(({ y }) => Number.isNaN(y[2])), /9 fits failed/.test(nine.note)], [8, 1, true, true]);
+  is("two recipes with one short name are told apart by their settings", (await candidates(await pw.plsPathSearch([[pw.step("AsLS", { lambda: 1e4 })], [pw.step("AsLS", { lambda: 1e6 })], [pw.snv()]], [1, 2], d, { folds: 4 }))).info.labels, ["AsLS", "AsLS · Lambda 1000000", "SNV"]);
+  const id = "patworks:plot:ComponentParameter";
+  await refusedAs("a setting that is no number, or not there", [[() => candidates(grid, { componentParameter: "name" }), id], [() => candidates(grid, { componentParameter: "x" }), id], [async () => candidates(await pw.gridSearch(({ window }) => pw.pipeline(pw.savgol({ window, polyOrder: 2 }), pw.pls({ components: 1 })), { window: [5, 7] }, d, { folds: 4 })), id, /window/], [() => candidates(grid, { compare: failing }), "patworks:plot:Compare"], [() => candidates({ x: 1 }), "patworks:plot:Search"]]);
+}
+
 // --------------------------------------------------------- several responses
 
 {
@@ -1971,6 +2008,7 @@ await called("plots.splits(): the arguments of a call", (d) => pw.plots.splits(d
 await called("plots.cvSchemes(): the arguments of a call", (d) => pw.plots.cvSchemes(d, { mine: divided, blinds: divided.splits }, { groupBy: Array.from(cal.y, (v) => Math.round(v)) }), { data: cal });
 const searched = await pw.plsPathSearch([[], [pw.snv()]], [1, 2, 3], cal, { folds: 5 });
 await called("plots.cvCurve(): the arguments of a call", (d) => pw.plots.cvCurve(searched, d), { data: cal });
+await called("plots.candidates(): the arguments of a call", (d) => pw.plots.candidates(searched, d, { compare: searched }), { data: cal });
 {
   // Predictions, reference and options, changed right after the call.
   const given = () => [{ mine: Array.from(cal.y, (v) => v + 0.5), "cross-validation": Array.from(cal.y, (v) => 2 * v) }, new pw.Dataset({ ...cal, y: cal.y.slice() }), { metrics: "compact", title: "Mine" }];
@@ -2037,6 +2075,7 @@ await called("plots.cvCurve(): the arguments of a call", (d) => pw.plots.cvCurve
     "cvSchemes(data, designs)": () => pw.plots.cvSchemes(cal, [divided]),
     "cvCurve(cv)": () => pw.plots.cvCurve(cv),
     "cvCurve(search, data)": () => pw.plots.cvCurve(searched, cal),
+    "candidates(search)": () => pw.plots.candidates(searched),
   };
   const held = () => JSON.stringify([cal, beer, ofBeer.trainIds, pca.trainIds, pca.scores, cv.predictions, ofBeer.keptColumns, ofBeer.outputAxis, ofBeer.calibration.ids, kindsOfBeer.scores, kindsOfBeer.outputAxis, chosen, search.supportMask, search.intervals, resampled, ofBeer.coef, pca.axis, pca.components, pca.explainedVarianceRatio, divided, searched.results, searched.candidates]);
   const before = held();

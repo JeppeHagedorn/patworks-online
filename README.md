@@ -6150,6 +6150,8 @@ plot(await pw.plots.predicted({ calibration: model, "cross-validation": cv }, ca
 plot(await pw.plots.splits(cv, cal, { groupBy: "group" }));                  // who trains and who is tested in every fold; which batches are torn
 plot(await pw.plots.cvSchemes(cal, ["venetian", "contiguous", "group"], { groupBy: "group" }));   // several designs beside each other
 plot(await pw.plots.cvCurve(cv, cal));                                       // RMSECV and RMSEC over the number of components
+const search = await pw.plsPathSearch([[], [pw.snv()]], [1, 2, 3, 4, 5, 6], cal, { folds: 5 });
+plot(await pw.plots.candidates(search, cal));                                // a line for each recipe
 ```
 
 PATworks' plots (`patworks.plot`, `patworks.plotting`), one after the other: the

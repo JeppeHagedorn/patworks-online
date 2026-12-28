@@ -556,7 +556,7 @@ else {
 - Not when: The cross-validation divides scans of one sample or one batch: the line then falls for too long. You want to compare preprocessings: candidates draws a line for each. The value at the chosen number is no error to report, since it was chosen by it. A line that jumps up and down has too few samples to choose anything.
 - Also called: rmsecv plot, rmsec, press, elbow, scree of errors, number of latent variables, number of factors, overfitting, figure, chart
 - Needs: response
-- Compare with: crossValidate, plsPathSearch, scree+ExplainedVariancePlot
+- Compare with: crossValidate, plsPathSearch, candidates+plotPLSComponentSelection, scree+ExplainedVariancePlot
 - Evidence: plots_patworks.json#plans.curve; plots_reference.json#plans.rmsecv
 
 | Option | What it does | Unit | Default | Start with |
@@ -579,6 +579,41 @@ print(`lowest RMSECV ${values[best - 1].toPrecision(3)} with ${best} of ${most} 
 // Of a search, the recipe that lost.
 const search = await pw.plsPathSearch([[], [pw.snv()]], Array.from({ length: most }, (_, k) => k + 1), cal, folds);
 plot(await pw.plots.cvCurve(search, cal, { candidate: 1 - search.bestCandidate, title: "The other recipe" }));
+```
+
+## candidates+plotPLSComponentSelection
+
+- Title: figure of the candidates of a search
+- Stage: compare
+- Purpose: Draws the score of every preprocessing that a search tried against the number of components, with the chosen one marked.
+- Use it when: You searched over preprocessings and components and want to see how sure the choice is. Lines that run together say that the preprocessing hardly matters: take the simplest. One that is lower everywhere is better; one that is lower at a single point is luck. A line that needs two components fewer for the same error is the better model. compare draws a second search, on other folds say, as diamonds: does the same one win?
+- Not when: The search has no setting for the number of components: tuning draws other settings. With more than seven lines some are grey. Do not read a difference of a few per cent: other folds would turn it round, and pairedModelComparison says whether it is more than chance. The lowest point of many is too low to report.
+- Also called: compare preprocessing, which preprocessing, model selection curves, rmsecv of several, tolerance, figure, chart
+- Needs: response
+- Compare with: plsPathSearch, gridSearch, cvCurve
+- Evidence: plots_patworks.json#plans.candidates
+
+| Option | What it does | Unit | Default | Start with |
+| --- | --- | --- | --- | --- |
+| topK | Lines that are drawn, those with the best score; the chosen one is always among them | lines | 8 | 8; 3 to see little |
+| componentParameter | The setting that stands along the axis, in a grid where it has a name of its own. It finds components, numComponents, lv and the like by itself | | none | leave out |
+| compare | The result of another search of the same candidates, drawn as diamonds | | none | the same search on other folds |
+
+<!-- expect: chosen: .+ with \d+ components?, RMSECV \S+; the best of the others: .+, \S+ -->
+```js
+// Four recipes on the same folds: how far apart are they, and does the choice hang on one point?
+const rough = await pw.crossValidate(pw.pipeline(pw.pls({ components: 1 })), cal, folds);
+const largest = Math.max(...rough.foldIds.map((fold) => rough.foldIds.filter((other) => other === fold).length));
+const most = Math.max(1, Math.min(6, cal.cols - 1, cal.rows - largest - 1)); // the smallest training set, less one
+const width = 2 * Math.max(1, Math.round(cal.cols / 60)) + 1; // follows the number of channels
+const slope = pw.savgol({ window: width, polyOrder: 2, derivative: 1 });
+const components = Array.from({ length: most }, (_, k) => k + 1);
+const search = await pw.plsPathSearch([[], [pw.snv()], [slope], [slope, pw.snv()]], components, cal, folds);
+const figure = await pw.plots.candidates(search, cal, {});
+plot(figure);
+const { labels, ranking, bestScores, chosen, chosenComponents, chosenScore } = figure.info;
+const other = ranking.find((k) => k !== chosen);
+print(`chosen: ${labels[chosen]} with ${chosenComponents} component${chosenComponents > 1 ? "s" : ""}, RMSECV ${chosenScore.toPrecision(3)}; the best of the others: ${labels[other]}, ${bestScores[other].toPrecision(3)}`);
 ```
 
 ## predicted+PredictedVsActualPlot

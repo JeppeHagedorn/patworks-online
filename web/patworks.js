@@ -20786,5 +20786,6 @@ export const plots = Object.freeze({
   splits: (...args) => viaPart(plotPart, "splits", args, false),
   cvSchemes: (...args) => viaPart(plotPart, "cvSchemes", args, false),
   cvCurve: (...args) => viaPart(plotPart, "cvCurve", args, false),
+  candidates: (...args) => viaPart(plotPart, "candidates", args, false),
 });
 // ============================================================ end of plots

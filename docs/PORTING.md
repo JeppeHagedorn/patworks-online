@@ -14,7 +14,7 @@ What each status means:
 
 A page view reproduces the question a PATworks plot answers, not its options or its look. A plot is ported when `pw.plots` answers the same question with the same numbers, from a script and in the Library; its look and MATLAB's linked windows are not. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser; rows added in wave 10 were not judged (–). No status claims equality with MATLAB, which has not been run.
 
-Summary: 231 ported, 46 partly ported, 0 in progress, 5 planned, 4 waiting for a real need, 21 excluded, 17 page view, 30 page view in part, 31 no page view yet (of 385).
+Summary: 233 ported, 46 partly ported, 0 in progress, 5 planned, 4 waiting for a real need, 21 excluded, 17 page view, 28 page view in part, 31 no page view yet (of 385).
 
 The 385 rows name 405 of the 410 public functions and classes; the other 5 are old names kept for compatibility, noted at the row of the current name.
 
@@ -427,7 +427,7 @@ The 385 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `biplot` | ported | – | – | `pw.plots.biplot`: samples and variables on two components of `pls()`, `pcr()`, `plsda()` or `pw.pca()`, with `scaling`, `colorBy`, `maxVariables`, `variableLabels` and `showArrows`; a tap names each sample, in place of `Labels` |
 | `blandAltman` | no page view yet | – | – | the page plots residuals against the measured value only |
 | `bootstrap` | ported | – | – | `pw.plots.bootstrap`: VIP, coefficients, loadings, weights or scores of `pw.bootstrapPLS` or `pw.bootstrapPCA` with both bands, and what leaves out zero or lies above `threshold`; it counts that for both, each variable by itself and all together, whichever is marked |
-| `candidates` | page view in part | – | – | `index.html#chart-grid-pls`, `index.html#chart-grid-pcr`: one cross-validation curve per preprocessing chain, the selected one thicker, each with its component count marked (`index.html#grid-table` lists them); missing: candidates of your own, the result of `pw.plsPathSearch` or `pw.gridSearch`, a tolerance line |
+| `candidates` | ported | – | – | `pw.plots.candidates`: of `pw.plsPathSearch`, `pw.plsdaPathSearch`, or a `pw.gridSearch` or `pw.randomSearch` with a number of components; the lines have the names of the steps, not `Labels`, and the second search is called that, not `CompareName`; seven lines have a colour, others are grey. In the page: `index.html#chart-grid-pls`, `index.html#chart-grid-pcr`, for its own list of chains |
 | `classScores` | no page view yet | – | – | the Coomans plot; the numbers: `pw.simca` |
 | `coefficients` | ported | – | – | `pw.plots.coefficients`: `pls()`, `pcr()`, `mlr()`, `robustPls()`, `huberPls()`, `predictorEnvelope()`, a rotated PLS, and `svr()` and `lssvm()` with a linear kernel; of several responses the one that `response` names (never the first without a word, which PATworks draws). In the page: `index.html#chart-coef` (PLS and PCR) |
 | `comparison` | no page view yet | – | – | the numbers: `pw.pairedModelComparison` |
@@ -494,7 +494,7 @@ The 385 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `plotDesignSpace` | no page view yet | – | – | the numbers: `pw.doe.designSpaceMC` |
 | `plotMCCVOutliers` | no page view yet | – | – | the numbers: `pw.mccvOutlierMap` |
 | `plotPairedModelComparison` | no page view yet | – | – | the numbers: `pw.pairedModelComparison` |
-| `plotPLSComponentSelection` | page view in part | – | – | `index.html#chart-grid-pls` and `index.html#chart-grid-pcr` draw one curve per chain of the page's fixed list, with the best and the selected one marked; `index.html#chart-rmse` draws RMSEC and RMSECV of the chain in use; missing: the result of a search run in a script (`pw.plsPathSearch`, `pw.plsdaPathSearch`) |
+| `plotPLSComponentSelection` | ported | – | – | `pw.plots.candidates`, as `plot.candidates`, which also says when the best score is at the largest number of components. In the page: `index.html#chart-grid-pls`, `index.html#chart-grid-pcr`, `index.html#chart-rmse` |
 | `plotRegressionResiduals` | page view | – | – | `index.html#chart-residuals`: cross-validation, excluded and test samples |
 | `plotResidualControlChart` | page view | – | – | `monitor.html#chart-ewma`, `monitor.html#chart-cusum` |
 | `plotSpectralRegistration` | no page view yet | – | – | the numbers: `pw.spectralRegistration` |

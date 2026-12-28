@@ -23,5 +23,6 @@
  "fold map": ["splits+plotCVSplits", "cvSchemes"],
  "venetian blinds": ["cvSchemes"],
  "rmsecv plot": ["cvCurve"],
- "elbow": ["cvCurve"]
+ "elbow": ["cvCurve"],
+ "compare preprocessing": ["candidates+plotPLSComponentSelection"]
 }
