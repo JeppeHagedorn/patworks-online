@@ -383,3 +383,59 @@ fn the_rank_keeps_rounding_out_of_the_ratios() {
     }
     println!("largest singular value beyond the rank: {beyond:.1e} of the largest");
 }
+
+#[test]
+fn responses_that_depend_on_each_other_are_counted_to_their_rounding() {
+    let (n, p) = (24, 12);
+    let mut state = 88_172_645_463_325_252u64;
+    let mut next = || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state as f64 / u64::MAX as f64 - 0.5
+    };
+    let x = Mat::new(n, p, (0..n * p).map(|_| next()).collect()).unwrap();
+    let pairs: Vec<[f64; 2]> = (0..n)
+        .map(|_| [20.0 + 5.0 * next(), 3.0 * next()])
+        .collect();
+    let rank = |third: &mut dyn FnMut(f64, f64) -> f64, units: [f64; 3], count: usize| {
+        let y = pairs
+            .iter()
+            .flat_map(|[a, b]| [a * units[0], b * units[1], third(*a, *b) * units[2]])
+            .collect();
+        let y = Mat::new(n, 3, y).unwrap();
+        let of = |scale| {
+            let options = Pls2Options {
+                num_components: count,
+                scale,
+                ..Pls2Options::default()
+            };
+            Pls2::fit(&x, &y, &options).unwrap().coefficient_rank()
+        };
+        assert_eq!(of(false), of(true));
+        of(false)
+    };
+    let one = [1.0; 3];
+    for units in [one, [1e-6, 40.0, 7e5]] {
+        assert_eq!(rank(&mut |a, b| 100.0 - a - b, units, 6), 2);
+        assert_eq!(rank(&mut |a, b| 1e6 + 0.3 * a - 7.0 * b, units, 6), 2);
+        assert_eq!(rank(&mut |_, _| 1000.1, units, 6), 2);
+        assert_eq!(
+            rank(&mut |a, b| (1e6 * (100.0 - a - b)).round() / 1e6, units, 6),
+            3
+        );
+        assert_eq!(rank(&mut |a, b| 100.0 - a - b, units, 1), 1);
+    }
+    let mut own = 0.0;
+    assert_eq!(
+        rank(
+            &mut |_, _| {
+                own = (own + 0.37) % 1.0;
+                1e-9 * own
+            },
+            one,
+            6
+        ),
+        3
+    );
+}

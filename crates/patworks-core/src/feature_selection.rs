@@ -155,7 +155,8 @@ pub fn selectivity_ratios_of(coef: &[f64], x: &Mat, center: bool) -> Result<Vec<
 /// rounding. PATworks' `numpyPinv` cuts at 1e-15 of the largest value, which
 /// rounding comes close to, and one direction too many changes the ratios
 /// altogether. The others are kept above `max(n, q) eps(largest)`, the rule of
-/// MATLAB's own `pinv`, for responses that depend on each other.
+/// MATLAB's own `pinv`: without `rank` that is all there is, and it can miss
+/// the rounding of responses that depend on each other.
 pub fn pooled_selectivity_ratios(
     coef: &Mat,
     x: &Mat,

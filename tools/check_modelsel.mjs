@@ -389,7 +389,7 @@ console.log("summarizeWorkflow of every kind of model");
   // [the model, NumComponents, the Algorithm]: PATworks' properties of these names, and none where the class has none.
   const regression = [
     [pw.pls({ components }), 3, "1"], [pw.pcr({ components }), 3, ""], [pw.mlr(), null, ""], [pw.knnRegression({ neighbors: 3 }), null, ""], [pw.huberPls({ components }), 3, ""], [pw.kernelPls({ components }), 3, ""],
-    [pw.locallyWeightedPls({ components }), 3, ""], [pw.lssvm(), null, ""], [pw.sport({ views: [[], [pw.snv()]], components: [1, 1] }), null, ""], [pw.cls(), 1, "cnnls"], [pw.pacls(), 1, ""],
+    [pw.locallyWeightedPls({ components }), 3, ""], [pw.lssvm(), null, ""], [pw.sport({ views: [[], [pw.snv()]], components: [1, 1] }), null, ""], [pw.sport({ views: [[]], components: [2] }), 2, ""], [pw.cls(), 1, "cnnls"], [pw.pacls(), 1, ""],
     [pw.robustPls({ numComponents: 3 }), 3, ""], [pw.predictorEnvelope({ dimension: 1 }), null, ""], [pw.svr(), null, ""], [pw.randomForestRegressor({ numTrees: 10 }), null, ""], [pw.gaussianProcess(), null, ""],
   ];
   const classification = [[pw.plsda({ components }), 3, "1"], [pw.plsda({ components, algorithm: 2 }), 3, "2"], [pw.simca({ components: 2 }), 2, ""], [pw.simca({ components: [2, 1] }), null, ""], [pw.knn({ neighbors: 3 }), null, ""], [pw.svmda(), null, ""], [pw.randomForestClassifier({ numTrees: 10 }), null, ""]];

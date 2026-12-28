@@ -354,7 +354,8 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
       const hasSelector = roles.includes("selector");
       const last = steps[steps.length - 1];
       // One number, as PATworks takes it: a count per class (simca()) or per view (sport()) is none.
-      const count = last.components ?? last.numComponents ?? fitted.numComponents; // (of cls() and pacls() the pure spectra)
+      const given = last.components ?? last.numComponents ?? fitted.numComponents; // (of cls() and pacls() the pure spectra)
+      const count = given?.length === 1 ? given[0] : given; // (a list of one is one number in MATLAB: sport() with one view)
       const numComponents = typeof count === "number" ? count : null;
       const maxStable = fitted.maxStableComponents ?? null;
       const percent = (shares) => Array.from(shares ?? [], (v) => Math.round(100 * v * 1e4) / 1e4);
@@ -569,7 +570,7 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
       };
       const y = references(dataset, "data");
       const z = estimatorInput(model, dataset, "The calibration dataset");
-      const asked = !names ? null : o.response === undefined || o.response?.length === 0 ? [...names.keys()] : responsePositions(model, o.response);
+      const asked = !names ? null : o.response === undefined || (Array.isArray(o.response) && !o.response.length) ? [...names.keys()] : responsePositions(model, o.response);
       if (names && new Set(asked).size < asked.length) throw uncertaintyError("patworks:metrics:LODResponseColumns", `response must name each response once; got ${shown(o.response)}.`);
       if (!names && o.response !== undefined && !(o.response === 1 || (Array.isArray(o.response) && o.response.length === 1 && o.response[0] === 1))) {
         throw new PatworksError("INVALID_OPTION", "These models have one response: response can only be 1.");

@@ -235,7 +235,7 @@ print(`chosen most often of ${most}: ${often.map(({ share, j }) => `${+spectra.a
 - Title: Selectivity ratio
 - Stage: select
 - Purpose: Ranks wavelengths by explained over residual variation on the target projection.
-- Use it when: You want to see where the variation of the spectra goes along with the prediction. The model is turned into one direction, that of its predictions; the ratio is what that direction explains at a wavelength over what is left there. A high ratio marks a wavelength that follows the analyte and little else, which helps to explain a model. A PLS-DA model has one direction less than classes, a model of several responses one for each, and the ratio is what they explain together.
+- Use it when: You want to see where the variation of the spectra goes along with the prediction. The model is turned into one direction, that of its predictions; the ratio is what that direction explains at a wavelength over what is left there. A high ratio marks a wavelength that follows the analyte and little else, which helps to explain a model. A PLS-DA model has up to one direction less than classes, several responses up to one each, never more than components; the ratio is of all together.
 - Not when: You take a low ratio for useless: a wavelength that corrects for something else in the sample follows that, and the model can need it. The step keeps the choice of the model you give it, so crossValidate refuses it: its error would be too good. Use FoldPLSSelector with method "sr" to predict. A threshold of 1 is a habit, no test: on the beer spectra 26 wavelengths lie above it with 2 components, 11 with 4.
 - Also called: sr, target projection, important variables, kvalheim, variable selection, feature selection
 - Needs: response

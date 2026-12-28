@@ -155,6 +155,9 @@ pub struct Pls2 {
     pub explained_y_variance_ratio: Vec<f64>,
     /// Components extracted before a stopping rule fired.
     pub max_stable_components: usize,
+    /// How many of the responses are independent (at least 1): see
+    /// [`Pls2::coefficient_rank`].
+    pub response_rank: usize,
 }
 
 impl Pls2 {
@@ -207,6 +210,8 @@ impl Pls2 {
         // preparePLSBlocks: centre, optionally autoscale (std with n - 1).
         let (xc, x_mean, x_std) = prepare_block(x, scale);
         let (yc, y_mean, y_std) = prepare_block(y, scale);
+
+        let response_rank = independent_columns(y, &yc, &y_std);
 
         // S = X'Y (p x q, row-major) of the centred data; only S is deflated.
         let mut cross = vec![0.0; p * q];
@@ -408,6 +413,7 @@ impl Pls2 {
             explained_x_variance_ratio: explained_x,
             explained_y_variance_ratio: explained_y,
             max_stable_components: stable,
+            response_rank,
         })
     }
 
@@ -416,11 +422,15 @@ impl Pls2 {
         self.x_mean.len()
     }
 
-    /// The most independent rows that `coef` can have: one for each response,
-    /// and one for each component. (Fewer where the responses depend on each
-    /// other.) For [`crate::feature_selection::pooled_selectivity_ratios`].
+    /// The most independent rows that `coef` can have: one for each component,
+    /// and one for each response that is no sum of multiples of the others. The
+    /// coefficients are linear in the centred responses, so a third that is 100
+    /// minus the other two adds no direction. It is counted in the responses:
+    /// in the coefficients of more components than the spectra have real
+    /// directions its rounding is magnified and no longer looks like one. For
+    /// [`crate::feature_selection::pooled_selectivity_ratios`].
     pub fn coefficient_rank(&self) -> usize {
-        self.max_stable_components.min(self.num_responses())
+        self.max_stable_components.min(self.response_rank)
     }
 
     /// Number of responses q (PATworks `NumResponses`).
@@ -732,6 +742,45 @@ fn prepare_block(block: &Mat, scale: bool) -> (Mat, Vec<f64>, Vec<f64>) {
         }
     }
     (centred, mean, std)
+}
+
+/// How many columns of the responses `y` are independent, but for a constant
+/// (at least 1), from the centred block `yc` and its scales. The columns are
+/// brought to norm one, so units do not matter. A combination `v` of them is
+/// taken for zero when it is no larger than the rounding of the values that go
+/// into it: `max(n, q) eps (s_1 + sum_k |v_k| max|y_k| / ||yc_k||)`. A sum that
+/// holds to two decimals only is far above that, and counts.
+fn independent_columns(y: &Mat, yc: &Mat, scales: &[f64]) -> usize {
+    let (n, q) = (y.rows, y.cols);
+    if q == 1 {
+        return 1;
+    }
+    let unit = n.max(q) as f64 * f64::EPSILON;
+    let mut block = Mat::zeros(n, q);
+    let mut rounding = vec![0.0; q];
+    for k in 0..q {
+        let column = yc.column(k);
+        // (By its largest value first: no overflow, whatever the unit.)
+        let peak = column.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+        let largest = y.column(k).iter().fold(0.0f64, |m, v| m.max(v.abs())) / scales[k];
+        // A constant column is rounding alone: it stays zero.
+        if peak > unit * largest {
+            let size = norm(&column.iter().map(|v| v / peak).collect::<Vec<f64>>());
+            rounding[k] = largest / peak / size;
+            for (i, v) in column.iter().enumerate() {
+                block.data[i * q + k] = v / peak / size;
+            }
+        }
+    }
+    let svd = svd_econ(&block);
+    let independent = (0..svd.s.len())
+        .filter(|&c| {
+            let v = svd.v.column(c);
+            let of_values: f64 = v.iter().zip(&rounding).map(|(v, r)| v.abs() * r).sum();
+            svd.s[c] > unit * (svd.s[0] + of_values)
+        })
+        .count();
+    independent.max(1)
 }
 
 /// `X' * v` for row-major X.

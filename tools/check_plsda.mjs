@@ -590,6 +590,26 @@ console.log("\ndiagnostics() of plsda()");
   const other = new pw.Dataset({ ...test, X: test.X.map((v, k) => (k > 40 && k < 60 ? v + 0.05 : v)) });
   const [strange, usual] = (await fitted.diagnostics(other)).rows;
   check("a band that no class has: far beyond the Q limit, where the class says nothing", strange.beyond && strange.qRatio > 10 && usual.qRatio < 10 && (await fitted.predict(other)).labels[0] !== null, `${strange.qRatio} ${usual.qRatio}`);
+  {
+    // ... but a blend of the classes, here of marks on every third variable, stays in the plane of the model: README and the Library say so.
+    let state = 1;
+    const u = () => (state = (state * 48271) % 2147483647) / 2147483647;
+    const spectra = (rows, mark) => Array.from({ length: rows }, (_, i) => {
+      const [a, b] = [3 * u(), 2 * u()];
+      return Array.from({ length: 12 }, (_, j) => 2 + a * Math.sin(j / 3) + b * Math.cos(j / 2) + mark(i, j) + 0.2 * (u() - 0.5));
+    });
+    const known = dataset("three classes", spectra(60, (i, j) => (j % 3 === i % 3 ? 1.2 : 0)), Array.from({ length: 60 }, (_, i) => `c${i % 3}`));
+    const blends = dataset("blends", spectra(20, () => 0.4), null);
+    const byPls = await pw.pipeline(pw.plsda({ components: 4 })).fit(known);
+    const bySimca = await pw.pipeline(pw.simca({ components: 2 })).fit(known);
+    const inside = (await byPls.diagnostics(blends)).rows.filter((row) => !row.beyond && row.dmodxRatio <= 1).length;
+    const given = async (model, data) => (await model.predict(data)).labels.filter((label) => label !== null).length;
+    const counts = [inside, await given(byPls, blends), await given(bySimca, blends), await given(bySimca, known)];
+    check(`20 blends of the classes: ${counts[0]} inside every limit, ${counts[1]} given a class by plsda(), ${counts[2]} by simca(), which knows ${counts[3]} of its own 60`, counts[0] >= 18 && counts[1] === 20 && counts[2] === 0 && counts[3] >= 55);
+    const advice = readFileSync(new URL("../docs/library/classification.md", import.meta.url), "utf8").split(/^## /m).find((entry) => entry.startsWith("PLSDA\n"));
+    check("the Library does not offer Q in the place of SIMCA", /use SIMCA\. The Q residual misses a blend/.test(advice));
+    for (const model of [byPls, bySimca]) model.dispose();
+  }
   const unlabelled = await fitted.diagnostics(new pw.Dataset({ ...test, classes: null, className: null }));
   check("new rows need no class", same(unlabelled, await fitted.diagnostics(test)));
   for (const [what, run, code] of [

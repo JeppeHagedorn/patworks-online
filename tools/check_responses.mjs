@@ -1320,11 +1320,50 @@ const chosenBy = async (step, d, ...before) => {
   const coef = summed.coef.slice(0, 2 * cal3.cols);
   const [threeOf, twoOf] = [pw.srSelector(summed), Object.freeze({ ...pw.srSelector(summed), coef: [0, 1].map((k) => list(coef.subarray(k * cal3.cols, (k + 1) * cal3.cols))), rank: 2 })];
   const [threeScores, twoScores] = await Promise.all([threeOf, twoOf].map(async (step) => (await chosenBy({ ...step, threshold: 0 }, pair)).scores));
-  check("a response that is the sum of the others adds no direction to the ratio", threeOf.rank === 3 && apart(shares(threeScores), shares(twoScores)) <= 1e-9, `${apart(shares(threeScores), shares(twoScores))}`);
+  check("a response that is the sum of the others adds no direction to the ratio", threeOf.rank === 2 && apart(shares(threeScores), shares(twoScores)) <= 1e-9, `${apart(shares(threeScores), shares(twoScores))}`);
+  check("... and three equal responses have one direction", pw.srSelector(many).rank === 1);
+  {
+    // The same with more components than the spectra have pure ones, where the
+    // coefficients magnify the rounding of 100 - a - b until it is above the cut
+    // of any pinv. Held to the two responses alone, whose vectors span the same.
+    let state = 1;
+    const u = () => (state = (state * 48271) % 2147483647) / 2147483647;
+    const g = () => Math.sqrt(-2 * Math.log(u())) * Math.cos(2 * Math.PI * u());
+    const [p, pure] = [80, 5];
+    const shape = (j, w) => Math.exp(-(((w - 10 - 14 * j) / 12) ** 2));
+    const wrong = [];
+    let [models, largest] = [0, 0];
+    const made = (rows, noise, third) => {
+      const amounts = Array.from({ length: rows }, () => Array.from({ length: pure }, () => 20 * u()));
+      const Y = amounts.flatMap(([a, b]) => ((x, y) => [x, y, third(x, y)])(a + 0.1 * g(), 0.3 * b + 0.01 * g()));
+      return new pw.Dataset({ name: "made", X: Float64Array.from(amounts.flatMap((c) => Array.from({ length: p }, (_, w) => c.reduce((t, v, j) => t + v * shape(j, w), 0) + noise * g()))), Y: Float64Array.from(Y), responseNames: ["a", "b", "rest"], responseUnits: ["", "", ""], axis: Float64Array.from({ length: p }, (_, w) => w), axisName: "v", axisUnit: "", ids: amounts.map((_, i) => `s${i}`), roles: amounts.map(() => "calibration"), sourceRows: amounts.map((_, i) => i), source: {} });
+    };
+    for (const rows of [15, 60]) for (const noise of [1e-3, 1e-6, 0]) for (const components of [3, 6, 10]) for (const scale of [false, true]) for (const algorithm of ["ikpls1", "ikpls2"]) {
+      const d = made(rows, noise, (a, b) => 100 - a - b);
+      const model = await fitted({ components, scale, algorithm }, d);
+      const step = pw.srSelector(model, { threshold: 0 });
+      const two = await chosenBy({ ...step, coef: step.coef.slice(0, 2), rank: 2 }, d);
+      const [own, expected] = [(await model.selectivityRatio()).scores, two.scores].map(shares);
+      const off = Math.max(...own.map((v, j) => Math.abs(v - expected[j]))); // (of 1, which a share is a part of)
+      largest = Math.max(largest, off);
+      models++;
+      if (step.rank !== 2 || !(off <= 1e-9)) wrong.push(`${rows} rows, noise ${noise}, ${components} components, scale ${scale}, ${algorithm}: rank ${step.rank}, share off by ${off}`);
+      model.dispose();
+    }
+    check(`a response that is 100 minus the others adds none in ${models} models of up to 10 components on ${pure} pure ones (largest difference of a share ${largest.toExponential(1)})`, !wrong.length, wrong.slice(0, 5).join("\n         "));
+    // A sum that holds to two decimals only is a direction of its own, as in PATworks, and so is a small response beside large ones.
+    const rounded = pw.srSelector(await fitted({ components: 6 }, made(60, 1e-3, (a, b) => Math.round(100 * (100 - a - b)) / 100))).rank;
+    const small = pw.srSelector(await fitted({ components: 6 }, made(60, 1e-3, () => 1e-9 * g()))).rank;
+    check("... but one that is the rest to two decimals, or tiny and its own, does", rounded === 3 && small === 3, `${rounded} ${small}`);
+  }
   const constant = await fitted({ components: 2 }, new pw.Dataset({ ...cal3, Y: cal3.Y.map((_, k) => k % 3) }));
   const none = await constant.vip();
   check("of constant responses every VIP is NaN and none is kept, as with one", none.scores.every(Number.isNaN) && none.selected.positions.length === 0);
   await refused("... and there is no ratio", () => constant.selectivityRatio(), "SELECTION_FAILED");
+
+  // What the list of functions calls missing must be so.
+  const rowsOfList = readFileSync(`${root}docs/PORTING.md`, "utf8").split("\n").filter((row) => /^\| `(SR|VIP)Selector`/.test(row));
+  check("the two selectors' rows of docs/PORTING.md: missing are rotated components, not several responses", rowsOfList.length === 2 && rowsOfList.every((row) => ((missing) => missing.includes("rotated components") && !missing.includes("several responses"))(row.split("missing:")[1])));
 
   // The rows that count are those of the model.
   const gappy = new pw.Dataset({ ...cal3, X: cal3.X.map((v, k) => (k % 41 === 7 ? NaN : v)) });
@@ -1401,6 +1440,8 @@ const chosenBy = async (step, d, ...before) => {
   // The refusals
   const lod = (options, d = cal3) => () => pw.limitOfDetection(model, d, options);
   await refused("a response that is not there", lod({ response: "Glucos" }), "UNKNOWN_RESPONSE", "No response is called \"Glucos\" (Glucose, Lactate, Cells).");
+  await refused("a name that is empty is not all of them", lod({ response: "" }), "UNKNOWN_RESPONSE", "No response is called \"\" (Glucose, Lactate, Cells).");
+  check("... an empty list is, as when it is left out", same(await pw.limitOfDetection(model, cal3, { response: [] }), all));
   await refused("one twice", lod({ response: ["Cells", 2] }), "INVALID_OPTION", undefined, "patworks:metrics:LODResponseColumns");
   await refused("references of one alone", lod({}, cal3.response("Lactate")), "UNKNOWN_RESPONSE", 'limitOfDetection() needs the references of all that the model predicts, 3 ("Glucose", "Lactate", "Cells"), and data has "Lactate". Give data with all of them; { response } then picks those whose limits you want.');
   await refused("a test set of one alone", lod({ test: test3.response("Lactate") }), "UNKNOWN_RESPONSE", 'limitOfDetection() needs the references of all that the model predicts, 3 ("Glucose", "Lactate", "Cells"), and test has "Lactate". Give test with all of them; { response } then picks those whose limits you want.');
