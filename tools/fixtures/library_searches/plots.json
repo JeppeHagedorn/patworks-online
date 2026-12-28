@@ -26,5 +26,6 @@
  "elbow": ["cvCurve"],
  "compare preprocessing": ["candidates+plotPLSComponentSelection"],
  "which choices mattered": ["searchPath"],
- "score map": ["tuning"]
+ "score map": ["tuning"],
+ "pareto front": ["screening+ScreeningRatioPlot+ScreeningInspector"]
 }

@@ -2011,6 +2011,36 @@ console.log(`\nplots.tuning(): PATworks' own tests\n`);
   await refusedAs("what is not there", [[() => tuning({ x: 1 }), "patworks:plot:Search"], [() => tuning(three, { parameters: "nope" }), "patworks:plot:Parameter"], [() => tuning(three, { parameters: ["window", "scale", "components"] }), "patworks:plot:Parameter"], [() => tuning(three, { parameters: ["scale", "window"], logScale: ["scale", "window"] }), "patworks:plot:LogScale"], [() => tuning(three, { logScale: "x" }), "patworks:plot:LogScale"]]);
 }
 
+console.log(`\nplots.screening(): PATworks' own tests\n`);
+{
+  const { rmsec, rmsecv, components, best, pareto, limits, failed } = plans.screening;
+  const n = (v) => v ?? NaN;
+  const screen = { bestModelId: best, numPipelines: 3, thresholds: { maxRatio: limits[1], rmsecvLimit: limits[0] }, models: rmsec.map((v, k) => ({ modelId: k + 1, recipe: "recipe", numComponents: components[k], numVariables: k < 3 ? 50 : 25, rmsec: n(v), rmsecv: n(rmsecv[k]), ratio: n(rmsecv[k]) / n(v), isPareto: k < 2, inSweetSpot: k < 2, status: k + 1 === failed ? "failed" : "passed" })) };
+  const figure = await screening(screen);
+  sound("six models", figure);
+  const there = [0, 1, 2, 3, 5];
+  is("each model that ran at its error and its ratio", [column(figure.tables[0], "Model"), Array.from(marksOf(figure, "points")[0].x), Array.from(marksOf(figure, "points")[0].y), figure.info.numFailed], [there.map((k) => k + 1), there.map((k) => rmsecv[k]), there.map((k) => rmsecv[k] / rmsec[k]), 1]);
+  is("... those no other beats by their error, the limits, the chosen one", [figure.info.paretoModelIds, marksOf(figure, "rule").filter(({ dash }) => dash).map(({ at }) => at), figure.info.chosenModelId, marksOf(figure, "points").at(-1).x, labels(figure).slice(0, 3), figure.info.colorKind], [pareto, limits, best, [rmsecv[best - 1]], ["1 LV", "2 LV", "3 LV"], "categorical"]);
+  is("a column of the screen, a list, or no colour", [(await screening(screen, { colorBy: "rmsec" })).info.colorKind, (await screening(screen, { colorBy: ["a", "b", "a", "b", "a", "b"] })).info.colorKind, (await screening(screen, { colorBy: null })).info.colorKind, (await screening(screen, { colorBy: "variables" })).legend.slice(0, 2).map(({ label }) => label)], ["continuous", "categorical", "none", ["Variables 25", "Variables 50"]]);
+  const real = await pw.screenPLS({ scatter: [null, pw.snv()], range: [null, pw.selectRange({ start: 1100, end: 1800 })] }, [1, 2, 3], cal);
+  const all = await screening(real, cal, { panels: "all", colorBy: "scatter" });
+  sound("a screen of beer with three panels", all);
+  const row = real.models.find(({ modelId }) => modelId === real.bestModelId);
+  const [, measured, own, left] = all.tables[1].columns.map(({ values: v }) => v);
+  const rmse = (v) => Math.sqrt(v.reduce((sum, p, i) => sum + (p - measured[i]) ** 2, 0) / measured.length);
+  within("... the predictions that are drawn have the errors of the model", Math.max(Math.abs(rmse(own) / row.rmsec - 1), Math.abs(rmse(left) / row.rmsecv - 1)), 1e-9);
+  is("... and the variables the share of the best models that use each", [Array.from(column(all.tables[2], "Share of the models")), column(all.tables[2], `Model ${real.bestModelId}`).filter(Boolean).length], [Array.from(real.elitePool.consensusFrequency), row.numVariables]);
+  const classes = await pw.screenPLSDA({ scatter: [null, pw.snv()] }, [1, 2], thirds(cal));
+  const ofClasses = await screening(classes, { colorBy: "scatter" });
+  sound("a screen of classes", ofClasses);
+  is("screenPLSDA() by its balanced error, with its own limit", [Array.from(marksOf(ofClasses, "points")[0].x), ofClasses.info.scoreLimit, ofClasses.info.scoreName], [classes.models.map((one) => one.balancedErrorCV), classes.thresholds.errorLimit, "balancedErrorCV"]);
+  const many = { ...screen, models: Array.from({ length: 25000 }, (_, k) => ({ modelId: k, recipe: "r", numComponents: 1, numVariables: 9, rmsec: 1, rmsecv: 1 + ((k * 7919) % 25000) / 25000, ratio: k === 77 ? 40 : 1 + ((k * 7919) % 25000) / 25000, isPareto: k === 0, inSweetSpot: false, status: "passed" })), bestModelId: 24998 };
+  const crowd = await screening(many);
+  is("25,000 models, one far beyond the others: they can be drawn", faultOf(crowd), null);
+  is("... so many are drawn, the chosen one among them; what lies beyond the panel is told", [marksOf(crowd, "points")[0].x.length, marksOf(crowd, "points")[0].rows.includes(24998), crowd.info.numBeyond, /1 model with a ratio above/.test(crowd.note)], [20000, true, 1, true]);
+  await refusedAs("what it does not have", [[() => screening(screen, { colorBy: "r2CV" }), "patworks:plot:ColorBy"], [() => screening({ x: 1 }), "patworks:plot:ScreeningResult"], [() => screening(screen, { chosen: failed }), "patworks:plot:Chosen", /failed/], [() => screening(classes, thirds(cal), { panels: "all" }), "patworks:inspector:ClassificationScreen"], [() => screening(real, { panels: "all" }), "patworks:plot:Data"], [() => screening(real, beer, { panels: "all" }), "patworks:plot:Data"], [() => screening({ models: screen.models.slice(failed - 1, failed) }), "patworks:plot:ScreeningResult"]]);
+}
+
 // --------------------------------------------------------- several responses
 
 {
@@ -2082,6 +2112,8 @@ await called("plots.cvCurve(): the arguments of a call", (d) => pw.plots.cvCurve
 await called("plots.candidates(): the arguments of a call", (d) => pw.plots.candidates(searched, d, { compare: searched }), { data: cal });
 await called("plots.searchPath(): the arguments of a call", () => pw.plots.searchPath(searched, { topK: 3 }), { data: cal });
 await called("plots.tuning(): the arguments of a call", (d) => pw.plots.tuning(searched, d, { parameters: ["components"] }), { data: cal });
+const screened = await pw.screenPLS({ scatter: [null, pw.snv()] }, [1, 2], cal);
+await called("plots.screening(): the arguments of a call", (d) => pw.plots.screening(screened, d, { panels: "all" }), { data: cal });
 {
   // Predictions, reference and options, changed right after the call.
   const given = () => [{ mine: Array.from(cal.y, (v) => v + 0.5), "cross-validation": Array.from(cal.y, (v) => 2 * v) }, new pw.Dataset({ ...cal, y: cal.y.slice() }), { metrics: "compact", title: "Mine" }];
@@ -2151,8 +2183,9 @@ await called("plots.tuning(): the arguments of a call", (d) => pw.plots.tuning(s
     "candidates(search)": () => pw.plots.candidates(searched),
     "searchPath(search)": () => pw.plots.searchPath(searched),
     "tuning(search)": () => pw.plots.tuning(searched),
+    "screening(screen, data, { panels })": () => pw.plots.screening(screened, cal, { panels: "all" }),
   };
-  const held = () => JSON.stringify([cal, beer, ofBeer.trainIds, pca.trainIds, pca.scores, cv.predictions, ofBeer.keptColumns, ofBeer.outputAxis, ofBeer.calibration.ids, kindsOfBeer.scores, kindsOfBeer.outputAxis, chosen, search.supportMask, search.intervals, resampled, ofBeer.coef, pca.axis, pca.components, pca.explainedVarianceRatio, divided, searched.results, searched.candidates]);
+  const held = () => JSON.stringify([cal, beer, ofBeer.trainIds, pca.trainIds, pca.scores, cv.predictions, ofBeer.keptColumns, ofBeer.outputAxis, ofBeer.calibration.ids, kindsOfBeer.scores, kindsOfBeer.outputAxis, chosen, search.supportMask, search.intervals, resampled, ofBeer.coef, pca.axis, pca.components, pca.explainedVarianceRatio, divided, searched.results, searched.candidates, screened.models, screened.elitePool]);
   const before = held();
   const reached = [];
   for (const [what, call] of Object.entries(calls)) {

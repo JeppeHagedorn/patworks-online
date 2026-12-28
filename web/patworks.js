@@ -20789,5 +20789,6 @@ export const plots = Object.freeze({
   candidates: (...args) => viaPart(plotPart, "candidates", args, false),
   searchPath: (...args) => viaPart(plotPart, "searchPath", args, false),
   tuning: (...args) => viaPart(plotPart, "tuning", args, false),
+  screening: (...args) => viaPart(plotPart, "screening", args, false),
 });
 // ============================================================ end of plots

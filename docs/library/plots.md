@@ -625,7 +625,7 @@ print(`chosen: ${labels[chosen]} with ${chosenComponents} component${chosenCompo
 - Not when: You want to see the scores themselves: candidates and screening draw them. A box shows the best of all models with that option, so an option that was tried in more models has had more chances. A setting that helps only together with another one looks good by itself here. The scores are those the search chose by, and too good.
 - Also called: search tree, decision path, parallel coordinates, which choices mattered, screening stages, figure, chart
 - Needs: response
-- Compare with: screenPLS, plsPathSearch, gridSearch, candidates+plotPLSComponentSelection
+- Compare with: screenPLS, plsPathSearch, gridSearch, candidates+plotPLSComponentSelection, screening+ScreeningRatioPlot+ScreeningInspector
 - Evidence: plots_patworks.json#plans.path
 
 | Option | What it does | Unit | Default | Start with |
@@ -681,6 +681,40 @@ plot(await pw.plots.tuning(search, cal, {}));
 plot(await pw.plots.tuning(search, cal, { parameters: "components" })); // the best window for each
 const { bestScore, bestParameters: best, results } = search;
 print(`chosen: window ${best.window} with ${best.components} component${best.components > 1 ? "s" : ""}, RMSECV ${bestScore.toPrecision(3)}; ${results.filter(({ score }) => score <= 1.1 * bestScore).length} of ${results.length} settings lie within 10 % of it`);
+```
+
+## screening+ScreeningRatioPlot+ScreeningInspector
+
+- Title: figure of a screen of pipelines
+- Stage: compare
+- Purpose: Draws every model of a screen by its cross-validated error and by how many times larger that is than the error of the calibration.
+- Use it when: You screened tens to thousands of pipelines and look for one that predicts well without fitting too closely. The good ones are at the lower left. A model with the same error as another and a lower ratio promises more for new samples. colorBy a stage shows whether one option fills the good corner. panels: "all" shows what the chosen model predicts, and which wavelengths the best models agree on.
+- Not when: You take the lowest point for the error of the model: of hundreds one is low by luck, so test the chosen one on other samples, or judge the whole screen by nestedValidate. The ratio alone says little: a model that learns nothing has a ratio near 1. When the calibration error is near zero the ratio is large for every model with many components, and means only that.
+- Also called: overfit ratio, pareto front, sweet spot, bias variance, model cloud, compare many models, figure, chart
+- Needs: response
+- Compare with: screenPLS, screenPLSDA, searchPath, nestedValidate
+- Evidence: plots_patworks.json#plans.screening
+
+| Option | What it does | Unit | Default | Start with |
+| --- | --- | --- | --- | --- |
+| colorBy | A column of screen.models: "numComponents", "numVariables", "r2CV", "family" (the preprocessing), "varSelection" or the name of a stage; a list with one value per model; null for one colour | | "numComponents" | the name of a stage |
+| chosen | Another model to mark, by its modelId | | none | leave out |
+| panels | "all" adds predicted against measured values of the marked model and how often the best models use each variable; it needs the samples that were screened. "cloud" is the first panel alone | | "cloud" | "all" once you have a favourite |
+
+<!-- expect: \d+ models, \d+ within both limits; chosen: .+, \d+ components?, RMSECV \S+, \S+ times RMSEC -->
+```js
+// A small screen: where are the models that predict well and do not fit too closely?
+const rough = await pw.crossValidate(pw.pipeline(pw.pls({ components: 1 })), cal, folds);
+const largest = Math.max(...rough.foldIds.map((fold) => rough.foldIds.filter((other) => other === fold).length));
+const most = Math.max(1, Math.min(5, cal.cols - 1, cal.rows - largest - 1)); // the smallest training set, less one
+const width = 2 * Math.max(1, Math.round(cal.cols / 60)) + 1; // follows the number of channels
+const stages = { derivative: [null, pw.savgol({ window: width, polyOrder: 2, derivative: 1 })], scatter: [null, pw.snv(), pw.msc()], scaling: [null, pw.standardScale()] };
+const screen = await pw.screenPLS(stages, Array.from({ length: most }, (_, k) => k + 1), cal, { foldIds: rough.foldIds });
+const figure = await pw.plots.screening(screen, cal, {});
+plot(figure, await pw.plots.screening(screen, cal, { colorBy: "scatter", panels: "all" }));
+const { info } = figure;
+const { recipe, numComponents, rmsecv, ratio } = screen.models[info.chosenModelId];
+print(`${info.numModels} models, ${info.numSweetSpot} within both limits; chosen: ${recipe}, ${numComponents} component${numComponents > 1 ? "s" : ""}, RMSECV ${rmsecv.toPrecision(3)}, ${ratio.toPrecision(3)} times RMSEC`);
 ```
 
 ## predicted+PredictedVsActualPlot

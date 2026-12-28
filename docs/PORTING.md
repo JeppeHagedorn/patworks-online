@@ -14,7 +14,7 @@ What each status means:
 
 A page view reproduces the question a PATworks plot answers, not its options or its look. A plot is ported when `pw.plots` answers the same question with the same numbers, from a script and in the Library; its look and MATLAB's linked windows are not. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser; rows added in wave 10 were not judged (–). No status claims equality with MATLAB, which has not been run.
 
-Summary: 235 ported, 46 partly ported, 0 in progress, 5 planned, 4 waiting for a real need, 21 excluded, 17 page view, 28 page view in part, 29 no page view yet (of 385).
+Summary: 237 ported, 47 partly ported, 0 in progress, 5 planned, 4 waiting for a real need, 21 excluded, 17 page view, 28 page view in part, 26 no page view yet (of 385).
 
 The 385 rows name 405 of the 410 public functions and classes; the other 5 are old names kept for compatibility, noted at the row of the current name.
 
@@ -458,7 +458,7 @@ The 385 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `residuals` | page view in part | – | – | `index.html#chart-residuals`: against the measured value; not against prediction, order or time |
 | `scores` | ported | – | – | `pw.plots.scores`: the samples on any two components of `pls()`, `pcr()`, `plsda()`, `kernelPls()`, `huberPls()` or `pw.pca()`, coloured by the response, a part of the study, a class, a batch, a column or values of your own, with the T² limit for a new sample (`pw.scoreEllipse`), and which lie outside. `huberPls()` keeps no scores of its calibration, so it needs the samples and has no limit. In the page: `index.html#chart-scores` (PCA, any two of its first six components, coloured by the response, the class or a column of the file) and `index.html#chart-class-scores` (PLS-DA), both without the limit |
 | `scree` | ported | – | – | `pw.plots.scree`: the share of X, and of Y where the model says it, of each component and their sums, of `pls()`, `pcr()`, `plsda()`, `pw.pca()`, a rotated or a sparse PCA. In the page: `index.html#table-lv`, cumulative X and y variance of PLS and PCR, as a table |
-| `screening` | no page view yet | – | – | the numbers: `pw.screenPLS`, `pw.screenPLSDA` |
+| `screening` | ported | – | – | `pw.plots.screening`: of `pw.screenPLS` and `pw.screenPLSDA` |
 | `searchPath` | ported | – | – | `pw.plots.searchPath`: of `pw.screenPLS`, `pw.screenPLSDA`, `pw.plsPathSearch`, `pw.plsdaPathSearch`, `pw.gridSearch` and `pw.randomSearch`; boxes in place of dots with a text beside them |
 | `shapley` | no page view yet | – | – | its numbers are there: `pw.permutationShapley()` and `pw.permutationImportance()` |
 | `spectra` | ported | – | – | `pw.plots.spectra`: every spectrum, coloured by the response, a part of the study, a class, a batch, a column or values of your own, or the mean of each group with ± 1 SD (n − 1), and ranges to shade; of more than 200 spectra (`maxLines`) so many are drawn, evenly spread, with the mean ± SD of all, where PATworks draws every one. In the page: `index.html#chart-spectra`, coloured by the response, the class or a column of the file (*Colour by*) |
@@ -504,7 +504,7 @@ The 385 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `RegressionInfluencePlot` | page view in part | – | – | `index.html#chart-diagnostics`: studentized residual against leverage, with Cook's distance above 4/N marked and its values in the table; no Cook's distance plot |
 | `ResidualDistributionPlot` | no page view yet | – | – | nor a function for its numbers |
 | `ScoresPlot` | ported | – | – | `pw.plots.scores`, as `plot.scores`: of a fitted model, not of a matrix of scores. `ConfidenceEllipse`, an ellipse of the data, is `ellipse: "group"`; the names beside the points are those of the samples outside the limit (`Annotations`), and a tap says every other; missing: `ColorMode`: at most ten whole numbers are always groups. In the page: `index.html#chart-scores`, `index.html#chart-class-scores` |
-| `ScreeningRatioPlot` | no page view yet | – | – | the numbers: `pw.screenPLS`, `pw.screenPLSDA` |
+| `ScreeningRatioPlot` | ported | – | – | `pw.plots.screening`, as `plot.screening`: `colorBy` takes also `"components"`, `"variables"`, `"r2"` and `"selection"`. The limits are those of the screen (not `MaxRatio` and `RMSECVLimit`), and the front, the limits and the card are always there |
 | `SelectionLink` | page view | – | – | as `plotting.linkSelections`: `index.html#selection-text` |
 | `setupFigure` | page view | – | – | the page draws with `plot.js#Chart` |
 | `SpectraPlot` | ported | – | – | `pw.plots.spectra`, as `plot.spectra`. The mean ± SD behind the lines (`ShowEnvelope`) comes by itself with more than `maxLines` spectra, else as a figure of its own (`summary: "mean"`); the axis falls where that of the data does, and `figure.panels[0].x.domain.reverse()` before `plot(figure)` turns it round (`ReverseX`); missing: `ColorMode`: at most ten whole numbers are always groups. In the page: `index.html#chart-spectra` |
@@ -519,7 +519,7 @@ The 385 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `PCAInspector` | page view in part | – | – | `index.html#chart-scores`; the page draws no loadings, explained variance or T²/Q map of the PCA (T² and Q show when you point at a sample) |
 | `PLSInspector` | page view in part | – | – | `index.html#chart-predicted`, `index.html#chart-residuals`, `index.html#chart-outliers`, `index.html#chart-diagnostics`, `index.html#chart-coef`, `index.html#chart-spectra`, linked by the selected sample; no scores, loadings or explained-variance plot of the PLS model |
 | `PreprocessingInspector` | page view in part | – | – | as `plot.preprocessing`: `index.html#view-raw`, `index.html#view-model`, not after each step |
-| `ScreeningInspector` | no page view yet | – | – | the numbers: `pw.screenPLS` |
+| `ScreeningInspector` | partly ported | – | – | `pw.plots.screening` with `panels: "all"`: the cloud, what the marked model predicts and how often the best models use each variable; missing: choosing a model by tapping the cloud (name it with `chosen`), other limits for the pool of the best, and the predictions of the calibration of a model that is not the chosen one |
 
 ## app
 

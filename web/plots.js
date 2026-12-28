@@ -3129,11 +3129,176 @@ export function functions({ Dataset, PatworksError, engineCall, fitSteps, format
     };
   }
 
+  /** What the columns of a screen are called in a figure, and short names for them. */
+  const SCREEN_LABELS = { numComponents: "Latent variables", numVariables: "Variables", r2CV: "R² (CV)", family: "Preprocessing", varSelection: "Variable selection" };
+  const SCREEN_ALIASES = { components: "numComponents", variables: "numVariables", r2: "r2CV", selection: "varSelection" };
+
+  /**
+   * screening(screen, dataset, { colorBy, chosen, panels, title, subtitle }):
+   * the models of screenPLS() or screenPLSDA(), the cross-validated error of
+   * each against its ratio to the error of the calibration, which says how far
+   * it fits more than it predicts (patworks.plot.screening,
+   * plotting.ScreeningRatioPlot, inspector.ScreeningInspector). A line joins
+   * those that no other beats in both, the limits of the screen are dashed, and
+   * the chosen one has a ring. `colorBy`: a column of screen.models,
+   * "numComponents" unless it names another ("numVariables", "r2CV", "family",
+   * "varSelection", a stage), a list with one value per model, or null.
+   * `chosen`: another model, by its modelId. `panels: "all"` adds what the
+   * chosen one predicts and how often the best use each variable; it needs the
+   * dataset that was screened.
+   */
+  async function screening(screen, data, given) {
+    const name = "plots.screening()";
+    const [rows, options] = dataFirst(data, given);
+    onlyOptions(name, options, ["colorBy", "chosen", "panels", "title", "subtitle"]);
+    const { colorBy = "numComponents", chosen: asked = null, panels = "cloud" } = options;
+    const id = "patworks:plot:ScreeningResult";
+    awaited(name, screen, "screen", id);
+    const models = isObject(screen) ? screen.models : null;
+    if (!isList(models) || !models.length || !models.every((row) => isObject(row) && "rmsec" in row && "rmsecv" in row && "ratio" in row)) throw refuse("INVALID_OPTION", `${name} takes the result of pw.screenPLS() or pw.screenPLSDA(); got ${gotten(screen)}.`, id);
+    if (!["cloud", "all"].includes(panels)) throw refuse("INVALID_OPTION", `panels of ${name} must be "cloud" or "all"; got ${shown(panels)}.`);
+    const dataset = optionalData(name, rows);
+    const heading = headings(name, options, { title: "Screen of pipelines" });
+    const ofClasses = models.some((row) => row.balancedErrorCV !== undefined);
+    const field = ofClasses ? "balancedErrorCV" : "rmsecv";
+    const passed = models.flatMap((row, k) => ((row.status === undefined || row.status === "passed") && Number.isFinite(row[field]) && Number.isFinite(row.ratio) ? [k] : []));
+    if (!passed.length) throw refuse("EMPTY", "No model of this screen has a finite error and ratio; there is nothing to draw.", id);
+    const list = passed.map((k) => models[k]);
+    const n = list.length;
+    const error = list.map((row) => row[field]);
+    const ratio = list.map((row) => row.ratio);
+    const unit = ofClasses ? "" : screen.bestEstimator?.responseUnit ?? dataset?.responseUnit ?? "";
+    const short = ofClasses ? "Balanced error" : "RMSECV";
+    const wantedId = asked ?? screen.bestModelId;
+    const at = list.findIndex((row) => row.modelId === wantedId);
+    if (asked !== null && at < 0) throw refuse("INVALID_OPTION", `chosen of ${name} is the modelId of a model that ran; ${models.some((row) => row.modelId === asked) ? `model ${asked} failed` : `there is no model ${shown(asked)}`}.`, "patworks:plot:Chosen");
+    const chosen = at < 0 ? null : list[at];
+    const recipe = String(chosen?.recipe ?? "").replaceAll(" -> ", " → ");
+    const maxRatio = screen.thresholds?.maxRatio ?? NaN;
+    const limit = [screen.thresholds?.rmsecvLimit, screen.thresholds?.errorLimit].find(Number.isFinite) ?? 1.05 * rangeOf(error)[0];
+
+    // What colours the models: a column of the screen, or a list for all of them or for those that ran.
+    let colour = colouring(name, { rows: n }, null);
+    if (colorBy !== null) {
+      let values;
+      let label = "";
+      if (typeof colorBy === "string") {
+        const column = [colorBy, SCREEN_ALIASES[colorBy.toLowerCase()]].find((one) => one !== undefined && one in models[0]);
+        const known = Object.keys(models[0]).filter((key) => !["status", "errorId", "errorMessage"].includes(key));
+        if (!column) throw refuse("NO_COLUMN", `colorBy of ${name}: ${shown(colorBy)} is no column of screen.models (${known.join(", ")}).`, "patworks:plot:ColorBy");
+        values = list.map((row) => row[column]);
+        label = SCREEN_LABELS[column] ?? column;
+      } else {
+        if (!isList(colorBy) || ![models.length, n].includes(colorBy.length)) throw refuse("INVALID_OPTION", `colorBy of ${name} is the name of a column of screen.models, a list with one value per model (${models.length}), or null; got ${isList(colorBy) ? `a list of ${colorBy.length}` : shown(colorBy)}.`, "patworks:plot:ColorBy");
+        values = colorBy.length === n && n !== models.length ? Array.from(colorBy) : passed.map((k) => colorBy[k]);
+      }
+      colour = { ...colouring(name, { rows: n }, values), label };
+    }
+    const styles = stylesOf(colour.groups);
+    const groupName = (group) => (group === MISSING || colour.values.every((v) => v === MISSING) ? group : colour.label === "Latent variables" ? `${group} LV` : /^-?[\d.]+$/.test(group) && colour.label ? `${colour.label} ${group}` : group);
+
+    const front = list.flatMap((row, k) => (row.isPareto ? [k] : [])).sort((a, b) => error[a] - error[b]);
+    const sweet = list.filter((row) => row.inSweetSpot).length;
+    // A few that fit far too closely do not squeeze the others together: they lie above the panel.
+    const sorted = ratio.slice().sort((a, b) => a - b);
+    const top = Math.max(Number.isFinite(maxRatio) ? 1.25 * maxRatio : 0, Math.min(1.05 * sorted[n - 1], Math.max(2, 1.12 * sorted[Math.max(0, Math.min(n, Math.ceil(0.98 * n)) - 1)])));
+    const bottom = Math.min(0.9, 0.96 * sorted[0]);
+    const above = ratio.filter((v) => v > top).length;
+    // Of very many models those on the front, the chosen one and the best stay.
+    const kept = new Set([...front, ...(at < 0 ? [] : [at])]);
+    if (n > POINTS.most) for (const k of spread([error.map((_, k) => k).filter((k) => !kept.has(k))], POINTS.most - kept.size)) kept.add(k);
+    const drawn = n > POINTS.most ? error.map((_, k) => k).filter((k) => kept.has(k)) : error.map((_, k) => k);
+    const { fields, scale, legend } = pointColours(colour, styles, drawn);
+    const cloud = {
+      height: 380,
+      x: { label: withUnit(ofClasses ? "Balanced error of the cross-validation" : "RMSECV", unit), domain: roomy(rangeOf(error, [limit])) },
+      y: { label: ofClasses ? "RMSECV / RMSEC of the class indicators" : "RMSECV / RMSEC", domain: [bottom, top] },
+      ...(scale && { scale }),
+      marks: [
+        { mark: "rule", axis: "y", at: 1 },
+        ...(Number.isFinite(limit) ? [{ mark: "rule", axis: "x", at: limit, colour: "limit", dash: true }] : []),
+        ...(Number.isFinite(maxRatio) ? [{ mark: "rule", axis: "y", at: maxRatio, colour: "limit", dash: true }] : []),
+        ...(front.length ? [{ mark: "lines", x: front.map((k) => error[k]), y: front.map((k) => ratio[k]), count: 1, colour: "ink", thin: true, quiet: true }] : []),
+        { mark: "points", x: drawn.map((k) => error[k]), y: drawn.map((k) => ratio[k]), ...fields, names: drawn.map((k) => `Model ${list[k].modelId}: ${list[k].recipe ?? ""}`), rows: drawn },
+        ...(chosen ? [{ mark: "points", x: [error[at]], y: [ratio[at]], ring: true, quiet: true }] : []),
+      ],
+    };
+    const notes = [
+      ...(above ? [`${counted(above, "model")} with a ratio above ${numberText(top)} ${above === 1 ? "lies" : "lie"} beyond the panel; the table has all.`] : []),
+      ...(drawn.length < n ? [`${drawn.length} of ${n} models are drawn; the table has all.`] : []),
+      ...(n > 1 ? [`The lowest ${ofClasses ? "balanced error" : short} of so many is too good to be true: judge the chosen model on other samples.`] : []),
+    ];
+
+    const more = [];
+    const tables = [];
+    const legends = [];
+    if (panels === "all") {
+      if (ofClasses) throw refuse("UNSUPPORTED_MODEL", `panels: "all" of ${name} shows predicted numbers, and this is a screen of classes: panels: "cloud".`, "patworks:inspector:ClassificationScreen");
+      if (!dataset) throw refuse("INVALID_OPTION", `panels: "all" of ${name} needs the dataset that was screened: screening(screen, cal, { panels: "all" }).`, "patworks:plot:Data");
+      const pool = screen.elitePool;
+      if (!chosen || !pool) throw refuse("INVALID_OPTION", `panels: "all" of ${name} needs the pool of the best models that a screen gives (elitePool), and a chosen model.`, id);
+      if (pool.axis.length !== dataset.cols || !sameAxis(dataset.axis, pool.axis) || (screen.bestEstimator && !same(screen.bestEstimator.trainIds, dataset.ids))) throw refuse("SHAPE_MISMATCH", `The dataset given to ${name} is not the one that was screened.`, "patworks:plot:Data");
+      const place = pool.modelIds.indexOf(chosen.modelId);
+      const left = place < 0 ? null : pool.outOfFoldPredictions[place];
+      const own = chosen.modelId === screen.bestModelId && screen.bestEstimator ? (await screen.bestEstimator.predict(dataset)).values : null;
+      const y = Array.from(dataset.y);
+      const sets = [["Calibration", own, 1, "circle", `RMSEC ${numberText(chosen.rmsec, unit)}`], ["Cross-validation", left, 2, "square", `RMSECV ${numberText(chosen.rmsecv, unit)}`]].filter(([, values]) => values);
+      if (!left) notes.push(`Model ${chosen.modelId} is not among the best that the screen kept, so its predictions are not here: a higher topK of the screen keeps more.`);
+      if (sets.length) {
+        const both = roomy(rangeOf(y, ...sets.map(([, values]) => values)));
+        more.push({
+          title: `Model ${chosen.modelId}: predicted and measured`, height: 380,
+          x: { label: `${responseLabel(dataset)}, measured`, domain: both }, y: { label: `${responseLabel(dataset)}, predicted`, domain: both.slice() },
+          marks: [{ mark: "rule", slope: 1, intercept: 0 }, ...sets.map(([label, values, colour, shape]) => ({ mark: "points", x: y.slice(), y: Array.from(values), colour, shape, names: dataset.ids.map((one) => `${one}, ${label.toLowerCase()}`), rows: y.map((_, i) => i), table: 1 }))],
+        });
+        legends.push(...sets.map(([label, , colour, shape, told]) => ({ label: `Predictions, ${label.toLowerCase()} (${told})`, colour, shape })));
+        tables.push({ name: `Predictions of model ${chosen.modelId}`, columns: [{ name: "Sample", values: dataset.ids.slice() }, { name: "Measured", values: y }, ...sets.map(([label, values]) => ({ name: label, values: Array.from(values) }))] });
+      }
+      const variables = variablesOf(name, null, dataset);
+      const share = Float64Array.from(pool.consensusFrequency);
+      const mask = place < 0 ? null : pool.supportMasks[place];
+      const computed = mask && !mask.some(Boolean); // (its model stands on computed variables, at no wavelength)
+      const starts = mask ? Array.from(mask).flatMap((yes, j) => (yes && !mask[j - 1] ? [j] : [])) : [];
+      const { at: places } = variables;
+      const edge = (j, side) => (places[j + side] === undefined ? places[j] : (places[j] + places[j + side]) / 2);
+      const regions = starts.map((a) => { let b = a; while (mask[b + 1]) b++; return [edge(a, -1), edge(b, 1)].sort((u, v) => u - v); });
+      const partly = regions.length && !(regions.length === 1 && mask.every(Boolean));
+      more.push({
+        title: `Which variables the best ${pool.modelIds.length} models use`,
+        x: variables.axis, y: { label: "Share of the models", domain: [0, 1.05] },
+        marks: [...(partly ? [{ mark: "span", from: regions.map(([from]) => from), to: regions.map(([, to]) => to), colour: 2 }] : []), { mark: "band", x: places, low: new Float64Array(share.length), high: share, colour: 1 }, { mark: "lines", x: places.slice(), y: share.slice(), count: 1, colour: 1 }],
+      });
+      if (partly) legends.push({ label: `Variables of model ${chosen.modelId}`, colour: 2, shape: "area" });
+      if (computed) notes.push(`Model ${chosen.modelId} is made of computed variables, which stand at no wavelength.`);
+      tables.push({ name: "Use of the variables", columns: [variables.column, { name: "Share of the models", values: share.slice() }, ...(mask ? [{ name: `Model ${chosen.modelId}`, values: Array.from(mask, Boolean) }] : [])] });
+    }
+    const column = (label, key) => ({ name: label, values: list.map((row) => row[key]) });
+    const text = (v) => numberText(v, unit);
+    return {
+      figure: FORM,
+      kind: "screening",
+      title: heading.title,
+      subtitle: heading.subtitle ?? [`${ofClasses ? "PLS-DA" : "PLS"}, ${counted(models.length, "model")}${screen.numPipelines ? ` of ${counted(screen.numPipelines, "pipeline")}` : ""}`, ...(models.length > n ? [`${models.length - n} failed`] : []), dividedText(screen), ...(dataset ? [describeData(dataset)] : [])].filter(Boolean).join("  ·  "),
+      panels: [cloud, ...more],
+      legend: [...legend.map((entry) => ({ ...entry, label: colour.groups.includes(entry.label) ? groupName(entry.label) : entry.label })), ...(front.length ? [{ label: `Best trade of both (${front.length})`, colour: "ink", shape: "line" }] : []), ...(chosen ? [{ label: `${asked === null ? "Chosen" : "Named"} (model ${chosen.modelId})`, colour: "ink", shape: "ring" }] : []), { label: `Limits: ${short} ${text(limit)}${Number.isFinite(maxRatio) ? `, ratio ${numberText(maxRatio)}` : ""}`, colour: "limit", shape: "dash" }, ...legends],
+      card: [
+        `${counted(n, "model")}, ${sweet} within both limits`,
+        ...(chosen ? [`Model ${chosen.modelId}: ${recipe}, ${chosen.numComponents} LV, ${counted(chosen.numVariables, "variable")}`, `${short} ${text(error[at])}, ratio ${numberText(ratio[at])}`] : []),
+      ],
+      ...(notes.length && { note: notes.join(" ") }),
+      says: `${counted(n, "model")} by ${short} (${text(rangeOf(error)[0])} to ${text(rangeOf(error)[1])}) and its ratio to the error of the calibration${colouredBy(colour)}; ${sweet} within both limits${chosen ? `; ${asked === null ? "chosen is" : "named is"} model ${chosen.modelId}, ${recipe} with ${chosen.numComponents} LV, ${short} ${text(error[at])}, ratio ${numberText(ratio[at])}` : ""}.`,
+      tables: [{ name: "Models", columns: [column("Model", "modelId"), column("Pipeline", "recipe"), column("LV", "numComponents"), column("Variables", "numVariables"), ...(ofClasses ? [{ name: short, values: error.slice() }] : []), { ...column("RMSECV", "rmsecv"), quiet: ofClasses }, { ...column("RMSEC", "rmsec"), quiet: ofClasses }, column("Ratio", "ratio"), ...(colour.kind === "none" || ["numComponents", "numVariables", "components", "variables"].includes(colorBy) ? [] : [{ name: colour.label || "Colour", values: colour.values }]), { ...column("On the front", "isPareto"), quiet: true }, { ...column("Within both limits", "inSweetSpot"), quiet: true }] }, ...tables],
+      info: { chosenModelId: chosen?.modelId ?? null, maxRatio, scoreName: field, scoreLimit: limit, paretoModelIds: front.map((k) => list[k].modelId), numModels: n, numFailed: models.length - n, numSweetSpot: sweet, numBeyond: above, colorKind: colour.kind },
+    };
+  }
+  /** Whether two lists hold the same. */
+  const same = (a, b) => a.length === b.length && Array.prototype.every.call(a, (v, i) => v === b[i]);
+
   // Each on copies of what it is given, taken as it is called.
   return Object.fromEntries(Object.entries({
     spectra, scores, predicted,
     loadings, loadingsHeatmap, scree, correlation, biplot, correlationLoadings,
     coefficients, importance, contributions, stability, regions, bootstrap,
-    splits, cvSchemes, cvCurve, candidates, searchPath, tuning,
+    splits, cvSchemes, cvCurve, candidates, searchPath, tuning, screening,
   }).map(([name, make]) => [name, async (...given) => make(...given.map((value) => stable(value)))]));
 }
