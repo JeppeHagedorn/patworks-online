@@ -1729,7 +1729,16 @@ commonXAxis, method: "cubic", left: NaN, right: NaN })` ports
 nothing is extrapolated. A descending (wavenumber) axis is fine; an input of
 `{ X, rows, cols, axis }` may give one axis per row. A dataset with NaN
 fills is refused by pipelines, so choose a grid inside both instruments'
-ranges or set the fills.
+ranges or set the fills. **`data.resample(axis, { method: "linear" })`**
+(PATworks' `SpectralData.resample`; also `"pchip"` and `"spline"`) is the short
+way for a dataset: `axis` is a list or another dataset, so
+`pw.datasets.stack([first, second.resample(first)])` puts two instruments
+together. It gives `interpolateAxis`'s numbers, keeps everything known of the
+rows, and refuses a place outside the axis of the data (`AXIS_MISMATCH`,
+`patworks:data:Extrapolation`; within 10⁻⁹ of the range it takes the value of
+the end), an axis in another unit, and spectra with gaps. Not here: PATworks'
+`Extrapolate=true` (nothing was measured there; `left: null, right: null`
+above holds the end values), a single new place, and new places in no order.
 
 **Reference helpers.** `pw.subtractReference(dataset, reference)`,
 `divideByReference`, `scaleByFactor` and `addOffset` port PATworks' helpers

@@ -840,6 +840,17 @@ export class Dataset {
     return all.length ? new Dataset({ ...out, source: withNotes(out, all) }) : out;
   }
 
+  /**
+   * The spectra at other places of the axis (PATworks' resample): `axis` is a
+   * list, or a dataset whose axis is taken, for stack([first,
+   * second.resample(first)]). { method: "linear", "pchip" or "spline" }. The
+   * name and the unit of the axis stay. A place outside the axis is refused,
+   * and so are spectra with gaps and a dataset whose axis has another unit.
+   */
+  resample(axis, options = {}) {
+    return resampled(this, axis, options);
+  }
+
   /** The distinct groups in a stable order (natural sort), or [] without groups. */
   groupNames() {
     if (!this.groups) return [];
@@ -6713,6 +6724,33 @@ export async function refitTransfer(description, { primary, secondary } = {}) {
 }
 
 const INTERPOLATION_METHODS = ["linear", "cubic", "pchip"];
+
+/** Dataset.resample(): interpolateAxis() behind PATworks' refusals. */
+function resampled(dataset, to, options) {
+  onlyOptions("resample()", options, ["method"]);
+  const method = oneOf(options.method ?? "linear", "method of resample()", ["linear", "pchip", "spline"]);
+  const fail = (code, name, message) => new PatworksError(code, `${message} (patworks:data:${name})`, { id: `patworks:data:${name}` });
+  const { axisUnit: unit, rows, cols } = dataset;
+  if (to instanceof Dataset) {
+    if (unit && to.axisUnit && unit !== to.axisUnit) throw fail("AXIS_MISMATCH", "AxisMismatch", `The axes have different units (${unit} and ${to.axisUnit}); convert one first.`);
+    to = to.axis;
+  }
+  const grid = Array.isArray(to) || ArrayBuffer.isView(to) ? Array.from(to) : [];
+  if (grid.length < 2 || !grid.every((v, j) => Number.isFinite(v) && (!j || (v > grid[j - 1] === grid[1] > grid[0] && v !== grid[j - 1])))) throw fail("INVALID_OPTION", "Axis", "resample() needs the new axis: two or more finite numbers that only rise or only fall, or a dataset.");
+  if (cols < 2) throw fail("INVALID_OPTION", "Axis", "Resampling needs at least two variables.");
+  requireFinite(dataset, { advice: " Fill the gaps first, as pw.fittedImputer() does." });
+  // (An axis in no order, as of joined ranges, is put in one, with its columns.)
+  const order = Array.from(dataset.axis.keys()).sort((a, b) => dataset.axis[a] - dataset.axis[b]);
+  const axis = Float64Array.from(order, (j) => dataset.axis[j]);
+  if (axis.some((v, j) => v === axis[j - 1])) throw fail("INVALID_OPTION", "Axis", "The axis has repeated values; resampling needs distinct values.");
+  const [low, high] = [axis[0], axis[cols - 1]];
+  const beyond = 1e-9 * (high - low);
+  const outside = grid.filter((v) => v < low - beyond || v > high + beyond).length;
+  if (outside) throw fail("AXIS_MISMATCH", "Extrapolation", `${outside} of the ${grid.length} new axis values lie outside the axis of the data (${low} to ${high}${unit ? ` ${unit}` : ""}), where nothing was measured. Narrow the new axis, a dataset with window().`);
+  const X = Float64Array.from({ length: rows * cols }, (_, k) => dataset.X[k - (k % cols) + order[k % cols]]);
+  const out = interpolateAxis({ X, rows, cols, axis }, { commonXAxis: grid, method: method === "spline" ? "cubic" : method, left: null, right: null });
+  return new Dataset({ ...dataset, X: out.X, axis: out.axis });
+}
 
 /**
  * Resample spectra onto a common axis (patworks.adaptation.XAxisInterpolator):

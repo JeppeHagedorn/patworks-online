@@ -110,6 +110,57 @@ EXAMPLE = (
 )
 
 
+def resampling(up):
+    """resample(): two straight lines, which every method follows exactly."""
+    t = Source(up, "SpectralDataOperationsTest.m")
+    onto = t.pin(
+        "resampleInterpolatesOntoANewAxis",
+        "d = patworks.SpectralData([0 10 20 30; 1 3 5 7], Axis=[100 200 300 400], ...",
+        'AxisName="Wavelength", AxisUnits="nm");',
+        "r = d.resample([150 250 400]);",
+        "testCase.verifyEqual(r.X, [5 15 30; 2 4 7], AbsTol=1e-12);",
+        "testCase.verifyEqual(r.Axis, [150 250 400]);",
+        'testCase.verifyEqual(r.AxisUnits, "nm");',
+        'testCase.verifyEqual(r.AxisName, "Wavelength");',
+        "downward = d.resample([350 150]);",
+        "testCase.verifyEqual(downward.X, [25 5; 6 2], AbsTol=1e-12);",
+        "descending = patworks.SpectralData(fliplr(d.X), Axis=[400 300 200 100]);",
+        "fromDescending = descending.resample([150 250]);",
+        "testCase.verifyEqual(fromDescending.X, [5 15; 2 4], AbsTol=1e-12);",
+        'for method = ["pchip" "spline"]',
+        "testCase.verifyEqual(curved.X, [5 15; 2 4], AbsTol=1e-10);",
+        "testCase.verifyError(@() d.resample([50 150]), 'patworks:data:Extrapolation');",
+    )
+    stacked = t.pin(
+        "resampleOntoAnotherDatasetAllowsStacking",
+        'target = patworks.SpectralData([1 1], Axis=[150 250], AxisUnits="nm");',
+        "stacked = [target; d.resample(target)];",
+        "testCase.verifyEqual(stacked.X, [1 1; 5 15; 2 4], AbsTol=1e-12);",
+        'wavenumbers = patworks.SpectralData([1 1], Axis=[150 250], AxisUnits="cm^-1");',
+        "testCase.verifyError(@() d.resample(wavenumbers), 'patworks:data:AxisMismatch');",
+        "onePoint = patworks.SpectralData([1; 2], Axis=100);",
+        "testCase.verifyError(@() onePoint.resample(100), 'patworks:data:Axis');",
+    )
+    return {
+        "sources": [onto, stacked],
+        "X": [[0, 10, 20, 30], [1, 3, 5, 7]],
+        "axis": [100, 200, 300, 400],
+        "axisName": "Wavelength",
+        "axisUnit": "nm",
+        "cases": [
+            {"to": [150, 250, 400], "expected": [[5, 15, 30], [2, 4, 7]], "tolerance": 1e-12},
+            {"to": [350, 150], "expected": [[25, 5], [6, 2]], "tolerance": 1e-12},
+            {"to": [150, 250], "falling": True, "expected": [[5, 15], [2, 4]], "tolerance": 1e-12},
+            {"to": [150, 250], "method": "pchip", "expected": [[5, 15], [2, 4]], "tolerance": 1e-10},
+            {"to": [150, 250], "method": "spline", "expected": [[5, 15], [2, 4]], "tolerance": 1e-10},
+        ],
+        "outside": [50, 150],
+        "target": {"X": [[1, 1]], "axis": [150, 250]},
+        "stacked": [[1, 1], [5, 15], [2, 4]],
+        "otherUnit": "cm^-1",
+    }
+
+
 def joining(up):
     """join(): the rows S1..S6 of example(), Batch 1 2 1 2 1 2."""
     t = Source(up, "SpectralDataOperationsTest.m")
@@ -315,6 +366,7 @@ def main():
         "stacking": stacking(up),
         "join": joining(up),
         "average": averaging(up),
+        "resample": resampling(up),
         "curation": curation(up),
     }
     OUT.write_text(json.dumps(out, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")

@@ -20,7 +20,7 @@
 - Purpose: Holds spectra, axis, one or several responses, ids, roles, batches, classes and any other column about the samples, and cuts, joins, sorts and averages them together.
 - Use it when: In a script you need part of a study, or more about its samples: one range, one instrument, from cold to warm, or repeat scans averaged. Reference values, batches, classes and other columns stay with their spectra. With several responses, Y and responseNames hold them; pls() fits them together, other models take response("Fat"), the dataset of one, and whereReferences("Fat") keeps the samples that have a value. average() takes the mean of the values there are, for each response by itself.
 - Not when: You average rows that are not scans of one sample: average() goes by the name alone. Take out bad scans and cosmic rays before you average. Averaging makes noise smaller, not a difference between days or fillings. Scans you do not average must stay together in the cross-validation: withGroups("SampleID") for the data and { method: "groups" } for the folds. Words such as low and high have no order, so sortBy() refuses them.
-- Also called: spectraldata, container, table, rows, subset, window, select, ids, column, metadata, temperature, operator, time, join, sort, order, average, replicates, withSamples, withGroups, where, average scans, several responses, multiple responses, multiresponse, missing reference values, whereReferences, hasReference
+- Also called: spectraldata, container, resample, table, rows, subset, window, select, ids, column, metadata, temperature, operator, time, join, sort, order, average, replicates, withSamples, withGroups, where, average scans, several responses, multiple responses, multiresponse, missing reference values, whereReferences, hasReference
 - Needs: nothing
 - Script name: Dataset
 - Compare with: stack, readTable, removeCosmicRays, makeSplits
@@ -209,13 +209,13 @@ show("dark subtracted, a white for each sample", pw.divideByReference(light, net
 - Title: Put spectra on another axis
 - Stage: data
 - Purpose: Reads spectra off at the wavelengths or wavenumbers of another data set, by interpolation.
-- Use it when: Two instruments, or two settings of one, store other wavelengths, and a model or a data set needs one axis for all. Read the new spectra off at the points of the calibration.
+- Use it when: Two instruments, or two settings of one, store other wavelengths, and a model or a data set needs one axis for all. Read the new spectra off at the points of the calibration. In a script data.resample(other) is the short way: on the axis of another dataset, straight between two points, and refused outside.
 - Not when: The new spectra do not cover the whole range of the model: nothing is extrapolated, and points outside become gaps. Then fit the model again on the range that both have. It moves no band and makes none sharper or broader: when the two instruments place a band differently use SpectralRegistration, and for the other differences a transfer such as PiecewiseDirectStandardization. Beside sharp Raman bands and steps "cubic" can swing over; take "pchip".
 - Also called: interpolate, resample, wavelengths, wavenumber, grid, nm, cm-1
 - Needs: nothing
 - On the page: transfer-interpolate
 - Script name: interpolateAxis
-- Compare with: SpectralRegistration, PiecewiseDirectStandardization, FeatureSchema
+- Compare with: SpectralRegistration, PiecewiseDirectStandardization, FeatureSchema, SpectralData
 - Evidence: transfer_patworks.json#interpolation; transfer_reference.json#interpolation
 
 ## readJCAMP
