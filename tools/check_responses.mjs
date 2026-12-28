@@ -1092,7 +1092,7 @@ const q3 = numbers.responseNames.length;
   const words = (what, name = "Moisture") => `${what} works with a model of one response so far, and this one has 3 ("Moisture", "Protein", "Fat"): give it one fitted on data.response("${name}"). PATworks takes several.`;
   const given = { ...three, model };
   for (const [what, run] of Object.entries({
-    "summarizeWorkflow()": () => pw.summarizeWorkflow(model, three.cal), "challengeModel()": () => REFUSES.challengeModel(given),
+    "challengeModel()": () => REFUSES.challengeModel(given),
   })) await refused(`${what} says which models it takes`, run, "SEVERAL_RESPONSES", words(what));
 }
 
@@ -2870,6 +2870,41 @@ console.log("\nThe searches over windows and preprocessings\n");
   }
   await refused("a missing reference, as in PATworks: intervalPLSSearch()", () => pw.intervalPLSSearch(new pw.Dataset({ ...cal3, Y: cal3.Y.map((v, k) => (k === 7 ? NaN : v)) }), { width: 8 }), "NON_FINITE", "These rows have missing or infinite spectra or reference values: C3.");
   await refused("... screenPLS()", () => pw.screenPLS({ scatter: [null] }, [1], new pw.Dataset({ ...cal3, Y: cal3.Y.map((v, k) => (k === 7 ? NaN : v)) })), "NON_FINITE", "These rows have a missing or infinite reference value: C3. Leave them out with data.whereReferences().");
+}
+
+console.log("\nsummarizeWorkflow() of a model of several responses\n");
+{
+  const names = NAMES3;
+  const template = P(pw.snv(), pw.pls({ components: 4 }));
+  const model = await template.fit(cal3);
+  const cv = await pw.crossValidate(template, cal3, { folds: 5 });
+  const { summary, json } = await pw.summarizeWorkflow(model, cal3, { test: test3, crossValidation: cv });
+  const wrong = [];
+  // Every number is the mean of those of the responses, by evaluate() of each
+  for (const [part, d, p] of [["calibration", cal3, await model.predict(cal3)], ["crossValidation", cal3, cv.predictions], ["externalTest", test3, await model.predict(test3)]]) {
+    const each = await Promise.all(names.map((name) => pw.evaluate(d.response(name), p.response(name))));
+    const got = summary.performance[part];
+    for (const key of ["rmse", "sep", "slope", "bias", ...(part === "crossValidation" ? [] : ["r2", "mae"])]) if (!(Math.abs(got[key] - meanOf(each.map((one) => one[key]))) <= 1e-9 * Math.abs(got[key]))) wrong.push(`${part} ${key}`);
+    const sd = names.map((name) => { const y = list(d.response(name).y); return Math.sqrt((y.reduce((sum, v) => sum + (v - meanOf(y)) ** 2, 0)) / (y.length - 1)); });
+    if (!within(got.referenceSD, sd, 0, 1e-10) || !within(got.rpdPerOutput, sd.map((v, j) => v / each[j].rmse), 0, 1e-9) || !(Math.abs(got.rpd - meanOf(got.rpdPerOutput)) <= 1e-12 * got.rpd) || got.numSamples !== d.rows) wrong.push(`${part} RPD`);
+  }
+  check("the statistics are means over the responses, the reference SD and RPD of each beside them", !wrong.length, wrong.join(", "));
+  check("the overfit ratio is that of the mean errors", Math.abs(summary.performance.externalTest.overfitRatio - summary.performance.externalTest.rmse / summary.performance.calibration.rmse) < 1e-12);
+  const own = await model.sampleDiagnostics(cal3, { trainingRows: cal3.ids });
+  const suspects = own.rows.filter((r) => r.training && r.archetype === "influential-assay-suspect").map((r) => r.id);
+  check("the outlier triage is of the first response, and says so", summary.outlierTriage.available && summary.outlierTriage.response === names[0] && same(summary.outlierTriage.influentialAssaySuspects.ids, suspects) && (!suspects.length || summary.warnings.some(({ message }) => message.includes(`of ${names[0]} (`))));
+  check("the names and units of the responses, in the JSON too", same([summary.data.responseNames, summary.data.responseUnits], [names, numbers.responseUnits]) && same(JSON.parse(json).data.responseNames, names));
+  const turned = cal3.response([2, 0, 1]);
+  check("the references are found by their names", same((await pw.summarizeWorkflow(model, turned)).summary.performance.calibration, summary.performance.calibration));
+  await refused("a dataset that lacks one", () => pw.summarizeWorkflow(model, cal3.response([0, 1])), "UNKNOWN_RESPONSE", 'summarizeWorkflow() needs the references of all that the model predicts, 3 ("Glucose", "Lactate", "Cells"), and calibration has "Glucose", "Lactate". Give calibration with all of them.');
+  await refused("a cross-validation of one response", async () => pw.summarizeWorkflow(model, cal3, { crossValidation: await pw.crossValidate(template, cal3.response(1), { folds: 5 }) }), "SEVERAL_RESPONSES", 'crossValidation is of "Lactate", and the model predicts 3 ("Glucose", "Lactate", "Cells"): give the crossValidate() of the data it was fitted on.');
+  await refused("... and of others", async () => pw.summarizeWorkflow(model, cal3, { crossValidation: await pw.crossValidate(template, turned, { folds: 5 }) }), "SEVERAL_RESPONSES", 'crossValidation is of 3 responses ("Cells", "Glucose", "Lactate"), and the model predicts 3 ("Glucose", "Lactate", "Cells"): give the crossValidate() of the data it was fitted on.');
+  for (const [op, last] of Object.entries({ pcr: pw.pcr({ components: 3 }), mlr: null, lssvm: pw.lssvm(), knnRegression: pw.knnRegression({ neighbors: 3 }), kernelPls: pw.kernelPls({ components: 3 }) })) {
+    const t = P(...(last ? [last] : [pw.selectFeatures({ features: [2, 9, 17, 30] }), pw.mlr()]));
+    const [all, ones] = [await t.fit(cal3), await Promise.all(names.map((name) => t.fit(cal3.response(name))))];
+    const [got, each] = [(await pw.summarizeWorkflow(all, cal3)).summary, await Promise.all(ones.map(async (one, j) => (await pw.summarizeWorkflow(one, cal3.response(names[j]))).summary))];
+    check(`${op}(): ${op === "kernelPls" ? "a summary, too" : "the means of the summaries of a model for each"}`, op === "kernelPls" ? got.performance.calibration.rpdPerOutput.length === 3 : Math.abs(got.performance.calibration.rmse - meanOf(each.map((s) => s.performance.calibration.rmse))) <= 1e-9 * got.performance.calibration.rmse && !got.outlierTriage.available);
+  }
 }
 
 console.log(failures ? `\n${failures} failed` : "\nAll checks of several responses passed");

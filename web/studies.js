@@ -272,8 +272,19 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
   /**
    * regressionMetricsSummary: predictionMetrics of one response, and its RPD
    * (reference SD / RMSE of the same rows) with the label that says which rows.
+   * Of `q` responses, row by row, the means over them, with referenceSD and
+   * rpdPerOutput of each.
    */
-  function workflowMetrics(truth, predicted, label) {
+  function workflowMetrics(truth, predicted, label, q = 1) {
+    if (q > 1) {
+      const each = Array.from({ length: q }, (_, j) => {
+        const own = (list) => list.filter((_, k) => k % q === j);
+        return workflowMetrics(own(truth), own(predicted), label);
+      });
+      const mean = (name) => each.reduce((sum, one) => sum + one[name], 0) / q;
+      const means = ["rmse", "mae", "r2", "bias", "sep", "syx", "slope", "intercept", "rpd"];
+      return { ...each[0], ...Object.fromEntries(means.map((name) => [name, mean(name)])), referenceSD: each.map((one) => one.referenceSD), rpdPerOutput: each.map((one) => one.rpd) };
+    }
     const v = engineCall("EVALUATE_FAILED", () => xengine().predictionMetrics(Float64Array.from(truth), Float64Array.from(predicted)));
     const m = Object.fromEntries(METRIC_NAMES.map((name, k) => [name, v[k]]));
     return {
@@ -298,8 +309,7 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
   /**
    * Port of patworks.diagnostics.summarizeWorkflow: one object (and its JSON
    * text) describing a fitted pipeline and its checks. `fitted` is a fitted
-   * pipeline that ends with a regression model of one response or with a
-   * classifier, `calibration` the dataset it was fitted on. options:
+   * pipeline that ends with a regression model or with a classifier, `calibration` the dataset it was fitted on. options:
    *   test             an external test dataset (references needed)
    *   crossValidation  a crossValidate result (also with splits)
    *   groups           calibration group per row (true: the dataset's; or the name of a column), counted only
@@ -320,11 +330,15 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
    * are good-leverage anchors, spectral-residual anomalies and influential
    * assay suspects, as 0-based rows and ids; available false with the error
    * when it fails) and warnings ({ code, severity, message, remediation }).
+   * Of a model of several responses every metric is the mean over them, but
+   * for referenceSD and rpdPerOutput, which have a value of each; data has
+   * their names and units; the studentized residuals and Cook's distances of
+   * outlierTriage are those of the first, which its `response` names
+   * (PATworks' ResponseIndex).
    */
   function summarizeWorkflow(...args) {
     const run = async (fitted, calibration, options = {}) => {
       const o = workflowOptions("summarizeWorkflow", options, SUMMARY_OPTIONS);
-      oneResponseModel(fitted, "summarizeWorkflow()");
       const { kind } = declaredModel({ op: fitted?.modelType });
       const classifier = kind === "classifier";
       if (!classifier && kind !== "regression") {
@@ -346,10 +360,12 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
       if (typeof confidence !== "number" || !(confidence > 0 && confidence < 1)) throw new PatworksError("INVALID_OPTION", `confidence must lie between 0 and 1; got ${shown(confidence)}.`);
       const test = o.test;
       if (test !== undefined && !(test instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "test must be a dataset.");
-      if (!classifier) {
-        checkReferences(fitted, calibration, "calibration");
-        if (test) checkReferences(fitted, test, "test");
-      }
+      const referencesOf = (data, called) => {
+        if (several) return severalPart.now.referencesOf({ model: true, axis: fitted.axis, responseNames: several }, data, "summarizeWorkflow()", { called });
+        checkReferences(fitted, data, called);
+        return data.y;
+      };
+      const [truth, testTruth] = classifier ? [] : [referencesOf(calibration, "calibration"), test && referencesOf(test, "test")];
       const nCal = calibration.rows;
       const pRaw = calibration.cols;
       const steps = fitted.steps;
@@ -405,9 +421,9 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
         const p = await fitted.predict(calibration);
         performance.calibration = classScores(requireClasses(calibration, "summarizeWorkflow"), p.labels);
       } else {
-        requireFinite(calibration, { response: true });
+        requireFinite(calibration, { response: !several });
         const p = await fitted.predict(calibration);
-        performance.calibration = workflowMetrics(Array.from(calibration.y), Array.from(p.values), "RMSEC");
+        performance.calibration = workflowMetrics(Array.from(truth), Array.from(p.values), "RMSEC", q);
       }
       if (cv) {
         const entry = {};
@@ -420,10 +436,10 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
         const pooledPredictions = cv.pooledPredictions ?? (cv.predictions && !cv.predictions.labels ? cv.predictions : null);
         if (!classifier && pooledPredictions?.ids) {
           const pos = new Map(calibration.ids.map((id, i) => [id, i]));
-          const truth = pooledPredictions.ids.map((id) => calibration.y[pos.get(id)]);
+          const known = pooledPredictions.ids.flatMap((id) => Array.from({ length: q }, (_, j) => truth[pos.get(id) * q + j]));
           const values = Array.from(pooledPredictions.values);
-          if (truth.length && truth.every(Number.isFinite) && values.every(Number.isFinite)) {
-            const { label: _label, mae: _mae, r2: _r2, ...m } = workflowMetrics(truth, values, "RMSECV");
+          if (known.length && known.every(Number.isFinite) && values.every(Number.isFinite)) {
+            const { label: _label, mae: _mae, r2: _r2, ...m } = workflowMetrics(known, values, "RMSECV", q);
             Object.assign(entry, m);
           }
         }
@@ -435,9 +451,9 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
           const p = await fitted.predict(test);
           performance.externalTest = classScores(requireClasses(test, "summarizeWorkflow"), p.labels);
         } else {
-          requireFinite(test, { response: true });
+          requireFinite(test, { response: !several });
           const p = await fitted.predict(test);
-          performance.externalTest = workflowMetrics(Array.from(test.y), Array.from(p.values), "RMSEP");
+          performance.externalTest = workflowMetrics(Array.from(testTruth), Array.from(p.values), "RMSEP", q);
           if (performance.calibration.rmse > 0) performance.externalTest.overfitRatio = performance.externalTest.rmse / performance.calibration.rmse;
         }
       }

@@ -922,13 +922,13 @@ if (!whole && new Set(cal.groups).size > 1) print("Samples are drawn one by one,
 - Title: Summary of a model
 - Stage: validate
 - Purpose: Collects steps, data, errors and warnings of a fitted model, of numbers or of classes, in one record, also as JSON.
-- Use it when: You hand a model over, or keep a record of it. Give crossValidation and test: without them it knows only the error of the fit, and warns. It warns of fewer than 4 samples for each component, of a test error more than twice that of the fit, and of samples whose reference value may be wrong. The JSON holds numbers and names of samples, not the spectra.
+- Use it when: You hand a model over, or keep a record of it. Give crossValidation and test: without them it knows only the error of the fit, and warns. It warns of fewer than 4 samples for each component, of a test error more than twice that of the fit, and of samples whose reference value may be wrong. The JSON holds numbers and names of samples, not the spectra. Of a model of several responses every error is their mean, with the RPD of each beside it.
 - Not when: You take a list without warnings for a good model. It does not compare RMSECV with the error of the fit: on beer the one is almost nine times the other, and nothing is said. It cannot know whether folds divided your batches; groups are only counted. A sample it suspects is one to look up in the laboratory, not one to delete. It is no report for people, and writePairedModelReport makes none of a single model.
 - Also called: report, overview, record, json, warnings, overfitting, audit
 - Needs: response
 - Model: pls, pcr, mlr
 - Compare with: writePairedModelReport, regressionStatistics, sampleDiagnostics, recipe
-- Evidence: modelsel_patworks.json#cases[summarizeWorkflow without validation]; check_metrics.mjs[scoring \"rpd\" and summarizeWorkflow] the errors, and RPD of each stage
+- Evidence: modelsel_patworks.json#cases[summarizeWorkflow without validation]; check_metrics.mjs[scoring \"rpd\" and summarizeWorkflow] the errors, and RPD of each stage; check_responses.mjs[summarizeWorkflow() of a model of several responses] the means over several
 
 | Option | What it does | Unit | Default | Start with |
 | --- | --- | --- | --- | --- |

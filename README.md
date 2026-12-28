@@ -12839,8 +12839,8 @@ identifiers. Indices and fold numbers are 0-based.
     labels are the same).
   - `pw.stepChain` stands for PATworks' Pipeline of steps as a stage
     option (the port's pipelines end with a model).
-  - `summarizeWorkflow` covers the pipelines that end with a regression model of
-    one response or a classifier (PATworks: any estimator, so an ensemble, a
+  - `summarizeWorkflow` covers the pipelines that end with a regression model
+    or a classifier (PATworks: any estimator, so an ensemble, a
     conformal model, a rotated one or a PCA too; these are refused), counts the
     samples in no class (`notAssigned`), gives rows as 0-based positions and ids
     (PATworks: 1-based rows), names the toolbox as the port, and returns
