@@ -1459,6 +1459,11 @@ console.log("\nModels that learn each response by itself\n");
       const [theirs, ours] = [await errorOf(() => ones[0][method]?.()), await errorOf(() => all[method]?.())];
       holds(`${method}() is refused as with one response: ${ours?.message}`, theirs?.code === ours?.code && theirs?.message === ours?.message);
     }
+    // PATworks' fittedPLS.m takes a PLS or a PLSDA alone.
+    for (const step of ["vipSelector", "srSelector"]) {
+      const [theirs, ours] = [await errorOf(() => pw[step](ones[0])), await errorOf(() => pw[step](all))];
+      holds(`${step}() is refused as with one response: ${ours?.message}`, ours?.details?.id === "patworks:featureSelection:InvalidModel" && theirs?.code === ours.code && theirs.message === ours.message.replace("FittedSeveral", "Fitted")); // (it names the object)
+    }
     for (const method of ["studentizedResiduals", "plsInnerRelations", ...(op === "mlr" ? ["transform", "predictPath", "diagnostics", "latentVariables", "sampleDiagnostics", "latentDiagnostics", "modelContributions"] : [])]) {
       const [theirs, ours] = [await errorOf(() => ones[0][method]?.(cal3.response(names[0]))), await errorOf(() => all[method]?.(cal3))];
       holds(`${method}() is refused as with one response: ${ours?.message}`, theirs?.code === ours?.code && theirs?.message === ours?.message);
