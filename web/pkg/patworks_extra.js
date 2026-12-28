@@ -2738,18 +2738,20 @@ export function rowsSmoothed() {
 }
 
 /**
- * `[score, pooled, mean, fold scores...]` of out-of-fold predictions with
- * a named metric (`search::cv_score`); `aggregation` "pooled" or
- * "mean-fold"; empty `weights` for none.
+ * `[score, pooled, mean, fold scores...]` of held-out predictions (as
+ * `GridSearchRun.predictions` orders them) with a named metric
+ * (`search::cv_score`); `aggregation` "pooled" or "mean-fold"; empty
+ * `weights` for none.
  * @param {string} metric
  * @param {string} aggregation
  * @param {Float64Array} y
  * @param {Float64Array} predictions
  * @param {Uint32Array} fold_ids
  * @param {Float64Array} weights
+ * @param {Uint32Array} splits
  * @returns {Float64Array}
  */
-export function cvScore(metric, aggregation, y, predictions, fold_ids, weights) {
+export function cvScore(metric, aggregation, y, predictions, fold_ids, weights, splits) {
     try {
         const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
         const ptr0 = passStringToWasm0(metric, wasm.__wbindgen_export_0, wasm.__wbindgen_export_2);
@@ -2764,7 +2766,9 @@ export function cvScore(metric, aggregation, y, predictions, fold_ids, weights) 
         const len4 = WASM_VECTOR_LEN;
         const ptr5 = passArrayF64ToWasm0(weights, wasm.__wbindgen_export_0);
         const len5 = WASM_VECTOR_LEN;
-        wasm.cvScore(retptr, ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3, ptr4, len4, ptr5, len5);
+        const ptr6 = passArray32ToWasm0(splits, wasm.__wbindgen_export_0);
+        const len6 = WASM_VECTOR_LEN;
+        wasm.cvScore(retptr, ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3, ptr4, len4, ptr5, len5, ptr6, len6);
         var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
         var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
         var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
@@ -2772,9 +2776,9 @@ export function cvScore(metric, aggregation, y, predictions, fold_ids, weights) 
         if (r3) {
             throw takeObject(r2);
         }
-        var v7 = getArrayF64FromWasm0(r0, r1).slice();
+        var v8 = getArrayF64FromWasm0(r0, r1).slice();
         wasm.__wbindgen_export_1(r0, r1 * 8, 8);
-        return v7;
+        return v8;
     } finally {
         wasm.__wbindgen_add_to_stack_pointer(16);
     }
@@ -6345,7 +6349,8 @@ export class GridSearchRun {
         wasm.__wbg_gridsearchrun_free(ptr, 0);
     }
     /**
-     * Candidate `k`'s out-of-fold predictions (empty when it failed).
+     * Candidate `k`'s held-out predictions (empty when it failed): in row
+     * order, or split after split for a list of splits.
      * @param {number} k
      * @returns {Float64Array}
      */
@@ -6370,7 +6375,8 @@ export class GridSearchRun {
         return ret >>> 0;
     }
     /**
-     * `candidates_json`: a JSON array of candidates (see `candidate`).
+     * `candidates_json`: a JSON array of candidates (see `candidate`);
+     * `splits`: a list of splits (see `folds_of`), empty for `fold_ids`.
      * @param {string} candidates_json
      * @param {Float64Array} x
      * @param {Float64Array} y
@@ -6378,8 +6384,9 @@ export class GridSearchRun {
      * @param {number} cols
      * @param {Float64Array} axis
      * @param {Uint32Array} fold_ids
+     * @param {Uint32Array} splits
      */
-    constructor(candidates_json, x, y, rows, cols, axis, fold_ids) {
+    constructor(candidates_json, x, y, rows, cols, axis, fold_ids, splits) {
         try {
             const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
             const ptr0 = passStringToWasm0(candidates_json, wasm.__wbindgen_export_0, wasm.__wbindgen_export_2);
@@ -6392,7 +6399,9 @@ export class GridSearchRun {
             const len3 = WASM_VECTOR_LEN;
             const ptr4 = passArray32ToWasm0(fold_ids, wasm.__wbindgen_export_0);
             const len4 = WASM_VECTOR_LEN;
-            wasm.gridsearchrun_new(retptr, ptr0, len0, ptr1, len1, ptr2, len2, rows, cols, ptr3, len3, ptr4, len4);
+            const ptr5 = passArray32ToWasm0(splits, wasm.__wbindgen_export_0);
+            const len5 = WASM_VECTOR_LEN;
+            wasm.gridsearchrun_new(retptr, ptr0, len0, ptr1, len1, ptr2, len2, rows, cols, ptr3, len3, ptr4, len4, ptr5, len5);
             var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
             var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
             var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
@@ -12709,8 +12718,9 @@ export class PreparedCvRun {
      * @param {number} components
      * @param {boolean} fit_intercept
      * @param {boolean} scale
+     * @param {Uint32Array} splits
      */
-    constructor(steps_json, model, x, rows, cols, axis, fold_ids, components, fit_intercept, scale) {
+    constructor(steps_json, model, x, rows, cols, axis, fold_ids, components, fit_intercept, scale, splits) {
         try {
             const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
             const ptr0 = passStringToWasm0(steps_json, wasm.__wbindgen_export_0, wasm.__wbindgen_export_2);
@@ -12723,7 +12733,9 @@ export class PreparedCvRun {
             const len3 = WASM_VECTOR_LEN;
             const ptr4 = passArray32ToWasm0(fold_ids, wasm.__wbindgen_export_0);
             const len4 = WASM_VECTOR_LEN;
-            wasm.preparedcvrun_new(retptr, ptr0, len0, ptr1, len1, ptr2, len2, rows, cols, ptr3, len3, ptr4, len4, components, fit_intercept, scale);
+            const ptr5 = passArray32ToWasm0(splits, wasm.__wbindgen_export_0);
+            const len5 = WASM_VECTOR_LEN;
+            wasm.preparedcvrun_new(retptr, ptr0, len0, ptr1, len1, ptr2, len2, rows, cols, ptr3, len3, ptr4, len4, components, fit_intercept, scale, ptr5, len5);
             var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
             var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
             var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
@@ -12738,7 +12750,8 @@ export class PreparedCvRun {
         }
     }
     /**
-     * Out-of-fold predictions of `y` with the model's components.
+     * Held-out predictions of `y` with the model's components, as
+     * `GridSearchRun.predictions` orders them.
      * @param {Float64Array} y
      * @returns {Float64Array}
      */

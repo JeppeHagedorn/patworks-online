@@ -790,8 +790,6 @@ const BUILD = ["filterOnLabels", "selectorOnLabels", "smootherOnLabels"];
 const FIT = ["libraryAfterFeatures", "libraryWidth"];
 /** A template the route does not take. `got` describes it, `what` or `k` says which one it is. */
 const invalidTemplate = { code: "INVALID_OPTION", id: "patworks:regression:InvalidTemplate", message: (_, { what }) => `${what} must be a regression model step (pw.pls(), pw.kernelPls(), ...) or a pipeline ending with one. (patworks:regression:InvalidTemplate)` };
-/** Searches and permutation tests of classifiers need the class scorers. */
-const classSearch = (m) => (isClass(m) ? "A17" : null);
 const REGRESSORS = ["regression", "ensemble"];
 /** What a route that scores values or classes says of a detector. */
 const nothingToScore = (m, where) => `${where} scores predicted values or classes, and ${m.op} only says whether a sample is inside its boundary. Fit it on samples known to be good, then look at predict() for others that are good or bad.`;
@@ -831,8 +829,8 @@ export const ROUTES = {
     refits: true,
     responses: "several",
     missing: true,
-    kinds: REGRESSORS,
-    notTaken: { code: "INVALID_ESTIMATOR", id: null, opens: classSearch, message: (m, { k, got }) => isDetector(m) ? nothingToScore(m, "A search (gridSearch(), randomSearch())") : `The factory must return a regression pipeline template (pw.pipeline(...) ending with ${REGRESSION_MODELS}) or pw.predictionEnsemble(...); for candidate ${k} it returned ${got}.` },
+    kinds: [...REGRESSORS, "classifier"],
+    notTaken: { code: "INVALID_ESTIMATOR", id: null, message: (m, { k, got }) => isDetector(m) ? nothingToScore(m, "A search (gridSearch(), randomSearch())") : `The factory must return a pipeline template (pw.pipeline(...) ending with ${PIPELINE_MODELS}) or pw.predictionEnsemble(...); for candidate ${k} it returned ${got}.` },
     refuse: ["fittedInSearch", "fittedInRefit", ...FIT],
     where: "a cross-validation",
     loop: searchLoop,
@@ -843,12 +841,11 @@ export const ROUTES = {
     refits: true,
     responses: "several",
     missing: "step",
-    kinds: REGRESSORS,
+    kinds: [...REGRESSORS, "classifier"],
     notTaken: {
-      code: (m) => (isClass(m) ? "UNSUPPORTED_PIPELINE" : "INVALID_OPTION"),
+      code: "INVALID_OPTION",
       id: null,
-      opens: classSearch,
-      message: (m, { got }) => isDetector(m) ? nothingToScore(m, "permutationTest()") : `permutationTest needs a workflow: a regression pipeline template (ending with ${REGRESSION_MODELS}), a predictionEnsemble(), or (dataset) => number | { score, scoring }; got ${got}${isClass(m) ? " (it permutes the reference values; classification pipelines are not taken)" : ""}.`,
+      message: (m, { got }) => isDetector(m) ? nothingToScore(m, "permutationTest()") : `permutationTest needs a workflow: a pipeline template (ending with ${PIPELINE_MODELS}), a predictionEnsemble(), or (dataset) => number | { score, scoring }; got ${got}.`,
     },
     refuse: ["fittedInSearch", "fittedInRefit", ...FIT],
     where: "a cross-validation",

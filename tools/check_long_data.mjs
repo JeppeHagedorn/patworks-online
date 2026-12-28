@@ -227,11 +227,9 @@ const SHORT = {
     "apply: args.map((value) => stable(value))": "the arguments of a call", refit: "the arguments of a call", reads: "the arguments of a call",
     "apply: bytes.subarray(i, i + 8192)": "at most 8192 bytes", "apply: dataset.rows": "a method of the engine, not Function.apply",
     'emStages(this, model).flatMap((stage) => stage.warning(""))': "a warning per step", "em.warnings": "a warning per step and fold", told: "a warning per step", where: "a place and a fold",
-    "em.warnings.map((text) => `Candidate ${k}: ${text}`)": "a warning per step and fold",
     "em.warnings.map((text) => `Weight of member ${k + 1}: ${text}`)": "a warning per step and fold",
     "warnings.map((text) => `The reference rows: ${text}`)": "the warnings of one prediction",
     "unstable(this.maxStableComponents, components)": "one warning at most",
-    'fitWarnings(bestEstimator, "the refit on all rows")': "a warning per step",
     "warning(`cross-validation fold ${k + 1} of ${numFolds}`)": "a warning per step",
     "texts.map((text) => `Cross-validation fold ${k + 1} of ${numFolds}: ${text}`)": "the warnings of one prediction",
     "groupSpellingWarnings(dataset, names)": "warnings about names", "groupSpellingWarnings(dataset, plan.names)": "warnings about names",
@@ -241,13 +239,19 @@ const SHORT = {
     links: "the files of a report", w: "a weight per member of an ensemble", cvErrors: "an error per member of an ensemble",
   },
   "studies.js": {
-    "fitWarnings(result.bestEstimator, `outer fold ${k + 1} of ${plan.numFolds}`)": "a warning per step",
+    "fitWarnings(model, `outer fold ${k + 1} of ${plan.numFolds}`)": "a warning per step",
+    '(plan.splits ? severalPart.now.unlearned(dataset, plan.splits) : [])': "one text",
+    "said.warnings": "one text",
     '(apart?.mixedUnits(dataset, o, "The score is the mean RMSE", "it", "pw.evaluate(data, nested.predictions) has each by itself") ?? [])': "one text",
     given: "the arguments of a call", nuisance: "the arguments of a call", rule: "the arguments of a call",
-    "step.steps": "the steps of a chain", "em.warnings": "a warning per step and fold",
+    "step.steps": "the steps of a chain",
     "(predictions.warnings ?? []).map((text) => `Outer fold ${k + 1} of ${plan.numFolds}: ${text}`)": "the warnings of one prediction",
   },
-  "refits.js": { components: "numbers of components", 'emWarnings(bestEstimator, "the refit on all rows")': "a warning per step", given: "the arguments of a call" },
+  "refits.js": {
+    components: "numbers of components", given: "the arguments of a call", reads: "the arguments of a call",
+    'emWarnings(bestEstimator, "the refit on all rows")': "a warning per step", 'fitWarnings(bestEstimator, "the refit on all rows")': "a warning per step",
+    "em.warnings.map((text) => `Candidate ${k}: ${text}`)": "a warning per step and fold",
+  },
   // The part files of the later families (docs/ADDING_A_FAMILY.md), each under its name.
   // ---- envelope
   // ---- robust

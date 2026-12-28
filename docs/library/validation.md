@@ -185,6 +185,7 @@ if (fits.length) {
 | blockSize | Neighbours that stay together with "venetian", such as 2 for duplicates | samples | 1 | scans per sample |
 | foldIds | Your own folds: a number for each sample, instead of method | | none | leave out |
 | splits | Any design of makeSplits, instead of method | | none | leave out |
+| groups | Checks that batches stay whole: true for the batches of the data, or the name of another column of the samples. Folds that split one are refused | | none | true, when batches are kept together |
 | scoring | The number in score: "rmse", "mae", "r2", ..., or a function of yours. "auto" is the RMSE, or for classes the score of the classifier. rmse stays the RMSE | | none | leave out |
 | aggregation | Of a scoring: "pooled", one score of all predictions, which "auto" is too, or "mean-fold", the mean of the scores of the folds | | none | leave out |
 | weights | One weight for each sample, in the score only | | none | leave out |
@@ -219,12 +220,12 @@ else print("without that stretch in any sample: not possible with so few wavelen
 - Title: Nested cross-validation
 - Stage: validate
 - Purpose: Judges a search for the best model on samples that the search never used.
-- Use it when: You compared preprocessings, windows or numbers of components by RMSECV and took the lowest. That lowest value is too good, the more so the more you compared and the fewer samples you have. Here the whole search runs again in every training set, and the samples left out judge what it chose. Report this error; then run the search once on all samples for the model to use. Several responses count by their mean.
-- Not when: You want the error of one model with fixed settings; crossValidate gives that. The result belongs to the search, not to one model: each fold may choose another. Look at what they chose; if it differs much, the choice hangs on a few samples. Everything you decided by looking at these samples, such as outliers or the window, must be inside the search, or it is too good again. Whole batches must be left out on both levels. It is no test of next year's samples.
+- Use it when: You compared preprocessings, windows or numbers of components by RMSECV and took the lowest. That lowest value is too good, the more so the more you compared and the fewer samples you have. Here the whole search runs again in every training set, and the samples left out judge what it chose. Report this error; then run the search once on all samples for the model to use. Several responses count by their mean, classifiers by right classes, without reference values.
+- Not when: You want the error of one model with fixed settings; crossValidate gives that. The result belongs to the search, not to one model: each fold may choose another. If these differ much, the choice hangs on a few samples. Everything you decided by looking at these samples, such as outliers or the window, must be inside the search, or it is too good again. Whole batches must be left out on both levels. It is no test of next year's samples; windows in time on both levels come nearest.
 - Also called: double cross validation, cv2, unbiased, optimism, search bias, selection bias, overfitting
 - Needs: response
 - Compare with: gridSearch, plsPathSearch, permutationTest, crossValidate
-- Evidence: workflows_patworks.json#nestedValidate; workflows_reference.json#nestedValidate[snvAndDerivativePls]
+- Evidence: workflows_patworks.json#nestedValidate; workflows_reference.json#nestedValidate[snvAndDerivativePls]; searches_reference.json#designs.repeats.nested; searches_reference.json#inTime
 
 | Option | What it does | Unit | Default | Start with |
 | --- | --- | --- | --- | --- |
@@ -232,11 +233,12 @@ else print("without that stretch in any sample: not possible with so few wavelen
 | folds | Number of folds; not with "loo" and "groups" | | 5 | 5 |
 | blockSize | Neighbours that stay together with "venetian", such as 2 for duplicates | samples | 1 | scans per sample |
 | foldIds | Your own folds: a number for each sample, instead of method | | none | leave out |
-| inner | The folds inside the search: method, folds and blockSize as above. Left out, they are drawn at random; in a study with batches one batch is left out at a time, which takes long with many of them | | none | leave out |
-| innerSplits | A function that gives those folds for each training set, instead of inner | | none | leave out |
+| splits | Any design of makeSplits, instead of method: repeats, hold-outs or time windows. A sample left out more than once counts each time | | none | leave out |
+| inner | The folds inside the search: method, folds and blockSize as above, or the options of makeSplits, such as numRepeats, or method "time" with testSize. Left out, they are drawn at random; in a study with batches one batch is left out at a time, which takes long with many of them | | none | leave out |
+| innerSplits | A function that gives those folds, or a design of makeSplits, for each training set, instead of inner | | none | leave out |
 | numInnerFolds | Folds inside the search when inner does not say | | 3 | 3; 5 with many samples |
 | innerSeed | Start of the random folds inside the search | | 2300 | another number shows how much chance matters |
-| scoring | The number in score: "rmse", "mae", "r2", ..., or a function of yours. "auto" is what the search compared | | "auto" | "auto" |
+| scoring | The number in score: "rmse", "mae", "r2", ..., for classes "accuracy", "balancedAccuracy" or "mcc", or a function of yours. "auto" is what the search compared | | "auto" | "auto" |
 | aggregation | "pooled": one score of all predictions; "mean-fold": the mean of the scores of the folds | | "pooled" | "pooled" |
 | weights | One weight for each sample, in the score, and handed to the search | | none | leave out |
 | sampleWeights | Another name for weights | | none | leave out |
@@ -276,23 +278,24 @@ if (!whole && new Set(cal.groups).size > 1) print("The folds on screen divide ba
 - Title: Permutation test
 - Stage: validate
 - Purpose: Asks whether the model does better than chance, by fitting it to shuffled reference values.
-- Use it when: There are few samples or many wavelengths, and a low error could be luck. Several responses are tested together, as the values of a sample stay together.
+- Use it when: There are few samples or many wavelengths, and a low error could be luck. Of a classifier the classes are shuffled, and the share of right ones is compared; reference values are then not needed. Several responses are tested together, as the values of a sample stay together.
 - Not when: You want to compare two models; use the paired comparison. A small p-value does not say that the model is good enough. This call keeps the number of components in every shuffle: if you picked that number from the RMSECV curve, p comes out too low. Choosing it again in every shuffle is the honest test; the test on the page can do that.
 - Also called: chance, overfitting, y scrambling, randomisation, p-value, significance, chance correlation, y-randomization, response permutation
 - Needs: response
 - On the page: check-perm
 - Compare with: nestedValidate, randomizationTest
-- Evidence: workflows_patworks.json#permutationTest; workflows_reference.json#permutationTest
+- Evidence: workflows_patworks.json#permutationTest; workflows_reference.json#permutationTest; searches_reference.json#permutations
 - Time: 26 s
 
 | Option | What it does | Unit | Default | Start with |
 | --- | --- | --- | --- | --- |
 | numPermutations | Shuffles; the smallest possible p-value is 1 / (shuffles + 1) | | 199 | 199; 999 for a report |
-| cv | How the samples are divided, and the score that is compared | | { "method": "venetian", "folds": 5 } | as your model |
+| cv | How the samples are divided, and the score that is compared: the options of cross-validation, with splits (repeats, hold-outs, time windows) too | | { "method": "venetian", "folds": 5 } | as your model |
 | direction | Whether a high or a low score is good | | "auto" | follows the score |
 | groups | Shuffles whole batches: scans of one sample stay together. true for the batches of the data, or the name of another column of the samples. The batches must be of equal size, or the test is refused. With fewer than 7 there are too few orders for a low p: 3 batches have 6, so p stays near 1/6 or above | | none | true with 7 or more batches of equal size |
 | exchangeabilityBlocks | Shuffles only within these blocks, for example within a day: a label for each sample, or the name of a column of the samples | | none | "Day", if that is such a column |
 | permutations | Your own shuffles instead of random ones | | none | leave out |
+| shuffle | Only when you test a function of yours: what is shuffled, "y" the reference values or "classes". Left out, it is the reference values, and with them the classes when the function gives a score of classes | | none | leave out |
 | returnPermutations | Keeps the shuffles used | | false | false |
 
 <!-- expect: observed RMSECV \d+\.\d{4}, p = [01]\.\d{3} \(99 shuffles of (single samples|whole batches), smallest possible 0\.010\) -->

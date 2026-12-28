@@ -934,6 +934,7 @@ console.log("\nplots.predicted(): what may predict\n");
       "the errors of a model": [await pw.evaluate(cal, found), /errors that evaluate\(\) gives/],
       "values without ids": [{ values: found.values }, /have no ids/],
       "classes": [await pw.crossValidate(pw.pipeline(pw.snv(), pw.plsda({ components: 2 })), classes, { folds: 5 }), /this cross-validation predicts classes/],
+      "classes, on splits": [await pw.crossValidate(pw.pipeline(pw.snv(), pw.knn({ neighbors: 3 })), classes, { splits: await splits({ numRepeats: 3 }) }), /this cross-validation predicts classes/],
       "some of the samples": [twice.splitPredictions[0], /There are no predictions for .*as in cal\.take\(rows\), or a list with null for the others; predictions of samples that were left out by that name, as in \{ "cross-validation": predictions \}/],
     };
     const missed = [];

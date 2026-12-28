@@ -781,7 +781,7 @@ export function functions({ Dataset, FittedPipeline, MODELS, PatworksError, STEP
     const validation = isValidationResult(input);
     const predictions = validation ? input.predictions : input;
     if (!predictions || typeof predictions !== "object" || !Array.isArray(predictions.ids) || !predictions.values || typeof predictions.values.length !== "number" || ("labels" in predictions && !("values" in predictions))) {
-      if (input?.isPartition === false) throw uncertaintyError("patworks:metrics:PairEvidence", `${what} is a crossValidate({ splits }) result of a design that does not test every row once (holdout, repeated or time splits): it has no out-of-fold prediction per row; compare partitions.`);
+      if (input?.isPartition === false) throw uncertaintyError("patworks:metrics:PairEvidence", `${what} is the result of a design that does not test every row once (holdout, repeated or time splits): it has no out-of-fold prediction per row; compare partitions.`);
       throw uncertaintyError("patworks:metrics:PairEvidence", `${what} must be a crossValidate or nestedValidate result, or predictions { ids, values }.`);
     }
     const ids = predictions.ids;
@@ -1272,6 +1272,9 @@ export function functions({ Dataset, FittedPipeline, MODELS, PatworksError, STEP
   // A crossValidate() result of a classifier pipeline (plsda(), simca(), knn(), discriminantAnalysis()), with the dataset it ran on.
   function validationEvidence(cv, dataset, specimenIds) {
     if (!cv?.predictions?.labels || !Array.isArray(cv.foldIds)) {
+      if (cv?.method === "splits" && cv.pooledPredictions?.labels) {
+        throw vfail("patworks:metrics:PairEvidence", "This is the result of a design that does not test every row once, trained on all others (holdout, repeated or time splits): it has no fold for each row. Compare results of folds.");
+      }
       throw vfail("patworks:metrics:PairEvidence", cv?.predictions?.values ? "Supply classification results (compare regression models with pairedModelComparison)." : "Supply a completed crossValidate() result of a classifier pipeline, or a table of predictions.");
     }
     if (!(dataset instanceof Dataset) || !dataset.classes) throw vfail("patworks:metrics:PairEvidence", "Comparing crossValidate() results needs the dataset they ran on (options.dataset, with classes).");

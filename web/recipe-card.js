@@ -271,6 +271,7 @@ function designOf(r, same, here, { limits, batchDesign }) {
   const outside = (message) => refuse("RECIPE_CONTROLS", message);
   if (v.weights || v.sampleWeights) outside("It gives its samples weights, which have no control on this page yet.");
   if ((v.scoring && v.scoring !== (r.classes ? "balancedAccuracy" : "rmse")) || (v.aggregation && v.aggregation !== "pooled")) notes.push(`It was scored by ${[v.scoring, v.aggregation].filter(Boolean).join(", ")}; the page shows its own measures.`);
+  if (v.wholeGroups) notes.push(`Its script refuses folds that cut a group. The page keeps batches whole where they are set under ${placeOf("Cross-validation")}.`);
   const paged = typeof v.design === "string" && typeof v.split === "string";
   if (!r.cv) return { settings: {}, reason: null, unused, notes: [...notes, "It records no cross-validation, so the one on screen stays."] };
   if (!paged && (v.splits !== undefined || v.foldIds !== undefined)) {

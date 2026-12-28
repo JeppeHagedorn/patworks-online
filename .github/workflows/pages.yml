@@ -175,6 +175,8 @@ jobs:
       # ---- wave 9: cross-validation options
       - name: crossValidate options on every route, and searches on spectra with gaps, against their references
         run: node tools/check_cv.mjs
+      - name: The searches with folds give what they gave, bit for bit, and with any list of splits what their references say
+        run: node tools/check_searches.mjs
       # ---- end wave 9 cv
       # ---- wave 8: models
       - name: PCA options, PLS algorithms, linear diagnostics and more sample diagnostics against their references

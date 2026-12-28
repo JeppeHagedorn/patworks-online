@@ -501,7 +501,7 @@ console.log("\nWorkflows (beer calibration rows)");
   const lsearch = await pw.gridSearch((s) => pw.pipeline(pw.lssvm(s)), kgrid, cal, { ...split, scoring: "rmse", errorAction: "error", refit: false });
   truth("gridSearch over LSSVM gamma x kernelScale (LSSVMTest): 6 finite scores", lsearch.results.length === 6 && lsearch.results.every((r) => Number.isFinite(r.score)));
   const bad = await pw.gridSearch(() => pw.pipeline(pw.plsda({ components: 2 })), [{}], cal, split).catch((error) => error);
-  truth("gridSearch: a classifier candidate is named", bad.code === "NO_SUCCESSFUL_CANDIDATES" && /a classification pipeline/.test(bad.message), bad.message);
+  truth("gridSearch: a classifier candidate on data without classes says so", bad.code === "NO_SUCCESSFUL_CANDIDATES" && /NO_CLASSES.*A classifier needs a dataset with class labels/.test(bad.message), bad.message);
 
   // nestedValidate around a gridSearch of kernelPls.
   const nested = await pw.nestedValidate(

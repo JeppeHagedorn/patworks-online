@@ -125,41 +125,32 @@ export function familyChecks(pw, at = web) {
     const cv = await pw.crossValidate(template(), data, { foldIds });
     const byHand = await held(settings[0]);
     check("crossValidate = a fit by hand on the rows of the other folds, in every fold", alike(said(cv.predictions).slice(0, data.rows), byHand));
-    // Splits that are no partition: one alone. (For a classifier a partition, given as splits.)
+    // Splits that are no partition: one alone.
     const splitOf = (fold) => ({ trainIndices: rows((i) => foldIds[i] !== fold), testIndices: rows((i) => foldIds[i] === fold) });
-    if (classes) {
-      const parts = await pw.crossValidate(template(), data, { splits: [0, 1, 2, 3].map(splitOf) });
-      check("... and with splits", alike(said(parts.predictions).slice(0, data.rows), byHand));
-    } else {
-      const one = await pw.crossValidate(template(), data, { splits: [splitOf(1)] });
-      check("... and with splits", alike(said(one.splitPredictions[0]), splitOf(1).testIndices.map((i) => byHand[i])));
-    }
+    const one = await pw.crossValidate(template(), data, { splits: [splitOf(1)] });
+    check("... and with splits", alike(said(one.splitPredictions[0]).slice(0, splitOf(1).testIndices.length), splitOf(1).testIndices.map((i) => byHand[i])));
 
     // (A method without options has one setting.)
     const search = () => pw.gridSearch(({ k }) => make(settings[k]), { k: settings.map((_, k) => k) }, data, { foldIds });
     const trial = () => pw.permutationTest(template(), data, { numPermutations: 3, cv: { foldIds } });
-    if (classes) {
-      // (These two routes take regression models; a classifier is told so.)
-      const [a, b] = [await refusal(search), await refusal(trial)];
-      check("gridSearch and permutationTest refuse a classifier and say why", [a, b].every((text) => /classifi|regression/.test(text)), `${a} / ${b}`);
-    } else {
-      const { bestParameters, bestEstimator } = await search();
-      const scores = [];
-      for (const s of settings) scores.push((await pw.crossValidate(make(s), data, { foldIds })).rmse);
-      const best = scores.indexOf(Math.min(...scores));
-      check(`gridSearch chooses among ${settings.length} settings as their cross-validations say`, (new Set(scores).size > 1 || settings.length === 1) && bestParameters.k === best, `${JSON.stringify(bestParameters)}, scores ${scores}`);
-      check("... and its bestEstimator is that pipeline, fitted on all rows", alike(said(await bestEstimator.predict(data)), said(await (await make(settings[best]).fit(data)).predict(data))));
-      const { pValue } = await trial();
-      check("permutationTest runs", pValue > 0 && pValue <= 1, String(pValue));
-      const nested = await pw.nestedValidate((train, inner) => pw.gridSearch(({ k }) => make(settings[k]), { k: settings.map((_, k) => k) }, train, inner), data, { method: data.groups ? "groups" : "venetian", folds: 3 });
-      const positions = (ids) => ids.map((id) => data.ids.indexOf(id));
-      const outer = [];
-      for (const { bestParameters: { k }, trainIds, testIds } of nested.outerFolds) {
-        const kept = await make(settings[k]).fit(data.take(positions(trainIds)));
-        outer.push(alike(said(await kept.predict(data.take(positions(testIds)))), positions(testIds).map((i) => said(nested.predictions)[i])));
-      }
-      check("nestedValidate: each outer fold is predicted by its chosen model, fitted without it", outer.length > 1 && outer.every(Boolean), outer.join(" "));
+    const { results, bestParameters, bestEstimator } = await search();
+    const scores = [];
+    for (const s of settings) scores.push((await pw.crossValidate(make(s), data, { foldIds, scoring: classes ? "accuracy" : "rmse" })).score);
+    const best = scores.indexOf(classes ? Math.max(...scores) : Math.min(...scores));
+    // (Two settings of a classifier can be right as often.)
+    check(`gridSearch chooses among ${settings.length} settings as their cross-validations say`, (classes || new Set(scores).size > 1 || settings.length === 1) && bestParameters.k === best && results.every(({ score }, k) => Math.abs(score - scores[k]) <= 1e-12 * scores[k]), `${JSON.stringify(bestParameters)}, scores ${scores}`);
+    check("... and its bestEstimator is that pipeline, fitted on all rows", alike(said(await bestEstimator.predict(data)), said(await (await make(settings[best]).fit(data)).predict(data))));
+    const { pValue, observedStatistic } = await trial();
+    const { score } = await pw.crossValidate(template(), data, { foldIds, scoring: "auto" });
+    check("permutationTest runs, and its statistic of the data as they are is crossValidate's score", pValue > 0 && pValue <= 1 && Math.abs(observedStatistic - score) <= 1e-12 * Math.abs(score), `${pValue}, ${observedStatistic} and ${score}`);
+    const nested = await pw.nestedValidate((train, inner) => pw.gridSearch(({ k }) => make(settings[k]), { k: settings.map((_, k) => k) }, train, inner), data, { method: data.groups ? "groups" : "venetian", folds: 3 });
+    const positions = (ids) => ids.map((id) => data.ids.indexOf(id));
+    const outer = [];
+    for (const { bestParameters: { k }, trainIds, testIds } of nested.outerFolds) {
+      const kept = await make(settings[k]).fit(data.take(positions(trainIds)));
+      outer.push(alike(said(await kept.predict(data.take(positions(testIds)))).slice(0, testIds.length), positions(testIds).map((i) => said(nested.predictions)[i])));
     }
+    check("nestedValidate: each outer fold is predicted by its chosen model, fitted without it", outer.length > 1 && outer.every(Boolean), outer.join(" "));
 
     if (classes) {
       const several = await template().fit(twoResponses(data));
@@ -206,7 +197,8 @@ export function familyChecks(pw, at = web) {
     check("dispose() ends it", (await refusal(() => fitted.predict(data))).startsWith("STALE_HANDLE"), await refusal(() => fitted.predict(data)));
     const objects = await counted(async () => {
       await pw.crossValidate(template(), data, { foldIds });
-      if (!classes) await pw.gridSearch(({ k }) => make(settings[k]), { k: [0] }, data, { foldIds, refit: false });
+      await pw.gridSearch(({ k }) => make(settings[k]), { k: [0] }, data, { foldIds, refit: false });
+      if (classes) await trial();
     }, at);
     check(`the engine's objects made in the folds are freed (${objects.map(([n, { made }]) => `${n} ${made}`).join(", ") || "none"})`, objects.every(([, { made, freed }]) => made === freed), JSON.stringify(objects));
     check("the data are left as they were", alike(Array.from(data.X), Array.from(asGiven[0])) && alike(Array.from(data.y), Array.from(asGiven[1])));

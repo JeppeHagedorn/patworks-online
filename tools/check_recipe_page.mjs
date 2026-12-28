@@ -412,6 +412,8 @@ section("refused", async () => {
   // Errors weighed in a way that this study has not.
   const weighed = async (weighting) => (await openRecipe(page, change((r) => (r.evaluation.weighting = weighting)), "weighed.json"), (await card(page)).notes.filter((note) => /weighs/.test(note)));
   check("errors weighed by batch, where there are none: opened, and said", [await weighed("equal-batch"), await weighed("mean-batch"), await weighed("by mood"), await weighed("equal-row")], [["It weighs its errors otherwise (every batch equal). Here: every row equal, as beer has no batches."], ["It weighs its errors otherwise (mean of batch errors). Here: every row equal, as beer has no batches."], ["It weighs its errors otherwise (“by mood”). Here: every row equal."], []]);
+  await openRecipe(page, change((r) => (r.validation.wholeGroups = "Lot")), "whole.json");
+  check("a script that refuses folds that cut a group: opened, and said", (await card(page)).notes.filter((note) => /cut a group/.test(note)), ["Its script refuses folds that cut a group. The page keeps batches whole where they are set under Cross-validation."]);
   // Hostile text is text.
   await openRecipe(page, foreign(own, (r) => { r.study.name = "<img src=x onerror=alert(1)>"; r.input.response = "<b>protein</b>"; }), "<i>name</i>.json");
   check("texts of a file are shown as text", await page.evaluate(() => [document.querySelectorAll("#recipe-card img, #recipe-card b, #recipe-card i:not([data-room]), #file-status i").length, document.getElementById("recipe-title").textContent, /<img src=x/.test(document.getElementById("recipe-notes").textContent)]), [0, "Recipe from <i>name</i>.json", true]);

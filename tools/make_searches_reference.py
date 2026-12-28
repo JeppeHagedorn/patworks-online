@@ -1,0 +1,334 @@
+#!/usr/bin/env python3
+"""Independent Python reference for the searches on lists of splits.
+
+    python3 -I tools/make_searches_reference.py
+
+Writes crates/patworks-core/tests/fixtures/searches_reference.json, read by
+tools/check_searches.mjs. Data: tools/fixtures/contract_data.json (36 rows of
+40 variables). It shares no code with the port:
+
+  designs     four lists of splits drawn here with NumPy's own generator, held
+              in the file: 5 folds five times, 3 hold-outs of 9 rows, 4 time
+              windows of 6 rows after 12 or more, and 3 lists of 20 rows with
+              6 others, which overlap, leave rows out and are in no order.
+  steps       SNV and MSC (against the mean of the training rows) in NumPy.
+  PLS1        the NIPALS formulas for one response (Wold): w = X'y / |X'y|,
+              t = Xw, p = X't / t't, q = y't / t't, X - tp', y - qt, centred
+              on the training rows, b = W (P'W)^-1 q.
+  scores      for each candidate the metric of every split, their mean, and
+              the metric of all held-out rows put one split after the other;
+              RMSE and R2 (about the mean of the rows scored), and RMSE with
+              row weights.
+  GridSearchCV  of scikit-learn, given the same lists as `cv`, for pipelines of
+              SNV (or MSC) and PLSRegression(scale=False): the mean over the
+              splits of each candidate's RMSE, and its choice. This is the
+              "mean-fold" score.
+  classifierGrids  GridSearchCV again, on the same lists, for the three
+              classifiers below, each with four settings (settings): the mean
+              over the splits of the accuracy and of the balanced accuracy
+  nested      GridSearchCV once more, fitted on the training rows of each
+              split of each list, with the row at place i among them in inner
+              fold i mod 3: what it chooses by the mean over the inner folds
+              (RMSE; the accuracy of the classifiers) among the settings above,
+              and what the choice, refitted on all training rows, predicts of
+              the held-out ones. The metric of every split and of all rows.
+  inTime      the same with windows in time at both levels, for PLS1 and knn:
+              the rows were measured in an order drawn here (measured, the
+              place of each row; an order in which each outer window has
+              another choice); 3 outer windows of 6 rows after 18 or more, and
+              in the training rows of each 3 inner windows after 8 or more, 1
+              row between left out, as long as they fit (3, 5 and 7 rows)
+  permutations  six row orders drawn here; on the first and the third list
+              the statistic of the data as they are and with the references or
+              classes in each order: the RMSE of PLS1 with 3 components, the
+              accuracy of knn and lda, the balanced accuracy of plsda
+  iris        MCC of the PLS-DA below without SNV, 1 to 3 components, the rows
+              of scikit-learn's iris dealt to 5 folds one by one
+  classes     the rows in three classes by the third of the references they are
+              in; on each list the held-out labels of three classifiers behind
+              SNV, one split after the other:
+                knn    the 5 nearest, by 1/distance: scikit-learn's
+                       KNeighborsClassifier
+                lda    class means, the covariance about them over n - K, a
+                       tenth of it moved to trace/p on the diagonal, class
+                       shares of the training rows as priors: NumPy
+                plsda  scikit-learn's PLSRegression(scale=False) on 0/1 columns
+                       of the classes with 3 components, and the nearest mean of
+                       the scores
+              and scikit-learn's accuracy (of every split and pooled), balanced
+              accuracy and Matthews correlation (pooled) of these labels.
+"""
+import json
+import pathlib
+import warnings
+
+import numpy as np
+from sklearn.base import BaseEstimator, ClassifierMixin, TransformerMixin
+from sklearn.cross_decomposition import PLSRegression
+from sklearn.datasets import load_iris
+from sklearn.metrics import accuracy_score, balanced_accuracy_score, matthews_corrcoef
+from sklearn.model_selection import GridSearchCV
+from sklearn.neighbors import KNeighborsClassifier
+from sklearn.pipeline import Pipeline
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+data = json.loads((ROOT / "tools/fixtures/contract_data.json").read_text())
+X = np.array(data["X"], dtype=float)
+Y = np.array(data["y"], dtype=float)
+N = len(Y)
+WEIGHTS = np.array([(3 * i) % 4 for i in range(N)], dtype=float)  # (every fourth row counts for nothing)
+COMPONENTS = [1, 2, 3, 4]
+
+
+class SNV(TransformerMixin, BaseEstimator):
+    def fit(self, X, y=None):
+        self.n_features_in_ = X.shape[1]
+        return self
+
+    def transform(self, X):
+        return (X - X.mean(axis=1, keepdims=True)) / X.std(axis=1, ddof=1, keepdims=True)
+
+
+class MSC(TransformerMixin, BaseEstimator):
+    def fit(self, X, y=None):
+        self.reference_ = X.mean(axis=0)
+        return self
+
+    def transform(self, X):
+        r = self.reference_ - self.reference_.mean()
+        centred = X - X.mean(axis=1, keepdims=True)
+        slope = centred @ r / (r @ r)
+        return centred / slope[:, None] + self.reference_.mean()
+
+
+STEPS = {"snv": SNV, "msc": MSC}
+
+
+def designs():
+    rs = np.random.default_rng(20261227)
+    out = {}
+    repeats = []
+    for _ in range(5):
+        order = rs.permutation(N)
+        for k in range(5):
+            test = np.sort(order[k::5])
+            repeats.append((np.setdiff1d(np.arange(N), test), test))
+    out["repeats"] = repeats
+    out["hold-outs"] = [(np.setdiff1d(np.arange(N), test), test) for test in (np.sort(rs.permutation(N)[:9]) for _ in range(3))]
+    out["time"] = [(np.arange(12 + 6 * k), np.arange(12 + 6 * k, 18 + 6 * k)) for k in range(4)]
+    lists = []
+    for _ in range(3):
+        order = rs.permutation(N - 4)  # (the last four rows are in no list)
+        lists.append((order[:20], order[20:26]))
+    out["own lists"] = lists
+    return out
+
+
+def pls1(X, y, count):
+    """The coefficients of 1..count components on centred data, by NIPALS."""
+    x_mean, y_mean = X.mean(axis=0), y.mean()
+    E, f = X - x_mean, y - y_mean
+    W, P, q = [], [], []
+    fits = []
+    for _ in range(count):
+        w = E.T @ f
+        w /= np.linalg.norm(w)
+        t = E @ w
+        p = E.T @ t / (t @ t)
+        c = f @ t / (t @ t)
+        E, f = E - np.outer(t, p), f - c * t
+        W.append(w), P.append(p), q.append(c)
+        Wa, Pa = np.array(W).T, np.array(P).T
+        fits.append((Wa @ np.linalg.solve(Pa.T @ Wa, np.array(q)), x_mean, y_mean))
+    return fits
+
+
+CLASSES = np.array(["a", "b", "c"])[np.minimum(2, 3 * np.array([np.sum(Y < v) for v in Y]) // N)]
+
+
+def knn(X, c, seen, neighbors=5):
+    return KNeighborsClassifier(neighbors, weights="distance").fit(X, c).predict(seen)
+
+
+def lda(X, c, seen, regularization=0.1):
+    names, n = np.unique(c), len(c)
+    means = np.array([X[c == k].mean(axis=0) for k in names])
+    within = sum((X[c == k] - m).T @ (X[c == k] - m) for k, m in zip(names, means)) / (n - len(names))
+    p = X.shape[1]
+    S = (1 - regularization) * within + regularization * np.trace(within) / p * np.eye(p)
+    scores = []
+    for k, m in zip(names, means):
+        d = seen - m
+        scores.append(np.log(np.mean(c == k)) - 0.5 * np.sum(d * np.linalg.solve(S, d.T).T, axis=1))
+    return names[np.argmax(scores, axis=0)]
+
+
+def plsda(X, c, seen, components=3):
+    names = np.unique(c)
+    fitted = PLSRegression(components, scale=False, tol=1e-14, max_iter=100000).fit(X, (c[:, None] == names).astype(float))
+    T, S = fitted.transform(X), fitted.transform(seen)
+    means = np.array([T[c == k].mean(axis=0) for k in names])
+    return names[np.argmin(np.linalg.norm(S[:, None] - means, axis=2), axis=1)]
+
+
+class Labelling(ClassifierMixin, BaseEstimator):
+    """One of the three above as an estimator of scikit-learn."""
+
+    def __init__(self, how="lda", setting=None):
+        self.how, self.setting = how, setting
+
+    def fit(self, X, y):
+        self.seen_, self.classes_ = (X, y), np.unique(y)
+        return self
+
+    def predict(self, X):
+        return CLASSIFIERS[self.how](*self.seen_, X, self.setting)
+
+
+CLASSIFIERS = {"knn": knn, "lda": lda, "plsda": plsda}
+SETTINGS = {"knn": [1, 3, 5, 7], "lda": [0.05, 0.1, 0.5, 0.9], "plsda": [1, 2, 3, 4]}
+
+
+def rmse(y, p, w=None):
+    return float(np.sqrt(np.average((y - p) ** 2, weights=w)))
+
+
+def r2(y, p, w=None):
+    return float(1 - np.average((y - p) ** 2, weights=w) / np.average((y - np.average(y, weights=w)) ** 2, weights=w))
+
+
+def nested(how, settings, splits, inner):
+    """GridSearchCV inside the training rows of each of `splits`, on `inner(count)`, lists of places among them."""
+    seen = Y if how == "pls" else CLASSES
+    chosen, parts = [], []
+    for train, test in splits:
+        search = GridSearchCV(
+            Pipeline([("step", SNV()), ("model", PLSRegression(scale=False) if how == "pls" else Labelling(how))]),
+            {"model__n_components" if how == "pls" else "model__setting": settings},
+            cv=inner(len(train)),
+            scoring="neg_root_mean_squared_error" if how == "pls" else "accuracy",
+        ).fit(X[train], seen[train])
+        chosen.append(int(search.best_index_))
+        parts.append(np.ravel(search.predict(X[test])))
+    score = rmse if how == "pls" else accuracy_score
+    order, pooled = np.concatenate([test for _, test in splits]), np.concatenate(parts)
+    return {
+        "chosen": chosen, "predictions": pooled.tolist(),
+        "folds": [float(score(seen[test], p)) for (_, test), p in zip(splits, parts)], "pooled": float(score(seen[order], pooled)),
+    }
+
+
+def windows(rows, initial, size, count, gap=0):
+    """Forward windows over `rows`, which stand in the order of time."""
+    first = [initial + gap + k * size for k in range(count)]
+    return [(rows[: at - gap], rows[at : at + size]) for at in first]
+
+
+def main():
+    out = {"weights": WEIGHTS.tolist(), "components": COMPONENTS, "classes": CLASSES.tolist(), "designs": {}}
+    for name, splits in designs().items():
+        order = np.concatenate([test for _, test in splits])
+        entry = {
+            "splits": [{"trainIndices": train.tolist(), "testIndices": test.tolist()} for train, test in splits],
+            "testCounts": np.bincount(order, minlength=N).tolist(),
+            "candidates": [],
+        }
+        held = {}
+        for step, make in STEPS.items():
+            parts = []
+            for train, test in splits:
+                fitted = make().fit(X[train])
+                fits = pls1(fitted.transform(X[train]), Y[train], max(COMPONENTS))
+                seen = fitted.transform(X[test])
+                parts.append([(seen - xm) @ b + ym for b, xm, ym in fits])
+            for a in COMPONENTS:
+                held[step, a] = [part[a - 1] for part in parts]
+        for (step, a), parts in held.items():
+            pooled = np.concatenate(parts)
+            row = {"step": step, "components": a, "predictions": pooled.tolist()}
+            for key, metric, w in (("rmse", rmse, None), ("r2", r2, None), ("weighted", rmse, WEIGHTS)):
+                of = lambda rows, p: metric(Y[rows], p, None if w is None else w[rows])
+                folds = [of(test, p) for (_, test), p in zip(splits, parts)]
+                row[key] = {"folds": folds, "mean": float(np.mean(folds)), "pooled": of(order, pooled)}
+            entry["candidates"].append(row)
+        search = GridSearchCV(
+            Pipeline([("step", SNV()), ("pls", PLSRegression(scale=False))]),
+            [{"step": [make()], "pls__n_components": COMPONENTS} for make in STEPS.values()],
+            cv=[(train, test) for train, test in splits],
+            scoring="neg_root_mean_squared_error",
+            refit=False,
+        ).fit(X, Y)
+        entry["gridSearchCV"] = {"mean": (-search.cv_results_["mean_test_score"]).tolist(), "bestIndex": int(np.argmax(search.cv_results_["mean_test_score"]))}
+        entry["classifiers"] = {}
+        entry["classifierGrids"] = {}
+        for how, settings in SETTINGS.items():
+            search = GridSearchCV(
+                Pipeline([("step", SNV()), ("model", Labelling(how))]),
+                {"model__setting": settings},
+                cv=[(train, test) for train, test in splits],
+                scoring={"accuracy": "accuracy", "balancedAccuracy": "balanced_accuracy"},
+                refit=False,
+            )
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                search.fit(X, CLASSES)
+            entry["classifierGrids"][how] = {key: search.cv_results_[f"mean_test_{key}"].tolist() for key in ("accuracy", "balancedAccuracy")}
+        thirds = lambda count: [(np.arange(count)[np.arange(count) % 3 != k], np.arange(count)[np.arange(count) % 3 == k]) for k in range(3)]
+        entry["nested"] = {how: nested(how, settings, splits, thirds) for how, settings in {"pls": COMPONENTS, **SETTINGS}.items()}
+        for classify in (knn, lda, plsda):
+            parts = [classify(SNV().fit(X[train]).transform(X[train]), CLASSES[train], SNV().fit(X[train]).transform(X[test])) for train, test in splits]
+            pooled = np.concatenate(parts)
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")  # (a label that no row of a split has)
+                entry["classifiers"][classify.__name__] = {
+                    "labels": pooled.tolist(),
+                    "folds": [accuracy_score(CLASSES[test], p) for (_, test), p in zip(splits, parts)],
+                    "accuracy": accuracy_score(CLASSES[order], pooled),
+                    "balancedAccuracy": balanced_accuracy_score(CLASSES[order], pooled),
+                    "mcc": matthews_corrcoef(CLASSES[order], pooled),
+                }
+        apart = max(abs(row["rmse"]["mean"] - m) for row, m in zip(entry["candidates"], entry["gridSearchCV"]["mean"]))
+        print(f"{name}: {len(splits)} splits; formulas and scikit-learn differ by {apart:.1e}")
+        out["designs"][name] = entry
+    out["settings"] = SETTINGS
+    in_time = np.random.default_rng(24).permutation(N)
+    outer = windows(in_time, 18, 6, 3)
+    out["inTime"] = {
+        "measured": np.argsort(in_time).tolist(),
+        "splits": [{"trainIndices": train.tolist(), "testIndices": test.tolist()} for train, test in outer],
+        **{how: nested(how, settings, outer, lambda count: windows(np.arange(count), 8, (count - 8 - 1) // 3, 3, gap=1)) for how, settings in {"pls": COMPONENTS, "knn": SETTINGS["knn"]}.items()},
+    }
+    orders = [np.random.default_rng(seed).permutation(N) for seed in range(1, 7)]
+    out["permutations"] = {"orders": [order.tolist() for order in orders], "designs": {}}
+    for name, splits in designs().items():
+        if name in ("repeats", "time"):
+            held = np.concatenate([test for _, test in splits])
+            seen = [(SNV().fit(X[train]).transform(X[train]), SNV().fit(X[train]).transform(X[test])) for train, test in splits]
+
+            def statistic(how, order):
+                if how == "pls":
+                    y = Y[order]
+                    b = [(pls1(own, y[train], 3)[-1], other) for (own, other), (train, _) in zip(seen, splits)]
+                    return rmse(y[held], np.concatenate([(other - xm) @ c + ym for (c, xm, ym), other in b]))
+                c = CLASSES[order]
+                labels = np.concatenate([CLASSIFIERS[how](own, c[train], other) for (own, other), (train, _) in zip(seen, splits)])
+                return (balanced_accuracy_score if how == "plsda" else accuracy_score)(c[held], labels)
+
+            out["permutations"]["designs"][name] = {how: [float(statistic(how, order)) for order in (np.arange(N), *orders)] for how in ("pls", *CLASSIFIERS)}
+    flowers = load_iris()
+    kinds = flowers.target_names[flowers.target]
+    fold = np.arange(len(kinds)) % 5
+    mcc = []
+    for components in (1, 2, 3):
+        held = np.empty_like(kinds)
+        for k in range(5):
+            held[fold == k] = plsda(flowers.data[fold != k], kinds[fold != k], flowers.data[fold == k], components)
+        mcc.append(matthews_corrcoef(kinds, held))
+    out["iris"] = {"components": [1, 2, 3], "numFolds": 5, "mcc": mcc}
+    path = ROOT / "crates/patworks-core/tests/fixtures/searches_reference.json"
+    path.write_text(json.dumps(out, separators=(",", ":")) + "\n")
+    print(f"wrote {path.relative_to(ROOT)}")
+
+
+if __name__ == "__main__":
+    main()

@@ -248,7 +248,7 @@ console.log("every kind of pipeline x every option: honoured or refused");
   const refused = [
     [{ bogus: 1 }, "INVALID_OPTION"],
     [{ fold: 5 }, "INVALID_OPTION"],
-    [{ groups: true }, "INVALID_OPTION"],
+    [{ groups: [1, 2] }, "patworks:modelSelection:InvalidSplitSettings"],
     [{ Metadata: {} }, "INVALID_OPTION"],
     [{ ReturnModels: true }, "INVALID_OPTION"],
     [{ allowNonconvergedEM: true }, "INVALID_OPTION"],
@@ -354,8 +354,13 @@ console.log("every kind of pipeline x every option: honoured or refused");
     const values = (await (await P(pls).fit(cal.take(s.trainIndices))).predict(cal.take(s.testIndices))).values;
     s.testIndices.forEach((i, j) => (byHand[i] = values[j]));
   }
-  const thinClass = await thrown(() => pw.crossValidate(P(pw.plsda({ components: 2 })), classed, { splits: thinned }));
-  check("splits that test every row once without training on all others: isPartition, predictions in row order; a classifier refused with that reason", thin.isPartition && same(Array.from(thin.predictions.values), Array.from(byHand)) && same(thin.predictions.ids, Array.from(cal.ids)) && thinClass?.code === "INVALID_SPLIT" && thinClass.message.includes("all other rows in training"), thinClass?.message);
+  const thinClass = await pw.crossValidate(P(pw.plsda({ components: 2 })), classed, { splits: thinned });
+  const classByHand = [];
+  for (const s of thinned) {
+    const { labels } = await (await P(pw.plsda({ components: 2 })).fit(classed.take(s.trainIndices))).predict(classed.take(s.testIndices));
+    s.testIndices.forEach((i, j) => (classByHand[i] = labels[j]));
+  }
+  check("splits that test every row once without training on all others: isPartition, predictions in row order, of a classifier too", thin.isPartition && same(Array.from(thin.predictions.values), Array.from(byHand)) && same(thin.predictions.ids, Array.from(cal.ids)) && thinClass.isPartition && same(thinClass.predictions.labels, classByHand) && same(thinClass.predictions.ids, Array.from(cal.ids)));
   // The searches and permutationTest by RPD: the same choices and scores as crossValidate, larger being better.
   const counts = [1, 2, 3, 4].map((components) => ({ components }));
   const byRpd = { ...split5, scoring: "rpdcv", aggregation: "mean-fold", weights: w };

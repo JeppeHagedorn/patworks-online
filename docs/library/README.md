@@ -36,7 +36,7 @@ The heading is the name in PATworks (`docs/PORTING.md`). Title, Stage, Purpose, 
 | Purpose | One sentence: what it does |
 | Use it when, Not when | The advice, at most 90 words each, the most important warning first. Run the example and read what it prints on beer before you call it done; no check can tell whether advice is right |
 | Also called | Words a person might search for, and abbreviations, with commas between them: also the plain ones ("remove outliers", "train test split"). What is typed must have all its words in an entry to stand first; try some in the drawer and add those that miss to `tools/fixtures/library_searches/<family>.json` (the methods of before wave 12: `library_searches.json` beside it) |
-| Needs | What the study must have: response, classes, batches, new spectra, no negative values. What the example makes itself: files, own function, plan, blocks, pure spectra, second instrument, temperatures, repeats, external spectra. Or: nothing, order of time |
+| Needs | What the study must have: response, classes, something to predict (a response or classes; only for an entry without an example, as an example asks for what it uses itself), batches, new spectra, no negative values. What the example makes itself: files, own function, plan, blocks, pure spectra, second instrument, temperatures, repeats, external spectra. Or: nothing, order of time |
 | On the page | The id of its control in `web/index.html`, or `monitor.html#id`. Without one, the entry needs an example |
 | Script name | Only where it does not follow from the heading. `none` for what only the page does |
 | Model | Only where the example uses `template` and the name says nothing: `pls, pcr`, or a route of `web/contract.js` |

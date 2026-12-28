@@ -343,6 +343,12 @@ console.log("\nThe first call, which loads the file of the function\n");
   await first("kernelTwoSampleTest()", (fresh) => [scans(fresh).take(every(2, 0)), scans(fresh).take(every(2, 1)), { numPermutations: 20 }], (fresh) => fresh.kernelTwoSampleTest);
   await first("variogram()", () => [wave.slice(), { maxLag: 8, mass: source.y.map(() => 1) }], (fresh) => fresh.variogram);
   // refits.js
+  const candidates = () => [{ k: 1 }, { k: 2 }, { k: 3 }];
+  const chosen = (fresh) => ({ k }) => fresh.pipeline(fresh.snv(), fresh.pls({ components: k }));
+  await first("gridSearch()", (fresh) => [chosen(fresh), candidates(), scans(fresh), { foldIds: folds(), weights: source.y.map((_, i) => 1 + (i % 2)) }], (fresh) => fresh.gridSearch);
+  await first("randomSearch()", (fresh) => [chosen(fresh), candidates(), scans(fresh), { foldIds: folds(), numCandidates: 2 }], (fresh) => fresh.randomSearch);
+  await first("intervalPLSSearch()", (fresh) => [scans(fresh), { width: 3, components: [1, 2], steps: [fresh.snv()], foldIds: folds() }], (fresh) => fresh.intervalPLSSearch);
+  await first("multiIntervalPLSSearch()", (fresh) => [scans(fresh), { width: 3, components: [1, 2], maxIntervals: 2, foldIds: folds() }], (fresh) => fresh.multiIntervalPLSSearch);
   await first("plsPathSearch()", (fresh) => [[[], [fresh.snv()]], [1, 2], scans(fresh), { foldIds: folds(), modelOptions: { scale: true } }], (fresh) => fresh.plsPathSearch);
   await first("plsdaPathSearch()", (fresh) => [[[], [fresh.snv()]], [1, 2], scans(fresh), { foldIds: folds() }], (fresh) => fresh.plsdaPathSearch);
   await first("bootstrapPLS()", (fresh) => [fresh.pipeline(fresh.snv(), fresh.pls({ components: 2 })), scans(fresh), { numBootstraps: 50, seed: 3 }], (fresh) => (...args) => fresh.bootstrapPLS(...args).then(({ seconds: _, ...result }) => result));

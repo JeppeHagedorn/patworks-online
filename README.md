@@ -22,7 +22,7 @@ interactive plots.
 | Own data? | *Open spectra…* analyses a CSV file in the page, with every chart, tile and tool; `pw.datasets.fromCSV` reads spectra one per row or one per column, comma, semicolon or tab, Danish decimal commas included, and refuses ambiguous files with typed errors; a batch/run column gives grouped validation and per-batch scoring in the script cell. Opening beer as a CSV reproduces Appendix A2 in the page. |
 | Offline? | After one online visit the page, its worker and the script cell work with no network (a network-first service worker keeping one complete copy), and it can be added to the Home Screen. Checked in Chromium, not yet on an iPad. |
 | Can an analysis be written, run and recovered on the iPad itself? | In emulation, yes: the *Script* cell runs JavaScript against the API in a Web Worker (Stop always works), and *Save analysis* / *Open analysis…* write and restore a file with the settings, the script, the blind-mode log and every prediction; reopening recomputes and compares. Not yet tried on a real iPad. |
-| How big is it? | The page starts with 689 kB of WebAssembly (257 kB gzipped) and 114 kB of generated bindings; the rest of the engine, 2949 kB (1028 kB gzipped) and 613 kB of bindings, loads when a script needs it. The extras module holds: diagnostics; workflows; PLS-DA; SIMCA, k-NN and discriminant analysis; the interval searches; the orthogonal filters; bootstraps (refitting filters and smoothers), conformal intervals and limit of detection, the paired-comparison report; CARS, MC-UVE and SPA; CLS, PACLS and MCR; transfer; the monitoring models; sample selection; regression statistics; the baselines and smoothers of `pw.fitStep` and pipelines; the regressors of `pw.huberPls`, `pw.kernelPls`, `pw.lssvm` and the like; SBC, di-PLS, multi-block and ensembles; the selection workflows: screenPLS, CovSel and rPLS, selectionStability, randomSearch, nextReferenceSample; the validation group: challengeModel, spectral distances, detection, McNemar, contributions, MCCV maps, spectral precision, uncertainty propagation; the adaptation group: TOP, DOP, CCA, LSS, spectral registration, variogram, kernel two-sample test, net analyte signal, reference-run replay; augmentation, MultiwayPCA, DOE and FeatureSchema; the scaler steps (minMaxScale, vastScale, pqn and the like), normalizationReport, GroupCenter and FittedImputer; the scalers' inverse transforms and the GroupCenter, FittedImputer, VIPSelector and SRSelector steps; makeSplits designs, crossValidate of any design, the path searches and summarizeWorkflow; the wave-8 model completions (`pw.pca`, the other PLS algorithms, sampleDiagnostics of PLS-DA and KernelPLS, SIMCA class contributions); the Python export (`pw.exportModel`, `pw.exportBundle`); experimental plans and the design space (`pw.doe.design`, `pw.doe.designSpaceMC`); repeat scans (`pw.removeCosmicRays`, `pw.estimateDetectorNoise`, `pw.hampelDespike`); missing values inside PLS and PLS-DA; the steps in branches (`pw.columnTransformer`, `pw.featureUnion`, `pw.pca` and band features in a pipeline) and `pw.screenPLSDA`. The modules are downloaded once and kept for offline use: installing the offline copy downloads 1280 kB of gzipped WebAssembly and 64 kB of gzipped bindings for these two (2026-12-26), and the third module. That one holds the families of methods added from wave 12 on, loads with the first call of one, and grows with each: its size stands [with them](#the-families-from-wave-12-on). No runtime dependencies. Built for size (opt-level "s", one shared copy of each sort). When the engine was split, on 2026-12-17 (commit a705cf9, an extras module of 975 kB, 350 kB gzipped), that gave no measurable loss of speed and the same numbers bit for bit as the single opt-level 3 module of 1271 kB (481 kB gzipped) it replaced; the page's first result arrived about 25 % sooner on a slow connection, and a script that needs the rest first about 10–15 % later; see [BENCHMARKS.md](BENCHMARKS.md#module-size). These load timings have not been measured again since the extras grew 2.9-fold; the page's first view still loads only the start module. Size history, at opt-level 3: the start module was 122 kB before the preprocessing steps. Since then: the JSON reading and number formatting that step specifications and error messages need; sample selection 35 kB; PCR, MLR, VIP/SR and the PLS2 binding about 80 kB; regression statistics about 70 kB; baselines about 75 kB; calibration transfer about 55 kB; model-selection workflows about 60 kB; PLS-DA about 100 kB; influence and sample diagnostics about 130 kB; the PLS family about 150 kB; process monitoring about 115 kB. At opt-level "s": CARS, MC-UVE and SPA 49 kB of the extras (16 kB gzipped) and 11 kB of the start module, which parses selector steps for `resolveChainSteps` (behind `pw.resolveSteps`); the baselines, smoothers, EISC, OPLEC and band features 154 kB of the extras (52 kB gzipped) and 43 kB of the start module (14 kB gzipped), which reads their options for `describe()`; the wave-7 regressors 107 kB of the extras (38 kB gzipped); the selection workflows 86 kB of the extras (29 kB gzipped) and 4 kB of the start module (CovSel and rPLS steps for `describe()`); the validation group 297 kB of the extras (103 kB gzipped); the adaptation group 137 kB of the extras (48 kB gzipped); augmentation, MultiwayPCA, DOE and FeatureSchema 101 kB of the extras (35 kB gzipped); the scalers, normalizationReport, GroupCenter and FittedImputer 108 kB of the extras (34 kB gzipped) and 22 kB of the start module (7 kB gzipped; the steps parse there, their fitting is in the extras only); the wave-8 uncertainty and filter completions 4 kB of the extras (2 kB gzipped); the wave-8 preprocessing completions (inverse transforms, GroupCenter / FittedImputer / VIPSelector / SRSelector steps) 29 kB of the extras (9 kB gzipped) and 12 kB of the start module (4 kB gzipped: the new chain steps parse there for `describe()`); the wave-8 model-selection completions 23 kB of the extras (8 kB gzipped); the wave-8 model completions 90 kB of the extras (29 kB gzipped) and 3 kB of the start module (1 kB gzipped: rebuilding a PLS model fitted in the extras); the wave-9 metrics kernel and RPD 7 kB of the extras (4 kB gzipped) and 2 kB of the start module (2 kB gzipped); the wave-9 missing-data completions 4 kB of the extras (1 kB gzipped); the wave-9 Python export 80 kB of the extras (27 kB gzipped) and 7 kB of the start module (3 kB gzipped); wave 10's missing values inside PLS and PLS-DA 41 kB of the extras (16 kB gzipped) and 16 kB of the start module (4 kB gzipped), 13 kB of it for the row that every engine error carries since; keeping an error's fields behind one pointer then took 116 kB off the extras (38 kB gzipped) and 43 kB off the start module (11 kB gzipped); the bindings of the missing values 50 kB of the extras (14 kB gzipped) and less than 0.1 kB of the start module; the steps in branches and `pw.screenPLSDA` 14 kB of the extras (4 kB gzipped); the wave-11 plans and design space 104 kB of the extras (38 kB gzipped) and nothing in the start module; the wave-11 repeat scans 80 kB of the extras (26 kB gzipped) and nothing in the start module; BackgroundFit and BEADS 52 kB of the extras (18 kB gzipped) and 6 kB of the start module (2 kB gzipped), which reads their options. |
+| How big is it? | The page starts with 689 kB of WebAssembly (257 kB gzipped) and 114 kB of generated bindings; the rest of the engine, 2953 kB (1029 kB gzipped) and 613 kB of bindings, loads when a script needs it. The extras module holds: diagnostics; workflows; PLS-DA; SIMCA, k-NN and discriminant analysis; the interval searches; the orthogonal filters; bootstraps (refitting filters and smoothers), conformal intervals and limit of detection, the paired-comparison report; CARS, MC-UVE and SPA; CLS, PACLS and MCR; transfer; the monitoring models; sample selection; regression statistics; the baselines and smoothers of `pw.fitStep` and pipelines; the regressors of `pw.huberPls`, `pw.kernelPls`, `pw.lssvm` and the like; SBC, di-PLS, multi-block and ensembles; the selection workflows: screenPLS, CovSel and rPLS, selectionStability, randomSearch, nextReferenceSample; the validation group: challengeModel, spectral distances, detection, McNemar, contributions, MCCV maps, spectral precision, uncertainty propagation; the adaptation group: TOP, DOP, CCA, LSS, spectral registration, variogram, kernel two-sample test, net analyte signal, reference-run replay; augmentation, MultiwayPCA, DOE and FeatureSchema; the scaler steps (minMaxScale, vastScale, pqn and the like), normalizationReport, GroupCenter and FittedImputer; the scalers' inverse transforms and the GroupCenter, FittedImputer, VIPSelector and SRSelector steps; makeSplits designs, crossValidate of any design, the path searches and summarizeWorkflow; the wave-8 model completions (`pw.pca`, the other PLS algorithms, sampleDiagnostics of PLS-DA and KernelPLS, SIMCA class contributions); the Python export (`pw.exportModel`, `pw.exportBundle`); experimental plans and the design space (`pw.doe.design`, `pw.doe.designSpaceMC`); repeat scans (`pw.removeCosmicRays`, `pw.estimateDetectorNoise`, `pw.hampelDespike`); missing values inside PLS and PLS-DA; the steps in branches (`pw.columnTransformer`, `pw.featureUnion`, `pw.pca` and band features in a pipeline) and `pw.screenPLSDA`. The modules are downloaded once and kept for offline use: installing the offline copy downloads 1280 kB of gzipped WebAssembly and 64 kB of gzipped bindings for these two (2026-12-26), and the third module. That one holds the families of methods added from wave 12 on, loads with the first call of one, and grows with each: its size stands [with them](#the-families-from-wave-12-on). No runtime dependencies. Built for size (opt-level "s", one shared copy of each sort). When the engine was split, on 2026-12-17 (commit a705cf9, an extras module of 975 kB, 350 kB gzipped), that gave no measurable loss of speed and the same numbers bit for bit as the single opt-level 3 module of 1271 kB (481 kB gzipped) it replaced; the page's first result arrived about 25 % sooner on a slow connection, and a script that needs the rest first about 10–15 % later; see [BENCHMARKS.md](BENCHMARKS.md#module-size). These load timings have not been measured again since the extras grew 2.9-fold; the page's first view still loads only the start module. Size history, at opt-level 3: the start module was 122 kB before the preprocessing steps. Since then: the JSON reading and number formatting that step specifications and error messages need; sample selection 35 kB; PCR, MLR, VIP/SR and the PLS2 binding about 80 kB; regression statistics about 70 kB; baselines about 75 kB; calibration transfer about 55 kB; model-selection workflows about 60 kB; PLS-DA about 100 kB; influence and sample diagnostics about 130 kB; the PLS family about 150 kB; process monitoring about 115 kB. At opt-level "s": CARS, MC-UVE and SPA 49 kB of the extras (16 kB gzipped) and 11 kB of the start module, which parses selector steps for `resolveChainSteps` (behind `pw.resolveSteps`); the baselines, smoothers, EISC, OPLEC and band features 154 kB of the extras (52 kB gzipped) and 43 kB of the start module (14 kB gzipped), which reads their options for `describe()`; the wave-7 regressors 107 kB of the extras (38 kB gzipped); the selection workflows 86 kB of the extras (29 kB gzipped) and 4 kB of the start module (CovSel and rPLS steps for `describe()`); the validation group 297 kB of the extras (103 kB gzipped); the adaptation group 137 kB of the extras (48 kB gzipped); augmentation, MultiwayPCA, DOE and FeatureSchema 101 kB of the extras (35 kB gzipped); the scalers, normalizationReport, GroupCenter and FittedImputer 108 kB of the extras (34 kB gzipped) and 22 kB of the start module (7 kB gzipped; the steps parse there, their fitting is in the extras only); the wave-8 uncertainty and filter completions 4 kB of the extras (2 kB gzipped); the wave-8 preprocessing completions (inverse transforms, GroupCenter / FittedImputer / VIPSelector / SRSelector steps) 29 kB of the extras (9 kB gzipped) and 12 kB of the start module (4 kB gzipped: the new chain steps parse there for `describe()`); the wave-8 model-selection completions 23 kB of the extras (8 kB gzipped); the wave-8 model completions 90 kB of the extras (29 kB gzipped) and 3 kB of the start module (1 kB gzipped: rebuilding a PLS model fitted in the extras); the wave-9 metrics kernel and RPD 7 kB of the extras (4 kB gzipped) and 2 kB of the start module (2 kB gzipped); the wave-9 missing-data completions 4 kB of the extras (1 kB gzipped); the wave-9 Python export 80 kB of the extras (27 kB gzipped) and 7 kB of the start module (3 kB gzipped); wave 10's missing values inside PLS and PLS-DA 41 kB of the extras (16 kB gzipped) and 16 kB of the start module (4 kB gzipped), 13 kB of it for the row that every engine error carries since; keeping an error's fields behind one pointer then took 116 kB off the extras (38 kB gzipped) and 43 kB off the start module (11 kB gzipped); the bindings of the missing values 50 kB of the extras (14 kB gzipped) and less than 0.1 kB of the start module; the steps in branches and `pw.screenPLSDA` 14 kB of the extras (4 kB gzipped); the wave-11 plans and design space 104 kB of the extras (38 kB gzipped) and nothing in the start module; the wave-11 repeat scans 80 kB of the extras (26 kB gzipped) and nothing in the start module; BackgroundFit and BEADS 52 kB of the extras (18 kB gzipped) and 6 kB of the start module (2 kB gzipped), which reads their options. |
 | Where does it stop scaling? | Nowhere yet at spectroscopy sizes, but PCA is the slowest part. At the glucose study's shape (786 × 2729), in Chromium on one core of a shared cloud VM: SNV and the derivatives tens of ms, a 5-fold CV curve of 10 LV 0.3–0.5 s, PCA of 6 components about 1 s (8.9 s before its leading-triplet route). WebAssembly runs up to about 4× slower than native Rust; native PLS is 1–3× slower than ikpls on NumPy, the preprocessing is on par with SciPy, and PCA matches LAPACK's full SVD but is 13× slower than scikit-learn's default solver for few components. [BENCHMARKS.md](BENCHMARKS.md) has the method, all workloads and why only factor-of-1.5 ratios are claimed. Run [`bench.html`](https://patworks.wouh.me/bench.html) on your own device to compare it. The baseline and Raman steps on glucose, one pass through WebAssembly under Node: most under 0.25 s, AsLS 0.45 s, the Whittaker GCV or CV search about 1 s, AirPLS at lambda 10¹⁰ about 3 s and ArPLS about 4 s (about 40 reweightings per spectrum, each a factorisation and a solve); a 10-fold CV with a Whittaker lambda chosen on the calibration rows takes 1.7 s, as the search is done once rather than in every fold. `Solver="sparse"` (a pivoted LU) is slower than the default "banded": AsLS 1.0 s, AirPLS 0.26 s, ArPLS 6.6 s on glucose (1.3× the first port of these steps, 1.8–2.4× "banded"). |
 
 Not verified: MATLAB itself was not run. Parity with PATworks rests on its
@@ -1066,7 +1066,9 @@ It also gives `recipe` (what was read), `excludedRanges`, `excluded`,
 `classes`, `validation`, `evaluation`, `study`, `stored` (spectra that a step
 carries with it, such as EPO's `xExternal` or a given MSC reference) and
 `filled` (below). A window, folds and exclusions belong to the study they were
-made on; whether they suit another is for the caller to judge. A recipe
+made on; whether they suit another is for the caller to judge. `groups` of crossValidate, which refuses
+folds that cut a group, goes into `validation.wholeGroups` as it was given
+(`true`, the name of a column, or the labels) and comes back in `cv`. A recipe
 without folds has `cv` null and a note: `crossValidate` then makes its own.
 
 A file is data: nothing in it is run, and a field that `openRecipe` does not
@@ -5363,12 +5365,9 @@ fitted to the decision values of rows left out in five inner folds, and coupled
 as Wu, Lin and Weng (2004) do in their second method. They do not decide the
 label, and can disagree with it.
 
-It works in fit, predict, crossValidate, evaluate and recipes. gridSearch,
-randomSearch, nestedValidate and permutationTest of a template take regression
-models only, and say so, as for every classifier here. Until they do, compare
-settings with crossValidate on the same folds, and test against chance with a
-workflow function that makes the classes from the shuffled reference values
-(both in `tools/check_svm.mjs`).
+It works in fit, predict, crossValidate, evaluate and recipes, and as every
+classifier here in gridSearch, randomSearch, nestedValidate and
+permutationTest, scored by its labels.
 
 Evidence: for every pair of classes the dual optimum of libsvm (scikit-learn's
 SVC and NuSVC) to 2·10⁻¹⁴ of its size, its decision values to 2·10⁻¹⁰, its votes
@@ -5953,7 +5952,7 @@ fitted.trees();                  // every tree, node by node; also inBag() and b
 
 // For classes: labels, and the share of the votes for every class.
 const forest = await pw.pipeline(pw.snv(), pw.randomForestClassifier({ splitCriterion: "gini" })).fit(classes);
-(await forest.predict(test)).probabilities; // also in crossValidate and recipe; gridSearch and permutationTest take no classifier yet
+(await forest.predict(test)).probabilities; // also in crossValidate, gridSearch, nestedValidate, permutationTest, recipe
 forest.details;                  // oobError (share of wrong classes), oobLabels, oobProbabilities, both importances
 ```
 
@@ -6025,10 +6024,9 @@ await bestEstimator.predictStages(cal); // values[k]: the predictions after k + 
 // Or let samples that no tree learns from say when to stop: the trees up to their least error are kept.
 await pw.pipeline(pw.snv(), pw.gradientBoostingRegressor({ numTrees: 500, validationFraction: 0.2 })).fit(cal, { onProgress: ({ done, total }) => print(`${done} of ${total}`) });
 
-// For classes: gridSearch and permutationTest take no classifier, so compare settings by crossValidate on the same folds.
-const forClasses = (maxDepth) => pw.pipeline(pw.snv(), pw.pca({ numComponents: 6 }), pw.gradientBoostingClassifier({ numTrees: 50, maxDepth }));
-for (const maxDepth of [1, 2, 3]) print(`depth ${maxDepth}: accuracy ${(await pw.crossValidate(forClasses(maxDepth), classes, { method: "venetian", folds: 10 })).score}`);
-const boosted = await forClasses(2).fit(classes);
+// For classes the same search, by the share of right classes.
+const forClasses = ({ maxDepth }) => pw.pipeline(pw.snv(), pw.pca({ numComponents: 6 }), pw.gradientBoostingClassifier({ numTrees: 50, maxDepth }));
+const { bestEstimator: boosted } = await pw.gridSearch(forClasses, { maxDepth: [1, 2, 3] }, classes, { method: "venetian", folds: 10 });
 await boosted.predict(test);   // labels, probabilities and decision: the scores that they are the softmax of
 boosted.trees();               // for each stage its trees, one for each class (one in all for two classes)
 ```
@@ -8425,13 +8423,25 @@ const search = await pw.gridSearch(factory, grid, cal, { method: "venetian", fol
 console.table(search.results);   // candidate, parameters, score, meanScore, pooledScore, foldScores, rank, status
 search.bestParameters;           // { window: 15, components: 4 }; bestEstimator is it refitted on all rows
 
+// Classifiers, by the share of right labels (or scoring: "mcc", "balancedAccuracy").
+const kinds = pw.datasets.withClasses(cal, Array.from(cal.y, (v) => (v < 11.5 ? "low" : "high")), { name: "Extract" });
+const vote = await pw.gridSearch(({ k }) => pw.pipeline(pw.snv(), pw.knn({ neighbors: k })), { k: [1, 3, 5] }, kinds, { method: "venetian", folds: 5 });
+vote.bestScore; vote.bestCV.predictions.labels;
+
+// On any design: here 5 folds, drawn 5 times. Every held-out appearance of a row counts in the score.
+const design = await pw.makeSplits(cal, { method: "kfold", numFolds: 5, numRepeats: 5 });
+const steady = await pw.gridSearch(factory, grid, cal, { splits: design });
+steady.bestCV.splitPredictions;  // the held-out predictions of each of the 25 splits
+
 // The whole search again inside every outer training set: an honest error.
 const nested = await pw.nestedValidate((train, inner) => pw.gridSearch(factory, grid, train, inner), cal, { method: "venetian", folds: 4 });
 nested.score; nested.outerFolds.map((f) => f.bestParameters);
+await pw.nestedValidate((train, inner) => pw.gridSearch(factory, grid, train, inner), cal, { splits: design });   // or on any design; classifiers too
 
 // Does the model beat chance? Responses shuffled 199 times, every fold refitted.
 const perm = await pw.permutationTest(pw.pipeline(pw.snv(), pw.pls({ components: 3 })), cal, { cv: { method: "venetian", folds: 5 } });
 perm.pValue; perm.observedStatistic; perm.nullStatistics;
+const right = await pw.permutationTest(pw.pipeline(pw.snv(), pw.plsda({ components: 3 })), kinds, { cv: { method: "venetian", folds: 5 } }); // of classes
 
 // Do two models predict the same test rows equally well? (paired sign flips)
 const pls2 = await pw.pipeline(pw.snv(), pw.pls({ components: 2 })).fit(cal);
@@ -8454,12 +8464,39 @@ const steps = pw.stepGrid(pw.savgol, { window: [7, 11, 15], polyOrder: 2, deriva
   `scoring` ("auto" is the pooled RMSE; a metric name; or `(truth,
   predictions[, weights]) => number` with an explicit `direction`),
   `aggregation` ("pooled" or "mean-fold") and `weights`, ranked (ties keep
-  the earlier candidate) and the best refitted on all rows (`refit`). A
+  the earlier candidate; of labels, scores that differ by rounding alone are
+  ties) and the best refitted on all rows (`refit`), also on those that no
+  split lists: where they cannot be fitted, the error names the refit.
+  In place of the folds `splits` takes a makeSplits result or a list of
+  `{ trainIndices, testIndices }`: repeats, hold-outs, time windows, rows
+  that are never held out or several times. The pooled score is that of every
+  held-out appearance, one split after the other, the mean that of the splits.
+  Such a result has `method: "splits"`, `numSplits`, `splits`, `testCounts`,
+  `isPartition` and no `foldIds`, and `bestCV` has `splitPredictions`,
+  `pooledPredictions` and `pooledSampleIndices` beside the splits and counts;
+  its `predictions` are null unless every row is held out once. A design that says no more than fold ids
+  runs as these, with the same digits. The rows of a list are taken in its
+  order. With both, or a split option beside `splits`, it is refused
+  (`AmbiguousSplits`). `groups` (labels, the name of a column, or `true` for
+  the dataset's groups) draws no folds: it refuses folds and splits that put a
+  group on both sides (`GROUP_LEAKAGE`), where without it a warning says so.
+  A
   failing candidate (its factory throws, its step options are refused, or
   its cross-validation fails) is recorded (`status`, `errorCode`,
   `errorMessage`) unless `errorAction: "error"`; all failing is
   `NO_SUCCESSFUL_CANDIDATES`. The factory gets a copy of its settings, and
   `results[].parameters` keep a frozen one.
+  Classification pipelines (`plsda()`, `simca()`, `knn()`,
+  `discriminantAnalysis()`, `svmda()` and those of later families) are
+  candidates too: refitted in every fold, their labels scored against the
+  dataset's classes. "auto" is then the accuracy, as in PATworks, also of a
+  `plsda()`, for which `crossValidate` takes the balanced accuracy; "mcc",
+  "balancedAccuracy" or a function of labels can be asked for. No reference
+  value is read. `bestCV.predictions` are labels, `bestCV.metrics` the three
+  measures. Classifiers and regressions in one grid are refused before
+  anything is fitted unless a metric is named (`MIXED_SCORING`; PATworks
+  refuses it after the fits, if some of both passed). For the number of
+  components of one `plsda()`, `plsdaPathSearch` fits once for all.
   Candidates sharing their leading row-wise steps (SNV, derivatives,
   selectors) compute them once, and candidates differing only in the
   component count share one fit per fold, as `plsPathSearch` does: 15
@@ -8485,28 +8522,55 @@ const steps = pw.stepGrid(pw.savgol, { window: [7, 11, 15], polyOrder: 2, deriva
   `bestEstimator` is fitted (gridSearch with refit). The outer test rows are
   predicted by that estimator and scored by `scoring` ("auto": the search's
   metric) with `aggregation`. A dataset with groups must keep them together
-  at both levels (`NESTED_GROUP_LEAKAGE`).
+  at both levels (`NESTED_GROUP_LEAKAGE`). `splits` in place of the outer
+  folds takes any design, as in `gridSearch`: the pooled score is that of
+  every held-out appearance, and the result has `splitPredictions`,
+  `pooledPredictions`, `pooledSampleIndices`, `splits`, `testCounts` and
+  `isPartition`, with `predictions` null unless every row is held out once.
+  A search may choose classification pipelines: their labels are held against
+  the dataset's classes, "auto" is the search's metric, else the accuracy,
+  `metrics` has the pooled accuracy, balanced accuracy and MCC, and no
+  reference value is read. `model` or `components` is there where every outer
+  fold chose the same. A search that chooses a classifier in one outer fold
+  and a regression in another is refused (`NESTED_SEARCH_RESULT`): their
+  predictions have no score together.
 - `permutationTest(workflow, dataset, options)` ports
   `modelSelection.permutationTest`: a pipeline template is cross-validated
-  with `cv` (split, `scoring`, `aggregation`, `weights`), or a function
+  with `cv` (folds or `splits`, `groups`, `scoring`, `aggregation`,
+  `weights`), or a function
   `(dataset) => number | { score, scoring }` does everything that learns
   itself (a nestedValidate result can be returned as it is; a gridSearch
   result has `bestScore`, not `score`, so return `{ score: search.bestScore,
   scoring: search.scoring }`, as PATworks reads only `Score`; fitted
   pipelines of a returned result are disposed once its score is read, so
-  memory stays flat over the shuffles). The responses are shuffled `numPermutations`
+  memory stays flat over the shuffles). Of a classification pipeline the
+  classes are shuffled, and its statistic is `crossValidate`'s score of it
+  ("auto": the balanced accuracy of `plsda()`, else the accuracy). A function
+  gets the reference values shuffled, or the classes where no row has a
+  reference value; where its result for the real data names a classification
+  metric and the data have classes, these move with the values, in the same
+  orders. `shuffle: "y"` or `"classes"` asks for one of them alone. Before
+  this, such a function saw the same classes in every shuffle and got p = 1.
+  When no shuffle changed the statistic, `warnings` says so: that can be
+  right, as with a classifier that names the largest class for every sample.
+  The responses are shuffled `numPermutations`
   times (199; at most 100000, `pw.MAX_PERMUTATIONS`, which also bounds
   supplied orders) on MATLAB's `mt19937ar` stream from `seed` (2300),
   within `exchangeabilityBlocks` and moving whole `groups` (`true`: the
   dataset's); `permutations` gives the row orders instead. `pValue` is `(1 +
-  extremeCount) / (1 + numPermutations)`, `direction` follows the returned
+  extremeCount) / (1 + numPermutations)`; a shuffle with the same score counts,
+  and of labels scores that differ by rounding alone (up to 1e-12) are the same,
+  as a balanced accuracy has another last digit for each class that a miss is
+  in. PATworks compares the digits, so its p can be lower there. `direction` follows the returned
   metric; a scoring function (reported as `"custom"`) names none, so
   `direction` must be given. With a template, each fold's preprocessing is
   computed once, so a shuffle costs the model fits, unless the template
   holds a selector step that reads the response (`foldPLSSelector`,
   `intervalPLSSelector`, `covSelSelector`, `recursivePLSSelector`): then
   every shuffle refits the whole chain in every training fold on the
-  shuffled responses, as `crossValidate` does. Its cross-validation's
+  shuffled responses, as `crossValidate` does; a classifier, an ensemble, a
+  model of another family and several responses are refitted so too, with
+  their preprocessing. Its cross-validation's
   `warnings` are returned.
 - `randomizationTest(reference, predictionsA, predictionsB, options)` ports
   `metrics.randomizationTest` (van der Voet 1994): `loss`
@@ -8536,6 +8600,45 @@ rank, choice and p-value equal, predictions to 5·10⁻¹⁴ % Plato and scores 
 2·10⁻¹³ relative, natively and in WebAssembly (`tools/check_workflows.mjs`,
 `tests/workflows_reference.rs`). The best candidate of a grid gives exactly
 `pw.crossValidate`'s predictions of its pipeline.
+
+The splits are checked by `tools/check_searches.mjs`: 8 candidates on four
+designs (5 x 5 folds, 3 hold-outs, 4 time windows, 3 overlapping lists) against
+PLS1 written from its formulas in NumPy (scores to 1e-11) and against
+scikit-learn's `GridSearchCV` with the same lists (the mean over the splits,
+and the choice), by `gridSearch` and by `plsPathSearch`, whose `scoreTolerance`
+is counted by hand on them; the designs of `PipelineSearchTest`,
+`PLSPathSearchTest` and `ChemometricCVTest`;
+one candidate against `crossValidate({ splits })` for every way a search
+cross-validates (the engine's loop or a refit of every split: within 1e-12);
+each repeat against that repeat alone, to the bit; and that no row reaches a
+split whose lists do not have it. `crossValidate` of classifiers on the same
+designs gives the labels of scikit-learn's k-NN, of a linear discriminant
+analysis written in NumPy and of PLS-DA on scikit-learn's `PLSRegression`, with
+scikit-learn's accuracy, balanced accuracy and MCC; and for seven pipelines
+(`simca()` and `svmda()` too) those of fits by hand on each split.
+`nestedValidate` around a search over four settings of PLS1 and of each of
+these three classifiers chooses in every split of the four designs what
+`GridSearchCV` chooses on the same inner folds, with its predictions (PLS1
+1e-11) and scores; around one setting it is `crossValidate` of it, to the bit;
+and it keeps the outer designs of `NestedSelectionExpansionTest` and
+`ParallelNestedValidationTest`. With windows in time at both levels, on rows
+that stand in another order, it chooses and scores as `GridSearchCV` in the
+same windows; no row measured later changes what came before; and it gives the
+inner windows of `ChemometricCVTest` and `Release013SelectionTest`.
+`gridSearch` of k-NN, discriminant analysis and PLS-DA with four settings each
+gives the accuracies and balanced accuracies of `GridSearchCV` on these lists
+(1e-12) and its choice, MCC of PLS-DA on iris those of scikit-learn, and one
+candidate `crossValidate` of it for the seven pipelines, on lists and folds.
+`permutationTest` with six given orders gives the statistics computed in
+Python on the repeated folds and the time windows (PLS1 1e-11, the three
+classifiers 1e-12), and for every pipeline those of `crossValidate` on data
+reordered by hand. `tests/searches.rs` holds folds given as
+splits to the bits of the fold ids. The same script holds 49 results of all
+searches with folds, bit for bit, as they were before.
+On beer (40 x 926) 50 candidates take 0.1 s on 5 folds and 0.3 s on 5 x 5.
+199 shuffles of a classifier on 5 folds take 1 to 4 s there, but 220 s with
+`discriminantAnalysis()`, which solves a system as large as the number of
+variables for every fit: put `pca()` before it.
 
 ### In the page: Model checks
 
@@ -8878,14 +8981,21 @@ await pw.crossValidate(template, cls, { foldIds: strat.foldIds });          // a
 const time = await pw.makeSplits(cal.rows, { method: "time", numFolds: 3 });
 const fwd = await pw.crossValidate(template, cal, { splits: time });        // any design: refit per split
 fwd.pooledScore; fwd.foldScores; fwd.testCounts; fwd.isPartition;           // false: no out-of-fold column
+const often = await pw.makeSplits(cls, { method: "stratified", labels: true, numFolds: 5, numRepeats: 5 });
+const judged = await pw.crossValidate(pw.pipeline(pw.snv(), pw.knn({ neighbors: 3 })), cls, { splits: often, groups: "Lot" });   // classifiers too; refused where a lot is cut
+judged.metrics.balancedAccuracy; judged.splitPredictions[0].labels;
 
 // Several recipes x component counts; the fewest components within 0.1 of the best RMSECV.
 const path = await pw.plsPathSearch([[], [pw.snv()]], [1, 2, 3, 4, 5, 6], cal, { method: "venetian", folds: 5, scoreTolerance: 0.1 });
 path.bestNumComponents; path.optimalNumComponents; path.bestEstimator;
+await pw.plsPathSearch([[], [pw.snv()]], [1, 2, 3], cal, { splits: await pw.makeSplits(cal, { numFolds: 5, numRepeats: 5 }) });   // any design
 
 // nestedValidate with an inner design of your own, or class-wise inner blinds.
 await pw.nestedValidate(search, cal, { folds: 4, innerSplits: (train) => pw.makeSplits(train.rows, { method: "contiguous", numFolds: 3 }) });
 await pw.nestedValidate(search, cal, { folds: 4, inner: { method: "venetian", folds: 2, labels } });
+// Windows in time outside and inside: no model is judged on a sample older than one it learned.
+const runs = await pw.makeSplits(cal, { method: "time", numFolds: 3, initialTrainSize: 20, testSize: 5, orderBy: "Measured" });
+await pw.nestedValidate(search, cal, { splits: runs, inner: { method: "time", folds: 3, initialTrainSize: 10, testSize: 3 } });   // by "Measured" too
 
 // One machine-readable summary of a fitted model and its checks.
 const { summary, json } = await pw.summarizeWorkflow(fitted, cal, { test, crossValidation: cv });
@@ -8922,19 +9032,26 @@ summary.warnings.map((w) => w.code);   // e.g. patworks:diagnostics:InfluentialA
   `crossValidate(template, dataset, { splits })` takes any design: a
   partition runs as its fold ids (every template kind), with
   crossValidate's usual result; `scoring`, `aggregation` and `weights`
-  add to it what they add to the folds (wave 9, below), and for a
-  regression pipeline also `splitPredictions`, `pooledPredictions` and
+  add to it what they add to the folds (wave 9, below), and also
+  `splitPredictions`, `pooledPredictions` and
   `pooledSampleIndices`; any other design (holdout, repeats, time
-  windows, partial masks) refits a regression pipeline (`cls()` and
-  `pacls()` included: one value per row) on each split's training rows and
+  windows, partial masks) refits the pipeline, of a regression model or a
+  classifier, on each split's training rows and
   predicts its test rows, as
-  runCVFolds does, with `scoring` (a regression metric or a function),
+  runCVFolds does, with `scoring` (a metric or a function),
   `aggregation` and `weights`: `score`, `pooledScore` (all held-out
   appearances in split order), `meanScore`, `foldScores`,
   `splitPredictions`, `pooledPredictions`, `testCounts`, `isPartition`,
   `predictions` only when every row is tested once (PATworks'
   OutOfFoldPredictions, else empty), no `scores`,
-  `bestComponents` or `rmsecv`, and `rmse` for the pooled RMSE only. As
+  `bestComponents` or `rmsecv`, and `rmse` for the pooled RMSE only. Of a
+  classifier the predictions are labels (of `simca()` with `membership` and
+  the counts `notAssigned`, `rejected` and `ambiguous`), `metrics` has the
+  pooled accuracy, balanced accuracy and MCC, and a split whose training rows
+  lack a class of its test rows is named in `warnings`: no model can predict
+  that class. `groups` (labels, a column's name, or `true`) on folds and
+  splits alike refuses one that puts a group in training and test
+  (`GROUP_LEAKAGE`); it draws none, and without it a cut group is a warning. As
   runCVFolds, a split with no positive weight is
   `InvalidWeights` under "mean-fold", and a non-finite score
   `InvalidScore`. On every route a pipeline holding a VIPSelector or
@@ -8947,8 +9064,9 @@ summary.warnings.map((w) => w.code);   // e.g. patworks:diagnostics:InfluentialA
   recipe gives every count): recipes are step lists, `scoring`,
   `direction`, `aggregation`, `scoreTolerance` (absolute: the fewest
   components within it of the best, then the best of those), `modelOptions`
-  ({ scale }), `refit`, `errorAction`, `groups` (`GROUP_LEAKAGE` if a fold
-  splits one), `weights`. Results are recipe-major; `optimal*` is the best
+  ({ scale }), `refit`, `errorAction`, `groups` (`GROUP_LEAKAGE` if a fold or a
+  split puts one in training and test), `weights`, and `splits`, any design as
+  in gridSearch. Results are recipe-major; `optimal*` is the best
   row, `best*` the choice.
 - `nestedValidate`: `innerSplits(train, context)` (InnerSplitsFcn) returns
   a makeSplits result, a list of splits or fold ids (an Array or a typed
@@ -8959,9 +9077,21 @@ summary.warnings.map((w) => w.code);   // e.g. patworks:diagnostics:InfluentialA
   "predefined"` takes them as the folds), and an inner design with them (or a
   makeSplits-only method such as "stratified") is made by makeSplits with
   the training rows' groups and the outer fold's seed, as PATworks'
-  buildInnerSplits. The port's searches take fold ids, so inner designs must
-  be partitions (`NESTED_INNER_DESIGN` otherwise); `inner.groups` is refused
-  as in PATworks.
+  buildInnerSplits. `inner` takes every option of makeSplits but the groups
+  and the seed: `numRepeats`, `testFraction`, `initialTrainSize`, `testSize`,
+  `gap`, `orderBy`, `orderAs` (`testFraction` with `method: "holdout"` alone:
+  elsewhere makeSplits would pass over it in silence, and it is refused here).
+  A design that is no more than folds reaches the
+  search as `{ foldIds }` (or as the split options), any other as `{ splits }`,
+  which `gridSearch`, `randomSearch`, `plsPathSearch` and `plsdaPathSearch`
+  take; `outerFolds[k].innerFoldIds` is then null and `innerSplits` lists the
+  splits by the places in `trainIds`. Windows in time, blocks and venetian
+  blinds are made in the order of the dataset, however the outer design lists
+  its rows, as PATworks does. That order need not be time: windows (`method:
+  "time"` or `"group-time"`) go by the column that the outer design was made
+  with (`orderBy` of makeSplits), or by one of their own. A plain list of outer
+  splits names no column. `inner.groups` and `inner.seed` are refused as in
+  PATworks.
 - `plsdaPathSearch`: `scoring` may be a function `(truth, predicted[,
   weights])` with an explicit `direction`; `foldIds` and `splits` (any
   design: stratified, partial or repeated, with `testCounts`,
@@ -9059,7 +9189,7 @@ await pw.gridSearch(factory, pw.parameterGrid({ strategy: ["mean", "median"], co
   `scoring`, `aggregation`, `weights` and misspelt names without a word.
   Now every route honours the three, and an unknown name is
   `INVALID_OPTION` before anything is fitted; so are PATworks' options with
-  no counterpart here (`Groups`, `Metadata`, `SampleMetadata`,
+  no counterpart here (`Metadata`, `SampleMetadata`,
   `ReturnModels`, `ReturnIndices`, `NJobs`), with what to use instead.
   Names ignore case; `sampleWeights` is `weights`, and both together are
   refused. Without these options every result is what it was, to the bit.
@@ -9816,10 +9946,10 @@ in the classes of all rows, and the counts `notAssigned`, `ambiguous` and
 `predictionRule: "mostprobable"` and the membership report). A fold whose
 training rows cannot fit the model fails naming the fold. For
 `knnRegression()` it returns the out-of-fold `predictions` and `rmse`;
-`gridSearch`, `permutationTest`, `nestedValidate` and `correctBias` take
-`knnRegression()` pipelines, refitted on every training fold as
-`crossValidate` refits them, and refuse the classifier pipelines with typed
-errors that name them. The selectors that learn from a response (CARS,
+`gridSearch`, `permutationTest` and `nestedValidate` take all four, refitted
+on every training fold as `crossValidate` refits them, the classifiers scored
+by their labels; `correctBias` takes `knnRegression()` pipelines, and refuses
+the classifiers, which have no bias. The selectors that learn from a response (CARS,
 MC-UVE, CovSel, rPLS, interval and fold PLS) are refused in `simca()`,
 `knn()` and `discriminantAnalysis()` pipelines (`UNSUPPORTED_PIPELINE`):
 PATworks gives a classifier pipeline's steps the class labels, which they
@@ -10755,6 +10885,10 @@ node tools/check_glucose.mjs
   `gridSearch`, `nestedValidate`, `permutationTest` and `randomizationTest`
   through the module against PATworks' test cases and the independent
   reference, with their refusals and progress callbacks.
+- `tools/check_searches.mjs` holds what the searches gave with folds before
+  they took lists of splits, bit for bit, and runs `gridSearch`,
+  `randomSearch`, `plsPathSearch`, `nestedValidate`, `permutationTest` and
+  `crossValidate` of classifiers on such lists against both references of the searches.
 - `tools/check_selection_workflows.mjs` runs `screenPLS`, `screeningPlan`,
   CovSel and rPLS (on their own and as steps refitted per fold),
   `plsSelectionWorkflow`, `selectionStability`, `sampleParameters`,
@@ -10891,7 +11025,7 @@ node tools/check_glucose.mjs
 | --- | --- |
 | `crates/patworks-core` | The port. Pure Rust, no dependencies, testable natively. |
 | `crates/patworks-wasm` | `wasm-bindgen` bindings: flat `Float64Array` matrices in, typed arrays out. |
-| `web/` | The page (also `sw.js`, the offline copy, and `manifest.webmanifest` with `icons/`): `patworks.js` (public API), `contract.js` (what each step and model needs, and what each fitting function takes), `csv.js` (CSV reading), `sample-table.js` (information about the samples), `curation-plan.js` (what to leave out by hand), `workbook.js` (Excel workbooks), `scans.js` (repeat scans), `doe-design.js` (plans of experiments, response surfaces and the design space), `validation-studies.js` (challenges and spectral precision), `process-runs.js` (the replay of a run, and scans matched to samples), `studies.js` (surveys, screening and what to assay next), `refits.js` (the search of several recipes and the bootstraps), `responses.js` (several responses), `example-studies.js` (PATworks' example studies by name, as datasets and as arrays, the granules, and `readMAT`, which loads `mat.js`, the reader of MATLAB files), `families.js` (what the families from wave 12 on share), a file for each of them (`envelope.js`, `regression.js`, `explain.js`, `imaging.js`, `method-performance.js`, `projection.js`, `maps.js`, `multiway.js`, `robust.js`, `impute.js`, `column-steps.js`, `svm.js`), `reports.js` (reports as one page) and `report-models.js` (those of a fitted model), `plots.js` (the functions that make figures) with `figure.js` (which draws them, and saves the picture and the numbers) and `model-export.js` (a fitted model as Python source), each loaded on first use, `jcamp.js` and `spc.js` (JCAMP-DX and SPC reading), `fit-core.js` (the fit both the page and the public API use), `analysis.js` (the page's pipeline), `batches.js` (batch labels, whole-batch folds and scores), `batch-card.js` (the split map), `engine-worker.js` (runs it off the page thread), `diagnostics-card.js`, `sample-diagnostics.js` and `diagnostics-worker.js` (the Sample diagnostics card), `plot.js` (canvas charts), `press.js` (what waits while a control is pressed), `app.js` (controls, linked plots, selection, blind mode, code panel, save/open), `page-state.js` (what the parts of the page share), `log-entries.js` (the entries of the two logs), `records.js` (a study's record in the browser's storage), `locked-model.js` (models shown or locked here, and what an opened file may show), `log-views.js` (the log lists and the storage warning), `curation.js` (exclusions), `stages.js` (the page in stages: list, bar and addresses, loaded with the first stage) and `stages.css` (which parts of the page each stage shows), `script-cell.js` and `script-worker.js` (the script cell), `model-checks.js` and `model-checks-worker.js` (the Model checks card), `transfer-card.js` and `transfer-worker.js` (the Calibration transfer card), `recipe-card.js` (a recipe opened in the page, loaded with the first one), `recipe-fit.js` (steps and models the controls cannot show), `recipe-views.js` (what the page shows of such a model), `library.js` with `library.css` (the drawer of the Library, loaded with the first press), `library-list.json` and `library-data.json` (what it shows, built from `docs/library`), `example-setup.js` (an example as a script on the study on screen), `classify.js` (the view of PLS-DA and other classifiers, loaded on first use), `boot.js` (one page or stages, before anything is drawn; start-up diagnostic), `bench.html` with `bench.js`, `bench-worker.js` and `bench-core.js` (benchmarks on the device), `pkg/` (built modules: `patworks_wasm` at start, `patworks_extra` and `patworks_more` on first use), `fonts/` (Wouh Sans, the font of the headings alone, with its licence), `data/beer.json`, `data/iris.json`, `data/train_spectra.csv` and `data/train_hplc.csv` with `data/CHEMOTOOLS_LICENSE.txt`, `data/bench-reference.json`, `data/on-demand/` (large files that no page fetches unless a script asks for them). |
+| `web/` | The page (also `sw.js`, the offline copy, and `manifest.webmanifest` with `icons/`): `patworks.js` (public API), `contract.js` (what each step and model needs, and what each fitting function takes), `csv.js` (CSV reading), `sample-table.js` (information about the samples), `curation-plan.js` (what to leave out by hand), `workbook.js` (Excel workbooks), `scans.js` (repeat scans), `doe-design.js` (plans of experiments, response surfaces and the design space), `validation-studies.js` (challenges and spectral precision), `process-runs.js` (the replay of a run, and scans matched to samples), `studies.js` (surveys, screening and what to assay next), `refits.js` (the searches of settings, recipes and windows, and the bootstraps), `responses.js` (several responses), `example-studies.js` (PATworks' example studies by name, as datasets and as arrays, the granules, and `readMAT`, which loads `mat.js`, the reader of MATLAB files), `families.js` (what the families from wave 12 on share), a file for each of them (`envelope.js`, `regression.js`, `explain.js`, `imaging.js`, `method-performance.js`, `projection.js`, `maps.js`, `multiway.js`, `robust.js`, `impute.js`, `column-steps.js`, `svm.js`), `reports.js` (reports as one page) and `report-models.js` (those of a fitted model), `plots.js` (the functions that make figures) with `figure.js` (which draws them, and saves the picture and the numbers) and `model-export.js` (a fitted model as Python source), each loaded on first use, `jcamp.js` and `spc.js` (JCAMP-DX and SPC reading), `fit-core.js` (the fit both the page and the public API use), `analysis.js` (the page's pipeline), `batches.js` (batch labels, whole-batch folds and scores), `batch-card.js` (the split map), `engine-worker.js` (runs it off the page thread), `diagnostics-card.js`, `sample-diagnostics.js` and `diagnostics-worker.js` (the Sample diagnostics card), `plot.js` (canvas charts), `press.js` (what waits while a control is pressed), `app.js` (controls, linked plots, selection, blind mode, code panel, save/open), `page-state.js` (what the parts of the page share), `log-entries.js` (the entries of the two logs), `records.js` (a study's record in the browser's storage), `locked-model.js` (models shown or locked here, and what an opened file may show), `log-views.js` (the log lists and the storage warning), `curation.js` (exclusions), `stages.js` (the page in stages: list, bar and addresses, loaded with the first stage) and `stages.css` (which parts of the page each stage shows), `script-cell.js` and `script-worker.js` (the script cell), `model-checks.js` and `model-checks-worker.js` (the Model checks card), `transfer-card.js` and `transfer-worker.js` (the Calibration transfer card), `recipe-card.js` (a recipe opened in the page, loaded with the first one), `recipe-fit.js` (steps and models the controls cannot show), `recipe-views.js` (what the page shows of such a model), `library.js` with `library.css` (the drawer of the Library, loaded with the first press), `library-list.json` and `library-data.json` (what it shows, built from `docs/library`), `example-setup.js` (an example as a script on the study on screen), `classify.js` (the view of PLS-DA and other classifiers, loaded on first use), `boot.js` (one page or stages, before anything is drawn; start-up diagnostic), `bench.html` with `bench.js`, `bench-worker.js` and `bench-core.js` (benchmarks on the device), `pkg/` (built modules: `patworks_wasm` at start, `patworks_extra` and `patworks_more` on first use), `fonts/` (Wouh Sans, the font of the headings alone, with its licence), `data/beer.json`, `data/iris.json`, `data/train_spectra.csv` and `data/train_hplc.csv` with `data/CHEMOTOOLS_LICENSE.txt`, `data/bench-reference.json`, `data/on-demand/` (large files that no page fetches unless a script asks for them). |
 | `examples/` | Scripts against the public API. |
 | `docs/` | `PORTING.md` (every public PATworks function and where it stands), `INTEGRATION_PLAN.md` (the waves and packages), `SCRIPT_RECIPES.md` (tested examples), `ADDING_A_FAMILY.md` (how a family of methods is added), `library/` (one entry per method, and the two files built from them; `library/README.md` says how to write one). |
 | `tools/` | Build script, data conversion, reference generation, checks and benchmark. |
@@ -10941,7 +11075,7 @@ node tools/check_glucose.mjs
 | `mbsd` | `monitoring.movingBlockSD` | Batch and incremental forms that agree; `Statistic`, `Relative`, `Threshold`, `Consecutive`, time stamps; plus `MaxGap` (not in PATworks). |
 | `transfer` | `adaptation.DirectStandardization`, `PiecewiseDirectStandardization`, `SpectralSpaceTransform` | DS with background correction, PDS (centred or through the origin, scaling, double-window pooling, PATworks' unstable-window warning), SST with `WithMean` / `WithStd`. JS: `pw.directStandardization()` and the like, `fit({ primary, secondary })`, `transform`, `describe` / `refitTransfer`. |
 | `interpolate` | `adaptation.XAxisInterpolator` | MATLAB `interp1` linear, `spline` (not-a-knot) and `pchip`, fills, descending and per-row axes. JS: `pw.interpolateAxis`. The reference helpers (`subtractReference`, `divideByReference`, `scaleByFactor`, `addOffset`) are JavaScript in `patworks.js`. |
-| `search` | `modelSelection.gridSearch`, `crossValidate` (scoring) | The cross-validations of a grid with shared row-wise prefixes and component paths, a pipeline prepared on folds for repeated responses, `Scoring`/`Aggregation`/`SampleWeights` scores and the ranking. JS: `pw.gridSearch`, `nestedValidate`, `permutationTest` (the loops), `parameterGrid`, `stepGrid`. |
+| `search` | `modelSelection.gridSearch`, `crossValidate` (scoring) | The cross-validations of a grid with shared row-wise prefixes and component paths, a pipeline prepared on folds for repeated responses, `Scoring`/`Aggregation`/`SampleWeights` scores and the ranking. The folds are fold ids or any list of splits. JS: `pw.gridSearch`, `nestedValidate`, `permutationTest` (the loops), `parameterGrid`, `stepGrid`. |
 | `permutation` | `modelSelection.permutationTest`, `metrics.randomizationTest` | Row orders within exchangeability blocks and whole groups on MATLAB's `mt19937ar` (`randperm` as the order of sorted `rand` draws), checks of supplied orders, p-values; the paired sign-flip test, exact or random. JS: `pw.permutationTest`, `pw.randomizationTest`. |
 | `bias_correction` | `regression.BiasCorrectedRegressor`, `regression.correctBias` | Least-squares and bisquare slope/bias per response, bias only, statistics; on the wrapped model's predictions. JS: `pw.biasCorrected`, `pw.correctBias`. |
 | `fold_pls_selector` | `featureSelection.FoldPLSSelector`, `+internal/scoreSupportMask.m` | VIP, selectivity ratio and scaled coefficient of a PLS1 model fitted on the selector's rows; Threshold or TopK with PATworks' tie rule. JS: `pw.foldPLSSelector` (a pipeline step). |
@@ -11207,17 +11341,17 @@ identifiers. Indices and fold numbers are 0-based.
   round-off), checks `weights` before any candidate (PATworks fails every
   candidate, then reports `NoSuccessfulCandidates`), and with `errorAction:
   "error"` evaluates every candidate before it throws the error of the first
-  failing one. Not ported: `Scoring="model"`, classifiers and their metrics,
-  `Splits` designs that are not partitions (fold ids, `foldIds` or a
-  makeSplits partition's, are taken), the
-  `Groups` refusal (a row-wise split of grouped data gives crossValidate's
-  warning instead), `Metadata`, `NJobs`; at most 1000 candidates. `nestedValidate` takes its
-  outer folds from the split options; with groups its default inner design
+  failing one. Not ported: `Scoring="model"`, `Metadata`, `NJobs`; at most
+  1000 candidates. Without `groups` a design that cuts the dataset's groups
+  gives crossValidate's warning. The interval searches and `screenPLS` take
+  fold ids only (`foldIds`, or a makeSplits partition's). `nestedValidate` takes its
+  outer folds from the split options, `foldIds` or `splits`; with groups its default inner design
   is leave one group out (PATworks: three-fold group k-fold), the dataset's
   groups are always kept together (PATworks: with its `Groups` option), the
-  default inner k-fold uses the port's stream (above); `innerSplits`
-  (InnerSplitsFcn) and the inner `labels` / `foldIds` are taken, but inner
-  designs must be partitions (`NESTED_INNER_DESIGN`).
+  default inner k-fold uses the port's stream (above); a time-ordered inner
+  design goes by the column that ordered the outer one (PATworks: always by
+  the row numbers); a metric of values for a chosen classifier, or the other
+  way round, is refused.
   `permutationTest` refuses more than 100000 shuffles, and its workflow
   calls have no global random stream to seed.
 - **The page's comparison and van der Voet rule** (PATworks' Compare and
@@ -11906,9 +12040,8 @@ identifiers. Indices and fold numbers are 0-based.
     follows it (PATworks scores the template's own count only). `rmse` and
     `rmsecv` stay the pooled RMSE whatever the metric; `rmsec` (calibration)
     is never weighted.
-  - No `Scoring="model"`, `Groups`, `Metadata`, `SampleMetadata`,
+  - No `Scoring="model"`, `Metadata`, `SampleMetadata`,
     `ReturnModels`, `ReturnIndices` or `NJobs`: refused with a message.
-    Classifiers take partitions only.
   - A search row's `errorId` is PATworks' `ErrorIdentifier`, null where the
     port has only a code.
 <!-- ---- wave 8: preprocessing completions -->
@@ -11949,7 +12082,7 @@ identifiers. Indices and fold numbers are 0-based.
   - `imputedCrossValidate` is crossValidate of the template with the imputer
     as its first step (PATworks fits the imputer and the template per fold:
     the same computation), for every model of crossValidate, with its
-    options (no Groups or ReturnModels;
+    options (no ReturnModels;
     Scoring, Aggregation and SampleWeights on every design; `splits` takes any
     makeSplits design as `crossValidate({ splits })` does, the imputer
     refitted on each split's training rows); the result adds `imputer`.
@@ -12024,14 +12157,16 @@ identifiers. Indices and fold numbers are 0-based.
     locks keep PATworks' 1-based fold numbers (0 = free). The `foldIds`
     split option of crossValidate and the searches takes whole numbers from
     0 (PATworks' resolveSplits: from 1), coded by sorted value as there.
-  - The searches take fold ids, so designs that are not partitions
-    (holdout, repeats, time windows) are taken by `crossValidate({ splits })`
-    of regression pipelines (cls and pacls included) and by `plsdaPathSearch({ splits })` only;
-    `gridSearch`, `plsPathSearch`, `screenPLS`, `nestedValidate` (outer
-    and inner) and `pairedModelComparison` refuse them. `screenPLS` has no
+  - Designs that are not partitions (holdout, repeats, time windows) are
+    taken as `splits` by `crossValidate`, `gridSearch`, `randomSearch`, `plsPathSearch`,
+    `plsdaPathSearch`, `permutationTest`'s `cv` and `nestedValidate` (outer and inner) only; `screenPLS`,
+    the interval searches and `pairedModelComparison` refuse them. `gridSearch` refuses
+    a design that cuts one of its `groups` before it fits anything (PATworks:
+    every candidate fails). `screenPLS` has no
     repeated designs.
-  - `crossValidate` has no `groups` refusal (it warns, as before), no
-    Metadata, ReturnModels or per-fold seeds; `plsdaPathSearch`,
+  - `crossValidate` without `groups` warns of the dataset's groups that a
+    design cuts, which PATworks cannot know of; a class that a split tests and
+    did not learn is a warning too. It has no Metadata, ReturnModels or per-fold seeds; `plsdaPathSearch`,
     `plsPathSearch`, `screenPLS` and `nestedValidate` no Metadata.
   - `plsdaPathSearch` with a callback, a design that is not a partition or a
     smoother candidate fits one PLS-DA model per count and split (PATworks:
@@ -12349,6 +12484,11 @@ identifiers. Indices and fold numbers are 0-based.
   by `tools/make_workflow_reference.py` (NumPy, SciPy, `ikpls==6.1.2`):
   grid searches, nested validation, permutation and randomization tests on
   beer.
+- `crates/patworks-core/tests/fixtures/searches_patworks.json` is transcribed
+  by `tools/extract_searches_fixtures.py` from the MATLAB tests that give a
+  list of splits, and `searches_reference.json` is written by
+  `tools/make_searches_reference.py` (NumPy, scikit-learn): a grid on four
+  lists of splits.
 - `crates/patworks-core/tests/fixtures/selection_workflows_patworks.json` is
   transcribed by `tools/extract_selection_workflow_fixtures.py` from
   PATworks' MATLAB tests of CovSel, rPLS, nextReferenceSample,

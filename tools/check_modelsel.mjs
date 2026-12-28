@@ -297,8 +297,9 @@ console.log("nestedValidate: innerSplits and inner labels");
   const fixed = await pw.nestedValidate(search, cal, { method: "venetian", folds: 3, innerSplits: (train) => pw.makeSplits(train.rows, { method: "contiguous", numFolds: 3 }) });
   const viaInner = await pw.nestedValidate(search, cal, { method: "venetian", folds: 3, inner: { method: "contiguous", folds: 3 } });
   check("innerSplits returning contiguous folds equals inner { method: \"contiguous\" }", rel(fixed.score, viaInner.score) <= 1e-12 && same(fixed.outerFolds.map((f) => f.innerFoldIds), viaInner.outerFolds.map((f) => f.innerFoldIds)));
-  const hold = await thrown(() => pw.nestedValidate(search, cal, { method: "venetian", folds: 3, innerSplits: (train) => pw.makeSplits(train.rows, { method: "holdout" }) }));
-  check("an inner holdout (not a partition): NESTED_INNER_DESIGN", hold?.code === "NESTED_INNER_DESIGN", hold?.message);
+  const hold = await pw.nestedValidate(search, cal, { method: "venetian", folds: 3, innerSplits: (train) => pw.makeSplits(train.rows, { method: "holdout" }) });
+  const alike = await pw.nestedValidate(search, cal, { method: "venetian", folds: 3, inner: { method: "holdout" } });
+  check("an inner holdout (not a partition) reaches the search as splits, by a function or by inner", hold.outerFolds.every(({ innerFoldIds, innerSplits, search: { method, numSplits } }) => innerFoldIds === null && innerSplits.length === 1 && method === "splits" && numSplits === 1) && alike.outerFolds.every(({ innerSplits: [{ trainIndices, testIndices }], trainIds }) => testIndices.length === Math.round(trainIds.length / 5) && trainIndices.length + testIndices.length === trainIds.length));
   const both = await thrown(() => pw.nestedValidate(search, cal, { innerSplits: () => [], inner: { folds: 2 } }));
   check("innerSplits with inner: NESTED_INNER_DESIGN", both?.code === "NESTED_INNER_DESIGN");
   const notFn = await thrown(() => pw.nestedValidate(search, cal, { innerSplits: 3 }));
@@ -561,10 +562,10 @@ console.log("wave-8 merge: GroupCenter, fitted selectors and the algorithm acros
 }
 
 {
-  console.log("\nThe file of the path searches and the bootstraps\n");
+  console.log("\nThe file of the searches and the bootstraps\n");
   check("web/refits.js is not among the files that patworks.js starts with", atStart().has("fit-core.js") && !atStart().has("refits.js"), [...atStart()].join(", "));
-  const said = await without("refits.js", (away) => Promise.all([away.plsPathSearch([[]], [1], null), away.plsdaPathSearch([[]], [1], null), away.bootstrapPLS(null, null), away.bootstrapPCA(1, null)].map(saidBy)));
-  check("where it does not load, each of its four functions is LOAD_FAILED", said.length === 4 && said.every((words) => words.startsWith("LOAD_FAILED: The searches of several recipes and the bootstraps did not load; is the device offline?")), said.join(" | "));
+  const said = await without("refits.js", (away) => Promise.all([away.gridSearch(null, [], null), away.randomSearch(null, [], null), away.intervalPLSSearch(null), away.multiIntervalPLSSearch(null), away.plsPathSearch([[]], [1], null), away.plsdaPathSearch([[]], [1], null), away.bootstrapPLS(null, null), away.bootstrapPCA(1, null)].map(saidBy)));
+  check("where it does not load, each of its eight functions is LOAD_FAILED", said.length === 8 && said.every((words) => words.startsWith("LOAD_FAILED: The searches and the bootstraps did not load; is the device offline?")), said.join(" | "));
 }
 
 console.log(`\n(${((performance.now() - t0) / 1000).toFixed(1)} s)`);

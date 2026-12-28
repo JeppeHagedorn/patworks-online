@@ -376,11 +376,16 @@ const inRange = (...more) => [() => pw.selectRange({ start: 1050, end: 1300 }), 
 /** A route's failing fold: every model at 2 components or at the failing count. */
 const FAILS = {
   ...Object.fromEntries(Object.keys(MODELS).map((m) => [`cv, ${m}`, (f, part, of) => pw.crossValidate(failingTemplate(m, f), f.data, foldsAs(part, of))])),
-  ...Object.fromEntries(Object.keys(MODELS).filter((m) => !CLASSIFIERS.includes(m)).map((m) => [`splits, ${m}`, (f, _, of) => pw.crossValidate(failingTemplate(m, f), f.data, splitsAs(of))])),
+  ...Object.fromEntries(Object.keys(MODELS).map((m) => [`splits, ${m}`, (f, _, of) => pw.crossValidate(failingTemplate(m, f), f.data, splitsAs(of))])),
   "cv, SNIPBaseline | plsda": (f, part, of) => pw.crossValidate(failingTemplate("plsda", f, STEPS.SNIPBaseline), f.data, foldsAs(part, of)),
   "cv, OSC | pls": (f, part, of) => pw.crossValidate(failingTemplate("pls", f, STEPS.OSC), f.data, foldsAs(part, of)),
   ...Object.fromEntries(["pls", "kernelPls", "cls", "ensemble"].flatMap((m) => [
     [`gridSearch, ${m}`, async (f, part, of) => failedRows((await grid((s) => (s.q ? failingTemplate(m, f) : chain([], MODELS.pcr)), f.data, { ...foldsAs(part, of), refit: false, errorAction: "record" }, [0, 1])).results)],
+    [`permutationTest, ${m}`, (f, part, of) => pw.permutationTest(failingTemplate(m, f), f.data, { cv: foldsAs(part, of), numPermutations: 2 })],
+  ])),
+  // (A classifier's companion is one too.)
+  ...Object.fromEntries(["plsda", "simca"].flatMap((m) => [
+    [`gridSearch, ${m}`, async (f, part, of) => failedRows((await grid((s) => (s.q ? failingTemplate(m, f) : chain([], MODELS.knn)), f.data, { ...foldsAs(part, of), refit: false, errorAction: "record" }, [0, 1])).results)],
     [`permutationTest, ${m}`, (f, part, of) => pw.permutationTest(failingTemplate(m, f), f.data, { cv: foldsAs(part, of), numPermutations: 2 })],
   ])),
   "ensemble(cvWeighting)": async (f) => {
@@ -923,13 +928,15 @@ const wrongOnes = (wrong) => `${wrong.length}: ${wrong.slice(0, 30).join("\n    
   try {
     for (const model of Object.keys(MODELS)) {
       const make = () => template("SNIPBaseline", model);
-      // Splits that are no partition: every regression model is refitted here, none in the engine's own loop.
+      // Splits that are no partition: every model is refitted here, none in the engine's own loop.
       if (CLASSIFIERS.includes(model)) await balanced(`crossValidate of ${model}, 3 folds`, () => ROUTES.cv(make, full), 3);
-      else await balanced(`crossValidate of ${model}, 6 splits`, () => pw.crossValidate(make(), full, { splits: overlapping }), 6);
+      await balanced(`crossValidate of ${model}, 6 splits`, () => pw.crossValidate(make(), full, { splits: overlapping }), 6);
     }
     await balanced("plsdaPathSearch", () => FIXED["plsdaPathSearch(second candidate)"]("SNIPBaseline"), 3);
     await balanced("permutationTest", () => ROUTES.perm(() => template("SNIPBaseline", "kernelPls"), full), 3);
     await balanced("gridSearch", () => ROUTES.grid(() => template("OSC", "pls"), full), 3);
+    await balanced("gridSearch of a classifier", () => ROUTES.grid(() => template("SNV", "knn"), full), 3);
+    await balanced("permutationTest of a classifier", () => ROUTES.perm(() => template("SNIPBaseline", "plsda"), full), 3);
     // The models that impute keep a second object beside the plain model, and rows with gaps may need one for the call.
     for (const model of ["pls(em)", "plsda(em)"]) await balanced(`crossValidate of ${model} on gaps, 3 folds`, () => ROUTES.cv(() => template(NONE, model), gaps), 3);
     await balanced("gridSearch of pls(em) on gaps", () => ROUTES.grid(() => template(NONE, "pls(em)"), gaps), 3);
@@ -1104,7 +1111,7 @@ console.log("\nThe declaration (web/contract.js)\n");
   const refusalAt = (t, column) => {
     const early = built(t);
     if (column === "build") return early;
-    if (column === "nested") return refusalAt(t, "grid") && NO_CANDIDATE;
+    if (column === "nested") return refusalAt(t, "grid") ? NO_CANDIDATE : null;
     return early ?? plan(t, NAMES[column]);
   };
   const viaPls = (steps, route) => built(raw(steps, "pls")) ?? plan(raw(steps, "pls"), route);
@@ -1158,7 +1165,7 @@ console.log("\nThe declaration (web/contract.js)\n");
       const route = NAMES[column] ?? "gridSearch";
       const lets = contract.planOf(t, route, about).missing;
       const gap = { code: "NON_FINITE", id: "MATLAB:validators:mustBeFinite" };
-      compare(`${row}, ${column} (gaps)`, token, refusal ?? (lets ? null : column === "nested" ? NO_CANDIDATE : gap));
+      compare(`${row}, ${column} (gaps)`, token, lets || refusalAt(t, column === "nested" ? "grid" : column) ? refusal : column === "nested" ? NO_CANDIDATE : gap);
     }
   }
   for (const s of SPELLINGS) {

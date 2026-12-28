@@ -221,6 +221,28 @@ section("Round trip: folds");
       check(name, false, said(error));
     }
   }
+  // `groups` of crossValidate, which refuses folds that cut one, whatever makes them.
+  const six = Uint16Array.from(data.y, (_, i) => Math.floor(i / 6));
+  const column = plain.withSamples([{ name: "Vial", values: Array.from(six, String) }]);
+  const numbered = pw.recipe({ study, window: [1000, 1390], template: regression, validation: { method: "groups" } }).validation;
+  for (const [name, d, given] of [["true", new pw.Dataset({ ...plain, groups: Array.from(six, String), groupName: "Vial" }), true], ["the name of a column", column, "Vial"], ["numbers, a typed array", plain, six], ["texts", plain, Array.from(six, (v) => `vial ${v}`)], ["yes and no", plain, Array.from(six, (v) => v % 3 === 0)]]) {
+    for (const [design, options] of [["fold ids", { foldIds }], ["blocks", { method: "contiguous", folds: 2 }], ["splits", { splits: [{ trainIndices: [...foldIds.keys()].slice(18), testIndices: [...foldIds.keys()].slice(0, 6) }] }]]) {
+      const text = JSON.stringify(pw.recipe({ study: d, window: [1000, 1390], template: regression, validation: { ...options, groups: given } }));
+      let r = null;
+      const failed = errorOf(() => (r = pw.openRecipe(text)));
+      const tried = async (cv) => pw.crossValidate(regression, d, cv).then((done) => done.score ?? done.rmse, (error) => error.code);
+      check(`groups, ${name}, on ${design}: written, and given back in cv`, !failed && JSON.stringify(r.cv.groups) === JSON.stringify(ArrayBuffer.isView(given) ? Array.from(given) : given) && !r.notes.length && JSON.stringify(r.recipe) === text && Object.is(await tried(r.cv), await tried({ ...options, groups: given })), failed ? said(failed) : JSON.stringify([r.cv.groups, r.notes]));
+      if (design !== "fold ids") check("... and the validation of the opened one makes the same recipe", failed === null && JSON.stringify(pw.recipe({ study: d, window: [1000, 1390], template: regression, validation: r.validation }).validation) === JSON.stringify(r.validation));
+    }
+  }
+  const cut = pw.openRecipe(JSON.stringify(pw.recipe({ study: plain, window: [1000, 1390], template: regression, validation: { method: "venetian", folds: 5, groups: six } })));
+  check("... so that folds that cut a group are refused in the opened one too", await pw.crossValidate(cut.template, plain, cut.cv).then(() => false, (error) => error.code === "GROUP_LEAKAGE"));
+  check("the names of whole groups stay what they were, also when the validation goes into a recipe once more", numbered.wholeGroups === undefined && numbered.groups.length > 1 && JSON.stringify(pw.recipe({ study, window: [1000, 1390], template: regression, validation: numbered }).validation) === JSON.stringify(numbered));
+  check("groups: false is no group", !("groups" in pw.recipe({ study: plain, window: [1000, 1390], template: regression, validation: { foldIds, groups: false } }).validation));
+  for (const [what, d, given] of [["true without groups", plain, true], ["labels for other samples", plain, ["a", "b"]], ["a column that is not there", plain, "Vial"]]) {
+    const error = errorOf(() => pw.recipe({ study: d, window: [1000, 1390], template: regression, validation: { foldIds, groups: given } }));
+    check(`groups, ${what}: refused by recipe()`, error instanceof pw.PatworksError, said(error));
+  }
   // JSON leaves a function out without a word, so recipe() says so.
   const largest = (truth, predicted) => Math.max(...truth.map((t, i) => Math.abs(t - predicted[i])));
   for (const [where, given, template = regression] of [
@@ -410,6 +432,8 @@ section("Refused: folds and other fields that decide what a model gets");
     const r = pw.openRecipe(typed([PLS], more));
     check(`${what}: no folds, and a note that says so`, r.cv === null && r.notes.some((note) => note.startsWith("It records no folds")), JSON.stringify(r.notes));
   }
+  wrong("whole groups of too few samples", { wholeGroups: ["a", "b"] }, "RECIPE_FILE", /one label per sample \(40\)/);
+  wrong("whole groups that are no labels", { wholeGroups: { a: 1 } }, "RECIPE_FILE", /wholeGroups of a recipe must be true, the name of a column/);
   const both = pw.openRecipe(typed([PLS], { validation: { ...validation, splits: [{ trainIndices: [0, 1], testIndices: [2] }] } }));
   check("splits beside a method and its folds: the splits, and a note that names the others", same(both.cv, { splits: [{ trainIndices: [0, 1], testIndices: [2] }] }) && both.notes.some((note) => note.includes("method, folds, blockSize, seed, which are not")), JSON.stringify(both.notes));
   for (const window of [null, 5, {}, { from: 1 }, { from: "1", to: 2 }, { from: null, to: 2 }]) refused(`the window ${JSON.stringify(window)}`, typed([PLS], { input: { window } }), "RECIPE_FILE", /input\.window/);

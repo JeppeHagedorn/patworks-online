@@ -5,13 +5,13 @@
 - Title: Cross-validation
 - Stage: compare
 - Purpose: Predicts every calibration sample by a model that has not seen it.
-- Use it when: You compare models or choose the number of components. Every sample is predicted by a model fitted without it, and all that learns, such as MSC, scaling or a selector of wavelengths, learns again in every fold. Divide the samples as the model will be used: whole batches out, if new batches will come. Otherwise venetian blinds spread every fold over the whole set, contiguous blocks keep neighbours in time together, and one at a time suits very few samples. Of several responses, rmsecvPerResponse judges each.
+- Use it when: You compare models or choose the number of components. All that learns, such as MSC, scaling or a selector of wavelengths, learns again in every fold. Divide the samples as the model will be used: whole batches out, if new batches will come. Otherwise venetian blinds spread every fold over the whole set, contiguous blocks keep neighbours in time together, and one at a time suits very few samples. Of several responses, rmsecvPerResponse judges each. splits takes folds that repeat, of classes too; groups refuses folds that cut a batch.
 - Not when: Scans of one sample or batch lie in different folds: the model has then seen what it predicts, and the error is far too low. Keep batches whole. You chose the lowest of many errors: it is too good, because the same samples chose it. Nested validation, or test samples that chose nothing, give an honest one. Wavelengths chosen beforehand with all samples spoil it in the same way. A new instrument or season needs samples of its own.
 - Also called: cv, rmsecv, rmsep, validation, venetian blinds, leave one out, folds, k-fold, leave batch out, leave group out, number of components, how many components, latent variables
-- Needs: response
+- Needs: something to predict
 - On the page: cv-method
 - Compare with: makeSplits, nestedValidate, permutationTest
-- Evidence: cv_patworks.json#cases[the default score is the pooled RMSECV]; beer_reference.json#cases[SNV, 1100-1328 nm]
+- Evidence: cv_patworks.json#cases[the default score is the pooled RMSECV]; beer_reference.json#cases[SNV, 1100-1328 nm]; searches_reference.json#designs.repeats.classifiers
 
 ## makeSplits
 
@@ -31,13 +31,13 @@
 - Title: Compare preprocessings over components
 - Stage: compare
 - Purpose: Scores several recipes at every component count on the same folds.
-- Use it when: You hesitate between a few preprocessings. Take a few with a physical reason, and one without any: SNV or MSC for scatter, a derivative for a baseline or bands that overlap. All meet the same folds. Look at the whole curve: where two are nearly as good, take the simpler, and the fewest components at which the curve is flat. Several responses count by their mean. The van der Voet rule on the page takes few components; in a script scoreTolerance does, in the units of the reference values.
+- Use it when: You hesitate between a few preprocessings. Take a few with a physical reason, and one without any: SNV or MSC for scatter, a derivative for a baseline or bands that overlap. All meet the same folds. Look at the whole curve: where two are nearly as good, take the simpler, and the fewest components at which the curve is flat. Several responses count by their mean. The van der Voet rule on the page takes few; in a script scoreTolerance does, in reference units, and splits takes folds that repeat.
 - Not when: You need the error of new samples. The lowest of many RMSECV is too good, since the same samples chose it; nested validation judges the whole search. The best stands at the largest number of components: let the search go further first. Other settings, such as a window, vary too: grid search. A recipe holds wavelengths chosen with all samples: choose them again in every fold.
 - Also called: which preprocessing, best, grid search, optimise, optimize, how many components, number of components, number of factors, latent variables, lv
 - Needs: response
 - On the page: check-grid
 - Compare with: gridSearch, screenPLS, nestedValidate, plsdaPathSearch
-- Evidence: modelsel_patworks.json#cases[ScoreTolerance on ties]; modelsel_patworks.json#cases[a Pipeline of steps is one option]
+- Evidence: modelsel_patworks.json#cases[ScoreTolerance on ties]; modelsel_patworks.json#cases[a Pipeline of steps is one option]; searches_reference.json#designs.repeats
 
 ## selectSamples
 
@@ -57,13 +57,13 @@
 - Title: Grid search
 - Stage: compare
 - Purpose: Scores every combination of settings by cross-validation.
-- Use it when: Several settings depend on each other, such as the window of a derivative, its order and the number of components, and you can name a few values of each. Every combination is judged on the same folds, and the best is fitted on all samples. Begin with wide steps, then look closer around the best. If the best value stands at the end of its list, make the list longer. The page compares ten fixed recipes; your own values need a script. Several responses count by their mean.
-- Not when: You need the error of new samples: the lowest of many is too good, and the more combinations, the more so. Nested validation judges the search as a whole. Only the number of components varies: comparing over components does all of them in one fit. There are more than 1000 combinations: it refuses; draw random settings instead. The model is a classifier: take the search for PLS-DA.
+- Use it when: Several settings depend on each other, such as the window of a derivative and the number of components, and you can name a few values of each. All are judged on the same folds, and the best is fitted on all samples. If the best value ends its list, lengthen it. The page compares ten fixed recipes; your own values need a script. With few samples, give splits that repeat the folds (makeSplits); for a drifting process, time windows. Several responses count by their mean, classifiers by right classes.
+- Not when: You need the error of new samples: the lowest of many is too good, and the more combinations, the more so. Nested validation judges the search as a whole. Only the number of components varies: comparing over components does all of them in one fit, and so does the search for PLS-DA. There are more than 1000 combinations: it refuses; draw random settings instead. One class is rare: compare by the balanced accuracy or MCC, as the accuracy hardly counts it.
 - Also called: optimise, optimize, tune, hyperparameter, settings, best window, missing reference values
-- Needs: response
+- Needs: something to predict
 - On the page: check-grid
 - Compare with: plsPathSearch, randomSearch, parameterGrid, nestedValidate
-- Evidence: workflows_reference.json#gridSearch[snvSavgolPls]; workflows_patworks.json#gridSearch.cases
+- Evidence: workflows_reference.json#gridSearch[snvSavgolPls]; workflows_patworks.json#gridSearch.cases; searches_reference.json#designs.repeats; searches_patworks.json#repeatedRows; searches_reference.json#designs.repeats.classifierGrids
 
 ## nextReferenceSample
 
@@ -250,7 +250,7 @@ try {
 - Title: Random search
 - Stage: compare
 - Purpose: Tries a random part of the combinations of settings.
-- Use it when: There are more combinations than you can wait for, and you cannot tell which settings matter. Of 20 drawn, one or more belong to the best tenth of the list in about nine of ten cases, however long the list is. Give it the list of all combinations; none is drawn twice. The list of settings stops at 1000: beyond that, draw random settings from ranges. The same seed draws the same ones.
+- Use it when: There are more combinations than you can wait for, and you cannot tell which settings matter. Of 20 drawn, one or more belong to the best tenth of the list in about nine of ten cases, however long the list is. Give it the list of all combinations; none is drawn twice. A study with classes alone will do for a classifier. The list of settings stops at 1000: beyond that, draw random settings from ranges. The same seed draws the same ones.
 - Not when: All combinations can be tried: grid search. Its luck is not a finding: another seed gives another winner, and trying seeds until the error is low is one more search on the same samples. The lowest error is too good here as well; nested validation repeats the whole search in every fold. A list with only poor values stays poor: look at where the best ones lie, and list more values there.
 - Also called: optimise, optimize, tune, hyperparameter, random, settings
 - Needs: response
@@ -266,7 +266,9 @@ try {
 | folds | How many | folds | 5 | 5 to 10 |
 | blockSize | Rows that stay together in venetian blinds | rows | 1 | 1 |
 | foldIds | The fold of each row, in place of method | | none | from makeSplits |
-| scoring | What is compared: "auto" is the RMSE; the name of another measure, such as "mae" or "r2"; or a function of yours, which needs direction | | "auto" | "auto" |
+| splits | Any design of makeSplits, instead of method: repeats, hold-outs or time windows. A sample left out more than once counts each time | | none | leave out |
+| groups | Refuses folds that split a batch: true for the batches of the data, or the name of another column of the samples | | none | true, when batches are kept whole |
+| scoring | What is compared: "auto" is the RMSE, of classifiers the share of right classes; the name of another measure, such as "mae", "r2" or "mcc"; or a function of yours, which needs direction | | "auto" | "auto" |
 | direction | Whether a high or a low score is good | | "auto" | leave out |
 | aggregation | "auto" and "pooled" give one error over all samples left out; "mean-fold" the mean of the errors of the folds | | "auto" | "auto" |
 | weights | A weight for each row, used in the score only | | none | leave out |

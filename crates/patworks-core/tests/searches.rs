@@ -1,0 +1,266 @@
+//! The searches' cross-validation on a list of splits
+//! (`search::Folds::of_splits`): what a list that says no more than fold ids
+//! gives is held to the bit against the fold ids, and so is each repeat of a
+//! repeated design against that repeat alone. Then the edges: one split, rows
+//! that are never held out or three times, a count above the shortest training
+//! list, a split without weight, and the lists `validateSplits.m` refuses.
+//! The numbers of designs against other programs are in
+//! `tools/check_searches.mjs`.
+
+use patworks_core::cv::CvModel;
+use patworks_core::json::Value;
+use patworks_core::mt19937::Mt19937;
+use patworks_core::pipeline::Preprocessing;
+use patworks_core::search::{cv_score, Aggregation, Candidate, Folds, GridSearch, PreparedCv};
+use patworks_core::{Mat, RegressionOptions};
+
+type Splits = Vec<(Vec<usize>, Vec<usize>)>;
+
+/// 24 spectra of 30 variables with two bands and scatter, and their response.
+fn data() -> (Mat, Vec<f64>) {
+    let (n, p) = (24, 30);
+    let mut stream = Mt19937::matlab(11);
+    let mut x = Vec::with_capacity(n * p);
+    let mut y = Vec::with_capacity(n);
+    for _ in 0..n {
+        let (a, b, scatter) = (stream.rand(), stream.rand(), 1.0 + 0.3 * stream.rand());
+        for j in 0..p {
+            let band = |at: f64, width: f64| 1.0 / (1.0 + ((j as f64 - at) / width).powi(2));
+            x.push(
+                scatter * (1.0 + a * band(8.0, 2.0) + b * band(21.0, 3.0)) + 0.01 * stream.rand(),
+            );
+        }
+        y.push(2.0 * a - b);
+    }
+    (Mat::new(n, p, x).unwrap(), y)
+}
+
+fn steps(json: &str) -> Preprocessing {
+    Preprocessing::from_json(&Value::parse(json).unwrap()).unwrap()
+}
+
+/// Fold ids as a list of splits.
+fn splits_of(ids: &[usize]) -> Splits {
+    let folds = Folds::new(ids).unwrap();
+    folds.train.into_iter().zip(folds.test).collect()
+}
+
+fn candidates() -> Vec<Candidate> {
+    let regression = RegressionOptions {
+        fit_intercept: true,
+        scale: true,
+    };
+    let mut list = Vec::new();
+    for chain in [
+        r#"[{"step":"SNV"}]"#,
+        r#"[{"step":"SNV"},{"step":"MSC"}]"#,
+        r#"[{"step":"MSC"},{"step":"MeanCenter"}]"#,
+    ] {
+        for components in [3, 1, 2] {
+            for model in [CvModel::Pls { scale: false }, CvModel::Pcr(regression)] {
+                list.push(Candidate {
+                    preprocessing: steps(chain),
+                    model,
+                    components,
+                });
+            }
+        }
+    }
+    list
+}
+
+fn grid(folds: Folds) -> Vec<Vec<f64>> {
+    let (x, y) = data();
+    let mut search = GridSearch::on(x, y, None, folds, candidates()).unwrap();
+    search.run();
+    (0..candidates().len())
+        .map(|k| search.outcome(k).unwrap().as_ref().unwrap().clone())
+        .collect()
+}
+
+fn bits(values: &[f64]) -> Vec<u64> {
+    values.iter().map(|v| v.to_bits()).collect()
+}
+
+#[test]
+fn a_partition_as_splits_gives_the_bits_of_its_fold_ids() {
+    let (x, y) = data();
+    for ids in [
+        (0..24).map(|i| i % 5).collect::<Vec<_>>(),
+        (0..24).map(|i| i / 9).collect(),
+        (0..24).map(|i| (i * 7) % 4).collect(),
+    ] {
+        let by_ids = Folds::new(&ids).unwrap();
+        let by_splits = Folds::of_splits(splits_of(&ids), 24).unwrap();
+        assert_eq!((by_splits.samples(), by_splits.places()), (24, 24));
+        let by_row = |values: &[f64]| -> Vec<f64> {
+            let mut out = vec![f64::NAN; 24];
+            for (value, row) in values.iter().zip(&by_splits.rows) {
+                out[*row] = *value;
+            }
+            out
+        };
+        for (k, (a, b)) in grid(by_ids.clone())
+            .iter()
+            .zip(grid(by_splits.clone()))
+            .enumerate()
+        {
+            assert_eq!(bits(a), bits(&by_row(&b)), "candidate {k}");
+        }
+        let pre = steps(r#"[{"step":"SNV"},{"step":"MSC"}]"#);
+        let model = CvModel::Pls { scale: true };
+        let one = PreparedCv::new(&x, None, &pre, &ids).unwrap();
+        let other = PreparedCv::on(&x, None, &pre, by_splits.clone()).unwrap();
+        let a = one.run(&y, &model, 2).unwrap();
+        let b = other.run(&y, &model, 2).unwrap();
+        let weights: Vec<f64> = (0..24).map(|i| (i % 3) as f64).collect();
+        for count in 0..2 {
+            assert_eq!(bits(a.row(count)), bits(&by_row(b.row(count))));
+            for metric in ["rmse", "r2", "mae", "sep"] {
+                for aggregation in [Aggregation::Pooled, Aggregation::MeanFold] {
+                    for w in [None, Some(weights.as_slice())] {
+                        let score = |values: &[f64], folds: &Folds| {
+                            let s = cv_score(&y, values, folds, metric, aggregation, w).unwrap();
+                            [vec![s.score, s.pooled, s.mean], s.folds].concat()
+                        };
+                        assert_eq!(
+                            bits(&score(a.row(count), &by_ids)),
+                            bits(&score(b.row(count), &by_splits)),
+                            "{metric}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn each_repeat_gives_the_bits_of_that_repeat_alone() {
+    let repeats: Vec<Vec<usize>> = [1, 5, 7]
+        .iter()
+        .map(|step| (0..24).map(|i| (i * step / 2) % 4).collect())
+        .collect();
+    let design = repeats.iter().flat_map(|ids| splits_of(ids)).collect();
+    let together = grid(Folds::of_splits(design, 24).unwrap());
+    for (r, ids) in repeats.iter().enumerate() {
+        let order = Folds::of_splits(splits_of(ids), 24).unwrap().rows;
+        for (k, alone) in grid(Folds::new(ids).unwrap()).iter().enumerate() {
+            let expected: Vec<f64> = order.iter().map(|i| alone[*i]).collect();
+            assert_eq!(
+                bits(&together[k][24 * r..24 * (r + 1)]),
+                bits(&expected),
+                "repeat {r}, candidate {k}"
+            );
+        }
+    }
+}
+
+#[test]
+fn one_split_rows_left_out_and_rows_held_out_three_times() {
+    let (_, y) = data();
+    // Row 20 is held out three times, 23 never; the last list goes back in time.
+    let splits: Splits = vec![
+        ((0..18).collect(), vec![18, 19, 20]),
+        ((0..20).collect(), vec![20, 21]),
+        ((2..19).rev().collect(), vec![22, 20]),
+    ];
+    let together = grid(Folds::of_splits(splits.clone(), 24).unwrap());
+    let mut at = 0;
+    for split in &splits {
+        let folds = Folds::of_splits(vec![split.clone()], 24).unwrap();
+        assert_eq!((folds.count(), folds.places()), (1, split.1.len()));
+        for (alone, all) in grid(folds).iter().zip(&together) {
+            assert_eq!(bits(alone), bits(&all[at..at + split.1.len()]));
+        }
+        at += split.1.len();
+    }
+    assert_eq!(at, 7);
+    // Held-out rows in another order: the same predictions, in that order.
+    let mut turned = splits.clone();
+    turned.iter_mut().for_each(|(_, test)| test.reverse());
+    for (a, b) in together
+        .iter()
+        .zip(grid(Folds::of_splits(turned, 24).unwrap()))
+    {
+        let turned = [&b[0..3], &b[3..5], &b[5..7]]
+            .map(|part| part.iter().rev().copied().collect::<Vec<_>>());
+        assert_eq!(bits(a), bits(&turned.concat()));
+    }
+    // Every appearance counts in the pooled score, each split once in the mean.
+    let folds = Folds::of_splits(splits, 24).unwrap();
+    let predicted = &together[0];
+    let errors: Vec<f64> = predicted
+        .iter()
+        .zip(&folds.rows)
+        .map(|(v, i)| (v - y[*i]).powi(2))
+        .collect();
+    let rmse = |e: &[f64]| (e.iter().sum::<f64>() / e.len() as f64).sqrt();
+    let s = cv_score(&y, predicted, &folds, "rmse", Aggregation::MeanFold, None).unwrap();
+    let parts = [
+        rmse(&errors[0..3]),
+        rmse(&errors[3..5]),
+        rmse(&errors[5..7]),
+    ];
+    assert!((s.pooled - rmse(&errors)).abs() < 1e-14);
+    assert!((s.score - parts.iter().sum::<f64>() / 3.0).abs() < 1e-14);
+}
+
+#[test]
+fn a_count_above_the_shortest_training_list_fails_alone() {
+    let (x, y) = data();
+    let windows: Splits = (1..4)
+        .map(|k| ((0..5 * k).collect(), (5 * k..5 * k + 5).collect()))
+        .collect();
+    let list = [2, 6, 4]
+        .iter()
+        .map(|&components| Candidate {
+            preprocessing: steps(r#"[{"step":"SNV"}]"#),
+            model: CvModel::Pls { scale: false },
+            components,
+        })
+        .collect();
+    let folds = Folds::of_splits(windows, 24).unwrap();
+    let mut search = GridSearch::on(x, y, None, folds, list).unwrap();
+    search.run();
+    assert!(search.outcome(0).unwrap().is_ok() && search.outcome(2).unwrap().is_ok());
+    let error = search.outcome(1).unwrap().as_ref().unwrap_err();
+    assert_eq!(error.id, "patworks:regression:TooManyComponents");
+    assert!(error.message.contains("has 5 samples"), "{}", error.message);
+}
+
+#[test]
+fn a_split_without_weight_is_left_to_the_pooled_score() {
+    let folds = Folds::of_splits(vec![(vec![0, 1], vec![3, 2]), (vec![0, 3], vec![4])], 5).unwrap();
+    let y = [1.0, 2.0, 3.0, 4.0, 5.0];
+    let p = [4.5, 3.25, 5.0]; // rows 3, 2 and 4
+    let w = [1.0, 1.0, 3.0, 1.0, 0.0];
+    let score = |aggregation| cv_score(&y, &p, &folds, "rmse", aggregation, Some(&w));
+    let pooled = score(Aggregation::Pooled).unwrap();
+    assert!(pooled.folds[1].is_nan() && pooled.mean.is_nan());
+    let expected = ((0.25 + 3.0 * 0.0625) / 4.0f64).sqrt();
+    assert!((pooled.score - expected).abs() < 1e-15);
+    assert_eq!(
+        score(Aggregation::MeanFold).unwrap_err().id,
+        "patworks:modelSelection:InvalidWeights"
+    );
+}
+
+#[test]
+fn lists_that_are_no_splits_are_refused() {
+    let refused = |splits: Splits, words: &str| {
+        let error = Folds::of_splits(splits, 6).unwrap_err();
+        assert_eq!(error.id, "patworks:modelSelection:InvalidSplits");
+        assert!(error.message.contains(words), "{}", error.message);
+    };
+    refused(vec![], "nonempty list");
+    refused(vec![(vec![], vec![1])], "nonempty, distinct");
+    refused(vec![(vec![1], vec![])], "nonempty, distinct");
+    refused(vec![(vec![0, 1, 0], vec![2])], "nonempty, distinct");
+    refused(vec![(vec![0, 1], vec![2, 2])], "nonempty, distinct");
+    refused(
+        vec![(vec![0, 1], vec![2]), (vec![0, 1], vec![1, 2])],
+        "must not overlap",
+    );
+    refused(vec![(vec![0, 6], vec![2])], "smaller than the number");
+}
