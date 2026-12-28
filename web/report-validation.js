@@ -10,7 +10,7 @@
 /** Of a run with more rows of membership than this (leave-one-out of 500 samples has 250 000), only the test rows are listed. */
 const MAX_MEMBERS = 250000;
 
-export function functions({ checkRun, API_VERSION, Dataset, PatworksError, begin, capital, checkSets, cleaned, classMetric, countOf, describedModel, draft, isAre, labelText, labelsOf, magnitude, noHidden, onlyOptions, placeOf, regressionStatistics, rowChecks, scoreResponse, settingText, settingsFile, shown, stable, titleOf }) {
+export function functions({ checkRun, scoreFits, API_VERSION, Dataset, PatworksError, begin, capital, checkSets, cleaned, classMetric, countOf, describedModel, draft, isAre, labelText, labelsOf, magnitude, noHidden, onlyOptions, placeOf, regressionStatistics, rowChecks, scoreResponse, settingText, settingsFile, shown, stable, titleOf }) {
   const CODES = { ValidationEvidence: "INVALID_INPUT", ValidationAlignment: "INVALID_INPUT", ValidationSpecimens: "INVALID_OPTION", RegressionDiagnostics: "UNSUPPORTED_MODEL", InvalidModel: "UNSUPPORTED_MODEL", FeatureMismatch: "AXIS_MISMATCH", MissingResponses: "MISSING_RESPONSE", InvalidResponses: "NON_FINITE" };
   const refused = (name, message) => new PatworksError(CODES[name], `${message} (patworks:validation:${name})`, { id: `patworks:validation:${name}` });
   const noEvidence = (message) => refused("ValidationEvidence", message);
@@ -37,7 +37,7 @@ export function functions({ checkRun, API_VERSION, Dataset, PatworksError, begin
       const [train, test, gap] = [["trainIndices", split.trainIndices], ["testIndices", split.testIndices], ["gapIndices", split.gapIndices ?? []]].map(([part, rows]) => places(rows, n, `${part} of split ${k + 1}`, part === "gapIndices"));
       const own = new Set([...train, ...gap]);
       if (own.size !== train.length + gap.length || test.some((i) => own.has(i))) throw apart(`Split ${k + 1} has a row in two of its parts.`);
-      return { train, test, gap, repeat: Number.isInteger(split.repeat) ? split.repeat + 1 : null, fold: Number.isInteger(split.fold) ? split.fold + 1 : null };
+      return { train, test, gap, saysGap: Array.isArray(split.gapIndices) || ArrayBuffer.isView(split.gapIndices), repeat: Number.isInteger(split.repeat) ? split.repeat + 1 : null, fold: Number.isInteger(split.fold) ? split.fold + 1 : null };
     });
   }
 
@@ -49,6 +49,13 @@ export function functions({ checkRun, API_VERSION, Dataset, PatworksError, begin
   }
 
   const sameMembers = (a, b) => a.length === b.length && a.every((split, k) => ["train", "test"].every((part) => split[part].length === b[k][part].length && split[part].every((row, i) => row === b[k][part][i])));
+
+  /** A split of the run with what the option splits adds to it: its repeat and fold, and its gap. What both say must be the same. */
+  function together(own, given, k) {
+    const other = own.saysGap && given.saysGap && !(own.gap.length === given.gap.length && own.gap.every((row, i) => row === given.gap[i])) ? "gap" : ["repeat", "fold"].find((part) => own[part] !== null && given[part] !== null && own[part] !== given[part]);
+    if (other) throw apart(`The option splits is another design than that of the run: split ${k + 1} has another ${other}.`);
+    return { ...own, repeat: own.repeat ?? given.repeat, fold: own.fold ?? given.fold, ...(own.saysGap ? {} : { gap: given.gap, saysGap: given.saysGap }) };
+  }
 
   /**
    * What a run is: { kind, cv (what holds its folds and predictions), searches (the
@@ -82,8 +89,7 @@ export function functions({ checkRun, API_VERSION, Dataset, PatworksError, begin
       splits = foldSplits(cv.foldIds);
     }
     if (splits && supplied && !sameMembers(splits, supplied)) throw apart("The option splits is another design than that of the run.");
-    // (Those that were given know more: which repeat a split is of, and which rows lie in its gap.)
-    if (supplied) splits = supplied.map((split, k) => ({ ...splits?.[k], ...split }));
+    if (supplied) splits = splits ? splits.map((own, k) => together(own, supplied[k], k)) : supplied;
     if (!splits) throw noEvidence("This run does not say which rows it was trained on. Give the whole result of the search, not its bestCV alone, or the design as splits.");
     return { kind, cv, searches, splits };
   }
@@ -123,6 +129,11 @@ export function functions({ checkRun, API_VERSION, Dataset, PatworksError, begin
       if (rows.length !== dataset.rows || new Set(rows).size !== rows.length) throw noEvidence("The run has one prediction per row, and its splits do not test every row once: they cannot be put together.");
       order = rows;
     }
+    const content = (p) => Array.from(p.values ?? p.labels, (v) => v ?? null);
+    if (parts && parts === splitPredictions && holds(pooledPredictions)) {
+      const [one, all] = [parts.flatMap(content), content(pooledPredictions)];
+      if (one.length !== all.length || !one.every((v, k) => Object.is(v, all[k]) || v === all[k])) throw apart("The predictions of the splits and the pooled predictions of the run differ.");
+    }
     const ids = whole.flatMap((p) => p.ids);
     if (ids.length !== rows.length) throw apart("The run has not one prediction for each test row of its splits.");
     const strange = rows.findIndex((row, k) => ids[order[k]] !== dataset.ids[row]);
@@ -142,6 +153,26 @@ export function functions({ checkRun, API_VERSION, Dataset, PatworksError, begin
     const width = dataset.responseNames.length;
     return { rows, folds, classes, names: own.map((at) => dataset.responseNames[at]), truth: own.map((at) => rows.map((i) => dataset.Y[i * width + at])), predicted: theirs.map((_, j) => order.map((k) => values[k * q + j])) };
   }
+
+  /**
+   * Whether every fold score can come from the errors of its fold, whatever weights
+   * the run had: a weighted mean of errors lies between the smallest and the largest.
+   * true where the scoring is of another kind.
+   */
+  function withinErrors({ scoring, foldScores }, { classes, folds, truth, predicted }) {
+    const power = { rmse: 2, mse: 2, mae: 1 }[scoring];
+    if (classes || truth.length > 1 || !power) return true;
+    return Array.from(foldScores).every((score, k) => {
+      const errors = truth[0].flatMap((y, i) => (folds[i] === k + 1 ? [Math.abs(y - predicted[0][i])] : [])).filter(Number.isFinite);
+      if (!errors.length || !Number.isFinite(score)) return true;
+      const [low, high] = [errors.reduce((a, b) => Math.min(a, b)), errors.reduce((a, b) => Math.max(a, b))].map((e) => (scoring === "mse" ? e ** 2 : e));
+      const room = 1e-9 * high + 1e-12 * magnitude(truth[0]) ** (scoring === "mse" ? 2 : 1);
+      return score >= low - room && score <= high + room;
+    });
+  }
+
+  /** The metric of a run in words: a ratio names what it divides by (scoreLabel() in writeValidationReport.m). */
+  const METRIC = { rpd: "RPDCV (SD/RMSE)", rpdsep: "RPDCV (SD/SEP)" };
 
   /** The score of every fold, that of the run and how it was scored; a run that has none (crossValidate() without scoring) is scored here. */
   function scoresOf({ cv, splits }, { classes, folds, truth, predicted }) {
@@ -247,8 +278,8 @@ export function functions({ checkRun, API_VERSION, Dataset, PatworksError, begin
    *                column, or true for the groups of the dataset (without groups those
    *                of the dataset). The last three add statistics per specimen,
    *                condition and batch; conditions need specimenIds.
-   *   splits       the design as makeSplits() gave it: it knows the repeats and the
-   *                gap rows, which a result does not keep; must be that of the run
+   *   splits       the design as makeSplits() gave it: it knows the repeats, which a
+   *                result does not keep; must be that of the run
    *   confirmation as for report.calibration(): rows whose results the page hides
    *                are refused, unless this says that they are others
    * Returns a content (see the top of reports.js): validation.html,
@@ -273,15 +304,26 @@ export function functions({ checkRun, API_VERSION, Dataset, PatworksError, begin
     const { kind, cv, searches, splits } = design;
     const n = dataset.rows;
     const held = appearances(design, dataset);
-    if (!checkRun(run, dataset, known, held) && known.shared.size) flags.push({ rule: "rows of the run", flagged: known.hides, sentence: `The run does not record the spectra it was made of, and samples of a test set have the same IDs, so this report cannot tell whether it is of these samples.` });
+    const certain = checkRun(run, dataset, known, held);
+    const fits = scoreFits(run, held);
+    if (!certain && known.shared.size && fits !== false) flags.push({ rule: "rows of the run", flagged: known.hides, sentence: `The run does not record the spectra it was made of, and samples of a test set have the same IDs, so this report cannot tell whether it is of these samples.` });
     const counts = (part) => splits.reduce((all, split) => { for (const i of split[part]) all[i]++; return all; }, new Array(n).fill(0));
     const [trained, tested] = [counts("train"), counts("test")];
     if (isList(cv.testCounts) && !(cv.testCounts.length === n && tested.every((v, i) => v === cv.testCounts[i]))) throw apart("The run counts other test rows than its splits have.");
     const scores = scoresOf(design, held);
+    const wanted = held.classes ? "classes" : "reference values";
+    // (Scores that are worked out here are of a run without weights: it must state the same error.)
+    if (fits === false && (scores.workedOut || !withinErrors(scores, held))) throw apart(`The scores of the run are not those of its predictions against the ${wanted} of this dataset. Give the dataset as it was when it was cross-validated, or run the cross-validation again.`);
+    if (fits === false) flags.push({ rule: "score of the run", flagged: true, sentence: `The score that the run states is not that of its predictions against the ${wanted} of this dataset. Either it was made with weights, which a result does not keep, or the ${wanted} were changed since.` });
 
     const identity = (option, value) => identityOf(NAME, option, value, dataset);
     const groups = identity("groups", options.groups ?? (dataset.groups ? true : null));
     const [specimens, conditions, batches] = ["specimenIds", "conditions", "batches"].map((option) => identity(option, options[option]));
+    // (Of a run that held out whole groups, foldNames has the group of each fold.)
+    if (groups && options.groups !== undefined && options.groups !== null && cv.method === "groups" && Array.isArray(cv.foldNames) && cv.foldNames.length === splits.length) {
+      const k = splits.findIndex(({ test }, at) => test.some((i) => String(groups[i]) !== String(cv.foldNames[at])));
+      if (k >= 0) throw apart(`groups are not those that the run held out: its fold ${k + 1} is ${shown(cv.foldNames[k])}. Leave groups out, or give other labels as batches.`);
+    }
     const labels = dataset.ids.map((SampleID, i) => ({ OriginalRow: i + 1, SampleID, ...(groups ? { Group: groups[i] } : {}), ...(specimens ? { SpecimenID: specimens[i] } : {}), ...(conditions ? { Condition: conditions[i] } : {}), ...(batches ? { Batch: batches[i] } : {}) }));
     const diagnostics = await diagnosticsOf({ specimens, conditions, batches }, held, splits);
     const inner = Array.isArray(run.outerFolds) ? run.outerFolds.map((fold, k) => innerSplits(fold, splits[k], k)) : null;
@@ -297,7 +339,7 @@ export function functions({ checkRun, API_VERSION, Dataset, PatworksError, begin
     const foldScores = splits.map(({ train, test, repeat, fold }, k) => ({ Fold: k + 1, TrainingRows: train.length, TestRows: test.length, Score: scores.foldScores[k] ?? NaN, ...(names ? { FoldValue: names[k] } : {}), ...(some("repeat") ? { Repeat: repeat } : {}), ...(some("fold") ? { FoldInRepeat: fold } : {}) }));
 
     const [never, twice] = [tested.filter((v) => v === 0).length, tested.filter((v) => v > 1).length];
-    const scoring = typeof scores.scoring === "function" ? scores.scoring.name || "a function of the caller" : String(scores.scoring);
+    const scoring = typeof scores.scoring === "function" ? scores.scoring.name || "a function of the caller" : Object.hasOwn(METRIC, scores.scoring) ? METRIC[scores.scoring] : String(scores.scoring);
     const { builder, put, nameFile, content } = draft({ title, author: "", subtitle: [capital(kind), dataset.name].filter(Boolean).join("  ·  ") });
     const files = [];
     const note = (text) => builder.addText(text, { style: "note" });

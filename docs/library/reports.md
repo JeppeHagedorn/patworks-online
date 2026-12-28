@@ -175,11 +175,11 @@ print(`${report.name}: RMSEC ${report.metrics[0].RMSE.toPrecision(3)} on ${repor
 | Option | What it does | Unit | Default | Start with |
 | --- | --- | --- | --- | --- |
 | title | The heading of the page | | "Cross-validation evidence" | the model and the question |
-| groups | Which samples belong together: a label per sample, or the name of a column. Without it the batches of the data, if it has them | | none | leave out |
+| groups | Which samples belong together: a label per sample, or the name of a column. Without it the batches of the data, if it has them. For a run that left out whole batches it must name the same ones | | none | leave out |
 | specimenIds | The physical specimen of each scan, as a label per sample, the name of a column, or true for the groups of the data: adds errors of the means of the specimens and the scatter within them | | none | "SampleID" |
 | conditions | The condition under which each scan was taken; needs specimenIds | | none | leave out |
 | batches | The batch of each sample: adds errors per batch | | none | leave out |
-| splits | What makeSplits gave for this run: names the repeat of each fold, and the rows left out as a gap | | none | leave out |
+| splits | What makeSplits gave for this run: names the repeat of each fold | | none | leave out |
 | confirmation | As in calibration: false says that samples with IDs of hidden test samples are others | | none | leave out |
 
 <!-- expect: validation\.html: \d+ folds, \d+ predictions of left-out samples, RMSE \d -->

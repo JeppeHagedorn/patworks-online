@@ -1673,6 +1673,24 @@ console.log("\nThe report of a validation\n");
   check("PATworks' chronologicalGapAndNeverTestedRowsArePreserved", !table(timed, "membership.csv").some((row) => row.Fold === 1 && row.OriginalRow === 5) && column(table(timed, "predictions.csv"), "OriginalRow") === "6,7,8,9,10,11" && table(timed, "samples.csv").flatMap((row) => (row.TestAppearances ? [] : [row.OriginalRow])).join() === "1,2,3,4,5,12,13,14");
   const gaps = { splits: time.splits.map((split, k) => ({ ...split, gapIndices: [[4], [7]][k].filter((i) => !split.trainIndices.includes(i) && !split.testIndices.includes(i)) })) };
   check("... the rows of a gap, where the design names them", table(await writeValidationReport(inTime, line, { splits: gaps }), "membership.csv").filter(({ Role }) => Role === "gap").map((row) => `${row.Fold}:${row.OriginalRow}`).join() === "1:5,2:8");
+  const listed = (list, parts) => ({ splits: list.map((split) => Object.fromEntries(parts.map((part) => [part, split[part]]))) });
+  const BOTH = ["trainIndices", "testIndices"];
+  const spaced = await makeSplits(24, { method: "group-time", groups: cal.groups, numFolds: 2, gap: 1 });
+  const inGroups = await crossValidate(template, cal, { splits: spaced });
+  const gapRows = async (more) => table(await writeValidationReport(inGroups, cal, more), "membership.csv").filter(({ Role }) => Role === "gap").map((row) => `${row.Fold}:${row.OriginalRow}`).join();
+  const spacedRows = spaced.splits.flatMap(({ gapIndices }, k) => gapIndices.map((i) => `${k + 1}:${i + 1}`)).join();
+  check("... those that the run itself names, also beside a design that names none", spacedRows.length > 0 && (await gapRows({})) === spacedRows && (await gapRows({ splits: listed(spaced.splits, BOTH) })) === spacedRows);
+  const numbered = { ...twice, splits: design.splits };
+  check("... and the repeats of a run that names them", column(table(await writeValidationReport(numbered, cal, { splits: listed(design.splits, BOTH) }), "fold-scores.csv"), "Repeat") === "1,1,1,1,2,2,2,2");
+
+  // Scores and reference values that belong together (sameObserved() of writeValidationReport.m).
+  const moved = new Dataset({ ...cal, y: cal.y.map((v) => v + 40) });
+  const heavy = { sampleWeights: Float64Array.from(cal.y, (_, i) => 1 + (i % 3)) };
+  const flagOf = async (run, data) => /Flag: The score that the run states is not that of its predictions/.test(said(await writeValidationReport(await run, data)));
+  check("a weighted run is taken, and flagged, as a result does not say that it is; one without weights is not", (await flagOf(crossValidate(template, cal, { folds: 4, ...heavy }), cal)) && (await flagOf(crossValidate(template, cal, { folds: 4, scoring: "r2", ...heavy }), cal)) && !(await flagOf(cv, cal)) && !(await flagOf(scored, cal)) && !(await flagOf(twice, cal)) && !(await flagOf(crossValidate(template, cal, { folds: 4, scoring: "mae" }), cal)));
+  const ratio = await writeValidationReport(await crossValidate(template, cal, { folds: 4, scoring: "rpdsep" }), cal);
+  check("a ratio says what it divides by", said(ratio).includes("Score: RPDCV (SD/SEP)") && json(ratio).Scoring === "rpdsep");
+
   const search = (train, how) => gridSearch(({ k }) => pipeline(snv(), pls({ components: k })), { k: [1, 2] }, train, how);
   const outer = await nestedValidate(search, cal, { method: "groups" });
   const byGroups = await writeValidationReport(outer, cal);
@@ -1730,6 +1748,17 @@ console.log("\nThe report of a validation\n");
   const spread = range(0, 4).flatMap((fold) => range(0, 24).filter((i) => i % 4 === fold));
   faults = await statFaults(across, spread, spread.map((i) => `Fold ${(i % 4) + 1}`), acrossReport);
   check("specimens that folds divide: by fold, and flagged", !faults.length && json(acrossReport).Diagnostics.Scope === "per fold" && json(acrossReport).Diagnostics.FoldsWithSharedSpecimens === 4 && said(acrossReport).includes("Flag: 4 folds have scans of one specimen in training and test"), faults.join("; "));
+  // specimenRun of SpecimenRegressionTest.m; its row 3 is never tested.
+  const quartet = small([2, 2, 5, 8], ["a", "b", "c", "d"], { responseName: "A < B" });
+  const scanned = { method: "splits", splits: [{ trainIndices: [3], testIndices: [0, 1] }, { trainIndices: [1, 2], testIndices: [0, 3] }], foldIds: null, testCounts: [2, 1, 0, 1], scoring: "rmse", foldScores: [1, 1], meanScore: 1, predictions: null, splitPredictions: [held(["a", "b"], [1, 3], { responseName: "A < B" }), held(["a", "d"], [2, 9], { responseName: "A < B" })] };
+  const perFold = await writeValidationReport(scanned, quartet, { specimenIds: ["stable", "stable", "other", "last"], conditions: ["A", "A", "A", "B"] });
+  const [scatter, means] = ["repeatability.csv", "specimen-means.csv"].map((name) => table(perFold, name));
+  check("PATworks' repeatedCVReportsNeverCountTestAppearancesAsPhysicalReplicates: its numbers", json(perFold).Diagnostics.Scope === "per fold" && json(perFold).Diagnostics.FoldsWithSharedSpecimens === 1 && column(scatter, "DegreesOfFreedom") === "1,0,0" && column(scatter, "WithinSumSquares") === "2,0,0" && column(means, "Scans") === "2,1,1" && column(means, "MeanPrediction") === "2,2,9", JSON.stringify([scatter, means]));
+  const single = await writeValidationReport({ ...scanned, splits: [{ ...scanned.splits[0], gapIndices: [2] }], foldScores: [1], splitPredictions: scanned.splitPredictions.slice(0, 1), testCounts: [1, 1, 0, 0] }, quartet, { specimenIds: [1, 1, 2, 3] });
+  const [ofSpecimens] = table(single, "specimen-statistics.csv");
+  check("PATworks' visualReportMatchesModelPredictionsAndExportsTheGap, without its pictures", json(single).Diagnostics.Scope === "pooled distinct held-out scans" && table(single, "membership.csv").filter(({ Role }) => Role === "gap").map((row) => row.OriginalRow).join() === "3" && ofSpecimens.N === 1 && ofSpecimens.RMSE === 0 && single.html.includes("A &lt; B") && !single.html.includes("A < B"), JSON.stringify(ofSpecimens));
+  const [header] = wholeReport.files["scan-statistics.csv"].split("\n");
+  check("the header of a CSV file says what RPD divides by (rpdScoringWritesRegressionDiagnostics)", header.includes("RPD (SD/RMSE)") && !/(^|,)"?RPD"?(,|$)/.test(header), header);
   const batchesOnly = await writeValidationReport(whole, scans, { batches: batch });
   check("batches alone: no table of specimens", batchesOnly.tables.join() === "fold-scores.csv,scan-statistics.csv,batch-statistics.csv,predictions.csv,samples.csv,membership.csv" && table(batchesOnly, "samples.csv")[0].Batch === "L0");
 
@@ -1737,6 +1766,14 @@ console.log("\nThe report of a validation\n");
     ["another dataset", () => writeValidationReport(cv, made(20)), /ValidationAlignment.*24 fold ids, and the dataset 20 rows/],
     ["the same rows in another order", () => writeValidationReport(cv, cal.take(range(0, 24).reverse())), /ValidationAlignment.*other samples than the dataset, or of the same in another order/],
     ["pooled rows in another order (mismatchedTruthOrPooledRowOrderProducesNoReport)", () => writeValidationReport({ ...repeatedRun, pooledSampleIndices: [1, 2, 2] }, five), /ValidationAlignment.*order of the pooled predictions/],
+    ["reference values changed since (mismatchedTruthOrPooledRowOrderProducesNoReport)", () => writeValidationReport(repeatedRun, small([0, 0, 0, 0, 0], ids)), /ValidationAlignment.*scores of the run are not those of its predictions against the reference values/],
+    ["... of a run without scores of its folds", () => writeValidationReport(cv, moved), /ValidationAlignment.*scores of the run/],
+    ["... of a weighted one, whose weights cannot explain it", async () => writeValidationReport(await crossValidate(template, cal, { folds: 4, ...heavy }), moved), /ValidationAlignment.*scores of the run/],
+    ["... of a search", async () => writeValidationReport(searched, moved), /ValidationAlignment.*scores of the run/],
+    ["predictions of the splits that are not the pooled ones", () => writeValidationReport({ ...repeatedRun, pooledPredictions: held([ids[2], ids[1], ids[2]], [4, 2, 6]) }, five), /ValidationAlignment.*predictions of the splits and the pooled predictions/],
+    ["another gap than that of the run", () => writeValidationReport(inGroups, cal, { splits: spaced.splits.map((split) => ({ ...split, gapIndices: split.gapIndices.slice(1) })) }), /ValidationAlignment.*split 1 has another gap/],
+    ["another repeat", () => writeValidationReport(numbered, cal, { splits: design.splits.map((split) => ({ ...split, repeat: 1 - split.repeat })) }), /ValidationAlignment.*split 1 has another repeat/],
+    ["groups that are not those of the run", async () => writeValidationReport(await crossValidate(template, cal, { method: "groups" }), cal, { groups: cal.ids.map((_, i) => `Z${i % 3}`) }), /ValidationAlignment.*fold 1 is "B0"/],
     ["scores of another number of folds", () => writeValidationReport({ ...repeatedRun, foldScores: [1] }, five), /ValidationAlignment.*1 fold score for 2 splits/],
     ["counts that are not those of the splits", () => writeValidationReport({ ...repeatedRun, testCounts: [1, 1, 1, 0, 0] }, five), /ValidationAlignment.*counts other test rows/],
     ["a row in both parts of a split", () => writeValidationReport({ ...repeatedRun, splits: [{ trainIndices: [2], testIndices: [2, 1] }, repeatedRun.splits[1]] }, five), /ValidationAlignment.*a row in two of its parts/],

@@ -526,8 +526,8 @@ const SEVERAL = {
     const { metrics, checks } = await pw.report.calibration(await P(pw.snv(), pw.pls({ components: 2 })).fit(cal.response(name).whereReferences()), cal, test, { response: name });
     return { metrics, checks };
   }, (report) => report],
-  // (A run with one score per fold, so that nothing is a mean over the responses.)
-  writeValidationReport: [async ({ cal }) => (await pw.writeValidationReport({ foldIds: cal.ids.map((_, i) => i % 3), scoring: "rmse", foldScores: [1, 2, 3], meanScore: 2, pooledScore: 2, predictions: guess(cal) }, cal)).files["predictions.csv"], (text, name) => {
+  // (A run that states no scores: made-up ones, which its predictions do not have, are refused.)
+  writeValidationReport: [async ({ cal }) => (await pw.writeValidationReport({ foldIds: cal.ids.map((_, i) => i % 3), scoring: "rmse", predictions: guess(cal) }, cal)).files["predictions.csv"], (text, name) => {
     const [header, ...lines] = text.split("\n").map((line) => line.split(","));
     const own = (head) => !/^(Observed|Predicted)/.test(head) || head.endsWith(String(NAMES.indexOf(name) + 1));
     return [header.filter(own).map((head) => head.replace(/\d$/, "1")), ...lines.map((cells) => cells.filter((_, k) => own(header[k])))].map((cells) => cells.join(",")).join("\n");

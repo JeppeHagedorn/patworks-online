@@ -376,15 +376,14 @@ export function functions(needs) {
   }
   /** What to do about a run whose score is not that of these references. */
   const OTHER_REFERENCES = "the score that it states is not that of its predictions against the references of these calibration samples. Give one that was made with cal, and without weights";
-  /**
-   * Whether a run of writeValidationReport() is certain to be of the dataset, as
-   * checkRows() has it. truth, predicted: a list per response, a value per prediction.
-   */
-  const checkRun = (run, dataset, { byRows, shared, hides, wayOut }, { truth, predicted }) =>
-    parts.checkRows("run", "CrossValidation", run, dataset, { byRows, testIds: shared, heldBack: hides, wayOut, set: "the dataset" }, () => {
-      const each = truth.map((list, j) => madeWith(run, list, predicted[j], () => j));
-      return each.includes(false) ? false : each.includes(null) ? null : true;
-    }, OTHER_REFERENCES.replace("these calibration samples", "the dataset").replace("cal,", "it,"));
+  /** madeWith() for a run of writeValidationReport(): truth, predicted: a list per response, a value per prediction. */
+  const scoreFits = (run, { truth, predicted }) => {
+    const each = truth.map((list, j) => madeWith(run, list, predicted[j], () => j));
+    return each.includes(false) ? false : each.includes(null) ? null : true;
+  };
+  /** Whether a run of writeValidationReport() is certain to be of the dataset, as checkRows() has it. `held`: as for scoreFits(). */
+  const checkRun = (run, dataset, { byRows, shared, hides, wayOut }, held) =>
+    parts.checkRows("run", "CrossValidation", run, dataset, { byRows, testIds: shared, heldBack: hides, wayOut, set: "the dataset" }, () => scoreFits(run, held), OTHER_REFERENCES.replace("these calibration samples", "the dataset").replace("cal,", "it,"));
   /** checkRows() for the option crossValidation; `truth`: the references or labels of cal. */
   const checkFolds = (given, cv, cal, truth, rowsKnown, placeIn) =>
     !cv || parts.checkRows(given.bestCV ? "search" : "cross-validation", given.bestCV ? "Search" : "CrossValidation", given, cal, rowsKnown, () => (cv.pooled ? madeWith(given, cv.pooled.rows.map((i) => truth[i]), cv.pooled.values, placeIn) : madeWith(given, truth, cv.values, placeIn)), OTHER_REFERENCES);
@@ -1284,7 +1283,7 @@ export function functions(needs) {
 
   const parts = partFunctions({ PatworksError, capital, cleaned, columnNames, countOf, describedModel, finite, isAre, listed, magnitude, ofTheFit, permutationImportance, placeOf, reportError, settingText, shown, sprintfG });
 
-  const { writeModelReport, writeValidationReport } = validationFunctions({ checkRun, API_VERSION, Dataset, PatworksError, begin, capital, checkSets, cleaned, classMetric, countOf, describedModel, draft, isAre, labelText: (label) => labelText(label), labelsOf, magnitude, noHidden, onlyOptions, placeOf, regressionStatistics, rowChecks, scoreResponse, settingText, settingsFile, shown, stable, titleOf });
+  const { writeModelReport, writeValidationReport } = validationFunctions({ checkRun, scoreFits, API_VERSION, Dataset, PatworksError, begin, capital, checkSets, cleaned, classMetric, countOf, describedModel, draft, isAre, labelText: (label) => labelText(label), labelsOf, magnitude, noHidden, onlyOptions, placeOf, regressionStatistics, rowChecks, scoreResponse, settingText, settingsFile, shown, stable, titleOf });
 
   // ------------------------------------ the evidence of a classification, as data
 

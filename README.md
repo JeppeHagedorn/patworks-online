@@ -6578,9 +6578,11 @@ dataset; a run of other rows, or whose folds, predictions and scores do not fit
 together, is refused. So is one with test samples whose results the page hides:
 `confirmation: false` says that they are others. Of another file's test samples that are
 given as calibration rows it cannot know. Evidence: the tables that PATworks'
-`ValidationReportTest.m` states for its results, its refusals, and counts made again
-from the files. Differences: no pictures; `splits` (of `makeSplits`) gives the repeats and
-gap rows, which a result does not keep; no column Weight, for the same reason; above
+`ValidationReportTest.m` and `SpecimenRegressionTest.m` state for their results, their
+refusals, and counts made again from the files. Differences: no pictures; `splits` (of `makeSplits`) gives the repeats,
+which a result does not keep; no column Weight, for the same reason: a run whose
+score is not that of its predictions against the dataset is flagged as weighted or
+changed since, and refused where no weights can explain it; above
 250 000 entries of membership only the test rows are listed, which the page says.
 
 ```js
