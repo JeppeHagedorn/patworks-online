@@ -1224,7 +1224,8 @@ const designed = beer.assignRoles(split);   // selected -> calibration, rest -> 
 const cal = designed.role("calibration");
 // Also: { on: "scores", components: 5 } (PCA scores; add solver: "full"
 // for the exact SVD, see Differences from PATworks), { on: "y" } (the
-// reference values), { scale: true }, { by: "group" } (whole batches, by
+// reference values, of several responses their distance; every candidate needs
+// all), { scale: true }, { by: "group" } (whole batches, by
 // their mean spectra), { included: ids } (the candidate rows).
 ```
 
@@ -7607,6 +7608,36 @@ const lab = pw.datasets.withReferences(spectra, files["lab.csv"], { response: ["
   PATworks' own tests with two responses: `NativeCooksDistanceTest`,
   `NativeMixturesTest`, and in `LSSVMTest` the leave-one-out residuals against
   a fit without each row.
+- **Steps that learn from all of them.** `osc()`, `oplsFilter()`,
+  `directOrthogonalization()`, `covSelSelector()` and `mcuveSelector()` learn from
+  every response at once, before any of these models, in a branch of
+  `featureUnion()` and `columnTransformer()` too, and are fitted anew in every
+  fold, shuffle and deletion:
+
+  ```js
+  const panel = pw.pipeline(pw.covSelSelector({ topK: 8 }), pw.mlr());     // eight channels for all three
+  await pw.crossValidate(panel, complete, { folds: 5, scoring: "r2" });
+  (await pw.covSel(complete, { topK: 8 })).contributions[0];               // how much the first says of each, in the order of responseNames
+  const stable = await pw.mcuveSelect(complete, { topK: 40, numComponents: 4 });
+  stable.scores; stable.responseScores[1];                                 // the best of the three for each channel, and those of Protein
+  await pw.selectSamples(complete, { on: "y", count: 12, scale: true });   // rows that cover the three together
+  ```
+
+  The filters keep what is related to any of the responses. MC-UVE keeps a
+  channel that is stable for one of them. A shared panel can serve one response
+  and fail another, so look at `rmsecvPerResponse` or `rmsePerResponse`. Where sizes count: CovSel divides
+  every response by its SD unless told not to; in `oplsFilter()` and
+  `mcuveSelector()` (without `scale: true`) the response with the largest numbers
+  decides the direction, as in `pls()`; OSC and direct orthogonalisation give
+  the same in any unit. `selectSamples({ on: "y" })` measures distances in the
+  units of the data, which `scale: true` divides away. All need every reference.
+  `cls()` and `pacls()` with `pureSpectra`, and `oneClassSvm()`, may stand behind such a step; the
+  first two are not cross-validated against several. Checked against NumPy
+  written from the definitions (1e-9 to 1e-12: directions, contributions,
+  coefficient moments, held-out predictions, Cook's distances from refits), by
+  PATworks' tests with several responses (`CovSelSelectorTest`,
+  `MonteCarloUVESelectorTest`, `ProjectionTest`), by a response given three times
+  and by another order of the responses.
 - **Rows without a reference.** A calibration row that lacks a value is refused
   (`NON_FINITE`, with its id), unless `pls()` is told to leave it out, with one
   response too (PATworks' `MissingY`):
@@ -10646,7 +10677,8 @@ node tools/check_glucose.mjs
   assertions of `PLSModelTest`, and a NumPy PLS2 with gaps in new rows
   (`tools/make_responses_reference.py`) to 1e-12; and `pcr()`, `mlr()`, `lssvm()`
   and `knnRegression()`, whose every method, cross-validation and search give of
-  each response what a model of it alone gives. Then rows without a reference:
+  each response what a model of it alone gives; and the steps that learn from all
+  responses, against NumPy and by a loop over every fold and deletion. Then rows without a reference:
   PATworks' tests of `MissingY`, NumPy with a scaler before the model that sees
   all rows, and what reads such a model (the report on its steps, detection
   limits, influence, export, a recipe). Then their cross-validation: PATworks'
@@ -11213,7 +11245,7 @@ node tools/check_glucose.mjs
 | `bias_correction` | `regression.BiasCorrectedRegressor`, `regression.correctBias` | Least-squares and bisquare slope/bias per response, bias only, statistics; on the wrapped model's predictions. JS: `pw.biasCorrected`, `pw.correctBias`. |
 | `fold_pls_selector` | `featureSelection.FoldPLSSelector`, `+internal/scoreSupportMask.m` | VIP, selectivity ratio and scaled coefficient of a PLS1 model fitted on the selector's rows; Threshold or TopK with PATworks' tie rule. JS: `pw.foldPLSSelector` (a pipeline step). |
 | `interval_pls` | `modelSelection.intervalPLSSearch`, `multiIntervalPLSSearch`, `intervalSteps`, `featureSelection.IntervalPLSSelector` | Windows and physical ranges, per-fold preprocessing, path search over counts, forward/backward/exhaustive combinations. JS: `pw.intervalPLSSearch`, `pw.multiIntervalPLSSearch`, `pw.intervalSteps`, `pw.intervalPLSSelector`. |
-| `supervised_pipeline` | `Pipeline` with selector steps, orthogonal filters, the steps of `smoothers`, PCA and the composites | Chains whose selectors and filters learn from the responses (and GLSW from the rows' groups), refitted in every training fold; the layout of the outputs (column, axis value and name of each). |
+| `supervised_pipeline` | `Pipeline` with selector steps, orthogonal filters, the steps of `smoothers`, PCA and the composites | Chains whose selectors and filters learn from the responses (OSC, OPLS, DO, CovSel and MC-UVE from several together) (and GLSW from the rows' groups), refitted in every training fold; the layout of the outputs (column, axis value and name of each). |
 | `compose`, `pca_step` | `compose.ColumnTransformer`, `compose.FeatureUnion`, `decomposition.PCA` as a step | Branches of steps on their own columns, nested, joined in order; names, columns and axis of the outputs; PATworks' checks and identifiers. JS: `pw.columnTransformer`, `pw.featureUnion`, `pw.pca()` in a pipeline. |
 | `variable_selection` | `featureSelection.CARSSelector`, `MCUVESelector`, `SPASelector`, `+internal/{sampleUnitRows,resolveGroupUnits,orthogonalizeColumn}.m` | CARS (schedule, weighted draws, inner RMSECV), MC-UVE (coefficient moments, TopK/Threshold), SPA (projection chain); group draws; MATLAB's mt19937ar stream. JS: `pw.carsSelect`, `pw.mcuveSelect`, `pw.spaSelect`, and the steps `pw.carsSelector`, `pw.mcuveSelector`, `pw.spaSelector`. |
 | `mixture` | `regression.CLS`, `regression.PACLS`, `decomposition.MCR`, `+regression/+internal/mixtureBlock.m`, `mixtureStepwise.m` | Every CLS algorithm (LS, NNLS on spectra and/or concentrations, component masks, stepwise F-test selection, IOT with closure and `EstimateScale`), PACLS with supplied, reduced, residual and prediction-time shapes, MCR-ALS with nonnegativity masks, closure, known spectra, initial spectra and MATLAB-stream random starts; the active-set NNLS with fixed entries and closure. JS: `pw.fitCLS`, `pw.fitPACLS`, `pw.mcr`, and `pw.cls()` / `pw.pacls()` pipeline models. |

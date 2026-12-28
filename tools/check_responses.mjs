@@ -479,7 +479,6 @@ const REFUSES = {
   // ---- variables and samples chosen by them
   carsSelect: ({ cal }) => pw.carsSelect(cal, { numIterations: 8, numComponents: 2 }),
   recursivePLS: ({ cal }) => pw.recursivePLS(cal),
-  "selectSamples (on the references)": ({ cal }) => pw.selectSamples(cal, { count: 5, on: "y" }),
   plsSelectionWorkflow: ({ cal }) => pw.plsSelectionWorkflow({ numComponents: 2, topK: 5 })(cal, {}),
   selectionStability: ({ cal }) => pw.selectionStability(pw.plsSelectionWorkflow({ numComponents: 2, topK: 5 }), cal, { numResamples: 5 }),
   nextReferenceSample: ({ cal, test }) => pw.nextReferenceSample(cal, cal, test, test),
@@ -1923,6 +1922,21 @@ for (const c of learned.covSel) {
   const f = await pw.mcuveSelect(matrixData(X, X.map((row, i) => [y[i], 10 * row[1] + 0.001 * row[0], 1])), { topK: 2, numComponents: 2, numResamples: 20 });
   check("responsewiseScoresIncludeMultipleResponses", same([f.responseScores.length, f.responseScores[0].length, list(f.responseScores[2]), f.selected.columns, "sampleRows" in f], [3, 6, [0, 0, 0, 0, 0, 0], [1, 2], false]));
   await refused("no response that varies", () => pw.mcuveSelect(matrixData(X, X.map(() => [1, 2]))), "SELECTION_FAILED", undefined, "patworks:featureSelection:MonteCarloResponse");
+}
+for (const c of learned.samples) {
+  const picked = await pw.selectSamples(cal3, { on: "y", count: c.count, scale: c.scale, method: c.method });
+  // (PATworks' order of the first two is that of their rows; the others are as they are picked.)
+  check(`selectSamples() on three responses against distances in NumPy, ${c.method}${c.scale ? ", scaled" : ""}`, same(picked.order, c.order.map((i) => `C${i + 1}`)), picked.order.join());
+}
+{
+  // The same as rows of any matrix: PATworks' function knows no responses.
+  const asSpectra = matrixData(numbers.Y.reduce((rows, v, k) => (k % 3 ? rows.at(-1).push(v) : rows.push([v]), rows), []), numbers.Y.flatMap((v, k) => (k % 3 ? [] : [[v]])));
+  const [references, spectra] = await Promise.all([[cal3, "y"], [asSpectra, "x"]].map(([d, on]) => pw.selectSamples(d, { on, count: 9, scale: true })));
+  check("... they are the rows it chooses of a matrix of these numbers", same(references.positions, spectra.positions));
+  const lacks = new pw.Dataset({ ...cal3, Y: cal3.Y.map((v, k) => (k === 7 ? NaN : v)) });
+  await refused("... a row that lacks one of them", () => pw.selectSamples(lacks, { on: "y", count: 4 }), "NON_FINITE", "These rows have missing or infinite reference values: C3.");
+  check("... and one that is no candidate may", (await pw.selectSamples(lacks, { on: "y", count: 4, included: lacks.ids.filter((id) => id !== "C3") })).ids.length === 4);
+  for (const [what, run] of Object.entries({ "covSel()": () => pw.covSel(lacks), "mcuveSelect()": () => pw.mcuveSelect(lacks), "a step in a pipeline": () => behind(pw.oplsFilter(), lacks), "a step before a model without references": () => P(pw.oplsFilter(), pw.oneClassSvm()).fit(lacks) })) await refused(`${what} needs every reference`, run, "NON_FINITE");
 }
 {
   // The routes: every fold, deletion and order of the references fits the step anew, on all responses.

@@ -5162,7 +5162,8 @@ const SELECTION_OPTIONS = ["count", "method", "on", "steps", "components", "solv
  *   method      "kennard-stone" (default) or "duplex"
  *   on          "x" (default): the spectra, after `steps`;
  *               "scores": PCA scores of `components` components;
- *               "y": the reference values
+ *               "y": the reference values; of several responses, whose sizes
+ *               count unless `scale` divides them away, every row needs all
  *   steps       preprocessing before the distances, e.g. [pw.snv()]; steps
  *               that learn from the reference values are refused (OSC,
  *               OPLSFilter, DirectOrthogonalization, every selector but
@@ -5254,10 +5255,11 @@ export function selectSamples(...args) {
     let cols;
     let told = []; // the warnings of the later families' steps
     if (on === "y") {
-      const bad = fitRows.ids.filter((_, i) => !Number.isFinite(fitRows.y[i]));
+      const has = fitRows.hasReference();
+      const bad = fitRows.ids.filter((_, i) => !has[i]);
       if (bad.length) throw new PatworksError("NON_FINITE", `These rows have missing or infinite reference values: ${bad.join(", ")}.`, { ids: bad });
-      Xc = Float64Array.from(fitRows.y);
-      cols = 1;
+      Xc = Float64Array.from(fitRows.Y);
+      cols = fitRows.responseNames.length;
     } else {
       checkInput(plan, fitRows, { response: false });
       Xc = fitRows.X;
