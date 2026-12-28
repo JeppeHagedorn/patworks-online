@@ -13,7 +13,7 @@
 // starts with (codes, refusals, JSON for the engine) is there.
 
 /** The functions, made with what they take from patworks.js, which is the caller. */
-export function functions({ Dataset, FittedPipeline, MODELS, PatworksError, STEP_ERROR, alignedResponses, chainPayloadWithGroups, checkConfidence, checkReferences, core, engineJSON, extras, filledAnew, fitChain, frozenCopy, isPipelineTemplate, labelsOf, matlabNumberLabel, matrixInput, namedLabels, oneOf, oneResponseModel, onlyOptions, pfail, pooledRMSE, precisionCall, preprocessError, probability, refuseClassifierModel, requireFinite, resolvePlan, rowLabels, rowsOf2, sameAxis, shown, sortedCodes, sprintfG, stableCodes, uncertaintyError, uncertaintyFailure, unpack, validationCall, validationError, validationJSON, vfail, viaCopies, viaExtras, wholeNumber, withY, workflowOptions, xengine }) {
+export function functions({ Dataset, FittedPipeline, MODELS, PatworksError, STEP_ERROR, alignedResponses, chainPayloadWithGroups, checkConfidence, checkReferences, checkedSplits, core, engineJSON, extras, filledAnew, fitChain, frozenCopy, isPipelineTemplate, labelsOf, matlabNumberLabel, matrixInput, namedLabels, oneOf, oneResponseModel, onlyOptions, pfail, pooledRMSE, precisionCall, preprocessError, probability, refuseClassifierModel, requireFinite, resolvePlan, rowLabels, rowsOf2, sameAxis, shown, sortedCodes, sprintfG, stableCodes, uncertaintyError, uncertaintyFailure, unpack, validationCall, validationError, validationJSON, vfail, viaCopies, viaExtras, wholeNumber, withY, workflowOptions, xengine }) {
   // ---- challengeModel and compareChallenges
 
   const CHALLENGE_KINDS = ["shift", "gain", "offset", "tilt", "broadening", "noise", "combined"];
@@ -773,24 +773,54 @@ export function functions({ Dataset, FittedPipeline, MODELS, PatworksError, STEP
 
   /**
    * The held-out evidence of one model: a crossValidate or nestedValidate
-   * result ({ foldIds, predictions }), or predictions ({ ids, values }).
+   * result ({ foldIds, predictions }, or of a design that is no more than its
+   * splits { splits, pooledPredictions }), or predictions ({ ids, values }).
+   * `ids` and `rows` are of its samples, `sampleAt` and `splitAt` of each
+   * prediction, which `matrix` holds in the same order.
    */
   const isValidationResult = (input) => Boolean(input && typeof input === "object" && Array.isArray(input.foldIds) && input.predictions && Array.isArray(input.predictions.ids));
+  const isDesignResult = (input) => Boolean(input && typeof input === "object" && !Array.isArray(input.foldIds) && Array.isArray(input.splits) && input.pooledPredictions && Array.isArray(input.pooledSampleIndices) && Array.isArray(input.testCounts));
+  const none = (v) => v === null || v === undefined || Number.isNaN(v);
+  const alike = (a, b) => a.length === b.length && a.every((v, k) => v === b[k] || (none(v) && none(b[k])));
+  const ascending = (rows) => [...rows].sort((x, y) => x - y);
+
+  /** PATworks' checks of a run that keeps its splits: the pooled predictions, their rows, those of each split and those by row agree. Returns the splits. */
+  function checkPooled({ splits: given, testCounts, pooledSampleIndices: pooledRows, pooledPredictions, splitPredictions, predictions }, dataset, what) {
+    const apart = (text) => uncertaintyError("patworks:metrics:PairAlignment", `${what}: ${text}`);
+    const { ids, values } = pooledPredictions;
+    if ((testCounts && testCounts.length !== dataset.rows) || ids.length !== pooledRows.length || !pooledRows.every((row, k) => dataset.ids[row] === ids[k])) throw apart("it was made on other rows than those of the dataset, or on these in another order. Run both on this dataset.");
+    const splits = given && checkedSplits(given, dataset.rows);
+    if (splits) {
+      const counts = new Array(dataset.rows).fill(0);
+      const tested = splits.flatMap((split) => split.testIndices);
+      for (const row of tested) counts[row]++;
+      if (!alike(counts, testCounts) || !alike(tested, pooledRows)) throw apart("the rows of its predictions are not the test rows of its splits.");
+    }
+    if (splitPredictions && !alike(splitPredictions.flatMap((part) => Array.from(part.values)), Array.from(values))) throw apart("the pooled predictions and those of each split disagree.");
+    if (predictions?.values) {
+      const cols = values.length / ids.length;
+      if (predictions.values.length !== values.length || !alike(pooledRows.flatMap((row) => Array.from(predictions.values.slice(row * cols, (row + 1) * cols))), Array.from(values))) throw apart("the pooled predictions and those by row disagree.");
+    }
+    return splits;
+  }
 
   function pairedEvidence(input, dataset, position, what) {
-    const validation = isValidationResult(input);
-    const predictions = validation ? input.predictions : input;
+    const design = isDesignResult(input);
+    const validation = design || isValidationResult(input);
+    const predictions = design ? input.pooledPredictions : validation ? input.predictions : input;
     if (!predictions || typeof predictions !== "object" || !Array.isArray(predictions.ids) || !predictions.values || typeof predictions.values.length !== "number" || ("labels" in predictions && !("values" in predictions))) {
-      if (input?.isPartition === false) throw uncertaintyError("patworks:metrics:PairEvidence", `${what} is the result of a design that does not test every row once (holdout, repeated or time splits): it has no out-of-fold prediction per row; compare partitions.`);
+      if (predictions?.labels) throw uncertaintyError("patworks:metrics:PairEvidence", `${what} holds labels: compare classifiers with pairedClassifierComparison().`);
+      if (input?.isPartition === false) throw uncertaintyError("patworks:metrics:PairEvidence", `${what} is the result of a list of splits without its held-out predictions together (pooledPredictions), which crossValidate() and nestedValidate() give.`);
       throw uncertaintyError("patworks:metrics:PairEvidence", `${what} must be a crossValidate or nestedValidate result, or predictions { ids, values }.`);
     }
     const ids = predictions.ids;
     const names = predictions.responseNames?.length > 1 ? predictions.responseNames : undefined;
     const cols = names?.length ?? 1;
-    if (!ids.length || predictions.values.length !== ids.length * cols || (validation && input.foldIds.length !== ids.length)) {
+    if (!ids.length || predictions.values.length !== ids.length * cols || (validation && !design && input.foldIds.length !== ids.length)) {
       throw uncertaintyError("patworks:metrics:PairEvidence", `${what}: every prediction needs an id${validation ? " and a fold" : ""}.`);
     }
-    if (new Set(ids).size !== ids.length) throw uncertaintyError("patworks:metrics:PairIdentity", `${what}: SampleID must uniquely identify every original scan.`);
+    const splits = design ? checkPooled(input, dataset, what) : null;
+    if (!design && new Set(ids).size !== ids.length) throw uncertaintyError("patworks:metrics:PairIdentity", `${what}: SampleID must uniquely identify every original scan.`);
     const rows = ids.map((id) => {
       if (!position.has(id)) throw uncertaintyError("patworks:metrics:PairIdentity", `${what}: "${id}" is not a row of the dataset.`);
       return position.get(id);
@@ -799,14 +829,54 @@ export function functions({ Dataset, FittedPipeline, MODELS, PatworksError, STEP
     if (values.some((v) => v === Infinity || v === -Infinity) || Array.from(predictions.values).some((v) => v !== null && v !== undefined && typeof v !== "number")) {
       throw uncertaintyError("patworks:metrics:PairEvidence", "Use a dense real response matrix with finite values or NaNs.");
     }
-    let folds = null;
+    const matrix = { values, rows: ids.length, cols, names, own: names ? undefined : predictions.responseName };
+    if (design) {
+      const splitAt = splits.flatMap(({ testIndices }, f) => testIndices.map(() => f));
+      return { validation, ids: dataset.ids, rows: [...dataset.ids.keys()], sampleAt: rows, splitAt, splits, testCounts: input.testCounts, matrix };
+    }
+    let splitAt = ids.map(() => 0);
+    let named = null;
     if (validation) {
-      folds = input.foldIds.map((f) => {
+      if (input.pooledPredictions?.values && Array.isArray(input.pooledSampleIndices)) checkPooled({ ...input, splits: null }, dataset, what);
+      if (Array.isArray(input.splits) && input.splits.length === new Set(input.foldIds).size) named = input.splits;
+      splitAt = input.foldIds.map((f) => {
         if (!Number.isInteger(f) || f < 0) throw uncertaintyError("patworks:metrics:PairEvidence", `${what}: fold ids must be whole numbers from 0.`);
         return f;
       });
     }
-    return { validation, ids, rows, values, folds, matrix: { values, rows: ids.length, cols, names, own: names ? undefined : predictions.responseName } };
+    return { validation, ids, rows, sampleAt: [...ids.keys()], splitAt, splits: null, named, testCounts: ids.map(() => 1), matrix };
+  }
+
+  /** Which split of `a` each split of `b` is (PATworks' matchSplits), by their rows in the dataset: the test rows with repeat and fold, and where these say it of several, the training and gap rows too. */
+  function matchSplits(a, b) {
+    const apart = (text) => uncertaintyError("patworks:metrics:PairSplits", text);
+    // A run on folds: its training rows are the others, and what its folds are called says nothing.
+    const listed = ({ splits, splitAt, sampleAt, rows }) => {
+      if (splits) return splits.map(({ trainIndices, testIndices, gapIndices = [], repeat, fold }) => ({ test: ascending(testIndices), train: ascending(trainIndices), gap: ascending(gapIndices), repeat, fold }));
+      const tests = [];
+      splitAt.forEach((f, k) => (tests[f] ??= []).push(rows[sampleAt[k]]));
+      return Array.from(tests, (test) => {
+        if (!test) throw apart("The number of splits differs (or a split holds out nothing).");
+        const held = new Set(test);
+        return { test: ascending(test), train: a.splits || b.splits ? ascending(rows.filter((row) => !held.has(row))) : [], gap: [] };
+      });
+    };
+    const [left, right] = [a, b].map(listed);
+    const names = a.splits && b.splits ? ["repeat", "fold"] : [];
+    const has = (splits, name) => splits.some((split) => split[name] !== undefined);
+    if (left.length !== right.length || names.some((name) => has(left, name) !== has(right, name))) throw apart("The number of splits differs, or only one of the two runs numbers its repeats and folds.");
+    let keys = [left, right].map((splits) => splits.map((split) => [split.test.join(","), ...names.map((name) => split[name] ?? "")].join("|")));
+    const history = ({ train, gap }) => `${train.join(",")}|${gap.join(",")}`;
+    if (keys.some((list) => new Set(list).size !== list.length)) keys = [left, right].map((splits, m) => splits.map((split, f) => `${keys[m][f]}|${history(split)}`));
+    const at = new Map(keys[0].map((key, f) => [key, f]));
+    const map = keys[1].map((key) => at.get(key));
+    if (at.size !== left.length || map.includes(undefined) || new Set(map).size !== map.length) {
+      throw apart("Outer splits differ or are ambiguous: the two runs held out different samples together, or a split is there twice. Repeated identical splits need distinct repeat and fold numbers, as makeSplits() gives them.");
+    }
+    map.forEach((f, k) => {
+      if (history(left[f]) !== history(right[k])) throw apart(`Split ${f + 1} of a and split ${k + 1} of b test the same rows, but were trained on others, or left other rows out between (gapIndices).`);
+    });
+    return map;
   }
 
   /**
@@ -819,8 +889,9 @@ export function functions({ Dataset, FittedPipeline, MODELS, PatworksError, STEP
    *
    * `dataset` holds the reference values (matched by row id); `a` (baseline)
    * and `b` (candidate) are both crossValidate or nestedValidate results on
-   * the same folds (same held-out sets), or both predictions { ids, values }
-   * (an independent test set; any row order). Several responses are matched by
+   * the same folds or splits (repeats, hold-outs, time windows: the same
+   * test, training and gap rows, in any order), or both predictions { ids,
+   * values } (an independent test set; any row order). Several responses are matched by
    * name, and each is compared by itself. options:
    *   modelNames     two names (default ["Baseline", "Candidate"])
    *   responseNames  one name for each response (default those of the dataset
@@ -838,15 +909,18 @@ export function functions({ Dataset, FittedPipeline, MODELS, PatworksError, STEP
    * Returns summary (one row for each response), bySpecimen, byBatch, intervals
    * (DeltaRMSE, DeltaMAE, DeltaBias with percentile limits), appearances (every
    * paired prediction), all with their response, and coverage (every sample with
-   * its number of appearances). The intervals are conditional on these two
-   * fitted models.
+   * its number of appearances: 0 where no split tested it, several with
+   * repeats). split and candidateSplit count from 1; repeat and foldInRepeat
+   * are those of the splits. The intervals are conditional on these two
+   * fitted models. Where samples were tested several times and no intervals
+   * were asked for, `warnings` says so.
    */
   function pairedModelComparison(...args) {
     const run = async (dataset, a, b, options = {}) => {
       if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "pairedModelComparison needs the dataset with the reference values first: (dataset, a, b, options).");
       const o = workflowOptions("pairedModelComparison", options, PAIRED_OPTIONS);
       const position = new Map(dataset.ids.map((id, i) => [id, i]));
-      if (isValidationResult(a) !== isValidationResult(b)) throw uncertaintyError("patworks:metrics:PairEvidence", "Supply two validation results or two sets of external predictions.");
+      if ((isValidationResult(a) || isDesignResult(a)) !== (isValidationResult(b) || isDesignResult(b))) throw uncertaintyError("patworks:metrics:PairEvidence", "Supply two validation results or two sets of external predictions.");
       const A = pairedEvidence(a, dataset, position, "a");
       const B = pairedEvidence(b, dataset, position, "b");
       const q = dataset.responseNames.length;
@@ -874,46 +948,23 @@ export function functions({ Dataset, FittedPipeline, MODELS, PatworksError, STEP
       }
 
       // matchSamples: the same original samples.
-      const inA = new Map(A.ids.map((id, k) => [id, k]));
-      if (A.ids.length !== B.ids.length || !B.ids.every((id) => inA.has(id))) {
+      const bRowOfA = new Map(B.ids.map((id, k) => [id, k]));
+      if (A.ids.length !== B.ids.length || !A.ids.every((id) => bRowOfA.has(id))) {
         throw uncertaintyError("patworks:metrics:PairIdentity", "Both runs must identify the same original samples.");
       }
-      const bRowOfA = new Map(B.ids.map((id, k) => [id, k]));
-      // Appearances: split by split (fold order), samples in A's order.
-      const foldsA = A.folds ?? A.ids.map(() => 0);
-      const foldsB = B.folds ?? B.ids.map(() => 0);
-      // A loop, not Math.max(...folds): spreading 10^5 arguments overflows the stack.
-      const numFolds = (folds) => {
-        let count = 0;
-        for (const f of folds) if (f >= count) count = f + 1;
-        return count;
-      };
-      const sets = (folds, ids) => {
-        const out = Array.from({ length: numFolds(folds) }, () => []);
-        folds.forEach((f, k) => out[f].push(inA.get(ids[k])));
-        return out.map((list) => list.sort((x, y) => x - y).join(","));
-      };
-      const keysA = sets(foldsA, A.ids);
-      const keysB = sets(foldsB, B.ids);
-      const splitOfB = new Map();
-      if (A.validation) {
-        if (keysA.length !== keysB.length || keysA.some((k) => !k)) throw uncertaintyError("patworks:metrics:PairSplits", "The number of splits differs (or a split holds out nothing).");
-        keysB.forEach((key, f) => {
-          const match = keysA.indexOf(key);
-          if (match < 0 || keysA.indexOf(key, match + 1) >= 0) {
-            throw uncertaintyError("patworks:metrics:PairSplits", "Outer splits differ or are ambiguous: the two runs held out different samples together.");
-          }
-          splitOfB.set(f, match);
-        });
-      }
-      // Appearances fold by fold, A's order within a fold (one pass).
-      const byFold = Array.from({ length: numFolds(foldsA) }, () => []);
-      foldsA.forEach((f, k) => byFold[f].push(k));
-      const order = byFold.flat();
+      // Appearances: split by split, the samples of a split in A's order; B's of the same split and sample.
+      const splitInA = A.validation ? matchSplits(A, B) : [0];
+      const placeInB = new Map(B.splitAt.map((f, k) => [splitInA[f] * dataset.rows + B.rows[B.sampleAt[k]], k]));
+      const bySplit = [];
+      A.splitAt.forEach((f, k) => (bySplit[f] ??= []).push(k));
+      const order = bySplit.flat();
+      const called = A.splits ?? A.named; // (its repeats and folds)
+      const numbered = Object.entries({ repeat: "repeat", foldInRepeat: "fold" }).filter(([, name]) => called?.some((split) => split[name] !== undefined));
       const entriesOf = (response, j) => order.map((k) => {
-        const id = A.ids[k];
-        const kb = bRowOfA.get(id);
-        const row = A.rows[k];
+        const sample = A.sampleAt[k];
+        const id = A.ids[sample];
+        const row = A.rows[sample];
+        const kb = placeInB.get(A.splitAt[k] * dataset.rows + row);
         const weight = weights ? weights[row] : 1;
         const reference = observed[row * q + j];
         const predictionA = valuesA[k * q + j];
@@ -922,10 +973,11 @@ export function functions({ Dataset, FittedPipeline, MODELS, PatworksError, STEP
           id,
           ...(specimens ? { specimenId: specimens[row] } : {}),
           ...(batches ? { batch: batches[row] } : {}),
-          rowA: k,
-          rowB: kb,
-          split: foldsA[k] + 1,
-          candidateSplit: foldsB[kb] + 1,
+          rowA: sample,
+          rowB: B.sampleAt[kb],
+          split: A.splitAt[k] + 1,
+          candidateSplit: B.splitAt[kb] + 1,
+          ...Object.fromEntries(numbered.map(([key, name]) => [key, called[A.splitAt[k]][name]])),
           response,
           observed: reference,
           predictionA,
@@ -940,8 +992,10 @@ export function functions({ Dataset, FittedPipeline, MODELS, PatworksError, STEP
         ...(batches ? { batch: batches[A.rows[k]] } : {}),
         rowA: k,
         rowB: bRowOfA.get(id),
-        testAppearances: 1,
+        testAppearances: A.testCounts[k],
       }));
+      const again = A.testCounts.filter((count) => count > 1).length;
+      const warnings = again && !numBootstraps ? [`${again} of the ${A.ids.length} samples were tested more than once: the ${order.length} pairs are of ${A.testCounts.filter(Boolean).length} samples (uniqueSamples), and predictions of one sample are not independent. For an interval give numBootstraps and bootstrapUnit, which draws a sample with all its predictions.`] : [];
 
       await extras();
       // Every response by itself: the same draws for each, as PATworks' (one stream, the same seed).
@@ -1033,6 +1087,7 @@ export function functions({ Dataset, FittedPipeline, MODELS, PatworksError, STEP
         bootstrapUnit: unit,
         confidence,
         seed,
+        ...(warnings.length ? { warnings } : {}),
       };
     };
     return viaCopies(run, this, args);

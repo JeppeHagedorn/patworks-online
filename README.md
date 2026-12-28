@@ -9451,9 +9451,13 @@ r.summary[0].deltaRMSE; r.intervals;        // DeltaRMSE, DeltaMAE, DeltaBias wi
   PATworks' own message comes first.
 - `pairedModelComparison(dataset, a, b, options)` ports
   `pairedModelComparison`: `a` and `b` are both `crossValidate` or
-  `nestedValidate` results on the same folds, or both predictions `{ ids,
-  values }` (any row order); the dataset gives the reference values by id.
-  Each held-out prediction is paired by sample and split; `summary` has
+  `nestedValidate` results on the same folds or splits, or both predictions
+  `{ ids, values }` (any row order); the dataset gives the reference values by id.
+  Each held-out prediction is paired by sample and split, also of repeats,
+  hold-outs and time windows (`crossValidate({ splits })`): the test,
+  training and gap rows of the splits must agree, in any order, and repeats
+  of one split need their `repeat` and `fold`, which `makeSplits` gives.
+  `coverage` then says how often each sample was tested; `summary` has
   both models' RMSE, MAE, bias (prediction − reference), SEP, Syx and slope
   and the differences B − A, `bySpecimen` and `byBatch` the same per
   `specimenIds` / `batches` (labels per row, or `true` for the dataset's
@@ -9471,7 +9475,7 @@ Checked against two references (`tools/check_uncertainty.mjs`,
 `tests/uncertainty_reference.rs`): the runnable cases of PATworks' tests
 (`ConformalExpansionTest`, `CalibrationTransferDiagnosticsTest`,
 `PairedModelComparisonTest`, `NativeBootstrapTest`; 6 conformal, 11
-limitOfDetection, 5 paired-comparison and 9 bootstrap cases, transcribed
+limitOfDetection, 8 paired-comparison and 9 bootstrap cases, transcribed
 by `tools/extract_uncertainty_fixtures.py` with their tolerances, all met
 with at least ten times margin), and an independent NumPy/SciPy
 recomputation from the definitions on beer (`tools/make_uncertainty_reference.py`):
@@ -12007,10 +12011,13 @@ identifiers. Indices and fold numbers are 0-based.
   `numBootstraps` is capped at 5,592,405 (three differences per draw within
   the 2²⁴ values, 128 MiB, that `regressionStatistics` and
   `randomizationTest` keep at most: a browser tab's memory); PATworks has
-  no cap. `limitOfDetection` adds `calibrationMatchesFit` and `warnings`. `crossValidate({ splits })` results of designs that are not partitions
-  (repeats, holdouts, time windows with gaps) are refused
-  (`PAIR_EVIDENCE`), so PATworks' cases of repeated and embargoed splits
-  are not ported.
+  no cap. `limitOfDetection` adds `calibrationMatchesFit` and `warnings`. Of a
+  design of splits, both runs of `pairedModelComparison` must be of the
+  given dataset, in its order (`PAIR_ALIGNMENT`): `CandidateSampleInfo` for
+  another order has no counterpart. `split` and `candidateSplit` count from
+  1, `repeat` and `foldInRepeat` are those of the splits, from 0. Two runs on
+  folds, or one on folds and one on splits, pair by their rows whatever
+  repeats and folds are called. `warnings` is not in PATworks.
 - **Augmentation draws Gaussian noise differently.** MATLAB's `randn` on an
   `mt19937ar` stream is its Ziggurat, whose exact algorithm is not
   published, so it cannot be reproduced and checked bit for bit. The port

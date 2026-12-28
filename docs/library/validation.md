@@ -841,13 +841,13 @@ if (!byBatch && new Set(cal.groups).size > 1) print(`The samples count one by on
 - Title: Compare two models
 - Stage: validate
 - Purpose: Gives the difference in RMSE, MAE and bias between two models on the same samples, with an interval.
-- Use it when: A new preprocessing or model has a lower RMSECV, and you ask whether other samples of the same kind would agree. Both are cross-validated on the same folds, so that each sample is its own comparison. A negative deltaRMSE favours the second. Resample what is independent: whole batches, or specimens when scans were repeated. The interval says how large the gain may be, which a p-value does not.
+- Use it when: A new preprocessing or model has a lower RMSECV, and you ask whether other samples of the same kind would agree. Both are cross-validated on the same folds, or splits of makeSplits (repeats, time windows), so that each sample is its own comparison. A negative deltaRMSE favours the second. Resample what is independent: whole batches, or specimens when scans were repeated. The interval says how large the gain may be, which a p-value does not.
 - Not when: The second model is the best of many you tried: it was chosen because it did well on these samples, so its gain is too large and the interval does not know it. Judge the search with nestedValidate, or on new samples. The interval keeps both models as they were fitted and only draws other samples to judge them. With few batches it is too narrow: 5 are few. An interval that holds 0 does not prove that the models are equal.
 - Also called: better, significance, difference, paired, bootstrap, which model
 - Needs: response
 - Model: crossValidate
 - Compare with: randomizationTest, nestedValidate, compareChallenges, writePairedModelReport
-- Evidence: uncertainty_patworks.json#paired.cases[bootstrapDrawsWholeUnitsAndIsPaired]; uncertainty_reference.json#paired; check_responses.mjs[externalDataMatchByScanAndUseBothPredictions] two responses in PATworks' test
+- Evidence: uncertainty_patworks.json#paired.cases[bootstrapDrawsWholeUnitsAndIsPaired]; uncertainty_patworks.json#paired.splits; uncertainty_reference.json#paired; check_responses.mjs[externalDataMatchByScanAndUseBothPredictions] two responses in PATworks' test
 
 | Option | What it does | Unit | Default | Start with |
 | --- | --- | --- | --- | --- |

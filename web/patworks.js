@@ -9767,7 +9767,7 @@ function splitNumber(value, name, min, max = Number.MAX_SAFE_INTEGER) {
   return value;
 }
 
-/** A design's splits checked as validateSplits checks them: 0-based rows, or one boolean per row. */
+/** A design's splits checked as validateSplits checks them: 0-based rows, or one boolean per row; `repeat` and `fold` of makeSplits stay. */
 function checkedSplits(list, n, id = "patworks:modelSelection:InvalidSplits") {
   if (!Array.isArray(list) || !list.length) throw splitError(id, "Splits must be a nonempty list of { trainIndices, testIndices }.");
   const rows = (value, allowEmpty) => {
@@ -9791,6 +9791,11 @@ function checkedSplits(list, n, id = "patworks:modelSelection:InvalidSplits") {
       const gap = rows(s.gapIndices, true);
       if (gap.some((i) => inTest.has(i) || inTrain.has(i))) throw splitError(id, "Gap rows overlap training or test rows.");
       out.gapIndices = gap;
+    }
+    for (const name of ["repeat", "fold"]) {
+      if (s[name] === undefined || s[name] === null) continue;
+      if (!Number.isInteger(s[name]) || s[name] < 0) throw splitError(id, `${name} of a split must be a whole number from 0; got ${shown(s[name])}.`);
+      out[name] = s[name];
     }
     return out;
   });
@@ -12619,7 +12624,7 @@ export function mccvOutlierMap(...args) {
 // validation-studies.js, which loads with the first call; what the methods of a
 // fitted pipeline and the precision report take too is here.
 
-const studyPart = laterPart("The functions that challenge and compare models", () => import("./validation-studies.js"), () => ({ Dataset, FittedPipeline, MODELS, PatworksError, STEP_ERROR, alignedResponses, chainPayloadWithGroups, checkConfidence, checkReferences, core, engineJSON, extras, filledAnew, fitChain, frozenCopy, isPipelineTemplate, labelsOf, matlabNumberLabel, matrixInput, namedLabels, oneOf, oneResponseModel, onlyOptions, pfail, pooledRMSE, precisionCall, preprocessError, probability, refuseClassifierModel, requireFinite, resolvePlan, rowLabels, rowsOf2, sameAxis, shown, sortedCodes, sprintfG, stableCodes, uncertaintyError, uncertaintyFailure, unpack, validationCall, validationError, validationJSON, vfail, viaCopies, viaExtras, wholeNumber, withY, workflowOptions, xengine }));
+const studyPart = laterPart("The functions that challenge and compare models", () => import("./validation-studies.js"), () => ({ Dataset, FittedPipeline, MODELS, PatworksError, STEP_ERROR, alignedResponses, chainPayloadWithGroups, checkConfidence, checkReferences, checkedSplits, core, engineJSON, extras, filledAnew, fitChain, frozenCopy, isPipelineTemplate, labelsOf, matlabNumberLabel, matrixInput, namedLabels, oneOf, oneResponseModel, onlyOptions, pfail, pooledRMSE, precisionCall, preprocessError, probability, refuseClassifierModel, requireFinite, resolvePlan, rowLabels, rowsOf2, sameAxis, shown, sortedCodes, sprintfG, stableCodes, uncertaintyError, uncertaintyFailure, unpack, validationCall, validationError, validationJSON, vfail, viaCopies, viaExtras, wholeNumber, withY, workflowOptions, xengine }));
 
 // MATLAB's sprintf("%.<precision>g", x).
 const sprintfG = (x, precision = 6) => (Number.isNaN(x) ? "NaN" : !Number.isFinite(x) ? (x > 0 ? "Inf" : "-Inf") : x === 0 ? "0" : formatG(x, precision));
@@ -14895,7 +14900,7 @@ Object.defineProperty(FittedPipeline.prototype, "filters", {
 /** PATworks' column names of the pairedModelComparison tables, in its order (the result's camelCase keys mapped). */
 const PAIRED_REPORT_COLUMNS = [
   ["id", "SampleID"], ["specimenId", "SpecimenID"], ["batch", "Batch"], ["rowA", "OriginalRowA"], ["rowB", "OriginalRowB"], ["testAppearances", "TestAppearances"],
-  ["split", "Split"], ["candidateSplit", "CandidateSplit"], ["response", "Response"], ["metric", "Metric"], ["estimate", "Estimate"], ["lower", "Lower"], ["upper", "Upper"],
+  ["split", "Split"], ["candidateSplit", "CandidateSplit"], ["repeat", "Repeat"], ["foldInRepeat", "FoldInRepeat"], ["response", "Response"], ["metric", "Metric"], ["estimate", "Estimate"], ["lower", "Lower"], ["upper", "Upper"],
   ["clusters", "Clusters"], ["validReplicates", "ValidReplicates"], ["observed", "Observed"], ["predictionA", "PredictionA"], ["predictionB", "PredictionB"], ["weight", "Weight"],
   ["included", "Included"], ["appearances", "Appearances"], ["uniqueSamples", "UniqueSamples"], ["pairs", "Pairs"], ["missingPairs", "MissingPairs"],
   ["zeroWeightPairs", "ZeroWeightPairs"], ["weightSum", "WeightSum"], ["rmseA", "RMSE_A"], ["rmseB", "RMSE_B"], ["deltaRMSE", "DeltaRMSE"], ["maeA", "MAE_A"],
