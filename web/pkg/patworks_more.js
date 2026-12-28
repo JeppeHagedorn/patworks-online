@@ -2220,6 +2220,35 @@ export class LatentModel {
         }
     }
     /**
+     * The limits of T2, Q and DModX with Q and DModX from the rows `x`: see
+     * `ModelLimits::numbers`.
+     * @param {Float64Array} x
+     * @param {number} rows
+     * @param {boolean} mean_centered
+     * @param {number} confidence
+     * @returns {Float64Array}
+     */
+    outlierLimits(x, rows, mean_centered, confidence) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passArrayF64ToWasm0(x, wasm.__wbindgen_export_1);
+            const len0 = WASM_VECTOR_LEN;
+            wasm.latentmodel_outlierLimits(retptr, this.__wbg_ptr, ptr0, len0, rows, mean_centered, confidence);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            var r3 = getDataViewMemory0().getInt32(retptr + 4 * 3, true);
+            if (r3) {
+                throw takeObject(r2);
+            }
+            var v2 = getArrayF64FromWasm0(r0, r1).slice();
+            wasm.__wbindgen_export_0(r0, r1 * 8, 8);
+            return v2;
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
      * @returns {string}
      */
     searchDetails() {

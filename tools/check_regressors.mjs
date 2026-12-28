@@ -706,6 +706,31 @@ for (const s of reference.sbc) {
   const label = `SBC(${JSON.stringify({ ...s.options, analyteSpectrum: undefined })})`;
   check(`${label}: coefficients / max|b|`, absWorst(f.details.coef, s.coef) / top, 1e-8);
   check(`${label}: test predictions`, relWorst((await f.predict(test)).values, s.predictions), 1e-8);
+  // NoiseLoadings: unit directions at right angles that the covariance of the (scaled) noise only stretches, by the eigenvalues; and the coefficients are made of them.
+  const V = f.noiseLoadings;
+  const { noiseEigenvalues, noiseMean, numNoiseComponentsFitted: k } = f.details;
+  const [n, p] = [cal.rows, cal.cols];
+  const direction = (a) => Float64Array.from({ length: p }, (_, j) => V[j * k + a]);
+  const dot = (a, b) => a.reduce((sum, v, j) => sum + v * b[j], 0);
+  const spread = Float64Array.from({ length: p }, (_, j) => (s.options.scale ? Math.sqrt(cal.ids.reduce((sum, _, i) => sum + (cal.X[i * p + j] - noiseMean[j]) ** 2, 0) / (n - 1)) : 1));
+  const centred = cal.ids.map((_, i) => Float64Array.from({ length: p }, (_, j) => (cal.X[i * p + j] - noiseMean[j]) / spread[j]));
+  const all = Array.from({ length: k }, (_, a) => direction(a));
+  let [orthogonal, stretched] = [0, 0];
+  all.forEach((v, a) => {
+    for (let b = 0; b <= a; b++) orthogonal = Math.max(orthogonal, Math.abs(dot(v, all[b]) - Number(a === b)));
+    const t = centred.map((row) => dot(row, v));
+    const image = Float64Array.from({ length: p }, (_, j) => centred.reduce((sum, row, i) => sum + (row[j] * t[i]) / (n - 1), 0));
+    stretched = Math.max(stretched, absWorst(image, v.map((x) => x * noiseEigenvalues[a])) / noiseEigenvalues[0]);
+  });
+  check(`${label}: ${k} noise loadings of length 1 at right angles`, V.length === p * k ? orthogonal : Infinity, 1e-12);
+  check(`${label}: the covariance of the noise stretches each by its eigenvalue`, stretched, 1e-12);
+  if (s.options.numNoiseComponents) {
+    const g = Float64Array.from(s.options.analyteSpectrum, (v, j) => v / spread[j]);
+    const raw = Float64Array.from({ length: p }, (_, j) => all.reduce((sum, v, a) => sum + (v[j] * dot(v, g)) / noiseEigenvalues[a], 0));
+    check(`${label}: the coefficients from the loadings (Marbach 2005)`, relWorst(raw.map((v, j) => v / dot(g, raw) / spread[j]), f.details.coef), 1e-9);
+  }
+  f.dispose();
+  truth(`${label}: the loadings go with dispose()`, (() => { try { return Boolean(f.noiseLoadings) && false; } catch (error) { return error.code === "STALE_HANDLE"; } })());
 }
 {
   const target = new pw.Dataset({ ...test, X: Float64Array.from(test.X, (v) => v * 1.03 + 0.02) });

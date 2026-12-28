@@ -346,7 +346,7 @@ print(`error of the other half ${judged[0]}; with a band of something new ${judg
 | --- | --- | --- | --- |
 | analyteSpectrum | What one unit of the analyte adds to a spectrum, one value for each channel, preprocessed like the noise spectra | | measured difference, or pure spectrum per unit |
 | regularization | Even noise added to every channel, as a share of the mean variance of the noise spectra | share | 1e-4, then factors of 10 |
-| numNoiseComponents | Keeps only this many main directions of the noise and throws the rest away, whatever regularization says; 0 keeps all | directions | 0 |
+| numNoiseComponents | Keeps only this many main directions of the noise and throws the rest away, whatever regularization says; 0 keeps all. noiseLoadings of the fitted model has them | directions | 0 |
 | center | Subtracts the mean noise spectrum | | true |
 | scale | Divides each channel by its SD in the noise spectra | | false |
 | concentrationOffset | Amount that all noise spectra hold; it is added to every result | response | 0 |

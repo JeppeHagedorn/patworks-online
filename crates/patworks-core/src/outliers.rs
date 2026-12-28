@@ -340,6 +340,20 @@ pub(crate) fn box_limit([t1, t2, _]: [f64; 3], confidence: f64) -> f64 {
     t2 / t1 * chi2_quantile(confidence, t1 * t1 / t2)
 }
 
+/// The limits of Q (Jackson-Mudholkar, Box's chi-square, percentile) from the
+/// residuals of the calibration rows `x`.
+fn q_limits(residual: &Mat, x: &Mat, confidence: f64) -> [f64; 3] {
+    let percentile = linear_percentile(&row_sums_of_squares(residual), confidence);
+    match residual_thetas(residual, x) {
+        Some((thetas, unit)) => [
+            ldexp(jackson_mudholkar_thetas(thetas, confidence), unit),
+            ldexp(box_limit(thetas, confidence), unit),
+            percentile,
+        ],
+        None => [f64::NAN, f64::NAN, percentile],
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum QLimit {
     JacksonMudholkar,
@@ -376,16 +390,7 @@ impl QResiduals {
         check_confidence(confidence)?;
         check_calibration(xcal)?;
         model.check(xcal)?;
-        let residual = model.residual(xcal)?;
-        let percentile = linear_percentile(&row_sums_of_squares(&residual), confidence);
-        Ok(match residual_thetas(&residual, xcal) {
-            Some((thetas, unit)) => [
-                ldexp(jackson_mudholkar_thetas(thetas, confidence), unit),
-                ldexp(box_limit(thetas, confidence), unit),
-                percentile,
-            ],
-            None => [f64::NAN, f64::NAN, percentile],
-        })
+        Ok(q_limits(&model.residual(xcal)?, xcal, confidence))
     }
 
     pub fn statistics(&self, model: Latent, x: &Mat) -> Result<Vec<f64>> {
@@ -486,33 +491,51 @@ impl DModX {
         check_confidence(confidence)?;
         check_calibration(xcal)?;
         model.check(xcal)?;
-        let residual = model.residual(xcal)?;
+        Ok(Self::of_residuals(
+            &model.residual(xcal)?,
+            model.num_components(),
+            mean_centered,
+            confidence,
+        ))
+    }
+
+    /// From the residuals of the calibration rows of a model of `components`.
+    fn of_residuals(
+        residual: &Mat,
+        components: usize,
+        mean_centered: bool,
+        confidence: f64,
+    ) -> Self {
         let train_sse: f64 = residual.data.iter().map(|v| v * v).sum();
-        let a = model.num_components() as f64;
-        let variable_degrees = model.input_width() as f64 - a;
-        let sample_degrees = xcal.rows as f64 - a - f64::from(u8::from(mean_centered));
+        let a = components as f64;
+        let variable_degrees = residual.cols as f64 - a;
+        let sample_degrees = residual.rows as f64 - a - f64::from(u8::from(mean_centered));
         let critical_value = f_quantile(
             confidence,
             variable_degrees,
             sample_degrees * variable_degrees,
         )
         .sqrt();
-        Ok(DModX {
+        DModX {
             confidence,
             mean_centered,
             train_sse,
-            calibration_rows: xcal.rows,
+            calibration_rows: residual.rows,
             critical_value,
             variable_degrees,
             sample_degrees,
-        })
+        }
     }
 
     /// Per row; with `workset`, scaled by sqrt(N/(N - A - A0)) for rows that
     /// are themselves the calibration rows (PATworks `Workset=true`).
     pub fn statistics(&self, model: Latent, x: &Mat, workset: bool) -> Result<Vec<f64>> {
         model.check(x)?;
-        let residual = model.residual(x)?;
+        Ok(self.of_q(&row_sums_of_squares(&model.residual(x)?), workset))
+    }
+
+    /// The same from the Q residuals of the rows.
+    fn of_q(&self, q: &[f64], workset: bool) -> Vec<f64> {
         let model_variance = self.train_sse / (self.sample_degrees * self.variable_degrees);
         let factor = if workset {
             if self.sample_degrees > 0.0 {
@@ -523,13 +546,75 @@ impl DModX {
         } else {
             1.0
         };
-        Ok(row_sums_of_squares(&residual)
-            .into_iter()
+        q.iter()
             .map(|sse| {
                 let ratio = (sse / self.variable_degrees) / model_variance;
                 (if ratio < 0.0 { f64::NAN } else { ratio.sqrt() }) * factor
             })
-            .collect())
+            .collect()
+    }
+}
+
+/// The limits of T², Q and DModX of one model, for statistics that are at
+/// hand: all that `HotellingT2`, `QResiduals` and `DModX` learn from the
+/// calibration rows.
+#[derive(Clone, Debug)]
+pub struct ModelLimits {
+    /// T² for a new row and for a calibration row, Q by Jackson-Mudholkar, by
+    /// Box's chi-square and by the percentile, DModX.
+    pub limits: [f64; 6],
+    pub dmodx: DModX,
+}
+
+impl ModelLimits {
+    /// Of a PCA (or PLS, PCR), with Q and DModX from the rows `xcal`, those
+    /// it was fitted on or others.
+    pub fn fit(model: Latent, xcal: &Mat, mean_centered: bool, confidence: f64) -> Result<Self> {
+        let t2 = HotellingT2::fit(model, confidence)?;
+        model.check(xcal)?;
+        Self::of_residuals(
+            &model.residual(xcal)?,
+            xcal,
+            [t2.prediction_limit, t2.calibration_limit],
+            model.num_components(),
+            mean_centered,
+            confidence,
+        )
+    }
+
+    /// From the residuals of `xcal` and the limits of T² (new row,
+    /// calibration row).
+    pub(crate) fn of_residuals(
+        residual: &Mat,
+        xcal: &Mat,
+        t2: [f64; 2],
+        components: usize,
+        mean_centered: bool,
+        confidence: f64,
+    ) -> Result<Self> {
+        check_confidence(confidence)?;
+        check_calibration(xcal)?;
+        let [jackson, chi_square, percentile] = q_limits(residual, xcal, confidence);
+        let dmodx = DModX::of_residuals(residual, components, mean_centered, confidence);
+        let last = dmodx.critical_value;
+        Ok(ModelLimits {
+            limits: [t2[0], t2[1], jackson, chi_square, percentile, last],
+            dmodx,
+        })
+    }
+
+    /// The six limits, then what DModX of a row takes beside its Q: the sum
+    /// of squares of the calibration residuals, the degrees of freedom of the
+    /// variables and of the samples, and the calibration rows.
+    pub fn numbers(&self) -> Vec<f64> {
+        let d = &self.dmodx;
+        let scale = [
+            d.train_sse,
+            d.variable_degrees,
+            d.sample_degrees,
+            d.calibration_rows as f64,
+        ];
+        [&self.limits[..], &scale].concat()
     }
 }
 

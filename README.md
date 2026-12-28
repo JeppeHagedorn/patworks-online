@@ -2887,7 +2887,9 @@ response or [several](#several-responses), the others one.
   covariance `S` of spectra in which the analyte does not vary (plus
   `regularization · trace(S)/p`; `numNoiseComponents` leading directions, 0
   for every stable one), so that `g'b = 1`; `concentrationOffset` is the
-  noise spectra's concentration.
+  noise spectra's concentration. `noiseLoadings` of the fitted model has the
+  directions it kept, variables × directions, strongest first as
+  `details.noiseEigenvalues`: what the model is protected against, to look at.
 - **DomainInvariantPLS** (Nikzad-Langerodi et al. 2018, 2020) shrinks each
   PLS weight vector away from directions whose variance differs between the
   labelled source and the unlabelled target: `w ← V diag(1 / (1 + γ|λ| /
@@ -4868,7 +4870,7 @@ steps, a regressor and a classifier) is registered in a copy of `web/` and
 runs in `fit`, `predict`, `crossValidate`, the searches, recipes and saved
 files, with its models refitted in every fold and freed after it.
 
-The third module is 1147 kB of WebAssembly (416 kB gzipped) and 239 kB of bindings (written here by `tools/build.sh`).
+The third module is 1151 kB of WebAssembly (418 kB gzipped) and 240 kB of bindings (written here by `tools/build.sh`).
 
 <!-- ---- envelope -->
 ### The predictor envelope

@@ -485,6 +485,16 @@ impl RegressorModel {
         ]))
     }
 
+    /// Of an SBC the directions of the noise that it keeps, variables x
+    /// directions, row-major; else empty.
+    #[wasm_bindgen(getter, js_name = noiseLoadings)]
+    pub fn noise_loadings(&self) -> Vec<f64> {
+        match &self.0 {
+            Inner::Sbc(m) => m.noise_loadings.data.clone(),
+            _ => Vec::new(),
+        }
+    }
+
     /// The fitted model's properties as JSON (PATworks' names, camelCase).
     pub fn details(&self) -> String {
         match &self.0 {

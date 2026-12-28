@@ -896,6 +896,8 @@ pub struct FittedChain {
     /// Every selector and filter, those of branches at their place.
     pub selectors: Vec<SelectorFit>,
     pub filters: Vec<FilterFit>,
+    /// The columns that reached the last PCA, for `split_scores`.
+    before_scores: Option<Layout>,
 }
 
 /// Sum of squares of `x` about its column means.
@@ -1334,6 +1336,7 @@ impl Chain {
         let mut items = Vec::with_capacity(self.items.len());
         let mut selectors = Vec::new();
         let mut filters: Vec<FilterFit> = Vec::new();
+        let mut before_scores = None;
         for item in &self.items {
             let input = current.as_ref().unwrap_or(x);
             match item {
@@ -1451,6 +1454,7 @@ impl Chain {
                     crate::compose::require_finite("PCA", input)?;
                     let fitted = crate::pca_model::PcaModel::fit(input, options)?;
                     let (out, _) = fitted.transform(input, None)?;
+                    before_scores = Some(state.layout.clone());
                     state = state.computed((0..out.cols).map(|a| format!("pca{a}")).collect());
                     items.push(FittedItem::Pca(Box::new(fitted)));
                     current = Some(out);
@@ -1488,6 +1492,7 @@ impl Chain {
                 layout: state.layout,
                 selectors,
                 filters,
+                before_scores,
             },
             out,
         ))
@@ -1577,12 +1582,15 @@ impl FittedChain {
     }
 
     /// A chain that ends in a PCA as the steps before it, for `transform` and
-    /// `portable_stages` alone (what the outputs are is that of the whole), and
-    /// the PCA: an exported program has it as its model.
+    /// `portable_stages` alone, with the columns that reach the PCA as its
+    /// layout, and the PCA: an exported program has it as its model.
     pub fn split_scores(&self) -> Option<(FittedChain, crate::pca_model::PcaModel)> {
         let mut before = self.clone();
         match before.items.pop() {
-            Some(FittedItem::Pca(model)) => Some((before, *model)),
+            Some(FittedItem::Pca(model)) => {
+                before.layout = before.before_scores.take()?;
+                Some((before, *model))
+            }
             _ => None,
         }
     }

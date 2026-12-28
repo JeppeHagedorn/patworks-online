@@ -15696,7 +15696,7 @@ export function sbc(options = {}) {
   });
 }
 
-/** A fitted SBC or DomainInvariantPLS: details, predict(dataset), dispose(). */
+/** A fitted SBC or DomainInvariantPLS: details, predict(dataset), dispose(); of an SBC also noiseLoadings. */
 class FittedStandalone {
   constructor(kind, model, dataset, prepared) {
     this.modelType = kind;
@@ -15729,6 +15729,12 @@ class FittedStandalone {
       throw regressorError(error, "PREDICT_FAILED");
     }
     return new Predictions(dataset.ids.slice(), Float64Array.from(values), this.responseName, this.responseUnit);
+  }
+
+  /** NoiseLoadings of an SBC: the directions of the noise that its model keeps, the strongest first (details.noiseEigenvalues), variables x directions, row-major; after `scale` in units of the scaled variables. Their signs mean nothing. */
+  get noiseLoadings() {
+    if (!this.model) throw new PatworksError("STALE_HANDLE", "This fitted model was disposed.");
+    return this.modelType === "SBC" ? this.model.noiseLoadings : undefined;
   }
 
   dispose() {

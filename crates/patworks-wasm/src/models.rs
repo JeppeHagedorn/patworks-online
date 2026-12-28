@@ -111,8 +111,74 @@ fn latent_blocks(shape: [usize; 3], blocks: [&[f64]; 9]) -> Vec<f64> {
     [&head[..], &blocks.concat()].concat()
 }
 
+/// The two blocks of a PLS from their scores, and the scores of responses.
+macro_rules! block_methods {
+    ($model:ident, |$m:ident| $y:expr, |$n:ident| $pls:expr) => {
+        #[wasm_bindgen]
+        impl $model {
+            /// `PLS.inverseTransform`: the rows of the spectra as the model
+            /// takes them from n x `columns` scores, at most A.
+            #[wasm_bindgen(js_name = inverseTransform)]
+            pub fn inverse_transform(&self, scores: &[f64], columns: f64) -> Result<Vec<f64>, JsError> {
+                let $n = self;
+                let m = $pls;
+                let back = core::pls2::from_scores(&score_rows(scores, columns)?, &m.x_loadings, &m.x_std, &m.x_mean);
+                Ok(back.map_err(js_error)?.data)
+            }
+
+            /// Its second output: the responses (of a PLS-DA the class
+            /// indicators), n x q, from response scores.
+            #[wasm_bindgen(js_name = inverseResponses)]
+            pub fn inverse_responses(&self, scores: &[f64], columns: f64) -> Result<Vec<f64>, JsError> {
+                let $m = self;
+                let (loadings, std, mean) = $y;
+                let back = core::pls2::from_scores(&score_rows(scores, columns)?, &loadings, &std, &mean);
+                Ok(back.map_err(js_error)?.data)
+            }
+
+            /// The second output of `PLS.transform`: n x A scores of the
+            /// n x q responses `y`, NaN for a row with a NaN.
+            #[wasm_bindgen(js_name = responseScores)]
+            pub fn response_scores(&self, y: &[f64]) -> Result<Vec<f64>, JsError> {
+                let $m = self;
+                let (loadings, std, mean) = $y;
+                let y = score_rows(y, loadings.rows as f64)?;
+                Ok(core::pls2::response_scores(&y, &loadings, &mean, &std).data)
+            }
+        }
+    };
+}
+
+/// `values` as rows of `columns`.
+fn score_rows(values: &[f64], columns: f64) -> Result<Mat, JsError> {
+    let columns = whole("columns", columns, 1)?;
+    matrix_of(values, (values.len() / columns) as f64, columns as f64)
+}
+
+fn responses_of(m: &core::Pls2) -> (&Mat, &[f64], &[f64]) {
+    (&m.y_loadings, &m.y_std, &m.y_mean)
+}
+
+block_methods!(
+    PlsModel,
+    |m| (
+        Mat::new(1, m.0.num_components, m.0.y_loadings.clone()).map_err(js_error)?,
+        [m.0.y_std],
+        [m.0.y_mean]
+    ),
+    |m| &m.0
+);
+block_methods!(Pls2Model, |m| responses_of(&m.0), |m| &m.0);
+block_methods!(PlsdaModel, |m| responses_of(&m.0.pls), |m| &m.0.pls);
+
 #[wasm_bindgen]
 impl PlsdaModel {
+    /// Of the class indicators: prediction = row . coef + intercept.
+    #[wasm_bindgen(getter)]
+    pub fn intercept(&self) -> Vec<f64> {
+        self.0.pls.intercept.clone()
+    }
+
     /// As that of `PlsModel`; the Y loadings are classes x A.
     #[wasm_bindgen(js_name = latentState)]
     pub fn latent_state(&self) -> Vec<f64> {
@@ -324,6 +390,15 @@ impl PcaEstimator {
         numbers.extend(d.q_residuals);
         numbers.extend(d.hotelling_t2);
         Ok(out(numbers, vec![u8::from(d.ill_conditioned)], String::new()))
+    }
+
+    /// The limits of T², Q and DModX with Q and DModX from the rows `x`:
+    /// see `ModelLimits::numbers`.
+    #[wasm_bindgen(js_name = outlierLimits)]
+    pub fn outlier_limits(&self, x: &[f64], rows: f64, mean_centered: bool, confidence: f64) -> Result<Vec<f64>, JsError> {
+        let x = matrix_of(x, rows, self.width())?;
+        let limits = core::outliers::ModelLimits::fit(Latent::Pca(&self.0.pca), &x, mean_centered, confidence);
+        Ok(limits.map_err(js_error)?.numbers())
     }
 
     /// modelContributions of complete rows (the layout of

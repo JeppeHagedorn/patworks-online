@@ -19,6 +19,7 @@
 use crate::error::{Error, Result};
 use crate::linear::spacing;
 use crate::matrix::{dot, Mat};
+use crate::outliers::{check_confidence, hotelling_limits, ModelLimits};
 use crate::pca::{Pca, Solver};
 use crate::regressors::linalg::{frobenius, matmul, mul_bt, transpose};
 use crate::sort::order_by_f64_keys;
@@ -535,6 +536,17 @@ impl LatentProjection {
             &crate::regressors::linalg::standardize(x, &self.mean, &self.scale),
             &self.projection,
         ))
+    }
+
+    /// The limits of T², Q and DModX (`HotellingT2`, `QResiduals`, `DModX`):
+    /// T² sums over every component, as the metric of the scores has full
+    /// rank; Q and DModX are set by the rows `xcal`.
+    pub fn limits(&self, xcal: &Mat, mean_centered: bool, confidence: f64) -> Result<ModelLimits> {
+        check_confidence(confidence)?;
+        let k = self.num_components();
+        let (own, new) = hotelling_limits(self.scores.rows, k, confidence);
+        let residual = self.diagnostics(xcal)?.residuals;
+        ModelLimits::of_residuals(&residual, xcal, [new, own], k, mean_centered, confidence)
     }
 
     /// Rows from scores.
