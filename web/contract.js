@@ -139,7 +139,7 @@ export const STEPS = {
   WaveletDenoiser: smoother,
   // It drops the columns at the ends its window does not reach, or pads them with NaN.
   SIMCADerivative: { ...smoother, output: (s) => (is(s.paddingMode, "nan") ? "same" : "subset") },
-  EISC: { ...smoother, learns: ifEmpty("constituentSpectra", "y", "x"), response: ifEmpty("constituentSpectra", "numeric", "none"), responses: SO_FAR },
+  EISC: { ...smoother, learns: ifEmpty("constituentSpectra", "y", "x"), response: ifEmpty("constituentSpectra", "numeric", "none"), responses: "several" },
   OPLEC: { ...smoother, learns: "y", response: "numeric" },
   SpectralBandFeatures: { ...smoother, output: "features", axis: "gone" },
   BackgroundFit: smoother,

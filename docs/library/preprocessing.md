@@ -611,12 +611,12 @@ print(`DO fitted once on all samples: ${await best(once)}, not a fair number: it
 - Title: EISC
 - Stage: preprocess
 - Purpose: Inverse scatter correction with wavelength terms; uses the response unless pure spectra are given.
-- Use it when: Scatter changes along the axis, as with powders and whole grains, and SNV or MSC leaves a slope or a curve. The spectrum of the constituent is taken into account, so that chemical differences are not corrected away.
+- Use it when: Scatter changes along the axis, as with powders and whole grains, and SNV or MSC leaves a slope or a curve. The spectrum of the constituent is taken into account, so that chemical differences are not corrected away. Of several responses it estimates a spectrum for each.
 - Not when: You have no reference values and no pure spectra. Without pure spectra it learns from the reference values, so it must be fitted again in every fold, as a pipeline does. A high order bends into broad bands and removes signal; try 1 before 2, and compare with EMSC, which needs no reference values.
 - Also called: extended inverted signal correction, inverse msc, scatter, pedersen
 - Needs: response
 - Compare with: EMSC, MSC, OPLEC, SNV
-- Evidence: smoothers_patworks.json#cases[eisc_known_constituent]; smoothers_reference.json#pipelines[eisc_pls_beer]
+- Evidence: smoothers_patworks.json#cases[eisc_known_constituent]; smoothers_reference.json#pipelines[eisc_pls_beer]; responses_reference.json#moreSteps.eisc
 
 | Option | What it does | Unit | Start with |
 | --- | --- | --- | --- |

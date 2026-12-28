@@ -66,21 +66,22 @@ pub enum Algorithm {
     Ikpls1,
     /// Algorithm 2 ("ikpls2"): forms X'X once, faster when n >> p.
     Ikpls2,
+    /// "simpls" (de Jong 1993), with several responses a model of its own:
+    /// [`crate::pls2_algorithms`].
+    Simpls,
+    /// "dspls" (Andersson 2009): the model of IKPLS with orthonormal scores.
+    Dspls,
 }
 
 impl Algorithm {
-    /// PATworks' `Algorithm` option: 1, 2, "ikpls1" or "ikpls2" (any case).
-    /// "simpls" and "dspls" are PATworks algorithms not ported here.
+    /// PATworks' `Algorithm` option: 1, 2, "ikpls1", "ikpls2", "simpls" or
+    /// "dspls" (any case).
     pub fn parse(value: &str) -> Result<Self> {
         match value.trim().to_ascii_lowercase().as_str() {
             "1" | "ikpls1" => Ok(Self::Ikpls1),
             "2" | "ikpls2" => Ok(Self::Ikpls2),
-            "simpls" | "dspls" => Err(Error::new(
-                "patworks:regression:InvalidAlgorithm",
-                format!(
-                    "Algorithm \"{value}\" is not ported; use 1 (\"ikpls1\") or 2 (\"ikpls2\")."
-                ),
-            )),
+            "simpls" => Ok(Self::Simpls),
+            "dspls" => Ok(Self::Dspls),
             _ => Err(Error::new(
                 "patworks:regression:InvalidAlgorithm",
                 "Algorithm must be 1 (\"ikpls1\"), 2 (\"ikpls2\"), \"simpls\", or \"dspls\".",
@@ -88,11 +89,14 @@ impl Algorithm {
         }
     }
 
-    /// 1 or 2.
+    /// 1 or 2, and 3 and 4 for "simpls" and "dspls", which have no number in
+    /// PATworks.
     pub fn number(self) -> usize {
         match self {
             Self::Ikpls1 => 1,
             Self::Ikpls2 => 2,
+            Self::Simpls => 3,
+            Self::Dspls => 4,
         }
     }
 }
@@ -155,6 +159,9 @@ pub struct Pls2 {
     pub explained_y_variance_ratio: Vec<f64>,
     /// Components extracted before a stopping rule fired.
     pub max_stable_components: usize,
+    /// How many of the responses are independent (at least 1): see
+    /// [`Pls2::coefficient_rank`].
+    pub response_rank: usize,
 }
 
 impl Pls2 {
@@ -202,11 +209,16 @@ impl Pls2 {
                 "Spectra and responses must be finite (no NaN or Inf).",
             ));
         }
+        if matches!(algorithm, Algorithm::Simpls | Algorithm::Dspls) {
+            return Ok(crate::pls2_algorithms::fit_orthonormal(x, y, options));
+        }
         let eps = f64::EPSILON;
 
         // preparePLSBlocks: centre, optionally autoscale (std with n - 1).
         let (xc, x_mean, x_std) = prepare_block(x, scale);
         let (yc, y_mean, y_std) = prepare_block(y, scale);
+
+        let response_rank = independent_columns(y, &yc, &y_std);
 
         // S = X'Y (p x q, row-major) of the centred data; only S is deflated.
         let mut cross = vec![0.0; p * q];
@@ -223,8 +235,8 @@ impl Pls2 {
         let initial_norm =
             cross_norm.max(4.0 * (n as f64).sqrt() * norm(&xc.data) * norm(&mean_ratio));
         let gram = match algorithm {
-            Algorithm::Ikpls1 => Vec::new(),
             Algorithm::Ikpls2 => gram_matrix(&xc),
+            _ => Vec::new(),
         };
 
         let mut weights: Vec<Vec<f64>> = Vec::with_capacity(count);
@@ -259,7 +271,7 @@ impl Pls2 {
 
             // Step 3: t't (a squared norm) and X't.
             let (score, score_norm, hx) = match algorithm {
-                Algorithm::Ikpls1 => {
+                Algorithm::Ikpls1 | Algorithm::Simpls | Algorithm::Dspls => {
                     let score: Vec<f64> = (0..n).map(|i| dot(xc.row(i), &rotation)).collect();
                     let score_norm = dot(&score, &score);
                     (Some(score), score_norm, None)
@@ -408,12 +420,24 @@ impl Pls2 {
             explained_x_variance_ratio: explained_x,
             explained_y_variance_ratio: explained_y,
             max_stable_components: stable,
+            response_rank,
         })
     }
 
     /// Number of variables the model was fitted on (PATworks `NumFeaturesIn`).
     pub fn num_features(&self) -> usize {
         self.x_mean.len()
+    }
+
+    /// The most independent rows that `coef` can have: one for each component,
+    /// and one for each response that is no sum of multiples of the others. The
+    /// coefficients are linear in the centred responses, so a third that is 100
+    /// minus the other two adds no direction. It is counted in the responses:
+    /// in the coefficients of more components than the spectra have real
+    /// directions its rounding is magnified and no longer looks like one. For
+    /// [`crate::feature_selection::pooled_selectivity_ratios`].
+    pub fn coefficient_rank(&self) -> usize {
+        self.max_stable_components.min(self.response_rank)
     }
 
     /// Number of responses q (PATworks `NumResponses`).
@@ -708,7 +732,7 @@ impl Pls2 {
 
 /// Centre (and with `scale` autoscale, std with n - 1; one for constant
 /// columns and deviations at or below eps) as `preparePLSBlocks`.
-fn prepare_block(block: &Mat, scale: bool) -> (Mat, Vec<f64>, Vec<f64>) {
+pub(crate) fn prepare_block(block: &Mat, scale: bool) -> (Mat, Vec<f64>, Vec<f64>) {
     let (n, width) = (block.rows, block.cols);
     let mean = block.column_means();
     let std = if scale {
@@ -727,8 +751,47 @@ fn prepare_block(block: &Mat, scale: bool) -> (Mat, Vec<f64>, Vec<f64>) {
     (centred, mean, std)
 }
 
+/// How many columns of the responses `y` are independent, but for a constant
+/// (at least 1), from the centred block `yc` and its scales. The columns are
+/// brought to norm one, so units do not matter. A combination `v` of them is
+/// taken for zero when it is no larger than the rounding of the values that go
+/// into it: `max(n, q) eps (s_1 + sum_k |v_k| max|y_k| / ||yc_k||)`. A sum that
+/// holds to two decimals only is far above that, and counts.
+pub(crate) fn independent_columns(y: &Mat, yc: &Mat, scales: &[f64]) -> usize {
+    let (n, q) = (y.rows, y.cols);
+    if q == 1 {
+        return 1;
+    }
+    let unit = n.max(q) as f64 * f64::EPSILON;
+    let mut block = Mat::zeros(n, q);
+    let mut rounding = vec![0.0; q];
+    for k in 0..q {
+        let column = yc.column(k);
+        // (By its largest value first: no overflow, whatever the unit.)
+        let peak = column.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+        let largest = y.column(k).iter().fold(0.0f64, |m, v| m.max(v.abs())) / scales[k];
+        // A constant column is rounding alone: it stays zero.
+        if peak > unit * largest {
+            let size = norm(&column.iter().map(|v| v / peak).collect::<Vec<f64>>());
+            rounding[k] = largest / peak / size;
+            for (i, v) in column.iter().enumerate() {
+                block.data[i * q + k] = v / peak / size;
+            }
+        }
+    }
+    let svd = svd_econ(&block);
+    let independent = (0..svd.s.len())
+        .filter(|&c| {
+            let v = svd.v.column(c);
+            let of_values: f64 = v.iter().zip(&rounding).map(|(v, r)| v.abs() * r).sum();
+            svd.s[c] > unit * (svd.s[0] + of_values)
+        })
+        .count();
+    independent.max(1)
+}
+
 /// `X' * v` for row-major X.
-fn xt_times(x: &Mat, v: &[f64]) -> Vec<f64> {
+pub(crate) fn xt_times(x: &Mat, v: &[f64]) -> Vec<f64> {
     let mut out = vec![0.0; x.cols];
     for (i, scale) in v.iter().enumerate().take(x.rows) {
         for (o, value) in out.iter_mut().zip(x.row(i)) {
@@ -779,9 +842,9 @@ fn gram_matrix(x: &Mat) -> Vec<f64> {
     g
 }
 
-struct Direction {
+pub(crate) struct Direction {
     /// p unit weight.
-    weight: Vec<f64>,
+    pub(crate) weight: Vec<f64>,
     /// `||S c||` (q < p) or `||S||` (q = 1); unused for q >= p.
     weight_norm: f64,
     /// Unit dominant eigenvector `c` of `S'S` (q < p only).
@@ -793,7 +856,7 @@ struct Direction {
 /// Unit weight `w`, the dominant left singular vector of `S` (p x q), from
 /// the smaller Gram eigenproblem, or `None` when the dominant singular value
 /// is negligible against `reference` (`dominantDirection` in fitIKPLS.m).
-fn dominant_direction(
+pub(crate) fn dominant_direction(
     s: &[f64],
     p: usize,
     q: usize,
@@ -875,7 +938,7 @@ fn dominant_direction(
 /// the squared entries of the convergence test neither overflow nor
 /// underflow for data in any units (X and Y of order 1e+-40 give Gram
 /// entries beyond 1e+-154, whose squares do), as LAPACK scales internally.
-fn dominant_eigenpair(mut a: Vec<f64>, k: usize) -> (f64, Vec<f64>) {
+pub(crate) fn dominant_eigenpair(mut a: Vec<f64>, k: usize) -> (f64, Vec<f64>) {
     let largest = a.iter().fold(0.0f64, |m, v| m.max(v.abs()));
     let exponent = if largest > 0.0 && largest.is_finite() {
         largest.log2().floor() as i32
@@ -1490,8 +1553,9 @@ mod tests {
         let mut bad = y.clone();
         bad.data[4] = f64::NAN;
         assert_eq!(fit(&x, &bad, 2), "MATLAB:validators:mustBeFinite");
+        assert_eq!(Algorithm::parse("simpls").unwrap(), Algorithm::Simpls);
         assert_eq!(
-            Algorithm::parse("simpls").unwrap_err().id,
+            Algorithm::parse("simpel").unwrap_err().id,
             "patworks:regression:InvalidAlgorithm"
         );
         assert_eq!(Algorithm::parse("IKPLS2").unwrap(), Algorithm::Ikpls2);

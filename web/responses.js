@@ -7,7 +7,8 @@
 // pcr(), mlr() and lssvm() learn each response by itself, from one
 // decomposition of the spectra (PCR.m, MLR.m, LSSVM.m): here they are a model of
 // the engine for each, with the bits of a fit on that response alone.
-// knnRegression() averages the references of the same neighbours.
+// knnRegression() averages the references of the same neighbours, and
+// kernelPls() and locallyWeightedPls() have latent variables for all, as pls().
 //
 // One response keeps the code it had in patworks.js. It comes here with a
 // reference that is missing (missingY: "omit"), and for a cross-validation over
@@ -15,7 +16,7 @@
 // one response are in contract.js.
 
 /** The functions, made with what they take from patworks.js, which is the caller. */
-export function functions({ checkFoldGroups, checkSplitGroups, classMetric, ClassPredictions, heldLabels, nativeScore, requireClasses, SCORINGS, unassignedHeld, ClassifierPipeline, Dataset, FittedNeighborRegression, FittedPipeline, FittedRegressor, MODELS, PatworksError, Predictions, checkAxis, checkComponents, checkDataset, checkInput, checkModelData, core, countedResponses, crossValidateOptions, cvCode, cvScorer, declared, emLog, emStages, engineCall, errorOption, estimatorRows, evaluate, exportsWaiting, extraPart, filterWarnings, fitPreprocessing, fitRegressorModel, foldDesign, frozenCopy, gappedModels, groupSpellingWarnings, heldOut, heldOutRows, imputationOf, influenceOf, interpolation, keepRows, keepsGaps, laterFiles, leakWarnings, METRIC_NAMES, missingFitOptions, modelError, modelsCall, modelWithGaps, nativeError, NO_CURVE, onceHere, oneBeside, onlyOptions, pipeline, planOf, pooledRMSE, predictedValues, readInfluence, recordCalibrationDigest, refitFailure, refitFolds, regressorError, resolvePlan, responsePositions, rowBlock, rowsApart, rowsOf2, outlierTable, scoredCV, scoreResponse, scriptName, setLayout, SPLIT_KEYS, splitDesign, splitError, splitOnly, studentizedOf, unstable, viaCopies, withGaps, workflowFolds, xengine }) {
+export function functions({ checkFoldGroups, checkSplitGroups, classMetric, ClassPredictions, heldLabels, nativeScore, requireClasses, SCORINGS, unassignedHeld, ClassifierPipeline, Dataset, FittedNeighborRegression, FittedPipeline, FittedRegressor, MODELS, PLS_ALGORITHMS, PatworksError, Predictions, checkAxis, checkComponents, checkDataset, checkInput, checkModelData, core, countedResponses, crossValidateOptions, cvCode, cvScorer, declared, emLog, emStages, engineCall, errorOption, estimatorRows, evaluate, exportsWaiting, extraPart, filterWarnings, fitPreprocessing, fitRegressorModel, foldDesign, frozenCopy, gappedModels, groupSpellingWarnings, heldOut, heldOutRows, imputationOf, influenceOf, interpolation, keepRows, kernelTable, keepsGaps, laterFiles, leakWarnings, METRIC_NAMES, missingFitOptions, modelError, modelsCall, modelWithGaps, nativeError, NO_CURVE, onceHere, oneBeside, onlyOptions, pipeline, planOf, pooledRMSE, predictedValues, readInfluence, recordCalibrationDigest, refitFailure, refitFolds, regressorError, resolvePlan, responsePositions, rowBlock, rowsApart, rowsOf2, outlierTable, scoredCV, scoreResponse, scriptName, setLayout, SPLIT_KEYS, splitDesign, splitError, splitOnly, studentizedOf, unstable, viaCopies, withGaps, workflowFolds, xengine }) {
   /** What predictions of several responses can do. (It inherits from Predictions, so that a copy of an argument keeps it.) */
   const severalPredictions = Object.create(Predictions.prototype, {
     response: {
@@ -82,8 +83,8 @@ export function functions({ checkFoldGroups, checkSplitGroups, classMetric, Clas
 
   /** The engine's model of a pls() step on the prepared rows `X`: one set of latent variables for all the responses of `Y`. */
   const fitPls2 = (step, X, Y, rows, cols, q) => {
-    const algorithm = step.algorithm === "ikpls2" ? 2 : 1;
-    if (!keepsGaps(step)) return xengine().Pls2Model.fit(X, Y, rows, cols, q, step.components, step.scale, algorithm);
+    const algorithm = step.algorithm ?? "ikpls1";
+    if (!keepsGaps(step)) return xengine().Pls2Model.fit(X, Y, rows, cols, q, step.components, step.scale, PLS_ALGORITHMS.indexOf(algorithm) + 1);
     return modelWithGaps(xengine().GappedPls2.fit(X, rows, cols, Y, q, step.components, step.scale, algorithm, JSON.stringify(missingFitOptions("pls()", step))), (handle) => handle.plain());
   };
 
@@ -353,10 +354,7 @@ export function functions({ checkFoldGroups, checkSplitGroups, classMetric, Clas
      * of every response, any other row may lack some.
      */
     async sampleDiagnostics(dataset, options = {}) {
-      const { response = 0, ...others } = options;
-      if (typeof response !== "string" && !Number.isInteger(response)) throw new PatworksError("INVALID_OPTION", `response of sampleDiagnostics() must be the name of a response or its place, counted from 0; got ${JSON.stringify(response)}.`);
-      const [at] = responsePositions(this, response);
-      return { response: this.responseNames[at], ...(await outlierTable(this, dataset, others, at)) };
+      return tableOf(this, options, (others, at) => outlierTable(this, dataset, others, at));
     }
 
     /**
@@ -372,6 +370,14 @@ export function functions({ checkFoldGroups, checkSplitGroups, classMetric, Clas
       const byResponse = () => rowsOf2(responseLoadings, responseNames.length, found.components.length);
       return { ...found, responseLoadings: byResponse(), rawResponseLoadings: byResponse(), responseNames };
     }
+  }
+
+  /** sampleDiagnostics() of `fitted` for the response that `options` names: `table(others, at)` makes it, of the other options and the place of that response. */
+  async function tableOf(fitted, options, table) {
+    const { response = 0, ...others } = options;
+    if (typeof response !== "string" && !Number.isInteger(response)) throw new PatworksError("INVALID_OPTION", `response of sampleDiagnostics() must be the name of a response or its place, counted from 0; got ${JSON.stringify(response)}.`);
+    const [at] = responsePositions(fitted, response);
+    return { response: fitted.responseNames[at], ...(await table(others, at)) };
   }
 
   /** influenceOf() for every response of `fitted`: what they share, and perResponse. */
@@ -413,8 +419,10 @@ export function functions({ checkFoldGroups, checkSplitGroups, classMetric, Clas
   }
 
   /**
-   * A fitted lssvm() of several responses: that of one, which predicts a row of
-   * values. `details` has what all share, { kind, solver, fittedKernelScale,
+   * A fitted lssvm(), kernelPls() or locallyWeightedPls() of several responses:
+   * that of one, which predicts a row of values. `details` of a kernelPls() has
+   * yMean and dualCoefficients for each of them, in their order, the rest as of
+   * one. That of an lssvm() has what all share, { kind, solver, fittedKernelScale,
    * xMean, xScale }, and perResponse, an entry for each with what is its own:
    * { response, alpha, bias, looResiduals, looPredictions, press, rmseLoo, coef,
    * intercept }.
@@ -424,16 +432,29 @@ export function functions({ checkFoldGroups, checkSplitGroups, classMetric, Clas
       super(steps, model, dataset.response(0), prepared);
       ofAll(this, dataset);
     }
+
+    /** Of locallyWeightedPls(): `predictions` row by row, rows x responses, and responseNames; the neighbours and weights are the same for all. */
+    async localDetails(dataset) {
+      return { ...(await super.localDetails(dataset)), responseNames: this.responseNames };
+    }
+
+    /** Of kernelPls(): the table of one response, `response` as with pls() of several. */
+    async sampleDiagnostics(dataset, options = {}) {
+      return tableOf(this, options, (others, at) => kernelTable(this, dataset, others, at));
+    }
   }
 
   /** How each model learns several responses: its fit on the prepared rows, the class of what is fitted, and how an error of the engine is typed. */
   const separately = (run, Fitted, failed) => ({ fit: (step, X, data, cols) => new ModelPerResponse(data, (y) => run(step, X, y, data.rows, cols)), Fitted, failed });
   const linear = separately((step, ...given) => core.REGRESSIONS[step.op].fit(xengine(), step, ...given), FittedSeveralPipeline, modelError);
+  const joint = { fit: (step, X, { Y, rows, responseNames }, cols) => fitRegressorModel(step, X, Y, rows, cols, [], responseNames.length), Fitted: FittedSeveralRegressor, failed: (error, fallback, data) => regressorError(error, fallback, data) };
   const LEARNERS = {
     pls1: { fit: (step, X, data, cols) => fitPls2(step, X, data.Y, data.rows, cols, data.responseNames.length), Fitted: FittedSeveralPipeline, failed: modelError },
     pcr: linear,
     mlr: linear,
-    LSSVM: separately(fitRegressorModel, FittedSeveralRegressor, (error, fallback, data) => regressorError(error, fallback, data)),
+    KernelPLS: joint,
+    LocallyWeightedPLS: joint,
+    LSSVM: separately(fitRegressorModel, FittedSeveralRegressor, joint.failed),
     knnRegression: {
       fit: (step, X, { Y, rows, responseNames }, cols) => xengine().KnnRegressorModel.fit(X, Y, rows, cols, responseNames.length, step.neighbors, step.distance, step.distanceWeight, step.scale, step.regularization),
       Fitted: FittedSeveralNeighborRegression,

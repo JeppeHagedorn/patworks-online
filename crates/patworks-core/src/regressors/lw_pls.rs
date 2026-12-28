@@ -1,5 +1,5 @@
 //! `patworks.regression.LocallyWeightedPLS` (LW-PLS, just-in-time
-//! modelling), one response.
+//! modelling), one response or several.
 //!
 //! Fit stores the centred (optionally autoscaled) calibration spectra and
 //! the distance space: the scores of a global PLS model ("scores") or the
@@ -9,15 +9,20 @@
 //! the k nearest calibration rows of each new row (Euclidean, about the
 //! mean calibration row, ties in row order), weights them
 //! `w = exp(-(d - min d) / (std(d) phi))` (Kim et al. 2011, 2013) and fits a
-//! weighted NIPALS PLS1 on them, stopping early when the weighted data run
-//! out of rank.
+//! weighted NIPALS PLS on them, stopping early when the weighted data run
+//! out of rank. Several responses share it: the global model is a PLS2, and
+//! the direction of a local component is the leading left singular vector of
+//! the weighted covariance `X' W Y`.
 
 use super::linalg::{cholesky_upper, column_means, column_scales, solve_rt, standardize, std_vec};
-use super::{check_features, check_two_rows, check_xy};
+use super::{check_features, check_responses, check_two_rows};
 use crate::error::{Error, Result};
 use crate::knn::euclidean;
 use crate::matrix::{dot, Mat};
 use crate::pls::Pls;
+use crate::pls2::{Pls2, Pls2Options};
+use crate::supervised_pipeline::one_column;
+use crate::svd::svd_econ;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DistanceSpace {
@@ -53,12 +58,41 @@ impl Default for LwPlsOptions {
     }
 }
 
+/// The PLS model whose scores measure the distances.
+#[derive(Clone, Debug)]
+pub enum GlobalModel {
+    One(Pls),
+    Several(Pls2),
+}
+
+impl GlobalModel {
+    fn fit(x: &Mat, y: &Mat, count: usize, scale: bool) -> Result<GlobalModel> {
+        if y.cols == 1 {
+            return Pls::fit(x, &y.data, count, scale).map(GlobalModel::One);
+        }
+        let options = Pls2Options {
+            num_components: count,
+            scale,
+            ..Pls2Options::default()
+        };
+        Pls2::fit(x, y, &options).map(GlobalModel::Several)
+    }
+
+    pub fn transform(&self, x: &Mat) -> Result<Mat> {
+        match self {
+            GlobalModel::One(model) => model.transform(x),
+            GlobalModel::Several(model) => model.transform(x),
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct LwPls {
     pub options: LwPlsOptions,
-    pub global_model: Option<Pls>,
+    pub global_model: Option<GlobalModel>,
     pub training_x: Mat,
-    pub training_y: Vec<f64>,
+    /// n x q responses.
+    pub training_y: Mat,
     pub x_mean: Vec<f64>,
     pub x_scale: Vec<f64>,
     /// Calibration rows in the (whitened) distance space.
@@ -71,6 +105,7 @@ pub struct LwPls {
 /// Predictions with what each local model used.
 #[derive(Clone, Debug)]
 pub struct LwPrediction {
+    /// Every response of every row, row by row.
     pub values: Vec<f64>,
     /// m x k 0-based calibration rows, nearest first.
     pub neighbor_indices: Vec<Vec<usize>>,
@@ -149,7 +184,13 @@ fn covariance(x: &Mat) -> Mat {
 }
 
 impl LwPls {
+    /// Fit one response.
     pub fn fit(x: &Mat, y: &[f64], options: &LwPlsOptions) -> Result<LwPls> {
+        LwPls::fit_responses(x, &one_column(y), options)
+    }
+
+    /// Fit the n x q responses `y` together.
+    pub fn fit_responses(x: &Mat, y: &Mat, options: &LwPlsOptions) -> Result<LwPls> {
         if options.num_components < 1 {
             return Err(Error::new(
                 "MATLAB:validators:mustBePositive",
@@ -175,7 +216,7 @@ impl LwPls {
                 "NumGlobalComponents must be empty or a positive integer.",
             ));
         }
-        check_xy(x, y)?;
+        check_responses(x, y)?;
         let (n, p) = (x.rows, x.cols);
         check_two_rows(n)?;
         let limit = (n - 1).min(p);
@@ -209,7 +250,7 @@ impl LwPls {
                         format!("NumGlobalComponents must not exceed min(samples-1, variables) = {limit}."),
                     ));
                 }
-                let model = Pls::fit(x, y, count, options.scale)?;
+                let model = GlobalModel::fit(x, y, count, options.scale)?;
                 let scores = model.transform(x)?;
                 (Some(model), scores)
             }
@@ -226,7 +267,7 @@ impl LwPls {
             options: options.clone(),
             global_model,
             training_x,
-            training_y: y.to_vec(),
+            training_y: y.clone(),
             x_mean,
             x_scale,
             coordinates,
@@ -258,7 +299,7 @@ impl LwPls {
         let (neighbors, distances) = neighbor_search(&coordinates, &self.coordinates, k);
         let phi = self.options.localization;
         let mut out = LwPrediction {
-            values: Vec::with_capacity(x.rows),
+            values: Vec::with_capacity(x.rows * self.training_y.cols),
             neighbor_indices: neighbors.clone(),
             weights: Vec::with_capacity(x.rows),
             effective_num_neighbors: Vec::with_capacity(x.rows),
@@ -277,8 +318,10 @@ impl LwPls {
             };
             let index = &neighbors[r];
             let local_x = self.training_x.select_rows(index);
-            let local_y: Vec<f64> = index.iter().map(|&i| self.training_y[i]).collect();
-            let (value, used) = weighted_pls(
+            let local_y: Vec<Vec<f64>> = (0..self.training_y.cols)
+                .map(|k| index.iter().map(|&i| self.training_y.get(i, k)).collect())
+                .collect();
+            let (values, used) = weighted_pls(
                 z.row(r),
                 &local_x,
                 &local_y,
@@ -287,7 +330,7 @@ impl LwPls {
             );
             let sum: f64 = w.iter().sum();
             let sum_sq: f64 = w.iter().map(|v| v * v).sum();
-            out.values.push(value);
+            out.values.extend(values);
             out.effective_num_neighbors.push(sum * sum / sum_sq);
             out.num_components_used.push(used);
             out.weights.push(w);
@@ -330,8 +373,15 @@ pub fn neighbor_search(q: &Mat, r: &Mat, k: usize) -> (Vec<Vec<usize>>, Vec<Vec<
     (indices, distances)
 }
 
-/// Weighted NIPALS PLS1 of y on X with row weights w, applied to one query.
-fn weighted_pls(query: &[f64], x: &Mat, y: &[f64], w: &[f64], components: usize) -> (f64, usize) {
+/// Weighted NIPALS PLS of the columns of y on X with row weights w, applied
+/// to one query: its responses and the components used.
+fn weighted_pls(
+    query: &[f64],
+    x: &Mat,
+    y: &[Vec<f64>],
+    w: &[f64],
+    components: usize,
+) -> (Vec<f64>, usize) {
     let (n, p) = (x.rows, x.cols);
     let total: f64 = w.iter().sum();
     let mut x_mean = vec![0.0; p];
@@ -343,27 +393,51 @@ fn weighted_pls(query: &[f64], x: &Mat, y: &[f64], w: &[f64], components: usize)
     for m in &mut x_mean {
         *m /= total;
     }
-    let y_mean = w.iter().zip(y).map(|(a, b)| a * b).sum::<f64>() / total;
+    let y_mean: Vec<f64> = y
+        .iter()
+        .map(|column| w.iter().zip(column).map(|(a, b)| a * b).sum::<f64>() / total)
+        .collect();
     let mut xc = x.clone();
     for i in 0..n {
         for (v, m) in xc.row_mut(i).iter_mut().zip(&x_mean) {
             *v -= m;
         }
     }
-    let yc: Vec<f64> = y.iter().map(|v| v - y_mean).collect();
+    let yc: Vec<Vec<f64>> = y
+        .iter()
+        .zip(&y_mean)
+        .map(|(column, mean)| column.iter().map(|v| v - mean).collect())
+        .collect();
     let mut q: Vec<f64> = query.iter().zip(&x_mean).map(|(v, m)| v - m).collect();
     let mut prediction = y_mean;
     let mut used = 0;
     let mut first_norm: Option<f64> = None;
-    let wy: Vec<f64> = w.iter().zip(&yc).map(|(a, b)| a * b).collect();
+    let wy: Vec<Vec<f64>> = yc
+        .iter()
+        .map(|column| w.iter().zip(column).map(|(a, b)| a * b).collect())
+        .collect();
     for a in 0..components {
-        let covariance = super::linalg::at_v(&xc, &wy);
-        let magnitude = crate::matrix::norm(&covariance);
+        let covariance: Vec<Vec<f64>> = wy
+            .iter()
+            .map(|column| super::linalg::at_v(&xc, column))
+            .collect();
+        // With several responses the singular vector of the largest singular
+        // value, which is the norm of the covariance.
+        let (direction, magnitude) = if let [one] = &covariance[..] {
+            (one.clone(), crate::matrix::norm(one))
+        } else {
+            let svd = svd_econ(&Mat::from_columns(p, &covariance));
+            (svd.u.column(0), svd.s[0])
+        };
         let first = *first_norm.get_or_insert(magnitude);
         if !(magnitude > 1e-12 * first) || !(magnitude > 0.0) {
             break;
         }
-        let direction: Vec<f64> = covariance.iter().map(|v| v / magnitude).collect();
+        let direction = if yc.len() > 1 {
+            direction
+        } else {
+            direction.iter().map(|v| v / magnitude).collect()
+        };
         let t = super::linalg::a_v(&xc, &direction);
         let weighted: Vec<f64> = w.iter().zip(&t).map(|(a, b)| a * b).collect();
         let tt = dot(&t, &weighted);
@@ -374,9 +448,10 @@ fn weighted_pls(query: &[f64], x: &Mat, y: &[f64], w: &[f64], components: usize)
             .iter()
             .map(|v| v / tt)
             .collect();
-        let c = dot(&yc, &weighted) / tt;
         let score = dot(&q, &direction);
-        prediction += score * c;
+        for (value, column) in prediction.iter_mut().zip(&yc) {
+            *value += score * (dot(column, &weighted) / tt);
+        }
         for (v, l) in q.iter_mut().zip(&loading) {
             *v -= score * l;
         }

@@ -289,7 +289,7 @@ fn pca_missing_values_and_contributions_match_numpy_on_beer() {
         },
     )
     .unwrap();
-    let d = kernel_pls_sample_diagnostics(&model, &x, &y, &xt, &yt).unwrap();
+    let d = kernel_pls_sample_diagnostics(&model, &x, &y, &xt, &yt, 0).unwrap();
     let lev: Vec<f64> = d.rows.iter().map(|r| r.leverage).collect();
     assert!(rel(&lev, &numbers(get(kc, "leverage"))) <= 1e-8);
 }

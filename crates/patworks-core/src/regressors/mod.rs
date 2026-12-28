@@ -33,6 +33,19 @@ use crate::error::{Error, Result};
 use crate::matrix::Mat;
 
 /// Calibration rows and responses: finite, one response per row.
+/// [`check_xy`] for a matrix of responses, one row per input sample.
+pub(crate) fn check_responses(x: &Mat, y: &Mat) -> Result<()> {
+    let first = if y.cols == 0 { &[] } else { &y.data[..y.rows] };
+    check_xy(x, first)?;
+    if !y.is_finite() {
+        return Err(Error::new(
+            "MATLAB:validators:mustBeFinite",
+            "Value must be finite.",
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) fn check_xy(x: &Mat, y: &[f64]) -> Result<()> {
     if y.len() != x.rows {
         return Err(Error::new(

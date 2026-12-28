@@ -471,7 +471,8 @@ pub fn plsda_sample_diagnostics(
 }
 
 /// sampleDiagnostics of a KernelPLS model (the table layout; text
-/// "kernelpls"). `y_other` NaN for a row without a reference.
+/// "kernelpls") for the response in place `response` (from 1; none: the first),
+/// of which `y` and `y_other` are the references, NaN for a row without one.
 #[wasm_bindgen(js_name = kernelPlsSampleDiagnostics)]
 pub fn kernel_pls_sample_diagnostics(
     model: &RegressorModel,
@@ -481,7 +482,9 @@ pub fn kernel_pls_sample_diagnostics(
     other: &[f64],
     other_rows: f64,
     y_other: &[f64],
+    response: Option<f64>,
 ) -> Result<ModelsOutput, JsError> {
+    let response = whole("response", response.unwrap_or(1.0), 1)? - 1;
     let kernel = model.kernel_pls().ok_or_else(|| {
         js_error(core::Error::new(
             "patworks:diagnostics:UnsupportedModel",
@@ -490,7 +493,7 @@ pub fn kernel_pls_sample_diagnostics(
     })?;
     let p = kernel.x_mean.len() as f64;
     let (xt, xo) = (matrix_of(x, rows, p)?, matrix_of(other, other_rows, p)?);
-    let d = core::model_completions::kernel_pls_sample_diagnostics(kernel, &xt, y, &xo, y_other)
+    let d = core::model_completions::kernel_pls_sample_diagnostics(kernel, &xt, y, &xo, y_other, response)
         .map_err(js_error)?;
     let (numbers, codes) = pack_table(&d);
     Ok(out(numbers, codes, "kernelpls".into()))

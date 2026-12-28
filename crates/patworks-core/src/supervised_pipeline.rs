@@ -554,10 +554,16 @@ impl Selector {
         let one = || one_response(all()?, self.name());
         Ok(match self {
             Selector::FoldPls(f) => {
-                let fitted = f.fit(input, one()?)?;
+                let y = all()?;
+                let (scores, mask) = if y.cols > 1 {
+                    f.fit_several(input, y)?
+                } else {
+                    let fitted = f.fit(input, &y.data)?;
+                    (fitted.scores, fitted.mask)
+                };
                 SelectorFit {
-                    scores: fitted.scores,
-                    ..base("FoldPLSSelector", fitted.mask)
+                    scores,
+                    ..base("FoldPLSSelector", mask)
                 }
             }
             Selector::IntervalPls(i) => {
@@ -907,7 +913,7 @@ pub(crate) fn no_responses(step: &str) -> Error {
 }
 
 /// The one response of `y`, for a step that learns from no more.
-fn one_response<'a>(y: &'a Mat, step: &str) -> Result<&'a [f64]> {
+pub(crate) fn one_response<'a>(y: &'a Mat, step: &str) -> Result<&'a [f64]> {
     if y.cols == 1 {
         return Ok(&y.data);
     }
@@ -989,10 +995,7 @@ fn fit_smoother(
     state: &State,
 ) -> Result<(crate::smoothers::FittedSmoother, Mat, State)> {
     state.check_background(s)?;
-    let y = y
-        .filter(|_| s.needs_responses())
-        .map(|y| one_response(y, s.name()))
-        .transpose()?;
+    let y = y.filter(|_| s.needs_responses());
     let fitted = s
         .fit(input, y, state.layout.axis.as_deref())
         .map_err(|e| state.background_was_cut(e))?;
@@ -1900,7 +1903,7 @@ mod tests {
             .unwrap();
         assert_ne!(one.1, direct);
         // A step of one response refuses them, and never takes the first.
-        for step in ["FoldPLSSelector", "RecursivePLSSelector", "EISC", "OPLEC"] {
+        for step in ["IntervalPLSSelector", "RecursivePLSSelector", "OPLEC"] {
             let error = several(&format!(r#"[{{"step":"{step}"}}]"#)).unwrap_err();
             assert_eq!(error.id, "patworks:regression:ResponseSize", "{step}");
             assert!(error.message.starts_with(step), "{}", error.message);

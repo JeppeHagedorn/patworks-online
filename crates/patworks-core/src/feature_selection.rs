@@ -1,4 +1,4 @@
-//! Variable selection from a fitted PLS1 model: Variable Importance in
+//! Variable selection from a fitted PLS model: Variable Importance in
 //! Projection (VIP) and the selectivity ratio (SR). Ports of
 //! `+patworks/+featureSelection/VIPSelector.m`, `SRSelector.m` and their base
 //! `+internal/Selector.m`.
@@ -44,32 +44,57 @@
 //! finite (`MATLAB:validators:mustBeFinite`) or is empty
 //! (`MATLAB:validators:mustBeNonempty`) before checking its width.
 //!
-//! Not ported: several responses (pooled PLS2 VIP, PLS-DA), pipelines (pass
-//! the preprocessed data), feature names and metadata, and the
-//! `NoFeaturesSelected` warning (an empty selection is returned silently).
+//! **Several responses** (PLS2, PLS-DA): [`pooled_vip`] sums `SSY_a` over the
+//! responses, one VIP per variable; [`pooled_selectivity_ratios`] projects on
+//! the q regression vectors together. With one response both are the above.
+//!
+//! Not ported: pipelines (pass the preprocessed data), feature names and
+//! metadata, and the `NoFeaturesSelected` warning (an empty selection is
+//! returned silently).
 
 use crate::error::{Error, Result};
 use crate::linear::spacing;
 use crate::matrix::{dot, Mat};
 use crate::pls::Pls;
+use crate::pls2::Pls2;
+use crate::svd::svd_econ;
 
 /// VIP of every variable of a fitted PLS1 model (`VIPSelector.FeatureScores`).
 pub fn vip_scores(model: &Pls) -> Vec<f64> {
-    let p = model.x_weights.rows;
-    let count = model.num_components;
-    let component_ss: Vec<f64> = (0..count)
+    let component_ss = (0..model.num_components)
         .map(|a| {
             let t = model.x_scores.column(a);
             model.y_loadings[a] * model.y_loadings[a] * dot(&t, &t)
         })
-        .collect();
+        .collect::<Vec<f64>>();
+    vip_of(&model.x_weights, &component_ss)
+}
+
+/// VIP of every variable of a model of several responses, pooled over them
+/// (Wold, Johansson & Cocchi 1993): `SSY_a = sum_k q_ka^2 t_a't_a`, from
+/// `YLoadings` as the model holds them (of the scaled responses with Scale).
+pub fn pooled_vip(model: &Pls2) -> Vec<f64> {
+    let component_ss = (0..model.num_components)
+        .map(|a| {
+            let (q, t) = (model.y_loadings.column(a), model.x_scores.column(a));
+            dot(&q, &q) * dot(&t, &t)
+        })
+        .collect::<Vec<f64>>();
+    vip_of(&model.x_weights, &component_ss)
+}
+
+/// VIP from the unit weights and the response sum of squares of each component.
+fn vip_of(weights: &Mat, component_ss: &[f64]) -> Vec<f64> {
+    let p = weights.rows;
     let total: f64 = component_ss.iter().sum();
     (0..p)
         .map(|j| {
-            let numerator: f64 = (0..count)
-                .map(|a| {
-                    let w = model.x_weights.get(j, a);
-                    component_ss[a] * w * w
+            let numerator: f64 = component_ss
+                .iter()
+                .enumerate()
+                .map(|(a, ss)| {
+                    let w = weights.get(j, a);
+                    ss * w * w
                 })
                 .sum::<f64>()
                 * p as f64;
@@ -91,7 +116,94 @@ pub fn selectivity_ratios(model: &Pls, x: &Mat, center: bool) -> Result<Vec<f64>
 pub fn selectivity_ratios_of(coef: &[f64], x: &Mat, center: bool) -> Result<Vec<f64>> {
     check_matrix(x)?;
     check_width(x, coef.len())?;
-    // Scaled 2-norm, as MATLAB's norm: no overflow for large finite entries.
+    let direction = unit_directions(coef)?;
+    let data = projected_data(x, center)?;
+    let (n, p) = (x.rows, x.cols);
+    let scores: Vec<f64> = (0..n).map(|i| dot(data.row(i), &direction)).collect();
+    let tt = dot(&scores, &scores);
+    // numpyPinv of the n-by-1 scores: t'/(t't), or zeros when t is zero.
+    // Divide rather than multiply by 1/(t't): t't can be subnormal (X near
+    // 1e-155), where its reciprocal overflows.
+    let mut cross = vec![0.0; p];
+    let mut total = vec![0.0; p];
+    for (i, &t) in scores.iter().enumerate() {
+        for ((c, s), v) in cross.iter_mut().zip(total.iter_mut()).zip(data.row(i)) {
+            *c += v * t;
+            *s += v * v;
+        }
+    }
+    Ok(cross
+        .iter()
+        .zip(&total)
+        .map(|(c, s)| {
+            let loading = if tt > 0.0 { c / tt } else { 0.0 };
+            let explained = loading * loading * tt;
+            explained / (s - explained).max(spacing(*s))
+        })
+        .collect())
+}
+
+/// Selectivity ratio of every variable for a model of several responses:
+/// `coef` is q x p (`Estimator.Coef`), the scores `S = X Coef' / ||Coef||_F`,
+/// the loadings `X' pinv(S)'`. `S pinv(S)` is the projection on the left
+/// singular vectors `u_c` of S that `pinv` keeps, so
+/// `explained_j = sum_c (u_c' x_j)^2`.
+///
+/// `rank`: how many directions there can be, where that is known (PLS-DA:
+/// [`crate::plsda::Plsda::coefficient_rank`]; several responses:
+/// [`Pls2::coefficient_rank`]); singular values beyond it are
+/// rounding. PATworks' `numpyPinv` cuts at 1e-15 of the largest value, which
+/// rounding comes close to, and one direction too many changes the ratios
+/// altogether. The others are kept above `max(n, q) eps(largest)`, the rule of
+/// MATLAB's own `pinv`: without `rank` that is all there is, and it can miss
+/// the rounding of responses that depend on each other.
+pub fn pooled_selectivity_ratios(
+    coef: &Mat,
+    x: &Mat,
+    center: bool,
+    rank: Option<usize>,
+) -> Result<Vec<f64>> {
+    check_matrix(x)?;
+    check_width(x, coef.cols)?;
+    let (n, p, q) = (x.rows, x.cols, coef.rows);
+    let directions = Mat::new(q, p, unit_directions(&coef.data)?)?;
+    let data = projected_data(x, center)?;
+    let mut scores = Mat::zeros(n, q);
+    for i in 0..n {
+        for k in 0..q {
+            scores.data[i * q + k] = dot(data.row(i), directions.row(k));
+        }
+    }
+    let svd = svd_econ(&scores);
+    let floor = n.max(q) as f64 * spacing(svd.s[0]);
+    let mut explained = vec![0.0; p];
+    for c in (0..svd.s.len().min(rank.unwrap_or(q))).filter(|&c| svd.s[c] > floor) {
+        let mut cross = vec![0.0; p];
+        for (i, u) in svd.u.column(c).iter().enumerate() {
+            for (s, v) in cross.iter_mut().zip(data.row(i)) {
+                *s += u * v;
+            }
+        }
+        for (e, s) in explained.iter_mut().zip(&cross) {
+            *e += s * s;
+        }
+    }
+    let mut total = vec![0.0; p];
+    for i in 0..n {
+        for (s, v) in total.iter_mut().zip(data.row(i)) {
+            *s += v * v;
+        }
+    }
+    Ok(explained
+        .iter()
+        .zip(&total)
+        .map(|(e, s)| e / (s - e).max(spacing(*s)))
+        .collect())
+}
+
+/// The regression vectors over their Frobenius norm (a scaled 2-norm, as
+/// MATLAB's norm: no overflow for large finite entries).
+fn unit_directions(coef: &[f64]) -> Result<Vec<f64>> {
     let largest = coef.iter().fold(0.0_f64, |m, b| m.max(b.abs()));
     if coef.iter().any(|b| !b.is_finite()) || largest == 0.0 {
         return Err(Error::new(
@@ -100,6 +212,13 @@ pub fn selectivity_ratios_of(coef: &[f64], x: &Mat, center: bool) -> Result<Vec<
              so there is no target projection.",
         ));
     }
+    let unit: Vec<f64> = coef.iter().map(|b| b / largest).collect();
+    let unit_norm = dot(&unit, &unit).sqrt();
+    Ok(unit.iter().map(|b| b / unit_norm).collect())
+}
+
+/// The rows that are projected: `x`, centred on its column means when `center`.
+fn projected_data(x: &Mat, center: bool) -> Result<Mat> {
     let (n, p) = (x.rows, x.cols);
     // The ratios do not change when X is scaled, so far from 1 (beyond
     // 2^+-64) compute them on X times an exact power of two: near 1e-155,
@@ -128,31 +247,7 @@ pub fn selectivity_ratios_of(coef: &[f64], x: &Mat, center: bool) -> Result<Vec<
             }
         }
     }
-    let unit: Vec<f64> = coef.iter().map(|b| b / largest).collect();
-    let unit_norm = dot(&unit, &unit).sqrt();
-    let direction: Vec<f64> = unit.iter().map(|b| b / unit_norm).collect();
-    let scores: Vec<f64> = (0..n).map(|i| dot(data.row(i), &direction)).collect();
-    let tt = dot(&scores, &scores);
-    // numpyPinv of the n-by-1 scores: t'/(t't), or zeros when t is zero.
-    // Divide rather than multiply by 1/(t't): t't can be subnormal (X near
-    // 1e-155), where its reciprocal overflows.
-    let mut cross = vec![0.0; p];
-    let mut total = vec![0.0; p];
-    for (i, &t) in scores.iter().enumerate() {
-        for ((c, s), v) in cross.iter_mut().zip(total.iter_mut()).zip(data.row(i)) {
-            *c += v * t;
-            *s += v * v;
-        }
-    }
-    Ok(cross
-        .iter()
-        .zip(&total)
-        .map(|(c, s)| {
-            let loading = if tt > 0.0 { c / tt } else { 0.0 };
-            let explained = loading * loading * tt;
-            explained / (s - explained).max(spacing(*s))
-        })
-        .collect())
+    Ok(data)
 }
 
 /// `patworks.featureSelection.VIPSelector`: keep variables with VIP above
@@ -219,6 +314,24 @@ impl SrSelector {
     pub fn fit(&self, model: &Pls, x: &Mat) -> Result<FeatureSelection> {
         check_threshold(self.threshold)?;
         let scores = selectivity_ratios(model, x, self.center)?;
+        Ok(FeatureSelection::new(scores, self.threshold))
+    }
+}
+
+impl VipSelector {
+    /// [`VipSelector::select`] for a model of several responses.
+    pub fn select_pooled(&self, model: &Pls2) -> Result<FeatureSelection> {
+        check_threshold(self.threshold)?;
+        Ok(FeatureSelection::new(pooled_vip(model), self.threshold))
+    }
+}
+
+impl SrSelector {
+    /// [`SrSelector::fit`] for a model of several responses: `coef` and `rank`
+    /// as in [`pooled_selectivity_ratios`].
+    pub fn fit_pooled(&self, coef: &Mat, x: &Mat, rank: Option<usize>) -> Result<FeatureSelection> {
+        check_threshold(self.threshold)?;
+        let scores = pooled_selectivity_ratios(coef, x, self.center, rank)?;
         Ok(FeatureSelection::new(scores, self.threshold))
     }
 }

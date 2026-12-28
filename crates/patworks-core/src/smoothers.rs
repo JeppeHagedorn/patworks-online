@@ -37,6 +37,7 @@ use crate::json::Value;
 use crate::lstsq::Qr;
 use crate::matrix::Mat;
 use crate::preprocess::{PositionUnits, SmoothingLambda};
+use crate::supervised_pipeline::one_response;
 use crate::svd::{jacobi, svd_econ};
 use crate::vsn::{FittedVsn, Vsn, MOST_DRAWS};
 
@@ -1432,28 +1433,28 @@ fn require_monotonic(coordinates: &[f64]) -> Result<()> {
     }
 }
 
-/// The single response column of a supervised step
+/// The responses of a supervised step, one row per spectrum
 /// (`decomposition.internal.response`).
-fn response(x: &Mat, y: Option<&[f64]>) -> Result<Vec<f64>> {
+fn response<'a>(x: &Mat, y: Option<&'a Mat>) -> Result<&'a Mat> {
     let Some(y) = y else {
         return Err(Error::new(
             "patworks:preprocessing:MissingResponse",
             "This projection requires calibration responses Y.",
         ));
     };
-    if y.is_empty() {
+    if y.data.is_empty() {
         return Err(Error::new(
             "patworks:preprocessing:MissingResponse",
             "This projection requires calibration responses Y.",
         ));
     }
-    if y.iter().any(|v| !v.is_finite()) {
+    if !y.is_finite() {
         return Err(Error::new(
             "MATLAB:validators:mustBeFinite",
             "Responses must be finite.",
         ));
     }
-    if y.len() != x.rows {
+    if y.rows != x.rows {
         return Err(Error::new(
             "patworks:preprocessing:ResponseSize",
             "Y must contain one row per calibration spectrum.",
@@ -1465,7 +1466,7 @@ fn response(x: &Mat, y: Option<&[f64]>) -> Result<Vec<f64>> {
             "At least two calibration samples are required.",
         ));
     }
-    Ok(y.to_vec())
+    Ok(y)
 }
 
 // ------------------------------------------------------------------ spline
@@ -2650,7 +2651,7 @@ impl Smoother {
     pub fn fit(
         &self,
         x: &Mat,
-        y: Option<&[f64]>,
+        y: Option<&Mat>,
         data_axis: Option<&[f64]>,
     ) -> Result<FittedSmoother> {
         require_finite(x)?;
@@ -2955,31 +2956,26 @@ impl Smoother {
                         let y = response(x, y)?;
                         let first = eisc_state(&reference, polynomial.clone(), Vec::new());
                         let (corrected, _) = eisc_correct(&first, *order, x)?;
-                        let n = x.rows as f64;
-                        let y_mean = y.iter().sum::<f64>() / n;
-                        let yc: Vec<f64> = y.iter().map(|v| v - y_mean).collect();
                         let z_mean = corrected.column_means();
-                        // pinv of the centred response column.
-                        let norm2: f64 = yc.iter().map(|v| v * v).sum();
-                        let tolerance = x.rows as f64 * eps_of(norm2.sqrt());
-                        let inverse: Vec<f64> = if norm2.sqrt() > tolerance {
-                            yc.iter().map(|v| v / norm2).collect()
-                        } else {
-                            vec![0.0; x.rows]
-                        };
-                        vec![(0..p)
-                            .map(|j| {
-                                (0..x.rows)
-                                    .map(|i| inverse[i] * (corrected.get(i, j) - z_mean[j]))
-                                    .sum()
+                        // One spectrum per response: pinv(Yc) (Z - mean(Z)).
+                        centred_pinv(y)
+                            .iter()
+                            .map(|inverse| {
+                                (0..p)
+                                    .map(|j| {
+                                        (0..x.rows)
+                                            .map(|i| inverse[i] * (corrected.get(i, j) - z_mean[j]))
+                                            .sum()
+                                    })
+                                    .collect()
                             })
-                            .collect()]
+                            .collect()
                     }
                 };
                 eisc_state(&reference, polynomial, constituents)
             }
             Smoother::Oplec { num_components } => {
-                let y = response(x, y)?;
+                let y = one_response(response(x, y)?, self.name())?;
                 let j = *num_components;
                 if j >= x.rows.min(p) {
                     return Err(Error::new(
@@ -3004,7 +3000,7 @@ impl Smoother {
                     .collect();
                 let mut columns = scores.clone();
                 for t in &scores {
-                    columns.push(t.iter().zip(&y).map(|(a, b)| -b * a).collect());
+                    columns.push(t.iter().zip(y).map(|(a, b)| -b * a).collect());
                 }
                 let (_, _, right, _) = jacobi(columns, x.rows);
                 let solution = &right[right.len() - 1];
@@ -3114,6 +3110,29 @@ impl Smoother {
             state,
         })
     }
+}
+
+/// `pinv` of the centred responses, one row per response.
+fn centred_pinv(y: &Mat) -> Vec<Vec<f64>> {
+    let n = y.rows;
+    let mut columns: Vec<Vec<f64>> = (0..y.cols)
+        .map(|k| {
+            let column = y.column(k);
+            let mean = column.iter().sum::<f64>() / n as f64;
+            column.iter().map(|v| v - mean).collect()
+        })
+        .collect();
+    if columns.len() > 1 {
+        return pinv_rows(&columns, n);
+    }
+    let yc = columns.remove(0);
+    let norm2: f64 = yc.iter().map(|v| v * v).sum();
+    let tolerance = n as f64 * eps_of(norm2.sqrt());
+    vec![if norm2.sqrt() > tolerance {
+        yc.iter().map(|v| v / norm2).collect()
+    } else {
+        vec![0.0; n]
+    }]
 }
 
 fn eisc_state(reference: &[f64], polynomial: Vec<Vec<f64>>, constituents: Vec<Vec<f64>>) -> State {
@@ -4245,7 +4264,7 @@ mod tests {
         let wave = |phase: f64| (0..30).map(move |j| (0.5 * j as f64 + phase).sin());
         let good = Mat::new(3, 30, (0..3).flat_map(|i| wave(i as f64)).collect()).unwrap();
         let fitted = step(r#"{"step":"EISC","Order":0}"#);
-        let fitted = fitted.fit(&good, Some(&[1.0, 2.0, 4.0]), None).unwrap();
+        let fitted = fitted.fit(&good, Some(&crate::supervised_pipeline::one_column(&[1.0, 2.0, 4.0])), None).unwrap();
         let flat = std::iter::repeat_n(0.5, 30);
         let mixed = Mat::new(3, 30, wave(0.0).chain(wave(1.0)).chain(flat).collect()).unwrap();
         let error = fitted.transform(&mixed).unwrap_err();

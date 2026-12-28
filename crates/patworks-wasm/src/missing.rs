@@ -200,7 +200,8 @@ impl GappedPls {
 
 #[wasm_bindgen]
 impl GappedPls2 {
-    /// Fit the rows x `responses` matrix `y` (row-major); `algorithm` is 1 or 2.
+    /// Fit the rows x `responses` matrix `y` (row-major); `algorithm` as
+    /// PATworks' option.
     #[allow(clippy::too_many_arguments)]
     pub fn fit(
         x: &[f64],
@@ -210,13 +211,13 @@ impl GappedPls2 {
         responses: f64,
         num_components: f64,
         scale: bool,
-        algorithm_number: f64,
+        algorithm: &str,
         options_json: &str,
     ) -> Result<GappedPls2, JsError> {
         let o = core::Pls2Options {
             num_components: whole("num_components", num_components, 1)?,
             scale,
-            algorithm: algorithm(algorithm_number)?,
+            algorithm: core::pls2::Algorithm::parse(algorithm).map_err(js_error)?,
         };
         Gapped::<core::Pls2>::fit(&matrix_of(x, rows, cols)?, &matrix_of(y, rows, responses)?, &o, &options(options_json)?)
             .map(GappedPls2)

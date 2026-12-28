@@ -96,6 +96,14 @@ fn rows_of(m: &Mat) -> Value {
     Value::Array((0..m.rows).map(|i| numbers(m.row(i))).collect())
 }
 
+/// What each response has: of one its own, of several a list.
+fn per_response(count: usize, of: impl Fn(usize) -> Value) -> Value {
+    if count == 1 {
+        return of(0);
+    }
+    Value::Array((0..count).map(of).collect())
+}
+
 fn text(s: &str) -> Value {
     Value::String(s.to_string())
 }
@@ -139,7 +147,8 @@ impl RegressorModel {
             .map_err(js_error)
     }
 
-    /// KernelPLS; `kernel_scale` NaN is "auto".
+    /// KernelPLS; `kernel_scale` NaN is "auto". `y` holds `responses` values
+    /// a row (one unless given).
     #[wasm_bindgen(js_name = fitKernelPls)]
     #[allow(clippy::too_many_arguments)]
     pub fn fit_kernel_pls(
@@ -153,8 +162,10 @@ impl RegressorModel {
         degree_value: f64,
         offset: f64,
         scale: bool,
+        responses: Option<f64>,
     ) -> Result<RegressorModel, JsError> {
         let x = shaped(x, count("rows", rows, 0)?, count("cols", cols, 0)?)?;
+        let y = shaped(y, x.rows, count("responses", responses.unwrap_or(1.0), 1)?)?;
         let options = KernelPlsOptions {
             num_components: count("components", components, 1)?,
             kernel: KernelKind::parse(kernel, false).map_err(js_error)?,
@@ -163,7 +174,7 @@ impl RegressorModel {
             offset,
             scale,
         };
-        KernelPls::fit(&x, y, &options)
+        KernelPls::fit_responses(&x, &y, &options)
             .map(|m| RegressorModel(Inner::Kernel(m)))
             .map_err(js_error)
     }
@@ -200,7 +211,7 @@ impl RegressorModel {
     }
 
     /// LocallyWeightedPLS; `neighbors` and `localization` may be Infinity,
-    /// `global_components` NaN is "as components".
+    /// `global_components` NaN is "as components". `y` as for KernelPLS.
     #[wasm_bindgen(js_name = fitLwPls)]
     #[allow(clippy::too_many_arguments)]
     pub fn fit_lw_pls(
@@ -215,8 +226,10 @@ impl RegressorModel {
         distance: &str,
         global_components: f64,
         scale: bool,
+        responses: Option<f64>,
     ) -> Result<RegressorModel, JsError> {
         let x = shaped(x, count("rows", rows, 0)?, count("cols", cols, 0)?)?;
+        let y = shaped(y, x.rows, count("responses", responses.unwrap_or(1.0), 1)?)?;
         let space = match distance_space {
             "scores" => DistanceSpace::Scores,
             "x" => DistanceSpace::X,
@@ -250,7 +263,7 @@ impl RegressorModel {
             },
             scale,
         };
-        LwPls::fit(&x, y, &options)
+        LwPls::fit_responses(&x, &y, &options)
             .map(|m| RegressorModel(Inner::Lw(m)))
             .map_err(js_error)
     }
@@ -361,7 +374,8 @@ impl RegressorModel {
         .map_err(js_error)
     }
 
-    /// Predictions for row-major rows of the fitted width.
+    /// Predictions for row-major rows of the fitted width, every response of
+    /// a row beside each other.
     pub fn predict(&self, x: &[f64], rows: usize) -> Result<Vec<f64>, JsError> {
         let m = shaped(x, rows, rows_in(x, rows)?)?;
         match &self.0 {
@@ -480,12 +494,15 @@ impl RegressorModel {
                 ("kind", text("KernelPLS")),
                 ("fittedKernelScale", num(m.fitted_kernel_scale)),
                 ("numComponentsFitted", num(m.num_components_fitted as f64)),
-                ("dualCoefficients", numbers(&m.dual_coefficients)),
+                (
+                    "dualCoefficients",
+                    per_response(m.y_mean.len(), |k| numbers(&m.dual_coefficients.column(k))),
+                ),
                 ("xScores", rows_of(&m.x_scores)),
                 ("yScores", rows_of(&m.y_scores)),
                 ("xMean", numbers(&m.x_mean)),
                 ("xScale", numbers(&m.x_scale)),
-                ("yMean", num(m.y_mean)),
+                ("yMean", per_response(m.y_mean.len(), |k| num(m.y_mean[k]))),
                 ("kernelMean", num(m.kernel_mean)),
             ]),
             Inner::Lssvm(m) => object(vec![

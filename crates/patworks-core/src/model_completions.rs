@@ -254,7 +254,8 @@ pub fn plsda_sample_diagnostics(
     })
 }
 
-/// `sampleDiagnostics` of a KernelPLS model (one response): exact
+/// `sampleDiagnostics` of one response (`response`, from 0) of a KernelPLS
+/// model, of which `y_train` and `y_other` are the references: exact
 /// feature-space leverage and studentized residuals; T², Q and Cook's
 /// distance NaN (archetype "not-assessed"). `x_train`: the model's own
 /// calibration rows (model input) in order; `y_other` NaN where a row has
@@ -265,7 +266,18 @@ pub fn kernel_pls_sample_diagnostics(
     y_train: &[f64],
     x_other: &Mat,
     y_other: &[f64],
+    response: usize,
 ) -> Result<SampleDiagnostics> {
+    let q = model.y_mean.len();
+    if response >= q {
+        return Err(Error::new(
+            "patworks:diagnostics:InvalidTarget",
+            format!("Response ({}) exceeds the {q} response column(s).", response + 1),
+        ));
+    }
+    let own = |values: Vec<f64>| -> Vec<f64> {
+        values.into_iter().skip(response).step_by(q).collect()
+    };
     let n = x_train.rows;
     let message = "Supply every original calibration sample of the KernelPLS model, in its original order.";
     if x_train.cols != model.x_mean.len() {
@@ -316,7 +328,7 @@ pub fn kernel_pls_sample_diagnostics(
             .collect()
     };
     let lev_cal = leverage(t);
-    let pred_cal = model.predict(x_train)?;
+    let pred_cal = own(model.predict(x_train)?);
     let res_cal: Vec<f64> = (0..n).map(|i| y_train[i] - pred_cal[i]).collect();
     let dof = n as f64 - a as f64 - 1.0;
     let s2 = if dof > 0.0 {
@@ -338,7 +350,7 @@ pub fn kernel_pls_sample_diagnostics(
         }
         let scores = model.transform(x_other)?;
         let lev_te = leverage(&scores);
-        let pred_te = model.predict(x_other)?;
+        let pred_te = own(model.predict(x_other)?);
         for i in 0..x_other.rows {
             let reference = if y_other[i].is_finite() { y_other[i] } else { f64::NAN };
             let e = reference - pred_te[i];

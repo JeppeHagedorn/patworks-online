@@ -1967,7 +1967,9 @@ export function snv(options = {}) {
 
 /**
  * PLS by Improved Kernel PLS, algorithm 1, of one response or of several
- * together (PLS2); mean-centred, scaling optional.
+ * together (PLS2); mean-centred, scaling optional. algorithm: "ikpls2",
+ * "simpls" or "dspls" give the same predictions another way, but for "simpls"
+ * with several responses, which is another model (de Jong 1993), close to it.
  * missingX: "em" fits spectra with gaps (NaN), when no step comes before the
  * model: the gaps start at the column means and are replaced by the PLS
  * reconstruction until their relative change is at most `tolerance` (1e-8),
@@ -3269,7 +3271,7 @@ class Predictions {
 }
 
 /** Several responses predicted together: the class of their predictions, and how evaluate() scores them. */
-const severalPart = laterPart("The functions for several responses", () => import("./responses.js"), () => ({ checkFoldGroups, checkSplitGroups, classMetric, ClassPredictions, heldLabels, nativeScore, requireClasses, SCORINGS, unassignedHeld, ClassifierPipeline, Dataset, FittedNeighborRegression, FittedPipeline, FittedRegressor, MODELS, PatworksError, Predictions, checkAxis, checkComponents, checkDataset, checkInput, checkModelData, core, countedResponses, crossValidateOptions, cvCode, cvScorer, declared, emLog, emStages, engineCall, errorOption, estimatorRows, evaluate, exportsWaiting, extraPart, filterWarnings, fitPreprocessing, fitRegressorModel, foldDesign, frozenCopy, gappedModels, groupSpellingWarnings, heldOut, heldOutRows, imputationOf, influenceOf, interpolation, keepRows, keepsGaps, laterFiles, leakWarnings, METRIC_NAMES, missingFitOptions, modelError, modelsCall, modelWithGaps, nativeError, NO_CURVE, onceHere, oneBeside, onlyOptions, pipeline, planOf, pooledRMSE, predictedValues, readInfluence, recordCalibrationDigest, refitFailure, refitFolds, regressorError, resolvePlan, responsePositions, rowBlock, rowsApart, rowsOf2, outlierTable, scoredCV, scoreResponse, scriptName, setLayout, SPLIT_KEYS, splitDesign, splitError, splitOnly, studentizedOf, unstable, viaCopies, withGaps, workflowFolds, xengine }));
+const severalPart = laterPart("The functions for several responses", () => import("./responses.js"), () => ({ checkFoldGroups, checkSplitGroups, classMetric, ClassPredictions, heldLabels, nativeScore, requireClasses, SCORINGS, unassignedHeld, ClassifierPipeline, Dataset, FittedNeighborRegression, FittedPipeline, FittedRegressor, MODELS, PLS_ALGORITHMS, PatworksError, Predictions, checkAxis, checkComponents, checkDataset, checkInput, checkModelData, core, countedResponses, crossValidateOptions, cvCode, cvScorer, declared, emLog, emStages, engineCall, errorOption, estimatorRows, evaluate, exportsWaiting, extraPart, filterWarnings, fitPreprocessing, fitRegressorModel, foldDesign, frozenCopy, gappedModels, groupSpellingWarnings, heldOut, heldOutRows, imputationOf, influenceOf, interpolation, keepRows, kernelTable, keepsGaps, laterFiles, leakWarnings, METRIC_NAMES, missingFitOptions, modelError, modelsCall, modelWithGaps, nativeError, NO_CURVE, onceHere, oneBeside, onlyOptions, pipeline, planOf, pooledRMSE, predictedValues, readInfluence, recordCalibrationDigest, refitFailure, refitFolds, regressorError, resolvePlan, responsePositions, rowBlock, rowsApart, rowsOf2, outlierTable, scoredCV, scoreResponse, scriptName, setLayout, SPLIT_KEYS, splitDesign, splitError, splitOnly, studentizedOf, unstable, viaCopies, withGaps, workflowFolds, xengine }));
 
 /** Predictions of the rows `ids` of `dataset` by a model that was fitted without them: of its response, or of its several (whose part is then here). */
 const heldOut = (ids, values, dataset) => (dataset.responseNames.length > 1 ? severalPart.now.predictionsOf(ids, values, dataset) : new Predictions(ids, values, dataset.responseName, dataset.responseUnit));
@@ -6123,7 +6125,7 @@ export const modifiedSincFilter = (options) => smootherStep("ModifiedSincFilter"
 export const waveletDenoiser = (options) => smootherStep("WaveletDenoiser", options);
 /** SIMCA's quadratic first derivative: { window = 17 (an even width is rounded up), paddingMode: "crop" | "nan" }. "crop" drops (window-1)/2 variables at each end. */
 export const simcaDerivative = (options) => smootherStep("SIMCADerivative", options);
-/** Extended inverted signal correction (Pedersen et al. 2002): { order = 2, method: "mean" | "median", reference, constituentSpectra }. Learns its reference and, without constituentSpectra, the constituent spectrum from the calibration rows and their reference values. */
+/** Extended inverted signal correction (Pedersen et al. 2002): { order = 2, method: "mean" | "median", reference, constituentSpectra }. Learns its reference and, without constituentSpectra, a constituent spectrum for each response from the calibration rows and their reference values. */
 export const eisc = (options) => smootherStep("EISC", options);
 /** Optical path-length estimation and correction (Chen et al. 2006): { numComponents = 3 }. Learns from the calibration rows and their reference values. */
 export const oplec = (options) => smootherStep("OPLEC", options);
@@ -6323,7 +6325,8 @@ class FittedStep {
  * FittedConstituents, Loadings, Alpha, Beta, PathLengths, OutputNames, Weights,
  * ...),
  * warnings, describe() and dispose(). EISC (without constituentSpectra) and
- * OPLEC use the dataset's reference values.
+ * OPLEC use the dataset's reference values; of several responses EISC
+ * estimates a constituent for each, FittedConstituents in their order.
  */
 export function fitStep(...args) {
   const run = async (stepValue, dataset) => {
@@ -6336,7 +6339,9 @@ export function fitStep(...args) {
     }
     if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "fitStep needs a dataset.");
     const supervised = response === "numeric";
-    if (supervised && dataset.y.every((v) => Number.isNaN(v))) {
+    const names = dataset.responseNames;
+    const Y = !supervised ? new Float64Array(0) : op === "EISC" ? dataset.Y : dataset.y; // (OPLEC takes one: y of several says so)
+    if (supervised && Y.every(Number.isNaN)) {
       throw new PatworksError("MISSING_RESPONSE", `${op} learns from the reference values, and this dataset has none (patworks:preprocessing:MissingResponse).`, {
         id: "patworks:preprocessing:MissingResponse",
       });
@@ -6348,10 +6353,11 @@ export function fitStep(...args) {
       handle = xengine().SmootherFit.fit(
         JSON.stringify({ step: op, ...options }),
         dataset.X,
-        supervised ? dataset.y : new Float64Array(0),
+        Y,
         dataset.rows,
         dataset.cols,
         Float64Array.from(dataset.axis),
+        Y.length > dataset.rows ? names.length : undefined,
       );
     } catch (error) {
       throw smootherError(error, "FIT_FAILED");
@@ -12951,13 +12957,13 @@ function plsFamilyError(error, fallback, dataset) {
 }
 
 /**
- * FoldPLSSelector as a pipeline step (patworks.featureSelection.FoldPLSSelector,
- * one response): fits a fresh supporting PLS model on the rows it is fitted on
+ * FoldPLSSelector as a pipeline step (patworks.featureSelection.FoldPLSSelector): fits a fresh supporting PLS model on the rows it is fitted on
  * (default pls({ components: 2 }), unscaled) and keeps the variables whose
  * score is strictly above `threshold`, or the `topK` best. `method`: "vip"
  * (default, threshold 1), "sr" (selectivity ratio, after centring) or
  * "coefficient" (|b_j| sd(x_j) / sd(y)); "sr" and "coefficient" need a
- * threshold or topK. In crossValidate it is refitted on every training fold.
+ * threshold or topK. Several responses are fitted together and give one score
+ * (of "coefficient" the root of the sum of their squares). In crossValidate it is refitted on every training fold.
  * A fitted pipeline lists what it kept in `fitted.selectors`. A selection that
  * keeps nothing is an error naming patworks:featureSelection:NoFeaturesSelected
  * (INVALID_STEP from fit, CV_FAILED from crossValidate).
@@ -15175,7 +15181,7 @@ export function huberPls(options = {}) {
   return Object.freeze({ op: "HuberPLS", version: 1, ...o, tuningConstant: tuning === Infinity ? "Infinity" : tuning });
 }
 
-/** KernelPLS: PLS in a kernel feature space (kernel NIPALS, Rosipal & Trejo 2001). */
+/** KernelPLS: PLS in a kernel feature space (kernel NIPALS, Rosipal & Trejo 2001), of one response or of several together. */
 export function kernelPls(options = {}) {
   const f = "kernelPls()";
   const o = wave7Options(f, options, { components: 2, kernel: "rbf", kernelScale: "auto", degree: 2, offset: 1, scale: false }, { numComponents: "components" });
@@ -15188,7 +15194,7 @@ export function kernelPls(options = {}) {
   return Object.freeze({ op: "KernelPLS", version: 1, ...o });
 }
 
-/** LocallyWeightedPLS: a weighted PLS model around every new sample (LW-PLS, just-in-time modelling). */
+/** LocallyWeightedPLS: a weighted PLS model around every new sample (LW-PLS, just-in-time modelling), of one response or of several together. */
 export function locallyWeightedPls(options = {}) {
   const f = "locallyWeightedPls()";
   const o = wave7Options(
@@ -15255,19 +15261,19 @@ function checkRegressorStep(step) {
   return REGRESSOR_FACTORIES[op](options);
 }
 
-/** Fit the model of `step` on prepared rows (extras module loaded). */
-function fitRegressorModel(step, X, y, rows, cols, axis) {
+/** Fit the model of `step` on prepared rows (extras module loaded); `responses`: how many values of `y` a row has, unless it is one. */
+function fitRegressorModel(step, X, y, rows, cols, axis, responses) {
   const R = xengine().RegressorModel;
   const width = (s) => (s === "auto" ? NaN : s);
   switch (step.op) {
     case "HuberPLS":
       return R.fitHuber(X, y, rows, cols, step.components, step.scale, fromInfinity(step.tuningConstant), step.maxIterations, step.tolerance);
     case "KernelPLS":
-      return R.fitKernelPls(X, y, rows, cols, step.components, step.kernel, width(step.kernelScale), step.degree, step.offset, step.scale);
+      return R.fitKernelPls(X, y, rows, cols, step.components, step.kernel, width(step.kernelScale), step.degree, step.offset, step.scale, responses);
     case "LSSVM":
       return R.fitLssvm(X, y, rows, cols, step.gamma, step.kernel, width(step.kernelScale), step.degree, step.coef0, step.scale, step.cacheSizeMB);
     case "LocallyWeightedPLS":
-      return R.fitLwPls(X, y, rows, cols, step.components, fromInfinity(step.numNeighbors), fromInfinity(step.localization), step.distanceSpace, step.distance, step.numGlobalComponents ?? NaN, step.scale);
+      return R.fitLwPls(X, y, rows, cols, step.components, fromInfinity(step.numNeighbors), fromInfinity(step.localization), step.distanceSpace, step.distance, step.numGlobalComponents ?? NaN, step.scale, responses);
     case "SPORT": {
       const views = step.views.map((view) => (view.length ? JSON.parse(engineSteps(view)) : null));
       return R.fitSport(X, y, rows, cols, Float64Array.from(axis ?? []), JSON.stringify(views), Float64Array.from(step.components));
@@ -16032,8 +16038,7 @@ class FittedEnsemble {
 // ============================================================ wave 8: model completions
 // Ports (Rust: patworks_core::{pls_algorithms, pca_model, missing,
 // model_completions}; bindings crates/patworks-wasm/src/models.rs, extras
-// module): PLS's Algorithm option for one response ("ikpls2", "simpls",
-// "dspls"), patworks.decomposition.PCA with every deterministic option
+// module): PLS's Algorithm option ("ikpls2", "simpls", "dspls"), patworks.decomposition.PCA with every deterministic option
 // (pw.pca), LinearRegressor.diagnostics(X, Y) and score (MLR, PCR) and
 // PLS.score, the scores of PLS and PCR (transform), sampleDiagnostics of
 // PLS-DA and KernelPLS, and modelContributions(SIMCA, X, Class=).
@@ -16642,6 +16647,39 @@ Object.assign(FittedClassifier.prototype, {
   },
 });
 
+/** The table of sampleDiagnostics() for the response in place `at` of a fitted kernelPls(). */
+function kernelTable(fitted, dataset, options, at = 0) {
+  onlyOptions("sampleDiagnostics()", options, ["confidence", "trainingRows"]);
+  dataset = stableUntilLoaded(dataset);
+  const { confidence = 0.95, trainingRows } = options;
+  checkConfidence(confidence);
+  if (fitted.modelType !== "KernelPLS") throw new PatworksError("UNSUPPORTED_MODEL", `sampleDiagnostics() of ${fitted.modelType} is not defined (PATworks: PLS, PCR, PLS-DA, RobustPLS and KernelPLS).`, { id: "patworks:diagnostics:UnsupportedModel" });
+  requireFinite(dataset); // PATworks' sampleDiagnostics takes no gaps, whatever fills them
+  const X = regressorRows(fitted, dataset);
+  const several = isSeveral(fitted);
+  if (!several) checkReferences(fitted, dataset);
+  const Y = several ? severalPart.now.referencesOf(fitted, dataset, "sampleDiagnostics()", false) : dataset.y;
+  const count = Y.length / dataset.rows; // of responses
+  const { training, order, n } = trainingOrder(dataset, trainingRows);
+  const train = order.slice(0, n);
+  const others = order.slice(n);
+  const bad = train.filter((i) => !Y.subarray(i * count, (i + 1) * count).every(Number.isFinite)).map((i) => dataset.ids[i]);
+  if (bad.length) throw new PatworksError("NON_FINITE", `Every training row needs a finite reference value${several ? " of every response" : ""}: ${bad.join(", ")}.`, { ids: bad });
+  const p = X.length / dataset.rows;
+  const yOf = (positions) => Float64Array.from(positions, (i) => (Number.isFinite(Y[i * count + at]) ? Y[i * count + at] : NaN));
+  return diagnosticsCall(
+    "DIAGNOSTICS_FAILED",
+    () => {
+      try {
+        return xengine().kernelPlsSampleDiagnostics(fitted.model, rowBlock(X, p, train), n, yOf(train), rowBlock(X, p, others), others.length, yOf(others), at + 1);
+      } catch (error) {
+        throw modelsError(error, "DIAGNOSTICS_FAILED");
+      }
+    },
+    (v, codes, kind) => readSampleTable(dataset, order, training, v, codes, kind),
+  );
+}
+
 Object.assign(FittedRegressor.prototype, {
   /**
    * patworks.diagnostics.sampleDiagnostics of a kernelPls() pipeline
@@ -16654,32 +16692,7 @@ Object.assign(FittedRegressor.prototype, {
    * (UNSUPPORTED_MODEL). Training rows as for pls() pipelines.
    */
   async sampleDiagnostics(dataset, options = {}) {
-    onlyOptions("sampleDiagnostics()", options, ["confidence", "trainingRows"]);
-    dataset = stableUntilLoaded(dataset);
-    const { confidence = 0.95, trainingRows } = options;
-    checkConfidence(confidence);
-    if (this.modelType !== "KernelPLS") throw new PatworksError("UNSUPPORTED_MODEL", `sampleDiagnostics() of ${this.modelType} is not defined (PATworks: PLS, PCR, PLS-DA, RobustPLS and KernelPLS).`, { id: "patworks:diagnostics:UnsupportedModel" });
-    requireFinite(dataset); // PATworks' sampleDiagnostics takes no gaps, whatever fills them
-    const X = regressorRows(this, dataset);
-    checkReferences(this, dataset);
-    const { training, order, n } = trainingOrder(dataset, trainingRows);
-    const train = order.slice(0, n);
-    const others = order.slice(n);
-    const bad = train.filter((i) => !Number.isFinite(dataset.y[i])).map((i) => dataset.ids[i]);
-    if (bad.length) throw new PatworksError("NON_FINITE", `Every training row needs a finite reference value: ${bad.join(", ")}.`, { ids: bad });
-    const p = X.length / dataset.rows;
-    const yOf = (positions) => Float64Array.from(positions, (i) => (Number.isFinite(dataset.y[i]) ? dataset.y[i] : NaN));
-    return diagnosticsCall(
-      "DIAGNOSTICS_FAILED",
-      () => {
-        try {
-          return xengine().kernelPlsSampleDiagnostics(this.model, rowBlock(X, p, train), n, yOf(train), rowBlock(X, p, others), others.length, yOf(others));
-        } catch (error) {
-          throw modelsError(error, "DIAGNOSTICS_FAILED");
-        }
-      },
-      (v, codes, kind) => readSampleTable(dataset, order, training, v, codes, kind),
-    );
+    return kernelTable(this, dataset, options);
   },
 });
 

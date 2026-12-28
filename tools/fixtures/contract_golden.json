@@ -2385,7 +2385,7 @@
     "ModifiedSincFilter": "c4f46e5b b52698e0",
     "WaveletDenoiser": "e3688f98 e9af6ebd",
     "SIMCADerivative": "c272d08b 532c7bac",
-    "EISC": "!60f0ca42 !5da134c2",
+    "EISC": "50700256 !5da134c2",
     "EISC(constituents)": "1925be69 1fc94614",
     "OPLEC": "!8079f4e5 !84ed1787",
     "SpectralBandFeatures": "a2940c99 ad35f7c9",
@@ -3477,11 +3477,6 @@
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
    "message": "AddNoise is an augmenter, not a step of plsdaPathSearch: augment the calibration data first with await pw.augmentation.augment(dataset, augmenters), then fit or cross-validate on it."
-  },
-  "60f0ca42": {
-   "code": "SEVERAL_RESPONSES",
-   "id": null,
-   "message": "eisc() works with one response so far, and this dataset has 2 (\"first\", \"second\"): give it data.response(\"first\"). PATworks takes several."
   },
   "63e1ec71": {
    "code": "UNSUPPORTED_PIPELINE",
