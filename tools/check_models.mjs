@@ -187,6 +187,18 @@ console.log("PATworks' own test values (models_patworks.json)");
   check(`transformLatent of the whitened model = plain scores (${sci(latent)} <= ${w.latentTol})`, latent <= w.latentTol);
   const rec = worst((await white.inverseTransform((await white.transform(dt)).scores)).X, (await plain.inverseTransform((await plain.transform(dt)).scores)).X);
   check(`whitened reconstruction = plain reconstruction (${sci(rec)} <= ${w.reconstructionTol})`, rec <= w.reconstructionTol);
+  // What inverseTransform() does not take is refused by name, and is not read as no scores at all.
+  const given = await plain.transform(dt);
+  const promised = plain.transform(dt);
+  const rows = Array.from({ length: dt.rows }, (_, i) => Array.from(given.scores.slice(3 * i, 3 * i + 3)));
+  check("inverseTransform() takes a list of rows as well as the numbers, and no rows", worst((await plain.inverseTransform(rows)).X, (await plain.inverseTransform(given.scores)).X) === 0 && (await plain.inverseTransform([])).rows === 0);
+  for (const [what, wrong, code, words] of [
+    ["the whole result of transform()", given, "INVALID_OPTION", /give \.scores of what transform\(\) gave/], ["a promise of it", promised, "INVALID_OPTION", /write await/], ["nothing", undefined, "INVALID_OPTION", /got undefined/], ["a number", 5, "INVALID_OPTION", /got 5/], ["a dataset", dt, "INVALID_OPTION", /needs scores/],
+    ["rows of unequal length", [[1, 2], [3, 4, 5, 6]], "SHAPE_MISMATCH", /one column per retained component/],
+  ]) {
+    const { value, error } = await outcome(() => plain.inverseTransform(wrong));
+    check(`inverseTransform() of ${what}: refused by name`, error?.code === code && words.test(error.message), value ? `${value.rows} rows` : shown(error));
+  }
   const t2 = worst((await white.diagnostics(dt)).hotellingT2, (await plain.diagnostics(dt)).hotellingT2);
   check(`Hotelling T² does not depend on whitening (${sci(t2)} <= ${w.t2Tol})`, t2 <= w.t2Tol);
   const flatData = dataset("constant", c.constant.X);

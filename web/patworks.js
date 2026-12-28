@@ -16864,8 +16864,13 @@ class FittedPca {
   /** Spectra from scores (rows x A, row-major, or an array of rows; whitened scores when whiten): { X, rows, cols, axis }. */
   async inverseTransform(scores) {
     const a = this.numComponentsFitted;
-    const flat = Array.isArray(scores) && scores.length && typeof scores[0] !== "number" ? Float64Array.from(scores.flatMap((row) => Array.from(row))) : Float64Array.from(scores ?? []);
-    if (flat.length % a !== 0) throw modelsFail("patworks:decomposition:ScoreSize", "Scores must have one column per retained component.");
+    if (scores?.scores !== undefined) throw new PatworksError("INVALID_OPTION", "inverseTransform() takes the numbers alone: give .scores of what transform() gave.");
+    if (!Array.isArray(scores) && !(ArrayBuffer.isView(scores) && scores.length !== undefined)) {
+      throw new PatworksError("INVALID_OPTION", `inverseTransform() needs scores: a list of rows, or the numbers row by row; got ${typeof scores?.then === "function" ? "a promise: write await before the call that makes them" : shown(scores)}.`);
+    }
+    const nested = Array.isArray(scores) && typeof scores[0] === "object";
+    const flat = Float64Array.from(nested ? scores.flatMap((row) => Array.from(row ?? [])) : scores);
+    if (flat.length % a !== 0 || (nested && scores.some((row) => row?.length !== a))) throw modelsFail("patworks:decomposition:ScoreSize", "Scores must have one column per retained component.");
     const rows = flat.length / a;
     const X = Float64Array.from(modelsCall("PREDICT_FAILED", () => this.#live().inverseTransform(flat, rows)));
     return { X, rows, cols: this.axis.length, axis: Float64Array.from(this.axis) };

@@ -2946,7 +2946,7 @@ const pca = await pw.pca({ numComponents: 0.99 }).fit(cal);  // a count, a varia
 pca.numComponentsFitted; pca.explainedVarianceRatio; pca.noiseVariance; pca.components; pca.scores;
 await pw.pca({ numComponents: 3, whiten: true, solver: "covariance_eigh" }).fit(cal); // or "full" (default), "auto"
 const t = await pca.transform(test);          // { ids, scores (rows x A), columns, warnings }; transformLatent: raw
-await pca.inverseTransform(t.scores);         // { X, rows, cols, axis }
+await pca.inverseTransform(t.scores);         // { X, rows, cols, axis }; the numbers or a list of rows, not t itself
 await pca.diagnostics(test);                  // scores, reconstruction, residuals, qResiduals, hotellingT2
 await pca.modelContributions(test);           // as fitted.modelContributions() of a pls() pipeline
 // Missing values: EM imputation of calibration gaps, TSR / PMP scores of new rows with gaps.
