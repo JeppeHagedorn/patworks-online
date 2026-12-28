@@ -327,10 +327,15 @@ export function functions({
       if (base.classes) this.classes = base.classes.slice();
     }
 
-    /** `gaps`: NaN may stand in them where the model before fills it (missingX: "em", with no step before it). */
+    /** Whether the model before fills gaps itself: missingX: "em" with no step before it (estimatorRows). Behind a step they are the step's to fill, or refused. */
+    get _fillsGaps() {
+      return Boolean(this.base.imputation) && this.base.steps.length === 1;
+    }
+
+    /** `gaps`: NaN may stand in them where the model before fills it. */
     _rows(dataset, what, gaps = false) {
       this._live();
-      if (!gaps || !this.base.imputation || !(dataset instanceof Dataset) || !dataset.X.some(Number.isNaN)) return modelInput(this.base, dataset, what, { missing: true });
+      if (!gaps || !this._fillsGaps || !(dataset instanceof Dataset) || !dataset.X.some(Number.isNaN)) return modelInput(this.base, dataset, what, { missing: true });
       if (!this.base.model) throw new PatworksError("STALE_HANDLE", "This fitted pipeline was disposed.");
       if (!sameAxis(dataset.axis, this.base.axis)) throw new PatworksError("AXIS_MISMATCH", "These data are not on the model's axis.");
       requireFinite(dataset, { missing: "em" });
@@ -339,7 +344,7 @@ export function functions({
 
     /** As PATworks' RotatedPredictor.transform, which leaves the gaps to the transform of its BaseModel. */
     _completed(X, ids) {
-      return this.base.imputation && X.some(Number.isNaN) ? gappedStatistics(this.base, { X, ids, gaps: "" }) : null;
+      return this._fillsGaps && X.some(Number.isNaN) ? gappedStatistics(this.base, { X, ids, gaps: "" }) : null;
     }
 
     _layout() {

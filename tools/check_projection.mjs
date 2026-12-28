@@ -331,6 +331,26 @@ console.log("\nrotatedPredictor: PATworks' own tests\n");
     const gone = await refusal(() => turned.transform(torn));
     check("... and so they are once the model before is disposed", gone.startsWith("STALE_HANDLE"), gone);
   }
+  {
+    // Behind a step the gaps are the step's to fill, or refused, whatever missingX the model has: the steps are applied to every row.
+    const torn = new pw.Dataset({ ...probe, X: probe.X.map((v, at) => (at === 1 ? NaN : v)) });
+    const imputer = pw.pcaImputerStep({ numComponents: 2 });
+    for (const [what, steps] of [["pcaImputerStep() + snv()", [imputer, pw.snv()]], ["pcaImputerStep()", [imputer]]]) {
+      const [em, plain] = await Promise.all([{ missingX: "em" }, {}].map((o) => pw.pipeline(...steps, pw.plsda({ components, ...o })).fit(data)));
+      const { rotated: turned, rotation: by } = await pw.orthomax(em);
+      within(`${what} + plsda({ missingX: "em" }), a gap in a new row: the scores are the model's x rotation`, apart((await turned.transform(torn)).scores, times((await em.predict(torn)).scores, by, components)), limits.scores);
+      // (Complete calibration spectra: with and without missingX the fit is the same, and gives T² and Q by the plain route.)
+      const same2 = (await pw.orthomax(plain)).rotated;
+      const [ours, theirs] = [await turned.diagnostics(torn), await same2.diagnostics(torn)];
+      within("... T² and Q are those of the same model without missingX", Math.max(apart(ours.hotellingT2, theirs.hotellingT2), apart(ours.qResiduals, theirs.qResiduals)), limits.hotellingT2);
+    }
+    for (const model of ["pls", "plsda"]) {
+      const em = await pw.pipeline(pw.snv(), pw[model]({ components, missingX: "em" })).fit(data);
+      const { rotated: turned } = await pw.orthomax(em);
+      const refusals = [await refusal(() => em.predict(torn)), await refusal(() => turned.transform(torn)), await refusal(() => turned.diagnostics(torn))];
+      check(`snv() + ${model}({ missingX: "em" }): gaps are refused, as by the model before`, refusals.every((text) => text.startsWith("NON_FINITE")), refusals.join(" | "));
+    }
+  }
   const relations = await base.plsInnerRelations(data, { yScoreMode: "projection" });
   const found = await rotated.transform(data, { yScores: true });
   within("... the scores are the pipeline's x rotation", apart(found.scores, times(relations.xScores.flatMap(list), rotation, components)), limits.scores);
@@ -447,7 +467,9 @@ console.log("\nrotatedPredictor: of several responses\n");
     check("... the gaps are counted, residuals are NaN there alone, and a row with gaps has no DModX", turned.rows.every((row, i) => row.numMissing === plain.rows[i].numMissing && Number.isNaN(row.dmodx) === i < 2) && turned.residuals.every((v, at) => Number.isNaN(v) === Number.isNaN(torn.X[at])));
     within("... complete rows beside them are judged as before", Math.max(share(judged(turned).slice(8), judged(whole).slice(8)), share(turned.residuals.slice(2 * probe.cols), whole.residuals.slice(2 * probe.cols))), 1e-12);
     const ownRows = await refusal(() => rotated.diagnostics(holes.whereReferences(), { cohort: "calibration" }));
-    check("... its own rows, given again with their gaps, are not those that the fit filled", ownRows.startsWith("NOT_CALIBRATION"), ownRows);
+    check("... its own rows, given again with their gaps, are not those that the fit filled", ownRows.startsWith("NOT_CALIBRATION") && ownRows.includes("Rows with gaps are filled as new rows when they are given again") && ownRows === (await refusal(() => filled.diagnostics(holes.whereReferences(), { cohort: "calibration" }))), ownRows);
+    const others = await refusal(() => rotated.diagnostics(probe, { cohort: "calibration" }));
+    check("... and other rows without gaps are refused with no word of gaps", others.startsWith("NOT_CALIBRATION") && !others.includes("gaps"), others);
   }
   for (const [what, model] of [["mlr()", pw.mlr()], ["lssvm()", pw.lssvm()], ["knnRegression()", pw.knnRegression({ neighbors: 3 })], ["robustPls()", pw.robustPls()]]) {
     const fitted = await pw.pipeline(model).fit(data);

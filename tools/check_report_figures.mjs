@@ -242,6 +242,11 @@ same("only the sections that are asked for have theirs", await part({ sections: 
   const left = (items) => items.filter((text) => !lacking.some((one) => text.startsWith(one)));
   check("... (the model before has them)", outside(first) === 2 && first.figures.some(({ caption }) => caption.startsWith("Scores of calibration")), String(outside(first)));
   same("... with gaps that the model fills: T², Q and the scores as of the model before", [left(second.figures.map(({ caption }) => caption)), left(second.notShown.map(({ item }) => item)), outside(second)], [left(first.figures.map(({ caption }) => caption)), left(first.notShown.map(({ item }) => item)), outside(first)]);
+  // Behind an imputer and SNV the gaps are filled there, and the steps are applied to every row.
+  const behind = await pipeline(pw.pcaImputerStep({ numComponents: 3 }), snv(), pls({ components: 2, missingX: "em" })).fit(torn);
+  const beyond = async (fitted) => seen((await pw.report.calibration(fitted, torn, tornTest)).html).match(/\d+ of \d+ (calibration|test) samples? (is|are) outside/g);
+  const [counts, countsTurned] = [await beyond(behind), await beyond((await pw.orthomax(behind)).rotated)];
+  same("... with an imputer and SNV before it: as many samples outside the limits as of the model before", [countsTurned, counts.length], [counts, 2]);
 }
 
 console.log("\nThe report of a classification\n");

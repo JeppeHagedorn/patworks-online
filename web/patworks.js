@@ -3836,7 +3836,7 @@ class FittedPipeline {
         // The calibration rows themselves: same ids in the same order and the same spectra.
         const same = rows === cal.rows && ids.every((id, i) => id === cal.ids[i]) && X.every((v, i) => v === cal.X[i]);
         if (!same) {
-          throw new PatworksError("NOT_CALIBRATION", `cohort "calibration" needs the exact rows the model was fitted on (same ids, order and spectra)${filledAnew(this, dataset) ? ". Rows with gaps are filled as new rows when they are given again; leave the dataset out for the calibration rows as the fit filled them" : ""}.`);
+          throw notCalibration(this, dataset);
         }
       } else if (given.gaps !== null) {
         gapped = gappedStatistics(this, given);
@@ -15720,6 +15720,10 @@ const emWarnings = (fitted, place) => emStages(fitted).flatMap((stage) => stage.
 /** Whether `dataset` has gaps that a fitted model fills otherwise than those of its calibration rows, which its fit filled by iteration: given again, those rows are not the same. */
 const filledAnew = (fitted, dataset) => dataset.X.some(Number.isNaN) && emStages(fitted).some(({ row }) => row.numMissing > 0);
 
+/** The refusal of diagnostics(dataset, { cohort: "calibration" }) for rows that are not those `fitted`, or the model it was turned from, learned from; `advice` where gaps are not the reason. */
+const notCalibration = (fitted, dataset, advice = "") =>
+  new PatworksError("NOT_CALIBRATION", `cohort "calibration" needs the exact rows the model was fitted on (same ids, order and spectra)${filledAnew(fitted.base ?? fitted, dataset) ? ". Rows with gaps are filled as new rows when they are given again; leave the dataset out for the calibration rows as the fit filled them" : advice}.`);
+
 /**
  * Why what a fitted model says may be far off (its solver stopped too early),
  * for the routes whose fits nobody looks at: the `doubts` that a model of a
@@ -19164,7 +19168,7 @@ const familyNeeds = () => ({
 });
 
 /** The machinery that the families share: the chain of steps with one of theirs in it, and their fitted classifier. */
-const familiesPart = laterPart("The later families", () => import("./families.js"), () => ({ ClassPredictions, Dataset, FittedNativeClassifier, LATER, PatworksError, declared, errorOption, fitPreprocessing, laterEntry, laterInput, learnedBy, leavingColumns, onlyOptions, preparedRows, regressorError, resolvedLater, rowsApart, saidOf, answerNames, asksFor, withheld, withY, requireFinite, severalPart, applySteps, checkConfidence, checkReferences, fittedPca, layoutOf, modelsCall, outlierRow, shown, undefinedLimits, withExtrasModel, xengine }));
+const familiesPart = laterPart("The later families", () => import("./families.js"), () => ({ ClassPredictions, Dataset, FittedNativeClassifier, LATER, PatworksError, declared, errorOption, fitPreprocessing, laterEntry, laterInput, learnedBy, leavingColumns, onlyOptions, preparedRows, regressorError, resolvedLater, rowsApart, saidOf, answerNames, asksFor, withheld, withY, requireFinite, severalPart, applySteps, checkConfidence, checkReferences, fittedPca, layoutOf, modelsCall, notCalibration, outlierRow, shown, undefinedLimits, withExtrasModel, xengine }));
 
 /** laterPart() of a family: its file, with the engine's third module and families.js. */
 const familyPart = (what, load, needs) => laterPart(what, () => Promise.all([load(), morePart.get(), familiesPart.get()]).then(([file]) => file), () => ({ ...familyNeeds(), ...needs?.() }));

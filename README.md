@@ -5714,8 +5714,8 @@ tests. A `pls()` or `pcr()` of several responses is turned like one of one:
 `yLoadings` has a row for each of `responseNames`, and `yScores` are those of all
 together. Evidence is these identities, and that the turned scores and response
 loadings give the predictions again (to 10⁻¹⁵); no other program computes it
-here. Spectra with gaps, where the pipeline fills them (`pls()` or `plsda()` with
-`missingX: "em"`), have the scores it gives them, turned, and T² and Q as it has
+here. Spectra with gaps, where the model fills them (`pls()` or `plsda()` with
+`missingX: "em"` and no step before it), have the scores it gives them, turned, and T² and Q as it has
 them, over what was measured.
 
 ```js

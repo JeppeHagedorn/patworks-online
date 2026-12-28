@@ -6,7 +6,7 @@
 // the first pca(). No DOM.
 // docs/ADDING_A_FAMILY.md says how a family uses it.
 
-export function functions({ ClassPredictions, Dataset, FittedNativeClassifier, LATER, PatworksError, declared, errorOption, fitPreprocessing, laterEntry, laterInput, learnedBy, leavingColumns, onlyOptions, preparedRows, regressorError, resolvedLater, rowsApart, saidOf, answerNames, asksFor, withheld, withY, requireFinite, severalPart, applySteps, checkConfidence, checkReferences, fittedPca, layoutOf, modelsCall, outlierRow, shown, undefinedLimits, withExtrasModel, xengine }) {
+export function functions({ ClassPredictions, Dataset, FittedNativeClassifier, LATER, PatworksError, declared, errorOption, fitPreprocessing, laterEntry, laterInput, learnedBy, leavingColumns, onlyOptions, preparedRows, regressorError, resolvedLater, rowsApart, saidOf, answerNames, asksFor, withheld, withY, requireFinite, severalPart, applySteps, checkConfidence, checkReferences, fittedPca, layoutOf, modelsCall, notCalibration, outlierRow, shown, undefinedLimits, withExtrasModel, xengine }) {
   // ------------------------------------------------------------- steps
   //
   // The engine fits and applies a whole chain of its own steps at once. A step
@@ -429,7 +429,7 @@ export function functions({ ClassPredictions, Dataset, FittedNativeClassifier, L
         const X = rowsOf(dataset);
         if (!isOwn) rows = { X, rows: dataset.rows, ids: dataset.ids };
         else if (dataset.rows !== own.rows || dataset.ids.some((id, i) => id !== own.ids[i]) || X.some((v, i) => v !== own.X[i])) {
-          throw new PatworksError("NOT_CALIBRATION", 'cohort "calibration" needs the exact rows the model was fitted on (same ids, order and spectra); leave the dataset out for them.');
+          throw notCalibration(fitted, dataset, "; leave the dataset out for them");
         }
       }
       const from = calibration === null ? own : { X: rowsOf(calibration), rows: calibration.rows };
