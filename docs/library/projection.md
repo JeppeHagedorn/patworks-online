@@ -90,7 +90,7 @@ for (let c = 0; c < numComponents; c++) {
 - Title: rotated PLS, PCR or PLS-DA
 - Stage: model
 - Purpose: A fitted PLS, PCR or PLS-DA in turned components: other scores, loadings and weights, the same predictions.
-- Use it when: You want to explain a model you already trust. Its later components are corrections of the earlier ones and seldom show one band each; turned ones often do. pw.orthomax(fitted) finds the rotation and gives this; pw.rotatedPredictor(fitted, rotation) takes a rotation of your own. T² and Q stay as they were, and explainedYVarianceRatio says how much of the response each turned component carries.
+- Use it when: You want to explain a model you already trust. Its later components are corrections of the earlier ones and seldom show one band each; turned ones often do. pw.orthomax(fitted) finds the rotation and gives this; pw.rotatedPredictor(fitted, rotation) takes a rotation of your own. T² and Q stay as they were, and explainedYVarianceRatio says how much of the response each turned component carries, of several responses together.
 - Not when: You want better predictions: they are the same to the last digit, and so is the error. You want to know whether fewer components would do: the turned ones have no order, and the shares are those of the old ones dealt out anew, not what a smaller model explains. Choose the number of components first. For which wavelengths matter as a whole, VIP and the coefficients need no rotation.
 - Also called: rotated PLS, varimax PLS, rotated latent variables, rotated PCR, interpretable PLS, rotated weights
 - Needs: response

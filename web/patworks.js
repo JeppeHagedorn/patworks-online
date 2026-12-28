@@ -20283,7 +20283,7 @@ export const svmda = later(
 export const oneClassSvm = later(svmPart, "oneClassSvm()", "OneClassSVM", { nu: [0.05, share], ...machineOptions, kernelScale: ["auto", (f, name, value) => kernelWidth(value, "patworks:outliers:KernelScale")] });
 
 // ---- projection
-const projectionPart = familyPart("Rotated, sparse and kernel PCA", () => import("./projection.js"), () => ({ FittedClassifier, FittedPca, FittedPipeline, FittedSteps, layoutOf, matrixInput, modelInput, oneResponseModel, readContributions, rotationRules, sameAxis, wave7Options, withExtrasModel }));
+const projectionPart = familyPart("Rotated, sparse and kernel PCA", () => import("./projection.js"), () => ({ FittedClassifier, FittedPca, FittedPipeline, FittedSteps, layoutOf, matrixInput, modelInput, readContributions, rotationRules, sameAxis, wave7Options, withExtrasModel }));
 const rotationRules = {
   method: ["varimax", choice("varimax", "quartimax", "equamax", "parsimax")],
   gamma: [null, (f, name, value) => {
@@ -20321,8 +20321,8 @@ export const rotatedPca = Object.assign(orAlone(later(projectionPart, "rotatedPc
   fromPca: async (...args) => viaPart(projectionPart, "rotatedFromPca", args, false),
 });
 /**
- * A fitted pls(), pcr() or plsda() pipeline with its components turned by
- * `rotation`, components x components (patworks.decomposition.RotatedPredictor;
+ * A fitted pls(), pcr() (of one response or several) or plsda() pipeline with
+ * its components turned by `rotation`, components x components (patworks.decomposition.RotatedPredictor;
  * orthomax() finds one): scores, loadings and weights in the new coordinates,
  * the predictions as they were. It uses the pipeline: dispose of that one last.
  */

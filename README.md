@@ -5577,7 +5577,11 @@ await rotated.transform(test, { yScores: true });
 
 `decomposition.RotatedPredictor`: predictions, coefficients and classes are
 those of the pipeline to the last bit, T² and Q to 10⁻¹⁰ and 10⁻¹² in PATworks'
-tests. Evidence is these identities; no other program computes it here.
+tests. A `pls()` or `pcr()` of several responses is turned like one of one:
+`yLoadings` has a row for each of `responseNames`, and `yScores` are those of all
+together. Evidence is these identities, and that the turned scores and response
+loadings give the predictions again (to 10⁻¹⁵); no other program computes it
+here.
 
 ```js
 // PCA with loadings that are zero at most wavelengths: their absolute values add up to at most l1Bound
@@ -8158,16 +8162,19 @@ const lab = pw.datasets.withReferences(spectra, files["lab.csv"], { response: ["
   `pw.report` and the explanations
   (`pw.permutationImportance()` and its neighbours: say which with `response`), and a
   `pls()` of several by `vipSelector`, `srSelector` and `exportModel` too, and it, `pcr()` and
-  `mlr()` by `limitOfDetection`. `fitCLS()` and
+  `mlr()` by `limitOfDetection`; `orthomax()` and `rotatedPredictor()` turn the
+  components of a `pls()` or `pcr()` of several. `fitCLS()` and
   `fitPACLS()` take the responses of a dataset as the concentrations of as many
   components, under their names (with `pureSpectra` in the order of that library:
   `data.response([...])` puts them so).
   All else says
-  `SEVERAL_RESPONSES` and what to write: `svr() works with one response so far,
-  and this dataset has 3 ("Moisture", "Protein", "Fat"): give it
-  data.response("Moisture"). PATworks takes several.` Methods that take one
-  response in PATworks too (`huberPls`, `sport`, `predictorEnvelope`, `oplec`,
-  `carsSelector`, `recursivePLSSelector`) name no such limit. The page reads one
+  `SEVERAL_RESPONSES` and what to write: `huberPls() takes one response, and this
+  dataset has 3 ("Moisture", "Protein", "Fat"). Fit one model for each:
+  template.fit(data.response("Moisture")).` The models and steps that say so
+  (`huberPls`, `sport`, `predictorEnvelope`, `randomForestRegressor`,
+  `gradientBoostingRegressor`, `oplec`, `carsSelector`,
+  `recursivePLSSelector`) take one in PATworks too; a function that takes several
+  there adds that PATworks does. The page reads one
   response, and asks which. The readers of instrument files take one too
   (`{ y, responseName }`); join a table to what they give.
 - **Differences from PATworks.** Positions count from 0. The names must differ

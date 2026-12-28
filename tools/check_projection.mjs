@@ -325,7 +325,70 @@ console.log("\nrotatedPredictor: on beer, and what is refused\n");
   await called("rotatedPredictor()", async (d) => {
     const { base: pipeline, ...own } = await pw.rotatedPredictor(await pw.pipeline(pw.pls({ components: 2 })).fit(d), angle);
     return { ...own, response: pipeline.responseName };
-  }, { data: cal, keeps: true });
+  }, { data: cal, keeps: true, several: ({ responseNames, yLoadings }) => responseNames.join() === "first,second" && Object.keys(yLoadings).length === 4 });
+}
+
+console.log("\nrotatedPredictor: of several responses\n");
+{
+  /** Rows as a dataset with the responses `Y`, rows of numbers. */
+  const several = (rows, Y, names = ["Acid", "Sugar", "Salt"]) => {
+    const { y: _, responseName: __, responseUnit: ___, ...rest } = datasetOf(rows);
+    return new pw.Dataset({ ...rest, Y: Float64Array.from(Y.flat()), responseNames: names.slice(0, Y[0].length) });
+  };
+  const flat = Float64Array.from(angle.flat());
+  const same = (a, b) => a.length === b.length && a.length > 0 && a.every((v, i) => Object.is(v, b[i]));
+  // SubspaceRotationModelsTest.m, rotatedPlsInspectorLabelsAllocatedVarianceAndCoordinates: its two responses and its angle.
+  const pair = several(spectra, spectra.map((row) => [row[0] - 0.3 * row[2], row[1] + 0.2 * row[3]]));
+  const inspected = await pw.pipeline(pw.pls({ components: 2 })).fit(pair);
+  const angled = await pw.rotatedPredictor(inspected, angle);
+  const { yScores } = await inspected.plsInnerRelations(pair, { yScoreMode: "projection" });
+  within("PATworks' test with two responses: the response scores are the model's x rotation", apart((await angled.transform(pair, { yScores: true })).yScores, times(yScores.flatMap(list), flat, 2)), upstream.turned.predictor.limits.yScores);
+  check("... and the predictions are the model's", same((await angled.predict(pair)).values, (await inspected.predict(pair)).values));
+
+  // Three responses in other units, more or fewer of them than components, every option of the model.
+  const levels = spectra.map((row, i) => [row[0] - 0.3 * row[2], 100 * row[1] + 5 * row[3] + Math.sin(i), 0.01 * row[4] ** 2]);
+  const data = several(spectra, levels);
+  const probe = several(spectra.slice(0, 9).map((row) => row.map((v) => v + 0.1)), levels.slice(0, 9));
+  for (const [name, model, k] of [["pls, 2 components", pw.pls({ components: 2 })], ["pls, 4 components, unscaled", pw.pls({ components: 4, scale: false })], ["pls by SIMPLS", pw.pls({ components: 3, algorithm: "simpls" })], ["pcr", pw.pcr({ components: 3 })], ["pcr, scaled", pw.pcr({ components: 2, scale: true })]].map((c) => [...c, c[1].components])) {
+    const base = await pw.pipeline(pw.meanCenter(), model).fit(data);
+    const { rotated, rotation } = await pw.orthomax(base);
+    const kind = model.op === "pcr" ? "pcr" : "pls";
+    check(`${name}: the predictions, coefficients and names of the model, to the last bit`, same((await rotated.predict(probe)).values, (await base.predict(probe)).values) && same(rotated.coef, base.coef) && same(rotated.intercept, base.intercept) && rotated.responseNames.join() === "Acid,Sugar,Salt" && rotated.baseKind === kind && (await rotated.score(probe)) === (await base.score(probe)));
+    check("... of one of them, too", same((await rotated.predict(probe)).response("Sugar").values, list((await base.predict(probe)).values).filter((_, at) => at % 3 === 1)));
+    const { rows } = await base.diagnostics(probe);
+    const d = await rotated.diagnostics(probe);
+    within("... T² and Q are the model's", Math.max(share(d.hotellingT2, rows.map((row) => row.t2)), share(d.qResiduals, rows.map((row) => row.q))), 1e-9);
+    const latent = await base.latentVariables();
+    within("... loadings and scores x rotation", Math.max(share(rotated.loadings, times(latent.xLoadings, rotation, k)), share(rotated.scores, times(latent.xScores, rotation, k)), share((await rotated.transform(probe)).scores, times((await base.transform(probe)).scores, rotation, k))), 1e-12);
+    // What the scores and the loadings of both sides say together is not in the coordinates: centred references = scores x (loadings of the responses)'.
+    if (kind === "pls") {
+      const [mean, sd] = [0, 1, 2].map((j) => levels.map((row) => row[j])).map((v) => { const m = v.reduce((a, b) => a + b) / v.length; return [m, model.scale ? Math.sqrt(v.reduce((s, x) => s + (x - m) ** 2, 0) / (v.length - 1)) : 1]; }).reduce(([a, b], [m, s]) => [[...a, m], [...b, s]], [[], []]);
+      const rebuilt = times((await rotated.transform(probe)).scores, turnedOver(rotated.yLoadings, k), k).map((v, at) => mean[at % 3] + sd[at % 3] * v);
+      const { values } = await base.predict(probe);
+      within("... the turned scores and response loadings give the predictions", rotated.yLoadings.length === 3 * k ? Math.max(...[0, 1, 2].map((j) => share(rebuilt.filter((_, at) => at % 3 === j), values.filter((_, at) => at % 3 === j)))) : Infinity, 1e-11);
+      within("... weights and response loadings x rotation; the shares of the responses add up as before", Math.max(share(rotated.weights, times(latent.xWeights, rotation, k)), share(rotated.yLoadings, times(latent.yLoadings, rotation, k)), Math.abs(rotated.explainedYVarianceRatio.reduce((a, b) => a + b) - base.explainedY.reduce((a, b) => a + b))), 1e-12);
+    } else {
+      // The components of a PCR are those of the spectra: the rotation is that of a model of one response.
+      const { rotation: ofOne } = await pw.orthomax(await pw.pipeline(pw.meanCenter(), model).fit(data.response("Salt")));
+      check("... turned as those of a model of one response, to the last bit, without response loadings", same(rotation, ofOne) && !("yLoadings" in rotated));
+    }
+    const refused = await refusal(() => rotated.plsInnerRelations(data));
+    check("... inner relations are refused", refused.startsWith("UNSUPPORTED_MODEL patworks:diagnostics:RotatedInnerRelations"), refused);
+    rotated.dispose();
+    base.dispose();
+  }
+  // Gaps that the model filled, rows without a reference, and what has no components.
+  const holes = new pw.Dataset({ ...data, X: data.X.map((v, at) => (at === 40 || at === 100 ? NaN : v)), Y: data.Y.map((v, at) => (at === 7 ? NaN : v)) });
+  const filled = await pw.pipeline(pw.pls({ components: 2, missingX: "em", missingY: "omit" })).fit(holes);
+  const { rotated } = await pw.orthomax(filled);
+  check("a model that filled gaps and left out a row", rotated.numSamples === data.rows - 1 && same((await rotated.predict(probe)).values, (await filled.predict(probe)).values));
+  for (const [what, model] of [["mlr()", pw.mlr()], ["lssvm()", pw.lssvm()], ["knnRegression()", pw.knnRegression({ neighbors: 3 })], ["robustPls()", pw.robustPls()]]) {
+    const fitted = await pw.pipeline(model).fit(data);
+    for (const run of [() => pw.orthomax(fitted), () => pw.rotatedPredictor(fitted, angle)]) {
+      const said = await refusal(run);
+      check(`${what} of several is refused: patworks:decomposition:RotationModel`, said.startsWith("UNSUPPORTED_MODEL patworks:decomposition:RotationModel"), said);
+    }
+  }
 }
 
 // ---------------------------------------------------------------- sparse PCA
