@@ -2956,6 +2956,18 @@ impl Smoother {
                     }
                     None => {
                         let y = response(x, y)?;
+                        // With one direction beside the polynomial every
+                        // corrected spectrum is the reference itself, and the
+                        // constituents would be its rounding.
+                        if p <= order + 2 {
+                            return Err(Error::new(
+                                "patworks:preprocessing:SingularSystem",
+                                format!(
+                                    "EISC with Order {order} needs at least {} variables to find constituent spectra from the responses; there are {p}: its polynomial alone makes every spectrum the reference. Use a lower Order, more variables, or give ConstituentSpectra.",
+                                    order + 3
+                                ),
+                            ));
+                        }
                         let first = eisc_state(&reference, polynomial.clone(), Vec::new());
                         let (corrected, _) = eisc_correct(&first, *order, x)?;
                         let z_mean = corrected.column_means();
@@ -4302,6 +4314,19 @@ mod tests {
         let error = eisc.fit(&x, Some(&y(3)), None).and_then(|f| f.transform(&x)).unwrap_err();
         assert_eq!((error.id, error.row), ("patworks:preprocessing:SingularSystem", None));
         assert!(error.message.contains("span all 6 variables"), "{error}");
+        // On order + 2 channels the polynomial makes every spectrum the reference,
+        // so there is no constituent to find, of one response or of three.
+        for (p, order) in [(4usize, 2usize), (3, 1), (2, 0), (1, 0)] {
+            let few = Mat::new(12, p, (0..12 * p).map(|k| (1.7 * (k * k) as f64).sin() + 2.0).collect()).unwrap();
+            let eisc = step(&format!(r#"{{"step":"EISC","Order":{order}}}"#));
+            for q in [1, 3] {
+                let error = eisc.fit(&few, Some(&y(q)), None).map(|_| ()).unwrap_err();
+                assert_eq!(error.id, "patworks:preprocessing:SingularSystem");
+                assert!(error.message.contains(&format!("needs at least {} variables", order + 3)), "{error}");
+            }
+        }
+        let enough = Mat::new(12, 5, (0..60).map(|k| (1.7 * (k * k) as f64).sin() + 2.0).collect()).unwrap();
+        assert!(eisc.fit(&enough, Some(&y(1)), None).unwrap().transform(&enough).is_ok());
     }
 
     #[test]

@@ -12843,7 +12843,9 @@ identifiers. Indices and fold numbers are 0-based.
   give `MISSING_RESPONSE` (`patworks:preprocessing:MissingResponse`).
   EISC refuses (`SingularSystem`) what PATworks tests against the largest rest
   of a spectrum in the same call alone: terms that span every variable, and a
-  flat spectrum by itself, where that rest is rounding too.
+  flat spectrum by itself, where that rest is rounding too. On order + 2 variables or
+  fewer it estimates no constituents: its polynomial alone makes every spectrum
+  the reference.
   OPLEC's `Loadings`, `Alpha` and `Beta` carry the signs of the port's
   singular vectors (leading ones by PCA's routes on large data); the path
   lengths and corrected spectra do not depend on them. EISC's

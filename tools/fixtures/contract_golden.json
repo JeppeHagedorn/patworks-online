@@ -2482,8 +2482,8 @@
     "EISC": "7c365e3b c73a0000 b9f54fe7 0856b84c df0878ae 41ce3173 070eebca 6575cd73 !cdc6dccd 1f8c5394 ce82a72c 7ce8ec53 d4d61b51 e2238b09 6f32b391 2d416ea0 5aa6381c fc692119 !515af68e 18598622 52fb1cc4 23f7d96b 65a51f7d",
     "EISC(constituents)": "830a9cf0 ef529dc4 d91ed33f 8915cb0a 16649e18 028b4857 5401512f 9f2994c8 !d2f4fa02 9fdc17f6 21c30647 43ffc215 a2bb2f0b 785cef2d 85129c6b ab620d40 6d33f28d 02035f7c !be48dd82 b1c20789 0ed2a886 c769c02a 2ea24e68",
     "OPLEC": "3d9bd8f2 b76ab46d b4bfc763 2ee7c8cb 03a0a661 5e4df9a1 40fa5a14 12bb2fa0 07efef0f 411186b9 fe7cb11e 9ace48e7 26e2b29a f58cd1ae 5b1ad0a8 04d97752 6470156e 57835349 65666e2b 2779ac94 44266dd3 d829bf49 138e4dfa",
-    "CARSSelector": "18c4de7d 4aa18803 50b91f45 !e4c0b70d a53ab6b5 858af60b !555a08dd !b9dd4501 !117664aa !b168af21 !42ddf5bf !67d60637 !fb9093e0 !7df896ee d3c2b8f1 b368b4aa 1294beeb d5483d66 !f99bab98 !81cfc9e7 !e79cfef3 !ab025806 e1529e62",
-    "CARSSelector(groups)": "b229fb67 71c117a5 daaaf07a !6c70a548 eedf8358 115a2f5e !555a08dd !b9dd4501 !117664aa !b168af21 66f0c894 !67d60637 !fb9093e0 !9982eb45 bf21fc0a 02f825b9 6c300bd8 5429a914 !f99bab98 !81cfc9e7 !e79cfef3 !ab025806 9830b1b2",
+    "CARSSelector": "18c4de7d 4aa18803 50b91f45 !e4c0b70d a53ab6b5 858af60b !d863de8d !b9dd4501 !117664aa !b168af21 !42ddf5bf !67d60637 !fb9093e0 !7df896ee d3c2b8f1 b368b4aa 1294beeb d5483d66 !f99bab98 !81cfc9e7 !e79cfef3 !ab025806 e1529e62",
+    "CARSSelector(groups)": "b229fb67 71c117a5 daaaf07a !6c70a548 eedf8358 115a2f5e !d863de8d !b9dd4501 !117664aa !b168af21 66f0c894 !67d60637 !fb9093e0 !9982eb45 bf21fc0a 02f825b9 6c300bd8 5429a914 !f99bab98 !81cfc9e7 !e79cfef3 !ab025806 9830b1b2",
     "SPASelector": "92691886 71c5b34e 6e179d20 6fb58f1a 9ea36a93 cf801a0e 17505004 !b9dd4501 !e38ca5cb !b168af21 !b168af21 17bf93ac 79d5ad5e 7be6c7e4 8d3796ce 012f9244 9aa99190 17bf93ac !eec6058b f80bc28e !a107518e 18115921 dc825f59",
     "OSC": "2e0e6ff5 31aaff01 1f4d64b9 56324b4d 49ed59dd 39becdb4 df410432 ba491858 3eb6a736 f8f25663 c637caa7 1641e9d0 !fb9093e0 b73498ed b0fbc193 c50027dd acbb5e3e 856cb5fd !e65e0b44 66e20311 e141781a b734d51f 41157747",
     "EPO": "77fb0813 127949ee 3ef9bb5a b7261e83 75472cce ea466ad7 52729b50 e3d3fb14 81c15d6e 05cb505c 2a873a7a 4ad50e4a cd4eed38 5d436ba2 d4f95b4f 6678fba7 d52618c0 259ffdeb f4a9341a 367a874b b40370d7 6608c292 98826602",
@@ -2492,7 +2492,7 @@
     "GroupCenter(centroid)": "2ced1bf5 !b0dc22fc 09bc980d fa85971c !d153a750 8c3adc35 bc7ea455 fd3bece0 !06226291 1294beeb 6c300bd8 9aa99190 bd05255d b33217c9 3478c9e9 9f843620 0d3e1526 46179ef7 !2f43248c b7d37e36 13fa2510 dc9a6648 69674737",
     "FittedImputer": "24563c96 bc29c0f6 7aa9b8f8 da1fd8e7 3b90662f 1c3ab4d4 fc692119 02035f7c 57835349 d5483d66 5429a914 17bf93ac 856cb5fd 259ffdeb 7833b080 d8e8f191 46179ef7 9d179242 7e90c8c0 70bfd0c7 dbe3eff3 ce5bc097 f60a452d",
     "SpectralBandFeatures": "45fedc93 5c99ca8d 8f51e680 !930846a6 52ae4195 011dd302 590e9b11 !b9dd4501 534dfbdd !b168af21 !b168af21 7e90c8c0 fd7dd1f1 !1364c068 211d5664 2802a858 f42291a5 7e90c8c0 !0d6914ee f10c6de6 !b197939f 96bd195f eb8832fd",
-    "PCA": "8a8bccaf !b0dc22fc 027b2c13 !930846a6 !a12f0aed a08f825c 7df11f6d !b9dd4501 !06226291 !b168af21 !b168af21 !67d60637 d7f2be96 !1364c068 935c24b4 bc4717e3 70bfd0c7 70bfd0c7 !0d6914ee 9200d571 !b197939f 5800c9d4 9dbe8ce0",
+    "PCA": "8a8bccaf !b0dc22fc 027b2c13 !930846a6 !a12f0aed a08f825c !dc841a83 !b9dd4501 !06226291 !b168af21 !b168af21 !67d60637 d7f2be96 !1364c068 935c24b4 bc4717e3 70bfd0c7 70bfd0c7 !0d6914ee 9200d571 !b197939f 5800c9d4 9dbe8ce0",
     "ColumnTransformer": "e94f2622 f396ab89 51d34979 dbe3eff3 !b1d0ac2c ebdc1231 6e6bb591 !b9dd4501 !f2cdc74c 54390898 !666b1b4d 56345d56 fc212552 !1364c068 634e0d9e 2a183847 f7a8fbb3 dbe3eff3 38219197 72bb7b51 bdc24855 443819ea d34e0800",
     "FeatureUnion": "15f6fc03 18c95c83 f8cd559e !930846a6 d16e3633 a5a66b4d 7e676f92 !b9dd4501 !e38ca5cb 232a6cb3 !b168af21 e157ffbe 2253706a !1364c068 1f208d32 db83b0a3 8028bc5a ce5bc097 !0d6914ee 3d08ea5b !b197939f 88fe81ab 690152eb",
     "FeatureUnion(y)": "8eb96621 650e75a8 5ed84ccf 35fc0143 b3cd1cf7 5fba5047 fff66b96 !b9dd4501 97ac3805 6579bb41 f6d18ba2 17bf93ac 6f64fb29 !1364c068 71a93598 790a8dc2 69674737 f60a452d !0d6914ee 24e73b7b ae55c849 d6f0c691 0678ebdf"
@@ -3374,11 +3374,6 @@
    "code": "UNSUPPORTED_PIPELINE",
    "id": "patworks:modelSelection:FittedTemplate",
    "message": "Every model and pipeline step must be unfitted in batchMonitor(): VIPSelector holds a PLS model fitted on all its data, so its selection would see the held-out or calibration rows. Use spaSelector, which learns no response and is refitted on each training fold. (patworks:modelSelection:FittedTemplate)"
-  },
-  "555a08dd": {
-   "code": "INVALID_STEP",
-   "id": null,
-   "message": "The polynomial and constituent terms span all 2 variables, so nothing is left of a spectrum to correct it by: use a lower Order, fewer constituents or responses, or more variables. (patworks:preprocessing:SingularSystem)"
   },
   "55aab4f8": {
    "code": "UNSUPPORTED_PIPELINE",
@@ -4490,6 +4485,11 @@
    "id": "patworks:modelSelection:NoSuccessfulCandidates",
    "message": "All 1 candidates failed. First failure [CV_FAILED]: Branch \"held\": Every model and pipeline step must be unfitted before cross-validation: VIPSelector holds a PLS model fitted on all its data, so its selection would see the held-out rows. Use FoldPLSSelector, which is refitted on each training fold. (patworks:modelSelection:FittedTemplate) (patworks:modelSelection:NoSuccessfulCandidates)"
   },
+  "d863de8d": {
+   "code": "INVALID_STEP",
+   "id": null,
+   "message": "EISC with Order 2 needs at least 5 variables to find constituent spectra from the responses; there are 2: its polynomial alone makes every spectrum the reference. Use a lower Order, more variables, or give ConstituentSpectra. (patworks:preprocessing:SingularSystem)"
+  },
   "d8d6d2db": {
    "code": "NON_FINITE",
    "id": "MATLAB:validators:mustBeFinite",
@@ -4524,6 +4524,11 @@
    "code": "INVALID_OPTION",
    "id": null,
    "message": "selectSamples measures the spectra alone, but FoldPLSSelector learns from the reference values: fitted on every candidate row, the references of the rows that end up as test rows would shape the split. Leave it out of steps (EPO, GLSW and SPASelector, which learn no references, may stay)."
+  },
+  "dc841a83": {
+   "code": "INVALID_STEP",
+   "id": null,
+   "message": "EISC with Order 2 needs at least 5 variables to find constituent spectra from the responses; there are 4: its polynomial alone makes every spectrum the reference. Use a lower Order, more variables, or give ConstituentSpectra. (patworks:preprocessing:SingularSystem)"
   },
   "dcd860e0": {
    "code": "FITTED_TEMPLATE",

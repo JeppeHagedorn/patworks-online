@@ -2304,6 +2304,11 @@ for (const c of learned.filters) {
   // eisc(): a polynomial of three terms and three constituents fill six channels
   check("eisc() of three responses corrects seven channels", (await (await pw.fitStep(pw.eisc(), narrow(7))).transform(narrow(7))).X.every(Number.isFinite));
   await refused("... six it does not: nothing is left to correct by", async () => (await pw.fitStep(pw.eisc(), narrow(6))).transform(narrow(6)), "TRANSFORM_FAILED", undefined, "patworks:preprocessing:SingularSystem");
+  // On order + 2 channels its polynomial alone makes every spectrum the reference: the constituents would be rounding.
+  for (const [channels, order] of [[4, 2], [3, 1], [2, 0]]) {
+    for (const d of [narrow(channels), narrow(channels).response(0)]) await refused(`... nor ${channels} with order ${order}, of ${d.responseNames.length === 1 ? "one response" : "three"}, which the fit says`, () => pw.fitStep(pw.eisc({ order }), d), "FIT_FAILED", `EISC with Order ${order} needs at least ${order + 3} variables to find constituent spectra from the responses; there are ${channels}: its polynomial alone makes every spectrum the reference. Use a lower Order, more variables, or give ConstituentSpectra. (patworks:preprocessing:SingularSystem)`);
+  }
+  check("... one response on one channel more it corrects", (await (await pw.fitStep(pw.eisc(), narrow(5).response(0))).transform(narrow(5))).X.every(Number.isFinite));
   const flat = new pw.Dataset({ ...cal3.take([0]), X: new Float64Array(34).fill(0.1) });
   await refused("... nor a flat spectrum, also by itself", async () => (await pw.fitStep(pw.eisc({ order: 0 }), cal3)).transform(flat), "TRANSFORM_FAILED", undefined, "patworks:preprocessing:SingularSystem");
 }

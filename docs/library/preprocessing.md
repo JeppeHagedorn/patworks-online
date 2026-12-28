@@ -627,16 +627,18 @@ print(`DO fitted once on all samples: ${await best(once)}, not a fair number: it
 
 <!-- expect: SNV: RMSECV \d+\.\d{4} with \d+ components? -->
 <!-- expect: EMSC, order 1: RMSECV \d+\.\d{4} with \d+ components? -->
-<!-- expect: EISC, order 1: RMSECV \d+\.\d{4} with \d+ components? -->
+<!-- expect: EISC, order 1(: RMSECV \d+\.\d{4} with \d+ components?| is left out: .+) -->
 <!-- expect: EISC, order 2(: RMSECV \d+\.\d{4} with \d+ components?| is left out: .+) -->
 ```js
 // Scatter corrections in front of PLS, each fitted again in every fold and with its best number of components.
 const { foldIds } = await pw.crossValidate(pw.pipeline(pw.pls({ components: 1 })), cal, folds);
 const largest = Math.max(...foldIds.map((fold) => foldIds.filter((other) => other === fold).length));
 const components = Math.max(1, Math.min(8, cal.cols - 1, cal.rows - largest - 1)); // fewer where a training set is small
-const corrections = { SNV: pw.snv(), "EMSC, order 1": pw.emsc({ order: 1 }), "EISC, order 1": pw.eisc({ order: 1 }) };
-if (cal.cols > 4) corrections["EISC, order 2"] = pw.eisc({ order: 2 });
-else print("EISC, order 2 is left out: a curve, a slope, an offset and the constituent need more than 4 wavelengths");
+const corrections = { SNV: pw.snv(), "EMSC, order 1": pw.emsc({ order: 1 }) };
+for (const order of [1, 2]) {
+  if (cal.cols > order + 2) corrections[`EISC, order ${order}`] = pw.eisc({ order });
+  else print(`EISC, order ${order} is left out: its terms and the constituent need more than ${order + 2} wavelengths`);
+}
 for (const [name, step] of Object.entries(corrections)) {
   const cv = await pw.crossValidate(pw.pipeline(step, pw.pls({ components })), cal, folds);
   print(`${name}: RMSECV ${Math.min(...cv.rmsecv).toFixed(4)} with ${cv.bestComponents} component${cv.bestComponents > 1 ? "s" : ""}`);
