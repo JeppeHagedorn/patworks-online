@@ -249,6 +249,50 @@ const headingsOf = ({ html, figures }) => figures.map(({ id }) => seen([...html.
   same("one condition is not named", one.caption, "Measurement error and precision");
 }
 
+console.log("\nThe reports of a precision study and of a comparison\n");
+/** Whether the page has no link that leads out of it, and those of `names` hold these files. */
+const holds = ({ html, files }, names) => !/(?:src|href)="(?!data:|#)/.test(html) && names.every((name) => decodeURIComponent(new RegExp(`download="${name}" href="data:text/[a-z]+;charset=utf-8,([^"]*)"`).exec(html)?.[1] ?? "") === files[name]);
+/** The standard deviations of a plan, whatever their unit. */
+const planOf = (figure) => Array.from(figure.tables[0].columns.find(({ name }) => name.startsWith("SD (")).values);
+/** Every line of a report without its links, which are the only ones that its figures change. */
+const linesOf = (html) => html.split("\n").filter((line) => !line.startsWith("<li><a "));
+{
+  const [materials, scans] = [["m", "n"], [1, 2, 3]];
+  const plan = ["static", "moving"].flatMap((Condition, c) => materials.flatMap((Material, m) => [1, 2, 3].flatMap((p) => scans.map((s) => ({ Condition, Material, Preparation: `${Condition}${Material}${p}`, X: [0, 1].map((j) => 1 + m + 0.1 * (c + 1) * Math.sin(7 * p + 3 * m + j) + 0.02 * Math.cos(11 * s + 5 * p + j)) })))));
+  const input = [{ X: Float64Array.from(plan.flatMap(({ X }) => X)), rows: plan.length, cols: 2 }, Object.fromEntries(["Condition", "Material", "Preparation"].map((key) => [key, plan.map((row) => row[key])]))];
+  const precision = await pw.assessSpectralPrecision(...input, { model: [1, 0], numSimulations: 20 });
+  const bare = pw.writeSpectralPrecisionReport(precision);
+  const report = await pw.writeSpectralPrecisionReport(precision, { includePlots: true });
+  same("precision: a figure for each condition (saved.Figures of SpectralPrecisionTest.m)", told(report), ["static", "moving"].map((one) => `Spectral precision by source and scans per result: ${one} | 100`));
+  same("... below the recommendation, before the tables", [headingsOf(report), report.html.split("</figure>\n<h2>").at(-1).split("<")[0]], [["Recommendation", "Recommendation"], "Recommendation"]);
+  check("... whose numbers are those of the result", report.figures.every(({ figure }, k) => faultOf(figure) === null && JSON.stringify(figure.info).includes(["static", "moving"][k]) && near(planOf(figure), precision.planning.filter(({ condition }) => condition === ["static", "moving"][k]).map(({ sd }) => sd))), JSON.stringify(report.figures[0].figure.tables.map(({ name, columns }) => [name, columns.map((one) => one.name)])));
+  check("... every other line as it was, and the tables inside the page", linesOf(bare.html).every((line) => report.html.includes(line)) && holds(report, [...bare.tables, "settings.json"]) && report.files["index.html"] === report.html && report.tables.join() === bare.tables.join() && report.name === "spectral-precision.html" && !report.notShown.length && !report.heldBack);
+  check("without includePlots, or with false, it is the report of before, at once", !(bare instanceof Promise) && !bare.figures.length && pw.writeSpectralPrecisionReport(precision, { includePlots: false }).html === bare.html && Object.keys(bare).join() === "html,files,tables,figures");
+  const several = await pw.assessSpectralPrecision(...input, { model: [[1, 0], [0, 1]], numSimulations: 0 });
+  const [of] = (await pw.writeSpectralPrecisionReport(several, { includePlots: true })).figures;
+  check("several predictions: the plan of the first, as PATworks draws it, and the caption says so", /; the plan is that of .+, those of the other responses are in planning\.csv$/.test(of.caption) && near(planOf(of.figure), several.planning.filter(({ condition, quantity }) => condition === "static" && quantity === several.planning[0].quantity).map(({ sd }) => sd)), of.caption);
+}
+{
+  // plotsAndCSVDescribeTheSamePairs of PairedWorkflowReportTest.m
+  const trio = new Dataset({ X: Float64Array.of(1, 1, 2, 1, 3, 1), axis: Float64Array.of(1, 2), ids: ["a", "b", "c"], y: Float64Array.of(3, 4, 5) });
+  const guess = (list, ids = trio.ids) => ({ ids, values: Float64Array.from(list) });
+  const compared = await pw.pairedModelComparison(trio, guess([4, 5, 5]), guess([7, 4, 3], ["c", "b", "a"]), { responseNames: ["A<B"], batches: ["X", "X", "Y"], bootstrapUnit: "batch", numBootstraps: 100 });
+  const report = await pw.writePairedModelReport(compared, { title: "A < B", includePlots: true });
+  same("comparison: the two halves of PATworks' picture for each response", told(report), ["Paired errors for A<B | 60", "Change in prediction error for A<B | 80"]);
+  same("... after the intervals, before the list of tables", [headingsOf(report), report.html.split("</figure>\n<h2>").at(-1).split("<")[0]], [["Paired uncertainty", "Paired uncertainty"], "Evidence tables"]);
+  check("... the errors and the change per batch that PATworks' test states", near(report.figures[0].figure.tables[0].columns[3].values, [1, 1, 0]) && near(report.figures[0].figure.tables[0].columns[4].values, [0, 0, 2]) && values(report.figures[1].figure, "ΔRMSE").sort((a, b) => a - b).join() === "-1,2" && report.figures.every(({ figure }) => faultOf(figure) === null), JSON.stringify(report.figures.map(({ figure }) => figure.tables[0].columns.map((one) => [one.name, Array.from(one.values)]))));
+  const bare = pw.writePairedModelReport(compared, { title: "A < B" });
+  check("... every other line as it was, the tables inside the page, and the names as text", linesOf(bare.html).every((line) => report.html.includes(line)) && holds(report, bare.tables) && report.files["comparison.html"] === report.html && report.html.includes("Paired errors for A&lt;B") && report.name === "comparison.html" && !bare.figures.length && !(bare instanceof Promise));
+  const empty = new Dataset({ X: Float64Array.of(0, 1, 1, 0), axis: Float64Array.of(1, 2), ids: ["x", "y"], y: Float64Array.of(NaN, 1) });
+  const none = guess([NaN, NaN], ["x", "y"]);
+  const without = await pw.writePairedModelReport(await pw.pairedModelComparison(empty, none, none), { includePlots: true });
+  check("a response without a usable pair has none (reportsMissingResponseWithoutFigure)", !without.figures.length && !without.notShown.length && without.html.includes("Evidence tables"));
+  for (const write of [pw.writePairedModelReport, pw.writeSpectralPrecisionReport]) {
+    const answer = await refusal(() => write(compared, { includePlots: "yes" }));
+    check("includePlots that is no yes or no: refused", /INVALID_OPTION: includePlots .*must be true or false/.test(answer), answer);
+  }
+}
+
 console.log("\nFigures that a script adds\n");
 const figure = await pw.plots.spectra(cal, { colorBy: "response" });
 {

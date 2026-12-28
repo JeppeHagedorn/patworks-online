@@ -3389,7 +3389,10 @@ PATworks' options (camelCase), defaults, rules and error identifiers:
   folder: PATworks' index.html (recommendation, design notes, the summary
   tables with N/E for not estimable, the list of evidence files),
   settings.json and the CSV tables under PATworks' file names, for a script
-  to download.
+  to download. `await` it with `includePlots: true` for a page with a figure per
+  condition and its tables inside it: `save(report.name, report)` puts the
+  [pictures](#pictures-in-a-report) in. (PATworks' default is true; here a promise
+  would break scripts that read the report at once.)
 - **propagateSpectralUncertainty** perturbs every spectrum (detector noise,
   a second-order Taylor shift along the axis, baseline offset and tilt,
   multiplicative gain), predicts every copy with the unchanged model in
@@ -9898,9 +9901,11 @@ pw.writePairedModelReport(await pw.pairedModelComparison(cal, a, b), { title: "3
   `paired-predictions.csv`, `sample-coverage.csv`, `by-specimen.csv`,
   `by-batch.csv`, `paired-intervals.csv` (those that are not empty) with
   PATworks' column names (`RMSE_A`, `DeltaRMSE`, `OriginalRowA`, ...),
-  numbers at 15 significant digits and flags as 1/0. Differences: no PNG
-  plots (`figures` is empty), no folder (nothing is written, so
-  `ReportFolderNotEmpty` has no counterpart), `OriginalRowA`/`B` 0-based.
+  numbers at 15 significant digits and flags as 1/0. With `includePlots: true`
+  it is a promise of the same page with two figures per response, the errors of both
+  models and the change per batch, specimen or split, and with its tables inside it.
+  Differences: `includePlots` is false unless asked for, no folder (nothing is
+  written, so `ReportFolderNotEmpty` has no counterpart), `OriginalRowA`/`B` 0-based.
 
 Checked (`tools/check_uncert2.mjs`, `tests/uncert2_reference.rs`): PATworks'
 `PairedWorkflowReportTest` (escaped title and response name, interval text,
@@ -12259,8 +12264,8 @@ identifiers. Indices and fold numbers are 0-based.
   of `mrg32k3a` substreams per batch (see the section): other numbers for
   the same seed. `maxMemoryMB` is accepted (the port works channel by
   channel); `Metadata` is not ported; results hold no `Version`.
-  `writeSpectralPrecisionReport` returns its files as content (no PNG plots
-  or .mat file); its CSVs write numbers with 15 significant digits,
+  `writeSpectralPrecisionReport` returns its files as content (figures with
+  `includePlots: true`, no .mat file); its CSVs write numbers with 15 significant digits,
   booleans as 1/0 and 0-based rows.
 <!-- wave 7: adaptation group -->
 - **TOP, DOP and CCA need their data**: without `Metadata.XSource` PATworks

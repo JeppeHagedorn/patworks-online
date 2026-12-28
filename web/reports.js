@@ -653,9 +653,55 @@ export function functions({ API_VERSION, PatworksError, REPORT_STYLE, escapeHTML
     return contentOf({ name: "method-performance.html", title, body, files, tables: names, drawn });
   }
 
+  // ---------------------------- the figures of the writers in patworks.js
+
+  /** What `includePlots: true` puts into these reports: the name to save it under, its page among the files, the place of the figures in the page, and these, of `result`, as drawnFigures() takes them. */
+  const PICTURED = {
+    // (Of several predictions PATworks draws the plan of the first alone.)
+    precision: {
+      name: "spectral-precision.html", page: "index.html",
+      place: (html) => html.indexOf("<h2>", html.indexOf("<h2>Recommendation</h2>") + 1),
+      figures: (result) => [...new Set(result.components.map(({ condition }) => condition))].map((condition, _, all) => {
+        const planned = [...new Set(result.planning.filter((row) => row.condition === condition).map(({ quantity }) => quantity))];
+        return { caption: `Spectral precision by source and scans per result${all.length > 1 ? `: ${condition}` : ""}${planned.length > 1 ? `; the plan is that of ${planned[0]}, those of the other responses are in planning.csv` : ""}`, width: 100, make: () => plots.spectralPrecision(result, { condition, ...(planned.length > 1 ? { response: planned[0] } : {}) }) };
+      }),
+    },
+    // (Both panels of plotPairedModelComparison.m, each a figure by itself; a response without a pair has none.)
+    comparison: {
+      name: "comparison.html", page: "comparison.html",
+      place: (html) => html.lastIndexOf("<h2>Evidence tables</h2>"),
+      figures: (result) => result.summary.filter(({ pairs }) => pairs > 0).flatMap(({ response }) => [
+        { caption: `Paired errors for ${response}`, width: 60, make: () => plots.comparison(result, { response }) },
+        { caption: `Change in prediction error for ${response}`, width: 80, make: () => plots.comparison(result, { response, view: "groups" }) },
+      ]),
+    },
+  };
+
+  /**
+   * The report `content` that writeSpectralPrecisionReport() ("precision") or
+   * writePairedModelReport() ("comparison") made of `result`, with its figures where
+   * PATworks has them. As it is saved as one file, its links hold the tables too.
+   */
+  async function withPlots(kind, content, result) {
+    const { name, page, place, figures } = PICTURED[kind];
+    const drawn = await drawnFigures(figures(result));
+    const at = place(content.html);
+    const missing = drawn.notShown.map(({ item, reason }) => `<p class="pw-note">Not shown (${escapeHTML(item)}): ${escapeHTML(reason)}</p>`);
+    let html = whole(`${content.html.slice(0, at)}${[...drawn.html, ...missing, ""].join("\n")}${content.html.slice(at)}`).replace("</head>", () => `${FIGURE_STYLE}\n</head>`);
+    const files = Object.fromEntries(Object.entries(content.files).map(([file, text]) => [file, whole(text)]));
+    for (const [file, text] of Object.entries(files)) {
+      const [before, after] = html.split(`<a href="${file}">`);
+      if (after === undefined) continue;
+      const end = after.indexOf("</a>");
+      const words = after.slice(0, end);
+      html = `${before}${linkTo(file, text, words) ?? `${words} (${file}): ${tooLong(text)}`}${after.slice(end + 4)}`;
+    }
+    return { name, ...content, html, files: { ...files, [page]: html, ...drawn.files }, figures: drawn.figures, notShown: drawn.notShown, heldBack: false };
+  }
+
   // (The second line is for report-models.js.)
   return {
-    create, withFigures, writeMethodPerformanceReport,
+    create, withFigures, withPlots, writeMethodPerformanceReport,
     badOption, draft, reportError, settingsFile, textGiven, titleOf,
   };
 }

@@ -99,6 +99,8 @@ function fromMatlab(text) {
 const RENAMED = { components: "NumComponents", neighbors: "NumNeighbors", constraint: "ConstraintFcn", test: "XTest", xexternal: "XExternal" };
 /** Defaults that are not PATworks', each with the reason. */
 const DIFFERS = {
+  "writePairedModelReport.includePlots": "with them the report is a promise, and scripts of before read it at once",
+  "writeSpectralPrecisionReport.includePlots": "the same",
   "SPORT.components": "one component per view, as PATworks fills in when none are given",
   "GLSW.numComponents": "none stands for all, as Inf there",
   "CanonicalCorrelationTransfer.numCanonical": "none stands for all, as Inf there",
@@ -226,8 +228,6 @@ const NOT_SHOWN = {
   "iterativeTargetDetection.maxIterations": "a limit on the passes, which the example stays below (tools/check_imaging.mjs tries fewer)",
   "unmixSuccessiveProjection.tileSize": "how many pixels are worked on at a time, more than an example has (tools/check_imaging.mjs tries fewer)",
   "propagateSpectralUncertainty.maxBatchRows": "how many spectra are predicted at a time, not what comes out",
-  "writePairedModelReport.includePlots": "no figure is drawn, as the entry says",
-  "writeSpectralPrecisionReport.includePlots": "no figure is drawn, as the entry says",
   "MetadataFunctionTransformer.validate": "it has no effect in a pipeline, as the entry says",
   "exportModel.allowNonconvergedEM": "needs a model whose gaps were filled and did not converge (tools/check_missing.mjs)",
   "randomSearch.allowNonconvergedEM": "the same",
@@ -3371,7 +3371,7 @@ const planted = {
   "one sample of a kind divided into two halves": async () => (await studyFaults(await entryFrom("detectionPerformance", "if (!both(cohort)) print", "if (!cohort.length) print"))).faults,
   "a threshold printed as Infinity": async () => (await studyFaults(await entryFrom("detectionPerformance", /\$\{Number\.isFinite\(threshold\) \? .*? : none\}/, "threshold ${threshold.toFixed(3)}"))).faults,
   "a useless score said to find none within the limit": async () => (await studyFaults(await entryFrom("detectionPerformance", 'maxFalsePositiveRate ? "no threshold with so few finds one" :', 'true ? "no threshold with so few finds one" :'))).faults,
-  "one page saved under two names": async () => (await studyFaults(await entryFrom("writePairedModelReport", 'const parts = written["files"];', 'const parts = { "report.html": written.html, ...written["files"] };'))).faults,
+  "one page saved under two names": async () => (await studyFaults(await entryFrom("writePairedModelReport", 'save("paired-predictions.csv",', 'save("again.csv", parts["paired-predictions.csv"]); save("paired-predictions.csv",'))).faults,
   ...Object.fromEntries(["pairedModelComparison", "bootstrapPCA", "bootstrapPLS", "writePairedModelReport", "kernelTwoSampleTest", "SplitConformalRegressor"].map((name) => [`no word that the folds divide batches in ${name}`, async () => onBatches(name, /\n *if \(!whole && new Set\(cal\.groups\)\.size > 1\) print\(.*/, "")])),
   "no word of samples taken one by one in detectionPerformance": async () => onBatches("detectionPerformance", "!byBatch && new Set(cal.groups).size > 1", "whole && !byBatch"),
   "a shift of two channels where they lie wide apart": async () => (await studyFaults(await entryFrom("challengeModel", "(2 * Math.min(...ends)) / 3", "2 * Math.abs(cal.axis[1] - cal.axis[0])"))).faults.filter((fault) => fault.includes("wavenumbers")),

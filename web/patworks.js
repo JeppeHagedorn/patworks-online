@@ -12764,18 +12764,20 @@ const REPORT_STYLE = [
 
 const columnsOf = (rows, fallback) => (rows.length ? Object.keys(rows[0]).filter((k) => !Array.isArray(rows[0][k])) : fallback);
 const tableOf = (rows, columns) => ({ columns: columns ?? columnsOf(rows, []), rows });
+/** A report as it is; with includePlots a promise of it with the figures of `result`. */
+const plotted = (kind, content, result, { includePlots }) => (includePlots ? viaPart(reportPart, "withPlots", [kind, content, stable(result)], false) : content);
 
 /**
  * The report of an assessSpectralPrecision result
  * (patworks.validation.writeSpectralPrecisionReport), as content to save
  * or download instead of a folder: { html (index.html), files ({ name:
  * text }: index.html, settings.json and one CSV per table, PATworks' file
- * names), tables (the CSV names, in PATworks' order), figures ([]: the
- * plots are not ported) }. CSV numbers have 15 significant digits,
+ * names), tables (the CSV names, in PATworks' order), figures ([]) }. CSV numbers have 15 significant digits,
  * booleans are 1/0, row indices 0-based; the HTML is PATworks' page
  * (recommendation, design notes, summary tables with N/E for not
- * estimable, the list of evidence files). options: includePlots (accepted,
- * no figures).
+ * estimable, the list of evidence files). options: includePlots (false;
+ * PATworks' true): a promise of the same with a figure per condition, and
+ * with its files in the page's links (withPlots() in reports.js).
  */
 export function writeSpectralPrecisionReport(assessment, options = {}) {
   onlyOptions("writeSpectralPrecisionReport()", options, ["includePlots"], ["includePlots"]);
@@ -12852,7 +12854,7 @@ export function writeSpectralPrecisionReport(assessment, options = {}) {
   html.push(`<li><a href="settings.json">Settings</a></li></ul></body></html>`);
   const page = html.join("\n") + "\n";
   files["index.html"] = page;
-  return { html: page, files, tables, figures: [] };
+  return plotted("precision", { html: page, files, tables, figures: [] }, a, options);
 }
 
 /** How instrument errors propagate into predictions: (model, X, { noiseSD, shiftSD, ... }) => { monteCarloMean, totalAnalyticalSD, intervalLower, intervalUpper, components, ... }. See validation-studies.js. */
@@ -14923,14 +14925,13 @@ function pairedCSV(rows, order) {
  * (patworks.validation.writePairedModelReport), as content to save or
  * download instead of a folder: { html (comparison.html), files ({ name:
  * text }: comparison.html and the CSV tables, PATworks' file names),
- * tables (the CSV names, in PATworks' order), figures ([]: the plots are
- * not ported) }. The page is PATworks': the per-response table (pairs,
+ * tables (the CSV names, in PATworks' order), figures ([]) }. The page is PATworks': the per-response table (pairs,
  * RMSE, MAE, bias, SEP, Syx and slope of both models and their
  * differences, %.5g), the bootstrap intervals when present and the list of
  * evidence tables. CSV columns carry PATworks' names; numbers have 15
  * significant digits, flags are 1/0, OriginalRowA/B 0-based (the result's
  * rowA/rowB). options: title ("Paired model comparison"), includePlots
- * (accepted, no figures).
+ * (as in writeSpectralPrecisionReport()): two figures per response.
  */
 export function writePairedModelReport(comparison, options = {}) {
   onlyOptions("writePairedModelReport()", options, ["title", "includePlots"], ["includePlots"]);
@@ -14940,7 +14941,6 @@ export function writePairedModelReport(comparison, options = {}) {
   }
   const title = options.title ?? "Paired model comparison";
   if (typeof title !== "string") throw new PatworksError("INVALID_OPTION", `title of writePairedModelReport() must be text; got ${shown(title)}.`);
-  if (options.includePlots !== undefined) flag(options.includePlots, "includePlots");
   const c = comparison;
   const heading = escapeHTML(title);
   const names = c.modelNames.map(escapeHTML);
@@ -14987,7 +14987,7 @@ export function writePairedModelReport(comparison, options = {}) {
   html.push("<h2>Evidence tables</h2><ul>", ...links, "</ul></body></html>");
   const page = html.join("\n") + "\n";
   files["comparison.html"] = page;
-  return { html: page, files, tables, figures: [] };
+  return plotted("comparison", { html: page, files, tables, figures: [] }, c, options);
 }
 
 // ============================================================ end of uncertainty and filter completions (wave 8)

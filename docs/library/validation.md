@@ -578,9 +578,9 @@ table(byLab.criteria.map((c) => ({ criterion: c.characteristic, "at (mg)": Numbe
 
 - Title: Report of a comparison
 - Stage: validate
-- Purpose: Writes a comparison of two models as a page and as tables (CSV).
+- Purpose: Writes a comparison of two models as a page, with pictures if you ask for them, and as tables (CSV).
 - Use it when: Others must see the numbers behind a decision. It takes what pairedModelComparison gives. The table paired-predictions.csv holds every sample with its reference value and both predictions, so that a reader can do the sums again. Make the comparison with specimenIds, or batches, and with an interval first: the report shows what is in it and works out nothing new.
-- Not when: You need the report of a single model; summarizeWorkflow gives its numbers. The report does not say how the samples were chosen, what was left out or how many models were tried before these two: add it, or a reader takes the numbers for more than they are. There are no figures in it. It holds sample names and reference values: look before you send it.
+- Not when: You need the report of a single model; summarizeWorkflow gives its numbers. The report does not say how the samples were chosen, what was left out or how many models were tried before these two: add it, or a reader takes the numbers for more than they are. It holds sample names and reference values: look before you send it.
 - Also called: report, csv, html, document, export, record
 - Needs: response
 - Model: splitConformal
@@ -590,18 +590,19 @@ table(byLab.criteria.map((c) => ({ criterion: c.characteristic, "at (mg)": Numbe
 | Option | What it does | Unit | Default | Start with |
 | --- | --- | --- | --- | --- |
 | title | The heading of the page | | "Paired model comparison" | what was compared, and when |
-| includePlots | Taken, but no figure is drawn here | | true | leave out |
+| includePlots | Puts in the errors of both models, sample by sample, and the change per batch or specimen, and the tables into the page; the call then needs await | | false | true |
 
-<!-- expect: saved: summary\.csv, .*paired-predictions\.csv.*, comparison\.html -->
+<!-- expect: saved: comparison\.html with 2 pictures; its tables: summary\.csv, paired-predictions\.csv.* -->
 ```js
-// The model (template) against the same without its preprocessing, as files.
+// The model (template) against the same without its preprocessing, as one page.
 const [first, second] = [await pw.crossValidate(template, cal, folds), await pw.crossValidate(pw.pipeline(template.steps.at(-1)), cal, folds)];
 const unit = whole ? { batches: cal.groups, bootstrapUnit: "batch" } : { specimenIds: cal.ids, bootstrapUnit: "specimen" };
 const comparison = await pw.pairedModelComparison(cal, first, second, { ...unit, modelNames: ["with preprocessing", "without preprocessing"], numBootstraps: 2000 });
-const written = await pw.writePairedModelReport(comparison, { title: `${cal.name}: with and without preprocessing` });
-const parts = written["files"]; // the page, comparison.html, and the tables
-for (const [name, text] of Object.entries(parts)) save(name, text);
-print(`saved: ${Object.keys(parts).join(", ")}`);
+const written = await pw.writePairedModelReport(comparison, { title: `${cal.name}: with and without preprocessing`, includePlots: true });
+save(written.name, written); // one page with its pictures and tables
+const parts = written["files"]; // the same page and its tables, each by itself
+save("paired-predictions.csv", parts["paired-predictions.csv"]);
+print(`saved: ${written.name} with ${written["figures"].length} pictures; its tables: ${written["tables"].join(", ")}`);
 if (!whole && new Set(cal.groups).size > 1) print("Samples are drawn one by one, but batches differ: the intervals in the report are too narrow for new batches.");
 print(parts["paired-predictions.csv"].split("\n").slice(0, 3).join("\n"));
 ```
@@ -610,9 +611,9 @@ print(parts["paired-predictions.csv"].split("\n").slice(0, 3).join("\n"));
 
 - Title: Report of a precision study
 - Stage: validate
-- Purpose: Writes the repeatability and reproducibility of spectra, and of what a model reads from them, as a page and as tables (CSV).
+- Purpose: Writes the repeatability and reproducibility of spectra, and of what a model reads from them, as a page, with pictures if you ask for them, and as tables (CSV).
 - Use it when: You have done assessSpectralPrecision, and others must see on what the plan for scans and preparations rests. The page has the recommendation, the sources of scatter and the plans that were tried; sd-spectra.csv has the SD at every wavelength, and settings.json what was asked for. Give it the whole result, with intervals in it: 1000 simulations or more.
-- Not when: You need the accuracy, or a verdict: this one knows no reference values and no limits, see writeMethodPerformanceReport. The page is not whole by itself: its links lead to the tables beside it, so save them in one folder with it, under their names. There are no figures in it. exclusions.csv names the scans that were left out: look before you send it.
+- Not when: You need the accuracy, or a verdict: this one knows no reference values and no limits, see writeMethodPerformanceReport. Without includePlots the page is not whole by itself: its links lead to the tables beside it, so save them in one folder with it, under their names. exclusions.csv names the scans that were left out: look before you send it.
 - Also called: report, csv, html, document, export, record, repeatability, reproducibility
 - Needs: repeats
 - Compare with: assessSpectralPrecision, writeMethodPerformanceReport, writePairedModelReport
@@ -620,12 +621,12 @@ print(parts["paired-predictions.csv"].split("\n").slice(0, 3).join("\n"));
 
 | Option | What it does | Unit | Default | Start with |
 | --- | --- | --- | --- | --- |
-| includePlots | Taken, but no figure is drawn here | | true | leave out |
+| includePlots | Puts in a picture for each condition, with the SD of every source over the axis and that of a result over the scans, and the tables into the page; the call then needs await | | false | true |
 
-<!-- expect: saved: recommendation\.csv, planning\.csv, .*index\.html -->
+<!-- expect: saved: spectral-precision\.html with 1 picture; its tables: recommendation\.csv, planning\.csv, .* -->
 <!-- expect: all,Preparation,12,1,1,0\.\d+ -->
 ```js
-// A made-up study: 3 materials, 4 preparations of each, 4 scans of each preparation; the example of assessSpectralPrecision, as files.
+// A made-up study: 3 materials, 4 preparations of each, 4 scans of each preparation; the example of assessSpectralPrecision, as one page.
 let state = 11;
 const noise = () => Array.from({ length: 12 }, () => (state = (state * 48271) % 2147483647) / 2147483647).reduce((a, b) => a + b, -6);
 const band = Array.from({ length: 60 }, (_, j) => Math.exp(-(((j - 30) / 8) ** 2)));
@@ -640,10 +641,10 @@ for (const [material, content] of [["A", 8], ["B", 10], ["C", 12]]) for (const p
   }
 }
 const precision = await pw.assessSpectralPrecision(X, study, { numSimulations: 1000, targetSD: 0.2 });
-const written = pw.writeSpectralPrecisionReport(precision, {});
-const parts = written["files"]; // the page, index.html, and the tables
-for (const [name, text] of Object.entries(parts)) save(name, text);
-print(`saved: ${Object.keys(parts).join(", ")}`);
+const written = await pw.writeSpectralPrecisionReport(precision, { includePlots: true });
+save(written.name, written); // one page with its picture and tables
+const parts = written["files"]; // the same page, index.html, and its tables, each by itself
+print(`saved: ${written.name} with ${written["figures"].length} picture; its tables: ${written["tables"].join(", ")}`);
 print(parts["components.csv"]);
 ```
 
