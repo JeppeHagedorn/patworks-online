@@ -14,7 +14,7 @@ What each status means:
 
 A page view reproduces the question a PATworks plot answers, not its options or its look. A plot is ported when `pw.plots` answers the same question with the same numbers, from a script and in the Library; its look and MATLAB's linked windows are not. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser; rows added in wave 10 were not judged (–). No status claims equality with MATLAB, which has not been run.
 
-Summary: 215 ported, 49 partly ported, 0 in progress, 2 planned, 0 waiting for a real need, 21 excluded, 20 page view, 36 page view in part, 42 no page view yet (of 385).
+Summary: 215 ported, 50 partly ported, 0 in progress, 1 planned, 0 waiting for a real need, 21 excluded, 20 page view, 36 page view in part, 42 no page view yet (of 385).
 
 The 385 rows name 405 of the 410 public functions and classes; the other 5 are old names kept for compatibility, noted at the row of the current name.
 
@@ -213,7 +213,7 @@ The 385 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `writeModelReport` | planned, wave 13 | low | easy | package A12: the model's description, its diagnostics and the evidence of its cross-validation |
 | `writePairedModelReport` | partly ported | low | easy | JS `pw.writePairedModelReport`: comparison.html and the CSV tables with PATworks' column names, as content; no PNG plots or .mat |
 | `writeSpectralPrecisionReport` | partly ported | low | easy | JS `pw.writeSpectralPrecisionReport`: index.html, settings.json and the CSV tables, as content; no PNG plots or .mat |
-| `writeValidationReport` | planned, wave 13 | low | easy | package A12: `pw.crossValidate` results have no FoldScores and Splits fields as PATworks' do |
+| `writeValidationReport` | partly ported | low | easy | JS `pw.writeValidationReport(result, dataset, options)` (`web/report-validation.js`): one page and PATworks' files (validation.json, samples.csv, predictions.csv, fold-scores.csv, membership.csv, inner-membership.csv; with `specimenIds`, `conditions`, `batches` also scan-, batch- and specimen-statistics.csv, specimen-means.csv, repeatability.csv), and selected-settings.csv; of crossValidate, nestedValidate and searches, on folds, repeats, partial and time-ordered splits, of numbers, several responses and classes. `Observed`, `SampleIDs` and `ResponseNames` come from the dataset; `Splits` is `splits` and gives the repeats and gap rows, which a result here does not keep; `confirmation` refuses rows whose results the page hides. missing: pictures (`IncludePlots`), the column Weight (a result here does not keep its weights), a screen (it keeps no predictions), training rows of runs with more than 250 000 entries of membership. Checked against the tables that ValidationReportTest.m states and `regressionStatistics` (`check_reports.mjs`) |
 | `methodPerformanceApp` | no page view yet | – | – | the numbers: `pw.assessMethodPerformance` |
 | `plotChallenge` | no page view yet | – | – | the numbers: `pw.challengeModel` |
 | `plotMethodPerformance` | no page view yet | – | – | the numbers: `pw.assessMethodPerformance` |

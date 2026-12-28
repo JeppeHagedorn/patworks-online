@@ -1,5 +1,5 @@
 // The reports of a fitted model as one page to save (pw.report.calibration and
-// pw.report.classification):
+// pw.report.classification; that of a validation is in report-validation.js):
 // what its page says is worked out first, as data, from the model's
 // predictions; then the page is made of it with the builder of reports.js, where
 // the form of a report (a content) is explained. Nothing is refitted. No DOM.
@@ -9,10 +9,11 @@ import { spectrumMark } from "./batches.js";
 import { stepName, walkSteps } from "./contract.js";
 import { functions as partFunctions } from "./report-parts.js";
 import { functions as reportFunctions, whole } from "./reports.js";
+import { functions as validationFunctions } from "./report-validation.js";
 import { entryLabel } from "./sample-table.js";
 
 export function functions(needs) {
-  const { API_VERSION, Dataset, PatworksError, buildId, findColumn, numbersOf, onlyOptions, permutationImportance, resolveSteps, rowsOfFit, scoreResponse, shown, sprintfG, stable, writtenApart } = needs;
+  const { API_VERSION, Dataset, PatworksError, buildId, classMetric, findColumn, labelsOf, numbersOf, onlyOptions, permutationImportance, regressionStatistics, resolveSteps, rowsOfFit, scoreResponse, shown, sprintfG, stable, writtenApart } = needs;
   const { badOption, draft, reportError, textGiven, titleOf } = reportFunctions(needs);
 
   // -------------------------------- the evidence of a calibration, as data
@@ -742,6 +743,14 @@ export function functions(needs) {
     return { confirmation, heldBack, test, forModel, inBoth, alike, ids, learnt, unsure, strange, shared, byRows };
   }
 
+  /** For a report of data without a test set: refuses rows whose results are held back; gives the flags about an option that says otherwise. */
+  function noHidden(NAME, data, option) {
+    const confirmation = confirmationOf(NAME, option, data, null);
+    const rows = confirmation.hiding(data);
+    if (rows.length) throw reportError("Data", `The dataset holds ${countOf(rows.length, "row")} with the role ${rows.some(confirmation.isHidden) ? "or the ID of a test sample" : '"test"'} (${listed(rows)}), and the results of the test set are held back: this report has every reference value in it. Give a run of the calibration rows alone.${confirmation.wayOut}`);
+    return confirmation.checks;
+  }
+
   /** Whether `cal` has the ids of the rows of the fit, in any order. */
   const ofTheFit = (ids, cal) => {
     const known = ids && new Set(ids);
@@ -1197,6 +1206,8 @@ export function functions(needs) {
 
   const parts = partFunctions({ PatworksError, capital, cleaned, columnNames, countOf, describedModel, finite, isAre, listed, magnitude, ofTheFit, permutationImportance, placeOf, reportError, settingText, shown, sprintfG });
 
+  const { writeValidationReport } = validationFunctions({ Dataset, PatworksError, capital, classMetric, countOf, draft, labelText: (label) => labelText(label), labelsOf, noHidden, onlyOptions, placeOf, regressionStatistics, scoreResponse, settingText, shown, stable, titleOf });
+
   // ------------------------------------ the evidence of a classification, as data
 
   const NOT_ASSIGNED = "Not assigned";
@@ -1553,5 +1564,5 @@ export function functions(needs) {
     return finished({ asked, crossValidation, name: "classification-report", metrics: copied(metrics), classMetrics: copied(e.classMetrics), confusion: e.confusion.map(({ set, order, counts }) => ({ set, classes: order, counts })) });
   }
 
-  return { calibration, calibrationEvidence, classification, classificationEvidence };
+  return { calibration, calibrationEvidence, classification, classificationEvidence, writeValidationReport };
 }

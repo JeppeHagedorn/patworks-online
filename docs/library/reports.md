@@ -123,6 +123,40 @@ else {
 }
 ```
 
+## writeValidationReport
+
+- Title: Report of a cross-validation
+- Stage: validate
+- Purpose: Writes who was in which fold, every prediction of a left-out sample and the score of every fold, as one page and as tables (CSV).
+- Use it when: Others must be able to check a cross-validation, or do its sums again. It takes what crossValidate, nestedValidate or a search gives, with the dataset it was made with, and refits nothing. The page counts the samples that were never tested and those tested more than once. Of a nested validation it shows what each outer fold chose. With specimenIds, batches or conditions it adds errors per specimen, batch and condition, and flags folds that hold scans of one specimen in training and test.
+- Not when: You want to hand over a model: calibration shows its test set, limits and steps too. The best score of a search is a little too good, and a list of every fold does not mend that. It holds the names and reference values of all samples: look before you send it. While the page hides test results, a run with these samples in it is refused.
+- Also called: report, validation report, cross-validation report, folds, fold membership, split, samples per fold, evidence, audit, csv, html, export, record
+- Needs: response
+- Compare with: crossValidate, nestedValidate, calibration, regressionStatistics, writePairedModelReport
+- Evidence: check_reports.mjs[PATworks' repeatedTestsAndUnusedRowsSurviveCSV] the rows and counts that PATworks' own test states
+
+| Option | What it does | Unit | Default | Start with |
+| --- | --- | --- | --- | --- |
+| title | The heading of the page | | "Cross-validation evidence" | the model and the question |
+| groups | Which samples belong together: a label per sample, or the name of a column. Without it the batches of the data, if it has them | | none | leave out |
+| specimenIds | The physical specimen of each scan, as a label per sample, the name of a column, or true for the groups of the data: adds errors of the means of the specimens and the scatter within them | | none | "SampleID" |
+| conditions | The condition under which each scan was taken; needs specimenIds | | none | leave out |
+| batches | The batch of each sample: adds errors per batch | | none | leave out |
+| splits | What makeSplits gave for this run: names the repeat of each fold, and the rows left out as a gap | | none | leave out |
+| confirmation | As in calibration: false says that samples with IDs of hidden test samples are others | | none | leave out |
+
+<!-- expect: validation\.html: \d+ folds, \d+ predictions of left-out samples, RMSE \d -->
+```js
+// A cross-validation with the folds of the page: every prediction and who was in which fold.
+const cv = await pw.crossValidate(pw.pipeline(pw.snv(), pw.pls({ components: 1 })), cal, folds);
+const report = await pw.writeValidationReport(cv, cal, whole ? { groups: cal.groups, batches: cal.groups } : {});
+save(report.name, report.html); // one page with every table inside it as a link
+save("predictions.csv", report.files["predictions.csv"]); // or one table by itself
+const { Folds, TestAppearances, PooledScore } = JSON.parse(report.files["validation.json"]);
+print(`${report.name}: ${Folds} folds, ${TestAppearances} predictions of left-out samples, RMSE ${PooledScore.toPrecision(3)}`);
+print(report.files["fold-scores.csv"]);
+```
+
 ## classification
 
 - Title: Report of a classification

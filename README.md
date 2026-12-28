@@ -6554,6 +6554,29 @@ unit in the test set, for a cross-validation of another number of components and
 for a fit in doubt; steps without the number of variables in and out of each.
 
 ```js
+const report = await pw.writeValidationReport(cv, cal, { specimenIds: "SampleID", batches: true });  // cv: of crossValidate(), nestedValidate() or a search
+save(report.name, report.html);          // validation.html, with its tables inside it
+report.files["predictions.csv"];         // every prediction of a left-out row; also samples, fold-scores, membership, ...
+```
+
+`validation.writeValidationReport` puts a finished run beside its rows: how often each
+was trained on and tested, every prediction, the score of each fold (worked out where
+the run kept none), who was in which fold and, of a nested run, in the inner folds, with
+the settings that each search chose. It takes folds, repeats, splits that leave rows out
+or test them twice, time order, several responses and classes. `specimenIds`, `batches`
+and `conditions` add the tables of `regressionStatistics`, by fold where a specimen or a
+row was tested in several, and a flag for folds that hold one specimen on both sides.
+Rows, folds and repeats count from 1. Reference values, names and groups come from the
+dataset; a run of other rows, or whose folds, predictions and scores do not fit
+together, is refused. So is one with test samples whose results the page hides:
+`confirmation: false` says that they are others. Of another file's test samples that are
+given as calibration rows it cannot know. Evidence: the tables that PATworks'
+`ValidationReportTest.m` states for its results, its refusals, and counts made again
+from the files. Differences: no pictures; `splits` (of `makeSplits`) gives the repeats and
+gap rows, which a result does not keep; no column Weight, for the same reason; above
+250 000 entries of membership only the test rows are listed, which the page says.
+
+```js
 const report = await pw.report.classification(classifier, cal, test, { crossValidation: cv });  // cal.classes: the true classes
 report.metrics; report.classMetrics; report.confusion;  // accuracy per set; sensitivity, specificity, precision; { set, classes, counts }
 ```

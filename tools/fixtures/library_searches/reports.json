@@ -1,5 +1,7 @@
 {
  "validation report": ["writeMethodPerformanceReport"],
+ "report of a cross-validation": ["writeValidationReport"],
+ "which samples in which fold": ["writeValidationReport"],
  "report of method performance": ["writeMethodPerformanceReport"],
  "report precision": ["writeSpectralPrecisionReport"],
  "print report": ["writeMethodPerformanceReport"],
