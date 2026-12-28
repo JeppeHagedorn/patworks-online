@@ -30,8 +30,10 @@
 //       (tools/make_responses_reference.py);
 //    c) properties: a path holds what a fit with each count predicts, a
 //       response given twice is the model of one, rows apart are as together;
-//    d) Q and T² with 1, 2, ... components (latentDiagnostics()): the same
-//       NumPy, and PATworks' tests with two responses (NativeLatentDiagnosticsTest);
+//    d) Q and T² with 1, 2, ... components and over the variables
+//       (latentDiagnostics(), modelContributions()): the same NumPy, and
+//       PATworks' tests with two responses (NativeLatentDiagnosticsTest,
+//       ContributionsExpansionTest);
 //    e) its latent variables, and what it says of rows against their
 //       references (inner relations, influence, Cook's distance, studentized
 //       residuals, the outlier table): PATworks' own tests (InnerRelationsDataTest,
@@ -1056,13 +1058,11 @@ const q3 = numbers.responseNames.length;
   waiting.dispose();
   waiting.dispose();
   check("diagnostics() that wait keep the model that dispose() releases", (await Promise.all([first_, second])).every((r) => JSON.stringify(r) === expected));
-  for (const method of ["predict", "predictPath", "transform", "diagnostics", "score", "predictionDiagnostics", "latentVariables", "sampleDiagnostics", "studentizedResiduals", "regressionInfluence", "cooksDistance", "plsInnerRelations", "latentDiagnostics"]) await refused(`${method}() after dispose()`, () => waiting[method](test3), "STALE_HANDLE");
+  for (const method of ["predict", "predictPath", "transform", "diagnostics", "score", "predictionDiagnostics", "latentVariables", "sampleDiagnostics", "studentizedResiduals", "regressionInfluence", "cooksDistance", "plsInnerRelations", "latentDiagnostics", "modelContributions"]) await refused(`${method}() after dispose()`, () => waiting[method](test3), "STALE_HANDLE");
 
-  // What is still to come
-  const later = ["modelContributions"];
-  const known = Object.entries(Object.getOwnPropertyDescriptors(Object.getPrototypeOf(one))).filter(([name, property]) => typeof property.value === "function" && !["constructor", "predict", "predictPath", "transform", "diagnostics", "score", "predictionDiagnostics", "latentVariables", "sampleDiagnostics", "studentizedResiduals", "regressionInfluence", "cooksDistance", "plsInnerRelations", "vip", "selectivityRatio", "latentDiagnostics", "dispose"].includes(name)).map(([name]) => name);
-  check(`the other method of a fitted pipeline are named`, same([...later].sort(), [...known].sort()), known.join(", "));
-  for (const method of known) await refused(`${method}() is not here yet`, () => model[method](test3), "UNSUPPORTED_MODEL", `${method}() of a model of several responses is not here yet. PATworks has it; here fit one on data.response("Glucose") for it.`);
+  // Nothing is still to come: a method that a fitted pipeline gets says so of several until it is tried here
+  const known = Object.entries(Object.getOwnPropertyDescriptors(Object.getPrototypeOf(one))).filter(([name, property]) => typeof property.value === "function" && !["constructor", "predict", "predictPath", "transform", "diagnostics", "score", "predictionDiagnostics", "latentVariables", "sampleDiagnostics", "studentizedResiduals", "regressionInfluence", "cooksDistance", "plsInnerRelations", "vip", "selectivityRatio", "latentDiagnostics", "modelContributions", "dispose"].includes(name)).map(([name]) => name);
+  check("every method of a fitted pipeline is tried here", !known.length, known.join(", "));
 }
 {
   // Gaps in the calibration rows (check_missing.mjs has the reference numbers), and what rows with gaps say
@@ -1107,9 +1107,9 @@ const q3 = numbers.responseNames.length;
   await refused("... also correctBias()", () => pw.correctBias(model, three.cal), "SEVERAL_RESPONSES", words("A slope and bias correction"));
 }
 
-// ------------------------------------------------------------ Q and T² over the components
+// ------------------------------------------------------------ Q and T² over the components, and over the variables
 
-console.log("\nQ and T² of a model of several responses, over its components\n");
+console.log("\nQ and T² of a model of several responses, over its components and over the variables\n");
 {
   const wrong = [];
   const largest = {};
@@ -1136,9 +1136,22 @@ console.log("\nQ and T² of a model of several responses, over its components\n"
     });
     near("limits", `${what}, limits of Q`, path.qLimit, e.qLimit);
     near("limits", `${what}, limits of T²`, path.t2Limit, e.t2Limit);
+    const split = await model.modelContributions(test3);
+    near("Q amplitude", `${what}, Q amplitudes`, flat(split.qAmplitude), e.qAmplitude);
+    near("T² amplitude", `${what}, T² amplitudes`, flat(split.t2Amplitude), algorithm === "dspls" ? e.t2AmplitudeOfUnitScores : e.t2Amplitude);
+    // Their squares add up to the Q and T² of the outlier plot, and the path ends there.
+    const { rows } = await model.diagnostics(test3);
+    const sums = (contributions) => contributions.map((row) => row.reduce((sum, v) => sum + v, 0));
+    for (const [key, contributions, whole, end] of [["q", split.qContributions, split.qResiduals, path.test.q], ["t2", split.t2Contributions, split.hotellingT2, path.test.t2]]) {
+      const own = rows.map((row) => row[key]);
+      near("sums", `${what}, ${key}: sums`, sums(contributions), own);
+      near("sums", `${what}, ${key}`, whole, own);
+      near("sums", `${what}, ${key}: end of the path`, end.map((row) => row[A - 1]), own);
+    }
+    if (!same([split.ids, list(split.axis), split.columns.length, split.definedT2, split.validComponents, split.scores[0].length], [test3.ids, list(test3.axis), 34, true, Array(A).fill(true), A])) wrong.push(`${what}: the fields of modelContributions()`);
     model.dispose();
   }
-  check(`NumPy, ${cases.length} models by every algorithm: Q and T² with 1 to 6 components, and their limits: ${Object.entries(largest).map(([slot, v]) => `${slot} ${v.toExponential(1)}`).join(", ")} (limit 1e-11)`, !wrong.length, wrong.slice(0, 20).join("\n         "));
+  check(`NumPy, ${cases.length} models by every algorithm: Q and T² with 1 to 6 components, their limits, and both split over the channels: ${Object.entries(largest).map(([slot, v]) => `${slot} ${v.toExponential(1)}`).join(", ")} (limit 1e-11)`, !wrong.length, wrong.slice(0, 20).join("\n         "));
 }
 {
   // NativeLatentDiagnosticsTest.m, its tests of PLS that have two responses, with their data and tolerances; by the other two algorithms too
@@ -1183,18 +1196,43 @@ console.log("\nQ and T² of a model of several responses, over its components\n"
   await refused("... spectra of another width", () => model.latentDiagnostics(d, { test: matrixData(c.test.map((row) => row.slice(0, 2)), c.test.map(() => [0, 0])) }), "AXIS_MISMATCH");
 }
 {
-  // What it must hold of several, and what it is of
+  // ContributionsExpansionTest.m, its data (two responses) and tolerances, for its PLS
+  const at = (n, f) => Array.from({ length: n }, (_, k) => f(k + 1));
+  const X = at(48, (r) => at(12, (j) => (Math.cos((r * j) / 13) + Math.sin((r * j) / 19) + 0.01 * Math.cos((r * r * j) / 11)) * j + 10));
+  const d = matrixData(X, X.map((x) => [2 * x[0] - x[2], x[1] + 0.4 * x[5]]), { axis: Float64Array.from({ length: 12 }, (_, j) => 100 + j) });
+  const query = (rows) => new pw.Dataset({ ...matrixData(rows, rows.map(() => [NaN, NaN])), axis: d.axis });
+  const rows = X.slice(1, 8).map((x, i) => x.map((v, j) => v + 0.05 * Math.cos((i + 1) * (j + 1))));
+  const model = await fitted({ components: 3, scale: true }, d);
+  const got = await model.modelContributions(query(rows));
+  const sums = (m) => m.map((row) => row.reduce((a, b) => a + b, 0));
+  const said = (await model.diagnostics(query(rows))).rows;
+  check("nativeContributionsSumToExistingDetectorStatistics", within(sums(got.qContributions), said.map((r) => r.q), 2e-10) && within(sums(got.t2Contributions), said.map((r) => r.t2), 2e-10) && got.qAmplitude.every((row, i) => row.every((v, j) => v * v === got.qContributions[i][j])));
+  const { xLoadings: L } = await model.latentVariables();
+  const { scores: T } = await model.transform(query(rows));
+  const means = X[0].map((_, j) => meanOf(X.map((x) => x[j])));
+  const sd = means.map((m, j) => Math.sqrt(X.reduce((sum, x) => sum + (x[j] - m) ** 2, 0) / 47));
+  check("nativeQUsesOriginalEstimatorInputUnits: the spectrum less what its scores make of it", within(got.qAmplitude.flatMap(list), rows.flatMap((x, i) => x.map((v, j) => v - (means[j] + sd[j] * [0, 1, 2].reduce((sum, a) => sum + T[3 * i + a] * L[3 * j + a], 0)))), 2e-10) && got.convention === "native");
+  const turned = await model.modelContributions(query(rows.map((x) => x.map((v, j) => 2 * means[j] - v))));
+  check("reflectedSamplesReverseSignedAmplitudes", ["qAmplitude", "t2Amplitude"].every((key) => within(turned[key].flatMap(list), got[key].flatMap((row) => list(row).map((v) => -v)), 2e-10)));
+  const some = await (await fitted({ components: 2, scale: true }, d, pw.selectFeatures({ features: [0, 2, 4, 6] }))).modelContributions(query(rows));
+  check("pipelineSelectionRetainsTheCorrespondingWavelengthAxis", same([list(some.axis), some.qContributions.length, some.qContributions[0].length], [[100, 102, 104, 106], 7, 4]));
+  await refused("retiredExternalConventionHasAClearNativeOnlyError", () => model.modelContributions(query(rows), { convention: "vendor" }), "INVALID_OPTION", undefined, "patworks:diagnostics:NativeOnly");
+  await refused("... and there is no class to choose", () => model.modelContributions(query(rows), { class: "a" }), "INVALID_OPTION", undefined, "patworks:diagnostics:ClassOption");
+}
+{
+  // What both must hold of several, and what they are of
   const thrice = new pw.Dataset({ ...cal3, Y: cal3.Y.map((_, k) => cal3.Y[k - (k % 3)]) });
-  const both = async (model, d = test3) => { const path = await model.latentDiagnostics(undefined, { test: d }); return [path.qLimit, path.t2Limit, ...path.test.q, ...path.test.t2].map(list); };
+  const both = async (model, d = test3) => { const [path, split] = [await model.latentDiagnostics(undefined, { test: d }), await model.modelContributions(d)]; return [path.qLimit, path.t2Limit, ...path.test.q, ...path.test.t2, ...split.qContributions, ...split.t2Contributions].map(list); };
   const alike = (a, b, tolerance) => a.length === b.length && a.every((row, i) => within(row, b[i], tolerance * Math.max(...b[i].map(Math.abs))));
   const of = (d, options = {}) => fitted({ components: 4, ...options }, d, pw.snv());
   const [many, alone, all, turned, scaled, units] = await Promise.all([of(thrice), of(cal3.response("Glucose")), of(cal3), of(cal3.response([2, 0, 1])), of(cal3, { scale: true }), of(new pw.Dataset({ ...cal3, Y: cal3.Y.map((v, k) => v * [1e4, 1, 1e-3][k % 3]) }), { scale: true })].map(async (m) => both(await m)));
-  check("a response given three times has the Q and T² of the model of it, over the components", alike(many, alone, 1e-9) && !alike(all, alone, 1e-3));
+  check("a response given three times has the Q and T² of the model of it, over the components and the channels", alike(many, alone, 1e-9) && !alike(all, alone, 1e-3));
   check("... the order of the responses is nothing to them, nor are their units to a scaled model", alike(turned, all, 1e-9) && alike(units, scaled, 1e-9));
   const model = await of(cal3);
   const unknown = new pw.Dataset({ ...test3, Y: new Float64Array(27).fill(NaN) });
   check("they read the spectra alone: rows need no reference, and data of one response do", inWords(await both(model, unknown)) === inWords(all) && inWords(await both(model, test3.response("Lactate"))) === inWords(all));
-  await refused("rows with gaps are refused", () => model.latentDiagnostics(undefined, { test: holes }), "NON_FINITE");
+  await refused("rows with gaps are refused", () => model.modelContributions(holes), "NON_FINITE");
+  await refused("... by latentDiagnostics() too", () => model.latentDiagnostics(undefined, { test: holes }), "NON_FINITE");
   const filling = await fitted({ components: 3 }, cal3, pw.fittedImputerStep());
   const own = await filling.latentDiagnostics(undefined, { test: holes });
   check("... but not behind an imputer that fills them, as in PATworks", own.test.q.every((row) => row.every(Number.isFinite)));
@@ -1204,8 +1242,9 @@ console.log("\nQ and T² of a model of several responses, over its components\n"
   check('missingX: "em": the limits are those of the completed rows', inWords(await em.latentDiagnostics()) === inWords(await em.latentDiagnostics(completed)));
   // Fewer stable components than asked for
   const constant = await fitted({ components: 2 }, new pw.Dataset({ ...cal3, Y: cal3.Y.map((_, k) => k % 3) }));
-  const [none, asked] = [await constant.latentDiagnostics(), await constant.latentDiagnostics(undefined, { components: [2, 1] })];
+  const [none, asked, split] = [await constant.latentDiagnostics(), await constant.latentDiagnostics(undefined, { components: [2, 1] }), await constant.modelContributions(test3)];
   check("where no component is stable there is no number to give, and one that is asked for says why", same([none.components, none.stableComponents, asked.components, asked.validComponents], [[], 0, [2, 1], [false, false]]) && asked.invalidReasons.every(Boolean) && asked.qLimit.every(Number.isNaN));
+  check("... and T² is not defined, while Q is", split.definedT2 === false && split.hotellingT2.every(Number.isNaN) && split.t2Amplitude[0].every(Number.isNaN) && split.qResiduals.every((v) => v > 0));
 }
 
 // ------------------------------------------------------------ what a model of several says of rows with references

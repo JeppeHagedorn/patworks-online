@@ -3300,7 +3300,7 @@ options (camelCase), defaults, rules and error identifiers:
 - **modelContributions** splits Q (the residual spectrum) and T² (the
   normalized scores times the orthonormal polar factor of the loadings, with
   N − 1 score variances) over the model-input variables, for `pls()` and
-  `pcr()` pipelines; **plsInnerRelations** gives the X and response scores
+  `pcr()` pipelines, of several responses too; **plsInnerRelations** gives the X and response scores
   of each latent variable of a `pls()` pipeline from the observed responses.
 - **mccvOutlierMap** refits the template (a component count, or a pipeline
   ending with `pls()`, `pcr()` or `mlr()`, every step refitted on each
@@ -7560,13 +7560,17 @@ const lab = pw.datasets.withReferences(spectra, files["lab.csv"], { response: ["
 
   ```js
   const path = await all.latentDiagnostics(undefined, { test: complete.role("test") });   // with 1, 2, ... components; path.qLimit
+  const split = await all.modelContributions(complete.role("test"));                      // split.qContributions[i]: over the wavelengths
   ```
 
-  They read the spectra alone: rows need no references. Checked against NumPy
+  They read the spectra alone: rows need no references. How T² is divided over
+  the wavelengths depends on the length of the scores, so "simpls" and "dspls",
+  whose scores have length one, divide the same T² in another way than the
+  default, as in PATworks. Checked against NumPy
   on three models by "ikpls1", "ikpls2" and "dspls" and two by "simpls", with 1
   to 6 components (within 8·10⁻¹² of the largest value; limit 10⁻¹¹), on beer with two responses, by PATworks'
-  tests with two responses (`NativeLatentDiagnosticsTest`), and by a response
-  given three times. `modelContributions()` says `UNSUPPORTED_MODEL` so far.
+  tests with two responses (`NativeLatentDiagnosticsTest`,
+  `ContributionsExpansionTest`), and by a response given three times.
 - **Which samples shape it, and which do not fit.** The influence of the
   calibration rows, their residuals and the outlier table take a model of
   several, with the options they have for one:

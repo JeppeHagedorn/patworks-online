@@ -590,13 +590,13 @@ print(`predictions vary by ${spread(0)} (SD) through SNV and by ${spread(1)} thr
 - Title: Which wavelengths caused the alarm?
 - Stage: model
 - Purpose: Splits T2 and Q of a sample over the wavelengths.
-- Use it when: A sample has a high T² or Q and you want to know where in the spectrum. A high Q in one narrow place points to a new band or a spike; spread over the whole spectrum, to a baseline, scatter or noise. Compare with the usual share at each wavelength in the calibration, as the example does: noisy regions always have a large one.
+- Use it when: A sample has a high T² or Q and you want to know where in the spectrum. A high Q in one narrow place points to a new band or a spike; spread over the whole spectrum, to a baseline, scatter or noise. Compare with the usual share at each wavelength in the calibration, as the example does: noisy regions always have a large one. A model of several responses has one T² and Q for all of them.
 - Not when: You take the largest wavelength for the cause. The model fits what it can of a new band with its own loadings, so part of the band shows up elsewhere, or in T² instead of Q. A derivative turns one band into several. T² can be split in more than one way; this is one of them. A sample below both limits has nothing to explain; that is no proof that nothing foreign is there.
 - Also called: contribution plot, why, outlier, fault diagnosis, alarm, q residual, t2, contributions
 - Needs: response
 - Model: pls, pcr
 - Compare with: QResiduals, HotellingT2, sampleDiagnostics
-- Evidence: validation_reference.json#contributions; validation_reference.json#contributions.pcr
+- Evidence: validation_reference.json#contributions; validation_reference.json#contributions.pcr; responses_reference.json#cases[scaled]
 
 | Option | What it does | Unit | Default | Start with |
 | --- | --- | --- | --- | --- |
