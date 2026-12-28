@@ -21,7 +21,9 @@
 
 mod python;
 mod rows;
+mod whittaker;
 
+use crate::baselines::Reweighting;
 use crate::error::{Error, Result};
 use crate::influence::{check_agreement, eps_of};
 use crate::json::Value;
@@ -605,7 +607,26 @@ fn total(values: impl Iterator<Item = f64> + Clone, noise: &mut Option<Noise>) -
 /// `stage` on one row; `None` where it refuses it. With `noise`, every sum
 /// and every value it computes is rounded at random; what it only copies
 /// stays exact.
-fn apply_one(stage: &Stage, x: &[f64], noise: &mut Option<Noise>) -> Option<Vec<f64>> {
+///
+/// `same`: whether `x` has the bits that the engine has at this place, as a row
+/// has that nothing has computed on yet. A stage that then computes the
+/// engine's bits is not rounded, and leaves `same` as it is.
+fn apply_one(
+    stage: &Stage,
+    x: &[f64],
+    same: &mut bool,
+    noise: &mut Option<Noise>,
+) -> Option<Vec<f64>> {
+    use crate::preprocess::portable::Map;
+    let copies = matches!(
+        stage,
+        Stage::Select(_) | Stage::Zero(_) | Stage::Impute(_) | Stage::Map(Map::Clip | Map::Abs)
+    );
+    let solves = matches!(stage, Stage::Smooth { .. } | Stage::Baseline { .. });
+    if *same && noise.is_some() && (copies || solves) {
+        return apply_one(stage, x, same, &mut None);
+    }
+    *same &= copies || solves;
     let p = x.len();
     let mut out: Vec<f64> = match stage {
         Stage::Snv => {
@@ -767,6 +788,12 @@ fn apply_one(stage: &Stage, x: &[f64], noise: &mut Option<Noise>) -> Option<Vec<
         }
         Stage::Divide(rule) => rows::divide(rule, x, noise)?,
         Stage::Map(map) => rows::each(*map, x, noise)?,
+        Stage::Smooth { lambda, weights } => whittaker::smooth(x, *lambda, weights, noise)?,
+        Stage::Baseline {
+            lambda,
+            rounds,
+            rule,
+        } => whittaker::baseline(x, *lambda, *rounds, *rule, noise)?,
         Stage::Linear { bias, gain, coef } => coef
             .chunks(p)
             .zip(gain.iter().zip(bias))
@@ -781,9 +808,10 @@ fn apply_one(stage: &Stage, x: &[f64], noise: &mut Option<Noise>) -> Option<Vec<
 
 /// `stages` on one row; `None` where one of them refuses it.
 fn apply(stages: &[Stage], x: Vec<f64>, noise: &mut Option<Noise>) -> Option<Vec<f64>> {
+    let mut same = true;
     stages
         .iter()
-        .try_fold(x, |x, stage| apply_one(stage, &x, noise))
+        .try_fold(x, |x, stage| apply_one(stage, &x, &mut same, noise))
 }
 
 impl Program {
@@ -840,6 +868,10 @@ impl Program {
                     limits,
                 } => scale.len() == p && offset.len() == p && [0, 2].contains(&limits.len()),
                 Stage::Divide(Divisor::Norm(order)) => *order >= 1.0,
+                Stage::Smooth { lambda, weights } => {
+                    *lambda >= 0.0 && weights.len() == p && weights.iter().all(|w| *w >= 0.0)
+                }
+                Stage::Baseline { lambda, rounds, .. } => *lambda >= 0.0 && *rounds > 0,
                 Stage::Divide(Divisor::Range { .. }) | Stage::Map(_) => true,
                 Stage::Divide(Divisor::Interval {
                     columns, sample, ..
@@ -1087,7 +1119,7 @@ impl Program {
         let mut step = 0;
         for stage in &self.stages {
             step += usize::from(!matches!(stage, Stage::Zero(_)));
-            x = match apply_one(stage, &x, &mut None) {
+            x = match apply_one(stage, &x, &mut false, &mut None) {
                 Some(out) => out,
                 None => {
                     let why = rows::reason(stage, &x);
@@ -1110,6 +1142,7 @@ impl Program {
         let mut moved = vec![clean.clone(); 8];
         // The number of the step: a Zero stage belongs to the step before it.
         let mut step = 0;
+        let mut same = true;
         for (k, stage) in self.stages.iter().enumerate() {
             step += usize::from(!matches!(stage, Stage::Zero(_)));
             if let Stage::Select(kept) = stage {
@@ -1143,16 +1176,32 @@ impl Program {
                     );
                 }
             }
-            let next = apply_one(stage, &clean, &mut None);
+            let next = apply_one(stage, &clean, &mut false, &mut None);
+            let start = same;
             let rows: Option<Vec<_>> = moved
                 .iter()
-                .map(|row| apply_one(stage, row, &mut noise))
+                .map(|row| {
+                    same = start;
+                    apply_one(stage, row, &mut same, &mut noise)
+                })
                 .collect();
             let (Some(next), Some(rows)) = (next, rows) else {
                 return format!(
                     "Step {step} refuses this row once its values are rounded: the row is flat to rounding."
                 );
             };
+            if matches!(stage, Stage::Smooth { .. } | Stage::Baseline { .. }) {
+                // The digits a solved curve loses, which no other stage does.
+                let differences = rows
+                    .iter()
+                    .flat_map(|row| row.iter().zip(&next).map(|(v, c)| v - c));
+                let size = largest(clean.iter().copied());
+                if largest(differences) > 1e-12 * size {
+                    return format!(
+                        "Step {step} finds a smooth curve in what the steps before it computed: with a lambda of this size, or where the search for the curve stops just at its limit, their rounding moves it. Put this step before those that compute new values, or use a smaller lambda."
+                    );
+                }
+            }
             (clean, moved) = (next, rows);
         }
         let top = largest(raw.iter().copied().filter(|v| v.is_finite()));
@@ -1207,6 +1256,8 @@ impl Program {
         let range = divides(|d| matches!(d, Divisor::Range { .. }));
         let interval = divides(|d| matches!(d, Divisor::Interval { .. }));
         let tail = divides(|d| matches!(d, Divisor::Tail { .. }));
+        let smooth = has(|s| matches!(s, Stage::Smooth { .. }));
+        let baseline = has(|s| matches!(s, Stage::Baseline { .. }));
         if window || snv || scatter || range || interval || tail {
             out += python::CONSTANT;
         }
@@ -1227,6 +1278,15 @@ impl Program {
         }
         if has(|s| matches!(s, Stage::Filter { .. })) {
             out += python::FILTER;
+        }
+        if smooth || baseline {
+            out += python::WHITTAKER;
+        }
+        if smooth {
+            out += python::SMOOTH;
+        }
+        if baseline {
+            out += python::BASELINE;
         }
         if divides(|_| true) {
             out += python::DIVIDE;
@@ -1358,6 +1418,22 @@ impl Program {
                     epsilon,
                 }) => format!("    x = _tail(x, {percentile:?}, {epsilon:?})\n"),
                 Stage::Map(map) => python::map(*map).to_string(),
+                Stage::Smooth { lambda, weights } => {
+                    constant("A", list(weights));
+                    format!("    x = _smooth(x, {lambda:?}, {tag}_A)\n")
+                }
+                Stage::Baseline {
+                    lambda,
+                    rounds,
+                    rule,
+                } => {
+                    let (rule, option) = match rule {
+                        Reweighting::AsLS { asymmetry } => ("AsLS", *asymmetry),
+                        Reweighting::AirPLS => ("AirPLS", 0.0),
+                        Reweighting::ArPLS { tolerance } => ("ArPLS", *tolerance),
+                    };
+                    format!("    x = _baseline(x, {lambda:?}, {rounds}, '{rule}', {option:?})\n")
+                }
                 Stage::Linear { bias, gain, coef } => {
                     let each: Vec<String> =
                         coef.chunks(coef.len() / bias.len()).map(list).collect();

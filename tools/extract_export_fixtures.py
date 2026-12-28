@@ -296,6 +296,7 @@ def catalogue(root):
         '"ReferenceBaseline",       patworks.preprocessing.ReferenceBaseline(Reference=x(1, :))',
         '"ReferenceScaled",         patworks.preprocessing.ReferenceBaseline(Reference=x(1, :), ScaleReference=true)',
         '"PolynomialBaseline",      patworks.preprocessing.PolynomialBaseline(Order=3)',
+        '"WhittakerFilter",         feval(p + "WhittakerFilter")',
         "metadata = struct('XExternal', x + .001*sin(i(1:30)*j), ...",
         '"MinMaxScaler",            feval(p + "MinMaxScaler")',
         '"MinClip",                 patworks.preprocessing.MinMaxScaler(Clip=true)',
@@ -340,6 +341,7 @@ def catalogue(root):
         "ReferenceBaseline": reference,
         "ReferenceScaled": {**reference, "scaleReference": True},
         "PolynomialBaseline": {"op": "PolynomialBaseline", "order": 3},
+        "WhittakerFilter": {"op": "WhittakerFilter"},
         # Not in PATworks' list: an interval of the axis, a part of the
         # reference, and anchor channels of which one is given twice.
         "ConstantInterval": {"op": "ConstantBaseline", "start": 40, "end": 52, "positionUnits": "axis"},
@@ -395,6 +397,42 @@ def catalogue(root):
         "steps": steps, "shifted": ["ClipAbs", "NonNegativeClip", "ConstantBaseline", "LinearBaseline"], "shift": .45,
         # The PLS behind each has 2 components, and 1 where the filter leaves of y nothing but rounding for a second.
         "components": {"OSCWold": 1},
+    }
+
+
+def adaptive(root):
+    """The reweighted baselines of adaptiveCorrections, each before the same PLS, and the smoother that has no program."""
+    source = pin(
+        root, "+testSupport/exportCases.m", "function cases = adaptiveCorrections",
+        "x = 1 + t/20 + .07*sin(3*i).*cos(5*t) + .002*cos(i*(1:71)) ...",
+        "+ .7*exp(-95*(t - .3).^2) + .9*exp(-47*(t + .5).^2);",
+        "z = x(6:12, :) + .015;",
+        '"AsLS",            patworks.preprocessing.AsLS(NJobs=1)',
+        '"AirPLS",          patworks.preprocessing.AirPLS(NJobs=1)',
+        '"ArPLS",           patworks.preprocessing.ArPLS(NJobs=1)',
+    )
+    spectrum = pin(
+        root, "RawSpectrumExportTest.m", "function adaptiveLambdaCannotBecomeAFixedMatrix",
+        "x = 1+sin(i*(1:16)/30);",
+        'm = fit(patworks.preprocessing.WhittakerFilter(Lambda="gcv",LambdaScope="spectrum",NJobs=1),x);',
+        "testCase.verifyError(@() patworks.io.exportModel(m,file),'patworks:io:UnsupportedExport');",
+    )
+    i, t = np.arange(1, 13.0)[:, None], np.linspace(-1, 1, 71)
+    x = (1 + t / 20 + .07 * np.sin(3 * i) * np.cos(5 * t) + .002 * np.cos(i * np.arange(1, 72))
+         + .7 * np.exp(-95 * (t - .3) ** 2) + .9 * np.exp(-47 * (t + .5) ** 2))
+    weights = np.ones(71)
+    weights[30:34], weights[60:] = 0, 2
+    return {
+        "source": [source, spectrum], "X": rows(x), "y": (np.sin(3 * i) + .1 * np.cos(i)).ravel().tolist(), "probes": rows(x[5:] + .015),
+        "steps": {
+            "AsLS": {"op": "AsLS"}, "AirPLS": {"op": "AirPLS"}, "ArPLS": {"op": "ArPLS"},
+            # Not in PATworks' list: the other options, and rounds that end at their limit.
+            "AsLSSlight": {"op": "AsLS", "lambda": 3e3, "asymmetry": 0.001}, "AsLSTwoRounds": {"op": "AsLS", "lambda": 50, "asymmetry": 0.2, "maxIterations": 2},
+            "AirPLSLoose": {"op": "AirPLS", "lambda": 30, "maxIterations": 5}, "ArPLSLoose": {"op": "ArPLS", "lambda": 100, "tolerance": 0.3},
+            "Smooth": {"op": "WhittakerFilter", "lambda": 200}, "SmoothWeights": {"op": "WhittakerFilter", "lambda": 5, "weights": weights.tolist()},
+            "SmoothCV": {"op": "WhittakerFilter", "lambda": "cv", "lambdaScope": "calibration", "lambdaGrid": [0.1, 1, 10, 100]},
+        },
+        "perSpectrum": {"X": rows(1 + np.sin(np.arange(1, 9.0)[:, None] * np.arange(1, 17.0) / 30)), "step": {"op": "WhittakerFilter", "lambda": "gcv"}},
     }
 
 
@@ -466,7 +504,7 @@ def main():
     fixture = {
         "patworks": head, "script": "tools/extract_export_fixtures.py",
         "axes": axes_pca(root), "bundle": bundle(root), "alignment": alignment(root), "gapped": gapped(root),
-        "rawWidth": raw_width(root), "raw": raw_pipelines(root), "catalogue": catalogue(root), "limits": limits(root),
+        "rawWidth": raw_width(root), "raw": raw_pipelines(root), "catalogue": catalogue(root), "adaptive": adaptive(root), "limits": limits(root),
     }
     OUT.write_text(json.dumps(fixture, ensure_ascii=False, separators=(",", ":")) + "\n", encoding="utf-8")
     print(f"{OUT.name}: {OUT.stat().st_size} bytes")

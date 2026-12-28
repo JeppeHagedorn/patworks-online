@@ -14,7 +14,7 @@ export function functions({ Dataset, FittedFeatureSchema, FittedPipeline, Patwor
   /** PATworks' names of the steps that can be exported, by op in lower case. */
   const EXPORT_CLASSES = Object.fromEntries(
     [
-      ...["SNV", "MSC", "EMSC", "PolynomialBaseline", "LinearBaseline", "ConstantBaseline", "ReferenceBaseline", "SavGol", "NorrisWilliamsDerivative", "MeanFilter", "EPO", "GLSW", "DirectOrthogonalization", "OPLSFilter", "OSC", "VectorNormalizer", "RangeNormalizer", "PeakNormalizer", "BandNormalizer", "MinMaxScaler", "SubsetSNV", "CenteredVectorNormalizer", "PQN", "RNV", "IntensityConverter", "NonNegativeClip", "MeanCenter", "StandardScaler", "ParetoScaler", "VastScaler", "BlockScaler", "GroupCenter", "FittedImputer", "IndexSelector", "RangeSelector"].map((name) => [name.toLowerCase(), `patworks.preprocessing.${name}`]),
+      ...["SNV", "MSC", "EMSC", "PolynomialBaseline", "LinearBaseline", "ConstantBaseline", "ReferenceBaseline", "AsLS", "AirPLS", "ArPLS", "WhittakerFilter", "SavGol", "NorrisWilliamsDerivative", "MeanFilter", "EPO", "GLSW", "DirectOrthogonalization", "OPLSFilter", "OSC", "VectorNormalizer", "RangeNormalizer", "PeakNormalizer", "BandNormalizer", "MinMaxScaler", "SubsetSNV", "CenteredVectorNormalizer", "PQN", "RNV", "IntensityConverter", "NonNegativeClip", "MeanCenter", "StandardScaler", "ParetoScaler", "VastScaler", "BlockScaler", "GroupCenter", "FittedImputer", "IndexSelector", "RangeSelector"].map((name) => [name.toLowerCase(), `patworks.preprocessing.${name}`]),
       ["pls1", "patworks.regression.PLS"],
       ["pcr", "patworks.regression.PCR"],
       ["mlr", "patworks.regression.MLR"],
@@ -329,7 +329,8 @@ export function functions({ Dataset, FittedFeatureSchema, FittedPipeline, Patwor
    * limit and its rule.
    *
    * Steps that can be exported: snv, msc, emsc, detrend,
-   * linearBaseline, constantBaseline, referenceBaseline, savgol, norrisWilliams, meanFilter,
+   * linearBaseline, constantBaseline, referenceBaseline, asls, airpls, arpls, whittaker
+   * (not with a lambda for each spectrum), savgol, norrisWilliams, meanFilter,
    * epo, glsw, directOrthogonalization, oplsFilter, osc, vectorNormalize,
    * rangeNormalize, peakNormalize, bandNormalize, minMaxScale, subsetSNV,
    * centeredVectorNormalize, pqn, rnv, convertIntensity, nonNegative,
@@ -466,6 +467,7 @@ export function functions({ Dataset, FittedFeatureSchema, FittedPipeline, Patwor
       positional
         ? "This positional model cannot check channel identity. Verify order and units upstream against Axis and AxisUnit in manifest.json."
         : `The model refuses a row whose axis${unit ? " or unit" : ""} is not that of the calibration (${manifest.Alignment === "strict" ? "in the same order" : "in any order: it puts the channels in place by their coordinates"}, each coordinate within ${manifest.AxisTolerance}). It cannot detect values that were exchanged under an unchanged axis.`,
+      ...(manifest.Steps.some((name) => /\.(AsLS|AirPLS|ArPLS)$/.test(name)) ? ["The baseline of each spectrum is found in rounds, and the model stops at the same round as PATworks Online. A spectrum that an earlier step has computed on can lie on the limit of that rule to rounding: then either may stop one round before the other, and the outputs differ by what a round changes."] : []),
       note,
       "A successful check establishes agreement on these rows. Validate performance with independent samples.",
       "",

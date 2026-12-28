@@ -7,6 +7,8 @@
 //! tested on the calibration rows by [`crate::export_model::Program::check`].
 
 use super::{pad_row, savgol_rows, scalers, zeros_of, Fitted, Padding, State, Step};
+use super::{Reweight, Solver};
+use crate::baselines::Reweighting;
 use crate::error::{Error, Result};
 use crate::lstsq::Qr;
 use crate::matrix::Mat;
@@ -139,6 +141,16 @@ pub enum Stage {
     Divide(Divisor),
     /// Each value by itself.
     Map(Map),
+    /// The Whittaker smoother: the curve nearest to the row, by the `weights`
+    /// of the channels, whose second differences are small (`lambda`).
+    Smooth { lambda: f64, weights: Vec<f64> },
+    /// The row minus a curve of that kind below its peaks, whose weights are
+    /// found by `rule` in at most `rounds` rounds (AsLS, AirPLS, ArPLS).
+    Baseline {
+        lambda: f64,
+        rounds: usize,
+        rule: Reweighting,
+    },
     /// One output for each value of `bias`: `(row . coef_k) * gain_k +
     /// bias_k`, the coefficients of one output after those of another.
     Linear {
@@ -202,6 +214,8 @@ impl Stage {
                 finite(reference) && reference.iter().all(|r| *r != 0.0)
             }
             Stage::Divide(_) | Stage::Map(_) => true,
+            Stage::Smooth { lambda, weights } => lambda.is_finite() && finite(weights),
+            Stage::Baseline { lambda, .. } => lambda.is_finite(),
             Stage::Linear { bias, gain, coef } => finite(bias) && finite(gain) && finite(coef),
         };
         if ok {
@@ -284,6 +298,26 @@ impl Stage {
                 epsilon,
             }) => (16.0, [vec![*percentile, *epsilon], vec![], vec![]]),
             Stage::Map(map) => (17.0, [vec![f64::from(*map as u8)], vec![], vec![]]),
+            Stage::Smooth { lambda, weights } => (18.0, [vec![*lambda], weights.clone(), vec![]]),
+            Stage::Baseline {
+                lambda,
+                rounds,
+                rule,
+            } => {
+                let (kind, parameter) = match rule {
+                    Reweighting::AsLS { asymmetry } => (0.0, *asymmetry),
+                    Reweighting::AirPLS => (1.0, 0.0),
+                    Reweighting::ArPLS { tolerance } => (2.0, *tolerance),
+                };
+                (
+                    19.0,
+                    [
+                        vec![*lambda, *rounds as f64, kind, parameter],
+                        vec![],
+                        vec![],
+                    ],
+                )
+            }
         };
         out.push(kind);
         for part in parts {
@@ -385,6 +419,20 @@ pub fn decode(data: &[f64]) -> Result<Vec<Stage>> {
                 epsilon: a[1],
             }),
             17 if a.len() == 1 => Stage::Map(*Map::ALL.get(a[0] as usize).ok_or_else(bad)?),
+            18 if a.len() == 1 => Stage::Smooth {
+                lambda: a[0],
+                weights: b,
+            },
+            19 if a.len() == 4 => Stage::Baseline {
+                lambda: a[0],
+                rounds: a[1] as usize,
+                rule: match a[2] as i64 {
+                    0 => Reweighting::AsLS { asymmetry: a[3] },
+                    1 => Reweighting::AirPLS,
+                    2 => Reweighting::ArPLS { tolerance: a[3] },
+                    _ => return Err(bad()),
+                },
+            },
             _ => return Err(bad()),
         });
     }
@@ -510,6 +558,28 @@ fn band(columns: &[usize], coordinates: Option<&[f64]>, area: bool, baseline: bo
     })
 }
 
+/// A baseline that is reweighted round by round. Only the solver that refuses a
+/// system without a solution has a program, as in PATworks.
+fn reweighted(
+    step: &Reweight,
+    rule: Reweighting,
+    position: usize,
+    name: &'static str,
+) -> Result<Stage> {
+    if step.solver != Solver::Banded {
+        return Err(unsupported(
+            position,
+            name,
+            "Fit it with solver: \"banded\", the default: adaptive baselines require it.",
+        ));
+    }
+    Ok(Stage::Baseline {
+        lambda: step.lambda,
+        rounds: step.max_iterations,
+        rule,
+    })
+}
+
 impl Fitted {
     /// This step as a stage, and a second one for the channels a derivative
     /// or a line through both ends sets to exactly 0; `position` (1-based, in the whole pipeline) names
@@ -619,6 +689,47 @@ impl Fitted {
                 percentile: *percentile,
                 epsilon: *epsilon,
             }),
+            (
+                Step::AsLS {
+                    asymmetry,
+                    reweight,
+                },
+                _,
+            ) => {
+                let asymmetry = *asymmetry;
+                reweighted(reweight, Reweighting::AsLS { asymmetry }, position, "AsLS")?
+            }
+            (Step::AirPLS { reweight }, _) => {
+                reweighted(reweight, Reweighting::AirPLS, position, "AirPLS")?
+            }
+            (
+                Step::ArPLS {
+                    tolerance,
+                    reweight,
+                },
+                _,
+            ) => {
+                let tolerance = *tolerance;
+                reweighted(reweight, Reweighting::ArPLS { tolerance }, position, "ArPLS")?
+            }
+            (
+                Step::WhittakerFilter { .. },
+                State::Whittaker {
+                    lambda, weights, ..
+                },
+            ) => match lambda {
+                Some(lambda) => Stage::Smooth {
+                    lambda: *lambda,
+                    weights: weights.clone(),
+                },
+                None => {
+                    return Err(unsupported(
+                        position,
+                        self.step.name(),
+                        "It chooses a lambda for each spectrum; lambdaScope: \"calibration\" chooses one for all, which can be exported.",
+                    ))
+                }
+            },
             (Step::NonNegativeClip { abs }, _) => {
                 Stage::Map(if *abs { Map::Abs } else { Map::Clip })
             }

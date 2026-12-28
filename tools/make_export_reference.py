@@ -4,7 +4,9 @@
     python3 -I tools/make_export_reference.py
 
 An independent NumPy/SciPy implementation that shares no code with the
-engine or the generated source: MSC, EMSC and a scaled reference by numpy.linalg.lstsq, polynomial baselines by polyfit, the orthogonal
+engine or the generated source: MSC, EMSC and a scaled reference by numpy.linalg.lstsq, polynomial baselines by polyfit, the
+smooth curves of Eilers from the second differences by scipy.linalg.solveh_banded with the
+weights of each paper, the orthogonal
 filters from their papers (SVD, eigenvalues of the covariance), Savitzky-Golay by
 scipy.signal.savgol_filter, the gap derivative and the moving mean by
 scipy.ndimage.correlate1d, PLS1 by NIPALS with deflation, PCR by the SVD,
@@ -22,8 +24,10 @@ divided by their variance and stays well inside it.
 """
 import json
 import pathlib
+from functools import cache
 
 import numpy as np
+from scipy.linalg import solveh_banded
 from scipy.ndimage import correlate1d
 from scipy.signal import savgol_filter
 from scipy.stats import f as f_distribution, norm
@@ -118,11 +122,68 @@ def filter_step(step, X, y):
     return deflate
 
 
+@cache
+def roughness(p):
+    """D'D of the second differences D, by its diagonals (the upper form of solveh_banded)."""
+    D = np.diff(np.eye(p), 2, axis=0)
+    return np.array([np.r_[np.zeros(k), np.diag(D.T @ D, k)] for k in (2, 1, 0)])
+
+
+def curve(z, w, lam):
+    """Eilers (2003): the curve of least sum w (z - c)^2 + lam sum (second difference of c)^2."""
+    A = lam * roughness(len(z))
+    A[2] += w
+    return solveh_banded(A, w * z)
+
+
+def smoother_step(step, X):
+    """A Whittaker smoother, or the row minus an asymmetric curve of its kind."""
+    op, lam, rounds = step["op"], step.get("lambda", 1e4), step.get("maxIterations", 100)
+    if op == "WhittakerFilter":
+        w = np.array(step.get("weights", np.ones(X.shape[1])))
+        if lam == "cv":
+            # Each channel from the curve of all others; one lambda for all rows.
+            def left_out(z, j, candidate):
+                return z[j] - curve(z, np.where(np.arange(len(z)) == j, 0, w), candidate)[j]
+            total = [sum(np.sqrt(np.mean([left_out(z, j, k) ** 2 for j in range(len(z))])) for z in X) for k in step["lambdaGrid"]]
+            lam = step["lambdaGrid"][int(np.argmin(total))]
+        return lambda Z: np.array([curve(z, w, lam) for z in Z])
+
+    def above(z):
+        w = np.ones(len(z))
+        for t in range(rounds):
+            d = z - curve(z, w, lam)
+            low = d < 0
+            if op == "AsLS":
+                # Eilers and Boelens (2005)
+                new = np.where(low, 1 - step.get("asymmetry", 0.01), step.get("asymmetry", 0.01))
+                if np.array_equal(new, w):
+                    break
+            elif op == "AirPLS":
+                # Zhang et al. (2010), t from 0
+                total = np.abs(d[low]).sum()
+                if total < 0.001 * np.abs(z).sum():
+                    break
+                new = np.where(low, np.exp(t * np.abs(d) / total), 0)
+                new[[0, -1]] = np.exp(t * np.abs(d[low]).max() / total)
+            else:
+                # Baek et al. (2015)
+                m, s = d[low].mean(), d[low].std()
+                new = 1 / (1 + np.exp(np.clip(2 * (d - (2 * s - m)) / s, -709, 709)))
+                if np.linalg.norm(w - new) < step.get("tolerance", 0.01) * np.linalg.norm(w):
+                    break
+            w = new
+        return d
+    return lambda Z: np.array([above(z) for z in Z])
+
+
 def fit_step(step, X, axis, y):
     """(function of new rows, output axis) of one step learned from X."""
     op = step["op"]
     if op in ("EPO", "GLSW", "DirectOrthogonalization", "OPLSFilter", "OSC"):
         return filter_step(step, X, y), axis
+    if op in ("WhittakerFilter", "AsLS", "AirPLS", "ArPLS"):
+        return smoother_step(step, X), axis
     if op == "SNV":
         return (lambda Z: (Z - Z.mean(1, keepdims=True)) / Z.std(1, keepdims=True)), axis
     if op == "MSC":
@@ -319,13 +380,18 @@ def parametric_limits(Z, T, residual, confidence=0.95):
     return [float(t2), float(one * (1 + z * h * np.sqrt(2 * two) / one + two * h * (h - 1) / one ** 2) ** (1 / h))]
 
 
-def evaluate(steps, X, y, axis, probes, domain):
+def evaluate(steps, X, y, axis, probes, domain, corrected=0):
     Z, N, axis = X, probes, np.asarray(axis, dtype=float)
+    first = None
     for step in steps[:-1]:
         apply, axis = fit_step(step, Z, axis, y)
         Z, N = apply(Z), apply(N)
+        first = N if first is None else first
     predict, latent, residual = fit_model(steps[-1], Z, y)
     out = {"predictions": predict(N).tolist()}
+    if corrected:
+        # The probes after the first step, every so many channels.
+        out["corrected"] = first[:, ::corrected].tolist()
     if domain:
         t2, scores, _ = latent
         T = scores(Z)
@@ -383,6 +449,13 @@ def main():
         step = {k: listed[v] if k in ("xExternal", "xReference") else v for k, v in step.items()}
         shift = listed["shift"] if name in listed["shifted"] else 0
         cases[f"Catalogue_{name}"] = evaluate([step, {"op": "pls", "components": listed["components"].get(name, 2), "scale": False}], array(listed["X"]), np.array(listed["y"]), listed["axis"], array(listed["probes"]) - shift, True)
+    smooth = patworks["adaptive"]
+    for name, step in smooth["steps"].items():
+        cases[f"Adaptive_{name}"] = evaluate([step, {"op": "pls", "components": 2, "scale": False}], array(smooth["X"]), np.array(smooth["y"]), list(range(1, 72)), array(smooth["probes"]), False, corrected=1)
+    # Beer spectra, the baseline first as it is used.
+    for name, step in (("BeerAsLS", {"op": "AsLS", "lambda": 100, "asymmetry": 0.05}), ("BeerAirPLS", {"op": "AirPLS", "lambda": 100}), ("BeerArPLS", {"op": "ArPLS", "lambda": 100, "tolerance": 0.05})):
+        steps = [step, {"op": "SNV"}, {"op": "pls", "components": 3, "scale": False}]
+        cases[name] = {"steps": steps, **evaluate(steps, calibration, np.array(beer["calibration"]["y"], dtype=float), beer["axis"], np.array(beer["test"]["X"])[:5], False, corrected=25)}
     steps = [{"op": "PolynomialBaseline", "order": 2}, {"op": "SNV"}, {"op": "pls", "components": 4, "scale": False}]
     cases["BeerDetrend"] = {"steps": steps, **evaluate(steps, calibration, np.array(beer["calibration"]["y"], dtype=float), beer["axis"], np.array(beer["test"]["X"]), True)}
     # The filters that learn from y, behind SNV and before a selection.

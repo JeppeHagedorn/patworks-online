@@ -613,6 +613,88 @@ console.log("Steps whose numbers come from fitting them again");
     await asEngine(name, fitted, source, odd, stricter);
     keepsRows(name, { source, report: JSON.stringify(report) }, cal, []);
   }
+
+  // Smooth curves (Whittaker, AsLS, AirPLS, ArPLS): what is solved for them carries
+  // lambda times the rounding of every number, so the program computes in the engine's
+  // order. On a spectrum that no step has rounded yet it finds the engine's bits.
+  const A = patworks.adaptive;
+  const twelve = dataset(rows(A.X), A.y);
+  /** What a smooth step makes of `probes`, which PATworks compares, and the predictions after it. */
+  const fromTheDefinition = (name, source, probes, { corrected, predictions }) => {
+    const own = call(source.replace(/^(def _prepare\(row\):[^]*?= (?:_baseline|_smooth)\(.*\n)/m, "$1    return x\n"), probes.map((r) => ["_prepare", list(r)])).map((o) => o.value);
+    close(`${name}: the spectra after it equal SciPy's`, own.flatMap((r) => r.filter((_, j) => j % Math.ceil(r.length / corrected[0].length) === 0)), corrected.flat());
+    close(`${name}: the predictions equal NumPy's`, call(source, probes.map((r) => ["predict", list(r)])).map((o) => o.value?.[0]), predictions);
+  };
+  for (const [name, step] of Object.entries(A.steps)) {
+    const fitted = await pw.pipeline(make(step), small).fit(twelve);
+    const probes = rows(A.probes);
+    const { files, manifest } = await pw.exportBundle(fitted, probes, { calibration: twelve });
+    passes(name, files, ["PASS reference.tsv (7 rows)"]);
+    fromTheDefinition(name, files["Calibration.py"], probes, reference.cases[`Adaptive_${name}`]);
+    check(`${name}: the README says how its baseline ends`, /stops at the same round/.test(files["README.md"]) === (step.op !== "WhittakerFilter") && manifest.Steps[0] === `patworks.preprocessing.${step.op}`);
+    keepsRows(name, files, twelve, probes.flat());
+    await asEngine(name, fitted, files["Calibration.py"], { "all zeros": Array(71).fill(0), "a step": probes[3].map((v, j) => (j < 30 ? 0 : v)), "a negative spectrum": probes[4].map((v) => -v) });
+  }
+  for (const name of ["BeerAsLS", "BeerAirPLS", "BeerArPLS"]) {
+    const { steps, ...expected } = reference.cases[name];
+    const fitted = await pw.pipeline(...steps.map(make)).fit(cal);
+    const { files } = await pw.exportBundle(fitted, test, { calibration: cal });
+    passes(name, files, ["PASS reference.tsv (20 rows)"]);
+    fromTheDefinition(name, files["Calibration.py"], spectra.slice(0, 5), expected);
+    keepsRows(name, files, cal, test.X);
+    await asEngine(name, fitted, files["Calibration.py"], odd, ["a flat scan"]);
+  }
+  // A straight line is its own baseline: the program leaves exactly 0 of it, the engine what
+  // rounding leaves, and a line stays as it is when it is smoothed.
+  for (const step of [pw.asls(), pw.airpls(), pw.arpls(), pw.whittaker()]) {
+    const { op } = step;
+    const lines = [Array(71).fill(0.1), A.X[0].map((_, j) => 1 + j / 8)];
+    const fitted = await pw.pipeline(step, small).fit(twelve);
+    const own = call((await pw.exportModel(fitted)).source, [...lines, Array(71).fill(0)].map((r) => ["predict", list(r)])).map((o) => o.value?.[0]);
+    const engine = (await fitted.predict(dataset(lines))).values;
+    if (op !== "WhittakerFilter") check(`${op}: nothing is left of a flat scan or a line`, own[0] === own[2] && own[1] === own[2], own.join());
+    close(`${op}: the engine leaves rounding of them`, own.slice(0, 2), engine, 1e-7, 0);
+  }
+  const { X: eight, step: each } = A.perSpectrum;
+  const chosen = await pw.pipeline(make(each), pw.pls({ components: 1 })).fit(dataset(eight, eight.map((r) => r[3])));
+  await refused("a lambda for each spectrum (PATworks)", () => pw.exportModel(chosen), "UNSUPPORTED_EXPORT", "patworks:io:UnsupportedExport");
+  const said = await pw.exportModel(chosen).catch((error) => error.message);
+  check("... the message names the way out", said.includes('Step 1 (WhittakerFilter) cannot be exported. It chooses a lambda for each spectrum; lambdaScope: "calibration" chooses one for all'), said);
+  for (const [name, step] of [["AsLS", pw.asls], ["AirPLS", pw.airpls], ["ArPLS", pw.arpls]]) {
+    const other = await pw.pipeline(step({ solver: "sparse" }), small).fit(twelve);
+    const words = await pw.exportModel(other).catch((error) => `${error.code} ${error.message}`);
+    check(`${name} with the solver that does not see a singular system is refused, as in PATworks`, words.startsWith(`UNSUPPORTED_EXPORT Step 1 (${name}) cannot be exported. Fit it with solver: "banded"`), words);
+  }
+  const smooth = {
+    AsLS: (lambda) => pw.asls({ lambda }), AirPLS: (lambda) => pw.airpls({ lambda }), ArPLS: (lambda) => pw.arpls({ lambda }), WhittakerFilter: (lambda) => pw.whittaker({ lambda }),
+  };
+  for (const [name, step] of Object.entries(smooth)) {
+    for (const lambda of [1e4, 1e6, 1e8]) {
+      // Without a model that adds: the program's row before its last two stages against the engine's.
+      const chain = await pw.fitSteps([step(lambda)], cal);
+      const wanted = Array.from((await chain.transform(test)).X);
+      const fitted = await pw.pipeline(step(lambda), pw.snv(), small).fit(cal);
+      const { source } = await pw.exportModel(fitted, { calibration: cal });
+      const own = call(source.replace("    x = _snv(x)\n", "    return x\n"), spectra.slice(0, 6).map((r) => ["_prepare", list(r)]));
+      check(`${name}, lambda ${lambda}: the corrected beer spectra are the engine's bit for bit`, own.every((o, i) => o.value && same(o.value, wanted.slice(i * p, (i + 1) * p))), own.map((o, i) => o.message ?? worst(o.value, wanted.slice(i * p, (i + 1) * p), 1e-10, 0)).join(" "));
+      close(`${name}, lambda ${lambda}, and SNV: the engine's predictions`, call(source, spectra.map((r) => ["predict", list(r)])).map((o) => o.value?.[0]), (await fitted.predict(test)).values);
+      chain.dispose();
+      fitted.dispose();
+    }
+  }
+  const after = await pw.pipeline(pw.snv(), pw.asls({ lambda: 1e6 }), small).fit(cal);
+  const rounded = await pw.exportModel(after).catch((error) => error);
+  check("a stiff baseline after SNV, whose rounding it would carry on, is refused with the cause", rounded.code === "UNSUPPORTED_EXPORT" && rounded.message.includes("Step 2 finds a smooth curve in what the steps before it computed") && rounded.message.includes("Put this step before those"), String(rounded.message));
+  const cut = pw.pipeline(pw.selectRange({ start: 1100, end: 1900 }), pw.arpls({ lambda: 1e6 }), pw.savgol({ window: 9, polyOrder: 2, derivative: 1 }), pw.snv(), small);
+  const pairOfBeers = several(cal, Array.from(cal.y).flatMap((v, i) => [v, cal.X[p * i + 300]]), ["a", "b"]);
+  const two = await cut.fit(pairOfBeers);
+  const { files: both } = await pw.exportBundle(two, test, { calibration: pairOfBeers });
+  passes("a selection, ArPLS, a derivative and SNV before two responses", both, ["PASS reference.tsv (20 rows)"]);
+  // The program's own exponential, over all it is asked for: within one rounding of Python's.
+  const { source: exponential } = await pw.exportModel(two);
+  const [ratio] = call(`${exponential}\ndef apart(xs):\n    return max(abs(_exp(x)/math.exp(x)-1) for x in xs)\n`, [["apart", "[k/97 for k in range(-68773, 68774)] + [k*1e-11 for k in range(-999, 999)]"]]);
+  check("the exponential of the program is math.exp to a rounding", ratio.value <= 2 ** -51, JSON.stringify(ratio));
+
   // A calibration row that the engine takes and the program would not.
   const mirrored = new pw.Dataset({ ...cal, X: cal.X.map((v, i) => (i === 5 * p + 7 ? -0.01 : v)) });
   const munk = await pw.pipeline(pw.convertIntensity({ inputUnit: "reflectance", outputUnit: "kubelka_munk" }), pw.pls({ components: 2 })).fit(mirrored);
@@ -725,8 +807,8 @@ console.log("Refusals");
   const cal = dataset(rows(raw.cal), raw.y, raw.axis);
   const fit = (...steps) => pw.pipeline(...steps, pw.pls({ components: 2 })).fit(cal);
   for (const [name, step] of [
-    ["AsLS", pw.asls()], ["MedianFilter", pw.medianFilter({ window: 3 })],
-    ["PoissonScaler", pw.poissonScale()], ["VSN", pw.vsn({ numCouples: 20, numIterations: 30 })], ["WhittakerFilter", pw.whittaker({ lambda: 10 })],
+    ["MedianFilter", pw.medianFilter({ window: 3 })],
+    ["PoissonScaler", pw.poissonScale()], ["VSN", pw.vsn({ numCouples: 20, numIterations: 30 })], ["WhittakerFilter", pw.whittaker({ lambda: "gcv" })],
     ["SIMCADerivative", pw.step("SIMCADerivative", { window: 7 })],
   ]) {
     let error;

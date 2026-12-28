@@ -40,7 +40,7 @@ fn program(chain: &FittedChain, model: Final) -> Program {
 
 const PARAMETRIC: LimitMethod = LimitMethod::Parametric;
 
-const CHAINS: [&str; 61] = [
+const CHAINS: [&str; 69] = [
     "[]",
     r#"[{"step":"SNV"}]"#,
     r#"[{"step":"MSC"}]"#,
@@ -100,6 +100,14 @@ const CHAINS: [&str; 61] = [
     r#"[{"step":"IntensityConverter","InputUnit":"kubelka_munk","OutputUnit":"reflectance"}]"#,
     r#"[{"step":"MeanCenter"},{"step":"NonNegativeClip"}]"#,
     r#"[{"step":"MeanCenter"},{"step":"NonNegativeClip","Mode":"abs"}]"#,
+    r#"[{"step":"AsLS","Lambda":1000}]"#,
+    r#"[{"step":"AsLS","Lambda":100,"Asymmetry":0.1,"MaxIterations":2},{"step":"SNV"}]"#,
+    r#"[{"step":"AirPLS","Lambda":10}]"#,
+    r#"[{"step":"ArPLS","Lambda":10,"Tolerance":0.1}]"#,
+    r#"[{"step":"SNV"},{"step":"ArPLS","Lambda":10}]"#,
+    r#"[{"step":"WhittakerFilter","Lambda":100},{"step":"SNV"}]"#,
+    r#"[{"step":"WhittakerFilter","Lambda":"gcv","LambdaScope":"calibration","Solver":"sparse"}]"#,
+    r#"[{"step":"IndexSelector","features":[3,4,5,6,20,21,30]},{"step":"WhittakerFilter","Lambda":0.5,"Weights":[1,2,0,1,1,3,0.5]}]"#,
     r#"[{"step":"IndexSelector","features":[3,4,5,6,20,21,-1]},{"step":"SNV"}]"#,
     r#"[{"step":"FittedImputer","Strategy":"median"},{"step":"RangeSelector","start":920,"end":1050},{"step":"SNV"}]"#,
 ];
@@ -249,7 +257,7 @@ fn a_filter_keeps_the_order_and_the_mean_of_its_kind() {
             restore: *restore,
         };
         let row = &x.row(7)[..mean.len()];
-        let one = |stage: &Stage| apply_one(stage, row, &mut None).unwrap();
+        let one = |stage: &Stage| apply_one(stage, row, &mut true, &mut None).unwrap();
         let apart = largest(one(&stage).iter().zip(one(&other)).map(|(a, b)| a - b));
         assert_eq!(apart > 1e-6, *sequential, "{expected:?} {apart:e}");
     }
@@ -271,7 +279,7 @@ fn a_normalisation_treats_a_zero_divisor_as_its_step_does() {
         let stages = fit(json, &x, &y, &groups).0.portable_stages().unwrap();
         stages[0].clone()
     };
-    let one = |stage: &Stage, row: &[f64]| apply_one(stage, row, &mut None);
+    let one = |stage: &Stage, row: &[f64]| apply_one(stage, row, &mut true, &mut None);
     let [zero, flat] = [0.0, 0.1].map(|v| vec![v; 40]);
     let ramp: Vec<f64> = (0..40).map(|j| 1.0 + 0.3 * j as f64).collect();
     let norm = stage(r#"[{"step":"VectorNormalizer"}]"#);
@@ -382,7 +390,7 @@ fn unsupported_steps_are_refused_by_name_and_position() {
             r#"[{"step":"FeatureModeScaler"}]"#,
             "Step 1 (FeatureModeScaler)",
         ),
-        (r#"[{"step":"AsLS"}]"#, "Step 1 (AsLS)"),
+        (r#"[{"step":"SNIPBaseline"}]"#, "Step 1 (SNIPBaseline)"),
         (
             r#"[{"step":"SNV"},{"step":"MedianFilter","window":3}]"#,
             "Step 2 (MedianFilter)",
@@ -695,6 +703,119 @@ fn a_program_that_checks_the_axis_holds_its_unit_as_digits() {
         .align(schema(&axis[1..], None, 0.0, true).unwrap())
         .is_err());
     assert!(positional.contains("def predict(row):") && !positional.contains("metadata"));
+}
+
+/// The smooth curves are the engine's to the last bit but one: to the last
+/// where no exponential is taken, which here is the C library's.
+#[test]
+fn a_smooth_curve_is_the_engines_bit_for_bit() {
+    let (x, y, groups) = data();
+    let run = |json: &str, x: &Mat| {
+        let (chain, z) = fit(json, x, &y, &groups);
+        let stages = chain.portable_stages().unwrap();
+        let own = |i| apply(&stages, x.row(i).to_vec(), &mut Some(Noise(1))).unwrap();
+        let apart = (0..x.rows).flat_map(|i| {
+            let row: Vec<f64> = own(i).iter().zip(z.row(i)).map(|(a, b)| a - b).collect();
+            row
+        });
+        largest(apart)
+    };
+    for lambda in ["10", "1e4", "1e7"] {
+        for (step, bits) in [
+            (r#""AsLS","Asymmetry":0.001"#, true),
+            (r#""AsLS","MaxIterations":1"#, true),
+            (r#""WhittakerFilter""#, true),
+            (r#""AirPLS""#, false),
+            (r#""ArPLS""#, false),
+        ] {
+            let json = format!(r#"[{{"step":{step},"Lambda":{lambda}}}]"#);
+            let apart = run(&json, &x);
+            assert!(
+                if bits { apart == 0.0 } else { apart < 1e-8 },
+                "{json}: {apart:e}"
+            );
+        }
+    }
+    // A selection or a clip before it changes no digit; SNV does, and then the
+    // rounding is tried.
+    let select = r#"{"step":"RangeSelector","start":920,"end":1050},{"step":"NonNegativeClip"}"#;
+    let baseline = r#"{"step":"AsLS","Lambda":1e7}"#;
+    assert_eq!(run(&format!("[{select},{baseline}]"), &x), 0.0);
+    let apart = run(&format!(r#"[{{"step":"SNV"}},{baseline}]"#), &x);
+    assert!(apart > 1e-12, "{apart:e}");
+}
+
+/// Of a straight line nothing is left, and smoothing does not change it.
+#[test]
+fn a_straight_line_is_its_own_baseline() {
+    let (x, y, groups) = data();
+    let stage = |step: &str| {
+        let json = format!(r#"[{{"step":{step},"Lambda":1e8}}]"#);
+        let (chain, _) = fit(&json, &x, &y, &groups);
+        chain.portable_stages().unwrap()[0].clone()
+    };
+    let one = |stage: &Stage, row: &[f64]| apply_one(stage, row, &mut true, &mut None).unwrap();
+    let line = |a: f64, b: f64| (0..40).map(|j| a + b * f64::from(j)).collect::<Vec<f64>>();
+    let mut bent = line(0.3, 0.01);
+    bent[20] += 1e-6;
+    for row in [line(0.0, 0.0), line(0.1, 0.0), line(1234.567, -0.7)] {
+        for step in [r#""AsLS""#, r#""AirPLS""#, r#""ArPLS""#] {
+            assert_eq!(one(&stage(step), &row), vec![0.0; 40], "{step}");
+            assert!(largest(one(&stage(step), &bent).into_iter()) > 5e-7);
+        }
+        assert_eq!(one(&stage(r#""WhittakerFilter""#), &row), row);
+    }
+}
+
+#[test]
+fn an_adaptive_step_without_a_program_is_refused() {
+    let (x, y, groups) = data();
+    let refusal = |json: &str| {
+        let e = fit(json, &x, &y, &groups).0.portable_stages().unwrap_err();
+        assert_eq!(e.id, "patworks:io:UnsupportedExport");
+        e.message.clone()
+    };
+    for step in ["AsLS", "AirPLS", "ArPLS"] {
+        let json = format!(r#"[{{"step":"SNV"}},{{"step":"{step}","Solver":"sparse"}}]"#);
+        let message = refusal(&json);
+        assert!(message.starts_with(&format!("Step 2 ({step}) cannot be exported.")));
+        assert!(message.contains("solver: \"banded\""), "{message}");
+    }
+    let message = refusal(r#"[{"step":"WhittakerFilter","Lambda":"cv"}]"#);
+    assert!(
+        message.contains("lambdaScope: \"calibration\""),
+        "{message}"
+    );
+    // Solved after a step that rounds, with a lambda that makes it visible.
+    let check = |json: &str| {
+        let (chain, z) = fit(json, &x, &y, &groups);
+        let pls = Pls::fit(&z, &y, 3, true).unwrap();
+        let exported = program(&chain, Final::Pls(&pls));
+        exported.check(&x, &z, &pls.predict(&z).unwrap(), None, 1e-10, 1e-10)
+    };
+    check(r#"[{"step":"AsLS","Lambda":1e9},{"step":"SNV"}]"#).unwrap();
+    check(r#"[{"step":"SNV"},{"step":"AsLS","Lambda":100}]"#).unwrap();
+    let message = check(r#"[{"step":"SNV"},{"step":"AsLS","Lambda":1e9}]"#)
+        .unwrap_err()
+        .message
+        .clone();
+    assert!(message.contains("Step 2 finds a smooth curve"), "{message}");
+}
+
+/// The exponential of the program within a rounding of the C library's.
+#[test]
+fn the_exponential_is_that_of_its_definition() {
+    let mut rng = Mt19937::matlab(3);
+    for k in 0..20000 {
+        let scale = [1e-10, 1e-3, 1.0, 30.0, 1400.0][k % 5];
+        let x = (rng.rand() - 0.5) * scale;
+        let (own, known) = (whittaker::exp(x), x.exp());
+        assert!((own - known).abs() <= 2.0 * f64::EPSILON * known, "{x}");
+    }
+    assert_eq!(
+        (whittaker::exp(0.0), whittaker::exp(-709.0) > 0.0),
+        (1.0, true)
+    );
 }
 
 /// The exact sum by integers: every value is a multiple of 2^-60 below 2^60.

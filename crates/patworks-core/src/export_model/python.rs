@@ -131,6 +131,106 @@ def _filter(x, mean, weights, loadings, sequential, restore):
     return _checked([v+m for v,m in zip(y, mean)] if restore else y)
 "#;
 
+/// What the Whittaker smoother and the reweighted baselines share: the
+/// engine's own operations in its order ([`super::whittaker`]).
+pub const WHITTAKER: &str = r#"
+def _line(x):
+    # A straight line, a flat one too, to the rounding of its values.
+    steps = max(len(x)-1, 1)
+    away = max(abs(v-(x[0]+(x[-1]-x[0])*(i/steps))) for i,v in enumerate(x))
+    return away <= len(x)*2.220446049250313e-16*max(map(abs, x))
+
+def _penalty(p, lam):
+    # The three diagonals of lam times the matrix of squared second differences.
+    d = [[0.0]*p for _ in range(3)]
+    for k in range(p-2):
+        for i in range(3):
+            for j in range(i+1):
+                d[i-j][k+i] += (1.0, -2.0, 1.0)[i]*(1.0, -2.0, 1.0)[j]
+    return [[lam*v for v in line] for line in d]
+
+def _curve(x, w, penalty):
+    # Solve (diag(w) + penalty) z = w x. Every step in this order: a sum taken
+    # another way would round another way, which a large lam makes visible.
+    p = len(x)
+    a0, a1, a2 = penalty
+    # (two places more: zeros for what lies before the first and after the last)
+    d, inv, l1, l2, y, z = ([0.0]*(p+2) for _ in range(6))
+    for i in range(p):
+        l2[i] = a2[i]*inv[i-2]
+        l1[i] = (a1[i]-l2[i]*d[i-2]*l1[i-1])*inv[i-1]
+        pivot = a0[i]+w[i]-l1[i]*l1[i]*d[i-1]-l2[i]*l2[i]*d[i-2]
+        if not pivot > 0:
+            raise ValueError('The smooth curve of this spectrum is not defined')
+        d[i], inv[i] = pivot, 1.0/pivot
+        y[i] = x[i]*w[i]-l1[i]*y[i-1]-l2[i]*y[i-2]
+    for i in reversed(range(p)):
+        z[i] = y[i]*inv[i]-l1[i+1]*z[i+1]-l2[i+2]*z[i+2]
+    return z[:p]
+"#;
+
+pub const SMOOTH: &str = r#"
+def _smooth(x, lam, weights):
+    return x if _line(x) else _checked(_curve(x, weights, _penalty(len(x), lam)))
+"#;
+
+/// PATworks' operation "adaptive".
+pub const BASELINE: &str = r#"
+def _exp(x):
+    # e to the power x by fixed steps: math.exp differs between computers in the last digit.
+    if abs(x) < 3.725293851175593e-09:
+        return 1.0+x
+    k = 0 if abs(x) < 0.3465735912322998 else int(1.4426950408889634*x+(0.5 if x > 0 else -0.5))
+    high, low = x-k*0.6931471803691238, k*1.9082149292705877e-10
+    r = high-low
+    s = r*r
+    c = r-s*(0.16666666666666602+s*(-0.0027777777777015593+s*(6.613756321437934e-05
+        +s*(-1.6533902205465252e-06+s*4.1381367970572385e-08))))
+    return math.ldexp(1.0+(r*c/(2.0-c)-low+high), k)
+
+def _add(values):
+    # One after the other, as the browser does.
+    total = 0.0
+    for v in values:
+        total += v
+    return total
+
+def _baseline(x, lam, rounds, rule, option):
+    # The row minus a smooth curve below its peaks: each round gives the channels
+    # new weights by what the last curve left of them.
+    if _line(x):
+        return [0.0]*len(x)
+    penalty = _penalty(len(x), lam)
+    w, left = [1.0]*len(x), x
+    for t in range(rounds):
+        left = [v-z for v,z in zip(x, _curve(x, w, penalty))]
+        below = [v for v in left if v < 0]
+        if rule == 'AsLS':
+            fresh = [1.0-option if v < 0 else option for v in left]
+            if fresh == w:
+                break
+        elif rule == 'AirPLS':
+            depth = -_add(below)
+            if not below or depth < 0.001*_add(map(abs, x)):
+                break
+            fresh = [_exp(t*-v/depth) if v < 0 else 0.0 for v in left]
+            fresh[0] = fresh[-1] = _exp(t*-min(below)/depth)
+        else:
+            if not below:
+                break
+            mean = _add(below)/len(below)
+            spread = math.sqrt(_add((v-mean)*(v-mean) for v in below)/len(below))
+            if spread == 0:
+                break
+            shift = 2.0*spread-mean
+            fresh = [1.0/(1.0+_exp(min(709.0, max(-709.0, 2.0*(v-shift)/spread)))) for v in left]
+            change = _add((v-u)*(v-u) for v,u in zip(w, fresh))
+            if change < option*option*_add(v*v for v in w):
+                break
+        w = fresh
+    return _checked(left)
+"#;
+
 /// The normalisations, [`crate::preprocess::portable::Divisor`].
 pub const DIVIDE: &str = r#"
 def _divide(values, divisor):
