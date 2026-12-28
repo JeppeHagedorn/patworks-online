@@ -838,6 +838,32 @@ console.log("\nPipelines: the model list, objects that are not steps, selectors 
     truth(`… disposed: STALE_HANDLE`, stale?.code === "STALE_HANDLE", stale?.message);
   }
   reference.dispose();
+
+  // The rows a model learnt from, which a report asks for, are kept beside it until dispose().
+  const holds = (map, key) => Array.isArray(map.get(key)) && map.get(key).every((data) => data instanceof pw.Dataset);
+  const maps = new Set();
+  const { set } = WeakMap.prototype;
+  WeakMap.prototype.set = function (key, value) {
+    maps.add(this);
+    return set.call(this, key, value);
+  };
+  const P = (...steps) => pw.pipeline(...steps).fit(classed);
+  const two = new pw.Dataset({ ...Object.fromEntries(Object.entries(cal).filter(([key]) => !["y", "responseName", "responseUnit"].includes(key))), Y: Float64Array.from({ length: 2 * cal.rows }, (_, k) => cal.y[k >> 1] + Math.sin(k)), responseNames: ["a", "b"] });
+  const inner = await P(pw.pls({ components: 2 }));
+  const kept = [];
+  for (const [name, fit] of Object.entries({
+    "pls()": () => P(pw.pls({ components: 2 })), "pls() of two responses": () => pw.pipeline(pw.pls({ components: 2 })).fit(two), "huberPls()": () => P(pw.huberPls({ components: 2 })), "svr()": () => P(pw.svr()),
+    "knnRegression()": () => P(pw.knnRegression({ neighbors: 3 })), "cls()": () => P(pw.cls()), "plsda()": () => P(pw.plsda({ components: 2 })), "simca()": () => P(pw.simca({ components: 2 })), "svmda()": () => P(pw.svmda()),
+    "fitSteps()": () => pw.fitSteps([pw.snv()], cal), "correctBias()": async () => (await pw.correctBias(inner, test)).model, "splitConformal()": () => pw.splitConformal(pw.pipeline(pw.pls({ components: 2 }))).fit(cal),
+  })) {
+    const fitted = await fit();
+    const before = [...maps].some((map) => holds(map, fitted));
+    fitted.dispose();
+    if (!before || [...maps].some((map) => holds(map, fitted))) kept.push(`${name}: ${before ? "still after dispose()" : "never"}`);
+  }
+  WeakMap.prototype.set = set;
+  truth("dispose() of every kind of fitted model lets go of the rows it learnt from", !kept.length, kept.join("; "));
+  inner.dispose();
 }
 
 // ------------------------------------------------------------------ glucose cost

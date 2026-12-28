@@ -2435,7 +2435,7 @@ function spectraDigest(X) {
 const calibrationDigests = new WeakMap();
 /**
  * The datasets that a fitted model learnt from, as references: a report tells by them whether that was the calibration set
- * or a test set with the same ids (begin() in report-models.js). dispose() of a fitted pipeline lets go of them.
+ * or a test set with the same ids (begin() in report-models.js). dispose() of the model lets go of them.
  */
 const fitRows = new WeakMap();
 
@@ -2735,6 +2735,7 @@ class FittedSteps {
   dispose() {
     this.#handle?.free();
     this.#handle = null;
+    fitRows.delete(this);
   }
 }
 
@@ -10575,6 +10576,7 @@ class FittedConformal {
     this.handle?.free();
     this.handle = null;
     this.model.dispose();
+    fitRows.delete(this);
   }
 }
 
@@ -10855,6 +10857,7 @@ class FittedClassifier {
     this.preprocessor?.free();
     this.model = null;
     this.preprocessor = null;
+    fitRows.delete(this);
   }
 }
 
@@ -11651,6 +11654,7 @@ class FittedNativeClassifier {
     this.preprocessor?.free();
     this.model = null;
     this.preprocessor = null;
+    fitRows.delete(this);
   }
 }
 
@@ -11864,6 +11868,7 @@ class FittedNeighborRegression {
     this.preprocessor?.free();
     this.model = null;
     this.preprocessor = null;
+    fitRows.delete(this);
   }
 }
 
@@ -13183,6 +13188,7 @@ class FittedBiasCorrected {
   dispose() {
     this.handle?.free();
     this.handle = null;
+    fitRows.delete(this);
   }
 }
 
@@ -14388,6 +14394,7 @@ class FittedMixturePipeline {
     this.preprocessor?.free();
     this.model = null;
     this.preprocessor = null;
+    fitRows.delete(this);
   }
 }
 
@@ -15354,6 +15361,7 @@ class FittedRegressor {
     this.preprocessor?.free();
     this.model = null;
     this.preprocessor = null;
+    fitRows.delete(this);
   }
 }
 
