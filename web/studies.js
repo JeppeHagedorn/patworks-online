@@ -512,7 +512,8 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
    *   blankSpectra      a dataset of blanks to estimate var_x from instead
    *   responseVariance  var_y; default: calibration residuals' SSE / (n-A-1)
    *   cvPredictions     cross-validated predictions of the dataset's rows
-   *                     (e.g. crossValidate(...).predictions): their MSE is var_y
+   *                     (e.g. crossValidate(...).predictions): their MSE is
+   *                     var_y; { ids, values } has one value for every id
    *   test              an independent test dataset: adds testPseudounivariateLod
    *   legacy            the older conventions (needs blankSpectra and test)
    * Returns lodMin, lodMax, loqMin, loqMax, pseudounivariateLod/Loq (the
@@ -557,6 +558,10 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
         onePredicted(given, "cvPredictions", "the model predicts", model.responseName);
         if (given && Array.isArray(given.ids) && given.values && !(given.cols > 1)) {
           const position = new Map(given.ids.map((id, k) => [id, k]));
+          const n = given.values.length;
+          if (n !== given.ids.length || position.size !== n) {
+            throw uncertaintyError("patworks:metrics:LODCVPredictions", `CVPredictions must match calibration responses, one value for every id: ${n === given.ids.length ? `${n} predictions are for ${position.size} different ids, as those of repeated folds are; give the predictions of one repeat, or their means` : `${given.ids.length} ids have ${n} values`}.`);
+          }
           cv = Float64Array.from(dataset.ids, (id) => {
             if (!position.has(id)) throw uncertaintyError("patworks:metrics:LODCVPredictions", `CVPredictions must match calibration responses: no prediction for "${id}".`);
             return given.values[position.get(id)];
