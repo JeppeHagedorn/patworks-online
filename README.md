@@ -4065,8 +4065,8 @@ in both), and each of the 48 models of another screen with `crossValidate`.
 On `splits` (repeats, hold-outs, time windows, own lists) `tools/check_searches.mjs`
 holds both screens to NumPy (every statistic, with weights too, the ranks, the
 sweet spot by one standard error, each row's last prediction: limit 10⁻¹¹), to
-`gridSearch` (10⁻¹²) and `screenPLS` to PATworks' `AuditModelFixesTest`, each of its two
-responses by itself.
+`gridSearch` (10⁻¹²) and `screenPLS` to PATworks' `AuditModelFixesTest`, its two
+responses together and each by itself.
 
 What it costs on beer (40 × 926, 5 folds, Node on a shared 4-core machine
 under load, so rough): MSC and a derivative on two regions 14 ms, against
@@ -7806,14 +7806,20 @@ const lab = pw.datasets.withReferences(spectra, files["lab.csv"], { response: ["
   result says so; `scoring: "r2"` weighs them alike, which `screenPLS()` has not:
   divide the responses by their SDs, or use `gridSearch()`. In a screen R², slope and
   Syx without weights are means over the responses that vary, as in PATworks,
-  and `outOfFoldPredictions` are row by row. `summarizeWorkflow()` gives the
+  and `outOfFoldPredictions` are row by row. Every row needs all its references,
+  as in PATworks, also for the selector before a `pls()` with `missingY: "omit"`:
+  `whereReferences()` leaves the others out. `summarizeWorkflow()` gives the
   means too, with `referenceSD` and `rpdPerOutput` of each; its outlier triage is
   of the first response, which `outlierTriage.response` names. Checked against NumPy
   written from the definitions (every window, preprocessing and number of
   components by RMSE and R², the combinations forward and backward, the statistics
   of four screened pipelines, weighted too: 1e-8 to 1e-10), against `gridSearch()`
-  and `crossValidate()` of the same candidates, and by a response given twice
-  (`tests/searches.rs`). PATworks has no test of these searches with several.
+  and `crossValidate()` of the same candidates (folds by name, leave-one-out,
+  whole groups, repeats, hold-outs, time windows and own lists, with weights and
+  behind steps that learn all responses: 1e-9), and by a response given twice
+  (`tests/searches.rs`). PATworks' tests with several are of `screenPLS`
+  (`AuditModelFixesTest`, 1e-9) and of the RPD of `summarizeWorkflow`
+  (`AuditPlotFixesTest`, 1e-9); it has none of the interval searches with several.
 - **Rows without a reference.** A calibration row that lacks a value is refused
   (`NON_FINITE`, with its id), unless `pls()` is told to leave it out, with one
   response too (PATworks' `MissingY`):

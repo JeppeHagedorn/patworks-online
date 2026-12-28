@@ -591,6 +591,7 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
     const { responseNames: names } = dataset;
     resolvePlan([], kind, { responses: names });
     const several = names.length > 1 ? await severalPart.get() : null;
+    if (several) searchInput(dataset, dataset.hasReference()); // (says how to leave out a row that lacks one)
     requireFinite(dataset, { response: true });
     const { refit = true } = options;
     const plan = intervalPlan(dataset, o);

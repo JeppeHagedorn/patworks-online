@@ -928,7 +928,7 @@ if (!whole && new Set(cal.groups).size > 1) print("Samples are drawn one by one,
 - Needs: response
 - Model: pls, pcr, mlr
 - Compare with: writePairedModelReport, regressionStatistics, sampleDiagnostics, recipe
-- Evidence: modelsel_patworks.json#cases[summarizeWorkflow without validation]; check_metrics.mjs[scoring \"rpd\" and summarizeWorkflow] the errors, and RPD of each stage; check_responses.mjs[summarizeWorkflow() of a model of several responses] the means over several; check_wrapped_responses.mjs[summarizeWorkflow() of combined and corrected models] those of averages and corrected models
+- Evidence: modelsel_patworks.json#cases[summarizeWorkflow without validation]; check_metrics.mjs[scoring \"rpd\" and summarizeWorkflow] the errors, and RPD of each stage; check_responses.mjs[summarizeWorkflow() of a model of several responses] the means over several; check_responses.mjs[rpdIsAveragedPerResponse] with several responses; check_wrapped_responses.mjs[summarizeWorkflow() of combined and corrected models] those of averages and corrected models
 
 | Option | What it does | Unit | Default | Start with |
 | --- | --- | --- | --- | --- |

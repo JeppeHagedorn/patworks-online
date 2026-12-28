@@ -2862,8 +2862,78 @@ console.log("\nThe searches over windows and preprocessings\n");
       check("... on a list of splits every appearance counts", Math.abs(onSplits.models[1].rmsecv - theirs.pooledScore) <= 1e-9 * theirs.pooledScore);
     }
   }
-  await refused("a missing reference, as in PATworks: intervalPLSSearch()", () => pw.intervalPLSSearch(new pw.Dataset({ ...cal3, Y: cal3.Y.map((v, k) => (k === 7 ? NaN : v)) }), { width: 8 }), "NON_FINITE", "These rows have missing or infinite spectra or reference values: C3.");
-  await refused("... screenPLS()", () => pw.screenPLS({ scatter: [null] }, [1], new pw.Dataset({ ...cal3, Y: cal3.Y.map((v, k) => (k === 7 ? NaN : v)) })), "NON_FINITE", "These rows have a missing or infinite reference value: C3. Leave them out with data.whereReferences().");
+
+  // Every kind of design, whole groups too, with and without weights: the searches against gridSearch() or crossValidate() of what they tried
+  {
+    const rows = [...Array(26).keys()];
+    const ones = rows.map((i) => `B${Math.floor(i / 2)}`);
+    const batches = new pw.Dataset({ ...cal3, groups: ones, groupName: "Batch" });
+    const splitsOf = async (options) => ({ splits: await pw.makeSplits(batches, options) });
+    const designs = {
+      "folds by name": { foldIds: rows.map((i) => "abc"[i % 3]) },
+      "leave-one-out": { foldIds: rows },
+      "whole groups": { method: "groups", folds: 4, groups: true },
+      repeats: await splitsOf({ method: "random", numFolds: 4, numRepeats: 2, seed: 5 }),
+      "hold-outs": await splitsOf({ method: "holdout", numRepeats: 3, testFraction: 0.25, seed: 2 }),
+      "time windows": await splitsOf({ method: "time", initialTrainSize: 14, testSize: 4, numFolds: 3 }),
+      "own lists": { splits: [{ trainIndices: rows.slice(0, 18), testIndices: [20, 25, 22] }, { trainIndices: rows.slice(6, 24), testIndices: [25, 2, 1] }] },
+    };
+    const uneven = rows.map((i) => (i % 7 === 0 ? 0 : 1 + (i % 4)));
+    const learning = [[], [pw.snv()], [pw.osc({ numComponents: 1 })]];
+    const inner = { width: 12, components: [1, 2] };
+    for (const [name, design] of Object.entries(designs)) {
+      const wrong = [];
+      for (const [scored, rule] of Object.entries({ "": {}, "r2, weights": { scoring: "r2", weights: uneven }, "mean of folds": { scoring: "mae", aggregation: "mean-fold", weights: uneven.map((w) => w || 1) } })) {
+        const options = { ...design, ...rule };
+        const search = await pw.intervalPLSSearch(batches, { width: 12, components: [1, 3], preprocessingCandidates: learning, ...options });
+        const templateOf = ({ recipe, interval, components }) => P(...learning[recipe], pw.selectFeatures({ features: search.intervals[interval].columns }), pw.pls({ components }));
+        const grid = await pw.gridSearch(({ k }) => templateOf(search.results[k]), { k: search.results.map((_, k) => k) }, batches, { ...options, refit: false });
+        if (!alike(search.results.map((r) => r.score), grid.results.map((r) => r.score), 1e-9) || search.results[grid.bestIndex].rank !== 1) wrong.push(`intervalPLSSearch() ${scored}`);
+        for (const strategy of ["forward", "backward", "exhaustive", "genetic"]) {
+          const multi = await pw.multiIntervalPLSSearch(batches, { width: 9, components: [1, 3], steps: [pw.osc({ numComponents: 1 })], strategy, ...options });
+          const cv = await pw.crossValidate(P(pw.osc({ numComponents: 1 }), pw.selectFeatures({ features: multi.selected.columns }), pw.pls({ components: multi.bestComponents })), batches, options);
+          const best = multi.results.find((r) => r.score === multi.bestScore);
+          const held = (of) => (of.pooledPredictions ?? of.predictions).values;
+          if (!near(held(multi.bestCV), held(cv), 1e-8) || !alike(multi.bestCV.foldScores, cv.foldScores ?? multi.bestCV.foldScores, 1e-9) || !alike([best?.score ?? 0], [cv.score ?? cv.pooledScore ?? cv.rmse], 1e-9)) wrong.push(`multiIntervalPLSSearch() ${strategy} ${scored}`);
+        }
+      }
+      // A screen whose stages learn from the responses, the selector among them
+      const stages = { filter: [null, pw.osc({ numComponents: 1 }), pw.oplsFilter()], channels: [null, pw.covSelSelector({ topK: 12 }), pw.intervalPLSSelector({ ...inner, strategy: "single" })] };
+      for (const weights of [undefined, uneven]) {
+        const options = { ...design, ...(weights ? { weights } : {}) };
+        const screen = await pw.screenPLS(stages, [1, 3], batches, { ...options, refit: false });
+        const grid = await pw.gridSearch(({ k }) => P(...Object.values(screen.plan[screen.models[k].pipelineId].steps).filter(Boolean), pw.pls({ components: screen.models[k].numComponents })), { k: screen.models.map((_, k) => k) }, batches, { ...options, scoring: "rmse", refit: false });
+        if (screen.models.length !== 18 || !alike(screen.models.map((m) => m.rmsecv), grid.results.map((r) => r.score), 1e-9)) wrong.push(`screenPLS()${weights ? " with weights" : ""}`);
+      }
+      check(`${name}: every score of the three searches by gridSearch() and crossValidate(), pooled, weighted and as the mean of the folds, behind steps that learn all responses`, !wrong.length, wrong.join("; "));
+      // The selector in every split, by hand
+      if (design.splits) {
+        const { splits } = await pw.crossValidate(P(pw.pls({ components: 1 })), batches, design);
+        for (const strategy of ["single", "backward"]) {
+          const cv = await pw.crossValidate(P(pw.intervalPLSSelector({ ...inner, strategy }), pw.pls({ components: 2 })), batches, design);
+          const own = [];
+          for (const { trainIndices, testIndices } of splits) {
+            const train = batches.take([...trainIndices]);
+            const found = strategy === "single" ? await pw.intervalPLSSearch(train, { ...inner, ...venetian, refit: false }) : await pw.multiIntervalPLSSearch(train, { ...inner, ...venetian, strategy, refit: false });
+            const fitted = await P(pw.selectFeatures({ features: found.selected.columns }), pw.pls({ components: 2 })).fit(train);
+            own.push(...(await fitted.predict(batches.take([...testIndices]))).values);
+          }
+          check(`... and intervalPLSSelector({ strategy: "${strategy}" }) chooses in each training list as the search does, to the last bit`, same(list(cv.pooledPredictions.values), list(own)));
+        }
+      }
+    }
+    // PATworks' refusal of a design that cuts a group (IntervalImputedAggregationTest)
+    for (const [name, search] of [["intervalPLSSearch", (d, o) => pw.intervalPLSSearch(d, { width: 12, components: [1], ...o })], ["multiIntervalPLSSearch", (d, o) => pw.multiIntervalPLSSearch(d, { width: 12, components: [1], ...o })], ["screenPLS", (d, o) => pw.screenPLS({ scatter: [null] }, [1], d, o)]]) {
+      const cut = await errorOf(() => search(batches, { foldIds: rows.map((i) => i % 2), groups: true }));
+      check(`${name}(): folds that cut a group are refused`, cut?.code === "GROUP_LEAKAGE" && cut.details?.id === "patworks:modelSelection:GroupLeakage", String(cut));
+      const lacking = new pw.Dataset({ ...cal3, Y: cal3.Y.map((v, k) => (k === 7 ? NaN : v)) });
+      await refused("... a missing reference too, as in PATworks", () => search(lacking, {}), "NON_FINITE", "These rows have a missing or infinite reference value: C3. Leave them out with data.whereReferences().", "MATLAB:validators:mustBeFinite");
+      const kept = lacking.whereReferences();
+      const [some, taken] = [await search(kept, {}), await search(cal3.take(rows.filter((i) => i !== 2)), {})];
+      check("... and without it the search is that of the others", kept.rows === 25 && same(list(some.results.map((r) => r.score ?? r.rmsecv)), list(taken.results.map((r) => r.score ?? r.rmsecv))));
+    }
+    await refused("intervalPLSSelector() learns no row that lacks one, whatever the pls() after it does", () => pw.crossValidate(P(pw.intervalPLSSelector(inner), pw.pls({ components: 2, missingY: "omit" })), new pw.Dataset({ ...cal3, Y: cal3.Y.map((v, k) => (k === 7 ? NaN : v)) }), venetian), "NON_FINITE", 'intervalPLSSelector() learns from the reference values, and these rows lack one: C3. missingY: "omit" leaves them out of the pls() after it alone: leave them out of both with data.whereReferences().');
+  }
 }
 
 console.log("\nsummarizeWorkflow() of a model of several responses\n");
@@ -2884,6 +2954,19 @@ console.log("\nsummarizeWorkflow() of a model of several responses\n");
   }
   check("the statistics are means over the responses, the reference SD and RPD of each beside them", !wrong.length, wrong.join(", "));
   check("the overfit ratio is that of the mean errors", Math.abs(summary.performance.externalTest.overfitRatio - summary.performance.externalTest.rmse / summary.performance.calibration.rmse) < 1e-12);
+  {
+    // PATworks' AuditPlotFixesTest.rpdIsAveragedPerResponse: levels of 10 and 1000, whose SD over both columns is that of the levels
+    const t = Array.from({ length: 30 }, (_, i) => -1 + (2 * i) / 29);
+    const ids = t.map((_, i) => `R${i + 1}`);
+    const d = new pw.Dataset({ name: "levels", ids, roles: ids.map(() => "calibration"), sourceRows: ids.map((_, i) => i), axisName: "variable", axisUnit: "index", source: {}, axis: Float64Array.of(1, 2, 3, 4, 5), X: Float64Array.from(t.flatMap((v) => [v, v ** 2, Math.sin(3 * v), Math.cos(2 * v), v ** 3])), Y: Float64Array.from(t.flatMap((v) => [10 + v + 0.05 * Math.sin(17 * v), 1000 + 2 * v ** 2 + 0.05 * Math.cos(13 * v)])), responseNames: ["y1", "y2"], responseUnits: ["", ""] });
+    const fitted = await P(pw.pls({ components: 3 })).fit(d);
+    const values = (await fitted.predict(d)).values;
+    const ratios = [0, 1].map((j) => {
+      const y = t.map((_, i) => d.Y[2 * i + j]);
+      return Math.sqrt(y.reduce((sum, v) => sum + (v - meanOf(y)) ** 2, 0) / 29) / Math.sqrt(meanOf(y.map((v, i) => (values[2 * i + j] - v) ** 2)));
+    });
+    check("PATworks' rpdIsAveragedPerResponse: the RPD is the mean of those of the two", Math.abs((await pw.summarizeWorkflow(fitted, d)).summary.performance.calibration.rpd / meanOf(ratios) - 1) <= 1e-9);
+  }
   const own = await model.sampleDiagnostics(cal3, { trainingRows: cal3.ids });
   const suspects = own.rows.filter((r) => r.training && r.archetype === "influential-assay-suspect").map((r) => r.id);
   check("the outlier triage is of the first response, and says so", summary.outlierTriage.available && summary.outlierTriage.response === names[0] && same(summary.outlierTriage.influentialAssaySuspects.ids, suspects) && (!suspects.length || summary.warnings.some(({ message }) => message.includes(`of ${names[0]} (`))));

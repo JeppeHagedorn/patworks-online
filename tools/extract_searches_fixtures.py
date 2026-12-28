@@ -158,7 +158,7 @@ def screen(root):
             pin(root, name, "function X = wavePredictors(n)", "X = [sin(0.9*t), cos(1.7*t), sin(2.3*t + 1)];"),
             pin(root, name, "function [prediction, truth] = olsHeldOut(X, Y, splits)", "coefficients = [ones(numel(trainRows), 1), X(trainRows, :)] \\ Y(trainRows, :);"),
         ],
-        "note": "Of each response by itself, as the screen here takes one.",
+        "note": "Of both responses together, as there, and of each by itself.",
         "X": X.tolist(), "Y": np.column_stack([X @ [1, -2, 0.5] + 0.3 * np.sin(5.1 * t), 10 * (X @ [0.2, 1, -1]) + 2 * np.cos(3.3 * t)]).T.tolist(),
         "splits": [{"trainIndices": [i for i in range(12) if i not in block], "testIndices": block} for block in blocks], "components": [1, 3], "relativeWithin": 1e-9,
     }

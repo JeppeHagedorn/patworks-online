@@ -1542,8 +1542,9 @@ console.log("\nThe screens on splits\n");
     classes: [pw.screenPLSDA, ["rmsec", "rmsecv", "ratio", "errorRateCal", "errorRateCV", "balancedErrorCV"], "balancedErrorCV", { errorTolerance: "1se" }, "lowest-error", "errorLimit"],
   };
 
-  // PATworks' test: two repeats of three folds, each response by itself.
+  // PATworks' test: two repeats of three folds, each response by itself, then both together as there.
   const t = upstream.screen;
+  const each = [];
   for (const [k, y] of t.Y.entries()) {
     const d = small(t.X, { y: Float64Array.from(y) });
     const r = await pw.screenPLS({ a: [null, pw.meanCenter()] }, t.components, d, { splits: t.splits, refit: false });
@@ -1567,6 +1568,16 @@ console.log("\nThe screens on splits\n");
     const last = Array(12).fill(NaN);
     order.slice(12).forEach((row, j) => (last[row] = held[12 + j]));
     within("... and in the elite pool each row's last prediction", apart(r.elitePool.outOfFoldPredictions[r.elitePool.modelIds.indexOf(full[0].modelId)], last), t.relativeWithin);
+    each.push({ expected, own, last });
+  }
+  {
+    const d = small(t.X, { Y: Float64Array.from(t.X.flatMap((_, i) => t.Y.map((y) => y[i]))), responseNames: ["y1", "y2"] });
+    const r = await pw.screenPLS({ a: [null, pw.meanCenter()] }, t.components, d, { splits: t.splits, refit: false });
+    const full = r.models.filter((m) => m.numComponents === 3);
+    const [cv, cal] = ["expected", "own"].map((key) => (each[0][key] + each[1][key]) / 2);
+    check("screenPLSPoolsEveryRepeatOfARepeatedDesign, both responses: four models, all passed", r.models.length === 4 && full.length === 2 && r.models.every((m) => m.status === "passed"));
+    within("... RMSECV and RMSEC are the means over the two", Math.max(...full.map((m) => Math.max(Math.abs(m.rmsecv / cv - 1), Math.abs(m.rmsec / cal - 1)))), t.relativeWithin);
+    within("... and in the elite pool a row of two for each sample, from the last repeat", apart(r.elitePool.outOfFoldPredictions[r.elitePool.modelIds.indexOf(full[0].modelId)], each[0].last.flatMap((v, i) => [v, each[1].last[i]])), t.relativeWithin);
   }
 
   for (const [name, { splits, testCounts, screens }] of Object.entries(reference.designs)) {
