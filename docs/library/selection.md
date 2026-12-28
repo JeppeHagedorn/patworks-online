@@ -235,12 +235,12 @@ print(`chosen most often of ${most}: ${often.map(({ share, j }) => `${+spectra.a
 - Title: Selectivity ratio
 - Stage: select
 - Purpose: Ranks wavelengths by explained over residual variation on the target projection.
-- Use it when: You want to see where the variation of the spectra goes along with the prediction. The model is turned into one direction, that of its predictions; the ratio is what that direction explains at a wavelength over what is left there. A high ratio marks a wavelength that follows the analyte and little else, which helps to explain a model.
+- Use it when: You want to see where the variation of the spectra goes along with the prediction. The model is turned into one direction, that of its predictions; the ratio is what that direction explains at a wavelength over what is left there. A high ratio marks a wavelength that follows the analyte and little else, which helps to explain a model. A PLS-DA model has one direction less than classes, and the ratio is what they explain together.
 - Not when: You take a low ratio for useless: a wavelength that corrects for something else in the sample follows that, and the model can need it. The step keeps the choice of the model you give it, so crossValidate refuses it: its error would be too good. Use FoldPLSSelector with method "sr" to predict. A threshold of 1 is a habit, no test: on the beer spectra 26 wavelengths lie above it with 2 components, 11 with 4.
 - Also called: sr, target projection, important variables, kvalheim, variable selection, feature selection
 - Needs: response
 - Compare with: VIPSelector, FoldPLSSelector, plsSelectionWorkflow
-- Evidence: patworks_selection.json#modelSelection.cases[SRSelector_single_alg1_scale0]; prep_reference.json#selectors[SRSelector]
+- Evidence: patworks_selection.json#modelSelection.cases[SRSelector_single_alg1_scale0]; patworks_selection.json#modelSelection.severalCases[SRSelector_classification]; prep_reference.json#selectors[SRSelector]
 
 | Option | What it does | Unit | Default | Start with |
 | --- | --- | --- | --- | --- |
@@ -278,13 +278,13 @@ for (let k = 1; k <= most; k++) print(`${k} component${k > 1 ? "s" : ""}: all ${
 - Title: VIP
 - Stage: select
 - Purpose: Ranks wavelengths by their share in the PLS model.
-- Use it when: You want to see which wavelengths a PLS model leans on. The mean of the squared VIP is 1, so above 1 means more than the average wavelength. Compare it with the bands you know: a model that leans on noise or on a solvent band deserves a second look.
+- Use it when: You want to see which wavelengths a PLS model leans on. The mean of the squared VIP is 1, so above 1 means more than the average wavelength. Compare it with the bands you know: a model that leans on noise or on a solvent band deserves a second look. Of a PLS-DA model it tells which wavelengths separate the classes, all of them together, and not which class a wavelength speaks for.
 - Not when: You take 1 for a test: with reference values dealt out at random often a fifth of the wavelengths or more lies above 1 too. The VIP changes with the preprocessing and the number of components. If you remove the wavelengths below 1 and cross-validate afterwards, the error is too good; FoldPLSSelector chooses again in every fold. A high VIP is no proof that the analyte absorbs there.
-- Also called: variable importance in projection, important wavelengths, vip scores, variable selection, feature selection
+- Also called: variable importance in projection, important wavelengths, vip scores, wavelengths that separate classes, variable selection, feature selection
 - Needs: response
 - On the page: chart-coef
 - Compare with: SRSelector, FoldPLSSelector, selectionStability
-- Evidence: patworks_selection.json#plsVip; patworks_selection.json#modelSelection.cases[VIPSelector_single_alg1_scale0]
+- Evidence: patworks_selection.json#plsVip; patworks_selection.json#modelSelection.cases[VIPSelector_single_alg1_scale0]; patworks_selection.json#modelSelection.severalCases[VIPSelector_classification]
 
 ## CARSSelector
 

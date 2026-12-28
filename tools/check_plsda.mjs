@@ -9,7 +9,11 @@
 //     tools/make_plsda_reference.py): iris, a synthetic set and the beer
 //     study with classes from the extract (below 10.6, below 11.5, above),
 //     fitted, cross-validated and searched through pw.pipeline,
-//     pw.crossValidate, pw.plsdaPathSearch and pw.evaluate.
+//     pw.crossValidate, pw.plsdaPathSearch and pw.evaluate;
+//   * for vip() and selectivityRatio(): PATworks' two PLS-DA cases of
+//     ModelSelectionReferenceTest (patworks_selection.json) and a NumPy
+//     calculation (plsda_importance_reference.json, from
+//     tools/make_plsda_importance_reference.py).
 //
 //   node tools/check_plsda.mjs
 //
@@ -18,7 +22,9 @@
 // 1e-15 for the written cases); against Python, labels, ranks and the best
 // row exactly, metric values 1e-14, scores 1e-10 relative to the largest
 // score of the case (two different PLS2 algorithms; see
-// crates/patworks-core/tests/plsda_reference.rs).
+// crates/patworks-core/tests/plsda_reference.rs); for VIP and the ratios
+// PATworks' 1e-8, and 1e-11 against NumPy (ratios as the share they stand for:
+// crates/patworks-core/tests/plsda_importance.rs).
 
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -364,6 +370,90 @@ console.log("Python reference: beer test set through fit, predict and pw.evaluat
   check(`${python.beer.test.length} models (1-8 LV): labels, confusion, accuracy, balanced accuracy, MCC, report`, ok && worst <= 1e-14, `max |difference| ${worst}`);
 }
 
+// ------------------------------------------------------------------ VIP and selectivity ratio
+console.log("\nVIP and selectivity ratio of plsda()");
+const importance = fixture("plsda_importance_reference.json");
+/** Largest |a - b| / max(1, |b|). */
+const relative = (a, b) => (a.length === b.length ? Math.max(...Array.from(a, (v, i) => Math.abs(v - b[i]) / Math.max(1, Math.abs(b[i])))) : Infinity);
+const shares = (ratios) => Array.from(ratios, (r) => r / (1 + r));
+const placesAbove = (scores, threshold) => Array.from(scores.keys()).filter((j) => scores[j] > threshold);
+const selection = fixture("patworks_selection.json").modelSelection;
+for (const c of selection.severalCases.filter((c) => c.modelKind === "classification")) {
+  const X = selection.arrays[c.data.Xtrain];
+  const fitted = await pw.pipeline(pw.plsda({ components: c.numComponents, scale: c.scale, algorithm: c.algorithm })).fit(dataset(c.name, X, selection.arrays[c.data.Ytrain]));
+  const own = c.selector === "VIPSelector" ? await fitted.vip({ threshold: c.threshold }) : await fitted.selectivityRatio({ threshold: c.threshold, center: false });
+  check(`PATworks ModelSelectionReferenceTest ${c.name}: scores and kept variables`, relative(own.scores, c.featureScores) <= 1e-8 && same(own.selected.positions, c.supportIndices), `${relative(own.scores, c.featureScores)}`);
+  fitted.dispose();
+}
+{
+  const of = {
+    iris: () => [dataset("iris", python.iris.X, python.iris.labels)],
+    synthetic: () => [dataset("synthetic", python.synthetic.X, python.synthetic.labels)],
+    beer: () => [cal, pw.snv()],
+    beerTwo: () => [pw.datasets.withClasses(cal, cal.classes.map((v) => (v === "low" ? v : "other"))), pw.snv()],
+    foldTest: () => [dataset("FoldPLSSelectorTest", importance.foldTest.X, importance.foldTest.labels)],
+  };
+  let worst = 0;
+  let kept = true;
+  for (const c of importance.models) {
+    const [data, ...steps] = of[c.data]();
+    const fitted = await pw.pipeline(...steps, pw.plsda({ components: c.numComponents, scale: c.scale })).fit(data);
+    const [vip, sr, raw] = [await fitted.vip(), await fitted.selectivityRatio(), await fitted.selectivityRatio({ center: false })];
+    worst = Math.max(worst, relative(vip.scores, c.vip), relative(fitted.explainedY, c.explainedY), relative(shares(sr.scores), shares(c.sr)), relative(shares(raw.scores), shares(c.srUncentred)));
+    kept &&= [[vip, c.vip], [sr, c.sr], [raw, c.srUncentred]].every(([own, expected]) => same(own.selected.positions, placesAbove(expected, 1)));
+    fitted.dispose();
+  }
+  check(`${importance.models.length} models of NumPy: VIP, explainedY, ratios; the variables above 1`, worst <= 1e-11 && kept, `${worst}`);
+  console.log(`    worst ${worst.toExponential(1)} (limit 1e-11)`);
+}
+{
+  // Behind a step that keeps some variables: places in the study's own columns.
+  const template = pw.pipeline(pw.snv(), pw.selectRange({ start: 1150, end: 1250 }), pw.plsda({ components: 2 }));
+  const fitted = await template.fit(cal);
+  const vip = await fitted.vip({ threshold: 1.2 });
+  const { axis, columns, selected, method, threshold, components } = vip;
+  check(
+    "vip(): method, threshold, components, axis and columns as of pls()",
+    method === "vip" && threshold === 1.2 && components === 2 && axis[0] >= 1150 && axis.at(-1) <= 1250 && columns.every((j, k) => cal.axis[j] === axis[k]) && same(selected.positions, placesAbove(vip.scores, 1.2)) && same(selected.columns, selected.positions.map((j) => columns[j])) && same(Array.from(selected.axis), selected.positions.map((j) => axis[j])),
+  );
+  check("the mean of VIP² is 1", Math.abs(vip.scores.reduce((sum, v) => sum + v * v, 0) / vip.scores.length - 1) <= 1e-12);
+  const before = [vip.scores, (await fitted.selectivityRatio()).scores];
+  const renamed = await template.fit(pw.datasets.withClasses(cal, cal.classes.map((v) => ({ low: "z", medium: "y", high: "x" })[v])));
+  const after = [(await renamed.vip()).scores, (await renamed.selectivityRatio()).scores];
+  check("other names, and so another order, of the classes change nothing", after.every((scores, k) => relative(scores, before[k]) <= 1e-10), `${after.map((scores, k) => relative(scores, before[k]))}`);
+  // The rows of the fit count, not what the caller does with the dataset or the model's copy afterwards.
+  const copy = new pw.Dataset({ ...cal, X: cal.X.slice() });
+  const held = await template.fit(copy);
+  copy.X.fill(7);
+  check("the dataset of the fit may change afterwards", gap((await held.selectivityRatio()).scores, before[1]) === 0);
+  for (const model of [renamed, held]) model.dispose();
+  let outcome = await rejects(() => fitted.vip({ threshold: -1 }), "INVALID_OPTION");
+  check("a negative threshold: INVALID_OPTION", outcome === true, outcome);
+  outcome = await rejects(() => fitted.selectivityRatio({ centre: true }), "INVALID_OPTION");
+  check("an unknown option: INVALID_OPTION", outcome === true, outcome);
+  fitted.dispose();
+  outcome = await rejects(() => fitted.vip(), "STALE_HANDLE");
+  check("a disposed model: STALE_HANDLE", outcome === true, outcome);
+}
+{
+  // Gaps filled by missingX: "em": the ratios are of the completed rows.
+  const X = Array.from({ length: cal.rows }, (_, i) => Array.from(cal.X.subarray(i * cal.cols, (i + 1) * cal.cols)));
+  X[3][5] = X[17][40] = NaN;
+  const fitted = await pw.pipeline(pw.plsda({ components: 2, missingX: "em" })).fit(dataset("gaps", X, cal.classes));
+  const { missingEntries, imputedValues } = fitted.imputation;
+  missingEntries.forEach(({ row, column }, k) => (X[row][column] = imputedValues[k]));
+  const complete = await pw.pipeline(pw.plsda({ components: 2 })).fit(dataset("complete", X, cal.classes));
+  const [a, b] = [await fitted.selectivityRatio(), await complete.selectivityRatio()];
+  check("plsda({ missingX: \"em\" }): VIP and ratios of the completed spectra, bit for bit", gap(a.scores, b.scores) === 0 && gap((await fitted.vip()).scores, (await complete.vip()).scores) === 0);
+  // One class: nothing to separate.
+  const single = await pw.pipeline(pw.plsda({ components: 2 })).fit(pw.datasets.withClasses(cal, cal.classes.map(() => "beer")));
+  const vip = await single.vip();
+  check("one class: every VIP is NaN and none is kept", vip.scores.every(Number.isNaN) && vip.selected.positions.length === 0);
+  const outcome = await rejects(() => single.selectivityRatio(), "SELECTION_FAILED");
+  check("one class: the ratio is refused, SELECTION_FAILED", outcome === true, outcome);
+  for (const model of [fitted, complete, single]) model.dispose();
+}
+
 // ------------------------------------------------------------------ API rules
 console.log("\nAPI rules");
 {
@@ -480,10 +570,8 @@ const guard = async (what, run) => {
   await guard("6. Regression-only methods and messages.", async () => {
     let outcome;
     // 6. Regression-only methods and messages.
-    for (const method of ["vip", "selectivityRatio", "diagnostics"]) {
-      outcome = await rejects(() => fitted[method](), "UNSUPPORTED_MODEL");
-      check(`${method}() of a plsda() pipeline: UNSUPPORTED_MODEL`, outcome === true, outcome);
-    }
+    outcome = await rejects(() => fitted.diagnostics(), "UNSUPPORTED_MODEL");
+    check("diagnostics() of a plsda() pipeline: UNSUPPORTED_MODEL", outcome === true, outcome);
     try {
       pw.pipeline(pw.snv());
       check("a pipeline without a model is refused", false);

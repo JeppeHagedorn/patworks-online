@@ -12365,6 +12365,23 @@ export class PlsdaModel {
         }
     }
     /**
+     * Share of the variance of the class indicators explained by each component.
+     * @returns {Float64Array}
+     */
+    get explainedY() {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.plsdamodel_explainedY(retptr, this.__wbg_ptr);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var v1 = getArrayF64FromWasm0(r0, r1).slice();
+            wasm.__wbindgen_export_1(r0, r1 * 8, 8);
+            return v1;
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
      * Rows x classes softmax of minus the centroid distances.
      * @param {Float64Array} x
      * @param {number} rows
@@ -12398,6 +12415,14 @@ export class PlsdaModel {
         return ret >>> 0;
     }
     /**
+     * The rank of `coef`: at most classes - 1 and the stable components.
+     * @returns {number}
+     */
+    get coefficientRank() {
+        const ret = wasm.plsdamodel_coefficientRank(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+    /**
      * Minus the distances (rows x classes), or d1 - d2 (rows x 1) with two
      * classes.
      * @param {Float64Array} x
@@ -12420,6 +12445,31 @@ export class PlsdaModel {
             var v2 = getArrayF64FromWasm0(r0, r1).slice();
             wasm.__wbindgen_export_1(r0, r1 * 8, 8);
             return v2;
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * `PlsModel.selectivityRatio`, on the coefficients of all classes together.
+     * @param {Float64Array} x
+     * @param {number} rows
+     * @param {number} threshold
+     * @param {boolean} center
+     * @returns {FeatureScores}
+     */
+    selectivityRatio(x, rows, threshold, center) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passArrayF64ToWasm0(x, wasm.__wbindgen_export_0);
+            const len0 = WASM_VECTOR_LEN;
+            wasm.plsdamodel_selectivityRatio(retptr, this.__wbg_ptr, ptr0, len0, rows, threshold, center);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            return FeatureScores.__wrap(r0);
         } finally {
             wasm.__wbindgen_add_to_stack_pointer(16);
         }
@@ -12485,6 +12535,43 @@ export class PlsdaModel {
                 throw takeObject(r1);
             }
             return PlsdaModel.__wrap(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * `PlsModel.vip`, pooled over the classes.
+     * @param {number} threshold
+     * @returns {FeatureScores}
+     */
+    vip(threshold) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.plsdamodel_vip(retptr, this.__wbg_ptr, threshold);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            return FeatureScores.__wrap(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * Classes x variables coefficients of the class indicators, row-major.
+     * @returns {Float64Array}
+     */
+    get coef() {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.plsdamodel_coef(retptr, this.__wbg_ptr);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var v1 = getArrayF64FromWasm0(r0, r1).slice();
+            wasm.__wbindgen_export_1(r0, r1 * 8, 8);
+            return v1;
         } finally {
             wasm.__wbindgen_add_to_stack_pointer(16);
         }

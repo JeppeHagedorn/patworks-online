@@ -17,7 +17,7 @@
 //! | [`metrics`]| `+patworks/+metrics/{evaluate,definition,rpd}.m` (regression) |
 //! | [`regression_statistics`]| `+patworks/+metrics/regressionStatistics.m` |
 //! | [`mt19937`]| MATLAB's `RandStream('mt19937ar')` (`rand`, `randi`)       |
-//! | [`feature_selection`]| `+patworks/+featureSelection/{VIPSelector,SRSelector}.m` (PLS1) |
+//! | [`feature_selection`]| `+patworks/+featureSelection/{VIPSelector,SRSelector}.m` |
 //! | [`pcr`]   | `+patworks/+regression/PCR.m` (one response)                |
 //! | [`mlr`]   | `+patworks/+regression/MLR.m`, `+internal/linearSolve.m`    |
 //! | [`linear`]| `+patworks/+regression/+internal/LinearRegressor.m`         |
