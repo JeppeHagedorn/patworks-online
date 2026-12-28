@@ -1052,10 +1052,13 @@ const q3 = numbers.responseNames.length;
   waiting.dispose();
   waiting.dispose();
   check("diagnostics() that wait keep the model that dispose() releases", (await Promise.all([first_, second])).every((r) => JSON.stringify(r) === expected));
-  for (const method of ["predict", "predictPath", "transform", "diagnostics", "score", "predictionDiagnostics", "latentVariables", "sampleDiagnostics", "studentizedResiduals", "regressionInfluence", "cooksDistance", "plsInnerRelations", "latentDiagnostics", "modelContributions"]) await refused(`${method}() after dispose()`, () => waiting[method](test3), "STALE_HANDLE");
+  for (const method of ["predict", "predictPath", "transform", "diagnostics", "score", "predictionDiagnostics", "latentVariables", "sampleDiagnostics", "studentizedResiduals", "regressionInfluence", "cooksDistance", "plsInnerRelations", "latentDiagnostics", "modelContributions", "preprocessed"]) await refused(`${method}() after dispose()`, () => waiting[method](test3), "STALE_HANDLE");
+
+  const scaled = await fitted({ components: 3 }, cal3, pw.osc({ numComponents: 1 }), pw.snv());
+  check("preprocessed(): the spectra behind a filter that learned all three", same((await scaled.preprocessed(test3)).X.length, test3.X.length) && !same(list((await scaled.preprocessed(test3, { steps: 1 })).X), list(test3.X)) && same(list((await scaled.preprocessed(test3)).Y), list(test3.Y)));
 
   // Nothing is still to come: a method that a fitted pipeline gets says so of several until it is tried here
-  const known = Object.entries(Object.getOwnPropertyDescriptors(Object.getPrototypeOf(one))).filter(([name, property]) => typeof property.value === "function" && !["constructor", "predict", "predictPath", "transform", "diagnostics", "score", "predictionDiagnostics", "latentVariables", "sampleDiagnostics", "studentizedResiduals", "regressionInfluence", "cooksDistance", "plsInnerRelations", "vip", "selectivityRatio", "latentDiagnostics", "modelContributions", "dispose"].includes(name)).map(([name]) => name);
+  const known = Object.entries(Object.getOwnPropertyDescriptors(Object.getPrototypeOf(one))).filter(([name, property]) => typeof property.value === "function" && !["constructor", "predict", "predictPath", "transform", "preprocessed", "diagnostics", "score", "predictionDiagnostics", "latentVariables", "sampleDiagnostics", "studentizedResiduals", "regressionInfluence", "cooksDistance", "plsInnerRelations", "vip", "selectivityRatio", "latentDiagnostics", "modelContributions", "dispose"].includes(name)).map(([name]) => name);
   check("every method of a fitted pipeline is tried here", !known.length, known.join(", "));
 }
 {

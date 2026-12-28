@@ -10452,7 +10452,7 @@ export async function summarizeWorkflow(...args) {
 // The searches of settings, recipes and windows and the bootstraps are in
 // refits.js, which loads with the first call.
 
-const refitPart = laterPart("The searches and the bootstraps", () => import("./refits.js"), () => ({ asPatworksError, callback, callScore, chainPayload, chainPayloadWithGroups, chainPredictions, checkFlat, checkInput, checkSplitGroups, classMetric, ClassPredictions, classScoring, core, countList, cvCode, cvScores, Dataset, declared, describeWorkflow, emLog, emWarnings, engineFailure, engineSteps, FittedPipeline, fittedGroupCodes, fitWarnings, flag, foldDesign, foldSplits, frozenCopy, groupCodes, heldOut, isAnyModel, isClassifier, isModel, isPipelineTemplate, isPlainObject, isRefitFitted, labelsOf, leadKey, leakWarnings, MAX_BOOTSTRAP_MEMORY_MB, MAX_GRID_CANDIDATES, metricDefinition, missingPredictors, MODELS, namingSplitSeed, oneOf, oneWeightsOption, onlyOptions, outOfFold, parameterGrid, partOfY, PatworksError, pipeline, plainCopy, planOf, pls, plsda, plsFamilyError, positive, predefinedSplit, Predictions, probability, refitFailure, refitFolds, report, requireClasses, requireEngine, requireFinite, resolvePlan, resolveSplit, resolveSteps, rowsTogether, rowWeights, runClassSearch, sameAxis, searching, searchInput, searchScoring, selectFeatures, selectionEngineError, selectionError, severalPart, shown, sortedCodes, SPLIT_KEYS, splitDesign, splitError, splitFoldIds, splitOnly, splitRecord, strictJSON, tiedScores, uncertaintyError, uncertaintyFailure, UNSEEN_ADVICE, unpackResult, viaCopies, viaExtras, wholeNumber, workflowError, workflowFolds, workflowOptions, xengine }));
+const refitPart = laterPart("The searches and the bootstraps", () => import("./refits.js"), () => ({ applySteps, asPatworksError, callback, callScore, chainPayload, chainPayloadWithGroups, chainPredictions, checkAxis, checkFlat, checkInput, checkRows, checkSplitGroups, classMetric, ClassPredictions, classScoring, leavingColumns, core, countList, cvCode, cvScores, Dataset, declared, describeWorkflow, emLog, emWarnings, engineFailure, engineSteps, FittedPipeline, fittedGroupCodes, fitWarnings, flag, foldDesign, foldSplits, frozenCopy, groupCodes, heldOut, isAnyModel, isClassifier, isModel, isPipelineTemplate, isPlainObject, isRefitFitted, labelsOf, leadKey, leakWarnings, MAX_BOOTSTRAP_MEMORY_MB, MAX_GRID_CANDIDATES, metricDefinition, missingPredictors, MODELS, namingSplitSeed, oneOf, oneWeightsOption, onlyOptions, outOfFold, parameterGrid, partOfY, PatworksError, pipeline, plainCopy, planOf, pls, plsda, plsFamilyError, positive, predefinedSplit, Predictions, probability, refitFailure, refitFolds, report, requireClasses, requireEngine, requireFinite, resolvePlan, resolveSplit, resolveSteps, rowsTogether, rowWarnings, rowWeights, runClassSearch, sameAxis, searching, searchInput, searchScoring, selectFeatures, selectionEngineError, selectionError, severalPart, shown, sortedCodes, sourceAfter, SPLIT_KEYS, splitDesign, splitError, splitFoldIds, splitOnly, splitRecord, strictJSON, tiedScores, uncertaintyError, uncertaintyFailure, UNSEEN_ADVICE, unpackResult, viaCopies, viaExtras, wholeNumber, withNotes, workflowError, workflowFolds, workflowOptions, xengine }));
 
 /** Which preprocessing and how many components, by one cross-validation: (candidates, components, dataset, { foldIds or splits, scoring, scoreTolerance, refit, ... }) => gridSearch()'s result and more. See refits.js. */
 export function plsPathSearch(...args) {
@@ -17575,6 +17575,16 @@ Object.defineProperty(FittedPipeline.prototype, "features", FEATURES);
  * The steps of the later families come first. Selectors and orthogonal filters: `selectors`, `filters`.
  */
 Object.defineProperty(FittedPipeline.prototype, "stepDetails", { configurable: true, get() { return stepDetails(this.preprocessor); } });
+/**
+ * The spectra of `dataset` after the first `steps` steps of the fitted
+ * pipeline (all before the model unless given), as a dataset: PATworks'
+ * Pipeline.transformThrough. The steps are as they were fitted, also those
+ * that learned from the reference values (osc(), oplsFilter()):
+ *   const filtered = await fitted.preprocessed(newSpectra, { steps: 1 });
+ * Behind a step that computes features the axis counts them, as that of
+ * pw.fitSteps(). What the steps have to say of the rows is in source.notes.
+ */
+Object.defineProperty(FittedPipeline.prototype, "preprocessed", { configurable: true, writable: true, async value(dataset, options = {}) { return viaPart(refitPart, "preprocessed", [this, dataset, options], false); } });
 
 // The other fitted pipelines list their features, selectors and orthogonal filters as
 // a fitted regression pipeline does (FittedPipeline's getters read only
@@ -17582,7 +17592,7 @@ Object.defineProperty(FittedPipeline.prototype, "stepDetails", { configurable: t
 // list where the pipeline holds none (classifier pipelines may hold EPO and
 // GLSW but refuse OSC, OPLSFilter and DO).
 for (const kind of [FittedRegressor, FittedNeighborRegression, FittedNativeClassifier, FittedClassifier, FittedMixturePipeline]) {
-  for (const name of ["selectors", "filters", "features", "stepDetails"]) Object.defineProperty(kind.prototype, name, Object.getOwnPropertyDescriptor(FittedPipeline.prototype, name));
+  for (const name of ["selectors", "filters", "features", "stepDetails", "preprocessed"]) Object.defineProperty(kind.prototype, name, Object.getOwnPropertyDescriptor(FittedPipeline.prototype, name));
 }
 
 /** The kept columns of a mask, with their axis values. */

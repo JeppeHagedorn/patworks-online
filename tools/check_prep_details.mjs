@@ -180,6 +180,72 @@ console.log("\nThe lambda of whittaker()\n");
   await refused("spectra on another axis", () => fixed.details(test), "AXIS_MISMATCH");
 }
 
+console.log("\nThe spectra after the first steps\n");
+{
+  const template = pw.pipeline(pw.msc(), pw.savgol({ window: 7, polyOrder: 2, derivative: 1 }), pw.standardScale(), pw.pls({ components: patworks.through.components }));
+  const model = await template.fit(cal);
+  let data = cal;
+  let fresh = test;
+  for (const [k, step] of template.steps.slice(0, -1).entries()) {
+    const own = await pw.fitSteps([step], data);
+    [data, fresh] = [own.transformed, await own.transform(fresh)];
+    const got = await model.preprocessed(test, { steps: k + 1 });
+    check(`pipelineAndCompositionEndToEndParity: after ${k + 1}, step by step by hand`, same(got.X, fresh.X) && same(got.axis, fresh.axis) && got.ids.join() === test.ids.join() && got.source.preprocessing.length === k + 1);
+  }
+  check("all steps unless told how many; none gives the spectra", same((await model.preprocessed(test)).X, fresh.X) && same((await model.preprocessed(test, { steps: 0 })).X, test.X));
+  check("the references, the roles and the unit stay", same((await model.preprocessed(test)).y, test.y) && fresh.axisUnit === "nm");
+  await refused("more steps than there are", () => model.preprocessed(test, { steps: 4 }), "INVALID_OPTION", "patworks:pipeline:InvalidStep", "from 0 to 3");
+  await refused("spectra on another axis", () => model.preprocessed(test.window(500, 900)), "AXIS_MISMATCH");
+
+  // What the model predicts is its coefficients on the filtered spectra: another way to them.
+  const linear = (fitted, { X, rows, cols }) => Float64Array.from({ length: rows }, (_, i) => fitted.intercept + fitted.coef.reduce((sum, b, j) => sum + b * X[i * cols + j], 0));
+  const filters = { "osc()": pw.osc({ numComponents: 1 }), "oplsFilter()": pw.oplsFilter(), "directOrthogonalization()": pw.directOrthogonalization() };
+  for (const [name, filter] of Object.entries(filters)) {
+    const fitted = await pw.pipeline(pw.snv(), pw.selectRange({ ranges: [[1100, 1300]] }), filter, pw.pls({ components: 2 })).fit(cal);
+    const filtered = await fitted.preprocessed(test);
+    const { values } = await fitted.predict(test);
+    check(`the spectra behind ${name}, on their wavelengths: with the coefficients they give the predictions`, near(linear(fitted, filtered), values, 1e-9) && filtered.axis[0] === 1100 && filtered.cols === 101 && !same(filtered.X, (await fitted.preprocessed(test, { steps: 2 })).X));
+    // ... and by hand from what the filter learned: t = (x - mean) w, x - t p.
+    if (name === "oplsFilter()") {
+      const before = await fitted.preprocessed(test, { steps: 2 });
+      const rows = await fitted.preprocessed(cal, { steps: 2 });
+      const [{ weights: [w], loadings: [p] }] = fitted.filters;
+      const mean = w.map((_, j) => cal.ids.reduce((sum, _, i) => sum + rows.X[i * rows.cols + j], 0) / cal.rows);
+      const byHand = before.X.map((v, k) => {
+        const row = Math.floor(k / before.cols) * before.cols;
+        return v - w.reduce((sum, weight, j) => sum + weight * (before.X[row + j] - mean[j]), 0) * p[k % before.cols];
+      });
+      check("... and it is x - t p' of the weights and loadings in fitted.filters", near(filtered.X, byHand, 1e-10));
+    }
+  }
+  const scores = await pw.pipeline(pw.snv(), pw.pca({ numComponents: 3 }), pw.mlr()).fit(cal);
+  const three = await scores.preprocessed(test);
+  check("behind pca() the axis counts the features", three.cols === 3 && same(three.axis, [0, 1, 2]) && three.axisName === "feature" && (await scores.preprocessed(test, { steps: 1 })).cols === test.cols);
+  const later = await pw.pipeline(pw.snv(), pw.msc(), pw.robustPca({ numComponents: 2 }), pw.standardScale(), pw.mlr()).fit(cal);
+  for (const [steps, cols] of [[1, 926], [2, 926], [3, 2], [4, 2]]) {
+    const got = await later.preprocessed(test, { steps });
+    const own = await (await pw.fitSteps(later.steps.slice(0, steps), cal)).transform(test);
+    check(`around a step of a later family: after ${steps}`, got.cols === cols && same(got.X, own.X) && same(got.axis, own.axis));
+  }
+  check("... and the model still predicts", (await later.predict(test)).values.every(Number.isFinite));
+  const grouped = pw.datasets.withClasses(cal, (row) => (row.reference > 11.5 ? "high" : "low"));
+  const lots = (d) => new pw.Dataset({ ...d, groups: d.ids.map((_, i) => "ABC"[i % 3]) });
+  const centred = await pw.pipeline(pw.groupCenterStep(), pw.snv(), pw.plsda({ components: 2 })).fit(lots(grouped));
+  check("of a classifier, with a step that reads the groups", same((await centred.preprocessed(lots(test), { steps: 1 })).X, (await (await pw.fitSteps([pw.groupCenterStep()], lots(cal))).transform(lots(test))).X));
+  const two = new pw.Dataset({ ...cal, y: undefined, responseName: undefined, responseUnit: undefined, Y: Float64Array.from(cal.ids.flatMap((_, i) => [cal.y[i], Math.sin(i)])), responseNames: ["a", "b"], responseUnits: ["", ""] });
+  const both = await pw.pipeline(pw.osc({ numComponents: 1 }), pw.pls({ components: 2 })).fit(two);
+  check("of a model of several responses", (await both.preprocessed(test)).cols === 926);
+  const gaps = changed(test, (X, at) => (X[at + 5] = NaN));
+  const filled = await pw.pipeline(pw.fittedImputerStep(), pw.snv(), pw.pls({ components: 2 })).fit(cal);
+  check("gaps are filled where the first step fills them", (await filled.preprocessed(gaps, { steps: 1 })).X.every(Number.isFinite));
+  await refused("... and refused elsewhere", () => model.preprocessed(gaps), "NON_FINITE");
+  const flat = changed(test, (X, at, id) => { if (id === "T3") X.fill(1, at, at + 900); });
+  const robust = await pw.pipeline(pw.rnv(), pw.pls({ components: 1 })).fit(cal);
+  check("what a step has to say of the rows is in the notes", (await robust.preprocessed(flat)).source.notes.some((text) => text.includes("T3")) && !(await robust.preprocessed(test)).source.notes?.length);
+  model.dispose();
+  await refused("a disposed model", () => model.preprocessed(test), "STALE_HANDLE");
+}
+
 console.log("\nWhat the scalers learned\n");
 {
   const { step, X, mean, scale, absTol } = patworks.fitted;
