@@ -3554,7 +3554,7 @@ const STATE_CLASSES = { pls1: "PlsModel", pcr: "PcrModel", mlr: "MlrModel" };
 
 function withExtrasModel(fitted, use) {
   if (!fitted.model) throw new PatworksError("STALE_HANDLE", "This fitted pipeline was disposed.");
-  if (isSeveral(fitted)) return use(fitted.model); // (its model is there already)
+  if (isSeveral(fitted) || fitted.modelType === "plsda") return use(fitted.model); // (its model is there already)
   const kind = STATE_CLASSES[fitted.modelType];
   const state = fitted.model.state();
   const run = (x) => {
@@ -16761,9 +16761,13 @@ Object.assign(FittedPipeline.prototype, {
    * With FittedImputer first, NaN spectra are filled by it, as in predict()
    * (PATworks Pipeline.transform); infinite values are refused.
    * `missingX` as in predict(). Returns { ids, scores (rows x columns,
-   * row-major), columns }, and `warnings` as predict() has them.
+   * row-major), columns }, and `warnings` as predict() has them. Of a pls()
+   * { yScores: true } adds `yScores`, the scores of the reference values (the
+   * second output in PATworks): NaN for a sample without them where the
+   * model was fitted with missingY: "omit".
    */
   async transform(dataset, options = {}) {
+    if (options?.yScores !== undefined) return viaPart(familiesPart, "bothScores", [this, dataset, options]);
     if (this.modelType === "mlr") throw new PatworksError("UNSUPPORTED_MODEL", "transform() gives the scores of pls() and pcr(); mlr() regresses on the variables themselves.");
     checkModelData(this, dataset, "transform()");
     const given = estimatorRows(this, dataset, "transform()", options);
@@ -16776,12 +16780,25 @@ Object.assign(FittedPipeline.prototype, {
   },
 
   /**
+   * PLS.inverseTransform, of a pls() or plsda(): spectra as the model takes
+   * them, after the steps, from scores of its first components (a list of rows,
+   * or the numbers row by row with their `columns`): { X, rows, cols, axis,
+   * columns }. { yScores } adds Y, the responses or class indicators (rows x
+   * responses) from their scores.
+   */
+  async inverseTransform(scores, options = {}) {
+    return viaPart(familiesPart, "blocksFrom", [this, scores, options]);
+  },
+
+  /**
    * The latent variables of the model. pls(): { algorithm, numComponents,
    * maxStableComponents, xScores (n x A), xWeights, xRotations, xLoadings
    * (p x A, row-major), yLoadings (A), explainedXVarianceRatio,
    * explainedYVarianceRatio }; the score scale follows the algorithm
    * (PATworks "Score scale": ikpls1/ikpls2 unnormalised, simpls/dspls
-   * orthonormal). pcr(): { numComponents, xScores, xLoadings,
+   * orthonormal). plsda(): the same, yLoadings classes x A, with `classes`,
+   * `coefficients` (classes x variables) and `intercept` of the class
+   * indicators that its PLS predicts. pcr(): { numComponents, xScores, xLoadings,
    * explainedVariance, explainedVarianceRatio, singularValues,
    * scoreCoefficients (PATworks ScoreCoefficients) }.
    */
@@ -16798,23 +16815,25 @@ Object.assign(FittedPipeline.prototype, {
         scoreCoefficients: Float64Array.from(model.scoreCoefficients()),
       }));
     }
-    if (this.modelType !== "pls1") throw new PatworksError("UNSUPPORTED_MODEL", "latentVariables() is for pls() and pcr() pipelines; mlr() has no latent variables.");
+    if (this.modelType === "mlr") throw new PatworksError("UNSUPPORTED_MODEL", "latentVariables() is for pls(), pcr() and plsda() pipelines; mlr() has no latent variables.");
+    const { classes } = this;
     return withExtrasModel(this, (model) => {
       const v = model.latentState();
       const [n, p, a] = v;
       let at = 3;
       const take = (count) => v.slice(at, (at += count));
       return {
-        algorithm: this.algorithm,
+        algorithm: classes ? `ikpls${this.steps[this.steps.length - 1].algorithm}` : this.algorithm,
         numComponents: a,
         maxStableComponents: this.maxStableComponents,
         xWeights: take(p * a),
         xRotations: take(p * a),
         xLoadings: take(p * a),
-        yLoadings: take((this.responseNames?.length ?? 1) * a),
+        yLoadings: take((classes ?? this.responseNames ?? [0]).length * a),
         xScores: take(n * a),
         explainedXVarianceRatio: take(a),
         explainedYVarianceRatio: take(a),
+        ...(classes && { classes: classes.slice(), coefficients: Float64Array.from(model.coef), intercept: Float64Array.from(model.intercept) }),
       };
     });
   },
@@ -16860,6 +16879,8 @@ Object.assign(FittedPipeline.prototype, {
     return extraPart.now ? run(extraPart.now) : extras().then(run);
   },
 });
+
+for (const name of ["transform", "inverseTransform", "latentVariables"]) FittedClassifier.prototype[name] = FittedPipeline.prototype[name];
 
 /** PATworks' CovarianceFactor of a pls() fitted with missingX: "em" or storeCovariance: true (variables x columns, row-major; F F' is the covariance of the scaled spectra), computed when read; else null. */
 Object.defineProperty(FittedPipeline.prototype, "covarianceFactor", {
@@ -19939,7 +19960,7 @@ const familyNeeds = () => ({
 });
 
 /** The machinery that the families share: the chain of steps with one of theirs in it, and their fitted classifier. */
-const familiesPart = laterPart("The later families", () => import("./families.js"), () => ({ ClassPredictions, Dataset, FittedNativeClassifier, LATER, PatworksError, declared, errorOption, fitPreprocessing, laterEntry, laterInput, onlyOptions, preparedRows, regressorError, requireFinite, resolvedLater, rowsApart, answerNames, asksFor, severalPart, withheld, withY, applySteps, checkConfidence, columnsAfter, fittedPca, modelsCall, outlierRow, shown, undefinedLimits }));
+const familiesPart = laterPart("The later families", () => import("./families.js"), () => ({ ClassPredictions, Dataset, FittedNativeClassifier, LATER, PatworksError, declared, errorOption, fitPreprocessing, laterEntry, laterInput, onlyOptions, preparedRows, regressorError, requireFinite, resolvedLater, rowsApart, answerNames, asksFor, severalPart, withheld, withY, applySteps, checkConfidence, checkReferences, columnsAfter, fittedPca, layoutOf, modelsCall, outlierRow, shown, undefinedLimits, withExtrasModel }));
 
 /** laterPart() of a family: its file, with the engine's third module and families.js. */
 const familyPart = (what, load, needs) => laterPart(what, () => Promise.all([load(), morePart.get(), familiesPart.get()]).then(([file]) => file), () => ({ ...familyNeeds(), ...needs?.() }));

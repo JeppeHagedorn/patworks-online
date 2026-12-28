@@ -3037,7 +3037,8 @@ await pw.pca({ numComponents: 4, storeCovariance: true }).fit(cal).then((m) => m
 pw.pls({ components: 4, algorithm: "simpls" });   // 1 / "ikpls1" (default), 2 / "ikpls2", "simpls", "dspls"
 const fitted = await pw.pipeline(pw.snv(), pw.pls({ components: 4, algorithm: "dspls" })).fit(cal);
 await fitted.latentVariables();               // xScores, xWeights, xRotations, xLoadings, yLoadings, ratios
-await fitted.transform(test);                 // scores (pls(), pcr())
+const both = await fitted.transform(test, { yScores: true });  // scores (pls(), pcr(), plsda()); of a pls() also those of y
+await fitted.inverseTransform(both.scores, { yScores: both.yScores });  // X (as the model takes it) and Y again; also plsda()
 await fitted.predictionDiagnostics(test);     // PATworks' diagnostics(X, Y) of MLR/PCR: predictions, residuals, metrics
 await fitted.score(test, { sampleWeights });  // R² (PLS.score; LinearRegressor.score for pcr(), mlr())
 
@@ -3320,7 +3321,11 @@ two lessons' EM iterations, exactly, and their imputed magnitudes and
 errors (1e-9; measured 5e-14), PLS2 PLS-DA statistics with SciPy's T²
 limits and the Jackson–Mudholkar Q limit (1e-8, 1e-10, 1e-7; measured
 5e-15), Rosipal's kernel PLS (1e-8; measured 6e-15), a SIMCA class PCA and
-the prediction metrics (1e-9). On this machine (shared, Node 22) a PCA of
+the prediction metrics (1e-9). The scores of the responses
+(`transform(dataset, { yScores: true })`: PATworks' pseudo-inverse of the
+response loadings) and both blocks that `inverseTransform()` rebuilds are those
+of 14 cases of PATworks' `ModelsReferenceTest`, with one response and with
+several (RelTol 2e-9). On this machine (shared, Node 22) a PCA of
 the 40 SNV beer rows takes about 10 ms and EM imputation of 30 gaps about
 0.1 s; at the glucose study's shape (786 × 2729, synthetic) 12 components
 take 1.2 s with "full", and PLS with 12 components 90–130 ms (SIMPLS,
@@ -10448,8 +10453,21 @@ rows.filter((row) => row.beyond).map((row) => row.id);    // look at these; that
 
 PATworks' `PLSDA.diagnostics` is another thing: it gives scores, class values,
 the rebuilt spectra and Q, without limits. Scores are in `predict()`, Q is here;
-the class values are in `sampleDiagnostics()`, one class at a time, and the
-rebuilt spectra are not given.
+the class values are in `sampleDiagnostics()`, one class at a time, and
+`inverseTransform()` gives the rebuilt spectra.
+
+```js
+const { scores } = await fitted.transform(test);              // also in predict()
+await fitted.inverseTransform(scores);                        // { X, ... }: what the model sees of these spectra, after its steps
+const { xLoadings, yLoadings, coefficients, intercept, classes } = await fitted.latentVariables();
+```
+
+`coefficients` has a row for each class: a preprocessed spectrum times it, plus
+its `intercept`, is the value that the PLS predicts for that class, which
+PATworks calls `Coef`; the label goes by the distance of the scores and not by
+it. Weights, coefficients, intercepts and scores are those of PATworks' five
+cases to 2·10⁻¹⁰ (its tolerance), and all of them those of a `pls()` of the class
+indicators.
 
 Checked against PATworks' five PLS-DA cases of `models_reference.json`
 (IKPLS oracle; scores, centroids, probabilities and decisions agree to

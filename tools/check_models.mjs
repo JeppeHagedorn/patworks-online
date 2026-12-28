@@ -469,6 +469,79 @@ console.log("PATworks' own test values (models_patworks.json)");
   check("after dispose(): STALE_HANDLE", gone.every(({ error }) => error?.code === "STALE_HANDLE"), gone.map(({ error }) => shown(error)).join("; "));
 }
 
+// ---- PLS.transform's second output and PLS.inverseTransform, of one response and of several.
+{
+  console.log("\nScores of the responses, and both blocks from their scores: pls()");
+  const cases = JSON.parse(readFileSync(fixtures + "pls2_patworks_reference.json", "utf8")).cases.filter((c) => c.options.DType !== "single");
+  const pickSpectra = ({ y, responseName, responseUnit, ...rest }) => rest;
+  const several = (name, X, Y) => new pw.Dataset({ ...pickSpectra(dataset(name, X)), Y: Float64Array.from(Y.flat()), responseNames: Y[0].map((_, j) => `y${j + 1}`), responseUnits: Y[0].map(() => "") });
+  const tolerance = { abs: 1e-9, rel: 2e-9 };
+  for (const c of cases.filter((c) => c.maxStableComponents > 0)) {
+    const [k, q] = [c.numComponents, c.Ytrain[0].length];
+    const of = (name, X, Y) => (q > 1 ? several(name, X, Y) : dataset(name, X, { y: Y.flat() }));
+    const [train, fresh] = [of("train", c.Xtrain, c.Ytrain), of("new", c.Xtest, c.Ytest)];
+    const model = await pw.pipeline(pw.pls({ components: k, scale: c.scale, algorithm: c.algorithm })).fit(train);
+    const { xWeights } = await model.latentVariables();
+    const sign = Array.from({ length: k }, (_, a) => (c.xWeights.reduce((sum, row, j) => sum + row[a] * xWeights[j * k + a], 0) < 0 ? -1 : 1));
+    const { scores, yScores, columns } = await model.transform(fresh, { yScores: true });
+    const signed = (values) => Array.from(values, (v, at) => v * sign[at % k]);
+    const back = await model.inverseTransform(scores, { yScores });
+    const ok = within(signed(scores), c.testXScores, tolerance) && within(signed(yScores), c.testYScores, tolerance) && within(back.X, c.reconstructedX, tolerance) && within(back.Y, c.reconstructedY, tolerance);
+    check(`${c.name}: PATworks' scores of both blocks and what is rebuilt from them`, ok && columns === k && back.rows === c.Xtest.length && back.cols === c.Xtest[0].length && same64(back.axis, fresh.axis), sci(Math.max(worst(signed(yScores), c.testYScores), worst(back.X, c.reconstructedX), worst(back.Y, c.reconstructedY))));
+    model.dispose();
+  }
+  const [cal, test] = [beer.role("calibration"), beer.role("test")];
+  const range = pw.selectRange({ start: 600, end: 1200 });
+  for (const algorithm of ["ikpls1", "ikpls2", "simpls", "dspls"]) {
+    const model = await pw.pipeline(range, pw.snv(), pw.pls({ components: 4, algorithm, scale: true })).fit(cal);
+    const { scores, yScores } = await model.transform(test, { yScores: true });
+    // One response: u = (y - mean) / SD / (q q') q, from the definition of a pseudo-inverse.
+    const { yLoadings, xScores } = await model.latentVariables();
+    const mean = cal.y.reduce((a, b) => a + b) / cal.rows;
+    const sd = Math.sqrt(cal.y.reduce((sum, v) => sum + (v - mean) ** 2, 0) / (cal.rows - 1));
+    const length = yLoadings.reduce((sum, v) => sum + v * v, 0);
+    const u = Array.from(test.y).flatMap((v) => Array.from(yLoadings, (l) => (((v - mean) / sd) * l) / length));
+    // What is left of the spectra is what diagnostics() calls Q.
+    const back = await model.inverseTransform(scores, { yScores });
+    const seen = (await pw.fitSteps([range, pw.snv()], cal)).transform(test);
+    const { X, axis } = await seen;
+    const q = Array.from({ length: test.rows }, (_, i) => back.X.subarray(i * back.cols, (i + 1) * back.cols).reduce((sum, v, j) => sum + (X[i * back.cols + j] - v) ** 2, 0));
+    const { rows } = await model.diagnostics(test);
+    check(`${algorithm}: the scores of the references by their formula, which give these again; Q is what the rebuilt spectra lack`, relWorst(yScores, u) <= 1e-12 && relWorst(back.Y, test.y) <= 1e-12 && relWorst(q, rows.map((row) => row.q)) <= 1e-9 && same64(back.axis, axis) && back.columns.every((j, at) => cal.axis[j] === axis[at]));
+    const some = await model.inverseTransform(Array.from({ length: test.rows }, (_, i) => scores.slice(i * 4, i * 4 + 2)));
+    const flatly = await model.inverseTransform(scores.filter((_, at) => at % 4 < 2), { columns: 2 });
+    const fewer = await pw.pipeline(range, pw.snv(), pw.pls({ components: 2, algorithm, scale: true })).fit(cal);
+    check("... from the first two components: as the model of two", same64(some.X, flatly.X) && relWorst(some.X, (await fewer.inverseTransform((await fewer.transform(test)).scores)).X) <= 1e-12 && !("Y" in some));
+    check("... { yScores: false } is transform() without the option", JSON.stringify(await model.transform(test, { yScores: false })) === JSON.stringify(await model.transform(test)) && xScores.length === 160);
+    for (const one of [model, fewer]) one.dispose();
+  }
+  // MissingY: a row without its reference has scores of the spectra alone (PLS.scoreResponses), or is refused.
+  const lacking = new pw.Dataset({ ...test, y: test.y.map((v, i) => (i === 1 ? NaN : v)) });
+  const [strict, lenient] = [await pw.pipeline(pw.pls({ components: 3 })).fit(cal), await pw.pipeline(pw.pls({ components: 3, missingY: "omit" })).fit(cal)];
+  const holes = await lenient.transform(lacking, { yScores: true });
+  check('missingY: "omit": NaN for the row without a reference, the others as ever', holes.yScores.every((v, at) => Number.isNaN(v) === (Math.floor(at / 3) === 1)) && holes.scores.every(Number.isFinite));
+  const pcr = await pw.pipeline(pw.pcr({ components: 2 })).fit(cal);
+  for (const [what, run, code] of [
+    ["a missing reference", () => strict.transform(lacking, { yScores: true }), "NON_FINITE"],
+    ["an infinite one", () => lenient.transform(new pw.Dataset({ ...test, y: test.y.map((v, i) => (i ? v : Infinity)) }), { yScores: true }), "NON_FINITE"],
+    ["yScores as a word", () => strict.transform(test, { yScores: "yes" }), "INVALID_OPTION"],
+    ["yScores of a pcr()", () => pcr.transform(test, { yScores: true }), "UNSUPPORTED_MODEL"],
+    ["inverseTransform() of a pcr()", () => pcr.inverseTransform([[1, 2]]), "UNSUPPORTED_MODEL"],
+    ["more scores than components", () => strict.inverseTransform([[1, 2, 3, 4]]), "SHAPE_MISMATCH"],
+    ["rows of two lengths", () => strict.inverseTransform([[1, 2], [1]]), "SHAPE_MISMATCH"],
+    ["no scores", () => strict.inverseTransform([]), "SHAPE_MISMATCH"],
+    ["numbers that fill no rows", () => strict.inverseTransform([1, 2, 3, 4]), "SHAPE_MISMATCH"],
+    ["a score that is no number", () => strict.inverseTransform([[1, NaN]]), "NON_FINITE"],
+    ["what transform() gave, whole", async () => strict.inverseTransform(await strict.transform(test)), "INVALID_OPTION"],
+    ["an option there is not", () => strict.inverseTransform([[1]], { rows: 1 }), "INVALID_OPTION"],
+  ]) {
+    const { error } = await outcome(run);
+    check(`refused, ${what}: ${code}`, error?.code === code, shown(error));
+  }
+  strict.dispose();
+  check("after dispose(): STALE_HANDLE", (await outcome(() => strict.inverseTransform([[1]]))).error?.code === "STALE_HANDLE" && (await outcome(() => strict.transform(test, { yScores: true }))).error?.code === "STALE_HANDLE");
+}
+
 // ---- MissingDataTest / MissingDataFitTest assertions on deterministic rank-3 data.
 {
   const m = patworks.missing;

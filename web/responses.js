@@ -414,7 +414,7 @@ export function functions({ checkFoldGroups, checkSplitGroups, classMetric, Clas
   }
 
   // What else a fitted pipeline of one response has. These hold here as they are: what it tells of its steps, dispose(), what reads the spectra alone (transform(), latentDiagnostics() and modelContributions(): the scores, T² and Q are those of all responses together), and vip() and selectivityRatio(), which are of all of them as those of a plsda() are of all classes. A method that is not named says so for pls(); of pcr() and mlr() it reads the spectra alone.
-  const ALIKE = ["transform", "latentDiagnostics", "modelContributions", "vip", "selectivityRatio", "dispose"];
+  const ALIKE = ["transform", "inverseTransform", "latentDiagnostics", "modelContributions", "vip", "selectivityRatio", "dispose"];
   for (const [name, property] of Object.entries(Object.getOwnPropertyDescriptors(FittedPipeline.prototype))) {
     if (Object.hasOwn(FittedSeveralPipeline.prototype, name)) continue;
     const later = async function (...given) {

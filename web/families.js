@@ -6,7 +6,7 @@
 // the first pca(). No DOM.
 // docs/ADDING_A_FAMILY.md says how a family uses it.
 
-export function functions({ ClassPredictions, Dataset, FittedNativeClassifier, LATER, PatworksError, declared, errorOption, fitPreprocessing, laterEntry, laterInput, onlyOptions, preparedRows, regressorError, requireFinite, resolvedLater, rowsApart, answerNames, asksFor, severalPart, withheld, withY, applySteps, checkConfidence, columnsAfter, fittedPca, modelsCall, outlierRow, shown, undefinedLimits }) {
+export function functions({ ClassPredictions, Dataset, FittedNativeClassifier, LATER, PatworksError, declared, errorOption, fitPreprocessing, laterEntry, laterInput, onlyOptions, preparedRows, regressorError, requireFinite, resolvedLater, rowsApart, answerNames, asksFor, severalPart, withheld, withY, applySteps, checkConfidence, checkReferences, columnsAfter, fittedPca, layoutOf, modelsCall, outlierRow, shown, undefinedLimits, withExtrasModel }) {
   // ------------------------------------------------------------- steps
   //
   // The engine fits and applies a whole chain of its own steps at once. A step
@@ -398,6 +398,59 @@ export function functions({ ClassPredictions, Dataset, FittedNativeClassifier, L
     };
   }
 
+  // ---------------------------------------------- both blocks of a pls()
+
+  /** transform(dataset, { yScores }) of a fitted pls(): the scores of the spectra, and with true those of their reference values. */
+  async function bothScores(fitted, dataset, { yScores, ...others }) {
+    if (typeof yScores !== "boolean") throw new PatworksError("INVALID_OPTION", `yScores of transform() must be true or false; got ${shown(yScores)}.`);
+    if (!yScores) return fitted.transform(dataset, others);
+    if (fitted.modelType !== "pls1") throw new PatworksError("UNSUPPORTED_MODEL", `yScores are for a pls(): ${fitted.modelType === "plsda" ? "of a plsda() PATworks gives the scores of the spectra alone, and pays no heed to the labels" : "a pcr() has no scores of the reference values"}.`);
+    const out = fitted.transform(dataset, others); // (it checks the model and the spectra)
+    let references;
+    try {
+      if (!fitted.responseNames) checkReferences(fitted, dataset, "data", false);
+      const omits = fitted.steps.at(-1).missingY === "omit"; // (PLS.scoreResponses: then a missing one gives NaN)
+      references = referencesOf(fitted, dataset, "transform()", !omits);
+      if (references.some((v) => v === Infinity || v === -Infinity)) requireFinite(dataset, { response: true });
+    } catch (error) {
+      await out; // (what is wrong with the spectra comes first)
+      throw error;
+    }
+    const own = withExtrasModel(fitted, (model) => modelsCall("PREDICT_FAILED", () => model.responseScores(references))); // (of the model as it is now: it may be disposed while the others wait)
+    return { ...(await out), yScores: await own };
+  }
+
+  /** Rows of scores, given as rows or as numbers with their `columns`, for inverseTransform(): { flat, columns }. */
+  function givenRows(name, given, columns, most) {
+    if (given?.scores !== undefined) throw new PatworksError("INVALID_OPTION", "inverseTransform() takes the numbers alone: give .scores of what transform() gave.");
+    const nested = Array.isArray(given) && typeof given[0] === "object";
+    if (!nested && !Array.isArray(given) && !ArrayBuffer.isView(given)) throw new PatworksError("INVALID_OPTION", `${name} of inverseTransform() must be a list of rows, or the numbers row by row; got ${typeof given?.then === "function" ? "a promise: write await before the call that makes them" : shown(given)}.`);
+    const width = nested ? (given[0]?.length ?? 0) : (columns ?? most);
+    const flat = Float64Array.from(nested ? given.flatMap((row) => Array.from(row ?? [])) : given);
+    if (!Number.isInteger(width) || width < 1 || width > most || !flat.length || flat.length % width || (nested && given.some((row) => row?.length !== width))) {
+      throw new PatworksError("SHAPE_MISMATCH", `${name} of inverseTransform() must be rows of one length, of the first components of the model, which has ${most}; got ${flat.length} numbers${nested ? ` in ${given.length} rows` : ` with ${shown(width)} columns`}. (patworks:regression:ScoreSize)`, { id: "patworks:regression:ScoreSize" });
+    }
+    if (!flat.every(Number.isFinite)) throw new PatworksError("NON_FINITE", `${name} of inverseTransform() must be finite numbers.`);
+    return { flat, width };
+  }
+
+  /** inverseTransform() of a fitted pls() or plsda(): see FittedPipeline. */
+  async function blocksFrom(fitted, scores, options) {
+    onlyOptions("inverseTransform()", options, ["columns", "yScores"]);
+    if (!fitted.model) throw new PatworksError("STALE_HANDLE", "This fitted pipeline was disposed.");
+    if (!["pls1", "plsda"].includes(fitted.modelType)) throw new PatworksError("UNSUPPORTED_MODEL", `inverseTransform() is for pls() and plsda(), as in PATworks; ${fitted.modelType === "pcr" ? "for a pcr() take pw.pca() of the same spectra, which has it" : "this model has no scores"}.`);
+    const { columns, yScores } = options;
+    const t = givenRows("scores", scores, columns, fitted.components);
+    const u = yScores === undefined ? null : givenRows("yScores", yScores, columns, fitted.components);
+    const place = layoutOf(fitted);
+    return withExtrasModel(fitted, (model) => {
+      const back = (method, { flat, width }) => modelsCall("PREDICT_FAILED", () => model[method](flat, width));
+      const X = back("inverseTransform", t);
+      const rows = t.flat.length / t.width;
+      return { X, rows, cols: X.length / rows, ...place, ...(u && { Y: back("inverseResponses", u) }) };
+    });
+  }
+
   // ------------------------------------------------------- classifiers
 
   /**
@@ -475,5 +528,5 @@ export function functions({ ClassPredictions, Dataset, FittedNativeClassifier, L
     };
   }
 
-  return { FittedLaterClassifier, fitChain, outlierJudge, modelOfSteps, requirePredicted, grown, referencesOf, columnOf, squaredRows, shapeOf, everyResponse };
+  return { FittedLaterClassifier, fitChain, outlierJudge, modelOfSteps, bothScores, blocksFrom, requirePredicted, grown, referencesOf, columnOf, squaredRows, shapeOf, everyResponse };
 }

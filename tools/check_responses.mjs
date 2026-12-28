@@ -1016,7 +1016,13 @@ const q3 = numbers.responseNames.length;
   check("... with the references found by their names", (await model.score(turned)) === (await model.score(test3)) && same(list((await model.predictionDiagnostics(turned)).residuals), list(d.residuals)));
   await refused("... which must be there", () => model.score(test3.response("Lactate")), "UNKNOWN_RESPONSE", 'score() needs the references of all that the model predicts, 3 ("Glucose", "Lactate", "Cells"), and data has "Lactate". For some of them: pw.evaluate(data.response("Lactate"), predictions.response("Lactate")).', "patworks:data:UnknownResponse");
   await refused("... also where the data have others", () => model.predictionDiagnostics(new pw.Dataset({ ...test3, responseNames: ["Glucose", "Lactat", "Zellen"] })), "UNKNOWN_RESPONSE", 'predictionDiagnostics() needs the references of all that the model predicts, 3 ("Glucose", "Lactate", "Cells"), and data has "Glucose", "Lactat", "Zellen". For some of them: pw.evaluate(data.response("Glucose"), predictions.response("Glucose")).');
+  // Both blocks from their scores: four components span the three responses, so these come back whole.
+  const both = await model.transform(test3, { yScores: true });
+  const back = await model.inverseTransform(both.scores, { yScores: both.yScores });
+  check("transform({ yScores }) and inverseTransform(): the references again, and spectra that leave what diagnostics() calls Q", within(back.Y, list(test3.Y), 1e-10) && within((await model.diagnostics(test3)).rows.map((row, i) => row.q / pw.preprocess(test3, [pw.snv()]).X.subarray(i * back.cols, (i + 1) * back.cols).reduce((sum, v, j) => sum + (v - back.X[i * back.cols + j]) ** 2, 0)), Array(9).fill(1), 1e-9) && same(list(both.scores), list((await model.transform(test3)).scores)));
+  check("... with the references found by their names", same(list((await model.transform(turned, { yScores: true })).yScores), list(both.yScores)));
   const lacking = new pw.Dataset({ ...test3, Y: test3.Y.map((v, k) => (k === 7 || k === 12 ? NaN : v)) });
+  await refused("yScores for a row that lacks one", () => model.transform(lacking, { yScores: true }), "NON_FINITE", "These rows have missing or infinite reference values: T3, T5. Leave them out with data.whereReferences().");
   await refused("... for every response of every row", () => model.predictionDiagnostics(lacking), "NON_FINITE", "These rows have missing or infinite reference values: T3, T5. Leave them out with data.whereReferences().");
   check("rows without references are predicted", same(list((await model.predict(lacking)).values), list(predicted.values)));
 
@@ -1053,10 +1059,10 @@ const q3 = numbers.responseNames.length;
   waiting.dispose();
   waiting.dispose();
   check("diagnostics() that wait keep the model that dispose() releases", (await Promise.all([first_, second])).every((r) => JSON.stringify(r) === expected));
-  for (const method of ["predict", "predictPath", "transform", "diagnostics", "score", "predictionDiagnostics", "latentVariables", "sampleDiagnostics", "studentizedResiduals", "regressionInfluence", "cooksDistance", "plsInnerRelations", "latentDiagnostics", "modelContributions"]) await refused(`${method}() after dispose()`, () => waiting[method](test3), "STALE_HANDLE");
+  for (const method of ["predict", "predictPath", "transform", "diagnostics", "score", "predictionDiagnostics", "latentVariables", "sampleDiagnostics", "studentizedResiduals", "regressionInfluence", "cooksDistance", "plsInnerRelations", "latentDiagnostics", "modelContributions", "inverseTransform"]) await refused(`${method}() after dispose()`, () => waiting[method](test3), "STALE_HANDLE");
 
   // Nothing is still to come: a method that a fitted pipeline gets says so of several until it is tried here
-  const known = Object.entries(Object.getOwnPropertyDescriptors(Object.getPrototypeOf(one))).filter(([name, property]) => typeof property.value === "function" && !["constructor", "predict", "predictPath", "transform", "diagnostics", "score", "predictionDiagnostics", "latentVariables", "sampleDiagnostics", "studentizedResiduals", "regressionInfluence", "cooksDistance", "plsInnerRelations", "vip", "selectivityRatio", "latentDiagnostics", "modelContributions", "dispose"].includes(name)).map(([name]) => name);
+  const known = Object.entries(Object.getOwnPropertyDescriptors(Object.getPrototypeOf(one))).filter(([name, property]) => typeof property.value === "function" && !["constructor", "predict", "predictPath", "transform", "inverseTransform", "diagnostics", "score", "predictionDiagnostics", "latentVariables", "sampleDiagnostics", "studentizedResiduals", "regressionInfluence", "cooksDistance", "plsInnerRelations", "vip", "selectivityRatio", "latentDiagnostics", "modelContributions", "dispose"].includes(name)).map(([name]) => name);
   check("every method of a fitted pipeline is tried here", !known.length, known.join(", "));
 }
 {
