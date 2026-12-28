@@ -10751,7 +10751,7 @@ without a unit) and `<axis>` the axis and its unit (`wavelength_nm` for beer).
 ## A fitted model as Python source
 
 `pw.exportModel(fitted)` turns a fitted PLS, PCR, MLR, LS-SVM, SVR or SVMDA
-pipeline, or a fitted `pw.pca()`, into one Python file that predicts without this engine, and
+pipeline, a fitted `pw.pca()` or `pw.fitSteps()`, into one Python file that predicts without this engine, and
 `pw.exportBundle(fitted, probes)` adds a manifest, the probes with their
 expected results and a verifier (PATworks 004e1f4's `patworks.io.exportModel`
 and `exportBundle`). Both return text; nothing is written or uploaded. The
@@ -10783,7 +10783,7 @@ all.
 | Option | Meaning |
 | --- | --- |
 | `filename` (exportModel) | `<identifier>.py`; names of the modules the source imports and Python keywords are refused |
-| `language` | `"python"`; `"java"` is refused as not ported |
+| `language` | `"python"`; `"java"` is refused: it is left out |
 | `calibration` | the pipeline's own calibration rows, in order (after `missingY: "omit"` those with every reference, `cal.whereReferences()`): adds `assess(row)` with T², Q, leverage, their limits, three flags and `outside_domain` (any of the three). PLS, PCR and PCA only |
 | `limitMethod` | the T² and Q limits of `assess`: `"parametric"` (default), those `fitted.diagnostics()` and the page apply to a new spectrum, or `"percentile"`, from the calibration rows' own distances. Needs `calibration` |
 | `confidence` | the confidence of the three limits (0.95). Needs `calibration` |
@@ -10815,8 +10815,17 @@ in `pca()`, give `transform(row)` and `transform_many(rows)`, the scores of
 place of `predict`; `report.operation` says which. With `calibration`,
 `assess(row)` adds T², Q and leverage of the scores that are not whitened.
 Whitening of a component that hardly varies beside the size of the spectra is
-refused, with the advice to take fewer. Other steps without a model at their end
-are not exported.
+refused, with the advice to take fewer.
+
+**Preprocessing alone.** `pw.fitSteps([...])` that end in another step give
+`transform(row)` and `transform_many(rows)` too, here the spectrum as the last step
+leaves it, as PATworks writes a Pipeline or a transformer without a model.
+`report.outputAxis`, and `OutputAxis` in `manifest.json` (not in PATworks), say
+at which wavelength each output stands; bands and other computed features stand
+at none. There are no limits (`calibration` is refused, `UNSUPPORTED_MODEL`). A
+step fitted by `fitStep()` or `groupCenter()` keeps no spectra to check a program
+on: fit it with `fitSteps([step], dataset)`. One that learns from reference values
+(OSC, EISC, a PLS selector) is exported with the model behind it.
 
 **Support vector machines.** `lssvm()`, `svr()` and `svmda()` with
 `kernel: "linear"` (the default of `svmda()` alone) are exported as one weight for
@@ -11912,7 +11921,7 @@ node tools/check_glucose.mjs
 | `doe` | `doe.modelMatrix`, `diagnostics`, `ResponseSurfaceModel`, `desirability`, `asca` | Model matrices from coded factors, OLS with Student-t intervals, rank, aliases and leverage, desirability, ASCA. `FactorSchema`, `optimizeCandidates`, `joinSpectra`, `planRunSheet`, `exportPlan` and `featureSchema` (`io.FeatureSchema`) are JavaScript. JS: `pw.doe`, `pw.featureSchema()`. |
 | `design`, `d_optimal`, `design_space` | `doe.design`, `doe.designSpaceMC` | Seven families of plans, replicates, blocks, whole plots and run orders on `mt19937ar`; the row exchange; Monte Carlo design space of joint or separate response surfaces. JS: `pw.doe.design()`, `pw.doe.designSpaceMC()`. |
 | `cosmic_rays`, `detector_noise` | `preprocessing.removeCosmicRays`, `estimateDetectorNoise` | One group of repeat scans at a time: robust line between the scans, limits from the counting noise, events, reasons and donors; read variance from darks, gain from a gamma model of variance against level. With `HampelFilter.despike` in JS: `pw.removeCosmicRays()`, `pw.estimateDetectorNoise()`, `pw.hampelDespike()`. |
-| `export_model`, `preprocess::portable` | `io.exportModel`, `io.exportBundle` | PLS, PCR, MLR, LS-SVM, SVR, SVMDA and PCA pipelines, with nearly every step, as Python source; for PLS, PCR and PCA the limits of the calibration rows; `verify.py`. JS: `pw.exportModel()`, `pw.exportBundle()`. |
+| `export_model`, `preprocess::portable` | `io.exportModel`, `io.exportBundle` | PLS, PCR, MLR, LS-SVM, SVR, SVMDA and PCA pipelines, and fitted steps alone, with nearly every step, as Python source; for PLS, PCR and PCA the limits of the calibration rows; `verify.py`. JS: `pw.exportModel()`, `pw.exportBundle()`. |
 
 Conventions follow PATworks: samples in rows, mean-centring inside PLS and
 inside every training fold, errors carrying the `patworks:<area>:<Reason>`
@@ -13082,9 +13091,10 @@ identifiers. Indices and fold numbers are 0-based.
 <!-- wave 8 models: end -->
 <!-- wave 9 export: start -->
 - `exportModel` / `exportBundle`:
-  - Python only; Java is refused. The models are PLS, PCR, MLR and LS-SVM (of several
-    responses too), SVR, SVMDA and PCA, as in PATworks; of steps without a model, those that
-    end in a PCA. Of the steps that PATworks exports, BEADS (there with
+  - Python only; Java is refused: Python runs wherever these programs are used, and
+    a second program for every stage would double what has to be checked. The models are PLS, PCR, MLR and LS-SVM (of several
+    responses too), SVR, SVMDA and PCA, as in PATworks, and fitted steps without a model, but not those
+    that learn from reference values. Of the steps that PATworks exports, BEADS (there with
     `solver: "pcg"`) and FeatureModeScaler are refused by name.
   - The source is returned as text and the bundle as a map of file names to
     texts; PATworks writes files and refuses an existing destination

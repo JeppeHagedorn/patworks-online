@@ -102,7 +102,7 @@ Two limits remain whatever we build. Methods that draw random numbers will use t
 | | **A13** PATworks example studies as downloads on demand | M | A5, A8 | Terms and file hash recorded for each. Only studies whose terms allow it are hosted; the others open from your own copy |
 | | **A17** Search leftovers: repeated, hold-out and time splits in every search; classifiers in grid search; `genetic` interval search | L | A2, A5 | A time split never trains on later rows; a one-candidate search equals plain cross-validation |
 | **14** | **A14** Support vector models (`SVR`, `SVMDA`, one-class) | L | A2 | The solution satisfies the optimality conditions |
-| | **A15** Export, the rest: Java, SVM, EMSC, PCA limits | L | wave 9, A14 | The exported program, run outside the browser, reproduces the page's predictions and refuses a wrong axis |
+| | **A15** Export, the rest: SVM, EMSC, PCA limits (Java is left out, see docs/PORTING.md) | L | wave 9, A14 | The exported program, run outside the browser, reproduces the page's predictions and refuses a wrong axis |
 | | **A16** Rotations, sparse and kernel PCA, t-SNE, UMAP | M | – | Rotations keep the fit unchanged; the maps keep neighbours as well as the scikit-learn or umap-learn versions |
 | **On demand** | Multiway; imaging; Gaussian processes, forests, boosting, envelopes, paired views, Bayesian CLS | L each | A8 for `NPLS` | A real study asks for it |
 
@@ -198,7 +198,7 @@ The last column of the table names the main check for each package. Every row in
 | Searches and screening | Compare | leaderboard, component rules, van der Voet, nested check | grids, random search, *PLS-DA screening*, *time and repeated splits* |
 | Metrics | every stage | RMSE, bias, SEP, R², RPD | full `regressionStatistics` |
 | Validation and uncertainty | Validate | permutation, prediction intervals, *method performance*, *report* | bootstrap, detection limit, challenges, precision, paired comparison |
-| Model export | Validate, "Hand over" | recipe, Python, *Java* | – |
+| Model export | Validate, "Hand over" | recipe, Python | – |
 | Monitoring | Predict, Monitor | control chart, blend end point, batch monitor | Kalman, alignment, run replay |
 | Transfer | Studies | DS, PDS, SST, slope and bias | TOP, DOP, CCA, LSS, registration |
 | CLS, PACLS, MCR | Studies | CLS, MCR | PACLS, net analyte signal |

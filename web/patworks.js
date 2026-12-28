@@ -2728,12 +2728,13 @@ class FittedSteps {
     this.warnings = filterWarnings(handle);
     this.transformed = this.#output(dataset, prepared.X);
     recordCalibrationDigest(this, steps, dataset); // normalizationReport's fitOn check
-    if (declared(steps[steps.length - 1]).item === "pca") keepRows(this, dataset, undefined, () => this.#scores());
+    keepRows(this, dataset, undefined, () => this.#parts());
   }
 
-  /** Copies of the PCA that the steps end in and of the steps before it, for an export. */
-  #scores() {
+  /** For an export: the steps, or where they end in a PCA copies of it and of those before it. */
+  #parts() {
     if (!this.#handle) throw new PatworksError("STALE_HANDLE", "These fitted steps were disposed.");
+    if (declared(this.steps[this.steps.length - 1]).item !== "pca") return { preprocessor: this.#handle, release: holdEngine(this) };
     if (!this.#handle.lastScores) this.#handle.portable(); // (a step of a later family: it refuses)
     return { preprocessor: this.steps.length > 1 ? this.#handle.beforeScores() : null, model: this.#handle.lastScores() };
   }
@@ -2803,10 +2804,8 @@ class FittedSteps {
   // ---- end wave 8
 
   dispose() {
-    this.#handle?.free();
+    freeEngine(this, { preprocessor: this.#handle });
     this.#handle = null;
-    dropRows(this);
-    fitRows.delete(this);
   }
 }
 
@@ -19732,7 +19731,7 @@ const exportRows = new WeakMap();
 /**
  * `learned`, { X, rows }: the rows the steps learned from, a copy, where the model learned from those of `dataset` alone.
  * `parts`, of what is no FittedPipeline: gives its engine's objects as { preprocessor, model, release }, copies
- * for the export where there is no `release` (a fitted pca() or steps that end in one, which keep theirs private).
+ * for the export where there is no `release` (a fitted pca() or steps that end in one).
  */
 const keepRows = (fitted, dataset, learned, parts) => exportRows.set(fitted, { dataset, X: dataset.X, mark: rowsMark(dataset.X), learned, parts });
 
@@ -19751,17 +19750,15 @@ const keepEngine = (fitted, dataset) =>
   });
 
 /** dispose() of such a one, and of its neighbours: an export that holds the engine's objects frees them. */
-function freeEngine(fitted) {
-  const { model, preprocessor } = fitted;
+function freeEngine(fitted, { model, preprocessor } = fitted) {
   const free = () => {
     model?.free();
     preprocessor?.free();
   };
-  const waiting = model && exportsWaiting.get(fitted);
+  const waiting = (model ?? preprocessor) && exportsWaiting.get(fitted);
   if (waiting) waiting.free = free;
   else free();
-  fitted.model = null;
-  fitted.preprocessor = null;
+  if (fitted.model) fitted.model = fitted.preprocessor = null;
   dropRows(fitted);
   fitRows.delete(fitted);
 }
@@ -19867,7 +19864,7 @@ async function viaParts(name, fitted, ...given) {
   }
 }
 
-/** A fitted pls(), pcr(), mlr(), lssvm(), svr() or svmda() pipeline, or a fitted pca(), as one standalone Python 3 module: (fitted, { filename, calibration, alignment, confidence, limitMethod, ... }) => { source, report }. See model-export.js. */
+/** A fitted pls(), pcr(), mlr(), lssvm(), svr() or svmda() pipeline, a fitted pca() or fitSteps(), as one standalone Python 3 module: (fitted, { filename, calibration, alignment, confidence, limitMethod, ... }) => { source, report }. See model-export.js. */
 export async function exportModel(fitted, options = {}) {
   return viaExportPart("exportModel", fitted, options);
 }

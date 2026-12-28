@@ -340,7 +340,7 @@ print("off by: the largest error, in % of the range of the data");
 - Stage: predict
 - Purpose: Writes a fitted model as a small Python program with its limits.
 - Use it when: The model must predict on a computer without this page. For a colleague who should be able to check it there, use exportBundle(model, spectra), which adds test spectra with their answers and a program that compares.
-- Not when: Others may not see the numbers of the model: they show the mean of your calibration spectra and how these vary. Nor for steps it cannot write, such as beads(); it says which one. A pls(), pcr(), mlr() or lssvm() of several substances gives a list of numbers, in the order of report.responseNames: the names are not in the file. A fitted pca(), alone or as the last of fitSteps(), gives transform(), the scores. Of the classifiers only svmda() can be written: classify() gives the class, decision() its numbers.
+- Not when: Others may not see the numbers of the model: they show the mean of your calibration spectra and how these vary. Nor for steps it cannot write, such as beads(); it says which one. A pls(), pcr(), mlr() or lssvm() of several substances gives a list of numbers, in the order of report.responseNames: the names are not in the file. A fitted pca() or fitSteps() gives transform(): the scores, or the spectrum after the steps. Of the classifiers only svmda() can be written: classify() gives the class, decision() its numbers.
 - Also called: export, deploy, python, hand over, numpy, code, deployment, code generation
 - Needs: response
 - Model: pls, pcr
@@ -354,7 +354,7 @@ print("off by: the largest error, in % of the range of the data");
 | alignment | What the program asks about the wavelengths of a spectrum. "positional": nothing, it takes the numbers in the order of your calibration. "strict": they must come with the spectrum and be those of your calibration, else it is refused. "reorder": the same, but in any order | | "positional" | "strict", unless the other program cannot send wavelengths |
 | axisTolerance (only with alignment: "strict") | How far a wavelength may lie from that of the calibration. It works in the same way with alignment: "reorder"; "positional" does not look at the wavelengths | axis units | 0 | 0; more only if the instrument writes rounded wavelengths |
 | filename | Name of the file, which is also the name to import in Python | | "Calibration.py" | a name of your own, such as "beer_model.py" |
-| language | The language of the program; only Python so far | | "python" | leave out |
+| language | The language of the program; Python is the only one | | "python" | leave out |
 | allowTrainingData | Accepts a program that holds single calibration spectra. An lssvm(), svr() or svmda() needs it, unless its kernel is "linear": it compares each new spectrum with yours | | false | false; true only if everyone who gets the file may see your spectra |
 | allowNonconvergedEM | Writes a model whose gaps were filled by a calculation that stopped too early | | false | false: fill the gaps in another way |
 

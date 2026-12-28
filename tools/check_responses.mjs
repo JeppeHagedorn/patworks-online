@@ -1565,7 +1565,7 @@ console.log("\nModels that learn each response by itself\n");
     const script = contract.scriptName(op);
     await refusal("a missing reference", () => template.fit(new pw.Dataset({ ...cal3, Y: cal3.Y.map((v, k) => (k === 13 ? NaN : v)) })), "NON_FINITE", `${script} needs a finite reference value of every response, and these rows lack one: C5. Leave them out with data.whereReferences().`);
     await refusal("one row", () => template.fit(cal3.take([0])), op === "pcr" ? "COMPONENTS_UNAVAILABLE" : (await errorOf(() => template.fit(cal3.take([0]).response(names[0]))))?.code, (await errorOf(() => template.fit(cal3.take([0]).response(names[0]))))?.message);
-    if (op === "knnRegression") await refusal("exportModel()", () => pw.exportModel(all), "UNSUPPORTED_EXPORT", "exportModel() takes a fitted pls(), pcr(), mlr(), lssvm(), svr() or svmda() pipeline, or a fitted pca(), alone or as the last of fitSteps(); a knnRegression pipeline cannot be exported.");
+    if (op === "knnRegression") await refusal("exportModel()", () => pw.exportModel(all), "UNSUPPORTED_EXPORT", "exportModel() takes a fitted pls(), pcr(), mlr(), lssvm(), svr() or svmda() pipeline, a fitted pca() or fitSteps(); a knnRegression pipeline cannot be exported.");
     else holds("exportModel()", same(await pw.exportModel(all, { allowTrainingData: true }).then(({ report }) => [report.numOutputs, report.responseNames]), [3, names])); // (its numbers: tools/check_export.mjs)
     if (all.coef) {
       const variance = [0.04, 1e-6, 900];
@@ -2575,7 +2575,7 @@ for (const c of joint.kernelPls) {
   const model = await P(pw.kernelPls({ components: 3 })).fit(cal3);
   const T = model.details.xScores;
   check("kernelPLSScoresAreOrthonormalAndTransformMatches", within([0, 1, 2].flatMap((a) => [0, 1, 2].map((b) => T.reduce((sum, t) => sum + t[a] * t[b], 0))), [1, 0, 0, 0, 1, 0, 0, 0, 1], 1e-10) && within((await model.transform(cal3)).scores, T.flat(), 1e-8));
-  await refused("exportModel() does not write it, of one response or of several", () => pw.exportModel(model), "UNSUPPORTED_EXPORT", "exportModel() takes a fitted pls(), pcr(), mlr(), lssvm(), svr() or svmda() pipeline, or a fitted pca(), alone or as the last of fitSteps(); a KernelPLS pipeline cannot be exported. (patworks:io:UnsupportedExport)");
+  await refused("exportModel() does not write it, of one response or of several", () => pw.exportModel(model), "UNSUPPORTED_EXPORT", "exportModel() takes a fitted pls(), pcr(), mlr(), lssvm(), svr() or svmda() pipeline, a fitted pca() or fitSteps(); a KernelPLS pipeline cannot be exported. (patworks:io:UnsupportedExport)");
   await refused("spectra that are all equal", () => P(pw.kernelPls({ components: 1 })).fit(new pw.Dataset({ ...cal3, X: cal3.X.map((_, k) => cal3.X[k % 34]) })), "FIT_FAILED", undefined, "patworks:regression:ZeroKernel");
   const same_ = new pw.Dataset({ ...cal3, Y: cal3.Y.map((_, k) => k % 3) });
   await refused("... and responses that do not vary", () => P(pw.kernelPls({ components: 1 })).fit(same_), "FIT_FAILED", undefined, "patworks:regression:ZeroKernel");
