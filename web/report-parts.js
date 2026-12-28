@@ -64,7 +64,7 @@ export function functions({ PatworksError, capital, cleaned, columnNames, countO
     const { method, numFolds, numSplits, foldIds, splits } = search;
     const count = numSplits ?? numFolds;
     if (!Number.isInteger(count)) return "";
-    return !foldIds && splits ? `${countOf(count, "split")}` : `${countOf(count, "fold")}${typeof method === "string" ? ` (${method})` : ""}`;
+    return !foldIds && splits ? `${countOf(count, "split")}` : `${countOf(count, "fold")}${typeof method === "string" && method !== "foldIds" ? ` (${method})` : ""}`;
   }
 
   /**
