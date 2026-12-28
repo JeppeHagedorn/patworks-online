@@ -543,7 +543,7 @@ print(`predictions vary by ${spread(0)} (SD) through SNV and by ${spread(1)} thr
 - Also called: influence, influential, outlier, cook, d, leave one out
 - Needs: response
 - On the page: diagnostics-panel
-- Compare with: Leverage, StudentizedResiduals, regressionInfluence, mccvOutlierMap
+- Compare with: Leverage, StudentizedResiduals, regressionInfluence, mccvOutlierMap, distances+DistancesPlot
 - Evidence: diagnostics_patworks.json#regressionInfluence[plsPathMatchesDeletedCalibrationScoreRegressions]; diagnostics_independent.json#cases[pls4_snv]; diagnostics_independent.json#cases[pls24_snv_response2]; check_responses.mjs[plsPipelineRefitsMatchIndependentManualPredictions] with several responses
 
 ## StudentizedResiduals
@@ -569,7 +569,7 @@ print(`predictions vary by ${spread(0)} (SD) through SNV and by ${spread(1)} thr
 - Also called: influence plot, outlier, williams plot, leverage, cook, table
 - Needs: response
 - On the page: diagnostics-panel
-- Compare with: Leverage, CooksDistance, StudentizedResiduals, sampleDiagnostics
+- Compare with: Leverage, CooksDistance, StudentizedResiduals, sampleDiagnostics, RegressionInfluencePlot
 - Evidence: diagnostics_patworks.json#regressionInfluence[ordinaryLeastSquaresMatchesActualDeletedCaseRefits]; diagnostics_independent.json#cases[mlr_snv]; check_responses.mjs[plsPathMatchesDeletedCalibrationScoreRegressions] with several responses
 
 ## sampleDiagnostics
@@ -582,7 +582,7 @@ print(`predictions vary by ${spread(0)} (SD) through SNV and by ${spread(1)} thr
 - Also called: outlier, triage, suspicious sample, good leverage, bad leverage, archetype
 - Needs: response
 - On the page: diagnostics-panel
-- Compare with: regressionInfluence, HotellingT2, QResiduals, mccvOutlierMap
+- Compare with: regressionInfluence, HotellingT2, QResiduals, mccvOutlierMap, OutlierTriagePlot
 - Evidence: diagnostics_patworks.json#sampleDiagnostics[matchesIndependentReference]; diagnostics_independent.json#cases[pls24_snv_response2]; check_responses.mjs[missingTestReferenceGivesNaN] with several responses
 
 ## modelContributions
@@ -595,7 +595,7 @@ print(`predictions vary by ${spread(0)} (SD) through SNV and by ${spread(1)} thr
 - Also called: contribution plot, why, outlier, fault diagnosis, alarm, q residual, t2, contributions
 - Needs: response
 - Model: pls, pcr
-- Compare with: QResiduals, HotellingT2, sampleDiagnostics
+- Compare with: QResiduals, HotellingT2, sampleDiagnostics, InfluenceExplorer
 - Evidence: validation_reference.json#contributions; validation_reference.json#contributions.pcr; responses_reference.json#cases[scaled]
 
 | Option | What it does | Unit | Default | Start with |
@@ -652,7 +652,7 @@ if (alarm.includes("Q")) {
 - Also called: t u scores, nonlinearity, curvature, linearity, inner relation, scores plot
 - Needs: response
 - Model: pls
-- Compare with: PLS, LocallyWeightedPLS, KernelPLS
+- Compare with: PLS, LocallyWeightedPLS, KernelPLS, innerRelation+InnerRelationsPlot
 - Evidence: validation_patworks.json#innerRelations; validation_reference.json#contributions.inner; responses_reference.json#cases[scaled]; check_responses.mjs[defaultScoresUseEarlierResponseResiduals] with several responses
 
 | Option | What it does | Unit | Default | Start with |

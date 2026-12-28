@@ -57,8 +57,8 @@
   },
   "dataset, refused": {
    "(all) has": "y too short y of two columns X too short an id twice row()",
-   "y too short": "{\"code\":\"SHAPE_MISMATCH\",\"message\":\"X has 1440 values for 36 rows of 40 variables.\",\"details\":undefined}",
-   "y of two columns": "{\"code\":\"SHAPE_MISMATCH\",\"message\":\"X has 1440 values for 36 rows of 40 variables.\",\"details\":undefined}",
+   "y too short": "{\"code\":\"SHAPE_MISMATCH\",\"message\":\"y has 35 values for 36 rows.\",\"details\":undefined}",
+   "y of two columns": "{\"code\":\"SHAPE_MISMATCH\",\"message\":\"y has 72 values for 36 rows.\",\"details\":undefined}",
    "X too short": "{\"code\":\"SHAPE_MISMATCH\",\"message\":\"X has 1439 values for 36 rows of 40 variables.\",\"details\":undefined}",
    "an id twice": "{\"code\":\"DUPLICATE_ID\",\"message\":\"Row ids must be unique.\",\"details\":undefined}",
    "row()": "{\"code\":\"UNKNOWN_ID\",\"message\":\"No row has the id \\\"X1\\\".\",\"details\":undefined}"

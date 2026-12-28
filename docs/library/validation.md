@@ -10,7 +10,7 @@
 - Also called: conformal, uncertainty, confidence interval, error bar, coverage, prediction uncertainty
 - Needs: response, new spectra
 - Script name: splitConformal
-- Compare with: bootstrapPLS, PredictionEnsemble
+- Compare with: bootstrapPLS, PredictionEnsemble, intervals
 - Evidence: uncertainty_patworks.json#conformal; uncertainty_reference.json#conformal; wrapped_responses_reference.json#conformal
 
 | Option | What it does | Unit | Start with |
@@ -283,7 +283,7 @@ if (!whole && new Set(cal.groups).size > 1) print("The folds on screen divide ba
 - Also called: chance, overfitting, y scrambling, randomisation, p-value, significance, chance correlation, y-randomization, response permutation
 - Needs: response
 - On the page: check-perm
-- Compare with: nestedValidate, randomizationTest
+- Compare with: nestedValidate, randomizationTest, permutation
 - Evidence: workflows_patworks.json#permutationTest; workflows_reference.json#permutationTest; searches_reference.json#permutations
 - Time: 26 s
 
@@ -318,9 +318,9 @@ print("Every shuffle keeps the settings of the model. If you picked its number o
 - Purpose: Splits the scatter between spectra of the same material into scans, preparations, days and more, and says what to average.
 - Use it when: You must decide between more scans and more preparations for each result. Measure a few materials, several preparations of each and several scans of each preparation; give model, and it does the sums for the predicted content. Averaging scans reduces the scan part only. What is left, the floor, comes down with more preparations. averagingCheck compares means of real scans with that rule.
 - Not when: You have few preparations: from 4 in all, their SD can come out at a third of the true one or at nearly twice. Read lower and upper; the decision rests on the estimate alone. Every new preparation needs a label of its own, or its scatter counts as that of the scans, and you buy scans in vain. Scans of one preparation share its label. Days or instruments count only if several were measured, and need a scope of their own. It says nothing of bias.
-- Also called: repeatability, reproducibility, intermediate precision, variance components, how many scans, replicate, sampling error, gauge r&r, iso 5725, signal to noise, how many replicates
+- Also called: repeatability, reproducibility, intermediate precision, variance components, how many scans, replicate, sampling error, gauge r&r, gage r&r, iso 5725, signal to noise, how many replicates
 - Needs: repeats
-- Compare with: propagateSpectralUncertainty, regressionStatistics, variogram
+- Compare with: propagateSpectralUncertainty, regressionStatistics, variogram, plotSpectralPrecision
 - Evidence: precision_patworks.json#precision; precision_reference.json#precision[beer replicate study, PLS model]
 
 | Option | What it does | Unit | Default | Start with |
@@ -383,7 +383,7 @@ print(recommendation[0].decision);
 - Also called: robustness, ruggedness, wavelength shift, noise, baseline, drift, resolution, stress test, silent failure
 - Needs: response, new spectra
 - Model: pls, pcr
-- Compare with: compareChallenges, propagateSpectralUncertainty, HotellingT2, QResiduals
+- Compare with: compareChallenges, propagateSpectralUncertainty, HotellingT2, QResiduals, plotChallenge
 - Evidence: validation_patworks.json#challenge.cases[silent shift failure]; validation_reference.json#challenge.studies[shift]; check_wrapped_responses.mjs[challengeModel() of several responses] several responses, averages and corrected models
 - Time: 36 s
 
@@ -671,7 +671,7 @@ print(parts["components.csv"]);
 - Also called: sensitivity, specificity, false positive, false negative, f1, support, positive predictive value
 - Needs: classes
 - On the page: class-report-cv
-- Compare with: accuracy, matthewsCorrelation, detectionPerformance
+- Compare with: accuracy, matthewsCorrelation, detectionPerformance, confusion
 - Evidence: plsda_patworks.json#reports
 
 ## detectionPerformance
@@ -683,7 +683,7 @@ print(parts["components.csv"]);
 - Not when: One set must do both: the rates of the samples that chose the threshold are too good. The rates have no interval here: no false alarm among 20 negatives still allows up to 14 % of them (at 95 %). precision holds only for the share of positives in your set; where they are rare, most alarms are false even with a good test. Positives stronger than those you must find flatter it. Scans of one specimen belong in one cohort, with specimenIds.
 - Also called: roc, auc, false alarm, sensitivity, specificity, threshold, cut-off, youden, contamination, presence absence, two classes
 - Needs: classes
-- Compare with: limitOfDetection, classificationReport, fitNetAnalyteSignal
+- Compare with: limitOfDetection, classificationReport, fitNetAnalyteSignal, DetectionPerformancePlot
 - Evidence: validation_patworks.json#detection[held-out labels a]; validation_patworks.json#detection[specimen calibration]; validation_reference.json#detection
 
 | Option | What it does | Unit | Default | Start with |
@@ -846,7 +846,7 @@ if (!byBatch && new Set(cal.groups).size > 1) print(`The samples count one by on
 - Also called: better, significance, difference, paired, bootstrap, which model
 - Needs: response
 - Model: crossValidate
-- Compare with: randomizationTest, nestedValidate, compareChallenges, writePairedModelReport
+- Compare with: randomizationTest, nestedValidate, compareChallenges, writePairedModelReport, comparison+plotPairedModelComparison
 - Evidence: uncertainty_patworks.json#paired.cases[bootstrapDrawsWholeUnitsAndIsPaired]; uncertainty_patworks.json#paired.splits; uncertainty_reference.json#paired; check_responses.mjs[externalDataMatchByScanAndUseBothPredictions] two responses in PATworks' test
 
 | Option | What it does | Unit | Default | Start with |
@@ -901,7 +901,7 @@ if (!whole && new Set(cal.groups).size > 1) print("Samples are drawn one by one,
 - Also called: confidence interval, rmse, bias, slope, syx, repeatability, validation table, by batch, r squared, standard error of prediction, predicted against measured
 - Needs: response
 - On the page: tile-rmsep
-- Compare with: evaluate+rmse, pairedModelComparison, SplitConformalRegressor, assessSpectralPrecision
+- Compare with: evaluate+rmse, pairedModelComparison, SplitConformalRegressor, assessSpectralPrecision, residuals+YResidualsPlot+plotRegressionResiduals
 - Evidence: metrics_patworks.json#regressionStatistics[wholeBatchBootstrapMatchesHandResamplingAndPreservesRNG]; metrics_reference.json#regressionStatistics[cohorts_batches_bootstrap]
 
 ## rpd

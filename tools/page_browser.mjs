@@ -102,6 +102,7 @@ function asError() {
           last.push(`${Math.round(performance.now())} ms ${nameOf(target)} ${told.get(target)}`);
         }
         last.splice(0, last.length - 12);
+        for (const element of told.keys()) if (!element.isConnected) told.delete(element); // (what left the page is to be freed: check_figures_page.mjs measures that)
         tell(entries, observer);
       });
     }
