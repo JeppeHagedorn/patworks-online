@@ -233,6 +233,21 @@ export function functions({ checkFoldGroups, checkSplitGroups, classMetric, Clas
     }
 
     /**
+     * Studentized residuals for each response: { confidence, criticalValue,
+     * responseNames, perResponse: [{ response, confidence, criticalValue,
+     * spread, calibration, rows }] }. The limit is one for all, the
+     * `confidence` percentile of the calibration values of every response
+     * together, as in PATworks.
+     */
+    async studentizedResiduals(calibration, options = {}) {
+      const of = await studentizedOf(this, calibration, options);
+      const { responseNames } = this;
+      const perResponse = responseNames.map((response, j) => ({ response, ...of(j) }));
+      const { confidence, criticalValue } = perResponse[0];
+      return { confidence, criticalValue, responseNames, perResponse };
+    }
+
+    /**
      * The inner relations, as with one response, from the references of all:
      * u is what the earlier components left of the responses along the
      * loadings of a component. responseLoadings has a list for each of

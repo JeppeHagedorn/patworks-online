@@ -950,6 +950,10 @@ const q3 = numbers.responseNames.length;
       const influence = await model.regressionInfluence(cal3);
       near(name, "Cook's distance", byRow(influence, (one) => one.paths[A - 1].rows.map((row) => row.cooksDistance)), c.influence.cook, { columns: q3 });
       near(name, "leverage", influence.perResponse[1].paths[A - 1].rows.map((row) => row.leverage), c.influence.leverage, { columns: 1 });
+      const residuals = await model.studentizedResiduals(cal3, { dataset: test3 });
+      near(name, "studentized", byRow(residuals, (one) => one.calibration.map((row) => row.value)), c.influence.studentized, { columns: q3 });
+      near(name, "studentized", byRow(residuals, (one) => one.rows.map((row) => row.value)), c.influence.newStudentized, { columns: q3 });
+      near(name, "studentized", [residuals.criticalValue], c.influence.limit, { columns: 1 });
       near(name, "R²", [await model.score(test3), await model.score(test3, { sampleWeights: numbers.sampleWeights })], [c.score, c.weightedScore], { columns: 1 });
       for (const [missingX, expected] of Object.entries(c.gapped ?? {})) {
         const { values } = await model.predictPath(holes, { missingX });
@@ -1019,11 +1023,11 @@ const q3 = numbers.responseNames.length;
   waiting.dispose();
   waiting.dispose();
   check("diagnostics() that wait keep the model that dispose() releases", (await Promise.all([first_, second])).every((r) => JSON.stringify(r) === expected));
-  for (const method of ["predict", "predictPath", "transform", "diagnostics", "score", "predictionDiagnostics", "latentVariables", "regressionInfluence", "cooksDistance", "plsInnerRelations"]) await refused(`${method}() after dispose()`, () => waiting[method](test3), "STALE_HANDLE");
+  for (const method of ["predict", "predictPath", "transform", "diagnostics", "score", "predictionDiagnostics", "latentVariables", "studentizedResiduals", "regressionInfluence", "cooksDistance", "plsInnerRelations"]) await refused(`${method}() after dispose()`, () => waiting[method](test3), "STALE_HANDLE");
 
   // What is still to come
-  const later = ["vip", "selectivityRatio", "latentDiagnostics", "modelContributions", "studentizedResiduals", "sampleDiagnostics"];
-  const known = Object.entries(Object.getOwnPropertyDescriptors(Object.getPrototypeOf(one))).filter(([name, property]) => typeof property.value === "function" && !["constructor", "predict", "predictPath", "transform", "diagnostics", "score", "predictionDiagnostics", "latentVariables", "regressionInfluence", "cooksDistance", "plsInnerRelations", "dispose"].includes(name)).map(([name]) => name);
+  const later = ["vip", "selectivityRatio", "latentDiagnostics", "modelContributions", "sampleDiagnostics"];
+  const known = Object.entries(Object.getOwnPropertyDescriptors(Object.getPrototypeOf(one))).filter(([name, property]) => typeof property.value === "function" && !["constructor", "predict", "predictPath", "transform", "diagnostics", "score", "predictionDiagnostics", "latentVariables", "studentizedResiduals", "regressionInfluence", "cooksDistance", "plsInnerRelations", "dispose"].includes(name)).map(([name]) => name);
   check(`the other ${later.length} methods of a fitted pipeline are named`, same([...later].sort(), [...known].sort()), known.join(", "));
   for (const method of known) await refused(`${method}() is not here yet`, () => model[method](test3), "UNSUPPORTED_MODEL", `${method}() of a model of several responses is not here yet. PATworks has it; here fit one on data.response("Glucose") for it.`);
 }
@@ -1072,7 +1076,7 @@ const q3 = numbers.responseNames.length;
 
 // ------------------------------------------------------------ what a model of several says of rows with references
 
-console.log("\nInner relations and influence of a pls() of several responses\n");
+console.log("\nInner relations, influence and residuals of a pls() of several responses\n");
 {
   // InnerRelationsDataTest.m, its data() and tolerances
   const curves = (ts) => [ts.map((t) => [t, t * t, Math.sin(2 * t), Math.cos(3 * t), Math.exp(0.4 * t)]), ts.map((t) => [2 * t - 0.1 * t * t + 0.6 * Math.sin(2 * t), -t + 0.4 * Math.cos(3 * t)])];
@@ -1165,6 +1169,18 @@ console.log("\nInner relations and influence of a pls() of several responses\n")
   check("plsPipelineRefitsMatchIndependentManualPredictions: the scaler and the model refitted without each row", within(cook(refit, 0), manual, piped.expect.cookAbsTol) && refit.perResponse.every((of) => of.paths[0].rows.every((row) => row.refitStatus === "ok")) && refit.definition === "deleted-case-prediction-influence");
   const two = await whole.regressionInfluence(f, { method: "refit", refitRows: ["s3", "s7"] });
   check("... of the rows asked for alone the same", two.perResponse.every((of, j) => of.paths[1].rows.every((row, i) => ([2, 6].includes(i) ? row.cooksDistance === refit.perResponse[j].paths[0].rows[i].cooksDistance : Number.isNaN(row.cooksDistance) && row.refitStatus === "not-requested"))));
+
+  const flatten = caseOf(theirs.studentizedResiduals, "studentizedMultipleResponsesFlattenSampleFirst");
+  const g = matrixData(flatten.X, flatten.Y);
+  const line = await fitted({ components: flatten.components }, g);
+  const at = (await line.predict(matrixData(flatten.new.X, flatten.new.residual))).values;
+  const news = matrixData(flatten.new.X, flatten.new.residual.map((row, i) => row.map((v, j) => v + at[2 * i + j])));
+  const studentized = await line.studentizedResiduals(g, { dataset: news });
+  check("studentizedMultipleResponsesFlattenSampleFirst", within(news.ids.flatMap((_, i) => studentized.perResponse.map((of) => of.rows[i].value)), flatten.new.expected, flatten.new.absTol ?? 1e-10) && same(studentized.responseNames, ["y1", "y2"]));
+  const values = studentized.perResponse.flatMap((of) => of.calibration.map((row) => row.value)).sort((a, b) => a - b);
+  const place = 0.95 * (values.length - 1);
+  const limit = values[Math.floor(place)] + (place % 1) * (values[Math.ceil(place)] - values[Math.floor(place)]);
+  check("the limit is one for all responses, the percentile of all their values", Math.abs(studentized.criticalValue - limit) < 1e-12 && studentized.perResponse.every((of) => of.criticalValue === studentized.criticalValue && of.calibration.every((row) => row.beyond === row.value > limit)) && studentized.perResponse[0].spread !== studentized.perResponse[1].spread && (await line.studentizedResiduals(g)).perResponse[1].rows === null);
   await refused("Cook's distance is of the calibration rows (differentCohortOrResponseFitIsRejected)", () => plain.cooksDistance(new pw.Dataset({ ...e, Y: e.Y.map((v, k) => (k === 5 ? v + 1 : v)) })), "NOT_CALIBRATION", undefined, "patworks:diagnostics:InfluenceCalibrationOnly");
 }
 

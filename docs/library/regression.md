@@ -551,13 +551,13 @@ print(`predictions vary by ${spread(0)} (SD) through SNV and by ${spread(1)} thr
 - Title: Studentized residuals
 - Stage: model
 - Purpose: Residuals corrected for the pull of each sample.
-- Use it when: You look for wrong reference values. A sample that pulls the model gets a smaller residual than it deserves; divided by its expected spread, residuals of all samples can be compared. Beyond 2 deserves a look, beyond 3 a new laboratory value.
+- Use it when: You look for wrong reference values. A sample that pulls the model gets a smaller residual than it deserves; divided by its expected spread, residuals of all samples can be compared. Beyond 2 deserves a look, beyond 3 a new laboratory value. With several responses each has its own, and they share one limit.
 - Not when: You expect none beyond 2: about 1 good sample in 20 is. At the edge of the calibration a wrong reference can still hide, because the components turn towards it: look at the error in cross-validation too. A large residual may also come from the spectrum or from a curved relation. Do not leave out samples until none is beyond the line: there are always new ones.
-- Also called: wrong reference, outlier, y residual, standardized residual, laboratory error, residual plot, standardized residuals
+- Also called: wrong reference, outlier, y residual, standardized residual, laboratory error, residual plot, standardized residuals, several responses
 - Needs: response
 - On the page: diagnostics-panel
 - Compare with: Leverage, CooksDistance, HuberPLS, mccvOutlierMap
-- Evidence: diagnostics_patworks.json#studentizedResiduals[studentizedMatchesOrdinaryLeastSquaresWithIntercept]; diagnostics_independent.json#cases[pls4_snv]
+- Evidence: diagnostics_patworks.json#studentizedResiduals[studentizedMatchesOrdinaryLeastSquaresWithIntercept]; diagnostics_independent.json#cases[pls4_snv]; diagnostics_independent.json#cases[pls24_snv_response2]; check_responses.mjs[studentizedMultipleResponsesFlattenSampleFirst] with several responses
 
 ## regressionInfluence
 
