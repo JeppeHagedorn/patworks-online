@@ -21,19 +21,21 @@ export function functions({ PatworksError, capital, cleaned, columnNames, countO
     return bestEstimator?.trainIds ?? predictions?.ids ?? bestPredictions?.ids ?? pooledPredictions?.ids ?? (Array.isArray(ids) ? ids : null);
   }
 
-  /** How many rows it is of, where it says so. */
-  const countOfRows = ({ testCounts, foldIds, resampleIndices }) => testCounts?.length ?? foldIds?.length ?? resampleIndices?.[0]?.length ?? null;
+  /** How many rows it is of, where it says so. (Of a bootstrap not by its resamples: one of whole groups has as many rows as the groups it drew.) */
+  const countOfRows = ({ testCounts, foldIds, ids }) => testCounts?.length ?? foldIds?.length ?? (Array.isArray(ids) ? ids.length : null);
 
   /**
    * Refuses a cross-validation, a search or a bootstrap (`what`, its option `code`)
    * of other rows than those of cal, by their ids and by the spectra that its models
    * were fitted on. Where cal and the test set have the same ids and no spectra tell,
-   * the numbers may: agrees() says whether they are those of cal (true, false, or null
-   * for "cannot tell"). While results are held back, numbers that are not are refused,
-   * with the words `other`: they may be of the test samples. `set`: what cal is called. Returns whether it is
-   * certain that the rows are those of cal.
+   * the numbers may: agrees() says whether they are those of cal (true, false, null
+   * where they fit and that proves nothing, or undefined where there is nothing to
+   * compare). While results are held back, numbers that are not those of cal are refused,
+   * with the words `other`, and so is a result with nothing to compare, with what to
+   * give instead (`better`): they may be of the test samples. `set`: what cal is
+   * called. Returns whether it is certain that the rows are those of cal.
    */
-  function checkRows(what, code, given, cal, { byRows, testIds, heldBack, wayOut, set = "cal" }, agrees = () => null, other = "") {
+  function checkRows(what, code, given, cal, { byRows, testIds, heldBack, wayOut, set = "cal" }, agrees, other, better) {
     const known = new Set(cal.ids);
     const refuse = (words) => reportError(code, `The ${what} is of other rows than ${set}: ${words}. Give the ${what} that was made with ${set === "cal" ? "these calibration samples" : "these samples"}.${wayOut}`);
     const ids = idsOf(given);
@@ -49,11 +51,21 @@ export function functions({ PatworksError, capital, cleaned, columnNames, countO
     if (ids !== null && !ids.some((id) => testIds.has(id))) return true;
     const own = agrees();
     if (own === false && heldBack && testIds.size) throw reportError(code, `The ${what} may be of the test samples, which have the same IDs as those of ${set} (${listed([...testIds])}), and the results of the test set are held back: ${other}.${wayOut}`);
+    if (own === undefined && heldBack && (testIds.size || ids === null)) throw reportError(code, `The ${what} may be of the test samples, whose results are held back: ${ids === null ? "it does not say which samples it was made of" : `they have the same IDs as those of ${set} (${listed([...testIds])}), and it keeps nothing that tells which it was made of`}. ${better}.${wayOut}`);
     return own === true;
   }
 
   /** The search that a report shows: the option `search`, or a search that was given as the cross-validation. */
   const searchOf = ({ search, crossValidation }) => (search !== undefined && search !== null ? search : crossValidation?.bestCV || Array.isArray(crossValidation?.models) ? crossValidation : null);
+
+  /** The place in search.results of the candidate that it chose, or -1. A search of combinations of windows ranks them stage by stage, so each stage has a first: its choice is the one with its windows, components and recipe. */
+  function chosenIn({ results, bestIndex, bestInterval, selectedIntervals, bestComponents, bestRecipe }) {
+    if (!Array.isArray(results)) return -1;
+    if (bestIndex !== undefined) return bestIndex;
+    const windows = Array.isArray(selectedIntervals) ? String(selectedIntervals) : null;
+    if (windows === null && bestInterval === undefined) return results.findIndex(({ rank }) => rank === 1);
+    return results.findIndex((row) => passed(row) && (windows === null ? row.interval === bestInterval : String(row.intervals) === windows) && row.components === bestComponents && row.recipe === bestRecipe);
+  }
 
   function checkSearch(name, search) {
     if (search instanceof Promise) throw reportError("Search", `search of ${name} is still running: write await in front of it.`);
@@ -81,7 +93,10 @@ export function functions({ PatworksError, capital, cleaned, columnNames, countO
     const direction = search.direction === "maximize" ? "maximize" : "minimize";
     const list = search.models ?? search.results;
     const scoring = typeof search.scoring === "function" ? search.scoring.name || "a function of the caller" : String(search.scoring ?? "rmse");
-    const inUnit = unit && scoring === "rmse" ? ` (${unit})` : "";
+    const { predictions, pooledPredictions } = search.bestCV ?? {};
+    const several = (predictions ?? pooledPredictions)?.responseNames?.length ?? 1;
+    // (A mean over several responses, which may have other units, has none.)
+    const inUnit = unit && scoring === "rmse" && several === 1 ? ` (${unit})` : "";
     let rows;
     let caption;
     if (search.models) {
@@ -91,15 +106,17 @@ export function functions({ PatworksError, capital, cleaned, columnNames, countO
       caption = `Screened models${unit ? ` (errors in ${unit})` : ""}: Ratio = RMSECV / RMSEC; IsPareto: no other model has both a smaller error and a smaller ratio${Number.isFinite(rmsecvLimit) && Number.isFinite(maxRatio) ? `; InSweetSpot: RMSECV up to ${number(rmsecvLimit)} and a ratio up to ${number(maxRatio)}` : ""}`;
     } else {
       const parameters = [...new Set(list.flatMap(({ parameters: own }) => (isRecord(own) ? Object.keys(own) : [])))];
-      const names = columnNames(parameters, ["Candidate", "Interval", "Intervals", "Preprocessing", "NumComponents", "Score", "Rank", "Status", "IsChosen"]);
+      const names = columnNames(parameters, ["Candidate", "Interval", "Stage", "Intervals", "Preprocessing", "NumComponents", "Score", "Rank", "Status", "IsChosen"]);
       const at = (value) => (Number.isInteger(value) ? value + 1 : null);
+      const chosen = chosenIn(search);
+      const inStages = list.some((row) => "stage" in row);
       rows = list.map((row, k) => ({
-        ...("candidate" in row ? { Candidate: at(row.candidate) } : {}), ...("interval" in row ? { Interval: at(row.interval) } : {}), ...(Array.isArray(row.intervals) ? { Intervals: row.intervals.map(at).join(" ") } : {}), ...("recipe" in row ? { Preprocessing: at(row.recipe) } : {}),
+        ...("candidate" in row ? { Candidate: at(row.candidate) } : {}), ...("interval" in row ? { Interval: at(row.interval) } : {}), ...(inStages ? { Stage: row.stage } : {}), ...(Array.isArray(row.intervals) ? { Intervals: row.intervals.map(at).join(" ") } : {}), ...("recipe" in row ? { Preprocessing: at(row.recipe) } : {}),
         ...Object.fromEntries(parameters.map((key, j) => [names[j], typeof row.parameters?.[key] === "number" ? row.parameters[key] : settingText(row.parameters?.[key])])),
         ...("components" in row ? { NumComponents: row.components } : {}),
-        Score: row.score ?? row.selectionScore ?? NaN, Rank: row.rank ?? NaN, Status: row.status ?? "passed", IsChosen: k === search.bestIndex || (search.bestIndex === undefined && row.rank === 1),
+        Score: row.score ?? row.selectionScore ?? NaN, Rank: row.rank ?? NaN, Status: row.status ?? "passed", IsChosen: k === chosen,
       }));
-      caption = `Every candidate of the search: Score = ${scoring}${inUnit} in cross-validation${designOf(search) ? `, ${designOf(search)}` : ""}; ${direction === "maximize" ? "higher" : "lower"} is better; candidates count from 1`;
+      caption = `Every candidate of the search: Score = ${scoring}${inUnit} in cross-validation${designOf(search) ? `, ${designOf(search)}` : ""}; ${direction === "maximize" ? "higher" : "lower"} is better; candidates count from 1${inStages ? "; Rank is within the stage, as each stage of the search compares combinations of another number of windows; IsChosen is the best of all" : ""}`;
     }
     const best = search.bestNumComponents ?? search.bestComponents;
     const steps = Array.isArray(search.bestSteps) ? search.bestSteps.map((step) => stepName(step?.op) ?? String(step?.op)).join(" + ") || "none" : null;
@@ -107,11 +124,10 @@ export function functions({ PatworksError, capital, cleaned, columnNames, countO
       ["BestNumComponents", best], ["BestScore", search.bestScore], ["BestModelID", search.bestModelId], ["Scoring", scoring], ["ScoreTolerance", search.scoreTolerance],
       ["BestPreprocessing", steps], ["BestParameters", isRecord(search.bestParameters) ? Object.entries(search.bestParameters).map(([key, value]) => `${key}: ${settingText(value)}`).join("; ") : undefined], ["Cross-validation", designOf(search)],
     ].filter(([, value]) => value !== undefined && value !== null && value !== "" && !Number.isNaN(value));
-    const { predictions, pooledPredictions } = search.bestCV ?? {};
     return {
       rows, caption, screen: Boolean(search.models), failed: list.filter((row) => !passed(row)).length, direction, facts, certain,
       chosen: search.bestEstimator?.predict ? describedModel(search.bestEstimator).text : null,
-      several: (predictions ?? pooledPredictions)?.responseNames?.length ?? 1,
+      several,
     };
   }
 
@@ -390,5 +406,5 @@ export function functions({ PatworksError, capital, cleaned, columnNames, countO
     if (warnings.length) list("What the bootstrap warned of", warnings.map((sentence) => ({ flagged: false, sentence })));
   }
 
-  return { checkBootstrap, checkRows, checkSearch, coefficientsOf, cooksOf, diagnosticsPage, groupErrors, importanceOf, interpretationOf, interpretationPage, largestErrors, loadingsOf, outsideRows, sameModel, scoresOf, searchOf, selectionOf, selectionPage, uncertaintyOf, uncertaintyPage };
+  return { checkBootstrap, checkRows, checkSearch, chosenIn, coefficientsOf, cooksOf, diagnosticsPage, groupErrors, importanceOf, interpretationOf, interpretationPage, largestErrors, loadingsOf, outsideRows, sameModel, scoresOf, searchOf, selectionOf, selectionPage, uncertaintyOf, uncertaintyPage };
 }

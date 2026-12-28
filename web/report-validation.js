@@ -10,7 +10,7 @@
 /** Of a run with more rows of membership than this (leave-one-out of 500 samples has 250 000), only the test rows are listed. */
 const MAX_MEMBERS = 250000;
 
-export function functions({ checkRun, componentsCheck, scoreFits, API_VERSION, Dataset, PatworksError, begin, capital, checkSets, cleaned, classMetric, countOf, describedModel, draft, isAre, labelText, labelsOf, magnitude, noHidden, onlyOptions, placeOf, regressionStatistics, rowChecks, scoreResponse, settingText, settingsFile, shown, stable, titleOf }) {
+export function functions({ checkRun, chosenIn, componentsCheck, scoreFits, testUse, unscoredOf, HELD_BACK, API_VERSION, Dataset, PatworksError, begin, capital, checkSets, cleaned, countOf, describedModel, draft, isAre, labelText, labelsOf, magnitude, nativeScore, noHidden, onlyOptions, placeOf, regressionStatistics, rowChecks, scoreResponse, settingText, settingsFile, shown, stable, titleOf }) {
   const CODES = { ValidationEvidence: "INVALID_INPUT", ValidationAlignment: "INVALID_INPUT", ValidationSpecimens: "INVALID_OPTION", RegressionDiagnostics: "UNSUPPORTED_MODEL", InvalidModel: "UNSUPPORTED_MODEL", FeatureMismatch: "AXIS_MISMATCH", MissingResponses: "MISSING_RESPONSE", InvalidResponses: "NON_FINITE" };
   const refused = (name, message) => new PatworksError(CODES[name], `${message} (patworks:validation:${name})`, { id: `patworks:validation:${name}` });
   const noEvidence = (message) => refused("ValidationEvidence", message);
@@ -73,7 +73,7 @@ export function functions({ checkRun, componentsCheck, scoreFits, API_VERSION, D
       if (!searches.length || !searches.every(isRecord)) throw noEvidence("Each outer fold must hold the result of its search.");
     } else if (run.bestCV || run.bestPredictions) {
       kind = "selected search candidate";
-      const best = run.results?.[run.bestIndex] ?? {};
+      const best = run.results?.[chosenIn(run)] ?? {};
       cv = { ...run, foldScores: best.foldScores, meanScore: best.meanScore, pooledScore: best.pooledScore, score: run.bestScore, predictions: run.bestPredictions ?? null, ...run.bestCV };
       searches = [run];
     } else if (Array.isArray(run.models)) throw noEvidence(`A screen keeps no predictions of its winner. Give ${NAME} the cross-validation of that pipeline: await pw.crossValidate(pipeline, dataset, folds).`);
@@ -108,13 +108,14 @@ export function functions({ checkRun, componentsCheck, scoreFits, API_VERSION, D
 
   /**
    * Every prediction of a left-out row, split by split: { rows (places in the
-   * dataset), folds, truth and predicted: a list per response, names (of the
+   * dataset), ids, folds, truth and predicted: a list per response, names (of the
    * responses), classes: whether these are labels } (appearanceData() in
    * writeValidationReport.m).
    */
   function appearances({ cv, splits }, dataset) {
     const rows = splits.flatMap(({ test }) => test);
     const folds = splits.flatMap(({ test }, k) => test.map(() => k + 1));
+    const own = { rows, ids: rows.map((i) => dataset.ids[i]), folds };
     const { predictions, pooledPredictions, pooledSampleIndices, splitPredictions } = cv;
     const parts = Array.isArray(splitPredictions) && splitPredictions.every(holds) ? splitPredictions : holds(pooledPredictions) ? [pooledPredictions] : null;
     if (isList(pooledSampleIndices) && !(pooledSampleIndices.length === rows.length && rows.every((row, k) => row === pooledSampleIndices[k]))) throw apart("The order of the pooled predictions is not that of the test rows of the splits.");
@@ -143,15 +144,15 @@ export function functions({ checkRun, componentsCheck, scoreFits, API_VERSION, D
     if (classes) {
       if (!dataset.classes) throw noEvidence("The run is of classes, and the dataset has none: give them with pw.datasets.withClasses(dataset, labels).");
       const labels = whole.flatMap((p) => Array.from(p.labels, labelText));
-      return { rows, folds, classes, names: [dataset.className ?? "class"], truth: [rows.map((i) => labelText(dataset.classes[i]))], predicted: [order.map((k) => labels[k])] };
+      return { ...own, classes, names: [dataset.className ?? "class"], truth: [rows.map((i) => labelText(dataset.classes[i]))], predicted: [order.map((k) => labels[k])] };
     }
     const theirs = whole[0].responseNames ?? [whole[0].responseName ?? ""];
     const q = theirs.length;
-    const own = theirs.map((_, at) => placeOf(dataset.responseNames, { at, names: theirs }));
-    if (own.includes(-1)) throw new PatworksError("RESPONSE_MISMATCH", `The run predicts ${theirs.map((name) => shown(name)).join(", ")}, and the dataset has ${dataset.responseNames.map((name) => shown(name)).join(", ")}. (patworks:plot:ResponseMismatch)`, { id: "patworks:plot:ResponseMismatch" });
+    const mine = theirs.map((_, at) => placeOf(dataset.responseNames, { at, names: theirs }));
+    if (mine.includes(-1)) throw new PatworksError("RESPONSE_MISMATCH", `The run predicts ${theirs.map((name) => shown(name)).join(", ")}, and the dataset has ${dataset.responseNames.map((name) => shown(name)).join(", ")}. (patworks:plot:ResponseMismatch)`, { id: "patworks:plot:ResponseMismatch" });
     const values = whole.flatMap((p) => Array.from(p.values));
     const width = dataset.responseNames.length;
-    return { rows, folds, classes, names: own.map((at) => dataset.responseNames[at]), truth: own.map((at) => rows.map((i) => dataset.Y[i * width + at])), predicted: theirs.map((_, j) => order.map((k) => values[k * q + j])) };
+    return { ...own, classes, names: mine.map((at) => dataset.responseNames[at]), truth: mine.map((at) => rows.map((i) => dataset.Y[i * width + at])), predicted: theirs.map((_, j) => order.map((k) => values[k * q + j])) };
   }
 
   /**
@@ -175,7 +176,7 @@ export function functions({ checkRun, componentsCheck, scoreFits, API_VERSION, D
   const METRIC = { rpd: "RPDCV (SD/RMSE)", rpdsep: "RPDCV (SD/SEP)" };
 
   /** The score of every fold, that of the run and how it was scored; a run that has none (crossValidate() without scoring) is scored here. */
-  function scoresOf({ cv, splits }, { classes, folds, truth, predicted }) {
+  function scoresOf({ cv, splits }, { ids, classes, folds, truth, predicted }, left) {
     const scoring = cv.scoring ?? (classes ? "balancedAccuracy" : "rmse");
     const number = (v) => (typeof v === "number" ? v : null);
     if (isList(cv.foldScores)) {
@@ -186,8 +187,8 @@ export function functions({ checkRun, componentsCheck, scoreFits, API_VERSION, D
     }
     if (typeof scoring !== "string") throw noEvidence("The run has no score of each fold, and its scoring is a function of your own.");
     const score = (keep) => {
-      const pick = (list) => list.filter((_, k) => keep(k));
-      if (classes) return classMetric(pick(truth[0]), pick(predicted[0]), scoring).value ?? NaN;
+      const pick = (list) => list.filter((_, k) => keep(k) && !left.has(ids[k]));
+      if (classes) return nativeScore(pick(truth[0]), pick(predicted[0]), scoring);
       // (Of several responses the mean of their errors, as crossValidate() has it.)
       return mean(truth.map((_, j) => {
         const [y, p] = [truth[j], predicted[j]].map(pick);
@@ -198,7 +199,8 @@ export function functions({ checkRun, componentsCheck, scoreFits, API_VERSION, D
     if (!classes && scoring !== "rmse") throw noEvidence(`The run has no score of each fold for ${shown(scoring)}: run it again with that scoring.`);
     const foldScores = splits.map((_, k) => score((i) => folds[i] === k + 1));
     const pooledScore = score(() => true);
-    return { scoring, foldScores, meanScore: mean(foldScores), pooledScore, score: number(cv.score) ?? number(cv.rmse) ?? pooledScore, aggregation: "pooled", workedOut: true };
+    // (A fold in which no row was scored is not in the mean, as crossValidate() has it.)
+    return { scoring, foldScores, meanScore: mean(left.size ? foldScores.filter(Number.isFinite) : foldScores), pooledScore, score: number(cv.score) ?? number(cv.rmse) ?? pooledScore, aggregation: "pooled", workedOut: true };
   }
 
   // ---- the settings that a search chose
@@ -312,7 +314,8 @@ export function functions({ checkRun, componentsCheck, scoreFits, API_VERSION, D
     const counts = (part) => splits.reduce((all, split) => { for (const i of split[part]) all[i]++; return all; }, new Array(n).fill(0));
     const [trained, tested] = [counts("train"), counts("test")];
     if (isList(cv.testCounts) && !(cv.testCounts.length === n && tested.every((v, i) => v === cv.testCounts[i]))) throw apart("The run counts other test rows than its splits have.");
-    const scores = scoresOf(design, held);
+    const left = unscoredOf(cv);
+    const scores = scoresOf(design, held, left);
     const wanted = held.classes ? "classes" : "reference values";
     // (Scores that are worked out here are of a run without weights: it must state the same error.)
     if (fits === false && (scores.workedOut || !withinErrors(scores, held))) throw apart(`The scores of the run are not those of its predictions against the ${wanted} of this dataset. Give the dataset as it was when it was cross-validated, or run the cross-validation again.`);
@@ -358,6 +361,7 @@ export function functions({ checkRun, componentsCheck, scoreFits, API_VERSION, D
     builder.addMetrics({ MeanFoldScore: scores.meanScore, PooledScore: scores.pooledScore ?? NaN, Folds: splits.length, Samples: n, TestAppearances: held.rows.length }, { caption: `Score: ${scoring}`, labels: ["Mean of the folds", "Over all left-out rows", inner ? "Outer folds" : "Folds", "Samples", "Predictions of left-out rows"] });
     plain(`The run is judged by ${scores.aggregation === "pooled" ? "the score over all left-out rows" : "the mean of the folds"}: ${settingText(scores.score)}.${scores.workedOut ? " The run did not keep a score per fold: it is worked out here from the predictions." : ""}`);
     plain(`${countOf(never, "row was", "rows were")} never tested. ${countOf(twice, "row was", "rows were")} tested more than once.`);
+    if (left.size) plain(`${countOf(left.size, "row lacks", "rows lack")} a reference value${held.names.length > 1 ? " of one response or more" : ""}: no score counts such a row.`);
     if (flags.length) put({ kind: "sentences", style: "normal", lead: "", items: flags });
     const warnings = Array.isArray(run.warnings) ? run.warnings.map(String) : [];
     if (warnings.length) put({ kind: "sentences", style: "normal", lead: "What the run warned of", items: warnings.map((sentence) => ({ flagged: false, sentence })) });
@@ -395,7 +399,7 @@ export function functions({ checkRun, componentsCheck, scoreFits, API_VERSION, D
 
     const has = (file) => (files.includes(file) ? file : "");
     const summary = {
-      Title: title, Type: kind, ModelRefitted: false, Samples: n, Folds: splits.length, TestAppearances: held.rows.length, NeverTested: never, RepeatedTestRows: twice,
+      Title: title, Type: kind, ModelRefitted: false, Samples: n, Folds: splits.length, TestAppearances: held.rows.length, NeverTested: never, RepeatedTestRows: twice, ...(left.size ? { RowsNotScored: left.size } : {}),
       Scoring: typeof scores.scoring === "function" ? settingValue(scores.scoring) : scores.scoring, Aggregation: scores.aggregation, MeanFoldScore: scores.meanScore, PooledScore: scores.pooledScore, SelectedScore: scores.score, FoldScoresWorkedOutHere: scores.workedOut,
       ResponseNames: held.names, SelectedSettings: selections, InnerMembershipFile: has("inner-membership.csv"), Warnings: warnings,
       ...(diagnostics ? { Diagnostics: { Scope: diagnostics.perFold ? "per fold" : "pooled distinct held-out scans", ...(specimens ? { FoldsWithSharedSpecimens: diagnostics.shared } : {}), ScanStatistics: has("scan-statistics.csv"), BatchStatistics: has("batch-statistics.csv"), SpecimenMeans: has("specimen-means.csv"), SpecimenStatistics: has("specimen-statistics.csv"), Repeatability: has("repeatability.csv") } } : {}),
@@ -479,7 +483,8 @@ export function functions({ checkRun, componentsCheck, scoreFits, API_VERSION, D
    *   confirmation    as for report.calibration(): held-back test results stay out
    * Returns a content (see the top of reports.js) that also has `metrics` and
    * `checks`; files: report.html, report.json, model-description.json,
-   * metrics.csv, coefficients.csv and, with crossValidation, validation.html,
+   * metrics.csv, coefficients.csv, with a log of looks at the test results
+   * test-set-log.csv and, with crossValidation, validation.html,
    * validation.json and the CSV files of that report, each with validation- in front.
    */
   async function writeModelReport(fitted, cal, test, options = {}) {
@@ -508,7 +513,7 @@ export function functions({ checkRun, componentsCheck, scoreFits, API_VERSION, D
     const q = names.length;
     const responses = names.map((name, j) => name || `Response ${j + 1}`);
     const checks = [...confirmation.checks];
-    if (heldBack) checks.push({ rule: "test results", flagged: false, sentence: "Held back: the test references were not used for this report." });
+    if (heldBack) checks.push({ rule: "test results", flagged: false, sentence: HELD_BACK });
     const metrics = [];
     for (const [Split, label, data] of [["train", "calibration", cal], ...(test && !heldBack ? [["test", "test", begun.test]] : [])]) {
       const reference = referencesOf(label, data, names);
@@ -552,7 +557,7 @@ export function functions({ checkRun, componentsCheck, scoreFits, API_VERSION, D
     if (evidence) componentsCheck(fitted, options.crossValidation, "its error", add);
     const theirs = evidence ? Object.fromEntries(Object.entries(evidence.files).map(([name, text]) => [name.startsWith("validation.") ? name : `validation-${name}`, text])) : {};
 
-    const { builder, put, nameFile, content, created } = draft({ title, author: "", subtitle: [said.text, cal.name, heldBack ? "Held back: the test references were not used for this report." : ""].filter(Boolean).join("  ·  ") });
+    const { builder, put, nameFile, content, created } = draft({ title, author: "", subtitle: [said.text, cal.name, heldBack ? HELD_BACK : ""].filter(Boolean).join("  ·  ") });
     const note = (text) => builder.addText(text, { style: "note" });
     const plain = (lead) => put({ kind: "sentences", style: "normal", lead, items: [] });
     builder.addSection("Errors");
@@ -575,6 +580,7 @@ export function functions({ checkRun, componentsCheck, scoreFits, API_VERSION, D
     builder.addSection("Provenance");
     const given = Object.entries(origin);
     builder.addKeyValue(["Software", "Report created (UTC)", "Calibration rows", "Test rows", "Model refitted", ...given.map(([key]) => key)], [`PATworks Online, API version ${API_VERSION}`, created, cal.rows, test ? test.rows : "none", "no", ...given.map(([, value]) => (isRecord(value) ? JSON.stringify(value) : value))]);
+    if (test) testUse(builder, plain, { ...confirmation, checks }, heldBack ? HELD_BACK : "", () => nameFile("test-set-log.csv"));
     builder.addNotShown("Pictures", "predicted against reference and the inner relations are not drawn yet; report.calibration() has every sample");
 
     const splits = Object.fromEntries([...new Set(metrics.map(({ Split }) => Split))].map((split) => {

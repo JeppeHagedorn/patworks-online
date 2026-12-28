@@ -6517,10 +6517,14 @@ the spectra that the model learnt from tell of which of the two it is, a gap tha
 filled after the fit aside; of a model that keeps only its ids the report says, with a
 flag, that it cannot tell. A cross-validation, a search or a bootstrap is held to the
 spectra of its models too or, where it keeps none, to its own numbers: the score that it
-states must be that of its predictions against the references of `cal`, and the
+states must be that of its predictions against the references of `cal` (rows that lack one
+are not scored, a sample in no class counts as wrong), and the
 coefficients of a bootstrap those of the model. One that differs is refused while results
-are held back (a weighted one too, as a result does not keep its weights); of a screen
-without its model, and of classes, where an equal score proves nothing, the report says
+are held back (a weighted one too, as a result does not keep its weights), and so is one
+that keeps nothing to tell by, with what to give instead: a screen or, scored by a
+function of your own, a search, made with `refit: false`, a repeated cross-validation so
+scored, a bootstrap without coefficients. Of classes, where an equal score proves
+nothing, the report says
 that it cannot tell. `writeValidationReport` and `writeModelReport` do the same.
 Spectra that neither set has are not called test samples:
 the report says that it cannot tell, and is refused while results are held back. Two test sets that differ only in
@@ -6582,7 +6586,8 @@ given as calibration rows it cannot know. Evidence: the tables that PATworks'
 refusals, and counts made again from the files. Differences: no pictures; `splits` (of `makeSplits`) gives the repeats,
 which a result does not keep; no column Weight, for the same reason: a run whose
 score is not that of its predictions against the dataset is flagged as weighted or
-changed since, and refused where no weights can explain it; above
+changed since, and refused where no weights can explain it; rows that lack a reference
+(`missingY: "omit"`) are in no score, which the page says; above
 250 000 entries of membership only the test rows are listed, which the page says.
 
 ```js
@@ -6594,7 +6599,8 @@ report.files["model-description.json"];  // means, coefficients, rotations, sett
 calibration and test, per response, its coefficients, a description with a fingerprint,
 and with `crossValidation` the files of the report above, whose flags (another score, one
 specimen on both sides of a fold, another number of components) stand on this page too, as
-do the warnings of the fit. PATworks advises
+do the warnings of the fit. With a test set the page prints the log of looks at its
+results, as `report.calibration` does, or says that there is none. PATworks advises
 `report.calibration` instead, and so does this. Another model is refused before anything
 is computed, as are a rotated one (give its `.base`), a missing reference value and
 provenance that a JSON file cannot hold (a function, a Map, an object that holds itself);

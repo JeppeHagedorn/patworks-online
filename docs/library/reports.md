@@ -92,7 +92,7 @@ print(`${page.name}, ${Math.round(page.html.length / 1000)} kB, with ${page.tabl
 | Option | What it does | Unit | Default | Start with |
 | --- | --- | --- | --- | --- |
 | crossValidation | The result of crossValidate, nestedValidate or a search on the same samples in the same order. Without it there is no RMSECV | | none | that of the model you report |
-| search | The result of plsPathSearch, gridSearch, randomSearch, screenPLS or an interval search on the same samples: the section Model selection. One given as crossValidation is shown too | | none | the search that chose the model |
+| search | The result of plsPathSearch, gridSearch, randomSearch, screenPLS or an interval search on the same samples: the section Model selection. One given as crossValidation is shown too. While test results are held back it must have kept its model (refit), or a score by which it can be told | | none | the search that chose the model |
 | bootstrap | The result of bootstrapPLS on the same samples: the section Uncertainty, with an interval for every variable | | none | leave out |
 | response | Which response the report is of, where the data have several: its name, or its place from 0 | | 0 | the name |
 | units | The unit of the response, instead of that of the data | | none | leave out |
@@ -140,7 +140,7 @@ else {
 | title | The heading of the page | | "PLS model validation" | what the model is for |
 | provenance | Where the data are from and how they were divided, as an object with names and values of your own: texts, numbers, lists and plain objects | | none | Source, Split |
 | crossValidation | The result of crossValidate, nestedValidate or a search on the same samples: adds the files of writeValidationReport | | none | that of this model |
-| confirmation | As in calibration: whether the test results may be shown | | none | leave out |
+| confirmation | As in calibration: whether the test results may be shown, and the log of looks at them, which the page prints | | none | leave out |
 | groups | With crossValidation: which samples belong together | | none | leave out |
 | specimenIds | With crossValidation: the physical specimen of each scan | | none | leave out |
 | conditions | With crossValidation: the condition of each scan; needs specimenIds | | none | leave out |
