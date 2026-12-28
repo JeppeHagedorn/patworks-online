@@ -14,7 +14,7 @@ What each status means:
 
 A page view reproduces the question a PATworks plot answers, not its options or its look. A plot is ported when `pw.plots` answers the same question with the same numbers, from a script and in the Library; its look and MATLAB's linked windows are not. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser; rows added in wave 10 were not judged (–). No status claims equality with MATLAB, which has not been run.
 
-Summary: 229 ported, 46 partly ported, 0 in progress, 5 planned, 4 waiting for a real need, 21 excluded, 18 page view, 30 page view in part, 32 no page view yet (of 385).
+Summary: 230 ported, 46 partly ported, 0 in progress, 5 planned, 4 waiting for a real need, 21 excluded, 18 page view, 30 page view in part, 31 no page view yet (of 385).
 
 The 385 rows name 405 of the 410 public functions and classes; the other 5 are old names kept for compatibility, noted at the row of the current name.
 
@@ -436,7 +436,7 @@ The 385 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `correlation` | ported | – | – | `pw.plots.correlation`: r of each variable with the response, a column of the file or values of your own (`y`), over the samples that have both; with a fitted pipeline, of the spectra as its model sees them. `Response` is the name of one, as `y` |
 | `correlationLoadings` | ported | – | – | `pw.plots.correlationLoadings`: r of each variable with the scores of two components of `pls()`, `pcr()`, `plsda()` or `pw.pca()`, with the response or the classes; `highlight` takes names or places on the axis, not indices |
 | `cvCurve` | page view | – | – | `index.html#chart-rmse` (RMSEC and RMSECV), `index.html#chart-class-cv` (PLS-DA) |
-| `cvSchemes` | no page view yet | – | – | the designs themselves: `pw.makeSplits` |
+| `cvSchemes` | ported | – | – | `pw.plots.cvSchemes`: methods of `pw.makeSplits` by name, or designs of your own, which have their names from an object (not `Names`) |
 | `designSpace` | no page view yet | – | – | the numbers: `pw.doe.fitResponseSurface`, `pw.doe.designSpaceMC` |
 | `distances` | page view in part | – | – | T² and Q of every sample as one map (`index.html#chart-outliers`) and as columns with Cook's distance (`index.html#table-diagnostics`); per spectrum in order for a new sequence (`monitor.html#chart-tq`); no bars per calibration sample |
 | `effects` | no page view yet | – | – | its numbers are there: `pw.partialDependence()` and `pw.accumulatedLocalEffects()` |

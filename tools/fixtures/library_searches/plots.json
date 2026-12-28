@@ -20,5 +20,6 @@
  "selected wavelengths": ["regions+FeatureSelectionPlot"],
  "confidence band": ["bootstrap+plotBootstrapCI"],
  "which samples are tested": ["splits+plotCVSplits"],
- "fold map": ["splits+plotCVSplits", "cvSchemes"]
+ "fold map": ["splits+plotCVSplits", "cvSchemes"],
+ "venetian blinds": ["cvSchemes"]
 }

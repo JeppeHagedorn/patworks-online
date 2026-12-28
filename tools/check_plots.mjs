@@ -1827,6 +1827,33 @@ console.log(`\nplots.splits(): PATworks' own tests\n`);
   await refusedAs("what is no plan", [[() => splits({ x: 1 }), "patworks:plot:Splits"], [() => splits(3), "patworks:plot:Splits"], [() => splits([1, 1, 1]), "patworks:plot:Splits", /at least two folds/], [() => splits(pw.makeSplits(10)), "patworks:plot:Splits", /await/], [() => splits(cv, beer), "patworks:plotting:CVSampleCount", /40.*60/], [() => splits(cv, new pw.Dataset({ ...cal, ids: cal.ids.slice().reverse() })), "patworks:plotting:CVSampleCount", /another order/], [() => splits(cv, { innerOf: 1 }), "patworks:plotting:CVInnerFold"], [() => splits(real, { innerOf: 5 }), "patworks:plotting:CVInnerFold", /1 to 4; got 5/], [() => splits(cv, 40, { groupBy: "group" }), "patworks:plot:GroupBy"], [() => splits(cv, cal, { groupBy: "nothing" }), "patworks:plot:GroupBy"], [() => splits(cv, "beer"), "patworks:plot:Data"], [() => splits([{ trainIndices: [0, 1], testIndices: [1] }], 4), "patworks:modelSelection:InvalidSplits", /overlap/]]);
 }
 
+console.log(`\nplots.cvSchemes(): PATworks' own tests\n`);
+{
+  const { methods, folds, seed, each, samples, testFraction } = plans.schemes;
+  const specimens = lotsOf(30, each);
+  const d = data({ groups: specimens, groupName: "Specimen" });
+  const figure = await cvSchemes(d, methods, { groupBy: "group", numFolds: folds, seed });
+  sound("four methods", figure);
+  const own = [];
+  for (const method of methods) {
+    const design = await pw.makeSplits(30, { method, numFolds: folds, seed, ...(method === "group" ? { groups: specimens } : {}) });
+    own.push({ test: figure.info.order.map((i) => design.foldIds[i] + 1), shared: new Set(design.splits.flatMap(({ trainIndices, testIndices }) => testIndices.map((i) => specimens[i]).filter((lot) => trainIndices.some((i) => specimens[i] === lot)))).size });
+  }
+  is("each method as pw.makeSplits() draws it, with the split that tests each sample and the groups that are on both sides", [values(figure.info.foldCodes), figure.info.sharedGroups, figure.info.numSplits, figure.info.coverage, figure.info.names], [own.flatMap(({ test }) => test), own.map(({ shared }) => shared), [3, 3, 3, 3], [1, 1, 1, 1], methods]);
+  is("... venetian blinds tear groups, the design by group does not", [figure.info.sharedGroups[0] > 0, figure.info.sharedGroups[3], figure.panels[0].y.categories[3], labels(figure)], [true, 0, "group (3 splits, 0 shared)", ["Split 1", "Split 2", "Split 3"]]);
+  const holdout = await pw.makeSplits(samples, { method: "holdout", testFraction });
+  const two = await cvSchemes(samples, { Holdout: holdout, KFold: await pw.makeSplits(samples, { numFolds: 4 }) });
+  sound("designs of our own", two);
+  is("what a design never tests is grey, and its share is told", [two.info.names, two.info.coverage, values(two.info.foldCodes).slice(0, samples).filter((v) => v === 0).length, labels(two).at(-1), two.info.sharedGroups], [["Holdout", "KFold"], [testFraction, 1], samples * (1 - testFraction), "Not tested", null]);
+  const repeats = await pw.makeSplits(samples, { method: "holdout", numRepeats: 4 });
+  const first = await cvSchemes(samples, [repeats]);
+  is("a sample that is tested again shows the first split", values(first.info.foldCodes), Array.from({ length: samples }, (_, i) => repeats.splits.findIndex(({ testIndices }) => testIndices.includes(i)) + 1));
+  const many = await cvSchemes(batched, ["loo", "group", "stratified"], { labels: cal.ids.map((_, i) => (i % 3 ? "a" : "b")) });
+  sound("more splits than colours", many);
+  is("the groups of the dataset serve where none are named; with many splits the colours come again, and it says so", [many.info.numSplits, /more than seven/.test(many.note), many.legend], [[40, 5, 5], true, []]);
+  await refusedAs("what cannot be drawn", [[() => cvSchemes(samples, "group"), "patworks:plot:Groups"], [() => cvSchemes(samples, "stratified"), "patworks:plot:Labels"], [() => cvSchemes(samples, 42), "patworks:plot:Schemes"], [() => cvSchemes(samples, []), "patworks:plot:Schemes"], [() => cvSchemes(samples, [{ x: 1 }]), "patworks:plot:Schemes"], [() => cvSchemes(null, "random"), "patworks:plot:Data"], [() => cvSchemes(samples, "random", { groupBy: "group" }), "patworks:plot:GroupBy"], [() => cvSchemes(samples, "sideways"), "MATLAB:validators:mustBeMember"]]);
+}
+
 // --------------------------------------------------------- several responses
 
 {
@@ -1892,6 +1919,7 @@ const resampled = await pw.bootstrapPLS(2, cal, { numBootstraps: 50, method: "pe
 await called("plots.bootstrap(): the arguments of a call", (d) => pw.plots.bootstrap(resampled, d, { quantity: "reg" }), { data: cal });
 const divided = await pw.makeSplits(40, { numFolds: 5 });
 await called("plots.splits(): the arguments of a call", (d) => pw.plots.splits(divided, d, { groupBy: Array.from(cal.y, (v) => Math.round(v)) }), { data: cal });
+await called("plots.cvSchemes(): the arguments of a call", (d) => pw.plots.cvSchemes(d, { mine: divided, blinds: divided.splits }, { groupBy: Array.from(cal.y, (v) => Math.round(v)) }), { data: cal });
 {
   // Predictions, reference and options, changed right after the call.
   const given = () => [{ mine: Array.from(cal.y, (v) => v + 0.5), "cross-validation": Array.from(cal.y, (v) => 2 * v) }, new pw.Dataset({ ...cal, y: cal.y.slice() }), { metrics: "compact", title: "Mine" }];
@@ -1955,6 +1983,7 @@ await called("plots.splits(): the arguments of a call", (d) => pw.plots.splits(d
     "bootstrap(result, data, { quantity: \"scores\" })": () => pw.plots.bootstrap(resampled, cal, { quantity: "scores" }),
     "splits(plan, data)": () => pw.plots.splits(divided, cal),
     "splits(cv)": () => pw.plots.splits(cv),
+    "cvSchemes(data, designs)": () => pw.plots.cvSchemes(cal, [divided]),
   };
   const held = () => JSON.stringify([cal, beer, ofBeer.trainIds, pca.trainIds, pca.scores, cv.predictions, ofBeer.keptColumns, ofBeer.outputAxis, ofBeer.calibration.ids, kindsOfBeer.scores, kindsOfBeer.outputAxis, chosen, search.supportMask, search.intervals, resampled, ofBeer.coef, pca.axis, pca.components, pca.explainedVarianceRatio, divided]);
   const before = held();

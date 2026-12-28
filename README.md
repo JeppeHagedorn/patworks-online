@@ -6148,6 +6148,7 @@ const cv = await pw.crossValidate(template, cal, { folds: 10 });
 plot(await pw.plots.predicted({ calibration: model, "cross-validation": cv }, cal));   // RMSEC and RMSECV
 
 plot(await pw.plots.splits(cv, cal, { groupBy: "group" }));                  // who trains and who is tested in every fold; which batches are torn
+plot(await pw.plots.cvSchemes(cal, ["venetian", "contiguous", "group"], { groupBy: "group" }));   // several designs beside each other
 ```
 
 PATworks' plots (`patworks.plot`, `patworks.plotting`), one after the other: the

@@ -29,7 +29,7 @@ const LINES = { usual: 200, most: 1000 };
 const POINTS = { most: 20000, named: 12 };
 
 /** `needs`: what they take from patworks.js. */
-export function functions({ Dataset, PatworksError, engineCall, fitSteps, formatG, onlyOptions, predictionMetrics, preparedRows, sameAxis, scoreEllipse, shown, splitDesign, stable }) {
+export function functions({ Dataset, PatworksError, engineCall, fitSteps, formatG, makeSplits, onlyOptions, predictionMetrics, preparedRows, sameAxis, scoreEllipse, shown, splitDesign, stable }) {
   /** An error with PATworks' identifier at its end, as the engine gives them. */
   const refuse = (code, message, id) => new PatworksError(code, `${message}${id ? ` (${id})` : ""}`);
 
@@ -2317,11 +2317,101 @@ export function functions({ Dataset, PatworksError, engineCall, fitSteps, format
   /** "32", or "30 to 34": how many there are in each of several. */
   const rangeText = (counts) => (([low, high]) => (low === high ? String(low) : `${low} to ${high}`))(rangeOf(counts));
 
+  /**
+   * cvSchemes(dataset, schemes, { groupBy, numFolds, seed, groups, labels,
+   * title, subtitle }): several ways to divide the same samples, a row for each
+   * and in it the split that tests each sample (patworks.plot.cvSchemes); of one
+   * that is tested more than once the first. `schemes`: methods of
+   * pw.makeSplits() by name, ["venetian", "contiguous", "group"], drawn with
+   * `numFolds` (5) and `seed` (2300); or designs of your own, one, a list, or an
+   * object with a name for each. In place of the dataset stands the number of
+   * samples. `groupBy`: a column; the samples are put in its order, and each
+   * row says how many groups have samples in training and test of one split.
+   * "group" and "group-time" take `groups` (labels, a column, or true), else the
+   * column of groupBy, else the groups of the dataset; "stratified" takes
+   * `labels`, else its classes.
+   */
+  async function cvSchemes(data, schemes, options = {}) {
+    const name = "plots.cvSchemes()";
+    onlyOptions(name, options, ["groupBy", "numFolds", "seed", "groups", "labels", "title", "subtitle"]);
+    const { groupBy, numFolds = 5, seed = 2300 } = options;
+    if (data === undefined || data === null) samplesOf(name, "nothing");
+    const { dataset, count: n } = samplesOf(name, data);
+    const id = "patworks:plot:Schemes";
+    if (!Number.isInteger(numFolds) || numFolds < 2) throw refuse("INVALID_OPTION", `numFolds of ${name} is a whole number from 2; got ${shown(numFolds)}.`);
+    if (!Number.isInteger(seed) || seed < 0) throw refuse("INVALID_OPTION", `seed of ${name} is a whole number from 0; got ${shown(seed)}.`);
+    awaited(name, schemes, "designs", id);
+    const heading = headings(name, options, { title: "Ways to divide the samples" });
+    const isDesign = (one) => isObject(one) && isList(one.splits);
+    const isSplits = (one) => isList(one) && one.length > 0 && isObject(one[0]) && "trainIndices" in one[0];
+    const called = (one, k) => (typeof one === "string" ? one : one?.method ?? `Scheme ${k + 1}`);
+    const wanted = typeof schemes === "string" || isDesign(schemes) || isSplits(schemes) ? [schemes] : isList(schemes) ? Array.from(schemes) : isObject(schemes) && !(schemes instanceof Dataset) ? Object.values(schemes) : null;
+    if (!wanted?.length) throw refuse("INVALID_OPTION", `${name} takes methods of pw.makeSplits() by name, ["venetian", "contiguous", "random"], or designs that it gave: one, a list, or { name: design }; got ${wanted ? "none" : gotten(schemes)}.`, id);
+    const names = apart(isObject(schemes) && !isDesign(schemes) ? Object.keys(schemes) : wanted.map(called));
+    const { order, axis, groups, codes, marks, column, groupText } = inGroups(name, dataset, groupBy, dataset?.ids ?? Array.from({ length: n }, (_, i) => String(i + 1)));
+    const groupLabels = options.groups ?? (groups ? codes.map((code) => groups[code]) : dataset?.groups ? true : undefined);
+    const classLabels = options.labels ?? (dataset?.classes ? true : undefined);
+
+    const plans = [];
+    for (const [k, one] of wanted.entries()) {
+      if (typeof one !== "string") {
+        awaited(name, one, `design ${names[k]}`, id);
+        if (!isDesign(one) && !isSplits(one)) throw refuse("INVALID_OPTION", `${names[k]} is no design: ${name} takes what pw.makeSplits() gives, or a list of { trainIndices, testIndices }; got ${gotten(one)}.`, id);
+        plans.push(splitDesign(one, n));
+        continue;
+      }
+      const byGroups = one === "group" || one === "group-time";
+      if (byGroups && groupLabels === undefined) throw refuse("NO_GROUPS", `The method "${one}" keeps groups together: say which with groupBy: a column of the samples, or groups: a list.`, "patworks:plot:Groups");
+      if (one === "stratified" && classLabels === undefined) throw refuse("NO_CLASSES", 'The method "stratified" spreads classes over the folds: say which with labels: a column of the samples, or a list.', "patworks:plot:Labels");
+      const drawn = await makeSplits(dataset ?? n, { method: one, ...(one === "loo" ? {} : { numFolds, seed }), ...(byGroups ? { groups: groupLabels } : one === "stratified" ? { labels: classLabels } : {}) });
+      plans.push(splitDesign(drawn, n));
+    }
+
+    const S = plans.length;
+    const folds = new Uint16Array(S * n);
+    const place = new Int32Array(n);
+    order.forEach((row, k) => (place[row] = k));
+    // (From the last split to the first, so that the first one stays.)
+    plans.forEach(({ splits: list }, s) => list.forEach((_, k) => list[list.length - 1 - k].testIndices.forEach((row) => (folds[s * n + place[row]] = list.length - k))));
+    const numSplits = plans.map(({ splits: list }) => list.length);
+    const most = numSplits.reduce((a, b) => Math.max(a, b), 0);
+    const shared = groups && plans.map(({ splits: list }) => new Set(list.flatMap((split) => onBothSides(split, codes))).size);
+    const coverage = plans.map(({ testCounts }) => testCounts.filter(Boolean).length / n);
+    const kinds = [{ label: "not tested", colour: "missing" }, ...Array.from({ length: most }, (_, k) => ({ label: `split ${k + 1}`, colour: (k % 7) + 1 }))];
+    const untested = folds.includes(0);
+    const rowNames = names.map((one, s) => `${one} (${counted(numSplits[s], "split")}${shared ? `, ${shared[s]} shared` : ""})`);
+    const torn = shared && names.flatMap((one, s) => (shared[s] ? [`${one} ${shared[s]}`] : []));
+    const matrix = new Float64Array(n * S);
+    for (let s = 0; s < S; s++) for (let i = 0; i < n; i++) matrix[i * S + s] = folds[s * n + i];
+    const sides = shared && (torn.length ? `Groups with samples in training and test of one split, of ${groupText}: ${torn.join(", ")}` : `None of the ${groupText} is in training and test of one split`);
+    return {
+      figure: FORM,
+      kind: "cvSchemes",
+      title: heading.title,
+      subtitle: heading.subtitle ?? [counted(S, "design"), ...(groups ? [groupText] : []), dataset ? describeData(dataset) : `n = ${n}`].join("  ·  "),
+      panels: [{
+        height: Math.min(560, Math.max(190, 80 + 44 * S)),
+        x: axis,
+        y: { label: "", domain: [S + 0.5, 0.5], categories: rowNames },
+        marks: [{ mark: "cells", x: order.map((_, k) => k + 1), y: names.map((_, s) => s + 1), codes: folds, kinds, what: "The sample is tested in" }, ...marks],
+      }],
+      legend: [...(most <= 7 ? kinds.slice(1).map(({ colour }, k) => ({ label: `Split ${k + 1}`, colour, shape: "square" })) : []), ...(untested ? [{ label: "Not tested", colour: "missing", shape: "square" }] : [])],
+      card: sides ? [sides] : [],
+      ...(most > 7 && { note: "With more than seven splits their colours come again; a tap says which one it is." }),
+      says: `${counted(S, "way")} to divide ${n} samples: ${someOf(rowNames, 8)}${sides ? `. ${sides}` : ""}.`,
+      tables: [
+        { name: "The split that tests each sample (0: none)", columns: [{ name: "Sample", values: axis.names.slice() }, ...column], matrix: { columns: names.slice(), values: matrix } },
+        { name: "Designs", columns: [{ name: "Design", values: names.slice() }, { name: "Splits", values: numSplits }, { name: "Share of the samples tested", values: coverage }, ...(shared ? [{ name: "Groups on both sides", values: shared }] : [])] },
+      ],
+      info: { names, numSplits: numSplits.slice(), coverage: coverage.slice(), sharedGroups: shared && shared.slice(), foldCodes: { rows: S, cols: n, values: folds.slice() }, order, plans: plans.map(({ splits: list }) => list) },
+    };
+  }
+
   // Each on copies of what it is given, taken as it is called.
   return Object.fromEntries(Object.entries({
     spectra, scores, predicted,
     loadings, loadingsHeatmap, scree, correlation, biplot, correlationLoadings,
     coefficients, importance, contributions, stability, regions, bootstrap,
-    splits,
+    splits, cvSchemes,
   }).map(([name, make]) => [name, async (...given) => make(...given.map((value) => stable(value)))]));
 }

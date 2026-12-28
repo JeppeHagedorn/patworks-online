@@ -486,7 +486,7 @@ else {
 - Not when: You want to know which design is best before you make one: cvSchemes puts several beside each other. The figure sees only the groups you name: without groupBy it cannot tell that two rows are scans of one tablet. That no group is torn does not make the folds like the future; for that they follow time.
 - Also called: fold map, cross validation design, leakage, data leak, train test map, which samples are tested, nested cross validation folds, figure, chart
 - Needs: response
-- Compare with: makeSplits, crossValidate, nestedValidate
+- Compare with: makeSplits, cvSchemes, crossValidate, nestedValidate
 - Evidence: plots_patworks.json#plans.splits
 
 | Option | What it does | Unit | Default | Start with |
@@ -510,6 +510,41 @@ print(torn ? `${torn} of ${tested.length} folds have a batch on both sides: the 
 // A search that is judged on samples it did not see divides each training set again: groupBy has no part in that here.
 const nested = await pw.nestedValidate((train, inner) => pw.gridSearch(({ components }) => pw.pipeline(pw.pls({ components })), { components: [1] }, train, inner), cal.take(Array.from({ length: Math.min(cal.rows, 60) }, (_, i) => i)), { folds: 3 }).catch(() => null);
 if (nested) plot(await pw.plots.splits(nested, undefined, { innerOf: 1 }));
+```
+
+## cvSchemes
+
+- Title: figure of several ways to divide the samples
+- Stage: splits
+- Purpose: Puts cross-validation designs beside each other, a row for each, with the split that tests each sample and the batches that each design tears.
+- Use it when: You choose how to cross-validate and want to see what "venetian", "contiguous", "random" and "group" mean for your own samples. With groupBy each row says how many batches have samples in training and test of one split: where the model must work on a new batch, take a design with none. Of two designs without torn batches the one with more folds trains on more samples.
+- Not when: You want the details of one design: splits shows training, test and gap of each fold. A colour is the number of a fold and no more: the same colour in two rows is not the same fold. A design that looks tidy here can still be easy: neighbours in time are alike, so blinds through a run give an error that is too low, also without batches.
+- Also called: compare cross validation, venetian blinds, contiguous blocks, random subsets, leave one batch out, fold map, which folds, figure, chart
+- Needs: nothing
+- Compare with: makeSplits, splits+plotCVSplits, crossValidate
+- Evidence: plots_patworks.json#plans.schemes
+
+| Option | What it does | Unit | Default | Start with |
+| --- | --- | --- | --- | --- |
+| groupBy | "group", "class", the name of a column or a list: the samples stand in its order, and each design says how many groups it tears | | none | "group" in a study with batches |
+| numFolds | Folds of the designs that are named by a method; "loo" has one per sample | | 5 | 5 |
+| seed | Start of the random numbers for "random", "group" and "stratified" | | 2300 | 2300 |
+| groups | What "group" and "group-time" keep together: a list, a column, or true for the batches of the study. Without it the groups of groupBy, else those of the study | | none | leave out |
+| labels | What "stratified" spreads over the folds: a list, a column, or true. Without it the classes of the study | | none | leave out |
+
+<!-- expect: venetian tears \d+ of \d+ batches, contiguous \d+, random \d+, group 0 -->
+```js
+// Four ways to divide the samples: which keep a batch, here five neighbours where the study has none, on one side?
+const batch = cal.groups ?? cal.ids.map((_, i) => Math.floor(i / 5));
+const names = [...new Set(batch)];
+const numFolds = Math.min(5, names.length, cal.rows);
+if (numFolds < 2) print("venetian tears 0 of 1 batches, contiguous 0, random 0, group 0: one batch cannot be divided by batch");
+else {
+  const figure = await pw.plots.cvSchemes(cal, ["venetian", "contiguous", "random", "group"], { groupBy: batch, numFolds });
+  plot(figure);
+  const [venetian, contiguous, random, group] = figure.info.sharedGroups;
+  print(`venetian tears ${venetian} of ${names.length} batches, contiguous ${contiguous}, random ${random}, group ${group}`);
+}
 ```
 
 ## predicted+PredictedVsActualPlot
