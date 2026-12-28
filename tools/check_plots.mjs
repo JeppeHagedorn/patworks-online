@@ -4324,6 +4324,13 @@ console.log("\nThe same samples in another order, and what a figure does not say
       await told(`plots.${what}: Co of a model of both, from data of CO alone`, () => draw({ response: "Co" }), /^RESPONSE_MISMATCH: The predictions are of Co, and the reference values of .* of CO\. The data have no reference values of it/);
       is("... CO is drawn, named or not", JSON.stringify((await draw({ response: "CO" })).tables), JSON.stringify((await draw({})).tables));
     }
+    // Data of one response that has no name: nothing can be compared, so the figure says what it shows.
+    const nameless = new pw.Dataset({ ...twinOnly, responseName: "" });
+    const said = /The reference values have no name, and the predictions are those of "CO": see that they are of the same response\./g;
+    for (const [what, draw] of Object.entries({
+      ...Object.fromEntries(["residuals", "blandAltman", "qq", "residualDistribution"].map((name) => [name, (data) => pw.plots[name](ofBothTwins, data, { response: "CO" })])),
+      "intervals, of a bootstrap": (data) => pw.plots.intervals(twinBoot, data, { response: "CO" }),
+    })) is(`plots.${what}: a note of reference values without a name, said once, and none where they have one`, await Promise.all([nameless, twinOnly, twins].map(async (data) => ((await draw(data)).note ?? "").match(said)?.length ?? 0)), [1, 0, 0]);
   }
   await told("plots.intervals() of data of several asks which", () => pw.plots.intervals(Array.from(water), both, { lower: water, upper: water }), /^SEVERAL_RESPONSES.*\{ response: "Fat" \}/);
   {

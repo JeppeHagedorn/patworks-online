@@ -40,7 +40,8 @@
 // Deliberate faults, put into copies, must all be found.
 //
 //   node tools/check_library.mjs
-//   node tools/check_library.mjs SNIPBaseline   the runs of one entry, with what it prints on each study
+//   node tools/check_library.mjs SNIPBaseline   the runs of one entry, with what it prints on each study; of several,
+//                                               one after the other, when more names are given ("KNN classification" is one)
 //   node tools/check_library.mjs --time         how long each example takes on 786 spectra of 2729 points, and
 //                                               with 100 batches left out one at a time
 
@@ -3025,9 +3026,9 @@ function blockOf(texts, name) {
 
 // ------------------------------------------------------------------- run it
 
-const [only] = process.argv.slice(2);
+const asked = process.argv.slice(2);
 const examples = withExample(now);
-if (only === "--time") {
+if (asked[0] === "--time") {
   const large = { response: synthetic(pw, { rows: 786, cols: 2729, batches: 6, test: 60 }), classes: synthetic(pw, { rows: 786, cols: 2729, classes: 3, test: 60 }) };
   for (const entry of examples) {
     const { ms, error } = await run(pw, entry.code, setting(pw, large[/\bclasses\b/.test(entry.fields.Needs) ? "classes" : "response"]));
@@ -3047,7 +3048,9 @@ if (only === "--time") {
   }
   process.exit(failures ? 1 : 0);
 }
-if (only) {
+/** The checks of one entry alone, printed: true if all pass. */
+async function passes(only) {
+  failures = 0;
   const mine = now.faults.filter((fault) => fault.includes(`, ${only}: `));
   if (mine.length) console.log(mine.join("\n"));
   const entry = examples.find(({ name }) => name === only);
@@ -3070,7 +3073,13 @@ if (only) {
     if (!onDesigns.faults.length) console.log(`ok   ${onDesigns.runs} runs on the page's designs of cross-validation, with batches kept whole`);
     failures += faults.length + onDesigns.faults.length + wordFaults(entry).length;
   }
-  process.exit(failures || mine.length || !entry ? 1 : 0);
+  return !failures && !mine.length && Boolean(written); // (one without an example is whole too: the page has a control for it)
+}
+if (asked.length) {
+  const failed = [];
+  for (const name of asked) if (!(await passes(name))) failed.push(name);
+  if (asked.length > 1) console.log(failed.length ? `Not all right: ${failed.join(", ")}.` : `All ${asked.length} entries are right.`);
+  process.exit(failed.length ? 1 : 0);
 }
 
 check(`the sources give a whole Library (${now.entries.length} entries, each with its advice)`, now.faults);

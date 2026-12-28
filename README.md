@@ -3204,7 +3204,8 @@ The page and the Monitoring view say this, as of the linear baseline above, when
 analysis from before whose numbers differ: as the cause where `snv()` or `msc()` comes
 before the rubber band (the Monitoring view then gives no alarm), as a possible one where
 the spectra decide it, which is so for the controls too, whose rubber band comes first, or a
-step beside the rubber band does (another baseline before it, an orthogonal filter after it). A
+step beside the rubber band does (another baseline or a derivative before it, an orthogonal
+filter after it; a smoothing before it changes nothing in this). A
 study whose model was locked before says that its test result can differ. The
 corrections, each with its date and the engines published before it, are `CORRECTIONS` in
 `web/analysis.js`. `tools/check_saved_analyses.mjs` opens four analyses that the page of
@@ -6804,7 +6805,9 @@ the first (`predicted()` does too, and says which): `residuals`, `blandAltman`,
 what a reference value has part in `distances` with `"cooks"`,
 `regressionInfluence` and `outlierTriage`, which need the references of all. Where
 the model or the data have one alone, the other side is found by its name, in
-capitals or not, never by its place. A screen or a search of several is drawn by
+capitals or not, never by its place. (Data whose one response has no name can be
+matched with none: with `response` naming one of the model these figures are drawn, and
+a note asks to see that it is the same; `predicted()` refuses them.) A screen or a search of several is drawn by
 the mean over them, and its axis says so. `check_plots.mjs` holds each to the
 numbers of the model, and those of one response to the same figure of it alone.
 

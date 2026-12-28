@@ -1651,6 +1651,8 @@ const KEEP_ZERO = ["BandNormalizer", "PeakNormalizer", "VectorNormalizer", "Rang
 const SCALED = ["mlr", "pcr", "knn", "knnRegression", "LSSVM", "HuberPLS", "KernelPLS", "LocallyWeightedPLS", "simca"];
 /** An option of a step as it is saved: a file has it as it was written, in capitals or not. */
 const optionOf = (step, name) => Object.entries(step).find(([key]) => key.toLowerCase() === name)?.[1];
+/** The derivative that a filter takes, 0 of any other step: a script's step has it only where it is not the default. */
+const derivativeOf = (step) => (["SavGol", "NorrisWilliamsDerivative"].includes(step.op) ? optionOf(step, "derivative") ?? (step.op === "SavGol" ? 0 : 1) : 0);
 /** Whether a step divides each channel by a spread or a size of its own, which gives rounding noise full size. */
 const scalesChannels = (step) => (step.op === "StandardScaler" && optionOf(step, "withstd") !== false) || optionOf(step, "pooledscale") === true || ["sample-std", "range", "maxabs", "rms", "level", "vast"].includes(optionOf(step, "scaling"));
 /**
@@ -1681,7 +1683,7 @@ function linearNoise(token, steps) {
     if (noise && op === "StandardScaler" && scales) return NOISE_REMOVED;
     if ((ends && (scales || o.scale === true)) || (SCALED.includes(op) && o.scale === true) || (scales && !["StandardScaler", "ParetoScaler"].includes(op))) return CONSTANT_RULE;
     noise = op === "LinearBaseline" || (noise && KEEP_ZERO.includes(op));
-    ends ||= noise || op === "SplineBaseline" || op === "SNIPBaseline" || (["SavGol", "NorrisWilliamsDerivative"].includes(op) && o.Derivative % 2 === 1 && ["mirror", "reflect"].includes(o.PaddingMode));
+    ends ||= noise || op === "SplineBaseline" || op === "SNIPBaseline" || (derivativeOf(step) % 2 === 1 && ["mirror", "reflect"].includes(optionOf(step, "paddingmode")));
   }
   return "";
 }
@@ -1691,13 +1693,16 @@ const HULL_RULE = "Older versions could leave rounding noise at the last point a
 // What the noise goes through as it is, each channel by itself: all of these with the numbers of beer.
 const KEEP_NOISE = [...KEEP_ZERO, "NonNegativeClip", "StandardScaler", "MeanCenter", "ParetoScaler", "MinMaxScaler", "VastScaler", "PoissonScaler", "BlockScaler", "MedianFilter", "HampelFilter", "PQN", "ReferenceBaseline", "FittedImputer"];
 // What makes one number of several channels, or takes a level off each spectrum: nothing of the noise is left at the last point.
-const END_NOISE = ["snv", "MSC", "EMSC", "EISC", "RNV", "SubsetSNV", "CenteredVectorNormalizer", "VSN", "SavGol", "NorrisWilliamsDerivative", "SIMCADerivative", "MeanFilter", "WhittakerFilter", "GaussianSmoother", "LOWESSSmoother", "PSplineSmoother", "WaveletDenoiser", "PolynomialBaseline", "AsLS", "ArPLS", "AirPLS", "ConstantBaseline", "IModPolyBaseline", "SNIPBaseline", "TopHatBaseline", "BackgroundFit", "PCA"];
+const END_NOISE = ["snv", "MSC", "EMSC", "EISC", "RNV", "SubsetSNV", "CenteredVectorNormalizer", "VSN", "SavGol", "NorrisWilliamsDerivative", "SIMCADerivative", "MeanFilter", "WhittakerFilter", "GaussianSmoother", "PSplineSmoother", "WaveletDenoiser", "PolynomialBaseline", "AsLS", "ArPLS", "AirPLS", "ConstantBaseline", "IModPolyBaseline", "SNIPBaseline", "BackgroundFit", "PCA"];
+// What leaves the two ends of a spectrum as far apart as they are, but for a little: a filter that takes no derivative, along the axis.
+const KEEP_ENDS = ["VectorNormalizer", "HampelFilter", "FittedImputer", "SavGol", "MeanFilter", "MedianFilter", "GaussianSmoother", "WhittakerFilter", "LOWESSSmoother", "PSplineSmoother", "ModifiedSincFilter", "WaveletDenoiser"];
 /**
  * CORRECTIONS[1]. The noise was there for spectra whose last two corners
  * differ by more than a factor 2 or in sign. After snv() or msc() that is the
  * rule (HULL_REMOVED), of others it depends on the spectra (HULL_RULE), as
  * with the controls, whose rubber band comes first, and after a step that can bring the ends to one level, a
- * baseline for one. A step that is in neither list above may keep it (HULL_RULE). pls1 and
+ * baseline or a derivative for one. A step that is in neither of the first two lists above may keep it (HULL_RULE), as a
+ * top-hat baseline and LOWESS do with some spectra. pls1 and
  * plsda with a scale of their own, and Pareto do not make a predictor of it.
  */
 function hullNoise(token, steps) {
@@ -1718,8 +1723,8 @@ function hullNoise(token, steps) {
       noise ||= HULL_RULE;
     } else if (op === "RubberbandBaseline") noise = levelled ? HULL_REMOVED : HULL_RULE;
     else if (END_NOISE.includes(op) && optionOf(step, "dimension") !== 1) noise = "";
-    else if (!KEEP_NOISE.includes(op) || ["start", "end", "ranges", "features"].some((name) => (optionOf(step, name) ?? null) !== null)) noise &&= HULL_RULE; // (it can spread, or leave with its channel)
-    levelled = op === "snv" || op === "MSC" || (levelled && ["VectorNormalizer", "HampelFilter", "FittedImputer"].includes(op));
+    else if (!KEEP_NOISE.includes(op) || (op !== "BandNormalizer" && ["start", "end", "ranges", "features"].some((name) => (optionOf(step, name) ?? null) !== null))) noise &&= HULL_RULE; // (it can spread, or leave with its channel; a band is only what a spectrum is divided by)
+    levelled = op === "snv" || op === "MSC" || (levelled && KEEP_ENDS.includes(op) && derivativeOf(step) === 0 && optionOf(step, "dimension") !== 1);
   }
   return "";
 }

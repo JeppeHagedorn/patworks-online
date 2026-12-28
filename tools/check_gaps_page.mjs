@@ -264,6 +264,10 @@ section("reasons, without a page", async () => {
     ["a linear baseline, SNV, a scaler", [{ op: "LinearBaseline" }, { op: "snv" }, scaler, pls], CONSTANT],
     ["a linear baseline and a scaled model", [{ op: "LinearBaseline" }, { ...pls, scale: true }], CONSTANT],
     ["a mirrored first derivative and a scaler", [mirrored, scaler, pls], CONSTANT],
+    // (As a script writes its options: 0.009 to 0.011 apart on beer. Without Derivative it is the first of Norris and Williams, and none of Savitzky and Golay.)
+    ["the same in small letters", [{ op: "SavGol", window: 7, polyOrder: 2, derivative: 1, paddingMode: "mirror" }, scaler, pls], CONSTANT],
+    ["a mirrored Norris-Williams derivative as it comes", [{ op: "NorrisWilliamsDerivative", paddingMode: "mirror" }, scaler, pls], CONSTANT],
+    ["a mirrored smoothing", [{ op: "SavGol", window: 7, polyOrder: 2, paddingMode: "mirror" }, scaler, pls], ""],
     ["a mirrored second derivative and a scaler", [{ ...mirrored, Derivative: 2 }, scaler, pls], ""],
     ["a first derivative as the page makes it, and a scaler", [{ ...mirrored, PaddingMode: "nearest" }, scaler, pls], ""],
     ["a mirrored derivative without a scaler", [mirrored, pls], ""],
@@ -310,6 +314,14 @@ section("reasons, without a page", async () => {
     ["SPORT with them in a view", [{ op: "SPORT", views: [[{ op: "snv" }, band, scaler], []], components: [2, 1] }], HULL_CAN],
     ...["LinearBaseline", "AsLS", "SplineBaseline"].map((op) => [`SNV, ${op}, a rubber band, a scaler: the ends are at one level again`, [{ op: "snv" }, { op }, band, scaler, pls], HULL_CAN]),
     ["SNV, a rubber band, a window that can leave the last point out, a scaler", [{ op: "snv" }, band, { op: "RangeSelector", Start: 1200, End: 1500 }, scaler, pls], HULL_CAN],
+    // (A smoothing leaves the ends as far apart as they are: the engines gave numbers 0.002 to 1 apart, of beer and of made-up spectra. A derivative does not.)
+    ...["SavGol", "MeanFilter", "MedianFilter", "GaussianSmoother", "WhittakerFilter", "LOWESSSmoother", "PSplineSmoother", "ModifiedSincFilter", "WaveletDenoiser"].map((op) => [`SNV, ${op}, a rubber band, a scaler`, [{ op: "snv" }, { op }, band, scaler, pls], HULL]),
+    ["SNV, a first derivative, a rubber band, a scaler", [{ op: "snv" }, { op: "SavGol", window: 15, polyOrder: 2, derivative: 1 }, band, scaler, pls], HULL_CAN],
+    ["SNV, a Norris-Williams derivative, a rubber band, a scaler", [{ op: "snv" }, { op: "NorrisWilliamsDerivative" }, band, scaler, pls], HULL_CAN],
+    ["SNV, a smoothing over the samples, a rubber band, a scaler", [{ op: "snv" }, { op: "MeanFilter", dimension: 1 }, band, scaler, pls], HULL_CAN],
+    ["SNV, a rubber band, a band normalisation of its own band, LS-SVM", [{ op: "snv" }, band, { op: "BandNormalizer", start: 1200, end: 1300 }, linearSVM], HULL],
+    // (With some spectra these two leave the noise.)
+    ...["TopHatBaseline", "LOWESSSmoother"].map((op) => [`SNV, a rubber band, ${op}, LS-SVM`, [{ op: "snv" }, band, { op }, linearSVM], HULL_CAN]),
     ["SNV, a rubber band, a k-NN that does not scale", [{ op: "snv" }, band, { op: "knnRegression", neighbors: 3, scale: false }], ""],
     ["SNV, a rubber band, SNV, a scaler", [{ op: "snv" }, band, { op: "snv" }, scaler, pls], ""],
     ["SNV, a rubber band, a smoothing, a scaler", [{ op: "snv" }, band, { op: "SavGol", Window: 15, PolyOrder: 2, Derivative: 0, PaddingMode: "nearest" }, scaler, pls], ""],
@@ -323,6 +335,7 @@ section("reasons, without a page", async () => {
   check("... by each engine that was published between the two corrections", ["d6a39539c17b", "8d5a86fdf2c3", "42ce60f23ff0", "598599ecefb1", "253e5b72891c", "6b242d96de59", "84d23a7ec230"].filter((build) => !beforeCorrection("2027-01-05T09:00:00Z", build, 1)), []);
   const two = { recipe: { steps: [{ op: "LinearBaseline" }, scaler, { op: "snv" }, band], model: linearSVM }, preprocess: "recipe" };
   check("a model that both corrections concern is told both", [correctedSince({ at: "2026-12-20T00:00:00Z", ...two }), correctedSince({ at: "2026-12-27T00:00:00Z", ...two }), correctedSince({ at: "2027-01-05T00:00:00Z", ...two })], [{ reason: `${NOISE} ${HULL}`, after: ["a linear baseline", "a rubber band"] }, { reason: HULL, after: ["a rubber band"] }, { reason: "", after: [] }]);
+  check("a study locked with a smoothing before the rubber band is told that its result can differ", correctedSince({ at: "2026-12-27T00:00:00Z", preprocess: "recipe", recipe: { steps: [{ op: "snv" }, { op: "WhittakerFilter" }, band], model: linearSVM } }).after, ["a rubber band"]);
   const of = { rows: 4, components: 3 };
   check("which limits a model does not have", [
     undefinedLimits({ t2: 1, t2Calibration: 1, q: 1 }, { ...of, own: true }),

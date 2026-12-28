@@ -4618,7 +4618,7 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
     if (several) {
       const found = typeof by.predict === "function" ? await by.predict(dataset) : by;
       if (found.values.length !== found.ids.length * names.length) throw refuse("SHAPE_MISMATCH", `Got ${found.values.length} predictions for ${found.ids.length} ids of ${names.length} responses.`, "patworks:plot:Prediction");
-      by = { ids: found.ids, values: Float64Array.from(found.ids, (_, i) => found.values[i * names.length + at]), responseName: one, warnings: found.warnings };
+      by = { ids: found.ids, values: Float64Array.from(found.ids, (_, i) => found.values[i * names.length + at]), responseName: one, warnings: [...(found.warnings ?? []), ...(isReferenced(dataset) && !theirs[0] ? [`The reference values have no name, and the predictions are those of ${shown(one)}: see that they are of the same response.`] : [])] };
     }
     return { by, dataset: theirs.length > 1 ? dataset.response(own) : dataset, beside: theirs, partly };
   }
