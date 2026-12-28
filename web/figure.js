@@ -48,12 +48,15 @@
 //   bars   { at, to, from (0), thick (0.8), direction: "v" or "h", touching }
 //                                 thick: of the axis they stand on, one for all
 //                                 or a list, drawn at most 24 px wide unless
-//                                 they are `touching`
+//                                 they are `touching`: then 2 px apart, or not
+//                                 at all where they are narrow
 //   rule   { axis, at } or { slope, intercept }, dash
 //   errors { x, y, low, high, axis }    from low to high along `axis` ("y")
-//   lines  { x, y, count, dash, thin }  y: count lines of x.length values, flat;
+//   lines  { x, y, count, dash, thin, over }  y: count lines of x.length values, flat;
 //                                 a value that is not finite breaks its line, one
 //                                 alone is a dot. `thin`: 1.25 px, however few.
+//                                 `over`: on the points, not under them, with
+//                                 the ground of the page on both sides.
 //                                 Over cells, whose colours it may have, each has
 //                                 the ground of the page on both sides
 //   arrows { x, y, x0, y0 }       to (x, y), from (x0, y0): lists, or one place
@@ -63,7 +66,9 @@
 //                                 times as large as the others each is, 1 to 9.
 //                                 `thin`: small and without the ring that sets
 //                                 one off from the next, for many that lie side
-//                                 by side. `hollow`: their outlines alone
+//                                 by side. `hollow`: their outlines alone. Where
+//                                 points crowd they have no ring either way: it
+//                                 would hide those beside them
 //
 // and for each: `colour`, one of the seven series (1 to 7) or "ink", "muted"
 // (what stands behind the others), "missing" (no value to colour it by),
@@ -277,6 +282,15 @@ const radiusOf = ({ x: { length: count }, thin }) => (thin || count > 2000 ? 2.5
 /** How many times as wide as the others the i-th point is. */
 const widerBy = ({ area }, i) => (area ? Math.sqrt(area[i]) : 1);
 
+/** Which points stand so close that a ring around each would hide the others: those with more than four within the nine squares, each as wide as the radius `r`, around them. `xs`, `ys`: their places in px. */
+function crowdOf(xs, ys, r) {
+  const squares = new Map();
+  const at = (x, y) => Math.floor(x / r) * 65536 + Math.floor(y / r);
+  const own = Array.from(xs, (x, i) => at(x, ys[i]));
+  for (const key of own) squares.set(key, (squares.get(key) ?? 0) + 1);
+  return own.map((key) => [-65536, 0, 65536].reduce((sum, across) => sum + [-1, 0, 1].reduce((some, down) => some + (squares.get(key + across + down) ?? 0), 0), 0) > 4);
+}
+
 /** What is wrong with the lists of a mark that has one value for each of `count`: colours, names, rows and its `own`. */
 function eachFault(m, count, panel, figure, ...own) {
   const each = [...(Array.isArray(m.colour) ? ["colour"] : []), ...["values", "names", "rows", "labels", ...own].filter((name) => m[name] !== undefined)];
@@ -314,9 +328,14 @@ function barOf(chart, m, i) {
   const [across, along] = flat ? [(v) => chart.sy(v), (v) => chart.sx(v)] : [(v) => chart.sx(v), (v) => chart.sy(v)];
   const half = one(m.thick ?? 0.8, i) / 2;
   const room = Math.abs(across(m.at[i] + half) - across(m.at[i] - half));
-  const thick = Math.max(1, m.touching ? room - 2 : Math.min(24, room));
   const [low, high] = [along(from), along(to)].sort((a, b) => a - b);
-  const side = across(m.at[i]) - thick / 2;
+  let thick = Math.max(1, m.touching ? room - 2 : Math.min(24, room));
+  let side = across(m.at[i]) - thick / 2;
+  if (m.touching && room < 6) {
+    // (Of narrow ones a gap would be most of what is seen. They begin and end at whole pixels, or there would be a line between them.)
+    const [first, last] = [-half, half].map((part) => Math.round(across(m.at[i] + part) * chart.scale) / chart.scale).sort((a, b) => a - b);
+    [side, thick] = [first, Math.max(1 / chart.scale, last - first)];
+  }
   return flat ? { x: low, y: side, w: high - low, h: thick } : { x: side, y: low, w: thick, h: high - low };
 }
 
@@ -589,9 +608,9 @@ const MARKS = {
       c.lineJoin = c.lineCap = "round";
       c.lineWidth = m.dash ? 1.5 : m.thin || (all > FEW[0] && m.count > 1) ? 1.25 : 2;
       c.globalAlpha = all > FEW[1] && m.count > 1 && !m.thin ? 0.6 : 1;
-      const over = chart.panel.marks.some(({ mark }) => mark === "cells");
+      const apart = m.over || chart.panel.marks.some(({ mark }) => mark === "cells");
       for (const i of turns(m)) {
-        if (over) {
+        if (apart) {
           c.save();
           Object.assign(c, { strokeStyle: chart.theme.surface, lineWidth: c.lineWidth + 2, globalAlpha: 0.75 });
           c.setLineDash([]);
@@ -690,8 +709,10 @@ const MARKS = {
       c.globalAlpha = many ? 0.6 : 1;
       c.lineWidth = 1.5;
       c.strokeStyle = chart.theme.surface;
+      const [xs, ys] = [Float64Array.from(m.x, sx), Float64Array.from(m.y, sy)];
+      const crowded = many || m.hollow ? null : crowdOf(xs, ys, r);
       for (const i of turns({ ...m, count: n })) {
-        const [x, y] = [sx(m.x[i]), sy(m.y[i])];
+        const [x, y] = [xs[i], ys[i]];
         if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
         shapeAt(c, one(m.shape ?? "circle", i), x, y, r * widerBy(m, i));
         if (m.hollow) {
@@ -701,7 +722,7 @@ const MARKS = {
         }
         c.fillStyle = colourOf(chart, m, i);
         c.fill();
-        if (!many) c.stroke();
+        if (!many && !crowded[i]) c.stroke();
       }
     },
     find(chart, m, px, py, reach) {
@@ -812,14 +833,41 @@ function middle(c, text, room) {
   while (keep > 2 && c.measureText(without(keep)).width > room) keep--;
   return without(keep);
 }
-/** The names as they are written. Where two are one without their middle, each is without what all the long ones begin with. */
-function shortNames(c, names) {
-  const short = names.map((name) => middle(c, name, NAME_ROOM));
-  if (new Set(short).size === new Set(names).size) return short;
-  const long = names.filter((name, i) => short[i] !== name).map((name) => [...name]);
+/** How many letters two names begin with alike. */
+function alike(one, other) {
   let same = 0;
-  while (long.every((name) => same < name.length && name[same] === long[0][same])) same++;
-  return names.map((name, i) => (short[i] === name || same < 8 ? short[i] : middle(c, `…${[...name].slice(same - 4).join("")}`, NAME_ROOM)));
+  while (same < one.length && one[same] === other[same]) same++;
+  return same;
+}
+const tellApart = (short, names) => new Set(short).size === new Set(names).size;
+/** Names of as many words without the words that all of them have in the same place: "…Alpha…2025". Others as they are. */
+function ownWords(names) {
+  const words = names.map((name) => name.split(/\s+/));
+  const shared = words[0].map((word, k) => words.every((own) => own.length === words[0].length && own[k] === word));
+  return names.map((name, i) => (shared.includes(true) ? words[i].map((word, k) => (shared[k] ? "…" : word)).join(" ").replace(/[,;:]?(?: ?… ?)+/g, "…") : name));
+}
+/** The names as they are written, each in so much room. Where two are one without their middle, each is without what all the long ones begin with; where that is not enough, without the words that all have; and then each of those that are still one begins where it leaves the one most like it. */
+function shortNames(c, names, room = NAME_ROOM) {
+  let short = names.map((name) => middle(c, name, room));
+  if (tellApart(short, names)) return short;
+  const letters = names.map((name) => [...name]);
+  const long = letters.filter((_, i) => short[i] !== names[i]);
+  const same = long.reduce((least, name) => Math.min(least, alike(name, long[0])), Infinity);
+  if (same >= 8) short = names.map((name, i) => (short[i] === name ? name : middle(c, `…${letters[i].slice(same - 4).join("")}`, room)));
+  if (tellApart(short, names)) return short;
+  const own = ownWords(names);
+  if (tellApart(own, names)) short = own.map((name) => middle(c, name, room));
+  if (tellApart(short, names)) return short;
+  const together = new Map();
+  short.forEach((text, i) => (together.get(text) ?? together.set(text, []).get(text)).push(i));
+  for (const rows of together.values()) {
+    if (new Set(rows.map((i) => names[i])).size < 2) continue;
+    for (const i of rows) {
+      const leaves = rows.reduce((most, k) => (names[k] === names[i] ? most : Math.max(most, alike(letters[i], letters[k]))), 0);
+      short[i] = shorten(c, `…${letters[i].slice(leaves).join("")}`, room);
+    }
+  }
+  return short;
 }
 
 /** Where a name so wide may stand, as [left, middle], the best place first: beside a point, over a bar, beyond the head of an arrow, or at the ends of a line to the right, above, to the left and below. */
@@ -933,8 +981,16 @@ class Panel extends Chart {
     c.font = `12px ${this.theme.font}`;
     const { title, x, y, aspect } = this.panel;
     this.options.margin = { left: 58, right: 16, top: title ? 28 : 12, bottom: x.label ? 42 : 24 };
-    const widest = Math.max(0, ...this.ticks("y").map(({ text }) => c.measureText(text).width));
-    this.options.margin.left = Math.min(0.4 * this.width, widest + (y.label ? 32 : 14));
+    this.upright = false;
+    const wide = (which) => Math.max(0, ...this.ticks(which).map(({ text }) => c.measureText(text).width));
+    this.options.margin.left = Math.min(0.4 * this.width, wide("y") + (y.label ? 32 : 14));
+    if (x.categories) {
+      // Names side by side that could not be told apart, or would lose much of themselves, stand upright.
+      const names = this.ticks("x").map(({ text }) => text);
+      const lane = this.lane();
+      this.upright = !tellApart(shortNames(c, names, lane), names) || wide("x") > 1.6 * lane;
+      if (this.upright) this.options.margin.bottom = 12 + Math.min(this.nameRoom(), wide("x")) + (x.label ? 22 : 2);
+    }
     // The last number of the x axis stands around its place, which may be the end of the panel.
     for (let turn = 0; turn < 2; turn++) {
       const { x: left, w } = this.plot;
@@ -953,6 +1009,17 @@ class Panel extends Chart {
     this.options.yLabel = shorten(c, y.label, this.plot.h + 20);
   }
 
+  /** The room of one of the names along the x axis, side by side. */
+  lane() {
+    const xs = this.ticks("x");
+    return xs.length > 1 ? Math.abs(this.sx(xs[1].at) - this.sx(xs[0].at)) - 6 : this.plot.w;
+  }
+
+  /** The most that a name takes of the height, where they stand upright. */
+  nameRoom() {
+    return Math.min(NAME_ROOM, 0.4 * this.height);
+  }
+
   /** What stands along an axis: [{ at, text }], numbers at even steps, or the names of its categories, of many every second, third, ... */
   ticks(which) {
     const { categories, whole } = this.panel[which];
@@ -966,7 +1033,7 @@ class Panel extends Chart {
       return this.panel[which].at.filter((v) => v >= low && v <= high && !(Math.abs(place(v) - last) < (across ? 32 : 16)) && ((last = place(v)), true)).map((v) => ({ at: v, text: words(v) }));
     }
     if (categories) {
-      const every = Math.ceil((across ? 24 : 14) / (room / (high - low)));
+      const every = Math.ceil((across && !this.upright ? 24 : 14) / (room / (high - low)));
       return categories.map((text, k) => ({ at: k + 1, text })).filter(({ at }, k) => k % every === 0 && at >= low && at <= high);
     }
     if (this.panel[which].scale) {
@@ -1003,15 +1070,25 @@ class Panel extends Chart {
     c.lineWidth = 1;
     if (!up.categories) line(t.grid, ys.map(({ at }) => this.sy(at)));
     line(t.axis, [p.y + p.h]);
-    const cut = ({ categories }, text, room) => (categories ? middle(c, text, room) : text); // (names that are alike differ at their ends)
+    const written = ({ categories }, all, room) => (categories ? shortNames(c, all.map(({ text }) => text), room) : all.map(({ text }) => text));
     c.fillStyle = t.ink2;
     c.textAlign = "center";
     c.textBaseline = "top";
-    const lane = xs.length > 1 ? Math.abs(this.sx(xs[1].at) - this.sx(xs[0].at)) - 6 : p.w;
-    for (const { at, text } of xs) if (this.sx(at) >= p.x - 1 && this.sx(at) <= p.x + p.w + 1) c.fillText(cut(across, text, lane), this.sx(at), p.y + p.h + 7);
+    const under = written(across, xs, this.upright ? this.nameRoom() : this.lane());
+    if (this.upright) Object.assign(c, { textAlign: "right", textBaseline: "middle" });
+    for (const [k, { at }] of xs.entries()) {
+      const place = this.sx(at);
+      if (place < p.x - 1 || place > p.x + p.w + 1) continue;
+      c.save();
+      c.translate(place, p.y + p.h + 7);
+      if (this.upright) c.rotate(-Math.PI / 2);
+      c.fillText(under[k], 0, 0);
+      c.restore();
+    }
     c.textAlign = "right";
     c.textBaseline = "middle";
-    for (const { at, text } of ys) if (this.sy(at) >= p.y - 1 && this.sy(at) <= p.y + p.h + 1) c.fillText(cut(up, text, p.x - (up.label ? 30 : 12)), p.x - 8, this.sy(at));
+    const beside = written(up, ys, p.x - (up.label ? 30 : 12));
+    for (const [k, { at }] of ys.entries()) if (this.sy(at) >= p.y - 1 && this.sy(at) <= p.y + p.h + 1) c.fillText(beside[k], p.x - 8, this.sy(at));
     c.textAlign = "center";
     c.textBaseline = "alphabetic";
     if (xLabel) c.fillText(xLabel, p.x + p.w / 2, this.height - 6);
@@ -1030,7 +1107,8 @@ class Panel extends Chart {
   }
 
   marks(c) {
-    for (const mark of [...this.panel.marks].sort((a, b) => ORDER.indexOf(a.mark) - ORDER.indexOf(b.mark))) {
+    const turn = ({ mark, over }) => (over ? ORDER.length : ORDER.indexOf(mark));
+    for (const mark of [...this.panel.marks].sort((a, b) => turn(a) - turn(b))) {
       c.save();
       MARKS[mark.mark].draw(c, this, mark);
       c.restore();

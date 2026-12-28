@@ -1106,7 +1106,7 @@ else {
 - Title: figure of the predictions over time
 - Stage: predict
 - Purpose: Draws predictions in the order of time or of the samples, one line for each batch, with control limits if you want them.
-- Use it when: You follow a process or the errors of a model and ask whether something drifts. With "shewhart" every sample is judged by itself against fixed limits, which finds a single wrong one; "ewma" and "cusum" add up small deviations in one direction, and find a slow change sooner. Hollow points are the laboratory values. A list of numbers, such as errors, is drawn without a dataset. With groupBy each batch has limits of its own, from its first half.
+- Use it when: You follow a process or the errors of a model and ask whether something drifts. With "shewhart" every sample is judged by itself against fixed limits, which finds a single wrong one; "ewma" and "cusum" add up small deviations in one direction, and find a slow change sooner. Hollow points are the laboratory values. Draw a list of errors without the dataset: with it the laboratory values are drawn among them. With groupBy each batch has limits of its own, from its first half.
 - Not when: The rows are not in the order in which they were measured: name a column with the time. The reference is all samples unless you say otherwise, so a drift widens the limits that should find it: give a period known to be good. A process that is meant to rise, such as a fermentation, leaves fixed limits without any fault. After the first alarm of "ewma" or "cusum" the next samples alarm too: look for the first one.
 - Also called: time series, trend plot, run chart, process, individuals chart, batches, figure, chart
 - Needs: response
@@ -1119,21 +1119,21 @@ else {
 | timeColumn | The column with times or numbers along the axis; without it the one called Time, else the order of the samples. Times are hours after the first | | none | the column of your file |
 | groupBy | The name of a column, or "group": a line, and a chart, for each of its values | | none | "group" |
 | chart | "none", "ewma" (a moving mean and its limits), "cusum" (sums of small deviations) or "shewhart" (fixed limits) | | "none" | "shewhart" |
-| chartReference (only with chart: "shewhart") | The samples that give the mean and the SD: names, numbers from 1, or true and false for each; without it all, or the first half of each batch | | none | a period known to be good |
-| target (only with chart: "shewhart") | The value in the middle of the limits, in place of the mean of the reference | response | none | 0 for errors |
+| chartReference | For every chart: the samples that give the mean and the SD: names, numbers from 1, or true and false for each; without it all, or the first half of each batch | | none | a period known to be good |
+| target | For every chart: the value in the middle, in place of the mean of the reference | response | none | 0 for errors |
 | lambda (only with chart: "ewma") | Weight of the newest sample; small finds slow drift | | 0.2 | 0.2 |
-| limitMultiplier (only with chart: "shewhart") | Width of the limits, those of "ewma" too | SD | 3 | 3 |
+| limitMultiplier | Width of the limits of "shewhart" and "ewma" | SD | 3 | 3 |
 | allowance (only with chart: "cusum") | Deviation that the sums forgive at each sample | SD | 0.5 | 0.5 |
 | decisionInterval (only with chart: "cusum") | A sum above it is an alarm | SD | 5 | 5 |
 | response | The name of one response of several | | none | leave out |
 
 <!-- expect: \d+ of \d+ errors are outside ± \d+\.\d+ -->
 ```js
-// Errors of the cross-validation in the order of the data: the first half sets the limits. Give time a column of your file: { timeColumn: "Taken" }.
+// Errors of the cross-validation in the order of the data: the first half sets the limits.
 const cv = await pw.crossValidate(template, cal, folds);
 const errors = Array.from(cv.predictions.values, (v, i) => v - cal.y[i]);
 const half = Math.ceil(errors.length / 2);
-const figure = await pw.plots.trajectory(errors, cal, { chart: "shewhart", chartReference: errors.map((_, i) => i < half), target: 0 });
+const figure = await pw.plots.trajectory(errors, { chart: "shewhart", chartReference: errors.map((_, i) => i < half), target: 0 });
 figure.panels[0].y.label = "Predicted minus measured";
 plot(figure);
 const { numAlarms, referenceScale } = figure.info;
@@ -1241,7 +1241,7 @@ print(`${sample}: ${anchorNames.map((name, k) => `${name} ${displacements[k] > 0
 - Stage: studies
 - Purpose: Draws the runs of a plan over two factors, the fitted response as a map under them, or the probability that all limits are met.
 - Use it when: You want to see where runs were made, and what the model says between them. Along a line on the map the response is the same: lines close together are a steep place, a ring is a top or a bottom. Given the result of designSpaceMC(), the map is the probability, and the line encloses the settings that are reliable enough; the option designRuns draws runs over it. A larger point is a setting that was run several times.
-- Not when: You read a value where no run is near, as in a corner: the model extrapolates there, and the map does not say so. With more than two factors you see one slice: draw another with fixed. A fitted surface has no error on the map; ask predict() for the interval. For parts of a mixture, which sum to one, only the runs are drawn.
+- Not when: You read a value where no run is near, as in a corner: the model extrapolates there, and the map does not say so. With more than two factors you see one slice, at the settings written under it: draw another with fixed, or with fixedValues of designSpaceMC(). A fitted surface has no error on the map; ask predict() for the interval. For parts of a mixture, which sum to one, only the runs are drawn.
 - Also called: contour plot, response surface plot, doe, operating region, qbd, sweet spot, figure, chart
 - Needs: plan
 - Compare with: fitResponseSurface, designSpaceMC, design

@@ -2168,12 +2168,12 @@ console.log("\nplots.intervals(): PATworks' own tests, NumPy on the beers, and w
   const open = await intervals([1, 2, 3, 4], referring([1, 2.2, 9, 4]), { lower: [-Infinity, 1.9, 2, null], upper: [Infinity, 2.1, Infinity, 5] });
   sound("intervals without an end", open);
   is("an interval without an end covers that side and is not in the mean width; one that is missing is left out", [column(open.tables[0], "Covered"), open.info.meanWidth.toFixed(6), open.info.n], [[true, false, true], "0.200000", 3]);
-  check("... as the note says", /^1 sample without an interval is left out\. 2 intervals do not have two ends: .*of the others\.$/.test(open.note), open.note);
+  check("... as the note says", /^1 sample without an interval is left out\. 2 intervals do not have two ends\. The mean width is of the others\.$/.test(open.note), open.note);
   is("... and it is drawn to the end of the axis", [marksOf(open, "errors")[0].high[2], marksOf(open, "errors")[0].low[0]], [open.panels[0].y.domain[1], open.panels[0].y.domain[0]]);
   const few = await pw.splitConformal(pw.pipeline(pw.pls({ components: 1 }))).fit(cal.take([0, 1, 2, 3, 4, 5]));
   const unbounded = await intervals(few, cal);
   sound("a model with too few samples for its coverage", unbounded);
-  is("a model with too few calibration samples says so", [unbounded.info.coverage, unbounded.card[1].includes("n/a"), /No interval has two ends/.test(unbounded.note)], [1, true, true]);
+  is("a model with too few calibration samples says so", [unbounded.info.coverage, unbounded.card[1].includes("n/a"), /No interval has two ends: there are too few calibration samples/.test(unbounded.note)], [1, true, true]);
   const process = await pw.pipeline(pw.snv(), pw.pca({ numComponents: 3 }), pw.gaussianProcess({ optimize: false })).fit(cal).catch(() => pw.pipeline(pw.gaussianProcess({ optimize: false })).fit(cal));
   const gaussian = await intervals(process, beer.role("test"));
   sound("gaussianProcess()", gaussian);
@@ -3651,6 +3651,105 @@ console.log("\nplots.spectralPrecision(): PATworks' own tests\n");
   }), []);
 }
 
+// ------------------------------------------- the same data in another order
+
+console.log("\nThe same samples in another order, and what a figure does not say by itself\n");
+{
+  // The whole study backwards, and with the calibration as a selection of samples may leave it.
+  const orders = { "backwards": beer.ids.map((_, i) => 59 - i), "two samples changed places": beer.ids.map((_, i) => ({ 0: 1, 1: 0 })[i] ?? i), "new samples among them": beer.ids.map((_, i) => (i * 17 + 5) % 60) };
+  const kinds = (d) => new pw.Dataset({ ...d, classes: Array.from(d.y, (v) => (v > 12 ? "high" : "low")) });
+  const classes = await pw.pipeline(pw.plsda({ components: 3 })).fit(kinds(cal));
+  const pcr = await pw.pipeline(pw.pcr({ components: 3 })).fit(cal);
+  const calls = {
+    "outlierTriage": (d) => outlierTriage(threePls, d), "outlierTriage of a pcr()": (d) => outlierTriage(pcr, d),
+    "outlierMap": (d) => outlierMap(threePls, d), "outlierMap of a plsda()": (d) => outlierMap(classes, kinds(d)), "distances of a plsda()": (d) => distances(classes, kinds(d), { statistic: "q" }),
+    "distances, Cook's": (d) => distances(threePls, d, { statistic: "cooks" }), "latentDiagnostics": (d) => latentDiagnostics(threePls, d), "regressionInfluence": (d) => regressionInfluence(threePls, d), "innerRelation": (d) => innerRelation(threePls, d),
+  };
+  const wrong = [];
+  const byName = (figure) => {
+    const { columns } = figure.tables[0];
+    const names = column(figure.tables[0], "Sample");
+    return new Map(names.map((id, i) => [id, columns.filter(({ name }) => name !== "Row").map(({ values }) => values[i])]));
+  };
+  for (const [what, call] of Object.entries(calls)) {
+    const before = byName(await call(beer));
+    for (const [order, rows] of Object.entries(orders)) {
+      const moved = beer.take(rows);
+      const figure = await call(moved).catch((error) => error);
+      if (figure instanceof Error) wrong.push(`${what}, ${order}: ${figure.message}`);
+      else {
+        const after = byName(figure);
+        const names = column(figure.tables[0], "Sample");
+        const near = (a, b) => (typeof a === "number" ? Object.is(a, b) || Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(a)) : a === b);
+        if (names.join() !== moved.ids.filter((id) => before.has(id)).join() || ![...before].every(([id, row]) => row.every((v, k) => near(v, after.get(id)[k])))) wrong.push(`${what}, ${order}: other numbers, or in another order`);
+      }
+    }
+  }
+  is(`${Object.keys(calls).length} figures of the samples in three other orders have the same numbers for each sample, in the order of the data`, wrong, []);
+
+  const changed = new pw.Dataset({ ...beer, X: beer.X.map((v, k) => (k < beer.cols ? v + 0.1 * Math.sin(k) : v)) });
+  const missing = /^NOT_CALIBRATION: plots\.\w+\(\) needs the samples that the model was fitted on among the data \(C1, C2 and C3|^NOT_CALIBRATION: plots\.\w+\(\) needs the samples that the model was fitted on among the data \(C1, C2, C3 and 37 more\).*Give the whole study/;
+  const noY = new pw.Dataset({ ...beer.role("test"), y: new Float64Array(20).fill(NaN) });
+  is("without the samples of the fit, or with one of them changed, each says which are missing and what to give", [
+    ...(await unrefused(regressionInfluence, { "new samples": [[threePls, beer.role("test")], missing], "... without reference values": [[threePls, noY], missing], "a changed sample": [[threePls, changed], missing] })),
+    ...(await unrefused(distances, { "new samples": [[threePls, beer.role("test"), { statistic: "cooks" }], missing], "... without reference values": [[threePls, noY, { statistic: "cooks" }], missing] })),
+    ...(await unrefused(outlierTriage, { "a changed sample": [[threePls, changed], missing] })),
+  ], []);
+}
+{
+  // What is said beside the figure.
+  const alone = await distances(threePls, beer, { statistic: "t2" });
+  const other = await distances(threePls, beer, { statistic: "t2", calibration: beer.role("test") });
+  is("calibration changes no limit of T², and the note says so", [other.info.limit === alone.info.limit, /limit of Q alone/.test(other.note), /^the 40 samples/.test(other.info.limitReference), alone.note], [true, true, true, undefined]);
+  const seven = await influence(threePls, beer, { samples: [1, 2, 3, 4, 5, 6, 7] });
+  is("four of seven samples have their numbers on the card, and the note says so", [seven.card.length, /first 4 of the 7 samples; the table Distances/.test(seven.note), /first 4/.test((await influence(threePls, beer, { samples: [1, 2, 3, 4] })).note ?? "")], [4, true, false]);
+  const parts = new pw.Dataset({ ...beer, roles: beer.roles.map((role, i) => (i < 40 ? role : ["test", "validation", "later"][i % 3])) });
+  const inner = await innerRelation(threePls, parts);
+  is("... and so with four parts of a study", [inner.card.length, /first 3 of 4 parts of the study; the table Sets/.test(inner.note)], [4, true]);
+  is("a transfer between two instruments that were alike has no reduction, and no unit for it", (await Promise.all([[cal, cal, cal], [cal, cal, new pw.Dataset({ ...cal, X: cal.X.map((v) => v + 3) })]].map((given) => pw.plots.transfer(...given)))).map(({ card, info }) => [card.at(-1), info.reduction]), [["Reduction n/a", NaN], ["Reduction n/a", NaN]]);
+  const once = await permutation({ observedStatistic: 1, nullStatistics: [2], direction: "minimize" });
+  is("one permutation is one", [once.subtitle.split("  ")[0], once.says.startsWith("How the scores of 1 model fitted"), once.card[1].endsWith("with 1 permutation")], ["1 permutation", true, true]);
+  const lost = await pw.challengeModel(threePls, beer.role("test"), "shift", [-4, -2, 0, 2, 4], { limit: 1, calibration: cal });
+  const shifted = await pw.plots.challenge(lost);
+  is("sizes at which nothing was predicted fail, and are counted", [shifted.info.numFailed, shifted.info.numFailed], [lost.summary.filter(({ status }) => status === "fail").length, 4]);
+}
+{
+  // The limits of what is drawn at the end of an axis.
+  const long = Array.from({ length: 1000 }, (_, i) => Math.sin(i));
+  const run = await trajectory(long, { chart: "ewma" });
+  const [from, to] = run.panels[0].x.domain;
+  const near = { appearances: [0, 1, 2].map((i) => ({ response: "y", included: true, id: `s${i}`, split: 1, observed: 1, predictionA: 1 + i, predictionB: 1 })), summary: [{ response: "y", pairs: 3, rmseA: 1, rmseB: 0, deltaRMSE: -1 }], modelNames: ["a", "b"] };
+  const room = [...(await outlierMap(threePls, beer)).panels, ...(await outlierTriage(threePls, beer)).panels, (await influence(threePls, beer)).panels[0], ...(await pw.plots.comparison(near)).panels].flatMap(({ x, y }) => [x, y].map(({ domain: [low, high] }) => -low / (high - low)));
+  is("a point at zero, and the first and the last of 1000, have room for all of them", [1 - from > 15 && to - 1000 > 15, room.length, room.every((share) => share > 0.02 && share < 0.05)], [true, 8, true]);
+  is("many points of a trajectory are small, its lines of the chart are over them; few are of full size", [marksOf(run, "points").map(({ thin, hollow }) => hollow || thin), marksOf(run, "lines").map(({ over }) => over ?? false), marksOf(await trajectory(long.slice(0, 50)), "points").map(({ thin }) => thin)], [marksOf(run, "points").map(() => true), [false, true, true, true], [undefined]]);
+  is("the points of a chart are in its legend, also without reference values", [labels(run)[0], labels(await trajectory(ofTests, data({ y: new Float64Array(30).fill(NaN) }), { chart: "ewma" }))[0], labels(await trajectory(long.slice(0, 50)))], ["Value", "Predicted", []]);
+  is("what cannot be a chart says why", await unrefused(trajectory, {
+    "values that are all the same": [[[2, 2, 2, 2], { chart: "cusum" }], /all the values, which must have two or more different values; they have only one\. \(patworks:monitoring:ReferenceScale\)/],
+    "a target of text": [[[1, 2, 3], { chart: "ewma", target: "zero" }], /target of plots\.trajectory\(\) is a number.*got "?zero/],
+    "a target without an end": [[[1, 2, 3], { chart: "ewma", target: Infinity }], /target of plots/],
+  }), []);
+  const cells = { X: Float64Array.from({ length: 1200 * 2000 }, (_, k) => Math.sin(Math.floor(k / 2000) / 90) * Math.cos((k % 2000) / 90)), rows: 1200, cols: 2000 };
+  const full = await landscape(cells);
+  is("a map whose lines are too many to draw beside it is refused before the page does; without them it is drawn", [faultOf(full), await unrefused(landscape, { "forty contours": [[cells, { contours: 40 }], /^TOO_LARGE.*fewer contours/] })], [null, []]);
+  const small3 = await landscape([[1, 2], [3, 4]]);
+  is("rows and columns that are counted have whole numbers, those with places have not", [small3.panels[0].x.whole, small3.panels[0].y.whole, (await landscape([[1, 2], [3, 4]], { xAxis: [0.5, 1] })).panels[0].x.whole], [true, true, undefined]);
+}
+{
+  // The slice that a map is.
+  const factors3 = pw.doe.factorSchema(["T", "pH", "time"], { bounds: [[20, 80], [4, 8], [10, 20]] });
+  const plan3 = await pw.doe.design(factors3, { family: "central-composite", centerPoints: 3, model: "quadratic" });
+  const fitted3 = await pw.doe.fitResponseSurface(factors3, plan3.physicalRuns, plan3.physicalRuns.map(({ T, pH, time }, i) => 60 + T / 4 + pH - ((time - 15) ** 2) / 9 + 0.1 * Math.sin(i)), { model: "quadratic" });
+  const chances3 = await pw.doe.designSpaceMC(fitted3, [[70, null]], { gridSize: 7, numSimulations: 100, fixedValues: { time: 15 } });
+  const slice = await designSpace(chances3, { designRuns: plan3.physicalRuns });
+  sound("a slice through three factors", slice);
+  is("the map of the probability says at which setting the third factor is held, everywhere", [slice.card.at(-1), slice.info.fixed, slice.says.endsWith("with time = 15."), column(slice.tables[1], "time"), /larger point is several runs/.test(slice.note)], ["Held at time = 15", { time: 15 }, true, [15], true]);
+  is("options of a surface that was not given, and data beside a table of counts, are refused; a class that nobody has is named", [
+    ...(await unrefused(designSpace, { "fixed and response": [[plan3, { fixed: { time: 15 }, response: 2 }], /^INVALID_OPTION: fixed and response of plots\.designSpace\(\) are options of the map/], "gridSize": [[plan3, { gridSize: 20 }], /gridSize .* is an option of the map/] })),
+    ...(await unrefused(confusion, { "a dataset": [[{ classes: ["a"], counts: [[1]] }, cal], /takes no dataset beside it/] })),
+    /"heigh" of the option classes is no class/.test((await confusion({ ids: cal.ids, labels: thirds(cal).classes }, thirds(cal), { classes: ["low", "heigh"] })).note),
+  ], [true]);
+}
+
 // --------------------------------------------------------- several responses
 
 {
@@ -3905,6 +4004,15 @@ const repeated = await pw.assessSpectralPrecision(Array.from({ length: 16 }, (_,
   check("... nor right after a later one", later[0] === later[1]);
 }
 
+{
+  // The errors that the example of plots.trajectory() draws: alone, without the laboratory values among them. Its rows say of no option that it needs "shewhart" that works with other charts.
+  const entry = text("docs/library/plots.md").split("\n## ").find((part) => part.startsWith("trajectory\n"));
+  const { figures: [drawn], error } = await run(pw, /```js\n([^]*?)```/.exec(entry)[1], { cal, template: pw.pipeline(pw.pls({ components: 3 })), folds: { folds: 5 } });
+  is("the example of plots.trajectory() draws the errors, and no reference values", [error, labels(drawn).slice(0, 2), marksOf(drawn, "points").some(({ x }) => x.length === cal.rows && x !== marksOf(drawn, "points")[0].x), drawn.panels[0].y.domain[1] < 11], [null, ["Value", "Target"], false, true]);
+  const values = Array.from(cal.y);
+  const plainOf = async (more) => JSON.stringify((await pw.plots.trajectory(values, { chart: "ewma", ...more })).info);
+  is("... whose options for every chart are not said to be of one", [/only with chart: "shewhart"/.test(entry), await plainOf({ chartReference: [1, 2, 3] }) !== await plainOf(), await plainOf({ target: 1 }) !== await plainOf(), await plainOf({ limitMultiplier: 1 }) !== await plainOf()], [false, true, true, true]);
+}
 {
   // What runs the examples of the Library sees the figures that the script cell would draw.
   const { figures, error } = await run(pw, "const f = await pw.plots.spectra(cal); plot(f, f); plot([f]);", { cal });

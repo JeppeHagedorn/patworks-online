@@ -192,16 +192,29 @@ const linesInPicture = (page, png, hex) =>
     }
     return lines;
   }, [png, hex]);
+/** The share (in %) of the columns of pixels from one share of the width to another in which something has one of these colours, or lies within `near` of it. */
+const columnsWith = (canvas, hex, from, to, near = 0) =>
+  canvas.evaluate((element, [wanted, first, last, off]) => {
+    const colour = [1, 3, 5].map((k) => parseInt(wanted.slice(k, k + 2), 16));
+    const [x, w] = [Math.round(element.width * first), Math.round(element.width * (last - first))];
+    // (Without the axis under it, and what is written there.)
+    const h = element.height - Math.round((60 * element.width) / element.clientWidth);
+    const { data } = element.getContext("2d").getImageData(x, 0, w, h);
+    let columns = 0;
+    for (let i = 0; i < w; i++) for (let j = 0; j < h; j++) if (data[4 * (j * w + i) + 3] > 200 && colour.every((v, c) => Math.abs(data[4 * (j * w + i) + c] - v) <= off)) { columns++; break; }
+    return Math.round((100 * columns) / w);
+  }, [hex, from, to, near]);
 /** Note what is written on canvases from now on ({ text, canvas width and right end in CSS px }), and how far each stroke goes up and down (in px of its canvas). */
 const listen = (page) =>
   page.evaluate(() => {
     const own = CanvasRenderingContext2D.prototype;
     const { fillText, beginPath, moveTo, lineTo, stroke } = own;
-    globalThis.canvasNotes = { texts: [], strokes: [] };
+    globalThis.canvasNotes = { texts: [], upright: [], strokes: [] };
     own.fillText = function (text, x, ...rest) {
       const { a, b, e } = this.getTransform();
       const wide = this.measureText(text).width;
-      if (!b) globalThis.canvasNotes.texts.push({ text, right: (x + (this.textAlign === "center" ? wide / 2 : this.textAlign === "right" ? 0 : wide)) + e / a, room: this.canvas.width / a });
+      if (b) globalThis.canvasNotes.upright.push(text);
+      else globalThis.canvasNotes.texts.push({ text, right: (x + (this.textAlign === "center" ? wide / 2 : this.textAlign === "right" ? 0 : wide)) + e / a, room: this.canvas.width / a });
       return fillText.call(this, text, x, ...rest);
     };
     own.beginPath = function () { this.way = 0; return beginPath.call(this); };
@@ -824,6 +837,45 @@ plot(await pw.plots.detectionPerformance(await pw.detectionPerformance([0, 0, 1,
     check(`${at}: the observed score is one line from the axis to the top`, [observed.length, observed[0]?.h > 200], [1, true]);
     check(`${at}: a detection has three panels, each with a point at the threshold or for a row`, await page.$$eval("#script-output .figure", (all) => all.at(-1).querySelectorAll("canvas").length), 3);
     check(`${at}: nothing makes the page wider than the screen`, await sideways(page), 0);
+    await page.context().close();
+  }
+});
+
+section("crowds of points, and long names of classes", async () => {
+  for (const size of [...SIZES, { viewport: { width: 390, height: 800 }, colorScheme: "light" }]) {
+    const at = `${size.viewport.width} px, ${size.colorScheme}`;
+    const colours = COLOURS[size.colorScheme];
+    const page = await go(size);
+    await listen(page);
+    await run(page, `const some = (n) => Array.from({ length: n }, (_, i) => Math.tan(1.4 * ((2 * ((i * 0.6180339887) % 1)) - 1)));
+for (const n of [100, 200, 400, 1500]) plot(await pw.plots.qq(some(n)));
+const wave = Array.from({ length: 800 }, (_, i) => Math.sin(i / 40) + 0.6 * Math.sin(97 * i * i));
+plot(await pw.plots.trajectory(wave, new pw.Dataset({ ...flat(wave, { cols: 2 }), y: Float64Array.from(wave, (v, i) => v + 0.4 * Math.sin(i * i)) }), { chart: "ewma", limitMultiplier: 50 }));
+plot(await pw.plots.residualDistribution(Array.from({ length: 3000 }, (_, i) => i / 3000), { bins: 300 }));`);
+    const drawn = [];
+    for (const k of [0, 1, 2, 3]) drawn.push(await columnsWith(await canvasOf(page, k), colours[1], 0.42, 0.64, 4));
+    check(`${at}: 100 to 1500 residuals of a Q-Q plot are seen in its middle too (${drawn.join(", ")} % of it)`, drawn.map((share) => share > 80), [true, true, true, true]);
+    const ewma = await columnsWith(await canvasOf(page, 4), colours.ink, 0.25, 0.9, 40);
+    check(`${at}: the EWMA of 800 samples with reference values is a line all along (${ewma} %)`, ewma > 97);
+    const bars = await columnsWith(await canvasOf(page, 5), colours[1], 0.35, 0.7, 4);
+    check(`${at}: narrow bars of a histogram have no gaps between them (${bars} %)`, bars > 97);
+
+    await noted(page);
+    await run(page, `const wheat = ["Alpha", "Beta", "Gamma", "Delta"].map((name) => "Wheat variety " + name + ", harvest 2025");
+const classes = [...wheat, ...wheat.slice(0, 2).map((name) => name.replace("2025", "2024"))];
+plot(await pw.plots.confusion({ classes, counts: classes.map((_, i) => classes.map((_, j) => (i === j ? 9 : 0))) }));`);
+    await canvasOf(page);
+    const { texts, upright } = await noted(page);
+    const own = (list) => [...new Set(list.filter((text) => /(Alpha|Beta|Gamma|Delta).*202[45]$/.test(text)))];
+    check(`${at}: six classes with long names have six different ones on both axes, those under it upright`, [own(texts.map(({ text }) => text)).length, own(upright).length], [6, 6]);
+    await run(page, `const many = Array.from({ length: 30 }, (_, i) => "Raw material of supplier number " + (101 + i) + " in the warehouse, last season");
+plot(await pw.plots.confusion({ classes: many, counts: many.map((_, i) => many.map((_, j) => (i === j ? 9 : 0))) }));`);
+    await canvasOf(page);
+    const numbered = await noted(page);
+    const numbers = (list) => new Set(list.flatMap((text) => /1[0-3]\d/.exec(text)?.[0] ?? [])).size;
+    // (Of so many under a narrow map every second, or third, is written.)
+    check(`${at}: ... and of 30 the number is there that tells them apart`, [numbers(numbered.texts.map(({ text }) => text)), numbers(numbered.upright) >= (size.viewport.width > 700 ? 15 : 8), numbered.upright.filter((text) => /season/.test(text) && !/1[0-3]\d/.test(text)).length], [30, true, 0]);
+    check(`${at}: nothing makes the page wider than the screen`, [await errorTexts(page), await sideways(page)], [[], 0]);
     await page.context().close();
   }
 });

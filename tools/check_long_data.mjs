@@ -320,7 +320,7 @@ const SHORT = {
   "plots.js": {
     seen: "an estimate and its intervals: a few lists, not their values", quota: "a number for each of at most 1000 groups (maxLines)", "legendOf(groups, lineOf(colours), label)": "seven groups, the others and the missing", "legendOf(colour.groups, lineOf(colours))": "seven groups, the others and the missing",
     "legendOf(colour.groups, (group) => styles.get(group))": "nine groups, the others and the missing",
-    "(rangeOf(a, b) ?? [])": "a range: two ends", "(rangeOf(...finite) ?? [])": "the same", finite: "two lists, not their values", "finite.map((list) => list.filter((v) => v > 0))": "the same",
+    "(rangeOf(...finite) ?? [])": "a range: two ends", finite: "two lists, not their values", "finite.map((list) => list.filter((v) => v > 0))": "the same",
     "Array.from({ length: cols }, (_, a) => T[i * cols + a] - model.centroids[k * cols + a])": "a number for each component",
     'legendOf(colour.groups, (group) => styles.get(group), colour.kind === "none" ? (group) => `${group} (n = ${count(group)})` : undefined)': "nine groups, the others and the missing",
     "warnings.filter((text) => !notes.includes(text))": "a warning per step", "rangeOf(x).map(Math.abs)": "a range: two ends",
@@ -343,7 +343,7 @@ const SHORT = {
   },
   "figure.js": {
     ends: "the two ends of a line", '(Array.isArray(m.shape) ? ["shape"] : [])': "one word", "row.map(({ height }) => height)": "the panels beside each other",
-    "ticks.map(Math.abs)": "the ticks of an axis", 'this.ticks("y").map(({ text }) => c.measureText(text).width)': "the ticks of an axis", over: "the ticks of an axis",
+    "ticks.map(Math.abs)": "the ticks of an axis", "this.ticks(which).map(({ text }) => c.measureText(text).width)": "the ticks of an axis", over: "the ticks of an axis",
     '(name ? [element("div", "tip-title", name)] : [])': "one part", panels: "at most 12 panels", "tables.map((table) => tableOf(table, tables.length > 1))": "the tables of a figure",
     'told.map(([label, value, whole = true]) => { const line = element("div", "tip-row"); line.append(element("span", "", label), element("strong", whole ? "number" : "", value)); return line; })': "the columns of a table beside its wide part",
   },

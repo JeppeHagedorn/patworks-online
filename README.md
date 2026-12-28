@@ -6380,7 +6380,7 @@ definition, with weights. What differs: a result of several responses asks which
 where PATworks takes the first; the axes have no unit, which the result does not know.
 
 `plot.permutation`: the scores of `permutationTest()` with the observed one and the
-critical value, the last at which p is still at most `alpha`; tried against that
+critical value: a score beyond it has p at most `alpha`. It is tried against that
 rule, score by score, as PATworks' test does. What differs: the bars run evenly from
 the lowest score to the highest, where MATLAB rounds their edges.
 
