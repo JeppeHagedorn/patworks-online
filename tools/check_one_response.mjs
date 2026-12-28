@@ -18,7 +18,13 @@
 // summarizeWorkflow() with the explained variance of pls(). Since
 // the figures (pw.plots) the `source` of spectra that a function gives back
 // names what was done to them (`preprocessing`): that is left out where it is
-// compared (asRecorded). A second round has
+// compared (asRecorded), as are the recipes that a path search has told since then
+// (withoutCandidates). A dataset whose y is too short said that its X was: that
+// sentence was recorded again. A bootstrapPLS(), a propagateSpectralUncertainty()
+// and the design of a challengeModel() name the response that they are of
+// (responseName, and responseUnit but in the design), so that a figure or a
+// comparison can refuse another: their three entries were recorded again with
+// these fields, and nothing else in them changed. A second round has
 // missingY: "omit" in every pls(), which leaves out the rows without a
 // reference: where every row has one it changes nothing either. It covers the
 // dataset itself (its own fields, JSON, copies, tables), every model and every
@@ -58,6 +64,8 @@ for (const arg of args) if (arg !== "--write" && !arg.startsWith("--show=")) thr
 let omit = false;
 /** An entry of now as the file has it: since the figures, a dataset's source also names the steps that changed its values. */
 const asRecorded = (path, text) => (/(^|\.)source$/.test(path) ? text?.replace(/,"preprocessing":\[(?:"[^"]*",?)*\]/, "") : text);
+/** A path search as the file has it: since the figures it also tells the recipes that it tried (check_responses.mjs holds these). */
+const withoutCandidates = async (search) => (({ candidates: _, ...rest }) => rest)(await search);
 const pw = { ...api, pls: (options) => api.pls(omit ? { ...options, missingY: "omit" } : options) };
 const wasm = (name) => readFileSync(`${root}web/pkg/${name}_bg.wasm`);
 const { engine: VERSION } = await pw.load({ module: wasm("patworks_wasm"), extra: wasm("patworks_extra"), more: wasm("patworks_more") });
@@ -307,8 +315,8 @@ const RESULTS = {
     });
   },
   randomSearch: () => pw.randomSearch(({ k }) => P(pw.pls({ components: k })), { k: [1, 2, 3, 4] }, cal, { numCandidates: 2, seed: 4, ...folds }),
-  plsPathSearch: () => pw.plsPathSearch([[], [pw.snv()]], [1, 2, 3], cal, folds),
-  plsdaPathSearch: () => pw.plsdaPathSearch([[], [pw.snv()]], [1, 2], cal, folds),
+  plsPathSearch: () => withoutCandidates(pw.plsPathSearch([[], [pw.snv()]], [1, 2, 3], cal, folds)),
+  plsdaPathSearch: () => withoutCandidates(pw.plsdaPathSearch([[], [pw.snv()]], [1, 2], cal, folds)),
   nestedValidate: () => pw.nestedValidate(search(), new pw.Dataset({ ...cal, groups: null }), { foldIds: cal.ids.map((_, i) => Math.floor(i / 8) + 1), inner: { method: "venetian", folds: 3 } }),
   permutationTest: () => pw.permutationTest(plain(), cal, { cv: folds, numPermutations: 5, seed: 3 }),
   "permutationTest, refitted here": () => pw.permutationTest(P(pw.snv(), pw.lssvm()), cal, { cv: folds, numPermutations: 3, seed: 3 }),

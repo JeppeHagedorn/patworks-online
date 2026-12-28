@@ -968,7 +968,7 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
    * errorAction ("record"), groups (labels, the name of a column, or true: an
    * error if a fold or a split puts one group in training and test), weights,
    * onProgress. Returns results (one row per recipe and count, recipe-major: candidate, components, score, meanScore, pooledScore,
-   * foldScores, rank, status, error), bestIndex, bestCandidate,
+   * foldScores, rank, status, error), candidates (the recipes), bestIndex, bestCandidate,
    * bestNumComponents, bestScore, bestCV, bestEstimator, optimalIndex,
    * optimalNumComponents, optimalScore, atUpperComponentLimit, and the split.
    * Several responses are predicted and scored together.
@@ -1034,6 +1034,7 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
       return {
         ...rest,
         results: rows.map(({ parameters, ...r }) => r),
+        candidates: candidates.map((steps) => Object.freeze(steps.slice())),
         scoreTolerance: tolerance ?? null,
         bestIndex: best,
         bestCandidate: chosen.candidate,
@@ -1198,6 +1199,9 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
       const named = { responseNames: responseNames.slice(), responseUnits: responseUnits.slice() };
       Object.assign(result, named);
       for (const of of [result.oobPrediction, result.queryPrediction]) if (of) Object.assign(of, { cols: responseNames.length, ...named });
+    } else if (kind === "pls" && responseNames[0]) {
+      const named = { responseName: responseNames[0], responseUnit: responseUnits[0] ?? "" };
+      for (const of of [result, result.oobPrediction, result.queryPrediction]) if (of) Object.assign(of, named);
     }
     result.seconds = (performance.now() - started) / 1000;
     return result;
@@ -1244,7 +1248,8 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
    * formula of one response, not the pooled one of vip()), and mean, median,
    * lower, upper, residuals and nominal a value for each, row by row, `cols`
    * wide. oobPrediction.rmse is the mean over the responses, rmsePerResponse
-   * has each; responseNames and responseUnits are those of the dataset. The
+   * has each; responseNames and responseUnits are those of the dataset (of one
+   * that has a name, responseName and responseUnit). The
    * refits use the algorithm of pls().
    *
    * Spectra with gaps (NaN), queryX too, need fittedImputerStep() as the
@@ -1443,6 +1448,7 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
         scoreTolerance: summary.scoreTolerance,
         classes: summary.classes,
         results,
+        candidates: candidates.map((steps) => Object.freeze(steps.slice())),
         bestIndex: summary.bestIndex,
         bestCandidate: best.candidate,
         bestSteps,

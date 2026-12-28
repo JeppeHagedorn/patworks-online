@@ -114,7 +114,28 @@ const DIFFERS = {
   "imputedCrossValidate.scoring": "left out, there is no score beside the RMSE",
   "imputedCrossValidate.aggregation": "as for scoring",
   "pairedModelComparison.responseNames": "the names Response 1, Response 2, ... are filled in, which PATworks does later",
-  ...Object.fromEntries(["spectra+SpectraPlot", "scores+ScoresPlot+addConfidenceEllipse", "predicted+PredictedVsActualPlot"].map((name) => [`${name}.title`, "none stands for the title of the figure, which is that of PATworks (tools/check_plots.mjs)"])),
+  ...Object.fromEntries(["spectra+SpectraPlot", "scores+ScoresPlot+addConfidenceEllipse", "predicted+PredictedVsActualPlot", "correlation", "loadings+LoadingsPlot", "loadingsHeatmap", "scree+ExplainedVariancePlot", "biplot", "correlationLoadings", "coefficients", "importance", "contributions", "stability", "regions+FeatureSelectionPlot", "bootstrap+plotBootstrapCI", "splits+plotCVSplits", "cvSchemes", "cvCurve", "candidates+plotPLSComponentSelection", "searchPath", "tuning", "screening+ScreeningRatioPlot+ScreeningInspector", "preprocessing+PreprocessingInspector", "pipeline", "shapley+plotImportance", "effects", "embedding", "multiwayLoadings", "plotTargetDetection", "plotMethodPerformance", "residuals+YResidualsPlot+plotRegressionResiduals", "blandAltman", "QQPlot", "ResidualDistributionPlot", "intervals", "innerRelation+InnerRelationsPlot", "outlierMap", "distances+DistancesPlot", "LatentDiagnosticsPlot", "RegressionInfluencePlot", "OutlierTriagePlot", "InfluenceExplorer", "plotMCCVOutliers", "comparison+plotPairedModelComparison", "permutation", "classScores", "confusion", "DetectionPerformancePlot", "trajectory", "plotResidualControlChart", "transfer", "plotSpectralRegistration", "designSpace+plotDesignSpace", "landscape", "plotChallenge", "plotSpectralPrecision"].map((name) => [`${name}.title`, "none stands for the title of the figure, which is that of PATworks (tools/check_plots.mjs)"])),
+  "loadings+LoadingsPlot.components": "none stands for the first three, as in plot.loadings; LoadingsPlot draws one",
+  "scree+ExplainedVariancePlot.threshold": "off unless it is given, as plot.scree has none",
+  "shapley+plotImportance.sample": "the first of them, as plot.shapley fills in later",
+  "coefficients.response": "a name; none stands for the only response, and of several one must be named",
+  "screening+ScreeningRatioPlot+ScreeningInspector.colorBy": "the name of the column, as in plot.screening; \"components\" of ScreeningRatioPlot is taken too",
+  "correlation.response": "as for coefficients",
+  "residuals+YResidualsPlot+plotRegressionResiduals.response": "as for coefficients",
+  "blandAltman.response": "as for coefficients",
+  "QQPlot.response": "as for coefficients",
+  "ResidualDistributionPlot.response": "as for coefficients",
+  "intervals.response": "as for coefficients",
+  "distances+DistancesPlot.response": "as for coefficients",
+  "RegressionInfluencePlot.response": "as for coefficients",
+  "OutlierTriagePlot.response": "as for coefficients",
+  "trajectory.response": "as for coefficients",
+  "plotResidualControlChart.response": "a number from 1; none stands for the only response, and of several one must be given",
+  "designSpace+plotDesignSpace.response": "as for plotResidualControlChart",
+  "bootstrap+plotBootstrapCI.threshold": "none stands for 1 with the VIP; plot.bootstrap takes no notice of it for the others, as plotBootstrapCI does",
+  "residuals+YResidualsPlot+plotRegressionResiduals.addConfidenceBand": "false draws none, as the empty default there",
+  "QQPlot.addConfidenceBand": "the same",
+  "innerRelation+InnerRelationsPlot.components": "the first, as Component of plot.innerRelation; InnerRelationsPlot draws all",
   "plsdaPathSearch.seed": "the random folds of the port start from 0, as those of its crossValidate()",
   ...Object.fromEntries(["RandomForest regression.maxDepth", "RandomForest regression.maxNumSplits", "RandomForest classification.maxDepth", "RandomForest classification.maxNumSplits", "GradientBoosting regression.maxNumSplits", "GradientBoosting classification.maxNumSplits"].map((option) => [option, "null stands for no limit, as Inf there"])),
   "StreamingRX.updateLimit": "none stands for no such limit, as Inf there",
@@ -144,13 +165,15 @@ function sourceFaults(built, only = null) {
   return { same, faults };
 }
 
-/** Everything an example gave: what it printed, listed and drew, and what the call it is about gave back. Numbers to the last bit; no addresses in the engine's memory, and no times taken. */
+/** Everything an example gave: what it printed, listed and drew, and what the call it is about gave back. Numbers to the last bit; no addresses in the engine's memory, no times taken, and not when a report was made: two of them can lie on both sides of a second. */
+const STARTED = Date.now() - 1000;
 function outcome(done) {
   const seen = new Set();
   // (what a result repeats of its options, as a step or a template does, says nothing of what they do)
   return JSON.stringify([done.text, done.tables, done.plots, done.figures, done.calls.map(({ result }) => (result?.op ? null : result))], (key, value) => {
     if (/ptr|handle|^_|^(?:options|seconds)$/.test(key) || typeof value === "function") return undefined;
     if (typeof value === "number") return Object.is(value, -0) ? "-0" : Number.isFinite(value) ? value : String(value);
+    if (typeof value === "string") return value.replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ/g, (time) => (Date.parse(time) >= STARTED ? "now" : time));
     if (value === null || typeof value !== "object") return value;
     if (seen.has(value)) return "seen";
     seen.add(value);
@@ -256,6 +279,15 @@ const SHOWN_BY = {
   "pairedModelComparison.numBootstraps": "const cv = await pw.crossValidate(template, cal, folds); await pw.pairedModelComparison(cal, cv, cv, {});",
   // A limit on the lines of a figure, which no small study reaches.
   "spectra+SpectraPlot.maxLines": 'const rows = Array.from({ length: 500 }, (_, i) => i % cal.rows); await pw.plots.spectra(new pw.Dataset({ name: "many", axis: cal.axis.slice(0, 3), X: Float64Array.from(rows.flatMap((i) => Array.from(cal.X.subarray(i * cal.cols, i * cal.cols + 3)))), y: new Float64Array(500), ids: rows.map((_, i) => `S${i}`), roles: rows.map(() => "calibration"), sourceRows: rows.map((_, i) => i) }), {});',
+  "candidates+plotPLSComponentSelection.topK": `const results = Array.from({ length: 60 }, (_, k) => ({ candidate: k, parameters: { window: Math.floor(k / 2), components: (k % 2) + 1 }, score: 1 + ((k * 7) % 60) / 60, status: "passed" }));
+    plot(await pw.plots.candidates({ results, bestIndex: 0, scoring: "rmse", direction: "minimize" }, undefined, {}));`,
+  "searchPath.topK": `const results = Array.from({ length: 60 }, (_, k) => ({ candidate: k, parameters: { window: Math.floor(k / 2), components: (k % 2) + 1 }, score: 1 + ((k * 7) % 60) / 60, status: "passed" }));
+    plot(await pw.plots.searchPath({ results, bestIndex: 0, scoring: "rmse", direction: "minimize" }, {}));`,
+  "searchPath.maxNodes": `const results = Array.from({ length: 60 }, (_, k) => ({ candidate: k, parameters: { window: Math.floor(k / 2), components: (k % 2) + 1 }, score: 1 + ((k * 7) % 60) / 60, status: "passed" }));
+    plot(await pw.plots.searchPath({ results, bestIndex: 0, scoring: "rmse", direction: "minimize" }, {}));`,
+  // The example has fewer samples than lines may be drawn, and none that is new to its map.
+  "effects.maxICE": "const ice = Array.from({ length: 300 }, (_, i) => [i, i + 1]); plot(await pw.plots.effects({ grid: [1, 2], partialDependence: [150, 151], ice, feature: 0, referenceCount: 300 }, undefined, {}));",
+  "embedding.showReference": "const half = cal.ids.map((_, i) => i).filter((i) => i % 2); const map = await pw.umap({ numNeighbors: 3, maxIterations: 20 }).fit(cal.take(half)); plot(await pw.plots.embedding(map, cal, {}));",
   // Four runs, of which one is measured twice.
   "joinSpectra.replicates": `const plan = await pw.doe.design(pw.doe.factorSchema(["a", "b"]), {});
     const ids = pw.doe.planRunSheet(plan).runs.map(({ RunID }) => RunID);
@@ -741,8 +773,8 @@ const unseen = (names, unit) => ({
 const ON_LITTLE = {
   "beer, one class of a single sample": { ...unseen("special", "samples"), SIMCA: [`special: ${UNSEEN} samples of a class`, "these folds cannot judge it"] },
   // (here the question is whether a sample is of class A; the others are in two batches)
-  "whole: each class one batch": { ...unseen("class A, class B, class C", "batches"), detectionPerformance: [`no threshold. class A: ${UNSEEN} batches of a class`] },
-  "whole: each of two classes one batch": { ...unseen("class A, class B", "batches"), detectionPerformance: [`no threshold. class A, class B: ${UNSEEN} batches of a class`], DiscriminantAnalysis: [`class A, class B: ${UNSEEN} batches of a class`, "one of the training sets holds a single class", "20 right in the calibration, unknown in cross-validation"], SVMDA: [`class A, class B: ${UNSEEN} batches of a class`, "one of the training sets holds a single class"], "GradientBoosting classification": [`class A, class B: ${UNSEEN} batches of a class`, "cannot be judged on these folds"] },
+  "whole: each class one batch": { ...unseen("class A, class B, class C", "batches"), confusion: [`class A, class B, class C: ${UNSEEN} batches of a class`], DetectionPerformancePlot: [`no curve. class A, class B, class C: ${UNSEEN} batches of a class`], detectionPerformance: [`no threshold. class A: ${UNSEEN} batches of a class`] },
+  "whole: each of two classes one batch": { ...unseen("class A, class B", "batches"), confusion: [`class A, class B: ${UNSEEN} batches of a class`], DetectionPerformancePlot: [`no curve. class A, class B: ${UNSEEN} batches of a class`], detectionPerformance: [`no threshold. class A, class B: ${UNSEEN} batches of a class`], DiscriminantAnalysis: [`class A, class B: ${UNSEEN} batches of a class`, "one of the training sets holds a single class", "20 right in the calibration, unknown in cross-validation"], SVMDA: [`class A, class B: ${UNSEEN} batches of a class`, "one of the training sets holds a single class"], "GradientBoosting classification": [`class A, class B: ${UNSEEN} batches of a class`, "cannot be judged on these folds"] },
   "24x3 filter instrument": { ColumnTransformer: ["whose derivative is 0"] },
   "24x4 filter instrument": { ColumnTransformer: ["whose derivative is 0"], modelContributions: ["Q is 0: the model has as many components"] },
   "24x5 filter instrument": { ColumnTransformer: ["a derivative in the second half"] },

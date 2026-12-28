@@ -746,6 +746,11 @@ section("3. API contract and timings");
   const reversed = new pw.Dataset({ ...test, axis: Float64Array.from(test.axis).reverse(), X: Float64Array.from({ length: test.X.length }, (_, k) => test.X[Math.floor(k / p) * p + (p - 1 - (k % p))]) });
   const restored = await fs.transform(reversed);
   check("FeatureSchema on beer: reversed columns restored, axis and unit the calibration's", worst(restored.X, test.X) === 0 && worst(restored.axis, test.axis) === 0 && restored.axisUnit === cal.axisUnit);
+  {
+    const fromZero = new pw.Dataset({ ...test, axis: Float64Array.from(test.axis, (_, j) => j) });
+    const names = (await pw.featureSchema().fit(fromZero)).featureNamesOut();
+    check("FeatureSchema: a channel at 0 is x_0", names.slice(0, 2).join() === "x_0,x_1");
+  }
   await fails("FeatureSchema strict on reversed beer", async () => (await pw.featureSchema().fit(cal)).transform(reversed), "patworks:io:FeatureAxis");
   // FeatureSchema takes nonempty spectra, finite or NaN, at fit and at
   // transform (missingMatrix through acceptsMissingX and

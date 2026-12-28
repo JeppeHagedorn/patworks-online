@@ -144,6 +144,11 @@ const rebuilt = (s, id) => pw.pipeline(...Object.values(s.plan[s.models[id].pipe
   s.bestEstimator.dispose();
   // PATworks' summary advises nestedValidate, which cannot take a screen: a difference on purpose.
   check(`the summary advises a test set: "${s.summary.slice(0, 60)}..."`, /separate test set/.test(s.summary) && !/nestedValidate/.test(s.summary) && /^Screened 12 pipelines x 4 LV counts = 48 PLS-DA models \(48 passed\), 3 classes\. Chosen: model \d+ \(/.test(s.summary), s.summary);
+  // A screen that finds every class again has an error of 0, written so.
+  const apart = pw.datasets.withClasses(d, d.ids.map((_, i) => (i % 2 ? "a" : "b")));
+  const X = Float64Array.from(apart.X, (v, k) => v + (Math.floor(k / d.cols) % 2 ? 50 * Math.sin(k % d.cols) : 0));
+  const right = await pw.screenPLSDA({ a: [null] }, [1], new pw.Dataset({ ...apart, X }), { folds: 4 });
+  check("the error 0 of a screen without a mistake is written 0", right.bestScore === 0 && / CV balanced error 0, accuracy 1, /.test(right.summary), right.summary);
 }
 {
   const d = noisier(spectra(36, 40, 7));

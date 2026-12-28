@@ -3145,7 +3145,9 @@ ends. Before, rounding (2·10⁻¹⁶) could stay in the last channel of a spect
 whose last two corners differ by more than a factor 2 or in sign, as after SNV or
 MSC; of the beers as measured none did. In the spectra this is nothing, but what divides each
 channel by its standard deviation made a predictor of full size of it:
-`standardScale()`, `lssvm()`, `svr()` and `gaussianProcess()`. **Such a model, run
+`standardScale()`, `lssvm()`, `svr()`, `gaussianProcess()`, `svmda()` and `oneClassSvm()`, and with
+`scale: true` `mlr()`, `pcr()`, `huberPls()`, `kernelPls()`, `locallyWeightedPls()`, `simca()` and the two k-NN models,
+and `vastScale()` and `featureModeScale()` by a spread or a size of each channel. **Such a model, run
 again from an old script, recipe or saved study, gives other numbers than before.** On beer,
 RMSECV of 5 folds after `snv()` and `rubberband()`:
 
@@ -3158,12 +3160,23 @@ RMSECV of 5 folds after `snv()` and `rubberband()`:
 | `gaussianProcess()` | 0.4061 | 0.4043 |
 | `standardScale()`, `pls({ components: 4 })` | 3.6796 | 4.5416 |
 
-Predictions of the test beers move by up to 0.09 % extract, after `msc()` too. The
-numbers of now are the right ones, also where they are worse: without the last
+With the models of the table predictions of the test beers move by up to 0.09 % extract, after `msc()` too.
+`standardScale()` before `robustPls()` moves them far more: by up to 0.6 with 3 components
+and more than 5 with 1, and the RMSECV with 4 goes from 2.8 to 19.1. Of `svmda()` and
+`oneClassSvm()` the values change in the fourth or fifth decimal. The numbers of now are the right ones, also where they are worse: without the last
 channel every one of these models gives the same, and gave it before. The lower ones came from a
 channel that holds nothing but rounding. `pls()` and `pcr()` without a scaler, and
-`pls({ scale: true })`, give what they gave. The page does not say this when it
-opens a study from before.
+`pls({ scale: true })`, give what they gave.
+
+The page and the Monitoring view say this, as of the linear baseline above, when they open an
+analysis from before whose numbers differ: as the cause where `snv()` or `msc()` comes
+before the rubber band (the Monitoring view then gives no alarm), as a possible one where
+the spectra decide it, which is so for the controls too, whose rubber band comes first, or a
+step beside the rubber band does (another baseline before it, an orthogonal filter after it). A
+study whose model was locked before says that its test result can differ. The
+corrections, each with its date and the engines published before it, are `CORRECTIONS` in
+`web/analysis.js`. `tools/check_saved_analyses.mjs` opens four analyses that the page of
+before saved, `tools/check_gaps_page.mjs` tries the chains, the Monitoring view and the lock.
 
 ### Flat spectra
 
@@ -3362,7 +3375,9 @@ options (camelCase), defaults, rules and error identifiers:
   when not given), with its own references; a channel that is not required must
   move none of them. **compareChallenges** disqualifies a procedure that
   fails any size in the mandatory range, then orders the qualified ones by
-  nominal RMSEP.
+  nominal RMSEP. Two challenges of different responses, of models of one or of several, are refused, by their references or,
+  without any, by their names, which may differ in capitals unless a model has
+  both ("CO" and "Co").
 - **spectralDistance** keeps PATworks' scaling safeguards (norms scaled by
   the largest magnitude, binary rescaling before centring and in the
   Mahalanobis geometry, the half-angle formula), so magnitudes from 10⁻²⁵⁰
@@ -3382,7 +3397,9 @@ options (camelCase), defaults, rules and error identifiers:
 - **modelContributions** splits Q (the residual spectrum) and T² (the
   normalized scores times the orthonormal polar factor of the loadings, with
   N − 1 score variances) over the model-input variables, for `pls()` and
-  `pcr()` pipelines, of several responses too; **plsInnerRelations** gives the X and response scores
+  `pcr()` pipelines, of several responses too, and for `plsda()`, whose PLS is
+  that of its class indicators (`check_plsda.mjs` holds the two to each other,
+  and the sums to `diagnostics()`); **plsInnerRelations** gives the X and response scores
   of each latent variable of a `pls()` pipeline from the observed responses.
 - **mccvOutlierMap** refits the template (a component count, or a pipeline
   ending with `pls()`, `pcr()` or `mlr()`, every step refitted on each
@@ -6388,9 +6405,68 @@ plot(await pw.plots.scores(model, beer, { colorBy: "role" }));               // 
 plot(await pw.plots.scores(model, { components: [1, 3] }));                  // without a dataset: the samples it was fitted on
 plot(await pw.plots.scores(model, beer, { colorBy: "role", ellipse: "group", confidence: 0.9 }));
 
+plot(await pw.plots.correlation(cal, { exclude: [1400, 1500] }));            // r of each wavelength with the response
+plot(await pw.plots.loadings(model, cal, { components: [1, 2, 4] }));        // or kind: "weights"
+plot(await pw.plots.loadingsHeatmap(model, cal, { normalize: "component" }));   // many components as a map
+plot(await pw.plots.scree(model, { threshold: 0.95 }));                      // what each component explains of X and Y
+plot(await pw.plots.biplot(model, beer, { colorBy: "role", maxVariables: 12 }));   // samples and variables
+plot(await pw.plots.correlationLoadings(model, cal, { highlight: [1160, 1330] }));  // how much of each wavelength two components explain
+
+plot(await pw.plots.coefficients(model, cal));                               // the regression vector
+plot(await pw.plots.importance(model, cal, { method: "sr" }));               // selectivity ratio; without the option VIP with its line at 1
+plot(await pw.plots.contributions(model, beer, { row: "T3" }));              // where in the spectrum the Q of a sample comes from; or statistic: "t2"
+const choose = await pw.plsSelectionWorkflow({ topK: 40 });                  // the 40 with the highest VIP
+plot(await pw.plots.stability(await pw.selectionStability(choose, cal), cal));   // how often each was chosen in parts of the samples
+plot(await pw.plots.regions(await pw.carsSelect(cal), cal));                 // the ranges that a selection kept, over the mean spectrum
+plot(await pw.plots.bootstrap(await pw.bootstrapPLS(4, cal), cal, { quantity: "coefficients" }));   // an estimate with its intervals
+
 plot(await pw.plots.predicted(model, beer));                                 // calibration and test, with RMSEC and RMSEP
 const cv = await pw.crossValidate(template, cal, { folds: 10 });
 plot(await pw.plots.predicted({ calibration: model, "cross-validation": cv }, cal));   // RMSEC and RMSECV
+
+const day = cal.ids.map((_, i) => `day ${Math.floor(i / 5) + 1}`);            // or the name of a column: "group"
+plot(await pw.plots.splits(cv, cal, { groupBy: day }));                      // who trains and who is tested in every fold; which batches are torn
+plot(await pw.plots.cvSchemes(cal, ["venetian", "contiguous", "group"], { groupBy: day }));   // several designs beside each other
+plot(await pw.plots.cvCurve(cv, cal));                                       // RMSECV and RMSEC over the number of components
+const search = await pw.plsPathSearch([[], [pw.snv()]], [1, 2, 3, 4, 5, 6], cal, { folds: 5 });
+plot(await pw.plots.candidates(search, cal));                                // a line for each recipe
+plot(await pw.plots.searchPath(search));                                     // which choices led to the model
+plot(await pw.plots.tuning(search, cal, { parameters: "components" }));      // the score over one setting, or two as a map
+plot(await pw.plots.screening(await pw.screenPLS(stages, [1, 2, 3, 4], cal), cal, { panels: "all" }));   // error against RMSECV / RMSEC
+plot(await pw.plots.preprocessing(model, beer, { colorBy: "role" }));        // the spectra after every step
+plot(await pw.plots.pipeline(model, cal, { predictions: cv }));              // the steps as boxes, with the errors
+plot(await pw.plots.shapley(parts, cal, { view: "sample", sample: "C3" }));  // what each band adds to one prediction
+plot(await pw.plots.effects([pdp, ale], cal));                               // the prediction over one variable
+plot(await pw.plots.embedding(await pw.umap().fit(cal), beer.role("test"), { showReference: true }));    // new samples on a map
+plot(await pw.plots.multiwayLoadings(parafac, { mode: 2, axisLabel: "Emission (nm)" }));
+plot(await pw.plots.targetDetection(detection, { target: "polymer" }));      // score, decision and Q of an image
+plot(await pw.plots.methodPerformance(assessment));                          // error by level, SD by scope
+plot(await pw.plots.residuals(cv, cal, { limits: true }));                   // bias ± 2 SD; versus: "order", "time", "reference"
+plot(await pw.plots.blandAltman(cv, cal));                                   // or two lists of numbers: two methods
+plot(await pw.plots.qq(cv, cal, { addConfidenceBand: true }));               // or a list of residuals
+plot(await pw.plots.residualDistribution(cv, cal, { bins: "fd" }));
+plot(await pw.plots.intervals(await pw.splitConformal(template).fit(cal), beer.role("test")));
+plot(await pw.plots.innerRelation(model, beer, { components: [1, 2] }));     // t against u
+plot(await pw.plots.outlierMap(model, beer, { colorBy: "role" }));            // T² against Q with their limits
+plot(await pw.plots.distances(model, beer, { statistic: "q" }));              // a bar for each sample; or "t2", "cooks"
+plot(await pw.plots.latentDiagnostics(model, beer, { components: 2 }));      // with the first two alone
+plot(await pw.plots.regressionInfluence(model, cal, { method: "refit" }));   // Cook's distance; residual over leverage
+plot(await pw.plots.outlierTriage(model, beer));                             // what is the matter with which sample
+plot(await pw.plots.influence(model, beer, { samples: ["T3", "C1"] }));     // where in the spectrum it comes from
+plot(await pw.plots.mccvOutliers(await pw.mccvOutlierMap(4, cal)));
+plot(await pw.plots.comparison(paired, { view: "groups" }));                   // of pw.pairedModelComparison()
+plot(await pw.plots.permutation(test, { alpha: 0.01 }));                       // of pw.permutationTest()
+plot(await pw.plots.classScores(simca, kinds, { classes: ["low", "high"] }));  // the Coomans plot
+plot(await pw.plots.confusion(simca, kinds));
+plot(await pw.plots.detectionPerformance(detected));                           // of pw.detectionPerformance()
+plot(await pw.plots.trajectory(model, beer, { chart: "shewhart" }));           // over the column Time, or the order
+plot(await pw.plots.residualControlChart(charted));                            // of chart.update(residuals)
+plot(await pw.plots.transfer(first, second, transferred));                     // two instruments
+plot(await pw.plots.spectralRegistration(registration, raman, { row: "S1" }));
+plot(await pw.plots.designSpace(plan, surface));                               // of pw.doe; also of designSpaceMC()
+plot(await pw.plots.landscape(eem, { sample: 1, contours: 6 }));               // a matrix, or a sample of three-way data
+plot(await pw.plots.challenge(challenged));                                    // of pw.challengeModel()
+plot(await pw.plots.spectralPrecision(precision));                             // of pw.assessSpectralPrecision()
 ```
 
 PATworks' plots (`patworks.plot`, `patworks.plotting`), one after the other: the
@@ -6405,7 +6481,10 @@ are groups, other numbers a scale, and what is missing is grey. (`ColorMode` of
 are those of the page (calibration, validation and test each keep theirs), in
 both themes; seven groups of lines have a colour, those beyond are grey
 together. Points of two groups can lie side by side, so they have three colours
-and four shapes, for nine groups. A limit is dashed.
+and four shapes, for nine groups. A limit is dashed. A name that has no room is
+cut so that it still says which one it is; under an axis such names stand upright.
+Where several samples of a map of splits share a pixel, their colours are mixed,
+and the axis says how many do.
 
 The picture needs no figure on the page: `figurePNG(figure, { width: 800, theme:
 "light" })` of `web/figure.js` is a promise of it (a `Blob`), also in a worker.
@@ -6440,9 +6519,88 @@ of the limit), the ellipse Matplotlib drew comes out to 10⁻¹², and on beer t
 limits at 95 and 99 %, the samples outside and the ellipses are those of SciPy.
 Not compared with MATLAB. What differs: the options `Labels`, `ColorLabel` and
 others that only write a label are refused; the radius of an ellipse is given as
-`confidence`, not as `NStd`; `plsda()` keeps no share of Y, so its axes say that
-of X alone; `huberPls()` keeps no scores of its calibration, and has no limit;
+`confidence`, not as `NStd`; `huberPls()` keeps no scores of its calibration, and has no limit;
 of more than 20,000 samples so many are drawn, evenly spread in each group.
+
+`plot.loadings`, `plotting.LoadingsPlot`, `plot.loadingsHeatmap`, `plot.scree`,
+`plotting.ExplainedVariancePlot`, `plot.correlation`, `plot.biplot` and
+`plot.correlationLoadings`: what a model is made of. They take `pls()`, `pcr()`,
+`plsda()` and `pw.pca()`; the loadings also `robustPls()` and a rotated, sparse or
+robust PCA. The dataset, on the axis of the model, names the axis and gives the
+samples; `correlationLoadings()` needs the one the model was fitted on, or one
+like it. The variables are those that reach the model, at their places on the
+axis; where a selection left some out, a line has a gap and a map is open. Named
+ones, such as measured properties or computed features, have their names, and more
+than 40 that stand in no order on an axis are numbered. What PATworks' tests
+state holds, to their limits; the lines and sums are those that Matplotlib drew;
+and on beer correlations (with gaps too), loadings, weights, explained shares,
+correlation loadings and the biplot are NumPy's, by singular values and by a
+NIPALS of its own, to 10⁻¹³. The loadings of `plsda()` are those that its scores
+and the spectra ask for, XᵀT(TᵀT)⁻¹. Not compared with MATLAB. What differs: a map
+is blue below zero and red above it, not orange and blue; `loadings()` draws at
+most seven components; a response that does not vary has no correlation, where
+rounding could give PATworks one; `highlight` takes names and places on the axis,
+not indices; `threshold` of `scree()` is off unless it is given; the samples of a
+biplot are named by a tap, not by `Labels`.
+
+`plot.coefficients`, `plot.importance`, `plot.contributions`, `plot.stability`,
+`plot.regions`, `plotting.FeatureSelectionPlot`, `plot.bootstrap` and
+`plotting.plotBootstrapCI`: what a model uses of the spectrum. The numbers are
+those of the engine (`fitted.coef`, `vip()`, `selectivityRatio()`,
+`modelContributions()`, `selectionStability`, `bootstrapPLS`), bit for bit, on
+the variables that reach the model, with a gap where others were left out. What
+PATworks' tests state holds within their limits, for the same made-up spectra
+with NumPy's noise; on beer a PLS after SNV has the regression vector, VIP,
+selectivity ratio and the shares of Q and T² of a NIPALS written in NumPy, to
+10⁻¹³ of their size; the regression vector of all eight kinds of model that have
+one gives their predictions; and the regions that `FeatureSelectionPlot` leaves
+out are those that Matplotlib drew. Not compared with MATLAB. What differs: a
+model of several responses shows the one that `response` names, and is refused
+without it; the intercept in `info` of a `predictorEnvelope()` is the one that
+goes with its coefficients, not the prediction at the mean spectrum; the average
+of `contributions()` says of which samples it is; `bootstrap()` counts what
+stays clear for each variable by itself and for all together, with simultaneous
+bands in grey; `regions()` tells of a search how many of its intervals were
+chosen, not their numbers; and columns in `info` (`stableIndices`, `regions`)
+count from 0, as everywhere in `pw`.
+
+Plans and searches (`splits`, `cvSchemes`, `cvCurve`, `candidates`, `searchPath`,
+`tuning`, `screening`, `pipeline`, `preprocessing`) read results and compute
+little of their own. What PATworks' tests state of them holds, on their made-up
+results and on made-up spectra with NumPy's noise; RMSEC and RMSECV of beer after
+SNV with 1 to 6 components are those of a NIPALS in NumPy to 10⁻¹³ of their size;
+the last panel of `preprocessing` is what reached the model, bit for bit, also
+behind a selection or a filter that learns from the response. Not compared with
+MATLAB. What differs: rows, folds and candidates of `info` count from 0, as in
+the results. A search has the names of the steps it tried as `candidates` beside
+its results, which the figures take for their lines. `preprocessing` fits the
+steps again on the calibration samples, since a fitted pipeline keeps only their
+end, and refuses samples that do not give what the model saw. `pipeline` stands
+upright from four boxes on (PATworks: more than six steps), has no small spectra
+in it, and lists the error of every response. `tuning` puts the values of a map
+side by side where they are so uneven that a cell could not be seen. `candidates`
+calls a line by a number together with its setting, `window=9` (PATworks: `9`). A
+model or a result of one response beside the reference values of another is
+refused, and so is a changed copy of the samples of a search in `cvCurve`. An unfitted
+pipeline is refused, as there. Checked by `tools/check_plots.mjs`, and what is
+drawn by `tools/check_figures_page.mjs`.
+
+Results of the later families (`shapley`, `effects`, `embedding`,
+`multiwayLoadings`, `targetDetection`, `methodPerformance`) are drawn as they
+are. What PATworks' tests state holds, each on a real result of the function it
+belongs to: Shapley values of a linear function are those computed by NumPy, its
+partial dependence spans the slope times the values, the map of a detection has
+every pixel in its row and column. The share of neighbours of the same group is
+that of NumPy with every distance sorted. Not compared with MATLAB. What
+differs: `shapley` also stands for `explain.plotImportance`, takes a sample by
+its name or its number, and calls a band without a name by where it lies;
+`effects` names a variable by its place on the axis, since columns count from 0
+here; of more than `maxICE` samples it draws some spread over all, not the
+first; `embedding` knows the samples of the map by the same numbers (PATworks:
+to 10⁻¹⁰), and counts neighbours for up to 20,000; `multiwayLoadings` takes its
+axis from the labels of the array; `targetDetection` colours its points by the
+decision. The explained response is named, and results of different responses are
+not drawn on one axis. Checked by `tools/check_plots.mjs`.
 
 `plot.predicted` and `plotting.PredictedVsActualPlot`: predicted against
 reference values, on axes that are equal, with the line where both are the same,
@@ -6470,6 +6628,181 @@ every model that predicts several, a `predictionEnsemble()`, a `splitConformal()
 `biasCorrected()` among them; of a `multiBlockRegressor()` give what `predict(blocks)`
 gave. (Spectra and the scores of a PCA are drawn as they are, and `colorBy` takes
 the name of any response.)
+
+`plot.residuals`, `plotting.YResidualsPlot` and
+`plotting.plotRegressionResiduals`: predicted minus reference of one set, over
+the prediction, the reference, the order, a column of times or numbers of your
+own; or, of what `regressionStatistics()` gives, a panel for each cohort. The
+limits are the bias ± 2 standard deviations (n − 1); `addConfidenceBand` is the
+band of `YResidualsPlot`, around zero and with n. What PATworks' tests state
+holds, points and bands are those of Matplotlib to 2·10⁻¹², and bias, deviation,
+limits and the samples outside are NumPy's on beer. Not compared with MATLAB.
+What differs: a dataset with calibration and test samples is drawn as one set,
+as in PATworks, but a note says that the numbers are of both together; a band
+draws no dashed edges; statistics of several responses ask which one.
+
+**Several responses in the figures.** A model of several shows its scores,
+loadings, distances, contributions, VIP and inner relations as one of one does:
+they are those of all responses together. A figure of one response asks which when
+there are several and none is named, `{ response: "Fat" }`, where PATworks takes
+the first (`predicted()` does too, and says which): `residuals`, `blandAltman`,
+`qq`, `residualDistribution`, `intervals`, `trajectory`, `coefficients`,
+`correlation`, the RMSE in `cvCurve`, and of
+what a reference value has part in `distances` with `"cooks"`,
+`regressionInfluence` and `outlierTriage`, which need the references of all. Where
+the model or the data have one alone, the other side is found by its name, in
+capitals or not, never by its place. A screen or a search of several is drawn by
+the mean over them, and its axis says so. `check_plots.mjs` holds each to the
+numbers of the model, and those of one response to the same figure of it alone.
+
+`plot.blandAltman`: predicted − reference over the mean of both, with the bias
+and bias ± 1.96 standard deviations. Two lists of numbers in place of a model
+and a dataset are two methods or instruments, first − second, which PATworks
+does not offer. What its tests state holds; the limits are NumPy's on beer.
+
+`plotting.QQPlot` (`pw.plots.qq`): residuals in order against normal quantiles at
+Filliben's places, with the least-squares line and the pointwise band of Fox
+(2016). A list alone is residuals; with a dataset it is predictions. The bands
+that PATworks' tests pin (SciPy's) hold to 10⁻¹², points and line are those of
+Matplotlib, and all of it is SciPy's on beer. What differs: residuals that are
+all the same have r "n/a" whatever rounding makes of their mean, and a level
+outside 0 to 1 is refused where PATworks draws nothing.
+
+`plotting.ResidualDistributionPlot` (`pw.plots.residualDistribution`): the
+histogram, the normal curve, and mean, deviation (n − 1), skewness and excess
+kurtosis without correction for n. Edges, heights, moments and curve of the 14
+cases drawn by Matplotlib come out to 2·10⁻¹², and on beer each of the eight
+rules gives the edges and counts of NumPy. What differs: at most 10,000 bins, as
+a rule can ask for millions where one value lies far off; values outside of
+edges you give are counted in a note; no curve where all values are the same.
+
+`plot.intervals`: predictions with their intervals against the reference, the
+share that holds it beside what was asked for, and the mean width of those with
+two ends. What PATworks' tests state holds, and which intervals hold their value
+is NumPy's on beer. What differs: a sample without an interval is left out, where
+PATworks counts it as missed, and the note says how many; the result of
+`predictInterval()` may stand in place of the model, and so may that of
+`bootstrapPLS()` with `queryX`, and that of `propagateSpectralUncertainty()`, whose
+intervals hold the errors given for the spectra alone: the note says so, and no
+share is named that they should reach.
+
+`plot.innerRelation` and `plotting.InnerRelationsPlot`: the X score t against the
+Y score u of `plsInnerRelations()`, for one component or a panel for each of
+several. The line goes through the samples that the model was fitted on, found by
+their ids, so test samples cannot move it; where fewer than two of them are there
+it is that of all samples drawn, as `plot.innerRelation` has it, and the note says
+so. What PATworks' tests state holds, and scores, line, r and RMSE are those of a
+PLS written in NumPy, on beer to 10⁻⁹. Not compared with MATLAB.
+
+`plot.outlierMap`: Hotelling T² against Q of `pls()`, `pcr()`, `plsda()` and
+`pw.pca()`, with the quadrant of each sample. One limit of T² for every sample,
+that for new ones, as in PATworks. What differs: the limits are those of the
+samples that the model was fitted on, where PATworks takes the calibration rows of
+the data that are drawn, or all of them; for a PCA, which does not keep them, they
+are looked for by their ids, and refused if they have changed. T², Q and all limits
+are NumPy's and SciPy's on beer to 10⁻⁹, those of a PCA also those of a `pcr()` on
+the same samples. Not compared with MATLAB.
+
+`plot.distances` and `plotting.DistancesPlot`: the same numbers as a bar for each
+sample, or Cook's distance (`cooksDistance()`) of the samples that the model was
+fitted on, with 4/n; NumPy's on beer to 10⁻⁸.
+
+`plotting.LatentDiagnosticsPlot` (`pw.plots.latentDiagnostics`): T² and Q with the
+first so many components, whose limits are percentiles of the samples that the model
+was fitted on (`latentDiagnostics()`). PATworks' buttons are the option
+`components`. Its own test data have no noise and are repeated here, to 2 · 10⁻¹².
+
+`plotting.RegressionInfluencePlot` (`pw.plots.regressionInfluence`): Cook's distance
+of each calibration sample, and measured minus fitted over the leverage. The test
+data of PATworks against the equation of Cook, to 2 · 10⁻¹¹; "refit" against 40
+fits of a PLS in NumPy, to 10⁻⁷.
+
+`plotting.OutlierTriagePlot` (`pw.plots.outlierTriage`): T² and Q over the limit of
+each part of the study, in the colour of the class that `sampleDiagnostics()` gives,
+the area as PATworks has it. The classes of all 60 beers are those of a calculation
+in NumPy. The 3-D view is not here.
+
+`plotting.InfluenceExplorer` (`pw.plots.influence`): of samples that you name the
+spectra and where their Q and T² come from (`modelContributions()`), beside the map.
+T² lies along the axis here, Q in PATworks. Choosing samples by a click is not here.
+
+A `plsda()` has `outlierMap()`, `distances()`, `influence()`, `contributions()` and
+`importance()`. What rests on the error of a number (`regressionInfluence()`,
+`outlierTriage()`, Cook's distance, `innerRelation()`) and `latentDiagnostics()`
+refuse it, as PATworks does, and say which figures have its T² and Q.
+
+`plotting.plotMCCVOutliers` (`pw.plots.mccvOutliers`) draws the result of
+`pw.mccvOutlierMap`, whose splits are other ones than MATLAB's for the same seed.
+
+`plot.comparison` and `plotting.plotPairedModelComparison`: of the result of
+`pairedModelComparison()`, the size of the error of each sample with one model
+against that with the other, or the change in RMSE of each batch, specimen or split.
+What PATworks' tests state holds, and the change of each split is that of the
+definition, with weights. Of repeated folds a sample is a point for every repeat,
+and a split has its repeat and fold in its name. What differs: a result of several responses asks which one,
+where PATworks takes the first; the axes have no unit, which the result does not know.
+
+`plot.permutation`: the scores of `permutationTest()` with the observed one and the
+critical value: a score beyond it has p at most `alpha`. It is tried against that
+rule, score by score, as PATworks' test does. What differs: the bars run evenly from
+the lowest score to the highest, where MATLAB rounds their edges.
+
+`plot.classScores`: the distances to two classes, of a `simca()` each over its limit
+and by its `rule`, of a `plsda()` in the scores to the centroids. What PATworks'
+tests state holds, and the distances of the beers are NumPy's to 10⁻⁷ for both. An
+axis of a figure may be logarithmic (`scale: "log"`), which comes by itself when a
+distance is above 20.
+
+`plot.confusion`: counts and shares of the true class. Beside a fitted classifier it
+takes a cross-validation of one, class predictions or what `confusionMatrix()` gives,
+which PATworks does not. What its tests state holds. What differs: a cell with no
+sample is left open, and a sample without a true class is left out and counted in the
+note. On a narrow screen cells without room for all numbers have none; a tap has them.
+
+`plotting.DetectionPerformancePlot` (`pw.plots.detectionPerformance`): the curves of
+`detectionPerformance()`, each point counted again by its definition, the points at
+the threshold (NumPy's) and the decision of every row. Choosing rows by a click to see
+their spectra is not here.
+
+`plot.trajectory`: predictions, or a list of values, in the order of time, a line for
+each batch, with a chart of `residualControlChart()`. What PATworks' tests state
+holds, against each chart written out by its definition; and EWMA, CUSUM, limits and
+alarms of the beers in four batches are SciPy's to 10⁻¹¹. What differs: of several
+responses one has to be named, where PATworks takes the first; samples of
+`chartReference` may be named, and a number of one that is also the name of another
+is refused; the limits of a batch have its colour. A point may be `hollow`.
+
+`plotting.plotResidualControlChart` (`pw.plots.residualControlChart`): both charts of
+`residualControlChart()`, held to the numbers that PATworks' test works out by hand.
+
+`plot.transfer`: the difference of two instruments before and after a transfer. What
+PATworks' tests state holds, a transferred set that follows the pairing of the second
+instrument too; means, deviations and RMS of eight beers are NumPy's to 10⁻¹².
+What differs: instruments have the names of their datasets; two different axes are
+said in the note.
+
+`plotting.plotSpectralRegistration` (`pw.plots.spectralRegistration`): one spectrum,
+the reference and the aligned one, with the numbers of `register()`; the anchor that
+PATworks' test takes away is named as missing. On a falling axis it is the same.
+
+`plot.designSpace` and `plotting.plotDesignSpace` are one function: a plan, with or
+without its fitted surface, or the result of `designSpaceMC()`. What PATworks' tests
+state holds; a quadratic surface is `numpy.linalg.lstsq`'s to 10⁻¹¹. The lines of
+equal value are made here (marching squares): each of their points has the value
+between its two neighbours, they cross every side of the grid where they should and
+no other, and end only at the edge or beside a gap. MATLAB's own were not compared,
+and it chooses other values for them.
+
+`plot.landscape`: a matrix as a map, with such lines and an outline of marked cells.
+What PATworks' tests state holds; the lines around a cone enclose πr² to 0.5 %.
+
+`validation.plotChallenge` (`pw.plots.challenge`): the result of `challengeModel()`,
+tried on the studies of PATworks' own test.
+
+`validation.plotSpectralPrecision` (`pw.plots.spectralPrecision`): the result of
+`assessSpectralPrecision()`; the deviations are those that PATworks' test knows. What
+differs: of a model of several responses one has to be named. An axis may say itself
+which numbers are written along it (`at`).
 
 A figure holds at most 2.5 million values, and those of one run at most 120 MB.
 Only the figures near what is on screen hold a bitmap, as Safari allows a page
@@ -6637,6 +6970,9 @@ that it cannot tell. `writeValidationReport` and `writeModelReport` do the same.
 A reference that was filled in since the cross-validation or the search, of rows that
 it did not score for want of one, is flagged by `report.calibration` with the rows, of
 several responses once none of them is missing there; `writeValidationReport` refuses it.
+A search of another response than the report is of is shown and flagged; a
+cross-validation, a bootstrap or a model of another is refused. A response is found by its
+name in capitals or not, but where the data have "CO" and "Co" as it is written.
 Spectra that neither set has are not called test samples:
 the report says that it cannot tell, and is refused while results are held back. Two test sets that differ only in
 what is dropped give the same page and files, to the byte. Without a log the report
@@ -7145,6 +7481,11 @@ RMSECV 1.1780 and RMSEP 0.7556 filled; 1.6644 and 0.8075 with the mean of the
 training rows of each fold. A saved analysis says what was filled (`gaps`) and
 opens only where the same is filled again; the [Monitoring view](#monitoring-view)
 fills them again, and then the gaps of new spectra too. A secondary instrument's file with gaps is still refused.
+
+Numbers that a script has already become a dataset with `new pw.Dataset({ ids,
+axis, X, y })`, X row by row. As a file without a role column, such rows are
+calibration samples; `roles`, `groups`, `classes`, names and units can be given
+beside them, and a y that is left out is missing for every row.
 
 ## Your own spectra (JCAMP-DX and SPC)
 
@@ -8108,7 +8449,7 @@ const lab = pw.datasets.withReferences(spectra, files["lab.csv"], { response: ["
   `normalizationReport`, `propagateSpectralUncertainty`,
   `assessSpectralPrecision` (these two give the names and units of its
   responses with the results), a transfer's `withModel`, `summarizeWorkflow`,
-  `challengeModel` and `pw.plots.predicted` (which look at one: `response`),
+  `challengeModel` (which look at one: `response`), the [figures](#figures),
   `pw.report` and the explanations
   (`pw.permutationImportance()` and its neighbours: say which with `response`), and a
   `pls()` of several by `vipSelector`, `srSelector` and `exportModel` too, and it, `pcr()` and
@@ -10829,8 +11170,8 @@ SIMCADerivative, MedianFilter, HampelFilter, SplineBaseline, TopHatBaseline,
 SNIPBaseline, RubberbandBaseline, IModPolyBaseline, BackgroundFit (one
 background, with a polynomial or no baseline), WaveletDenoiser, EISC, OPLEC, VSN, PoissonScaler,
 SpectralBandFeatures (the names of the bands are not in the file), the
-orthogonal filters (EPO, GLSW, DirectOrthogonalization, OPLSFilter, OSC; those
-that learn from the reference values only before a model of one response), the
+orthogonal filters (EPO, GLSW, DirectOrthogonalization, OPLSFilter, OSC, also
+where they learned from several responses), the
 norms and the range (VectorNormalizer, RangeNormalizer), a peak or a band
 (PeakNormalizer, BandNormalizer), SubsetSNV, CenteredVectorNormalizer, PQN, RNV,
 IntensityConverter, NonNegativeClip, MinMaxScaler,
@@ -12520,7 +12861,9 @@ identifiers. Indices and fold numbers are 0-based.
   give `MISSING_RESPONSE` (`patworks:preprocessing:MissingResponse`).
   EISC refuses (`SingularSystem`) what PATworks tests against the largest rest
   of a spectrum in the same call alone: terms that span every variable, and a
-  flat spectrum by itself, where that rest is rounding too.
+  flat spectrum by itself, where that rest is rounding too. On order + 2 variables or
+  fewer it estimates no constituents: its polynomial alone makes every spectrum
+  the reference.
   OPLEC's `Loadings`, `Alpha` and `Beta` carry the signs of the port's
   singular vectors (leading ones by PCA's routes on large data); the path
   lengths and corrected spectra do not depend on them. EISC's
@@ -12598,7 +12941,8 @@ identifiers. Indices and fold numbers are 0-based.
   regression model with numeric predictions (pipelines with selectors,
   filters or smoothers, the wave-7 regressors, ensembles, `knnRegression()`,
   `cls()`); fitted classifiers are refused (`UNSUPPORTED_MODEL`). `modelContributions` covers `pls()` and `pcr()`
-  pipelines of one response (no PCA or SIMCA models).
+  pipelines, of several responses too, `plsda()`, `pw.pca()` and what turns or thins it, and
+  `simca()` with `{ class }`.
   Severities, thresholds and p-values match PATworks wherever no random
   draw enters.
 - **Validation group, part 2.** `assessSpectralPrecision` takes the

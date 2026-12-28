@@ -413,6 +413,22 @@ function withReference(dataset, i, row) {
 
 const nameKey = (name) => String(name).normalize("NFC");
 
+/**
+ * The place among `names` of the response called `name`: the one written so,
+ * else the only one that differs in capitals and in space around it alone.
+ * -1 for none, and where that is a guess: `beside` are the names that stand
+ * beside `name` in its dataset, and another of them is as near ("CO" and "Co").
+ */
+function responsePlace(names, name, beside = []) {
+  const key = (text) => (typeof text === "string" ? nameKey(text) : ""); // (an accent is one character or two, by the file)
+  const loose = (text) => key(text).trim().toLowerCase();
+  if (!loose(name)) return -1;
+  const exact = names.findIndex((one) => key(one) === key(name));
+  if (exact >= 0) return exact;
+  const near = names.flatMap((one, j) => (loose(one) === loose(name) ? [j] : []));
+  return near.length === 1 && !beside.some((other) => loose(other) === loose(name) && key(other) !== key(name)) ? near[0] : -1;
+}
+
 /** The positions of the responses `which` (a name, a position from 0, or a list of them), of all when it is not given. */
 function responsePositions({ responseNames: names }, which = [...names.keys()]) {
   const list = [which].flat();
@@ -489,7 +505,9 @@ export class Dataset {
   /**
    * fields: name, axis (Float64Array), axisName, axisUnit, responseName,
    * responseUnit, X (Float64Array, rows x axis.length), y (Float64Array),
-   * ids, roles, sourceRows (arrays, one entry per row), source (provenance);
+   * ids, roles, sourceRows (arrays, one entry per row), source (provenance).
+   * Only ids, axis and X are needed: as the readers do it, a row without a
+   * role is "calibration", its sourceRow its own place, a missing y all NaN;
    * for several responses Y (Float64Array, rows x responses, NaN: missing),
    * responseNames ("y1", "y2", ...) and responseUnits in place of y,
    * responseName and responseUnit, which then throw SEVERAL_RESPONSES;
@@ -499,7 +517,9 @@ export class Dataset {
    * table made for other ids is left out: entries never move to other rows.
    */
   constructor(fields) {
-    const { samples, ...given } = fields;
+    const { samples, ...given } = fields ?? {};
+    for (const key of ["axis", "X", "y"]) if (Array.isArray(given[key])) given[key] = Float64Array.from(given[key], (v) => v ?? NaN);
+    if (![given.ids, given.axis, given.X].every((list) => list?.length >= 0)) throw new PatworksError("INVALID_OPTION", "A dataset needs ids (a name for each row), axis, and X (rows x axis.length values, row by row): new pw.Dataset({ ids, axis, X, y }).");
     const { Y, responseNames, responseUnits, ...rest } = given; // own fields only: a dataset with one response has none of these
     if ([Y, responseNames, responseUnits].some((field) => field !== undefined)) this.#respond(rest, Y, responseNames, responseUnits);
     Object.assign(this, rest);
@@ -508,13 +528,16 @@ export class Dataset {
     this.classes ??= null;
     this.className ??= null;
     const rows = this.ids.length;
+    this.roles ??= Array(rows).fill("calibration");
+    this.sourceRows ??= [...Array(rows).keys()];
+    if (this.responseNames.length === 1) this.y ??= new Float64Array(rows).fill(NaN);
+    for (const key of ["roles", "sourceRows"]) if (this[key].length !== rows) throw new PatworksError("SHAPE_MISMATCH", `${key} has ${this[key].length} entries for ${rows} rows: give one for each, or leave ${key} out.`);
     if (this.classes !== null) checkClasses(this.classes, rows);
     if (this.groups !== null && (!Array.isArray(this.groups) || this.groups.length !== rows || !this.groups.every((g) => typeof g === "string" && g !== ""))) {
       throw new PatworksError("SHAPE_MISMATCH", "groups must hold one non-empty name per row.");
     }
-    if (this.X.length !== rows * this.axis.length || (this.responseNames.length === 1 && this.y.length !== rows)) {
-      throw new PatworksError("SHAPE_MISMATCH", `X has ${this.X.length} values for ${rows} rows of ${this.axis.length} variables.`);
-    }
+    if (this.X.length !== rows * this.axis.length) throw new PatworksError("SHAPE_MISMATCH", `X has ${this.X.length} values for ${rows} rows of ${this.axis.length} variables.`);
+    if (this.responseNames.length === 1 && this.y.length !== rows) throw new PatworksError("SHAPE_MISMATCH", `y has ${this.y.length} values for ${rows} rows.`);
     if (new Set(this.ids).size !== rows) throw new PatworksError("DUPLICATE_ID", "Row ids must be unique.");
     // An own field only when there is a table: other datasets keep their fields, their JSON and their copies.
     const table = samplesCall(() => sampleTable(samples, this.ids));
@@ -3342,7 +3365,7 @@ class Predictions {
 }
 
 /** Several responses predicted together: the class of their predictions, and how evaluate() scores them. */
-const severalPart = laterPart("The functions for several responses", () => import("./responses.js"), () => ({ checkFoldGroups, checkSplitGroups, classMetric, ClassPredictions, heldLabels, nativeScore, requireClasses, SCORINGS, unassignedHeld, ClassifierPipeline, Dataset, FittedNeighborRegression, FittedPipeline, FittedRegressor, MODELS, PLS_ALGORITHMS, PatworksError, Predictions, checkAxis, checkComponents, checkDataset, checkInput, checkModelData, core, countedResponses, crossValidateOptions, cvCode, cvScorer, declared, emLog, emStages, engineCall, errorOption, estimatorRows, evaluate, extraPart, filterWarnings, fitPreprocessing, fitRegressorModel, foldDesign, frozenCopy, gappedModels, groupSpellingWarnings, heldOut, heldOutRows, imputationOf, influenceOf, interpolation, keepRows, kernelTable, keepsGaps, laterFiles, leakWarnings, METRIC_NAMES, missingFitOptions, modelError, modelsCall, modelWithGaps, nativeError, NO_CURVE, onceHere, oneBeside, onlyOptions, pipeline, planOf, pooledRMSE, predictedValues, readInfluence, recordCalibrationDigest, refitFailure, refitFolds, regressorError, resolvePlan, responsePositions, rowBlock, rowsApart, rowsOf2, outlierTable, scoredCV, scoreResponse, scriptName, setLayout, SPLIT_KEYS, splitDesign, splitError, splitOnly, studentizedOf, unstable, viaCopies, withGaps, workflowFolds, xengine }));
+const severalPart = laterPart("The functions for several responses", () => import("./responses.js"), () => ({ checkFoldGroups, checkSplitGroups, classMetric, ClassPredictions, heldLabels, nativeScore, requireClasses, SCORINGS, unassignedHeld, ClassifierPipeline, Dataset, FittedNeighborRegression, FittedPipeline, FittedRegressor, MODELS, PLS_ALGORITHMS, PatworksError, Predictions, checkAxis, checkComponents, checkDataset, checkInput, checkModelData, core, countedResponses, crossValidateOptions, cvCode, cvScorer, declared, emLog, emStages, engineCall, errorOption, estimatorRows, evaluate, extraPart, filterWarnings, fitPreprocessing, fitRegressorModel, foldDesign, frozenCopy, gappedModels, groupSpellingWarnings, heldOut, heldOutRows, imputationOf, influenceOf, interpolation, keepRows, kernelTable, keepsGaps, laterFiles, leakWarnings, METRIC_NAMES, missingFitOptions, modelError, modelsCall, modelWithGaps, nativeError, needsRows, NO_CURVE, onceHere, oneBeside, onlyOptions, pipeline, planOf, pooledRMSE, predictedValues, readInfluence, recordCalibrationDigest, refitFailure, refitFolds, regressorError, resolvePlan, responsePositions, rowBlock, rowsApart, rowsOf2, outlierTable, scoredCV, scoreResponse, scriptName, setLayout, SPLIT_KEYS, splitDesign, splitError, splitOnly, studentizedOf, unstable, viaCopies, withGaps, workflowFolds, xengine }));
 
 /** Predictions of the rows `ids` of `dataset` by a model that was fitted without them: of its response, or of its several (whose part is then here). */
 const heldOut = (ids, values, dataset) => (dataset.responseNames.length > 1 ? severalPart.now.predictionsOf(ids, values, dataset) : new Predictions(ids, values, dataset.responseName, dataset.responseUnit));
@@ -3515,7 +3538,7 @@ const STATE_CLASSES = { pls1: "PlsModel", pcr: "PcrModel", mlr: "MlrModel" };
 
 function withExtrasModel(fitted, use) {
   if (!fitted.model) throw new PatworksError("STALE_HANDLE", "This fitted pipeline was disposed.");
-  if (isSeveral(fitted)) return use(fitted.model); // (its model is there already)
+  if (isSeveral(fitted) || fitted.modelType === "plsda") return use(fitted.model); // (its model is there already)
   const kind = STATE_CLASSES[fitted.modelType];
   const state = fitted.model.state();
   const run = (x) => {
@@ -5079,6 +5102,7 @@ function exactDecimal(x) {
 // the exact binary value, trailing zeros removed, exponent of two digits at
 // least.
 function formatG(x, precision) {
+  if (x === 0) return Object.is(x, -0) ? "-0" : "0";
   const { digits, last } = exactDecimal(x);
   let exponent = digits.length - 1 + last; // of the leading digit
   let head = digits.slice(0, precision).padEnd(precision, "0");
@@ -12660,7 +12684,7 @@ Object.assign(FittedPipeline.prototype, {
    * orthonormal polar factor of the loadings), and their squares, whose row
    * sums are Q and T² (score variances on an N - 1 divisor, as
    * diagnostics()). One allocation of T², not a unique physical
-   * attribution. pls() and pcr() (with intercept; read as the PCA of its X).
+   * attribution. pls(), plsda() and pcr() (with intercept; read as the PCA of its X).
    * `convention`: "native" only ("vendor" is retired in PATworks).
    *
    * Returns { ids, axis (model-input axis), columns (0-based input columns),
@@ -12786,6 +12810,8 @@ Object.assign(FittedPipeline.prototype, {
   },
 });
 
+FittedClassifier.prototype.modelContributions = FittedPipeline.prototype.modelContributions;
+
 /** Samples that predict badly whichever samples train the model: (template, dataset, { numResamples, sampleFraction, groups, thresholdZ, seed }) => { rows, flaggedIds, meanCutoff, sdCutoff, ... }. See validation-studies.js. */
 export function mccvOutlierMap(...args) {
   return viaPart(studyPart, "mccvOutlierMap", args);
@@ -12797,7 +12823,7 @@ export function mccvOutlierMap(...args) {
 // validation-studies.js, which loads with the first call; what the methods of a
 // fitted pipeline and the precision report take too is here.
 
-const studyPart = laterPart("The functions that challenge and compare models", () => import("./validation-studies.js"), () => ({ Dataset, FittedPipeline, MODELS, PatworksError, STEP_ERROR, alignedResponses, chainPayloadWithGroups, checkConfidence, checkReferences, checkedSplits, core, engineJSON, extras, filledAnew, fitChain, FittedMultiBlock, frozenCopy, isPipelineTemplate, isSeveral, labelsOf, matlabNumberLabel, matrixInput, namedLabels, oneOf, onlyOptions, pfail, pooledRMSE, precisionCall, preprocessError, probability, refuseClassifierModel, requireFinite, resolvePlan, responsePositions, rowLabels, rowsOf2, sameAxis, shown, sortedCodes, sprintfG, stableCodes, uncertaintyError, uncertaintyFailure, unpack, validationCall, validationError, validationJSON, vfail, viaCopies, viaExtras, wholeNumber, withY, workflowOptions, xengine }));
+const studyPart = laterPart("The functions that challenge and compare models", () => import("./validation-studies.js"), () => ({ Dataset, FittedPipeline, MODELS, PatworksError, STEP_ERROR, alignedResponses, chainPayloadWithGroups, checkConfidence, checkReferences, checkedSplits, core, engineJSON, extras, filledAnew, fitChain, FittedMultiBlock, frozenCopy, isPipelineTemplate, isSeveral, labelsOf, matlabNumberLabel, matrixInput, namedLabels, oneOf, onlyOptions, pfail, pooledRMSE, precisionCall, preprocessError, probability, refuseClassifierModel, requireFinite, resolvePlan, responsePlace, responsePositions, rowLabels, rowsOf2, sameAxis, shown, sortedCodes, sprintfG, stableCodes, uncertaintyError, uncertaintyFailure, unpack, validationCall, validationError, validationJSON, vfail, viaCopies, viaExtras, wholeNumber, withY, workflowOptions, xengine }));
 
 // MATLAB's sprintf("%.<precision>g", x).
 const sprintfG = (x, precision = 6) => (Number.isNaN(x) ? "NaN" : !Number.isFinite(x) ? (x > 0 ? "Inf" : "-Inf") : x === 0 ? "0" : formatG(x, precision));
@@ -16668,6 +16694,11 @@ function checkModelData(fitted, dataset, what, response = false) {
   if (ids.length) throw new PatworksError("NON_FINITE", `These rows have missing or infinite reference values: ${ids.join(", ")}.`, { ids, id: "MATLAB:validators:mustBeFinite" });
 }
 
+/** Refuse a dataset without samples, which has no metrics (regressionInputs.m). */
+function needsRows(dataset, what) {
+  if (!dataset.rows) throw new PatworksError("EMPTY", `${what} compares predictions with reference values, and these data have no samples.`, { id: "patworks:metrics:InvalidResponses" });
+}
+
 // ---------------------------------------------------------------- methods of fitted pls(), pcr(), mlr() pipelines
 
 /**
@@ -16784,6 +16815,7 @@ Object.assign(FittedPipeline.prototype, {
    */
   async predictionDiagnostics(dataset, options = {}) {
     checkModelData(this, dataset, "predictionDiagnostics()", true);
+    needsRows(dataset, "predictionDiagnostics()");
     const given = estimatorRows(this, dataset, "predictionDiagnostics()", options);
     const y = Float64Array.from(dataset.y); // before the await (estimatorRows)
     const { values: predictions, warnings } = await predictedValues(this, given);
@@ -16805,6 +16837,7 @@ Object.assign(FittedPipeline.prototype, {
   async score(dataset, options = {}) {
     onlyOptions("score()", options, ["sampleWeights"]);
     checkModelData(this, dataset, "score()", true);
+    if (this.modelType !== "pls1") needsRows(dataset, "score()");
     const weights = options.sampleWeights === undefined ? new Float64Array(0) : Float64Array.from(options.sampleWeights);
     const y = Float64Array.from(dataset.y); // before the await (estimatorRows)
     const { values: predictions } = await predictedValues(this, estimatorRows(this, dataset, "score()", {}));
@@ -20775,7 +20808,7 @@ export function assessMethodPerformance(...args) {
 
 // ---- reports
 const reportPart = laterPart("The reports", () => import("./reports.js"), () => ({ API_VERSION, PatworksError, REPORT_STYLE, escapeHTML, onlyOptions, shown, sprintfG }));
-const modelReportPart = laterPart("The reports", () => import("./report-models.js"), () => ({ API_VERSION, Dataset, PatworksError, REPORT_STYLE, buildId, escapeHTML, findColumn, labelsOf, nativeScore, numbersOf, onlyOptions, permutationImportance, regressionStatistics, resolveSteps, rowsOfFit: (fitted) => fitRows.get(fitted), scoreResponse, shown, sprintfG, stable, writtenApart }));
+const modelReportPart = laterPart("The reports", () => import("./report-models.js"), () => ({ API_VERSION, Dataset, PatworksError, REPORT_STYLE, buildId, escapeHTML, findColumn, labelsOf, nativeScore, numbersOf, onlyOptions, permutationImportance, regressionStatistics, resolveSteps, responsePlace, rowsOfFit: (fitted) => fitRows.get(fitted), scoreResponse, shown, sprintfG, stable, writtenApart }));
 /** The result of assessMethodPerformance() as one page to save, its tables inside it as CSV files: (assessment, { title }) => { name, html, files, tables, notShown, ... }. See reports.js. */
 export function writeMethodPerformanceReport(...args) {
   return viaPart(reportPart, "writeMethodPerformanceReport", args, false);
@@ -20802,7 +20835,7 @@ export { reports as report };
 // ============================================================ end of later families
 
 // ============================================================ plots (wave 12)
-const plotPart = laterPart("The functions that make figures", () => import("./plots.js"), () => ({ Dataset, PatworksError, formatG, onlyOptions, predictionMetrics: async (y, predictions) => metricsWith(await extras(), y, predictions), scoreEllipse, shown, stable }));
+const plotPart = laterPart("The functions that make figures", () => import("./plots.js"), () => ({ Dataset, PatworksError, applySteps, engineCall, fitPreprocessing, fitSteps, formatG, makeSplits, modelInput, onlyOptions, pcr, pipeline, placeOf: responsePlace, predictionMetrics: async (y, predictions) => metricsWith(await extras(), y, predictions), preparedRows, residualControlChart, resolveSteps, sameAxis, scoreEllipse, shown, splitDesign, stable }));
 /**
  * PATworks' plots (patworks.plot, patworks.plotting) as figures: each
  * plots.<name>(dataset or result, options) gives a promise of plain data, with
@@ -20814,5 +20847,58 @@ export const plots = Object.freeze({
   spectra: (...args) => viaPart(plotPart, "spectra", args, false),
   scores: (...args) => viaPart(plotPart, "scores", args, false),
   predicted: (...args) => viaPart(plotPart, "predicted", args, false),
+  loadings: (...args) => viaPart(plotPart, "loadings", args, false),
+  loadingsHeatmap: (...args) => viaPart(plotPart, "loadingsHeatmap", args, false),
+  scree: (...args) => viaPart(plotPart, "scree", args, false),
+  correlation: (...args) => viaPart(plotPart, "correlation", args, false),
+  biplot: (...args) => viaPart(plotPart, "biplot", args, false),
+  correlationLoadings: (...args) => viaPart(plotPart, "correlationLoadings", args, false),
+  coefficients: (...args) => viaPart(plotPart, "coefficients", args, false),
+  importance: (...args) => viaPart(plotPart, "importance", args, false),
+  contributions: (...args) => viaPart(plotPart, "contributions", args, false),
+  stability: (...args) => viaPart(plotPart, "stability", args, false),
+  regions: (...args) => viaPart(plotPart, "regions", args, false),
+  bootstrap: (...args) => viaPart(plotPart, "bootstrap", args, false),
+  splits: (...args) => viaPart(plotPart, "splits", args, false),
+  cvSchemes: (...args) => viaPart(plotPart, "cvSchemes", args, false),
+  cvCurve: (...args) => viaPart(plotPart, "cvCurve", args, false),
+  candidates: (...args) => viaPart(plotPart, "candidates", args, false),
+  searchPath: (...args) => viaPart(plotPart, "searchPath", args, false),
+  tuning: (...args) => viaPart(plotPart, "tuning", args, false),
+  screening: (...args) => viaPart(plotPart, "screening", args, false),
+  preprocessing: (...args) => viaPart(plotPart, "preprocessing", args, false),
+  pipeline: (...args) => viaPart(plotPart, "pipeline", args, false),
+  shapley: (...args) => viaPart(plotPart, "shapley", args, false),
+  effects: (...args) => viaPart(plotPart, "effects", args, false),
+  embedding: (...args) => viaPart(plotPart, "embedding", args, false),
+  multiwayLoadings: (...args) => viaPart(plotPart, "multiwayLoadings", args, false),
+  targetDetection: (...args) => viaPart(plotPart, "targetDetection", args, false),
+  methodPerformance: (...args) => viaPart(plotPart, "methodPerformance", args, false),
+  residuals: (...args) => viaPart(plotPart, "residuals", args, false),
+  blandAltman: (...args) => viaPart(plotPart, "blandAltman", args, false),
+  qq: (...args) => viaPart(plotPart, "qq", args, false),
+  residualDistribution: (...args) => viaPart(plotPart, "residualDistribution", args, false),
+  intervals: (...args) => viaPart(plotPart, "intervals", args, false),
+  innerRelation: (...args) => viaPart(plotPart, "innerRelation", args, false),
+  outlierMap: (...args) => viaPart(plotPart, "outlierMap", args, false),
+  distances: (...args) => viaPart(plotPart, "distances", args, false),
+  latentDiagnostics: (...args) => viaPart(plotPart, "latentDiagnostics", args, false),
+  regressionInfluence: (...args) => viaPart(plotPart, "regressionInfluence", args, false),
+  outlierTriage: (...args) => viaPart(plotPart, "outlierTriage", args, false),
+  influence: (...args) => viaPart(plotPart, "influence", args, false),
+  mccvOutliers: (...args) => viaPart(plotPart, "mccvOutliers", args, false),
+  comparison: (...args) => viaPart(plotPart, "comparison", args, false),
+  permutation: (...args) => viaPart(plotPart, "permutation", args, false),
+  classScores: (...args) => viaPart(plotPart, "classScores", args, false),
+  confusion: (...args) => viaPart(plotPart, "confusion", args, false),
+  detectionPerformance: (...args) => viaPart(plotPart, "detectionPerformance", args, false),
+  trajectory: (...args) => viaPart(plotPart, "trajectory", args, false),
+  residualControlChart: (...args) => viaPart(plotPart, "residualControlChart", args, false),
+  transfer: (...args) => viaPart(plotPart, "transfer", args, false),
+  spectralRegistration: (...args) => viaPart(plotPart, "spectralRegistration", args, false),
+  designSpace: (...args) => viaPart(plotPart, "designSpace", args, false),
+  landscape: (...args) => viaPart(plotPart, "landscape", args, false),
+  challenge: (...args) => viaPart(plotPart, "challenge", args, false),
+  spectralPrecision: (...args) => viaPart(plotPart, "spectralPrecision", args, false),
 });
 // ============================================================ end of plots

@@ -35,11 +35,14 @@ import { applySplitCard, idle, openPage, openSpectra, saveAnalysis, setDigest } 
 const dir = join(root, "tools/fixtures/saved");
 // The set as it stands. It only grows: change this only after adding files
 // (make_saved_analyses.mjs prints the new line), never to a smaller number.
-const SET = { files: 64, digest: "8b6103545f38f32a337bce79fd02eff60de5c5e5d27ddc510d6abf96fd34cd85" };
+const SET = { files: 68, digest: "f49ca91e1e28196ce502397c7acb482ceeffe9b5458cde47c83fa2e47f99f11d" };
 // The numbers that a correction changes on purpose, after it; `made`: this engine has the correction.
 const CHANGED = {
   // The last point after a linear baseline is exactly 0, so Autoscale no longer makes its rounding noise a predictor (was 1.1113411103 and 1.2217677910).
   "linear-autoscale": { made: true, rmsecv: 1.1051564120, rmsep: 1.2146127098, why: "Older versions left rounding noise at the last point after a linear baseline, and Autoscale made it a predictor. It is now exactly 0." },
+  // The last point after a rubber band is exactly 0 too, so what scales no longer makes a predictor of its noise (was 0.6692872024 and 0.2867673827, 4.3733831460 and 0.2829855757). The engine of before gives these numbers without that point.
+  "rubberband-scaled": { made: true, rmsecv: 1.1578834336, rmsep: 0.2907484663, why: "Older versions left rounding noise at the last point after a rubber band, and scaling made it a predictor. It is now exactly 0." },
+  "rubberband-autoscale": { made: true, rmsecv: 4.3733818792, rmsep: 0.2857181849, why: "Older versions left rounding noise at the last point after a rubber band, and scaling made it a predictor. It is now exactly 0." },
 };
 const index = JSON.parse(readFileSync(join(dir, "index.json"), "utf8"));
 const only = process.argv.slice(2).filter((arg) => !arg.startsWith("--"));

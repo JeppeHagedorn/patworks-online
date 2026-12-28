@@ -1544,10 +1544,10 @@ console.log("Several responses");
   const three = several(dataset(inRows(n.X), null), n.Y, n.responseNames, n.responseUnits);
   const test = inRows(n.XTest);
   /** Each response against its own largest value. */
-  const near = (what, got, expected) => {
+  const near = (what, got, expected, tolerance = n.tolerance) => {
     const by = Array.from({ length: q }, (_, j) => Math.max(...expected.filter((_, k) => k % q === j).map(Math.abs)));
     const far = Math.max(...expected.map((v, k) => Math.abs(got[k] - v) / by[k % q]));
-    check(`${what} (${far.toExponential(1)} of each)`, got.length === expected.length && far <= n.tolerance);
+    check(`${what} (${far.toExponential(1)} of each)`, got.length === expected.length && far <= tolerance);
   };
   for (const { name, scale, path, t2, q: residual } of n.cases) {
     const model = await pw.pipeline(...(name === "snv" ? [pw.snv()] : []), pw.pls({ components: n.components, scale })).fit(three);
@@ -1570,6 +1570,28 @@ console.log("Several responses");
   const chosen = await pw.pipeline(pw.covSelSelector({ topK: kept.topK }), pw.pls({ components: n.steps.components })).fit(three);
   const few = await pw.exportModel(chosen, { calibration: three });
   close("channels that serve all three responses, by covSelSelector(): NumPy", call(few.source, test.map((r) => ["predict", list(r)])).flatMap((o) => o.value), kept.predictions, 1e-10, 1e-10);
+  // The steps that learn from all three, before one model of them: NumPy's predictions behind each, and the engine's where there are none.
+  const written = async (...steps) => {
+    const model = await pw.pipeline(...steps, pw.pls({ components: n.steps.components })).fit(three);
+    const { source } = await pw.exportModel(model, { calibration: three });
+    const values = call(source, test.map((r) => ["predict", list(r)])).flatMap((o) => o.value ?? [NaN]);
+    return { values, own: (await model.predict(dataset(test))).values };
+  };
+  const sjoblom = { method: "sjoblom", tolerance: 1e-12, maxIterations: 20000 };
+  const learned = [
+    ...n.steps.filters.map((c) => [c.kind, { opls: pw.oplsFilter, do: pw.directOrthogonalization }[c.kind]?.({ numComponents: 2 }) ?? pw.osc({ numComponents: 2, method: c.kind, ...(c.kind === "sjoblom" ? sjoblom : {}) }), c]),
+    ...n.moreSteps.eisc.map((c) => [`eisc() of order ${c.order}, ${c.method}`, pw.eisc({ order: c.order, method: c.method }), c]),
+    ...n.moreSteps.foldPLS.map((c) => [`foldPLSSelector() by ${c.method}, ${c.components} components${c.scale ? ", scaled" : ""}`, pw.foldPLSSelector({ method: c.method, supportModel: pw.pls({ components: c.components, scale: c.scale }), ...(c.topK ? { topK: c.topK } : {}) }), c]),
+  ];
+  for (const [what, step, { kind, predictions }] of learned) near(`three responses behind ${what}: Python predictions equal NumPy's`, (await written(step)).values, predictions, kind === "sjoblom" ? 1e-9 : 1e-10);
+  for (const [what, ...steps] of [
+    ["snv(), osc(), eisc()", pw.snv(), pw.osc({ numComponents: 1 }), pw.eisc({ order: 1 })],
+    ["standardScale(), oplsFilter(), covSelSelector()", pw.standardScale(), pw.oplsFilter(), pw.covSelSelector({ topK: 12 })],
+    ["directOrthogonalization(), mcuveSelector()", pw.directOrthogonalization(), pw.mcuveSelector({ topK: 12, numResamples: 12 })],
+  ]) {
+    const { values, own } = await written(...steps);
+    near(`three responses behind ${what}: Python predictions equal the engine's`, values, Array.from(own), 1e-10);
+  }
   const direct = await pw.exportModel(await pw.pipeline(pw.pls({ components: 3, algorithm: "simpls" })).fit(three));
   close('three responses by "simpls": NumPy', call(direct.source, test.map((r) => ["predict", list(r)])).flatMap((o) => o.value), n.joint.simpls[0].path[2], 1e-10, 1e-10);
   const lacking = new pw.Dataset({ ...three, Y: three.Y.slice() });

@@ -661,6 +661,49 @@ console.log("\ndiagnostics() of plsda()");
   single.dispose();
 }
 
+// ------------------------------------------------------------------ where T² and Q come from
+console.log("\nmodelContributions() of plsda()");
+{
+  // Two routes: the pls() of several responses whose references are the class indicators (its contributions are held to NumPy in check_responses.mjs), and the sums, which are T² and Q of diagnostics().
+  const lists = ["qAmplitude", "t2Amplitude", "qContributions", "t2Contributions"];
+  const { y: _y, responseName: _name, responseUnit: _unit, ...bare } = cal;
+  const ofLargest = (a, b) => (a.length === b.length ? Math.max(...a.map((v, i) => Math.abs(v - b[i]))) / Math.max(...b.map(Math.abs)) : Infinity);
+  let [worst, worstSum] = [0, 0];
+  let alike = true;
+  for (const [components, scale, algorithm] of [[1, false, 1], [3, false, 1], [3, true, 1], [2, true, 2]]) {
+    const fitted = await pw.pipeline(pw.snv(), pw.plsda({ components, scale, algorithm })).fit(cal);
+    const indicators = new pw.Dataset({ ...bare, classes: null, className: null, Y: Float64Array.from(cal.classes.flatMap((one) => fitted.classes.map((other) => Number(one === other)))), responseNames: fitted.classes.map((one) => `is ${one}`) });
+    const twin = await pw.pipeline(pw.snv(), pw.pls({ components, scale, algorithm: `ikpls${algorithm}` })).fit(indicators);
+    for (const data of [cal, test]) {
+      const [split, other, { rows }] = [await fitted.modelContributions(data), await twin.modelContributions(data), await fitted.diagnostics(data)];
+      for (const list of lists) worst = Math.max(worst, ofLargest(split[list].flatMap((row) => Array.from(row)), other[list].flatMap((row) => Array.from(row))));
+      for (const [list, field, whole] of [["qContributions", "q", "qResiduals"], ["t2Contributions", "t2", "hotellingT2"]]) {
+        const own = rows.map((row) => row[field]);
+        worstSum = Math.max(worstSum, ofLargest(split[list].map((row) => row.reduce((sum, v) => sum + v, 0)), own), ofLargest(Array.from(split[whole]), own));
+      }
+      alike &&= split.definedT2 && same([split.ids, split.columns.length, split.validComponents], [data.ids, cal.cols, Array(components).fill(true)]) && same(Array.from(split.axis), Array.from(cal.axis));
+    }
+    fitted.dispose(), twin.dispose();
+  }
+  check("those of the pls() of the class indicators, 4 models, calibration and new rows, 1e-9 of the largest", worst <= 1e-9, `${worst}`);
+  check("... whose sums are T² and Q of diagnostics(), 1e-9 of the largest", worstSum <= 1e-9, `${worstSum}`);
+  check("... with the axis and the ids of the rows", alike);
+  const chosen = await pw.pipeline(pw.selectFeatures({ features: [3, 40, 41, 90] }), pw.plsda({ components: 2 })).fit(cal);
+  check("behind a selection they are of the wavelengths that reach the model", same(Array.from((await chosen.modelContributions(test)).columns), [3, 40, 41, 90]));
+  const single = await pw.pipeline(pw.plsda({ components: 2 })).fit(pw.datasets.withClasses(cal, cal.classes.map(() => "beer")));
+  const alone = await single.modelContributions(test);
+  check("one class has no component: Q is all there is, and T² is said to be undefined", alone.definedT2 === false && same(alone.validComponents, [false, false]) && Array.from(alone.hotellingT2).every(Number.isNaN) && ofLargest(Array.from(alone.qResiduals), (await single.diagnostics(test)).rows.map((row) => row.q)) <= 1e-9);
+  for (const [what, run, code] of [
+    ["a class, which a plsda() has no model of", () => chosen.modelContributions(test, { class: "low" }), "INVALID_OPTION"],
+    ["another convention", () => chosen.modelContributions(test, { convention: "vendor" }), "INVALID_OPTION"],
+    ["another axis", () => chosen.modelContributions(beer.role("test")), "AXIS_MISMATCH"],
+    ["a disposed model", () => (chosen.dispose(), chosen.modelContributions(test)), "STALE_HANDLE"],
+  ]) {
+    const outcome = await rejects(run, code);
+    check(`${what}: ${code}`, outcome === true, outcome);
+  }
+}
+
 // ------------------------------------------------------------------ foldPLSSelector with a plsda() behind it
 console.log("\nfoldPLSSelector({ supportModel: plsda() }) before a classifier");
 const chooses = (options, components = 2, scale = false, algorithm = 1) => pw.foldPLSSelector({ ...options, supportModel: pw.plsda({ components, scale, algorithm }) });

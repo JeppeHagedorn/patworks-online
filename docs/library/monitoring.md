@@ -229,7 +229,7 @@ plot.line({ x: hours, ys: [hours.map(product), ...ys.slice(0, 2)], names: ["true
 - Needs: response, order of time
 - On the page: monitor.html#chart-card
 - Model: crossValidate
-- Compare with: correctBias, kernelTwoSampleTest
+- Compare with: correctBias, kernelTwoSampleTest, trajectory, plotResidualControlChart
 - Evidence: monitoring_patworks.json#controlChart
 
 | Option | What it does | Unit | Start with |

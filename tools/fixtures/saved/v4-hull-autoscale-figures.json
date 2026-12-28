@@ -1,0 +1,215 @@
+{
+ "schema": "patworks.analysis",
+ "version": 4,
+ "requires": [
+  "recipe"
+ ],
+ "savedAt": "2026-12-28T10:46:29.944Z",
+ "app": {
+  "api": 1,
+  "engine": "0.1.0",
+  "build": "84d23a7ec230"
+ },
+ "study": {
+  "name": "beer",
+  "sha256": "a07c00fb7a3938e0a7e2359cbc9e8bfefb1902b5dbc8a0430ff2fe2f7a35120f"
+ },
+ "settings": {
+  "preprocess": "recipe",
+  "recipe": {
+   "name": "made-up steps.json",
+   "steps": [
+    {
+     "op": "MSC",
+     "version": 1,
+     "Method": "mean",
+     "Reference": null,
+     "Weights": null
+    },
+    {
+     "op": "RubberbandBaseline",
+     "version": 1
+    },
+    {
+     "op": "StandardScaler",
+     "version": 1,
+     "WithMean": true,
+     "WithStd": true
+    }
+   ],
+   "model": {
+    "op": "pls1",
+    "version": 1,
+    "components": 4,
+    "center": true,
+    "scale": false
+   }
+  },
+  "model": "pls",
+  "from": 400,
+  "to": 2250,
+  "cvMethod": "venetian",
+  "folds": 5,
+  "seed": 7201,
+  "lv": 4,
+  "numComponents": 4,
+  "pcX": 1,
+  "pcY": 2,
+  "view": "raw",
+  "showTest": true,
+  "excluded": [],
+  "excludedRanges": []
+ },
+ "selected": null,
+ "script": "// PATworks: SNV, PLS1, 400–2250 nm, venetian blinds cross-validation.\nconst pw = await import(\"./patworks.js\");\nawait pw.load();\nconst data = (await pw.datasets.load(\"beer\")).window(400, 2250);\nconst cal = data.role(\"calibration\");\nconst test = data.role(\"test\");\n\n// 7 latent variables: the lowest RMSECV of 1-10 on the calibration folds, now fixed.\nconst template = pw.pipeline(pw.snv(), pw.pls({ components: 7, scale: false }));\nconst cv = await pw.crossValidate(template, cal, { method: \"venetian\", folds: 5, blockSize: 1 });\nconst fitted = await template.fit(cal);\nconst evaluation = await pw.evaluate(test, await fitted.predict(test));\nfitted.dispose();\n\nconsole.log({ rmsecv: cv.rmse, rmsep: evaluation.rmse, bias: evaluation.bias, r2: evaluation.r2 });\nconsole.table(evaluation.rows);\n({ cv, evaluation });",
+ "blind": {
+  "blind": false,
+  "revealed": false,
+  "audit": false,
+  "exposures": []
+ },
+ "curation": {
+  "log": []
+ },
+ "results": {
+  "rmsecv": 4.373383146000382,
+  "foldIds": [
+   0,
+   1,
+   2,
+   3,
+   4,
+   0,
+   1,
+   2,
+   3,
+   4,
+   0,
+   1,
+   2,
+   3,
+   4,
+   0,
+   1,
+   2,
+   3,
+   4,
+   0,
+   1,
+   2,
+   3,
+   4,
+   0,
+   1,
+   2,
+   3,
+   4,
+   0,
+   1,
+   2,
+   3,
+   4,
+   0,
+   1,
+   2,
+   3,
+   4
+  ],
+  "outOfFoldPredictions": [
+   3.955003029498833,
+   6.082542208886411,
+   7.866725919052435,
+   9.076685493096553,
+   9.367058371486168,
+   10.488233515244982,
+   37.20858628616192,
+   10.306457290161907,
+   11.320063479493752,
+   10.27284395876025,
+   10.458636575437978,
+   10.433837375208917,
+   10.602151434294145,
+   10.646737079163836,
+   10.582336892755968,
+   10.506975964592435,
+   10.697850111587751,
+   10.665780000338003,
+   11.095976884018206,
+   10.706011668312923,
+   11.41015847217593,
+   11.138360136547007,
+   10.992162969305141,
+   10.932244115107947,
+   11.350090839069518,
+   11.238701846711798,
+   11.00689195897353,
+   11.590684213095823,
+   11.281319203396402,
+   11.69136838060976,
+   11.260711565069416,
+   18.60069479986785,
+   12.293043274759034,
+   12.5087853371579,
+   12.85971943648488,
+   12.965963065745143,
+   13.508628084147949,
+   15.034251384179731,
+   15.974586776934082,
+   18.327740048471867
+  ],
+  "testPredictions": [
+   4.411558161092888,
+   7.475156980308126,
+   10.142805274388298,
+   10.391253061276434,
+   10.141898097496885,
+   10.026398306504198,
+   10.616911634447872,
+   10.584060758939563,
+   10.69580778454021,
+   10.698154308937465,
+   11.120019033460805,
+   11.185688095864808,
+   10.732360790262398,
+   11.383204122560981,
+   11.746720166892395,
+   11.8318852402812,
+   12.58689935492516,
+   12.981848274235375,
+   15.324328984069243,
+   15.554514229154384
+  ],
+  "statistics": {
+   "calibration": {
+    "n": 40,
+    "rmse": 0.2284488999149971,
+    "bias": -1.7541523789077474e-15,
+    "sep": 0.231359194310874,
+    "r2": 0.9909965034336606,
+    "referenceSD": 2.4382664425644687,
+    "rpd": 10.673137158776935
+   },
+   "crossValidation": {
+    "n": 40,
+    "rmse": 4.373383146000382,
+    "bias": 0.8331649986341023,
+    "sep": 4.3479811084876365,
+    "r2": -2.299651816828146,
+    "referenceSD": 2.4382664425644687,
+    "rpd": 0.5575240863116125
+   },
+   "test": {
+    "n": 20,
+    "rmse": 0.28298557573470096,
+    "bias": -0.08992635201806568,
+    "sep": 0.2752875765002713,
+    "r2": 0.9865557749946433,
+    "referenceSD": 2.5040016490546626,
+    "rpd": 8.848513365225953
+   }
+  },
+  "rmsep": 0.28298557573470096,
+  "biasTest": -0.08992635201806568,
+  "r2Test": 0.9865557749946433
+ }
+}

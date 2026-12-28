@@ -2,7 +2,7 @@
 // designs, recipes), the model with which a study locked here opens, and what
 // the page may show of an opened file until its own model is locked.
 
-import { NOISE_REMOVED, beforeCorrection, changedNumbers, recipeCounts, nearestIndex, keptRanges } from "./analysis.js";
+import { correctedSince, recipeCounts, nearestIndex, keptRanges } from "./analysis.js";
 import { BATCH_UNITS, batchDigest } from "./batches.js";
 import { beforeBatches, hasTest, info, outdated, putBeforeBatches, result, state, study } from "./page-state.js";
 import { SHOWN_HOW, SUMMARY_KINDS, cleanReason, cleanTime, lockedHere, ownExposures, readJson, readRaw, sameModelKey, shortTime } from "./log-entries.js";
@@ -383,9 +383,7 @@ export function openedText(study_ = "It") {
       said.push(`It opened with a model whose test results were seen here ${whenLogged(seen)}: ${seen.entry.model}. Opening it showed nothing new.`);
     }
     const { recipe, preprocess } = seen.settings;
-    if (beforeCorrection(seen.entry.at) && changedNumbers(preprocess, recipe && [...recipe.steps, recipe.model]) === NOISE_REMOVED) {
-      said.push("Since then a rounding fault after a linear baseline was corrected, so its test result can differ from the one you saw.");
-    }
+    for (const after of correctedSince({ at: seen.entry.at, preprocess, recipe }).after) said.push(`Since then a rounding fault after ${after} was corrected, so its test result can differ from the one you saw.`);
     if (result.request.batch?.whole && result.units && !howOf(seen).unit) said.push(`Its errors are given with ${UNIT_LABELS[unitOf()]}; the log's own words say how they were given then.`);
   } else if (opened) {
     // (With blind mode off nothing is held back: another model is on screen, with its test results.)

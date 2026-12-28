@@ -10544,29 +10544,6 @@ export class PcrModel {
         }
     }
     /**
-     * modelContributions of a PCR read as the PCA of its X (see `PlsModel`).
-     * @param {Float64Array} x
-     * @param {number} rows
-     * @returns {ValidationOut}
-     */
-    modelContributions(x, rows) {
-        try {
-            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
-            const ptr0 = passArrayF64ToWasm0(x, wasm.__wbindgen_export_0);
-            const len0 = WASM_VECTOR_LEN;
-            wasm.pcrmodel_modelContributions(retptr, this.__wbg_ptr, ptr0, len0, rows);
-            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
-            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
-            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
-            if (r2) {
-                throw takeObject(r1);
-            }
-            return ValidationOut.__wrap(r0);
-        } finally {
-            wasm.__wbindgen_add_to_stack_pointer(16);
-        }
-    }
-    /**
      * regressionInfluence (or, with `detector`, CooksDistance with
      * `threshold`, NaN for 4/N) of the calibration rows `x` (model
      * input) and their responses `y` (rows x q). `components`:
@@ -10624,6 +10601,29 @@ export class PcrModel {
                 throw takeObject(r1);
             }
             return Diagnostics.__wrap(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * modelContributions of a PCR read as the PCA of its X (see `PlsModel`).
+     * @param {Float64Array} x
+     * @param {number} rows
+     * @returns {ValidationOut}
+     */
+    modelContributions(x, rows) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passArrayF64ToWasm0(x, wasm.__wbindgen_export_0);
+            const len0 = WASM_VECTOR_LEN;
+            wasm.pcrmodel_modelContributions(retptr, this.__wbg_ptr, ptr0, len0, rows);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            return ValidationOut.__wrap(r0);
         } finally {
             wasm.__wbindgen_add_to_stack_pointer(16);
         }
@@ -13163,6 +13163,29 @@ export class PlsdaModel {
             var v1 = getArrayF64FromWasm0(r0, r1).slice();
             wasm.__wbindgen_export_1(r0, r1 * 8, 8);
             return v1;
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * As that of `PlsModel`, of the PLS of the class indicators.
+     * @param {Float64Array} x
+     * @param {number} rows
+     * @returns {ValidationOut}
+     */
+    modelContributions(x, rows) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passArrayF64ToWasm0(x, wasm.__wbindgen_export_0);
+            const len0 = WASM_VECTOR_LEN;
+            wasm.plsdamodel_modelContributions(retptr, this.__wbg_ptr, ptr0, len0, rows);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            return ValidationOut.__wrap(r0);
         } finally {
             wasm.__wbindgen_add_to_stack_pointer(16);
         }

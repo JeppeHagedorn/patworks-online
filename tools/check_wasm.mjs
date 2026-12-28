@@ -307,6 +307,17 @@ check(
 const odd = new pw.Dataset({ ...pw.datasets.fromCSV("id,glucose (enzymatic),1,2\na,1,Infinity,2\n", { response: "glucose (enzymatic)" }) });
 const oddBack = pw.datasets.fromCSV(pw.datasets.toCSV(odd));
 check("CSV round trip keeps a bracketed name and Infinity", oddBack.responseName === odd.responseName && oddBack.X[0] === Infinity ? 0 : 1, 0);
+{
+  // Made with new pw.Dataset({ ... }) alone: roles, source rows and references as the readers of files give them.
+  const own = new pw.Dataset({ ids: ["a", "b"], axis: [1, 2, 3], X: [1, 2, 3, 4, null, 6] });
+  const second = own.role("calibration").take([1]);
+  check("a dataset of ids, axis and spectra alone has a role, a source row and an open reference for each row", JSON.stringify([own.roles, own.sourceRows, Array.from(own.y, String), String(own.X[4]), second.roles, second.sourceRows, own.column("role").values]) === JSON.stringify([["calibration", "calibration"], [0, 1], ["NaN", "NaN"], "NaN", ["calibration"], [1], ["calibration", "calibration"]]) ? 0 : 1, 0);
+  const refused = (fields) => expectError("a refusal", () => new pw.Dataset(fields));
+  const texts = await Promise.all([{ roles: ["test"] }, { sourceRows: [1, 2, 3] }, { y: [1] }].map((fields) => refused({ ids: ["a", "b"], axis: [1], X: [1, 2], ...fields })));
+  check("... of too few or too many the refusal says which and what to do", JSON.stringify(texts) === JSON.stringify(["SHAPE_MISMATCH: roles has 1 entries for 2 rows: give one for each, or leave roles out.", "SHAPE_MISMATCH: sourceRows has 3 entries for 2 rows: give one for each, or leave sourceRows out.", "SHAPE_MISMATCH: y has 1 values for 2 rows."]) ? 0 : 1, 0);
+  const nothing = await Promise.all([undefined, {}, { ids: ["a"], axis: [1] }].map(refused));
+  check("... and without ids, an axis or spectra it says what a dataset needs", nothing.every((text) => /^INVALID_OPTION: A dataset needs ids/.test(text)) ? 0 : 1, 0);
+}
 // A1.5 scoring units: one batch with one zero error, another with three
 // errors of 2. Pooled RMSE sqrt(3), equal-batch sqrt(2), mean batch RMSE 1;
 // duplicating the larger batch's predictions changes the pooled score only.

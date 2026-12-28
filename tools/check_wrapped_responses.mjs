@@ -543,6 +543,20 @@ console.log("\nchallengeModel() of several responses\n");
   const against = (one, other) => async () => pw.compareChallenges(await go(one, joint)(), await go(other, turnedModel)());
   await refused("compareChallenges(): one place of two models, which is another response in each, without references", against({ response: place + 1, y: null }, { response: place + 1, y: null }), "CHALLENGE_MISMATCH", `The two challenges judge different responses, A "${NAMES[place]}" and B "${turnedModel.responseNames[place]}": name one of them in both`, "patworks:validation:ChallengeMismatch");
   await refused("... with references", against({ response: place + 1 }, { response: place + 1 }), "CHALLENGE_MISMATCH", "differ in references", "patworks:validation:ChallengeMismatch");
+  // Without references the names alone tell, and one name may be written in two ways.
+  const named = async (names, response) => pw.challengeModel(await P(pw.pls({ components: 2 })).fit(new pw.Dataset({ ...cal, responseNames: names })), test, "gain", grid, { limit: 1, y: null, response });
+  const [plain, other] = [NAMES, NAMES.map((name) => ` ${name.toUpperCase()}`)];
+  check("... in capitals or not is one name", (await pw.compareChallenges(await named(plain, 1), await named(other, 1))).procedures.length === 2);
+  const twins = ["CO", "Co", "Fat"];
+  await refused("... but CO and Co of one model are two", async () => pw.compareChallenges(await named(twins, 1), await named(twins, 2)), "CHALLENGE_MISMATCH", 'A "CO" and B "Co": name one of them in both, challengeModel(..., { response: "CO" })');
+  await refused("... two names that no model has both: what to give", async () => pw.compareChallenges(await named(twins, 1), await named(plain, 1)), "CHALLENGE_MISMATCH", `A "CO" and B "${NAMES[0]}": if these are two names of one, give both challenges its reference values, challengeModel(..., { y }), which then tell.`);
+  // Models of one response say which it is too.
+  const aloneOf = async (name, names = NAMES) => pw.challengeModel(await P(pw.pls({ components: 2 })).fit(new pw.Dataset({ ...cal, responseNames: names }).response(name)), new pw.Dataset({ ...test, responseNames: names }).response(name), "gain", grid, { limit: 1, y: null });
+  const [ofFirst, ofSecond] = await Promise.all(NAMES.slice(0, 2).map((name) => aloneOf(name)));
+  check("... a model of one response has its name in the design", ofFirst.design.responseName === NAMES[0] && !("responseNames" in ofFirst.design), ofFirst.design.responseName);
+  await refused("... two models of one response each, of different ones, without references", async () => pw.compareChallenges(ofFirst, ofSecond), "CHALLENGE_MISMATCH", `The two challenges judge different responses, A "${NAMES[0]}" and B "${NAMES[1]}": if these are two names of one, give both challenges its reference values`);
+  check("... of the same one they are compared, also with that of a model of several", (await Promise.all([[ofFirst, await aloneOf(` ${NAMES[0].toUpperCase()}`, NAMES.map((name) => ` ${name.toUpperCase()}`))], [ofFirst, await named(NAMES, 1)]].map((pair) => pw.compareChallenges(...pair)))).every(({ procedures }) => procedures.length === 2));
+  await refused("... and one of several in which another is judged is not", async () => pw.compareChallenges(ofFirst, await named(NAMES, 2)), "CHALLENGE_MISMATCH", "judge different responses");
   check("... one response by its name, at another place in each, is compared, with and without references", (await Promise.all([{}, { y: null }].map((o) => against({ response: NAMES[place], ...o }, { response: NAMES[place], ...o })()))).every(({ procedures }) => procedures.length === 2));
 }
 

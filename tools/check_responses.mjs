@@ -555,7 +555,7 @@ const TOGETHER = ["osc", "oplsFilter", "directOrthogonalization", "covSelSelecto
 const NO_DATA = `
   PatworksError accuracy balancedAccuracy buildId classificationScore matthewsCorrelation metricDefinition compareChallenges detectionPerformance pairedClassifierComparison
   load loadExtras matlabNumberLabel resolveSplit resolveSteps parameterGrid sampleParameters screeningPlan stepChain stepGrid step openRecipe transferTemplate groupSpellingWarnings
-  writePairedModelReport writeSpectralPrecisionReport assessMethodPerformance writeMethodPerformanceReport report.create streamingRx
+  writePairedModelReport writeSpectralPrecisionReport assessMethodPerformance writeMethodPerformanceReport report.create streamingRx plots.mccvOutliers plots.comparison plots.permutation plots.detectionPerformance plots.residualControlChart plots.designSpace plots.landscape plots.challenge plots.spectralPrecision
   kalmanFilter kalmanModel kalmanStream movingBlockStream residualControlChart variogram scoreEllipse replayReferenceRun multiwayPCA alignMeasurements estimateDetectorNoise fitNetAnalyteSignal applyNetAnalyteSignal
   airpls arpls asls bandNormalize beads blockScale centeredVectorNormalize constantBaseline convertIntensity detrend emsc featureModeScale gaussianSmoother hampel imodpolyBaseline linearBaseline lowessSmoother meanCenter meanFilter medianFilter minMaxScale modifiedSincFilter nonNegative norrisWilliams paretoScale peakNormalize poissonScale psplineSmoother rangeNormalize referenceBaseline rnv rubberband savgol selectFeatures selectRange simcaDerivative snipBaseline snv spectralBandFeatures splineBaseline subsetSNV topHatBaseline vastScale vectorNormalize waveletDenoiser whittaker
   datasets.load datasets.loadStudy datasets.loadCoffee datasets.loadFermentationTrain datasets.loadFermentationTest datasets.loadBjerringGranules datasets.readMAT datasets.fromJSON datasets.fromCSV datasets.fromJCAMP datasets.fromSPC datasets.fromOPUS datasets.fromMRSpectra datasets.fromTable datasets.fromXLSX datasets.importSpectra
@@ -2304,6 +2304,11 @@ for (const c of learned.filters) {
   // eisc(): a polynomial of three terms and three constituents fill six channels
   check("eisc() of three responses corrects seven channels", (await (await pw.fitStep(pw.eisc(), narrow(7))).transform(narrow(7))).X.every(Number.isFinite));
   await refused("... six it does not: nothing is left to correct by", async () => (await pw.fitStep(pw.eisc(), narrow(6))).transform(narrow(6)), "TRANSFORM_FAILED", undefined, "patworks:preprocessing:SingularSystem");
+  // On order + 2 channels its polynomial alone makes every spectrum the reference: the constituents would be rounding.
+  for (const [channels, order] of [[4, 2], [3, 1], [2, 0]]) {
+    for (const d of [narrow(channels), narrow(channels).response(0)]) await refused(`... nor ${channels} with order ${order}, of ${d.responseNames.length === 1 ? "one response" : "three"}, which the fit says`, () => pw.fitStep(pw.eisc({ order }), d), "FIT_FAILED", `EISC with Order ${order} needs at least ${order + 3} variables to find constituent spectra from the responses; there are ${channels}: its polynomial alone makes every spectrum the reference. Use ${order ? "a lower Order or " : ""}more variables. (patworks:preprocessing:SingularSystem)`);
+  }
+  check("... one response on one channel more it corrects", (await (await pw.fitStep(pw.eisc(), narrow(5).response(0))).transform(narrow(5))).X.every(Number.isFinite));
   const flat = new pw.Dataset({ ...cal3.take([0]), X: new Float64Array(34).fill(0.1) });
   await refused("... nor a flat spectrum, also by itself", async () => (await pw.fitStep(pw.eisc({ order: 0 }), cal3)).transform(flat), "TRANSFORM_FAILED", undefined, "patworks:preprocessing:SingularSystem");
 }

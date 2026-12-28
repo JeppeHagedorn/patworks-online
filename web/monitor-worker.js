@@ -12,7 +12,7 @@
 
 import * as pw from "./patworks.js";
 import { columnsToChoose, fileColumns, isOrderName, readOrderColumn } from "./csv.js";
-import { RECIPE_MODELS, isRecipeModel, preprocessCalls, isPreprocessToken, canonicalPreprocess, describePreprocess, keptRanges, isModelKind, NOISE_REMOVED, beforeCorrection, changedNumbers, gapWords, gapsDiffer, gapsRecord, newerFormat, plainWords, spectraGaps } from "./analysis.js";
+import { RECIPE_MODELS, isRecipeModel, preprocessCalls, isPreprocessToken, canonicalPreprocess, describePreprocess, keptRanges, isModelKind, correctedSince, gapWords, gapsDiffer, gapsRecord, newerFormat, plainWords, spectraGaps } from "./analysis.js";
 import { greatest, least } from "./fit-core.js";
 import { leakedBatches } from "./batches.js";
 import { declared, planOf } from "./contract.js";
@@ -873,8 +873,8 @@ function sharesRow(data, seq) {
 
 /** Why a saved analysis from before a correction of the engine gives other numbers: { reason, corrected: it is that for certain }, or {}. */
 function changeSince(saved, { preprocess, recipe = null }) {
-  const reason = beforeCorrection(saved.savedAt, saved.app?.build) ? changedNumbers(preprocess, recipe && [...recipe.steps, recipe.model]) : "";
-  return reason ? { reason, corrected: reason === NOISE_REMOVED } : {};
+  const { reason, after } = correctedSince({ at: saved.savedAt, build: saved.app?.build, preprocess, recipe });
+  return reason ? { reason, corrected: after.length > 0 } : {};
 }
 
 /** The columns of the main page's list (columns-card.js), for an analysis that says what they are or was saved blind. */

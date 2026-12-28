@@ -44,6 +44,7 @@ const PAGES = {
   recipe: "3263d47a5f4346f5080037fd2586c576b6e0d6c7", // version 4 with `recipe`: steps the controls cannot show
   wave10: "fdab075fa23f3e4c66b29037165ac0a552cc0ebc", // the last one whose linear baseline leaves rounding noise at its last point
   gaps: "35e98a6b55adc0021c7cd77ffd05edb4edd18f2f", // version 4 with `gaps`: spectra whose gaps were filled at opening
+  figures: "e8d721431799598f3f0b9cab8ad4970ddf7a1756", // the last one whose rubber band leaves rounding noise at its last point
   columns: "67cc4a90b4894182ecc23b95e0e190ee640c60b0", // version 4 with `read`: columns that the person chose
 };
 
@@ -152,6 +153,10 @@ add("recipe", "v4-steps-classes", { steps: [recipe([derivative, snv], { op: "pls
 // Numbers that a correction changes on purpose: `changed` names it, and check_saved_analyses.mjs holds the numbers of each side.
 // Autoscale made the noise a linear baseline left at the last point a predictor.
 add("wave10", "v4-linear", { query: `pre=${encodeURIComponent("linear>autoscale")}&lv=5`, changed: "linear-autoscale" });
+// So did what scales, of the noise a rubber band left there after SNV or MSC.
+const hull = { op: "RubberbandBaseline", version: 1 };
+add("figures", "v4-hull", { steps: [recipe([snv, hull], { op: "LSSVM", version: 1, gamma: 10, kernel: "linear", kernelScale: "auto", degree: 3, coef0: 1, scale: true, cacheSizeMB: 128 })], changed: "rubberband-scaled" });
+add("figures", "v4-hull-autoscale", { steps: [recipe([{ op: "MSC", version: 1, Method: "mean", Reference: null, Weights: null }, hull, { op: "StandardScaler", version: 1, WithMean: true, WithStd: true }], { op: "pls1", version: 1, components: 4, center: true, scale: false })], changed: "rubberband-autoscale" });
 // Spectra with gaps, filled as the page asks; the last point is left out, since no spectrum has it.
 add("gaps", "v4-filled", { study: "made-up-gaps.csv", steps: [choose("lv", "3")] });
 // Two columns of reference values, and what else a file says of its samples: the second is the reference (COLUMNS of saved_analyses.mjs).

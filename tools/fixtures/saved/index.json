@@ -682,6 +682,54 @@
     "column-choice"
    ],
    "testSet": "blind"
+  },
+  {
+   "file": "v4-hull-figures.json",
+   "writtenBy": "e8d721431799598f3f0b9cab8ad4970ddf7a1756",
+   "sha256": "a5838afd73681c8d3e1e7d187c872b79965e0fd2737a0c5da1017ea65683a5af",
+   "study": "beer",
+   "version": 4,
+   "requires": [
+    "recipe"
+   ],
+   "testSet": "shown",
+   "changed": "rubberband-scaled"
+  },
+  {
+   "file": "v4-hull-figures-blind.json",
+   "writtenBy": "e8d721431799598f3f0b9cab8ad4970ddf7a1756",
+   "sha256": "99e341fba7ea4775ae71b9d5943aa4c2c7cf169b3cd5458f7777c1b4727c0766",
+   "study": "beer",
+   "version": 4,
+   "requires": [
+    "recipe"
+   ],
+   "testSet": "blind",
+   "changed": "rubberband-scaled"
+  },
+  {
+   "file": "v4-hull-autoscale-figures.json",
+   "writtenBy": "e8d721431799598f3f0b9cab8ad4970ddf7a1756",
+   "sha256": "f29b79e6c125ff87e838df61185efe5a30d18c7ce284ce1d055c32249abfa18d",
+   "study": "beer",
+   "version": 4,
+   "requires": [
+    "recipe"
+   ],
+   "testSet": "shown",
+   "changed": "rubberband-autoscale"
+  },
+  {
+   "file": "v4-hull-autoscale-figures-blind.json",
+   "writtenBy": "e8d721431799598f3f0b9cab8ad4970ddf7a1756",
+   "sha256": "a28ecfa865b808e2c643d9e9f5271bd1dacc0d7008bceff5027fa532234a61e4",
+   "study": "beer",
+   "version": 4,
+   "requires": [
+    "recipe"
+   ],
+   "testSet": "blind",
+   "changed": "rubberband-autoscale"
   }
  ],
  "studies": {
