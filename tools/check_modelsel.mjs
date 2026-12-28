@@ -431,14 +431,28 @@ console.log("summarizeWorkflow of every kind of model");
   const fitted = await pls.fit(near[0]);
   for (const [what, make] of [
     ["fitted pca()", () => pw.pca({ numComponents: 2 }).fit(near[0])],
-    ["a fitted ensemble", () => pw.predictionEnsemble([pls, pls]).fit(near[0])],
-    ["a conformal model", () => pw.splitConformal(pls).fit(near[0])],
+    ["a model of several blocks", () => pw.multiBlockRegressor({ estimator: pls }).fit({ low: near[0], high: near[0] })],
     ["a rotated model", () => pw.orthomax(fitted)],
     ["a one-class machine, which gives neither", () => pw.pipeline(pw.oneClassSvm()).fit(near[0])],
     ["nothing", () => undefined],
   ]) {
     const error = await thrown(async () => pw.summarizeWorkflow(await make(), near[0]));
     check(`${what}: patworks:diagnostics:NotFitted`, error?.code === "INVALID_OPTION" && error.details?.id === "patworks:diagnostics:NotFitted", error?.message);
+  }
+  // What is around other models is one step, whose metrics are those of what it predicts.
+  const around = {
+    PredictionEnsemble: await pw.predictionEnsemble([pls, pw.pipeline(pw.snv(), pw.pls({ components: 1 }))]).fit(near[0]),
+    BiasCorrectedRegressor: await pw.biasCorrected(fitted).fit(near[1]),
+    SplitConformalRegressor: await pw.splitConformal(pls).fit(near[0]),
+  };
+  for (const [name, model] of Object.entries(around)) {
+    const { summary } = await pw.summarizeWorkflow(model, near[0], { test: near[1] });
+    const scores = await pw.evaluate(near[1], await model.predict(near[1]));
+    const { model: m, performance: { externalTest: t }, outlierTriage } = summary;
+    check(`${name}: one step, no components, no triage, the errors of evaluate()`, same([m.topLevelClass, m.estimator, m.task, m.algorithm, m.numSteps, m.steps, m.numComponents, m.maxStableComponents, m.modeledFeatureCount, m.explainedXVariancePct, outlierTriage], [name, name, "regression", "", 1, [{ index: 0, op: name, role: "estimator" }], null, null, near[0].cols, [], { available: false }]) && [["rmse", "rmse"], ["r2", "r2"], ["bias", "bias"], ["sep", "sep"]].every(([a, b]) => Math.abs(t[a] - scores[b]) <= 1e-12 * Math.max(1, Math.abs(scores[b]))), JSON.stringify([m, outlierTriage, t, scores]));
+    model.dispose();
+    const gone = await thrown(() => pw.summarizeWorkflow(model, near[0]));
+    check("... disposed: STALE_HANDLE", gone?.code === "STALE_HANDLE", gone?.message);
   }
   fitted.dispose();
   const gone = await thrown(() => pw.summarizeWorkflow(fitted, near[0]));
@@ -563,11 +577,13 @@ console.log("review round 2: cls/pacls designs, one partition shape for RMSE, ty
   const asArray = await pw.nestedValidate(search, cal, { folds: 3, innerSplits: (tr) => Array.from({ length: tr.rows }, (_, i) => i % 2) });
   const asTyped = await pw.nestedValidate(search, cal, { folds: 3, innerSplits: (tr) => Uint32Array.from({ length: tr.rows }, (_, i) => i % 2) });
   check("innerSplits returning a Uint32Array of fold ids: the same as an Array", same(asTyped.outerFolds.map((f) => f.innerFoldIds), asArray.outerFolds.map((f) => f.innerFoldIds)) && rel(asTyped.rmse ?? asTyped.score, asArray.rmse ?? asArray.score) === 0);
-  // pairedModelComparison names a design that is not a partition.
+  // pairedModelComparison of a design that is not a partition: what each run says of itself.
   const holdA = await pw.crossValidate(pw.pipeline(pw.pls({ components: 2 })), cal, { splits: hold });
   const holdB = await pw.crossValidate(pw.pipeline(pw.pls({ components: 3 })), cal, { splits: hold });
-  const pe = await thrown(() => pw.pairedModelComparison(cal, holdA, holdB));
-  check("pairedModelComparison of holdout results: PAIR_EVIDENCE naming the design", pe?.code === "PAIR_EVIDENCE" && /does not test every row once/.test(pe.message), pe?.message);
+  const { summary } = await pw.pairedModelComparison(cal, holdA, holdB);
+  check("pairedModelComparison of holdout results: the scores of both", rel(summary[0].rmseA, holdA.pooledScore) <= 1e-12 && rel(summary[0].rmseB, holdB.pooledScore) <= 1e-12, JSON.stringify(summary));
+  const pe = await thrown(() => pw.pairedModelComparison(cal, { ...holdA, pooledPredictions: undefined }, holdB));
+  check("... PAIR_EVIDENCE without its pooled predictions", pe?.code === "PAIR_EVIDENCE", pe?.message);
 }
 
 console.log("wave-8 merge: GroupCenter, fitted selectors and the algorithm across routes");

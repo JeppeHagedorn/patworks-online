@@ -33,7 +33,8 @@
  *   learns      from the rows it is fitted on: "none", "x", or "y" (the
  *               spectra and the response). "x" may be cautious (MSC with a
  *               reference), never the reverse
- *   response    "none" or "numeric" (a step that learns y)
+ *   response    "none", or of a step that learns y "numeric" or "labels" (the
+ *               classes of the rows: it stands before a classifier only)
  *   responses   how many it then takes together: 1, SO_FAR (several in
  *               PATworks, one here) or "several"
  *   rows        whether it reads the rows' groups: [{ field: "group", at:
@@ -77,7 +78,9 @@ const rowwise = {};
 const learned = { learns: "x" };
 const scaler = { module: "extra", learns: "x" };
 const smoother = { item: "smoother", module: "extra" };
-const selector = { item: "selector", module: "extra", learns: "y", response: "numeric", responses: SO_FAR, output: "chosen" };
+const selector = { item: "selector", module: "extra", learns: "y", response: "numeric", responses: "several", output: "chosen" };
+/** A selector whose supporting model is a plsda(): it learns the classes. */
+const onClasses = (s) => inAnyCase(s.supportModel, "op") === "plsda";
 const responseFilter = { item: "filter", module: "extra", learns: "y", response: "numeric", responses: "several" };
 const composite = { item: "composite", module: "extra", output: "features" };
 /**
@@ -144,12 +147,12 @@ export const STEPS = {
   BackgroundFit: smoother,
   BEADS: smoother,
   VSN: { ...smoother, learns: "x" },
-  FoldPLSSelector: { ...selector, responses: "several" },
+  FoldPLSSelector: { ...selector, response: (s) => (onClasses(s) ? "labels" : "numeric") },
   IntervalPLSSelector: selector,
   CARSSelector: { ...selector, responses: 1, rows: byGroupField },
-  MCUVESelector: { ...selector, responses: "several", rows: byGroupField },
+  MCUVESelector: { ...selector, rows: byGroupField },
   SPASelector: { ...selector, learns: "x", response: "none" },
-  CovSelSelector: { ...selector, responses: "several" },
+  CovSelSelector: selector,
   RecursivePLSSelector: { ...selector, responses: 1 },
   OSC: responseFilter,
   OPLSFilter: responseFilter,
@@ -219,7 +222,7 @@ export function stepName(op) {
   return name && (!area || homes(name).includes(area)) ? name : null;
 }
 
-const OPTION_NAMES = new Map(["branches", "constituentSpectra", "dimension", "groupField", "lambda", "lambdaScope", "metadataField", "metadataFields", "missingX", "mode", "paddingMode", "preserveFeatures", "reference", "sampleIDField", "scaling", "temperatureField", "xExternal", "xReference"].map((key) => [key.toLowerCase(), key]));
+const OPTION_NAMES = new Map(["branches", "constituentSpectra", "dimension", "groupField", "lambda", "lambdaScope", "metadataField", "metadataFields", "missingX", "mode", "paddingMode", "preserveFeatures", "reference", "sampleIDField", "scaling", "supportModel", "temperatureField", "xExternal", "xReference"].map((key) => [key.toLowerCase(), key]));
 
 /**
  * `step` with the table's name and option names, whatever spelling it has:
@@ -270,7 +273,7 @@ function fromBranches(branches) {
   const rows = steps.flatMap((s) => s.rows);
   return {
     learns: strongest("learns", "none", "x", "y"),
-    response: strongest("response", "none", "numeric"),
+    response: strongest("response", "none", "numeric", "labels"),
     rows: rows.length ? group(rows.some((f) => f.at === "fit+predict") ? "fit+predict" : "fit") : [],
     columns: [...new Set(steps.flatMap((s) => s.columns))],
     holdsFittedModel: steps.some((s) => s.holdsFittedModel),
@@ -376,8 +379,7 @@ const imputes = (m) => m.missingX === "em";
 const unlessImputing = (value) => (m) => (imputes(m) ? null : value);
 /** pls() and plsda(), which can impute gaps while they are fitted. */
 const imputing = (engine) => ({ missing: (m) => (imputes(m) ? "accepts" : "refuses"), path: unlessImputing("components"), engine: unlessImputing(engine) });
-const manyModel = { ...extraModel, responses: SO_FAR };
-const mixture = { ...manyModel, response: (m) => (m.pureSpectra ? "none" : "numeric"), library: (m) => Boolean(m.pureSpectra) };
+const mixture = { ...extraModel, responses: "several", response: (m) => (m.pureSpectra ? "none" : "numeric"), library: (m) => Boolean(m.pureSpectra) };
 
 export const MODELS = {
   pls1: { kind: "regression", module: (m) => (m.algorithm || m.storeCovariance || imputes(m) ? "extra" : "start"), response: "numeric", responses: "several", ...imputing("pls") },
@@ -388,8 +390,8 @@ export const MODELS = {
   knn: classifier,
   discriminantAnalysis: classifier,
   knnRegression: { ...extraModel, responses: "several" },
-  cls: { ...mixture, besides: "fitCLS()" },
-  pacls: { ...mixture, besides: "fitPACLS()" },
+  cls: mixture,
+  pacls: mixture,
   HuberPLS: extraModel,
   KernelPLS: { ...extraModel, responses: "several" },
   LocallyWeightedPLS: { ...extraModel, responses: "several" },
@@ -427,7 +429,7 @@ export const PIPELINE_MODELS = "pls(), pcr(), mlr(), knnRegression(), huberPls()
 const LATENT = ["pls1", "pcr", "mlr"];
 const CALIBRATED = ["knnRegression", "cls", "pacls"];
 /** pw.predictionEnsemble(): a template of templates. */
-MODELS.PredictionEnsemble = { ...manyModel, kind: "ensemble" };
+MODELS.PredictionEnsemble = { ...extraModel, responses: "several", kind: "ensemble" };
 
 const isLatent = (m) => LATENT.includes(m.op);
 const isClass = (m) => m.kind === "classifier";
@@ -445,8 +447,9 @@ export function declaredModel(step) {
 const unsupported = { code: "UNSUPPORTED_PIPELINE", id: null };
 const invalid = { code: "INVALID_OPTION", id: null };
 const FITTED = "patworks:modelSelection:FittedTemplate";
-/** The selector to use instead: a route on class labels, or on the spectra alone, takes the one that learns no response. */
-const refitted = (m) => (m.op === null || m.response === "labels" ? "spaSelector, which learns no response and" : "foldPLSSelector, which");
+const CLASS_SELECTOR = "foldPLSSelector with a plsda() as its supportModel";
+/** The selector to use instead: a route on the spectra alone takes the one that learns no response. */
+const refitted = (m) => (m.op === null ? "spaSelector, which learns no response and" : m.response === "labels" ? `${CLASS_SELECTOR}, which` : "foldPLSSelector, which");
 const fittedModel = (code, id = FITTED) => ({
   reason: "fitted-model",
   applies: (s) => s.holdsFittedModel,
@@ -466,10 +469,9 @@ const fittedModelInFolds = (id) => ({
 const filterOnClasses = (s, m, where) =>
   `${s.as} is not available in ${where}: it learns its directions from a numeric response, and a ${m.op}() pipeline is fitted on class labels. EPO and GLSW (which learn no response) may stay; OSC, OPLSFilter and DirectOrthogonalization work in pipelines ending with ${REGRESSION_MODELS}, with fit, predict, crossValidate, gridSearch, permutationTest and nestedValidate.`;
 const selectorOnClasses = (s, m, where) =>
-  `${s.as} is not available in ${where}: it learns which variables to keep from a numeric response, and a ${m.op}() pipeline is fitted on class labels (PATworks refuses text labels as its response), so here it would select from the dataset's reference values, which the classifier never sees. Use spaSelector (it learns no response), or select the variables first (carsSelect, mcuveSelect, covSel or recursivePLS on a response you choose) and keep them with selectFeatures.`;
+  `${s.as} is not available in ${where}: it learns which variables to keep from a numeric response, and a ${m.op}() pipeline is fitted on class labels (PATworks refuses text labels as its response), so here it would select from the dataset's reference values, which the classifier never sees. Use ${CLASS_SELECTOR}, which learns the classes, or spaSelector (it learns no response), or select the variables first (carsSelect, mcuveSelect, covSel or recursivePLS on a response you choose) and keep them with selectFeatures.`;
 /** A selector that learns which variables to keep from the numeric references. */
 const learnsSelection = (s) => isSelector(s) && s.response === "numeric";
-const factoryOf = (s) => (s.op === "FittedImputer" ? "pw.fittedImputer()" : "pw.groupCenter()");
 const learnsReferences = (rest) => (s) =>
   `selectSamples measures the spectra alone, but ${onlyPlain(s)} learns from the reference values: fitted on every candidate row, the references of the rows that end up as test rows would shape the split. Leave it out of steps${rest(s)}.`;
 
@@ -480,7 +482,7 @@ const inPreprocess = (s) => (s.response === "numeric" ? "no-response" : "chain")
  * Why a route does not take a step.
  *
  *   reason    what kind of reason, for the user: "fitted-model", "labels",
- *             "no-response", "columns", "rows", "samples", "keeps-model", "missing",
+ *             "classes", "no-response", "columns", "rows", "samples", "keeps-model", "missing",
  *             "features", "chain", "family", "augmenter", "map"
  *   applies   (step, model, branch) => boolean, on declarations; branch is ""
  *             outside a composite
@@ -526,6 +528,16 @@ export const REFUSALS = {
     opens: "A3",
   },
 
+  /** A plsda() fitted on numbers would take every value for a class; PATworks refuses those that are no whole numbers. */
+  classesForNone: {
+    ...unsupported,
+    reason: "classes",
+    applies: (s, m) => s.response === "labels" && !isClass(m),
+    message: (s, m, where) => `${s.as} with a plsda() as its supportModel learns from class labels, and ${where === "a pipeline" ? "a pipeline that ends with no classifier" : where} has none. Put it before plsda(), simca(), knn(), discriminantAnalysis() or another classifier${m.op === null ? "" : ", or give it a pls() as its supportModel"}.`,
+    upstream: true,
+    opens: null,
+  },
+
   // ---- before a model, refused when the pipeline is built
   /** PATworks' Pipeline gives every step of a classifier the class labels, which these refuse. */
   filterOnLabels: {
@@ -555,17 +567,6 @@ export const REFUSALS = {
   },
 
   // ---- raised by the engine in the fit
-  /** multiBlockRegressor aligns its blocks by sample id and carries no groups. */
-  groupsInBlocks: {
-    reason: "rows",
-    applies: (s) => s.rows.length > 0,
-    code: (s) => ({ prep: "INVALID_STEP", filter: "INVALID_OPTION", selector: "NO_GROUPS" })[s.item],
-    id: (s) => ({ prep: null, filter: "patworks:preprocessing:GroupIDsRequired", selector: s.op === "CARSSelector" ? "patworks:featureSelection:CARSGroups" : "patworks:featureSelection:MonteCarloGroups" })[s.item],
-    message: (s, _, where) => `${s.op} reads the rows' groups, and ${where} passes none.`,
-    upstream: false,
-    opens: "A5",
-    by: "engine",
-  },
   /** domainInvariantPls applies its steps to the target spectra without their groups. */
   groupsInTarget: { code: "INVALID_STEP", id: null, reason: "rows", applies: (s) => s.rows.some((f) => f.at === "fit+predict"), message: () => "Provide one known group ID per row (groups). (patworks:preprocessing:MissingGroupLabels)", upstream: false, opens: "A5", by: "engine" },
   noResponseInPca: { code: "INVALID_STEP", id: "patworks:preprocessing:MissingResponse", reason: "no-response", applies: (s) => s.response === "numeric", message: () => "This projection requires calibration responses Y. (patworks:preprocessing:MissingResponse)", upstream: true, opens: null, by: "engine" },
@@ -617,14 +618,6 @@ export const REFUSALS = {
   },
 
   // ---- the bootstraps
-  rowsInBootstrap: {
-    ...unsupported,
-    reason: "rows",
-    applies: isPrep,
-    message: (s, _, where) => `${s.as.replace(/^patworks\.preprocessing\./, "")} is not available in ${where} here (a port limitation; PATworks refits the whole pipeline in every replicate). Fit ${factoryOf(s)} on its own and transform the data first.`,
-    upstream: false,
-    opens: "A3",
-  },
   /**
    * PATworks runs both. The variables of VIPSelector are then the same in every replicate, out-of-bag rows included;
    * SRSelector computes its ratios on the replicate, so PATworks stops where one keeps others than the full fit.
@@ -783,7 +776,7 @@ const chainLoop = (steps, m) => (!inEngine(m) || steps.some(isLater) ? "refit" :
 const crossValidateLoop = (steps, m) => (m.op === "plsda" ? (m.missing === "accepts" || steps.some(isChained) ? "refit" : "engine-plain") : chainLoop(steps, m));
 // The searches' engine loops fit the scaler steps too, but take no nuisance matrices.
 const searchLoop = (steps, m) => (!inEngine(m) || steps.some((s) => isFilter(s) || isLater(s)) ? "refit" : steps.some(isChained) ? "engine-chain" : "engine-plain");
-const bootstrapLoop = (steps) => (steps.some((s) => isFilter(s) || isSmoother(s) || isCompound(s)) ? "engine-chain" : "engine-plain");
+const bootstrapLoop = (steps) => (steps.some((s) => isFilter(s) || isSmoother(s) || isCompound(s) || isPrep(s)) ? "engine-chain" : "engine-plain");
 
 const BUILD = ["filterOnLabels", "selectorOnLabels", "smootherOnLabels"];
 const FIT = ["libraryAfterFeatures", "libraryWidth"];
@@ -853,39 +846,37 @@ export const ROUTES = {
   nestedValidate: { refits: true, through: "gridSearch" },
   splitConformal: {
     refits: true,
-    responses: SO_FAR,
+    responses: "several",
     missing: "step",
-    kinds: ["regression"],
+    kinds: REGRESSORS,
     notTaken: {
       code: "UNSUPPORTED_MODEL",
       id: "patworks:regression:ConformalEstimator",
-      opens: (m) => (m.kind === "ensemble" ? "A2" : null),
       message: (m) =>
         `${
           isClass(m)
             ? "splitConformal needs a regression pipeline (pls(), pcr(), mlr(), cls(), pacls(), knnRegression() or a wave-7 regressor such as kernelPls() last), not a classifier."
-            : m.kind === "ensemble"
-              ? "splitConformal takes pipeline templates here; a predictionEnsemble() is not supported yet (a port limitation: PATworks wraps any regressor)."
-              : isDetector(m)
-                ? `splitConformal puts an interval around a predicted value, and ${m.op} predicts none.`
-                : "Supply an unfitted value estimator: a pipeline template (pw.pipeline(...))."
+            : isDetector(m)
+              ? `splitConformal puts an interval around a predicted value, and ${m.op} predicts none.`
+              : "Supply an unfitted value estimator: a pipeline template (pw.pipeline(...))."
         } (patworks:regression:ConformalEstimator)`,
     },
     refuse: ["fittedInTemplate", ...FIT],
     where: "splitConformal()",
   },
-  predictionEnsemble: { refits: true, responses: SO_FAR, missing: "step", kinds: ["regression"], notTaken: invalidTemplate, refuse: ["fittedInTemplate", ...FIT], where: "predictionEnsemble()" },
+  predictionEnsemble: { refits: true, responses: "several", missing: "step", kinds: ["regression"], notTaken: invalidTemplate, refuse: ["fittedInTemplate", ...FIT], where: "predictionEnsemble()" },
   imputedCrossValidate: { refits: true, through: "crossValidate" },
   bootstrapPLS: {
     refits: true,
-    responses: SO_FAR,
+    missing: "step",
+    responses: "several",
     models: ["pls1"],
     notTaken: { code: "UNSUPPORTED_MODEL", id: "patworks:modelSelection:Template", message: () => "The template must end in the corresponding native PCA or PLS class: a pipeline ending with pls(), or a number of components. (patworks:modelSelection:Template)" },
-    refuse: ["laterInEngine", "rowsInBootstrap", "fittedInBootstrap", "selectorInBootstrap", "pcaInBootstrap"],
+    refuse: ["laterInEngine", "fittedInBootstrap", "selectorInBootstrap", "pcaInBootstrap"],
     where: "bootstrapPLS",
     loop: bootstrapLoop,
   },
-  bootstrapPCA: { refits: true, model: null, refuse: ["laterInEngine", "rowsInBootstrap", "fittedInBootstrap", "selectorInBootstrap", "pcaInBootstrap", "noResponseInPca"], where: "bootstrapPCA", loop: bootstrapLoop },
+  bootstrapPCA: { refits: true, missing: "step", model: null, refuse: ["laterInEngine", "fittedInBootstrap", "selectorInBootstrap", "pcaInBootstrap", "noResponseInPca"], where: "bootstrapPCA", loop: bootstrapLoop },
   plsdaPathSearch: {
     refits: true,
     missing: "step",
@@ -894,7 +885,7 @@ export const ROUTES = {
     where: "plsdaPathSearch",
     loop: crossValidateLoop,
   },
-  screenPLS: { refits: true, responses: SO_FAR, missing: "step", model: "pls1", refuse: ["laterInEngine", "fittedInScreen"], where: "screenPLS", loop: () => "engine-chain" },
+  screenPLS: { refits: true, responses: "several", missing: "step", model: "pls1", refuse: ["laterInEngine", "fittedInScreen"], where: "screenPLS", loop: () => "engine-chain" },
   screenPLSDA: {
     refits: true,
     missing: "step",
@@ -903,8 +894,8 @@ export const ROUTES = {
     where: "screenPLSDA",
     loop: () => "engine-chain",
   },
-  intervalPLSSearch: { refits: true, responses: SO_FAR, model: "pls1", refuse: INTERVALS, where: "intervalPLSSearch()", loop: chainLoop },
-  multiIntervalPLSSearch: { refits: true, responses: SO_FAR, model: "pls1", refuse: INTERVALS, where: "multiIntervalPLSSearch()", loop: chainLoop },
+  intervalPLSSearch: { refits: true, responses: "several", model: "pls1", refuse: INTERVALS, where: "intervalPLSSearch()", loop: chainLoop },
+  multiIntervalPLSSearch: { refits: true, responses: "several", model: "pls1", refuse: INTERVALS, where: "multiIntervalPLSSearch()", loop: chainLoop },
   mccvOutlierMap: { refits: true, models: LATENT, notTaken: { code: "INVALID_ESTIMATOR", id: null, message: () => "template must be a number of PLS components or a pipeline ending with pls(), pcr() or mlr()." }, refuse: ["laterInEngine", "fittedInMccv"], where: "mccvOutlierMap()", loop: chainLoop },
   deletionRefit: { refits: true, responses: "several", models: LATENT, notTaken: { code: "UNSUPPORTED_MODEL", id: null, message: () => 'method "refit" refits a fitted pls(), pcr() or mlr() pipeline.' }, refuse: ["laterInEngine", "modelInDeletion"], where: 'the deletion refit (method: "refit")', loop: chainLoop },
   batchMonitor: { refits: true, model: null, refuse: ["laterInEngine", "fittedInMonitor", "responseInMonitor"], where: "batchMonitor()", loop: chainLoop },
@@ -913,7 +904,7 @@ export const ROUTES = {
   fitSteps: { missing: "step", model: null, refuse: ["chainInFitSteps"], where: "fitSteps()" },
   sportView: { model: null, refuse: ["samplesInView", "fittedInView", "chainInView"], where: "a sport() view" },
   normalizationReport: { model: null, refuse: ["chainInReport"], where: "normalizationReport" },
-  multiBlockRegressor: { model: null, responses: SO_FAR, refuse: ["laterInEngine", "groupsInBlocks"], where: "multiBlockRegressor()", kinds: ["regression"], notTaken: invalidTemplate },
+  multiBlockRegressor: { model: null, responses: "several", refuse: [], where: "multiBlockRegressor()", kinds: ["regression"], notTaken: invalidTemplate },
   domainInvariantPls: { model: null, refuse: ["laterInEngine", "samplesInView", "fittedInView", "groupsInTarget"], where: "domainInvariantPls()" },
 };
 
@@ -929,14 +920,15 @@ const valueOf = (v, ...of) => (typeof v === "function" ? v(...of) : v);
 function refusalOf(route, steps, m) {
   const r = ROUTES[route];
   const all = everyStep(steps);
-  for (const name of ["augmenter", "mapInSteps", "gapsInPca", "laterInBranch", ...(r.refuse ?? [])]) {
+  for (const name of ["augmenter", "mapInSteps", "gapsInPca", "laterInBranch", "classesForNone", ...(r.refuse ?? [])]) {
+    if (name === "classesForNone" && r.refuse === INTERVALS) continue; // (they take no selector at all, and say so)
     const rule = REFUSALS[name];
     const found = all.find(({ s, branch }) => rule.applies(s, m, branch));
     if (!found) continue;
     const { s, at, branch } = found;
     const field = (key) => valueOf(rule[key], s, route, branch);
     const other = s.asEngines !== null && !(r.refuse ?? []).some((key) => REFUSALS[key].applies(s.asEngines, m, branch));
-    return { reason: field("reason"), code: field("code"), id: field("id"), message: `${branch ? `Branch "${branch}": ` : ""}${rule.message(s, m, valueOf(r.where, m), other)}`, upstream: field("upstream"), opens: field("opens"), by: rule.by ?? "contract", step: at, branch: branch || null };
+    return { reason: field("reason"), code: field("code"), id: field("id"), message: `${branch ? `Branch "${branch}": ` : ""}${rule.message(s, m, valueOf(r.where, m) ?? "a pipeline", other)}`, upstream: field("upstream"), opens: field("opens"), by: rule.by ?? "contract", step: at, branch: branch || null };
   }
   return null;
 }
@@ -957,21 +949,29 @@ export function responsesRefusal(plan, names) {
   if (!(names?.length > 1)) return null;
   const main = ROUTES[ROUTES[route].through ?? route];
   // A model of given spectra reads no references: it is fitted, and predicts one value of a row, which several cannot be compared with.
-  if (main.loop && model.kind === "regression" && model.response === "none" && !members) {
+  if ((main.loop || main === ROUTES.splitConformal) && model.kind === "regression" && model.response === "none" && !members) {
     const message = `${scriptName(model.op)} with given spectra predicts one value of a spectrum, and this dataset has ${countedResponses(names)}: give it the one to compare with, data.response(${JSON.stringify(names[0])}).`;
     return { reason: "responses", code: "SEVERAL_RESPONSES", id: null, message, upstream: false, opens: "A8", by: "contract", step: null, branch: null };
   }
   if (response !== "numeric") return null;
+  const fixed = members?.find((p) => p.model.response === "none");
+  if (fixed) return predictsOne(fixed.model, names);
   const inMembers = (members ?? []).map((p) => responsesRefusal(p, names)).filter(Boolean);
   if (inMembers.length) return inMembers.find((refusal) => refusal.upstream) ?? inMembers[0];
-  const parts = [...everyStep(steps), { s: model, fits: true }].filter(({ s }) => s.response === "numeric").map(({ s, ...at }) => ({ takes: s.responses, name: scriptName(s.op), besides: s.besides, ...at }));
+  const parts = [...everyStep(steps), { s: model, fits: true }].filter(({ s }) => s.response === "numeric").map(({ s, ...at }) => ({ takes: s.responses, name: scriptName(s.op), ...at }));
   parts.unshift({ takes: main.responses ?? 1, name: route.replace(/(\(.*)?$/, "()") });
   const found = parts.find(({ takes }) => takes === 1) ?? parts.find(({ takes }) => takes === SO_FAR);
   if (!found) return null;
   const upstream = found.takes === 1;
   const one = `data.response(${JSON.stringify(names[0])})`;
-  const message = `${found.name} ${upstream ? "takes one response" : "works with one response so far"}, and this dataset has ${countedResponses(names)}${upstream && found.fits ? `. Fit one model for each: template.fit(${one}).` : `: give it ${one}.`}${upstream ? "" : ` PATworks takes several${found.besides ? `, and so does ${found.besides} here` : ""}.`}`;
+  const message = `${found.name} ${upstream ? "takes one response" : "works with one response so far"}, and this dataset has ${countedResponses(names)}${upstream && found.fits ? `. Fit one model for each: template.fit(${one}).` : `: give it ${one}.`}${upstream ? "" : ` PATworks takes several.`}`;
   return { reason: "responses", code: "SEVERAL_RESPONSES", id: null, message, upstream, opens: upstream ? null : "A8", by: "contract", step: found.at ?? null, branch: found.branch || null };
+}
+
+/** Why `model`, which learns none of the responses `names`, is no part of a model of them all: it predicts one value. (PATworks' CLS predicts every component of its library.) */
+export function predictsOne(model, names) {
+  const message = `${scriptName(model.op)} with pureSpectra predicts one component, and this dataset has ${countedResponses(names)}: leave it out, or give data.response(${JSON.stringify(names[0])}).`;
+  return { reason: "responses", code: "SEVERAL_RESPONSES", id: null, message, upstream: false, opens: "A8", by: "contract", step: null, branch: null };
 }
 
 /**

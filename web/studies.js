@@ -11,7 +11,7 @@
 // first call of one of them. No DOM.
 
 /** The functions, made with what they take from patworks.js, which is the caller. */
-export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes, adaptationOptions, adaptationWhole, alignedResponses, applySteps, buildPlan, callback, chainPayload, chainPredictions, checkFlat, checkInput, checkReferences, checkSplitGroups, checkStageNames, classMetric, classScoring, computedFeatures, core, countedResponses, countList, cvScores, Dataset, declared, declaredModel, describeScreeningStep, describeWorkflow, emLog, engineCall, engineFailure, engineSteps, fitWarnings, FittedClassifier, FittedNativeClassifier, FittedPipeline, flag, foldDesign, foldIdCodes, foldSplits, formatG, frozenCopy, groupCodes, groupsAcrossFolds, inPlace, isPipelineTemplate, isPlainObject, isRefitFitted, labelCodes, labelJSON, labelsOf, labelsTogether, leakWarnings, makeSplits, MAX_PERMUTATIONS, METRIC_NAMES, metricDefinition, missingPredictors, MODELS, namedLabels, namingSplitSeed, nanOf, nativeScore, oneOf, onePredicted, oneResponseModel, oneWeightsOption, onlyOptions, partOfY, PatworksError, pipeline, plainCopy, planOf, pls, plsda, positive, positiveFinite, predictedValues, Predictions, probability, refitPart, report, requireBoolean, requireClasses, requireEngine, requireFinite, requireWhole, resolvePlan, resolveSplit, resolveSteps, responseMatrix, responsePositions, rowsTogether, rowWeights, sameAxis, sameScore, scoreResponse, SCREEN_RESERVED, searching, searchInput, searchScoring, selectionEngineError, selectionError, selectorGroupCodes, severalPart, shown, spectraOf, SPLIT_KEYS, splitCodes, splitRecord, stable, StepChain, uncertaintyError, uncertaintyFailure, unpackResult, viaCopies, viaExtras, wholeNumber, withExtrasModel, workflowError, workflowFolds, workflowOptions, xengine }) {
+export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes, adaptationOptions, adaptationWhole, alignedResponses, applySteps, buildPlan, callback, chainPayload, chainPredictions, checkFlat, checkInput, checkReferences, checkSplitGroups, checkStageNames, classMetric, classScoring, computedFeatures, core, countedResponses, countList, cvScores, Dataset, declared, declaredModel, describeScreeningStep, describeWorkflow, emLog, engineCall, engineFailure, engineSteps, fitWarnings, FittedBiasCorrected, FittedClassifier, FittedConformal, FittedEnsemble, FittedMultiBlock, FittedNativeClassifier, FittedPipeline, flag, foldDesign, foldIdCodes, foldSplits, formatG, frozenCopy, groupCodes, groupsAcrossFolds, inPlace, isPipelineTemplate, isPlainObject, isRefitFitted, labelCodes, labelJSON, labelsOf, labelsTogether, leakWarnings, makeSplits, MAX_PERMUTATIONS, METRIC_NAMES, metricDefinition, missingPredictors, MODELS, namedLabels, namingSplitSeed, nanOf, nativeScore, oneOf, onePredicted, oneResponseModel, oneWeightsOption, onlyOptions, partOfY, PatworksError, pipeline, plainCopy, planOf, pls, plsda, positive, positiveFinite, predictedValues, Predictions, probability, refitPart, report, requireBoolean, requireClasses, requireEngine, requireFinite, requireWhole, resolvePlan, resolveSplit, resolveSteps, responseMatrix, responsePositions, rowsTogether, rowWeights, sameAxis, sameScore, scoreResponse, SCREEN_RESERVED, searching, searchInput, searchScoring, selectionEngineError, selectionError, selectorGroupCodes, severalPart, shown, spectraOf, SPLIT_KEYS, splitCodes, splitRecord, stable, StepChain, uncertaintyError, uncertaintyFailure, unpackResult, viaCopies, viaExtras, wholeNumber, withExtrasModel, workflowError, workflowFolds, workflowOptions, xengine }) {
   /** The ids to give back for `labels` that labelsTogether() may have written otherwise: a list keeps its own. */
   const idsGiven = (given, labels) => (typeof given === "string" ? labels : [...new Set(given)]);
 
@@ -272,8 +272,19 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
   /**
    * regressionMetricsSummary: predictionMetrics of one response, and its RPD
    * (reference SD / RMSE of the same rows) with the label that says which rows.
+   * Of `q` responses, row by row, the means over them, with referenceSD and
+   * rpdPerOutput of each.
    */
-  function workflowMetrics(truth, predicted, label) {
+  function workflowMetrics(truth, predicted, label, q = 1) {
+    if (q > 1) {
+      const each = Array.from({ length: q }, (_, j) => {
+        const own = (list) => list.filter((_, k) => k % q === j);
+        return workflowMetrics(own(truth), own(predicted), label);
+      });
+      const mean = (name) => each.reduce((sum, one) => sum + one[name], 0) / q;
+      const means = ["rmse", "mae", "r2", "bias", "sep", "syx", "slope", "intercept", "rpd"];
+      return { ...each[0], ...Object.fromEntries(means.map((name) => [name, mean(name)])), referenceSD: each.map((one) => one.referenceSD), rpdPerOutput: each.map((one) => one.rpd) };
+    }
     const v = engineCall("EVALUATE_FAILED", () => xengine().predictionMetrics(Float64Array.from(truth), Float64Array.from(predicted)));
     const m = Object.fromEntries(METRIC_NAMES.map((name, k) => [name, v[k]]));
     return {
@@ -295,11 +306,16 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
     };
   }
 
+  /** The name in PATworks of a fitted model that is no pipeline and predicts numbers of a dataset; else undefined. */
+  const aroundOthers = (fitted) => [[FittedEnsemble, "PredictionEnsemble"], [FittedBiasCorrected, "BiasCorrectedRegressor"], [FittedConformal, "SplitConformalRegressor"]].find(([kind]) => fitted instanceof kind)?.[1];
+
   /**
    * Port of patworks.diagnostics.summarizeWorkflow: one object (and its JSON
    * text) describing a fitted pipeline and its checks. `fitted` is a fitted
-   * pipeline that ends with a regression model of one response or with a
-   * classifier, `calibration` the dataset it was fitted on. options:
+   * pipeline that ends with a regression model or with a classifier, or a model
+   * around others: a predictionEnsemble(), a biasCorrected() or a
+   * splitConformal(), which is one step by its own name and of whose models
+   * within nothing is told, as in PATworks. `calibration` is the dataset it was fitted on. options:
    *   test             an external test dataset (references needed)
    *   crossValidation  a crossValidate result (also with splits)
    *   groups           calibration group per row (true: the dataset's; or the name of a column), counted only
@@ -320,35 +336,47 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
    * are good-leverage anchors, spectral-residual anomalies and influential
    * assay suspects, as 0-based rows and ids; available false with the error
    * when it fails) and warnings ({ code, severity, message, remediation }).
+   * Of a model of several responses every metric is the mean over them, but
+   * for referenceSD and rpdPerOutput, which have a value of each; data has
+   * their names and units, a warning says where these differ; the studentized residuals and Cook's distances of
+   * outlierTriage are those of the first, which its `response` names
+   * (PATworks' ResponseIndex).
    */
   function summarizeWorkflow(...args) {
     const run = async (fitted, calibration, options = {}) => {
       const o = workflowOptions("summarizeWorkflow", options, SUMMARY_OPTIONS);
-      oneResponseModel(fitted, "summarizeWorkflow()");
-      const { kind } = declaredModel({ op: fitted?.modelType });
+      const around = aroundOthers(fitted);
+      if (fitted instanceof FittedMultiBlock) throw new PatworksError("INVALID_OPTION", `summarizeWorkflow describes a model of one matrix of spectra, and a multiBlockRegressor() model predicts named blocks (${fitted.blockNames.join(", ")}), in PATworks too. Its diagnostics(blocks) has the errors of each response. (patworks:diagnostics:NotFitted)`, { id: "patworks:diagnostics:NotFitted" });
+      const { kind } = around ? { kind: "regression" } : declaredModel({ op: fitted?.modelType });
       const classifier = kind === "classifier";
       if (!classifier && kind !== "regression") {
-        throw new PatworksError("INVALID_OPTION", `summarizeWorkflow needs a fitted pipeline that ends with a regression model or a classifier (await pipeline.fit(dataset)); got ${describeWorkflow(fitted)}. (patworks:diagnostics:NotFitted)`, { id: "patworks:diagnostics:NotFitted" });
+        throw new PatworksError("INVALID_OPTION", `summarizeWorkflow needs a fitted pipeline that ends with a regression model or a classifier, or a fitted predictionEnsemble(), biasCorrected() or splitConformal() (await pipeline.fit(dataset)); got ${describeWorkflow(fitted)}. (patworks:diagnostics:NotFitted)`, { id: "patworks:diagnostics:NotFitted" });
       }
-      if (!fitted.model) throw new PatworksError("STALE_HANDLE", "This fitted pipeline was disposed.");
+      if (around ? fitted.disposed || ("handle" in fitted && !fitted.handle) : !fitted.model) throw new PatworksError("STALE_HANDLE", around ? "This fitted model was disposed." : "This fitted pipeline was disposed.");
       if (!(calibration instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "summarizeWorkflow needs the calibration dataset.");
       const cv = o.crossValidation;
       if (cv !== undefined && (cv === null || typeof cv !== "object" || Array.isArray(cv))) {
         throw workflowError("patworks:diagnostics:InvalidCrossValidation", "CrossValidation must be a crossValidate result.");
       }
-      const crossed = cv?.pooledPredictions?.responseNames ?? cv?.predictions?.responseNames;
-      if (!classifier && crossed?.length > 1) throw new PatworksError("SEVERAL_RESPONSES", `crossValidation is of ${countedResponses(crossed, " responses")}, its scores the means over them, and the model predicts only ${fitted.responseName ? JSON.stringify(fitted.responseName) : "one"}: give the crossValidate() of the data it was fitted on.`, { responses: crossed });
+      const several = fitted.responseNames?.length > 1 ? fitted.responseNames : null;
+      const q = several?.length ?? 1;
+      const held = cv?.pooledPredictions ?? cv?.predictions;
+      const crossed = held?.responseNames;
+      if (several && held && !(crossed?.length === q && several.every((name, j) => name === crossed[j]))) throw new PatworksError("SEVERAL_RESPONSES", `crossValidation is of ${crossed ? countedResponses(crossed, " responses") : held.responseName ? JSON.stringify(held.responseName) : "one response"}, and the model predicts ${countedResponses(several)}: give the crossValidate() of the data it was fitted on.`, { responses: crossed ?? [held.responseName] });
+      if (!classifier && !several && crossed?.length > 1) throw new PatworksError("SEVERAL_RESPONSES", `crossValidation is of ${countedResponses(crossed, " responses")}, its scores the means over them, and the model predicts only ${fitted.responseName ? JSON.stringify(fitted.responseName) : "one"}: give the crossValidate() of the data it was fitted on.`, { responses: crossed });
       const confidence = o.confidence ?? 0.95;
       if (typeof confidence !== "number" || !(confidence > 0 && confidence < 1)) throw new PatworksError("INVALID_OPTION", `confidence must lie between 0 and 1; got ${shown(confidence)}.`);
       const test = o.test;
       if (test !== undefined && !(test instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "test must be a dataset.");
-      if (!classifier) {
-        checkReferences(fitted, calibration, "calibration");
-        if (test) checkReferences(fitted, test, "test");
-      }
+      const referencesOf = (data, called) => {
+        if (several) return severalPart.now.referencesOf({ model: true, axis: fitted.axis, responseNames: several }, data, "summarizeWorkflow()", { called });
+        checkReferences(fitted, data, called);
+        return data.y;
+      };
+      const [truth, testTruth] = classifier ? [] : [referencesOf(calibration, "calibration"), test && referencesOf(test, "test")];
       const nCal = calibration.rows;
       const pRaw = calibration.cols;
-      const steps = fitted.steps;
+      const steps = around ? [{ op: around }] : fitted.steps;
       const selectsVariables = (step) => ((d) => ["subset", "chosen"].includes(d.output) && d.item !== "smoother")(declared(step));
       const roles = steps.map((step, k) => (k === steps.length - 1 ? "estimator" : selectsVariables(step) ? "selector" : "preprocessor"));
       const hasSelector = roles.includes("selector");
@@ -363,7 +391,7 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
       const expX = percent(fitted.explainedX ?? fitted.explainedVarianceRatio);
       const expY = percent(fitted.explainedY);
       const model = {
-        topLevelClass: "Pipeline",
+        topLevelClass: around ?? "Pipeline",
         estimator: last.op,
         task: classifier ? "classification" : "regression",
         // As summarizeWorkflow.m, string(finalEst.Algorithm): PLS's 1, 2, "simpls" or "dspls", PLS-DA's 1 or 2, that of CLS; "" for the others, which have no such property.
@@ -373,7 +401,7 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
         numComponents,
         maxStableComponents: maxStable,
         rawFeatureCount: pRaw,
-        modeledFeatureCount: hasSelector || !fitted.keptColumns ? modelWidth(fitted) : pRaw,
+        modeledFeatureCount: !around && (hasSelector || !fitted.keptColumns) ? modelWidth(fitted) : pRaw,
         explainedXVariancePct: expX,
         cumulativeXVariancePct: total(expX),
         explainedYVariancePct: expY,
@@ -390,7 +418,8 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
         distinctCalibrationGroups: numGroups,
         xAxisSpan: axis.length ? [core.least(axis), core.greatest(axis)] : [],
         xAxisUnits: o.axisUnits ?? calibration.axisUnit ?? "",
-        responseUnits: o.responseUnits ?? (calibration.responseNames.length > 1 ? "" : calibration.responseUnit) ?? "", // (of several, where the model predicts classes, none)
+        responseUnits: o.responseUnits ?? (several ? fitted.responseUnits.slice() : calibration.responseNames.length > 1 ? "" : calibration.responseUnit) ?? "", // (where the model predicts classes, none of several)
+        ...(several ? { responseNames: several.slice() } : {}),
       };
       const performance = { calibration: {}, crossValidation: {}, externalTest: {} };
       const warnings = [];
@@ -400,9 +429,9 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
         const p = await fitted.predict(calibration);
         performance.calibration = classScores(requireClasses(calibration, "summarizeWorkflow"), p.labels);
       } else {
-        requireFinite(calibration, { response: true });
+        requireFinite(calibration, { response: !several });
         const p = await fitted.predict(calibration);
-        performance.calibration = workflowMetrics(Array.from(calibration.y), Array.from(p.values), "RMSEC");
+        performance.calibration = workflowMetrics(Array.from(truth), Array.from(p.values), "RMSEC", q);
       }
       if (cv) {
         const entry = {};
@@ -415,10 +444,10 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
         const pooledPredictions = cv.pooledPredictions ?? (cv.predictions && !cv.predictions.labels ? cv.predictions : null);
         if (!classifier && pooledPredictions?.ids) {
           const pos = new Map(calibration.ids.map((id, i) => [id, i]));
-          const truth = pooledPredictions.ids.map((id) => calibration.y[pos.get(id)]);
+          const known = pooledPredictions.ids.flatMap((id) => Array.from({ length: q }, (_, j) => truth[pos.get(id) * q + j]));
           const values = Array.from(pooledPredictions.values);
-          if (truth.length && truth.every(Number.isFinite) && values.every(Number.isFinite)) {
-            const { label: _label, mae: _mae, r2: _r2, ...m } = workflowMetrics(truth, values, "RMSECV");
+          if (known.length && known.every(Number.isFinite) && values.every(Number.isFinite)) {
+            const { label: _label, mae: _mae, r2: _r2, ...m } = workflowMetrics(known, values, "RMSECV", q);
             Object.assign(entry, m);
           }
         }
@@ -430,9 +459,9 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
           const p = await fitted.predict(test);
           performance.externalTest = classScores(requireClasses(test, "summarizeWorkflow"), p.labels);
         } else {
-          requireFinite(test, { response: true });
+          requireFinite(test, { response: !several });
           const p = await fitted.predict(test);
-          performance.externalTest = workflowMetrics(Array.from(test.y), Array.from(p.values), "RMSEP");
+          performance.externalTest = workflowMetrics(Array.from(testTruth), Array.from(p.values), "RMSEP", q);
           if (performance.calibration.rmse > 0) performance.externalTest.overfitRatio = performance.externalTest.rmse / performance.calibration.rmse;
         }
       }
@@ -448,13 +477,14 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
           outlierTriage = {
             available: true,
             confidence,
+            ...(several ? { response: d.response } : {}),
             limits: { t2CalibrationLimit: d.limits.t2Calibration, t2PredictionLimit: d.limits.t2Prediction, qCritical: d.limits.q, cooksDCutoff: d.limits.cooksDistance, confidence, stableComponents: d.limits.stableComponents },
             goodLeverageAnchors: asRows(good),
             spectralResidualAnomalies: asRows(spectral),
             influentialAssaySuspects: asRows(suspects),
           };
           if (suspects.length) {
-            warn("InfluentialAssaySuspects", "warning", `${suspects.length} calibration sample(s) show high Cook's D and studentized Y discrepancy (${suspects.map((r) => r.id).join(", ")}).`, "Audit reference laboratory assays and sample-ID alignment before adding components or discarding spectra.");
+            warn("InfluentialAssaySuspects", "warning", `${suspects.length} calibration sample(s) show high Cook's D and studentized Y discrepancy${several ? ` of ${d.response}` : ""} (${suspects.map((r) => r.id).join(", ")}).`, "Audit reference laboratory assays and sample-ID alignment before adding components or discarding spectra.");
           }
           if (good.length) {
             warn("GoodLeverageAnchorsPresent", "info", `${good.length} high-T^2 sample(s) sit cleanly on the inner relation (${good.map((r) => r.id).join(", ")}).`, "Retain good-leverage extreme concentration anchors; do not remove based on T^2 alone.");
@@ -463,6 +493,10 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
           outlierTriage.error = error?.message ?? String(error);
           warn("TriageFailed", "warning", `Outlier triage failed: ${outlierTriage.error}`, "Check the model, responses and metadata passed to summarizeWorkflow.");
         }
+      }
+      // (PATworks has no such warning.)
+      if (several && Array.isArray(data.responseUnits) && new Set(data.responseUnits.filter(Boolean)).size > 1) {
+        warn("MixedResponseUnits", "info", `The errors are means over responses in different units (${data.responseUnits.map((unit, j) => `${several[j]}: ${unit || "no unit"}`).join(", ")}), so the one with the largest numbers decides them.`, "Read rpdPerOutput, which has no unit; referenceSD / rpdPerOutput is the RMSE of each response, and pw.evaluate(data, predictions) gives all its errors.");
       }
       if (Number.isFinite(numComponents) && nCal < 4 * numComponents) {
         warn("HighComplexityRatio", "warning", `Calibration sample-to-component ratio (${nCal} / ${numComponents} = ${(nCal / numComponents).toFixed(1)}) is below 4:1.`, "Verify retained components with grouped/chronological cross-validation and ScoreTolerance parsimony.");
@@ -1063,7 +1097,7 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
     return viaExtras(run, this, args);
   }
 
-  const SCREEN_OPTIONS = [...SPLIT_KEYS.filter((k) => k !== "seed"), "splitSeed", "groups", "exclude", "labels", "choose", "maxRatio", "topK", "mode", "maxPipelines", "numPipelines", "seed", "modelOptions", "refit", "errorAction", "weights", "onProgress"];
+  const SCREEN_OPTIONS = [...SPLIT_KEYS.filter((k) => k !== "seed"), "splitSeed", "splits", "groups", "exclude", "labels", "choose", "maxRatio", "topK", "mode", "maxPipelines", "numPipelines", "seed", "modelOptions", "refit", "errorAction", "weights", "onProgress"];
 
   /** Whether `stages` is a plan (rows from screeningPlan). */
   const isPlan = (stages) => Array.isArray(stages) && stages.length > 0 && stages.every((row) => isPlainObject(row) && isPlainObject(row.steps) && typeof row.recipe === "string");
@@ -1077,6 +1111,14 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
    *   const screen = await pw.screenPLS(stages, [1, 2, 3, 4, 5, 6], cal);
    * options (PATworks' names in camelCase):
    *   method, folds, blockSize, splitSeed  the folds (default 5 venetian)
+   *   splits                in place of these or foldIds: any makeSplits result
+   *                         or list of { trainIndices, testIndices } (repeats,
+   *                         hold-outs, time windows); every held-out appearance
+   *                         of a row counts. Steps that learn are fitted twice
+   *                         where the rows of all splits exceed 2^24 values
+   *   groups                labels, the name of a column, or true: whole groups
+   *                         in the default folds, an error where given folds or
+   *                         splits cut one
    *   exclude, labels       as screeningPlan (stages only)
    *   choose                "fewest-components" (default: fewest LVs, then
    *                         lowest RMSECV) or "lowest-rmsecv"
@@ -1100,8 +1142,14 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
    * bestModelId, minRmsecvModelId, bestEstimator, elitePool, thresholds,
    * plan, stageNames, stageLabels, summary, bestScore, bestNumComponents,
    * seed (of the random draw) and the split (method, folds, blockSize,
-   * splitSeed, numFolds, foldIds). Steps that learn from the data (MSC, scaling, selectors) are
+   * splitSeed, numFolds, foldIds; with splits as gridSearch gives them). Steps that learn from the data (MSC, scaling, selectors) are
    * fitted in each training fold; leading row-wise steps once.
+   * elitePool.outOfFoldPredictions has one value per row: with repeats that of
+   * the last, NaN for a row that no split holds out.
+   * Several responses are predicted by one PLS (of the names elitePool has):
+   * every statistic is the mean over them, R², slope and Syx without weights
+   * over those whose references differ, ratio that of the mean errors; and
+   * outOfFoldPredictions have a value of each response for every row.
    */
   function screenPLS(...args) {
     return viaCopies((...given) => runScreen(REGRESSION_SCREEN, ...given), this, args);
@@ -1141,6 +1189,9 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
     const onProgress = callback(o.onProgress, "onProgress");
     resolvePlan([], route, { responses: dataset.responseNames });
     const { gapped, classes } = task.input(dataset);
+    // (A classifier reads no responses, however many there are.)
+    const several = !classes && dataset.responseNames.length > 1 ? dataset.responseNames : null;
+    const q = several?.length ?? 1;
     const weights = rowWeights(o.weights, dataset.rows);
     const mode = oneOf(o.mode ?? "grid", "mode", ["grid", "random"]);
     const seed = wholeNumber(o.seed ?? 2300, "seed", 0, 4294967295);
@@ -1222,7 +1273,7 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
       }
       // The steps of a given plan as those of its stages: each once.
       for (const step of active) {
-        if (!checked.has(step)) resolvePlan([step], route);
+        if (!checked.has(step)) resolvePlan([step], route, { responses: dataset.responseNames }); // (one that learns from one response alone would fail in every candidate)
         checked.add(step);
       }
       const strip = (labels) => labels.map((l) => l.replace(/\(.*\)|\[.*\]/g, "")).join("+");
@@ -1236,7 +1287,8 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
 
     const splitOptions = { method: o.method, folds: o.folds, blockSize: o.blockSize, seed: o.splitSeed, foldIds: o.foldIds };
     // Groups (model-selection completions section): venetian folds on them by default, else checked.
-    const folds = await namingSplitSeed(() => task.folds(dataset, splitOptions, o.groups), o.splitSeed);
+    const loops = o.splits === undefined ? null : await refitPart.get();
+    const folds = await namingSplitSeed(() => (loops ? loops.searchPlan(dataset, { ...splitOptions, splits: o.splits, groups: o.groups }) : task.folds(dataset, splitOptions, o.groups)), o.splitSeed);
     const nComp = counts.length;
     // A groupField that names no column is a mistake of the call; without any groups each such pipeline fails, as in runScreen.
     const drawn = dataset.groups || dataset.samples ? selectorGroupCodes([...checked], dataset) : undefined;
@@ -1246,7 +1298,8 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
       screen = task.engine(json, {
         dataset,
         axis: Float64Array.from(dataset.axis),
-        foldIds: folds.foldIds,
+        foldIds: folds.foldIds ?? new Uint32Array(0),
+        splits: folds.flat ?? new Uint32Array(0),
         counts: Float64Array.from(counts),
         model,
         weights: weights ?? new Float64Array(0),
@@ -1269,8 +1322,9 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
           const { message, details } = missingPredictors(dataset, plan);
           for (const r of outcome.counts) Object.assign(r, { status: "failed", errorId: details.id, errorMessage: message.replace(` (${details.id})`, "") });
         }
+        if (folds.splits) for (const r of outcome.counts) if (r.errorMessage) r.errorMessage = r.errorMessage.replace(/^Training rows of fold (\d+) \(0-based\)/, (_, f) => `Split ${Number(f) + 1} of ${folds.numFolds}`);
         outcomes.push(outcome);
-        oof.push(counts.map((_, c) => (outcome.counts[c].status === "passed" ? screen.predictions(k, c) : null)));
+        oof.push(counts.map((_, c) => (outcome.counts[c].status === "passed" ? screen.predictions(k, c) : null))); // (one split after the other, or in row order)
         await report(onProgress, { stage: "pipeline", done: k + 1, total: pipes.length });
         // errorAction "error": PATworks rethrows the first failure as it
         // happens, so the screen stops at the first pipeline with one, and
@@ -1346,9 +1400,15 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
     const elitePool = {
       modelIds: elite,
       supportMasks,
-      outOfFoldPredictions: elite.map((id) => task.predictions(oof[Math.floor(id / nComp)][id % nComp], classes)),
+      outOfFoldPredictions: elite.map((id) => {
+        const held = oof[Math.floor(id / nComp)][id % nComp];
+        const byRow = folds.rows ? new Float64Array(dataset.rows * q).fill(NaN) : held;
+        folds.rows?.forEach((row, place) => byRow.set(held.subarray(place * q, (place + 1) * q), row * q)); // (of several the last, as runScreen)
+        return task.predictions(byRow, classes);
+      }),
       consensusFrequency: Float64Array.from({ length: p }, (_, j) => supportMasks.reduce((t, mask) => t + mask[j], 0) / supportMasks.length),
       axis: dataset.axis.slice(),
+      ...(several ? { responseNames: several, responseUnits: dataset.responseUnits } : {}),
     };
     const bestRow = models[best];
     let bestEstimator = null;
@@ -1357,10 +1417,10 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
       bestEstimator = await pipeline(...pipes[bestRow.pipelineId].steps, { ...model, components: bestRow.numComponents }).fit(dataset);
     }
     // `seed` is the draw's, as the option is; the folds' goes by its option too.
-    const { seed: splitSeed, ...split } = splitRecord(folds);
+    const { seed: splitSeed, ...split } = loops ? loops.planRecord(folds) : splitRecord(folds);
     const passedCount = models.filter((m) => m.status === "passed").length;
     const sweetCount = models.filter((m) => m.inSweetSpot).length;
-    const summary = task.summary({ pipes, nComp, models, passedCount, sweetCount, best, bestRow, choose, classes });
+    const summary = task.summary({ pipes, nComp, models, passedCount, sweetCount, best, bestRow, choose, classes, several });
     return {
       models,
       results: models,
@@ -1390,7 +1450,7 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
       summary,
       ...split,
       splitSeed,
-      warnings: leakWarnings(dataset, folds, [...checked]),
+      warnings: [...leakWarnings(dataset, folds, [...checked]), ...(several ? (await severalPart.get()).mixedUnits(dataset, {}, "RMSEC and RMSECV are means", "the ranks", `data.response(${JSON.stringify(several[0])}) screens for one alone`, 'gridSearch() and { scoring: "r2" }') : [])],
       ...task.more?.(classes),
     };
   }
@@ -1425,9 +1485,9 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
       onlyOptions("modelOptions of screenPLS", options, ["scale"], ["scale"]);
       return pls({ components: 1, scale: options.scale ?? false });
     },
-    input: (dataset) => ({ gapped: searchInput(dataset) }),
+    input: (dataset) => ({ gapped: searchInput(dataset, dataset.hasReference()) }),
     folds: (dataset, options, groups) => screenFolds(dataset, options, groups),
-    engine: (pipelines, { dataset, axis, foldIds, counts, model, weights, groups, nuisance }) => new (xengine().ScreenRun)(pipelines, dataset.X, dataset.y, dataset.rows, dataset.cols, axis, foldIds, counts, model.scale, weights, groups, ...nuisance),
+    engine: (pipelines, { dataset, axis, foldIds, splits, counts, model, weights, groups, nuisance }) => new (xengine().ScreenRun)(pipelines, dataset.X, dataset.Y, dataset.rows, dataset.cols, axis, foldIds, counts, model.scale, weights, groups, ...nuisance, splits),
     predictions: (values) => values,
     rank: (models, ...rule) =>
       screenNumbers(
@@ -1444,8 +1504,9 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
       minRmsecv: ranking.minRmsecv,
       rmsecvLimit: ranking.limit,
     }),
-    summary: ({ pipes, nComp, models, passedCount, sweetCount, best, bestRow, choose }) =>
+    summary: ({ pipes, nComp, models, passedCount, sweetCount, best, bestRow, choose, several }) =>
       `Screened ${pipes.length} pipelines x ${nComp} LV counts = ${models.length} models (${passedCount} passed). ` +
+      (several ? `RMSEC and RMSECV are means over ${several.length} responses. ` : "") +
       `Chosen: model ${best} (${bestRow.recipe}, ${bestRow.numComponents} LVs, RMSECV ${formatG(bestRow.rmsecv, 4)}, ratio ${formatG(bestRow.ratio, 3)}), the sweet-spot ` +
       `model with the ${choose === "lowest-rmsecv" ? "lowest RMSECV" : "fewest LVs"}; ${sweetCount} models are in the sweet spot. The lowest RMSECV ` +
       "of a screen is a selection score and optimistic: estimate the error of the whole screen with nestedValidate or a test set.",
@@ -1496,8 +1557,8 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
       const design = await makeSplits(dataset, { method: "stratified", labels: true, numFolds, blockSize, seed, ...(grouped ? { groups } : {}) });
       return { ...workflowFolds(dataset, { foldIds: design.foldIds }), split: { method: "stratified", folds: numFolds, blockSize: 1, seed: design.seed } };
     },
-    engine: (pipelines, { dataset, axis, foldIds, counts, model, weights, groups, nuisance }) => new (xengine().ClassScreenRun)(pipelines, labelJSON(dataset.classes), dataset.X, dataset.rows, dataset.cols, axis, foldIds, counts, model.scale, model.algorithm, weights, groups, ...nuisance),
-    predictions: (positions, classes) => Array.from(positions, (k) => classes[k]),
+    engine: (pipelines, { dataset, axis, foldIds, splits, counts, model, weights, groups, nuisance }) => new (xengine().ClassScreenRun)(pipelines, labelJSON(dataset.classes), dataset.X, dataset.rows, dataset.cols, axis, foldIds, counts, model.scale, model.algorithm, weights, groups, ...nuisance, splits),
+    predictions: (positions, classes) => Array.from(positions, (k) => classes[k] ?? null),
     rank: (models, ...rule) =>
       screenNumbers(
         xengine().rankClassScreen(
@@ -1538,9 +1599,12 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
    *   errorTolerance   sweet spot: balanced error at most the lowest plus T, an
    *                    error rate (default 0.02), or "1se"
    *   modelOptions     { scale, algorithm } of plsda()
-   * A class must be in every training set, else that pipeline fails. A step
-   * that learns from reference values (OSC, EISC, a selector other than
-   * spaSelector, in a branch too) is refused before the first fit: there are none.
+   * A class must be in every training set, else that pipeline fails (the first
+   * windows in time may lack one). elitePool has null for a row never held out. A step
+   * that learns from reference values (OSC, EISC, a selector, in a branch too) is
+   * refused before the first fit: there are none. spaSelector() learns from the
+   * spectra alone, and foldPLSSelector() with a plsda() as its supportModel
+   * learns the classes, on every training set anew.
    * Returns what screenPLS returns, with the columns errorRateCal, errorRateCV,
    * balancedErrorCV, accuracyCV, balancedAccuracyCV, rmsec, rmsecv, ratio;
    * minErrorModelId; classes; thresholds { maxRatio, errorTolerance, rule,
@@ -1573,7 +1637,8 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
    *                  time windows), PATworks' Splits
    *   inner          inner design { method, folds, blockSize } (default
    *                  "kfold" with min(numInnerFolds, rows) folds; with groups,
-   *                  "groups"), or any of makeSplits: its methods, labels or
+   *                  "groups", and every method but "time" keeps them whole:
+   *                  min(numInnerFolds, groups) folds), or any of makeSplits: its methods, labels or
    *                  foldIds of every row, numRepeats, testFraction,
    *                  initialTrainSize, testSize, gap, orderBy, orderAs. A time
    *                  design goes by the column that the outer one went by, else
@@ -1825,7 +1890,8 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
    * crossValidate's split options, or makeSplits' (its methods, labels or
    * foldIds given for every original row and sliced to each training set,
    * repeats, sizes in time), then made by makeSplits with the training rows'
-   * groups and the outer fold's seed. Designs that go by the order of the
+   * groups and the outer fold's seed; so is any other method where there are
+   * groups, but "groups" itself (the default there). Designs that go by the order of the
    * rows are made on them in that of the dataset (buildInnerSplits); a time
    * design in that of a column, `orderBy`, which is the outer design's when
    * it has one.
@@ -1859,14 +1925,16 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
     }
     const own = MAKE_SPLITS_ONLY.includes(inner.method) || ["foldIds", ...NESTED_INNER_KEYS].some((key) => inner[key] !== undefined);
     return async (train, rows, context, units, numInnerFolds) => {
-      const method = inner.method ?? (own ? "kfold" : train.groups ? "groups" : "kfold");
-      const folds = inner.folds ?? (["loo", "groups", "predefined"].includes(method) && !(own && method === "groups") ? undefined : Math.min(numInnerFolds, units));
+      // (Folds of whole groups are makeSplits' too, whatever the method; "groups" holds out one group in turn.)
+      const made = own || (train.groups && ![undefined, "groups"].includes(inner.method));
+      const method = inner.method ?? (made ? "kfold" : train.groups ? "groups" : "kfold");
+      const folds = inner.folds ?? (["loo", "groups", "predefined"].includes(method) && !(made && method === "groups") ? undefined : Math.min(numInnerFolds, units));
       // The places of the training rows, for a design in order in that of the dataset.
       const places = [...rows.keys()];
       if (IN_ORDER.includes(method)) places.sort((a, b) => rows[a] - rows[b]);
       const moved = places.some((place, k) => place !== k);
       const data = moved ? train.take(places) : train;
-      if (!own) {
+      if (!made) {
         const plan = workflowFolds(data, { method, folds, blockSize: inner.blockSize, seed: context.seed });
         if (!moved) return plan;
         const foldIds = new Array(rows.length);
@@ -1881,16 +1949,17 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
       if (train.groups && method !== "time") options.groups = data.groups;
       const order = inner.orderBy === undefined && ["time", "group-time"].includes(method) ? (o.splits ?? {}) : inner;
       Object.assign(options, { orderBy: order.orderBy, orderAs: inner.orderAs ?? order.orderAs });
-      let made;
+      let design;
       try {
-        made = await makeSplits(data, options);
+        design = await makeSplits(data, options);
       } catch (error) {
-        if (error instanceof PatworksError && error.details?.id) throw new PatworksError(error.code, `Inner design: ${error.message}`, error.details);
+        const wayOut = inner.folds > units && /^NumFolds cannot exceed/.test(error?.message) ? ` This training part has ${units} ${train.groups ? "groups" : "rows"}: give the number as numInnerFolds in place of folds in inner, and at most that many are made.` : "";
+        if (error instanceof PatworksError && error.details?.id) throw new PatworksError(error.code, `Inner design: ${error.message.replace(/ \([\w:]+\)$/, (id) => wayOut + id)}`, error.details);
         throw error;
       }
       const placed = (list) => list.map((k) => places[k]);
-      const splits = made.splits.map(({ trainIndices, testIndices, gapIndices }) => ({ trainIndices: placed(trainIndices), testIndices: placed(testIndices), ...(gapIndices && { gapIndices: placed(gapIndices) }) }));
-      return { ...planned(train, splits), ties: made.warnings };
+      const splits = design.splits.map(({ trainIndices, testIndices, gapIndices }) => ({ trainIndices: placed(trainIndices), testIndices: placed(testIndices), ...(gapIndices && { gapIndices: placed(gapIndices) }) }));
+      return { ...planned(train, splits), ties: design.warnings };
     };
   }
 

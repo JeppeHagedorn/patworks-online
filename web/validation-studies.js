@@ -13,7 +13,7 @@
 // starts with (codes, refusals, JSON for the engine) is there.
 
 /** The functions, made with what they take from patworks.js, which is the caller. */
-export function functions({ Dataset, FittedPipeline, MODELS, PatworksError, STEP_ERROR, alignedResponses, chainPayloadWithGroups, checkConfidence, checkReferences, core, engineJSON, extras, filledAnew, fitChain, frozenCopy, isPipelineTemplate, labelsOf, matlabNumberLabel, matrixInput, namedLabels, oneOf, oneResponseModel, onlyOptions, pfail, pooledRMSE, precisionCall, preprocessError, probability, refuseClassifierModel, requireFinite, resolvePlan, rowLabels, rowsOf2, sameAxis, shown, sortedCodes, sprintfG, stableCodes, uncertaintyError, uncertaintyFailure, unpack, validationCall, validationError, validationJSON, vfail, viaCopies, viaExtras, wholeNumber, withY, workflowOptions, xengine }) {
+export function functions({ Dataset, FittedPipeline, MODELS, PatworksError, STEP_ERROR, alignedResponses, chainPayloadWithGroups, checkConfidence, checkReferences, checkedSplits, core, engineJSON, extras, filledAnew, fitChain, FittedMultiBlock, frozenCopy, isPipelineTemplate, isSeveral, labelsOf, matlabNumberLabel, matrixInput, namedLabels, oneOf, onlyOptions, pfail, pooledRMSE, precisionCall, preprocessError, probability, refuseClassifierModel, requireFinite, resolvePlan, responsePositions, rowLabels, rowsOf2, sameAxis, shown, sortedCodes, sprintfG, stableCodes, uncertaintyError, uncertaintyFailure, unpack, validationCall, validationError, validationJSON, vfail, viaCopies, viaExtras, wholeNumber, withY, workflowOptions, xengine }) {
   // ---- challengeModel and compareChallenges
 
   const CHALLENGE_KINDS = ["shift", "gain", "offset", "tilt", "broadening", "noise", "combined"];
@@ -57,19 +57,19 @@ export function functions({ Dataset, FittedPipeline, MODELS, PatworksError, STEP
     }
   }
 
-  // Predict a block of rows; rows whose preprocessing fails (a flat spectrum
-  // before SNV, a non-finite step output) give NaN, as a NaN prediction does
-  // in PATworks.
-  async function challengePredict(model, dataset) {
+  // Predict a block of rows, `q` responses wide; rows whose preprocessing fails
+  // (a flat spectrum before SNV, a non-finite step output) give NaN, as a NaN
+  // prediction does in PATworks.
+  async function challengePredict(model, dataset, q) {
     try {
       return Float64Array.from((await model.predict(dataset)).values);
     } catch (error) {
       if (!(error instanceof PatworksError) || !["FLAT_SPECTRUM", "NON_FINITE_OUTPUT"].includes(error.code) || dataset.rows === 1) {
-        if (dataset.rows === 1 && error instanceof PatworksError && ["FLAT_SPECTRUM", "NON_FINITE_OUTPUT"].includes(error.code)) return Float64Array.of(NaN);
+        if (dataset.rows === 1 && error instanceof PatworksError && ["FLAT_SPECTRUM", "NON_FINITE_OUTPUT"].includes(error.code)) return new Float64Array(q).fill(NaN);
         throw error;
       }
-      const out = new Float64Array(dataset.rows);
-      for (let i = 0; i < dataset.rows; i++) out[i] = (await challengePredict(model, dataset.take([i])))[0];
+      const out = new Float64Array(dataset.rows * q);
+      for (let i = 0; i < dataset.rows; i++) out.set(await challengePredict(model, dataset.take([i]), q), i * q);
       return out;
     }
   }
@@ -110,19 +110,24 @@ export function functions({ Dataset, FittedPipeline, MODELS, PatworksError, STEP
    *
    * Options (PATworks' names in camelCase): criterion "MaxAbsChange"
    * (default) or "MaxRMSEP"; y (references, one per row, NaN = none; default
-   * the dataset's reference values, null for none); response (1); axis
+   * the dataset's reference values, null for none); response (of a model of
+   * several: which one is judged, its name or its place counted from 1, as
+   * PATworks counts it; 1); axis
    * (default the dataset's axis); axisUnits (default the dataset's);
    * requiredChannels (0-based columns or a boolean mask; checked: changing
    * any other channel must not move a prediction); edgePolicy "abstain"
    * (default) or "error"; mandatoryRange [low, high]; minCoverage (1);
    * calibration (the model's own calibration rows: T² and Q alarms against
    * the model's limits at `confidence`, default 0.95; pls() and pcr() with
-   * intercept); noiseSD (detector noise at every size, one seeded draw);
+   * intercept, of several responses too); noiseSD (detector noise at every size, one seeded draw);
    * seed (2300); numRepeats (1) and repeatQuantile (0.95).
    *
    * The random draws come from MATLAB's mt19937ar stream, not PATworks'
    * mrg32k3a substreams (see the README): the same draws at every severity,
    * repeat 1 equal to the single-repeat study, but other numbers than PATworks.
+   * `model` is any fitted regression: a pipeline, a predictionEnsemble(), a
+   * splitConformal(), a biasCorrected() of one of these. A channel that is not
+   * required must move no prediction of any response.
    *
    * Returns { summary (one row per severity: severity, status "pass" /
    * "fail" / "unevaluated", failureReason, numPredicted, numAbstained,
@@ -142,11 +147,13 @@ export function functions({ Dataset, FittedPipeline, MODELS, PatworksError, STEP
       if (options.limit === undefined || typeof options.limit !== "number" || !Number.isFinite(options.limit) || !(options.limit > 0)) {
         throw vfail("patworks:validation:InvalidLimit", "Give the prespecified criterion limit as limit, a positive finite number.");
       }
-      if (!model || typeof model.predict !== "function" || ("model" in model && !model.model) || ("handle" in model && !model.handle)) {
+      if (!model || typeof model.predict !== "function" || ("model" in model && !model.model) || ("handle" in model && !model.handle) || model.disposed) {
         throw vfail("patworks:validation:UnfittedModel", "Supply a fitted pipeline (or bias-corrected model) with a predict method.");
       }
       refuseClassifierModel(model, "challengeModel()");
-      oneResponseModel(model, "challengeModel()");
+      if (model instanceof FittedMultiBlock) throw new PatworksError("UNSUPPORTED_MODEL", `challengeModel() disturbs the spectra of one dataset, and a multiBlockRegressor() model predicts named blocks (${model.blockNames.join(", ")}): it cannot be challenged, in PATworks neither.`);
+      const names = model.responseNames ?? [model.responseName];
+      const width = names.length; // (how many responses it predicts)
       if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "challengeModel() needs a dataset of raw held-out spectra.");
       requireFinite(dataset);
       if (!CHALLENGE_KINDS.includes(disturbance)) throw vfail("MATLAB:validators:mustBeMember", `disturbance must be one of ${CHALLENGE_KINDS.join(", ")}; got ${shown(disturbance)}.`);
@@ -154,7 +161,7 @@ export function functions({ Dataset, FittedPipeline, MODELS, PatworksError, STEP
       if (!grid.length || !grid.every((s) => typeof s === "number" && Number.isFinite(s))) throw vfail("MATLAB:validators:mustBeFinite", "severity must be one or more finite numbers.");
       const {
         criterion = "MaxAbsChange",
-        response = 1,
+        response: asked = 1,
         edgePolicy = "abstain",
         minCoverage = 1,
         confidence = 0.95,
@@ -165,7 +172,9 @@ export function functions({ Dataset, FittedPipeline, MODELS, PatworksError, STEP
       } = options;
       if (criterion !== "MaxAbsChange" && criterion !== "MaxRMSEP") throw vfail("MATLAB:validators:mustBeMember", `criterion must be "MaxAbsChange" or "MaxRMSEP"; got ${shown(criterion)}.`);
       if (edgePolicy !== "abstain" && edgePolicy !== "error") throw vfail("MATLAB:validators:mustBeMember", `edgePolicy must be "abstain" or "error"; got ${shown(edgePolicy)}.`);
-      if (!Number.isInteger(response) || response < 1) throw vfail("MATLAB:validators:mustBePositive", "response must be a whole number of at least 1.");
+      const response = typeof asked === "string" ? responsePositions({ responseNames: names }, asked)[0] + 1 : asked;
+      if (!Number.isInteger(response) || response < 1) throw vfail("MATLAB:validators:mustBePositive", `response must be a whole number of at least 1${width > 1 ? ` (they count from 1), or the name of a response (${names.join(", ")})` : ""}.`);
+      if (width > 1 && response > width) throw vfail("patworks:validation:InvalidResponse", `The model predicts ${width} responses (${names.join(", ")}); response ${response} is not available.`);
       checkConfidence(confidence);
       for (const [name, value, ok] of [
         ["minCoverage", minCoverage, typeof minCoverage === "number" && minCoverage >= 0 && minCoverage <= 1],
@@ -182,7 +191,13 @@ export function functions({ Dataset, FittedPipeline, MODELS, PatworksError, STEP
       if (axis.length !== p) throw vfail("patworks:validation:AxisMismatch", `Axis length (${axis.length}) must match spectral width (${p}).`);
       const axisUnits = options.axisUnits ?? dataset.axisUnit ?? "";
       let y = null;
-      if (options.y === undefined) {
+      if (options.y === undefined && width > 1) {
+        // Those of the response that is judged; none where the dataset has no references at all.
+        const own = names[response - 1];
+        const there = dataset.responseNames.filter(Boolean);
+        if (there.length && !there.some((name) => name.normalize("NFC") === own.normalize("NFC"))) throw new PatworksError("UNKNOWN_RESPONSE", `data has no reference values of ${JSON.stringify(own)}, the response that is judged (it has ${there.join(", ")}): give y, or y: null for none.`, { id: "patworks:data:UnknownResponse", responses: there });
+        y = there.length ? Float64Array.from(dataset.response(own).y) : new Float64Array(n).fill(NaN);
+      } else if (options.y === undefined) {
         checkReferences(model, dataset, "data", false);
         y = Float64Array.from(dataset.y);
       }
@@ -233,16 +248,19 @@ export function functions({ Dataset, FittedPipeline, MODELS, PatworksError, STEP
       try {
         const withX = (X) => new Dataset({ ...dataset, X });
         // Original predictions of the undisturbed spectra.
-        const original = await challengePredict(model, dataset);
-        if (original.length !== n || response > 1) {
-          throw vfail("patworks:validation:InvalidResponse", `MODEL returned ${original.length}-by-1 predictions for ${n} rows; response ${response} is not available.`);
+        const all = await challengePredict(model, dataset, width);
+        if (all.length !== n * width || response > width) {
+          throw vfail("patworks:validation:InvalidResponse", `MODEL returned ${all.length / width}-by-${width} predictions for ${n} rows; response ${response} is not available.`);
         }
+        /** The values of the response that is judged. */
+        const judgedOnly = (values) => (width === 1 ? values : values.filter((_, k) => k % width === response - 1));
+        const original = judgedOnly(all);
         // A channel declared not required must not move any prediction.
         const probe = plan.probe();
         if (probe.length) {
-          const probed = await challengePredict(model, withX(probe));
-          const tolerance = 1e-9 * Math.max(1, core.greatest(Array.from(original, Math.abs).filter(Number.isFinite)));
-          if (probed.length !== n || probed.some((v, i) => !(Math.abs(v - original[i]) <= tolerance) && !(Number.isNaN(v) && Number.isNaN(original[i])))) {
+          const probed = await challengePredict(model, withX(probe), width);
+          const tolerance = 1e-9 * Math.max(1, core.greatest(Array.from(all, Math.abs).filter(Number.isFinite)));
+          if (probed.length !== all.length || probed.some((v, i) => !(Math.abs(v - all[i]) <= tolerance) && !(Number.isNaN(v) && Number.isNaN(all[i])))) {
             throw vfail("patworks:validation:RequiredChannelsInfluence", "The predictions change when channels outside requiredChannels change: the procedure uses them. Declare every channel it uses as required.");
           }
         }
@@ -252,7 +270,7 @@ export function functions({ Dataset, FittedPipeline, MODELS, PatworksError, STEP
         if (options.calibration !== undefined && options.calibration !== null) {
           const cal = options.calibration;
           if (!(cal instanceof Dataset) || cal.cols !== p) throw vfail("patworks:validation:CalibrationMismatch", `calibration must be a dataset with ${p} channels, the width of X.`);
-          if (!(model instanceof FittedPipeline) || model.modelType === "mlr" || (model.modelType === "pcr" && !model.steps[model.steps.length - 1].fitIntercept)) {
+          if (!(model instanceof FittedPipeline || isSeveral(model)) || !["pls1", "pcr"].includes(model.modelType) || (model.modelType === "pcr" && !model.steps[model.steps.length - 1].fitIntercept)) {
             throw vfail("patworks:validation:DiagnosticsUnavailable", "T² and Q limits need a fitted pls() or pcr() pipeline (with intercept) and its calibration rows.");
           }
           let own;
@@ -278,7 +296,7 @@ export function functions({ Dataset, FittedPipeline, MODELS, PatworksError, STEP
           for (let k = 0; k < S; k++) {
             if (plan.abstains(k)) continue;
             const disturbed = withX(validationCall("CHALLENGE_FAILED", () => plan.disturbed(k, r)));
-            challenged.set(await challengePredict(model, disturbed), (k * R + r - 1) * n);
+            challenged.set(judgedOnly(await challengePredict(model, disturbed, width)), (k * R + r - 1) * n);
             if (diagnostics) {
               const d = await challengeDiagnostics(model, disturbed, confidence);
               t2.set(d.t2, (k * R + r - 1) * n);
@@ -327,6 +345,7 @@ export function functions({ Dataset, FittedPipeline, MODELS, PatworksError, STEP
           mandatoryRange: Array.from(plan.mandatory),
           minCoverage,
           response,
+          ...(width > 1 ? { responseName: names[response - 1] } : {}),
           noiseSD,
           seed,
           numRepeats: R,
@@ -389,8 +408,8 @@ export function functions({ Dataset, FittedPipeline, MODELS, PatworksError, STEP
    * every severity in the mandatory range is disqualified, however low its
    * nominal RMSEP; the qualified ones are ordered by nominal RMSEP. `a`, `b`:
    * results of challengeModel() on the same specimens, disturbance, grid,
-   * noise, seed and rules (CHALLENGE_MISMATCH otherwise; their required
-   * channels may differ). `names` (default ["A", "B"]).
+   * noise, seed and rules (CHALLENGE_MISMATCH otherwise, also for two
+   * responses of models of several; their required channels may differ). `names` (default ["A", "B"]).
    *
    * Returns { procedures: [{ procedure, qualified, mandatoryTested,
    * mandatoryPassed, firstMandatoryFailure, nominalRMSEP, nominalCoverage,
@@ -412,6 +431,11 @@ export function functions({ Dataset, FittedPipeline, MODELS, PatworksError, STEP
       const different = CHALLENGE_DESIGN_FIELDS.filter((f) => !equalN(a.design[f], b.design[f]));
       if (different.length) {
         throw vfail("patworks:validation:ChallengeMismatch", `The two challenges differ in ${different.join(", ")}. Compare procedures on the same specimens, disturbances, seed and assessment rules.`);
+      }
+      // Equal references are those of one response, however it is called; without any only the names say which was judged.
+      const judged = [a, b].map((r) => r.design.responseName);
+      if (judged.every(Boolean) && judged[0].normalize("NFC") !== judged[1].normalize("NFC") && !a.design.references?.some(Number.isFinite)) {
+        throw vfail("patworks:validation:ChallengeMismatch", `The two challenges judge different responses, ${names[0]} ${JSON.stringify(judged[0])} and ${names[1]} ${JSON.stringify(judged[1])}: name one of them in both, challengeModel(..., { response: ${JSON.stringify(judged[0])} }).`);
       }
       const grid = a.design.severity;
       const nominal = grid.indexOf(0);
@@ -773,24 +797,54 @@ export function functions({ Dataset, FittedPipeline, MODELS, PatworksError, STEP
 
   /**
    * The held-out evidence of one model: a crossValidate or nestedValidate
-   * result ({ foldIds, predictions }), or predictions ({ ids, values }).
+   * result ({ foldIds, predictions }, or of a design that is no more than its
+   * splits { splits, pooledPredictions }), or predictions ({ ids, values }).
+   * `ids` and `rows` are of its samples, `sampleAt` and `splitAt` of each
+   * prediction, which `matrix` holds in the same order.
    */
   const isValidationResult = (input) => Boolean(input && typeof input === "object" && Array.isArray(input.foldIds) && input.predictions && Array.isArray(input.predictions.ids));
+  const isDesignResult = (input) => Boolean(input && typeof input === "object" && !Array.isArray(input.foldIds) && Array.isArray(input.splits) && input.pooledPredictions && Array.isArray(input.pooledSampleIndices) && Array.isArray(input.testCounts));
+  const none = (v) => v === null || v === undefined || Number.isNaN(v);
+  const alike = (a, b) => a.length === b.length && a.every((v, k) => v === b[k] || (none(v) && none(b[k])));
+  const ascending = (rows) => [...rows].sort((x, y) => x - y);
+
+  /** PATworks' checks of a run that keeps its splits: the pooled predictions, their rows, those of each split and those by row agree. Returns the splits. */
+  function checkPooled({ splits: given, testCounts, pooledSampleIndices: pooledRows, pooledPredictions, splitPredictions, predictions }, dataset, what, others = "it was made on other rows than those of the dataset, or on these in another order. Run both on this dataset.") {
+    const apart = (text) => uncertaintyError("patworks:metrics:PairAlignment", `${what}: ${text}`);
+    const { ids, values } = pooledPredictions;
+    if ((testCounts && testCounts.length !== dataset.rows) || ids.length !== pooledRows.length || !pooledRows.every((row, k) => dataset.ids[row] === ids[k])) throw apart(others);
+    const splits = given && checkedSplits(given, dataset.rows);
+    if (splits) {
+      const counts = new Array(dataset.rows).fill(0);
+      const tested = splits.flatMap((split) => split.testIndices);
+      for (const row of tested) counts[row]++;
+      if (!alike(counts, testCounts) || !alike(tested, pooledRows)) throw apart("the rows of its predictions are not the test rows of its splits.");
+    }
+    if (splitPredictions && !alike(splitPredictions.flatMap((part) => Array.from(part.values)), Array.from(values))) throw apart("the pooled predictions and those of each split disagree.");
+    if (predictions?.values) {
+      const cols = values.length / ids.length;
+      if (predictions.values.length !== values.length || !alike(pooledRows.flatMap((row) => Array.from(predictions.values.slice(row * cols, (row + 1) * cols))), Array.from(values))) throw apart("the pooled predictions and those by row disagree.");
+    }
+    return splits;
+  }
 
   function pairedEvidence(input, dataset, position, what) {
-    const validation = isValidationResult(input);
-    const predictions = validation ? input.predictions : input;
+    const design = isDesignResult(input);
+    const validation = design || isValidationResult(input);
+    const predictions = design ? input.pooledPredictions : validation ? input.predictions : input;
     if (!predictions || typeof predictions !== "object" || !Array.isArray(predictions.ids) || !predictions.values || typeof predictions.values.length !== "number" || ("labels" in predictions && !("values" in predictions))) {
-      if (input?.isPartition === false) throw uncertaintyError("patworks:metrics:PairEvidence", `${what} is the result of a design that does not test every row once (holdout, repeated or time splits): it has no out-of-fold prediction per row; compare partitions.`);
+      if (predictions?.labels) throw uncertaintyError("patworks:metrics:PairEvidence", `${what} holds labels: compare classifiers with pairedClassifierComparison().`);
+      if (input?.isPartition === false) throw uncertaintyError("patworks:metrics:PairEvidence", `${what} is the result of a list of splits without its held-out predictions together (pooledPredictions), which crossValidate() and nestedValidate() give.`);
       throw uncertaintyError("patworks:metrics:PairEvidence", `${what} must be a crossValidate or nestedValidate result, or predictions { ids, values }.`);
     }
     const ids = predictions.ids;
     const names = predictions.responseNames?.length > 1 ? predictions.responseNames : undefined;
     const cols = names?.length ?? 1;
-    if (!ids.length || predictions.values.length !== ids.length * cols || (validation && input.foldIds.length !== ids.length)) {
+    if (!ids.length || predictions.values.length !== ids.length * cols || (validation && !design && input.foldIds.length !== ids.length)) {
       throw uncertaintyError("patworks:metrics:PairEvidence", `${what}: every prediction needs an id${validation ? " and a fold" : ""}.`);
     }
-    if (new Set(ids).size !== ids.length) throw uncertaintyError("patworks:metrics:PairIdentity", `${what}: SampleID must uniquely identify every original scan.`);
+    const splits = design ? checkPooled(input, dataset, what) : null;
+    if (!design && new Set(ids).size !== ids.length) throw uncertaintyError("patworks:metrics:PairIdentity", `${what}: SampleID must uniquely identify every original scan.`);
     const rows = ids.map((id) => {
       if (!position.has(id)) throw uncertaintyError("patworks:metrics:PairIdentity", `${what}: "${id}" is not a row of the dataset.`);
       return position.get(id);
@@ -799,14 +853,55 @@ export function functions({ Dataset, FittedPipeline, MODELS, PatworksError, STEP
     if (values.some((v) => v === Infinity || v === -Infinity) || Array.from(predictions.values).some((v) => v !== null && v !== undefined && typeof v !== "number")) {
       throw uncertaintyError("patworks:metrics:PairEvidence", "Use a dense real response matrix with finite values or NaNs.");
     }
-    let folds = null;
+    const matrix = { values, rows: ids.length, cols, names, own: names ? undefined : predictions.responseName };
+    if (design) {
+      const splitAt = splits.flatMap(({ testIndices }, f) => testIndices.map(() => f));
+      return { validation, ids: dataset.ids, rows: [...dataset.ids.keys()], sampleAt: rows, splitAt, splits, testCounts: input.testCounts, matrix };
+    }
+    let splitAt = ids.map(() => 0);
+    let named = null;
     if (validation) {
-      folds = input.foldIds.map((f) => {
+      // (Its rows are those of the data it was made on, which may be a part of the dataset or in another order: the ids tell.)
+      if (input.pooledPredictions?.values && Array.isArray(input.pooledSampleIndices)) checkPooled({ ...input, splits: null }, { rows: ids.length, ids }, what, "the pooled predictions are of other samples than those by row.");
+      if (Array.isArray(input.splits) && input.splits.length === new Set(input.foldIds).size) named = input.splits;
+      splitAt = input.foldIds.map((f) => {
         if (!Number.isInteger(f) || f < 0) throw uncertaintyError("patworks:metrics:PairEvidence", `${what}: fold ids must be whole numbers from 0.`);
         return f;
       });
     }
-    return { validation, ids, rows, values, folds, matrix: { values, rows: ids.length, cols, names, own: names ? undefined : predictions.responseName } };
+    return { validation, ids, rows, sampleAt: [...ids.keys()], splitAt, splits: null, named, testCounts: ids.map(() => 1), matrix };
+  }
+
+  /** Which split of `a` each split of `b` is (PATworks' matchSplits), by their rows in the dataset: the test rows with repeat and fold, and where these say it of several, the training and gap rows too. */
+  function matchSplits(a, b) {
+    const apart = (text) => uncertaintyError("patworks:metrics:PairSplits", text);
+    // A run on folds: its training rows are the others, and what its folds are called says nothing.
+    const listed = ({ splits, splitAt, sampleAt, rows }) => {
+      if (splits) return splits.map(({ trainIndices, testIndices, gapIndices = [], repeat, fold }) => ({ test: ascending(testIndices), train: ascending(trainIndices), gap: ascending(gapIndices), repeat, fold }));
+      const tests = [];
+      splitAt.forEach((f, k) => (tests[f] ??= []).push(rows[sampleAt[k]]));
+      return Array.from(tests, (test) => {
+        if (!test) throw apart("The number of splits differs (or a split holds out nothing).");
+        const held = new Set(test);
+        return { test: ascending(test), train: a.splits || b.splits ? ascending(rows.filter((row) => !held.has(row))) : [], gap: [] };
+      });
+    };
+    const [left, right] = [a, b].map(listed);
+    const names = a.splits && b.splits ? ["repeat", "fold"] : [];
+    const has = (splits, name) => splits.some((split) => split[name] !== undefined);
+    if (left.length !== right.length || names.some((name) => has(left, name) !== has(right, name))) throw apart("The number of splits differs, or only one of the two runs numbers its repeats and folds.");
+    let keys = [left, right].map((splits) => splits.map((split) => [split.test.join(","), ...names.map((name) => split[name] ?? "")].join("|")));
+    const history = ({ train, gap }) => `${train.join(",")}|${gap.join(",")}`;
+    if (keys.some((list) => new Set(list).size !== list.length)) keys = [left, right].map((splits, m) => splits.map((split, f) => `${keys[m][f]}|${history(split)}`));
+    const at = new Map(keys[0].map((key, f) => [key, f]));
+    const map = keys[1].map((key) => at.get(key));
+    if (at.size !== left.length || map.includes(undefined) || new Set(map).size !== map.length) {
+      throw apart("Outer splits differ or are ambiguous: the two runs held out different samples together, or a split is there twice. Repeated identical splits need distinct repeat and fold numbers, as makeSplits() gives them.");
+    }
+    map.forEach((f, k) => {
+      if (history(left[f]) !== history(right[k])) throw apart(`Split ${f + 1} of a and split ${k + 1} of b test the same rows, but were trained on others, or left other rows out between (gapIndices).`);
+    });
+    return map;
   }
 
   /**
@@ -819,8 +914,9 @@ export function functions({ Dataset, FittedPipeline, MODELS, PatworksError, STEP
    *
    * `dataset` holds the reference values (matched by row id); `a` (baseline)
    * and `b` (candidate) are both crossValidate or nestedValidate results on
-   * the same folds (same held-out sets), or both predictions { ids, values }
-   * (an independent test set; any row order). Several responses are matched by
+   * the same folds or splits (repeats, hold-outs, time windows: the same
+   * test, training and gap rows, in any order), or both predictions { ids,
+   * values } (an independent test set; any row order). Several responses are matched by
    * name, and each is compared by itself. options:
    *   modelNames     two names (default ["Baseline", "Candidate"])
    *   responseNames  one name for each response (default those of the dataset
@@ -838,15 +934,18 @@ export function functions({ Dataset, FittedPipeline, MODELS, PatworksError, STEP
    * Returns summary (one row for each response), bySpecimen, byBatch, intervals
    * (DeltaRMSE, DeltaMAE, DeltaBias with percentile limits), appearances (every
    * paired prediction), all with their response, and coverage (every sample with
-   * its number of appearances). The intervals are conditional on these two
-   * fitted models.
+   * its number of appearances: 0 where no split tested it, several with
+   * repeats). split and candidateSplit count from 1; repeat and foldInRepeat
+   * are those of the splits. The intervals are conditional on these two
+   * fitted models. Where samples were tested several times and no intervals
+   * were asked for, `warnings` says so.
    */
   function pairedModelComparison(...args) {
     const run = async (dataset, a, b, options = {}) => {
       if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "pairedModelComparison needs the dataset with the reference values first: (dataset, a, b, options).");
       const o = workflowOptions("pairedModelComparison", options, PAIRED_OPTIONS);
       const position = new Map(dataset.ids.map((id, i) => [id, i]));
-      if (isValidationResult(a) !== isValidationResult(b)) throw uncertaintyError("patworks:metrics:PairEvidence", "Supply two validation results or two sets of external predictions.");
+      if ((isValidationResult(a) || isDesignResult(a)) !== (isValidationResult(b) || isDesignResult(b))) throw uncertaintyError("patworks:metrics:PairEvidence", "Supply two validation results or two sets of external predictions.");
       const A = pairedEvidence(a, dataset, position, "a");
       const B = pairedEvidence(b, dataset, position, "b");
       const q = dataset.responseNames.length;
@@ -874,46 +973,23 @@ export function functions({ Dataset, FittedPipeline, MODELS, PatworksError, STEP
       }
 
       // matchSamples: the same original samples.
-      const inA = new Map(A.ids.map((id, k) => [id, k]));
-      if (A.ids.length !== B.ids.length || !B.ids.every((id) => inA.has(id))) {
+      const bRowOfA = new Map(B.ids.map((id, k) => [id, k]));
+      if (A.ids.length !== B.ids.length || !A.ids.every((id) => bRowOfA.has(id))) {
         throw uncertaintyError("patworks:metrics:PairIdentity", "Both runs must identify the same original samples.");
       }
-      const bRowOfA = new Map(B.ids.map((id, k) => [id, k]));
-      // Appearances: split by split (fold order), samples in A's order.
-      const foldsA = A.folds ?? A.ids.map(() => 0);
-      const foldsB = B.folds ?? B.ids.map(() => 0);
-      // A loop, not Math.max(...folds): spreading 10^5 arguments overflows the stack.
-      const numFolds = (folds) => {
-        let count = 0;
-        for (const f of folds) if (f >= count) count = f + 1;
-        return count;
-      };
-      const sets = (folds, ids) => {
-        const out = Array.from({ length: numFolds(folds) }, () => []);
-        folds.forEach((f, k) => out[f].push(inA.get(ids[k])));
-        return out.map((list) => list.sort((x, y) => x - y).join(","));
-      };
-      const keysA = sets(foldsA, A.ids);
-      const keysB = sets(foldsB, B.ids);
-      const splitOfB = new Map();
-      if (A.validation) {
-        if (keysA.length !== keysB.length || keysA.some((k) => !k)) throw uncertaintyError("patworks:metrics:PairSplits", "The number of splits differs (or a split holds out nothing).");
-        keysB.forEach((key, f) => {
-          const match = keysA.indexOf(key);
-          if (match < 0 || keysA.indexOf(key, match + 1) >= 0) {
-            throw uncertaintyError("patworks:metrics:PairSplits", "Outer splits differ or are ambiguous: the two runs held out different samples together.");
-          }
-          splitOfB.set(f, match);
-        });
-      }
-      // Appearances fold by fold, A's order within a fold (one pass).
-      const byFold = Array.from({ length: numFolds(foldsA) }, () => []);
-      foldsA.forEach((f, k) => byFold[f].push(k));
-      const order = byFold.flat();
+      // Appearances: split by split, the samples of a split in A's order; B's of the same split and sample.
+      const splitInA = A.validation ? matchSplits(A, B) : [0];
+      const placeInB = new Map(B.splitAt.map((f, k) => [splitInA[f] * dataset.rows + B.rows[B.sampleAt[k]], k]));
+      const bySplit = [];
+      A.splitAt.forEach((f, k) => (bySplit[f] ??= []).push(k));
+      const order = bySplit.flat();
+      const called = A.splits ?? A.named; // (its repeats and folds)
+      const numbered = Object.entries({ repeat: "repeat", foldInRepeat: "fold" }).filter(([, name]) => called?.some((split) => split[name] !== undefined));
       const entriesOf = (response, j) => order.map((k) => {
-        const id = A.ids[k];
-        const kb = bRowOfA.get(id);
-        const row = A.rows[k];
+        const sample = A.sampleAt[k];
+        const id = A.ids[sample];
+        const row = A.rows[sample];
+        const kb = placeInB.get(A.splitAt[k] * dataset.rows + row);
         const weight = weights ? weights[row] : 1;
         const reference = observed[row * q + j];
         const predictionA = valuesA[k * q + j];
@@ -922,10 +998,11 @@ export function functions({ Dataset, FittedPipeline, MODELS, PatworksError, STEP
           id,
           ...(specimens ? { specimenId: specimens[row] } : {}),
           ...(batches ? { batch: batches[row] } : {}),
-          rowA: k,
-          rowB: kb,
-          split: foldsA[k] + 1,
-          candidateSplit: foldsB[kb] + 1,
+          rowA: sample,
+          rowB: B.sampleAt[kb],
+          split: A.splitAt[k] + 1,
+          candidateSplit: B.splitAt[kb] + 1,
+          ...Object.fromEntries(numbered.map(([key, name]) => [key, called[A.splitAt[k]][name]])),
           response,
           observed: reference,
           predictionA,
@@ -940,8 +1017,10 @@ export function functions({ Dataset, FittedPipeline, MODELS, PatworksError, STEP
         ...(batches ? { batch: batches[A.rows[k]] } : {}),
         rowA: k,
         rowB: bRowOfA.get(id),
-        testAppearances: 1,
+        testAppearances: A.testCounts[k],
       }));
+      const again = A.testCounts.filter((count) => count > 1).length;
+      const warnings = again && !numBootstraps ? [`${again} of the ${A.ids.length} samples were tested more than once: the ${order.length} pairs are of ${A.testCounts.filter(Boolean).length} samples (uniqueSamples), and predictions of one sample are not independent. For an interval give { numBootstraps: 1000, bootstrapUnit: "specimen"${specimens ? "" : ", specimenIds: dataset.ids"} }, which draws a ${specimens ? "specimen" : "sample"} with all its predictions.`] : [];
 
       await extras();
       // Every response by itself: the same draws for each, as PATworks' (one stream, the same seed).
@@ -1033,6 +1112,7 @@ export function functions({ Dataset, FittedPipeline, MODELS, PatworksError, STEP
         bootstrapUnit: unit,
         confidence,
         seed,
+        ...(warnings.length ? { warnings } : {}),
       };
     };
     return viaCopies(run, this, args);

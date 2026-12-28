@@ -30,6 +30,7 @@ Sources in the PATworks repository (tests/):
   PairedModelComparisonTest.m        external predictions (each response on
                                      its own), missing pairs, cluster
                                      bootstrap on two units, swap symmetry,
+                                     repeated, partial and embargoed splits,
                                      refusals
   NativeBootstrapTest.m              degenerate jackknife, rank-deficient
                                      replicates, whole groups, refusals,
@@ -38,8 +39,8 @@ Not transcribed: tests whose data come from MATLAB's randn (the port has no
 MATLAB randn; tools/make_uncertainty_reference.py and check_uncertainty.mjs
 check the same properties on other data), the multi-response and metadata
 cases (the JavaScript models have one response and no metadata), the
-repeated and embargoed splits of pairedModelComparison (pw.crossValidate
-holds every row out once, with no gaps), parallel pools, plots,
+row order of a second experiment (CandidateSampleInfo: both runs are of one
+dataset here, so B's rows are written in A's order), parallel pools, plots,
 persistence and the BadPredictor validation of arbitrary estimators.
 
 Writes crates/patworks-core/tests/fixtures/uncertainty_patworks.json, read by
@@ -426,7 +427,70 @@ def paired_cases(root):
                    {"options": {"numBootstraps": 20, "bootstrapUnit": "batch"}, "batches": ["only"] * 4,
                     "error": "patworks:metrics:PairBootstrap"}],
     })
-    return {"external": external, "cases": cases}
+    repeated_src = src.helper(
+        "s=struct('TrainIndices',{[1;4],1},'TestIndices',{[2;3;6],3},'GapIndices',{5,4});",
+        "a=fakeCV(s,6,[4;4;8;5]);",
+        "tb=ta([4 6 1 2 3 5],:);",
+        "sB=struct('TrainIndices',{3,[1;3]},'TestIndices',{5,[2;5;4]},'GapIndices',{1,6});",
+        "b=fakeCV(sB,6,[8;7;4;3]);",
+        "b.PooledTruth=[3;6;3;2];",
+        "'PooledTruth',rows,'PooledPredictions',p,'Scoring',\"rmse\");",
+    )
+    # Rows, repeats and folds from 0. B's rows are those of A's experiment (tb's order undone).
+    order_b = [3, 5, 0, 1, 2, 4]
+    in_a = lambda rows: [order_b[r - 1] for r in rows]
+    splits = {
+        "source": repeated_src, "rows": 6, "observed": [1, 2, 3, 4, 5, 6],
+        "a": {"splits": [{"trainIndices": [0, 3], "testIndices": [1, 2, 5], "gapIndices": [4]},
+                         {"trainIndices": [0], "testIndices": [2], "gapIndices": [3]}], "predicted": [4, 4, 8, 5]},
+        "b": {"splits": [{"trainIndices": in_a([3]), "testIndices": in_a([5]), "gapIndices": in_a([1])},
+                         {"trainIndices": in_a([1, 3]), "testIndices": in_a([2, 5, 4]), "gapIndices": in_a([6])}], "predicted": [8, 7, 4, 3]},
+        "expect": {
+            "source": src.pin("matchingRepeatAndPartialCoveragePreservesMembership",
+                              "t.verifyEqual(r.Coverage.TestAppearances,[0;1;2;0;0;1]);",
+                              "t.verifyEqual(r.Appearances.OriginalRowA,[2;3;6;3]);",
+                              "t.verifyEqual(r.Appearances.Split,[1;1;1;2]);",
+                              "t.verifyEqual(r.Appearances.CandidateSplit,[2;2;2;1]);",
+                              "t.verifyEqual(r.Appearances.PredictionB,[3;4;7;8]);",
+                              "t.verifyEqual(r.Summary.Pairs,4);",
+                              "t.verifyEqual(r.Summary.UniqueSamples,3);",
+                              "t.verifyEqual(r.Summary.RMSE_B,sqrt((1+1+1+25)/4),AbsTol=1e-12);"),
+            "testAppearances": [0, 1, 2, 0, 0, 1], "rowA": [1, 2, 5, 2], "split": [1, 1, 1, 2], "candidateSplit": [2, 2, 2, 1],
+            "predictionB": [3, 4, 7, 8], "pairs": 4, "uniqueSamples": 3, "rmseB": math.sqrt(28 / 4), "absTol": 1e-12,
+        },
+        "conflicts": {
+            "source": src.pin("retainedMembershipAndReferenceConflictsAreRejected",
+                              "clash = b; clash.OuterSplits(2).TrainIndices = 1;",
+                              "gap = b; gap.OuterSplits(1).GapIndices = 2;",
+                              "misordered=a; misordered.PooledSampleIndices=flip(misordered.PooledSampleIndices);",
+                              "'patworks:metrics:PairAlignment');"),
+            "splits": [{"split": 1, "set": {"trainIndices": in_a([1])}}, {"split": 0, "set": {"gapIndices": in_a([2])}}],
+            "error": "patworks:metrics:PairSplits", "misordered": "patworks:metrics:PairAlignment",
+        },
+        "identical": {
+            "source": src.pin("explicitRepeatIDsDisambiguateIdenticalFolds",
+                              "s=struct('TrainIndices',{[1;2],[1;2]},'TestIndices',{[3;4],[3;4]}, ...",
+                              "'Repeat',{1,2},'Fold',{1,1});",
+                              "a=fakeCV(s,4,[5;1;2;6]);",
+                              "b=fakeCV(flip(s),4,[2;6;5;1]);",
+                              "t.verifyEqual(r.Appearances.CandidateSplit,[2;2;1;1]);",
+                              "t.verifyEqual(r.Appearances.Repeat,[1;1;2;2]);",
+                              "t.verifyEqual(r.Appearances.PredictionA,r.Appearances.PredictionB);",
+                              "a.Splits=rmfield(a.Splits,{'Repeat','Fold'});",
+                              "t.verifyError(@()patworks.metrics.pairedModelComparison(a,a),'patworks:metrics:PairSplits');"),
+            "rows": 4, "observed": [1, 2, 3, 4],
+            "splits": [{"trainIndices": [0, 1], "testIndices": [2, 3], "repeat": r, "fold": 0} for r in (0, 1)],
+            "a": [5, 1, 2, 6], "bFlipped": [2, 6, 5, 1],
+            "expect": {"candidateSplit": [2, 2, 1, 1], "repeat": [0, 0, 1, 1]}, "error": "patworks:metrics:PairSplits",
+        },
+        "outOfFold": {
+            "source": src.pin("currentCVAndNestedRunHaveTheSameOuterAppearances",
+                              "ordinary.OutOfFoldPredictions(1)=ordinary.OutOfFoldPredictions(1)+1;",
+                              "t.verifyError(@()patworks.metrics.pairedModelComparison(ordinary,nested),'patworks:metrics:PairAlignment');"),
+            "error": "patworks:metrics:PairAlignment",
+        },
+    }
+    return {"external": external, "cases": cases, "splits": splits}
 
 
 # ------------------------------------------------------------------ bootstrap

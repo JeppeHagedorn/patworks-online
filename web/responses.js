@@ -34,6 +34,27 @@ export function functions({ checkFoldGroups, checkSplitGroups, classMetric, Clas
   const predictionsOf = (ids, values, { responseNames, responseUnits }, warnings = []) =>
     Object.freeze(Object.assign(Object.create(severalPredictions), { ids, values, rows: ids.length, cols: responseNames.length, responseNames, responseUnits, ...(warnings.length ? { warnings } : {}) }));
 
+  /** What an interval says of one response alone: its value in the place of a list with one for each. */
+  const OF_EACH = ["quantile", "width"];
+  /** Predictions of several responses with their limits (splitConformal): .response() gives one as a conformal model of it does. */
+  const severalIntervals = Object.create(severalPredictions, {
+    response: {
+      value(which) {
+        const [j] = responsePositions(this, which);
+        const { rows, cols, responseNames, responseUnits, ...all } = this;
+        const own = Object.fromEntries(Object.entries(all).map(([key, v]) => [key, ["values", "lower", "upper"].includes(key) ? column(v, cols, j) : OF_EACH.includes(key) && typeof v !== "number" ? v[j] : v]));
+        return Object.freeze({ ...own, responseName: responseNames[j], responseUnit: responseUnits[j] });
+      },
+    },
+  });
+
+  /** `point`, the predictions of several responses, with `lower` and `upper`, which are `info.width` of each response away, and the rest of `info`. */
+  const intervalsOf = (point, info) => {
+    const { ids, values, rows, cols, responseNames, responseUnits, warnings } = point;
+    const limit = (sign) => values.map((v, k) => v + sign * info.width[k % cols]);
+    return Object.freeze(Object.assign(Object.create(severalIntervals), { ids, values, lower: limit(-1), upper: limit(1), rows, cols, responseNames, responseUnits, ...info, ...(warnings?.length ? { warnings: warnings.slice() } : {}) }));
+  };
+
   /** The metrics of patworks.metrics.evaluate, which are averaged over the responses. */
   const AVERAGED = ["rmse", "mse", "mae", "r2", "rpd", "rpdsep", "sep", "syx", "slope"];
 
@@ -472,7 +493,7 @@ export function functions({ checkFoldGroups, checkSplitGroups, classMetric, Clas
     };
     const infinite = [...new Set(Array.from(Y.keys()).filter((k) => Math.abs(Y[k]) === Infinity).map((k) => ids[Math.floor(k / responseNames.length)]))];
     if (infinite.length) refuse("These rows have infinite reference values: $. A missing one is NaN.", infinite);
-    const { op, missingY } = steps[steps.length - 1];
+    const { op, missingY } = steps?.[steps.length - 1] ?? { op: "PredictionEnsemble" }; // (whose members' missingY leaves out nothing, as in PATworks)
     const isPls = op === "pls1";
     const learner = without.length && steps.slice(0, -1).find((step) => declared(step).response === "numeric"); // (which leaves missingY no use)
     if (without.length && missingY !== "omit") refuse(`${isPls ? "pls()" : scriptName(op)} needs a finite reference value of every response, and these rows lack one: $. Leave them out with data.whereReferences()${isPls && !learner ? ', or with missingY: "omit" of pls()' : ""}.`);
@@ -561,10 +582,10 @@ export function functions({ checkFoldGroups, checkSplitGroups, classMetric, Clas
     };
   }
 
-  /** What the cross-validation of `template` gives numbers for: `counts`, the numbers of components that one fit has (null of a model without them, and where each has an imputation of its own), and `curve`, whether there is an RMSE for each, of an mlr() for the one model. */
+  /** What the cross-validation of `template` gives numbers for: `counts`, the numbers of components that one fit has (null of a model without them, and where each has an imputation of its own), and `curve`, whether there is an RMSE for each, of an mlr(), cls() or pacls() for the one model. */
   function pathOf(template) {
-    const { path, engine } = planOf(template, "fit").model;
-    return { counts: path ? template.steps[template.steps.length - 1].components : null, curve: Boolean(engine) };
+    const { path, engine, library } = planOf(template, "fit").model;
+    return { counts: path ? template.steps[template.steps.length - 1].components : null, curve: Boolean(engine) || library !== undefined };
   }
 
   /** `rmse(y, predicted, weights)` of each response, from the rows `at` of the references `Y` (q wide) and `places` of `predicted`. */
@@ -592,8 +613,9 @@ export function functions({ checkFoldGroups, checkSplitGroups, classMetric, Clas
    * scoring is asked for. rmsePerResponse, rmsecvPerResponse, rmsecPerResponse
    * and bestComponentsPerResponse (its lowest RMSECV, whatever the scoring) have
    * those of each response, in the order of the dataset. A model without
-   * components has the fields that it has with one response: of mlr() rmsecv and
-   * rmsec are one value, of lssvm() and knnRegression() null. `folds`: the held-out rows of a partition given as splits.
+   * components has the fields that it has with one response: of mlr(), cls()
+   * and pacls() rmsecv and rmsec are one value, of lssvm(), knnRegression() and
+   * a predictionEnsemble() null. `folds`: the held-out rows of a partition given as splits.
    */
   const crossValidate = (...args) =>
     viaCopies(
@@ -612,7 +634,7 @@ export function functions({ checkFoldGroups, checkSplitGroups, classMetric, Clas
         const held = (folds ?? heldOutRows(design.foldIds)).map(scored);
         if (scorer) scorer.folds = held;
 
-        const last = template.steps[template.steps.length - 1];
+        const last = template.steps?.[template.steps.length - 1] ?? {}; // (an ensemble has none)
         const { counts, curve } = pathOf(template);
         const em = emLog(design.numFolds);
         const path = await heldOutPath(template, dataset, design, em);
@@ -789,7 +811,7 @@ export function functions({ checkFoldGroups, checkSplitGroups, classMetric, Clas
     const q = names.length;
     const plan = resolvePlan(template, "crossValidate(splits)", { responses: names, missingResponses: Y.some(Number.isNaN) });
     const apart = plan.several || plan.omits ? scoringOf(template, dataset) : null; // (else one response, complete)
-    // (cls() / pacls() pipelines predict one value per row: regression templates here.)
+    // (cls() and pacls() pipelines predict values: regression templates here.)
     const classifier = template instanceof ClassifierPipeline ? classified(template, dataset) : null;
     const { splits: _, groups, ...rest } = o;
     checkSplitGroups(dataset, groups, design.splits);
@@ -852,14 +874,14 @@ export function functions({ checkFoldGroups, checkSplitGroups, classMetric, Clas
       ...scores,
       ...said?.fields,
       rmse: metric === "rmse" && aggregation === "pooled" ? scores.pooledScore : undefined,
-      ...(q > 1 ? { rmsePerResponse: ofResponses(weightedRMSE, Y, q, pooled, weights, order, at) } : {}),
+      ...(q > 1 && !classifier ? { rmsePerResponse: ofResponses(weightedRMSE, Y, q, pooled, weights, order, at) } : {}),
       predictions,
       splitPredictions,
       pooledPredictions: classifier ? classifier.of(pooledRows, all) : heldOut(pooledRows.map((i) => ids[i]), pooled, dataset),
       pooledSampleIndices: pooledRows,
       ...apart?.unscored,
       ...em.fields(),
-      warnings: [...leakWarnings(dataset, design, template), ...mixedUnits(dataset, o, "rmse is the mean", "it", "rmsePerResponse has each by itself"), ...em.warnings, ...(classifier ? [...unlearned(dataset, design.splits), ...said.warnings] : [])],
+      warnings: [...leakWarnings(dataset, design, template), ...(classifier ? [] : mixedUnits(dataset, o, "rmse is the mean", "it", "rmsePerResponse has each by itself")), ...em.warnings, ...(classifier ? [...unlearned(dataset, design.splits), ...said.warnings] : [])],
     };
   }
 
@@ -910,5 +932,5 @@ export function functions({ checkFoldGroups, checkSplitGroups, classMetric, Clas
     return [`${lacking.length} of ${splits.length} splits test samples of a class that is not among their training samples (${lacking.slice(0, 5).join("; ")}${more}), which no model can predict.`];
   }
 
-  return { byRows, classified, crossValidate, crossValidateSplits, evaluate: evaluateSeveral, fit, isFitted: (model) => [FittedSeveralPipeline, FittedSeveralNeighborRegression, FittedSeveralRegressor].some((kind) => model instanceof kind), mixedUnits, predictionsOf, referencesOf, searchScores, sharedFits, together, unlearned, unscored };
+  return { byRows, classified, crossValidate, crossValidateSplits, evaluate: evaluateSeveral, fit, intervalsOf, isFitted: (model) => [FittedSeveralPipeline, FittedSeveralNeighborRegression, FittedSeveralRegressor].some((kind) => model instanceof kind), mixedUnits, predictionsOf, referencesOf, searchScores, sharedFits, together, unlearned, unscored };
 }

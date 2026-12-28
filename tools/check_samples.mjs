@@ -104,6 +104,48 @@ const close = (got, want) => got.length === want.length && Array.from(got).every
   gives("average() of averages sums NumReplicates", d.average().average({ by: "Site" }), bySite);
   refused("average() by a column that is not there", () => d.average({ by: "Nope" }), "NO_COLUMN");
 }
+{
+  const { X, axis, axisName, axisUnit, cases, outside, target, stacked, otherUnit, sources } = patworks.resample;
+  const spectra = (rows, places, more = {}) => new pw.Dataset({ ...made(rows), axis: Float64Array.from(places), axisName, axisUnit, ...more });
+  const d = spectra(X, axis);
+  const near = (got, want, tolerance) => Math.max(...want.flat().map((v, i) => Math.abs(got[i] - v))) <= tolerance;
+  for (const { to, method, falling, expected, tolerance } of cases) {
+    const from = falling ? spectra(X.map((row) => row.toReversed()), axis.toReversed()) : d;
+    const got = from.resample(to, method && { method });
+    check(`resample(${said(to)})${method ? `, ${method}` : ""}${falling ? " from a falling axis" : ""} (${sources[0].test})`, near(got.X, expected, tolerance) && said([...got.axis]) === said(to) && got.axisName === axisName && got.axisUnit === axisUnit, said([got.X, got.axis]));
+  }
+  const id = (what, run, code, name, ...words) => {
+    refused(what, run, code, ...words);
+    same("... with PATworks' identifier", caught(run).details?.id, `patworks:data:${name}`);
+  };
+  id("resample(): places outside the axis", () => d.resample(outside), "AXIS_MISMATCH", "Extrapolation", "1 of the 2 new axis values", "100 to 400 nm", "window()");
+  const onto = spectra(target.X, target.axis, { ids: ["target"] });
+  const both = pw.datasets.stack([onto, d.resample(onto)]);
+  check(`resample(a dataset), and stacked behind it (${sources[1].test})`, near(both.X, stacked, 1e-12) && both.rows === 3);
+  id("... whose axis has another unit", () => d.resample(spectra(target.X, target.axis, { axisUnit: otherUnit })), "AXIS_MISMATCH", "AxisMismatch", "nm and cm^-1");
+  same("... or none, which agrees with any: the unit of these data stays", d.resample(spectra(target.X, target.axis, { axisUnit: "" })).axisUnit, axisUnit);
+  id("resample() of one variable", () => spectra([[1], [2]], [100]).resample([100, 101]), "INVALID_OPTION", "Axis", "at least two variables");
+
+  // What PATworks' code says beside its tests.
+  const edge = d.resample([100 - 2e-7, 400 + 2e-7]);
+  same("a place outside by less than a billionth of the range has the value of the end, at the place asked for", [[...edge.X], [...edge.axis]], [[0, 30, 1, 7], [100 - 2e-7, 400 + 2e-7]]);
+  id("... by more is outside", () => d.resample([100 - 4e-7, 400]), "AXIS_MISMATCH", "Extrapolation");
+  same("an axis in no order is put in one", [...spectra(X.map(([a, b, c, e]) => [c, e, a, b]), [300, 400, 100, 200]).resample([150, 250, 400]).X], [...d.resample([150, 250, 400]).X]);
+  id("... with a value twice", () => spectra(X, [100, 200, 200, 300]).resample([150, 250]), "INVALID_OPTION", "Axis", "repeated");
+  for (const [what, to] of Object.entries({ "one place": [150], "no number": [150, NaN], "a place twice": [150, 150], "up and down": [150, 250, 200], "a text": "150", nothing: undefined })) id(`the new axis: ${what}`, () => d.resample(to), "INVALID_OPTION", "Axis", "only rise or only fall");
+  refused("another method", () => d.resample([150, 250], { method: "nearest" }), "INVALID_OPTION", "spline");
+  refused("another option", () => d.resample([150, 250], { extrapolate: true }), "INVALID_OPTION", "extrapolate");
+  refused("spectra with gaps, by their row", () => spectra([[1, 2, 3, 4], [1, NaN, 3, 4]], axis, { ids: ["whole", "torn"] }).resample([150, 250]), "NON_FINITE", "torn", "Fill the gaps");
+
+  // On beer: the numbers of interpolateAxis(), which check_transfer.mjs holds to SciPy; all that is known of the rows stays.
+  const known = beer.role("calibration").withSamples([{ name: "Lot", values: Array.from({ length: 40 }, (_, i) => `L${i >> 2}`) }]).withGroups("Lot");
+  const two = new pw.Dataset({ ...Object.fromEntries(Object.entries(known).filter(([key]) => !["y", "responseName", "responseUnit"].includes(key))), Y: Float64Array.from({ length: 80 }, (_, k) => k), responseNames: ["A", "B"] });
+  const places = Float64Array.from({ length: 300 }, (_, j) => 1103 + 3.7 * j);
+  for (const [name, cubic] of [["linear", "linear"], ["pchip", "pchip"], ["spline", "cubic"]]) {
+    const [got, want] = [two.resample(places, { method: name }), pw.interpolateAxis(two, { commonXAxis: places, method: cubic })];
+    same(`${name} on beer: interpolateAxis()'s bits, with ids, groups, columns and both responses`, [[...got.X], got.ids, got.groups, columnsOf(got), [...got.Y], got.responseNames, got.roles], [[...want.X], two.ids, two.groups, columnsOf(two), [...two.Y], two.responseNames, two.roles]);
+  }
+}
 
 console.log("\nHow a column is read\n");
 const table = (header, ...rows) => [`id,${header},1100,1101`, ...rows.map((row, i) => `s${i + 1},${row},0.${i + 1},0.${i + 2}`)].join("\n");

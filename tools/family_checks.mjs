@@ -299,7 +299,8 @@ export function familyChecks(pw, at = web) {
     // (A dataset in the result holds the references it was given.)
     const bare = (result) => JSON.stringify(JSON.parse(result), (key, v) => (["y", "responseName", "responseUnit", "Y", "responseNames", "responseUnits"].includes(key) ? undefined : v));
     const two = await Promise.resolve().then(() => run(twoResponses(data))).then(text, (error) => error);
-    check(`a dataset with several responses ${two?.code ? "is refused" : "gives the same"}`, two?.code === "SEVERAL_RESPONSES" || (typeof two === "string" && bare(two) === bare(first)), String(two?.message ?? two).slice(0, 200));
+    // (RESPONSE_MISMATCH: it takes one of them, and none has the name of the response that a model in the call predicts.)
+    check(`a dataset with several responses ${two?.code ? "is refused" : "gives the same"}`, ["SEVERAL_RESPONSES", "RESPONSE_MISMATCH"].includes(two?.code) || (typeof two === "string" && bare(two) === bare(first)), String(two?.message ?? two).slice(0, 200));
     return JSON.parse(first);
   }
 

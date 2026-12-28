@@ -396,6 +396,13 @@ for (const c of upstream.multiBlock) {
     check(`${c.name}`, absWorst(p.values, e.predictions), e.absTol);
     if (e.ids) truth(`${c.name}: in the first block's order`, JSON.stringify(p.ids) === JSON.stringify(e.ids));
     if (e.blockScalePositive) truth(`${c.name}: block scales > 0`, Array.from(f.blockScale).every((s) => s > 0));
+    // diagnostics() and score() against the numbers of the test, given in another order.
+    const back = [...p.ids.keys()].reverse();
+    const given = { y: back.map((i) => e.predictions[i] + i), sampleIds: back.map((i) => p.ids[i]) };
+    const d = await f.diagnostics(c.testBlocks, given);
+    check(`${c.name}: diagnostics() with the references in another order, residual = reference - prediction`, absWorst(d.residuals, p.ids.map((_, i) => i)), e.absTol);
+    const by = await pw.evaluate({ ids: p.ids, y: Float64Array.from(p.ids, (_, i) => e.predictions[i] + i) }, p);
+    check(`${c.name}: its metrics and score() = evaluate()`, absWorst([d.metrics.rmse, d.metrics.bias, d.metrics.sep, d.metrics.r2, await f.score(c.testBlocks, given)], [by.rmse, by.bias, by.sep, by.r2, by.r2]), 1e-12);
     if (e.trainingCount) truth(`${c.name}: ${e.trainingCount} samples kept, not ${e.notTrained}`, f.trainingSampleIds.length === e.trainingCount && !f.trainingSampleIds.includes(e.notTrained));
   } else if (c.kind === "transform") {
     const m = f.transform(c.testBlocks);
@@ -647,7 +654,6 @@ console.log("\nWith selectors, orthogonal filters, smoothers and the main line's
     ]),
     ["huberPls before cls()", async () => P(pw.huberPls(), pw.cls()), null],
     ["knnRegression() before huberPls", async () => P(pw.knnRegression(), pw.huberPls()), null],
-    ["splitConformal of a predictionEnsemble", async () => pw.splitConformal(ens), "patworks:regression:ConformalEstimator"],
     ["bootstrapPLS of a fitted huberPls pipeline", async () => pw.bootstrapPLS(fitted, cal, { numBootstraps: 50 }), "patworks:modelSelection:FittedTemplate"],
     ["limitOfDetection of a fitted huberPls pipeline", async () => pw.limitOfDetection(fitted, cal), "patworks:metrics:LODModel"],
     ["recipe() of a predictionEnsemble", async () => pw.recipe({ study: beer, window: [1100, 2250], template: ens }), null],
@@ -723,6 +729,87 @@ for (const s of reference.sbc) {
   const f = await pw.multiBlockRegressor({ estimator: pw.pls({ components: 4 }), blockScaling: "unit-variance" }).fit(
     { a: block(cal, r.blocks[0]), b: block(cal, r.blocks[1]) }, { y: cal.y });
   check("MultiBlock(2 blocks, unit variance, PLS 4): test predictions", relWorst((await f.predict({ a: block(test, r.blocks[0]), b: block(test, r.blocks[1]) })).values, r.predictions), 1e-9);
+}
+{
+  // Blocks that are datasets: the steps of each read its own groups, matched by sample id.
+  const r = reference.multiBlockGroups;
+  const part = (d, [a, z], groups) => new pw.Dataset({ ...d, axis: d.axis.slice(a, z), X: d.X.filter((_, k) => k % d.cols >= a && k % d.cols < z), groups });
+  const backwards = (d) => d.take([...Array(d.rows).keys()].reverse());
+  const [a, b] = [part(cal, r.blocks[0], r.groups), backwards(part(cal, r.blocks[1], null))];
+  const [ta, tb] = [part(test, r.blocks[0], r.testGroups), backwards(part(test, r.blocks[1], null))];
+  const model = (step, more = {}) => pw.multiBlockRegressor({ estimator: pw.pls({ components: 3 }), blockScaling: "unit-variance", preprocessing: { a: [step] }, ...more });
+  const f = await model(pw.groupCenterStep()).fit({ a, b });
+  const p = await f.predict({ a: ta, b: tb });
+  check("MultiBlock, the first block centred within batches: test predictions", relWorst(p.values, r.predictions), 1e-9);
+  const turned = await f.predict({ b: tb, a: ta });
+  truth("... the blocks in another order: the same rows, in the order of the block given first", turned.ids.join() === tb.ids.join() && turned.values.every((v, i) => v === p.values[p.ids.indexOf(turned.ids[i])]));
+
+  // What it is judged by: the references of the first block, unless others are given.
+  const d = await f.diagnostics({ a: ta, b: tb });
+  const by = await pw.evaluate(test, p);
+  truth("diagnostics() takes the references of the first block: residuals and metrics as evaluate()", d.ids.join() === test.ids.join() && d.residuals.every((v, i) => v === test.y[i] - p.values[i]) && ["rmse", "mae", "bias", "sep", "syx", "slope", "r2", "rpd"].every((k) => d.metrics[k] === by[k]) && (await f.score({ a: ta, b: tb })) === by.r2);
+  const asked = async (run) => {
+    try {
+      return { value: await run() };
+    } catch (error) {
+      return { error };
+    }
+  };
+  const bare = (x) => new pw.Dataset({ ...x, y: new Float64Array(x.rows).fill(NaN) });
+  const none = await f.diagnostics({ a: bare(ta), b: tb });
+  truth("... without references: the predictions, residuals and metrics null", none.residuals === null && none.metrics === null && none.values.every((v, i) => v === p.values[i]));
+  const gap = new pw.Dataset({ ...ta, y: ta.y.map((v, i) => (i === 4 ? NaN : v)) });
+  const three = new pw.Dataset({ ...pw.datasets.withClasses(ta, ta.ids), groups: null });
+  const strange = { y: [...test.y], sampleIds: test.ids.map((id, i) => (i === 7 ? "someone" : id)) };
+  for (const [what, run, code, word, id] of [
+    ["score() without references", () => f.score({ a: bare(ta), b: tb }), "MISSING_RESPONSES", "needs the responses y", "patworks:estimator:MissingResponses"],
+    ["diagnostics(): one reference is missing", () => f.diagnostics({ a: gap, b: tb }), "NON_FINITE", ta.ids[4], "MATLAB:validators:mustBeFinite"],
+    ["diagnostics(): a sample is not among the ids of y", () => f.diagnostics({ a: ta, b: tb }, strange), null, test.ids[7], "patworks:regression:SampleIDsMismatch"],
+    ["score(): the same", () => f.score({ a: ta, b: tb }, strange), null, test.ids[7], "patworks:regression:SampleIDsMismatch"],
+    ["diagnostics(): y of another length", () => f.diagnostics({ a: ta, b: tb }, { y: [1, 2] }), null, "one row per", "patworks:regression:ResponseSize"],
+    ["diagnostics(): sampleIds without y", () => f.diagnostics({ a: ta, b: tb }, { sampleIds: test.ids }), "INVALID_OPTION", "give y too"],
+    ["predict() of a block without its batches", () => f.predict({ a: three, b: tb }), "INVALID_STEP", 'Block "a": Provide one known group ID per row'],
+    ["fit() of a block without its batches", () => model(pw.groupCenterStep()).fit({ a: part(cal, r.blocks[0], null), b }), null, 'Block "a"'],
+    ["predict() of a batch that the calibration does not have", () => f.predict({ a: part(test, r.blocks[0], r.testGroups.map((g, i) => (i === 3 ? "new" : g))), b: tb }), "INVALID_STEP", test.ids[3], "patworks:preprocessing:UnseenGroup"],
+    ["a step before the estimator that reads groups: the joined blocks have none", () => pw.multiBlockRegressor({ estimator: pw.pipeline(pw.groupCenterStep(), pw.pls({ components: 2 })) }).fit({ a, b }), null, "group"],
+  ]) {
+    const { error } = await asked(run);
+    truth(`${what}: refused`, error instanceof pw.PatworksError && (!code || error.code === code) && error.message.includes(word) && (!id || error.details?.id === id), error ? `${error.code} ${error.details?.id}: ${error.message}` : "no error");
+  }
+  // Blocks that are no datasets hold no references: said, or null.
+  const plain = ({ X, rows, cols, ids }) => ({ X, rows, cols, ids });
+  const [pa, pb] = [plain(a), plain(b)];
+  const raw = await pw.multiBlockRegressor({ estimator: pw.pls({ components: 3 }) }).fit({ a: pa, b: pb }, { y: a.y });
+  const silent = await asked(() => raw.diagnostics({ a: pa, b: pb }));
+  truth("blocks { X, ids } without y: diagnostics() with residuals and metrics null", silent.value?.residuals === null && silent.value.metrics === null && silent.value.values.length === a.rows, String(silent.error));
+  for (const [what, run, code] of [["fit()", () => pw.multiBlockRegressor().fit({ a: pa, b: pb }), "INVALID_OPTION"], ["score()", () => raw.score({ a: pa, b: pb }), "MISSING_RESPONSES"]]) {
+    const { error } = await asked(run);
+    truth(`... ${what}: refused, and says that y is needed`, error?.code === code && error.message.includes("needs the responses y"), String(error));
+  }
+  raw.dispose();
+  f.dispose();
+  f.dispose();
+  truth("after dispose(): STALE_HANDLE, and a second dispose() does nothing", (await asked(() => f.diagnostics({ a: ta, b: tb }))).error?.code === "STALE_HANDLE");
+
+  // MultiBlockExpansionTest, rowMetadataFollowsEachBlocksReordering: a column of the second block, which stands in another order.
+  const c = upstream.multiBlock.find((one) => one.kind === "predict" && !one.options);
+  const offsets = { fit: c.blocks.raman.ids.map((_, i) => i + 1), test: [4, 7, 2, 11] };
+  const shifted = ({ nir, raman }, by) => ({
+    nir,
+    raman: new pw.Dataset({ ...datasetOf(raman.X.map((row, i) => row.map((v) => v + by[i]))), ids: raman.ids }).withSamples([{ name: "offset", values: by }]),
+  });
+  const less = pw.metadataFunctionStep({ func: (spectra, { offset }) => ({ X: spectra.X.map((v, k) => v - offset[Math.floor(k / spectra.cols)]), rows: spectra.rows, cols: spectra.cols }), metadataFields: "offset" });
+  const g = await pw.multiBlockRegressor({ estimator: pw.pls(c.estimator), preprocessing: { raman: [less] } }).fit(shifted(c.blocks, offsets.fit), { y: c.y, sampleIds: c.sampleIds });
+  check("a column about the samples follows the rows of its block (a step of a later family)", absWorst((await g.predict(shifted(c.testBlocks, offsets.test))).values, c.expect.predictions), c.expect.absTol);
+  g.dispose();
+
+  // What the model and the steps inside have to say, the model outside says too.
+  const doubtful = await pw.multiBlockRegressor({ estimator: pw.svr({ maxIterations: 2 }) }).fit({ a, b });
+  const alone = await pw.pipeline(pw.svr({ maxIterations: 2 })).fit(a);
+  truth("the doubts and warnings of an svr() inside that stopped too early are those of the model", doubtful.doubts.length === 1 && doubtful.doubts[0] === alone.doubts[0] && doubtful.warnings.length === 1 && /stopped/.test(doubtful.warnings[0]), JSON.stringify([doubtful.doubts, doubtful.warnings]));
+  const few = await model(pw.pcaImputerStep({ numComponents: 2, maxIterations: 1 }), { blockScaling: "none" }).fit({ a: new pw.Dataset({ ...a, X: a.X.map((v, k) => (k % 997 === 5 ? NaN : v)) }), b });
+  truth("a step of a block that did not settle is named with its block", few.warnings.some((text) => text.startsWith('Block "a": ')), JSON.stringify(few.warnings));
+  for (const one of [doubtful, alone, few]) one.dispose();
 }
 {
   const r = reference.ensemble;
@@ -839,6 +926,32 @@ console.log("\nPipelines: the model list, objects that are not steps, selectors 
     truth(`… disposed: STALE_HANDLE`, stale?.code === "STALE_HANDLE", stale?.message);
   }
   reference.dispose();
+
+  // The rows a model learnt from, which a report asks for, are kept beside it until dispose().
+  const holds = (map, key) => Array.isArray(map.get(key)) && map.get(key).every((data) => data instanceof pw.Dataset);
+  const maps = new Set();
+  const { set } = WeakMap.prototype;
+  WeakMap.prototype.set = function (key, value) {
+    maps.add(this);
+    return set.call(this, key, value);
+  };
+  const P = (...steps) => pw.pipeline(...steps).fit(classed);
+  const two = new pw.Dataset({ ...Object.fromEntries(Object.entries(cal).filter(([key]) => !["y", "responseName", "responseUnit"].includes(key))), Y: Float64Array.from({ length: 2 * cal.rows }, (_, k) => cal.y[k >> 1] + Math.sin(k)), responseNames: ["a", "b"] });
+  const inner = await P(pw.pls({ components: 2 }));
+  const kept = [];
+  for (const [name, fit] of Object.entries({
+    "pls()": () => P(pw.pls({ components: 2 })), "pls() of two responses": () => pw.pipeline(pw.pls({ components: 2 })).fit(two), "huberPls()": () => P(pw.huberPls({ components: 2 })), "svr()": () => P(pw.svr()),
+    "knnRegression()": () => P(pw.knnRegression({ neighbors: 3 })), "cls()": () => P(pw.cls()), "plsda()": () => P(pw.plsda({ components: 2 })), "simca()": () => P(pw.simca({ components: 2 })), "svmda()": () => P(pw.svmda()),
+    "fitSteps()": () => pw.fitSteps([pw.snv()], cal), "correctBias()": async () => (await pw.correctBias(inner, test)).model, "splitConformal()": () => pw.splitConformal(pw.pipeline(pw.pls({ components: 2 }))).fit(cal),
+  })) {
+    const fitted = await fit();
+    const before = [...maps].some((map) => holds(map, fitted));
+    fitted.dispose();
+    if (!before || [...maps].some((map) => holds(map, fitted))) kept.push(`${name}: ${before ? "still after dispose()" : "never"}`);
+  }
+  WeakMap.prototype.set = set;
+  truth("dispose() of every kind of fitted model lets go of the rows it learnt from", !kept.length, kept.join("; "));
+  inner.dispose();
 }
 
 // ------------------------------------------------------------------ a method that takes rows, without rows

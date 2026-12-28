@@ -20,6 +20,7 @@
 mod common;
 
 use common::{flat, load, load_beer, matrix, number};
+use patworks_core::pls_algorithms::PlsAlgorithm;
 use patworks_core::bootstrap::{
     run_latent_bootstrap, run_latent_bootstrap_chain, BootstrapOptions, IntervalMethod, Kind,
     Quantity, Template,
@@ -48,6 +49,7 @@ fn template(kind: Kind, components: usize) -> Template {
         preprocessing: Preprocessing::default(),
         components,
         scale: false,
+        algorithm: PlsAlgorithm::Ikpls1,
     }
 }
 
@@ -329,9 +331,8 @@ fn refusals() {
     assert_eq!(e.id, "patworks:preprocessing:SampleIDsSize");
 }
 
-/// The chain's GroupCenter / FittedImputer / VIPSelector / SRSelector items
-/// (wave-8 merge): not threaded through the replicates, so refused with
-/// their own ids rather than passed through as plain steps.
+/// The chain's VIPSelector / SRSelector items hold a model fitted on all the
+/// rows: refused with their own ids rather than passed through as plain steps.
 #[test]
 fn prep_chain_items_are_refused() {
     let (x, y) = beer();
@@ -341,16 +342,6 @@ fn prep_chain_items_are_refused() {
         .map(|j| format!("{}", (j % 3) as f64 + 0.5))
         .collect();
     let cases = [
-        (
-            r#"{"step": "GroupCenter"}"#.to_string(),
-            "patworks:modelSelection:Template",
-            "GroupCenter",
-        ),
-        (
-            r#"{"step": "FittedImputer"}"#.to_string(),
-            "patworks:modelSelection:Template",
-            "FittedImputer",
-        ),
         (
             format!(
                 r#"{{"step": "VIPSelector", "threshold": 1, "featureScores": [{}]}}"#,
@@ -386,5 +377,68 @@ fn prep_chain_items_are_refused() {
             assert_eq!(e.id, id, "{name} {kind:?}: {}", e.message);
             assert!(e.message.contains(name), "{name}: {}", e.message);
         }
+    }
+}
+
+/// GroupCenter within groups: each draw centres by the groups of its own rows
+/// (bootstrapReplicateTask slices the metadata), so it fails exactly when a row
+/// left out is of a group it did not draw; a PCA predicts none and never fails.
+#[test]
+fn group_centring_fails_where_a_draw_lacks_the_group_of_a_row_left_out() {
+    let (n, p) = (12, 7);
+    let groups: Vec<usize> = (0..n).map(|i| i / 3).collect();
+    let data = (0..n * p).map(|k| ((k * k) as f64 * 0.37).sin() + (k / p / 3) as f64).collect();
+    let x = Mat::new(n, p, data).unwrap();
+    let y: Vec<f64> = (0..n).map(|i| (i as f64 * 1.3).cos()).collect();
+    let chain = |json: &str| Chain::from_json(&CoreValue::parse(json).unwrap()).unwrap();
+    let within = chain(r#"[{"step": "GroupCenter"}]"#);
+    let mut o = options(60, 3, IntervalMethod::Percentile);
+    o.query_x = Some(x.select_rows(&[4, 11]));
+    o.query_groups = Some(vec![1, 3]);
+    let r = run_latent_bootstrap_chain(&template(Kind::Pls, 1), &within, Some(&groups), &x, Some(&y), None, &o).unwrap();
+    let lacks = |rows: &Vec<usize>| groups.iter().any(|g| rows.iter().all(|&r| groups[r] != *g));
+    let failed: Vec<bool> = r.resample_indices.iter().map(lacks).collect();
+    assert_eq!(r.diagnostics.iter().map(|d| !d.success).collect::<Vec<_>>(), failed);
+    assert!(r.num_failed > 0 && r.num_valid > 30, "{} failed", r.num_failed);
+    let first = r.diagnostics.iter().find(|d| !d.success).unwrap();
+    assert_eq!(first.error_identifier, "patworks:preprocessing:UnseenGroup");
+
+    let centroid = chain(r#"[{"step": "GroupCenter", "unseenGroup": "centroid"}]"#);
+    let r = run_latent_bootstrap_chain(&template(Kind::Pls, 1), &centroid, Some(&groups), &x, Some(&y), None, &o).unwrap();
+    assert_eq!(r.num_failed, 0);
+    let o = options(60, 3, IntervalMethod::Percentile);
+    let r = run_latent_bootstrap_chain(&template(Kind::Pca, 1), &within, Some(&groups), &x, None, None, &o).unwrap();
+    assert_eq!(r.num_failed, 0);
+}
+
+/// Gaps are filled from the rows of each draw by a FittedImputer that is the
+/// first step; without one, behind another step, and where they are infinite,
+/// the spectra are refused.
+#[test]
+fn gaps_need_an_imputer_as_the_first_step() {
+    let (n, p) = (12, 7);
+    let mut data: Vec<f64> = (0..n * p).map(|k| ((k * k) as f64 * 0.37).sin() + 2.0).collect();
+    for i in 2..n {
+        data[i * p + 3] = f64::NAN;
+    }
+    let x = Mat::new(n, p, data).unwrap();
+    let y: Vec<f64> = (0..n).map(|i| (i as f64 * 1.3).cos()).collect();
+    let o = options(60, 3, IntervalMethod::Percentile);
+    let run = |json: &str, x: &Mat, kind: Kind| {
+        let chain = Chain::from_json(&CoreValue::parse(json).unwrap()).unwrap();
+        let y = matches!(kind, Kind::Pls).then_some(&y[..]);
+        run_latent_bootstrap_chain(&template(kind, 1), &chain, None, x, y, None, &o)
+    };
+    for kind in [Kind::Pls, Kind::Pca] {
+        let r = run(r#"[{"step": "FittedImputer"}]"#, &x, kind).unwrap();
+        let failed: Vec<bool> = r.resample_indices.iter().map(|rows| rows.iter().all(|&i| i > 1)).collect();
+        assert_eq!(r.diagnostics.iter().map(|d| !d.success).collect::<Vec<_>>(), failed);
+        assert!(r.num_failed > 0);
+        let e = run(r#"[{"step": "SNV"}, {"step": "FittedImputer"}]"#, &x, kind).unwrap_err();
+        assert_eq!(e.id, "MATLAB:validators:mustBeFinite");
+        let mut infinite = x.clone();
+        infinite.data[0] = f64::INFINITY;
+        let e = run(r#"[{"step": "FittedImputer"}]"#, &infinite, kind).unwrap_err();
+        assert_eq!(e.id, "MATLAB:validators:mustBeFinite");
     }
 }

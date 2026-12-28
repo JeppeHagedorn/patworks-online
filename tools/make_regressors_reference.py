@@ -397,6 +397,18 @@ def main() -> None:
     out["multiBlock"] = {"blocks": blocks, "options": {"components": 4, "blockScaling": "unit-variance"},
                          "predictions": pls1(J, y, 4)["predict"](Jt).tolist()}
 
+    # The first block centred within batches: each row less the mean of its batch, new rows less that of the calibration batch.
+    batches = [f"b{i // 5}" for i in range(len(y))]
+    tbatches = [f"b{i % 8}" for i in range(len(Xt))]
+    means = {g: X[[k == g for k in batches]].mean(0) for g in set(batches)}
+    within, twithin = (np.array([row - means[g] for row, g in zip(A, of)]) for A, of in [(X, batches), (Xt, tbatches)])
+    joined, tjoined = [], []
+    for (a, z), (P, Pt) in zip(blocks, [(within, twithin), (X - X.mean(0), Xt - X.mean(0))]):
+        s = np.sqrt(P[:, a:z].var(0, ddof=1).sum())
+        joined.append(P[:, a:z] / s), tjoined.append(Pt[:, a:z] / s)
+    out["multiBlockGroups"] = {"blocks": blocks, "options": {"components": 3, "blockScaling": "unit-variance"}, "groups": batches, "testGroups": tbatches,
+                               "predictions": pls1(np.hstack(joined), y, 3)["predict"](np.hstack(tjoined)).tolist()}
+
     p = {A: pls1(X, y, A)["predict"](Xt) for A in [2, 3, 5]}
     out["ensemble"] = {"mean": ((p[3] + p[5]) / 2).tolist(), "weighted": (0.75 * p[3] + 0.25 * p[5]).tolist(),
                        "median": np.median(np.vstack([p[2], p[3], p[5]]), 0).tolist()}

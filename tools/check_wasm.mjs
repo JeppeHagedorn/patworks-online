@@ -549,11 +549,11 @@ check(
   check("PLS2 with one response predicts as PLS1", maxAbs(one.predict(test.X, test.rows, 4), single.predict(test.X, test.rows, 4)), 1e-12);
   one.free();
   single.free();
-  const badAlgorithm = rawError(() => extra.Pls2Model.fit(cal.X, Y, cal.rows, cal.cols, 3, 2, false, 3));
+  const badAlgorithm = rawError(() => extra.Pls2Model.fit(cal.X, Y, cal.rows, cal.cols, 3, 2, false, 5));
   const wrapped = rawError(() => extra.Pls2Model.fit(cal.X, Y, cal.rows, cal.cols, 3, 2 ** 32 + 2, false, 1));
   const tooMany = rawError(() => extra.Pls2Model.fit(cal.X, Y, cal.rows, cal.cols, 3, 41, false, 1));
   check(
-    "raw PLS2 refuses algorithm 3, 2^32 + 2 components (no wrap) and 41 components",
+    "raw PLS2 refuses algorithm 5, 2^32 + 2 components (no wrap) and 41 components",
     /InvalidAlgorithm/.test(badAlgorithm) && /TooManyComponents/.test(wrapped) && /TooManyComponents/.test(tooMany) ? 0 : 1,
     0,
   );
@@ -704,10 +704,10 @@ check(
   };
   const wrappedResponses = rawMessage(() => extra.Pls2Model.fit(cal.X, cal.y, cal.rows, cal.cols, 2 ** 32 + 1, 2, false, 1));
   const wrappedRows = rawMessage(() => wasm.PcrModel.fit(cal.X, cal.y, 2 ** 32 + 40, cal.cols, 2, true, false));
-  const algorithmText = rawMessage(() => extra.Pls2Model.fit(cal.X, cal.y, cal.rows, cal.cols, 1, 2, false, 3));
+  const algorithmText = rawMessage(() => extra.Pls2Model.fit(cal.X, cal.y, cal.rows, cal.cols, 1, 2, false, 5));
   check("raw Pls2Model: 2^32 + 1 responses refused (no wrap to 1)", wrappedResponses === "no error" ? 1 : 0, 0);
   check("raw PcrModel: 2^32 + 40 rows refused (no wrap to 40)", wrappedRows === "no error" ? 1 : 0, 0);
-  check("raw Pls2Model: algorithm 3 says 1 or 2, no strings", /algorithm must be 1 or 2/.test(algorithmText) && !/ikpls/.test(algorithmText) ? 0 : 1, 0);
+  check("raw Pls2Model: algorithm 5 says which there are, by number", /algorithm must be 1 or 2 .*3 \(SIMPLS\) or 4 \(DSPLS\); got 5/.test(algorithmText) && !/ikpls/.test(algorithmText) ? 0 : 1, 0);
 }
 
 // Verification findings on the review fixes (each failed on 54aea68).

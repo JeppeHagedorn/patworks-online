@@ -41,6 +41,15 @@ Sources in the PATworks repository (tests/):
                          windows in time, of rows and of whole groups, where
                          the outer design lists its training rows in another
                          order than theirs.
+  IntervalImputedAggregationTest.m  the interval searches on leave-one-out,
+                         by pooled R2, and on folds given by name, which may
+                         not cut a specimen.
+  MultiIntervalSearchTest.m  the genetic search: the same twice, and within its
+                         limits.
+  AuditModelFixesTest.m  screenPLS on two repeats of three folds: least squares
+                         on each training set, every held-out row counted.
+  ParallelPathSearchTest.m  splits that overlap and leave rows out. (The test
+                         gives them to plsPathSearch: its counts are used.)
   PairedModelComparisonTest.m  a nested validation and a cross-validation on
                          the same four splits, compared.
 
@@ -135,6 +144,67 @@ def nested(root):
     }
 
 
+def screen(root):
+    """screenPLS on two repeats of three folds."""
+    name, t = "AuditModelFixesTest.m", np.arange(1, 13)
+    X = np.column_stack([np.sin(0.9 * t), np.cos(1.7 * t), np.sin(2.3 * t + 1)])
+    blocks = [[*range(4)], [*range(4, 8)], [*range(8, 12)], [*range(0, 12, 3)], [*range(1, 12, 3)], [*range(2, 12, 3)]]
+    return {
+        "source": [
+            pin(root, name, "function screenPLSPoolsEveryRepeatOfARepeatedDesign", "Y = [X*[1; -2; 0.5] + 0.3*sin(5.1*t), 10*(X*[0.2; 1; -1]) + 2*cos(3.3*t)];", "blocks = {1:4, 5:8, 9:12, 1:3:12, 2:3:12, 3:3:12};",
+                "splits(k).TrainIndices = setdiff((1:n).', blocks{k}.');", "stages = {{[]}, {[], patworks.preprocessing.MeanCenter()}};", "result = patworks.modelSelection.screenPLS(stages, [1 3], X, Y, ...",
+                "testCase.verifyEqual(raw.RMSECV, expectedRMSECV, RelTol=1e-9);", "testCase.verifyEqual(centred.RMSECV, expectedRMSECV, RelTol=1e-9);", "testCase.verifyEqual(raw.RMSEC, expectedRMSEC, RelTol=1e-9);",
+                "testCase.verifyEqual(outOfFold, lastRepeat, AbsTol=1e-9);"),
+            pin(root, name, "function X = wavePredictors(n)", "X = [sin(0.9*t), cos(1.7*t), sin(2.3*t + 1)];"),
+            pin(root, name, "function [prediction, truth] = olsHeldOut(X, Y, splits)", "coefficients = [ones(numel(trainRows), 1), X(trainRows, :)] \\ Y(trainRows, :);"),
+        ],
+        "note": "Of both responses together, as there, and of each by itself.",
+        "X": X.tolist(), "Y": np.column_stack([X @ [1, -2, 0.5] + 0.3 * np.sin(5.1 * t), 10 * (X @ [0.2, 1, -1]) + 2 * np.cos(3.3 * t)]).T.tolist(),
+        "splits": [{"trainIndices": [i for i in range(12) if i not in block], "testIndices": block} for block in blocks], "components": [1, 3], "relativeWithin": 1e-9,
+    }
+
+
+def interval_searches(root):
+    """The tests of the interval searches on leave-one-out and on folds by name."""
+    name, t = "IntervalImputedAggregationTest.m", np.arange(1, 13)
+    other, several = "ParallelPathSearchTest.m", "MultiIntervalSearchTest.m"
+    rows = np.arange(1, 43)
+    wave = np.cos(np.pi * (rows[:, None] - 0.5) * np.arange(1, 13) / 42)
+    return {
+        "data": {
+            "source": pin(root, name, "function [X,y] = data()", "t = (1:12).';", "X = [t,cos(2*t),sin(t),mod(t,3)];", "y = t+2*sin(t);"),
+            "X": np.column_stack([t, np.cos(2 * t), np.sin(t), t % 3]).tolist(), "y": (t + 2 * np.sin(t)).tolist(),
+        },
+        "leaveOneOut": {
+            "source": pin(root, name, "function looRanksSingleAndMultipleIntervalsByPooledR2", "ids = (1:numel(y)).';", "intervalPLSSearch(X,y,Width=1,Components=1, ...", 'FoldIDs=ids,Groups=ids,Scoring="r2",Aggregation="pooled",NJobs=1);',
+                          "multiIntervalPLSSearch(X,y,Width=1,Components=1:2, ...", 'Strategy="exhaustive",MaxIntervals=2,NJobs=1);', "testCase.verifyTrue(all(isnan(single.Results.MeanScore)));",
+                          "testCase.verifyEqual(multi.SelectedIndices,[1;3]);", "testCase.verifyEqual(multi.BestScore,1,AbsTol=1e-12);"),
+            "foldIds": t.tolist(), "single": {"width": 1, "components": [1]}, "multi": {"width": 1, "components": [1, 2], "strategy": "exhaustive", "maxIntervals": 2},
+            "selected": [0, 2], "bestScore": 1, "within": 1e-12,
+        },
+        "specimens": {
+            "source": pin(root, name, "function allEntryPointsRejectSpecimenLeakageAndAcceptTextFolds", 'groups = repelem(["A";"B";"C"],4);', 'bad = repmat(["one";"two"],6,1);', "intervalPLSSearch(X,y,Width=2, ...", "Components=1,FoldIDs=folds,Groups=groups,NJobs=1), ...",
+                          "testCase.verifyError(@() evaluate(bad),'patworks:modelSelection:GroupLeakage');", 'testCase.verifyEqual(result.Aggregation,"pooled");', "testCase.verifyEqual(cv.Score,sqrt(mean(residual.^2)),AbsTol=1e-12);"),
+            "groups": np.repeat(["A", "B", "C"], 4).tolist(), "bad": ["one", "two"] * 6, "width": 2, "components": [1], "error": "patworks:modelSelection:GroupLeakage", "within": 1e-12,
+        },
+        "genetic": {
+            "source": [
+                pin(root, several, "function geneticSearchIsBoundedAndReproducible", "Components=1:2,FoldIDs=folds,Strategy='genetic',MaxIntervals=2, ...", "MaxCandidates=6,PopulationSize=4,NumGenerations=3,Seed=91);",
+                    "testCase.verifyEqual(first.SelectedIndices,second.SelectedIndices);", "testCase.verifyEqual(first.BestScore,second.BestScore);", "testCase.verifyLessThanOrEqual(first.EvaluatedCandidates,6);",
+                    "testCase.verifyLessThanOrEqual(numel(first.SelectedIntervalIndices),2);"),
+                pin(root, several, "function [X,y,folds]=fixture()", "rows=(1:42).'; X=cos(pi*(rows-.5)*(1:12)/42);", "y=4*X(:,1)-3*X(:,9)+.002*sin(rows);", "folds=mod((1:42).',3)+1;"),
+            ],
+            "X": wave.tolist(), "y": (4 * wave[:, 0] - 3 * wave[:, 8] + 0.002 * np.sin(rows)).tolist(), "foldIds": (rows % 3 + 1).tolist(),
+            "options": {"width": 4, "components": [1, 2], "strategy": "genetic", "maxIntervals": 2, "maxCandidates": 6, "populationSize": 4, "numGenerations": 3, "searchSeed": 91},
+            "atMost": {"evaluated": 6, "windows": 2},
+        },
+        "partial": {
+            "source": pin(root, other, "function repeatedPartialFoldsKeepPredictionCoverage", "splits=struct('TrainIndices',{(1:24).',(1:30).'},'TestIndices',{(25:36).',(31:42).'});", "testCase.verifyEmpty(actual.BestCV.OutOfFoldPredictions);"),
+            "rows": 42, "splits": splits(((1, 24), (25, 36)), ((1, 30), (31, 42))), "testCounts": [0] * 24 + [1] * 6 + [2] * 6 + [1] * 6,
+        },
+    }
+
+
 def main():
     root = pathlib.Path(sys.argv[1])
     commit = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
@@ -221,6 +291,8 @@ def main():
             "numFolds": 4, "components": [1, 2], "maximize": "patworks:modelSelection:DirectionConflict", "minimize": "minimize",
         },
         "nested": nested(root),
+        "intervals": interval_searches(root),
+        "screen": screen(root),
     }
     target = pathlib.Path(__file__).resolve().parents[1] / "crates/patworks-core/tests/fixtures/searches_patworks.json"
     target.write_text(json.dumps(out, indent=1) + "\n")

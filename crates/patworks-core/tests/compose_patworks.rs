@@ -11,6 +11,7 @@
 mod common;
 
 use common::{assert_close, chain, chain_with, flat, load, matrix, max_abs_diff};
+use patworks_core::pls_algorithms::PlsAlgorithm;
 use patworks_core::bootstrap::{
     run_latent_bootstrap_chain, BootstrapOptions, IntervalMethod, Kind, Quantity, Template,
 };
@@ -487,6 +488,7 @@ fn bootstrap(
             preprocessing: Preprocessing::default(),
             components,
             scale: false,
+            algorithm: PlsAlgorithm::Ikpls1,
         },
         &chain(steps),
         None,

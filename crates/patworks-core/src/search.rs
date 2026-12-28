@@ -152,6 +152,11 @@ impl Folds {
         self.test.len()
     }
 
+    /// Whether these are folds, given by the id of each row.
+    pub fn is_ids(&self) -> bool {
+        self.ids.is_some()
+    }
+
     /// The rows of the data.
     pub fn samples(&self) -> usize {
         self.samples

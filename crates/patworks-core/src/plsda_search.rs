@@ -14,7 +14,8 @@
 //! Scores are classification metrics (`balancedAccuracy` by default,
 //! `accuracy`, `mcc`), pooled over all held-out rows (default) or the mean
 //! of the fold scores, optionally weighted. The best combination has the
-//! highest score (the first on ties, in candidate then component order);
+//! highest score (the first on ties, in candidate then component order;
+//! scores that differ by rounding alone are ties, see [`tied_scores`]);
 //! with a score tolerance it is the fewest components whose score is within
 //! the tolerance of the best. Failures are recorded per row (ErrorAction
 //! "record") or returned at once ("error").
@@ -131,6 +132,29 @@ pub struct PathSearch {
     pub optimal_score: f64,
     pub at_upper_component_limit: bool,
     pub optimal_at_upper_component_limit: bool,
+}
+
+/// `scores` as they are compared: those that differ by rounding alone (at most
+/// 1e-12) get one value. Few values are possible for labels, and a mean of
+/// recalls gives one of them with another last digit for each way of adding it
+/// up. NaN stays NaN. (PATworks compares to the last digit; `tiedScores` of
+/// `web/patworks.js` is the same rule.)
+fn tied_scores(scores: &[f64]) -> Vec<f64> {
+    let mut tied = scores.to_vec();
+    let finite: Vec<usize> = (0..scores.len())
+        .filter(|&k| scores[k].is_finite())
+        .collect();
+    let keys: Vec<f64> = finite.iter().map(|&k| scores[k]).collect();
+    let order: Vec<usize> = crate::sort::order_by_f64_keys(&keys)
+        .into_iter()
+        .map(|k| finite[k])
+        .collect();
+    for pair in order.windows(2) {
+        if scores[pair[1]] - scores[pair[0]] <= 1e-12 {
+            tied[pair[1]] = tied[pair[0]];
+        }
+    }
+    tied
 }
 
 fn improved(candidate: f64, best: Option<f64>, direction: Direction) -> bool {
@@ -319,6 +343,7 @@ pub fn plsda_path_search(
         }
     }
 
+    let scores = tied_scores(&rows.iter().map(|r| r.selection_score).collect::<Vec<_>>());
     // Best overall and, for the tolerance rule, best per component count.
     let mut best: Option<usize> = None;
     let mut best_at_length: Vec<Option<usize>> = vec![None; a];
@@ -326,19 +351,11 @@ pub fn plsda_path_search(
         if !row.passed {
             continue;
         }
-        if improved(
-            row.selection_score,
-            best.map(|b| rows[b].selection_score),
-            direction,
-        ) {
+        if improved(scores[r], best.map(|b| scores[b]), direction) {
             best = Some(r);
         }
         let c = r % a;
-        if improved(
-            row.selection_score,
-            best_at_length[c].map(|b| rows[b].selection_score),
-            direction,
-        ) {
+        if improved(scores[r], best_at_length[c].map(|b| scores[b]), direction) {
             best_at_length[c] = Some(r);
         }
     }
@@ -355,8 +372,8 @@ pub fn plsda_path_search(
     };
     let passed: Vec<usize> = (0..rows.len()).filter(|&r| rows[r].passed).collect();
     let signed = |r: usize| match direction {
-        Direction::Maximize => -rows[r].selection_score,
-        Direction::Minimize => rows[r].selection_score,
+        Direction::Maximize => -scores[r],
+        Direction::Minimize => scores[r],
     };
     // Rows in order of score, then position (sortrows of [signed, row]).
     let ranked = sorted_distinct(&passed, |&p, &q| {
@@ -370,7 +387,7 @@ pub fn plsda_path_search(
     if let Some(tolerance) = options.score_tolerance {
         let fewest = ranked
             .iter()
-            .filter(|&&r| (rows[r].selection_score - optimal_score).abs() <= tolerance)
+            .filter(|&&r| (scores[r] - scores[optimal]).abs() <= tolerance)
             .map(|&r| rows[r].num_components)
             .min()
             .unwrap();

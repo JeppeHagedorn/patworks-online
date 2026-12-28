@@ -899,7 +899,7 @@ export function functions(needs) {
     if (ids && !sameRows) add("rows of the fit", true, `These are not the rows the model was fitted on: what is called calibration here, ${error} too, is of the rows given to this report.`);
     else if (!ids) add("rows of the fit", false, `This model (${fitted.modelType ?? "of its kind"}) does not record the rows it was fitted on, so the report cannot tell whether cal holds them${heldBack ? ", nor whether it has learnt from the test samples" : ""}.`);
     if (fitted.numOmittedRows) add("rows without a reference", false, `The model left out ${countOf(fitted.numOmittedRows, "row")} without a reference value${fitted.responseNames?.length > 1 ? " of every response" : ""} (missingY: "omit"); its limits for calibration samples are of the others alone, so all samples are held against those for new ones here.${counted.length ? ` ${counted.length} of them ${counted.length === 1 ? "has" : "have"} a value of this response (${listed(counted)}): ${error} and what goes with it count ${counted.length === 1 ? "it" : "them"}, though the model was not fitted on ${counted.length === 1 ? "it" : "them"}.` : ""}`);
-    const doubts = [fitted, innerOf(fitted), ...(fitted.members ?? [])].flatMap((one) => one?.doubts ?? []);
+    const doubts = [fitted, innerOf(fitted), ...(fitted.members ?? innerOf(fitted)?.members ?? [])].flatMap((one) => one?.doubts ?? []);
     if (doubts.length) add("doubts about the fit", true, `The numbers of this model are in doubt: ${[...new Set(doubts)].join("; ")}.`);
     if (learnt.length) add("test samples in the fit", true, `The model was fitted on ${countOf(learnt.length, "row")} with the ${learnt.length === 1 ? "ID of a test sample" : "IDs of test samples"} (${listed(learnt)}): for these the test is not independent.`);
     if (unsure.length) add("test samples in the fit", heldBack, `The calibration set and the test set share ${countOf(unsure.length, "ID")} (${listed(unsure)}), and this model does not record the spectra it learnt from, so the report cannot tell which of the two samples ${unsure.length === 1 ? "that was" : "those were"}.`);
@@ -983,8 +983,12 @@ export function functions(needs) {
       return best ? madeWithCal(search, best, cal, cal.y, chosen) : undefined;
     }, OTHER_REFERENCES, 'Give one made with refit: true, which keeps its model, and scored by a metric with a name (scoring: "rmse"; for classes "accuracy")'));
     const bootstrap = asked.has("uncertainty") ? (options.bootstrap ?? null) : null;
-    if (bootstrap !== null) parts.checkBootstrap(NAME, bootstrap);
-    const bootstrapCertain = bootstrap && parts.checkRows("bootstrap", "Bootstrap", bootstrap, cal, rowsKnown, () => parts.sameModel(bootstrap, vectorOf(fitted, chosen)) ?? (bootstrap.type === "PCA" ? null : undefined), "its regression coefficients are not those of this model. Give one of the same pipeline, made with cal", 'Give one with the regression coefficients (quantities: ["reg", "vip"]), of a model that has them');
+    if (bootstrap !== null) {
+      parts.checkBootstrap(NAME, bootstrap);
+      parts.responseIn(bootstrap, chosen); // (one of other responses is refused before anything is computed)
+    }
+    const apart = bootstrap && parts.otherResponses(bootstrap, fitted);
+    const bootstrapCertain = bootstrap && parts.checkRows("bootstrap", "Bootstrap", bootstrap, cal, rowsKnown, () => parts.sameModel(bootstrap, vectorOf(fitted, chosen), fitted, chosen) ?? (bootstrap.type === "PCA" ? null : undefined), `${apart ? `it is of a model of ${countOf(apart.bootstrap, "response")}, and this one is of ${apart.model}` : "its regression coefficients are not those of this model"}. Give one of the same pipeline, made with cal`, 'Give one with the regression coefficients (quantities: ["reg", "vip"]), of a model that has them');
     // (sbc() is fitted on spectra without the analyte: their response is another one.)
     const ofModel = (predictions) => valuesOf(fitted.modelType === "SBC" ? { ...predictions, responseName: "" } : { values: predictions.values, responseName: fitted.responseName, responseNames: fitted.responseNames }, "The model", chosen);
     ofModel({ values: [] }); // (a model of another response is refused before anything is computed)
@@ -1036,7 +1040,7 @@ export function functions(needs) {
     // The parts beyond the errors: what each needs of the model, or why it is not there.
     const coefficients = await of("interpretation", "Regression vector", async () => parts.coefficientsOf(fitted, chosen));
     const selection = search && (await of("selection", "Search result", async () => parts.selectionOf(search, units, searchCertain)));
-    const uncertainty = bootstrap && (await of("uncertainty", "Bootstrap result", async () => parts.uncertaintyOf(bootstrap, vectorOf(fitted, chosen), bootstrapCertain)));
+    const uncertainty = bootstrap && (await of("uncertainty", "Bootstrap result", async () => parts.uncertaintyOf(bootstrap, vectorOf(fitted, chosen), bootstrapCertain, fitted, chosen)));
     const cooks = await of("diagnostics", "Cook's distance of the calibration samples", () => parts.cooksOf(fitted, fitted.responseNames ? whole : cal, sameIds, chosen));
     let interpretation = null;
     if (asked.has("interpretation")) {
@@ -1056,7 +1060,7 @@ export function functions(needs) {
       if (rows.length) add(`references since the ${what}`, true, `The ${what} left ${countOf(rows.length, "row")} out of its score for want of a reference value (${listed(rows)}), and cal lacks none there now: it is of the data as they were before. Run it again with cal.`);
     }
     if (uncertainty && !bootstrapCertain) unsureOf("bootstrap", begun, add);
-    if (uncertainty?.same === false) add("model of the bootstrap", true, "The bootstrap is of another model than this one: its regression coefficients differ from those of the model, and so its intervals are not of this model.");
+    if (uncertainty?.same === false) add("model of the bootstrap", true, `The bootstrap is of another model than this one: ${uncertainty.otherResponses ? `it is of a model of ${countOf(uncertainty.otherResponses.bootstrap, "response")}, and this one is of ${uncertainty.otherResponses.model}` : "its regression coefficients differ from those of the model"}, and so its intervals are not of this model.`);
     slopeAndBias(rows, pooled, heldBack, suffix, add);
     const missing = [["SEP", primary.sep], ["slope", primary.slope], ["Syx", primary.syx], ["R²", primary.r2]].filter(([, value]) => !Number.isFinite(value)).map(([name]) => name);
     if (missing.length) add("statistics", false, `${missing.join(", ")} of the ${primary.set} set cannot be computed from its ${countOf(primary.n, "reference value")} (too few, or all equal) and ${missing.length === 1 ? "is" : "are"} shown as –.`);

@@ -30,6 +30,7 @@
  "feature selection": ["CARSSelector","VIPSelector","IndexSelector"],
  "vip scores": ["VIPSelector"],
  "wavelengths that separate classes": ["VIPSelector"],
+ "choose wavelengths for classification": ["FoldPLSSelector"],
  "regression coefficients": ["PLS"],
  "contribution plot": ["modelContributions"],
  "compare two models": ["pairedModelComparison"],

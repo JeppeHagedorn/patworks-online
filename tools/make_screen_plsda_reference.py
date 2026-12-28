@@ -13,6 +13,7 @@ sharing no code with the port. (tests/ScreenPLSDATest.m stores no numbers.)
   PLS-DA    deflation PLS2 on the 0/1 indicators, weights from
             numpy.linalg.svd of X'Y; class = nearest class mean of the
             training scores
+  VIP       of the same PLS2, on the classes of the training rows alone
   scores    pooled error rate, balanced error, indicator RMSE per class
             averaged; weights score, they do not fit
   ranking   Python tuple sorts; "drawn" are 400 rankings of made-up models
@@ -43,7 +44,7 @@ def snv(m):
     return (m - m.mean(1, keepdims=True)) / m.std(1, keepdims=True)
 
 
-def msc(a, b):
+def msc(a, b, rows):
     design = np.c_[np.ones(a.shape[1]), a.mean(0)]
 
     def correct(m):
@@ -52,22 +53,42 @@ def msc(a, b):
     return correct(a), correct(b)
 
 
-def union(a, b):
+def union(a, b, rows):
     """SNV of the first 463 channels beside 4 PCA scores of the rest."""
     mean = a[:, 463:].mean(0)
     v = np.linalg.svd(a[:, 463:] - mean, full_matrices=False)[2][:4].T
     return tuple(np.hstack([snv(m[:, :463]), (m[:, 463:] - mean) @ v]) for m in (a, b))
 
+def important(a, b, rows):
+    """The 60 channels with the highest VIP of a PLS of two components on the
+    class indicators of the rows of `a` (FoldPLSSelector with a PLSDA)."""
+    e, f = a - a.mean(0), INDICATOR[rows] - INDICATOR[rows].mean(0)
+    share, total = np.zeros(a.shape[1]), 0.0
+    for _ in range(2):
+        w = np.linalg.svd(e.T @ f, full_matrices=False)[0][:, 0]
+        t = e @ w
+        q = f.T @ t / (t @ t)
+        explained = (q @ q) * (t @ t)
+        share, total = share + explained * w**2, total + explained
+        e, f = e - np.outer(t, e.T @ t / (t @ t)), f - np.outer(t, q)
+    vip = np.sqrt(len(share) * share / total)
+    order = np.argsort(-vip)
+    assert vip[order[59]] - vip[order[60]] > 1e-9, "a tie at the limit"
+    kept = np.sort(order[:60])
+    return a[:, kept], b[:, kept]
+
 
 PIPELINES = [
-    ("none", lambda a, b: (a, b), [{"step": "MeanCenter"}]),
-    ("SNV", lambda a, b: (snv(a), snv(b)), [{"step": "SNV"}]),
-    ("SavGol", lambda a, b: tuple(savgol_filter(m, 11, 2, deriv=1, axis=1, mode="nearest") for m in (a, b)),
+    ("none", lambda a, b, rows: (a, b), [{"step": "MeanCenter"}]),
+    ("SNV", lambda a, b, rows: (snv(a), snv(b)), [{"step": "SNV"}]),
+    ("SavGol", lambda a, b, rows: tuple(savgol_filter(m, 11, 2, deriv=1, axis=1, mode="nearest") for m in (a, b)),
      [{"step": "SavGol", "Window": 11, "PolyOrder": 2, "Derivative": 1}]),
     ("MSC", msc, [{"step": "MSC"}]),
     ("branches", union, [{"step": "ColumnTransformer", "Branches": [
         {"name": "low", "steps": [{"step": "SNV"}], "columns": list(range(463))},
         {"name": "high", "steps": [{"step": "PCA", "NumComponents": 4}], "columns": list(range(463, 926))}]}]),
+    ("VIP", important, [{"step": "FoldPLSSelector", "Method": "vip", "TopK": 60,
+                         "SupportModel": {"op": "plsda", "NumComponents": 2, "Scale": False, "Algorithm": 1}}]),
 ]
 
 
@@ -168,9 +189,9 @@ def screens():
             held, values = np.zeros((COUNT, N), int), np.zeros((COUNT, N, 3))
             for f in range(num_folds):
                 train, test = folds != f, folds == f
-                a, b = transform(X[train], X[test])
+                a, b = transform(X[train], X[test], train)
                 held[:, test], values[:, test] = plsda(a, train, b)
-            a, _ = transform(X, X)
+            a, _ = transform(X, X, everything)
             fitted, fitted_values = plsda(a, everything, a)
             for k in range(COUNT):
                 balanced = recall(held[k], ones, everything, False)

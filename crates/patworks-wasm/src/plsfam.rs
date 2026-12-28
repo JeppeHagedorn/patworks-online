@@ -10,6 +10,8 @@ use patworks_core::interval_pls::{
     self as ipls, Aggregation, Direction, MultiOptions, PathOptions, PathRow, Strategy, WindowSpec,
 };
 use patworks_core::json::Value;
+#[cfg(feature = "extra")]
+use patworks_core::search::Folds;
 use patworks_core::supervised_pipeline::{Chain, FittedChain, Opts};
 use wasm_bindgen::prelude::*;
 
@@ -380,6 +382,7 @@ fn path_options(o: &Opts) -> Result<PathOptions, JsError> {
         direction,
         aggregation,
         raise_errors,
+        weights: None,
     })
 }
 
@@ -399,26 +402,62 @@ fn recipes(o: &Opts, nuisance: Vec<f64>, shapes: &[u32]) -> Result<Vec<Chain>, J
     }
 }
 
+#[cfg(feature = "extra")]
 struct SearchInput<'a> {
     x: core::Mat,
-    y: &'a [f64],
+    y: core::Mat,
     axis: Option<&'a [f64]>,
     units: Option<&'a str>,
     folds: Vec<usize>,
+    splits: Option<Folds>,
 }
 
+#[cfg(feature = "extra")]
+/// The responses of `rows` rows, row by row: a column for each (one, where the
+/// values do not fill rows, for the engine's own words about their number).
+pub(crate) fn responses_of(y: &[f64], rows: usize) -> core::Mat {
+    let cols = match rows > 0 && !y.is_empty() && y.len() % rows == 0 {
+        true => y.len() / rows,
+        false => 1,
+    };
+    core::Mat {
+        rows: y.len() / cols,
+        cols,
+        data: y.to_vec(),
+    }
+}
+
+#[cfg(feature = "extra")]
+impl SearchInput<'_> {
+    fn held(&self) -> ipls::HeldOut<'_> {
+        match &self.splits {
+            Some(folds) => ipls::HeldOut::Splits(folds),
+            None => ipls::HeldOut::FoldIds(&self.folds),
+        }
+    }
+}
+
+#[cfg(feature = "extra")]
+#[allow(clippy::too_many_arguments)]
 fn search_input<'a>(
     x: &[f64],
-    y: &'a [f64],
+    y: &[f64],
     rows: f64,
     cols: f64,
     axis: &'a [f64],
     units: &'a str,
     fold_ids: &[u32],
+    splits: &[u32],
 ) -> Result<SearchInput<'a>, JsError> {
+    let x = matrix_of(x, rows, cols)?;
+    let splits = (!splits.is_empty())
+        .then(|| crate::workflows::folds_of(&[], splits, x.rows))
+        .transpose()
+        .map_err(js_error)?;
     Ok(SearchInput {
-        x: matrix_of(x, rows, cols)?,
-        y,
+        y: responses_of(y, x.rows),
+        x,
+        splits,
         axis: axis_of(axis),
         units: Some(units),
         folds: fold_ids.iter().map(|v| *v as usize).collect(),
@@ -444,10 +483,14 @@ fn common(
 }
 
 #[cfg(feature = "extra")]
-/// `intervalPLSSearch` on `x` (rows x cols) with fold ids. `options_json`:
+/// `intervalPLSSearch` on `x` (rows x cols) with fold ids, or with `splits`
+/// where it is not empty (as `GridSearchRun` takes them; bestPredictions are
+/// then those of one split after the other), and `weights` of the rows for the
+/// scores (empty for none). `options_json`:
 /// width, step, ranges, mandatoryFeatures, excludedFeatures, components,
 /// scale, scoring, direction, aggregation, errorAction, recipes (lists of
-/// steps). `groups`, `nuisance` and `shapes` are for the recipes' steps, as in
+/// steps). `y` may hold several responses, row by row, and bestPredictions then
+/// do. `groups`, `nuisance` and `shapes` are for the recipes' steps, as in
 /// `SupervisedPreprocessor.fitGrouped`. Returns the result as JSON.
 #[wasm_bindgen(js_name = intervalPlsSearch)]
 #[allow(clippy::too_many_arguments)]
@@ -463,23 +506,28 @@ pub fn interval_pls_search(
     groups: &[u32],
     nuisance: Vec<f64>,
     shapes: &[u32],
+    splits: &[u32],
+    weights: &[f64],
 ) -> Result<String, JsError> {
     let value = parse(options_json)?;
     let o = Opts {
         value: &value,
         what: "intervalPLSSearch",
     };
-    let input = search_input(x, y, rows, cols, axis, units, fold_ids)?;
-    let r = ipls::interval_pls_search(
+    let input = search_input(x, y, rows, cols, axis, units, fold_ids, splits)?;
+    let r = ipls::interval_pls_search_several(
         &input.x,
-        input.y,
+        &input.y,
         input.axis,
         input.units,
         &window_spec(&o, true)?,
         &recipes(&o, nuisance, shapes)?,
         crate::orthogonal::groups_of(groups).as_deref(),
-        &input.folds,
-        &path_options(&o)?,
+        input.held(),
+        &PathOptions {
+            weights: (!weights.is_empty()).then(|| weights.to_vec()),
+            ..path_options(&o)?
+        },
     )
     .map_err(js_error)?;
     let mut members = common(
@@ -536,14 +584,17 @@ pub fn multi_interval_pls_search(
     groups: &[u32],
     nuisance: Vec<f64>,
     shapes: &[u32],
+    splits: &[u32],
+    weights: &[f64],
 ) -> Result<String, JsError> {
     let value = parse(options_json)?;
     let o = Opts {
         value: &value,
         what: "multiIntervalPLSSearch",
     };
-    let input = search_input(x, y, rows, cols, axis, units, fold_ids)?;
+    let input = search_input(x, y, rows, cols, axis, units, fold_ids, splits)?;
     let multi = (|| {
+        let genetic = ipls::GeneticOptions::default();
         Ok(MultiOptions {
             strategy: Strategy::parse(&o.text("strategy", "forward")?)?,
             min_intervals: o.whole("minIntervals", 1)?.unwrap_or(1),
@@ -551,19 +602,33 @@ pub fn multi_interval_pls_search(
             max_candidates: o.whole("maxCandidates", 1)?.unwrap_or(200),
             stop_on_no_improvement: o.flag("stopOnNoImprovement", true)?,
             improvement_tolerance: o.number("improvementTolerance")?.unwrap_or(1e-12),
+            genetic: ipls::GeneticOptions {
+                population_size: o
+                    .whole("populationSize", 2)?
+                    .unwrap_or(genetic.population_size),
+                num_generations: o
+                    .whole("numGenerations", 1)?
+                    .unwrap_or(genetic.num_generations),
+                mutation_probability: o.number("mutationProbability")?,
+                // (checked in refits.js: `whole` stops below 2^32 - 1)
+                seed: o.number("searchSeed")?.map_or(genetic.seed, |v| v as u32),
+            },
         })
     })()
     .map_err(js_error)?;
-    let r = ipls::multi_interval_pls_search(
+    let r = ipls::multi_interval_pls_search_several(
         &input.x,
-        input.y,
+        &input.y,
         input.axis,
         input.units,
         &window_spec(&o, true)?,
         &recipes(&o, nuisance, shapes)?,
         crate::orthogonal::groups_of(groups).as_deref(),
-        &input.folds,
-        &path_options(&o)?,
+        input.held(),
+        &PathOptions {
+            weights: (!weights.is_empty()).then(|| weights.to_vec()),
+            ..path_options(&o)?
+        },
         &multi,
     )
     .map_err(js_error)?;

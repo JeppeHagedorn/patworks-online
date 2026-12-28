@@ -91,6 +91,7 @@ if (a) print(`the centres of ${a.group} and ${b.group} are ${apart.toFixed(2)} t
 
 | Option | What it does | Unit | Default | Start with |
 | --- | --- | --- | --- | --- |
+| response | Which response is shown, where the data have several: its name, or its place from 0; left out, the first. It is found in what predicts by its name, in capitals or not where no other is written alike | | none | its name |
 | metrics | The errors under the figure: "full" has RMSE, SEP, bias, R², slope, Syx and SD/RMSE of each set, "compact" RMSE, R² and bias, "none" nothing. The tables always have all of them; more than two sets have one line each | | "full" | "full"; "compact" for a slide |
 | colorBy | Colours the samples of one set, as in the figure of the spectra: "response", "group", "class", a column of the file or a list. Two sets have the colours of the sets, and it is refused | | none | "group": is one batch off? |
 

@@ -99,6 +99,7 @@ function fromMatlab(text) {
 const RENAMED = { components: "NumComponents", neighbors: "NumNeighbors", constraint: "ConstraintFcn", test: "XTest", xexternal: "XExternal" };
 /** Defaults that are not PATworks', each with the reason. */
 const DIFFERS = {
+  "predicted+PredictedVsActualPlot.response": "none stands for the first, which is 1 there; places count from 0 here",
   "SPORT.components": "one component per view, as PATworks fills in when none are given",
   "GLSW.numComponents": "none stands for all, as Inf there",
   "CanonicalCorrelationTransfer.numCanonical": "none stands for all, as Inf there",
@@ -205,7 +206,7 @@ const NOT_SHOWN = {
   "orthomax.maxIterations": "the search ends in fewer than 500 rounds on a small study (tools/check_projection.mjs)",
   "TSNE.maxMemoryMB": "as for bootstrapPCA (tools/check_maps.mjs)",
   "kernelTwoSampleTest.maxKernelBytes": "as for bootstrapPCA (tools/check_adaptation.mjs)",
-  "challengeModel.response": "1 is the only value that is taken",
+  "challengeModel.response": "of the one response of the study there is but the first (tools/check_wrapped_responses.mjs has several)",
   "challengeModel.minCoverage": "a share, of which this check tries only whole numbers, and 1 is all",
   "pairedClassifierComparison.modelNames": "names, which the result gives back and uses nowhere else",
   "pairedModelComparison.modelNames": "as for pairedClassifierComparison",

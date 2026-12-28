@@ -23,6 +23,33 @@ tools/check_searches.mjs. Data: tools/fixtures/contract_data.json (36 rows of
               SNV (or MSC) and PLSRegression(scale=False): the mean over the
               splits of each candidate's RMSE, and its choice. This is the
               "mean-fold" score.
+  intervals   PLS1 with 1 to 3 components on windows of 10 variables, cut after
+              SNV or MSC of the whole spectrum was fitted on the training rows:
+              for each window, step and count the pooled RMSE, R2, weighted RMSE
+              and the mean of the splits' RMSE; the predictions of the lowest
+              pooled RMSE; and of each one or two windows together the lowest
+              pooled RMSE and the lowest weighted one
+  screens     screenPLS and screenPLSDA of the spectra as they are, after SNV
+              and after MSC, with 1 to 4 components: the formulas above, and
+              for the classes PLS of their 0/1 columns with the leading left
+              singular vector of X'Y as weights and the nearest mean of the
+              scores. Of all rows fitted together RMSEC and R2; of all held-out
+              appearances RMSECV, R2, bias, SEP, slope and residual SD of the
+              line of the predictions on the references, and for the classes
+              the error rate, the balanced error (1 - the mean recall of the
+              classes held out) and the RMSE of the 0/1 columns, with and
+              without row weights; the rank by runScreen's rules with the
+              limit of one standard error of the splits' errors; and what each
+              row was given by the last split that held it out. A training set
+              that lacks a class has no PLS-DA (null).
+  genetic     searchGenetic and fillPopulation of multiIntervalPLSSearch.m
+              written from the .m file, on NumPy's RandomState (the generator
+              of MATLAB's mt19937ar stream): rand its doubles, randi one of
+              them scaled, and randperm(n, k) the first k places of n of them
+              in ascending order, which is not known to be MATLAB's. The
+              combinations in the order in which they were scored, for
+              PATworks' test data cut to windows of one variable and for the
+              data above on the five times 5 folds.
   classifierGrids  GridSearchCV again, on the same lists, for the three
               classifiers below, each with four settings (settings): the mean
               over the splits of the accuracy and of the balanced accuracy
@@ -58,7 +85,9 @@ tools/check_searches.mjs. Data: tools/fixtures/contract_data.json (36 rows of
               and scikit-learn's accuracy (of every split and pooled), balanced
               accuracy and Matthews correlation (pooled) of these labels.
 """
+import itertools
 import json
+import math
 import pathlib
 import warnings
 
@@ -143,7 +172,8 @@ def pls1(X, y, count):
     return fits
 
 
-CLASSES = np.array(["a", "b", "c"])[np.minimum(2, 3 * np.array([np.sum(Y < v) for v in Y]) // N)]
+NAMES = np.array(["a", "b", "c"])
+CLASSES = NAMES[np.minimum(2, 3 * np.array([np.sum(Y < v) for v in Y]) // N)]
 
 
 def knn(X, c, seen, neighbors=5):
@@ -195,6 +225,233 @@ def rmse(y, p, w=None):
 
 def r2(y, p, w=None):
     return float(1 - np.average((y - p) ** 2, weights=w) / np.average((y - np.average(y, weights=w)) ** 2, weights=w))
+
+
+def intervals(splits, width=10, components=(1, 2, 3)):
+    """PLS1 on windows of the fitted rows, one alone and two together."""
+    order = np.concatenate([test for _, test in splits])
+    fitted = {step: [(m.transform(X[train]), Y[train], m.transform(X[test])) for train, test in splits for m in [make().fit(X[train])]] for step, make in STEPS.items()}
+    count = X.shape[1] // width
+
+    def held(windows, step):
+        cols = np.concatenate([np.arange(k * width, (k + 1) * width) for k in windows])
+        parts = [[(seen[:, cols] - xm) @ b + ym for b, xm, ym in pls1(own[:, cols], y, max(components))] for own, y, seen in fitted[step]]
+        return [[part[a - 1] for part in parts] for a in components]
+
+    rows, best = [], None
+    for k in range(count):
+        for step in STEPS:
+            for a, parts in zip(components, held([k], step)):
+                pooled = np.concatenate(parts)
+                row = {
+                    "interval": k, "step": step, "components": a, "rmse": rmse(Y[order], pooled), "r2": r2(Y[order], pooled), "weighted": rmse(Y[order], pooled, WEIGHTS[order]),
+                    "mean": float(np.mean([rmse(Y[test], p) for (_, test), p in zip(splits, parts)])),
+                }
+                rows.append(row)
+                if best is None or row["rmse"] < best[0]:
+                    best = row["rmse"], pooled
+    subsets = [(k,) for k in range(count)] + [(j, k) for j in range(count) for k in range(j + 1, count)]
+    together = []
+    for windows in subsets:
+        pools = [np.concatenate(parts) for step in STEPS for parts in held(windows, step)]
+        together.append({"intervals": list(windows), "rmse": min(rmse(Y[order], p) for p in pools), "weighted": min(rmse(Y[order], p, WEIGHTS[order]) for p in pools)})
+    return {"width": width, "components": list(components), "rows": rows, "predictions": best[1].tolist(), "subsets": together}
+
+
+def plsda_path(X, c, seen, count):
+    """The classes and the values of the 0/1 columns of 1..count components."""
+    group = (c[:, None] == NAMES).astype(float)
+    mean, level = X.mean(axis=0), group.mean(axis=0)
+    E, F, G = X - mean, group - level, seen - mean
+    values, own, new, out = np.tile(level, (len(seen), 1)), [], [], []
+    for _ in range(count):
+        w = np.linalg.svd(E.T @ F, full_matrices=False)[0][:, 0]
+        t, s = E @ w, G @ w
+        p, q = E.T @ t / (t @ t), F.T @ t / (t @ t)
+        E, F, G = E - np.outer(t, p), F - np.outer(t, q), G - np.outer(s, p)
+        values = values + np.outer(s, q)
+        own.append(t), new.append(s)
+        T, S = np.array(own).T, np.array(new).T
+        means = np.array([T[c == k].mean(axis=0) for k in NAMES])
+        out.append((np.argmin(np.linalg.norm(S[:, None] - means, axis=2), axis=1), values))
+    return out
+
+
+def ranked(models, error, tolerance_of, choose_error):
+    """The place of each model (null: none) by runScreen's rules, and the limit."""
+    rows = [i for i, m in enumerate(models) if m is not None]
+    clipped = {i: max(1.0, models[i]["ratio"]) for i in rows}
+    lowest = min(rows, key=lambda i: (models[i][error], i))
+    limit = models[lowest][error] + tolerance_of(models[lowest])
+    front, best = [], np.inf
+    for i in sorted(rows, key=lambda i: (models[i][error], clipped[i], models[i]["components"], i)):
+        if clipped[i] < best - 1e-12:
+            front.append(i)
+            best = clipped[i]
+    slack = 1e-12 if error == "balancedErrorCV" else 0
+    sweet = [i for i in rows if models[i][error] <= limit + slack and models[i]["ratio"] <= 1.25]
+    sweet = sweet or [i for i in front if models[i][error] <= limit + slack]
+    keys = (lambda i: (models[i][error], clipped[i], models[i]["components"])) if choose_error else (lambda i: (models[i]["components"], models[i][error], clipped[i]))
+    order = sorted(rows, key=lambda i: (i not in sweet, *keys(i), i))
+    return {"rank": [order.index(i) + 1 if i in order else None for i in range(len(models))], "sweet": sweet, "limit": limit}
+
+
+def screens(splits):
+    order = np.concatenate([test for _, test in splits])
+    last = {int(row): k for k, row in enumerate(order)}
+    deviation = lambda values: float(np.std(values, ddof=1) / np.sqrt(len(values))) if len(values) > 1 else 0.0
+    out = {}
+    for name in ("values", "classes"):
+        models = {None: [], "weighted": []}
+        for make in (None, SNV, MSC):
+            step = make() if make else None
+            fit = lambda rows: step.fit(X[rows]) if step else None
+            at = lambda rows: step.transform(X[rows]) if step else X[rows]
+            fit(np.arange(N))
+            everything = at(np.arange(N))
+            if name == "values":
+                own = [(everything - xm) @ b + ym for b, xm, ym in pls1(everything, Y, 4)]
+            else:
+                own = plsda_path(everything, CLASSES, everything, 4)
+            parts, whole = [], True
+            for train, test in splits:
+                fit(train)
+                a, b = at(train), at(test)
+                if name == "values":
+                    parts.append([(b - xm) @ c + ym for c, xm, ym in pls1(a, Y[train], 4)])
+                elif len(np.unique(CLASSES[train])) < len(NAMES):
+                    whole = False
+                else:
+                    parts.append(plsda_path(a, CLASSES[train], b, 4))
+            for count in range(1, 5):
+                for key, w in ((None, None), ("weighted", WEIGHTS)):
+                    if not whole:
+                        models[key].append(None)
+                        continue
+                    held = None if w is None else w[order]
+                    if name == "values":
+                        p, cal = np.concatenate([part[count - 1] for part in parts]), own[count - 1]
+                        y = Y[order]
+                        m = {"rmsec": rmse(Y, cal, w), "rmsecv": rmse(y, p, held), "r2Cal": r2(Y, cal, w), "r2CV": r2(y, p, held)}
+                        if w is None:
+                            slope, start = np.polyfit(y, p, 1)
+                            m |= {"biasCV": float(np.mean(p - y)), "sepCV": float(np.std(p - y, ddof=1)), "slopeCV": float(slope), "syxCV": float(np.sqrt(np.sum((p - start - slope * y) ** 2) / (len(y) - 2)))}
+                        errors = [rmse(Y[test], part[count - 1], None if w is None else w[test]) for (_, test), part in zip(splits, parts) if w is None or w[test].sum() > 0]
+                    else:
+                        codes = np.searchsorted(NAMES, CLASSES)
+                        p, values = np.concatenate([part[count - 1][0] for part in parts]), np.vstack([part[count - 1][1] for part in parts])
+                        cal, fitted = own[count - 1]
+                        v, held = (np.ones(N), np.ones(len(order))) if w is None else (w, held)
+                        columns = (codes[:, None] == np.arange(len(NAMES))).astype(float)
+                        recall = lambda rows, p: float(np.mean([np.average(p[codes[rows] == k] == k, weights=v[rows][codes[rows] == k]) for k in np.unique(codes[rows]) if v[rows][codes[rows] == k].sum() > 0]))
+                        spread = lambda rows, values: float(np.mean(np.sqrt(np.average((values - columns[rows]) ** 2, axis=0, weights=v[rows]))))
+                        m = {"errorRateCal": float(np.average(cal != codes, weights=v)), "errorRateCV": float(np.average(p != codes[order], weights=held)), "balancedErrorCV": 1 - recall(order, p), "rmsec": spread(np.arange(N), fitted), "rmsecv": spread(order, values)}
+                        errors = [1 - recall(test, part[count - 1][0]) for (_, test), part in zip(splits, parts) if v[test].sum() > 0]
+                    m |= {"components": count, "ratio": m["rmsec"] and m["rmsecv"] / m["rmsec"], "standardError": deviation(errors)}
+                    if w is None:
+                        m["held"] = [None if i not in last else float(p[last[i]]) if name == "values" else str(NAMES[p[last[i]]]) for i in range(N)]
+                    models[key].append(m)
+        error = "rmsecv" if name == "values" else "balancedErrorCV"
+        entry = {"models": models[None], "weighted": models["weighted"]}
+        if any(models[None]):
+            entry["oneSE"] = ranked(models[None], error, lambda m: m["standardError"], False)
+            entry["weightedOneSE"] = ranked(models["weighted"], error, lambda m: m["standardError"], False)
+            entry["lowest"] = ranked(models[None], error, lambda m: 0.05 * m[error] if name == "values" else 0.02, True)
+        out[name] = entry
+    return out
+
+
+def genetic(score, count, least, most, budget=200, size=12, generations=8, mutation=None, seed=2300, maximize=False):
+    """Every combination of `count` windows that the search scores, in order, and whether the budget stopped it."""
+    stream = np.random.RandomState(seed or 5489)
+    draw = stream.random_sample
+    places = lambda n, k: np.argsort(draw(n), kind="stable")[:k]
+    whole = lambda low, high: low + int(draw() * (high - low + 1))
+    if mutation is None:
+        mutation = 1 / count
+    size = min(size, budget, sum(math.comb(count, k) for k in range(least, most + 1)))
+    scored = {}  # (in the order of insertion)
+
+    def drawn():
+        return places(count, whole(least, most))
+
+    def child(parents):
+        a, b = (np.isin(np.arange(count), parents[whole(0, len(parents) - 1)]) for _ in range(2))
+        mask = np.where(draw(count) > 0.5, b, a) ^ (draw(count) < mutation)
+        kept, others = np.flatnonzero(mask), np.flatnonzero(~mask)
+        if len(kept) > most:
+            kept = kept[places(len(kept), most)]
+        if len(kept) < least:
+            kept = np.append(kept, others[places(len(others), least - len(kept))])
+        return kept
+
+    def population(start, wanted, make):
+        found = list(start)
+        for _ in range(max(100, 40 * wanted)):
+            if len(found) >= wanted:
+                break
+            one = tuple(sorted(int(w) for w in make()))
+            if one not in scored and one not in found:
+                found.append(one)
+        return found
+
+    def evaluate(found):
+        for one in found:
+            scored[one] = score(one)
+
+    evaluate(population([(int(w),) for w in places(count, min(count, size))] if least == 1 else [], size, drawn))
+    for _ in range(generations - 1):
+        if len(scored) >= budget:
+            return scored, True
+        best = sorted(scored, key=lambda one: -scored[one] if maximize else scored[one])  # (stable: the earlier first)
+        parents = best[: math.ceil(len(best) / 2)]
+        found = population([], min(size, budget - len(scored)), lambda: child(parents))
+        if not found:
+            break
+        evaluate(found)
+    return scored, False
+
+
+def genetic_cases():
+    """The runs of `genetic` on two sets of data, and the best of all combinations."""
+    rows = np.arange(1, 43)
+    wave = np.cos(np.pi * (rows[:, None] - 0.5) * np.arange(1, 13) / 42)
+    level = 4 * wave[:, 0] - 3 * wave[:, 8] + 0.002 * np.sin(rows)
+    thirds = [(np.flatnonzero(rows % 3 != k), np.flatnonzero(rows % 3 == k)) for k in range(3)]
+
+    def scorer(X, y, splits, width, components, metric):
+        order = np.concatenate([test for _, test in splits])
+        known = {}
+
+        def score(windows):
+            if windows not in known:
+                cols = np.concatenate([np.arange(w * width, (w + 1) * width) for w in windows])
+                fits = [pls1(X[np.ix_(train, cols)], y[train], min(components, len(cols))) for train, _ in splits]
+                pools = [np.concatenate([(X[np.ix_(test, cols)] - fit[a][1]) @ fit[a][0] + fit[a][2] for fit, (_, test) in zip(fits, splits)]) for a in range(len(fits[0]))]
+                known[windows] = (min if metric is rmse else max)(metric(y[order], pool) for pool in pools)
+            return known[windows]
+
+        return score
+
+    waves = scorer(wave, level, thirds, 1, 2, rmse)
+    study = {metric: scorer(X, Y, designs()["repeats"], 4, 3, metric) for metric in (rmse, r2)}
+    runs = [("wave", {"searchSeed": seed}) for seed in (0, 1, 2, 3, 91, 2300, 4294967295)] + [
+        ("wave", {"mutationProbability": 0}),
+        ("wave", {"mutationProbability": 1, "minIntervals": 2, "maxIntervals": 5}),
+        ("wave", {"minIntervals": 3, "maxIntervals": 3, "numGenerations": 1}),
+        ("study", {"minIntervals": 2, "maxIntervals": 4, "maxCandidates": 45, "searchSeed": 5}),
+        ("study", {"scoring": "r2", "maxIntervals": 5, "populationSize": 7, "numGenerations": 5, "mutationProbability": 0.3, "searchSeed": 7}),
+    ]
+    out = []
+    for name, options in runs:
+        o = {"minIntervals": 1, "maxIntervals": 3, "maxCandidates": 200, "populationSize": 12, "numGenerations": 8, "mutationProbability": None, "searchSeed": 2300, **options}
+        higher = o.get("scoring") == "r2"
+        score = waves if name == "wave" else study[r2 if higher else rmse]
+        found, truncated = genetic(score, 12 if name == "wave" else 10, o["minIntervals"], o["maxIntervals"], o["maxCandidates"], o["populationSize"], o["numGenerations"], o["mutationProbability"], o["searchSeed"], higher)
+        out.append({"data": name, "options": options, "intervals": [list(one) for one in found], "scores": list(found.values()), "truncated": truncated})
+    every = [one for k in (1, 2, 3) for one in itertools.combinations(range(12), k)]
+    best = min(every, key=waves)
+    return {"wave": {"width": 1, "components": [1, 2]}, "study": {"width": 4, "components": [1, 2, 3]}, "runs": out, "exhaustive": {"count": len(every), "intervals": list(best), "score": waves(best)}}
 
 
 def nested(how, settings, splits, inner):
@@ -259,6 +516,8 @@ def main():
             refit=False,
         ).fit(X, Y)
         entry["gridSearchCV"] = {"mean": (-search.cv_results_["mean_test_score"]).tolist(), "bestIndex": int(np.argmax(search.cv_results_["mean_test_score"]))}
+        entry["intervals"] = intervals(splits)
+        entry["screens"] = screens(splits)
         entry["classifiers"] = {}
         entry["classifierGrids"] = {}
         for how, settings in SETTINGS.items():
@@ -291,6 +550,7 @@ def main():
         print(f"{name}: {len(splits)} splits; formulas and scikit-learn differ by {apart:.1e}")
         out["designs"][name] = entry
     out["settings"] = SETTINGS
+    out["genetic"] = genetic_cases()
     in_time = np.random.default_rng(24).permutation(N)
     outer = windows(in_time, 18, 6, 3)
     out["inTime"] = {

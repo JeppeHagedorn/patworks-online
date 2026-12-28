@@ -4,6 +4,7 @@
 //! summaries, and the screening of many PLS pipelines (screenPLS) one
 //! pipeline at a time with its ranking. Results cross as JSON (NaN as null).
 
+use crate::workflows::folds_of;
 use crate::{js_error, matrix_of, whole, JsError};
 use patworks_core as core;
 use patworks_core::acquisition::{self, AcquisitionMethod};
@@ -401,7 +402,9 @@ fn component_counts(components: &[f64]) -> Result<Vec<usize>, JsError> {
 }
 
 /// The screening of a list of pipelines (each a JSON list of steps,
-/// selectors included) followed by PLS with every count of `components`.
+/// selectors included) followed by PLS with every count of `components`, on
+/// folds or, where `splits` is not empty, on that list (`folds_of`).
+/// `y` may hold several responses, row by row, and the predictions then do.
 /// `groups` are the rows' group codes (or none), sliced for every fold;
 /// `nuisance` and `shapes` the filters' matrices (`{"$matrix": k}`).
 #[wasm_bindgen]
@@ -425,12 +428,16 @@ impl ScreenRun {
         groups: &[u32],
         nuisance: Vec<f64>,
         shapes: &[u32],
+        splits: &[u32],
     ) -> Result<ScreenRun, JsError> {
+        let x = matrix_of(x, rows, cols)?;
+        let y = crate::plsfam::responses_of(y, x.rows);
+        let folds = folds_of(fold_ids, splits, y.rows).map_err(js_error)?;
         Screen::new(
-            matrix_of(x, rows, cols)?,
-            y.to_vec(),
+            x,
+            y,
             (!axis.is_empty()).then(|| axis.to_vec()),
-            &fold_ids.iter().map(|f| *f as usize).collect::<Vec<_>>(),
+            folds,
             pipelines_of(pipelines_json, nuisance, shapes)?,
             component_counts(components)?,
             scale,
@@ -487,7 +494,7 @@ impl ScreenRun {
         Ok(pipeline_outcome(o.num_variables, &o.support, counts))
     }
 
-    /// Out-of-fold predictions of pipeline `k` with its `c`-th count
+    /// Held-out predictions (by place, see `Folds`) of pipeline `k` with its `c`-th count
     /// (empty when that count failed).
     pub fn predictions(&self, k: usize, c: usize) -> Vec<f64> {
         self.0
@@ -609,7 +616,10 @@ impl ClassScreenRun {
         groups: &[u32],
         nuisance: Vec<f64>,
         shapes: &[u32],
+        splits: &[u32],
     ) -> Result<ClassScreenRun, JsError> {
+        let labels = crate::classification::labels(labels_json)?;
+        let folds = folds_of(fold_ids, splits, labels.len()).map_err(js_error)?;
         let options = core::Pls2Options {
             scale,
             algorithm: crate::classification::algorithm(algorithm)?,
@@ -617,9 +627,9 @@ impl ClassScreenRun {
         };
         Screen::classes(
             matrix_of(x, rows, cols)?,
-            crate::classification::labels(labels_json)?,
+            labels,
             (!axis.is_empty()).then(|| axis.to_vec()),
-            &fold_ids.iter().map(|f| *f as usize).collect::<Vec<_>>(),
+            folds,
             pipelines_of(pipelines_json, nuisance, shapes)?,
             component_counts(components)?,
             options,
@@ -679,7 +689,7 @@ impl ClassScreenRun {
         Ok(pipeline_outcome(o.num_variables, &o.support, counts))
     }
 
-    /// Out-of-fold classes of pipeline `k` with its `c`-th count, as
+    /// Held-out classes (by place) of pipeline `k` with its `c`-th count, as
     /// positions in `classes` (empty when that count failed).
     pub fn predictions(&self, k: usize, c: usize) -> Vec<u32> {
         self.0

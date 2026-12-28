@@ -124,6 +124,22 @@ export function functions({ Dataset, PatworksError, formatG, onlyOptions, predic
   const COLOUR_OF_ROLE = new Map(Object.entries({ calibration: 1, cal: 1, train: 1, training: 1, validation: 2, val: 2, test: 3, prediction: 3, external: 3 }));
   const HOUR = 3600000;
 
+  /**
+   * The place among `names` of the response called `name`: the one written so,
+   * else the only one that differs in capitals and in space around it alone.
+   * -1 for none, and where the one that is left is another response: `beside`
+   * are the names that stand beside `name` in its dataset ("CO" and "Co").
+   */
+  function placeOf(names, name, beside = []) {
+    const key = (text) => (typeof text === "string" ? text.normalize("NFC") : ""); // (an accent is one character or two, by the file)
+    const loose = (text) => key(text).trim().toLowerCase();
+    if (!loose(name)) return -1;
+    const exact = names.findIndex((one) => key(one) === key(name));
+    if (exact >= 0) return exact;
+    const near = names.flatMap((one, j) => (loose(one) === loose(name) ? [j] : []));
+    return near.length === 1 && !beside.some((other) => key(other) === key(names[near[0]])) ? near[0] : -1;
+  }
+
   /** The values that `colorBy` asks for: { values, label, text(i) }. */
   function askedFor(name, dataset, colorBy) {
     const { groups, classes, groupName, className, rows, responseNames } = dataset;
@@ -136,7 +152,7 @@ export function functions({ Dataset, PatworksError, formatG, onlyOptions, predic
     // (With several responses "response" is refused, as `y` and `responseName` are; the name of one is that one.)
     const response = (of = dataset) => ({ values: Array.from(of.y), label: responseLabel(of) });
     if (lower === "role") return { values: dataset.roles, label: "Role" };
-    const called = responseNames.find((one) => one && lower === one.toLowerCase());
+    const called = responseNames[placeOf(responseNames, colorBy)];
     if (called) return response(responseNames.length > 1 ? dataset.response(called) : dataset);
     try {
       const { name: found, unit, values, type, text } = dataset.column(colorBy);
@@ -694,19 +710,36 @@ export function functions({ Dataset, PatworksError, formatG, onlyOptions, predic
     return null;
   }
 
+  /** The place of the response of `dataset`, which has one, among those that `source` predicts; undefined where it predicts one. `beside`: the names of all in the data it was taken from. */
+  const placeAmong = ({ responseNames: names }, { responseName }, beside) => (names?.length > 1 ? placeOf(names, responseName, beside) : undefined);
+
+  /** The refusal of predictions of the responses `predicted` for references of another: `beside` are the names of all in the data, of which the option can say which. */
+  function otherResponse(predicted, { name, responseName }, beside) {
+    const quoted = predicted.map((one) => JSON.stringify(one)).join(", ");
+    const there = beside[predicted.map((one) => placeOf(beside, one)).find((at) => at >= 0 && beside[at] !== responseName)];
+    const advice = there !== undefined
+      ? `Of a dataset with several the option response says which: { response: ${JSON.stringify(there)} }.`
+      : `The data have no reference values of ${predicted.length > 1 ? "any of them" : "it"}. If they have ${predicted.length > 1 ? "one" : "it"} under another name, give it the name that the model has, as in new pw.Dataset({ ...${beside.length > 1 ? "data.response(name)" : "data"}, responseName: ${JSON.stringify(predicted[0])} }).`;
+    return refuse("RESPONSE_MISMATCH", `The predictions are of ${predicted.length > 1 ? `${predicted.length} responses (${quoted})` : predicted[0]}, and the reference values of ${name || "the dataset"} of ${responseName ? (predicted.length > 1 ? JSON.stringify(responseName) : responseName) : "a response without a name"}${predicted.length > 1 ? ", which is none of them" : ""}. ${advice}`, "patworks:plot:ResponseMismatch");
+  }
+
   /**
    * The predictions of every row of `dataset` by `source`: a fitted regression
    * model, predictions with their ids ({ ids, values }: of predict() or of a
-   * cross-validation), which are found by the ids, or a list, one per row.
+   * cross-validation), which are found by the ids, or a list, one per row. Of
+   * several responses those of the dataset's, found by its name; `beside`: the
+   * names of all responses in the data it was taken from.
    * `partly`: NaN for a row that has none, in place of a refusal.
    */
-  async function predictionsOf(name, source, dataset, partly = false) {
+  async function predictionsOf(name, source, dataset, beside, partly = false) {
     const { rows, ids } = dataset;
-    const several = source?.responseNames;
-    if (several?.length > 1) throw refuse("SEVERAL_RESPONSES", `${name} compares the values of one response, and these predictions are of ${several.length} (${several.map((one) => JSON.stringify(one)).join(", ")}): give it a model fitted on data.response(${JSON.stringify(several[0])}).`, "patworks:plot:Prediction");
+    const at = placeAmong(source ?? {}, dataset, beside);
+    if (at < 0) throw otherResponse(source.responseNames, dataset, beside);
+    const width = at === undefined ? 1 : source.responseNames.length;
+    const ofOne = (values) => (at === undefined ? values : Float64Array.from({ length: values.length / width }, (_, i) => values[i * width + at]));
     const sameResponse = (other) => {
-      const [a, b] = [other, dataset.responseName].map((text) => (typeof text === "string" ? text.trim().toLowerCase() : ""));
-      if (a && b && a !== b) throw refuse("RESPONSE_MISMATCH", `The predictions are of ${other}, and the reference values of ${dataset.name || "the dataset"} of ${dataset.responseName}.`, "patworks:plot:ResponseMismatch");
+      const named = [other, dataset.responseName].every((text) => typeof text === "string" && text.trim());
+      if (named && placeOf([other], dataset.responseName, beside) < 0) throw otherResponse([other], dataset, beside);
     };
     if (isList(source)) {
       if (source.length !== rows) throw refuse("SHAPE_MISMATCH", `Got ${source.length} predictions for ${rows} samples.`, "patworks:plot:Prediction");
@@ -714,25 +747,27 @@ export function functions({ Dataset, PatworksError, formatG, onlyOptions, predic
       return { values: Float64Array.from(source, (value) => value ?? NaN) };
     }
     if (typeof source?.fit === "function") throw refuse("NOT_FITTED", `${name} takes a fitted model: const fitted = await template.fit(cal).`, "patworks:plot:Prediction");
+    if (source?.blockNames) throw refuse("UNSUPPORTED_MODEL", `A multiBlockRegressor() model predicts named blocks, and ${name} has one dataset. Give what its predict({ ${source.blockNames.join(", ")} }) gives.`, "patworks:plot:Prediction");
     if (typeof source?.predict === "function") {
       const found = await source.predict(dataset);
       if (!isList(found?.values)) throw refuse("UNSUPPORTED_MODEL", `${name} compares predicted numbers with reference values; ${source.modelType ?? "this model"} predicts none.`, "patworks:plot:Prediction");
       sameResponse(source.responseName);
-      return found;
+      return at === undefined ? found : { values: ofOne(found.values), warnings: found.warnings };
     }
     if (!isPredictions(source)) throw refuse("INVALID_OPTION", `${name} takes a fitted regression model, predictions, a cross-validation or a list with one number per sample; got ${source !== null && typeof source === "object" ? "an object that is none of them" : shown(source)}.`, "patworks:plot:Prediction");
     sameResponse(source.responseName);
-    if (source.ids.length !== source.values.length) throw refuse("SHAPE_MISMATCH", `Got ${source.values.length} predictions for ${source.ids.length} ids.`, "patworks:plot:Prediction");
-    if (source.ids.length === rows && source.ids.every((id, i) => id === ids[i])) return source;
+    if (source.ids.length * width !== source.values.length) throw refuse("SHAPE_MISMATCH", `Got ${source.values.length} predictions for ${source.ids.length} ids${width > 1 ? ` of ${width} responses` : ""}.`, "patworks:plot:Prediction");
+    if (source.ids.length === rows && source.ids.every((id, i) => id === ids[i])) return at === undefined ? source : { values: ofOne(source.values), warnings: source.warnings };
     const place = new Map(source.ids.map((id, i) => [id, i]));
     if (place.size < source.ids.length) throw refuse("INVALID_OPTION", `An id occurs twice among the predictions given to ${name}, and cannot say which sample each belongs to: give them as a list, in the order of the samples.`, "patworks:plot:Prediction");
     const without = ids.filter((id) => !place.has(id));
     if (without.length === rows || (without.length && !partly)) throw refuse("SHAPE_MISMATCH", `There ${without.length === 1 ? "is no prediction" : "are no predictions"} for ${someOf(without)}: got ${source.ids.length} predictions for ${rows} samples. Give the samples that have one, as in cal.take(rows), or a list with null for the others; predictions of samples that were left out by that name, as in { "cross-validation": predictions }.`, "patworks:plot:Prediction");
-    return { values: Float64Array.from(ids, (id) => source.values[place.get(id)] ?? NaN), warnings: source.warnings };
+    const values = ofOne(source.values);
+    return { values: Float64Array.from(ids, (id) => values[place.get(id)] ?? NaN), warnings: source.warnings };
   }
 
   /**
-   * predicted(model, dataset, more, { metrics, colorBy, title, subtitle }):
+   * predicted(model, dataset, more, { response, metrics, colorBy, title, subtitle }):
    * predicted against reference values with the 1:1 line, and the errors of
    * each set (patworks.plot.predicted, plotting.PredictedVsActualPlot). The
    * model is a fitted one, its predictions, a cross-validation, a list with
@@ -740,17 +775,26 @@ export function functions({ Dataset, PatworksError, formatG, onlyOptions, predic
    * "cross-validation": cv }, each a set of its own over the same samples. A
    * dataset with calibration and test samples is two sets; `more` is another
    * dataset. The name of a set says the name of its error: RMSEC, RMSEP,
-   * RMSECV. Samples without a reference value are left out.
+   * RMSECV. Samples without a reference value are left out. Of several
+   * responses it shows one, `response`: its name or its place in the dataset
+   * from 0, the first when not given. It is found by its name among those that
+   * the model predicts and in `more`.
    */
   async function predicted(model, data, more, options) {
     const name = "plots.predicted()";
     if (options === undefined && isPlain(more)) [more, options] = [undefined, more];
     options ??= {};
-    onlyOptions(name, options, ["metrics", "colorBy", "title", "subtitle"]);
-    const { metrics: written = "full", colorBy } = options;
+    onlyOptions(name, options, ["response", "metrics", "colorBy", "title", "subtitle"]);
+    const { metrics: written = "full", colorBy, response: which } = options;
     if (!["full", "compact", "none"].includes(written)) throw refuse("INVALID_OPTION", `metrics of ${name} must be "full", "compact" or "none"; got ${shown(written)}.`);
-    const dataset = datasetOf(name, data);
-    const datasets = [dataset, ...(more === undefined || more === null ? [] : [datasetOf(name, more)])];
+    const whole = datasetOf(name, data); // (with all its responses; the figure is of one)
+    if ((which ?? null) !== null && typeof which !== "string" && typeof which !== "number") throw refuse("INVALID_OPTION", `response of ${name} is the name of one response, or its place in the dataset counted from 0: the figure shows one; got ${shown(which)}.`);
+    // (A name in capitals or not, as PATworks takes it.)
+    const named = typeof which === "string" ? whole.responseNames[placeOf(whole.responseNames, which)] : undefined;
+    const dataset = whole.responseNames.length > 1 || (which ?? null) !== null ? whole.response(named ?? which ?? 0) : whole;
+    const beside = more === undefined || more === null ? [] : [datasetOf(name, more)];
+    const datasets = [dataset, ...beside.map((d) => (d.responseNames.length > 1 ? d.response(d.responseNames[placeOf(d.responseNames, dataset.responseName, whole.responseNames)] ?? dataset.responseName) : d))];
+    const namesBeside = [whole, ...beside].map((d) => d.responseNames);
     const { title, subtitle: said } = headings(name, options, { title: "Predicted vs reference" });
 
     // What predicts, for each dataset: { by, set, validated } with the name of the set where that is given, not the roles of the samples.
@@ -774,7 +818,7 @@ export function functions({ Dataset, PatworksError, formatG, onlyOptions, predic
     const weighted = []; // the RMSE that a cross-validation has of its own
     const lacking = []; // the sets without a prediction for samples that another set may show
     let leftOut = 0;
-    for (const d of datasets) {
+    for (const [k, d] of datasets.entries()) {
       const { y, ids, roles, rows } = d;
       const known = Array.from(y, Number.isFinite);
       if (!known.includes(true)) throw refuse("MISSING_RESPONSES", `${d.name || "The dataset"} has no reference values to compare predictions with.`, "patworks:plot:NoReference");
@@ -782,7 +826,7 @@ export function functions({ Dataset, PatworksError, formatG, onlyOptions, predic
       const drawn = new Set();
       const absent = [];
       for (const { by, set, validated } of sources) {
-        const find = () => predictionsOf(name, by, d, Boolean(validated));
+        const find = () => predictionsOf(name, by, d, namesBeside[k], Boolean(validated));
         const { values, warnings = [] } = await (sources.length > 1 ? inSet(set, find) : find());
         notes.push(...warnings.filter((text) => !notes.includes(text)));
         // Its sets: { set (the name), role (what it is of a study), of (the roles whose samples it has) }.
@@ -810,7 +854,9 @@ export function functions({ Dataset, PatworksError, formatG, onlyOptions, predic
           // (Its own RMSE may count the samples by their weights.)
           const { predictions: p, reference } = sets.at(-1);
           const rmse = Math.sqrt(p.reduce((sum, value, i) => sum + (value - reference[i]) ** 2, 0) / found);
-          if (Math.abs(validated.rmse - rmse) > 1e-9 * rmse) weighted.push({ set, text: numberText(validated.rmse, d.responseUnit) });
+          const at = placeAmong(by, d, namesBeside[k]);
+          const own = at === undefined ? validated.rmse : validated.rmsePerResponse?.[at]; // (NaN is not above it either)
+          if (Math.abs(own - rmse) > 1e-9 * rmse) weighted.push({ set, text: numberText(own, d.responseUnit) });
         }
         if (!found) throw refuse("MISSING_RESPONSES", `${d.name || "The dataset"} has no sample with both a reference value and a prediction.`, "patworks:plot:NoReference");
       }
@@ -858,7 +904,8 @@ export function functions({ Dataset, PatworksError, formatG, onlyOptions, predic
     let colour = { kind: "none" };
     if (colorBy !== undefined && colorBy !== null) {
       if (sets.length > 1) throw refuse("INVALID_OPTION", `colorBy of ${name} colours the samples of one set, and there are ${sets.length} (${sets.map((s) => s.set).join(", ")}): give one of them.`, "patworks:plot:ColorBy");
-      const asked = colouring(name, dataset, colorBy);
+      const other = typeof colorBy === "string" && placeOf(whole.responseNames, colorBy) >= 0;
+      const asked = colouring(name, other ? whole : dataset, colorBy);
       const values = sets[0].rows.map((i) => asked.values[i]);
       colour = { ...asked, values, missing: sets[0].rows.map((i) => asked.missing[i]), groups: asked.groups.filter((group) => values.includes(group)) };
       if (colour.kind === "continuous") {
@@ -927,7 +974,7 @@ export function functions({ Dataset, PatworksError, formatG, onlyOptions, predic
         { name: "Predicted", columns: [{ name: "Set", values: set }, { name: "Sample", values: ids }, { name: "Reference", values: x }, { name: "Predicted", values: y }, { name: "Residual", values: y.map((value, i) => value - x[i]) }, ...(colour.kind === "none" ? [] : colourColumns(colour))] },
         { name: "Metrics", columns: [["Set", "set"], ["Metric", "metric"], ["N", "n"], ["RMSE", "rmse"], ["SEP", "sep"], ["Bias", "bias"], ["R2", "r2"], ["Slope", "slope"], ["Intercept", "intercept"], ["Syx", "syx"], ["Reference SD", "referenceSD"], ["RPD", "rpd"]].map(([column, field]) => ({ name: column, values: metrics.map((m) => m[field]) })) },
       ],
-      info: { metrics, limits, numLeftOut: leftOut },
+      info: { metrics, limits, numLeftOut: leftOut, ...(whole.responseNames.length > 1 && { response: dataset.responseName }) },
     };
   }
 

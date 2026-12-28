@@ -318,11 +318,14 @@ console.log("\nWhat works with one response so far says so, behind these steps t
     check(`${name} before svr(), robustPls() and gaussianProcess(): the model is named, and what to do`, !Object.keys(answers).length, JSON.stringify(answers));
   }
   const step = byHeat();
-  await refused("splitConformal()", () => pw.splitConformal(chain(step)).fit(complete), "SEVERAL_RESPONSES: splitConformal() works with one response so far", go);
-  await refused("predictionEnsemble()", () => pw.predictionEnsemble([chain(step), chain(step, 2)]).fit(complete), "SEVERAL_RESPONSES", "predictionEnsemble() works with one response so far", go);
+  const around = await pw.splitConformal(chain(step), { coverage: 0.5 }).fit(complete);
+  const inside = await (await chain(step).fit(complete.take(around.trainingIndices))).predict(complete);
+  check("splitConformal() fits it on the training rows alone, bit for bit", same((await around.predict(complete)).values, inside.values) && around.interval().width.length === 3);
+  const whole = await (await chain(step).fit(complete)).predict(complete);
+  const both = await (await pw.predictionEnsemble([chain(step), chain(step)]).fit(complete)).predict(complete);
+  check("predictionEnsemble() of two such models gives what one gives, bit for bit", same(both.values, whole.values) && both.cols === 3);
   const screen = (data) => () => pw.screenPLS({ temperature: [step] }, [1, 2], data, { foldIds: folds });
-  await refused("screenPLS()", screen(complete), "SEVERAL_RESPONSES: screenPLS() works with one response so far", go);
-  await refused("... which has no place for such a step with one response either", screen(complete.response("Fat")), "UNSUPPORTED_PIPELINE", "fitSteps()");
+  for (const [what, data] of Object.entries({ several: complete, one: complete.response("Fat") })) await refused(`screenPLS() has no place for such a step, with ${what}`, screen(data), "UNSUPPORTED_PIPELINE", "fitSteps()");
   await refused("carsSelector() behind it", () => pw.pipeline(step, pw.carsSelector({ numComponents: 2 }), pw.pls({ components: 2 })).fit(complete), "SEVERAL_RESPONSES: carsSelector() takes one response", go);
 }
 

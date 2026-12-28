@@ -121,6 +121,30 @@ impl Default for Pls2Options {
     }
 }
 
+/// The predictions (m x q) of `test` with 1 to `count` components of the PLS
+/// fitted on `train` and its responses `y`, by IKPLS algorithm 1: one response
+/// as [`crate::pls::Pls`] fits it, several together.
+pub(crate) fn prediction_path(
+    train: &Mat,
+    y: &Mat,
+    count: usize,
+    scale: bool,
+    test: &Mat,
+) -> Result<Vec<Mat>> {
+    if y.cols == 1 {
+        let path =
+            crate::pls::Pls::fit(train, &y.data, count, scale)?.predict_all_components(test)?;
+        let one = |a| crate::supervised_pipeline::one_column(path.row(a));
+        return Ok((0..path.rows).map(one).collect());
+    }
+    let options = Pls2Options {
+        num_components: count,
+        scale,
+        ..Pls2Options::default()
+    };
+    Pls2::fit(train, y, &options)?.predict_all_components(test)
+}
+
 /// A fitted PLS model of q >= 1 responses. Shapes use n samples, p
 /// variables, q responses and A = `num_components`.
 #[derive(Clone, Debug)]
