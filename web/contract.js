@@ -411,7 +411,7 @@ export const MODELS = {
   // ---- projection
   // ---- maps
   // ---- multiway
-  NPLS: laterRegressor,
+  NPLS: { ...laterRegressor, responses: "several" },
   // ---- imaging
   // ---- trees
   GradientBoostingRegressor: laterRegressor,

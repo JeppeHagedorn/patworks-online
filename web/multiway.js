@@ -571,7 +571,7 @@ export function functions({ FittedRegressor, PatworksError, engine, engineCall, 
     };
   }
 
-  /** npls() at the end of a pipeline: every spectrum is an array of featureShape. */
+  /** npls() at the end of a pipeline: every spectrum is an array of featureShape. Of several responses `details` has their yMean, yLoadings (a row for each) and scoreCoefficients (a row for each component). */
   class FittedNplsPipeline extends FittedRegressor {
     constructor(steps, model, dataset, prepared) {
       super(steps, model, dataset, prepared);
@@ -676,9 +676,9 @@ export function functions({ FittedRegressor, PatworksError, engine, engineCall, 
     codes: CODES,
     models: {
       NPLS: {
-        fit: (step, { X, y, rows, cols }) => {
+        fit: (step, { X, y, rows, cols, responses = 1 }) => {
           if (!step.featureShape) throw regressorFailure("patworks:multiway:TensorShape", `npls() in a pipeline reads each row of the dataset as an array, and needs featureShape for it: a list of sizes whose product is the number of variables (${cols}), the first of them running fastest. An array itself goes to npls().fit(array, Y).`, "SHAPE_MISMATCH");
-          return nplsFit(step, { data: X, shape: [rows, cols] }, { data: y, rows, cols: 1 });
+          return nplsFit(step, { data: X, shape: [rows, cols] }, { data: y, rows, cols: responses });
         },
         Fitted: FittedNplsPipeline,
       },

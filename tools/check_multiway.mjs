@@ -159,13 +159,21 @@ for (const { name, array, y, options, expect: e } of upstream.npls) {
     const cv = await pw.npls(options).crossValidate(x, Y, { foldIds, scoring });
     within(`${what}: the RMSE of every fold`, Math.max(...cv.foldScores), foldScoresBelow);
     within(`${what}: the predictions of the samples left out`, cv.foldScores.length === 3 ? apart(cv.predictions.data, y.flat()) : Infinity, predictionsTol);
-    // In a pipeline, behind the centering of every variable: one response of a dataset.
+    // In a pipeline, behind the centering of every variable: one response of a dataset, and both together.
     const dataset = (from, own) => new pw.Dataset({ name: "rows", axis: Float64Array.from({ length: 20 }, (_, j) => j), axisName: "variable", axisUnit: "index", X: Float64Array.from(from.data), y: Float64Array.from(own), ids: own.map((_, i) => `r${i}`), roles: own.map(() => "calibration"), sourceRows: own.map((_, i) => i) });
     for (let j = 0; j < q; j++) {
       const pipeline = await pw.pipeline(pw.standardScale({ withStd: false }), pw.npls(options)).fit(dataset(x, y.map((row) => row[j])));
       const { array: query, gives, tol } = e.predicts[0];
       within(`${what}: response ${j + 1} by a pipeline`, apart((await pipeline.predict(dataset(of(query), [0, 0, 0]))).values, gives.map((row) => row[j])), tol);
     }
+    const { y: _, ...rest } = dataset(x, y.map(() => 0));
+    const both = new pw.Dataset({ ...rest, Y: Float64Array.from(y.flat()) });
+    const template = pw.pipeline(pw.standardScale({ withStd: false }), pw.npls(options));
+    const { array: query, gives, tol } = e.predicts[0];
+    const { values, cols } = await (await template.fit(both)).predict(dataset(of(query), [0, 0, 0]));
+    within(`${what}: both by one pipeline`, cols === 2 ? apart(values, gives.flat()) : Infinity, tol);
+    const held = await pw.crossValidate(template, both, { foldIds, scoring });
+    within(`${what}: ... and by its crossValidate(), every fold and sample`, Math.max(...held.foldScores, apart(held.predictions.values, y.flat())), predictionsTol);
   }
   fitted.dispose();
 }
@@ -247,6 +255,29 @@ for (const c of reference.tucker.gaps) {
   within("npls().crossValidate(): the predictions by refits", near(cv.predictions.data, c.predictions.flat()), 1e-10);
   within("npls().crossValidate(): the RMSE of each response", farthest(cv.perResponse.map(({ rmse }) => rmse), c.rmse), 1e-10);
   within("npls().crossValidate(): the RMSE of each fold", farthest(cv.foldScores, c.foldRmse), 1e-10);
+
+  // The same by a pipeline, of a dataset with both responses: the rows of the array, whose last mode runs fastest.
+  const flat = (array, y) => {
+    const { data, shape: [rows, ...sizes] } = arrayOf(array);
+    const cols = sizes.reduce((a, b) => a * b, 1);
+    const names = ["Protein", "Fat"].slice(0, y?.[0].length);
+    return new pw.Dataset({ name: "rows", axis: Float64Array.from({ length: cols }, (_, j) => j), axisName: "variable", axisUnit: "index", X: Float64Array.from(data), ids: Array.from({ length: rows }, (_, i) => `r${i}`), roles: Array(rows).fill("calibration"), sourceRows: Array.from({ length: rows }, (_, i) => i), ...(y ? { Y: Float64Array.from(y.flat()), responseNames: names } : { y: new Float64Array(rows).fill(NaN) }) });
+  };
+  for (const { name, array, new: fresh, responses: count, options, ...e } of nplsReference.models) {
+    const featureShape = arrayOf(nplsReference[array]).shape.slice(1).reverse();
+    const fitted = await pw.pipeline(pw.npls({ ...options, ...settled, featureShape })).fit(flat(nplsReference[array], array === "x4" ? nplsReference.y4 : responses(count)));
+    const limit = array === "x4" ? 1e-9 : 1e-12;
+    const { values } = await fitted.predict(flat(nplsReference[fresh]));
+    within(`npls in a pipeline, ${name}: the predictions of new samples, and their scores`, Math.max(near(values, e.predictions.flat()), near((await fitted.transform(flat(nplsReference[fresh]))).scores, e.newScores.flat())), limit);
+  }
+  const rows = flat(nplsReference.x, nplsReference.y);
+  const template = pw.pipeline(pw.npls({ numComponents: c.numComponents, featureShape: arrayOf(nplsReference.x).shape.slice(1).reverse(), ...settled }));
+  const folds = await pw.crossValidate(template, rows, { foldIds: c.foldIds, scoring: "rmse", aggregation: "mean-fold" });
+  within("npls in a pipeline, crossValidate(): the predictions by refits, the RMSE of each response and of each fold", Math.max(near(folds.predictions.values, c.predictions.flat()), farthest(folds.rmsePerResponse, c.rmse), farthest(folds.foldScores, c.foldRmse)), 1e-10);
+  const { details } = await template.fit(rows);
+  check("npls in a pipeline: details has yMean, yLoadings and scoreCoefficients of both", details.numResponses === 2 && details.yMean.length === 2 && details.yLoadings.length === 2 && details.scoreCoefficients.length === c.numComponents && details.scoreCoefficients[0].length === 2);
+  const lacking = await refusal(() => template.fit(new pw.Dataset({ ...rows, Y: rows.Y.map((v, k) => (k === 7 ? NaN : v)) })));
+  check("npls in a pipeline: a missing reference is refused, and the sample named", lacking.startsWith("NON_FINITE") && lacking.includes("npls() needs a finite reference value of every response") && lacking.includes("r3"), lacking);
 }
 
 {

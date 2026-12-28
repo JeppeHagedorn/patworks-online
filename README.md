@@ -5796,15 +5796,14 @@ be those of the fit in `diagnostics()` and `score()` (`AXIS_MISMATCH`).
 
 With `featureShape` a sample is one row, and `pw.npls()` is a model for every
 route that takes one (`pipeline`, `crossValidate`, `gridSearch`,
-`permutationTest` and so on) with the one response of a dataset. The first size
-of `featureShape` is the one that runs fastest, as in PATworks: rows made by
+`permutationTest` and so on), with one response or with all of a dataset that has
+several. The first size of `featureShape` is the one that runs fastest, as in PATworks: rows made by
 flattening emission x excitation, the excitation fastest, have
 `[excitation, emission]`. Rows with names of their columns in `labels` need the
 same names in new rows (`AXIS_MISMATCH`), as the spectra of a dataset need its
 axis.
 
-`crossValidate(array, Y, ...)` of the model itself is for arrays and several
-responses. It takes the split options, `foldIds` or `splits` (any design of
+`crossValidate(array, Y, ...)` of the model itself is for arrays. It takes the split options, `foldIds` or `splits` (any design of
 `pw.makeSplits()`: groups, repeats, a hold-out), `scoring`, `aggregation` and
 `weights`. A metric is the mean over the responses, as in PATworks; where their
 units differ, read `perResponse`.
@@ -7768,10 +7767,12 @@ const lab = pw.datasets.withReferences(spectra, files["lab.csv"], { response: ["
   and the others their limits. A `pcr()` or `mlr()` gives each response what a
   model of it alone gives, to the last bit. Checked against the same NumPy, for
   each algorithm of `pls()` and for `pcr()` and `mlr()`, within 2·10⁻¹² (limit 10⁻⁹).
-- **Models of each response by itself.** `pcr()`, `mlr()`, `lssvm()` and
-  `knnRegression()` take such a dataset too, and give every response what a
-  model of it alone gives, to the last bit: none learns from another. One fit
-  is less to write, and all numbers come together:
+- **Models of each response by itself.** `pcr()`, `mlr()`, `lssvm()`, `svr()`,
+  `gaussianProcess()` and `knnRegression()` take such a dataset too, and give
+  every response what a model of it alone gives, to the last bit (a
+  `gaussianProcess()` with `numRestarts: 0`; its random starts are other ones for
+  each response): none learns from another. One fit is less to write, and all
+  numbers come together:
 
   ```js
   const pcr = await pw.pipeline(pw.snv(), pw.pcr({ components: 6 })).fit(complete.role("calibration"));
@@ -7780,25 +7781,31 @@ const lab = pw.datasets.withReferences(spectra, files["lab.csv"], { response: ["
   each.bestComponentsPerResponse;                             // PCR and PLS have one for each, and each.bestComponents for all
   const curved = await pw.pipeline(pw.lssvm({ gamma: 100 })).fit(complete.role("calibration"));
   curved.details.perResponse[1].rmseLoo;                      // what is Protein's own; the kernel's width is beside it
+  const process = await pw.pipeline(pw.snv(), pw.pca({ numComponents: 4 }), pw.gaussianProcess()).fit(complete.role("calibration"));
+  (await process.predictInterval(complete.role("test"))).response("Fat").upper;
   ```
 
-  One number of components serves all responses of a `pcr()`, and one `gamma`
-  and width all of an `lssvm()`: where they need others, fit them apart. The
+  One number of components serves all responses of a `pcr()`, one `gamma`
+  and width all of an `lssvm()`, and one set of options all of an `svr()`: where
+  they need others, fit them apart. The kernel settings that a
+  `gaussianProcess()` finds are each response's own. The
   fitted pipeline is that of one response with `responseNames` in place of
   `responseName`; of `pcr()` and `mlr()` it has the methods named above for
   `pls()` (`latentVariables()` with `scoreCoefficients` components × responses,
   and `latentDiagnostics()` and `modelContributions()`, which read the spectra
   alone), and what a model of one refuses is refused in the same words.
   Cross-validation, searches, nested validation, permutation tests and recipes
-  take all four. They need every reference (`whereReferences()`), as in
+  take all of them. They need every reference (`whereReferences()`), as in
   PATworks, and `exportModel()` takes `pls()` alone of several so far.
   PATworks decomposes the spectra once for all responses, here it is done for
-  each: three responses take three times as long in PCR, MLR and LS-SVM.
+  each: three responses take three times as long in all but `knnRegression()`.
   Checked, beside the comparison with one response, against NumPy written from
   the definitions (1e-12; coefficients of a linear LS-SVM 1e-11), and by
   PATworks' own tests with two responses: `NativeCooksDistanceTest`,
   `NativeMixturesTest`, and in `LSSVMTest` the leave-one-out residuals against
-  a fit without each row.
+  a fit without each row (`svrFitsOneModelPerResponse` and
+  `multipleResponsesGetTheirOwnHyperparameters` of the last two hold with the
+  comparison).
 - **Other models of all of them together.** `kernelPls()` and `locallyWeightedPls()` have components
   that serve every response, as `pls()` has, for relations that are curved:
 
@@ -7827,6 +7834,23 @@ const lab = pw.datasets.withReferences(spectra, files["lab.csv"], { response: ["
   rows weighted by hand, SIMPLS with a projector made anew for each component; predictions 1e-10, dual
   coefficients 1e-8), by PATworks' `LocalKernelModelsTest`, `PLSVIPAlgorithmTest` and `AuditModelFixesTest`, and by a response given three times and
   another order of the responses.
+- **Robust PLS and N-PLS of all of them.** `robustPls()` searches spectra and
+  responses together, and `npls({ featureShape })` finds profiles that serve
+  every response:
+
+  ```js
+  const robust = await pw.pipeline(pw.selectRange({ start: 1100, end: 1400 }), pw.robustPls({ numComponents: 2 })).fit(complete.role("calibration"));
+  robust.outliers;                                            // outside for all responses together
+  await robust.sampleDiagnostics(complete, { response: "Fat" });
+  ```
+
+  Neither scales the responses, in PATworks neither, so the one with the largest
+  numbers leads. Both take part in cross-validation, searches, nested validation,
+  permutation tests, recipes, ensembles, intervals and corrections.
+  Checked against the NumPy versions of the whole algorithms with two responses
+  (robust PLS to 10⁻¹⁴, limit 10⁻⁹; N-PLS to 10⁻¹², refits in every fold
+  included) and PATworks' own tests with two (`NativeRobustModelsTest`,
+  `NativeNPLSTest`): `node tools/check_robust.mjs`, `node tools/check_multiway.mjs`.
 - **Steps that learn from all of them.** `osc()`, `oplsFilter()`,
   `directOrthogonalization()`, `eisc()`, `covSelSelector()`, `mcuveSelector()`
   and `foldPLSSelector()` learn from
@@ -8122,7 +8146,8 @@ const lab = pw.datasets.withReferences(spectra, files["lab.csv"], { response: ["
   it gives with one response: preprocessing and `fitSteps`, PCA, classifiers,
   `sbc`, mixtures with `pureSpectra`, splits, transfer, `mcr`, and a model fitted
   on one response when it predicts such rows. The models `pls()`, `pcr()`,
-  `mlr()`, `lssvm()`, `knnRegression()`, `kernelPls()` and `locallyWeightedPls()`
+  `mlr()`, `lssvm()`, `svr()`, `gaussianProcess()`, `knnRegression()`,
+  `kernelPls()`, `locallyWeightedPls()`, `robustPls()` and `npls()`
   learn from several, and so do the steps, searches, averages, intervals and
   corrections named above. A fitted model of several
   is taken by

@@ -126,7 +126,7 @@ print(`a new batch as the others: ${await left(model, [batch()])}; one with a ne
 | --- | --- | --- | --- |
 | numComponents | Components, chosen by cross-validation | components | 1, then one more at a time |
 | sampleMode | Which dimension of the array holds the samples, counted from 1 | | 1 |
-| center | Subtract the mean landscape and the mean of each response, and add them again to a prediction | | true |
+| center | Subtract the mean landscape and the mean of each response, and add them again to a prediction. Nothing is scaled: of several responses the one with the largest numbers leads | | true |
 | featureShape | How to read a sample that is given as one row, as in a pipeline: the sizes of its dimensions, the one that runs fastest first | | leave out for an array |
 | maxIterations | Most iterations for the profiles of a component; when they are used up there is a warning | iterations | 200 |
 | tolerance | They end when the profiles change by less than this | | 1e-8 |
