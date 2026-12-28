@@ -999,7 +999,7 @@ function tellingPieces(c, names, rooms) {
   });
   return tellApart(most, names) ? most : names.map((name, i) => (c.measureText(name).width <= one(rooms, i) ? name : least(name)));
 }
-/** The names as they are written, each in its room (one for all, or a list), and never two alike. Where two are one without their middle, each is without what all the long ones begin with; where that is not enough, without the words that all have; and where that is not, only what tells them apart is left. */
+/** The names as they are written, each in its room (one for all, or a list), and never two alike. Where two are one without their middle, each is without what all the long ones begin with; where that is not enough, or cuts a word that tells them apart, without the words that all have; and where that is not, only what tells them apart is left. */
 function shortNames(c, names, rooms = NAME_ROOM) {
   const cut = (list) => list.map((name, i) => middle(c, name, one(rooms, i)));
   let short = cut(names);
@@ -1008,10 +1008,13 @@ function shortNames(c, names, rooms = NAME_ROOM) {
   const long = letters.filter((_, i) => short[i] !== names[i]);
   const same = long.reduce((least, name) => Math.min(least, alike(name, long[0])), Infinity);
   if (same >= 8) short = names.map((name, i) => (short[i] === name ? name : middle(c, `…${letters[i].slice(same - 4).join("")}`, one(rooms, i))));
-  if (tellApart(short, names)) return short;
   const own = ownWords(names);
-  if (tellApart(own, names)) short = cut(own);
-  return tellApart(short, names) ? short : tellingPieces(c, names, rooms);
+  const holds = (text, i) => own[i].split("…").every((word) => text.includes(word.trim()));
+  const apart = tellApart(short, names);
+  if (apart && short.every(holds)) return short;
+  const words = cut(own);
+  if (tellApart(words, names) && (!apart || words.every(holds))) return words;
+  return apart ? short : tellingPieces(c, names, rooms);
 }
 /** Names along an axis, in the room that each has: without their ends as long as that leaves them different, else as shortNames() does. */
 function inRoom(c, names, rooms) {
@@ -1177,7 +1180,8 @@ class Panel extends Chart {
       const lane = this.lane();
       const longest = Math.max(0, ...names.map((name) => c.measureText(name).width));
       this.upright = longest > 1.6 * lane || shortNames(c, names, lane).some((name) => c.measureText(name).width > lane);
-      if (this.upright) this.options.margin.bottom = 12 + Math.min(this.nameRoom(), longest) + (x.label ? 22 : 2);
+      // (As much room as they take when they are cut; upright more of many have a place.)
+      if (this.upright) this.options.margin.bottom = 12 + Math.max(...inRoom(c, this.ticks("x").map(({ text }) => text), this.nameRoom()).map((name) => c.measureText(name).width)) + (x.label ? 22 : 2);
     }
     // The last number of the x axis stands around its place, which may be the end of the panel.
     for (let turn = 0; turn < 2; turn++) {
@@ -1205,7 +1209,7 @@ class Panel extends Chart {
     const { panel: { y, bare }, width } = this;
     if (bare) return 3;
     const widest = Math.max(0, ...this.ticks("y").map(({ text }) => c.measureText(text).width));
-    return Math.min(0.4 * width, widest + (y.label ? 32 : 14));
+    return Math.min((y.categories ? 0.44 : 0.4) * width, widest + (y.label ? 32 : 14)); // (names need more than numbers)
   }
 
   /** The room of one of the names along the x axis, side by side. */

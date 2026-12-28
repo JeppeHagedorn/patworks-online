@@ -858,8 +858,8 @@ plot(await pw.plots.effects(curve, flat([1, 2, 3, 4])));`);
     check(`${at}: a map of four samples in two groups`, [(await patches(map, colour[1])).length, (await patches(map, colour[2])).length], [2, 2]);
     await canvasOf(page, 7);
     await canvasOf(page, 8);
-    const { texts } = await noted(page);
-    const written = new Set(texts.map(({ text }) => text));
+    const { texts, upright } = await noted(page);
+    const written = new Set([...texts.map(({ text }) => text), ...upright]); // (upright: names under an axis that have no room side by side)
     check(`${at}: what a study cannot tell stands as N/E over its name`, ["N/E", "Scan"].filter((text) => !written.has(text)), []);
     check(`${at}: nothing is wider than the screen, nor any text than its canvas`, [await sideways(page), texts.filter(({ right, room }) => right > room + 1).map(({ text }) => text)], [0, []]);
     await page.context().close();
