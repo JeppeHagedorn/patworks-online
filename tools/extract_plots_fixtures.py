@@ -13,7 +13,8 @@ Two sources:
             RegressionStatisticsTest, SpecimenRegressionTest,
             LatentDiagnosticsPlotTest, RegressionInfluencePlotTest,
             DirectScoresAndTriageTest, InfluenceExplorerTest,
-            MonteCarloSuiteTest, PairedWorkflowReportTest and DetectionPerformanceTest: labels, legends, the numbers of a plot's Data and
+            MonteCarloSuiteTest, PairedWorkflowReportTest, DetectionPerformanceTest,
+            PiecewiseRegistrationTest, ModelChallengeTest and SpectralPrecisionTest: labels, legends, the numbers of a plot's Data and
             Info, errors; ScoreEllipseTest is with the diagnostics
             (extract_diagnostics_fixtures.py). Every case quotes MATLAB lines that must occur
             verbatim (their line numbers are recorded), so an upstream change
@@ -550,6 +551,74 @@ def class_cases(root):
     }
 
 
+def process_cases(root):
+    """What the tests state of the figures of a process, of a transfer, of plans and of studies: trajectory, plotResidualControlChart, transfer, plotSpectralRegistration, designSpace, plotDesignSpace, landscape, plotChallenge and plotSpectralPrecision."""
+    names = ("PlotApiGroupBTest", "PlotApiGroupCTest", "PlotApiGroupDTest", "PlotApiGroupETest", "PlotApiReviewFixesTest", "AuditPlotFixesTest", "PiecewiseRegistrationTest", "MonteCarloSuiteTest", "ModelChallengeTest", "SpectralPrecisionTest")
+    times, group, models, maps, fixes, audit, piecewise, carlo, challenge, precision = (Source(root, f"{name}.m") for name in names)
+    noise = np.random.default_rng(8)
+    n = 40
+    axis = np.arange(1000.0, 1291.0, 10.0)
+    C = 0.2 + noise.random((n, 2))
+    bands = np.array([np.exp(-(((axis - at) / 30) ** 2)) for at in (1080, 1200)])
+    two = C @ bands + 0.01 * noise.standard_normal((n, len(axis)))
+    residuals = np.concatenate([0.2 * noise.standard_normal(30), 0.2 * noise.standard_normal(15) + 0.9])
+    ends, seen, runs = "trajectoryFollowsTimeAndGroups", "trajectoryShewhartOnPrecomputedResiduals", "trajectoryChartsRunPerGroup"
+    joint, legend, drawn, study = "designSpaceMCAndPlotCaptureJointMultiCQACompliance", "plotShowsTheResponseCurveAndAlarmRates", "designSpaceDrawsRunsAndTheSurface", "landscapeReadsAStudyStructAndThreeWayArrays"
+    grid = np.stack(np.meshgrid(np.linspace(50, 90, 5), np.linspace(100, 300, 5)), axis=-1).transpose(1, 0, 2).reshape(-1, 2)
+    responses = np.column_stack([98 - 0.015 * (grid[:, 0] - 70) ** 2 - 0.0004 * (grid[:, 1] - 200) ** 2 + 0.25 * noise.standard_normal(25), 0.8 + 0.03 * (grid[:, 0] - 50) + 0.08 * noise.standard_normal(25)])
+    return {
+        "trajectory": {
+            "time": {"source": times.pin(ends, "reversed = d.rows(30:-1:1);", "testCase.verifyEqual(h.Data.SampleID, string(d.SampleID));   % sorted by Time again", "testCase.verifyEqual(h.Data.Predicted, predict(testCase.Model, d), AbsTol=1e-12);", 'testCase.verifyEqual(string(h.Axes.XLabel.String), "Time (min)");', 'testCase.verifyEqual(string(h.Axes.YLabel.String), "Predicted API (mg)");'),
+                     "tol": 1e-12, "xLabel": "Time (min)", "yLabel": "Predicted API (mg)"},
+            "groups": {"source": times.pin(ends, 'testCase.verifyEqual(string(grouped.Graphics.Legend.String), ["1" "2" "3" "Reference"]);', "testCase.verifyEqual(first.RowNumber, (3:3:30).');", 'testCase.verifyEqual(string(ordered.Axes.XLabel.String), "Sample order");', "testCase.verifyEmpty(ordered.Graphics.References);"),
+                       "legend": ["1", "2", "3"], "first": list(range(3, 31, 3)), "xLabel": "Sample order"},
+            "ewma": {"source": times.pin("trajectoryEwmaMatchesClosedForm", "lambda = 0.3;", "width = 3 * sqrt(lambda/(2 - lambda) * (1 - (1 - lambda).^(2*k)));", "testCase.verifyEqual(h.Data.EWMA, target + s*smoothed, AbsTol=1e-10);", "testCase.verifyEqual(h.Data.UpperLimit, target + s*width, AbsTol=1e-10);", "testCase.verifyEqual(h.Data.Alarm, abs(smoothed) > width);"), "lambda": 0.3, "tol": 1e-10},
+            "cusum": {"source": times.pin("trajectoryCusumAlarms", "ChartReference=1:10, Visible=\"off\");", "positive = max(0, positive + z - 0.5);", "negative = min(0, negative + z + 0.5);", "testCase.verifyEqual(h.Info.ReferenceCount, 10);", "testCase.verifyEmpty(h.Graphics.Limits);"), "reference": 10},
+            "shewhart": {"source": models.pin(seen, "residuals = [0.2*randn(stream, 30, 1); 0.2*randn(stream, 15, 1) + 0.9];", "testCase.verifyEqual(h.Data.UpperLimit, repmat(3*s, 45, 1), AbsTol=1e-12);", "testCase.verifyEqual(h.Data.Alarm, abs(residuals) > 3*s);", "testCase.verifyEqual(h.Graphics.Centre.Value, 0);", "testCase.verifyEqual(numel(h.Graphics.Limits), 2);", 'testCase.verifyEqual(string(counted.Axes.YLabel.String), "Value");'),
+                         "residuals": residuals.tolist(), "reference": 30, "target": 0, "tol": 1e-12, "xLabel": "Sample order", "yLabel": "Value"},
+            "values": {"source": models.pin("trajectoryPrecomputedPredictionsMatchTheModel", "testCase.verifyEqual(fromValues.Data.EWMA, fromModel.Data.EWMA, AbsTol=1e-12);", 'testCase.verifyEqual(string(fromValues.Axes.Subtitle.String), "synthetic (n = 30)");', "first = p(1:max(2, ceil(numel(p)/2)));", "testCase.verifyError(@() patworks.plot.trajectory(predictions(1:5), d, Visible=\"off\"), ...", "'patworks:plot:Prediction');"), "subtitle": "synthetic (n = 30)", "error": "patworks:plot:Prediction", "specimens": 10},
+            "runs": {"source": [fixes.pin("function d = twoResponses()", "C = 0.2 + rand(stream, n, 2);", "Y = [10 * C(:, 1), 5 * C(:, 2)] + 0.02 * randn(stream, n, 2);", 'Y=Y, ResponseNames=["API", "Moisture"], ResponseUnits=["mg", "%"], ...'), fixes.pin(runs, "samples.Time = mod((0:39).', 10);   % time restarts in every batch of 10", "target = mean(p(1:5));     % the first half of the run", "testCase.verifyEqual(h.Data.EWMA(inGroup), target + s * smoothed, AbsTol=1e-10);")],
+                     "axis": axis.tolist(), "X": np.round(two, 6).tolist(), "Y": np.round(C * [10, 5] + 0.02 * noise.standard_normal((n, 2)), 6).tolist(), "responseNames": ["API", "Moisture"], "responseUnits": ["mg", "%"], "calibration": 30, "length": 10, "lambda": 0.3, "tol": 1e-10},
+            "skipped": {"source": audit.pin("trajectorySkipsGroupsWithoutAReferenceSpread", "p = [1; 2; 3; 4; 5; 6; 5; 5; 5; 7; 8; 9; 4];", 'batchName = [repmat("A", 6, 1); repmat("B", 6, 1); "C"];', 'testCase.verifyEqual(h.Info.SkippedGroups, ["B"; "C"]);', "testCase.verifyEqual(h.Info.Target(1), 2, AbsTol=1e-12);", "testCase.verifyEqual(h.Data.LowerLimit(inA), repmat(-1, 6, 1), AbsTol=1e-12);", "testCase.verifyEqual(h.Data.Alarm(inA), [false; false; false; false; false; true]);", "testCase.verifyEqual(h.Info.NumAlarms, 1);"),
+                        "values": [1, 2, 3, 4, 5, 6, 5, 5, 5, 7, 8, 9, 4], "batch": ["A"] * 6 + ["B"] * 6 + ["C"], "names": ["B", "C"], "target": 2, "scale": 1, "limits": [-1, 5], "alarms": [False] * 5 + [True], "tol": 1e-12},
+        },
+        "transfer": {
+            "paired": {"source": [group.pin("function [primary, secondary, transferred, Xp, Xs] = transferSets(d)", "Xs = 1.04 * Xp + 0.02 + 0.002*randn(stream, size(Xp));", "order = [3 1 2 8 7 6 5 4];"),
+                                  group.pin("transferPairsBySampleIDAndReportsReduction", 'testCase.verifyEqual(h.Info.Pairing, "SampleID");', "testCase.verifyEqual(h.Data.Mean(1, :), mean(before, 1), AbsTol=1e-12);", "testCase.verifyEqual(h.Data.SD(2, :), std(after, 0, 1), AbsTol=1e-12);", "testCase.verifyEqual(h.Info.RMSBefore, sqrt(mean(before.^2, 'all')), RelTol=1e-12);", 'testCase.verifyEqual(string(h.Axes.YLabel.String), "Signal difference");', "testCase.verifyEqual(height(spectraView.Data), 2 * primary.NumSamples);", "testCase.verifyTrue(isnan(spectraView.Info.RMSAfter));", "'patworks:plot:TransferPairs');")],
+                       "rows": 8, "order": [3, 1, 2, 8, 7, 6, 5, 4], "gain": 1.04, "offset": 0.02, "noise": np.round(0.002 * noise.standard_normal((8, 50)), 7).tolist(), "left": np.round(0.002 * noise.standard_normal((8, 50)), 7).tolist(), "tol": 1e-12, "yLabel": "Signal difference", "error": "patworks:plot:TransferPairs"},
+            "matrix": {"source": audit.pin("transferredMatrixFollowsTheSampleIDPairing", "A = (1:5).' * (1:8);", "shuffled = [3 1 5 2 4];", "testCase.verifyEqual(h.Info.RMSBefore, 0.5, AbsTol=1e-12);", "testCase.verifyEqual(h.Info.RMSAfter, 0, AbsTol=1e-12);", "testCase.verifyEqual(h.Info.Reduction, 100, AbsTol=1e-9);"), "order": [3, 1, 5, 2, 4], "offset": 0.5, "tol": 1e-12},
+        },
+        "registration": {"source": piecewise.pin("diagnosticPlotShowsFailedAnchor", "row(m.XAxis>=7 & m.XAxis<=13) = 0;", "t.verifyFalse(d.ValidRows);", "t.verifyNotEmpty(findall(fig,'Type','text','String','missing'));"), "from": 7, "to": 13, "status": "missing"},
+        "designSpace": {
+            "surface": {"source": group.pin(drawn, 'schema = patworks.doe.FactorSchema(["Temperature", "pH"], Bounds=[20 80; 4 8], ...', "y = 50 + 5*z(:, 1) - 3*z(:, 2);", 'testCase.verifyEqual(h.Data.Replicates(plan.RunTypes == "center"), [3; 3; 3]);', "testCase.verifyEqual(h.Data.Predicted, y, AbsTol=1e-9);", "testCase.verifyEqual(h.Info.ResponseRange, [42 58], AbsTol=1e-9);", 'testCase.verifyEqual(string(h.Axes.XLabel.String), "Temperature (degC)");', 'testCase.verifyEqual(string(h.Axes.YLabel.String), "pH");', "testCase.verifyEqual(numel(h.Graphics.Legend.String), 2);", "testCase.verifyEmpty(pointsOnly.Graphics.Surface);", "'patworks:plot:DesignFactors');"),
+                        "names": ["Temperature", "pH"], "bounds": [[20, 80], [4, 8]], "units": ["degC", ""], "center": 3, "coefficients": [50, 5, -3], "range": [42, 58], "tol": 1e-9, "xLabel": "Temperature (degC)", "yLabel": "pH", "error": "patworks:plot:DesignFactors"},
+            "probability": {"source": carlo.pin(joint, 'Bounds=[50 90; 100 300], Units=["degC","rpm"]);', "y1 = 98 - 0.015*(runs.Temperature - 70).^2 - 0.0004*(runs.Speed - 200).^2 + 0.25*randn(stream, 25, 1);", "ds = patworks.doe.designSpaceMC(rsm, [95 102; 0.5 1.7], ...", "[fig, ax, h] = patworks.plotting.plotDesignSpace(ds, DesignRuns=runs, Visible=\"off\");", "testCase.verifyTrue(isgraphics(h.Boundary));"),
+                            "names": ["Temperature", "Speed"], "bounds": [[50, 90], [100, 300]], "units": ["degC", "rpm"], "runs": grid.tolist(), "y": np.round(responses, 6).tolist(), "specs": [[95, 102], [0.5, 1.7]], "options": {"gridSize": 25, "numSimulations": 2000, "minProbability": 0.9, "responseNames": ["Assay", "Impurity"], "seed": 77}},
+        },
+        "landscape": {
+            "image": {"source": maps.pin("landscapeDrawsAPixelMap", "Z = reshape(1:48, 6, 8);", "Z(2, 5) = NaN;", 'testCase.verifyEqual(h.Info.Kind, "image");', "testCase.verifyEqual(h.Info.Range, [1 48]);", "testCase.verifyEqual(h.Data.Y, (1:6).');", 'testCase.verifyEqual(string(h.Axes.YDir), "reverse");', 'testCase.verifyEqual(string(h.Axes.XLabel.String), "Pixel column");', 'testCase.verifyEqual(string(h.Axes.YLabel.String), "Pixel row");', 'testCase.verifyTrue(contains(string(h.Axes.Subtitle.String), "1 missing"));'),
+                      "rows": 6, "cols": 8, "gap": [2, 5], "range": [1, 48], "xLabel": "Pixel column", "yLabel": "Pixel row", "subtitleHas": "1 missing"},
+            "diverging": {"source": maps.pin("landscapeDivergingMapIsCentredAndUniform", "Z = [-2 1 0.5; 0 1.5 -1];", "h = patworks.plot.landscape(Z, XAxis=[300 310 320], YAxis=[250 255], ...", 'testCase.verifyEqual(h.Info.Kind, "spectral");', "testCase.verifyEqual(h.Info.ColorLimits, [-2 2]);", 'testCase.verifyEqual(string(h.Axes.YDir), "normal");', "testCase.verifyEqual(fixed.Info.ColorLimits, [-5 5]);"), "Z": [[-2, 1, 0.5], [0, 1.5, -1]], "xAxis": [300, 310, 320], "yAxis": [250, 255], "limits": [-2, 2], "fixed": [-5, 5]},
+            "mask": {"source": maps.pin("landscapeOutlinesMaskedPixelsInCoral", "mask(2, 3) = true;", "testCase.verifyEqual(nnz(isfinite(x)), 8);          % four edges of one pixel", "testCase.verifyEqual([min(x) max(x)], [2.5 3.5]);", "testCase.verifyEqual([min(y) max(y)], [1.5 2.5]);", "testCase.verifyEqual(nnz(isfinite(pair.Graphics.Mask.XData)), 12);", "'patworks:plot:Mask');"), "size": [4, 5], "at": [2, 3], "x": [2.5, 3.5], "y": [1.5, 2.5], "points": [8, 12], "error": "patworks:plot:Mask"},
+            "study": {"source": maps.pin(study, "T = reshape(1:(4*5*4), 4, 5, 4);", "'Axes', {{1:4, 300:10:340, 250:5:265}}, ...", "'AxisUnits', [\"sample code\", \"nm\", \"nm\"], 'SampleIDs', [\"a\"; \"b\"; \"c\"; \"d\"]);", "testCase.verifyEqual(h.Data.Values, reshape(T(3, :, :), 5, 4));", 'testCase.verifyEqual(string(h.Axes.XLabel.String), "Excitation (nm)");', 'testCase.verifyEqual(string(h.Axes.Title.String), "Landscape of sample c");', 'testCase.verifyTrue(contains(string(h.Axes.Subtitle.String), "toy (n = 4)"));', "testCase.verifyTrue(all(levels > h.Info.Range(1) & levels < h.Info.Range(2)));", "moved = patworks.plot.landscape(permute(T, [2 3 1]), Sample=2, SampleMode=3, Visible=\"off\");", "'patworks:plot:Sample');"),
+                      "tensor": np.arange(1, 81).reshape(4, 5, 4, order="F").reshape(-1).tolist(), "shape": [4, 5, 4], "axes": [[1, 2, 3, 4], [300, 310, 320, 330, 340], [250, 255, 260, 265]], "modeNames": ["sample", "emission", "excitation"], "axisUnits": ["sample code", "nm", "nm"], "sampleIds": ["a", "b", "c", "d"], "name": "toy",
+                      "third": np.arange(1, 81).reshape(4, 5, 4, order="F")[2].tolist(), "second": np.arange(1, 81).reshape(4, 5, 4, order="F")[1].tolist(), "xLabel": "Excitation (nm)", "yLabel": "Emission (nm)", "title": "Landscape of sample c", "subtitleHas": "toy (n = 4)", "colour": "Intensity", "error": "patworks:plot:Sample"},
+            "uneven": {"source": maps.pin("landscapeHandlesUnevenAxesAndRejectsBadInput", "Z = magic(4);", "h = patworks.plot.landscape(Z, XAxis=[1 2 4 8], YAxis=1:4, Visible=\"off\");", "testCase.verifyEqual(h.Axes.XLim, [0.5 10]);", "'patworks:plot:Landscape');", "'patworks:plot:Axis');", "'patworks:plot:ColorLimits');"), "Z": [[16, 2, 3, 13], [5, 11, 10, 8], [9, 7, 6, 12], [4, 14, 15, 1]], "xAxis": [1, 2, 4, 8], "xLimits": [0.5, 10], "errors": {"input": "patworks:plot:Landscape", "axis": "patworks:plot:Axis", "limits": "patworks:plot:ColorLimits"}},
+        },
+        "challenge": {"source": challenge.pin(legend, '["MaxAbsChange" "Limit 0.1" "Failed, silent or partly silent (no alarm)"]);', "testCase.verifyEqual(curve.YData(:), r.Summary.CriterionValue);", "testCase.verifyEqual(r.Summary.FailureRate, [1; 0; 1]);", "testCase.verifyEqual(r.Summary.AlarmRate, [0; 0; 0]);", "testCase.verifyEmpty(findall(response, 'Type', 'constantregion'));", "testCase.verifyEqual(region.Value, [0 0.25]);", "testCase.verifyNumElements(findall(response, 'Type', 'constantregion'), 2);", "testCase.verifyEqual(marker.XData(:), [-3; -2; 2; 3]);", '"MaxAbsChange, 0.95 quantile of 3 repeats (judged)" ...', '\'Visible\', "off"), "patworks:validation:InvalidChallengeResult");'),
+                      "failureRate": [1, 0, 1], "alarmRate": [0, 0, 0], "passes": [0, 0.25], "abstained": [-3, -2, 2, 3], "repeats": {"X": [[1, 2, 3, 4], [0, 1, 0, 1], [2, 2, 1, 1]], "b": [1, -1, 2, 0.5], "severity": [0.01, 0.02], "limit": 1, "numRepeats": 3}, "error": "patworks:validation:InvalidChallengeResult"},
+        "precision": {"source": [precision.pin("plotShowsSourcesPlanningAndContrast", 'rr = assess([X;X*1.5],[study;other],Model=[1;0],TargetSD=3,NumSimulations=20);', "t.verifyEqual(numel(findall(f,'Type','axes')),3);", "'patworks:validation:PrecisionResult');", "'patworks:validation:Condition');", "t.verifyEqual(numel(findall(h,'Type','axes')),2);"), precision.pin("function [X,study] = nestedStudy", "study"), next_floor(precision)],
+                      "gain": 1.5, "model": [[1], [0]], "targetSD": 3, "numSimulations": 20, "errors": {"result": "patworks:validation:PrecisionResult", "condition": "patworks:validation:Condition"}},
+    }
+
+
+def next_floor(source):
+    """The test whose figure has no floor: its name stands above the line that says so."""
+    line = next(k for k, text in enumerate(source.lines) if "% The plot skips the missing floor." in text)
+    test = next(source.lines[k].split("function ")[1].split("(")[0] for k in range(line, 0, -1) if source.lines[k].strip().startswith("function "))
+    return source.pin(test, "% The plot skips the missing floor.", "t.verifyEqual(numel(findall(f,'Type','constantline')),1);")
+
+
 def array(value):
     """A list as MATLAB reads it: a matrix goes down its columns."""
     flat = np.array(value["data"], dtype=object)
@@ -592,12 +661,12 @@ def main() -> None:
         "spectra": spectra, "correlation": correlation_cases(root, spectra["data"]), "loadings": loading_cases(root), "uses": uses_cases(root, spectra["data"]), "scores": scores_cases(root), "predicted": predicted_cases(root),
         "residuals": residuals_cases(root), "agreement": agreement_cases(root), "qq": qq_cases(root), "distribution": distribution_cases(root), "intervals": intervals_cases(root), "inner": inner_cases(root),
         "outliers": outlier_cases(root),
-        "compared": comparison_cases(root), "classes": class_cases(root),
+        "compared": comparison_cases(root), "classes": class_cases(root), "process": process_cases(root),
         "drawn": drawn_cases(root),
     }
     target = pathlib.Path(__file__).resolve().parents[1] / "crates/patworks-core/tests/fixtures/plots_patworks.json"
     target.write_text(json.dumps(out, separators=(",", ":")).replace('{"name":', '\n{"name":') + "\n")
-    print(f"wrote {target.name}: {len(out['spectra']['cases'])} cases of spectra, {len(out['correlation'])} of correlation, {len(out['loadings']) - 1} of loadings, {len(out['uses'])} of what a model uses, {len(out['scores'])} of scores, {len(out['predicted'])} of predicted, {sum(len(out[name]) for name in ('residuals', 'agreement', 'qq', 'distribution', 'intervals', 'inner'))} of what is made of residuals and scores, {len(out['outliers'])} of outliers, {len(out['compared']) + 5} of comparisons and classes, {len(out['drawn']['cases'])} drawn; PATworks {commit[:7]}")
+    print(f"wrote {target.name}: {len(out['spectra']['cases'])} cases of spectra, {len(out['correlation'])} of correlation, {len(out['loadings']) - 1} of loadings, {len(out['uses'])} of what a model uses, {len(out['scores'])} of scores, {len(out['predicted'])} of predicted, {sum(len(out[name]) for name in ('residuals', 'agreement', 'qq', 'distribution', 'intervals', 'inner'))} of what is made of residuals and scores, {len(out['outliers'])} of outliers, {len(out['compared']) + 5} of comparisons and classes, {sum(len(value) if name in ('trajectory', 'transfer', 'designSpace', 'landscape') else 1 for name, value in out['process'].items())} of processes and studies, {len(out['drawn']['cases'])} drawn; PATworks {commit[:7]}")
 
 
 if __name__ == "__main__":

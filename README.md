@@ -6164,6 +6164,7 @@ plot(await pw.plots.permutation(test, { alpha: 0.01 }));                       /
 plot(await pw.plots.classScores(simca, kinds, { classes: ["low", "high"] }));  // the Coomans plot
 plot(await pw.plots.confusion(simca, kinds));
 plot(await pw.plots.detectionPerformance(detected));                           // of pw.detectionPerformance()
+plot(await pw.plots.trajectory(model, beer, { chart: "shewhart" }));           // over the column Time, or the order
 ```
 
 PATworks' plots (`patworks.plot`, `patworks.plotting`), one after the other: the
@@ -6392,6 +6393,14 @@ note. On a narrow screen cells without room for all numbers have none; a tap has
 `detectionPerformance()`, each point counted again by its definition, the points at
 the threshold (NumPy's) and the decision of every row. Choosing rows by a click to see
 their spectra is not here.
+
+`plot.trajectory`: predictions, or a list of values, in the order of time, a line for
+each batch, with a chart of `residualControlChart()`. What PATworks' tests state
+holds, against each chart written out by its definition; and EWMA, CUSUM, limits and
+alarms of the beers in four batches are SciPy's to 10⁻¹¹. What differs: of several
+responses one has to be named, where PATworks takes the first; samples of
+`chartReference` may be named, and a number of one that is also the name of another
+is refused; the limits of a batch have its colour. A point may be `hollow`.
 
 A figure holds at most 2.5 million values, and those of one run at most 120 MB.
 Only the figures near what is on screen hold a bitmap, as Safari allows a page

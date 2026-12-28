@@ -38,5 +38,6 @@
  "null distribution": ["permutation"],
  "coomans plot": ["classScores"],
  "error matrix": ["confusion"],
- "roc curve": ["DetectionPerformancePlot"]
+ "roc curve": ["DetectionPerformancePlot"],
+ "run chart": ["trajectory"]
 }

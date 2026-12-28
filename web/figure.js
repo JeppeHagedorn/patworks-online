@@ -8,7 +8,7 @@
 //     kind,                       "spectra", "scores": also the name of its files
 //     title, subtitle,
 //     panels: [panel, ...],       1 to 12
-//     legend: [{ label, colour, shape: "line", "dash", "area", "band" or that of a point }, ...],
+//     legend: [{ label, colour, shape: "line", "dash", "area", "band" or that of a point, hollow }, ...],
 //     card: [line, ...],          at most 4
 //     note,                       what the drawing leaves out or cannot show
 //     says,                       one sentence for who cannot see it
@@ -60,7 +60,7 @@
 //                                 times as large as the others each is, 1 to 9.
 //                                 `thin`: small and without the ring that sets
 //                                 one off from the next, for many that lie side
-//                                 by side
+//                                 by side. `hollow`: their outlines alone
 //
 // and for each: `colour`, one of the seven series (1 to 7) or "ink", "muted"
 // (what stands behind the others), "missing" (no value to colour it by),
@@ -149,6 +149,7 @@ const STYLE = `
 .figure .key.band { position: relative; background: none !important; border: solid; border-width: 1.5px 0; border-radius: 0; box-sizing: border-box; }
 .figure .key.band::before { content: ""; position: absolute; inset: 0; background: currentColor; opacity: 0.2; }
 .figure .key.circle { border-radius: 50%; }
+.figure .key.hollow { background: none !important; border: 1.75px solid currentColor; box-sizing: border-box; }
 .figure .key.square { border-radius: 0; width: 9px; height: 9px; }
 .figure .key.triangle { border-radius: 0; width: 12px; clip-path: polygon(50% 0, 100% 100%, 0 100%); }
 .figure .plot-legend .scale { flex-wrap: wrap; }
@@ -682,6 +683,11 @@ const MARKS = {
         const [x, y] = [sx(m.x[i]), sy(m.y[i])];
         if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
         shapeAt(c, one(m.shape ?? "circle", i), x, y, r * widerBy(m, i));
+        if (m.hollow) {
+          c.strokeStyle = colourOf(chart, m, i);
+          c.stroke();
+          continue;
+        }
         c.fillStyle = colourOf(chart, m, i);
         c.fill();
         if (!many) c.stroke();
@@ -768,6 +774,7 @@ export function faultOf(figure) {
     }
   }
   if (!Array.isArray(legend) || !legend.every((entry) => typeof entry?.label === "string" && isColour(entry.colour) && KEYS.includes(entry.shape))) return `each entry of the legend has a label, a colour and a shape (${KEYS.join(", ")})`;
+  if (legend.some(({ hollow, shape }) => hollow && !["circle", "square", "diamond"].includes(shape))) return "a hollow entry of the legend is a circle, a square or a diamond";
   return size > LIMITS.values ? `${size} values are too many to draw (at most ${LIMITS.values})` : null;
 }
 
@@ -1203,7 +1210,7 @@ function pictureOf(figure, width, { theme, colours }) {
       c.fillStyle = theme.ink2;
       c.fillText(value, at, middle);
     };
-    for (const { label, colour, shape } of figure.legend ?? []) {
+    for (const { label, colour, shape, hollow } of figure.legend ?? []) {
       const shown = shorten(c, label, room - 22);
       place(22 + c.measureText(shown).width, (at, middle) => {
         c.fillStyle = colours[colour];
@@ -1216,6 +1223,7 @@ function pictureOf(figure, width, { theme, colours }) {
         }
         else if (shape === "line") c.fillRect(at, middle - 1, 14, 2);
         else if (shape === "dash") for (const k of [0, 5, 10]) c.fillRect(at + k, middle - 1, 4, 2);
+        else if (hollow) Object.assign(c, { strokeStyle: colours[colour], lineWidth: 1.75 }), shapeAt(c, shape, at + 7, middle, 4.5), c.stroke();
         else shapeAt(c, shape, at + 7, middle, 5), c.fill();
         c.globalAlpha = 1;
         say(shown, at + 20, middle);
@@ -1292,8 +1300,8 @@ export function drawFigure(figure, { charts = [], save }) {
   if (figure.title) wrap.append(element("p", "plot-title", figure.title));
   if (figure.subtitle) wrap.append(element("p", "code-status", figure.subtitle));
   const legend = element("div", "plot-legend");
-  for (const { label, colour, shape } of figure.legend ?? []) {
-    const [entry, key] = [element("span"), element("i", `key ${shape}`)];
+  for (const { label, colour, shape, hollow } of figure.legend ?? []) {
+    const [entry, key] = [element("span"), element("i", `key ${shape}${hollow ? " hollow" : ""}`)];
     key.style.background = key.style.color = `var(${variable(colour)})`; // (of a band only the second)
     entry.append(key, label);
     legend.append(entry);

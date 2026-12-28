@@ -3046,6 +3046,159 @@ console.log("\nplots.confusion(): PATworks' own tests, and confusionMatrix()\n")
   }), []);
 }
 
+// ------------------------------------------ process, transfer and studies
+
+console.log("\nA hollow point\n");
+{
+  const figureOf = (entry) => ({ figure: 1, kind: "hollow", says: "s", legend: [{ label: "a", colour: 1, ...entry }], panels: [{ x: { label: "x", domain: [0, 2] }, y: { label: "y", domain: [0, 2] }, marks: [{ mark: "points", x: [1], y: [1], hollow: true }] }] });
+  is("a circle, a square and a diamond may be hollow in the legend, a line may not", ["circle", "square", "diamond", "line"].map((shape) => faultOf(figureOf({ shape, hollow: true })) === null), [true, true, true, false]);
+}
+
+const { trajectory } = pw.plots;
+const processes = upstream.process;
+/** A chart by its definition, one value after the other. */
+const chartOf = (values, own, { lambda = 0.2, limitMultiplier = 3, allowance = 0.5, decisionInterval = 5, target } = {}) => {
+  const mean = own.reduce((sum, v) => sum + v, 0) / own.length;
+  const scale = Math.sqrt(own.reduce((sum, v) => sum + (v - mean) ** 2, 0) / (own.length - 1));
+  const centre = target ?? mean;
+  let [z, high, low] = [0, 0, 0];
+  const rows = values.map((v, k) => {
+    const one = (v - centre) / scale;
+    z = lambda * one + (1 - lambda) * z;
+    [high, low] = [Math.max(0, high + one - allowance), Math.min(0, low + one + allowance)];
+    const width = limitMultiplier * Math.sqrt((lambda / (2 - lambda)) * (1 - (1 - lambda) ** (2 * (k + 1))));
+    return { ewma: centre + scale * z, upper: centre + scale * width, ewmaAlarm: Math.abs(z) > width, cusumAlarm: high > decisionInterval || low < -decisionInterval, outside: Math.abs(one) > limitMultiplier };
+  });
+  return { centre, scale, rows };
+};
+console.log("\nplots.trajectory(): PATworks' own tests, and NumPy\n");
+{
+  const cases = processes.trajectory;
+  const byBatch = timed.withSamples([{ name: "Batch", values: upstream.spectra.data.Batch }]);
+  const { values } = await ofTests.predict(timed);
+  const reversed = timed.take(timed.ids.map((_, i) => 29 - i));
+  const figure = await trajectory(ofTests, reversed);
+  sound("one run", figure);
+  const [table] = figure.tables;
+  is("the samples stand in the order of time again, with their references", [column(table, "Sample"), Array.from(column(table, "Reference"))], [timed.ids, Array.from(timed.y)]);
+  within("... and with the predictions of the model", apart(column(table, "Predicted"), values), cases.time.tol);
+  is("its axes, its one line and the hollow points of the references", [figure.panels[0].x.label, figure.panels[0].y.label, marksOf(figure, "lines").length, marksOf(figure, "points").map(({ hollow, x }) => [hollow ?? false, x.length])], [cases.time.xLabel, cases.time.yLabel, 1, [[true, 30], [false, 30]]]);
+
+  const groups = await trajectory(ofTests, byBatch, { groupBy: "Batch" });
+  sound("a line for each batch", groups);
+  is("the batches in the legend, and the rows of the first in the order of time", [labels(groups), column(groups.tables[0], "Row").filter((_, k) => column(groups.tables[0], "Group")[k] === cases.groups.legend[0])], [[...cases.groups.legend, "Reference value"], cases.groups.first]);
+  is("a line of each has the times of its samples", marksOf(groups, "lines").map(({ x, colour }) => [x[0], x.length, colour]), [[6, 10, 1], [2, 10, 2], [4, 10, 3]]);
+  const bare = data({ y: new Float64Array(30).fill(NaN) });
+  const ordered = await trajectory(ofTests, bare);
+  sound("samples without a time or a reference", ordered);
+  is("they stand in their order, and no reference is drawn", [ordered.panels[0].x.label, marksOf(ordered, "points").length, labels(ordered)], [cases.groups.xLabel, 1, []]);
+
+  const ewma = await trajectory(ofTests, timed, { chart: "ewma", lambda: cases.ewma.lambda });
+  sound("an EWMA", ewma);
+  const wanted = chartOf(Array.from(values), Array.from(values), { lambda: cases.ewma.lambda });
+  within("the EWMA and its limits are those of the closed form", Math.max(apart(column(ewma.tables[0], "EWMA"), wanted.rows.map((row) => row.ewma)), apart(column(ewma.tables[0], "Upper limit"), wanted.rows.map((row) => row.upper))), cases.ewma.tol);
+  is("... and so are its alarms", [column(ewma.tables[0], "Alarm"), ewma.info.numAlarms, labels(ewma).includes("EWMA limits")], [wanted.rows.map((row) => row.ewmaAlarm), wanted.rows.filter((row) => row.ewmaAlarm).length, true]);
+
+  const first = Array.from(values).slice(0, cases.cusum.reference);
+  const cusum = await trajectory(ofTests, timed, { chart: "cusum", chartReference: first.map((_, i) => i + 1) });
+  sound("a CUSUM", cusum);
+  const sums = chartOf(Array.from(values), first);
+  is("the alarms are those of its recurrences, from ten reference samples, and there are no limits", [column(cusum.tables[0], "Alarm"), cusum.info.referenceCount, sums.rows.some((row) => row.cusumAlarm), column(cusum.tables[0], "Upper limit").every(Number.isNaN), marksOf(cusum, "points").at(-1).x.length], [sums.rows.map((row) => row.cusumAlarm), 10, true, true, sums.rows.filter((row) => row.cusumAlarm).length]);
+  is("the reference by names, and by true and false, is the same", await Promise.all([first.map((_, i) => `S${i + 1}`), timed.ids.map((_, i) => i < 10)].map(async (chartReference) => JSON.stringify(await trajectory(ofTests, timed, { chart: "cusum", chartReference })) === JSON.stringify(cusum))), [true, true]);
+
+  const { residuals: list, reference: own, target, tol } = cases.shewhart;
+  const fixed = await trajectory(list, { chart: "shewhart", chartReference: list.map((_, i) => i < own), target });
+  sound("fixed limits, of a list alone", fixed);
+  const { scale } = chartOf(list, list.slice(0, own));
+  within("they lie 3 standard deviations of the reference from the target", Math.max(Math.abs(fixed.info.referenceScale - scale), apart(column(fixed.tables[0], "Upper limit"), list.map(() => 3 * scale)), apart(column(fixed.tables[0], "Lower limit"), list.map(() => -3 * scale))), tol);
+  is("what lies outside, the centre and both limits", [column(fixed.tables[0], "Alarm"), marksOf(fixed, "rule").map(({ at, dash }) => [at === 0 ? 0 : Math.sign(at), Boolean(dash)])], [list.map((v) => Math.abs(v) > 3 * scale), [[0, false], [-1, true], [1, true]]]);
+  is("the axes of a list", [fixed.panels[0].x.label, fixed.panels[0].y.label, labels(fixed).at(-1)], [cases.shewhart.xLabel, cases.shewhart.yLabel, "Outside the limits"]);
+  is("of those outside the farthest have their names", written(marksOf(fixed, "points")[0]).length, Math.min(12, fixed.info.numAlarms));
+
+  const given = await trajectory(values, timed, { chart: "ewma" });
+  sound("predictions in place of the model", given);
+  is("they give the same chart, and say what they are of", [apart(column(given.tables[0], "EWMA"), column((await trajectory(ofTests, timed, { chart: "ewma" })).tables[0], "EWMA")), given.subtitle, given.panels[0].y.label], [0, cases.values.subtitle, cases.time.yLabel]);
+  const bySpecimen = timed.withSamples([{ name: "Specimen", values: timed.ids.map((_, i) => `P${1 + Math.floor(i / 3)}`) }]);
+  const specimens = await trajectory(values, bySpecimen, { groupBy: "Specimen", chart: "shewhart" });
+  sound("ten groups", specimens);
+  is("each has a chart of its own, from its first half", [specimens.info.groups.length, specimens.info.target.map((v, k) => Math.abs(v - (values[3 * k] + values[3 * k + 1]) / 2) < 1e-12)], [cases.values.specimens, Array(10).fill(true)]);
+  is("the seventh has the last colour, and the others stand together", labels(specimens).slice(0, 8), [...Array.from({ length: 7 }, (_, k) => `P${k + 1}`), "Other (3 groups)"]);
+
+  // Two responses: the one that is named.
+  const { axis, X, Y, responseNames, responseUnits, calibration, length, lambda, tol: near } = cases.runs;
+  const both = new pw.Dataset({ name: "two responses", axis: Float64Array.from(axis), axisName: "Wavelength", axisUnit: "nm", X: flat(X), Y: flat(Y), responseNames, responseUnits, ids: X.map((_, i) => `S${i + 1}`), roles: X.map((_, i) => (i < calibration ? "calibration" : "test")), sourceRows: X.map((_, i) => i) })
+    .withSamples([{ name: "Time", values: X.map((_, i) => i % length) }, { name: "Run", values: X.map((_, i) => `R${1 + Math.floor(i / length)}`) }]);
+  const pls2 = await pw.pipeline(pw.meanCenter(), pw.pls({ components: 2 })).fit(both.role("calibration"));
+  const { values: ofBoth } = await pls2.predict(both);
+  for (const [j, response] of responseNames.entries()) {
+    const own2 = await trajectory(pls2, both, { groupBy: "Run", chart: "ewma", lambda, response });
+    sound(`a chart for each run, ${response}`, own2);
+    const worst = [0, 1, 2, 3].map((k) => {
+      const p = Array.from({ length }, (_, i) => ofBoth[2 * (k * length + i) + j]);
+      const one = chartOf(p, p.slice(0, length / 2), { lambda });
+      const mine = Array.from(column(own2.tables[0], "EWMA")).filter((_, i) => column(own2.tables[0], "Group")[i] === `R${k + 1}`);
+      return Math.max(Math.abs(own2.info.target[k] - one.centre), apart(mine, one.rows.map((row) => row.ewma)));
+    });
+    within("the limits of each come from its own first half", Math.max(...worst), near);
+    is("its name, unit and references", [own2.panels[0].y.label, Array.from(column(own2.tables[0], "Reference"))], [`Predicted ${response} (${responseUnits[j]})`, Y.map((row) => row[j])]);
+  }
+  is("predictions of both, and a model of one of them, find their response", [
+    JSON.stringify((await trajectory(await pls2.predict(both), both, { response: "Moisture" })).tables) === JSON.stringify((await trajectory(pls2, both, { response: "moisture" })).tables),
+    (await trajectory(await pw.pipeline(pw.pls({ components: 2 })).fit(both.role("calibration").response("Moisture")), both)).panels[0].y.label,
+  ], [true, "Predicted Moisture (%)"]);
+
+  const { skipped } = cases;
+  const lines = plain(skipped.values.map(() => [0])).withSamples([{ name: "Batch", values: skipped.batch }]);
+  const some = await trajectory(skipped.values, lines, { groupBy: "Batch", chart: "shewhart" });
+  sound("batches that cannot have a chart", some);
+  const ofA = (name) => Array.from(column(some.tables[0], name)).slice(0, 6);
+  is("they go without, by name, and the first has its own", [some.info.skippedGroups, some.info.target[0], some.info.referenceScale[0], ofA("Lower limit"), ofA("Upper limit"), ofA("Alarm"), some.info.numAlarms, /^No chart for B and C/.test(some.note), Array.from(column(some.tables[0], "Lower limit")).slice(6).every(Number.isNaN)], [skipped.names, skipped.target, skipped.scale, Array(6).fill(skipped.limits[0]), Array(6).fill(skipped.limits[1]), skipped.alarms, 1, true, true]);
+
+  // NumPy and SciPy on the beers, in four batches whose clocks run against the order of the samples.
+  const { chart: made } = reference.process;
+  const { batch, clock, batches, ...settings } = made;
+  const ofBatches = beer.withSamples([{ name: "Batch", values: batch }, { name: "Clock", values: clock, unit: "min" }]);
+  for (const kind of ["ewma", "cusum", "shewhart"]) {
+    const own3 = await trajectory(byNumPy, ofBatches, { groupBy: "Batch", timeColumn: "Clock", chart: kind, ...settings });
+    sound(`four batches, ${kind}`, own3);
+    const all = (key) => batches.flatMap((one) => one[key]);
+    const table3 = own3.tables[0];
+    is("the order of the samples and the alarms are NumPy's", [column(table3, "Row").map((row) => row - 1), column(table3, "Alarm")], [all("rows"), batches.flatMap((one) => one.alarms[kind])]);
+    within("... and the statistics", Math.max(apart(own3.info.target, all("target")), apart(own3.info.referenceScale, all("sd")), apart(column(table3, "EWMA"), all("ewma")), apart(column(table3, "CUSUM above"), all("above")), apart(column(table3, "CUSUM below"), all("below")), ...(kind === "ewma" ? [apart(column(table3, "Upper limit"), all("upper")), apart(column(table3, "Lower limit"), all("lower"))] : [])), 1e-11);
+  }
+
+  // Samples without a time, of one time, and without a group.
+  const odd = plain([[0], [0], [0], [0], [0]]).withSamples([{ name: "Time", values: [3, NaN, 1, 1, 2] }, { name: "Batch", values: ["a", "a", "", "a", "a"] }]);
+  const holes = await trajectory([10, 20, 30, 40, 50], odd, { groupBy: "Batch" });
+  sound("gaps in time and batch", holes);
+  is("those of one time keep their order, one without a time comes last, one without a batch is a group of its own", [column(holes.tables[0], "Row"), column(holes.tables[0], "Group").at(-1), marksOf(holes, "lines").map(({ x, colour }) => [Array.from(x), colour])], [[4, 5, 1, 2, 3], "(missing)", [[[1, 2, 3], 1], [[1], "missing"]]]);
+  check("... and the note says so", /^1 sample without a value in Time is not drawn/.test(holes.note), holes.note);
+  const days = await trajectory([1, 2, 3], plain([[0], [0], [0]]).withSamples([{ name: "Taken", values: [new Date(2e11), new Date(2e11 + 36e5), new Date(2e11 - 72e5)] }]), { timeColumn: "Taken" });
+  is("times are hours after the first", [days.panels[0].x.label, Array.from(days.tables[0].columns[2].values)], ["Taken (h from start)", [0, 2, 3]]);
+  const partly = await trajectory([1, NaN, 3, 4], { chart: "ewma" });
+  sound("a value missing", partly);
+  is("... is a gap in the chart, which goes on", [Array.from(column(partly.tables[0], "EWMA"), Number.isNaN), partly.info.referenceCount], [[false, true, false, false], 3]);
+  sound("one value", await trajectory([1]));
+
+  is("calls are refused, each with its reason", await unrefused(trajectory, {
+    "predictions of other samples": [[Array.from(values).slice(0, 5), timed], new RegExp(`Got 5 predictions for 30 samples.*\\(${cases.values.error}\\)`)],
+    "no samples for a model": [[ofTests], /takes a dataset.*\(patworks:plot:Data\)/],
+    "a column that is not there": [[ofTests, timed, { groupBy: "Nope" }], /^NO_COLUMN: groupBy of .*\(patworks:plot:GroupBy\)/],
+    "groups as a list": [[ofTests, timed, { groupBy: ["a"] }], /name of a column.*patworks:plot:GroupBy/],
+    "a time that is not there": [[ofTests, timed, { timeColumn: "Nope" }], /^NO_COLUMN.*patworks:plot:TimeColumn/],
+    "a time of text": [[ofTests, byBatch.withSamples([{ name: "Who", values: byBatch.ids }]), { timeColumn: "Who" }], /holds text.*patworks:plot:TimeColumn/],
+    "groups of a list alone": [[[1, 2], { groupBy: "Batch" }], /groupBy .* needs the dataset/],
+    "a reference of another length": [[ofTests, timed, { chart: "ewma", chartReference: [true] }], /30, not 1.*\(patworks:plot:ChartReference\)/],
+    "a reference that is not there": [[ofTests, timed, { chart: "ewma", chartReference: [1, 31] }], /from 1 to 30; got 31.*patworks:plot:ChartReference/],
+    "a reference of one": [[ofTests, timed, { chart: "ewma", chartReference: [1] }], /patworks:monitoring:ReferenceScale/],
+    "another chart": [[ofTests, timed, { chart: "p" }], /must be "none", "ewma", "cusum" or "shewhart"/],
+    "a weight above 1": [[ofTests, timed, { chart: "ewma", lambda: 2 }], /Lambda must be at most 1/],
+    "PATworks' label": [[ofTests, timed, { yLabel: "x" }], /yLabel/],
+    "several responses": [[pls2, both], /^SEVERAL_RESPONSES.*"API", "Moisture".*\{ response: "API" \}/],
+    "a response that is not there": [[pls2, both, { response: "Fat" }], /^INVALID_OPTION: response of .*patworks:plot:Response/],
+  }), []);
+}
+
 // --------------------------------------------------------- several responses
 
 {
@@ -3105,6 +3258,9 @@ console.log("\nplots.confusion(): PATworks' own tests, and confusionMatrix()\n")
   const classifier = await pw.pipeline(pw.plsda({ components: 2 })).fit(kindsOf(both));
   await same("the distances to two classes", (d) => pw.plots.classScores(classifier, kindsOf(d)));
   await same("a confusion matrix", (d) => pw.plots.confusion(classifier, kindsOf(d)));
+  await told("a trajectory of a model of several asks which", () => pw.plots.trajectory(model, both), /^SEVERAL_RESPONSES.*\{ response: "Fat" \}/);
+  await told("... and of data of several and a list of values", () => pw.plots.trajectory(Array.from(water), both), /^SEVERAL_RESPONSES.*\{ response: "Fat" \}/);
+  is("... and with its name it is that of the one", (await pw.plots.trajectory(model, both, { response: "Water" })).tables[0].columns.find(({ name }) => name === "Reference").values.join(), water.join());
   await told("the scores of a model of several", () => pw.plots.scores(model, both), /^UNSUPPORTED_MODEL.*data\.response\("Fat"\)/);
 }
 
@@ -3154,6 +3310,7 @@ const shuffled = await pw.permutationTest(pw.pipeline(pw.pls({ components: 2 }))
 await called("plots.classScores(): the arguments of a call", (d) => pw.plots.classScores(kindsOfBeer, d, { truth: Array.from(cal.y, (v) => (v > 11 ? "high" : "low")) }), { data: cal });
 await called("plots.confusion(): the arguments of a call", (d) => pw.plots.confusion(kindsOfBeer, d, { truth: thirds(cal).classes.slice() }), { data: cal });
 const detected = await pw.detectionPerformance(Array.from(cal.y, (v) => v > 11), cal.y, { cohort: cal.ids.map((_, i) => ["calibration", "test"][i % 2]) });
+await called("plots.trajectory(): the arguments of a call", (d) => pw.plots.trajectory(ofBeer, d, { chart: "ewma", chartReference: cal.ids.slice(0, 20) }), { data: cal });
 {
   // Predictions, reference and options, changed right after the call.
   const given = () => [{ mine: Array.from(cal.y, (v) => v + 0.5), "cross-validation": Array.from(cal.y, (v) => 2 * v) }, new pw.Dataset({ ...cal, y: cal.y.slice() }), { metrics: "compact", title: "Mine" }];
@@ -3237,6 +3394,7 @@ const detected = await pw.detectionPerformance(Array.from(cal.y, (v) => v > 11),
     "classScores(simca, data)": () => pw.plots.classScores(ofKinds.simca, threeKinds()),
     "confusion(simca, data)": () => pw.plots.confusion(ofKinds.simca, threeKinds()),
     "detectionPerformance(result)": () => pw.plots.detectionPerformance(detected),
+    "trajectory(model, data)": () => pw.plots.trajectory(ofBeer, beer, { groupBy: "role", chart: "shewhart" }),
   };
   const held = () => JSON.stringify([cal, beer, ofBeer.trainIds, pca.trainIds, pca.scores, cv.predictions, ofBeer.keptColumns, ofBeer.outputAxis, ofBeer.calibration.ids, kindsOfBeer.scores, kindsOfBeer.outputAxis, chosen, search.supportMask, search.intervals, resampled, ofBeer.coef, pca.axis, pca.components, pca.explainedVarianceRatio, carlo, compared, shuffled, kindsOfBeer.centroids, kindsOfBeer.classes, ofKinds.simca.classes, detected]);
   const before = held();

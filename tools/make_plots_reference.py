@@ -74,12 +74,21 @@ shows, not from the port:
             the class of each sample; the percentiles with 1, 2 and 3
             components; and the parts of Q and T2 of two samples at every
             25th wavelength.
+  process   The same predictions as four batches, each with a clock of its own
+            and a chart that begins with its first half: mean, deviation (n -
+            1), the EWMA by scipy.signal.lfilter with its limits, both sums of
+            a CUSUM by their recurrences, and the alarms of each and of fixed
+            limits. Eight beers on a made-up second instrument: the mean and
+            the deviation of the difference, and its RMS, before and after a
+            gain and an offset are taken off. And a quadratic surface on nine
+            runs by numpy.linalg.lstsq, at the runs and over a grid.
 """
 import json
 import pathlib
 
 import numpy as np
 from scipy import stats
+from scipy.signal import lfilter
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 EVERY = 25
@@ -349,6 +358,50 @@ def outliers_of(X, y, calibration):
     }
 
 
+def process_of(X, y, predicted):
+    """Numbers of the figures of a process, of a transfer and of a plan."""
+    n = len(predicted)
+    # Four batches of 15, each with a clock of its own that runs against the order of the samples.
+    batch = np.repeat(["A", "B", "C", "D"], 15)
+    clock = np.array([14 - k % 15 for k in range(n)]) * 2.0
+    weight, width, slack, height = 0.3, 2.5, 0.4, 3.0
+    charts = []
+    for name in "ABCD":
+        rows = np.flatnonzero(batch == name)
+        rows = rows[np.argsort(clock[rows], kind="stable")]
+        p = predicted[rows]
+        first = p[: max(2, int(np.ceil(len(p) / 2)))]
+        target, sd = first.mean(), first.std(ddof=1)
+        z = (p - target) / sd
+        smooth = lfilter([weight], [1, weight - 1], z)
+        limit = width * np.sqrt(weight / (2 - weight) * (1 - (1 - weight) ** (2 * np.arange(1, len(p) + 1))))
+        above, below, high, low = [], [], 0.0, 0.0
+        for value in z:
+            high, low = max(0.0, high + value - slack), min(0.0, low + value + slack)
+            above.append(high)
+            below.append(low)
+        charts.append({"batch": name, "rows": rows.tolist(), "target": target, "sd": sd, "ewma": (target + sd * smooth).tolist(), "upper": (target + sd * limit).tolist(), "lower": (target - sd * limit).tolist(), "above": above, "below": below,
+                       "alarms": {"ewma": (np.abs(smooth) > limit).tolist(), "cusum": ((np.array(above) > height) | (np.array(below) < -height)).tolist(), "shewhart": (np.abs(z) > width).tolist()}})
+    # Eight of the beers on a second instrument, made here, and what a gain and an offset take off it.
+    rows = np.arange(0, 40, 5)
+    first = X[rows]
+    second = 1.06 * first + 0.04 + 0.004 * np.sin(np.arange(X.shape[1]) / 40)
+    after = (second - 0.04) / 1.06
+    sets = [second - first, after - first]
+    # A quadratic surface on a plan of two factors, fitted by lstsq on the coded settings, and over a grid.
+    a, b = (part.ravel() for part in np.meshgrid([20.0, 50.0, 80.0], [4.0, 6.0, 8.0]))
+    made = 60 + 0.05 * a - 0.004 * (a - 45) ** 2 - 2.5 * (b - 6.2) ** 2 + 0.03 * a * b + np.sin(7 * np.arange(9))
+    design = lambda s, t: np.column_stack([np.ones_like(s), s, t, s * t, s**2, t**2])
+    coded = lambda s, t: design((s - 50) / 30, (t - 6) / 2)
+    fitted = np.linalg.lstsq(coded(a, b), made, rcond=None)[0]
+    s, t = (part.ravel() for part in np.meshgrid(np.linspace(20, 80, 7), np.linspace(4, 8, 7)))
+    return {
+        "chart": {"batch": batch.tolist(), "clock": clock.tolist(), "lambda": weight, "limitMultiplier": width, "allowance": slack, "decisionInterval": height, "batches": charts},
+        "transfer": {"rows": rows.tolist(), "every": EVERY, "mean": [d.mean(axis=0)[::EVERY].tolist() for d in sets], "sd": [d.std(axis=0, ddof=1)[::EVERY].tolist() for d in sets], "rms": [float(np.sqrt(np.mean(d**2))) for d in sets]},
+        "surface": {"runs": np.column_stack([a, b]).tolist(), "y": made.tolist(), "gridSize": 7, "predicted": (coded(a, b) @ fitted).tolist(), "grid": (coded(s, t) @ fitted).tolist()},
+    }
+
+
 def main() -> None:
     beer = json.loads((ROOT / "web/data/beer.json").read_text())
     X = np.array(beer["calibration"]["X"] + beer["test"]["X"], dtype=float)
@@ -371,6 +424,7 @@ def main() -> None:
     out.update(residuals_of(y, out["predicted"]["values"]))
     out["inner"] = inner_of(X, y, np.array([role == "calibration" for role in roles]))
     out["outliers"] = outliers_of(X, y, np.array([role == "calibration" for role in roles]))
+    out["process"] = process_of(X, y, np.array(out["predicted"]["values"]))
     target = ROOT / "crates/patworks-core/tests/fixtures/plots_reference.json"
     target.write_text(json.dumps(out) + "\n")
     print(f"wrote {target.name}")

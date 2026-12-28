@@ -1100,3 +1100,42 @@ else {
   print("These samples chose the threshold too, so the numbers are too good.");
 }
 ```
+
+## trajectory
+
+- Title: figure of the predictions over time
+- Stage: predict
+- Purpose: Draws predictions in the order of time or of the samples, one line for each batch, with control limits if you want them.
+- Use it when: You follow a process or the errors of a model and ask whether something drifts. With "shewhart" every sample is judged by itself against fixed limits, which finds a single wrong one; "ewma" and "cusum" add up small deviations in one direction, and find a slow change sooner. Hollow points are the laboratory values. A list of numbers, such as errors, is drawn without a dataset. With groupBy each batch has limits of its own, from its first half.
+- Not when: The rows are not in the order in which they were measured: name a column with the time. The reference is all samples unless you say otherwise, so a drift widens the limits that should find it: give a period known to be good. A process that is meant to rise, such as a fermentation, leaves fixed limits without any fault. After the first alarm of "ewma" or "cusum" the next samples alarm too: look for the first one.
+- Also called: time series, trend plot, run chart, process, individuals chart, batches, figure, chart
+- Needs: response
+- Model: crossValidate
+- Compare with: ResidualControlChart, residuals+YResidualsPlot+plotRegressionResiduals
+- Evidence: plots_patworks.json#process.trajectory; plots_reference.json#process.chart
+
+| Option | What it does | Unit | Default | Start with |
+| --- | --- | --- | --- | --- |
+| timeColumn | The column with times or numbers along the axis; without it the one called Time, else the order of the samples. Times are hours after the first | | none | the column of your file |
+| groupBy | The name of a column, or "group": a line, and a chart, for each of its values | | none | "group" |
+| chart | "none", "ewma" (a moving mean and its limits), "cusum" (sums of small deviations) or "shewhart" (fixed limits) | | "none" | "shewhart" |
+| chartReference (only with chart: "shewhart") | The samples that give the mean and the SD: names, numbers from 1, or true and false for each; without it all, or the first half of each batch | | none | a period known to be good |
+| target (only with chart: "shewhart") | The value in the middle of the limits, in place of the mean of the reference | response | none | 0 for errors |
+| lambda (only with chart: "ewma") | Weight of the newest sample; small finds slow drift | | 0.2 | 0.2 |
+| limitMultiplier (only with chart: "shewhart") | Width of the limits, those of "ewma" too | SD | 3 | 3 |
+| allowance (only with chart: "cusum") | Deviation that the sums forgive at each sample | SD | 0.5 | 0.5 |
+| decisionInterval (only with chart: "cusum") | A sum above it is an alarm | SD | 5 | 5 |
+| response | The name of one response of several | | none | leave out |
+
+<!-- expect: \d+ of \d+ errors are outside ± \d+\.\d+ -->
+```js
+// Errors of the cross-validation in the order of the data: the first half sets the limits. Give time a column of your file: { timeColumn: "Taken" }.
+const cv = await pw.crossValidate(template, cal, folds);
+const errors = Array.from(cv.predictions.values, (v, i) => v - cal.y[i]);
+const half = Math.ceil(errors.length / 2);
+const figure = await pw.plots.trajectory(errors, cal, { chart: "shewhart", chartReference: errors.map((_, i) => i < half), target: 0 });
+figure.panels[0].y.label = "Predicted minus measured";
+plot(figure);
+const { numAlarms, referenceScale } = figure.info;
+print(`${numAlarms} of ${errors.length} errors are outside ± ${(3 * referenceScale).toFixed(3)}`); // 3 standard deviations of the first half
+```

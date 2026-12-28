@@ -30,7 +30,7 @@ const LINES = { usual: 200, most: 1000 };
 const POINTS = { most: 20000, named: 12 };
 
 /** `needs`: what they take from patworks.js. */
-export function functions({ Dataset, PatworksError, engineCall, fitSteps, formatG, modelInput, onlyOptions, pcr, pipeline, predictionMetrics, preparedRows, sameAxis, scoreEllipse, shown, stable }) {
+export function functions({ Dataset, PatworksError, engineCall, fitSteps, formatG, modelInput, onlyOptions, pcr, pipeline, predictionMetrics, preparedRows, residualControlChart, sameAxis, scoreEllipse, shown, stable }) {
   /** An error with PATworks' identifier at its end, as the engine gives them. */
   const refuse = (code, message, id) => new PatworksError(code, `${message}${id ? ` (${id})` : ""}`);
 
@@ -159,11 +159,12 @@ export function functions({ Dataset, PatworksError, engineCall, fitSteps, format
    * group of each sample, or its number), groups (in the order of the legend:
    * parts of a study first, numbers by size, text as it comes; "(missing)"
    * last), label, missing (true for a sample without a value) }. A sample
-   * without a value is grey, never the lowest on the scale.
+   * without a value is grey, never the lowest on the scale. `more`: the option
+   * and the identifier of a refusal, of another option of that kind.
    */
-  function colouring(name, dataset, colorBy) {
+  function colouring(name, dataset, colorBy, ...more) {
     if (colorBy === undefined || colorBy === null) return { kind: "none", values: null, groups: [], label: "", missing: null };
-    let { values, label, text } = askedFor(name, dataset, colorBy);
+    let { values, label, text } = askedFor(name, dataset, colorBy, ...more);
     const absent = (value) => value === null || value === undefined || Number.isNaN(value) || (typeof value === "string" && value.trim() === "") || (value instanceof Date && Number.isNaN(value.getTime()));
     const missing = values.map(absent);
     const there = values.filter((_, i) => !missing[i]);
@@ -4101,6 +4102,289 @@ export function functions({ Dataset, PatworksError, engineCall, fitSteps, format
     };
   }
 
+  // ------------------------------------------- process, transfer and studies
+
+  /**
+   * One response of what predicts and of its samples, where either may have
+   * several: { by (what predictionsOf() takes), dataset, partly }. `asked`: the
+   * name of the response; of several one must be named, unless the model is of
+   * one that has its name among them.
+   */
+  async function oneResponseOf(name, source, dataset, asked) {
+    const id = "patworks:plot:Response";
+    const result = resultOf(name, source);
+    let by = result?.by ?? source;
+    const theirs = dataset.responseNames;
+    const several = by?.responseNames?.length > 1 ? by.responseNames.map(String) : null;
+    const names = several ?? (theirs.length > 1 ? theirs : null);
+    const place = (list, one) => list.findIndex((other) => other.trim().toLowerCase() === String(one).trim().toLowerCase());
+    const given = asked !== undefined && asked !== null;
+    if (!names) {
+      if (given && place(theirs, asked) < 0) throw refuse("INVALID_OPTION", `response of ${name} is the name of a response (${theirs[0] ? shown(theirs[0]) : "the one of these samples has no name: leave response out"}); got ${shown(asked)}.`, id);
+      return { by, dataset, partly: Boolean(result) };
+    }
+    let at = given ? place(names, asked) : several || !by?.responseName ? -1 : place(names, by.responseName);
+    if (at < 0) throw given ? refuse("INVALID_OPTION", `response of ${name} is the name of one of ${someOf(names.map(shown))}; got ${shown(asked)}.`, id) : refuse("SEVERAL_RESPONSES", `${name} draws one response, and there are ${names.length} (${names.map(shown).join(", ")}): say which, as in { response: ${shown(names[0])} }.`, id);
+    const one = names[at];
+    if (several) {
+      const found = typeof by.predict === "function" ? await by.predict(dataset) : by;
+      by = { ids: found.ids, values: Float64Array.from(found.ids, (_, i) => found.values[i * names.length + at]), responseName: one, warnings: found.warnings };
+    }
+    return { by, dataset: theirs.length > 1 ? dataset.response(one) : dataset, partly: Boolean(result) };
+  }
+
+  /** Lines that end where the next begins, one after the other with a gap between them: { x, y } of one mark. */
+  function broken(lines) {
+    const x = [];
+    const y = [];
+    for (const [k, line] of lines.entries()) {
+      if (k) x.push(x.at(-1)), y.push(NaN);
+      for (let i = 0; i < line.x.length; i++) x.push(line.x[i]), y.push(line.y[i]);
+    }
+    return { x: Float64Array.from(x), y: Float64Array.from(y) };
+  }
+
+  /**
+   * trajectory(model, dataset, { timeColumn, groupBy, chart, chartReference,
+   * target, lambda, limitMultiplier, allowance, decisionInterval, response,
+   * title, subtitle }): the predictions in the order of time, a line for each
+   * batch, with the reference values where there are any
+   * (patworks.plot.trajectory). `model` as in residuals(), or a list with one
+   * number per sample, which needs no dataset: trajectory(values, { ... }).
+   * `timeColumn`: "Time" where the samples have it, else their order. `chart`:
+   * "ewma" (a moving mean with its limits), "cusum" (the samples at which the
+   * sum of small deviations is too large) or "shewhart" (fixed limits), each
+   * with its alarms, by residualControlChart(), which takes the last four
+   * options. Its mean and SD are those of `chartReference` (samples by name or
+   * by their number, from 1, or true and false for each), else of all samples;
+   * with `groupBy` every batch has a chart of its own, by the chartReference in
+   * it or else its first half. A batch with no spread there has none.
+   */
+  async function trajectory(model, data, options) {
+    const name = "plots.trajectory()";
+    if (options === undefined && isPlain(data)) [data, options] = [undefined, data];
+    options ??= {};
+    onlyOptions(name, options, ["timeColumn", "groupBy", "chart", "chartReference", "target", "lambda", "limitMultiplier", "allowance", "decisionInterval", "response", "title", "subtitle"]);
+    const { timeColumn, groupBy, chart: kind = "none", chartReference, target, lambda = 0.2, limitMultiplier = 3, allowance = 0.5, decisionInterval = 5, response } = options;
+    oneOf(name, "chart", kind, ["none", "ewma", "cusum", "shewhart"]);
+    if (timeColumn !== undefined && timeColumn !== null && typeof timeColumn !== "string") throw refuse("INVALID_OPTION", `timeColumn of ${name} is the name of a column of the samples; got ${shown(timeColumn)}.`, "patworks:plot:TimeColumn");
+    if (groupBy !== undefined && groupBy !== null && typeof groupBy !== "string") throw refuse("INVALID_OPTION", `groupBy of ${name} is the name of a column of the samples, or "group"; got ${shown(groupBy)}.`, "patworks:plot:GroupBy");
+    const setting = kind === "none" ? null : residualControlChart({ lambda, limitMultiplier, allowance, decisionInterval });
+
+    // The values, and what is known of their samples.
+    const alone = isList(model) && (data === undefined || data === null);
+    let dataset = null;
+    let values;
+    let ids;
+    const notes = [];
+    if (alone) {
+      if (!model.length || !Array.prototype.every.call(model, (value) => value === null || typeof value === "number")) throw refuse("INVALID_OPTION", `The values given to ${name} are a list of numbers, one per sample.`, "patworks:plot:Prediction");
+      const needs = [["timeColumn", timeColumn], ["groupBy", groupBy], ["response", response]].find(([, value]) => value !== undefined && value !== null);
+      if (needs) throw refuse("INVALID_OPTION", `${needs[0]} of ${name} needs the dataset that the values are of: ${name.slice(0, -1)}values, data, { ... }).`, "patworks:plot:Data");
+      values = Float64Array.from(model, (value) => value ?? NaN);
+      ids = Array.from(values, (_, i) => String(i + 1));
+    } else {
+      const one = await oneResponseOf(name, model, datasetOf(name, data), response);
+      ({ dataset } = one);
+      const found = await predictionsOf(name, one.by, dataset, one.partly);
+      ({ values } = found);
+      ({ ids } = dataset);
+      notes.push(...(found.warnings ?? []));
+    }
+    const n = ids.length;
+    const reference = dataset ? dataset.y : new Float64Array(n).fill(NaN);
+    let place = { x: Array.from({ length: n }, (_, i) => i + 1), label: "Sample order", whole: true };
+    if (dataset) {
+      try {
+        place = placesOf(name, dataset, "time", timeColumn ?? undefined);
+      } catch (error) {
+        if (error?.code !== "NO_COLUMN" || (timeColumn !== undefined && timeColumn !== null)) throw error;
+      }
+    }
+    const time = place.x;
+    const undated = time.filter((at) => !Number.isFinite(at)).length;
+    if (undated === n) throw refuse("INVALID_OPTION", `No sample has a value in ${place.label}.`, "patworks:plot:TimeColumn");
+
+    // The groups, each in the order of its time; samples of one time stay in the order of the data, and those without a time come last.
+    const grouped = groupBy !== undefined && groupBy !== null;
+    let of = null;
+    let groups = ["All"];
+    if (grouped) {
+      const asked = colouring(name, dataset, groupBy, "groupBy", "patworks:plot:GroupBy");
+      if (asked.kind === "categorical") ({ values: of, groups } = asked);
+      else {
+        // (Many numbers, or times: each value is a group all the same.)
+        const { values: raw, text } = askedFor(name, dataset, groupBy, "groupBy", "patworks:plot:GroupBy");
+        of = raw.map((value, i) => (asked.missing[i] ? MISSING : value instanceof Date && text ? text(i) : String(value)));
+        groups = [...new Set(of.filter((one) => one !== MISSING)), ...(of.includes(MISSING) ? [MISSING] : [])];
+      }
+    }
+    const late = (at) => (Number.isFinite(at) ? at : Infinity);
+    const order = Array.from(time.keys()).sort((i, j) => (late(time[i]) === late(time[j]) ? 0 : late(time[i]) - late(time[j])) || i - j);
+    const membersOf = new Map(groups.map((group) => [group, []]));
+    for (const i of order) membersOf.get(of ? of[i] : "All").push(i);
+    const rows = groups.flatMap((group) => membersOf.get(group));
+    const inOrder = (list) => Float64Array.from(rows, (i) => list[i]);
+    const [x, y, known] = [inOrder(time), inOrder(values), inOrder(reference)];
+
+    // A chart for each group, or one for all.
+    const charts = groups.map((group) => ({ group, target: NaN, scale: NaN, count: NaN }));
+    const statistics = Object.fromEntries(["ewma", "lower", "upper", "positive", "negative"].map((key) => [key, new Float64Array(setting ? n : 0).fill(NaN)]));
+    const alarm = new Array(setting ? n : 0).fill(false);
+    const skipped = [];
+    if (setting) {
+      const chosen = chosenRows(name, ids, chartReference);
+      let first = 0;
+      for (const chart of charts) {
+        const members = membersOf.get(chart.group);
+        const own = grouped && !chosen ? members.slice(0, Math.max(2, Math.ceil(members.length / 2))) : chosen ? members.filter((i) => chosen.has(i)) : members;
+        try {
+          if (!own.length) throw refuse("INVALID_REFERENCE", `No sample of chartReference is among those of ${name}.`, "patworks:plot:ReferenceScale");
+          const fitted = setting.fit(own.map((i) => values[i]), target === undefined || target === null ? {} : { target });
+          const width = limitMultiplier * fitted.referenceScale[0];
+          Object.assign(chart, { target: fitted.target[0], scale: fitted.referenceScale[0], count: fitted.calibrationCount[0] });
+          const run = fitted.update(members.map((i) => values[i]));
+          fitted.dispose();
+          run.chart.dispose();
+          members.forEach((i, k) => {
+            const at = first + k;
+            statistics.ewma[at] = run.ewma[k][0];
+            [statistics.positive[at], statistics.negative[at]] = [run.cusumPositive[k][0], run.cusumNegative[k][0]];
+            if (kind === "ewma") [statistics.lower[at], statistics.upper[at], alarm[at]] = [run.lowerLimit[k][0], run.upperLimit[k][0], run.ewmaAlarm[k][0]];
+            else if (kind === "cusum") alarm[at] = run.cusumAlarm[k][0];
+            else [statistics.lower[at], statistics.upper[at], alarm[at]] = [chart.target - width, chart.target + width, Math.abs(values[i] - chart.target) > width];
+          });
+        } catch (error) {
+          // (Too few values, or all the same: that group goes without.)
+          if (!grouped || !/:ReferenceScale\)$/.test(error?.message ?? "")) throw error;
+          skipped.push(chart.group);
+        }
+        first += members.length;
+      }
+    }
+
+    // What is drawn: the lines of each colour as one mark, for a study may have a thousand batches.
+    const colours = groups.length > 1 ? coloursOf(groups) : new Map([[groups[0], 1]]);
+    const marks = [];
+    const starts = new Map();
+    let from = 0;
+    for (const group of groups) starts.set(group, from), (from += membersOf.get(group).length);
+    const byColour = new Map();
+    for (const group of groups) (byColour.get(colours.get(group)) ?? byColour.set(colours.get(group), []).get(colours.get(group))).push(group);
+    /** Lines over the samples of each group with a time, `list` in the order of the table, `colour` for all or by the group. */
+    const linesOf = (list, more, colour) => {
+      for (const [own, some] of byColour) {
+        const parts = some.map((group) => {
+          const at = Array.from({ length: membersOf.get(group).length }, (_, k) => starts.get(group) + k).filter((k) => Number.isFinite(x[k]));
+          return { x: at.map((k) => x[k]), y: at.map((k) => list[k]) };
+        }).filter((line) => line.y.some(Number.isFinite));
+        if (parts.length) marks.push({ mark: "lines", ...broken(parts), count: 1, colour: colour ?? own, quiet: true, ...more });
+      }
+    };
+    linesOf(y, { thin: n > 200 });
+    const legend = legendOf(groups, lineOf(colours));
+    const single = !grouped || groups.length === 1;
+    if (kind === "shewhart" && single && !skipped.length) {
+      const [{ target: centre }] = charts;
+      marks.push({ mark: "rule", axis: "y", at: centre, colour: "reference" }, ...[statistics.lower[0], statistics.upper[0]].map((at) => ({ mark: "rule", axis: "y", at, colour: "limit", dash: true })));
+      legend.push({ label: target === undefined || target === null ? "Mean of the reference" : "Target", colour: "reference", shape: "line" });
+    } else if (kind === "ewma") linesOf(statistics.ewma, {}, "ink");
+    if (statistics.lower.some(Number.isFinite)) {
+      if (kind !== "shewhart" || !single) for (const list of [statistics.lower, statistics.upper]) linesOf(list, { dash: true }, single ? "limit" : undefined);
+      if (kind === "ewma") legend.push({ label: "EWMA", colour: "ink", shape: "line" });
+      legend.push({ label: `${kind === "ewma" ? "EWMA limits" : `± ${rounded(limitMultiplier, 6)} SD limits`}${single ? "" : ", in the colour of each"}`, colour: "limit", shape: "dash" });
+    }
+    const styles = new Map(groups.map((group) => [group, { colour: colours.get(group), shape: "circle" }]));
+    const named = rows.map((i) => ids[i]);
+    const colour = groups.length > 1 ? { kind: "categorical", values: rows.map((i) => of[i]), groups } : { kind: "none", groups: [] };
+    // (A fixed limit judges each sample; the other two say when something has changed, not which sample is wrong.)
+    const far = alarm.map((one, k) => one && kind === "shewhart" && Number.isFinite(x[k]));
+    const centres = kind === "shewhart" ? rows.map((i) => charts[of ? groups.indexOf(of[i]) : 0]) : null;
+    const drawn = pointsAt({ x, y, ids: named, colour, styles, beyond: farthest(far, y.map((value, k) => (centres ? Math.abs(value - centres[k].target) / centres[k].scale : 0))) });
+    const assayed = drawn.points.rows.filter((k) => Number.isFinite(known[k]) && Number.isFinite(x[k]));
+    if (assayed.length) {
+      marks.push({ mark: "points", x: assayed.map((k) => x[k]), y: assayed.map((k) => known[k]), colour: assayed.map((k) => (of ? colours.get(of[rows[k]]) : 1)), hollow: true, names: assayed.map((k) => named[k]), rows: assayed });
+      if (single) legend.unshift({ label: "Predicted", colour: 1, shape: "circle" });
+      legend.push({ label: "Reference value", colour: single ? 1 : "ink", shape: "circle", hollow: true });
+    }
+    marks.push(drawn.points);
+    const alarms = alarm.reduce((sum, one) => sum + one, 0);
+    const alarmed = drawn.points.rows.filter((k) => alarm[k] && Number.isFinite(x[k]));
+    if (alarmed.length) {
+      marks.push({ mark: "points", x: alarmed.map((k) => x[k]), y: alarmed.map((k) => y[k]), colour: "ink", shape: "square", area: alarmed.map(() => 3), hollow: true, quiet: true });
+      legend.push({ label: kind === "shewhart" ? "Outside the limits" : `${kind.toUpperCase()} alarm`, colour: "ink", shape: "square", hollow: true });
+    }
+    notes.push(...drawn.notes);
+    if (undated) notes.push(`${samplesOf(undated)} without a value in ${place.label} ${undated === 1 ? "is" : "are"} not drawn; the table has ${undated === 1 ? "it" : "them"}, last.`);
+    if (skipped.length) notes.push(`No chart for ${someOf(skipped)}: it needs two or more different values to begin with.`);
+
+    const hasResponse = dataset && (dataset.responseName || known.some(Number.isFinite) || model?.responseName);
+    const label = hasResponse ? `Predicted ${responseLabel({ responseName: dataset.responseName || model?.responseName, responseUnit: dataset.responseUnit })}` : isList(model) ? "Value" : "Prediction";
+    const { title, subtitle } = headings(name, options, { title: "Prediction trajectory", subtitle: [typeof model?.predict === "function" ? describePredictor(model) : "", dataset ? describeData(dataset) : `n = ${n}`].filter(Boolean).join("  ·  ") });
+    const each = (key) => (grouped ? charts.map((chart) => chart[key]) : charts[0][key]);
+    const firsts = groups.flatMap((group) => {
+      const at = Array.from({ length: membersOf.get(group).length }, (_, k) => starts.get(group) + k).find((k) => alarm[k]);
+      return at === undefined ? [] : [{ group, sample: named[at], time: x[at] }];
+    });
+    const { target: centre, scale } = charts[0];
+    const card = {
+      ewma: `EWMA λ = ${rounded(lambda, 6)}, limits ± ${rounded(limitMultiplier, 6)}  ·  ${counted(alarms, "alarm")}`,
+      cusum: `CUSUM k = ${rounded(allowance, 6)}, h = ${rounded(decisionInterval, 6)}  ·  ${counted(alarms, "alarm")}`,
+      shewhart: grouped ? counted(alarms, "alarm") : `Centre ${numberText(centre)}  ·  SD ${numberText(scale)}  ·  ${counted(alarms, "alarm")}`,
+    }[kind];
+    return {
+      figure: FORM,
+      kind: "trajectory",
+      title,
+      subtitle,
+      panels: [{
+        height: 340,
+        x: { label: place.label, domain: place.whole ? [0, n + 1] : roomy(rangeOf(x), 0.04), ...(place.whole && { whole: true }) },
+        y: { label, domain: roomy(rangeOf(y, known, statistics.lower, statistics.upper)) },
+        marks,
+      }],
+      legend,
+      ...(card && { card: [card] }),
+      ...withNote(notes),
+      says: `${label} of ${samplesOf(n)} over ${place.label}${rangeOf(y) ? `, from ${fromTo(y)}` : ""}${groups.length > 1 ? `, a line for each of ${groups.length} groups: ${someOf(groups, 7)}` : ""}${setting ? `; ${alarms ? `${counted(alarms, "alarm")}, the first ${firsts.length > 1 ? `of ${someOf(firsts.map(({ group, sample }) => `${group} at ${sample}`), 3)}` : `at ${firsts[0].sample}`}` : "no alarm"}` : ""}.`,
+      tables: [{ name: "Trajectory", columns: [
+        { name: "Sample", values: named },
+        { name: "Row", values: rows.map((i) => i + 1), quiet: true },
+        ...(grouped ? [{ name: "Group", values: rows.map((i) => of[i]) }] : []),
+        ...(place.whole ? [] : [{ name: place.label, values: x }]),
+        { name: "Predicted", values: y },
+        ...(dataset ? [{ name: "Reference", values: known }] : []),
+        ...(setting ? [{ name: "EWMA", values: statistics.ewma, quiet: kind !== "ewma" }, { name: "Lower limit", values: statistics.lower, quiet: kind === "cusum" }, { name: "Upper limit", values: statistics.upper, quiet: kind === "cusum" }, { name: "CUSUM above", values: statistics.positive, quiet: kind !== "cusum" }, { name: "CUSUM below", values: statistics.negative, quiet: kind !== "cusum" }, { name: "Alarm", values: alarm }] : []),
+      ] }],
+      info: {
+        timeColumn: place.whole ? "" : place.label, groups, chart: kind, numAlarms: alarms,
+        ...(setting && { target: each("target"), referenceScale: each("scale"), referenceCount: each("count"), skippedGroups: skipped, firstAlarms: firsts, lambda, limitMultiplier, allowance, decisionInterval }),
+      },
+    };
+  }
+
+  /** The samples that set a chart, as a Set of their places; null for none said. `reference`: true or false for each, or names or numbers from 1. */
+  function chosenRows(name, ids, reference) {
+    if (reference === undefined || reference === null || (isList(reference) && !reference.length)) return null;
+    const id = "patworks:plot:ChartReference";
+    const list = isList(reference) ? Array.from(reference) : [reference];
+    if (list.every((one) => typeof one === "boolean")) {
+      if (list.length !== ids.length) throw refuse("SHAPE_MISMATCH", `chartReference of ${name} needs true or false for each sample: ${ids.length}, not ${list.length}.`, id);
+      return new Set(list.flatMap((one, i) => (one ? [i] : [])));
+    }
+    const place = new Map(ids.map((one, i) => [one, i]));
+    return new Set(list.map((one) => {
+      const byName = place.get(String(one));
+      if (typeof one === "number") {
+        const byNumber = Number.isInteger(one) && one >= 1 && one <= ids.length ? one - 1 : undefined;
+        if (byNumber !== undefined && (byName === undefined || byName === byNumber)) return byNumber;
+        if (byName !== undefined && byNumber === undefined) throw refuse("INVALID_OPTION", `chartReference of ${name}: ${one} is the name of a sample: write it as text, "${one}".`, id);
+        if (byName !== undefined) throw refuse("INVALID_OPTION", `chartReference of ${name}: ${one} is the name of a sample, and the number of another, ${ids[byNumber]}: write names as text, or give true or false for each sample.`, id);
+      } else if (typeof one === "string" && byName !== undefined) return byName;
+      throw refuse("UNKNOWN_ID", `chartReference of ${name} has true or false for each sample, or names of samples (${someOf(ids, 3)}), or their numbers from 1 to ${ids.length}; got ${shown(one)}.`, id);
+    }));
+  }
+
   // Each on copies of what it is given, taken as it is called.
   return Object.fromEntries(Object.entries({
     spectra, scores, predicted,
@@ -4109,5 +4393,6 @@ export function functions({ Dataset, PatworksError, engineCall, fitSteps, format
     residuals, blandAltman, qq, residualDistribution, intervals, innerRelation,
     outlierMap, distances, latentDiagnostics, regressionInfluence, outlierTriage, influence, mccvOutliers,
     comparison, permutation, classScores, confusion, detectionPerformance,
+    trajectory,
   }).map(([name, make]) => [name, async (...given) => make(...given.map((value) => stable(value)))]));
 }

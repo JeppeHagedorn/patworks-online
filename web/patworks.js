@@ -20759,7 +20759,7 @@ export function writeMethodPerformanceReport(...args) {
 // ============================================================ end of later families
 
 // ============================================================ plots (wave 12)
-const plotPart = laterPart("The functions that make figures", () => import("./plots.js"), () => ({ Dataset, PatworksError, engineCall, fitSteps, formatG, modelInput, onlyOptions, pcr, pipeline, predictionMetrics: async (y, predictions) => metricsWith(await extras(), y, predictions), preparedRows, sameAxis, scoreEllipse, shown, stable }));
+const plotPart = laterPart("The functions that make figures", () => import("./plots.js"), () => ({ Dataset, PatworksError, engineCall, fitSteps, formatG, modelInput, onlyOptions, pcr, pipeline, predictionMetrics: async (y, predictions) => metricsWith(await extras(), y, predictions), preparedRows, residualControlChart, sameAxis, scoreEllipse, shown, stable }));
 /**
  * PATworks' plots (patworks.plot, patworks.plotting) as figures: each
  * plots.<name>(dataset or result, options) gives a promise of plain data, with
@@ -20801,5 +20801,6 @@ export const plots = Object.freeze({
   classScores: (...args) => viaPart(plotPart, "classScores", args, false),
   confusion: (...args) => viaPart(plotPart, "confusion", args, false),
   detectionPerformance: (...args) => viaPart(plotPart, "detectionPerformance", args, false),
+  trajectory: (...args) => viaPart(plotPart, "trajectory", args, false),
 });
 // ============================================================ end of plots
