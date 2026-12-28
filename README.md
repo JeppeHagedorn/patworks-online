@@ -7804,7 +7804,8 @@ const lab = pw.datasets.withReferences(spectra, files["lab.csv"], { response: ["
   alone), and what a model of one refuses is refused in the same words.
   Cross-validation, searches, nested validation, permutation tests and recipes
   take all four. They need every reference (`whereReferences()`), as in
-  PATworks, and `exportModel()` takes `pls()` alone of several so far.
+  PATworks. `exportModel()` writes `pcr()`, `mlr()` and `lssvm()` of several too,
+  as one program with a number for each.
   PATworks decomposes the spectra once for all responses, here it is done for
   each: three responses take three times as long in PCR, MLR and LS-SVM.
   Checked, beside the comparison with one response, against NumPy written from
@@ -8145,7 +8146,7 @@ const lab = pw.datasets.withReferences(spectra, files["lab.csv"], { response: ["
   `challengeModel` and `pw.plots.predicted` (which look at one: `response`),
   `pw.report` and the explanations
   (`pw.permutationImportance()` and its neighbours: say which with `response`), and a
-  `pls()` of several by `vipSelector`, `srSelector` and `exportModel` too, and it, `pcr()` and
+  `pls()` of several by `vipSelector` and `srSelector` too, one of `pls()`, `pcr()`, `mlr()` or `lssvm()` by `exportModel`, and `pls()`, `pcr()` and
   `mlr()` by `limitOfDetection`. `fitCLS()` and
   `fitPACLS()` take the responses of a dataset as the concentrations of as many
   components, under their names (with `pureSpectra` in the order of that library:
@@ -10859,7 +10860,7 @@ SNIPBaseline, RubberbandBaseline, IModPolyBaseline, BackgroundFit (one
 background, with a polynomial or no baseline), WaveletDenoiser, EISC, OPLEC, VSN, PoissonScaler,
 SpectralBandFeatures (the names of the bands are not in the file), the
 orthogonal filters (EPO, GLSW, DirectOrthogonalization, OPLSFilter, OSC; those
-that learn from the reference values only before a model of one response), the
+that learn from the reference values before a regression), the
 norms and the range (VectorNormalizer, RangeNormalizer), a peak or a band
 (PeakNormalizer, BandNormalizer), SubsetSNV, CenteredVectorNormalizer, PQN, RNV,
 IntensityConverter, NonNegativeClip, MinMaxScaler,
@@ -13081,9 +13082,8 @@ identifiers. Indices and fold numbers are 0-based.
 <!-- wave 8 models: end -->
 <!-- wave 9 export: start -->
 - `exportModel` / `exportBundle`:
-  - Python only; Java is refused. The models are PLS (of several responses too), PCR,
-    MLR, LS-SVM, SVR, SVMDA and PCA, as in PATworks (a PCR, an MLR or an LS-SVM of
-    several responses is refused); of steps without a model, those that
+  - Python only; Java is refused. The models are PLS, PCR, MLR and LS-SVM (of several
+    responses too), SVR, SVMDA and PCA, as in PATworks; of steps without a model, those that
     end in a PCA. Of the steps that PATworks exports, BEADS (there with
     `solver: "pcg"`) and FeatureModeScaler are refused by name.
   - The source is returned as text and the bundle as a map of file names to

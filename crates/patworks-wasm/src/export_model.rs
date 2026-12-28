@@ -6,10 +6,12 @@
 
 use super::models::PcaEstimator;
 use super::{js_error, matrix_of, JsError, MlrModel, PcrModel, Pls2Model, PlsModel};
-use patworks_core::export_model::{model_stages, Domain, Final, LimitMethod, Program, Schema};
+use patworks_core::export_model::{
+    joined, model_stages, Domain, Final, LimitMethod, Program, Schema,
+};
 use patworks_core::json::Value;
 use patworks_core::outliers::Latent;
-use patworks_core::preprocess::portable::decode;
+use patworks_core::preprocess::portable::{decode, encode, Stage};
 use wasm_bindgen::prelude::*;
 
 /// An exportable calibration and, once `setDomain` has run, its limits.
@@ -106,6 +108,25 @@ export_methods!(
     Program::of_scores
 );
 
+macro_rules! portable_methods {
+    ($($model:ident, $variant:ident;)*) => {
+        $(#[wasm_bindgen]
+        impl $model {
+            /// The model for `ExportProgram.ofMachine`: of several responses,
+            /// that of one of them.
+            pub fn portable(&self) -> Result<Vec<f64>, JsError> {
+                let stages = model_stages(Final::$variant(&self.0)).map_err(js_error)?;
+                Ok(encode(&stages))
+            }
+        })*
+    };
+}
+
+portable_methods!(
+    PcrModel, Pcr;
+    MlrModel, Mlr;
+);
+
 macro_rules! domain_methods {
     ($model:ident, |$m:ident| $width:expr, $latent:expr) => {
         #[wasm_bindgen]
@@ -157,7 +178,8 @@ domain_methods!(PcaEstimator, |m| m.pca.mean.len(), Latent::Pca(&m.pca));
 impl ExportProgram {
     /// A kernel model, `machine` its `portable()` (which may come from another
     /// module), behind the fitted preprocessing `stages` on raw rows of `width`
-    /// values. `classes`: the labels of a classifier as a JSON list of texts,
+    /// values; or the models of several responses, one after another, as one.
+    /// `classes`: the labels of a classifier as a JSON list of texts,
     /// else null.
     #[wasm_bindgen(js_name = ofMachine)]
     pub fn of_machine(
@@ -167,7 +189,14 @@ impl ExportProgram {
         classes: &str,
     ) -> Result<ExportProgram, JsError> {
         let mut stages = decode(stages).map_err(js_error)?;
-        stages.extend(decode(machine).map_err(js_error)?);
+        let mut models: Vec<Vec<Stage>> = vec![];
+        for stage in decode(machine).map_err(js_error)? {
+            match models.last_mut() {
+                Some(own) if !matches!(stage, Stage::Scale { .. }) => own.push(stage),
+                _ => models.push(vec![stage]),
+            }
+        }
+        stages.extend(joined(models).map_err(js_error)?);
         let mut program = Program::new(width, stages).map_err(js_error)?;
         if let Value::Array(names) = Value::parse(classes).map_err(js_error)? {
             let names = names.iter().map(|v| v.as_str().unwrap_or("").to_string());
@@ -175,6 +204,17 @@ impl ExportProgram {
         }
         Ok(ExportProgram {
             program,
+            domain: None,
+            reference: vec![],
+        })
+    }
+
+    /// The fitted preprocessing `stages` alone, on raw rows of `width` values.
+    #[wasm_bindgen(js_name = ofSteps)]
+    pub fn of_steps(stages: &[f64], width: usize) -> Result<ExportProgram, JsError> {
+        let stages = decode(stages).map_err(js_error)?;
+        Ok(ExportProgram {
+            program: Program::of_steps(width, stages).map_err(js_error)?,
             domain: None,
             reference: vec![],
         })
@@ -194,7 +234,7 @@ impl ExportProgram {
         let input = matrix_of(input, rows, input.len() as f64 / rows)?;
         let raw = matrix_of(raw, rows, self.program.width as f64)?;
         self.program
-            .check(&raw, &input, engine, None, abs_tol, rel_tol)
+            .check(&raw, &input, engine, self.domain.as_ref(), abs_tol, rel_tol)
             .map_err(js_error)
     }
 

@@ -3,7 +3,7 @@
 // file with the first call of one of them. No DOM.
 //
 // Port (first cut) of patworks.io.exportModel and patworks.io.exportBundle for
-// a fitted pls() (of one response or several), pcr(), mlr(), lssvm(), svr() or
+// a fitted pls(), pcr(), mlr() or lssvm() (of one response or several), svr() or
 // svmda() pipeline, a fitted pca() and fitted steps that end in one. The source is generated in the
 // extras module (patworks_core::export_model) from the fitted numbers alone:
 // no name or label of the data reaches it, and the unit of the axis only when
@@ -155,7 +155,8 @@ export function functions({ Dataset, FittedFeatureSchema, FittedPipeline, Patwor
       this.unfinished = fitted.doubts?.[0];
       const { kernel } = steps[steps.length - 1];
       const linear = kernel === "linear";
-      Object.assign(this, { steps, axis, axisUnit, trainIds, modelType, preprocessor, model, classes, outputs: classes?.length ?? 1, em: [], stopped: [] });
+      const { responseNames } = fitted; // (of an lssvm() of several)
+      Object.assign(this, { steps, axis, axisUnit, trainIds, modelType, preprocessor, model, classes, responseNames, outputs: (classes ?? responseNames)?.length ?? 1, em: [], stopped: [] });
       /** PATworks' SVM of the report and the manifest. */
       this.svm = {
         kernel,
@@ -196,12 +197,11 @@ export function functions({ Dataset, FittedFeatureSchema, FittedPipeline, Patwor
   /** What an export was given: patworks.js hands over what is no FittedPipeline in parts. */
   function asPipeline(given) {
     if (!given || typeof given !== "object" || !exportRows.get(given)?.parts) return given;
-    const { fitted, model } = given;
-    if (isSeveral(fitted)) return Object.assign(Object.create(Object.getPrototypeOf(fitted)), fitted, { model }); // (an lssvm() of several responses, which exportStages refuses)
+    const { fitted } = given;
     return fitted.modelType ? new FittedMachine(given) : new FittedScores(given);
   }
 
-  /** Whether `fitted` is a pipeline of several responses (responses.js), and how many outputs its program has: one for each, in their order, or one for each component. */
+  /** Whether `fitted` is a pipeline of several responses (responses.js; an lssvm() of them is a FittedMachine by now), and how many outputs its program has: one for each, in their order, or one for each component. */
   const isSeveral = (fitted) => Boolean(severalPart.now?.isFitted(fitted));
   const outputsOf = (fitted) => (isSeveral(fitted) ? fitted.responseNames.length : fitted.outputs ?? 1);
   const operationOf = (fitted) => (fitted instanceof FittedScores ? "transform" : fitted instanceof FittedMachine && fitted.classes ? "decision" : "predict");
@@ -228,10 +228,7 @@ export function functions({ Dataset, FittedFeatureSchema, FittedPipeline, Patwor
       throw notExported(what, name);
     }
     if (!fitted.model) throw new PatworksError("STALE_HANDLE", "This fitted pipeline was disposed.");
-    if (isSeveral(fitted) && fitted.modelType !== "pls1") {
-      if (["knnRegression", "KernelPLS", "LocallyWeightedPLS"].includes(fitted.modelType)) throw notExported(what, `a ${fitted.modelType} pipeline`); // (of one response neither)
-      throw exportFail("UnsupportedExport", `${what} writes a pls() of several responses, and no other model of several yet: fit one for each response, template.fit(data.response(${JSON.stringify(fitted.responseNames[0])})), and export these.`);
-    }
+    if (isSeveral(fitted) && !["pls1", "pcr", "mlr"].includes(fitted.modelType)) throw notExported(what, `a ${fitted.modelType} pipeline`); // (of one response neither)
     if (fitted instanceof FittedMachine) fitted.checked(allowTrainingData);
     let stages = isRefitted(fitted) ? null : new Float64Array(0);
     try {
@@ -379,7 +376,7 @@ export function functions({ Dataset, FittedFeatureSchema, FittedPipeline, Patwor
       operation: operationOf(fitted),
       numFeaturesIn: fitted.axis.length,
       numOutputs: outputsOf(fitted),
-      ...(isSeveral(fitted) ? { responseNames: fitted.responseNames.slice() } : {}), // (here alone: the source and the manifest hold no name)
+      ...(fitted.responseNames ? { responseNames: fitted.responseNames.slice() } : {}), // (here alone: the source and the manifest hold no name)
       sourceVersion: engine.version(),
       svm: fitted.svm ? { ...fitted.svm } : null,
       domain: domain && Object.fromEntries(Object.entries(domain).map(([key, value]) => [key[0].toLowerCase() + key.slice(1), value])),
@@ -392,7 +389,7 @@ export function functions({ Dataset, FittedFeatureSchema, FittedPipeline, Patwor
   /** How closely (absolute and relative) the exported arithmetic has to follow the engine on the calibration rows, whatever tolerance verify.py is given. */
   const EXPORT_TOLERANCE = 1e-10;
 
-  /** `use` the model of `fitted` as the extras module has it: one of several responses, and a PCA, is there already, and a machine has what stands for it. */
+  /** `use` the model of `fitted` as the extras module has it: one of several responses (those of pcr() and mlr() as one: ModelPerResponse), and a PCA, is there already, and a machine has what stands for it. */
   function withModel(fitted, use) {
     if (fitted instanceof FittedPipeline && !isSeveral(fitted)) return withExtrasModel(fitted, use);
     if (!fitted.model) throw new PatworksError("STALE_HANDLE", "This fitted pipeline was disposed.");
@@ -483,8 +480,9 @@ export function functions({ Dataset, FittedFeatureSchema, FittedPipeline, Patwor
    * the names are in the source as hexadecimal digits. Probabilities are not
    * exported.
    *
-   * A pls() of several responses gives predict() a number for each, in the
-   * order of report.responseNames; neither the source nor a bundle names them.
+   * A pls(), pcr(), mlr() or lssvm() of several responses gives predict() a
+   * number for each, in the order of report.responseNames; neither the source
+   * nor a bundle names them.
    *
    * alignment "positional" (the default) gives predict(row), which takes the
    * values in the order of the calibration and knows no axis. "strict" gives
@@ -601,7 +599,7 @@ export function functions({ Dataset, FittedFeatureSchema, FittedPipeline, Patwor
       "",
       `Call Calibration.${manifest.Operation} with ${manifest.NumFeaturesIn} ${inputs}${positional ? "" : " and their axis"} for ${outputs}.`,
       ...(positional ? [] : [`The axis is a dictionary: ${manifest.Operation}(row, {"XAxis": [the ${manifest.NumFeaturesIn} coordinates of the row]${unit ? ', "XAxisUnits": "their unit"' : ""}}), as FittedSchema in manifest.json has ${unit ? "them" : "it"}.`]),
-      ...(scores ? ["The outputs are the scores of a principal component analysis, the first component first."] : manifest.NumOutputs === 1 || manifest.SVM ? [] : ["The outputs are in the order of the responses of the model, which this folder does not name: ask the sender for it."]),
+      ...(scores ? ["The outputs are the scores of a principal component analysis, the first component first."] : manifest.NumOutputs === 1 || manifest.SVM?.Classes ? [] : ["The outputs are in the order of the responses of the model, which this folder does not name: ask the sender for it."]),
       "See verify.py for a complete calling example. Preserve the fitted channel units.",
       positional
         ? "This positional model cannot check channel identity. Verify order and units upstream against Axis and AxisUnit in manifest.json."

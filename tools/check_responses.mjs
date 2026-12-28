@@ -1565,7 +1565,8 @@ console.log("\nModels that learn each response by itself\n");
     const script = contract.scriptName(op);
     await refusal("a missing reference", () => template.fit(new pw.Dataset({ ...cal3, Y: cal3.Y.map((v, k) => (k === 13 ? NaN : v)) })), "NON_FINITE", `${script} needs a finite reference value of every response, and these rows lack one: C5. Leave them out with data.whereReferences().`);
     await refusal("one row", () => template.fit(cal3.take([0])), op === "pcr" ? "COMPONENTS_UNAVAILABLE" : (await errorOf(() => template.fit(cal3.take([0]).response(names[0]))))?.code, (await errorOf(() => template.fit(cal3.take([0]).response(names[0]))))?.message);
-    await refusal("exportModel()", () => pw.exportModel(all), "UNSUPPORTED_EXPORT", op === "knnRegression" ? "exportModel() takes a fitted pls(), pcr(), mlr(), lssvm(), svr() or svmda() pipeline, or a fitted pca(), alone or as the last of fitSteps(); a knnRegression pipeline cannot be exported." : 'exportModel() writes a pls() of several responses, and no other model of several yet: fit one for each response, template.fit(data.response("Glucose")), and export these.');
+    if (op === "knnRegression") await refusal("exportModel()", () => pw.exportModel(all), "UNSUPPORTED_EXPORT", "exportModel() takes a fitted pls(), pcr(), mlr(), lssvm(), svr() or svmda() pipeline, or a fitted pca(), alone or as the last of fitSteps(); a knnRegression pipeline cannot be exported.");
+    else holds("exportModel()", same(await pw.exportModel(all, { allowTrainingData: true }).then(({ report }) => [report.numOutputs, report.responseNames]), [3, names])); // (its numbers: tools/check_export.mjs)
     if (all.coef) {
       const variance = [0.04, 1e-6, 900];
       const cv_ = await pw.crossValidate(template, cal3, options);

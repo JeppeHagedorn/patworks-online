@@ -185,6 +185,27 @@ export function functions({ checkFoldGroups, checkSplitGroups, classMetric, Clas
       return this.each[target - 1].sampleDiagnostics(X, rows, own(Y), others, otherRows, own(otherY), confidence, 1, ...given, Y);
     }
 
+    /** The models one after another, for an exported program of them all (`ExportProgram.ofMachine`). */
+    portable() {
+      const parts = this.each.map((model) => model.portable());
+      const all = new Float64Array(parts.reduce((count, part) => count + part.length, 0));
+      parts.reduce((at, part) => (all.set(part, at), at + part.length), 0);
+      return all;
+    }
+
+    exportProgram(stages, width) {
+      return xengine().ExportProgram.ofMachine(stages, width, this.portable(), "null");
+    }
+
+    /** Of pcr(): the limits are of the spectra alone, and those of any response's model. */
+    exportDomain(...given) {
+      this.each[0].exportDomain(...given);
+    }
+
+    exportCheck(program, X, raw, rows, abs, rel) {
+      program.check(X, raw, rows, this.predict(X, rows, this.each[0].numComponents), abs, rel);
+    }
+
     /** `details` of an lssvm(): what all share, and perResponse. */
     details() {
       const all = this.each.map((model) => JSON.parse(model.details()));

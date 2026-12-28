@@ -483,8 +483,65 @@ impl Schema {
     }
 }
 
-/// An exportable calibration: the stages of the whole pipeline (the last two
-/// are the model's) on rows of `width` values.
+/// The stages of one model with every output of `models`, each of one output
+/// (or more) of its own on the same scaled rows: what PCR, MLR and LS-SVM learn
+/// of several responses.
+pub fn joined(models: Vec<Vec<Stage>>) -> Result<Vec<Stage>> {
+    let differ = || invalid("The models of the responses do not share their rows.");
+    let mut models = models.into_iter();
+    let mut all = models.next().ok_or_else(differ)?;
+    for own in models {
+        let ([scaling, model], [same, next]) = (&mut all[..], &own[..]) else {
+            return Err(differ());
+        };
+        if scaling != same {
+            return Err(differ());
+        }
+        match (model, next) {
+            (
+                Stage::Linear { bias, gain, coef },
+                Stage::Linear {
+                    bias: b,
+                    gain: g,
+                    coef: c,
+                },
+            ) => {
+                bias.extend(b);
+                gain.extend(g);
+                coef.extend(c);
+            }
+            (
+                Stage::Kernel {
+                    spec,
+                    centers,
+                    coef,
+                    bias,
+                    gain,
+                    mean,
+                },
+                Stage::Kernel {
+                    spec: s,
+                    centers: rows,
+                    coef: c,
+                    bias: b,
+                    gain: g,
+                    mean: m,
+                },
+            ) if spec == s && centers == rows => {
+                coef.extend(c);
+                bias.extend(b);
+                gain.extend(g);
+                mean.extend(m);
+            }
+            _ => return Err(differ()),
+        }
+    }
+    Ok(all)
+}
+
+/// An exportable calibration: the stages of the whole pipeline on rows of
+/// `width` values. The last two are the model's, unless it is fitted
+/// preprocessing alone ([`Program::of_steps`]).
 #[derive(Clone, Debug)]
 pub struct Program {
     pub width: usize,
@@ -495,6 +552,8 @@ pub struct Program {
     scores: bool,
     /// The outputs are the decision values of these classes.
     classes: Option<Vec<String>>,
+    /// The outputs are the preprocessed row: no model follows the steps.
+    spectra: bool,
 }
 
 /// Whether `stage` begins a step of the pipeline: the ends that are set to 0
@@ -998,6 +1057,29 @@ fn apply(stages: &[Stage], x: Vec<f64>, noise: &mut Option<Noise>) -> Option<Vec
 
 impl Program {
     pub fn new(width: usize, stages: Vec<Stage>) -> Result<Program> {
+        let own = |stage: &Stage| matches!(stage, Stage::Kernel { .. } | Stage::Votes(_));
+        let program = Program::chained(width, stages)?;
+        let stages = &program.stages;
+        if model_of(stages).is_none_or(|at| stages[..at].iter().any(own)) {
+            return Err(invalid("The last stages must be the model's."));
+        }
+        Ok(program)
+    }
+
+    /// The program of fitted preprocessing alone: its operation is `transform`
+    /// and gives the row as the steps leave it (`exportPlan` of a Pipeline or
+    /// a transformer without a model).
+    pub fn of_steps(width: usize, stages: Vec<Stage>) -> Result<Program> {
+        let own = |stage: &Stage| matches!(stage, Stage::Kernel { .. } | Stage::Votes(_));
+        let mut program = Program::chained(width, stages)?;
+        if program.stages.iter().any(own) {
+            return Err(invalid("The steps hold a model."));
+        }
+        program.spectra = true;
+        Ok(program)
+    }
+
+    fn chained(width: usize, stages: Vec<Stage>) -> Result<Program> {
         // The widths have to chain from the raw row to the outputs.
         let mut p = width;
         for (k, stage) in stages.iter().enumerate() {
@@ -1174,16 +1256,13 @@ impl Program {
             }
             p = width_after(stage, p);
         }
-        let own = |stage: &Stage| matches!(stage, Stage::Kernel { .. } | Stage::Votes(_));
-        if model_of(&stages).is_none_or(|at| stages[..at].iter().any(own)) {
-            return Err(invalid("The last stages must be the model's."));
-        }
         Ok(Program {
             width,
             stages,
             schema: None,
             scores: false,
             classes: None,
+            spectra: false,
         })
     }
 
@@ -1211,7 +1290,7 @@ impl Program {
     fn operation(&self) -> &'static str {
         if self.classes.is_some() {
             "decision"
-        } else if self.scores {
+        } else if self.scores || self.spectra {
             "transform"
         } else {
             "predict"
@@ -1232,8 +1311,15 @@ impl Program {
         matches!(self.stages.first(), Some(Stage::Impute(_)))
     }
 
-    /// How many outputs a row has: one for each response.
+    /// How many outputs a row has: one for each response, or for each variable
+    /// that the steps leave.
     pub fn outputs(&self) -> usize {
+        if self.spectra {
+            return self
+                .stages
+                .iter()
+                .fold(self.width, |p, s| width_after(s, p));
+        }
         match self.stages.last() {
             Some(Stage::Linear { bias, .. } | Stage::Kernel { bias, .. }) => bias.len(),
             Some(Stage::Votes(classes)) => *classes,
@@ -1300,7 +1386,8 @@ impl Program {
     ///
     /// `raw` holds the calibration rows unprocessed, `input` what the engine
     /// makes of them as model input, and `engine` its predictions, those of
-    /// several responses row by row. The whole
+    /// several responses row by row (of steps alone both are the preprocessed
+    /// rows). The whole
     /// program runs on every row, `assess` included when there are limits.
     /// Every value has to agree within `abs_tol + rel_tol * largest`,
     /// `largest` being the largest value of its kind: the engine's own
@@ -1322,16 +1409,18 @@ impl Program {
         abs_tol: f64,
         rel_tol: f64,
     ) -> Result<()> {
-        let model = model_of(&self.stages).map(|at| &self.stages[at]);
-        let Some(Stage::Scale { center, .. }) = model else {
-            return Err(invalid("The last stages must be the model's."));
-        };
         let outputs = self.outputs();
+        let model = model_of(&self.stages).map(|at| &self.stages[at]);
+        let seen = match model {
+            _ if self.spectra => outputs,
+            Some(Stage::Scale { center, .. }) => center.len(),
+            _ => return Err(invalid("The last stages must be the model's.")),
+        };
         let rows = engine.len() / outputs;
         if rows == 0
             || engine.len() != rows * outputs
             || (raw.rows, raw.cols) != (rows, self.width)
-            || (input.rows, input.cols) != (rows, center.len())
+            || (input.rows, input.cols) != (rows, seen)
             || domain.is_some_and(|d| d.calibration.len() != rows)
         {
             return Err(invalid("The calibration rows do not fit the model."));
@@ -1385,7 +1474,9 @@ impl Program {
                 let error = (output - expected).abs();
                 if error.is_nan() || error > tolerance || rounding.is_nan() || rounding > tolerance
                 {
-                    let (kind, value) = if self.scores {
+                    let (kind, value) = if self.spectra {
+                        ("variable", "value")
+                    } else if self.scores {
                         ("component", "score")
                     } else if self.classes.is_some() {
                         ("class", "decision value")
@@ -1409,7 +1500,8 @@ impl Program {
                     return Err(Error::new(
                         "patworks:io:UnsupportedExport",
                         format!(
-                            "The model is too ill-conditioned to export: on calibration row {i} (0-based){which} the exported arithmetic gives {output} and the engine {expected}, and rounding alone can move such a {value} by about {rounding:.1e} (at most {tolerance:.1e} is accepted). {} Nothing was exported.",
+                            "{} too ill-conditioned to export: on calibration row {i} (0-based){which} the exported arithmetic gives {output} and the engine {expected}, and rounding alone can move such a {value} by about {rounding:.1e} (at most {tolerance:.1e} is accepted). {} Nothing was exported.",
+                            if self.spectra { "The steps are" } else { "The model is" },
                             self.cause(raw.row(i), input.row(i), k, tolerance)
                         ),
                     ));
@@ -1485,8 +1577,10 @@ impl Program {
     fn cause(&self, raw: &[f64], input: &[f64], which: usize, tolerance: f64) -> String {
         // A divisor that is itself rounding: the program against itself with
         // noise, up to each scaling.
-        let Some(model) = model_of(&self.stages) else {
-            return String::new();
+        let model = match model_of(&self.stages) {
+            _ if self.spectra => self.stages.len(),
+            Some(model) => model,
+            None => return String::new(),
         };
         let mut noise = Some(Noise(0x2545_f491_4f6c_dd1d));
         let mut columns: Vec<usize> = (0..self.width).collect();
@@ -1620,10 +1714,15 @@ impl Program {
             }
         }
         let top = largest(raw.iter().copied().filter(|v| v.is_finite()));
+        let fewer = if self.spectra {
+            ""
+        } else {
+            ", or use fewer components"
+        };
         let amplifies = format!(
-            "The preprocessing amplifies rounding: the spectrum has values up to {top:.1e}, and what varies in it is small beside them, so too few digits remain. Subtract the constant baseline from the spectra before fitting, or use fewer components."
+            "The preprocessing amplifies rounding: the spectrum has values up to {top:.1e}, and what varies in it is small beside them, so too few digits remain. Subtract the constant baseline from the spectra before fitting{fewer}."
         );
-        let Stage::Scale { center, scale } = &self.stages[model] else {
+        let Some(Stage::Scale { center, scale }) = self.stages.get(model) else {
             return amplifies;
         };
         // The outputs of the model that count: those of every machine for a vote.
@@ -2127,18 +2226,16 @@ impl Program {
             });
             width = width_after(stage, width);
         }
-        let last = run.split_off(run.len() - 2);
         let operation = self.operation();
         let outer = [operation, "_ordered"][aligned];
         let mut entry = outer;
         if domain.is_some() {
+            let last = run.split_off(run.len() - 2);
             // The exact prefix once, for the output and the diagnostics.
             out += &python::FINISH.replace("@OUTER@", outer);
             out += &last.concat();
             out += "    return x\n";
             entry = "_prepare";
-        } else {
-            run.extend(last);
         }
         out += &python::ENTRY.replace("@ENTRY@", entry);
         out += if self.accepts_missing() {

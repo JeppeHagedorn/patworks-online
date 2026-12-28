@@ -21,7 +21,7 @@
 //    source, that probes change neither source nor limits, that a model or
 //    bundle whose arithmetic would differ from the engine's is refused, and
 //    that a damaged bundle fails;
-//    and a pls() of several responses, whose program gives a list of outputs:
+//    and a pls(), pcr(), mlr() or lssvm() of several responses, whose program gives a list of outputs:
 //    ExportBundleTest's own two, and three against the NumPy reference
 //    responses_reference.json (tools/make_responses_reference.py);
 // 4. the file of the two functions (web/model-export.js): it loads with the
@@ -1566,6 +1566,50 @@ console.log("Several responses");
     check("exportModel and exportBundle give the same source", again.source === bundle.files["Calibration.py"]);
     await refused("the rows of another fit", () => pw.exportModel(model, { calibration: three.take([1, 0, ...Array.from(three.ids.keys()).slice(2)]) }), "NOT_CALIBRATION", "patworks:diagnostics:InfluenceCalibrationOnly");
   }
+  // pcr(), mlr() and lssvm() learn each response by itself: one program of them all (exportPlan.m and exportSVM.m, NumResponses outputs).
+  const asked = (source, name = "predict") => call(source, test.map((r) => [name, list(r)])).map((o) => o.value);
+  for (const [k, c] of n.separate.pcr.entries()) {
+    const model = await pw.pipeline(pw.pcr({ components: n.components, fitIntercept: c.fitIntercept, scale: c.scale })).fit(three);
+    const { files: made, manifest: its, report: said } = await pw.exportBundle(model, test, c.fitIntercept ? { calibration: three } : { calibration: three, limitMethod: "percentile" });
+    passes(`pcr() ${k} of three responses`, made, [`PASS reference.tsv (${test.length} rows)`]);
+    const out = asked(made["Calibration.py"], "assess");
+    near(`pcr() ${k}: Python predictions equal NumPy's`, out.flatMap((o) => o.output), c.path.at(-1));
+    const { calibration: rows, ...alone } = await pw.exportModel(await pw.pipeline(pw.pcr({ components: n.components, fitIntercept: c.fitIntercept, scale: c.scale })).fit(three.response(1)), { calibration: three, limitMethod: c.fitIntercept ? "parametric" : "percentile" });
+    const one = asked(alone.source, "assess");
+    check(`pcr() ${k}: limits, T2, Q and leverage are those of a model of one response`, JSON.stringify(said.domain) === JSON.stringify(alone.report.domain) && out.every((o, i) => ["t2", "q", "leverage"].every((key) => o[key] === one[i][key])));
+    check(`pcr() ${k}: its outputs in the report, no name in a file`, its.NumOutputs === 3 && said.responseNames.join() === n.responseNames.join() && !Object.values(made).some((text) => text.includes(n.responseNames[0])) && made["README.md"].includes("in the order of the responses of the model"));
+  }
+  await refused("a pcr() without intercept has no parametric limit, of several either", async () => pw.exportModel(await pw.pipeline(pw.pcr({ components: 2, fitIntercept: false })).fit(three), { calibration: three }), "UNSUPPORTED_MODEL", "patworks:io:ExportLimit");
+  for (const [k, c] of n.separate.mlr.entries()) {
+    const select = c.channels.length === n.channels ? [] : [pw.selectFeatures({ features: c.channels })];
+    const model = await pw.pipeline(...select, pw.mlr({ fitIntercept: c.fitIntercept, scale: c.scale })).fit(three);
+    const made = await pw.exportBundle(model, test);
+    passes(`mlr() ${k} of three responses`, made.files, [`PASS reference.tsv (${test.length} rows)`]);
+    near(`mlr() ${k}: Python predictions equal NumPy's`, asked(made.files["Calibration.py"]).flat(), c.predictions);
+    if (!k) await refused("mlr() has no limits, of several either", () => pw.exportModel(model, { calibration: three }), "UNSUPPORTED_MODEL", "patworks:io:ExportDomain");
+  }
+  for (const [k, c] of n.separate.lssvm.entries()) {
+    const machine = await pw.pipeline(pw.lssvm({ kernel: c.kernel, gamma: c.gamma, kernelScale: c.kernelScale, scale: c.scale, degree: c.degree })).fit(three);
+    const linear = c.kernel === "linear";
+    if (!linear) await refused(`lssvm() ${k} of three responses holds spectra`, () => pw.exportModel(machine), "TRAINING_DATA_EXPORT", "patworks:io:TrainingDataExport");
+    const made = await pw.exportBundle(machine, test, linear ? {} : { allowTrainingData: true });
+    passes(`lssvm() ${k} (${c.kernel}) of three responses`, made.files, [`PASS reference.tsv (${test.length} rows)`]);
+    near(`lssvm() ${k}: Python predictions equal NumPy's`, asked(made.files["Calibration.py"]).flat(), c.predictions);
+    check(`lssvm() ${k}: the report, and each spectrum once`, made.report.svm.containsFittedSpectra === !linear && made.report.numOutputs === 3 && made.report.responseNames.length === 3 && made.files["README.md"].includes("in the order of the responses of the model") && (linear || made.files["Calibration.py"].match(/_CENTERS = /g).length === 1));
+    if (k) continue;
+    const waits = pw.exportModel(machine, { allowTrainingData: true });
+    const { each } = machine.model;
+    machine.dispose();
+    check("... disposed after the call it is exported, and its engine's objects are free", (await waits).source === made.files["Calibration.py"] && each.every((model) => model.__wbg_ptr === 0));
+    await refused("... and refused by the next", () => pw.exportModel(machine, { allowTrainingData: true }), "STALE_HANDLE");
+  }
+  for (const [name, last] of [["pcr()", pw.pcr({ components: 3 })], ["mlr()", pw.mlr()], ["lssvm()", pw.lssvm({ kernel: "linear" })]]) {
+    // Steps that learn from all three responses, before it.
+    const made = await pw.exportBundle(await pw.pipeline(pw.snv(), pw.osc({ numComponents: 1 }), pw.covSelSelector({ topK: 6 }), last).fit(three), test);
+    passes(`snv(), osc() and covSelSelector() before ${name} of three`, made.files, [`PASS reference.tsv (${test.length} rows)`]);
+  }
+  await refused("knnRegression() of several, as of one", async () => pw.exportModel(await pw.pipeline(pw.knnRegression()).fit(three)), "UNSUPPORTED_EXPORT", "patworks:io:UnsupportedExport");
+
   const [kept] = n.steps.covSel;
   const chosen = await pw.pipeline(pw.covSelSelector({ topK: kept.topK }), pw.pls({ components: n.steps.components })).fit(three);
   const few = await pw.exportModel(chosen, { calibration: three });
