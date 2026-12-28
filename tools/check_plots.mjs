@@ -1081,6 +1081,29 @@ console.log("\nplots.predicted(): what it says, and what it refuses\n");
   await told("a response that is not there", () => pw.plots.predicted(model, both, { response: "Starch" }), /^UNKNOWN_RESPONSE.*Fat, Water/);
   await told("... by place", () => pw.plots.predicted(model, both, { response: 2 }), /^UNKNOWN_RESPONSE.*There is no response 2, counted from 0/);
   await told("a dataset of a response that the model does not predict", () => pw.plots.predicted(model, new pw.Dataset({ ...one, responseName: "Starch" })), /^RESPONSE_MISMATCH: The predictions are of 2 responses \("Fat", "Water"\)/);
+  await told("... with how to call it so, and no option that would not help", () => pw.plots.predicted(model, new pw.Dataset({ ...one, responseName: "Starch" })), /none of them\. The data have no reference values of any of them\. If .* new pw\.Dataset\(\{ \.\.\.data, responseName: "Fat" \}\)\./);
+  const starch = new pw.Dataset({ ...both, responseNames: ["Fat", "Starch"] });
+  await told("a model of one response that the data do not have", () => pw.plots.predicted(alone, starch), /^RESPONSE_MISMATCH: The predictions are of Water, .* of Fat\. The data have no reference values of it\. If .* \.\.\.data\.response\(name\), responseName: "Water" \}\)\./);
+  await told("... data of one other response", () => pw.plots.predicted(alone, new pw.Dataset({ ...one, responseName: "Starch" })), /^RESPONSE_MISMATCH: (?!.*option response)/);
+  is("... and with that name it is drawn", await drawnBy(alone, new pw.Dataset({ ...starch.response("Starch"), responseName: "Water" })), await drawnBy(alone, one));
+  for (const which of [["Fat", "Water"], [1], { name: "Fat" }, true]) await told(`response: ${JSON.stringify(which)}`, () => pw.plots.predicted(model, both, { response: which }), /^INVALID_OPTION: response of plots\.predicted\(\) is the name of one response, or its place/);
+  {
+    // Two names that differ in capitals alone, and an accent written as one character and as two
+    const named = (names) => new pw.Dataset({ ...both, responseNames: names });
+    const twins = named(["CO", "Co"]);
+    const ofTwins = await pw.pipeline(pw.pls({ components: 2 })).fit(twins);
+    const first = [inOrder.map((i) => both.Y[2 * i]), inOrder.map((i) => fittedValues[2 * i])];
+    is("several responses: of CO and Co each by its name, by its place and by itself", await Promise.all([[twins, { response: "CO" }], [twins, { response: 0 }], [twins, { response: "Co" }], [twins, { response: 1 }], [twins.response("Co"), {}]].map(([d, options]) => drawnBy(ofTwins, d, options))), [first, first, wanted(fittedValues), wanted(fittedValues), wanted(fittedValues)]);
+    is("... in a second dataset too", (await pw.plots.predicted(ofTwins, twins, twins.response(["Co", "CO"]), { response: 1 })).info.metrics.map(({ rmse }) => rmse), Array(2).fill((await pw.plots.predicted(model, one)).info.metrics[0].rmse));
+    is("... and as the colours", Array.from((await pw.plots.predicted(ofTwins, twins, { colorBy: "Co" })).panels[0].marks[1].values), Array.from(one.y));
+    await told("a name that could be either", () => pw.plots.predicted(ofTwins, twins, { response: "co" }), /^UNKNOWN_RESPONSE.*CO, Co/);
+    await told("... of the data, with no option that says it again", () => pw.plots.predicted(ofTwins, new pw.Dataset({ ...one, responseName: "co" })), /^RESPONSE_MISMATCH: (?!.*option response).*new pw\.Dataset/);
+    const ofCO = await pw.pipeline(pw.pls({ components: 2 })).fit(twins.response("CO"));
+    await told("a model of CO beside data of both, of which Co is asked for", () => pw.plots.predicted(ofCO, twins, { response: 1 }), /^RESPONSE_MISMATCH: The predictions are of CO, .* of Co\. .*\{ response: "CO" \}/);
+    const ofAccent = await pw.pipeline(pw.pls({ components: 2 })).fit(named(["Fat", "S\u00e4ure"]));
+    is("several responses: an accent written in two ways is one name", await Promise.all([drawnBy(ofAccent, named(["Fat", "Sa\u0308ure"]), { response: 1 }), drawnBy(ofAccent, named(["Fat", "Sa\u0308ure"]), { response: "S\u00e4ure" })]), [wanted(fittedValues), wanted(fittedValues)]);
+    is("... of a model of one response too", await drawnBy(await pw.pipeline(pw.pls({ components: 2 })).fit(named(["Fat", "S\u00e4ure"]).response(1)), named(["Fat", "Sa\u0308ure"]).response(1)), await drawnBy(alone, one));
+  }
   await told("values that are not two for each sample", () => pw.plots.predicted({ ...swapped, values: swapped.values.slice(1) }, both), /^SHAPE_MISMATCH: .* of 2 responses/);
   const { xScores, explainedYVarianceRatio: [share] } = await model.latentVariables();
   const { panels: [{ x, marks }] } = await pw.plots.scores(model, both);
