@@ -709,6 +709,21 @@ async function leaks(run) {
   check("... one corrected on calibration samples is not", !said(await evidence((await engine.correctBias(fit, cal.take(range(0, 10)))).model, cal, test, hidden), "test samples in the fit"));
   check("... and of one that keeps its ids alone the report says that it cannot tell", /^The calibration set and the test set share 12 IDs .*cannot tell which/.test(said(await evidence(half, cal, test, hidden), "test samples in the fit")));
 
+  // A row of cal that differs from the row of the fit is not for that a test sample.
+  const holed = new Dataset({ ...cal, X: cal.X.map((v, k) => (k === 65 || k === 700 ? NaN : v)) });
+  const filling = await pipeline(pls({ components: 2, missingX: "em" })).fit(holed);
+  const [later, laterShown] = [await evidence(filling, cal, test, hidden), await evidence(filling, cal, test)];
+  check("... a gap of cal that was filled after the fit: not the rows of the fit, and no test sample; also while held back", [later, laterShown].every((e) => /^These are not the rows the model was fitted on/.test(said(e, "rows of the fit")) && !said(e, "test samples in the fit")) && later.heldBack, sentences(laterShown));
+  const treated = new Dataset({ ...cal, X: cal.X.map((v, k) => (k < 120 ? v * 1.5 : v)) });
+  const changed = await template.fit(treated);
+  const asked = said(await evidence(changed, cal, test), "test samples in the fit");
+  check("... rows of another treatment: that nothing tells which they are is said, and not that they are test samples", asked === "The model was fitted on 2 rows with the IDs of test samples (1, 2) and with spectra that neither set has: the report cannot tell whether those are other samples with these IDs, or the same ones with a changed spectrum.", asked);
+  const toldSo = await refusal(() => evidence(changed, cal, test, hidden));
+  check("... ... and refused while held back, with what to do", /cannot tell whether those are test samples, and the results of the test set are held back: give cal as the model was fitted on it/.test(toldSo) && !/7654/.test(toldSo), toldSo);
+  const patched = new Dataset({ ...test, X: test.X.map((v, k) => (k === 65 ? NaN : v)) });
+  const onPatched = await pipeline(pls({ components: 2, missingX: "em" })).fit(patched);
+  check("... a test sample whose gap was filled after the fit is one still", /^The model was fitted on 12 rows with the IDs of test samples/.test(said(await evidence(onPatched, cal, test), "test samples in the fit")) && /held back/.test(await refusal(() => evidence(onPatched, cal, test, hidden))));
+
   // With few variables equal values can be chance, but not under one ID.
   const narrow = (d) => d.window(d.axis[20], d.axis[29]);
   const [few, fewTest] = [narrow(batchCal), narrow(twins[1])];
@@ -880,6 +895,8 @@ const beerPage = await engine.report.calibration(beerFit, beerCal, beerTest, bee
     pcr: [await fitted(engine.pcr({ components: 3 })), cal, test, ["PCR (3 components)"]],
     mlrThreeVariables: [await fitted(engine.mlr(), three(cal)), three(cal), three(test), ["on every new sample", "variable profiles have 3 variables", "T² and Q are not available for this model"], ["every new spectrum"]],
     svr: [await fitted(engine.svr({ kernel: "rbf" })), cal, test, ["SVR"]],
+    randomForest: [await fitted(engine.randomForestRegressor({ numTrees: 10 })), cal, null, ["RandomForest", "numTrees: 10", "T² and Q are not available for this model"]],
+    gradientBoosting: [await fitted(engine.gradientBoostingRegressor({ numTrees: 10, validationFraction: 0.2 }), cal, snv()), cal, test, ["SNV + GradientBoosting", "validationFraction: 0.2"]],
     knn: [await fitted(engine.knnRegression({ neighbors: 3 })), cal, test, ["KNN", "neighbors: 3"]],
     gaussianProcess: [await fitted(engine.gaussianProcess({ optimize: false })), cal, test, ["GaussianProcess", "optimize: false"]],
     kernelPLS: [await fitted(engine.kernelPls({ components: 2 })), cal, test, ["KernelPLS (2 components)"]],
@@ -1035,6 +1052,12 @@ async function inCell(record, run) {
   }
   const used = await inCell(blindPage, () => make(null, { confirmation: false }, all));
   check("hidden samples in cal that the script says are others: made, with a flag", flagged(used) === 1 && /The page hides the results of samples with the IDs of 12 calibration rows/.test(said(used, "hidden by the page")));
+  const learntIt = [(await engine.correctBias(batchFit, twins[1])).model, await template.fit(all)];
+  for (const [k, what] of ["corrected on hidden samples", "fitted on them too"].entries()) {
+    const each = await inCell(blindPage, async () => [await make(null, { confirmation: false }, batchCal, learntIt[k]), await make(null, shownNow, batchCal, learntIt[k])]);
+    check(`a model ${what}, without a test set, that the script says is of others: made, with a flag`, each.every((report) => flagged(report) === 1 && /The page hides the results of samples with the IDs of 12 rows that this model has learnt from \(S29, /.test(said(report, "hidden by the page")) && html0(report).includes("that this model has learnt from")), said(each[0], "hidden by the page"));
+  }
+  check("... and no flag for a model of calibration samples alone", (await inCell(blindPage, async () => flagged(await make(null, { confirmation: false })) + flagged(await make(null, shownNow)))) === 0);
   const forged = await inCell(blindPage, async () => [await make(twins[1], { confirmation: { ...blindPage, hidden: null } }), await make(twins[1], { confirmation: { ...blindPage, hidden: { ids: [], shown: [] }, exposures: [] } })]);
   check("a changed copy of the page's record does not stand in for it, nor does its log", forged.every((report) => report.heldBack && blockOf(report.html, "Entries of the log (1)")));
 
@@ -1090,7 +1113,8 @@ console.log("\nDeliberate faults in the evidence\n");
     "the name of the test set on the page": await leaksWith('name: forModel ? name : ""', "name"),
     "the page's record unread": await (async () => ((await inCell(pageRecord(twins[0].ids, [batchCal]), async () => (await reportsWith("ofPage(globalThis.confirmation) ?? ofPage(option)", "ofPage(option)")).calibration(batchFit, batchCal, twins[1]))).heldBack ? [] : ["shown"]))(),
     "samples known by their ID alone": await (async () => ((await inCell(pageRecord(["X1"], [batchCal]), async () => (await reportsWith("k !== undefined && parts[part].marks[k] === mark", "k !== undefined")).calibration(batchFit, batchCal, new Dataset({ ...twins[1], ids: batchCal.ids.slice(0, 12), samples: null })))).heldBack ? [] : ["shown"]))(),
-    "a test set that lends its IDs to a model": await (async () => { const number = (d) => new Dataset({ ...d, samples: null, ids: d.ids.map((_, i) => String(i + 1)) }); const [cal, test] = [number(batchCal), number(twins[1])]; return (await refusal(async () => (await reportsWith("|| (data && !sameSpectrum(data, i, cal, atCal(id)))", "")).calibration(await template.fit(test), cal, test, hidden))) === "no error" ? ["accepted"] : []; })(),
+    "a row of cal whose gap was filled taken for a test sample": await (async () => { const number = (d) => new Dataset({ ...d, samples: null, ids: d.ids.map((_, i) => String(i + 1)) }); const [cal, test] = [number(batchCal), number(twins[1])]; const holed = new Dataset({ ...cal, X: cal.X.map((v, k) => (k === 65 ? NaN : v)) }); return (await refusal(async () => (await reportsWith("(is(sameButForGaps, row, cal, atCal) && !is(sameSpectrum, row, test, atTest))", "false")).calibration(await pipeline(pls({ components: 2, missingX: "em" })).fit(holed), cal, test, hidden))) === "no error" ? [] : ["refused"]; })(),
+    "a test set that lends its IDs to a model": await (async () => { const number = (d) => new Dataset({ ...d, samples: null, ids: d.ids.map((_, i) => String(i + 1)) }); const [cal, test] = [number(batchCal), number(twins[1])]; return (await refusal(async () => (await reportsWith("(row.data ? is(sameSpectrum, row, cal, atCal) || (is(sameButForGaps, row, cal, atCal) && !is(sameSpectrum, row, test, atTest)) : atCal(row.id) !== undefined)", "atCal(row.id) !== undefined")).calibration(await template.fit(test), cal, test, hidden))) === "no error" ? ["accepted"] : []; })(),
     "what a step says of the test rows": await (async () => (/7654/.test(timeless(await (await reportsWith('text: heldBack ? "there are warnings, which are not given while the test results are held back" : text', "text")).calibration(Object.assign(await template.fit(batchCal), { predict: async (d) => Object.freeze({ ...(await batchFit.predict(d)), warnings: [String(d.groups?.[5])] }) }), batchCal, twins[1], hidden))) ? ["a warning"] : []))(),
   });
   for (const [what, list] of Object.entries(found)) check(`found: ${what}`, list.length > 0);
@@ -1207,7 +1231,7 @@ function grown(sizes, more = {}, { apart = 1, from = 0 } = {}) {
   // The cases of ReportRobustnessTest.m for the classifiers that are here; its missing labels cannot be made (a dataset has all or none).
   const three = grown([16, 16, 16]);
   const [cal3, test3] = [0, 1].map((odd) => three.take(range(0, 48).filter((i) => i % 2 === odd)));
-  const { plsda, simca, knn, svmda, discriminantAnalysis } = engine;
+  const { plsda, simca, knn, svmda, discriminantAnalysis, randomForestClassifier, gradientBoostingClassifier } = engine;
   const two = grown([24, 24]);
   const [cal2, test2] = [0, 1].map((odd) => two.take(range(0, 48).filter((i) => i % 2 === odd)));
   const strange = grown([20, 20, 5]);
@@ -1227,6 +1251,8 @@ function grown(sizes, more = {}, { apart = 1, from = 0 } = {}) {
     simcaThreeClass: [model(simca({ components: 2 })), cal3, test3, ["To Alpha", "accepted by a class whose distance is at most 1"]],
     simcaOverlappingClasses: [model(simca({ components: 2 })), pick(alike, [0, 14], [20, 32], [38, 43]), pick(alike, [14, 20], [32, 38], [43, 46]), ["Assignments per set", "assigned to no single class", "by several)"]],
     svmda: [model(svmda({})), cal3, test3, ["class distances are given for SIMCA and PLS-DA models", "scores are given for models with one set of latent variables", "SVMDA"]],
+    randomForestClasses: [model(randomForestClassifier({ numTrees: 10 })), cal3, test3, ["class distances are given for SIMCA and PLS-DA models", "RandomForest"], [], { folds: 4 }],
+    gradientBoostingClasses: [model(gradientBoostingClassifier({ numTrees: 10 }), snv()), cal3, test3, ["scores are given for models with one set of latent variables"], [], { folds: 4 }],
     knnNumericLabels: [model(knn({ neighbors: 3 })), numeric(cal3), numeric(test3), ["Predicted 1", "KNN", "neighbors"]],
     discriminantFourVariables: [model(discriminantAnalysis({})), four(cal2), four(test2), ["unusual variable profiles or overlapping classes", "DiscriminantAnalysis"]],
     testWithoutClasses: [model(plsda({ components: 3 })), cal3, new Dataset({ ...test3, classes: null, className: null, name: "New samples" }), ["The test set is predicted but not scored: it has no true classes", "Predicted classes of the test set (no true classes to compare with)", "No true class", "no scored test set"], ["Accuracy (test)", "Held back"]],
@@ -1249,7 +1275,7 @@ function grown(sizes, more = {}, { apart = 1, from = 0 } = {}) {
       const rows = fileOf(report, "SampleID,Set,TrueClass,PredictedClass").filter((row) => row.Set === set);
       if (rows.map(({ PredictedClass }) => PredictedClass).join() !== Array.from(labels, (l) => l ?? "Not assigned").join()) faults.push(`predicted classes of ${set}`);
     }
-    const called = { plsda: `PLSDA (${template.steps.at(-1).components} components)`, simca: "SIMCA", knn: "KNN", discriminantAnalysis: "DiscriminantAnalysis", SVMDA: "SVMDA" }[template.steps.at(-1).op];
+    const called = { plsda: `PLSDA (${template.steps.at(-1).components} components)`, simca: "SIMCA", knn: "KNN", discriminantAnalysis: "DiscriminantAnalysis", SVMDA: "SVMDA", RandomForestClassifier: "RandomForest", GradientBoostingClassifier: "GradientBoosting" }[template.steps.at(-1).op];
     if (!called || !blocksOf(report.html).some(({ rows }) => rows.some(([one, two]) => one === "Model" && two === (template.steps.length > 1 ? `SNV + ${called}` : called)))) faults.push(`the model is not called ${called}`);
     check(`the case ${name}: its accuracy and classes by predict(), its sentences, nothing unexpected`, !faults.length, faults.slice(0, 5).join("; "));
   }

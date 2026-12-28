@@ -6503,8 +6503,10 @@ how many are in the calibration set too is said, and messages about its rows are
 not printed. A model that has learnt from test samples (a bias correction or a
 member of an ensemble too), and test spectra among those of the calibration, are
 refused then, as they would tell the results. Where both sets are numbered alike,
-the spectra that the model learnt from tell of which of the two it is; of a model
-that keeps only its ids the report says, with a flag, that it cannot tell. Two test sets that differ only in
+the spectra that the model learnt from tell of which of the two it is, a gap that was
+filled after the fit aside; of a model that keeps only its ids the report says, with a
+flag, that it cannot tell. Spectra that neither set has are not called test samples:
+the report says that it cannot tell, and is refused while results are held back. Two test sets that differ only in
 what is dropped give the same page and files, to the byte. Without a log the report
 says that it has none.
 
@@ -6518,7 +6520,7 @@ renumbered are held back too; and so are shown samples that are cut or averaged,
 those of an unrelated study, for which the
 report names the way out, `confirmation: false`. Hidden samples in `cal` or in the
 fit are refused, also with `testResultsShown: false`. An option that says otherwise
-wins, as it is a record and no lock, and the report raises a flag about it, as it does
+wins, as it is a record and no lock, and the report raises a flag about it, also when no test set is given and the model has learnt from hidden samples, as it does
 when the option leaves entries of the page's log out, before the reveal or after. Once the results are shown the report prints
 every entry of the log, as it was when the script started, and what the log leaves
 out: scripts run after the reveal. For test samples without an ID of the page's test
@@ -6529,7 +6531,7 @@ file that is not on screen; `report.create` prints what it is given.
 
 Errors, T², Q and limits of beer and the binomial chance of samples outside are
 held to NumPy and SciPy (`tools/make_reports_reference.py`), read back from the
-page by their labels; the sentences to those PATworks' tests look for, with 15 of
+page by their labels; the sentences to those PATworks' tests look for, with 16 of
 its 25 regression cases as pages. Differences from PATworks: no pictures, and no
 sections Preprocessing, Model selection, Diagnostics, Interpretation and
 Uncertainty yet, which the page says; no `Splits` with `Template` (give
@@ -6545,8 +6547,8 @@ report.metrics; report.classMetrics; report.confusion;  // accuracy per set; sen
 ```
 
 `report.classification` takes any fitted classifier or pipeline that ends in one
-(`plsda`, `simca`, `knn`, `discriminantAnalysis`, `svmda`): Summary, Data (samples per
-class), Performance (a confusion matrix per set, the numbers of each class, the
+(`plsda`, `simca`, `knn`, `discriminantAnalysis`, `svmda`, `randomForestClassifier`,
+`gradientBoostingClassifier`): Summary, Data (samples per class), Performance (a confusion matrix per set, the numbers of each class, the
 predicted class of each sample), Class distances, Scores, Misclassified samples and
 Provenance. What a model does not have, such as scores of a SIMCA model, is a sentence
 with the reason. True classes are those of the datasets (`datasets.withClasses`),
@@ -6558,8 +6560,7 @@ dropped, the predicted ones stay.
 
 Iris by PLS-DA is held to scikit-learn (PLS2 and the nearest centroid, its metrics), by
 SIMCA to NumPy and SciPy, read back from the page; the other classifiers to their own
-`predict`; the sentences to 14 of the 15 classification cases of PATworks' test, without
-the random forest. Differences from PATworks: no pictures, and the matrices, distances
+`predict`; the sentences to the 15 classification cases of PATworks' test. Differences from PATworks: no pictures, and the matrices, distances
 (to every class, not to the first two) and scores behind them as tables; no `ClassColumn`,
 and no count of rows without a class, as a dataset has classes in every row or in none;
 a table of every sample; the added warnings of the report of a calibration, and one for
