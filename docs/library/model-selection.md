@@ -415,7 +415,7 @@ print(`with 6 numbers of components: ${6 * plan.length} models to compare`); // 
 - Also called: screening, automatic, best recipe, search, best preprocessing, compare preprocessing
 - Needs: response
 - Compare with: plsPathSearch, screeningPlan, nestedValidate, screenPLSDA
-- Evidence: selection_workflows_reference.json#screenPLS[default]; selection_workflows_reference.json#screenPLS[1se]; selection_workflows_patworks.json#screening.screens; searches_patworks.json#screen; searches_reference.json#designs.repeats.screens.values
+- Evidence: selection_workflows_reference.json#screenPLS[default]; selection_workflows_reference.json#screenPLS[1se]; selection_workflows_patworks.json#screening.screens; searches_patworks.json#screen; searches_reference.json#designs.repeats.screens.values; responses_reference.json#searches.screens.plain
 - Time: 14 s
 
 | Option | What it does | Unit | Default | Start with |

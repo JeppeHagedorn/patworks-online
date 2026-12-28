@@ -336,8 +336,12 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
       if (cv !== undefined && (cv === null || typeof cv !== "object" || Array.isArray(cv))) {
         throw workflowError("patworks:diagnostics:InvalidCrossValidation", "CrossValidation must be a crossValidate result.");
       }
-      const crossed = cv?.pooledPredictions?.responseNames ?? cv?.predictions?.responseNames;
-      if (!classifier && crossed?.length > 1) throw new PatworksError("SEVERAL_RESPONSES", `crossValidation is of ${countedResponses(crossed, " responses")}, its scores the means over them, and the model predicts only ${fitted.responseName ? JSON.stringify(fitted.responseName) : "one"}: give the crossValidate() of the data it was fitted on.`, { responses: crossed });
+      const several = fitted.responseNames?.length > 1 ? fitted.responseNames : null;
+      const q = several?.length ?? 1;
+      const held = cv?.pooledPredictions ?? cv?.predictions;
+      const crossed = held?.responseNames;
+      if (several && held && !(crossed?.length === q && several.every((name, j) => name === crossed[j]))) throw new PatworksError("SEVERAL_RESPONSES", `crossValidation is of ${crossed ? countedResponses(crossed, " responses") : held.responseName ? JSON.stringify(held.responseName) : "one response"}, and the model predicts ${countedResponses(several)}: give the crossValidate() of the data it was fitted on.`, { responses: crossed ?? [held.responseName] });
+      if (!classifier && !several && crossed?.length > 1) throw new PatworksError("SEVERAL_RESPONSES", `crossValidation is of ${countedResponses(crossed, " responses")}, its scores the means over them, and the model predicts only ${fitted.responseName ? JSON.stringify(fitted.responseName) : "one"}: give the crossValidate() of the data it was fitted on.`, { responses: crossed });
       const confidence = o.confidence ?? 0.95;
       if (typeof confidence !== "number" || !(confidence > 0 && confidence < 1)) throw new PatworksError("INVALID_OPTION", `confidence must lie between 0 and 1; got ${shown(confidence)}.`);
       const test = o.test;
@@ -390,7 +394,8 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
         distinctCalibrationGroups: numGroups,
         xAxisSpan: axis.length ? [core.least(axis), core.greatest(axis)] : [],
         xAxisUnits: o.axisUnits ?? calibration.axisUnit ?? "",
-        responseUnits: o.responseUnits ?? (calibration.responseNames.length > 1 ? "" : calibration.responseUnit) ?? "", // (of several, where the model predicts classes, none)
+        responseUnits: o.responseUnits ?? (several ? fitted.responseUnits.slice() : calibration.responseNames.length > 1 ? "" : calibration.responseUnit) ?? "", // (where the model predicts classes, none of several)
+        ...(several ? { responseNames: several.slice() } : {}),
       };
       const performance = { calibration: {}, crossValidation: {}, externalTest: {} };
       const warnings = [];
@@ -448,13 +453,14 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
           outlierTriage = {
             available: true,
             confidence,
+            ...(several ? { response: d.response } : {}),
             limits: { t2CalibrationLimit: d.limits.t2Calibration, t2PredictionLimit: d.limits.t2Prediction, qCritical: d.limits.q, cooksDCutoff: d.limits.cooksDistance, confidence, stableComponents: d.limits.stableComponents },
             goodLeverageAnchors: asRows(good),
             spectralResidualAnomalies: asRows(spectral),
             influentialAssaySuspects: asRows(suspects),
           };
           if (suspects.length) {
-            warn("InfluentialAssaySuspects", "warning", `${suspects.length} calibration sample(s) show high Cook's D and studentized Y discrepancy (${suspects.map((r) => r.id).join(", ")}).`, "Audit reference laboratory assays and sample-ID alignment before adding components or discarding spectra.");
+            warn("InfluentialAssaySuspects", "warning", `${suspects.length} calibration sample(s) show high Cook's D and studentized Y discrepancy${several ? ` of ${d.response}` : ""} (${suspects.map((r) => r.id).join(", ")}).`, "Audit reference laboratory assays and sample-ID alignment before adding components or discarding spectra.");
           }
           if (good.length) {
             warn("GoodLeverageAnchorsPresent", "info", `${good.length} high-T^2 sample(s) sit cleanly on the inner relation (${good.map((r) => r.id).join(", ")}).`, "Retain good-leverage extreme concentration anchors; do not remove based on T^2 alone.");
@@ -1106,6 +1112,10 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
    * fitted in each training fold; leading row-wise steps once.
    * elitePool.outOfFoldPredictions has one value per row: with repeats that of
    * the last, NaN for a row that no split holds out.
+   * Several responses are predicted by one PLS (of the names elitePool has):
+   * every statistic is the mean over them, R², slope and Syx without weights
+   * over those whose references differ, ratio that of the mean errors; and
+   * outOfFoldPredictions have a value of each response for every row.
    */
   function screenPLS(...args) {
     return viaCopies((...given) => runScreen(REGRESSION_SCREEN, ...given), this, args);
@@ -1145,6 +1155,9 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
     const onProgress = callback(o.onProgress, "onProgress");
     resolvePlan([], route, { responses: dataset.responseNames });
     const { gapped, classes } = task.input(dataset);
+    // (A classifier reads no responses, however many there are.)
+    const several = !classes && dataset.responseNames.length > 1 ? dataset.responseNames : null;
+    const q = several?.length ?? 1;
     const weights = rowWeights(o.weights, dataset.rows);
     const mode = oneOf(o.mode ?? "grid", "mode", ["grid", "random"]);
     const seed = wholeNumber(o.seed ?? 2300, "seed", 0, 4294967295);
@@ -1355,12 +1368,13 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
       supportMasks,
       outOfFoldPredictions: elite.map((id) => {
         const held = oof[Math.floor(id / nComp)][id % nComp];
-        const byRow = folds.rows ? new Float64Array(dataset.rows).fill(NaN) : held;
-        folds.rows?.forEach((row, place) => (byRow[row] = held[place])); // (of several the last, as runScreen)
+        const byRow = folds.rows ? new Float64Array(dataset.rows * q).fill(NaN) : held;
+        folds.rows?.forEach((row, place) => byRow.set(held.subarray(place * q, (place + 1) * q), row * q)); // (of several the last, as runScreen)
         return task.predictions(byRow, classes);
       }),
       consensusFrequency: Float64Array.from({ length: p }, (_, j) => supportMasks.reduce((t, mask) => t + mask[j], 0) / supportMasks.length),
       axis: dataset.axis.slice(),
+      ...(several ? { responseNames: several, responseUnits: dataset.responseUnits } : {}),
     };
     const bestRow = models[best];
     let bestEstimator = null;
@@ -1372,7 +1386,7 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
     const { seed: splitSeed, ...split } = loops ? loops.planRecord(folds) : splitRecord(folds);
     const passedCount = models.filter((m) => m.status === "passed").length;
     const sweetCount = models.filter((m) => m.inSweetSpot).length;
-    const summary = task.summary({ pipes, nComp, models, passedCount, sweetCount, best, bestRow, choose, classes });
+    const summary = task.summary({ pipes, nComp, models, passedCount, sweetCount, best, bestRow, choose, classes, several });
     return {
       models,
       results: models,
@@ -1402,7 +1416,7 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
       summary,
       ...split,
       splitSeed,
-      warnings: leakWarnings(dataset, folds, [...checked]),
+      warnings: [...leakWarnings(dataset, folds, [...checked]), ...(several ? (await severalPart.get()).mixedUnits(dataset, {}, "RMSEC and RMSECV are means", "the ranks", `data.response(${JSON.stringify(several[0])}) screens for one alone`, 'gridSearch() and { scoring: "r2" }') : [])],
       ...task.more?.(classes),
     };
   }
@@ -1437,9 +1451,9 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
       onlyOptions("modelOptions of screenPLS", options, ["scale"], ["scale"]);
       return pls({ components: 1, scale: options.scale ?? false });
     },
-    input: (dataset) => ({ gapped: searchInput(dataset) }),
+    input: (dataset) => ({ gapped: searchInput(dataset, dataset.hasReference()) }),
     folds: (dataset, options, groups) => screenFolds(dataset, options, groups),
-    engine: (pipelines, { dataset, axis, foldIds, splits, counts, model, weights, groups, nuisance }) => new (xengine().ScreenRun)(pipelines, dataset.X, dataset.y, dataset.rows, dataset.cols, axis, foldIds, counts, model.scale, weights, groups, ...nuisance, splits),
+    engine: (pipelines, { dataset, axis, foldIds, splits, counts, model, weights, groups, nuisance }) => new (xengine().ScreenRun)(pipelines, dataset.X, dataset.Y, dataset.rows, dataset.cols, axis, foldIds, counts, model.scale, weights, groups, ...nuisance, splits),
     predictions: (values) => values,
     rank: (models, ...rule) =>
       screenNumbers(
@@ -1456,8 +1470,9 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
       minRmsecv: ranking.minRmsecv,
       rmsecvLimit: ranking.limit,
     }),
-    summary: ({ pipes, nComp, models, passedCount, sweetCount, best, bestRow, choose }) =>
+    summary: ({ pipes, nComp, models, passedCount, sweetCount, best, bestRow, choose, several }) =>
       `Screened ${pipes.length} pipelines x ${nComp} LV counts = ${models.length} models (${passedCount} passed). ` +
+      (several ? `RMSEC and RMSECV are means over ${several.length} responses. ` : "") +
       `Chosen: model ${best} (${bestRow.recipe}, ${bestRow.numComponents} LVs, RMSECV ${formatG(bestRow.rmsecv, 4)}, ratio ${formatG(bestRow.ratio, 3)}), the sweet-spot ` +
       `model with the ${choose === "lowest-rmsecv" ? "lowest RMSECV" : "fewest LVs"}; ${sweetCount} models are in the sweet spot. The lowest RMSECV ` +
       "of a screen is a selection score and optimistic: estimate the error of the whole screen with nestedValidate or a test set.",

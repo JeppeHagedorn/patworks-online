@@ -78,7 +78,7 @@ const rowwise = {};
 const learned = { learns: "x" };
 const scaler = { module: "extra", learns: "x" };
 const smoother = { item: "smoother", module: "extra" };
-const selector = { item: "selector", module: "extra", learns: "y", response: "numeric", responses: SO_FAR, output: "chosen" };
+const selector = { item: "selector", module: "extra", learns: "y", response: "numeric", responses: "several", output: "chosen" };
 /** A selector whose supporting model is a plsda(): it learns the classes. */
 const onClasses = (s) => inAnyCase(s.supportModel, "op") === "plsda";
 const responseFilter = { item: "filter", module: "extra", learns: "y", response: "numeric", responses: "several" };
@@ -147,12 +147,12 @@ export const STEPS = {
   BackgroundFit: smoother,
   BEADS: smoother,
   VSN: { ...smoother, learns: "x" },
-  FoldPLSSelector: { ...selector, responses: "several", response: (s) => (onClasses(s) ? "labels" : "numeric") },
+  FoldPLSSelector: { ...selector, response: (s) => (onClasses(s) ? "labels" : "numeric") },
   IntervalPLSSelector: selector,
   CARSSelector: { ...selector, responses: 1, rows: byGroupField },
-  MCUVESelector: { ...selector, responses: "several", rows: byGroupField },
+  MCUVESelector: { ...selector, rows: byGroupField },
   SPASelector: { ...selector, learns: "x", response: "none" },
-  CovSelSelector: { ...selector, responses: "several" },
+  CovSelSelector: selector,
   RecursivePLSSelector: { ...selector, responses: 1 },
   OSC: responseFilter,
   OPLSFilter: responseFilter,
@@ -895,7 +895,7 @@ export const ROUTES = {
     where: "plsdaPathSearch",
     loop: crossValidateLoop,
   },
-  screenPLS: { refits: true, responses: SO_FAR, missing: "step", model: "pls1", refuse: ["laterInEngine", "fittedInScreen"], where: "screenPLS", loop: () => "engine-chain" },
+  screenPLS: { refits: true, responses: "several", missing: "step", model: "pls1", refuse: ["laterInEngine", "fittedInScreen"], where: "screenPLS", loop: () => "engine-chain" },
   screenPLSDA: {
     refits: true,
     missing: "step",
@@ -904,8 +904,8 @@ export const ROUTES = {
     where: "screenPLSDA",
     loop: () => "engine-chain",
   },
-  intervalPLSSearch: { refits: true, responses: SO_FAR, model: "pls1", refuse: INTERVALS, where: "intervalPLSSearch()", loop: chainLoop },
-  multiIntervalPLSSearch: { refits: true, responses: SO_FAR, model: "pls1", refuse: INTERVALS, where: "multiIntervalPLSSearch()", loop: chainLoop },
+  intervalPLSSearch: { refits: true, responses: "several", model: "pls1", refuse: INTERVALS, where: "intervalPLSSearch()", loop: chainLoop },
+  multiIntervalPLSSearch: { refits: true, responses: "several", model: "pls1", refuse: INTERVALS, where: "multiIntervalPLSSearch()", loop: chainLoop },
   mccvOutlierMap: { refits: true, models: LATENT, notTaken: { code: "INVALID_ESTIMATOR", id: null, message: () => "template must be a number of PLS components or a pipeline ending with pls(), pcr() or mlr()." }, refuse: ["laterInEngine", "fittedInMccv"], where: "mccvOutlierMap()", loop: chainLoop },
   deletionRefit: { refits: true, responses: "several", models: LATENT, notTaken: { code: "UNSUPPORTED_MODEL", id: null, message: () => 'method "refit" refits a fitted pls(), pcr() or mlr() pipeline.' }, refuse: ["laterInEngine", "modelInDeletion"], where: 'the deletion refit (method: "refit")', loop: chainLoop },
   batchMonitor: { refits: true, model: null, refuse: ["laterInEngine", "fittedInMonitor", "responseInMonitor"], where: "batchMonitor()", loop: chainLoop },

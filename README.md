@@ -7781,6 +7781,31 @@ const lab = pw.datasets.withReferences(spectra, files["lab.csv"], { response: ["
   PATworks' tests with several responses (`CovSelSelectorTest`, `FoldPLSSelectorTest`,
   `MonteCarloUVESelectorTest`, `ProjectionTest`), by a response given three times
   and by another order of the responses.
+- **Windows and preprocessings.** `intervalPLSSearch()`, `multiIntervalPLSSearch()`
+  and `screenPLS()` fit one `pls()` of all responses for every candidate, and
+  rank by the mean over them, as `gridSearch()` does;
+  `intervalPLSSelector()` makes such a search inside every fold:
+
+  ```js
+  const where = await pw.intervalPLSSearch(complete, { width: 50, components: [1, 2, 3, 4], folds: 5, scoring: "r2" });
+  where.selected.axis; where.bestCV.predictions.response("Fat");
+  const screened = await pw.screenPLS({ scatter: [null, pw.snv(), pw.msc()] }, [1, 2, 3, 4], complete);
+  screened.models[0].rmsecv;                                  // the mean of the RMSECV of each
+  await pw.crossValidate(pw.pipeline(pw.intervalPLSSelector({ width: 50 }), pw.pls({ components: 4 })), complete, { folds: 5 });
+  ```
+
+  Where the units differ the response with the largest numbers decides, and the
+  result says so; `scoring: "r2"` weighs them alike, which `screenPLS()` has not:
+  divide the responses by their SDs, or use `gridSearch()`. In a screen R², slope and
+  Syx without weights are means over the responses that vary, as in PATworks,
+  and `outOfFoldPredictions` are row by row. `summarizeWorkflow()` gives the
+  means too, with `referenceSD` and `rpdPerOutput` of each; its outlier triage is
+  of the first response, which `outlierTriage.response` names. Checked against NumPy
+  written from the definitions (every window, preprocessing and number of
+  components by RMSE and R², the combinations forward and backward, the statistics
+  of four screened pipelines, weighted too: 1e-8 to 1e-10), against `gridSearch()`
+  and `crossValidate()` of the same candidates, and by a response given twice
+  (`tests/searches.rs`). PATworks has no test of these searches with several.
 - **Rows without a reference.** A calibration row that lacks a value is refused
   (`NON_FINITE`, with its id), unless `pls()` is told to leave it out, with one
   response too (PATworks' `MissingY`):
@@ -7998,7 +8023,8 @@ const lab = pw.datasets.withReferences(spectra, files["lab.csv"], { response: ["
   `sbc`, mixtures with `pureSpectra`, splits, transfer, `mcr`, and a model fitted
   on one response when it predicts such rows. The models `pls()`, `pcr()`,
   `mlr()`, `lssvm()`, `knnRegression()`, `kernelPls()` and `locallyWeightedPls()`
-  learn from several, and so do the steps named above. A fitted model of several
+  learn from several, and so do the steps, searches, averages, intervals and
+  corrections named above. A fitted model of several
   is taken by
   `normalizationReport`, `propagateSpectralUncertainty`,
   `assessSpectralPrecision` (these two give the names and units of its
@@ -12204,7 +12230,7 @@ identifiers. Indices and fold numbers are 0-based.
   in `crossValidate`.
   Results are JavaScript objects (`results`, `subsets`) rather than tables.
   A preprocessing recipe may not change the width (`IntervalPreprocessingWidth`).
-- **Selectors**: `IntervalPLSSelector` takes one response.
+- **Selectors**: the inner search of `IntervalPLSSelector` takes `scale` alone of its PLS.
   FoldPLSSelector's supporting model is a `pls()` step (of `components` and `scale`
   alone, fitted by "ikpls1") or a `plsda()` step
   (`supportModel`; PATworks' `ModelFactory` is a function handle), not

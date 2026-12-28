@@ -121,7 +121,16 @@ And the models that learn all responses together another way than PLS2:
   multiplied by the square root of their weights;
 - SIMPLS (de Jong 1993): the direction of a component is the first left singular
   vector of X'Y less its part in the span of the loadings so far (a projector made
-  anew each time), the weights are the directions orthonormalised in order.
+  made anew each time), the weights are the directions orthonormalised in order.
+
+And the searches over PLS2 models: windows of eight channels (the last has two),
+each cut from the spectra after a preprocessing that saw the whole of the training
+rows, with 1 to 3 components in five folds, by the RMSE and by the R² of all
+held-out rows, the mean over the responses; which windows go together best when
+one is added or taken away at a time; the windows that such a search inside a
+pipeline keeps; and a screen of four pipelines with 1 to 4 components, whose
+statistics are means over the responses (R², slope and Syx of those whose
+references differ), with the fold errors behind the limit of one standard error.
 """
 import json
 import pathlib
@@ -806,6 +815,102 @@ def learning_steps(X, Y, XT):
     }
 
 
+def windows_of(X, width):
+    return [list(range(start, min(start + width, X.shape[1]))) for start in range(0, X.shape[1], width)]
+
+
+def pooled_path(X, Y, channels, count, before=None):
+    """Held-out predictions in five venetian folds, 1 to count components, of these channels of the spectra after `before` (fitted on the training rows)."""
+    folds = np.arange(len(X)) % 5
+    out = np.empty((count, *Y.shape))
+    for k in range(5):
+        train, test = folds != k, folds == k
+        apply = before(X[train]) if before else lambda Z: Z
+        out[:, test] = PLS2(apply(X[train])[:, channels], Y[train], False).path(apply(X[test])[:, channels])[:count]
+    return out
+
+
+def windows(X, Y, metric):
+    """The scores of every window, preprocessing and count; the best; and the combinations of windows."""
+    ones, better = np.ones(len(X)), (min if metric == "rmse" else max)
+    cut = windows_of(X, 8)
+    of = lambda channels, before: [mean_of_responses(metric)(Y, P, ones) for P in pooled_path(X, Y, channels, min(3, len(channels)), before)]
+    table = [[of(channels, before) for before in (None, scaler)] for channels in cut]
+    every = [(score, w, r, a + 1) for w, rows in enumerate(table) for r, row in enumerate(rows) for a, score in enumerate(row)]
+    top = better(every, key=lambda row: row[0])
+    known = {}
+
+    def subset(chosen):
+        chosen = tuple(sorted(chosen))
+        if chosen not in known:
+            known[chosen] = better(of([j for w in chosen for j in cut[w]], None))
+        return known[chosen]
+
+    def forward(most):
+        chosen, last = [], None
+        while len(chosen) < most:
+            step = better(((subset([*chosen, w]), sorted([*chosen, w])) for w in range(len(cut)) if w not in chosen), key=lambda row: row[0])
+            if last is not None and better(step[0], last) == last:
+                break
+            last, chosen = step
+        return {"windows": chosen, "score": last}
+
+    def backward(most):
+        chosen = list(range(len(cut)))
+        seen = [(subset(chosen), chosen)]
+        while len(chosen) > 1:
+            score, chosen = better(((subset([v for v in chosen if v != w]), [v for v in chosen if v != w]) for w in chosen), key=lambda row: row[0])
+            seen.append((score, chosen))
+        # (every combination that was tried counts, not only those the path went through)
+        score, chosen = better(((score, list(of)) for of, score in known.items() if len(of) <= most), key=lambda row: row[0])
+        return {"windows": chosen, "score": score}
+
+    out = {"scores": table, "best": {"score": top[0], "window": top[1], "recipe": top[2], "components": top[3]}, "forward": forward(3)}
+    known.clear()
+    return {**out, "backward": backward(3)}
+
+
+def line_of(y, p):
+    """Slope and residual standard deviation of the predictions on the references."""
+    slope, at = np.polyfit(y, p, 1)
+    return slope, np.sqrt(((p - at - slope * y) ** 2).sum() / (len(y) - 2))
+
+
+def screened(X, Y, weights):
+    """Four pipelines with 1 to 4 components: the statistics of all rows and of those held out."""
+    folds, rows = np.arange(len(X)) % 5, []
+    w = np.ones(len(X)) if weights is None else weights
+    differs = np.ptp(Y, axis=0) > 0
+    for scale in (None, scaler):
+        for Z in (X, snv(X)):
+            calibration = PLS2(scale(Z)(Z) if scale else Z, Y, False).path(scale(Z)(Z) if scale else Z)
+            for a, P in enumerate(pooled_path(Z, Y, list(range(Z.shape[1])), 4, scale)):
+                E = P - Y
+                rmsec, rmsecv = METRICS["rmse"](Y, calibration[a], w).mean(), METRICS["rmse"](Y, P, w).mean()
+                row = {"components": a + 1, "rmsec": rmsec, "rmsecv": rmsecv, "ratio": rmsecv / rmsec, "biasCV": (w @ E / w.sum()).mean(), "r2Cal": r2(Y, calibration[a], w)[differs].mean(), "r2CV": r2(Y, P, w)[differs].mean()}
+                if weights is None:
+                    lines = np.array([line_of(Y[:, k], P[:, k]) for k in np.flatnonzero(differs)])
+                    row |= {"sepCV": E.std(0, ddof=1).mean(), "slopeCV": lines[:, 0].mean(), "syxCV": lines[:, 1].mean()}
+                row["foldRmse"] = [float(METRICS["rmse"](Y[folds == k], P[folds == k], w[folds == k]).mean()) for k in range(5)]
+                rows.append({name: v if isinstance(v, (int, list)) else float(v) for name, v in row.items()})
+    lowest = min(rows, key=lambda row: row["rmsecv"])
+    return {"models": rows, "standardError": float(np.std(lowest["foldRmse"], ddof=1) / np.sqrt(5))}
+
+
+def searches(X, Y, XT):
+    known = windows(X, Y, "rmse")
+    kept = [j for w in known["forward"]["windows"] for j in windows_of(X, 8)[w]]
+    constant = Y.copy()
+    constant[:, 1] = 0.02
+    weights = np.arange(len(X)) % 4 + 0.5
+    return {
+        "windows": {"rmse": known, "r2": windows(X, Y, "r2")},
+        "selector": {"kept": kept, "predictions": PLS2(X[:, kept], Y, False).path(XT[:, kept])[1].ravel().tolist()},
+        "weights": weights.tolist(),
+        "screens": {"plain": screened(X, Y, None), "weighted": screened(X, Y, weights), "constant": screened(X, constant, None)},
+    }
+
+
 def main():
     rng = np.random.default_rng(20261226)
     X, Y = draw(rng, 26, 34)
@@ -870,6 +975,7 @@ def main():
         "steps": learning_steps(X, Y, XT),
         "moreSteps": more_steps(X, Y, XT),
         "joint": joint(X, Y, XT, YT),
+        "searches": searches(X, Y, XT),
     }
     OUT.write_text(json.dumps(out, separators=(",", ":")) + "\n", encoding="utf-8")
     print(f"wrote {OUT.name}: {len(cases)} models of {len(NAMES)} responses, {len(gaps)} gaps; a scaler of the complete rows alone would give predictions other by {other:.1e}")

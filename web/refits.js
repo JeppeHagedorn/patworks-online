@@ -588,7 +588,9 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
     requireEngine();
     onlyOptions(`${kind}()`, options, allowed, ["scale", "refit", "stopOnNoImprovement"]);
     const o = oneWeightsOption(options);
-    resolvePlan([], kind, { responses: dataset.responseNames });
+    const { responseNames: names } = dataset;
+    resolvePlan([], kind, { responses: names });
+    const several = names.length > 1 ? await severalPart.get() : null;
     requireFinite(dataset, { response: true });
     const { refit = true } = options;
     const plan = intervalPlan(dataset, o);
@@ -599,7 +601,7 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
     const run = kind === "intervalPLSSearch" ? xengine().intervalPlsSearch : xengine().multiIntervalPlsSearch;
     let out;
     try {
-      out = JSON.parse(run(request, data.X, data.y, data.rows, data.cols, Float64Array.from(data.axis), data.axisUnit ?? "", plan.foldIds ?? NONE, ...reads, splits, weights ? (part ? Float64Array.from(part, (i) => weights[i]) : weights) : new Float64Array(0)));
+      out = JSON.parse(run(request, data.X, data.Y, data.rows, data.cols, Float64Array.from(data.axis), data.axisUnit ?? "", plan.foldIds ?? NONE, ...reads, splits, weights ? (part ? Float64Array.from(part, (i) => weights[i]) : weights) : new Float64Array(0)));
     } catch (error) {
       throw plsFamilyError(error, "SEARCH_FAILED", data);
     }
@@ -620,7 +622,7 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
       foldIds: plan.foldIds && Array.from(plan.foldIds),
       numFolds: plan.numFolds,
       ...(plan.design ? { numSplits: plan.numFolds, ...designFields(plan) } : {}),
-      warnings: leakWarnings(dataset, plan, recipes, "the search"),
+      warnings: [...leakWarnings(dataset, plan, recipes, "the search"), ...(several?.mixedUnits(dataset, { scoring: options.scoring ?? undefined }, "The score is the mean RMSE", "which interval is best", `data.response(${JSON.stringify(names[0])}) searches for one alone`) ?? [])],
       width: out.width,
       step: out.step,
       physicalIntervals: options.physicalIntervals?.map((r) => Array.from(r)) ?? null,
@@ -681,7 +683,9 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
    * fitted by steps that learn is BUDGET_EXCEEDED); groups (labels, the name of
    * a column, or true: an error if a fold or a split puts one group in training
    * and test). A scoring function is not taken: gridSearch over intervalSteps()
-   * takes one.
+   * takes one. Several responses are predicted by one PLS, and every score is
+   * the mean of the metric over them, as in gridSearch; the predictions of
+   * bestCV then hold a value of each for every row.
    *
    * Returns { intervals: [{ index, start, columns, axis: [first, last] }],
    * scores: per window the score of every count with the chosen recipe (NaN

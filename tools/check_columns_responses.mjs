@@ -325,8 +325,7 @@ console.log("\nWhat works with one response so far says so, behind these steps t
   const both = await (await pw.predictionEnsemble([chain(step), chain(step)]).fit(complete)).predict(complete);
   check("predictionEnsemble() of two such models gives what one gives, bit for bit", same(both.values, whole.values) && both.cols === 3);
   const screen = (data) => () => pw.screenPLS({ temperature: [step] }, [1, 2], data, { foldIds: folds });
-  await refused("screenPLS()", screen(complete), "SEVERAL_RESPONSES: screenPLS() works with one response so far", go);
-  await refused("... which has no place for such a step with one response either", screen(complete.response("Fat")), "UNSUPPORTED_PIPELINE", "fitSteps()");
+  for (const [what, data] of Object.entries({ several: complete, one: complete.response("Fat") })) await refused(`screenPLS() has no place for such a step, with ${what}`, screen(data), "UNSUPPORTED_PIPELINE", "fitSteps()");
   await refused("carsSelector() behind it", () => pw.pipeline(step, pw.carsSelector({ numComponents: 2 }), pw.pls({ components: 2 })).fit(complete), "SEVERAL_RESPONSES: carsSelector() takes one response", go);
 }
 

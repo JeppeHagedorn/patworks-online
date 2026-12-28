@@ -58,13 +58,13 @@ print(`all ${cal.cols}: PLS ${Math.min(...full.rmsecv).toFixed(4)} at best, with
 - Title: Interval PLS
 - Stage: select
 - Purpose: Fits one PLS model per wavelength interval and compares them.
-- Use it when: You want to see which part of the spectrum predicts, before you choose a range. Compare the intervals with each other and with the whole spectrum. An interval that is good because the analyte absorbs there is worth more than one that is best by a hair. With few samples, a script can give splits that repeat the folds (makeSplits), for a drifting process time windows; to score by a function of your own, give intervalSteps to gridSearch.
+- Use it when: You want to see which part of the spectrum predicts, before you choose a range. Compare the intervals with each other and with the whole spectrum. An interval that is good because the analyte absorbs there is worth more than one that is best by a hair. With few samples, a script can give splits that repeat the folds (makeSplits), for a drifting process time windows; to score by a function of your own, give intervalSteps to gridSearch. Several responses are searched together, by the mean of their errors.
 - Not when: You need an error to report: the lowest of ten or twenty is too good, because the same samples chose it. Judge the range with samples that took no part, or choose again in every fold with IntervalPLSSelector. A band on the border of two intervals is cut in half; try other numbers of intervals. If two bands are needed together, no single interval shows it.
 - Also called: ipls, region, wavelength selection, window, norgaard, variable selection, feature selection, interval selection
 - Needs: response
 - On the page: check-ipls
 - Compare with: multiIntervalPLSSearch, IntervalPLSSelector, RangeSelector, intervalSteps
-- Evidence: plsfam_reference.json#intervalSearch[SNV, width 100]; plsfam_patworks.json#interval[recovers the informative window]; searches_reference.json#designs.repeats.intervals; searches_patworks.json#intervals.leaveOneOut
+- Evidence: plsfam_reference.json#intervalSearch[SNV, width 100]; plsfam_patworks.json#interval[recovers the informative window]; searches_reference.json#designs.repeats.intervals; searches_patworks.json#intervals.leaveOneOut; responses_reference.json#searches.windows.rmse.scores
 
 ## intervalSteps
 
@@ -114,7 +114,7 @@ print(`the lowest of ${2 * windows.length} numbers is too good to report: the sa
 - Needs: response
 - On the page: check-ipls
 - Compare with: intervalPLSSearch, IntervalPLSSelector, RangeSelector
-- Evidence: plsfam_reference.json#multiSearch[forward, up to 3]; plsfam_patworks.json#interval[forward without stopping and backward keep windows 1 and 3]; searches_reference.json#designs.repeats.intervals; searches_reference.json#genetic; searches_patworks.json#intervals.leaveOneOut
+- Evidence: plsfam_reference.json#multiSearch[forward, up to 3]; plsfam_patworks.json#interval[forward without stopping and backward keep windows 1 and 3]; searches_reference.json#designs.repeats.intervals; searches_reference.json#genetic; searches_patworks.json#intervals.leaveOneOut; responses_reference.json#searches.windows.rmse.forward
 
 ## plsSelectionWorkflow
 
@@ -437,12 +437,12 @@ else {
 - Title: Interval selection inside the folds
 - Stage: select
 - Purpose: Chooses intervals again in every fold.
-- Use it when: Interval PLS shows that a part of the spectrum does better, and you want an error that includes that choice: every training fold searches for itself. An interval keeps neighbours together, which is easier to explain and to build than single points. It suits spectra of which a large part is noise.
+- Use it when: Interval PLS shows that a part of the spectrum does better, and you want an error that includes that choice: every training fold searches for itself. An interval keeps neighbours together, which is easier to explain and to build than single points. It suits spectra of which a large part is noise. Several responses get one choice for all, by the mean of their errors.
 - Not when: The samples are batches or several scans of one sample: its own inner folds divide the rows in their order and know no batches, so it can prefer an interval that recognises the batch. You already know the range: cut that; choosing within a good range can make the model worse. Each fold may choose another interval, so the error is that of the method, not of one interval.
 - Also called: ipls, nested, region, leakage, sipls, bipls
 - Needs: response
 - Compare with: intervalPLSSearch, multiIntervalPLSSearch, FoldPLSSelector, RangeSelector
-- Evidence: plsfam_reference.json#intervalSelector; plsfam_reference.json#intervalSearch[SNV, width 100]; plsfam_reference.json#multiSearch[forward, up to 3]
+- Evidence: plsfam_reference.json#intervalSelector; plsfam_reference.json#intervalSearch[SNV, width 100]; plsfam_reference.json#multiSearch[forward, up to 3]; responses_reference.json#searches.selector
 - Time: 7 s
 
 | Option | What it does | Unit | Start with |

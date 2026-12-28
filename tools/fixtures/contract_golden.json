@@ -2027,7 +2027,7 @@
     "BEADS": "2237d5a1 1c816af2 25dc4d81 5d4e4339 5d4e4339 73997743 8b4b4ab4 ec9b7d31 d771a611 798040d0 77cea47d 8bf19126 a73f5ea0 !391eb51b e514953e 0d537b16",
     "VSN": "21e2ceff 13900775 de6cfba2 6c987ea1 6c987ea1 ad9d5837 46e3645f 4a6409cc 06d9cc43 17ee6e32 9ff24653 7108f1df d3f0a039 !391eb51b 65f58e33 6c9b6ba3",
     "FoldPLSSelector": "e8e7623b !89959a69 112f28ba !c1f17c1a !c1f17c1a !c1f17c1a b34a3293 !7e93e004 !65d15034 bd4adcb2 !14687fcf !8aa7e9dd !dc403d2d !96b93ddd !c263acee f48731d1",
-    "FoldPLSSelector(classes)": "!45f78668 !45f78668 !45f78668 5d4e4339 5d4e4339 73997743 !1c77e675 !142457ff !2a65b789 !45f78668 !45f78668 !1be43f6d !d781ced2 !4962038d !ae30ffa5 !e49d6e0d",
+    "FoldPLSSelector(classes)": "!45f78668 !45f78668 !45f78668 5d4e4339 5d4e4339 73997743 !1c77e675 !142457ff !65d15034 !45f78668 !45f78668 !1be43f6d !d781ced2 !4962038d !ae30ffa5 !e49d6e0d",
     "IntervalPLSSelector": "6561099e !bd2f17ab 431e073a !76ea1d68 !76ea1d68 !76ea1d68 73954b80 !0a1dca22 !65d15034 6a167789 92f86dd1 !6a18a27f !1ee719bb !96b93ddd !f7c46934 cccd588e",
     "CARSSelector": "37c47be2 !7c185eac 14a2cefc !e172f6df !e172f6df !e172f6df 58eb09a5 !05fffe43 !65d15034 c5e6443c a7584800 !0d818b0e !5224d892 !96b93ddd !0aa78dbb 3cea6e1a",
     "CARSSelector(groups)": "6889b778 !7c185eac b44aa1d9 !e172f6df !e172f6df !e172f6df 23437f1a !05fffe43 !65d15034 654444b1 719531bc !0d818b0e !5224d892 !96b93ddd !0aa78dbb 359e0ceb",
@@ -2419,7 +2419,7 @@
     "VSN": "7592c8d6 43a8abed",
     "FoldPLSSelector": "ff265d93 !cb3a5452",
     "FoldPLSSelector(classes)": "!45f78668 4c61370b",
-    "IntervalPLSSelector": "!470757b7 !2e3f625c",
+    "IntervalPLSSelector": "4f89c116 !2e3f625c",
     "CARSSelector": "!1c25218c !f150713b",
     "CARSSelector(groups)": "!1c25218c !f150713b",
     "MCUVESelector": "c4f46e5b !751cae70",
@@ -3000,11 +3000,6 @@
    "id": null,
    "message": "OPLSFilter is not available in knn(): it learns its directions from a numeric response, and a knn() pipeline is fitted on class labels. EPO and GLSW (which learn no response) may stay; OSC, OPLSFilter and DirectOrthogonalization work in pipelines ending with pls(), pcr(), mlr(), knnRegression(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm(), sport(), cls(), pacls() or another regression model of the Library, with fit, predict, crossValidate, gridSearch, permutationTest and nestedValidate."
   },
-  "2a65b789": {
-   "code": "UNSUPPORTED_PIPELINE",
-   "id": null,
-   "message": "FoldPLSSelector with a plsda() as its supportModel learns from class labels, and intervalPLSSearch() has none. Put it before plsda(), simca(), knn(), discriminantAnalysis() or another classifier, or give it a pls() as its supportModel."
-  },
   "2a6ebef0": {
    "code": "NON_FINITE_OUTPUT",
    "id": null,
@@ -3259,11 +3254,6 @@
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
    "message": "FoldPLSSelector with a plsda() as its supportModel learns from class labels, and a pipeline that ends with no classifier has none. Put it before plsda(), simca(), knn(), discriminantAnalysis() or another classifier, or give it a pls() as its supportModel."
-  },
-  "470757b7": {
-   "code": "SEVERAL_RESPONSES",
-   "id": null,
-   "message": "intervalPLSSelector() works with one response so far, and this dataset has 2 (\"first\", \"second\"): give it data.response(\"first\"). PATworks takes several."
   },
   "486ae723": {
    "code": "UNSUPPORTED_PIPELINE",

@@ -13101,7 +13101,7 @@ export function foldPLSSelector(options = {}) {
 
 /**
  * IntervalPLSSelector as a pipeline step (patworks.featureSelection.IntervalPLSSelector,
- * one response): runs interval PLS with its own venetian inner folds on the
+ * one response or several together): runs interval PLS with its own venetian inner folds on the
  * rows it is fitted on and keeps the chosen windows. `strategy`: "forward"
  * (default), "backward" or "single"; `width` (50), `step` (default width),
  * `minIntervals` (1), `maxIntervals` (default min(3, windows)), `components`
