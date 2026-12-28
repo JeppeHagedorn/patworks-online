@@ -11,6 +11,8 @@
 //   compared with the tables of the same page, and these with NumPy in check_reports.mjs.
 // - While the results of the test set are held back no figure has one: twins
 //   that differ in nothing else give the same figures, and deliberate faults are found.
+// - Those of the writers of a result: which PATworks puts in, where, and that
+//   their numbers are those of the result.
 // - A builder keeps a copy of a figure, its CSV files are what is linked in the
 //   page, and withFigures() leaves every other line of a report as it is.
 // - Here, where no page is, a report says of each picture that it is missing.
@@ -225,6 +227,28 @@ async function reportsWith(file, was, is) {
   })) check(`found: ${what}`, list.length > 0, "not found");
 }
 
+console.log("\nThe report of a method's performance\n");
+const study = [];
+["one", "two"].forEach((Condition, c) => [10, 20, 30].forEach((Reference, l) => ["A", "B"].forEach((Lab, m) => [1, 2].forEach((Day) => [1, 2].forEach((p) => study.push({ Condition, Reference, Result: Reference + 0.3 * m - 0.12 * Day + 0.07 * p * (c + 1) + 0.02 * l, Lab, Day: Lab + Day, Preparation: `${Condition}${Reference}${Lab}${Day}${p}` }))))));
+const assessed = await pw.assessMethodPerformance(study, { units: "mg", scope: "intermediate", independentUnit: "Preparation", errorLimit: 0.6, projectedErrorLimit: 0.6, numSimulations: 40 });
+/** The heading that stands above each figure on the page. */
+const headingsOf = ({ html, figures }) => figures.map(({ id }) => seen([...html.split(`<figure id="${id}"`)[0].matchAll(/<h[1-3]>(.*?)<\/h[1-3]>/g)].at(-1)[1]));
+{
+  const report = await pw.writeMethodPerformanceReport(assessed);
+  same("a figure for each condition, in their order (publish() of writeMethodPerformanceReport.m)", told(report), ["Measurement error and precision: one | 100", "Measurement error and precision: two | 100"]);
+  const after = report.html.lastIndexOf('</figure>');
+  check("... after the tables, before the files", after > report.html.lastIndexOf("</table>") && after < report.html.indexOf("<h2>Evidence and settings</h2>") && report.html.indexOf("<figure ") > report.html.lastIndexOf("</table>"));
+  check("... which the page can draw, and whose numbers are those of the tables", report.figures.every(({ figure }, k) => {
+    const own = (list) => list.filter(({ condition }) => condition === ["one", "two"][k]);
+    return faultOf(figure) === null && near(values(figure, "Mean error"), own(assessed.levels).map(({ bias }) => bias)) && near(values(figure, "Projected error from"), own(assessed.levels).map(({ projectedLower }) => projectedLower)) && near(values(figure, "SD", 1), own(assessed.precision).map(({ sd }) => sd));
+  }));
+  check("... and are files of the report, beside PATworks' own tables", report.figures.every(({ dataFiles }) => dataFiles.length === 3 && dataFiles.every((name) => name in report.files)) && report.tables.length === 14 && !report.tables.some((name) => name.startsWith("figure")) && near(values(report.figures[1].figure, "Mean error"), rowsOf(report.files["figure-02-data.csv"]).map((row) => row["Mean error"])), Object.keys(report.files).join());
+  const bare = await pw.writeMethodPerformanceReport(assessed, { includePlots: false });
+  check("includePlots: false: the same page without them", !bare.figures.length && !/<figure|figure-01/.test(bare.html) && Object.keys(bare.files).length === 16 && bare.html.split("\n").every((line) => report.html.includes(line)));
+  const [one] = (await pw.writeMethodPerformanceReport(await pw.assessMethodPerformance(study.filter(({ Condition }) => Condition === "one"), { units: "mg" }))).figures;
+  same("one condition is not named", one.caption, "Measurement error and precision");
+}
+
 console.log("\nFigures that a script adds\n");
 const figure = await pw.plots.spectra(cal, { colorBy: "response" });
 {
@@ -288,6 +312,8 @@ await without("plots.js", async (other) => {
   const model = await other.pipeline(other.snv(), other.pls({ components: 2 })).fit(data.role("calibration"));
   const report = await other.report.calibration(model, data.role("calibration"), data.role("test"));
   check("where the file that makes the figures does not load: the report without them, and once why", !report.figures.length && report.metrics.length === 2 && report.notShown.length === 1 && report.notShown[0].item === "Figures" && /did not load; is the device offline\?/.test(report.notShown[0].reason) && !report.warnings.length, JSON.stringify(report.notShown));
+  const method = await other.writeMethodPerformanceReport(assessed);
+  check("... and so of a method's performance, whose page says it", !method.figures.length && method.notShown.length === 1 && /did not load; is the device offline\?/.test(method.notShown[0].reason) && seen(method.html).includes(method.notShown[0].reason) && method.tables.length === 14, JSON.stringify(method.notShown));
 });
 
 finish();

@@ -80,7 +80,7 @@ footer{margin-top:2.5rem;border-top:1px solid var(--pw-border);padding-top:.6rem
 @media print{.pw-cards,.pw-card,table.pw-kv tr{break-inside:avoid}h3,.pw-caption{break-after:avoid}.pw-data{display:none}}
 </style>`;
 
-export function functions({ API_VERSION, PatworksError, REPORT_STYLE, escapeHTML, onlyOptions, shown, sprintfG }) {
+export function functions({ API_VERSION, PatworksError, REPORT_STYLE, escapeHTML, onlyOptions, plots, shown, sprintfG, stable }) {
   // ------------------------------------------------------- what reports share
 
   /** A table: `columns` [{ key, name, text, long, none }], `text` true for a column of words, `long` for one of sentences, `none` what the page writes for no number instead of N/E. A number that JSON wrote as null is one that cannot be given. */
@@ -127,20 +127,22 @@ export function functions({ API_VERSION, PatworksError, REPORT_STYLE, escapeHTML
     "</head><body>",
   ];
 
-  /** A content: `body` is a list of lines, already escaped; `files` without the page. */
-  function contentOf({ name, title, body, files, tables, notShown, heldBack = false }) {
+  /** A content: `body` is a list of lines, already escaped; `files` without the page; `drawn`: what drawnFigures() gives. */
+  function contentOf({ name, title, body, files, tables, drawn, heldBack = false }) {
+    const { figures, notShown } = drawn;
     const html = whole(
       [
-        ...headOf(title),
+        ...headOf(title, figures.length ? FIGURE_STYLE : ""),
         `<h1>${escapeHTML(title)}</h1>`,
         ...body,
+        ...drawn.html,
         ...(notShown.length ? ["<h2>Not shown</h2>", "<ul>", ...notShown.map(({ item, reason }) => `<li>${escapeHTML(item)}: ${escapeHTML(reason)}</li>`), "</ul>"] : []),
         `<div class="files"><h2>Evidence and settings</h2><p>Every table with all its digits, as a file to save:</p><ul>`,
         ...fileList(files),
         "</ul></div></body></html>",
       ].join("\n") + "\n",
     );
-    return { name, html, files: { "index.html": html, ...files }, tables, figures: [], notShown, heldBack };
+    return { name, html, files: { "index.html": html, ...files, ...drawn.files }, tables, figures, notShown, heldBack };
   }
 
   const settingsFile = (options) => `${whole(JSON.stringify(options, (_, v) => (typeof v === "number" && !Number.isFinite(v) ? null : v), 2))}\n`;
@@ -273,6 +275,30 @@ export function functions({ API_VERSION, PatworksError, REPORT_STYLE, escapeHTML
       `<!--${id}--><p class="pw-note">The picture is not in this copy of the report: PATworks Online draws it when a script in its Script cell saves the report itself, save(report.name, report).${numbers}</p><!--/${id}-->`,
       `<figcaption>${[...(caption ? [escapeHTML(caption)] : []), ...(links.length ? [links.join(" ")] : [])].join("<br>")}</figcaption></figure>`,
     ];
+  }
+
+  /**
+   * The figures that a ready report has: `wanted`, a list of { caption, width, make }.
+   * Gives { figures, files, html (their lines on the page), notShown }: one that cannot be
+   * made leaves its reason there, and the report has the others.
+   */
+  async function drawnFigures(wanted) {
+    const [figures, files, notShown] = [[], {}, []];
+    for (const { caption, width, make } of wanted) {
+      try {
+        const [entry, own] = numbered({ figure: await make(), caption, width }, figures.length + 1);
+        figures.push(entry);
+        Object.assign(files, own);
+      } catch (error) {
+        const reason = String(error?.message ?? error).replace(/ \(patworks:[\w:]+\)$/, "");
+        if (error?.code === "LOAD_FAILED") {
+          notShown.push({ item: "Figures", reason, expected: true });
+          break;
+        }
+        notShown.push({ item: `Figure: ${caption}`, reason, expected: false });
+      }
+    }
+    return { figures, files, html: figures.flatMap((one) => figureHTML(one, files)), notShown };
   }
 
   const inlineHTML = (text) =>
@@ -587,16 +613,19 @@ export function functions({ API_VERSION, PatworksError, REPORT_STYLE, escapeHTML
    * criteria and the tables as one page that needs nothing else, with every
    * table as a CSV file inside it. Returns a content (see the top of this
    * file) instead of writing a folder; `files` holds what PATworks puts there
-   * under its names, without pictures and the .mat file. N/E: not estimable.
+   * under its names, without the .mat file, and the numbers of its figures. N/E: not
+   * estimable.
    *
    * options: title, the heading of the page and of its tab ("Analytical method
-   * performance"; PATworks calls the tab "Method performance").
+   * performance"; PATworks calls the tab "Method performance"); includePlots (true),
+   * the figure of plots.methodPerformance() for each condition.
    */
   async function writeMethodPerformanceReport(assessment, options = {}) {
     const NAME = "writeMethodPerformanceReport()";
-    onlyOptions(NAME, options, ["title"]);
+    onlyOptions(NAME, options, ["title", "includePlots"], ["includePlots"]);
     const title = titleOf(NAME, options, "Analytical method performance");
-    const a = assessment;
+    const { includePlots = true } = options;
+    const a = stable(assessment);
     const lacks = a && typeof a === "object" ? ["conclusion", "observations", "design", "options", ...TABLES.map(([key]) => key)].filter((key) => !(key in a)) : null;
     if (lacks?.length !== 0) {
       const why = a instanceof Promise ? "it is still running: write await in front of assessMethodPerformance()" : lacks ? `it has no ${lacks[0]}` : `got ${shown(a)}`;
@@ -619,10 +648,9 @@ export function functions({ API_VERSION, PatworksError, REPORT_STYLE, escapeHTML
       ...[...a.design.notes, ...(a.warnings ?? [])].map(paragraph),
       ...ON_PAGE.flatMap((key) => (tables.get(key).rows.length ? [`<h2>${tables.get(key).heading}</h2>`, ...tableHTML(tables.get(key))] : [])),
     ];
-    return contentOf({
-      name: "method-performance.html", title, body, files, tables: names,
-      notShown: [{ item: "Pictures of error and precision", reason: "they are not drawn yet; their numbers are in levels.csv, precision.csv and components.csv", expected: true }],
-    });
+    const conditions = a.agreement.map(({ condition }) => condition);
+    const drawn = await drawnFigures(includePlots ? conditions.map((condition) => ({ caption: `Measurement error and precision${conditions.length > 1 ? `: ${condition}` : ""}`, width: 100, make: () => plots.methodPerformance(a, { condition }) })) : []);
+    return contentOf({ name: "method-performance.html", title, body, files, tables: names, drawn });
   }
 
   // (The second line is for report-models.js.)

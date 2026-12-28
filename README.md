@@ -6723,7 +6723,7 @@ program cannot tell whether its samples also made the model.
 
 ```js
 const report = await pw.writeMethodPerformanceReport(a, { title: "Protein in milk, March" });  // a: of assessMethodPerformance()
-save(report.name, report.html);  // in the Script cell: one page, method-performance.html, with its tables inside it
+save(report.name, report);       // in the Script cell: one page, method-performance.html, with its pictures and tables inside it
 report.files;                    // the same page (index.html), settings.json and PATworks' 14 CSV files, each by itself
 report.notShown;                 // what a reader should know is missing: [{ item, reason, expected }]
 ```
@@ -6738,8 +6738,9 @@ and in a CSV file a text that a spreadsheet would run as a formula gets an
 apostrophe in front, as in the page's own exports.
 
 Differences: `title`, for the heading and the tab, is the port's own; a whole
-number has all its digits on the page; there are no pictures yet, so
-`includePlots` is refused, and no `.mat` file. The warnings of the assessment are
+number has all its digits on the page; there is no `.mat` file. The figure of each
+condition stands after the tables unless `includePlots` is false
+([how its picture gets into the file](#pictures-in-a-report)). The warnings of the assessment are
 on the page too. `node tools/check_reports.mjs` reads every number back out of
 the page and the files, and tries hostile text, long tables and deliberate
 faults. The page was looked at in Chromium at 390, 768 and 1180 points and as a

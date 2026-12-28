@@ -399,6 +399,7 @@ console.log("\nThe first call, which loads the file of the function\n");
     await held("calibrationEvidence", `calibrationEvidence(), test results ${testResultsShown ? "shown" : "held back"}`, () => [fittedThere, scans(inside), newer(), { crossValidation: structuredClone(cv), units: "%", confirmation: { testResultsShown, exposures: [{ how: "script" }] } }], calibrationEvidence);
     await held("calibration", `report.calibration(), test results ${testResultsShown ? "shown" : "held back"}`, () => [fittedThere, scans(inside), newer(), { crossValidation: structuredClone(cv), notes: ["a"], sections: ["summary", "performance"], confirmation: { testResultsShown, exposures: [{ how: "script" }] } }], async (...args) => (await inside.report.calibration(...args)).html.replace(/Created \S+/, ""));
   }
+  await held("writeMethodPerformanceReport", "writeMethodPerformanceReport(), with its figures", () => [structuredClone(assessed), { title: "a" }], async (...args) => (await inside.writeMethodPerformanceReport(...args)).files);
   await first("alignMeasurements()", () => [taken(), [2, 4].map(assay), 7200, { lag: 60, causal: true, values: hours.map((hour) => [hour, hour ** 2]) }], (fresh) => fresh.alignMeasurements, later);
 }
 

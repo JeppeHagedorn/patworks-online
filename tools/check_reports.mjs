@@ -157,7 +157,7 @@ function reaches(html) {
 console.log("\nThe report of a method's performance\n");
 const report = await pw.writeMethodPerformanceReport(full, {});
 check("every call gives a promise, also when the file is there", pw.writeMethodPerformanceReport(full, {}) instanceof Promise);
-check("a page and PATworks' files under its names, in its order", JSON.stringify(Object.keys(report.files)) === JSON.stringify(["index.html", ...FILES, "settings.json"]) && JSON.stringify(report.tables) === JSON.stringify(FILES) && report.files["index.html"] === report.html && report.name === "method-performance.html", Object.keys(report.files).join());
+check("a page and PATworks' files under its names, in its order", JSON.stringify(Object.keys(report.files).filter((name) => !name.startsWith("figure-"))) === JSON.stringify(["index.html", ...FILES, "settings.json"]) && JSON.stringify(report.tables) === JSON.stringify(FILES) && report.files["index.html"] === report.html && report.name === "method-performance.html", Object.keys(report.files).join());
 const faults = reportFaults(full, report);
 check(`every value of the ${Object.keys(HEADINGS).length} tables on the page and of the 14 files is that of the result, under its name`, !faults.length && Object.values(TABLE_OF).every((key) => full[key].length), faults.slice(0, 5).join("; "));
 check("what cannot be estimated is N/E on the page and NaN in a file; a criterion of the whole range says all", report.html.includes("<td>N/E</td>") && !/>NaN</.test(report.html) && /,NaN\n/.test(report.files["lowlevels.csv"]) && tablesOf(report.html).get("Criteria").rows.at(-1)[2] === "all");
@@ -165,7 +165,7 @@ check("the page asks for nothing from elsewhere", !reaches(report.html).length, 
 check("its links hold the files, letter for letter", [...FILES, "settings.json"].every((name) => linked(report.html, name) === report.files[name]));
 check("settings.json holds the options that were used, a limit that was not set as null", JSON.stringify(JSON.parse(report.files["settings.json"])) === JSON.stringify(full.options) && JSON.parse(report.files["settings.json"]).interceptLimits[0] === null);
 check("it counts scans and reports, and names units and scope", /<p>57 physical observations, 33 reportable units\. Measurement units are mg\/mL\. Precision scope is intermediate for 2 scan\(s\) per preparation\.<\/p>/.test(report.html));
-check("what is not in it is said, in the page too", report.figures.length === 0 && report.heldBack === false && report.notShown.length === 1 && report.notShown.every(({ item, reason, expected }) => expected && report.html.includes(`<li>${item}: ${reason}</li>`)));
+check("nothing is missing or held back", report.heldBack === false && !report.notShown.length && !report.html.includes("<h2>Not shown</h2>"));
 {
   const named = await pw.writeMethodPerformanceReport(full, { title: "Protein in milk, March" });
   check("title: the heading of the page and of its tab", named.html.includes("<h1>Protein in milk, March</h1>") && named.html.includes("<title>Protein in milk, March</title>") && report.html.includes("<h1>Analytical method performance</h1>"));
@@ -219,7 +219,7 @@ console.log("\nLong tables, and what is refused\n");
     ["another result", () => pw.writeMethodPerformanceReport({ conclusion: "good" }, {}), /INVALID_INPUT: .*it has no observations/],
     ["nothing", () => pw.writeMethodPerformanceReport(null), /INVALID_INPUT: .*got null/],
     ["an empty title", () => pw.writeMethodPerformanceReport(full, { title: " " }), /INVALID_OPTION: title/],
-    ["includePlots, as there are no pictures yet", () => pw.writeMethodPerformanceReport(full, { includePlots: true }), /INVALID_OPTION: .*includePlots/],
+    ["includePlots that is no yes or no", () => pw.writeMethodPerformanceReport(full, { includePlots: 1 }), /INVALID_OPTION: includePlots of writeMethodPerformanceReport\(\) must be true or false; got 1/],
   ]) {
     const said = await refusal(run);
     check(`${what}: refused`, words.test(said), said);
