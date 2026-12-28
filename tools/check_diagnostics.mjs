@@ -124,11 +124,6 @@ for (const entry of independent.cases) {
   check(`${name} sampleDiagnostics archetypes`, table.rows.every((r, i) => r.archetype === entry.table[i][10]));
   const l = table.limits;
   close(`${name} sampleDiagnostics limits`, [l.t2Calibration, l.t2Prediction, l.q, l.cooksDistance], [entry.limits.t2Calibration, entry.limits.t2Prediction, entry.limits.q, entry.limits.cook]);
-  if (pls2) {
-    // (latentDiagnostics() takes a model of one response so far)
-    fitted.dispose();
-    continue;
-  }
   const latent = await fitted.latentDiagnostics(undefined, { test });
   const column = (rows, c) => rows.map((r) => r[c]);
   for (let c = 0; c < entry.components; c++) {

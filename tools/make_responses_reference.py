@@ -71,6 +71,13 @@ And of each of these models, what it says of the variables and of small contents
   spectra stand in) with a test set; var_y given for each response; var_y from
   predictions of held-out rows (made up); and the older conventions.
 
+- Q and T² of the test rows with 1 to 6 components, from the rotations and
+  loadings of each number by itself, with the 95th percentile of the calibration
+  rows, and both with 6 split over the channels: the residual spectrum, and the
+  scores in standard deviations times (P'P)^-1/2 P', whose rows are the
+  orthonormal ones nearest to the loadings (of all, a sum of squares gives back
+  Q and T²); these also for scores of length one, as those of DSPLS.
+
 And the models that take each response by itself, and the neighbours, for the
 test rows: PCR with 1 to 6 components, from the singular vectors of Z and a
 regression on the scores; MLR by the pseudo-inverse, on five channels and on
@@ -123,7 +130,8 @@ And the models that learn all responses together another way than PLS2:
 - SIMPLS (de Jong 1993): the direction of a component is the first left singular
   vector of X'Y less its part in the span of the loadings so far (a projector made
   anew each time), the weights are the directions orthonormalised in order. With
-  the VIP, the selectivity ratios and the detection limits, as of PLS2.
+  the VIP, the selectivity ratios, the detection limits and Q and T² over the
+  components, as of PLS2.
 """
 import json
 import pathlib
@@ -368,6 +376,26 @@ def limits(model, X, Y, count, k=3.3, vx=None, vy=None, cv=None, blank=None, tes
             **({"testPseudounivariateLod": line(test[1][:, j], predict(test[0])[:, j], k, legacy, low)[0]} if test else {}),
         })
     return {"multiplier": k, "spectralVariance": vx, "geometryRank": count, "leverage": leverage.tolist(), "perResponse": each}
+
+
+def over_components(model, X, XT):
+    """Q and T² of the test rows with 1, 2, ... components, the 95th percentile of the calibration rows, and both split over the channels with all."""
+    Z, ZT = ((A - model.xm) / model.xs for A in (X, XT))
+    out = {"components": list(range(1, COMPONENTS + 1)), "q": [], "t2": [], "qLimit": [], "t2Limit": []}
+    for R in model.R:
+        variances, P = (Z @ R).var(0, ddof=1), model.P[:, : R.shape[1]]
+        (q, t2), (own_q, own_t2) = (((((A - A @ R @ P.T) * model.xs) ** 2).sum(1), ((A @ R) ** 2 / variances).sum(1)) for A in (ZT, Z))
+        out["q"].append(q.tolist()), out["t2"].append(t2.tolist())
+        out["qLimit"].append(float(np.percentile(own_q, 95))), out["t2Limit"].append(float(np.percentile(own_t2, 95)))
+    flat = lambda M: np.ravel(M).tolist()
+
+    def amplitudes(P):
+        # The orthonormal rows nearest to P': (P'P)^-1/2 P'.
+        values, vectors = np.linalg.eigh(P.T @ P)
+        return flat(ZT @ R / np.sqrt(variances) @ (vectors / np.sqrt(values) @ vectors.T @ P.T))
+
+    # (Which rows are nearest depends on how long the loadings are, and so on the length of the scores: 1 in DSPLS.)
+    return {**out, "qAmplitude": flat((ZT - ZT @ R @ P.T) * model.xs), "t2Amplitude": amplitudes(P), "t2AmplitudeOfUnitScores": amplitudes(P * np.linalg.norm(Z @ R, axis=0))}
 
 
 def detection(model, X, Y, XT, YT):
@@ -769,7 +797,7 @@ def simpls(X, Y, XT, YT, scale):
     counts = range(1, COMPONENTS + 1)
     model = SimpleNamespace(xm=m, ym=ym, xs=s, P=P, W=W, explained=Q**2, R=[R[:, :a] for a in counts], B=[(R[:, :a] @ Q[:, :a].T * ys) / s[:, None] for a in counts])
     return {"scale": scale, "path": [flat(M) for M in path], "coefficients": flat((R @ Q.T / s[:, None] * ys).T), "latents": {name: flat(M) for name, M in latents.items()}, "fromPLS2": [float(np.abs((a - b) / Y.std(0)).max()) for a, b in zip(path, other)],
-            "importance": [importance(model, X, count) for count in (1, 2, 3, COMPONENTS)], "detection": detection(model, X, Y, XT, YT)}
+            "importance": [importance(model, X, count) for count in (1, 2, 3, COMPONENTS)], "detection": detection(model, X, Y, XT, YT), "overComponents": over_components(model, X, XT)}
 
 
 def joint(X, Y, XT, YT):
@@ -854,6 +882,7 @@ def main():
             }
         case["importance"] = [importance(model, Z, count) for count in (1, 2, 3, COMPONENTS)]
         case["detection"] = detection(model, Z, Y, ZT, YT)
+        case["overComponents"] = over_components(model, Z, ZT)
         cases.append(case)
     missing = [[3, 1], [17, 0], [17, 2]]
     path, other = omitted(X, Y, XT, missing)

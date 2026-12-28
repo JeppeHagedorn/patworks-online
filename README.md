@@ -1530,7 +1530,8 @@ const ellipse = await pw.scoreEllipse(path.calibration.scores, { components: [1,
   the `confidence` percentile of the reference rows (default the calibration
   rows) as descriptive limits. A count beyond the stable components or with
   a zero score variance is NaN with its reason. With `fittedImputerStep()`
-  first, NaN spectra of any cohort are filled by it. PCA models have the raw
+  first, NaN spectra of any cohort are filled by it. A model of several
+  responses has one Q and T² for all. PCA models have the raw
   binding `PcaModel.latentDiagnostics`.
 - `pw.scoreEllipse(scores, { components, confidence, points, numVertices })`
   (`patworks.outliers.scoreEllipse`): the new-row T² limit of one or two
@@ -7553,8 +7554,19 @@ const lab = pw.datasets.withReferences(spectra, files["lab.csv"], { response: ["
   `predictionDiagnostics()` gives `residuals` row by row, the `squaredResiduals`
   of a row summed over the responses, and `metrics` for each. Both find the
   references by name. `latentVariables()` has a row of `yLoadings` for each
-  response. `latentDiagnostics()` and `modelContributions()` say
-  `UNSUPPORTED_MODEL` so far.
+  response.
+- **T² and Q in detail.** Both are of the scores that serve every response, so
+  a model of several has one of each for a spectrum, with the options of one:
+
+  ```js
+  const path = await all.latentDiagnostics(undefined, { test: complete.role("test") });   // with 1, 2, ... components; path.qLimit
+  ```
+
+  They read the spectra alone: rows need no references. Checked against NumPy
+  on three models by "ikpls1", "ikpls2" and "dspls" and two by "simpls", with 1
+  to 6 components (within 8·10⁻¹² of the largest value; limit 10⁻¹¹), on beer with two responses, by PATworks'
+  tests with two responses (`NativeLatentDiagnosticsTest`), and by a response
+  given three times. `modelContributions()` says `UNSUPPORTED_MODEL` so far.
 - **Which samples shape it, and which do not fit.** The influence of the
   calibration rows, their residuals and the outlier table take a model of
   several, with the options they have for one:

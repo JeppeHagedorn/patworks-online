@@ -30,13 +30,15 @@
 //       (tools/make_responses_reference.py);
 //    c) properties: a path holds what a fit with each count predicts, a
 //       response given twice is the model of one, rows apart are as together;
-//    d) its latent variables, and what it says of rows against their
+//    d) Q and T² with 1, 2, ... components (latentDiagnostics()): the same
+//       NumPy, and PATworks' tests with two responses (NativeLatentDiagnosticsTest);
+//    e) its latent variables, and what it says of rows against their
 //       references (inner relations, influence, Cook's distance, studentized
 //       residuals, the outlier table): PATworks' own tests (InnerRelationsDataTest,
 //       NativeCooksDistanceTest, OutliersTest, SampleDiagnosticsTest), the same
 //       NumPy, and for a response given three times the numbers of one.
 //       check_diagnostics.mjs has them for two responses of beer;
-//    e) what it says of the variables and of small contents: vip(),
+//    f) what it says of the variables and of small contents: vip(),
 //       selectivityRatio(), vipSelector(), srSelector() and limitOfDetection()
 //       against PATworks' cases (ModelSelectionReferenceTest.m) and NumPy.
 //    The other functions take such a model, or say that they do not yet.
@@ -1054,12 +1056,12 @@ const q3 = numbers.responseNames.length;
   waiting.dispose();
   waiting.dispose();
   check("diagnostics() that wait keep the model that dispose() releases", (await Promise.all([first_, second])).every((r) => JSON.stringify(r) === expected));
-  for (const method of ["predict", "predictPath", "transform", "diagnostics", "score", "predictionDiagnostics", "latentVariables", "sampleDiagnostics", "studentizedResiduals", "regressionInfluence", "cooksDistance", "plsInnerRelations"]) await refused(`${method}() after dispose()`, () => waiting[method](test3), "STALE_HANDLE");
+  for (const method of ["predict", "predictPath", "transform", "diagnostics", "score", "predictionDiagnostics", "latentVariables", "sampleDiagnostics", "studentizedResiduals", "regressionInfluence", "cooksDistance", "plsInnerRelations", "latentDiagnostics"]) await refused(`${method}() after dispose()`, () => waiting[method](test3), "STALE_HANDLE");
 
   // What is still to come
-  const later = ["latentDiagnostics", "modelContributions"];
-  const known = Object.entries(Object.getOwnPropertyDescriptors(Object.getPrototypeOf(one))).filter(([name, property]) => typeof property.value === "function" && !["constructor", "predict", "predictPath", "transform", "diagnostics", "score", "predictionDiagnostics", "latentVariables", "sampleDiagnostics", "studentizedResiduals", "regressionInfluence", "cooksDistance", "plsInnerRelations", "vip", "selectivityRatio", "dispose"].includes(name)).map(([name]) => name);
-  check(`the other ${later.length} methods of a fitted pipeline are named`, same([...later].sort(), [...known].sort()), known.join(", "));
+  const later = ["modelContributions"];
+  const known = Object.entries(Object.getOwnPropertyDescriptors(Object.getPrototypeOf(one))).filter(([name, property]) => typeof property.value === "function" && !["constructor", "predict", "predictPath", "transform", "diagnostics", "score", "predictionDiagnostics", "latentVariables", "sampleDiagnostics", "studentizedResiduals", "regressionInfluence", "cooksDistance", "plsInnerRelations", "vip", "selectivityRatio", "latentDiagnostics", "dispose"].includes(name)).map(([name]) => name);
+  check(`the other method of a fitted pipeline are named`, same([...later].sort(), [...known].sort()), known.join(", "));
   for (const method of known) await refused(`${method}() is not here yet`, () => model[method](test3), "UNSUPPORTED_MODEL", `${method}() of a model of several responses is not here yet. PATworks has it; here fit one on data.response("Glucose") for it.`);
 }
 {
@@ -1103,6 +1105,107 @@ const q3 = numbers.responseNames.length;
     "summarizeWorkflow()": () => pw.summarizeWorkflow(model, three.cal), "challengeModel()": () => REFUSES.challengeModel(given), "A slope and bias correction": () => pw.biasCorrected(model).fit(three.cal),
   })) await refused(`${what} says which models it takes`, run, "SEVERAL_RESPONSES", words(what));
   await refused("... also correctBias()", () => pw.correctBias(model, three.cal), "SEVERAL_RESPONSES", words("A slope and bias correction"));
+}
+
+// ------------------------------------------------------------ Q and T² over the components
+
+console.log("\nQ and T² of a model of several responses, over its components\n");
+{
+  const wrong = [];
+  const largest = {};
+  // Relative to the largest value of a component, or of all rows and channels.
+  const near = (slot, what, actual, expected) => {
+    const [a, b] = [Array.from(actual), expected.flat()];
+    const off = Math.max(...a.map((v, i) => Math.abs(v - b[i]))) / Math.max(...b.map(Math.abs));
+    largest[slot] = Math.max(largest[slot] ?? 0, off);
+    if (a.length !== b.length || !(off <= 1e-11)) wrong.push(`${what}: ${off}`);
+  };
+  const cases = [
+    ...numbers.cases.flatMap((c) => ["ikpls1", "ikpls2", "dspls"].map((algorithm) => ({ ...c, algorithm }))),
+    ...numbers.joint.simpls.map((c) => ({ ...c, name: c.scale ? "scaled" : "centred", algorithm: "simpls" })),
+  ];
+  const flat = (rows) => rows.flatMap((row) => Array.from(row));
+  for (const { name, algorithm, scale, overComponents: e } of cases) {
+    const model = await fitted({ components: A, scale, algorithm }, cal3, ...(name === "snv" ? [pw.snv()] : []));
+    const what = `${name}, ${algorithm}`;
+    const path = await model.latentDiagnostics(undefined, { test: test3 });
+    if (!same([path.kind, path.componentLabel, path.components, path.stableComponents, path.test.ids, path.validation], ["pls", "LV", e.components, A, test3.ids, null])) wrong.push(`${what}: ${JSON.stringify([path.kind, path.components, path.stableComponents])}`);
+    e.components.forEach((count, k) => {
+      near("Q", `${what}, Q with ${count}`, path.test.q.map((row) => row[k]), e.q[k]);
+      near("T²", `${what}, T² with ${count}`, path.test.t2.map((row) => row[k]), e.t2[k]);
+    });
+    near("limits", `${what}, limits of Q`, path.qLimit, e.qLimit);
+    near("limits", `${what}, limits of T²`, path.t2Limit, e.t2Limit);
+    model.dispose();
+  }
+  check(`NumPy, ${cases.length} models by every algorithm: Q and T² with 1 to 6 components, and their limits: ${Object.entries(largest).map(([slot, v]) => `${slot} ${v.toExponential(1)}`).join(", ")} (limit 1e-11)`, !wrong.length, wrong.slice(0, 20).join("\n         "));
+}
+{
+  // NativeLatentDiagnosticsTest.m, its tests of PLS that have two responses, with their data and tolerances; by the other two algorithms too
+  const { latentDiagnostics: theirs } = JSON.parse(readFileSync(`${root}crates/patworks-core/tests/fixtures/diagnostics_patworks.json`, "utf8"));
+  const caseOf = (name) => theirs.find((c) => c.name === name);
+  const rowsOnly = (X, d) => new pw.Dataset({ ...matrixData(X, X.map(() => [NaN, NaN])), axis: d.axis });
+  const c = caseOf("plsPrefixesMatchIndependentFits (Algorithm=1)");
+  const d = matrixData(c.X, c.Y);
+  const query = rowsOnly(c.test, d);
+  const off = [];
+  for (const algorithm of ["ikpls1", "ikpls2", "simpls", "dspls"]) {
+    const { test } = await (await fitted({ components: 3, scale: true, algorithm }, d)).latentDiagnostics(d, { test: query });
+    for (const count of [1, 2, 3]) {
+      const { rows } = await (await fitted({ components: count, scale: true, algorithm }, d)).diagnostics(query);
+      if (!within(test.q.map((row) => row[count - 1]), rows.map((row) => row.q), c.expect.absTol) || !within(test.t2.map((row) => row[count - 1]), rows.map((row) => row.t2), c.expect.absTol)) off.push(`${algorithm}, ${count}`);
+    }
+  }
+  check("plsPrefixesMatchIndependentFits: each number of components as a model fitted with it", !off.length, off.join("; "));
+
+  const model = await fitted({ components: 3 }, d);
+  const times = (f) => rowsOnly(c.test.map((row) => row.map(f)), d);
+  const [first_, second] = [await model.latentDiagnostics(d, { test: query, validation: times((v) => v + 1) }), await model.latentDiagnostics(d, { test: times((v) => 1e8 * v), validation: times((v) => -1e7 * v) })];
+  check("referenceLimitsNeverUseTestOrValidationRows", inWords([first_.calibration, first_.qLimit, first_.t2Limit]) === inWords([second.calibration, second.qLimit, second.t2Limit]) && Math.max(...second.test.q.flatMap(list)) > Math.max(...first_.test.q.flatMap(list)) && first_.validation.q.length === 6);
+  check("... and without a first argument they are those of the calibration rows", inWords((await model.latentDiagnostics()).calibration) === inWords(first_.calibration));
+
+  const part = caseOf("percentilesAreTakenOnlyFromTheExplicitReference");
+  const few = await (await fitted({ components: 2 }, d)).latentDiagnostics(d.take([...Array(part.reference).keys()]), { test: query, confidence: part.confidence });
+  const percentile = (values) => { const v = [...values].sort((a, b) => a - b); const at = (v.length - 1) * part.confidence; const low = Math.floor(at); return v[low] + (at - low) * (v[Math.ceil(at)] - v[low]); };
+  check("percentilesAreTakenOnlyFromTheExplicitReference", few.calibration.q.length === 11 && [["q", "qLimit"], ["t2", "t2Limit"]].every(([key, limit]) => within(few[limit], [0, 1].map((k) => percentile(few.calibration[key].map((row) => row[k]))), part.expect.percentileAbsTol)));
+
+  const later = caseOf("laterLargePlsVarianceCannotInvalidateAnEarlierPrefix");
+  const e = matrixData(later.X, later.Y);
+  const [two, one] = [await fitted({ components: 2 }, e), await fitted({ components: 1 }, e)];
+  const heads = e.take(later.testRows);
+  const [both, previous] = [await two.latentDiagnostics(e, { test: heads, components: [1, 2] }), await one.latentDiagnostics(e, { test: heads })];
+  const { xScores } = await two.latentVariables();
+  const variance = [0, 1].map((a) => { const t = e.ids.map((_, i) => xScores[2 * i + a]); const m = meanOf(t); return t.reduce((sum, v) => sum + (v - m) ** 2, 0) / (t.length - 1); });
+  const { scores } = await two.transform(heads);
+  check("laterLargePlsVarianceCannotInvalidateAnEarlierPrefix", two.maxStableComponents === 2 && same(both.validComponents, [true, true]) && within(both.test.t2.flatMap(list), heads.ids.flatMap((_, i) => { const own = [0, 1].map((a) => scores[2 * i + a] ** 2 / variance[a]); return [own[0], own[0] + own[1]]; }), 1e-12) && within(both.test.t2.map((row) => row[0]), previous.test.t2.map((row) => row[0]), 1e-12));
+  await refused("invalidRequestsAndPrematureUseAreRejected: a number twice", () => model.latentDiagnostics(d, { components: [1, 1] }), "INVALID_OPTION");
+  await refused("... a number that the model has not", () => model.latentDiagnostics(d, { components: [4] }), "INVALID_OPTION", undefined, "patworks:diagnostics:InvalidComponent");
+  await refused("... spectra of another width", () => model.latentDiagnostics(d, { test: matrixData(c.test.map((row) => row.slice(0, 2)), c.test.map(() => [0, 0])) }), "AXIS_MISMATCH");
+}
+{
+  // What it must hold of several, and what it is of
+  const thrice = new pw.Dataset({ ...cal3, Y: cal3.Y.map((_, k) => cal3.Y[k - (k % 3)]) });
+  const both = async (model, d = test3) => { const path = await model.latentDiagnostics(undefined, { test: d }); return [path.qLimit, path.t2Limit, ...path.test.q, ...path.test.t2].map(list); };
+  const alike = (a, b, tolerance) => a.length === b.length && a.every((row, i) => within(row, b[i], tolerance * Math.max(...b[i].map(Math.abs))));
+  const of = (d, options = {}) => fitted({ components: 4, ...options }, d, pw.snv());
+  const [many, alone, all, turned, scaled, units] = await Promise.all([of(thrice), of(cal3.response("Glucose")), of(cal3), of(cal3.response([2, 0, 1])), of(cal3, { scale: true }), of(new pw.Dataset({ ...cal3, Y: cal3.Y.map((v, k) => v * [1e4, 1, 1e-3][k % 3]) }), { scale: true })].map(async (m) => both(await m)));
+  check("a response given three times has the Q and T² of the model of it, over the components", alike(many, alone, 1e-9) && !alike(all, alone, 1e-3));
+  check("... the order of the responses is nothing to them, nor are their units to a scaled model", alike(turned, all, 1e-9) && alike(units, scaled, 1e-9));
+  const model = await of(cal3);
+  const unknown = new pw.Dataset({ ...test3, Y: new Float64Array(27).fill(NaN) });
+  check("they read the spectra alone: rows need no reference, and data of one response do", inWords(await both(model, unknown)) === inWords(all) && inWords(await both(model, test3.response("Lactate"))) === inWords(all));
+  await refused("rows with gaps are refused", () => model.latentDiagnostics(undefined, { test: holes }), "NON_FINITE");
+  const filling = await fitted({ components: 3 }, cal3, pw.fittedImputerStep());
+  const own = await filling.latentDiagnostics(undefined, { test: holes });
+  check("... but not behind an imputer that fills them, as in PATworks", own.test.q.every((row) => row.every(Number.isFinite)));
+  const gappy = new pw.Dataset({ ...cal3, X: cal3.X.map((v, k) => (k % 41 === 7 ? NaN : v)) });
+  const em = await fitted({ components: 3, missingX: "em" }, gappy);
+  const completed = new pw.Dataset({ ...cal3, X: em.calibration.X });
+  check('missingX: "em": the limits are those of the completed rows', inWords(await em.latentDiagnostics()) === inWords(await em.latentDiagnostics(completed)));
+  // Fewer stable components than asked for
+  const constant = await fitted({ components: 2 }, new pw.Dataset({ ...cal3, Y: cal3.Y.map((_, k) => k % 3) }));
+  const [none, asked] = [await constant.latentDiagnostics(), await constant.latentDiagnostics(undefined, { components: [2, 1] })];
+  check("where no component is stable there is no number to give, and one that is asked for says why", same([none.components, none.stableComponents, asked.components, asked.validComponents], [[], 0, [2, 1], [false, false]]) && asked.invalidReasons.every(Boolean) && asked.qLimit.every(Number.isNaN));
 }
 
 // ------------------------------------------------------------ what a model of several says of rows with references
