@@ -1138,9 +1138,15 @@ async function pageLeaks(report) {
   check("a confirmation that is changed after the call comes too late", (await going).heldBack);
 }
 
+/** The page's record (scriptConfirmation() of app.js): what it shows of `shown`, and the IDs that it hides. */
+const pageRecord = (hides, shows, more = {}) => ({
+  blind: true, testResultsShown: false, exposures: [{ at: "2026-12-26T10:00:00.000Z", how: "script run while blind", model: "PLS, 2 LV" }], testIds: twins[0].ids,
+  hidden: hides && { ids: hides, shown: shows.map((d) => ({ ids: d.ids, marks: d.ids.map((_, i) => spectrumMark(d.X.subarray(i * d.cols, (i + 1) * d.cols))) })) }, ...more,
+});
+
 {
   // A search and a bootstrap could tell what is held back, if they were made with the test samples in them.
-  const number = (d) => new Dataset({ ...d, samples: null, ids: d.ids.map((_, i) => String(i + 1)) });
+  const number = (d) => new Dataset({ ...d, samples: null, groups: null, ids: d.ids.map((_, i) => String(i + 1)) });
   const [cal, test] = [number(batchCal.take(range(0, 12))), number(twins[1])];
   const fit = await template.fit(cal);
   const path = (d, more = {}) => engine.plsPathSearch([[snv()]], [1, 2], d, { folds: 4, ...more });
@@ -1154,8 +1160,50 @@ async function pageLeaks(report) {
     const answer = await refusal(run);
     check(`held back, ${what}: refused`, words.test(answer) && !/7654/.test(answer), answer);
   }
-  const blind = await engine.report.calibration(fit, cal, test, { ...hidden, search: await path(test, { refit: false }), bootstrap: await boot(cal) });
-  check("held back, both sets numbered alike: of a search that kept no model and of a bootstrap the report flags that it cannot tell", ["rows of the search", "rows of the bootstrap"].every((rule) => blind.checks.some((c) => c.rule === rule && c.flagged)), JSON.stringify(blind.checks.map(({ rule }) => rule)));
+  // Neither of these keeps the spectra: what tells is that their numbers are not those of cal.
+  const cross = (d, more = {}) => engine.crossValidate(template, d, { folds: 4, ...more });
+  const nested = (d) => engine.nestedValidate((train, inner) => engine.gridSearch(({ k }) => pipeline(snv(), pls({ components: k })), { k: [1, 2] }, train, inner), d, { folds: 3 });
+  const twice = await engine.makeSplits(cal.rows, { method: "kfold", numFolds: 4, numRepeats: 2 });
+  const page = { sections: ["performance"] };
+  const MAYBE = /may be of the test samples, which have the same IDs as those of cal \(1, 2,/;
+  const kinds = {
+    "a cross-validation": ["crossValidation", (d) => cross(d), MAYBE],
+    "one scored by another metric": ["crossValidation", (d) => cross(d, { scoring: "sep" }), MAYBE],
+    "a repeated one": ["crossValidation", (d) => engine.crossValidate(template, d, { splits: twice }), MAYBE],
+    "a nested one": ["crossValidation", nested, /models were fitted on other spectra under the IDs/],
+    "a search as cross-validation, without the section of the search": ["crossValidation", (d) => path(d), /model was fitted on other spectra under the IDs/],
+    "a search that kept no model": ["search", (d) => path(d, { refit: false }), MAYBE],
+    "a bootstrap": ["bootstrap", boot, MAYBE],
+  };
+  for (const [what, [option, run, words]] of Object.entries(kinds)) {
+    const [mine, theirs] = await Promise.all([run(cal), run(test)]);
+    const given = (run) => ({ [option]: run, ...(option === "crossValidation" ? page : {}) });
+    const good = await engine.report.calibration(fit, cal, test, { ...hidden, ...given(mine) });
+    const answer = await refusal(() => engine.report.calibration(fit, cal, test, { ...hidden, ...given(theirs) }));
+    check(`held back, both sets numbered alike: ${what} of cal is taken without a word, that of the test set refused`, words.test(answer) && !/7654/.test(answer) && !good.checks.some(({ rule }) => rule.startsWith("rows of the")), `${answer}; ${good.checks.map(({ rule }) => rule).join()}`);
+    if (option === "crossValidation") {
+      const pages = await inCell(pageRecord(test.ids, [cal]), async () => [await refusal(() => engine.writeValidationReport(theirs, cal)), await engine.writeValidationReport(mine, cal), await refusal(() => engine.writeModelReport(fit, cal, null, { crossValidation: theirs })), await refusal(() => engine.report.calibration(fit, cal, null, { crossValidation: theirs, ...page }))]);
+      check(`... and by writeValidationReport() and writeModelReport(), while the page hides samples with these IDs, and by report.calibration() without a test set`, [pages[0], pages[2], pages[3]].every((text) => /may be of the test samples|fitted on other spectra/.test(text) && !/7654/.test(text)) && !pages[1].html.includes("cannot tell"), `${pages[0].slice(0, 80)}; ${pages[2].slice(0, 200)}; ${pages[3].slice(0, 200)}`);
+    }
+  }
+  const weighted = await cross(cal, { weights: Array.from(cal.y, (_, i) => 1 + (i % 3)) });
+  check("... a weighted one states another score, and is refused with what to do", /made with cal, and without weights/.test(await refusal(() => engine.report.calibration(fit, cal, test, { ...hidden, crossValidation: weighted }))));
+  check("... and once the results are shown it is taken, with a line that the report cannot tell", (await engine.report.calibration(fit, cal, test, { crossValidation: weighted })).checks.some(({ rule, flagged }) => rule === "rows of the cross-validation" && !flagged));
+  const screen = await engine.screenPLS({ prep: [null, snv()] }, [1], cal, { folds: 4, refit: false });
+  for (const [what, ...sets] of [["both sets numbered alike", fit, cal, test], ["sets with other IDs", batchFit, batchCal.take(range(0, 12)), twins[1]]]) {
+    const blind = await engine.report.calibration(...sets, { ...hidden, search: screen });
+    check(`held back, ${what}: of a screen that kept no model the report flags that it cannot tell`, blind.checks.some((c) => c.rule === "rows of the search" && c.flagged), JSON.stringify(blind.checks.map(({ rule }) => rule)));
+  }
+  // Classes: another score is of other labels; an equal one proves nothing.
+  const sorted = (d, order) => engine.datasets.withClasses(d, d.ids.map((_, i) => order(i)));
+  const [calClasses, sameOrder, otherOrder] = [sorted(cal, (i) => (i < 6 ? "a" : "b")), sorted(test, (i) => (i < 6 ? "a" : "b")), sorted(test, (i) => (i % 2 ? "a" : "b"))];
+  const classes = pipeline(engine.plsda({ components: 1 }));
+  const ofClasses = await classes.fit(calClasses);
+  const classRun = (d) => engine.crossValidate(classes, d, { folds: 4 });
+  const about = async (t, run) => engine.report.classification(ofClasses, calClasses, t, { ...hidden, crossValidation: await run });
+  const answer = await refusal(() => about(otherOrder, classRun(otherOrder)));
+  check("held back, a cross-validation of the classes of the test set, numbered as cal is: refused", MAYBE.test(answer), answer);
+  check("... one that states the score it has with those of cal is flagged, as that proves nothing", (await about(sameOrder, classRun(calClasses))).checks.some((c) => c.rule === "rows of the cross-validation" && c.flagged));
   const own = { search: await path(batchCal), bootstrap: await boot(batchCal) };
   const found = await pageLeaks((model, d, t, options) => engine.report.calibration(model, d, t, { ...own, ...options }));
   check("with a search and a bootstrap of the calibration samples the twins give the same page, to the byte", !found.length, found.join("; "));
@@ -1166,11 +1214,6 @@ async function pageLeaks(report) {
 
 const html0 = (report) => seen(report.html);
 console.log("\nWhat the page hands over\n");
-/** The page's record (scriptConfirmation() of app.js): what it shows of `shown`, and the IDs that it hides. */
-const pageRecord = (hides, shows, more = {}) => ({
-  blind: true, testResultsShown: false, exposures: [{ at: "2026-12-26T10:00:00.000Z", how: "script run while blind", model: "PLS, 2 LV" }], testIds: twins[0].ids,
-  hidden: hides && { ids: hides, shown: shows.map((d) => ({ ids: d.ids, marks: d.ids.map((_, i) => spectrumMark(d.X.subarray(i * d.cols, (i + 1) * d.cols))) })) }, ...more,
-});
 /** What `run` gives while the page's record is there under its name, as in the Script cell. */
 async function inCell(record, run) {
   globalThis.confirmation = record;
@@ -1748,7 +1791,7 @@ console.log("\nThe report of a validation\n");
     "rows from 0": async () => column(table(await (await validationWith("OriginalRow: i + 1", "OriginalRow: i"))(repeatedRun, five), "predictions.csv"), "OriginalRow") !== "3,2,3",
     "predictions in the order of the rows": async () => column(table(await (await validationWith("      order = rows;\n", "      order = rows.map((_, k) => k);\n"))({ results: [], bestIndex: 1, foldIds: [9, 2, 9, 2], scoring: "accuracy", bestCV: { foldScores: [0.5, 1], predictions: { ids: ["a", "b", "c", "d"], labels: ["B", "A", "B", "A"] } } }, labelled).catch(() => ({ files: {} })), "predictions.csv"), "Predicted1") !== "A,A,B,B",
     "inner folds that are not taken back to the dataset": async () => column(table(await (await validationWith("split[part].map((i) => outer.train[i])", "split[part]"))(nestedRun, four), "inner-membership.csv").slice(0, 2), "OriginalRow") !== "3,1",
-    "hidden rows let in": async () => (await inCell(record, async () => refusal(async () => (await validationWith("noHidden(NAME, dataset, options.confirmation)", "[]"))(allRun, all)))) === "no error",
+    "hidden rows let in": async () => (await inCell(record, async () => refusal(async () => (await validationWith("noHidden(NAME, dataset, options.confirmation)", "{ checks: [], shared: new Set(), hides: false, byRows: () => null, wayOut: \"\" }"))(allRun, all)))) === "no error",
   })) check(`found: ${what}`, await call());
 }
 

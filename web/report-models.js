@@ -346,6 +346,53 @@ export function functions(needs) {
     return { ...out, pooled: { rows: pooledSampleIndices, values: column } };
   }
 
+  /**
+   * Whether the score that a run states over all its left-out rows is that of its
+   * predictions against these references (or labels), so that it was made with
+   * them: true, false, or null where it states none that can be worked out again.
+   * false has two causes: other references, or weights, which a run does not keep.
+   * `placeIn`: the place of these among its responses, of several. Of labels an equal score proves
+   * nothing, as two sets in the same order of classes can share it: null.
+   */
+  function madeWith(given, truth, predicted, placeIn) {
+    const cv = given.bestCV ?? given;
+    const scoring = cv.scoring ?? given.scoring;
+    const ofRuns = cv.predictions ?? cv.pooledPredictions ?? {};
+    const pooled = cv.pooledScore ?? (ofRuns.labels && cv.aggregation === undefined ? cv.score : undefined);
+    const several = ofRuns.responseNames?.length > 1;
+    const [name, stated] = several ? ["rmse", cv.rmsePerResponse?.[placeIn(ofRuns.responseNames)]] : typeof cv.rmse === "number" ? ["rmse", cv.rmse] : [scoring, pooled];
+    if (typeof name !== "string" || !Number.isFinite(stated)) return null;
+    const pairs = Array.from(truth.keys()).filter((i) => ofRuns.labels || (Number.isFinite(truth[i]) && Number.isFinite(predicted[i])));
+    let own;
+    try {
+      const [a, b] = [truth, predicted].map((list) => pairs.map((i) => list[i]));
+      own = ofRuns.labels ? classMetric(a, b, name).value : scoreResponse(Float64Array.from(a), Float64Array.from(b))[name];
+    } catch {
+      return null; // (a score that these pairs do not have)
+    }
+    if (own === undefined || own === null) return null;
+    const same = Math.abs(own - stated) <= 1e-9 * Math.abs(stated) + (ofRuns.labels ? 0 : 1e-12 * magnitude(truth));
+    return same ? (ofRuns.labels ? null : true) : false;
+  }
+  /** What to do about a run whose score is not that of these references. */
+  const OTHER_REFERENCES = "the score that it states is not that of its predictions against the references of these calibration samples. Give one that was made with cal, and without weights";
+  /**
+   * Whether a run of writeValidationReport() is certain to be of the dataset, as
+   * checkRows() has it. truth, predicted: a list per response, a value per prediction.
+   */
+  const checkRun = (run, dataset, { byRows, shared, hides, wayOut }, { truth, predicted }) =>
+    parts.checkRows("run", "CrossValidation", run, dataset, { byRows, testIds: shared, heldBack: hides, wayOut, set: "the dataset" }, () => {
+      const each = truth.map((list, j) => madeWith(run, list, predicted[j], () => j));
+      return each.includes(false) ? false : each.includes(null) ? null : true;
+    }, OTHER_REFERENCES.replace("these calibration samples", "the dataset").replace("cal,", "it,"));
+  /** checkRows() for the option crossValidation; `truth`: the references or labels of cal. */
+  const checkFolds = (given, cv, cal, truth, rowsKnown, placeIn) =>
+    !cv || parts.checkRows(given.bestCV ? "search" : "cross-validation", given.bestCV ? "Search" : "CrossValidation", given, cal, rowsKnown, () => (cv.pooled ? madeWith(given, cv.pooled.rows.map((i) => truth[i]), cv.pooled.values, placeIn) : madeWith(given, truth, cv.values, placeIn)), OTHER_REFERENCES);
+  /** The check for a result that does not say whose rows it is of, in a report with a test set. */
+  function unsureOf(what, { shared, hides, test }, add) {
+    if (test || shared.size) add(`rows of the ${what}`, hides, `The ${what} does not record ${shared.size ? "the spectra it was made of, and test samples have the same IDs as those of cal" : "which samples it was made of"}, so the report cannot tell whether it is of the calibration samples.`);
+  }
+
   /** The seeds that a result records (recordedSeeds.m). One that its folds did not use, as they were not random, says nothing (`always`: the seed is of something else). */
   const seedsOf = (given, name = "Cross-validation", always = false) => [
     ...new Set(
@@ -676,6 +723,24 @@ export function functions(needs) {
     };
   }
 
+  /**
+   * Whose row a model has learnt from. (One that has learnt from the test references tells them with its predictions.
+   * An ID that both sets have, as two files that are numbered from 1 do, does not tell which of the two it learnt from:
+   * the spectrum does.) `test` may be null.
+   */
+  function whoseRows(cal, test) {
+    const [atCal, atTest] = [placesOf(cal), test ? placesOf(test) : () => undefined];
+    const is = (same, { id, data, i }, set, at) => at(id) !== undefined && same(data, i, set, at(id));
+    // (A gap that was filled in cal after the fit does not make its row another sample.)
+    const ofCal = (row) => (row.data ? is(sameSpectrum, row, cal, atCal) || (is(sameButForGaps, row, cal, atCal) && !is(sameSpectrum, row, test, atTest)) : atCal(row.id) !== undefined);
+    /** For each row that a model has learnt from, whether it is one of cal: [{ id, is }]; null for a model that does not keep them. */
+    const byRows = (model) => {
+      const own = lessons(model);
+      return own.length && own.every(({ data }) => data) ? own.map((row) => ({ id: row.id, is: ofCal(row) })) : null;
+    };
+    return { atCal, atTest, is, ofCal, byRows };
+  }
+
   /** The predictions of a test set whose results are held back. A refusal names rows, not what a column holds. */
   async function predictHidden(fitted, test) {
     try {
@@ -695,7 +760,8 @@ export function functions(needs) {
    * fitted on), unsure (ids that cal and test share, where it is not known which
    * of the two the model was fitted on), strange (ids of test samples under which it
    * was fitted on a spectrum that neither set has), shared (ids of cal that the test
-   * set has too), byRows(model) }. While results are held back, data
+   * set has too, or samples that the page hides), hides (whether results are held
+   * back, of this test set or of samples with those ids), byRows(model) }. While results are held back, data
    * and models that would tell them are refused.
    */
   function begin(NAME, fitted, cal, test, option) {
@@ -714,18 +780,10 @@ export function functions(needs) {
     const [inBoth, alike] = [true, false].map((sure) => twice.filter(({ sameId }) => (sameId || !few) === sure).map(({ k }) => k));
     if (heldBack && inBoth.length) throw reportError("Data", `cal holds the spectra of ${countOf(inBoth.length, "test sample")} (${listed(inBoth.map((k) => test.ids[k]))}), and the results of the test set are held back: give a calibration set without them.${wayOut}`);
     const ids = fittedIds(fitted);
-    // (A model that has learnt from the test references tells them with its predictions. An ID that both sets have, as
-    // two files that are numbered from 1 do, does not tell which of the two it learnt from: the spectrum does.)
-    const [atCal, atTest] = [placesOf(cal), test ? placesOf(test) : () => undefined];
-    const is = (same, { id, data, i }, set, at) => at(id) !== undefined && same(data, i, set, at(id));
-    // (A gap that was filled in cal after the fit does not make its row another sample.)
-    const ofCal = (row) => (row.data ? is(sameSpectrum, row, cal, atCal) || (is(sameButForGaps, row, cal, atCal) && !is(sameSpectrum, row, test, atTest)) : atCal(row.id) !== undefined);
-    /** For each row that a model has learnt from, whether it is one of cal: [{ id, is }]; null for a model that does not keep them. */
-    const byRows = (model) => {
-      const own = lessons(model);
-      return own.length && own.every(({ data }) => data) ? own.map((row) => ({ id: row.id, is: ofCal(row) })) : null;
-    };
-    const shared = new Set(test ? cal.ids.filter((id) => atTest(id) !== undefined) : []);
+    const { atCal, atTest, is, ofCal, byRows } = whoseRows(cal, test);
+    // (Without a test set too: the page may hide samples with these IDs.)
+    const shared = new Set(cal.ids.filter((id) => atTest(id) !== undefined || confirmation.isHidden(id)));
+    const hides = heldBack || cal.ids.some(confirmation.isHidden);
     const others = lessons(fitted).filter((row) => !ofCal(row));
     const placed = others.filter(({ id }) => atTest(id) !== undefined);
     const ofTest = (row) => !row.data || is(sameButForGaps, row, test, atTest);
@@ -740,15 +798,21 @@ export function functions(needs) {
     if (heldBack && strange.length) throw reportError("Data", `The model was fitted on ${countOf(strange.length, "row")} with the ${strange.length === 1 ? "ID" : "IDs"} of test samples (${listed(strange)}) and with spectra that neither cal nor the test set has, so this report cannot tell whether ${strange.length === 1 ? "that is a test sample" : "those are test samples"}, and the results of the test set are held back: give cal as the model was fitted on it.${wayOut}`);
     const overruled = [...new Set(others.filter((row) => confirmation.overruled(row.id) && !here(row) && !(row.data && confirmation.known(row.data, row.i))).map(({ id }) => id))];
     if (overruled.length) confirmation.checks.push({ rule: "hidden by the page", flagged: true, sentence: `The page hides the results of samples with the IDs of ${countOf(overruled.length, "row")} that this model has learnt from (${listed(overruled)}), and this report is made of it because its option confirmation says so.` });
-    return { confirmation, heldBack, test, forModel, inBoth, alike, ids, learnt, unsure, strange, shared, byRows };
+    return { confirmation, heldBack, test, forModel, inBoth, alike, ids, learnt, unsure, strange, shared, hides, byRows };
   }
 
-  /** For a report of data without a test set: refuses rows whose results are held back; gives the flags about an option that says otherwise. */
+  /**
+   * For a report of data without a test set: refuses rows whose results are held
+   * back. { checks (the flags about an option that says otherwise), and for
+   * checkRows(): byRows, wayOut, shared (its ids that samples have whose results the
+   * page hides: the run may be of those), hides }.
+   */
   function noHidden(NAME, data, option) {
     const confirmation = confirmationOf(NAME, option, data, null);
     const rows = confirmation.hiding(data);
     if (rows.length) throw reportError("Data", `The dataset holds ${countOf(rows.length, "row")} with the role ${rows.some(confirmation.isHidden) ? "or the ID of a test sample" : '"test"'} (${listed(rows)}), and the results of the test set are held back: this report has every reference value in it. Give a run of the calibration rows alone.${confirmation.wayOut}`);
-    return confirmation.checks;
+    const shared = new Set(data.ids.filter(confirmation.isHidden));
+    return { checks: confirmation.checks, byRows: whoseRows(data, null).byRows, shared, hides: shared.size > 0, wayOut: confirmation.wayOut };
   }
 
   /** Whether `cal` has the ids of the rows of the fit, in any order. */
@@ -848,6 +912,15 @@ export function functions(needs) {
     return evidenceOf(NAME, fitted, ...stable([cal, test ?? null, options]));
   }
 
+  /** The regression vector of a model, or null for one that has none. */
+  function vectorOf(fitted, chosen) {
+    try {
+      return parts.coefficientsOf(fitted, chosen);
+    } catch {
+      return null;
+    }
+  }
+
   /** calibrationEvidence() of data that nobody can change any more. */
   async function evidenceOf(NAME, fitted, cal, test, options) {
     const chosen = chosenResponse(cal, options.response ?? 0);
@@ -860,13 +933,18 @@ export function functions(needs) {
     const cv = crossValidated(NAME, options.crossValidation, chosen);
     const asked = sectionsAsked(NAME, options.sections, SECTIONS, LATER);
     // (Of a search and a bootstrap the rows are held to those of cal: one with test samples in it would tell their results.)
-    const rowsKnown = { byRows: begun.byRows, testIds: begun.shared, wayOut: confirmation.wayOut };
+    const rowsKnown = { byRows: begun.byRows, testIds: begun.shared, heldBack: begun.hides, wayOut: confirmation.wayOut };
+    const placeIn = (names) => placeOf(names, chosen);
+    const foldsCertain = checkFolds(options.crossValidation, cv, cal, cal.y, rowsKnown, placeIn);
     const search = asked.has("selection") ? parts.searchOf(options) : null;
     if (search) parts.checkSearch(NAME, search);
-    const searchCertain = search && parts.checkRows("search", "Search", search, cal, rowsKnown);
+    const searchCertain = search && (search === options.crossValidation ? foldsCertain : parts.checkRows("search", "Search", search, cal, rowsKnown, () => {
+      const best = search.bestCV?.predictions || search.bestCV?.pooledPredictions ? crossValidated(NAME, search, chosen) : null;
+      return best && madeWith(search, best.pooled ? best.pooled.rows.map((i) => cal.y[i]) : cal.y, best.pooled ? best.pooled.values : best.values, placeIn);
+    }, OTHER_REFERENCES));
     const bootstrap = asked.has("uncertainty") ? (options.bootstrap ?? null) : null;
     if (bootstrap !== null) parts.checkBootstrap(NAME, bootstrap);
-    const bootstrapCertain = bootstrap && parts.checkRows("bootstrap", "Bootstrap", bootstrap, cal, rowsKnown);
+    const bootstrapCertain = bootstrap && parts.checkRows("bootstrap", "Bootstrap", bootstrap, cal, rowsKnown, () => parts.sameModel(bootstrap, vectorOf(fitted, chosen)), "its regression coefficients are not those of this model. Give one of the same pipeline, made with cal");
     // (sbc() is fitted on spectra without the analyte: their response is another one.)
     const ofModel = (predictions) => valuesOf(fitted.modelType === "SBC" ? { ...predictions, responseName: "" } : { values: predictions.values, responseName: fitted.responseName, responseNames: fitted.responseNames }, "The model", chosen);
     ofModel({ values: [] }); // (a model of another response is refused before anything is computed)
@@ -916,9 +994,9 @@ export function functions(needs) {
     const groupErrors = asked.has("performance") && groups.kind === "column" ? parts.groupErrors(sets.filter(({ labels }) => labels)) : null;
 
     // The parts beyond the errors: what each needs of the model, or why it is not there.
-    const coefficients = asked.has("interpretation") || bootstrap ? await (asked.has("interpretation") ? of("interpretation", "Regression vector", async () => parts.coefficientsOf(fitted, chosen)) : (async () => parts.coefficientsOf(fitted, chosen))().catch(() => null)) : null;
+    const coefficients = await of("interpretation", "Regression vector", async () => parts.coefficientsOf(fitted, chosen));
     const selection = search && (await of("selection", "Search result", async () => parts.selectionOf(search, units, searchCertain)));
-    const uncertainty = bootstrap && (await of("uncertainty", "Bootstrap result", async () => parts.uncertaintyOf(bootstrap, coefficients, bootstrapCertain)));
+    const uncertainty = bootstrap && (await of("uncertainty", "Bootstrap result", async () => parts.uncertaintyOf(bootstrap, vectorOf(fitted, chosen), bootstrapCertain)));
     const cooks = await of("diagnostics", "Cook's distance of the calibration samples", () => parts.cooksOf(fitted, cal, sameIds));
     let interpretation = null;
     if (asked.has("interpretation")) {
@@ -931,9 +1009,9 @@ export function functions(needs) {
       const importance = coefficients || vip ? null : await of("interpretation", "Permutation importance", () => parts.importanceOf(fitted, cal, forModel, heldBack ? [] : reference.y, fitted.responseNames?.length > 1 ? placeOf(fitted.responseNames, chosen) : null), false);
       interpretation = parts.interpretationOf(fitted, { coefficients, vip, loadings, scores, importance });
     }
-    const unsureOf = (what) => add(`rows of the ${what}`, heldBack, `The ${what} does not record the spectra it was made of, and cal and the test set share IDs, so the report cannot tell whether it is of the calibration samples.`);
-    if (selection && !searchCertain) unsureOf("search");
-    if (uncertainty && !bootstrapCertain) unsureOf("bootstrap");
+    if (cv && !foldsCertain && !(selection && search === options.crossValidation)) unsureOf("cross-validation", begun, add);
+    if (selection && !searchCertain) unsureOf("search", begun, add);
+    if (uncertainty && !bootstrapCertain) unsureOf("bootstrap", begun, add);
     if (uncertainty?.same === false) add("model of the bootstrap", true, "The bootstrap is of another model than this one: its regression coefficients differ from those of the model, and so its intervals are not of this model.");
     slopeAndBias(rows, pooled, heldBack, suffix, add);
     const missing = [["SEP", primary.sep], ["slope", primary.slope], ["Syx", primary.syx], ["R²", primary.r2]].filter(([, value]) => !Number.isFinite(value)).map(([name]) => name);
@@ -1206,7 +1284,7 @@ export function functions(needs) {
 
   const parts = partFunctions({ PatworksError, capital, cleaned, columnNames, countOf, describedModel, finite, isAre, listed, magnitude, ofTheFit, permutationImportance, placeOf, reportError, settingText, shown, sprintfG });
 
-  const { writeModelReport, writeValidationReport } = validationFunctions({ API_VERSION, Dataset, PatworksError, begin, capital, checkSets, cleaned, classMetric, countOf, describedModel, draft, isAre, labelText: (label) => labelText(label), labelsOf, magnitude, noHidden, onlyOptions, placeOf, regressionStatistics, rowChecks, scoreResponse, settingText, settingsFile, shown, stable, titleOf });
+  const { writeModelReport, writeValidationReport } = validationFunctions({ checkRun, API_VERSION, Dataset, PatworksError, begin, capital, checkSets, cleaned, classMetric, countOf, describedModel, draft, isAre, labelText: (label) => labelText(label), labelsOf, magnitude, noHidden, onlyOptions, placeOf, regressionStatistics, rowChecks, scoreResponse, settingText, settingsFile, shown, stable, titleOf });
 
   // ------------------------------------ the evidence of a classification, as data
 
@@ -1322,6 +1400,7 @@ export function functions(needs) {
     const { confirmation, heldBack, forModel, ids } = begun;
     test = begun.test;
     const cv = crossValidatedClasses(NAME, options.crossValidation, cal);
+    const foldsCertain = checkFolds(options.crossValidation, cv, cal, Array.from(cal.classes, labelText), { byRows: begun.byRows, testIds: begun.shared, heldBack: begun.hides, wayOut: confirmation.wayOut });
     const groupChecks = [];
     const groups = groupSummary(cal, forModel, groupColumn, cv, heldBack, (rule, flagged, sentence) => groupChecks.push({ rule, flagged, sentence }));
     const { notShown, warnings, guarded } = guarding(heldBack);
@@ -1373,6 +1452,7 @@ export function functions(needs) {
     const named = [["the test set", test?.classes ? test.className : null], ["the model", fitted.className]].filter(([, name]) => name && nameKey(name) !== "class" && nameKey(className) !== "class" && nameKey(name) !== nameKey(className));
     for (const [what, name] of named) add("name of the classes", true, `The classes of ${what} are called ${name}, those of the calibration set ${className}: they are compared by their labels.`);
     rowChecks(fitted, begun, ofTheFit(ids, cal), "its accuracy", add);
+    if (cv && !foldsCertain) unsureOf("cross-validation", begun, add);
     componentsCheck(fitted, cv, "its accuracy", add);
     if (cv?.pooled) add("cross-validation", false, "The cross-validation gives no single prediction for each calibration sample (its splits are repeated or partial), so it is not scored here.");
     classChecks(results, classes, detail, add);

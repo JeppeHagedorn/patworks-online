@@ -6515,7 +6515,14 @@ member of an ensemble too), and test spectra among those of the calibration, are
 refused then, as they would tell the results. Where both sets are numbered alike,
 the spectra that the model learnt from tell of which of the two it is, a gap that was
 filled after the fit aside; of a model that keeps only its ids the report says, with a
-flag, that it cannot tell. Spectra that neither set has are not called test samples:
+flag, that it cannot tell. A cross-validation, a search or a bootstrap is held to the
+spectra of its models too or, where it keeps none, to its own numbers: the score that it
+states must be that of its predictions against the references of `cal`, and the
+coefficients of a bootstrap those of the model. One that differs is refused while results
+are held back (a weighted one too, as a result does not keep its weights); of a screen
+without its model, and of classes, where an equal score proves nothing, the report says
+that it cannot tell. `writeValidationReport` and `writeModelReport` do the same.
+Spectra that neither set has are not called test samples:
 the report says that it cannot tell, and is refused while results are held back. Two test sets that differ only in
 what is dropped give the same page and files, to the byte. Without a log the report
 says that it has none.

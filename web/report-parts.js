@@ -25,27 +25,31 @@ export function functions({ PatworksError, capital, cleaned, columnNames, countO
   const countOfRows = ({ testCounts, foldIds, resampleIndices }) => testCounts?.length ?? foldIds?.length ?? resampleIndices?.[0]?.length ?? null;
 
   /**
-   * Refuses a search or a bootstrap (`what`, its option `code`) of other rows than
-   * those of cal, by their ids and by the spectra that its model was fitted on.
-   * Returns whether that is certain: ids alone do not tell where the test set has
-   * the same ones.
+   * Refuses a cross-validation, a search or a bootstrap (`what`, its option `code`)
+   * of other rows than those of cal, by their ids and by the spectra that its models
+   * were fitted on. Where cal and the test set have the same ids and no spectra tell,
+   * the numbers may: agrees() says whether they are those of cal (true, false, or null
+   * for "cannot tell"). While results are held back, numbers that are not are refused,
+   * with the words `other`: they may be of the test samples. `set`: what cal is called. Returns whether it is
+   * certain that the rows are those of cal.
    */
-  function checkRows(what, code, given, cal, { byRows, testIds, wayOut }) {
+  function checkRows(what, code, given, cal, { byRows, testIds, heldBack, wayOut, set = "cal" }, agrees = () => null, other = "") {
     const known = new Set(cal.ids);
-    const refuse = (words) => reportError(code, `The ${what} is of other rows than cal: ${words}. Give the ${what} that was made with these calibration samples.${wayOut}`);
+    const refuse = (words) => reportError(code, `The ${what} is of other rows than ${set}: ${words}. Give the ${what} that was made with ${set === "cal" ? "these calibration samples" : "these samples"}.${wayOut}`);
     const ids = idsOf(given);
     const strange = ids?.find((id) => !known.has(id));
-    if (strange !== undefined) throw refuse(`it has the sample ${strange}, which cal has not`);
+    if (strange !== undefined) throw refuse(`it has the sample ${strange}, which ${set} has not`);
     const n = countOfRows(given);
-    if (n !== null && n !== cal.rows) throw refuse(`it has ${n}, cal has ${cal.rows}`);
-    const model = given.bestEstimator;
-    const learnt = model ? byRows(model) : null;
-    if (learnt) {
-      const other = learnt.filter(({ is }) => !is);
-      if (other.length) throw refuse(`its model was fitted on other spectra under the ${other.length === 1 ? "ID" : "IDs"} ${listed(other.map(({ id }) => id))}`);
-      return true;
-    }
-    return ids !== null && !ids.some((id) => testIds.has(id));
+    if (n !== null && n !== cal.rows) throw refuse(`it has ${n}, ${set} has ${cal.rows}`);
+    const models = [given.bestEstimator, ...(Array.isArray(given.outerFolds) ? given.outerFolds.map((fold) => fold?.search?.bestEstimator) : [])].filter(Boolean);
+    const learnt = models.map(byRows);
+    const changed = [...new Set(learnt.flatMap((rows) => rows ?? []).filter(({ is }) => !is).map(({ id }) => id))];
+    if (changed.length) throw refuse(`${given.outerFolds ? "its models were" : "its model was"} fitted on other spectra under the ${changed.length === 1 ? "ID" : "IDs"} ${listed(changed)}`);
+    if (learnt.length && learnt.every(Boolean)) return true;
+    if (ids !== null && !ids.some((id) => testIds.has(id))) return true;
+    const own = agrees();
+    if (own === false && heldBack && testIds.size) throw reportError(code, `The ${what} may be of the test samples, which have the same IDs as those of ${set} (${listed([...testIds])}), and the results of the test set are held back: ${other}.${wayOut}`);
+    return own === true;
   }
 
   /** The search that a report shows: the option `search`, or a search that was given as the cross-validation. */
@@ -386,5 +390,5 @@ export function functions({ PatworksError, capital, cleaned, columnNames, countO
     if (warnings.length) list("What the bootstrap warned of", warnings.map((sentence) => ({ flagged: false, sentence })));
   }
 
-  return { checkBootstrap, checkRows, checkSearch, coefficientsOf, cooksOf, diagnosticsPage, groupErrors, importanceOf, interpretationOf, interpretationPage, largestErrors, loadingsOf, outsideRows, scoresOf, searchOf, selectionOf, selectionPage, uncertaintyOf, uncertaintyPage };
+  return { checkBootstrap, checkRows, checkSearch, coefficientsOf, cooksOf, diagnosticsPage, groupErrors, importanceOf, interpretationOf, interpretationPage, largestErrors, loadingsOf, outsideRows, sameModel, scoresOf, searchOf, selectionOf, selectionPage, uncertaintyOf, uncertaintyPage };
 }

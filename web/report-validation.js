@@ -10,7 +10,7 @@
 /** Of a run with more rows of membership than this (leave-one-out of 500 samples has 250 000), only the test rows are listed. */
 const MAX_MEMBERS = 250000;
 
-export function functions({ API_VERSION, Dataset, PatworksError, begin, capital, checkSets, cleaned, classMetric, countOf, describedModel, draft, isAre, labelText, labelsOf, magnitude, noHidden, onlyOptions, placeOf, regressionStatistics, rowChecks, scoreResponse, settingText, settingsFile, shown, stable, titleOf }) {
+export function functions({ checkRun, API_VERSION, Dataset, PatworksError, begin, capital, checkSets, cleaned, classMetric, countOf, describedModel, draft, isAre, labelText, labelsOf, magnitude, noHidden, onlyOptions, placeOf, regressionStatistics, rowChecks, scoreResponse, settingText, settingsFile, shown, stable, titleOf }) {
   const CODES = { ValidationEvidence: "INVALID_INPUT", ValidationAlignment: "INVALID_INPUT", ValidationSpecimens: "INVALID_OPTION", RegressionDiagnostics: "UNSUPPORTED_MODEL", InvalidModel: "UNSUPPORTED_MODEL", FeatureMismatch: "AXIS_MISMATCH", MissingResponses: "MISSING_RESPONSE", InvalidResponses: "NON_FINITE" };
   const refused = (name, message) => new PatworksError(CODES[name], `${message} (patworks:validation:${name})`, { id: `patworks:validation:${name}` });
   const noEvidence = (message) => refused("ValidationEvidence", message);
@@ -264,12 +264,16 @@ export function functions({ API_VERSION, Dataset, PatworksError, begin, capital,
     return validationContent(NAME, ownRun, own, given, title);
   }
 
-  async function validationContent(NAME, run, dataset, options, title) {
-    const flags = noHidden(NAME, dataset, options.confirmation);
+  /** `begun`: what noHidden() gives, or for the calibration rows of a model with a test set what begin() gives. */
+  async function validationContent(NAME, run, dataset, options, title, begun = null) {
+    const hidden = noHidden(NAME, dataset, options.confirmation);
+    const known = begun ?? hidden;
+    const flags = [...hidden.checks];
     const design = readRun(NAME, run, dataset, options.splits);
     const { kind, cv, searches, splits } = design;
     const n = dataset.rows;
     const held = appearances(design, dataset);
+    if (!checkRun(run, dataset, known, held) && known.shared.size) flags.push({ rule: "rows of the run", flagged: known.hides, sentence: `The run does not record the spectra it was made of, and samples of a test set have the same IDs, so this report cannot tell whether it is of these samples.` });
     const counts = (part) => splits.reduce((all, split) => { for (const i of split[part]) all[i]++; return all; }, new Array(n).fill(0));
     const [trained, tested] = [counts("train"), counts("test")];
     if (isList(cv.testCounts) && !(cv.testCounts.length === n && tested.every((v, i) => v === cv.testCounts[i]))) throw apart("The run counts other test rows than its splits have.");
@@ -461,7 +465,7 @@ export function functions({ API_VERSION, Dataset, PatworksError, begin, capital,
     const described = settingsFile(description);
     const fingerprint = await sha256(described);
 
-    const evidence = options.crossValidation ? await validationContent(NAME, options.crossValidation, cal, Object.fromEntries([...OF_VALIDATION, "confirmation"].filter((key) => options[key] !== undefined).map((key) => [key, options[key]])), "Cross-validation evidence") : null;
+    const evidence = options.crossValidation ? await validationContent(NAME, options.crossValidation, cal, Object.fromEntries([...OF_VALIDATION, "confirmation"].filter((key) => options[key] !== undefined).map((key) => [key, options[key]])), "Cross-validation evidence", begun) : null;
     const theirs = evidence ? Object.fromEntries(Object.entries(evidence.files).map(([name, text]) => [name.startsWith("validation.") ? name : `validation-${name}`, text])) : {};
 
     const { builder, put, nameFile, content, created } = draft({ title, author: "", subtitle: [said.text, cal.name, heldBack ? "Held back: the test references were not used for this report." : ""].filter(Boolean).join("  ·  ") });
